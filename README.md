@@ -73,7 +73,7 @@ Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks wh
   on the stick works instead, for the horse call, the one-hand seal, Raiken, Ibuki and the challenge start. Pick it
   in the launcher: Controls → 🧪 Thumb rest (Yes or No; the launcher warns under Play if your controllers disagree).
 - **A sharper picture:** the game always runs in Window mode, so the resolution you pick reaches the headset, and
-  Auto uses your headset's own eye size. 🧪 Headset presets and a 50–200% Scale on the Graphics page.
+  Auto uses your headset's own eye size. 🧪 Headset and Scale, the main graphics control, at the top of the Graphics page.
 - **Fewer crashes after dying,** fixed at the source.
 - **Brute gear:** pick up Heavy Shieldmen's shields (still to block, swung to parry) and brutes' maces and axes.
   Dropped enemy gear stays about 2 minutes.
@@ -155,21 +155,25 @@ version you're on is shown under the launcher's name.
 All on the launcher's **Settings → Graphics** page. The ones marked 🧪 are experimental: new, not fully tested, and
 they may change.
 
-![Graphics: the presets, the game's settings, the experimental Headset, Scale and Native stereo, and the SMAA note](assets/launcher-graphics.png)
+![Graphics: the Headset and Scale at the top, native stereo, the FSR 4 recommendation, the presets, and the VR upscaling and frame generation](assets/launcher-graphics.png)
 
-- 🧪 **Headset:** presets for the Quest 2, 3, 3S and Pro, PSVR2, Index, Pico 4, Pimax, Bigscreen Beyond 2,
-  Reverb G2 and Vive Pro 2. **Auto** uses your headset's own eye size.
-- 🧪 **Scale:** 50% to 200% on top of the headset's size. Higher is sharper but slower. If the picture is blurry,
-  pick your headset's preset or raise the scale.
+- 🧪 **Headset and Scale, the main graphics control (top of the page):** they set how many pixels each eye renders,
+  the biggest effect on sharpness and frame rate. Start at your headset's preset, 100%; lower it for more frame rate,
+  raise it for sharpness. Presets for the Quest 2, 3, 3S and Pro, PSVR2, Index, Pico 4, Pimax, Bigscreen Beyond 2,
+  Reverb G2 and Vive Pro 2; **Auto** uses your headset's own eye size. The Scale goes from 50% to 200%.
 - The game always runs in **Window** mode, so the size you pick reaches the headset, not your monitor's.
 - 🧪 **Native stereo** (off by default, opt in): both eyes rendered in the same frame. Off, the mod uses **alternate
   eye rendering**: one eye per game frame, so the two eyes are a frame apart, and a smooth 72 pairs a second needs
-  about 144 fps. Native stereo is heavier: at the headset's full size, expect about 40 frames per eye on a high-end
-  card. Lower the Scale for more speed.
-- **Use SMAA with native stereo.** SMAA T2x works too and is your choice: sharper edges, and it may blend motion a
-  little. FSR, DLSS and XeSS for native stereo are being worked on (for now they keep one history that mixes the
-  eyes). The launcher picks SMAA for VR by itself, and its last line on the Graphics page says what it picked and why.
-- Leave **frame generation off** in VR: it gives the headset nothing (see [Known issues](#known-issues)).
+  about 144 fps. Native stereo is heavier; lower the Scale for more speed.
+- **Recommended: FSR 4 (tested).** With native stereo, each eye gets its own FSR history (FSR 4 on a Radeon RX 9000,
+  from AMD's driver). **VR upscaling** (the VR settings) picks it: **Automatic** is FSR native AA per eye, and **FSR
+  Quality upscaling** gives the most frame rate. SMAA stays selectable. DLSS and XeSS per eye are being worked on
+  (🧪 soon): they stay selectable but are marked as not per eye yet. The line above the presets says what VR uses and
+  why.
+- 🧪 **Frame generation (FSR, per eye)** (the VR settings): the mod's own FSR frame generation, a made frame between
+  the eye pairs, each eye on its own. It needs native stereo and an FSR pick. The game's own frame generation stays
+  off in VR (it mixes the eyes); the Flat settings keep it, and V-Sync, as before (V-Sync is hidden in VR: the headset
+  paces the frames).
 
 ## Controls
 
@@ -273,7 +277,7 @@ Install, update, settings and the controls guide, before the game starts.
 
 | | |
 |---|---|
-| ![The launcher's home: Play, the preset, the headset, and auto update](assets/launcher-home.png) | ![Graphics: the tested presets, the game's settings, the experimental Headset, Scale and Native stereo, and the note to use SMAA with native stereo](assets/launcher-graphics.png) |
+| ![The launcher's home: Play, the preset, the headset, and auto update](assets/launcher-home.png) | ![Graphics: the experimental Headset and Scale at the top, native stereo, the FSR 4 recommendation, the presets, and the VR upscaling and frame generation](assets/launcher-graphics.png) |
 | *Home: Play, with the headset and auto update* | *Graphics: presets, 🧪 Headset, 🧪 Scale and 🧪 Native stereo* |
 
 The mod's own settings are `.txt` files in the game folder: the launcher never changes them, except the picks marked
@@ -318,11 +322,14 @@ tested, and it may change (where it's off by default, turn it on with its settin
 - 🔧 Sharpness: each eye sharpened on its own (`upscale.txt`): backlogged
 - ✅ **Alternate eye rendering (AER):** one eye per game frame; the default
 - 🧪 **Native stereo** (opt in: Graphics → 🧪 Native stereo): both eyes rendered in the same frame, each with its own
-  buffers, sun and moon, occlusion, fog and anti-aliasing history. Heavier than AER. **Use SMAA with it** (SMAA T2x is
-  your choice); FSR, DLSS and XeSS for it are being worked on ([picture settings](#picture-native-stereo-and-resolution))
+  buffers, sun and moon, occlusion, fog and anti-aliasing history. Heavier than AER. **FSR 4 per eye is recommended** (tested;
+  SMAA stays selectable); DLSS and XeSS per eye are being worked on ([picture settings](#picture-native-stereo-and-resolution))
 - 🧪 FSR per eye (`upscale.txt` `fsr per_eye`, testing): the game's FSR with its own history for each eye, with native stereo
 - 🧪 Headset-shaped resolution: the game renders at your eye's own size and shape, with 🧪 Headset presets and a
-  50–200% 🧪 Scale on the launcher's Graphics page; the game always runs in Window mode so the size reaches the headset
+  50–200% 🧪 Scale, the main graphics control at the top of the launcher's Graphics page; the game always runs in
+  Window mode so the size reaches the headset
+- 🧪 FSR frame generation per eye: the VR settings' Frame generation box on the launcher's Graphics page (needs native
+  stereo and FSR); the game's own frame generation stays off in VR
 - 🧪 Smoother fights in the headset: the headset gets its own GPU queue, so its frame rate no longer drops behind a
   busy game in big fights
 - ✅ A debug panel in the headset, low on the left, showing the frame rate; both stick clicks (L3+R3) hide and show it

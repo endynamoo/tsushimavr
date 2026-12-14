@@ -146,6 +146,7 @@ enum : int {
     kIdThumbRest,     // Controls: the Thumb rest pick (thumb_rest.txt, a player's pick)
     kIdThumbWarn,     // home: "Check Thumb Rest Settings" under Play (LauncherCore.h ThumbRestWarning)
     kIdNativeStereo,  // Graphics: the experimental Native stereo pick (native_stereo.txt, a player's pick)
+    kIdVrAa,          // Graphics, VR: the VR upscaling pick (vr_aa.txt, a player's pick; 2026-12-14)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdContextBase = 400, // the Controls page's tabs (controls::Context)
@@ -825,6 +826,13 @@ HWND g_switchList = nullptr, g_switchNote = nullptr;  // the Mod page: the mod's
 HWND g_headsetTable = nullptr, g_headsetInfo = nullptr, g_guardNote = nullptr;
 HWND g_resolutionScale = nullptr;  // the experimental Scale (HeadsetPresets.h)
 HWND g_nativeStereo = nullptr;     // the experimental Native stereo pick (native_stereo.txt)
+// The VR profile's rows (the owner, 2026-12-14): the VR upscaling pick (vr_aa.txt) in place of
+// the game's Upscaler and Anti-aliasing, which VR's automatic choice is over anyway.
+HWND g_vrAa = nullptr, g_vrAaLabel = nullptr;
+// The Graphics page's row of boxes (VSync, Frame gen, No lens effects), where ShowProfile moves
+// the Frame gen box between Flat's place and VR's.
+constexpr int kToggleRowY = 512;
+HWND g_upscalerLabel = nullptr, g_upscaleLabel = nullptr, g_aaLabel = nullptr;
 HWND g_profileVr, g_profileFlat, g_own, g_display, g_resolution, g_upscaler, g_upscale, g_aa,
     g_quality, g_vsync, g_frameGen, g_lens;
 
@@ -2108,15 +2116,31 @@ void ShowProfile() {
     Pick(g_aa, static_cast<int>(p.aa));
     Pick(g_quality, static_cast<int>(p.quality));
     Check(g_vsync, p.vsync);
-    Check(g_frameGen, p.frameGen);
     Check(g_lens, p.lensOff);
     for (HWND control : {g_resolution, g_upscaler, g_upscale, g_aa, g_quality, g_vsync,
                          g_frameGen, g_lens}) {
         EnableWindow(control, !p.own);
     }
     EnableWindow(g_upscale, !p.own && p.upscaler != 0);
-    EnableWindow(g_vsync, !p.own && g_editingFlat);
-    EnableWindow(g_frameGen, !p.own && g_editingFlat);
+    // The owner (2026-12-14): VSync means nothing in VR (the headset paces the frames), so the
+    // VR profile hides it; its Frame gen box is the mod's FSR frame generation per eye
+    // (fsr_framegen.txt, set in ShowHeadset), and its VR upscaling pick stands in for the game's
+    // Upscaler and Anti-aliasing. Flat keeps all of them as they were.
+    const bool flat = g_editingFlat;
+    for (HWND control : {g_vsync, g_upscaler, g_upscale, g_aa, g_upscalerLabel, g_upscaleLabel, g_aaLabel}) {
+        if (control) ShowWindow(control, flat ? SW_SHOW : SW_HIDE);
+    }
+    for (HWND control : {g_vrAa, g_vrAaLabel}) {
+        if (control) ShowWindow(control, flat ? SW_HIDE : SW_SHOW);
+    }
+    SetWindowTextW(g_frameGen, flat ? kFrameGenFlatLabel : kFrameGenVrLabel);
+    SetWindowPos(g_frameGen, nullptr, S(flat ? 160 : 32), S(kToggleRowY), S(flat ? 140 : 300), S(24),
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    if (flat) {
+        Check(g_frameGen, p.frameGen);
+        EnableWindow(g_vsync, !p.own);
+        EnableWindow(g_frameGen, !p.own);
+    }
     for (HWND box : {g_profileVr, g_profileFlat, g_own, g_vsync, g_frameGen, g_lens}) {
         InvalidateRect(box, nullptr, TRUE);
     }
@@ -2194,6 +2218,18 @@ void ShowHeadset() {
                                      HighPixels(SettingText(kResolutionFile), vr.height),
                                      ParseVrAa(SettingText(L"vr_aa.txt")), perEyeFsr);
     SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind(), perEyeFsr), color::kNote);
+    // The VR upscaling pick (vr_aa.txt) and the VR Frame generation box (fsr_framegen.txt): the
+    // files as they are; the box only with native stereo and an FSR (FsrFrameGenAvailable).
+    if (g_vrAa) {
+        const std::string text = SettingText(L"vr_aa.txt");
+        Pick(g_vrAa, VrAaIndex(!text.empty(), text));
+        EnableWindow(g_vrAa, !g_state.game.empty());
+    }
+    if (g_frameGen && !g_editingFlat) {
+        Check(g_frameGen, !SettingText(L"fsr_framegen.txt").empty());
+        EnableWindow(g_frameGen, !g_state.game.empty() && FsrFrameGenAvailable(native, vrAa.aa));
+        InvalidateRect(g_frameGen, nullptr, TRUE);
+    }
 }
 
 // The player changed the Headset (`fromHeadset`) or the Scale: the pick goes to resolution.txt.
@@ -2242,6 +2278,47 @@ void ApplyNativeStereo() {
     ShowHeadset();
 }
 
+// The player changed the VR upscaling pick (Graphics, VR; the owner, 2026-12-14: FSR is the
+// recommended one): vr_aa.txt, a player's pick (PlayerPickFiles). Automatic takes the file away.
+// Sharpness follows as at the native stereo pick.
+void ApplyVrUpscalingPick() {
+    const int index = Picked(g_vrAa);
+    const std::vector<Choice>& choices = VrAaChoices();
+    if (index < 0 || index >= static_cast<int>(choices.size())) return;
+    if (g_state.game.empty()) {
+        Message(L"Find the game folder first (System page).", MB_ICONINFORMATION);
+        ShowHeadset();
+        return;
+    }
+    const std::wstring path = g_state.game + L"vr_aa.txt";
+    const char* text = choices[static_cast<size_t>(index)].text;
+    const bool ok = text ? WriteText(path, text) : Remove(path);
+    if (g_log) g_log->Line(std::string("vr upscaling pick: ") + Utf8Of(choices[static_cast<size_t>(index)].label) + (ok ? "" : " (not written)"));
+    if (!ok) Message(L"Could not write vr_aa.txt in the game folder.", MB_ICONERROR);
+    if (ok) {
+        const VrAa forced = ParseVrAa(text ? text : "");
+        const bool fsr = forced == VrAa::Keep || forced == VrAa::Fsr || forced == VrAa::FsrNative;
+        SyncNativeUpscale(g_state.game, NativeStereoOn(SettingText(L"native_stereo.txt")), fsr);
+    }
+    ShowHeadset();
+}
+
+// The player ticked the VR profile's Frame generation box: fsr_framegen.txt (the mod's FSR frame
+// generation per eye, render/FsrFrameGen.h), a player's pick; unticked takes the file away.
+void ApplyFsrFrameGen() {
+    if (g_state.game.empty()) {
+        Message(L"Find the game folder first (System page).", MB_ICONINFORMATION);
+        ShowHeadset();
+        return;
+    }
+    const bool on = Checked(g_frameGen);
+    const std::wstring path = g_state.game + L"fsr_framegen.txt";
+    const bool ok = on ? WriteText(path, kFrameGenVrFileText) : Remove(path);
+    if (g_log) g_log->Line(std::string("fsr frame generation per eye pick: ") + (on ? "ticked" : "unticked") + (ok ? "" : " (not written)"));
+    if (!ok) Message(L"Could not write fsr_framegen.txt in the game folder.", MB_ICONERROR);
+    ShowHeadset();
+}
+
 void ReadProfile() {
     Profile& p = g_editingFlat ? g_state.flatProfile : g_state.vr;
     p.own = Checked(g_own);
@@ -2255,32 +2332,72 @@ void ReadProfile() {
     p.upscale = static_cast<uint32_t>(std::max(0, Picked(g_upscale)));
     p.aa = static_cast<uint32_t>(std::max(0, Picked(g_aa)));
     p.quality = static_cast<Quality>(std::max(0, Picked(g_quality)));
-    p.vsync = Checked(g_vsync);
-    p.frameGen = Checked(g_frameGen);
+    // VSync and the game's frame generation are Flat's (the VR box is fsr_framegen.txt).
+    if (g_editingFlat) {
+        p.vsync = Checked(g_vsync);
+        p.frameGen = Checked(g_frameGen);
+    }
     p.lensOff = Checked(g_lens);
 }
 
-// Settings, Graphics: the preset cards (VR in three sizes, your own, or flat), and under them
-// the game's own graphics settings for VR and for flat.
+// Settings, Graphics. The owner (2026-12-14): the Headset and Scale are the main graphics control,
+// so they come first, with what they do, native stereo and the upscaling recommendation (FSR 4,
+// tested); then the preset cards, and the game's own graphics settings for VR and for flat.
 void BuildGraphicsPage(HWND page) {
     Text(page, L"Graphics", 32, 24, 400, 36, g_title);
-    Text(page, L"Pick a preset.",
-         32, 64, 720, 22, nullptr, color::kDim);
+    Text(page, kHeadsetScaleIntro, 32, 62, 720, 36);
+    int y = 102;
+    const auto label = [&](int x, const wchar_t* text) {
+        return Text(page, text, x, y + 4, 130, 22, nullptr, color::kDim);
+    };
+    // EXPERIMENTAL (the owner, 2026-12-12; HeadsetPresets.h, docs/UPSCALE.md): the headset's
+    // panel per eye, or the game's own size, at a scale; written to resolution.txt only when the
+    // player changes one. U+1F9EA is the test tube that marks them.
+    label(32, L"\U0001F9EA Headset");
+    g_headsetTable = Combo(page, kIdHeadsetTable, 160, y, 220, {});
+    SendMessageW(g_headsetTable, CB_SETDROPPEDWIDTH, S(300), 0);
+    label(404, L"\U0001F9EA Scale");
+    g_resolutionScale = Combo(page, kIdResolutionScale, 532, y, 220, {});
+    for (int i = 0; i < headsetpick::kScaleCount; ++i) {
+        const std::wstring text = std::to_wstring(headsetpick::ScalePercent(i)) + L"%";
+        SendMessageW(g_resolutionScale, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+    }
+    y += 32;
+    g_headsetInfo = Text(page, L"", 32, y, 720, 20, nullptr, color::kDim);
+    y += 22;
+    // EXPERIMENTAL (the owner, 2026-12-12; docs/NATIVE-STEREO.md): both eyes in each frame, a
+    // player's pick (native_stereo.txt), with the anti-aliasing to use under it.
+    label(32, kNativeStereoLabel);
+    g_nativeStereo = Combo(page, kIdNativeStereo, 160, y, 592, {});
+    for (const Choice& c : NativeStereoChoices()) {
+        SendMessageW(g_nativeStereo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
+    }
+    Tip(g_nativeStereo, L"Experimental: both eyes rendered in each frame, instead of one eye per frame (alternate eye "
+                        L"rendering). Heavier; lower the Scale for more speed. Its anti-aliasing is the game's FSR per "
+                        L"eye (FSR 4 on a Radeon RX 9000), set at Play; SMAA stays selectable (VR upscaling, below).");
+    y += 32;
+    Text(page, kNativeStereoNote, 32, y, 720, 20, nullptr, color::kNote);
+    y += 20;
+    g_guardNote = Text(page, L"", 32, y, 720, 36, nullptr, color::kNote);
+    y += 38;
+    Text(page, kUpscaleRecommendation, 32, y, 720, 36, nullptr, color::kOk);
+    y += 42;
+    // The preset cards, shorter than before (the Headset and Scale went above them).
     for (int i = 0; i < static_cast<int>(Preset::Count); ++i) {
-        g_cards.push_back(Button(page, PresetText(static_cast<Preset>(i)).name, 32 + i * 146, 96, 136, 124,
+        g_cards.push_back(Button(page, PresetText(static_cast<Preset>(i)).name, 32 + i * 146, y, 136, 74,
                                  kIdCardBase + i));
     }
-    Text(page, L"Settings for", 32, 236, 110, 22, g_bold);
-    g_profileVr = Make(page, L"BUTTON", L"VR", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 150, 234, 70, 24,
+    y += 86;
+    Text(page, L"Settings for", 32, y + 2, 110, 22, g_bold);
+    g_profileVr = Make(page, L"BUTTON", L"VR", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 150, y, 70, 24,
                        kIdProfileVr);
-    g_profileFlat = Make(page, L"BUTTON", L"Flat", BS_AUTORADIOBUTTON, 228, 234, 70, 24, kIdProfileFlat);
+    g_profileFlat = Make(page, L"BUTTON", L"Flat", BS_AUTORADIOBUTTON, 228, y, 70, 24, kIdProfileFlat);
     g_own = Make(page, L"BUTTON", L"Keep my graphics",
-                 BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 32, 262, 720, 24, kIdOwn);
-    int y = 294;
-    const auto label = [&](int x, const wchar_t* text) { Text(page, text, x, y + 4, 130, 22, nullptr, color::kDim); };
+                 BS_AUTOCHECKBOX | WS_TABSTOP | WS_GROUP, 340, y, 412, 24, kIdOwn);
+    y += 32;
     label(32, L"Display");
     // Window only (the owner, 2026-12-12; LauncherCore.h Display): the headset's size is the
-    // Headset and Scale below, never the monitor's.
+    // Headset and Scale above, never the monitor's.
     g_display = Combo(page, kIdDisplay, 160, y, 220, {kDisplayLabel});
     EnableWindow(g_display, FALSE);
     label(404, L"Resolution");
@@ -2298,60 +2415,38 @@ void BuildGraphicsPage(HWND page) {
         SendMessageW(g_resolution, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
     }
     y += 34;
-    label(32, L"Upscaler");
+    // Flat: the game's Upscaler and Upscale. VR: the VR upscaling pick (vr_aa.txt) in the same
+    // row, FSR first among the recommended (ShowProfile shows one or the other).
+    g_upscalerLabel = label(32, L"Upscaler");
     g_upscaler = Combo(page, kIdUpscaler, 160, y, 220, {kUpscalers[0], kUpscalers[1], kUpscalers[2], kUpscalers[3]});
-    label(404, L"Upscale");
+    g_upscaleLabel = label(404, L"Upscale");
     g_upscale = Combo(page, kIdUpscale, 532, y, 220,
                       {kUpscaleQualities[0], kUpscaleQualities[1], kUpscaleQualities[2],
                        kUpscaleQualities[3], kUpscaleQualities[4]});
+    g_vrAaLabel = label(32, L"VR upscaling");
+    g_vrAa = Combo(page, kIdVrAa, 160, y, 592, {});
+    for (const Choice& c : VrAaChoices()) SendMessageW(g_vrAa, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
+    Tip(g_vrAa, L"The game's anti-aliasing and upscaler in VR (vr_aa.txt). Automatic is recommended: with native "
+                L"stereo, the game's FSR native AA with each eye its own FSR history (FSR 4 on a Radeon RX 9000, "
+                L"tested). FSR Quality upscaling gives the most frame rate. DLSS, DLAA and XeSS keep one history "
+                L"for both eyes for now: per eye is being worked on.");
     y += 34;
-    label(32, L"Anti-aliasing");
+    g_aaLabel = label(32, L"Anti-aliasing");
     g_aa = Combo(page, kIdAa, 160, y, 220,
                  {kAntiAliasing[0], kAntiAliasing[1], kAntiAliasing[2], kAntiAliasing[3],
                   kAntiAliasing[4], kAntiAliasing[5], kAntiAliasing[6]});
     label(404, L"Quality");
     g_quality = Combo(page, kIdQuality, 532, y, 220,
                       {L"Keep", L"Very High", L"Lighter"});
-    y += 40;
-    // One row (the owner, 2026-12-12: room for native stereo under the Headset and Scale).
+    // One row: VSync (Flat only), Frame gen (Flat: the game's; VR: the mod's FSR per eye; moved by
+    // ShowProfile), No lens effects.
+    y = kToggleRowY;
     g_vsync = Make(page, L"BUTTON", L"V-Sync", BS_AUTOCHECKBOX | WS_TABSTOP, 32, y, 120, 24, kIdVsync);
-    g_frameGen = Make(page, L"BUTTON", L"Frame gen", BS_AUTOCHECKBOX | WS_TABSTOP, 160, y,
+    g_frameGen = Make(page, L"BUTTON", kFrameGenFlatLabel, BS_AUTOCHECKBOX | WS_TABSTOP, 160, y,
                       140, 24, kIdFrameGen);
     g_lens = Make(page, L"BUTTON", L"No lens effects",
-                  BS_AUTOCHECKBOX | WS_TABSTOP, 308, y, 220, 24, kIdLens);
+                  BS_AUTOCHECKBOX | WS_TABSTOP, 344, y, 200, 24, kIdLens);
     Tip(Button(page, L"Default", 592, y - 6, 160, 34, kIdRestore), L"Put back the graphics you had before the mod.");
-    y += 38;
-    // EXPERIMENTAL (the owner, 2026-12-12; HeadsetPresets.h, docs/UPSCALE.md): the headset's
-    // panel per eye, or the game's own size, at a scale; written to resolution.txt only when the
-    // player changes one. U+1F9EA is the test tube that marks them.
-    label(32, L"\U0001F9EA Headset");
-    g_headsetTable = Combo(page, kIdHeadsetTable, 160, y, 220, {});
-    SendMessageW(g_headsetTable, CB_SETDROPPEDWIDTH, S(300), 0);
-    label(404, L"\U0001F9EA Scale");
-    g_resolutionScale = Combo(page, kIdResolutionScale, 532, y, 220, {});
-    for (int i = 0; i < headsetpick::kScaleCount; ++i) {
-        const std::wstring text = std::to_wstring(headsetpick::ScalePercent(i)) + L"%";
-        SendMessageW(g_resolutionScale, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
-    }
-    y += 34;
-    // EXPERIMENTAL (the owner, 2026-12-12; docs/NATIVE-STEREO.md): both eyes in each frame, a
-    // player's pick (native_stereo.txt), with the anti-aliasing to use under it.
-    label(32, kNativeStereoLabel);
-    g_nativeStereo = Combo(page, kIdNativeStereo, 160, y, 592, {});
-    for (const Choice& c : NativeStereoChoices()) {
-        SendMessageW(g_nativeStereo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
-    }
-    Tip(g_nativeStereo, L"Experimental: both eyes rendered in each frame, instead of one eye per frame (alternate eye "
-                        L"rendering). Heavier; lower the Scale for more speed. Its anti-aliasing is the game's FSR per "
-                        L"eye (FSR 4 on a Radeon RX 9000), set at Play; SMAA stays selectable (Picture page).");
-    y += 32;
-    g_headsetInfo = Text(page, L"", 32, y, 720, 20, nullptr, color::kDim);
-    y += 20;
-    Text(page, headsetpick::Note(), 32, y, 720, 20, nullptr, color::kDim);
-    y += 20;
-    Text(page, kNativeStereoNote, 32, y, 720, 20, nullptr, color::kNote);
-    y += 20;
-    g_guardNote = Text(page, L"", 32, y, 720, 20, nullptr, color::kNote);
     Tip(g_headsetTable, L"Experimental: the game draws each eye at this headset's panel size. Auto is the size your "
                         L"headset's runtime asks for (the eye's own size).");
     Tip(g_resolutionScale, L"Experimental: the size per side on top of the headset (or Auto). 100% is the panel, or "
@@ -2359,10 +2454,11 @@ void BuildGraphicsPage(HWND page) {
     Tip(g_display, L"The game always runs in a window: the headset gets its own size (Headset and Scale), not the "
                    L"monitor's.");
     Tip(g_own, L"Leave the game's graphics as you had them before the mod.");
-    Tip(g_vsync, L"Flat only: always off in VR.");
-    Tip(g_frameGen, L"Flat only: always off in VR.");
+    Tip(g_vsync, L"Flat only: in VR the headset paces the frames.");
+    static const std::wstring frameGenTip = std::wstring(L"Flat: the game's own frame generation.\nVR: ") + kFrameGenVrTip;
+    Tip(g_frameGen, frameGenTip.c_str());
     Tip(g_lens, L"No depth of field, motion blur, film grain, vignette or lens flares.");
-    Tip(g_resolution, L"The game's window on the desktop. The headset's size is the Headset and Scale below. Dynamic "
+    Tip(g_resolution, L"The game's window on the desktop. The headset's size is the Headset and Scale above. Dynamic "
                       L"resolution is off in VR.");
 }
 
@@ -3818,6 +3914,14 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     break;
                 case kIdNativeStereo:
                     if (code == CBN_SELCHANGE) ApplyNativeStereo();
+                    break;
+                case kIdVrAa:
+                    if (code == CBN_SELCHANGE) ApplyVrUpscalingPick();
+                    break;
+                case kIdFrameGen:
+                    // VR: the mod's FSR frame generation per eye (fsr_framegen.txt); Flat's box is
+                    // read with the profile (ReadProfile).
+                    if (code == BN_CLICKED && !g_editingFlat) ApplyFsrFrameGen();
                     break;
                 case kIdHeadsetTable:
                 case kIdResolutionScale:
