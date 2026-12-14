@@ -185,11 +185,12 @@ struct FrameGenWatch {
     bool gameOn = false;         // the game's last call asked for it on
     bool loggedHold = false;
     bool loggedFirst = false;
-    const char* loggedWhy = nullptr;  // the last "left alone" reason logged
+    bool loggedOddRect = false;
+    const char* loggedWhy = nullptr;  // the last "not read, not sent on" reason logged
     uint64_t since = 0;
     // For the 5 s line (cleared after each).
     struct Counts {
-        int configures = 0, held = 0, alreadyOff = 0, leftAlone = 0;
+        int configures = 0, held = 0, alreadyOff = 0, leftAlone = 0, oddRect = 0;
         int presents = 0, presentsGame = 0, presentsOther = 0;
     } n;
     // The cap's window (FrameGenPolicy.h ChoosePace).
@@ -207,7 +208,9 @@ const char* ThreadLabel(DWORD thread) {
 }
 
 // The game's frame-generation configure call: logged, and in VR held in pass-through.
-// Returns the description to send on (the game's own, or `copy`).
+// Returns the description to send on (the game's own, or `copy`), or null in VR for a call that
+// does not read as AMD's layout: it is not sent on (FrameGenPolicy.h Decide), so the proxy keeps
+// its last held-off configure and never makes frames.
 const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::ConfigureDescFrameGen* copy) {
     const auto* d = reinterpret_cast<const framegen::ConfigureDescFrameGen*>(desc);
     const framegen::Decision decision = framegen::Decide(g_vr, desc, d);
@@ -218,7 +221,7 @@ const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::Configur
                        decision.verdict == framegen::Verdict::AlreadyOff ||
                        decision.verdict == framegen::Verdict::Flat;
     const bool on = known && d->frameGenerationEnabled != 0;
-    bool first = false, changed = false, hold = false;
+    bool first = false, changed = false, hold = false, oddRect = false;
     const char* why = nullptr;
     {
         std::lock_guard lock(g_fg.lock);
@@ -228,6 +231,11 @@ const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::Configur
         if (known) g_fg.gameOn = on;
         g_fg.seen = true;
         ++g_fg.n.configures;
+        if (decision.oddRect) {
+            ++g_fg.n.oddRect;
+            oddRect = !g_fg.loggedOddRect;
+            g_fg.loggedOddRect = true;
+        }
         ++g_fg.windowConfigures;
         switch (decision.verdict) {
             case framegen::Verdict::HoldOff:
@@ -265,14 +273,25 @@ const ffx::Header* FrameGenConfigure(const ffx::Header* desc, framegen::Configur
     }
     if (changed) Log("framegen: the game turned its frame generation %s (thread %lu)", on ? "ON" : "off", thread);
     if (hold) Log("framegen: the game's frame generation is ON; the mod keeps it in passthrough in VR");
-    if (why) {
-        Log("framegen: a frame-generation configure call was LEFT ALONE: %s. Frame generation may make "
-            "frames in VR: turn it off in the game's menu (Settings, Graphics)", why);
+    if (oddRect) {
+        const framegen::Rect2D& r = d->generationRect;
+        Log("framegen: the game's configure carries a generation rectangle that is not a picture's (left %d, "
+            "top %d, %dx%d, frame %llu, async %u, flags 0x%X, swapchain %p): the rest is AMD's layout, so it is "
+            "still %s; the copy sends the rectangle empty",
+            r.left, r.top, r.width, r.height, static_cast<unsigned long long>(d->frameID), d->allowAsyncWorkloads,
+            d->flags, d->swapChain,
+            decision.verdict == framegen::Verdict::HoldOff ? "held off in VR" : "sent on (frame generation off)");
     }
-    if (decision.verdict == framegen::Verdict::HoldOff) {
+    if (why) {
+        Log("framegen: a frame-generation configure call was NOT READ and NOT SENT ON: %s. AMD's proxy keeps "
+            "its last configure (held off, or none: passthrough), so frame generation stays off in VR", why);
+    }
+    if (decision.verdict == framegen::Verdict::HoldOff ||
+        (decision.verdict == framegen::Verdict::AlreadyOff && decision.oddRect)) {
         *copy = framegen::HeldOff(*d);
         return &copy->header;
     }
+    if (decision.verdict == framegen::Verdict::Unknown) return nullptr;
     return desc;
 }
 
@@ -359,6 +378,18 @@ ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void*
                 "%ux%u, format %u, flags 0x%X",
                 fgName, static_cast<unsigned>(result), thread, fg->displaySize.width, fg->displaySize.height,
                 fg->maxRenderSize.width, fg->maxRenderSize.height, fg->backBufferFormat, fg->flags);
+            // Which frame generation the driver gave the game (FSR 3.1's, or the driver's FSR 4).
+            if (result == ffx::kOk && g_query && context && *context) {
+                ffx::QueryGetProviderVersion query{};
+                query.header.type = ffx::kQueryGetProviderVersion;
+                if (g_query(context, &query.header) == ffx::kOk && query.versionName) {
+                    char name[64]{};
+                    strncpy_s(name, query.versionName, _TRUNCATE);
+                    Log("framegen: the game's frame generation is %s (provider 0x%llX)%s", name,
+                        static_cast<unsigned long long>(query.versionId),
+                        name[0] == '4' ? ": FSR 4 from the driver" : ": FSR 3.1's");
+                }
+            }
         } else if ((desc->type & ffx::kEffectMask) == framegen::kEffectSwapchain) {
             // Each of the three swapchain descriptions has the swapchain's out pointer first.
             struct SwapchainOut {
@@ -441,6 +472,7 @@ ffx::ReturnCode HookConfigure(ffx::Context* context, const ffx::Header* desc) {
         framegen::ConfigureDescFrameGen copy;
         const ffx::Header* send = FrameGenConfigure(desc, &copy);
         PaceOnGameThread();
+        if (!send) return ffx::kOk;  // VR, not read: not sent on (FrameGenConfigure)
         return g_configure(context, send);
     }
     const ffx::ReturnCode result = g_configure(context, desc);
@@ -843,9 +875,10 @@ bool NotePresent() {
     }
     if (report) {
         const double perFrame = n.configures ? static_cast<double>(n.presents) / n.configures : 0.0;
-        Log("framegen: 5 s: %d configure calls (%d held off, %d already off, %d left alone); %d presents "
-            "(%d on the game's thread, %d on another); %.2f presents a game frame%s; the cap waits %s",
-            n.configures, n.held, n.alreadyOff, n.leftAlone, n.presents, n.presentsGame, n.presentsOther,
+        Log("framegen: 5 s: %d configure calls (%d held off, %d already off, %d not read and not sent on, %d "
+            "with an odd rectangle); %d presents (%d on the game's thread, %d on another); %.2f presents a game "
+            "frame%s; the cap waits %s",
+            n.configures, n.held, n.alreadyOff, n.leftAlone, n.oddRect, n.presents, n.presentsGame, n.presentsOther,
             perFrame,
             perFrame > 1.5 ? " (MADE-UP FRAMES ARE COUNTED: frame generation is making frames)" : "",
             pace == framegen::PaceAt::GameThread ? "on the game's thread" : "at the present");

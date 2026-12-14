@@ -263,11 +263,19 @@ generation as it is):
   game's frame-generation configure call (`ffxConfigure`, type `0x00020002`) and sends it on in a
   copy with `frameGenerationEnabled = false`: AMD's documented passthrough, one present per game
   frame, the swapchain kept. Nothing in AMD's DLL is touched; the FSR 4 upgrade still applies.
-- **Only AMD's layout is touched** (`render/FrameGenPolicy.h` `Decide`): the type, the layout's
+- **Only AMD's layout is read** (`render/FrameGenPolicy.h` `Decide`): the type, the layout's
   offsets and size (static asserts against SDK 1.1.x), the three yes/no fields only 0 or 1, a
-  swapchain, flags in the low byte, a generation rectangle that is empty or a picture's.
-  Anything else goes on untouched with `framegen: a frame-generation configure call was LEFT
-  ALONE: <why>`, and the debug panel shows `Frame gen: ON (FSR FG), NOT held off` in red.
+  swapchain, flags in the low byte. The generation rectangle is only noted: after its first call
+  the game sends one that is not a picture's (2026-12-14, with the driver's FSR 4 frame
+  generation on); the call is still held off and the copy sends the rectangle empty
+  (`framegen: the game's configure carries a generation rectangle that is not a picture's (...)`).
+  A call that does not read as AMD's layout is NOT sent on in VR (`framegen: a frame-generation
+  configure call was NOT READ and NOT SENT ON: <why>`): AMD's proxy starts in passthrough and keeps
+  its last (held-off) configure, so it never makes frames in VR. The debug panel shows it in red.
+  Before 2026-12-14 such calls went on untouched, and the odd rectangle turned the game's frame
+  generation on in VR (2.00 presents a game frame, the eyes mixed).
+- **The launcher** writes `FrameGen=0` and `DLSSG=0` for every VR start (`FrameGenOffForVr`), but
+  the game's menu turns frame generation on live, so the hold-off is the guard while it runs.
 - **The cap paces the game.** Every present logs its thread (`present: the first present is on
   thread N (...)`, and when it changes). When the presents come from AMD's presenter and the
   game's configure call comes once per present (within 10% over 120 presents), the cap waits on
@@ -303,6 +311,10 @@ from the game's own motion vectors, not guessed between images).
   `amd_fidelityfx_dx12.dll` (the import table's original entry points, the same DLL and calls as
   the game, so the driver's FSR 4 / ML frame generation applies on a Radeon RX 9000). AMD's DLL
   is never patched. Each eye has its own history, and the eyes never mix.
+- **FSR 4 when the driver offers it.** Before the first context the mod lists the DLL's
+  frame-generation providers (`ffxQuery` GET_VERSIONS for the frame-generation create type) and
+  asks for the first FSR 4 one (`4.x`) with a chained OVERRIDE_VERSION; if that is not made, the
+  DLL's default. In VR it is the only frame generation: the game's own is held off (above).
 - **The game's own inputs, per eye.** At each of the game's FSR upscale dispatches that FSR per
   eye routes to an eye (`UpscaleGame.cpp` `RouteDispatch`), the mod copies that eye's motion
   vectors and depth on the game's command list (ring of 4, under the eye's ticket), with the
@@ -339,6 +351,9 @@ made frame for the whole pair's time).
 
 - `fsr framegen: fsr_framegen.txt is there (EXPERIMENTAL): ...`; `... but FSR per eye is not on`.
 - `fsr framegen: the first copy of the left eye's inputs recorded (...)`, on the game's thread.
+- `fsr framegen: frame-generation providers offered: <name (id), ...>; the FSR 4 one is asked for`
+  (or `no FSR 4 among them ...`), once; `framegen: the game's frame generation is X (provider ...)`
+  at the game's own context.
 - `fsr framegen: the left eye's frame-generation context made (0): display ..., render up to ...,
   format 10, flags 0x8 ...` and `fsr framegen: the left eye's frame generation is X (provider
   0x...): FSR 4 from the driver` (or `not FSR 4`), the same for the right eye.

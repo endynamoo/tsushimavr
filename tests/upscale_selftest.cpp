@@ -628,10 +628,32 @@ void TestFrameGen() {
     bad = d;
     bad.flags = 0x12345678u;
     Check("framegen: odd flags are left alone", fg::Decide(true, &bad.header, &bad).verdict == fg::Verdict::Unknown);
-    bad = d;
-    bad.generationRect = {-5, 0, 100, 100};
-    Check("framegen: a bad rectangle is left alone", fg::Decide(true, &bad.header, &bad).verdict == fg::Verdict::Unknown);
     Check("framegen: a reason is given", fg::Decide(true, &bad.header, &bad).why[0] != 0);
+    // fix/game-fg-holdoff: an odd rectangle (the game's calls after its first) is still held off,
+    // and the copy sends it empty; an already-off call with one too.
+    fg::ConfigureDescFrameGen odd = d;
+    odd.generationRect = {-5, 0, 100, 100};
+    const fg::Decision oddDecision = fg::Decide(true, &odd.header, &odd);
+    Check("framegen: an odd rectangle is still held off",
+          oddDecision.verdict == fg::Verdict::HoldOff && oddDecision.oddRect);
+    const fg::ConfigureDescFrameGen oddHeld = fg::HeldOff(odd);
+    Check("framegen: the odd rectangle goes empty in the copy",
+          oddHeld.frameGenerationEnabled == 0 && fg::RectEmpty(oddHeld.generationRect) && oddHeld.frameID == 77 &&
+              odd.generationRect.left == -5);
+    odd.generationRect = {0, 0, 0x7FFFFFFF, 0x7FFFFFFF};
+    Check("framegen: a huge rectangle is still held off", fg::Decide(true, &odd.header, &odd).verdict == fg::Verdict::HoldOff);
+    odd.frameGenerationEnabled = 0;
+    Check("framegen: already off with an odd rectangle",
+          fg::Decide(true, &odd.header, &odd).verdict == fg::Verdict::AlreadyOff && fg::Decide(true, &odd.header, &odd).oddRect);
+    Check("framegen: a picture's rectangle is not odd", !fg::Decide(true, &d.header, &d).oddRect);
+    Check("framegen: an odd rectangle in flat is untouched", fg::Decide(false, &odd.header, &odd).verdict == fg::Verdict::Flat);
+    // Our own per-eye frame generation: FSR 4 when offered.
+    const char* none[] = {"1.1.3", "1.1.2"};
+    const char* withFour[] = {"1.1.3", "4.0.1", "4.1.0"};
+    const char* tricky[] = {"40.0", nullptr, "4"};
+    Check("framegen: no FSR 4 offered", fg::PickFsr4(none, 2) == -1);
+    Check("framegen: the first FSR 4 offered", fg::PickFsr4(withFour, 3) == 1);
+    Check("framegen: names read safely", fg::PickFsr4(tricky, 3) == 2 && fg::PickFsr4(nullptr, 3) == -1);
     // Other calls are not frame generation's configure.
     ffx::Header other{ffx::kDispatchUpscale, nullptr};
     Check("framegen: an upscale call is not touched", fg::Decide(true, &other, nullptr).verdict == fg::Verdict::NotFrameGen);
