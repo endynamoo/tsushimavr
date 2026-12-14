@@ -66,7 +66,11 @@ struct Settings {
     float farLayer = 1.5f;    // the grass's far end (as alternate eyes)
     float bushes = 1.5f;  // every mesh's LOD (as alternate eyes)
     float shadows = 1.0f; // the sun's shadow distance, times the game's (alternate eyes: 2)
-    float nearShadows = 3.0f;  // the sun's near cascades, times the flat game's (kNearGame: as is)
+    // The sun's near cascades, times the flat game's (kNearGame: as is). The game's by default
+    // since 2026-12-14: with `near 3.75` the owner saw the left eye's soft tree shadows flicker
+    // every few seconds while walking, gone with `near game` (fix/ns-canopy-light); the scaled
+    // splits stay a word to try until the fit's stabilisation is made to follow them.
+    float nearShadows = kNearGame;
     float lod = 3.0f;     // native_stereo.txt's lod_scale= when that file does not say
 };
 

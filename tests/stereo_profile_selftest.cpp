@@ -37,8 +37,8 @@ bool Near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps;
 void Words() {
     Settings s = Parse(false, "grass 4");
     Check(!s.file && s.on && s.grass == 2.0f && s.flowers == 2.0f && s.farLayer == 1.5f &&
-              s.bushes == 1.5f && s.shadows == 1.0f && s.nearShadows == 3.0f && s.lod == 3.0f,
-          "no file: the defaults, in force");
+              s.bushes == 1.5f && s.shadows == 1.0f && s.nearShadows == kNearGame && s.lod == 3.0f,
+          "no file: the defaults, in force (near: the game's)");
     s = Parse(true, "");
     Check(s.file && s.on && s.grass == 2.0f, "an empty file: the defaults");
     s = Parse(true, "grass 3\nflowers=4\nFAR 2\nbushes 1\nshadows 1.5\nnear 2.5\nlod 2\n");
@@ -54,7 +54,7 @@ void Words() {
     s = Parse(true, "near off\n");
     Check(s.nearShadows == kNearGame, "near off is near game");
     s = Parse(true, "grass 9\nflowers 0\nnear 10\nlod 0.1\nshadows x\n");
-    Check(s.grass == 2.0f && s.flowers == 2.0f && s.nearShadows == 3.0f && s.lod == 3.0f &&
+    Check(s.grass == 2.0f && s.flowers == 2.0f && s.nearShadows == kNearGame && s.lod == 3.0f &&
               s.shadows == 1.0f,
           "out of range or not a number: the defaults");
     s = Parse(true, "# grass 4\ngrass 1.5 # a note\nnear 1\nnear 2\n");
