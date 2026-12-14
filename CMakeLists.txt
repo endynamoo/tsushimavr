@@ -935,7 +935,20 @@ set_target_properties(world_ui_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
-# Offline checks for sneaking: the crouch read from his hips and its keeper (src/game/Sneak.h).
+# Offline checks for the crouch's one decision: the player's own crouch, the tap, the game's
+# stand-ups, the blocks and the press at a run (src/game/Crouch.h). Run:
+#   build\bin\crouch_selftest.exe
+add_executable(crouch_selftest tests/crouch_selftest.cpp)
+target_include_directories(crouch_selftest PRIVATE src)
+target_compile_options(crouch_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(crouch_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(crouch_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for sneaking: the crouch read from his hips, sneak.txt and the noticing (src/game/Sneak.h).
 # Run:
 #   build\bin\sneak_selftest.exe
 add_executable(sneak_selftest tests/sneak_selftest.cpp)

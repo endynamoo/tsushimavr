@@ -36,6 +36,18 @@ void WantGait(bool want);
 // +0x94), read twice a second in Mushin's focus (or while WantGait); false (and 0) when not read.
 bool GaitSpeeds(float* run, float* sprint);
 
+// The crouch's probe (Crouch.h, docs/SNEAK.md "Finding the game's crouch"): what his walk/run and
+// hero skills say now, to find which of them is the game's crouch [to be seen live]. Any thread;
+// false when not read (not installed, no Jin, no walk/run skill).
+struct Stance {
+    uintptr_t set = 0;      // the walk/run skill's movement set [skill+0x80]
+    uint64_t setKey = 0;    // the hero skill's movement-set key [hero+0x670]
+    float speed[3] = {};    // the run, walk and sprint speeds (skill +0x8C, +0x90, +0x94)
+    int32_t subMode = -1;   // skill +0x60
+    int32_t ctlMode = -1;   // the hero skill's controller mode +0x658
+};
+bool StanceNow(Stance* out);
+
 // Any thread: the calling thread is inside Jin's own skill manager (its think or move walk) while
 // native is on. The move solve's turn sites use it (MoveSolveGame.cpp).
 bool InJinsScope();

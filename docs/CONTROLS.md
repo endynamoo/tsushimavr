@@ -20,7 +20,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Run | Press left stick in | L3 | Left, StickClick | - | On | Tested |
 | Jump, climb | A button | A | Right, A | - | On | Tested |
 | Interact | Y button | Y | Left, Y | - | On | Tested |
-| Crouch | Crouch, or tap right stick in (the tap toggles the game's crouch through its own pad object, no virtual pad; with the tanto in hand the tap is Kage-Kubi; with `chi_homura.txt` `gesture click` and the scabbard and the hilt gripped it is Chi-Homura) | B, crouches Jin (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
+| Crouch | Crouch for real, or tap right stick in (one decision: crouched when you crouch or after a tap, standing when you stand up or tap again; a tap while you are down stands the samurai up until you stand. Not with the katana drawn, in a fight, riding or in a scene: there the game's crouch button is the dodge, so the tap is refused and logged. With the tanto in hand the tap is Kage-Kubi; with `chi_homura.txt` `gesture click` and the scabbard and the hilt gripped it is Chi-Homura) | B, crouches the samurai (sneak.txt) | None, None | `no_leg_follow.txt` | On | New (the tap) |
 | D-pad | Hold R stick in, push L stick (the right stick held in, the left stick pushed up, down, left or right; on every controller, PSVR2 Sense too) | D-pad | Both, DPad | - | On | Tested |
 | Raiken | Fists at ribs, thumbs on rests (or, on controllers without one, resting on the sticks) | None | Both, GripTrigger | `raiken.txt` | On | New |
 | Ibuki | Fists at ribs, thumbs up (off the thumb rests, or, on controllers without one, off the sticks) | None | Both, GripTrigger | `ibuki.txt` | On | New |
@@ -176,7 +176,7 @@ Not done: the clips themselves (none recorded yet; CONTROL-CLIPS.md lists them),
 5. **Gourd and quiver are both at the right hip** in the code (GourdFirst decides by distance). Decided: gourd at the right thigh, quiver at the lower back; not built, so the page marks Take gourd and Take arrow "Changing soon".
 6. **Heavy swing (Y), blade wipe, bow, reins mount/steer/gallop/let go, calibration prompt** are on by default but not confirmed in the headset: marked New.
 7. **Y still mounts** as in the game, besides the reins.
-8. Crouching only lowers Jin's body (no game crouch/stealth): is that the wanted message?
+8. ~~Crouching only lowers the body~~ Crouching for real crouches the samurai in the game too (docs/SNEAK.md "The crouch, one decision"). Open: with the katana drawn the crouch is refused (the game's button is the dodge); should a crouch put the katana away first?
 9. Sheathe 'replaces D-pad right' only in effect: the mod never asks the game to put the sword away.
 10. Physical dodge (COMBAT-DESIGN 2.5) is not built: dodge is still B.
 11. **Menu tabs with the sword known**: the left grip is kept from the game while the mod knows the sword (drawn or put away), so L1 may not change tabs in the pause menu then (COMBAT-DESIGN.md 2.8 test 6). The page still says "Tabs: Grips".

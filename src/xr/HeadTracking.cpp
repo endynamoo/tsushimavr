@@ -74,6 +74,7 @@
 #include "game/MushinGame.h"
 #include "game/MushinLocoGame.h"
 #include "game/RoomMove.h"
+#include "game/Crouch.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
 #include "game/Clash.h"
@@ -152,8 +153,8 @@ void CastGhostHost();
 namespace tsv::xr {
 namespace {
 
-// The crouch tap at a run (game/Sneak.h RunCrouch, bout 230): the run ends first.
-sneak::RunCrouch g_runCrouch;
+// The crouch's press (game/Crouch.h Presser, bout 230): at a run the run ends first.
+crouch::Presser g_crouchPresser;
 
 std::atomic<bool> g_running{false};
 std::atomic<bool> g_active{false};
@@ -5782,27 +5783,26 @@ void PollActions(XrTime time) {
             g_rideAimTick.store(0, std::memory_order_release);
         }
     }
-    // The right stick click's tap (the owner, 2026-12-06): the game's crouch, toggled through
-    // the game's own pad object (input::ToggleCrouch), never R3. Whose the tap is, is decided in
-    // one place (R3Tap.h): Chi-Homura's grip first (ChiHomuraGame.h); then Kage-Kubi may take it
-    // (the tanto in the right hand or at the hip): the pose job looks for its target and gives it
-    // back to the crouch when there is none (kagekubi::TakeCrouchBack, the next update); else
-    // the crouch at once. The hold (recenter) and the hold with the left stick (the D-pad) are
-    // StickShift's, as before.
+    // The right stick click's tap (the owner, 2026-12-06): the crouch's. Whose the tap is, is
+    // decided in one place (R3Tap.h): Chi-Homura's grip first (ChiHomuraGame.h); then Kage-Kubi
+    // may take it (the tanto in the right hand or at the hip): the pose job looks for its target
+    // and gives it back to the crouch when there is none (kagekubi::TakeCrouchBack, the next
+    // update). A crouch tap goes to the crouch's one decision (game/Crouch.h, run on each image of
+    // Jin: CameraProbe.cpp KeepCrouch), which asks for a press of the game's toggle here when what
+    // is wanted and what the game has differ (sneak::TakePress). The hold (recenter) and the hold
+    // with the left stick (the D-pad) are StickShift's, as before.
     {
         static bool r3Was = false;
-        const auto crouchTap = [&]() {
-            const float speed = roommove::JinSpeed();
-            const int crouched = sneak::CrouchRead();
-            const sneak::RunCrouchEvent e = g_runCrouch.Tap(sneak::RunCrouchOn(), speed, crouched);
-            if (e == sneak::RunCrouchEvent::PressNow) {
-                input::ToggleCrouch();
-            } else {
-                // Bout 230 (Sneak.h RunCrouch): at a run the game makes the crouch press a
-                // quick dip and runs on; the run ends first, with the stick let go.
-                Log("crouch: %s (%.0f cm/s, the stick %.2f, the crouch read %d)",
-                    sneak::RunCrouchName(e), speed, std::hypot(left.x, left.y), crouched);
+        const auto crouchTap = [&](const char* who) {
+            if (sneak::DecisionFresh()) {
+                sneak::PostTap();
+                return;
             }
+            // No image of Jin lately (a load, a menu, the view off): the decision cannot run, so
+            // the tap presses the game's toggle itself, as before.
+            Log("crouch: %s: the decision has not run for 0.5 s: the game's toggle pressed at once",
+                who);
+            input::ToggleCrouch();
         };
         if (shift.r3 && !r3Was) {
             r3tap::Why why = r3tap::Why::Ask;
@@ -5813,39 +5813,37 @@ void PollActions(XrTime time) {
                 Log("r3: %s: decided on the next image", r3tap::WhyText(why));
             } else {
                 Log("r3: crouch (%s)", r3tap::WhyText(why));
-                crouchTap();
+                crouchTap("the right stick click's tap");
             }
         }
         if (kagekubi::TakeCrouchBack()) {
-            crouchTap();  // the pose job's "r3: crouch (...)" says why
-        }
-        if (sneak::TakeTapRequest()) {
-            crouchTap();  // the player's own crouch at a run (CameraProbe.cpp KeepCrouch)
+            crouchTap("Kage-Kubi's tap with no target");  // the pose job's "r3: crouch (...)"
         }
         r3Was = shift.r3;
         {
-            static uint64_t runCrouchTick = 0;
+            static uint64_t pressTick = 0;
             const uint64_t tick = GetTickCount64();
-            const float dt = runCrouchTick == 0 ? 0.0f
-                                                : static_cast<float>(tick - runCrouchTick) / 1000.0f;
-            runCrouchTick = tick;
+            const float dt = pressTick == 0 ? 0.0f : static_cast<float>(tick - pressTick) / 1000.0f;
+            pressTick = tick;
             const float speed = roommove::JinSpeed();
+            const int asked = sneak::TakePress();
+            if (asked != 0) {
+                const crouch::Act act = asked == 1 ? crouch::Act::Crouch : crouch::Act::Stand;
+                const crouch::Press p = g_crouchPresser.Ask(act, speed, sneak::RunCrouchOn());
+                if (p == crouch::Press::Now) input::ToggleCrouch();
+                if (p != crouch::Press::None) {
+                    Log("crouch: the press to %s: %s (%.0f cm/s, the stick %.2f)",
+                        crouch::ActName(act), crouch::PressName(p), speed,
+                        std::hypot(left.x, left.y));
+                }
+            }
             bool letGo = false;
-            const sneak::RunCrouchEvent e =
-                g_runCrouch.Update(dt, speed, sneak::CrouchRead(), &letGo, sneak::HipsRead());
-            if (e == sneak::RunCrouchEvent::Retry) {
-                Log("crouch: %s (%.2f s after the press, %.0f cm/s, hips %.0f cm up)",
-                    sneak::RunCrouchName(e), sneak::kWatch, speed, sneak::HipsRead());
-                input::ToggleCrouch(true);
-            } else if (e == sneak::RunCrouchEvent::PressStopped) {
-                Log("crouch: %s after %.0f ms with the stick let go (%.0f cm/s now%s)",
-                    sneak::RunCrouchName(e), g_runCrouch.stopped() * 1000.0f, speed,
-                    g_runCrouch.retried() ? ", the second try" : "");
+            if (g_crouchPresser.Update(dt, speed, &letGo) == crouch::Press::AfterStop) {
+                Log("crouch: the press to crouch: %s after %.0f ms with the stick let go (%.0f "
+                    "cm/s now)",
+                    crouch::PressName(crouch::Press::AfterStop),
+                    g_crouchPresser.stopped() * 1000.0f, speed);
                 input::ToggleCrouch();
-            } else if (e != sneak::RunCrouchEvent::None) {
-                Log("crouch: %s (%.2f s after the press, %.0f cm/s, the stick %.2f)",
-                    sneak::RunCrouchName(e), g_runCrouch.at(), speed,
-                    std::hypot(left.x, left.y));
             }
             if (letGo) {
                 pad.leftStickX = 0.0f;

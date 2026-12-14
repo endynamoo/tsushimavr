@@ -1,13 +1,76 @@
 # Sneaking
 
-> **Status (2026-12-10):** ✅ confirmed in the headset (README: crouching for real crouches Jin; a crouched Jin is noticed at half speed).
+> **Status (2026-12-14):** the crouch rebuilt as one decision (below): not yet tested in the headset. The noticing as before.
 
 The owner, 2026-12-04 (bout 174): "It's rough trying to sneak. I hit the crouch button, but I
 still get detected like I'm not crouching. Adjust it so it's easier to sneak."
 
-Code: `src/game/Sneak.h` (header only: the crouch from his hips, the keeper, `sneak.txt`),
-`src/game/CameraProbe.cpp KeepCrouch` (each pose of Jin), `src/xr/ViGEmGamepad.cpp
-LastStandButton`, `src/game/RoomMove.cpp GameFight`. Test: `build\bin\sneak_selftest.exe`.
+Code: `src/game/Crouch.h` (header only: the player's own crouch, the one decision, the press at
+a run), `src/game/Sneak.h` (header only: the crouch from the hips, `sneak.txt`, the noticing),
+`src/game/CameraProbe.cpp KeepCrouch` (each image of the samurai), `src/xr/HeadTracking.cpp`
+(the right stick click's tap, the press), `src/xr/ViGEmGamepad.cpp ToggleCrouch`. Tests:
+`build\bin\crouch_selftest.exe`, `build\bin\sneak_selftest.exe`.
+
+## The crouch, one decision (2026-12-14)
+
+The owner: "We need to rebuild sneaking and fix the crouch. Crouch first." The PSVR2 video: "I
+can't grab the crouch, I have to physically crouch."
+
+**What the logs of 2026-12-14 showed.** Four things pressed the game's crouch toggle, each on its
+own reading of a crouch the mod cannot see (the game's crouch flag is not found yet; it was
+guessed from the hips):
+
+- The hips read "the game's crouch ON" and "off" every second during a standing walk with the
+  katana out (hips 76 to 84 cm at 57 to 262 cm/s, 14:19:13 to 14:21:11): the crouch-walk band
+  (75 to 86 cm at 40 to 280 cm/s) was also the katana's walk.
+- So the keeper "put back" a crouch that never was, in a fight whose fight flag was clear (an
+  enemy attacking, the katana in hand, 14:22:50.482): it let go of the move stick for 344 ms and
+  pressed B, which the game took as a dodge.
+- The keeper's three B presses for the player's own crouch (13:50:57 to 58) each became the
+  katana's dodge asks (reason 117), never a crouch; then it gave up.
+- No right stick click tap reached the crouch in today's ten logs.
+
+**Now.** One decision (`Crouch.h Decision`) says whether the samurai should be crouched, and the
+game's toggle is pressed only when that and what the game has differ:
+
+- **Wanted** = the tap's toggle, or the player's own crouch (unless a tap stood the samurai up
+  while the player stayed down: held off until the player stands up).
+- **The player's own crouch** (`Crouch.h Body`): the head over the floor against the player's
+  standing height, learnt as the highest the head has been lately (it rises in 0.5 s, and only
+  follows down after 20 s lower: a sitting player, or a new floor after a recalibration). Down
+  at `body_ratio` of it (0.8: 33 cm for a 165 cm eye) for 0.25 s; up again under 0.6 of that
+  for 0.35 s. No floor from the runtime: the legs' drop against `body_drop`.
+- **What the game has** is believed: each press flips it; a plain hips reading (still at or
+  under 75 cm, standing over 86, or a run's speed) corrects it. Between the lines (a walk, the
+  crouch-walk, the katana's stance) it stays as believed. A crouch the hips read that nobody
+  pressed (no press, no B) is never stood up and never put back.
+- **The game's stand-ups are respected:** a stand-up within 1 s of a button (a jump, a sprint,
+  an attack) is the player's choice: the toggle is cleared. A stand-up with no button is put back
+  once (`keep 1`). The player's own B that crouches the samurai becomes the toggle.
+- **Never pressed** in a fight (the game's flag, or an enemy attacked lately), with the katana
+  drawn (the game's button is the dodge then), riding or in a scene: the tap is refused and
+  logged, and the toggle is forgotten. In a game move, a finisher or the air it waits.
+- **A press that does not take** (the hips plainly the other way 2 s later) is pressed again, at
+  most three times until something new is asked.
+- **At a run** (`Crouch.h Presser`, `run_crouch 1`): the move stick is let go until the samurai
+  slows to 150 cm/s (0.2 to 0.7 s), then the crouch is pressed. A stand-up asked meanwhile
+  cancels both.
+
+The log: `crouch: the player CROUCHES (...)`, `crouch: the tap: crouch (want CROUCHED: ...)`,
+`crouch: PRESS to crouch (try 1, ...)`, `crouch: the game's toggle pressed: crouch ON (...)`,
+`crouch: the press took`, `crouch: the tap is refused: the katana is drawn (...)`, `crouch: the
+hips read CROUCHED|standing (...)`, and every 10 s `crouch: want ...; the game's crouch believed
+...; blocked by ...`.
+
+**Finding the game's crouch (the probe).** Each change of the walk/run skill's movement set, the
+hero skill's movement-set key (`+0x670`) or its controller mode (`+0x658`) is logged as `crouch
+probe: the movement set ... (key ...), controller mode ..., speeds .../.../... cm/s` with the
+belief and the hips. The crouch is expected to choose its own movement set (the crouch-walk's
+slower clips) [to be seen live]; once a headset session shows one that comes and goes only with
+the crouch, the decision reads it instead of the hips.
+
+For the sneaking rebuild: `Crouch.h Decision` has `want()` (crouched wanted), `belief()` (the
+game's crouch as believed) and `block()`; `sneak::CrouchRead()` gives the belief to any thread.
 
 ## What bout 174 says
 
