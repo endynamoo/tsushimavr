@@ -125,6 +125,7 @@ add_library(tsushimavr SHARED
     src/game/StereoPerfGame.cpp
     src/game/StereoProfileGame.cpp
     src/game/StereoArtifactsGame.cpp
+    src/game/StereoPassCutGame.cpp
     src/game/ChallengeGame.cpp
     src/game/MoreAttackers.cpp
     src/game/RescueGame.cpp
@@ -1601,6 +1602,11 @@ tsv_selftest(stereo_finish_selftest)
 # the places on the game's exe when it is there (refused on a copy with a byte changed). Run:
 #   build\bin\stereo_artifacts_selftest.exe
 tsv_selftest(stereo_artifacts_selftest)
+# Offline checks for native stereo's narrowed camera cut (src/game/StereoPassCut.h,
+# docs/NATIVE-STEREO.md B13-cut; header only): cut_pass='s parsing, the flags and registers a
+# hidden reader gets, and every reader's bytes on the game's exe when it is there. Run:
+#   build\bin\stereo_pass_cut_selftest.exe
+tsv_selftest(stereo_pass_cut_selftest)
 # Offline checks for native stereo's workstream B (src/game/StereoGeometry.h, docs/NATIVE-STEREO.md
 # B12-B; header only): its words, the sky query's places on a made image and on the game's exe
 # when it is there, the fold given back to the sun's quad, each eye's off-axis frustum made from

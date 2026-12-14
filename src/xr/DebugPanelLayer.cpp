@@ -87,6 +87,11 @@ Alert g_alert;                          // under g_alertLock
 std::atomic<uint32_t> g_alertSeq{0};    // g_alert.seq, read without the lock
 std::atomic<uint64_t> g_alertShownMs{0};
 std::atomic<uint32_t> g_alertDrawnSeen{0};  // g_alertDrawn, for AlertShownMs on any thread
+// The last alert whose time is over (or ClearAlert'ed): never shown again. Without it, the panel
+// going back to its own text (or the layer hidden) set g_alertDrawn to 0, AlertWanted saw the
+// same alert as new, and it came back every few seconds (2026-12-14, "NATIVE STEREO: TRYING
+// AGAIN" after the crash guard had passed).
+std::atomic<uint32_t> g_alertDone{0};
 uint32_t g_alertDrawn = 0;    // XR thread: the alert the swapchain's image holds (0: the panel)
 uint64_t g_alertFirstUs = 0;  // XR thread: when it was first in the headset
 uint64_t g_alertMs = 0;       // XR thread: its time (g_alert.ms when drawn)
@@ -125,9 +130,11 @@ bool BannerWanted() {
 // XR thread: an alert to show now (asked, and not yet shown for its time).
 bool AlertWanted() {
     const uint32_t seq = g_alertSeq.load(std::memory_order_acquire);
-    if (seq == 0) return false;
+    if (seq == 0 || seq == g_alertDone.load(std::memory_order_acquire)) return false;
     if (seq != g_alertDrawn) return true;
-    return g_alertMs == 0 || g_alertShownMs.load(std::memory_order_relaxed) < g_alertMs;
+    if (g_alertMs == 0 || g_alertShownMs.load(std::memory_order_relaxed) < g_alertMs) return true;
+    g_alertDone.store(seq, std::memory_order_release);  // its time is over: once per ShowAlert
+    return false;
 }
 
 bool FourBytes(DXGI_FORMAT f) {
@@ -689,6 +696,14 @@ bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitc
     g_bannerPendingKeep.store(true, std::memory_order_release);
     g_bannerSeq.store(g_banner.seq, std::memory_order_release);
     return true;
+}
+
+void ClearAlert(const std::string& title) {
+    std::lock_guard lock(g_alertLock);
+    if (g_alert.seq == 0 || g_alert.title != title) return;
+    if (g_alertDone.exchange(g_alert.seq, std::memory_order_acq_rel) != g_alert.seq) {
+        Log("debug panel: the alert cleared: %s", title.c_str());
+    }
 }
 
 uint64_t AlertShownMs() {
