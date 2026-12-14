@@ -1810,6 +1810,145 @@ Send the log; the lines: `B12-F words`, `B12-F 10 s:` (left and right about equa
 `reading p` about equal to right, `without it` and `not a pair's` near 0), `second render 10 s:`.
 If 1 helped, `lod_eye=right` can become the default.
 
+## B13-perf. The frame rate: where a pair's time goes (2026-12-14, `shadow_all=`, `perf_log=`)
+
+The owner (2026-12-14): native stereo measured about 39 pairs/s at the headset's full size
+(Window mode, `resolution.txt` `eye`) against about 55 at 1440p; "optimise it". The rule stands:
+nothing lowers the headset's rate, no dynamic caps or backoffs, and nothing changes what an eye
+sees without its own word. Code: `src/game/StereoPerf.h` (pure, `stereo_perf_selftest`),
+`src/game/StereoPerfGame.cpp`, the call sites marked `B13` in `SyncStereoGame.cpp`, and a
+present timer in `platform/Probe.cpp` (`SetPresentTimer`; null unless native stereo is `on`
+with its calls found). **Not tried in the headset.**
+
+### What the logs already say (the owner's runs, 2026-12-12/13, RX 9070 XT, 72 Hz)
+
+From `sync stereo: second render 10 s:` (the second render's time is its calls on the game's
+thread; a pair is the whole tick, since each tick is one pair):
+
+| Eye size (`resolution.txt`) | Pixels an eye | Pairs/s | A pair | Second render | First half (simulation + left eye) |
+|---|---|---|---|---|---|
+| 2560x1440 (the game's own) | 3.7 M | 50-60 | 17-20 ms | 8-9 ms | 9-11 ms |
+| 2688x2880 (`eye 100`) | 7.7 M | 38.6-39.0, steady for minutes | 25.8 ms | 12.9-13.2 ms | 12.8 ms |
+| 2960x3168 (`eye 110`) | 9.4 M | 25-36 (as the scene changed) | 28-40 ms | 13-20 ms | 14-20 ms |
+| 3496x3744 (`eye 130`) | 13.1 M | 15-29 | 34-65 ms | 17-21 ms | about the same |
+
+- **The two renders cost the same**, and a render grows with its pixels: a line through the
+  first two rows gives about **3.5-4 ms a render that does not depend on the size, plus about
+  1.2 ms a million pixels** [estimate: two sizes, one scene each]. At 2688x2880 that is about
+  4 + 9.3 ms an eye: roughly 70% of a pair is each eye's own pixels.
+- **Not the waits we added**: `jobs waited for` is 0.00 ms in every line, `gpu_wait=0` (no
+  fence wait), `skin_wait=0`, no skipped second renders; the cap's `waited=0.00 ms` (the pairs
+  are below the headset's rate, so `pace=pair` never sleeps). The steadiness at 100% (38.8 to
+  0.3 over minutes) looks like the GPU holding the pace [our reading, not measured until now].
+- **Where the game's thread blocks is not in the tick's own calls** [static, our disassembly of
+  v1053.9.1110.1020]: following the direct calls of frame begin (`+0x577A80`), frame end
+  (`+0x577980`) and the render half, the only waits are an input poll with a zero timeout
+  (`+0x419FB0` under `+0x4F8130`) and what reads as the CRT's static-init guard (`+0xD1A940`); so a GPU wait,
+  if there is one, is behind a virtual call (the device or the driver) or a spin. The B13 line
+  below times each call to find it.
+- **The shared (eye-independent) part is small and known in one place**: the sun's four
+  cascades and frame view's three other shadow views are fitted once for both eyes already
+  (`cascades=left`, B10: `0 with a fit that differed` in nearly every 10 s line) but drawn twice;
+  the particles' step is already run once a pair (`particles=0`, B5). Everything else in the
+  render half reads the eye's camera (culling, the occlusion, LOD, fog rays, the per-pixel
+  passes) and must run per eye.
+
+So at the headset's size the big lever is fewer pixels per eye (the FSR per eye of
+`fix/ns-fsr`), not sharing; sharing can take the shadow passes off the right eye. **90 Hz needs
+11.1 ms a pair**: by the estimate above, 2 x 4 ms of the fixed part leaves 3.1 ms for both eyes'
+pixels, about 1.3 M pixels an eye. It is out of reach at 2688x2880 by sharing alone; it needs the
+upscaler and a smaller fixed part (which the new line measures).
+
+### Budget (estimated, 2688x2880, one pair)
+
+| Part | Now | With `shadow_maps=left` | With `shadow_all=1` | How sure |
+|---|---|---|---|---|
+| Left eye's pixels | ~9.3 ms | same | same | estimate (two sizes) |
+| Right eye's pixels | ~9.3 ms | same | same | estimate |
+| Left render, size-independent (CPU half, shadows, compute) | ~3.5-4 ms | same | same | estimate |
+| Right render, size-independent | ~3.5-4 ms | -0.7 to -1.5 ms | -1 to -2 ms | guess (shadow passes' share not measured) |
+| A pair | 25.8 ms (38.8/s) | ~24.3-25.1 (40-41/s) | ~23.8-24.8 (40-42/s) | |
+| At 1440p | 17-18 ms (55-58/s) | ~16-17 (59-62/s) | ~15.5-17 (59-64/s) | |
+
+The guesses become numbers with the headset test below: `B13 10 s:` gives the right image's GPU
+time and the second render's calls before and after each word.
+
+### What is new
+
+**The 10 s line (always while `on` runs; `perf_log=0` leaves it out).** Two lines after
+`second render 10 s:`:
+
+```
+sync stereo: B13 10 s: N ticks with a second render: a pair every P ms (worst W) = R pairs/s;
+  the game's thread: first half (simulation + left eye) F ms, second render S ms (its calls C,
+  our own work around them O, the checks before K, the hook before H); its steps (ms a render):
+  <the six slowest calls by name and their average>
+sync stereo: B13 10 s: M presents (X in the second render, G on the game's thread): the mod's
+  present work A ms, Present itself B ms (worst B2); the GPU behind at Q% of them (done L ms
+  after the present on average, worst L2): while behind, the GPU took GL ms a left image (n) and
+  GR ms a right image (m), so the GPU alone allows Z pairs/s; held back by <the GPU | the game's
+  thread | both by turns>
+```
+
+- Each of the second render's calls is timed (two clock reads a call, about 60 calls). The
+  slowest six show where its time goes: a call that waits for the GPU (frame begin's device
+  frame, frame end's submit, the jobs' wait, step 46) shows its wait there; a CPU-heavy one
+  (frame view, the renderables, the view constants) its work.
+- **The GPU, without a GPU profiler**: just after each real Present returns, the presenting
+  thread signals a fence of ours on the game's present queue (`probe::PresentQueue()`) and a
+  thread of ours notes when the GPU passes it. A present whose fence passes more than 1 ms after
+  the signal found the GPU still drawing (`behind`); between two such presents the GPU never ran
+  dry, so the time between them is the GPU's time for that image (left or right, by whether the
+  present came inside the second render). Behind at 80% or more of presents: the GPU holds the
+  pairs back; at 20% or less: the game's thread does.
+- `Present itself` is the swapchain's Present call; a long one means DXGI held the thread for a
+  free buffer (a GPU-bound sign). `the mod's present work` is our own (the capture copy, the
+  cap's wait, the head tracking's per-image work), paid twice a pair.
+- If presents are not on the game's thread (`G` 0), the left/right split is not reliable (the
+  total and the verdict are).
+
+**`shadow_all=1` (live, off by default):** frame view's four shadow views (the sun's
+`+0x33B2E80` and `+0x33C8370`, `+0x33B2C50`, `+0x33C8580`, SyncStereo.h `kShadowViews`) are
+left off the second render's list of views to draw, at the same place as B10's
+`shadow_maps=left` (`+0x5A07D0`): the right eye samples the maps the left eye drew a moment
+before. Only while `cascades=left` (the default) holds and the left render's fit of this tick
+was taken, that is while both eyes have one fit, so the maps are the ones the right eye would
+draw; otherwise they are drawn again (counted). Includes the sun's (as `shadow_maps=left`).
+**Not verified**: that the three other views draw into textures of their own that nothing
+redraws between the eyes (the sun's are two fixed textures, B10; the others were not followed),
+and that the right eye's lighting finds their matrices without their draw. If a shadow is
+missing, wrong or flickers in the right eye only, take the word out (live).
+
+**Log:** at start `sync stereo: B13 (frame rate): ... timed`, at the first present `B13: a fence
+on the game's present queue times the GPU`, at each change `sync stereo: B13 words: shadow_all=N
+(...), perf_log=N`; the cascades part of `second render 10 s:` ends with `shadow_all=N: K kept
+by it, D drawn again all the same (no one fit in that tick)`.
+
+`stereo_perf_selftest`: the words (defaults, case, comments, the last line wins, unknown values),
+shadow_all's rule (one fit, no left fit, cascades=each, another view), the steps' clock and its
+top list (ties by order), the tick window, the GPU window (GPU-bound with each eye's time,
+CPU-bound, both, too few presents, a window across the clear) and the pairs the GPU allows.
+
+### Headset test (2 minutes)
+
+`native_stereo.txt` as it is now (`on`, the B12 words), plus nothing. Start from the launcher at
+the size you play (`resolution.txt` `eye 100` is the reference), load a save outdoors in the sun
+near trees, stand still and look at the same view the whole time (the numbers compare only in
+one scene). Edit the file while playing (read within half a second); 30 s each step:
+
+1. **As it is.** Nothing to do: the log takes `B13 10 s:` (where the time goes, GPU or CPU).
+2. **Add `shadow_maps=left`.** Close one eye, then the other: the same leaf shadows in both
+   eyes, none missing in the right eye?
+3. **Add `shadow_all=1`.** The same check, and look at Jin's own shadow and a shadow indoors or
+   under a roof if one is near: anything missing, wrong or flickering in the right eye only?
+4. **Take both out** for the last 20 s (the A/B's other half).
+
+Send `tsushimavr.log`. The lines: `sync stereo: B13 10 s:` (two a window: the pairs/s, the
+slowest calls, the GPU's left and right times, held back by), `second render 10 s:` (`shadow_all=`
+counts, `sun maps left (N cascades not drawn again)`), `B13 words`, and any `FAULTED` or
+`NATIVE STEREO FAILED`. A step whose shadows look right and whose `GPU took ... a right image`
+drops becomes a default of `on` (it keeps its word); one that breaks a shadow stays off.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from
