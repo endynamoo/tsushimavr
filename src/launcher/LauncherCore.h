@@ -329,7 +329,7 @@ inline const std::vector<Choice>& FlatUiChoices() {
 #define TSV_NATIVE_STEREO_WORDS                                                                        \
     "own_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\n" \
     "pace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\nlod_eye=right\nnoise_hold=1\n" \
-    "occlusion_off=1\nhistory_cut=none\nfade_keep=1\ntile_left=0\n"
+    "occlusion_off=0\nhistory_cut=none\nfade_keep=1\ntile_left=0\n"
 
 // EXPERIMENTAL (the owner, 2026-12-12): a player's pick on the Graphics page (PlayerPickFiles),
 // marked with the test tube (U+1F9EA), with kNativeStereoNote under it.
