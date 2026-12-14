@@ -251,6 +251,27 @@ inline int ThumbRestIndex(bool exists, const std::string& text) {
     return static_cast<int>(thumbsense::ParsePick(exists, text));
 }
 
+// controller.txt (game/SenseControls.h, docs/PSVR2.md): the controllers. Auto (no file) looks for
+// PSVR2 in what the runtime says; Sense (PSVR2) turns the experimental Sense fixes on for them.
+inline const std::vector<Choice>& ControllerChoices() {
+    static const std::vector<Choice> all = {
+        {L"Auto", nullptr},
+        {L"Sense (PSVR2)", "sense\n"},
+    };
+    return all;
+}
+
+// handedness.txt (game/SenseControls.h): the hand that draws the katana from its scabbard. Auto
+// (no file) is whichever hand grips the hilt, or Right on PSVR2 Sense controllers.
+inline const std::vector<Choice>& HandednessChoices() {
+    static const std::vector<Choice> all = {
+        {L"Auto", nullptr},
+        {L"Right", "right\n"},
+        {L"Left", "left\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& AutoMountChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -882,6 +903,11 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"open_hand.txt", Kind::On, L"Empty hands are open", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"fingers.txt", Kind::On, L"Fingers get ready for surfaces", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"thumb_rest.txt", Kind::Choice, L"Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ThumbRestChoices()},
+        // PSVR2 (2026-12-14, docs/PSVR2.md): experimental, no PSVR2 in-house.
+        {Tab::Hands, L"controller.txt", Kind::Choice, L"\U0001F9EA Controller: Auto looks for PSVR2 Sense controllers; Sense (PSVR2) says they are. With Sense: a held sword's grip has a little margin, touch buzzes need a squeeze, and the right hand draws", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ControllerChoices()},
+        {Tab::Hands, L"handedness.txt", Kind::Choice, L"\U0001F9EA Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HandednessChoices()},
+        {Tab::Hands, L"no_sense_fixes.txt", Kind::Off, L"\U0001F9EA PSVR2 Sense fixes (with Sense controllers only)", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Hands, L"no_controls_card.txt", Kind::Off, L"The first-run controls card opens by itself once (Settings in the VR menu has it)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"back_slot.txt", Kind::Choice, L"Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &BackSlotChoices()},

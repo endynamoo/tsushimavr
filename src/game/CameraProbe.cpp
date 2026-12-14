@@ -147,6 +147,7 @@
 #include "game/NativeLegs.h"
 #include "game/NativePosture.h"
 #include "game/NativeDraw.h"
+#include "game/SenseControls.h"
 #include "game/NativeDrop.h"
 #include "game/LooseRescue.h"
 #include "game/NativeSword.h"
@@ -3067,7 +3068,23 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         // any right press while the tanto is out of its sheath and not lying where it fell: the
         // hands are exclusive (Tanto.h KatanaMayBeTaken, bout 164).
         static nativedraw::GripClaim claims[2];
-        const bool held = xr::GripHeld(side);
+        // PSVR2 Sense controllers (SenseControls.h KatanaGripGrace): a grip that holds the drawn
+        // katana lets go only once its squeeze has been under 0.2 for 120 ms. Others: as read.
+        static tsv::sense::KatanaGripGrace grace[2];
+        const bool katanaHere = xr::SenseFixes() && last.state == State::Held &&
+                                g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == side;
+        tsv::sense::KatanaGripGrace::Event graceEvent;
+        const bool held = grace[side].Update(xr::GripHeld(side), xr::GripValue(side), katanaHere, in.now,
+                                             &graceEvent);
+        if (graceEvent.letGo) {
+            Log("sense: the %s grip let go of the katana after %llu ms under half (its squeeze down to "
+                "%.2f): it drops as before",
+                dualwield::SideName(side), static_cast<unsigned long long>(graceEvent.ms), graceEvent.low);
+        } else if (graceEvent.back) {
+            Log("sense: the katana KEPT in the %s hand through a grip dip (%llu ms under half, its "
+                "squeeze down to %.2f): no drop",
+                dualwield::SideName(side), static_cast<unsigned long long>(graceEvent.ms), graceEvent.low);
+        }
         bool other = xr::GadgetHasGrip(side) ||
                      (side == 1 && (g_tantoClaim.load(std::memory_order_relaxed) ||
                                     g_tantoOut.load(std::memory_order_relaxed) ||
@@ -3430,9 +3447,19 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
             in.canPickUp = true;
             Log("pull: the LEFT hand pulls the katana (%.0f cm)", distance);
         }
-        // The left hand draws it from its scabbard: its press with its fist on the hilt.
+        // The left hand draws it from its scabbard: its press with its fist on the hilt. Not with
+        // handedness Right (handedness.txt, or Auto on PSVR2 Sense: SenseControls.h): the left
+        // press at the hip is the scabbard's then.
+        const auto drawHand = static_cast<tsv::sense::Hand>(xr::DrawHand());
         if (dual.on && dual.left && katanaSide == 1 && inScabbard && !last.hold[1] &&
-            !last.hold[0] && leftPressed && !rightOnSword && in.valid[0] && !realhit::JinIsDown()) {
+            !last.hold[0] && leftPressed && !rightOnSword && in.valid[0] && !realhit::JinIsDown() &&
+            !tsv::sense::LeftMayDraw(drawHand)) {
+            Log("dual: the left grip at the katana goes to the scabbard (handedness: the right hand "
+                "draws; handedness.txt)");
+        }
+        if (dual.on && dual.left && katanaSide == 1 && inScabbard && !last.hold[1] &&
+            !last.hold[0] && leftPressed && !rightOnSword && in.valid[0] && !realhit::JinIsDown() &&
+            tsv::sense::LeftMayDraw(drawHand)) {
             float frame[16], fist[3], local[3];
             float along = NAN, off = NAN;
             const float middle[3] = {0.0f, 0.0f, hilt::Middle(0.0f)};
@@ -3456,6 +3483,18 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                         "off its line: the scabbard's, not the hilt", along, off);
                 }
             }
+        }
+        // Handedness Left (handedness.txt): only the left hand draws, so the right grip does not
+        // take the hilt while the katana is in its scabbard and not held (with dual_wield.txt's
+        // left draw; without it the right hand is the only one that can).
+        if (!tsv::sense::RightMayDraw(drawHand) && dual.on && dual.left && katanaSide == 1 &&
+            inScabbard && !last.hold[1] && in.grip[1]) {
+            static uint64_t saidAt = 0;
+            if (in.now - saidAt >= 10000) {
+                saidAt = in.now;
+                Log("dual: the right grip does not draw the katana (handedness Left; each 10 s at most)");
+            }
+            in.grip[1] = false;
         }
         float hiltAt[3] = {NAN, NAN, NAN};
         if (in.bladeValid) {

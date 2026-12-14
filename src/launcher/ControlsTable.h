@@ -135,7 +135,7 @@ inline constexpr Control kControls[] = {
     // through its own pad object (input::ToggleCrouch), so the tap no longer passes R3.
     {Group::Basics, L"Crouch", L"Crouch, or tap right stick in", L"B, crouches Jin (sneak.txt)",
      Hand::None, Part::None, Spot::None, Motion::Crouch, L"no_leg_follow.txt", Status::New, Default::On, L"crouch.gif"},
-    {Group::Basics, L"D-pad", L"Hold right stick in, tilt left", L"D-pad",
+    {Group::Basics, L"D-pad", L"Hold R stick in, push L stick", L"D-pad",
      Hand::Both, Part::DPad, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},
     // Raiken (Raiken.h): Mushin for the fists.
     {Group::Basics, L"Raiken", L"Fists at ribs, thumbs on rests", L"None",

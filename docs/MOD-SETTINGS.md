@@ -103,6 +103,10 @@ removes all of these files.
 | `open_hand.txt` | on | Empty hands are open | empty file |
 | `fingers.txt` | on | Fingers get ready for surfaces | empty file |
 | `thumb_rest.txt` | choice | Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it. No file: Auto; `yes`: Yes; `no`: No (thumb on the stick) | - |
+| `controller.txt` | choice | 🧪 Controller: Auto looks for PSVR2 Sense controllers; Sense (PSVR2) says they are. With Sense: a held sword's grip has a little margin, touch buzzes need a squeeze, and the right hand draws. No file: Auto; `sense`: Sense (PSVR2) | - |
+| `handedness.txt` | choice | 🧪 Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2). No file: Auto; `right`: Right; `left`: Left | - |
+| `no_sense_fixes.txt` | off | 🧪 PSVR2 Sense fixes (with Sense controllers only) | - |
+| `no_controls_card.txt` | off | The first-run controls card opens by itself once (Settings in the VR menu has it) | - |
 | `map_scroll.txt` | choice | Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). No file: Off; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
 | `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | empty file |
 | `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again. No file: On; `off`: Off | empty file |

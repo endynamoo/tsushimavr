@@ -79,6 +79,8 @@
 #include "game/Clash.h"
 #include "game/HorseCall.h"
 #include "game/ThumbSense.h"
+#include "game/SenseControls.h"
+#include "game/ControlsCard.h"
 #include "game/DirectAsk.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
@@ -302,6 +304,12 @@ uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
 std::atomic<uint64_t> g_gripTick[2] = {0, 0};  // GetTickCount64 while held, or 0
 std::atomic<float> g_gripValue[2] = {0.0f, 0.0f};  // the squeeze as read (GripValue)
 std::atomic<uint64_t> g_gripValueTick[2] = {0, 0};   // when it was read
+std::atomic<float> g_triggerValue[2] = {0.0f, 0.0f};  // the trigger as read (the Sense touch gate)
+// PSVR2 Sense controllers (game/SenseControls.h, UpdateSense): the fixes act, and the hand the
+// katana's draw follows (sense::Hand as an int).
+std::atomic<bool> g_senseFixes{false};
+std::atomic<int> g_drawHand{static_cast<int>(tsv::sense::Hand::Either)};
+std::string g_boundSourceNames;  // the thumb sources' names, for Auto (XR thread)
 std::atomic<uint64_t> g_armSprintTick{0};       // GetTickCount64 while the arm sprint drives, or 0
 std::atomic<uint64_t> g_triggerTick[2] = {0, 0};  // the same for each trigger (pulled past half)
 // The fist gate (game/FistGate.h): the player's own grips for the fists (g_gripTick is the grip
@@ -328,6 +336,8 @@ std::atomic<uint64_t> g_thumbSensorTick{0};
 // Thumb sense (game/ThumbSense.h, thumb_rest.txt): each hand's thumb as the gestures read it
 // (the XR thread writes, each PollActions), and the left one for the challenge's thread.
 namespace thumbsense = tsv::thumbsense;
+namespace sense = tsv::sense;
+namespace controlscard = tsv::controlscard;
 thumbsense::Reading g_thumb[2];
 std::atomic<int> g_leftThumbDown{-1};
 std::atomic<bool> g_leftThumbOnStick{false};
@@ -718,7 +728,22 @@ void BuzzHands() {
     for (int hand = 0; hand < 2; ++hand) {
         const float strength = g_touchBuzz[hand].load(std::memory_order_relaxed);
         const uint64_t tick = g_touchBuzzTick[hand].load(std::memory_order_relaxed);
-        if (strength > 0.0f && now - tick <= 60 && now >= g_pulseEnd[hand]) {
+        // Sense controllers (SenseControls.h): only a hand that squeezes its grip or trigger.
+        const bool senseOn = g_senseFixes.load(std::memory_order_relaxed);
+        const bool allowed = sense::TouchBuzzAllowed(senseOn, g_gripValue[hand].load(std::memory_order_relaxed),
+                                                     g_triggerValue[hand].load(std::memory_order_relaxed));
+        if (strength > 0.0f && now - tick <= 60 && !allowed) {
+            static uint64_t heldBack[2] = {}, loggedAt = 0;
+            ++heldBack[hand];
+            if (now - loggedAt >= 10000) {
+                loggedAt = now;
+                Log("sense: touch buzzes held back (no grip or trigger at %.1f): %llu left, %llu right "
+                    "(each 10 s at most)",
+                    sense::kTouchSqueeze, static_cast<unsigned long long>(heldBack[0]),
+                    static_cast<unsigned long long>(heldBack[1]));
+            }
+        }
+        if (strength > 0.0f && now - tick <= 60 && allowed && now >= g_pulseEnd[hand]) {
             // Not PulseHand: a touch does not keep the others waiting.
             const haptics::Pulse p = haptics::Shape(haptics::Category::Contact,
                                                     std::min(1.0f, strength), 30000000,
@@ -1157,6 +1182,7 @@ void UpdateThumbSense(uint64_t now) {
         std::string restNames, stickNames;
         CountBoundSources(g_leftRestTouchAction, rest, &restNames);
         CountBoundSources(g_leftStickTouchAction, stick, &stickNames);
+        g_boundSourceNames = restNames + stickNames;  // Sense's Auto (UpdateSense)
         if (rest[0] != src.rest[0] || rest[1] != src.rest[1] || stick[0] != src.stick[0] ||
             stick[1] != src.stick[1]) {
             Log("thumb sense: bound to the thumb rest's touch: %s", restNames.empty() ? "nothing" : restNames.c_str());
@@ -3976,6 +4002,58 @@ void ReadControllerOverlay() {
     capture::SetControllerInputs(controlleroverlay::Pack(inputs));
 }
 
+// --- PSVR2 Sense controllers (game/SenseControls.h, docs/PSVR2.md) -----------------------------
+//
+// Every 2 s: controller.txt, handedness.txt and no_sense_fixes.txt, and Auto's look at the names
+// (the OpenXR system and runtime, the bound sources, resolution.txt's launcher pick). Publishes
+// whether the Sense fixes act (g_senseFixes) and the hand the draw follows (g_drawHand), and
+// logs each change in one line. EXPERIMENTAL: no PSVR2 in-house.
+void UpdateSense(uint64_t now) {
+    static uint64_t readAt = 0;
+    static int saidFixes = -1, saidHand = -1, saidSense = -1;
+    if (readAt != 0 && now - readAt < 2000) {
+        return;
+    }
+    readAt = now;
+    bool exists = false;
+    const std::string controllerText = switches::SwitchText(g_exeDir, sense::kControllerFile, &exists);
+    const sense::Pick pick = sense::ParsePick(exists, controllerText);
+    bool resolutionThere = false;
+    const std::string resolution = ReadSmallFile(g_exeDir + L"resolution.txt", &resolutionThere);
+    const char* why = "";
+    const bool detected = sense::DetectSense(g_xrSystemName, g_xrRuntimeName, g_boundSourceNames,
+                                             resolution, &why);
+    const bool isSense = pick == sense::Pick::Sense || detected;
+    const bool stopped = switches::SwitchOn(g_exeDir, sense::kNoFixesFile);
+    const bool fixes = isSense && !stopped;
+    bool handThere = false;
+    const std::string handText = switches::SwitchText(g_exeDir, sense::kHandednessFile, &handThere);
+    const sense::Hand handPick = sense::ParseHand(handThere, handText);
+    const sense::Hand hand = sense::Effective(handPick, fixes);
+    g_senseFixes.store(fixes, std::memory_order_relaxed);
+    g_drawHand.store(static_cast<int>(hand), std::memory_order_relaxed);
+    if (saidSense != (isSense ? 1 : 0) || saidFixes != (fixes ? 1 : 0)) {
+        saidSense = isSense ? 1 : 0;
+        saidFixes = fixes ? 1 : 0;
+        Log("sense: the controllers are %s (controller.txt %s; Auto: %s; system \"%s\"): the PSVR2 "
+            "fixes %s",
+            isSense ? "taken to be PSVR2 Sense controllers" : "not taken to be PSVR2 Sense controllers",
+            sense::PickName(pick), why, g_xrSystemName,
+            fixes ? "ACT (a held katana's grip lets go under 0.2 for 120 ms, touch buzzes need a squeeze, "
+                    "Auto handedness is Right)"
+            : isSense ? "do NOT act (no_sense_fixes.txt)"
+                      : "do not act (nothing changes)");
+    }
+    if (saidHand != static_cast<int>(hand)) {
+        saidHand = static_cast<int>(hand);
+        Log("sense: the katana's draw follows %s (handedness.txt %s%s)",
+            hand == sense::Hand::Right  ? "the right hand only: the left grip at the hip takes the scabbard"
+            : hand == sense::Hand::Left ? "the left hand only: the right grip does not take the hilt in its scabbard"
+                                        : "whichever hand grips the hilt, as before",
+            sense::HandName(handPick), handPick == sense::Hand::Auto && fixes ? ", Right on Sense" : "");
+    }
+}
+
 // --- The VR menu (game/VrMenu.h, docs/VR-MENU.md) ------------------------------------------
 //
 // The motion controls guide in front of the player: it opens by itself once (FirstOpen) or on a
@@ -4196,9 +4274,31 @@ vrmenu::Ray PointerRay(int hand, XrTime time) {
 
 bool g_guideAsk = false;  // the hand signs' "guide" spell: open the guide next frame
 
+// The first-run controls card (game/ControlsCard.h): shown on the Settings page while
+// g_cardShowing, by itself once or by the page's "First steps card" row.
+std::atomic<bool> g_cardShowing{false};
+std::atomic<bool> g_cardAsked{false};  // asked to open; not yet seen up
+
+// controls_card_seen=1 saved, the state file's other lines kept.
+void SaveCardSeen(const char* why) {
+    const std::wstring path = g_exeDir + vrmenu::kStateFile;
+    bool exists = false;
+    const std::string text = vrmenu::WithValue(ReadSmallFile(path, &exists), controlscard::kSeenKey, "1");
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    file << text;
+    Log("controls card: controls_card_seen=1 saved in tsushimavr_state.txt (%s)%s", why,
+        file ? "" : " (FAILED to write)");
+}
+
 // The in-game VR menu's Settings page (ingamemenu::AddPage): the switches that work in VR now.
 ingamemenu::PageContent InGameSettingsPage() {
     ingamemenu::PageContent page;
+    if (g_cardShowing.load(std::memory_order_relaxed)) {
+        page.title = controlscard::kTitle;
+        page.lines = controlscard::Lines(g_senseFixes.load(std::memory_order_relaxed));
+        page.rows.push_back({"card_done", controlscard::kRowDone, true, false, false});
+        return page;
+    }
     page.title = "Settings";
     page.lines.push_back("More settings: the launcher's Settings, and the Game menu's Options.");
     page.lines.push_back(ingamemenu::Current().mode == ingamemenu::ButtonMode::Vr
@@ -4206,6 +4306,7 @@ ingamemenu::PageContent InGameSettingsPage() {
                              : "Menu button: the game's START (menu_button.txt game).");
     page.rows.push_back({"guide", "Controls guide", true, false, false});
     page.rows.push_back({"debug", "Debug panel: show or hide", true, false, false});
+    page.rows.push_back({"card", controlscard::kRowShow, true, false, false});
     return page;
 }
 
@@ -4215,12 +4316,67 @@ bool InGameSettingsRow(const std::string& id, std::string* status) {
         ingamemenu::Close("Settings: the controls guide");
         return true;
     }
+    if (id == "card") {
+        g_cardShowing.store(true, std::memory_order_relaxed);
+        Log("controls card: shown again (Settings, First steps card)");
+        return true;
+    }
+    if (id == "card_done") {
+        g_cardShowing.store(false, std::memory_order_relaxed);
+        Log("controls card: Got it (back to Settings)");
+        return true;
+    }
     if (id == "debug") {
         debugpanellayer::ToggleShown();
         *status = "The debug panel is shown or hidden (both stick clicks do it too).";
         return true;
     }
     return false;
+}
+
+// The first-run controls card (game/ControlsCard.h): once, after 20 s of play with the hands free,
+// the in-game menu opens on the Settings page with the card up; controls_card_seen=1 is saved as
+// it is asked. The card goes back to Settings once the menu has been up and is closed.
+void UpdateControlsCard(vrmenu::Input& in, bool all, float dt) {
+    static bool read = false, seen = false;
+    static controlscard::FirstCard first;
+    if (!read) {
+        read = true;
+        bool exists = false;
+        seen = controlscard::SeenFromText(ReadSmallFile(g_exeDir + vrmenu::kStateFile, &exists));
+        const bool stopped = switches::SwitchOn(g_exeDir, controlscard::kSwitchFile);
+        Log("controls card: %s", seen      ? "already shown (controls_card_seen=1 in tsushimavr_state.txt)"
+                                 : stopped ? "not shown by itself (no_controls_card.txt; Settings has it)"
+                                           : "waits for 20 s of play with the hands free");
+        seen = seen || stopped;
+    }
+    const bool up = ingamemenu::Shown();
+    if (g_cardAsked.load(std::memory_order_relaxed) && up) {
+        g_cardAsked.store(false, std::memory_order_relaxed);
+    }
+    static bool wasUp = false;
+    if (wasUp && !up && !g_cardAsked.load(std::memory_order_relaxed)) {
+        g_cardShowing.store(false, std::memory_order_relaxed);  // closed: Settings is Settings again
+    }
+    wasUp = up;
+    if (seen || first.done()) {
+        return;
+    }
+    if (!all) {
+        in.busy = VrMenuBusy();
+    }
+    const bool gameplay = in.inPlay && !CutsceneDetected() && !in.busy.standoff && !in.busy.skip;
+    const bool free = !g_vrMenu.open() && !up && !in.busy.sword && !in.busy.bow && !in.busy.gadget &&
+                      !in.busy.reins && !all;
+    if (first.Update(seen, gameplay, free, dt)) {
+        g_cardShowing.store(true, std::memory_order_relaxed);
+        g_cardAsked.store(true, std::memory_order_relaxed);
+        ingamemenu::OpenPage("Settings", "the first-run controls card");
+        Log("controls card: OPENED by itself after %.0f s of play (the in-game menu's Settings page; "
+            "the controllers %s Sense)",
+            first.played(), g_senseFixes.load(std::memory_order_relaxed) ? "are taken as" : "are not");
+        SaveCardSeen("shown by itself once");
+    }
 }
 
 // Once an input frame, with the player's own grips, triggers, B and right stick. Says what
@@ -4295,6 +4451,8 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
             SavePlayed(save);
         }
     }
+
+    UpdateControlsCard(in, all, dt);
 
     const vrmenu::Output out = g_vrMenu.Update(in);
     if (out.event == vrmenu::Event::Opened) {
@@ -5186,6 +5344,7 @@ void PollActions(XrTime time) {
     }
     ReadControllerOverlay();
     UpdateThumbSense(GetTickCount64());  // before every gesture that reads the thumbs
+    UpdateSense(GetTickCount64());       // PSVR2 Sense controllers (SenseControls.h)
 
     input::GamepadState pad{};
     pad.a = BoolState(g_aAction, g_handPaths[1]);
@@ -5268,6 +5427,8 @@ void PollActions(XrTime time) {
         for (int side = 0; side < 2; ++side) {
             g_gripValue[side].store(grip[side], std::memory_order_relaxed);
             g_gripValueTick[side].store(GetTickCount64(), std::memory_order_relaxed);
+            g_triggerValue[side].store(side == 0 ? pad.leftTrigger : pad.rightTrigger,
+                                       std::memory_order_relaxed);
         }
         const float trigger[2] = {pad.leftTrigger, pad.rightTrigger};
         menu = UpdateVrMenu(grip, trigger, pad.b, VectorState(g_stickAction, g_handPaths[1]).x,
@@ -10074,6 +10235,10 @@ float GripValue(int hand) {
     }
     return g_gripValue[hand].load(std::memory_order_relaxed);
 }
+
+bool SenseFixes() { return g_senseFixes.load(std::memory_order_relaxed); }
+
+int DrawHand() { return g_drawHand.load(std::memory_order_relaxed); }
 
 bool ArmSprintDriving() {
     const uint64_t tick = g_armSprintTick.load(std::memory_order_relaxed);
