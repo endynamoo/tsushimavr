@@ -273,8 +273,9 @@ void HangWatch() {
             lastLog = now;
             g_hangs.fetch_add(1, std::memory_order_relaxed);
             Log("sync stereo: B12-C HANG: the second render has run %llu ms without finishing "
-                "(%llu second renders so far); hang_guard=%d: %s",
-                static_cast<unsigned long long>(ms), static_cast<unsigned long long>(runs),
+                "(in its call %s; %llu second renders so far); hang_guard=%d: %s",
+                static_cast<unsigned long long>(ms), ::tsv::syncstereo::SecondRenderStep(),
+                static_cast<unsigned long long>(runs),
                 g_hangGuard.load() ? 1 : 0,
                 g_hangGuard.load() ? "the crash guard is kept, the next start will know"
                                    : "the crash guard is only there in the first stretch");

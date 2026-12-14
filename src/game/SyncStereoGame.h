@@ -57,6 +57,9 @@ Status CurrentStatus();
 void SetGameAa(bool temporal, const char* name);
 
 bool InSecondRender();
+// The name of the second render's call running now (any thread; "" when none): the hang
+// watch's line names it (B13).
+const char* SecondRenderStep();
 void NoteSecondRenderPose();
 
 // FSR per eye (upscale.txt `fsr per_eye`, render/UpscaleGame.cpp, docs/UPSCALE.md). `on` while
