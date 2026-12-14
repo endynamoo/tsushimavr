@@ -116,7 +116,12 @@ struct Settings {
     // +0x180), and its far shadow tile cache marks all 256 tiles dirty whenever the sun's
     // direction moves more than 1e-4 in any axis (+0x656254..+0x65629B), a step the saw
     // straddles. With the override the sun's direction is the hour's, exactly, every tick.
-    bool still = false;
+    // The default since fix/ship-flicker (2026-12-14): the owner's "left eye shadow flickering
+    // ... the sun light map", then both eyes, in play with "hour 12" (16:17:44-16:18:13: the log's
+    // clock writes rose ~15 a second, the clock 0.50000..0.50004, so the tile cache was dirtied
+    // again and again and refreshed tile by tile, the two renders refreshing different tiles).
+    // "sun free" brings the old saw back (an A/B only).
+    bool still = true;
 };
 
 // The sun's override is wanted: "sun N", or "hour N" with "still".
@@ -182,7 +187,9 @@ inline int WeatherWord(const std::string& w) {
 //   hour 12 | hour 12:30 | hour off       the world's clock held (off: the game's clock)
 //   hours 10 14                           the clock runs between them (22 4 wraps midnight)
 //   sun 12                                the sun only (visual), the world's clock untouched
-//   still                                 with hour: the sun's override at that hour too (no saw)
+//   still                                 with hour: the sun's override at that hour too (no
+//                                         saw; the default since fix/ship-flicker)
+//   sun free                              with hour: the sun follows the held clock (the old saw)
 //   weather clear|sunbreak|overcast|fog|fog_heavy|rain|heavyrain|thunder|off
 //   probe | probe 5                       the clock and the weather in the log every 3 (5) s
 // A number out of range leaves the default.
@@ -234,7 +241,9 @@ inline Settings Parse(bool exists, const std::string& text) {
             }
             i += 2;
         } else if (w == "sun" && more) {
-            if (HourWord(next, &h)) {
+            if (next == "free") {
+                s.still = false;  // with hour: the sun follows the held clock's steps
+            } else if (HourWord(next, &h)) {
                 s.time = Time::Sun;
                 s.hour = h;
             }
