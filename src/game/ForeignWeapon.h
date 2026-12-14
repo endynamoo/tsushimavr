@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "game/CollisionLayer.h"
 #include "game/EnemyWeaponProbe.h"
 #include "game/HeldBlade.h"
 #include "game/HiltAnchor.h"
@@ -223,7 +224,7 @@ inline constexpr weapon::WeaponClass kShieldClass{"an enemy's shield", false};
 
 inline constexpr float kPoleShortest = 150.0f;  // cm: BlockHit.cpp's poles are over 150 cm
 inline constexpr float kHeavyShortest = 60.0f;  // cm: a heavy axe may be short, a mace is not
-inline constexpr float kHaftRadius = 2.0f;      // cm: a pole's haft, for the stops (P1b)
+inline constexpr float kHaftRadius = collisionlayer::kHaftRadius;  // cm: a pole's haft, for the stops (P1b)
 
 // Its geometry along its Z (the blade's way; its origin, the game's handle, is where an
 // enemy's fist holds it: research 1.2).
@@ -595,23 +596,9 @@ inline void FlipPoint(bool flipped, const float in[3], float out[3]) {
 // Its shape for the stop at Jin's body (SwordBody.h): a sword's blade as the katana's; a pole's
 // WHOLE length, the butt end too (held at the hip it must not pass through him), the haft thin,
 // the head as a blade. The player's own hands and forearms on it are left out by the caller
-// (WeaponCollide.h ArmStopsFor).
+// (WeaponCollide.h ArmStopsFor). Now its collider's body view (CollisionLayer.h, C1: moved there).
 inline swordbody::Shape BodyShapeOf(const Foreign& f) {
-    if (!f.pole) {
-        return heldblade::BodyShape(f.def.spec);
-    }
-    const heldblade::Spec& s = f.def.spec;
-    swordbody::Shape shape;
-    const float from = s.pommel, to = s.tip;
-    for (int i = 0; i < swordbody::kSamples; ++i) {
-        const float z = from + (to - from) * static_cast<float>(i) / (swordbody::kSamples - 1);
-        shape.local[i][2] = z;
-        const bool head = std::isfinite(f.def.headFrom) && z >= f.def.headFrom;
-        shape.radius[i] = i == swordbody::kSamples - 1 ? s.tipRadius : head ? s.bladeRadius : kHaftRadius;
-    }
-    shape.hand[2] = s.hand;
-    shape.most = swordbody::kMost * std::fmax(1.0f, (to - from) / (swordbody::kTo - swordbody::kFrom));
-    return shape;
+    return collisionlayer::BodyView(collisionlayer::ColliderOf(f.def));
 }
 
 // A frame moved as a stop's correction moves the player's weapon (BladeTouch.h Place, round
