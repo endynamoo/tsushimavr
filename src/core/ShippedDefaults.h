@@ -238,6 +238,9 @@ inline const std::vector<Default>& All() {
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").
         {L"legends_world.txt", "red\nstrength 0.7\n"},
         {L"sound_block.txt", ""},
+        // The enemy voices slowed with the world in the slow motion (VoiceSlowLogic.h,
+        // docs/VOICE-SLOWDOWN-RESEARCH.md; the owner, 2026-12-14). Empty: the drop measured live.
+        {L"voice_slow.txt", ""},
         // `vr on`: the VR main menu in the boot's realm (VrMainMenu.h; on with no line too).
         // `yard on`: the training yard, its in-game menu page (PracticeYard.h; a beta gate, 2026-12-14).
         {L"main_menu.txt", "vr on\nyard on\n"},

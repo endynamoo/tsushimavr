@@ -27,6 +27,12 @@ class Feature;
 // AK::SoundEngine::PostEvent (by ID, name and wide name). The attack warnings (the red glint's
 // sound) are off in VR by design (docs/COMBAT-DESIGN.md). Off when the file is absent and the
 // defaults are empty.
+//
+// The voice slowdown (voice_slow.txt, shipped; VoiceSlowLogic.h, docs/VOICE-SLOWDOWN-RESEARCH.md):
+// while Mushin's slow time or the game's own slow motion runs, the voices the game's slow-motion
+// state did not lower (the enemies' shouts) get the drop it gave the others (measured live; -1200
+// cents until measured), added at Wwise's pitch node (+0xFC5C79, and +0xFC5FF2 for virtual
+// voices); the global object's (4) and the player's voices are skipped. Nothing after it ends.
 namespace tsv::gamesound {
 
 // Startup (Probe.cpp): `dir` is the game folder (ends in a backslash).

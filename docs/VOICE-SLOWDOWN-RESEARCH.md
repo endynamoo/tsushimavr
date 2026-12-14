@@ -170,6 +170,32 @@ About **5-6 hours** in all, one probe bout first. Risks: the music or UI also un
 (rule 1 would slow them: rule 2 then); the game's own parry slow motion: apply the same drop
 there too, or only in Mushin (the owner decides; the probe shows both).
 
+## 7. Built: `voice_slow.txt` (2026-12-14, shipped)
+
+Code: [VoiceSlowLogic.h](../src/game/VoiceSlowLogic.h) (pure, tested in
+[game_sound_selftest.cpp](../tests/game_sound_selftest.cpp)), GameSound.cpp (`TickVoiceSlow`,
+`VoicePitch`). Self-calibrating: it needs no probe data, and the probe (`sound_probe.txt` with
+`voices`) still works beside it (one shared hook; the table keeps the game's own pitch).
+
+- **When:** Mushin is active, the focus's state is pushed, or the game's time scale is below 0.5
+  (a pause keeps the last answer).
+- **Hooks:** `+0xFC5C79` (audible) and `+0xFC5FF2` (virtual voices' time skip), each with its
+  function's and its own 16 bytes checked. The audio thread notes the game's pitch, then adds
+  the drop to a voice whose mark (set by the game thread) is this slow motion's "chosen". It adds
+  nothing when the game thread has not spoken for 1 s.
+- **The choice (rule 1, rule 2 as a guard):** `settle` ms (250) after the slow motion begins,
+  each voice is sorted every image: **lowered** (its pitch fell 50 cents or more since the last
+  snapshot before the slow motion; a voice started since: already below half the drop; sticky
+  for the slow motion), **skipped** (game object 4, AK's invalid object, or the player's), else
+  **chosen**. The objects come from the learned PBI offsets (the probe's scan, run without the
+  probe until 40 voices agree), else the voice's playing ID's post. The player's object is
+  learned as the busiest object of the last 20 s's posts (8 or more, 1.5x the next).
+- **The drop:** `cents` in the file, else the median change of the lowered voices now, else the
+  last one measured, else -1200 (0.5x). Eased in over `ramp` ms (150) from the sorting, and out
+  over `ramp` after the end; then the voices are the game's own again.
+- **Log:** `voiceslow: slow motion begins (...)`, `voiceslow: sorted N ms in: ...`,
+  `voiceslow: slow motion ends after ...`, `voiceslow: voices restored ...`, and a 10 s line.
+
 ## Not known
 
 - The state's actual pitch drop on the world (the probe's first answer).
