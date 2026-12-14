@@ -25,6 +25,7 @@
 
 #include "common/Log.h"
 #include "feature/Feature.h"
+#include "game/JumpClock.h"
 #include "game/MoveSolve.h"
 #include "game/MushinGame.h"
 #include "game/MushinLocoGame.h"
@@ -429,6 +430,191 @@ void OnTurn(SafetyHookContext& ctx) {
     }
 }
 
+// --- The jump on his clock (JumpClock.h) -------------------------------------------------------
+
+SafetyHookMid g_jumpHooks[jumpclock::kSiteCount];
+bool g_jumpHooked[jumpclock::kSiteCount] = {};
+bool g_jumpClass = false;  // the jump skill's vtable gives class 0x220
+std::atomic<uint32_t> g_flights{0};        // Jin's flight updates (states 2 and 3)
+std::atomic<uint32_t> g_flightState3{0};   // of them, state 3's
+std::atomic<uint32_t> g_flightGates[jumpclock::kGateCount] = {};
+std::atomic<uint32_t> g_flightReads{0};    // state 3's other dt reads put on his clock
+std::atomic<uint32_t> g_flightTicks{0};    // ticks the jump's clocks were moved back
+std::atomic<float> g_flightDtGame{0.0f};   // the last scaled update's dt, the game's and his
+std::atomic<float> g_flightDtHis{0.0f};
+std::atomic<int32_t> g_flightStartSeen{0}; // the jump start of the last scaled update
+std::atomic<uint32_t> g_flightNew{0};      // a new jump on his clock (the game's thread logs it)
+std::atomic<int32_t> g_flightNewState{0};
+
+// Per thread, per move call: the state 3 entry's decision for its later dt reads.
+struct JumpCall {
+    uintptr_t skill = 0;
+    bool scaled = false;
+};
+thread_local JumpCall t_jump;
+
+bool JumpHookIn(jumpclock::Role role) {
+    for (int i = 0; i < jumpclock::kSiteCount; ++i) {
+        if (jumpclock::kSites[i].role == role) return g_jumpHooked[i];
+    }
+    return false;
+}
+
+safetyhook::Xmm& XmmOf(SafetyHookContext& ctx, int reg) {
+    switch (reg) {
+        case 2: return ctx.xmm2;
+        case 6: return ctx.xmm6;
+        case 10: return ctx.xmm10;
+    }
+    return ctx.xmm6;
+}
+
+bool ReadInt32(uintptr_t at, int32_t* out) {
+    if (at < 0x10000) return false;
+    __try {
+        *out = *reinterpret_cast<const int32_t*>(at);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool WriteInt32(uintptr_t at, int32_t v) {
+    if (at < 0x10000) return false;
+    __try {
+        *reinterpret_cast<int32_t*>(at) = v;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The jump skill's move, at a flight's entry (state 2 or 3): `skill` the jump skill, `person`
+// its owner (r14), `reg` xmm6 with the game's dt just loaded.
+template <jumpclock::Role R>
+void OnJumpEntry(SafetyHookContext& ctx) {
+    const uintptr_t skill = R == jumpclock::Role::Flight ? ctx.rdi : ctx.rsi;
+    t_jump = JumpCall{};
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    const uintptr_t jin = ReadPtr(base + kLocalHero);
+    if (!jin || ctx.r14 != jin) return;  // another person's jump: nothing counted, nothing done
+    safetyhook::Xmm& reg = XmmOf(ctx, 6);
+    const Clock c = CurrentClock();
+    static thread_local jumpclock::Shift shift;
+    jumpclock::In in;
+    in.on = c.on && c.fresh && c.real > 1.0f;
+    in.real = c.real;
+    in.jins = g_jumpClass && ReadPtr(skill) == base + jumpclock::kJumpSkillVtable &&
+              ReadPtr(skill + jumpclock::kSkillOwner) == jin;
+    in.onFoot = roommove::OnFoot();
+    in.pair = roommove::PairMoves();
+    in.dt = reg.f32[0];
+    in.gameDt = ReadFloat(base + kGameDt);
+    in.realDt = ReadFloat(base + kRealDt);
+    const jumpclock::Plan plan = jumpclock::PlanDt(in);
+    g_flights.fetch_add(1, std::memory_order_relaxed);
+    if (R == jumpclock::Role::Flight3) g_flightState3.fetch_add(1, std::memory_order_relaxed);
+    g_flightGates[static_cast<int>(plan.gate)].fetch_add(1, std::memory_order_relaxed);
+    // A move of his this update that is no walk: the ground speed and the lunge's steadiness
+    // leave it (MushinSpeed.h, Lunge.h); covered when on his clock (no stretch after it).
+    g_solvesAll.fetch_add(1, std::memory_order_relaxed);
+    if (plan.gate != jumpclock::Gate::Scaled) {
+        shift.Reset();
+        return;
+    }
+    reg.f32[0] = plan.dt;
+    g_coveredAll.fetch_add(1, std::memory_order_relaxed);
+    t_jump.skill = skill;
+    t_jump.scaled = true;
+    int32_t jumpStart = jumpclock::kNoStart, stateStart = jumpclock::kNoStart;
+    const bool haveJump = ReadInt32(skill + jumpclock::kJumpStart, &jumpStart);
+    const bool haveState = ReadInt32(skill + jumpclock::kStateStart, &stateStart);
+    const int32_t ticks = shift.Take(skill, jumpStart, plan.gained);
+    if (ticks > 0) {
+        if (haveJump) {
+            WriteInt32(skill + jumpclock::kJumpStart, jumpclock::Moved(jumpStart, ticks));
+        }
+        if (haveState) {
+            WriteInt32(skill + jumpclock::kStateStart, jumpclock::Moved(stateStart, ticks));
+        }
+        g_flightTicks.fetch_add(static_cast<uint32_t>(ticks), std::memory_order_relaxed);
+    }
+    g_flightDtGame.store(in.dt, std::memory_order_relaxed);
+    g_flightDtHis.store(plan.dt, std::memory_order_relaxed);
+    const int32_t state = R == jumpclock::Role::Flight ? 2 : 3;
+    if (g_flightStartSeen.exchange(jumpStart, std::memory_order_relaxed) != jumpStart ||
+        g_flightNewState.load(std::memory_order_relaxed) != state) {
+        g_flightNewState.store(state, std::memory_order_relaxed);
+        g_flightNew.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+// State 3's later dt reads: on his clock when its entry was, in this call, and still the game's.
+template <jumpclock::Role R>
+void OnJumpRead(SafetyHookContext& ctx) {
+    if (!t_jump.scaled || ctx.rsi != t_jump.skill) return;
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    int reg = 10;
+    for (const jumpclock::Site& s : jumpclock::kSites) {
+        if (s.role == R) reg = s.reg;
+    }
+    safetyhook::Xmm& x = XmmOf(ctx, reg);
+    const float dt = x.f32[0];
+    if (!(dt == ReadFloat(base + kGameDt))) return;  // already his (the joined path) or not the dt
+    const float out = jumpclock::HisDt(dt, CurrentClock().real, ReadFloat(base + kRealDt));
+    if (out != dt) {
+        x.f32[0] = out;
+        g_flightReads.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+void (*JumpCallbackOf(jumpclock::Role role))(SafetyHookContext&) {
+    switch (role) {
+        case jumpclock::Role::Flight: return &OnJumpEntry<jumpclock::Role::Flight>;
+        case jumpclock::Role::Flight3: return &OnJumpEntry<jumpclock::Role::Flight3>;
+        case jumpclock::Role::Damp3: return &OnJumpRead<jumpclock::Role::Damp3>;
+        case jumpclock::Role::Join3: return &OnJumpRead<jumpclock::Role::Join3>;
+        case jumpclock::Role::Spring3: return &OnJumpRead<jumpclock::Role::Spring3>;
+    }
+    return nullptr;
+}
+
+void InstallJump(uintptr_t base) {
+    g_jumpClass = ClassIs(base, jumpclock::kJumpSkillVtable, 0x220);
+    if (!g_jumpClass) {
+        Log("solve: jump: the jump skill's vtable +0x%X NOT found (other bytes): his jump stays on "
+            "the world's time in Mushin",
+            static_cast<unsigned>(jumpclock::kJumpSkillVtable));
+        return;
+    }
+    int in = 0;
+    for (int i = 0; i < jumpclock::kSiteCount; ++i) {
+        const jumpclock::Site& s = jumpclock::kSites[i];
+        bool same = std::memcmp(reinterpret_cast<const void*>(base + s.check), s.bytes, 16) == 0;
+        if (same && s.check2) {
+            same = std::memcmp(reinterpret_cast<const void*>(base + s.check2), s.bytes2, 16) == 0;
+        }
+        // State 3's later reads only with its entry.
+        if (same && !jumpclock::Entry(s.role) && !g_jumpHooked[1]) same = false;
+        if (same) {
+            g_jumpHooks[i] = safetyhook::create_mid(reinterpret_cast<void*>(base + s.hook),
+                                                    JumpCallbackOf(s.role));
+            g_jumpHooked[i] = static_cast<bool>(g_jumpHooks[i]);
+        }
+        if (g_jumpHooked[i]) ++in;
+        Log("solve: jump: %s %s at +0x%X", s.what,
+            g_jumpHooked[i] ? "hooked"
+            : same          ? "NOT hooked (the hook failed)"
+                            : "NOT hooked (other bytes)",
+            static_cast<unsigned>(s.hook));
+    }
+    Log("solve: jump: %d of %d of the jump skill's flight dt reads hooked: his jump on his clock "
+        "in Mushin's focus %s",
+        in, jumpclock::kSiteCount,
+        JumpHookIn(jumpclock::Role::Flight) ? "READY (with the solve layer)"
+                                            : "NOT possible (state 2 not hooked)");
+}
+
 void (*CallbackOf(Role role))(SafetyHookContext&) {
     switch (role) {
         case Role::SolveStart: return &OnSolveStart;
@@ -650,6 +836,7 @@ void Install(uintptr_t base) {
         Log("solve: %s %s at +0x%X", s.what, g_hooked[i] ? "hooked" : "NOT hooked (the hook failed)",
             static_cast<unsigned>(s.hook));
     }
+    InstallJump(base);  // the jump on his clock (JumpClock.h)
     g_installed.store(true, std::memory_order_release);
     const char* off = OffReason();
     Log("solve: Jin's moves on his own clock in Mushin's focus: %s%s", off ? "OFF: " : "READY",
@@ -735,6 +922,56 @@ void SetClock(float focusScale, float real, float clock) {
     } else if (!focus && was) {
         Log("Mushin: solve: back to the world's time");
     }
+    // The jump on his clock (JumpClock.h): each new jump said once, and a line every 10 s while
+    // he flew in the focus.
+    {
+        static uint32_t new0 = 0, f0 = 0, f30 = 0, reads0 = 0, ticks0 = 0;
+        static uint32_t g0[jumpclock::kGateCount] = {};
+        static uint64_t airLog = 0;
+        const auto airSnapshot = [&] {
+            f0 = g_flights.load();
+            f30 = g_flightState3.load();
+            reads0 = g_flightReads.load();
+            ticks0 = g_flightTicks.load();
+            for (int i = 0; i < jumpclock::kGateCount; ++i) g0[i] = g_flightGates[i].load();
+            airLog = now;
+        };
+        if (focus && !was) {
+            airSnapshot();
+            new0 = g_flightNew.load();
+        }
+        const uint32_t jumps = g_flightNew.load(std::memory_order_relaxed);
+        if (focus && jumps != new0) {
+            new0 = jumps;
+            Log("Mushin: air: Jin's jump (state %d) on his clock: dt %.4f -> %.4f s (x%.2f, his "
+                "real time, no momentum): the rise, the fall, the drift and the jump's timers at "
+                "real speed",
+                g_flightNewState.load(), g_flightDtGame.load(), g_flightDtHis.load(),
+                g_flightDtGame.load() > 0.0f ? g_flightDtHis.load() / g_flightDtGame.load() : 1.0f);
+        }
+        if ((focus && now - airLog >= 10000) || (!focus && was)) {
+            const uint32_t flights = g_flights.load() - f0;
+            if (flights > 0) {
+                uint32_t g[jumpclock::kGateCount];
+                for (int i = 0; i < jumpclock::kGateCount; ++i) {
+                    g[i] = g_flightGates[i].load() - g0[i];
+                }
+                using jumpclock::Gate;
+                const auto n = [&](Gate x) { return g[static_cast<int>(x)]; };
+                Log("Mushin: air: %u of Jin's %u flight updates on his clock x%.2f (state 3: "
+                    "%u; %u more dt reads; the jump's clocks moved back %.2f s); not: %u no "
+                    "focus, %u not on foot, %u a pair, %u not the game's dt",
+                    n(Gate::Scaled), flights,
+                    g_flightDtGame.load() > 0.0f ? g_flightDtHis.load() / g_flightDtGame.load()
+                                                 : 1.0f,
+                    g_flightState3.load() - f30,
+                    g_flightReads.load() - reads0,
+                    (g_flightTicks.load() - ticks0) / jumpclock::kTicksPerSecond, n(Gate::NoFocus),
+                    n(Gate::NotFoot), n(Gate::Pair), n(Gate::NotGame));
+            }
+            airSnapshot();
+        }
+    }
     if (focus && now - lastLog >= 1000) {
         uint32_t s[kCallerKinds], k[kCallerKinds], all = 0, onClock = 0;
         for (int i = 0; i < kCallerKinds; ++i) {
@@ -795,6 +1032,10 @@ bool TakeSteady() {
 }
 
 bool Ready() { return OffReason() == nullptr; }
+
+bool AirOnClock() {
+    return OffReason() == nullptr && JumpHookIn(jumpclock::Role::Flight);
+}
 
 void GripSeen(float* accelGame, float* accelMade, uint32_t* gripped, uint32_t* turned) {
     *accelGame = g_accelGame.load(std::memory_order_relaxed);

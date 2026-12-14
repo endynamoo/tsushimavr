@@ -413,7 +413,7 @@ inline const char* NotYetName(NotYet n) {
 
 struct GateIn {
     bool a = false;          // A as the player holds it (already off in a menu)
-    bool allowed = false;    // jump.txt on with `double`, not in Mushin or a game move
+    bool allowed = false;    // jump.txt on with `double`, not in a game move (nor Mushin unless his jump is on his clock)
     bool inAir = false;      // the jump's flight updated within kAirFreshMs
     uint32_t jumpId = 0;     // the launch this flight belongs to (0: none seen)
     float sinceLaunch = 0.0f;  // s since that launch

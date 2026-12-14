@@ -1461,6 +1461,18 @@ set_target_properties(move_solve_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Jin's jump on his clock in Mushin's focus (JumpClock.h): its sites' bytes,
+# his dt, the jump's clocks moved back, and the jump's height against normal time. Run:
+#   build\bin\jump_clock_selftest.exe
+add_executable(jump_clock_selftest tests/jump_clock_selftest.cpp)
+target_include_directories(jump_clock_selftest PRIVATE src)
+target_compile_options(jump_clock_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(jump_clock_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Kage-Kubi, the tanto's blink and cut (header only). Run:
 #   build\bin\kage_kubi_selftest.exe
 add_executable(kage_kubi_selftest tests/kage_kubi_selftest.cpp)

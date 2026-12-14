@@ -24,6 +24,7 @@
 #include "feature/Feature.h"
 #include "game/BigJump.h"
 #include "game/CombatArbiter.h"
+#include "game/MoveSolveGame.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
 
@@ -82,7 +83,12 @@ uintptr_t Jin() {
     return jin >= 0x10000 ? jin : 0;
 }
 
-bool Free() { return !mushin::Active() && !arbiter::GameHasBody(); }
+// In Mushin's focus only when his jump flies on his own clock (MoveSolveGame.h AirOnClock,
+// JumpClock.h; the owner, 2026-12-14: the jump in Mushin must be the jump outside it): then the
+// big jump, the carry and the double jump are the same; else the game's slowed jump as before.
+bool Free() {
+    return (!mushin::Active() || movesolve::AirOnClock()) && !arbiter::GameHasBody();
+}
 
 bool ReadVec(uintptr_t at, float out[3]) {
     if (at < 0x10000) return false;
@@ -137,7 +143,9 @@ void OnLaunch(safetyhook::Context& ctx) {
     const Settings* s = g_live.load(std::memory_order_acquire);
     if (!s->on || !plain) return;
     if (!Free()) {
-        Log("jump: #%u the game's launch %.0f cm/s kept (Mushin or a game move)", id,
+        Log("jump: #%u the game's launch %.0f cm/s kept (a game move, or Mushin with the jump "
+            "not on his clock)",
+            id,
             static_cast<double>(vel[2]));
         return;
     }
