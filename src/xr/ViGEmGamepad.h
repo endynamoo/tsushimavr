@@ -144,6 +144,6 @@ bool Active();
 // the game's own pad object (its crouch btnk mapped to its bit, B in every pad preset), never the
 // virtual pad; only if that was not found at start, a B press on the virtual pad (logged). Not
 // counted as the player's button (LastCrouchButton, LastStandButton).
-void ToggleCrouch();
+void ToggleCrouch(const char* to);
 
 }  // namespace tsv::input

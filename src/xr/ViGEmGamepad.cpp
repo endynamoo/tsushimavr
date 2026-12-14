@@ -749,21 +749,21 @@ void Update(const GamepadState& state) {
 
 bool Active() { return (g_client && g_pad) || padinject::Full(); }
 
-void ToggleCrouch() {
+void ToggleCrouch(const char* to) {
     // The crouch's own press (game/Crouch.h): never counted as the player's button, so the
-    // decision does not take its own press for the player's choice.
-    const int believed = sneak::CrouchRead();
-    const char* toggles = believed == 1 ? "off" : believed == 0 ? "ON" : "ON (not known before)";
+    // decision does not take its own press for the player's choice. `to`: what the decision
+    // wants of it (the game's toggle itself has no direction).
+    if (!to) to = "either way";
     if (padinject::PressCrouch()) {
-        Log("crouch: the game's toggle pressed: crouch %s (the game's own pad object, no virtual "
-            "pad; hips %.0f cm up)",
-            toggles, sneak::HipsRead());
+        Log("crouch: the game's toggle pressed, to %s (the game's own pad object, no virtual pad; "
+            "hips %.0f cm up)",
+            to, sneak::HipsRead());
         return;
     }
     PressB(PressWho::Sneak);
-    Log("crouch: the game's toggle pressed: crouch %s: THE GAME'S PAD OBJECT WAS NOT FOUND at "
-        "start (see the \"input: direct\" lines), so it is a B press on the virtual pad",
-        toggles);
+    Log("crouch: the game's toggle pressed, to %s: THE GAME'S PAD OBJECT WAS NOT FOUND at start "
+        "(see the \"input: direct\" lines), so it is a B press on the virtual pad",
+        to);
 }
 
 void FocusGame() {
