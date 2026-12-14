@@ -21,7 +21,8 @@ Tags: **[trace]** read in the 212 `hud_trace_*.log` files of 2026-12-10
 
 1. **The UI is drawn in one pass, into the game's own image, at the game's output size**, with
    standard "over" blends: premultiplied quads (`ONE / INV_SRC_ALPHA`, alpha the same) and
-   straight-alpha text runs (`SRC_ALPHA / INV_SRC_ALPHA`, alpha the same) [trace]. That means
+   straight-alpha text runs (`SRC_ALPHA / INV_SRC_ALPHA`, alpha the same), plus a few additive
+   and multiply draws: 95 % of the pass's draws are "over" (section 2.2) [trace]. That means
    **the UI can be redirected into a transparent texture of our own and comes out as an exact
    premultiplied layer**, colour and alpha, with no guessing (section 2.3). Today the HUD is
    recovered from "after minus before" with heuristics (washes, tints, grey fits, dark rules,
@@ -88,11 +89,35 @@ One frame of `hud_trace_13003656.log` (frame 3509, 2560 x 1440 then):
 
 ### 2.2 The blend mix across all 212 traces
 
-(Filled in below from the traces' DRAW lines on lists after a UI bind: which blends the UI pass
-uses, and whether any draw is opaque or not an "over". This decides how much of the redirect in
-2.3 needs twin pipelines.)
+16 of the 212 traces (every 14th file, all taken in play around L3 presses; no menu frames:
+see the limit below), 282,281 draws on lists after a UI bind [trace]:
 
-PENDING-TALLY
+| Draws | Share | Colour blend (src, dst) / alpha blend / mask | What it is | Into a transparent L |
+|---|---|---|---|---|
+| 184,416 | 65 % | `ONE, INV_SRC_ALPHA` / `ONE, INV_SRC_ALPHA` / RGBA, indexed quads | premultiplied over: panels, icons, bars | **exact** as is |
+| 71,022 | 25 % | `SRC_ALPHA, INV_SRC_ALPHA` / `SRC_ALPHA, INV_SRC_ALPHA`, non-indexed lists of 84 to 258 vertices | straight-alpha over: text runs | colour exact; alpha `a^2` at soft edges: **twin** alpha `ONE, INV_SRC_ALPHA` |
+| 1,074 | 0.4 % | the same, **one full-screen triangle** | full-screen washes: the hit vignette, veils, fades | the same twin: then an exact translucent sheet in L (content rules decide whether the HUD keeps it) |
+| 14,023 | 5 % | `ONE, ONE` / `ONE, ONE` | additive: glows, highlights | colour exact; alpha must not grow (an additive light does not hide what is under it): **twin** alpha `ZERO, ONE` |
+| 11,125 | 4 % | `DEST_COLOR, INV_SRC_ALPHA` / `DEST_ALPHA, INV_SRC_ALPHA` | a multiply: `dst * (src + 1 - a)`, a tinted darkening (dark see-through panels) | **not representable** as one over layer (it needs a per-channel transmittance). Twin: colour `ZERO, INV_SRC_ALPHA`, alpha `ONE, INV_SRC_ALPHA` = a black over of alpha a: right for dark panels, loses the tint's colour |
+| 378 | 0.1 % | `ONE, INV_SRC_COLOR` / `ONE, INV_SRC_ALPHA` | a screen blend | close enough as is (small) |
+| 243 | 0.1 % | blend off, write mask 0 | stencil-only draws (masks) | no colour written: harmless (they need the UI depth/stencil, which stays the game's) |
+
+(D3D12 `D3D12_BLEND`: 1 ZERO, 2 ONE, 4 INV_SRC_COLOR, 5 SRC_ALPHA, 6 INV_SRC_ALPHA, 7 DEST_ALPHA,
+9 DEST_COLOR; op 1 ADD.)
+
+**Every blend in the pass is affine in the destination** (`result = X + K * dst` per channel),
+so an *exact* layer for all of them is two numbers a pixel: X (the UI's own light, premultiplied)
+and K (per-channel transmittance). One over layer (X, alpha) is the case K = 1 - alpha, grey.
+95 % of the draws fit that exactly (with twins); the multiply's coloured tint is the only loss.
+An exact (X, K) would need the pass drawn twice (onto black and onto white: K = white - black),
+or K recovered from today's pair; neither is worth it for 4 % of dark panels. OpenXR layers
+blend as over, so (X, alpha) is what a layer can show anyway.
+
+**The limit:** no trace has a menu, the map or a loading screen in it (the traces were taken in
+play). Task B's first headset run must take one `hud_trace.txt` with the pause menu and the map
+open, and check the same table for them (in particular any blend off with a full write mask:
+an opaque picture, which needs a twin with alpha forced to 1).
+
 
 ### 2.3 Why a redirect gives an exact UI layer
 
@@ -107,9 +132,12 @@ draw's alpha is accumulated as `a_src + (1 - a_src) a_dst`**. Then:
   right (premultiplied `a c`). Fix: a **twin pipeline** with the alpha blend set to
   `ONE, INV_SRC_ALPHA`, swapped in only while drawing into L. Without twins the edges of text
   over a bright scene look a little thin; inside the glyphs (a = 1) it is exact.
-- **Opaque draws** (blend off), if any: write the shader's alpha, which may be 0. A twin with the
-  alpha forced to 1 (alpha blend `BLEND_FACTOR, ZERO` and `OMSetBlendFactor(1,1,1,1)`, or a write
-  mask) fixes it. Section 2.2 says whether any exist.
+- **Additive draws** (`ONE, ONE`): twin alpha `ZERO, ONE` (light added, nothing hidden). Exact.
+- **Multiply draws** (`DEST_COLOR, ...`): twin as a black over (2.2). Exact for black panels,
+  loses a coloured tint.
+- **Opaque draws** (blend off with colour written): none in play (2.2); if menus have them, a
+  twin with the alpha forced to 1 (alpha blend `BLEND_FACTOR, ZERO` with
+  `OMSetBlendFactor(1,1,1,1)`).
 
 The window and everything after the pass still see `T'`: at the pass's end one full-screen
 triangle draws L over T (premultiplied over: the same `ONE, INV_SRC_ALPHA`), bit-for-bit the same
@@ -131,8 +159,8 @@ Risk, and why it needs its own switch: it **changes the game's command list** (t
 RTV swapped for ours, pipelines swapped for twins, a draw added). Today's split only adds copies
 and barriers around the game's own state. A UI shader that reads T itself (a menu's blur of the
 scene sampled from T) would read T without the earlier UI draws: harmless for a blur of the
-scene, wrong only for UI that samples UI drawn before it [guess: not seen in the trace, where no
-UI draw is FULLSCREEN in play]. The menus' frames need a trace before C uses L for them (C uses
+scene, wrong only for UI that samples UI drawn before it [guess: in play the pass's 1,074
+full-screen draws are all straight-alpha washes, which do not need to read T; menus not traced]. The menus' frames need a trace before C uses L for them (C uses
 the composite for menus anyway: section 3).
 
 ### 2.4 How the mod captures it today [code]
@@ -291,10 +319,12 @@ UiPassBind`, the pass's end at a barrier or Close, `EmptyPassPair`), its ring, i
 device checks, and the capture slot's SRVs (`FrameCapture.cpp`). Not there: an exact UI layer.
 
 1. **Twin pipelines** (`CreateGraphicsPipelineState` hook, always on with the switch): for each
-   pipeline with one render target of the UI target's format and a D32S8 depth, if its blend is
-   straight-alpha over (`SRC_ALPHA, INV_SRC_ALPHA` on alpha) make a twin with the alpha blend
-   `ONE, INV_SRC_ALPHA`; if blend is off, a twin whose alpha comes out 1 (section 2.3). Made at
-   creation (the shaders' bytecode is only valid then). Map pipeline -> twin.
+   pipeline with one render target of the UI target's format and a D32S8 depth, by its blend
+   (section 2.2's table): straight-alpha over -> alpha `ONE, INV_SRC_ALPHA`; additive -> alpha
+   `ZERO, ONE`; multiply -> colour `ZERO, INV_SRC_ALPHA`, alpha `ONE, INV_SRC_ALPHA`; blend off
+   with colour written -> alpha forced to 1; premultiplied over and mask-0 draws need none. Made at
+   creation (the description's bytecode pointers are only valid during the call). Map pipeline ->
+   twin. Log the counts by kind; an unknown blend gets no twin and is counted.
 2. **The redirect:** when the split's rule finds the UI pass's bind (T with the UI depth), clear
    L (same size, **same format** as T, so the game's pipelines are valid with it) at the frame's
    first UI bind, and bind L instead of T; `SetPipelineState` swaps in a twin while L is bound.
@@ -313,7 +343,7 @@ device checks, and the capture slot's SRVs (`FrameCapture.cpp`). Not there: an e
 Switch: **`ui_layer.txt`** (its own file; shipped once seen in the headset, then in
 `ShippedDefaults.h`, the launcher's Picture page and the uninstaller). Selftests: a pure header
 (`render/UiLayer.h`) with the blend rules (which pipeline gets which twin), the over-associativity
-in numbers (straight and premultiplied draws onto T vs into L then composited: equal within 1 code
+in numbers (each blend kind of 2.2's table onto T vs into L then composited: equal within 1 code
 with twins; the a^2 error without), the pass start/end on the replayed frame of
 `hud_split_selftest`; a WARP device test drawing both ways. Log: `ui layer: ON (redirect) ...`,
 `ui layer: twin pipelines: N (straight-alpha S, opaque O)`, every 10 s `ui layer: in the last 10 s
