@@ -158,14 +158,20 @@ void Install(uintptr_t base) {
 
 void OnWords(bool there, const std::string& text) {
     const Words w = ParseWords(there, text);
-    g_shadowAll.store(w.shadowAll, std::memory_order_relaxed);
+    // fix/ns-shadowmaps-2: shadow_all=1 leaves cascades out of the second render, which is
+    // refused (SyncStereo.h kLeaveCascadesOutSafe): the views are drawn again.
+    g_shadowAll.store(syncstereo::LeavesCascadesOut(w.shadowAll), std::memory_order_relaxed);
     g_perfLog.store(w.perfLog, std::memory_order_relaxed);
     if (g_wordsSeen && w.shadowAll == g_words.shadowAll && w.perfLog == g_words.perfLog) return;
     Log("sync stereo: B13 words%s: shadow_all=%d (%s), perf_log=%d",
         g_wordsSeen ? " (changed)" : "", w.shadowAll ? 1 : 0,
-        w.shadowAll ? "the right eye draws none of the four shadow views again: it samples the "
-                      "left eye's maps, while cascades=left gives both eyes one fit"
-                    : "the right eye draws the shadow views as shadow_maps= says",
+        syncstereo::LeavesCascadesOut(w.shadowAll)
+            ? "the right eye draws none of the four shadow views again: it samples the left "
+              "eye's maps, while cascades=left gives both eyes one fit"
+        : w.shadowAll
+            ? "REFUSED: leaving shadow cascades out of the second render crashed its frame end "
+              "(2026-12-14); the right eye draws the shadow views again, from the left eye's fit"
+            : "the right eye draws the shadow views as shadow_maps= says",
         w.perfLog ? 1 : 0);
     g_words = w;
     g_wordsSeen = true;

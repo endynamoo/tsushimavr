@@ -2287,6 +2287,72 @@ running at 60 s: it cannot return (the game's thread is inside the game's own wa
 `native_stereo_failed.txt` is written for the next start and the game is closed with the player
 told (`NATIVE STEREO FAILED`), as `Fail` does.
 
+## The crash of 2026-12-14 11:38: `shadow_maps=left` refused (fix/ns-shadowmaps-2)
+
+**What happened.** As at 10:17: `shadow_maps=left` added live in the pause menu (11:37:15), the
+menu closed (11:37:59), the first pair crashed (11:38:00). This time the cascade draws were
+skipped (fix/ns-hang-jobs), step 46 passed, and the second render's **frame end (call 55)
+faulted** (caught by `RunCalls`, which did not keep the address then). 2 ms later a JobWorker
+crashed at `+0x504B90`.
+
+**The worker crash is the frame end's echo [minidump + static].** `+0x5048E0` (run as the job
+`+0x504F60`) is the resource cache's sweep (the cache at `+0x1CF4E20`, its lock `+0x1CF4F60`,
+items unused for 1000 frames freed). It faulted at `mov r14, [rbx]` with `rbx = [cache+8] = 0`
+while that list's count was 35 (`rdi = 0x118 = 35 * 8`), holding the lock (its owner 0x96C0 =
+the faulting thread); a second sweep (thread 37028) and the game's thread (in frame begin,
+`+0x4F5150`) waited on it. Why a null list with a count: the render frame's job batch at
+`+0x1CF4DD8` has one entry's room (its entries at `+0x1CF4E00`, the cache right after). Frame
+begin (`+0x577A80` -> `+0x4F8130`) appends the sweep to it; the flip (frame end, `+0x4D9A27` ->
+`+0x502B80`) waits for it and resets it. In the dump the batch has **2 entries**: the second,
+written at `+0x1CF4E18`, put `+0x504F60` at the cache's `+0` and 0 at `+0x8` (that list's
+pointer), and two sweeps ran at once. So a frame begin ran without the flip's reset before it:
+the second render's frame end faulted before its flip got there, and the next tick's frame
+begin appended again.
+
+**The cause.** A cascade left off the second render's list has no per-render state prepared
+(its draw object's tables, its draw's context and jobs). fix/ns-hang-jobs found the first reader
+of that state (the draw `+0x641210`); frame end holds another (not identified: the fault's
+address was lost, and the game's thread stack in the dump no longer reached that deep).
+Leaving cascades out is a chase of every reader.
+
+**The fix.** `shadow_maps=left` and `shadow_all=1` are **refused** (`SyncStereo.h
+kLeaveCascadesOutSafe`, `LeavesCascadesOut`): the cascades are drawn again (`shadow_maps=each`),
+from the left eye's fit (`cascades=left`). Logged at each change: `sun shadow maps:
+shadow_maps=left REFUSED: ...` and `B13 words: shadow_all=1 (REFUSED: ...)`; the 10 s line says
+`sun maps each (shadow_maps=left refused)`. `RunCalls` now keeps a caught fault's code,
+instruction and address: `sync stereo: the second render's fault in call N ...: (0xC0000005 at
+GhostOfTsushima.exe+0x..., reading 0x...)`. The safe design, if the right eye must sample the
+left eye's maps: keep the game's whole path and draw the right render's cascades into a
+throwaway pair of textures (the sun's maps `+0x33B32E8`, `+0x33B3910`), so nothing is left
+unprepared. Not built.
+
+**The right eye's radius (the owner, 11:3x: "Left eye looks good and the right eye has the same
+radius issue", tree shadows on and off at a radius, `near 3.75`).** What is known:
+- The split hook (`+0x6541E2`) is inside the fit (`+0x653E50`); it runs in both renders' fits,
+  and before the `cascades=left` compare and copy (`+0x5A0766`, after the four fits). The hook's
+  result does not depend on the fov (`split / factor * near`), so both eyes get the same splits.
+- The 10 s lines with pairs: `0 with a fit that differed from the left eye's (0 of 2104
+  cascades)`, every window. The right eye's cascades are the left eye's, camera and splits.
+  So the difference is not in the fit or the split hook.
+- What the right render does that the left eye does not see: it draws the sun's maps again with
+  its own caster lists, and its lighting reads them. A caster missing from the right render's
+  lists past a distance would give exactly this. One input that is set per render: the main
+  camera's LOD scales (`+0x688`/`+0x68C`/`+0x690`, read through `[camera+0x6E8]`): `lod_scale=`
+  writes them **3 times a render** (1605 writes in 10 s = 535 renders), so something puts the
+  game's values back before every render, and they are ours again only from the occlusion hook
+  (`+0x9E5ACC`). Any reader before it sees the game's scale (x1.055 / 0.469, not x3.16). Whether
+  the shadow casters' readers (`+0x641E89` in the shadow manager's update, the proxy walk
+  `+0x7857A8`) run before it in one render and after it in the other is not measured [guess].
+  The test below separates the two.
+
+### Headset test (3 minutes, under trees in the sun, `near 3.75` as now)
+
+1. Add `shadow_maps=left` live (as at 11:37). Log: `sun shadow maps: shadow_maps=left REFUSED`;
+   pairs keep running, no crash; the 10 s line `sun maps each (shadow_maps=left refused)`.
+2. Take `lod_scale=3` out of native_stereo.txt and set stereo_profile.txt's `lod` to 1 (the
+   game's LOD scales, never written). Walk 30 s: does the right eye's tree-shadow radius match
+   the left eye's now? If yes, the LOD scale's timing is the cause.
+
 ## B13-cut. Which pass shares a history: our cut narrowed (2026-12-14, `cut_pass=`, `ao_fresh=`)
 
 The owner, native stereo on: "when I turn my head side to side ... some shadows are being
