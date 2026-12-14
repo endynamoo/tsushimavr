@@ -1,4 +1,5 @@
 #include "game/SpiritFxGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -622,7 +623,7 @@ void Install(uintptr_t base) {
     }
     g_ready.store(all, std::memory_order_relaxed);
     if (all && Same(kPost)) {
-        g_postHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kPost.at), &OnPost);
+        g_postHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kPost.at), TSV_PERF_MID(OnPost, "SpiritFxGame: OnPost"));
     }
     Log("%s: legends fx: the game's member search %s; the event post +0x7E0810 %s", kName,
         all ? "found (the hero's `fxp_spawn` is looked for at each spawn)"

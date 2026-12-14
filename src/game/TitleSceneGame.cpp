@@ -1,4 +1,5 @@
 #include "game/TitleSceneGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 #include "core/SwitchFiles.h"
 
 #include <windows.h>
@@ -630,9 +631,9 @@ void Start(const std::wstring& dir, bool safeMode) {
     g_settings = s;
     g_logAll.store(true, std::memory_order_relaxed);
 
-    g_warpHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kRequestWarpAt), &OnRequestWarp);
-    g_hashHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kSetHashAt), &OnWorldHash);
-    g_stateHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kSetStateAt), &OnSetState);
+    g_warpHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kRequestWarpAt), TSV_PERF_MID(OnRequestWarp, "TitleSceneGame: OnRequestWarp"));
+    g_hashHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kSetHashAt), TSV_PERF_MID(OnWorldHash, "TitleSceneGame: OnWorldHash"));
+    g_stateHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kSetStateAt), TSV_PERF_MID(OnSetState, "TitleSceneGame: OnSetState"));
     const bool warpOk = static_cast<bool>(g_warpHook);
     const bool hashOk = static_cast<bool>(g_hashHook);
     const bool stateOk = static_cast<bool>(g_stateHook);

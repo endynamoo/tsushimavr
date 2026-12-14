@@ -1,4 +1,5 @@
 #include "game/SneakNotice.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -172,7 +173,7 @@ void InstallNotice(uintptr_t base) {
     for (size_t i = 0; i < kSiteCount; ++i) {
         if (Matches(kSites[i].checkAt, kSites[i].check, sizeof(kSites[i].check))) {
             g_hooks[i] =
-                safetyhook::create_mid(reinterpret_cast<void*>(base + kSites[i].at), &OnRate);
+                safetyhook::create_mid(reinterpret_cast<void*>(base + kSites[i].at), TSV_PERF_MID(OnRate, "SneakNotice: OnRate"));
         }
         made += g_hooks[i] ? 1 : 0;
     }

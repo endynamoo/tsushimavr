@@ -1,4 +1,5 @@
 #include "game/SystemicDumpGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
 
@@ -876,7 +877,7 @@ void Start(const std::wstring& dir, bool safeMode) {
         return;
     }
     if (!FindCode()) return;
-    g_spawnHook = safetyhook::create_mid(reinterpret_cast<void*>(At(kSpawn)), &OnSpawn);
+    g_spawnHook = safetyhook::create_mid(reinterpret_cast<void*>(At(kSpawn)), TSV_PERF_MID(OnSpawn, "SystemicDumpGame: OnSpawn"));
     Log("%s: the spawn's log-only hook (+0x%X) %s", kTag, g_found[kSpawn].at,
         g_spawnHook ? "installed" : "FAILED (no spawn lines)");
 }

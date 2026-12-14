@@ -20,6 +20,7 @@
 #include "game/PracticeYardGame.h"
 #include "feature/Features.h"
 #include "core/SwitchFiles.h"
+#include "core/PerfMeter.h"  // perf/game-thread
 #include "game/JinArms.h"
 #include "game/BackSlot.h"  // back-slot (feat/back-slot)
 #include "game/JinDown.h"
@@ -15116,6 +15117,7 @@ bool CollapseHeadNow() {
 }
 
 void OnModelPoseDone(SafetyHookContext& ctx) {
+    TSV_PERF("pose: a pose job (OnModelPoseDone)");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
     const uintptr_t joints = static_cast<uintptr_t>(ctx.rsi);
     uintptr_t output = 0;
@@ -15128,6 +15130,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         return;
     }
     if (!IsHeroOutput(output)) {
+        TSV_PERF("pose: other characters' jobs");  // perf/game-thread
         deathprobe::OnPoseJob(job, joints, output);  // death_probe.txt: a traced corpse's job
         ragdoll::OnPoseJob(job, joints, output);     // ragdoll.txt: a ragdoll's corpse (B3)
         hitreact::OnPoseJob(job, joints, output);    // hit_react.txt: a punched head's kick
@@ -15141,6 +15144,11 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (!ReadPointer(job + kJobCount, &countField)) {
         return;
     }
+    // perf/game-thread: Jin's own job apart, and apart again when it runs inside native stereo's
+    // second render (then the whole pose below would be made twice a tick).
+    perf::Scope heroJob(syncstereo::InSecondRender()
+                            ? perf::SlotOf<perf::Name("pose: Jin's job (in the second render)")>()
+                            : perf::SlotOf<perf::Name("pose: Jin's job")>());
     // Jin's job writes palette + 0x40 and has 655 joints, so joint i is matrix i.
     const uint32_t count = static_cast<uint32_t>(countField);
     const herorig::Use use = FilterHeroRig(count);
@@ -15205,6 +15213,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (g_bodyFollow.load(std::memory_order_relaxed)) {
         float drop = 0.0f;
         float up[3]{}, root[3]{};
+        TSV_PERF("pose: turn, spine, legs");  // perf/game-thread
         const Stance stance = TurnJin(job, joints, count, frame);
         hidden = stance.hidden;
         g_jinHiddenNow.store(hidden, std::memory_order_relaxed);
@@ -15233,6 +15242,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     float scabbard[16]{};
     LateArm late;
     if (g_jinArms.load(std::memory_order_relaxed)) {
+        TSV_PERF("pose: arms");  // perf/game-thread
         PinScabbard(joints);
         draw = PoseJinArms(job, joints, count, frame, props, scabbard, &late);
         // While the game has his arms (climbing or rolling), no button may draw it, and
@@ -15326,8 +15336,11 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     WeighScabbard(job, joints, frame, draw);
     PoseLateArm(joints, count, late, draw);
     LightScabbard(job, joints, draw);
-    PoseFingers(joints, count, draw, bowOut);
-    BendFingers(job, joints, count, draw);
+    {
+        TSV_PERF("pose: fingers");  // perf/game-thread
+        PoseFingers(joints, count, draw, bowOut);
+        BendFingers(job, joints, count, draw);
+    }
     KeepOthers(joints, count, draw);
     TraceBodyGap(job, joints, count, frame);  // the combat arbiter's 'body:' lines
     // dual_wield.txt (DualWield.h FirstBlade): with the katana in a hand, it is the first blade
@@ -15358,7 +15371,10 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     }
     PublishKnuckles(job, joints);  // vr_bow.txt: the arrow's line, from his drawn hands
     NockArrow(job, joints, props, bowOut);  // the 7th number 3: the arrow between the fingers
-    CullNearEye(job, joints, count, frame);
+    {
+        TSV_PERF("pose: near-eye cull");  // perf/game-thread
+        CullNearEye(job, joints, count, frame);
+    }
     HideUnownedOnBelt(joints, count);  // no_katana.txt: after everything that reads the belt
     if (hidden) {
         HideBody(job, joints, count);  // after every other edit
@@ -18032,6 +18048,7 @@ struct HeldWorld {
 HeldWorld g_heldWorld[2];
 
 void OnAmmoLaunch(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnAmmoLaunch");  // perf/game-thread (core/PerfMeter.h)
     namespace tg = torsogadgets;
     const uintptr_t ammo = static_cast<uintptr_t>(ctx.rcx);
     // A gadget made at the hand (ThrowReleasedGadgets): its velocity is the hand's already.
@@ -21025,6 +21042,7 @@ bool JinsLaunch(uintptr_t who) {
 }
 
 void OnArrowTurn(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnArrowTurn");  // perf/game-thread (core/PerfMeter.h)
     BowShot shot;
     if (!TakeBowShot(&shot) || !JinsLaunch(static_cast<uintptr_t>(ctx.rbx))) {
         return;
@@ -21040,6 +21058,7 @@ void OnArrowTurn(SafetyHookContext& ctx) {
 }
 
 void OnArrowLaunch(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnArrowLaunch");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t arrow = static_cast<uintptr_t>(ctx.rdi);
     const uintptr_t out = static_cast<uintptr_t>(ctx.rsp) + 0x70;
     const bool turned = g_turnedArrow.exchange(0, std::memory_order_relaxed) == arrow;
@@ -21253,6 +21272,7 @@ bool KeepGearCount(SafetyHookContext& ctx) {
 }
 
 void OnArrowCount(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnArrowCount");  // perf/game-thread (core/PerfMeter.h)
     CheckGadgetCount(ctx);
     if (KeepKageSmoke(ctx)) {
         return;
@@ -21586,6 +21606,7 @@ thread_local float t_lastPose[16];
 thread_local bool t_lastPoseFresh = false;
 
 void OnSetPose(SafetyHookContext& ctx) {
+    TSV_PERF("hub: SetPose (the camera)");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     uintptr_t returnAddress = 0;
     uintptr_t mainView = 0;
@@ -21604,7 +21625,15 @@ void OnSetPose(SafetyHookContext& ctx) {
         if (t_lastPoseFresh) ctx.rdx = reinterpret_cast<uintptr_t>(t_lastPose);
         return;
     }
-    if (view == mainView) t_lastPoseFresh = false;
+    if (view == mainView) {
+        t_lastPoseFresh = false;
+        // perf/game-thread: the perf meter's tick (once a tick, the first render's main view),
+        // and its 10 s line (core/PerfMeter.h; perf_meter.txt `off` stops it).
+        std::string perfLine;
+        if (perf::Global().Tick(GetTickCount64(), &perfLine)) {
+            Log("perf: %s", perfLine.c_str());
+        }
+    }
     const CameraKind kind = KindOf(view, mainView, site);
     LogCameraSite(view, site, kind);
     if (kind == CameraKind::Scripted && view == mainView) {
@@ -21752,7 +21781,10 @@ void OnSetPose(SafetyHookContext& ctx) {
             const bool inMove = HeroInFinisher();  // one of the game's own moves
             float followHead[3] = {NAN, NAN, NAN};  // the eye anchor's head
             bool gameCrouch = false;
-            onHero = ReadHero(view, liveRoot, root, headBone, &front, followHead, &gameCrouch);
+            {
+                TSV_PERF("hub: read hero");  // perf/game-thread
+                onHero = ReadHero(view, liveRoot, root, headBone, &front, followHead, &gameCrouch);
+            }
             const bool legacyCamera = g_cameraLegacy.load(std::memory_order_relaxed);
             if (onHero) {
                 jinFront = front;
@@ -21793,6 +21825,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                     rideHeight.Reset();
                 }
                 if (!legacyCamera) {
+                    TSV_PERF("hub: eye anchor");  // perf/game-thread
                     PlaceEyeAnchor(anchorResolver, anchorCrouch, anchorSummary, anchorWasLegacy,
                                    anchorRoomTotal, liveRoot, root, followHead, gameCrouch,
                                    inMove, dt, eye + 12);
@@ -21959,6 +21992,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         // body it comes into, on foot in free play; who is hidden from the view in a pair move.
         // The view only (the rest view with it, so the lean is not changed), never Jin.
         {
+            TSV_PERF("hub: other bodies (BodyView)");  // perf/game-thread
             uintptr_t bodyJin = 0, bodyIgnore = 0;
             const bool known = ReadJin(onHero ? view : 0, &bodyJin, &bodyIgnore);
             if (bodyview::PushView(known ? bodyJin : 0, bodyHero && HeroRiding() == 0, centre,
@@ -21970,10 +22004,16 @@ void OnSetPose(SafetyHookContext& ctx) {
         nativespine::NeckLean(centre, restView, lean,
                               g_neckBack.load(std::memory_order_relaxed),
                               g_neckDown.load(std::memory_order_relaxed));
-        TouchHands(bodyHero ? view : 0, centre, now);
-        TouchSwordWorld<kKatanaSlot>(bodyHero ? view : 0, centre, now);
-        TouchSwordWorld<kTantoSlot>(bodyHero ? view : 0, centre, now);  // the weapon system
-        TouchSwordWorld<kForeignSlot>(bodyHero ? view : 0, centre, now);  // a taken enemy weapon (P1b)
+        {
+            TSV_PERF("hub: touch hands");  // perf/game-thread
+            TouchHands(bodyHero ? view : 0, centre, now);
+        }
+        {
+            TSV_PERF("hub: touch blades (katana, tanto, taken)");  // perf/game-thread
+            TouchSwordWorld<kKatanaSlot>(bodyHero ? view : 0, centre, now);
+            TouchSwordWorld<kTantoSlot>(bodyHero ? view : 0, centre, now);  // the weapon system
+            TouchSwordWorld<kForeignSlot>(bodyHero ? view : 0, centre, now);  // a taken enemy weapon (P1b)
+        }
         uintptr_t jin = 0, ignore = 0;
         const bool jinKnown = ReadJin(bodyHero ? view : 0, &jin, &ignore);
         // The body block's feature steps (docs/FEATURE-BASE.md P5): the table runs them at four
@@ -21988,7 +22028,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         // followed while it plays (SeamlessBoot.h).
         body.onFoot = HeroRiding() == 0 && !HeroAirborne();
         feature::Table().Body(body, feature::BodyPoint::AfterJin);
-        DashGround(jinKnown ? ignore : 0);
+        {
+            TSV_PERF("hub: dash ground");  // perf/game-thread
+            DashGround(jinKnown ? ignore : 0);
+        }
         // The hit log's samples, then the combat arbiter first: who has Jin's body now (it may
         // end a pair of ours at its limit, or at the player's new swing), before the swing path
         // asks it. Both hands: the left one holds the hilt, and the player's real left hand is
@@ -21999,12 +22042,18 @@ void OnSetPose(SafetyHookContext& ctx) {
                         g_twoHandShare[1].load(std::memory_order_relaxed) >= 1.0f;
         feature::Table().Body(body, feature::BodyPoint::AfterDash);
         // The torso gadgets let go since the last frame, made at the hand now.
-        ThrowReleasedGadgets(jinKnown ? jin : 0);
+        {
+            TSV_PERF("hub: thrown gadgets");  // perf/game-thread
+            ThrowReleasedGadgets(jinKnown ? jin : 0);
+        }
         // dismember.txt, blade_wipe.txt, death_probe.txt, ragdoll.txt, enemy_weapons.txt (and
         // its `take`), and the sparks' log line.
         body.tickMs = GetTickCount64();
         feature::Table().Body(body, feature::BodyPoint::AfterGadgets);
-        FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
+        {
+            TSV_PERF("hub: follow steps");  // perf/game-thread
+            FollowSteps(bodyHero, lean, centre, head, facing - origin.yaw, now, roomSeen);
+        }
         const float gaze = nativespine::GazeHeading(centre);
         // intro_horde.txt: more Mongols in the big story battles, where the head does not look
         // (MoreEnemies.cpp); legends_enemies.txt: the game's enemies swapped to their Oni
@@ -22075,6 +22124,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 std::lock_guard lock(g_handMutex);
                 g_handFrame = frame;
             }
+            TSV_PERF("hub: aim bow");  // perf/game-thread
             AimBow(base, eye + 12, origin, facing - origin.yaw, gaze, jinFront,
                    now);
         }
@@ -22095,7 +22145,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         // The samurai creator's preview (SamuraiCreatorGame.h): while its page is shown in the
         // in-game VR menu, the drawn view (this eye's, or the middle one) stands out of the body,
         // looking at it. Last, so every hand, sword and body step above keeps the eyes' view.
-        creator::PreviewView(bodyHero && jinKnown ? jin : 0, heroRoot, jinFront, centre, t_pose, now);
+        {
+            TSV_PERF("hub: creator preview");  // perf/game-thread
+            creator::PreviewView(bodyHero && jinKnown ? jin : 0, heroRoot, jinFront, centre, t_pose, now);
+        }
         ctx.rdx = reinterpret_cast<uintptr_t>(t_pose);
         std::memcpy(t_lastPose, t_pose, sizeof(t_lastPose));
         t_lastPoseFresh = true;
@@ -22110,6 +22163,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         std::memcpy(rendered.camera, t_pose, sizeof(rendered.camera));
         rendered.cameraQpc = cameraTime.QuadPart;
         {
+            TSV_PERF("hub: overlays (glow, meshes, sparks, flame)");  // perf/game-thread
             // With the very camera that this image is drawn with. The right eye's image
             // has the left one's pose, so its scabbard is in the same place too.
             glow::Line line;
@@ -22256,6 +22310,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         rendered.aspect = viewAspect;
         g_lockTick.store(now, std::memory_order_relaxed);
         g_lockedView.store(view, std::memory_order_relaxed);
+        TSV_PERF("hub: near plane, eye pose");  // perf/game-thread
         ApplyPitchNear(view);
         PublishEyePose(facing, centre + 12, now);
     } else {
@@ -22267,7 +22322,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         g_lockedView.store(0, std::memory_order_relaxed);
         PublishEyePose(heading, eye + 12, now);
     }
-    RecordView(frame, rendered);
+    {
+        TSV_PERF("hub: record view");  // perf/game-thread
+        RecordView(frame, rendered);
+    }
     // B12-C present_key=frame: the pair's left eye, by the engine's frame counter.
     if (rendered.vr && rendered.pair != 0 && syncstereo::PairsPerTick()) {
         stereohistory::NoteView(0, rendered);
@@ -22291,7 +22349,10 @@ void OnSetPose(SafetyHookContext& ctx) {
     g_poseY.store(eye[13], std::memory_order_relaxed);
     g_poseZ.store(eye[14], std::memory_order_relaxed);
     g_poseValid.store(true, std::memory_order_relaxed);
-    proxy::CaptureFromPosePath();
+    {
+        TSV_PERF("hub: proxy capture");  // perf/game-thread
+        proxy::CaptureFromPosePath();
+    }
 
     static std::atomic<uint64_t> lastLog{0};
     if (now - lastLog.load(std::memory_order_relaxed) >= 1000) {
@@ -22366,6 +22427,7 @@ bool OwnsView(uintptr_t view) {
 // Widens only the view whose pose we just replaced. The game passes its own value
 // again as soon as the lock is gone, so there is nothing to restore.
 void OnSetFov(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnSetFov");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     if (!OwnsView(view)) {
         return;
@@ -22386,6 +22448,7 @@ void OnSetFov(SafetyHookContext& ctx) {
 // plane, so a cutscene's NEAR_CLIP (made for the game's shot camera) does not cut near
 // meshes away in Jin's eyes, and nothing nearer than it to the eye is drawn.
 void OnSetNear(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnSetNear");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     if (!OwnsView(view)) {
         return;  // shadows, reflections, the game's shot on the screen
@@ -22473,6 +22536,7 @@ void RideCensus(uintptr_t begin, uintptr_t end, const float camera[3]) {
 // view's LOD scale s, xmm13 the ring's 1250^2, xmm11 (and [rsp+0x40]) the camera it measures
 // from, r14 to [rsp+0x28] the tiles (0x48 bytes each).
 void OnGrassTiles(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnGrassTiles");  // perf/game-thread (core/PerfMeter.h)
     g_grassTileCalls.fetch_add(1, std::memory_order_relaxed);
     uintptr_t end = 0;
     if (ReadPointer(static_cast<uintptr_t>(ctx.rsp) + 0x28, &end) && end >= ctx.r14 &&
@@ -22599,6 +22663,7 @@ void FoliageBlend(uint8_t* set) {
 }
 
 void OnSteadyBlend(SafetyHookContext& ctx) {
+    TSV_PERF("hub: volume blend (OnSteadyBlend)");  // perf/game-thread (core/PerfMeter.h)
     g_steadyBlends.fetch_add(1, std::memory_order_relaxed);
     const uintptr_t owner = static_cast<uintptr_t>(ctx.rdi);
     uint8_t* set = reinterpret_cast<uint8_t*>(owner + steady::kResult);
@@ -22651,6 +22716,7 @@ void OnSteadyBlend(SafetyHookContext& ctx) {
 // the morph ramp, xmm12..xmm11 the second range, xmm9 the view's LOD scale s; [rbp-0x60] the
 // view drawn, whose tanV (+0x684) the game's +0x806C00 gives the shader.
 void OnGrassDraw(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnGrassDraw");  // perf/game-thread (core/PerfMeter.h)
     g_grassDrawCalls.fetch_add(1, std::memory_order_relaxed);
     const foliage::Latched l = FoliageLatched();
     float tanV = 0.0f;
@@ -22686,6 +22752,7 @@ bool WriteInt32(uintptr_t address, int32_t value) {
 // about 46% of them were outside the lenses. tanH is derived state: SetFov rebuilds
 // it as soon as the game's own FOV returns, so this needs no restore.
 void OnRebuildProjection(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnRebuildProjection");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
     float needH = 0.0f, needV = 0.0f, tanV = 0.0f;
     if (!g_fillView.load(std::memory_order_relaxed) || !OwnsView(view) ||
@@ -23980,6 +24047,7 @@ void OnPostProcess(SafetyHookContext& ctx) {
 }
 
 void OnRenderCamera(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnRenderCamera");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t address = static_cast<uintptr_t>(ctx.rax);
     static uintptr_t lastAddress = 0;
     static uint64_t lastTick = 0;
@@ -24018,6 +24086,7 @@ void OnRenderCamera(SafetyHookContext& ctx) {
 }
 
 void OnBuilderEntry(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnBuilderEntry");  // perf/game-thread (core/PerfMeter.h)
     t_base = static_cast<uintptr_t>(ctx.rcx) + 0x80;
     t_source = static_cast<uintptr_t>(ctx.rdx);
     t_count = static_cast<uint32_t>(ctx.r8);
@@ -24050,6 +24119,7 @@ void OnBuilderEntry(SafetyHookContext& ctx) {
 }
 
 void OnBuilderReturn(SafetyHookContext& ctx) {
+    TSV_PERF("hook: OnBuilderReturn");  // perf/game-thread (core/PerfMeter.h)
     ++g_calls;
     const uintptr_t base = t_base;
     if (!base) {
@@ -24836,6 +24906,20 @@ void ControlThread() {
                     lastBase = distance.base();
                 }
                 wroteLast = wrote;
+            }
+        }
+        // perf/game-thread: perf_meter.txt with the word `off` stops the perf meter (no file:
+        // it measures, and writes its "perf: 10 s:" line; core/PerfMeter.h).
+        {
+            const bool on = perf::OnFromText(switches::SwitchText(g_dir, L"perf_meter.txt"));
+            static bool said = false;
+            // The first half and native stereo's second render apart (syncstereo::InSecondRender).
+            perf::Global().SetSecondProbe(&syncstereo::InSecondRender);
+            if (!said || perf::Global().On() != on) {
+                said = true;
+                perf::Global().SetOn(on);
+                Log("perf: the meter %s (perf_meter.txt `off` stops it; a \"perf: 10 s:\" line every 10 s)",
+                    on ? "measures the mod's work on the game's thread" : "is stopped (perf_meter.txt off)");
             }
         }
         // camera_legacy.txt: the old camera pieces, untouched (EyeAnchor.h Route). Without it

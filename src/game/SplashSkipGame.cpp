@@ -1,4 +1,5 @@
 #include "game/SplashSkipGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 #include "core/SwitchFiles.h"
 
 #include <windows.h>
@@ -162,12 +163,12 @@ void Start(const std::wstring& dir, bool safeMode) {
         return;
     }
     if (update) {
-        g_updateHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kUpdate), &OnUpdate);
+        g_updateHook = safetyhook::create_mid(reinterpret_cast<void*>(Base() + kUpdate), TSV_PERF_MID(OnUpdate, "SplashSkipGame: OnUpdate"));
     }
     g_on.store(on, std::memory_order_relaxed);
     if (on) {
         g_setStateHook =
-            safetyhook::create_mid(reinterpret_cast<void*>(Base() + kSetState), &OnSetState);
+            safetyhook::create_mid(reinterpret_cast<void*>(Base() + kSetState), TSV_PERF_MID(OnSetState, "SplashSkipGame: OnSetState"));
     }
     const char* why = on ? (g_setStateHook ? "ON" : "ON but the hook FAILED: the splash plays")
                          : safeMode ? "off in safe mode: the splash plays"

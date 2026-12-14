@@ -1,4 +1,5 @@
 #include "game/ProgressionXpGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -164,7 +165,7 @@ void Install() {
         at = FindBySignature(g_base);
     }
     if (at) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + at), &OnXpWrite);
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + at), TSV_PERF_MID(OnXpWrite, "ProgressionXpGame: OnXpWrite"));
     }
     g_known.store(known, std::memory_order_relaxed);
     if (g_hook) {

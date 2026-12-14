@@ -495,6 +495,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"bow_grips.txt", L"camera_pitch.txt",
         L"bow_nock.txt",  // the nock at the string (BowNock.h); on without it
         L"heap_net.txt",  // `watch 0`: the small-block heap's tripwire off (HeapWatch.h); on without it
+        L"perf_meter.txt",  // perf/game-thread: the word `off` stops the perf meter (PerfMeter.h); measures without it
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray (HandInteract.h); probe logs them

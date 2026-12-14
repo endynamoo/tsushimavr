@@ -1,4 +1,5 @@
 #include "game/EnemyDefendGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -703,11 +704,11 @@ void Install(uintptr_t base) {
                        *reinterpret_cast<const uint8_t*>(base + kPicker) == 0xE9;
     if (entry && same(kPickerBody, kPickerBodyBytes, sizeof(kPickerBodyBytes)) &&
         same(kCount, kCountBytes, sizeof(kCountBytes))) {
-        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kHookAt), &OnPicker);
+        g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kHookAt), TSV_PERF_MID(OnPicker, "EnemyDefend: OnPicker"));
     }
     g_ready = static_cast<bool>(g_hook);
     if (same(kSeenAt, kSeenBytes, sizeof(kSeenBytes))) {
-        g_seenHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSeenAt), &OnSeen);
+        g_seenHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSeenAt), TSV_PERF_MID(OnSeen, "EnemyDefend: OnSeen"));
     }
     g_reactReady = g_ready && enemydodge::NodeWatchReady() &&
                    same(kPickSet, kPickSetBytes, sizeof(kPickSetBytes)) &&

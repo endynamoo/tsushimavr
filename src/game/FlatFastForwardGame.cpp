@@ -1,4 +1,5 @@
 #include "game/FlatFastForwardGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -219,7 +220,7 @@ bool Start(const std::wstring& dir, bool safeMode) {
     }
     cutsceneskip::SetFlat(dir);
     g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    g_setPoseHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kSetPose), &OnSetPose);
+    g_setPoseHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kSetPose), TSV_PERF_MID(OnSetPose, "FlatFastForwardGame: OnSetPose"));
     if (!g_setPoseHook) {
         Log("flat_ff: NOT started: View::SetPose +0x%X could not be hooked",
             static_cast<unsigned>(kSetPose));

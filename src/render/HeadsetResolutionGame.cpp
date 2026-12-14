@@ -1,3 +1,4 @@
+#include "core/PerfHook.h"  // perf/game-thread
 #include "render/HeadsetResolutionGame.h"
 #include "core/SwitchFiles.h"
 
@@ -231,10 +232,10 @@ void InstallDisplayHooks(uint8_t* base, size_t size) {
             return;
         }
     }
-    g_outputHook = safetyhook::create_mid(base + kOutputSite.hook, &OnDisplayOutput);
-    g_shapeHook = safetyhook::create_mid(base + kShapeSite.hook, &OnDisplayShape);
-    g_renderHook = safetyhook::create_mid(base + kRenderSite.hook, &OnDisplayRender);
-    g_renderShapeHook = safetyhook::create_mid(base + kRenderShapeSite.hook, &OnDisplayRenderShape);
+    g_outputHook = safetyhook::create_mid(base + kOutputSite.hook, TSV_PERF_MID(OnDisplayOutput, "HeadsetResolutionGame: OnDisplayOutput"));
+    g_shapeHook = safetyhook::create_mid(base + kShapeSite.hook, TSV_PERF_MID(OnDisplayShape, "HeadsetResolutionGame: OnDisplayShape"));
+    g_renderHook = safetyhook::create_mid(base + kRenderSite.hook, TSV_PERF_MID(OnDisplayRender, "HeadsetResolutionGame: OnDisplayRender"));
+    g_renderShapeHook = safetyhook::create_mid(base + kRenderShapeSite.hook, TSV_PERF_MID(OnDisplayRenderShape, "HeadsetResolutionGame: OnDisplayRenderShape"));
     const bool all = g_outputHook && g_shapeHook && g_renderHook && g_renderShapeHook;
     if (!all) {
         // All or none: a part would give the game an output without its render size.

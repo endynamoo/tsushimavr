@@ -1,4 +1,5 @@
 #include "game/OverrunGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -564,8 +565,8 @@ bool MapHooksReady() {
         Say("overrun: map: the marker refresh's code is not this build's: the map is left as the game's");
         return false;
     }
-    g_lookHook = safetyhook::create_mid(reinterpret_cast<void*>(ImageBase() + kLookHook), &OnMapRead);
-    g_markHook = safetyhook::create_mid(reinterpret_cast<void*>(ImageBase() + kMarkHook), &OnMapRead);
+    g_lookHook = safetyhook::create_mid(reinterpret_cast<void*>(ImageBase() + kLookHook), TSV_PERF_MID(OnMapRead, "OverrunGame: OnMapRead"));
+    g_markHook = safetyhook::create_mid(reinterpret_cast<void*>(ImageBase() + kMarkHook), TSV_PERF_MID(OnMapRead, "OverrunGame: OnMapRead"));
     if (!g_lookHook || !g_markHook) {
         g_lookHook = {};
         g_markHook = {};

@@ -324,6 +324,7 @@ in [STATUS.md](STATUS.md), "Live settings". Their logs and probes:
 | `menu_button.txt` | Shipped `vr`, `pause on`, `screen on` | the in-game menu's state in the log ([VR-MAIN-MENU.md](VR-MAIN-MENU.md)) |
 | `flat_ff.txt` | `auto` with an empty file; read only with `flat_mode.txt` | the flat cutscene fast-forward (`flat_ff_selftest`) |
 | `place.txt` | Off | `x y z [yaw]` moves Jin there once each time the text changes ([PLACE-JIN.md](PLACE-JIN.md)) |
+| `perf_meter.txt` | Measures with no file; the word `off` stops it | perf/game-thread (2026-12-14): the mod's own time on the game's thread. Every 10 s one `perf: 10 s:` line: the ticks and ms a tick, the mod's total per tick (first half and native stereo's second render apart), the other threads' total, the meter's own cost, and the top 15 by their own ms a tick (calls a tick, worst ms). Slots: each feature row's `image`/`blend`/`body` hook, the hub's steps (`hub: ...`), Jin's pose steps (`pose: ...`), the mod's mid hooks (`<file>: <hook>`), the mod's ray casts, log lines, the heap tripwire's checks (`src/core/PerfMeter.h`, `perf_meter_selftest`) |
 
 **Recordings (2026-12-06):** the bout recordings now take the sound of every audio device, so
 the game's sound is there whichever device it plays to (the session's recording setup;

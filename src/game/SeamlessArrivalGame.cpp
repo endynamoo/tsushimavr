@@ -1,4 +1,5 @@
 #include "game/SeamlessArrivalGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -283,7 +284,7 @@ bool Setup(bool probe, const std::wstring& dir) {
     g_ready.store(all);
     if (probe) {
         if (Matches(kLaunch)) {
-            g_probeHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kLaunch.offset), &OnLaunch);
+            g_probeHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + kLaunch.offset), TSV_PERF_MID(OnLaunch, "SeamlessArrivalGame: OnLaunch"));
         }
         Log("arrival probe: %s: every move the game launches on Jin is logged (\"arrival probe:\" lines), "
             "and his action table goes to arrival_moves.log once he is in the world",

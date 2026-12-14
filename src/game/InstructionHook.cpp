@@ -1,4 +1,5 @@
 #include "game/InstructionHook.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -80,7 +81,7 @@ void Start(bool safeMode) {
             static_cast<unsigned long long>(kSetInstructionAt));
         return;
     }
-    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSetInstructionAt), &OnSetInstruction);
+    g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kSetInstructionAt), TSV_PERF_MID(OnSetInstruction, "InstructionHook: OnSetInstruction"));
     g_hooked.store(static_cast<bool>(g_hook), std::memory_order_release);
     Log("instruction hook: SetInstruction (+0x%llX) checked as expected and %s at the mod's start (one owner: "
         "the training yard's hold uses it, more attackers reads the kept check)",

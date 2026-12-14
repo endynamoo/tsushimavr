@@ -1,4 +1,5 @@
 #include "game/LegendsEnemiesGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -944,7 +945,7 @@ void Install(uintptr_t base) {
         Matches(base, 0x9D4DED, kFlavorFoundCode, sizeof(kFlavorFoundCode));
     if (flavors) {
         g_flavorHook =
-            safetyhook::create_mid(reinterpret_cast<void*>(base + kApplyFlavors), &OnApplyFlavors);
+            safetyhook::create_mid(reinterpret_cast<void*>(base + kApplyFlavors), TSV_PERF_MID(OnApplyFlavors, "LegendsEnemiesGame: OnApplyFlavors"));
     }
     g_looksReady.store(flavors && static_cast<bool>(g_flavorHook));
     g_managerReady.store(Matches(base, 0xB93B38, kMayTableCode, sizeof(kMayTableCode)) &&

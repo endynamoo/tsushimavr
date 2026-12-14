@@ -1,4 +1,5 @@
 #include "game/SpiritGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 #include "game/PracticeYardGame.h"
 
 #include <windows.h>
@@ -180,7 +181,7 @@ void InstallAudio(uintptr_t base) {
     uint8_t bytes[sizeof(kAudioBytes)] = {};
     const bool same = Read(base + kAudioCheck, bytes, sizeof(bytes)) &&
                       std::memcmp(bytes, kAudioBytes, sizeof(kAudioBytes)) == 0;
-    if (same) g_audioHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kAudioHook), &OnAudioSpawn);
+    if (same) g_audioHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kAudioHook), TSV_PERF_MID(OnAudioSpawn, "SpiritGame: OnAudioSpawn"));
     Log("%s: the game's audio spawn +0x5B4600 %s", kName,
         !same         ? "NOT found (other bytes at +0x5B4609): the spirit's smoke bomb keeps its own sound"
         : g_audioHook ? "hooked at +0x5B4615: the spirit's own smoke bomb's sounds can be dropped (`sound`)"

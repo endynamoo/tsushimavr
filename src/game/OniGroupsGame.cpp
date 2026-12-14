@@ -1,4 +1,5 @@
 #include "game/OniGroupsGame.h"
+#include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
 
@@ -581,8 +582,8 @@ void Install(bool rosterHooksReady) {
     const uintptr_t base = Base();
     bool ok = rosterHooksReady && Matches(kSpawnCodeAt, kSpawnCode, sizeof(kSpawnCode));
     if (ok) {
-        g_spawnBefore = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawnBeforeAt), &OnSpawnBefore);
-        g_spawnAfter = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawnAfterAt), &OnSpawnAfter);
+        g_spawnBefore = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawnBeforeAt), TSV_PERF_MID(OnSpawnBefore, "OniGroupsGame: OnSpawnBefore"));
+        g_spawnAfter = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawnAfterAt), TSV_PERF_MID(OnSpawnAfter, "OniGroupsGame: OnSpawnAfter"));
         ok = g_spawnBefore && g_spawnAfter;
         if (!ok) {
             g_spawnBefore = {};

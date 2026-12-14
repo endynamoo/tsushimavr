@@ -3572,6 +3572,8 @@ set_target_properties(rein_grab_selftest PROPERTIES
 # The feature base (docs/FEATURE-BASE.md): the table, the one-owner lease, and the golden order
 # of the hub's calls (it reads src/game/CameraProbe.cpp).
 tsv_selftest(feature_registry_selftest SOURCES src/feature/Registry.cpp)
+# perf/game-thread: the perf meter (core/PerfMeter.h) and its throttles (game/PerfThrottle.h).
+tsv_selftest(perf_meter_selftest)
 tsv_selftest(arbiter_selftest)
 tsv_selftest(territory_selftest)
 # FSR frame generation per eye (render/FsrFrameGen.h): AMD's layouts, the words, the pacing.
