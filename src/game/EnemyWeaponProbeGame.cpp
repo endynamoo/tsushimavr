@@ -108,11 +108,12 @@ struct Followed {
 Followed g_followed[kMostFollowed];
 
 // Taken by Jin (SetTaken, any thread).
+// Two at most: one in a hand and one in the back slot (back_slot.txt, BackSlot.h).
 std::mutex g_takenLock;
-uintptr_t g_taken = 0;  // g_takenLock
+uintptr_t g_taken[2] = {};  // g_takenLock
 bool IsTaken(uintptr_t w) {
     std::lock_guard guard(g_takenLock);
-    return w != 0 && w == g_taken;
+    return w != 0 && (w == g_taken[0] || w == g_taken[1]);
 }
 
 struct Watched {
@@ -728,9 +729,13 @@ void SetTaken(uintptr_t weapon, bool taken) {
     {
         std::lock_guard guard(g_takenLock);
         if (taken) {
-            g_taken = weapon;
-        } else if (g_taken == weapon) {
-            g_taken = 0;
+            if (weapon != g_taken[0] && weapon != g_taken[1]) {
+                (g_taken[0] == 0 ? g_taken[0] : g_taken[1]) = weapon;  // a third replaces the second
+            }
+        } else {
+            for (uintptr_t& t : g_taken) {
+                if (t == weapon) t = 0;
+            }
         }
     }
     if (taken) {

@@ -1,0 +1,239 @@
+#pragma once
+
+// The back slot for a taken enemy weapon (back_slot.txt; the owner, 2026-12-14: "Back right
+// shoulder, but we have to move the smoke bomb"). A weapon taken from an enemy (ForeignWeapon.h)
+// let go with the hand behind the right shoulder is slung there instead of dropped: a pole across
+// the back, a sword hilt up, a mace or an axe head up; a shield goes onto the left forearm and
+// keeps guarding there (ShieldGuard.h). A free hand gripping behind the right shoulder takes it
+// back into that hand. One at a time: a sling into a full slot swaps them (the old one into the
+// hand that slung). It is saved with the mod's equipment record (Equipment.h) as `mounted back`
+// or `mounted wrist_left`.
+//
+// No game or Windows code here (backslot_selftest). The game's side is ForeignWeaponGame.cpp
+// (the slot's game object, written each image as a held one is) and CameraProbe.cpp (the zone,
+// the presses, the place).
+//
+// back_slot.txt: on with no file. Words: "off"; "reach <cm>" (the zone round the spot, 8 to 40);
+// "slow <cm/s>" (a let-go faster than this is a throw, not a sling; 50 to 1000).
+
+#include <cmath>
+#include <cstdint>
+#include <sstream>
+#include <string>
+
+#include "game/TorsoGadgets.h"
+
+namespace tsv::backslot {
+
+struct Config {
+    bool on = true;
+    float reach = 22.0f;  // cm round kSpot
+    float slow = 300.0f;  // cm/s
+};
+
+inline Config Parse(const std::string& text) {
+    Config c;
+    std::istringstream in(text);
+    std::string word;
+    while (in >> word) {
+        for (char& ch : word) {
+            ch = static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+        }
+        if (word == "off") {
+            c.on = false;
+        } else if (word == "on") {
+            c.on = true;
+        } else if (word == "reach" || word == "slow") {
+            float v = NAN;
+            if (in >> v && std::isfinite(v)) {
+                if (word == "reach") {
+                    c.reach = std::fmax(8.0f, std::fmin(40.0f, v));
+                } else {
+                    c.slow = std::fmax(50.0f, std::fmin(1000.0f, v));
+                }
+            } else {
+                in.clear();
+            }
+        }
+    }
+    return c;
+}
+
+// --- The zone ----------------------------------------------------------------------------------
+// Behind the right shoulder, in the chest's frame (forward, left, up cm from joint 10): where the
+// smoke bomb hung before it went to the belt (bout 121, {-6.6, -12.9, 34.4}), a little further
+// back and lower, so the reach is over the shoulder to the back.
+inline constexpr float kSpot[3] = {-12.0f, -15.0f, 28.0f};
+// The hand must be behind this (cm along the chest's forward): a hand by the ear in front of the
+// shoulder is not reaching back.
+inline constexpr float kBehind = 2.0f;
+
+// How far the grip at `grip` (Jin's model space) is from the spot (cm), or -1 when it cannot be
+// told or the hand is not behind the shoulder.
+inline float ZoneDistance(const torsogadgets::Body& body, const float grip[3]) {
+    torsogadgets::Frame f;
+    if (!grip || !std::isfinite(grip[0] + grip[1] + grip[2]) ||
+        !torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Chest, &f)) {
+        return -1.0f;
+    }
+    float d[3];
+    for (int i = 0; i < 3; ++i) d[i] = grip[i] - f.at[i];
+    const float fw = d[0] * f.forward[0] + d[1] * f.forward[1] + d[2] * f.forward[2];
+    const float lf = d[0] * f.left[0] + d[1] * f.left[1] + d[2] * f.left[2];
+    const float up = d[0] * f.up[0] + d[1] * f.up[1] + d[2] * f.up[2];
+    if (!(fw <= kBehind)) return -1.0f;
+    const float a = fw - kSpot[0], b = lf - kSpot[1], c = up - kSpot[2];
+    return std::sqrt(a * a + b * b + c * c);
+}
+
+inline bool InZone(const Config& c, float cm) { return c.on && cm >= 0.0f && cm <= c.reach; }
+
+// --- How it hangs --------------------------------------------------------------------------------
+enum class Hang : uint8_t {
+    Diagonal,  // a pole: across the back, its head over the right shoulder
+    HiltUp,    // a sword: its hilt behind the right shoulder, the blade down to the left
+    HeadUp,    // a mace or an axe: its head behind the right shoulder, the haft down the back
+    Forearm,   // a shield: on the left forearm, its face out
+};
+
+inline Hang HangOf(bool pole, bool heavy, bool shield) {
+    if (shield) return Hang::Forearm;
+    if (heavy) return Hang::HeadUp;
+    if (pole) return Hang::Diagonal;
+    return Hang::HiltUp;
+}
+
+inline const char* HangName(Hang h) {
+    switch (h) {
+        case Hang::Diagonal: return "across the back";
+        case Hang::HiltUp: return "on the back, hilt up";
+        case Hang::HeadUp: return "on the back, head up";
+        case Hang::Forearm: return "on the left forearm";
+    }
+    return "?";
+}
+
+// Where it is saved (Equipment.h Mount): kBack or kWristLeft.
+inline bool OnForearm(Hang h) { return h == Hang::Forearm; }
+
+// The numbers of each way (chest frame: forward, left, up cm; tilt deg from straight up/down).
+struct Way {
+    float at[3];      // the anchor point
+    float tilt;       // deg toward his left (HiltUp: the blade's tip) or right (head up)
+    bool down;        // its +Z points down
+};
+inline constexpr Way kHiltUp = {{-15.0f, -13.0f, 14.0f}, 20.0f, true};   // the hand's place on it
+inline constexpr Way kHeadUp = {{-17.0f, -6.0f, -5.0f}, 15.0f, false};   // its middle
+inline constexpr Way kDiagonal = {{-18.0f, 0.0f, -8.0f}, 35.0f, false};  // its middle
+inline constexpr float kShieldOut = 7.0f;      // cm out of the forearm's line to the shield's handle
+inline constexpr float kForearmMiddle = 13.0f;  // cm back from the wrist, the elbow not known
+
+inline bool Unit3(float v[3]) {
+    const float n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (!(n > 1.0e-4f) || !std::isfinite(n)) return false;
+    for (int i = 0; i < 3; ++i) v[i] /= n;
+    return true;
+}
+
+// Rows X, Y, Z from Z and a wanted Y (made square to Z); X = Y x Z.
+inline bool Rows(const float zIn[3], const float yWant[3], float out[16]) {
+    float z[3] = {zIn[0], zIn[1], zIn[2]};
+    if (!Unit3(z)) return false;
+    const float along = yWant[0] * z[0] + yWant[1] * z[1] + yWant[2] * z[2];
+    float y[3] = {yWant[0] - along * z[0], yWant[1] - along * z[1], yWant[2] - along * z[2]};
+    if (!Unit3(y)) return false;
+    const float x[3] = {y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]};
+    for (int i = 0; i < 3; ++i) {
+        out[i] = x[i];
+        out[4 + i] = y[i];
+        out[8 + i] = z[i];
+    }
+    out[3] = out[7] = out[11] = 0.0f;
+    out[15] = 1.0f;
+    return true;
+}
+
+// Its frame (the def's: +Z along it, unit rows, Jin's model space) where it hangs: `low`/`high`
+// its ends along Z, `hand` where a hand holds it (a sword's). False when the body is not known
+// (a forearm needs the left wrist).
+inline bool SlungFrame(const torsogadgets::Body& body, Hang hang, float low, float high, float hand,
+                       float out[16]) {
+    if (!std::isfinite(low) || !std::isfinite(high) || !(high > low)) return false;
+    if (hang == Hang::Forearm) {
+        // Along the forearm (the wrist anchor: elbow to wrist, rolling with the back of the hand),
+        // its face out of the arm's outer side (the anchor's left: the little finger's side of a
+        // left arm held palm down), clear of the kunai on its top (TorsoGadgets.h kPlaces).
+        torsogadgets::Frame f;
+        if (!torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Wrist, &f)) return false;
+        if (!Rows(f.forward, f.left, out)) return false;
+        float back = kForearmMiddle;  // cm from the wrist back to the forearm's middle
+        if (body.elbowKnown) {
+            const float arm[3] = {body.wrist[0] - body.elbow[0], body.wrist[1] - body.elbow[1],
+                                  body.wrist[2] - body.elbow[2]};
+            const float al = std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]);
+            if (al > 10.0f && al < 45.0f) back = 0.5f * al;
+        }
+        const float centre = 0.5f * (low + high);  // its face's middle on the forearm's middle
+        for (int i = 0; i < 3; ++i) {
+            out[12 + i] = f.at[i] - back * f.forward[i] + kShieldOut * out[4 + i] - centre * out[8 + i];
+        }
+        return true;
+    }
+    torsogadgets::Frame f;
+    if (!torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Chest, &f)) return false;
+    const Way& w = hang == Hang::HiltUp ? kHiltUp : hang == Hang::HeadUp ? kHeadUp : kDiagonal;
+    const float t = w.tilt * 0.0174532925f, c = std::cos(t), s = std::sin(t);
+    float z[3], back[3], at[3];
+    for (int i = 0; i < 3; ++i) {
+        // Down and to his left (a sword's tip), or up and to his right (a head over the shoulder).
+        z[i] = w.down ? -c * f.up[i] + s * f.left[i] : c * f.up[i] - s * f.left[i];
+        back[i] = -f.forward[i];  // its flat against the back
+        at[i] = f.at[i] + w.at[0] * f.forward[i] + w.at[1] * f.left[i] + w.at[2] * f.up[i];
+    }
+    if (!Rows(z, back, out)) return false;
+    const float anchor = hang == Hang::HiltUp ? (std::isfinite(hand) ? hand : 0.0f) : 0.5f * (low + high);
+    for (int i = 0; i < 3; ++i) out[12 + i] = at[i] - anchor * out[8 + i];
+    return true;
+}
+
+// --- The let-go and the slot ---------------------------------------------------------------------
+enum class LetGo : uint8_t { Drop, Sling };
+
+// A held enemy weapon let go by its grip (`gripLet`; not the katana into the hand, a death, the
+// saddle) within the zone (`cm`, ZoneDistance), its hand slower than `slow` (cm/s, NAN unknown:
+// still slung), is slung; anything else drops as before.
+inline LetGo OnLetGo(const Config& c, bool gripLet, float cm, float speed) {
+    if (!c.on || !gripLet || !InZone(c, cm)) return LetGo::Drop;
+    if (std::isfinite(speed) && speed > c.slow) return LetGo::Drop;
+    return LetGo::Sling;
+}
+
+// A grip pressed to take it back: the slot holds one, the hand is free and in the zone (a
+// forearm shield is taken there too: the slot is one place, it only shows on the arm).
+inline bool MayUnsling(const Config& c, bool slotFull, bool handFree, bool pressed, float cm) {
+    return c.on && slotFull && handFree && pressed && InZone(c, cm);
+}
+
+// The slot's one rule: a sling into an empty slot puts it there; into a full one, swaps (the old
+// one into the hand that slung, or dropped when that cannot be).
+enum class Into : uint8_t { Put, Swap };
+inline Into SlingInto(bool full) { return full ? Into::Swap : Into::Put; }
+
+// The equipment record's kind for it (Equipment.h kKinds).
+inline const char* EquipKind(bool pole, bool heavy, bool shield) {
+    if (shield) return "enemy_shield";
+    if (heavy) return "enemy_heavy";
+    if (pole) return "enemy_spear";
+    return "enemy_sword";
+}
+
+// After a load: can a weapon of the game's `type` be made again? Not by this build: the mod has
+// no way yet to make one of the game's weapon objects, so a slung one is logged and dropped from
+// the record (the owner, 2026-12-14: "restored on load if that weapon type can be made again;
+// otherwise log it and drop it").
+inline bool CanRemake(int32_t type) {
+    (void)type;
+    return false;
+}
+
+}  // namespace tsv::backslot

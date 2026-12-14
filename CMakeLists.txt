@@ -3659,3 +3659,15 @@ tsv_selftest(blade_cleaning_selftest)
 tsv_selftest(heap_net_selftest)
 # The small-block heap's tripwire (src/game/HeapWatch.h): build\bin\heap_watch_selftest.exe
 tsv_selftest(heap_watch_selftest)
+
+# Offline checks for the back slot for a taken enemy weapon (header only: BackSlot.h, back_slot.txt;
+# its zone, the let-go, how each kind hangs, the record's line) and the gadget belt beside the gourd
+# (TorsoGadgets.h kPlaces, ClaimBelt). Run: build/bin/backslot_selftest.exe
+add_executable(backslot_selftest tests/backslot_selftest.cpp)
+target_include_directories(backslot_selftest PRIVATE src)
+target_compile_options(backslot_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(backslot_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)

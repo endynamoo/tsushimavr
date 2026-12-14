@@ -100,6 +100,8 @@ inline const std::vector<Default>& All() {
         {L"fake_events.txt", ""},
         {L"enemy_dodge.txt", "1 1200 0\n"},
         {L"enemy_weapons.txt", "take\n"},
+        // The back slot for a taken enemy weapon (BackSlot.h, 2026-12-14). Empty: as it ships.
+        {L"back_slot.txt", ""},
         {L"dismember.txt", "power 0.8\n"},  // no `row ... head`: that was an arm
         {L"ragdoll.txt", "probe live\n"},
         {L"mushin.txt", ""},

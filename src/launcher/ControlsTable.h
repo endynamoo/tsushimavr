@@ -258,14 +258,22 @@ inline constexpr Control kControls[] = {
     // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver).
     {Group::Gadgets, L"Map scroll", L"Grip right forearm, hold", L"View",
      Hand::Left, Part::Grip, Spot::RightForearm, Motion::None, L"map_scroll.txt", Status::New, Default::Option, nullptr},
-    {Group::Gadgets, L"Sticky bomb", L"Grip right chest, throw", L"RB",
-     Hand::Right, Part::Grip, Spot::RightChest, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"sticky-bomb.gif"},
-    {Group::Gadgets, L"Smoke bomb", L"Grip right shoulder, throw", L"RB",
-     Hand::Right, Part::Grip, Spot::RightShoulder, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"smoke-bomb.gif"},
+    // 2026-12-14 (the owner): the bombs moved to the belt beside the gourd (TorsoGadgets.h kPlaces):
+    // from the right hip going left, the gourd, the smoke bomb, the sticky bomb.
+    {Group::Gadgets, L"Sticky bomb", L"Grip belt front, throw", L"RB",
+     Hand::Right, Part::Grip, Spot::Waist, Motion::Throw, L"torso_gadgets.txt", Status::New, Default::On, L"sticky-bomb.gif"},
+    {Group::Gadgets, L"Smoke bomb", L"Grip belt by gourd, throw", L"RB",
+     Hand::Right, Part::Grip, Spot::Waist, Motion::Throw, L"torso_gadgets.txt", Status::New, Default::On, L"smoke-bomb.gif"},
     {Group::Gadgets, L"Take gourd", L"Grip low on right hip", L"None",
      Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"torso_gadgets.txt", Status::Changing, Default::On, L"take-gourd.gif"},
     {Group::Gadgets, L"Heal", L"Gourd at mouth, trigger", L"D-pad down",
      Hand::Right, Part::Trigger, Spot::Mouth, Motion::None, L"torso_gadgets.txt", Status::Tested, Default::On, L"heal.gif"},
+    // back_slot.txt (game/BackSlot.h, 2026-12-14): a taken enemy weapon on the back (a shield
+    // onto the left forearm), and back into the hand.
+    {Group::Gadgets, L"Sling weapon", L"Let go behind right shoulder", L"None",
+     Hand::Either, Part::Grip, Spot::RightShoulder, Motion::Drop, L"back_slot.txt", Status::New, Default::On, nullptr},
+    {Group::Gadgets, L"Take from back", L"Grip behind right shoulder", L"None",
+     Hand::Either, Part::Grip, Spot::RightShoulder, Motion::Pull, L"back_slot.txt", Status::New, Default::On, nullptr},
     {Group::Gadgets, L"Put back", L"Let go slowly", L"None",
      Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"torso_gadgets.txt", Status::Tested, Default::On, L"put-back.gif"},
     {Group::Gadgets, L"Chosen tool", L"Empty right grip", L"RB",

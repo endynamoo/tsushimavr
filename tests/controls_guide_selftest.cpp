@@ -428,10 +428,10 @@ void TestArt() {
         Check("art: body rows", ArtOf(Row(label)).body);
     }
     // Look-alike grips told apart by where.
-    Check("art: hip, back, chest, scabbard",
+    Check("art: hip, back, waist, scabbard",
           std::wcscmp(ArtOf(Row(L"Take arrow")).spotTag, L"hip") == 0 &&
               std::wcscmp(ArtOf(Row(L"Take bow")).spotTag, L"back") == 0 &&
-              std::wcscmp(ArtOf(Row(L"Sticky bomb")).spotTag, L"chest") == 0 &&
+              std::wcscmp(ArtOf(Row(L"Sticky bomb")).spotTag, L"waist") == 0 &&
               std::wcscmp(ArtOf(Row(L"Hold scabbard")).spotTag, L"scabbard") == 0);
     Check("art: swing and thrust differ", std::wcscmp(ArtOf(Row(L"Light attack")).actionTag,
                                                       ArtOf(Row(L"Stab")).actionTag) != 0);
