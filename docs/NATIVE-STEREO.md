@@ -2883,6 +2883,20 @@ brings the old saw back for an A/B. Log: `sunshine: sunshine.txt ON: the world's
 12:00, the sun pinned there (still)`, then in play `sunshine: sun: the game's sun override taken
 ...: still: the held clock's steps no longer move the sun`.
 
+**Second step (the coordinator's timeline):** the flicker was reported on a fresh launch at
+16:14, before `still`, and the 14:22 "clear" build predated the canopy merge (7f8abc7c). So:
+- **The fog composite's mid hook (`+0x741D93`) is now made only while `fog_composite=1`** and taken
+  out at `fog_composite=0` (it was always installed since 7f8abc7c, read-only with the word at 0).
+  Log at start `ns-canopy places: the fog's composite ... found (hooked only while
+  fog_composite=1)`; at each change `ns-canopy: the fog composite's hook (+0x741D93) made` /
+  `taken out`. With the word at 0 there is no `ns-canopy 10 s:` line any more.
+- **`still` keeps the sun's override through a load or a menu** (`KeepSunThroughGate`, the gate's
+  `ClosedForLoad`): no more sun snaps from the held hour to the world's clock and back at each menu
+  (16:20-16:23: 12:00 -> 13:30, 13:54, 14:00, 14:05). A cutscene, the title or the prologue still
+  give it back. Log: `held back: ... (a load); the sun's override kept at the held hour`.
+- Note: sunshine.txt with no `hour` line is still `hour 12` (the default), so "no hour line" never
+  meant a moving sun: the log says `the world's clock held at 12:00`. `hour off` lets it move.
+
 ## B13-popin. The tree tops' shadow flicker: `shadows 1` (2026-12-14, fix/ns-popin)
 
 The owner (14:12-14:20), native stereo with the good setup and stereo_profile.txt `grass 4`,

@@ -34,6 +34,11 @@ safetyhook::MidHook g_particlePositionHook, g_particleOriginHook;
 std::atomic<bool> g_particlesHooked{false};
 safetyhook::MidHook g_compositeHook;
 std::atomic<bool> g_compositeHooked{false};
+// fix/ship-flicker (2026-12-14): the composite's places found (the fog hooked too). Its hook is
+// made only while fog_composite=1 and taken out at fog_composite=0: with the word at 0 nothing of
+// ours sits in the composite's path (it was there read-only from 7f8abc7c on, the suspect of the
+// owner's 16:20 shadow flicker).
+bool g_compositeFound = false;
 
 std::mutex g_wordsLock;
 Words g_words;  // under g_wordsLock
@@ -517,6 +522,8 @@ const char* State(bool hooked, bool on, const char* what) {
 
 }  // namespace
 
+void SetCompositeHook(bool want);
+
 void Hook(uintptr_t base, const Places& places) {
     g_base = base;
     g_places = places;
@@ -553,17 +560,14 @@ void Hook(uintptr_t base, const Places& places) {
     Log("sync stereo: B12-D places: the fog's rays (+0x%X, +0x%X, +0x%X, the cascades' +0x%X) %s",
         kFogRows, kFogOrigin, kFogSunOrigin, kCascadeOrigin,
         g_raysHooked.load() ? "hooked" : "NOT hooked");
-    if (g_fogHooked.load() && places.composite) {
-        g_compositeHook =
-            safetyhook::create_mid(reinterpret_cast<void*>(base + kCompositeRead), &OnCompositeRead);
-        g_compositeHooked.store(static_cast<bool>(g_compositeHook), std::memory_order_release);
-    }
+    g_compositeFound = g_fogHooked.load() && places.composite;
     Log("sync stereo: ns-canopy places: the fog's composite (+0x%X, its read of ShadowAccum[1 - p] "
         "+0x%X, its cut +0x%X) %s",
         kComposite, kCompositeRead, kCompositeCut,
-        g_compositeHooked.load() ? "found and hooked"
-        : places.composite       ? "found but NOT hooked"
-                                 : "NOT found (fog_composite= does nothing)");
+        g_compositeFound   ? "found (hooked only while fog_composite=1)"
+        : places.composite ? "found but the fog is NOT hooked (fog_composite= does nothing)"
+                           : "NOT found (fog_composite= does nothing)");
+    SetCompositeHook(g_fogComposite.load(std::memory_order_relaxed));  // words read before
     Log("sync stereo: B12-D places: the proxy upload buffers (+0x%X) %s", kProxyObject,
         places.proxy ? "found" : "NOT found");
     if (places.particles) {
@@ -584,9 +588,28 @@ void Hook(uintptr_t base, const Places& places) {
                                  : "NOT found");
 }
 
+// fog_composite=: the composite's hook made at 1 and taken out at 0 (fix/ship-flicker).
+void SetCompositeHook(bool want) {
+    if (want == g_compositeHooked.load(std::memory_order_acquire) || !g_compositeFound) return;
+    if (want) {
+        g_compositeHook = safetyhook::create_mid(
+            reinterpret_cast<void*>(g_base + kCompositeRead), &OnCompositeRead);
+        g_compositeHooked.store(static_cast<bool>(g_compositeHook), std::memory_order_release);
+        Log("sync stereo: ns-canopy: the fog composite's hook (+0x%X) %s", kCompositeRead,
+            g_compositeHooked.load() ? "made (fog_composite=1)" : "FAILED to be made");
+    } else {
+        g_compositeHooked.store(false, std::memory_order_release);
+        g_compositeHook = {};
+        Log("sync stereo: ns-canopy: the fog composite's hook (+0x%X) taken out (fog_composite=0): "
+            "the composite runs as the game's",
+            kCompositeRead);
+    }
+}
+
 void Unhook() {
     g_compositeHook = {};
     g_compositeHooked.store(false, std::memory_order_release);
+    g_compositeFound = false;
     g_fogEnterHook = {};
     g_fogLeaveHook = {};
     g_fogHooked.store(false, std::memory_order_release);
@@ -629,10 +652,12 @@ void Apply(bool there, const std::string& text) {
         State(g_particlesHooked.load(), w.particleEye,
               "the right eye's particles at its own position (needs particles=1)"));
     g_fogComposite.store(w.fogComposite, std::memory_order_relaxed);
+    SetCompositeHook(w.fogComposite);
     Log("sync stereo: ns-canopy words: fog_composite=%d (%s)", w.fogComposite ? 1 : 0,
-        !g_compositeHooked.load() ? "its places were NOT found: nothing changes"
-        : !w.fogComposite         ? "the right render's fog composite reads the game's slot: the "
-                                    "left eye's sun shadowing of the tick before (as before)"
+        !g_compositeFound ? "its places were NOT found: nothing changes"
+        : !w.fogComposite ? "no hook in the fog composite: the right render's composite reads the "
+                            "game's slot, the left eye's sun shadowing of the tick before (as before)"
+        : !g_compositeHooked.load() ? "its hook could NOT be made: nothing changes"
         : !w.fogHistory           ? "needs fog_history=1: nothing changes without it"
                                   : "the right render's fog composite reads the sun shadowing its "
                                     "own fog pass wrote; its cut path sees no cut of ours");

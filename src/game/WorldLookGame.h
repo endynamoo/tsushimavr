@@ -28,6 +28,9 @@ void Update(bool cutscene);
 bool Allowed();
 // Why it is closed ("play" while open).
 const char* WhyNow();
+// Is it closed only for a load (no image of play for a while: a menu over the world, the VR
+// menu's pause, a fast travel), not a cutscene, the title or the prologue (fix/ship-flicker)?
+bool ClosedForLoad();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
 // the world look's gate, every image (OnBlend's Update stays in the hub until P4).

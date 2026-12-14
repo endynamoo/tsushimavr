@@ -135,6 +135,8 @@ bool Allowed() { return g_allowed; }
 
 const char* WhyNow() { return WhyName(g_gate.why()); }
 
+bool ClosedForLoad() { return !g_allowed && g_gate.why() == Why::Load; }
+
 // The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
 namespace {
 

@@ -129,6 +129,15 @@ inline bool SunWanted(const Settings& s) {
     return s.on && (s.time == Time::Sun || (s.time == Time::Hold && s.still));
 }
 
+// fix/ship-flicker: the sun's override kept through a closed gate? Only for a load (a menu over
+// the world, the VR menu's pause, a fast travel): giving it back there snapped the sun from the
+// held hour to the world's own clock and back on every menu (16:20-16:23: 12:00 -> 13:30, 13:54,
+// 14:00, 14:05 and back), each snap dirtying the whole far shadow tile cache. A cutscene, the
+// title or the prologue still get the game's own sun. `wanted` is SunWanted() before the gate.
+inline bool KeepSunThroughGate(bool wanted, bool gateOpen, bool closedForLoad) {
+    return wanted && !gateOpen && closedForLoad;
+}
+
 inline bool Same(const Settings& a, const Settings& b) {
     return a.on == b.on && a.time == b.time && a.hour == b.hour && a.from == b.from &&
            a.to == b.to && a.weather == b.weather && a.probe == b.probe && a.probeMs == b.probeMs &&

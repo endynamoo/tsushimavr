@@ -484,13 +484,17 @@ void Tick() {
     // load. Closed, ours acts as off: the clock given back, the sun's override given back, our
     // weather request taken away, so the game's scene has its own light (bouts 254-256).
     const bool open = worldlook::Allowed();
+    // fix/ship-flicker: the sun stays pinned through a load or a menu (no sun snap at each one).
+    const bool keepSun = KeepSunThroughGate(SunWanted(s), open, worldlook::ClosedForLoad());
     if (s.on && open != g_gateOpen) {
-        Log("%s: %s (%s)", kName,
+        Log("%s: %s (%s)%s", kName,
             open ? "on again: the world look's gate is open"
                  : "held back: the world look's gate is closed; the game's clock, sun and weather",
-            open ? "play" : worldlook::WhyNow());
+            open ? "play" : worldlook::WhyNow(),
+            keepSun ? "; the sun's override kept at the held hour (no sun snap)" : "");
     }
     g_gateOpen = open;
+    const Settings sunSettings = s;
     if (!open) s.on = false;
 
     // The game's own clock: given back once ours no longer holds it (off, or the gate closed).
@@ -533,7 +537,7 @@ void Tick() {
             }
         }
     }
-    SunTick(state, s, t, readOk && world);
+    SunTick(state, keepSun ? sunSettings : s, t, readOk && world);
     WeatherTick(base, s, now, world);
     if (s.probe && now >= g_nextProbeAt) {
         g_nextProbeAt = now + s.probeMs;
