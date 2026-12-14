@@ -166,6 +166,13 @@ void OnSkyHand(SafetyHookContext& ctx) {
     Worst(g_counts.skyWorst, std::fmax(std::fmax(std::fabs(c[0]), std::fabs(c[1])), std::fabs(c[3])));
 }
 
+const char* LodEyeName(int mode) {
+    return mode == kLodEyeLeft    ? "left"
+           : mode == kLodEyeOwn   ? "own"
+           : mode == kLodEyeRight ? "right"
+                                  : "off";
+}
+
 uint32_t Counter() {
     uint32_t counter = 0;
     ReadBytes(g_base + kFrameCounter, &counter, sizeof(counter));
@@ -451,9 +458,11 @@ void Apply(bool there, const std::string& text) {
                                        "draw the same objects"
                                      : "the CPU occlusion as before");
     Log("sync stereo: B12-F words: lod_eye=%s (%s), lod_scale=%.2f (%s)",
-        w.lodEye == kLodEyeLeft ? "left" : w.lodEye == kLodEyeOwn ? "own" : "off",
+        LodEyeName(w.lodEye),
         !(g_lodHooked.load() && g_occlusionHooked.load()) ? "its places were NOT found: nothing changes"
         : w.lodEye == kLodEyeLeft ? "both eyes' occlusion: the left eye's depth and its camera"
+        : w.lodEye == kLodEyeRight
+            ? "both eyes' occlusion: one depth and one camera (the last right eye's), one verdict"
         : w.lodEye == kLodEyeOwn  ? "each eye's occlusion: its own depth and its own camera"
                                   : "the occlusion's camera as before",
         w.lodScale,
@@ -566,9 +575,8 @@ void Log10s() {
         "right %llu (%llu reading p), %llu pair renders without it, %llu renders not a pair's, "
         "%llu on another camera; lod_scale=%.2f: +0x688 %.3f -> %.3f, +0x68C %.3f -> %.3f, "
         "+0x690 %.3f -> %.3f, %llu writes",
-        mode == kLodEyeLeft ? "left" : mode == kLodEyeOwn ? "own" : "off",
-        g_lodHooked.load() && g_occlusionHooked.load() ? "" : " (NOT hooked)",
-        mode == kLodEyeOwn ? "eye's own" : "left eye's", Take(n.lodGiven[0]), Take(n.lodGiven[1]),
+        LodEyeName(mode), g_lodHooked.load() && g_occlusionHooked.load() ? "" : " (NOT hooked)",
+        mode == kLodEyeOwn ? "eye's own" : mode == kLodEyeRight ? "last right eye's" : "left eye's", Take(n.lodGiven[0]), Take(n.lodGiven[1]),
         Take(n.lodPinned), Take(n.lodNoSource), Take(n.lodNotPair), Take(n.lodOtherCamera),
         g_lodScale.load(), g_scaleBase[0].load(), g_scaleNow[0].load(), g_scaleBase[1].load(),
         g_scaleNow[1].load(), g_scaleBase[2].load(), g_scaleNow[2].load(), Take(n.scaleWrites));
