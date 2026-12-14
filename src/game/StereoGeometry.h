@@ -39,6 +39,7 @@ struct Words {
     bool occlusionOff = false;  // occlusion_off=1 (B12-E)
     int lodEye = 0;             // lod_eye= (B12-F, B13): kLodEyeOff, Left, Own, Right
     float lodScale = 1.0f;      // lod_scale= (B12-F)
+    bool lodScaleGiven = false; // B13-profile: lod_scale= is in the file (else stereo_profile.txt's lod)
 };
 
 inline constexpr int kLodEyeOff = 0;
@@ -73,7 +74,8 @@ inline void LodEyeValue(const std::string& value, int* mode) {
 inline bool SameWords(const Words& a, const Words& b) {
     return a.skyQuery == b.skyQuery && a.eyeFrustum == b.eyeFrustum &&
            a.occlusionOwn == b.occlusionOwn && a.fadeKeep == b.fadeKeep &&
-           a.occlusionOff == b.occlusionOff && a.lodEye == b.lodEye && a.lodScale == b.lodScale;
+           a.occlusionOff == b.occlusionOff && a.lodEye == b.lodEye && a.lodScale == b.lodScale &&
+           a.lodScaleGiven == b.lodScaleGiven;
 }
 
 // "1", "on", "yes" turn a word on; "0", "off", "no" off; anything else leaves it as it was.
@@ -110,7 +112,10 @@ inline Words ParseWords(bool there, const std::string& text) {
                 else if (key == "fade_keep") WordValue(value, &w.fadeKeep);
                 else if (key == "occlusion_off") WordValue(value, &w.occlusionOff);
                 else if (key == "lod_eye") LodEyeValue(value, &w.lodEye);
-                else if (key == "lod_scale") ScaleValue(value, &w.lodScale);
+                else if (key == "lod_scale") {
+                    ScaleValue(value, &w.lodScale);
+                    w.lodScaleGiven = true;  // B13-profile
+                }
             }
         }
         if (end == text.size()) break;
@@ -516,6 +521,26 @@ bool CheckFades(Fetch&& fetch) {
            RelTarget(0x785A4B, 2, 6, fetch) == kFrameCounter &&
            RelTarget(0x784088, 1, 5, fetch) == kFadeWalk;
 }
+
+// B13 shadow fade (2026-12-14, fade_keep=1 too) [static]: the shadow filter +0x643350 writes the
+// sun shadows' distance fade into its constants (+0x220 the scale, +0x224 the offset, from the
+// last cascade's range), and then, when the main camera's cut byte +0x7DC is set (+0x6439B1),
+// zeroes both (+0x6439C9): for that render the shadows' distance fade is gone. With
+// history_cut=right every right render saw such a cut, so the right eye's far shadows popped as
+// the head turned (the owner, 10:38: "a small pop-in for shadows when I move my head left and
+// right"). fade_keep=1 skips the zeroing for our own cuts only (to +0x6439BA, the debug byte's
+// test that follows); the game's own cuts stay.
+inline constexpr uint32_t kShadowFadeCut = 0x6439B1;   // cmp byte [rbx+0x7DC], 0 (the hook)
+inline constexpr uint32_t kShadowFadeKeep = 0x6439BA;  // cmp byte [debug], 0: the uncut path
+inline constexpr uint8_t kShadowFadeBytes[] = {
+    0xF3, 0x41, 0x0F, 0x11, 0xB7, 0x24, 0x02, 0x00, 0x00,  // +0x6439A8 movss [r15+0x224], xmm6
+    0x80, 0xBB, 0xDC, 0x07, 0x00, 0x00, 0x00,              // +0x6439B1 cmp byte [rbx+0x7DC], 0
+    0x75, 0x0D,                                            // jne +0x6439C7
+    0x80, 0x3D,                                            // +0x6439BA cmp byte [rip+..], 0
+};
+inline constexpr uint32_t kShadowFadeBytesAt = 0x6439A8;
+inline constexpr uint8_t kShadowFadeZero[] = {0x33, 0xC0, 0x49, 0x89, 0x87, 0x20, 0x02, 0x00, 0x00};
+inline constexpr uint32_t kShadowFadeZeroAt = 0x6439C7;  // xor eax, eax; mov [r15+0x220], rax
 
 // Whether the cut a render sees is ours (history_cut=), by the render: bit 0 the left eye's,
 // bit 1 the right's.

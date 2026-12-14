@@ -71,6 +71,7 @@
 #include "game/StoryStampGame.h"
 #include "game/SunshineGame.h"
 #include "game/SyncStereoGame.h"
+#include "game/StereoProfileGame.h"
 #include "game/SystemicDumpGame.h"
 #include "game/TerritoryGame.h"
 #include "game/FortressReactGame.h"
@@ -152,6 +153,9 @@ void Build(Registry& r) {
     r.Add(&sunshine::TableRow(), {.after = {"worldlook"}, .stage = kBlendHook, .reads = {AfterMushin}});
     r.Add(&mushin::TableRow(), {.after = {"sunshine"}, .reads = {AfterChallenge, AfterFightBlur, AfterMushinLock}});
     r.Add(&syncstereo::TableRow(), {.stage = kBlendHook});
+    // Native stereo's own profile (StereoProfile.h): the sun cascades' hook; the hub's foliage and
+    // shadow reads apply its file.
+    r.Add(&stereoprofile::TableRow(), {.stage = kBlendHook});
     r.Add(&upscale::TableRow(), {.stage = kBlendHook});
     r.Add(&legendsworld::TableRow(), {.after = {"worldlook", "mushin"}, .reads = {AfterMushin}});
     // Chi-Homura's and grass touch's effects: the blend's last calls (P4); installed with the

@@ -2119,6 +2119,140 @@ slow turn):
 Send the log; the lines: `B13 places`, `B13 words`, `B13 10 s:`, `sun cascades left: ... sun
 maps`, `B12-D 10 s: particle_eye`, any `B12-C HANG` (with its call), `FAULTED`, `health:` or
 `NATIVE STEREO FAILED`. A line that helped becomes a default of `on` later (each keeps its word).
+## B13-profile. Native stereo's own profile: distance over fidelity (2026-12-14, `stereo_profile.txt`)
+
+The owner, in the headset with native stereo on: "I'm noticing shadows only get drawn about 3
+meters in front of me ... We need it 10 times that. So let's see if we can increase performance
+in a way that we can reduce fidelity, but increase draw distance and shadow draw distance." And
+(10:00): "Grass shadows are definitely cut completely. I see what it looks like in settings, then
+when I get in game it disappears." Code: `src/game/StereoProfile.h` (pure,
+`stereo_profile_selftest`), `src/game/StereoProfileGame.cpp` (the hook), the reads in
+`CameraProbe.cpp` and `lod_scale=`'s default in `StereoGeometry*` (marked `B13-profile`).
+**Not tried in the headset.**
+
+### The 3 m: the sun's near cascades shrink with the headset's view [static]
+
+The cascade fit (`+0x653E50`) takes the sun view's split distances (`[view+0xF4]`, count at
+`+0x100`; the sun's view `+0x33B2E80` is made by `+0x63EC60` with **910 and 3000 cm**) and at
+`+0x6541CD` multiplies each by `0.9 / fov`, `fov` being the camera's `+0x678` rounded up to the
+next of 0.35, 0.9, 1.1, 1.5 (`+0x113CF58`), or itself above 1.5. The flat game's view is 0.9 rad:
+factor 1, the sharp cascade to 9.1 m and the next to 30 m. The headset's is **1.92 rad** (the
+foliage probe's `view fov 1.920`): factor **0.469**, so the sharp cascade ends at **4.3 m** and
+the next at 14 m. The same factor is the view's second LOD scale (`LOD scales 1.055 0.469`). Small
+casters (grass blades, leaves) show only in the near cascades, so in the headset their shadows end
+a few metres out, and the game's settings preview (the flat view) shows them further: the
+owner's two reports. It is the same under alternate eyes (the view is as wide); there it is left
+as it is. Not the screen-space shadows (the owner turned them off at 10:12: no change), and not
+foliage.txt (its draw hook leaves a view without a perspective tanV alone, `AlignFactor`).
+
+The shadow distance (`shadow_distance.txt`, CSM2 `+0x14AD844`) is only the last cascade's end;
+it never moved the near ones.
+
+**The fix (`near`):** a mid hook at the first store after the multiply (`+0x6541E2`; the 36
+bytes from `+0x6541CD` checked at start) takes the `0.9 / fov` back out of the sun view's (kind 0,
+`[view+0x1C0]`) splits and multiplies them by `near`: `near 1` is the flat game's (9.1 m, 30 m),
+`near 3` (the profile's default) 27 m and 90 m, the owner's 10x. A split stays under 60% of the
+last cascade's end and in order. The map's size is unchanged, so near shadows get softer in step
+(3x the flat game's texel at `near 3`); `near 2` or `1.5` are the sharper steps. The other three
+shadow views are left alone. Both eyes fit from the same splits, so `cascades=left` keeps working.
+
+### The profile
+
+While native stereo's pairs run (`PairsPerTick`), `stereo_profile.txt`'s values replace the
+alternate-eye files'; alternate eyes keep foliage.txt and shadow_distance.txt as they are. No file:
+the defaults below (shipped written out). Live (read with foliage.txt, about twice a second); the
+layers ramp at the view's pace as foliage.txt's do.
+
+| Word | Default | Alternate eyes today | What |
+|---|---|---|---|
+| `grass <1..4>` | 2 | 4 | the detailed blades' ring |
+| `flowers <1..8>` | 2 | 6 | the shader's second range (flower heads suspected) |
+| `far <0.5..3>` | 1.5 | 1.5 | the grass's far end |
+| `bushes <0.5..3>` | 1.5 | 1.5 | every mesh's LOD (LOD_ADJUST) |
+| `shadows <0.5..4>` | 1 | 2 | the sun's shadow distance (250 m; the last cascade) |
+| `near <0.25..6>` / `near game` | 3 | game (4.3 m) | the sun's near cascades, times the flat game's |
+| `lod <0.5..4>` | 3 | - | `lod_scale=` when native_stereo.txt has none (that file's wins) |
+| `off` | | | native stereo uses the alternate-eye files |
+
+`lod 3`: the owner's 09:57 "increase it up another notch" (`lod_scale=3` live). Its cost could not
+be told from the log: around the change (09:56 at 2, 10:01-10:02 at 3) the pairs ran 29.5-31 and
+29.6-33.3 a second and the GPU took 15.5-17.3 ms an image in both, in different views.
+
+### What it should cost (estimates)
+
+The 10 s lines at 2960x3168 an eye (10:01-10:02, standing): 30-33 pairs/s, **held back by the GPU**
+(behind at 80-100% of presents), the GPU 15-16 ms a left image and 16-17 ms a right one; the
+game's thread 15-17 ms a second render, of it the renderables 10-11 ms. So both the GPU and the
+game's thread are near 31/s, and only a cut on both raises it. [guesses, not measured]:
+
+- grass 4 -> 2 and flowers 6 -> 2: the detailed ring's area a quarter, the second range's a ninth.
+  Grass is the biggest piece of the GPU's frame in open fields: about 1.5-3 ms an image, and some
+  of the renderables' 10 ms.
+- shadows 2 -> 1: the last cascade covers a quarter of the area: about 0.5-1 ms an image (the
+  right eye draws the maps again, `shadow_maps=each`), and fewer casters on the game's thread.
+- near 3: the first two cascades cover 6.4x the headset's area today, with more casters each:
+  about +0.3-1 ms an image.
+- Net about -2 to -3 ms an image: from 31 to about **35-38 pairs/s** in the same field. The
+  headset's rate is untouched (no caps, no backoffs).
+
+### The shadow pop with `history_cut=right`: the shadow filter's distance fade (`fade_keep=1`)
+
+The owner (10:34-10:38): `history_cut=right` with `fade_keep=1` ends the side-to-side warp of
+shadows at 10-15 m, "but now we have a small pop-in for shadows when I move my head left and
+right". [static] The shadow filter `+0x643350` writes the sun shadows' distance fade into its
+constants (`+0x220` a scale, `+0x224` an offset, from the last cascade's range at
+`[+0x33B2E98] + (quality - 1) * 0x100 + 0x70`), then, when the main camera's cut byte `+0x7DC` is
+set (`+0x6439B1`), zeroes both (`+0x6439C9`). It keeps no history of its own there: a cut just
+takes the fade away for that render. With `history_cut=right` that is every right render, so the
+right eye's far shadows lost their fade: the pop. **`fade_keep=1` now also covers it**: a mid hook
+at `+0x6439B1` skips the zeroing (to `+0x6439BA`) when the cut is ours (`history_cut=`, the same
+rule as the object fades), the game's own cuts left. Not a word of its own: the owner has
+`fade_keep=1` on with `history_cut=right` already. Log: at start `sync stereo: B13: the shadow
+filter's distance fade on a cut (+0x6439B1) found and hooked ...`; the `B12-B 10 s:` line ends
+`the shadows' distance fade: N of our cuts kept from zeroing it, M game cuts left`. So the filter
+is not the shared history behind the warp; which of the other passes that test the cut is
+(`+0x609CF0` ... `+0xA58269`, the B13 table) is still open, and `history_cut=right` stays its
+stopgap.
+
+### The forearm's dark grass
+
+The owner's 10:10 "grass shadows on my forearm" was the game's ambient occlusion (the owner found
+it at 10:14 with AmbientOcclusionQuality on; the baseline has it at 0). Screen-space AO darkens a
+very near surface from the depth behind it; whether the right render's AO reads its own depth and
+camera was not followed here (not in the volumes' 353 values: no AO entry there to clamp). Left for
+its own task.
+
+### Log
+
+At start `stereo profile: the sun cascades' splits (+0x6541E2, times 0.9 / fov) hooked (`near`)`
+(or NOT as known). At each change `stereo profile: IN FORCE (native stereo's pairs run); grass
+2.00, flowers 2.00, far 1.50, bushes 1.50, sun shadows x1.00, near cascades x3.00 (sharp to 27.3
+m, next to 90 m), lod 3.00 ...` (or `waiting` / `off`), and foliage.txt's own `foliage: layer
+grass scale 4.00 -> 2.00 ...`, `shadows: scale=1.00, game 25000 cm ...`. Every 10 s while the
+fit runs: `stereo profile: 10 s: near x3.00: N sun fits, N changed (fov 1.920 rad, the game's
+factor 0.469: the game's splits 4.3, 14.1, 0.0 m -> 27.3, 90.0, 0.0 m) ...`; with `near game` the
+same line gives the game's own splits (the measurement of the 3 m). `B12-F words: ... lod_scale=3.00
+(not in the file: stereo_profile.txt's lod (B13-profile))`.
+
+### Headset test (5 minutes, native stereo on, outdoors in the sun on grass)
+
+Edit `stereo_profile.txt` in the game folder while playing (read within half a second); the
+layers ramp in at the view's pace, so turn the head after each change.
+
+1. **As shipped** (`grass 2`, `flowers 2`, `shadows 1`, `near 3`, `lod 3`; or no file). Grass
+   blade shadows on the ground: how far out now (about 27 m)? Pairs/s in `B13 10 s:`.
+2. **`near game`**: the shadows should end a few metres out again (the A/B: this is the 3 m).
+3. **`near 2`**, then **`near 1.5`**: sharper near shadows, shorter (18 m, 14 m). Pick one.
+   The owner's 10:25 "distant things 20-30 m+ cause issues": watch where that band is at each
+   `near`. If it moves with it (the cascades end at 4.3 and 14 m at `near game`, 18 and 60 m at
+   2, 27 and 90 m at 3), it is a cascade's end, and the value that puts it where it shows least
+   is the pick.
+4. **`grass 4` and `flowers 6`** (today's): the GPU's `a left image` ms and pairs/s against step 1.
+5. **`off`**: everything as alternate eyes have it, for the last 30 s.
+
+Send `tsushimavr.log`: `stereo profile:` lines, `B13 10 s:` (pairs/s, the GPU's ms an image,
+held back by), `foliage: probe:` (the ring and ranges), `shadows: scale=`.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from

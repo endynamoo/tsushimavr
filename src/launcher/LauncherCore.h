@@ -742,6 +742,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The combat sting's numbers: ms, strength, tint, rearm, inner, outer, off (COMBAT-ENTRY-FX.md);
         // on without it (no_combat_fx.txt is the setting).
         L"combat_fx.txt",
+        // Native stereo's own profile: grass, flowers, sun shadows, the near cascades and the LOD
+        // scale used only while native stereo's pairs run (StereoProfile.h, NATIVE-STEREO.md
+        // B13-profile); its defaults without it. Shipped written out.
+        L"stereo_profile.txt",
     };
     return all;
 }

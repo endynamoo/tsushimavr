@@ -122,6 +122,7 @@ add_library(tsushimavr SHARED
     src/game/StereoHistoryGame.cpp
     src/game/StereoFinishGame.cpp
     src/game/StereoPerfGame.cpp
+    src/game/StereoProfileGame.cpp
     src/game/StereoArtifactsGame.cpp
     src/game/ChallengeGame.cpp
     src/game/MoreAttackers.cpp
@@ -3614,6 +3615,10 @@ tsv_selftest(stereo_history_selftest)
 # words, shadow_all's rule, the steps' clock, the tick and the GPU windows, the verdict.
 #   build\bin\stereo_perf_selftest.exe
 tsv_selftest(stereo_perf_selftest)
+# The native stereo profile (src/game/StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): its
+# words, when it is in force, the layers it replaces, the sun's near cascade splits, the bytes.
+#   build\bin\stereo_profile_selftest.exe
+tsv_selftest(stereo_profile_selftest)
 tsv_selftest(feature_order_selftest SOURCE_DIR)
 tsv_selftest(task_graph_gate_selftest SOURCE_DIR)
 # P6: the fade's one owner (FadeArbiter.h with xr/Fade.h's OwnedFader) and the pad presses'
