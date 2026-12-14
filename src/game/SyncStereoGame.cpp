@@ -25,6 +25,7 @@
 #include "core/Signatures.h"
 #include "feature/Feature.h"
 #include "game/CameraProbe.h"
+#include "game/InGameMenuGame.h"  // ns-pairs-drop: the VR menu up (Unposed)
 #include "game/StereoBuffersGame.h"  // B12-A
 #include "game/StereoFinishGame.h"  // B12-D
 #include "game/StereoArtifactsGame.h"  // B13
@@ -90,10 +91,14 @@ std::atomic<bool> g_aaTemporal{false};   // the game's AA or upscaler is tempora
 std::atomic<bool> g_aaKnown{false};
 std::atomic<bool> g_perEyeUpscale{false};  // the right eye's own FSR context exists (UpscaleGame)
 std::atomic<uint64_t> g_rightRenders{0};   // right-eye second renders started
+// ns-pairs-drop: the right render (its g_rightRenders number) whose cut is ours only (history_cut=,
+// the game had none): FSR per eye keeps that eye's history (upscale::RouteIn::rightOwnCut).
+std::atomic<uint64_t> g_rightOwnCutAt{0};
 std::atomic<bool> g_ownPrev[2] = {false, false};  // each eye's last temporal update: its own bank
 char g_aaName[96] = "?";                 // its name (written once, before g_aaKnown)
 NoPairWatch g_noPair;                    // game thread
 uint64_t g_lastPoses = 0;                // camera::MainPoses() at the last frame end
+MainSkips g_lastSkips;                   // ns-pairs-drop: camera::MainSkips() at the last frame end
 std::atomic<int> g_waitMs{3};            // wait_ms=
 std::atomic<uint32_t> g_posesInSecond{0};  // the camera hook's SetPose calls in second renders
 std::atomic<bool> g_foldOn{false};       // the second render folds the eye offset in
@@ -202,6 +207,7 @@ struct RateStats {
     uint64_t frameEnds = 0;        // all ticks
     uint64_t notVr = 0;            // with the eyes: 3D ticks whose first render was no left eye
     uint64_t notPosed = 0;         // of those, ticks the camera hook did not pose (a menu, pause)
+    uint64_t unposed[kUnposedCount] = {};  // ns-pairs-drop: notPosed by why (Unposed)
     uint64_t presents0 = 0;        // probe::FrameIndex() at the start
     uint64_t headsetFrames0 = 0, headsetPairs0 = 0;
 };
@@ -1164,6 +1170,17 @@ void SecondSummary(uint64_t now) {
                  u(g_backoff.until > now ? (g_backoff.until - now + 999) / 1000 : 0),
                  g_backoff.pauses);
     }
+    // ns-pairs-drop: the ticks not posed, by why.
+    char unposed[320] = "";
+    {
+        size_t at = 0;
+        for (int i = 0; i < kUnposedCount && at < sizeof(unposed); ++i) {
+            if (r.unposed[i] == 0) continue;
+            const int n = snprintf(unposed + at, sizeof(unposed) - at, "%s%llu %s", at ? ", " : ": ",
+                                   u(r.unposed[i]), UnposedName(static_cast<Unposed>(i)));
+            if (n > 0) at += static_cast<size_t>(n);
+        }
+    }
     // Ticks are the game's 3D-world ticks with the camera found (menus and loading are not
     // counted; their presents are).
     Log("sync stereo: second render 10 s: %.1f 3D ticks/s, %.1f second renders/s = %.1f %s/s "
@@ -1171,7 +1188,7 @@ void SecondSummary(uint64_t now) {
         "ms on the game's thread), skipped %llu (%llu jobs still running after %d ms, %llu a job "
         "opened after frame end, %llu no scheduler flip seen), %llu no clock; jobs waited for in "
         "%llu (avg %.2f ms, worst %.2f ms); %llu not a pair's left eye (%llu of them the camera not "
-        "posed: a menu, the pause screen or a cutscene); headset %.1f fps, %.0f%% of them pairs; "
+        "posed%s); headset %.1f fps, %.0f%% of them pairs; "
         "SetPose in the second render %u; shadow frame %s (%u kept the left eye's)%s%s",
         PerSecond(r.frameEnds, span), PerSecond(st.ran, span), PerSecond(st.ran, span),
         eyes ? "pairs" : "repeats", eyes ? PerSecond(st.ran, span) : PerSecond(r.frameEnds, span),
@@ -1179,7 +1196,7 @@ void SecondSummary(uint64_t now) {
         st.ran ? st.ms / st.ran : 0.0, st.worstMs, u(st.busy), u(st.running), g_waitMs.load(),
         u(st.open), u(st.noFlip), u(st.noClock), u(st.waited),
         st.waited ? st.waitMs / st.waited : 0.0, st.worstWaitMs, u(r.notVr), u(r.notPosed),
-        PerSecond(hf, span),
+        unposed, PerSecond(hf, span),
         hf ? 100.0 * static_cast<double>(hp) / static_cast<double>(hf) : 0.0,
         g_posesInSecond.exchange(0, std::memory_order_relaxed),
         !g_shadowFrameHooked.load() ? "not found"
@@ -1472,9 +1489,11 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     // A camera cut in the first render is one in the second too.
     int32_t cut = 0;
     const int32_t leftCut = g_leftCut.load(std::memory_order_relaxed);
+    bool ownCutOnly = false;  // ns-pairs-drop
     if (CutsBefore(g_historyCut.load(std::memory_order_relaxed), 1)) {
         // history_cut=right|both (B11): the right eye's temporal passes start over.
         ReadValue(camera + kCut, &cut);
+        ownCutOnly = cut == 0 && leftCut == 0;
         const int32_t word = cut > 1 ? cut : 1;
         const uint8_t byte = 1;
         WriteBytes(camera + kCut, &word, sizeof(word));
@@ -1489,7 +1508,14 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     WriteGuard();
     LARGE_INTEGER t0{}, t1{};
     QueryPerformanceCounter(&t0);
-    if (fold) g_rightRenders.fetch_add(1, std::memory_order_release);  // upscale::EyeRouter
+    if (fold) {
+        // ns-pairs-drop: marked before the count moves, so the router reads both together.
+        if (ownCutOnly) {
+            g_rightOwnCutAt.store(g_rightRenders.load(std::memory_order_relaxed) + 1,
+                                  std::memory_order_relaxed);
+        }
+        g_rightRenders.fetch_add(1, std::memory_order_release);  // upscale::EyeRouter
+    }
     stereobuf::BeforeSecond();  // B12-A
     finish::BeforeSecond(fold, g_foldOffset);  // B12-D
     artifacts::BeforeSecond(counter);  // B13: pairs run (noise_hold=)
@@ -1645,6 +1671,11 @@ void OnFrameEnd(SafetyHookContext&) {
     const uint64_t poses = camera::MainPoses();
     const bool posed = poses != g_lastPoses;
     g_lastPoses = poses;
+    // ns-pairs-drop: why not, when not (the camera hook's unposed counts since the last frame end).
+    MainSkips skips;
+    camera::MainSkips(&skips.menu, &skips.cutscene, &skips.unreadable, &skips.warp);
+    const Unposed unposedWhy = UnposedWhy(skips, g_lastSkips, ingamemenu::Shown());
+    g_lastSkips = skips;
     if (g_backoff.Resume(now) && !g_broken.load()) {
         g_paused.store(false, std::memory_order_relaxed);
         g_health = HealthWindow{};
@@ -1696,7 +1727,10 @@ void OnFrameEnd(SafetyHookContext&) {
             const Second result = RunSecond(camera, now);
             if (result == Second::NotVr) {
                 ++g_rate.notVr;
-                if (!posed) ++g_rate.notPosed;
+                if (!posed) {
+                    ++g_rate.notPosed;
+                    ++g_rate.unposed[static_cast<int>(unposedWhy)];  // ns-pairs-drop
+                }
             }
             why = result == Second::Ran     ? NoPair::None
                   : result == Second::NotVr ? (posed ? NoPair::NotLeft : NoPair::NotPosed)
@@ -2200,6 +2234,8 @@ void SetPerEyeUpscale(bool on) {
 UpscaleMarks Marks() {
     UpscaleMarks m;
     m.rightRenders = g_rightRenders.load(std::memory_order_acquire);
+    m.rightOwnCut = m.rightRenders != 0 &&
+                    g_rightOwnCutAt.load(std::memory_order_relaxed) == m.rightRenders;  // ns-pairs-drop
     m.ownPrev[0] = g_ownPrev[0].load(std::memory_order_acquire);
     m.ownPrev[1] = g_ownPrev[1].load(std::memory_order_acquire);
     return m;

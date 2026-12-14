@@ -73,6 +73,10 @@ bool SecondEyeWaiting();
 // in VR or not). Unchanged over a tick: the game did not pose its camera through the hook (a
 // menu, the pause screen), so that tick has no pair. Any thread.
 uint64_t MainPoses();
+// ns-pairs-drop: the main view's SetPoses the hook left unposed, by why (syncstereo::Unposed):
+// the game's menu camera, another scripted camera, the gameplay camera unreadable, a warp.
+// Any thread.
+void MainSkips(uint64_t* menu, uint64_t* cutscene, uint64_t* unreadable, uint64_t* warp);
 
 
 // Latest camera palette basis/position written by the game. Safe to call from

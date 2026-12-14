@@ -701,6 +701,27 @@ void TestPairs() {
           std::strcmp(NoPairName(NoPair::NotPosed), "?") != 0 &&
               std::strstr(NoPairName(NoPair::NotPosed), "pause") != nullptr &&
               std::strcmp(NoPairName(NoPair::Off), "?") != 0);
+    // ns-pairs-drop: "the camera not posed" split by why.
+    {
+        MainSkips before;
+        before.menu = 5, before.cutscene = 7, before.unreadable = 1, before.warp = 2;
+        MainSkips now = before;
+        Check("unposed: nothing counted, the VR menu up", UnposedWhy(now, before, true) == Unposed::VrMenu);
+        Check("unposed: nothing counted, no VR menu", UnposedWhy(now, before, false) == Unposed::NoSetPose);
+        now.warp = 3;
+        Check("unposed: a warp only", UnposedWhy(now, before, true) == Unposed::Warp);
+        now.unreadable = 2;
+        Check("unposed: unreadable before a warp", UnposedWhy(now, before, false) == Unposed::Unreadable);
+        now.cutscene = 8;
+        Check("unposed: a scripted camera", UnposedWhy(now, before, false) == Unposed::Cutscene);
+        now.menu = 6;
+        Check("unposed: the menu camera first", UnposedWhy(now, before, true) == Unposed::GameMenu);
+        bool named = true;
+        for (int i = 0; i < kUnposedCount; ++i) {
+            named = named && std::strcmp(UnposedName(static_cast<Unposed>(i)), "?") != 0;
+        }
+        Check("unposed: every reason has a name", named);
+    }
 }
 
 void TestFileText() {

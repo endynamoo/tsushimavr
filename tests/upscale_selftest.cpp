@@ -192,6 +192,30 @@ void TestRouter() {
     cut.gameReset = true;
     const Route rc = r.Next(cut);
     Check("router: the game's reset kept", rc.eye == 1 && rc.reset && !rc.resetByMod);
+    // ns-pairs-drop: native stereo's own cut (history_cut=right) on the right render: the twin's
+    // history is the right eye's alone, so it does not start over (it did each frame: the right
+    // eye's shimmer, 2026-12-14); the left eye's reset is never taken away.
+    {
+        EyeRouter o;
+        o.Next(in(0, 2000));
+        o.Next(in(1, 2005, 0.1f));
+        o.Next(in(1, 2016));
+        RouteIn own = in(2, 2021, 0.1f);
+        own.gameReset = true;
+        own.rightOwnCut = true;
+        const Route ro = o.Next(own);
+        Check("router: our own cut: the right eye keeps its history",
+              ro.eye == 1 && !ro.reset && ro.cutKept && !ro.resetByMod);
+        RouteIn left = in(2, 2032);
+        left.gameReset = true;
+        left.rightOwnCut = true;
+        const Route lo = o.Next(left);
+        Check("router: our own cut never takes the left eye's reset", lo.eye == 0 && lo.reset && !lo.cutKept);
+        RouteIn game = in(3, 2037, 0.1f);
+        game.gameReset = true;
+        const Route rg = o.Next(game);
+        Check("router: the game's own cut still resets the right eye", rg.eye == 1 && rg.reset && !rg.cutKept);
+    }
     // An eye without its own previous camera (no bank): its motion vectors point at the other eye.
     RouteIn noBank = in(5, 1096);
     noBank.ownPrev[0] = false;

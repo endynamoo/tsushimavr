@@ -80,6 +80,7 @@ void SetPerEyeUpscale(bool on);
 struct UpscaleMarks {
     uint64_t rightRenders = 0;
     bool ownPrev[2] = {false, false};
+    bool rightOwnCut = false;  // ns-pairs-drop: the newest right render's cut is ours only
 };
 UpscaleMarks Marks();
 
