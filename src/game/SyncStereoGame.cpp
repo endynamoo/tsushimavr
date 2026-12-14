@@ -33,6 +33,7 @@
 #include "game/StereoHistory.h"  // fix/ns-hang-jobs: kHangBailOutMs
 #include "game/StereoPerfGame.h"  // B13: the frame rate
 #include "game/StereoPassCutGame.h"  // B13-cut: cut_pass=
+#include "game/StereoAsyncGame.h"  // ns-async: jobs_help=, gather_log=
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
@@ -427,6 +428,7 @@ void Poll(uint64_t now) {
     passcut::Apply(there, text);  // B13-cut: cut_pass=
     stereohistory::OnText(text, now);  // B12-C: its words and its 10 s line
     stereoperf::OnWords(there, text);  // B13: shadow_all=, perf_log=
+    nsasync::Apply(there, text);  // ns-async: jobs_help=
     bool changed = false;
     {
         std::lock_guard lock(g_settingsLock);
@@ -1204,6 +1206,7 @@ void SecondSummary(uint64_t now) {
     stereoperf::Log10s(g_callNames, g_callCount, g_tailNames, g_tailCount);  // B13
     artifacts::Log10s();  // B13, while one of its words is on
     passcut::Log10s();  // B13-cut, while our cuts are written or cut_pass= is narrowed
+    nsasync::Log10s();  // ns-async, while jobs_help= or gather_log= is on
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
     st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     st.gpuWaits = st.gpuTimeouts = st.gpuCouldNot = st.submitsAfterEnd = 0;
@@ -1630,6 +1633,7 @@ void WarnEyeHistory() {
 // holds what it drew with. Game thread.
 void OnFrameEnd(SafetyHookContext&) {
     stereoperf::FrameEndEntry(stereoperf::Now());  // B13
+    nsasync::FrameEnd();  // ns-async: the thread that may run jobs in step 46
     const uint64_t now = GetTickCount64();
     g_eclAtFrameEnd = probe::ExecuteCalls();
     bool healthDone = false;
@@ -1912,6 +1916,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     const finish::Places finishFound = finish::CheckPlaces(fetch);  // B12-D
     const artifacts::Places artifactsFound = artifacts::CheckPlaces(fetch);  // B13
     const uint64_t passCutFound = passcut::CheckSites(fetch);  // B13-cut
+    const nsasync::Places asyncFound = nsasync::CheckPlaces(fetch);  // ns-async
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -1968,6 +1973,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         finish::Hook(base, finishFound);  // B12-D: optional; without it each part as before
         artifacts::Hook(base, artifactsFound);  // B13: optional; without it the game's noise
         passcut::Hook(base, passCutFound);  // B13-cut: optional; without it cut_pass= does nothing
+        nsasync::Hook(base, asyncFound, there, text);  // ns-async: optional; without it as the game
         Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X, draw +0x%X) %s",
             kCascadeFitDone, kCascadeSubmit, kCascadeDraw,
             g_cascadesHooked.load() ? "found and hooked: cascades=left puts the right eye's fit "
@@ -2046,6 +2052,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         finish::Unhook();  // B12-D
         artifacts::Unhook();  // B13
         passcut::Unhook();  // B13-cut
+        nsasync::Unhook();  // ns-async
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");

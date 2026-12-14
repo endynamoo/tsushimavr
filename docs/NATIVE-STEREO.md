@@ -2435,6 +2435,135 @@ side at each step, about 20 s; watch the shadows 10-15 m out.
 Send the log; the lines: `B13-cut places`, `B13-cut words`, `B13-cut 10 s:`, `upscale: fsr per
 eye`, and the list that ended the warp.
 
+## B13-async. The two eyes in parallel (2026-12-14, `jobs_help=`, `gather_log=`; branch feat/ns-async)
+
+The owner (2026-12-14): "Is the issue that the game isn't async? Or our thread isn't async?",
+then "Build it async. We need all the optimization we can get." Code: `src/game/StereoAsync.h`
+(pure, `stereo_async_selftest`), `src/game/StereoAsyncGame.cpp`, the call sites marked `ns-async`
+in `SyncStereoGame.cpp`. **Not tried in the headset.**
+
+### The answer: the game is async inside a render, but its tick is serial [static]
+
+- **The game has a real job system.** Two job queues (`+0x1ED0F60`, 0x58 bytes each), each with
+  its own worker threads: the cores minus 1, at least 4, at most 10, for each queue (`+0x577360`).
+  The worker's loop (`+0x577050`) takes the next entry of its queue's first batch and runs it.
+  The render's jobs (the scheduler `+0x1A1F850`'s contexts, `+0x4DA180`) go on queue 1
+  (`+0x4DA1C7`) as entries `+0x4DABF0`, which count jobs done (`+0x2B5C64`) and wake step 46 when
+  done = made (`+0x4DA310`).
+- **The render half is driven from one thread.** The tick runs its ~55 render calls in series on
+  the game's main thread; the calls hand work to the jobs and wait for them. Our second render
+  replays the same calls on the same thread after the first render's frame end. So both: the
+  game is async within a render, and the two renders (and the next tick's simulation) are in
+  series on one thread, because the engine was built for one view a tick.
+- **The game's thread already helps the workers while it waits**, in step 43 (`+0x748B40`: TryPop
+  `+0x576E30` on queue 1, RunEntry `+0x577310`, `+0x748B90..+0x748BB5`) and in every batch wait
+  (`+0x577510`). **Step 46 (`+0x4DBAA0`) is the one wait that does not:** it sleeps on a condition
+  variable (SleepConditionVariableCS, 1 ms, `+0x4DBB03`) until done = made.
+- Step 42 (renderables, `+0x59FBC0`) runs the scene modules' gathers in series on the game's
+  thread (`call [rax]` on each module of the lists game+0x1EA30 and game+0x1EA18, one shared
+  gather context `+0x9B32C0` built from the main camera), compacts those lists in place while it
+  walks them, then kicks one job per view (`+0x9B7CB0`), which step 46 waits for.
+
+### The options
+
+| Option | What | Gain (a pair, when the game's thread holds the pairs back) | Risk | Effort | Verdict |
+|---|---|---|---|---|---|
+| (a) Pipelining | the right render of tick N on a worker while tick N+1 simulates | up to the whole second render, ~11-15 ms | very high | weeks (a rebuild) | **not safe this week**: see below |
+| (b) Parallel renderables | step 42's module gathers for both eyes at once, or on job threads | up to ~5-6 ms (step 42 of one eye) | high | days, after measuring | **measured first**: `gather_log=1` says which modules cost |
+| (c) Step 46 helps | the game's thread runs queued render jobs while it waits, as step 43 does | 0-1.5 ms a render [estimate: step 46 is 1.2-2.5 ms, and one more thread on 4-10 workers] | low (the game's own pattern, its own functions) | built | **built**, `jobs_help=` |
+| (d) Others | frame begin, frame end, the first half | none on the CPU | - | - | frame begin's 0.3-3.9 ms is the GPU (frame latency); frame end's 5-7.7 ms at 36 pairs/s is the pace's wait in Present; the first half is the game's simulation |
+
+**Why (a) is not safe this week [static + the crashes of 2026-12-14]:**
+- The scheduler has one pair of counters (made `+0x2B5C60`, done `+0x2B5C64`) and the render frame
+  one batch with room for one entry (`+0x1CF4DD8`): the right render's frame end (its flip) and
+  tick N+1's frame begin would run at once on two threads. That is exactly the 11:38 crash's
+  class (a frame begin without the flip before it).
+- The render code allocates from a per-thread allocator (`gs:[0x58]`, the TLS slot's `+0x18`,
+  e.g. `+0x59FE00`, `+0x9B3447`): frame-scoped memory made on a worker would come from another
+  thread's allocator.
+- Step 42 compacts the scene modules' lists in place (`+0x59FCE5`, `+0x5A0315`) while tick N+1's
+  simulation adds and removes modules; the camera object is one object, written by the
+  simulation's SetPose and read by the right render's slot 43.
+- So the right render would need a copy of the whole render world (the modules' per-frame
+  state, the lists, the camera, the streams and light buffers of B12-A) and its own render frame
+  and scheduler: a second engine instance, not a hook. Gain is also capped: at FSR Quality the
+  pairs already reach 36/s (pace=pair at 72 Hz), and at 2688x2880 the GPU alone allows 23-35
+  pairs/s (B13 lines of 12:0x), so a CPU-only win shows only where the B13 line says `held back
+  by the game's thread` or `both by turns`.
+
+### CPU or GPU: what holds the pairs back (the owner's logs, 2026-12-14)
+
+- 11:53, full size (2688x2880): `the GPU behind at 100% ... 15.05 ms a left image and 16.86 ms
+  a right image, so the GPU alone allows 31.3 pairs/s; held back by the GPU`. The 20 ms `first
+  half` there includes the game's thread waiting for the GPU (frame begin's 2-4 ms, and the
+  present's back-pressure), not CPU work. The mod's own work in the second render is ~0.04 ms.
+- 12:04-12:10, FSR Quality (1792x1920 rendered): 36.0 pairs/s, the cap (pace=pair at 72 Hz;
+  Virtual Desktop also runs the app at 36 Hz with its SSW while pairs run). The game's thread
+  then spends ~20 ms a pair (first half 12.4 + second render ~8 without the pace's wait).
+- So **a CPU-only saving does not raise pairs/s today**: at full size the GPU holds them, with
+  FSR the cap does. It pays only where the CPU is the limit (a busy town, a fight, a slower CPU
+  than the owner's: the B13 line then says `held back by the game's thread` or `both by turns`),
+  and as head room under the cap. What raises pairs/s at full size is less GPU work per pair:
+  work shared between the eyes on the GPU. The safe form of that is in "The crash of 2026-12-14
+  11:38": keep the right render's whole shadow path but draw its sun cascades into a throwaway
+  pair of textures, so nothing is left unprepared, and let its lighting read the left eye's
+  maps (the B10 fit is already one for both eyes). Expected: the shadow passes' GPU time of one
+  eye (not measured; B13-perf guessed 0.7-2 ms). Not built here: it is a GPU-side change to the
+  sun's targets, a separate task (it needs the targets' descriptors at `+0x33B32E8`,
+  `+0x33B3910` followed, and a headset check of the right eye's shadows).
+
+### What is built
+
+**`jobs_help=` (live, `0` by default, EXPERIMENTAL).** A hook at step 46's entry (`+0x4DBAA0`),
+on the game's thread and the scheduler only. While jobs made != jobs done, it takes entries of
+queue 1 with the game's TryPop and runs them with the game's RunEntry, exactly as step 43 does;
+when the queue is empty (every job left is already running on a worker) or after 8 ms or 4096
+jobs in one wait, the game's own wait runs as before. The same jobs, the same counts, the same
+wait at the end; no frame begin or frame end is touched.
+- `jobs_help=0`: as the game. `jobs_help=right`: only the second render's step 46.
+  `jobs_help=1` (or `both`): both renders' step 46.
+- Checked at start by bytes (the wait's head with its counters, TryPop's and RunEntry's heads,
+  step 43's calls to both, the scheduler's batch on queue 1 of context jobs); anything different:
+  `NOT found: jobs_help= does nothing`.
+
+**`gather_log=1` (read at start; off by default).** Ten marks inside step 42 (its entry, each
+module's gather by its vtable, the particles' gather `+0x74A340`, the finish and the views' jobs,
+the tail, its end), all or none, on the game's thread. Every 10 s, one line an eye: how long step
+42 took, how much of it the modules' gathers, and the 8 slowest parts (a module by its vtable
+RVA and how many times a gather it ran). This is the data option (b) needs: a module that costs
+most of the 5-6 ms is the one to split or to gather once for both eyes. Both of the 3D
+world's paths are marked (the one taken when the byte game+0x80F08 is set, `+0x59FED9`, too).
+
+**Log:** at start `sync stereo: B13-async places: the job help (...) found and hooked`; at each
+change `sync stereo: B13-async words: jobs_help=N (...)`; every 10 s while on,
+`sync stereo: B13-async jobs_help 10 s (the tick's own render | the second render): step 46
+entered N times with jobs left (M with none); jobs run on the game's thread in K of them: J jobs,
+X ms a wait (the longest job Y ms), B stopped at a bound`, and with `gather_log=1`,
+`sync stereo: B13-async gather 10 s (the left eye | the right eye): step 42 ran N times, X ms
+each; the modules' gathers Y ms (K kinds); the slowest parts (ms a gather): ...`.
+
+### What it should save (estimates, not measured)
+
+- `jobs_help=1`: step 46 is 1.2-2.5 ms a render. The game's thread is one more thread on 4-10
+  workers of queue 1, and it takes only jobs still queued: about 0.2-1 ms a render when the
+  queue is deep, nothing when every job is already running. The B13 line's `46 jobs` (the second
+  render) and `first half` (the left) show it; the jobs_help line shows how much ran on our
+  thread.
+- A job taken just before the render's last one ends can run past it (the longest job is logged).
+  If `the longest job` is several ms, the help costs more than it saves: take the word out.
+
+### Headset test (3 minutes, native stereo `on`, one scene, standing still)
+
+1. `native_stereo.txt` as it is, plus `gather_log=1` (it is read at start: start the game after
+   adding it). Stand 30 s outdoors (the B13 and gather lines).
+2. Add `jobs_help=1` live. 30 s.
+3. Take it out (or `jobs_help=0`). 30 s.
+
+Send `tsushimavr.log`. The lines: `B13-async places`, `B13-async words`, `B13-async jobs_help 10
+s`, `B13-async gather 10 s`, `B13 10 s:` (`46 jobs`, `42 renderables`, the first half, pairs/s),
+and any `FAULTED`, `HANG` or `NATIVE STEREO FAILED`. If the image looks the same and `46 jobs`
+drops, `jobs_help=1` can become a default of `on`.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from
