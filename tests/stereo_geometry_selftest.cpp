@@ -81,6 +81,13 @@ void TestWords() {
     Check("words: lod_eye alone is a change", !SameWords(none, ParseWords(true, "lod_eye=left")));
     Check("words: lod_scale alone is a change", !SameWords(none, ParseWords(true, "lod_scale=2")));
     Check("words: lod_eye=own", ParseWords(true, "lod_eye=own").lodEye == kLodEyeOwn);
+    Check("words: lod_eye=right (B13)", ParseWords(true, "LOD_EYE=Right  # one verdict").lodEye == kLodEyeRight);
+    Check("words: lod_eye=same is right", ParseWords(true, "lod_eye=same").lodEye == kLodEyeRight);
+    Check("words: lod_eye=right off again",
+          ParseWords(true, "lod_eye=right\nlod_eye=off").lodEye == kLodEyeOff);
+    Check("words: lod_eye=right alone is a change",
+          !SameWords(ParseWords(true, "lod_eye=left"), ParseWords(true, "lod_eye=right")));
+    Check("words: lod_eye=right needs the file", ParseWords(false, "lod_eye=right").lodEye == kLodEyeOff);
     Check("words: lod_eye off again", ParseWords(true, "lod_eye=left\nlod_eye=0").lodEye == kLodEyeOff);
     Check("words: lod_eye odd value leaves it", ParseWords(true, "lod_eye=left\nlod_eye=x").lodEye == kLodEyeLeft);
     Check("words: lod_scale clamped to 4", ParseWords(true, "lod_scale=10").lodScale == kLodScaleMax);
@@ -318,7 +325,39 @@ void TestLod() {
     c = ChooseLod(kLodEyeLeft, false, 100, 99, 0, flipped);
     Check("lod left: the read follows the source's parity (1 - p, not pinned)",
           c.active && c.have && !c.pin);
+
+    // B13-radius, lod_eye=right: both renders of tick 100 take the right render of tick 99 (its
+    // read-back at index 1, written with p = 1) and its camera: one input, one verdict.
+    LodCamera r99[2] = {Cam(false, 99, 0, 1.0f), Cam(true, 99, 1, 2.0f)};
+    c = ChooseLod(kLodEyeRight, false, 100, 99, 0, r99);
+    Check("lod right, left render: the right eye's of a tick back, reading 1 - p as the game",
+          c.active && c.have && c.source == 1 && !c.pin);
+    const LodChoice leftR = c;
+    r99[0] = Cam(false, 100, 0, 3.0f);  // the left render of tick 100 kept its own
+    c = ChooseLod(kLodEyeRight, true, 100, 100, 1, r99);
+    Check("lod right, right render: the same right render of a tick back, reading p",
+          c.active && c.have && c.source == 1 && c.pin);
+    // The same read-back index in both renders: the left reads 1 - 0 = 1, the right p = 1.
+    const uint32_t leftIndex = leftR.pin ? 0u : 1u - 0u;
+    const uint32_t rightIndex = c.pin ? 1u : 1u - 1u;
+    Check("lod right: both renders of a tick read the same read-back index", leftIndex == rightIndex &&
+                                                                              leftIndex == r99[1].parity);
+    Check("lod right: and are tested with the same camera (the right render's of a tick back)",
+          leftR.source == c.source && r99[c.source].vp[0] == 2.0f);
+    c = ChooseLod(kLodEyeRight, false, 100, 97, 0, r99);
+    Check("lod right: the left render without pairs: as before", !c.active);
+    LodCamera oldRight[2] = {Cam(false, 100, 0, 3.0f), Cam(true, 98, 1, 2.0f)};
+    c = ChooseLod(kLodEyeRight, true, 100, 100, 1, oldRight);
+    Check("lod right: an old right camera is not taken", c.active && !c.have);
+    LodCamera leftOnly[2] = {Cam(false, 99, 0, 1.0f), Cam(false, 99, 1, 2.0f)};
+    c = ChooseLod(kLodEyeRight, false, 100, 99, 0, leftOnly);
+    Check("lod right: a left camera in the right slot is not taken", c.active && !c.have);
+    LodCamera rFlip[2] = {Cam(false, 99, 1, 1.0f), Cam(true, 99, 0, 2.0f)};
+    c = ChooseLod(kLodEyeRight, false, 100, 99, 0, rFlip);
+    Check("lod right: the read follows the source's parity (p pinned when it wrote p)",
+          c.active && c.have && c.pin);
     LodCamera none[2];
+    Check("lod right: no camera yet", !ChooseLod(kLodEyeRight, true, 100, 100, 1, none).have);
     Check("lod: no camera yet", !ChooseLod(kLodEyeLeft, true, 100, 100, 1, none).have);
     Check("lod: no counter", !ChooseLod(kLodEyeLeft, true, 0, 0, 1, cams).active);
 

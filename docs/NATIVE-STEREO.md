@@ -1721,6 +1721,95 @@ rocks, trees, grass and houses 15-40 m away. Close one eye, then the other.
 4. If 1 did not help: the cause is a GPU pass [guess above]. Send the log; `eye_frustum=0` stays
    the safe setting.
 
+## B13-radius. One occlusion verdict for both eyes (2026-12-14, `lod_eye=right`)
+
+The owner, in the headset (2026-12-12 and 2026-12-13, with `eye_frustum=0`, `occlusion_own=1`,
+`history_eyes=1`): "Native stereo still has glitches due to that radius": things at about
+15-30 m render in, a boulder flickers in one eye, "a copy in the other eye", gone up close.
+Branch `fix/ns-radius`. **Not tried in the headset** (built and self-tested only).
+
+**What the log says (2026-12-13 16:29-16:54).** Pairs every tick in the open world (about 30
+pairs/s, `0 not a pair's left eye`); `occlusion_own=1: reads made the eye's own N N N N, 0 left
+as the game's`; `history_eyes=1` gives each eye's temporal update its own last camera. So since
+B12-E each eye tests its own depth read-back with the camera that drew it: paired, but each eye
+its own verdict.
+
+**Why the radius differs between the eyes [static, the cause by our reading].** Every choice of
+what is drawn is made from one place in both renders of a tick (B12-E, B12-F, re-read this pass
+at the proxy walk `+0x785735..+0x785A65`): the range test is (box - camera `+0x8C0`) times the
+camera's LOD scale `+0x688` (`+0x809FE0`) against the type's 19.84 b^2 (`+0x114BC0C`; b = 4..7 is
+the 15-30 m ring), a second distance test against the type's b^4 (`+0x114BC14`), and the
+fade stamp is the frame counter. All of these are the same in both eyes. The one per-eye input is the **CPU occlusion**
+(`+0x785735`: `+0x9E5E50` then `+0xB02150`; an occluded set is skipped before its range test and
+its stamp). It tests boxes against a low-resolution depth read-back. For small far boxes
+(a boulder, a proxy set, the grass) sitting on the ground at 15-30 m, the ground is nearly level
+with their bottoms in a few texels, so the verdict is marginal: two eyes testing two read-backs
+(6.4 cm and one render apart) flip apart, and the object is drawn in one eye only. That looks
+like a copy or a flicker in that eye at the boundary, and it is gone up close, where a box
+covers many texels. `eye_frustum=1` made it worse (B12-F): the two read-backs were then two
+off-axis images.
+
+**Why `lod_eye=left` and `lod_eye=own` (B12-F) do not remove it.** `own` is the current
+setting's pairing (two verdicts). `left` tests the left render with the left read-back of a tick
+back, and the right render with this tick's left one: one render of motion apart, still two
+verdicts.
+
+**The fix: `lod_eye=right`** (also `lod_eye=same`; live; nothing changes without the line). In
+both renders of a pair tick the occlusion takes **the last right render's** read-back and the
+right camera that drew it. It is the one read-back both renders of a tick can read alike:
+- In the left render it is the game's own read (index 1 - p), which this render does not write.
+- In the right render the read is pinned to p (B12-B.5's four parity reads). The left render of
+  the tick wrote the other index, and the right render writes this one only after its CPU cull
+  has read it (all its reads are done by step 46, before its frame end submits).
+- The camera: at `+0x9E5ACC` / `+0x9E5C3E` r12 points at a copy holding that right render's VP
+  (`+0x430`) and origin (`+0x550`), as `lod_eye=` already does (B12-F).
+
+Same depth, same camera, the same boxes from the same origin, so the same verdict, object for
+object, in both eyes; with `eye_frustum=1` too (the camera is the one that drew the depth). The
+drawing (VP, planes, projection) is not touched. Without pairs in the tick before, and in menus
+and AER, everything is as before. `occlusion_off=1` still wins (no read-back at all). `lod_eye=`
+decides before `occlusion_own=`, so `occlusion_own=1` can stay in the file.
+
+**Cost and limits.** No extra GPU work. The read-back is one render older in the left eye than
+the game's own (in the right eye the same as `own`): something that comes out from behind a
+wall appears one render later, in both eyes together. [guess] The grass's and the proxies' GPU
+tests bind the same read-back (`+0x9E5E50`'s object `+0xF0`); in the right render that texture
+is the one the render writes later. This is the same as `occlusion_own=1` in the right render
+today. If they ran after that write, the right eye's grass would differ a little (the log cannot
+show it; the headset test can).
+
+**The log.** At each change `sync stereo: B12-F words: lod_eye=right (both eyes' occlusion: one
+depth and one camera (the last right eye's), one verdict), ...`. Every 10 s `sync stereo: B12-F
+10 s: lod_eye=right: occlusion tested with the last right eye's camera: left L right R (P reading
+p), N pair renders without it, M renders not a pair's, O on another camera; ...`. While walking
+with pairs, L and R are about the pairs per 10 s, P about R, N and M near 0.
+
+`stereo_geometry_selftest`: the word (`right`, `same`, any case, a comment after, off again,
+nothing without the file) and the choice: both renders of a tick read the same read-back index
+and the same camera, the left render without pairs as before, an old or a left camera not taken,
+and the read follows the source's parity.
+
+### Headset test (2 minutes, while walking)
+
+`native_stereo.txt`: keep it as it is now (`on fallback`, `own_streams=1`, `own_light=1`,
+`sky_query=1`, `eye_frustum=0`, `occlusion_own=1`, `present_key=frame`, `pace=pair`,
+`fog_history=1`, `fog_rays=1`, `own_proxy=1`, `history_eyes=1`). Load a save outdoors with rocks,
+trees, grass and houses 15-40 m away.
+1. **Add the line `lod_eye=right`** and save (read within half a second). Walk toward the rocks
+   for 30 s, then stand and turn the head slowly. Close one eye, then the other. Is the boulder
+   or the "rendering in" at 15-30 m now the same in both eyes, with no copy and no flicker in one
+   eye?
+2. **Take the line out** (or `lod_eye=off`): does the one-eye flicker come back? If it does,
+   this was the cause.
+3. With `lod_eye=right` in, **change `eye_frustum=0` to `eye_frustum=1`**: is the radius still
+   the same in both eyes (it should be now), and is the image a little sharper in the middle?
+4. Look at grass 15-30 m away with one eye, then the other: if only the grass still differs
+   between the eyes, that is the [guess] above; say so.
+
+Send the log; the lines: `B12-F words`, `B12-F 10 s:` (left and right about equal to the pairs,
+`reading p` about equal to right, `without it` and `not a pair's` near 0), `second render 10 s:`.
+If 1 helped, `lod_eye=right` can become the default.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from
