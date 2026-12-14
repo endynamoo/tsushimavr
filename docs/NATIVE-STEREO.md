@@ -2862,6 +2862,44 @@ the next A/Bs for anything left.
 4. **sunshine.txt: add a line `still`.** Walk 30 s: shadows steadier? Log `the sun pinned there`.
 Send the log; the lines `B13-cut 10 s:`, `ns-canopy 10 s:`, `sunshine:`.
 
+## B13-popin. The tree tops' shadow flicker: `shadows 1` (2026-12-14, fix/ns-popin)
+
+The owner (14:12-14:20), native stereo with the good setup and stereo_profile.txt `grass 4`,
+`flowers 6`, `far 1.5`, `bushes 1.5`, `shadows 2`, `near game`, `lod 3`: "Native stereo still has
+some pop-in", in the left eye, "like soft shadow pop-in", then "related to shadow shapes on the
+ground from the tree tops". **Settled live (14:22): `shadows 1` instead of `2`: "clear now, looks
+great".** `shadows` stretches the sun's last cascade (250 m at 1, 500 m at 2) on a map of the same
+size, so its texels are twice as wide and cover four times the area; the leaf cards of the tree tops
+in that cascade then shimmer as the cascade moves with the head. The profile's shipped default was
+already `shadows 1`; the owner's file had 2. **Shipped now (StereoProfile.h, ShippedDefaults.h):
+`grass 4`, `flowers 6`, `far 1.5`, `bushes 1.5`, `shadows 1`, `near game`, `lod 3`** (the owner's
+setup with `shadows 1`).
+
+**A lead left open (not built): the LOD scale is ours only part of each render [the log].**
+`lod_scale=` (or the profile's `lod`) writes the camera's `+0x688`/`+0x68C`/`+0x690` at the
+occlusion's hook (`+0x9E5ACC`, frame view), and the 10 s line counts 3 writes a render in every
+window (14:10:23: 1776 writes for 592 renders; 14:11:23, a menu: 2160 for 720): the game puts its
+own value back before every render. The foliage probe, read at another moment, saw both: 14:10:15
+`LOD scales 1.055 0.469 1.055`, 14:10:20 `3.164 1.406 3.164`. So any reader that runs before frame
+view's occlusion hook in a render (the shadow manager's `+0x641E89` reads `+0x690` through
+`+0x806150`; the grass's `+0x806160` readers) can see x1 in one render and x3 in another. The
+writer is most likely the camera's settings callback `+0x808C90` (its only writes; handed out by
+the constructor at `+0x801C15` as a watcher at camera `+0x790`); what calls it each render was not
+found. The fix, if pop-in at the LOD boundaries remains: a mid hook at its end (`+0x808DCC`, `rbx`
+the camera) that multiplies there for the main camera, so every reader sees one scale; the
+occlusion hook's write stays as the backstop (its writes then drop to about 0). The probe line
+`ns-right-radius 10 s:` already shows the shadow views' proxy items differing between the renders
+(14:10:23: flags 0x2 left 509, right 516 a tick, 244 of 296 ticks differ), which fits it [not
+verified: its counts go by the render flag at the time a job ran].
+
+### Headset test (2 minutes, under trees in the sun, walking)
+1. stereo_profile.txt as shipped (`shadows 1`): the tree tops' shadows on the ground steady in both
+   eyes. Log `stereo profile: IN FORCE ... grass 4.00, flowers 6.00, ... sun shadows x1.00, near
+   cascades game ...`.
+2. A/B: `shadows 2` for 20 s (the flicker should come back), then `shadows 1` again.
+3. If pop-in at a distance is left (objects or grass switching detail): `lod 1` for 20 s. If that
+   ends it, the open lead above is the next fix.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from

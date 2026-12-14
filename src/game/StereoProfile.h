@@ -67,6 +67,8 @@ struct Settings {
     float flowers = 6.0f; // the second shader range (alternate eyes: 6)
     float farLayer = 1.5f;    // the grass's far end (as alternate eyes)
     float bushes = 1.5f;  // every mesh's LOD (as alternate eyes)
+    // shadows 1 (ns-popin, 2026-12-14 14:22): with `shadows 2` the owner saw the tree tops'
+    // shadow shapes on the ground flicker; `shadows 1` ended it ("clear now, looks great").
     float shadows = 1.0f; // the sun's shadow distance, times the game's (alternate eyes: 2)
     // The sun's near cascades, times the flat game's (kNearGame: as is). The game's by default
     // since 2026-12-14: with `near 3.75` the owner saw the left eye's soft tree shadows flicker

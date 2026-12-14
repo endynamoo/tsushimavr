@@ -88,6 +88,8 @@ void Layers_() {
     tsv::foliage::Targets a = Layers(t, s, false);
     Check(a.scale[tsv::foliage::kGrass] == 4.0f && a.scale[tsv::foliage::kFlowers] == 6.0f,
           "not in force: foliage.txt's");
+    s.grass = 2.0f;  // other than foliage.txt's, so the profile's are seen
+    s.flowers = 2.0f;
     a = Layers(t, s, true);
     Check(a.scale[tsv::foliage::kGrass] == 4.0f && a.scale[tsv::foliage::kFlowers] == 6.0f &&
               a.scale[tsv::foliage::kFar] == 1.5f && a.scale[tsv::foliage::kBushes] == 1.5f &&
