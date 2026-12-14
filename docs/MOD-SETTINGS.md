@@ -80,6 +80,7 @@ removes all of these files.
 | `mushin.txt` | on | Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed | empty file |
 | `raiken.txt` | on | Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it | empty file |
 | `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin | empty file |
+| `kanashibari.txt` | on | ⛩ Shuradō: Kanashibari: a secret jutsu (preview). The onryō can take its enemies to the realm they sent it to. Find the sign | empty file |
 | `no_guard_cut.txt` | off | Real hits cut through enemies' guards | - |
 | `infinite_arrows.txt` | on | Arrows and other ammunition are never used up | - |
 | `fake_attack.txt` | on | Enemies react to VR swings as to Jin's own attacks | empty file |
@@ -233,7 +234,7 @@ removes all of these files.
 | `grab_system.txt` | empty file |
 | `prayer_pose.txt` | `apart 0 tilt 0` |
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |
-| `hand_signs.txt` | `probe; step 90; tolerance 22; hold 0.2; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90` |
+| `hand_signs.txt` | `probe; step 90; tolerance 22; hold 0.2; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 L-90R+90 out in` |
 | `ghost_host.txt` | `visible` |
 | `ki.txt` | empty file |
 | `dismember.txt` | `power 0.8` |

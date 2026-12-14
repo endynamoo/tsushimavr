@@ -68,7 +68,11 @@ inline const std::vector<Default>& All() {
         {L"hand_signs.txt",
          "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
          "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
-         "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"},
+         "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
+         "spell kanashibari L+90R-90 L-90R+90 out in\n"},
+        // The secret jutsu Shuradō: Kanashibari (Kanashibari.h, 2026-12-14): its own file, empty
+        // for the defaults (the realm's reach, ring, Ki per kill, the red sky).
+        {L"kanashibari.txt", ""},
         {L"ghost_host.txt", "visible\n"},
         // Ki, the mod's abilities' keys (Ki.h, the owner 2026-12-11: "a new like key system,
         // like KI key"): empty is the defaults (on); the file is there to be tuned.

@@ -38,6 +38,10 @@ void SetExtra(const Settings& extra, const std::string& who);
 // found) or the chain is full. nullptr: every guard taken out. Any thread.
 using LethalGuard = float (*)(uintptr_t jin, float damage);
 bool SetLethalGuard(LethalGuard guard);
+// Shuradō: Kanashibari (Kanashibari.h): any hit on Jin may be changed (a bound enemy's does
+// nothing). Called in the same join before the lethal guard, with the same rules; its own slot,
+// so Genjutsu's is kept. nullptr: none. Any thread.
+bool SetHarmGuard(LethalGuard guard);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
 // P3): jin_buffs.txt's read, and its removal.

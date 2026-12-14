@@ -15,6 +15,7 @@
 #include "game/GenjutsuGame.h"
 #include "game/GhostClones.h"
 #include "game/InfiniteResolveGame.h"
+#include "game/KanashibariGame.h"
 #include "game/KiGame.h"
 #include "game/MoreEnemies.h"
 #include "game/MushinGame.h"
@@ -74,6 +75,7 @@ ki::Ability AbilityOf(Spell spell) {
         case Spell::Hachiman: return ki::Ability::Hachiman;
         case Spell::SpiritDog: return ki::Ability::SpiritDog;
         case Spell::Genjutsu: return ki::Ability::Genjutsu;
+        case Spell::Kanashibari: return ki::Ability::Kanashibari;
         default: return ki::Ability::Count;
     }
 }
@@ -116,6 +118,10 @@ bool Start(Spell spell, const Decision& d, float power) {
         case Spell::Genjutsu:
             // Armed now; the cost is taken on the camera update (genjutsu::GameStep).
             return genjutsu::Arm(d.pay == Pay::Resolve, d.resolve, power);
+        case Spell::Kanashibari:
+            // Nothing spent to open: the camera update finds its enemies (or refunds), and each
+            // kill inside pays its own Ki (KanashibariGame.cpp).
+            return kanashibari::AskOpen();
         case Spell::Hachiman:
             // The camera update plans the chain and pays (RealHit.cpp HachimanStep).
             realhit::CastHachiman(d.pay == Pay::Resolve, d.resolve, power);
@@ -313,6 +319,15 @@ bool Ask(const std::string& effect, bool empowered) {
         Log("%s: %s is armed: this sign ends it", kName, SpellName(spell));
         return true;
     }
+    // Shuradō: Kanashibari (Kanashibari.h) is a toggle too: its sign while the realm is open closes
+    // it (nothing given back: each kill paid its own).
+    if (spell == Spell::Kanashibari && kanashibari::Open()) {
+        kanashibari::AskClose();
+        Log("%s: %s is open: this sign closes it", kName, SpellName(spell));
+        return true;
+    }
+    // It has only the two-hand form: the gate asks its own cost, not x1.25.
+    if (spell == Spell::Kanashibari) empowered = false;
     const uint64_t now = GetTickCount64();
     const Situation in = Read(now);
     Decision d;
@@ -389,6 +404,7 @@ void Refund(Spell spell, const char* why) {
 
 void GameStep(uintptr_t jin, bool dead, uint64_t now) {
     genjutsu::GameStep(jin, dead, now);
+    kanashibari::GameStep(jin, dead, now);
     DogStep(jin, dead, now);
     const uint64_t ask = g_kemuriAsk.exchange(0, std::memory_order_relaxed);
     if (!ask) return;
@@ -469,6 +485,8 @@ public:
     // wins over them while the illusion is armed.
     void OnBlend(const feature::BlendCtx& c) override {
         genjutsu::OnBlend(c.set, c.cutscene);
+        // Shuradō: Kanashibari's red (Kanashibari.h ShuraLook), after the black sky: it wins.
+        kanashibari::OnBlend(c.set, c.cutscene);
     }
 };
 TableRowFeature g_tableRow;

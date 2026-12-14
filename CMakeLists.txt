@@ -137,6 +137,7 @@ add_library(tsushimavr SHARED
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
     src/game/GenjutsuGame.cpp
+    src/game/KanashibariGame.cpp
     src/game/KiGame.cpp
     src/game/SneakNotice.cpp
     src/game/RoomMove.cpp
@@ -3598,6 +3599,11 @@ tsv_selftest(ki_selftest)
 # grace, the killer's judgement, the swap's geometry, the blink, the sign and the cost.
 #   build\bin\genjutsu_selftest.exe
 tsv_selftest(genjutsu_selftest)
+
+# Shuradō: Kanashibari, the secret jutsu (src/game/Kanashibari.h): kanashibari.txt, the ring, the
+# slide, the frontal parry, Ki per kill, why it closes, the Shura look, the sign and the spell row.
+#   build\bin\kanashibari_selftest.exe
+tsv_selftest(kanashibari_selftest)
 # xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe

@@ -63,6 +63,7 @@
 #include "game/InfiniteResolveGame.h"
 #include "game/KiGame.h"
 #include "game/GenjutsuGame.h"
+#include "game/KanashibariGame.h"
 #include "game/JutsuGame.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GroundRay.h"
@@ -3502,6 +3503,20 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         guarded = false;
     }
     hit.throughGuard = guardCut != mushin::GuardCut::Kept;
+    // Shuradō: Kanashibari (Kanashibari.h): an enemy bound in the realm parries every blade from
+    // in front of him, whatever else holds (not cut through, not worn down, no reaction of his
+    // own: he is a statue). Circle behind him to kill.
+    bool realmParry = false;
+    if (!guarded && !isAnimal && !suffering && kanashibari::Parries(target, hilt)) {
+        guarded = realmParry = true;
+        guard = {};
+        guard.type = 7;  // his katana
+        guard.owner = target;
+        for (int k = 0; k < 3; ++k) {
+            guard.at[k] = ray.at[k];
+        }
+        hit.throughGuard = false;
+    }
     if (guarded) {
         if (!g_swing.Guarded(target, point)) {
             return false;
@@ -3510,13 +3525,14 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         NoteBladeMet(g_swing.number(), target);
         g_guardedTarget.store(target, std::memory_order_relaxed);
         g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
-        Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d%s%s",
+        Log("guard: swing %u at %llX (%.2f health) is stopped by a thing of type %d%s%s%s",
             g_swing.number(), static_cast<unsigned long long>(target), Health(target),
             guard.type,
             !byWindow     ? ""
             : window == 2 ? " (his guard window was open moments ago: the game's block)"
                           : " (his guard window is open: the game's block)",
-            deflect ? "; his paired deflect plays (the combat arbiter)" : "");
+            deflect ? "; his paired deflect plays (the combat arbiter)" : "",
+            realmParry ? " (kanashibari: bound, he parries from the front)" : "");
         blockhit::Met met;
         met.guard = blade::Guard::Block;
         met.twoHands = g_twoHands;
@@ -3536,7 +3552,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // when he carries one.
         const bool heavyHit = HeavyNow() && !thrust;
         bool gameReaction = false;  // WearGuard made a stagger or a break
-        if (g_guardBreak.load(std::memory_order_relaxed) || heavyHit) {
+        if (!realmParry && (g_guardBreak.load(std::memory_order_relaxed) || heavyHit)) {
             const bool shield = enemyguard::IsShield(guard.type) ||
                                 (byWindow && CarriesShield(target, nullptr));
             gameReaction = WearGuard(hit, guard.owner, point, thrust, heavyHit, shield, deflect);
@@ -3545,7 +3561,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // plays for this stop and Mushin is off: his action alone, never a pair that takes Jin's
         // body (EnemyReactionGame.h; enemy_block_anim.txt).
         enemyreaction::OnGuarded(guard.owner ? guard.owner : target, jin, g_swing.number(),
-                                 enemyreaction::GuardSkip(deflect, gameReaction, mushin::Active()));
+                                 realmParry ? "kanashibari: bound"
+                                            : enemyreaction::GuardSkip(deflect, gameReaction, mushin::Active()));
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         arbiter::NoteContact(9);
         return true;
@@ -7359,6 +7376,7 @@ void JinState(bool* healthRead, float* health, bool* lifeRead, int32_t* life) {
 
 void NoteAttackerOfJin(uintptr_t attacker) {
     genjutsu::NoteAttacker(attacker);  // Genjutsu's killer, when a hit would kill Jin
+    kanashibari::NoteAttacker(attacker);  // a bound enemy's hit does nothing (Kanashibari.h)
     // The aim and the tell know him from his first attack on Jin. Before the lock: NoteFoe
     // asks IsAlly, which takes it too.
     NoteFoe(attacker);
