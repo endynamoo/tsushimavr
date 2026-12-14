@@ -10141,13 +10141,16 @@ backslot::Config g_backSlotConfig;  // g_backSlotMutex
 struct BackSlotSeen {
     float cm[2] = {-1.0f, -1.0f};
     float speed[2] = {NAN, NAN};  // cm/s, Jin's model space
+    torsogadgets::Body body;      // for the held weapon's stretch (StretchZoneDistance)
     uint64_t tick = 0;
 };
 BackSlotSeen g_backSlotSeen;  // g_backSlotMutex
 
-// PoseForeign: the held enemy weapon let go by its grip behind the right shoulder goes into the
-// back slot (or a shield onto the left forearm) instead of falling. True when it was slung.
-bool BackSlotTakes(const foreignweapon::Now& now, int side, const char* why) {
+// PoseForeign: the held enemy weapon let go by its grip behind the right shoulder (the releasing
+// hand, or its haft from the butt to the middle, there) goes into the back slot (or a shield onto
+// the left forearm) instead of falling. True when it was slung. Every grip let-go that is not
+// slung says why. `model`: its frame this image (Jin's model space), null when not known.
+bool BackSlotTakes(const foreignweapon::Now& now, int side, const char* why, const float* model) {
     backslot::Config cfg;
     BackSlotSeen seen;
     {
@@ -10157,26 +10160,41 @@ bool BackSlotTakes(const foreignweapon::Now& now, int side, const char* why) {
     }
     const bool fresh = seen.tick != 0 && GetTickCount64() - seen.tick <= 100;
     const bool gripLet = why && std::strcmp(why, "the grip let go") == 0;
-    const float cm = fresh && side >= 0 && side < 2 ? seen.cm[side] : -1.0f;
+    const float handCm = fresh && side >= 0 && side < 2 ? seen.cm[side] : -1.0f;
     const float speed = fresh && side >= 0 && side < 2 ? seen.speed[side] : NAN;
-    if (backslot::OnLetGo(cfg, gripLet, cm, speed) != backslot::LetGo::Sling) {
-        if (gripLet && backslot::InZone(cfg, cm)) {
-            Log("back slot: the %s hand let %s go behind the right shoulder (%.0f cm from the spot) at %.0f cm/s, "
-                "faster than %.0f: a throw, not slung",
-                dualwield::SideName(side), now.foreign.def.name, cm, speed, cfg.slow);
-        }
+    float stretchCm = -1.0f;
+    const heldblade::Spec& spec = now.foreign.def.spec;
+    if (fresh && model) {
+        const float butt[3] = {0.0f, 0.0f, spec.pommel}, middle[3] = {0.0f, 0.0f, 0.5f * (spec.pommel + spec.tip)};
+        float a[3], b[3];
+        nativedraw::ToModel(butt, model, a);
+        nativedraw::ToModel(middle, model, b);
+        stretchCm = backslot::StretchZoneDistance(seen.body, a, b);
+    }
+    const float cm = backslot::LetGoDistance(handCm, stretchCm);
+    if (!gripLet) {
+        return false;  // the katana into the hand, a death, the saddle: it falls as before, no line
+    }
+    const char* miss = !fresh ? "the zone was not measured this image (the body not posed)"
+                       : !model || now.phase != foreignweapon::Phase::Held ? "it was not in the hand yet"
+                                                                          : backslot::MissWhy(cfg, gripLet, cm, speed);
+    if (miss) {
+        Log("back slot: NOT slung: %s let go by the %s hand: %s (the hand %.0f cm, the haft %.0f cm from the spot, "
+            "reach %.0f; %.0f cm/s, slower than %.0f slings)",
+            now.foreign.def.name, dualwield::SideName(side), miss, handCm, stretchCm, cfg.reach, speed, cfg.slow);
         return false;
     }
     const backslot::Hang hang = backslot::HangOf(now.foreign.pole, now.foreign.heavy, now.foreign.shield);
     bool swapped = false;
     if (!foreignweapon::Sling(now.take, backslot::OnForearm(hang), &swapped)) {
-        Log("back slot: the %s hand let %s go in the zone, but it could not be slung (not held yet): it falls",
-            dualwield::SideName(side), now.foreign.def.name);
+        Log("back slot: NOT slung: %s let go by the %s hand in the zone, but the slot would not take it (another "
+            "take meanwhile): it falls",
+            now.foreign.def.name, dualwield::SideName(side));
         return false;
     }
     xr::TouchBuzz(side, 0.6f);  // the tick: it is on
-    Log("back slot: %s %s by the %s hand (%.0f cm from the spot, %.0f cm/s)%s", now.foreign.def.name,
-        backslot::HangName(hang), dualwield::SideName(side), cm, speed,
+    Log("back slot: %s %s by the %s hand (the hand %.0f cm, the haft %.0f cm from the spot; %.0f cm/s)%s",
+        now.foreign.def.name, backslot::HangName(hang), dualwield::SideName(side), handCm, stretchCm, speed,
         swapped ? "; the one there came into that hand (grip it to hold it)" : "");
     return true;
 }
@@ -10225,8 +10243,10 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
     hands.riding = HeroRiding() != 0;
     const weapon::WeaponDef& def = now.foreign.def;
     float hand[16], model[16], world[16];
+    // back-slot: handed over to a pole's second hand, it is held where that hand closed on it.
     const bool known = PlayerHandJoint(side, hand) &&
-                       weapon::FrameFromHand(def, side, now.grip, 0.0f, hand, model);
+                       (now.handLocal ? (nativedraw::Compose(now.local, hand, model), nativesword::Rigid(model))
+                                      : weapon::FrameFromHand(def, side, now.grip, 0.0f, hand, model));
     // A pole (docs/MORE-WEAPONS.md P1): the other hand on its haft steers it too (PoleTwoHand).
     // The hand not known this image: its two hands kept as they were.
     if (known) {
@@ -10308,7 +10328,25 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
     static foreignweapon::GripHold gripHold;
     hands.gripHeld[side] = !(gripHold.Update(now.take, xr::GripHeld(side), known, now.open) && known);
     if (const char* why = foreignweapon::MustLetGo(hands, side)) {
-        if (known && now.phase == foreignweapon::Phase::Held && BackSlotTakes(now, side, why)) {  // back-slot
+        // back-slot: a pole's main hand let go with the other still on its haft: the other keeps
+        // it (the second hand lets go last, and that let-go may sling it).
+        const int support = g_poleSupport.load(std::memory_order_relaxed);
+        if (known && now.phase == foreignweapon::Phase::Held && std::strcmp(why, "the grip let go") == 0 &&
+            support >= 0 && support != side && xr::GripHeld(support)) {
+            float other[16], unother[16], local[16];
+            const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            if (PlayerHandJoint(support, other) && foreignweapon::RigidDelta(other, identity, unother)) {
+                nativedraw::Compose(model, unother, local);
+                if (foreignweapon::HandOver(now.take, support, local)) {
+                    gliding = 0;
+                    return;
+                }
+            }
+            Log("back slot: %s: the %s hand let go with the %s hand still on the haft, but it could not keep it: "
+                "it falls",
+                def.name, dualwield::SideName(side), dualwield::SideName(support));
+        }
+        if (BackSlotTakes(now, side, why, known ? model : nullptr)) {  // back-slot
             gliding = 0;
             return;
         }
@@ -11661,6 +11699,7 @@ void DriveBackSlot(const torsogadgets::Body& body, const float grips[2][3], cons
         std::memcpy(last[side], grips[side], sizeof(last[side]));
         lastKnown[side] = true;
     }
+    seen.body = body;
     seen.tick = GetTickCount64();
     {
         std::lock_guard lock(g_backSlotMutex);
@@ -11706,16 +11745,26 @@ void DriveBackSlot(const torsogadgets::Body& body, const float grips[2][3], cons
     }
     // A free hand's press in the zone takes it back.
     static bool was[2] = {};
+    static int heldWas[2] = {-1, -1};
     for (int side = 0; side < 2; ++side) {
         const bool grip = xr::GripHeld(side);
         const bool pressed = grip && !was[side];
+        const bool released = !grip && was[side];
         was[side] = grip;
+        const int holds = OldHolds(side, draw);
+        // A let-go in the zone of something that is not a taken enemy weapon: said, never slung.
+        if (released && heldWas[side] >= 0 && !foreignweapon::Busy(side) && backslot::InZone(cfg, seen.cm[side])) {
+            Log("back slot: NOT slung: the %s hand let go of the %s behind the right shoulder (%.0f cm): only a taken "
+                "enemy weapon goes into the slot",
+                dualwield::SideName(side), grabsys::ItemName(heldWas[side]), seen.cm[side]);
+        }
+        heldWas[side] = holds;
         if (!pressed || !full || !backslot::InZone(cfg, seen.cm[side])) {
             continue;
         }
         const bool bow = side == 0 ? (BowOnHand() || xr::BowGripHeld())
                                    : g_arrowFree.load(std::memory_order_relaxed) > 0.5f;
-        const bool free = valid[side] && OldHolds(side, draw) < 0 && !foreignweapon::Busy(side) &&
+        const bool free = valid[side] && holds < 0 && !foreignweapon::Busy(side) &&
                           xr::GadgetHeld(side) == torsogadgets::Item::None && !bow;
         if (!backslot::MayUnsling(cfg, full, free, pressed, seen.cm[side])) {
             Log("back slot: the %s grip pressed at the slot (%.0f cm) with the hand not free: %s stays", 

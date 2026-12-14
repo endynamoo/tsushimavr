@@ -88,6 +88,40 @@ inline float ZoneDistance(const torsogadgets::Body& body, const float grip[3]) {
 
 inline bool InZone(const Config& c, float cm) { return c.on && cm >= 0.0f && cm <= c.reach; }
 
+// 2026-12-14 (the owner, of a halberd let go over the shoulder: "it didn't work"): a long weapon
+// is held far down its haft, so the hand may be nowhere near the spot while the haft lies over the
+// shoulder. The nearest any point of its stretch from `a` to `b` (Jin's model space: the butt to
+// the middle) comes to the spot, behind the shoulder (ZoneDistance), or -1.
+inline constexpr int kStretchSteps = 24;
+inline float StretchZoneDistance(const torsogadgets::Body& body, const float a[3], const float b[3]) {
+    if (!a || !b) return -1.0f;
+    float best = -1.0f;
+    for (int i = 0; i <= kStretchSteps; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(kStretchSteps);
+        const float p[3] = {a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
+        const float d = ZoneDistance(body, p);
+        if (d >= 0.0f && (best < 0.0f || d < best)) best = d;
+    }
+    return best;
+}
+
+// The let-go's distance: the releasing hand's, or the weapon's stretch's when that is nearer.
+inline float LetGoDistance(float handCm, float stretchCm) {
+    if (handCm < 0.0f) return stretchCm;
+    if (stretchCm < 0.0f) return handCm;
+    return handCm < stretchCm ? handCm : stretchCm;
+}
+
+// Why a let-go was not slung (for the log), or null when it is.
+inline const char* MissWhy(const Config& c, bool gripLet, float cm, float speed) {
+    if (!c.on) return "back_slot.txt is off";
+    if (!gripLet) return "not the grip's let-go";
+    if (cm < 0.0f) return "neither the hand nor the haft is behind the right shoulder";
+    if (cm > c.reach) return "out of the zone";
+    if (std::isfinite(speed) && speed > c.slow) return "too fast (a throw)";
+    return nullptr;
+}
+
 // --- How it hangs --------------------------------------------------------------------------------
 enum class Hang : uint8_t {
     Diagonal,  // a pole: across the back, its head over the right shoulder

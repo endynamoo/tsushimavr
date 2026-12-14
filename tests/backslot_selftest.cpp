@@ -287,6 +287,47 @@ void TestRecord() {
     Check("record: none slung, none written", !eq::FindItem(rn, "enemy_spear") && !eq::FindItem(rn, "enemy_shield"));
 }
 
+// 2026-12-14 (the owner, a halberd over the shoulder held by the left hand far down the haft):
+// the haft from the butt to the middle in the zone slings it, wherever the hand is.
+void TestStretch() {
+    const tg::Body b = Standing();
+    const bs::Config c;
+    float hand[3], a[3], bb[3];
+    ChestPoint(b, 25.0f, 20.0f, -10.0f, hand);  // the left hand in front, low
+    Check("stretch: the hand far from the spot", bs::ZoneDistance(b, hand) < 0.0f);
+    // A halberd laid over the right shoulder: the butt behind and above it, the middle in front.
+    ChestPoint(b, -40.0f, -20.0f, 45.0f, a);
+    ChestPoint(b, 30.0f, 0.0f, 10.0f, bb);
+    const float st = bs::StretchZoneDistance(b, a, bb);
+    Check("stretch: its haft passes the spot", st >= 0.0f && bs::InZone(c, st));
+    Check("stretch: the nearer of the two counts", Near(bs::LetGoDistance(-1.0f, st), st, 1e-4f) &&
+                                                       Near(bs::LetGoDistance(30.0f, 5.0f), 5.0f, 1e-4f) &&
+                                                       Near(bs::LetGoDistance(4.0f, 9.0f), 4.0f, 1e-4f) &&
+                                                       bs::LetGoDistance(-1.0f, -1.0f) < 0.0f);
+    Check("stretch: slung", bs::OnLetGo(c, true, bs::LetGoDistance(-1.0f, st), 15.0f) == bs::LetGo::Sling);
+    // Held out in front: the haft nowhere near.
+    ChestPoint(b, 30.0f, -10.0f, -20.0f, a);
+    ChestPoint(b, 90.0f, -10.0f, -10.0f, bb);
+    Check("stretch: in front, not", bs::StretchZoneDistance(b, a, bb) < 0.0f);
+    Check("stretch: nothing", bs::StretchZoneDistance(b, nullptr, bb) < 0.0f);
+    // Why a let-go was not slung, for the log.
+    bs::Config off;
+    off.on = false;
+    Check("why: off", bs::MissWhy(off, true, 5.0f, 10.0f) != nullptr);
+    Check("why: not the grip", bs::MissWhy(c, false, 5.0f, 10.0f) != nullptr);
+    Check("why: nowhere", std::string(bs::MissWhy(c, true, -1.0f, 10.0f)).find("behind") != std::string::npos);
+    Check("why: out of the zone", std::string(bs::MissWhy(c, true, 30.0f, 10.0f)) == "out of the zone");
+    Check("why: too fast", std::string(bs::MissWhy(c, true, 5.0f, 900.0f)).find("fast") != std::string::npos);
+    Check("why: none, it slings", bs::MissWhy(c, true, 5.0f, 10.0f) == nullptr &&
+                                      bs::OnLetGo(c, true, 5.0f, 10.0f) == bs::LetGo::Sling);
+    // Every pole-class enemy weapon slings (spear, halberd, pike, glaive, bladed staff) as a pole.
+    for (int type : {15, 16, 48, 53, 59}) {
+        const auto f = tsv::foreignweapon::Make(type, -115.0f, 140.0f);
+        Check("stretch: a pole class hangs across the back",
+              f.ok && bs::HangOf(f.pole, f.heavy, f.shield) == bs::Hang::Diagonal);
+    }
+}
+
 void TestGripHold() {
     tsv::foreignweapon::GripHold h;
     // A take by a press: the grip held, then let go.
@@ -310,7 +351,13 @@ void TestHolder() {
           h.Resume(0x2000, 0, tsv::weapon::Grip::Reverse, 40.0f) && h.phase() == Phase::Coming && h.touched() &&
               h.side() == 0 && h.weapon() == 0x2000);
     Check("holder: not while busy", !h.Resume(0x3000, 1, tsv::weapon::Grip::Forward, 40.0f));
+    Check("holder: not handed over while coming", !h.HandOver(1));
     Check("holder: let go as any", h.Let() && h.phase() == Phase::Letting);
+    Holder two;
+    Check("holder: a pole in two hands, the main lets go: the other keeps it",
+          two.Ask(0x4000, 0, tsv::weapon::Grip::Forward, 10.0f) && two.Taken() && two.Arrived() && two.HandOver(1) &&
+              two.side() == 1 && two.phase() == Phase::Held && two.weapon() == 0x4000);
+    Check("holder: not to the same hand", !two.HandOver(1));
 }
 
 }  // namespace
@@ -322,6 +369,7 @@ int main() {
     TestHang();
     TestBelt();
     TestRecord();
+    TestStretch();
     TestGripHold();
     TestHolder();
     std::printf("backslot_selftest: %d checks, %d failures\n", g_checks, g_failures);

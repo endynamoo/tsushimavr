@@ -79,6 +79,8 @@ struct SlotState {
 };
 SlotState g_slot;         // g_lock
 uint32_t g_openTake = 0;  // g_lock: the take swapped out of the slot into an open hand
+uint32_t g_handLocalTake = 0;  // g_lock: the take handed over to a pole's second hand
+float g_handLocal[16] = {};    // g_lock: its frame in that hand's joint
 SlotState g_dropping[2];  // g_lock: let fall on the game's thread (DropSlotNow)
 constexpr uint64_t kSlotSayMs = 10000;
 
@@ -506,6 +508,8 @@ bool NowTaken(Now* out) {
     out->distance = g_holder.distance();
     out->take = g_take;
     out->open = g_openTake != 0 && g_openTake == g_take;
+    out->handLocal = g_handLocalTake != 0 && g_handLocalTake == g_take;
+    if (out->handLocal) std::memcpy(out->local, g_handLocal, sizeof(out->local));
     if (out->phase == Phase::Idle) return false;
     out->foreign = g_foreign;
     FlipFrame(g_foreign.flipped, g_from, out->from);  // the def's frame (P1b `pole_head low`)
@@ -633,6 +637,19 @@ void PlaceSlung(const float world[16]) {
     FlipFrame(g_slot.foreign.flipped, world, g_slot.place);  // the game's object frame
     g_slot.placeKnown = true;
     g_slot.placeTick = GetTickCount64();
+}
+
+bool HandOver(uint32_t take, int side, const float local[16]) {
+    std::lock_guard guard(g_lock);
+    const int was = g_holder.side();
+    if (take != g_take || !local || !g_holder.HandOver(side)) return false;
+    ++g_take;
+    std::memcpy(g_handLocal, local, sizeof(g_handLocal));
+    g_handLocalTake = g_take;
+    Log("%s: %s: the %s hand let go, the %s hand still holds the haft: it keeps it (the second hand lets go "
+        "last)",
+        kName, g_foreign.def.name, SideName(was), SideName(side));
+    return true;
 }
 
 void DropSlung(const char* why) {
