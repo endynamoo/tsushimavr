@@ -76,6 +76,7 @@ add_library(tsushimavr SHARED
     src/game/HitsToKillGame.cpp
     src/game/DismemberGame.cpp
     src/game/DecapGame.cpp
+    src/game/DecapFragmentGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/HandInteractGame.cpp
     src/game/EnemyWeaponProbeGame.cpp
