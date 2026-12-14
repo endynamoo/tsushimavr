@@ -247,6 +247,8 @@ The game imports both statically (`GhostOfTsushima.exe`'s import table, read-onl
   and constants are per frame token and viewport, so every call of the frame must be moved
   together, and Streamline's own checks (and the frame-generation and Reflex plugins) must
   accept the second viewport. Not built; no NVIDIA card here to test.
+- **Full research** (call sites, the plan, DLSS-G and XeSS frame generation, the launcher, a
+  swapper as a test harness): docs/XESS-DLSS-RESEARCH.md.
 
 ## Frame generation in VR (2026-12-11, built, not headset-tested)
 
