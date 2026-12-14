@@ -14,6 +14,7 @@
 
 #include "game/GameSoundLogic.h"
 #include "game/VoicePitchLogic.h"
+#include "game/VoiceSlowLogic.h"
 
 using namespace tsv::gamesound;
 
@@ -376,6 +377,121 @@ void TestVoices() {
                                   !LooksLikePointer(0xFFFF800000000000ull));
 }
 
+void TestVoiceSlow() {
+    namespace vs = tsv::gamesound::voiceslow;
+
+    // voice_slow.txt.
+    const vs::Settings none = vs::ParseSettings("");
+    Check("vslow: empty file measures live", !none.hasCents && none.errors == 0 &&
+                                                 none.settleMs == vs::kDefaultSettleMs &&
+                                                 none.rampMs == vs::kDefaultRampMs &&
+                                                 !none.keepPlayer);
+    const vs::Settings some =
+        vs::ParseSettings("# comment\r\ncents -2400  # a quarter\nsettle 400\nramp 0\nkeep_player\n");
+    Check("vslow: cents", some.hasCents && some.cents == -2400.0f);
+    Check("vslow: settle and ramp", some.settleMs == 400 && some.rampMs == 0);
+    Check("vslow: keep_player", some.keepPlayer && some.errors == 0);
+    const vs::Settings bad = vs::ParseSettings("cents 100\ncents -20000\nsettle 10\nramp x\nfast\n");
+    Check("vslow: bad lines counted, none taken", bad.errors == 5 && !bad.hasCents &&
+                                                      bad.settleMs == vs::kDefaultSettleMs);
+
+    // The drop's source.
+    vs::Source src{};
+    Check("vslow: the file's cents first",
+          vs::TargetCents(some, 3, -800.0f, true, -900.0f, &src) == -2400.0f &&
+              src == vs::Source::File);
+    Check("vslow: measured next", vs::TargetCents(none, 3, -800.0f, true, -900.0f, &src) == -800.0f &&
+                                      src == vs::Source::Measured);
+    Check("vslow: then the last measured",
+          vs::TargetCents(none, 0, 0.0f, true, -900.0f, &src) == -900.0f && src == vs::Source::Last);
+    Check("vslow: else -1200", vs::TargetCents(none, 0, 0.0f, false, 0.0f, &src) == -1200.0f &&
+                                   src == vs::Source::Fallback);
+    Check("vslow: clamped", vs::TargetCents(none, 1, -50000.0f, false, 0.0f, nullptr) == vs::kMinCents);
+
+    // The choice.
+    using K = vs::Kind;
+    Check("vslow: unchanged voice is chosen",
+          vs::Classify(true, -30.0f, -30.0f, -1200.0f, false, K::Undecided) == K::Chosen);
+    Check("vslow: small wobble is chosen",
+          vs::Classify(true, 0.0f, -40.0f, -1200.0f, false, K::Undecided) == K::Chosen);
+    Check("vslow: dropped voice is lowered",
+          vs::Classify(true, 0.0f, -1200.0f, -1200.0f, false, K::Undecided) == K::Lowered);
+    Check("vslow: lowered stays lowered (the state's ramp)",
+          vs::Classify(true, 0.0f, 0.0f, -1200.0f, false, K::Lowered) == K::Lowered);
+    Check("vslow: chosen becomes lowered when the state reaches it",
+          vs::Classify(true, 0.0f, -700.0f, -1200.0f, false, K::Chosen) == K::Lowered);
+    Check("vslow: new voice at its pitch is chosen",
+          vs::Classify(false, 0.0f, 100.0f, -1200.0f, false, K::Undecided) == K::Chosen);
+    Check("vslow: new voice already low is lowered",
+          vs::Classify(false, 0.0f, -1100.0f, -1200.0f, false, K::Undecided) == K::Lowered);
+    Check("vslow: new voice slightly low is chosen",
+          vs::Classify(false, 0.0f, -300.0f, -1200.0f, false, K::Undecided) == K::Chosen);
+    Check("vslow: a small drop still needs 50 cents",
+          vs::NewVoiceLoweredBelow(-60.0f) == kLoweredCents);
+    Check("vslow: excluded is skipped",
+          vs::Classify(true, 0.0f, 0.0f, -1200.0f, true, K::Lowered) == K::Skipped);
+    Check("vslow: object 4 and invalid skipped", vs::ExcludedObject(4, 0, false) &&
+                                                     vs::ExcludedObject(~0ull, 0, false));
+    Check("vslow: the player's object skipped", vs::ExcludedObject(777, 777, false) &&
+                                                    !vs::ExcludedObject(777, 777, true) &&
+                                                    !vs::ExcludedObject(778, 777, false));
+    Check("vslow: unknown object not skipped", !vs::ExcludedObject(0, 0, false));
+
+    // Marks.
+    const uint32_t m = vs::MarkOf(5, K::Chosen);
+    Check("vslow: marks", vs::EpisodeOf(m) == 5 && vs::KindOf(m) == K::Chosen &&
+                              vs::MarkOf(5, K::Lowered) != m && vs::MarkOf(6, K::Chosen) != m);
+
+    // The table's marks: set by (node, pbi), read by slot, reset for a new PBI.
+    static VoiceTable<64> table;
+    const int at = table.Touch(0x1000, 0xA0, 0.0f, 100);
+    Check("vslow: touch gives a slot", at >= 0 && table.MarkAt(at) == 0);
+    Check("vslow: mark set", table.SetMark(0x1000, 0xA0, m) && table.MarkAt(at) == m &&
+                                 table.MarkOf(0x1000, 0xA0) == m);
+    Check("vslow: mark refused for another pbi", !table.SetMark(0x1000, 0xB0, 1));
+    Check("vslow: same voice keeps its mark", table.Touch(0x1000, 0xA0, -5.0f, 110) == at &&
+                                                  table.MarkAt(at) == m);
+    Check("vslow: a new PBI clears the mark", table.Touch(0x1000, 0xB0, 0.0f, 120) == at &&
+                                                  table.MarkAt(at) == 0 &&
+                                                  table.MarkOf(0x1000, 0xA0) == 0);
+    Check("vslow: unknown node", !table.SetMark(0x9990, 0xA0, 1) && table.MarkAt(-1) == 0);
+
+    // The timeline: start, sort after settle, ease in, end, ease out, restored.
+    vs::Timeline t;
+    Check("vslow: idle", t.Update(false, 1000, 250, 100) == vs::Event::None && !t.active());
+    Check("vslow: starts", t.Update(true, 1010, 250, 100) == vs::Event::Started && t.active() &&
+                               t.episode() == 1 && t.level() == 0.0f && !t.sorting());
+    t.Update(true, 1100, 250, 100);
+    Check("vslow: not sorted before settle", !t.sorting() && t.level() == 0.0f);
+    Check("vslow: sorting after settle", t.Update(true, 1260, 250, 100) == vs::Event::Sorting &&
+                                             t.sorting());
+    t.Update(true, 1310, 250, 100);
+    Check("vslow: easing in", t.level() > 0.4f && t.level() < 0.6f);
+    t.Update(true, 1400, 250, 100);
+    Check("vslow: fully in", t.level() == 1.0f);
+    Check("vslow: ending", t.Update(false, 1450, 250, 100) == vs::Event::Ending && t.active() &&
+                               t.level() > 0.4f && t.level() < 0.6f);
+    Check("vslow: ended at 0", t.Update(false, 1500, 250, 100) == vs::Event::Ended &&
+                                   !t.active() && t.level() == 0.0f);
+    Check("vslow: a new episode", t.Update(true, 2000, 250, 100) == vs::Event::Started &&
+                                      t.episode() == 2);
+    t.Update(false, 2050, 250, 100);
+    Check("vslow: short slow-mo never sorted", !t.sorting() && t.level() == 0.0f && !t.active());
+    vs::Timeline r;
+    r.Update(true, 0, 100, 0);
+    r.Update(true, 100, 100, 0);
+    Check("vslow: no ramp: full at once", r.level() == 1.0f);
+    r.Update(false, 110, 100, 200);
+    Check("vslow: back to slow while easing out: same episode", r.active());
+    r.Update(true, 120, 100, 200);
+    Check("vslow: same episode", r.episode() == 1 && r.slow());
+
+    // The player's object.
+    Check("vslow: busiest object", vs::BusiestObject({{100, 30}, {200, 10}, {4, 90}}, 0) == 100);
+    Check("vslow: no clear lead keeps the old", vs::BusiestObject({{100, 12}, {200, 10}}, 55) == 55);
+    Check("vslow: too few keeps the old", vs::BusiestObject({{100, 5}}, 0) == 0);
+}
+
 int main() {
     TestIds();
     TestSettings();
@@ -386,6 +502,7 @@ int main() {
     TestReturnAtEntry();
     TestFirstSeen();
     TestVoices();
+    TestVoiceSlow();
     std::printf("game_sound_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

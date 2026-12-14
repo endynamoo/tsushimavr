@@ -61,31 +61,71 @@ public:
     static constexpr uint64_t kStaleMs = 2000;  // a slot unseen this long is free again
     static constexpr int kProbes = 16;
 
-    void Touch(uintptr_t node, uintptr_t pbi, float cents, uint64_t ms) {
-        if (!node) return;
+    // Returns the voice's slot (for MarkAt), or -1 when the table had no room for it. A new
+    // voice in a slot (a new node, or the node's PBI changed) starts with mark 0.
+    int Touch(uintptr_t node, uintptr_t pbi, float cents, uint64_t ms) {
+        if (!node) return -1;
         const size_t h = Hash(node);
         for (int i = 0; i < kProbes; ++i) {
-            Slot& s = slots_[(h + static_cast<size_t>(i)) % N];
+            const size_t at = (h + static_cast<size_t>(i)) % N;
+            Slot& s = slots_[at];
             uintptr_t cur = s.node.load(std::memory_order_acquire);
             if (cur == node) {
                 if (s.pbi.load(std::memory_order_relaxed) != pbi) {
+                    s.mark.store(0, std::memory_order_relaxed);
                     s.pbi.store(pbi, std::memory_order_relaxed);
                     s.firstMs.store(ms, std::memory_order_relaxed);
                 }
                 s.cents.store(cents, std::memory_order_relaxed);
                 s.lastMs.store(ms, std::memory_order_release);
-                return;
+                return static_cast<int>(at);
             }
             const bool free = cur == 0 || s.lastMs.load(std::memory_order_relaxed) + kStaleMs < ms;
             if (free && s.node.compare_exchange_strong(cur, node, std::memory_order_acq_rel)) {
+                s.mark.store(0, std::memory_order_relaxed);
                 s.pbi.store(pbi, std::memory_order_relaxed);
                 s.cents.store(cents, std::memory_order_relaxed);
                 s.firstMs.store(ms, std::memory_order_relaxed);
                 s.lastMs.store(ms, std::memory_order_release);
-                return;
+                return static_cast<int>(at);
             }
         }
         missed_.fetch_add(1, std::memory_order_relaxed);
+        return -1;
+    }
+
+    // The mark the game thread gave the voice in slot `at` (VoiceSlowLogic.h MarkOf; 0 none).
+    uint32_t MarkAt(int at) const {
+        return at >= 0 && static_cast<size_t>(at) < N
+                   ? slots_[at].mark.load(std::memory_order_acquire)
+                   : 0u;
+    }
+
+    // Marks the voice (node, pbi) if it still plays there. False when it is gone.
+    bool SetMark(uintptr_t node, uintptr_t pbi, uint32_t mark) {
+        if (!node) return false;
+        const size_t h = Hash(node);
+        for (int i = 0; i < kProbes; ++i) {
+            Slot& s = slots_[(h + static_cast<size_t>(i)) % N];
+            if (s.node.load(std::memory_order_acquire) != node) continue;
+            if (s.pbi.load(std::memory_order_relaxed) != pbi) return false;
+            s.mark.store(mark, std::memory_order_release);
+            return true;
+        }
+        return false;
+    }
+
+    // The mark of the voice (node, pbi); 0 when it is not in the table (or plays another PBI).
+    uint32_t MarkOf(uintptr_t node, uintptr_t pbi) const {
+        if (!node) return 0;
+        const size_t h = Hash(node);
+        for (int i = 0; i < kProbes; ++i) {
+            const Slot& s = slots_[(h + static_cast<size_t>(i)) % N];
+            if (s.node.load(std::memory_order_acquire) != node) continue;
+            if (s.pbi.load(std::memory_order_relaxed) != pbi) return 0;
+            return s.mark.load(std::memory_order_acquire);
+        }
+        return 0;
     }
 
     // The voices seen within `activeMs` of `now`.
@@ -114,6 +154,7 @@ private:
         std::atomic<float> cents{0.0f};
         std::atomic<uint64_t> firstMs{0};
         std::atomic<uint64_t> lastMs{0};
+        std::atomic<uint32_t> mark{0};  // the voice slowdown's (VoiceSlowLogic.h); 0 none
     };
     static size_t Hash(uintptr_t p) {
         uint64_t x = static_cast<uint64_t>(p) >> 4;

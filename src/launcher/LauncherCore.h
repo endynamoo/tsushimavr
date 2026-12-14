@@ -841,6 +841,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"raiken.txt", Kind::On, L"Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it", 0, {}, {}, {}, Rule::None, false, true},
         // Ibuki (2026-12-11, the owner; docs/IBUKI.md): the breath that fills Ki. On by default
         // (every gameplay feature ships on); not headset-tested yet.
+        // The enemy voices in the slow motion (2026-12-14, the owner: "everything sounds slowed
+        // down except the enemies"; VoiceSlowLogic.h). On by default (the owner's rule); not
+        // headset-tested yet.
+        {Tab::Combat, L"voice_slow.txt", Kind::On, L"Slow voices: in Mushin and the parry's slow motion, the enemies' shouts slow down with the rest of the world", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"ibuki.txt", Kind::On, L"Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin", 0, {}, {}, {}, Rule::None, false, true},
         // Shuradō: Kanashibari (2026-12-14, the owner's design; Kanashibari.h): the secret jutsu, a
         // beta preview. Its sign is never shown. On by default; not headset-tested yet.
