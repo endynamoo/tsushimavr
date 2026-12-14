@@ -63,10 +63,23 @@ float g_eye[3] = {};
 
 std::atomic<bool> g_shown{false};
 std::atomic<bool> g_menuScreen{false};
+std::atomic<uint64_t> g_shownPage{0};  // NameKey of the added page shown, 0 none (PageShown)
+std::atomic<uint64_t> g_shownPageTick{0};  // when the XR thread last said it (a stale one is none)
+constexpr uint64_t kShownPageFreshMs = 250;
 PageAsk g_ask;              // OpenPage's (g_mutex)
 std::string g_askWhy;       // g_mutex
 uint64_t g_contentAt = 0;   // when the shown page's content was last asked (g_mutex)
 thread_local Ask t_ask = Ask::Open;
+
+// A page's name as one number (FNV-1a 64), never 0.
+uint64_t NameKey(const std::string& name) {
+    uint64_t h = 14695981039346656037ull;
+    for (const char c : name) {
+        h ^= static_cast<uint8_t>(c);
+        h *= 1099511628211ull;
+    }
+    return h ? h : 1;
+}
 
 const char* HandName(int hand) {
     switch (hand) {
@@ -246,9 +259,18 @@ void Close(const char* why) {
     std::lock_guard lock(g_mutex);
     CloseLocked(why && *why ? why : "?");
     g_shown.store(g_open, std::memory_order_relaxed);
+    if (!g_open) g_shownPage.store(0, std::memory_order_relaxed);
 }
 
 bool Shown() { return g_shown.load(std::memory_order_relaxed); }
+
+bool PageShown(const std::string& name) {
+    // The XR thread's word, if it still speaks: a stopped XR loop never leaves a page "shown".
+    const uint64_t shown = g_shownPage.load(std::memory_order_relaxed);
+    const uint64_t tick = g_shownPageTick.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    return shown != 0 && now >= tick && now - tick <= kShownPageFreshMs && shown == NameKey(name);
+}
 
 bool GameMenuScreen() { return g_menuScreen.load(std::memory_order_relaxed); }
 
@@ -477,6 +499,12 @@ XrOut XrUpdate(const XrIn& in) {
         out.shown = g_open;
         out.holdPad = !g_open && g_letGo.Update(in.anyDown);
         g_shown.store(g_open, std::memory_order_relaxed);
+        const int shownPage = g_open && g_machine.page() == Page::Added ? g_machine.added() : -1;
+        g_shownPage.store(shownPage >= 0 && shownPage < static_cast<int>(g_openPages.size())
+                              ? NameKey(g_openPages[static_cast<size_t>(shownPage)].name)
+                              : 0,
+                          std::memory_order_relaxed);
+        g_shownPageTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
     return out;
 }

@@ -1,0 +1,348 @@
+// Offline checks for "Make your samurai" (src/game/SamuraiCreator.h): the hero meshes' parts,
+// the rows and their options, creator.txt, the plan of groups, the class sounds' Wwise ids, the
+// page, the save per slot, and the preview's view out of the body.
+//   build\bin\samurai_creator_selftest.exe
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "game/GameSoundLogic.h"
+#include "game/InGameMenu.h"
+#include "game/SamuraiCreator.h"
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+using namespace tsv::creator;
+namespace im = tsv::ingamemenu;
+
+const GroupWant* Find(const std::vector<GroupWant>& plan, const char* mesh) {
+    for (const GroupWant& g : plan) {
+        if (g.mesh == mesh) return &g;
+    }
+    return nullptr;
+}
+
+bool Near(float a, float b, float eps = 0.01f) { return std::fabs(a - b) <= eps; }
+
+void Meshes() {
+    int parts[7] = {};
+    for (int i = 0; i < kHeroMeshCount; ++i) ++parts[static_cast<int>(PartOf(kHeroMeshes[i]))];
+    Check("meshes: 311 hero meshes", kHeroMeshCount == 311);
+    Check("meshes: 19 hairs (the beard apart)", parts[static_cast<int>(Part::Hair)] == 19);
+    Check("meshes: one beard", parts[static_cast<int>(Part::Beard)] == 1);
+    Check("meshes: the body's own never a row's", parts[static_cast<int>(Part::Body)] >= 16);
+    Check("meshes: masks and head pieces found", parts[static_cast<int>(Part::Mask)] > 20 &&
+                                                     parts[static_cast<int>(Part::Head)] > 30);
+    Check("meshes: an outfit", parts[static_cast<int>(Part::Outfit)] > 100);
+    Check("part: the face is the body's", PartOf("hero_head") == Part::Body);
+    Check("part: a helmet", PartOf("hero_samurai_helmet_rank_5_legends") == Part::Head);
+    Check("part: a straw hat", PartOf("hero_samurai_ronin_straw_hat1") == Part::Head);
+    Check("part: a mask's hair is hair", PartOf("hero_mask_kitsune_hair") == Part::Hair);
+    Check("part: a mask", PartOf("hero_oni_mask_03") == Part::Mask);
+    Check("part: the Ash armour is an outfit", PartOf("hero_samurai_armor_legends_ash") == Part::Outfit);
+    Check("part: the hakama is an outfit (not a hat)", PartOf("hero_off_battle_hakama") == Part::Outfit);
+    Check("part: the flashback costume a prop", PartOf("hero_youngjin_costume") == Part::Prop);
+    // Every option's meshes are the hero's, in the part its row is for.
+    bool known = true, parted = true;
+    for (int r = 0; r < kRows; ++r) {
+        const Options o = OptionsOf(static_cast<Row>(r));
+        for (int i = 0; i < o.count; ++i) {
+            for (const std::string& m : detail::Words(o.list[i].meshes)) {
+                bool found = false;
+                for (int k = 0; k < kHeroMeshCount; ++k) found = found || m == kHeroMeshes[k];
+                if (!found) {
+                    known = false;
+                    std::printf("  not a hero mesh: %s\n", m.c_str());
+                }
+                const Part p = PartOf(m);
+                const Row row = static_cast<Row>(r);
+                if ((row == Row::Hair && p != Part::Hair) || (row == Row::Mask && p != Part::Mask) ||
+                    (row == Row::Look && p != Part::Outfit) || (row == Row::Beard && p != Part::Beard)) {
+                    parted = false;
+                    std::printf("  %s in row %s is a %s\n", m.c_str(), RowKey(row), PartName(p));
+                }
+            }
+        }
+    }
+    Check("options: every mesh is the hero's", known);
+    Check("options: every mesh in its row's part", parted);
+}
+
+void Rows() {
+    Check("rows: 20 hair choices", OptionsOf(Row::Hair).count == 20);
+    Check("rows: the classes' looks (own + Ash, Blood, Ink, Hunter, Ronin, Assassin)", OptionsOf(Row::Look).count == 7);
+    Check("rows: the class sounds (game + 4)", OptionsOf(Row::Sounds).count == 5);
+    Check("rows: helmet shown or hidden", OptionsOf(Row::Helmet).count == 2);
+    // Keys unique within a row; labels short enough for the side column (Row: label, ~21 letters).
+    bool unique = true, shortLabels = true;
+    for (int r = 0; r < kRows; ++r) {
+        const Options o = OptionsOf(static_cast<Row>(r));
+        for (int i = 0; i < o.count; ++i) {
+            for (int j = i + 1; j < o.count; ++j) unique = unique && std::string(o.list[i].key) != o.list[j].key;
+            Look l;
+            l.pick[r] = i;
+            if (RowLabel(l, static_cast<Row>(r)).size() > 21) {
+                shortLabels = false;
+                std::printf("  too long: %s\n", RowLabel(l, static_cast<Row>(r)).c_str());
+            }
+        }
+    }
+    Check("rows: keys unique", unique);
+    Check("rows: labels fit the side column", shortLabels);
+    // The words a player reads: no he/him/his, no Jin.
+    bool neutral = true;
+    Look l;
+    for (int r = 0; r < kRows; ++r) l.pick[r] = 1;
+    const im::PageContent p = Page(l, Config{}, PageState{});
+    std::string all = p.title;
+    for (const std::string& s : p.lines) all += " " + s;
+    for (const im::PageRow& row : p.rows) all += " " + row.label;
+    for (const char* bad : {" he ", " him ", " his ", "Jin", " He ", " His "}) {
+        if (all.find(bad) != std::string::npos) neutral = false;
+    }
+    Check("page: gender-neutral words", neutral);
+}
+
+// The class sounds' Wwise ids are FNV-1 of their names (GameSoundLogic.h WwiseId).
+bool WwiseIdCheck() {
+    using tsv::gamesound::WwiseId;
+    return WwiseId("hero_outfit") == kHeroOutfit && WwiseId("samurai") == kSoundValues[1] &&
+           WwiseId("archer") == kSoundValues[2] && WwiseId("ronin") == kSoundValues[3] &&
+           WwiseId("ninja") == kSoundValues[4];
+}
+
+void Sounds() {
+    Check("sounds: hero_outfit's id", WwiseIdCheck());
+}
+
+void Config_() {
+    Config c = ParseConfig("", false);
+    Check("config: no file is on, preview on, sounds on", c.on && c.preview && c.sounds && c.unknown == 0);
+    c = ParseConfig("on\n", true);
+    Check("config: on", c.on && c.unknown == 0);
+    c = ParseConfig("off # all of it\n", true);
+    Check("config: off", !c.on && c.unknown == 0);
+    c = ParseConfig("on\npreview off\nsounds OFF\npreview_distance 999\npreview_side -200\nwhat\n", true);
+    Check("config: words", c.on && !c.preview && !c.sounds && c.distanceCm == kMostDistanceCm &&
+                               c.sideDeg == -kMostSideDeg && c.unknown == 1);
+    c = ParseConfig("set look hunter hero_archer_armor_rank1 HERO_ARCHER_ARMOR_SHARED\nset helmet hidden x\n"
+                    "set look own x\nset look nobody x\n",
+                    true);
+    Check("config: a mesh set for a look", c.sets.size() == 1 && c.sets[0].row == Row::Look && c.sets[0].key == "hunter" &&
+                                               c.unknown == 3);
+    Check("config: the set's meshes, lower case",
+          MeshesOf(Row::Look, OptionIndex(Row::Look, "hunter"), c) == "hero_archer_armor_rank1 hero_archer_armor_shared");
+    Check("config: the other looks keep theirs", MeshesOf(Row::Look, 1, c) == kLooks[1].meshes);
+}
+
+void Plans() {
+    const Config c;
+    Check("plan: the game's own look touches nothing", Plan(Look{}, c).empty());
+    Look l;
+    l.pick[static_cast<int>(Row::Hair)] = OptionIndex(Row::Hair, "sakai");
+    std::vector<GroupWant> p = Plan(l, c);
+    const GroupWant* sakai = Find(p, "hero_hair_sakai_rank1");
+    const GroupWant* ronin = Find(p, "hero_hair_ronin");
+    Check("plan: the hair chosen is shown", sakai && sakai->want == Want::Show);
+    Check("plan: the other hairs hidden", ronin && ronin->want == Want::Hide && Find(p, "hero_mask_kitsune_hair"));
+    Check("plan: the beard is not the hair's", !Find(p, "hero_hair_beard"));
+    Check("plan: the hash is the group's", sakai && sakai->hash == tsv::appearance::NameHash("hero_hair_sakai_rank1_grp"));
+    bool once = true;
+    for (size_t i = 0; i < p.size(); ++i) {
+        for (size_t j = i + 1; j < p.size(); ++j) once = once && p[i].hash != p[j].hash;
+    }
+    Check("plan: each group once", once);
+
+    l = Look{};
+    l.pick[static_cast<int>(Row::Look)] = OptionIndex(Row::Look, "samurai_ash");
+    p = Plan(l, c);
+    const GroupWant* ash = Find(p, "hero_samurai_armor_legends_ash");
+    const GroupWant* boots = Find(p, "hero_samurai_armor_footwear_all_ranks");
+    const GroupWant* sakaiArmour = Find(p, "hero_sakai_armor_rank3");
+    Check("plan: the class look shown over the outfit hidden", ash && ash->want == Want::Show && boots &&
+                                                                  boots->want == Want::Show);
+    Check("plan: the other outfits hidden", sakaiArmour && sakaiArmour->want == Want::Hide);
+    Check("plan: the body never touched", !Find(p, "hero_body_torso") && !Find(p, "hero_head"));
+    Check("plan: the head pieces not the look's", !Find(p, "hero_sakai_armor_rank3_helmet"));
+
+    l = Look{};
+    l.pick[static_cast<int>(Row::Helmet)] = 1;
+    l.pick[static_cast<int>(Row::Beard)] = 2;
+    l.pick[static_cast<int>(Row::Mask)] = OptionIndex(Row::Mask, "oni_3");
+    p = Plan(l, c);
+    const GroupWant* helmet = Find(p, "hero_sakai_armor_rank3_helmet");
+    const GroupWant* hat = Find(p, "hero_samurai_ronin_straw_hat1");
+    const GroupWant* oni3 = Find(p, "hero_oni_mask_03");
+    const GroupWant* oni1 = Find(p, "hero_oni_mask_01");
+    const GroupWant* beard = Find(p, "hero_hair_beard");
+    Check("plan: helmet hidden hides helmets and hats", helmet && helmet->want == Want::Hide && hat &&
+                                                            hat->want == Want::Hide);
+    Check("plan: the mask chosen shown, the others hidden", oni3 && oni3->want == Want::Show && oni1 &&
+                                                                oni1->want == Want::Hide);
+    Check("plan: beard hidden", beard && beard->want == Want::Hide);
+    Check("plan: no hair row, no hair touched", !Find(p, "hero_hair_ronin"));
+
+    l = Look{};
+    l.pick[static_cast<int>(Row::Mask)] = OptionIndex(Row::Mask, "none");
+    p = Plan(l, c);
+    bool allHidden = !p.empty();
+    for (const GroupWant& g : p) allHidden = allHidden && g.want == Want::Hide;
+    Check("plan: no mask hides every mask", allHidden && Find(p, "hero_oni_mask_05"));
+
+    Config off;
+    off.on = false;
+    l.pick[static_cast<int>(Row::Hair)] = 3;
+    Check("plan: creator.txt off touches nothing", Plan(l, off).empty());
+}
+
+void SoundValues() {
+    Config c;
+    Look l;
+    Check("sound: the game's own", SoundValue(l, c) == 0);
+    l.pick[static_cast<int>(Row::Sounds)] = OptionIndex(Row::Sounds, "hunter");
+    Check("sound: the Hunter is archer", SoundValue(l, c) == tsv::gamesound::WwiseId("archer"));
+    l.pick[static_cast<int>(Row::Sounds)] = OptionIndex(Row::Sounds, "assassin");
+    Check("sound: the Assassin is ninja", SoundValue(l, c) == tsv::gamesound::WwiseId("ninja"));
+    c.sounds = false;
+    Check("sound: sounds off", SoundValue(l, c) == 0);
+}
+
+void Pages() {
+    Look l;
+    const im::PageContent p = Page(l, Config{}, PageState{});
+    Check("page: its title", p.title == kPageName);
+    Check("page: the side column", p.side && p.dots.empty());
+    Check("page: a row per choice and the reset", p.rows.size() == static_cast<size_t>(kRows) + 1);
+    Check("page: within the side column's rows", p.rows.size() <= static_cast<size_t>(im::kSideRows));
+    Check("page: within the lines", p.lines.size() <= static_cast<size_t>(im::kMaxLines));
+    Check("page: the reset greyed with the game's look", !p.rows.back().enabled);
+    Config noSounds;
+    noSounds.sounds = false;
+    Check("page: no sounds row with sounds off", Page(l, noSounds, PageState{}).rows.size() == static_cast<size_t>(kRows));
+    bool fit = true;
+    l.pick[static_cast<int>(Row::Sounds)] = 1;
+    PageState s;
+    s.previewOn = true;
+    s.shown = 3;
+    s.hidden = 120;
+    s.missing = 2;
+    const im::PageContent q = Page(l, Config{}, s);
+    for (const std::string& line : q.lines) fit = fit && line.size() <= 48;
+    Check("page: the lines fit left of the rows", fit && q.lines.size() <= static_cast<size_t>(im::kMaxLines));
+    // The page fits the menu: seven pages at most, the creator one of them.
+    Check("page: the menu has room (kMaxPages)", im::kMaxPages >= 7);
+
+    std::string status;
+    Look k;
+    Check("click: next hair", Click("next:hair", &k, &status) && k.at(Row::Hair) == 1 && status == "Hair: Ronin");
+    for (int i = 1; i < OptionsOf(Row::Hair).count; ++i) Click("next:hair", &k, nullptr);
+    Check("click: round to the game's", k.at(Row::Hair) == 0);
+    Click("next:helmet", &k, nullptr);
+    Check("click: helmet hidden", k.at(Row::Helmet) == 1);
+    Check("click: reset", Click("reset", &k, &status) && k.Game());
+    Check("click: reset again does nothing", !Click("reset", &k, &status));
+    Check("click: not a row", !Click("next:legs", &k, &status) && !Click("what", &k, &status));
+}
+
+void Saves() {
+    Saved s;
+    s.current.pick[static_cast<int>(Row::Hair)] = OptionIndex(Row::Hair, "kamakura");
+    s.current.pick[static_cast<int>(Row::Look)] = OptionIndex(Row::Look, "ronin");
+    Check("slots: a save keeps the look", SlotWritten(&s, "manual_0001.sav") && s.slots.size() == 1);
+    Check("slots: the same again writes nothing", !SlotWritten(&s, "manual_0001.sav"));
+    const Look kept = s.current;
+    s.current = Look{};
+    Check("slots: auto.sav keeps the game's look", SlotWritten(&s, "auto.sav") && s.slots.size() == 2);
+    bool found = false;
+    Check("slots: loading a slot brings its look", SlotRead(&s, "manual_0001.sav", &found) && found && s.current == kept);
+    Check("slots: one with no record keeps the look", !SlotRead(&s, "manual_0009.sav", &found) && !found &&
+                                                          s.current == kept);
+    for (int i = 0; i < 80; ++i) SlotWritten(&s, "slot" + std::to_string(i));
+    Check("slots: the oldest go", s.slots.size() == kMostSlots && s.slots.front().slot == "slot16");
+
+    Saved t;
+    t.current = kept;
+    t.current.pick[static_cast<int>(Row::Sounds)] = 2;
+    SlotWritten(&t, "manual_0001.sav");
+    t.current = Look{};
+    const std::string text = ToJson(t);
+    Saved back;
+    std::string error;
+    int skipped = -1;
+    Check("json: read back", FromJson(text, &back, &error, &skipped) && skipped == 0);
+    Check("json: the look and its slot", back.current == t.current && back.slots.size() == 1 &&
+                                             back.slots[0].slot == "manual_0001.sav" && back.slots[0].look == t.slots[0].look);
+    Check("json: the body kept for later", text.find("\"body\": \"hero\"") != std::string::npos);
+    Check("json: broken", !FromJson("{ nope", &back, &error) && !error.empty());
+    Check("json: another version", !FromJson("{ \"version\": 2 }", &back, &error));
+    Check("json: an unknown option is the game's own",
+          FromJson("{ \"version\": 1, \"current\": { \"hair\": \"mohawk\", \"look\": \"hunter\" } }", &back, &error,
+                   &skipped) &&
+              skipped == 1 && back.current.at(Row::Hair) == 0 && back.current.at(Row::Look) == OptionIndex(Row::Look, "hunter"));
+}
+
+void Previews() {
+    // The view at the eyes: looking along +x (yaw 0), the body at the origin facing +x as well.
+    float view[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 165, 1};
+    const float root[3] = {0, 0, 0};
+    Preview p;
+    Check("preview: latched", Latch(view, root, 0.0f, 220.0f, 40.0f, &p));
+    float m[16];
+    for (int i = 0; i < 16; ++i) m[i] = view[i];
+    ApplyPreview(p, m);
+    Check("preview: in front of the body, at the eyes' height", Near(m[12], 220.0f) && Near(m[13], 0.0f) && Near(m[14], 165.0f));
+    // The body, from the new eye, is 40 degrees left of the view's forward.
+    const float to[2] = {root[0] - m[12], root[1] - m[13]};
+    const float body = std::atan2(to[1], to[0]);
+    const float gaze = std::atan2(m[1], m[0]);
+    Check("preview: the body 40 deg left of the gaze", Near(std::remainder(body - gaze, 2.0f * kPi), 40.0f * kPi / 180.0f));
+    // A head turned and moved after the latch: the same rigid move (the player's head still works).
+    float moved[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, 0, 170, 1};  // turned 90 left, 10 cm forward, 5 up
+    ApplyPreview(p, moved);
+    const float dx = moved[12] - m[12], dy = moved[13] - m[13];
+    Check("preview: the head's move kept its size", Near(std::sqrt(dx * dx + dy * dy), 10.0f) && Near(moved[14], 170.0f));
+    const float turned = std::atan2(moved[1], moved[0]);
+    Check("preview: the head's turn kept", Near(std::remainder(turned - gaze, 2.0f * kPi), kPi / 2.0f));
+    // The body turned, the view elsewhere: still in front of it.
+    float other[16] = {0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 500, 300, 160, 1};  // looking along -y
+    const float there[3] = {500, 300, 0};
+    Check("preview: latched again", Latch(other, there, 1.0f, 250.0f, -30.0f, &p));
+    ApplyPreview(p, other);
+    Check("preview: 250 cm along the body's front",
+          Near(other[12], 500.0f + std::cos(1.0f) * 250.0f) && Near(other[13], 300.0f + std::sin(1.0f) * 250.0f));
+    const float b2 = std::atan2(there[1] - other[13], there[0] - other[12]);
+    const float g2 = std::atan2(other[1], other[0]);
+    Check("preview: the body 30 deg right", Near(std::remainder(b2 - g2, 2.0f * kPi), -30.0f * kPi / 180.0f));
+    Check("preview: rows stay unit", Near(other[0] * other[0] + other[1] * other[1] + other[2] * other[2], 1.0f));
+    const float nan = std::nanf("");
+    Check("preview: no facing, no latch", !Latch(view, root, nan, 220.0f, 40.0f, &p));
+}
+
+}  // namespace
+
+int main() {
+    Meshes();
+    Rows();
+    Sounds();
+    Config_();
+    Plans();
+    SoundValues();
+    Pages();
+    Saves();
+    Previews();
+    std::printf("samurai_creator_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}

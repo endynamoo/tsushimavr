@@ -268,6 +268,8 @@ removes all of these files.
 | `menu_button.txt` | `vr; pause on; screen on` |
 | `wartable.txt` | `on` |
 | `inventory.txt` | `on` |
+| `creator.txt` | `on` |
+| `appearance.txt` | `probe` |
 | `auto_continue.txt` | empty file |
 | `seamless_boot.txt` | `arrival probe` |
 

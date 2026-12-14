@@ -231,6 +231,30 @@ Risks: the class sounds may change only foley (then rename the row "Class armour
 it); some hair + helmet pairs clip; the Legends armours may need their own dye ids (the
 `armour_probe` answers it).
 
+### 6.1 Built (v1, 2026-12-14, `feat/samurai-creator`; untested in the headset)
+
+- `src/game/SamuraiCreator.h` (pure, `samurai_creator_selftest`) and `SamuraiCreatorGame.cpp`;
+  `creator.txt` shipped `on`; `appearance.txt` shipped `probe`.
+- **Groups, not the display path:** AddGroup `+0x587700` / RemoveGroup `+0x58F150` take
+  `(pawn, name hash)` [static, byte-checked: FindGroup then the worker]. Each image the plan's
+  groups are compared with the removed bits and put back when the game's own refresh changed them
+  (this covers `+0x8DC9D0` and every other refresh without a hook). A group the plan lets go is
+  given back as the game had it. A class look hides every outfit mesh of the hero (by name, from
+  the hero package's 311 mesh names) and shows the class's set; which meshes make a whole set is a
+  guess (`set look <key> <meshes>` in creator.txt tries others without a build).
+- **Sounds:** `gamesound::ForceSwitch` hooks Wwise's SetSwitch export once (shared with the sound
+  probe's hook); each game call for `hero_outfit` is noted (the hero's sound object) and its value
+  replaced while a class is chosen; a change is also set at once on the object last seen.
+  `+0x5B83A0` jumps to the export through `+0xAC8E10` with `[soundObj+0]` as the object
+  [static], so the export sees every set.
+- **Preview:** the camera hook moves the drawn pose (each eye's or the middle one) as one rigid
+  piece, last, so the hands and the body keep the eye's view; Jin's pose hook does no
+  first-person edits and no head hide while it is on. It ends the image the page is not shown
+  (the in-game menu publishes the page shown, with a 250 ms freshness), or after 150 ms without a
+  play image (a cutscene, a load). No fade: an instant cut, no motion.
+- **Group sets probe:** the lists are `{u64* hashes, int count}` at `+0x3F48`/`+0x3F60` (+0x30 per
+  set), each hash passed to AddGroup/RemoveGroup [static, `+0x68C45A`, `+0x68C485`].
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |

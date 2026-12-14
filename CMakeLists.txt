@@ -60,6 +60,7 @@ add_library(tsushimavr SHARED
     src/game/JinBuffsGame.cpp
     src/game/BigJumpGame.cpp
     src/game/WarTableGame.cpp
+    src/game/SamuraiCreatorGame.cpp
     src/game/ItemBannerGame.cpp
     src/game/ItemGrantsGame.cpp
     src/game/HudNoticesGame.cpp
@@ -3557,6 +3558,11 @@ tsv_selftest(fortress_react_selftest)
 # Big Crunch 0.2d: the war table, its upgrades and loadouts (src/game/WarTable.h, WarUpgrades.h).
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)
+
+# "Make your samurai" (src/game/SamuraiCreator.h): the meshes' parts, the rows, the plan of
+# groups, creator.txt, the save per slot, the page and the preview's view.
+#   build\bin\samurai_creator_selftest.exe
+tsv_selftest(samurai_creator_selftest)
 # The attack lunge (src/game/Lunge.h, docs/ATTACK-LUNGE.md): words, strength, one per swing,
 # the target, the push and its stops.
 #   build\bin\lunge_selftest.exe

@@ -235,6 +235,16 @@ inline const std::vector<Default>& All() {
         // Equipment page shows the game's counts and slots, wears, stashes and drops the mod's gear,
         // and the game's Gear tab is sent to it. It never writes the game's inventory or save.
         {L"inventory.txt", "on\n"},
+        // "Make your samurai" (SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md; the owner,
+        // 2026-12-14: "make a samurai character creator ... in the VR menu"): its page in that
+        // menu (hair, beard, class look, mask, helmet, class sounds), the view out of the body
+        // while it is shown, the look kept per save slot in tsushimavr_look.json. Never the
+        // game's save.
+        {L"creator.txt", "on\n"},
+        // Jin's appearance probe (Appearance.h), read only and logging only, shipped for the beta
+        // (2026-12-14) so the testers' logs say whether the Legends heroine's model is loaded in
+        // story and what the pawn's three group sets hold: the woman option's question.
+        {L"appearance.txt", "probe\n"},
         {L"auto_continue.txt", ""},
         {L"seamless_boot.txt", "arrival probe\n"},
         // The debug panel in the headset, lower left (the owner, bout 245; on "for now").
