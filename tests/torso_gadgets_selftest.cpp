@@ -1455,9 +1455,76 @@ void TestWorn() {
     Check("pivot: back when the hand leaves", angle < 0.01f);
 }
 
+// fix/belt-height: the belt raised from the hip joint to the waist (BeltLift), the places' order
+// and spacing kept, belt_up and calibration.ini read.
+void TestBeltLine() {
+    // Jin's own proportions: 71 cm eye to hips at rest, the belt 0.36 of 169 below the eye.
+    Check("belt: Jin's own lift about 10 cm", Near(tg::BeltLift(0.0f, 0.0f), 71.0f - 0.36f * 169.0f, 0.01f));
+    Check("belt: a 166.2 cm eye height lifts 11.2", Near(tg::BeltLift(166.2f, 0.0f), 11.17f, 0.05f));
+    Check("belt: a short player's never below the hip joint", tg::BeltLift(120.0f, 0.0f) >= 10.0f);
+    Check("belt: a very tall player's lift no lower than 0", tg::BeltLift(229.0f, 0.0f) >= 0.0f);
+    Check("belt: out-of-range eye heights use Jin's", tg::BeltLift(20.0f, 0.0f) == tg::BeltLift(0.0f, 0.0f) &&
+                                                           tg::BeltLift(500.0f, 0.0f) == tg::BeltLift(0.0f, 0.0f));
+    Check("belt: belt_up adds", Near(tg::BeltLift(0.0f, 5.0f), tg::BeltLift(0.0f, 0.0f) + 5.0f, 1e-4f));
+    Check("belt: belt_up lowers", Near(tg::BeltLift(0.0f, -4.0f), tg::BeltLift(0.0f, 0.0f) - 4.0f, 1e-4f));
+    Check("belt: belt_up clamped", Near(tg::BeltLift(0.0f, 99.0f), tg::BeltLift(0.0f, 30.0f), 1e-4f));
+    Check("belt: belt_up NaN ignored", Near(tg::BeltLift(0.0f, NAN), tg::BeltLift(0.0f, 0.0f), 1e-4f));
+    // The rest belt line for Jin's own eye sits at 0.64 of it over his feet.
+    Check("belt: the line at 0.64 of the eye", Near(tg::kRestHipsUp + tg::BeltLift(0.0f, 0.0f), 0.64f * 169.0f, 0.01f));
+
+    // The switch word.
+    Check("belt_up: absent", tg::ParseBeltUp("12 1.2") == 0.0f);
+    Check("belt_up: null", tg::ParseBeltUp(nullptr) == 0.0f);
+    Check("belt_up: after the numbers", tg::ParseBeltUp("12 1.2 0 1 belt_up 6.5") == 6.5f);
+    Check("belt_up: alone, negative", tg::ParseBeltUp("belt_up -3") == -3.0f);
+    Check("belt_up: with =", tg::ParseBeltUp("belt_up=4") == 4.0f);
+    Check("belt_up: out of range", tg::ParseBeltUp("belt_up 45") == 0.0f);
+    Check("belt_up: no number", tg::ParseBeltUp("belt_up high") == 0.0f);
+    Check("belt_up: not a longer word", tg::ParseBeltUp("my_belt_up 5 belt_upper 3") == 0.0f);
+    Check("belt_up: on its own line", tg::ParseBeltUp("12\nbelt_up 8\n") == 8.0f);
+
+    // calibration.ini.
+    Check("calibration: eye height", tg::CalibratedEyeHeight("time=x\neye_height_cm=166.2\nheight_from_span_cm=154\n") == 166.2f);
+    Check("calibration: from the span", Near(tg::CalibratedEyeHeight("height_from_span_cm=170\n"), 170.0f * 0.936f, 0.01f));
+    Check("calibration: none", tg::CalibratedEyeHeight("ipd_mm=60\n") == 0.0f);
+    Check("calibration: null", tg::CalibratedEyeHeight(nullptr) == 0.0f);
+    Check("calibration: a key only at a line's start", tg::CalibratedEyeHeight("jin_eye_height_cm=150\n") == 0.0f);
+    Check("calibration: nonsense eye height", tg::CalibratedEyeHeight("eye_height_cm=9000\n") == 0.0f);
+
+    // The places: the three belt gadgets lifted together, nothing else.
+    tg::Body rest = tg::RestBody();
+    tg::Body lifted = rest;
+    lifted.beltLift = tg::BeltLift(166.2f, 0.0f);
+    for (int i = 0; i < tg::kItems; ++i) {
+        float a[3], b[3];
+        const bool ka = tg::PlacePoint(rest, tg::kPlaces[i], a);
+        const bool kb = tg::PlacePoint(lifted, tg::kPlaces[i], b);
+        if (!ka || !kb) continue;
+        const bool belt = tg::kPlaces[i].anchor == tg::Anchor::Belt && tg::OnBelt(tg::kPlaces[i].item);
+        Check("belt: only the belt gadgets rise, straight up",
+              Near(b[0], a[0], 1e-4f) && Near(b[1], a[1], 1e-4f) &&
+                  Near(b[2] - a[2], belt ? lifted.beltLift : 0.0f, 1e-4f));
+    }
+    float gourd[3], smoke[3], sticky[3];
+    tg::PlacePoint(lifted, tg::kPlaces[Index(Item::Gourd)], gourd);
+    tg::PlacePoint(lifted, tg::kPlaces[Index(Item::Smoke)], smoke);
+    tg::PlacePoint(lifted, tg::kPlaces[Index(Item::Sticky)], sticky);
+    Check("belt: right to left, the gourd, the smoke bomb, the sticky bomb", gourd[1] < smoke[1] && smoke[1] < sticky[1]);
+    Check("belt: the three at the waist (100 to 112 cm over his feet)",
+          gourd[2] > 100.0f && gourd[2] < 112.0f && smoke[2] > 100.0f && smoke[2] < 112.0f &&
+              sticky[2] > 100.0f && sticky[2] < 112.0f);
+    // Crouched 20 cm: the belt comes down with the hips.
+    tg::Body low = lifted;
+    low.hips[2] -= 20.0f;
+    float at[3];
+    tg::PlacePoint(low, tg::kPlaces[Index(Item::Gourd)], at);
+    Check("belt: crouched, the gourd 20 cm lower", Near(at[2], gourd[2] - 20.0f, 1e-3f));
+}
+
 int main() {
     TestWorn();
     TestPlaces();
+    TestBeltLine();
     TestConfig();
     TestMath();
     TestTakeAndDrink();

@@ -170,6 +170,12 @@ lost. The mod adds only the 2 s between heals.
 - `torso_gadgets.txt` turns it on, read every poll like the other settings: "<reach cm>
   <throw m/s> <drink s> <heal 0 D-pad up / 1 down (the default) / 2 left / 3 right> <mouth cm>", all
   optional (12, 1.8, 0.5, 0, 14). Removing it turns it off.
+- The belt (the gourd, the smoke and the sticky bomb) hangs from the waist, not the hip joint
+  (fix/belt-height, 2026-12-14): joint 3 raised by the player's eye-to-belt drop (0.36 of the
+  standing eye height in `calibration.ini`, Jin's own without it), about 10 to 11 cm. Add
+  `belt_up <cm>` after the numbers (or alone) to raise it more, or lower it with a negative
+  number (within 30). Logs: `gadgets: the belt raised ...` on a change, and `gadgets: the belt
+  line ...` every 10 s (over his feet, below his eye, and over your floor).
 - The logic is in `src/game/TorsoGadgets.h` (the map, the places, the speed of the hand, the
   machine), checked by `torso_gadgets_selftest` (86 checks). The pose thread measures each
   controller's grip against the places (`MeasureGadgets` in `CameraProbe.cpp`, after the
