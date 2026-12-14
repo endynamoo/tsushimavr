@@ -241,7 +241,7 @@ inline const std::vector<Default>& All() {
         // set the owner tested in the headset on 2026-12-14 ("looks good", "bake it in"), with
         // shadows 1: 2x sun shadows made the tree-top shadow shapes flicker (the owner, 14:22).
         {L"stereo_profile.txt",
-         "grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
+         "grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").

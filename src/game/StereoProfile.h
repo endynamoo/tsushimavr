@@ -64,7 +64,7 @@ struct Settings {
     // Since 2026-12-14 the same as alternate eyes for grass and flowers (the owner's
     // headset-tested set, "bake it in"); shadows stay 1: 2x made the tree-top shadows flicker.
     float grass = 4.0f;   // the detailed blades' ring (alternate eyes: 4)
-    float flowers = 6.0f; // the second shader range (alternate eyes: 6)
+    float flowers = 2.0f; // the second shader range (alternate eyes: 6); 2 under native stereo: 6 made the flower shadows flicker (owner, 2026-12-14)
     float farLayer = 1.5f;    // the grass's far end (as alternate eyes)
     float bushes = 1.5f;  // every mesh's LOD (as alternate eyes)
     // shadows 1 (ns-popin, 2026-12-14 14:22): with `shadows 2` the owner saw the tree tops'
