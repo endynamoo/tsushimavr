@@ -2564,6 +2564,83 @@ s`, `B13-async gather 10 s`, `B13 10 s:` (`46 jobs`, `42 renderables`, the first
 and any `FAULTED`, `HANG` or `NATIVE STEREO FAILED`. If the image looks the same and `46 jobs`
 drops, `jobs_help=1` can become a default of `on`.
 
+## B13-right-radius. The right eye's shadow radius: a probe of what the renders give the maps (2026-12-14, `shadow_probe=`)
+
+The owner, native stereo on (12:0x): "Left eye looks good, and the right eye has the same radius
+issue": tree shadows switch on and off at a radius in the right eye only; then "Right eye still
+doesn't match left and almost looks like it's not getting FSR anti-aliasing; it looks pixelating,
+and radius still has issues." Branch `fix/ns-right-radius`. Code: `src/game/StereoShadowProbe.h`
+(pure, `stereo_shadow_probe_selftest`), `src/game/StereoShadowProbeGame.cpp`; call sites in
+`SyncStereoGame.cpp` marked `ns-right-radius`. **Not tried in the headset.**
+
+**The pixelation: settled by the log.** `history_cut=right` reset the right eye's FSR history on
+every right render (12:07:01: `right 180 (its own); resets ... right 180`): the upscaler's
+dispatch (`+0x60FB40`, B13-cut pass 4) reads the camera's cut. From `cut_pass=none` (12:07:48)
+every `upscale: fsr per eye` line says `resets left 0 right 0 (by the mod 0/0; no own previous
+camera 0/0)`: no other path resets the right FSR context.
+
+**`fade_keep=1` with `cut_pass=none`: still in force.** Its two hooks read the camera's cut byte
+themselves, not through `cut_pass=`: 12:10:03 `374705 of our cuts hidden from the fades ... the
+shadows' distance fade: 360 of our cuts kept from zeroing it`. But with `cut_pass=none` our cut
+reaches no hooked reader, `fade_keep=` and `occlusion_off=1` neutralise the other three, so
+`history_cut=right` now does nothing but feed any reader not found (a copy of the cut word, a
+reader on another camera). Taking it out is the cheapest A/B (the test below, step 1).
+
+**What is the same in both renders [static, this pass and B10-B13]:** the fits (0 of 2880
+cascades differed at 12:10:03); the splits; the cascade camera's LOD camera (`+0x64AFEB`: the
+fit sets the cascade camera's `+0x6E8` to the main camera, so the proxy walk's range and the
+object fades of every shadow view use the main camera, the left eye's origin under the fold); the
+caster volume's planes (`+0x649F10..`, `+0x64AE96`: from the main camera's frustum, 6.4 cm apart,
+`eye_frustum=0`); the four views' kinds (sun 0, `+0x33C8370` 1, `+0x33B2C50` 2, `+0x33C8580` 3;
+`+0x643140` keeps 1-3 always on); the frame counter's per-tick caches (`+0x784FCE`, read back
+intact). Two things are per render and were never compared:
+- **The cascade's "draw it" byte**, its camera's `+0x19B4`: cleared by the fit's start
+  (`+0x64B048`), set by its paths (`+0x649F58`, `+0x64AEAB`, `+0x64B74A`, `+0x64CA66`), read by
+  the list (`+0x64CB50`), the draw (`+0x6412DE`), the draw's callback (`+0x652A3F`) and the sun's
+  mask (`+0x64FF0F`, `+0x650059`, `+0x65018A`). `cascades=left` compares `+0x100..+0x69F`,
+  `+0x660..+0x69F` and `+0x920..+0x97F` of that camera, never `+0x19B4`.
+- **The cascade's casters**: the renderables step's list for each cascade, a range in its draw
+  object (`[cascade+0xE8]` +0x15D4 first, +0x15D8 end; read by the callback at `+0x652A9B`;
+  written by the list code `+0x97F7C3`, `+0x97FF30`, `+0xB093E3`, `+0xB1EE9C`).
+- Also per render, compared here for completeness: the shadow and light matrices the render
+  uploads (the manager's `+0x14F78`, count `+0x14F80`; `+0x643E80`), and the proxy instances
+  (trees and rocks) the walk accepts for each kind of view (`+0x785A6E`, the view's flags r13d).
+- Kinds 1 and 2 draw into a pair of textures picked by the render frame's parity (`+0x64E7DE`:
+  `+0x33C7308` + p * 0x628), so the left eye always draws and reads one, the right eye the other;
+  the sun (kind 0) into `+0x33B32E8` / `+0x33B3910` by the cascade's `+0xA8` & 1. A kind-1/2 map
+  not drawn in the right render would be read stale by the right eye only [guess: the probe's
+  `drawn left only` says it].
+
+**`shadow_probe=1`** (native_stereo.txt, live; read-only; nothing without the line). Hooks: the
+draw callback at `+0x652A94` (rbx the cascade) and the upload's entry `+0x643E80`, made with the
+other native stereo hooks (a few calls a render); the proxy accept `+0x785A6E`, made at the first
+`shadow_probe=1` (thousands of calls a render while the word is on; nothing when it is off).
+Each pair tick: each cascade's `+0x19B4` after the fits, its caster count in each render, the
+matrices' count and which differ, the proxy items by view kind. Compared when the next tick
+starts (both renders' jobs are done by then). Each place is checked by its bytes at start.
+
+**The log:** at start `sync stereo: ns-right-radius places: the cascade draw's caster range
+(+0x652A94) hooked; the shadow/light matrices' upload (+0x643E80) hooked; the proxy walk's
+accept (+0x785A6E) found ...`; at each change `ns-right-radius words: shadow_probe=1 (...)`; every
+10 s `sync stereo: ns-right-radius 10 s: shadow_probe=1: T ticks compared (...); shadow/light
+matrices: ...; casters per cascade (view.cascade: left/right a tick, ticks differing, worst L/R,
+drawn left only/right only): 0.0 a/b n, 0.1 ...; proxy items accepted by view flags (...): 0x...
+a/b n, ...; <verdict>`. The verdict: `the renders DIFFER ...` (the cascade, the matrices or the
+view kind named above is the cause's place) or `the renders give the shadow maps the same` (the
+maps are the left eye's; the cause is in the right eye's sampling: the sun's mask `+0x64FB70` and
+the lighting). The main view's proxy kind (flags with bit 0) may differ by a few items: its
+frustum is the right eye's, 6.4 cm over.
+
+### Headset test (3 minutes, under trees in the sun, where the right eye's radius shows)
+
+`native_stereo.txt` as now, plus the line `shadow_probe=1`. Walk 30 s toward and away from trees
+15-40 m away, closing each eye in turn, after each step:
+1. **Take `history_cut=right` out** (it no longer cuts anything with `cut_pass=none`). Does the
+   right eye's radius match the left now?
+2. If not: **`own_proxy=0`**, 30 s, then back to 1. Then **`own_streams=0`**, 30 s, back to 1.
+   Then **`own_light=0`**, 30 s, back to 1. Say which one (if any) made the right eye match.
+Send the log; the lines: `ns-right-radius 10 s:` (one per step), `B12-A 10 s:`, `B12-D 10 s:`.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from

@@ -35,6 +35,7 @@
 #include "game/StereoPerfGame.h"  // B13: the frame rate
 #include "game/StereoPassCutGame.h"  // B13-cut: cut_pass=
 #include "game/StereoAsyncGame.h"  // ns-async: jobs_help=, gather_log=
+#include "game/StereoShadowProbeGame.h"  // ns-right-radius: shadow_probe=
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
@@ -432,6 +433,7 @@ void Poll(uint64_t now) {
     finish::Apply(there, text);  // B12-D: fog_history=, fog_rays=, own_proxy=, particle_eye=
     artifacts::Apply(there, text);  // B13: noise_hold=
     passcut::Apply(there, text);  // B13-cut: cut_pass=
+    shadowprobe::Apply(there, text);  // ns-right-radius: shadow_probe=
     stereohistory::OnText(text, now);  // B12-C: its words and its 10 s line
     stereoperf::OnWords(there, text);  // B13: shadow_all=, perf_log=
     nsasync::Apply(there, text);  // ns-async: jobs_help=
@@ -791,8 +793,10 @@ void OnCascadeFitDone(SafetyHookContext&) {
     const auto read = [](uintptr_t at, void* out, size_t n) { return ReadBytes(at, out, n); };
     if (g_phase.load(std::memory_order_relaxed) == 0) {
         TakeCascades(g_base, counter, read, &g_leftCascades);
+        shadowprobe::FitDone(0, counter);  // ns-right-radius
         return;
     }
+    shadowprobe::FitDone(1, counter);  // ns-right-radius (the drawn flags: never restored below)
     CascadeStats& st = g_cascadeStats;
     if (!g_leftCascades.valid || g_leftCascades.counter != counter) {
         ++st.noLeft;
@@ -1224,6 +1228,7 @@ void SecondSummary(uint64_t now) {
     artifacts::Log10s();  // B13, while one of its words is on
     passcut::Log10s();  // B13-cut, while our cuts are written or cut_pass= is narrowed
     nsasync::Log10s();  // ns-async, while jobs_help= or gather_log= is on
+    shadowprobe::Log10s();  // ns-right-radius, while shadow_probe=1
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
     st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     st.gpuWaits = st.gpuTimeouts = st.gpuCouldNot = st.submitsAfterEnd = 0;
@@ -1469,6 +1474,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     g_foldOn.store(fold, std::memory_order_relaxed);
     geometry::SetRight(fold, g_foldOffset);  // B12-B: the sky query's right eye
     passcut::Render(1);  // B13-cut
+    shadowprobe::Render(1);  // ns-right-radius
 
     // The clock frozen, as the game's own frozen tick has it.
     float frozen[kClockFloats];
@@ -1562,6 +1568,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     g_foldOn.store(false, std::memory_order_relaxed);
     geometry::SetRight(false, nullptr);  // B12-B
     passcut::Render(0);  // B13-cut
+    shadowprobe::Render(0);  // ns-right-radius
     for (const int i : kFrozenIndices) {
         WriteBytes(g_base + kGameClock + i * sizeof(float), &clock[i], sizeof(float));
     }
@@ -1951,6 +1958,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     const artifacts::Places artifactsFound = artifacts::CheckPlaces(fetch);  // B13
     const uint64_t passCutFound = passcut::CheckSites(fetch);  // B13-cut
     const nsasync::Places asyncFound = nsasync::CheckPlaces(fetch);  // ns-async
+    const shadowprobe::Places probeFound = shadowprobe::CheckPlaces(fetch);  // ns-right-radius
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -2008,6 +2016,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         artifacts::Hook(base, artifactsFound);  // B13: optional; without it the game's noise
         passcut::Hook(base, passCutFound);  // B13-cut: optional; without it cut_pass= does nothing
         nsasync::Hook(base, asyncFound, there, text);  // ns-async: optional; without it as the game
+        shadowprobe::Hook(base, probeFound);  // ns-right-radius: read-only, optional
         Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X, draw +0x%X) %s",
             kCascadeFitDone, kCascadeSubmit, kCascadeDraw,
             g_cascadesHooked.load() ? "found and hooked: cascades=left puts the right eye's fit "
@@ -2087,6 +2096,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         artifacts::Unhook();  // B13
         passcut::Unhook();  // B13-cut
         nsasync::Unhook();  // ns-async
+        shadowprobe::Unhook();  // ns-right-radius
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");
