@@ -129,6 +129,7 @@ add_library(tsushimavr SHARED
     src/game/StereoPassCutGame.cpp
     src/game/StereoAsyncGame.cpp
     src/game/StereoShadowProbeGame.cpp
+    src/game/StereoSharedShadowsGame.cpp
     src/game/ChallengeGame.cpp
     src/game/MoreAttackers.cpp
     src/game/RescueGame.cpp
@@ -1616,6 +1617,11 @@ tsv_selftest(stereo_pass_cut_selftest)
 # renders' cascades, casters, matrices and proxy items, and the places on the game's exe. Run:
 #   build\bin\stereo_shadow_probe_selftest.exe
 tsv_selftest(stereo_shadow_probe_selftest)
+# Offline checks for native stereo's shared shadow work (src/game/StereoSharedShadows.h,
+# docs/NATIVE-STEREO.md B13-shared-shadows; header only): tile_left=, the skip rule, and the
+# shadow tile cache's places on the game's exe when it is there (refused with a byte changed). Run:
+#   build\bin\stereo_shared_shadows_selftest.exe
+tsv_selftest(stereo_shared_shadows_selftest)
 # Offline checks for native stereo's workstream B (src/game/StereoGeometry.h, docs/NATIVE-STEREO.md
 # B12-B; header only): its words, the sky query's places on a made image and on the game's exe
 # when it is there, the fold given back to the sun's quad, each eye's off-axis frustum made from

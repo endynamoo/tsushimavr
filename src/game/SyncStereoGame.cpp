@@ -36,6 +36,7 @@
 #include "game/StereoPassCutGame.h"  // B13-cut: cut_pass=
 #include "game/StereoAsyncGame.h"  // ns-async: jobs_help=, gather_log=
 #include "game/StereoShadowProbeGame.h"  // ns-right-radius: shadow_probe=
+#include "game/StereoSharedShadowsGame.h"  // ns-shared-shadows: tile_left=
 #include "platform/CrashGuard.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
@@ -434,6 +435,7 @@ void Poll(uint64_t now) {
     artifacts::Apply(there, text);  // B13: noise_hold=
     passcut::Apply(there, text);  // B13-cut: cut_pass=
     shadowprobe::Apply(there, text);  // ns-right-radius: shadow_probe=
+    sharedshadows::Apply(there, text);  // ns-shared-shadows: tile_left=
     stereohistory::OnText(text, now);  // B12-C: its words and its 10 s line
     stereoperf::OnWords(there, text);  // B13: shadow_all=, perf_log=
     nsasync::Apply(there, text);  // ns-async: jobs_help=
@@ -1229,6 +1231,7 @@ void SecondSummary(uint64_t now) {
     passcut::Log10s();  // B13-cut, while our cuts are written or cut_pass= is narrowed
     nsasync::Log10s();  // ns-async, while jobs_help= or gather_log= is on
     shadowprobe::Log10s();  // ns-right-radius, while shadow_probe=1
+    sharedshadows::Log10s();  // ns-shared-shadows, while tile_left=1
     st.ran = st.busy = st.running = st.open = st.noFlip = st.noClock = st.waited = 0;
     st.ms = st.worstMs = st.waitMs = st.worstWaitMs = 0.0;
     st.gpuWaits = st.gpuTimeouts = st.gpuCouldNot = st.submitsAfterEnd = 0;
@@ -1528,6 +1531,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     stereobuf::BeforeSecond();  // B12-A
     finish::BeforeSecond(fold, g_foldOffset);  // B12-D
     artifacts::BeforeSecond(counter);  // B13: pairs run (noise_hold=)
+    sharedshadows::BeforeSecond();  // ns-shared-shadows: tile_left=
     g_keptCascades.Clear();  // fix/ns-hang-jobs
     g_phase.store(1, std::memory_order_relaxed);
     stereohistory::RightBegin(camera, fold);  // B12-C history_eyes=1: the right eye's own targets
@@ -1565,6 +1569,7 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     stereobuf::AfterSecond();  // B12-A
     finish::AfterSecond();  // B12-D
     artifacts::AfterSecond(counter);  // B13: fog_still=
+    sharedshadows::AfterSecond();  // ns-shared-shadows
     g_foldOn.store(false, std::memory_order_relaxed);
     geometry::SetRight(false, nullptr);  // B12-B
     passcut::Render(0);  // B13-cut
@@ -1959,6 +1964,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     const uint64_t passCutFound = passcut::CheckSites(fetch);  // B13-cut
     const nsasync::Places asyncFound = nsasync::CheckPlaces(fetch);  // ns-async
     const shadowprobe::Places probeFound = shadowprobe::CheckPlaces(fetch);  // ns-right-radius
+    const sharedshadows::Places sharedFound = sharedshadows::CheckPlaces(fetch);  // ns-shared-shadows
     UnmapExe(&exe);
     if (g_plan.ok) {
         const auto add = [&](const Step& step, Call* list, const char** names, int* count) {
@@ -2017,6 +2023,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         passcut::Hook(base, passCutFound);  // B13-cut: optional; without it cut_pass= does nothing
         nsasync::Hook(base, asyncFound, there, text);  // ns-async: optional; without it as the game
         shadowprobe::Hook(base, probeFound);  // ns-right-radius: read-only, optional
+        sharedshadows::Hook(base, sharedFound);  // ns-shared-shadows: optional
         Log("sync stereo: the sun's cascades (fits +0x%X, list +0x%X, draw +0x%X) %s",
             kCascadeFitDone, kCascadeSubmit, kCascadeDraw,
             g_cascadesHooked.load() ? "found and hooked: cascades=left puts the right eye's fit "
@@ -2097,6 +2104,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         passcut::Unhook();  // B13-cut
         nsasync::Unhook();  // ns-async
         shadowprobe::Unhook();  // ns-right-radius
+        sharedshadows::Unhook();  // ns-shared-shadows
         g_mode.store(Mode::Off, std::memory_order_release);
         Log("sync stereo: NOT installed: the frame end's hook failed");
         if (s.mode == Mode::On) Fail("its hook on the game's frame could not be made");
