@@ -1052,6 +1052,17 @@ set_target_properties(native_arms_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the forearm twist (header only, forearm-twist). Run:
+#   build\bin\forearm_twist_selftest.exe
+add_executable(forearm_twist_selftest tests/forearm_twist_selftest.cpp)
+target_include_directories(forearm_twist_selftest PRIVATE src)
+target_compile_options(forearm_twist_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(forearm_twist_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the upper-body follow (header only). Run:
 #   build\bin\native_spine_selftest.exe
 add_executable(native_spine_selftest tests/native_spine_selftest.cpp)

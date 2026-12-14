@@ -986,6 +986,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Body, L"auto_calibrate.txt", Kind::On, L"Auto calibration", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"reach.txt", Kind::Numbers, L"Reach scale", 1, {1.0f}, {0.75f}, {1.3f}, Rule::None, true, false},
         {Tab::Body, L"hand_offset.txt", Kind::Numbers, L"Controller to wrist: length, depth (cm)", 2, {2.0f, 3.0f}, {-30.0f, -30.0f}, {30.0f, 30.0f}, Rule::None, true, false},
+        // forearm-twist (2026-12-14, game/ForearmTwist.h): the forearm shares the hand's roll.
+        {Tab::Body, L"forearm_twist.txt", Kind::On, L"Forearms turn with your wrists (no twisted wrist when you roll a hand)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Body, L"elbow_lift.txt", Kind::Numbers, L"Wrist bend that starts and ends the elbow lift (deg)", 2, {25.0f, 80.0f}, {0.0f, 0.0f}, {180.0f, 180.0f}, Rule::Apart5, true, false},
         // Movement, comfort and riding
         {Tab::Movement, L"room_scale.txt", Kind::On, L"Room scale: Jin follows your real steps", 0, {}, {}, {}, Rule::None, false, true},
