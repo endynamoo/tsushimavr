@@ -35,11 +35,13 @@ enum class Kind : int {
     Screen,      // the floating screen (not from the head)
     Menu,        // the VR main menu's realm and panels (the seamless boot)
     Cover,       // the black quad
+    Spinner,     // the loading circle over the mod's black (xr/FadeSpinner.h)
     Count
 };
 inline constexpr int kKinds = static_cast<int>(Kind::Count);
 inline constexpr const char* kKindNames[kKinds] = {"projection", "hud",    "panel", "banner",
-                                                   "ingame",     "screen", "menu",  "cover"};
+                                                   "ingame",     "screen", "menu",  "cover",
+                                                   "spinner"};
 
 // An xrEndFrame of at least this long is a stall (the runtime's steps were 100 and 200 ms; a
 // 72 Hz frame is 13.9 ms).
