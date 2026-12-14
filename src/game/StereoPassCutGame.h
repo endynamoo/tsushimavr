@@ -37,6 +37,15 @@ void Render(int phase);
 // then nothing is hidden), in the tick `counter`.
 void NoteOwnCut(int phase, int32_t gameWord, uint32_t counter);
 
+// Game thread, the second render, after its own targets were swapped in: the histories that
+// are the right eye's own in this render (StereoPassCut.h OwnHistories; the fog's is read live
+// in the fog pass, `fogOwnNow`). Their readers never see our cut. Cleared by Render(0).
+void OwnHistoriesNow(const OwnHistories& own);
+
+// The fog pass (any thread): whether the right eye's own fog textures are in for the pass that
+// runs on this thread now (StereoFinishGame.cpp sets it). Set once by SyncStereoGame.cpp.
+void SetFogOwnQuery(bool (*fogOwnNow)());
+
 // The 10 s line, while our cuts were written or the word is not `all`.
 void Log10s();
 

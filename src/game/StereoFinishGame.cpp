@@ -284,6 +284,15 @@ void OnFogEnter(SafetyHookContext& ctx) {
     g_n.fogRight.fetch_add(1, std::memory_order_relaxed);
 }
 
+}  // namespace
+
+bool FogOwnNow() {
+    return g_fogSwapped.load(std::memory_order_acquire) &&
+           g_fogThread.load(std::memory_order_relaxed) == GetCurrentThreadId();
+}
+
+namespace {
+
 bool FogRaysHere() {
     return g_fogRaysNow.load(std::memory_order_acquire) &&
            g_fogThread.load(std::memory_order_relaxed) == GetCurrentThreadId();

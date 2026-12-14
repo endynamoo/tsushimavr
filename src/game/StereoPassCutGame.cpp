@@ -37,9 +37,15 @@ std::atomic<int> g_render{0};
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 std::atomic<uint32_t> g_ownAt[2] = {kNone, kNone};  // the tick our cut was written for each render
 
+// fix/ns-right-fsr-missing: the passes whose history is the right eye's own in this render.
+std::atomic<uint64_t> g_own{0};
+std::atomic<uint64_t> g_ownLogged{~0ull};
+std::atomic<bool (*)()> g_fogOwnNow{nullptr};
+
 struct Counts {
     std::atomic<uint64_t> seen[kPassCount] = {};    // our cut read, the pass chosen
     std::atomic<uint64_t> hidden[kPassCount] = {};  // our cut read, hidden
+    std::atomic<uint64_t> kept[kPassCount] = {};    // ... hidden because its history is the eye's own
     std::atomic<uint64_t> forced[kPassCount] = {};  // ao_fresh=1: a cut read where none was
     std::atomic<uint64_t> notes{0}, gameCuts{0};
 };
@@ -109,12 +115,19 @@ void OnRead(SafetyHookContext& ctx) {
         return;
     }
     if (OwnNow(counter)) {
-        if (Hidden(g_chosen.load(std::memory_order_relaxed), s.pass, true) &&
+        uint64_t own = g_render.load(std::memory_order_acquire) ? g_own.load(std::memory_order_acquire) : 0;
+        if ((kFogPass & (1ull << s.pass)) && g_render.load(std::memory_order_acquire)) {
+            const auto fogOwnNow = g_fogOwnNow.load(std::memory_order_acquire);
+            if (fogOwnNow && fogOwnNow()) own |= kFogPass;
+        }
+        const uint64_t chosen = g_chosen.load(std::memory_order_relaxed);
+        if (HiddenWithOwn(chosen, own, s.pass, true) &&
             !Forced(aoFresh, s.pass,
                     PairsRun(counter, g_lastSecond.load(std::memory_order_relaxed),
                              g_anySecond.load(std::memory_order_relaxed)))) {
             Emulate(ctx, s, 0);
             g_n.hidden[s.pass].fetch_add(1, std::memory_order_relaxed);
+            if (!Hidden(chosen, s.pass, true)) g_n.kept[s.pass].fetch_add(1, std::memory_order_relaxed);
         } else {
             g_n.seen[s.pass].fetch_add(1, std::memory_order_relaxed);
         }
@@ -217,7 +230,25 @@ void Render(int phase) {
             g_anySecond.store(true, std::memory_order_relaxed);
         }
     }
+    if (!phase) g_own.store(0, std::memory_order_release);
     g_render.store(phase ? 1 : 0, std::memory_order_release);
+}
+
+void OwnHistoriesNow(const OwnHistories& own) {
+    const uint64_t mask = OwnMask(own);
+    g_own.store(mask, std::memory_order_release);
+    // One line at each change (the fog's is decided in its pass: named with it).
+    if (g_ownLogged.exchange(mask, std::memory_order_relaxed) != mask) {
+        Log("sync stereo: B13-cut own histories: the right render's own %s (FSR twin %d, TAA %d, "
+            "SSAO %d; the fog's when fog_history=1 swaps its textures in: pass 11): these readers "
+            "never see our cut, whatever cut_pass= says (their history is not shared, a cut would "
+            "only throw it away)",
+            OwnText(mask).c_str(), own.fsr ? 1 : 0, own.taa ? 1 : 0, own.screenEffect ? 1 : 0);
+    }
+}
+
+void SetFogOwnQuery(bool (*fogOwnNow)()) {
+    g_fogOwnNow.store(fogOwnNow, std::memory_order_release);
 }
 
 void NoteOwnCut(int phase, int32_t gameWord, uint32_t counter) {
@@ -236,10 +267,18 @@ void Log10s() {
     const unsigned long long gameCuts = Take(g_n.gameCuts);
     const uint64_t chosen = g_chosen.load(std::memory_order_relaxed);
     std::string reached;
-    unsigned long long seenAll = 0, hiddenAll = 0, forcedAll = 0;
+    unsigned long long seenAll = 0, hiddenAll = 0, forcedAll = 0, keptAll = 0;
+    std::string kept;
     for (int p = 0; p < kPassCount; ++p) {
         const unsigned long long seen = Take(g_n.seen[p]);
         const unsigned long long hidden = Take(g_n.hidden[p]);
+        const unsigned long long keptHere = Take(g_n.kept[p]);
+        keptAll += keptHere;
+        if (keptHere) {
+            char k[32];
+            snprintf(k, sizeof(k), " %d:%llu", p + 1, keptHere);
+            kept += k;
+        }
         forcedAll += Take(g_n.forced[p]);
         seenAll += seen;
         hiddenAll += hidden;
@@ -252,9 +291,11 @@ void Log10s() {
     if (!notes && !gameCuts && chosen == kAllPasses && !aoFresh) return;
     Log("sync stereo: B13-cut 10 s: cut_pass=%s: %llu renders with our cut (%llu where the game "
         "had its own: nothing hidden); reads %llu seen, %llu hidden; passes reached (reads, h "
-        "hidden):%s; ao_fresh=%d: %llu SSAO reads given a cut",
+        "hidden):%s; ao_fresh=%d: %llu SSAO reads given a cut; own histories kept (reads hidden "
+        "because the right eye's history there is its own): %llu%s",
         PassesText(chosen).c_str(), notes, gameCuts, seenAll, hiddenAll,
-        reached.empty() ? " none" : reached.c_str(), aoFresh ? 1 : 0, forcedAll);
+        reached.empty() ? " none" : reached.c_str(), aoFresh ? 1 : 0, forcedAll, keptAll,
+        kept.empty() ? "" : (" (" + kept.substr(1) + ")").c_str());
 }
 
 }  // namespace tsv::syncstereo::passcut
