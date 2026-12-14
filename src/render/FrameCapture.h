@@ -74,6 +74,9 @@ struct Frame {
     // fsr_framegen.txt (render/FsrFrameGenGame.h): the ticket of this eye's FSR dispatch before
     // its present (its motion vectors and depth copied there); 0: none.
     uint64_t fgTicket = 0;
+    // game-fg (render/GameFrameGenGame.h): the ticket of this eye's made frame from the game's own
+    // frame generation (its generation ran with this image, on the same fence); 0: none.
+    uint64_t fgGame = 0;
     RenderedView view;
 };
 

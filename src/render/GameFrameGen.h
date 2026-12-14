@@ -1,0 +1,300 @@
+#pragma once
+
+// game-fg: the GAME'S OWN frame generation, routed per eye in VR (game_fg.txt, docs/UPSCALE.md
+// "The game's frame generation per eye"). The owner, 2026-12-14: "I should be setting the game's
+// frame gen on, and it should work."
+//
+// The game's wiring (static RE of GhostOfTsushima.exe, read-only copy; docs/UPSCALE.md has the
+// addresses): one frame-generation object holds AMD's FG context (+0x30), the proxy swapchain's
+// context (+0x60) and the proxy (+0x68), a frame ID (+0x78) and a lock (+0x80). Each render:
+//   1. prepare (vtable +0x2A0): frame ID + 1, then ffxConfigure(FG, type 0x20002: the proxy, a
+//      present callback for its UI composition, NO frame-generation callback, the HUD-less colour
+//      when it has no UI callback, the frame ID), then ffxDispatch(FG, prepare 0x20004 with the
+//      camera info 0x2000A chained: the render's depth, motion vectors, jitter, camera).
+//   2. at the present (vtable +0x2A8): the UI resource to the proxy (0x30002), the proxy's
+//      interpolation command list (ffxQuery 0x30003) and texture(s) (0x30004), then
+//      ffxDispatch(FG, 0x20003) into them: presentColor the frame, outputs the proxy's texture.
+//   3. the proxy runs that list on its own queue and presents the made frame, then the real one.
+// That is AMD's documented "no callback" use (SDK v1.1.4 samples/fsrapi): the app dispatches the
+// generation itself into the swapchain's interpolation list.
+//
+// Under native stereo each render is one eye, so one context sees L, R, L, R and AMD makes a frame
+// between a left and a right image (the eyes mixed). Per eye, the mod:
+//   - makes a twin FG context for the right eye with the game's own create description (as FSR
+//     per eye twins the upscaler), through the game's own DLL (the driver's upgrade, if any, too);
+//   - routes each prepare by the eye it was rendered for (upscale::EyeRouter: a right-eye render
+//     started since the last call), the left to the game's context, the right to the twin;
+//   - takes the game's present-time FG dispatch, pairs it with its prepare by frame ID
+//     (PrepareFifo), and records it on the mod's own command list for that eye's context, with the
+//     eye's captured image as presentColor and the mod's texture as the output. The recorded list
+//     runs at that eye's capture (FrameCapture.cpp Submit), on the present queue after the copy;
+//   - keeps the proxy in passthrough (no made frame on the desktop, one present per game frame),
+//     and shows each eye's made frame through the XR loop between that eye's real images
+//     (render/FsrFrameGen.h Pacer: the headset's rate is never lowered or capped).
+// Each context only ever sees its own eye's frames, so it interpolates between them only.
+//
+// Why the made frame is not taken from the proxy: AMD's proxy keeps ONE sequence of presents for
+// one swapchain (one FG context registered with it, one pacing thread), and in VR every image goes
+// to the headset, not the desktop; the proxy would present L-made, L, R-made, R to the window and
+// pace them as one stream. The generation itself (the game's context, its prepare, its dispatch
+// call and frame ID) is the game's; only where it runs and where it goes is the mod's.
+//
+// AMD's provider (ffx_provider_framegeneration.cpp, SDK v1.1.4, MIT): the prepare's outputs are
+// double-buffered by a toggle flipped at each prepare CALL, and the FG dispatch reads the newest.
+// So per context, the dispatch must be RECORDED after its prepare and before the next one: the
+// game's own present-time call gives exactly that order (it holds its lock around both), and
+// recording there (not on the headset's thread later) keeps it.
+//
+// No Windows or D3D12 code here: tests/game_fg_selftest.cpp checks it.
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "render/FrameGenPolicy.h"
+#include "render/FsrFrameGen.h"
+
+namespace tsv::gamefg {
+
+inline constexpr const wchar_t* kSwitchFile = L"game_fg.txt";
+
+// --- The switch ------------------------------------------------------------------------------
+
+struct Settings {
+    bool there = false;
+    bool debug = false;      // debug=1: AMD's tear lines and reset marks on the made frames
+    bool debugView = false;  // debug_view=1: AMD's debug view in the made frames
+};
+
+inline Settings Parse(bool there, const std::string& text) {
+    const fsrfg::Settings words = fsrfg::Parse(there, text);
+    Settings s;
+    s.there = there;
+    s.debug = words.debug;
+    s.debugView = words.debugView;
+    return s;
+}
+
+// --- What the mod does with the game's frame generation in VR ---------------------------------
+
+enum class Mode {
+    Flat,     // not in VR: the game's frame generation as it is
+    HoldOff,  // in VR, kept in passthrough (no made frames), the reason in HoldWhy
+    Route,    // in VR, per eye: the twin made, prepares and dispatches routed
+};
+
+enum class HoldWhy {
+    None,
+    NoSwitch,      // game_fg.txt is not there
+    NotNative,     // native stereo `on` did not run at start (alternating eyes: see below)
+    NoPerEye,      // FSR per eye is not on (upscale.txt `fsr per_eye`): no eye routing
+    NoTwin,        // the right eye's FG context was not made
+    NoGameContext, // the game's FG context was not seen made through the watch
+};
+
+struct ModeIn {
+    bool vr = false;
+    bool switchOn = false;
+    bool native = false;   // native stereo `on` at start
+    bool perEye = false;   // FSR per eye at start (the eye routing of the game's renders)
+    bool gameContext = false;
+    bool twin = false;
+};
+
+// Alternating eyes (AER, stereo_on.txt without native stereo): each game frame is ONE eye, the
+// next the other, and the game's one FSR history already blends them; a per-eye made frame would
+// fall between an eye's images two game frames apart, while the other eye shows a stale image:
+// it is held off there (the reason logged), and native stereo is the way to the game's FG in VR.
+inline Mode Choose(const ModeIn& in, HoldWhy* why) {
+    HoldWhy w = HoldWhy::None;
+    Mode m = Mode::Route;
+    if (!in.vr) {
+        m = Mode::Flat;
+    } else if (!in.switchOn) {
+        w = HoldWhy::NoSwitch;
+    } else if (!in.native) {
+        w = HoldWhy::NotNative;
+    } else if (!in.perEye) {
+        w = HoldWhy::NoPerEye;
+    } else if (!in.gameContext) {
+        w = HoldWhy::NoGameContext;
+    } else if (!in.twin) {
+        w = HoldWhy::NoTwin;
+    }
+    if (w != HoldWhy::None) m = Mode::HoldOff;
+    if (why) *why = w;
+    return m;
+}
+
+inline const char* HoldText(HoldWhy w) {
+    switch (w) {
+        case HoldWhy::None: return "";
+        case HoldWhy::NoSwitch: return "game_fg.txt is not there";
+        case HoldWhy::NotNative:
+            return "native stereo `on` is not running (alternating eyes: each game frame is one eye, so the game's "
+                   "frame generation would make frames between the eyes)";
+        case HoldWhy::NoPerEye: return "FSR per eye is not on (upscale.txt `fsr per_eye`): the renders' eyes are not routed";
+        case HoldWhy::NoTwin: return "the right eye's frame-generation context was not made";
+        case HoldWhy::NoGameContext: return "the game's frame-generation context was not seen made";
+    }
+    return "";
+}
+
+// --- The configure calls in Route ----------------------------------------------------------------
+
+// The game's flags with the switch's debug words (the game's context gets them through its own
+// configure copy too, so both eyes show the same marks).
+inline uint32_t DebugFlags(uint32_t flags, const Settings& s) {
+    uint32_t f = flags & ~fsrfg::kFlagNoSwapchainNotify;
+    if (s.debug) f |= fsrfg::kFlagDebugTearLines | fsrfg::kFlagDebugResetIndicators;
+    if (s.debugView) f |= fsrfg::kFlagDebugView;
+    return f;
+}
+
+// The game's context: as the hold-off sends it (frame generation false: the proxy in passthrough,
+// one present per game frame), with no HUD-less colour: the mod's generation reads the eye's own
+// captured image (presentColor), not a game texture that the next render overwrites.
+inline framegen::ConfigureDescFrameGen GameCopy(const framegen::ConfigureDescFrameGen& d, const Settings& s) {
+    framegen::ConfigureDescFrameGen copy = framegen::HeldOff(d);
+    copy.hudLessColor = ffx::Resource{};
+    copy.flags = DebugFlags(d.flags, s);
+    return copy;
+}
+
+// The twin's: no swapchain, no callbacks (AMD: FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY,
+// "only run frame interpolation and not modify the swapchain"), generation on, the game's flags
+// (AMD's debug ones) and frame ID; the debug words add AMD's tear lines / debug view.
+inline framegen::ConfigureDescFrameGen TwinCopy(const framegen::ConfigureDescFrameGen& d, const Settings& s) {
+    framegen::ConfigureDescFrameGen c{};
+    c.header.type = framegen::kConfigureFrameGen;
+    c.header.next = nullptr;
+    c.frameGenerationEnabled = 1;
+    c.flags = DebugFlags(d.flags, s) | fsrfg::kFlagNoSwapchainNotify;
+    c.frameID = d.frameID;
+    return c;
+}
+
+// --- Pairing the present-time dispatch with its prepare ----------------------------------------
+
+struct Prepared {
+    int eye = 0;
+    uint64_t frameId = 0;
+    bool reset = false;  // the eye's history starts over (upscale::EyeRouter: fresh, stale, a cut)
+};
+
+// The routed prepares waiting for their dispatch, oldest first. The game's dispatch carries the
+// frame ID of the prepare before it; a prepare whose dispatch never came is dropped when a newer
+// one is taken (counted), and the queue is bounded.
+class PrepareFifo {
+public:
+    static constexpr size_t kMax = 8;
+
+    void Push(const Prepared& p) {
+        if (n_ == kMax) {
+            Erase(1);
+            ++dropped_;
+        }
+        q_[n_++] = p;
+    }
+
+    // The oldest with this frame ID; those before it are dropped. False: none has it.
+    bool Pop(uint64_t frameId, Prepared* out) {
+        for (size_t i = 0; i < n_; ++i) {
+            if (q_[i].frameId == frameId) {
+                if (out) *out = q_[i];
+                dropped_ += static_cast<uint32_t>(i);
+                Erase(i + 1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void Clear() { n_ = 0; }
+    size_t Size() const { return n_; }
+    uint32_t TakeDropped() {
+        const uint32_t d = dropped_;
+        dropped_ = 0;
+        return d;
+    }
+
+private:
+    void Erase(size_t count) {
+        for (size_t i = count; i < n_; ++i) q_[i - count] = q_[i];
+        n_ -= count;
+    }
+    Prepared q_[kMax]{};
+    size_t n_ = 0;
+    uint32_t dropped_ = 0;
+};
+
+// --- Each eye's made frames: a ring of entries ----------------------------------------------------
+//
+// An entry is recorded at the game's dispatch (its FG list, waiting for the eye's image), then
+// taken by that eye's capture (the image copied in, the list run), then shown. The capture takes
+// the newest recorded entry; older recorded ones were never run (their capture never came), so
+// the eye's next generation starts over (reset).
+
+inline constexpr uint32_t kRing = 4;
+
+enum class EntryState : uint8_t { Free, Recorded, Submitted };
+
+struct RingState {
+    EntryState state[kRing] = {};
+    uint64_t ticket[kRing] = {};
+    uint64_t next = 0;  // the last ticket given
+};
+
+// A free entry for a new recording: not waiting for its capture, not one of the two newest
+// submitted (the headset may still show them), and `usable` (its GPU work done, not being
+// recorded now); the oldest such. -1 when none.
+inline int PickFree(const RingState& r, const bool usable[kRing]) {
+    uint64_t newest = 0, second = 0;
+    for (uint32_t i = 0; i < kRing; ++i) {
+        if (r.state[i] != EntryState::Submitted) continue;
+        if (r.ticket[i] > newest) {
+            second = newest;
+            newest = r.ticket[i];
+        } else if (r.ticket[i] > second) {
+            second = r.ticket[i];
+        }
+    }
+    int best = -1;
+    for (uint32_t i = 0; i < kRing; ++i) {
+        if (!usable[i] || r.state[i] == EntryState::Recorded) continue;
+        if (r.state[i] == EntryState::Submitted && (r.ticket[i] == newest || r.ticket[i] == second)) continue;
+        if (best < 0 || r.ticket[i] < r.ticket[best]) best = static_cast<int>(i);
+    }
+    return best;
+}
+
+// The capture of the eye's image: the newest recorded entry (-1: none). `stale` counts the older
+// recorded ones, which are freed (never run: their eye's next generation resets).
+inline int TakeForCapture(RingState& r, uint32_t* stale) {
+    int best = -1;
+    for (uint32_t i = 0; i < kRing; ++i) {
+        if (r.state[i] != EntryState::Recorded) continue;
+        if (best < 0 || r.ticket[i] > r.ticket[best]) best = static_cast<int>(i);
+    }
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < kRing; ++i) {
+        if (static_cast<int>(i) != best && r.state[i] == EntryState::Recorded) {
+            r.state[i] = EntryState::Free;
+            ++n;
+        }
+    }
+    if (best >= 0) r.state[best] = EntryState::Submitted;
+    if (stale) *stale = n;
+    return best;
+}
+
+// The entry holding a ticket that was submitted (-1: gone or never run).
+inline int FindSubmitted(const RingState& r, uint64_t ticket) {
+    if (!ticket) return -1;
+    for (uint32_t i = 0; i < kRing; ++i) {
+        if (r.state[i] == EntryState::Submitted && r.ticket[i] == ticket) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+}  // namespace tsv::gamefg

@@ -419,6 +419,15 @@ void TestGraphics() {
     Check("graphics: no V-Sync or frame generation in VR", ValueOf(forced, L"VSync") == 0 &&
                                                                ValueOf(forced, L"FrameGen") == 0 &&
                                                                ValueOf(forced, L"DLSSG") == 0);
+    // game-fg: the game's frame generation in VR where the mod runs it per eye; DLSS's never.
+    const Values perEye = GraphicsValues(p, true, false, VrAa::FsrNative, true);
+    Check("graphics: game-fg, the game's frame generation per eye in VR", ValueOf(perEye, L"FrameGen") == 1 &&
+                                                                              ValueOf(perEye, L"DLSSG") == 0 &&
+                                                                              ValueOf(perEye, L"VSync") == 0);
+    Profile unticked = p;
+    unticked.frameGen = false;
+    Check("graphics: game-fg, unticked stays off", ValueOf(GraphicsValues(unticked, true, false, VrAa::FsrNative, true),
+                                                           L"FrameGen") == 0);
     const Values flat = GraphicsValues(p, false);
     Check("graphics: but flat, they can be on", ValueOf(flat, L"VSync") == 1 && ValueOf(flat, L"FrameGen") == 1 &&
                                                     ValueOf(flat, L"DLSSG") == 1);
@@ -916,15 +925,16 @@ void TestNoModWrites(const char* root) {
     // (the owner, 2026-12-12).
     // 2026-12-14 (the owner): the VR Frame generation box (fsr_framegen.txt) and the VR upscaling
     // pick (vr_aa.txt) on the Graphics page too.
-    Check("no writes: five player's picks, resolution, thumb_rest, native_stereo, fsr_framegen, vr_aa",
-          PlayerPickFiles().size() == 5 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
+    // game-fg: the VR Frame gen box is the game's own FrameGen now, so fsr_framegen.txt left the list.
+    Check("no writes: four player's picks, resolution, thumb_rest, native_stereo, vr_aa",
+          PlayerPickFiles().size() == 4 && LowerName(PlayerPickFiles()[0].file) == L"resolution.txt" &&
               LowerName(PlayerPickFiles()[1].file) == L"thumb_rest.txt" &&
               LowerName(PlayerPickFiles()[2].file) == L"native_stereo.txt" &&
-              LowerName(PlayerPickFiles()[3].file) == L"fsr_framegen.txt" &&
-              LowerName(PlayerPickFiles()[4].file) == L"vr_aa.txt" &&
+              LowerName(PlayerPickFiles()[3].file) == L"vr_aa.txt" &&
               LauncherMayWrite(L"C:\\Game\\resolution.txt") && LauncherMayWrite(L"C:\\Game\\RESOLUTION.TXT") &&
               LauncherMayWrite(L"C:\\Game\\thumb_rest.txt") && LauncherMayWrite(L"C:\\Game\\native_stereo.txt") &&
-              LauncherMayWrite(L"C:\\Game\\fsr_framegen.txt") && LauncherMayWrite(L"C:\\Game\\vr_aa.txt"));
+              !LauncherMayWrite(L"C:\\Game\\fsr_framegen.txt") && !LauncherMayWrite(L"C:\\Game\\game_fg.txt") &&
+              LauncherMayWrite(L"C:\\Game\\vr_aa.txt"));
     Check("no writes: not fsr_framegen.txt or vr_aa.txt set aside",
           !LauncherMayWrite(L"C:\\Game\\fsr_framegen.txt.off") && !LauncherMayWrite(L"C:\\Game\\vr_aa.txt.off"));
     // The Graphics page (the owner, 2026-12-14): Headset and Scale first with what they do; the
@@ -956,8 +966,9 @@ void TestNoModWrites(const char* root) {
                                                         !FsrFrameGenAvailable(true, VrAa::Dlss));
     Check("vr frame gen: the automatic choice with native stereo allows it",
           FsrFrameGenAvailable(true, ChooseVrAa(true, true, GpuKind::NvidiaRtx, false).aa));
-    Check("vr frame gen: the test tube and the eye-mixing tip", std::wstring(kFrameGenVrLabel).find(L"\U0001F9EA") == 0 &&
-                                                                    std::wstring(kFrameGenVrTip).find(L"mixes the eyes") != std::wstring::npos);
+    Check("vr frame gen: the test tube, the game's per eye", std::wstring(kFrameGenVrLabel).find(L"\U0001F9EA") == 0 &&
+                                                                 std::wstring(kFrameGenVrLabel).find(L"the game's, per eye") != std::wstring::npos &&
+                                                                 std::wstring(kFrameGenVrTip).find(L"never lowered") != std::wstring::npos);
     Check("no writes: not native_stereo.txt set aside", !LauncherMayWrite(L"C:\\Game\\native_stereo.txt.off"));
     // The Native stereo pick (Graphics, 2026-12-12): marked experimental, with the SMAA note, and
     // each choice reads back as itself.
@@ -1589,6 +1600,10 @@ void TestGuardAndHeadset() {
     Check("own in VR: frame generation off, the rest kept", ValueOf(ownFg, L"FrameGen") == 0 &&
                                                                 ValueOf(ownFg, L"DLSSG") == 0 &&
                                                                 ValueOf(ownFg, L"VSync") == 1);
+    Values ownKept = {{L"FrameGen", 1}, {L"DLSSG", 1}};
+    FrameGenForVr(&ownKept, true);  // game-fg
+    Check("own in VR: game-fg keeps FSR frame generation, never DLSS's", ValueOf(ownKept, L"FrameGen") == 1 &&
+                                                                         ValueOf(ownKept, L"DLSSG") == 0);
     Values ownNone = {{L"AA", 1}};
     FrameGenOffForVr(&ownNone);
     Check("own in VR: frame generation off when not kept", ValueOf(ownNone, L"FrameGen") == 0 && ownNone.size() == 3);

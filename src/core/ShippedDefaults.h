@@ -232,6 +232,9 @@ inline const std::vector<Default>& All() {
         {L"game_depth.txt", ""},
         {L"steady_render.txt", "1 2\n"},
         {L"upscale.txt", "sharpen 0.6\n"},
+        // game-fg (2026-12-14, render/GameFrameGen.h): the game's own frame generation per eye in VR,
+        // when it is ON in the game's menu (or the launcher's VR Frame gen box); not headset-tested yet.
+        {L"game_fg.txt", ""},
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
         // Native stereo's own profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): used
         // only while native stereo's pairs run; alternate eyes keep foliage.txt's and

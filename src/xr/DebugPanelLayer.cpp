@@ -376,6 +376,7 @@ dp::Status Gather(const Frame& frame, uint64_t nowUs) {
     s.dlssg = game.dlssg;
     s.frameGenHeld = game.frameGenHeld;
     s.frameGenLeftAlone = game.frameGenLeftAlone;
+    s.frameGenPerEye = game.frameGenPerEye;  // game-fg
     s.provider = game.provider;
     s.renderWidth = game.renderWidth;
     s.renderHeight = game.renderHeight;
