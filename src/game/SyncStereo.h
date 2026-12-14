@@ -1067,6 +1067,21 @@ inline constexpr uint32_t kCascadeListLoop = 0x5A07C0;      // mov rbp, [r13 + r
 inline constexpr uint32_t kCascadeSubmit = 0x5A07D0;        // test al, al (hook; rbp = cascade)
 inline constexpr uint32_t kCascadeWanted = 0x64CB50;
 inline constexpr uint32_t kSunView = 0x33B2E80;
+// fix/ns-hang-jobs (2026-12-14) [static + minidump]: leaving a cascade off the list (above) is
+// not enough. The list only prepares its draw object [cascade+0xE8] (the per-draw table at
+// +0x13B0); the cascade is drawn by another path that tests only the object's byte +0x18, still
+// set by the left render: +0x644EF8 (and +0x6452D5) call +0x641210(cascade), which opens a
+// context (+0x4DA5E0) with the callback +0x652A00, whose jobs (+0x647B70 -> +0x647950 ->
+// +0x9B6030) read the table. Unprepared, it is null: the jobs faulted at +0x9B60DA
+// (mov rcx, [r8 + rcx + 8], rcx = 0) on two JobWorker threads, their contexts never closed and
+// step 46 waited forever (jobs made 35, done 7 in the dump; the owner's hang, 2026-12-14
+// 10:17:16, the first pair after shadow_maps=left was added live). So a cascade left off the
+// list in the second render is not drawn either: at +0x641210's entry (rcx = the cascade) the
+// hook returns at once (rip = its own ret, nothing pushed yet), as the game's own callers do
+// for a cascade with no draw object.
+inline constexpr uint32_t kCascadeDraw = 0x641210;     // (cascade, ...): opens its draw (hook)
+inline constexpr uint32_t kCascadeDrawRet = 0x6413A0;  // its ret
+inline constexpr uint32_t kCascadeDrawCallers[] = {0x644F6A, 0x645612, 0x645751, 0x645873};
 inline constexpr uint32_t kShadowViews[] = {0x33B2E80, 0x33C8370, 0x33B2C50, 0x33C8580};
 inline constexpr int kShadowViewCount = static_cast<int>(std::size(kShadowViews));
 inline constexpr Piece kCascadePieces[] = {
@@ -1078,6 +1093,9 @@ inline constexpr Piece kCascadePieces[] = {
     {kCascadeWanted,
      "48 83 B9 E8 00 00 00 00 75 03 32 C0 C3 48 8B 81 E0 00 00 00 0F B6 80 B4 19 00 00 C3"},
     {kCascadeFit, "40 55 53 56 41 55 41 57 48 8D AC 24 90 FE FF FF"},
+    // fix/ns-hang-jobs: the cascade's draw, its entry and its ret.
+    {kCascadeDraw, "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 40"},
+    {kCascadeDrawRet - 6, "48 83 C4 40 41 5E C3"},
 };
 
 template <typename Fetch>
@@ -1091,6 +1109,9 @@ bool CheckCascades(Fetch&& fetch) {
             RelTarget(at + 10, 1, 5, fetch) != kCascadeFit) {
             return false;
         }
+    }
+    for (const uint32_t at : kCascadeDrawCallers) {  // fix/ns-hang-jobs: its callers
+        if (RelTarget(at, 1, 5, fetch) != kCascadeDraw) return false;
     }
     return RelTarget(kCascadeFitDone, 3, 7, fetch) == kShadowManager &&
            RelTarget(kCascadeFitDone + 7, 1, 5, fetch) == kShadowManagerUpdate &&
@@ -1288,6 +1309,28 @@ int RestoreCascades(const CascadeShot& left, const CascadeShot& now, Write&& wri
 inline bool KeepsLeftMap(uintptr_t base, uintptr_t cascadeView) {
     return cascadeView != 0 && cascadeView == base + kSunView;
 }
+
+// fix/ns-hang-jobs: the cascades this second render left off the list (kCascadeSubmit), whose
+// draw (kCascadeDraw) it then skips. A render has at most a few dozen; more than kMost are
+// drawn (and counted as not kept), never skipped without being left off.
+struct KeptCascades {
+    static constexpr int kMost = 64;
+    uintptr_t at[kMost] = {};
+    int count = 0;
+    void Clear() { count = 0; }
+    bool Add(uintptr_t cascade) {
+        if (Has(cascade)) return true;
+        if (cascade == 0 || count >= kMost) return false;
+        at[count++] = cascade;
+        return true;
+    }
+    bool Has(uintptr_t cascade) const {
+        for (int i = 0; i < count; ++i) {
+            if (at[i] == cascade) return true;
+        }
+        return false;
+    }
+};
 
 // The clock's floats the second render freezes (as the frozen tick does), by index of 4 bytes
 // in +0x149EDF0 (Clock_Update +0x56EE80): [0] real dt, [2] game dt, [6], [10] = [12] x [0]

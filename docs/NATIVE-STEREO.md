@@ -2253,6 +2253,40 @@ layers ramp in at the view's pace, so turn the head after each change.
 Send `tsushimavr.log`: `stereo profile:` lines, `B13 10 s:` (pairs/s, the GPU's ms an image,
 held back by), `foliage: probe:` (the ring and ranges), `shadows: scale=`.
 
+## The hang of 2026-12-14 10:17 and the hang guard (fix/ns-hang-jobs)
+
+**What happened.** `shadow_maps=left` was added live during the pause menu (10:16:35). The first
+pair after the menu closed (10:17:16) never finished: `B12-C HANG ... in its call 46 jobs`, then
+the game crashed at 10:18:40. It was the first time `shadow_maps=left` ran a pair.
+
+**The evidence (both minidumps, read from copies).** Two JobWorker threads faulted at the same
+place, `+0x9B60DA` (`mov rcx, [r8 + rcx + 8]` with `rcx = 0`; reads of 0x75C88 and 0x56688). The
+stack of the first: `+0x9B6030` called from `+0x647A63` (in `+0x647950`), run by the job runner
+`+0x4DAC02` / `+0x57712A` / `+0x577303`. The objects being drawn were the sun view's cascades 2
+and 1 (their draw objects `[cascade+0xE8]`). The game's thread waited in step 46 (`+0x4DBB09`,
+the scheduler's condition variable): jobs made 35, jobs done 7. The faulting threads sat in the
+unhandled-exception path (the mod's dump, then Windows' dump), so their contexts never closed.
+
+**The root cause.** `shadow_maps=left` left the sun's cascades off frame view's list
+(`+0x5A07D0`), so their draw objects were not prepared in the second render (the per-draw
+table at `+0x13B0` stays null). But the cascades are drawn by another path, which tests only the
+draw object's byte `+0x18`, still set by the left render: `+0x644EF8` / `+0x6452D5` ->
+`+0x641210(cascade)` opens a context with the callback `+0x652A00`, whose jobs
+(`+0x647B70` -> `+0x647950` -> `+0x9B6030`) read the null table. Not FSR per eye, not the load.
+
+**The fix.** A cascade left off the list in the second render is not drawn either: a hook at
+`+0x641210`'s entry returns at once (its own `ret`, `+0x6413A0`) for the cascades that render
+kept, as the game's callers do for a cascade with no draw object. The three hooks (fits, list,
+draw) are made all or none. The 10 s line says `sun maps left (N cascades not drawn again, N of
+their draws skipped, ...)`.
+
+**The hang guard, the whole run.** A second render still running at 10 s: `HANG GUARD: ...
+FALLING BACK to alternating eyes (AER) for the rest of this run`, and the debug panel shows
+`NATIVE STEREO HUNG`; if it returns, `HANG GUARD: the hung second render returned ...`. Still
+running at 60 s: it cannot return (the game's thread is inside the game's own wait), so
+`native_stereo_failed.txt` is written for the next start and the game is closed with the player
+told (`NATIVE STEREO FAILED`), as `Fail` does.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from

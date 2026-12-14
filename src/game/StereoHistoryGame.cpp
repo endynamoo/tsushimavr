@@ -254,6 +254,7 @@ void HangWatch() {
     uint64_t since = 0;
     uint64_t runsAt = 0;
     uint64_t lastLog = 0;
+    bool fellBack = false, bailedOut = false;  // fix/ns-hang-jobs: the hang guard (once a run)
     for (;;) {
         Sleep(250);
         const uint64_t now = GetTickCount64();
@@ -267,6 +268,15 @@ void HangWatch() {
         if (since == 0) since = now;
         if (!Hung(since, now)) continue;
         const uint64_t ms = now - since;
+        // fix/ns-hang-jobs: the hang guard, the whole run (StereoHistory.h HangGuardStep).
+        const HangStep step = HangGuardStep(ms, fellBack, bailedOut);
+        if (step == HangStep::FallBack) {
+            fellBack = true;
+            syncstereo::HangFallBack(ms, ::tsv::syncstereo::SecondRenderStep());
+        } else if (step == HangStep::BailOut) {
+            fellBack = bailedOut = true;
+            syncstereo::HangBailOut(ms, ::tsv::syncstereo::SecondRenderStep());
+        }
         uint64_t worst = g_worstHangMs.load(std::memory_order_relaxed);
         if (ms > worst) g_worstHangMs.store(ms, std::memory_order_relaxed);
         if (lastLog == 0 || now - lastLog >= kHangLogEveryMs) {
@@ -278,7 +288,8 @@ void HangWatch() {
                 static_cast<unsigned long long>(runs),
                 g_hangGuard.load() ? 1 : 0,
                 g_hangGuard.load() ? "the crash guard is kept, the next start will know"
-                                   : "the crash guard is only there in the first stretch");
+                                   : "the crash guard is only there in the first stretch, the "
+                                     "hang guard (AER at 10 s, closed at 60 s) the whole run");
             LogFlush();
         }
     }

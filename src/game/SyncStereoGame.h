@@ -60,6 +60,12 @@ bool InSecondRender();
 // The name of the second render's call running now (any thread; "" when none): the hang
 // watch's line names it (B13).
 const char* SecondRenderStep();
+// fix/ns-hang-jobs: the hang guard (the hang watch's thread, StereoHistory.h HangGuardStep).
+// HangFallBack: no second render starts again this run (AER from when the hung one returns),
+// told in the log and the debug panel. HangBailOut: it never returned: falls back, writes
+// native_stereo_failed.txt for the next start and closes the game, the player told. Once each.
+void HangFallBack(uint64_t ms, const char* step);
+void HangBailOut(uint64_t ms, const char* step);
 void NoteSecondRenderPose();
 
 // FSR per eye (upscale.txt `fsr per_eye`, render/UpscaleGame.cpp, docs/UPSCALE.md). `on` while
