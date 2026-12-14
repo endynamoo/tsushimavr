@@ -56,6 +56,8 @@ inline const std::vector<Default>& All() {
         // Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6; the owner, 2026-12-09: the system now).
         {L"head_view.txt", "on\n"},
         {L"blade_wipe.txt", ""},
+        // forearm-twist (2026-12-14, ForearmTwist.h): the hand's roll spread along the forearm.
+        {L"forearm_twist.txt", ""},
         {L"physical_sword.txt", ""},
         {L"tanto.txt", ""},
         {L"tanto_impale.txt", ""},

@@ -1361,7 +1361,7 @@ const std::vector<std::string> kControlBefore = {
     "dismount_draw.txt", "horse_sword.txt", "ride_steer.txt", "horse_gaze_steer.txt", "no_horse_straight.txt",
     "no_horse_turn.txt", "riding_hide.txt", "no_thatch_hide.txt", "no_thatch_hop.txt", "no_roll_release.txt",
     "no_move_view.txt", "no_climb_release.txt", "no_riding_upright.txt", "no_square.txt", "no_reach_buffer.txt",
-    "no_upright.txt", "no_body_turn.txt", "body_test.txt", "no_jin_arms.txt", "elbow_lift.txt", "hand_offset.txt",
+    "no_upright.txt", "no_body_turn.txt", "body_test.txt", "no_jin_arms.txt", "forearm_twist.txt", "elbow_lift.txt", "hand_offset.txt",
     "reach.txt", "stereo_on.txt", "no_cutscene_pov.txt", "cutscene_pov.txt", "cutscene_dof.txt", "view_near.txt",
     "cutsceneskip::ReadSettings(dir)", "skipseek::ReadSwitch(dir)", "skipprobe::ReadSwitch(dir)",
     "seamless::ReadSwitch(dir)", "mainmenu::ReadSwitch(dir)", "occupation::ReadSwitch(dir)",

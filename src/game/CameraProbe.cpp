@@ -139,6 +139,7 @@
 #include "game/HeroRig.h"
 #include "game/HiltAnchor.h"
 #include "game/NativeArms.h"
+#include "game/ForearmTwist.h"  // forearm-twist
 #include "game/NativeSpine.h"
 #include "game/NativeClimb.h"
 #include "game/NativeFinisher.h"
@@ -1247,6 +1248,15 @@ std::atomic<float> g_upright{0.0f};
 std::atomic<float> g_palmLength{2.0f};  // grip to wrist along the hand, cm
 std::atomic<float> g_liftStart{25.0f};  // wrist bend in degrees (elbow_lift.txt)
 std::atomic<float> g_liftFull{80.0f};
+// forearm-twist (ForearmTwist.h, forearm_twist.txt): the hand's roll about the forearm spread
+// along the arm instead of all at the wrist. The last split per arm, in degrees (total, upper
+// arm, forearm, wrist), and the largest total since the last log line, for the 10 s log.
+std::atomic<bool> g_forearmTwist{false};
+std::atomic<float> g_twistSplit[2][4]{};
+std::atomic<float> g_twistMost[2]{};
+std::atomic<int> g_twistPosed[2]{};
+forearmtwist::Memory g_twistMemory[2];         // play (PoseArmSafely)
+forearmtwist::Memory g_cutsceneTwistMemory[2];  // cutscenes (PoseCutsceneArmSafely)
 std::atomic<float> g_palmDepth{3.0f};   // grip to wrist toward the back of the hand, cm
 
 // What the skeleton hook needs to put Jin's hands on the controllers. Positions are
@@ -1627,6 +1637,22 @@ bool PoseArmSafely(float* joints, uint32_t count, int side,
     __try {
         if (!nativearms::PoseArm(joints, count, side, target, guide, lift)) {
             return false;
+        }
+        // forearm-twist: spread the hand's roll along the arm (the hand block stays as posed).
+        if (g_forearmTwist.load(std::memory_order_relaxed)) {
+            forearmtwist::Split split;
+            if (forearmtwist::Apply(joints, count, side, forearmtwist::Settings{},
+                                    &g_twistMemory[side], GetTickCount64(), &split)) {
+                const float values[4] = {split.total, split.upper, split.forearm, split.wrist};
+                for (int k = 0; k < 4; ++k) {
+                    g_twistSplit[side][k].store(values[k] * 57.2957795f, std::memory_order_relaxed);
+                }
+                const float most = std::fabs(split.total) * 57.2957795f;
+                if (most > g_twistMost[side].load(std::memory_order_relaxed)) {
+                    g_twistMost[side].store(most, std::memory_order_relaxed);
+                }
+                g_twistPosed[side].fetch_add(1, std::memory_order_relaxed);
+            }
         }
         const float* hand = joints + nativearms::kArms[side].hand * 16;
         const float* fore = joints + nativearms::kArms[side].forearm * 16;
@@ -12752,6 +12778,27 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             frame.valid[0] ? 1 : 0, frame.valid[1] ? 1 : 0, posed[0], posed[1], error[0],
             error[1], lift[0] * 100.0f, lift[1] * 100.0f, sinceCamera, g_cameraEye.load(std::memory_order_relaxed));
     }
+    // forearm-twist: every 10 s, how the hand's roll about the forearm was spread per arm.
+    static std::atomic<uint64_t> twistLog{0};
+    uint64_t lastTwist = twistLog.load(std::memory_order_relaxed);
+    if (g_forearmTwist.load(std::memory_order_relaxed) && now - lastTwist >= 10000 &&
+        twistLog.compare_exchange_strong(lastTwist, now)) {
+        float v[2][4];
+        int poses[2];
+        float most[2];
+        for (int side = 0; side < 2; ++side) {
+            for (int k = 0; k < 4; ++k) {
+                v[side][k] = g_twistSplit[side][k].load(std::memory_order_relaxed);
+            }
+            poses[side] = g_twistPosed[side].exchange(0, std::memory_order_relaxed);
+            most[side] = g_twistMost[side].exchange(0.0f, std::memory_order_relaxed);
+        }
+        Log("forearm twist: left total=%.0f upper arm=%.0f forearm=%.0f wrist=%.0f deg (most %.0f, "
+            "%d poses); right total=%.0f upper arm=%.0f forearm=%.0f wrist=%.0f deg (most %.0f, "
+            "%d poses)",
+            v[0][0], v[0][1], v[0][2], v[0][3], most[0], poses[0], v[1][0], v[1][1], v[1][2],
+            v[1][3], most[1], poses[1]);
+    }
     return draw;
 }
 
@@ -14899,7 +14946,15 @@ bool PoseCutsceneArmSafely(uintptr_t joints, uint32_t count, int side,
                            const nativearms::HandTarget& target,
                            const nativearms::ElbowGuide& guide) {
     __try {
-        return nativearms::PoseArm(reinterpret_cast<float*>(joints), count, side, target, guide);
+        if (!nativearms::PoseArm(reinterpret_cast<float*>(joints), count, side, target, guide)) {
+            return false;
+        }
+        if (g_forearmTwist.load(std::memory_order_relaxed)) {  // forearm-twist
+            forearmtwist::Apply(reinterpret_cast<float*>(joints), count, side,
+                                forearmtwist::Settings{}, &g_cutsceneTwistMemory[side],
+                                GetTickCount64(), nullptr);
+        }
+        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -26570,6 +26625,14 @@ void ControlThread() {
         const bool arms = !switches::SwitchOn(g_dir, L"no_jin_arms.txt");
         if (g_jinArms.exchange(arms) != arms) {
             Log("arms: %s", arms ? "follow the controllers" : "follow the game");
+        }
+        // forearm_twist.txt (forearm-twist, ForearmTwist.h): the hand's roll about the forearm
+        // is spread along the forearm and a little up the arm; without it, all at the wrist.
+        const bool twistOn = switches::SwitchOn(g_dir, L"forearm_twist.txt");
+        if (g_forearmTwist.exchange(twistOn) != twistOn) {
+            Log("arms: forearm twist %s (the hand's roll %s)", twistOn ? "on" : "off",
+                twistOn ? "spread along the forearm, a tenth up the arm, the wrist at most 85 deg"
+                        : "all at the wrist");
         }
         // elbow_lift.txt: "<start> <full>" degrees of wrist bend for the elbow lift.
         {

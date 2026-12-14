@@ -135,6 +135,7 @@ removes all of these files.
 | `auto_calibrate.txt` | on | Auto calibration | - |
 | `reach.txt` | numbers | Reach scale (0.75 to 1.3; default 1) | - |
 | `hand_offset.txt` | numbers | Controller to wrist: length, depth (cm) (-30 to 30, -30 to 30; default 2 3) | - |
+| `forearm_twist.txt` | on | Forearms turn with your wrists (no twisted wrist when you roll a hand) | empty file |
 | `elbow_lift.txt` | numbers | Wrist bend that starts and ends the elbow lift (deg) (0 to 180, 0 to 180; default 25 80) | - |
 
 ## Movement
