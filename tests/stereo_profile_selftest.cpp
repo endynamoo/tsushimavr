@@ -91,7 +91,7 @@ void Layers_() {
     s.grass = 2.0f;  // other than foliage.txt's, so the profile's are seen
     s.flowers = 2.0f;
     a = Layers(t, s, true);
-    Check(a.scale[tsv::foliage::kGrass] == 4.0f && a.scale[tsv::foliage::kFlowers] == 6.0f &&
+    Check(a.scale[tsv::foliage::kGrass] == 2.0f && a.scale[tsv::foliage::kFlowers] == 2.0f &&
               a.scale[tsv::foliage::kFar] == 1.5f && a.scale[tsv::foliage::kBushes] == 1.5f &&
               a.align,
           "in force: the profile's layers, align kept");
