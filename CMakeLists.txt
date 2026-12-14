@@ -136,6 +136,7 @@ add_library(tsushimavr SHARED
     src/game/TrainingYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
+    src/game/JutsuLoadoutGame.cpp
     src/game/GenjutsuGame.cpp
     src/game/KiGame.cpp
     src/game/SneakNotice.cpp
@@ -164,6 +165,7 @@ add_library(tsushimavr SHARED
     src/xr/ViGEmGamepad.cpp
     src/platform/Probe.cpp
     src/debug/DebugTools.cpp
+    src/debug/WideGlyphs.cpp
     src/platform/CrashGuard.cpp
     src/platform/ExitGuard.cpp
     src/platform/DriverStack.cpp
@@ -3598,6 +3600,11 @@ tsv_selftest(ki_selftest)
 # grace, the killer's judgement, the swap's geometry, the blink, the sign and the cost.
 #   build\bin\genjutsu_selftest.exe
 tsv_selftest(genjutsu_selftest)
+# The jutsu loadout (src/game/JutsuLoadout.h): jutsu_loadout.txt, the first-run loadout, the gate,
+# equip and take off, the secret found, the record, the signs in words and the VR menu's Jutsu
+# page; the panels' UTF-8 letters (src/debug/DebugPanel.h).
+#   build\bin\jutsu_loadout_selftest.exe
+tsv_selftest(jutsu_loadout_selftest)
 # xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe

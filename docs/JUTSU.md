@@ -409,6 +409,31 @@ longer (only the heal is more).
   hand_signs.txt, as today.
 - `infinite_resolve.txt` makes them free, as Ghost Host does.
 
+### 2.4b The jutsu loadout (2026-12-14, `JutsuLoadout.h`)
+
+The owner: "I do want to change that system where the jutsus are something that you can equip from
+the VR menu, so you can kind of create your own samurai jutsu setup."
+
+- The in-game VR menu has a **Jutsu** page (the Equipment page's "Jutsu" row opens it). The list
+  shows every jutsu with its icon, name, kanji and cost, ticked when equipped; picking one shows what
+  it does, its cost, its two-hand signs (from `hand_signs.txt`), its one-hand and fist tips
+  (`OneHandSeal.h`), and Equip or Take off. All of it is read from `Jutsu.h`'s `kSpellTable`.
+- **6 slots** (`slots <n>` in `jutsu_loadout.txt` changes it). The six jutsu every player has
+  today fit, and the first-run loadout equips them all, so the update takes nothing away.
+- Only an equipped jutsu casts. The sign of one that is not equipped does nothing: the soft refusal
+  buzz (three weak pulses) and `jutsu loadout: <name> REFUSED: not equipped ...`. The guide's sign
+  (the VR menu) is not a jutsu and always works. A running toggle (Ghost Host, Chi-Homura, Genjutsu)
+  can still be ended by its sign after it was taken off.
+- **Secret jutsu** (`SpellInfo::secret`, Shuradō: Kanashibari) show as "??? — a secret sign. Find
+  it" until cast once. That first cast always goes (it is how the secret is found), then it takes a
+  free slot when there is one. Its sign is never shown, even once found.
+- **Saved per save slot**, never in the game's save: `<save folder>\TsushimaVR Jutsu\<slot>.jutsu`,
+  written when the game writes that slot and read when it reads it, plus `current.jutsu` after each
+  change. A slot with no record takes `current.jutsu`, else the first-run loadout.
+- `jutsu_loadout.txt` ships `on`; `off` lets every jutsu cast as before (the page still shows).
+- The panel's font is ASCII only, so letters past ASCII (the kanji, ō, the torii) are drawn from
+  the system's fonts through GDI (`debug/WideGlyphs.cpp`), once each per size.
+
 ### 2.5 Sign poses: Jin's hands in the stance (2026-12-11, `SignPose.h`)
 
 The owner, 2026-12-11: the hands interlocked for the stance, then rigid, defined, symmetrical

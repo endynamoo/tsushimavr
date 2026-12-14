@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "debug/WideGlyphs.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GameMenu.h"
 #include "game/Gear.h"
@@ -199,6 +200,7 @@ void Setup(const std::wstring& dir) {
     if (g_setUp) return;
     g_setUp = true;
     g_dir = dir;
+    debugpanel::wideglyphs::Install();  // the pages' letters past ASCII (kanji, the o of onryo)
     bool there = false;
     const std::string text = ReadAll(dir + kSwitchFile, &there);
     g_settings = SettingsFromText(text);

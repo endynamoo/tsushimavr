@@ -145,6 +145,8 @@ void TestMapping() {
     }
     // Every spell the jutsu rules know has a one-hand chain.
     for (int i = 0; i < jutsu::kSpells; ++i) {
+        // Shuradō: Kanashibari has only the two-hand form (Jutsu.h SpellInfo twoHandsOnly).
+        if (jutsu::InfoOf(static_cast<jutsu::Spell>(i))->twoHandsOnly) continue;
         bool found = false;
         for (const oh::Entry& e : oh::kTable) found = found || std::string(e.effect) == jutsu::SpellId(static_cast<jutsu::Spell>(i));
         Check((std::string("mapping: covers ") + jutsu::SpellId(static_cast<jutsu::Spell>(i))).c_str(), found);
