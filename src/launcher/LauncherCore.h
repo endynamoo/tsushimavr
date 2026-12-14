@@ -472,8 +472,6 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         // Rendering, audio and crashes
         {L"draw_trace.txt", DebugGroup::Rendering, L"The draw calls of a few frames to draw_trace_<n>.log, when the file is saved again in the game (read at start)"},
         {L"slice.txt", DebugGroup::Rendering, L"Mesh slicing (read at start; off without the file). No word: a read-only probe of one enemy's draws, root signatures, vertex shader outputs and shadow matrices, in the log. `on`: also judges every kill (Mushin, or a hard two-handed swing across the torso) and builds his pipelines' cut variants as a link test; `fixed`: any kill, a level cut at his chest. `visual on` draws the cut (the lower part only); off by default"},
-        // vr-ui-capture: experimental until seen in the headset (render/UiCapture.h).
-        {L"ui_window.txt", DebugGroup::Rendering, L"The game's UI alone for the VR window: each draw of its UI pass drawn again over black and over white (exact alpha), the eyes and menus without it; words: scale=1|2, menus=window|screen (read at start)"},
         {L"hud_trace.txt", DebugGroup::Rendering, L"L3 writes the HUD split's passes from 3 s before to 5 s after the press to hud_trace_<n>.log (read at start)"},
         {L"crash_dump.txt", DebugGroup::Rendering, L"How much the crash handler's minidump holds: small, indirect (no file: the memory near every stack and register pointer) or full; to D:\\TsushimaVR-recordings\\crash_dumps when that folder is there (the last 10)"},
         {L"dred.txt", DebugGroup::Rendering, L"D3D12's breadcrumbs (DRED), to name the GPU's last commands in a GPU crash"},
@@ -1005,6 +1003,9 @@ inline const std::vector<Setting>& Settings() {
         // fsr_framegen.txt (render/FsrFrameGen.h, docs/UPSCALE.md "FSR frame generation per eye"):
         // opt-in, not headset-tested; the owner's ask of 2026-12-14. Needs FSR per eye.
         {Tab::Picture, L"fsr_framegen.txt", Kind::On, L"\U0001F9EA Experimental: FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered)", 0, {}, {}, {}, Rule::None, false, false},
+        // ui_window.txt (render/UiCapture.h captures, xr/UiWindow.h shows; docs/VR-UI-WINDOW.md; the UI
+        // swarm, 2026-12-14): opt-in, not headset-tested. One file for both halves.
+        {Tab::Picture, L"ui_window.txt", Kind::On, L"\U0001F9EA Experimental: the game's UI alone on a VR window of its own (menus on the floating screen's curve in front of you, the HUD a band low in view), exact edges; words in the file: scale=1|2, menus=window|screen, stub, hud_width, hud_drop (read at start for the capture)", 0, {}, {}, {}, Rule::None, false, false},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},

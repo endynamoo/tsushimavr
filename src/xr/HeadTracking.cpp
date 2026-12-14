@@ -17,6 +17,14 @@
 #include "xr/DebugPanelLayer.h"
 #include "xr/FadeSpinnerLayer.h"
 #include "xr/HudLayer.h"
+#include "xr/UiWindowLayer.h"  // vr-ui-layer
+// vr-ui-layer: the UI capture's hand-over (feat/vr-ui-capture), built in once it is in the tree.
+#if __has_include("render/UiWindowShared.h")
+#include "render/UiWindowShared.h"
+#define TSV_VR_UI_CAPTURE 1
+#else
+#define TSV_VR_UI_CAPTURE 0
+#endif
 #include "xr/HudLayout.h"
 #include "xr/MainMenuXr.h"
 #include "xr/RideSteer.h"
@@ -298,6 +306,10 @@ std::atomic<bool> g_promptFrozen{false};
 // and this frame's floating screen shows an image that was rendered from the head (the flat UI or
 // a game menu screen in play): the image after the UI pass, without the head's overlays.
 bool g_flatUiShown = false;
+// vr-ui-layer: the VR UI window (ui_window.txt, xr/UiWindow.h): the capture's UI texture this
+// frame, and whether the in-game VR menu was up at the last frame (the HUD band gives way).
+tsv::xr::uiwindowlayer::Source g_uiWindowSource;
+bool g_uiWindowInGameLast = false;
 bool g_screenFromHead = false;
 bool g_cylinderExtension = false;
 uint32_t g_maxLayers = 16;  // the least OpenXR allows a runtime
@@ -7648,6 +7660,8 @@ bool CreateHudLayer() {
     }
     // The debug panel (debug_panel.txt, xr/DebugPanelLayer.h): made when it is first on.
     debugpanellayer::Init(g_device, g_queue, g_session, g_swapchainFormat, g_exeDir);
+    // vr-ui-layer: the VR UI window reads ui_window.txt now; made the first time it is shown.
+    uiwindowlayer::Init(g_device, g_session, g_swapchainFormat, g_exeDir);
     return hudlayer::Create(g_device, g_session, g_swapchainFormat, g_swapchainWidth,
                             g_swapchainHeight, g_exeDir);
 }
@@ -7732,6 +7746,95 @@ int HudQuads(const XrView* views, uint32_t viewCount, XrCompositionLayerQuad* qu
 }
 
 // --- end of the HUD in VR ------------------------------------------------------------------
+
+// --- vr-ui-layer: the VR UI window (ui_window.txt, xr/UiWindow.h, docs/VR-UI-WINDOW.md) ------
+// The game's UI on a texture of its own (render/UiTexture.h, the capture: feat/vr-ui-capture) on
+// layers of its own: a menu world-locked and curved, the HUD a band low in view, the subtitles a
+// strip of their own.
+
+// The capture's UI for the frame shown (render/UiWindowShared.h, feat/vr-ui-capture: its two
+// textures, over black and over white, and what is on them), as the window takes it
+// (render/UiTexture.h). Built in when the capture's header is in the tree; until then there is
+// none, and only ui_window.txt's `stub` test card is shown.
+void UiCaptureNow(uiwindowlayer::Source* source) {
+    *source = uiwindowlayer::Source{};
+#if TSV_VR_UI_CAPTURE
+    if (!uiwindow::Enabled()) return;
+    uiwindow::Image image;
+    if (!uiwindow::Acquire(&image) || !image) return;
+    tsv::uitex::Meta& m = source->meta;
+    m.valid = true;
+    m.matte = true;
+    m.width = image.width;
+    m.height = image.height;
+    m.number = image.number;
+    m.gameFrame = image.frame;
+    // Stale: the eyes have the UI in them again (Frame::clean false), so the window shows none.
+    m.kind = image.stale || image.empty || !image.black ? tsv::uitex::Kind::Empty
+             : image.menu                               ? tsv::uitex::Kind::Menu
+             : image.hudOnly                            ? tsv::uitex::Kind::Hud
+                                                        : tsv::uitex::Kind::Unknown;
+    source->black = image.black;
+    source->white = image.white;
+    source->format = static_cast<DXGI_FORMAT>(image.format);
+#endif
+}
+
+// Before the headset's frame is recorded: what the window shows this frame.
+void DecideUiWindow(bool firstPerson, bool cover) {
+    UiCaptureNow(&g_uiWindowSource);
+    uiwindow::Inputs in;
+    in.play = firstPerson;
+    in.screenFromHead = g_screenFromHead;
+    in.cover = cover;
+    in.inGameMenu = g_uiWindowInGameLast;
+    in.meta = g_uiWindowSource.meta;
+    uiwindowlayer::Decide(in);
+}
+
+// While the headset's frame is recorded (after the HUD's).
+void RecordUiWindow() {
+    if (uiwindowlayer::CurrentMode() == uiwindow::Mode::Hidden) return;
+    uiwindowlayer::Record(g_list, g_srvHeap, g_uiWindowSource);
+}
+
+// While the frame's layers are put together: the window's (the HUD band and the subtitles' strip
+// in play, in the HUD quads' place and room; out of play a menu's UI on the floating screen's own
+// cylinder, just over it: the capture took it out of the screen's image).
+struct UiWindowFrame {
+    XrCompositionLayerQuad quads[2];
+    XrCompositionLayerQuad menuQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    XrCompositionLayerCylinderKHR menuCylinder{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+    const XrCompositionLayerBaseHeader* layers[2] = {};
+    uint32_t count = 0;  // the band's layers, in play
+    bool play = false;   // they take the HUD quads' place
+    const XrCompositionLayerBaseHeader* menu = nullptr;  // over the screen
+};
+
+// shown: the frame is rendered and not under the black; hudPlace: in play with the HUD shown (no VR
+// menu); screenRoom: out of play with a layer to spare.
+void UiWindowLayers(UiWindowFrame* w, const XrView* views, uint32_t viewCount, bool shown, bool hudPlace,
+                    bool screenRoom, int hudRoom, const XrCompositionLayerBaseHeader* screenLayer) {
+    const bool inPlay = hudPlace && uiwindow::ReplacesHudQuads(uiwindowlayer::CurrentMode());
+    const uint32_t room = inPlay && hudRoom > 0 ? static_cast<uint32_t>(hudRoom) : 0u;
+    if (shown && viewCount >= 2 && room > 0) {
+        const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
+                               (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
+                               (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
+        const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
+                                      views[0].pose.orientation.z, views[0].pose.orientation.w};
+        w->count = uiwindowlayer::HudLayers(g_space, head, orientation, RecenterCount(), hudlayer::CurrentSettings(),
+                                            w->quads, w->layers, std::min<uint32_t>(room, 2u));
+    } else {
+        // Not shown: the band still learns it (it comes back in front when it shows again).
+        uiwindowlayer::HudLayers(g_space, nullptr, nullptr, RecenterCount(), hudlayer::CurrentSettings(), nullptr,
+                                 nullptr, 0);
+    }
+    w->play = inPlay && w->count > 0;
+    w->menu = shown && screenRoom ? uiwindowlayer::MenuLayer(screenLayer, &w->menuQuad, &w->menuCylinder) : nullptr;
+}
+
+// --- end of the VR UI window ---------------------------------------------------------------
 
 // --- The floating UI's screen (FloatingUi.h, docs/FLOATING-UI.md) ---------------------------
 // When the game is not shown from the head (a menu, the map, a loading screen, a cutscene, a
@@ -8056,8 +8159,17 @@ const XrCompositionLayerBaseHeader* ScreenLayer(const XrView* views, uint32_t vi
                            (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
     const float orientation[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y,
                                   views[0].pose.orientation.z, views[0].pose.orientation.w};
-    const floatui::Event event =
+    floatui::Event event =
         f.screen.Update(f.settings, show, head, floatui::Yaw(orientation), dt);
+    // vr-ui-layer: with the VR UI window (ui_window.txt), the recenter places the open screen, and
+    // the menu's UI on it, in front of the head again (the brief: "re-centred with the existing
+    // recenter").
+    static uiwindow::RecenterWatch recenter;
+    if (recenter.Changed(RecenterCount()) && show && f.screen.open && uiwindowlayer::Enabled()) {
+        f.screen.PlaceAt(head, floatui::Yaw(orientation));
+        event = floatui::Event::Placed;
+        Log("ui window: the recenter placed the floating screen in front again");
+    }
     if (event != floatui::Event::None) {
         Log("floating ui: screen %s (%s); placed %d times, glided %d; facing %.0f deg from "
             "(%.2f, %.2f, %.2f)",
@@ -8766,7 +8878,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.
                 const capture::Frame& eyeFrame = g_frames[stereo ? eye : 1];
-                if (uiShare > 0.0f && eyeFrame.clean && eyeFrame.beforeUi) {
+                // vr-ui-layer: not while the VR UI window's band has the whole UI (no double image).
+                if (uiShare > 0.0f && eyeFrame.clean && eyeFrame.beforeUi &&
+                    !uiwindow::EyesLeaveUi(uiwindowlayer::CurrentMode(), uiwindowlayer::CurrentSettings())) {
                     D3D12_GPU_DESCRIPTOR_HANDLE after = g_srvHeap->GetGPUDescriptorHandleForHeapStart();
                     D3D12_GPU_DESCRIPTOR_HANDLE before = after;
                     after.ptr += static_cast<UINT64>(2 * capture::kSlots + eyeFrame.slot) * g_srvSize;
@@ -8805,6 +8919,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     }
 
     RecordHud(haveGame);  // the HUD in VR
+    RecordUiWindow();     // vr-ui-layer: the VR UI window
     LogHighlight();
 
     const bool capture = g_readback[0] && ((g_frameCounter++ % 45) == 0);
@@ -8853,6 +8968,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         layerstall::Chains().Release(layerstall::Chain::Eyes);
     }
     hudlayer::Release();  // the HUD in VR
+    uiwindowlayer::Release();  // vr-ui-layer
     clock.Lap(looptiming::Stage::Images);
     return true;
 }
@@ -9519,6 +9635,7 @@ void ThreadMain() {
         feature::Table().Xr(xrFrame, feature::XrPoint::AfterViews);
         const bool fadeCover = !boot.cover && boot.fadeBlack;
         const bool cover = (boot.cover || fadeCover) && MakeBlackCover();
+        DecideUiWindow(showVr || diagnosticView, cover || boot.cover);  // vr-ui-layer
 
         clock.Lap(looptiming::Stage::Acquire);  // with the native stereo bind and the boot
         bool rendered = false;
@@ -9618,38 +9735,51 @@ void ThreadMain() {
                                  : 0);
         // The stall guard (xr/LayerStall.h): the HUD on its one band quad for a while.
         if (g_stallGuard.Cut() && hudRoom > 1) hudRoom = 1;
+        // vr-ui-layer: the VR UI window (xr/UiWindowLayer.h, UiWindowLayers above).
+        g_uiWindowInGameLast = inGameCount > 0;
+        UiWindowFrame uiWindow;
+        UiWindowLayers(&uiWindow, views, viewCount, rendered && !cover, firstPerson && !diagnosticView && boot.hud && !inGameCount,
+                       !firstPerson && g_maxLayers > 1 + panelRoom + inGameCount, hudRoom, screenLayer);
+        const bool uiWindowPlay = uiWindow.play;
+        const uint32_t uiWindowCount = uiWindow.count;
+        const XrCompositionLayerBaseHeader* const* uiWindowLayers = uiWindow.layers;
+        const XrCompositionLayerBaseHeader* uiWindowMenu = uiWindow.menu;
         // None while the seamless boot's black or fade is on (the fade does not dim them).
-        const int hudCount = rendered && showVr && !diagnosticView && boot.hud && !inGameCount
+        const int hudCount = uiWindowPlay ? static_cast<int>(uiWindowCount)
+                             : rendered && showVr && !diagnosticView && boot.hud && !inGameCount
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
         const XrCompositionLayerBaseHeader* firstPersonLayers[3 + hud::kMostQuads + 3] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
-            firstPersonLayers[1 + i] =
-                reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
+            firstPersonLayers[1 + i] = uiWindowPlay ? uiWindowLayers[i]  // vr-ui-layer
+                                                    : reinterpret_cast<const XrCompositionLayerBaseHeader*>(&hudQuads[i]);
         }
-        const XrCompositionLayerBaseHeader* screenLayers[3 + 3] = {screenLayer, nullptr};
+        // vr-ui-layer: the screen, the menu's UI over it, then the panel, the banner, the VR menu.
+        const XrCompositionLayerBaseHeader* screenLayers[3 + 3 + 1] = {screenLayer, uiWindowMenu};
+        const uint32_t screenBase = uiWindowMenu ? 2u : 1u;
         if (panel) {
             firstPersonLayers[1 + hudCount] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
-            screenLayers[1] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
+            screenLayers[screenBase] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&panelQuad);
         }
         if (banner) {
             const uint32_t at = panel ? 1u : 0u;
             firstPersonLayers[1 + hudCount + at] =
                 reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
-            screenLayers[1 + at] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
+            screenLayers[screenBase + at] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&bannerQuad);
         }
         for (uint32_t i = 0; i < inGameCount; ++i) {
             firstPersonLayers[1 + hudCount + panelRoom + i] = inGameLayers[i];
-            screenLayers[1 + panelRoom + i] = inGameLayers[i];
+            screenLayers[screenBase + panelRoom + i] = inGameLayers[i];
         }
         clock.Lap(looptiming::Stage::Layers);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         endInfo.layerCount =
-            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : 1u) + panelRoom + inGameCount : 0u;
+            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : screenBase) + panelRoom + inGameCount
+                     : 0u;
         endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : screenLayers) : nullptr;
         XrCompositionLayerQuad coverQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* coverLayer = nullptr;
@@ -9700,9 +9830,14 @@ void ThreadMain() {
         } else if (rendered) {
             if (firstPerson) {
                 layerSet.Add(layerstall::Kind::Projection);
-                layerSet.Add(layerstall::Kind::Hud, static_cast<uint32_t>(hudCount));
+                if (uiWindowPlay) {  // vr-ui-layer
+                    layerSet.Add(layerstall::Kind::UiWindow, uiWindowCount);
+                } else {
+                    layerSet.Add(layerstall::Kind::Hud, static_cast<uint32_t>(hudCount));
+                }
             } else {
                 layerSet.Add(layerstall::Kind::Screen);
+                if (uiWindowMenu) layerSet.Add(layerstall::Kind::UiWindow);  // vr-ui-layer
             }
             if (panel) layerSet.Add(layerstall::Kind::Panel);
             if (banner) layerSet.Add(layerstall::Kind::Banner);
@@ -9781,6 +9916,7 @@ void ThreadMain() {
     DestroyFloor();
     DestroyBlackCover();
     fadespinnerlayer::Destroy();
+    uiwindowlayer::Destroy();  // vr-ui-layer
     mainmenuxr::Destroy();
     debugpanellayer::Destroy();
     if (g_space != XR_NULL_HANDLE) {
