@@ -1,12 +1,4 @@
-> **📣 Out now: v0.3.2, the Shura hotfix.** 🧪 **Native stereo:** both eyes rendered in the same frame (opt in on the launcher's Graphics page, and **use SMAA with it**). The **thumb-rest hotfix:** on controllers without a thumb rest, your thumb resting on the stick stands in for it. 🧪 **Headset presets and a 50–200% resolution scale**, and the game always in **Window mode** so the resolution you pick reaches the headset. **Brute shields, maces and axes** you can pick up, **calibration once**, and **fewer crashes after dying**. [Release notes](docs/release-notes/v0.3.1.md) · [picture settings](#picture-native-stereo-and-resolution).
->
-> *Before it: the pre-beta, v0.3.0 "the Shura update" (修羅), with the trailer "Legends Never Die": hand-sign jutsu, Ki instead of cooldowns, Ibuki, Raiken, parries only, dash-kills, decapitations and enemy weapons. [Release notes](docs/release-notes/pre-beta-draft.md) · [the jutsu controls](#jutsu-hand-signs).*
-
-<p align="center">
-  <img src="assets/prebeta-reel.gif" width="98%" alt="The pre-beta in ten seconds: a flurry of punches, a roll under an attack, and two Kage-Kubi kills that take the head off">
-</p>
-
-*The pre-beta in ten seconds: punches that land, a roll, and Kage-Kubi taking heads (2026-12-11, bout 294).*
+> **🛤️ Beta week: the beta lands Friday, December 18.** This week is a feature freeze: native stereo finished, fortresses that react when you win or lose them, new Oni enemies, the secret jutsu Shuradō: Kanashibari, and the VR menu. Then polish. [The plan](#beta-week-december-1418) · Latest: [v0.3.2](docs/release-notes/v0.3.2.md), 🧪 native stereo in the launcher.
 
 <p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
@@ -25,20 +17,7 @@
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
-> **Fixed in the pre-beta:** the extra-enemies spawner's crash (it ran in the headset with no sign of it), perfect parries counted by the game, and the stuck "New Ghost Weapon" card. **Still off:** the small item banner.
->
 > **Ki (気) replaces cooldowns.** Skills and jutsu cost Ki, and nothing has a cooldown: you "cool down" when you die. See [Ki](#ki-instead-of-cooldowns).
->
-> **Testers, please try the new stuff in this update:**
-> - **Cast every jutsu** with two hands, one hand and the fist seal ([the table](#jutsu-hand-signs)). Which signs are hard to make, and which spells feel weak?
-> - **Swing your arms to run.** Walk, run and sprint by how fast you swing, and past a sprint faster arms take Jin up to twice his sprint speed. How does it feel?
-> - **Try every weapon style.** Katana, tanto, both blades in one fist (Ikken Nitō), sword and fist, bare hands, enemy swords. Which feel good, and which don't?
-> - **Look over the skills** and how they work (Mushin, Raiken, Ibuki, Chi-Homura, Iai Flash, Kage-Kubi, Onryō's Leap). Should any of them get a buff?
-> - **Enemy difficulty is lowered for now** while we fix a bug in the spawner; it goes back up once that's fixed. It's still balanced and fun as it is.
-> - **Perfect parries now count in the game.** A parry the mod sees as perfect is the game's own perfect parry. We don't want parries too easy, so tell us how they feel.
-> - **Iai Flash works, but triggers too rarely** for now; a fix is in progress. Tell us when it fails.
-> - **Try a neck cut:** decapitations are new and experimental.
-> - **Got a skill idea?** Lightning striking enemies from a jutsu, or anything you'd want to see: leave it as a feature request in the [Issues](https://github.com/endynamoo/tsushimavr/issues).
 
 > **Jin buffs incoming.** Combat is tough right now. The plan is to buff both sides each update, Jin and the enemies, until it gets truly wild, and only then think about nerfing anything.
 
@@ -58,6 +37,28 @@ forearms, shoot the bow and throw gadgets.
 > **This project goes in a different direction: it's a total conversion.** We're building a fan-made **"1.5" expansion** on top of Ghost of Tsushima. We take content from the **Legends** mode (its enemies, classes and gear) and use it to build a **new single-player experience**, with new VR gesture attacks made for your hands. GoTVR and Genkō: Fallen Tsushima play differently. They're two separate mods for two different experiences.
 >
 > **To avoid confusion, this project now has its own name: Genkō: Fallen Tsushima.**
+
+## Beta week (December 14–18)
+
+The beta is a **feature freeze**: everything below goes in this week, then we polish it as smooth as we can.
+Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks what stays experimental.
+
+- **Done already:** fundamental combat, jutsu (one-handed too), ragdoll deaths and a more physical body.
+- **Monday:** 🧪 **native stereo, finished**: the same detail radius in both eyes, FSR with its own history in each eye,
+  a higher frame rate, and the last flicker between the eyes. A check that the intro rides through to the beach.
+- **The world reacts:** 🏯 **fortresses that win and lose.** Free one and it's restored: villagers come back, then
+  shops. Lose one and the Mongols fortify it, with more of their culture around it and more enemies. Plus 👹 **Legends
+  Oni** with their masks and rules, ⛩ **Shuradō: Kanashibari** (a preview), and one collision layer that every weapon
+  inherits, so enemy weapons collide with everything.
+- **The VR menu:** equipment and the war table on one menu, research into the VR menu replacing the game's own
+  inventory, a **jutsu loadout** you equip yourself, research for a **samurai creator** (heads, bodies, voices), and
+  cleaner dismemberment.
+- **If there's room:** the samurai creator's first version, and claws and gauntlets (research).
+- **PSVR2:** a d-pad remap, a first-run controls card and fixes from a tester's video. Without the headset in-house
+  these ship 🧪 experimental until testers confirm them.
+- **Thursday:** the freeze: crashes, smoothness, notes. **Friday: the beta.**
+
+**After the beta:** small ways to gather resources at freed villages and stables (fishing a pond, picking herbs).
 
 ## The latest release: v0.3.1, the Shura hotfix
 
@@ -598,18 +599,18 @@ If you can see Jin's head or helmet in the headset, something is wrong: please r
 
 ## Roadmap
 
-- **Pre-beta: Friday, December 11, 2026.**
-- **Beta: Friday, December 18, 2026.**
+- **Pre-beta: Friday, December 11, 2026** (released: v0.3.0, the Shura update).
+- **Beta: Friday, December 18, 2026.** This week's plan: [Beta week](#beta-week-december-1418).
 
 The beta is where Genkō turns into its own game. It's gated on these features:
 
 - ✅ **Fundamental combat, complete.** Enemies block, sidestep and parry you, and damage follows how hard and where you swing. This is done and confirmed in the headset.
-- 🥷 **Jutsu spells:** hand signs made with your controllers: seven spells in the pre-beta (🧪 experimental), from **Ghost Host** allies to **Hachiman's Fury** and **Genjutsu**, cast with two hands, one hand or two fists.
-- 👹 **New enemies**, from the Legends mode.
-- ⚔️ **New weapons:** enemies' dropped weapons, and hand-to-hand weapons such as iron claws and gauntlets with retractable blades.
-- 🌍 **A more physical world:** ragdoll deaths, reins in your hands, and weapons that stick, bounce and roll.
-- 🧍 **A more physical Jin.**
-- 🏯 **Fortress systems** that start to show where the game is going, and how its systems will be redone.
+- ✅ 🥷 **Jutsu spells:** hand signs made with your controllers: seven spells in the pre-beta (🧪 experimental), from **Ghost Host** allies to **Hachiman's Fury** and **Genjutsu**, cast with two hands, one hand or two fists.
+- 🔜 👹 **New enemies**, from the Legends mode: Oni with their masks and rules (beta week).
+- ✅ ⚔️ **New weapons:** enemies' dropped weapons, brutes' shields, maces and axes. Iron claws and gauntlets with retractable blades are being researched.
+- ✅ 🌍 **A more physical world:** ragdoll deaths, reins in your hands, and weapons that stick, bounce and roll.
+- ✅ 🧍 **A more physical Jin.**
+- 🔜 🏯 **Fortress systems** that start to show where the game is going, and how its systems will be redone.
 - 📜 **No story mode.** The game's own story is out from the beta on. We're making a new one.
 
 **Coming next:**
