@@ -183,6 +183,7 @@ add_library(tsushimavr SHARED
     src/render/GameDepthCopy.cpp
     src/render/MainDepth.cpp
     src/render/UpscaleGame.cpp
+    src/render/FsrFrameGenGame.cpp
     src/render/HeadsetResolutionGame.cpp
     src/render/StereoReproject.cpp
     src/render/Sparks.cpp
@@ -3566,6 +3567,9 @@ set_target_properties(rein_grab_selftest PROPERTIES
 tsv_selftest(feature_registry_selftest SOURCES src/feature/Registry.cpp)
 tsv_selftest(arbiter_selftest)
 tsv_selftest(territory_selftest)
+# FSR frame generation per eye (render/FsrFrameGen.h): AMD's layouts, the words, the pacing.
+#   build\bin\fsr_framegen_selftest.exe
+tsv_selftest(fsr_framegen_selftest)
 # Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
 #   build\bin\fortress_react_selftest.exe
 tsv_selftest(fortress_react_selftest)

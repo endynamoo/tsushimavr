@@ -42,6 +42,11 @@ struct RenderedView {
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
     flame::Shown flame;    // Chi-Homura's own fire (render/FlameMath.h), in this image
+    // fsr_framegen.txt (render/FsrFrameGen.h): the game camera this image was drawn with (the
+    // pose's rows: forward, left, up, position in cm) and when it was posed (QueryPerformanceCounter).
+    bool cameraKnown = false;
+    float camera[16] = {};
+    int64_t cameraQpc = 0;
 };
 
 struct Frame {
@@ -66,6 +71,9 @@ struct Frame {
     // flash, drawn before the UI pass) is kept grey on the quads (xr/HudLayout.h NeutralUi).
     bool neutralUi = false;
     bool depth = false;  // the game's main depth of the same frame is in SlotDepth (native stereo)
+    // fsr_framegen.txt (render/FsrFrameGenGame.h): the ticket of this eye's FSR dispatch before
+    // its present (its motion vectors and depth copied there); 0: none.
+    uint64_t fgTicket = 0;
     RenderedView view;
 };
 

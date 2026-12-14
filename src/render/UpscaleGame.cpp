@@ -15,6 +15,8 @@
 #include "game/SyncStereoGame.h"
 #include "render/FfxApi.h"
 #include "render/FrameGenPolicy.h"
+#include "render/FsrFrameGen.h"
+#include "render/FsrFrameGenGame.h"
 
 namespace tsv::upscale {
 namespace {
@@ -379,6 +381,7 @@ ffx::ReturnCode HookCreate(ffx::Context* context, ffx::Header* desc, const void*
             static_cast<unsigned>(result), up->maxRenderSize.width, up->maxRenderSize.height,
             up->maxUpscaleSize.width, up->maxUpscaleSize.height, up->flags);
         if (result == ffx::kOk) {
+            fsrfg::NoteUpscaleCreate(up->flags);  // fsr_framegen.txt: depth and motion-vector flags
             LogProvider(context, "at its creation");
             {
                 std::lock_guard lock(g_watch.lock);
@@ -537,6 +540,9 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
         send = &copy.header;
     }
     *out = g_dispatch(route.eye == 1 ? &twin : context, send);
+    // fsr_framegen.txt (render/FsrFrameGenGame.h): this eye's depth and motion vectors kept for
+    // its frame generation, on the game's command list after the dispatch.
+    if (route.routed) fsrfg::NoteUpscaleDispatch(route.eye, up);
     if (*out != ffx::kOk) {
         std::lock_guard lock(g_eye.lock);
         ++g_eye.n.failed[route.eye];
@@ -718,6 +724,8 @@ void InstallWatch(uintptr_t base, bool upscaleWatch) {
         }
         Log(ok ? "upscale: fsr: watching the game's FidelityFX calls (import table; AMD's DLL untouched)"
                : "upscale: fsr: the import table could not be changed: no watch");
+        // fsr_framegen.txt: the DLL's own entry points for the mod's frame-generation contexts.
+        if (ok) fsrfg::SetFfx(g_create, g_destroy, g_configure, g_query, g_dispatch);
     }
 }
 
@@ -735,6 +743,12 @@ void Install(uintptr_t base, const std::wstring& dir) {
         Log("upscale: fsr per eye: %s", g_perEye
             ? "on: the game's FSR context gets a twin for the right eye when it is made (read at start)"
             : "asked, but native stereo is not on: one context, as the game makes it");
+    }
+    // fsr_framegen.txt (render/FsrFrameGenGame.h): read now; it needs FSR per eye.
+    fsrfg::Install(dir);
+    if (switches::SwitchOn(dir, fsrfg::kSwitchFile) && !g_perEye) {
+        Log("fsr framegen: fsr_framegen.txt is there but FSR per eye is not on (upscale.txt `fsr per_eye` "
+            "with native stereo `on`, at start): no frames made");
     }
     // The mod is in VR here (flat_mode.txt and an unsupported build never start it).
     g_vr = true;

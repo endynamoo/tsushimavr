@@ -17,6 +17,8 @@
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
 // - commands and records: pad_cmd, enemy_scan_*, scan_*, tsushimavr_progress, tsushimavr_state;
 // - jin_buffs (empty: no buff asked) and training_mode (not read by the mod);
+// - fsr_framegen (2026-12-14, render/FsrFrameGen.h): EXPERIMENTAL and opt-in until seen in the
+//   headset; it needs FSR per eye (the launcher's Picture page lists it with a test tube);
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
 //   the game's own scroll model not found yet; MapScroll.h).
 // - game_hud (2026-12-11, xr/GameHud.h): `on` with no file, today's HUD, until `minimal` and

@@ -1,4 +1,5 @@
 #include "render/FrameCapture.h"
+#include "render/FsrFrameGenGame.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -1006,6 +1007,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     s.neutralUi = tintGuard;
     slot.frame.depth = depthCopied;
     slot.frame.view = view;
+    // fsr_framegen.txt: the ticket of this eye's last FSR dispatch (render/FsrFrameGenGame.h).
+    slot.frame.fgTicket = fsrfg::TicketAtPresent(view.pair != 0 ? view.eye : 1);
     ++s.stats.submitted;
 }
 

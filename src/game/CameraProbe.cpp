@@ -22098,6 +22098,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         rendered.tanH = tangents[0];
         rendered.tanV = tangents[1];
         rendered.nearCm = ViewNearCm(view);
+        // fsr_framegen.txt (render/FsrFrameGen.h): the camera this image is drawn with, and when.
+        rendered.cameraKnown = true;
+        std::memcpy(rendered.camera, t_pose, sizeof(rendered.camera));
+        rendered.cameraQpc = cameraTime.QuadPart;
         {
             // With the very camera that this image is drawn with. The right eye's image
             // has the left one's pose, so its scabbard is in the same place too.
@@ -22270,6 +22274,8 @@ void OnSetPose(SafetyHookContext& ctx) {
             g_secondEye = rendered;
             g_secondEye.eye = 1;
             g_secondEye.head = cameramath::EyeSample(pairHead, 1, pairHalfIpd);
+            // fsr_framegen.txt: the right eye's own camera, the same moment.
+            cameramath::EyeView(pairCentre, 1, pairHalfIpd, g_secondEye.camera);
             g_secondEyeFrame = frame;
         }
     }
