@@ -120,7 +120,6 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Sling weapon | Let go behind right shoulder: a taken enemy weapon goes onto your back (a spear across it, a sword hilt up, a mace or an axe head up); a shield goes onto your left forearm and guards there. One at a time: slinging another swaps them, and the one that was there comes into your open hand (grip it to hold it). Kept with the save's equipment record ([game/BackSlot.h](../src/game/BackSlot.h)) | None | Either, Grip | `back_slot.txt` | On | New |
 | Take from back | Grip behind right shoulder with a free hand: the slung weapon (or the forearm's shield) comes into that hand | None | Either, Grip | `back_slot.txt` | On | New |
 | Put back | Let go slowly | None | Right, Grip | `torso_gadgets.txt` | On | Tested |
-| Chosen tool | Empty right grip | RB | Right, Grip | - | On | Tested |
 
 ## Jutsu
 
@@ -172,7 +171,7 @@ Not done: the clips themselves (none recorded yet; CONTROL-CLIPS.md lists them),
 1. **View/Back** (the game's map, the pad's touch pad) is sent only by the VR menu's Map row (2026-12-09, `input::PressBack`). The map gesture below is still not built.
 2. **Left trigger is kept from the game in play** (bow_grips.txt 7th number 0): LT only reaches the game in menus. Bow only from the back.
 3. **Right trigger passes through**: what it does in the game is not in the code; the guide just says RT. R3 no longer reaches the game (2026-12-06): the right stick click's tap is the crouch. In the pad presets R3 was the bow's concentration (btnk 0x0D), a second stealth binding (btnks 7 and 8) and the menus' R3; the mod logs the live list once at start ("crouch: ... is:").
-4. **An empty right grip is still RB** (throws the game's chosen tool, "Chosen tool" on the page). The guard decision removed the left grip's LB only. Should the right grip's RB go too ("empty grips must not press LB/RB")?
+4. ~~An empty right grip is still RB~~ Decided 2026-12-14 (the owner: "hitting the RG is sending kunai"): the right grip never reaches the game as RB; the "Chosen tool" row is gone. Gadgets come only from the body (the mod presses RB for their throws).
 5. **Gourd and quiver are both at the right hip** in the code (GourdFirst decides by distance). Decided: gourd at the right thigh, quiver at the lower back; not built, so the page marks Take gourd and Take arrow "Changing soon".
 6. **Heavy swing (Y), blade wipe, bow, reins mount/steer/gallop/let go, calibration prompt** are on by default but not confirmed in the headset: marked New.
 7. **Y still mounts** as in the game, besides the reins.

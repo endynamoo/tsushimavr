@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "game/TrainingYard.h"
 
@@ -67,6 +68,7 @@ void TestWording() {
     Check("words: a lesson with no part has its own sentence", !tr::Prompt(5).empty() && !tr::Prompt(11).empty());
     Check("words: out of range: empty", tr::Prompt(-1).empty() && tr::Prompt(12).empty());
     bool neutral = true, fits = true;
+    int oneCard = 0;
     for (int i = 0; i < tr::kLessonCount; ++i) {
         const std::string p = tr::Prompt(i);
         if (!tr::GenderNeutral(p) || !tr::GenderNeutral(tr::kLessons[i].name)) {
@@ -75,15 +77,30 @@ void TestWording() {
         }
         tr::Coach c;
         c.Select(i);
-        for (const std::string& card : c.Cards()) {
-            if (card.empty() || card.size() > static_cast<size_t>(tr::kCols)) {
+        const std::vector<std::string> cards = c.Cards();
+        if (cards.size() == 1) ++oneCard;
+        for (const std::string& card : cards) {
+            // Up to kRows rows, each at most kCols letters, '\n' between them.
+            size_t rows = 0, at = 0;
+            bool ok = !card.empty();
+            while (ok && at <= card.size()) {
+                size_t end = card.find('\n', at);
+                if (end == std::string::npos) end = card.size();
+                ok = end > at && end - at <= static_cast<size_t>(tr::kCols);
+                ++rows;
+                at = end + 1;
+            }
+            if (!ok || rows > static_cast<size_t>(tr::kRows)) {
                 fits = false;
-                std::printf("  card \"%s\" (%zu)\n", card.c_str(), card.size());
+                std::printf("  card \"%s\" (%zu rows)\n", card.c_str(), rows);
             }
         }
     }
     Check("words: every prompt in you wording (no he, his, him, Jin)", neutral);
-    Check("words: every card fits the strip (27 letters)", fits);
+    Check("words: every card fits the strip (2 rows of 48 letters)", fits);
+    // The owner, 2026-12-14: "longer and two rows tall to see the text": most lessons whole on
+    // one card (7 of 12 at 48 letters; at 27 letters, one row, none were).
+    Check("words: most lessons on one card", oneCard * 2 > tr::kLessonCount);
     Check("neutral: he, his, him, Jin caught", !tr::GenderNeutral("he draws") && !tr::GenderNeutral("Grip his hilt") &&
                                                   !tr::GenderNeutral("give him") && !tr::GenderNeutral("Jin's sword") &&
                                                   !tr::GenderNeutral("Jin."));
@@ -101,6 +118,16 @@ void TestCoach() {
     tr::Coach c;
     Check("coach: the first lesson", c.current() == 0 && c.doneCount() == 0 && !c.allDone());
     Check("coach: the header", c.Header() == "1/12 Draw and sheathe 0/4");
+    Check("coach: the tag", c.Tag() == "1/12 [0/4]");
+    {
+        const std::vector<std::string> cards = c.Cards();
+        Check("coach: the first lesson on one card, two rows",
+              cards.size() == 1 &&
+                  cards[0] == "1/12 [0/4] Draw sword: grip the hilt, pull.\nSheathe: slide the blade in, let go.");
+        tr::Coach bow;
+        bow.Select(8);  // the bow's prompt is the longest: more cards, shown one after another
+        Check("coach: a long prompt on more cards", bow.Cards().size() >= 2 && bow.Cards()[0].rfind("9/12 [0/4] ", 0) == 0);
+    }
     Check("coach: another lesson's skill does not count", c.Note(tr::Skill::Crouch, false) == tr::Event::None);
     Check("coach: none never counts", c.Note(tr::Skill::None, false) == tr::Event::None);
     Check("coach: a draw counts", c.Note(tr::Skill::Draw, false) == tr::Event::Counted && c.got(0) == 1);

@@ -882,11 +882,36 @@ inline Settings BannerSettings(float yawDeg, float pitchDeg) {
     return s;
 }
 
+// A banner's size: the item's one line (above), or the training yard coach's two rows (the
+// owner, 2026-12-14: "the UI at the bottom needs to be longer and two rows tall to see the
+// text"). The two rows' letters are drawn at scale 2 (12 pixels a column) on a strip 600 pixels
+// wide (48 columns; the swapchain is that wide, the panel keeps its kWidth), 0.44 m in the
+// headset: a column is 8.8 mm, about the item's 9.1 mm, so the text reads as well.
+struct BannerStyle {
+    int rows;        // lines of text, one under the other ('\n' between them)
+    int textScale;   // pixels a font pixel
+    float widthM;    // the strip's width in the headset
+    int widthPx;     // the strip's width in the image (at most kBannerMaxW)
+    int heightPx;    // and its height (at most kBannerMaxH)
+};
+inline constexpr int kBannerRowGap = 6;  // pixels between two rows
+inline constexpr BannerStyle kItemBanner{1, kBannerTextScale, kBannerWidthM, kWidth, kBannerH};
+inline constexpr BannerStyle kTwoRowBanner{2, 2, 0.44f, 600, 2 * kGlyphH * 2 + kBannerRowGap + 2 * 7};  // 52 pixels
+inline constexpr int kBannerMaxW = kTwoRowBanner.widthPx > kWidth ? kTwoRowBanner.widthPx : kWidth;
+inline constexpr int kBannerMaxH = kTwoRowBanner.heightPx > kBannerH ? kTwoRowBanner.heightPx : kBannerH;
+inline constexpr int BannerColumns(const BannerStyle& style) {
+    return (style.widthPx - 2 * kMargin - 8) / (kCellW * style.textScale);  // the item's 27, two rows' 48
+}
+inline constexpr float BannerHeightM(const BannerStyle& style) {
+    return style.widthM * static_cast<float>(style.heightPx) / static_cast<float>(style.widthPx);
+}
+
 // The banner's pose: Place's, at the strip's size.
-inline Pose PlaceBanner(const float head[3], float yaw, float pitch, const Settings& s) {
+inline Pose PlaceBanner(const float head[3], float yaw, float pitch, const Settings& s,
+                        const BannerStyle& style = kItemBanner) {
     Pose p = Place(head, yaw, pitch, s);
-    p.width = kBannerWidthM;
-    p.height = kBannerHeightM;
+    p.width = style.widthM;
+    p.height = BannerHeightM(style);
     return p;
 }
 
@@ -899,6 +924,32 @@ inline void DrawBanner(Canvas* c, const std::string& text) {
     const int y = (c->height - kGlyphH * kBannerTextScale) / 2;
     c->Text(kMargin + 8, y, text.substr(0, static_cast<size_t>(kBannerColumns)), c->Pack(kWhite),
             kBannerTextScale, c->width - kMargin);
+}
+
+// The same in `style`'s size, into the top left `style.widthPx` x `style.heightPx` of a canvas
+// (the rest cleared): up to `style.rows` lines, split at '\n', each cut to BannerColumns(style).
+inline void DrawBanner(Canvas* c, const std::string& text, const BannerStyle& style) {
+    const int h = style.heightPx < c->height ? style.heightPx : c->height;
+    const int w = style.widthPx < c->width ? style.widthPx : c->width;
+    c->Fill(0, 0, c->width, c->height, 0);
+    c->Fill(0, 0, w, h, c->Pack({14, 12, 10, 255}, 0.78f));
+    c->Fill(0, 0, 6, h, c->Pack({235, 190, 90, 255}));
+    std::vector<std::string> lines;
+    size_t at = 0;
+    while (static_cast<int>(lines.size()) < style.rows && at <= text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        lines.push_back(text.substr(at, end - at).substr(0, static_cast<size_t>(BannerColumns(style))));
+        at = end + 1;
+    }
+    const int glyph = kGlyphH * style.textScale;
+    const int n = static_cast<int>(lines.size());
+    const int total = n * glyph + (n > 1 ? (n - 1) * kBannerRowGap : 0);
+    int y = (h - total) / 2;
+    for (const std::string& line : lines) {
+        c->Text(kMargin + 8, y, line, c->Pack(kWhite), style.textScale, w - kMargin);
+        y += glyph + kBannerRowGap;
+    }
 }
 
 }  // namespace tsv::debugpanel

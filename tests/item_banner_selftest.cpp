@@ -257,6 +257,46 @@ void TestDraw() {
     Check("place: below the eyes", p.position[1] < head[1]);
     Check("place: ahead", p.position[2] < 0.0f);
     Check("place: the strip's shape", std::fabs(p.width / p.height - static_cast<float>(dp::kWidth) / dp::kBannerH) < 0.01f);
+    // The item's size as a style draws as before (the item notices keep their strip).
+    {
+        dp::Canvas a(dp::kWidth, dp::kBannerH, false), b(dp::kBannerMaxW, dp::kBannerMaxH, false);
+        dp::DrawBanner(&a, "Got: new item");
+        dp::DrawBanner(&b, "Got: new item", dp::kItemBanner);
+        bool same = true;
+        for (int y = 0; y < dp::kBannerH; ++y) {
+            for (int x = 0; x < dp::kWidth; ++x) same = same && a.At(x, y) == b.At(x, y);
+        }
+        Check("style: the item's strip as before", same && dp::BannerColumns(dp::kItemBanner) == dp::kBannerColumns);
+        const dp::Pose q = dp::PlaceBanner(head, 0.0f, 0.0f, s, dp::kItemBanner);
+        Check("style: the item's size as before", q.width == dp::kBannerWidthM && std::fabs(q.height - dp::kBannerHeightM) < 1e-6f);
+    }
+    // The two-row strip (the training yard's coach, 2026-12-14): 2 rows of 48 letters, its
+    // letters about as big in the headset as the item's, in the swapchain's banner area.
+    {
+        const dp::BannerStyle& t = dp::kTwoRowBanner;
+        Check("two rows: 48 letters a row", dp::BannerColumns(t) == 48);
+        Check("two rows: both rows fit", t.rows * dp::kGlyphH * t.textScale + dp::kBannerRowGap <= t.heightPx &&
+                                             t.heightPx <= dp::kBannerMaxH && t.widthPx <= dp::kBannerMaxW);
+        const float column = t.widthM * dp::kCellW * t.textScale / t.widthPx;
+        const float itemColumn = dp::kBannerWidthM * dp::kCellW * dp::kBannerTextScale / dp::kWidth;
+        Check("two rows: letters within 10% of the item's", std::fabs(column - itemColumn) < 0.1f * itemColumn);
+        dp::Canvas c2(dp::kBannerMaxW, dp::kBannerMaxH, false);
+        dp::DrawBanner(&c2, "first row\nsecond row\nthird row", t);
+        const auto rowHasText = [&](int y0, int y1) {
+            for (int y = y0; y < y1; ++y) {
+                for (int x = dp::kMargin + 8; x < dp::kMargin + 8 + 60; ++x) {
+                    if (c2.At(x, y) == c2.Pack(dp::kWhite)) return true;
+                }
+            }
+            return false;
+        };
+        const int mid = t.heightPx / 2;
+        Check("two rows: both drawn", rowHasText(0, mid) && rowHasText(mid, t.heightPx));
+        Check("two rows: nothing under the strip", !rowHasText(t.heightPx, dp::kBannerMaxH) &&
+                                                       (c2.At(2, t.heightPx / 2) >> 24) == 255);
+        const dp::Pose q = dp::PlaceBanner(head, 0.0f, 0.0f, s, t);
+        Check("two rows: the strip's shape", std::fabs(q.width / q.height - static_cast<float>(t.widthPx) / t.heightPx) < 0.01f);
+    }
 }
 
 }  // namespace

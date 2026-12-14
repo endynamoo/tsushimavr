@@ -2159,8 +2159,8 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             case tg::ChoiceKeeper::Step::PutBack: {
                 const int was = camera::QuickFireChoice(back);
                 Log("gadgets: the game's quick-fire choice put back to %s (%d), the player's "
-                    "own, after the throw (it was %s, %d): RB from a grip that takes nothing "
-                    "throws that, not the %s again the game's way",
+                    "own, after the throw (it was %s, %d), not the %s left as the game's "
+                    "choice (an empty grip is no RB any more: SwordButtons.h)",
                     tg::AmmoName(back), back, tg::AmmoName(was), was, tg::AmmoName(mine));
                 break;
             }

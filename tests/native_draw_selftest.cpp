@@ -3432,6 +3432,40 @@ void TestLeftTrigger() {
     }
 }
 
+// 2026-12-14 (the owner, the training yard): "hitting the RG is sending kunai". An empty right
+// grip reached the game as RB, its quick-fire throw, so every press threw a kunai once Jin had
+// some. The player's RB never reaches the game, whatever the sword; the mod's own RB (the draw
+// with RB, and the gadgets' throws pressed after the sword's buttons) still does.
+void TestEmptyRightGrip() {
+    SwordState unknown;
+    SwordState stored;
+    stored.known = stored.stored = true;
+    SwordState held;
+    held.known = true;
+    SwordState moving = held;
+    moving.moving = true;
+    SwordState tanto = stored;
+    tanto.tanto = true;
+    bool none = true;
+    for (const SwordState& sword : {unknown, stored, held, moving, tanto}) {
+        SwordButtons buttons;
+        for (int press = 0; press < 6; ++press) {
+            Pad pad;
+            pad.rightShoulder = (press % 2) == 0;  // pressed, let go, pressed again
+            buttons.Update(sword, &pad, 1000 + 50 * static_cast<uint64_t>(press));
+            none = none && !pad.rightShoulder;
+        }
+    }
+    Check("rb: an empty right grip never reaches the game (no kunai)", none);
+    SwordState draw = stored;
+    draw.draw = true;
+    draw.drawWith = tsv::xr::DrawButton::RB;
+    SwordButtons buttons;
+    Pad pad;
+    buttons.Update(draw, &pad, 1000);
+    Check("rb: the draw's own RB still does", pad.rightShoulder);
+}
+
 void TestButtons() {
     {
         SwordButtons buttons;
@@ -3440,8 +3474,8 @@ void TestButtons() {
         off.stored = off.moving = off.scabbard = off.draw = true;  // but not known
         off.inReach[0] = off.inReach[1] = true;
         buttons.Update(off, &pad);
-        Check("buttons: unknown changes nothing",
-              pad.x && pad.y && pad.leftShoulder && pad.rightShoulder && pad.leftThumb &&
+        Check("buttons: unknown changes nothing but RB",
+              pad.x && pad.y && pad.leftShoulder && !pad.rightShoulder && pad.leftThumb &&
                   !pad.dpadRight);
     }
     {
@@ -3451,8 +3485,8 @@ void TestButtons() {
         Pad pad = AllPressed();
         buttons.Update(sword, &pad);
         Check("buttons: stored cannot draw", !pad.x && !pad.y && !pad.leftShoulder);
-        Check("buttons: stored leaves the rest",
-              pad.a && pad.b && pad.rightShoulder && pad.leftThumb && pad.rightTrigger == 1.0f);
+        Check("buttons: stored leaves the rest but RB",
+              pad.a && pad.b && !pad.rightShoulder && pad.leftThumb && pad.rightTrigger == 1.0f);
         sword.draw = true;
         pad = Pad();
         buttons.Update(sword, &pad);
@@ -3462,8 +3496,8 @@ void TestButtons() {
         pad = AllPressed();
         buttons.Update(sword, &pad);
         // LB is never the player's while the sword is known: the guard is the blade's pose.
-        Check("buttons: in his hand, all as before but LB",
-              pad.x && pad.y && !pad.leftShoulder && pad.rightShoulder && pad.leftThumb);
+        Check("buttons: in his hand, all as before but LB and RB",
+              pad.x && pad.y && !pad.leftShoulder && !pad.rightShoulder && pad.leftThumb);
         sword.moving = sword.scabbard = true;
         pad = AllPressed();
         pad.rightStickX = -1.0f;
@@ -3494,13 +3528,13 @@ void TestButtons() {
         sword.known = true;
         Check("grip: let go", !press(false));
         // The left grip (LB) never reaches the game with the sword in his hand: no guard by
-        // grip (the owner, 2026-12-04). The right one (RB) does, away from the sword.
-        Check("grip: pressed elsewhere reaches the game (RB), never LB",
-              press(true) == (side == 1));
+        // grip (the owner, 2026-12-04). Nor the right one (RB, the game's quick-fire throw:
+        // a kunai at every empty press, 2026-12-14).
+        Check("grip: pressed elsewhere reaches the game as neither LB nor RB", !press(true));
         sword.inReach[side] = true;
-        Check("grip: and keeps reaching it (RB), never LB", press(true) == (side == 1));
+        Check("grip: held there it reaches the game as neither", !press(true));
         sword.known = false;
-        Check("grip: unknown changes nothing", press(true));
+        Check("grip: unknown changes nothing but RB", press(true) == (side == 0));
     }
 }
 
@@ -4039,6 +4073,7 @@ int main() {
     TestLost();
     TestMoving();
     TestButtons();
+    TestEmptyRightGrip();
     TestLeftTrigger();
     TestNeverStuck();
     std::printf("native_draw: %d checks, %d failures\n", g_checks, g_failures);

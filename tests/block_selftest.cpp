@@ -963,8 +963,8 @@ void TestNoGuardWithoutPose() {
         pad.leftTrigger = pad.rightTrigger = 1.0f;
         buttons.Update(sword, &pad);
         Check("pose only: the left grip is no guard with the sword drawn", !pad.leftShoulder);
-        Check("pose only: the rest still reaches the game",
-              pad.rightShoulder == !sword.inReach[1] && pad.x && pad.y && pad.b);
+        Check("pose only: the rest still reaches the game (never the right grip's RB)",
+              !pad.rightShoulder && pad.x && pad.y && pad.b);
         pad = GamepadState();
         pad.leftShoulder = true;
         buttons.Update(sword, &pad);
