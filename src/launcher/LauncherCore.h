@@ -984,6 +984,10 @@ inline const std::vector<Setting>& Settings() {
         // fsr_framegen.txt (render/FsrFrameGen.h, docs/UPSCALE.md "FSR frame generation per eye"):
         // opt-in, not headset-tested; the owner's ask of 2026-12-14. Needs FSR per eye.
         {Tab::Picture, L"fsr_framegen.txt", Kind::On, L"\U0001F9EA Experimental: FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered)", 0, {}, {}, {}, Rule::None, false, false},
+        // ui_window.txt (xr/UiWindow.h, docs/VR-UI-WINDOW.md; the UI swarm, 2026-12-14): opt-in, not
+        // headset-tested. The game's UI on a VR window of its own: menus world-locked and curved,
+        // the HUD a band low in view, subtitles a strip of their own.
+        {Tab::Picture, L"ui_window.txt", Kind::On, L"\U0001F9EA Experimental: the game's UI on a VR window of its own (menus world-locked and curved in front of you, the HUD a band low in view, subtitles low in the middle); numbers in the file", 0, {}, {}, {}, Rule::None, false, false},
         // The floating UI (docs/FLOATING-UI.md) is on by default, as every gameplay feature; it
         // shows the HUD in play too, so hud.txt now only matters with it off (and holds numbers).
         {Tab::Picture, L"no_floating_ui.txt", Kind::Off, L"Menus, map and cutscenes on a big floating screen; the HUD floats in front of you", 0, {}, {}, {}, Rule::None, false, false},

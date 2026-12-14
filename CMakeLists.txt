@@ -163,6 +163,7 @@ add_library(tsushimavr SHARED
     src/xr/HeadTracking.cpp
     src/xr/Fade.cpp
     src/xr/FadeSpinnerLayer.cpp
+    src/xr/UiWindowLayer.cpp
     src/xr/HudLayer.cpp
     src/xr/DebugPanelLayer.cpp
     src/xr/MenuRealmLayer.cpp
@@ -220,7 +221,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -2559,6 +2560,22 @@ target_compile_definitions(upscale_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
 target_compile_options(upscale_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(upscale_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(upscale_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the VR UI window (ui_window.txt, src/xr/UiWindow.h, src/render/UiTexture.h,
+# shaders/ui_window.hlsl): the modes, the placement, the recenter, and the shader on the software
+# device (DXIL and DXBC). Run:
+#   build\bin\ui_window_selftest.exe
+add_executable(ui_window_selftest tests/ui_window_selftest.cpp src/render/ShaderSet.cpp)
+target_include_directories(ui_window_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(ui_window_selftest tsv_shaders)
+target_compile_definitions(ui_window_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX= _CRT_SECURE_NO_WARNINGS)
+target_compile_options(ui_window_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(ui_window_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(ui_window_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
