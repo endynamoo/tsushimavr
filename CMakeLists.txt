@@ -182,6 +182,7 @@ add_library(tsushimavr SHARED
     src/platform/SliceProbe.cpp
     src/render/SliceVariant.cpp
     src/render/HudSplit.cpp
+    src/render/UiCapture.cpp
     src/render/FrameCapture.cpp
     src/render/Highlight.cpp
     src/render/CalibrationPanel.cpp
@@ -585,6 +586,21 @@ add_executable(hud_split_selftest tests/hud_split_selftest.cpp)
 target_include_directories(hud_split_selftest PRIVATE src)
 target_compile_options(hud_split_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(hud_split_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# vr-ui-capture: offline checks for the UI capture's rules (src/render/UiCaptureRules.h, header
+# only): ui_window.txt, the matte against the game's two UI blends, the ring, one capture a tick
+# with native stereo, and scale 2. Run:
+#   build\bin\ui_capture_selftest.exe
+add_executable(ui_capture_selftest tests/ui_capture_selftest.cpp)
+target_include_directories(ui_capture_selftest PRIVATE src)
+target_compile_options(ui_capture_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(ui_capture_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_link_libraries(ui_capture_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(ui_capture_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

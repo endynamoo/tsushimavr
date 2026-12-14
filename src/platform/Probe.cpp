@@ -62,6 +62,7 @@
 #include "platform/PageGuard.h"
 #include "platform/DrawTrace.h"
 #include "render/HudSplit.h"
+#include "render/UiCapture.h"  // vr-ui-capture
 #include "render/MainDepth.h"
 #include "render/HeadsetResolutionGame.h"
 #include "platform/FocusGuard.h"
@@ -2181,6 +2182,7 @@ bool Start() {
         sliceprobe::Init(g_dir);  // slice.txt (SliceProbe.h): before drawtrace, which hooks for it
         drawtrace::Init(g_dir);
         hudsplit::Init(g_dir);  // the HUD split (render/HudSplit.h): before the device
+        uicapture::Init(g_dir, hudsplit::Enabled());  // vr-ui-capture: ui_window.txt, on its hooks
         maindepth::Init(g_dir);  // native stereo (docs/NATIVE-STEREO.md): off without the file
     }
 

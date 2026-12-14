@@ -17,6 +17,8 @@
 #include "render/ControllerPainter.h"
 #include "render/GadgetMesh.h"
 #include "render/HudSplit.h"
+#include "render/UiCapture.h"  // vr-ui-capture
+#include "render/UiCaptureRules.h"
 #include "render/HudSplitRules.h"
 #include "render/HudTint.h"
 #include "render/GameDepthCopy.h"
@@ -704,6 +706,9 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     if (!backbuffer || !presentQueue) {
         return;
     }
+    // vr-ui-capture (ui_window.txt): this image's UI for the window, once a tick, a fence on this
+    // queue after the game's own work saying when the GPU has drawn it. Before any skip below.
+    uicapture::Publish(presentQueue, presentFrame, view);
     ComPtr<ID3D12Device> device;
     if (FAILED(backbuffer->GetDevice(IID_PPV_ARGS(&device)))) {
         return;
@@ -789,7 +794,12 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     // CleanWorld). no_clean_world.txt turns it off.
     const bool cleanWorld = split && [&] {
         const D3D12_RESOURCE_DESC before = split.before->GetDesc();
-        return hudsplit::CleanWorld(hudsplit::WorldWithoutUi(), view.vr, true,
+        // vr-ui-capture: with the window on (menus=window), a menu's image too when the window
+        // has its UI, so the UI is never in the window and the floating screen at once.
+        const bool cleanView = uicapture::CleanView(view.vr, uicapture::Working(),
+                                                    uicapture::MenusInWindow(),
+                                                    !view.vr && uicapture::HaveForPresent(presentFrame));
+        return hudsplit::CleanWorld(hudsplit::WorldWithoutUi(), cleanView, true,
                                     before.Width == source.Width &&
                                         before.Height == source.Height &&
                                         before.Format == source.Format);

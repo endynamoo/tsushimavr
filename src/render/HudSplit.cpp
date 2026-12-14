@@ -14,6 +14,7 @@
 #include "platform/Probe.h"
 #include "platform/VTable.h"
 #include "render/HudSplitRules.h"
+#include "render/UiCapture.h"  // vr-ui-capture
 
 namespace tsv::hudsplit {
 namespace {
@@ -787,10 +788,12 @@ enum Slot : int {
     kViewports = kSlotCount,
     kPso,
     kClearRtv,
+    // vr-ui-capture: the scissors (with the viewports), for ui_window.txt's scale=2.
+    kScissors,
     kAllSlots
 };
 // ID3D12GraphicsCommandList vtable indices of the slots above.
-constexpr size_t kSlotIndex[kAllSlots] = {10, 12, 13, 46, 47, 59, 9, 26, 21, 25, 48};
+constexpr size_t kSlotIndex[kAllSlots] = {10, 12, 13, 46, 47, 59, 9, 26, 21, 25, 48, 22};
 
 struct ListHooks {
     std::atomic<void**> vtable{nullptr};
@@ -861,6 +864,7 @@ void BeforeDraw(List* self) {
 
 HRESULT STDMETHODCALLTYPE HookReset(List* self, ID3D12CommandAllocator* allocator,
                                     ID3D12PipelineState* pso) {
+    uicapture::OnReset(self);  // vr-ui-capture
     RecordingOf(self).target = nullptr;
     if (g_trace) {
         TraceList& t = TraceOf(self);
@@ -889,11 +893,17 @@ HRESULT STDMETHODCALLTYPE HookClose(List* self) {
     // A UI pass that drew nothing ends here too (EmptyPassPair).
     Pending bound;
     if (TakeBound(self, 0, &bound)) GuardedEmpty(self, bound, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    uicapture::OnPassEnd(self, nullptr);  // vr-ui-capture: the window's pass ends with the list
     return Original<HRESULT(STDMETHODCALLTYPE*)(List*)>(self, kClose)(self);
 }
 
 void STDMETHODCALLTYPE HookBarrier(List* self, UINT count,
                                    const D3D12_RESOURCE_BARRIER* barriers) {
+    if (uicapture::Inside()) {  // vr-ui-capture: the capture's own barriers
+        Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_RESOURCE_BARRIER*)>(
+            self, kBarrier)(self, count, barriers);
+        return;
+    }
     if (g_trace && barriers && !t_inside) {
         const uintptr_t ui = g_uiTarget.load(std::memory_order_relaxed);
         for (UINT i = 0; i < count; ++i) {
@@ -941,34 +951,61 @@ void STDMETHODCALLTYPE HookBarrier(List* self, UINT count,
             }
         }
     }
+    // vr-ui-capture: a transition of the UI target ends the window's pass as well.
+    if (!t_inside && barriers && count) {
+        for (UINT i = 0; i < count; ++i) {
+            const D3D12_RESOURCE_BARRIER& b = barriers[i];
+            if (b.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && b.Transition.pResource) {
+                uicapture::OnPassEnd(self, b.Transition.pResource);
+            }
+        }
+    }
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_RESOURCE_BARRIER*)>(
         self, kBarrier)(self, count, barriers);
 }
 
 void STDMETHODCALLTYPE HookDraw(List* self, UINT vertices, UINT instances, UINT firstVertex,
                                 UINT firstInstance) {
+    using Fn = void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, UINT);
+    if (uicapture::Inside()) {  // vr-ui-capture: the capture's draw again
+        Original<Fn>(self, kDraw)(self, vertices, instances, firstVertex, firstInstance);
+        return;
+    }
     if (g_trace) TraceDraw(self, false, false, vertices, instances);
     BeforeDraw(self);
-    Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, UINT)>(self, kDraw)(
-        self, vertices, instances, firstVertex, firstInstance);
+    Original<Fn>(self, kDraw)(self, vertices, instances, firstVertex, firstInstance);
+    uicapture::AfterDraw(self, vertices, instances, firstVertex, 0, firstInstance, false);  // vr-ui-capture
 }
 
 void STDMETHODCALLTYPE HookDrawIndexed(List* self, UINT indices, UINT instances, UINT firstIndex,
                                        INT baseVertex, UINT firstInstance) {
+    using Fn = void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, INT, UINT);
+    if (uicapture::Inside()) {  // vr-ui-capture: the capture's draw again
+        Original<Fn>(self, kDrawIndexed)(self, indices, instances, firstIndex, baseVertex, firstInstance);
+        return;
+    }
     if (g_trace) TraceDraw(self, true, false, indices, instances);
     BeforeDraw(self);
-    Original<void(STDMETHODCALLTYPE*)(List*, UINT, UINT, UINT, INT, UINT)>(self, kDrawIndexed)(
-        self, indices, instances, firstIndex, baseVertex, firstInstance);
+    Original<Fn>(self, kDrawIndexed)(self, indices, instances, firstIndex, baseVertex, firstInstance);
+    uicapture::AfterDraw(self, indices, instances, firstIndex, baseVertex, firstInstance, true);  // vr-ui-capture
 }
 
 void STDMETHODCALLTYPE HookIndirect(List* self, ID3D12CommandSignature* signature, UINT maxCount,
                                     ID3D12Resource* arguments, UINT64 argumentOffset,
                                     ID3D12Resource* countBuffer, UINT64 countOffset) {
+    using Fn = void(STDMETHODCALLTYPE*)(List*, ID3D12CommandSignature*, UINT, ID3D12Resource*, UINT64,
+                                        ID3D12Resource*, UINT64);
+    if (uicapture::Inside()) {  // vr-ui-capture: the capture's draw again
+        Original<Fn>(self, kIndirect)(self, signature, maxCount, arguments, argumentOffset, countBuffer,
+                                      countOffset);
+        return;
+    }
     if (g_trace) TraceDraw(self, false, true, maxCount, 1);
     BeforeDraw(self);
-    Original<void(STDMETHODCALLTYPE*)(List*, ID3D12CommandSignature*, UINT, ID3D12Resource*, UINT64,
-                                      ID3D12Resource*, UINT64)>(self, kIndirect)(
-        self, signature, maxCount, arguments, argumentOffset, countBuffer, countOffset);
+    Original<Fn>(self, kIndirect)(self, signature, maxCount, arguments, argumentOffset, countBuffer,
+                                  countOffset);
+    uicapture::AfterIndirect(self, signature, maxCount, arguments, argumentOffset, countBuffer,
+                             countOffset);  // vr-ui-capture
 }
 
 void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs,
@@ -976,6 +1013,8 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_CPU_DESCRIPTOR_HANDLE*, BOOL,
                                       const D3D12_CPU_DESCRIPTOR_HANDLE*)>(self, kTargets)(
         self, count, rtvs, single, dsv);
+    if (uicapture::Inside()) return;  // vr-ui-capture: the capture's own binding
+    uicapture::OnOtherBind(self);     // vr-ui-capture: OnUiBind below when it is the UI's
     if (g_trace) TraceBind(self, count, rtvs, dsv);
     Recording& r = RecordingOf(self);
     r.target = nullptr;
@@ -997,6 +1036,7 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
     NoteBindList(reinterpret_cast<uintptr_t>(self), probe::FrameIndex());
     NoteBound(self, reinterpret_cast<uintptr_t>(first), probe::FrameIndex());
     r.target = first;
+    uicapture::OnUiBind(self, first, count, rtvs, dsv);  // vr-ui-capture
     const uintptr_t key = reinterpret_cast<uintptr_t>(first);
     if (g_uiTarget.exchange(key, std::memory_order_relaxed) != key) {
         Log("hud split: the UI pass draws into %p (%llux%u format %d, %s)",
@@ -1012,6 +1052,7 @@ void STDMETHODCALLTYPE HookClearDepth(List* self, D3D12_CPU_DESCRIPTOR_HANDLE ds
     Original<void(STDMETHODCALLTYPE*)(List*, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_CLEAR_FLAGS, FLOAT,
                                       UINT8, UINT, const D3D12_RECT*)>(self, kClearDepth)(
         self, dsv, flags, depth, stencil, rects, rectList);
+    if (uicapture::Inside()) return;  // vr-ui-capture: the capture's own clears
     if (flags != D3D12_CLEAR_FLAG_DEPTH) return;  // the cheap test first: most are not
     ID3D12Resource* resource = FindView(dsv.ptr);
     D3D12_RESOURCE_DESC desc{};
@@ -1022,6 +1063,7 @@ void STDMETHODCALLTYPE HookClearDepth(List* self, D3D12_CPU_DESCRIPTOR_HANDLE ds
                     g_backbufferHeight.load(std::memory_order_relaxed), 0, 1};
     if (UiDepthClear(static_cast<uint32_t>(flags), depthSize, backbuffer)) {
         g_clears.fetch_add(1, std::memory_order_relaxed);
+        uicapture::OnUiDepthClear(self, flags, depth, stencil);  // vr-ui-capture
         if (g_trace) Trace(Ev::ClearDepth, self, reinterpret_cast<uintptr_t>(resource), 0, 0, 0, 0, kFUiDepth);
         const uintptr_t was =
             g_uiDepth.exchange(reinterpret_cast<uintptr_t>(resource), std::memory_order_relaxed);
@@ -1036,6 +1078,8 @@ void STDMETHODCALLTYPE HookClearDepth(List* self, D3D12_CPU_DESCRIPTOR_HANDLE ds
 void STDMETHODCALLTYPE HookViewports(List* self, UINT count, const D3D12_VIEWPORT* viewports) {
     Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_VIEWPORT*)>(self, kViewports)(
         self, count, viewports);
+    if (uicapture::Inside()) return;  // vr-ui-capture
+    uicapture::OnViewports(self, count, viewports);  // vr-ui-capture: scale=2
     if (g_trace && count && viewports) {
         TraceList& t = TraceOf(self);
         t.vp[0] = viewports[0].TopLeftX;
@@ -1043,6 +1087,14 @@ void STDMETHODCALLTYPE HookViewports(List* self, UINT count, const D3D12_VIEWPOR
         t.vp[2] = viewports[0].Width;
         t.vp[3] = viewports[0].Height;
     }
+}
+
+// vr-ui-capture: only with ui_window.txt's scale=2.
+void STDMETHODCALLTYPE HookScissors(List* self, UINT count, const D3D12_RECT* rects) {
+    Original<void(STDMETHODCALLTYPE*)(List*, UINT, const D3D12_RECT*)>(self, kScissors)(self, count,
+                                                                                       rects);
+    if (uicapture::Inside()) return;
+    uicapture::OnScissors(self, count, rects);
 }
 
 void STDMETHODCALLTYPE HookPso(List* self, ID3D12PipelineState* pso) {
@@ -1055,7 +1107,7 @@ void STDMETHODCALLTYPE HookClearRtv(List* self, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
     Original<void(STDMETHODCALLTYPE*)(List*, D3D12_CPU_DESCRIPTOR_HANDLE, const FLOAT*, UINT,
                                       const D3D12_RECT*)>(self, kClearRtv)(self, rtv, color, rects,
                                                                            rectList);
-    if (!g_trace) return;
+    if (!g_trace || uicapture::Inside()) return;
     ID3D12Resource* resource = FindView(rtv.ptr);
     D3D12_RESOURCE_DESC desc{};
     if (!SafeDesc(resource, &desc)) return;
@@ -1074,7 +1126,7 @@ void* const kDetours[kAllSlots] = {
     reinterpret_cast<void*>(&HookClearDepth),  reinterpret_cast<void*>(&HookIndirect),
     reinterpret_cast<void*>(&HookClose),       reinterpret_cast<void*>(&HookBarrier),
     reinterpret_cast<void*>(&HookViewports),   reinterpret_cast<void*>(&HookPso),
-    reinterpret_cast<void*>(&HookClearRtv),
+    reinterpret_cast<void*>(&HookClearRtv),    reinterpret_cast<void*>(&HookScissors),
 };
 
 }  // namespace
@@ -1227,14 +1279,25 @@ void HookList(IUnknown* object) {
     // Originals first, published before any slot points at a hook, so a hook always finds
     // its own vtable's original.
     ListHooks& entry = g_lists[n];
-    const int slots = g_trace ? kAllSlots : kSlotCount;
-    for (int s = 0; s < slots; ++s) {
+    // The trace's slots with hud_trace.txt; the viewports and scissors with ui_window.txt's
+    // scale=2 (vr-ui-capture).
+    const bool viewports = uicapture::WantsViewportHooks();
+    const auto wanted = [&](int s) {
+        if (s < kSlotCount) return true;
+        if (s == kViewports) return g_trace != nullptr || viewports;
+        if (s == kScissors) return viewports;
+        return g_trace != nullptr;
+    };
+    int slots = 0;
+    for (int s = 0; s < kAllSlots; ++s) {
         entry.original[s].store(vtable[kSlotIndex[s]], std::memory_order_relaxed);
+        slots += wanted(s) ? 1 : 0;
     }
     entry.vtable.store(vtable, std::memory_order_relaxed);
     g_listCount.store(n + 1, std::memory_order_release);
     int hooked = 0;
-    for (int s = 0; s < slots; ++s) {
+    for (int s = 0; s < kAllSlots; ++s) {
+        if (!wanted(s)) continue;
         if (entry.patch[s].Install(vtable, kSlotIndex[s], kDetours[s])) {
             entry.original[s].store(entry.patch[s].original(), std::memory_order_relaxed);
             ++hooked;
