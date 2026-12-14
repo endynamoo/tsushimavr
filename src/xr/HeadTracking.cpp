@@ -4569,6 +4569,19 @@ void ReadHandSigns() {
         config.probe ? ", PROBE: angles logged in the stance" : "",
         config.axes ? ", AXES: each hand's x, y and z angles (some spell names y or z)" : "",
         config.builtIn ? "the built-in" : "the file's", spells.c_str());
+    {
+        // No chain may be another's or the start of another's (the shorter would cast first).
+        std::string pair;
+        const int clash = handsigns::Collisions(config, &pair);
+        if (clash > 0) {
+            Log("hand signs: %d spell chain(s) collide, the first: %s (the shorter casts first)", clash,
+                pair.c_str());
+        } else {
+            Log("hand signs: no spell chain collides with another (%d spells; out and in are both hands "
+                "tipped %.0f deg out from the middle or into it, the one-hand seal's tips)",
+                static_cast<int>(config.spells.size()), 90.0f);
+        }
+    }
     if (config.menuTap > 0.0f) {
         Log("hand signs: menutap %.1f: the clap let go within it with no sign opens the VR menu",
             config.menuTap);

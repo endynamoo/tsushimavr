@@ -139,25 +139,8 @@ inline std::string ChainText(const std::vector<Tip>& chain) {
 // player's right. False if either is no turn.
 inline bool TipAngles(const float q0[4], const float q[4], const float forward[3],
                       const float right[3], float* fwd, float* side) {
-    float a[4], b[4];
-    if (!handsigns::Normalized(q0, a) || !handsigns::Normalized(q, b)) return false;
-    const float inverse[4] = {-a[0], -a[1], -a[2], a[3]};
-    float d[4];
-    handsigns::Multiply(b, inverse, d);  // the world's turn: q = d q0
-    if (d[3] < 0.0f) {
-        for (int i = 0; i < 4; ++i) d[i] = -d[i];
-    }
-    const float v = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    float r[3] = {0.0f, 0.0f, 0.0f};
-    if (v > 1e-6f) {
-        const float angle = 2.0f * std::atan2(v, d[3]) * handsigns::kDegrees;
-        for (int i = 0; i < 3; ++i) r[i] = angle * d[i] / v;
-    }
-    // About +right by +a takes up to back (toward the chest): forward is the negative.
-    *fwd = -vrmenu::Dot3(r, right);
-    // About +back (-forward) by +a takes up to the left: right is about +forward.
-    *side = vrmenu::Dot3(r, forward);
-    return true;
+    // The same measure as the clap's both-hands out and in (HandSigns.h WorldTip).
+    return handsigns::WorldTip(q0, q, forward, right, fwd, side);
 }
 
 // Which tip the parts make for the hand `side` (0 left, 1 right), or None (also between tips).

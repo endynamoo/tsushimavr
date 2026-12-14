@@ -472,17 +472,23 @@ clap's seal stance; no one-hand or fist seal form):
 
 1. `L+90R-90`: the left hand tipped forward, the right back.
 2. `L-90R+90`: the left back, the right forward.
-3. `out`: both hands pulled apart sideways, the controllers 30 cm or more apart, held 0.2 s.
-4. `in`: back together, 15 cm or less, held 0.2 s. It casts here.
+3. `out`: both hands tipped about 90° out from the middle (the left hand's fingertips to the left, the
+   right's to the right), held 0.2 s.
+4. `in`: both hands tipped about 90° into the middle (the left's fingertips to the right, the right's to
+   the left), held 0.2 s. It casts here.
 
-`out` and `in` are new spreading signs in `HandSigns.h` (the hands' distance, not their turn). They are
-looked for only when the chain so far is the start of a spell whose next sign is one, so no other spell
-changes: the hands apart still cancel any other stance. While a spread is wanted the apart cancel waits,
-no angle sign is taken, and the triggers let go do not fizzle the chain. The first sign, `L+90R-90`,
-starts no other spell, so the second (the Spirit Dog's sign by itself) does not cast the dog here.
-Reading of the owner's "(L&R) out, (L&R) in": the hands spread apart and come back in (the realm opening,
-then closing round them). The other reading, both hands turned out like a book opening, would need the
-y-axis recogniser for every spell, which the owner found too strict on 2026-12-08.
+`out` and `in` are the jutsu's standard tips (the owner, 2026-12-14: "out is 90 degrees to the left and
+in is 90 degrees to the right, like pointing into the center or pointing out from the center"), the
+one-hand seal's (2.3b), here made by both hands at once. They are measured the same way
+(`HandSigns.h` WorldTip, which `OneHandSeal.h` now shares): in the world, against the head's level frame
+taken when the stance began; the side part within 30° of 90 and the forward part under 45°. The clap's
+recogniser looks for them only when the chain so far is the start of a spell whose next sign is one, so
+no other spell changes. While one is wanted no angle sign is taken, the hands may part up to 60 cm
+(tipped hands move the controllers apart; otherwise 20 cm cancels as before), and the triggers let go do
+not fizzle the chain. The first sign, `L+90R-90`, starts no other spell, so the second (the Spirit Dog's
+sign by itself) does not cast the dog here. No spell's chain is another's or the start of another's
+(`HandSigns.h` Collisions, logged at load: `hand signs: no spell chain collides with another`, and
+selftested on the shipped table).
 
 **How it plays.**
 
