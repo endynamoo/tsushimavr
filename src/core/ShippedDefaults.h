@@ -133,7 +133,7 @@ inline const std::vector<Default>& All() {
          "looks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\n"
          "looks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\n"},
         // An additional spawn of Oni groups beside the Mongols (OniGroups.h).
-        {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n"},
+        {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\nmasks\n"},
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
         // Raids on freed camps (Raids.h, docs/RAIDS.md; 0.2c, pre-beta: on, untested in the headset):

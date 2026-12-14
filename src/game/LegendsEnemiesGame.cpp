@@ -26,6 +26,8 @@
 #include "game/LegendsEnemies.h"
 #include "game/LegendsLooks.h"
 #include "game/MoreEnemies.h"
+#include "game/OniMasks.h"
+#include "game/OniMasksGame.h"
 #include "game/PsysLookupGame.h"
 #include "game/SpawnSystem.h"
 
@@ -562,7 +564,9 @@ bool LooksPrefab(uintptr_t object, int32_t archetype, const char* where) {
         static_cast<int>(__popcnt(carried)));
     for (int i = 0; i < kOniLookCount; ++i) {
         const uint64_t h = NameHash(kOniLookNames[i]);
-        const intptr_t group = GroupOf(object, h);
+        // A model's group is named "<mesh>_grp" (OniMasks.h; 2026-12-14: the bare name found none).
+        intptr_t group = GroupOf(object, onimasks::GroupHash(kOniLookNames[i]));
+        if (group == 0) group = GroupOf(object, h);
         const bool row = (carried >> i) & 1;
         if (!row && group <= 0) continue;
         uintptr_t what = 0;
@@ -1139,7 +1143,10 @@ void Tick(uintptr_t jin, bool playing) {
             if (fate == CallFate::Swap) {
                 NameClass(a);
                 SwapOne(who, a, TargetFor(a, -1));
-                if (g_book.Find(who)) g_calledSwaps.fetch_add(1, std::memory_order_relaxed);
+                if (g_book.Find(who)) {
+                    g_calledSwaps.fetch_add(1, std::memory_order_relaxed);
+                    onimasks::Put(who, ArchetypeNow(who));  // oni.txt `masks` (OniMasks.h)
+                }
             } else if (fate == CallFate::NoCounterpart) {
                 g_calledNone.fetch_add(1, std::memory_order_relaxed);
                 if (g_noCounterpartSaid++ < 8) {
@@ -1153,6 +1160,7 @@ void Tick(uintptr_t jin, bool playing) {
     }
     g_seen.Prune(now, kForgetMs);
     g_swapped.store(g_book.count(), std::memory_order_relaxed);
+    onimasks::Tick(now);
 }
 
 bool CallOni(uintptr_t person) {

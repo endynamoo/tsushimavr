@@ -16,6 +16,7 @@
 #include "game/AnimalKind.h"
 #include "game/IntroHorde.h"
 #include "game/LegendsEnemiesGame.h"
+#include "game/OniMasksGame.h"
 #include "game/LegendsLooks.h"
 #include "game/MoreEnemies.h"
 #include "game/OniGroups.h"
@@ -789,6 +790,7 @@ void SetSettings(bool exists, const std::string& text) {
         g_settings = s;
     }
     g_version.fetch_add(1, std::memory_order_release);
+    onimasks::SetOn(s.on && s.masks);  // `masks` (OniMasks.h): its own line
     if (!s.on) {
         Log("%s: oni.txt %s: no Oni groups (those made stay with their rosters)", kName,
             exists ? "says off" : "not there");

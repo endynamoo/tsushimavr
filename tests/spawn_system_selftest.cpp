@@ -458,6 +458,15 @@ void TestOniRules() {
     Check("rules: genuine is a change", !oni::Same(oni::Parse(true, "genuine"), oni::Parse(true, "")) &&
                                              !oni::Same(oni::Parse(true, "adopt 50"), oni::Parse(true, "")));
     Check("rules: the shipped text is the Oni rules", !oni::ParseFile(true, oni::kShippedText).genuine);
+    {
+        int badMasks = -1;
+        Check("masks: on with no word", oni::Parse(true, "groups 2\n").masks);
+        Check("masks: the shipped text asks for them", oni::ParseFile(true, oni::kShippedText, &badMasks).masks &&
+                                                         badMasks == 0);
+        Check("masks: `masks 0` is the game's look", !oni::Parse(true, "masks 0\nsize 3\n", &badMasks).masks &&
+                                                         badMasks == 0 && oni::Parse(true, "masks 0\nsize 3\n").size == 3);
+        Check("masks: `masks 1`", oni::Parse(true, "masks 1\n").masks);
+    }
     s = oni::Parse(true, "kind a kind b kind c kind d kind e kind f");
     s.kindCount = 0;
     oni::Groups none;
