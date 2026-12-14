@@ -16,6 +16,7 @@
 #include "game/GhostClones.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KanashibariGame.h"
+#include "game/JutsuLoadoutGame.h"
 #include "game/KiGame.h"
 #include "game/MoreEnemies.h"
 #include "game/MushinGame.h"
@@ -293,6 +294,20 @@ void SetSettings(bool exists, const std::string& text) {
     }
 }
 
+// The rules with the costs Ask asks (g_lock held). Ki (KiGame.h): the spells' costs are Ki's keys
+// while it is on (the cooldowns stay jutsu.txt's). Chi-Homura and Ghost Host still pay their own;
+// the gate asks the same.
+Config CostsLocked() {
+    Config costs = g_config;
+    if (ki::On()) {
+        for (int i = 0; i < kSpells; ++i) {
+            const ki::Ability a = AbilityOf(static_cast<Spell>(i));
+            if (a != ki::Ability::Count) costs.rules[i].cost = ki::Cost(a, costs.rules[i].cost);
+        }
+    }
+    return costs;
+}
+
 bool Ask(const std::string& effect, bool empowered) {
     Spell spell = Spell::Count;
     if (!SpellOfId(effect, &spell)) {
@@ -328,21 +343,16 @@ bool Ask(const std::string& effect, bool empowered) {
     }
     // It has only the two-hand form: the gate asks its own cost, not x1.25.
     if (spell == Spell::Kanashibari) empowered = false;
+    // The jutsu loadout (JutsuLoadout.h): a jutsu not equipped does nothing (the caller buzzes the
+    // refusal). After the toggles above, so a running spell taken off can still be ended.
+    const loadout::Gate gate = loadout::Ask(spell);
+    if (gate == loadout::Gate::Refused) return false;
     const uint64_t now = GetTickCount64();
     const Situation in = Read(now);
     Decision d;
     {
         std::lock_guard lock(g_lock);
-        // Ki (KiGame.h): the spells' costs are Ki's keys while it is on (the cooldowns stay
-        // jutsu.txt's). Chi-Homura and Ghost Host still pay their own; the gate asks the same.
-        Config costs = g_config;
-        if (ki::On()) {
-            for (int i = 0; i < kSpells; ++i) {
-                const ki::Ability a = AbilityOf(static_cast<Spell>(i));
-                if (a != ki::Ability::Count) costs.rules[i].cost = ki::Cost(a, costs.rules[i].cost);
-            }
-        }
-        d = g_book.Decide(spell, costs, in, empowered);
+        d = g_book.Decide(spell, CostsLocked(), in, empowered);
         if (d.refusal == Refusal::None) g_book.Commit(spell, g_config, now);
     }
     char have[96];
@@ -384,7 +394,14 @@ bool Ask(const std::string& effect, bool empowered) {
     Log("%s: %s CAST %s x%.2f: the cost %s%s%s (%s); again in %.0f s", kName, SpellName(spell),
         PowerWord(empowered), power, PayName(d.pay), d.pay == Pay::Resolve ? " (spent when it goes)" : "",
         empowered ? " (x1.25 for two hands)" : "", have, cooldown);
+    if (gate == loadout::Gate::Discover) loadout::Found(spell);  // a secret's first cast: found
     return true;
+}
+
+Rule CostNow(Spell spell) {
+    if (spell == Spell::Count) return Rule{};
+    std::lock_guard lock(g_lock);
+    return CostsLocked().rule(spell);
 }
 
 uint64_t FlurryKey() {

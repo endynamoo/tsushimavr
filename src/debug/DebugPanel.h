@@ -443,6 +443,52 @@ inline const Font& TheFont() {
     return font;
 }
 
+// --- Letters past ASCII ------------------------------------------------------------------------
+//
+// The font has ASCII only. Text is UTF-8: a letter past ASCII (the jutsu's kanji, the torii, the
+// o of onryo with its line) is asked from the wide glyph source when one is set (the game's:
+// debug/WideGlyphs.cpp, drawn from the system's Japanese fonts), else drawn as one '?' (before
+// 2026-12-14 each of its bytes was a '?'). A wide glyph is a coverage mask (0..255), `w` x `h`,
+// drawn `left`, `top` from the letter's place (the line's top left; it may stick out above and
+// below the line), then `advance` on. `w` 0 is a blank (a space): only the advance.
+struct WideGlyph {
+    int w = 0, h = 0, left = 0, top = 0, advance = 0;
+    std::vector<uint8_t> alpha;
+};
+// The glyph of `codepoint` for a line `lineH` pixels tall, or nullptr (none: '?'). The source
+// keeps what it returns for the process's life.
+using WideGlyphFn = const WideGlyph* (*)(uint32_t codepoint, int lineH);
+inline std::atomic<WideGlyphFn>& WideGlyphSource() {
+    static std::atomic<WideGlyphFn> fn{nullptr};
+    return fn;
+}
+
+// The next UTF-8 letter of `s` at `*i` (moved past it); a broken sequence is one byte, U+FFFD.
+inline uint32_t NextLetter(const std::string& s, size_t* i) {
+    const auto b = [&](size_t k) { return static_cast<unsigned char>(s[k]); };
+    const unsigned char c = b(*i);
+    if (c < 0x80) {
+        ++*i;
+        return c;
+    }
+    const int more = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : -1;
+    if (more < 0 || *i + static_cast<size_t>(more) >= s.size()) {
+        ++*i;
+        return 0xFFFD;
+    }
+    uint32_t cp = c & (more == 1 ? 0x1F : more == 2 ? 0x0F : 0x07);
+    for (int k = 1; k <= more; ++k) {
+        const unsigned char t = b(*i + k);
+        if ((t & 0xC0) != 0x80) {
+            ++*i;
+            return 0xFFFD;
+        }
+        cp = (cp << 6) | (t & 0x3F);
+    }
+    *i += static_cast<size_t>(more) + 1;
+    return cp;
+}
+
 // --- The pixels -----------------------------------------------------------------------------
 //
 // Premultiplied alpha, as the layer's blend takes it (XR_COMPOSITION_LAYER_BLEND_TEXTURE_
@@ -479,7 +525,23 @@ struct Canvas {
     // Text from (x, y) the top left, each dot `scale` pixels; stops at maxX. Returns the end x.
     int Text(int x, int y, const std::string& text, uint32_t v, int scale, int maxX) {
         const Font& font = TheFont();
-        for (char c : text) {
+        const WideGlyphFn wide = WideGlyphSource().load(std::memory_order_acquire);
+        for (size_t i = 0; i < text.size();) {
+            char c = text[i];
+            if (static_cast<unsigned char>(c) >= 0x80) {
+                const uint32_t cp = NextLetter(text, &i);
+                const WideGlyph* g = wide ? wide(cp, kGlyphH * scale) : nullptr;
+                if (g && g->advance > 0 && g->w >= 0 && g->h >= 0 &&
+                    g->alpha.size() >= static_cast<size_t>(g->w) * static_cast<size_t>(g->h)) {
+                    if (x + (g->left + g->w > g->advance ? g->left + g->w : g->advance) > maxX) break;
+                    if (g->w > 0) Blend(x + g->left, y + g->top, *g, v);
+                    x += g->advance;
+                    continue;
+                }
+                c = '?';
+            } else {
+                ++i;
+            }
             if (x + kGlyphW * scale > maxX) break;
             const uint8_t* rows = font.Glyph(c);
             for (int r = 0; r < kGlyphH; ++r) {
@@ -491,6 +553,25 @@ struct Canvas {
             x += kCellW * scale;
         }
         return x;
+    }
+    // A wide glyph's mask over the pixels in `v` (premultiplied: each byte mixed by the coverage).
+    void Blend(int x0, int y0, const WideGlyph& g, uint32_t v) {
+        for (int gy = 0; gy < g.h; ++gy) {
+            const int y = y0 + gy;
+            if (y < 0 || y >= height) continue;
+            for (int gx = 0; gx < g.w; ++gx) {
+                const int x = x0 + gx;
+                const uint32_t a = g.alpha[size_t(gy) * g.w + gx];
+                if (x < 0 || x >= width || a == 0) continue;
+                uint32_t& d = pixels[size_t(y) * width + x];
+                uint32_t out = 0;
+                for (int k = 0; k < 32; k += 8) {
+                    const uint32_t sc = (v >> k) & 0xFF, dc = (d >> k) & 0xFF;
+                    out |= ((sc * a + dc * (255 - a) + 127) / 255) << k;
+                }
+                d = out;
+            }
+        }
     }
     // A line `thick` pixels high (graph lines go mostly sideways).
     void LineTo(int x0, int y0, int x1, int y1, uint32_t v, int thick) {

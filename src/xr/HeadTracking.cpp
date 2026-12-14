@@ -110,6 +110,7 @@
 #include "game/PromptStopGame.h"
 #include "game/JutsuGame.h"
 #include "game/KanashibariGame.h"
+#include "game/JutsuLoadoutGame.h"
 #include "game/KiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
@@ -4425,6 +4426,7 @@ void CastSpell(const std::string& id, uint64_t now, bool empowered) {
 
 // jutsu.txt (game/Jutsu.h): the spells' costs and cooldowns, read again when it changes.
 void ReadJutsu() {
+    jutsu::loadout::Tick(g_exeDir);  // the jutsu loadout (JutsuLoadout.h): its own once-a-second pace
     static uint64_t last = 0;
     static bool first = true;
     static std::string seen;
@@ -4549,6 +4551,7 @@ void ReadHandSigns() {
     }
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
+    jutsu::loadout::SetHandSigns(config);  // the VR menu's Jutsu page shows the signs
     if (!config.on) {
         if (was) g_handSigns.Reset();
         Log("hand signs: OFF (%s)", exists ? "\"off\" in hand_signs.txt" : "no hand_signs.txt");
