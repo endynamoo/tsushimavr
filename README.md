@@ -592,8 +592,8 @@ If you hit something that isn't listed here, please [open an issue](https://gith
   looks like an AMD issue on the 9000 series. In the footage other YouTubers have posted, the flower fields look
   fixed. If the pop-in is still really bad for you, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new)
   with your graphics card while we work on a fix for AMD.
-- **Crouching with the right stick click** can turn into a dodge while the katana is drawn; try it with the katana
-  sheathed. A proper fix comes with moving the controls off the emulated gamepad.
+- **Crouching with the katana drawn** does nothing: the game's crouch button is the dodge then, so the crouch
+  waits until the katana is put away (the log says "the tap is refused").
 - **Closing the game** could crash it (the AMD crash popup). This build has a second fix, still untested.
 - **The dive strike after a perfect dodge** is refused by the game for now; a counter plays instead.
 - **Animation locks and crashes** can still happen on enemy moves we haven't found yet.

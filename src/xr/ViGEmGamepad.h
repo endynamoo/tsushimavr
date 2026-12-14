@@ -59,12 +59,12 @@ unsigned long long LastGuardPress();
 // When D-pad down (the heal, which spends Resolve) last went down on the pad, or 0.
 unsigned long long LastDpadDownPress();
 // When a button that may stand Jin up from his crouch (A, B, X, Y, LB, RB, L3, LT, RT) was
-// last down for the game, the player's or the mod's (GetTickCount64), or 0. The crouch keeper
-// (game/Sneak.h) leaves alone a crouch one of them ended.
+// last down for the game, the player's or the mod's (GetTickCount64), or 0. The crouch's decision
+// (game/Crouch.h) does not put back a crouch one of them ended: the player's choice.
 unsigned long long LastStandButton();
 // When B (the game's crouch toggle out of a fight) last went down for the game, the player's or
-// the mod's (GetTickCount64), or 0. The crouch keeper puts back only a crouch a B began (bout
-// 218: a sprint's dip of his hips is no crouch; game/Sneak.h).
+// the mod's (GetTickCount64), or 0. A crouch read just after it is the player's own toggle
+// (game/Crouch.h); one with no B is never acted on (bout 218: a sprint's dip is no crouch).
 unsigned long long LastCrouchButton();
 // no_katana.txt (game/JinArms.h MayPassBlockToGame): LB never reaches the game, the player's or
 // the mod's: the game's block draws its katana, which Jin does not own.
@@ -140,11 +140,10 @@ void FocusGame();
 // The mod presses the game's buttons (VR): through the virtual pad (ViGEm), or straight into
 // the game's own pad object (vr_input.txt `direct`, or no ViGEmBus: game/PadInjectGame.h).
 bool Active();
-// The right stick click's tap: the game's crouch, toggled. Through the game's own pad object
-// (its crouch btnk mapped to its bit, B in every pad preset), never the virtual pad; only if
-// that was not found at start, a B press on the virtual pad (logged). Counts as a real B for
-// the crouch keeper (LastCrouchButton, LastStandButton). `asB`: as the keeper's own B instead
-// (PressB, 120 ms): RunCrouch's Retry after a press that did not crouch him (bout 237).
-void ToggleCrouch(bool asB = false);
+// The crouch's press (game/Crouch.h, asked by its decision): the game's crouch, toggled. Through
+// the game's own pad object (its crouch btnk mapped to its bit, B in every pad preset), never the
+// virtual pad; only if that was not found at start, a B press on the virtual pad (logged). Not
+// counted as the player's button (LastCrouchButton, LastStandButton).
+void ToggleCrouch();
 
 }  // namespace tsv::input

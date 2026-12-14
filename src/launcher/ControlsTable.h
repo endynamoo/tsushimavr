@@ -131,9 +131,9 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"jump-climb.gif"},
     {Group::Basics, L"Interact", L"Y button", L"Y",
      Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"interact.gif"},
-    // Or a tap of the right stick click (the owner, 2026-12-06): the game's crouch toggled
-    // through its own pad object (input::ToggleCrouch), so the tap no longer passes R3.
-    {Group::Basics, L"Crouch", L"Crouch, or tap right stick in", L"B, crouches Jin (sneak.txt)",
+    // Or a tap of the right stick click (the owner, 2026-12-06), through the crouch's one decision
+    // (game/Crouch.h), which presses the game's toggle through its own pad object.
+    {Group::Basics, L"Crouch", L"Crouch, or tap right stick in", L"B, crouches the samurai (sneak.txt)",
      Hand::None, Part::None, Spot::None, Motion::Crouch, L"no_leg_follow.txt", Status::New, Default::On, L"crouch.gif"},
     {Group::Basics, L"D-pad", L"Hold R stick in, push L stick", L"D-pad",
      Hand::Both, Part::DPad, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},

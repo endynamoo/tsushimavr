@@ -213,6 +213,7 @@
 #include "game/WorldLookGame.h"
 #include "game/FightBlurGame.h"
 #include "game/RoomMove.h"
+#include "game/Crouch.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
 #include "game/SelfTouch.h"
@@ -12927,87 +12928,140 @@ void TraceBodyGap(uintptr_t job, uintptr_t joints, uint32_t count, const HandFra
         handGap[0], handGap[1], arbiter::HandSpeed());
 }
 
-// The crouch keeper (game/Sneak.h, docs/SNEAK.md): the game's crouch read from his hips, and B
-// pressed when the player crouches for real, stands up again, or when his crouch ended with no
-// button. Never in a fight. From PublishHeadOffset, under its lock.
+// The crouch (game/Crouch.h, docs/SNEAK.md "The crouch, one decision"): the game's crouch read
+// from his hips, the player's own crouch by their height, the taps, and ONE decision that asks the
+// input to press the game's toggle when what is wanted and what the game has differ. From
+// PublishHeadOffset, under its lock, each image of Jin.
 void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     static sneak::CrouchSense sense;
-    static sneak::Keeper keeper;
-    static int said = -1;
-    static bool saidGaveUp = false;
+    static crouch::Body body;
+    static crouch::Decision decision;
+    static int saidRead = -1;
     sneak::Settings settings;
     {
         std::lock_guard lock(g_sneakMutex);
         settings = g_sneak;
     }
-    // His own speed tells a run (hips 82 to 85) from the crouch-walk (about 82): Sneak.h ReadHips.
+    const uint64_t now = GetTickCount64();
+    // His own speed tells a run (hips 82 to 85) from a standing still crouch: Sneak.h ReadHips.
     const float speed = roommove::JinSpeed();
     const bool crouched = sense.Update(hipsUp, onFoot, dt, speed);
-    // The enemies' noticing (SneakNotice.cpp) is scaled by this read and his speed.
-    sneak::PublishCrouch(crouched && onFoot && sense.known(), onFoot && sense.firm(), hipsUp,
-                         speed);
-    const int now = !sense.known() || !onFoot ? -1 : crouched ? 1 : 0;
-    if (now != said && now >= 0) {
-        Log("sneak: the game's crouch %s (hips %.0f cm up, %.0f cm/s; crouched at or under %.0f "
-            "or a walk between the lines for %.2f s, standing over %.0f or at %.0f cm/s)",
-            now ? "ON" : "off", hipsUp, speed, sneak::kCrouchIn, sneak::kSettleIn,
+    const int read = !sense.known() || !onFoot || !sense.firm() ? -1 : crouched ? 1 : 0;
+    if (read != saidRead && read >= 0) {
+        Log("crouch: the hips read %s (hips %.0f cm up, %.0f cm/s; crouched at or under %.0f for "
+            "%.2f s, standing over %.0f or at %.0f cm/s)",
+            read ? "CROUCHED" : "standing", hipsUp, speed, sneak::kCrouchIn, sneak::kSettleIn,
             sneak::kCrouchOut, sneak::kRunSpeed);
     }
-    // The player's standing eye height (over the floor), for body_ratio.
-    static sneak::StandingEye standingEye;
+    if (read >= 0) saidRead = read;
+
+    // The player's own crouch: the head over the floor against their standing height.
+    float eyeCm = NAN;
     {
         cameramath::HeadSample head;
         const float floorM = xr::FloorHeightMetres();
         if (std::isfinite(floorM) && xr::LatestHead(&head)) {
-            standingEye.Update(100.0f * (floorM + head.position[1]),
-                               g_crouchDrop.load(std::memory_order_relaxed), dt);
+            eyeCm = 100.0f * (floorM + head.position[1]);
         }
     }
-    const float bodyDrop = sneak::BodyDropFor(settings, standingEye.eye());
-    {
-        static float saidDrop = -1.0f;
-        if (std::fabs(bodyDrop - saidDrop) >= 2.0f) {
-            saidDrop = bodyDrop;
-            Log("sneak: the player's own crouch: the head %.0f cm down (standing eye %.0f cm, "
-                "body_ratio %.2f, body_drop %.0f cm)",
-                bodyDrop, standingEye.eye(), settings.bodyRatio, settings.bodyDrop);
-        }
+    const bool bodyWas = body.crouched();
+    const bool bodyDown =
+        body.Update(eyeCm, g_crouchDrop.load(std::memory_order_relaxed), settings, dt);
+    if (bodyDown != bodyWas) {
+        Log("crouch: the player %s (the head %.0f cm under their standing %.0f cm, %s %.0f cm%s)",
+            bodyDown ? "CROUCHES" : "stands up", body.drop(), body.standing(),
+            bodyDown ? "down at" : "up under", bodyDown ? body.downCm()
+                                                        : body.downCm() * crouch::kUpShare,
+            body.byFloor() ? "" : "; no floor: the legs' drop");
     }
-    settings.bodyDrop = bodyDrop;
-    said = now;
-    const uint64_t button = input::LastStandButton();
-    sneak::Input in;
-    // Not in a scripted shot, nor for 2 s after one (the game stands him for its scenes).
+
+    // Why the toggle cannot be pressed now.
     const uint64_t scripted = g_scriptedTick.load(std::memory_order_relaxed);
-    in.known = sense.known() && onFoot && (scripted == 0 || GetTickCount64() - scripted > 2000);
-    in.crouched = crouched;
-    in.firm = sense.firm();
-    in.drop = g_crouchDrop.load(std::memory_order_relaxed);
-    in.fight = roommove::GameFight();
-    in.sinceButton = button == 0 ? 1e9f : static_cast<float>(GetTickCount64() - button) / 1000.0f;
-    const uint64_t crouchButton = input::LastCrouchButton();
-    in.sinceCrouchButton =
-        crouchButton == 0 ? 1e9f : static_cast<float>(GetTickCount64() - crouchButton) / 1000.0f;
+    crouch::Block block = crouch::Block::None;
+    if (HeroRiding() != 0) block = crouch::Block::Riding;
+    else if (scripted != 0 && now - scripted <= 2000) block = crouch::Block::Scene;
+    else if (roommove::InFight()) block = crouch::Block::Fight;
+    else if (SwordDrawn() == 1) block = crouch::Block::Katana;
+    else if (!onFoot) block = crouch::Block::Busy;  // the air, a finisher, a game move
+
+    // The buttons since the last image (the player's, or the mod's for them; never the crouch's
+    // own press, which goes through the game's pad object).
+    static uint64_t lastButton = input::LastStandButton();
+    static uint64_t lastB = input::LastCrouchButton();
+    const uint64_t button = input::LastStandButton();
+    const uint64_t b = input::LastCrouchButton();
+
+    crouch::In in;
     in.dt = dt;
-    const sneak::Why why = keeper.Update(settings, in);
-    if (why != sneak::Why::None && std::isfinite(speed) && speed >= sneak::kRunSpeed) {
-        // At a run a press is the run's quick dip (bout 230): the right stick tap's way, the run
-        // ended first (HeadTracking.cpp, Sneak.h RunCrouch).
-        sneak::RequestTap();
-        Log("sneak: %s at a run (%.0f cm/s): as the right stick's tap, the run ended first (the "
-            "player's head %.0f cm down, hips %.0f cm up, try %d)",
-            sneak::WhyName(why), speed, in.drop, hipsUp, keeper.tries());
-    } else if (why != sneak::Why::None) {
-        input::PressB(input::PressWho::Sneak);
-        Log("sneak: B pressed: %s (the player's head %.0f cm down, hips %.0f cm up, try %d)",
-            sneak::WhyName(why), in.drop, hipsUp, keeper.tries());
+    in.body = settings.body && bodyDown;
+    in.taps = sneak::TakeTaps();
+    in.read = read;
+    in.block = block;
+    in.button = button != lastButton;
+    in.crouchButton = b != lastB;
+    in.keep = settings.keep;
+    lastButton = button;
+    lastB = b;
+    const bool wantWas = decision.want();
+    const crouch::Out out = decision.Update(in);
+    if (out.note != crouch::Note::None) {
+        Log("crouch: %s%s%s (want %s: the toggle %s, the player %s%s; the game's crouch believed "
+            "%s; hips %.0f cm, %.0f cm/s)",
+            crouch::NoteText(out.note),
+            out.note == crouch::Note::TapRefused || out.note == crouch::Note::Forgot ? ": " : "",
+            out.note == crouch::Note::TapRefused || out.note == crouch::Note::Forgot
+                ? crouch::BlockName(block)
+                : "",
+            decision.want() ? "CROUCHED" : "standing", decision.toggled() ? "on" : "not set",
+            decision.body() ? "down" : "up", decision.veto() ? " (held off until they stand)" : "",
+            decision.belief() == 1 ? "crouched" : decision.belief() == 0 ? "standing" : "not known",
+            hipsUp, speed);
+    } else if (decision.want() != wantWas) {
+        Log("crouch: want %s (%s)", decision.want() ? "CROUCHED" : "standing",
+            crouch::BlockName(block));
     }
-    if (keeper.gaveUp() != saidGaveUp) {
-        saidGaveUp = keeper.gaveUp();
-        if (saidGaveUp) {
-            Log("sneak: %d presses of B did not crouch him: the keeper waits for a crouch that "
-                "holds, a button, or the player standing up", sneak::kMostTries);
-        }
+    if (out.act != crouch::Act::None) {
+        sneak::RequestPress(out.act == crouch::Act::Crouch ? 1 : 2);
+        Log("crouch: PRESS to %s (try %d, %d presses so far; hips %.0f cm, %.0f cm/s)",
+            crouch::ActName(out.act), decision.tries(), decision.presses(), hipsUp, speed);
+    }
+    // The enemies' noticing (SneakNotice.cpp) and the tap's fallback read the belief.
+    sneak::PublishCrouch(decision.belief() == 1, decision.belief() >= 0, hipsUp, speed);
+
+    // Every 10 s: the whole state, and what the game's walk/run and hero skills say (the probe
+    // for the game's own crouch flag, docs/SNEAK.md "Finding the game's crouch"), and at once
+    // whenever those change.
+    static uint64_t lastStatus = 0;
+    static mushinloco::Stance lastStance;
+    static bool stanceSaid = false;
+    mushinloco::Stance stance;
+    const bool stanceOk = mushinloco::StanceNow(&stance);
+    const bool stanceChanged = stanceOk && (!stanceSaid || stance.set != lastStance.set ||
+                                            stance.setKey != lastStance.setKey ||
+                                            stance.ctlMode != lastStance.ctlMode);
+    if (stanceChanged) {
+        Log("crouch probe: the movement set %llX (key %llX), controller mode %d, sub-mode %d, "
+            "speeds %.0f/%.0f/%.0f cm/s (run/walk/sprint); the game's crouch believed %s, the "
+            "hips %s (%.0f cm, %.0f cm/s)",
+            static_cast<unsigned long long>(stance.set),
+            static_cast<unsigned long long>(stance.setKey), stance.ctlMode, stance.subMode,
+            stance.speed[0], stance.speed[1], stance.speed[2],
+            decision.belief() == 1 ? "crouched" : decision.belief() == 0 ? "standing" : "not known",
+            read == 1 ? "crouched" : read == 0 ? "standing" : "not plain", hipsUp, speed);
+        lastStance = stance;
+        stanceSaid = true;
+    }
+    if (now - lastStatus >= 10000) {
+        lastStatus = now;
+        Log("crouch: want %s (the toggle %s, the player %s%s, standing %.0f cm, down at %.0f cm); "
+            "the game's crouch believed %s, the hips %s (%.0f cm, %.0f cm/s); blocked by %s; %d "
+            "presses so far",
+            decision.want() ? "CROUCHED" : "standing", decision.toggled() ? "on" : "not set",
+            decision.body() ? "down" : "up", decision.veto() ? " (held off)" : "", body.standing(),
+            body.downCm(),
+            decision.belief() == 1 ? "crouched" : decision.belief() == 0 ? "standing" : "not known",
+            read == 1 ? "crouched" : read == 0 ? "standing" : "not plain", hipsUp, speed,
+            crouch::BlockName(block), decision.presses());
     }
 }
 

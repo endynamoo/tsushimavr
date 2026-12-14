@@ -24,7 +24,7 @@ bool Ready();
 bool GameFight();
 // Jin's own speed on the ground (cm/s, the game's step before the mod's, eased over ~0.1 s), or
 // -1 when he has not been through the hook for 0.25 s. Any thread (the crouch at a run,
-// Sneak.h RunCrouch).
+// Crouch.h Presser).
 float JinSpeed();
 // A fight as the combat pace takes it: the game's flag, or the last enemy who attacked or was
 // hit (NoteFoe) within combatpace::kFightHold s and kFightReach cm of Jin. The flag alone
