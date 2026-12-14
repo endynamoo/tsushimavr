@@ -121,6 +121,23 @@ void HideMenuSamurai(uintptr_t actor);
 // item `kind` becomes when the game wants `wanted` over `was`. Lock-free.
 int ClampCount(int kind, int was, int wanted);
 
+// --- The VR menu's Equipment page (InGameMenuEquipment.h, inventory.txt) -------------------
+
+// A copy of the mod's inventory as it is now. False (and `out` untouched): gear.txt is off or its
+// save is not read yet. Any thread.
+bool MenuInventory(Inventory* out);
+
+// The page's actions on piece `id` (by id: a page drawn a moment ago never acts on the wrong
+// one), queued from any thread and run in Update on the game's thread through the same code as
+// the hands: Wear (from the satchel; what it replaces goes into the satchel), Stash (worn, into
+// the satchel), Drop (worn or in the satchel, at the feet). False: gear.txt off, or the queue is
+// full. Each result is logged ("gear: ... from the VR menu"), ticked on the right hand, and kept
+// for the page (LastMenuResult).
+enum class MenuAction : uint8_t { Wear, Stash, Drop };
+const char* MenuActionName(MenuAction a);
+bool RequestFromMenu(MenuAction what, uint32_t id);
+std::string LastMenuResult();
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
 // P3): gear.txt's read, and its install.
 feature::Feature& TableRow();

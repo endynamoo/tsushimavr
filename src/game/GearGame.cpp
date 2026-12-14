@@ -20,6 +20,7 @@
 #include "game/EnemyWeaponProbeGame.h"
 #include "game/ForeignWeaponGame.h"
 #include "game/GearLook.h"
+#include "game/ItemBannerGame.h"
 #include "game/SpawnSystem.h"
 #include "xr/HeadTracking.h"
 
@@ -113,6 +114,15 @@ struct Foe {
     uint64_t seen = 0;
 };
 std::vector<Foe> g_foes;
+
+// The VR menu's asks (g_mutex), run on the game's thread in Update.
+struct MenuAsk {
+    MenuAction what = MenuAction::Wear;
+    uint32_t id = 0;
+};
+constexpr size_t kMostMenuAsks = 8;
+std::vector<MenuAsk> g_menuAsks;
+std::string g_menuResult;  // g_mutex
 uintptr_t g_done[64] = {};
 int g_doneNext = 0;
 
@@ -786,7 +796,7 @@ bool OwnInSlot(uintptr_t jin, int gameSlot, Item* own) {
             own->kind = Kind::Armour;
             own->gearKind = k;
             own->augment = KindName(k);
-            own->name = "Jin's own " + own->augment;
+            own->name = "your own " + own->augment;
             own->cosmetic = cosmetic;
             own->dye = -1;
             own->tier = tier >= kLeastTier && tier <= 16 ? tier : kLeastTier;
@@ -998,6 +1008,130 @@ void ReleaseItem(int side, const Item& item, uintptr_t blade, const Frame& f, co
         return;
     }
     AddGround(item, ground, "let go", 0, blade);
+}
+
+// "Legendary katana, Masamune's Edge": the menu's and the banner's name of a piece.
+std::string MenuName(const Item& item) {
+    std::string text = RarityName(item.rarity);
+    text += item.kind == Kind::Armour ? " armour" : std::string(" ") + KindName(item.kind);
+    if (!item.name.empty()) text += ", " + item.name;
+    return text;
+}
+
+// A pouch no longer worn: Jin's count back under the game's own most (the pouch's clip is gone).
+void PouchOff(const Item& item, std::vector<CountSet>* sets) {
+    const int craft = CraftOf(item.kind);
+    if (craft < 0) return;
+    const int most = craft == kCraftKunai ? g_gameMost[0].load() : g_gameMost[1].load();
+    const int now = g_counts.get ? g_counts.get(craft) : -1;
+    if (most >= 0 && now > most) sets->push_back({craft, most, MenuName(item) + " taken off"});
+}
+
+// The VR menu's asks, on the game's thread (g_mutex held). The same rules as the hands: a pouch
+// for a gadget not unlocked is refused; armour into a slot of the game's own gives back the own
+// piece (into the satchel, else at the feet); a pouch's count follows its capacity.
+void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
+    if (g_menuAsks.empty()) return;
+    const std::vector<MenuAsk> asks = std::move(g_menuAsks);
+    g_menuAsks.clear();
+    for (const MenuAsk& a : asks) {
+        const char* what = MenuActionName(a.what);
+        if (f.dead || !f.jin) {
+            g_menuResult = std::string("Not now (") + (f.dead ? "you are dead" : "you are not in the world") + ").";
+            Log("gear: the VR menu's %s of #%u REFUSED: %s", what, a.id, f.dead ? "Jin is dead" : "Jin not known");
+            Pulse(1, 1.0f);
+            continue;
+        }
+        float feet[3];
+        AtFeet(f.world, feet);
+        if (a.what == MenuAction::Wear) {
+            const int i = SatchelIndex(g_inv, a.id);
+            if (i < 0) {
+                g_menuResult = "That piece is no longer in the satchel.";
+                Log("gear: the VR menu's wear of #%u: not in the satchel (nothing done)", a.id);
+                continue;
+            }
+            const Item item = g_inv.satchel[static_cast<size_t>(i)];
+            const int craft = CraftOf(item.kind);
+            const int most = craft == kCraftKunai ? g_gameMost[0].load() : craft == kCraftSmoke ? g_gameMost[1].load() : -1;
+            if (const char* why = Refusal(item, most)) {
+                g_menuResult = "Not worn: " + std::string(why) + ".";
+                Log("gear: equip REFUSED from the VR menu: %s: %s (it stays in the satchel)", Describe(item).c_str(), why);
+                Pulse(1, 1.0f);
+                continue;
+            }
+            Item worn, old;
+            if (!WearFromSatchel(g_inv, a.id, &worn, &old)) {
+                g_menuResult = "Not a piece you can wear.";
+                Log("gear: equip REFUSED from the VR menu: %s: not a piece that is worn", Describe(item).c_str());
+                Pulse(1, 1.0f);
+                continue;
+            }
+            Item own;
+            if (worn.kind == Kind::Armour && !old.Valid() && OwnInSlot(f.jin, GameSlotOf(worn.gearKind), &own)) {
+                own.id = g_inv.NewId();
+                if (Stash(g_inv, own)) {
+                    Log("gear: your own %s goes into the satchel (given back by the VR menu's swap)", own.augment.c_str());
+                } else {
+                    AddGround(own, feet, "given back by the VR menu's swap (the satchel was full)");
+                }
+            }
+            g_dirty = true;
+            UpdateCapacities();
+            if (worn.kind == Kind::Armour) RefreshWear();
+            if (old.Valid()) PouchOff(old, sets);
+            if (craft >= 0) {
+                const int cap = Capacity(g_inv, craft, most);
+                if (cap >= 0) sets->push_back({craft, cap, Describe(worn)});
+            }
+            Log("gear: EQUIPPED %s from the VR menu (slot %s)%s%s", Describe(worn).c_str(), SlotName(SlotOfItem(worn)),
+                old.Valid() ? "; the old one goes into the satchel: " : "", old.Valid() ? Describe(old).c_str() : "");
+            g_menuResult = "Wearing " + MenuName(worn) + (old.Valid() ? "; the old one is in the satchel." : ".");
+            itembanner::Show(MenuName(worn));
+            Pulse(1, 0.5f);
+            continue;
+        }
+        if (a.what == MenuAction::Stash) {
+            Item moved;
+            if (WornSlot(g_inv, a.id) == Slot::Count) {
+                g_menuResult = "That piece is no longer worn.";
+                Log("gear: the VR menu's stash of #%u: not worn (nothing done)", a.id);
+                continue;
+            }
+            if (!StashWorn(g_inv, a.id, &moved)) {
+                g_menuResult = "The satchel is full.";
+                Log("gear: the VR menu's stash of #%u REFUSED: the satchel is full (%d)", a.id, kSatchelSize);
+                Pulse(1, 1.0f);
+                continue;
+            }
+            g_dirty = true;
+            UpdateCapacities();
+            if (moved.kind == Kind::Armour) RefreshWear();
+            PouchOff(moved, sets);
+            Log("gear: STASHED %s from the VR menu (%d of %d; the slot is the game's own again%s)", Describe(moved).c_str(),
+                static_cast<int>(g_inv.satchel.size()), kSatchelSize,
+                moved.kind == Kind::Armour ? ": the game's look comes back at its next refresh" : "");
+            g_menuResult = MenuName(moved) + " is in the satchel.";
+            Pulse(1, 0.35f);
+            continue;
+        }
+        Item dropped;
+        bool wasWorn = false;
+        if (!TakeAway(g_inv, a.id, &dropped, &wasWorn)) {
+            g_menuResult = "That piece is no longer there.";
+            Log("gear: the VR menu's drop of #%u: not in the inventory (nothing done)", a.id);
+            continue;
+        }
+        g_dirty = true;
+        if (wasWorn) {
+            UpdateCapacities();
+            if (dropped.kind == Kind::Armour) RefreshWear();
+            PouchOff(dropped, sets);
+        }
+        AddGround(dropped, feet, wasWorn ? "dropped from the VR menu (it was worn)" : "dropped from the VR menu (the satchel)");
+        g_menuResult = MenuName(dropped) + " lies at your feet.";
+        Pulse(1, 0.35f);
+    }
 }
 
 void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[3], std::vector<CountSet>* sets) {
@@ -1229,6 +1363,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
         std::lock_guard lock(g_mutex);
         UpdateCapacities();
         FollowBlades(f, now, &sets);
+        RunMenuAsks(f, &sets);
         // Old pickups go.
         for (size_t i = 0; i < g_ground.size();) {
             if (now - g_ground[i].born > kGroundMs) {
@@ -1355,6 +1490,37 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
             s.kind == kCraftKunai ? "kunai" : "smoke bombs", before, after, s.value, ok ? "" : ": NOT set");
     }
     return count;
+}
+
+const char* MenuActionName(MenuAction a) {
+    switch (a) {
+        case MenuAction::Wear: return "wear";
+        case MenuAction::Stash: return "stash";
+        case MenuAction::Drop: return "drop";
+    }
+    return "?";
+}
+
+bool MenuInventory(Inventory* out) {
+    if (!g_on.load(std::memory_order_relaxed)) return false;
+    std::lock_guard lock(g_mutex);
+    if (!g_loaded) return false;
+    *out = g_inv;
+    return true;
+}
+
+bool RequestFromMenu(MenuAction what, uint32_t id) {
+    if (!g_on.load(std::memory_order_relaxed) || !id) return false;
+    std::lock_guard lock(g_mutex);
+    if (!g_loaded || g_menuAsks.size() >= kMostMenuAsks) return false;
+    g_menuAsks.push_back({what, id});
+    Log("gear: the VR menu asks to %s #%u (run on the game's thread)", MenuActionName(what), id);
+    return true;
+}
+
+std::string LastMenuResult() {
+    std::lock_guard lock(g_mutex);
+    return g_menuResult;
 }
 
 int LooseNear(const float jin[3], Loose* out, int most) {

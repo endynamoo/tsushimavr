@@ -152,6 +152,7 @@ std::atomic<bool> g_menuRead{false};  // the menu screens were read (this build'
 std::atomic<int> g_menuUp{0};         // how many menu screens are up
 std::atomic<int> g_menuFirst{-1};     // the first of them, for the log
 std::atomic<int> g_modalFirst{-1};    // the first modal screen up (flat_ui.txt), -1 none
+std::atomic<int> g_menuFocus{-1};     // the focused menu screen (FocusScreen), -1 none
 
 int g_code = -1;      // -1 not checked, 0 not this build's, 1 ready (the game's thread)
 bool g_textOk = false;
@@ -1002,15 +1003,22 @@ void OnGameThread(uint64_t now) {
                 static_cast<unsigned>(kFailHoldMs));
         }
         int up = 0, first = -1;
+        bool active[kScreenCount] = {};
         for (int id = 0; id < kScreenCount; ++id) {
             if (!IsMenuScreen(id) && !IsCardMenuScreen(id)) continue;
-            if (MenuScreenUp(id, ReadScreen(id))) {
+            const Screen s = ReadScreen(id);
+            active[id] = IsMenuScreen(id) && s.menu && s.menuActive;
+            if (MenuScreenUp(id, s)) {
                 ++up;
                 if (first < 0) first = id;
             }
         }
         g_menuUp.store(up, std::memory_order_relaxed);
         g_menuFirst.store(first, std::memory_order_relaxed);
+        // The focus among the game's menus, always (the VR inventory sends the Gear tab to ours).
+        static FocusOrder menuFocus;
+        menuFocus.Update(active, kScreenCount);
+        g_menuFocus.store(menuFocus.Focus(), std::memory_order_relaxed);
         // The modal screens (xr/FlatUi.h): the game waits for the player in play.
         int modal = -1;
         for (const int id : flatui::kModalScreens) {
@@ -1101,6 +1109,8 @@ bool MenuScreens(int* up, int* first) {
 }
 
 int ModalScreen() { return g_modalFirst.load(std::memory_order_relaxed); }
+
+int FocusScreen() { return g_menuRead.load(std::memory_order_relaxed) ? g_menuFocus.load(std::memory_order_relaxed) : -1; }
 
 void ReadSettings(const std::wstring& dir) {
     {

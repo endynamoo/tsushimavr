@@ -521,6 +521,45 @@ void TestRefusal() {
     Check("unlock: a katana needs nothing", Refusal(katana, 0) == nullptr);
 }
 
+void TestMenuActions() {
+    Inventory inv;
+    const Item worn = Make(1, Kind::Katana, Rarity::Rare, Stat::MeleeDamageScale, 0.1f);
+    Item old;
+    Equip(inv, worn, &old);
+    Stash(inv, Make(2, Kind::KunaiPouch, Rarity::Rare, Stat::KunaiClipSize, 1));
+    Stash(inv, Make(3, Kind::Katana, Rarity::Legendary, Stat::MeleeDamageScale, 0.2f));
+    Check("menu: where", SatchelIndex(inv, 3) == 1 && SatchelIndex(inv, 1) == -1 && WornSlot(inv, 1) == Slot::Katana &&
+                             WornSlot(inv, 2) == Slot::Count && SatchelIndex(inv, 0) == -1);
+    Item on, was;
+    Check("menu: wear from the satchel", WearFromSatchel(inv, 3, &on, &was) && on.id == 3 && was.id == 1);
+    Check("menu: the old one takes its place in the satchel",
+          inv.In(Slot::Katana).id == 3 && inv.satchel.size() == 2 && inv.satchel[1].id == 1);
+    Check("menu: a pouch into an empty slot", WearFromSatchel(inv, 2, &on, &was) && !was.Valid() &&
+                                                 inv.In(Slot::Gadget1).id == 2 && inv.satchel.size() == 1);
+    Check("menu: not in the satchel: nothing", !WearFromSatchel(inv, 2, &on, &was) && inv.satchel.size() == 1);
+    Item charm = Make(4, Kind::Armour, Rarity::Rare, Stat::None, 0);
+    charm.gearKind = 200;  // a charm: not a piece that is worn
+    Stash(inv, charm);
+    Check("menu: not a worn piece: nothing", !WearFromSatchel(inv, 4, &on, &was) && inv.satchel.size() == 2);
+    Item moved;
+    Check("menu: stash a worn one", StashWorn(inv, 2, &moved) && moved.id == 2 && !inv.In(Slot::Gadget1).Valid() &&
+                                        inv.satchel.size() == 3);
+    Check("menu: stash what is not worn: nothing", !StashWorn(inv, 2, &moved));
+    while (static_cast<int>(inv.satchel.size()) < kSatchelSize) Stash(inv, Make(inv.NewId() + 50, Kind::SmokePouch, Rarity::Common, Stat::SmokeBombClipSize, 1));
+    Check("menu: a full satchel takes nothing", !StashWorn(inv, 3, &moved) && inv.In(Slot::Katana).id == 3);
+    Item gone;
+    bool wasWorn = false;
+    Check("menu: drop a worn one", TakeAway(inv, 3, &gone, &wasWorn) && wasWorn && gone.id == 3 &&
+                                       !inv.In(Slot::Katana).Valid());
+    const size_t before = inv.satchel.size();
+    Check("menu: drop from the satchel", TakeAway(inv, 1, &gone, &wasWorn) && !wasWorn && gone.id == 1 &&
+                                             inv.satchel.size() == before - 1);
+    Check("menu: drop what is not there: nothing", !TakeAway(inv, 1, &gone, &wasWorn) && !TakeAway(inv, 0, &gone, &wasWorn));
+    Check("menu: refusals are gender-neutral",
+          std::string(Refusal(Make(5, Kind::KunaiPouch, Rarity::Rare, Stat::KunaiClipSize, 1), 0)).find("Jin") ==
+              std::string::npos);
+}
+
 void TestCounts() {
     Inventory inv;
     Check("counts: no pouch, no capacity", Capacity(inv, kCraftKunai, 2) == -1);
@@ -670,6 +709,7 @@ int main() {
     TestSlots();
     TestSatchel();
     TestRefusal();
+    TestMenuActions();
     TestCounts();
     TestFloor();
     TestRelease();

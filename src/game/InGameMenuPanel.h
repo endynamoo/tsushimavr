@@ -104,7 +104,9 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
                     c->Pack(vm::kNote), 2, b.x1 - 10);
             continue;
         }
-        const int scale = b.item == Item::Row ? 3 : 4;
+        int scale = b.item == Item::Row ? 3 : 4;
+        // A label too long for its button at that size goes down a size (the side column's rows).
+        while (scale > 2 && x + static_cast<int>(label.size()) * dp::kCellW * scale > b.x1 - 10) --scale;
         const int h = dp::kGlyphH * scale;
         c->Text(x, b.y0 + (b.y1 - b.y0 - h) / 2, label, text, scale, b.x1 - 10);
     }
@@ -117,10 +119,11 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
         const auto& lines = m.content().lines;
         const bool map = !m.content().dots.empty();
         if (map) DrawMap(c, m.content().dots);
+        const bool left = map || m.content().side;  // the lines kept left of the map or the rows
         const size_t shown = lines.size() < static_cast<size_t>(kMaxLines) ? lines.size() : kMaxLines;
         for (size_t i = 0; i < shown; ++i) {
             c->Text(40, 96 + static_cast<int>(i) * kLineH, lines[i], c->Pack(vm::kPaper), 2,
-                    map ? kMapX0 - 16 : c->width - 40);
+                    left ? kMapX0 - 16 : c->width - 40);
         }
     }
     if (page == Page::ConfirmQuit) {
@@ -130,7 +133,8 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
     }
     if (!m.status().empty()) {
         const int y = page == Page::Main ? 440 : 506;
-        c->Text(40, y, m.status(), c->Pack(vm::kNote), 2, page == Page::Main ? 600 : c->width - 40);
+        const bool narrow = page == Page::Main || (page == Page::Added && m.content().side);
+        c->Text(40, y, m.status(), c->Pack(vm::kNote), 2, narrow ? 600 : c->width - 40);
     }
     for (int h = 0; h < 2; ++h) {
         if (!hands[h].onPanel) continue;

@@ -27,6 +27,7 @@
 #include "game/RaikenGame.h"
 #include "game/IbukiGame.h"
 #include "game/GameSound.h"
+#include "game/GameInventoryGame.h"
 #include "game/GashGame.h"
 #include "game/GearGame.h"
 #include "game/GhostClones.h"
@@ -235,6 +236,9 @@ void Build(Registry& r) {
     r.Add(&bigjump::TableRow());
     // The war table (0.2d): reads the territory book, hands its buffs to jinbuffs (next read).
     r.Add(&wartable::TableRow());
+    // The VR inventory (inventory.txt, GameInventory.h): the game's inventory read for the in-game
+    // menu's Equipment page, the page's actions on the mod's gear, the game's Gear tab sent to it.
+    r.Add(&gameinv::TableRow());
     // The story: the probe, the stamp, then what the stamp drives (tutorials, Jin's place).
     r.Add(&storyprobe::TableRow());
     r.Add(&storystamp::TableRow(), {{"storyprobe"}});

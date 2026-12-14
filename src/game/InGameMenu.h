@@ -185,9 +185,16 @@ struct PageContent {
     // With dots, a map box at the right (kMapX0..kMapX1, kMapY0..kMapY1) and the lines kept left
     // of it: a page with a map keeps its rows below kMapY1 (enough lines above them).
     std::vector<MapDot> dots;
+    // The rows in the right column (kSideX0..kSideX1, kSideRows at most), the lines kept left of
+    // it, as the first page's pages (the Equipment page's views: a list of what is worn on the
+    // left, where to go on the right). Not with dots.
+    bool side = false;
 };
 
 inline constexpr int kMapX0 = 640, kMapY0 = 96, kMapX1 = 920, kMapY1 = 356;
+inline constexpr int kSideX0 = 640, kSideX1 = 920;
+inline constexpr int kSideRows = 8;      // rows in the right column (the last ends at 536)
+inline constexpr int kSideTop = 96, kSideStep = 56, kSideH = 48;
 
 // --- The panel's buttons ----------------------------------------------------------------------
 // The same picture size as the main menu's (the same swapchain): kWidth x kHeight pixels.
@@ -195,7 +202,12 @@ inline constexpr int kMapX0 = 640, kMapY0 = 96, kMapX1 = 920, kMapY1 = 356;
 using vrmainmenu::kHeight;
 using vrmainmenu::kWidth;
 
-inline constexpr int kMaxPages = 5;   // the first page's right column
+// The first page's right column: 7 pages (Equipment, War table, Settings, then the jutsu loadout
+// and the samurai creator). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
+// the seventh still ends above Quit (540).
+inline constexpr int kMaxPages = 7;
+inline constexpr int kRoomyPages = 5;
+inline constexpr int kPageStep = 62, kPageH = 52;
 inline constexpr int kMaxLines = 10;  // a page's text lines
 inline constexpr int kMaxRows = 6;
 inline constexpr int kLineH = 28;     // a text line (scale 2)
@@ -313,6 +325,15 @@ public:
         status_.clear();
     }
 
+    // Opened straight on added page `index` (ingamemenu::OpenPage: the game's Gear tab sent to the
+    // Equipment page), or, already open, moved to it. False: no such page (the first page then).
+    bool ShowPage(int index) {
+        if (index < 0 || index >= static_cast<int>(pages_.size())) return false;
+        added_ = index;
+        Go(Page::Added);
+        return true;
+    }
+
     // An added page's content (the game side asks its handler on OpenPage, and after a Row).
     void SetContent(const PageContent& content) {
         content_ = content;
@@ -328,12 +349,24 @@ public:
                 out.push_back({Item::GameMenu, -1, 40, 212, 600, 272, true});
                 out.push_back({Item::Map, -1, 40, 288, 600, 348, true});
                 for (size_t i = 0; i < pages_.size(); ++i) {
-                    const int y = 96 + static_cast<int>(i) * 76;
-                    out.push_back({Item::OpenPage, static_cast<int>(i), 640, y, 920, y + 60, true});
+                    const bool roomy = pages_.size() <= static_cast<size_t>(kRoomyPages);
+                    const int y = 96 + static_cast<int>(i) * (roomy ? 76 : kPageStep);
+                    out.push_back({Item::OpenPage, static_cast<int>(i), 640, y, 920, y + (roomy ? 60 : kPageH), true});
                 }
                 out.push_back({Item::Quit, -1, 640, 540, 920, 600, true});
                 break;
             case Page::Added: {
+                if (content_.side && content_.dots.empty()) {
+                    const size_t n = content_.rows.size() < static_cast<size_t>(kSideRows) ? content_.rows.size()
+                                                                                          : kSideRows;
+                    for (size_t i = 0; i < n; ++i) {
+                        const int y = kSideTop + static_cast<int>(i) * kSideStep;
+                        out.push_back({Item::Row, static_cast<int>(i), kSideX0, y, kSideX1, y + kSideH,
+                                       content_.rows[i].enabled});
+                    }
+                    out.push_back({Item::Back, -1, 40, 540, 320, 600, true});
+                    break;
+                }
                 const int top = RowsTop(content_.lines.size());
                 const size_t rows = RowsShown(content_.lines.size(), content_.rows.size());
                 for (size_t i = 0; i < rows; ++i) {
@@ -519,6 +552,50 @@ private:
     int focus_ = -1;
     std::string status_;
 };
+
+// --- A page asked for from outside (ingamemenu::OpenPage) ------------------------------------
+// The game's Gear tab sends the player to the Equipment page (GameInventory.h GearTab), a page's
+// row links to another page. The ask waits until the panel may open (no game menu screen, no VR
+// main menu, no controls guide); it is dropped after kPageAskMs.
+
+inline constexpr uint64_t kPageAskMs = 5000;
+
+enum class AskResult { None, Open, Dropped };
+
+class PageAsk {
+public:
+    void Ask(const std::string& name, uint64_t now) {
+        name_ = name;
+        since_ = now;
+        pending_ = !name.empty();
+    }
+    // `canOpen`: the panel may open (or is open). Open: `*name` is the page to show.
+    AskResult Update(uint64_t now, bool canOpen, std::string* name) {
+        if (!pending_) return AskResult::None;
+        if (canOpen) {
+            pending_ = false;
+            if (name) *name = name_;
+            return AskResult::Open;
+        }
+        if (now >= since_ && now - since_ >= kPageAskMs) {
+            pending_ = false;
+            if (name) *name = name_;
+            return AskResult::Dropped;
+        }
+        return AskResult::None;
+    }
+    bool pending() const { return pending_; }
+
+private:
+    std::string name_;
+    uint64_t since_ = 0;
+    bool pending_ = false;
+};
+
+// Why a page's content is asked (ingamemenu::CurrentAsk, inside its PageFn): it opened, a row of
+// it was clicked, or its refresh came round (AddPage's refreshMs). A page with views of its own
+// goes back to its first view on Open.
+enum class Ask { Open, Row, Refresh };
 
 // --- A game menu screen up (bout 251) ---------------------------------------------------------
 // The game's pause menu and its tabs (Skills, Gear, Map, Options...) as one state, from the game's
