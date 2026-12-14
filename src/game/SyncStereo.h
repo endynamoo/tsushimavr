@@ -1079,6 +1079,26 @@ inline constexpr uint32_t kSunView = 0x33B2E80;
 // list in the second render is not drawn either: at +0x641210's entry (rcx = the cascade) the
 // hook returns at once (rip = its own ret, nothing pushed yet), as the game's own callers do
 // for a cascade with no draw object.
+// fix/ns-shadowmaps-2 (2026-12-14 11:38) [minidump + static]: with the draw skipped too, the
+// first pair after shadow_maps=left FAULTED in the second render's frame end (call 55, caught by
+// RunCalls; its address was not kept then). That fault left frame end before its flip reset the
+// render frame's one-slot job batch (+0x1CF4DD8, reset by +0x502B80 from the flip at +0x4D9A27).
+// The next tick's frame begin (+0x577A80 -> +0x4F8130) appended the resource cache's sweep job
+// (+0x504F60) to it a second time: the second entry (+0x1CF4E18) lies over the cache itself
+// (+0x1CF4E20), zeroing its first list's pointer (count 35 left), and the batch ran two sweeps
+// at once. One faulted at +0x504B90 (mov r14, [rbx], rbx = that null pointer) holding the cache's
+// lock (+0x1CF4F60, owner 0x96C0), the other and the game's thread waited on it. So the worker
+// crash is the frame end's fault's echo; the frame end read per-cascade state that a cascade left
+// off the list never has prepared in this render (a second consumer after +0x641210's jobs).
+// Leaving cascades out of the second render is therefore not safe: every consumer of their
+// per-render state would have to be found. Until a design that keeps the game's own path (a
+// throwaway target) exists, shadow_maps=left and shadow_all=1 are refused (logged) and the
+// cascades are drawn again (shadow_maps=each). The fits are already one (cascades=left: 0 of
+// thousands differed in the 10 s lines), so this costs the second render's shadow passes only.
+inline constexpr bool kLeaveCascadesOutSafe = false;
+// Whether a request to leave the second render's cascades out (shadow_maps=left, shadow_all=1)
+// takes effect.
+inline bool LeavesCascadesOut(bool asked) { return asked && kLeaveCascadesOutSafe; }
 inline constexpr uint32_t kCascadeDraw = 0x641210;     // (cascade, ...): opens its draw (hook)
 inline constexpr uint32_t kCascadeDrawRet = 0x6413A0;  // its ret
 inline constexpr uint32_t kCascadeDrawCallers[] = {0x644F6A, 0x645612, 0x645751, 0x645873};

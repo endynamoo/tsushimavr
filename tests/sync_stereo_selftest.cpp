@@ -1204,6 +1204,9 @@ void TestCascades() {
                                              !KeepsLeftMap(m.base, m.base + kShadowViews[3]) &&
                                              !KeepsLeftMap(m.base, 0));
     Check("maps: the sun is the first view fitted", kShadowViews[0] == kSunView);
+    // fix/ns-shadowmaps-2: leaving cascades out of the second render is refused for now.
+    Check("maps: shadow_maps=left / shadow_all=1 refused", !LeavesCascadesOut(true) &&
+                                                               !LeavesCascadesOut(false));
 
     // fix/ns-hang-jobs: a cascade left off the list is remembered for its draw's skip.
     KeptCascades kept;

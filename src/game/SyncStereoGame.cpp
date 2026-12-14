@@ -132,7 +132,9 @@ std::atomic<uint32_t> g_cascadeDrawsSkipped{0};  // fix/ns-hang-jobs: their draw
                                                  // the draw may run on a job's thread)
 std::atomic<bool> g_cascadesHooked{false};
 std::atomic<bool> g_cascadesLeft{true};     // cascades=left
-std::atomic<bool> g_shadowMapsLeft{false};  // shadow_maps=left
+std::atomic<bool> g_shadowMapsLeft{false};  // shadow_maps=left, in force
+std::atomic<bool> g_shadowMapsAsked{false};  // fix/ns-shadowmaps-2: asked (and refused)
+bool ShadowMapsAsked() { return g_shadowMapsAsked.load(std::memory_order_relaxed); }
 CascadeShot g_leftCascades;   // the first render's fit, this tick
 CascadeShot g_rightCascades;  // the second render's own fit
 struct CascadeStats {
@@ -375,15 +377,21 @@ void Apply(const Settings& s) {
             g_shadowFrameHooked.load() ? "" : " (its call was NOT found: each eye makes its own)");
     }
     g_cascadesLeft.store(s.cascadesLeft, std::memory_order_relaxed);
-    g_shadowMapsLeft.store(s.shadowMapsLeft, std::memory_order_relaxed);
+    // fix/ns-shadowmaps-2: shadow_maps=left is refused (SyncStereo.h kLeaveCascadesOutSafe).
+    g_shadowMapsAsked.store(s.shadowMapsLeft, std::memory_order_relaxed);
+    g_shadowMapsLeft.store(LeavesCascadesOut(s.shadowMapsLeft), std::memory_order_relaxed);
     if (s.cascadesLeft != before.cascadesLeft || s.shadowMapsLeft != before.shadowMapsLeft ||
         !before.there) {
         Log("sync stereo: sun cascades: %s; sun shadow maps: %s%s",
             s.cascadesLeft ? "the right eye's put back to the left eye's fit (cascades=left)"
                            : "each eye's own fit (cascades=each)",
-            s.shadowMapsLeft ? "the right eye samples the left eye's, not drawn again "
-                               "(shadow_maps=left)"
-                             : "drawn again for the right eye (shadow_maps=each)",
+            LeavesCascadesOut(s.shadowMapsLeft)
+                ? "the right eye samples the left eye's, not drawn again (shadow_maps=left)"
+            : s.shadowMapsLeft
+                ? "shadow_maps=left REFUSED: leaving the sun's cascades out of the second render "
+                  "crashed its frame end (2026-12-14 10:17 and 11:38); drawn again for the right "
+                  "eye, from the same fit as the left eye's (cascades=left)"
+                : "drawn again for the right eye (shadow_maps=each)",
             g_cascadesHooked.load() ? "" : " (their places were NOT found: each eye its own)");
     }
     g_health = HealthWindow{};
@@ -977,6 +985,48 @@ const char* g_callNames[kMostCalls] = {};
 const char* g_tailNames[4] = {};
 std::atomic<const char*> g_stepNow{""};  // B13: the call running now, for the hang watch
 
+// fix/ns-shadowmaps-2: the last fault RunCalls caught (the 11:38 frame end fault was caught
+// without its address, and the dump no longer had it). Game thread only.
+struct CaughtFault {
+    uint32_t code = 0;
+    uintptr_t at = 0;      // the instruction
+    uintptr_t target = 0;  // an access violation's address
+    int access = -1;       // 0 read, 1 write, 8 execute
+};
+CaughtFault g_caughtFault;
+
+int KeepFault(EXCEPTION_POINTERS* info) {
+    g_caughtFault = CaughtFault{};
+    if (info && info->ExceptionRecord) {
+        const EXCEPTION_RECORD* r = info->ExceptionRecord;
+        g_caughtFault.code = r->ExceptionCode;
+        g_caughtFault.at = reinterpret_cast<uintptr_t>(r->ExceptionAddress);
+        if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && r->NumberParameters >= 2) {
+            g_caughtFault.access = static_cast<int>(r->ExceptionInformation[0]);
+            g_caughtFault.target = static_cast<uintptr_t>(r->ExceptionInformation[1]);
+        }
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// " (code at GhostOfTsushima.exe+0x..., reading 0x...)" for the last caught fault.
+std::string CaughtFaultText() {
+    const CaughtFault& f = g_caughtFault;
+    if (!f.code) return {};
+    const bool inGame = g_base && f.at >= g_base && f.at - g_base < 0x4000000;
+    char text[160];
+    int n = snprintf(text, sizeof(text), " (0x%08X at %s0x%llX", f.code,
+                     inGame ? "GhostOfTsushima.exe+" : "",
+                     static_cast<unsigned long long>(inGame ? f.at - g_base : f.at));
+    if (n > 0 && n < static_cast<int>(sizeof(text)) && f.access >= 0) {
+        n += snprintf(text + n, sizeof(text) - n, ", %s 0x%llX",
+                      f.access == 1 ? "writing" : f.access == 8 ? "executing" : "reading",
+                      static_cast<unsigned long long>(f.target));
+    }
+    if (n > 0 && n < static_cast<int>(sizeof(text)) - 1) snprintf(text + n, sizeof(text) - n, ")");
+    return text;
+}
+
 // Runs the calls in order; false, with the index of the call, if one faulted. Plain data only
 // (structured exceptions). B13: each call's time goes to `clock` at `first` + its index.
 bool RunCalls(const Call* calls, int count, bool particles, bool timeMoves, bool world3d,
@@ -1014,7 +1064,7 @@ bool RunCalls(const Call* calls, int count, bool particles, bool timeMoves, bool
         *at = -1;
         if (names) g_stepNow.store("", std::memory_order_relaxed);
         return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    } __except (KeepFault(GetExceptionInformation())) {
         if (names) g_stepNow.store("", std::memory_order_relaxed);
         return false;
     }
@@ -1074,7 +1124,10 @@ std::string CascadeLine() {
              "%u of their draws skipped, %u drawn as the kept list was full)%s",
              g_cascadesLeft.load() ? "left" : "each", st.compared, st.differed, st.cascadesOff,
              st.cascades, st.worst, where, st.restored, st.unmatched, st.noLeft,
-             g_shadowMapsLeft.load() ? "left" : "each", st.mapsKept,
+             g_shadowMapsLeft.load()   ? "left"
+             : ShadowMapsAsked()       ? "each (shadow_maps=left refused)"
+                                       : "each",
+             st.mapsKept,
              g_cascadeDrawsSkipped.exchange(0, std::memory_order_relaxed),
              st.keptFull, all);
     st = CascadeStats{};
@@ -1488,6 +1541,9 @@ Second RunSecond(uintptr_t camera, uint64_t now) {
     if (!ok) {
         char why[160];
         snprintf(why, sizeof(why), "the second render FAULTED in call %s", where ? where : "?");
+        // fix/ns-shadowmaps-2: where it faulted, for the log (the player's message stays short).
+        Log("sync stereo: the second render's fault in call %s:%s", where ? where : "?",
+            CaughtFaultText().c_str());
         ++st.faults;
         Fail(why);
         return Second::Fault;
