@@ -260,7 +260,9 @@ void TestPlaces() {
         }
         front = front && points[i][0] > 10.0f;
         for (int j = i + 1; j < tg::kItems; ++j) {
-            if (tg::kPlaces[j].built && tg::Distance(points[i], points[j]) < 15.0f) {
+            // 2026-12-14: the gourd and the two bombs side by side on the belt, about 12 cm
+            // apart, each bomb's reach two thirds of the base (TorsoGadgets.h PlaceReach).
+            if (tg::kPlaces[j].built && tg::Distance(points[i], points[j]) < 11.0f) {
                 apart = false;
             }
         }
@@ -271,7 +273,7 @@ void TestPlaces() {
     Check("place: the built ones on his right", [&] {
         for (int i = 0; i < tg::kItems; ++i) {
             if (tg::kPlaces[i].built && tg::kPlaces[i].anchor != tg::Anchor::Wrist &&
-                !(points[i][1] < -10.0f)) {
+                !(points[i][1] < -2.0f)) {
                 return false;
             }
         }
@@ -279,10 +281,17 @@ void TestPlaces() {
     }());
     Check("place: the built ones apart", apart);
     tg::PlacePoint(body, tg::kPlaces[Index(Item::Sticky)], at);
-    Check("place: the sticky bomb to the right, high", at[1] < -5.0f && at[2] > 125.0f);
-    tg::PlacePoint(body, tg::kPlaces[Index(Item::Smoke)], at);
-    Check("place: the smoke bomb over his right shoulder", at[1] < -10.0f && at[2] > 160.0f &&
-                                                                 at[0] < 0.0f);
+    // 2026-12-14 (the owner): from the right hip going left, the gourd, the smoke bomb, the
+    // sticky bomb, all on the belt at the gourd's height.
+    float gourd[3];
+    tg::PlacePoint(body, tg::kPlaces[Index(Item::Gourd)], gourd);
+    tg::PlacePoint(body, tg::kPlaces[Index(Item::Sticky)], at);
+    Check("place: the sticky bomb on the belt, front right", at[1] < -2.0f && at[0] > 10.0f &&
+                                                                 std::fabs(at[2] - gourd[2]) < 2.0f);
+    float smoke[3];
+    tg::PlacePoint(body, tg::kPlaces[Index(Item::Smoke)], smoke);
+    Check("place: the smoke bomb on the belt between them", gourd[1] < smoke[1] && smoke[1] < at[1] &&
+                                                                 std::fabs(smoke[2] - gourd[2]) < 2.0f);
 }
 
 void TestConfig() {
@@ -1150,16 +1159,17 @@ void TestSlowThrow() {
 }
 
 void TestMissed() {
-    // Pressed 20 cm from the sticky bomb (reach 15): missed, out of reach, with how far.
+    // Pressed 14 cm from the sticky bomb (its reach 8, twice that 16): missed, out of reach,
+    // with how far.
     Player player;
-    player.At(1, Item::Sticky, 20.0f);
+    player.At(1, Item::Sticky, 14.0f);
     player.Step();
     player.grip[1] = true;
     player.Step();
     Check("missed: far", player.last.hand[1].event == Event::Missed &&
                              player.last.hand[1].miss == tg::Miss::Far &&
                              player.last.hand[1].item == Item::Sticky &&
-                             Near(player.last.hand[1].distance, 20.0f, 0.01f));
+                             Near(player.last.hand[1].distance, 14.0f, 0.01f));
     // Bout 112: near a gadget, a grip that took nothing is not the game's RB (its quick-fire).
     Check("missed: the grip is not the game's", player.last.hand[1].take);
     player.grip[1] = false;
@@ -1194,11 +1204,11 @@ void TestMissed() {
     player.grip[1] = false;
     player.Step();
     // In reach and free: taken, not missed.
-    player.At(1, Item::Smoke, 11.0f);
+    player.At(1, Item::Smoke, 7.5f);  // its reach 8 (2026-12-14, the belt)
     player.Step();
     player.grip[1] = true;
     player.Step();
-    Check("missed: 11 cm is taken", player.last.hand[1].event == Event::Took &&
+    Check("missed: 7.5 cm is taken", player.last.hand[1].event == Event::Took &&
                                         player.last.hand[1].held == Item::Smoke);
     player.grip[1] = false;
     player.Step();
@@ -1230,9 +1240,9 @@ void TestSwordFirst() {
     player.grip[1] = false;
     player.swordFirst[1] = false;
     player.Step();
-    // Passing by: in reach, but not for long enough (9 cm: nearer than kSureCm a press always
-    // takes, bout 122).
-    player.At(1, Item::Smoke, 9.0f);
+    // Passing by: in reach, but not for long enough (7.5 cm, in the belt bomb's 8: nearer than
+    // kSureCm a press always takes, bout 122).
+    player.At(1, Item::Smoke, 7.5f);
     player.settled[1] = false;
     player.Step();
     player.grip[1] = true;

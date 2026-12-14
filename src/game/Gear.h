@@ -852,8 +852,8 @@ inline constexpr float kTorsoReach = 20.0f;    // cm from the chest's middle (ar
 inline const char* SpotName(Spot s) {
     switch (s) {
         case Spot::Kunai: return "the kunai's place on the left forearm";
-        case Spot::Smoke: return "the smoke bomb's place over the right shoulder";
-        case Spot::Chest: return "the gadget place on the right chest";
+        case Spot::Smoke: return "the smoke bomb's place on the belt, left of the gourd";
+        case Spot::Chest: return "the sticky bomb's place on the belt, front right";
         case Spot::Hilt: return "the katana's hilt";
         case Spot::Hip: return "the katana's place at the left hip";
         case Spot::Satchel: return "the satchel on the right hip";

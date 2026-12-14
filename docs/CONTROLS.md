@@ -113,10 +113,12 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 |---|---|---|---|---|---|---|
 | Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens; let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | View | Left, Grip | `map_scroll.txt` | Option | New |
-| Sticky bomb | Grip right chest, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
-| Smoke bomb | Grip right shoulder, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
+| Sticky bomb | Grip belt front, throw: on the belt at the gourd's height, two places left of the gourd, just right of the middle (moved from the right chest, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
+| Smoke bomb | Grip belt by gourd, throw: on the belt just left of the gourd (moved from over the right shoulder, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |
 | Heal | Gourd at mouth, trigger | D-pad down | Right, Trigger | `torso_gadgets.txt` | On | Tested |
+| Sling weapon | Let go behind right shoulder: a taken enemy weapon goes onto your back (a spear across it, a sword hilt up, a mace or an axe head up); a shield goes onto your left forearm and guards there. One at a time: slinging another swaps them, and the one that was there comes into your open hand (grip it to hold it). Kept with the save's equipment record ([game/BackSlot.h](../src/game/BackSlot.h)) | None | Either, Grip | `back_slot.txt` | On | New |
+| Take from back | Grip behind right shoulder with a free hand: the slung weapon (or the forearm's shield) comes into that hand | None | Either, Grip | `back_slot.txt` | On | New |
 | Put back | Let go slowly | None | Right, Grip | `torso_gadgets.txt` | On | Tested |
 | Chosen tool | Empty right grip | RB | Right, Grip | - | On | Tested |
 

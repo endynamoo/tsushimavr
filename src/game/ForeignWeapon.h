@@ -764,6 +764,29 @@ public:
     }
     // Gone (despawned, unreadable): whatever it was doing.
     void Gone() { Clear(); }
+    // back_slot.txt (BackSlot.h): put on the back (or the forearm) while Held. The game's object
+    // stays Keyframed and taken: the slot has it now, and the hand is free.
+    bool Slung() {
+        if (phase_ != Phase::Held) {
+            return false;
+        }
+        Clear();
+        return true;
+    }
+    // back_slot.txt: a weapon from the slot (already Keyframed) into the hand of `side`, gliding
+    // to it from where it hung. Only with nothing taken.
+    bool Resume(uintptr_t weapon, int side, weapon::Grip grip, float distance) {
+        if (phase_ != Phase::Idle || weapon == 0 || side < 0 || side > 1) {
+            return false;
+        }
+        weapon_ = weapon;
+        side_ = side;
+        grip_ = grip;
+        distance_ = distance;
+        touched_ = true;
+        phase_ = Phase::Coming;
+        return true;
+    }
 
 private:
     void Clear() {
@@ -842,12 +865,14 @@ inline InHand InHandOf(Phase phase, int holderSide, int side) {
 // EMPTY to the fist gate and the fingers, fixed with Busy in CameraProbe.cpp's `holds`.)
 class GripHold {
 public:
-    // True while the hand has let go (MustLetGo's "the grip let go").
-    bool Update(uint32_t take, bool grip, bool handKnown) {
+    // True while the hand has let go (MustLetGo's "the grip let go"). `open`: the take came into
+    // an open hand (back_slot.txt's swap, BackSlot.h): it stays until the grip closes on it and
+    // opens again.
+    bool Update(uint32_t take, bool grip, bool handKnown, bool open = false) {
         if (!started_ || take != take_) {
             started_ = true;
             take_ = take;
-            was_ = true;
+            was_ = !open;
             letGo_ = false;
         }
         const bool released = was_ && !grip;

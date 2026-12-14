@@ -176,7 +176,10 @@ inline constexpr KindDef kKinds[] = {
     {"katana_scabbard", "the katana's scabbard", Class::Holder, Restore::GameGives, kHip | kHand, 2},
     {"tanto", "the tanto", Class::Blade, Restore::Kit, kHip | kHand, 3},
     {"tanto_sheath", "the tanto's sheath", Class::Holder, Restore::GameGives, kHip | kHand, 4},
-    {"enemy_sword", "an enemy's sword", Class::Blade, Restore::Carried, kHand, 0},
+    {"enemy_sword", "an enemy's sword", Class::Blade, Restore::Carried, kHand | kBack, 0},
+    // back_slot.txt (BackSlot.h EquipKind): a mace or an axe on the back, a shield on the forearm.
+    {"enemy_heavy", "an enemy's heavy weapon", Class::Heavy, Restore::Carried, kHand | kBack, 0},
+    {"enemy_shield", "an enemy's shield", Class::Holder, Restore::Carried, kHand | kWristLeft, 0},
     {"enemy_spear", "an enemy's spear", Class::Polearm, Restore::Carried, kHand | kBack, 0},
     {"spear", "a spear", Class::Polearm, Restore::Carried, kBack | kHand, 0},
     {"fist_weapon", "a hand-to-hand weapon", Class::Fist, Restore::Carried, kHand, 0},
@@ -732,6 +735,12 @@ struct Snapshot {
     // An enemy's weapon in a hand (0 left, 1 right): its game type, 0 none.
     int32_t foreign[2] = {};
     int foreignGrip[2] = {};
+    // back_slot.txt (BackSlot.h): the enemy weapon in the back slot, its game type (0 none), its
+    // kind (BackSlot.h EquipKind) and where it hangs (kBack, or kWristLeft for a shield).
+    int32_t slung = 0;
+    const char* slungKind = "enemy_sword";
+    uint32_t slungMount = kBack;
+    int slungGrip = 0;
     bool jinKnown = false;
     float jin[3] = {};
     bool noKatanaMode = false;
@@ -808,10 +817,26 @@ inline Record Build(const Snapshot& s, const std::vector<Instance>& pending, uin
         i.grip = s.foreignGrip[side];
         r.items.push_back(i);
     }
+    if (s.slung) {
+        Instance i;
+        i.id = r.next++;
+        i.kind = s.slungKind && FindKind(s.slungKind) ? s.slungKind : "enemy_sword";
+        i.source = "enemy";
+        i.tag = s.slung;
+        i.place = Place::Mounted;
+        i.mount = s.slungMount ? s.slungMount : kBack;
+        i.grip = s.slungGrip;
+        r.items.push_back(i);
+    }
     for (int k = 0; k < 3; ++k) {
         if (s.counts[k] >= 0) r.counts.push_back({kCountNames[k], s.counts[k]});
     }
     return r;
+}
+
+// back_slot.txt: an enemy's weapon the record has in the back slot (or on the forearm).
+inline bool SlungEnemy(const Instance& i) {
+    return i.source == "enemy" && i.place == Place::Mounted && (i.mount == kBack || i.mount == kWristLeft);
 }
 
 // --- The plan for a load -------------------------------------------------------------------------
@@ -844,6 +869,8 @@ struct Plan {
     // Not restorable by this build (an enemy's weapon, a kind not known yet): kept, written into
     // every later record as pending, never dropped.
     std::vector<Instance> carried;
+    // back_slot.txt: the slot's weapon, not restorable (BackSlot.h CanRemake): dropped, logged.
+    std::vector<Instance> slungLost;
     std::vector<std::string> notes;  // for the log, one line each
     uint64_t next = 5;
 };
@@ -903,6 +930,16 @@ inline Plan PlanApply(const Record* r, Why why) {
                                       ": the game gives it back on a load");
                 }
             }
+            continue;
+        }
+        if (SlungEnemy(i)) {
+            // back_slot.txt (the owner, 2026-12-14): restored if its kind can be made again,
+            // else logged and dropped. Its game object went with the load, and this build cannot
+            // make one (BackSlot.h CanRemake): not carried into later records.
+            p.slungLost.push_back(i);
+            p.notes.push_back(std::string(KindName(i.kind)) + " (type " + std::to_string(i.tag) + ") was " +
+                              (i.mount == kWristLeft ? "on the left forearm" : "slung on the back") +
+                              ": the game's weapon cannot be made again: DROPPED from the record");
             continue;
         }
         if (static_cast<int>(p.carried.size()) >= kMostCarried) {

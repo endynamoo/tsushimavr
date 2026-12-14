@@ -1275,7 +1275,7 @@ const std::vector<std::string> kControlBefore = {
     "no_highlight.txt", "no_sword_turn.txt", "force_pull_speed.txt", "auto_center.txt", "ride_camera.txt",
     "shadow_distance.txt", "camera_legacy.txt", "eye_sphere_hide.txt", "eye_anchor.txt", "sneak.txt",
     "sneak::Parse(text)", "sneak::SetNotice(settings.notice, settings.noticeStand, settings.noticeRun)", "sneak::SetRunCrouch(settings.runCrouch)",
-    "lean_body.txt", "anchor_bubble.txt", "collar.txt", "body_cull.txt", "eye_offset.txt", "anchors.txt",
+    "lean_body.txt", "anchor_bubble.txt", "back_slot.txt", "collar.txt", "body_cull.txt", "eye_offset.txt", "anchors.txt",
     "no_rein_anchors.txt", "no_reins_follow_hands.txt", "rein_bisect.txt", "open_hand.txt", "fingers.txt",
     "no_touch_haptics.txt", "haptics.txt", "physical_blocks.txt",
     // physical_blocks.txt's words (2026-12-11, game/ParriesOnly.h): the same file, read for its text too.

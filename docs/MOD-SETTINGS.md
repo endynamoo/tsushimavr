@@ -102,6 +102,7 @@ removes all of these files.
 | `thumb_rest.txt` | choice | Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it. No file: Auto; `yes`: Yes; `no`: No (thumb on the stick) | - |
 | `map_scroll.txt` | choice | Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). No file: Off; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
 | `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | empty file |
+| `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again. No file: On; `off`: Off | empty file |
 | `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on Jin and in his hand | - |
 | `no_touch_haptics.txt` | off | Controllers buzz when a hand touches something | - |
 | `haptics.txt` | choice | Combat haptics: feel contact and impacts (the blade turning, blocks by how good the guard was, hits, damage). No file: On; `contact 0.5; impact 0.7; damage 0.7`: Gentle; `contact 1.5; impact 1.5; damage 1.5`: Strong; `off`: Off | - |

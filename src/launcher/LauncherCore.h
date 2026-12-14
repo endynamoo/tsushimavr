@@ -351,6 +351,15 @@ inline const std::vector<Choice>& ArmSprintChoices() {
     return all;
 }
 
+// back_slot.txt (game/BackSlot.h): no file is on.
+inline const std::vector<Choice>& BackSlotChoices() {
+    static const std::vector<Choice> all = {
+        {L"On", nullptr},
+        {L"Off", "off\n"},
+    };
+    return all;
+}
+
 inline const std::vector<Choice>& HapticsChoices() {
     static const std::vector<Choice> all = {
         {L"On", nullptr},
@@ -849,6 +858,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"thumb_rest.txt", Kind::Choice, L"Thumb rest: Auto finds out for each controller; on controllers without one, every thumb-rest gesture uses your thumb resting on the stick (touched, not pressed). The Controls page's Thumb rest pick writes it", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &ThumbRestChoices()},
         {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"back_slot.txt", Kind::Choice, L"Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &BackSlotChoices()},
         {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_touch_haptics.txt", Kind::Off, L"Controllers buzz when a hand touches something", 0, {}, {}, {}, Rule::None, false, false},
         // The owner (2026-12-04): in combat, feel the contact and the impacts, never a

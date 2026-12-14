@@ -41,6 +41,7 @@ struct Now {
     Foreign foreign;
     float from[16] = {};   // where it was when it was taken (the world's, unit rows)
     uint32_t take = 0;     // a new number for each take
+    bool open = false;     // back_slot.txt: swapped out of the slot into an open hand (GripHold)
 };
 bool NowTaken(Now* out);
 // The glide is over: it is in the hand.
@@ -53,6 +54,28 @@ void Place(uint32_t take, const float world[16]);
 void Keep(uint32_t take);
 // Let go with the hand's launch (cm/s and rad/s, the world's; null: none), and why.
 void Let(uint32_t take, const float velocity[3], const float spin[3], const char* why);
+
+// --- The back slot (back_slot.txt, BackSlot.h; the pose's thread) ---------------------------------
+// The held one (Held, take `take`) into the slot: it stays Keyframed and taken (never "dropped",
+// so the game's cleanup keeps it). A full slot swaps: the old one comes into the same hand,
+// gliding from where it hung (`swapped` true), or is dropped when that cannot be. False when
+// nothing was slung (not held, another take).
+bool Sling(uint32_t take, bool forearm, bool* swapped);
+// The slot's one into the hand of `side` (nothing else taken), held as it was when slung.
+bool Unsling(int side);
+// What the slot holds now.
+struct SlungNow {
+    uintptr_t weapon = 0;
+    Foreign foreign;
+    bool forearm = false;   // a shield on the left forearm
+    weapon::Grip grip = weapon::Grip::Forward;  // its grip when it was slung
+};
+bool Slung(SlungNow* out);
+// Its place this image (the world's, the def's frame, unit rows): written by the camera update.
+// Not given (a menu, a load): it stays where it was last written.
+void PlaceSlung(const float world[16]);
+// Let it fall (Dynamic, no launch), and why.
+void DropSlung(const char* why);
 
 // --- The camera update (the game's thread) --------------------------------------------------------
 void Step(uintptr_t jin);

@@ -107,15 +107,17 @@ inline constexpr Place kPlaces[kItems] = {
     // higher floated (the owner: "probably wasn't that, we need additional occluders"): on the
     // bracer's surface, 6.5 cm from its line, with occluders as thick as the armoured arm.
     {Item::Kunai, Anchor::Wrist, {-3.0f, 3.25f, 5.63f}, true, "on the left forearm"},
-    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
-    // presses each, within 2 cm).
-    {Item::Sticky, Anchor::Chest, {19.2f, -17.1f, 6.2f}, true, "on his right chest"},
+    // 2026-12-14 (the owner): "left side of the gourd on the waist as well, and we move the
+    // other bomb down that low and one more left": the belt line from the right hip going left
+    // is the gourd, the smoke bomb, then the sticky bomb, at the gourd's height, about 12 cm
+    // apart round the front of the belt (was on the right chest, {19.2, -17.1, 6.2} Chest).
+    {Item::Sticky, Anchor::Belt, {15.0f, -3.5f, -5.0f}, true, "on the belt, front right"},
     // The black powder bomb is not one of the game's quick-fire tools (see QuickFireAmmo):
     // on the map, not built, until its own throw is known (gadget_probe.txt).
     {Item::Powder, Anchor::Belt, {-15.0f, 0.0f, 6.0f}, false, "on the belt at the back"},
-    // Bout 121: where the owner's grip pressed to take it ("gadget spot:" in the log, three
-    // presses each, within 2 cm).
-    {Item::Smoke, Anchor::Chest, {-6.6f, -12.9f, 34.4f}, true, "over his right shoulder"},
+    // 2026-12-14 (the owner): from over the right shoulder ({-6.6, -12.9, 34.4} Chest, now the
+    // back slot's, BackSlot.h) to the belt just left of the gourd, at its height.
+    {Item::Smoke, Anchor::Belt, {12.0f, -14.5f, -5.0f}, true, "on the belt, left of the gourd"},
     {Item::Darts, Anchor::Wrist, {-8.0f, 0.0f, 0.0f}, false, "on the left forearm"},
     {Item::Chime, Anchor::Belt, {-13.0f, 11.0f, 4.0f}, false, "on the belt, back left"},
 };
@@ -127,6 +129,18 @@ inline bool Throwable(Item item) {
 // How near a hand must be to take a thing: the gourd a little further than the rest (bout
 // 97: the right grip 14 cm from it, on the belt by the quiver's spot, took an arrow instead).
 inline constexpr float kGourdExtraCm = 5.0f;
+// The bombs on the belt beside the gourd (2026-12-14), about 12 cm apart: a reach of their own,
+// two thirds of the base reach (8 cm of the default 12), so a hand at one is not within the next
+// one's; a wider base (the missed press's twice) widens it alike.
+inline constexpr float kBeltBombShare = 2.0f / 3.0f;
+inline constexpr float kBeltBombReach = 12.0f * kBeltBombShare;  // at the default reach
+inline bool OnBelt(Item item) { return item == Item::Gourd || item == Item::Smoke || item == Item::Sticky; }
+// A place's reach from the base reach (torso_gadgets.txt's, or the grab system's gadget reach).
+inline float PlaceReach(float base, Item item) {
+    if (item == Item::Gourd) return base + kGourdExtraCm;
+    if (item == Item::Smoke || item == Item::Sticky) return base * kBeltBombShare;
+    return base;
+}
 struct Config;
 float ItemReach(const Config& config, Item item);
 
@@ -739,7 +753,28 @@ struct Config {
 };
 
 inline float ItemReach(const Config& config, Item item) {
-    return item == Item::Gourd ? config.reach + kGourdExtraCm : config.reach;
+    return PlaceReach(config.reach, item);
+}
+
+// The belt's places claim their own room even when hidden (none on him, OnHim): a hand nearer a
+// hidden bomb's place, within its reach, than to the place it would take, takes nothing there,
+// so a reach for the empty smoke bomb's place never takes the gourd beside it. `distance` the
+// hand's to each place shown (-1 none), `hidden` to each hidden one (-1 none); the shown places
+// so claimed get -1. Returns how many were claimed.
+inline int ClaimBelt(const Config& config, float distance[kItems], const float hidden[kItems]) {
+    int claimed = 0;
+    for (int i = 0; i < kItems; ++i) {
+        if (!OnBelt(kPlaces[i].item) || !(distance[i] >= 0.0f)) continue;
+        for (int j = 0; j < kItems; ++j) {
+            if (j == i || !OnBelt(kPlaces[j].item) || !kPlaces[j].built || !(hidden[j] >= 0.0f)) continue;
+            if (hidden[j] < distance[i] && hidden[j] <= ItemReach(config, kPlaces[j].item)) {
+                distance[i] = -1.0f;
+                ++claimed;
+                break;
+            }
+        }
+    }
+    return claimed;
 }
 
 // torso_gadgets.txt, off when it is not there: "<reach cm> <throw m/s> <unused> <heal 0 up
