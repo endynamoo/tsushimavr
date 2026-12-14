@@ -1001,8 +1001,10 @@ void TestDecap() {
           JudgeSwing(c, mushin, Part::Head) == Why::Cut);
     Swing mushinThrust = mushin;
     mushinThrust.thrust = true;
-    Check("decap: Mushin's thrust is still a thrust",
-          JudgeSwing(c, mushinThrust, Part::Head) == Why::Thrust);
+    Check("decap: Mushin's thrust is a cut too (`mushin always`, mushin-dismember)",
+          JudgeSwing(c, mushinThrust, Part::Head) == Why::Cut);
+    Check("decap: Mushin's thrust is still a thrust under `mushin rules`",
+          JudgeSwing(Parse("power 0.8 mushin rules"), mushinThrust, Part::Head) == Why::Thrust);
     Swing mushinAlive = mushin;
     mushinAlive.killed = false;
     Check("decap: Mushin's strike must kill", JudgeSwing(c, mushinAlive, Part::Head) ==
@@ -1068,6 +1070,147 @@ void TestDecap() {
     Check("decap: the default description fits", m > 0 && m < 1600);
 }
 
+// mushin-dismember (2026-12-14, the owner: "Mushin should dismember every time"): `mushin always`,
+// every kill in the focus takes the nearest part that comes off, past the brute, boss, `head_gap`
+// and `max` refusals; the arm falls back to the head where the game will not cut it.
+MushinBody Standing() {
+    // An enemy facing +Y at the origin, feet at 0: shoulders at 145 cm, arms hanging at his sides.
+    MushinBody b;
+    const float joints[2][3][3] = {
+        {{-20.0f, 0.0f, 145.0f}, {-24.0f, 0.0f, 116.0f}, {-26.0f, 0.0f, 92.0f}},
+        {{20.0f, 0.0f, 145.0f}, {24.0f, 0.0f, 116.0f}, {26.0f, 0.0f, 92.0f}},
+    };
+    std::memcpy(b.joint, joints, sizeof(joints));
+    b.arm[0] = b.arm[1] = true;
+    b.armRow[0] = b.armRow[1] = true;
+    b.struck = Part::Body;
+    return b;
+}
+MushinBody At(MushinBody b, float x, float y, float z) {
+    b.at[0] = x;
+    b.at[1] = y;
+    b.at[2] = z;
+    b.height = z;
+    return b;
+}
+
+void TestMushin() {
+    const Config d = Parse("");
+    Check("mushin: `mushin always` is the default", d.mushinAlways);
+    Check("mushin: `mushin rules`", !Parse("mushin rules").mushinAlways);
+    Check("mushin: `mushin always off` (and the cut stays on)",
+          !Parse("mushin always off").mushinAlways && Parse("mushin always off").cut);
+    Check("mushin: `mushin always on`", Parse("mushin rules mushin always on").mushinAlways);
+    Check("mushin: `mushin_always off`", !Parse("mushin_always off").mushinAlways &&
+                                             Parse("mushin_always off").cut);
+    Check("mushin: in equality", !(Parse("mushin rules") == d));
+    char text[2048];
+    DescribeConfig(d, text, sizeof(text));
+    Check("mushin: described", std::strstr(text, "EVERY kill in its focus") != nullptr);
+    DescribeConfig(Parse("mushin rules"), text, sizeof(text));
+    Check("mushin: `rules` described", std::strstr(text, "`mushin rules`") != nullptr);
+
+    // The swing: every kill, a thrust too; still a kill.
+    Swing s;
+    s.killed = true;
+    s.thrust = true;
+    s.power = 0.1f;
+    s.mushin = true;
+    Check("mushin: a weak thrust that kills is a cut", JudgeSwing(d, s, Part::Body) == Why::Cut);
+    s.killed = false;
+    Check("mushin: no kill, no cut", JudgeSwing(d, s, Part::Head) == Why::NotKilled);
+
+    // The victim and the head's refusals.
+    Victim v;
+    v.rows = 2;
+    v.bloodOption = 1;
+    v.mushin = true;
+    v.piecesAlive = 50;
+    Check("mushin: `max` does not refuse", JudgeVictim(d, v) == Why::Cut);
+    v.piecesAlive = 0;
+    Victim brute = v;
+    brute.brute = true;
+    Check("mushin: a brute loses his head", JudgeHead(d, brute, 5000, 0) == Why::Cut);
+    Victim boss = v;
+    boss.boss = true;
+    Check("mushin: a boss or duelist too", JudgeHead(d, boss, 5000, 0) == Why::Cut);
+    Check("mushin: no `head_gap` (a chain is fast)", JudgeHead(d, v, 5000, 4900) == Why::Cut);
+    Victim beast = v;
+    beast.animal = true;
+    Check("mushin: an animal still keeps its head (no head groups)",
+          JudgeHead(d, beast, 5000, 0) == Why::AnimalHead);
+    Victim jin = v;
+    jin.jin = true;
+    Check("mushin: never Jin", JudgeVictim(d, jin) == Why::Jin);
+    Victim ally = v;
+    ally.ally = true;
+    Check("mushin: never an ally", JudgeVictim(d, ally) == Why::Ally);
+    Victim blood = v;
+    blood.bloodOption = 0;
+    Check("mushin: the player's Blood option still rules", JudgeVictim(d, blood) == Why::BloodOff);
+    Victim none = v;
+    none.rows = 0;
+    Check("mushin: no rows, no cut", JudgeVictim(d, none) == Why::NoRows);
+    Victim plain = v;
+    plain.mushin = false;
+    plain.brute = true;
+    Check("mushin: outside it a brute keeps his head", JudgeHead(d, plain, 5000, 0) == Why::Brute);
+
+    // The aim.
+    const MushinBody body = Standing();
+    MushinAim a = AimMushin(d, At(body, 0.0f, 5.0f, 150.0f));
+    Check("mushin: above the shoulders: the head", a.part == Part::Head);
+    MushinBody neck = At(body, 0.0f, 5.0f, 140.0f);
+    neck.struck = Part::Head;
+    Check("mushin: the neck struck: the head", AimMushin(d, neck).part == Part::Head);
+    a = AimMushin(d, At(body, -30.0f, 3.0f, 118.0f));
+    Check("mushin: at the left elbow: the left arm",
+          a.part == Part::Arm && a.side == Side::Left && a.armDistance < 10.0f);
+    a = AimMushin(d, At(body, 33.0f, 0.0f, 100.0f));
+    Check("mushin: by the right forearm: the right arm", a.part == Part::Arm && a.side == Side::Right);
+    a = AimMushin(d, At(body, 0.0f, 12.0f, 110.0f));
+    Check("mushin: the belly (24 cm from an arm): the head, the signature",
+          a.part == Part::Head && std::strstr(a.why, "signature"));
+    a = AimMushin(d, At(body, 5.0f, 5.0f, 60.0f));
+    Check("mushin: the legs: the head", a.part == Part::Head);
+    MushinBody noRow = At(body, -30.0f, 3.0f, 118.0f);
+    noRow.armRow[0] = false;
+    a = AimMushin(d, noRow);
+    Check("mushin: near an arm with no row: the head", a.part == Part::Head &&
+                                                          std::strstr(a.why, "no row"));
+    a = AimMushin(Parse("parts head"), At(body, -30.0f, 3.0f, 118.0f));
+    Check("mushin: arms not in `parts`: the head", a.part == Part::Head);
+    a = AimMushin(Parse("parts arms"), At(body, 0.0f, 5.0f, 150.0f));
+    Check("mushin: the head not in `parts`: an arm with a row", a.part == Part::Arm);
+    MushinBody noArms = At(body, 0.0f, 5.0f, 150.0f);
+    noArms.armRow[0] = noArms.armRow[1] = false;
+    Check("mushin: neither: nothing", AimMushin(Parse("parts arms"), noArms).part == Part::None);
+    Check("mushin: `parts legs`: nothing",
+          AimMushin(Parse("parts legs"), At(body, 0.0f, 5.0f, 150.0f)).part == Part::None);
+    // No arm joints read: the neck's height.
+    MushinBody blind = At(MushinBody(), 0.0f, 0.0f, 140.0f);
+    blind.struck = Part::Body;
+    Check("mushin: no joints, 140 cm: the head", AimMushin(d, blind).part == Part::Head);
+    blind = At(blind, 0.0f, 0.0f, 100.0f);
+    Check("mushin: no joints, 100 cm: the head (signature)",
+          AimMushin(d, blind).part == Part::Head && std::isnan(AimMushin(d, blind).armDistance));
+    // Jin's own rig: the bone the blade met on an arm.
+    MushinBody bone = At(body, 0.0f, 12.0f, 110.0f);
+    bone.struck = Part::Arm;
+    bone.struckSide = Side::Right;
+    a = AimMushin(d, bone);
+    Check("mushin: Jin's arm bone struck: that arm", a.part == Part::Arm && a.side == Side::Right);
+
+    Check("mushin: an arm with no row falls back", MushinFallsBack(Why::NoRow));
+    Check("mushin: full slots fall back", MushinFallsBack(Why::SlotsFull));
+    Check("mushin: the Blood option does not", !MushinFallsBack(Why::BloodOff));
+    Check("mushin: a fault does not", !MushinFallsBack(Why::Faulted));
+    Check("mushin: the arm joints' names are Jin's (Appearance.h)",
+          kArmJoints[0][0] == 0x00000002A3C30A8FULL && kArmJoints[0][1] == 0x105F6BA47A774F13ULL &&
+              kArmJoints[0][2] == 0x0000010A9C5E9216ULL && kArmJoints[1][0] == 0x00000002C8FA0E35ULL &&
+              kArmJoints[1][1] == 0x11463EC9E75CDC59ULL && kArmJoints[1][2] == 0x000001194B130294ULL);
+}
+
 int main(int argc, char** argv) {
     TestParse();
     TestGeometry();
@@ -1077,6 +1220,7 @@ int main(int argc, char** argv) {
     TestHead();
     TestOwnHead();
     TestDecap();
+    TestMushin();
     TestPush();
     TestGamePieces();
     TestLocate();
