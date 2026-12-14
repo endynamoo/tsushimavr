@@ -6,6 +6,7 @@
 //
 // No Windows, D3D or OpenXR code: tested by in_game_menu_selftest.
 
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -33,9 +34,29 @@ inline void DrawMap(dp::Canvas* c, const std::vector<MapDot>& dots) {
             const int x = kMapX0 + pad + static_cast<int>(u * static_cast<float>(w));
             const int y = kMapY0 + pad + static_cast<int>(v * static_cast<float>(h));
             const int k = d.kind >= 0 && d.kind < 5 ? d.kind : 0;
+            if (d.you) continue;  // drawn last, over everything
             if (d.big) vm::Dot(c, x, y, 7, c->Pack(vm::kPaper));
             vm::Dot(c, x, y, d.big ? 5 : 3, c->Pack(kDotColours[k]));
         }
+    }
+    // North is up (WarTable.h Dots, docs/WAR-TABLE.md): an "N" over the box's top edge.
+    const int mid = (kMapX0 + kMapX1) / 2;
+    c->Text(mid - dp::kCellW, kMapY0 - 22, "N", c->Pack(vm::kPaper), 2, kMapX1);
+    // You are here: a white ring, and a line where the head looks.
+    for (const MapDot& d : dots) {
+        if (!d.you) continue;
+        const float u = d.u < 0.0f ? 0.0f : d.u > 1.0f ? 1.0f : d.u;
+        const float v = d.v < 0.0f ? 0.0f : d.v > 1.0f ? 1.0f : d.v;
+        const int x = kMapX0 + pad + static_cast<int>(u * static_cast<float>(w));
+        const int y = kMapY0 + pad + static_cast<int>(v * static_cast<float>(h));
+        if (d.facing) {
+            const int tx = x + static_cast<int>(18.0f * std::cos(d.yaw));
+            const int ty = y - static_cast<int>(18.0f * std::sin(d.yaw));
+            for (int ox = -1; ox <= 1; ++ox) c->LineTo(x + ox, y - 1, tx + ox, ty - 1, c->Pack(vm::kPaper), 3);
+        }
+        vm::Dot(c, x, y, 8, c->Pack(vm::kPaper));
+        vm::Dot(c, x, y, 5, c->Pack(vm::kBack));
+        vm::Dot(c, x, y, 3, c->Pack(vm::kPaper));
     }
 }
 

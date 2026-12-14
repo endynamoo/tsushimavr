@@ -171,11 +171,15 @@ struct PageRow {
 
 // A dot on a page's little map (the war table, WarTable.h): u, v in 0..1 across the map's box
 // (kMap*), `kind` the colour (InGameMenuPanel.h kDotColours: 0 occupied, 1 clearing, 2 freed,
-// 3 raided, 4 lost), `big` a settlement.
+// 3 raided, 4 lost), `big` a settlement. `you`: the player's own marker (a white ring, with a
+// short line where the head looks when `facing`; `yaw` radians on the map, 0 right, + up).
 struct MapDot {
     float u = 0.0f, v = 0.0f;
     int kind = 0;
     bool big = false;
+    bool you = false;
+    bool facing = false;
+    float yaw = 0.0f;
 };
 
 struct PageContent {

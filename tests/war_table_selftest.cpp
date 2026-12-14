@@ -29,13 +29,15 @@ namespace tt = tsv::territory;
 namespace im = tsv::ingamemenu;
 using namespace tsv::war;
 
-tt::Place MakePlace(uint64_t id, tt::Kind k, float x, float z) {
+// x east, y north (the game's ground plane; z is the height).
+tt::Place MakePlace(uint64_t id, tt::Kind k, float x, float y) {
     tt::Place p;
     p.id = id;
     p.name = "place " + std::to_string(id);
     p.kind = k;
     p.x = x;
-    p.z = z;
+    p.y = y;
+    p.z = 500.0f;
     return p;
 }
 
@@ -202,7 +204,46 @@ void TestPage() {
     Check("map: dots inside the box", inside);
     Check("map: dot colours by state", map.dots[0].kind == static_cast<int>(tt::State::Raided) && map.dots[0].big &&
                                            !map.dots[5].big);
-    Check("map: same scale both ways (z spans 4000, x 2300)", map.dots[3].v == 0.0f && map.dots[2].v == 1.0f);
+    Check("map: same scale both ways (y spans 4000, x 2300), north up",
+          map.dots[3].v == 1.0f && map.dots[2].v == 0.0f);
+    Check("map: the legend is the last line", map.lines.back() == kLegend && std::string(kLegend).size() <= 48);
+    Check("map: no ring when where you are is not known", map.dots.size() == 8);
+
+    // The orientation, from the game's own places (docs/WAR-TABLE.md): Komoda town's square in
+    // the south-west, the Omi flashback's village north of it, the washed-ashore shore east.
+    {
+        std::vector<tt::Place> real;
+        real.push_back(MakePlace(100, tt::Kind::Village, -119000, -329500));  // Komoda town (south-west)
+        real.push_back(MakePlace(101, tt::Kind::Village, -75000, 183000));    // Omi (north)
+        real.push_back(MakePlace(102, tt::Kind::Camp, 60334, -266742));       // the shore (east)
+        const std::vector<im::MapDot> d = Dots(real);
+        Check("orientation: the south plots below the north", d[0].v > d[1].v);
+        Check("orientation: the east plots right of the west", d[2].u > d[0].u);
+        Check("orientation: the height (z) is not an axis", [&] {
+            std::vector<tt::Place> hi = real;
+            for (tt::Place& p : hi) p.z += 20000.0f;
+            const std::vector<im::MapDot> e = Dots(hi);
+            return e[0].u == d[0].u && e[0].v == d[0].v && e[1].v == d[1].v;
+        }());
+        You you;
+        you.known = true;
+        you.x = 50000;
+        you.y = -280000;
+        you.facing = true;
+        you.yaw = 1.5708f;  // north
+        const std::vector<im::MapDot> y = Dots(real, you);
+        Check("you: a ring after the places", y.size() == 4 && y[3].you && !y[0].you && y[3].facing);
+        Check("you: near the shore, east of Komoda, south of Omi", y[3].u > y[0].u && y[3].v > y[1].v &&
+                                                                     y[3].u >= 0.0f && y[3].u <= 1.0f);
+        You far = you;
+        far.y = 900000;  // past every place: the box grows round you
+        const std::vector<im::MapDot> f = Dots(real, far);
+        Check("you: kept inside the box when past every place", f[3].v == 0.0f && f[3].u >= 0.0f && f[3].u <= 1.0f);
+        Check("you: alone, the centre", Dots({}, you).size() == 1 && Dots({}, you)[0].u == 0.5f);
+        TableIn yi = in;
+        yi.you = you;
+        Check("you: on the page", MapPage(yi).dots.size() == 9 && MapPage(yi).dots.back().you);
+    }
 
     TableIn empty;
     empty.sw = in.sw;
