@@ -1,0 +1,305 @@
+// Offline checks for fortress_react.txt (src/game/FortressReact.h) and the territory book's v2
+// fields (src/game/Territory.h): words, the death verdict, the ladder, the restore's order and
+// its reverse, and the book read both ways (v1 into v2, v2 into a v1 reader).
+//   build\bin\fortress_react_selftest.exe
+
+#include <cstdio>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "game/FortressReact.h"
+#include "game/Territory.h"
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+using namespace tsv::fortressreact;
+namespace tt = tsv::territory;
+
+tt::Place MakePlace(uint64_t id, tt::Kind k) {
+    tt::Place p;
+    p.id = id;
+    p.name = "place " + std::to_string(id);
+    p.kind = k;
+    return p;
+}
+
+void TestWords() {
+    Settings s = Parse("", false);
+    Check("no file: off", !s.on);
+    s = Parse("on\n", true);
+    Check("on: the defaults", s.on && !s.probe && s.restore && s.fortify && s.death && s.cleared &&
+                                  s.peopleS == 60.0f && s.shopsMin == 10.0f && !s.shopsLoadOnly && s.grow[1] == 2 &&
+                                  s.grow[2] == 4 && s.grow[3] == 6 && s.oni[2] == 1 && s.oni[3] == 2 && s.wave == 4 &&
+                                  s.maxLevel == 3 && s.TownOn(0) && s.TownOn(1) && s.Real());
+    int bad = 0;
+    s = Parse("probe no_restore no_death people 30 shops load grow 1 2 3 oni 0 9 max 2 towns komatsu "
+              "pool 0 bogus # comment free\n",
+              true, &bad);
+    Check("words", s.probe && !s.Real() && !s.restore && !s.death && s.peopleS == 30.0f && s.shopsLoadOnly &&
+                       s.grow[1] == 1 && s.grow[2] == 2 && s.grow[3] == 3 && s.oni[2] == 0 &&
+                       s.oni[3] == 3 /* 4, at most its grow */ && s.maxLevel == 2 && s.TownOn(0) && !s.TownOn(1) &&
+                       s.poolM == 0.0f);
+    Check("one word not understood (the comment's ignored)", bad == 1);
+    s = Parse("shops 2000 people 1\n", true);
+    Check("numbers clamped", s.shopsMin == 240.0f && s.peopleS == 5.0f);
+    s = Parse("free komatsu fortify 0x1234 free nowhere\n", true, &bad);
+    Check("test words", s.tests.size() == 2 && !s.tests[0].fortify && s.tests[0].id == kTowns[0].liberation &&
+                            s.tests[1].fortify && s.tests[1].id == 0x1234 && bad == 1);
+    Check("off wins", !Parse("off\n", true).on);
+    Check("describe", Describe(Parse("on\n", true)).find("komatsu, azamo") != std::string::npos);
+}
+
+void TestTowns() {
+    Check("komatsu first", std::string(kTowns[0].name) == "komatsu" && TownOf(0x5B56FAB0C49A342Cull) == 0);
+    Check("azamo", TownOf(0x9988E08C5C2AC3FCull) == 1 && TownOf(42) == -1);
+    const std::vector<TownAsk> out = TownAsks(kTowns[0], RStep::ClearOut);
+    Check("cleared out: _occupied off", out.size() == 1 && out[0].task == kTowns[0].occupied && out[0].request == 0);
+    const std::vector<TownAsk> people = TownAsks(kTowns[0], RStep::People);
+    Check("people: _cleared on", people.size() == 1 && people[0].task == kTowns[0].cleared && people[0].request == 1);
+    const std::vector<TownAsk> shops = TownAsks(kTowns[1], RStep::Shops);
+    Check("shops: _shops on", shops.size() == 1 && shops[0].task == kTowns[1].shops && shops[0].request == 1);
+    const std::vector<TownAsk> back = TownAsks(kTowns[0], RStep::Reverse);
+    Check("reverse: occupied on, cleared and shops off",
+          back.size() == 3 && back[0].task == kTowns[0].occupied && back[0].request == 1 &&
+              back[1].task == kTowns[0].cleared && back[1].request == 0 && back[2].task == kTowns[0].shops &&
+              back[2].request == 0);
+    Check("town garrison by level (6/2, 8/2, 10/3, 12/4)",
+          TownSize(0, 6) == 6 && TownOni(0, 2) == 2 && TownSize(1, 6) == 8 && TownOni(1, 2) == 2 &&
+              TownSize(2, 6) == 10 && TownOni(2, 2) == 3 && TownSize(3, 6) == 12 && TownOni(3, 2) == 4 &&
+              TownSize(9, 6) == 12);
+}
+
+void TestDeath() {
+    Check("failed attempts", FailedAttempt(State::Clearing, State::Occupied) &&
+                                 FailedAttempt(State::Raided, State::Lost) &&
+                                 !FailedAttempt(State::Occupied, State::Clearing) &&
+                                 !FailedAttempt(State::Clearing, State::Freed));
+    // Being cleared: within `leave` the attempt fails.
+    Check("death while clearing, near", DeathVerdict(State::Clearing, 300, 120, 400, -1, 0, 1000, 600000) ==
+                                            DeathAct::Abandon);
+    Check("death while clearing, far", DeathVerdict(State::Clearing, 500, 120, 400, -1, 0, 1000, 600000) ==
+                                           DeathAct::None);
+    // Occupied: only within `clear` with the alarm up, once per `again`.
+    Check("death at an alarmed camp", DeathVerdict(State::Occupied, 100, 120, 400, 2, 0, 1000, 600000) ==
+                                          DeathAct::Fortify);
+    Check("death at a calm camp", DeathVerdict(State::Occupied, 100, 120, 400, 1, 0, 1000, 600000) == DeathAct::None);
+    Check("death near, not in it", DeathVerdict(State::Occupied, 200, 120, 400, 3, 0, 1000, 600000) == DeathAct::None);
+    Check("death again soon: once", DeathVerdict(State::Occupied, 100, 120, 400, 2, 1000, 5000, 600000) ==
+                                        DeathAct::None);
+    Check("death again later", DeathVerdict(State::Occupied, 100, 120, 400, 2, 1000, 700000, 600000) ==
+                                   DeathAct::Fortify);
+    Check("a freed place: nothing", DeathVerdict(State::Freed, 10, 120, 400, 3, 0, 1, 600000) == DeathAct::None);
+}
+
+void TestLadder() {
+    Settings s = Parse("on\n", true);
+    int oni = -1;
+    Check("grow level 1", GrowFor(s, 1, &oni) == 2 && oni == 0);
+    Check("grow level 2", GrowFor(s, 2, &oni) == 4 && oni == 1);
+    Check("grow level 3", GrowFor(s, 3, &oni) == 6 && oni == 2);
+    Check("grow level 0", GrowFor(s, 0, &oni) == 0 && oni == 0);
+
+    Visit v;
+    Check("far: nothing", UpdateVisit(v, 500, 200) == VisitEdge::None && !v.in);
+    Check("arrives once", UpdateVisit(v, 190, 200) == VisitEdge::Arrived && v.in);
+    v.grown = true;
+    Check("stays: no second arrival", UpdateVisit(v, 150, 200) == VisitEdge::None &&
+                                          UpdateVisit(v, 240, 200) == VisitEdge::None && v.grown);
+    Check("leaves past range + 50", UpdateVisit(v, 260, 200) == VisitEdge::Left && !v.in);
+    Check("a new visit grows again", UpdateVisit(v, 100, 200) == VisitEdge::Arrived && !v.grown);
+
+    v.maxAlive = 8;
+    Check("wave: not at level 2", !WaveDue(v, 2, 1, 4));
+    Check("wave: not before three quarters down", !WaveDue(v, 3, 3, 4));
+    Check("wave: at three quarters down", WaveDue(v, 3, 2, 4));
+    v.waveSent = true;
+    Check("wave: once a visit", !WaveDue(v, 3, 0, 4));
+    Visit few;
+    few.maxAlive = 3;
+    Check("wave: not for a garrison under 4", !WaveDue(few, 3, 0, 4));
+
+    Visit sm;
+    Check("smoke: level 1 near", SmokeDue(sm, 1, 500, 800, 1000));
+    Check("smoke: every 8 s", !SmokeDue(sm, 1, 500, 800, 5000) && SmokeDue(sm, 1, 500, 800, 9000));
+    Check("smoke: not far", !SmokeDue(sm, 1, 900, 800, 30000));
+    Check("smoke: not level 0", !SmokeDue(sm, 0, 100, 800, 60000));
+
+    Check("pool: raised by add", RaisedCap(3, 16, 2) == 5);
+    Check("pool: never past its slots", RaisedCap(15, 16, 4) == 16 && RaisedCap(16, 16, 2) == -1);
+    Check("pool: odd caps left", RaisedCap(-1, 16, 2) == -1 && RaisedCap(3, 0, 2) == -1 && RaisedCap(3, 16, 0) == -1);
+}
+
+void TestRestore() {
+    Settings s = Parse("on\n", true);
+    RestoreIn in;
+    in.state = State::Freed;
+    in.centreSeen = false;
+    Check("freed camp: cleared out first", NextRestore(in, s) == RStep::ClearOut);
+    in.stage = 1;
+    in.sinceStageMs = 30000;
+    Check("people wait their 60 s", NextRestore(in, s) == RStep::None);
+    in.sinceStageMs = 61000;
+    Check("people after 60 s", NextRestore(in, s) == RStep::People);
+    in.fight = true;
+    Check("not in a fight", NextRestore(in, s) == RStep::None);
+    in.fight = false;
+    in.centreSeen = true;
+    Check("not while its centre is in view", NextRestore(in, s) == RStep::None);
+    in.centreSeen = false;
+    in.stage = 2;
+    in.sinceStageMs = 0;
+    Check("a camp has no shops: done", NextRestore(in, s) == RStep::None);
+    in.town = true;
+    in.hasShops = true;
+    Check("a town's shops wait", NextRestore(in, s) == RStep::None);
+    in.newLoadSinceStage = true;
+    Check("a town's shops at the next load", NextRestore(in, s) == RStep::Shops);
+    in.newLoadSinceStage = false;
+    in.sinceStageMs = 10 * 60000;
+    Check("or after 10 min", NextRestore(in, s) == RStep::Shops);
+    Settings loadOnly = Parse("shops load\n", true);
+    Check("shops load: not by time", NextRestore(in, loadOnly) == RStep::None);
+    in.stage = 3;
+    Check("shops open: done", NextRestore(in, s) == RStep::None);
+    // Fortified again: backwards.
+    in.state = State::Occupied;
+    in.fort = 1;
+    Check("a town fortified again: backwards", NextRestore(in, s) == RStep::Reverse);
+    in.town = false;
+    Check("a camp is not run backwards here (the retake does it)", NextRestore(in, s) == RStep::None);
+    in.town = true;
+    in.stage = 0;
+    Check("nothing to run backwards", NextRestore(in, s) == RStep::None);
+    // no_cleared: a town goes from cleared out to its shops.
+    RestoreIn t;
+    t.state = State::Freed;
+    t.town = true;
+    t.hasShops = true;
+    t.hasPeople = false;
+    t.stage = 1;
+    Check("no_cleared: shops next", NextRestore(t, s) == RStep::Shops);
+    t.state = State::Raided;
+    Check("raided: wait", NextRestore(t, s) == RStep::None);
+    Check("the order", StageAfter(RStep::ClearOut, 0) == 1 && StageAfter(RStep::People, 1) == 2 &&
+                           StageAfter(RStep::Shops, 2) == 3 && StageAfter(RStep::Reverse, 3) == 0 &&
+                           StageAfter(RStep::None, 2) == 2);
+}
+
+void TestBook() {
+    tt::Book b;
+    b.Know(MakePlace(1, tt::Kind::Camp));
+    b.Know(MakePlace(2, tt::Kind::Village));
+    const uint64_t r0 = b.Revision();
+    int after = -1;
+    Check("fortify 0 -> 1", b.Fortify(1, 3, &after) == 0 && after == 1 && b.Revision() != r0);
+    b.Fortify(1, 3);
+    b.Fortify(1, 3);
+    Check("fortify to 3", b.Fortify(1, 3, &after) == 3 && after == 3);
+    tt::Place p;
+    b.Get(1, &p);
+    Check("a level at most 3, every fail counted", p.fort == 3 && p.fails == 4);
+    Check("max 1", b.Fortify(2, 1, &after) == 0 && after == 1 && b.Fortify(2, 1, &after) == 1 && after == 1);
+    Check("unknown place", b.Fortify(9, 3) == -1 && !b.SetRestore(9, 1) && !b.SetFort(9, 0));
+    Check("restore stage", b.SetRestore(2, 2) && b.Get(2, &p) && p.restore == 2);
+    Check("set fort", b.SetFort(1, 0) && b.Get(1, &p) && p.fort == 0 && p.fails == 4);
+    b.Fortify(1, 3);
+    // A death's fortify kept over a reload: raised to at least, never lowered.
+    tt::Book k;
+    k.Know(MakePlace(3, tt::Kind::Camp));
+    Check("at least: raised", k.AtLeast(3, 2, 2) && k.Get(3, &p) && p.fort == 2 && p.fails == 2);
+    Check("at least: never lowered", k.AtLeast(3, 1, 1) && k.Get(3, &p) && p.fort == 2 && p.fails == 2);
+    Check("at least: unknown", !k.AtLeast(8, 1, 1));
+
+    // v2 round trip.
+    const std::string v2 = b.Save();
+    Check("saved as version 2", v2.rfind("territory 2\n", 0) == 0);
+    tt::Book c;
+    Check("v2 loads", c.Load(v2) == 0 && c.Get(1, &p) && p.fort == 1 && p.fails == 5 && c.Get(2, &p) &&
+                          p.restore == 2 && p.fort == 1 && p.fails == 2);
+    Check("v2 round trip", c.Save() == v2);
+
+    // A v1 file into v2: the new fields 0, and a v1 line resets them on a known place.
+    tt::Book d;
+    d.Know(MakePlace(1, tt::Kind::Camp));
+    d.Load(v2);
+    Check("v1 into v2", d.Load("territory 1\n1 freed 1 0 9\n7 lost 1 1 3\n") == 0 && d.Get(1, &p) &&
+                            p.state == State::Freed && p.fort == 0 && p.restore == 0 && p.fails == 0 &&
+                            d.Get(7, &p) && p.state == State::Lost && p.fort == 0);
+    // Out of range fields clamped.
+    tt::Book e;
+    e.Load("territory 2\n5 occupied 0 0 0 9 -2 -1\n");
+    Check("v2 clamped", e.Get(5, &p) && p.fort == 3 && p.restore == 0 && p.fails == 0);
+
+    // A v2 file read as a v1 reader does (Book::Load before v2: five fields with >>, the rest
+    // ignored; any header line starting "territory " skipped).
+    std::istringstream in(v2);
+    std::string line;
+    int read = 0, wrong = 0;
+    bool header = false;
+    while (std::getline(in, line)) {
+        if (!header) {
+            header = true;
+            if (line.rfind("territory ", 0) == 0) continue;
+        }
+        std::istringstream ls(line);
+        uint64_t id = 0;
+        std::string st;
+        int freed = 0, lost = 0;
+        uint64_t ms = 0;
+        tt::State s;
+        if (ls >> id >> st >> freed >> lost >> ms && tt::StateFromName(st, &s)) {
+            ++read;
+        } else {
+            ++wrong;
+        }
+    }
+    Check("v2 into a v1 reader", read == 2 && wrong == 0);
+}
+
+void TestTally() {
+    std::vector<tt::Place> places;
+    tt::Place a = MakePlace(1, tt::Kind::Camp);
+    a.fort = 1;
+    tt::Place b = MakePlace(2, tt::Kind::Camp);
+    b.fort = 3;
+    b.state = State::Lost;
+    tt::Place c = MakePlace(3, tt::Kind::Village);
+    c.state = State::Freed;
+    c.restore = 3;
+    tt::Place d = MakePlace(4, tt::Kind::Camp);
+    d.state = State::Freed;
+    d.restore = 2;
+    d.fort = 2;  // a freed place's old level does not count
+    places = {a, b, c, d};
+    const Tally t = Count(places);
+    Check("tally", t.alerted == 1 && t.fortified == 0 && t.strongholds == 1 && t.people == 1 && t.shops == 1);
+    Check("tally line short", TallyLine(t).size() <= 48 && TallyLine(t) == "Dug in 1/0/1  Restored 2, 1 shops");
+    Check("marks", Mark(a) == " L1 alerted" && Mark(b) == " L3 stronghold" && Mark(c) == " +shops" &&
+                       Mark(d) == " +people" && Mark(MakePlace(5, tt::Kind::Camp)).empty());
+}
+
+}  // namespace
+
+int main() {
+    TestWords();
+    TestTowns();
+    TestDeath();
+    TestLadder();
+    TestRestore();
+    TestBook();
+    TestTally();
+    std::printf("fortress_react_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

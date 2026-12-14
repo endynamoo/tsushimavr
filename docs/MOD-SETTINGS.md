@@ -245,6 +245,7 @@ removes all of these files.
 | `jump.txt` | `on` |
 | `overrun.txt` | `camps towns no_friendlies` |
 | `liberation.txt` | `on` |
+| `fortress_react.txt` | `on` |
 | `battlefield.txt` | `dead_spacing 30; dead_cap 16` |
 | `gear.txt` | `on` |
 | `equipment.txt` | `on` |

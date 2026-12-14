@@ -39,6 +39,7 @@ add_library(tsushimavr SHARED
     src/game/RaidsGame.cpp
     src/game/OverrunGame.cpp
     src/game/TerritoryGame.cpp
+    src/game/FortressReactGame.cpp
     src/game/GearGame.cpp
     src/game/EquipmentGame.cpp
     src/game/TitleBackgroundGame.cpp
@@ -3519,6 +3520,9 @@ set_target_properties(rein_grab_selftest PROPERTIES
 tsv_selftest(feature_registry_selftest SOURCES src/feature/Registry.cpp)
 tsv_selftest(arbiter_selftest)
 tsv_selftest(territory_selftest)
+# Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
+#   build\bin\fortress_react_selftest.exe
+tsv_selftest(fortress_react_selftest)
 # Big Crunch 0.2d: the war table, its upgrades and loadouts (src/game/WarTable.h, WarUpgrades.h).
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)

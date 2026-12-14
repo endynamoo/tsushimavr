@@ -24,6 +24,8 @@ void NoteImage(bool gameplay, bool menu);
 // The game's thread, each camera update (enemies::HordeTick): the player's eye (world, cm) and
 // where the head looks (radians, 0 is +X), for the garrison refill's "not in his view".
 void NoteView(const float eye[3], float yaw);
+// The last of those, if fresh (any thread): fortress_react.txt's "not in view" for villagers.
+bool LastView(float eye[3], float* yaw);
 
 // The roster start's spawn answer hook (MoreEnemies.cpp, any thread the game starts rosters on):
 // true when a member of `kind` is to be refused (peds on, the kind learned as a villager's).

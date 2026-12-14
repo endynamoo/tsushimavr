@@ -16,6 +16,26 @@ checked. No game data is in this note: names, ids, counts and addresses only. Th
 from the name table in the player's own unpacked `game.sprig.xpps` (as STORY-STAMP.md names its ids);
 the tool that read it is not committed.
 
+## Built (feat/fortress-react, 2026-12-14): untested in the headset
+
+`fortress_react.txt` (shipped `on`), `FortressReact.h` (pure, `fortress_react_selftest`) and
+`FortressReactGame.cpp`. Tasks 1 to 7 of 4.3, with these differences:
+
+- The book is `territory 2` (`fort restore fails` appended); a death's fortify is put back after the
+  reload that follows it (a slot read reloads the book).
+- Death verdict: a place being cleared within `leave` fails its attempt (the book's move,
+  `Jin died in it`); an occupied place within `clear` with its alarm up (2+) is fortified directly,
+  once per 10 min. Riding off, a raid lost (`-> lost`) and fortress.txt's counter LOST fortify too.
+- The ladder finds the garrison by place (hostile rosters within `camp`, else the nearest within
+  300 m), not by mission. Members are added out of view. Level 3's "dead around it" and the drawn
+  marker are not built.
+- Towns: Komatsu and Azamo only (`towns`). The guard for `_cleared`: no town step while its own
+  liberation mission is in play (1..3) or a scene is playing; a scene starting within 30 s of
+  `_cleared` is logged. `no_cleared` skips that step. Refugee camps' `_shops` are not built.
+- War table: a tally line ("Dug in 1/2/3 Restored n, m shops") and a level or stage per listed
+  place. Rings and house marks on the dots need InGameMenu's dot drawing and are not built.
+- Testing words: `free komatsu`, `fortify <place>`.
+
 ## The answer in short
 
 1. **The game's own "won → restored" is three ambient missions per town, and we can drive them.**

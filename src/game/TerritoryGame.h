@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include "game/Liberation.h"
 #include "game/Territory.h"
 
 namespace tsv::feature {
@@ -34,6 +35,18 @@ bool KeepsFreed(uint64_t id);
 // Jin is within `town` m of a freed village and liberation.txt lets its villagers come back:
 // overrun.txt `peds` refuses no villager then. Any thread.
 bool JinInFreedTown();
+
+// liberation.txt's settings as last read, and whether it is on. Any thread.
+liberation::Settings Current();
+bool On();
+
+// fortress_react.txt's death verdict (FortressReactGame.cpp), the game's thread only. JinPlace:
+// Jin's place (world cm) at the loop's last tick this load (false: none yet). AbandonAtDeath: a
+// place being cleared goes back to occupied with `why` (the book's move: its listeners see
+// clearing -> occupied, as for "rode off"), and its watch starts again, so the same attempt is
+// not failed twice. False when it is not being cleared or liberation.txt is off.
+bool JinPlace(float out[3]);
+bool AbandonAtDeath(uint64_t id, const char* why);
 
 // The control thread (twice a second): liberation.txt, the book's files and the log.
 void ReadSwitch(const std::wstring& dir);

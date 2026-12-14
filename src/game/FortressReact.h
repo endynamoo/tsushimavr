@@ -1,0 +1,525 @@
+#pragma once
+
+// Fortress reactions (fortress_react.txt; the design in docs/FORTRESS-REACT-RESEARCH.md "Friday's
+// first version"): won -> restored, lost -> fortified. The pure part, no game or Windows code
+// (fortress_react_selftest). The game side is FortressReactGame.cpp.
+//
+// The give and take (the owner, 2026-12-14): "once we win, maybe we can restore it and have
+// villagers show up, and then that's when shops and things show up ... if a fortress fails, it
+// should get fortified ... more enemies when they win".
+//
+//   - A failed attempt raises a place's fortify level by one (0..3, the territory book's
+//     Place::fort): the onryō rode off before it fell, or died in it (a death costs exactly
+//     what a failed attempt costs, nothing more), a raid on it was lost, or a counter-attack.
+//   - The ladder, on approach to an occupied place with a level (once per visit):
+//       1 Alerted:    +grow[1] members in its own rosters; a smoke column at its centre.
+//       2 Fortified:  +grow[2] (oni[2] of them Oni); its encounters alarmed within `alarm` m;
+//                     the Mongol ambient of a town on; the MongolTertiary pools' cap raised
+//                     while the onryō is within `pool` m.
+//       3 Stronghold: +grow[3] (oni[3] Oni); once three quarters of the garrison is down, one
+//                     counter wave of `wave` and the alarm critical.
+//     A town's garrison (overrun.txt towns) grows by two a level, and by an Oni from level 2.
+//   - Freeing a place sets its level to 0 and the restore runs (Place::restore):
+//       1 cleared out: a camp's liberation mission Complete (the map, label, fast travel flip);
+//                      a town's `_occupied` ambient Unavailable.
+//       2 people:      after `people` s with no fight near and its centre out of view: a camp's
+//                      Ambient mission Available; a town's `_cleared` Available.
+//       3 shops:       a town's `_shops` Available, at the next load or after `shops` min.
+//     A town fortified again (level >= 1) runs it backwards: `_occupied` on, the rest off.
+//
+// fortress_react.txt, words in any order (# starts a comment), case-blind:
+//   off                 as if there were no file
+//   probe               log what would happen: nothing requested, spawned or raised
+//   no_restore          freed places are not restored
+//   no_fortify          failed attempts raise no level (and the ladder does nothing)
+//   no_death            a death does not fail an attempt (only riding off does)
+//   no_cleared          towns skip the people step (`_cleared` may start a story scene)
+//   people <s>          the wait before the people come back (60; 5..1800)
+//   shops <min>         the wait before the shops open (10; 1..240), or `shops load`: the next
+//                       load only
+//   grow <n1> <n2> <n3> members added by level (2 4 6; 0..8 each)
+//   oni <n2> <n3>       of them Oni at levels 2 and 3 (1 2; 0..4)
+//   wave <n>            level 3's counter wave (4; 0..8)
+//   range <m>           the ladder applies once the onryō is this near (200; 50..1000)
+//   alarm <m>           level 2's alarm distance (60; 10..300)
+//   smoke <m>           the smoke column while the onryō is this near (800; 100..3000)
+//   pool <m>            level 2's pool cap raised this near (500; 0 never; ..3000)
+//   pool_add <n>        by this much (2; 0..8)
+//   max <level>         the highest level (3; 0..3)
+//   towns <names>       the towns restored: komatsu, azamo (both)
+//   allow_original_save the restore may write the game's own save (else the mod's save only)
+//   free <place>        testing: the book frees a place now (komatsu, azamo or a 0x id)
+//   fortify <place>     testing: one failed attempt on a place now
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "game/Territory.h"
+
+namespace tsv::fortressreact {
+
+using territory::Kind;
+using territory::Place;
+using territory::State;
+
+inline constexpr int kLevels = 4;
+
+inline const char* LevelName(int level) {
+    switch (level) {
+        case 0: return "occupied";
+        case 1: return "alerted";
+        case 2: return "fortified";
+        case 3: return "stronghold";
+        default: return "?";
+    }
+}
+
+inline const char* RestoreName(int stage) {
+    switch (stage) {
+        case 0: return "not restored";
+        case 1: return "cleared out";
+        case 2: return "people back";
+        case 3: return "shops open";
+        default: return "?";
+    }
+}
+
+// --- The towns (FORTRESS-REACT-RESEARCH.md 2.2: task ids, names are the game's) -------------------
+
+struct Town {
+    const char* name;
+    uint64_t liberation;  // its Occupied-kind mission: the territory book's id of the town
+    uint64_t occupied;    // m_am_<town>_occupied: the Mongols' ambient
+    uint64_t cleared;     // m_am_<town>_cleared: its people
+    uint64_t shops;       // m_am_<town>_shops: its merchants
+};
+
+// Komatsu first (the headset test tries it on its own), then Azamo.
+inline constexpr Town kTowns[] = {
+    {"komatsu", 0x5B56FAB0C49A342Cull, 0x6C668A138B615568ull, 0x7D4567ED65DC69C0ull, 0x35EAE6C3FAD6A7BDull},
+    {"azamo", 0x9988E08C5C2AC3FCull, 0x2F5AF36E3B3DE22Cull, 0xD7EA0B30325FDD34ull, 0x091B1373A15E2251ull},
+};
+inline constexpr int kTownCount = static_cast<int>(sizeof(kTowns) / sizeof(kTowns[0]));
+
+// The town whose book id is `id`, or -1.
+inline int TownOf(uint64_t id) {
+    for (int i = 0; i < kTownCount; ++i) {
+        if (kTowns[i].liberation == id) return i;
+    }
+    return -1;
+}
+
+inline int TownByName(const std::string& name) {
+    for (int i = 0; i < kTownCount; ++i) {
+        if (name == kTowns[i].name) return i;
+    }
+    return -1;
+}
+
+// --- fortress_react.txt --------------------------------------------------------------------------
+
+struct Test {
+    bool fortify = false;  // else free
+    uint64_t id = 0;
+    std::string word;      // as written, for the log
+};
+
+struct Settings {
+    bool on = false;
+    bool probe = false;
+    bool restore = true;
+    bool fortify = true;
+    bool death = true;
+    bool cleared = true;
+    bool allowOriginalSave = false;
+    float peopleS = 60.0f;
+    float shopsMin = 10.0f;
+    bool shopsLoadOnly = false;
+    int grow[kLevels] = {0, 2, 4, 6};
+    int oni[kLevels] = {0, 0, 1, 2};
+    int wave = 4;
+    float rangeM = 200.0f;
+    float alarmM = 60.0f;
+    float smokeM = 800.0f;
+    float poolM = 500.0f;
+    int poolAdd = 2;
+    int maxLevel = 3;
+    uint32_t towns = (1u << kTownCount) - 1;  // bit per kTowns entry
+    std::vector<Test> tests;
+
+    bool Real() const { return on && !probe; }
+    bool TownOn(int town) const { return town >= 0 && town < kTownCount && (towns & (1u << town)) != 0; }
+};
+
+inline std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    return s;
+}
+
+// A place word for `free` / `fortify`: a town's name or a 0x id.
+inline bool PlaceWord(const std::string& w, uint64_t* id) {
+    const int t = TownByName(w);
+    if (t >= 0) {
+        *id = kTowns[t].liberation;
+        return true;
+    }
+    if (w.size() < 3 || w[0] != '0' || w[1] != 'x') return false;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(w.c_str() + 2, &end, 16);
+    if (!end || *end != '\0' || v == 0) return false;
+    *id = v;
+    return true;
+}
+
+inline Settings Parse(const std::string& text, bool present, int* bad = nullptr) {
+    Settings s;
+    s.on = present;
+    int unknown = 0;
+    std::vector<std::string> words;
+    {
+        std::istringstream lines(text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? text.substr(3) : text);
+        std::string line;
+        while (std::getline(lines, line)) {
+            const size_t hash = line.find('#');
+            if (hash != std::string::npos) line.resize(hash);
+            std::istringstream ws(line);
+            std::string w;
+            while (ws >> w) words.push_back(Lower(w));
+        }
+    }
+    const auto number = [&](size_t i, double* out) {
+        if (i >= words.size()) return false;
+        char* end = nullptr;
+        const double v = std::strtod(words[i].c_str(), &end);
+        if (!end || *end != '\0' || !std::isfinite(v)) return false;
+        *out = v;
+        return true;
+    };
+    bool townsGiven = false;
+    for (size_t i = 0; i < words.size(); ++i) {
+        const std::string& w = words[i];
+        double v = 0;
+        const auto take = [&](float* to, double lo, double hi) {
+            if (number(i + 1, &v)) {
+                *to = static_cast<float>(std::clamp(v, lo, hi));
+                ++i;
+            } else {
+                ++unknown;
+            }
+        };
+        const auto takeInt = [&](int* to, int lo, int hi) {
+            if (number(i + 1, &v)) {
+                *to = static_cast<int>(std::clamp(std::lround(v), static_cast<long>(lo), static_cast<long>(hi)));
+                ++i;
+                return true;
+            }
+            ++unknown;
+            return false;
+        };
+        if (w == "off") {
+            s.on = false;
+        } else if (w == "on") {
+        } else if (w == "probe") {
+            s.probe = true;
+        } else if (w == "no_restore") {
+            s.restore = false;
+        } else if (w == "no_fortify") {
+            s.fortify = false;
+        } else if (w == "no_death") {
+            s.death = false;
+        } else if (w == "no_cleared") {
+            s.cleared = false;
+        } else if (w == "allow_original_save") {
+            s.allowOriginalSave = true;
+        } else if (w == "people") {
+            take(&s.peopleS, 5, 1800);
+        } else if (w == "shops") {
+            if (i + 1 < words.size() && words[i + 1] == "load") {
+                s.shopsLoadOnly = true;
+                ++i;
+            } else {
+                take(&s.shopsMin, 1, 240);
+            }
+        } else if (w == "grow") {
+            for (int l = 1; l < kLevels; ++l) {
+                if (!takeInt(&s.grow[l], 0, 8)) break;
+            }
+        } else if (w == "oni") {
+            for (int l = 2; l < kLevels; ++l) {
+                if (!takeInt(&s.oni[l], 0, 4)) break;
+            }
+        } else if (w == "wave") {
+            takeInt(&s.wave, 0, 8);
+        } else if (w == "range") {
+            take(&s.rangeM, 50, 1000);
+        } else if (w == "alarm") {
+            take(&s.alarmM, 10, 300);
+        } else if (w == "smoke") {
+            take(&s.smokeM, 100, 3000);
+        } else if (w == "pool") {
+            take(&s.poolM, 0, 3000);
+        } else if (w == "pool_add") {
+            takeInt(&s.poolAdd, 0, 8);
+        } else if (w == "max") {
+            takeInt(&s.maxLevel, 0, 3);
+        } else if (w == "towns") {
+            if (!townsGiven) s.towns = 0;
+            townsGiven = true;
+            while (i + 1 < words.size() && TownByName(words[i + 1]) >= 0) {
+                s.towns |= 1u << TownByName(words[i + 1]);
+                ++i;
+            }
+        } else if (w == "free" || w == "fortify") {
+            Test t;
+            t.fortify = w == "fortify";
+            if (i + 1 < words.size() && PlaceWord(words[i + 1], &t.id)) {
+                t.word = w + " " + words[i + 1];
+                s.tests.push_back(t);
+                ++i;
+            } else {
+                ++unknown;
+                if (i + 1 < words.size()) ++i;  // its place word goes with it
+            }
+        } else {
+            ++unknown;
+        }
+    }
+    for (int l = 1; l < kLevels; ++l) s.oni[l] = std::min(s.oni[l], s.grow[l]);
+    if (bad) *bad = unknown;
+    return s;
+}
+
+inline std::string Describe(const Settings& s) {
+    if (!s.on) return "off";
+    char b[512];
+    std::string towns;
+    for (int i = 0; i < kTownCount; ++i) {
+        if (s.TownOn(i)) towns += std::string(towns.empty() ? "" : ", ") + kTowns[i].name;
+    }
+    std::snprintf(b, sizeof(b),
+                  "on%s: restore %s (people after %.0f s, shops %s; towns: %s%s); fortify %s (max %d; grow %d/%d/%d, "
+                  "Oni %d/%d, wave %d; range %.0f m, alarm %.0f m, smoke %.0f m, pools +%d within %.0f m); a death "
+                  "%s%s",
+                  s.probe ? " (probe: logged only)" : "", s.restore ? "on" : "off (no_restore)", s.peopleS,
+                  s.shopsLoadOnly ? "at the next load" : ("at the next load or after " +
+                                                           std::to_string(static_cast<int>(s.shopsMin)) + " min").c_str(),
+                  towns.empty() ? "none" : towns.c_str(), s.cleared ? "" : ", no_cleared",
+                  s.fortify ? "on" : "off (no_fortify)", s.maxLevel, s.grow[1], s.grow[2], s.grow[3], s.oni[2],
+                  s.oni[3], s.wave, s.rangeM, s.alarmM, s.smokeM, s.poolAdd, s.poolM,
+                  s.death ? "fails an attempt" : "fails nothing (no_death)",
+                  s.allowOriginalSave ? "; the game's own save allowed" : "");
+    return b;
+}
+
+// --- Failed attempts ---------------------------------------------------------------------------
+
+// The territory book's move is a failed attempt: an attempt abandoned (Clearing -> Occupied:
+// rode off, or died in it) or a place lost (a raid lost).
+inline bool FailedAttempt(State from, State to) {
+    return (from == State::Clearing && to == State::Occupied) || to == State::Lost;
+}
+
+enum class DeathAct : uint8_t { None, Abandon, Fortify };
+
+// A death of the onryō, per place. Being cleared and within `leaveM`: the attempt fails (the
+// book's move, which fortifies). Occupied (or lost), within `clearM` and its alarm up (2+): an
+// attempt that never began clearing, failed once per `againMs` at most.
+inline DeathAct DeathVerdict(State s, float distM, float clearM, float leaveM, int alarm, uint64_t lastFortMs,
+                             uint64_t nowMs, uint64_t againMs) {
+    if (s == State::Clearing) return distM <= leaveM ? DeathAct::Abandon : DeathAct::None;
+    if (s != State::Occupied && s != State::Lost) return DeathAct::None;
+    if (distM > clearM || alarm < 2) return DeathAct::None;
+    if (lastFortMs && nowMs >= lastFortMs && nowMs - lastFortMs < againMs) return DeathAct::None;
+    return DeathAct::Fortify;
+}
+
+// --- The ladder ----------------------------------------------------------------------------------
+
+inline bool MongolHeld(State s) { return s == State::Occupied || s == State::Clearing || s == State::Lost; }
+
+// A town's garrison by its level (overrun.txt `size` and `oni` at level 0): 6/2, 8/2, 10/3, 12/4.
+inline int TownSize(int level, int baseSize) {
+    return baseSize + 2 * std::clamp(level, 0, kLevels - 1);
+}
+inline int TownOni(int level, int baseOni) {
+    return baseOni + std::max(0, std::clamp(level, 0, kLevels - 1) - 1);
+}
+
+// One visit of the onryō to a fortified place: what to do this look.
+struct Visit {
+    bool in = false;          // within `range`
+    bool grown = false;       // its members were added this visit
+    bool alarmed = false;     // level 2's alarm raised this visit
+    bool waveSent = false;    // level 3's wave sent this visit
+    int maxAlive = 0;         // the most of its garrison seen standing this visit
+    uint64_t nextSmokeMs = 0;
+};
+
+enum class VisitEdge : uint8_t { None, Arrived, Left };
+
+// In at `rangeM`, out past `rangeM` + 50 m (so the line is not crossed back and forth). Leaving
+// ends the visit: the next arrival adds members again.
+inline VisitEdge UpdateVisit(Visit& v, float distM, float rangeM) {
+    if (!v.in && distM <= rangeM) {
+        v = Visit{};
+        v.in = true;
+        return VisitEdge::Arrived;
+    }
+    if (v.in && distM > rangeM + 50.0f) {
+        v.in = false;
+        return VisitEdge::Left;
+    }
+    return VisitEdge::None;
+}
+
+// Members to add on arrival (`level` 1..3), and how many of them Oni.
+inline int GrowFor(const Settings& s, int level, int* oni) {
+    const int l = std::clamp(level, 0, kLevels - 1);
+    if (oni) *oni = l >= 2 ? s.oni[l] : 0;
+    return s.grow[l];
+}
+
+// Level 3's counter wave: once a visit, when three quarters of the most seen are down (and at
+// least four were seen).
+inline bool WaveDue(const Visit& v, int level, int aliveNow, int wave) {
+    return level >= 3 && wave > 0 && !v.waveSent && v.maxAlive >= 4 && aliveNow * 4 <= v.maxAlive;
+}
+
+// The smoke column: level 1+, within `smokeM`, every 8 s.
+inline constexpr uint64_t kSmokeEveryMs = 8000;
+inline bool SmokeDue(Visit& v, int level, float distM, float smokeM, uint64_t nowMs) {
+    if (level < 1 || distM > smokeM || nowMs < v.nextSmokeMs) return false;
+    v.nextSmokeMs = nowMs + kSmokeEveryMs;
+    return true;
+}
+
+// A MongolTertiary pool's raised cap: its own plus `add`, at most its slots (never past the
+// room its constructor made). -1: leave it (no room, or a cap that did not read as one).
+inline int32_t RaisedCap(int32_t cap, int32_t slots, int add) {
+    if (cap < 0 || cap > 1000 || slots <= 0 || slots > 4096 || add <= 0) return -1;
+    const int32_t want = std::min<int32_t>(cap + add, slots);
+    return want > cap ? want : -1;
+}
+
+// --- The restore -------------------------------------------------------------------------------
+
+enum class RStep : uint8_t { None, ClearOut, People, Shops, Reverse };
+
+inline const char* RStepName(RStep s) {
+    switch (s) {
+        case RStep::None: return "none";
+        case RStep::ClearOut: return "cleared out";
+        case RStep::People: return "people";
+        case RStep::Shops: return "shops";
+        case RStep::Reverse: return "fortified again (backwards)";
+    }
+    return "?";
+}
+
+struct RestoreIn {
+    State state = State::Occupied;
+    int fort = 0;
+    int stage = 0;               // Place::restore
+    bool town = false;           // in the town table (and `towns`)
+    bool hasPeople = true;       // a camp with an Ambient mission; a town (unless no_cleared)
+    bool hasShops = false;       // a town
+    uint64_t sinceStageMs = 0;   // play time since the stage was reached (this session)
+    bool newLoadSinceStage = false;
+    bool fight = false;          // Mongols up near the onryō
+    bool centreSeen = true;      // the place's centre in view (or the view not known)
+};
+
+// The next step of one place, or None.
+inline RStep NextRestore(const RestoreIn& in, const Settings& s) {
+    if (in.town && in.fort >= 1 && in.stage > 0 && MongolHeld(in.state)) return RStep::Reverse;
+    if (in.state != State::Freed && in.state != State::Raided) return RStep::None;
+    if (in.state == State::Raided) return RStep::None;  // a raid under way: wait
+    switch (in.stage) {
+        case 0: return RStep::ClearOut;
+        case 1:
+            if (!in.hasPeople) return in.hasShops ? RStep::Shops : RStep::None;
+            if (in.fight || in.centreSeen) return RStep::None;
+            return in.sinceStageMs >= static_cast<uint64_t>(s.peopleS * 1000.0f) ? RStep::People : RStep::None;
+        case 2:
+            if (!in.hasShops) return RStep::None;
+            if (in.newLoadSinceStage) return RStep::Shops;
+            if (s.shopsLoadOnly) return RStep::None;
+            return in.sinceStageMs >= static_cast<uint64_t>(s.shopsMin * 60000.0f) ? RStep::Shops : RStep::None;
+        default: return RStep::None;
+    }
+}
+
+// The town requests of a step, in order: (task id, request 0 unavailable / 1 available).
+struct TownAsk {
+    uint64_t task = 0;
+    int request = 0;
+    const char* what = "";
+};
+
+inline std::vector<TownAsk> TownAsks(const Town& t, RStep step) {
+    switch (step) {
+        case RStep::ClearOut: return {{t.occupied, 0, "_occupied"}};
+        case RStep::People: return {{t.cleared, 1, "_cleared"}};
+        case RStep::Shops: return {{t.shops, 1, "_shops"}};
+        case RStep::Reverse: return {{t.occupied, 1, "_occupied"}, {t.cleared, 0, "_cleared"}, {t.shops, 0, "_shops"}};
+        default: return {};
+    }
+}
+
+// The stage a step reaches (Reverse: back to 0).
+inline int StageAfter(RStep step, int stage) {
+    switch (step) {
+        case RStep::ClearOut: return 1;
+        case RStep::People: return 2;
+        case RStep::Shops: return 3;
+        case RStep::Reverse: return 0;
+        default: return stage;
+    }
+}
+
+// --- The war table -----------------------------------------------------------------------------
+
+struct Tally {
+    int alerted = 0, fortified = 0, strongholds = 0;  // Mongol-held places by level
+    int cleared = 0, people = 0, shops = 0;           // freed places by stage
+};
+
+inline Tally Count(const std::vector<Place>& places) {
+    Tally t;
+    for (const Place& p : places) {
+        if (MongolHeld(p.state)) {
+            t.alerted += p.fort == 1;
+            t.fortified += p.fort == 2;
+            t.strongholds += p.fort >= 3;
+        } else if (p.state == State::Freed || p.state == State::Raided) {
+            t.cleared += p.restore == 1;
+            t.people += p.restore == 2;
+            t.shops += p.restore >= 3;
+        }
+    }
+    return t;
+}
+
+// One short line for the war table's map view (about 48 characters).
+inline std::string TallyLine(const Tally& t) {
+    char b[96];
+    std::snprintf(b, sizeof(b), "Dug in %d/%d/%d  Restored %d, %d shops", t.alerted, t.fortified, t.strongholds,
+                  t.people + t.shops, t.shops);
+    return b;
+}
+
+// A place's short mark on the war table: "L2" for a level, "people" / "shops" for a stage.
+inline std::string Mark(const Place& p) {
+    if (MongolHeld(p.state)) return p.fort > 0 ? std::string(" L") + std::to_string(p.fort) + " " + LevelName(p.fort) : "";
+    if (p.restore >= 3) return " +shops";
+    if (p.restore == 2) return " +people";
+    return "";
+}
+
+}  // namespace tsv::fortressreact

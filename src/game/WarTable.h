@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "game/FortressReact.h"
 #include "game/InGameMenu.h"
 #include "game/Territory.h"
 #include "game/WarUpgrades.h"
@@ -85,6 +86,8 @@ inline im::PageContent MapPage(const TableIn& in) {
     std::snprintf(b, sizeof(b), "Freed %d  Occupied %d  Raided %d  Lost %d", t.freed, t.occupied + t.clearing,
                   t.raided, t.lost);
     page.lines.push_back(b);
+    // fortress_react.txt: how dug in the Mongols are (levels 1/2/3), and the places restored.
+    page.lines.push_back(fortressreact::TallyLine(fortressreact::Count(in.places)));
     const Upgrades u = UpgradesFor(t, in.raidsHeld);
     if (!in.sw.upgrades) {
         page.lines.push_back("Upgrades: off (wartable.txt no_upgrades)");
@@ -101,17 +104,20 @@ inline im::PageContent MapPage(const TableIn& in) {
         page.lines.push_back("No places known yet: freeing camps");
         page.lines.push_back("and villages fills the map.");
     }
-    // The places that need the player first: raided, then lost, then villages held.
-    const auto add = [&](tt::State s, bool settlementsOnly) {
+    // The places that need the player first: raided, then lost, then the strongest held by the
+    // Mongols, then villages held. Each with its fortify level or restore stage.
+    const auto add = [&](tt::State s, bool settlementsOnly, int minFort) {
         for (const tt::Place& p : in.places) {
             if (page.lines.size() >= kMapLines) return;
-            if (p.state != s || (settlementsOnly && !Settlement(p.kind))) continue;
-            page.lines.push_back((s == tt::State::Raided ? "! " : "  ") + PlaceName(p) + ": " + Since(p, in.nowMs));
+            if (p.state != s || (settlementsOnly && !Settlement(p.kind)) || p.fort < minFort) continue;
+            page.lines.push_back((s == tt::State::Raided ? "! " : "  ") + PlaceName(p) + ": " + Since(p, in.nowMs) +
+                                 fortressreact::Mark(p));
         }
     };
-    add(tt::State::Raided, false);
-    add(tt::State::Lost, true);
-    add(tt::State::Freed, true);
+    add(tt::State::Raided, false, 0);
+    add(tt::State::Lost, true, 0);
+    add(tt::State::Occupied, false, 2);
+    add(tt::State::Freed, true, 0);
     while (page.lines.size() < kMapLines) page.lines.push_back("");
     page.rows.push_back({"view:loadouts", "Loadouts", true, false, false});
     page.dots = Dots(in.places);
