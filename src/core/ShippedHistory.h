@@ -138,6 +138,7 @@ inline constexpr Past kPast[] = {
     {L"tanto.txt", ""},
     {L"tanto_impale.txt", ""},
     {L"torso_gadgets.txt", ""},
+    {L"torso_gadgets.txt", "kunai_assist 1\nkunai_most 5\nkunai_speed 0\nkunai_range 25\nkunai_cone 90\n"},
     {L"tutorials.txt", "off\n"},
     {L"upscale.txt", "sharpen 0.6\n"},
     {L"voice_slow.txt", ""},

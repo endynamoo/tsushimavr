@@ -555,17 +555,62 @@ void TestThrow() {
     player.Wait(400);
     Check("throw: two more presses", player.rbPresses == 3);
 
-    // Not tracked when let go: put back.
+    // Not tracked when let go, right after a fast swing: a kunai is still thrown (the owner,
+    // 2026-12-15: "no dud throws"), on the last tracked speed and line.
     player.At(1, Item::Kunai, 6.0f);
     player.Step();
     player.grip[1] = true;
     player.Step();
     player.Swing(1, 0.4f, 110);
     player.tracked = false;
+    player.Step();
     player.grip[1] = false;
     player.Step();
-    Check("throw: lost tracking puts back", player.last.hand[1].event == Event::PutBack);
+    Check("throw: a kunai let go untracked is thrown", player.last.hand[1].event == Event::Thrown &&
+                                                          !player.last.hand[1].tracked &&
+                                                          player.last.hand[1].speed > 3.0f);
     player.tracked = true;
+    player.Wait(400);
+
+    // A bomb let go untracked is still put back (only the kunai changed).
+    player.At(0, Item::Sticky, 6.0f);
+    player.Step();
+    player.grip[0] = true;
+    player.Step();
+    player.Swing(0, 0.4f, 110);
+    player.tracked = false;
+    player.grip[0] = false;
+    player.Step();
+    Check("throw: a bomb let go untracked is put back", player.last.hand[0].event == Event::PutBack);
+    player.tracked = true;
+    player.Wait(400);
+
+    // A late let-go: the grip opens 250 ms after the fast part of the throw: still thrown
+    // (at 200 ms of window it was put back, a dud).
+    player.At(1, Item::Kunai, 6.0f);
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    player.Swing(1, 0.4f, 110);
+    player.Wait(250);
+    player.grip[1] = false;
+    player.Step();
+    Check("throw: a late let-go still throws the kunai", player.last.hand[1].event == Event::Thrown);
+    player.Wait(400);
+
+    // A kunai let go slowly drops (never put back).
+    player.At(1, Item::Kunai, 6.0f);
+    player.Step();
+    player.grip[1] = true;
+    player.Step();
+    player.Wait(500);
+    player.grip[1] = false;
+    player.Step();
+    Check("throw: a kunai let go slowly drops", player.last.hand[1].event == Event::Dropped &&
+                                                   player.last.hand[1].item == Item::Kunai &&
+                                                   player.last.hand[1].held == Item::None);
+    Check("throw: no RB for a drop", player.last.press == tg::Press::None);
+    player.Wait(400);
 
     // None left (the owner, 2026-12-05: "must not be grabbable, until he gets more"): the
     // place is not there. Nothing taken, no tick, and the grip still reaches the game.
@@ -582,7 +627,7 @@ void TestThrow() {
     player.Step();
     player.Wait(200);
     Check("none left: nothing thrown",
-          player.rbPresses == 3 && player.Count(1, Event::Thrown) == 2 &&
+          player.rbPresses == 5 && player.Count(1, Event::Thrown) == 4 &&
               player.Count(1, Event::Dry) == 0);
     // More picked up: there again.
     player.count[Index(Item::Kunai)] = 2;
@@ -638,7 +683,7 @@ void TestDirect() {
         Check((name + ": no RB, ever").c_str(), player.rbPresses == 0);
     }
     {
-        // A slow let-go is still put back.
+        // A slow let-go of a kunai drops it (not put back, not thrown).
         Player player;
         player.direct = true;
         player.At(1, Item::Kunai, 6.0f);
@@ -648,7 +693,7 @@ void TestDirect() {
         player.Swing(1, 0.02f, 110);
         player.grip[1] = false;
         player.Step();
-        Check("direct: slow is put back", player.last.hand[1].event == Event::PutBack &&
+        Check("direct: slow kunai drops", player.last.hand[1].event == Event::Dropped &&
                                               !player.last.hand[1].direct);
     }
     {

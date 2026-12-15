@@ -68,7 +68,7 @@ inline const std::vector<Default>& All() {
         {L"self_touch.txt", ""},
         {L"open_hand.txt", ""},
         {L"fingers.txt", ""},
-        {L"torso_gadgets.txt", ""},
+        {L"torso_gadgets.txt", "kunai_assist 1\nkunai_most 5\nkunai_speed 0\nkunai_range 25\nkunai_cone 90\n"},
         {L"quiver_mesh.txt", ""},
         {L"prayer_pose.txt", "apart 0 tilt 0\n"},
         {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
