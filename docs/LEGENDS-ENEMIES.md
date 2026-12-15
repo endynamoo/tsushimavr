@@ -379,9 +379,21 @@ tint or smoke on the body (no Oni particle system is in the story prefabs' table
 | `adopt <m>` | also claim the nearest standing hostile roster (a camp, a patrol) within m of Jin when a group is due (0 to 300; none by default): Oni found quickly |
 | `genuine` | the old conversion to the Legends kinds (no person so far) |
 | `masks [1\|0]` | each fighter given the Oni rules wears his model's Legends Oni mask, the helmet and hair under it hidden (on with no word; the shipped file says `masks`); `masks 0`: the game's look |
+| `test [m]` | development only, for a quick headset test: the nearest standing hostile roster within m of Jin (60; 10 to 300) is adopted as an Oni group, the next 10 s after the last (unless `every` is given), and no far systemic roster is claimed. Logs `oni: test: no standing hostile roster to adopt ...` (why, every 10 s) or `oni: group N adopted (test, oni.txt)` |
 
 The shipped `oni.txt` is unchanged (`groups 2 size 3 every 45 near 40 far 150`), and now means
 the Oni rules. `legends_enemies.txt` must be there (it is shipped): it carries the swap.
+
+## What the logs of 2026-12-14 showed (fix/w2-oni-collision, 2026-12-15)
+
+Eleven runs, about 40 groups claimed from the far systemic rosters (124 to 148 m from Jin, 1 to 6
+members each): not one person came in any of them within the 60 s give-up (`oni: group N ended
+(the game made no person in it)`), so no Oni, no mask and no red tone was ever seen. The bigger
+groups do see persons in other systemic rosters at about 135 m, so why these got none is still
+open: a claimed group with members and no person after 20 s now logs what its first member holds
+(`oni: group N: own roster ...: N member(s), no person after 20 s (the first member ... holds ...,
+vtable ...)`). Until that is answered, `test` (above) is the reliable way to meet Oni: standing
+rosters near Jin have their people, and the Oni rules, masks and red tone follow them.
 
 ## For the fortress (OniGroupsGame.h)
 

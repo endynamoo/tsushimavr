@@ -72,10 +72,17 @@ inline constexpr const char* kName = "oni";
 //   masks [1|0]    each fighter given the Oni rules wears his model's Legends Oni mask, the helmet
 //                  and hair under it hidden (OniMasks.h; the default, `masks` alone asks for it);
 //                  `masks 0`: the game's look
+//   test [m]       DEVELOPMENT ONLY, for a quick headset test: Oni are met soon after a load. The
+//                  nearest standing hostile roster within m of Jin (60; 10..300) is claimed as an
+//                  Oni group (as `adopt`), one every 10 s unless `every` says otherwise, and the far
+//                  systemic rosters are not claimed (they would take the `groups` slots first).
+//                  Every adopt and every refusal is logged ("oni: test: ...")
 
 inline constexpr int kMostGroups = 6;
 inline constexpr int kMostSlots = 12;   // the roaming groups and the adopted (the fortress's) together
 inline constexpr float kMostAdoptM = 300.0f;
+inline constexpr float kTestAdoptM = 60.0f;       // `test` alone: standing rosters within 60 m
+inline constexpr uint32_t kTestEveryMs = 10000;   // `test`: the next group 10 s after the last
 inline constexpr int kMostSize = 8;
 inline constexpr int kMostKinds = 6;
 inline constexpr const char* kDefaultKinds[] = {"brute_oni", "oni_berserker", "shieldman_oni",
@@ -95,6 +102,7 @@ struct Settings {
     bool genuine = false;   // the Legends kinds at the start (the old way); else the Oni rules
     float adoptM = 0.0f;    // claim a standing hostile roster within this of Jin (0: none)
     bool masks = true;      // the Legends Oni masks on the fighters given the Oni rules (OniMasks.h)
+    bool test = false;      // `test`: adopt only (standing rosters near Jin), no far systemic claims
 };
 
 inline Settings Defaults() {
@@ -106,7 +114,7 @@ inline Settings Defaults() {
 inline bool Same(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.groups != b.groups || a.size != b.size || a.everyMs != b.everyMs ||
         a.nearM != b.nearM || a.farM != b.farM || a.kindCount != b.kindCount ||
-        a.genuine != b.genuine || a.adoptM != b.adoptM || a.masks != b.masks) {
+        a.genuine != b.genuine || a.adoptM != b.adoptM || a.masks != b.masks || a.test != b.test) {
         return false;
     }
     for (int i = 0; i < a.kindCount; ++i) {
@@ -139,6 +147,8 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
     int wrong = 0;
     bool kindsGiven = false;
     bool farGiven = false;
+    bool everyGiven = false;
+    float testM = 0.0f;
     const char* at = text ? text : "";
     char words[64][64];
     int n = 0;
@@ -175,6 +185,7 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
             ++i;
         } else if (std::strcmp(w, "every") == 0 && num) {
             s.everyMs = static_cast<uint32_t>(detail::Clamp(v, 5, 1800) * 1000.0);
+            everyGiven = true;
             ++i;
         } else if (std::strcmp(w, "near") == 0 && num) {
             s.nearM = static_cast<float>(detail::Clamp(v, 0, 500));
@@ -194,6 +205,13 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
         } else if (std::strcmp(w, "adopt") == 0 && num) {
             s.adoptM = static_cast<float>(detail::Clamp(v, 0, kMostAdoptM));
             ++i;
+        } else if (std::strcmp(w, "test") == 0) {
+            s.test = true;
+            testM = kTestAdoptM;
+            if (num) {
+                testM = static_cast<float>(detail::Clamp(v, 10, kMostAdoptM));
+                ++i;
+            }
         } else if (std::strcmp(w, "kind") == 0 && i + 1 < n && legends::KindOrName(words[i + 1])) {
             if (!kindsGiven) {
                 kindsGiven = true;
@@ -207,6 +225,11 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
         }
     }
     if (s.farM < s.nearM + 10.0f) s.farM = farGiven ? s.nearM + 10.0f : s.nearM + 110.0f;
+    if (s.test) {
+        if (s.adoptM < testM) s.adoptM = testM;
+        if (!everyGiven) s.everyMs = kTestEveryMs;
+        s.genuine = false;  // adopt is the Oni rules' only
+    }
     if (bad) *bad = wrong;
     return s;
 }
@@ -375,6 +398,13 @@ inline ClaimWhy Judge(const ClaimInput& c) {
     return ClaimWhy::Claimed;
 }
 
+// Whether a systemic roster that starts now may be claimed as a group: an oni zone's always;
+// else when a group is due, except under `test` (adopt only: the far rosters would take the
+// slots before a standing roster near Jin can be adopted).
+inline bool ClaimDue(const Settings& s, bool zone, bool startDue) {
+    return zone || (!s.test && startDue);
+}
+
 // The Oni kind (an index into the settings' kinds) for an entry that spawns `entryArchetype`: the
 // usable kind that makes its Oni counterpart (legends::TargetFor: a brute an OniBrute, an archer
 // an OniArcher ...), else the next usable kind in turn. `kindArchetype[i]` is what kind i makes
@@ -430,6 +460,7 @@ struct Group {
     bool rosterGone = false;  // its roster ended (the roster end hook)
     bool announced = false;   // the "own roster" line written
     bool bannedSaid = false;  // the members with no person told (and their kinds banned)
+    bool noPersonSaid = false;  // the Oni rules: "members but no person yet" told (what they hold)
     char evidence = 0;        // 's' started in a pool's spawn, 'i' of a pool's recent instance,
                               // 'a' adopted standing (`adopt`), 'f' adopted by a caller (the fortress)
     bool genuine = false;     // its entries made Legends kinds at the start (the old way)

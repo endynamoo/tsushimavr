@@ -20,6 +20,7 @@
 #include "game/ForeignWeapon.h"
 #include "game/ShieldGuard.h"
 #include "game/Unarmed.h"
+#include "game/WeaponCollide.h"
 
 using namespace tsv::foreignweapon;
 using tsv::weapon::Grip;
@@ -715,6 +716,27 @@ void TestBruteGear() {
     Check("guard: a held shield always guards", Guards(true, false) && !Guards(false, false) && Guards(false, true));
 }
 
+// The hand a taken weapon is in reaches the body stop (2026-12-14: a saber in the left hand was
+// stopped by its own left palm; the def's spec always said the right hand).
+void TestHeldSide() {
+    const Foreign s = Make(8, -22.0f, 85.0f);
+    Check("held side: a def's spec says the right hand", s.ok && s.def.spec.side == 1);
+    const tsv::heldblade::Spec left = HeldSpec(s.def.spec, 0, Grip::Forward);
+    const tsv::heldblade::Spec right = HeldSpec(s.def.spec, 1, Grip::Reverse);
+    Check("held side: in the left hand, forward", left.side == 0 && left.way == Grip::Forward);
+    Check("held side: in the right hand, reverse", right.side == 1 && right.way == Grip::Reverse);
+    const bool fresh[2] = {true, true};
+    const tsv::weaponcollide::ArmStops l = tsv::weaponcollide::ArmStopsFor(left.side, false, -1, fresh);
+    Check("held side: the left palm and forearm never stop a weapon the left hand holds",
+          !l.forearm[0] && l.forearm[1] && l.upperArm[0] && l.upperArm[1]);
+    // A shield (a face: as a reverse blade) in the left hand: its strap-side upper arm is no stop.
+    const tsv::weaponcollide::ArmStops sh = tsv::weaponcollide::ArmStopsFor(left.side, true, -1, fresh);
+    Check("held side: a shield in the left: its own upper arm free, the right one stops",
+          !sh.upperArm[0] && sh.upperArm[1] && !sh.forearm[0] && sh.forearm[1]);
+    Check("held side: the spec's shape is the same in either hand",
+          left.pommel == s.def.spec.pommel && left.tip == s.def.spec.tip && right.tip == s.def.spec.tip);
+}
+
 int main() {
     TestBruteGear();
     TestInherits();
@@ -730,6 +752,7 @@ int main() {
     TestGripHold();
     TestPoles();
     TestStops();
+    TestHeldSide();
     std::printf("foreign_weapon_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
