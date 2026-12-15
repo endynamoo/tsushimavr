@@ -155,6 +155,9 @@ struct PerEye {
     ffx::FloatCoords2D jitter[2]{};
     float frameMs[2] = {0.0f, 0.0f};
     uint64_t since = 0;
+    // The masks and inputs each eye's dispatch was given (Upscale.h MaskTally), every 10 s.
+    MaskTally masks;
+    uint64_t maskSince = 0;
     // For the 5 s line (cleared after each).
     struct Counts {
         int dispatches[2] = {0, 0};
@@ -363,6 +366,8 @@ void MakeTwin(ffx::Context game, ffx::Header* desc, const void* memCb) {
         g_eye.twin = twin;
         g_eye.router = EyeRouter{};
         g_eye.firstSeen[0] = g_eye.firstSeen[1] = false;
+        g_eye.masks = MaskTally{};
+        g_eye.maskSince = 0;
     }
     {
         std::lock_guard lock(g_viewLock);
@@ -534,6 +539,7 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
     Route route;
     bool first = false;
     char line[640] = "";
+    std::string maskLine;
     {
         std::lock_guard lock(g_eye.lock);
         if (!context || !*context || *context != g_eye.game || !g_eye.twin) return false;
@@ -558,6 +564,19 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
             e.frameMs[i] = route.frameMs;
             first = !e.firstSeen[i];
             e.firstSeen[i] = true;
+            DispatchInputs inputs;
+            inputs.color = up.color.resource;
+            inputs.depth = up.depth.resource;
+            inputs.motion = up.motionVectors.resource;
+            inputs.exposure = up.exposure.resource;
+            inputs.reactive = up.reactive.resource;
+            inputs.composition = up.transparencyAndComposition.resource;
+            inputs.flags = up.flags;
+            inputs.preExposure = up.preExposure;
+            inputs.mvScaleX = up.motionVectorScale.x;
+            inputs.mvScaleY = up.motionVectorScale.y;
+            e.masks.Note(i, inputs, up.renderSize.width, up.renderSize.height);
+            if (!e.maskSince) e.maskSince = now;
         } else {
             ++e.n.unrouted;
             if (route.resetByMod) ++e.n.unroutedResets;
@@ -579,6 +598,11 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
                      e.n.otherThread ? "dispatches on more than one thread" : "dispatches on one thread");
             e.n = PerEye::Counts{};
             e.since = now;
+        }
+        if (e.maskSince && now - e.maskSince >= kMaskLineMs) {
+            maskLine = e.masks.Line();
+            e.masks = MaskTally{};
+            e.maskSince = now;
         }
     }
     // The game's description as it was, unless the mod changes the reset or the frame time
@@ -606,6 +630,7 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
             static_cast<unsigned>(*out), route.reset ? ", a fresh history" : "");
     }
     if (line[0]) Log("%s", line);
+    if (!maskLine.empty()) Log("%s", maskLine.c_str());
     return true;
 }
 
