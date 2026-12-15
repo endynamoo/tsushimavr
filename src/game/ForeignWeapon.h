@@ -32,6 +32,12 @@
 // as the poles are (two hands steer them, a head and a haft), heavier and, the mace, blunt; and
 // the shields (round 17, tall 18, buckler 56) are taken into a hand to guard with (Shield below,
 // ShieldGuard.h): no real hits, a block surface round the hand instead.
+// 2026-12-15 (the owner: "Research and implement the Oni weapons and the remaining weapons"): the
+// last enemy types get rows: the hook swords (44, 45: one-hand, saber-like), the grenadier's
+// dagger (46: one-hand, its blade at its box's LOW end, turned round as a pole_head low pole is),
+// the fire lance (47: a two-hand pole) and the torch (54: one-hand, wood, blunt). The Oni carry
+// no weapon types of their own: they are the Mongol fighters given an Oni archetype and keep the
+// Mongol's weapon (docs/LEGENDS-ENEMIES.md "The Oni's weapons"), so these rows cover them too.
 
 #include <cmath>
 #include <cstdint>
@@ -125,12 +131,19 @@ struct ClassSpec {
     bool twoHand = false;
     float minLength = 0.0f;
     const weapon::WeaponClass* cls = nullptr;
+    // Its collision layer's materials (CollisionLayer.h: sparks and sound at a clash) for a sword
+    // row (a pole's or shield's come from its kind): its blade, and its handle.
+    collisionlayer::Material material = collisionlayer::Material::Steel;
+    collisionlayer::Material grip = collisionlayer::Material::Steel;
 };
 inline constexpr weapon::WeaponClass kForeignClass{"an enemy's sword", false};
 inline constexpr weapon::WeaponClass kGreatswordClass{"an enemy's greatsword", false};
 inline constexpr weapon::WeaponClass kPoleClass{"an enemy's pole", false};
 inline constexpr weapon::WeaponClass kHeavyClass{"an enemy's heavy weapon", false};
 inline constexpr weapon::WeaponClass kShieldClass{"an enemy's shield", false};
+inline constexpr weapon::WeaponClass kHookSwordClass{"an enemy's hook sword", false};
+inline constexpr weapon::WeaponClass kDaggerClass{"an enemy's dagger", false};
+inline constexpr weapon::WeaponClass kTorchClass{"an enemy's torch", false};
 // A row with its traits set.
 constexpr ClassSpec WithTraits(ClassSpec c, bool twoHand, float minLength = 0.0f,
                                const weapon::WeaponClass* cls = nullptr) {
@@ -140,6 +153,12 @@ constexpr ClassSpec WithTraits(ClassSpec c, bool twoHand, float minLength = 0.0f
     return c;
 }
 constexpr ClassSpec TwoHanded(ClassSpec c) { return WithTraits(c, true); }
+// A row with its materials set.
+constexpr ClassSpec MadeOf(ClassSpec c, collisionlayer::Material material, collisionlayer::Material grip) {
+    c.material = material;
+    c.grip = grip;
+    return c;
+}
 // The elite sword (type 49) from this length on is the brutes' greatsword (bout of 2026-12-14
 // 15:09:40: `type 49 (elite sword, sword), box -27..108 along its blade (135 cm long)`, drawn in
 // joint 632 at its origin, its X along the hand's, as the 91 cm one: the same axes as a saber's,
@@ -194,6 +213,36 @@ inline constexpr ClassSpec kClasses[] = {
      35.0f, 0.5f, 0.0f, 0.0f, 0.0f, false, 27.0f},
     {56, "an enemy's buckler", "enemy's buckler", 0.0f, 0.6f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, 25.0f, 0.9f,
      0.0f, 0.0f, 0.0f, false, 17.0f},
+    // 2026-12-15, the remaining enemy types (no box of 44, 45 or 54 in any log yet: the sword
+    // path takes whatever box they have, a blade at either end).
+    // The hook swords (the dual swordsmen's pair, 44 and 45, one per hand; one is taken at a time):
+    // one-handed, saber-like, a little heavier for the hook and the crescent guard (about 1 kg).
+    WithTraits({44, "an enemy's hook sword", "enemy's hook sword", 0.9f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward,
+                0.2f, 15.0f, 0.9f},
+               false, 0.0f, &kHookSwordClass),
+    WithTraits({45, "an enemy's hook sword", "enemy's hook sword", 0.9f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward,
+                0.2f, 15.0f, 0.9f},
+               false, 0.0f, &kHookSwordClass),
+    // The grenadier's dagger (bout of 2026-12-14 16:26:17: `type 46 (grenadier's dagger, sword),
+    // box -37..10 along its blade (47 cm long)`, joint 632 at its origin): its blade runs DOWN the
+    // fist (the game's -Z), so the def is turned round (BladeLow), its blade along the grip's +Z:
+    // the forward grip by default. Light (about 0.4 kg) and short: the tanto's share of a hit.
+    WithTraits({46, "an enemy's dagger", "enemy's dagger", 0.6f, 0.4f, 8.0f, -10.0f, weapon::Grip::Forward, 0.2f,
+                12.0f, 1.2f},
+               false, 0.0f, &kDaggerClass),
+    // The fire lance (bout of 2026-12-15 07:51:43: `type 47 (fire lance, pole), box -126..142 along
+    // its blade (268 cm long)`, the spear's shape): a spear with a powder tube lashed under its head,
+    // so a longer head and a little heavier than the spear; two hands steer it. Its fire is the
+    // game's (the enemy's ability), not the held weapon's: a plain thrust and cut here.
+    TwoHanded({47, "an enemy's fire lance", "enemy's fire lance", 0.8f, 1.6f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+               kPoleMeetReach, 0.7f, 40.0f, 1.2f, kHaftShare}),
+    // The torch: a wooden club with a burning head, one-handed, blunt (every hit a blow, no cut),
+    // light (about 0.7 kg). Fire on a hit is not done (the mod has no call that sets a person
+    // alight; Chi-Homura's flames are particles only): a plain blow.
+    MadeOf(WithTraits({54, "an enemy's torch", "enemy's torch", 0.5f, 0.6f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f,
+                       15.0f, 1.0f, 0.0f, 0.0f, 0.0f, true},
+                      false, 0.0f, &kTorchClass),
+           collisionlayer::Material::Wood, collisionlayer::Material::Wood),
 };
 // Its row: the type's row for its box `length` (cm; NAN: not known, its base row, minLength 0),
 // the one with the longest minLength it reaches.
@@ -223,8 +272,10 @@ inline bool IsShield(int32_t type) { return ClassOf(type) != nullptr && weaponty
 // Any class with a row (swords, poles, heavies and shields).
 inline bool Takeable(int32_t type) { return ClassOf(type) != nullptr; }
 // As enemy_weapons.txt has it: `poles` (on with `take`; `nopoles` keeps to swords) for a pole.
+// Swords and poles only (never a dagger or a torch: a gear katana rides only on a sword).
 inline bool Takeable(int32_t type, bool poles) {
-    return Takeable(type) && (poles || !IsPole(type)) && !IsHeavy(type) && !IsShield(type);
+    return Takeable(type) && (poles || !IsPole(type)) &&
+           (weapontypes::Is(type, weapontypes::Kind::Sword) || IsPole(type));
 }
 // And `heavy` and `shields` (on with `take`; `noheavy`, `noshields`) for the brutes' gear.
 inline bool Takeable(int32_t type, bool poles, bool heavy, bool shields) {
@@ -273,6 +324,13 @@ inline constexpr float kGuardAbove = 8.0f;    // cm above the origin (research 4
 inline constexpr float kPommelLeast = -6.0f;  // the handle reaches at least this far down
 inline constexpr float kPommelMost = -35.0f;
 inline constexpr float kPommelDefault = -14.0f;
+
+// A sword whose blade runs DOWN from the fist (the game's -Z; the grenadier's dagger, box -37..10):
+// its box's high end too short for a blade above the guard, its low end long enough for one. Its
+// def is turned half round its X (as `pole_head low`'s: Foreign::flipped, FlipFrame).
+inline bool BladeLow(float low, float high) {
+    return std::isfinite(low) && std::isfinite(high) && !(high > kGuardAbove + 10.0f) && -low > kGuardAbove + 10.0f;
+}
 
 // A taken weapon as the weapon system has it.
 struct Foreign {
@@ -471,7 +529,7 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
     f.low = low;
     f.high = high;
     if (!Takeable(type)) {
-        f.why = "not a class the weapon system takes yet (swords, poles, heavies and shields)";
+        f.why = "not a class the weapon system takes (swords, daggers, torches, poles, heavies and shields)";
         return f;
     }
     if (IsShield(type)) {
@@ -485,6 +543,14 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
         }
         return MakePole(f, *ClassOf(type), turnDeg, slide, damage, holdAt);
     }
+    if (BladeLow(low, high)) {
+        // Its blade down from the fist: the def turned round (its +Z from the pommel to the tip).
+        f.flipped = true;
+        f.low = -high;
+        f.high = -low;
+        low = f.low;
+        high = f.high;
+    }
     const float lowBox[4] = {0.0f, 0.0f, low, 1.0f}, highBox[4] = {0.0f, 0.0f, high, 1.0f};
     const float length = enemyweapons::BoxLength(lowBox, highBox);
     if (!std::isfinite(length) || !(high > kGuardAbove + 10.0f)) {
@@ -493,6 +559,7 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
     }
     const ClassSpec& c = *ClassOf(type, length);
     f.damage = std::isfinite(damage) && damage > 0.0f ? damage : c.damage;
+    f.blunt = c.blunt;  // the torch: every hit a blow
     const float authored = std::isfinite(slide) ? std::fmax(-20.0f, std::fmin(20.0f, slide)) : 0.0f;
     const float h = std::isfinite(holdAt) ? std::fmax(-35.0f, std::fmin(c.guardAbove, holdAt)) : authored;
 
@@ -526,6 +593,10 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
     // Two-handed (the katana, the elite sword, the greatsword): the other hand on its handle
     // steers it too, as on a pole (CameraProbe.cpp PoleTwoHand, TwoHand.h BothPalmsFrame).
     d.steersWithBoth = c.twoHand;
+    // Its collision layer (CollisionLayer.h): a blade (the guard to the tip), of its row's stuff.
+    d.collision.build = collisionlayer::Build::Blade;
+    d.collision.material = c.material;
+    d.collision.haft = c.grip;
     // Its grab anchor (Weapon.h): its handle, its authored place (not the take's) for a pull.
     d.spec.hand = authored;
     weapon::DefaultAnchors(d, "handle");
@@ -582,15 +653,19 @@ inline int DescribeTraits(const Foreign& f, char* out, size_t size) {
     const float blade = d.spec.tip - d.spec.guard;
     return std::snprintf(out, size,
                          "class %s: %s, %s%s%s, mass x%.2f, damage x%.2f, blade %.0f cm, handle %.0f..%.0f cm "
-                         "(the hand at %.1f), blade along +Z%s, grips %s",
+                         "(the hand at %.1f), blade along +Z%s, grips %s; collision layer %s, %s on %s",
                          d.cls.name, d.steersWithBoth ? "TWO-HAND (both hands steer it)" : "one-hand",
                          f.shield ? "shield" : f.heavy ? "heavy" : f.pole ? "pole" : "sword",
-                         f.blunt ? ", blunt" : "", f.flipped ? ", head at its low end (pole_head low)" : "",
+                         f.blunt ? ", blunt" : "",
+                         !f.flipped ? "" : f.pole ? ", head at its low end (pole_head low)"
+                                                  : ", blade at its low end (turned round)",
                          d.spec.mass, f.damage, blade, d.handle.from, d.handle.to, d.spec.hand,
                          f.flipped ? " of the def (the game's -Z)" : " from the fist (the game's own axis)",
                          d.grips[0].allowed && d.grips[1].allowed ? "forward and reverse"
                          : d.grips[1].allowed                    ? "reverse only"
-                                                                 : "forward only");
+                                                                 : "forward only",
+                         collisionlayer::BuildName(d.collision.build), collisionlayer::MaterialName(d.collision.material),
+                         collisionlayer::MaterialName(d.collision.haft));
 }
 
 // The places along it that real hits and blocks follow (swing::kPoints, the tip last), on its Z.
@@ -657,7 +732,7 @@ inline Shares SharesOf(const Foreign& f) {
     if (!f.ok) {
         return s;
     }
-    s.on = f.pole;
+    s.on = f.pole || f.blunt;  // a pole's zones, or a blunt sword's (the torch) blows
     for (int i = 0; i < swing::kPoints; ++i) {
         const Zone cut = ZoneOf(f, i, false), thrust = ZoneOf(f, i, true);
         s.cut[i] = ShareOf(f, cut);
@@ -679,6 +754,11 @@ inline void LitRange(int32_t type, float low, float high, float out[2], bool hea
     if (IsLong(type) && std::isfinite(low) && std::isfinite(high) && high > low) {
         out[0] = headLow ? low : low + kButtRoom;  // the game's Z: the butt end left unlit
         out[1] = headLow ? high - kButtRoom : high;
+        return;
+    }
+    if (BladeLow(low, high)) {
+        out[0] = -(kGuardAbove + 4.0f);  // its handle above the fist (the game's Z), the blade below
+        out[1] = std::fmin(high, -kPommelMost);
         return;
     }
     out[0] = std::fmax(low, kPommelMost);
