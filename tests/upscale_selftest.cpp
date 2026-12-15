@@ -743,6 +743,35 @@ void TestMasks() {
     Check("masks: a changed reactive texture counted", moved.eye[0].reactiveMoved == 1);
 }
 
+void TestGameSharpen() {
+    Check("game_sharpen: not set is the game's", Parse("fsr per_eye sharpen 0.3\n").gameSharpen < 0.0f);
+    const Settings a = Parse("fsr per_eye sharpen 0.3 game_sharpen 0\n");
+    Check("game_sharpen 0 parsed", a.understood && a.mode == Mode::Fsr && a.perEye && Near(a.sharpen, 0.3f) &&
+                                       Near(a.gameSharpen, 0.0f));
+    const Settings b = Parse("fsr per_eye game_sharpen 0.25\n");
+    Check("game_sharpen without sharpen", b.understood && b.perEye && Near(b.gameSharpen, 0.25f) && Near(b.sharpen, 0.0f));
+    Check("game_sharpen last only", !Parse("fsr game_sharpen 0.25 per_eye\n").understood);
+    Check("game_sharpen clamped", Near(Parse("fsr game_sharpen 4").gameSharpen, 1.0f));
+    Check("game_sharpen game", Parse("fsr per_eye game_sharpen game").gameSharpen < 0.0f &&
+                                   Parse("fsr per_eye game_sharpen game").understood);
+    Check("game_sharpen without a number not understood", !Parse("fsr per_eye game_sharpen").understood);
+    Check("fsr sharpen alone still 0.5", Near(Parse("fsr sharpen").sharpen, kDefaultSharpen));
+    Check("fsr junk still not understood", !Parse("fsr per_eye banana").understood);
+    FsrSharpen g = ChooseFsrSharpen(true, 0.6f, -1.0f);
+    Check("choose: the game's", g.on && Near(g.amount, 0.6f));
+    g = ChooseFsrSharpen(true, 0.6f, 0.0f);
+    Check("choose: off", !g.on && Near(g.amount, 0.0f));
+    g = ChooseFsrSharpen(false, 0.0f, 0.2f);
+    Check("choose: set", g.on && Near(g.amount, 0.2f));
+    MaskTally t;
+    DispatchInputs in;
+    in.sharpenOn = false;
+    in.sharpenByMod = true;
+    t.Note(0, in, 0, 0);
+    Check("masks line names the sharpening", t.Line().find("FSR's sharpening off 0.00 (upscale.txt game_sharpen)") !=
+                                                 std::string::npos);
+}
+
 int main() {
     TestParse();
     TestRcas();
@@ -755,6 +784,7 @@ int main() {
     TestFrameGen();
     TestDraw();
     TestMasks();
+    TestGameSharpen();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -30,6 +30,7 @@ is `docs/FSR4.md` on the unmerged branch `feat/fsr4` (2026-12-03).
 | no file, `off` | nothing |
 | `sharpen <0..1>` (`sharpen` alone is 0.5) | each eye's image through RCAS (AMD's contrast-adaptive sharpening from FSR 1, MIT) as it is drawn into the headset (`shaders/xr_blit_sharp.hlsl`). Spatial only: no history, so it is right with alternating eyes and in mono. Not under native stereo's warp (it draws the eyes itself) or with the debug lines. |
 | `fsr per_eye [sharpen <0..1>]` | as `fsr`, and under native stereo the right eye gets its own FSR context (below, "FSR 4 per eye"). Read at start. |
+| `fsr per_eye [sharpen <0..1>] game_sharpen <0..1 \| game>` (2026-12-15) | FSR's own sharpening in each eye's dispatch under native stereo (the game asks on 0.60; RCAS inside FSR, before the mod's `sharpen`): `0` turns it off, a number sets it, `game` (or no word) leaves the game's. Live (read about once a second). Shown in `masks 10 s:` as `FSR's sharpening off 0.00 (upscale.txt game_sharpen)`. |
 | `fsr` / `fsr sharpen <0..1>` | read at the game's start: the mod watches the game's FidelityFX calls through its import table (`render/UpscaleGame.cpp`) and logs which upscaler really runs (`upscale: fsr: the game's upscaler is 4.x ...: FSR 4 from the driver`, or not), its sizes and the jitter every 5 s. **Nothing in the calls is changed**, and AMD's signed DLL is not touched, so the driver's upgrade still applies. Optional sharpening as above. |
 
 The launcher: Picture page, "Sharpness" (Off, light 0.3, medium 0.6, strong 1, the game's FSR
@@ -246,6 +247,30 @@ reactive and t&c masks each dispatch`, `THE EYES DIFFER`, or `the game bound no 
 mask`. If the headset run shows null masks in both eyes, the flames' answer is a reactive mask
 the mod makes (AMD's generate-reactive pass needs an opaque-only colour the game does not keep);
 if it shows them bound, the lever is the real rate (Quality, or the render's cost), not the masks.
+
+**The second report (run from 08:56, Quality: 1792x1920 -> 2688x2880, 35.7-36.1 pairs/s, the
+game's frame generation not used).** "Flower flicker in far dense fields, flicker at the top of
+camp fence logs, toward the point." So at 36 real pairs and without frame generation it is still
+there: the rate is not all of it. What the log and the code say:
+- Per eye the FSR lines are clean (resets 0, out of step 0, mv scale minus the render size), and
+  the jitter comes from the game's 8-frame table indexed by the frame counter, which steps once a
+  tick, so both eyes take the same phase each pair and each sees all eight. Not the eyes differing.
+- Far flowers and the points of fence logs are thinner than a pixel. The headset's view is 1.92 rad
+  (the flat game's 0.9), so a pixel covers about twice the angle, and the profile draws more of
+  that fine geometry further out (`flowers 2`, `far 1.5`, `lod 4`: LOD scales 4.219 against the
+  game's 1.055). Each frame the jitter samples such a point or misses it; FSR's history averages
+  that only when nothing in front of it moves, and in a headset the head always moves.
+- Two sharpeners run in series on that: FSR's own (the game asks `on 0.60`, in every dispatch) and
+  the mod's RCAS `sharpen 0.3` at the blit. Sharpening raises exactly the frame-to-frame difference
+  of a sub-pixel point, so it turns a soft shimmer into a flicker.
+- `noise_hold=1` keeps the shadows' dither still in screen space; with FSR per eye that is the case
+  this file's B13 says to leave the game's turning pattern (FSR averages it). It is the owner's
+  word; worth an A/B for the soft shadows on the logs, not the flowers.
+- The game's texture mip bias for its upscaler: the code has a material option `MipLodBias`
+  (`+0x118AB50`, a shader feature name), the value itself not found yet; not changed.
+
+**Built: `game_sharpen`** (above): FSR's sharpening per eye, live, so the owner can A/B `0` against
+the game's 0.60 without a restart. Not the shipped default until the headset says so.
 
 ### Headset test (2 minutes)
 

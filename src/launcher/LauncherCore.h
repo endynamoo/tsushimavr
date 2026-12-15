@@ -1784,8 +1784,13 @@ inline std::string NativeUpscaleText(bool native, bool fsr, const std::string& c
     if (!native) return perEye ? std::string("sharpen 0.6\n") : std::string();
     if (!fsr || perEye) return std::string();
     const float sharpen = s.mode == tsv::upscale::Mode::Fsr ? s.sharpen : kNativeFsrSharpen;
-    char text[64];
-    std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g\n", static_cast<double>(sharpen));
+    char text[96];
+    if (s.mode == tsv::upscale::Mode::Fsr && s.gameSharpen >= 0.0f) {  // the player's game_sharpen kept
+        std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g game_sharpen %g\n", static_cast<double>(sharpen),
+                      static_cast<double>(s.gameSharpen));
+    } else {
+        std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g\n", static_cast<double>(sharpen));
+    }
     return text;
 }
 
