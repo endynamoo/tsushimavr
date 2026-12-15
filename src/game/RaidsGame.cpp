@@ -20,6 +20,7 @@
 #include "game/RoomMove.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/Territory.h"
+#include "game/QuestsGame.h"
 #include "xr/DebugPanelLayer.h"
 
 // The territory book's one instance is 0.2b's (TerritoryGame.cpp, `territory::Global()`). Until
@@ -133,7 +134,7 @@ bool RetakeAllowed(const Settings& s, const char** why) {
 }
 
 void Alert(const Settings& s, const std::string& title, const std::string& body, uint64_t ms) {
-    if (s.alert && s.Real()) xr::debugpanellayer::ShowAlert(title, body, ms);
+    if (s.alert && s.Real()) quests::ShowAlert("raids", title, body, ms);  // the one voice (QuestsGame.h)
 }
 
 void Handle(const Settings& s, const Action& a, const Input& in) {

@@ -8,6 +8,10 @@
 //     (with fortress_react.txt `dev`: a "Test:" line and two test rows before them).
 //   - the loadouts: the four classes (locked ones greyed with what unlocks them, the worn one
 //     ticked; picking it again takes it off) and a row back to the map.
+//   - the tales (quests.txt journal, QuestBook.h): the war phase, then the quests as rows (open
+//     ones first, nearest first, with distance and direction; ended ones greyed), the tracked one
+//     ticked (picking it tracks it), then Mark a zone here and a row back. With the journal on,
+//     the map view's two rows are Tales and Loadouts (Mark a zone here moves to the tales).
 // Pure: tested by war_table_selftest. Lines on the map view stay left of the map's box and
 // short (about 48 characters at the panel's scale 2).
 
@@ -17,6 +21,7 @@
 
 #include "game/FortressReact.h"
 #include "game/InGameMenu.h"
+#include "game/QuestBook.h"
 #include "game/Territory.h"
 #include "game/WarUpgrades.h"
 
@@ -24,7 +29,7 @@ namespace tsv::war {
 
 namespace im = tsv::ingamemenu;
 
-enum class View { Map, Loadouts };
+enum class View { Map, Loadouts, Tales };
 
 // Where the player is (world cm) and looks (radians, 0 is +x, toward +y positive), if known.
 struct You {
@@ -42,6 +47,7 @@ struct TableIn {
     uint64_t nowMs = 0;  // the book's clock (Place::changedMs), for "raided N min"
     You you;             // the "you are here" ring
     bool fortDev = false;  // fortress_react.txt `dev`: the nearest place's line and two test rows
+    quests::Journal journal;  // quests.txt journal: the tales (QuestsGame.h JournalNow)
 };
 
 // The map view's lines: kMapLines, so its two rows sit under the map's box. The last is the
@@ -127,6 +133,13 @@ inline std::string TestLine(const TableIn& in) {
     return b;
 }
 
+// The map view's row to the tales: "Tales (2 open)".
+inline std::string TalesRowLabel(const quests::Journal& j) {
+    int open = 0;
+    for (const quests::Quest& q : j.quests) open += quests::Open(q.state);
+    return open ? "Tales (" + std::to_string(open) + " open)" : std::string("Tales");
+}
+
 inline im::PageContent MapPage(const TableIn& in) {
     im::PageContent page;
     page.title = "War table";
@@ -182,9 +195,11 @@ inline im::PageContent MapPage(const TableIn& in) {
         page.rows.push_back({"fort:level", "Test: nearest place level +1", true, false, false});
         page.rows.push_back({"fort:won", "Test: nearest place won", true, false, false});
     }
+    // quests.txt journal: the tales first (Mark a zone here is on the tales' view then).
+    if (in.journal.on) page.rows.push_back({"view:tales", TalesRowLabel(in.journal), true, false, false});
     page.rows.push_back({"view:loadouts", "Loadouts", true, false, false});
     // zones.txt (SpawnZones.h): a zone where the onryō stands, as Ctrl+F7.
-    page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
+    if (!in.journal.on) page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
     page.dots = Dots(in.places, in.you);
     if (page.dots.empty()) page.dots.push_back({0.5f, 0.5f, 0, false});  // the empty box still drawn
     return page;
@@ -220,16 +235,57 @@ inline im::PageContent LoadoutPage(const TableIn& in) {
     return page;
 }
 
+// The tales' view: quests as rows at most (with one line above them, five rows fit: the quests,
+// Mark a zone here and Back to the map).
+inline constexpr size_t kTaleRows = 3;
+
+inline std::string TaleRowId(const quests::Quest& q) {
+    return "tale:" + std::to_string(quests::Book::Id(q));
+}
+
+inline im::PageContent TalesPage(const TableIn& in) {
+    im::PageContent page;
+    page.title = "War table: tales";
+    const quests::Journal& j = in.journal;
+    int open = 0;
+    for (const quests::Quest& q : j.quests) open += quests::Open(q.state);
+    char b[160];
+    std::snprintf(b, sizeof(b), "War phase %d: %s. %d open.%s", j.phase, quests::PhaseName(j.phase), open,
+                  j.quests.size() > kTaleRows ? (" +" + std::to_string(j.quests.size() - kTaleRows) + " more.").c_str()
+                                              : " Pick one to track.");
+    page.lines.push_back(b);
+    if (j.quests.empty()) page.lines.push_back("No tales yet: raids and dug-in camps come here.");
+    for (size_t i = 0; i < j.quests.size() && i < kTaleRows; ++i) {
+        const quests::Quest& q = j.quests[i];
+        const bool open = quests::Open(q.state);
+        page.rows.push_back({TaleRowId(q), quests::JournalLabel(q, in.you.known, in.you.x, in.you.y, kMostRowChars),
+                             open, true, open && quests::Book::Id(q) == j.tracked});
+    }
+    page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
+    page.rows.push_back({"view:map", "Back to the map", true, false, false});
+    return page;
+}
+
 // What a row asks.
 struct RowAsk {
-    enum class What { Nothing, ShowMap, ShowLoadouts, Wear, MarkZone, FortLevel, FortWon } what = What::Nothing;
+    enum class What { Nothing, ShowMap, ShowLoadouts, ShowTales, Track, Wear, MarkZone, FortLevel, FortWon } what =
+        What::Nothing;
     Class cls = Class::None;
+    uint64_t tale = 0;  // Track: the quest (quests::Book::Id)
 };
 
 inline RowAsk AskOf(const std::string& id) {
     RowAsk a;
     if (id == "view:map") a.what = RowAsk::What::ShowMap;
     if (id == "view:loadouts") a.what = RowAsk::What::ShowLoadouts;
+    if (id == "view:tales") a.what = RowAsk::What::ShowTales;
+    if (id.rfind("tale:", 0) == 0 && id.size() > 5) {
+        try {
+            a.tale = std::stoull(id.substr(5));
+            a.what = RowAsk::What::Track;
+        } catch (...) {
+        }
+    }
     if (id == "zone:mark") a.what = RowAsk::What::MarkZone;
     if (id == "fort:level") a.what = RowAsk::What::FortLevel;
     if (id == "fort:won") a.what = RowAsk::What::FortWon;

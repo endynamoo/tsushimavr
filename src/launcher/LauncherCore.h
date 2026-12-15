@@ -730,6 +730,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // restored (villagers, then shops; Komatsu and Azamo); in the shipped defaults. Words: off,
         // probe, no_restore, no_fortify, no_death, no_cleared, people/shops/grow/oni/wave/range/...
         L"fortress_react.txt",
+        // The quest book (QuestBook.h, docs/QUEST-ACTS-RESEARCH.md): raids and dug-in places as
+        // quests, the mod's own war phase (tsushimavr_quests.ini beside the mod's saves), one voice
+        // for their banners, the war table's "Tales"; in the shipped defaults. Words: on, off,
+        // alert/no_alert, journal/no_journal, probe (dev: the game's text ids), hud, map (second step).
+        L"quests.txt",
         // Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md): enemies drop kunai and
         // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
         // to tsushimavr_gear.json: on with no file, "off", "probe" (the game's augments, read only).

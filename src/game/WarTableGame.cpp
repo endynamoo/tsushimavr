@@ -17,6 +17,7 @@
 #include "game/JinBuffsGame.h"
 #include "game/ModSaveGame.h"
 #include "game/OverrunGame.h"
+#include "game/QuestsGame.h"
 #include "game/Territory.h"
 #include "game/WarTable.h"
 #include "game/WarUpgrades.h"
@@ -115,6 +116,7 @@ war::TableIn InLocked(const std::vector<tt::Place>& places) {
     in.nowMs = GetTickCount64();
     in.you = g_you;
     in.fortDev = fortressreact::DevOn();
+    in.journal = quests::JournalNow(g_you.known, g_you.x, g_you.y);
     return in;
 }
 
@@ -142,6 +144,10 @@ ingamemenu::PageContent Content() {
     }
     g_rowClicked = false;
     const war::TableIn in = InLocked(places);
+    if (g_view == war::View::Tales) {
+        if (in.journal.on) return war::TalesPage(in);
+        g_view = war::View::Map;  // the journal was turned off while it was open
+    }
     return g_view == war::View::Map ? war::MapPage(in) : war::LoadoutPage(in);
 }
 
@@ -153,6 +159,16 @@ bool Row(const std::string& id, std::string* status) {
     switch (ask.what) {
         case war::RowAsk::What::ShowMap: g_view = war::View::Map; return true;
         case war::RowAsk::What::ShowLoadouts: g_view = war::View::Loadouts; return true;
+        case war::RowAsk::What::ShowTales:
+            g_view = war::View::Tales;
+            Log("wartable: the tales opened (quests.txt journal)");
+            return true;
+        case war::RowAsk::What::Track: {
+            // quests' own lock is taken inside (the war table's held first: the one order).
+            const bool ok = quests::Track(ask.tale, status);
+            g_view = war::View::Tales;
+            return ok;
+        }
         case war::RowAsk::What::MarkZone:
             spawnzones::AskMark();
             Log("wartable: \"Mark a zone here\" (zones.txt)");

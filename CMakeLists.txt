@@ -41,6 +41,7 @@ add_library(tsushimavr SHARED
     src/game/OverrunGame.cpp
     src/game/TerritoryGame.cpp
     src/game/FortressReactGame.cpp
+    src/game/QuestsGame.cpp
     src/game/GearGame.cpp
     src/game/GameInventoryGame.cpp
     src/game/EquipmentGame.cpp
@@ -3731,6 +3732,10 @@ tsv_selftest(vr_ui_selftest)
 # Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
 #   build\bin\fortress_react_selftest.exe
 tsv_selftest(fortress_react_selftest)
+# The quest book (src/game/QuestBook.h): quests.txt, the moves and levels to quests, a load's
+# rebuild, the war phase, the ini, the journal's order and labels, the text-id set, the hud rows.
+#   build\bin\quest_book_selftest.exe
+tsv_selftest(quest_book_selftest)
 # Big Crunch 0.2d: the war table, its upgrades and loadouts (src/game/WarTable.h, WarUpgrades.h).
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)

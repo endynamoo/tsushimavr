@@ -40,6 +40,7 @@
 #include "game/SystemicDumpGame.h"
 #include "game/TaskGraphGateGame.h"
 #include "game/TerritoryGame.h"
+#include "game/QuestsGame.h"
 #include "xr/DebugPanelLayer.h"
 
 namespace tsv::fortressreact {
@@ -207,7 +208,7 @@ void Banner(uint64_t id, int level, float distM) {
     if (level >= 1 && distM > g_now.rangeM) {
         text += " (within " + std::to_string(static_cast<int>(g_now.rangeM)) + " m)";
     }
-    xr::debugpanellayer::ShowBanner(text, kBannerMs, kBannerYawDeg, kBannerPitchDeg);
+    quests::ShowBanner(kTag, text, kBannerMs, kBannerYawDeg, kBannerPitchDeg);  // the one voice (QuestsGame.h)
     Sayf("%s: banner: \"%s\"", kTag, text.c_str());
 }
 
