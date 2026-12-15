@@ -287,11 +287,10 @@ void TestSpellAndSign() {
     bool found = false;
     for (const hs::Spell& s : t.spells) {
         if (s.id != "kanashibari") continue;
-        found = s.effect == "kanashibari" && s.signs.size() == 4 && hs::SignText(s.signs[0], t.step) == "L+90R-90" &&
-                hs::SignText(s.signs[1], t.step) == "L-90R+90" && hs::SignText(s.signs[2]) == "out" &&
-                hs::SignText(s.signs[3]) == "in";
+        found = s.effect == "kanashibari" && s.signs.size() == 3 && hs::SignText(s.signs[0], t.step) == "L+90R-90" &&
+                hs::SignText(s.signs[1]) == "out" && hs::SignText(s.signs[2]) == "in";
     }
-    Check("sign: L+90R-90 L-90R+90 out in", found);
+    Check("sign: L+90R-90 out in (2026-12-15: no double flip)", found);
     bool shipped = false;
     for (const tsv::shipped::Default& def : tsv::shipped::All()) {
         if (std::wstring(def.file) == L"kanashibari.txt") shipped = kb::Parse(true, def.text).on;

@@ -87,10 +87,14 @@ void TestDecide() {
     // 2026-12-15: today's table also names timeout and purity (the signs a third easier).
     Check("hand_signs: a tuned seven-spell table gets Kanashibari and the new words",
           r.outcome == mg::Outcome::Merged && r.added.size() == 3 &&
-              std::find(r.added.begin(), r.added.end(), "spell kanashibari L+90R-90 L-90R+90 out in") != r.added.end() &&
+              std::find(r.added.begin(), r.added.end(), "spell kanashibari L+90R-90 out in") != r.added.end() &&
               std::find(r.added.begin(), r.added.end(), "timeout 2.7") != r.added.end() &&
               std::find(r.added.begin(), r.added.end(), "purity 47") != r.added.end());
     Check("hand_signs: the merged text reads as itself (HandSigns Migrated)", hs::Migrated(r.text) == r.text);
+    // 2026-12-15: the four-sign Kanashibari as shipped: replaced by the three-sign table.
+    r = mg::Decide(hs::kBetaNine, hs::kBetaTable, mg::PastTexts("hand_signs.txt"));
+    Check("hand_signs: the four-sign kanashibari as shipped: replaced",
+          r.outcome == mg::Outcome::Replaced && r.text == hs::kBetaTable);
     r = mg::Decide(std::string(hs::kBetaSeven) + "spell mine R+90 L+90\n", hs::kBetaTable, {hs::kBetaSeven});
     Check("hand_signs: a spell of the player's: custom", r.outcome == mg::Outcome::Custom);
     r = mg::Decide(hs::kShippedBefore, hs::kBetaTable, mg::PastTexts("hand_signs.txt"));

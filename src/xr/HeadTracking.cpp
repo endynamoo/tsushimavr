@@ -5372,6 +5372,12 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
             handsigns::SignText(out.sign, config.step).c_str(), out.replaced ? ", replacing the one passed" : "",
             hand == 2 ? "both hands" : hand == 0 ? "the left hand" : "the right hand",
             out.hand[0].angle, out.hand[1].angle);
+        if (out.pair) {
+            Log("hand signs: the opposite pair, by the whole fingertip tips: left %+.0f, right %+.0f deg "
+                "(swing %.0f, %.0f; each %.0f+, %.0f+ apart)",
+                out.hand[0].whole, out.hand[1].whole, out.hand[0].swing, out.hand[1].swing,
+                handsigns::kPairEachDeg, handsigns::kPairTotalDeg);
+        }
         // The chain's way (dev): which spell it is the start of, and the next sign wanted.
         const int toward = handsigns::Toward(config, g_handSigns.chain());
         if (toward >= 0 && out.cast < 0) {
@@ -5413,6 +5419,15 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "");
         CastSpell(spell.effect, now, true);  // the clap: both hands, empowered
+    }
+    {
+        // The let-go grace (kLetGoGraceS): said once each time it starts.
+        static bool inGrace = false;
+        if (out.graceGrip && !inGrace) {
+            Log("hand signs: grips or triggers let go: the stance waits %.1f s (one grip alone never ends it)",
+                handsigns::kLetGoGraceS);
+        }
+        inGrace = out.graceGrip;
     }
     if (out.cancelled != handsigns::Cancel::None) {
         Log("hand signs: the stance ends: %s%s%s", handsigns::CancelName(out.cancelled),

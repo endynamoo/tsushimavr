@@ -496,22 +496,22 @@ Shura kekkai", never "Domain Expansion".
 clap's seal stance; no one-hand or fist seal form):
 
 1. `L+90R-90`: the left hand tipped forward, the right back.
-2. `L-90R+90`: the left back, the right forward.
-3. `out`: both hands tipped about 90° out from the middle (the left hand's fingertips to the left, the
+2. `out`: both hands tipped about 90° out from the middle (the left hand's fingertips to the left, the
    right's to the right), held 0.2 s.
-4. `in`: both hands tipped about 90° into the middle (the left's fingertips to the right, the right's to
+3. `in`: both hands tipped about 90° into the middle (the left's fingertips to the right, the right's to
    the left), held 0.2 s. It casts here.
 
 `out` and `in` are the jutsu's standard tips (the owner, 2026-12-14: "out is 90 degrees to the left and
 in is 90 degrees to the right, like pointing into the center or pointing out from the center"), the
 one-hand seal's (2.3b), here made by both hands at once. They are measured the same way
 (`HandSigns.h` WorldTip, which `OneHandSeal.h` now shares): in the world, against the head's level frame
-taken when the stance began; the side part within 30° of 90 and the forward part under 45°. The clap's
+taken when the stance began; the side part within 45° of 90 (40° before 2026-12-15) and the forward part under 60°. The clap's
 recogniser looks for them only when the chain so far is the start of a spell whose next sign is one, so
 no other spell changes. While one is wanted no angle sign is taken, the hands may part up to 60 cm
 (tipped hands move the controllers apart; otherwise 20 cm cancels as before), and the triggers let go do
-not fizzle the chain. The first sign, `L+90R-90`, starts no other spell, so the second (the Spirit Dog's
-sign by itself) does not cast the dog here. No spell's chain is another's or the start of another's
+not fizzle the chain. The first sign, `L+90R-90`, starts no other spell and casts nothing by itself;
+after it only the tips go on with the chain (no angle sign is taken, so Kemuri, Genjutsu or Chi-Homura
+cannot be cast on the way). No spell's chain is another's or the start of another's
 (`HandSigns.h` Collisions, logged at load: `hand signs: no spell chain collides with another`, and
 selftested on the shipped table).
 
@@ -537,8 +537,31 @@ selftested on the shipped table).
   sign did nothing (`hand signs: no spell chain collides with another (7 spells; ...`). Now a shipped
   table whose spells are as shipped but whose settings were tuned gets today's spells and keeps its
   settings (`HandSigns.h` Migrated; a table with the player's own spells is still left alone).
-- *The chain is locked on a longer spell.* Between `L+90R-90` and `L-90R+90` each hand sweeps 180°; a hand
-  that arrives first makes `R-90` or `L+90` for a moment, which was added to the chain and spoiled it.
+- *The sign was too hard* (the owner's first headset test, 13:25-13:27): `L+90R-90` was made every
+  time (`chain 1 of kanashibari's 4; next: L-90R+90`), but the second sign, both hands rolled 180° to
+  `L-90R+90`, never came: the grips let go, the chain fizzled, or Kemuri, Genjutsu or Chi-Homura was made
+  on the way. That step is dropped: the sign is now `L+90R-90`, `out`, `in` (three signs). A
+  `hand_signs.txt` with the four-sign table (as shipped, or with its settings tuned) is migrated to the
+  three-sign one (`HandSigns.h` kBetaNine, Migrated).
+- *Still too hard* (the owner's second test, 13:45-13:47, "up/down, out, in but it's not working"):
+  - *The stance kept ending* (`the stance ends: a grip let go` ten times a minute). Now one grip let go
+    never ends it, and both grips let go end it only after 0.4 s; the triggers let go (a cast or fizzle
+    without auto-cast) count only after 0.4 s too; a flicker of the clap while it forms does not start
+    its 0.3 s hold again (`HandSigns.h` kLetGoGraceS, kClapGraceS; `hand signs: grips or triggers let
+    go: the stance waits 0.4 s`).
+  - *The opposite pair.* The owner's "up/down" reached only left +33° and right -72° (with 50° of swing,
+    UNCLEAR). Now when both hands tip opposite ways at once, each at least 30°, 95° apart in all, each
+    swing under 80°, the pair sign (`L+90R-90` or `L-90R+90`) is taken when a spell goes on with it,
+    before either hand's own sign (Kemuri, Ghost Host, Chi-Homura, the guide); while such a pair is on
+    its way no one-hand sign is taken. A hand's tip here is its whole fingertip tip forward or back in
+    the world (`FingerPitch`: the twist and the swing that goes the same way), or the twist when that
+    is bigger (`HandSigns.h` OppositePair, WholeTip; `hand signs: the opposite pair, by the whole
+    fingertip tips: ...`). The Spirit Dog's `L-90R+90` is an opposite pair too. Replayed from the log in
+    `hand_signs_selftest` (TestOwnerKanashibari).
+  - *Out and in* count from 45° to the side (40° before; a right hand at +46° missed `out` at 13:30).
+- *The chain is locked on a longer spell.* Between `L+90R-90` and `L-90R+90` (the old second sign) each
+  hand swept 180°; a hand that arrives first makes `R-90` or `L+90` for a moment, which was added to the
+  chain and spoiled it.
   Once the chain is the start of a longer spell, a sign that goes on with no spell is passed over
   (`HandSigns.h` PassedOver; `hand signs: <sign> passed over ...`). A single sign is never locked: Kemuri
   and the rest cast as before.
