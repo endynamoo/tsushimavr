@@ -586,6 +586,10 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![Under a blood-red sun, a masked Oni band closes in: the onryō is cut down in the grass while an Oni berserker stands over it and an Oni archer looses arrows from further back](assets/oni-archer-kills-you.gif)
+
+*Legends Oni in single player, with their masks: a band of six (berserkers, a shieldman and an archer) cuts the onryō down, and the sun turns red while they're near (2026-12-15, bout 336, native stereo with frame generation).*
+
 ![The onryō brings both hands together and tips them forward; the sky above the forest turns black as the Genjutsu illusion is cast](assets/genjutsu-sky.gif)
 
 *The vengeful spirit comes back with new skills: Genjutsu (幻術) cast with a hand sign, and the sky turns black (2026-12-11, bout 305).*
