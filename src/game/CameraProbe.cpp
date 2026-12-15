@@ -3791,6 +3791,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         std::memcpy(f.axis, line + 8, sizeof(f.axis));
         f.dt = in.dt;
         f.riding = HeroRiding() != 0;
+        f.sliding = out.state == State::Sliding && !out.inserting;
+        f.onHilt = out.hold[1] && (out.state == State::Stored || out.state == State::Sheathed);
         // The challenge (ChallengeGame.h): every draw from the scabbard is its flash while it runs
         // (Iai's own gate gives the draw to it then), whatever the hand's speed.
         if (f.known && f.freed) {

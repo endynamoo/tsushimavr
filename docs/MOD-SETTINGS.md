@@ -260,6 +260,7 @@ removes all of these files.
 | `dismember.txt` | `power 0.8` |
 | `ragdoll.txt` | `probe live` |
 | `kage_kubi.txt` | empty file |
+| `iai.txt` | empty file |
 | `legends_enemies.txt` | `looks_probe; looks mongols_heavy_oni_mask; looks mongols_melee_oni_mask_01; looks mongols_ranged_oni_mask_01; looks mongols_melee_oni_mask_02` |
 | `oni.txt` | `groups 2; size 3; every 45; near 40; far 150; masks` |
 | `fortress.txt` | `probe reoccupy` |

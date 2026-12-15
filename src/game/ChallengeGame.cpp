@@ -398,8 +398,10 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
                 // 3.5 m away from where Jin stood; the first flash should fly him in like the
                 // chain does. Past kFirstDashCm (and within the dash's reach) the first flash is
                 // the chain's own dash and cut; closer, Iai's cut as before.
-                constexpr float kFirstDashCm = 200.0f;
-                if (first && apart > kFirstDashCm && apart <= s.dash) {
+                // 2026-12-15 (fix/iai-flash): up to the dash's most (20 m), not the chain's `dash`
+                // (8 m): 08:58:16 cut an Oni 17.5 m away from where Jin stood.
+                constexpr float kFirstNearCm = 200.0f;
+                if (first && apart > kFirstNearCm && apart <= challenge::kFirstDashCm) {
                     realhit::AskChainDash(out.target, s.sure);
                     Log("%s: the first flash: %.1f m away, so Jin dashes in (the chain's dash and cut)",
                         kName, apart / 100.0f);
