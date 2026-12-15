@@ -375,6 +375,16 @@ interpolates between a left and a right image.
   the output. AMD's provider double-buffers the prepare's outputs by a toggle flipped at each
   prepare call (`ffx_provider_framegeneration.cpp`), so the generation must be recorded after its
   prepare and before the next: the game's own call, inside its lock, is that moment.
+- **Each eye's own frame IDs (fix/vr-fg-refresh, the "ping pong", 2026-12-15):** the game counts
+  its prepares one by one, so under native stereo each eye's context saw its frame ID jump by 2.
+  AMD's frame interpolation treats a jump as a cut (`ffx_frameinterpolation.cpp`:
+  `bFrameID_Skipped` sets `Reset`), and after a reset the made frame is a plain copy of the current
+  image (`ffx_frameinterpolation.h`). Every "made" frame was therefore the new image, shown first
+  with the halfway pose and then with its own, so the picture stepped back and forth. Each eye's
+  prepare and dispatch now carry the eye's own count, one up per prepare (`EyeFrameId`).
+  The 10 s line counts `one up` against `a jump` per eye. The XR loop logs `xr submit sample:`
+  every 10 s for 8 loops in a row (per eye: real or made, pair sequence, ticket, layer and image
+  pose, swapchain image).
 - **Run at the eye's capture:** `FrameCapture.cpp` Submit copies the eye's image into the entry
   and runs the recorded list on the present queue before the slot's fence, so a slot that is ready
   has its made frame ready too (`capture::Frame::fgGame`).

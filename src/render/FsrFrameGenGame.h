@@ -54,6 +54,8 @@ void Record(ID3D12GraphicsCommandList* list);
 // In an eye's draw: true when this frame shows the eye's made frame; then *heap and *srv are its
 // image's view (one SRV, as the blit's table wants).
 bool Shown(int eye, ID3D12DescriptorHeap** heap, D3D12_GPU_DESCRIPTOR_HANDLE* srv);
+// Whether this headset frame shows `eye`'s made frame (fix/vr-fg-refresh: the submit sample's log).
+bool ShowingMade(int eye);
 
 // The pose an eye's image is shown with: halfway between its last two images' while the made
 // frame shows, else the image's own.

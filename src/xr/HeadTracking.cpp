@@ -206,6 +206,8 @@ fpscap::Backoff g_fpsBackoff;         // XR thread
 // headset-rate (xr/RefreshRate.h, headset_rate.txt): XR_FB_display_refresh_rate's calls (XR
 // thread), the runtime's listed rates, and the 10 s check of the loop's real rate.
 bool g_fbRefreshExt = false;  // the extension enabled at the instance
+// fix/vr-fg-refresh: the eye swapchains' image index this loop (-1: none), for the submit sample.
+int g_eyeImageIndex[2] = {-1, -1};
 PFN_xrEnumerateDisplayRefreshRatesFB g_xrEnumerateRefresh = nullptr;
 PFN_xrGetDisplayRefreshRateFB g_xrGetRefresh = nullptr;
 PFN_xrRequestDisplayRefreshRateFB g_xrRequestRefresh = nullptr;
@@ -8628,6 +8630,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     StageClock clock;
     uint32_t imageIndex[2] = {0, 0};
     for (int eye = 0; eye < 2; ++eye) {
+        g_eyeImageIndex[eye] = -1;
         XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
         wait.timeout = XR_INFINITE_DURATION;
@@ -8636,6 +8639,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         const XrResult waited = XR_SUCCEEDED(acquired)
                                     ? xrWaitSwapchainImage(g_eyeSwapchain[eye], &wait)
                                     : acquired;
+        if (XR_SUCCEEDED(waited)) g_eyeImageIndex[eye] = static_cast<int>(imageIndex[eye]);
         if (XR_FAILED(waited)) {
             static bool logged = false;
             if (!logged) {
@@ -9158,6 +9162,44 @@ void RefreshTick(uint64_t waitUs, uint64_t endUs) {
     }
     since = now;
     window = refreshrate::Window{};
+}
+
+// fix/vr-fg-refresh: every 10 s, 8 loops in a row while the eyes show the game, one line each:
+// per eye real or made, the image's pair sequence, its made frame's ticket, the pose the layer
+// gets (position, and the image's own), the image's camera time and the swapchain image. One
+// headset run shows the order: made (pose halfway) before its real pair, both eyes in step.
+void SubmitSample(bool showVr, const XrView drawViews[2], XrTime displayTime) {
+    static uint64_t next = 0;
+    static int left = 0;
+    static uint64_t loop = 0;
+    ++loop;
+    const uint64_t now = GetTickCount64();
+    if (!showVr) return;
+    if (left == 0) {
+        if (now < next) return;
+        next = now + 10000;
+        left = 8;
+        Log("xr submit sample: the next 8 loops (eye: real|made, pair seq, made ticket, layer pose x/y/z cm, "
+            "image pose x/y/z cm, camera qpc ms, swapchain image)");
+    }
+    --left;
+    LARGE_INTEGER f{};
+    QueryPerformanceFrequency(&f);
+    const double perMs = static_cast<double>(f.QuadPart) / 1000.0;
+    char eyes[2][256];
+    for (int eye = 0; eye < 2; ++eye) {
+        const capture::Frame& fr = g_frames[eye];
+        const XrVector3f& lp = drawViews[eye].pose.position;
+        const float* ip = fr.view.head.position;
+        std::snprintf(eyes[eye], sizeof(eyes[eye]),
+                      "%s %s seq %llu ticket %llu layer (%.1f %.1f %.1f) image (%.1f %.1f %.1f) cam %.1f idx %d",
+                      eye ? "R" : "L", fsrfg::ShowingMade(eye) ? "MADE" : "real",
+                      static_cast<unsigned long long>(fr.sequence), static_cast<unsigned long long>(fr.fgGame),
+                      lp.x * 100.0f, lp.y * 100.0f, lp.z * 100.0f, ip[0] * 100.0f, ip[1] * 100.0f, ip[2] * 100.0f,
+                      perMs > 0.0 ? static_cast<double>(fr.view.cameraQpc) / perMs : 0.0, g_eyeImageIndex[eye]);
+    }
+    Log("xr submit sample: loop %llu display %.1f ms: %s | %s", static_cast<unsigned long long>(loop),
+        static_cast<double>(displayTime) / 1.0e6, eyes[0], eyes[1]);
 }
 
 bool TryCreateSession() {
@@ -9791,6 +9833,7 @@ void ThreadMain() {
         if (XR_SUCCEEDED(locate) && viewCount == 2) {
             rendered = RenderTestPattern(drawViews, viewCount);  // times its own stages
         }
+        SubmitSample(rendered && showVr && !diagnosticView, drawViews, frameState.predictedDisplayTime);
         clock.at = NowUs();
 
         XrCompositionLayerProjectionView projectionViews[2] = {

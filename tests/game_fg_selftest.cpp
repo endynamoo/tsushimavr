@@ -161,6 +161,11 @@ void TestSession() {
     uint64_t frameId = 0, rightRenders = 0, now = 1000;
     int wrong = 0, routed[2] = {0, 0}, generated[2] = {0, 0}, unpaired = 0, firstResets[2] = {0, 0};
     bool seen[2] = {false, false};
+    // The eyes' own frame IDs, and AMD's cut rule at each context's dispatch (ffx_frameinterpolation.cpp:
+    // an ID that is not one up from the context's last is a reset, the made frame a copy).
+    uint64_t lastEyeId[2] = {0, 0}, lastSent[2] = {0, 0}, gameLast[2] = {0, 0};
+    bool fresh[2] = {true, true};
+    int amdResets[2] = {0, 0}, gameIdResets = 0, decreased = 0;
     for (int tick = 0; tick < 2000; ++tick) {
         const bool pairs = (tick / 300) % 3 != 2;  // a menu every third stretch
         now += 33;
@@ -177,13 +182,18 @@ void TestSession() {
             const upscale::Route r = router.Next(in);
             if (!r.routed) {
                 fifo.Clear();
+                fresh[0] = fresh[1] = true;
                 continue;  // the game's own calls (the proxy in passthrough)
             }
             if (r.eye != eye) ++wrong;
             ++routed[r.eye];
             if (r.reset && !seen[r.eye]) ++firstResets[r.eye];
             seen[r.eye] = true;
-            fifo.Push({r.eye, frameId, r.reset});
+            const uint64_t eyeId = EyeFrameId(lastEyeId[r.eye], frameId, fresh[r.eye]);
+            if (eyeId <= lastEyeId[r.eye]) ++decreased;
+            lastEyeId[r.eye] = eyeId;
+            fresh[r.eye] = false;
+            fifo.Push({r.eye, frameId, r.reset, eyeId});
             // The present-time generation carries the frame ID of its prepare.
             Prepared p;
             if (!fifo.Pop(frameId, &p)) {
@@ -192,12 +202,30 @@ void TestSession() {
             }
             if (p.eye != eye) ++wrong;
             ++generated[p.eye];
+            if (lastSent[p.eye] && p.eyeId != lastSent[p.eye] + 1) ++amdResets[p.eye];
+            lastSent[p.eye] = p.eyeId;
+            if (gameLast[p.eye] && frameId != gameLast[p.eye] + 1) ++gameIdResets;
+            gameLast[p.eye] = frameId;
         }
     }
     Check("session: no prepare or generation on the other eye's context", wrong == 0);
     Check("session: both eyes routed", routed[0] > 1000 && routed[1] > 1000 && routed[0] == routed[1]);
     Check("session: every generation paired", unpaired == 0 && generated[0] == routed[0] && generated[1] == routed[1]);
     Check("session: each eye starts with a fresh history", firstResets[0] == 1 && firstResets[1] == 1);
+    // The ping pong: the game's own IDs jump by 2 per eye, so AMD would reset at every dispatch.
+    Check("session: the game's IDs per eye would make AMD reset every dispatch", gameIdResets > 2000);
+    // The eye's own IDs: one up at every dispatch except after a menu (a real cut, one each).
+    Check("session: the eyes' own IDs reset AMD only after a menu", amdResets[0] <= 3 && amdResets[1] <= 3 &&
+                                                                      amdResets[0] >= 1);
+    Check("session: the eyes' own IDs never go down", decreased == 0);
+}
+
+void TestEyeIds() {
+    using namespace gamefg;
+    Check("eye id: the first is the game's", EyeFrameId(0, 101, true) == 101);
+    Check("eye id: then one up, whatever the game's", EyeFrameId(101, 103, false) == 102);
+    Check("eye id: fresh jumps to the game's", EyeFrameId(102, 500, true) == 500);
+    Check("eye id: fresh never goes down", EyeFrameId(600, 500, true) == 601);
 }
 
 }  // namespace
@@ -209,6 +237,7 @@ int main() {
     TestFifo();
     TestRing();
     TestSession();
+    TestEyeIds();
     std::printf("game_fg_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
