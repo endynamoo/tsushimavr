@@ -482,6 +482,67 @@ void TestRegistryPair() {
 
 }  // namespace
 
+// 2026-12-15: a shield rolled round the forearm (ForeignWeapon.h RollShield, the owner: "rotated 90
+// degrees clockwise when gripped"): its face and guard are in its own frame, so the stop and the
+// guard turn with what is drawn. Built from the rolled frame of each hand, the face's strips run
+// along that frame's Z and lie across its X; the guard's segment along its Z.
+void TestShieldRollFollows() {
+    fw::Foreign made = fw::Make(18, -41.0f, 42.0f);
+    fw::Foreign f = made;
+    fw::RollShield(f, fw::kShieldRoll, fw::kShieldRoll);
+    const cl::Collider c = cl::ColliderOf(made.def), cr = cl::ColliderOf(f.def);
+    Check("shield roll: the same collider (its own frame)", c.Face() && cr.Face() && c.halfWidth == cr.halfWidth &&
+                                                                 c.spec.pommel == cr.spec.pommel && c.spec.tip == cr.spec.tip);
+    const float hand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    for (int side = 0; side < 2; ++side) {
+        fw::Foreign held = f;
+        fw::ForSide(held, side);
+        float plain[16], frame[16];
+        const bool ok = weapon::FrameFromHand(made.def, side, weapon::Grip::Forward, 0.0f, hand, plain) &&
+                        weapon::FrameFromHand(held.def, side, weapon::Grip::Forward, 0.0f, hand, frame);
+        Check("shield roll: framed in each hand", ok);
+        float zTurn = 0.0f;
+        for (int k = 0; k < 3; ++k) zTurn += plain[8 + k] * frame[8 + k];
+        Check("shield roll: the frame turned (its long axis moved)", std::fabs(zTurn) < 0.99f);
+        sb::Capsule caps[4];
+        const int n = cl::LyingCapsules(cr, frame, caps, 4);
+        Check("shield roll: three strips from the rolled frame", n == 3);
+        bool along = true, across = true;
+        for (int i = 0; i < n; ++i) {
+            float d[3], len = 0.0f, dz = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                d[k] = caps[i].b[k] - caps[i].a[k];
+                len += d[k] * d[k];
+            }
+            len = std::sqrt(len);
+            for (int k = 0; k < 3; ++k) dz += d[k] / len * frame[8 + k];
+            along = along && dz > 0.999f;
+        }
+        // The outer strips apart along the rolled X, none along its Y (the face's thin axis).
+        float apart[3], ax = 0.0f, ay = 0.0f;
+        for (int k = 0; k < 3; ++k) apart[k] = caps[2].a[k] - caps[0].a[k];
+        for (int k = 0; k < 3; ++k) {
+            ax += apart[k] * frame[k];
+            ay += apart[k] * frame[4 + k];
+        }
+        across = ax > 20.0f && std::fabs(ay) < 1e-3f;
+        Check("shield roll: the face's strips along the rolled Z", along);
+        Check("shield roll: the face across the rolled X", across);
+        float ga[3], gb[3], reach = 0.0f, wa[3], wb[3];
+        Check("shield roll: the guard's segment", cl::GuardSegment(cr, ga, gb, &reach) && reach == made.radius);
+        bt::ToWorld(ga, frame, wa);
+        bt::ToWorld(gb, frame, wb);
+        float g[3], gl = 0.0f, gz = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            g[k] = wb[k] - wa[k];
+            gl += g[k] * g[k];
+        }
+        gl = std::sqrt(gl);
+        for (int k = 0; k < 3; ++k) gz += g[k] / gl * frame[8 + k];
+        Check("shield roll: the guard along the rolled long axis", gz > 0.999f);
+    }
+}
+
 int main() {
     TestGoldenKatana();
     TestGoldenTanto();
@@ -492,6 +553,7 @@ int main() {
     TestRegistryPair();
     TestShapes();
     TestLyingStops();
+    TestShieldRollFollows();
     std::printf("collision_layer_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
