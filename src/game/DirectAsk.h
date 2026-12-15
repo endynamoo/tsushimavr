@@ -30,7 +30,13 @@
 //     19:11:09.289, 19:11:36.877, 19:11:52.424 and .2.log 20:21:59.056, each 10 to 30 ms before
 //     `Jin rides`), and once with a prompt taken (.2.log 20:22:24.296: the CURRENT interact went to
 //     approach the same ms): the game's interact ask. Asked with 117 first (the game's own press's
-//     reason, its own conditions), then 123 (docs/INTERACTION.md section 2).
+//     reason, its own conditions), then 123 (docs/INTERACTION.md section 2). Asked with "now" 0,
+//     as the game's own press asks it (the `ability:` lines' arg5 is that byte, read as a qword:
+//     the game's 0, the mod's old 1 with stack garbage above it, 2026-12-15 log 12:05:36-12:05:43;
+//     +0xB12630 hands it on to the evaluator +0xB0EDD0, which keeps it in the plan, +0x40). The
+//     asks with 1 were refused in docs/WALKUP-INTERACTIONS.md section 2's run while the game's own
+//     with 0 mounted. (On 2026-12-15 the game's own were refused too: the Iki intro's locks,
+//     FastTravelUnlock.h.)
 // Each key is asked with reason 123 (by its key, from the thing's own moves whatever it does)
 // and, if the game says no, 117 (the one the game's own press uses).
 //
@@ -58,6 +64,7 @@ struct Spec {
     uint64_t keys[2];       // asked in this order; 0 none
     const char* button;     // the old pad press, the fallback
     bool gameFirst = false; // the game's own reason (117) first, then 123
+    uint8_t now = 1;        // +0x873320's third argument ("now"): 1 as the mod's other asks
 };
 
 inline constexpr Spec kSpecs[kActions] = {
@@ -65,7 +72,7 @@ inline constexpr Spec kSpecs[kActions] = {
     {"heal_direct", "the heal", 23, {0xD0B59EE13A332E10ull, 0xD26F140B1561D4EEull}, "D-pad down"},
     {"assassinate_direct", "the assassination", 5, {0x0F2E52D49C0F3A98ull, 0x0F2E52D4830016D5ull},
      "tanto.txt button"},
-    {"mount_direct", "the horse mount", 25, {0x000000F72E79D0C9ull, 0}, "RT", true},
+    {"mount_direct", "the horse mount", 25, {0x000000F72E79D0C9ull, 0}, "RT", true, 0},
 };
 inline constexpr int kReasons[2] = {123, 117};  // by its key; the game's own press's
 // The reasons an action is asked with, in order (Spec::gameFirst: the game's own first).

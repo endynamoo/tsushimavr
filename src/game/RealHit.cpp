@@ -1170,7 +1170,7 @@ int CallDiveAsk(uintptr_t katana, uint64_t key, int reason) {
 
 // No C++ objects here (__try). The ask with no target spec, as the game's own D-pad presses
 // make it (the horse call: spec 0, DirectAsk.h); -1 if it threw, else its answer (0, 1).
-int CallPlainAsk(uintptr_t thing, uint64_t key, int reason) {
+int CallPlainAsk(uintptr_t thing, uint64_t key, int reason, uint8_t now = 1) {
     const uint64_t keys[1] = {key};
     struct {
         const uint64_t* keys;
@@ -1179,7 +1179,7 @@ int CallPlainAsk(uintptr_t thing, uint64_t key, int reason) {
     } list{keys, 1, 0};
     int answer = -1;
     __try {
-        answer = Function<DiveAskFn>(kSolo)(thing, &list, 1, reason, 0, int64_t{-1}) != 0;
+        answer = Function<DiveAskFn>(kSolo)(thing, &list, now, reason, 0, int64_t{-1}) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         answer = -1;
     }
@@ -2765,7 +2765,7 @@ void ServeDirectAsks(uintptr_t jin) {
             }
             for (int at = 0; at < 2; ++at) {
                 const int reason = da::ReasonAt(spec, at);
-                const int got = CallPlainAsk(thing, key, reason);
+                const int got = CallPlainAsk(thing, key, reason, spec.now);
                 if (got < 0) {
                     answer = da::Answer::Threw;
                     why = "the ask threw (the game's asks are off until it restarts)";
@@ -2782,13 +2782,13 @@ void ServeDirectAsks(uintptr_t jin) {
         }
         da::Box().Reply(action, answer);
         if (answer == da::Answer::Yes) {
-            Log("direct: %s asked by key %016llX on Jin's type-%d thing %llX, reason %d: the game "
+            Log("direct: %s asked by key %016llX on Jin's type-%d thing %llX, reason %d, now %d: the game "
                 "TOOK it (no %s)",
                 spec.name, static_cast<unsigned long long>(yesKey), spec.thing,
-                static_cast<unsigned long long>(thing), yesReason, spec.button);
+                static_cast<unsigned long long>(thing), yesReason, spec.now, spec.button);
         } else {
-            Log("direct: %s NOT taken (%s%s%s): %s instead", spec.name, da::AnswerName(answer),
-                why ? ": " : "", why ? why : "", spec.button);
+            Log("direct: %s NOT taken (%s%s%s; asked with now %d): %s instead", spec.name, da::AnswerName(answer),
+                why ? ": " : "", why ? why : "", spec.now, spec.button);
         }
     }
 }
