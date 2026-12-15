@@ -77,6 +77,36 @@ void TestWords() {
     p2.particleCamera = true;
     Check("SameWords sees particle_camera", !SameWords(p1, p2));
     Check("ParseSwitch keeps particles=1 its own", ParseSwitch(true, "on\nparticles=1\nparticle_camera=1\n").particles);
+    // fix/ns-soft-shadows: noise_hold=always / always_all, ss_shadows=.
+    const Words al = ParseWords(true, "on\nnoise_hold=always\n");
+    Check("noise_hold=always: the shadows' set, held always",
+          al.noiseHold == NoiseHold::Shadows && al.noiseAlways);
+    const Words aa = ParseWords(true, "NOISE_HOLD always_all\n");
+    Check("noise_hold=always_all", aa.noiseHold == NoiseHold::All && aa.noiseAlways);
+    const Words back = ParseWords(true, "noise_hold=always\nnoise_hold=1\n");
+    Check("noise_hold=1 after always: the plain word again",
+          back.noiseHold == NoiseHold::Shadows && !back.noiseAlways);
+    Check("noise_hold=0 after always: the game's",
+          !ParseWords(true, "noise_hold=always\nnoise_hold=0\n").noiseAlways);
+    Check("noise_hold=1 is not always", !ParseWords(true, "noise_hold=1\n").noiseAlways);
+    Check("noise_hold: a bad value leaves always", ParseWords(true, "noise_hold=always\nnoise_hold=x\n").noiseAlways);
+    Words n1, n2;
+    n1.noiseHold = n2.noiseHold = NoiseHold::Shadows;
+    n2.noiseAlways = true;
+    Check("SameWords sees always", !SameWords(n1, n2));
+    Check("word names", std::strcmp(NoiseHoldWord(NoiseHold::Shadows, true), "always") == 0 &&
+                            std::strcmp(NoiseHoldWord(NoiseHold::All, true), "always_all") == 0 &&
+                            std::strcmp(NoiseHoldWord(NoiseHold::Shadows, false), "shadows") == 0 &&
+                            std::strcmp(NoiseHoldWord(NoiseHold::Game, true), "0") == 0);
+    Check("ss_shadows: the game's by default", ParseWords(true, "on\n").ssShadows);
+    Check("ss_shadows: no file, the game's", ParseWords(false, "ss_shadows=0\n").ssShadows);
+    Check("ss_shadows=0", !ParseWords(true, "on\nSS_SHADOWS = 0 # drop\n").ssShadows);
+    Check("ss_shadows off, then 1", ParseWords(true, "ss_shadows off\nss_shadows=1\n").ssShadows);
+    Check("ss_shadows: a bad value leaves it", !ParseWords(true, "ss_shadows=0\nss_shadows=x\n").ssShadows);
+    Words s1, s2;
+    s2.ssShadows = false;
+    Check("SameWords sees ss_shadows", !SameWords(s1, s2));
+    Check("a longer key is not ss_shadows", ParseWords(true, "ss_shadows_x=0\n").ssShadows);
     const Settings s = ParseSwitch(true, "on fallback\nnoise_hold=all\nfog_still=1\n");
     Check("ParseSwitch still reads `on fallback`", s.mode == Mode::On && s.fallback);
 }
@@ -114,6 +144,22 @@ void TestNoise() {
     Check("noise_hold=all holds all three", all == 3);
     Check("noise_hold=0 holds none", game == 0);
     Check("the fog's site is the fog pass's", kNoiseSites[2].fog && kNoiseSites[2].load == kNoiseFog);
+
+    // fix/ns-soft-shadows: the plain word holds only without FSR per eye; always holds anyway.
+    Check("shadows, no per-eye history: held", HoldNow(NoiseHold::Shadows, false, false));
+    Check("shadows, FSR per eye: the game's", !HoldNow(NoiseHold::Shadows, false, true));
+    Check("all, FSR per eye: the game's", !HoldNow(NoiseHold::All, false, true));
+    Check("always, FSR per eye: held", HoldNow(NoiseHold::Shadows, true, true));
+    Check("always_all, FSR per eye: held", HoldNow(NoiseHold::All, true, true));
+    Check("0: never held", !HoldNow(NoiseHold::Game, true, false) && !HoldNow(NoiseHold::Game, false, false));
+    // ss_shadows: the check's answer.
+    Check("ss_shadows=1: the answer kept", SsAnswer(0x1234501, true, true) == 0x1234501);
+    Check("ss_shadows=0, no pairs: kept", SsAnswer(0x1234501, false, false) == 0x1234501);
+    Check("ss_shadows=0, pairs: al 0, the rest kept", SsAnswer(0x1234501, false, true) == 0x1234500);
+    Check("ss_shadows=0, pairs, al 0xFF: 0", SsAnswer(0xFF, false, true) == 0);
+    Check("AO names", std::strstr(AoName(4), "HBAO+") && std::strstr(AoName(1), "SSAO") &&
+                          std::strstr(AoName(3), "XeGTAO") && std::strcmp(AoName(0), "none") == 0 &&
+                          std::strcmp(AoName(9), "unknown") == 0);
 
     // Pairs run: the last second render this tick or the one before.
     Check("no second render yet: not held", !PairsRunning(100, 0, false));
@@ -221,6 +267,21 @@ void TestGame(const std::string& path) {
     Check("the step's system register changed: refused", !CheckParticleCamera(fetchCopy));
     flip(kParticleStep + 0x2E + 2);
     Check("put back: the particles' camera found", CheckParticleCamera(fetchCopy));
+    // fix/ns-soft-shadows: the screen-space shadows' check, its caller, the setting, the Off path.
+    Check("the exe: the screen-space shadows as written", p.ssShadows);
+    for (uint32_t at : {kSsCheckCall + 1,          // the caller calls something else
+                        kSsCheckCall + 6,          // mov rdx, rdi changed
+                        kSsCheckCall + 9,          // test al, al changed
+                        kSsPassCall + 1,           // the pass moved
+                        kSsCheckSettings + 3,      // another settings object
+                        kSsCheckSettings + 8,      // another getter
+                        kSsGetter + 2,             // the getter reads another field
+                        kSsOffTarget + 11}) {      // the Off path clears another texture
+        flip(at);
+        Check("a screen-space shadows byte changed: refused", !CheckSsShadows(fetchCopy));
+        flip(at);
+    }
+    Check("put back: the screen-space shadows found", CheckSsShadows(fetchCopy));
 }
 
 }  // namespace
