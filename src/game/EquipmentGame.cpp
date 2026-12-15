@@ -147,6 +147,16 @@ std::wstring FolderLocked() {
     return g_dir + modsave::kFolderName + L"\\" + id + L"\\" + kFolderName + L"\\";
 }
 
+// equip-loot: the other parts' files beside each record (Attach), g_mutex.
+constexpr int kMostAttachments = 4;
+Attachment g_attach[kMostAttachments];
+int g_attachCount = 0;
+
+std::wstring AttachmentPath(const std::wstring& folder, uint64_t key, const Attachment& a) {
+    const std::string k = KeyText(key);
+    return folder + std::wstring(k.begin(), k.end()) + a.ext;
+}
+
 void ReadIndexLocked(const std::wstring& folder) {
     if (g_indexRead || folder.empty()) return;
     g_indexRead = true;
@@ -168,6 +178,9 @@ void PruneLocked(const std::wstring& folder) {
     int removed = 0;
     for (const uint64_t key : ToPrune(files, g_index, kKeepNewest)) {
         removed += std::filesystem::remove(std::filesystem::path(folder + RecordName(key)), ec) ? 1 : 0;
+        for (int i = 0; i < g_attachCount; ++i) {  // equip-loot: its attachments with it
+            std::filesystem::remove(std::filesystem::path(AttachmentPath(folder, key, g_attach[i])), ec);
+        }
     }
     if (removed) Log("equipment: %d old records removed (the %zu newest kept, and every slot's own)", removed, kKeepNewest);
 }
@@ -211,6 +224,20 @@ void Saved(const std::string& slot, uint64_t key, uint64_t size) {
     Log("equipment: saved %s (key %s, %llu bytes)%s: %s", slot.c_str(), KeyText(key).c_str(),
         static_cast<unsigned long long>(size), g_seenTick ? "" : " before any play was seen (all not known)",
         Describe(r).c_str());
+    // equip-loot: the other parts' files beside it (the gear inventory).
+    for (int i = 0; i < g_attachCount; ++i) {
+        const Attachment& a = g_attach[i];
+        const std::string text = a.save ? a.save() : std::string();
+        if (text.empty()) continue;
+        const std::wstring at = AttachmentPath(folder, key, a);
+        if (WriteAtomic(std::filesystem::path(at), text, &why)) {
+            Log("equipment: saved %s's file for %s (key %s, %zu bytes)", a.name, slot.c_str(), KeyText(key).c_str(),
+                text.size());
+        } else {
+            Log("equipment: %s's file for %s (key %s) could NOT be written (%s)", a.name, slot.c_str(),
+                KeyText(key).c_str(), why.c_str());
+        }
+    }
     if (++g_savesSincePrune >= 25) {
         g_savesSincePrune = 0;
         PruneLocked(folder);
@@ -260,6 +287,14 @@ void Loaded(const std::string& slot, uint64_t key, uint64_t size) {
     g_pending.counts = found == Why::Record ? r.counts : std::vector<Count>{};
     g_pending.jinAtRead = g_lastJin;
     g_pending.loadsAtRead = g_lastLoads;
+    // equip-loot: the other parts' files for this save (none: they keep what they have).
+    for (int i = 0; i < g_attachCount; ++i) {
+        const Attachment& a = g_attach[i];
+        if (!a.load) continue;
+        std::string got;
+        const bool there = !folder.empty() && ReadText(std::filesystem::path(AttachmentPath(folder, key, a)), &got);
+        a.load(there ? &got : nullptr, mode == Mode::On, KeyText(key));
+    }
 }
 
 // --- SEH-guarded reads of the game's memory (no C++ objects here) --------------------------------
@@ -539,6 +574,14 @@ void ReadSwitch(const std::wstring& dir) {
     if (!WriteAtomic(std::filesystem::path(folder + kLiveFile), body, &why)) {
         Log("equipment: live.equip could not be written (%s)", why.c_str());
     }
+}
+
+bool Attach(const Attachment& a) {
+    std::lock_guard lock(g_mutex);
+    if (g_attachCount >= kMostAttachments || !a.ext || !*a.ext) return false;
+    g_attach[g_attachCount++] = a;
+    Log("equipment: %s's file is kept beside each save's record (<key>%ls)", a.name, a.ext);
+    return true;
 }
 
 SlotFeed SlotFeedNow() {

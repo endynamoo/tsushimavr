@@ -159,7 +159,8 @@ inline bool IsItemScreen(int screen) {
 
 // "Got: <name>": printable ASCII only (the font's), blanks run together, cut to kMostChars with
 // "..."; an empty or unprintable name is `fallback`.
-inline std::string BannerText(const std::string& name, const char* fallback = "new item") {
+// equip-loot: `prefix` another lead-in ("New: " for the mod's loot entering the inventory).
+inline std::string BannerText(const std::string& name, const char* fallback = "new item", const char* prefix = "Got: ") {
     std::string clean;
     bool blank = false;
     for (char ch : name) {
@@ -174,7 +175,7 @@ inline std::string BannerText(const std::string& name, const char* fallback = "n
         clean += ch;
     }
     if (clean.empty()) clean = fallback ? fallback : "new item";
-    std::string text = "Got: " + clean;
+    std::string text = (prefix ? prefix : "Got: ") + clean;
     if (static_cast<int>(text.size()) > kMostChars) {
         text.resize(static_cast<size_t>(kMostChars - 3));
         while (!text.empty() && text.back() == ' ') text.pop_back();
@@ -225,9 +226,9 @@ public:
     }
 
     // A name from elsewhere (an equipment system): its banner now.
-    Verdict NoteNamed(const std::string& name, uint64_t now) {
+    Verdict NoteNamed(const std::string& name, uint64_t now, const char* prefix = "Got: ") {
         Verdict v;
-        Give(&v, Source::Named, BannerText(name), now);
+        Give(&v, Source::Named, BannerText(name, "new item", prefix), now);
         return v;
     }
 

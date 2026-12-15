@@ -28,6 +28,7 @@ struct BladeSeen {
     bool taken = false;      // in Jin's hand now
     bool claimed = false;    // another gear pickup rides on it
     float at[3] = {};        // its handle (the world, cm)
+    int32_t type = 0;        // equip-loot: its game weapon type (the loot table's kept weapon)
 };
 
 enum class Look : uint8_t { GameBlade, Marker, Wait };

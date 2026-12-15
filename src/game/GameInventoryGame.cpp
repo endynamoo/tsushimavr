@@ -265,6 +265,7 @@ ingamemenu::PageContent Content() {
     in.jutsuPage = FirstPage({"Jutsu", "Jutsu loadout"});
     in.loadoutPage = FirstPage({"Loadout", "War table"});
     in.last = gear::LastMenuResult();
+    gear::MenuOnYou(&in.present, &in.onBack);  // equip-loot
     return eq::Build(st, in);
 }
 
@@ -274,9 +275,21 @@ bool Row(const std::string& id, std::string* status) {
     switch (a.what) {
         case eq::RowAsk::What::Go:
         case eq::RowAsk::What::Open:
-        case eq::RowAsk::What::Next: {
+        case eq::RowAsk::What::Next:
+        case eq::RowAsk::What::Sort: {
+            if (a.what == eq::RowAsk::What::Open) {
+                // equip-loot: opened: its "new" marker goes (the game's thread clears it).
+                gear::Inventory inv;
+                gear::Item item;
+                if (gear::MenuInventory(&inv) && eq::Find(inv, a.id, nullptr, nullptr, &item) && item.fresh) {
+                    gear::RequestFromMenu(gear::MenuAction::Seen, a.id);
+                }
+            }
             std::lock_guard lock(g_mu);
             eq::Navigate(&g_state, a);
+            if (a.what == eq::RowAsk::What::Sort) {
+                Log("inventory: the Equipment page sorts the inventory by %s", gear::SortName(g_state.sort));
+            }
             return true;
         }
         case eq::RowAsk::What::Link:
@@ -304,12 +317,12 @@ bool Row(const std::string& id, std::string* status) {
                 return false;
             }
             *status = std::string(what == gear::MenuAction::Wear ? "Putting it on..." : what == gear::MenuAction::Stash
-                                                                                          ? "Into the satchel..."
+                                                                                          ? "Into the inventory..."
                                                                                           : "Dropping it...");
             Log("inventory: the Equipment page asks to %s #%u (%s)", gear::MenuActionName(what), a.id,
-                slot != gear::Slot::Count ? "worn" : "in the satchel");
+                slot != gear::Slot::Count ? "worn" : "in the inventory");
             std::lock_guard lock(g_mu);
-            g_state.view = slot != gear::Slot::Count && what != gear::MenuAction::Wear ? eq::View::TakeOff : eq::View::Satchel;
+            g_state.view = slot != gear::Slot::Count && what != gear::MenuAction::Wear ? eq::View::TakeOff : eq::View::Inventory;
             g_state.id = 0;
             g_state.part = 0;
             return true;

@@ -42,8 +42,15 @@ std::vector<std::unique_ptr<Settings>> g_kept;  // control thread
 
 // Another part's buffs on top of the file's (SetExtra: the war table's upgrades and loadout).
 std::mutex g_extraMutex;
-Settings g_extra;                 // g_extraMutex
-std::string g_extraWho;           // g_extraMutex
+Settings g_extra;                 // g_extraMutex: every part's combined
+std::string g_extraWho;           // g_extraMutex: their names
+// equip-loot: each part's own (the war table's, your gear's), combined in the order first set.
+constexpr int kMostExtras = 4;
+struct Extra {
+    std::string who;
+    Settings s;
+};
+std::vector<Extra> g_extras;      // g_extraMutex
 std::atomic<uint32_t> g_extraGen{0};
 
 std::atomic<int> g_damageLines{0}, g_resolveLines{0}, g_statLines{0}, g_allLines{0};
@@ -231,8 +238,33 @@ void Start(const std::wstring& dir, bool safeMode) {
 
 void SetExtra(const Settings& extra, const std::string& who) {
     std::lock_guard lock(g_extraMutex);
-    g_extra = extra;
-    g_extraWho = who;
+    // equip-loot: kept per part, so the war table's and your gear's both count.
+    bool found = false;
+    for (size_t i = 0; i < g_extras.size(); ++i) {
+        if (g_extras[i].who != who) continue;
+        found = true;
+        if (extra.on) {
+            g_extras[i].s = extra;
+        } else {
+            g_extras.erase(g_extras.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        break;
+    }
+    if (!found && extra.on) {
+        if (static_cast<int>(g_extras.size()) >= kMostExtras) {
+            Log("%s: %s's buffs NOT kept: %d parts already give buffs", kTag, who.c_str(), kMostExtras);
+            return;
+        }
+        g_extras.push_back({who, extra});
+    }
+    Settings all;
+    std::string names;
+    for (const Extra& e : g_extras) {
+        all = Combine(e.s, all);  // all.on false at first: e's alone
+        names += (names.empty() ? "" : " and ") + e.who;
+    }
+    g_extra = all;
+    g_extraWho = names;
     g_extraGen.fetch_add(1, std::memory_order_relaxed);
 }
 

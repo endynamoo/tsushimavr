@@ -74,7 +74,7 @@ void TestRolls() {
             inRange = inRange && item.value >= r.low - 1e-6f && item.value <= r.high + 1e-6f;
             levelOk = levelOk && item.level >= kLeastLevel && item.level <= kMostLevel;
             perkOk = perkOk && !item.augment.empty() &&
-                     (item.kind == Kind::Armour ? item.stat == Stat::None && GameSlotOf(item.gearKind) >= 0
+                     (item.kind == Kind::Armour ? item.stat == Stat::Defence && GameSlotOf(item.gearKind) >= 0
                                                 : PerkFits(item.kind, item.stat));
         }
         const float rate = static_cast<float>(drops) / static_cast<float>(n);
@@ -83,8 +83,12 @@ void TestRolls() {
         Check("rolls: levels 1 to 120", levelOk);
         Check("rolls: a perk its kind may have, and an augment kind", perkOk);
         if (drops > 0) {
-            for (int i = 0; i < kKinds; ++i) {
-                Check("rolls: every kind drops", kinds[i] > drops / 5);
+            for (int i = 0; i < kKinds; ++i) {  // equip-loot: RollDrop rolls the legacy kinds only
+                if (kLegacyKinds & (1u << i)) {
+                    Check("rolls: every legacy kind drops", kinds[i] > drops / 5);
+                } else {
+                    Check("rolls: no kept weapon or charm from RollDrop (Loot.h's)", kinds[i] == 0);
+                }
             }
         }
         if (k == hk::Kind::Normal) {
@@ -253,7 +257,11 @@ void TestArmourSlots() {
     const float atTorso[3] = {20, 3, 125};
     Check("armour press: a chest piece at the chest is worn", Decide(Piece(1, 276), atTorso, p, &spot) == Release::Equip &&
                                                                   spot == Spot::Torso);
-    Check("armour press: a helmet there is not", Decide(Piece(2, 2), atTorso, p, &spot) == Release::Drop);
+    // equip-loot: not its slot, but close to the body: into the inventory; held out: it drops.
+    Check("armour press: a helmet there is not worn: kept", Decide(Piece(2, 2), atTorso, p, &spot) == Release::Stash &&
+                                                                 spot == Spot::Torso);
+    const float heldOut[3] = {70, 10, 125};
+    Check("armour press: held out at arm's length: it drops", Decide(Piece(2, 2), heldOut, p, &spot) == Release::Drop);
     const float atHead[3] = {12, 4, 170};
     Check("armour press: a helmet at the head is worn", Decide(Piece(2, 2), atHead, p, &spot) == Release::Equip &&
                                                             spot == Spot::Head);
@@ -497,14 +505,14 @@ void TestSlots() {
 void TestSatchel() {
     Inventory inv;
     for (int i = 0; i < kSatchelSize; ++i) {
-        Check("satchel: takes six", Stash(inv, Make(10 + i, Kind::SmokePouch, Rarity::Common, Stat::SmokeBombClipSize, 0)));
+        Check("satchel: takes 24", Stash(inv, Make(10 + i, Kind::SmokePouch, Rarity::Common, Stat::SmokeBombClipSize, 0)));
     }
-    Check("satchel: the seventh is refused", !Stash(inv, Make(30, Kind::Katana, Rarity::Rare, Stat::MeleeDamageScale, 0.1f)));
-    Check("satchel: still six", inv.satchel.size() == 6);
+    Check("satchel: the 25th is refused", !Stash(inv, Make(90, Kind::Katana, Rarity::Rare, Stat::MeleeDamageScale, 0.1f)));
+    Check("satchel: still 24", inv.satchel.size() == 24 && kSatchelSize == 24);
     Check("satchel: nothing invalid goes in", !Stash(inv, Item{}));
     Item out;
-    Check("satchel: the last in is the first out", TakeOut(inv, &out) && out.id == 15);
-    Check("satchel: then room again", Stash(inv, Make(31, Kind::Katana, Rarity::Rare, Stat::MeleeDamageScale, 0.1f)));
+    Check("satchel: the last in is the first out", TakeOut(inv, &out) && out.id == static_cast<uint32_t>(10 + kSatchelSize - 1));
+    Check("satchel: then room again", Stash(inv, Make(91, Kind::Katana, Rarity::Rare, Stat::MeleeDamageScale, 0.1f)));
     while (TakeOut(inv, &out)) {
     }
     Check("satchel: empty takes nothing", !TakeOut(inv, &out) && inv.satchel.empty());
@@ -697,8 +705,164 @@ void TestLook() {
 
 }  // namespace
 
+// equip-loot (docs/EQUIPMENT-LOOT.md): the new kinds and slots, the equip rules, the stats, the
+// sort and the "new" marks, the save's round trip of the new fields.
+Item Kept(uint32_t id, int32_t type, Stat stat, float value, Rarity r = Rarity::Rare) {
+    Item item = Make(id, Kind::Taken, r, stat, value);
+    item.type = type;
+    item.name = "enemy's spear";
+    item.augment = "Taken";
+    return item;
+}
+Item Charm(uint32_t id, Stat stat, float value, Rarity r = Rarity::Rare) {
+    Item item = Make(id, Kind::Charm, r, stat, value);
+    item.name = "Iron charm";
+    item.augment = "Charm";
+    return item;
+}
+
+void TestEquipLoot() {
+    // Slots.
+    Inventory inv;
+    Item old;
+    Check("loot slots: a kept weapon goes on the back", SlotOfItem(Kept(1, 15, Stat::TakenHit, 0.1f)) == Slot::Back);
+    Item typeless = Kept(2, 0, Stat::TakenHit, 0.1f);
+    Check("loot slots: a kept weapon with no type is not worn",
+          SlotOfItem(typeless) == Slot::Count && Refusal(typeless, -1) != nullptr);
+    Equip(inv, Charm(3, Stat::Defence, 0.1f), &old);
+    Equip(inv, Charm(4, Stat::Defence, 0.05f), &old);
+    Equip(inv, Charm(5, Stat::ResolveGain, 0.2f), &old);
+    Check("loot slots: three charms fill the three slots", !old.Valid() && inv.In(Slot::Charm1).id == 3 &&
+                                                               inv.In(Slot::Charm2).id == 4 && inv.In(Slot::Charm3).id == 5);
+    Check("loot slots: a fourth goes to the first", SlotFor(inv, Charm(6, Stat::Defence, 0.1f)) == Slot::Charm1);
+    Equip(inv, Charm(6, Stat::Defence, 0.1f), &old);
+    Check("loot slots: and gives back the first", old.id == 3 && inv.In(Slot::Charm1).id == 6);
+    Check("loot slots: a charm fits any charm slot, nothing else",
+          FitsSlot(Charm(7, Stat::Defence, 0.1f), Slot::Charm3) && !FitsSlot(Charm(7, Stat::Defence, 0.1f), Slot::Back));
+    Check("loot slots: a perk the kind may have", PerkFits(Kind::Charm, Stat::TakenLight) &&
+                                                      !PerkFits(Kind::Charm, Stat::KunaiClipSize) &&
+                                                      PerkFits(Kind::Taken, Stat::TakenHit) &&
+                                                      !PerkFits(Kind::Taken, Stat::Defence) &&
+                                                      PerkFits(Kind::Armour, Stat::Defence));
+
+    // The kept weapon's rule: on the back only with one of its type on you.
+    const Item spear = Kept(8, 15, Stat::TakenHit, 0.1f);
+    const int32_t none[1] = {0};
+    const int32_t held[2] = {8, 15};
+    Check("loot rule: none on you: refused", TakenRefusal(spear, none, 0) != nullptr &&
+                                                 TakenRefusal(spear, nullptr, 0) != nullptr);
+    Check("loot rule: another type on you: refused", TakenRefusal(spear, held, 1) != nullptr);
+    Check("loot rule: its type on you: it may", TakenRefusal(spear, held, 2) == nullptr);
+    Check("loot rule: not a kept weapon: no say", TakenRefusal(Charm(9, Stat::Defence, 0.1f), none, 0) == nullptr);
+
+    // Stats.
+    Inventory st;
+    Equip(st, Make(10, Kind::Katana, Rarity::Rare, Stat::MeleeDamageScale, 0.1f), &old);
+    Item helm = Piece(11, 2);
+    helm.stat = Stat::Defence;
+    helm.value = 0.1f;
+    Equip(st, helm, &old);
+    Equip(st, Charm(12, Stat::Defence, 0.15f), &old);
+    Equip(st, Charm(13, Stat::MeleeDamageScale, 0.05f), &old);
+    Equip(st, Charm(14, Stat::TakenLight, 0.2f), &old);
+    Totals t = TotalsOf(st);
+    Check("loot stats: the katana's own perk is left out", std::fabs(t.melee - 0.05f) < 1e-6f);
+    Check("loot stats: armour and charm Defence add", std::fabs(t.defence - 0.25f) < 1e-6f &&
+                                                          std::fabs(DamageTakenScale(t) - 0.75f) < 1e-6f);
+    Check("loot stats: damage taken never under x0.5", [] {
+        Totals big;
+        big.defence = 0.9f;
+        return DamageTakenScale(big) == kLeastTakenScale;
+    }());
+    Check("loot stats: Resolve", ResolveScale(t) == 1.0f);
+    Check("loot stats: the charms' floor on top", std::fabs(CharmFloorScale(t, tsv::hitskill::Kind::Normal) - 1.05f) < 1e-6f);
+    float hit = 0.0f, mass = 0.0f;
+    TakenScales(st, 15, &hit, &mass);
+    Check("loot stats: a charm lightens every taken weapon", hit == 1.0f && std::fabs(mass - 0.8f) < 1e-6f);
+    Equip(st, Kept(15, 15, Stat::TakenHit, 0.12f), &old);
+    TakenScales(st, 15, &hit, &mass);
+    Check("loot stats: the back's kept weapon on its own type", std::fabs(hit - 1.12f) < 1e-6f);
+    TakenScales(st, 16, &hit, &mass);
+    Check("loot stats: not on another type", hit == 1.0f && std::fabs(mass - 0.8f) < 1e-6f);
+    Check("loot stats: the back's left out of the totals", TotalsOf(st).takenHit == 0.0f);
+
+    // The inventory: sort, new marks, kept types.
+    Inventory bag;
+    Stash(bag, Make(20, Kind::Katana, Rarity::Common, Stat::MeleeDamageScale, 0.03f));
+    Item rare = Charm(21, Stat::Defence, 0.1f, Rarity::Epic);
+    rare.fresh = true;
+    Stash(bag, rare);
+    Stash(bag, Make(22, Kind::KunaiPouch, Rarity::Rare, Stat::KunaiClipSize, 1));
+    Stash(bag, Kept(23, 33, Stat::TakenHit, 0.1f, Rarity::Legendary));
+    std::vector<int> o = SortedSatchel(bag, SortBy::Newest);
+    Check("loot sort: newest: the new one first, then the last in", o.size() == 4 && o[0] == 1 && o[1] == 3 &&
+                                                                         o[2] == 2 && o[3] == 0);
+    o = SortedSatchel(bag, SortBy::Rarity);
+    Check("loot sort: by rarity, the best first", o[0] == 3 && o[1] == 1 && o[2] == 2 && o[3] == 0);
+    o = SortedSatchel(bag, SortBy::Slot);
+    Check("loot sort: by slot (katana, pouch, back, charm)", o[0] == 0 && o[1] == 2 && o[2] == 3 && o[3] == 1);
+    Check("loot new: counted", FreshCount(bag) == 1);
+    Check("loot new: opened, no longer new", MarkSeen(bag, 21) && FreshCount(bag) == 0 && !MarkSeen(bag, 21));
+    Check("loot kept: has a mace, not a spear", HasTaken(bag, 33) && !HasTaken(bag, 15));
+
+    // The save: the new fields round trip; a kept weapon with no type is left out.
+    Inventory save;
+    save.nextId = 40;
+    Equip(save, Kept(30, 16, Stat::TakenLight, 0.2f), &old);
+    Item c = Charm(31, Stat::ResolveGain, 0.15f);  // in Rare's range (values are clamped to it)
+    save.equipped[static_cast<int>(Slot::Charm2)] = c;
+    Item armour = Piece(32, 276);
+    armour.stat = Stat::Defence;
+    armour.value = 0.03f;  // in Common's range
+    armour.fresh = true;
+    armour.source = static_cast<uint8_t>(Source::Own);
+    Stash(save, armour);
+    Item k = Kept(33, 33, Stat::TakenHit, 0.1f);
+    k.source = static_cast<uint8_t>(Source::Taken);
+    Stash(save, k);
+    const std::string json = ToJson(save);
+    Inventory back;
+    std::string error;
+    int skipped = -1;
+    Check("loot save: reads back", FromJson(json, &back, &error, &skipped) && skipped == 0);
+    Check("loot save: the back slot's kept weapon and its type", back.In(Slot::Back).id == 30 &&
+                                                                     back.In(Slot::Back).type == 16 &&
+                                                                     back.In(Slot::Back).stat == Stat::TakenLight);
+    Check("loot save: a charm in the second charm slot", back.In(Slot::Charm2).id == 31 &&
+                                                             back.In(Slot::Charm2).stat == Stat::ResolveGain &&
+                                                             std::fabs(back.In(Slot::Charm2).value - 0.15f) < 1e-4f);
+    Check("loot save: armour's Defence, new, own", back.satchel.size() == 2 && back.satchel[0].stat == Stat::Defence &&
+                                                       std::fabs(back.satchel[0].value - 0.03f) < 1e-4f &&
+                                                       back.satchel[0].fresh &&
+                                                       SourceOfItem(back.satchel[0]) == Source::Own);
+    Check("loot save: the kept one's source", SourceOfItem(back.satchel[1]) == Source::Taken && !back.satchel[1].fresh &&
+                                                  back.satchel[1].type == 33);
+    std::string broken = json;
+    const size_t at = broken.find("\"type\": 33");
+    if (at != std::string::npos) broken.replace(at, 10, "\"type\": 0");
+    Check("loot save: a kept weapon with no type is left out", FromJson(broken, &back, &error, &skipped) &&
+                                                                   skipped >= 1 && back.satchel.size() == 1);
+    // A file from before (no source, no new, armour with no perks) reads as dropped, seen.
+    const std::string before =
+        "{ \"version\": 1, \"next_id\": 3, \"equipped\": { \"chest\": 1 }, \"satchel\": [ 2 ], \"items\": [\n"
+        "  { \"id\": 1, \"kind\": \"armour\", \"augment\": \"ChestSakai\", \"name\": \"x\", \"rarity\": \"Common\", "
+        "\"level\": 20, \"gear_kind\": 276, \"perks\": [] },\n"
+        "  { \"id\": 2, \"kind\": \"katana\", \"augment\": \"MeleeStone\", \"name\": \"\", \"rarity\": \"Rare\", "
+        "\"level\": 40, \"perks\": [ { \"stat\": \"MeleeDamageScale\", \"value\": 0.09 } ] } ] }";
+    Check("loot save: a file from before reads", FromJson(before, &back, &error, &skipped) && skipped == 0 &&
+                                                     back.In(Slot::Chest).id == 1 &&
+                                                     back.In(Slot::Chest).stat == Stat::None &&
+                                                     back.satchel.size() == 1 && !back.satchel[0].fresh &&
+                                                     SourceOfItem(back.satchel[0]) == Source::Dropped);
+    Check("loot names: the page's", DisplayName(Kept(1, 15, Stat::TakenHit, 0.1f)) == "Rare enemy's spear" &&
+                                        DisplayName(Charm(1, Stat::Defence, 0.1f)) == "Rare Iron charm" &&
+                                        DisplayName(Make(1, Kind::KunaiPouch, Rarity::Common, Stat::KunaiClipSize, 1)) ==
+                                            "Common kunai pouch");
+}
+
 int main() {
     TestSwitch();
+    TestEquipLoot();
     TestArmourRolls();
     TestArmourSlots();
     TestArmourLook();

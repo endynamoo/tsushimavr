@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "game/Gear.h"
 #include "render/GadgetMeshData.h"
@@ -33,7 +34,9 @@ class Feature;
 //            place on the right chest), a katana at the katana's hilt or the left hip. The old
 //            one drops at Jin's feet. A pouch for a gadget Jin has not unlocked is refused (a
 //            bump; it drops)
-//   stash    let go at the satchel on the right hip (6 items); full: a bump, it drops. A grip
+//   stash    let go at the satchel on the right hip, or (equip-loot) within 40 cm of the chest
+//            when not at its slot: into the inventory (24 pieces; docs/EQUIPMENT-LOOT.md), "New:
+//            <item>" on the banner the first time; full: a bump, it drops. A grip
 //            pressed there with an empty hand takes the last one out
 //   effects  the katana's perk times the hits-to-kill floor (RealHit StrikeFloor); a pouch's clip
 //            perk on Jin's count (equip fills it; the setter keeps it, ClampCount)
@@ -107,6 +110,11 @@ void TakeByPull(int side, uint32_t id);
 // `kind` (1: none, or gear off). Logs when it is not 1.
 float FloorScale(hitskill::Kind kind);
 
+// equip-loot (docs/EQUIPMENT-LOOT.md 1): a taken weapon of game type `type` coming into the hand
+// (ForeignWeaponGame AskTake): its hit share x`*hit` and weight x`*mass` from the worn charms and
+// the Back slot's kept weapon of that type. 1 and 1 with gear off. Any thread.
+void TakenScale(int32_t type, float* hit, float* mass);
+
 // The VR menu's body in the Legends Samurai's Ash armour (docs/ARMOUR.md 2; the menu character
 // is a Legends Samurai, the owner 2026-12-09), display only on `actor` (the menu's own body):
 // ChestSamurai with the Ash's cosmetic (gear.txt cosmetic:WarriorDamage01=<id>, found by
@@ -133,10 +141,14 @@ bool MenuInventory(Inventory* out);
 // the satchel), Drop (worn or in the satchel, at the feet). False: gear.txt off, or the queue is
 // full. Each result is logged ("gear: ... from the VR menu"), ticked on the right hand, and kept
 // for the page (LastMenuResult).
-enum class MenuAction : uint8_t { Wear, Stash, Drop };
+// equip-loot: Seen clears piece `id`'s "new" marker (it was opened on the page).
+enum class MenuAction : uint8_t { Wear, Stash, Drop, Seen };
 const char* MenuActionName(MenuAction a);
 bool RequestFromMenu(MenuAction what, uint32_t id);
 std::string LastMenuResult();
+// equip-loot: for the page, the game weapon types on you now (held or slung) and the back slot's
+// weapon by name ("" none), as of the last image. Any thread.
+void MenuOnYou(std::vector<int32_t>* present, std::string* onBack);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2,
 // P3): gear.txt's read, and its install.
