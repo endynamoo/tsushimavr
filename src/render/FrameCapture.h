@@ -5,6 +5,7 @@
 #include "game/CameraMath.h"
 #include "game/WeaponFinder.h"
 #include "render/GadgetMeshData.h"
+#include "render/FgShadowHold.h"
 #include "render/GlowMath.h"
 #include "render/PairPick.h"
 #include "render/FlameMath.h"
@@ -47,6 +48,9 @@ struct RenderedView {
     bool cameraKnown = false;
     float camera[16] = {};
     int64_t cameraQpc = 0;
+    // game_fg.txt shadow_hold= (render/FgShadowHold.h): his feet, head and hands and the sun's
+    // direction as this image is drawn, for the patch of his shadow in the eye's made frame.
+    fgshadow::Caster caster;
 };
 
 struct Frame {

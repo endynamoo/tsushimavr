@@ -51,6 +51,7 @@
 #include <cstdint>
 #include <string>
 
+#include "render/FgShadowHold.h"
 #include "render/FrameGenPolicy.h"
 #include "render/FsrFrameGen.h"
 
@@ -68,6 +69,10 @@ struct Settings {
     // work) but not shown in these eyes, which show their real images only. Bit 0 the left eye,
     // bit 1 the right: real_only=1 (both, yes), left, right; 0 (none, no) as the game's.
     int realOnly = 0;
+    // shadow_hold= (2026-12-15, live; render/FgShadowHold.h): in each made frame, the patch where his
+    // shadow is comes from the newer real image (his shadow has no motion vectors, so AMD's made
+    // frame moves it with the ground: it went back and forth). shadow_hold=0 makes them as AMD does.
+    bool shadowHold = true;
 };
 
 inline constexpr int kRealOnlyLeft = 1;
@@ -113,6 +118,38 @@ inline const char* RealOnlyName(int mask) {
 // Whether `eye` (0 left, 1 right) shows its made frame, given that it was made.
 inline bool ShowMade(int mask, int eye) { return (mask & (eye ? kRealOnlyRight : kRealOnlyLeft)) == 0; }
 
+// shadow_hold=: the last line that says it wins ('#' comments, `shadow_hold=x` or `shadow_hold x`, any
+// case); 0, no, off, none turn it away, 1, yes, on keep it; a value not known leaves it (kept).
+inline bool ParseShadowHold(const std::string& text) {
+    bool hold = true;
+    size_t at = 0;
+    static const char kKey[] = "shadow_hold";
+    const size_t keyLength = sizeof(kKey) - 1;
+    while (at <= text.size()) {
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        for (char& c : line) c = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+        const size_t first = line.find_first_not_of(" \t");
+        if (first != std::string::npos && line.compare(first, keyLength, kKey) == 0) {
+            size_t v = first + keyLength;
+            if (v < line.size() && line[v] != ' ' && line[v] != '\t' && line[v] != '=') v = std::string::npos;
+            if (v != std::string::npos) {
+                v = line.find_first_not_of(" \t=", v);
+                std::string value = v == std::string::npos ? "" : line.substr(v);
+                value.resize(value.find_last_not_of(" \t") + 1);
+                if (value == "1" || value == "yes" || value == "on") hold = true;
+                else if (value == "0" || value == "no" || value == "off" || value == "none") hold = false;
+            }
+        }
+        if (end == text.size()) break;
+    }
+    return hold;
+}
+
 inline Settings Parse(bool there, const std::string& text) {
     const fsrfg::Settings words = fsrfg::Parse(there, text);
     Settings s;
@@ -120,6 +157,7 @@ inline Settings Parse(bool there, const std::string& text) {
     s.debug = words.debug;
     s.debugView = words.debugView;
     s.realOnly = there ? ParseRealOnly(text) : 0;
+    s.shadowHold = there ? ParseShadowHold(text) : true;
     return s;
 }
 
@@ -303,6 +341,14 @@ private:
 // the eye's next generation starts over (reset).
 
 inline constexpr uint32_t kRing = 4;
+
+// One eye image as the capture knows it (capture::RenderedView's part the shadow hold needs).
+struct Image {
+    bool cameraKnown = false;
+    float camera[16] = {};  // rows forward, left, up, position (cm)
+    float tanH = 0.0f, tanV = 0.0f;
+    fgshadow::Caster caster;
+};
 
 enum class EntryState : uint8_t { Free, Recorded, Submitted };
 

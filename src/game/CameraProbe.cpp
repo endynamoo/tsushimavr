@@ -19477,6 +19477,50 @@ bool GameLightToward(float toward[3]) {
     return got;
 }
 
+// game_fg.txt shadow_hold= (render/FgShadowHold.h): the direction toward the game's sun or moon,
+// whatever game_depth.txt's light= says (the places checked once, as GameLightToward's).
+bool SunToward(float toward[3]) {
+    static int places = -1;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (places < 0) {
+        places = SceneLightBytesSame(base + scenelight::kStore, scenelight::kStoreBytes,
+                                     sizeof(scenelight::kStoreBytes)) &&
+                         SceneLightBytesSame(base + scenelight::kStateLoad, scenelight::kStateLoadBytes,
+                                             sizeof(scenelight::kStateLoadBytes))
+                     ? 1
+                     : 0;
+        Log("game fg: shadow hold: the game's sun (+0x%llX +0x%zX) %s",
+            static_cast<unsigned long long>(scenelight::kState), scenelight::kDirectionalAt,
+            places ? "found: his shadow's patch follows the game's sun or moon"
+                   : "NOT found (this build's bytes differ): no patch over his shadow in the made frames");
+    }
+    if (!places) return false;
+    float raw[3] = {};
+    return SceneLightRaw(base + scenelight::kState + scenelight::kDirectionalAt, raw) &&
+           scenelight::Toward(raw, toward);
+}
+
+// His feet, head and hands and the sun for one image (on foot only: `onFoot`).
+fgshadow::Caster FgShadowCaster(bool onFoot, const float root[3], const float centre[16]) {
+    fgshadow::Caster c;
+    if (!onFoot) return c;
+    c.sunKnown = SunToward(c.sun);
+    for (int i = 0; i < 3; ++i) {
+        c.root[i] = root[i];
+        c.head[i] = centre[12 + i];
+    }
+    proxy::InputSnapshot snapshot{};
+    if (proxy::LatestSnapshot(&snapshot)) {
+        for (int i = 0; i < 3; ++i) c.hips[i] = snapshot.anchor.hips[i];
+        for (int h = 0; h < 2; ++h) {
+            c.handKnown[h] = snapshot.gripValid[h];
+            for (int i = 0; i < 3; ++i) c.hand[h][i] = snapshot.gripWorld[h].position[i];
+        }
+    }
+    c.known = true;
+    return c;
+}
+
 // The mesh for a torso gadget, or -1 (the ones without a place on him have none).
 int MeshShape(torsogadgets::Item item) {
     switch (item) {
@@ -23342,6 +23386,11 @@ void OnSetPose(SafetyHookContext& ctx) {
         rendered.cameraKnown = true;
         std::memcpy(rendered.camera, t_pose, sizeof(rendered.camera));
         rendered.cameraQpc = cameraTime.QuadPart;
+        // game_fg.txt shadow_hold= (render/FgShadowHold.h): where he and the sun are for this image.
+        {
+            TSV_PERF("hub: fg shadow caster");  // perf/game-thread
+            rendered.caster = FgShadowCaster(bodyHero && HeroRiding() != 1, heroRoot, centre);
+        }
         {
             TSV_PERF("hub: overlays (glow, meshes, sparks, flame)");  // perf/game-thread
             // With the very camera that this image is drawn with. The right eye's image
