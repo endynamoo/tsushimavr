@@ -86,6 +86,17 @@ inline constexpr int kMostThings = 64;
 
 // --- enemy_weapons.txt ---------------------------------------------------------------------------
 
+// `grip forward|reverse|auto` (2026-12-15): the grip a taken weapon comes into the hand with
+// when the hand's lie does not snap it (a force pull, a hand across the handle). forward (the
+// default): the forward grip, the blade up from the thumb's side along its own axis; reverse: the
+// reverse grip; auto: as before, the grip this hand last held any blade with (the tanto's reverse
+// made pulled swords come upside down, bout of 2026-12-15 07:53). A hand that meets the handle
+// clearly one way still snaps to that grip (Weapon.h DecideGrip), in every mode.
+enum class GripDefault : uint8_t { Forward, Reverse, Auto };
+inline const char* GripDefaultName(GripDefault g) {
+    return g == GripDefault::Reverse ? "reverse" : g == GripDefault::Auto ? "auto" : "forward";
+}
+
 struct Switch {
     bool on = false;
     bool pull = false;
@@ -103,6 +114,7 @@ struct Switch {
     float turn = 0.0f;      // degrees round its Z in the hand
     float slide = 0.0f;     // cm along its Z: the hand's place on its handle
     float damage = 0.0f;    // of the katana's hit; 0: the class's own
+    GripDefault grip = GripDefault::Forward;
     bool operator==(const Switch&) const = default;
 };
 inline constexpr int kMostFollowed = 16;
@@ -135,6 +147,17 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
             const size_t back = at;
             if (deathprobe::NextWord(text, &at, &value) && (value == "low" || value == "high")) {
                 s.poleHeadLow = value == "low";
+            } else {
+                at = back;
+            }
+        }
+        else if (word == "grip") {
+            const size_t back = at;
+            if (deathprobe::NextWord(text, &at, &value) &&
+                (value == "forward" || value == "reverse" || value == "auto")) {
+                s.grip = value == "reverse" ? GripDefault::Reverse
+                         : value == "auto"  ? GripDefault::Auto
+                                            : GripDefault::Forward;
             } else {
                 at = back;
             }
@@ -172,7 +195,7 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                              "%.0f s, every %.1f s), at most %d; a grip at a dead swordsman's sword%s or a "
                              "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
                              "damage %s%.2f)%s%s; a dropped one kept %.0f s after the death (keep; 0: the "
-                             "game's own time)",
+                             "game's own time); grip %s (unless the hand meets the handle clearly the other way)",
                              s.range / 100.0f, s.watch, s.every, s.most,
                              !s.poles ? " (nopoles: no poles)"
                              : s.poleHeadLow ? " or spearman's pole (both hands steer it; pole_head low: its head at its box's low end)"
@@ -182,7 +205,7 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                                      : "; noheavy: no maces or heavy axes",
                              s.shields ? "; a shield too, held in a hand to guard that side"
                                        : "; noshields: no shields",
-                             s.keep);
+                             s.keep, GripDefaultName(s.grip));
     }
     return n + std::snprintf(out, size,
                          "ON (read only): the weapons of enemies dying within %.0f m, followed for "

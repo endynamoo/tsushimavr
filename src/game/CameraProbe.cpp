@@ -7663,7 +7663,8 @@ LentThings GatherLent(const float jin[3]) {
         }
         const int at = t.count++;
         t.loose[at] = l;
-        t.defs[at] = weapon::LentBladeObject(foreignweapon::NameOf(l.type), foreignweapon::LitOf(l.type));
+        t.defs[at] = weapon::LentBladeObject(foreignweapon::NameOf(l.type, l.high - l.low),
+                                             foreignweapon::LitOf(l.type, l.high - l.low));
         float f[16];
         if (foreignweapon::Unscaled(l.frame, f) && l.high > l.low) {
             for (int k = 0; k < 3; ++k) {
@@ -7727,24 +7728,28 @@ void TakeLent(int side, const enemyweapons::Loose& l, float distance, const floa
             foreignweapon::FlipPoint(true, game, palmLocal);
         }
     }
+    // The grip (ForeignWeapon.h ChooseGrip, 2026-12-15): enemy_weapons.txt `grip` (forward by
+    // default) unless the hand meets the handle clearly the other way, or this weapon's own last
+    // grip; `grip auto` falls back on this hand's last blade grip, as before.
     weapon::Grip own = weapon::Grip::Forward;
     const bool weaponTaken = lentGrips.Find(l.weapon, &own);
     const int handGrip = g_handLastGrip[side == 0 ? 0 : 1].load(std::memory_order_relaxed);
-    const weapon::Grip last = weapon::LastGripFor(weaponTaken, own, handGrip >= 0,
-                                                  static_cast<weapon::Grip>(handGrip < 0 ? 0 : handGrip),
-                                                  f.ok ? f.def.defaultGrip : weapon::Grip::Forward);
     const weapon::AnchorPick anchor = f.ok ? weapon::PickAnchor(f.def, palmKnown ? palmLocal : nullptr)
                                            : weapon::AnchorPick{};
     // Met: the press was within its meet reach (the pull's distance), as before.
     const bool met = f.ok && distance <= f.def.meetReach;
-    weapon::GripWhy why = weapon::GripWhy::Unknown;
-    const weapon::Grip held = f.ok ? weapon::DecideGrip(f.def, along, met, last, &why) : last;
-    Log("pull: the %s grip takes enemy weapon %llX (type %d, %s, %.0f cm): %s grip (%s, along %.2f; "
-        "its last grip %s, %s)",
+    const foreignweapon::TakeGrip chosen =
+        foreignweapon::ChooseGrip(f.def, sw.grip, along, met && f.ok, weaponTaken, own, handGrip >= 0,
+                                  static_cast<weapon::Grip>(handGrip < 0 ? 0 : handGrip));
+    const weapon::Grip held = f.ok ? chosen.grip : weapon::Grip::Forward;
+    char traits[400];
+    foreignweapon::DescribeTraits(f, traits, sizeof(traits));
+    Log("pull: the %s grip takes enemy weapon %llX (type %d, %s, %.0f cm box, from %.0f cm): %s grip (%s, along "
+        "%.2f; it falls back on %s: %s); %s",
         dualwield::SideName(side), static_cast<unsigned long long>(l.weapon), l.type,
-        enemyweapons::TypeName(l.type), distance, held == weapon::Grip::Reverse ? "reverse" : "forward",
-        weapon::GripWhyName(why), along, last == weapon::Grip::Reverse ? "reverse" : "forward",
-        weaponTaken ? "this weapon's own" : handGrip >= 0 ? "this hand's last blade grip" : "its class's default");
+        enemyweapons::TypeName(l.type), l.high - l.low, distance,
+        held == weapon::Grip::Reverse ? "reverse" : "forward", weapon::GripWhyName(chosen.why), along,
+        chosen.last == weapon::Grip::Reverse ? "reverse" : "forward", chosen.lastFrom, traits);
     const float holdAt = anchor.index >= 0 && met ? anchor.along : NAN;
     if (anchor.index >= 0) {
         Log("grab: %s anchor %s at %.1f cm along it (%s; the palm %.1f cm off it; its handle %.1f to %.1f cm)",

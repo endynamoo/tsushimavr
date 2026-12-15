@@ -115,39 +115,75 @@ struct ClassSpec {
     // The collision layer (CollisionLayer.h C4): a heavy's head, how thick round its axis (cm; 0:
     // the blade's radius). A shield's face is `radius` each way of its axis.
     float headRadius = 0.0f;
+    // Its traits (2026-12-15, the owner: "big brute swords are grabbed upside down ... And it was
+    // missing the 2-hand trait, so it's not inheriting the right class"):
+    //   twoHand: both hands steer it (Weapon.h steersWithBoth: the line through both palms, the
+    //     weight shared, real hits as two hands), as a pole is; false: one hand only.
+    //   minLength: a row for the type only from this box length on (cm; 0: any), so one game type
+    //     in two sizes gets two classes (the elite sword 49: 91 cm, and the brutes' 135 cm one).
+    //   cls: its weapon class (null: by its kind, kForeignClass for a sword).
+    bool twoHand = false;
+    float minLength = 0.0f;
+    const weapon::WeaponClass* cls = nullptr;
 };
+inline constexpr weapon::WeaponClass kForeignClass{"an enemy's sword", false};
+inline constexpr weapon::WeaponClass kGreatswordClass{"an enemy's greatsword", false};
+inline constexpr weapon::WeaponClass kPoleClass{"an enemy's pole", false};
+inline constexpr weapon::WeaponClass kHeavyClass{"an enemy's heavy weapon", false};
+inline constexpr weapon::WeaponClass kShieldClass{"an enemy's shield", false};
+// A row with its traits set.
+constexpr ClassSpec WithTraits(ClassSpec c, bool twoHand, float minLength = 0.0f,
+                               const weapon::WeaponClass* cls = nullptr) {
+    c.twoHand = twoHand;
+    c.minLength = minLength;
+    c.cls = cls;
+    return c;
+}
+constexpr ClassSpec TwoHanded(ClassSpec c) { return WithTraits(c, true); }
+// The elite sword (type 49) from this length on is the brutes' greatsword (bout of 2026-12-14
+// 15:09:40: `type 49 (elite sword, sword), box -27..108 along its blade (135 cm long)`, drawn in
+// joint 632 at its origin, its X along the hand's, as the 91 cm one: the same axes as a saber's,
+// its blade along +Z from the fist).
+inline constexpr float kGreatswordLeast = 115.0f;
 // Every pole's haft: a blunt shove (research 2.1: "the haft 0.4 (no blood)").
 inline constexpr float kHaftShare = 0.4f;
 inline constexpr float kPoleMeetReach = 25.0f;  // cm (research P1: `meetReach` 25 cm)
 inline constexpr float kButtRoom = 10.0f;       // cm of the butt end no hand holds
 inline constexpr ClassSpec kClasses[] = {
-    {7, "an enemy's katana", "enemy's katana", 1.0f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f, 1.0f},
+    // The katana and the elite sword are two-handed blades (as Jin's katana is); the sabers one-handed.
+    TwoHanded({7, "an enemy's katana", "enemy's katana", 1.0f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f,
+               1.0f}),
     {8, "an enemy's saber", "enemy's saber", 0.9f, 0.9f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f, 1.0f},
     {9, "an enemy's saber", "enemy's saber", 0.9f, 0.9f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f, 15.0f, 1.0f},
-    {49, "an enemy's elite sword", "enemy's elite sword", 1.0f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward, 0.2f,
-     15.0f, 1.0f},
+    TwoHanded({49, "an enemy's elite sword", "enemy's elite sword", 1.0f, 1.0f, 8.0f, -14.0f, weapon::Grip::Forward,
+               0.2f, 15.0f, 1.0f}),
+    // The brutes' greatsword (an odachi's size: 135 cm, a long handle, -27 cm below the fist):
+    // two-handed, heavier (about 2 kg against the katana's 1.1), a heavier cut, thrown less far.
+    WithTraits({49, "an enemy's greatsword", "enemy's greatsword", 1.3f, 1.8f, 8.0f, -14.0f, weapon::Grip::Forward,
+                0.2f, 15.0f, 0.7f},
+               true, kGreatswordLeast, &kGreatswordClass),
     // The poles (P1): forward grip only to start (the head away from the body), the whole haft
     // one long grab anchor, the head's cut, the point's thrust and the haft's shove. Lengths seen
     // (research 1.2): spear 262 to 268 cm, halberd 255, pike 268, a 187 cm glaive or halberd.
-    {15, "an enemy's spear", "enemy's spear", 0.8f, 1.44f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
-     0.8f, 30.0f, 1.2f, kHaftShare},
-    {16, "an enemy's halberd", "enemy's halberd", 1.1f, 1.68f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
-     kPoleMeetReach, 0.7f, 45.0f, 1.0f, kHaftShare},
-    {48, "an enemy's pike", "enemy's pike", 0.7f, 1.56f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
-     0.7f, 25.0f, 1.2f, kHaftShare},
-    {53, "an enemy's glaive", "enemy's glaive", 1.1f, 1.56f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
-     kPoleMeetReach, 0.7f, 50.0f, 0.9f, kHaftShare},
-    {59, "an enemy's bladed staff", "enemy's bladed staff", 1.0f, 1.44f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
-     kPoleMeetReach, 0.8f, 40.0f, 1.0f, kHaftShare},
+    TwoHanded({15, "an enemy's spear", "enemy's spear", 0.8f, 1.44f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
+     0.8f, 30.0f, 1.2f, kHaftShare}),
+    TwoHanded({16, "an enemy's halberd", "enemy's halberd", 1.1f, 1.68f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     kPoleMeetReach, 0.7f, 45.0f, 1.0f, kHaftShare}),
+    TwoHanded({48, "an enemy's pike", "enemy's pike", 0.7f, 1.56f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
+     0.7f, 25.0f, 1.2f, kHaftShare}),
+    TwoHanded({53, "an enemy's glaive", "enemy's glaive", 1.1f, 1.56f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     kPoleMeetReach, 0.7f, 50.0f, 0.9f, kHaftShare}),
+    TwoHanded({59, "an enemy's bladed staff", "enemy's bladed staff", 1.0f, 1.44f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     kPoleMeetReach, 0.8f, 40.0f, 1.0f, kHaftShare}),
     // The brutes' heavy weapons (2026-12-12; docs/MORE-WEAPONS.md P2: "mass 1.7, damage 1.4, head
     // high - 30"), heavier still: a brute's club or hammer (the game's Mace, 183 cm seen) is about
     // 5 to 7 kg against the katana's 1.1, a heavy axe 4 to 5. Held as a pole is (two hands steer
     // it, the head at its high end); in one hand its whole weight trails (NativeWeight.h), in two
     // hands 0.6 of it, so it wants two hands. The mace is blunt: every hit a blow, never a cut.
-    {33, "an enemy's mace", "enemy's mace", 1.4f, 2.4f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
-     0.6f, 50.0f, 0.6f, kHaftShare, true, 0.0f, 9.0f},
-    {50, "an enemy's heavy axe", "enemy's heavy axe", 1.3f, 2.0f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
-     kPoleMeetReach, 0.6f, 30.0f, 0.5f, kHaftShare, false, 0.0f, 6.0f},
+    TwoHanded({33, "an enemy's mace", "enemy's mace", 1.4f, 2.4f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, kPoleMeetReach,
+     0.6f, 50.0f, 0.6f, kHaftShare, true, 0.0f, 9.0f}),
+    TwoHanded({50, "an enemy's heavy axe", "enemy's heavy axe", 1.3f, 2.0f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f,
+     kPoleMeetReach, 0.6f, 30.0f, 0.5f, kHaftShare, false, 0.0f, 6.0f}),
     // The shields (2026-12-12; P3): no hit of their own (damage 0), a guard round the hand. Sizes
     // seen (research 1.2 and bout 308): the round shield 62 cm, the tall shield 83 cm, the buckler
     // 34 cm along their Z; `radius` is half the width that guards. Weights: a wooden round shield
@@ -159,13 +195,20 @@ inline constexpr ClassSpec kClasses[] = {
     {56, "an enemy's buckler", "enemy's buckler", 0.0f, 0.6f, 0.0f, 0.0f, weapon::Grip::Forward, 0.2f, 25.0f, 0.9f,
      0.0f, 0.0f, 0.0f, false, 17.0f},
 };
-inline const ClassSpec* ClassOf(int32_t type) {
+// Its row: the type's row for its box `length` (cm; NAN: not known, its base row, minLength 0),
+// the one with the longest minLength it reaches.
+inline const ClassSpec* ClassOf(int32_t type, float length = NAN) {
+    const ClassSpec* best = nullptr;
     for (const ClassSpec& c : kClasses) {
-        if (c.type == type) {
-            return &c;
+        if (c.type != type) {
+            continue;
+        }
+        const bool fits = c.minLength <= 0.0f || (std::isfinite(length) && length >= c.minLength);
+        if (fits && (!best || c.minLength > best->minLength)) {
+            best = &c;
         }
     }
-    return nullptr;
+    return best;
 }
 
 // A pole of the table (WeaponTypes.h Kind::Pole) with a row here.
@@ -209,21 +252,16 @@ inline Numbers NumbersOf(int32_t type) {
     return c ? Numbers{c->damage, c->mass} : Numbers{};
 }
 
-inline const char* NameOf(int32_t type) {
-    const ClassSpec* c = ClassOf(type);
+inline const char* NameOf(int32_t type, float length = NAN) {
+    const ClassSpec* c = ClassOf(type, length);
     return c ? c->name : "an enemy's weapon";
 }
 
 // As the highlight names it ("the dropped enemy's saber lit").
-inline const char* LitOf(int32_t type) {
-    const ClassSpec* c = ClassOf(type);
+inline const char* LitOf(int32_t type, float length = NAN) {
+    const ClassSpec* c = ClassOf(type, length);
     return c ? c->lit : "enemy's weapon";
 }
-
-inline constexpr weapon::WeaponClass kForeignClass{"an enemy's sword", false};
-inline constexpr weapon::WeaponClass kPoleClass{"an enemy's pole", false};
-inline constexpr weapon::WeaponClass kHeavyClass{"an enemy's heavy weapon", false};
-inline constexpr weapon::WeaponClass kShieldClass{"an enemy's shield", false};
 
 inline constexpr float kPoleShortest = 150.0f;  // cm: BlockHit.cpp's poles are over 150 cm
 inline constexpr float kHeavyShortest = 60.0f;  // cm: a heavy axe may be short, a mace is not
@@ -346,7 +384,7 @@ inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slid
     d.slides = false;
     d.meetReach = c.meetReach;
     d.throwScale = c.throwScale;
-    d.steersWithBoth = true;
+    d.steersWithBoth = c.twoHand;  // every pole and heavy row is two-handed
     d.headFrom = headFrom;
     // Its collision layer (CollisionLayer.h): a pole, or a heavy; a wooden haft, a steel head
     // (the mace's iron: blunt).
@@ -453,7 +491,7 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
         f.why = "its box is not a sword's";
         return f;
     }
-    const ClassSpec& c = *ClassOf(type);
+    const ClassSpec& c = *ClassOf(type, length);
     f.damage = std::isfinite(damage) && damage > 0.0f ? damage : c.damage;
     const float authored = std::isfinite(slide) ? std::fmax(-20.0f, std::fmin(20.0f, slide)) : 0.0f;
     const float h = std::isfinite(holdAt) ? std::fmax(-35.0f, std::fmin(c.guardAbove, holdAt)) : authored;
@@ -473,7 +511,7 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
     weapon::WeaponDef& d = f.def;
     d.name = c.name;
     d.spec = s;
-    d.cls = kForeignClass;
+    d.cls = c.cls ? *c.cls : kForeignClass;
     GripPoseOf(false, turnDeg, h, d.grips[0].pose);
     GripPoseOf(true, turnDeg, h, d.grips[1].pose);
     for (weapon::GripPose& g : d.grips) {
@@ -485,12 +523,74 @@ inline Foreign Make(int32_t type, float low, float high, float turnDeg = 0.0f, f
     d.slides = false;
     d.meetReach = c.meetReach;
     d.throwScale = c.throwScale;
+    // Two-handed (the katana, the elite sword, the greatsword): the other hand on its handle
+    // steers it too, as on a pole (CameraProbe.cpp PoleTwoHand, TwoHand.h BothPalmsFrame).
+    d.steersWithBoth = c.twoHand;
     // Its grab anchor (Weapon.h): its handle, its authored place (not the take's) for a pull.
     d.spec.hand = authored;
     weapon::DefaultAnchors(d, "handle");
     d.spec.hand = h;
     f.ok = true;
     return f;
+}
+
+// --- The grip at a take (2026-12-15) -----------------------------------------------------------
+// The owner: "big brute swords are grabbed upside down when they should be in forward grip.
+// Reverse grip should be an option." The log (07:53:23): `pull: the right grip takes enemy weapon
+// 45627FF1E00 (type 49, elite sword, 141 cm): reverse grip (the hand never met the handle: its
+// last grip, along -0.96; its last grip reverse, this hand's last blade grip)`: the right hand had
+// just held the tanto (reverse, its default), so the pulled sword came reverse, and every later
+// take of it kept that (`this weapon's own`). Its axes were right (its blade along +Z, as a
+// saber's). Now the grip a take falls back on is enemy_weapons.txt's `grip` (forward by default:
+// the forward grip pose, its +Z the grip's, the blade up from the thumb's side), never another
+// blade's; `grip auto` is the old rule (LastGripFor). This weapon's own last grip (a take of it)
+// still holds (the force pull keeps the last grip), and a hand that meets its handle clearly one
+// way still snaps to that grip (DecideGrip: the grip snap, reverse on request).
+struct TakeGrip {
+    weapon::Grip grip = weapon::Grip::Forward;
+    weapon::GripWhy why = weapon::GripWhy::Unknown;
+    weapon::Grip last = weapon::Grip::Forward;  // what it fell back on
+    const char* lastFrom = "";                  // and why, for the log
+};
+inline TakeGrip ChooseGrip(const weapon::WeaponDef& d, enemyweapons::GripDefault mode, float along, bool met,
+                           bool weaponTaken, weapon::Grip weaponLast, bool handKnown, weapon::Grip handLast) {
+    using weapon::Grip;
+    TakeGrip t;
+    if (mode == enemyweapons::GripDefault::Auto) {
+        t.last = weapon::LastGripFor(weaponTaken, weaponLast, handKnown, handLast, d.defaultGrip);
+        t.lastFrom = weaponTaken ? "this weapon's own (grip auto)"
+                     : handKnown ? "this hand's last blade grip (grip auto)"
+                                 : "its class's default (grip auto)";
+    } else {
+        const Grip base = mode == enemyweapons::GripDefault::Reverse && d.grips[1].allowed ? Grip::Reverse
+                                                                                          : Grip::Forward;
+        t.last = weaponTaken ? weaponLast : base;
+        t.lastFrom = weaponTaken ? "this weapon's own, from a take of it"
+                     : base == Grip::Reverse ? "enemy_weapons.txt grip reverse"
+                                             : "the forward grip (enemy_weapons.txt grip forward)";
+    }
+    t.grip = weapon::DecideGrip(d, along, met, t.last, &t.why);
+    return t;
+}
+
+// Its class and traits, for the take's line: "an enemy's greatsword: two-hand, blade 100 cm, ...".
+inline int DescribeTraits(const Foreign& f, char* out, size_t size) {
+    if (!f.ok) {
+        return std::snprintf(out, size, "not taken (%s)", f.why);
+    }
+    const weapon::WeaponDef& d = f.def;
+    const float blade = d.spec.tip - d.spec.guard;
+    return std::snprintf(out, size,
+                         "class %s: %s, %s%s%s, mass x%.2f, damage x%.2f, blade %.0f cm, handle %.0f..%.0f cm "
+                         "(the hand at %.1f), blade along +Z%s, grips %s",
+                         d.cls.name, d.steersWithBoth ? "TWO-HAND (both hands steer it)" : "one-hand",
+                         f.shield ? "shield" : f.heavy ? "heavy" : f.pole ? "pole" : "sword",
+                         f.blunt ? ", blunt" : "", f.flipped ? ", head at its low end (pole_head low)" : "",
+                         d.spec.mass, f.damage, blade, d.handle.from, d.handle.to, d.spec.hand,
+                         f.flipped ? " of the def (the game's -Z)" : " from the fist (the game's own axis)",
+                         d.grips[0].allowed && d.grips[1].allowed ? "forward and reverse"
+                         : d.grips[1].allowed                    ? "reverse only"
+                                                                 : "forward only");
 }
 
 // The places along it that real hits and blocks follow (swing::kPoints, the tip last), on its Z.
