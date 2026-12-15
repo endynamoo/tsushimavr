@@ -47,6 +47,28 @@ constexpr uintptr_t kGame = 0x1ED1FD0, kRegistry = 0x194C8, kNext = 0x70;
 constexpr uintptr_t kSlotFn = 0x85F2A0;
 constexpr uint8_t kSlotCode[] = {0x48, 0x63, 0xC2, 0x48, 0xC1, 0xE0, 0x04, 0x48, 0x05,
                                  0xC8, 0x94, 0x01, 0x00, 0x48, 0x03, 0xC1, 0xC3};
+// The HUD's queue Enqueue(queue, item) +0x6E6000 (its one caller: +0x6E5EF0, which every banner,
+// notice and objective line goes through; docs/QUESTS-GAME-UI-RESEARCH.md 1). The item: its kind
+// at +0x30 (kMessageKinds), its text id at +0x38. Its first 16 bytes: mov rax, rsp; push r13;
+// push r14; sub rsp, 58h; cmp qword [rdx+48h], 0.
+constexpr uintptr_t kEnqueue = 0x6E6000;
+constexpr uint8_t kEnqueueCode[] = {0x48, 0x8B, 0xC4, 0x41, 0x55, 0x41, 0x56, 0x48,
+                                    0x83, 0xEC, 0x58, 0x48, 0x83, 0x7A, 0x48, 0x00};
+constexpr uintptr_t kItemKind = 0x30, kItemText = 0x38;
+// The followed (tracked) tale: the task graph +0x33C9CF0 + 0x108, a mission's display record (its
+// kind +0x40, title text id +0x48, display flags +0x60, task index +0xA). Checked through the
+// script's IS_FOLLOWED +0xBF7A40 (cmp [rip+27D23A8h], rax).
+constexpr uintptr_t kFollowedMission = 0x33C9DF8;
+constexpr uintptr_t kFollowedCheckAt = 0xBF7A40;
+constexpr uint8_t kFollowedCheck[] = {0x48, 0x8B, 0x41, 0x28, 0x48, 0x85, 0xC0, 0x74,
+                                      0x0C, 0x48, 0x39, 0x05, 0xA8, 0x23, 0x7D, 0x02};
+// The followed waypoints and destinations (what the guiding wind and the map's tracked marks
+// follow): pointer array +0x180F4E0, count +0x180F4E8. Checked through the unfollow +0x9650F0.
+constexpr uintptr_t kFollowedList = 0x180F4E0, kFollowedCount = 0x180F4E8;
+constexpr uintptr_t kFollowedListCheckAt = 0x9650F0;
+constexpr uint8_t kFollowedListCheck[] = {0x48, 0x63, 0x05, 0xF1, 0xA3, 0xEA, 0x00, 0x45,
+                                          0x33, 0xC9, 0x4C, 0x8B, 0x05, 0xDF, 0xA3, 0xEA};
+constexpr int kMostFollowed = 8;
 constexpr int kMostObjects = 4096;
 constexpr size_t kDumpBytes = 0x100;
 constexpr int kMostDumps = 4;
@@ -178,6 +200,58 @@ bool EnsureHook() {
     return g_hookTried > 0;
 }
 
+// The HUD's enqueue (probe only, find-only: logs and calls the original). Each {kind, text id}
+// once, at most TextIdSet::kMost a session; the detour only inserts and fills a ring slot.
+safetyhook::InlineHook g_enqHook;
+std::atomic<bool> g_enqHooked{false};
+TextIdSet g_msgSeen;
+constexpr size_t kMsgRing = 256;
+std::atomic<uint64_t> g_msgTbid[kMsgRing] = {};
+std::atomic<int32_t> g_msgKind[kMsgRing] = {};
+std::atomic<uint8_t> g_msgReady[kMsgRing] = {};
+std::atomic<uint32_t> g_msgHead{0};
+uint32_t g_msgTail = 0;  // control thread
+std::atomic<uint64_t> g_msgCount{0};
+
+uintptr_t __fastcall EnqueueDetour(uintptr_t queue, uintptr_t item) {
+    if (g_probe.load(std::memory_order_relaxed) && item) {
+        g_msgCount.fetch_add(1, std::memory_order_relaxed);
+        int32_t kind = -1;
+        uint64_t tbid = 0;
+        Rd(item + kItemKind, &kind, sizeof(kind));
+        Rd(item + kItemText, &tbid, sizeof(tbid));
+        const uint64_t key = (tbid ^ (static_cast<uint64_t>(static_cast<uint32_t>(kind)) * 0x9E3779B97F4A7C15ull)) | 1;
+        if (g_msgSeen.Insert(key, 0)) {
+            const uint32_t at = g_msgHead.fetch_add(1, std::memory_order_acq_rel) % kMsgRing;
+            g_msgTbid[at].store(tbid, std::memory_order_relaxed);
+            g_msgKind[at].store(kind, std::memory_order_relaxed);
+            g_msgReady[at].store(1, std::memory_order_release);
+        }
+    }
+    return g_enqHook.call<uintptr_t>(queue, item);
+}
+
+// The enqueue detour, once, with the probe. Logged. Control thread (g_hookMutex).
+bool EnsureEnqueueHook() {
+    static int tried = 0;
+    std::lock_guard lock(g_hookMutex);
+    if (tried) return tried > 0;
+    const uintptr_t base = Base();
+    if (!Same(base + kEnqueue, kEnqueueCode, sizeof(kEnqueueCode))) {
+        tried = -1;
+        Log("%s: probe: the HUD's enqueue (+0x%llX) is NOT this build's: no message kinds logged", kTag,
+            static_cast<unsigned long long>(kEnqueue));
+        return false;
+    }
+    g_enqHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kEnqueue), reinterpret_cast<void*>(&EnqueueDetour));
+    tried = g_enqHook ? 1 : -1;
+    g_enqHooked.store(tried > 0, std::memory_order_release);
+    Log("%s: probe: the HUD's enqueue Enqueue(queue, item) (+0x%llX) checked and %s (find-only: each kind and text id "
+        "logged once)",
+        kTag, static_cast<unsigned long long>(kEnqueue), g_enqHook ? "hooked" : "the hook FAILED");
+    return tried > 0;
+}
+
 // --- The game thread's side: the load watch and the object counts -------------------------------
 
 std::atomic<bool> g_loadSeen{false};  // a new Jin (a load) since the control thread last looked
@@ -205,6 +279,59 @@ int CountClass(uintptr_t game, uint32_t id, uintptr_t* first) {
         o = P(o + kNext);
     }
     return n;
+}
+
+int g_followedOk = 0;          // the game's thread: 0 not checked, 1 ok, -1 not this build's
+std::string g_lastFollowed;    // the game's thread
+
+// The followed tale and the followed waypoints list (the guiding wind's), a line when either
+// changes. Reads only. The game's thread.
+void FollowedNow(uintptr_t base, std::vector<std::string>* lines) {
+    if (!g_followedOk) {
+        g_followedOk = Same(base + kFollowedCheckAt, kFollowedCheck, sizeof(kFollowedCheck)) &&
+                               Same(base + kFollowedListCheckAt, kFollowedListCheck, sizeof(kFollowedListCheck))
+                           ? 1
+                           : -1;
+        if (g_followedOk < 0) {
+            lines->push_back(std::string(kTag) +
+                             ": probe: the followed tale's and list's code (+0xBF7A40, +0x9650F0) is NOT this build's: not read");
+        }
+    }
+    if (g_followedOk < 0) return;
+    char b[200];
+    std::string now;
+    const uintptr_t m = P(base + kFollowedMission);
+    if (m) {
+        int32_t kind = -1;
+        uint64_t title = 0;
+        uint8_t flags = 0;
+        int16_t task = -1;
+        Rd(m + 0x40, &kind, sizeof(kind));
+        Rd(m + 0x48, &title, sizeof(title));
+        Rd(m + 0x60, &flags, sizeof(flags));
+        Rd(m + 0xA, &task, sizeof(task));
+        std::snprintf(b, sizeof(b), "the followed tale 0x%llX (task %d, kind %d, title text %s, display flags 0x%02X)",
+                      static_cast<unsigned long long>(m), task, kind, Hex(title).c_str(), flags);
+        now = b;
+    } else {
+        now = "no followed tale";
+    }
+    int32_t n = 0;
+    const uintptr_t list = P(base + kFollowedList);
+    Rd(base + kFollowedCount, &n, sizeof(n));
+    if (n < 0 || n > 4096) n = 0;
+    std::snprintf(b, sizeof(b), "; %d followed waypoint(s)", n);
+    now += b;
+    for (int i = 0; list && i < n && i < kMostFollowed; ++i) {
+        const uintptr_t o = P(list + static_cast<uintptr_t>(i) * 8);
+        const uintptr_t vt = o ? P(o) : 0;
+        std::snprintf(b, sizeof(b), "%s 0x%llX (vtable +0x%llX)", i ? "," : ":", static_cast<unsigned long long>(o),
+                      static_cast<unsigned long long>(vt > base ? vt - base : 0));
+        now += b;
+    }
+    if (now == g_lastFollowed) return;
+    g_lastFollowed = now;
+    lines->push_back(std::string(kTag) + ": probe: " + now);
 }
 
 void CountNow() {
@@ -247,6 +374,7 @@ void CountNow() {
         }
     }
     g_lastWaypoints = w;
+    FollowedNow(base, &lines);
     std::lock_guard lock(g_countMutex);
     g_counts = c;
     for (std::string& l : lines) g_dumpLines.push_back(std::move(l));
@@ -407,9 +535,19 @@ void ProbeLines(const Settings& s, uint64_t now) {
         counts = g_counts;
     }
     for (const std::string& l : dumps) Log("%s", l.c_str());
-    if (!g_hooked.load(std::memory_order_acquire)) return;
+    if (s.probe) EnsureEnqueueHook();
     int up = 0, first = -1;
     const bool screens = gamemenu::MenuScreens(&up, &first);
+    // The HUD's new {kind, text id} pairs (the text itself is logged by the Find probe's line).
+    for (uint32_t head = g_msgHead.load(std::memory_order_acquire); g_msgTail != head; ++g_msgTail) {
+        const uint32_t at = g_msgTail % kMsgRing;
+        if (!g_msgReady[at].exchange(0, std::memory_order_acquire)) break;
+        const int kind = g_msgKind[at].load(std::memory_order_relaxed);
+        Log("%s: message: kind %d %s, text %s (screen up: %d %s)", kTag, kind, MessageKindName(kind),
+            Hex(g_msgTbid[at].load(std::memory_order_relaxed)).c_str(), screens ? up : -1,
+            screens && first >= 0 ? gamemenu::ScreenName(first) : "none");
+    }
+    if (!g_hooked.load(std::memory_order_acquire)) return;
     for (const auto& [id, row] : g_seen.TakeNew(200)) {
         const std::string text = row ? LogText(Str(P(row + 8))) : std::string();
         Log("%s: text %s = \"%s\"%s (screen up: %d %s)", kTag, Hex(id).c_str(), text.c_str(),
@@ -418,10 +556,12 @@ void ProbeLines(const Settings& s, uint64_t now) {
     if (!s.probe || now < g_nextReport) return;
     g_nextReport = now + kEveryMs;
     const uint64_t lookups = g_lookups.load(std::memory_order_relaxed);
-    Log("%s: probe: %llu text lookups in the last 10 s, %zu text ids seen (%llu not kept: the table is full), %llu replaced", kTag,
-        static_cast<unsigned long long>(lookups - g_lastLookups), g_seen.Count(),
+    Log("%s: probe: %llu text lookups in the last 10 s, %zu text ids seen (%llu not kept: the table is full), %llu replaced; "
+        "%llu HUD messages enqueued, %zu kinds and texts seen",
+        kTag, static_cast<unsigned long long>(lookups - g_lastLookups), g_seen.Count(),
         static_cast<unsigned long long>(g_seen.Dropped()),
-        static_cast<unsigned long long>(g_replaced.load(std::memory_order_relaxed)));
+        static_cast<unsigned long long>(g_replaced.load(std::memory_order_relaxed)),
+        static_cast<unsigned long long>(g_msgCount.load(std::memory_order_relaxed)), g_msgSeen.Count());
     g_lastLookups = lookups;
     if (counts.read) {
         std::string l = std::string(kTag) + ": live:";

@@ -688,6 +688,32 @@ inline constexpr ProbeClass kProbeClasses[] = {
 inline constexpr size_t kProbeClassCount = sizeof(kProbeClasses) / sizeof(kProbeClasses[0]);
 inline constexpr size_t kWaypointClass = 2;  // kProbeClasses' CWaypoint
 
+// The game's message kinds (docs/QUESTS-GAME-UI-RESEARCH.md 1: the enum read by the kind name
+// parser +0x817360 from the name table +0x17BC2A0, 83 names; the HUD enqueue +0x6E5EF0 refuses a
+// kind above 0x52). The probe names the kind of every message the game puts up.
+inline constexpr const char* kMessageKinds[] = {
+    "SimpleDialog", "GearReceived", "AmmoUnlocked", "CharmSlotUnlocked", "QuestItemReceived", "TalentAwarded",
+    "Showstopper", "ExamineItem", "MissionFailWarn", "Alert", "InputPrompt", "InputHint", "InputHintNoHud",
+    "InputHintNoHudNoLetterbox", "AlertNudge", "InputChoice", "ReadSignpost", "OmiTraining", "ScreenHighlight",
+    "DebuffActivated", "DebuffDeactivated", "Log", "PlayerJoined", "LogError", "LogSuccess", "PlayerMessage", "Loot",
+    "LootAmmo", "LootCommon", "LootUncommon", "LootRare", "MagatamaTicker", "MenuTutorial", "MenuTitle",
+    "ObjectiveFail", "ObjectiveComplete", "ObjectiveNew", "ObjectiveHide", "TaggedWaypoint", "PolycutInfo",
+    "PolycutTitle", "SecondaryGeneric", "GhostToolUnlockReminder", "UnfollowedMissionUpdate", "GearUpgradeAvailable",
+    "GearCosmeticAcquired", "GiftNew", "GiftAvailable", "MapUpdated", "CollectibleSetCollected",
+    "CollectibleSetAllCollected", "CollectibleSetThresholdReached", "IngredientCollected", "CollectionsChlgkUpdated",
+    "Tutorial", "Reminder", "ContextualTip", "RestoreTsushimaProgress", "RestoreTsushimaReward",
+    "RestoreTsushimaNewTitle", "WindicatorChanged", "LegendsTierUp", "LegendsGetReward", "LegendsObjectiveSummary",
+    "LegendsRewards", "LegendsCurrencyRewards", "LegendsPlayerDisconnected", "LegendsClassUnlockAvailable",
+    "MissionStart", "DuelStart", "ActTitle", "HerodestDiscover", "PrefectureDiscover", "StrongholdDiscover",
+    "QuaternaryDiscover", "HerodestAdvertise", "HerodestReentry", "QuaternaryReentry", "Standoff",
+    "MinigameInstruction", "LegendsTutorial", "TeamfightCurse", "LegendsSecretSkin",
+};
+inline constexpr int kMessageKindCount = static_cast<int>(sizeof(kMessageKinds) / sizeof(kMessageKinds[0]));
+
+inline const char* MessageKindName(int kind) {
+    return kind >= 0 && kind < kMessageKindCount ? kMessageKinds[kind] : "(not a kind)";
+}
+
 // A text for the log: control characters shown as spaces, quotes kept, at most `most` bytes.
 inline std::string LogText(const std::string& t, size_t most = 120) {
     std::string out;
