@@ -120,16 +120,61 @@ inline bool FromFront(const float forward[3], const float place[3], const float 
 // cuts through his weapon or shield; a softer one is stopped (sparks, recoil, no damage, and
 // with guard_break.txt it wears his guard down). `cut 0`: every swing cuts through, as before.
 // Mushin's focus always cuts through (Mushin.h DecideGuard); no_guard_cut.txt: none does.
-inline constexpr float kCutDefault = 1.0f;
+// Reverted 2026-12-15 (the owner: "guarding unrealistically, between two states"): 0, every
+// swing cuts through a guard as before; a `cut` word still asks a firm one.
+inline constexpr float kCutDefault = 0.0f;
 inline constexpr float kCutMost = 3.0f;
+
+// The guard rework (`ai`, 2026-12-15; docs/ENEMY-DEFEND.md "The guard rework"): his guard is the
+// game's. A swing is stopped only while his guard window is up (the game's guard animation) and
+// the blade meets his weapon or shield; never by his weapon outside a guard, and the mod forces
+// no pose on him. With `ai` and no `cut` word, a firm swing (x1) cuts through his raised guard.
+inline constexpr float kAiCutDefault = 1.0f;
+// A guard window seen open is still up this long after (ms): a frame or two of a closed tag
+// does not flip the decision (the flicker of 2026-12-15).
+inline constexpr uint64_t kAiHoldMs = 400;
 
 struct Settings {
     float cut = kCutDefault;  // the power that cuts through a guard; 0: any swing
-    bool operator==(const Settings& o) const { return cut == o.cut; }
+    bool ai = false;          // the rework: only his raised guard stops the blade
+    bool operator==(const Settings& o) const { return cut == o.cut && ai == o.ai; }
 };
 
-// Words on any line: "cut <power>" (0 to 3). Anything else is left alone (the file's presence is
-// the switch, SwitchOn).
+// Whether his guard is up for the rework: his window open now (1), or seen open within
+// kAiHoldMs (`sinceOpenMs`, ~0 if never). -1 (not known) or a window closed longer: down.
+inline bool AiUp(int window, uint64_t sinceOpenMs) {
+    if (window == 1) {
+        return true;
+    }
+    return window >= 0 && sinceOpenMs <= kAiHoldMs;
+}
+
+// What the rework does with a swing that reaches him. `mayGuard`: he can guard at all (not an
+// animal, not down, not in slow motion, his guard not broken). `met`: the blade meets his weapon
+// or shield from in front (the collision rays). `up`: AiUp. `cutsThrough`: the guard cut's say
+// for this swing (Mushin.h DecideGuard with its power and `cut`).
+enum class AiVerdict { Lands, GuardDown, Stopped, CutThrough };
+inline AiVerdict DecideAi(bool mayGuard, bool met, bool up, bool cutsThrough) {
+    if (!mayGuard || !met) {
+        return AiVerdict::Lands;
+    }
+    if (!up) {
+        return AiVerdict::GuardDown;
+    }
+    return cutsThrough ? AiVerdict::CutThrough : AiVerdict::Stopped;
+}
+inline const char* AiName(AiVerdict v) {
+    switch (v) {
+        case AiVerdict::Lands: return "it lands";
+        case AiVerdict::GuardDown: return "his guard is down: it lands";
+        case AiVerdict::Stopped: return "his raised guard stops it";
+        case AiVerdict::CutThrough: return "it cuts through his raised guard";
+    }
+    return "?";
+}
+
+// Words on any line: "cut <power>" (0 to 3), "ai" (the rework). Anything else is left alone (the
+// file's presence is the switch, SwitchOn).
 inline Settings Parse(const std::string& text) {
     Settings s;
     std::string words[16];
@@ -146,11 +191,21 @@ inline Settings Parse(const std::string& text) {
             word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         }
     }
-    for (int i = 0; i + 1 < count; ++i) {
-        if (words[i] != "cut") continue;
+    bool cutGiven = false;
+    for (int i = 0; i < count; ++i) {
+        if (words[i] == "ai") {
+            s.ai = true;
+        }
+        if (words[i] != "cut" || i + 1 >= count) continue;
         char* end = nullptr;
         const float v = std::strtof(words[i + 1].c_str(), &end);
-        if (end && *end == '\0' && std::isfinite(v) && v >= 0.0f && v <= kCutMost) s.cut = v;
+        if (end && *end == '\0' && std::isfinite(v) && v >= 0.0f && v <= kCutMost) {
+            s.cut = v;
+            cutGiven = true;
+        }
+    }
+    if (s.ai && !cutGiven) {
+        s.cut = kAiCutDefault;
     }
     return s;
 }

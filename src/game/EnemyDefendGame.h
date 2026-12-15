@@ -32,6 +32,11 @@ uint64_t HitTag(uintptr_t weapon, uint64_t key);
 // (Raised), once; for kEndedMs his responses to Jin's attack ending (0x99) are raised too; and
 // his node watcher counts it toward the fallback (Decide). Logged per enemy with its route.
 void NoteRealHit(uintptr_t target);
+// The guard rework (enemy_guards.txt `ai`): the mod's react mode on an enemy is held while the
+// blade keeps meeting him (TakeBackThreat). `on` from realhit::SetGuards.
+void SetHoldWhileThreatened(bool on);
+// Jin's blade met `target` (stopped or not), game thread. Only an enemy the watcher counts.
+void NoteThreat(uintptr_t target);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();

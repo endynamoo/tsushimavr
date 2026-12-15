@@ -632,7 +632,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // `notices stamp` (the default) keeps the game's item, unlock and tutorial notices off the
         // HUD at their source; `notices keep|probe`, `stamp <kind>`, `show <kind>`.
         L"items.txt",
-        L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt",
+        L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
         L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",
         L"legacy_camera_hooks.txt", L"neck_offset.txt", L"no_horse_hold.txt", L"no_horse_straight.txt",
@@ -938,12 +938,9 @@ inline const std::vector<Setting>& Settings() {
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
-        // The owner, 2026-12-15: "I can hit enemies too easily" (every swing that met an enemy
-        // landed: neither file was there). His weapon and shield stop a soft swing; a firm one
-        // (`cut`, power x1: 2500 cm/s) cuts through (EnemyGuard.h); stopped swings wear his
-        // guard down until it breaks.
-        {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies' weapons and shields stop soft swings (sparks, no damage); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "cut 1.0\n"},
-        {Tab::Combat, L"guard_break.txt", Kind::On, L"Swings an enemy's guard stops wear it down, until it breaks", 0, {}, {}, {}, Rule::None, false, true},
+        // The guard rework (2026-12-15; EnemyGuard.h, docs/ENEMY-DEFEND.md): `ai` makes the
+        // enemy's own raised guard stop the blade where the blade meets it; no forced pose.
+        {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "ai\n"},
         // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
         {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").

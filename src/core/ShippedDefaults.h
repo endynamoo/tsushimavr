@@ -112,11 +112,10 @@ inline const std::vector<Default>& All() {
         // The owner, 2026-12-15: "make enemies dodge/block you 33% more": the chance is already
         // 1 a swing, so each enemy's cooldown 1200 -> 900 ms (a third more dodges).
         {L"enemy_dodge.txt", "1 900 0\n"},
-        // The owner, 2026-12-15: "I can hit enemies too easily": his weapon and shield stop a
-        // soft swing, a firm one (power x1) cuts through (EnemyGuard.h), and stopped swings
-        // wear his guard down (guard_break.txt).
-        {L"enemy_guards.txt", "cut 1.0\n"},
-        {L"guard_break.txt", ""},
+        // The guard rework (2026-12-15, the owner: ship it on): an enemy's raised guard (the
+        // game's guard window) stops the blade where it meets his weapon or shield; no forced
+        // pose; a firm swing (x1) cuts through (EnemyGuard.h, docs/ENEMY-DEFEND.md).
+        {L"enemy_guards.txt", "ai\n"},
         {L"enemy_weapons.txt", "take\n"},
         // The back slot for a taken enemy weapon (BackSlot.h, 2026-12-14). Empty: as it ships.
         {L"back_slot.txt", ""},

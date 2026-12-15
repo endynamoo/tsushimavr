@@ -93,7 +93,7 @@ void TestTable() {
     // rule). ibuki.txt (2026-12-11, Ibuki: the same). kanashibari.txt (2026-12-14, the secret
     // jutsu: the same). jutsu_loadout.txt (2026-12-14, the jutsu loadout: the same).
     // voice_slow.txt (2026-12-14, the enemy voices in the slow motion: the same).
-    Check("table: the tested settings", tested == 50);
+    Check("table: the tested settings", tested == 49);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -237,7 +237,7 @@ void TestFiles() {
     // tanto.txt and Mushin; quiver_mesh.txt; lunge.txt).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 50);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 49);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 

@@ -356,3 +356,82 @@ The first fix's checks, still valid:
   (`+0xA88A80`) are untouched.
 - Enemy evades (JANK-LIST.md 5) come from the same reaction list: a react mode set by these
   responses may bring evade rules too.
+
+## The guard rework (2026-12-15)
+
+The owner, headset, 2026-12-15 ~12:55: "The enemies are guarding unrealistically, between two
+states. We need to revert the guarding change and rework it to be better implemented."
+
+### What flipped (the log of 12:42 to 12:49, and tsushimavr.1.log of 11:59)
+
+The difficulty change (c2437563) shipped `enemy_guards.txt` with `cut 1.0` and
+`guard_break.txt`. No VR swing in the session reached power x1 (they were x0.47 to x0.95), so
+every contact with his weapon or his guard window was now a stop. Two things made each stop:
+
+1. **His weapon, outside any guard of his.** `guard: swing 44 at ...: power x0.74 is under the
+   cut's x1.00 ...: his guard (a thing of type 8) holds`, then `reaction: guard of swing 44:
+   ... does not play his Blocked reaction (9): he is in a move of his own`: the blade stopped
+   on a sword he was swinging or carrying, with sparks and recoil and no guard pose at all; or
+   the mod forced his one-segment Blocked reaction on him (`PLAYS his Blocked reaction (9)`).
+2. **His guard window for one moment.** After each VR swing, `fake_events.txt` tells him Jin's
+   attack ended (0x99), and his class's own response (threshold 0, chance 1.00: `this is 1 of
+   0`) puts him in his react mode: `defends after 1 real hit(s): by the game's response ...;
+   react set yes, 0 reaction(s) in his list`. His guard window then opens for a moment; when
+   the next swing met him then, the mod started the **paired deflect**: `fake attack: pair:
+   ... PLAYS his planned reaction`, `combat: body: a pair of ours (9 Blocked) holds Jin: the
+   game has his body for at most 800 ms`. The next contacts found the window closed again
+   (`not blocked by his guard window: it is closed`, 11 times).
+
+So each enemy went: his own move (attack, idle) -> a forced guard pose or pair for one swing
+-> his own move, every swing; and the paired deflect took Jin's body too. Before c2437563 the
+guard cut let these contacts land, so neither pose played. The react-mode hold (`kHoldMs`)
+was not involved: the fallback never fired in these logs.
+
+### The revert
+
+`enemy_guards.txt` and `guard_break.txt` no longer ship (developer switches again), `cut`
+defaults to 0 (every swing cuts through, as before), and the defend hold is 4.0 s again.
+
+### What the game does (from the research above, nothing new run in the game)
+
+The game's enemy guards from his melee node: a reaction from his list (node `+0x328`, played
+by `+0xA87C00` when an incoming attack's time comes, the told swing's ring entry), filled from
+a react mode a response set (type 0), his standing set by class, stance and his "defend
+chance" roll (type 1), or a stance gadget (type 2). His guard window (the animation tag
+0x25BD552CE3D14B, `+0x86F0F0`) is open while such a guard animation plays. That window is the
+game's own "his guard is up". Open: the list for the skirmishers was empty after the response
+(`0 reaction(s) in his list`), so their guard came from the told swing's evaluation, not from
+a reaction; filling it needs a live read of `+0xA81770`'s set rows.
+
+### The rework: `enemy_guards.txt` `ai` (shipped on)
+
+`EnemyGuard.h` (`Parse`, `AiUp`, `DecideAi`, selftested), `RealHit.cpp` `Meet`,
+`EnemyDefend.h` `TakeBackThreat`.
+
+1. **His guard is the game's.** A swing is stopped only when his guard window is up (the
+   game's guard animation) **and** the blade meets his weapon or shield (the collision rays
+   `WeaponBetween` / `ShieldBetween`) from in front. His weapon outside a guard (attacking,
+   idle) never stops the blade; a blade that goes round his guard lands.
+2. **No flicker.** A window seen open stays up for `kAiHoldMs` (400 ms) after it was last seen,
+   so a frame or two of a closed tag does not flip the decision.
+3. **No forced pose.** No paired deflect (it took Jin's body) and no forced Blocked reaction:
+   his own guard animation is already playing. The stop is sparks, recoil and the haptics; he
+   is still told the swing was Blocked (0x99), so his own response to it follows.
+4. **Firm swings cut through.** With `ai`, `cut` is 1.0 unless given: a swing of power x1 or
+   more (two hands, the heavy swing) cuts through his raised guard. Heavy swings still wear and
+   break it the game's way.
+5. **Held while threatened.** When the mod's react-mode fallback is on him, it is taken back
+   only after 4 s **and** 1.5 s with no blade on him (at most 12 s), not mid-fight.
+
+Words: `ai` (the rework; drop it for the old geometry guard), `cut <power>` (0 to 3).
+Delete the file for no enemy guards (every swing lands, as before 2026-12-15).
+
+Log: at start `guard: shields and weapons stop swings: ON; ai: only his raised guard ...`; per
+contact `guard: swing N at E: ai: the blade met his thing of type T; his guard window W (seen
+open A ms ago): his raised guard stops it | it cuts through his raised guard | his guard is
+down: it lands (power xP, the cut's xC)`; then `reaction: ... his own guard is up
+(enemy_guards.txt ai: no forced pose)`; `defend: E ...: the mod's react mode held while
+threatened` / `taken back after N ms`.
+
+Shipped on (`enemy_guards.txt` `ai`); ShippedHistory has the `cut 1.0` text, so a folder that
+kept it is migrated to `ai`. Untested in the headset.

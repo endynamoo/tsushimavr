@@ -243,8 +243,7 @@ inline const char* RouteText(Route route) {
 inline constexpr uint64_t kGraceMs = 700;    // after the hit that reached `most`: the game's
                                              // routes first (0x99 comes at the swing's end)
 inline constexpr uint64_t kSeriesMs = 6000;  // real hits further apart are a new count
-// The owner, 2026-12-15: "make enemies dodge/block you 33% more": held a third longer (4000).
-inline constexpr uint64_t kHoldMs = 5300;    // the mod's react mode is taken back after this
+inline constexpr uint64_t kHoldMs = 4000;    // the mod's react mode is taken back after this
 inline constexpr uint64_t kEndedMs = 2500;   // a 0x99 this soon after a real hit is for it
 
 // One enemy's real hits, as his node update sees them.
@@ -284,6 +283,16 @@ inline Step Decide(const FoeNow& f, int most, bool fallback) {
 // mod gave) and the node is not in the game's own react mode (state 6).
 inline bool TakeBack(uint64_t sinceSetMs, bool stillOurs, int mode) {
     return stillOurs && mode != kReactMode && sinceSetMs >= kHoldMs;
+}
+// The guard rework (enemy_guards.txt `ai`, 2026-12-15): held while threatened. Taken back only
+// after kHoldMs and kThreatQuietMs with no blade on him (NoteThreat), and at most kMostHoldMs.
+inline constexpr uint64_t kThreatQuietMs = 1500;
+inline constexpr uint64_t kMostHoldMs = 12000;
+inline bool TakeBackThreat(uint64_t sinceSetMs, uint64_t sinceThreatMs, bool stillOurs, int mode) {
+    if (!stillOurs || mode == kReactMode || sinceSetMs < kHoldMs) {
+        return false;
+    }
+    return sinceSetMs >= kMostHoldMs || sinceThreatMs >= kThreatQuietMs;
 }
 
 // A real hit waiting for the game to deliver it (the hit is queued, +0x85AA40 -> +0x84D310, and

@@ -1155,7 +1155,9 @@ What the mod's guard model does with a real hit (RealHit.cpp `Meet`), and what c
   lift it). A softer swing into his weapon, shield or open guard window is stopped (sparks,
   recoil, no damage) and wears his guard down. `cut 0`: every swing cuts through, as before.
   Log: `guard: swing N at X: power xP is under the cut's xC (enemy_guards.txt): his guard ...
-  holds`.
+  holds`. **Reverted the same day** (the owner, headset: "the enemies are guarding
+  unrealistically, between two states"): neither file ships, `cut` defaults to 0 again; see
+  docs/ENEMY-DEFEND.md "The guard rework".
 - **Confidence: high** that the mod's own block is gone: the mod's hit goes through the game's
   own damage request (`+0x84BA70` ... `+0x85AA40`), which the game does not block by itself
   (RE-NOTES "Broken guards": an enemy's block is played by his side, not by a hit; the mod's
