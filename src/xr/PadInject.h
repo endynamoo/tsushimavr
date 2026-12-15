@@ -85,6 +85,10 @@ inline constexpr uint32_t kNxSlotPrimary = 0x78;
 inline constexpr uint32_t kNxSlotSetMode = 0x90;
 inline constexpr uint32_t kNxSlotButtonState = 0xD8;  // GetButtonState(nx, key, player)
 inline constexpr uint32_t kNxSlotAnalog = 0xE0;       // GetAnalog(nx, key, player): float
+// IsPlayerConnected(nx, player) (+0x44AB00): true in auto mode or keyboard mode; in the forced
+// gamepad mode only if the player's main pad (+0x694) is there and connected. The pad's update
+// (+0x53DA10 -> +0x540300) copies it into the pad's enabled byte (+0xC) every frame.
+inline constexpr uint32_t kNxSlotConnected = 0xD0;
 inline constexpr uint32_t kGamepadConnected = 0x79;   // NxGamepad: byte
 inline constexpr uint32_t kGamepadType = 0x100;       // int: 0 XInput, 1/2 Sce, 3 Steam, 7..11 WGI
 inline constexpr uint32_t kGamepadKind = 0x104;
@@ -455,6 +459,27 @@ inline constexpr Piece kGlyphFamily{"InputGlyphFamily", 0x539039,
 inline constexpr const char* kNxReadBytes =
     "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 DA 48 8B F9 49 63 F0 81 FB E8 03 00 00 0F 84";
 inline constexpr const char* kNxPrimaryBytes = "8B 81 20 08 00 00 C3";
+inline constexpr const char* kNxConnectedBytes =
+    "83 FA 13 77 ?? 48 63 C2 48 83 C0 54 48 8D 04 80 83 7C 81 0C 00";
+
+// The root cause of "can't move" with no pad at all (headset, 2026-12-15 09:45): the mod puts
+// the game in the forced gamepad mode (SetInputMode, so the pad's update reads the pad path
+// +0x53F170, whose stick step +0x53E790 carries the sticks). With no pad device, the player's
+// main pad is -1, so IsPlayerConnected says no, the pad's enabled byte goes to 0 on the next
+// frame, and the pad is never the primary user's again: the mod's bits and sticks stop (one pad
+// step in the whole session). So while the mod keeps the game in gamepad mode for its live VR
+// controllers, IsPlayerConnected says yes for that player (the vtable slot wrapped, as the
+// probe's reads are). The game's own answer always wins when it is yes.
+inline bool SayConnected(bool gameSays, int player, int modPlayer) {
+    return gameSays || (modPlayer >= 0 && player == modPlayer);
+}
+
+// The stick bytes that reached the game (left x, y, right x, y), packed, for the 10 s line.
+inline uint32_t PackStickBytes(uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry) {
+    return static_cast<uint32_t>(lx) | static_cast<uint32_t>(ly) << 8 | static_cast<uint32_t>(rx) << 16 |
+           static_cast<uint32_t>(ry) << 24;
+}
+inline uint8_t StickByte(uint32_t packed, int i) { return static_cast<uint8_t>(packed >> (8 * i)); }
 
 inline bool Matches(const uint8_t* bytes, const char* pattern) {
     sigs::Pattern p;

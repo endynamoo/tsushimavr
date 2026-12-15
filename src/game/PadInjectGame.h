@@ -41,6 +41,12 @@ bool Full();
 uint64_t PrimarySteps();
 uint64_t AnySteps();
 bool UserKnown();
+// The 10 s line: the primary pad's stick steps so far, the stick bytes that last reached the game
+// (PadInject.h PackStickBytes: left x, y, right x, y; 128 the centre), and how often the mod's
+// IsPlayerConnected yes stood for the game's no (no pad device in gamepad mode).
+uint64_t StickSteps();
+uint32_t StickBytesNow();
+uint64_t ConnectedYes();
 
 // From the mod's input thread, each update: the pad as the game should get it (the VR
 // controllers and the mod's own presses). Only with SetFull(true).

@@ -222,34 +222,59 @@ void TestInputPath() {
     Counts some;
     some.n[0] = 4;
     some.n[1] = 17;
-    const std::string line = ReportText(Path::PadInject, some, 1234);
+    PadSeen seen;
+    seen.steps = 1234;
+    seen.stickSteps = 2468;
+    seen.sticks[0] = 255;
+    seen.connectedYes = 99;
+    const std::string line = ReportText(Path::PadInject, some, seen);
     Check("path: the line", line.find("live PadInject") == 0 && line.find("direct 4, PadInject 17, ViGEm 0") !=
                                                                     std::string::npos &&
-                                line.find("1234") != std::string::npos);
+                                line.find("steps so far 1234, stick steps 2468") != std::string::npos &&
+                                line.find("L 255 128 R 128 128") != std::string::npos &&
+                                line.find("kept connected 99") != std::string::npos);
     Check("path: names", std::strlen(PathName(Path::Vigem)) > 0 && std::strlen(StallName(Stall::NoPadSteps)) > 0);
 
-    // The stall watch.
+    // The stall watch: logged only, once per stall, again when it resumes.
     StallWatch w;
     Check("stall: no user yet: never", w.Update(1000, 0, 0, false) == Stall::None &&
                                            w.Update(60000, 0, 0, false) == Stall::None);
     Check("stall: user known starts", w.Update(61000, 0, 5, true) == Stall::None);
     Check("stall: other pads step, primary not, too soon", w.Update(70000, 0, 400, true) == Stall::None);
-    Check("stall: other pads step, primary never: fires", w.Update(71000, 0, 450, true) == Stall::PrimaryNeverSteps);
-    Check("stall: fires once", w.Update(90000, 0, 900, true) == Stall::None && w.done());
+    Check("stall: other pads step, primary never", w.Update(71000, 0, 450, true) == Stall::PrimaryStopped);
+    Check("stall: said once", w.Update(90000, 0, 900, true) == Stall::None && w.stalled());
+    Check("stall: the primary steps again: resumed", w.Update(91000, 1, 910, true) == Stall::Resumed && !w.stalled());
+    // The headset, 2026-12-15 09:45: one primary step, then none.
+    StallWatch once;
+    once.Update(1000, 0, 0, true);
+    Check("stall: one step resets the wait", once.Update(2000, 1, 4, true) == Stall::None);
+    Check("stall: then none for 10 s while others step", once.Update(11999, 1, 400, true) == Stall::None &&
+                                                             once.Update(12000, 1, 404, true) == Stall::PrimaryStopped);
     StallWatch quiet;
-    quiet.Update(0, 0, 0, true);
-    Check("stall: nothing steps, before 30 s: no", quiet.Update(29999, 0, 0, true) == Stall::None);
-    Check("stall: nothing steps for 30 s: fires", quiet.Update(30000, 0, 0, true) == Stall::NoPadSteps);
+    quiet.Update(1, 0, 0, true);
+    Check("stall: nothing steps, before 30 s: no", quiet.Update(30000, 0, 0, true) == Stall::None);
+    Check("stall: nothing steps for 30 s", quiet.Update(30001, 0, 0, true) == Stall::NoPadSteps);
     StallWatch good;
-    good.Update(0, 0, 0, true);
-    Check("stall: the primary steps: done, never fires", good.Update(500, 3, 3, true) == Stall::None && good.done() &&
-                                                            good.Update(99999, 3, 3, true) == Stall::None);
+    good.Update(1, 0, 0, true);
+    bool never = true;
+    for (uint64_t t = 2; t < 100000; t += 16) never = never && good.Update(t, t, t, true) == Stall::None;
+    Check("stall: stepping every frame: never", never);
     StallWatch lost;
-    lost.Update(0, 0, 0, true);
+    lost.Update(1, 0, 0, true);
     lost.Update(5000, 0, 10, false);  // the user went away (a load): starts again
     Check("stall: the user lost restarts the wait", lost.Update(6000, 0, 10, true) == Stall::None &&
                                                         lost.Update(15000, 0, 20, true) == Stall::None &&
-                                                        lost.Update(16000, 0, 30, true) == Stall::PrimaryNeverSteps);
+                                                        lost.Update(16000, 0, 30, true) == Stall::PrimaryStopped);
+
+    // The root cause's fix: IsPlayerConnected yes for the mod's player in gamepad mode.
+    Check("connected: the game's yes wins", tsv::padinject::SayConnected(true, 0, -1) &&
+                                                tsv::padinject::SayConnected(true, 1, 0));
+    Check("connected: no mod player: the game's no", !tsv::padinject::SayConnected(false, 0, -1));
+    Check("connected: the mod's player: yes", tsv::padinject::SayConnected(false, 0, 0));
+    Check("connected: another player: the game's no", !tsv::padinject::SayConnected(false, 1, 0));
+    const uint32_t packed = tsv::padinject::PackStickBytes(1, 2, 250, 128);
+    Check("sticks: packed", tsv::padinject::StickByte(packed, 0) == 1 && tsv::padinject::StickByte(packed, 1) == 2 &&
+                                tsv::padinject::StickByte(packed, 2) == 250 && tsv::padinject::StickByte(packed, 3) == 128);
 }
 
 void TestNames() {
@@ -348,6 +373,17 @@ void TestGame(const char* path) {
     Check("game: XInput", f.xinputLoaded == 0x19C7378 && f.xinputEnabled == 0x149A95C && f.xinputGetState == 0x19C7388);
     Check("game: the glyph family", f.glyph == 0x149D21C);
     Check("game: inject and sticks", f.inject() && f.sticks());
+    {
+        // NxInput's vtable (+0x110F5A8, through the image base 0x140000000): slot 0xD0 is
+        // IsPlayerConnected (+0x44AB00), the one the mod wraps for the gamepad mode with no pad.
+        uint64_t slot = 0;
+        std::memcpy(&slot, image.data() + 0x110F5A8 + kNxSlotConnected, sizeof(slot));
+        const uint64_t rva = slot - 0x140000000ull;
+        Check("game: IsPlayerConnected in NxInput's slot 0xD0", rva == 0x44AB00);
+        Check("game: IsPlayerConnected's bytes", rva < image.size() && Matches(image.data() + rva, kNxConnectedBytes));
+        std::memcpy(&slot, image.data() + 0x110F5A8 + kNxSlotButtonState, sizeof(slot));
+        Check("game: GetButtonState's bytes (the same vtable)", Matches(image.data() + (slot - 0x140000000ull), kNxReadBytes));
+    }
     float cx[4], cy[4];
     std::memcpy(cx, image.data() + f.curveX, sizeof(cx));
     std::memcpy(cy, image.data() + f.curveY, sizeof(cy));
