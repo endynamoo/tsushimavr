@@ -15,6 +15,20 @@ namespace tsv::xr {
 
 enum class Dpad { None, Up, Down, Left, Right };
 
+// What a right stick click turned out to be, said once as it is let go (the intent layer's log,
+// xr/Intents.h: every click is accounted for, 2026-12-15).
+enum class ClickEnd { None, Tap, Recenter, Dpad };
+
+inline const char* ClickEndName(ClickEnd e) {
+    switch (e) {
+        case ClickEnd::Tap: return "a tap";
+        case ClickEnd::Recenter: return "a hold: the recenter";
+        case ClickEnd::Dpad: return "a hold with the left stick: the D-pad";
+        case ClickEnd::None: return "nothing";
+    }
+    return "?";
+}
+
 class StickShift {
 public:
     struct Output {
@@ -22,6 +36,8 @@ public:
         bool recenter = false;   // true for one update
         bool blockMove = false;  // the left stick must not move Jin
         Dpad dpad = Dpad::None;
+        ClickEnd ended = ClickEnd::None;  // the click let go this update: what it was
+        uint64_t heldMs = 0;              // with `ended`: how long it was held
     };
 
     Output Update(bool click, float x, float y, uint64_t nowMs) {
@@ -54,6 +70,10 @@ public:
         } else {
             if (clicked_ && !shifted_ && !recentered_) {
                 r3Until_ = nowMs + kTapMs;
+            }
+            if (clicked_) {
+                out.ended = shifted_ ? ClickEnd::Dpad : recentered_ ? ClickEnd::Recenter : ClickEnd::Tap;
+                out.heldMs = nowMs - start_;
             }
             direction_ = Dpad::None;
             block_ = block_ && !centred;  // no step after letting go

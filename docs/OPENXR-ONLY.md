@@ -139,6 +139,58 @@ the button only if the game says no).
 after one PadInject-only headset session. Step 7 (delete ViGEm, ViGEmClient, PadHold's ms
 timers) follows once the fallback was not needed for a release.
 
+## The intent layer, step 6 begun (2026-12-15)
+
+The owner, 2026-12-15 09:00: "crouch not working, we need to implement input with OpenXR, make that
+top priority." Branch `feat/openxr-input` from `test/beta`.
+
+**Why the right stick click did nothing (the run of 08:56).** The log has exactly one right stick
+tap in that run (08:59:44.717 `r3: crouch (...)`), and the crouch refused it at 08:59:44.742: `the
+katana is drawn`. The game still had its katana drawn although the player had put it back by hand at
+08:59:00 (`draw: SHEATHED ... game=1`): the mod holds the game's put-away timer off while the sword
+is shown sheathed, and the game kept it drawn for 2.5 minutes. The fix: `crouch_putaway`
+(docs/SNEAK.md). Every other stick click of that run (20 by its end) was the left stick's (`input: L3 pressed`), the
+game's run.
+Nothing else ate a right click: no chord (`debug panel: ... (L3+R3)`), no recenter, no D-pad press is
+in the log. But the log could not SHOW that: only the left click was logged raw
+(`thumb sensors: ... stick click=` is the left controller's alone), and the right click's bound
+source was never logged. Both are now.
+
+**What is built** (`src/xr/Intents.h`, pure, `intents_selftest`; `src/xr/IntentLayer.cpp` the one
+log for every thread; HeadTracking.cpp PollActions):
+
+- At start and on every interaction profile change, every action's bound sources
+  (`xrEnumerateBoundSourcesForAction` + `xrGetInputSourceLocalizedName`):
+  `xr bindings: what the runtime bound ...` then one `xr bindings:   rstick (Right Stick Click): left
+  0, right 1: /user/hand/right/input/thumbstick/click (...)` line per action (`NOTHING BOUND` when
+  the runtime binds nothing). Once at creation, the suggested bindings (`xr bindings: suggested ...`).
+- Every raw edge of every boolean action, before the chord, StickShift or any menu touches it:
+  `xr input: the right stick click DOWN (/user/hand/right/input/thumbstick/click)`, `xr input: the
+  right stick click up after 140 ms`; `xr input: ... is NOT ACTIVE` when the runtime stops reading an
+  action. At most 24 lines per action per 10 s, the rest counted (`vr_input.txt input_edges`).
+- What each right stick click turned out to be: `input: the right stick click let go after N ms: a
+  tap | a hold: the recenter | a hold with the left stick: the D-pad`.
+- Intents, one line each when they end:
+  `intent #N <Intent>: from <the OpenXR action>; route <steps>; result <TOOK|PRESSED|FELL BACK|
+  REFUSED|TAKEN|KEPT|DONE|NO RESULT>: <detail> (<ms>)`, and every 10 s `intents: in 10 s: ...; raw
+  OpenXR presses: ...`.
+
+| Intent | From (OpenXR) | Route |
+|---|---|---|
+| Crouch | right stick click, a tap; or the player's own body | the crouch's decision (game/Crouch.h) > `crouch_direct` (the game's own toggle read, answered yes once) > the pad's crouch key only if the read does not run in 500 ms. Chi-Homura and Kage-Kubi may take the tap (TAKEN). A game katana shown sheathed is put away first (`crouch_putaway`) |
+| Heal | right stick click held + left stick down | asked of the game by key (`heal_direct`) when `intents` is on and in play; D-pad down only if it says no |
+| HorseCall | right stick click held + left stick left | asked by key (`horse_call_direct`); D-pad left only if it says no |
+| Standoff, Stow | held + left stick up / right | D-pad up / right (no request known) |
+| Recenter | right stick click held 0.8 s | the mod's |
+| DebugPanel | both stick clicks within 50 ms | the mod's |
+| Dodge, Jump, Attack, Heavy/Interact, Menu, Run | B, A, X, Y, Menu, left stick click | their pad button (PadInject); KEPT with the reason when the mod keeps it from the game |
+
+`vr_input.txt` words (on with no word): `intents` (the D-pad routing), `input_edges` (the raw lines),
+`crouch_putaway`. Not yet: the features still build a `GamepadState` (the filters act on buttons,
+not intents); the gesture intents (gourd, whistle) keep their own asks; more interaction profiles.
+crouch_direct's answer and lapse are now also checked on the XR thread (PadInjectGame.cpp
+CheckCrouchAsk), so its fallback press is never lost when no pad steps.
+
 ## 1. Inventory: every place the mod plays a gamepad
 
 **The funnel.** `PollActions` (`HeadTracking.cpp:3860`) builds one `input::GamepadState` a frame

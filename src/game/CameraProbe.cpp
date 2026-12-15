@@ -240,6 +240,7 @@
 #include "platform/CallSiteState.h"
 #include "platform/PatternScan.h"
 #include "xr/HeadTracking.h"
+#include "xr/IntentLayer.h"
 #include "xr/RideSteer.h"
 #include "xr/ViGEmGamepad.h"
 
@@ -2759,6 +2760,11 @@ FingerSurface g_fingerSurface[2][fingers::kFingers][kFingerRays];
 uint64_t g_fingerSurfaceTick = 0;
 std::atomic<bool> g_swordOut{false};  // in his hand, because the player drew it
 std::atomic<bool> g_swordInUse{false};  // or being slid out or in
+// Drawn in the game but shown in the scabbard (NativeDraw.h Sheathed): the player put it back by
+// hand and the game's put-away timer is held off (PutAwayHold). The crouch's put-away reads it.
+std::atomic<bool> g_swordShownSheathed{false};
+// The crouch asks the game to put that katana away now (game/Crouch.h Sheathing): when (ms), 0 none.
+std::atomic<uint64_t> g_putAwayAsk{0};
 
 // weapon_physics.txt: what a falling item met since the last image, and how it ended, for the
 // log ("physics: the katana BOUNCED off Stone ...", "... came to rest 1.80 s after the hand").
@@ -4176,6 +4182,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     }
     if (out.state != State::Unknown) {
         g_swordOut.store(out.state == State::Held, std::memory_order_relaxed);
+        g_swordShownSheathed.store(out.state == State::Sheathed, std::memory_order_relaxed);
         static nativedraw::PutAwayHold hold;
         const bool inUse = hold.Update(out.state == State::Held || out.state == State::Sliding ||
                                            out.state == State::Dropped,
@@ -13085,8 +13092,19 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     if (HeroRiding() != 0) block = crouch::Block::Riding;
     else if (scripted != 0 && now - scripted <= 2000) block = crouch::Block::Scene;
     else if (roommove::InFight()) block = crouch::Block::Fight;
-    else if (SwordDrawn() == 1) block = crouch::Block::Katana;
-    else if (!onFoot) block = crouch::Block::Busy;  // the air, a finisher, a game move
+    else if (const int drawn = SwordDrawn(); drawn == 1) {
+        // The katana drawn in the game. Shown in the scabbard (the player put it back by hand),
+        // a crouch wanted puts it away first (vr_input.txt crouch_putaway), at most kPutAwayMs.
+        const uint64_t asked = g_putAwayAsk.load(std::memory_order_relaxed);
+        block = crouch::KatanaBlock(drawn, g_swordShownSheathed.load(std::memory_order_relaxed),
+                                    xr::intentlayer::Current().putAway,
+                                    asked != 0 ? now - asked : 0);
+    } else if (!onFoot) block = crouch::Block::Busy;  // the air, a finisher, a game move
+    if (block != crouch::Block::Sheathing) {
+        // Put away (or never asked), or it did not come in kPutAwayMs (the katana's refusal now,
+        // which forgets the tap): the next crouch wanted asks again.
+        g_putAwayAsk.store(0, std::memory_order_relaxed);
+    }
 
     // The buttons since the last image (the player's, or the mod's for them; never the crouch's
     // own press, which goes through the game's pad object).
@@ -13127,6 +13145,41 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     } else if (decision.want() != wantWas) {
         Log("crouch: want %s (%s)", decision.want() ? "CROUCHED" : "standing",
             crouch::BlockName(block));
+    }
+    // The intent layer's line for the crouch (xr/Intents.h): the decision's part of the route.
+    {
+        namespace il = xr::intentlayer;
+        using xr::intents::Intent;
+        using xr::intents::Result;
+        if (out.note == crouch::Note::TapRefused) {
+            il::End(Intent::Crouch, Result::Refused, crouch::BlockName(block));
+        } else if (out.note == crouch::Note::TapCrouch || out.note == crouch::Note::TapStand ||
+                   out.note == crouch::Note::TapStandBody) {
+            il::Step(Intent::Crouch, out.note == crouch::Note::TapCrouch ? "the decision: crouch"
+                                     : out.note == crouch::Note::TapStand
+                                         ? "the decision: stand up"
+                                         : "the decision: stand up once the player stands");
+            if (block != crouch::Block::None) {
+                char held[160];
+                std::snprintf(held, sizeof(held), "held: %s", crouch::BlockName(block));
+                il::Step(Intent::Crouch, held);
+            }
+        }
+        // A crouch wanted while the game's katana is drawn but shown sheathed: put away first.
+        if (block == crouch::Block::Sheathing && decision.want() && decision.belief() != 1 &&
+            g_putAwayAsk.load(std::memory_order_relaxed) == 0) {
+            g_putAwayAsk.store(now, std::memory_order_relaxed);
+            Log("crouch: a crouch is wanted while the game still has its katana drawn (shown "
+                "sheathed since the player put it back): the game is asked to put it away first, "
+                "the crouch after (at most %llu ms; vr_input.txt crouch_putaway)",
+                static_cast<unsigned long long>(crouch::kPutAwayMs));
+            il::Step(Intent::Crouch, "the game's katana put away first (shown sheathed)");
+        }
+        if (out.act != crouch::Act::None) {
+            il::BeginIfNone(Intent::Crouch, decision.body() ? "the player's own crouch (the head down)"
+                                                            : "the crouch's own decision (a put-back)");
+            il::Step(Intent::Crouch, out.act == crouch::Act::Crouch ? "PRESS to crouch" : "PRESS to stand up");
+        }
     }
     if (out.act != crouch::Act::None) {
         sneak::RequestPress(out.act == crouch::Act::Crouch ? 1 : 2);
@@ -22990,6 +23043,20 @@ void OnSwordTimer(SafetyHookContext& ctx) {
         if (!said.exchange(true)) {
             Log("draw: the game drew its katana, which Jin does not own (no_katana.txt): its "
                 "put-away timer is 0");
+        }
+        return;
+    }
+    // The crouch (game/Crouch.h Sheathing): a katana shown sheathed is put away by the game now,
+    // so the crouch can be asked (the game's toggle is the dodge while it has a katana drawn).
+    if (const uint64_t asked = g_putAwayAsk.load(std::memory_order_relaxed);
+        asked != 0 && GetTickCount64() - asked <= crouch::kPutAwayMs &&
+        g_swordShownSheathed.load(std::memory_order_relaxed)) {
+        ctx.xmm2.f32[0] = 0.0f;
+        static std::atomic<uint64_t> said{0};
+        if (said.exchange(asked) != asked) {
+            Log("crouch: the game's katana put away now for the crouch (it was shown sheathed, "
+                "the game still had it drawn): its put-away timer is 0 (vr_input.txt "
+                "crouch_putaway)");
         }
         return;
     }

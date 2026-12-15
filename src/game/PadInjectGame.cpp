@@ -18,6 +18,7 @@
 #include "common/Log.h"
 #include "platform/ExitGuard.h"
 #include "core/Signatures.h"
+#include "xr/IntentLayer.h"
 
 namespace tsv::padinject {
 namespace {
@@ -46,7 +47,7 @@ safetyhook::InlineHook g_pressedHook;  // crouch_direct: FIsBtnkPressed, the cro
 CrouchAsk g_crouchAsk;                 // crouch_direct's ask (PadInject.h)
 std::atomic<uint32_t> g_crouchReads{0};   // the crouch toggle's reads seen (any answer)
 std::atomic<uint32_t> g_crouchAnswered{0};  // answered yes for an ask
-uint32_t g_crouchAnsweredSaid = 0;          // the game's thread
+std::atomic<uint32_t> g_crouchAnsweredSaid{0};  // CheckCrouchAsk (the game's or the pad's thread)
 
 // From the mod's input thread (Submit, PressCrouch, NoteSent).
 std::atomic<uint64_t> g_level{0};
@@ -489,6 +490,39 @@ void SetGamepadMode(uintptr_t nx, int player, bool want) {
     }
 }
 
+}  // namespace
+
+// crouch_direct: what came of the last ask (the game's pad step, and the pad's thread too: with no
+// pad stepping, its lapse must still fall back to the press). Each answer and lapse said once.
+void CheckCrouchAsk(uint64_t now) {
+    namespace il = xr::intentlayer;
+    using xr::intents::Intent;
+    using xr::intents::Result;
+    const uint32_t answered = g_crouchAnswered.load(std::memory_order_relaxed);
+    uint32_t said = g_crouchAnsweredSaid.load(std::memory_order_relaxed);
+    if (answered != said && g_crouchAnsweredSaid.compare_exchange_strong(said, answered)) {
+        Log("crouch: crouch_direct: the game's crouch toggle (+0x904AD6) took the ask: it "
+            "toggles its stance itself, with its own conditions (frame %llu, %u reads of it "
+            "so far)",
+            static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)),
+            g_crouchReads.load(std::memory_order_relaxed));
+        il::End(Intent::Crouch, Result::Took,
+                "the game's crouch toggle read (+0x904AD6) answered yes: it toggles its own stance");
+    }
+    if (g_crouchAsk.Lapsed(now)) {
+        Log("crouch: crouch_direct: the game's crouch toggle did not run within %llu ms (%u "
+            "reads of it so far; a move, a menu, or not on foot): the old press instead",
+            static_cast<unsigned long long>(kCrouchAskMs),
+            g_crouchReads.load(std::memory_order_relaxed));
+        g_crouchAsks.fetch_add(1, std::memory_order_relaxed);
+        il::End(Intent::Crouch, Result::FellBack,
+                "the game's crouch toggle did not read it in 500 ms: the crouch key pressed in the "
+                "game's pad object");
+    }
+}
+
+namespace {
+
 void Inject(uintptr_t pad, uintptr_t nx, int player, uint64_t now) {
     const bool blocked = ReadOr<uint64_t>(nx + kNxBlockedObject, 0) != 0 &&
                          ReadOr<uint8_t>(nx + kNxBlockedFlag, 0) != 0;
@@ -504,25 +538,7 @@ void Inject(uintptr_t pad, uintptr_t nx, int player, uint64_t now) {
     const int column = Column();
     const int mode = Mode();
     SayR3(column, mode);
-    // crouch_direct: what came of the last ask.
-    {
-        const uint32_t answered = g_crouchAnswered.load(std::memory_order_relaxed);
-        if (answered != g_crouchAnsweredSaid) {
-            g_crouchAnsweredSaid = answered;
-            Log("crouch: crouch_direct: the game's crouch toggle (+0x904AD6) took the ask: it "
-                "toggles its stance itself, with its own conditions (frame %llu, %u reads of it "
-                "so far)",
-                static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)),
-                g_crouchReads.load(std::memory_order_relaxed));
-        }
-        if (g_crouchAsk.Lapsed(now)) {
-            Log("crouch: crouch_direct: the game's crouch toggle did not run within %llu ms (%u "
-                "reads of it so far; a move, a menu, or not on foot): the old press instead",
-                static_cast<unsigned long long>(kCrouchAskMs),
-                g_crouchReads.load(std::memory_order_relaxed));
-            g_crouchAsks.fetch_add(1, std::memory_order_relaxed);
-        }
-    }
+    CheckCrouchAsk(now);  // crouch_direct: what came of the last ask
     uint64_t lo = 0, hi = 0;
     const uint32_t asks = g_crouchAsks.load(std::memory_order_relaxed);
     if (asks != g_crouchSeen) {

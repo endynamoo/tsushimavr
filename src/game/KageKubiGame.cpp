@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "common/Log.h"
+#include "xr/IntentLayer.h"
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "game/CameraProbe.h"
@@ -418,10 +419,14 @@ void Drive(uintptr_t base, bool riding) {
     if (owner == r3tap::Owner::KageRefused && target) {
         Log("r3: the tap goes to %s (target %llX %.1f m), refused: no crouch", kName,
             static_cast<unsigned long long>(target), apart / 100.0f);
+        xr::intentlayer::End(xr::intents::Intent::Crouch, xr::intents::Result::Taken,
+                             "Kage-Kubi's tap (an enemy targeted, it waits): no crouch");
     }
     if (owner == r3tap::Owner::KageRefused && !target) {
         // Never silent, never a crouch: the haptic and the banner (Ki.h Refusal::NoTarget).
         ki::Refuse(ki::Ability::KageKubi, ki::Refusal::NoTarget, resolve, paying.cost);
+        xr::intentlayer::End(xr::intents::Intent::Crouch, xr::intents::Result::Taken,
+                             "Kage-Kubi's tap (the tanto in the hand, no target in front): no crouch");
         Log("r3: the tap goes to %s (the tanto in the hand), refused: no target within %.1f m in "
             "front (%.1f m and %.1f m/s moving): %d near, %d on the flat; %d aware, %d unaware; "
             "%d in the world%s%s; no crouch",
@@ -431,6 +436,8 @@ void Drive(uintptr_t base, bool riding) {
         return;
     }
     if (refused != Refuse::None) {
+        xr::intentlayer::End(xr::intents::Intent::Crouch, xr::intents::Result::Taken,
+                             "Kage-Kubi's tap, refused for now: no crouch");
         // Never silent (Ki.h): a cost or a cooldown has its own feel and the banner.
         if (refused == Refuse::Resolve) {
             ki::Refuse(ki::Ability::KageKubi, ki::Refusal::NotEnough, resolve, paying.cost);
@@ -478,6 +485,8 @@ void Drive(uintptr_t base, bool riding) {
             "real speed: aim the stab",
             kName, static_cast<double>(s.slow), s.slowMs / 1000.0, kSlowEaseMs / 1000.0);
     }
+    xr::intentlayer::End(xr::intents::Intent::Crouch, xr::intents::Result::Taken,
+                         "Kage-Kubi's blink to a target: no crouch");
     Log("r3: the tap goes to %s (target %llX %.1f m, %s)", kName,
         static_cast<unsigned long long>(target), apart / 100.0f,
         draw ? "the tanto drawn from the hip: close the right grip to hold it"

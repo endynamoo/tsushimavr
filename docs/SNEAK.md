@@ -11,6 +11,31 @@ a run), `src/game/Sneak.h` (header only: the crouch from the hips, `sneak.txt`, 
 (the right stick click's tap, the press), `src/xr/ViGEmGamepad.cpp ToggleCrouch`. Tests:
 `build\bin\crouch_selftest.exe`, `build\bin\sneak_selftest.exe`.
 
+## The katana the game still holds drawn: put away first (2026-12-15, `crouch_putaway`)
+
+The owner's run of 2026-12-15 08:56 ("crouch not working"): the right stick click reached the crouch
+once, at 08:59:44.717 (`r3: crouch (the tanto at the hip; no target ...)`), and was refused at
+08:59:44.742: `crouch: the tap is refused: the katana is drawn (the game's button is the dodge)`.
+The player had put the katana back by hand 44 s before (08:59:00.197 `draw: SHEATHED ... game=1`):
+the mod holds the game's put-away timer off while the sword is shown sheathed (NativeDraw.h
+PutAwayHold, so the game does not play its own put-away and its sound), so the GAME kept its katana
+drawn until 09:01:37.914 (`draw: the put-away timer is the game's again`, `STORED ... game=0`).
+Every crouch in those 2.5 minutes was refused. Every other stick click of that run (20 by its end)
+was the LEFT stick's (`input: L3 pressed`, the game's run: its short dip read as `anchor: the game's
+crouch STARTS ... ends` 0.35 s later), not the right's.
+
+Now (`vr_input.txt crouch_putaway`, on with no word; `game/Crouch.h` Block::Sheathing): a crouch
+wanted (the tap, or the player's own body) while the game has its katana drawn but it is shown in
+the scabbard asks the game to put it away (its put-away timer set to 0 on its next check,
+CameraProbe.cpp OnSwordTimer) and holds the crouch, not forgetting it; once the game has put it
+away the crouch is pressed as usual (crouch_direct). If it has not put it away within 3 s, the
+katana's refusal as before. A katana in the hand is still refused (B is the dodge then).
+
+Log: `crouch: a crouch is wanted while the game still has its katana drawn (shown sheathed ...)`,
+`crouch: the game's katana put away now for the crouch ...`, then `crouch: PRESS to crouch` and the
+intent's line `intent #N Crouch: ... route ... > the game's katana put away first (shown sheathed)
+> ... result TOOK` (xr/Intents.h, docs/OPENXR-ONLY.md "The intent layer").
+
 ## crouch_direct: the game's own crouch toggle, asked directly (2026-12-15, later)
 
 The keyboard-column press below did not take either (08:24:24 to 08:24:31: six presses as bit
