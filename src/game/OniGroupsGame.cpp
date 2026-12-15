@@ -20,6 +20,7 @@
 #include "game/LegendsLooks.h"
 #include "game/MoreEnemies.h"
 #include "game/OniGroups.h"
+#include "game/Overrun.h"
 #include "game/SpawnSystem.h"
 
 // oni.txt's Oni groups (OniGroups.h has the rules and how a group is started).
@@ -74,6 +75,13 @@ int32_t g_kindArchetype[kMostKinds] = {};
 int g_nextPlan = 0;
 float g_jinAt[3] = {};
 bool g_jinKnown = false;
+// The head's view (HordeTick's eye and gaze): a roster claimed standing is changed out of it.
+float g_eye[3] = {};
+float g_yaw = 0.0f;
+bool g_viewKnown = false;
+MaskBook g_maskBook;                   // which archetypes' models carry an Oni mask
+// Whether a place is in the head's view (or the view is not known).
+bool Seen(const float at[3]) { return !g_viewKnown || overrun::InView(at, g_eye, g_yaw); }
 uint64_t g_why[static_cast<int>(ClaimWhy::Count)] = {};
 // Every roster made Oni at its start, until it ends (a group that ended leaves Oni members in it:
 // the bigger groups and the hosts still leave it alone).
@@ -271,6 +279,30 @@ void Watch(const float jinAt[3], uint64_t now) {
             }
             g.oni = oni;
         }
+        // Once its living fighters are all Oni: how many wear a mask, where, and whether in view.
+        if (!g.genuine && !g.transformedSaid && oni > 0 && called == 0 && refused == 0) {
+            g.transformedSaid = true;
+            int masked = 0, living = 0, seen = 0;
+            float nearest = -1.0f;
+            for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
+                const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+                const uintptr_t who = member ? Get<uintptr_t>(member + horde::kMemberPerson, 0) : 0;
+                if (!who || !IsPerson(who) || !Alive(who)) continue;
+                ++living;
+                masked += onimasks::Wearing(who) ? 1 : 0;
+                float p[3] = {};
+                if (Read(who + horde::kPlace, p, sizeof(p)) && PlaceOk(p)) {
+                    seen += Seen(p) ? 1 : 0;
+                    const float d = FlatM(p, jinAt);
+                    if (nearest < 0.0f || d < nearest) nearest = d;
+                }
+            }
+            Log("%s: group %u transformed %.1f s after its claim: %d Oni, masks on %d of %d%s, the nearest %.0f m "
+                "from Jin, %d in view%s",
+                kName, g.id, static_cast<double>(now - g.startMs) / 1000.0, oni, masked, living,
+                g_now.masks ? "" : " (`masks 0`)", static_cast<double>(nearest), seen,
+                g_viewKnown ? "" : " (the view not known)");
+        }
         if (!g.announced && (members > 0 || now - g.startMs >= 2000)) {
             g.announced = true;
             Log("%s: group %u: own roster %p (%s): %d member(s) made by the game, "
@@ -445,6 +477,8 @@ struct Standing {
     int members = 0;
     int living = 0;
     int notPlain = 0;
+    int noMask = 0;      // living fighters whose model carries no Oni mask (or is not readable)
+    bool inView = false; // any living fighter in the head's view (or the view not known)
     float at[3] = {};
     bool atKnown = false;
 };
@@ -463,8 +497,15 @@ Standing ReadStanding(uintptr_t roster, const float jinAt[3]) {
         ++st.living;
         const int32_t a = Get<int32_t>(who + horde::kArchetype, -1);
         if (legends::TargetFor(a) < 0 && !spawnsys::OniArchetype(a)) ++st.notPlain;
+        const int carries = onimasks::Carries(who);
+        if (carries != 1) ++st.noMask;
+        // What the kind's model carries, for the systemic starts (not an Oni archetype: a swapped
+        // bandit's is an Oni's on a bandit's model).
+        if (carries >= 0 && !spawnsys::OniArchetype(a)) g_maskBook.Learn(a, carries == 1);
         float at[3] = {};
-        if (jinAt && Read(who + horde::kPlace, at, sizeof(at)) && PlaceOk(at)) {
+        const bool placed = Read(who + horde::kPlace, at, sizeof(at)) && PlaceOk(at);
+        if (placed && !st.inView) st.inView = Seen(at);
+        if (jinAt && placed) {
             const float d = FlatM(at, jinAt);
             if (d < best) {
                 best = d;
@@ -521,49 +562,69 @@ uint32_t Adopt(uintptr_t roster, int size, char evidence, const char* who, const
     g->distM = st.atKnown && g_jinKnown ? FlatM(st.at, g_jinAt) : -1.0f;
     g_converted[g_nextConverted] = roster;
     g_nextConverted = (g_nextConverted + 1) % kMostConverted;
-    Log("%s: group %u adopted (%s): roster %p, %d member(s), %d fighter(s) living, the nearest %.0f m "
-        "from Jin; each gets the Oni rules, and the mod adds %d up to %d",
+    Log("%s: group %u adopted (%s): roster %p, %d member(s), %d fighter(s) living, the nearest at "
+        "(%.0f, %.0f) m, %.0f m from Jin, %s; models carrying an Oni mask %d of %d; each gets the Oni "
+        "rules, and the mod adds %d up to %d",
         kName, g->id, who ? who : "?", reinterpret_cast<void*>(roster), st.members, st.living,
-        static_cast<double>(g->distM), g->wanted, size);
+        static_cast<double>(st.at[0] / 100.0f), static_cast<double>(st.at[1] / 100.0f),
+        static_cast<double>(g->distM),
+        !g_viewKnown ? "the view not known" : (st.inView ? "IN VIEW" : "out of view"), st.living - st.noMask,
+        st.living, g->wanted, size);
     return g->id;
 }
 
-// `adopt <m>`: while a group is due, the nearest standing hostile roster within m of Jin.
+// `adopt <m>` (and `test`): while a group is due, the nearest standing hostile roster within m of
+// Jin whose change is not seen and whose fighters' models carry a mask (PickAdopt, OniGroups.h).
 void AdoptNear(const float jinAt[3], uint64_t now) {
     static enemies::HostileRoster cands[16];  // not on the game thread's stack (under the lock)
+    static AdoptCand judged[16];
     const int n = enemies::HostileRostersNear(jinAt, g_now.adoptM * 100.0f, cands, 16);
-    int best = -1, ours = 0, notPlain = 0, none = 0;
     for (int i = 0; i < n; ++i) {
-        if (g_groups.Of(cands[i].roster)) {
-            ++ours;
-            continue;
-        }
+        AdoptCand& c = judged[i];
+        c = AdoptCand{};
+        c.ours = g_groups.Of(cands[i].roster) != nullptr;
+        if (c.ours) continue;
         const Standing st = ReadStanding(cands[i].roster, jinAt);
-        if (!AdoptOk(st.living, st.notPlain, cands[i].cm / 100.0f, g_now.adoptM)) {
-            ++(st.living <= 0 ? none : notPlain);
-            continue;
-        }
-        if (best < 0 || cands[i].cm < cands[best].cm) best = i;
+        c.living = st.living;
+        c.notPlain = st.notPlain;
+        c.noMask = st.noMask;
+        c.distM = st.atKnown ? FlatM(st.at, jinAt) : cands[i].cm / 100.0f;
+        c.viewKnown = g_viewKnown;
+        c.inView = st.inView;
     }
+    int counts[static_cast<int>(AdoptWhy::Count)] = {};
+    const int best = PickAdopt(judged, n, g_now.adoptM, g_now.masks, counts);
     if (best < 0) {
         // One line per 10 s at most: why nothing was adopted (the test's first question).
         static uint64_t lastNone = 0;
         if (now - lastNone >= kWhyLineMs) {
             lastNone = now;
             Log("%s: %s: no standing hostile roster to adopt within %.0f m: %d seen, %d an Oni group's "
-                "already, %d with a fighter of no Oni counterpart (an elite, a grenadier, a villager, an "
-                "animal), %d with no living fighter",
-                kName, g_now.test ? "test" : "adopt", static_cast<double>(g_now.adoptM), n, ours, notPlain,
-                none);
+                "already, %d with a fighter of no Oni counterpart, %d with a fighter whose model carries no "
+                "Oni mask (bandits, ronin), %d with no living fighter, %d nearer than %.0f m, %d in view nearer "
+                "than %.0f m (the change would be seen)",
+                kName, g_now.test ? "test" : "adopt", static_cast<double>(g_now.adoptM), n,
+                counts[static_cast<int>(AdoptWhy::Ours)], counts[static_cast<int>(AdoptWhy::NotPlain)],
+                counts[static_cast<int>(AdoptWhy::NoMask)], counts[static_cast<int>(AdoptWhy::NoneLiving)],
+                counts[static_cast<int>(AdoptWhy::TooNear)], static_cast<double>(kAdoptNearestM),
+                counts[static_cast<int>(AdoptWhy::InView)], static_cast<double>(kUnseenM));
         }
         return;
+    }
+    if (counts[static_cast<int>(AdoptWhy::NoMask)] > 0) {
+        static uint64_t lastSkip = 0;
+        if (now - lastSkip >= kWhyLineMs) {
+            lastSkip = now;
+            Log("%s: %s: %d standing roster(s) skipped: a fighter's model carries no Oni mask (bandits, ronin)",
+                kName, g_now.test ? "test" : "adopt", counts[static_cast<int>(AdoptWhy::NoMask)]);
+        }
     }
     const char* why = "";
     if (!Adopt(cands[best].roster, g_now.size, 'a', g_now.test ? "test, oni.txt" : "adopt, oni.txt", &why) &&
         now - g_lastWhyLine >= kWhyLineMs) {
         g_lastWhyLine = now;
         Log("%s: adopt: roster %p %.0f m from Jin not adopted: %s", kName,
-            reinterpret_cast<void*>(cands[best].roster), static_cast<double>(cands[best].cm / 100.0f), why);
+            reinterpret_cast<void*>(cands[best].roster), static_cast<double>(judged[best].distM), why);
     }
 }
 
@@ -588,7 +649,7 @@ void Summary(uint64_t now) {
         "mod added %llu (%d alive, %d waiting; %llu appeared, %llu down, %llu never appeared); kinds %s; "
         "systemic spawns seen %llu, rosters started in one %llu, of a recent one %llu; not made Oni: "
         "%llu not due, %llu not systemic, %llu unknown kinds, %llu not plain, %llu no kind, %llu "
-        "near, %llu far; %d kinds learned; the next may start in %.0f s",
+        "near, %llu far, %llu no mask; %d kinds learned; the next may start in %.0f s",
         kName, g_groups.Live(), g_now.groups, filling, static_cast<unsigned long long>(g_started),
         static_cast<unsigned long long>(g_persons), static_cast<unsigned long long>(g_made),
         spawnsys::AliveCount(oni), spawnsys::Count(oni) - spawnsys::AliveCount(oni),
@@ -602,7 +663,8 @@ void Summary(uint64_t now) {
         static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::NotPlain)]),
         static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::NoKind)]),
         static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::Near)]),
-        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::Far)]), g_book.count(), next);
+        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::Far)]),
+        static_cast<unsigned long long>(g_why[static_cast<int>(ClaimWhy::NoMask)]), g_book.count(), next);
     int oniNow = 0, adoptedNow = 0;
     g_groups.ForEach([&](Group& g) {
         oniNow += g.oni;
@@ -698,8 +760,11 @@ void AtRosterStart(uintptr_t roster) {
             ++c.unknown;
         } else if (legends::TargetFor(archetype[i]) < 0) {
             ++c.notPlain;
+        } else if (!g_maskBook.Likely(archetype[i])) {
+            ++c.noMask;
         }
     }
+    c.masks = g_now.masks;
     c.usable = g_usable;
     c.genuine = g_now.genuine;
     const ClaimWhy why = Judge(c);
@@ -855,15 +920,20 @@ void SetSettings(bool exists, const std::string& text) {
         s.genuine ? (at ? kinds : "none") : "", "",
         s.adoptM > 0.0f ? (std::to_string(static_cast<int>(s.adoptM)) + " m (a standing hostile roster near Jin is claimed too)").c_str()
                         : "none",
-        s.test ? "; TEST (development): only standing rosters near Jin are adopted, no far systemic claims"
+        s.test ? "; TEST (development): only standing rosters near Jin are adopted (out of view or 100 m away, "
+                 "never nearer than 30 m), no far systemic claims"
                : "",
         bad ? "; some words not understood (ignored)" : "");
 }
 
 void Tick(const float eye[3], float yaw, bool playing) {
-    (void)eye;
-    (void)yaw;
     std::lock_guard lock(spawnsys::Lock());
+    g_viewKnown = eye && std::isfinite(eye[0]) && std::isfinite(eye[1]) && std::isfinite(yaw) &&
+                  !(eye[0] == 0.0f && eye[1] == 0.0f);
+    if (g_viewKnown) {
+        std::memcpy(g_eye, eye, sizeof(g_eye));
+        g_yaw = yaw;
+    }
     const uint32_t version = g_version.load(std::memory_order_acquire);
     if (version != g_seenVersion) {
         std::lock_guard settings(g_settingsLock);
@@ -898,6 +968,7 @@ void Tick(const float eye[3], float yaw, bool playing) {
         g_lastJin = jin;
         g_groups.Clear();
         g_spawns.Clear();
+        g_maskBook.Clear();
         std::memset(g_converted, 0, sizeof(g_converted));
     }
     std::memcpy(g_jinAt, jinAt, sizeof(g_jinAt));

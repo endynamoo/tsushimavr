@@ -462,7 +462,7 @@ void TestOniRules() {
         // `test [m]` (development): adopt only, near Jin, every 10 s; no far systemic claims.
         int badTest = -1;
         const oni::Settings t = oni::Parse(true, "groups 2 size 3 every 45 near 40 far 150 masks test", &badTest);
-        Check("test: read, adopt 60, every kept (given)", badTest == 0 && t.test && t.adoptM == 60.0f &&
+        Check("test: read, adopt 150 (out of view), every kept (given)", badTest == 0 && t.test && t.adoptM == 150.0f &&
                                                              t.everyMs == 45000 && t.masks && !t.genuine);
         const oni::Settings t2 = oni::Parse(true, "test 40");
         Check("test: its own reach, every 10 s by default", t2.test && t2.adoptM == 40.0f &&
@@ -499,6 +499,100 @@ void TestOniRules() {
     Check("rules: adopt none living", !oni::AdoptOk(0, 0, 30.0f, 80.0f));
     Check("rules: adopt not with a villager", !oni::AdoptOk(3, 1, 30.0f, 80.0f));
     Check("rules: adopt not too far", !oni::AdoptOk(3, 0, 90.0f, 80.0f) && !oni::AdoptOk(3, 0, -1.0f, 80.0f));
+    {
+        // Which standing roster `adopt` / `test` claims (2026-12-15: bandits got no mask; the change
+        // was seen at 5 to 60 m).
+        namespace L = tsv::legends;
+        const int32_t bandit = L::ArchetypeOf("BanditArcher"), ronin = L::ArchetypeOf("Ronin");
+        const int32_t spear = L::ArchetypeOf("Spearman"), brute = L::ArchetypeOf("Brute");
+        const int32_t pirate = L::ArchetypeOf("PirateArcher");
+        Check("masks: bandits, ronin, pirates carry none by kind", !oni::MaskLikely(bandit) &&
+                                                                     !oni::MaskLikely(ronin) && !oni::MaskLikely(pirate));
+        Check("masks: Mongols may", oni::MaskLikely(spear) && oni::MaskLikely(brute) && oni::MaskLikely(-1));
+        oni::MaskBook book;
+        Check("masks: the book unknown at first", book.Carries(spear) == -1 && book.Likely(spear) &&
+                                                     !book.Likely(bandit));
+        book.Learn(spear, false);
+        book.Learn(bandit, true);
+        Check("masks: the book's word wins", !book.Likely(spear) && book.Likely(bandit));
+        book.Clear();
+        Check("masks: cleared", book.Carries(spear) == -1);
+
+        oni::AdoptCand ok;
+        ok.living = 3;
+        ok.distM = 120.0f;
+        ok.viewKnown = true;
+        ok.inView = true;
+        Check("adopt: in view but 120 m away is fine", oni::JudgeAdopt(ok, 150.0f, true) == oni::AdoptWhy::Ok);
+        oni::AdoptCand c = ok;
+        c.distM = 60.0f;
+        Check("adopt: in view at 60 m is not (the change seen)", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::InView);
+        c.inView = false;
+        Check("adopt: out of view at 60 m is", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::Ok);
+        c.viewKnown = false;
+        Check("adopt: the view not known counts as seen", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::InView);
+        c = ok;
+        c.inView = false;
+        c.distM = 5.0f;
+        Check("adopt: never in the fight (5 m), even out of view", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::TooNear);
+        c = ok;
+        c.noMask = 4;
+        Check("adopt: bandits (no mask) not with `masks`", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::NoMask);
+        Check("adopt: bandits fine with `masks 0`", oni::JudgeAdopt(c, 150.0f, false) == oni::AdoptWhy::Ok);
+        c.noMask = 1;
+        Check("adopt: one unmasked fighter is enough to skip", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::NoMask);
+        c = ok;
+        c.distM = 200.0f;
+        Check("adopt: too far", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::TooFar);
+        c.distM = -1.0f;
+        Check("adopt: place unknown is too far", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::TooFar);
+        c = ok;
+        c.ours = true;
+        Check("adopt: an Oni group's already", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::Ours);
+        c = ok;
+        c.notPlain = 1;
+        Check("adopt: a villager", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::NotPlain);
+        c = ok;
+        c.living = 0;
+        Check("adopt: none living", oni::JudgeAdopt(c, 150.0f, true) == oni::AdoptWhy::NoneLiving);
+
+        // The log of 2026-12-15 08:57: the bandits at 60 m in view, a Mongol at 130 m out of view.
+        oni::AdoptCand cands[4];
+        cands[0] = ok;
+        cands[0].distM = 60.0f;
+        cands[0].noMask = 4;
+        cands[0].living = 4;
+        cands[1] = ok;
+        cands[1].distM = 6.0f;          // in the fight
+        cands[2] = ok;
+        cands[2].distM = 130.0f;        // far, in view
+        cands[3] = ok;
+        cands[3].distM = 80.0f;
+        cands[3].inView = false;        // nearer, behind
+        int counts[static_cast<int>(oni::AdoptWhy::Count)] = {};
+        const int pick = oni::PickAdopt(cands, 4, 150.0f, true, counts);
+        Check("adopt: the nearest unseen masked roster", pick == 3);
+        Check("adopt: counts", counts[static_cast<int>(oni::AdoptWhy::NoMask)] == 1 &&
+                                   counts[static_cast<int>(oni::AdoptWhy::TooNear)] == 1 &&
+                                   counts[static_cast<int>(oni::AdoptWhy::Ok)] == 2);
+        cands[3].inView = true;
+        Check("adopt: else the far one in view", oni::PickAdopt(cands, 4, 150.0f, true) == 2);
+        Check("adopt: none within 100 m", oni::PickAdopt(cands, 4, 100.0f, true) == -1);
+        Check("adopt: none at all", oni::PickAdopt(cands, 0, 150.0f, true) == -1 &&
+                                        oni::PickAdopt(nullptr, 3, 150.0f, true) == -1);
+
+        // The systemic starts: an entry whose model carries no mask is not claimed (with `masks`).
+        oni::ClaimInput m;
+        m.on = m.due = m.systemic = true;
+        m.entries = 3;
+        m.nearM = 40.0f;
+        m.farM = 150.0f;
+        m.masks = true;
+        m.noMask = 1;
+        Check("claim: a bandit roster not made Oni", oni::Judge(m) == oni::ClaimWhy::NoMask);
+        m.masks = false;
+        Check("claim: with `masks 0` it is", oni::Judge(m) == oni::ClaimWhy::Claimed);
+    }
     Check("rules: wanted up to size", oni::Wanted(3, 1) == 2 && oni::Wanted(3, 5) == 0 && oni::Wanted(3, 3) == 0);
     Check("rules: never past 8 (nine times crashed)", oni::Wanted(40, 1) == oni::kMostSize - 1);
 

@@ -46,6 +46,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "game/AnimalKind.h"
 #include "game/LegendsEnemies.h"
 #include "game/LegendsLooks.h"
 
@@ -68,12 +69,14 @@ inline constexpr const char* kName = "oni";
 //   genuine        the old way: each entry's kind made a Legends kind at the roster's start
 //                  (no person came of it in any run so far; experimental)
 //   adopt <m>      also claim a hostile roster already standing within m of Jin (0..300; 0, the
-//                  default: none): Oni found quickly in a test
+//                  default: none): Oni found quickly in a test. Only where the change is not seen
+//                  (out of view, or 100 m away; never nearer than 30 m), and with `masks` only
+//                  rosters whose fighters' models carry an Oni mask (JudgeAdopt)
 //   masks [1|0]    each fighter given the Oni rules wears his model's Legends Oni mask, the helmet
 //                  and hair under it hidden (OniMasks.h; the default, `masks` alone asks for it);
 //                  `masks 0`: the game's look
 //   test [m]       DEVELOPMENT ONLY, for a quick headset test: Oni are met soon after a load. The
-//                  nearest standing hostile roster within m of Jin (60; 10..300) is claimed as an
+//                  nearest standing hostile roster within m of Jin (150; 10..300) is claimed as an
 //                  Oni group (as `adopt`), one every 10 s unless `every` says otherwise, and the far
 //                  systemic rosters are not claimed (they would take the `groups` slots first).
 //                  Every adopt and every refusal is logged ("oni: test: ...")
@@ -81,7 +84,8 @@ inline constexpr const char* kName = "oni";
 inline constexpr int kMostGroups = 6;
 inline constexpr int kMostSlots = 12;   // the roaming groups and the adopted (the fortress's) together
 inline constexpr float kMostAdoptM = 300.0f;
-inline constexpr float kTestAdoptM = 60.0f;       // `test` alone: standing rosters within 60 m
+inline constexpr float kTestAdoptM = 150.0f;      // `test` alone: standing rosters within 150 m
+                                                  // (claimed out of view, or kUnseenM away)
 inline constexpr uint32_t kTestEveryMs = 10000;   // `test`: the next group 10 s after the last
 inline constexpr int kMostSize = 8;
 inline constexpr int kMostKinds = 6;
@@ -348,7 +352,7 @@ private:
 // Why a roster that starts is (or is not) made an Oni group.
 enum class ClaimWhy : uint8_t {
     Claimed, Off, NotDue, NotSystemic, NoEntries, TooMany, UnknownKind, NotPlain, NoKind, Near, Far,
-    Count
+    NoMask, Count
 };
 
 inline const char* ClaimWhyName(ClaimWhy w) {
@@ -364,6 +368,7 @@ inline const char* ClaimWhyName(ClaimWhy w) {
         case ClaimWhy::NoKind: return "no Oni kind is loaded and allowed now";
         case ClaimWhy::Near: return "the spawn is nearer Jin than `near`";
         case ClaimWhy::Far: return "the spawn is farther from Jin than `far`";
+        case ClaimWhy::NoMask: return "an entry whose model carries no Oni mask (bandits, ronin, pirates)";
         default: return "?";
     }
 }
@@ -380,6 +385,8 @@ struct ClaimInput {
     int notPlain = 0;           // entries whose archetype has no Oni swap (legends::TargetFor)
     uint32_t usable = 0;        // bit i: kind i loaded, allowed and not banned now
     bool genuine = false;       // the Legends kinds at the start; else the Oni rules (no kind needed)
+    bool masks = false;         // oni.txt `masks`: a roster with an entry of no mask is not claimed
+    int noMask = 0;             // entries whose model carries no mask (MaskBook::Likely false)
 };
 
 inline ClaimWhy Judge(const ClaimInput& c) {
@@ -392,6 +399,7 @@ inline ClaimWhy Judge(const ClaimInput& c) {
     // game's rules); one known to be no plain Mongol (a villager, an animal) is not.
     if (c.genuine && c.unknown > 0) return ClaimWhy::UnknownKind;
     if (c.notPlain > 0) return ClaimWhy::NotPlain;
+    if (c.masks && !c.genuine && c.noMask > 0) return ClaimWhy::NoMask;
     if (c.genuine && !c.usable) return ClaimWhy::NoKind;
     if (c.placeKnown && c.distM < c.nearM) return ClaimWhy::Near;
     if (c.placeKnown && c.distM > c.farM) return ClaimWhy::Far;
@@ -461,6 +469,7 @@ struct Group {
     bool announced = false;   // the "own roster" line written
     bool bannedSaid = false;  // the members with no person told (and their kinds banned)
     bool noPersonSaid = false;  // the Oni rules: "members but no person yet" told (what they hold)
+    bool transformedSaid = false;  // the "transformed" line written (masks on N of M, in view)
     char evidence = 0;        // 's' started in a pool's spawn, 'i' of a pool's recent instance,
                               // 'a' adopted standing (`adopt`), 'f' adopted by a caller (the fortress)
     bool genuine = false;     // its entries made Legends kinds at the start (the old way)
@@ -473,6 +482,104 @@ struct Group {
 // living fighters, and every living fighter one with an Oni counterpart (no villager or animal).
 inline bool AdoptOk(int living, int notPlain, float distM, float adoptM) {
     return living > 0 && notPlain == 0 && distM >= 0.0f && distM <= adoptM;
+}
+
+// --- Which standing roster `adopt` / `test` claims (2026-12-15, fix/oni-transform) --------------
+//
+// The owner, 2026-12-15 (headset): "Onis get mask but take too long to transform". The log: `test`
+// adopted rosters at 60 m and then at 5 to 48 m, fighters already in the fight, so the change was
+// seen; and its first group was four bandits, whose model carries no Oni mask (only the Mongols'
+// models hold the mask groups, OniMasks.h), so they fought as unmasked "Oni". Now a standing roster
+// is claimed only when every living fighter's model carries a mask (with `masks`), and only where
+// the change is not seen: out of the head's view, or at least kUnseenM away; never nearer than
+// kAdoptNearestM (a fighter that close is in the fight already).
+inline constexpr float kAdoptNearestM = 30.0f;
+inline constexpr float kUnseenM = 100.0f;
+
+// The factions whose models carry no Oni mask (the game's archetype flags, AnimalKind.h): bandits
+// 0x00100000, pirates 0x00200000, ronin (and Una) 0x00080000. The Mongols have none of these bits.
+inline constexpr uint32_t kNoMaskFactions = 0x00100000u | 0x00200000u | 0x00080000u;
+
+// Whether a kind's model may carry an Oni mask, by its archetype alone (before its person is made:
+// the systemic roster starts). Unknown: true (its person's model is read later).
+inline bool MaskLikely(int32_t archetype) {
+    if (!animal::Known(archetype)) return true;
+    return (animal::kTable[archetype].flags & kNoMaskFactions) == 0;
+}
+
+// What the models read so far said: each archetype's model carries a mask (1), none (0), unknown (-1).
+class MaskBook {
+public:
+    void Learn(int32_t archetype, bool carries) {
+        if (animal::Known(archetype)) at_[archetype] = carries ? 1 : 0;
+    }
+    int Carries(int32_t archetype) const { return animal::Known(archetype) ? at_[archetype] : -1; }
+    // The book's word if it has one, else MaskLikely.
+    bool Likely(int32_t archetype) const {
+        const int c = Carries(archetype);
+        return c >= 0 ? c == 1 : MaskLikely(archetype);
+    }
+    void Clear() {
+        for (int8_t& v : at_) v = -1;
+    }
+    MaskBook() { Clear(); }
+
+private:
+    int8_t at_[animal::kArchetypes];
+};
+
+enum class AdoptWhy : uint8_t { Ok, Ours, NoneLiving, NotPlain, NoMask, TooFar, TooNear, InView, Count };
+
+inline const char* AdoptWhyName(AdoptWhy w) {
+    switch (w) {
+        case AdoptWhy::Ok: return "ok";
+        case AdoptWhy::Ours: return "an Oni group's already";
+        case AdoptWhy::NoneLiving: return "no living fighter";
+        case AdoptWhy::NotPlain: return "a fighter with no Oni counterpart (an elite, a villager, an animal)";
+        case AdoptWhy::NoMask: return "a fighter whose model carries no Oni mask (bandits, ronin, pirates)";
+        case AdoptWhy::TooFar: return "too far";
+        case AdoptWhy::TooNear: return "too near (in the fight already)";
+        case AdoptWhy::InView: return "in view and near enough to see the change";
+        default: return "?";
+    }
+}
+
+struct AdoptCand {
+    bool ours = false;       // an Oni group's already
+    int living = 0;          // living fighters
+    int notPlain = 0;        // of those, with no Oni counterpart
+    int noMask = 0;          // of those, whose model carries no Oni mask (or could not be read)
+    float distM = -1.0f;     // the nearest living fighter from Jin (-1 not known)
+    bool viewKnown = false;  // the head's view known
+    bool inView = false;     // any living fighter in it
+};
+
+// `masks`: oni.txt asks for the masks (a roster with an unmasked fighter is not claimed).
+inline AdoptWhy JudgeAdopt(const AdoptCand& c, float adoptM, bool masks) {
+    if (c.ours) return AdoptWhy::Ours;
+    if (c.living <= 0) return AdoptWhy::NoneLiving;
+    if (c.notPlain > 0) return AdoptWhy::NotPlain;
+    if (masks && c.noMask > 0) return AdoptWhy::NoMask;
+    if (c.distM < 0.0f || c.distM > adoptM) return AdoptWhy::TooFar;
+    if (c.distM < kAdoptNearestM) return AdoptWhy::TooNear;
+    if ((!c.viewKnown || c.inView) && c.distM < kUnseenM) return AdoptWhy::InView;
+    return AdoptWhy::Ok;
+}
+
+// The roster to claim: the nearest one judged Ok, or -1. `counts` (optional, AdoptWhy::Count long)
+// gets how many of each answer.
+inline int PickAdopt(const AdoptCand* cands, int n, float adoptM, bool masks, int* counts = nullptr) {
+    if (counts) {
+        for (int i = 0; i < static_cast<int>(AdoptWhy::Count); ++i) counts[i] = 0;
+    }
+    int best = -1;
+    for (int i = 0; cands && i < n; ++i) {
+        const AdoptWhy w = JudgeAdopt(cands[i], adoptM, masks);
+        if (counts) ++counts[static_cast<int>(w)];
+        if (w != AdoptWhy::Ok) continue;
+        if (best < 0 || cands[i].distM < cands[best].distM) best = i;
+    }
+    return best;
 }
 
 // How many members the mod adds to a group: up to `size`, never past it (the bigger groups'

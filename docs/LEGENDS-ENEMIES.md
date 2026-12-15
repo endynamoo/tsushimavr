@@ -376,10 +376,10 @@ tint or smoke on the body (no Oni particle system is in the story prefabs' table
 
 | Word | What it does |
 |---|---|
-| `adopt <m>` | also claim the nearest standing hostile roster (a camp, a patrol) within m of Jin when a group is due (0 to 300; none by default): Oni found quickly |
+| `adopt <m>` | also claim the nearest standing hostile roster (a camp, a patrol) within m of Jin when a group is due (0 to 300; none by default): Oni found quickly. Only where the change is not seen (out of the head's view, or 100 m away; never nearer than 30 m), and with `masks` only rosters whose every fighter's model carries an Oni mask (the Mongols'; bandits, ronin and pirates are skipped) |
 | `genuine` | the old conversion to the Legends kinds (no person so far) |
 | `masks [1\|0]` | each fighter given the Oni rules wears his model's Legends Oni mask, the helmet and hair under it hidden (on with no word; the shipped file says `masks`); `masks 0`: the game's look |
-| `test [m]` | development only, for a quick headset test: the nearest standing hostile roster within m of Jin (60; 10 to 300) is adopted as an Oni group, the next 10 s after the last (unless `every` is given), and no far systemic roster is claimed. Logs `oni: test: no standing hostile roster to adopt ...` (why, every 10 s) or `oni: group N adopted (test, oni.txt)` |
+| `test [m]` | development only, for a quick headset test: the nearest standing hostile roster within m of Jin (150; 10 to 300), by the same rules as `adopt`, is adopted as an Oni group, the next 10 s after the last (unless `every` is given), and no far systemic roster is claimed. Logs `oni: test: no standing hostile roster to adopt ...` (why, every 10 s) or `oni: group N adopted (test, oni.txt)` |
 
 The shipped `oni.txt` is unchanged (`groups 2 size 3 every 45 near 40 far 150`), and now means
 the Oni rules. `legends_enemies.txt` must be there (it is shipped): it carries the swap.
@@ -394,6 +394,20 @@ open: a claimed group with members and no person after 20 s now logs what its fi
 (`oni: group N: own roster ...: N member(s), no person after 20 s (the first member ... holds ...,
 vtable ...)`). Until that is answered, `test` (above) is the reliable way to meet Oni: standing
 rosters near Jin have their people, and the Oni rules, masks and red tone follow them.
+
+## Transformed out of sight (fix/oni-transform, 2026-12-15)
+
+The owner (headset): "Onis get mask but take too long to transform". The log of 08:56: `test`
+adopted four bandits at 60 m (`no mask (his model, 250 groups, carries no Oni mask)` for all
+four: only the Mongols' models carry the mask groups), then single Mongols at 48, 5, 18 and 6 m,
+already in the fight, so the change was seen. Now (`JudgeAdopt`, `PickAdopt` in OniGroups.h,
+in `spawn_system_selftest`) a standing roster is adopted only if every living fighter's model
+carries a mask (read from the model: `onimasks::Carries`), and only out of the head's view or at
+least 100 m away, never nearer than 30 m. `test` reaches 150 m by default. The systemic claims
+skip rosters with an entry whose kind carries no mask (bandit, pirate, ronin flags, or a model
+read earlier). Each group logs where it was adopted (`at (x, y) m, N m from Jin, out of view;
+models carrying an Oni mask N of M`) and, once its fighters are Oni, `oni: group N transformed
+T s after its claim: N Oni, masks on N of M, the nearest D m from Jin, K in view`.
 
 ## For the fortress (OniGroupsGame.h)
 
