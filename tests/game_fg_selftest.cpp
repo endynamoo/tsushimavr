@@ -228,6 +228,164 @@ void TestEyeIds() {
     Check("eye id: fresh never goes down", EyeFrameId(600, 500, true) == 601);
 }
 
+// fix/fg-aa-switch-crash: the contexts' lifetime. One eye's ring through the owner's crash: FG on in
+// Quality, a menu (recorded, never captured: no eye image), the switch to Native AA (FG off, the
+// game's contexts end and are made again, FG on), then back to Quality, and FG off and on. An entry
+// recorded on a context must never be captured or run after that context ended or changed.
+struct Sim {
+    gamefg::RingState ring;
+    gamefg::Lifecycle life;
+    bool usable[gamefg::kRing] = {true, true, true, true};
+    int runOnOldContext = 0, ran = 0, busy = 0, notRun = 0;
+
+    // The game's present-time generation: an entry recorded in this epoch (Generate).
+    int Record() {
+        using namespace gamefg;
+        if (!life.Open()) return -1;
+        DropOtherEpochs(ring, life.epoch);
+        const int k = PickFree(ring, usable);
+        if (k < 0) {
+            ++busy;
+            return -1;
+        }
+        ring.state[k] = EntryState::Recorded;
+        ring.ticket[k] = ++ring.next;
+        ring.epoch[k] = life.epoch;
+        return k;
+    }
+    // The eye's capture (AtCapture) and its list's run (AfterCapture), `between` in the middle.
+    template <typename F>
+    int CaptureAndRun(F between) {
+        using namespace gamefg;
+        if (!life.fgOn || !life.Open()) return -1;
+        uint32_t stale = 0;
+        const int k = TakeForCapture(ring, life.epoch, &stale);
+        if (k < 0) return -1;
+        const uint64_t ticket = ring.ticket[k];
+        const uint32_t epoch = life.epoch;
+        const uint32_t recordedIn = ring.epoch[k];
+        between();
+        if (!MayRun(ring, k, ticket, epoch, life)) {
+            if (ring.state[k] == EntryState::Submitted && ring.ticket[k] == ticket) ring.state[k] = EntryState::Free;
+            ++notRun;
+            return -1;
+        }
+        if (recordedIn != life.epoch) ++runOnOldContext;
+        ++ran;
+        return k;
+    }
+    int CaptureAndRun() {
+        return CaptureAndRun([] {});
+    }
+    void Pairs(int n) {
+        for (int i = 0; i < n; ++i) {
+            Record();
+            CaptureAndRun();
+        }
+    }
+    void Menu(int n) {
+        for (int i = 0; i < n; ++i) Record();  // routed to this eye, never captured
+    }
+    // A quality-mode change: the game turns FG off, ends its contexts, makes them again, turns FG on.
+    void QualityChange() {
+        life.Configure(false);
+        life.Ending();
+        DropOtherEpochs(ring, life.epoch);
+        life.Made();
+        DropOtherEpochs(ring, life.epoch);
+        life.Configure(true);
+    }
+    int Recorded() const {
+        int n = 0;
+        for (uint32_t i = 0; i < gamefg::kRing; ++i) n += ring.state[i] == gamefg::EntryState::Recorded ? 1 : 0;
+        return n;
+    }
+};
+
+void TestLifecycle() {
+    using namespace gamefg;
+    {
+        Lifecycle l;
+        const uint32_t e0 = l.epoch;
+        Check("life: FG on is a new epoch", l.Configure(true) && l.epoch != e0 && l.fgOn);
+        Check("life: the same configure again is not", !l.Configure(true));
+        const uint32_t e1 = l.epoch;
+        l.Ending();
+        Check("life: the end closes, FG off, a new epoch", !l.Open() && !l.fgOn && l.epoch != e1);
+        const uint32_t e2 = l.epoch;
+        l.Made();
+        Check("life: made again opens, a new epoch", l.Open() && l.epoch != e2);
+    }
+    // The owner's crash, 2026-12-15 08:06: the menu filled the left ring with recordings never
+    // captured; after Native AA the first capture took one recorded on the ENDED context.
+    {
+        Sim s;
+        s.life.Made();
+        s.life.Configure(true);
+        s.Pairs(50);
+        s.Menu(30);
+        Check("crash: the menu leaves recordings never captured", s.Recorded() > 0 && s.busy > 0);
+        s.QualityChange();  // Quality -> Native AA
+        Check("crash: the end drops every recording on the old contexts", s.Recorded() == 0);
+        Check("crash: no capture right after (nothing of this epoch)", s.CaptureAndRun() == -1);
+        const int busyBefore = s.busy;
+        s.Pairs(50);
+        Check("crash: the new contexts record at once (the ring not busy)", s.busy == busyBefore && s.ran >= 100);
+        s.Menu(30);
+        s.QualityChange();  // Native AA -> Quality
+        s.Pairs(50);
+        Check("crash: nothing recorded on an old context ever ran", s.runOnOldContext == 0);
+    }
+    // FG off and on without new contexts: the recordings from before are dropped too.
+    {
+        Sim s;
+        s.life.Made();
+        s.life.Configure(true);
+        s.Pairs(10);
+        s.Menu(2);
+        s.life.Configure(false);
+        Check("fg off: no capture while off", s.CaptureAndRun() == -1);
+        s.life.Configure(true);
+        DropOtherEpochs(s.ring, s.life.epoch);
+        Check("fg off/on: the recordings from before are dropped", s.Recorded() == 0);
+        s.Pairs(10);
+        Check("fg off/on: generation resumes, nothing old run", s.ran == 20 && s.runOnOldContext == 0);
+    }
+    // The end of the contexts between a capture and its list's run (other threads): not run.
+    {
+        Sim s;
+        s.life.Made();
+        s.life.Configure(true);
+        s.Record();
+        const int k = s.CaptureAndRun([&] { s.life.Ending(); });
+        Check("race: a capture whose contexts ended before its run is not run", k == -1 && s.notRun == 1);
+        Check("race: its entry is freed", s.ring.state[0] == EntryState::Free && s.ring.state[1] == EntryState::Free &&
+                                              s.ring.state[2] == EntryState::Free && s.ring.state[3] == EntryState::Free);
+        s.life.Made();
+        s.life.Configure(true);
+        s.Record();
+        const int k2 = s.CaptureAndRun([&] { s.life.Configure(false); });
+        Check("race: FG off between the capture and its run: not run", k2 == -1 && s.notRun == 2);
+    }
+    // A recording that finished after the epoch moved is never offered to a capture.
+    {
+        RingState r;
+        r.state[0] = EntryState::Recorded;
+        r.ticket[0] = ++r.next;
+        r.epoch[0] = 3;
+        uint32_t stale = 0;
+        Check("epoch: another epoch's recording is not captured", TakeForCapture(r, 4u, &stale) == -1 && stale == 1 &&
+                                                                    r.state[0] == EntryState::Free);
+        r.state[1] = EntryState::Submitted;
+        r.ticket[1] = ++r.next;
+        r.epoch[1] = 3;
+        Check("epoch: a shown entry of an older epoch stays for the headset",
+              DropOtherEpochs(r, 4u) == 0 && FindSubmitted(r, r.ticket[1]) == 1);
+        Lifecycle l;
+        Check("epoch: MayRun needs its ticket", !MayRun(r, 1, 0, r.epoch[1], l) && !MayRun(r, -1, 1, 1, l));
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -238,6 +396,7 @@ int main() {
     TestRing();
     TestSession();
     TestEyeIds();
+    TestLifecycle();
     std::printf("game_fg_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

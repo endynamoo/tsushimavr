@@ -261,8 +261,79 @@ enum class EntryState : uint8_t { Free, Recorded, Submitted };
 struct RingState {
     EntryState state[kRing] = {};
     uint64_t ticket[kRing] = {};
+    uint32_t epoch[kRing] = {};  // the Lifecycle epoch the entry was recorded in (its contexts')
     uint64_t next = 0;  // the last ticket given
 };
+
+// --- The contexts' lifetime (fix/fg-aa-switch-crash) -------------------------------------------
+//
+// The owner, 2026-12-15: the game's FSR setting changed to Native AA with FG on, and the game
+// crashed. The game ends its FG and upscale contexts and makes new ones on such a change (and on
+// a resize). A recorded entry is a command list with AMD's generation in it, recorded on ONE
+// context: AMD's dispatch writes the context's own internal textures and descriptors into the list.
+// Entries recorded before the end and never captured (a menu: no eye image to take, so they stay
+// Recorded) were taken by the first capture after the new contexts were made and run on the GPU,
+// reading the ENDED context's freed memory: the GPU hung, and the game stopped itself on
+// DXGI_ERROR_DEVICE_HUNG (GhostOfTsushima.exe+0x43A5E0 writes 0x887A0006 to address 0).
+//
+// So every entry carries the epoch it was recorded in, and the epoch moves on whenever what a
+// recording was made against changes: the game's context ends (before AMD's destroy), new contexts
+// are made, or the game's FG goes on or off. An entry of another epoch is never captured or run; it
+// is freed (its GPU work, if any ran, is waited for by the fence before its list is used again).
+// While the game's context ends (`closing`), nothing is recorded, captured or run, and the twin is
+// ended only once the in-flight recordings and the GPU work of the lists already run are done.
+struct Lifecycle {
+    uint32_t epoch = 1;
+    bool closing = false;  // the game's FG context is ending: nothing recorded, captured or run
+    bool fgOn = false;     // the game's last configure asked for frame generation
+
+    // The game's FG context ends (called before AMD's destroy runs).
+    void Ending() {
+        closing = true;
+        fgOn = false;
+        Bump();
+    }
+    // The game's context made again (its twin or not): a new epoch, open again.
+    void Made() {
+        closing = false;
+        Bump();
+    }
+    // The game's configure. True when frame generation went on or off (a new epoch).
+    bool Configure(bool on) {
+        if (on == fgOn) return false;
+        fgOn = on;
+        Bump();
+        return true;
+    }
+    bool Open() const { return !closing; }
+
+private:
+    void Bump() {
+        if (++epoch == 0) epoch = 1;
+    }
+};
+
+// Frees the entries recorded in another epoch that never ran (Recorded); returns how many. A
+// Submitted entry of an older epoch already ran (or AfterCapture skipped it: see MayRun) and only
+// holds the mod's own made texture, so the headset may still show it.
+inline uint32_t DropOtherEpochs(RingState& r, uint32_t epoch) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < kRing; ++i) {
+        if (r.state[i] == EntryState::Recorded && r.epoch[i] != epoch) {
+            r.state[i] = EntryState::Free;
+            ++n;
+        }
+    }
+    return n;
+}
+
+// Whether a captured entry's list may run now: still the entry the capture took (its ticket,
+// Submitted), recorded in this epoch, and the contexts not ending.
+inline bool MayRun(const RingState& r, int k, uint64_t ticket, uint32_t epoch, const Lifecycle& life) {
+    if (k < 0 || k >= static_cast<int>(kRing) || !ticket) return false;
+    return life.Open() && life.epoch == epoch && r.state[k] == EntryState::Submitted && r.ticket[k] == ticket &&
+           r.epoch[k] == epoch;
+}
 
 // A free entry for a new recording: not waiting for its capture, not one of the two newest
 // submitted (the headset may still show them), and `usable` (its GPU work done, not being
@@ -305,6 +376,15 @@ inline int TakeForCapture(RingState& r, uint32_t* stale) {
     if (best >= 0) r.state[best] = EntryState::Submitted;
     if (stale) *stale = n;
     return best;
+}
+
+// The capture in an epoch: entries of other epochs are freed first (never run on new contexts),
+// counted in `stale` with the older recorded ones.
+inline int TakeForCapture(RingState& r, uint32_t epoch, uint32_t* stale) {
+    const uint32_t old = DropOtherEpochs(r, epoch);
+    const int k = TakeForCapture(r, stale);
+    if (stale) *stale += old;
+    return k;
 }
 
 // The entry holding a ticket that was submitted (-1: gone or never run).
