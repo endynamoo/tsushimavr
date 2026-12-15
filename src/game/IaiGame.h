@@ -33,6 +33,11 @@ struct DrawFeed {
     float axis[3] = {};      // the scabbard's line (its Z), as shown this image
     float dt = 0.0f;         // s since the last image
     bool riding = false;
+    // 2026-12-15 (fix/iai-flash): the blade sliding out of the scabbard this image (Sliding, not
+    // on its way in), for the draw's time; and the hand on the hilt of the katana in its scabbard
+    // (Stored or Sheathed, the hilt held), for the ready tick.
+    bool sliding = false;
+    bool onHilt = false;
 };
 
 // The pose job, each image (DriveDraw).

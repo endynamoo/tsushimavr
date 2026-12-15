@@ -2,7 +2,7 @@
 
 The source of truth for the launcher's Controls page (`src/launcher/ControlsTable.h` holds the same rows, same labels, same order; `controls_guide_selftest` checks the table). Read from the code on 2026-12-04 (HeadTracking.cpp input mapping, SwordButtons.h, StickShift.h, HorseCall.h, TorsoGadgets.h, BowGrips.h, Reins.h, ReinSteer.h, ReinMount.h, StandoffInput.h, BladeWipe.h, HeavySwing.h, CalibrationPrompt.h, Comfort.h, LauncherCore.h defaults), and brought up to date with `feat/alpha-next` at ddf670e (the guard by the sword's pose only, the reins of bouts 134 to 139, `intro_horde.txt`).
 
-- **Replaces**: the Xbox pad button the mod presses through ViGEmBus. None: the game has no button for it.
+- **Replaces**: the Xbox pad button the mod presses in the game's own pad object (no driver; since 2026-12-15 ViGEmBus is legacy, only with `vr_input.txt vigem`). None: the game has no button for it.
 - **Default**: On = works with the launcher's default (tested) settings; Option = off until turned on.
 - **Status**: Tested = seen working in the headset; New = built and on, not confirmed in the headset yet (the page marks it "Not tested yet", so it promises nothing); Changing = the owner has decided a new gesture or spot that is being built (the page marks it "Changing soon").
 - **Tabs** of the launcher's page (`controls::Context`): On foot = Basics and Comfort; Sword = Sword, Defence and Standoffs; Riding = Horse; Bow, gadgets = Bow and Gadgets; Menus = Menus.

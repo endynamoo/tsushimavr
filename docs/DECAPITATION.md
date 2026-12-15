@@ -577,7 +577,10 @@ spawns nothing and does not touch his skeleton.
    takes start + B, but only while this frame's rows are the ones the copy went into.
 
 **What flies.** Every shown head, hair and gear group (HeadGroups.h, the same set `clean` hides) whose
-parts are all skinned by records inside his L joints. A group with attached things (children: a hat
+parts are all skinned by records inside his L joints, or by no record at all. A part with no skin record
+(`[part+0x16]` < 0) gets start 0 from the binder's lookup (`+0x9D8770`), his skeleton's own rows, which
+the head's copy holds (2026-12-15: refusing those hid every mod-own head that day, 6 of 6, "no skin
+record": only the stump was seen). A group with attached things (children: a hat
 hung on a joint would stay on his body) or with a part that cannot be drawn from the copy is hidden
 as `clean` hides it. The stump is shown. The body, the stump and the collar keep his own palette,
 posed as the game and the ragdoll pose him, so nothing stretches. The head keeps its whole mesh as it

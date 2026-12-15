@@ -20,6 +20,7 @@
 #include "game/ForeignWeapon.h"
 #include "game/ShieldGuard.h"
 #include "game/Unarmed.h"
+#include "game/WeaponCollide.h"
 
 using namespace tsv::foreignweapon;
 using tsv::weapon::Grip;
@@ -382,8 +383,10 @@ void TestInherits() {
         if (IsLong(c.type) || IsShield(c.type)) {
             continue;  // TestPoles, TestBruteGear
         }
-        const Foreign f = Make(c.type, -20.0f, 86.0f);
+        const float high = c.minLength > 0.0f ? c.minLength : 86.0f;  // a box its row is for
+        const Foreign f = Make(c.type, -20.0f, high);
         Check("inherit: every row makes a def", f.ok && std::strcmp(f.def.name, c.name) == 0);
+        Check("inherit: its two-hand trait", f.def.steersWithBoth == c.twoHand);
         Check("inherit: both grips allowed", f.def.grips[0].allowed && f.def.grips[1].allowed);
         Check("inherit: an anchor from its handle", f.def.anchorCount == 1 &&
                                                      Near(f.def.anchors[0].from, f.def.spec.pommel, 1e-4f) &&
@@ -518,7 +521,7 @@ void TestPoles() {
                                                    Near(scaled.thrust, 2.0f * c.thrust, 1e-5f) &&
                                                    Near(scaled.haft, 2.0f * kHaftShare, 1e-5f));
     }
-    Check("poles: five rows (spear, halberd, pike, glaive, bladed staff)", poles == 5);
+    Check("poles: six rows (spear, halberd, pike, glaive, bladed staff, fire lance)", poles == 6);
     Check("poles: a box too short is not a pole's", !Make(15, -40.0f, 60.0f).ok);
     Check("poles: a NaN box", !Make(16, NAN, 140.0f).ok);
     // Swords unchanged by the trait.
@@ -715,7 +718,311 @@ void TestBruteGear() {
     Check("guard: a held shield always guards", Guards(true, false) && !Guards(false, false) && Guards(false, true));
 }
 
+// The hand a taken weapon is in reaches the body stop (2026-12-14: a saber in the left hand was
+// stopped by its own left palm; the def's spec always said the right hand).
+void TestHeldSide() {
+    const Foreign s = Make(8, -22.0f, 85.0f);
+    Check("held side: a def's spec says the right hand", s.ok && s.def.spec.side == 1);
+    const tsv::heldblade::Spec left = HeldSpec(s.def.spec, 0, Grip::Forward);
+    const tsv::heldblade::Spec right = HeldSpec(s.def.spec, 1, Grip::Reverse);
+    Check("held side: in the left hand, forward", left.side == 0 && left.way == Grip::Forward);
+    Check("held side: in the right hand, reverse", right.side == 1 && right.way == Grip::Reverse);
+    const bool fresh[2] = {true, true};
+    const tsv::weaponcollide::ArmStops l = tsv::weaponcollide::ArmStopsFor(left.side, false, -1, fresh);
+    Check("held side: the left palm and forearm never stop a weapon the left hand holds",
+          !l.forearm[0] && l.forearm[1] && l.upperArm[0] && l.upperArm[1]);
+    // A shield (a face: as a reverse blade) in the left hand: its strap-side upper arm is no stop.
+    const tsv::weaponcollide::ArmStops sh = tsv::weaponcollide::ArmStopsFor(left.side, true, -1, fresh);
+    Check("held side: a shield in the left: its own upper arm free, the right one stops",
+          !sh.upperArm[0] && sh.upperArm[1] && !sh.forearm[0] && sh.forearm[1]);
+    Check("held side: the spec's shape is the same in either hand",
+          left.pommel == s.def.spec.pommel && left.tip == s.def.spec.tip && right.tip == s.def.spec.tip);
+}
+
+// 2026-12-15, the owner: "big brute swords are grabbed upside down when they should be in forward
+// grip. Reverse grip should be an option. And it was missing the 2-hand trait".
+void TestTraitsAndGrip() {
+    using tsv::enemyweapons::GripDefault;
+    using tsv::enemyweapons::ParseSwitch;
+    using tsv::weapon::GripWhy;
+    // The words.
+    Check("grip word: forward by default", ParseSwitch(true, "take").grip == GripDefault::Forward);
+    Check("grip word: reverse", ParseSwitch(true, "take grip reverse").grip == GripDefault::Reverse);
+    Check("grip word: auto", ParseSwitch(true, "take grip auto slide 2").grip == GripDefault::Auto &&
+                                 ParseSwitch(true, "take grip auto slide 2").slide == 2.0f);
+    Check("grip word: forward", ParseSwitch(true, "grip forward take").grip == GripDefault::Forward);
+    Check("grip word: a bad value leaves the next word", ParseSwitch(true, "grip slide 3 take").slide == 3.0f &&
+                                                             ParseSwitch(true, "grip slide 3 take").grip ==
+                                                                 GripDefault::Forward);
+    char text[600];
+    Check("grip word: described", tsv::enemyweapons::DescribeSwitch(ParseSwitch(true, "take grip reverse"), text,
+                                                                    sizeof(text)) > 0 &&
+                                      std::strstr(text, "grip reverse") != nullptr);
+    // The brutes' greatsword: type 49 at 135 cm (box -27..108, as logged 2026-12-14 15:09:40).
+    const Foreign great = Make(49, -27.0f, 108.0f);
+    Check("greatsword: its class", great.ok && std::strcmp(great.def.cls.name, kGreatswordClass.name) == 0 &&
+                                       std::strcmp(great.def.name, "an enemy's greatsword") == 0);
+    Check("greatsword: two-hand", great.def.steersWithBoth && ClassOf(49, 135.0f)->twoHand);
+    Check("greatsword: heavier than the katana and the elite sword",
+          great.def.spec.mass > Make(49, -14.0f, 77.0f).def.spec.mass && great.def.spec.mass > 1.5f);
+    Check("greatsword: its long handle", Near(great.def.handle.from, -27.0f, 1e-4f) && great.def.handle.to > 0.0f);
+    Check("greatsword: named by its length", std::strcmp(NameOf(49, 135.0f), "an enemy's greatsword") == 0 &&
+                                                 std::strcmp(NameOf(49, 91.0f), "an enemy's elite sword") == 0 &&
+                                                 std::strcmp(NameOf(49), "an enemy's elite sword") == 0);
+    // The 91 cm elite sword (07:53:23's): two-hand too, its own class name.
+    const Foreign elite = Make(49, -14.0f, 77.0f);
+    Check("elite sword: two-hand, a sword's class", elite.ok && elite.def.steersWithBoth &&
+                                                        std::strcmp(elite.def.cls.name, kForeignClass.name) == 0);
+    // A saber: one hand.
+    const Foreign saber = Make(9, -14.0f, 77.0f);
+    Check("saber: one-hand", saber.ok && !saber.def.steersWithBoth);
+    Check("katana: two-hand", Make(7, -20.0f, 86.0f).def.steersWithBoth);
+    // The audit: every pole and heavy two-handed, every shield one-handed.
+    for (const ClassSpec& c : kClasses) {
+        if (IsLong(c.type)) Check("audit: a pole or heavy is two-handed", c.twoHand);
+        if (IsShield(c.type)) Check("audit: a shield is one-handed", !c.twoHand);
+    }
+    // The grip: 07:53:23, a pull from 141 cm (never met) right after the tanto (reverse) in that
+    // hand: forward now, by default.
+    const TakeGrip pulled = ChooseGrip(great.def, GripDefault::Forward, -0.96f, false, false, Grip::Forward, true,
+                                       Grip::Reverse);
+    Check("grip: brute sword pulled after the tanto: forward", pulled.grip == Grip::Forward &&
+                                                                   pulled.why == GripWhy::NotMet);
+    const TakeGrip near = ChooseGrip(elite.def, GripDefault::Forward, 0.10f, true, false, Grip::Forward, true,
+                                     Grip::Reverse);
+    Check("grip: met across the handle: forward", near.grip == Grip::Forward && near.why == GripWhy::Across);
+    const TakeGrip sab = ChooseGrip(saber.def, GripDefault::Forward, 0.9f, true, false, Grip::Forward, false,
+                                    Grip::Forward);
+    Check("grip: a saber, forward", sab.grip == Grip::Forward);
+    // Reverse on request: the switch, or the grip snap (the hand clearly toward the pommel).
+    Check("grip: grip reverse: a pull comes reverse",
+          ChooseGrip(great.def, GripDefault::Reverse, 0.9f, false, false, Grip::Forward, false, Grip::Forward).grip ==
+              Grip::Reverse);
+    Check("grip: the snap still takes reverse",
+          ChooseGrip(saber.def, GripDefault::Forward, -0.9f, true, false, Grip::Forward, true, Grip::Forward).grip ==
+              Grip::Reverse);
+    Check("grip: and forward under grip reverse",
+          ChooseGrip(saber.def, GripDefault::Reverse, 0.9f, true, false, Grip::Reverse, true, Grip::Reverse).grip ==
+              Grip::Forward);
+    // This weapon's own last grip holds (the force pull keeps the last grip).
+    Check("grip: a pull keeps this weapon's own last grip",
+          ChooseGrip(saber.def, GripDefault::Forward, 0.9f, false, true, Grip::Reverse, true, Grip::Forward).grip ==
+              Grip::Reverse);
+    // grip auto: the old rule, the hand's last blade grip.
+    Check("grip: auto falls back on the hand's",
+          ChooseGrip(great.def, GripDefault::Auto, 0.9f, false, false, Grip::Forward, true, Grip::Reverse).grip ==
+              Grip::Reverse);
+    // A pole has one grip: forward whatever is asked.
+    Check("grip: a pole forward under grip reverse",
+          ChooseGrip(Make(16, -115.0f, 140.0f).def, GripDefault::Reverse, -0.9f, true, false, Grip::Reverse, true,
+                     Grip::Reverse)
+                  .grip == Grip::Forward);
+    // The forward grip from its own axes: its +Z along the grip's (the blade up from the thumb).
+    Check("grip: the forward pose keeps its +Z", Near(great.def.grips[0].pose[10], 1.0f, 1e-5f) &&
+                                                     Near(great.def.grips[1].pose[10], -1.0f, 1e-5f));
+    // The line.
+    Check("traits: described", DescribeTraits(great, text, sizeof(text)) > 0 && std::strstr(text, "TWO-HAND") &&
+                                   std::strstr(text, "greatsword"));
+    Check("traits: one-hand saber", DescribeTraits(saber, text, sizeof(text)) > 0 && std::strstr(text, "one-hand"));
+}
+
+// 2026-12-15: the remaining enemy types (hook swords 44/45, the grenadier's dagger 46, the fire lance
+// 47, the torch 54): a row each, its class, grip, hands, numbers and collision layer.
+void TestRemainingRows() {
+    namespace cl = tsv::collisionlayer;
+    namespace wt = tsv::weapontypes;
+    // Every enemy-held weapon type of the game's table now has a row (bows and thrown ammo aside).
+    for (const wt::Row& r : wt::kTypes) {
+        const bool held = r.enemy && r.kind != wt::Kind::Bow && r.kind != wt::Kind::Thrown;
+        if (held) Check("remaining: every enemy-held weapon type has a row", Takeable(r.type));
+    }
+    // The hook swords: one-hand, saber-like, their own class, forward by default, steel.
+    for (int type : {44, 45}) {
+        const Foreign h = Make(type, -18.0f, 82.0f);
+        Check("hook sword: taken, one-hand", h.ok && !h.def.steersWithBoth && !h.pole && !h.flipped);
+        Check("hook sword: its class", std::strcmp(h.def.cls.name, kHookSwordClass.name) == 0 &&
+                                           std::strcmp(h.def.name, "an enemy's hook sword") == 0);
+        Check("hook sword: a saber's hit, a little heavier", Near(h.damage, 0.9f, 1e-6f) &&
+                                                                 h.def.spec.mass > Make(8, -18.0f, 82.0f).def.spec.mass);
+        Check("hook sword: forward by default, reverse allowed",
+              h.def.defaultGrip == Grip::Forward && h.def.grips[0].allowed && h.def.grips[1].allowed);
+        const cl::Collider c = cl::ColliderOf(h.def);
+        Check("hook sword: a steel blade on the layer", c.build == cl::Build::Blade &&
+                                                            c.material == cl::Material::Steel);
+    }
+    // The grenadier's dagger, as logged (box -37..10): its blade down from the fist, turned round.
+    Check("dagger: BladeLow on its box, not on a saber's", BladeLow(-37.0f, 10.0f) && !BladeLow(-18.0f, 82.0f) &&
+                                                             !BladeLow(-5.0f, 10.0f) && !BladeLow(NAN, 10.0f));
+    const Foreign d = Make(46, -37.0f, 10.0f);
+    Check("dagger: taken, turned round", d.ok && d.flipped && Near(d.low, -10.0f, 1e-5f) && Near(d.high, 37.0f, 1e-5f));
+    Check("dagger: its blade along the def's +Z", d.def.spec.tip == 37.0f && d.def.spec.guard < d.def.spec.tip &&
+                                                      d.def.spec.pommel == -10.0f);
+    Check("dagger: one-hand, light, the tanto's share", !d.def.steersWithBoth && d.def.spec.mass < 0.5f &&
+                                                           Near(d.damage, 0.6f, 1e-6f));
+    Check("dagger: its class", std::strcmp(d.def.cls.name, kDaggerClass.name) == 0);
+    Check("dagger: forward by default", d.def.defaultGrip == Grip::Forward && d.def.grips[0].allowed);
+    float range[2];
+    LitRange(46, -37.0f, 10.0f, range);
+    Check("dagger: lit round its handle (the game's +Z)", range[0] < 0.0f && Near(range[1], 10.0f, 1e-5f));
+    char text[600];
+    DescribeTraits(d, text, sizeof(text));
+    Check("dagger: the take's line says turned round and its layer",
+          std::strstr(text, "blade at its low end") != nullptr && std::strstr(text, "collision layer blade") != nullptr);
+    // A frame turned round and back is the same (the game's object frame from the def's).
+    float frame[16], there[16], back[16];
+    Frame(0.4f, 0.7f, 10.0f, 20.0f, 30.0f, frame);
+    FlipFrame(d.flipped, frame, there);
+    FlipFrame(d.flipped, there, back);
+    bool same = there[10] == -frame[10];
+    for (int i = 0; i < 16; ++i) same = same && back[i] == frame[i];
+    Check("dagger: FlipFrame turns its Z and back", same);
+    // The fire lance, as logged (box -126..142): a two-hand pole, the spear's shape, heavier.
+    const Foreign lance = Make(47, -126.0f, 142.0f);
+    Check("fire lance: a two-hand pole", lance.ok && lance.pole && !lance.heavy && lance.def.steersWithBoth &&
+                                             IsPole(47) && IsLong(47));
+    Check("fire lance: heavier than the spear", lance.def.spec.mass > Make(15, -126.0f, 142.0f).def.spec.mass);
+    Check("fire lance: head, point and haft", lance.thrust > lance.damage && Near(lance.haft, kHaftShare, 1e-6f) &&
+                                                  ZoneOf(lance, tsv::swing::kPoints - 1, true) == Zone::Point &&
+                                                  ZoneOf(lance, 0, false) == Zone::Haft);
+    const cl::Collider lc = cl::ColliderOf(lance.def);
+    Check("fire lance: a pole on the layer, steel on wood", lc.build == cl::Build::Pole && lc.Whole() &&
+                                                                lc.material == cl::Material::Steel &&
+                                                                lc.haft == cl::Material::Wood);
+    Check("fire lance: nopoles keeps it", !Takeable(47, false));
+    // The torch: one-hand, wood, every hit a blow.
+    const Foreign t = Make(54, -15.0f, 55.0f);
+    Check("torch: taken, one-hand, blunt", t.ok && !t.def.steersWithBoth && t.blunt && !t.pole);
+    Check("torch: its class", std::strcmp(t.def.cls.name, kTorchClass.name) == 0);
+    const Shares ts = SharesOf(t);
+    bool blows = ts.on && ts.blow;
+    for (int i = 0; i < tsv::swing::kPoints; ++i) blows = blows && ts.blunt[i] && Near(ts.cut[i], 0.5f, 1e-6f);
+    Check("torch: every hit a blow at its share", blows);
+    const cl::Collider tc = cl::ColliderOf(t.def);
+    Check("torch: a wooden blade on the layer, a sword's recoil", tc.build == cl::Build::Blade &&
+                                                                      tc.material == cl::Material::Wood &&
+                                                                      tc.haft == cl::Material::Wood &&
+                                                                      cl::RecoilClass(tc) == tsv::recoil::Weapon::Sword &&
+                                                                      cl::SparkSurface(tc.material) == cl::kSurfaceWood);
+    // A sword still has an edge (no blunt shares), and the swords' layer stays the katana's steel.
+    Check("saber: no blows", !SharesOf(Make(8, -18.0f, 82.0f)).on);
+    // A gear katana rides only on a sword: never on a dagger or a torch.
+    Check("gear: the two-word gate takes hook swords, not daggers or torches",
+          Takeable(44, false) && !Takeable(46, true) && !Takeable(54, true));
+    // The enemy_weapons.txt gate: take takes them all.
+    const auto all = tsv::enemyweapons::ParseSwitch(true, "take");
+    Check("gate: take takes the remaining types", Takeable(44, all) && Takeable(45, all) && Takeable(46, all) &&
+                                                      Takeable(47, all) && Takeable(54, all));
+}
+
+// 2026-12-15, the owner (headset): "Shields need to be rotated 90 degrees clockwise when gripped
+// to feel natural in either hand." RollShield: each hand's pose turned round its own forearm.
+float Dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+void Cross3(const float* a, const float* b, float* o) {
+    o[0] = a[1] * b[2] - a[2] * b[1];
+    o[1] = a[2] * b[0] - a[0] * b[2];
+    o[2] = a[0] * b[1] - a[1] * b[0];
+}
+// `v` less its part along the unit `f`.
+void Across(const float* v, const float* f, float* o) {
+    const float d = Dot3(v, f);
+    for (int k = 0; k < 3; ++k) o[k] = v[k] - d * f[k];
+}
+// Turned clockwise (seen down `f`) by `deg` from `was` to `now`: the sine of the turn along +f.
+float TurnAlong(const float* was, const float* now, const float* f) {
+    float a[3], b[3], c[3];
+    Across(was, f, a);
+    Across(now, f, b);
+    Cross3(a, b, c);
+    const float n = std::sqrt(Dot3(a, a) * Dot3(b, b));
+    return n > 1e-6f ? Dot3(c, f) / n : NAN;
+}
+
+void TestShieldRoll() {
+    using tsv::enemyweapons::ParseSwitch;
+    // The words.
+    const auto d = ParseSwitch(true, "take");
+    Check("shield roll: 90 by default in both hands", d.shieldRoll == 90.0f && d.shieldRollLeft == 90.0f &&
+                                                          kShieldRoll == 90.0f);
+    const auto one = ParseSwitch(true, "take shield_roll 45");
+    Check("shield roll: shield_roll sets both", one.shieldRoll == 45.0f && one.shieldRollLeft == 45.0f);
+    const auto two = ParseSwitch(true, "shield_roll_left -60 take shield_roll 30");
+    Check("shield roll: shield_roll_left the left alone", two.shieldRoll == 30.0f && two.shieldRollLeft == -60.0f);
+    const auto bad = ParseSwitch(true, "take shield_roll 400");
+    Check("shield roll: out of range ignored", bad.shieldRoll == 90.0f && bad.shieldRollLeft == 90.0f);
+    char text[1024];
+    Check("shield roll: described", tsv::enemyweapons::DescribeSwitch(two, text, sizeof(text)) > 0 &&
+                                        std::strstr(text, "shield rolled 30 deg (right) and -60 deg (left)") != nullptr);
+
+    // The forearm in each hand's grip frame.
+    for (int side = 0; side < 2; ++side) {
+        float f[3];
+        Check("shield roll: each forearm known, unit", ForearmInGrip(side, f) && Near(Dot3(f, f), 1.0f, 1e-4f));
+    }
+
+    // Not a shield: nothing.
+    Foreign sword = Make(8, -22.0f, 85.0f);
+    const Foreign swordWas = sword;
+    RollShield(sword, 90.0f, 90.0f);
+    ForSide(sword, 0);
+    Check("shield roll: a sword is not rolled",
+          !sword.rolled && std::memcmp(sword.def.grips[0].pose, swordWas.def.grips[0].pose, sizeof(float) * 16) == 0);
+
+    for (const int type : {17, 18, 56}) {
+        const Foreign made = Make(type, type == 18 ? -41.0f : -31.0f, type == 18 ? 42.0f : 31.0f);
+        Foreign f = made;
+        RollShield(f, kShieldRoll, kShieldRoll);
+        Check("shield roll: a shield is rolled", made.ok && f.rolled && f.rollDeg[0] == 90.0f && f.rollDeg[1] == 90.0f);
+        for (int side = 0; side < 2; ++side) {
+            float arm[3];
+            ForearmInGrip(side, arm);
+            const float* was = made.def.grips[0].pose;
+            const float* now = f.sidePose[side];
+            Check("shield roll: its handle stays in the hand",
+                  was[12] == now[12] && was[13] == now[13] && was[14] == now[14]);
+            Check("shield roll: still a frame", tsv::nativesword::Rigid(now));
+            Check("shield roll: its long axis keeps its part along the forearm",
+                  Near(Dot3(was + 8, arm), Dot3(now + 8, arm), 1e-4f));
+            Check("shield roll: 90 degrees CLOCKWISE down the forearm (long axis and face)",
+                  Near(TurnAlong(was + 8, now + 8, arm), 1.0f, 1e-3f) && Near(TurnAlong(was + 4, now + 4, arm), 1.0f, 1e-3f));
+            // The def as held in that hand: its pose, and the frame from the hand.
+            Foreign held = f;
+            ForSide(held, side);
+            Check("shield roll: ForSide gives that hand's pose",
+                  std::memcmp(held.def.grips[0].pose, now, sizeof(float) * 16) == 0);
+            float plain[16], rolled[16];
+            const float hand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            Check("shield roll: framed from the hand",
+                  tsv::weapon::FrameFromHand(made.def, side, Grip::Forward, 0.0f, hand, plain) &&
+                      tsv::weapon::FrameFromHand(held.def, side, Grip::Forward, 0.0f, hand, rolled));
+            // In the hand joint's space the forearm is its -X (the right) or +X (the left).
+            const float jointArm[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};
+            Check("shield roll: clockwise down the forearm, as the hand holds it",
+                  Near(TurnAlong(plain + 8, rolled + 8, jointArm), 1.0f, 1e-3f) &&
+                      Near(TurnAlong(plain + 4, rolled + 4, jointArm), 1.0f, 1e-3f));
+            Check("shield roll: the handle where the hand holds it",
+                  Near(plain[12], rolled[12], 1e-4f) && Near(plain[13], rolled[13], 1e-4f) &&
+                      Near(plain[14], rolled[14], 1e-4f));
+            if (type == 17) {
+                char line[512];
+                Check("shield roll: described", DescribeShieldHold(f, side, line, sizeof(line)) > 0 &&
+                                                    std::strstr(line, "rolled 90 deg clockwise") != nullptr);
+                std::printf("%s\n", line);
+            }
+        }
+        // shield_roll 0: as before in both hands.
+        Foreign zero = made;
+        RollShield(zero, 0.0f, 0.0f);
+        Check("shield roll: 0 is the old hold",
+              std::memcmp(zero.sidePose[0], made.def.grips[0].pose, sizeof(float) * 16) == 0 &&
+                  std::memcmp(zero.sidePose[1], made.def.grips[0].pose, sizeof(float) * 16) == 0);
+    }
+}
+
+
 int main() {
+    TestShieldRoll();
+    TestRemainingRows();
+    TestTraitsAndGrip();
     TestBruteGear();
     TestInherits();
     TestWords();
@@ -730,6 +1037,7 @@ int main() {
     TestGripHold();
     TestPoles();
     TestStops();
+    TestHeldSide();
     std::printf("foreign_weapon_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

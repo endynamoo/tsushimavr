@@ -29,8 +29,9 @@ void NoteScreen(int screen);
 // new item). XR thread.
 bool KeepCardOff(bool cardOn);
 
-// A banner for a named item (a later equipment system). Any thread.
-void Show(const std::string& name);
+// A banner for a named item (a later equipment system). Any thread. equip-loot: `prefix` the
+// lead-in ("New: " when the mod's loot enters the inventory; "Got: " by default).
+void Show(const std::string& name, const char* prefix = "Got: ");
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md).
 feature::Feature& TableRow();

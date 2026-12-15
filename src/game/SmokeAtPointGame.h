@@ -21,7 +21,18 @@ bool Ready(bool* fused = nullptr);
 // ammo `ammo` (0 to 30; the smoke bomb 19) at `place` (cm, the world) raised by `lift`, and a
 // bomb is fused to go off `fuse` seconds from now. `why` for the log. Returns the object, or 0
 // (not found, a place not sane, the game made nothing, or its code faulted: then never again).
-uintptr_t Spawn(int ammo, const float place[3], float lift, float fuse, const char* why);
+// `silent`: its own sounds (the pop, the hiss) dropped for SmokeAtPoint.h kMuteMs (Muted()).
+uintptr_t Spawn(int ammo, const float place[3], float lift, float fuse, const char* why,
+                bool silent = false);
+
+// A far signal (SmokeAtPoint.h "A far signal"): SignalBombs(level) silent smoke bombs one above
+// the other at `place`. The game's thread. Returns how many were made.
+int SignalColumn(const float place[3], int level, const char* why);
+
+// Any thread (the game's audio spawn hook, SpiritGame.cpp): whether `owner` is a silent bomb made
+// in the last kMuteMs (its sounds are dropped). MutedDrops: how many sounds were dropped so far.
+bool Muted(uint64_t owner);
+uint32_t MutedDrops();
 
 // Any thread, each image (Kage-Kubi's Drive): logs what the made ammo did (started, set off,
 // or not) at about 0.25 s and at the end (at most 2 s).
@@ -40,6 +51,10 @@ struct ThrowAsk {
     float least = 1400.0f;       // cm/s it leaves at, at least (TorsoGadgets.h ThrowSpeed)
     float groundZ = 0.0f;        // Jin's feet (cm): a bomb's backstop fuse is where it lands
     uintptr_t thrower = 0;       // Jin (CHero): its owner, and his KunaiDamage
+    // 2026-12-15 (the Oni's abilities, OniAbilities.h): another thrower (an Oni) aims its own.
+    float exactSpeed = 0.0f;     // > 0: launched at exactly this (cm/s; a lob solved for its target)
+    float bulletDamage = -1.0f;  // an arrow's hit when its template sets none: < 0 Jin's KunaiDamage
+    const char* label = nullptr; // the log's (Watch): "gadget throw" when not given
 };
 
 struct ThrowMade {
@@ -62,6 +77,11 @@ struct ThrowMade {
 // The game's thread (the camera update): makes `ask.ammo` at the hand, Jin its owner, the
 // kunai's damage his, and launches it along the hand. Logged by the caller; failures say why.
 ThrowMade Throw(const ThrowAsk& ask);
+
+// Whether the spawn can make ammo `ammo` now: 1 its template is loaded (the game's global object
+// slot the spawn reads holds one), 0 not (the spawn would make nothing), -1 not known (the spawn
+// not found, or a kind with no slot). Read only, any thread.
+int TemplateLoaded(int ammo);
 
 // The ammo Throw is launching now (its launch passes the mod's launch hook: leave it), or 0.
 uintptr_t Launching();

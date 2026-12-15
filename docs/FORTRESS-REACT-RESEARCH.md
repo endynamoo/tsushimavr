@@ -24,7 +24,7 @@ the tool that read it is not committed.
 - The book is `territory 2` (`fort restore fails` appended); a death's fortify is put back after the
   reload that follows it (a slot read reloads the book).
 - Death verdict: a place being cleared within `leave` fails its attempt (the book's move,
-  `Jin died in it`); an occupied place within `clear` with its alarm up (2+) is fortified directly,
+  `Jin died in it`); an occupied place within `clear` with its alarm up (2+), or Mongols up within 60 m of the onryō, is fortified directly,
   once per 10 min. Riding off, a raid lost (`-> lost`) and fortress.txt's counter LOST fortify too.
 - The ladder finds the garrison by place (hostile rosters within `camp`, else the nearest within
   300 m), not by mission. Members are added out of view. Level 3's "dead around it" and the drawn
@@ -34,7 +34,26 @@ the tool that read it is not committed.
   `_cleared` is logged. `no_cleared` skips that step. Refugee camps' `_shops` are not built.
 - War table: a tally line ("Dug in 1/2/3 Restored n, m shops") and a level or stage per listed
   place. Rings and house marks on the dots need InGameMenu's dot drawing and are not built.
-- Testing words: `free komatsu`, `fortify <place>`.
+- Testing (dev only, 2026-12-15): add the word `dev` to fortress_react.txt, then either the war
+  table's two rows ("Test: nearest place level +1", "Test: nearest place won", run when the menu
+  closes; a "Test:" line names the nearest place, its distance and level) or the words
+  `test_level <place> <0..3>`, `test_won <place>` (= `free`), `fortify <place>`, where `<place>` is
+  `komatsu`, `azamo`, a 0x id or `nearest`. Each logs one `fortress_react: TEST ...` line. Without
+  `dev` they are ignored (logged once).
+- After the first headset test (2026-12-15): `range` is 300 m (a camp's whole area). A level
+  change shows an in-headset banner ("Farmstead: fortified (level 2): +4 Mongols, an Oni", with
+  "(within 300 m)" when farther). A test's level grows the garrison in view too, raises level 2's
+  alarm at once, and the signal smoke is one bomb per level stacked 2.5/8/14 m up. Raising a freed
+  place re-occupies it (book freed -> raided -> lost, the map through fortress.txt's raid retake).
+- The camp "won" request: asking only the liberation mission Complete was NOT taken while it was
+  Active (log 2026-12-15 09:02). The restore now asks its open tasks (Locked/Available/Active)
+  Complete first and runs the queue, then the mission, as the story stamp completes rows before
+  missions. A test's "won" asks the game first and frees the book only if the game took it; a
+  real free the game did not take logs "the book holds it freed, the game does NOT".
+- Not possible yet: Mongol props (banners, tents, fires) at a place (no prop path, 3.3); the
+  watchtower pools: 0 MongolTertiary pools matched near Farmstead in the test.
+- A death counts as a failed attempt (the owner): within `clear` of an occupied place, its alarm up
+  (2+) or Mongols up within 60 m of the onryō. Each death logs the nearest place and why.
 
 ## The answer in short
 
@@ -255,6 +274,19 @@ per level (6/2 at 0, then 8/2, 10/3, 12/4).
 **When it applies.** On approach (Jin within `range`, 200 m), once per visit, out of Jin's view
 (overrun's refill rule), never during a fight already under way. Nothing far away is spawned.
 
+**The battlefield dead (built 2026-12-15, untested in the headset).** While a place the Mongols hold
+is at level 3, the spawn zones call the game's own `JapaneseDead` encounters (five bodies each) to
+spots 30..60 m from its centre: `fortress_react.txt` `dead <n>` bodies (10 by default; 0..25; five a
+group, at most five groups: the five `JapaneseDead` proxies, shared with the roadside dead),
+`no_dead` for none. Twice as many spots as groups, seeded by the place's id (the same every load;
+nothing saved). A spot wakes when the onryō is 15..150 m from it and it is outside 80 degrees of the
+head's view; the game's own spot check keeps it on its path mesh (a spot in a wall, water or rock is
+refused; three refusals rest it 60 s and the next spot gets its turn). The dead do not count against
+`zones.txt`'s `live`. Freed or below level 3: its spots go, no more are called; groups already out
+stay until the game takes them away when the onryō is far (no unspawn call of ours: the manager's
+`+0x9FDC20` is the game's, called from its own loop; not called by the mod). Code: `SpawnZones.h`
+`BattlefieldSpots`, `SpawnZonesGame.cpp` (`battlefield dead:` log lines), `FortressReact.h` `dead`.
+
 ### 3.3 Set dressing: what can be placed [static + guess]
 
 - **The game's Mongol ambients** (above) are the only way known to bring the game's own Mongol props
@@ -297,8 +329,8 @@ stay dead. Towns are never retaken on the map; at level ≥ 1 their `_occupied` 
 
 `off`; `probe` (log what would happen, request and spawn nothing); `no_restore`; `no_fortify`;
 `no_death` (a death does not fail an attempt); `people <s>` (60); `shops <min>` (10, or `shops load`);
-`grow <n1> <n2> <n3>` (2 4 6); `oni <n2> <n3>` (1 2); `alarm <m>` (60); `smoke <m>` (800);
-`max <level>` (3); `allow_original_save`. Listed in the launcher's development list and the
+`grow <n1> <n2> <n3>` (2 4 6); `oni <n2> <n3>` (1 2); `alarm <m>` (60); `smoke <m>` / `smoke_far <m>` (800), `smoke_near <m>` (120), `smoke_every <s>` (25), `no_smoke`;
+`max <level>` (3); `dead <n>` (10; level 3's battlefield dead), `no_dead`; `allow_original_save`. Listed in the launcher's development list and the
 uninstaller, like the other switches.
 
 ### 4.3 Build tasks (each a few hours)
@@ -318,8 +350,9 @@ uninstaller, like the other switches.
    (Oni by `oni[level]`), out of view; raise its encounters' alarm at `alarm` m for level ≥ 2; the
    level-3 wave through the fortress counter's code. Towns: pass the level to overrun's garrison size.
    Selftest for the table and the once-per-visit rule.
-4. **Signals** (2 h). Level ≥ 1: `smokeatpoint::Spawn` at the place's centre every 8 s within `smoke`
-   m (the raid code's pattern). Level ≥ 2: the place's Mongol ambient on (the town table's `_occupied`
+4. **Signals** (2 h). Level ≥ 1: a far signal at the place's centre (2026-12-15: a column of 3 to 5
+   silent smoke bombs, `smokeatpoint::SignalColumn`, every `smoke_every` s while the onryō is between
+   `smoke_near` and `smoke` m; never nearer, so no bomb pops beside the player; docs/EFFECTS.md). Level ≥ 2: the place's Mongol ambient on (the town table's `_occupied`
    / `_mongols` / `_stronghold`), and the MongolTertiary pool cap raised while Jin is within 500 m,
    put back when he leaves (overrun's pool-cap writer).
 5. **Camp restore** (3 h). On Freed for a camp: request its liberation Complete (2) if it is not;

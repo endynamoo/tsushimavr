@@ -376,12 +376,49 @@ tint or smoke on the body (no Oni particle system is in the story prefabs' table
 
 | Word | What it does |
 |---|---|
-| `adopt <m>` | also claim the nearest standing hostile roster (a camp, a patrol) within m of Jin when a group is due (0 to 300; none by default): Oni found quickly |
+| `adopt <m>` | also claim the nearest standing hostile roster (a camp, a patrol) within m of Jin when a group is due (0 to 300; none by default): Oni found quickly. Only where the change is not seen (out of the head's view, or 100 m away; never nearer than 30 m), and with `masks` only rosters whose every fighter's model carries an Oni mask (the Mongols'; bandits, ronin and pirates are skipped) |
+| `abilities [1\|0]` | the Oni archers' arrow mortar and the Oni shieldmen's shield molotov at the samurai (Phase 4; on with no word); `abilities 0`: their weapons only |
 | `genuine` | the old conversion to the Legends kinds (no person so far) |
+| `bridge_probe` | development only: the Legends bridge's find-only log every 10 s (the pack table, the pack requests, the mode field, the factory slots; docs/LEGENDS-BRIDGE.md); writes nothing |
 | `masks [1\|0]` | each fighter given the Oni rules wears his model's Legends Oni mask, the helmet and hair under it hidden (on with no word; the shipped file says `masks`); `masks 0`: the game's look |
+| `test [m]` | development only, for a quick headset test: the nearest standing hostile roster within m of Jin (150; 10 to 300), by the same rules as `adopt`, is adopted as an Oni group, the next 10 s after the last (unless `every` is given), and no far systemic roster is claimed. Logs `oni: test: no standing hostile roster to adopt ...` (why, every 10 s) or `oni: group N adopted (test, oni.txt)` |
 
 The shipped `oni.txt` is unchanged (`groups 2 size 3 every 45 near 40 far 150`), and now means
 the Oni rules. `legends_enemies.txt` must be there (it is shipped): it carries the swap.
+
+## The Oni's weapons (2026-12-15, feat/oni-weapons)
+
+The Oni keep the Mongol fighter's own weapon: no Oni weapon type exists in the game's table of 80
+(`WeaponTypes.h`; no kanabo, Oni bow or Oni blade, and no such string in the exe), and the logs show
+an OniArcher dying with a saber 8 and a Mongol longbow 20, an OniBerserker with a spear 15, an
+OniShieldman with a round shield 17. Each of these drops and can be taken as the Mongols' does
+(`ForeignWeapon.h kClasses`; the OniBrute's mace 33 is the kanabo class). Details and the rows added
+for the remaining types: [WEAPON-SYSTEM.md](WEAPON-SYSTEM.md) "the remaining types, and the Oni's".
+
+## What the logs of 2026-12-14 showed (fix/w2-oni-collision, 2026-12-15)
+
+Eleven runs, about 40 groups claimed from the far systemic rosters (124 to 148 m from Jin, 1 to 6
+members each): not one person came in any of them within the 60 s give-up (`oni: group N ended
+(the game made no person in it)`), so no Oni, no mask and no red tone was ever seen. The bigger
+groups do see persons in other systemic rosters at about 135 m, so why these got none is still
+open: a claimed group with members and no person after 20 s now logs what its first member holds
+(`oni: group N: own roster ...: N member(s), no person after 20 s (the first member ... holds ...,
+vtable ...)`). Until that is answered, `test` (above) is the reliable way to meet Oni: standing
+rosters near Jin have their people, and the Oni rules, masks and red tone follow them.
+
+## Transformed out of sight (fix/oni-transform, 2026-12-15)
+
+The owner (headset): "Onis get mask but take too long to transform". The log of 08:56: `test`
+adopted four bandits at 60 m (`no mask (his model, 250 groups, carries no Oni mask)` for all
+four: only the Mongols' models carry the mask groups), then single Mongols at 48, 5, 18 and 6 m,
+already in the fight, so the change was seen. Now (`JudgeAdopt`, `PickAdopt` in OniGroups.h,
+in `spawn_system_selftest`) a standing roster is adopted only if every living fighter's model
+carries a mask (read from the model: `onimasks::Carries`), and only out of the head's view or at
+least 100 m away, never nearer than 30 m. `test` reaches 150 m by default. The systemic claims
+skip rosters with an entry whose kind carries no mask (bandit, pirate, ronin flags, or a model
+read earlier). Each group logs where it was adopted (`at (x, y) m, N m from Jin, out of view;
+models carrying an Oni mask N of M`) and, once its fighters are Oni, `oni: group N transformed
+T s after its claim: N Oni, masks on N of M, the nearest D m from Jin, K in view`.
 
 ## For the fortress (OniGroupsGame.h)
 
@@ -405,3 +442,79 @@ oni: the Oni rules (on): 3 Oni alive in the groups now; 3 fighter(s) called, 3 g
 legends: oni 1A2B3C40 killed by hit 8
 legends: restored 1A2B3C40 (killing blow)
 ```
+
+# Phase 4: the real Legends Oni (research and build, 2026-12-15, feat/legends-oni-real)
+
+The owner (2026-12-15): "real Legends Oni". Research first: the logs of 2026-12-14 and 12-15
+(`tsushimavr.log`, `.1` to `.10`, read only), a read-only copy of the exe (v1053.9.1110.1020,
+pefile/capstone), and the earlier research (`captures/LEGENDS-ENEMIES-RESEARCH-2026-12-07.md`,
+`LEGENDS-ENEMIES-PHASE2-2026-12-08.md`, `LEGENDS-LOOKS.md`). Clean room: no other mod's code or data.
+Tags: **[static]** read in code, **[live]** in the logs, **[guess]**.
+
+## 1. How Legends makes its Oni, and why ours get no person
+
+- **There is no Oni body.** The Oni are the story's Mongol prefabs with the Oni options: the masks
+  are model groups of the Mongol models (phase 3), their materials glow red; `mongols_legends_bust`
+  is a group too. No Oni character package exists; named characters have their own (`khan.xpps`, ...)
+  [data, phase 2].
+- **The genuine kinds** (`brute_oni`, `oni_berserker`, `shieldman_oni`, `oni_archer`, ... 592
+  spawnables of `core_common`) pass the spawn manager's MaySpawn for some kinds in story [live,
+  `kinds brute_oni ready, ...`], but no member of one ever got a person in any run [live]. The member
+  is made; its person is the spawn request's, and the encounter asks for its characters' assets by
+  the members' kinds (+0x8AD420). The Legends missions (`m_lm_*`) hold the Oni rosters, spawners and
+  scripts and are never streamed in story [data]. Most likely the kinds' character requests wait on
+  Legends-only data that never comes [guess, medium].
+- **The mode byte** `+0x1D865F8` (1 Legends, tested by `+0x59A960`) also picks the sound package
+  (`legends_mode_sound`), skips the story's death handling (`+0x69072A`) and steers the online
+  session. Setting it in story is not safe and was not tried.
+- **Our far claimed rosters with no person** are a different matter: plain Mongol rosters of the
+  systemic pools, left as the game made them. The new line of 2026-12-15 09:46 says the first member
+  holds nothing where its person goes (`holds 0000000000000000`, 103 m from Jin) [live]: the game had
+  not asked for the person at all. The pools make a roster at 100 to 150 m and, most likely, its
+  people only once the player comes near [guess]. A group that ends with no person now logs how near
+  the samurai came (`oni: group N: no person: ... came no nearer than D m`), which answers it in the
+  next run. Until then `test` / `adopt` (standing rosters, people there) is the way to meet Oni.
+
+## 2. The Oni's abilities by name [static]
+
+| Name | What it is in the exe | Single player |
+|---|---|---|
+| `OniArrowMortar` (+0x116BBA0), `OniArrowMortarFragment` | ammo kinds 5 and 6 of the one ammo spawn `+0xBABA70` (kind -> slot table `+0x1274C00`: slots 0xF and 0x10) | the spawn makes it from the game's global object slots (`+0x33C88E0`, 60 counted pointers, read by `+0x659010`), which a script native fills (`+0xCF2DC0` -> `+0x659130`). Whether story fills slot 0xF is read live (`TemplateLoaded`) |
+| `OniShieldMolotov` (+0x116C0D8), `OniShieldMolotovFire` | ammo kind 26 (slot 0x2E); its fire an effect-script name | the same: read live |
+| `OniCharge`, `OniChargeBackDash`, `OniTeleportDash` | bits 0x20000, 0x10000 and 0x4 of an AI action mask, named by `+0x82EC00` beside `BackDash`, `Nock`, `Pull`, `Fire`, `GrenadePrime`, `DaggerThrow` | moves of the Legends Oni's own move sets (their behaviour data): nothing the mod can call. Not built |
+| `OniAura` (+0x116C488) | only a name in the game's list of effect-script names (beside `GhostParticleSystem`, `ShamanBuffReactEffect`, `WindupEffectsDodge`); no code reads it | no resident particle system of that name (the psys index found none of the Legends `fx_` names in memory). The red tone (`legends_world.txt`) stays the aura. Not built |
+| `OniElite`, `TribeOni` | archetype flag names | already used (the Oni archetypes) |
+
+## 3. What was built: the abilities on our Oni (`abilities` in oni.txt)
+
+Code: `OniAbilities.h` (pure, in `legends_enemies_selftest`), `OniAbilitiesGame.cpp`, and
+`SmokeAtPointGame` (the throw now takes another thrower, an exact speed and an arrow's damage;
+`TemplateLoaded` reads the slot). On with no word (the shipped oni.txt is unchanged);
+`abilities 0` turns it off.
+
+- Each living Oni of a group (the systemic, `adopt`/`test` and the fortress's) is offered four times
+  a second. **Oni archers** (OniArcher, OniArcherElite) lob the **arrow mortar** at the samurai from
+  12 to 45 m, once each 14 s; **Oni shieldmen** (OniShieldman, OniShieldmanElite) throw the **shield
+  molotov** from 5 to 18 m, once each 16 s. Only while the Oni targets the samurai (his target spec,
+  NoGlints.h), never in the first 4 s after he became Oni, and at least 3 s between any two uses.
+- The projectile is the game's own: made by the ammo spawn at his raised hand, its owner the Oni
+  (its hits are his), launched along a lob solved to land on the samurai (2.4 s for the mortar,
+  1.1 s for the molotov), a bomb fused where it comes down.
+- The Legends ammo when its template is loaded; otherwise its story stand-in: three fire arrows
+  (ammo 1) falling on and round the samurai for the mortar, the Mongols' fire bottle (ammo 16) for
+  the molotov. A stand-in arrow with no hit of its own hits for 20.
+- Logged: the templates at the first use, each use, and a summary every 10 s.
+
+Log lines:
+
+```
+oni: abilities on: the Oni archers lob the arrow mortar at the samurai (12 to 45 m, once each 14 s), ...
+oni: abilities: the game's ammo templates here: OniArrowMortar NOT loaded (its stand-in FireArrow loaded), OniShieldMolotov NOT loaded (its stand-in ThrowingBottleMongol loaded)
+oni: abilities: OniArcher 000001A2B3C4D500, 27 m from the samurai, used the arrow mortar (OniArrowMortar): 3 of 3 FireArrow made (its stand-in: the Legends template is not loaded here), 3 launched at 1250 cm/s, landing in 2.4 s
+oni: abilities: OniShieldman 000001A2B3C4D600, 9 m from the samurai, used the shield molotov (OniShieldMolotov): 1 of 1 OniShieldMolotov made (the Legends ammo), 1 launched at 900 cm/s, landing in 1.1 s
+oni: abilities: 2 Oni archer(s) and 1 Oni shieldman/men in reach of the look; uses so far: arrow mortar 3, shield molotov 1 (...); not now: ...
+oni: group 3: no person: 2 member(s); the samurai was 131 m from its spawn place at its start and came no nearer than 118 m (...)
+```
+
+Not done: the Oni charge and teleport dash (the Legends move sets), the aura as a particle system,
+and genuine Legends kinds with people (blocked on Legends-only data, section 1).

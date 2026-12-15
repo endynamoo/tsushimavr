@@ -185,6 +185,18 @@ void TestDecide() {
     Check("take back: not before", !TakeBack(enemydefend::kHoldMs - 1, true, 0));
     Check("take back: not the game's set", !TakeBack(enemydefend::kHoldMs * 2, false, 0));
     Check("take back: not in the game's react mode", !TakeBack(enemydefend::kHoldMs * 2, true, 6));
+    // The guard rework (enemy_guards.txt ai): held while threatened.
+    using enemydefend::TakeBackThreat;
+    using enemydefend::kHoldMs;
+    using enemydefend::kMostHoldMs;
+    using enemydefend::kThreatQuietMs;
+    Check("threat: the hold is 4 s again", kHoldMs == 4000);
+    Check("threat: not before the hold", !TakeBackThreat(kHoldMs - 1, ~0ull, true, 0));
+    Check("threat: quiet after the hold: back", TakeBackThreat(kHoldMs, kThreatQuietMs, true, 0));
+    Check("threat: still threatened: held", !TakeBackThreat(kHoldMs + 3000, 200, true, 0));
+    Check("threat: never past the most", TakeBackThreat(kMostHoldMs, 0, true, 0));
+    Check("threat: not the game's set", !TakeBackThreat(kMostHoldMs, ~0ull, false, 0));
+    Check("threat: not in the game's react mode", !TakeBackThreat(kMostHoldMs, ~0ull, true, 6));
     using enemydefend::Route;
     using enemydefend::RouteText;
     Check("route: every route has words",

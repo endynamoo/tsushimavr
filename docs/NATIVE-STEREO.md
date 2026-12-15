@@ -2935,7 +2935,292 @@ verified: its counts go by the render flag at the time a job ran].
 3. If pop-in at a distance is left (objects or grass switching detail): `lod 1` for 20 s. If that
    ends it, the open lead above is the next fix.
 
+## ns-soft-shadows. Soft shadows that move with the headset (2026-12-15, `noise_hold=` gated, `ss_shadows=`; fix/ns-soft-shadows)
+
+The owner (2026-12-15 ~09:15, native stereo, FSR 4 per eye): "Building and environment soft
+shadows can move with the headset in different places: off distant mountains, at right angles on
+buildings, and at tips." **Not tried in the headset.**
+
+**The log of 08:56-09:17.** `B13 words: noise_hold=shadows` (the launcher's words since
+2026-12-14 write `noise_hold=1`), `held reads ~2000 shared, ~2000 sun's shadow mask` every 10 s
+while pairs run; `upscale: FSR ... each eye its own FSR context (upscale.txt fsr per_eye)`, `fsr per
+eye: the right eye's context made ... each eye its own history`. Sun cascades: `0 with a fit that
+differed from the left eye's` in every line, `shadow frame left`. The game's registry (read
+2026-12-15): AmbientOcclusionQuality 4 (HBAO+: the launcher's VR value took), ScreenSpaceShadows 3,
+AA 5 (FSR native AA). The SSAO's per-eye history lines (`own histories ... SSAO 1`) only say its
+readers are hooked; with HBAO+ that pass does not run.
+
+**Root cause, best evidence: `noise_hold` held with FSR per eye [log + static].** B13 says it
+outright: the held noise is for SMAA (no history); "with a temporal AA per eye ... leave the word
+out". The defaults of 2026-12-14 baked `noise_hold=1` in and switched the anti-aliasing to FSR per
+eye the same day. The held value is one fixed rotation of the soft shadows' samples (the sun's
+mask `+0x6501BF`, constants +0x220) and of the shadow filter's and the lighting's (`+0x638820`)
+for every pixel: the dither is fixed to the screen. FSR carries its history in the world by the
+motion vectors, and the game counts on the rotation turning every frame so that history averages
+it into a smooth penumbra. Held, each new frame adds the same screen-fixed grain; where FSR throws
+its history away (depth edges: a ridge against the sky, a building's corner, the tips of leaves and
+roofs; and the wide penumbrae of a distant mountain's shadow) only that grain is left, and it stays
+on the screen while the world turns: soft shadows that move with the head, at exactly those places.
+
+**The fix:** `noise_hold=1` / `shadows` / `all` now hold only while no eye keeps a temporal
+history of its own: with FSR per eye (`SetPerEyeUpscale`, the twin made) the game's own turning
+sequence runs. With SMAA they hold as before. `noise_hold=always` (and `always_all`) is the old
+hold whatever the anti-aliasing: the A/B. The launcher's words are unchanged (`noise_hold=1`), so
+the owner's file needs no edit.
+
+**The other candidate: the game's screen-space shadows [static].** ScreenSpaceShadows (registered
+at `+0x460F6E`, field 0x98) is read through the graphics settings `+0x1A07108` by `+0x4D4E90`
+(`[+0x1A4] != 0`). `+0x64CC00` asks it (and two engine bytes); its only caller, the render step
+`+0x611340`, then calls the pass `+0x652010` or clears its target (pool texture 0x1F) to white,
+the game's own Off. The pass takes the sun's direction (`[+0x33C8BA0]+0x150`) times the main
+camera's relative view-projection `+0x430`, a screen-space light position, and builds up to four
+compute dispatches that march the render's own depth toward it (a dispatch list of 64 or 256
+wide waves): per pixel, no history and no frame noise. So it is per eye already (each render's
+camera and depth; with `eye_frustum=0` the relative VP is even the same matrix in both), but it
+is screen-space by nature: an occluder off one eye's screen or hidden behind an edge casts nothing,
+so at depth edges the two eyes' contact shadows differ and slide as the head moves. Nothing to
+make per eye; `ss_shadows=0` drops it while pairs run (the check's answer made "no" at
+`+0x611361`, so the game takes its own Off path; the sun's maps still shadow everything). Last
+resort only, if the A/B shows it.
+
+**The AO [static, B13-cut].** HBAO+ (`+0x60C0E0`) is given the main camera and reads the render's
+own depth; no history: not a suspect. **The sun's tile cache** (view kind 3, the shadows beyond the
+cascades: the distant mountains) refreshes one tile per render, the eyes in turn (B13-shared-
+shadows): `tile_left=1` (built, never tried) is the third A/B word for "off distant mountains".
+
+**Log:** at start `sync stereo: ns-soft-shadows places: the screen-space shadows (...) found and
+hooked ...` and `ns-soft-shadows: the game's settings at start: AmbientOcclusionQuality 4 (HBAO+
+(no history)), ScreenSpaceShadows 3 (drawn in each render, no history) ...`; when FSR per eye
+starts `ns-soft-shadows: FSR per eye on: noise_hold=shadows leaves the soft shadows' noise to the
+game now ...`; at each change `B13 words: noise_hold=shadows (...; FSR per eye runs now: NOT held
+...)` and `ns-soft-shadows words: ss_shadows=N (...)`; every 10 s `B13 10 s: noise_hold=...: held
+reads 0 shared, 0 sun's shadow mask, 0 fog; ... as the game's (FSR per eye) N` (N large), and with
+`ss_shadows=0` `ns-soft-shadows 10 s: ss_shadows=0: the screen-space shadows dropped in N renders`.
+
+`stereo_artifacts_selftest`: the words (`always`, `always_all`, `ss_shadows`), `HoldNow`, the
+check's answer, the AO names, and the screen-space shadows' places on the pinned exe (each of
+eight bytes changed: refused).
+
+### Headset test (a sunny village, 3 minutes)
+
+Stand near a building with a sharp corner, a distant mountain ridge in view; turn the head slowly
+left and right.
+1. As installed (`noise_hold=1`, now not held with FSR per eye): do the soft edges at the corner,
+   the ridge and the roof tips stay put in the world?
+2. Add `noise_hold=always` live (the old hold): do they move with the head again? Back to
+   `noise_hold=1`.
+3. If edges still slide at corners/tips: add `ss_shadows=0` live: gone? (the contact shadows then
+   come from the sun's maps only.)
+4. If only the distant mountain's shadow still moves: add `tile_left=1`.
+
+## Far flicker: FG or LOD, 2026-12-15 (`lod_at=`, `real_only=`, `lod` up to 8; branch research/far-flicker)
+
+The owner, 2026-12-15: "Research if the remaining flicker is frame-gen related on distant objects,
+or if we need to increase the scale of render distance." Earlier that day: dense flower fields and
+the tips of fence logs far away flickered; `lod 3` -> `lod 4` (stereo_profile.txt) made it better.
+Setup: native stereo, FSR 4 per eye, stereo_profile.txt `grass 4, flowers 2, far 1.5, bushes 1.5,
+shadows 1, near game, lod 4`, native_stereo.txt `lod_eye=right noise_hold=1 ss_shadows=0`.
+
+### 1. Frame generation is not running, so it is not what flickers now [log]
+
+Every log of the day (tsushimavr.8.log down to tsushimavr.log, 07:48-13:21):
+
+| Session | lod | The game's frame generation |
+|---|---|---|
+| 07:48 | 3 | not made (`the game's frame-generation context was not seen made`) |
+| 08:03 | 3 | ON, per eye: 2399 / 2397 made frames (left / right) in 100 s |
+| 08:22-08:33 | 4 | ON, per eye: made in 30 of 67 windows of 10 s (6464 / 6424) |
+| 08:56, 09:44, 10:23, 11:38, 11:59, 12:42, 13:17 | 4 | **not made**: no FG context and no FG swapchain all session |
+
+Since 08:56 the game never made its frame-generation context, and its proxy swapchain was not made
+either. That is how the game behaves when FrameGen is off in its settings. The launcher writes
+`FrameGen 0` in VR: commit 21977a06a ("VR frame generation not offered for v0.3.3"),
+`gameFgPerEye = false && ...` in src/launcher/Launcher.cpp. So **all the flicker since 08:56
+happened with frame generation off.** Each eye ran 26-34 real frames a second (`second render 10
+s:`, 32.5 on average), and the headset showed each real image for about three of its 90 Hz frames.
+
+In principle, FG can make thin, distant detail shimmer. FSR 3.1's frame interpolation builds the
+made frame from the game's motion vectors and its own optical flow. Sub-pixel detail has neither a
+stable flow nor a reactive or UI mask, so a made frame can lose or double a fence tip that the
+real frames have (AMD, FidelityFX frame interpolation, in Sources). That would show only in the
+made frames, between the real ones. It may have added to what the owner saw at 08:03-08:33, but
+FG is not what is left.
+
+**A/B: `real_only=` (game_fg.txt, live within a second, while the game's FG runs).** `real_only=1`
+(or `both`) keeps the made frames made, so the GPU work stays the same, but each eye shows only
+its real images. `left` and `right` hold them back in one eye. `0` (or no line) shows them as
+before. One eye with made frames and one without is uneven for that one headset frame, so use
+`left` or `right` only to compare the two eyes side by side. FG must first run at all: with the
+launcher's `FrameGen 0`, turn frame generation on in the game's own graphics menu after launch.
+The log says `game fg: the game's frame generation is ON: per eye in VR` when it does.
+
+### 2. LOD: our scale reaches some readers only partway through a render [log + static]
+
+**What the log shows.** `B12-F 10 s: ... lod_scale=4.00: +0x688 1.055 -> 4.219, ... 2058 writes`
+in a window with 343 pairs: 6 writes a pair, so 3 scales in each of the 2 renders. `ApplyScale`
+writes only when the value is no longer the one it wrote. So **before every render the game had
+written its own scale back.** This holds in every session since lod 4 (12:42: 1722-2064 writes
+per 10 s at 26-34 pairs/s).
+
+**Where it comes from [static].** The game has one writer: `+0x808C90`. Its only reference is the
+camera constructor's `lea` at `+0x801C15` (no call, no pointer elsewhere). B12-F read it as "when
+the graphics settings change", but FoliageLayers.h already notes that one of its inputs (the
+environment's LOD_ADJUST) is blended by the world volumes as Jin moves, and `bushes` writes it.
+Whatever fires the callback, the log shows that it runs once per render.
+
+Our scale is written at the occlusion's camera (`+0x9E5ACC` / `+0x9E5C3E`), partway through the
+render. **A reader before that point sees the game's own 1.055, and a reader after it sees our
+4.22, inside the same render.** The readers are `+0x809FE0` / `+0x80A020` (the proxy walk's range
+vector; also `+0x784B00`, `+0x58C8AE`, `+0x9DA283`, `+0x9E6432` in the occlusion job), `+0x806160`
+(the grass and the passes at `+0x625154`, `+0x627860`, `+0x6289FD`, `+0x633B30`) and `+0x806150`
+(`+0x612224`, `+0x641E89`, `+0x74F846`). Statically we do not know which of them run before the
+occlusion. The occlusion job's own reads run on job threads, which could see either value
+depending on timing. Two passes that choose an object's detail at distances a quarter apart draw
+it differently (one pass has the detailed mesh, the other the proxy or nothing), and that is a
+flicker at the boundary. If the order changes from frame to frame, it comes and goes [guess: the
+probe below says whether it happens].
+
+**`lod_at=write`** (native_stereo.txt, live; `lod_at=occlusion` is the default and today's
+behaviour). It applies lod_scale= at the callback's single exit, `+0x808DCC` (`movaps xmm6,
+[rsp+0x30]`, after the three stores and their 0.05 clamps; rbx is the camera, the main camera only).
+From then on every reader in the render sees our value. The occlusion's hook then finds its own
+value and writes nothing. The callback's own `+0x690 = f() * +0x688 * g` still uses the game's
++0x688, as before, and +0x690 is then scaled by x like the others, so the three keep the same
+ratio as under `occlusion`. The bytes are checked in the exe file (`CheckFarLod`). If they are not
+found, `occlusion` stays.
+
+**The probe** (always on, read-only). The callback's end counts its runs on the main camera, how
+many of them ran on the occlusion hook's thread, and how many got our scale there. The two range
+readers (`+0x809FEF`, `+0x80A02F`: the `divss` of +0x688 and +0x68C, rax the camera) count what
+they saw: ours, the game's own, or something else. With `lod_at=occlusion`, any count under "the
+game's" is a reader that saw the unscaled value in a render where our scale was meant to apply.
+
+**Why lod 3 -> 4 helped (our reading).** Every LOD switch and fade ring moves farther out by a
+factor of 4/3, where an object covers fewer pixels, so its pop is smaller. That points at LOD
+transitions (the proxy walk's fades, B12-B.4, and the mesh LOD switches), not the draw-distance
+end, as the source of the flicker. **The per-eye choice is not what differs:** `lod_eye=right` gives
+both renders one occlusion verdict (`B12-F 10 s: ... left 343 right 343 ..., 0 pair renders
+without it`), and the ranges and fades come from the left eye's origin in both renders (B13-radius).
+
+**Beyond 4.** The game clamps each scale only from below (at least 0.05, `+0x808DA0`). The grass's
+own reads clamp +0x688 to 2 (FoliageLayers.h), and the grass hooks take the scale back out, so
+above 4 only meshes, proxies and the passes' distances move out. The flat game runs at 2.25. In
+the headset the game's own value is 1.055, because its FOV term (0.9 / 1.92 = 0.469) treats the
+wide view as low detail per object, although the headset has about as many pixels per radian as
+the flat game. So `lod 4` (4.22) is 1.9x the flat game's, and `lod 8` would be 3.75x. **`lod_scale=`
+and stereo_profile.txt's `lod` now go up to 8** (they stopped at 4). The default is unchanged. It
+costs GPU and CPU time: more detailed meshes far away in both eyes, and possibly streaming. Try
+5, then 6, and keep the headset's rate: if `second render 10 s:` pairs/s drops, step back.
+
+**`far` (1.5)** is the grass's far end only (21000 cm x 1.5 = 315 m, where grass tiles stop being
+drawn). It is not the flower heads and not the meshes, so raising it does not help the fence tips.
+The flower heads use `flowers` (the second shader range, 5-25 m, x2 under native stereo and x6 with
+alternate eyes; 6 made the flower shadows flicker). Past about 50 m they fade at sub-pixel size. If
+the flower fields still flicker, try `flowers 4`.
+
+### 3. Other causes
+
+- **FSR's inputs.** In both eyes, the `fsr per eye: masks 10 s:` line shows `reactive 0,
+  transparency+composition 0`: the game sends FSR no masks at all, not even in flat play. The
+  render size is 1792x1920 -> 2688x2880, a 1.5x upscale (Quality), although the menu line says
+  "native AA". A fence tip or a flower head thinner than a render pixel lands on a different sample
+  under each jitter, and the history settles it over many frames. At 26-34 frames a second per eye
+  that takes about 0.3-0.5 s, and head motion keeps disturbing it: that is shimmer. Native AA (1x)
+  is the strongest fix, but it costs 2.25x the pixels.
+- **Double sharpening.** FSR's own RCAS runs at the game's 0.60 (`the game's sharpening on 0.60`),
+  and then the mod's blit sharpens again with `sharpen 0.30` (upscale.txt). Sharpening makes the
+  difference between two jittered frames on a thin edge larger. A/B: `game_sharpen 0` (live), then
+  `sharpen 0`.
+- **Mip bias.** FSR wants a texture LOD bias of log2(render / display) - 1 (AMD, in Sources). The
+  game sets its own for the same 1.5x ratio as flat Quality [guess, not read]. There is no word for
+  it, and it is not the first suspect.
+- **FG on a low real rate.** Made frames add no new samples, so FG cannot help the history, but it
+  does not hurt it either: FSR's history is updated by the real frames only.
+
+### Town windows (the owner, 13:38: "Also check window flicker occurring in town")
+
+The session from 13:29, in town 13:32-13:35. The game's frame generation was **not running** (`the
+game's frame-generation context was not seen made`), so FG is not the cause here either. Each eye
+ran 31-34 frames a second while pairs ran. In both eyes the `masks 10 s:` line shows `reactive 0,
+transparency+composition 0`, with FSR's sharpening at 0.60 plus the mod's 0.30. `history_eyes=1`
+gave every right render its own TAA and screen-effect targets (`0 swaps that FAULTED`), and the
+fog had its own textures per eye. So there is no per-eye history mix-up in the pairs.
+
+The candidates, most likely first:
+1. **The shoji lattice is alpha-tested, sub-pixel detail**, the same family as the fence tips. At
+   a few metres a lattice bar is about one render pixel wide at 1792x1920. It lands on different
+   samples under each jitter, and the two sharpenings raise the contrast between frames. A/B:
+   upscale.txt `game_sharpen 0`, then `sharpen 0`.
+2. **Translucent or glowing paper with no reactive mask.** FSR has no mask that tells it to trust
+   the history less there, so lit paper that changes (lamp flicker, or the light behind it
+   through the lattice) can smear or pulse. There is no word for this: the game sends no mask
+   [static: none of its dispatches carries one]. If 1 does not change it, it points here.
+3. **Windows switching LOD on the buildings** (a flat card far away, the lattice mesh near). This
+   comes and goes at a set distance as you walk. A/B: native_stereo.txt `lod_at=write`, then
+   stereo_profile.txt `lod 6`.
+4. **Ticks without a pair.** In town there were bursts of `WARNING: N of M 3D ticks ... had no
+   pair (the camera not posed: a menu, the pause screen or a cutscene)`: 13:32:10, 13:33:10,
+   13:34:01, 13:34:11 and 13:34:53 (talking, menus). During those, the one FSR history takes the
+   eyes one after the other. Flicker that shows only right after a dialogue or menu, and settles
+   within a second, is this, not the windows.
+SSR on the windows is not ruled in or out by the log (no SSR line) [guess].
+
+### The most likely cause, by the evidence
+
+1. **LOD transitions at distance** (fades and mesh switches), made worse by the scale reaching some
+   readers only partway through a render. Lod 3 -> 4 helped, and the scale is rewritten every
+   render (6 writes a pair). `lod_at=write` and the probe answer this.
+2. **Sub-pixel shimmer under Quality FSR at ~32 fps per eye, with two sharpenings.** This fits the
+   fence tips and flower heads. `game_sharpen 0` and `sharpen 0` answer it.
+3. **Frame generation: ruled out for what is left.** It has not run since 08:56 (the launcher
+   writes `FrameGen 0`), and the flicker remained.
+
+**The 10 s line** (with the B12-F line): `sync stereo: far flicker 10 s: frame gen: the game's
+<runs per eye | is not running ...>, <made frames recorded | nothing made>; made pairs shown left
+L right R, held back by real_only=<none|both|left|right> left l right r | LOD: lod_scale xS (from)
+applied at <occlusion|write>: the game's callback ran C on the main camera (T on the occlusion's
+thread, W given our scale there), O on others; F of M renders found the game's own scale at the
+occlusion; range reads (+0x688) ours a, the game's b, other c; (+0x68C) ...; +0x688 base ->
+applied | profile in force: far, flowers, bushes, grass | FSR: game_sharpen ..., the mod's sharpen
+...`. At start: `sync stereo: far flicker: the LOD scales' callback end (+0x808DCC) and the range
+reads (...) found and hooked`. At each change: `sync stereo: far flicker words: lod_at=...` and
+`game fg: real_only=...`.
+
+`stereo_geometry_selftest` covers `lod_at=` (default, write/game, back, unknown value, no file),
+the clamp at 8, AtWrite with NextScale (the occlusion leaves our value, a live change, scale 1),
+Seen, and CheckFarLod on a made image (another callback end refused, another reader refused) and on
+the pinned exe. `game_fg_selftest` covers `real_only=`, and `stereo_profile_selftest` covers
+`lod 6` (accepted) and `lod 9` (refused).
+
+### Headset test (5 minutes, standing still, a flower field or fence 30-100 m away)
+
+Look at the same distant spot each time, and change one word at a time (each file is read again
+within a second).
+1. **As now**, 1 minute. Note the flicker. Log `far flicker 10 s:`: `F of M renders found the
+   game's own scale` (expected: F about M), and `range reads (+0x688) ... the game's b` (b > 0
+   means a reader saw 1.055 instead of 4.22).
+2. **native_stereo.txt: add `lod_at=write`.** Is the far flicker less? Log: `F` near 0, `W` about
+   `C`, `the game's b` 0.
+3. **stereo_profile.txt `lod 6`** (with `lod_at=write`). Do the pops move farther out or fade?
+   Check `second render 10 s:` pairs/s against step 1. If it falls, go back to `lod 5` or `lod 4`.
+4. **upscale.txt: add `game_sharpen 0`**, then also `sharpen 0`. Is the edge shimmer less?
+5. **Flower fields only:** stereo_profile.txt `flowers 4`.
+5b. **In town, at the windows** (stand 3-10 m from a shoji wall and turn slowly): `game_sharpen 0`,
+   then `sharpen 0` (the lattice). If the flicker is still there, walk toward and away from a house
+   with `lod_at=write` and then `lod 6` (window LOD). Note whether it happens only just after a
+   dialogue or menu (the `had no pair` warning).
+6. **FG (optional):** turn frame generation on in the game's graphics menu. Then add
+   `real_only=1` to game_fg.txt and remove it again. If the flicker is there only without
+   `real_only=1`, the made frames cause it. Log: `made pairs shown` vs `held back`.
+
 ## Sources
+
+- AMD GPUOpen, FidelityFX Super Resolution 3 (upscaling): reactive and transparency-and-composition
+  masks, RCAS sharpening, texture mip bias log2(render / display) - 1:
+  https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-upscaler/
+- AMD GPUOpen, FidelityFX frame interpolation (FSR 3.1 frame generation): optical flow plus game
+  motion vectors, the UI and HUD-less inputs:
+  https://gpuopen.com/manuals/fidelityfx_sdk/techniques/frame-interpolation/
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from
   https://praydog.github.io/uevr-docs)

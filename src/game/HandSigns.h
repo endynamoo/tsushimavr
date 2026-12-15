@@ -31,7 +31,9 @@
 // after the hands left it (neutral or another sign). A sign passed on the way to the next one
 // (one hand going on the same way, no neutral between) is replaced by it, so tipping slowly
 // through 45 to 90 is one sign. Up to kMaxSigns signs make a chain; `timeout` s with no new one
-// clears it (a fizzle). A chain that is a spell and that no longer spell starts with casts at
+// clears it (a fizzle). Once the chain is the start of a longer spell, a sign that goes on with
+// no spell is passed over, not added (PassedOver, 2026-12-15: a hand caught between two signs).
+// A chain that is a spell and that no longer spell starts with casts at
 // once (auto-cast, unless "noautocast"); otherwise it casts when both triggers are let go with
 // an exact match, and fizzles if it matches nothing. A cast ends the stance.
 //
@@ -91,13 +93,30 @@ namespace tsv::handsigns {
 
 inline constexpr int kMaxSigns = 6;
 inline constexpr float kStep = 45.0f;  // the default step
-inline constexpr float kApartCancel = 0.20f;  // m between the controllers
+inline constexpr float kApartCancel = 0.27f;  // m between the controllers
 inline constexpr float kApartS = 0.30f;       // that long
 inline constexpr float kMuteAfterS = 0.30f;   // the fists stay muted after the stance
 inline constexpr float kDegrees = 57.2957795f;
-inline constexpr float kTipTolerance = 30.0f;  // out/in: 60..120 degrees to the side
-inline constexpr float kTipPurity = 45.0f;     // and under this forward or back
+// out/in: 45..135 degrees to the side (2026-12-15: 40 before; the owner's log had a right hand at
+// +46 when out was wanted)
+inline constexpr float kTipTolerance = 45.0f;
+inline constexpr float kTipPurity = 60.0f;     // and under this forward or back
 inline constexpr float kTipApartM = 0.60f;     // while a tip is wanted, the hands may part this far
+// The stance's grace (2026-12-15, the owner's log: `the stance ends: a grip let go` ten times a
+// minute): one grip let go never ends it, and both let go end it only after this long; the
+// triggers let go (a cast or fizzle) count only after this long too.
+inline constexpr float kLetGoGraceS = 0.40f;
+// The clap while it forms: a dropped frame of it (a press flickering) keeps the hold this long.
+inline constexpr float kClapGraceS = 0.15f;
+// The opposite pair (2026-12-15, the owner's "up/down" for Kanashibari's L+90R-90: the left only
+// reached +33 twist, the right -72 with 50 swing, UNCLEAR): when both hands tip opposite ways,
+// each at least kPairEachDeg, kPairTotalDeg apart in all (the log: +33 and -64 at the least), each hand's swing under kPairPurity,
+// the pair sign (L+R- or L-R+) is taken, not the one hand's sign. Each hand's tip here is its
+// whole fingertip tip forward or back in the world (FingerPitch: the twist and the swing that
+// goes the same way), or the twist when that is bigger.
+inline constexpr float kPairEachDeg = 30.0f;
+inline constexpr float kPairTotalDeg = 95.0f;
+inline constexpr float kPairPurity = 80.0f;
 
 // The built-in table, when hand_signs.txt names no spell.
 inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
@@ -110,10 +129,25 @@ inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 // hands back, then both forward (two signs), and the Spirit Dog the left back with the right
 // forward, and Genjutsu (Genjutsu.h, 2026-12-11) both hands forward at once (not Hachiman's first
 // sign, so it casts by itself; after both back it is Hachiman's second). And (2026-12-14) the
-// secret jutsu Shuradō: Kanashibari (Kanashibari.h): the left forward with the right back, the
-// left back with the right forward, both hands tipped out, then both tipped in. No spell starts with
-// L+90R-90, so the first sign casts nothing and waits for the rest.
+// secret jutsu Shuradō: Kanashibari (Kanashibari.h): the left forward with the right back, both
+// hands tipped out, then both tipped in (2026-12-15, the owner: "too hard"; the left back with the
+// right forward, a 180-degree double flip, was dropped). No spell starts with L+90R-90, so the
+// first sign casts nothing and waits for the tips.
 inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
+    "spell kanashibari L+90R-90 out in\n";
+// The table of 2026-12-15 morning, Kanashibari with four signs (L+90R-90 L-90R+90 out in) before
+// the double flip was dropped: read as kBetaTable too.
+inline constexpr const char* kBetaNine =
+    "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
+    "spell kanashibari L+90R-90 L-90R+90 out in\n";
+// The eight-spell table of 2026-12-14, before the signs were made a third easier (2026-12-15,
+// owner): read as kBetaTable too.
+inline constexpr const char* kBetaEight =
     "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
     "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
     "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
@@ -164,14 +198,42 @@ inline std::string Lines(const std::string& text) {
     return out;
 }
 
+// The `spell` lines of Lines(text) (`spells` true) or every other line (false), in order.
+inline std::string SpellLines(const std::string& lines, bool spells) {
+    std::string out;
+    size_t at = 0;
+    while (at < lines.size()) {
+        size_t end = lines.find('\n', at);
+        if (end == std::string::npos) end = lines.size();
+        const std::string line = lines.substr(at, end - at);
+        at = end + 1;
+        const bool spell = line.compare(0, 6, "spell ") == 0 || line.compare(0, 6, "spell\t") == 0;
+        if (spell == spells) out += line + "\n";
+    }
+    return out;
+}
+
 // hand_signs.txt's text as it is read: a table the mod shipped before is read as the beta's.
+// A beta table with its spells as shipped but its settings tuned by the player (hold, menutap,
+// tolerance, probe...; the owner's of 2026-12-11 had menutap 0.2, so it never got the secret
+// jutsu of 2026-12-14) keeps those settings and gets today's spells (2026-12-15).
 inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     const std::string lines = Lines(text);
     const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
                      lines == Lines(kBetaFive) || lines == Lines(kBetaSix) ||
-                     lines == Lines(kBetaSeven);
+                     lines == Lines(kBetaSeven) || lines == Lines(kBetaEight) ||
+                     lines == Lines(kBetaNine);
     if (migrated) *migrated = old;
-    return old ? std::string(kBetaTable) : text;
+    if (old) return std::string(kBetaTable);
+    const std::string spells = SpellLines(lines, true);
+    const std::string now = SpellLines(Lines(kBetaTable), true);
+    if (spells.empty() || spells == now) return text;
+    for (const char* before : {kBetaFour, kBetaFive, kBetaSix, kBetaSeven, kBetaNine}) {
+        if (spells != SpellLines(Lines(before), true)) continue;
+        if (migrated) *migrated = true;
+        return SpellLines(lines, false) + now;
+    }
+    return text;
 }
 
 // --- A sign -------------------------------------------------------------------------------
@@ -317,11 +379,11 @@ struct Config {
     bool on = false;
     std::vector<Spell> spells;
     bool builtIn = true;      // the built-in table (no spell line in the file)
-    float hold = 0.25f;       // s
-    float tolerance = 15.0f;  // degrees round each step
-    float timeout = 2.0f;     // s between signs
-    float purity = 35.0f;     // degrees off the axis
-    float idle = 8.0f;        // s in the stance with no sign
+    float hold = 0.19f;       // s (2026-12-15: a third easier, owner)
+    float tolerance = 20.0f;  // degrees round each step
+    float timeout = 2.7f;     // s between signs
+    float purity = 47.0f;     // degrees off the axis
+    float idle = 10.7f;       // s in the stance with no sign
     bool autocast = true;
     bool probe = false;
     float menuTap = 0.0f;     // s: a clap let go this soon with no sign opens the menu (0 off)
@@ -411,7 +473,7 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     }
     if (w.size() != 2) return false;
     if (key == "hold") return Number(w[1], 0.05f, 2.0f, &config->hold);
-    if (key == "tolerance") return Number(w[1], 5.0f, 22.0f, &config->tolerance);
+    if (key == "tolerance") return Number(w[1], 5.0f, 30.0f, &config->tolerance);
     if (key == "timeout") return Number(w[1], 0.5f, 10.0f, &config->timeout);
     if (key == "purity") return Number(w[1], 5.0f, 90.0f, &config->purity);
     if (key == "idle") return Number(w[1], 1.0f, 60.0f, &config->idle);
@@ -522,6 +584,53 @@ inline bool LongerStarts(const Config& config, const std::vector<Sign>& signs) {
         if (same) return true;
     }
     return false;
+}
+
+// Some spell is `signs` or starts with them.
+inline bool AnyStarts(const Config& config, const std::vector<Sign>& signs) {
+    return SpellOf(config, signs) >= 0 || LongerStarts(config, signs);
+}
+
+// The chain locked (2026-12-15): `chain` is the start of a longer spell (two signs or more made
+// so far count; one made counts too) and `sign` does not go on with any spell that starts so.
+// Such a sign is a hand caught on its way between two signs (a hand that arrives first makes a
+// one-hand sign for a moment, as the old Kanashibari's L+90R-90 to L-90R+90 did): it
+// is passed over, not added, so the chain is not spoiled.
+inline bool PassedOver(const Config& config, const std::vector<Sign>& chain, const Sign& sign) {
+    if (chain.empty() || !LongerStarts(config, chain)) return false;
+    std::vector<Sign> next = chain;
+    next.push_back(sign);
+    return !AnyStarts(config, next);
+}
+
+// The longest spell `chain` is the start of (or is), for the log: its index, else -1.
+inline int Toward(const Config& config, const std::vector<Sign>& chain) {
+    int best = -1;
+    size_t most = 0;
+    for (size_t i = 0; i < config.spells.size(); ++i) {
+        const std::vector<Sign>& s = config.spells[i].signs;
+        if (s.size() < chain.size() || chain.empty()) continue;
+        bool same = true;
+        for (size_t k = 0; k < chain.size() && same; ++k) same = s[k] == chain[k];
+        if (same && s.size() > most) {
+            most = s.size();
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+// How well a hand's tip matches `want` (+1 out, -1 in), 0..1: 1 at 90 degrees to that side with
+// no forward part, 0 at the tolerance's edge or the wrong side (the dev log's match score).
+inline float TipScore(float fwd, float sideDeg, int hand, int want) {
+    if (!std::isfinite(fwd) || !std::isfinite(sideDeg) || want == 0) return 0.0f;
+    const bool toRight = sideDeg > 0.0f;
+    const int dir = (hand == 0) == toRight ? -1 : 1;
+    if (dir != want) return 0.0f;
+    const float side = 1.0f - std::fabs(std::fabs(sideDeg) - 90.0f) / kTipTolerance;
+    const float ahead = 1.0f - std::fabs(fwd) / kTipPurity;
+    const float s = std::fmin(side, ahead);
+    return s > 0.0f ? s : 0.0f;
 }
 
 // --- The angles ---------------------------------------------------------------------------
@@ -643,6 +752,52 @@ inline int TipOf(float fwd, float sideDeg, int hand) {
     return (hand == 0) == toRight ? -1 : 1;  // the left hand in is to the right
 }
 
+// A hand's fingertips' tip forward (+) or back (-) in the world from the baseline `q0` to `q`
+// (degrees): the grip's -Z (the controller's front, up along the fingers in the clap) in the
+// plane of the head's level `forward` and up (`right` x `forward`). False when the fingertips
+// did not point up at the baseline (then forward and back mean nothing), or either is no turn.
+inline bool FingerPitch(const float q0[4], const float q[4], const float forward[3], const float right[3],
+                        float* pitch) {
+    float a[4], b[4];
+    if (!Normalized(q0, a) || !Normalized(q, b)) return false;
+    const float front[3] = {0.0f, 0.0f, -1.0f};
+    float f0[3], f[3];
+    cameramath::Rotate(a, front, f0);
+    cameramath::Rotate(b, front, f);
+    const float up[3] = {right[1] * forward[2] - right[2] * forward[1], right[2] * forward[0] - right[0] * forward[2],
+                         right[0] * forward[1] - right[1] * forward[0]};
+    if (!(vrmenu::Dot3(f0, up) > 0.5f)) return false;
+    float d = (std::atan2(vrmenu::Dot3(f, forward), vrmenu::Dot3(f, up)) -
+               std::atan2(vrmenu::Dot3(f0, forward), vrmenu::Dot3(f0, up))) *
+              kDegrees;
+    if (d > 180.0f) d -= 360.0f;
+    if (d <= -180.0f) d += 360.0f;
+    if (!std::isfinite(d)) return false;
+    *pitch = d;
+    return true;
+}
+
+// A hand's whole tip for the opposite pair: the world pitch when it goes the twist's way and is
+// bigger, else the twist (`angle`).
+inline float WholeTip(float angle, bool pitchOk, float pitch) {
+    if (pitchOk && (pitch > 0.0f) == (angle > 0.0f) && std::fabs(pitch) > std::fabs(angle)) return pitch;
+    return angle;
+}
+
+// The opposite pair from the two hands' whole tips and swings: +1 (L+R-), -1 (L-R+), 0 none.
+// `forming`: both went opposite ways at least kPairEachDeg (the pair is on its way, so a one-hand
+// sign is not taken).
+inline int OppositePair(float left, float right, float swingL, float swingR, bool* forming) {
+    *forming = false;
+    if (!std::isfinite(left) || !std::isfinite(right)) return 0;
+    if ((left > 0.0f) == (right > 0.0f) || left == 0.0f || right == 0.0f) return 0;
+    if (std::fabs(left) < kPairEachDeg || std::fabs(right) < kPairEachDeg) return 0;
+    if (!(swingL <= kPairPurity) || !(swingR <= kPairPurity)) return 0;
+    *forming = true;
+    if (std::fabs(left - right) < kPairTotalDeg) return 0;
+    return left > 0.0f ? 1 : -1;
+}
+
 // --- The recognizer -----------------------------------------------------------------------
 
 // What keeps the stance from starting, or ends it.
@@ -721,6 +876,7 @@ struct HandState {
     float angleZ = 0.0f;
     int binY = 0;
     int binZ = 0;
+    float whole = 0.0f;  // the whole tip for the opposite pair (WholeTip), degrees
 };
 
 enum class State { Idle, Building, Stance, After };
@@ -749,6 +905,19 @@ struct Output {
                               // axes, y is the swing off x and z is 0)
     float stanceS = 0.0f;     // then: how long the stance lasted
     bool menuTap = false;     // then: `menutap`: a grip let go soon enough: open the VR menu
+    // A sign passed over now (PassedOver: the chain is locked on a longer spell).
+    bool passedOver = false;
+    Sign passed;
+    // A tip wanted next (NextTip): +1 out, -1 in, else 0; then each hand's measure and match.
+    int tipWant = 0;
+    float tipSide[2] = {};    // degrees, + to the player's right
+    float tipFwd[2] = {};     // degrees, + forward
+    float tipScore[2] = {};   // TipScore, 0..1
+    float tipHeld = 0.0f;     // both there this long (s)
+    // The sign accepted now is the opposite pair (OppositePair), by the hands' whole tips.
+    bool pair = false;
+    // A grip or the triggers let go now, in the grace (kLetGoGraceS): nothing ends yet.
+    bool graceGrip = false;
 };
 
 // The hands' shape as the clap's, but without the buttons: together, side by side, at the
@@ -791,7 +960,7 @@ public:
                 std::memcpy(out.peak, peak_, sizeof(peak_));
                 out.stanceS = stanceS_;
                 out.menuTap = config_.menuTap > 0.0f && out.cancelled == Cancel::Grip &&
-                              stanceS_ <= config_.menuTap;
+                              stanceS_ - gripGone_ <= config_.menuTap;
             }
         } else if (state_ == State::After) {
             if (!any) {
@@ -807,10 +976,15 @@ public:
                               in.turnValid[0] && in.turnValid[1];
             if (clap) {
                 held_ += dt;
+                clapLost_ = 0.0f;
                 state_ = State::Building;
                 if (held_ >= vrmenu::kHoldS) Enter(in, &out);
+            } else if (held_ > 0.0f && clapLost_ + dt <= kClapGraceS && allowed && !busy) {
+                clapLost_ += dt;  // a flicker: the hold waits, it does not start again
+                state_ = State::Building;
             } else {
                 held_ = 0.0f;
+                clapLost_ = 0.0f;
                 state_ = forming ? State::Building : State::Idle;
             }
         }
@@ -830,6 +1004,7 @@ public:
     void Reset() {
         state_ = State::Idle;
         held_ = 0.0f;
+        clapLost_ = 0.0f;
         chain_.clear();
         muteLeft_ = 0.0f;
         hand_[0] = hand_[1] = HandState();
@@ -858,6 +1033,9 @@ private:
         neutralSince_ = true;
         triggersWere_ = true;
         tipFor_ = 0.0f;
+        gripGone_ = 0.0f;
+        triggersGone_ = 0.0f;
+        clapLost_ = 0.0f;
         vrmenu::Level(in.hands.headQ, forward_, right_);  // the tips' frame (WorldTip)
         out->entered = true;
     }
@@ -875,10 +1053,17 @@ private:
             End(out);
             return;
         }
-        if (in.hands.grip[0] < vrmenu::kRelease || in.hands.grip[1] < vrmenu::kRelease) {
-            out->cancelled = Cancel::Grip;
-            End(out);
-            return;
+        // Both grips let go for kLetGoGraceS ends it; one grip, or a flicker, does not.
+        if (in.hands.grip[0] < vrmenu::kRelease && in.hands.grip[1] < vrmenu::kRelease) {
+            gripGone_ += dt;
+            if (gripGone_ >= kLetGoGraceS) {
+                out->cancelled = Cancel::Grip;
+                End(out);
+                return;
+            }
+            out->graceGrip = true;
+        } else {
+            gripGone_ = 0.0f;
         }
         if (busy) {
             out->cancelled = Cancel::Busy;
@@ -911,12 +1096,19 @@ private:
         // The tip: both hands tipped out (or in), held `hold` s.
         if (want != 0 && tracked) {
             int got[2] = {0, 0};
+            out->tipWant = want;
             for (int side = 0; side < 2; ++side) {
                 float fwd = 0.0f, sd = 0.0f;
-                if (WorldTip(base_[side], in.turn[side], forward_, right_, &fwd, &sd)) got[side] = TipOf(fwd, sd, side);
+                if (WorldTip(base_[side], in.turn[side], forward_, right_, &fwd, &sd)) {
+                    got[side] = TipOf(fwd, sd, side);
+                    out->tipSide[side] = sd;
+                    out->tipFwd[side] = fwd;
+                    out->tipScore[side] = TipScore(fwd, sd, side, want);
+                }
             }
             const bool there = got[0] == want && got[1] == want;
             tipFor_ = there ? tipFor_ + dt : 0.0f;
+            out->tipHeld = tipFor_;
             if (got[0] != 0 || got[1] != 0) sinceSign_ = 0.0f;
             if (there && tipFor_ >= config_.hold) {
                 Sign s;
@@ -964,6 +1156,9 @@ private:
             }
             h.angle = angle;
             h.swing = swing;
+            float pitch = 0.0f;
+            const bool pitchOk = FingerPitch(base_[side], in.turn[side], forward_, right_, &pitch);
+            h.whole = WholeTip(angle, pitchOk, pitch);
             Peak(side, 0, angle);
             Peak(side, 1, swing);
             h.clear = swing <= config_.purity;
@@ -978,6 +1173,28 @@ private:
             now.lz = hand_[0].binZ;
             now.ry = hand_[1].binY;
             now.rz = hand_[1].binZ;
+        }
+        // The opposite pair (kPairTotalDeg): both hands tipped opposite ways at once is the pair
+        // sign when a spell goes on with it, before either hand's own sign.
+        bool pairNow = false;
+        if (!config_.axes && tracked && want == 0) {
+            bool forming = false;
+            const int dir = OppositePair(hand_[0].whole, hand_[1].whole, hand_[0].swing, hand_[1].swing, &forming);
+            const int k = static_cast<int>(90.0f / config_.step + 0.5f);
+            Sign pair;
+            pair.l = forming ? (hand_[0].whole > 0.0f ? k : -k) : 0;
+            pair.r = -pair.l;
+            std::vector<Sign> next = chain_;
+            next.push_back(pair);
+            if (forming && AnyStarts(config_, next)) {
+                if (dir != 0) {
+                    now = pair;
+                    clear = true;
+                    pairNow = true;
+                } else {
+                    clear = false;  // on its way: no one-hand sign meanwhile
+                }
+            }
         }
 
         // The chain's timeout.
@@ -1000,7 +1217,10 @@ private:
                 stableFor_ += dt;
             }
             if (!now.Neutral()) sinceSign_ = 0.0f;
-            if (armed_ && !now.Neutral() && stableFor_ >= config_.hold) Accept(now, out);
+            if (armed_ && !now.Neutral() && stableFor_ >= config_.hold) {
+                Accept(now, out);
+                if (out->accepted > 0 && pairNow) out->pair = true;
+            }
         } else {
             stableFor_ = 0.0f;
         }
@@ -1010,8 +1230,10 @@ private:
                               in.hands.trigger[1] >= vrmenu::kPress;
         const bool released = in.hands.trigger[0] < vrmenu::kRelease &&
                               in.hands.trigger[1] < vrmenu::kRelease;
-        if (triggersWere_ && released && state_ == State::Stance && !chain_.empty() &&
-            NextTip(config_, chain_) == 0) {
+        triggersGone_ = released ? triggersGone_ + dt : 0.0f;
+        if (released && triggersGone_ < kLetGoGraceS) out->graceGrip = true;
+        if (triggersWere_ && released && triggersGone_ >= kLetGoGraceS && state_ == State::Stance &&
+            !chain_.empty() && NextTip(config_, chain_) == 0) {
             const int spell = SpellOf(config_, chain_);
             if (spell >= 0) {
                 out->cast = spell;
@@ -1022,7 +1244,33 @@ private:
             chain_.clear();
         }
         if (triggers) triggersWere_ = true;
-        else if (released) triggersWere_ = false;
+        else if (released && triggersGone_ >= kLetGoGraceS) triggersWere_ = false;
+    }
+
+    // `sign` replaces the chain's last (passed on the way): one hand went on the same way from
+    // the last sign, no neutral between.
+    bool WouldReplace(const Sign& sign) const {
+        if (sign.Tip() || lastAccepted_.Tip() || neutralSince_ || chain_.empty() ||
+            !(chain_.back() == lastAccepted_)) {
+            return false;
+        }
+        const int half = static_cast<int>(180.0f / config_.step + 0.5f);
+        auto further = [half](int a, int b) {  // b is a went on the same way
+            return a != 0 && b != 0 && (a > 0) == (b > 0) && std::abs(b) > std::abs(a) &&
+                   std::abs(b) <= half;
+        };
+        // Exactly one of the six angles changed, and it went on the same way.
+        const Sign& last = lastAccepted_;
+        const int was[6] = {last.l, last.r, last.ly, last.lz, last.ry, last.rz};
+        const int is[6] = {sign.l, sign.r, sign.ly, sign.lz, sign.ry, sign.rz};
+        int changed = -1, count = 0;
+        for (int i = 0; i < 6; ++i) {
+            if (was[i] != is[i]) {
+                changed = i;
+                ++count;
+            }
+        }
+        return count == 1 && further(was[changed], is[changed]);
     }
 
     void Peak(int side, int axis, float degrees) {
@@ -1034,6 +1282,13 @@ private:
         signMade_ = true;
         armed_ = false;
         sinceSign_ = 0.0f;
+        if (!WouldReplace(sign) && PassedOver(config_, chain_, sign)) {
+            // Locked on a longer spell (PassedOver): this sign is not added, and the chain's
+            // timeout goes on from its last real sign.
+            out->passedOver = true;
+            out->passed = sign;
+            return;
+        }
         sinceAccept_ = 0.0f;
         // The hand that moved, from the last sign (or neutral).
         const Sign from = neutralSince_ ? Sign() : lastAccepted_;
@@ -1042,27 +1297,7 @@ private:
         out->acceptHand = sign.Tip() || (movedL && movedR) ? 2 : movedL ? 0 : 1;
         // Passed on the way: one hand went on the same way from the last sign, no neutral
         // between; the last sign is replaced.
-        bool replace = false;
-        if (!sign.Tip() && !lastAccepted_.Tip() && !neutralSince_ && !chain_.empty() &&
-            chain_.back() == lastAccepted_) {
-            const int half = static_cast<int>(180.0f / config_.step + 0.5f);
-            auto further = [half](int a, int b) {  // b is a went on the same way
-                return a != 0 && b != 0 && (a > 0) == (b > 0) && std::abs(b) > std::abs(a) &&
-                       std::abs(b) <= half;
-            };
-            // Exactly one of the six angles changed, and it went on the same way.
-            const Sign& last = lastAccepted_;
-            const int was[6] = {last.l, last.r, last.ly, last.lz, last.ry, last.rz};
-            const int is[6] = {sign.l, sign.r, sign.ly, sign.lz, sign.ry, sign.rz};
-            int changed = -1, count = 0;
-            for (int i = 0; i < 6; ++i) {
-                if (was[i] != is[i]) {
-                    changed = i;
-                    ++count;
-                }
-            }
-            replace = count == 1 && further(was[changed], is[changed]);
-        }
+        const bool replace = WouldReplace(sign);
         lastAccepted_ = sign;
         // After a tip the hands' angles start afresh: the next angle sign is armed.
         neutralSince_ = sign.Tip();
@@ -1103,6 +1338,9 @@ private:
     float apartFor_ = 0.0f;
     bool triggersWere_ = false;
     float tipFor_ = 0.0f;     // the tip held so long
+    float gripGone_ = 0.0f;   // both grips let go this long (kLetGoGraceS)
+    float triggersGone_ = 0.0f;  // both triggers let go this long
+    float clapLost_ = 0.0f;   // the forming clap missed this long (kClapGraceS)
     float forward_[3] = {0.0f, 0.0f, -1.0f};  // the head's level frame at the stance's start
     float right_[3] = {1.0f, 0.0f, 0.0f};
     float muteLeft_ = 0.0f;

@@ -44,7 +44,8 @@
 // does not matter, `#` starts a comment:
 //   off | on | probe                   all kinds (probe: decide and log, act on nothing)
 //   trigger on|off   auto on|off       all kinds: the right trigger, walking in
-//   <kind> off | on | probe            one kind: horse, squeeze, crawl, door, loot, talk, prompt
+//   <kind> off | on | probe            one kind: horse, squeeze, crawl, door, loot, talk,
+//                                      activity, prompt
 //   <kind> trigger on|off              the right trigger does it in its zone
 //   <kind> auto on|off  |  manual      walking into its zone does it (manual: auto off)
 //   <kind> radius <cm>                 the zone (horse: to either side of the saddle; prompts:
@@ -72,6 +73,7 @@
 #include <string>
 
 #include "game/AutoTraverse.h"
+#include "game/Walkup.h"
 
 namespace tsv::interaction {
 
@@ -79,7 +81,7 @@ inline constexpr const char* kName = "interact";
 
 // --- The registry ---------------------------------------------------------------------------------
 
-enum class Kind : uint8_t { Horse, Squeeze, Crawl, Door, Loot, Talk, Prompt, Count };
+enum class Kind : uint8_t { Horse, Squeeze, Crawl, Door, Loot, Talk, Activity, Prompt, Count };
 inline constexpr int kKindCount = static_cast<int>(Kind::Count);
 
 enum class Button : uint8_t { Y, RT, A, B, X };
@@ -177,6 +179,20 @@ inline constexpr Rules PromptRules(bool on, bool walkIn = true) {
     r.holdMs = 150;
     return r;
 }
+// An activity (walkup.txt's table): walk up and stand facing it a moment; walking past does not
+// start it. The game's SetState first, its button on the next try.
+inline constexpr Rules ActivityRules() {
+    Rules r = PromptRules(true, true);
+    r.radius = 150.0f;
+    r.speed = 20.0f;
+    r.facing = 60.0f;
+    r.face = 0.3f;
+    r.dwell = 0.3f;
+    r.cooldown = 3.0f;
+    r.tries = 2;
+    r.via = Via::Call;
+    return r;
+}
 }  // namespace detail
 
 // The kinds, in the order they are decided: the first that acts on an update holds the others off.
@@ -190,6 +206,10 @@ inline constexpr KindInfo kKinds[kKindCount] = {
     {Kind::Loot, "loot", "pick up", nullptr, true, detail::PromptRules(true, false)},
     // A prompt with a listed talk icon or text (`talk icon`, `talk text`).
     {Kind::Talk, "talk", "talk", nullptr, true, detail::PromptRules(true, false)},
+    // An activity named by walkup.txt's text-id table (Walkup.h: a bamboo stand, a shrine's altar,
+    // an Inari shrine, a hot spring, a haiku spot, a pillar of honour, a lighthouse): walking up
+    // to it and standing facing it starts it, as the horse (docs/WALKUP-INTERACTIONS.md 7).
+    {Kind::Activity, "activity", "activity start", nullptr, true, detail::ActivityRules()},
     // Any other prompt of the game's: the right trigger does whatever it offers.
     {Kind::Prompt, "prompt", "the game's prompt", nullptr, true, detail::PromptRules(true, false)},
 };
@@ -242,6 +262,7 @@ inline constexpr bool kAutoDoor = false;           // an open hand's push opens 
 inline constexpr bool kAutoLoot = true;            // walking over loot picks it up
 inline constexpr bool kAutoTalk = false;           // never talk to everyone walked past
 inline constexpr bool kAutoPrompt = false;         // an unknown prompt: only on the trigger
+inline constexpr bool kAutoActivity = true;        // walking up to a known activity starts it
 }  // namespace tune
 
 // The tune block over a kind's measured rules.
@@ -270,6 +291,15 @@ inline void Overtune(Kind k, Rules* r) {
     if (k == Kind::Loot) r->autoOn = tune::kAutoLoot;
     if (k == Kind::Talk) r->autoOn = tune::kAutoTalk;
     if (k == Kind::Prompt) r->autoOn = tune::kAutoPrompt;
+    if (k == Kind::Activity) {  // walking past must not start it: the measured zone, a dwell
+        const Rules a = detail::ActivityRules();
+        r->radius = a.radius;
+        r->facing = a.facing;
+        r->face = a.face;
+        r->dwell = a.dwell;
+        r->cooldown = a.cooldown;
+        r->autoOn = tune::kAutoActivity;
+    }
 }
 
 // --- The switch file ------------------------------------------------------------------------------
@@ -551,9 +581,21 @@ inline void Describe(Kind k, const Rules& r, char* out, size_t size) {
 }
 
 // Which kind a CURRENT prompt is: a door's a door, a traversal a squeeze or a crawl (AutoTraverse.h
-// PromptOf), a container's loot, a listed talk icon or text a talk, anything else a prompt.
+// PromptOf), then walkup.txt's text-id table (`table`: take = loot, start = an activity, talk), a
+// container's loot, a listed talk icon or text a talk, anything else a prompt.
 inline Kind PromptKind(const autotraverse::Config& words, const autotraverse::Facts& f,
-                       const Config& c) {
+                       const Config& c, const walkup::Config* table = nullptr) {
+    if (table) {
+        const int row = walkup::RowOf(*table, f.text);
+        if (row >= 0) {
+            switch (walkup::kRows[row].act) {
+                case walkup::Act::Take: return Kind::Loot;
+                case walkup::Act::Start: return Kind::Activity;
+                case walkup::Act::Talk: return Kind::Talk;
+                case walkup::Act::None: break;
+            }
+        }
+    }
     switch (autotraverse::PromptOf(words, f)) {
         case autotraverse::Prompt::Door: return Kind::Door;
         case autotraverse::Prompt::Squeeze: return Kind::Squeeze;

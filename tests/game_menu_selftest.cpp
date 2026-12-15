@@ -294,6 +294,48 @@ void Cards() {
     }
     Check("closes capped", closes == pg::kMostCloses);
     Check("given up once", given == 1);
+
+    // 2026-12-15 (a kill's reward card, item_banner.txt off): 83 shown, active, no menu: closed at
+    // kQuickCloseMs, no A, and Closing() so the floating screen never takes the headset for it.
+    {
+        Screen s5[kScreenCount];
+        s5[83] = toast;
+        s5[83].object = 0x2000;
+        pg::Watch r;
+        pg::Decision e = r.Update(s5, kScreenCount, 1000, pg::Mode::StampOut, false);
+        Check("reward card seen", e.seen == 83);
+        Check("reward card: closing from the first sight", r.Closing(83));
+        uint64_t hidAt = 0;
+        bool tappedR = false;
+        for (uint64_t t = 1050; t <= 3000 && !hidAt; t += 50) {
+            e = r.Update(s5, kScreenCount, t, pg::Mode::StampOut, false);
+            tappedR = tappedR || e.tapFor >= 0;
+            if (e.hide == 83) hidAt = t;
+        }
+        Check("reward card: no A", !tappedR);
+        Check("reward card: hidden at the quick time, not 1.5 s",
+              hidAt >= 1000 + pg::kQuickCloseMs && hidAt < 1000 + pg::kQuietHideMs);
+        s5[83].shown = false;
+        s5[83].active = false;
+        r.Update(s5, kScreenCount, hidAt + 50, pg::Mode::StampOut, false);
+        Check("reward card: gone, not closing", !r.Closing(83));
+        // A pausing 85 with the banner off keeps the A route, and is no Closing card.
+        Screen s6[kScreenCount];
+        s6[85] = card;
+        pg::Watch p;
+        p.Update(s6, kScreenCount, 1000, pg::Mode::StampOut, false);
+        Check("pausing card, banner off: not closing at once", !p.Closing(85));
+        // With the banner on it is.
+        pg::Watch q;
+        q.Update(s6, kScreenCount, 1000, pg::Mode::StampOut, true);
+        Check("pausing card, banner on: closing at once", q.Closing(85));
+        // progression.txt on: the game's card, never Closing.
+        pg::Watch o;
+        o.Update(s5, kScreenCount, 1000, pg::Mode::Game, true);
+        s5[83] = toast;
+        o.Update(s5, kScreenCount, 1000, pg::Mode::Game, true);
+        Check("progression on: the game's card, not closing", !o.Closing(83));
+    }
 }
 
 }  // namespace

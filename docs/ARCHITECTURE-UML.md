@@ -32,7 +32,7 @@ flowchart TB
         Steam["Steam<br/>steam://rungameid"]
         Folder[("Game folder<br/>switch files *.txt, launcher_run.txt,<br/>tsushimavr_shipped.txt, tsushimavr.log")]
         Runtime["OpenXR runtime<br/>VDXR / SteamVR / Quest Link"]
-        ViGEmBus["ViGEmBus driver<br/>(virtual pad, optional)"]
+        ViGEmBus["ViGEmBus driver<br/>(legacy virtual pad: vr_input.txt vigem)"]
 
         subgraph GameProc["GhostOfTsushima.exe"]
             Engine["The game's engine<br/>D3D12 renderer, tick, damage, AI, pad object"]
@@ -135,8 +135,8 @@ flowchart TB
     Pacing -->|"sleeps the game before its present"| Engine
     XrLoop <-->|"xrWaitFrame / xrEndFrame"| Runtime
     XrLoop --> Input
-    Input -->|"virtual pad"| ViGEmBus
-    Input -->|"PadInject: the game's own pad object"| Engine
+    Input -.->|"legacy virtual pad (vigem)"| ViGEmBus
+    Input -->|"PadInject: the game's own pad object (default)"| Engine
     Stereo -->|"SyncStereo hooks the tick's frame end"| Engine
     Shipped --> Folder
     RunOv --> Folder
@@ -179,7 +179,7 @@ What each group is for, in a line:
 | Processes | `src/launcher/Launcher.cpp`, `src/loader/AsiMain.cpp` | The launcher sets things up and starts the game through Steam; the ASI loader loads `tsushimavr.asi` into the game |
 | Platform | `src/platform/Probe.cpp`, `CrashGuard`, `ExitGuard`, `DriverStack`, `src/core/Signatures.h` | Finds the game's code (signatures), hooks D3D12 and Present, keeps a crash and progress record |
 | Render + XR | `src/render/FrameCapture.cpp`, `src/xr/HeadTracking.cpp`, `StereoReproject`, `SyncStereoGame.cpp`, `src/xr/FpsCap.h`, `src/xr/LayerStall.h` | Copies the game's image to the headset on its own thread and queue; native stereo makes the two eyes; the game's frame cap follows the headset's rate (never lower), and xrEndFrame stalls are measured by layer set |
-| Input | `src/xr/ViGEmGamepad.cpp`, `src/game/PadInjectGame.cpp`, `src/xr/Haptics.h` | VR controllers to a gamepad the game reads (its own pad object, or ViGEm) |
+| Input | `src/xr/ViGEmGamepad.cpp`, `src/game/PadInjectGame.cpp`, `src/xr/Haptics.h` | VR controllers into the game's own pad object (PadInject, the default) or the legacy ViGEm pad; a 10 s count per way (`xr/InputPath.h`) |
 | Hub | `src/game/CameraProbe.cpp` | Each image: read the switches, the hands and the game, and run every feature's update |
 | Combat | `RealHit`, `BlockHit`, `DefenseEvents.h`, `HitsToKill`, `Backstab` (the lethal tanto), `Iai`, `Challenge`, `Mushin`, `KageKubi.h` | Real swings become the game's hits; guards publish events others subscribe to |
 | Weapons | `WeaponObjects.h`, `ForcePull.h`, `ForeignWeapon`, `NativeDraw.h`, `NativeDrop.h`, `DualWield.h`, `Regrip.h`, `WeaponBlood.h`, `BladeWipe.h`, `BladeCleaning.h`, `Tanto.h`, `Weapon.h`, `WeaponKit.h`, `HandWeapon.h`, `Koiguchi.h` | One table of things that can be held, pulled, dropped and bloodied; every weapon is data (a WeaponDef) on shared code |

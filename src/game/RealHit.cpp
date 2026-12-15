@@ -96,6 +96,7 @@
 #include "game/Lunge.h"
 #include "game/LungeGame.h"
 #include "game/SwingGate.h"
+#include "xr/InputPath.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
@@ -196,6 +197,10 @@ uintptr_t g_base = 0;
 std::atomic<bool> g_ready{false};
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_guards{false};
+// enemy_guards.txt `cut` (EnemyGuard.h): the power a swing needs to cut through a guard.
+std::atomic<float> g_guardCutPower{enemyguard::kCutDefault};
+// enemy_guards.txt `ai` (EnemyGuard.h, the guard rework): only his raised guard stops the blade.
+std::atomic<bool> g_guardAi{false};
 std::atomic<bool> g_guardBreak{false};
 std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
 std::atomic<bool> g_animals{false};       // animal_hits.txt
@@ -731,15 +736,40 @@ void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
         return;
     }
     const float was = *amount;
-    const float least = hitskill::Least(floor, factor, c.bonus);
-    *amount = hitskill::Strike(was, floor, factor, c.bonus);
+    const float least = hitskill::Least(floor, factor, c.bonus, c.least);
+    *amount = hitskill::Strike(was, floor, factor, c.bonus, c.least);
     g_leastTarget = target;
     g_leastId = id;
     g_least = least;
     Log("hits to kill: %llX %s (%s), N %d (difficulty %d): floor %.1f of %.0f most health, "
-        "power x%.2f: at least %.1f; the chain's %.1f, the strike %.1f",
+        "power x%.2f (weakest x%.2f): at least %.1f; the chain's %.1f, the strike %.1f",
         static_cast<unsigned long long>(target), hitskill::Name(kind), animal::Name(archetype), n,
-        difficulty, floor, most, factor, least, was, *amount);
+        difficulty, floor, most, factor, c.least, least, was, *amount);
+}
+
+// damage.txt `special` (HitsToKill.h SureAmount, 2026-12-15): a sure kill (`what`: the perfect
+// counter, the challenge's flash or chain) on a brute, an Oni, an elite or a boss is at most
+// `special` strikes' worth of his floor; a normal enemy keeps it. Logged when it is held.
+float SureCap(uintptr_t target, float amount, const char* what) {
+    const hitskill::Config c = hitskill::Current();
+    if (!c.on || c.special <= 0 || !target) {
+        return amount;
+    }
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    hitskill::Kind kind = hitskill::Kind::Normal;
+    const int n = hitskill::HitsFor(c, flags, archetype, hitskill::GameDifficulty(), &kind);
+    const float floor = hitskill::Floor(most, n) * gear::FloorScale(kind);
+    const float out = hitskill::SureAmount(kind, amount, floor, c.special);
+    if (out != amount) {
+        Log("hits to kill: %llX %s (%s): %s held to %d strikes' worth: %.1f, not %.1f (N %d, "
+            "floor %.1f of %.0f; damage.txt `special`)",
+            static_cast<unsigned long long>(target), hitskill::Name(kind), animal::Name(archetype),
+            what, c.special, out, amount, n, floor, most);
+    }
+    return out;
 }
 
 bool WriteTarget(uintptr_t slot, uintptr_t value) {
@@ -1136,12 +1166,13 @@ int CallDiveAsk(uintptr_t katana, uint64_t key, int reason) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         answer = -1;
     }
+    if (answer > 0) inputpath::NoteDirect();  // the 10 s line's count (xr/InputPath.h)
     return answer;
 }
 
 // No C++ objects here (__try). The ask with no target spec, as the game's own D-pad presses
 // make it (the horse call: spec 0, DirectAsk.h); -1 if it threw, else its answer (0, 1).
-int CallPlainAsk(uintptr_t thing, uint64_t key, int reason) {
+int CallPlainAsk(uintptr_t thing, uint64_t key, int reason, uint8_t now = 1) {
     const uint64_t keys[1] = {key};
     struct {
         const uint64_t* keys;
@@ -1150,10 +1181,11 @@ int CallPlainAsk(uintptr_t thing, uint64_t key, int reason) {
     } list{keys, 1, 0};
     int answer = -1;
     __try {
-        answer = Function<DiveAskFn>(kSolo)(thing, &list, 1, reason, 0, int64_t{-1}) != 0;
+        answer = Function<DiveAskFn>(kSolo)(thing, &list, now, reason, 0, int64_t{-1}) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         answer = -1;
     }
+    if (answer > 0) inputpath::NoteDirect();  // the 10 s line's count (xr/InputPath.h)
     return answer;
 }
 
@@ -1815,6 +1847,16 @@ float Meets(int point) {
     const float own = g_swing.speed(point);
     const float world = point >= 0 && point < swing::kPoints ? g_worldSpeed[point] : 0.0f;
     return std::isfinite(world) ? std::fmax(own, world) : own;
+}
+// The swing's power where it meets him (DamagePower.h Power: x1 a firm cut at 2500 cm/s, the
+// hands and the heavy swing in it), for the guard cut (enemy_guards.txt `cut`).
+float GuardPower(int point, bool thrust) {
+    damagepower::Swing s;
+    s.speed = g_swing.speed(point);
+    s.thrust = thrust;
+    s.heavy = HeavyNow() && !thrust;
+    s.twoHands = g_heavy.number() == g_swing.number() && g_heavy.verdict().twoHands;
+    return damagepower::Power(damagepower::Current(), s);
 }
 // A finisher's X on an enemy who guards is blocked, and so is the hit made after it
 // (2026-12-02, bout 16: a shield bearer at 1.5 health took three X presses, two were
@@ -2725,7 +2767,7 @@ void ServeDirectAsks(uintptr_t jin) {
             }
             for (int at = 0; at < 2; ++at) {
                 const int reason = da::ReasonAt(spec, at);
-                const int got = CallPlainAsk(thing, key, reason);
+                const int got = CallPlainAsk(thing, key, reason, spec.now);
                 if (got < 0) {
                     answer = da::Answer::Threw;
                     why = "the ask threw (the game's asks are off until it restarts)";
@@ -2742,13 +2784,13 @@ void ServeDirectAsks(uintptr_t jin) {
         }
         da::Box().Reply(action, answer);
         if (answer == da::Answer::Yes) {
-            Log("direct: %s asked by key %016llX on Jin's type-%d thing %llX, reason %d: the game "
+            Log("direct: %s asked by key %016llX on Jin's type-%d thing %llX, reason %d, now %d: the game "
                 "TOOK it (no %s)",
                 spec.name, static_cast<unsigned long long>(yesKey), spec.thing,
-                static_cast<unsigned long long>(thing), yesReason, spec.button);
+                static_cast<unsigned long long>(thing), yesReason, spec.now, spec.button);
         } else {
-            Log("direct: %s NOT taken (%s%s%s): %s instead", spec.name, da::AnswerName(answer),
-                why ? ": " : "", why ? why : "", spec.button);
+            Log("direct: %s NOT taken (%s%s%s; asked with now %d): %s instead", spec.name, da::AnswerName(answer),
+                why ? ": " : "", why ? why : "", spec.now, spec.button);
         }
     }
 }
@@ -3421,13 +3463,44 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken && !smokeBlind;
     // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
     // On by default (no_guard_cut.txt turns it off), and always in Mushin (Mushin.h).
+    // enemy_guards.txt `cut` (EnemyGuard.h, 2026-12-15): only a firm swing cuts through.
+    const float guardPower = GuardPower(point, thrust);
+    const float cutPower = g_guardCutPower.load(std::memory_order_relaxed);
     const mushin::GuardCut guardCut =
         isAnimal ? mushin::GuardCut::Kept
-                 : mushin::DecideGuard(mushin::GuardCutOn(), mushin::Active());
+                 : mushin::DecideGuard(mushin::GuardCutOn(), mushin::Active(), guardPower,
+                                       cutPower);
+    const bool guardAi = g_guardAi.load(std::memory_order_relaxed) &&
+                         g_guards.load(std::memory_order_relaxed);
     bool guarded = mayGuard && g_guards.load(std::memory_order_relaxed) &&
                    (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
                     WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
                    Facing(guard.owner ? guard.owner : target, hilt, guard.type);
+    // The guard rework (enemy_guards.txt `ai`): the blade met his weapon or shield; it stops only
+    // while his guard window (the game's guard animation) is up, held kAiHoldMs so a frame of a
+    // closed tag does not flip it. No paired deflect and no forced pose below: his guard is his.
+    if (guardAi) {
+        enemydefend::NoteThreat(target);
+        if (guarded) {
+            const uintptr_t owner = guard.owner ? guard.owner : target;
+            uint64_t ago = ~0ull;
+            const int w = fakeattack::GuardWindow(owner, &ago);
+            const bool up = enemyguard::AiUp(w, ago);
+            const enemyguard::AiVerdict verdict = enemyguard::DecideAi(
+                mayGuard, true, up, guardCut != mushin::GuardCut::Kept);
+            static ULONGLONG logged = 0;
+            if (GetTickCount64() - logged >= 200) {
+                logged = GetTickCount64();
+                Log("guard: swing %u at %llX: ai: the blade met his thing of type %d; his guard "
+                    "window %d (seen open %lld ms ago): %s (power x%.2f, the cut's x%.2f)",
+                    g_swing.number(), static_cast<unsigned long long>(target), guard.type, w,
+                    ago == ~0ull ? -1LL : static_cast<long long>(ago), enemyguard::AiName(verdict),
+                    guardPower, cutPower);
+            }
+            guarded = verdict == enemyguard::AiVerdict::Stopped ||
+                      verdict == enemyguard::AiVerdict::CutThrough;
+        }
+    }
     // fake_guard.txt: a foe whose guard window is open (the game's own test for blocking a
     // real X, +0x86F0F0) blocks a VR hit that comes from in front of him: no damage, sparks
     // and recoil as for a guard of his weapon.
@@ -3473,7 +3546,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // His own weapon or shield stopping the blade with his window open is a deflect too.
     bool deflect = false;
     const bool ownGuard = guarded && (guard.owner == target || !guard.owner);
-    if (mayGuard && guardCut == mushin::GuardCut::Kept && g_swing.MayMeet(target, point) &&
+    if (!guardAi && mayGuard && guardCut == mushin::GuardCut::Kept && g_swing.MayMeet(target, point) &&
         ((!windowBlock && !guarded && window >= 1 && facing) ||
          (ownGuard && fakeattack::GuardWindow(target) >= 1))) {
         const AfterGuard after = SinceGuard(target);
@@ -3481,7 +3554,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             deflect = fakeattack::DeflectAtContact(target);
         }
     }
-    if ((windowBlock || deflect) && !guarded && mayGuard && window >= 1 && facing) {
+    if (!guardAi && (windowBlock || deflect) && !guarded && mayGuard && window >= 1 && facing) {
         guarded = byWindow = true;
         guard = {};
         guard.type = 7;  // his katana
@@ -3490,16 +3563,28 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             guard.at[k] = ray.at[k];
         }
     }
+    if (guarded && guardCut == mushin::GuardCut::Kept && mushin::GuardCutOn() &&
+        cutPower > 0.0f) {
+        static ULONGLONG logged = 0;
+        if (GetTickCount64() - logged >= 200) {
+            logged = GetTickCount64();
+            Log("guard: swing %u at %llX: power x%.2f is under the cut's x%.2f "
+                "(enemy_guards.txt): his guard (a thing of type %d%s) holds",
+                g_swing.number(), static_cast<unsigned long long>(target), guardPower, cutPower,
+                guard.type, byWindow ? ", his guard window" : "");
+        }
+    }
     // A guard that would stop it: cut through it instead (no sparks, no recoil, no block), and
     // the hit below is made as damage.
     if (guarded && guardCut != mushin::GuardCut::Kept) {
         static ULONGLONG logged = 0;
         if (GetTickCount64() - logged >= 200) {
             logged = GetTickCount64();
-            Log("guard: swing %u at %llX (%.2f health): a thing of type %d%s would stop it, but %s",
+            Log("guard: swing %u at %llX (%.2f health): a thing of type %d%s would stop it, but %s "
+                "(power x%.2f, the cut's x%.2f)",
                 g_swing.number(), static_cast<unsigned long long>(target), Health(target),
                 guard.type, byWindow ? " (his guard window)" : "",
-                mushin::GuardCutName(guardCut));
+                mushin::GuardCutName(guardCut), guardPower, cutPower);
         }
         guarded = false;
     }
@@ -3563,6 +3648,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // body (EnemyReactionGame.h; enemy_block_anim.txt).
         enemyreaction::OnGuarded(guard.owner ? guard.owner : target, jin, g_swing.number(),
                                  realmParry ? "kanashibari: bound"
+                                 : guardAi  ? "his own guard is up (enemy_guards.txt ai: no forced pose)"
                                             : enemyreaction::GuardSkip(deflect, gameReaction, mushin::Active()));
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         arbiter::NoteContact(9);
@@ -3897,7 +3983,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // health is lowered to what the game's attack takes, just before X, so its X kills
     // him with its finisher (below). If X is handed back, the player's own hit kills him.
     const bool swingKills = !(g_before > hit.amount);
-    const bool kills = !(g_before > plain) || swingKills;
+    // The game's own attack (`plain`, the weapon's 25) counts only when hits to kill set no floor
+    // for this hit (HitsToKill.h FinisherKills, 2026-12-15): else an Oni of 75 died at 22.
+    const bool floored = g_leastTarget == target && g_leastId == hit.id;
+    const bool kills = hitskill::FinisherKills(g_before, hit.amount, plain, floored);
     const bool lowerForX = swingKills && g_before > plain;
     const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
     const bool missed = Lately(g_missedTarget, g_missedAt, target, kMissedMs);
@@ -4469,7 +4558,9 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     }
     t.health = Health(target);
     if (damage == DashDamage::Counter) {
-        hit.amount = parrycounter::Amount(t.plain, t.health, ReactRank(target), counterTimes);
+        hit.amount = SureCap(target,
+                             parrycounter::Amount(t.plain, t.health, ReactRank(target), counterTimes),
+                             "the perfect counter");
     } else if (damage == DashDamage::Mushin) {
         hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
         if (mushin::StrikeTag()) {
@@ -4478,6 +4569,9 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     } else {
         hit.amount = t.plain * challenge::CutTimes(damage == DashDamage::Challenge, t.plain,
                                                    t.health, iai::Current().damage);
+        if (damage == DashDamage::Challenge) {
+            hit.amount = SureCap(target, hit.amount, "the challenge's chain-slash");
+        }
     }
     hit.throughGuard = true;
     t.amount = hit.amount;
@@ -5242,7 +5336,10 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
     bool killed = false, made = false;
     float health = Health(k.target);
     // A challenge's cut (challenge.txt, the default): enough to kill him, up to 40x the weapon's.
-    const float times = k.challenge ? challenge::CutTimes(k.sure, plain, health, s.damage) : s.damage;
+    float times = k.challenge ? challenge::CutTimes(k.sure, plain, health, s.damage) : s.damage;
+    if (k.challenge && k.sure && plain > 0.0f) {
+        times = SureCap(k.target, plain * times, "the challenge's flash") / plain;
+    }
     if (!why) {
         made = IaiMakeCut(hit, plain, times, k.speed, &killed, &health);
     }
@@ -7348,10 +7445,20 @@ bool StartGameMove(gamemove::Kind kind, uintptr_t target) {
     return started;
 }
 
-void SetGuards(bool on) {
-    if (g_guards.exchange(on) != on) {
-        Log("guard: shields and weapons stop swings: %s", on ? "ON" : "off");
+void SetGuards(bool on, const std::string& text) {
+    const enemyguard::Settings s = enemyguard::Parse(text);
+    const float was = g_guardCutPower.exchange(s.cut);
+    const bool aiWas = g_guardAi.exchange(s.ai);
+    if (g_guards.exchange(on) != on || was != s.cut || aiWas != s.ai) {
+        Log("guard: shields and weapons stop swings: %s; %s; the guard cut asks power x%.2f%s "
+            "(enemy_guards.txt `cut`)",
+            on ? "ON" : "off",
+            s.ai ? "ai: only his raised guard (the game's guard window) stops the blade, where "
+                   "the blade meets his weapon or shield; no forced pose"
+                 : "his weapon, shield or guard window stops a swing",
+            s.cut, s.cut > 0.0f ? "" : " (0: every swing cuts through)");
     }
+    enemydefend::SetHoldWhileThreatened(on && s.ai);
 }
 
 void SetGuardBreak(bool on) {
@@ -10579,7 +10686,12 @@ public:
         switch (v.Point()) {
             case feature::SwitchPoint::AfterPhysicalBlocks: {
                 // real_hits.txt makes real swings hit enemies.
-                realhit::SetGuards(switches::SwitchOn(v.Dir(), L"enemy_guards.txt"));
+                // enemy_guards.txt: his weapon and shield stop swings; `cut <power>` the swing
+                // that cuts through them anyway (EnemyGuard.h).
+                bool guardsOn = false;
+                const std::string guardsText =
+                    switches::SwitchText(v.Dir(), L"enemy_guards.txt", &guardsOn);
+                realhit::SetGuards(guardsOn, guardsText);
                 realhit::SetFinishers(switches::SwitchOn(v.Dir(), L"finishers.txt"));
                 // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
                 // moves, with the old blend and timing (RealHit.h SetMoveFeel).

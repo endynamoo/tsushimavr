@@ -28,6 +28,7 @@
 // trigger's offset and the clock are read from the code itself. Not found: no spawn, and
 // Kage-Kubi throws the smoke bomb the old way (the quick-fire tool and RB).
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -58,6 +59,13 @@ inline constexpr char kSpawnPattern[] =
     "8B D8 48 85 C0 74 ?? 48 8B 10 48 8B C8 FF 52 20 83 C0 E3 83 F8 04";
 inline constexpr size_t kSpawnSize = 202;
 inline constexpr size_t kSpawnMostKind = 33;  // cmp ecx, imm8: the last kind it takes (30)
+// 2026-12-15 (feat/legends-oni-real, static): the spawn's two lea: +0x2B the kind -> slot table
+// (31 int32: OniArrowMortar 0xF, OniShieldMolotov 0x2E, -1 none), +0x35 the game's global object
+// slots (60 counted pointers at +0x33C88E0, read by +0x659010; a script native fills them,
+// +0xCF2DC0 -> +0x659130). An empty slot: the spawn makes nothing (its template not loaded).
+inline constexpr size_t kSpawnKindSlotsLea = 43;  // 48 8D 0D disp32: the kind -> slot table
+inline constexpr size_t kSpawnSlotsLea = 53;      // 48 8D 0D disp32: the global object slots
+inline constexpr int kMostSlot = 0x3B;
 
 // PRIME's native: lea rdx, [rcx+disp32] (the trigger), movss xmm3, [rax]; jmp the fuse.
 inline constexpr uint32_t kPrimeNative = 0xCE6880;
@@ -130,6 +138,8 @@ struct Found {
     uint32_t primeAt = 0;   // the fuse
     uint32_t triggerAt = 0; // the bomb's trigger time (0x7B0)
     uint32_t clockAt = 0;   // the game's clock (+0x149EDF4)
+    uint32_t kindSlotsAt = 0;  // the kind -> slot table (+0x1274C00), 0 not read
+    uint32_t slotsAt = 0;      // the global object slots (+0x33C88E0), 0 not read
 };
 
 inline int32_t Int32At(const uint8_t* p) {
@@ -168,6 +178,8 @@ Found Follow(uint32_t spawnAt, uint32_t nativeAt, Fetch&& fetch) {
         f.spawn = true;
         f.spawnAt = spawnAt;
         f.mostKind = spawn[kSpawnMostKind];
+        f.kindSlotsAt = Target(spawnAt + kSpawnKindSlotsLea, spawn + kSpawnKindSlotsLea, 3, 7);
+        f.slotsAt = Target(spawnAt + kSpawnSlotsLea, spawn + kSpawnSlotsLea, 3, 7);
     }
     const uint8_t* native = fetch(nativeAt, kPrimeNativeSize);
     if (!Matches(native, kPrimeNativePattern, kPrimeNativeSize)) {
@@ -463,6 +475,7 @@ inline Plan ParsePlan(const std::string& text) {
 struct Reading {
     bool read = false;       // the object could be read
     bool sameClass = false;  // its vtable is still the one it was made with
+    bool seenStarted = false;  // an earlier reading (or the spawn's) had it started on the list
     uint8_t flags = 0;
     int32_t slot = -1;
     int32_t trigger = kNoTrigger;
@@ -479,10 +492,16 @@ enum class Verdict : uint8_t {
 inline constexpr uint64_t kStartMostMs = 1000;
 inline constexpr int32_t kStuckTicks = 720;  // half a second past its trigger
 
+// 2026-12-15 (fix/fortress-smoke): a bomb the world started and that has set off is taken off the
+// update list AND has its started bit cleared (the log: "started yes, list slot 46" at 0.25 s, then
+// "started NO, list slot -1" at 1 s, its place moved and its trigger passed). That is a bomb that
+// went off, not one the world never started: it was logged "NOT STARTED" (no leak: the game
+// retires it itself). NotStarted is now only for a bomb never seen started.
 inline Verdict Judge(const Reading& r, uint64_t sinceMs) {
     if (!r.read || !r.sameClass) return Verdict::Gone;
     const bool started = (r.flags & kStartedBit) != 0;
     if (started && r.slot < 0) return Verdict::Gone;
+    if (!started && r.slot < 0 && r.seenStarted) return Verdict::Gone;
     if (!started) return sinceMs >= kStartMostMs ? Verdict::NotStarted : Verdict::Waiting;
     if (r.trigger != kNoTrigger && r.clock - r.trigger >= kStuckTicks) return Verdict::Stuck;
     return Verdict::Waiting;
@@ -491,11 +510,30 @@ inline Verdict Judge(const Reading& r, uint64_t sinceMs) {
 inline const char* VerdictName(Verdict v) {
     switch (v) {
         case Verdict::Waiting: return "waiting";
-        case Verdict::Gone: return "GONE (set off or done: a smoke bomb's smoke should be there)";
+        case Verdict::Gone: return "GONE (set off and retired by the world: a smoke bomb's smoke should be there)";
         case Verdict::NotStarted: return "NOT STARTED by the world (no update, no smoke)";
         case Verdict::Stuck: return "STUCK: its trigger passed and it did not set off";
     }
     return "?";
 }
+
+// --- A far signal: a column of silent bombs (fortress_react.txt, raids.txt) --------------------
+// 2026-12-15 (owner: "a smoke bomb going off repeatedly and I am standing near it"): a signal is
+// for seeing from afar. The callers make it only while the onryō is between `near` and `far` m
+// from the place, at most every `every` s (FortressReact.h, Raids.h), as a column of smoke bombs
+// one above the other (each cloud is about 5 m across, so 5.5 m apart reads as one rising
+// column), their own sounds dropped.
+inline constexpr float kSignalBaseCm = 250.0f;
+inline constexpr float kSignalStepCm = 550.0f;
+inline constexpr int kSignalMostBombs = 6;
+
+// Bombs in the column for a level (1..3): 3, 4, 5 (the higher the level, the taller).
+inline int SignalBombs(int level) { return std::clamp(level, 1, 3) + 2; }
+// The k-th bomb's lift above the place (cm).
+inline float SignalLift(int k) { return kSignalBaseCm + kSignalStepCm * static_cast<float>(k); }
+
+// A made bomb whose own sounds (the pop, the hiss) are dropped for this long (the game's audio spawn
+// +0x5B4600 returns with nothing made for the cue -1; SpiritGame.cpp's hook asks Muted()).
+inline constexpr uint64_t kMuteMs = 6000;
 
 }  // namespace tsv::smokeatpoint

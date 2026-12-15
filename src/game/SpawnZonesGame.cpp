@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <safetyhook.hpp>
@@ -159,6 +161,7 @@ std::vector<Result> g_results;
 size_t g_nextPick = 0;
 std::atomic<bool> g_on{false}, g_deadProxies{false};
 std::atomic<int> g_deadSwaps{0}, g_notTaken{0};
+std::atomic<int> g_bfBodies{0};  // fortress_react.txt `dead` (0: none, or fortress_react off/probe)
 
 // A free proxy of `encounter` (no live instance now), or 0. Under g_mu.
 uintptr_t PickFree(int encounter) {
@@ -337,6 +340,8 @@ double g_playS = 0.0;
 bool g_keyWas = false;
 std::vector<uintptr_t> g_madeInstance;  // per zone: the instance its proxy got (0: none yet)
 std::string g_placeKey;                 // the book's places that make zones, as last used
+std::vector<DeadOwner> g_deadOwners;    // the strongholds with battlefield dead, as last used
+int g_bfBodiesWas = -1;
 AutoStats g_autoStats;
 
 std::string Hex(uintptr_t v) {
@@ -435,6 +440,38 @@ void Rebuild(const char* why) {
         why);
 }
 
+// One line per stronghold that gained or lost its battlefield dead (a batch of spots).
+// `liveBefore`: each stronghold's groups up before the zones were made again.
+void SayDeadBatches(const std::vector<std::pair<uint64_t, int>>& liveBefore) {
+    std::vector<DeadOwner> now = DeadOwners(g_placeZones);
+    for (const DeadOwner& o : now) {
+        const bool had = std::any_of(g_deadOwners.begin(), g_deadOwners.end(), [&](const DeadOwner& w) { return w.id == o.id; });
+        if (had) continue;
+        const PlaceIn* p = nullptr;
+        for (const PlaceIn& q : g_places) {
+            if (q.id == o.id) p = &q;
+        }
+        Log("battlefield dead: 0x%llX is a stronghold (level 3): %d group(s) of the dead (about %d bodies) at %d spot(s) "
+            "%.0f..%.0f m round (%.0f %.0f %.0f) m; each wakes 15..%.0f m from the onryō and out of view, on the game's "
+            "path mesh only",
+            static_cast<unsigned long long>(o.id), o.groups, o.groups * kDeadPerGroup, o.spots, kBfRingInM, kBfRingOutM,
+            p ? p->at[0] / 100.0f : 0.0f, p ? p->at[1] / 100.0f : 0.0f, p ? p->at[2] / 100.0f : 0.0f, g_now.farM);
+    }
+    for (const DeadOwner& w : g_deadOwners) {
+        const bool still = std::any_of(now.begin(), now.end(), [&](const DeadOwner& o) { return o.id == w.id; });
+        if (still) continue;
+        int live = 0;
+        for (const auto& [id, n] : liveBefore) {
+            if (id == w.id) live = n;
+        }
+        Log("battlefield dead: 0x%llX is no longer a stronghold (freed, a level below 3, or `dead` changed): its %d "
+            "spot(s) dropped, no more of its dead are called; %d group(s) already out stay until the game takes them "
+            "away (the onryō far)",
+            static_cast<unsigned long long>(w.id), w.spots, live);
+    }
+    g_deadOwners = std::move(now);
+}
+
 void MakeAuto() {
     std::vector<occupation::Location> locs;
     int bad = 0;
@@ -485,7 +522,7 @@ void Publish(uint64_t now) {
     p.kind = z.kind;
     p.encounter = EncounterOf(z.kind);
     p.fallback = g_director.WaitedPast(w, now, kFallbackMs);
-    p.spacingCm = g_now.spacingM * 100.0f;
+    p.spacingCm = SpacingOf(z, g_now) * 100.0f;
     MatrixOf(z, p.matrix);
     g_pending = p;
 }
@@ -553,6 +590,11 @@ void Summary(uint64_t now) {
     const int only = CountProxies(3, &onlyFree);
     Log("%s: proxies: JapaneseDead %d free of %d, MongolOnly %d free of %d; pools that could not take the waiting zone: %d",
         kTag, deadFree, dead, onlyFree, only, g_notTaken.exchange(0, std::memory_order_relaxed));
+    for (const DeadOwner& o : g_deadOwners) {
+        Log("battlefield dead: 0x%llX: %d of %d group(s) up, %d waiting or up; JapaneseDead proxies free %d of %d",
+            static_cast<unsigned long long>(o.id), g_director.OwnerLive(o.id), o.groups, g_director.OwnerBusy(o.id),
+            deadFree, dead);
+    }
     (void)now;
 }
 
@@ -628,12 +670,23 @@ void NoteImage(const feature::ImageCtx& c) {
         g_nextProxies = now + kProxiesMs;
         ReadProxies(mgr);
         g_places = BookPlaces();
-        const std::vector<Zone> pz = PlaceZones(g_places);
+        const int bodies = g_bfBodies.load(std::memory_order_relaxed);
+        if (bodies != g_bfBodiesWas) {
+            g_bfBodiesWas = bodies;
+            Log("battlefield dead: %d bod%s wanted round each stronghold (fortress_react.txt `dead`): %d group(s) of "
+                "the game's dead, %d spot(s) %.0f..%.0f m from its centre%s",
+                bodies, bodies == 1 ? "y" : "ies", DeadGroupsFor(bodies), BattlefieldSpotCount(DeadGroupsFor(bodies)),
+                kBfRingInM, kBfRingOutM, bodies > 0 ? "" : " (none: `dead 0`, `no_dead`, or fortress_react.txt off or probe)");
+        }
+        const std::vector<Zone> pz = PlaceZones(g_places, DeadGroupsFor(bodies));
         const std::string key = PlaceKey(pz);
         if (key != g_placeKey) {
             g_placeKey = key;
             g_placeZones = pz;
+            std::vector<std::pair<uint64_t, int>> liveBefore;
+            for (const DeadOwner& o : g_deadOwners) liveBefore.push_back({o.id, g_director.OwnerLive(o.id)});
             Rebuild("the book's places changed");
+            SayDeadBatches(liveBefore);
         }
         g_dormant.assign(g_director.zones().size(), false);
         for (size_t i = 0; i < g_director.zones().size(); ++i) g_dormant[i] = Dormant(g_director.zones()[i], g_places);
@@ -849,6 +902,10 @@ TableRowFeature g_tableRow;
 }  // namespace
 
 void AskMark() { g_markAsked.store(true, std::memory_order_relaxed); }
+
+void SetBattlefieldDead(int bodies) {
+    g_bfBodies.store(std::clamp(bodies, 0, kDeadMostBodies), std::memory_order_relaxed);
+}
 
 feature::Feature& TableRow() { return g_tableRow; }
 

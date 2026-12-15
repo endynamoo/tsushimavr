@@ -93,7 +93,7 @@ void TestTable() {
     // rule). ibuki.txt (2026-12-11, Ibuki: the same). kanashibari.txt (2026-12-14, the secret
     // jutsu: the same). jutsu_loadout.txt (2026-12-14, the jutsu loadout: the same).
     // voice_slow.txt (2026-12-14, the enemy voices in the slow motion: the same).
-    Check("table: the tested settings", tested == 48);
+    Check("table: the tested settings", tested == 49);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -219,7 +219,7 @@ void TestFiles() {
     Value tested = Default(attackers);
     tested.on = true;
     Check("files: one with tested numbers is made with them",
-          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "8 8 0 1 8 3 6 4\n");
+          attackers.tested && FileWanted(attackers, tested) && FileText(attackers, tested) == "11 8 0 1 11 3 8 4\n");
     Check("files: and is on with any numbers", FromFile(attackers, true, "4 2\n").on);
     // What Default shows, and what a fresh install has: exactly the tested settings.
     const Setting& realistic = *Find(L"realistic_grab.txt");
@@ -237,7 +237,7 @@ void TestFiles() {
     // tanto.txt and Mushin; quiver_mesh.txt; lunge.txt).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 48);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 49);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 
@@ -455,7 +455,7 @@ void TestGraphicsPlan() {
     plan = PlanGraphics(next);
     Check("plan: a new pick (Performance) wins over the game's changes",
           Planned(plan, L"ShadowQuality")->value == 2 && Planned(plan, L"VolumetricFogQuality")->value == 1 &&
-              Planned(plan, L"AmbientOcclusionQuality")->value == 2 &&
+              Planned(plan, L"AmbientOcclusionQuality")->value == kAoHbaoPlus &&
               Planned(plan, L"ShadowQuality")->source == GraphicsSource::Profile);
     Check("plan: Performance is a 1920 x 1080 window", Planned(plan, L"WindowWidth")->value == 1920);
     // The window fitted to the monitor is the same pick (pick, not profile, is compared).
@@ -465,7 +465,29 @@ void TestGraphicsPlan() {
     Check("plan: a window fitted to the monitor is still the same pick",
           Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == 0);
     next.force = true;
-    Check("plan: forced (Default), the pick wins", Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == 2);
+    Check("plan: forced (Default), the pick wins", Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == kAoHbaoPlus);
+    // No SSAO in VR (owner, 2026-12-15): SSAO or SSAO+ set in the game becomes HBAO+; XeGTAO, HBAO+, none stay.
+    for (uint32_t ao : {0u, 1u, 2u, 3u, 4u}) {
+        GraphicsInputs g = next;
+        g.force = false;
+        g.pick.clear();
+        g.profile = PresetProfile(Preset::Recommended);
+        g.lastProfile = GraphicsSignature(g.profile, false);
+        SetValue(&g.current, L"AmbientOcclusionQuality", ao);
+        const auto p = PlanGraphics(g);
+        const uint32_t want = AoIsSsao(ao) ? kAoHbaoPlus : ao;
+        Check("plan: VR never keeps SSAO (HBAO+, XeGTAO or none)",
+              Planned(p, L"AmbientOcclusionQuality")->value == want &&
+                  (!AoIsSsao(ao) || Planned(p, L"AmbientOcclusionQuality")->source == GraphicsSource::VrNeeds));
+        GraphicsInputs keepQ;
+        keepQ.profile = VrProfile();
+        keepQ.profile.quality = Quality::Keep;
+        keepQ.current = g.current;
+        const auto k = PlanGraphics(keepQ);
+        Check("plan: Quality Keep in VR still turns SSAO into HBAO+",
+              AoIsSsao(ao) ? (Planned(k, L"AmbientOcclusionQuality") && Planned(k, L"AmbientOcclusionQuality")->value == kAoHbaoPlus)
+                           : Planned(k, L"AmbientOcclusionQuality") == nullptr);
+    }
 
     // Keep my graphics in VR: the game's values as they are now (not the stale first snapshot).
     GraphicsInputs own;
@@ -531,7 +553,7 @@ void TestGraphics() {
     Check("graphics: SMAA (not temporal), no upscaling", ValueOf(vr, L"AA") == 1 && ValueOf(vr, L"UpscaleMethod") == 0);
     Check("graphics: Very High", ValueOf(vr, L"ShadowQuality") == 3 && ValueOf(vr, L"HairQuality") == 4 &&
                                      ValueOf(vr, L"ScreenSpaceReflections") == 3 &&
-                                     ValueOf(vr, L"AmbientOcclusionQuality") == 2);
+                                     ValueOf(vr, L"AmbientOcclusionQuality") == kAoHbaoPlus);
     Check("graphics: lens effects off", ValueOf(vr, L"DOFQuality") == 0 && ValueOf(vr, L"LensFlares") == 0 &&
                                             ValueOf(vr, L"MotionBlurScale") == 0);
     Check("graphics: no dynamic resolution in VR", ValueOf(vr, L"DynamicResolutionTargetFPS") == 0);
@@ -545,13 +567,14 @@ void TestGraphics() {
                                                                ValueOf(forced, L"DLSSG") == 0);
     // game-fg: the game's frame generation in VR where the mod runs it per eye; DLSS's never.
     const Values perEye = GraphicsValues(p, true, false, VrAa::FsrNative, true);
-    Check("graphics: game-fg, the game's frame generation per eye in VR", ValueOf(perEye, L"FrameGen") == 1 &&
+    // 2026-12-15 (owner): in VR the game's own menu picks frame generation: FrameGen is not written.
+    Check("graphics: game-fg, FrameGen left to the game's menu in VR", ValueOf(perEye, L"FrameGen") == 999 &&
                                                                               ValueOf(perEye, L"DLSSG") == 0 &&
                                                                               ValueOf(perEye, L"VSync") == 0);
     Profile unticked = p;
     unticked.frameGen = false;
-    Check("graphics: game-fg, unticked stays off", ValueOf(GraphicsValues(unticked, true, false, VrAa::FsrNative, true),
-                                                           L"FrameGen") == 0);
+    Check("graphics: game-fg, unticked does not write it either", ValueOf(GraphicsValues(unticked, true, false, VrAa::FsrNative, true),
+                                                           L"FrameGen") == 999);
     const Values flat = GraphicsValues(p, false);
     Check("graphics: but flat, they can be on", ValueOf(flat, L"VSync") == 1 && ValueOf(flat, L"FrameGen") == 1 &&
                                                     ValueOf(flat, L"DLSSG") == 1);
@@ -722,12 +745,28 @@ void TestStatus() {
     Check("status: no game is one check", none.size() == 1 && none[0].fix == Fix::Browse);
     Check("status: no game stops flat too", Blockers(none, true) == 1 && Summary(none, true) == L"Find the game");
 
+    // ViGEmBus is legacy (2026-12-15): never needed; a note with its download only when
+    // vr_input.txt asks for the virtual pad.
     f = AllThere();
     f.vigem = false;
+    const auto noBus = Checks(f);
+    Check("status: no ViGEmBus is fine for VR", Blockers(noBus, false) == 0 && !FindCheck(noBus, L"ViGEmBus") &&
+                                                    FindCheck(noBus, L"Controllers") &&
+                                                    FindCheck(noBus, L"Controllers")->level == Level::Ok);
+    f.vigemAsked = true;
+    const auto asked = Checks(f);
+    Check("status: vigem asked, ViGEmBus missing: a note with a download, not a blocker",
+          Blockers(asked, false) == 0 && FindCheck(asked, L"ViGEmBus") &&
+              FindCheck(asked, L"ViGEmBus")->level == Level::Note &&
+              FindCheck(asked, L"ViGEmBus")->fix == Fix::GetVigem && !FindCheck(asked, L"ViGEmBus")->needed);
+    f.vigem = true;
+    Check("status: vigem asked and installed", FindCheck(Checks(f), L"ViGEmBus") &&
+                                                   FindCheck(Checks(f), L"ViGEmBus")->level == Level::Ok);
+
+    f = AllThere();
+    f.runtimes = 0;
     f.vcRuntime = false;
     const auto two = Checks(f);
-    Check("status: ViGEmBus has a download", FindCheck(two, L"ViGEmBus") &&
-                                                 FindCheck(two, L"ViGEmBus")->fix == Fix::GetVigem);
     Check("status: no runtime check", !FindCheck(two, L"Visual C++"));
     Check("status: one to fix for VR", Blockers(two, false) == 1 &&
                                            Summary(two, false) == L"1 to fix");
@@ -791,7 +830,7 @@ void TestStatus() {
     Check("home: no game", Home(none, true).fix == Fix::Browse);
     Check("home: checking", Home(wait, false).level == Level::Waiting);
     Check("home: one problem, no count", Home(two, false).line.find(L"more") == std::wstring::npos &&
-                                             Home(two, false).fix == Fix::GetVigem);
+                                             Home(two, false).line.find(L"Headset") == 0);
 
     for (Fix fix : {Fix::Browse, Fix::OpenFolder, Fix::GetVigem, Fix::GetVcRuntime, Fix::InstallGuide, Fix::Install,
                     Fix::Update}) {
@@ -816,7 +855,7 @@ void TestDiagnostics() {
     ReportInput in;
     in.release = L"33cbe63";
     Facts f = AllThere();
-    f.vigem = false;
+    f.runtimes = 0;
     in.checks = Checks(f);
     in.runtime = L"C:\\vd\\virtualdesktop-openxr.json";
     in.vr = PresetProfile(Preset::Performance);
@@ -828,7 +867,7 @@ void TestDiagnostics() {
     Check("report: the mode", has(L"mode: VR"));
     Check("report: the runtime", has(L"virtualdesktop-openxr.json"));
     Check("report: the preset", has(L"VR graphics: Performance ("));
-    Check("report: the problem", has(L"PROBLEM  ViGEmBus: Missing"));
+    Check("report: the problem", has(L"PROBLEM  Headset: No OpenXR runtime"));
     Check("report: the files", has(L"setting files: real_hits.txt room_scale.txt"));
     Check("report: the log", has(L"[12:00] hello"));
     Check("report: no system lines unless given", !has(L"system:") && !has(L"before play:"));
@@ -961,7 +1000,7 @@ void TestSkip() {
     Check("skip: then it plays", DecideSkip(x) == SkipWhy::Skip);
     x = in;
     Facts f = AllThere();
-    f.vigem = false;
+    f.runtimes = 0;
     x.checks = Checks(f);
     Check("skip: something stops VR", DecideSkip(x) == SkipWhy::Blocked);
     x.flat = true;
@@ -1113,7 +1152,7 @@ void TestNoModWrites(const char* root) {
                                  "occlusion_own=1\n", "present_key=frame\n", "pace=pair\n", "fog_history=1\n",
                                  "fog_rays=1\n", "own_proxy=1\n", "history_eyes=1\n", "lod_eye=right\n",
                                  "noise_hold=1\n", "occlusion_off=0\n", "history_cut=none\n", "fade_keep=1\n",
-                                 "tile_left=0\n"}) {
+                                 "tile_left=0\n", "ss_shadows=0\n"}) {
             all = all && text.find(word) != std::string::npos;
         }
         Check("native stereo: the tested word set", all && text.find("shadow_probe") == std::string::npos &&
@@ -1295,6 +1334,7 @@ void TestSource(const char* root) {
                                    "fortress_changes.txt",  // fortress.txt reoccupy's record (Fortress.h)
                                    "overrun_state.txt",     // overrun.txt's saves overrun and villager kinds (Overrun.h)
                                    "tsushimavr_shipped.txt",  // the mod's shipped switches offered (ShippedDefaults.h)
+                                   "tsushimavr_migrated.txt",  // the switch files migrated to today's defaults (SwitchMigrate.h)
                                    "launcher_run.txt",        // the launcher's choices for one run (RunOverride.h)
                                    "save.txt",  // Your save, on Home (LauncherCore.h kSaveFile, game/ModSave.h)
                                    "tsushimavr_headset.txt"};  // the headset's eyes (HeadsetResolutionGame.cpp)
@@ -1678,6 +1718,10 @@ void TestGuardAndHeadset() {
               NativeUpscaleText(true, true, "fsr sharpen 0.8\n") == "fsr per_eye sharpen 0.8\n" &&
               NativeUpscaleText(true, true, "fsr per_eye sharpen 0.5\n").empty() &&
               UpscalePerEye(NativeUpscaleText(true, true, "off\n")));
+    Check("upscale: native stereo keeps the player's game_sharpen",
+          NativeUpscaleText(true, true, "fsr sharpen 0.8 game_sharpen 0\n") ==
+                  "fsr per_eye sharpen 0.8 game_sharpen 0\n" &&
+              NativeUpscaleText(true, true, "fsr per_eye game_sharpen 0\n").empty());
     Check("upscale: native stereo with vr_aa.txt smaa leaves it",
           NativeUpscaleText(true, false, "sharpen 0.6\n").empty());
     Check("upscale: alternate eyes as before",

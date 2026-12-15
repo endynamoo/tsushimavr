@@ -30,6 +30,7 @@ is `docs/FSR4.md` on the unmerged branch `feat/fsr4` (2026-12-03).
 | no file, `off` | nothing |
 | `sharpen <0..1>` (`sharpen` alone is 0.5) | each eye's image through RCAS (AMD's contrast-adaptive sharpening from FSR 1, MIT) as it is drawn into the headset (`shaders/xr_blit_sharp.hlsl`). Spatial only: no history, so it is right with alternating eyes and in mono. Not under native stereo's warp (it draws the eyes itself) or with the debug lines. |
 | `fsr per_eye [sharpen <0..1>]` | as `fsr`, and under native stereo the right eye gets its own FSR context (below, "FSR 4 per eye"). Read at start. |
+| `fsr per_eye [sharpen <0..1>] game_sharpen <0..1 \| game>` (2026-12-15) | FSR's own sharpening in each eye's dispatch under native stereo (the game asks on 0.60; RCAS inside FSR, before the mod's `sharpen`): `0` turns it off, a number sets it, `game` (or no word) leaves the game's. Live (read about once a second). Shown in `masks 10 s:` as `FSR's sharpening off 0.00 (upscale.txt game_sharpen)`. |
 | `fsr` / `fsr sharpen <0..1>` | read at the game's start: the mod watches the game's FidelityFX calls through its import table (`render/UpscaleGame.cpp`) and logs which upscaler really runs (`upscale: fsr: the game's upscaler is 4.x ...: FSR 4 from the driver`, or not), its sizes and the jitter every 5 s. **Nothing in the calls is changed**, and AMD's signed DLL is not touched, so the driver's upgrade still applies. Optional sharpening as above. |
 
 The launcher: Picture page, "Sharpness" (Off, light 0.3, medium 0.6, strong 1, the game's FSR
@@ -208,6 +209,69 @@ The launcher's native stereo pick writes `on` (or `on fallback`) with `own_strea
 Still experimental: `kPerEyeHistory` stays false and the launcher's defaults stay SMAA until this
 is seen right in the headset.
 
+### Masks per eye, and the camp flicker (2026-12-15, fix/camp-flicker)
+
+The owner (2026-12-15 ~08:40): "in camps some spots flicker/temporal, like fire tiki torches and
+some tips of the wooden fence; looked like reprojection, so switching to FSR Quality helped".
+
+**The masks (static RE, read-only copy, 2026-12-15).** The game's upscale dispatch is built at
+`0x1404696D0` from its own per-render block: colour `+0x80`, depth `+0xA0`, motion vectors
+`+0xB0`, **reactive `+0xD0`, transparency and composition `+0xE0`**, output `+0x90`, exposure
+`+0xC0` (only when the byte `+0x40` is 0), jitter and motion-vector scale `+0x14`, pre-exposure a
+constant, flags 0; then `ffxDispatch` (thunk `0x1404B8127`). The code holds no `0x10006`
+(`ffxDispatchDescUpscaleGenerateReactiveMask`) or `0x10007` (upscale key-value) description: the
+game binds its own masks and never asks AMD to make one. The router sends that description on
+unchanged except `reset` and `frameTimeDelta`, so the right eye's context reads the masks the game
+bound for the right render (the same textures as the left's, rewritten by each render before its
+own dispatch, in order on one queue). Frame generation takes no reactive or transparency input at
+all (SDK 1.1.4 `ffx_framegeneration.h`: the prepare takes depth and motion vectors only).
+
+**What the log shows (session 08:22-08:33).** The mode change is in it: at 08:23:57 the game made
+its upscale context `up to 2688x2880 -> 2688x2880` (native AA), at 08:25:36 `up to 1792x1920 ->
+2688x2880` (Quality). In native AA `fsr framegen: 10 s` says 20.0-21.5 real pairs a second (each
+eye's FSR frame time 44-52 ms); in Quality 31-34 real pairs (29-35 ms) in the same camp. Per eye
+the FSR lines were clean in both (resets 0, out of step 0, failed 0, mv scale minus the render
+size, both eyes on all eight jitter phases). The game's frame generation is FSR 3.1's (the driver
+does not upgrade it) and makes one frame between each eye's real ones, so at 20 real pairs it
+interpolates across ~50 ms of motion. Flames have no motion vectors and change every frame; fence
+tips are thinner than a pixel at the distance: both are what optical-flow interpolation and a
+temporal history get wrong first, and the error grows with the time between real images. That is
+what Quality changed (two-thirds the pixels per eye, 1.6x the real images), not the masks.
+
+**What is built.** `upscale: fsr per eye: masks 10 s: left ... | right ... | <verdict>`
+(`Upscale.h` `MaskTally`): for each eye the dispatches with a reactive mask, with a transparency and
+composition mask and with an exposure, their textures, how often each eye's textures were the
+other eye's, how often the reactive texture changed, the flags, pre-exposure and motion-vector
+scale (and how many were not minus the render size). The verdict says `BOTH EYES got the game's
+reactive and t&c masks each dispatch`, `THE EYES DIFFER`, or `the game bound no reactive or t&c
+mask`. If the headset run shows null masks in both eyes, the flames' answer is a reactive mask
+the mod makes (AMD's generate-reactive pass needs an opaque-only colour the game does not keep);
+if it shows them bound, the lever is the real rate (Quality, or the render's cost), not the masks.
+
+**The second report (run from 08:56, Quality: 1792x1920 -> 2688x2880, 35.7-36.1 pairs/s, the
+game's frame generation not used).** "Flower flicker in far dense fields, flicker at the top of
+camp fence logs, toward the point." So at 36 real pairs and without frame generation it is still
+there: the rate is not all of it. What the log and the code say:
+- Per eye the FSR lines are clean (resets 0, out of step 0, mv scale minus the render size), and
+  the jitter comes from the game's 8-frame table indexed by the frame counter, which steps once a
+  tick, so both eyes take the same phase each pair and each sees all eight. Not the eyes differing.
+- Far flowers and the points of fence logs are thinner than a pixel. The headset's view is 1.92 rad
+  (the flat game's 0.9), so a pixel covers about twice the angle, and the profile draws more of
+  that fine geometry further out (`flowers 2`, `far 1.5`, `lod 4`: LOD scales 4.219 against the
+  game's 1.055). Each frame the jitter samples such a point or misses it; FSR's history averages
+  that only when nothing in front of it moves, and in a headset the head always moves.
+- Two sharpeners run in series on that: FSR's own (the game asks `on 0.60`, in every dispatch) and
+  the mod's RCAS `sharpen 0.3` at the blit. Sharpening raises exactly the frame-to-frame difference
+  of a sub-pixel point, so it turns a soft shimmer into a flicker.
+- `noise_hold=1` keeps the shadows' dither still in screen space; with FSR per eye that is the case
+  this file's B13 says to leave the game's turning pattern (FSR averages it). It is the owner's
+  word; worth an A/B for the soft shadows on the logs, not the flowers.
+- The game's texture mip bias for its upscaler: the code has a material option `MipLodBias`
+  (`+0x118AB50`, a shader feature name), the value itself not found yet; not changed.
+
+**Built: `game_sharpen`** (above): FSR's sharpening per eye, live, so the owner can A/B `0` against
+the game's 0.60 without a restart. Not the shipped default until the headset says so.
+
 ### Headset test (2 minutes)
 
 Needs: AMD Software's FSR switch on for the game (B above); the game folder's files as below.
@@ -375,6 +439,16 @@ interpolates between a left and a right image.
   the output. AMD's provider double-buffers the prepare's outputs by a toggle flipped at each
   prepare call (`ffx_provider_framegeneration.cpp`), so the generation must be recorded after its
   prepare and before the next: the game's own call, inside its lock, is that moment.
+- **Each eye's own frame IDs (fix/vr-fg-refresh, the "ping pong", 2026-12-15):** the game counts
+  its prepares one by one, so under native stereo each eye's context saw its frame ID jump by 2.
+  AMD's frame interpolation treats a jump as a cut (`ffx_frameinterpolation.cpp`:
+  `bFrameID_Skipped` sets `Reset`), and after a reset the made frame is a plain copy of the current
+  image (`ffx_frameinterpolation.h`). Every "made" frame was therefore the new image, shown first
+  with the halfway pose and then with its own, so the picture stepped back and forth. Each eye's
+  prepare and dispatch now carry the eye's own count, one up per prepare (`EyeFrameId`).
+  The 10 s line counts `one up` against `a jump` per eye. The XR loop logs `xr submit sample:`
+  every 10 s for 8 loops in a row (per eye: real or made, pair sequence, ticket, layer and image
+  pose, swapchain image).
 - **Run at the eye's capture:** `FrameCapture.cpp` Submit copies the eye's image into the entry
   and runs the recorded list on the present queue before the slot's fence, so a slot that is ready
   has its made frame ready too (`capture::Frame::fgGame`).

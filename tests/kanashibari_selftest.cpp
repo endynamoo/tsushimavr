@@ -185,6 +185,26 @@ void TestClose() {
     w.load = true;
     Check("close: a load", kb::WhyClose(w) == kb::Close::Load);
     Check("close: the sign eases", !kb::HardClose(kb::Close::Sign) && !kb::HardClose(kb::Close::KiOut));
+    {
+        // 2026-12-15: never stuck. No onryo or no camera update: lost, a hard close.
+        kb::Watch l;
+        l.bound = 3;
+        l.apartCm = 100.0f;
+        l.lost = true;
+        Check("close: lost", kb::WhyClose(l) == kb::Close::Lost && kb::HardClose(kb::Close::Lost) &&
+                                 std::string(kb::CloseName(kb::Close::Lost)) != "?");
+        l.down = true;
+        Check("close: lost before down", kb::WhyClose(l) == kb::Close::Lost);
+        l.load = true;
+        Check("close: a load before lost", kb::WhyClose(l) == kb::Close::Load);
+    }
+    Check("stale: never run is not stale", !kb::Stale(0, 100000));
+    Check("stale: 2 s is not, 2.1 s is", !kb::Stale(10000, 12000) && kb::Stale(10000, 12100));
+    Check("stale: a clock behind is not", !kb::Stale(10000, 9000));
+    Check("pose: fresh within 0.5 s", kb::PoseFresh(10000, 10000) && kb::PoseFresh(10000, 10500) &&
+                                          !kb::PoseFresh(10000, 10501));
+    Check("pose: never run is not fresh", !kb::PoseFresh(0, 5));
+    Check("pose: stops before the realm closes", kb::kPoseFreshMs < kb::kStaleMs);
     Check("close: every reason named", std::string(kb::CloseName(kb::Close::Left)) != "?" &&
                                            std::string(kb::CloseName(kb::Close::Count)) == "?");
 }
@@ -267,11 +287,10 @@ void TestSpellAndSign() {
     bool found = false;
     for (const hs::Spell& s : t.spells) {
         if (s.id != "kanashibari") continue;
-        found = s.effect == "kanashibari" && s.signs.size() == 4 && hs::SignText(s.signs[0], t.step) == "L+90R-90" &&
-                hs::SignText(s.signs[1], t.step) == "L-90R+90" && hs::SignText(s.signs[2]) == "out" &&
-                hs::SignText(s.signs[3]) == "in";
+        found = s.effect == "kanashibari" && s.signs.size() == 3 && hs::SignText(s.signs[0], t.step) == "L+90R-90" &&
+                hs::SignText(s.signs[1]) == "out" && hs::SignText(s.signs[2]) == "in";
     }
-    Check("sign: L+90R-90 L-90R+90 out in", found);
+    Check("sign: L+90R-90 out in (2026-12-15: no double flip)", found);
     bool shipped = false;
     for (const tsv::shipped::Default& def : tsv::shipped::All()) {
         if (std::wstring(def.file) == L"kanashibari.txt") shipped = kb::Parse(true, def.text).on;

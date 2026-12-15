@@ -76,6 +76,7 @@ struct Sim {
             if (o.act == Act::Stand) ++standPresses;
             if (o.note != Note::None) last = o.note;
             in.taps = 0;
+            in.fastTo = -1;
             in.button = false;
             in.crouchButton = false;
         }
@@ -376,14 +377,21 @@ void TestBodyCalibrated() {
     Body b;
     RunBody(b, 120.0f, 2.0f, s);
     for (float t = 0.0f; t < 2.0f; t += kDt) b.Update(120.0f, NAN, s, kDt, 166.2f);
-    Check("calibrated: the floor disagrees: the head's top, sized by calibration",
-          b.source() == Source::HeadTop && std::fabs(b.downCm() - 33.24f) < 0.1f, b.downCm());
-    Check("calibrated: standing at the top is not down", !b.crouched());
+    // 2026-12-15: that was a seated player ("we support seated play"): sized from the top (24 cm),
+    // not calibration.ini's 33 cm, which a seated head never reached.
+    Check("calibrated: a top 46 cm under calibration.ini: seated, sized from the top",
+          b.source() == Source::Seated && std::fabs(b.downCm() - 24.0f) < 0.1f, b.downCm());
+    Check("calibrated: sitting at the top is not down", !b.crouched());
     bool down = false;
-    for (float t = 0.0f; t < 0.2f; t += kDt) down = b.Update(95.0f, NAN, s, kDt, 166.2f);
-    Check("calibrated: 25 cm down is no crouch at 166 (it was at 24)", !down);
-    for (float t = 0.0f; t < 0.4f; t += kDt) down = b.Update(80.0f, NAN, s, kDt, 166.2f);
-    Check("calibrated: 40 cm down is", down);
+    for (float t = 0.0f; t < 0.2f; t += kDt) down = b.Update(110.0f, NAN, s, kDt, 166.2f);
+    Check("calibrated: seated, 10 cm down is no crouch", !down);
+    for (float t = 0.0f; t < 0.4f; t += kDt) down = b.Update(94.0f, NAN, s, kDt, 166.2f);
+    Check("calibrated: seated, 26 cm down (a duck) is", down);
+    // A floor set HIGH (the head's top over calibration.ini's): calibration.ini's size.
+    Body h;
+    for (float t = 0.0f; t < 2.0f; t += kDt) h.Update(190.0f, NAN, s, kDt, 166.2f);
+    Check("calibrated: a top over calibration.ini's: the top, sized by calibration",
+          h.source() == Source::HeadTop && std::fabs(h.downCm() - 33.24f) < 0.1f, h.downCm());
     // The floor agrees: calibration.ini's height is the standing height.
     Body g;
     for (float t = 0.0f; t < 2.0f; t += kDt) g.Update(160.0f, NAN, s, kDt, 166.2f);
@@ -394,6 +402,100 @@ void TestBodyCalibrated() {
     for (float t = 0.0f; t < 0.5f; t += kDt) g.Update(110.0f, NAN, s, kDt, 166.2f);
     Check("calibrated: after a recenter the top is learnt again", std::fabs(g.top() - 110.0f) < 1.0f &&
                                                                      !g.crouched(), g.top());
+}
+
+// Seated play (2026-12-15, the owner: "we support seated play").
+void TestSeated() {
+    const tsv::sneak::Settings s = tsv::sneak::Parse("");
+    // A seated player, calibration.ini 166 (made standing): the head's top 120.
+    Body b;
+    for (float t = 0.0f; t < 3.0f; t += kDt) b.Update(120.0f, NAN, s, kDt, 166.0f);
+    Check("seated: seen as seated", b.source() == Source::Seated && std::fabs(b.standing() - 120.0f) < 1.0f,
+          b.standing());
+    Check("seated: a duck of 24 cm", std::fabs(b.downCm() - 24.0f) < 0.1f, b.downCm());
+    bool down = false;
+    for (float t = 0.0f; t < 0.1f; t += kDt) down = b.Update(92.0f, NAN, s, kDt, 166.0f);
+    Check("seated: a quick nod is no crouch", !down);
+    for (float t = 0.0f; t < 0.5f; t += kDt) down = b.Update(120.0f, NAN, s, kDt, 166.0f);
+    for (float t = 0.0f; t < 0.3f; t += kDt) down = b.Update(94.0f, NAN, s, kDt, 166.0f);
+    Check("seated: ducking 26 cm for 0.3 s crouches", down);
+    for (float t = 0.0f; t < 5.0f; t += kDt) down = b.Update(100.0f, NAN, s, kDt, 166.0f);
+    Check("seated: held down (20 cm, over 0.6 of 24) stays crouched", down);
+    for (float t = 0.0f; t < 0.4f; t += kDt) down = b.Update(118.0f, NAN, s, kDt, 166.0f);
+    Check("seated: sitting up again stands", !down);
+    Check("seated: the top stays", std::fabs(b.standing() - 120.0f) < 1.0f, b.standing());
+    // A very low seat (top 90): never under 20 cm (the size from 100 cm).
+    Body low;
+    for (float t = 0.0f; t < 2.0f; t += kDt) low.Update(90.0f, NAN, s, kDt, 166.0f);
+    Check("seated: a low top: 20 cm", low.source() == Source::Seated && std::fabs(low.downCm() - 20.0f) < 0.1f,
+          low.downCm());
+    // Standing up from the seat and sitting down again: a recenter learns the seat again.
+    Body r;
+    for (float t = 0.0f; t < 2.0f; t += kDt) r.Update(165.0f, NAN, s, kDt, 166.0f);
+    Check("recalibration: standing: calibration.ini's", r.source() == Source::Calibrated &&
+                                                           std::fabs(r.downCm() - 33.2f) < 0.1f);
+    r.Reset();  // the player sat down and recentered
+    for (float t = 0.0f; t < 1.0f; t += kDt) down = r.Update(118.0f, NAN, s, kDt, 166.0f);
+    Check("recalibration: seated after a recenter, not crouched", r.source() == Source::Seated && !down);
+    for (float t = 0.0f; t < 0.4f; t += kDt) down = r.Update(92.0f, NAN, s, kDt, 166.0f);
+    Check("recalibration: then a seated duck crouches", down);
+    // The decision: the seated duck presses the crouch; sitting up presses the stand.
+    Sim d;
+    d.in.read = 0;
+    d.Step(0.5f);
+    d.in.body = true;
+    d.Step(kDt);
+    d.in.read = 1;
+    d.Step(1.0f);
+    d.in.body = false;
+    d.Step(kDt);
+    Check("seated: the duck crouches and sitting up stands", d.crouchPresses == 1 && d.standPresses == 1);
+}
+
+// The game's own crouch, read from its movement set (2026-12-14 16:14 and 16:42 logs).
+void TestReadSet() {
+    Check("set: F50C99EF28 is the crouch", ReadSet(0xF50C99EF28ull) == 1);
+    Check("set: 10AC0C is standing", ReadSet(0x10AC0Cull) == 0);
+    Check("set: the katana's walk and the sprint are standing",
+          ReadSet(0x75E153Bull) == 0 && ReadSet(0x11ED39ull) == 0);
+    Check("set: an unknown set (or none) is not known", ReadSet(0xA748B53156AB6F34ull) == -1 &&
+                                                         ReadSet(0) == -1);
+    ReadBy by = ReadBy::None;
+    Check("read: the set first", GameRead(1, 0, &by) == 1 && by == ReadBy::Set);
+    Check("read: the set's standing over the hips' low", GameRead(0, 1, &by) == 0 && by == ReadBy::Set);
+    Check("read: the hips when the set is not known", GameRead(-1, 1, &by) == 1 && by == ReadBy::Hips);
+    Check("read: neither", GameRead(-1, -1, &by) == -1 && by == ReadBy::None);
+}
+
+// 2026-12-14 16:42:39 to 16:42:43 (v0.3.3, "crouch still broken"): the tap crouched him (the set
+// F50C99EF28), then he crouch-ran at 362 cm/s with his hips at 74: the hips and speed read
+// "standing", the decision said "the game stood Jin up" and pressed again, three times. With the
+// set read first, the crouch-run is the crouch: nothing is pressed.
+void TestLive1642() {
+    Sim s;
+    s.in.read = GameRead(ReadSet(0x10AC0Cull), 0);
+    s.Step(2.0f);
+    s.Tap();
+    Check("16:42:39: the tap presses the crouch once", s.crouchPresses == 1);
+    s.in.read = GameRead(ReadSet(kCrouchSetKey), -1);  // the set changes 2 ms after the press
+    s.Step(0.5f);
+    Check("16:42:40: the press took", s.last == Note::Held && s.d.belief() == 1);
+    s.in.read = GameRead(ReadSet(kCrouchSetKey), 0);  // 16:42:41.6: hips "standing" at 362 cm/s
+    s.Step(2.0f);
+    Check("16:42:41: the crouch-run is still the crouch: nothing pressed", s.presses() == 1 &&
+                                                                         s.d.want() && s.d.belief() == 1);
+    // The tap to stand: pressed, and the set back to standing shows it took.
+    s.Tap();
+    s.in.read = GameRead(ReadSet(0x10AC0Cull), -1);
+    s.Step(1.0f);
+    Check("16:42: the stand tap took", s.standPresses == 1 && s.d.belief() == 0 && !s.d.want());
+    // A press that does not take (the set stays standing) is retried at most three times.
+    Sim n;
+    n.in.read = GameRead(ReadSet(0x10AC0Cull), 0);
+    n.Step(1.0f);
+    n.Tap();
+    n.Step(10.0f);
+    Check("16:42:47: presses that do not take: three, then it waits", n.crouchPresses == 3);
 }
 
 void TestPresser() {
@@ -431,8 +533,107 @@ void TestPresser() {
 
 }  // namespace
 
+// 2026-12-15 11:22:11 to 13 (the owner: "crouch works but needs more polish to be more
+// responsive"): a tap held for the katana's put-away, a second tap 1.3 s later while nothing had
+// shown yet. The second is the same ask: the crouch is pressed once the put-away is done.
+void TestHeldTap() {
+    Sim s;
+    s.in.read = 0;
+    s.Step(0.5f);
+    s.in.block = Block::Sheathing;
+    s.Tap();
+    Check("held: a tap during the put-away presses nothing yet", s.presses() == 0 && s.d.want());
+    s.Step(1.3f);
+    s.Tap();
+    Check("held: the second tap is the same ask (still wanted)", s.last == Note::TapHeld && s.d.want());
+    s.Step(0.4f);
+    s.in.block = Block::None;  // the game's katana put away
+    s.Step(kDt);
+    Check("held: crouch pressed once the put-away is done", s.crouchPresses == 1 && s.standPresses == 0);
+    s.in.read = 1;
+    s.Step(0.5f);
+    s.Tap();
+    Check("held: after it took, a tap stands up as ever", s.standPresses == 1 && !s.d.want());
+    // A tap with nothing held flips, as before (no absorption without a block).
+    Sim f;
+    f.in.read = 0;
+    f.Step(0.5f);
+    f.in.block = Block::Sheathing;
+    f.Tap();
+    f.in.block = Block::None;
+    f.Step(kDt);
+    Check("held: the hold ends with the press", f.crouchPresses == 1);
+    f.in.block = Block::Sheathing;
+    f.Step(0.1f);
+    f.Tap();  // the press is not held any more: a flip
+    Check("held: a tap after the press flips", !f.d.want());
+}
+
+// vr_input.txt crouch_fast: the pad's thread presses from the decision's last image (FastAct),
+// the decision takes it as its own press (In::fastTo).
+void TestFast() {
+    Sim s;
+    s.in.read = 0;
+    s.Step(0.5f);
+    Decision::Snap snap = s.d.Snapshot();
+    Check("fast: standing and plain: a tap crouches at once", FastAct(snap, 20) == Act::Crouch);
+    Check("fast: an image too old: the decision's", FastAct(snap, kFastAgeMs + 1) == Act::None);
+    s.in.fastTo = 1;
+    s.Step(kDt);
+    Check("fast: the decision takes the pad's press, presses nothing itself",
+          s.presses() == 0 && s.d.want() && s.d.belief() == 1 && s.d.verifying() &&
+              s.last == Note::TapFast);
+    s.in.read = 1;  // the movement set reads crouched on the next image
+    s.Step(kDt);
+    Check("fast: the press took", s.last == Note::Held && !s.d.verifying() && s.d.belief() == 1);
+    s.Step(0.5f);
+    Check("fast: nothing more pressed", s.presses() == 0);
+    snap = s.d.Snapshot();
+    Check("fast: crouched and plain: a tap stands up at once", FastAct(snap, 10) == Act::Stand);
+    s.in.fastTo = 0;
+    s.Step(kDt);
+    s.in.read = 0;
+    s.Step(1.0f);
+    Check("fast: stood up, nothing pressed by the decision", s.presses() == 0 && !s.d.want() &&
+                                                                 s.d.belief() == 0);
+    // Not plain: a young press, a block, the cooldown, a held tap, the belief not known.
+    Sim y;
+    y.in.read = 0;
+    y.Step(0.5f);
+    y.Tap();
+    Check("fast: a press still unseen: not fast", FastAct(y.d.Snapshot(), 10) == Act::None);
+    Sim b;
+    b.in.read = 0;
+    b.in.block = Block::Sheathing;
+    b.Step(0.5f);
+    Check("fast: a block: not fast", FastAct(b.d.Snapshot(), 10) == Act::None);
+    Sim n;
+    n.Step(kDt);
+    Check("fast: the game's crouch not known: not fast", FastAct(n.d.Snapshot(), 10) == Act::None);
+    // A fast press that did not take: the reading puts the belief back, then the decision presses.
+    Sim m;
+    m.in.read = 0;
+    m.Step(0.5f);
+    m.in.fastTo = 1;
+    m.Step(kDt);
+    m.Step(1.0f);
+    Check("fast: a press that did not take: the decision presses again", m.crouchPresses == 1);
+}
+
+void TestTapGate() {
+    TapGate g;
+    Check("debounce: the first tap", g.Allow(1000));
+    Check("debounce: 100 ms later is the same tap", !g.Allow(1100));
+    Check("debounce: 149 ms after the last taken still the same", !g.Allow(1149));
+    Check("debounce: 150 ms after: a new tap", g.Allow(1150));
+    Check("debounce: and another 400 ms later", g.Allow(1550));
+}
+
 int main() {
     TestBody();
+    TestHeldTap();
+    TestFast();
+    TestTapGate();
     TestTap();
     TestBodyDecision();
     TestBlocks();
@@ -441,6 +642,9 @@ int main() {
     TestPresser();
     TestLive1618();
     TestBodyCalibrated();
+    TestSeated();
+    TestReadSet();
+    TestLive1642();
     std::printf("crouch: self-test %s checks=%d failures=%d\n", g_failures ? "FAILED" : "PASSED",
                 g_checks, g_failures);
     return g_failures ? 1 : 0;

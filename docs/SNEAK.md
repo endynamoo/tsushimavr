@@ -1,6 +1,6 @@
 # Sneaking
 
-> **Status (2026-12-14):** the crouch rebuilt as one decision (below): not yet tested in the headset. The noticing as before.
+> **Status (2026-12-15):** the crouch asked of the game's own toggle (`crouch_direct`), the game's crouch read from its movement set, and a seated crouch (below): not yet tested in the headset. The noticing as before.
 
 The owner, 2026-12-04 (bout 174): "It's rough trying to sneak. I hit the crouch button, but I
 still get detected like I'm not crouching. Adjust it so it's easier to sneak."
@@ -10,6 +10,91 @@ a run), `src/game/Sneak.h` (header only: the crouch from the hips, `sneak.txt`, 
 `src/game/CameraProbe.cpp KeepCrouch` (each image of the samurai), `src/xr/HeadTracking.cpp`
 (the right stick click's tap, the press), `src/xr/ViGEmGamepad.cpp ToggleCrouch`. Tests:
 `build\bin\crouch_selftest.exe`, `build\bin\sneak_selftest.exe`.
+
+## The katana the game still holds drawn: put away first (2026-12-15, `crouch_putaway`)
+
+The owner's run of 2026-12-15 08:56 ("crouch not working"): the right stick click reached the crouch
+once, at 08:59:44.717 (`r3: crouch (the tanto at the hip; no target ...)`), and was refused at
+08:59:44.742: `crouch: the tap is refused: the katana is drawn (the game's button is the dodge)`.
+The player had put the katana back by hand 44 s before (08:59:00.197 `draw: SHEATHED ... game=1`):
+the mod holds the game's put-away timer off while the sword is shown sheathed (NativeDraw.h
+PutAwayHold, so the game does not play its own put-away and its sound), so the GAME kept its katana
+drawn until 09:01:37.914 (`draw: the put-away timer is the game's again`, `STORED ... game=0`).
+Every crouch in those 2.5 minutes was refused. Every other stick click of that run (20 by its end)
+was the LEFT stick's (`input: L3 pressed`, the game's run: its short dip read as `anchor: the game's
+crouch STARTS ... ends` 0.35 s later), not the right's.
+
+Now (`vr_input.txt crouch_putaway`, on with no word; `game/Crouch.h` Block::Sheathing): a crouch
+wanted (the tap, or the player's own body) while the game has its katana drawn but it is shown in
+the scabbard asks the game to put it away (its put-away timer set to 0 on its next check,
+CameraProbe.cpp OnSwordTimer) and holds the crouch, not forgetting it; once the game has put it
+away the crouch is pressed as usual (crouch_direct). If it has not put it away within 3 s, the
+katana's refusal as before. A katana in the hand is still refused (B is the dodge then).
+
+Log: `crouch: a crouch is wanted while the game still has its katana drawn (shown sheathed ...)`,
+`crouch: the game's katana put away now for the crouch ...`, then `crouch: PRESS to crouch` and the
+intent's line `intent #N Crouch: ... route ... > the game's katana put away first (shown sheathed)
+> ... result TOOK` (xr/Intents.h, docs/OPENXR-ONLY.md "The intent layer").
+
+## crouch_direct: the game's own crouch toggle, asked directly (2026-12-15, later)
+
+The keyboard-column press below did not take either (08:24:24 to 08:24:31: six presses as bit
+32 in the pad column, the mapper moving 262 crouch lookups each time, the movement set standing
+throughout). Why [static]: every btnk read (`FIsBtnkPressed +0x536970` and its siblings) first
+asks `+0x5362F0` whether the input context allows it, and that also checks the *mapped bit*
+against the context's raw-bit mask (`[ctx+0x70]`), which holds the live column's bits, so bit 32
+is refused in the pad column [the mask's contents inferred]. No button press reaches the crouch
+in the pad column except B (the dodge's) or R3.
+
+The crouch toggle itself [static]: the hero skill's update reads `FIsBtnkPressed(ctx
+[skill+0x48], btnk 8)` at `+0x904AD6`; on a yes and the Stealth permission (`+0x8E87A0(.., 0)`)
+it asks stance 2 (crouched; the movement-set key F50C99EF28) when `[skill+0x660]` is not 2, else
+stance 3 (standing; 10AC0C). The stance-to-key map is at `+0x8ED830`, the key table at
+`+0x1215620`.
+
+**Now** (`vr_input.txt crouch_direct`, on with no word; `xr/PadInject.h CrouchAsk`): the mod
+hooks `FIsBtnkPressed` and answers YES to that one read (by its return address `+0x904ADB`) once
+per ask. The game then crouches or stands exactly as for its own button, with its own conditions
+and no pad bit. The ask lapses after 500 ms if the toggle did not run (a move, a menu), and then
+the old press goes (logged). The result is read back from the movement set.
+
+The log: `input: direct: crouch_direct: the game's crouch toggle's read (+0x904ACD) found, ...
+hooked`, `crouch: the game's toggle asked, to crouch (crouch_direct: ...)`, `crouch:
+crouch_direct: the game's crouch toggle (+0x904AD6) took the ask`, then `crouch: the game's
+crouch reads CROUCHED by the game's movement set` and `crouch: the press took`. If it lapsed:
+`crouch: crouch_direct: the game's crouch toggle did not run within 500 ms`.
+
+## "Crouch still broken" after v0.3.3 (2026-12-15)
+
+The log of 2026-12-14 16:42:24 (and 16:14) showed three faults under the one decision:
+
+- **The press became a dodge.** The one press made while the game was still in its keyboard
+  column went in as bit 32 and crouched the samurai (`btnk 0x06 is bit 32 in column 4`, the
+  movement set the crouch's 2 ms later). Once the VR controllers moved the game to the pad column,
+  every press went in as bit 8, B (`bit 8 in column 0`), and each was followed within 1 ms by
+  `ability: JIN asks ... reason 117` (the dodge's ask) and no crouch: 12 presses in 20 s, none
+  took. In the pad columns the crouch (btnks 6 to 9) and the dodge (0x0A, 0x14) share B; only the
+  keyboard column gives the crouch a bit of its own, 32, which nothing else reads in any column
+  (pad_inject_selftest checks the table). **Now** the crouch's press is always bit 32, and for
+  350 ms the game's btnk mapper (+0x5375C0, hooked) reads the crouch's btnks through the keyboard
+  column: the game sees the keyboard's crouch key, B is never touched (`PadInject.h CrouchColumn`).
+- **A crouch-run read as standing.** The game's own crouch has a movement set of its own: the
+  hero skill's set key F50C99EF28 (speeds 0/0/360) from 2 ms after each crouch that took, until
+  he stood (10AC0C). It stayed the crouch's while he crouch-ran at 362 to 388 cm/s (hips 74 to 80),
+  which the hips and speed read as standing, so the decision "put back" a crouch the game still
+  had, three times. **Now** the set is read first (`Crouch.h ReadSet`, `GameRead`); the hips only
+  when the set is not a known one.
+- **Seated.** The head's top read 111 to 124 cm all session for a 166 cm calibration.ini eye: a
+  seated player, who had to drop the head 33 cm (to about 85 cm over the floor) and never did (no
+  `the player CROUCHES` in any log). **Now** a top more than 15 cm under calibration.ini's is
+  `seated`: the crouch is sized from the top (0.2 of 120: 24 cm, at least 20).
+
+The log: `input: direct: the btnk mapper hooked`, `input: direct: the crouch: btnk 0x06 is bit 32
+(the game in column 0 mode 0; pressed as the keyboard's crouch key, ...)`, `crouch: the game's
+crouch reads CROUCHED by the game's movement set`, `crouch: PRESS to crouch (... why: ...; the
+game's crouch before: ...)`, `crouch: the press took (... believed crouched, was standing, read
+crouched by the game's movement set ...)`, `crouch: the player's standing height from the head's
+own top, under calibration.ini's: seated`.
 
 ## The crouch, one decision (2026-12-14)
 

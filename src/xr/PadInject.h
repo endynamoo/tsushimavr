@@ -1,7 +1,7 @@
 #pragma once
 
 // The VR controllers straight into the game's own pad object, with no virtual gamepad
-// (vr_input.txt `direct`; the research: build/housekeeping/captures/OPENXR-INPUT-RESEARCH-2026-12-06.md).
+// (the default from 2026-12-15; vr_input.txt `vigem` for the legacy virtual pad; the research: build/housekeeping/captures/OPENXR-INPUT-RESEARCH-2026-12-06.md).
 //
 // The game never merges two pads: the pad that changed last is the player's only one
 // (NxInput +0x44B740), so ViGEm's virtual pad and a real pad fight. Sucker Punch's
@@ -29,6 +29,7 @@
 //   0x149E6A0 and 0x149E6B0, the keyboard flag 0x149D218, the glyph family 0x149D21C, XInput
 //   loaded 0x19C7378, enabled 0x149A95C, XInputGetState 0x19C7388.
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -36,6 +37,7 @@
 #include <string>
 
 #include "core/SigScan.h"
+#include "xr/InputPath.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::padinject {
@@ -83,6 +85,10 @@ inline constexpr uint32_t kNxSlotPrimary = 0x78;
 inline constexpr uint32_t kNxSlotSetMode = 0x90;
 inline constexpr uint32_t kNxSlotButtonState = 0xD8;  // GetButtonState(nx, key, player)
 inline constexpr uint32_t kNxSlotAnalog = 0xE0;       // GetAnalog(nx, key, player): float
+// IsPlayerConnected(nx, player) (+0x44AB00): true in auto mode or keyboard mode; in the forced
+// gamepad mode only if the player's main pad (+0x694) is there and connected. The pad's update
+// (+0x53DA10 -> +0x540300) copies it into the pad's enabled byte (+0xC) every frame.
+inline constexpr uint32_t kNxSlotConnected = 0xD0;
 inline constexpr uint32_t kGamepadConnected = 0x79;   // NxGamepad: byte
 inline constexpr uint32_t kGamepadType = 0x100;       // int: 0 XInput, 1/2 Sce, 3 Steam, 7..11 WGI
 inline constexpr uint32_t kGamepadKind = 0x104;
@@ -97,6 +103,95 @@ inline uint32_t NxPlayerField(int player, uint32_t field) {
 inline constexpr int kCrouchBtnk = 0x06;
 inline constexpr int kCrouchFrames = 4;  // held this many game frames: one press
 inline constexpr int kBtnkCount = 0xB5;
+
+// 2026-12-14 (v0.3.3, the owner: "crouch still broken"). The log of 16:42:39 to 16:43:00: the one
+// crouch press made while the game was in its keyboard column (4) went in as bit 32 and crouched
+// the samurai (the movement set became the crouch's, F50C99EF28, in 2 ms); every press after the
+// VR controllers moved the game to the pad column (0) went in as bit 8, B, and each was followed
+// within 1 ms by an ability ask on the carried weapon with reason 117 (the dodge's) and no crouch,
+// 12 presses in 20 s. In the pad columns the crouch (btnks 6 and 9) and the dodge (0x0A and 0x14)
+// share bit 8, and the dodge takes it first; only the keyboard column gives the crouch a bit of
+// its own (32; the dodge is 40). So the crouch's press is ALWAYS the keyboard column's bit, and
+// for kCrouchRemapMs from the press the game's btnk mapper (+0x5375C0) is told to read the
+// crouch's btnks (6 to 9, all 32 in that column) through the keyboard column: the game sees
+// exactly the keyboard's crouch key, which is what worked, and B is not touched.
+inline constexpr int kKeyboardColumn = 4;
+inline constexpr uint64_t kCrouchRemapMs = 350;  // the game takes a press up to 0.25 s old
+
+inline bool IsCrouchBtnk(int btnk) { return btnk >= 0x06 && btnk <= 0x09; }
+
+// --- crouch_direct (docs/OPENXR-ONLY.md step 1): the game's own crouch toggle, asked directly --
+
+// 2026-12-15 08:24 (v0.3.3 + the keyboard-column press above): every press of bit 32 in the pad
+// column, with the mapper moving the crouch's btnks to the keyboard column (262 lookups moved in
+// each window), still did not crouch. Why [static, build v1053.9.1110.1020]: a btnk read
+// (FIsBtnkPressed +0x536970, and its siblings) first asks +0x5362F0 whether the input context
+// allows it: the btnk in the context's btnk mask ([ctx+0x50]) AND the MAPPED BIT in its raw-bit
+// mask ([ctx+0x70]) [static]. That mask holds the live column's bits [inferred: bit 32 pressed
+// worked only while the game itself was in the keyboard column], so in the pad column the read
+// is false however bit 32 is set. A button press cannot reach the crouch in the pad column
+// without B (the dodge's) or R3.
+//
+// The game's crouch toggle itself [static]: the hero skill's update reads
+// FIsBtnkPressed(ctx [skill+0x48], btnk 8 (the stealth binding), max age) at +0x904AD6; on a yes
+// and the Stealth permission (+0x8E87A0(.., 0)), it asks the stance 2 (crouched, the movement set
+// F50C99EF28) when [skill+0x660] is not 2, else the stance 3 (standing, 10AC0C): the game's own
+// toggle, with the game's own conditions. crouch_direct answers YES to that one read (by its
+// return address, +0x904ADB) once per ask, so the game crouches or stands exactly as for its own
+// button, with no pad bit at all. The ask lapses after kCrouchAskMs if the reader did not run
+// (a move, a menu): then the old press, logged.
+inline constexpr uint32_t kBtnkPressedRva = 0x536970;      // FIsBtnkPressed(ctx, btnk, max age)
+inline constexpr uint32_t kCrouchReadAt = 0x904ACD;        // mov edx,8; mov rcx,[r15+0x48]; call
+inline constexpr uint32_t kCrouchReadReturn = 0x904ADB;    // the call's return address
+inline constexpr uint8_t kCrouchReadBytes[] = {0xBA, 0x08, 0x00, 0x00, 0x00,
+                                               0x49, 0x8B, 0x4F, 0x48, 0xE8};
+inline constexpr uint8_t kBtnkPressedBytes[] = {0x48, 0x89, 0x74, 0x24, 0x10, 0x57,
+                                                0x48, 0x83, 0xEC, 0x30};
+inline constexpr int kCrouchReadBtnk = 0x08;
+inline constexpr uint64_t kCrouchAskMs = 500;
+
+// The code at the crouch's read is the game's own (`code` from kCrouchReadAt, 14 bytes: the
+// bytes, then the call's rel32 to FIsBtnkPressed).
+inline bool CrouchReadMatches(const uint8_t* code, uint32_t at = kCrouchReadAt) {
+    if (!code) return false;
+    for (size_t i = 0; i < sizeof(kCrouchReadBytes); ++i) {
+        if (code[i] != kCrouchReadBytes[i]) return false;
+    }
+    int32_t rel = 0;
+    std::memcpy(&rel, code + sizeof(kCrouchReadBytes), 4);
+    const int64_t target = static_cast<int64_t>(at) + static_cast<int64_t>(sizeof(kCrouchReadBytes)) + 4 + rel;
+    return target == kBtnkPressedRva && at + sizeof(kCrouchReadBytes) + 4 == kCrouchReadReturn;
+}
+
+// One ask at a time: Ask on the mod's thread, Take in the game's read (any game thread), Lapsed
+// on the game's pad step. 0: none waiting.
+class CrouchAsk {
+public:
+    void Ask(uint64_t now) { until_.store(now + kCrouchAskMs, std::memory_order_release); }
+    // The game's read of `btnk`; `atReader`: from the crouch toggle's own call. True: answer yes.
+    bool Take(int btnk, bool atReader, uint64_t now) {
+        if (btnk != kCrouchReadBtnk || !atReader) return false;
+        uint64_t until = until_.load(std::memory_order_acquire);
+        if (until == 0 || now >= until) return false;
+        return until_.compare_exchange_strong(until, 0, std::memory_order_acq_rel);
+    }
+    // The ask ran out unanswered (then it is gone).
+    bool Lapsed(uint64_t now) {
+        uint64_t until = until_.load(std::memory_order_acquire);
+        if (until == 0 || now < until) return false;
+        return until_.compare_exchange_strong(until, 0, std::memory_order_acq_rel);
+    }
+    bool Waiting() const { return until_.load(std::memory_order_acquire) != 0; }
+
+private:
+    std::atomic<uint64_t> until_{0};
+};
+
+// The column the game's btnk mapper should use: the keyboard's for the crouch's btnks while the
+// mod's crouch press is on (`window`), else the game's own.
+inline int CrouchColumn(int btnk, int column, bool window) {
+    return window && IsCrouchBtnk(btnk) ? kKeyboardColumn : column;
+}
 
 // What the game does with R3 (bit 15) in the pad presets (the btnk table +0x1130200): the
 // right stick click's tap used to pass it.
@@ -202,6 +297,42 @@ inline uint8_t CurveByte(const float c[4], float v) {
     return static_cast<uint8_t>(static_cast<int>(f));
 }
 
+// The game's XInput pad (the ViGEm path's) shapes each stick before the curve above: a radial
+// dead zone of XInput's standard size (left 7849, right 8689 of 32767), rescaled so the edge of
+// the dead zone is 0 and full is 1, each axis then clamped to -1..1 (static read of the build
+// v1053.9.1110.1020: +0x497890, the left stick at +0x497A06 with 1/24918 = 4.0132e-5, the right
+// at +0x4978C5 with 1/24078 = 4.1532e-5; the dead zones at the pad's +0xE4 and +0xE8). The mod's
+// sticks go straight to the curve in PadInject (they never pass that pad), so without this a
+// small push walked the samurai that ViGEm kept still, and a half push ran sooner (the owner,
+// 2026-12-15: "movement works ... but needs polish"). XInputStick gives PadInject the same.
+inline constexpr int kXInputLeftDeadzone = 7849;
+inline constexpr int kXInputRightDeadzone = 8689;
+
+struct StickAxes {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+inline StickAxes XInputStick(float x, float y, int deadzone) {
+    auto raw = [](float v) {  // as the virtual pad sent it (ViGEmGamepad.cpp Axis)
+        if (!std::isfinite(v)) v = 0.0f;
+        if (v > 1.0f) v = 1.0f;
+        if (v < -1.0f) v = -1.0f;
+        return static_cast<float>(static_cast<int>(v * 32767.0f));
+    };
+    const float sx = raw(x), sy = raw(y);
+    const float m2 = sx * sx + sy * sy;
+    const float dz = static_cast<float>(deadzone);
+    StickAxes out;
+    if (m2 <= dz * dz) return out;
+    const float scale = 1.0f / (32767.0f - dz);
+    const float m = std::sqrt(m2);
+    auto clamp = [](float v) { return v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v; };
+    out.x = clamp((sx - sx / m * dz) * scale);
+    out.y = clamp((sy - sy / m * dz) * scale);
+    return out;
+}
+
 struct StickBytes {
     uint8_t x = 127;
     uint8_t y = 127;
@@ -256,9 +387,11 @@ inline float UnpackTrigger(uint32_t packed, int i) {
 
 struct Settings {
     bool exists = false;
-    bool direct = false;         // `direct`: the game's own pad object, no virtual pad
-    bool vigem = false;          // `vigem`: the virtual pad only, never the direct way
+    bool direct = false;         // `direct`: the old word for the game's own pad object, now the
+                                 // default anyway (kept so old files read the same)
+    bool vigem = false;          // `vigem` (or `vigem on`): the virtual pad, legacy (inputpath)
     bool ignoreBlocked = false;  // `ignore_blocked`: inject even while NxInput says blocked
+    bool rawSticks = false;      // `raw_sticks`: the sticks as read, without XInput's dead zone
 };
 
 inline Settings ParseSettings(bool exists, const std::string& text) {
@@ -267,8 +400,8 @@ inline Settings ParseSettings(bool exists, const std::string& text) {
     std::string word;
     auto take = [&] {
         if (word == "direct") s.direct = true;
-        if (word == "vigem") s.vigem = true;
         if (word == "ignore_blocked") s.ignoreBlocked = true;
+        if (word == "raw_sticks") s.rawSticks = true;
         word.clear();
     };
     for (char c : text) {
@@ -280,6 +413,7 @@ inline Settings ParseSettings(bool exists, const std::string& text) {
         }
     }
     take();
+    s.vigem = inputpath::VigemAsked(text);
     if (s.vigem) s.direct = false;
     return s;
 }
@@ -288,20 +422,24 @@ enum class Backend : uint8_t { None, Vigem, Direct };
 
 inline const char* BackendName(Backend b) {
     switch (b) {
-        case Backend::Vigem: return "the virtual pad (ViGEm)";
-        case Backend::Direct: return "the game's own pad object (direct)";
+        case Backend::Vigem: return "the virtual pad (ViGEm, legacy)";
+        case Backend::Direct: return "the game's own pad object (PadInject, no driver)";
         default: return "none";
     }
 }
 
-// `direct` asked and possible: direct. Else the virtual pad if it connected. Else, unless
-// `vigem` says otherwise, direct: no driver needed (the install's win).
+// From 2026-12-15 (ViGEmBus deprecated): the game's own pad object whenever it is found, unless
+// `vigem` asks for the virtual pad and it connected. The virtual pad otherwise only as the
+// fallback when the game's pad object is not found (another game build) and ViGEmBus is there.
 inline Backend Choose(const Settings& s, bool vigemConnected, bool directReady) {
-    if (s.direct && directReady) return Backend::Direct;
+    if (s.vigem && vigemConnected) return Backend::Vigem;
+    if (directReady) return Backend::Direct;
     if (vigemConnected) return Backend::Vigem;
-    if (directReady && !s.vigem) return Backend::Direct;
     return Backend::None;
 }
+
+// Whether input::Start tries the virtual pad at all: asked, or the game's pad object not there.
+inline bool TryVigem(const Settings& s, bool directReady) { return s.vigem || !directReady; }
 
 // --- Finding the game's pieces -----------------------------------------------------------------
 
@@ -359,6 +497,27 @@ inline constexpr Piece kGlyphFamily{"InputGlyphFamily", 0x539039,
 inline constexpr const char* kNxReadBytes =
     "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 63 DA 48 8B F9 49 63 F0 81 FB E8 03 00 00 0F 84";
 inline constexpr const char* kNxPrimaryBytes = "8B 81 20 08 00 00 C3";
+inline constexpr const char* kNxConnectedBytes =
+    "83 FA 13 77 ?? 48 63 C2 48 83 C0 54 48 8D 04 80 83 7C 81 0C 00";
+
+// The root cause of "can't move" with no pad at all (headset, 2026-12-15 09:45): the mod puts
+// the game in the forced gamepad mode (SetInputMode, so the pad's update reads the pad path
+// +0x53F170, whose stick step +0x53E790 carries the sticks). With no pad device, the player's
+// main pad is -1, so IsPlayerConnected says no, the pad's enabled byte goes to 0 on the next
+// frame, and the pad is never the primary user's again: the mod's bits and sticks stop (one pad
+// step in the whole session). So while the mod keeps the game in gamepad mode for its live VR
+// controllers, IsPlayerConnected says yes for that player (the vtable slot wrapped, as the
+// probe's reads are). The game's own answer always wins when it is yes.
+inline bool SayConnected(bool gameSays, int player, int modPlayer) {
+    return gameSays || (modPlayer >= 0 && player == modPlayer);
+}
+
+// The stick bytes that reached the game (left x, y, right x, y), packed, for the 10 s line.
+inline uint32_t PackStickBytes(uint8_t lx, uint8_t ly, uint8_t rx, uint8_t ry) {
+    return static_cast<uint32_t>(lx) | static_cast<uint32_t>(ly) << 8 | static_cast<uint32_t>(rx) << 16 |
+           static_cast<uint32_t>(ry) << 24;
+}
+inline uint8_t StickByte(uint32_t packed, int i) { return static_cast<uint8_t>(packed >> (8 * i)); }
 
 inline bool Matches(const uint8_t* bytes, const char* pattern) {
     sigs::Pattern p;

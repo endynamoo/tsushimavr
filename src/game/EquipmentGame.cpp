@@ -1,6 +1,7 @@
 #include "game/EquipmentGame.h"
 
 #include <windows.h>
+#include <intrin.h>
 
 #include <algorithm>
 #include <atomic>
@@ -49,6 +50,83 @@ constexpr float kSameSaveCm = 30000.0f;       // Jin within 300 m of where the r
 uintptr_t g_base = 0;
 safetyhook::InlineHook g_writeHook;
 safetyhook::InlineHook g_readHook;
+
+// --- Who asks the game for an autosave (2026-12-15, fix/fortress-smoke) ----------------------------
+// The owner saw auto.sav written every 2 to 5 s for 80 s (13:35:12 to 13:36:29, the world map
+// open). The game's autosave request is +0x525AB0(flow, reason bits dl, flag r8b) [static, capstone,
+// build v1053.9.1110.1020]: AutoSaveGameState's native (+0xD08F40 -> +0x987250 -> +0x525AA0, flag
+// 1) and ~50 callers in the flow's own code (+0x518xxx..+0x530xxx) and four others (+0x6C5AD3,
+// +0x6CA4F1, +0x7EFB65, +0xB5EA1B) reach it; it ORs the reason into the queued request of kind 0
+// (+0x523630) when the flow allows saves (+0x91318). Hooked read only: each request's caller (its
+// return address) is noted, and every save line says which callers asked since the last one, so the
+// next burst names its trigger.
+constexpr uintptr_t kSaveRequest = 0x525AB0;
+// mov [rsp+8], rbx; mov [rsp+0x10], rsi; push rdi; sub rsp, 0x20; movzx esi, r8b; movzx edi, dl
+constexpr uint8_t kSaveRequestCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48,
+                                        0x83, 0xEC, 0x20, 0x41, 0x0F, 0xB6, 0xF0, 0x0F, 0xB6, 0xFA};
+safetyhook::InlineHook g_requestHook;
+struct Asker {
+    uint32_t rva = 0;  // the caller's return address in the image (0: not in it)
+    uint8_t why = 0;   // the reason bits
+    uint8_t flag = 0;
+    uint32_t count = 0;
+    uint64_t last = 0;
+};
+constexpr int kMostAskers = 8;
+std::mutex g_askMutex;
+Asker g_askers[kMostAskers];  // since the last save
+uint32_t g_askOthers = 0;     // more distinct callers than kMostAskers
+uint32_t g_askTotal = 0;      // all requests (the session)
+uint64_t g_lastSaveTick = 0;
+
+uint64_t OnSaveRequest(uintptr_t flow, uint32_t why, uint32_t flag) {
+    const uintptr_t ret = reinterpret_cast<uintptr_t>(_ReturnAddress());
+    const uint32_t rva = ret > g_base && ret - g_base < 0x8000000 ? static_cast<uint32_t>(ret - g_base) : 0;
+    {
+        std::lock_guard lock(g_askMutex);
+        ++g_askTotal;
+        int free = -1, i = 0;
+        for (; i < kMostAskers; ++i) {
+            if (g_askers[i].count && g_askers[i].rva == rva && g_askers[i].why == static_cast<uint8_t>(why)) break;
+            if (!g_askers[i].count && free < 0) free = i;
+        }
+        if (i == kMostAskers) i = free;
+        if (i >= 0) {
+            Asker& a = g_askers[i];
+            if (!a.count) a = Asker{rva, static_cast<uint8_t>(why), static_cast<uint8_t>(flag), 0, 0};
+            ++a.count;
+            a.last = GetTickCount64();
+        } else {
+            ++g_askOthers;
+        }
+    }
+    return g_requestHook.call<uint64_t>(flow, why, flag);
+}
+
+// The callers that asked since the last save (and empties the list): for the save's log line.
+std::string TakeAskers() {
+    std::lock_guard lock(g_askMutex);
+    const uint64_t now = GetTickCount64();
+    std::string out;
+    int n = 0;
+    for (Asker& a : g_askers) {
+        if (!a.count) continue;
+        char b[112];
+        std::snprintf(b, sizeof(b), "%s+0x%X (reason 0x%02X%s) x%u, %llu ms before", n ? ", " : "", a.rva, a.why,
+                      a.flag ? ", native" : "", a.count, static_cast<unsigned long long>(now - a.last));
+        out += b;
+        ++n;
+        a = Asker{};
+    }
+    if (g_askOthers) out += ", and " + std::to_string(g_askOthers) + " more";
+    g_askOthers = 0;
+    const uint64_t since = g_lastSaveTick ? now - g_lastSaveTick : 0;
+    g_lastSaveTick = now;
+    char head[96];
+    std::snprintf(head, sizeof(head), "%llu ms after the last; ", static_cast<unsigned long long>(since));
+    if (!g_requestHook) return std::string(head) + "who asked not known (the request hook is not in)";
+    return std::string(head) + (n ? "asked by " + out : "NO autosave request seen since the last save (another path)");
+}
 
 std::mutex g_mutex;  // everything below
 std::wstring g_dir;
@@ -147,6 +225,16 @@ std::wstring FolderLocked() {
     return g_dir + modsave::kFolderName + L"\\" + id + L"\\" + kFolderName + L"\\";
 }
 
+// equip-loot: the other parts' files beside each record (Attach), g_mutex.
+constexpr int kMostAttachments = 4;
+Attachment g_attach[kMostAttachments];
+int g_attachCount = 0;
+
+std::wstring AttachmentPath(const std::wstring& folder, uint64_t key, const Attachment& a) {
+    const std::string k = KeyText(key);
+    return folder + std::wstring(k.begin(), k.end()) + a.ext;
+}
+
 void ReadIndexLocked(const std::wstring& folder) {
     if (g_indexRead || folder.empty()) return;
     g_indexRead = true;
@@ -168,6 +256,9 @@ void PruneLocked(const std::wstring& folder) {
     int removed = 0;
     for (const uint64_t key : ToPrune(files, g_index, kKeepNewest)) {
         removed += std::filesystem::remove(std::filesystem::path(folder + RecordName(key)), ec) ? 1 : 0;
+        for (int i = 0; i < g_attachCount; ++i) {  // equip-loot: its attachments with it
+            std::filesystem::remove(std::filesystem::path(AttachmentPath(folder, key, g_attach[i])), ec);
+        }
     }
     if (removed) Log("equipment: %d old records removed (the %zu newest kept, and every slot's own)", removed, kKeepNewest);
 }
@@ -211,6 +302,20 @@ void Saved(const std::string& slot, uint64_t key, uint64_t size) {
     Log("equipment: saved %s (key %s, %llu bytes)%s: %s", slot.c_str(), KeyText(key).c_str(),
         static_cast<unsigned long long>(size), g_seenTick ? "" : " before any play was seen (all not known)",
         Describe(r).c_str());
+    // equip-loot: the other parts' files beside it (the gear inventory).
+    for (int i = 0; i < g_attachCount; ++i) {
+        const Attachment& a = g_attach[i];
+        const std::string text = a.save ? a.save() : std::string();
+        if (text.empty()) continue;
+        const std::wstring at = AttachmentPath(folder, key, a);
+        if (WriteAtomic(std::filesystem::path(at), text, &why)) {
+            Log("equipment: saved %s's file for %s (key %s, %zu bytes)", a.name, slot.c_str(), KeyText(key).c_str(),
+                text.size());
+        } else {
+            Log("equipment: %s's file for %s (key %s) could NOT be written (%s)", a.name, slot.c_str(),
+                KeyText(key).c_str(), why.c_str());
+        }
+    }
     if (++g_savesSincePrune >= 25) {
         g_savesSincePrune = 0;
         PruneLocked(folder);
@@ -260,6 +365,14 @@ void Loaded(const std::string& slot, uint64_t key, uint64_t size) {
     g_pending.counts = found == Why::Record ? r.counts : std::vector<Count>{};
     g_pending.jinAtRead = g_lastJin;
     g_pending.loadsAtRead = g_lastLoads;
+    // equip-loot: the other parts' files for this save (none: they keep what they have).
+    for (int i = 0; i < g_attachCount; ++i) {
+        const Attachment& a = g_attach[i];
+        if (!a.load) continue;
+        std::string got;
+        const bool there = !folder.empty() && ReadText(std::filesystem::path(AttachmentPath(folder, key, a)), &got);
+        a.load(there ? &got : nullptr, mode == Mode::On, KeyText(key));
+    }
 }
 
 // --- SEH-guarded reads of the game's memory (no C++ objects here) --------------------------------
@@ -319,6 +432,9 @@ int OnWrite(void* self, const char* name, const void* data, uint64_t size) {
                         size > 0 && size <= kMostSave && HashSafe(data, size, &key);
     const int result = g_writeHook.call<int>(self, name, data, size);
     if (isSlot && result == 0) FeedSlot(true, slot);
+    if (isSlot && result == 0) {
+        Log("equipment: the game wrote %s: %s", slot, TakeAskers().c_str());
+    }
     if (hashed) {
         if (result == 0) {
             Saved(slot, key, size);
@@ -495,6 +611,13 @@ void Install(uintptr_t base, const std::wstring& dir) {
     }
     Log("equipment: NxSave's slot write hook %s, read hook %s (records beside the saves, in %ls)",
         g_writeHook ? "in" : "FAILED", g_readHook ? "in" : "FAILED", kFolderName);
+    if (Same(base + kSaveRequest, kSaveRequestCode, sizeof(kSaveRequestCode))) {
+        g_requestHook =
+            safetyhook::create_inline(reinterpret_cast<void*>(base + kSaveRequest), reinterpret_cast<void*>(&OnSaveRequest));
+    }
+    Log("equipment: the game's autosave request +0x%X %s", static_cast<unsigned>(kSaveRequest),
+        g_requestHook ? "hooked (read only): each save line names the callers that asked for it"
+                      : "NOT hooked (other bytes, or the hook failed): the saves' callers are not logged");
 }
 
 void ReadSwitch(const std::wstring& dir) {
@@ -539,6 +662,14 @@ void ReadSwitch(const std::wstring& dir) {
     if (!WriteAtomic(std::filesystem::path(folder + kLiveFile), body, &why)) {
         Log("equipment: live.equip could not be written (%s)", why.c_str());
     }
+}
+
+bool Attach(const Attachment& a) {
+    std::lock_guard lock(g_mutex);
+    if (g_attachCount >= kMostAttachments || !a.ext || !*a.ext) return false;
+    g_attach[g_attachCount++] = a;
+    Log("equipment: %s's file is kept beside each save's record (<key>%ls)", a.name, a.ext);
+    return true;
 }
 
 SlotFeed SlotFeedNow() {

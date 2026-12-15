@@ -48,7 +48,7 @@ missing.
 | Poles (spear 15, halberd 16, pike 48, glaive 53, bladed staff 59) | ✅ slot 2, whole length | ✅ `BodyShapeOf` whole length, 2 cm haft | ❌ same as swords | ✅ head / point / haft zones | ✅ | ◐ same as swords | ✅ |
 | Heavies (mace 33, heavy axe 50) | ◐ slot 2, but the head is the katana's 1.2 cm blade radius: a mace head or axe bit sinks ~5-10 cm into walls | ◐ same thin head through his body | ❌ | ✅ (mace blunt) | ✅ | ◐ same as swords | ✅ |
 | Shields (round 17, tall 18, buckler 56) | ◐ a 1.2 cm line along its long axis (`MakeShield` uses katana radii): the face (17-31 cm half width) goes into walls | ◐ the same line: the face goes through his torso | ❌ the katana in the other hand goes through it | n/a (no bash yet) | ✅ as an arm guard, its own radius (`ShieldGuard.h`) | ◐ same as swords | ✅ |
-| Hook swords 44/45, grenadier's dagger 46, fire lance 47, torch 54 | ❌ no `ClassSpec` row: not takeable, so no layer at all | ❌ | ❌ | ❌ | ❌ | the game's | ❌ |
+| Hook swords 44/45, grenadier's dagger 46, fire lance 47, torch 54 | ✅ rows since 2026-12-15: the swords' slot 2 (the fire lance a pole's whole length; the torch a wooden blade) | ✅ as the swords and poles | as the swords | ✅ (the torch blunt) | ✅ | ◐ same as swords | ✅ |
 | Bare hands / gauntlets (future) | ✅ `HandTouch` (hands stop at surfaces) | n/a | n/a | ✅ `Unarmed.h` knuckles | ✅ arm guards | n/a | n/a |
 | Bow (Jin's VR bow) | ❌ the held bow has no stop | ❌ | ❌ | n/a (arrows are the game's) | n/a | n/a | n/a |
 | Kunai (in hand) | ❌ | ❌ | ❌ | ❌ in-hand stab (thrown: the game's projectile ✅) | ❌ | the game's | n/a |
@@ -273,3 +273,14 @@ spear: ON`).
 
 The face's width is taken along the shield's own X (the design's guess); the headset test says
 whether it is X or Y.
+
+## 7. Fix after the logs of 2026-12-14 (fix/w2-oni-collision)
+
+A taken enemy weapon's body stop used its def's spec, which always says the right hand (the
+katana's). In the left hand the holding palm and forearm were therefore stops for it, and a
+shield's strap-side upper arm too: `foreign: TOOK ... into the left hand` was followed by
+`collide: an enemy's saber stopped at his left palm (pad 0.0 cm)` again and again, and a tall shield
+by `stopped at his left upper arm`. `StopForeign` now passes the spec in the hand and grip it is
+held in (`foreignweapon::HeldSpec`; foreign_weapon_selftest `held side`). The pair (C2) already
+had the right hand. Still not built: C5 (an enemy's held weapon stopping ours), the held bow and
+kunai, and the rows with no `ClassSpec` (44 to 47, 54).

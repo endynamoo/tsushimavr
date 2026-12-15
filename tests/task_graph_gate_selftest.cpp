@@ -140,8 +140,45 @@ void TestOneFunnel(const std::string& root) {
 
 }  // namespace
 
+// The story's acts, its end and the trophies are never asked, whoever holds the gate
+// (docs/QUEST-ACTS-RESEARCH.md): refused with Why::Forbidden, counted, and a forbidden id never
+// stops anything else.
+void TestForbidden() {
+    Check("forbidden: t_act_4_end listed", Forbidden(0x51484A9F35780DF4ull) != nullptr &&
+                                                std::string(Forbidden(0x51484A9F35780DF4ull)) == "t_act_4_end");
+    Check("forbidden: t_game_complete listed", Forbidden(0xF6AB0F91A7C63041ull) != nullptr);
+    Check("forbidden: m_gp_kill_khan listed", Forbidden(0x5EA30085F5197EE7ull) != nullptr);
+    Check("forbidden: t_act_iki_start listed", Forbidden(0x4C18B83EC640E9B8ull) != nullptr);
+    Check("forbidden: a trophy listed", Forbidden(0xD7A95AC1253A4A6Full) != nullptr);
+    Check("forbidden: 0 is not", Forbidden(0) == nullptr);
+    Check("forbidden: t_train_act_4 is not (a trainer)", Forbidden(0x90ED81A40A74E0AFull) == nullptr);
+    bool prefixes = true, unique = true;
+    for (size_t i = 0; i < sizeof(kForbidden) / sizeof(kForbidden[0]); ++i) {
+        const std::string n = kForbidden[i].name;
+        prefixes = prefixes && (n.rfind("t_act_", 0) == 0 || n.rfind("t_trophy_", 0) == 0 ||
+                                n == "t_game_complete" || n == "m_gp_kill_khan");
+        for (size_t j = i + 1; j < sizeof(kForbidden) / sizeof(kForbidden[0]); ++j) {
+            unique = unique && kForbidden[i].id != kForbidden[j].id;
+        }
+    }
+    Check("forbidden: only acts, trophies, the end and the Khan", prefixes);
+    Check("forbidden: each id once", unique);
+    Gate g;
+    Decision d = g.Request(Writer::Fortress, 0x1000, 2, 0, Wait::Refuse, 0, 0x51484A9F35780DF4ull);
+    Check("forbidden: refused with the gate free", !d.granted() && d.why == Why::Forbidden);
+    g.Hold(Writer::StoryStamp, 0, 1000);
+    d = g.Request(Writer::StoryStamp, 0x1000, 2, 10, Wait::Queue, 0, 0xF6AB0F91A7C63041ull);
+    Check("forbidden: refused for the holder too, never queued", !d.granted() && d.why == Why::Forbidden &&
+                                                                 g.QueuedCount() == 0);
+    d = g.Request(Writer::StoryStamp, 0x1000, 2, 10, Wait::Refuse, 0, 0x1234);
+    Check("forbidden: another id still granted", d.granted());
+    Check("forbidden: counted", g.Counts().forbidden == 2);
+    Check("forbidden: has its text", std::string(WhyText(Why::Forbidden)).find("trophy") != std::string::npos);
+}
+
 int main(int argc, char** argv) {
     TestFree();
+    TestForbidden();
     TestHold();
     TestExpiry();
     TestQueue();

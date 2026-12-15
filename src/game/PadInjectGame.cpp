@@ -18,6 +18,7 @@
 #include "common/Log.h"
 #include "platform/ExitGuard.h"
 #include "core/Signatures.h"
+#include "xr/IntentLayer.h"
 
 namespace tsv::padinject {
 namespace {
@@ -41,6 +42,12 @@ std::atomic<bool> g_full{false};
 safetyhook::InlineHook g_edgesHook;
 safetyhook::InlineHook g_stickHook;
 safetyhook::InlineHook g_clearHook;
+safetyhook::InlineHook g_mapperHook;  // the crouch's press: its btnks through the keyboard column
+safetyhook::InlineHook g_pressedHook;  // crouch_direct: FIsBtnkPressed, the crouch toggle's read
+CrouchAsk g_crouchAsk;                 // crouch_direct's ask (PadInject.h)
+std::atomic<uint32_t> g_crouchReads{0};   // the crouch toggle's reads seen (any answer)
+std::atomic<uint32_t> g_crouchAnswered{0};  // answered yes for an ask
+std::atomic<uint32_t> g_crouchAnsweredSaid{0};  // CheckCrouchAsk (the game's or the pad's thread)
 
 // From the mod's input thread (Submit, PressCrouch, NoteSent).
 std::atomic<uint64_t> g_level{0};
@@ -49,7 +56,13 @@ std::atomic<uint32_t> g_triggers{0};
 std::atomic<uint64_t> g_sticks{0};
 std::atomic<uint64_t> g_submitMs{0};
 std::atomic<uint32_t> g_crouchAsks{0};
+// Until when (GetTickCount64) the game's btnk mapper reads the crouch's btnks through the keyboard
+// column (PadInject.h CrouchColumn); set by the edge step at a press, read on the game's threads.
+std::atomic<uint64_t> g_remapUntilMs{0};
+std::atomic<uint32_t> g_remapped{0};  // crouch btnk lookups moved to the keyboard column
 std::atomic<uint64_t> g_frame{0};  // the primary pad's edge steps
+std::atomic<uint64_t> g_anySteps{0};
+std::atomic<uint64_t> g_stickSteps{0};  // the primary pad's stick steps (both sticks)  // every pad's edge steps (the stall watch, InputPath.h)
 std::atomic<uint64_t> g_sentMs[64]{};
 std::atomic<uint64_t> g_sentFrame[64]{};
 
@@ -70,6 +83,15 @@ uint64_t g_lastLoggedBits[kPadCount][2] = {};
 uint64_t g_probeMs = 0;
 std::string g_said[6];
 StickLogGate g_stickGate[kPadCount][2];
+
+// IsPlayerConnected's vtable slot (always, with the gamepad mode: PadInject.h SayConnected).
+uintptr_t g_connectedSlot = 0;   // the address of slot 0xD0, once wrapped
+uintptr_t g_origConnected = 0;
+bool g_connectedTried = false;
+bool g_connectedOk = false;
+std::atomic<int> g_connectPlayer{-1};       // the player the mod keeps connected, -1 none
+std::atomic<uint64_t> g_connectedYes{0};    // times the mod's yes stood for the game's no
+std::atomic<uint32_t> g_stickBytes{PackStickBytes(128, 128, 128, 128)};  // reached the game
 
 // The probe's NxInput vtable slots.
 uintptr_t g_vtableSlots = 0;  // the address of slot 0xD8
@@ -157,8 +179,40 @@ int Mode() {
     return reinterpret_cast<ColumnFn>(g_base + g_found.mode)(g_base + g_found.settings);
 }
 int BitOf(int btnk, int column, int mode) {
+    if (g_mapperHook) {
+        return g_mapperHook.unsafe_call<int>(g_base + g_found.padManager, btnk, column, mode);
+    }
     return reinterpret_cast<MapperFn>(g_base + g_found.mapper)(g_base + g_found.padManager, btnk,
                                                                column, mode);
+}
+
+static_assert(kCrouchRemapMs == 350, "the crouch press's log line says 350 ms");
+
+// FIsBtnkPressed (+0x536970): the hero skill's crouch toggle reads btnk 8 here (+0x904AD6); a
+// crouch_direct ask answers that one read yes (PadInject.h CrouchAsk).
+bool OnBtnkPressed(uintptr_t ctx, int btnk, float maxAge) {
+    if (btnk == kCrouchReadBtnk &&
+        reinterpret_cast<uintptr_t>(_ReturnAddress()) == g_base + kCrouchReadReturn) {
+        g_crouchReads.fetch_add(1, std::memory_order_relaxed);
+        if (g_crouchAsk.Take(btnk, true, GetTickCount64())) {
+            g_crouchAnswered.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+    }
+    return g_pressedHook.unsafe_call<bool>(ctx, btnk, maxAge);
+}
+
+// The game's btnk mapper (+0x5375C0): while the mod's crouch press is on, the crouch's btnks are
+// read through the keyboard column (bit 32, the crouch's alone), never B (bit 8, the dodge's too).
+int OnMapper(uintptr_t padManager, int btnk, int column, int mode) {
+    if (IsCrouchBtnk(btnk) && column != kKeyboardColumn) {
+        const uint64_t until = g_remapUntilMs.load(std::memory_order_relaxed);
+        if (until != 0 && GetTickCount64() < until) {
+            g_remapped.fetch_add(1, std::memory_order_relaxed);
+            column = CrouchColumn(btnk, column, true);
+        }
+    }
+    return g_mapperHook.unsafe_call<int>(padManager, btnk, column, mode);
 }
 
 bool Live(uint64_t now) {
@@ -236,6 +290,39 @@ bool WriteSlot(uintptr_t slot, uintptr_t value) {
     }
     *reinterpret_cast<uintptr_t*>(slot) = value;
     VirtualProtect(reinterpret_cast<void*>(slot), sizeof(uintptr_t), old, &old);
+    return true;
+}
+
+bool OnIsConnected(uintptr_t nx, int player) {
+    const bool game = reinterpret_cast<bool (*)(uintptr_t, int)>(g_origConnected)(nx, player);
+    const bool said = SayConnected(game, player, g_connectPlayer.load(std::memory_order_relaxed));
+    if (said && !game) g_connectedYes.fetch_add(1, std::memory_order_relaxed);
+    return said;
+}
+
+// IsPlayerConnected's slot, wrapped once (the game's thread). False: not as expected.
+bool WrapConnected(uintptr_t nx) {
+    if (g_connectedTried) return g_connectedOk;
+    g_connectedTried = true;
+    const uintptr_t vtable = ReadOr<uintptr_t>(nx, 0);
+    const uintptr_t fn = vtable ? ReadOr<uintptr_t>(vtable + kNxSlotConnected, 0) : 0;
+    uint8_t bytes[24] = {};
+    if (!fn || !Read(fn, bytes, sizeof(bytes)) || !Matches(bytes, kNxConnectedBytes)) {
+        Log("%s: NxInput's IsPlayerConnected NOT as expected (slot 0xD0 -> +0x%llX): the game is "
+            "NOT put in gamepad mode (with no pad it would turn the pad object off)",
+            kName, static_cast<unsigned long long>(fn ? fn - g_base : 0));
+        return false;
+    }
+    g_origConnected = fn;
+    if (!WriteSlot(vtable + kNxSlotConnected, reinterpret_cast<uintptr_t>(&OnIsConnected))) {
+        Log("%s: NxInput's IsPlayerConnected slot could not be written: no gamepad mode", kName);
+        return false;
+    }
+    g_connectedSlot = vtable + kNxSlotConnected;
+    g_connectedOk = true;
+    Log("%s: NxInput's IsPlayerConnected (+0x%llX) wrapped: the player the mod keeps in gamepad "
+        "mode stays connected with no pad device (its pad object keeps stepping)",
+        kName, static_cast<unsigned long long>(fn - g_base));
     return true;
 }
 
@@ -427,6 +514,10 @@ void SetGamepadMode(uintptr_t nx, int player, bool want) {
     }
     const auto setMode = reinterpret_cast<SetModeFn>(g_base + g_found.setMode);
     if (want) {
+        // First IsPlayerConnected: forced gamepad mode with no pad device turns the pad off
+        // (PadInject.h SayConnected). Not wrapped: no gamepad mode at all.
+        if (!WrapConnected(nx)) return;
+        g_connectPlayer.store(player, std::memory_order_relaxed);
         const int forced = ReadOr<int>(nx + NxPlayerField(player, kNxForced), 0);
         if (forced == 2) return;
         if (!g_forcedPad) {
@@ -439,12 +530,46 @@ void SetGamepadMode(uintptr_t nx, int player, bool want) {
             "controllers are live",
             kName, player, forced);
     } else if (g_forcedPad) {
+        g_connectPlayer.store(-1, std::memory_order_relaxed);
         g_forcedPad = false;
         setMode(nx, g_forcedPlayer, g_savedForced);
         Log("%s: the VR controllers are not live: the game's input mode back to %d", kName,
             g_savedForced);
     }
 }
+
+}  // namespace
+
+// crouch_direct: what came of the last ask (the game's pad step, and the pad's thread too: with no
+// pad stepping, its lapse must still fall back to the press). Each answer and lapse said once.
+void CheckCrouchAsk(uint64_t now) {
+    namespace il = xr::intentlayer;
+    using xr::intents::Intent;
+    using xr::intents::Result;
+    const uint32_t answered = g_crouchAnswered.load(std::memory_order_relaxed);
+    uint32_t said = g_crouchAnsweredSaid.load(std::memory_order_relaxed);
+    if (answered != said && g_crouchAnsweredSaid.compare_exchange_strong(said, answered)) {
+        Log("crouch: crouch_direct: the game's crouch toggle (+0x904AD6) took the ask: it "
+            "toggles its stance itself, with its own conditions (frame %llu, %u reads of it "
+            "so far)",
+            static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)),
+            g_crouchReads.load(std::memory_order_relaxed));
+        il::End(Intent::Crouch, Result::Took,
+                "the game's crouch toggle read (+0x904AD6) answered yes: it toggles its own stance");
+    }
+    if (g_crouchAsk.Lapsed(now)) {
+        Log("crouch: crouch_direct: the game's crouch toggle did not run within %llu ms (%u "
+            "reads of it so far; a move, a menu, or not on foot): the old press instead",
+            static_cast<unsigned long long>(kCrouchAskMs),
+            g_crouchReads.load(std::memory_order_relaxed));
+        g_crouchAsks.fetch_add(1, std::memory_order_relaxed);
+        il::End(Intent::Crouch, Result::FellBack,
+                "the game's crouch toggle did not read it in 500 ms: the crouch key pressed in the "
+                "game's pad object");
+    }
+}
+
+namespace {
 
 void Inject(uintptr_t pad, uintptr_t nx, int player, uint64_t now) {
     const bool blocked = ReadOr<uint64_t>(nx + kNxBlockedObject, 0) != 0 &&
@@ -461,17 +586,31 @@ void Inject(uintptr_t pad, uintptr_t nx, int player, uint64_t now) {
     const int column = Column();
     const int mode = Mode();
     SayR3(column, mode);
+    CheckCrouchAsk(now);  // crouch_direct: what came of the last ask
     uint64_t lo = 0, hi = 0;
     const uint32_t asks = g_crouchAsks.load(std::memory_order_relaxed);
     if (asks != g_crouchSeen) {
         g_crouchSeen = asks;
-        g_crouchBit = BitOf(kCrouchBtnk, column, mode);
+        // The keyboard column's bit (32), the crouch's alone: in the pad columns the crouch is B,
+        // which the dodge takes first (PadInject.h kKeyboardColumn). With the mapper hooked the
+        // game reads the crouch through that column for kCrouchRemapMs; without it, the game's
+        // own column as before.
+        const bool remap = static_cast<bool>(g_mapperHook);
+        const int pressColumn = remap ? kKeyboardColumn : column;
+        g_crouchBit = BitOf(kCrouchBtnk, pressColumn, mode);
         g_crouchFramesLeft = kCrouchFrames;
-        Log("%s: the crouch: btnk 0x%02X is bit %d in column %d mode %d, held %d frames from "
-            "frame %llu%s",
-            kName, kCrouchBtnk, g_crouchBit, column, mode, kCrouchFrames,
-            static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)),
-            pass ? "" : " (input blocked: not seen)");
+        const uint32_t before = g_remapped.exchange(0, std::memory_order_relaxed);
+        if (remap) g_remapUntilMs.store(now + kCrouchRemapMs, std::memory_order_relaxed);
+        Log("%s: the crouch: btnk 0x%02X is bit %d (the game in column %d mode %d; pressed %s), "
+            "held %d frames from frame %llu%s; the last press's window moved %u crouch lookups",
+            kName, kCrouchBtnk, g_crouchBit, column, mode,
+            remap ? (column == kKeyboardColumn ? "as the keyboard's crouch key"
+                                               : "as the keyboard's crouch key, the game reading "
+                                                 "the crouch through that column for 350 ms (B "
+                                                 "untouched)")
+                  : "through the game's own column: THE MAPPER IS NOT HOOKED",
+            kCrouchFrames, static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)),
+            pass ? "" : " (input blocked: not seen)", before);
     }
     if (g_crouchFramesLeft > 0) {
         --g_crouchFramesLeft;
@@ -511,6 +650,7 @@ void OnPadEdges(uintptr_t pad) {
         return;
     }
     const int which = PadIndex(pad);
+    g_anySteps.fetch_add(1, std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
     const uintptr_t nx = which >= 0 ? Nx() : 0;
     int player = -1;
@@ -552,6 +692,14 @@ void OnPadStick(uintptr_t stick, uint32_t x, uint32_t y, uintptr_t a, uintptr_t 
                 out = MergeStick(game, mod);
             }
         }
+        if (primary) {
+            // What reached the game, for the 10 s line (the mod's or not).
+            uint32_t was = g_stickBytes.load(std::memory_order_relaxed);
+            const uint32_t now2 = side == 0 ? PackStickBytes(out.x, out.y, StickByte(was, 2), StickByte(was, 3))
+                                            : PackStickBytes(StickByte(was, 0), StickByte(was, 1), out.x, out.y);
+            g_stickBytes.store(now2, std::memory_order_relaxed);
+            g_stickSteps.fetch_add(1, std::memory_order_relaxed);
+        }
         if (g_probe && g_stickGate[which][side].Take(out, now, 10)) {
             Log("%s frame %llu pad %d%s %s stick x %u y %u%s", kProbe,
                 static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)), which,
@@ -582,7 +730,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     bool probeExists = false;
     ReadText(dir + L"input_probe.txt", &probeExists);
     g_probe = probeExists;
-    Log("%s: vr_input.txt %s%s%s%s", kName, exists ? "says" : "not there (the virtual pad, ViGEm)",
+    Log("%s: vr_input.txt %s%s%s%s", kName, exists ? "says" : "not there (the game's own pad object)",
         g_settings.direct ? " direct" : "", g_settings.vigem ? " vigem" : "",
         g_settings.ignoreBlocked ? " ignore_blocked" : "");
     uint32_t textBegin = 0, textSize = 0, image = 0;
@@ -657,6 +805,33 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_edgesHook = safetyhook::create_inline(reinterpret_cast<void*>(base + f.padEdges),
                                                 &OnPadEdges);
     }
+    if (g_edgesHook && f.mapper) {
+        g_mapperHook = safetyhook::create_inline(reinterpret_cast<void*>(base + f.mapper),
+                                                 &OnMapper);
+    }
+    {
+        uint8_t code[sizeof(kCrouchReadBytes) + 4] = {};
+        uint8_t head[sizeof(kBtnkPressedBytes)] = {};
+        const bool readOk = Read(base + kCrouchReadAt, code, sizeof(code)) &&
+                            CrouchReadMatches(code);
+        const bool headOk = Read(base + kBtnkPressedRva, head, sizeof(head)) &&
+                            std::memcmp(head, kBtnkPressedBytes, sizeof(head)) == 0;
+        if (readOk && headOk) {
+            g_pressedHook = safetyhook::create_inline(
+                reinterpret_cast<void*>(base + kBtnkPressedRva), &OnBtnkPressed);
+        }
+        Log("%s: crouch_direct: the game's crouch toggle's read (+0x%X) %s, FIsBtnkPressed "
+            "(+0x%X) %s: %s",
+            kName, kCrouchReadAt, readOk ? "found" : "NOT as expected", kBtnkPressedRva,
+            headOk ? "found" : "NOT as expected",
+            g_pressedHook ? "hooked: the crouch is asked of the game's own toggle"
+                          : "NOT hooked: the crouch is the old press");
+    }
+    Log("%s: the btnk mapper %s", kName,
+        g_mapperHook ? "hooked: the crouch's press is the keyboard column's crouch key (bit 32), "
+                       "never B (the dodge's in the pad columns)"
+                     : "NOT hooked: the crouch's press is the game's own column's bit (B in the "
+                       "pad columns, which the dodge can take)");
     g_ready.store(static_cast<bool>(g_edgesHook), std::memory_order_release);
     Log("%s: the edge step %s", kName,
         g_edgesHook ? "hooked: the game's pad object can be reached (the right stick click's "
@@ -677,6 +852,11 @@ void Install(uintptr_t base, const std::wstring& dir) {
 }
 
 void Uninstall() {
+    g_connectPlayer.store(-1, std::memory_order_relaxed);
+    if (g_connectedSlot) {
+        WriteSlot(g_connectedSlot, g_origConnected);
+        g_connectedSlot = 0;
+    }
     if (g_vtableSlots) {
         WriteSlot(g_vtableSlots + kNxSlotButtonState, g_origButtonState);
         WriteSlot(g_vtableSlots + kNxSlotAnalog, g_origAnalog);
@@ -704,6 +884,17 @@ bool SetFull(bool full) {
 
 bool Full() { return g_full.load(std::memory_order_relaxed); }
 
+uint64_t PrimarySteps() { return g_frame.load(std::memory_order_relaxed); }
+uint64_t AnySteps() { return g_anySteps.load(std::memory_order_relaxed); }
+uint64_t StickSteps() { return g_stickSteps.load(std::memory_order_relaxed); }
+uint32_t StickBytesNow() { return g_stickBytes.load(std::memory_order_relaxed); }
+uint64_t ConnectedYes() { return g_connectedYes.load(std::memory_order_relaxed); }
+
+bool UserKnown() {
+    const uintptr_t nx = Nx();
+    return nx && ReadOr<int>(nx + kNxPrimary, -1) >= 0;
+}
+
 void Submit(const input::GamepadState& pad) {
     if (!g_full.load(std::memory_order_relaxed)) return;
     static TriggerBits triggers;
@@ -714,9 +905,38 @@ void Submit(const input::GamepadState& pad) {
     g_level.store(bits, std::memory_order_relaxed);
     if (rises) g_rises.fetch_or(rises, std::memory_order_relaxed);
     g_triggers.store(PackTriggers(pad.leftTrigger, pad.rightTrigger), std::memory_order_relaxed);
-    g_sticks.store(PackSticks(pad.leftStickX, pad.leftStickY, pad.rightStickX, pad.rightStickY),
-                   std::memory_order_relaxed);
-    g_submitMs.store(GetTickCount64(), std::memory_order_relaxed);
+    // The sticks shaped as the game's XInput pad shapes them (PadInject.h XInputStick): walk and
+    // run as on the virtual pad. vr_input.txt `raw_sticks`: as read.
+    StickAxes left{pad.leftStickX, pad.leftStickY}, right{pad.rightStickX, pad.rightStickY};
+    const bool shape = !g_settings.rawSticks;
+    if (shape) {
+        left = XInputStick(pad.leftStickX, pad.leftStickY, kXInputLeftDeadzone);
+        right = XInputStick(pad.rightStickX, pad.rightStickY, kXInputRightDeadzone);
+    }
+    g_sticks.store(PackSticks(left.x, left.y, right.x, right.y), std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    g_submitMs.store(now, std::memory_order_relaxed);
+    {
+        // Every 10 s while a stick is pushed: what was read and what the game was given.
+        static uint64_t said = 0;
+        const bool pushed = std::fabs(pad.leftStickX) + std::fabs(pad.leftStickY) +
+                                std::fabs(pad.rightStickX) + std::fabs(pad.rightStickY) > 0.05f;
+        if (pushed && now - said >= 10000) {
+            said = now;
+            Log("%s: sticks %s: left read (%.2f, %.2f) -> given (%.2f, %.2f), right read (%.2f, %.2f) "
+                "-> given (%.2f, %.2f)%s",
+                kName, shape ? "shaped as the game's XInput pad (dead zone 7849/8689 of 32767, rescaled)"
+                             : "as read (vr_input.txt raw_sticks)",
+                pad.leftStickX, pad.leftStickY, left.x, left.y, pad.rightStickX, pad.rightStickY,
+                right.x, right.y, shape ? "" : "; the virtual pad's dead zone is not applied");
+        }
+    }
+}
+
+bool AskCrouchDirect() {
+    if (!g_pressedHook) return false;
+    g_crouchAsk.Ask(GetTickCount64());
+    return true;
 }
 
 bool PressCrouch() {

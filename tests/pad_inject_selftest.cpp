@@ -4,16 +4,20 @@
 //   build\bin\pad_inject_selftest.exe [path\to\GhostOfTsushima.exe]
 // Without an exe it looks in the Steam folder, and skips that part if the game is not there.
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <vector>
 
 #include "core/SigScan.h"
+#include "core/ShippedDefaults.h"
 #include "core/Signatures.h"
+#include "xr/InputPath.h"
 #include "xr/PadInject.h"
 
 using namespace tsv;
@@ -147,26 +151,131 @@ void TestSettings() {
     Settings s = ParseSettings(false, "");
     Check("settings: no file", !s.exists && !s.direct && !s.vigem && !s.ignoreBlocked);
     s = ParseSettings(true, "direct\r\n");
-    Check("settings: direct", s.exists && s.direct && !s.vigem);
+    Check("settings: direct (the old word)", s.exists && s.direct && !s.vigem);
     s = ParseSettings(true, "Direct ignore_blocked");
     Check("settings: two words, any case", s.direct && s.ignoreBlocked);
     s = ParseSettings(true, "direct vigem");
     Check("settings: vigem wins", s.vigem && !s.direct);
     s = ParseSettings(true, "directly");
     Check("settings: whole words only", !s.direct);
+    s = ParseSettings(true, "vigem off\nhorse_call_direct on\n");
+    Check("settings: vigem off", !s.vigem);
+    s = ParseSettings(true, "VIGEM ON");
+    Check("settings: vigem on, any case", s.vigem);
+    s = ParseSettings(true, "vigem 0");
+    Check("settings: vigem 0", !s.vigem);
+    s = ParseSettings(true, "vigem\nheal_direct on");
+    Check("settings: vigem alone", s.vigem);
+    s = ParseSettings(true, "vigem on\nvigem off");
+    Check("settings: the last vigem wins", !s.vigem);
+    s = ParseSettings(true, "novigem vigem_pad");
+    Check("settings: vigem whole word only", !s.vigem);
+    s = ParseSettings(true, "crouch_direct on\nblock_direct on");
+    Check("settings: the direct-ask words are not `direct`", !s.direct && !s.vigem);
+    // The shipped file (core/ShippedDefaults.h): the game's own pad.
+    for (const tsv::shipped::Default& d : tsv::shipped::All()) {
+        if (std::wcscmp(d.file, L"vr_input.txt") != 0) continue;
+        const Settings shipped = ParseSettings(true, d.text);
+        Check("settings: shipped vr_input.txt: the game's own pad, not ViGEm", !shipped.vigem);
+        Check("settings: shipped vr_input.txt says vigem off",
+              std::string(d.text).find("vigem off") != std::string::npos);
+    }
 
+    // 2026-12-15: ViGEmBus deprecated. The game's own pad whenever found; ViGEm only when asked
+    // (and connected), or as the fallback when the game's pad object is not found.
     const Settings none{};
     Settings direct{};
     direct.direct = true;
     Settings vigem{};
     vigem.vigem = true;
-    Check("choose: the default is ViGEm", Choose(none, true, true) == Backend::Vigem);
-    Check("choose: direct asked", Choose(direct, true, true) == Backend::Direct);
-    Check("choose: direct asked, not found: ViGEm", Choose(direct, true, false) == Backend::Vigem);
-    Check("choose: no driver: direct", Choose(none, false, true) == Backend::Direct);
-    Check("choose: no driver, vigem asked: none", Choose(vigem, false, true) == Backend::None);
+    Check("choose: the default is the game's own pad", Choose(none, true, true) == Backend::Direct);
+    Check("choose: the default, no driver", Choose(none, false, true) == Backend::Direct);
+    Check("choose: direct (old word)", Choose(direct, true, true) == Backend::Direct);
+    Check("choose: vigem asked and connected", Choose(vigem, true, true) == Backend::Vigem);
+    Check("choose: vigem asked, no driver: the game's own pad", Choose(vigem, false, true) == Backend::Direct);
+    Check("choose: pad object not found: ViGEm the fallback", Choose(none, true, false) == Backend::Vigem);
     Check("choose: nothing", Choose(none, false, false) == Backend::None);
     Check("choose: names", std::strlen(BackendName(Backend::Direct)) > 0);
+    Check("try vigem: not by default", !TryVigem(none, true));
+    Check("try vigem: asked", TryVigem(vigem, true));
+    Check("try vigem: the pad object not found", TryVigem(none, false));
+}
+
+void TestInputPath() {
+    using namespace tsv::inputpath;
+    Check("path: vigem word", VigemAsked("vigem") && !VigemAsked("") && !VigemAsked("vigem off") &&
+                                  VigemAsked("x\r\nVigem true\r\n") && !VigemAsked("vigem false"));
+    Check("path: rises", Rises(0, 0) == 0 && Rises(0, 0b1011) == 3 && Rises(0b1011, 0b1011) == 0 &&
+                             Rises(0b0011, 0b0110) == 1);
+    Counter c;
+    c.Note(Path::Direct);
+    c.Note(Path::PadInject, 3);
+    c.Note(Path::Vigem, 2);
+    Counts got = c.Take();
+    Check("path: counts", got.n[0] == 1 && got.n[1] == 3 && got.n[2] == 2 && got.total() == 6);
+    got = c.Take();
+    Check("path: taken counts are zero again", got.total() == 0);
+    Every every(10000);
+    Check("path: every: the first call starts it", !every.Due(1000));
+    Check("path: every: not yet", !every.Due(10999));
+    Check("path: every: due", every.Due(11000));
+    Check("path: every: then not", !every.Due(12000) && every.Due(21000));
+    Counts some;
+    some.n[0] = 4;
+    some.n[1] = 17;
+    PadSeen seen;
+    seen.steps = 1234;
+    seen.stickSteps = 2468;
+    seen.sticks[0] = 255;
+    seen.connectedYes = 99;
+    const std::string line = ReportText(Path::PadInject, some, seen);
+    Check("path: the line", line.find("live PadInject") == 0 && line.find("direct 4, PadInject 17, ViGEm 0") !=
+                                                                    std::string::npos &&
+                                line.find("steps so far 1234, stick steps 2468") != std::string::npos &&
+                                line.find("L 255 128 R 128 128") != std::string::npos &&
+                                line.find("kept connected 99") != std::string::npos);
+    Check("path: names", std::strlen(PathName(Path::Vigem)) > 0 && std::strlen(StallName(Stall::NoPadSteps)) > 0);
+
+    // The stall watch: logged only, once per stall, again when it resumes.
+    StallWatch w;
+    Check("stall: no user yet: never", w.Update(1000, 0, 0, false) == Stall::None &&
+                                           w.Update(60000, 0, 0, false) == Stall::None);
+    Check("stall: user known starts", w.Update(61000, 0, 5, true) == Stall::None);
+    Check("stall: other pads step, primary not, too soon", w.Update(70000, 0, 400, true) == Stall::None);
+    Check("stall: other pads step, primary never", w.Update(71000, 0, 450, true) == Stall::PrimaryStopped);
+    Check("stall: said once", w.Update(90000, 0, 900, true) == Stall::None && w.stalled());
+    Check("stall: the primary steps again: resumed", w.Update(91000, 1, 910, true) == Stall::Resumed && !w.stalled());
+    // The headset, 2026-12-15 09:45: one primary step, then none.
+    StallWatch once;
+    once.Update(1000, 0, 0, true);
+    Check("stall: one step resets the wait", once.Update(2000, 1, 4, true) == Stall::None);
+    Check("stall: then none for 10 s while others step", once.Update(11999, 1, 400, true) == Stall::None &&
+                                                             once.Update(12000, 1, 404, true) == Stall::PrimaryStopped);
+    StallWatch quiet;
+    quiet.Update(1, 0, 0, true);
+    Check("stall: nothing steps, before 30 s: no", quiet.Update(30000, 0, 0, true) == Stall::None);
+    Check("stall: nothing steps for 30 s", quiet.Update(30001, 0, 0, true) == Stall::NoPadSteps);
+    StallWatch good;
+    good.Update(1, 0, 0, true);
+    bool never = true;
+    for (uint64_t t = 2; t < 100000; t += 16) never = never && good.Update(t, t, t, true) == Stall::None;
+    Check("stall: stepping every frame: never", never);
+    StallWatch lost;
+    lost.Update(1, 0, 0, true);
+    lost.Update(5000, 0, 10, false);  // the user went away (a load): starts again
+    Check("stall: the user lost restarts the wait", lost.Update(6000, 0, 10, true) == Stall::None &&
+                                                        lost.Update(15000, 0, 20, true) == Stall::None &&
+                                                        lost.Update(16000, 0, 30, true) == Stall::PrimaryStopped);
+
+    // The root cause's fix: IsPlayerConnected yes for the mod's player in gamepad mode.
+    Check("connected: the game's yes wins", tsv::padinject::SayConnected(true, 0, -1) &&
+                                                tsv::padinject::SayConnected(true, 1, 0));
+    Check("connected: no mod player: the game's no", !tsv::padinject::SayConnected(false, 0, -1));
+    Check("connected: the mod's player: yes", tsv::padinject::SayConnected(false, 0, 0));
+    Check("connected: another player: the game's no", !tsv::padinject::SayConnected(false, 1, 0));
+    const uint32_t packed = tsv::padinject::PackStickBytes(1, 2, 250, 128);
+    Check("sticks: packed", tsv::padinject::StickByte(packed, 0) == 1 && tsv::padinject::StickByte(packed, 1) == 2 &&
+                                tsv::padinject::StickByte(packed, 2) == 250 && tsv::padinject::StickByte(packed, 3) == 128);
 }
 
 void TestNames() {
@@ -265,6 +374,17 @@ void TestGame(const char* path) {
     Check("game: XInput", f.xinputLoaded == 0x19C7378 && f.xinputEnabled == 0x149A95C && f.xinputGetState == 0x19C7388);
     Check("game: the glyph family", f.glyph == 0x149D21C);
     Check("game: inject and sticks", f.inject() && f.sticks());
+    {
+        // NxInput's vtable (+0x110F5A8, through the image base 0x140000000): slot 0xD0 is
+        // IsPlayerConnected (+0x44AB00), the one the mod wraps for the gamepad mode with no pad.
+        uint64_t slot = 0;
+        std::memcpy(&slot, image.data() + 0x110F5A8 + kNxSlotConnected, sizeof(slot));
+        const uint64_t rva = slot - 0x140000000ull;
+        Check("game: IsPlayerConnected in NxInput's slot 0xD0", rva == 0x44AB00);
+        Check("game: IsPlayerConnected's bytes", rva < image.size() && Matches(image.data() + rva, kNxConnectedBytes));
+        std::memcpy(&slot, image.data() + 0x110F5A8 + kNxSlotButtonState, sizeof(slot));
+        Check("game: GetButtonState's bytes (the same vtable)", Matches(image.data() + (slot - 0x140000000ull), kNxReadBytes));
+    }
     float cx[4], cy[4];
     std::memcpy(cx, image.data() + f.curveX, sizeof(cx));
     std::memcpy(cy, image.data() + f.curveY, sizeof(cy));
@@ -312,15 +432,123 @@ void TestGame(const char* path) {
     Check("table: the keyboard column tells them apart", column(kCrouchBtnk, 4) == 32 && column(0x14, 4) == 40);
     Check("table: block is LB", column(0x12, 0) == kLB);
     Check("table: R3 is the bow's concentration in preset 0", column(0x0D, 0) == kR3);
+    // The crouch's press (CrouchColumn): every crouch btnk is the keyboard's 32, which nothing
+    // else of the dodge's is.
+    bool crouch32 = true;
+    for (int b = 0x06; b <= 0x09; ++b) crouch32 = crouch32 && column(b, kKeyboardColumn) == 32;
+    Check("table: the crouch's btnks 6 to 9 are all 32 in the keyboard column", crouch32);
+    Check("table: the dodge's are not 32 there", column(0x0A, kKeyboardColumn) != 32 &&
+                                                   column(0x14, kKeyboardColumn) != 32);
+    bool only = true;
+    for (int b = 0; b < kBtnkCount; ++b) {
+        for (int c = 0; c < 6; ++c) {
+            if (column(b, c) == 32 && !(IsCrouchBtnk(b) && c == kKeyboardColumn)) only = false;
+        }
+    }
+    Check("table: bit 32 is the crouch's alone (no btnk in any other column reads it)", only);
+    // crouch_direct: the hero skill's crouch toggle reads btnk 8 through FIsBtnkPressed.
+    Check("crouch_direct: the crouch toggle's read is the game's own",
+          image.size() > kCrouchReadAt + 14 && CrouchReadMatches(image.data() + kCrouchReadAt));
+    Check("crouch_direct: FIsBtnkPressed's first bytes",
+          image.size() > kBtnkPressedRva + sizeof(kBtnkPressedBytes) &&
+              std::memcmp(image.data() + kBtnkPressedRva, kBtnkPressedBytes,
+                          sizeof(kBtnkPressedBytes)) == 0);
+    Check("crouch_direct: btnk 8 is the crouch's in the keyboard column", column(kCrouchReadBtnk, 4) == 32);
 }
 
 }  // namespace
 
+// The crouch's press goes in through the keyboard column (2026-12-14 16:42: bit 8 in the pad
+// column became the dodge's ask, bit 32 in the keyboard column crouched).
+void TestCrouchColumn() {
+    Check("crouch column: the crouch's btnk in the window: the keyboard's",
+          CrouchColumn(kCrouchBtnk, 0, true) == kKeyboardColumn);
+    Check("crouch column: its second bindings too", CrouchColumn(0x07, 2, true) == kKeyboardColumn &&
+                                                        CrouchColumn(0x08, 0, true) == kKeyboardColumn &&
+                                                        CrouchColumn(0x09, 0, true) == kKeyboardColumn);
+    Check("crouch column: out of the window: the game's own", CrouchColumn(kCrouchBtnk, 0, false) == 0);
+    Check("crouch column: the dodge is never moved", CrouchColumn(0x14, 0, true) == 0 &&
+                                                         CrouchColumn(0x0A, 2, true) == 2);
+    Check("crouch column: B's other btnks never moved", CrouchColumn(0x05, 0, true) == 0 &&
+                                                            CrouchColumn(0x10, 0, true) == 0);
+    Check("crouch column: already the keyboard's", CrouchColumn(kCrouchBtnk, 4, true) == 4);
+    Check("crouch column: the window outlasts the game's 0.25 s press", kCrouchRemapMs >= 250);
+}
+
+// crouch_direct: one ask answers the crouch toggle's read once; it lapses unanswered.
+void TestCrouchAsk() {
+    CrouchAsk a;
+    Check("crouch ask: nothing waiting", !a.Waiting() && !a.Take(kCrouchReadBtnk, true, 1000));
+    a.Ask(1000);
+    Check("crouch ask: waits", a.Waiting());
+    Check("crouch ask: another btnk is not it", !a.Take(0x06, true, 1010));
+    Check("crouch ask: another caller of btnk 8 is not it", !a.Take(kCrouchReadBtnk, false, 1010));
+    Check("crouch ask: the toggle's read: yes", a.Take(kCrouchReadBtnk, true, 1016));
+    Check("crouch ask: once only", !a.Take(kCrouchReadBtnk, true, 1033) && !a.Waiting());
+    Check("crouch ask: answered: never lapses", !a.Lapsed(5000));
+    a.Ask(2000);
+    Check("crouch ask: not yet lapsed", !a.Lapsed(2000 + kCrouchAskMs - 1));
+    Check("crouch ask: too late to answer", !a.Take(kCrouchReadBtnk, true, 2000 + kCrouchAskMs));
+    Check("crouch ask: lapses once", a.Lapsed(2000 + kCrouchAskMs) && !a.Lapsed(9000) && !a.Waiting());
+    uint8_t code[14] = {0xBA, 0x08, 0, 0, 0, 0x49, 0x8B, 0x4F, 0x48, 0xE8, 0, 0, 0, 0};
+    const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(kBtnkPressedRva) -
+                                             static_cast<int64_t>(kCrouchReadReturn));
+    std::memcpy(code + 10, &rel, 4);
+    Check("crouch read: the bytes and the call", CrouchReadMatches(code));
+    code[1] = 0x06;
+    Check("crouch read: another btnk is not it", !CrouchReadMatches(code));
+    code[1] = 0x08;
+    const int32_t other = rel + 16;
+    std::memcpy(code + 10, &other, 4);
+    Check("crouch read: another callee is not it", !CrouchReadMatches(code));
+}
+
+// The sticks as the game's XInput pad shapes them (PadInject.h XInputStick; the ViGEm path's).
+void TestXInputStick() {
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.002f; };
+    StickAxes a = XInputStick(0.0f, 0.0f, kXInputLeftDeadzone);
+    Check("xinput: centre is 0", a.x == 0.0f && a.y == 0.0f);
+    a = XInputStick(0.2f, 0.0f, kXInputLeftDeadzone);
+    Check("xinput: a push inside the left dead zone (0.24) is 0", a.x == 0.0f && a.y == 0.0f);
+    a = XInputStick(0.0f, 1.0f, kXInputLeftDeadzone);
+    Check("xinput: full is full", near(a.y, 1.0f) && a.x == 0.0f);
+    a = XInputStick(0.0f, -1.0f, kXInputLeftDeadzone);
+    Check("xinput: full back is -1", near(a.y, -1.0f));
+    // Half a push: (16383 - 7849) / 24918 = 0.342.
+    a = XInputStick(0.0f, 0.5f, kXInputLeftDeadzone);
+    Check("xinput: half a push is 0.34 (the virtual pad's)", near(a.y, 0.3425f));
+    // Radial: a diagonal keeps its direction.
+    a = XInputStick(0.6f, 0.6f, kXInputLeftDeadzone);
+    Check("xinput: a diagonal keeps its direction", near(a.x, a.y) && a.x > 0.3f && a.x < 0.6f);
+    // The right stick's dead zone is 8689: 0.25 is inside.
+    a = XInputStick(0.25f, 0.0f, kXInputRightDeadzone);
+    Check("xinput: 0.25 inside the right dead zone", a.x == 0.0f);
+    a = XInputStick(NAN, 2.0f, kXInputLeftDeadzone);
+    Check("xinput: not finite is 0, over 1 is 1", a.x == 0.0f && near(a.y, 1.0f));
+}
+
+// focus_on_input (InputPath.h FocusAsk): only on controller input, only when the game is not in
+// front, at most once per 2 s.
+void TestFocusAsk() {
+    inputpath::FocusAsk f;
+    Check("focus: no input, never", !f.Due(1000, true, false, false));
+    Check("focus: the game in front, never", !f.Due(1000, true, true, true));
+    Check("focus: off, never", !f.Due(1000, false, true, false));
+    Check("focus: input with another window in front", f.Due(1000, true, true, false));
+    Check("focus: not again within 2 s", !f.Due(2500, true, true, false));
+    Check("focus: again after 2 s", f.Due(3000, true, true, false));
+}
+
 int main(int argc, char** argv) {
+    TestXInputStick();
+    TestFocusAsk();
     TestBits();
+    TestCrouchAsk();
+    TestCrouchColumn();
     TestLatch();
     TestSticks();
     TestSettings();
+    TestInputPath();
     TestNames();
     TestEmptyImage();
     const char* exe = argc > 1 ? argv[1]

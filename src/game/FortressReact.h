@@ -17,7 +17,10 @@
 //                     the Mongol ambient of a town on; the MongolTertiary pools' cap raised
 //                     while the onryō is within `pool` m.
 //       3 Stronghold: +grow[3] (oni[3] Oni); once three quarters of the garrison is down, one
-//                     counter wave of `wave` and the alarm critical.
+//                     counter wave of `wave` and the alarm critical; and the battlefield dead:
+//                     `dead` bodies (the game's JapaneseDead groups, five a group) called round
+//                     it by the spawn zones (SpawnZones.h BattlefieldSpots), out of view, while it
+//                     stays level 3. Nothing of them is saved.
 //     A town's garrison (overrun.txt towns) grows by two a level, and by an Oni from level 2.
 //   - Freeing a place sets its level to 0 and the restore runs (Place::restore):
 //       1 cleared out: a camp's liberation mission Complete (the map, label, fast travel flip);
@@ -40,22 +43,38 @@
 //   grow <n1> <n2> <n3> members added by level (2 4 6; 0..8 each)
 //   oni <n2> <n3>       of them Oni at levels 2 and 3 (1 2; 0..4)
 //   wave <n>            level 3's counter wave (4; 0..8)
-//   range <m>           the ladder applies once the onryō is this near (200; 50..1000)
+//   dead <n>            level 3's battlefield dead: bodies round the place (10; 0..25; five a group,
+//                       at most five groups: the game's JapaneseDead proxies); 0 none
+//   no_dead             no battlefield dead (the same as `dead 0`)
+//   range <m>           the ladder applies once the onryō is this near (300: a camp's whole area; 50..1000)
 //   alarm <m>           level 2's alarm distance (60; 10..300)
-//   smoke <m>           the smoke column while the onryō is this near (800; 100..3000)
+//   smoke <m>           the far signal smoke column while the onryō is this near (800; 100..3000);
+//                       `smoke_far <m>` the same
+//   smoke_near <m>      and no nearer than this (120; 0..500): a signal is for seeing from afar,
+//                       never a bomb popping beside the onryō
+//   smoke_every <s>     made again this often while in that band (25; 10..120)
+//   no_smoke            no signal smoke column
 //   pool <m>            level 2's pool cap raised this near (500; 0 never; ..3000)
 //   pool_add <n>        by this much (2; 0..8)
 //   max <level>         the highest level (3; 0..3)
 //   towns <names>       the towns restored: komatsu, azamo (both)
 //   allow_original_save the restore may write the game's own save (else the mod's save only)
-//   free <place>        testing: the book frees a place now (komatsu, azamo or a 0x id)
+//   dev                 the testing words below and the war table's two test rows; without it
+//                       they are ignored (logged once), so they never run in normal play
+//   test_level <place> <n>  testing: the place's level set to n (0..3) now; its visit starts
+//                       again, so the ladder applies at once if the onryō is within `range`
+//   test_won <place>    testing: the place won now (the book frees it: level 0, the restore
+//                       starts); `free <place>` is the same
 //   fortify <place>     testing: one failed attempt on a place now
+//   <place>: komatsu, azamo, a 0x id (the book's), or `nearest` (the book's place nearest the
+//   onryō when the word runs)
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -124,8 +143,12 @@ inline int TownByName(const std::string& name) {
 
 // --- fortress_react.txt --------------------------------------------------------------------------
 
+inline constexpr int kNextLevel = -2;  // Test::level: one up, past 3 back to 0 (the war table's row)
+
 struct Test {
-    bool fortify = false;  // else free
+    bool fortify = false;  // one failed attempt (else free, or a level with level >= 0)
+    int level = -1;        // test_level: the level set outright (0..3), or kNextLevel
+    bool nearest = false;  // the place nearest the onryō when it runs (id 0)
     uint64_t id = 0;
     std::string word;      // as written, for the log
 };
@@ -138,15 +161,21 @@ struct Settings {
     bool death = true;
     bool cleared = true;
     bool allowOriginalSave = false;
+    bool dev = false;  // the testing words and the war table's test rows run
     float peopleS = 60.0f;
     float shopsMin = 10.0f;
     bool shopsLoadOnly = false;
     int grow[kLevels] = {0, 2, 4, 6};
     int oni[kLevels] = {0, 0, 1, 2};
     int wave = 4;
-    float rangeM = 200.0f;
+    int dead = 10;         // level 3's battlefield dead (bodies)
+    bool deadOn = true;    // no_dead clears it
+    float rangeM = 300.0f;
     float alarmM = 60.0f;
-    float smokeM = 800.0f;
+    float smokeM = 800.0f;      // the signal's far edge
+    float smokeNearM = 120.0f;  // and its near edge
+    float smokeEveryS = 25.0f;
+    bool smokeOn = true;        // no_smoke clears it
     float poolM = 500.0f;
     int poolAdd = 2;
     int maxLevel = 3;
@@ -154,6 +183,8 @@ struct Settings {
     std::vector<Test> tests;
 
     bool Real() const { return on && !probe; }
+    // The bodies the spawn zones call round a stronghold (0: none, also when off or probe).
+    int DeadBodies() const { return Real() && deadOn ? dead : 0; }
     bool TownOn(int town) const { return town >= 0 && town < kTownCount && (towns & (1u << town)) != 0; }
 };
 
@@ -162,8 +193,14 @@ inline std::string Lower(std::string s) {
     return s;
 }
 
-// A place word for `free` / `fortify`: a town's name or a 0x id.
-inline bool PlaceWord(const std::string& w, uint64_t* id) {
+// A place word for the testing words: a town's name, a 0x id, or `nearest` (*id 0, *nearest).
+inline bool PlaceWord(const std::string& w, uint64_t* id, bool* nearest = nullptr) {
+    if (nearest) *nearest = false;
+    if (w == "nearest" && nearest) {
+        *id = 0;
+        *nearest = true;
+        return true;
+    }
     const int t = TownByName(w);
     if (t >= 0) {
         *id = kTowns[t].liberation;
@@ -235,6 +272,8 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             s.death = false;
         } else if (w == "no_cleared") {
             s.cleared = false;
+        } else if (w == "dev") {
+            s.dev = true;
         } else if (w == "allow_original_save") {
             s.allowOriginalSave = true;
         } else if (w == "people") {
@@ -256,12 +295,22 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             }
         } else if (w == "wave") {
             takeInt(&s.wave, 0, 8);
+        } else if (w == "dead") {
+            takeInt(&s.dead, 0, 25);
+        } else if (w == "no_dead") {
+            s.deadOn = false;
         } else if (w == "range") {
             take(&s.rangeM, 50, 1000);
         } else if (w == "alarm") {
             take(&s.alarmM, 10, 300);
-        } else if (w == "smoke") {
+        } else if (w == "smoke" || w == "smoke_far") {
             take(&s.smokeM, 100, 3000);
+        } else if (w == "smoke_near") {
+            take(&s.smokeNearM, 0, 500);
+        } else if (w == "smoke_every") {
+            take(&s.smokeEveryS, 10, 120);
+        } else if (w == "no_smoke") {
+            s.smokeOn = false;
         } else if (w == "pool") {
             take(&s.poolM, 0, 3000);
         } else if (w == "pool_add") {
@@ -275,16 +324,25 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                 s.towns |= 1u << TownByName(words[i + 1]);
                 ++i;
             }
-        } else if (w == "free" || w == "fortify") {
+        } else if (w == "free" || w == "test_won" || w == "fortify" || w == "test_level") {
             Test t;
             t.fortify = w == "fortify";
-            if (i + 1 < words.size() && PlaceWord(words[i + 1], &t.id)) {
+            const bool level = w == "test_level";
+            double n = -1;
+            if (i + 1 < words.size() && PlaceWord(words[i + 1], &t.id, &t.nearest) &&
+                (!level || (number(i + 2, &n) && n >= 0 && n <= 3))) {
                 t.word = w + " " + words[i + 1];
+                if (level) {
+                    t.level = static_cast<int>(std::lround(n));
+                    t.word += " " + std::to_string(t.level);
+                    ++i;
+                }
                 s.tests.push_back(t);
                 ++i;
             } else {
                 ++unknown;
                 if (i + 1 < words.size()) ++i;  // its place word goes with it
+                if (level && i + 1 < words.size() && number(i + 1, &n)) ++i;  // and its level
             }
         } else {
             ++unknown;
@@ -297,23 +355,29 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
 
 inline std::string Describe(const Settings& s) {
     if (!s.on) return "off";
-    char b[512];
+    char b[640];
+    char smoke[96] = "no signal smoke (no_smoke)";
+    if (s.smokeOn) {
+        std::snprintf(smoke, sizeof(smoke), "signal smoke %.0f..%.0f m every %.0f s", s.smokeNearM, s.smokeM,
+                      s.smokeEveryS);
+    }
     std::string towns;
     for (int i = 0; i < kTownCount; ++i) {
         if (s.TownOn(i)) towns += std::string(towns.empty() ? "" : ", ") + kTowns[i].name;
     }
     std::snprintf(b, sizeof(b),
                   "on%s: restore %s (people after %.0f s, shops %s; towns: %s%s); fortify %s (max %d; grow %d/%d/%d, "
-                  "Oni %d/%d, wave %d; range %.0f m, alarm %.0f m, smoke %.0f m, pools +%d within %.0f m); a death "
-                  "%s%s",
+                  "Oni %d/%d, wave %d, battlefield dead %d; range %.0f m, alarm %.0f m, %s, pools +%d within %.0f m); a death "
+                  "%s%s%s",
                   s.probe ? " (probe: logged only)" : "", s.restore ? "on" : "off (no_restore)", s.peopleS,
                   s.shopsLoadOnly ? "at the next load" : ("at the next load or after " +
                                                            std::to_string(static_cast<int>(s.shopsMin)) + " min").c_str(),
                   towns.empty() ? "none" : towns.c_str(), s.cleared ? "" : ", no_cleared",
                   s.fortify ? "on" : "off (no_fortify)", s.maxLevel, s.grow[1], s.grow[2], s.grow[3], s.oni[2],
-                  s.oni[3], s.wave, s.rangeM, s.alarmM, s.smokeM, s.poolAdd, s.poolM,
+                  s.oni[3], s.wave, s.deadOn ? s.dead : 0, s.rangeM, s.alarmM, smoke, s.poolAdd, s.poolM,
                   s.death ? "fails an attempt" : "fails nothing (no_death)",
-                  s.allowOriginalSave ? "; the game's own save allowed" : "");
+                  s.allowOriginalSave ? "; the game's own save allowed" : "",
+                  s.dev ? "; dev: the testing words and the war table's test rows run" : "");
     return b;
 }
 
@@ -328,13 +392,14 @@ inline bool FailedAttempt(State from, State to) {
 enum class DeathAct : uint8_t { None, Abandon, Fortify };
 
 // A death of the onryō, per place. Being cleared and within `leaveM`: the attempt fails (the
-// book's move, which fortifies). Occupied (or lost), within `clearM` and its alarm up (2+): an
+// book's move, which fortifies). Occupied (or lost), within `clearM` and its alarm up (2+) or
+// Mongols up near the onryō (`fight`; the owner: "a death counts as a failed attempt"): an
 // attempt that never began clearing, failed once per `againMs` at most.
-inline DeathAct DeathVerdict(State s, float distM, float clearM, float leaveM, int alarm, uint64_t lastFortMs,
-                             uint64_t nowMs, uint64_t againMs) {
+inline DeathAct DeathVerdict(State s, float distM, float clearM, float leaveM, int alarm, bool fight,
+                             uint64_t lastFortMs, uint64_t nowMs, uint64_t againMs) {
     if (s == State::Clearing) return distM <= leaveM ? DeathAct::Abandon : DeathAct::None;
     if (s != State::Occupied && s != State::Lost) return DeathAct::None;
-    if (distM > clearM || alarm < 2) return DeathAct::None;
+    if (distM > clearM || (alarm < 2 && !fight)) return DeathAct::None;
     if (lastFortMs && nowMs >= lastFortMs && nowMs - lastFortMs < againMs) return DeathAct::None;
     return DeathAct::Fortify;
 }
@@ -391,11 +456,15 @@ inline bool WaveDue(const Visit& v, int level, int aliveNow, int wave) {
     return level >= 3 && wave > 0 && !v.waveSent && v.maxAlive >= 4 && aliveNow * 4 <= v.maxAlive;
 }
 
-// The smoke column: level 1+, within `smokeM`, every 8 s.
-inline constexpr uint64_t kSmokeEveryMs = 8000;
-inline bool SmokeDue(Visit& v, int level, float distM, float smokeM, uint64_t nowMs) {
-    if (level < 1 || distM > smokeM || nowMs < v.nextSmokeMs) return false;
-    v.nextSmokeMs = nowMs + kSmokeEveryMs;
+// The signal smoke column (2026-12-15): level 1+, the onryō between `smoke_near` and `smoke` m
+// away (a signal is for seeing from afar: never made beside the onryō, and near it the clock waits),
+// every `smoke_every` s.
+inline bool SmokeInBand(const Settings& s, float distM) {
+    return s.smokeOn && distM >= s.smokeNearM && distM <= s.smokeM;
+}
+inline bool SmokeDue(Visit& v, const Settings& s, int level, float distM, uint64_t nowMs) {
+    if (level < 1 || !SmokeInBand(s, distM) || nowMs < v.nextSmokeMs) return false;
+    v.nextSmokeMs = nowMs + static_cast<uint64_t>(s.smokeEveryS * 1000.0f);
     return true;
 }
 
@@ -482,6 +551,56 @@ inline int StageAfter(RStep step, int stage) {
         default: return stage;
     }
 }
+
+// --- Testing -----------------------------------------------------------------------------------
+
+// The book's place nearest (x, y) (world cm), or -1; `*distM` its flat distance in metres.
+inline int NearestPlace(const std::vector<Place>& places, float x, float y, float* distM = nullptr) {
+    int best = -1;
+    double bestD2 = 0;
+    for (size_t i = 0; i < places.size(); ++i) {
+        const double dx = static_cast<double>(places[i].x) - x, dy = static_cast<double>(places[i].y) - y;
+        const double d2 = dx * dx + dy * dy;
+        if (best < 0 || d2 < bestD2) {
+            best = static_cast<int>(i);
+            bestD2 = d2;
+        }
+    }
+    if (distM) *distM = best < 0 ? 0.0f : static_cast<float>(std::sqrt(bestD2) / 100.0);
+    return best;
+}
+
+// The in-headset banner when a place's level changes: "<name>: fortified (level 2): +4
+// Mongols, an Oni" (player-facing, short). Level 0: "<name>: back to the Mongols' own".
+inline std::string LevelBanner(const std::string& name, int level, const Settings& s) {
+    const int l = std::clamp(level, 0, kLevels - 1);
+    if (l == 0) return name + ": the Mongols' own garrison";
+    int oni = 0;
+    const int grow = GrowFor(s, l, &oni);
+    std::string text = name + ": " + LevelName(l) + " (level " + std::to_string(l) + "): +" + std::to_string(grow) +
+                       " Mongols";
+    if (oni == 1) text += ", an Oni";
+    if (oni > 1) text += ", " + std::to_string(oni) + " Oni";
+    if (l >= 3 && s.wave > 0) text += ", a counter wave";
+    if (l >= 3 && s.deadOn && s.dead > 0) text += ", the fallen around it";
+    return text;
+}
+
+// A banner's place name: the book's name without its 0x id ("camp Farmstead 0x84D3..." ->
+// "Farmstead"), or a town's.
+inline std::string ShortName(const std::string& bookName) {
+    std::string n = bookName;
+    const size_t hex = n.find(" 0x");
+    if (hex != std::string::npos) n.resize(hex);
+    for (const char* lead : {"camp ", "village ", "fortress ", "town "}) {
+        if (n.rfind(lead, 0) == 0 && n.size() > std::strlen(lead)) n = n.substr(std::strlen(lead));
+    }
+    if (!n.empty() && n[0] >= 'a' && n[0] <= 'z') n[0] = static_cast<char>(n[0] - 'a' + 'A');
+    return n;
+}
+
+// The war table's "level" test row: the next level up, past 3 back to 0.
+inline int NextTestLevel(int fort) { return fort >= kLevels - 1 ? 0 : std::max(0, fort) + 1; }
 
 // --- The war table -----------------------------------------------------------------------------
 

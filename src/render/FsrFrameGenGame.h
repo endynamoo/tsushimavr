@@ -55,6 +55,12 @@ void Record(ID3D12GraphicsCommandList* list);
 // image's view (one SRV, as the blit's table wants).
 bool Shown(int eye, ID3D12DescriptorHeap** heap, D3D12_GPU_DESCRIPTOR_HANDLE* srv);
 
+// Far flicker (2026-12-15): the game's made pairs since the last call, per eye: shown, and held
+// back by game_fg.txt real_only= (any thread; the counts start over).
+void TakeMadeCounts(uint64_t shown[2], uint64_t hidden[2]);
+// Whether this headset frame shows `eye`'s made frame (fix/vr-fg-refresh: the submit sample's log).
+bool ShowingMade(int eye);
+
 // The pose an eye's image is shown with: halfway between its last two images' while the made
 // frame shows, else the image's own.
 cameramath::HeadSample ShownHead(int eye, const cameramath::HeadSample& image);

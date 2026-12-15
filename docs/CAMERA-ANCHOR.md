@@ -228,6 +228,23 @@ not read. In play the share stays 1 and nothing eases the anchor.
   Other people in them (2026-12-11, `docs/HEADWEAR.md` "The finisher pass"): the foe the move
   pulls into Jin is pushed out of the view by at most `body_pair_push` (10 cm, the view only) and
   hidden from 22 cm until the move lets go. The view's turn stays the headset's.
+  The view's heading in the game's kill moves (2026-12-15, `src/game/MoveFollow.h`): the
+  position always followed (the bubble), the heading did not, so a backstab that turned him
+  150 to 180 deg (`turn:` view-root -7 -> -179) left the player looking away from the kill and
+  the eye (`eye_forward` along HIS heading) behind his own shoulders. Now, in a finisher,
+  execution, assassination, backstab, end of suffering, tanto impale or Kage-Kubi cut, a turn of
+  45 deg or more (`head_view.txt move_follow_turn`) is followed by ONE snap of the view's heading
+  with the snap's quick fade (`move_follow_fade`), never a smooth turn; smaller turns are left to
+  the player's head. 0.4 s after the move the view is handed back as it is (no snap back).
+  `move_follow off` turns it off. Log: `move follow: START`, `SNAP`, `END` (his turn, the snaps,
+  the most not followed, the eye from his head joint).
+  Headset test 13:21-13:24: backs better, fronts unchanged. The player's gaze was within 21 deg
+  of his heading at every start (the logged 62-175 deg "apart" was the room's heading, which
+  never shows where the player looks), and he turned under 45 deg, so nothing snapped. Added:
+  the START aligns the GAZE (not the room's heading) by one snap if 45 deg or more apart, and
+  the head lead (`move_follow_head`): the eye also takes his head's own motion from his neck
+  base since the start (a bend, a lunge; his level frame, at most 40 cm, eased in 0.15 s and
+  out 0.35 s), since the eye sat up to 36 cm from his head joint and once went into the victim.
 - **The flashback's young Jin: not used** (his rig is not the grown one).
 - **The game's crouch:** his neck goes down with him at once (no spring, no crouch mode). A real
   crouch drops his legs as before (`DropGoal`); the neck as drawn includes that drop, so the view

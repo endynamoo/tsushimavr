@@ -12,7 +12,7 @@
 //   combat_records, death_probe, enemy_census, eye_tag, gadget_probe, headwear_probe, hud_trace,
 //   melee_tags, miss_mark, occupation_dump, recording, sound_probe, sync_marks, systemic_dump,
 //   rein_rope_probe, pose_latency, controller_overlay and window_sparks (recordings), and the
-//   switches whose text is a probe and nothing else: hand_interact (probe), parry_kick (probe),
+//   switches whose text is a probe and nothing else: parry_kick (probe),
 //   title_scene (probe), chi_homura (test);
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
 // - controller and handedness (2026-12-14, game/SenseControls.h, docs/PSVR2.md): the player's picks,
@@ -24,6 +24,8 @@
 // - ui_window (2026-12-14, render/UiCapture.h, vr-ui-capture): the UI captured alone for the VR
 //   window; experimental until seen in the headset with the window layer (feat/vr-ui-layer,
 //   xr/UiWindow.h; the launcher's Picture page lists it with a test tube).
+// - unlock_fast_travel (2026-12-15, FastTravelUnlock.h): a development switch for walk-past bouts, never
+//   shipped: every fast-travel location shown discovered for the session.
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
 //   the game's own scroll model not found yet; MapScroll.h).
 // - game_hud (2026-12-11, xr/GameHud.h): `on` with no file, today's HUD, until `minimal` and
@@ -68,17 +70,17 @@ inline const std::vector<Default>& All() {
         {L"self_touch.txt", ""},
         {L"open_hand.txt", ""},
         {L"fingers.txt", ""},
-        {L"torso_gadgets.txt", ""},
+        {L"torso_gadgets.txt", "kunai_assist 1\nkunai_most 5\nkunai_speed 0\nkunai_range 25\nkunai_cone 90\n"},
         {L"quiver_mesh.txt", ""},
         {L"prayer_pose.txt", "apart 0 tilt 0\n"},
         {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
         // The beta's spells (docs/JUTSU.md; HandSigns.h kBetaTable, the same text): x-axis signs,
         // hold 0.2 s, the quick clap opens the menu.
         {L"hand_signs.txt",
-         "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+         "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nspell ghost_host R+90\n"
          "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
          "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
-         "spell kanashibari L+90R-90 L-90R+90 out in\n"},
+         "spell kanashibari L+90R-90 out in\n"},
         // The secret jutsu Shuradō: Kanashibari (Kanashibari.h, 2026-12-14): its own file, empty
         // for the defaults (the realm's reach, ring, Ki per kill, the red sky).
         {L"kanashibari.txt", ""},
@@ -107,7 +109,13 @@ inline const std::vector<Default>& All() {
         {L"fake_attack.txt", ""},
         {L"fake_guard.txt", ""},
         {L"fake_events.txt", ""},
-        {L"enemy_dodge.txt", "1 1200 0\n"},
+        // The owner, 2026-12-15: "make enemies dodge/block you 33% more": the chance is already
+        // 1 a swing, so each enemy's cooldown 1200 -> 900 ms (a third more dodges).
+        {L"enemy_dodge.txt", "1 900 0\n"},
+        // The guard rework (2026-12-15, the owner: ship it on): an enemy's raised guard (the
+        // game's guard window) stops the blade where it meets his weapon or shield; no forced
+        // pose; a firm swing (x1) cuts through (EnemyGuard.h, docs/ENEMY-DEFEND.md).
+        {L"enemy_guards.txt", "ai\n"},
         {L"enemy_weapons.txt", "take\n"},
         // The back slot for a taken enemy weapon (BackSlot.h, 2026-12-14). Empty: as it ships.
         {L"back_slot.txt", ""},
@@ -123,14 +131,22 @@ inline const std::vector<Default>& All() {
         // Kage-Kubi (KageKubi.h; 2026-12-10, the owner tapped R3 among enemies and nothing came:
         // the log said "kage_kubi.txt not there ... off"). Empty: on, with its defaults.
         {L"kage_kubi.txt", ""},
+        // The Iai Flash (Iai.h, docs/IAI-FLASH.md; 2026-12-15, fix/iai-flash). Empty: on, with its
+        // defaults: a quick draw (out within 0.8 s, the hand at 35 cm/s or more) cuts the enemy
+        // looked at, a tick on the hilt when one would.
+        {L"iai.txt", ""},
         {L"vr_bow.txt", ""},
-        {L"more_attackers.txt", "8 8 0 1 8 3 6 4\n"},
+        // The owner, 2026-12-15: "attack you 33% more concurrently": at once 6 -> 8, the melee
+        // budget and the crowd 8 -> 11.
+        {L"more_attackers.txt", "11 8 0 1 11 3 8 4\n"},
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
         // The tested "triple everything" (MoreEnemies.h kShippedText): the war scale was rolled
         // back for 0.2 (fix/crash-2025) and its text is read as this one.
         {L"more_enemies.txt", "48 24 12 size 3 garrison 3 person 0\n"},  // person 0: the spawner off for the release (2026-12-10, crashes being fixed)
         // The challenge (docs/CHALLENGE.md): on in the launcher's tested settings, which wrote it
         // into a new folder until 2026-12-10; the mod ships it now that the launcher writes none.
+        // Empty: the code's defaults, among them the start gesture's (2026-12-15: `rest 0.4`,
+        // `grace 0.25`, a drawn katana allowed after 1 s; `sheathed` asks for the old rule).
         {L"challenge.txt", ""},
         {L"intro_horde.txt", "10 14 1 72 3 2 8 20 100 1\n"},
         // The Mongols stay the game's (2026-12-09, the owner: "I still want Mongols"): no swaps
@@ -150,6 +166,14 @@ inline const std::vector<Default>& All() {
         // and then let him double jump"): x2.5 height, one double jump on A in the air, and no
         // fall damage for now. `fall_damage on` brings the damage back; `off` the game's jump.
         {L"jump.txt", "on\n"},
+        // Walk-up interactions (Walkup.h, docs/WALKUP-INTERACTIONS.md; the beta, 2026-12-15): the
+        // bamboo strike by real cuts (the game's own reads answered), the text-id table, and the
+        // probe the owner's walk-past bout fills that table from.
+        {L"walkup.txt", "probe\n"},
+        // The game's interacts by hand (HandInteract.h; 2026-12-15, the owner: walk-up behaviour
+        // for every interaction): grab, push, pray, touch and a hand in the water start the
+        // game's current prompt by its own SetState (no longer a probe).
+        {L"hand_interact.txt", ""},
         // Everything overrun (Overrun.h, 2026-12-09, the owner: "make every single location enemy
         // territory; take all the friendly NPCs out"): each part a word; camps write only the mod's save.
         {L"overrun.txt", "camps towns no_friendlies\n"},
@@ -162,6 +186,15 @@ inline const std::vector<Default>& All() {
         // a failed attempt fortifies a place (more Mongols, smoke, alarm), a freed one is restored
         // (villagers, then shops). Its task-graph writes go to the mod's save only, backed up first.
         {L"fortress_react.txt", "on\n"},
+        // The quest book (QuestBook.h, docs/QUEST-ACTS-RESEARCH.md; the beta, 2026-12-15): raids and
+        // dug-in places as quests, our own war phase kept in the mod's save (never the game's), one
+        // voice for their banners and a "Tales" view on the war table. `banner` (2026-12-15,
+        // docs/QUESTS-GAME-UI-RESEARCH.md 1): quest alerts as the game's own banner with our text
+        // (runtime only, nothing saved). `pin` (3a): the guiding wind at the quest picked on the war
+        // table, through the map's own follow setter; let go when the quest ends, and a load lets go
+        // of a saved one (the place is kept in tsushimavr_quests.ini first). No task-graph writes.
+        // The dev words `probe`, `banner_tale` and the second step's `hud` and `map` are left out.
+        {L"quests.txt", "on banner pin\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
@@ -216,14 +249,17 @@ inline const std::vector<Default>& All() {
         {L"reins.txt", ""},
         {L"horse_sword.txt", ""},
         {L"dismount_draw.txt", ""},
-        // Input: the horse call, the heal, the assassination, the horse mount, the mod's own X
-        // and Y moves and the game's guard (block and parry) asked of the game by key, the old
-        // button only if it says no (game/DirectAsk.h, game/DirectBlock.h; the same with no file
-        // or no word).
+        // Input: the VR controllers into the game's own pad object, no driver (`vigem off`; `vigem`
+        // alone or `vigem on` for the legacy ViGEmBus virtual pad, xr/InputPath.h); the horse
+        // call, the heal, the assassination, the horse mount, the mod's own X and Y moves and the
+        // game's guard (block and parry) asked of the game by key, the crouch asked of its own
+        // toggle, the old button only if it says no (game/DirectAsk.h, game/DirectBlock.h; the
+        // same with no file or no word).
         {L"vr_input.txt",
-         "horse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\n"
+         "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\n"
          "finisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
-         "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
+         "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"
+         "crouch_direct on\n"},
         // Picture, world and menus
         {L"camera_boom.txt", "300\n"},
         {L"camera_eye.txt", "70\n"},
@@ -237,6 +273,13 @@ inline const std::vector<Default>& All() {
         // game-fg (2026-12-14, render/GameFrameGen.h): the game's own frame generation per eye in VR,
         // when it is ON in the game's menu (or the launcher's VR Frame gen box); not headset-tested yet.
         {L"game_fg.txt", ""},
+        // headset-rate (2026-12-15, xr/RefreshRate.h): asks the runtime for the rate its frame period
+        // names when its refresh is below it (never lower); logs `xr refresh: 10 s:`.
+        {L"headset_rate.txt", ""},
+        // controller-profiles (2026-12-15, xr/ControllerBindings.h, docs/STEAM-FRAME.md): bindings
+        // for every controller profile the runtime supports (Index, Vive, WMR, HP, Pico 4, simple,
+        // Steam Frame), Touch first; "touch" suggests Touch only. Not headset-tested yet.
+        {L"controller_profiles.txt", ""},
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
         // Native stereo's own profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): used
         // only while native stereo's pairs run; alternate eyes keep foliage.txt's and
@@ -247,8 +290,9 @@ inline const std::vector<Default>& All() {
          "grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
-        // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").
-        {L"legends_world.txt", "red\nstrength 0.7\n"},
+        // red effect ... place it when we run into Oni enemies", "lighten the red by 30%"); 2026-12-15:
+        // "slightly less saturated ... the sun turning red and shining red" (the softer preset).
+        {L"legends_world.txt", "red\nstrength 0.7\nsaturation 0.75\n"},
         {L"sound_block.txt", ""},
         // The enemy voices slowed with the world in the slow motion (VoiceSlowLogic.h,
         // docs/VOICE-SLOWDOWN-RESEARCH.md; the owner, 2026-12-14). Empty: the drop measured live.
@@ -282,6 +326,10 @@ inline const std::vector<Default>& All() {
         {L"seamless_boot.txt", "arrival probe\n"},
         // The debug panel in the headset, lower left (the owner, bout 245; on "for now").
         {L"debug_panel.txt", "on\n"},
+        // The VR UI rework (xr/VrUi.h kShippedText, docs/VR-UI-REWORK.md; the beta, 2026-12-15): the
+        // HUD and the banners body-locked (yaw only), the HUD held still in a fight, the banners
+        // 1.1 m away in the menus' look.
+        {L"vr_ui.txt", "on\nhud_texture old\n"},  // v0.3.4: the sharp HUD texture waits for the headset
     };
     return all;
 }

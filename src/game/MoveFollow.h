@@ -1,0 +1,367 @@
+#pragma once
+
+// The view follows Jin's turn in the game's kill moves (2026-12-15). Pure logic, tested in
+// tests/move_follow_selftest.cpp.
+//
+// The owner, 2026-12-15: "Can we improve assassination finishers so our camera correctly follows
+// the animation? Right now it doesn't."
+//
+// What the logs showed (tsushimavr.7.log, 07:52:49 to 07:53:14, three tanto backstabs): the view's
+// POSITION already follows his body (the anchor bubble is on his drawn neck base the whole move,
+// "view: in the game's backstab the view was up to 4.3 cm from Jin's head"), and room scale waits
+// while the game has him ("26 waited"). Its HEADING never did: the view's heading changes only by
+// the player's own turns (CameraMath.h ViewHeading), so when the animation turned him the view
+// stayed facing the old way. 'turn:' view-root went -7 -> -153 -> -179 deg in one backstab and
+// 54 -> 89 -> -165 in the next: he turned round to the victim and the player looked away from the
+// kill. The bubble puts the eye eye_forward cm in front of his neck along HIS heading, so with him
+// turned 180 deg the eye looked back through his own shoulders ("inside Jin"); after the move the
+// body turned back to the view (body=165 deg from root), a second jolt.
+//
+// So, in the game's kill moves (a finisher, an execution, an assassination, a backstab, the end of
+// suffering, the tanto's impale, Kage-Kubi's cut), the view's heading follows his:
+//   - his heading at the start is the reference; each image the part of his turn the view has
+//     not taken yet is measured;
+//   - under `turnDeg` (45 by default) nothing is done: the player turns their own head for that,
+//     and no head-locked rotation is ever added;
+//   - at `turnDeg` or more the view snaps by the whole remainder at once, as a snap turn does
+//     (with snap_fade's quick fade to black, Comfort.h SnapFade), never a smooth turn. It waits
+//     for his turn to settle (under kSettledDegPerS), unless the remainder is twice `turnDeg`,
+//     and at least kGapMs passes between two snaps;
+//   - the move's end is followed for kTailMs more (his last settle), then the view is handed back
+//     as it is: no snap back, the body then turns to the view as it always does.
+// Position is the bubble's already; the headset rate is never touched.
+//
+// Headset test 2026-12-15 13:21-13:24 (owner: backs "look better", fronts "look no different"):
+// at the four STARTs the room's heading was 62-175 deg from his, but the player's GAZE was not:
+// 'turn:' view-root right after was -6, 7, 5 and -21 deg (the body follows the gaze up to the
+// move, and the player stands turned in the room). He then turned only 2 to 44 deg, so nothing
+// snapped, and rightly: the heading was never the fronts' problem. What was: the eye stays on
+// his neck base (the bubble: 30 cm over it, 14 in front) while the animation bends and lunges
+// his head ("the eye up to 36.4 cm from his head joint"; 13:24:28 "the eye came within -11 cm"
+// of the victim). So, added:
+//   - START: if the player's GAZE (not the room's heading) is `turnDeg` or more from his heading,
+//     one snap aligns it at once ("aligned at start by X deg");
+//   - HeadLead: in the move the eye also takes his head's own motion from his neck base since
+//     the start (in his level frame: a bend forward or down, a lunge of the head), eased in over
+//     kLeadInS and back out over kLeadOutS, at most kLeadMostCm (head_view.txt move_follow_head).
+//
+// head_view.txt words (the follow is ON with no word):
+//   move_follow on|off       the follow
+//   move_follow_turn <deg>   the turn that is followed (20 to 180; default 45)
+//   move_follow_fade on|off  the quick fade at each snap (default on)
+//   move_follow_head on|off  the eye takes his head's motion from his neck base (default on)
+
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include "game/GameMove.h"
+
+namespace tsv::movefollow {
+
+inline constexpr float kDefaultTurnDeg = 45.0f;
+inline constexpr float kMinTurnDeg = 20.0f;
+inline constexpr float kMaxTurnDeg = 180.0f;
+inline constexpr uint64_t kGapMs = 350;          // between two snaps
+inline constexpr uint64_t kTailMs = 400;         // followed after the move lets go
+inline constexpr float kSettledDegPerS = 90.0f;  // his turn counts as settled under this
+inline constexpr float kPi = 3.14159265358979f;
+inline constexpr float kDeg = 57.2957795f;
+
+struct Settings {
+    bool on = true;
+    float turnDeg = kDefaultTurnDeg;
+    bool fade = true;
+    bool head = true;
+    bool operator==(const Settings& o) const {
+        return on == o.on && turnDeg == o.turnDeg && fade == o.fade && head == o.head;
+    }
+    bool operator!=(const Settings& o) const { return !(*this == o); }
+};
+
+// Whether a head_view.txt word is one of these (with its value): ParseHeadView skips them.
+inline bool IsWord(const std::string& w) {
+    return w == "move_follow" || w == "move_follow_turn" || w == "move_follow_fade" ||
+           w == "move_follow_head";
+}
+
+// head_view.txt's words for the follow. `bad` counts values not understood (the default kept).
+inline Settings Parse(const std::string& text, int* bad = nullptr) {
+    Settings s;
+    int wrong = 0;
+    std::vector<std::string> words;
+    std::string word;
+    bool comment = false;
+    const auto flush = [&] {
+        if (!word.empty()) words.push_back(word);
+        word.clear();
+    };
+    for (char ch : text.substr(0, 4096)) {
+        if (ch == '\n' || ch == '\r') {
+            comment = false;
+            flush();
+        } else if (comment) {
+        } else if (ch == '#') {
+            comment = true;
+            flush();
+        } else if (std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '.' ||
+                   ch == '-') {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        } else {
+            flush();
+        }
+    }
+    flush();
+    const auto onOff = [&](size_t i, bool* out) {
+        if (i < words.size() && (words[i] == "on" || words[i] == "off")) {
+            *out = words[i] == "on";
+        } else {
+            ++wrong;
+        }
+    };
+    for (size_t i = 0; i < words.size(); ++i) {
+        const std::string& w = words[i];
+        if (w == "move_follow") {
+            onOff(++i, &s.on);
+        } else if (w == "move_follow_fade") {
+            onOff(++i, &s.fade);
+        } else if (w == "move_follow_head") {
+            onOff(++i, &s.head);
+        } else if (w == "move_follow_turn") {
+            ++i;
+            char* end = nullptr;
+            const float v = i < words.size() ? std::strtof(words[i].c_str(), &end) : NAN;
+            if (end && *end == '\0' && v >= kMinTurnDeg && v <= kMaxTurnDeg) {
+                s.turnDeg = v;
+            } else {
+                ++wrong;
+            }
+        }
+    }
+    if (bad) *bad = wrong;
+    return s;
+}
+
+// The game's moves the view follows: the kills, where the game turns him to his victim. Not the
+// counters, the dodges, the standoff or Mushin (the mod's own strike).
+inline bool Follows(gamemove::Kind kind) {
+    switch (kind) {
+        case gamemove::Kind::Finisher:
+        case gamemove::Kind::Execution:
+        case gamemove::Kind::EndSuffering:
+        case gamemove::Kind::Assassination:
+        case gamemove::Kind::KageKubi:
+        case gamemove::Kind::TantoImpale:
+        case gamemove::Kind::Backstab:
+            return true;
+        default:
+            return false;
+    }
+}
+
+inline float Wrap(float radians) {
+    if (!std::isfinite(radians)) return 0.0f;
+    float r = std::fmod(radians + kPi, 2.0f * kPi);
+    if (r < 0.0f) r += 2.0f * kPi;
+    return r - kPi;
+}
+
+// What one image asks of the view.
+struct Step {
+    float snap = 0.0f;     // radians to add to the view's heading now (0: none)
+    bool started = false;  // a follow began this image
+    bool ended = false;    // and ended (the hand-back): stats() has its numbers
+};
+
+// One follow, for its END line.
+struct Stats {
+    uint64_t ms = 0;            // from the start to the hand-back
+    float turnedDeg = 0.0f;     // his turn at the end, from the start (signed)
+    float turnedNowDeg = 0.0f;  // his turn in the last image, from the start (signed)
+    float mostTurnDeg = 0.0f;   // the most he was turned from the start
+    int snaps = 0;
+    float snappedDeg = 0.0f;    // the view's turn in all (signed)
+    float mostLeftDeg = 0.0f;   // the most of his turn the view had not taken (before a snap)
+    float leftDeg = 0.0f;       // and at the hand-back
+    float mostEyeCm = 0.0f;     // the most the eye was from his head joint (NoteEye)
+    float startApartDeg = 0.0f; // his heading less the player's gaze at the start (signed)
+    float alignedDeg = 0.0f;    // the snap that aligned them at the start (0: none)
+    float mostLeadCm = 0.0f;    // the most the head lead moved the eye (NoteLead)
+    int images = 0;
+};
+
+class Follower {
+public:
+    // Each image. `moving`: one of the kill moves has his body now (Follows). `jinHeading`: his
+    // drawn heading (radians, the view's convention; NaN: not read this image). `dt` seconds since
+    // the last image, `now` ms. `gaze`: the player's view heading now (NaN: not known), used only
+    // at the start: `turnDeg` or more from his heading is aligned there by one snap.
+    Step Update(bool moving, float jinHeading, float dt, uint64_t now, const Settings& s,
+                float gaze = NAN) {
+        Step step;
+        if (!s.on) {
+            if (active_) End(now, &step);
+            return step;
+        }
+        if (!active_) {
+            if (!moving || !std::isfinite(jinHeading)) return step;
+            active_ = true;
+            step.started = true;
+            start_ = last_ = jinHeading;
+            applied_ = 0.0f;
+            startMs_ = now;
+            lastSnapMs_ = 0;
+            tailFrom_ = 0;
+            stats_ = Stats();
+            if (std::isfinite(gaze)) {
+                const float apart = Wrap(jinHeading - gaze);
+                stats_.startApartDeg = apart * kDeg;
+                const float threshold =
+                    std::fmax(kMinTurnDeg, std::fmin(kMaxTurnDeg, s.turnDeg)) / kDeg;
+                if (std::fabs(apart) >= threshold - 1.0e-5f) {
+                    step.snap = apart;  // the reference stays his heading: the turn since is followed
+                    lastSnapMs_ = now ? now : 1;
+                    stats_.alignedDeg = apart * kDeg;
+                    ++stats_.snaps;
+                    stats_.snappedDeg += apart * kDeg;
+                }
+            }
+        }
+        if (moving) {
+            tailFrom_ = 0;
+        } else if (tailFrom_ == 0) {
+            tailFrom_ = now ? now : 1;
+        }
+        ++stats_.images;
+        if (std::isfinite(jinHeading)) {
+            const float rate = dt > 0.0f ? std::fabs(Wrap(jinHeading - last_)) / dt : INFINITY;
+            last_ = jinHeading;
+            const float turned = Wrap(jinHeading - start_);
+            const float left = Wrap(turned - applied_);
+            stats_.turnedNowDeg = turned * kDeg;
+            stats_.mostTurnDeg = std::fmax(stats_.mostTurnDeg, std::fabs(turned) * kDeg);
+            stats_.mostLeftDeg = std::fmax(stats_.mostLeftDeg, std::fabs(left) * kDeg);
+            const float threshold = std::fmax(kMinTurnDeg, std::fmin(kMaxTurnDeg, s.turnDeg)) / kDeg;
+            const bool settled = rate * kDeg <= kSettledDegPerS;
+            const bool gap = lastSnapMs_ == 0 || now - lastSnapMs_ >= kGapMs;
+            if (std::fabs(left) >= threshold - 1.0e-5f && gap &&
+                (settled || std::fabs(left) >= 2.0f * threshold)) {
+                step.snap = left;
+                applied_ = Wrap(applied_ + left);
+                lastSnapMs_ = now ? now : 1;
+                ++stats_.snaps;
+                stats_.snappedDeg += left * kDeg;
+            }
+        }
+        if (tailFrom_ != 0 && now - tailFrom_ >= kTailMs) End(now, &step);
+        return step;
+    }
+
+    // The view's heading was set to face him (a recentre, a teleport, a return from a menu): it
+    // is followed from here.
+    void Rebase(float jinHeading) {
+        if (!active_ || !std::isfinite(jinHeading)) return;
+        start_ = last_ = jinHeading;
+        applied_ = 0.0f;
+    }
+
+    // The eye's distance from his head joint this image (cm), for the END line.
+    void NoteEye(float cm) {
+        if (active_ && std::isfinite(cm)) stats_.mostEyeCm = std::fmax(stats_.mostEyeCm, cm);
+    }
+    void NoteLead(float cm) {
+        if (active_ && std::isfinite(cm)) stats_.mostLeadCm = std::fmax(stats_.mostLeadCm, cm);
+    }
+
+    bool active() const { return active_; }
+    const Stats& stats() const { return stats_; }
+
+private:
+    void End(uint64_t now, Step* step) {
+        active_ = false;
+        step->ended = true;
+        stats_.ms = now >= startMs_ ? now - startMs_ : 0;
+        const float turned = Wrap(last_ - start_);
+        stats_.turnedDeg = turned * kDeg;
+        stats_.leftDeg = Wrap(turned - applied_) * kDeg;
+    }
+
+    bool active_ = false;
+    float start_ = 0.0f;    // his heading at the start (or the last rebase)
+    float last_ = 0.0f;     // his heading in the last image
+    float applied_ = 0.0f;  // the view's snaps since then
+    uint64_t startMs_ = 0;
+    uint64_t lastSnapMs_ = 0;
+    uint64_t tailFrom_ = 0;  // the move let go at (0: it holds)
+    Stats stats_;
+};
+
+// --- The head lead ---------------------------------------------------------------------------
+
+inline constexpr float kLeadInS = 0.15f;
+inline constexpr float kLeadOutS = 0.35f;
+inline constexpr float kLeadMostCm = 40.0f;
+
+// His head's motion from his neck base since the move began, for the eye. `head` and `neck` are
+// his head joint and neck base from his root (world axes, cm), `heading` his drawn heading. The
+// offset at the start is the reference (in his level frame, so his turn does not count); `out`
+// gets the change since, back in world axes, at most kLeadMostCm, by the ease. Out of the move the
+// last change is held while it eases out, then all is forgotten. Returns the eased length.
+class HeadLead {
+public:
+    float Update(bool following, const float head[3], const float neck[3], float heading,
+                 float dt, float out[3]) {
+        out[0] = out[1] = out[2] = 0.0f;
+        if (!(dt >= 0.0f) || dt > 0.5f) dt = 0.0f;
+        bool read = std::isfinite(heading);
+        for (int i = 0; i < 3 && read; ++i) {
+            read = std::isfinite(head[i]) && std::isfinite(neck[i]);
+        }
+        if (following && read) {
+            float rel[3];
+            const float c = std::cos(heading), sn = std::sin(heading);
+            const float w[3] = {head[0] - neck[0], head[1] - neck[1], head[2] - neck[2]};
+            rel[0] = w[0] * c + w[1] * sn;
+            rel[1] = -w[0] * sn + w[1] * c;
+            rel[2] = w[2];
+            if (!have_) {
+                for (int i = 0; i < 3; ++i) start_[i] = rel[i];
+                have_ = true;
+            }
+            float d[3] = {rel[0] - start_[0], rel[1] - start_[1], rel[2] - start_[2]};
+            const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (len > kLeadMostCm) {
+                for (float& v : d) v *= kLeadMostCm / len;
+            }
+            delta_[0] = d[0] * c - d[1] * sn;
+            delta_[1] = d[0] * sn + d[1] * c;
+            delta_[2] = d[2];
+        }
+        if (following && have_) {
+            t_ = std::fmin(1.0f, t_ + dt / kLeadInS);
+        } else {
+            t_ = std::fmax(0.0f, t_ - dt / kLeadOutS);
+            if (t_ <= 0.0f) have_ = false;
+        }
+        if (!have_ && t_ <= 0.0f) return 0.0f;
+        const float k = t_ * t_ * (3.0f - 2.0f * t_);
+        for (int i = 0; i < 3; ++i) out[i] = delta_[i] * k;
+        return std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
+    }
+    void Reset() {
+        have_ = false;
+        t_ = 0.0f;
+    }
+    bool busy() const { return have_ || t_ > 0.0f; }
+
+private:
+    bool have_ = false;
+    float start_[3] = {};
+    float delta_[3] = {};
+    float t_ = 0.0f;
+};
+
+}  // namespace tsv::movefollow

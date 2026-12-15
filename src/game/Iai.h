@@ -61,6 +61,13 @@
 //     "needs the dash (queued)" was read as the old word `dash`).
 //   - every draw that is not a flash logs the nearest living enemy's distance and angle.
 //
+// Detection and usability (2026-12-15, fix/iai-flash; docs/IAI-FLASH.md has the log's table). At
+// `speed 35` all 17 draws of 12-14 and 12-15 flashed, 11 of them empty (nobody near), and the far
+// ones needed only a 60-degree cone (19.5 m). Now: the blade out within `draw_time` (0.8 s) and
+// the hand at `speed` 35 (every logged draw passes; a slow one over 0.8 s is a plain draw); the enemy LOOKED AT (Choose: `cone` near,
+// narrowing to `far_cone` at `dash_reach`); a soft tick on the hilt when a draw would strike
+// (ReadyCue, `ready_tick`); one numbered log line per draw.
+//
 // Inside Mushin it is nothing of its own: the draw is its draw-cut, and the log says so. In a
 // challenge (Challenge.h, which replaced the scripted standoff on 2026-12-08) every draw or pull
 // is the challenge's flash, whatever its speed: the challenge sends this same own cut itself.
@@ -86,7 +93,11 @@ inline bool CounterMove(uint64_t key) { return key == kCounterMove || key == kCo
 // kStrikeHand); 51 logged Mushin draw-cuts were 302 to 1221 at their first image over 300 (median
 // 329, 90th percentile 597, bouts 105 to 225). 800 is a deliberate, snapping draw, not a casual one.
 // Bout 230 (rework 2): casual draws 30 to 252 cm/s, meant ones 411 to 794: 300 between them.
-inline constexpr float kSpeedDefault = 35.0f;  // owner 2026-12-08: "bring that all the way down" (was 300)
+// Owner 2026-12-08: "bring that all the way down" (was 300); bout 230's draws the owner wanted to
+// count left at 46 and 70. Kept on 2026-12-15 (fix/iai-flash): the logs of 12-14 and 12-15 had 17
+// draws, the six meant ones at 138 to 447 cm/s, the rest at 88 to 273; a slow draw is told apart by
+// its time instead (`draw_time`).
+inline constexpr float kSpeedDefault = 35.0f;
 inline constexpr float kSpeedLeast = 10.0f;
 inline constexpr float kSpeedMost = 4000.0f;
 // Degrees off the draw line (the scabbard's axis) the hand must move: a pull straight along it
@@ -125,6 +136,30 @@ inline constexpr uint64_t kCooldownDefaultMs = 0;  // none (2026-12-11: Ki is th
 inline constexpr uint64_t kCooldownMostMs = 120000;
 inline constexpr float kCostDefault = 0.0f;  // the game's Resolve unit; 0: free
 inline constexpr float kCostMost = 10.0f;
+// The draw's time (2026-12-15, `draw_time`): from the blade starting to slide out to it coming free,
+// real ms. Every draw of 12-14 and 12-15 took 93 to 536 ms (Sliding -> Held in the log; the meant
+// ones 93 to 321): a slow, deliberate draw over this long is a plain draw, the one way to draw the
+// katana with no flash (at `speed 35` every draw flashed). 0: any time.
+inline constexpr uint64_t kDrawMsDefault = 800;
+inline constexpr uint64_t kDrawMsLeast = 100;
+inline constexpr uint64_t kDrawMsMost = 3000;
+// The target's cone (2026-12-15): `cone` degrees either side of the gaze within `reach` (generous:
+// the 16:26:17 cut was on an enemy 0.9 m away 59 deg off it), then narrowing from `dash_cone` at
+// `reach` to `far_cone` at `dash_reach`, so a far enemy is one you look at (12-14 16:36:16: 19.5 m
+// at 15 deg; 12-15 09:06:18: 11.8 m at 29 deg).
+inline constexpr float kConeDefault = 60.0f;
+inline constexpr float kConeLeast = 20.0f;
+inline constexpr float kConeMost = 90.0f;
+inline constexpr float kFarConeDefault = 15.0f;
+inline constexpr float kFarConeLeast = 5.0f;
+inline constexpr float kFarConeMost = 90.0f;
+// The ready tick (2026-12-15, `ready_tick`): with the hand on the hilt of the sheathed katana, the
+// state is looked at this often, and a tick is felt as it becomes ready (a flash would strike
+// someone), no sooner than kReadyGapMs after the last one.
+inline constexpr uint64_t kReadyEveryMs = 200;
+inline constexpr uint64_t kReadyGapMs = 600;
+inline constexpr float kReadyTick = 0.2f;   // subtle (the flash's own pulse is 1.0)
+inline constexpr float kMissTick = 0.12f;   // `miss_pulse`: a draw that was not a flash
 // The window round the blade coming free (real ms).
 inline constexpr uint64_t kBeforeMs = 60;
 inline constexpr uint64_t kAfterMs = 150;
@@ -184,6 +219,11 @@ struct Settings {
     bool dash = true;               // "dash on|off": beyond `reach`, the dash and cut
     float dashReach = kDashReachDefault;  // "dash_reach <m>" (or "dash <m>")
     float dashCone = kDashConeDefault;    // "dash_cone <deg>": either side of the gaze
+    uint64_t drawMs = kDrawMsDefault;     // "draw_time <s>": the blade free this soon (0: any)
+    float cone = kConeDefault;            // "cone <deg>": within `reach`, either side of the gaze
+    float farCone = kFarConeDefault;      // "far_cone <deg>": at `dash_reach`
+    bool readyTick = true;                // "ready_tick on|off": the tick on the hilt when ready
+    bool missPulse = false;               // "miss_pulse on|off": a weak tick when not a flash
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
@@ -192,12 +232,15 @@ inline bool operator==(const Settings& a, const Settings& b) {
            a.strike == b.strike && a.keySet == b.keySet &&
            a.kill == b.kill && a.fallback == b.fallback && a.damage == b.damage &&
            a.probe == b.probe && a.removed == b.removed && a.badKey == b.badKey &&
-           a.dash == b.dash && a.dashReach == b.dashReach && a.dashCone == b.dashCone;
+           a.dash == b.dash && a.dashReach == b.dashReach && a.dashCone == b.dashCone &&
+           a.drawMs == b.drawMs && a.cone == b.cone && a.farCone == b.farCone &&
+           a.readyTick == b.readyTick && a.missPulse == b.missPulse;
 }
 
 // Words on any line: "off", "speed 300" (cm/s), "across 10" (deg), "reach 3" (m, 1 to 10),
 // "dash on|off", "dash_reach 8" (m, 2 to 20; "dash 8" too), "dash_cone 60" (deg, 10 to 90),
-// "strike own|dive|counter",
+// "strike own|dive|counter", "draw_time 0.45" (s, 0 any), "cone 60" (deg), "far_cone 15" (deg),
+// "ready_tick on|off", "miss_pulse on|off",
 // "cooldown 6" (s), "cost 1" (Resolve), "key C35806AF769BB7FF" (hex, not 0), "kill",
 // "fallback own|none", "damage 4" (the fallback hit, times the weapon's), "probe". A number out of
 // range leaves the default. The old words (hitch, slow, perfect, aim, strong, nodash) are
@@ -255,6 +298,31 @@ inline Settings Parse(bool exists, const std::string& text) {
         }
         if (w == "dash_cone") {
             if (number(kDashConeLeast, kDashConeMost)) s.dashCone = static_cast<float>(v);
+            continue;
+        }
+        if (w == "draw_time") {
+            if (next && mushin::Number(words[i + 1], &v)) {
+                ++i;
+                if (v == 0.0) {
+                    s.drawMs = 0;
+                } else if (v >= kDrawMsLeast / 1000.0 && v <= kDrawMsMost / 1000.0) {
+                    s.drawMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+                }
+            }
+            continue;
+        }
+        if (w == "cone") {
+            if (number(kConeLeast, kConeMost)) s.cone = static_cast<float>(v);
+            continue;
+        }
+        if (w == "far_cone") {
+            if (number(kFarConeLeast, kFarConeMost)) s.farCone = static_cast<float>(v);
+            continue;
+        }
+        if ((w == "ready_tick" || w == "miss_pulse") && next &&
+            (words[i + 1] == "on" || words[i + 1] == "off")) {
+            (w == "ready_tick" ? s.readyTick : s.missPulse) = words[i + 1] == "on";
+            ++i;
             continue;
         }
         bool old = false;
@@ -356,6 +424,7 @@ enum class Why : uint8_t {
     Straight,   // fast, but along the draw line (a pull, not a cut)
     LeftHand,   // the blade left the hand inside the window
     Untracked,  // the hand was not tracked round the exit
+    SlowDraw,   // the blade took longer than `draw_time` to come free (2026-12-15)
 };
 
 inline const char* WhyName(Why w) {
@@ -365,6 +434,7 @@ inline const char* WhyName(Why w) {
         case Why::Straight: return "pulled straight along the scabbard, not across";
         case Why::LeftHand: return "the blade left the hand";
         case Why::Untracked: return "the hand was not tracked";
+        case Why::SlowDraw: return "drawn too slowly (the blade took too long to clear the scabbard)";
     }
     return "?";
 }
@@ -376,6 +446,7 @@ struct ExitInput {
     bool known = false; // the hand's speed and the line are known this image
     float speed = 0.0f; // the drawing wrist against Jin, cm/s
     float across = 0.0f;  // AcrossDeg of its move
+    uint64_t pullMs = 0;  // with `freed`: ms from the blade starting to slide out (0: not known)
 };
 
 struct Exit {
@@ -385,6 +456,7 @@ struct Exit {
     float speed = 0.0f;   // the flash's image, or the fastest one
     float across = 0.0f;
     float bestAcross = 0.0f;  // not a flash: the most across of the images fast enough (or 0)
+    uint64_t pullMs = 0;      // the draw's time (ExitInput::pullMs at the blade coming free)
 };
 
 class ExitWatch {
@@ -398,6 +470,7 @@ public:
         if (in.freed) {
             open_ = true;
             openAt_ = in.now;
+            pullMs_ = in.pullMs;
             sawHand_ = false;
             peak_ = 0.0f;
             peakAcross_ = 0.0f;
@@ -410,6 +483,12 @@ public:
                 if (Qualifies(speed_[i], across_[i], s) && (best < 0 || speed_[i] > speed_[best])) {
                     best = i;
                 }
+            }
+            // 2026-12-15: a draw that took longer than `draw_time` to clear the scabbard is a
+            // plain draw, however fast its last moment.
+            if (s.drawMs && in.pullMs > s.drawMs) {
+                return Decide(false, Why::SlowDraw, best >= 0 ? speed_[best] : peak_,
+                              best >= 0 ? across_[best] : peakAcross_);
             }
             if (best >= 0) {
                 return Decide(true, Why::None, speed_[best], across_[best]);
@@ -477,6 +556,7 @@ private:
         e.speed = speed;
         e.across = across;
         e.bestAcross = fastAcross_;
+        e.pullMs = pullMs_;
         open_ = false;
         return e;
     }
@@ -487,6 +567,7 @@ private:
     int n_ = 0;
     bool open_ = false;
     uint64_t openAt_ = 0;
+    uint64_t pullMs_ = 0;
     bool sawHand_ = false;
     float peak_ = 0.0f;
     float peakAcross_ = 0.0f;
@@ -640,41 +721,77 @@ struct Choice {
     Reach reach = Reach::None;
     int pick = -1;
     float apart = 0.0f;  // cm on the ground
+    float aim = 0.0f;    // degrees off the gaze (0 with no gaze)
+    float cone = 0.0f;   // the cone at his distance (ConeAtDeg)
 };
 
-// The near cut first (PickTarget: `reach`, 45 degrees, one who is attacking first); else, with
-// `dash`, the nearest within `dashReach` and `dashCone`: a cut if he is within `reach` after all
-// (wider than 45 degrees), the dash beyond it.
+// The cone either side of the gaze at `cm` (2026-12-15): `cone` within `reach`; beyond it, from
+// `dash_cone` at `reach` to `far_cone` at `dash_reach`, in a straight line.
+inline float ConeAtDeg(float cm, const Settings& s) {
+    if (!(cm > s.reach)) return s.cone;
+    if (!(s.dashReach > s.reach)) return s.farCone;
+    float t = (cm - s.reach) / (s.dashReach - s.reach);
+    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+    return s.dashCone + (s.farCone - s.dashCone) * t;
+}
+
+// How well a foe fits the flash (lower is better): the share of his cone he is off the gaze, half
+// the share of the most distance he is away, less kAttackingBonus for one whose attack is coming
+// within `reach`. So the one looked at is taken before a nearer one at the cone's edge, and a near
+// attacker before a far one.
+inline constexpr float kDistanceWeight = 0.5f;
+inline constexpr float kAttackingBonus = 0.3f;
+
+// The flash's enemy (2026-12-15, by the gaze): every living foe within `reach` (or, with `dash`,
+// `dash_reach`) and inside the cone at his distance (ConeAtDeg); the best fit wins. Within `reach`
+// it is the cut where he stands, beyond it the dash. With no gaze known: the nearest within `reach`
+// any way, never a blind dash.
 inline Choice Choose(const Foe* foes, int n, bool headingKnown, float heading, const Settings& s) {
     Choice c;
-    float apart = 0.0f;
-    int pick = PickTarget(foes, n, headingKnown, heading, s.reach, &apart);
-    if (pick >= 0) {
-        c.reach = Reach::Cut;
-        c.pick = pick;
-        c.apart = apart;
-        return c;
-    }
-    if (!s.dash) return c;
-    // The nearest in the dash's cone: none of them attacking counts more (he is to be reached).
-    const float fx = std::cos(heading), fy = std::sin(heading);
-    const float cone = ConeCos(s.dashCone);
-    float best = 0.0f;
+    const float most = s.dash && s.dashReach > s.reach ? s.dashReach : s.reach;
+    float bestScore = 0.0f;
     for (int i = 0; i < n; ++i) {
         const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
-        if (!std::isfinite(cm) || cm > s.dashReach) continue;
-        if (headingKnown && cm > 1.0f && (foes[i].dx * fx + foes[i].dy * fy) / cm < cone) continue;
-        if (pick < 0 || cm < best) {
-            pick = i;
-            best = cm;
+        if (!std::isfinite(cm) || cm > most) continue;
+        if (!headingKnown && cm > s.reach) continue;
+        const float cone = ConeAtDeg(cm, s);
+        const float aim = AimDeg(foes[i].dx, foes[i].dy, headingKnown, heading);
+        if (headingKnown && cm > 1.0f && aim > cone) continue;
+        float score = (cone > 0.0f ? aim / cone : 0.0f) + kDistanceWeight * cm / most;
+        if (foes[i].attacking && cm <= s.reach) score -= kAttackingBonus;
+        if (c.pick < 0 || score < bestScore) {
+            c.pick = i;
+            c.apart = cm;
+            c.aim = aim;
+            c.cone = cone;
+            bestScore = score;
         }
     }
-    if (pick < 0) return c;
-    c.pick = pick;
-    c.apart = best;
-    c.reach = best <= s.reach ? Reach::Cut : Reach::Dash;
+    if (c.pick >= 0) c.reach = c.apart <= s.reach ? Reach::Cut : Reach::Dash;
     return c;
 }
+
+// The ready tick (2026-12-15): `ready` is whether a draw now would strike someone (the gates pass
+// and Choose finds him). True once as it becomes so while the hand is on the hilt, no sooner than
+// kReadyGapMs after the last tick; taking the hand off the hilt starts again.
+class ReadyCue {
+public:
+    bool Update(uint64_t now, bool onHilt, bool ready) {
+        if (!onHilt) {
+            was_ = false;
+            return false;
+        }
+        const bool rise = ready && !was_;
+        was_ = ready;
+        if (!rise || (lastAt_ && now < lastAt_ + kReadyGapMs)) return false;
+        lastAt_ = now ? now : 1;
+        return true;
+    }
+
+private:
+    bool was_ = false;
+    uint64_t lastAt_ = 0;
+};
 
 // The nearest of `foes` any way and at any distance (for the log of a draw that is not a flash),
 // -1 for none; `apart` cm and `aim` degrees off the gaze (0 with no gaze).

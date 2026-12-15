@@ -325,11 +325,12 @@ inline const std::vector<Choice>& FlatUiChoices() {
 // The words both "On" picks write after the mode: the set the owner tested in the headset on
 // 2026-12-14 ("looks good", "bake it in"; docs/NATIVE-STEREO.md "Defaults, 2026-12-14").
 // history_cut=none is game/SyncStereo.h's default, written out to be seen. Not in it:
-// shadow_probe (diagnostics only) and fog_composite (not headset-tested yet).
+// shadow_probe (diagnostics only) and fog_composite (not headset-tested yet). 2026-12-15 (owner:
+// "soft shadows looked better"): ss_shadows=0, the game's screen-space shadows off while pairs run.
 #define TSV_NATIVE_STEREO_WORDS                                                                        \
     "own_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\n" \
     "pace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\nlod_eye=right\nnoise_hold=1\n" \
-    "occlusion_off=0\nhistory_cut=none\nfade_keep=1\ntile_left=0\n"
+    "occlusion_off=0\nhistory_cut=none\nfade_keep=1\ntile_left=0\nss_shadows=0\n"
 
 // EXPERIMENTAL (the owner, 2026-12-12): a player's pick on the Graphics page (PlayerPickFiles),
 // marked with the test tube (U+1F9EA), with kNativeStereoNote under it.
@@ -476,7 +477,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"record_states.txt", DebugGroup::Combat, L"Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log"},
         {L"gadget_probe.txt", DebugGroup::Combat, L"Jin's quick-fire tool, his ammo counts, and every ammo launched near him"},
         {L"death_probe.txt", DebugGroup::Combat, L"Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall"},
-        {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole; nopoles: swords only)"},
+        {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole or a two-handed sword; nopoles: swords only; grip forward|reverse|auto: the grip a taken weapon comes in, forward by default)"},
         {L"standoff_probe.txt", DebugGroup::Combat, L"Standoff states, and Y and D-pad up as they go up (read when the game starts)"},
         // Enemy AI and directors
         {L"wave_trace.txt", DebugGroup::Enemies, L"The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot)"},
@@ -503,6 +504,8 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"debug_overlay.txt", DebugGroup::Rendering, L"The body's debug lines over the view in the headset"},
         {L"debug_panel.txt", DebugGroup::Rendering, L"A see-through panel lower left in the headset: the stereo (native pairs, alternating eyes, mono), frame generation, upscaling, the frame rates and a graph of frame times; words: on, off, hidden, left, right, low, high, alpha <0..1>, scale <x>, distance <m>; both stick clicks together (within 50 ms) show or hide it (xr/DebugPanelLayer.h)"},
         {L"fps_cap.txt", DebugGroup::Rendering, L"The game's frame-rate cap while the headset runs: on without the file, at the headset's rate (twice it with alternating eyes, 144 for 72 Hz); words: on, off, rate auto or <N> presents a second, backoff on|off (off by default: lowering the frame rate in the headset makes people sick, xr/FpsCap.h)"},
+        {L"controller_profiles.txt", DebugGroup::Markers, L"OpenXR bindings for every controller the runtime supports (Index, Vive, WMR, HP Reverb G2, Pico 4, simple, Steam Frame), Touch first; the word touch suggests Touch only; `xr controllers:` names the active one (xr/ControllerBindings.h, docs/STEAM-FRAME.md)"},
+        {L"headset_rate.txt", DebugGroup::Rendering, L"The headset's refresh rate asked of the runtime (XR_FB_display_refresh_rate), never one below its own: empty asks for the rate its frame period names when its refresh is below it; words: max, keep, or a rate in Hz; an `xr refresh: 10 s:` line names what holds the loop (xr/RefreshRate.h)"},
         {L"audio_probe.txt", DebugGroup::Rendering, L"The game's audio listener and the sounds around it, once a second (read when the game starts)"},
         {L"sound_probe.txt", DebugGroup::Rendering, L"The game's Wwise events, RTPCs and states around each slow motion (a perfect parry): the IDs for mushin_sound.txt and sound_block.txt, and each event the first time it plays (read when the game starts)"},
         {L"combat_fx_probe.txt", DebugGroup::Rendering, L"The picture around each fight's start and each L3, 1.5 s before to 2.5 s after, to combat_fx_probe_<n>.log: time scale, fight flag, census, fader, and the floats it finds rising with the fight (it looks through memory: a short bout only)"},
@@ -563,9 +566,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"perf_meter.txt",  // perf/game-thread: the word `off` stops the perf meter (PerfMeter.h); measures without it
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
-        L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray (HandInteract.h); probe logs them
+        L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray, touch, a hand in the water (HandInteract.h); probe logs them
+        L"walkup.txt",  // walk-up interactions: the bamboo strike by real cuts, the prompts' text-id table, the probe; bamboo repeat (dev) (Walkup.h)
         L"auto_traverse.txt",  // walking into a squeeze-through (or a crawl) takes it, on without it; off, probe (logs only), setstate, hide (AutoTraverse.h)
-        L"auto_interact.txt",  // the interaction system's rules per kind: horse, squeeze, crawl, door, loot, talk, prompt; walking in and the right trigger (Interaction.h, docs/INTERACTION.md)
+        L"auto_interact.txt",  // the interaction system's rules per kind: horse, squeeze, crawl, door, loot, talk, activity, prompt; walking in and the right trigger (Interaction.h, docs/INTERACTION.md)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
         L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)
@@ -597,7 +601,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // off, probe, radius <cm>; Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6).
         L"head_view.txt",
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
-        L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
+        L"cutscene_hold.txt", L"dxbc_shaders.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
         L"enemy_block_anim.txt",  // a guarded swing plays his own block, on without it (EnemyReaction.h)
         L"kage_kill_anim.txt",  // Kage-Kubi's cut plays his own Kill reaction, off without it
@@ -672,9 +676,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Kage-Kubi, the tanto's blink and cut: on with no file, "off" or its numbers (range,
         // cooldown, cost, fade, the smoke's) in it (docs/KAGE-KUBI.md).
         L"kage_kubi.txt",
-        // The Iai Flash, a fast draw across the draw line asks the game's parry counter: on with
-        // no file, "off" or its words (speed, across, reach, cooldown, cost, key, kill, fallback,
-        // damage, probe) in it (docs/IAI-FLASH.md).
+        // The Iai Flash, a quick draw from the scabbard cuts the enemy looked at: on with no file,
+        // "off" or its words (speed, draw_time, cone, far_cone, ready_tick, miss_pulse, across,
+        // reach, dash, dash_reach, dash_cone, cooldown, cost, strike, key, kill, fallback, damage,
+        // probe) in it (docs/IAI-FLASH.md).
         L"iai.txt",
         // Chi-Homura, the blade's life-stealing fire: on with no file, "off", its numbers, the
         // effects' IDs, `probe`, `list` and `cycle` in it (docs/CHI-HOMURA.md).
@@ -683,18 +688,27 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // through the game's displacement map: on with no file, "off", `probe`, `body <cm>`,
         // `hands <cm>`, `strength <x>`, `effect <hex|name>` (the psys) in it (docs/GRASS-TOUCH.md).
         L"grass_touch.txt",
-        // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
-        // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
-        // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md); and the moves
+        // The VR controllers go into the game's own pad object, no virtual gamepad and no driver
+        // (the default from 2026-12-15): `vigem` (or `vigem on`) asks for the legacy virtual pad
+        // through ViGEmBus instead, `vigem off` or no word keeps the game's own pad; `direct` (the
+        // old word, now the default anyway), `ignore_blocked`, `raw_sticks` (xr/PadInject.h, xr/InputPath.h,
+        // docs/OPENXR-ONLY.md "Re-audit 2026-12-15"); and the moves
         // asked of the game by key, on with no word: `horse_call_direct`, `heal_direct`,
         // `assassinate_direct`, `mount_direct` on|off (game/DirectAsk.h, docs/OPENXR-ONLY.md step 3), and the
         // mod's own X and Y: `finisher_direct`, `counter_direct`, `dodge_counter_direct`,
         // `execution_direct`, `end_suffering_direct`, `mushin_x_direct`, `heavy_direct` (step 4);
-        // the game's block and parry: `block_direct` (step 5, game/DirectBlock.h).
+        // the game's block and parry: `block_direct` (step 5, game/DirectBlock.h); the crouch
+        // asked of the game's own toggle: `crouch_direct` (step 1, xr/PadInject.h CrouchAsk); the
+        // intent layer (step 6, xr/Intents.h): `intents`, `input_edges`, `crouch_putaway`,
+        // `xy_keep`, `crouch_fast`, `focus_on_input`.
         L"vr_input.txt",
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
         L"occupation_dump.txt", L"crunch_occupy.txt",
+        // Every fast-travel location shown discovered on the map for the session, at runtime only
+        // (the save's task graph is handed the real values; the save folder is backed up first);
+        // dry, kinds <Kind...>, skip <Kind...>, off (FastTravelUnlock.h, docs/FAST-TRAVEL-UNLOCK.md).
+        L"unlock_fast_travel.txt",
         // The fortress loop's first slice (Fortress.h, docs/FORTRESS.md): the fortresses near
         // Jin and their garrisons logged (probe, or an empty file), and the counter-attack on a
         // fortress just liberated (counter).
@@ -716,6 +730,13 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // restored (villagers, then shops; Komatsu and Azamo); in the shipped defaults. Words: off,
         // probe, no_restore, no_fortify, no_death, no_cleared, people/shops/grow/oni/wave/range/...
         L"fortress_react.txt",
+        // The quest book (QuestBook.h, docs/QUEST-ACTS-RESEARCH.md): raids and dug-in places as
+        // quests, the mod's own war phase (tsushimavr_quests.ini beside the mod's saves), one voice
+        // for their banners, the war table's "Tales"; in the shipped defaults. Words: on, off,
+        // alert/no_alert, journal/no_journal, banner/no_banner (the game's own banner with our text),
+        // banner_tale (dev), pin/no_pin (the guiding wind at the picked quest), probe (dev: the
+        // game's text ids), hud, map (second step).
+        L"quests.txt",
         // Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md): enemies drop kunai and
         // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
         // to tsushimavr_gear.json: on with no file, "off", "probe" (the game's augments, read only).
@@ -883,7 +904,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"recoil.txt", Kind::On, L"Blocks push the blade and hand back by the enemy's weapon", 0, {}, {}, {}, Rule::None, true, true},
         // Owner, 2026-12-03: six melee enemies may swing at once (the game's cap is 1), and the
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
-        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 4\n"},
+        // Owner, 2026-12-15: "attack you 33% more concurrently": at once 6 -> 8, the melee
+        // budget 8 -> 11 and the crowd 8 -> 11 (x1.33, so the wave has the attackers for it).
+        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 8 swinging together, melee budget 11, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "11 8 0 1 11 3 8 4\n"},
         {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, groups tripled", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet
         // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
@@ -897,7 +920,7 @@ inline const std::vector<Setting>& Settings() {
         // The challenge (docs/CHALLENGE.md), which replaced the scripted standoff (standoffs.txt,
         // retired 2026-12-08, owner bout 232). On by default (the owner's rule of 2026-12-03:
         // every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time)", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to send the enemies in front at you; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time)", 0, {}, {}, {}, Rule::None, false, true},
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
@@ -917,6 +940,9 @@ inline const std::vector<Setting>& Settings() {
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
+        // The guard rework (2026-12-15; EnemyGuard.h, docs/ENEMY-DEFEND.md): `ai` makes the
+        // enemy's own raised guard stop the blade where the blade meets it; no forced pose.
+        {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "ai\n"},
         // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
         {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
@@ -925,7 +951,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"fake_attack.txt", Kind::On, L"Enemies react to VR swings as to Jin's own attacks", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_guard.txt", Kind::On, L"Enemies take VR swings in their paired reactions (guard, stagger)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_events.txt", Kind::On, L"Enemies answer the end of each VR swing (they may raise their guard)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0)", 0, {}, {}, {}, Rule::None, true, true, "1 1200 0\n"},
+        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0)", 0, {}, {}, {}, Rule::None, true, true, "1 900 0\n"},
         {Tab::Combat, L"window_sparks.txt", Kind::On, L"Sparks in the game's window too (for recordings)", 0, {}, {}, {}, Rule::None, true, false},
         // The owner's view (2026-12-03, the alpha's settings are the owner's own): the head
         // anchor's fallback (where the view goes from the game's chase camera when Jin cannot
@@ -1046,6 +1072,9 @@ inline const std::vector<Setting>& Settings() {
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
         {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
         {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},
+        // vr_ui.txt (xr/VrUi.h, docs/VR-UI-REWORK.md; the owner, 2026-12-15: "UI rework to make it
+        // good in VR"): shipped present (core/ShippedDefaults.h).
+        {Tab::Picture, L"vr_ui.txt", Kind::On, L"The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD a dashboard under the horizon that holds still in a fight, the banners 1.1 m away in the menus' look; a sharper HUD (the game's own size, with mipmaps); the controls guide 1.1 m away; the in-game menu glides round; the subtitles on their own, 15 degrees under the horizon; the prompt line in VR words; words: follow body|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style shared|old, hud_texture sharp|old, guide_distance, menu_glide, subtitles own|row, subtitle_pitch, subtitle_turn, prompts vr|game", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.
@@ -1375,6 +1404,11 @@ inline std::string ModSettingsDoc() {
         "the folder or the switch, and lists them in `tsushimavr_shipped.txt`. A file you change or delete\n"
         "stays as you left it. The **Shipped** column below gives the text the mod writes; `-` means it\n"
         "ships no file (the default is the feature's own).\n\n"
+        "After an update, a file that is still exactly an older version's shipped text is replaced by\n"
+        "today's; one with only your values changed keeps them and gets today's new words at its end.\n"
+        "The old file is kept as `<name>.bak-<date>`, the log says so in one line, and\n"
+        "`tsushimavr_migrated.txt` records it. Any other text, a `.off` file and `save.txt` are left alone\n"
+        "(`src/core/SwitchMigrate.h`).\n\n"
         "To undo every change: uninstall from the launcher (Help) and install again; the uninstaller\n"
         "removes all of these files.\n";
     for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {
@@ -1775,8 +1809,13 @@ inline std::string NativeUpscaleText(bool native, bool fsr, const std::string& c
     if (!native) return perEye ? std::string("sharpen 0.6\n") : std::string();
     if (!fsr || perEye) return std::string();
     const float sharpen = s.mode == tsv::upscale::Mode::Fsr ? s.sharpen : kNativeFsrSharpen;
-    char text[64];
-    std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g\n", static_cast<double>(sharpen));
+    char text[96];
+    if (s.mode == tsv::upscale::Mode::Fsr && s.gameSharpen >= 0.0f) {  // the player's game_sharpen kept
+        std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g game_sharpen %g\n", static_cast<double>(sharpen),
+                      static_cast<double>(s.gameSharpen));
+    } else {
+        std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g\n", static_cast<double>(sharpen));
+    }
     return text;
 }
 
@@ -1981,6 +2020,12 @@ inline const std::vector<const wchar_t*>& GraphicsKeys() {
 
 using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 
+// The game's AmbientOcclusionQuality: 0 none, 1-2 SSAO, 3 XeGTAO, 4 HBAO+ (docs/NATIVE-STEREO.md).
+// The owner (2026-12-15): never SSAO or SSAO+ for the grass's soft shadows: HBAO+, XeGTAO or none.
+// SSAO keeps a history across frames, which flickers the grass's soft shadows in native stereo.
+inline constexpr uint32_t kAoHbaoPlus = 4;
+inline bool AoIsSsao(uint32_t ao) { return ao == 1 || ao == 2; }
+
 // What to write for a profile (not for `own`, which puts the kept values back). In VR,
 // dynamic resolution and frame generation are always off: one blurs the picture in the
 // headset, and the other makes frames that the mod cannot pair. On an NVIDIA card, VR also
@@ -2000,7 +2045,9 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrA
     v.push_back({L"AA", p.aa});
     // game-fg: in VR the game's frame generation only where the mod runs it per eye; DLSS's never.
     const bool frameGen = vr ? p.frameGen && gameFgPerEye : p.frameGen;
-    v.push_back({L"FrameGen", frameGen ? 1u : 0u});
+    // 2026-12-15 (owner): in VR, where the mod runs the game's frame generation per eye, the player
+    // picks it in the game's own menu: the launcher does not write FrameGen at all (no box in VR).
+    if (!(vr && gameFgPerEye)) v.push_back({L"FrameGen", frameGen ? 1u : 0u});
     v.push_back({L"DLSSG", !vr && frameGen && p.upscaler == 1 ? 1u : 0u});
     if (vr) {
         v.push_back({L"DynamicResolutionTargetFPS", 0});
@@ -2016,7 +2063,7 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrA
         const bool light = p.quality == Quality::Lighter;
         const Values preset = {
             {L"TextureQuality", 3}, {L"TextureFiltering", 3},
-            {L"ShadowQuality", light ? 2u : 3u}, {L"AmbientOcclusionQuality", 2},
+            {L"ShadowQuality", light ? 2u : 3u}, {L"AmbientOcclusionQuality", kAoHbaoPlus},
             {L"LevelOfDetail", 3}, {L"TerrainDetail", 2}, {L"HairQuality", 4},
             {L"ScreenSpaceReflections", light ? 1u : 3u},
             {L"ParticleLighting", light ? 1u : 3u},
@@ -2232,7 +2279,7 @@ inline std::vector<PlannedValue> PlanGraphics(const GraphicsInputs& in) {
             put(name, value, vr ? GraphicsSource::KeptAsSet : GraphicsSource::Original);
         }
     } else {
-        for (const auto& [name, value] : GraphicsValues(in.profile, vr, in.nvidia, VrAa::Keep)) {
+        for (const auto& [name, value] : GraphicsValues(in.profile, vr, in.nvidia, VrAa::Keep, in.gameFgPerEye)) {
             put(name, value, GraphicsSource::Profile);
         }
     }
@@ -2257,6 +2304,16 @@ inline std::vector<PlannedValue> PlanGraphics(const GraphicsInputs& in) {
             put(key, 0, GraphicsSource::VrNeeds);
         }
         if (in.nvidia) put(L"ReflexMode", 0, GraphicsSource::VrNeeds);
+        // No SSAO in VR (kAoHbaoPlus): SSAO or SSAO+, from the pick or set in the game, becomes HBAO+.
+        {
+            uint32_t ao = 0;
+            bool planned = false;
+            for (const PlannedValue& p : plan) {
+                if (std::wcscmp(p.key, L"AmbientOcclusionQuality") == 0) { ao = p.value; planned = true; }
+            }
+            if (!planned) planned = find(in.current, L"AmbientOcclusionQuality", &ao);
+            if (planned && AoIsSsao(ao)) put(L"AmbientOcclusionQuality", kAoHbaoPlus, GraphicsSource::VrNeeds);
+        }
         // The VR upscaling, over the values so far (Smaa keeps an AA that is off).
         Values values;
         for (const PlannedValue& p : plan) values.push_back({p.key, p.value});
@@ -2475,7 +2532,8 @@ struct Facts {
     std::wstring buildLabel;  // the supported version, as the player sees it
     bool mod = false;         // tsushimavr.asi
     std::wstring loader;      // the ASI loader's file name, or empty
-    bool vigem = false;
+    bool vigem = false;       // ViGEmBus installed (legacy)
+    bool vigemAsked = false;  // vr_input.txt asks for the legacy virtual pad (`vigem`)
     bool vcRuntime = false;
     size_t runtimes = 0;          // OpenXR runtimes installed
     std::wstring activeRuntime;   // Windows' active one, as a name
@@ -2554,9 +2612,17 @@ inline std::vector<StatusCheck> Checks(const Facts& f) {
                       ? StatusCheck{Level::Ok, L"Loader", f.loader, Fix::None, true}
                       : StatusCheck{Level::Problem, L"Loader", L"Missing",
                               install, true});
-    out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed", Fix::None, true}
-                          : StatusCheck{Level::Problem, L"ViGEmBus", L"Missing",
-                                  Fix::GetVigem, true});
+    // ViGEmBus is legacy (2026-12-15): the VR controllers go into the game's own pad object, no
+    // driver. Never needed; a note only when vr_input.txt asks for the virtual pad (`vigem`).
+    if (f.vigemAsked) {
+        out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed (vr_input.txt vigem, legacy)",
+                                            Fix::None, false}
+                              : StatusCheck{Level::Note, L"ViGEmBus",
+                                            L"Missing: vr_input.txt asks vigem (legacy); the game's own pad is used",
+                                            Fix::GetVigem, false});
+    } else {
+        out.push_back({Level::Ok, L"Controllers", L"The game's own pad, no driver needed", Fix::None, false});
+    }
     // No Visual C++ runtime check: the mod and the launcher carry their own (static) since
     // 2026-12-02 ("drop the VC++ runtime").
     if (f.runtimes == 0) {

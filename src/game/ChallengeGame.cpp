@@ -81,6 +81,12 @@ void LogSettings(const Settings& s, bool exists) {
     } else {
         std::snprintf(slowText, sizeof(slowText), "no slow motion");
     }
+    Log("%s: the start gesture: the left grip on the scabbard and the left thumb resting %.2f s "
+        "(the katana in its scabbard; %s %.2f s), a lift or a lost hold up to %.2f s forgiven; "
+        "a firm buzz when it begins, a short weak one when it is refused (each refusal logged)",
+        kName, s.restMs / 1000.0,
+        s.sheathed ? "never drawn (`sheathed`), so not" : "or drawn in the hand, resting",
+        (s.restMs > kDrawnBeatMs ? s.restMs : kDrawnBeatMs) / 1000.0, s.graceMs / 1000.0);
     Log("%s: challenge.txt%s: ON: the left thumb on the thumb rest for a beat (the scabbard held, "
         "the katana in it)%s alerts the enemies within %.0f m, those in front first (their "
         "encounters' alarm, the game's own), who come at Jin and fight; until the fight is over "
@@ -240,7 +246,7 @@ Settings Current() {
     return g_settings;
 }
 
-bool ThumbRest(bool scabbard, bool stored, bool click) {
+bool ThumbRest(const Gesture& g) {
     const Settings s = Current();
     if (!s.on) {
         g_beat = RestBeat();
@@ -248,25 +254,43 @@ bool ThumbRest(bool scabbard, bool stored, bool click) {
     }
     RestInput rest;
     rest.now = GetTickCount64();
-    rest.scabbard = scabbard;
-    rest.stored = stored;
-    rest.click = click;
+    rest.scabbard = g.scabbard;
+    rest.stored = g.stored;
+    rest.drawn = g.drawn;
+    rest.gone = g.gone;
+    rest.grip = g.grip;
+    rest.reach = g.reach;
+    rest.click = g.click;
     rest.stickOnly = s.stick;
+    rest.sheathedOnly = s.sheathed;
+    rest.beatMs = s.restMs;
+    rest.graceMs = s.graceMs;
     xr::LeftThumbSensors(&rest.rest, &rest.stickTouch, &rest.stick);
     xr::LeftThumbSense(&rest.thumb, &rest.onStick);
     const RestOutput beat = g_beat.Update(rest);
+    if (beat.refuse != Refuse::None) {
+        // One line a near miss, and a short weak buzz (fix/challenge-gesture2: the refusals
+        // were silent, so a gesture that did nothing told nobody why).
+        xr::CuePulse(0.3f, 50);
+        Log("%s: the gesture REFUSED after %.2f s of %s (%s, the left hand %.0f cm from the "
+            "scabbard's hold): %s",
+            kName, beat.heldMs / 1000.0, ThumbByName(beat.by), KatanaName(beat.katana), g.reach,
+            RefuseName(beat.refuse));
+    }
     if (!beat.fire) {
         return false;
     }
     g_beat.Spend();  // one ask a hold: the thumb is lifted before the next
     // The training yard (PracticeYardGame.h): no challenge while it runs (the dummies are held).
     if (practiceyard::Running()) {
-        Log("%s: the thumb-rest gesture (%s), but the training yard runs: no challenge there", kName,
-            ThumbByName(beat.by));
+        xr::CuePulse(0.3f, 50);
+        Log("%s: the thumb-rest gesture (%s), but the training yard runs: REFUSED, no challenge "
+            "there", kName, ThumbByName(beat.by));
         return false;
     }
     g_trigger = true;
-    Log("%s: the thumb-rest gesture (%s)", kName, ThumbByName(beat.by));
+    Log("%s: the thumb-rest gesture (%s, %.2f s, %s, %d short lift(s) forgiven)", kName,
+        ThumbByName(beat.by), beat.heldMs / 1000.0, KatanaName(beat.katana), beat.forgiven);
     return true;
 }
 
@@ -346,7 +370,7 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
                     }
                     g_alertWaiting = true;
                 }
-                xr::CuePulse(0.6f, 120);
+                xr::CuePulse(0.8f, 180);  // firm, both hands: it began
                 char sources[256];
                 SourcesText(nearby, sources, sizeof(sources));
                 Log("%s: START (%s)", kName, sources);
@@ -361,7 +385,7 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
                 break;
             }
             case Event::NoFoes: {
-                xr::CuePulse(0.25f, 400);  // a long, weak buzz: no challenge
+                xr::CuePulse(0.3f, 50);  // short and weak: refused
                 char sources[256];
                 SourcesText(nearby, sources, sizeof(sources));
                 Log("%s: the gesture, but no enemy within %.0f m%s (%d near in all, %d in "
@@ -398,8 +422,10 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
                 // 3.5 m away from where Jin stood; the first flash should fly him in like the
                 // chain does. Past kFirstDashCm (and within the dash's reach) the first flash is
                 // the chain's own dash and cut; closer, Iai's cut as before.
-                constexpr float kFirstDashCm = 200.0f;
-                if (first && apart > kFirstDashCm && apart <= s.dash) {
+                // 2026-12-15 (fix/iai-flash): up to the dash's most (20 m), not the chain's `dash`
+                // (8 m): 08:58:16 cut an Oni 17.5 m away from where Jin stood.
+                constexpr float kFirstNearCm = 200.0f;
+                if (first && apart > kFirstNearCm && apart <= challenge::kFirstDashCm) {
                     realhit::AskChainDash(out.target, s.sure);
                     Log("%s: the first flash: %.1f m away, so Jin dashes in (the chain's dash and cut)",
                         kName, apart / 100.0f);

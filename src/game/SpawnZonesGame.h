@@ -19,6 +19,11 @@ namespace tsv::spawnzones {
 // facing is added to zones.txt at the next image, as Ctrl+F7 does. Any thread.
 void AskMark();
 
+// fortress_react.txt `dead` (FortressReactGame.cpp, its file read): the bodies wanted round each
+// stronghold (fortify level 3), the battlefield dead (SpawnZones.h BattlefieldSpots); 0 none. Any
+// thread.
+void SetBattlefieldDead(int bodies);
+
 // The feature table's row (src/feature/Features.cpp): the hooks' install, zones.txt's read and
 // the book's files (control thread), every image (the game's thread).
 feature::Feature& TableRow();

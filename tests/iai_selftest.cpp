@@ -529,9 +529,11 @@ void TestDash() {
     two[1].dx = 450.0f;
     c = Choose(two, 2, true, 0.0f, s);
     Check("dash: the nearest in the cone", c.reach == Reach::Dash && c.pick == 1);
-    // No gaze: any way.
+    // No gaze (2026-12-15): any way within `reach` only, never a blind dash.
     c = Choose(foes + 2, 1, false, 0.0f, s);
-    Check("dash: no gaze, any way", c.reach == Reach::Dash && c.pick == 0);
+    Check("dash: no gaze, 4 m to the side: no blind dash", c.reach == Reach::None);
+    c = Choose(foes, 1, false, 0.0f, s);
+    Check("dash: no gaze, within reach: the cut", c.reach == Reach::Cut && c.pick == 0);
     // A NaN foe is left out.
     Foe bad[2];
     bad[0].dx = std::nanf("");
@@ -563,6 +565,169 @@ void TestDash() {
     Check("dash: names", std::strcmp(ReachName(Reach::Cut), "the own cut where he stands") == 0);
 }
 
+// 2026-12-15 (fix/iai-flash): the logged draws of 12-14 and 12-15 replayed.
+struct LoggedDraw {
+    const char* at;
+    float speed;     // exit cm/s
+    float across;    // deg
+    uint64_t pullMs; // Sliding -> Held in the log
+    bool flash;      // what it should be now
+};
+
+Exit Replay(const LoggedDraw& d, const Settings& s) {
+    ExitWatch w;
+    ExitInput e;
+    e.known = true;
+    e.held = true;
+    e.speed = d.speed;
+    e.across = d.across;
+    // The hand at its exit speed for the images just before the blade is free.
+    for (uint64_t t = 1000; t < 1050; t += 11) {
+        e.now = t;
+        w.Update(e, s);
+    }
+    e.now = 1050;
+    e.freed = true;
+    e.pullMs = d.pullMs;
+    Exit x = w.Update(e, s);
+    e.freed = false;
+    for (uint64_t t = 1061; t <= 1300 && !x.decided; t += 11) {
+        e.now = t;
+        e.speed = d.speed * 0.5f;
+        x = w.Update(e, s);
+    }
+    return x;
+}
+
+void TestLoggedDraws() {
+    const Settings s = Parse(false, "");
+    Check("gesture: the defaults", Near(s.speed, 35.0f) && s.drawMs == 800 && Near(s.cone, 60.0f) &&
+                                       Near(s.farCone, 15.0f) && s.readyTick && !s.missPulse);
+    const LoggedDraw draws[] = {
+        // With an enemy to cut: every one a flash.
+        {"12-15 09:06:18 reverse, 11.8 m", 138.0f, 48.0f, 256, true},
+        {"12-15 07:51:42 8.5 m", 221.0f, 40.0f, 234, true},
+        {"12-14 16:26:17 0.9 m", 240.0f, 86.0f, 166, true},
+        {"12-14 16:36:16 19.5 m", 194.0f, 33.0f, 321, true},
+        {"12-14 15:09:40 9.4 m", 447.0f, 29.0f, 93, true},
+        {"12-14 15:10:59 2.5 m", 357.0f, 82.0f, 163, true},
+        // Nobody near: each flashes too (empty: the glint and the pulse).
+        {"12-15 08:57:53", 259.0f, 30.0f, 220, true},
+        {"12-15 09:03:45", 273.0f, 23.0f, 286, true},
+        {"12-15 08:25:17", 177.0f, 52.0f, 265, true},
+        {"12-15 08:27:15", 249.0f, 35.0f, 239, true},
+        {"12-15 08:05:00", 182.0f, 27.0f, 260, true},
+        {"12-15 07:50:03 (88 cm/s)", 88.0f, 29.0f, 351, true},
+        {"12-14 16:39:45 (536 ms)", 161.0f, 43.0f, 536, true},
+        {"12-14 16:37:38", 157.0f, 52.0f, 277, true},
+        {"12-14 15:09:29", 200.0f, 28.0f, 235, true},
+        {"12-14 15:10:40 (468 ms)", 181.0f, 61.0f, 468, true},
+        // A slow, deliberate draw (over 0.8 s): the way to draw with no flash.
+        {"a slow draw, 1.1 s", 161.0f, 43.0f, 1100, false},
+        // A near-still hand (bout 230's casual 5 to 30 cm/s).
+        {"a near-still hand", 20.0f, 43.0f, 300, false},
+        {"12-14 15:11:45", 153.0f, 27.0f, 251, true},
+    };
+    char name[128];
+    for (const LoggedDraw& d : draws) {
+        const Exit x = Replay(d, s);
+        std::snprintf(name, sizeof(name), "gesture: %s is %s", d.at, d.flash ? "a flash" : "not");
+        Check(name, x.decided && x.flash == d.flash);
+    }
+    Check("gesture: too slow says so", Replay(draws[17], s).why == Why::Slow);
+    const Exit slow = Replay(draws[16], s);
+    Check("gesture: drawn too slowly says so, with its time",
+          slow.why == Why::SlowDraw && slow.pullMs == 1100 && Near(slow.speed, 161.0f));
+    // `draw_time 0`: any time; `draw_time 0.45` and `speed 100`: stricter.
+    Check("gesture: draw_time 0 takes the slow draw", Replay(draws[16], Parse(true, "draw_time 0")).flash);
+    Check("gesture: draw_time 0.45 refuses the 536 ms draw",
+          !Replay(draws[12], Parse(true, "draw_time 0.45")).flash);
+    Check("gesture: speed 100 refuses the 88", !Replay(draws[11], Parse(true, "speed 100")).flash);
+    // An unknown draw time (0) is never refused for it.
+    LoggedDraw unknown = draws[0];
+    unknown.pullMs = 0;
+    Check("gesture: no draw time known: the speed alone", Replay(unknown, s).flash);
+    Check("gesture: words",
+          Parse(true, "draw_time 0.3").drawMs == 300 && Parse(true, "draw_time 0").drawMs == 0 &&
+              Parse(true, "draw_time 9").drawMs == 800 && Parse(true, "draw_time 0.05").drawMs == 800 &&
+              Near(Parse(true, "cone 75").cone, 75.0f) && Near(Parse(true, "cone 10").cone, 60.0f) &&
+              Near(Parse(true, "far_cone 25").farCone, 25.0f) &&
+              !Parse(true, "ready_tick off").readyTick && Parse(true, "miss_pulse on").missPulse &&
+              !(Parse(true, "cone 70") == Parse(true, "")) &&
+              !(Parse(true, "miss_pulse on") == Parse(true, "")));
+    Check("gesture: the names", std::strcmp(WhyName(Why::SlowDraw), "?") != 0);
+}
+
+Foe At(float m, float deg, bool attacking = false) {
+    Foe f;
+    f.dx = m * 100.0f * std::cos(deg / 57.2957795f);
+    f.dy = m * 100.0f * std::sin(deg / 57.2957795f);
+    f.attacking = attacking;
+    return f;
+}
+
+void TestLookedAt() {
+    const Settings s = Parse(false, "");
+    const Settings live = Parse(true, "reach 4\ndash_reach 20\ncooldown 0\n");  // the live iai.txt
+    Check("cone: near, the dash's edge, the far end",
+          Near(ConeAtDeg(100.0f, s), 60.0f) && Near(ConeAtDeg(300.0f, s), 60.0f) &&
+              Near(ConeAtDeg(800.0f, s), 15.0f) && Near(ConeAtDeg(550.0f, s), 37.5f) &&
+              Near(ConeAtDeg(2000.0f, live), 15.0f));
+    // The logged flashes, each alone, with the live iai.txt: all still taken.
+    struct Case { const char* at; float m, deg; bool attacking; Reach want; };
+    const Case cases[] = {
+        {"12-14 16:26:17 0.9 m 59 deg", 0.9f, 59.0f, false, Reach::Cut},
+        {"12-14 15:10:59 2.5 m 35 deg", 2.5f, 35.0f, true, Reach::Cut},
+        {"12-14 15:09:40 9.4 m 3 deg", 9.4f, 3.0f, false, Reach::Dash},
+        {"12-15 07:51:42 8.5 m 20 deg", 8.5f, 20.0f, true, Reach::Dash},
+        {"12-15 09:06:18 11.8 m 29 deg", 11.8f, 29.0f, false, Reach::Dash},
+        {"12-14 16:36:16 19.5 m 15 deg", 19.5f, 15.0f, false, Reach::Dash},
+        // Not looked at: no longer taken.
+        {"19.5 m 25 deg", 19.5f, 25.0f, false, Reach::None},
+        {"12 m 45 deg", 12.0f, 45.0f, false, Reach::None},
+        {"6 m 55 deg", 6.0f, 55.0f, false, Reach::None},
+        {"3 m 70 deg", 3.0f, 70.0f, false, Reach::None},
+    };
+    char name[128];
+    for (const Case& k : cases) {
+        const Foe f = At(k.m, k.deg, k.attacking);
+        const Choice c = Choose(&f, 1, true, 0.0f, live);
+        std::snprintf(name, sizeof(name), "looked at: %s", k.at);
+        Check(name, c.reach == k.want && (k.want == Reach::None || c.pick == 0));
+    }
+    // The defaults reach 8 m for the dash.
+    const Foe far = At(9.4f, 3.0f);
+    Check("looked at: defaults: 9.4 m is beyond the dash", Choose(&far, 1, true, 0.0f, s).reach == Reach::None);
+    // The one looked at before a nearer one at the cone's edge.
+    Foe two[2] = {At(1.5f, 40.0f), At(6.0f, 2.0f)};
+    Choice c = Choose(two, 2, true, 0.0f, s);
+    Check("looked at: 6 m straight ahead before 1.5 m at 40 deg", c.pick == 1 && c.reach == Reach::Dash &&
+                                                                 Near(c.aim, 2.0f, 0.1f));
+    // A near attacker before a near one looked at a little better.
+    Foe pair[2] = {At(2.0f, 20.0f, true), At(2.5f, 15.0f)};
+    c = Choose(pair, 2, true, 0.0f, s);
+    Check("looked at: the near attacker first", c.pick == 0 && c.reach == Reach::Cut);
+    // Two straight ahead: the nearer.
+    Foe line[2] = {At(7.0f, 0.0f), At(4.5f, 0.0f)};
+    Check("looked at: two ahead, the nearer", Choose(line, 2, true, 0.0f, s).pick == 1);
+}
+
+void TestReadyCue() {
+    ReadyCue cue;
+    Check("ready: off the hilt, nothing", !cue.Update(100, false, true));
+    Check("ready: on the hilt and ready: the tick", cue.Update(200, true, true));
+    Check("ready: still ready: no second tick", !cue.Update(400, true, true));
+    Check("ready: not ready, then ready too soon: none", !cue.Update(500, true, false) &&
+                                                             !cue.Update(700, true, true));
+    Check("ready: ready again after the gap", !cue.Update(1000, true, false) &&
+                                                  cue.Update(1300, true, true));
+    Check("ready: off the hilt resets, but the gap holds", !cue.Update(1400, false, true) &&
+                                                               !cue.Update(1500, true, true));
+    Check("ready: a fresh grip after the gap", !cue.Update(2000, false, false) &&
+                                                   cue.Update(2100, true, true));
+    Check("ready: never while not ready", !cue.Update(9000, false, false) && !cue.Update(9100, true, false));
+}
+
 int main() {
     TestSettings();
     TestAcross();
@@ -575,6 +740,9 @@ int main() {
     TestWords();
     TestRework2();
     TestDash();
+    TestLoggedDraws();
+    TestLookedAt();
+    TestReadyCue();
     std::printf("iai_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

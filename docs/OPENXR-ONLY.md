@@ -45,6 +45,200 @@ has not been checked live yet.
   already makes for the dive. The old path (`PadInject::PressCrouch`) stays behind
   `vr_input.txt crouch_direct 0` until the crouch is verified in the headset.
 
+## Re-audit 2026-12-15: ViGEmBus deprecated
+
+The owner, 2026-12-15: "we need to migrate to OpenXR input and deprecate ViGEmBus." Branch
+`feat/no-vigem` from `test/beta` (9ee3957, then c674ecd merged in).
+
+**What changed.** Every pad press goes through the one funnel `input::Update`
+(`ViGEmGamepad.cpp`), which already had both ends: ViGEm, or `padinject::Submit` (the game's own
+pad object: buttons, triggers and sticks). Nothing in the mod calls ViGEm except that funnel. So
+"without ViGEmBus" is the switch of the funnel's default, not a per-feature move:
+
+- `vr_input.txt vigem` (or `vigem on`) is now the only way to the virtual pad (legacy, kept one
+  release). No word, or `vigem off` (the shipped text): PadInject. `direct` is the old word, now
+  the default anyway. The mod no longer even opens ViGEmBus unless asked
+  (`padinject::TryVigem`), or unless the game's pad object is not found (another game build).
+- **Stall log** (`xr/InputPath.h StallWatch`): PadInject reaches the game only through the
+  primary user's pad's edge step. If other pads step for 10 s but the primary's does not, or no
+  pad steps for 30 s while the game has a primary user, the log says `input path: PadInject
+  STALLED (...)`, and `PadInject steps again` when it comes back. **No fallback** to the virtual
+  pad (the owner, 2026-12-15: "No, don't fall back").
+- Logs: once at start `input path: PadInject: ...` / `ViGEm: ...` / `NONE: ...`; every 10 s
+  `input path: live <way>; presses in the last 10 s: direct N, PadInject N, ViGEm N; the game's
+  pad steps so far N, stick steps N, sticks that reached it L x y R x y (128 centre), kept
+  connected N` (direct = moves the game took by key, `CallDiveAsk`/`CallPlainAsk` yes;
+  pad = new button/trigger bits sent).
+- Launcher: ViGEmBus is no longer a must-have or a warning. Preflight shows "Controllers: the
+  game's own pad (no driver needed)"; only with `vigem` asked and the bus missing is there a
+  warning with "Get ViGEmBus". The installer's dependency list says no driver is needed.
+
+**Evidence from today's logs** (`tsushimavr*.log`, 2026-12-14 14:56 to 2026-12-15 08:33, 11
+sessions): every session says `input: the VR controllers press the game's buttons through the
+virtual pad (ViGEm)`. So every menu, riding, D-pad, bow, jump, run, attack and block press on
+record went through ViGEm; none went through PadInject's full path yet. What did go another
+way: the crouch (`input: direct: the crouch: btnk 0x06 is bit 32 ... keyboard's crouch key`, 34
+presses, PadInject), the heal (7 `direct: the heal ... TOOK`), the horse call (asked by key), and
+the guard (2 of 3 `direct: the guard ... TOOK`, one LB fallback). The headset test below is the
+first PadInject-only session.
+
+**The table** (Way: D = direct, asked by key or the game's own call; P = PadInject (the button
+in the game's own pad object, no driver; the ViGEm pad only with `vigem`); D+P = asked first,
+the button only if the game says no).
+
+| # | What | Way now |
+|---|---|---|
+| I1 | ViGEm pad | Legacy: only with `vigem`, or when the game's pad object is not found at all |
+| I2 | PadInject | **The default** for every button, trigger and stick |
+| I3 | PadHold timers | P (the timed holds are ORed into the state before the funnel; same either way) |
+| I4 | Base mapping (A/B/X/Y, menu, L3, triggers, grips, sticks) | P |
+| I5 | Launcher ViGEmBus checks | Removed as a must-have; legacy note only with `vigem` |
+| I6 | `vr_input.txt` | `vigem` legacy word, default the game's pad |
+| P1 | B: dodge / back / dismount | P |
+| P2 | A: jump / confirm / cutscene skip hold | P |
+| P3 | X / Y player taps | P |
+| P4 | Start | P |
+| P5 | L3 run / gallop | P |
+| P6 | LT / RT / LB / RB | P |
+| P7-P9, P14-P16 | Filters (VR menu, seal stance, reins, snap turn, sword buttons) | Act on the state before the funnel: unchanged, P |
+| P10-P12 | Reins steer, spur (L3), horse back, ride aim (left stick) | P (sticks through the stick step `+0x53E790`) |
+| P13 | D-pad holds (standoff, heal, horse, gesture) | P; heal and horse call D+P (below) |
+| M1 | R3 crouch | D+P: `crouch_direct` (the game's own toggle, merged from `fix/crouch-2b`); P (keyboard column bit 32) the fallback |
+| M2 | Sneak keeper | P (same as M1) |
+| M3 | Thatch hop B / A | P |
+| M4, M5 | Block / parry / arrow deflect | D+P (`block_direct`: the guard asked by key, LB if no) |
+| M6 | Mushin's LB release | P (a release, no key) |
+| M7 | Finisher / counter / dash strike / execution / end suffering / Mushin X | D+P (`*_direct`; finisher and execution keys learned from the first X) |
+| M8 | Assassination (tanto neck touch, Kage-Kubi) | D+P (`assassinate_direct`) |
+| M9 | Kage-Kubi heavy | D+P (`heavy_direct`) |
+| M10 | X released | P |
+| M11 | Kage-Kubi smoke RB | P (tool choice D) |
+| M12 | Torso gadgets: throw RB / gourd heal | throw P; heal D+P (`heal_direct`) |
+| M13 | Physical bow (LT, RT, right stick) | P |
+| M14 | Horse call whistle | D+P (`horse_call_direct`) |
+| M15 | Rein mount / dismount buttons | P |
+| M16 | Walk-in mount | D+P (`mount_direct`) |
+| M17 | Hand at interact prompts | D (the game's SetState, AutoInteract) with P fallback |
+| M18 | Squeeze / crawl Y | P |
+| M19 | Sheathe gesture (D-pad right + right stick) | P |
+| M20 | Cutscene skip's Start | P |
+| M21 | Title menu (stick, D-pad, A, B, Start, holds) | P |
+| M22 | `PulseAttack` | Dead code, still there (remove with step 7) |
+
+**What still cannot go without the virtual pad, and why:**
+
+- Nothing by design: every button has a P path. The first headset session (below) found why the
+  pad stopped with no device; the fix waits for its headset test.
+- Screens that read NxInput directly do not see PadInject: known `+0x440B20` (the Win32 error
+  dialog) and `+0x6F0BD0` (photo mode's free camera, mouse); the Nixxes PC settings screens are
+  unchecked (`input_probe.txt` logs each direct reader once). Mouse and keyboard still work there.
+- Rumble: the game's pad rumble had no receiver before either (the mod's own haptics only).
+- Glyphs: with no pad the game shows its cached family (Xbox One); with ViGEm it was Xbox 360.
+
+**Step 6 (the intent layer)** is not small (every feature edits `GamepadState` today): next,
+after one PadInject-only headset session. Step 7 (delete ViGEm, ViGEmClient, PadHold's ms
+timers) follows once a release has run with `vigem` unused.
+
+### First headset session, 2026-12-15 09:45: "can't move but some buttons work"
+
+**Log** (`tsushimavr.log`, `vigem` not set, no pad): every piece found; `the VR controllers now
+reach the game's pad object` and `the game kept in gamepad mode for player 0 (its mode was 0)`
+at 09:45:28.395, then every 10 s `the game's pad steps so far 1`, for the rest of the session.
+
+**Root cause** [static, `GhostOfTsushima.exe`]:
+
+- PadManager::Update (`+0x53E100`) runs the pad update `+0x53DA10` for all 4 pads every frame,
+  and that always calls the edge step `+0x53EE90` (`+0x53DD22`). The mod injects only into the
+  primary user's pad, the one whose player (`pad+8`) is NxInput's primary and whose enabled byte
+  (`pad+0xC`) is set (`IsPrimary`).
+- The pad update first calls `+0x540300`, which sets `pad+0xC` from NxInput's vtable slot `0xD0`,
+  **IsPlayerConnected** (`+0x44AB00`): yes in auto mode (forced `+0x69C` = 0) or keyboard mode;
+  in the forced gamepad mode only if the player's main pad (`+0x694`) is not -1 and connected.
+- On its first injected frame the mod called `SetInputMode(player 0, 2)` (`+0x44CC20`: forced 2,
+  active `+0x698` = 2), so that the pad update reads the pad path `+0x53F170` (whose stick step
+  `+0x53E790` carries the sticks) and not the keyboard path `+0x53F4B0`. With no pad device the
+  main pad is -1, so IsPlayerConnected said no from the next frame on: `pad+0xC` = 0, the pad was
+  never the primary's again, and the mod's bits, triggers and sticks stopped. The buttons that
+  still worked were the moves asked by key (direct) and the prompts' own calls.
+
+**Fix** (`PadInjectGame.cpp WrapConnected`, `PadInject.h SayConnected`): before it forces the
+gamepad mode, the mod wraps vtable slot `0xD0` (bytes checked, `kNxConnectedBytes`; restored at
+Uninstall) so the player it keeps in gamepad mode stays connected; the game's own yes always
+wins. Not wrapped (bytes not as expected): no gamepad mode at all, logged. With `pad+0xC` set,
+`+0x53F170` reads NxInput's pad keys (none: `GetAnalog` checks the main pad -1, `+0x448B94`) and
+then always calls the stick step, where the mod's sticks merge. The 10 s line now shows the
+stick steps, the stick bytes that reached the game and `kept connected N` (the mod's yes for
+the game's no).
+
+## The intent layer, step 6 begun (2026-12-15)
+
+The owner, 2026-12-15 09:00: "crouch not working, we need to implement input with OpenXR, make that
+top priority." Branch `feat/openxr-input` from `test/beta`.
+
+**Why the right stick click did nothing (the run of 08:56).** The log has exactly one right stick
+tap in that run (08:59:44.717 `r3: crouch (...)`), and the crouch refused it at 08:59:44.742: `the
+katana is drawn`. The game still had its katana drawn although the player had put it back by hand at
+08:59:00 (`draw: SHEATHED ... game=1`): the mod holds the game's put-away timer off while the sword
+is shown sheathed, and the game kept it drawn for 2.5 minutes. The fix: `crouch_putaway`
+(docs/SNEAK.md). Every other stick click of that run (20 by its end) was the left stick's (`input: L3 pressed`), the
+game's run.
+Nothing else ate a right click: no chord (`debug panel: ... (L3+R3)`), no recenter, no D-pad press is
+in the log. But the log could not SHOW that: only the left click was logged raw
+(`thumb sensors: ... stick click=` is the left controller's alone), and the right click's bound
+source was never logged. Both are now.
+
+**What is built** (`src/xr/Intents.h`, pure, `intents_selftest`; `src/xr/IntentLayer.cpp` the one
+log for every thread; HeadTracking.cpp PollActions):
+
+- At start and on every interaction profile change, every action's bound sources
+  (`xrEnumerateBoundSourcesForAction` + `xrGetInputSourceLocalizedName`):
+  `xr bindings: what the runtime bound ...` then one `xr bindings:   rstick (Right Stick Click): left
+  0, right 1: /user/hand/right/input/thumbstick/click (...)` line per action (`NOTHING BOUND` when
+  the runtime binds nothing). Once at creation, the suggested bindings (`xr bindings: suggested ...`).
+- Every raw edge of every boolean action, before the chord, StickShift or any menu touches it:
+  `xr input: the right stick click DOWN (/user/hand/right/input/thumbstick/click)`, `xr input: the
+  right stick click up after 140 ms`; `xr input: ... is NOT ACTIVE` when the runtime stops reading an
+  action. At most 24 lines per action per 10 s, the rest counted (`vr_input.txt input_edges`).
+- What each right stick click turned out to be: `input: the right stick click let go after N ms: a
+  tap | a hold: the recenter | a hold with the left stick: the D-pad`.
+- Intents, one line each when they end:
+  `intent #N <Intent>: from <the OpenXR action>; route <steps>; result <TOOK|PRESSED|FELL BACK|
+  REFUSED|TAKEN|KEPT|DONE|NO RESULT>: <detail> (<ms>)`, and every 10 s `intents: in 10 s: ...; raw
+  OpenXR presses: ...`.
+
+| Intent | From (OpenXR) | Route |
+|---|---|---|
+| Crouch | right stick click, a tap; or the player's own body | the crouch's decision (game/Crouch.h) > `crouch_direct` (the game's own toggle read, answered yes once) > the pad's crouch key only if the read does not run in 500 ms. Chi-Homura and Kage-Kubi may take the tap (TAKEN). A game katana shown sheathed is put away first (`crouch_putaway`) |
+| Heal | right stick click held + left stick down | asked of the game by key (`heal_direct`) when `intents` is on and in play; D-pad down only if it says no |
+| HorseCall | right stick click held + left stick left | asked by key (`horse_call_direct`); D-pad left only if it says no |
+| Standoff, Stow | held + left stick up / right | D-pad up / right (no request known) |
+| Recenter | right stick click held 0.8 s | the mod's |
+| DebugPanel | both stick clicks within 50 ms | the mod's |
+| Dodge, Jump, Attack, Heavy/Interact, Menu, Run | B, A, X, Y, Menu, left stick click | their pad button (PadInject); KEPT with the reason when the mod keeps it from the game |
+
+`vr_input.txt` words (on with no word): `intents` (the D-pad routing), `input_edges` (the raw lines),
+`crouch_putaway`, `xy_keep`, `crouch_fast`, `focus_on_input`; and `raw_sticks` (off with no word).
+
+Input polish (2026-12-15, the owner's headset result at 11:25):
+- `xy_keep`: X and Y reached the game as attacks through the double-press escape (SwordButtons.h),
+  and with the sword drawn they always did. Now, in play with the sword system running, the
+  player's X never reaches the game and Y only with a prompt shown (HandInteract.h Current) or
+  riding (the dismount); the prompt not readable: Y's double press. Menus, scenes, the VR menu,
+  the game's menu screens and a tutorial's freeze keep the buttons as before. The mod's own X/Y
+  presses (the draw, the hand interacts, the reins, standoffs) come after and are untouched.
+- Crouch: a tap held for the katana's put-away (the game takes about 1.7 s) is no longer flipped
+  by a second tap (Crouch.h TapHeld); taps within 150 ms are one (TapGate); `crouch_fast` presses a
+  plain tap at once from the decision's last image (FastAct), saving the decision's image wait.
+- Sticks: the game's XInput pad (the ViGEm path) applies a radial dead zone of 7849 (left) and 8689
+  (right) of 32767 with a rescale before the curves at +0x149E6A0/+0x149E6B0 (+0x497890); PadInject
+  skipped it, so small pushes walked. `PadInject.h XInputStick` now gives the same; `raw_sticks`
+  sends them as read.
+- `focus_on_input`: a real controller edge while another window has the focus brings the game's
+  window to the front (AttachThreadInput, at most once per 2 s), one `focus:` line each time. Not yet: the features still build a `GamepadState` (the filters act on buttons,
+not intents); the gesture intents (gourd, whistle) keep their own asks; more interaction profiles.
+crouch_direct's answer and lapse are now also checked on the XR thread (PadInjectGame.cpp
+CheckCrouchAsk), so its fallback press is never lost when no pad steps.
+
 ## 1. Inventory: every place the mod plays a gamepad
 
 **The funnel.** `PollActions` (`HeadTracking.cpp:3860`) builds one `input::GamepadState` a frame
@@ -237,7 +431,10 @@ or a script's `IS_BTNK_PRESSED`.
 Each step sits behind a switch in `vr_input.txt`. The old pad path stays until the step is
 verified in the headset, then it is deleted in the next PR.
 
-1. **Crouch by key** (section 3). Smallest surface: one tap, one keeper, already broken.
+1. **Crouch by key** (section 3). Smallest surface: one tap, one keeper, already broken. **Built 2026-12-15 (untested):**
+   not an ability key but the game's own crouch toggle (the hero skill's btnk-8 read at
+   `+0x904AD6`, answered yes once per ask), `vr_input.txt crouch_direct`; docs/SNEAK.md
+   "crouch_direct".
    Switch `crouch_direct`.
 2. **Find-only hooks** (no behaviour change). `OnAbility` on all gadgets, commit/evaluate log for
    Jin, `+0x9CBFE0` log. One probe session, then fill the "F" rows of table 2 with keys.

@@ -1,6 +1,7 @@
 #include "xr/HudLayer.h"
 #include "core/SwitchFiles.h"
 
+#include <atomic>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -11,7 +12,9 @@
 #include "render/ShaderSet.h"
 #include "xr/GameHud.h"
 #include "xr/HudLayout.h"
+#include "xr/BodyFollow.h"
 #include "xr/LayerStall.h"
+#include "xr/VrUi.h"
 
 namespace tsv::xr::hudlayer {
 namespace {
@@ -21,11 +24,33 @@ XrSwapchain g_swapchain = XR_NULL_HANDLE;
 std::vector<XrSwapchainImageD3D12KHR> g_images;
 uint32_t g_width = 0;
 uint32_t g_height = 0;
+uint32_t g_mips = 1;  // the sharp image's levels (R6: vr_ui.txt `hud_texture sharp`; g_inner's)
 ID3D12Device* g_device = nullptr;
-ID3D12DescriptorHeap* g_rtvHeap = nullptr;
+XrSession g_session = XR_NULL_HANDLE;
+uint32_t g_eyeWidth = 0, g_eyeHeight = 0;
+std::atomic<uint32_t> g_gameWidth{0}, g_gameHeight{0};  // SetGameSize
+bool g_chainSharp = false;  // the swapchain was made for the sharp image
+bool g_chainFailed = false; // making the wanted one failed: not tried again for that size
+vrui::HudImage g_chainWanted;
+ID3D12DescriptorHeap* g_rtvHeap = nullptr;  // an RTV for each swapchain image (one level each)
 UINT g_rtvSize = 0;
 ID3D12RootSignature* g_root = nullptr;
 ID3D12PipelineState* g_pso = nullptr;
+// R6's mip chain: each level of the mod's own texture (g_inner) drawn from the one above
+// (shaders/hud_mip.hlsl), with an SRV for each level and one for the whole chain (the last
+// pass into the runtime's one-level image), in a heap of its own. The runtime never gets a
+// mip chain: on Virtual Desktop one showed the HUD split in half and flipped (2026-12-15).
+ID3D12DescriptorHeap* g_mipSrvHeap = nullptr;
+ID3D12Resource* g_inner = nullptr;               // the sharp HUD is drawn here, at the game's size
+ID3D12DescriptorHeap* g_innerRtvHeap = nullptr;  // an RTV for each of its levels
+uint32_t g_innerWidth = 0, g_innerHeight = 0;
+float g_lod = 0.0f;  // where the last pass samples the chain (vrui::SharpHudImage)
+UINT g_srvSize = 0;
+ID3D12RootSignature* g_mipRoot = nullptr;
+ID3D12PipelineState* g_mipPso = nullptr;
+bool g_mipTried = false;
+// R10: the subtitles' own follow (vr_ui.txt `subtitles own`).
+bodyfollow::Follower g_subtitles;
 // The same shader over the eyes (RecordEyes): premultiplied over the world. Made the first
 // time it is needed; a failure is not tried again.
 ID3D12PipelineState* g_eyePso = nullptr;
@@ -38,6 +63,9 @@ bool g_drawn = false;     // ... and was drawn this frame
 
 hud::Settings g_settings;
 hud::Anchor g_anchor;
+// vr_ui.txt (xr/VrUi.h): the base under hud.txt; the fight flag from the world UI's FightHold.
+vrui::Settings g_vrUi;
+std::atomic<bool> g_fight{false};
 LARGE_INTEGER g_lastLayer{};
 float g_promptShare = 0.0f;  // the prompt line's share in the image Record drew
 bool g_bannerOn = false;     // the banner's own quad (hud::BannerPart) in the image Record drew
@@ -217,6 +245,274 @@ bool CreateEyePipeline() {
     }
     Log("hud: the eyes' UI pipeline ready (shaders %s)", shaders::KindName(kind));
     return true;
+}
+
+// R6: the mip chain's pipeline (shaders/hud_mip.hlsl): one SRV table, the level to sample, and
+// a linear sampler.
+bool CreateMipPipeline() {
+    D3D12_DESCRIPTOR_RANGE range{};
+    range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    range.NumDescriptors = 1;
+    range.BaseShaderRegister = 0;
+    D3D12_ROOT_PARAMETER parameters[2]{};
+    parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    parameters[0].DescriptorTable.NumDescriptorRanges = 1;
+    parameters[0].DescriptorTable.pDescriptorRanges = &range;
+    parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    parameters[1].Constants = {0, 0, 1};  // b0: the level to sample (lod)
+    parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    D3D12_STATIC_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    D3D12_ROOT_SIGNATURE_DESC rootDesc{};
+    rootDesc.NumParameters = 2;
+    rootDesc.pParameters = parameters;
+    rootDesc.NumStaticSamplers = 1;
+    rootDesc.pStaticSamplers = &sampler;
+    ID3DBlob* signature = nullptr;
+    ID3DBlob* error = nullptr;
+    HRESULT hr = D3D12SerializeRootSignature(&rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signature, &error);
+    if (SUCCEEDED(hr)) {
+        hr = g_device->CreateRootSignature(0, signature->GetBufferPointer(), signature->GetBufferSize(),
+                                           IID_PPV_ARGS(&g_mipRoot));
+    }
+    if (error) error->Release();
+    if (signature) signature->Release();
+    if (FAILED(hr)) {
+        Log("hud: the mip chain's root signature failed (0x%08X): one level", static_cast<unsigned>(hr));
+        g_mipRoot = nullptr;
+        return false;
+    }
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = g_mipRoot;
+    pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = UINT_MAX;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = g_format;
+    pso.SampleDesc = {1, 0};
+    shaders::Kind kind = shaders::Kind::Dxil;
+    const char* step = "pipeline";
+    hr = shaders::CreatePipeline(g_device, pso, "hud_mip", &g_mipPso, &kind, &step);
+    if (FAILED(hr)) {
+        Log("hud: the mip chain's %s failed (0x%08X): one level", step, static_cast<unsigned>(hr));
+        g_mipPso = nullptr;
+        g_mipRoot->Release();
+        g_mipRoot = nullptr;
+        return false;
+    }
+    Log("hud: the mip chain's pipeline ready (shaders %s)", shaders::KindName(kind));
+    return true;
+}
+
+// The swapchain and its views; the pipelines stay.
+void DestroyChain() {
+    if (g_swapchain != XR_NULL_HANDLE) {
+        xrDestroySwapchain(g_swapchain);
+        layerstall::Chains().Destroy(layerstall::Chain::Hud);
+        g_swapchain = XR_NULL_HANDLE;
+    }
+    g_images.clear();
+    if (g_rtvHeap) {
+        g_rtvHeap->Release();
+        g_rtvHeap = nullptr;
+    }
+    if (g_mipSrvHeap) {
+        g_mipSrvHeap->Release();
+        g_mipSrvHeap = nullptr;
+    }
+    if (g_innerRtvHeap) {
+        g_innerRtvHeap->Release();
+        g_innerRtvHeap = nullptr;
+    }
+    if (g_inner) {
+        g_inner->Release();
+        g_inner = nullptr;
+    }
+    g_width = g_height = 0;
+    g_innerWidth = g_innerHeight = 0;
+    g_lod = 0.0f;
+    g_mips = 1;
+    g_ready = false;
+}
+
+// R6: the mod's own texture at `image`'s drawn size and levels, an RTV for each level, an SRV for
+// each level and one for the whole chain. False (and nothing kept) when any of it fails.
+bool MakeInner(const vrui::HudImage& image) {
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = image.width;
+    desc.Height = image.height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = static_cast<UINT16>(image.mips);
+    desc.Format = g_format;
+    desc.SampleDesc = {1, 0};
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = g_format;
+    HRESULT hr = g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                   D3D12_RESOURCE_STATE_RENDER_TARGET, &clear,
+                                                   IID_PPV_ARGS(&g_inner));
+    if (FAILED(hr)) {
+        Log("hud: the sharp image's texture (%ux%u, %u levels) failed (0x%08X)", image.width, image.height,
+            image.mips, static_cast<unsigned>(hr));
+        g_inner = nullptr;
+        return false;
+    }
+    D3D12_DESCRIPTOR_HEAP_DESC rtvDesc{};
+    rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    rtvDesc.NumDescriptors = image.mips;
+    D3D12_DESCRIPTOR_HEAP_DESC srvDesc{};
+    srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    srvDesc.NumDescriptors = image.mips + 1;
+    srvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    if (FAILED(g_device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&g_innerRtvHeap))) ||
+        FAILED(g_device->CreateDescriptorHeap(&srvDesc, IID_PPV_ARGS(&g_mipSrvHeap)))) {
+        Log("hud: the sharp image's descriptor heaps failed");
+        if (g_innerRtvHeap) g_innerRtvHeap->Release();
+        g_innerRtvHeap = nullptr;
+        g_mipSrvHeap = nullptr;
+        g_inner->Release();
+        g_inner = nullptr;
+        return false;
+    }
+    g_rtvSize = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    g_srvSize = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_innerRtvHeap->GetCPUDescriptorHandleForHeapStart();
+    D3D12_CPU_DESCRIPTOR_HANDLE srv = g_mipSrvHeap->GetCPUDescriptorHandleForHeapStart();
+    for (uint32_t m = 0; m <= image.mips; ++m) {
+        if (m < image.mips) {
+            D3D12_RENDER_TARGET_VIEW_DESC view{};
+            view.Format = g_format;
+            view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+            view.Texture2D.MipSlice = m;
+            g_device->CreateRenderTargetView(g_inner, &view, rtv);
+            rtv.ptr += g_rtvSize;
+        }
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = g_format;
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Texture2D.MostDetailedMip = m < image.mips ? m : 0;  // the last: the whole chain
+        view.Texture2D.MipLevels = m < image.mips ? 1 : image.mips;
+        g_device->CreateShaderResourceView(g_inner, &view, srv);
+        srv.ptr += g_srvSize;
+    }
+    g_innerWidth = image.width;
+    g_innerHeight = image.height;
+    g_mips = image.mips;
+    g_lod = image.lod;
+    return true;
+}
+
+// The runtime's swapchain at `image`'s swap size with ONE level and an RTV for each image; for the
+// sharp image also the mod's own texture it is filled from (MakeInner). Without the mip
+// pipeline or that texture, the sharp image is drawn straight into the swapchain (one level).
+bool MakeChain(const vrui::HudImage& image, bool sharp) {
+    DestroyChain();
+    if (!image.swapWidth || !image.swapHeight) return false;
+    if (sharp && !g_mipTried) {
+        g_mipTried = true;
+        CreateMipPipeline();
+    }
+    XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+    info.format = static_cast<int64_t>(g_format);
+    info.sampleCount = 1;
+    info.width = image.swapWidth;
+    info.height = image.swapHeight;
+    info.faceCount = 1;
+    info.arraySize = 1;
+    info.mipCount = 1;
+    XrResult result = xrCreateSwapchain(g_session, &info, &g_swapchain);
+    if (XR_FAILED(result)) {
+        Log("hud: swapchain failed (%d)", static_cast<int>(result));
+        g_swapchain = XR_NULL_HANDLE;
+        return false;
+    }
+    layerstall::Chains().Create(layerstall::Chain::Hud);
+    uint32_t count = 0;
+    result = xrEnumerateSwapchainImages(g_swapchain, 0, &count, nullptr);
+    if (XR_SUCCEEDED(result) && count) {
+        g_images.assign(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
+        result = xrEnumerateSwapchainImages(g_swapchain, count, &count,
+                                            reinterpret_cast<XrSwapchainImageBaseHeader*>(g_images.data()));
+    }
+    if (XR_FAILED(result) || !count) {
+        Log("hud: swapchain images failed (%d)", static_cast<int>(result));
+        DestroyChain();
+        return false;
+    }
+    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    heapDesc.NumDescriptors = count;
+    if (FAILED(g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_rtvHeap)))) {
+        Log("hud: RTV heap failed");
+        DestroyChain();
+        return false;
+    }
+    g_rtvSize = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+    for (const XrSwapchainImageD3D12KHR& im : g_images) {
+        D3D12_RENDER_TARGET_VIEW_DESC desc{};
+        desc.Format = g_format;
+        desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+        g_device->CreateRenderTargetView(im.texture, &desc, rtv);
+        rtv.ptr += g_rtvSize;
+    }
+    const bool inner = sharp && g_mipPso && image.width && image.height && MakeInner(image);
+    g_width = image.swapWidth;
+    g_height = image.swapHeight;
+    g_chainSharp = sharp;
+    g_ready = true;
+    if (inner) {
+        Log("hud: layer ready %ux%u format=%d images=%u, one level (vr_ui.txt hud_texture sharp: drawn at the "
+            "game's %ux%u with %u levels of the mod's own, sampled at level %.2f into the runtime's image)",
+            g_width, g_height, static_cast<int>(g_format), count, g_innerWidth, g_innerHeight, g_mips, g_lod);
+    } else if (sharp) {
+        Log("hud: layer ready %ux%u format=%d images=%u (vr_ui.txt hud_texture sharp without its mip chain: "
+            "drawn straight into the runtime's image)",
+            g_width, g_height, static_cast<int>(g_format), count);
+    } else {
+        Log("hud: layer ready %ux%u format=%d images=%u (on with the floating UI or hud.txt)", g_width, g_height,
+            static_cast<int>(g_format), count);
+    }
+    return true;
+}
+
+// The image vr_ui.txt asks for: made, or made again when that changes (the game's size, the
+// switch). Not while an image is held.
+void KeepChain() {
+    if (g_acquired || !g_root || g_session == XR_NULL_HANDLE) return;
+    const bool sharp = vrui::SharpHud(g_vrUi);
+    const vrui::HudImage want =
+        sharp ? vrui::SharpHudImage(g_gameWidth.load(std::memory_order_relaxed),
+                                    g_gameHeight.load(std::memory_order_relaxed), g_eyeWidth, g_eyeHeight)
+              : vrui::OldHudImage(g_eyeWidth, g_eyeHeight);
+    if (!want.width) return;  // the sharp image waits for the game's first image
+    const bool same = want.width == g_chainWanted.width && want.height == g_chainWanted.height &&
+                      want.mips == g_chainWanted.mips && want.swapWidth == g_chainWanted.swapWidth &&
+                      want.swapHeight == g_chainWanted.swapHeight && sharp == g_chainSharp;
+    if (same && (g_ready || g_chainFailed)) return;
+    if (g_ready) {
+        Log("hud: the HUD's image changes from %ux%u to %ux%u (drawn at %ux%u, %u levels)%s", g_width, g_height,
+            want.swapWidth, want.swapHeight, want.width, want.height, want.mips,
+            sharp ? " (vr_ui.txt hud_texture sharp)" : " (as before)");
+    }
+    g_chainWanted = want;
+    g_chainSharp = sharp;
+    g_chainFailed = !MakeChain(want, sharp);
+    g_anchor = hud::Anchor{};
 }
 
 void DestroyProbe() {
@@ -418,16 +714,46 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
     return bits;
 }
 
+// vr_ui.txt, read again when it changes (the caller looks once a second). True when it did.
+bool ReadVrUi() {
+    static FILETIME lastWrite{};
+    static bool lastThere = false;
+    static bool read = false;
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    const bool there = !g_dir.empty() &&
+                       GetFileAttributesExW((g_dir + vrui::kSwitchFile).c_str(), GetFileExInfoStandard, &data) != 0;
+    const FILETIME stamp = there ? data.ftLastWriteTime : FILETIME{};
+    if (read && there == lastThere && CompareFileTime(&stamp, &lastWrite) == 0) return false;
+    read = true;
+    lastThere = there;
+    lastWrite = stamp;
+    bool on = false;
+    const std::string text = switches::SwitchText(g_dir, vrui::kSwitchFile, &on);
+    g_vrUi = vrui::Parse(on, text);
+    const hud::Settings base = vrui::HudBase(g_vrUi);
+    if (vrui::Active(g_vrUi)) {
+        Log("hud: vr_ui.txt ON: the HUD follows the %s (turn %.0f deg, settle %.1f s, in a fight only "
+            "past %.0f deg), the game's image %.0f deg wide, no quad over %.0f deg above the horizon%s",
+            g_vrUi.body ? "body (yaw only, a dashboard under the horizon)" : "head (as before)",
+            base.threshold, base.reanchor, base.fightTurn, base.size, base.upMax,
+            g_vrUi.understood ? "" : "; some words not understood (see docs/MOD-SETTINGS.md)");
+    } else {
+        Log("hud: vr_ui.txt %s: the HUD as before (hud.txt and its defaults)", there ? "says off" : "not there");
+    }
+    return true;
+}
+
 void ReadSettings() {
     switches::Stream file(g_dir, L"hud.txt", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
-    g_settings = hud::Parse(text);
+    g_settings = hud::Parse(text, vrui::HudBase(g_vrUi));
     Log("hud: settings distance=%.2f m size=%.0f deg band=%.2f opacity=%.2f key=%.2f "
         "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
         "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d "
         "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s card_scale=%.2f "
-        "card_hold=%.2f s card_frames=%d stall_guard=%d notice_max=%.0f s",
+        "card_hold=%.2f s card_frames=%d stall_guard=%d notice_max=%.0f s fight_turn=%.0f deg "
+        "up_max=%.0f deg",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
@@ -435,75 +761,36 @@ void ReadSettings() {
         g_settings.top, g_settings.mask, g_settings.fullLayer ? 1 : 0,
         g_settings.prompts ? 1 : 0, g_settings.fightClean ? 1 : 0, g_settings.fightRadius,
         g_settings.promptsEase, g_settings.cardScale, g_settings.cardHold,
-        g_settings.cardFrames, g_settings.stallGuard ? 1 : 0, g_settings.noticeMax);
+        g_settings.cardFrames, g_settings.stallGuard ? 1 : 0, g_settings.noticeMax,
+        g_settings.fightTurn, g_settings.upMax);
 }
 
 }  // namespace
 
 bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_t eyeWidth,
             uint32_t eyeHeight, const std::wstring& dir) {
-    if (g_ready || !device || session == XR_NULL_HANDLE || !eyeWidth || !eyeHeight) {
-        return g_ready;
+    if (g_root || !device || session == XR_NULL_HANDLE || !eyeWidth || !eyeHeight) {
+        return g_root != nullptr;  // made once (the sharp image's swapchain may come later)
     }
     g_dir = dir;
     g_device = device;
-    // The edges are what is read, at about the eye image's own sharpness: a quad of 46
-    // degrees shows a whole image of ~100 at about half its size.
-    g_width = eyeWidth > 1600 ? 1600 : eyeWidth;
-    g_height = static_cast<uint32_t>(static_cast<double>(g_width) * eyeHeight / eyeWidth);
+    g_session = session;
+    g_eyeWidth = eyeWidth;
+    g_eyeHeight = eyeHeight;
     g_format = format;
     if (!CreatePipeline(format)) {
         return false;
     }
-    XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-    info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
-    info.format = static_cast<int64_t>(format);
-    info.sampleCount = 1;
-    info.width = g_width;
-    info.height = g_height;
-    info.faceCount = 1;
-    info.arraySize = 1;
-    info.mipCount = 1;
-    XrResult result = xrCreateSwapchain(session, &info, &g_swapchain);
-    if (XR_FAILED(result)) {
-        Log("hud: swapchain failed (%d)", static_cast<int>(result));
-        g_swapchain = XR_NULL_HANDLE;
-        return false;
+    // The swapchain: as before (the eye's shape, at most 1600 wide: the edges are what is read, at
+    // about the eye image's own sharpness), or with vr_ui.txt's `hud_texture sharp` the game's own
+    // size with a mip chain once its first image is known (KeepChain, from Wanted).
+    ReadVrUi();
+    if (!vrui::SharpHud(g_vrUi)) {
+        KeepChain();
+        return g_ready;
     }
-    layerstall::Chains().Create(layerstall::Chain::Hud);
-    uint32_t count = 0;
-    result = xrEnumerateSwapchainImages(g_swapchain, 0, &count, nullptr);
-    if (XR_SUCCEEDED(result) && count) {
-        g_images.assign(count, {XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});
-        result = xrEnumerateSwapchainImages(
-            g_swapchain, count, &count,
-            reinterpret_cast<XrSwapchainImageBaseHeader*>(g_images.data()));
-    }
-    if (XR_FAILED(result) || !count) {
-        Log("hud: swapchain images failed (%d)", static_cast<int>(result));
-        Destroy();
-        return false;
-    }
-    D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
-    heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    heapDesc.NumDescriptors = count;
-    if (FAILED(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_rtvHeap)))) {
-        Log("hud: RTV heap failed");
-        Destroy();
-        return false;
-    }
-    g_rtvSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
-    D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
-    for (const XrSwapchainImageD3D12KHR& image : g_images) {
-        D3D12_RENDER_TARGET_VIEW_DESC desc{};
-        desc.Format = format;
-        desc.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
-        device->CreateRenderTargetView(image.texture, &desc, rtv);
-        rtv.ptr += g_rtvSize;
-    }
-    g_ready = true;
-    Log("hud: layer ready %ux%u format=%d images=%u (on with the floating UI or hud.txt)",
-        g_width, g_height, static_cast<int>(format), count);
+    Log("hud: vr_ui.txt hud_texture sharp: the HUD's image is made at the game's own size once its first "
+        "image is known");
     return true;
 }
 
@@ -523,6 +810,8 @@ bool Wanted() {
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
         lastCheck = now;
+        const bool vrUiChanged = ReadVrUi();
+        if (vrUiChanged) g_anchor = hud::Anchor{};
         WIN32_FILE_ATTRIBUTE_DATA data{};
         const bool there = GetFileAttributesExW((g_dir + L"hud.txt").c_str(),
                                                 GetFileExInfoStandard, &data) != 0;
@@ -532,18 +821,19 @@ bool Wanted() {
             g_anchor = hud::Anchor{};
             if (!there) {
                 // Without the file, the defaults: as an empty hud.txt.
-                g_settings = hud::Parse("");
+                g_settings = hud::Parse("", vrui::HudBase(g_vrUi));
                 lastWrite = {};
             }
         }
         if (there && CompareFileTime(&data.ftLastWriteTime, &lastWrite) != 0) {
             lastWrite = data.ftLastWriteTime;
             ReadSettings();
-        } else if (!read) {
-            ReadSettings();  // logs the defaults once
+        } else if (!read || vrUiChanged) {
+            ReadSettings();  // logs the defaults once, and again when vr_ui.txt changes
         }
         read = true;
     }
+    KeepChain();  // R6: the image vr_ui.txt asks for (nothing to do when it is there)
     return (g_floating || g_fileThere) && g_ready;
 }
 
@@ -578,8 +868,15 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     g_acquired = true;
     layerstall::Chains().Acquire(layerstall::Chain::Hud);
     // Acquired in RENDER_TARGET (XR_KHR_D3D12_enable), released in it: no transition.
-    D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
-    rtv.ptr += static_cast<SIZE_T>(index) * g_rtvSize;
+    D3D12_CPU_DESCRIPTOR_HANDLE swapRtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
+    swapRtv.ptr += static_cast<SIZE_T>(index) * g_rtvSize;
+    // R6: the sharp HUD is drawn into the mod's own texture (its level 0), the rest straight
+    // into the runtime's image.
+    const bool inner = g_inner && g_innerRtvHeap && g_mipSrvHeap && g_mipPso;
+    const D3D12_CPU_DESCRIPTOR_HANDLE rtv =
+        inner ? g_innerRtvHeap->GetCPUDescriptorHandleForHeapStart() : swapRtv;
+    const uint32_t drawWidth = inner ? g_innerWidth : g_width;
+    const uint32_t drawHeight = inner ? g_innerHeight : g_height;
     list->SetGraphicsRootSignature(g_root);
     ID3D12DescriptorHeap* heaps[] = {heap};
     list->SetDescriptorHeaps(1, heaps);
@@ -609,9 +906,9 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     list->ClearRenderTargetView(rtv, clear, 0, nullptr);
     list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-    D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(g_width),
-                            static_cast<float>(g_height), 0.0f, 1.0f};
-    D3D12_RECT scissor{0, 0, static_cast<LONG>(g_width), static_cast<LONG>(g_height)};
+    D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(drawWidth),
+                            static_cast<float>(drawHeight), 0.0f, 1.0f};
+    D3D12_RECT scissor{0, 0, static_cast<LONG>(drawWidth), static_cast<LONG>(drawHeight)};
     list->RSSetViewports(1, &viewport);
     list->RSSetScissorRects(1, &scissor);
     list->SetGraphicsRoot32BitConstants(1, 20, constants, 0);
@@ -625,6 +922,56 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     list->SetPipelineState(g_pso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);
+    if (inner) {
+        // R6: the levels, each from the one above; then the runtime's one-level image from the
+        // whole chain at g_lod (the same 0..1 across both: no flip, no half); the texture goes
+        // back to RENDER_TARGET whole.
+        list->SetGraphicsRootSignature(g_mipRoot);
+        ID3D12DescriptorHeap* mipHeaps[] = {g_mipSrvHeap};
+        list->SetDescriptorHeaps(1, mipHeaps);
+        list->SetPipelineState(g_mipPso);
+        D3D12_RESOURCE_BARRIER barrier{};
+        barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barrier.Transition.pResource = g_inner;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        D3D12_GPU_DESCRIPTOR_HANDLE srv = g_mipSrvHeap->GetGPUDescriptorHandleForHeapStart();
+        const float zero = 0.0f;
+        list->SetGraphicsRoot32BitConstants(1, 1, &zero, 0);
+        for (uint32_t m = 1; m < g_mips; ++m) {
+            barrier.Transition.Subresource = m - 1;
+            list->ResourceBarrier(1, &barrier);
+            D3D12_CPU_DESCRIPTOR_HANDLE level = g_innerRtvHeap->GetCPUDescriptorHandleForHeapStart();
+            level.ptr += static_cast<SIZE_T>(m) * g_rtvSize;
+            list->OMSetRenderTargets(1, &level, FALSE, nullptr);
+            const uint32_t w = (g_innerWidth >> m) ? (g_innerWidth >> m) : 1;
+            const uint32_t h = (g_innerHeight >> m) ? (g_innerHeight >> m) : 1;
+            const D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f};
+            const D3D12_RECT rect{0, 0, static_cast<LONG>(w), static_cast<LONG>(h)};
+            list->RSSetViewports(1, &vp);
+            list->RSSetScissorRects(1, &rect);
+            list->SetGraphicsRootDescriptorTable(0, srv);
+            list->DrawInstanced(3, 1, 0, 0);
+            srv.ptr += g_srvSize;
+        }
+        barrier.Transition.Subresource = g_mips - 1;  // the last level, drawn above (or level 0)
+        list->ResourceBarrier(1, &barrier);
+        D3D12_GPU_DESCRIPTOR_HANDLE whole = g_mipSrvHeap->GetGPUDescriptorHandleForHeapStart();
+        whole.ptr += static_cast<UINT64>(g_mips) * g_srvSize;
+        list->OMSetRenderTargets(1, &swapRtv, FALSE, nullptr);
+        const D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(g_width), static_cast<float>(g_height), 0.0f, 1.0f};
+        const D3D12_RECT rect{0, 0, static_cast<LONG>(g_width), static_cast<LONG>(g_height)};
+        list->RSSetViewports(1, &vp);
+        list->RSSetScissorRects(1, &rect);
+        list->SetGraphicsRootDescriptorTable(0, whole);
+        list->SetGraphicsRoot32BitConstants(1, 1, &g_lod, 0);
+        list->DrawInstanced(3, 1, 0, 0);
+        barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        list->ResourceBarrier(1, &barrier);
+        list->SetDescriptorHeaps(1, heaps);  // the caller's heap again
+    }
     g_drawn = true;
     g_promptShare = prompt;
     // A notice taken out: no banner quad, unless only the card's rows are out (hud.hlsl bit 32).
@@ -643,6 +990,13 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
 }
 
 const hud::Settings& CurrentSettings() { return g_settings; }
+
+void SetGameSize(uint32_t width, uint32_t height) {
+    g_gameWidth.store(width, std::memory_order_relaxed);
+    g_gameHeight.store(height, std::memory_order_relaxed);
+}
+
+void SetFight(bool fight) { g_fight.store(fight, std::memory_order_relaxed); }
 
 gamehud::Mode GameHudMode() {
     PollGameHud();
@@ -719,9 +1073,11 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
     float pitch = 0.0f;
     hud::YawPitch(headOrientation, &yaw, &pitch);
     const bool firstPlace = !g_anchor.placed;
-    if (g_anchor.Update(g_settings, yaw, pitch, dt) || firstPlace) {
-        Log("hud: anchor %s (%d) head yaw=%.0f pitch=%.0f deg", firstPlace ? "placed" : "gliding",
-            g_anchor.glides, yaw / hud::kDeg, pitch / hud::kDeg);
+    const bool fight = g_fight.load(std::memory_order_relaxed);
+    if (g_anchor.Update(g_settings, yaw, pitch, dt, fight) || firstPlace) {
+        Log("hud: anchor %s (%d) head yaw=%.0f pitch=%.0f deg%s", firstPlace ? "placed" : "gliding",
+            g_anchor.glides, yaw / hud::kDeg, pitch / hud::kDeg,
+            fight && g_settings.fightTurn > 0.0f ? " (in a fight: past the fight turn)" : "");
     }
     const auto fill = [&](XrCompositionLayerQuad* quad, const hud::Quad& placed, float u0,
                           float v0, float u1, float v1) {
@@ -758,12 +1114,30 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         const gamehud::Mode mode = g_gameHud;
         const auto shown = [mode](gamehud::Piece p) { return gamehud::PieceShown(mode, p); };
         int count = 0;
+        // R10 (subtitles own): the subtitles on a quad of their own, centred under the horizon,
+        // following gently.
+        const bool ownSubtitles = vrui::SubtitlesOwn(g_vrUi);
+        if (ownSubtitles) {
+            const bool firstSub = !g_subtitles.placed;
+            if (g_subtitles.Update(yaw, g_vrUi.subtitleTurn * hud::kDeg, vrui::kSubtitleSettleS,
+                                   vrui::kSubtitleSmoothS, dt) ||
+                firstSub) {
+                Log("hud: subtitles %s (%d) at yaw %.0f deg, %.0f deg under the horizon (vr_ui.txt subtitles own)",
+                    firstSub ? "placed" : "gliding", g_subtitles.glides, yaw / hud::kDeg, -g_vrUi.subtitlePitch);
+            }
+        } else {
+            g_subtitles = bodyfollow::Follower{};
+        }
         for (int i = 0; i < hud::kParts; ++i) {
             if (card && hud::Overlap(parts[i], hud::CardBox())) continue;
             if (!shown(gamehud::PartPiece(i))) continue;
-            fill(&quads[count++],
-                 hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, parts[i]),
-                 parts[i].u0, parts[i].v0, parts[i].u1, parts[i].v1);
+            const hud::Part& part = parts[i];
+            const hud::Quad placed =
+                i == 4 && ownSubtitles
+                    ? vrui::PlaceSubtitles(g_settings, g_subtitles.yaw, g_anchor.pitch, g_vrUi.subtitlePitch, head,
+                                           imageTanH, imageTanV, part)
+                    : hud::PlacePart(g_settings, g_anchor, head, imageTanH, imageTanV, part);
+            fill(&quads[count++], placed, part.u0, part.v0, part.u1, part.v1);
         }
         if (card && !cardOff && shown(gamehud::Piece::Card) && count < maxQuads) {
             const hud::Part& c = hud::CardBox();
@@ -829,15 +1203,11 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
 }
 
 void Destroy() {
-    g_ready = false;
     g_drawn = false;
     g_acquired = false;
-    if (g_swapchain != XR_NULL_HANDLE) {
-        xrDestroySwapchain(g_swapchain);
-        layerstall::Chains().Destroy(layerstall::Chain::Hud);
-        g_swapchain = XR_NULL_HANDLE;
-    }
-    g_images.clear();
+    DestroyChain();
+    g_chainWanted = vrui::HudImage{};
+    g_chainFailed = false;
     if (g_pso) {
         g_pso->Release();
         g_pso = nullptr;
@@ -847,15 +1217,20 @@ void Destroy() {
         g_eyePso = nullptr;
     }
     g_eyeTried = false;
+    if (g_mipPso) {
+        g_mipPso->Release();
+        g_mipPso = nullptr;
+    }
+    if (g_mipRoot) {
+        g_mipRoot->Release();
+        g_mipRoot = nullptr;
+    }
+    g_mipTried = false;
     DestroyProbe();
     g_probeTried = false;
     if (g_root) {
         g_root->Release();
         g_root = nullptr;
-    }
-    if (g_rtvHeap) {
-        g_rtvHeap->Release();
-        g_rtvHeap = nullptr;
     }
 }
 

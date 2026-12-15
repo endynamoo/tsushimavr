@@ -13,10 +13,13 @@
 #include "xr/FlatUi.h"
 #include "xr/FloatingUi.h"
 #include "xr/FpsCap.h"
+#include "xr/RefreshRate.h"
+#include "xr/ControllerBindings.h"
 #include "xr/HorseBack.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/FadeSpinnerLayer.h"
 #include "xr/HudLayer.h"
+#include "xr/VrUiFile.h"
 #include "xr/UiWindowLayer.h"  // vr-ui-layer
 // vr-ui-layer: the UI capture's hand-over (feat/vr-ui-capture), built in once it is in the tree.
 #if __has_include("render/UiWindowShared.h")
@@ -30,6 +33,8 @@
 #include "xr/RideSteer.h"
 #include "xr/StickChord.h"
 #include "xr/StickShift.h"
+#include "xr/IntentLayer.h"
+#include "xr/Intents.h"
 #include "game/R3Tap.h"
 #include "game/IbukiGame.h"
 #include "game/RaikenGame.h"
@@ -91,11 +96,13 @@
 #include "game/SenseControls.h"
 #include "game/ControlsCard.h"
 #include "game/DirectAsk.h"
+#include "game/PadInjectGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
 #include "game/AutoTraverse.h"
 #include "game/HandInteract.h"
+#include "game/WalkupGame.h"
 #include "game/HandInteractGame.h"
 #include "game/ReinMount.h"
 #include "game/Interaction.h"
@@ -202,6 +209,21 @@ std::atomic<float> g_presentRate{0.0f};
 std::atomic<float> g_backoffCap{0.0f};
 std::atomic<bool> g_backoffOn{true};  // fps_cap.txt `backoff`, read on the game thread
 fpscap::Backoff g_fpsBackoff;         // XR thread
+// headset-rate (xr/RefreshRate.h, headset_rate.txt): XR_FB_display_refresh_rate's calls (XR
+// thread), the runtime's listed rates, and the 10 s check of the loop's real rate.
+bool g_fbRefreshExt = false;  // the extension enabled at the instance
+// controller-profiles (xr/ControllerBindings.h, controller_profiles.txt): the profiles' extensions
+// enabled at the instance (by bindings::kProfiles index), XR_EXT_dpad_binding, and "touch" only.
+bool g_profileExt[bindings::kProfileCount] = {};
+bool g_dpadExt = false;
+bool g_touchOnly = false;
+// fix/vr-fg-refresh: the eye swapchains' image index this loop (-1: none), for the submit sample.
+int g_eyeImageIndex[2] = {-1, -1};
+PFN_xrEnumerateDisplayRefreshRatesFB g_xrEnumerateRefresh = nullptr;
+PFN_xrGetDisplayRefreshRateFB g_xrGetRefresh = nullptr;
+PFN_xrRequestDisplayRefreshRateFB g_xrRequestRefresh = nullptr;
+float g_refreshListed[16] = {};
+uint32_t g_refreshListedCount = 0;
 
 // Microseconds on a steady clock.
 uint64_t NowUs() {
@@ -358,6 +380,8 @@ std::atomic<bool> g_leftThumbOnStick{false};
 std::atomic<uint64_t> g_leftThumbTick{0};
 // Asked again (the controllers changed: XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED).
 std::atomic<bool> g_thumbSourcesAsk{true};
+// The intent layer's audit of every action's bound sources (AuditBindings): asked again then too.
+std::atomic<bool> g_bindingAuditAsk{true};
 std::atomic<uint64_t> g_stowTick{0};
 std::atomic<uint64_t> g_startPress{0};
 std::atomic<uint64_t> g_yPress{0};
@@ -389,6 +413,8 @@ std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick 
 std::atomic<float> g_snapPending{0.0f};
 std::atomic<uint64_t> g_snapPendingTick{0};
 std::atomic<uint64_t> g_snapTick{0};  // GetTickCount64 of the last snap
+std::atomic<uint64_t> g_viewSnapTick{0};  // the last snap of the mod's own (NoteViewSnap)
+std::atomic<bool> g_viewSnapFadeWanted{false};  // WantViewSnapFade: the pipeline for its fade
 // A cutscene's view went into Jin's eyes (NoteCutsceneEyes): its fade, and that the
 // vignette's pipeline is now wanted for it.
 std::atomic<uint64_t> g_cutsceneEyesTick{0};
@@ -932,6 +958,8 @@ XrPath Path(const char* text) {
     return path;
 }
 
+const char* ActionName(XrAction action);  // below (the intent layer's audit)
+
 bool CreateActions() {
     g_handPaths[0] = Path("/user/hand/left");
     g_handPaths[1] = Path("/user/hand/right");
@@ -979,40 +1007,64 @@ bool CreateActions() {
         return false;
     }
 
-    const XrActionSuggestedBinding bindings[] = {
-        {g_aAction, Path("/user/hand/right/input/a/click")},
-        {g_bAction, Path("/user/hand/right/input/b/click")},
-        {g_xAction, Path("/user/hand/left/input/x/click")},
-        {g_yAction, Path("/user/hand/left/input/y/click")},
-        {g_menuAction, Path("/user/hand/left/input/menu/click")},
-        {g_leftStickClickAction, Path("/user/hand/left/input/thumbstick/click")},
-        {g_rightStickClickAction, Path("/user/hand/right/input/thumbstick/click")},
-        {g_leftStickTouchAction, Path("/user/hand/left/input/thumbstick/touch")},
-        // the controller overlay (controller_overlay.txt); every read names its hand
-        {g_leftStickTouchAction, Path("/user/hand/right/input/thumbstick/touch")},
-        {g_leftRestTouchAction, Path("/user/hand/left/input/thumbrest/touch")},
-        {g_leftRestTouchAction, Path("/user/hand/right/input/thumbrest/touch")},  // horse call
-        {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
-        {g_triggerAction, Path("/user/hand/right/input/trigger/value")},
-        {g_gripAction, Path("/user/hand/left/input/squeeze/value")},
-        {g_gripAction, Path("/user/hand/right/input/squeeze/value")},
-        {g_stickAction, Path("/user/hand/left/input/thumbstick")},
-        {g_stickAction, Path("/user/hand/right/input/thumbstick")},
-        {g_poseAction, Path("/user/hand/left/input/grip/pose")},
-        {g_poseAction, Path("/user/hand/right/input/grip/pose")},
-        {g_aimAction, Path("/user/hand/left/input/aim/pose")},
-        {g_aimAction, Path("/user/hand/right/input/aim/pose")},
-        {g_hapticAction, Path("/user/hand/left/output/haptic")},
-        {g_hapticAction, Path("/user/hand/right/output/haptic")},
+    // controller-profiles (xr/ControllerBindings.h, docs/STEAM-FRAME.md): every profile whose
+    // extension the instance has gets its own bindings; Touch first, as before. A profile the
+    // runtime rejects is said and skipped (with dpad paths: tried again without them).
+    const XrAction* const acts[bindings::kActs] = {
+        &g_aAction, &g_bAction, &g_xAction, &g_yAction, &g_menuAction, &g_leftStickClickAction,
+        &g_rightStickClickAction, &g_leftStickTouchAction, &g_leftRestTouchAction,
+        &g_triggerAction, &g_gripAction, &g_stickAction, &g_poseAction, &g_aimAction,
+        &g_hapticAction};
+    const auto suggest = [&](const bindings::Profile& profile, bool dpad) -> XrResult {
+        const std::vector<bindings::Binding> chosen = bindings::Select(profile, dpad);
+        std::vector<XrActionSuggestedBinding> list;
+        std::string text;
+        for (const bindings::Binding& b : chosen) {
+            list.push_back({*acts[static_cast<int>(b.act)], Path(b.path)});
+            text += std::string(text.empty() ? "" : ", ") + ActionName(*acts[static_cast<int>(b.act)]) +
+                    "=" + b.path;
+        }
+        XrInteractionProfileSuggestedBinding suggested{
+            XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        suggested.interactionProfile = Path(profile.path);
+        suggested.suggestedBindings = list.data();
+        suggested.countSuggestedBindings = static_cast<uint32_t>(list.size());
+        const XrResult result = xrSuggestInteractionProfileBindings(g_instance, &suggested);
+        if (XR_SUCCEEDED(result)) {
+            Log("xr bindings: suggested for %s (%s, %u%s): %s", profile.path, profile.name,
+                suggested.countSuggestedBindings, dpad ? ", trackpad zones" : "", text.c_str());
+        }
+        return result;
     };
-    XrInteractionProfileSuggestedBinding suggested{
-        XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-    suggested.interactionProfile = Path("/interaction_profiles/oculus/touch_controller");
-    suggested.suggestedBindings = bindings;
-    suggested.countSuggestedBindings =
-        static_cast<uint32_t>(sizeof(bindings) / sizeof(bindings[0]));
-    if (!Check(xrSuggestInteractionProfileBindings(g_instance, &suggested),
-               "xrSuggestInteractionProfileBindings")) {
+    int accepted = 0;
+    for (int i = 0; i < bindings::kProfileCount; ++i) {
+        const bindings::Profile& profile = bindings::kProfiles[i];
+        if (g_touchOnly && i > 0) {
+            Log("xr bindings: %s (%s) not suggested: controller_profiles.txt says touch", profile.path,
+                profile.name);
+            continue;
+        }
+        if (profile.extension && !g_profileExt[i]) {
+            Log("xr bindings: %s (%s) not suggested: the runtime has no %s", profile.path,
+                profile.name, profile.extension);
+            continue;
+        }
+        const bool dpad = g_dpadExt && bindings::UsesDpad(profile);
+        XrResult result = suggest(profile, dpad);
+        if (XR_FAILED(result) && dpad) {
+            Log("xr bindings: %s (%s) with trackpad zones refused: %s (%d); again without them",
+                profile.path, profile.name, ResultName(result), static_cast<int>(result));
+            result = suggest(profile, false);
+        }
+        if (XR_FAILED(result)) {
+            Log("xr bindings: %s (%s) not suggested: the runtime refused it: %s (%d)", profile.path,
+                profile.name, ResultName(result), static_cast<int>(result));
+            continue;
+        }
+        ++accepted;
+    }
+    if (accepted == 0) {
+        Log("xr: xrSuggestInteractionProfileBindings: the runtime took no profile");
         return false;
     }
 
@@ -1174,6 +1226,145 @@ std::string HandProfile(int hand) {
         return "not readable";
     }
     return name;
+}
+
+// --- The intent layer's OpenXR side (xr/Intents.h, 2026-12-15) -------------------------------
+
+// An action's name for the log ("rstick (Right Stick Click)").
+const char* ActionName(XrAction action) {
+    struct Named {
+        const XrAction* action;
+        const char* name;
+    };
+    static const Named kNames[] = {
+        {&g_aAction, "a (A)"},
+        {&g_bAction, "b (B)"},
+        {&g_xAction, "x (X)"},
+        {&g_yAction, "y (Y)"},
+        {&g_menuAction, "menu (Menu)"},
+        {&g_leftStickClickAction, "lstick (Left Stick Click)"},
+        {&g_rightStickClickAction, "rstick (Right Stick Click)"},
+        {&g_leftStickTouchAction, "lsticktouch (Stick Touch, either hand)"},
+        {&g_leftRestTouchAction, "lresttouch (Thumb Rest Touch, either hand)"},
+        {&g_triggerAction, "trigger (Trigger)"},
+        {&g_gripAction, "grip (Grip)"},
+        {&g_stickAction, "stick (Stick)"},
+        {&g_poseAction, "handpose (Hand Pose)"},
+        {&g_aimAction, "aimpose (Aim Pose)"},
+        {&g_hapticAction, "haptic (Haptic)"},
+    };
+    for (const Named& n : kNames) {
+        if (*n.action == action) return n.name;
+    }
+    return "(an unnamed action)";
+}
+
+// What the runtime bound to EVERY action (xrEnumerateBoundSourcesForAction, with each source's
+// localized name), once a controller is known and again whenever the interaction profile changes.
+// 2026-12-15: the right stick click's presses could not be told from the log; now the log says
+// whether the runtime binds /user/hand/right/input/thumbstick/click at all.
+void AuditBindings(uint64_t now) {
+    static uint64_t asked = 0;
+    static std::string said;
+    static bool bothKnown = false;
+    // At the start and on each interaction profile change; while a hand has no controller yet,
+    // again every 2 s (logged only when what is bound changes).
+    if (!g_bindingAuditAsk.load(std::memory_order_relaxed) && (bothKnown || now - asked < 2000)) {
+        return;
+    }
+    if (asked != 0 && now - asked < 500) return;
+    g_bindingAuditAsk.store(false, std::memory_order_relaxed);
+    asked = now;
+    bothKnown = HandProfile(0) != "none" && HandProfile(1) != "none";
+    if (HandProfile(0) == "none" && HandProfile(1) == "none") return;  // no controller yet: nothing to say
+    const XrAction actions[] = {g_aAction, g_bAction, g_xAction, g_yAction, g_menuAction,
+                                g_leftStickClickAction, g_rightStickClickAction,
+                                g_leftStickTouchAction, g_leftRestTouchAction, g_triggerAction,
+                                g_gripAction, g_stickAction, g_poseAction, g_aimAction,
+                                g_hapticAction};
+    std::string all;
+    for (const XrAction action : actions) {
+        int counts[2] = {-1, -1};
+        std::string names;
+        CountBoundSources(action, counts, &names);
+        char head[160];
+        std::snprintf(head, sizeof(head), "%s: left %d, right %d: ", ActionName(action), counts[0],
+                      counts[1]);
+        all += std::string(head) + (names.empty() ? "NOTHING BOUND" : names) + "\n";
+    }
+    if (all == said) return;
+    said = all;
+    {
+        const std::string left = HandProfile(0), right = HandProfile(1);
+        Log("xr controllers: left %s (%s), right %s (%s)", left.c_str(), bindings::NameOf(left),
+            right.c_str(), bindings::NameOf(right));
+    }
+    Log("xr bindings: what the runtime bound (interaction profiles: left %s, right %s; -1: no "
+        "controller on that hand yet):",
+        HandProfile(0).c_str(), HandProfile(1).c_str());
+    size_t from = 0;
+    while (from < all.size()) {
+        const size_t end = all.find('\n', from);
+        Log("xr bindings:   %s", all.substr(from, end - from).c_str());
+        from = end == std::string::npos ? all.size() : end + 1;
+    }
+}
+
+// The raw boolean actions, a slot each (xr/Intents.h RawEdges): read with isActive, before any of
+// the mod's own logic (the chord, StickShift, the menus) touches them.
+struct RawSlot {
+    const XrAction* action;
+    int hand;
+    const char* name;
+    const char* path;
+};
+inline constexpr int kRawSlots = 11;
+const RawSlot kRawSlots_[kRawSlots] = {
+    {&g_aAction, 1, "A", "/user/hand/right/input/a/click"},
+    {&g_bAction, 1, "B", "/user/hand/right/input/b/click"},
+    {&g_xAction, 0, "X", "/user/hand/left/input/x/click"},
+    {&g_yAction, 0, "Y", "/user/hand/left/input/y/click"},
+    {&g_menuAction, 0, "Menu", "/user/hand/left/input/menu/click"},
+    {&g_leftStickClickAction, 0, "the left stick click", "/user/hand/left/input/thumbstick/click"},
+    {&g_rightStickClickAction, 1, "the right stick click", "/user/hand/right/input/thumbstick/click"},
+    {&g_leftStickTouchAction, 0, "the left stick touch", "/user/hand/left/input/thumbstick/touch"},
+    {&g_leftStickTouchAction, 1, "the right stick touch", "/user/hand/right/input/thumbstick/touch"},
+    {&g_leftRestTouchAction, 0, "the left thumb rest touch", "/user/hand/left/input/thumbrest/touch"},
+    {&g_leftRestTouchAction, 1, "the right thumb rest touch", "/user/hand/right/input/thumbrest/touch"},
+};
+enum RawSlotIndex { kRawA, kRawB, kRawX, kRawY, kRawMenu, kRawL3, kRawR3 };
+intents::RawEdges g_rawEdges;  // the pad's thread
+bool g_rawDown[kRawSlots] = {};  // this poll's raw state (ReadRawEdges)
+bool g_rawRose[kRawSlots] = {};  // went down this poll
+
+// Each poll after xrSyncActions: every raw boolean, its edges logged (vr_input.txt input_edges).
+void ReadRawEdges(uint64_t now) {
+    const bool logEdges = intentlayer::Current().edges;
+    for (int k = 0; k < kRawSlots; ++k) {
+        const RawSlot& slot = kRawSlots_[k];
+        XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+        info.action = *slot.action;
+        info.subactionPath = g_handPaths[slot.hand];
+        XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
+        const bool ok = XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &info, &state));
+        const bool active = ok && state.isActive;
+        const bool down = active && state.currentState;
+        const intents::RawEdges::Out out = g_rawEdges.Update(k, active, down, now);
+        g_rawRose[k] = out.edge == intents::RawEdges::Edge::Down;
+        g_rawDown[k] = down;
+        if (out.activeChanged) {
+            Log("xr input: %s (%s) is %s", slot.name, slot.path,
+                active ? "ACTIVE: the runtime reads it"
+                       : "NOT ACTIVE: nothing bound to it on this controller now (its presses "
+                         "never arrive)");
+        }
+        if (logEdges && out.log && out.edge == intents::RawEdges::Edge::Down) {
+            Log("xr input: %s DOWN (%s)", slot.name, slot.path);
+        } else if (logEdges && out.log && out.edge == intents::RawEdges::Edge::Up) {
+            Log("xr input: %s up after %llu ms", slot.name,
+                static_cast<unsigned long long>(out.heldMs));
+        }
+    }
 }
 
 // Each hand's mode (ThumbSense.h Decide): thumb_rest.txt alone. What the controller reports only
@@ -1876,6 +2067,40 @@ void ReadDirectAsks(uint64_t now) {
     }
     const da::Config next = da::Parse(text);
     da::SetConfig(next);
+    {
+        // The intent layer's words (xr/Intents.h): intents, input_edges, crouch_putaway.
+        static intents::Settings saidIntents;
+        static bool intentsLogged = false;
+        const intents::Settings mine = intents::Parse(text);
+        intentlayer::SetSettings(mine);
+        if (!intentsLogged || mine != saidIntents) {
+            intentsLogged = true;
+            saidIntents = mine;
+            Log("intents: vr_input.txt intents %s (%s), input_edges %s (%s), crouch_putaway %s (%s)",
+                mine.intents ? "on" : "off",
+                mine.intents ? "the right stick click's D-pad heal and horse call asked of the game "
+                               "by key first, the button only if it says no"
+                             : "the D-pad's heal and horse call are their buttons",
+                mine.edges ? "on" : "off",
+                mine.edges ? "every raw OpenXR press and release logged" : "raw presses counted only",
+                mine.putAway ? "on" : "off",
+                mine.putAway ? "a crouch with the game's katana drawn but shown sheathed puts it "
+                               "away first"
+                             : "the crouch is refused while the game has its katana drawn");
+            Log("intents: vr_input.txt xy_keep %s (%s), crouch_fast %s (%s), focus_on_input %s (%s)",
+                mine.xyKeep ? "on" : "off",
+                mine.xyKeep ? "in play the player's X and Y never attack in the game; Y still takes "
+                              "a prompt the game shows and the horse"
+                            : "X or Y pressed twice with the sword away reaches the game (the old escape)",
+                mine.crouchFast ? "on" : "off",
+                mine.crouchFast ? "a plain crouch tap is pressed at once from the decision's last image"
+                                : "every crouch tap waits for the decision's next image",
+                mine.focusOnInput ? "on" : "off",
+                mine.focusOnInput ? "controller input brings the game's window to the front when "
+                                    "another window has the focus"
+                                  : "the focus is never taken");
+        }
+    }
     if (!logged || next != was) {
         logged = true;
         was = next;
@@ -2205,13 +2430,16 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     asked = out.select;
     for (int side = 0; side < 2; ++side) {
         const tg::HandOutput& hand = out.hand[side];
-        if (hand.event == tg::Event::Thrown && hand.direct) {
-            // Made at the hand on the game's next frame (its line and speed from now).
+        if ((hand.event == tg::Event::Thrown && hand.direct) || hand.event == tg::Event::Dropped) {
+            // Made at the hand on the game's next frame (its line and speed from now); a kunai
+            // let go slowly drops there (KunaiArc.h).
             camera::GadgetRelease release;
             release.item = static_cast<int>(hand.item);
             release.side = side;
             release.ammo = tg::QuickFireAmmo(hand.item);
             release.speed = hand.speed;
+            release.drop = hand.event == tg::Event::Dropped;
+            release.tracked = hand.tracked;
             for (int i = 0; i < 3; ++i) {
                 release.dir[i] = hand.dir[i];
             }
@@ -2407,9 +2635,11 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 training::Note(training::Skill::Gadget);
                 if (hand.direct) {
                     Log("gadgets: %s let go at %.1f m/s by %s, %.0f deg right of the view and "
-                        "%.0f up: made at the hand on the game's next frame (%s, no RB)",
+                        "%.0f up: made at the hand on the game's next frame (%s, no RB)%s",
                         tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up,
-                        tg::AmmoName(tg::QuickFireAmmo(hand.item)));
+                        tg::AmmoName(tg::QuickFireAmmo(hand.item)),
+                        hand.tracked ? "" : "; the hand was NOT tracked at the let-go: its last "
+                                            "tracked speed and line");
                     PulseHand(side, 0.6f, 30000000);
                     break;
                 }
@@ -2419,6 +2649,13 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                     tg::AmmoName(tg::QuickFireAmmo(hand.item)),
                     config.direct ? " (the direct throw is not ready: the old way)" : "");
                 PulseHand(side, 0.6f, 30000000);
+                break;
+            case tg::Event::Dropped:
+                Log("gadgets: %s let go of the %s at %.1f m/s (under %.1f, no throw): it drops to "
+                    "the ground below the hand, to pick up again%s",
+                    grip, tg::Noun(hand.item), hand.speed, config.throwSpeed,
+                    hand.tracked ? "" : " (the hand NOT tracked at the let-go)");
+                PulseHand(side, 0.25f, 20000000);
                 break;
             case tg::Event::PutBack:
                 if (hand.item == tg::Item::Gourd) {
@@ -2653,7 +2890,7 @@ bool AutoCallSetState(uintptr_t target) {
 constexpr AutoCall kAutoCalls[ai::kKindCount] = {nullptr,          AutoCallSetState,
                                                  AutoCallSetState, AutoCallSetState,
                                                  AutoCallSetState, AutoCallSetState,
-                                                 AutoCallSetState};
+                                                 AutoCallSetState, AutoCallSetState};
 
 void PressAutoButton(input::GamepadState* pad, ai::Button b) {
     switch (b) {
@@ -2694,6 +2931,8 @@ void ReadAutoInteract(ai::Config* config, autotraverse::Config* words) {
     autotraverse::Config traverse = autotraverse::Parse(traverseFile, traverseText);
     ai::ApplyTraverse(traverse, &next);
     if (interactFile) next = ai::Parse(interact, next);
+    // walkup.txt `noactivities`: the table's activities on the trigger only.
+    if (!walkup::Current().activities) next[ai::Kind::Activity].autoOn = false;
     // The prompts' detector (HandInteractGame.cpp) runs while any prompt kind is on.
     traverse.on = traverse.probe = false;
     for (const ai::KindInfo& info : ai::kKinds) {
@@ -2976,8 +3215,9 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
     const bool sceneKnown = handinteract::LatestScene(&scene, 300);
     const int current = sceneKnown ? handinteract::Current(scene) : -1;
     const handinteract::Target* target = current >= 0 ? &scene.t[current] : nullptr;
+    const walkup::Config walkupTable = walkup::Current();  // its text-id table (Walkup.h)
     const ai::Kind promptKind =
-        target ? ai::PromptKind(words, target->facts, config) : ai::Kind::Count;
+        target ? ai::PromptKind(words, target->facts, config, &walkupTable) : ai::Kind::Count;
     const float stick = std::fmin(1.0f, std::hypot(pad->leftStickX, pad->leftStickY));
     bool ridingNow = false;
     {
@@ -3184,6 +3424,164 @@ bool InteractFight(uint64_t now) {
     return roommove::GameFight() || foeNear;
 }
 
+// The bamboo strike by real cuts (walkup.txt, game/Walkup.h, docs/WALKUP-INTERACTIONS.md sections
+// 5 and 10). While the game's script reads the strikes (btnks 94..99: the minigame runs), a cut of
+// the drawn katana in the right hand faster than `bamboo_speed` is a clean cut (one line per cut:
+// speed, contact height, tilt, accepted or why not). `bamboo_cuts` clean cuts answer the game's own
+// read of BambooStrikeExit (WalkupGame.cpp's native hooks: no pad), and once the script stops
+// reading, the stand's own task is asked Complete on the game's thread (walkup::AskComplete: the
+// task's on-Complete effects are the reward and the cut stalks). No strike is answered unless
+// `bamboo strikes` (dev: the old way, the strike the script reads alone, else the cut's way).
+// Sheathing leaves it only when the katana was seen drawn during it (walkup::SheatheGate). Without
+// the hooks, or with `pad`, the pad's button for kBambooPadMs. While it runs, A, X, Y, B, LB and
+// RT from the mod's other systems are kept off the pad: each is one of its strikes. Each answer is
+// one intent line (xr/Intents.h BambooStrike, BambooExit).
+constexpr uint64_t kBambooPadMs = 100;
+
+void PressStrikeButton(input::GamepadState* pad, walkup::Strike s) {
+    switch (s) {
+        case walkup::Strike::A: pad->a = true; break;
+        case walkup::Strike::X: pad->x = true; break;
+        case walkup::Strike::Y: pad->y = true; break;
+        case walkup::Strike::B: pad->b = true; break;
+        case walkup::Strike::LB: pad->leftShoulder = true; break;
+        case walkup::Strike::Exit: pad->rightTrigger = 1.0f; break;
+        case walkup::Strike::None: break;
+    }
+}
+
+void PlayBamboo(input::GamepadState* pad, const SwordState& sword) {
+    namespace wu = walkup;
+    static wu::CutDetector cuts;
+    static wu::SheatheGate sheathe;
+    static wu::BambooRun run;
+    static int pending = -1;  // the btnk asked of the game's reads, its intent open
+    static wu::Strike padStrike = wu::Strike::None;
+    static uint64_t padUntil = 0;
+    static int strikes = 0, answered = 0, padded = 0, rejected = 0;
+    const wu::Config c = wu::Current();
+    const uint64_t now = GetTickCount64();
+    uint64_t last[wu::kStrikes + 1];
+    wu::LastStrikeReads(last);
+    const bool session = c.on && c.bamboo && wu::SessionOn(last, now);
+    // The open intent: the game read it, or nothing did in time.
+    if (pending >= 0) {
+        const intents::Intent it = pending == wu::kStrikeExit ? intents::Intent::BambooExit
+                                                             : intents::Intent::BambooStrike;
+        int lapsed = -1;
+        if (wu::Answered(pending)) {
+            ++answered;
+            intentlayer::End(it, intents::Result::Took, "the game's own read of it answered yes");
+            pending = -1;
+        } else if (wu::TakeLapsed(&lapsed)) {
+            intentlayer::End(it, intents::Result::NoResult,
+                             "no read of it by the game within 400 ms (the minigame may be between rounds)");
+            Log("%s: bamboo: %s (%d) was not read by the game within %llu ms", wu::kName,
+                wu::BtnkName(lapsed), lapsed, static_cast<unsigned long long>(wu::kLapseMs));
+            pending = -1;
+        }
+    }
+    float hand[3], q[4], forward[3], right[3];
+    for (int i = 0; i < 3; ++i) hand[i] = g_handRaw[1][i].load(std::memory_order_relaxed);
+    for (int i = 0; i < 4; ++i) q[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    vrmenu::Level(q, forward, right);
+    const bool tracked = g_handPoseValid[1].load(std::memory_order_relaxed);
+    const bool inHand = sword.known && BladeInHand(sword) && !sword.tanto;
+    const bool putAway = sword.known && sword.stored && !sword.moving;
+    const bool armed = session && BladeInHand(sword) && !sword.tanto;
+    const wu::CutOut cut = cuts.Update(now, hand, tracked, armed, forward[0], forward[2],
+                                       std::fmin(c.cut, c.bambooSpeed));
+    const wu::CutVerdict verdict = session ? wu::JudgeCut(cut, c.bambooSpeed) : wu::CutVerdict::None;
+    const bool sheathed = session && sheathe.Update(now, sword.known, inHand, putAway);
+    const wu::RunStep step =
+        run.Update(now, session, verdict == wu::CutVerdict::Clean, sheathed, c.bambooCuts);
+    if (step.began) {
+        sheathe.Begin(now);
+        strikes = answered = padded = rejected = 0;
+        if (c.complete) wu::AskBackup();  // the completion waits for it
+        Log("%s: bamboo: the strike runs: %d clean cut(s) of the drawn katana from %.1f m/s complete "
+            "the stand (%s); sheathing the drawn katana leaves it",
+            wu::kName, c.bambooCuts, c.bambooSpeed,
+            c.strikes ? (wu::Hooked() && !c.pad ? "STRIKES (dev): each cut also answers a strike, the game's own reads"
+                                                : "STRIKES (dev): each cut also presses a strike's pad button")
+                      : "no strike is answered");
+    }
+    if (verdict != wu::CutVerdict::None) {
+        const float d[3] = {cut.to[0] - cut.from[0], cut.to[1] - cut.from[1], cut.to[2] - cut.from[2]};
+        const float midY = 0.5f * (cut.from[1] + cut.to[1]);
+        const float floorY = g_floorHeight.load(std::memory_order_relaxed);
+        const float headY = g_headPosition[1].load(std::memory_order_relaxed);
+        const bool floorKnown = std::isfinite(floorY);
+        if (verdict != wu::CutVerdict::Clean) ++rejected;
+        Log("%s: bamboo: cut %d: %s, %.1f m/s (least %.1f), %.2f m in %llu ms, contact height %.2f m %s, "
+            "tilt %.0f deg (0 level, 90 straight down): %s; %d of %d clean",
+            wu::kName, run.Cuts() + rejected, wu::CutName(cut.strike), cut.speed, c.bambooSpeed,
+            cut.path, static_cast<unsigned long long>(cut.ms),
+            floorKnown ? midY + floorY : headY - midY,
+            floorKnown ? "over the floor" : "under the eyes (no floor)", wu::CutTilt(d),
+            wu::VerdictText(verdict), run.Cuts(), c.bambooCuts);
+    }
+    wu::Strike strike = wu::Strike::None;
+    if (c.strikes && session && verdict == wu::CutVerdict::Clean) {
+        strike = wu::StrikeFor(cut.strike, wu::Expected(last, now), c.directionOnly);
+    }
+    if (step.exit) strike = wu::Strike::Exit;
+    if (step.done) {
+        Log("%s: bamboo: all %d clean cuts made: the exit answered; %s", wu::kName, c.bambooCuts,
+            c.complete ? "the stand's task is asked Complete once the strike is over"
+                       : "the stand's task is NOT asked (walkup.txt bamboo nocomplete)");
+    }
+    if (strike != wu::Strike::None) {
+        ++strikes;
+        const int btnk = wu::BtnkOf(strike);
+        const intents::Intent it = strike == wu::Strike::Exit ? intents::Intent::BambooExit
+                                                             : intents::Intent::BambooStrike;
+        char source[160];
+        if (step.left) {
+            std::snprintf(source, sizeof(source), "the drawn katana sheathed during the bamboo strike");
+        } else if (step.done) {
+            std::snprintf(source, sizeof(source), "the bamboo stand's clean cuts all made");
+        } else {
+            std::snprintf(source, sizeof(source), "%s (%.1f m/s, %.2f m, %llu ms)",
+                          wu::CutName(cut.strike), cut.speed, cut.path,
+                          static_cast<unsigned long long>(cut.ms));
+        }
+        intentlayer::Begin(it, source);
+        const bool direct = wu::Press(btnk);
+        if (direct) {
+            pending = btnk;
+            intentlayer::Step(it, "the game's read of it asked to answer yes");
+        } else {
+            ++padded;
+            padStrike = strike;
+            padUntil = now + kBambooPadMs;
+            intentlayer::End(it, intents::Result::Pressed,
+                             wu::Hooked() ? "its pad button (walkup.txt pad)" : "its pad button (no native hooks)");
+        }
+        Log("%s: bamboo: %s -> %s (%d, pad %s): %s", wu::kName, source, wu::BtnkName(btnk), btnk,
+            wu::PadName(strike), direct ? "the game's own read answers it" : "the pad's button");
+    }
+    if (verdict == wu::CutVerdict::Clean) PulseHand(1, 0.6f, 40000000);
+    if (step.complete) {
+        if (c.complete) wu::AskComplete();
+        Log("%s: bamboo: the strike is %s: %s", wu::kName, session ? "still read 3 s after the exit" : "over",
+            c.complete ? "the stand's task asked Complete (the game's thread, after the save's backup)"
+                       : "nothing asked (bamboo nocomplete)");
+    }
+    if (step.ended) {
+        Log("%s: bamboo: the strike is over: %d clean cut(s) of %d, %d not accepted; %d answer(s) "
+            "(%d read by the game, %d by the pad)%s",
+            wu::kName, run.Cuts(), c.bambooCuts, rejected, strikes, answered, padded,
+            run.Cuts() >= c.bambooCuts ? "" : " - not completed");
+    }
+    if (session) {
+        // Each of these is one of the minigame's strikes: none from anything but a cut.
+        pad->a = pad->x = pad->y = pad->b = pad->leftShoulder = false;
+        pad->rightTrigger = 0.0f;
+    }
+    if (now < padUntil) PressStrikeButton(pad, padStrike);
+}
+
 // The game's interacts by hand (game/HandInteract.h, hand_interact.txt; off without it): a grip
 // at the game's current interact, an open hand pushed at a door's, or the palms together near a
 // shrine presses the game's button (Y). After the sword, the bow, the gadgets and the horse
@@ -3269,6 +3667,18 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
         for (int i = 0; i < 3; ++i) lastAt[side][i] = hands.at[side][i];
     }
     in.palms = !anyPressed && handsigns::TogetherAtChest(hands);
+    for (int side = 0; side < 2; ++side) {
+        in.low[side] = hands.valid[side] && hands.headValid
+                           ? 100.0f * (hands.head[1] - hands.at[side][1])
+                           : -1.0f;
+    }
+    {
+        // walkup.txt's text-id table: the gestures the current prompt takes (all, when no row
+        // names it).
+        const int current = hi::Current(in.scene);
+        in.allowed = current >= 0 ? walkup::GesturesFor(walkup::Current(), in.scene.t[current].facts.text)
+                                  : walkup::kAllGestures;
+    }
     // What the hands hold, and what of his own each grip would take instead.
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     const bool bow = LeftTriggerHeld() || (bowTick != 0 && now - bowTick <= 200);
@@ -3295,11 +3705,18 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
     in.blocked = blocked;
     const hi::Output out = machine.Update(config, in);
     const char* hand = out.side == 0 ? "LG" : out.side == 1 ? "RG" : "both hands";
+    static bool byCall = false;  // the gesture now started its prompt by SetState: no button
     switch (out.event) {
         case hi::Event::Press:
-            Log("%s: %s (%s) %.0f cm from interact %llX: %s down", hi::kName, hand,
+            byCall = out.direct && hi::RequestSetState(out.target);
+            if (byCall) hi::NoteTaken(out.target);
+            Log("%s: %s (%s) %.0f cm from interact %llX: %s", hi::kName, hand,
                 hi::GestureName(out.gesture), out.distance,
-                static_cast<unsigned long long>(out.target), hi::ButtonName(out.button));
+                static_cast<unsigned long long>(out.target),
+                byCall ? "the game's SetState(2) asked (the walk-up's own start; no button)"
+                : out.direct ? "SetState NOT available: the button instead"
+                             : "the button (`pad`)");
+            if (!byCall) Log("%s: %s down", hi::kName, hi::ButtonName(out.button));
             if (out.side >= 0) {
                 PulseHand(out.side, 0.5f, 35000000);
             } else {
@@ -3308,8 +3725,9 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
             }
             break;
         case hi::Event::Release:
-            Log("%s: %s (%s): %s up after %.2f s", hi::kName, hand, hi::GestureName(out.gesture),
-                hi::ButtonName(out.button), out.held);
+            Log("%s: %s (%s): %s after %.2f s", hi::kName, hand, hi::GestureName(out.gesture),
+                byCall ? "done" : (std::string(hi::ButtonName(out.button)) + " up").c_str(), out.held);
+            byCall = false;
             break;
         case hi::Event::Refused:
             Log("%s: %s gripped %.0f cm from interact %llX: not pressed, %s", hi::kName, hand,
@@ -3328,7 +3746,7 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
             (side == 0 ? pad->leftShoulder : pad->rightShoulder) = false;
         }
     }
-    if (out.press) {
+    if (out.press && !byCall) {
         switch (out.button) {
             case hi::Button::Y: pad->y = true; break;
             case hi::Button::B: pad->b = true; break;
@@ -3878,6 +4296,7 @@ freeze::Output FreezeUpdate(freeze::Prompt& prompt, bool gameplay) {
 bool VignetteWanted() {
     return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade) ||
            g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted() ||
+           g_viewSnapFadeWanted.load(std::memory_order_relaxed) ||  // MoveFollow.h's snaps
            g_combatFx.on ||  // the combat sting, made at the start: not at the first fight
            seamless::FadeWanted() ||  // the seamless boot's fade-in (made during its black)
            tsv::fade::Wanted();      // the mod's fade to black as a call (xr/Fade.h)
@@ -4015,6 +4434,10 @@ comfort::Shape VignetteShape() {
         if (snapped != 0) {
             fade = comfort::SnapFade(static_cast<float>(GetTickCount64() - snapped));
         }
+    }
+    const uint64_t viewSnapped = g_viewSnapTick.load(std::memory_order_relaxed);
+    if (viewSnapped != 0) {  // the mod's own snap (MoveFollow.h): its fade, always
+        fade = std::fmax(fade, comfort::SnapFade(static_cast<float>(GetTickCount64() - viewSnapped)));
     }
     const uint64_t eyes = g_cutsceneEyesTick.load(std::memory_order_relaxed);
     if (eyes != 0) {
@@ -4528,6 +4951,15 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
 
     UpdateControlsCard(in, all, dt);
 
+    // vr_ui.txt guide_distance (R8): where the next opening puts the guide.
+    const float guideDistance = vrui::GuideDistance(vrui::Current(g_exeDir));
+    if (guideDistance != g_vrMenu.distance()) {
+        Log("vr menu: the controls guide opens %.2f m ahead (%.2f m wide, the same angle as at %.2f m)%s",
+            guideDistance, vrmenu::Menu::kWidth * guideDistance / vrmenu::Menu::kDistance, vrmenu::Menu::kDistance,
+            guideDistance == vrmenu::Menu::kDistance ? " (as before)" : " (vr_ui.txt guide_distance)");
+        g_vrMenu.SetDistance(guideDistance);
+    }
+
     const vrmenu::Output out = g_vrMenu.Update(in);
     if (out.event == vrmenu::Event::Opened) {
         g_firstOpen.Shown();  // once a start, by itself or by clap
@@ -4787,9 +5219,8 @@ void ReadHandSigns() {
     bool migrated = false;
     const handsigns::Config config = handsigns::Parse(exists, handsigns::Migrated(text, &migrated));
     if (migrated) {
-        Log("hand signs: hand_signs.txt is the table shipped before the beta (any right-hand turn "
-            "casts Ghost Host): read as the beta's (R+90 Ghost Host, L+90 Chi-Homura, R-90 Kemuri, "
-            "L-90 the guide; hold 0.2, menutap 1)");
+        Log("hand signs: hand_signs.txt has a spell table the mod shipped before: read with today's "
+            "spells (HandSigns.h kBetaTable), its other settings kept");
     }
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
@@ -4981,6 +5412,40 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
             handsigns::SignText(out.sign, config.step).c_str(), out.replaced ? ", replacing the one passed" : "",
             hand == 2 ? "both hands" : hand == 0 ? "the left hand" : "the right hand",
             out.hand[0].angle, out.hand[1].angle);
+        if (out.pair) {
+            Log("hand signs: the opposite pair, by the whole fingertip tips: left %+.0f, right %+.0f deg "
+                "(swing %.0f, %.0f; each %.0f+, %.0f+ apart)",
+                out.hand[0].whole, out.hand[1].whole, out.hand[0].swing, out.hand[1].swing,
+                handsigns::kPairEachDeg, handsigns::kPairTotalDeg);
+        }
+        // The chain's way (dev): which spell it is the start of, and the next sign wanted.
+        const int toward = handsigns::Toward(config, g_handSigns.chain());
+        if (toward >= 0 && out.cast < 0) {
+            const handsigns::Spell& spell = config.spells[toward];
+            const size_t made = g_handSigns.chain().size();
+            Log("hand signs: chain %d of %s's %d; next: %s", static_cast<int>(made), spell.id.c_str(),
+                static_cast<int>(spell.signs.size()),
+                made < spell.signs.size() ? handsigns::SignText(spell.signs[made], config.step).c_str()
+                                          : "the triggers let go");
+        } else if (toward < 0 && out.cast < 0) {
+            Log("hand signs: chain %d starts no spell (it fizzles when the triggers let go)", out.accepted);
+        }
+    }
+    if (out.passedOver) {
+        Log("hand signs: %s passed over (the chain %d is the start of a longer spell; a hand on its way)",
+            handsigns::SignText(out.passed, config.step).c_str(), out.chain);
+    }
+    // Out and in (dev, `probe`): each hand's measure and match while a tip is wanted, 10 times a
+    // second.
+    if (config.probe && out.tipWant != 0) {
+        static uint64_t lastTip = 0;
+        if (now - lastTip >= 100) {
+            lastTip = now;
+            Log("hand signs tip: want %s; left side %+.0f fwd %+.0f match %.2f, right side %+.0f fwd %+.0f "
+                "match %.2f; both held %.2f of %.2f s",
+                out.tipWant > 0 ? "out" : "in", out.tipSide[0], out.tipFwd[0], out.tipScore[0], out.tipSide[1],
+                out.tipFwd[1], out.tipScore[1], out.tipHeld, config.hold);
+        }
     }
     if (out.cast >= 0 && out.cast < static_cast<int>(config.spells.size())) {
         const handsigns::Spell& spell = config.spells[out.cast];
@@ -4994,6 +5459,15 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "");
         CastSpell(spell.effect, now, true);  // the clap: both hands, empowered
+    }
+    {
+        // The let-go grace (kLetGoGraceS): said once each time it starts.
+        static bool inGrace = false;
+        if (out.graceGrip && !inGrace) {
+            Log("hand signs: grips or triggers let go: the stance waits %.1f s (one grip alone never ends it)",
+                handsigns::kLetGoGraceS);
+        }
+        inGrace = out.graceGrip;
     }
     if (out.cancelled != handsigns::Cancel::None) {
         Log("hand signs: the stance ends: %s%s%s", handsigns::CancelName(out.cancelled),
@@ -5417,6 +5891,43 @@ void PollActions(XrTime time) {
         return;
     }
     ReadControllerOverlay();
+    {
+        // The intent layer (xr/Intents.h): its words, what the runtime bound, every raw press,
+        // and crouch_direct's answer (also with no pad stepping, so its fallback is never lost).
+        const uint64_t intentNow = GetTickCount64();
+        ReadDirectAsks(intentNow);
+        AuditBindings(intentNow);
+        ReadRawEdges(intentNow);
+        padinject::CheckCrouchAsk(intentNow);
+        // vr_input.txt focus_on_input: a real press, a stick or a trigger pushed past half while
+        // another window has the desktop's focus brings the game's window to the front (the
+        // game pauses itself without it). Never without such an edge.
+        {
+            static bool wasPushed[6] = {};
+            const char* what = nullptr;
+            for (int k = kRawA; k <= kRawR3 && !what; ++k) {
+                if (g_rawRose[k]) what = kRawSlots_[k].name;
+            }
+            const XrVector2f sticks[2] = {VectorState(g_stickAction, g_handPaths[0]),
+                                          VectorState(g_stickAction, g_handPaths[1])};
+            const bool pushed[6] = {
+                sticks[0].x * sticks[0].x + sticks[0].y * sticks[0].y > 0.25f,
+                sticks[1].x * sticks[1].x + sticks[1].y * sticks[1].y > 0.25f,
+                FloatState(g_triggerAction, g_handPaths[0]) > 0.5f,
+                FloatState(g_triggerAction, g_handPaths[1]) > 0.5f,
+                FloatState(g_gripAction, g_handPaths[0]) > 0.5f,
+                FloatState(g_gripAction, g_handPaths[1]) > 0.5f,
+            };
+            static const char* const kPushed[6] = {"the left stick", "the right stick",
+                                                    "the left trigger", "the right trigger",
+                                                    "the left grip", "the right grip"};
+            for (int k = 0; k < 6; ++k) {
+                if (pushed[k] && !wasPushed[k] && !what) what = kPushed[k];
+                wasPushed[k] = pushed[k];
+            }
+            input::FocusOnInput(what != nullptr, what);
+        }
+    }
     UpdateThumbSense(GetTickCount64());  // before every gesture that reads the thumbs
     UpdateSense(GetTickCount64());       // PSVR2 Sense controllers (SenseControls.h)
 
@@ -5446,7 +5957,13 @@ void PollActions(XrTime time) {
     const bool rawR3 = BoolState(g_rightStickClickAction, g_handPaths[1]);
     static stickchord::Chord stickChord;
     const stickchord::Output clicks = stickChord.Update(rawL3, rawR3, GetTickCount64());
+    static uint64_t chordTick = 0;  // the pad intents: an L3 the chord took
     if (clicks.toggle) {
+        chordTick = GetTickCount64();
+        intentlayer::Begin(intents::Intent::DebugPanel,
+                           "both stick clicks within 50 ms (/user/hand/left|right/input/thumbstick/click)");
+        intentlayer::End(intents::Intent::DebugPanel, intents::Result::Done,
+                         "the debug panel shown or hidden; neither click reaches the game");
         debugpanellayer::ToggleShown();
         PulseHand(0, 0.4f, 40000000, haptics::Category::Menu);
         PulseHand(1, 0.4f, 40000000, haptics::Category::Menu);
@@ -5495,6 +6012,7 @@ void PollActions(XrTime time) {
     vrmenu::Output menu;
     // A menu has the pad (menugrip::Keep, below): the mod's grips stay as they were before it.
     bool menuHoldsGrips = false;
+    bool gameMenuUp = false;  // a game menu is up (the D-pad navigates it: never an intent's ask)
     {
         const float grip[2] = {FloatState(g_gripAction, g_handPaths[0]),
                                FloatState(g_gripAction, g_handPaths[1])};
@@ -5579,6 +6097,7 @@ void PollActions(XrTime time) {
         ig.bootMenu = bootMenu.shown || boot.realm;
         ig.guideOpen = g_vrMenu.open();
         ig.gameMenu = mainmenu::GameMenuUp(&ig.gameMenuCount, &ig.gameMenuScreen);
+        gameMenuUp = ig.gameMenu;
         ig.timeScale = blockhit::GameTimeScale();
         ig.cutscene = CutsceneDetected() || clockslot::CutsceneNow(GetTickCount64());
         ig.ray[0] = PointerRay(0, time);
@@ -5731,6 +6250,18 @@ void PollActions(XrTime time) {
     const StickShift::Output shift =
         stickShift.Update(clicks.r3, left.x, left.y,
                           GetTickCount64());
+    // Every right stick click accounted for (the intent layer): what it turned out to be.
+    static uint64_t r3TapHeldMs = 0;
+    if (shift.ended != ClickEnd::None) {
+        Log("input: the right stick click let go after %llu ms: %s",
+            static_cast<unsigned long long>(shift.heldMs), ClickEndName(shift.ended));
+        if (shift.ended == ClickEnd::Tap) r3TapHeldMs = shift.heldMs;
+    }
+    if (shift.recenter) {
+        intentlayer::Begin(intents::Intent::Recenter,
+                           "the right stick click (/user/hand/right/input/thumbstick/click) held 0.8 s");
+        intentlayer::End(intents::Intent::Recenter, intents::Result::Done, "the view recentered");
+    }
     pad.rightStickX = right.x;
     pad.rightStickY = right.y;
     // With a D-pad held the right stick is the game's (its sheathe gesture), never a snap.
@@ -5882,11 +6413,52 @@ void PollActions(XrTime time) {
     // with the left stick (the D-pad) are StickShift's, as before.
     {
         static bool r3Was = false;
+        static crouch::TapGate tapGate;
         const auto crouchTap = [&](const char* who) {
+            const uint64_t tapNow = GetTickCount64();
+            if (!tapGate.Allow(tapNow)) {
+                Log("crouch: %s within %llu ms of the last tap: the same tap, dropped (no double "
+                    "toggle)",
+                    who, static_cast<unsigned long long>(crouch::kTapDebounceMs));
+                intentlayer::End(intents::Intent::Crouch, intents::Result::Refused,
+                                 "a second tap within 150 ms: one tap");
+                return;
+            }
+            if (sneak::DecisionFresh() && intentlayer::Current().crouchFast && !sneak::FastPending() &&
+                !g_crouchPresser.stopping()) {
+                // vr_input.txt crouch_fast (Crouch.h FastAct): the decision's last image is plain,
+                // so the tap's press is plain: pressed now, the decision told on its next image.
+                crouch::Decision::Snap snap;
+                uint64_t age = 0;
+                if (sneak::LatestDecision(&snap, &age)) {
+                    const crouch::Act act = crouch::FastAct(snap, age);
+                    const float speed = roommove::JinSpeed();
+                    const bool running = std::isfinite(speed) && speed >= sneak::kRunSpeed;
+                    if (act != crouch::Act::None && !(act == crouch::Act::Crouch && running &&
+                                                      sneak::RunCrouchOn())) {
+                        sneak::PostFastTap(act == crouch::Act::Crouch ? 1 : 0);
+                        intentlayer::Step(intents::Intent::Crouch,
+                                          act == crouch::Act::Crouch
+                                              ? "the fast tap: PRESS to crouch at once (the decision's "
+                                                "last image plain)"
+                                              : "the fast tap: PRESS to stand up at once (the "
+                                                "decision's last image plain)");
+                        Log("crouch: %s: the fast tap: PRESS to %s at once (the decision's image %llu ms "
+                            "old: the game's crouch believed %s, nothing blocks; crouch_fast)",
+                            who, crouch::ActName(act), static_cast<unsigned long long>(age),
+                            snap.belief == 1 ? "crouched" : "standing");
+                        input::ToggleCrouch(crouch::ActName(act));
+                        return;
+                    }
+                }
+            }
             if (sneak::DecisionFresh()) {
+                intentlayer::Step(intents::Intent::Crouch, "the crouch's decision (the next image of Jin)");
                 sneak::PostTap();
                 return;
             }
+            intentlayer::Step(intents::Intent::Crouch,
+                              "no image of Jin for 0.5 s: the game's toggle at once");
             // No image of Jin lately (a load, a menu, the view off): the decision cannot run, so
             // the tap presses the game's toggle itself, as before.
             Log("crouch: %s: the decision has not run for 0.5 s: the game's toggle pressed at once",
@@ -5894,18 +6466,30 @@ void PollActions(XrTime time) {
             input::ToggleCrouch("either way (not known)");
         };
         if (shift.r3 && !r3Was) {
+            {
+                char source[160];
+                std::snprintf(source, sizeof(source),
+                              "the right stick click (/user/hand/right/input/thumbstick/click), a tap "
+                              "of %llu ms",
+                              static_cast<unsigned long long>(r3TapHeldMs));
+                intentlayer::Begin(intents::Intent::Crouch, source);
+            }
             r3tap::Why why = r3tap::Why::Ask;
             if (chihomura::TakeClick()) {
                 Log("r3: the tap goes to %s (%s): no crouch", chihomura::kName,
                     r3tap::WhyText(r3tap::Why::ChiGrip));
+                intentlayer::End(intents::Intent::Crouch, intents::Result::Taken,
+                                 "Chi-Homura's grip: the blade lit, no crouch");
             } else if (kagekubi::TakeClick(&why) == r3tap::Owner::Ask) {
                 Log("r3: %s: decided on the next image", r3tap::WhyText(why));
+                intentlayer::Step(intents::Intent::Crouch, "Kage-Kubi's checks (its target, the next image)");
             } else {
                 Log("r3: crouch (%s)", r3tap::WhyText(why));
                 crouchTap("the right stick click's tap");
             }
         }
         if (kagekubi::TakeCrouchBack()) {
+            intentlayer::Step(intents::Intent::Crouch, "no Kage-Kubi target: the crouch's");
             crouchTap("Kage-Kubi's tap with no target");  // the pose job's "r3: crouch (...)"
         }
         r3Was = shift.r3;
@@ -5919,6 +6503,12 @@ void PollActions(XrTime time) {
             if (asked != 0) {
                 const crouch::Act act = asked == 1 ? crouch::Act::Crouch : crouch::Act::Stand;
                 const crouch::Press p = g_crouchPresser.Ask(act, speed, sneak::RunCrouchOn());
+                if (p == crouch::Press::Stopping) {
+                    intentlayer::Step(intents::Intent::Crouch, "at a run: the move stick let go first");
+                } else if (p == crouch::Press::Cancelled) {
+                    intentlayer::End(intents::Intent::Crouch, intents::Result::Done,
+                                     "a stand-up while it waited at a run: nothing pressed");
+                }
                 if (p == crouch::Press::Now) input::ToggleCrouch(crouch::ActName(act));
                 if (p != crouch::Press::None) {
                     Log("crouch: the press to %s: %s (%.0f cm/s, the stick %.2f)",
@@ -5941,10 +6531,73 @@ void PollActions(XrTime time) {
         }
         pad.rightThumb = false;  // the game's R3 no longer comes from the tap
     }
-    pad.dpadUp = shift.dpad == Dpad::Up;
-    pad.dpadDown = shift.dpad == Dpad::Down;
-    pad.dpadLeft = shift.dpad == Dpad::Left;
-    pad.dpadRight = shift.dpad == Dpad::Right;
+    // The D-pad (the right stick click held, the left stick pushed): an intent each. The heal and
+    // the horse call are asked of the game by key first (vr_input.txt intents, heal_direct,
+    // horse_call_direct), the D-pad only if it says no; the others are their D-pad buttons.
+    {
+        namespace da = directask;
+        static Dpad was = Dpad::None;
+        static bool routed = false;  // this hold's intent was asked of the game: its bit is kept
+        static da::Flow flows[2];    // 0 the heal, 1 the horse call
+        static uint32_t numbers[2] = {};
+        static const da::Action kActions[2] = {da::Action::Heal, da::Action::HorseCall};
+        static const intents::Intent kIntentsOf[2] = {intents::Intent::Heal, intents::Intent::HorseCall};
+        static const char* const kDirName[5] = {"none", "up", "down", "left", "right"};
+        const uint64_t dpadNow = GetTickCount64();
+        const bool inPlay = gameplay && !menu.blockPad && !gameMenuUp && !inGame.shown &&
+                            !CutsceneDetected();
+        if (shift.dpad != was) {
+            routed = false;
+            if (shift.dpad != Dpad::None) {
+                const int dir = static_cast<int>(shift.dpad) - 1;  // 0 up, 1 down, 2 left, 3 right
+                const intents::Intent it = intents::DpadIntent(dir);
+                char source[160];
+                std::snprintf(source, sizeof(source),
+                              "the right stick click held with the left stick pushed %s (D-pad %s)",
+                              kDirName[dir + 1], kDirName[dir + 1]);
+                intentlayer::Begin(it, source);
+                const int k = it == intents::Intent::Heal ? 0 : it == intents::Intent::HorseCall ? 1 : -1;
+                if (k >= 0 &&
+                    intents::AskFirst(it, intentlayer::Current().intents, da::On(kActions[k]), inPlay) &&
+                    !flows[k].busy() && flows[k].Start(true, dpadNow, 150)) {
+                    numbers[k] = da::Box().Post(kActions[k]);
+                    routed = true;
+                    intentlayer::Step(it, k == 0 ? "asked of the game by key (heal_direct)"
+                                                 : "asked of the game by key (horse_call_direct)");
+                } else {
+                    char why[160];
+                    std::snprintf(why, sizeof(why), "D-pad %s held in the game's pad while the stick is pushed%s",
+                                  kDirName[dir + 1],
+                                  k < 0 ? "" : !inPlay ? " (not in play: a menu or a scene)" : " (its ask is off)");
+                    intentlayer::End(it, intents::Result::Pressed, why);
+                }
+            }
+            was = shift.dpad;
+        }
+        bool fallback[2] = {};
+        for (int k = 0; k < 2; ++k) {
+            if (!flows[k].busy()) continue;
+            const da::Answer answer =
+                flows[k].asking() ? da::Box().Take(kActions[k], numbers[k]) : da::Answer::None;
+            fallback[k] = flows[k].Update(dpadNow, answer);
+            const da::Event event = flows[k].event();
+            const char* button = k == 0 ? "D-pad down" : "D-pad left";
+            if (event == da::Event::Took) {
+                intentlayer::End(kIntentsOf[k], intents::Result::Took, "the game took it by key: no D-pad press");
+            } else if (event == da::Event::FellBack || event == da::Event::TimedOut) {
+                char detail[160];
+                std::snprintf(detail, sizeof(detail), "%s: %s pressed instead",
+                              event == da::Event::TimedOut ? "no answer in 300 ms"
+                                                           : da::AnswerName(flows[k].fallbackAnswer()),
+                              button);
+                intentlayer::End(kIntentsOf[k], intents::Result::FellBack, detail);
+            }
+        }
+        pad.dpadUp = shift.dpad == Dpad::Up;
+        pad.dpadDown = (shift.dpad == Dpad::Down && !routed) || fallback[0];
+        pad.dpadLeft = (shift.dpad == Dpad::Left && !routed) || fallback[1];
+        pad.dpadRight = shift.dpad == Dpad::Right;
+    }
     if (pad.dpadRight) {
         g_stowTick.store(GetTickCount64(), std::memory_order_relaxed);
     }
@@ -5991,10 +6644,32 @@ void PollActions(XrTime time) {
     static SwordButtons swordButtons;
     static SwordState lastSword;
     const bool yAsked = pad.y;
+    if (sword.known) {
+        // The face buttons' gate (SwordButtons.h, vr_input.txt xy_keep): in play the player's X
+        // and Y are no attacks of the game's; Y still takes a prompt the game shows and the horse.
+        sword.xyKeep = intentlayer::Current().xyKeep;
+        sword.inPlay = gameplay && !menu.blockPad && !inGame.shown && !inGame.gameMenuScreen &&
+                       !gameMenuUp && !CutsceneDetected();
+        const uint64_t rideAt = g_rideTick.load(std::memory_order_acquire);
+        sword.riding = rideAt != 0 && GetTickCount64() - rideAt <= 200;
+        handinteract::Scene promptScene;
+        sword.promptKnown = handinteract::Hooked() && handinteract::LatestScene(&promptScene, 300);
+        sword.promptUp = sword.promptKnown && handinteract::Current(promptScene) >= 0;
+    }
     swordButtons.Update(sword, &pad, GetTickCount64());
     if (swordButtons.TakeDoublePress()) {
         Log("input: X or Y pressed twice with the sword put away: it reaches the game (its own "
             "draw from the pad, the escape)");
+    }
+    for (int face = 0; face < 2; ++face) {
+        // One line per press of the player's X or Y in play: kept, or why it went (xy_keep).
+        if (!swordButtons.Rose(face) || !sword.known || !sword.xyKeep || !sword.inPlay) continue;
+        if (swordButtons.Kept(face) != FaceKept::None) {
+            Log("input: the player's %s kept from the game: %s", face == 0 ? "X" : "Y",
+                FaceKeptText(swordButtons.Kept(face)));
+        } else if (const char* why = swordButtons.YWhy(); face == 1 && why) {
+            Log("input: the player's Y to the game: %s", why);
+        }
     }
     // A blade in his hand: LT is only the wipe's pinch, never the game's (bout 167).
     const bool ltKept = KeepLeftTrigger(sword, &pad);
@@ -6039,6 +6714,10 @@ void PollActions(XrTime time) {
     PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay, ownTrigger[1],
                      ownGrip[1]);
     sources.Note("the auto interactions", pad);
+    // walkup.txt (game/Walkup.h): while the bamboo strike runs, real cuts are its strikes (the
+    // game's own reads answered) and the mod's other buttons stay off its five.
+    PlayBamboo(&pad, sword);
+    sources.Note("the bamboo strike", pad);
     // arm_sprint.txt (ArmSprint.h): running arms walk, run and sprint Jin; never in a menu, a
     // tutorial's freeze or with the left stick as the D-pad.
     PlayArmSprint(&pad, sword,
@@ -6093,8 +6772,74 @@ void PollActions(XrTime time) {
             Log("game menu: the player's %s straight to the game", rawB ? "B" : "A");
         }
     }
+    // The pad's intents (the intent layer): each raw press of A, B, X, Y, Menu and the left stick
+    // click is one intent, ended by what reached the game's pad within 150 ms (the chord holds a
+    // click back up to 50 ms). None of them has a request of the game's yet: their button.
+    {
+        struct PadIntent {
+            int slot;
+            intents::Intent intent;
+            const char* button;
+        };
+        static const PadIntent kPad[] = {
+            {kRawA, intents::Intent::Jump, "A"},       {kRawB, intents::Intent::Dodge, "B"},
+            {kRawX, intents::Intent::Attack, "X"},     {kRawY, intents::Intent::Heavy, "Y"},
+            {kRawMenu, intents::Intent::Menu, "Start"}, {kRawL3, intents::Intent::Run, "L3"},
+        };
+        constexpr int kPadIntents = static_cast<int>(sizeof(kPad) / sizeof(kPad[0]));
+        static uint64_t since[kPadIntents] = {};
+        const uint64_t padNow = GetTickCount64();
+        const bool bits[kPadIntents] = {pad.a, pad.b, pad.x, pad.y, pad.start, pad.leftThumb};
+        for (int i = 0; i < kPadIntents; ++i) {
+            const PadIntent& p = kPad[i];
+            if (g_rawRose[p.slot]) {
+                char source[160];
+                std::snprintf(source, sizeof(source), "%s (%s)", kRawSlots_[p.slot].name,
+                              kRawSlots_[p.slot].path);
+                intentlayer::Begin(p.intent, source);
+                since[i] = padNow;
+            }
+            if (since[i] == 0) continue;
+            if (bits[i]) {
+                char detail[96];
+                std::snprintf(detail, sizeof(detail), "%s to the game's pad", p.button);
+                intentlayer::End(p.intent, intents::Result::Pressed, detail);
+                since[i] = 0;
+            } else if (padNow - since[i] >= 150) {
+                const char* why =
+                    p.intent == intents::Intent::Run && chordTick != 0 && padNow - chordTick <= 300
+                        ? "both stick clicks: the debug panel's"
+                    : menu.blockPad || inGame.shown ? "a menu has the pad (the VR menu)"
+                    : frozen.frozen                 ? "a tutorial's prompt has the buttons"
+                    : p.intent == intents::Intent::Menu
+                        ? "the in-game VR menu's button (menu_button.txt)"
+                    : (p.intent == intents::Intent::Attack || p.intent == intents::Intent::Heavy) &&
+                              swordButtons.Kept(p.intent == intents::Intent::Attack ? 0 : 1) !=
+                                  FaceKept::None
+                        ? FaceKeptText(swordButtons.Kept(p.intent == intents::Intent::Attack ? 0 : 1))
+                        : "the mod's own use of it (the sword's buttons, the fists, the reins, the "
+                          "horse, a gesture)";
+                intentlayer::End(p.intent, intents::Result::Kept, why);
+                since[i] = 0;
+            }
+        }
+    }
     input::NoteSources(sources.lt(), sources.lb());
     input::Update(pad);
+    {
+        // The intent layer's clock: intents open too long end, and every 10 s the summary with the
+        // raw OpenXR presses of the same window.
+        static uint64_t lastSummary = 0;
+        const uint64_t tickNow = GetTickCount64();
+        if (lastSummary == 0) lastSummary = tickNow;
+        const bool due = tickNow - lastSummary >= intents::kSummaryMs;
+        std::string raw;
+        if (due) {
+            lastSummary = tickNow;
+            raw = g_rawEdges.Window([](int k) { return k < kRawSlots ? kRawSlots_[k].name : "?"; });
+        }
+        intentlayer::Tick(tickNow, due ? raw.c_str() : nullptr);
+    }
 
     static uint64_t lastPoseLog = 0;
     const uint64_t now = GetTickCount64();
@@ -7665,6 +8410,7 @@ bool CreateHudLayer() {
 }
 
 float g_worldUiShare = 0.0f;  // WorldUiShare() of this frame, for the prompt line
+bool g_promptDowned = false;  // PromptLineShare: Jin is downed (not only low on health)
 
 // The game's prompt line on a quad of its own (hud::PromptPart, xr/WorldUi.h PromptLine): where
 // the eyes do not show the game's UI (a fight), while Jin is low on health or downed. Eased as
@@ -7687,6 +8433,7 @@ float PromptLineShare() {
     realhit::JinState(&healthRead, &health, &lifeRead, &life);
     const bool was = line.need();
     const bool need = line.Update(healthRead, health, lifeRead, life);
+    g_promptDowned = lifeRead && life == 2;
     if (need != was) {
         Log("hud: Jin %s (health %.1f of the most seen %.1f, life state %d%s)",
             need ? "needs the game's prompt line (low on health or downed)" : "is past it",
@@ -7696,8 +8443,38 @@ float PromptLineShare() {
     return worldui::PromptShare(g_worldUiShare, wanted);
 }
 
+// vr_ui.txt prompts vr (R11, xr/VrUi.h PromptText): the prompt line in the mod's own words for VR,
+// on the banners' two-row strip, while the game's line would be on its quad (`share` above 0).
+// True while the mod's words are up: the game's line (its pad glyph) is then left off its quad.
+// When the strip is taken (a new item's banner), the game's line stays as before.
+bool VrPromptLine(float share) {
+    static bool shown = false;
+    static bool lastDowned = false;
+    static uint64_t lastAsk = 0;
+    const bool want = share > 0.0f && vrui::VrPrompts(vrui::Current(g_exeDir));
+    if (!want) {
+        if (shown) Log("hud: the prompt line in the mod's words: gone (the need is past)");
+        shown = false;
+        return false;
+    }
+    const uint64_t now = GetTickCount64();
+    if (g_promptDowned == lastDowned && now - lastAsk < 250) return shown;  // asked 4 times a second
+    lastAsk = now;
+    const bool up = debugpanellayer::UpdateBanner(vrui::PromptText(g_promptDowned), 700, 20.0f, -26.0f,
+                                                  debugpanellayer::BannerSize::TwoRows);
+    if (up != shown || (up && g_promptDowned != lastDowned)) {
+        Log("hud: the prompt line in the mod's words: %s", up ? (g_promptDowned ? "DOWNED (the game's line kept off its quad)"
+                                                                               : "LOW HEALTH (the game's line kept off its quad)")
+                                                            : "the strip is taken (a new item): the game's line instead");
+    }
+    shown = up;
+    lastDowned = g_promptDowned;
+    return up;
+}
+
 // While the headset's frame is recorded: the right (or only) image's edges.
 void RecordHud(bool haveGame) {
+    if (haveGame) hudlayer::SetGameSize(g_frames[1].width, g_frames[1].height);  // vr_ui.txt hud_texture
     if (!haveGame || !g_frames[1].view.vr || ProjectionTest() || ProjectionSliceOne() ||
         !hudlayer::Wanted()) {
         return;
@@ -7723,8 +8500,9 @@ void RecordHud(bool haveGame) {
         lastNothing = nothing ? 1 : 0;
         if (nothing) Log("hud: nothing to show (the split has no pair: the game drew no HUD)");
     }
-    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing,
-                     beforeUi ? PromptLineShare() : 0.0f, g_frames[1].tint,
+    float promptShare = beforeUi ? PromptLineShare() : 0.0f;
+    if (VrPromptLine(promptShare)) promptShare = 0.0f;
+    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing, promptShare, g_frames[1].tint,
                      g_frames[1].neutralUi);
 }
 
@@ -8586,6 +9364,7 @@ float WorldUiShare() {
     }
     const bool fightNow = settings.fightClean && worldui::FightNow(signs, settings.fightRadius);
     const bool fight = hold.Update(fightNow, dt);
+    hudlayer::SetFight(fight);  // vr_ui.txt: the HUD's anchor holds still in a fight
     // game_hud.txt off (xr/GameHud.h): none of the game's UI in the eyes, fight or not.
     const bool eyesShown = gamehud::EyesShown(hudlayer::GameHudMode());
     const bool want = eyesShown && worldui::Wanted(settings.prompts, settings.fightClean, fight);
@@ -8619,6 +9398,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     StageClock clock;
     uint32_t imageIndex[2] = {0, 0};
     for (int eye = 0; eye < 2; ++eye) {
+        g_eyeImageIndex[eye] = -1;
         XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
         wait.timeout = XR_INFINITE_DURATION;
@@ -8627,6 +9407,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
         const XrResult waited = XR_SUCCEEDED(acquired)
                                     ? xrWaitSwapchainImage(g_eyeSwapchain[eye], &wait)
                                     : acquired;
+        if (XR_SUCCEEDED(waited)) g_eyeImageIndex[eye] = static_cast<int>(imageIndex[eye]);
         if (XR_FAILED(waited)) {
             static bool logged = false;
             if (!logged) {
@@ -9014,6 +9795,181 @@ void SignalLauncher(const wchar_t* name) {
     }
 }
 
+// headset-rate (xr/RefreshRate.h): the runtime's listed rates and its refresh rate now, logged
+// at the session's start (the extension is asked for only when listed). XR thread.
+void SetupRefreshRate() {
+    g_xrEnumerateRefresh = nullptr;
+    g_xrGetRefresh = nullptr;
+    g_xrRequestRefresh = nullptr;
+    g_refreshListedCount = 0;
+    if (!g_fbRefreshExt) {
+        Log("headset rate: the runtime has no XR_FB_display_refresh_rate: the mod cannot ask for a rate; the 10 s "
+            "check still runs");
+        return;
+    }
+    xrGetInstanceProcAddr(g_instance, "xrEnumerateDisplayRefreshRatesFB",
+                          reinterpret_cast<PFN_xrVoidFunction*>(&g_xrEnumerateRefresh));
+    xrGetInstanceProcAddr(g_instance, "xrGetDisplayRefreshRateFB",
+                          reinterpret_cast<PFN_xrVoidFunction*>(&g_xrGetRefresh));
+    xrGetInstanceProcAddr(g_instance, "xrRequestDisplayRefreshRateFB",
+                          reinterpret_cast<PFN_xrVoidFunction*>(&g_xrRequestRefresh));
+    char listed[160] = "none";
+    if (g_xrEnumerateRefresh) {
+        uint32_t n = 0;
+        if (XR_SUCCEEDED(g_xrEnumerateRefresh(g_session, 0, &n, nullptr)) && n > 0) {
+            if (n > 16) n = 16;
+            uint32_t got = 0;
+            if (XR_SUCCEEDED(g_xrEnumerateRefresh(g_session, n, &got, g_refreshListed))) {
+                g_refreshListedCount = got;
+                int used = 0;
+                for (uint32_t i = 0; i < got && used >= 0 && used < static_cast<int>(sizeof(listed)); ++i) {
+                    used += std::snprintf(listed + used, sizeof(listed) - static_cast<size_t>(used), "%s%.1f",
+                                          i ? ", " : "", static_cast<double>(g_refreshListed[i]));
+                }
+            }
+        }
+    }
+    float now = 0.0f;
+    const bool haveNow = g_xrGetRefresh && XR_SUCCEEDED(g_xrGetRefresh(g_session, &now));
+    Log("headset rate: the runtime lists %s Hz; its refresh rate now %.1f Hz%s (calls: enumerate %s, get %s, "
+        "request %s)",
+        listed, haveNow ? static_cast<double>(now) : 0.0, haveNow ? "" : " (not known)",
+        g_xrEnumerateRefresh ? "yes" : "no", g_xrGetRefresh ? "yes" : "no", g_xrRequestRefresh ? "yes" : "no");
+}
+
+// The runtime's refresh rate now (0: not known). XR thread.
+double FbRefreshNow() {
+    float now = 0.0f;
+    if (!g_xrGetRefresh || g_session == XR_NULL_HANDLE || XR_FAILED(g_xrGetRefresh(g_session, &now))) return 0.0;
+    return static_cast<double>(now);
+}
+
+// Asks the runtime for `hz` and logs what it says. XR thread.
+void RequestRefresh(double hz, const char* why) {
+    if (!g_xrRequestRefresh || hz <= 0.0) return;
+    const double before = FbRefreshNow();
+    const XrResult r = g_xrRequestRefresh(g_session, static_cast<float>(hz));
+    Log("headset rate: asked the runtime for %.1f Hz (%s; its refresh rate was %.1f Hz): result %d%s", hz, why,
+        before, static_cast<int>(r),
+        XR_SUCCEEDED(r) ? " (the change is told by the runtime's event: `the runtime says the headset's rate went`)"
+                        : " (REFUSED)");
+}
+
+// Each loop after xrEndFrame: the one request a session (after the frame period names a rate),
+// and the 10 s check of the loop's real rate against it (xr/RefreshRate.h Judge). XR thread.
+void RefreshTick(uint64_t waitUs, uint64_t endUs) {
+    static refreshrate::Window window;
+    static uint64_t since = 0;
+    static uint64_t settingsRead = 0;
+    static refreshrate::Settings settings;
+    static bool asked = false;
+    static bool reasked = false;
+    static XrSession askedFor = XR_NULL_HANDLE;
+    const uint64_t now = GetTickCount64();
+    if (askedFor != g_session) {  // a new session: ask again
+        askedFor = g_session;
+        asked = false;
+        reasked = false;
+        since = 0;
+    }
+    if (!settingsRead || now - settingsRead >= 10000) {
+        settingsRead = now;
+        bool there = false;
+        const std::string text = ReadSwitchText(refreshrate::kSwitchFile, &there);
+        const refreshrate::Settings was = settings;
+        settings = refreshrate::Parse(there, text);
+        static bool logged = false;
+        if (!logged || was.ask != settings.ask || was.hz != settings.hz || was.there != settings.there) {
+            logged = true;
+            Log("headset rate: %s: asks for %s (never a rate below the runtime's own)",
+                there ? "headset_rate.txt" : "no headset_rate.txt", refreshrate::AskText(settings.ask));
+            if (settings.ask == refreshrate::Ask::Hz) Log("headset rate: the number asked: %.1f Hz", settings.hz);
+        }
+    }
+    const double periodHz = g_refresh.Hz();
+    if (!asked && periodHz > 0.0) {
+        asked = true;
+        const double current = FbRefreshNow();
+        const double want =
+            refreshrate::Pick(settings, g_refreshListed, g_refreshListedCount, current, periodHz);
+        if (want > 0.0) {
+            RequestRefresh(want, refreshrate::AskText(settings.ask));
+        } else {
+            Log("headset rate: nothing asked (%s; the frame period names %.1f Hz, the runtime's refresh rate %.1f Hz, "
+                "%u rates listed)",
+                refreshrate::AskText(settings.ask), periodHz, current, g_refreshListedCount);
+        }
+    }
+    if (!since) {
+        since = now;
+        window = refreshrate::Window{};
+        return;
+    }
+    ++window.loops;
+    window.waitMs += static_cast<double>(waitUs) / 1000.0;
+    window.endMs += static_cast<double>(endUs) / 1000.0;
+    if (now - since < 10000) return;
+    window.seconds = static_cast<double>(now - since) / 1000.0;
+    window.periodHz = periodHz;
+    window.fbHz = FbRefreshNow();
+    char line[640];
+    refreshrate::Format(window, line, sizeof(line));
+    Log("%s", line);
+    // The runtime paces below its own period's rate while it says that rate: told once more what
+    // its period names (one try a session; a listed rate only, never lower).
+    if (!reasked && settings.ask != refreshrate::Ask::Keep &&
+        refreshrate::Judge(window) == refreshrate::Verdict::EndPaced) {
+        reasked = true;
+        double want = 0.0;
+        for (uint32_t i = 0; i < g_refreshListedCount; ++i) {
+            if (std::fabs(static_cast<double>(g_refreshListed[i]) - periodHz) <= 1.0) want = g_refreshListed[i];
+        }
+        if (want > 0.0 && want >= window.fbHz - 0.5) {  // never lower
+            RequestRefresh(want, "once more: the loop is held below the rate the frame period names");
+        }
+    }
+    since = now;
+    window = refreshrate::Window{};
+}
+
+// fix/vr-fg-refresh: every 10 s, 8 loops in a row while the eyes show the game, one line each:
+// per eye real or made, the image's pair sequence, its made frame's ticket, the pose the layer
+// gets (position, and the image's own), the image's camera time and the swapchain image. One
+// headset run shows the order: made (pose halfway) before its real pair, both eyes in step.
+void SubmitSample(bool showVr, const XrView drawViews[2], XrTime displayTime) {
+    static uint64_t next = 0;
+    static int left = 0;
+    static uint64_t loop = 0;
+    ++loop;
+    const uint64_t now = GetTickCount64();
+    if (!showVr) return;
+    if (left == 0) {
+        if (now < next) return;
+        next = now + 10000;
+        left = 8;
+        Log("xr submit sample: the next 8 loops (eye: real|made, pair seq, made ticket, layer pose x/y/z cm, "
+            "image pose x/y/z cm, camera qpc ms, swapchain image)");
+    }
+    --left;
+    LARGE_INTEGER f{};
+    QueryPerformanceFrequency(&f);
+    const double perMs = static_cast<double>(f.QuadPart) / 1000.0;
+    char eyes[2][256];
+    for (int eye = 0; eye < 2; ++eye) {
+        const capture::Frame& fr = g_frames[eye];
+        const XrVector3f& lp = drawViews[eye].pose.position;
+        const float* ip = fr.view.head.position;
+        std::snprintf(eyes[eye], sizeof(eyes[eye]),
+                      "%s %s seq %llu ticket %llu layer (%.1f %.1f %.1f) image (%.1f %.1f %.1f) cam %.1f idx %d",
+                      eye ? "R" : "L", fsrfg::ShowingMade(eye) ? "MADE" : "real",
+                      static_cast<unsigned long long>(fr.sequence), static_cast<unsigned long long>(fr.fgGame),
+                      lp.x * 100.0f, lp.y * 100.0f, lp.z * 100.0f, ip[0] * 100.0f, ip[1] * 100.0f, ip[2] * 100.0f,
+                      perMs > 0.0 ? static_cast<double>(fr.view.cameraQpc) / perMs : 0.0, g_eyeImageIndex[eye]);
+    }
+    Log("xr submit sample: loop %llu display %.1f ms: %s | %s", static_cast<unsigned long long>(loop),
+        static_cast<double>(displayTime) / 1.0e6, eyes[0], eyes[1]);
+}
+
 bool TryCreateSession() {
     SignalLauncher(prompt::kXrStartingEvent);
     uint32_t extensionCount = 0;
@@ -9027,6 +9983,8 @@ bool TryCreateSession() {
     bool d3d12 = false;
     bool cylinder = false;
     bool refreshRate = false;
+    bool profileExt[bindings::kProfileCount] = {};
+    bool dpad = false;
     for (uint32_t i = 0; i < written; ++i) {
         if (std::strcmp(extensions[i].extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) {
             d3d12 = true;
@@ -9039,6 +9997,13 @@ bool TryCreateSession() {
                         XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME) == 0) {
             refreshRate = true;
         }
+        for (int p = 0; p < bindings::kProfileCount; ++p) {
+            if (bindings::kProfiles[p].extension &&
+                std::strcmp(extensions[i].extensionName, bindings::kProfiles[p].extension) == 0) {
+                profileExt[p] = true;
+            }
+        }
+        if (std::strcmp(extensions[i].extensionName, bindings::kDpadExtension) == 0) dpad = true;
     }
     delete[] extensions;
     if (!d3d12) {
@@ -9051,10 +10016,33 @@ bool TryCreateSession() {
     // flat screen.
     // XR_FB_display_refresh_rate, when listed: its event tells the frame-rate cap (xr/FpsCap.h)
     // at once that the headset's rate changed; without it the cap follows xrWaitFrame's period.
-    const char* enabled[3] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
+    const char* enabled[4 + bindings::kProfileCount] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
     uint32_t enabledCount = 1;
     if (cylinder) enabled[enabledCount++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
     if (refreshRate) enabled[enabledCount++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
+    g_fbRefreshExt = refreshRate;
+    // controller-profiles (xr/ControllerBindings.h): each controller profile's extension and
+    // XR_EXT_dpad_binding (trackpad zones), when listed; none with controller_profiles.txt "touch".
+    {
+        bool there = false;
+        const std::string text = ReadSwitchText(bindings::kSwitchFile, &there);
+        g_touchOnly = bindings::Parse(there, text).touchOnly;
+        std::string named;
+        for (int p = 0; p < bindings::kProfileCount; ++p) {
+            g_profileExt[p] = profileExt[p] && !g_touchOnly;
+            if (g_profileExt[p]) {
+                enabled[enabledCount++] = bindings::kProfiles[p].extension;
+                named += std::string(named.empty() ? "" : ", ") + bindings::kProfiles[p].extension;
+            }
+        }
+        g_dpadExt = dpad && !g_touchOnly;
+        if (g_dpadExt) {
+            enabled[enabledCount++] = bindings::kDpadExtension;
+            named += std::string(named.empty() ? "" : ", ") + bindings::kDpadExtension;
+        }
+        Log("xr: controller profiles: %s; extensions on: %s", there ? "controller_profiles.txt" : "no controller_profiles.txt",
+            g_touchOnly ? "none (touch only)" : (named.empty() ? "none listed by the runtime" : named.c_str()));
+    }
     Log("xr: %s", refreshRate ? "XR_FB_display_refresh_rate on: the fps cap hears of rate changes"
                               : "no XR_FB_display_refresh_rate: the fps cap follows the frame period");
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
@@ -9141,6 +10129,7 @@ bool TryCreateSession() {
         return false;
     }
 
+    SetupRefreshRate();
     g_device = device;
     g_queue = queue;
     CreateActions();
@@ -9202,6 +10191,7 @@ void PumpEvents(bool& running, bool& beginSession) {
         }
         if (event.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
             g_thumbSourcesAsk.store(true, std::memory_order_relaxed);  // thumb sense: the controllers changed
+            g_bindingAuditAsk.store(true, std::memory_order_relaxed);  // the intents' binding audit
         }
         if (event.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
             const auto* changed =
@@ -9380,7 +10370,10 @@ void ThreadMain() {
 
         XrFrameWaitInfo waitInfo{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState frameState{XR_TYPE_FRAME_STATE};
-        if (XR_FAILED(xrWaitFrame(g_session, &waitInfo, &frameState))) {
+        const uint64_t waitStartUs = NowUs();
+        const XrResult waitResult = xrWaitFrame(g_session, &waitInfo, &frameState);
+        const uint64_t waitUs = NowUs() - waitStartUs;
+        if (XR_FAILED(waitResult)) {
             Sleep(10);
             continue;
         }
@@ -9640,6 +10633,7 @@ void ThreadMain() {
         if (XR_SUCCEEDED(locate) && viewCount == 2) {
             rendered = RenderTestPattern(drawViews, viewCount);  // times its own stages
         }
+        SubmitSample(rendered && showVr && !diagnosticView, drawViews, frameState.predictedDisplayTime);
         clock.at = NowUs();
 
         XrCompositionLayerProjectionView projectionViews[2] = {
@@ -9845,6 +10839,7 @@ void ThreadMain() {
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         clock.Lap(looptiming::Stage::End);
         EndTick(layerSet, static_cast<uint32_t>(NowUs() - endStartUs), showVr && !diagnosticView);
+        RefreshTick(waitUs, NowUs() - endStartUs);
         StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
         // The rows after xrEndFrame and the loop's timing (the next xrWaitFrame absorbs them):
         // the debug panel's drawing and copy (debug_panel.txt).
@@ -10651,6 +11646,15 @@ bool SmoothTurning() {
 bool PlayerTurning() {
     const uint64_t snapped = g_snapTick.load(std::memory_order_relaxed);
     return SmoothTurning() || (snapped != 0 && GetTickCount64() - snapped <= 250);
+}
+
+void NoteViewSnap() {
+    g_viewSnapFadeWanted.store(true, std::memory_order_relaxed);
+    g_viewSnapTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void WantViewSnapFade() {
+    g_viewSnapFadeWanted.store(true, std::memory_order_relaxed);
 }
 
 float TakeSnapTurn() {

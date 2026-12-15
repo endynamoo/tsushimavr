@@ -6,6 +6,11 @@ has releases.
 
 ## [Unreleased]
 
+### v0.3.4: Stairway to Beta, Day 2 (2026-12-15)
+
+Controls straight from OpenXR (no gamepad driver), the game's own frame generation per eye at 90 Hz, natural enemy guards,
+our own tales, and much more. Release notes: [docs/release-notes/v0.3.4.md](docs/release-notes/v0.3.4.md).
+
 ### v0.3.3: Ryōgan (両眼, "Both Eyes"), Stairway to Beta, Day 1 (2026-12-14)
 
 Native stereo with both eyes right, and FSR 4 per eye as its default. Release notes:

@@ -34,12 +34,14 @@ add_library(tsushimavr SHARED
     src/game/SeamlessBootGame.cpp
     src/game/SeamlessArrivalGame.cpp
     src/game/OccupationGame.cpp
+    src/game/FastTravelUnlockGame.cpp
     src/game/TaskGraphGateGame.cpp
     src/game/FortressGame.cpp
     src/game/RaidsGame.cpp
     src/game/OverrunGame.cpp
     src/game/TerritoryGame.cpp
     src/game/FortressReactGame.cpp
+    src/game/QuestsGame.cpp
     src/game/GearGame.cpp
     src/game/GameInventoryGame.cpp
     src/game/EquipmentGame.cpp
@@ -79,6 +81,7 @@ add_library(tsushimavr SHARED
     src/game/DecapFragmentGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/HandInteractGame.cpp
+    src/game/WalkupGame.cpp
     src/game/EnemyWeaponProbeGame.cpp
     src/game/ForeignWeaponGame.cpp
     src/game/RagdollGame.cpp
@@ -139,6 +142,8 @@ add_library(tsushimavr SHARED
     src/game/SpawnSystem.cpp
     src/game/OniGroupsGame.cpp
     src/game/OniMasksGame.cpp
+    src/game/OniAbilitiesGame.cpp
+    src/game/LegendsBridgeGame.cpp
     src/game/PracticeYardGame.cpp
     src/game/InstructionHook.cpp
     src/game/TrainingYardGame.cpp
@@ -167,6 +172,8 @@ add_library(tsushimavr SHARED
     src/xr/UiWindowLayer.cpp
     src/xr/HudLayer.cpp
     src/xr/DebugPanelLayer.cpp
+    src/xr/VrUiFile.cpp
+    src/xr/IntentLayer.cpp
     src/xr/MenuRealmLayer.cpp
     src/xr/MenuPanelLayer.cpp
     src/game/VrMainMenuGame.cpp
@@ -224,7 +231,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame gadget_mesh hud calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -795,6 +802,19 @@ set_target_properties(gear_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the loot table v1 (src/game/Loot.h, header only; docs/EQUIPMENT-LOOT.md):
+# the drop chance and fortress level, the kind weights per class, the rarity bonus, a kept
+# weapon's type, the charms, every roll in its range, the kept item of a first take. Run:
+#   build\bin\loot_selftest.exe
+add_executable(loot_selftest tests/loot_selftest.cpp)
+target_include_directories(loot_selftest PRIVATE src)
+target_compile_options(loot_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(loot_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for equipment persistence (src/game/Equipment.h, header only; equipment.txt,
 # docs/EQUIPMENT-PERSISTENCE.md): the record's round trip and refusals, the atomic write, the
 # slot mapping by the save's bytes, the decisions on a load. Run:
@@ -890,9 +910,10 @@ set_target_properties(title_scene_selftest PROPERTIES
 #   build\bin\fade_spinner_selftest.exe (the loading circle over the mod's black, src/xr/FadeSpinner.h)
 #   build\bin\big_jump_selftest.exe (jump.txt: the big jump, the double jump, src/game/BigJump.h)
 #   build\bin\menu_grip_selftest.exe (a menu keeps the held weapons, src/xr/MenuGrip.h)
+#   build\bin\fast_travel_unlock_selftest.exe (unlock_fast_travel.txt, src/game/FastTravelUnlock.h)
 foreach(crunch_test systemic_dump_selftest jin_buffs_selftest story_probe_selftest story_stamp_selftest
                     battlefield_selftest spawn_zones_selftest place_jin_selftest spirit_start_selftest fade_selftest fade_spinner_selftest
-                    big_jump_selftest menu_grip_selftest)
+                    big_jump_selftest menu_grip_selftest fast_travel_unlock_selftest)
     add_executable(${crunch_test} tests/${crunch_test}.cpp)
     target_include_directories(${crunch_test} PRIVATE src)
     target_compile_options(${crunch_test} PRIVATE /permissive- /utf-8 /W3)
@@ -1617,6 +1638,18 @@ add_executable(legends_enemies_selftest tests/legends_enemies_selftest.cpp)
 target_include_directories(legends_enemies_selftest PRIVATE src)
 target_compile_options(legends_enemies_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(legends_enemies_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the Legends bridge's probe (src/game/LegendsBridge.h, header only;
+# docs/LEGENDS-BRIDGE.md): the name hash, the pack table's search, the patterns, oni.txt's word. Run:
+#   build\bin\legends_bridge_selftest.exe
+add_executable(legends_bridge_selftest tests/legends_bridge_selftest.cpp)
+target_include_directories(legends_bridge_selftest PRIVATE src)
+target_compile_options(legends_bridge_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(legends_bridge_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -2450,6 +2483,18 @@ set_target_properties(body_view_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the view's follow of Jin's turn in the game's kill moves (head_view.txt
+# move_follow; header only: src/game/MoveFollow.h). Run:
+#   build\bin\move_follow_selftest.exe
+add_executable(move_follow_selftest tests/move_follow_selftest.cpp)
+target_include_directories(move_follow_selftest PRIVATE src)
+target_compile_options(move_follow_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(move_follow_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Jin's head on the camera (head_view.txt follow; header only). Run:
 #   build\bin\head_follow_selftest.exe
 add_executable(head_follow_selftest tests/head_follow_selftest.cpp)
@@ -2689,6 +2734,18 @@ add_executable(native_turn_selftest tests/native_turn_selftest.cpp)
 target_include_directories(native_turn_selftest PRIVATE src)
 target_compile_options(native_turn_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_turn_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the intent layer and the crouch end to end (header only). Run:
+#   build\bin\intents_selftest.exe
+add_executable(intents_selftest tests/intents_selftest.cpp)
+target_include_directories(intents_selftest PRIVATE src)
+target_compile_options(intents_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(intents_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(intents_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -3413,6 +3470,17 @@ set_target_properties(thumb_press_selftest PROPERTIES
 # docs/KOIGUCHI.md). Run: build/bin/koiguchi_selftest.exe (--write only for an intended change)
 tsv_selftest(koiguchi_selftest SOURCE_DIR)
 
+# The kunai's arc into the nearest enemy, its count and recovery (KunaiArc.h). Run:
+#   build/bin/kunai_arc_selftest.exe
+add_executable(kunai_arc_selftest tests/kunai_arc_selftest.cpp)
+target_include_directories(kunai_arc_selftest PRIVATE src)
+target_compile_options(kunai_arc_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(kunai_arc_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Weapon system: a release from the real hand motion (ThrowRelease.h; docs/WEAPON-SYSTEM.md). Run:
 #   build/bin/throw_release_selftest.exe
 add_executable(throw_release_selftest tests/throw_release_selftest.cpp)
@@ -3683,9 +3751,17 @@ tsv_selftest(fsr_framegen_selftest)
 # copies, the prepare/generation pairing, the ring, a native-stereo session.
 #   build\bin\game_fg_selftest.exe
 tsv_selftest(game_fg_selftest)
+# The VR UI rework (src/xr/VrUi.h, src/xr/BodyFollow.h): vr_ui.txt, the HUD's base, the body-locked follow,
+# the comfort box, the banners' angles, the letters' sizes, the shared panel look.
+#   build\bin\vr_ui_selftest.exe
+tsv_selftest(vr_ui_selftest)
 # Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
 #   build\bin\fortress_react_selftest.exe
 tsv_selftest(fortress_react_selftest)
+# The quest book (src/game/QuestBook.h): quests.txt, the moves and levels to quests, a load's
+# rebuild, the war phase, the ini, the journal's order and labels, the text-id set, the hud rows.
+#   build\bin\quest_book_selftest.exe
+tsv_selftest(quest_book_selftest)
 # Big Crunch 0.2d: the war table, its upgrades and loadouts (src/game/WarTable.h, WarUpgrades.h).
 #   build\bin\war_table_selftest.exe
 tsv_selftest(war_table_selftest)
@@ -3741,6 +3817,11 @@ tsv_selftest(genjutsu_selftest)
 #   build\bin\kanashibari_selftest.exe
 tsv_selftest(kanashibari_selftest)
 
+# The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
+# up to today's, tuned values kept with today's new words added, the player's own and .off left.
+#   build\bin\switch_migrate_selftest.exe
+tsv_selftest(switch_migrate_selftest)
+
 # The jutsu loadout (src/game/JutsuLoadout.h): jutsu_loadout.txt, the first-run loadout, the gate,
 # equip and take off, the secret found, the record, the signs in words and the VR menu's Jutsu
 # page; the panels' UTF-8 letters (src/debug/DebugPanel.h).
@@ -3754,6 +3835,14 @@ tsv_selftest(layer_stall_selftest)
 # docs/XR-ENDFRAME-STALL.md).
 #   build\bin\fps_cap_selftest.exe
 tsv_selftest(fps_cap_selftest)
+# The headset's refresh rate asked of the runtime (never lower) and the loop's 10 s check
+# (src/xr/RefreshRate.h, headset_rate.txt).
+#   build\bin\refresh_rate_selftest.exe
+tsv_selftest(refresh_rate_selftest)
+# The OpenXR suggested bindings for every controller profile (src/xr/ControllerBindings.h,
+# docs/STEAM-FRAME.md, controller_profiles.txt).
+#   build\bin\controller_bindings_selftest.exe
+tsv_selftest(controller_bindings_selftest)
 # Native stereo's workstream C (src/game/StereoHistory.h, docs/NATIVE-STEREO.md B12-C): its
 # words, the places' bytes (and in the exe when it is there), present keying, the pace, the
 # hang guard and eye_size=.
@@ -3797,3 +3886,14 @@ set_target_properties(backslot_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Offline checks for the walk-up interactions (Walkup.h): the btnk natives' bytes, the answers to
+# the game's reads, the cut's direction, the text-id table, walkup.txt, bamboo repeat. Run:
+#   build\bin\walkup_selftest.exe
+tsv_selftest(walkup_selftest)
+
+# Offline checks for the shared save-folder backup (src/game/SaveBackup.h): a locked file fails an
+# attempt and its partial folder goes, the retries, the backup names, the pruning to the newest 10
+# (the live save never touched), the empty folders removed. Run:
+#   build\bin\save_backup_selftest.exe
+tsv_selftest(save_backup_selftest)

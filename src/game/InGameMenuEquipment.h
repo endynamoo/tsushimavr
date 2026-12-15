@@ -1,27 +1,29 @@
 #pragma once
 
-// The in-game VR menu's Equipment page: the VR inventory's first version (docs/VR-INVENTORY-
-// RESEARCH.md 4.4 and 5; the owner, 2026-12-14: "finish the VR menu equipment ... override the
-// single player inventory system for our VR menu inventory system").
+// The in-game VR menu's Equipment page: the VR inventory (docs/VR-INVENTORY-RESEARCH.md 4.4 and 5;
+// the owner, 2026-12-14: "finish the VR menu equipment ... override the single player inventory
+// system for our VR menu inventory system"), reworked by equip-loot (docs/EQUIPMENT-LOOT.md 7:
+// "We need an equipment system and inventory so we can equip to the equipment screen and start
+// building loot").
 //
 // A view over two owners, never a copy: the game's own inventory (GameInventory.h, read only:
-// counts, Supplies, what the game's 25 slots hold) and the mod's gear (Gear.h, tsushimavr_gear.json:
-// what the mod's 7 slots wear, the 6-item satchel). The mod's gear is worn, stashed and dropped
-// from here through GearGame's request queue (the game's thread); nothing of the game's is
-// written.
+// counts, Supplies, what the game's 25 slots hold) and the mod's gear (Gear.h: its 11 slots, the
+// 24-piece inventory, kept per save). The mod's gear is worn, put away and dropped from here
+// through GearGame's request queue (the game's thread); nothing of the game's is written.
 //
-// Views (the page's rows in the right column, InGameMenu.h PageContent::side; the owner keeps the
-// view, as the war table does):
-//   Worn      what is worn (the mod's pieces, else the game's katana, tanto and bow), the money,
-//             the satchel's count; rows to the views and links to the jutsu and loadout pages
-//   Satchel   its items, one row each; a row opens the item
-//   Item      one piece (from the satchel: Wear it, Drop it; worn: To the satchel, Drop it)
-//   Take off  the mod's worn pieces, one row each; a row opens the item
+// Views (the side layout, InGameMenu.h PageContent::side: text left, rows right):
+//   Worn       the paper doll (katana, back, head, armour, belt, charms, tanto and bow) and the
+//              summed stats left; Inventory, Worn list, the game's views and the links right
+//   Inventory  five pieces a part, sorted (newest, slot, rarity), "NEW" marked; Sort, Next
+//   Item       one piece: its perk, what it does, what is worn there; Wear it / To the
+//              inventory, Drop it
+//   Take off   the worn pieces, a row each
 //   Gadgets & ammo, Materials, The game's gear: lines only, Next for more
 //
 // Player-facing text is gender-neutral ("your own katana"). Pure: in_game_menu_selftest.
 
 #include <cstdio>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -40,41 +42,78 @@ inline const char* SlotTitle(gear::Slot s) {
         case gear::Slot::MaskHalf: return "Half mask";
         case gear::Slot::MaskFull: return "Mask";
         case gear::Slot::Chest: return "Armour";
+        case gear::Slot::Back: return "Back";
+        case gear::Slot::Charm1: return "Charm 1";
+        case gear::Slot::Charm2: return "Charm 2";
+        case gear::Slot::Charm3: return "Charm 3";
         default: return "?";
     }
 }
 
 // "Legendary katana, Masamune's Edge (Ki 60)".
 inline std::string ItemText(const gear::Item& item) {
-    std::string text = gear::RarityName(item.rarity);
-    text += " ";
-    text += item.kind == gear::Kind::Armour ? "armour" : gear::KindName(item.kind);
-    if (!item.name.empty()) text += ", " + item.name;
     char level[24];
     std::snprintf(level, sizeof(level), " (Ki %d)", item.level);
-    return text + level;
+    return gear::DisplayName(item) + level;
 }
 
-// "MeleeDamageScale +9.6%" / "KunaiClipSize +2"; "" for none.
+// What a perk does, in words ("+9.6% hit", "+2 kunai", "7.0% less damage taken"); "" for none.
 inline std::string PerkText(const gear::Item& item) {
     if (item.stat == gear::Stat::None) return "";
-    char perk[64];
-    if (gear::WholePerk(item.stat)) {
-        std::snprintf(perk, sizeof(perk), "%s +%d", gear::StatName(item.stat), static_cast<int>(item.value));
-    } else {
-        std::snprintf(perk, sizeof(perk), "%s +%.1f%%", gear::StatName(item.stat), item.value * 100.0f);
+    char perk[96];
+    const float pct = item.value * 100.0f;
+    const bool own = item.kind == gear::Kind::Taken;  // a kept weapon's acts on its own type
+    switch (item.stat) {
+        case gear::Stat::MeleeDamageScale: std::snprintf(perk, sizeof(perk), "+%.1f%% hit", pct); break;
+        case gear::Stat::DamageVsOniScale: std::snprintf(perk, sizeof(perk), "+%.1f%% hit on the Oni", pct); break;
+        case gear::Stat::DoubleDamageChance:
+            std::snprintf(perk, sizeof(perk), "%.1f%% chance of double damage", pct);
+            break;
+        case gear::Stat::KunaiClipSize: std::snprintf(perk, sizeof(perk), "+%d kunai", static_cast<int>(item.value)); break;
+        case gear::Stat::SmokeBombClipSize:
+            std::snprintf(perk, sizeof(perk), "+%d smoke bombs", static_cast<int>(item.value));
+            break;
+        case gear::Stat::Defence: std::snprintf(perk, sizeof(perk), "%.1f%% less damage taken", pct); break;
+        case gear::Stat::ResolveGain: std::snprintf(perk, sizeof(perk), "+%.1f%% Resolve gains", pct); break;
+        case gear::Stat::TakenHit:
+            std::snprintf(perk, sizeof(perk), "+%.1f%% hit with %s", pct, own ? "its kind" : "taken weapons");
+            break;
+        case gear::Stat::TakenLight:
+            std::snprintf(perk, sizeof(perk), "%.1f%% lighter %s", pct, own ? "weapons of its kind" : "taken weapons");
+            break;
+        default: return "";
     }
     return perk;
 }
 
+// "Stats: +8.0% hit, 10.0% less damage taken" (the worn pieces summed; the katana's own perk is
+// its line's).
+inline std::string StatsText(const gear::Inventory& inv) {
+    const gear::Totals t = gear::TotalsOf(inv);
+    std::string out;
+    const auto add = [&](float v, const char* fmt) {
+        if (!(v > 0.0f)) return;
+        char b[64];
+        std::snprintf(b, sizeof(b), fmt, v * 100.0f);
+        out += (out.empty() ? "" : ", ") + std::string(b);
+    };
+    add(t.melee, "+%.1f%% hit");
+    add(t.oni, "+%.1f%% on the Oni");
+    add(t.defence, "%.1f%% less damage taken");
+    add(t.resolve, "+%.1f%% Resolve");
+    add(t.takenHit, "+%.1f%% taken hit");
+    add(t.takenLight, "%.1f%% lighter taken");
+    return "Stats: " + (out.empty() ? std::string("your own") : out);
+}
+
 namespace equip {
 
-enum class View : uint8_t { Worn, Satchel, Item, TakeOff, Ammo, Materials, Game };
+enum class View : uint8_t { Worn, Inventory, Item, TakeOff, Ammo, Materials, Game };
 
 inline const char* ViewName(View v) {
     switch (v) {
         case View::Worn: return "worn";
-        case View::Satchel: return "satchel";
+        case View::Inventory: return "inventory";
         case View::Item: return "item";
         case View::TakeOff: return "take off";
         case View::Ammo: return "gadgets & ammo";
@@ -84,14 +123,17 @@ inline const char* ViewName(View v) {
     return "?";
 }
 
-// The page's place, kept by its owner. Item: `id` the piece shown (the satchel's or a worn one).
+// The page's place, kept by its owner. Item: `id` the piece shown (the inventory's or a worn one).
 struct State {
     View view = View::Worn;
     uint32_t id = 0;
-    int part = 0;  // Next: which ten lines of a long list
+    int part = 0;  // Next: which part of a long list
+    gear::SortBy sort = gear::SortBy::Newest;
 };
 
 inline constexpr int kLinesPerPart = 9;  // a list's lines per part (a heading line above them)
+inline constexpr int kItemsPerPart = 5;  // the inventory's pieces per part (rows: + Sort, Next, Back)
+inline constexpr int kWornPerPart = 6;   // the worn list's (rows: + Next, Back)
 
 // What the page is built from.
 struct In {
@@ -103,11 +145,15 @@ struct In {
     std::string gameWhy;                   // why it is not read
     std::string jutsuPage, loadoutPage;    // the pages the links open ("" none yet)
     std::string last;                      // the last menu action's result
+    // equip-loot: the game weapon types on you now (held or slung: a kept weapon goes on the back
+    // only with one of its type), and what the back slot holds ("" nothing).
+    std::vector<int32_t> present;
+    std::string onBack;
 };
 
 // What a row asks for (its id).
 struct RowAsk {
-    enum class What : uint8_t { None, Go, Open, Next, Wear, Stash, Drop, Link } what = What::None;
+    enum class What : uint8_t { None, Go, Open, Next, Wear, Stash, Drop, Link, Sort } what = What::None;
     View view = View::Worn;
     uint32_t id = 0;
     std::string page;
@@ -139,6 +185,8 @@ inline RowAsk ParseRow(const std::string& id) {
         if (a.id) a.what = RowAsk::What::Open;
     } else if (id == "next") {
         a.what = RowAsk::What::Next;
+    } else if (id == "sort") {
+        a.what = RowAsk::What::Sort;
     } else if (id.rfind("wear:", 0) == 0) {
         a.id = num(id.substr(5));
         if (a.id) a.what = RowAsk::What::Wear;
@@ -155,7 +203,8 @@ inline RowAsk ParseRow(const std::string& id) {
     return a;
 }
 
-// The view a navigation row leads to (Go, Open, Next); the actions leave the view to the owner.
+// The view a navigation row leads to (Go, Open, Next, Sort); the actions leave the view to the
+// owner.
 inline void Navigate(State* s, const RowAsk& a) {
     switch (a.what) {
         case RowAsk::What::Go:
@@ -169,11 +218,15 @@ inline void Navigate(State* s, const RowAsk& a) {
             s->part = 0;
             break;
         case RowAsk::What::Next: ++s->part; break;
+        case RowAsk::What::Sort:
+            s->sort = static_cast<gear::SortBy>((static_cast<int>(s->sort) + 1) % static_cast<int>(gear::SortBy::Count));
+            s->part = 0;
+            break;
         default: break;
     }
 }
 
-// Where piece `id` is: worn (`*slot`), in the satchel (`*index`), or nowhere (false).
+// Where piece `id` is: worn (`*slot`), in the inventory (`*index`), or nowhere (false).
 inline bool Find(const gear::Inventory& inv, uint32_t id, gear::Slot* slot, int* index, gear::Item* item) {
     if (!id) return false;
     for (int s = 0; s < gear::kSlots; ++s) {
@@ -207,6 +260,12 @@ inline int Worn(const gear::Inventory& inv) {
     return n;
 }
 
+// The part shown of `count` things, `per` a part (wrapping round), and how many parts.
+inline int PartOf(int part, int count, int per, int* parts) {
+    *parts = count <= 0 ? 1 : (count + per - 1) / per;
+    return ((part % *parts) + *parts) % *parts;
+}
+
 // The lines of a long list, `part` of them (wrapping round), under `heading`; Next when there
 // are more.
 inline void List(PageContent* p, const std::string& heading, const std::vector<std::string>& items, int part,
@@ -216,8 +275,8 @@ inline void List(PageContent* p, const std::string& heading, const std::vector<s
         p->lines.push_back(empty);
         return;
     }
-    const int parts = (static_cast<int>(items.size()) + kLinesPerPart - 1) / kLinesPerPart;
-    const int at = ((part % parts) + parts) % parts;
+    int parts = 1;
+    const int at = PartOf(part, static_cast<int>(items.size()), kLinesPerPart, &parts);
     for (int i = at * kLinesPerPart; i < static_cast<int>(items.size()) && i < (at + 1) * kLinesPerPart; ++i) {
         p->lines.push_back(items[static_cast<size_t>(i)]);
     }
@@ -230,6 +289,22 @@ inline std::string GameNotRead(const In& in) {
     return "The game's inventory is not read" + (in.gameWhy.empty() ? std::string(".") : " (" + in.gameWhy + ").");
 }
 
+// A slot's piece, or `none`.
+inline std::string Piece(const gear::Inventory& inv, gear::Slot s, const std::string& none) {
+    const gear::Item& i = inv.In(s);
+    return i.Valid() ? ItemText(i) : none;
+}
+
+// The worn pieces of several slots joined, or `none`.
+inline std::string Pieces(const gear::Inventory& inv, std::initializer_list<gear::Slot> slots, const std::string& none) {
+    std::string out;
+    for (const gear::Slot s : slots) {
+        const gear::Item& i = inv.In(s);
+        if (i.Valid()) out += (out.empty() ? "" : "; ") + gear::DisplayName(i);
+    }
+    return out.empty() ? none : out;
+}
+
 }  // namespace detail
 
 inline PageContent Build(const State& st, const In& in) {
@@ -239,9 +314,11 @@ inline PageContent Build(const State& st, const In& in) {
     const gear::Inventory& inv = in.inv ? *in.inv : empty;
     const gameinv::Snapshot* g = in.game && in.game->read ? in.game : nullptr;
     const bool acts = gameinv::Acts(in.mode) && in.gearOn;
+    const bool room = inv.satchel.size() < static_cast<size_t>(gear::kSatchelSize);
     const std::string back = ViewId(View::Worn);
     switch (st.view) {
         case View::Worn: {
+            // The paper doll.
             p.title = "Equipment";
             if (!in.gearError.empty()) p.lines.push_back("Your gear could not be read: " + in.gearError);
             const gear::Item& katana = inv.In(gear::Slot::Katana);
@@ -249,13 +326,20 @@ inline PageContent Build(const State& st, const In& in) {
                                             : g && g->slot[gameinv::kSlotKatana] >= 0
                                                 ? gameinv::WornText(*g, gameinv::kSlotKatana)
                                                 : std::string("your own katana")));
-            p.lines.push_back("Tanto: " + (g && g->slot[gameinv::kSlotTanto] >= 0 ? gameinv::WornText(*g, gameinv::kSlotTanto)
-                                                                                  : std::string("your own tanto")));
-            if (g && g->slot[gameinv::kSlotBow] >= 0) p.lines.push_back("Bow: " + gameinv::WornText(*g, gameinv::kSlotBow));
-            for (int s = 1; s < gear::kSlots; ++s) {
-                const gear::Item& item = inv.equipped[s];
-                if (item.Valid()) p.lines.push_back(std::string(SlotTitle(static_cast<gear::Slot>(s))) + ": " + ItemText(item));
-            }
+            std::string backLine = "Back: " + detail::Piece(inv, gear::Slot::Back, in.onBack.empty() ? "empty" : "");
+            if (!in.onBack.empty()) backLine += (inv.In(gear::Slot::Back).Valid() ? "; carrying " : "carrying ") + in.onBack;
+            p.lines.push_back(backLine);
+            p.lines.push_back("Head: " + detail::Pieces(inv, {gear::Slot::Head, gear::Slot::MaskHalf, gear::Slot::MaskFull},
+                                                        "your own"));
+            p.lines.push_back("Armour: " + detail::Piece(inv, gear::Slot::Chest, "your own"));
+            p.lines.push_back("Belt: " + detail::Pieces(inv, {gear::Slot::Gadget1, gear::Slot::Gadget2}, "your own gadgets"));
+            p.lines.push_back("Charms: " + detail::Pieces(inv, {gear::Slot::Charm1, gear::Slot::Charm2, gear::Slot::Charm3},
+                                                          "none"));
+            std::string also = "Tanto: " + (g && g->slot[gameinv::kSlotTanto] >= 0 ? gameinv::WornText(*g, gameinv::kSlotTanto)
+                                                                                  : std::string("your own tanto"));
+            if (g && g->slot[gameinv::kSlotBow] >= 0) also += "; Bow: " + gameinv::WornText(*g, gameinv::kSlotBow);
+            p.lines.push_back(also);
+            p.lines.push_back(StatsText(inv));
             if (g && g->countsRead) {
                 p.lines.push_back("Supplies " + std::to_string(g->count[gameinv::kSupplies]) + ", flowers " +
                                   std::to_string(g->count[gameinv::kFlowers]));
@@ -268,9 +352,11 @@ inline PageContent Build(const State& st, const In& in) {
             else if (!in.gearOn) p.lines.push_back("Read only: the mod's gear is off (gear.txt).");
             if (p.lines.size() > static_cast<size_t>(kMaxLines)) p.lines.resize(kMaxLines);
             if (in.mode == gameinv::Mode::Off) break;
-            detail::Row(&p, ViewId(View::Satchel),
-                        "Satchel " + std::to_string(inv.satchel.size()) + "/" + std::to_string(gear::kSatchelSize));
-            detail::Row(&p, ViewId(View::TakeOff), "Take off (" + std::to_string(detail::Worn(inv)) + ")",
+            const int fresh = gear::FreshCount(inv);
+            detail::Row(&p, ViewId(View::Inventory),
+                        "Inventory " + std::to_string(inv.satchel.size()) + "/" + std::to_string(gear::kSatchelSize) +
+                            (fresh ? " (" + std::to_string(fresh) + " new)" : ""));
+            detail::Row(&p, ViewId(View::TakeOff), "Worn (" + std::to_string(detail::Worn(inv)) + ")",
                         detail::Worn(inv) > 0);
             detail::Row(&p, ViewId(View::Ammo), "Gadgets & ammo", g != nullptr);
             detail::Row(&p, ViewId(View::Materials), "Materials", g != nullptr);
@@ -279,17 +365,24 @@ inline PageContent Build(const State& st, const In& in) {
             detail::Row(&p, "link:" + in.loadoutPage, "Loadout", !in.loadoutPage.empty());
             break;
         }
-        case View::Satchel: {
-            p.title = "Satchel";
+        case View::Inventory: {
+            p.title = "Inventory";
+            const std::vector<int> order = gear::SortedSatchel(inv, st.sort);
+            int parts = 1;
+            const int at = detail::PartOf(st.part, static_cast<int>(order.size()), kItemsPerPart, &parts);
             p.lines.push_back(std::to_string(inv.satchel.size()) + " of " + std::to_string(gear::kSatchelSize) +
-                              " items. Pick one to wear or drop it.");
-            for (size_t i = 0; i < inv.satchel.size() && i < static_cast<size_t>(gear::kSatchelSize); ++i) {
-                p.lines.push_back(std::to_string(i + 1) + ". " + ItemText(inv.satchel[i]));
-                detail::Row(&p, "open:" + std::to_string(inv.satchel[i].id), "Item " + std::to_string(i + 1));
+                              ", by " + gear::SortName(st.sort) + ". Pick one to see it.");
+            for (int k = at * kItemsPerPart; k < static_cast<int>(order.size()) && k < (at + 1) * kItemsPerPart; ++k) {
+                const gear::Item& item = inv.satchel[static_cast<size_t>(order[static_cast<size_t>(k)])];
+                const std::string n = std::to_string(k + 1);
+                p.lines.push_back(n + ". " + (item.fresh ? "NEW " : "") + ItemText(item));
+                detail::Row(&p, "open:" + std::to_string(item.id), "Item " + n + (item.fresh ? " (new)" : ""));
             }
-            if (inv.satchel.empty()) p.lines.push_back("Empty: enemies drop gear; the hip satchel takes it.");
-            p.lines.push_back("Kept for all saves (tsushimavr_gear.json).");
+            if (inv.satchel.empty()) p.lines.push_back("Empty: enemies drop gear; let it go close to you to keep it.");
+            p.lines.push_back("Kept with each save.");
             if (!in.last.empty()) p.lines.push_back(in.last);
+            detail::Row(&p, "sort", std::string("Sort: ") + gear::SortName(st.sort), inv.satchel.size() > 1);
+            if (parts > 1) detail::Row(&p, "next", "Next (" + std::to_string(at + 1) + " of " + std::to_string(parts) + ")");
             detail::Row(&p, back, "Back");
             break;
         }
@@ -301,16 +394,24 @@ inline PageContent Build(const State& st, const In& in) {
                 p.title = "Equipment";
                 p.lines.push_back("That piece is no longer there.");
                 if (!in.last.empty()) p.lines.push_back(in.last);
-                detail::Row(&p, ViewId(View::Satchel), "Satchel");
+                detail::Row(&p, ViewId(View::Inventory), "Inventory");
                 detail::Row(&p, back, "Back");
                 break;
             }
             const bool worn = slot != gear::Slot::Count;
-            p.title = worn ? SlotTitle(slot) : "Satchel item";
-            p.lines.push_back(ItemText(item));
+            p.title = worn ? SlotTitle(slot) : "Inventory item";
+            p.lines.push_back(std::string(item.fresh ? "NEW " : "") + ItemText(item));
             const std::string perk = PerkText(item);
             if (!perk.empty()) p.lines.push_back("Perk: " + perk);
-            const gear::Slot to = gear::SlotOfItem(item);
+            const gear::Slot to = gear::SlotFor(inv, item);
+            const char* refused = nullptr;
+            if (item.kind == gear::Kind::Taken) {
+                p.lines.push_back("Acts when you hold " + (item.name.empty() ? std::string("its kind") : "an " + item.name) + ".");
+                refused = gear::TakenRefusal(item, in.present.data(), static_cast<int>(in.present.size()));
+                if (refused && !worn) p.lines.push_back("None on you: take one in hand or sling one to wear it.");
+            } else if (item.kind == gear::Kind::Charm) {
+                p.lines.push_back("A charm: its perk acts while worn.");
+            }
             if (worn) {
                 p.lines.push_back("Worn as your " + std::string(SlotTitle(slot)) + ".");
             } else if (to == gear::Slot::Count) {
@@ -318,34 +419,41 @@ inline PageContent Build(const State& st, const In& in) {
             } else {
                 const gear::Item& now = inv.In(to);
                 p.lines.push_back("Goes on as your " + std::string(SlotTitle(to)) + ";");
-                p.lines.push_back(now.Valid() ? "what you wear there goes into the satchel."
-                                  : item.kind == gear::Kind::Armour ? "your own piece there goes into the satchel."
+                p.lines.push_back(now.Valid() ? "now: " + gear::DisplayName(now) + " (into the inventory)."
+                                  : item.kind == gear::Kind::Armour ? "your own piece there goes into the inventory."
                                                                      : "it takes the place of your own.");
             }
+            p.lines.push_back(std::string("Source: ") + gear::SourceName(gear::SourceOfItem(item)) + ".");
             if (!in.last.empty()) p.lines.push_back(in.last);
+            if (p.lines.size() > static_cast<size_t>(kMaxLines)) p.lines.resize(kMaxLines);
             const std::string id = std::to_string(item.id);
             if (worn) {
-                detail::Row(&p, "stash:" + id, "To the satchel",
-                            acts && inv.satchel.size() < static_cast<size_t>(gear::kSatchelSize));
+                detail::Row(&p, "stash:" + id, "To the inventory", acts && room);
             } else {
-                detail::Row(&p, "wear:" + id, "Wear it", acts && to != gear::Slot::Count);
+                detail::Row(&p, "wear:" + id, "Wear it", acts && to != gear::Slot::Count && !refused);
             }
             detail::Row(&p, "drop:" + id, "Drop it", acts);
-            detail::Row(&p, worn ? ViewId(View::TakeOff) : ViewId(View::Satchel), "Back");
+            detail::Row(&p, worn ? ViewId(View::TakeOff) : ViewId(View::Inventory), "Back");
             break;
         }
         case View::TakeOff: {
-            p.title = "Take off";
-            p.lines.push_back("Your gear worn now. Pick one to stash or drop it.");
+            p.title = "Worn";
+            p.lines.push_back("Your gear worn now. Pick one to put it away or drop it.");
+            std::vector<int> worn;
             for (int s = 0; s < gear::kSlots; ++s) {
-                const gear::Item& item = inv.equipped[s];
-                if (!item.Valid()) continue;
-                const char* title = SlotTitle(static_cast<gear::Slot>(s));
-                p.lines.push_back(std::string(title) + ": " + ItemText(item));
-                detail::Row(&p, "open:" + std::to_string(item.id), title);
+                if (inv.equipped[s].Valid()) worn.push_back(s);
             }
-            if (detail::Worn(inv) == 0) p.lines.push_back("Nothing of yours is worn: the game's own gear.");
-            if (!in.last.empty()) p.lines.push_back(in.last);
+            int parts = 1;
+            const int at = detail::PartOf(st.part, static_cast<int>(worn.size()), kWornPerPart, &parts);
+            for (int k = at * kWornPerPart; k < static_cast<int>(worn.size()) && k < (at + 1) * kWornPerPart; ++k) {
+                const int s = worn[static_cast<size_t>(k)];
+                const char* title = SlotTitle(static_cast<gear::Slot>(s));
+                p.lines.push_back(std::string(title) + ": " + ItemText(inv.equipped[s]));
+                detail::Row(&p, "open:" + std::to_string(inv.equipped[s].id), title);
+            }
+            if (worn.empty()) p.lines.push_back("Nothing of yours is worn: the game's own gear.");
+            if (!in.last.empty() && p.lines.size() < static_cast<size_t>(kMaxLines)) p.lines.push_back(in.last);
+            if (parts > 1) detail::Row(&p, "next", "Next (" + std::to_string(at + 1) + " of " + std::to_string(parts) + ")");
             detail::Row(&p, back, "Back");
             break;
         }

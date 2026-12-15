@@ -133,13 +133,13 @@ Pikeman (Pike 48), HeavyAxeman (HeavyAxe 50), Sniper and Archers (bows 19 and 20
 | Our class | Types | Carried by | Status |
 |---|---|---|---|
 | Sword | 7, 8, 9, 49 | Skirmisher, Samurai, Ronin, EliteSwordman, bandits, pirates, Archers (sheathed) | **done** (E3, `kClasses`; headset: forward/reverse grips untested) |
-| Dual / hook sword | 44, 45 | DualSword, DualSword2, Intro/PirateDualSwordman | not handled; one per hand, two drops |
+| Dual / hook sword | 44, 45 | DualSword, DualSword2, Intro/PirateDualSwordman | **row** (2026-12-15, one-hand, one taken at a time) |
 | Pole | 15, 16, 48, 53, 59 | Spearman, Halberdman, Pikeman(2), Bandit/PirateSpearman, the Khan | seen and pullable, **not takeable** |
-| Fire lance | 47 | FireLancer | a pole with a fire effect; later |
+| Fire lance | 47 | FireLancer | **row** (2026-12-15, a two-hand pole, 268 cm; its fire is the enemy's, not the weapon's) |
 | Heavy (blunt / chopping) | 33 mace, 50 heavy axe | Brute, HeavyAxeman, OniBrute, BloodBrute | seen (mace 183 cm), not takeable |
 | Shield | 17, 18, 56 | Shieldman, HeavyShieldman(2), SpikeShieldman, Warlord/Oni/Bandit/Pirate Shieldmen | seen (17 62 cm, 56 34 cm), not takeable |
-| Dagger | 46, 52 | Grenadier; most Mongols carry 52 (box: none) | 52 has no model (ammo, like Jin's kunai) |
-| Torch | 54 | night patrols [lead] | not seen in logs |
+| Dagger | 46, 52 | Grenadier; most Mongols carry 52 (box: none) | 46: **row** (2026-12-15, one-hand, its blade down the fist: turned round); 52 has no model (ammo, like Jin's kunai) |
+| Torch | 54 | night patrols [lead] | **row** (2026-12-15, one-hand, wood, blunt); not seen in logs |
 | Bow | 19, 20 | Archer, Sniper, Fire/Poison/Oni Archer | seen (20, 165 cm); Jin has his own VR bow (`VrBow.h`) |
 
 Legends (the co-op mode) is online multiplayer and out of scope (AGENTS.md); its Oni enemies in
@@ -436,6 +436,11 @@ shield and weapons."
   it parries; logged `shield: ... BLOCKED/PARRIED`. Not done: arrows, block wear, a shield bash,
   and one foreign item at a time (a shield and the katana, not a shield and an enemy's sword).
 - **Switch words:** `take` takes them; `noheavy` and `noshields` keep them out.
+- **Shield roll (2026-12-15, the owner: "Shields need to be rotated 90 degrees clockwise when
+  gripped"):** a taken shield is turned `shield_roll 90` degrees round the holding forearm,
+  clockwise as you look down that forearm from the elbow (each hand by its own forearm;
+  `shield_roll_left` sets the left alone). Its face and guard are in its own frame, so they turn
+  with it. Logged once per take: `shield hold (... hand): rolled 90 deg clockwise round the forearm`.
 - **Dropped gear stays (`keep 120`, s; `keep 0` is the game's own time) [static]:** the game's
   cleanup object at `+0x14AFE10` keeps two lists of 16-byte entries {thing, deadline int32 +8,
   distance float +0xC}. DROP_GADGET (`+0xB0C490`) adds a dropped weapon through `+0x70F380`

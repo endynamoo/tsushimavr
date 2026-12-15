@@ -64,7 +64,54 @@ struct Settings {
     bool there = false;
     bool debug = false;      // debug=1: AMD's tear lines and reset marks on the made frames
     bool debugView = false;  // debug_view=1: AMD's debug view in the made frames
+    // real_only= (far flicker A/B, 2026-12-15; live): the made frames are still made (the same GPU
+    // work) but not shown in these eyes, which show their real images only. Bit 0 the left eye,
+    // bit 1 the right: real_only=1 (both, yes), left, right; 0 (none, no) as the game's.
+    int realOnly = 0;
 };
+
+inline constexpr int kRealOnlyLeft = 1;
+inline constexpr int kRealOnlyRight = 2;
+inline constexpr int kRealOnlyBoth = kRealOnlyLeft | kRealOnlyRight;
+
+// real_only=: the last line that says it wins ('#' comments, `real_only=x` or `real_only x`, any
+// case); a value not known leaves it.
+inline int ParseRealOnly(const std::string& text) {
+    int mask = 0;
+    size_t at = 0;
+    while (at <= text.size()) {
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        for (char& c : line) c = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+        const size_t first = line.find_first_not_of(" \t");
+        if (first != std::string::npos && line.compare(first, 9, "real_only") == 0) {
+            size_t v = first + 9;
+            if (v < line.size() && line[v] != ' ' && line[v] != '\t' && line[v] != '=') v = std::string::npos;
+            if (v != std::string::npos) {
+                v = line.find_first_not_of(" \t=", v);
+                std::string value = v == std::string::npos ? "" : line.substr(v);
+                value.resize(value.find_last_not_of(" \t") + 1);
+                if (value == "1" || value == "both" || value == "yes" || value == "on") mask = kRealOnlyBoth;
+                else if (value == "left") mask = kRealOnlyLeft;
+                else if (value == "right") mask = kRealOnlyRight;
+                else if (value == "0" || value == "none" || value == "no" || value == "off") mask = 0;
+            }
+        }
+        if (end == text.size()) break;
+    }
+    return mask;
+}
+
+inline const char* RealOnlyName(int mask) {
+    return mask == kRealOnlyBoth ? "both" : mask == kRealOnlyLeft ? "left" : mask == kRealOnlyRight ? "right" : "none";
+}
+
+// Whether `eye` (0 left, 1 right) shows its made frame, given that it was made.
+inline bool ShowMade(int mask, int eye) { return (mask & (eye ? kRealOnlyRight : kRealOnlyLeft)) == 0; }
 
 inline Settings Parse(bool there, const std::string& text) {
     const fsrfg::Settings words = fsrfg::Parse(there, text);
@@ -72,6 +119,7 @@ inline Settings Parse(bool there, const std::string& text) {
     s.there = there;
     s.debug = words.debug;
     s.debugView = words.debugView;
+    s.realOnly = there ? ParseRealOnly(text) : 0;
     return s;
 }
 
@@ -178,9 +226,28 @@ inline framegen::ConfigureDescFrameGen TwinCopy(const framegen::ConfigureDescFra
 
 struct Prepared {
     int eye = 0;
-    uint64_t frameId = 0;
+    uint64_t frameId = 0;  // the game's frame ID (its dispatch carries the same)
     bool reset = false;  // the eye's history starts over (upscale::EyeRouter: fresh, stale, a cut)
+    uint64_t eyeId = 0;  // the eye's own frame ID, sent to its context (EyeFrameId)
 };
+
+// --- Each eye's own frame IDs (fix/vr-fg-refresh, the "ping pong") ------------------------------
+//
+// The game numbers its prepares one by one: under native stereo L gets N, R N+1, L N+2. Sent as
+// they are, each eye's context sees its frame ID jump by 2 at every dispatch, and AMD's frame
+// interpolation takes a jump as a cut (ffx_frameinterpolation.cpp, SDK v1.1.4:
+// `bFrameID_Skipped = (frameID - previousFrameID) > 1` makes `constants.Reset`), and after a reset
+// the made frame is a plain copy of the current image (ffx_frameinterpolation.h: "if we just reset
+// ... copy the current back buffer and don't interpolate"). So every "made" frame was the eye's
+// NEW image, shown first with the pose halfway back to the old one, then again with its own pose:
+// the picture stepped back and forth each pair. Each eye's context gets its own count, one up a
+// prepare; the prepare and its dispatch carry the same ID (the provider keeps the prepare by
+// frameID % its queue). After a pause in the routing (`fresh`) the count jumps to the game's ID,
+// so it never goes down (a jump there is a real cut, and AMD resets for it as it should).
+inline uint64_t EyeFrameId(uint64_t last, uint64_t gameId, bool fresh) {
+    if (last == 0 || fresh) return gameId > last ? gameId : last + 1;
+    return last + 1;
+}
 
 // The routed prepares waiting for their dispatch, oldest first. The game's dispatch carries the
 // frame ID of the prepare before it; a prepare whose dispatch never came is dropped when a newer
@@ -242,8 +309,79 @@ enum class EntryState : uint8_t { Free, Recorded, Submitted };
 struct RingState {
     EntryState state[kRing] = {};
     uint64_t ticket[kRing] = {};
+    uint32_t epoch[kRing] = {};  // the Lifecycle epoch the entry was recorded in (its contexts')
     uint64_t next = 0;  // the last ticket given
 };
+
+// --- The contexts' lifetime (fix/fg-aa-switch-crash) -------------------------------------------
+//
+// The owner, 2026-12-15: the game's FSR setting changed to Native AA with FG on, and the game
+// crashed. The game ends its FG and upscale contexts and makes new ones on such a change (and on
+// a resize). A recorded entry is a command list with AMD's generation in it, recorded on ONE
+// context: AMD's dispatch writes the context's own internal textures and descriptors into the list.
+// Entries recorded before the end and never captured (a menu: no eye image to take, so they stay
+// Recorded) were taken by the first capture after the new contexts were made and run on the GPU,
+// reading the ENDED context's freed memory: the GPU hung, and the game stopped itself on
+// DXGI_ERROR_DEVICE_HUNG (GhostOfTsushima.exe+0x43A5E0 writes 0x887A0006 to address 0).
+//
+// So every entry carries the epoch it was recorded in, and the epoch moves on whenever what a
+// recording was made against changes: the game's context ends (before AMD's destroy), new contexts
+// are made, or the game's FG goes on or off. An entry of another epoch is never captured or run; it
+// is freed (its GPU work, if any ran, is waited for by the fence before its list is used again).
+// While the game's context ends (`closing`), nothing is recorded, captured or run, and the twin is
+// ended only once the in-flight recordings and the GPU work of the lists already run are done.
+struct Lifecycle {
+    uint32_t epoch = 1;
+    bool closing = false;  // the game's FG context is ending: nothing recorded, captured or run
+    bool fgOn = false;     // the game's last configure asked for frame generation
+
+    // The game's FG context ends (called before AMD's destroy runs).
+    void Ending() {
+        closing = true;
+        fgOn = false;
+        Bump();
+    }
+    // The game's context made again (its twin or not): a new epoch, open again.
+    void Made() {
+        closing = false;
+        Bump();
+    }
+    // The game's configure. True when frame generation went on or off (a new epoch).
+    bool Configure(bool on) {
+        if (on == fgOn) return false;
+        fgOn = on;
+        Bump();
+        return true;
+    }
+    bool Open() const { return !closing; }
+
+private:
+    void Bump() {
+        if (++epoch == 0) epoch = 1;
+    }
+};
+
+// Frees the entries recorded in another epoch that never ran (Recorded); returns how many. A
+// Submitted entry of an older epoch already ran (or AfterCapture skipped it: see MayRun) and only
+// holds the mod's own made texture, so the headset may still show it.
+inline uint32_t DropOtherEpochs(RingState& r, uint32_t epoch) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < kRing; ++i) {
+        if (r.state[i] == EntryState::Recorded && r.epoch[i] != epoch) {
+            r.state[i] = EntryState::Free;
+            ++n;
+        }
+    }
+    return n;
+}
+
+// Whether a captured entry's list may run now: still the entry the capture took (its ticket,
+// Submitted), recorded in this epoch, and the contexts not ending.
+inline bool MayRun(const RingState& r, int k, uint64_t ticket, uint32_t epoch, const Lifecycle& life) {
+    if (k < 0 || k >= static_cast<int>(kRing) || !ticket) return false;
+    return life.Open() && life.epoch == epoch && r.state[k] == EntryState::Submitted && r.ticket[k] == ticket &&
+           r.epoch[k] == epoch;
+}
 
 // A free entry for a new recording: not waiting for its capture, not one of the two newest
 // submitted (the headset may still show them), and `usable` (its GPU work done, not being
@@ -286,6 +424,15 @@ inline int TakeForCapture(RingState& r, uint32_t* stale) {
     if (best >= 0) r.state[best] = EntryState::Submitted;
     if (stale) *stale = n;
     return best;
+}
+
+// The capture in an epoch: entries of other epochs are freed first (never run on new contexts),
+// counted in `stale` with the older recorded ones.
+inline int TakeForCapture(RingState& r, uint32_t epoch, uint32_t* stale) {
+    const uint32_t old = DropOtherEpochs(r, epoch);
+    const int k = TakeForCapture(r, stale);
+    if (stale) *stale += old;
+    return k;
 }
 
 // The entry holding a ticket that was submitted (-1: gone or never run).

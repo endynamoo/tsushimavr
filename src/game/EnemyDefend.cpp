@@ -82,6 +82,7 @@ std::atomic<bool> g_reactReady{false};
 std::atomic<bool> g_on{true};
 std::atomic<int> g_most{kDefaultMost};
 std::atomic<bool> g_failed{false};
+std::atomic<bool> g_holdThreat{false};  // enemy_guards.txt `ai`: TakeBackThreat
 
 struct Waiting {
     uintptr_t target = 0;
@@ -112,6 +113,8 @@ struct Foe {
     int armedCount = 0;
     uintptr_t ourSet = 0;  // the mod's react mode on him, or 0
     uint64_t ourSetMs = 0;
+    uint64_t threatMs = 0;  // the blade last met him (NoteThreat)
+    bool heldSaid = false;  // "held while threatened" said for this react mode
     bool checkNext = false;  // say what the mod's react mode looks like one update later
 };
 constexpr int kMostFoes = 24;
@@ -593,7 +596,20 @@ void OnNode(uintptr_t node) {
                 who, archetype, name, ours ? "still set" : "GONE (the game took it out)", reactions,
                 mode);
         }
-        const bool back = TakeBack(now - seen.ourSetMs, ours, mode);
+        const bool threat = g_holdThreat.load(std::memory_order_relaxed);
+        const uint64_t sinceThreat = seen.threatMs ? now - seen.threatMs : ~0ull;
+        const bool back = threat ? TakeBackThreat(now - seen.ourSetMs, sinceThreat, ours, mode)
+                                 : TakeBack(now - seen.ourSetMs, ours, mode);
+        if (threat && !back && ours && !seen.heldSaid && now - seen.ourSetMs >= kHoldMs) {
+            Log("defend: %llX (class %d, %s): the mod's react mode held while threatened (%llu ms "
+                "set, the blade met him %llu ms ago; enemy_guards.txt ai)",
+                who, archetype, name, static_cast<unsigned long long>(now - seen.ourSetMs),
+                static_cast<unsigned long long>(sinceThreat));
+            std::lock_guard lock(g_lock);
+            if (Foe* f = FindFoe(person)) {
+                f->heldSaid = true;
+            }
+        }
         if (back) {
             StartReact(node, 0, 0);
             Log("defend: %llX (class %d, %s): the mod's react mode taken back after %llu ms",
@@ -672,6 +688,7 @@ void OnNode(uintptr_t node) {
         if (Foe* f = FindFoe(person)) {
             f->ourSet = given;
             f->ourSetMs = now;
+            f->heldSaid = false;
             f->checkNext = given != 0;
             ResetCount(f);
             Release(f);
@@ -883,6 +900,27 @@ void NoteRealHit(uintptr_t target) {
     }
     ++f->hits;
     f->lastMs = now;
+}
+
+void SetHoldWhileThreatened(bool on) {
+    if (g_holdThreat.exchange(on) != on) {
+        Log("defend: the mod's react mode is held while the blade keeps meeting him: %s "
+            "(at least %llu ms, then %llu ms with no blade on him, at most %llu ms)",
+            on ? "ON (enemy_guards.txt ai)" : "off", static_cast<unsigned long long>(kHoldMs),
+            static_cast<unsigned long long>(kThreatQuietMs),
+            static_cast<unsigned long long>(kMostHoldMs));
+    }
+}
+
+void NoteThreat(uintptr_t target) {
+    if (!target || !g_holdThreat.load(std::memory_order_relaxed) ||
+        g_foeCount.load(std::memory_order_relaxed) <= 0) {
+        return;
+    }
+    std::lock_guard lock(g_lock);
+    if (Foe* f = FindFoe(target)) {
+        f->threatMs = GetTickCount64();
+    }
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.

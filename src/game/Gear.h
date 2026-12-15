@@ -20,7 +20,8 @@
 //   - the equipped slots, as Legends' (the katana, Ghost Weapon 1 = the kunai pouch, Ghost
 //     Weapon 2 = the smoke-bomb pouch): equipping into a slot gives back the item that was in
 //     it, which the game's side drops at Jin's feet;
-//   - the hip satchel: 6 items, the last put in is the first out;
+//   - the hip satchel: 6 items, the last put in is the first out (equip-loot: the inventory's
+//     physical mouth, 24 pieces; docs/EQUIPMENT-LOOT.md);
 //   - the effects: the katana's perk as a multiplier of the hits-to-kill floor, a pouch's clip
 //     perk as the most of that gadget Jin carries (our max over the game's own);
 //   - the save, tsushimavr_gear.json in the game folder: versioned, written through a temp file
@@ -141,8 +142,11 @@ inline Config Parse(const std::string& text, bool present) {
 // ---------------------------------------------------------------------------------------
 // The item.
 
-enum class Kind : uint8_t { KunaiPouch, SmokePouch, Katana, Armour, Count };
+// equip-loot (docs/EQUIPMENT-LOOT.md): a taken enemy weapon kept as an item (its game type in
+// `Item::type`), and a charm (perks only). The first four are the legacy kinds RollDrop rolls.
+enum class Kind : uint8_t { KunaiPouch, SmokePouch, Katana, Armour, Taken, Charm, Count };
 inline constexpr int kKinds = static_cast<int>(Kind::Count);
+inline constexpr uint32_t kLegacyKinds = 0xFu;  // the kinds bits RollDrop knows
 
 enum class Rarity : uint8_t { Common, Uncommon, Rare, Epic, Legendary, Count };
 inline constexpr int kRarities = static_cast<int>(Rarity::Count);
@@ -156,16 +160,25 @@ enum class Stat : uint8_t {
     DoubleDamageChance,  // 40: a chance of twice the floor
     KunaiClipSize,       // 105: +n kunai over the game's most
     SmokeBombClipSize,   // 186: +n smoke bombs over it
+    // equip-loot: the mod's own (no hero stat index): applied through Jin's buffs (Defence,
+    // ResolveGain) and the taken weapons' numbers (TakenHit, TakenLight).
+    Defence,             // Jin's damage taken x(1 - sum)
+    ResolveGain,         // his Resolve gains x(1 + sum)
+    TakenHit,            // a taken weapon's share of the katana's hit x(1 + sum)
+    TakenLight,          // a taken weapon's weight x(1 - sum)
     Count
 };
 inline constexpr int kStats = static_cast<int>(Stat::Count);
 
 // The equipped slots (Legends' katana, Ghost Weapon 1 and 2), and the armour's: the game's own
 // GEARSLOTK ArmorHead (helmets, hats, headbands), ArmorMaskHalf, ArmorMaskFull, ArmorChest.
-enum class Slot : uint8_t { Katana, Gadget1, Gadget2, Head, MaskHalf, MaskFull, Chest, Count };
+// equip-loot: Back (a kept taken weapon; physically the back slot's, BackSlot.h) and three charms.
+enum class Slot : uint8_t { Katana, Gadget1, Gadget2, Head, MaskHalf, MaskFull, Chest, Back, Charm1, Charm2, Charm3, Count };
 inline constexpr int kSlots = static_cast<int>(Slot::Count);
+inline constexpr int kCharmSlots = 3;
 
-inline constexpr int kSatchelSize = 6;
+// equip-loot: the inventory (the hip satchel is its physical mouth), 24 pieces.
+inline constexpr int kSatchelSize = 24;
 inline constexpr int kLeastLevel = 1, kMostLevel = 120;
 inline constexpr int kVersion = 1;
 inline constexpr const char* kSaveName = "tsushimavr_gear.json";
@@ -181,6 +194,8 @@ inline const char* KindName(Kind k) {
         case Kind::SmokePouch: return "smoke-bomb pouch";
         case Kind::Katana: return "katana";
         case Kind::Armour: return "armour";
+        case Kind::Taken: return "kept weapon";
+        case Kind::Charm: return "charm";
         default: return "?";
     }
 }
@@ -190,6 +205,8 @@ inline const char* KindKey(Kind k) {  // the save's
         case Kind::SmokePouch: return "smoke_pouch";
         case Kind::Katana: return "katana";
         case Kind::Armour: return "armour";
+        case Kind::Taken: return "taken";
+        case Kind::Charm: return "charm";
         default: return "?";
     }
 }
@@ -210,6 +227,10 @@ inline const char* StatName(Stat s) {  // the game's own (+0x17C57A0)
         case Stat::DoubleDamageChance: return "DoubleDamageChance";
         case Stat::KunaiClipSize: return "KunaiClipSize";
         case Stat::SmokeBombClipSize: return "SmokeBombClipSize";
+        case Stat::Defence: return "Defence";
+        case Stat::ResolveGain: return "ResolveGain";
+        case Stat::TakenHit: return "TakenWeaponHit";
+        case Stat::TakenLight: return "TakenWeaponLight";
         default: return "None";
     }
 }
@@ -232,15 +253,26 @@ inline const char* SlotName(Slot s) {
         case Slot::MaskHalf: return "mask_half";
         case Slot::MaskFull: return "mask_full";
         case Slot::Chest: return "chest";
+        case Slot::Back: return "back";
+        case Slot::Charm1: return "charm1";
+        case Slot::Charm2: return "charm2";
+        case Slot::Charm3: return "charm3";
         default: return "?";
     }
 }
-// A kind's slot (armour: Chest; a piece's own is SlotOfItem's).
+// A kind's slot (armour: Chest; a piece's own is SlotOfItem's; a charm: the first charm slot,
+// SlotFor picks a free one).
 inline Slot SlotOf(Kind k) {
-    return k == Kind::Katana ? Slot::Katana : k == Kind::KunaiPouch ? Slot::Gadget1
-           : k == Kind::SmokePouch                                  ? Slot::Gadget2
-                                                                    : Slot::Chest;
+    switch (k) {
+        case Kind::Katana: return Slot::Katana;
+        case Kind::KunaiPouch: return Slot::Gadget1;
+        case Kind::SmokePouch: return Slot::Gadget2;
+        case Kind::Taken: return Slot::Back;
+        case Kind::Charm: return Slot::Charm1;
+        default: return Slot::Chest;
+    }
 }
+inline bool CharmSlot(Slot s) { return s == Slot::Charm1 || s == Slot::Charm2 || s == Slot::Charm3; }
 
 // --- Armour: the game's gear kinds (GEARK, the exe's enum at +0x17C07F0; docs/ARMOUR.md 1) --
 inline constexpr int kGearKinds = 336;
@@ -321,12 +353,40 @@ struct Item {
     Theme theme = Theme::Base;
     std::string skin;   // a Legends skin (LEGSKINK, e.g. WarriorDamage01): its cosmetic by gear.txt
     bool own = false;   // Jin's own outfit, given back by a swap
+    // equip-loot (docs/EQUIPMENT-LOOT.md 1):
+    int32_t type = 0;   // Taken: the game's weapon type (ForeignWeapon.h ClassSpec)
+    uint8_t source = 0; // Source below
+    bool fresh = false; // the "new" marker: not yet opened on the Equipment page
     bool Valid() const { return id != 0; }
 };
 
+// equip-loot: where an item came from.
+enum class Source : uint8_t { Dropped, Taken, Found, Crafted, Own, Count };
+inline const char* SourceName(Source s) {
+    switch (s) {
+        case Source::Dropped: return "dropped";
+        case Source::Taken: return "taken";
+        case Source::Found: return "found";
+        case Source::Crafted: return "crafted";
+        case Source::Own: return "own";
+        default: return "?";
+    }
+}
+inline Source SourceOfItem(const Item& item) {
+    return item.source < static_cast<uint8_t>(Source::Count) ? static_cast<Source>(item.source) : Source::Dropped;
+}
+
 // The slot an item goes in (armour by its gear kind); Slot::Count when none.
 inline Slot SlotOfItem(const Item& item) {
+    if (item.kind == Kind::Taken && item.type <= 0) return Slot::Count;  // equip-loot: no weapon type
     return item.kind == Kind::Armour ? SlotOfGameSlot(GameSlotOf(item.gearKind)) : SlotOf(item.kind);
+}
+
+// equip-loot: whether `item` may sit in slot `s` (a charm in any of the three).
+inline bool FitsSlot(const Item& item, Slot s) {
+    const Slot own = SlotOfItem(item);
+    if (own == Slot::Count) return false;
+    return item.kind == Kind::Charm ? CharmSlot(s) : own == s;
 }
 
 // The rarity of an armour piece by its look (the doc's rule): a story outfit in its default dye
@@ -352,6 +412,7 @@ struct Range {
 };
 
 inline bool WholePerk(Stat s) { return s == Stat::KunaiClipSize || s == Stat::SmokeBombClipSize; }
+inline constexpr int kMostPerks = 6;  // the most perks a kind may roll from (a charm's)
 
 // The value range of `stat` at rarity `r`. Values from docs/LEGENDS-GEAR.md section 5 (+5..15%
 // melee, +10..25% against Oni, 5..20% double damage: Masamune's Edge's 20% at Legendary; a
@@ -366,18 +427,32 @@ inline Range PerkRange(Stat stat, Rarity r) {
                                                  {0.12f, 0.16f}, {0.20f, 0.20f}};
     static constexpr Range kClip[kRarities] = {{0.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 2.0f},
                                                {2.0f, 2.0f}, {3.0f, 3.0f}};
+    // equip-loot (ours): defence 2..20%, Resolve 5..30%, a taken weapon's hit 3..25%, its weight
+    // 5..30% lighter.
+    static constexpr Range kDefence[kRarities] = {{0.02f, 0.04f}, {0.04f, 0.07f}, {0.07f, 0.11f},
+                                                  {0.11f, 0.15f}, {0.15f, 0.20f}};
+    static constexpr Range kResolve[kRarities] = {{0.05f, 0.08f}, {0.08f, 0.12f}, {0.12f, 0.18f},
+                                                  {0.18f, 0.24f}, {0.24f, 0.30f}};
+    static constexpr Range kTakenHit[kRarities] = {{0.03f, 0.06f}, {0.06f, 0.10f}, {0.10f, 0.15f},
+                                                   {0.15f, 0.20f}, {0.20f, 0.25f}};
+    static constexpr Range kTakenLight[kRarities] = {{0.05f, 0.08f}, {0.08f, 0.12f}, {0.12f, 0.18f},
+                                                     {0.18f, 0.24f}, {0.24f, 0.30f}};
     switch (stat) {
         case Stat::MeleeDamageScale: return kMelee[i];
         case Stat::DamageVsOniScale: return kOni[i];
         case Stat::DoubleDamageChance: return kDouble[i];
         case Stat::KunaiClipSize:
         case Stat::SmokeBombClipSize: return kClip[i];
+        case Stat::Defence: return kDefence[i];
+        case Stat::ResolveGain: return kResolve[i];
+        case Stat::TakenHit: return kTakenHit[i];
+        case Stat::TakenLight: return kTakenLight[i];
         default: return {};
     }
 }
 
-// The perks a kind may roll.
-inline int PerksOf(Kind k, Stat out[3]) {
+// The perks a kind may roll (`out` holds kMostPerks).
+inline int PerksOf(Kind k, Stat out[kMostPerks]) {
     switch (k) {
         case Kind::Katana:
             out[0] = Stat::MeleeDamageScale;
@@ -386,12 +461,26 @@ inline int PerksOf(Kind k, Stat out[3]) {
             return 3;
         case Kind::KunaiPouch: out[0] = Stat::KunaiClipSize; return 1;
         case Kind::SmokePouch: out[0] = Stat::SmokeBombClipSize; return 1;
-        default: return 0;  // armour: the look (its perks are for later)
+        // equip-loot: armour's Defence; a kept weapon's hit or weight; a charm's any of six.
+        case Kind::Armour: out[0] = Stat::Defence; return 1;
+        case Kind::Taken:
+            out[0] = Stat::TakenHit;
+            out[1] = Stat::TakenLight;
+            return 2;
+        case Kind::Charm:
+            out[0] = Stat::MeleeDamageScale;
+            out[1] = Stat::DamageVsOniScale;
+            out[2] = Stat::Defence;
+            out[3] = Stat::ResolveGain;
+            out[4] = Stat::TakenHit;
+            out[5] = Stat::TakenLight;
+            return 6;
+        default: return 0;
     }
 }
 
 inline bool PerkFits(Kind k, Stat s) {
-    Stat perks[3];
+    Stat perks[kMostPerks];
     const int n = PerksOf(k, perks);
     for (int i = 0; i < n; ++i) {
         if (perks[i] == s) return true;
@@ -591,29 +680,38 @@ inline void RollArmour(Rng& rng, uint8_t from, Rarity wanted, Item* item) {
     item->rarity = ArmourRarity(item->theme, item->dye, item->tier);
 }
 
-// The item an enemy of class `k` drops, or an invalid one (no drop). `id` is the new item's.
-// `kinds` limits what may drop (a bit per Kind; 0: every kind). `from` is the enemy's source
-// for armour (SourceOf).
-inline Item RollDrop(Rng& rng, hitskill::Kind k, uint32_t id, uint32_t kinds = 0, uint8_t from = kFromMongol) {
-    Item item;
-    if (!(rng.Unit() < DropChance(k))) return item;
-    int allowed[kKinds];
-    int n = 0;
-    for (int i = 0; i < kKinds; ++i) {
-        if (kinds == 0 || (kinds & (1u << i))) allowed[n++] = i;
+// A perk's value rolled in its rarity's range (a clip a whole number).
+inline float RollPerkValue(Rng& rng, Stat stat, Rarity rarity) {
+    const Range range = PerkRange(stat, rarity);
+    if (WholePerk(stat)) {
+        float v = std::floor(range.low + (range.high - range.low + 1.0f) * rng.Unit());
+        return v > range.high ? range.high : v;
     }
-    if (n == 0) return item;
+    return range.low + (range.high - range.low) * rng.Unit();
+}
+
+// The item of kind `kind` (a legacy kind: pouch, katana, armour) at `rarity` an enemy of class
+// `k` drops; equip-loot's Loot.h rolls the taken weapons and the charms. `from`: the enemy's
+// source for armour (SourceOf).
+inline Item RollKind(Rng& rng, hitskill::Kind k, Kind kind, Rarity rarity, uint32_t id, uint8_t from = kFromMongol) {
+    Item item;
     item.id = id;
-    item.kind = static_cast<Kind>(allowed[rng.Below(n)]);
-    item.rarity = RollRarity(rng.Unit(), RarityBonus(k));
+    item.kind = kind;
+    item.rarity = rarity;
     if (item.kind == Kind::Armour) {
         RollArmour(rng, from, item.rarity, &item);
     }
     item.level = BaseLevel(k) + 10 * static_cast<int>(item.rarity) + rng.Below(10);
     if (item.level > kMostLevel) item.level = kMostLevel;
-    if (item.kind == Kind::Armour) return item;
-    Stat perks[3];
+    if (item.kind == Kind::Armour) {
+        // equip-loot: armour's Defence perk (docs/EQUIPMENT-LOOT.md 1).
+        item.stat = Stat::Defence;
+        item.value = RollPerkValue(rng, item.stat, item.rarity);
+        return item;
+    }
+    Stat perks[kMostPerks];
     const int count = PerksOf(item.kind, perks);
+    if (count <= 0) return Item{};
     item.stat = perks[rng.Below(count)];
     if (item.kind == Kind::Katana && item.rarity == Rarity::Legendary) {
         item.stat = Stat::DoubleDamageChance;  // Masamune's Edge
@@ -624,13 +722,26 @@ inline Item RollDrop(Rng& rng, hitskill::Kind k, uint32_t id, uint32_t kinds = 0
     } else {
         item.augment = item.kind == Kind::KunaiPouch ? "Kunai" : "SmokeBomb";
     }
-    const Range range = PerkRange(item.stat, item.rarity);
-    item.value = range.low + (range.high - range.low) * rng.Unit();
-    if (WholePerk(item.stat)) {
-        item.value = std::floor(range.low + (range.high - range.low + 1.0f) * rng.Unit());
-        if (item.value > range.high) item.value = range.high;
-    }
+    item.value = RollPerkValue(rng, item.stat, item.rarity);
     return item;
+}
+
+// The item an enemy of class `k` drops, or an invalid one (no drop). `id` is the new item's.
+// `kinds` limits what may drop (a bit per Kind; 0: every legacy kind, kLegacyKinds). `from` is
+// the enemy's source for armour (SourceOf). equip-loot: the weighted table with taken weapons
+// and charms is Loot.h RollLoot.
+inline Item RollDrop(Rng& rng, hitskill::Kind k, uint32_t id, uint32_t kinds = 0, uint8_t from = kFromMongol) {
+    if (!(rng.Unit() < DropChance(k))) return Item{};
+    int allowed[kKinds];
+    int n = 0;
+    const uint32_t mask = (kinds ? kinds : kLegacyKinds) & kLegacyKinds;
+    for (int i = 0; i < kKinds; ++i) {
+        if (mask & (1u << i)) allowed[n++] = i;
+    }
+    if (n == 0) return Item{};
+    const Kind kind = static_cast<Kind>(allowed[rng.Below(n)]);
+    const Rarity rarity = RollRarity(rng.Unit(), RarityBonus(k));
+    return RollKind(rng, k, kind, rarity, id, from);
 }
 
 // "#12 Rare armour \"Sakai Clan Armor\" (ChestSakai, dye 5, tier 2), Ki 52"
@@ -646,10 +757,14 @@ inline std::string DescribeArmour(const Item& item) {
     } else {
         std::snprintf(look, sizeof(look), "default dye, tier %d", item.tier);
     }
-    char text[256];
-    std::snprintf(text, sizeof(text), "#%u %s armour \"%s\"%s (%s %d, %s; %s), Ki %d", item.id, RarityName(item.rarity),
+    char text[300];
+    char perk[48] = "";
+    if (item.stat != Stat::None) {  // equip-loot: its Defence
+        std::snprintf(perk, sizeof(perk), ": %s +%.1f%%", StatName(item.stat), item.value * 100.0f);
+    }
+    std::snprintf(text, sizeof(text), "#%u %s armour \"%s\"%s (%s %d, %s; %s), Ki %d%s", item.id, RarityName(item.rarity),
                   item.name.c_str(), item.own ? " (Jin's own)" : "", item.augment.c_str(), item.gearKind, look,
-                  ThemeName(item.theme), item.level);
+                  ThemeName(item.theme), item.level, perk);
     return text;
 }
 
@@ -662,11 +777,23 @@ inline std::string Describe(const Item& item) {
     } else {
         std::snprintf(perk, sizeof(perk), "%s +%.1f%%", StatName(item.stat), item.value * 100.0f);
     }
-    char text[192];
+    char text[240];
     std::snprintf(text, sizeof(text), "#%u %s %s%s%s (%s), Ki %d: %s", item.id,
                   RarityName(item.rarity), KindName(item.kind), item.name.empty() ? "" : " \"",
                   item.name.empty() ? "" : (item.name + "\"").c_str(), item.augment.c_str(),
                   item.level, perk);
+    std::string out = text;
+    if (item.kind == Kind::Taken) out += ", weapon type " + std::to_string(item.type);  // equip-loot
+    return out;
+}
+
+// equip-loot: the player-facing name ("Legendary katana, Masamune's Edge", "Rare enemy's spear",
+// "Uncommon Iron charm", "Common armour, Ronin Attire"): the page's, the banner's.
+inline std::string DisplayName(const Item& item) {
+    std::string text = RarityName(item.rarity);
+    if ((item.kind == Kind::Taken || item.kind == Kind::Charm) && !item.name.empty()) return text + " " + item.name;
+    text += item.kind == Kind::Armour ? " armour" : std::string(" ") + KindName(item.kind);
+    if (!item.name.empty()) text += ", " + item.name;
     return text;
 }
 
@@ -686,10 +813,21 @@ struct Inventory {
     const Item& In(Slot s) const { return equipped[static_cast<int>(s)]; }
 };
 
+// equip-loot: the slot `item` goes into now: its own, or for a charm the first free charm slot
+// (all full: the first, swapped). Slot::Count when it is not worn.
+inline Slot SlotFor(const Inventory& inv, const Item& item) {
+    const Slot own = SlotOfItem(item);
+    if (own == Slot::Count || item.kind != Kind::Charm) return own;
+    for (int s = static_cast<int>(Slot::Charm1); s <= static_cast<int>(Slot::Charm3); ++s) {
+        if (!inv.equipped[s].Valid()) return static_cast<Slot>(s);
+    }
+    return Slot::Charm1;
+}
+
 // Equips `item` into its slot; the item that was there comes back in `old` (invalid if none),
 // to be dropped at Jin's feet.
 inline void Equip(Inventory& inv, const Item& item, Item* old) {
-    const Slot s = SlotOfItem(item);
+    const Slot s = SlotFor(inv, item);
     if (s == Slot::Count) {  // not a piece that is worn: given back as it came
         *old = item;
         return;
@@ -719,12 +857,90 @@ inline bool TakeOut(Inventory& inv, Item* out) {
 // it through: the game's count is the judge). Nullptr: it may.
 inline const char* Refusal(const Item& item, int gameMost) {
     if (item.kind == Kind::Armour && SlotOfItem(item) == Slot::Count) return "not a piece you can wear";
+    if (item.kind == Kind::Taken && SlotOfItem(item) == Slot::Count) return "not a weapon you can carry";  // equip-loot
     if (CraftOf(item.kind) < 0) return nullptr;
     if (gameMost == 0) {
         return item.kind == Kind::KunaiPouch ? "you have not unlocked the kunai yet"
                                              : "you have not unlocked the smoke bomb yet";
     }
     return nullptr;
+}
+
+// equip-loot (docs/EQUIPMENT-LOOT.md 3): a kept weapon goes on the back only while a weapon of
+// its type is physically on you, in a hand or slung (the mod cannot make a game weapon: BackSlot.h
+// CanRemake). `present`: the game types held or slung now. Nullptr: it may (or not a kept one).
+inline const char* TakenRefusal(const Item& item, const int32_t* present, int count) {
+    if (item.kind != Kind::Taken) return nullptr;
+    for (int i = 0; present && i < count; ++i) {
+        if (present[i] == item.type && item.type > 0) return nullptr;
+    }
+    return "no weapon of its type is on you: take one in hand or sling one first";
+}
+
+// equip-loot: whether the inventory (worn or kept) has a kept weapon of game type `type`.
+inline bool HasTaken(const Inventory& inv, int32_t type) {
+    for (const Item& i : inv.equipped) {
+        if (i.Valid() && i.kind == Kind::Taken && i.type == type) return true;
+    }
+    for (const Item& i : inv.satchel) {
+        if (i.kind == Kind::Taken && i.type == type) return true;
+    }
+    return false;
+}
+
+// equip-loot: piece `id`'s "new" marker cleared (opened on the page). True when it changed.
+inline bool MarkSeen(Inventory& inv, uint32_t id) {
+    for (Item& i : inv.equipped) {
+        if (id && i.id == id && i.fresh) {
+            i.fresh = false;
+            return true;
+        }
+    }
+    for (Item& i : inv.satchel) {
+        if (id && i.id == id && i.fresh) {
+            i.fresh = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+inline int FreshCount(const Inventory& inv) {
+    int n = 0;
+    for (const Item& i : inv.satchel) n += i.fresh ? 1 : 0;
+    return n;
+}
+
+// equip-loot: the inventory's order on the page (indices into the satchel). Newest: the "new"
+// ones first, then the last put in first. Slot: by the slot it goes in, then the rarity (best
+// first). Rarity: the best first, then Ki.
+enum class SortBy : uint8_t { Newest, Slot, Rarity, Count };
+inline const char* SortName(SortBy s) {
+    switch (s) {
+        case SortBy::Newest: return "newest";
+        case SortBy::Slot: return "slot";
+        case SortBy::Rarity: return "rarity";
+        default: return "?";
+    }
+}
+inline std::vector<int> SortedSatchel(const Inventory& inv, SortBy by) {
+    std::vector<int> order;
+    for (int i = static_cast<int>(inv.satchel.size()) - 1; i >= 0; --i) order.push_back(i);  // newest first
+    const auto key = [&](int i) {
+        const Item& it = inv.satchel[static_cast<size_t>(i)];
+        const int slot = static_cast<int>(SlotOfItem(it));
+        const int rarity = static_cast<int>(it.rarity);
+        switch (by) {
+            case SortBy::Slot: return slot * 100000 - rarity * 1000 - it.level;
+            case SortBy::Rarity: return -rarity * 1000 - it.level;
+            default: return it.fresh ? 0 : 1;
+        }
+    };
+    // A stable insertion sort (few items): ties keep the newest first.
+    for (size_t a = 1; a < order.size(); ++a) {
+        for (size_t b = a; b > 0 && key(order[b]) < key(order[b - 1]); --b) std::swap(order[b], order[b - 1]);
+    }
+    return order;
 }
 
 // --- The VR menu's actions (InGameMenuEquipment.h; GearGame's request queue runs them) ------
@@ -837,6 +1053,67 @@ inline float FloorScale(const Item& katana, hitskill::Kind kind, float unit, boo
     }
 }
 
+// equip-loot (docs/EQUIPMENT-LOOT.md 1): what the worn pieces add up to, the katana's own perk
+// left out (it acts per hit, FloorScale) and the Back slot's (it acts on its weapon type only,
+// TakenScales).
+struct Totals {
+    float melee = 0.0f, oni = 0.0f, defence = 0.0f, resolve = 0.0f, takenHit = 0.0f, takenLight = 0.0f;
+    bool operator==(const Totals& o) const {
+        return melee == o.melee && oni == o.oni && defence == o.defence && resolve == o.resolve &&
+               takenHit == o.takenHit && takenLight == o.takenLight;
+    }
+    bool operator!=(const Totals& o) const { return !(*this == o); }
+};
+inline constexpr float kLeastTakenScale = 0.5f;  // damage taken, and a taken weapon's weight, at least x0.5
+
+inline Totals TotalsOf(const Inventory& inv) {
+    Totals t;
+    for (int s = 0; s < kSlots; ++s) {
+        const Slot slot = static_cast<Slot>(s);
+        const Item& i = inv.equipped[s];
+        if (!i.Valid() || slot == Slot::Katana || slot == Slot::Back || !std::isfinite(i.value)) continue;
+        switch (i.stat) {
+            case Stat::MeleeDamageScale: t.melee += i.value; break;
+            case Stat::DamageVsOniScale: t.oni += i.value; break;
+            case Stat::Defence: t.defence += i.value; break;
+            case Stat::ResolveGain: t.resolve += i.value; break;
+            case Stat::TakenHit: t.takenHit += i.value; break;
+            case Stat::TakenLight: t.takenLight += i.value; break;
+            default: break;
+        }
+    }
+    return t;
+}
+
+// Jin's damage taken (x, at least kLeastTakenScale) and Resolve gains (x) from the totals.
+inline float DamageTakenScale(const Totals& t) {
+    const float v = 1.0f - t.defence;
+    return v < kLeastTakenScale ? kLeastTakenScale : v;
+}
+inline float ResolveScale(const Totals& t) { return 1.0f + t.resolve; }
+
+// The floor multiplier the charms add on top of the katana's (FloorScale): 1 + melee, and the
+// Oni perk against the Oni tribe.
+inline float CharmFloorScale(const Totals& t, hitskill::Kind kind) {
+    const bool oni = kind == hitskill::Kind::Oni || kind == hitskill::Kind::OniBrute;
+    return 1.0f + t.melee + (oni ? t.oni : 0.0f);
+}
+
+// A taken weapon of game type `type` in the hand: its hit share x`*hit`, its weight x`*mass`
+// (the charms', and the Back slot's kept weapon when it is of that type).
+inline void TakenScales(const Inventory& inv, int32_t type, float* hit, float* mass) {
+    const Totals t = TotalsOf(inv);
+    float h = t.takenHit, l = t.takenLight;
+    const Item& back = inv.In(Slot::Back);
+    if (back.Valid() && back.kind == Kind::Taken && back.type == type && type > 0 && std::isfinite(back.value)) {
+        if (back.stat == Stat::TakenHit) h += back.value;
+        if (back.stat == Stat::TakenLight) l += back.value;
+    }
+    *hit = 1.0f + h;
+    const float m = 1.0f - l;
+    *mass = m < kLeastTakenScale ? kLeastTakenScale : m;
+}
+
 // ---------------------------------------------------------------------------------------
 // Where a held item goes when the hand lets it go (or, for the satchel, takes out of it).
 // The places are in Jin's model space (cm), as torso_gadgets measures them.
@@ -848,6 +1125,9 @@ inline constexpr float kEquipReach = 15.0f;    // cm from a body slot's place
 inline constexpr float kSatchelReach = 14.0f;  // cm from the satchel's
 inline constexpr float kHeadReach = 20.0f;     // cm from the head's place (a helmet held to it)
 inline constexpr float kTorsoReach = 20.0f;    // cm from the chest's middle (armour pressed to it)
+// equip-loot: let go this near the chest's middle (not at a slot): into the inventory. Held out
+// further and let go: it drops.
+inline constexpr float kKeepReach = 40.0f;
 
 inline const char* SpotName(Spot s) {
     switch (s) {
@@ -921,6 +1201,11 @@ inline Release Decide(const Item& item, const float hand[3], const Places& place
         *spot = Spot::Satchel;
         return Release::Stash;
     }
+    const int torso = static_cast<int>(Spot::Torso);  // equip-loot: close to the body
+    if (places.known[torso] && Distance(hand, places.at[torso]) <= kKeepReach) {
+        *spot = Spot::Torso;
+        return Release::Stash;
+    }
     *spot = Spot::Count;
     return Release::Drop;
 }
@@ -962,6 +1247,16 @@ inline std::string Escape(const std::string& s) {
     return out;
 }
 
+// equip-loot: the fields every item has besides its kind's: its source, the "new" marker and (a
+// kept weapon) its game type. Optional on read, so a file from before reads as dropped, seen.
+inline void WriteExtra(std::string& out, const Item& item) {
+    char extra[96];
+    std::snprintf(extra, sizeof(extra), " \"source\": \"%s\", \"new\": %s,", SourceName(SourceOfItem(item)),
+                  item.fresh ? "true" : "false");
+    out += extra;
+    if (item.kind == Kind::Taken) out += " \"type\": " + std::to_string(item.type) + ",";
+}
+
 inline void WriteArmour(std::string& out, const Item& item) {
     char head[200];
     std::snprintf(head, sizeof(head), "    { \"id\": %u, \"kind\": \"armour\", \"augment\": \"", item.id);
@@ -977,7 +1272,16 @@ inline void WriteArmour(std::string& out, const Item& item) {
                   item.dye, item.tier, ThemeName(item.theme), item.own ? "true" : "false");
     out += mid;
     out += Escape(item.skin);
-    out += "\", \"perks\": [] }";
+    out += "\",";
+    WriteExtra(out, item);
+    if (item.stat != Stat::None) {  // equip-loot: its Defence
+        char perk[96];
+        std::snprintf(perk, sizeof(perk), " \"perks\": [ { \"stat\": \"%s\", \"value\": %.4f } ] }", StatName(item.stat),
+                      item.value);
+        out += perk;
+    } else {
+        out += " \"perks\": [] }";
+    }
 }
 
 inline void WriteItem(std::string& out, const Item& item) {
@@ -992,11 +1296,13 @@ inline void WriteItem(std::string& out, const Item& item) {
     out += Escape(item.augment);
     out += "\", \"name\": \"";
     out += Escape(item.name);
-    char tail[200];
-    std::snprintf(tail, sizeof(tail),
-                  "\", \"rarity\": \"%s\", \"level\": %d,\n      \"perks\": [ { \"stat\": \"%s\", "
-                  "\"value\": %.4f } ] }",
-                  RarityName(item.rarity), item.level, StatName(item.stat), item.value);
+    char mid[80];
+    std::snprintf(mid, sizeof(mid), "\", \"rarity\": \"%s\", \"level\": %d,\n     ", RarityName(item.rarity), item.level);
+    out += mid;
+    WriteExtra(out, item);
+    char tail[120];
+    std::snprintf(tail, sizeof(tail), " \"perks\": [ { \"stat\": \"%s\", \"value\": %.4f } ] }", StatName(item.stat),
+                  item.value);
     out += tail;
 }
 
@@ -1117,6 +1423,15 @@ inline bool FromJson(const std::string& text, Inventory* inv, std::string* error
                 }
                 item.stat = Stat::None;
                 item.value = 0.0f;
+                // equip-loot: its Defence, when the file has one that fits.
+                double value = 0.0;
+                if (perks.IsArray() && !perks.items.empty() &&
+                    detail::Named<Stat, kStats>(perks.items[0]["stat"], StatName, &item.stat) &&
+                    PerkFits(item.kind, item.stat) && detail::Number(perks.items[0]["value"], &value)) {
+                    item.value = ClampPerk(item.stat, item.rarity, static_cast<float>(value));
+                } else {
+                    item.stat = Stat::None;
+                }
             }
         } else if (ok && perks.IsArray() && !perks.items.empty()) {
             const json::Value& p = perks.items[0];
@@ -1131,6 +1446,19 @@ inline bool FromJson(const std::string& text, Inventory* inv, std::string* error
         if (ok && detail::Number(v["level"], &level)) {
             const int l = static_cast<int>(level);
             item.level = l < kLeastLevel ? kLeastLevel : l > kMostLevel ? kMostLevel : l;
+        }
+        // equip-loot: the source, the "new" marker, a kept weapon's game type (it must have one).
+        if (ok) {
+            Source src = Source::Dropped;
+            if (detail::Named<Source, static_cast<int>(Source::Count)>(v["source"], SourceName, &src)) {
+                item.source = static_cast<uint8_t>(src);
+            }
+            item.fresh = v["new"].IsTrue();
+            double type = 0.0;
+            if (item.kind == Kind::Taken) {
+                ok = detail::Number(v["type"], &type) && type == std::floor(type) && type > 0.0 && type < 100000.0;
+                if (ok) item.type = static_cast<int32_t>(type);
+            }
         }
         if (ok && v["augment"].IsString()) item.augment = v["augment"].text.substr(0, 40);
         if (ok && v["name"].IsString()) item.name = v["name"].text.substr(0, 60);
@@ -1158,7 +1486,7 @@ inline bool FromJson(const std::string& text, Inventory* inv, std::string* error
         uint32_t id = 0;
         Item item;
         if (detail::Id(equipped[SlotName(static_cast<Slot>(s))], &id) && id != 0) {
-            if (find(id, &item) && static_cast<int>(SlotOfItem(item)) == s) {
+            if (find(id, &item) && FitsSlot(item, static_cast<Slot>(s))) {
                 inv->equipped[s] = item;
             } else {
                 ++bad;

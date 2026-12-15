@@ -689,6 +689,89 @@ void TestFrameGen() {
     Check("pace: a short window: at the present", fg::ChoosePace(in) == fg::PaceAt::Present);
 }
 
+void TestMasks() {
+    int a = 0, b = 0, c = 0, d = 0;  // stand-ins for the game's textures
+    DispatchInputs in;
+    in.color = &a;
+    in.motion = &b;
+    in.reactive = &c;
+    in.composition = &d;
+    in.mvScaleX = -1792.0f;
+    in.mvScaleY = -1920.0f;
+    MaskTally t;
+    Check("masks: no dispatch is not both masked", !t.BothMasked() && !t.Lopsided());
+    for (int k = 0; k < 4; ++k) {
+        t.Note(0, in, 1792, 1920);
+        t.Note(1, in, 1792, 1920);
+    }
+    Check("masks: both eyes masked", t.BothMasked() && !t.Lopsided());
+    Check("masks: right shares the left's textures", t.eye[1].reactiveShared == 4 && t.eye[1].colorShared == 4);
+    Check("masks: left shares from its second", t.eye[0].reactiveShared == 3);
+    Check("masks: mv scale is the game's", t.eye[0].mvScaleOdd == 0 && t.eye[1].mvScaleOdd == 0);
+    Check("masks: line says both", t.Line().find("BOTH EYES") != std::string::npos);
+    Check("masks: line names the right", t.Line().find("| right 4 dispatches") != std::string::npos);
+
+    MaskTally lop;
+    DispatchInputs bare = in;
+    bare.reactive = nullptr;
+    bare.composition = nullptr;
+    lop.Note(0, in, 1792, 1920);
+    lop.Note(1, bare, 1792, 1920);
+    Check("masks: right without masks is lopsided", lop.Lopsided() && !lop.BothMasked());
+    Check("masks: line says the eyes differ", lop.Line().find("THE EYES DIFFER") != std::string::npos);
+
+    MaskTally none;
+    none.Note(0, bare, 1792, 1920);
+    none.Note(1, bare, 1792, 1920);
+    Check("masks: none bound, alike", !none.Lopsided() && !none.BothMasked() &&
+                                          none.Line().find("no reactive or t&c") != std::string::npos);
+
+    MaskTally odd;
+    DispatchInputs flipped = in;
+    flipped.mvScaleX = 1792.0f;
+    odd.Note(1, flipped, 1792, 1920);
+    odd.Note(1, in, 2688, 2880);
+    Check("masks: mv scale not minus the render size counted", odd.eye[1].mvScaleOdd == 2);
+    Check("masks: one eye only", odd.Line().find("not both eyes") != std::string::npos);
+
+    MaskTally moved;
+    int c2 = 0;
+    DispatchInputs other = in;
+    other.reactive = &c2;
+    moved.Note(0, in, 1792, 1920);
+    moved.Note(0, other, 1792, 1920);
+    Check("masks: a changed reactive texture counted", moved.eye[0].reactiveMoved == 1);
+}
+
+void TestGameSharpen() {
+    Check("game_sharpen: not set is the game's", Parse("fsr per_eye sharpen 0.3\n").gameSharpen < 0.0f);
+    const Settings a = Parse("fsr per_eye sharpen 0.3 game_sharpen 0\n");
+    Check("game_sharpen 0 parsed", a.understood && a.mode == Mode::Fsr && a.perEye && Near(a.sharpen, 0.3f) &&
+                                       Near(a.gameSharpen, 0.0f));
+    const Settings b = Parse("fsr per_eye game_sharpen 0.25\n");
+    Check("game_sharpen without sharpen", b.understood && b.perEye && Near(b.gameSharpen, 0.25f) && Near(b.sharpen, 0.0f));
+    Check("game_sharpen last only", !Parse("fsr game_sharpen 0.25 per_eye\n").understood);
+    Check("game_sharpen clamped", Near(Parse("fsr game_sharpen 4").gameSharpen, 1.0f));
+    Check("game_sharpen game", Parse("fsr per_eye game_sharpen game").gameSharpen < 0.0f &&
+                                   Parse("fsr per_eye game_sharpen game").understood);
+    Check("game_sharpen without a number not understood", !Parse("fsr per_eye game_sharpen").understood);
+    Check("fsr sharpen alone still 0.5", Near(Parse("fsr sharpen").sharpen, kDefaultSharpen));
+    Check("fsr junk still not understood", !Parse("fsr per_eye banana").understood);
+    FsrSharpen g = ChooseFsrSharpen(true, 0.6f, -1.0f);
+    Check("choose: the game's", g.on && Near(g.amount, 0.6f));
+    g = ChooseFsrSharpen(true, 0.6f, 0.0f);
+    Check("choose: off", !g.on && Near(g.amount, 0.0f));
+    g = ChooseFsrSharpen(false, 0.0f, 0.2f);
+    Check("choose: set", g.on && Near(g.amount, 0.2f));
+    MaskTally t;
+    DispatchInputs in;
+    in.sharpenOn = false;
+    in.sharpenByMod = true;
+    t.Note(0, in, 0, 0);
+    Check("masks line names the sharpening", t.Line().find("FSR's sharpening off 0.00 (upscale.txt game_sharpen)") !=
+                                                 std::string::npos);
+}
+
 int main() {
     TestParse();
     TestRcas();
@@ -700,6 +783,8 @@ int main() {
     TestPerEyeAdvice();
     TestFrameGen();
     TestDraw();
+    TestMasks();
+    TestGameSharpen();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

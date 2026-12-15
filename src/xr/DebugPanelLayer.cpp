@@ -8,12 +8,14 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "core/SwitchFiles.h"
 #include "debug/DebugPanel.h"
 #include "feature/Feature.h"
 #include "game/SyncStereoGame.h"
 #include "render/FrameCapture.h"
 #include "render/UpscaleGame.h"
 #include "xr/LayerStall.h"
+#include "xr/VrUi.h"
 
 namespace tsv::xr::debugpanellayer {
 namespace dp = tsv::debugpanel;
@@ -120,6 +122,7 @@ uint64_t g_bannerMs = 0;       // XR thread: its time
 dp::Settings g_bannerSettings;
 dp::Follow g_bannerFollow;
 dp::BannerStyle g_bannerStyle = dp::kItemBanner;  // XR thread: the drawn banner's size
+dp::BannerPlace g_bannerPlace;  // XR thread: vr_ui.txt's (xr/VrUi.h), read with debug_panel.txt
 
 dp::BannerStyle StyleOf(BannerSize size) {
     return size == BannerSize::TwoRows ? dp::kTwoRowBanner : dp::kItemBanner;
@@ -148,6 +151,43 @@ bool FourBytes(DXGI_FORMAT f) {
            f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 }
 
+// vr_ui.txt (xr/VrUi.h): where the banners go and how they look. Looked at with debug_panel.txt.
+void ReadVrUi() {
+    static FILETIME lastWrite{};
+    static bool lastThere = false;
+    static bool read = false;
+    const std::wstring path = g_dir + vrui::kSwitchFile;
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    const bool there = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) != 0;
+    const FILETIME stamp = there ? data.ftLastWriteTime : FILETIME{};
+    if (read && there == lastThere && CompareFileTime(&stamp, &lastWrite) == 0) return;
+    read = true;
+    lastThere = there;
+    lastWrite = stamp;
+    bool on = false;
+    const std::string text = switches::SwitchText(g_dir, vrui::kSwitchFile, &on);
+    const vrui::Settings v = vrui::Parse(on, text);
+    dp::BannerPlace place;
+    if (vrui::Active(v)) {
+        place.body = v.body;
+        place.distance = v.bannerDistance;
+        place.scale = v.bannerScale;
+        place.turnDeg = v.bannerTurn;
+        place.sharedStyle = v.sharedStyle;
+    }
+    g_bannerPlace = place;
+    if (vrui::Active(v)) {
+        Log("debug panel: vr_ui.txt ON: the banners %s, %.2f m away, scale %.2f (the same angle as at "
+            "%.1f m), %s look",
+            place.body ? "body-locked (yaw only, still until the head turns past the dead zone)"
+                       : "follow the head (as before)",
+            place.distance, place.scale, dp::kBannerBaseDistance, place.sharedStyle ? "the menus'" : "the old");
+    } else {
+        Log("debug panel: vr_ui.txt %s: the banners as before (0.9 m, following the head)",
+            there ? "says off" : "not there");
+    }
+}
+
 void ReadSettings() {
     static uint64_t lastCheck = 0;
     static FILETIME lastWrite{};
@@ -156,6 +196,7 @@ void ReadSettings() {
     const uint64_t now = GetTickCount64();
     if (read && now - lastCheck < 1000) return;
     lastCheck = now;
+    ReadVrUi();
     const std::wstring path = g_dir + L"debug_panel.txt";
     WIN32_FILE_ATTRIBUTE_DATA data{};
     const bool there = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data) != 0;
@@ -506,7 +547,7 @@ void Update(const Frame& frame) {
             b = g_banner;
         }
         g_bannerStyle = StyleOf(b.size);
-        dp::DrawBanner(&g_bannerCanvas, b.text, g_bannerStyle);
+        dp::DrawBanner(&g_bannerCanvas, b.text, g_bannerStyle, g_bannerPlace.sharedStyle);
         bannerText = b.text;
         UploadBanner();
         bannerNew = true;
@@ -521,7 +562,7 @@ void Update(const Frame& frame) {
             g_bannerMs = b.ms;
             g_bannerFirstUs = 0;
             g_bannerShownMs = 0;
-            g_bannerSettings = dp::BannerSettings(b.yawDeg, b.pitchDeg);
+            g_bannerSettings = dp::BannerSettings(b.yawDeg, b.pitchDeg, g_bannerPlace);
             g_bannerFollow = dp::Follow{};
         }
     }

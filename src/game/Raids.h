@@ -37,6 +37,8 @@
 //   no_smoke         no smoke column
 //   smoke_ammo <n>   the quick-fire ammo made for the column (19, the smoke bomb; 0..30)
 //   smoke_range <m>  the column is made only while Jin is within this (800; 100..3000)
+//   smoke_near <m>   and no nearer than this (120; 0..500): a far signal, never a bomb popping
+//                    beside the onryō (2026-12-15); made again every 20 s, its bombs silent
 //   no_alert         no message in the headset
 //   test             for trying it: start 0, first 0, every 3, warn 30, answer 90
 
@@ -73,6 +75,7 @@ struct Settings {
     bool smoke = true;
     int smokeAmmo = 19;
     float smokeRangeM = 800.0f;
+    float smokeNearM = 120.0f;
     bool alert = true;
     bool test = false;
 
@@ -85,7 +88,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
     Settings s;
     s.on = present;
     int unknown = 0;
-    enum class Want { None, Every, Start, First, Warn, Answer, Near, Away, Reach, Waves, Size, Gap, Ammo, Range } want =
+    enum class Want { None, Every, Start, First, Warn, Answer, Near, Away, Reach, Waves, Size, Gap, Ammo, Range, SmokeNear } want =
         Want::None;
     size_t at = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
     bool test = false;
@@ -131,6 +134,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                     case Want::Gap: s.gapMs = ms(Clampf(v, 5.0f, 600.0f)); break;
                     case Want::Ammo: s.smokeAmmo = static_cast<int>(Clampf(v, 0.0f, 30.0f)); break;
                     case Want::Range: s.smokeRangeM = Clampf(v, 100.0f, 3000.0f); break;
+                    case Want::SmokeNear: s.smokeNearM = Clampf(v, 0.0f, 500.0f); break;
                     default: break;
                 }
                 want = Want::None;
@@ -156,6 +160,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             else if (word == "no_smoke") s.smoke = false;
             else if (word == "smoke_ammo") want = Want::Ammo;
             else if (word == "smoke_range") want = Want::Range;
+            else if (word == "smoke_near") want = Want::SmokeNear;
             else if (word == "no_alert") s.alert = false;
             else if (word == "test") test = true;
             else ++unknown;
@@ -174,18 +179,23 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
     return s;
 }
 
+// The smoke column's band: a far signal, between `smoke_near` and `smoke_range` m from Jin.
+inline bool SignalBand(const Settings& s, float distM) {
+    return distM >= s.smokeNearM && distM <= s.smokeRangeM;
+}
+
 inline std::string Describe(const Settings& s) {
-    char b[512];
+    char b[640];
     std::snprintf(b, sizeof(b),
                   "%s%s%s: a raid every ~%.0f min of play (none in the first %.0f min, none on a place "
                   "freed under %.0f min ago), on a freed place %.0f..%.0f m from Jin; %.0f s warning, "
                   "then %.0f s for Jin to come within %.0f m; %d wave(s) of %d, %.0f s apart; lost camps "
-                  "%s; smoke %s; headset message %s",
+                  "%s; smoke %s (%.0f..%.0f m); headset message %s",
                   s.on ? "on" : "off", s.probe ? ", probe (log only)" : "", s.test ? ", TEST timings" : "",
                   s.everyMs / 60000.0, s.startMs / 60000.0, s.firstMs / 60000.0, s.awayM, s.reachM,
                   s.warnMs / 1000.0, s.answerMs / 1000.0, s.nearM, s.waves, s.size, s.gapMs / 1000.0,
                   !s.retake ? "stay free on the map" : (s.allowOriginalSave ? "retaken (any save)" : "retaken (mod save only)"),
-                  s.smoke ? "on" : "off", s.alert ? "on" : "off");
+                  s.smoke ? "on" : "off", s.smokeNearM, s.smokeRangeM, s.alert ? "on" : "off");
     return b;
 }
 
@@ -284,7 +294,7 @@ struct Director {
 
     static constexpr uint64_t kRetryMs = 60000;      // no candidate: look again in a minute
     static constexpr uint64_t kFightRetryMs = 30000; // Jin fighting: look again in 30 s
-    static constexpr uint64_t kSignalEveryMs = 8000; // the smoke column made again
+    static constexpr uint64_t kSignalEveryMs = 20000; // the smoke column made again (was 8 s: too often)
     static constexpr uint64_t kFightMostMs = 12u * 60000u;  // a fight not heard to end
     static constexpr uint64_t kFightGraceMs = 30000; // the deadline waits while Jin fights elsewhere
 
@@ -445,7 +455,7 @@ struct Director {
                 nextSignal = now;
                 ++raids;
                 out.push_back(Make(Act::Warned, in, "the attackers arrive in " + std::to_string(s.warnMs / 1000) + " s"));
-                if (s.smoke && FlatM(in.jin, pos) <= s.smokeRangeM) {
+                if (s.smoke && SignalBand(s, FlatM(in.jin, pos))) {
                     nextSignal = now + kSignalEveryMs;
                     out.push_back(Make(Act::Signal, in, "smoke column"));
                 }
@@ -453,7 +463,7 @@ struct Director {
             }
             case Phase::Warning:
             case Phase::Waiting: {
-                if (s.smoke && now >= nextSignal && in.jinKnown && dist <= s.smokeRangeM) {
+                if (s.smoke && now >= nextSignal && in.jinKnown && SignalBand(s, dist)) {
                     nextSignal = now + kSignalEveryMs;
                     out.push_back(Make(Act::Signal, in, "smoke column"));
                 }

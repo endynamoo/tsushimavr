@@ -21,14 +21,19 @@
 #include <sstream>
 #include <string>
 
+#include "game/BowGrips.h"
 #include "game/TorsoGadgets.h"
 
 namespace tsv::backslot {
 
 struct Config {
     bool on = true;
-    float reach = 22.0f;  // cm round kSpot
-    float slow = 300.0f;  // cm/s
+    // 2026-12-15 (the owner, 12-14: "make it easier to holster weapons on back shoulder"): 22 to
+    // 32 cm and 300 to 450 cm/s. The halberd's misses on 12-14 were "out of the zone" at 22 to
+    // 27 cm; the zone stays right of the spine (kRightOf) and yields to the bow and the quiver
+    // when a hand is nearer them (Yields).
+    float reach = 32.0f;  // cm round kSpot
+    float slow = 450.0f;  // cm/s
 };
 
 inline Config Parse(const std::string& text) {
@@ -67,6 +72,10 @@ inline constexpr float kSpot[3] = {-12.0f, -15.0f, 28.0f};
 // The hand must be behind this (cm along the chest's forward): a hand by the ear in front of the
 // shoulder is not reaching back.
 inline constexpr float kBehind = 2.0f;
+// And right of this (cm along the chest's left; the spine is 0): the zone is behind the RIGHT
+// shoulder, so however wide the reach, a hand behind the left shoulder (the bow's, BowGrips.h
+// kBowSpot, 31 cm from kSpot) is never in it.
+inline constexpr float kRightOf = 2.0f;
 
 // How far the grip at `grip` (Jin's model space) is from the spot (cm), or -1 when it cannot be
 // told or the hand is not behind the shoulder.
@@ -81,12 +90,59 @@ inline float ZoneDistance(const torsogadgets::Body& body, const float grip[3]) {
     const float fw = d[0] * f.forward[0] + d[1] * f.forward[1] + d[2] * f.forward[2];
     const float lf = d[0] * f.left[0] + d[1] * f.left[1] + d[2] * f.left[2];
     const float up = d[0] * f.up[0] + d[1] * f.up[1] + d[2] * f.up[2];
-    if (!(fw <= kBehind)) return -1.0f;
+    if (!(fw <= kBehind) || !(lf <= kRightOf)) return -1.0f;
     const float a = fw - kSpot[0], b = lf - kSpot[1], c = up - kSpot[2];
     return std::sqrt(a * a + b * b + c * c);
 }
 
 inline bool InZone(const Config& c, float cm) { return c.on && cm >= 0.0f && cm <= c.reach; }
+
+// --- The neighbours: nearest wins ----------------------------------------------------------------
+// A press in the zone takes the slung weapon back (MayUnsling). Other things are taken by a press
+// near the zone: the bow behind the left shoulder, and the quiver (behind the right shoulder,
+// 14 cm from kSpot, or on the right hip, 46 cm). Their spheres overlap the zone's, so a press
+// there goes to the one the hand is nearer (as the gourd and the quiver settle it,
+// torsogadgets::GourdFirst). The belt's gadgets (the gourd, the smoke bomb, the sticky bomb), the
+// satchel and the scabbard's hip are 60 cm or more below the spot, out of any reach the zone can
+// have (40): backslot_selftest checks it, so they are not rivals here.
+struct Rival {
+    const char* name = nullptr;
+    float cm = -1.0f;     // the hand's distance to its spot (-1 not known)
+    float reach = 0.0f;   // its own reach (cm)
+};
+inline constexpr int kMostRivals = 2;
+
+// The bow and the quiver (bow_grips.txt's choice, its reaches) as rivals of a grip at `grip`
+// (Jin's model space). Returns how many were filled in `out`.
+inline int Rivals(const torsogadgets::Body& body, const float grip[3], bowgrips::Quiver quiver, float bowReach,
+                  float quiverReach, Rival out[kMostRivals]) {
+    int n = 0;
+    if (!grip || !std::isfinite(grip[0] + grip[1] + grip[2])) return 0;
+    auto add = [&](const char* name, const bowgrips::Spot& spot, float reach) {
+        float at[3];
+        if (n >= kMostRivals || !bowgrips::SpotPoint(body, spot, at)) return;
+        const float d[3] = {grip[0] - at[0], grip[1] - at[1], grip[2] - at[2]};
+        out[n].name = name;
+        out[n].cm = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        out[n].reach = reach;
+        ++n;
+    };
+    add("bow", bowgrips::kBowSpot, bowReach);
+    if (quiver != bowgrips::Quiver::None) add("quiver", bowgrips::QuiverSpot(quiver), quiverReach);
+    return n;
+}
+
+// The rival a press `backCm` from the spot leaves the slot to: one within its own reach and
+// nearer than the spot (null: the slot's). `n` at most kMostRivals.
+inline const Rival* Yields(float backCm, const Rival* rivals, int n) {
+    const Rival* best = nullptr;
+    for (int i = 0; rivals && i < n && i < kMostRivals; ++i) {
+        const Rival& r = rivals[i];
+        if (!(r.cm >= 0.0f) || r.cm > r.reach || !(r.cm < backCm)) continue;
+        if (!best || r.cm < best->cm) best = &r;
+    }
+    return best;
+}
 
 // 2026-12-14 (the owner, of a halberd let go over the shoulder: "it didn't work"): a long weapon
 // is held far down its haft, so the hand may be nowhere near the spot while the haft lies over the

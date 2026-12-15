@@ -198,6 +198,42 @@ void TestPage() {
         Check("map (fortress_react): a restored village with its shops", shopLine);
         Check("map (fortress_react): the tally", fm.lines[1] == "Dug in 0/1/0  Restored 1, 1 shops");
     }
+    // A level 1 place listed too (the highest level first); the dev line and rows only with `dev`.
+    {
+        tt::Book f;
+        MakeBook(f);
+        f.Fortify(10, 3);           // camp 10: level 1
+        f.SetFort(11, 3);           // camp 11: level 3
+        TableIn fi = in;
+        fi.places = f.Snapshot();
+        im::PageContent fm = MapPage(fi);
+        int l1 = -1, l3 = -1;
+        for (size_t i = 0; i < fm.lines.size(); ++i) {
+            if (fm.lines[i].find("place 10: occupied") != std::string::npos && fm.lines[i].find("L1 alerted") != std::string::npos) l1 = static_cast<int>(i);
+            if (fm.lines[i].find("place 11: occupied") != std::string::npos && fm.lines[i].find("L3 stronghold") != std::string::npos) l3 = static_cast<int>(i);
+        }
+        Check("map (fortress_react): level 1 listed, after level 3", l1 > 0 && l3 > 0 && l3 < l1);
+        bool rows = false;
+        for (const im::PageRow& r : fm.rows) rows = rows || r.id.rfind("fort:", 0) == 0;
+        Check("map: no test rows without dev", !rows && fm.lines.size() == kMapLines);
+        fi.fortDev = true;
+        fi.you.known = true;
+        fi.you.x = 1100.0f;  // camp 11 at (1100, 50): 0.5 m away
+        fi.you.y = 0.0f;
+        fm = MapPage(fi);
+        bool lvl = false, won = false;
+        for (const im::PageRow& r : fm.rows) {
+            lvl = lvl || (r.id == "fort:level" && AskOf(r.id).what == RowAsk::What::FortLevel);
+            won = won || (r.id == "fort:won" && AskOf(r.id).what == RowAsk::What::FortWon);
+        }
+        Check("map (dev): the two test rows", lvl && won);
+        Check("map (dev): the test rows first, both shown", fm.rows.size() >= 2 && fm.rows[0].id == "fort:level" &&
+                                                             fm.rows[1].id == "fort:won" &&
+                                                             im::RowsShown(fm.lines.size(), fm.rows.size()) >= 2);
+        Check("map (dev): the nearest place's line", fm.lines.size() == kMapLines && fm.lines[2] == "Test: place 11 0 m L3");
+        fi.you.known = false;
+        Check("map (dev): not known where you are", MapPage(fi).lines[2] == "Test: where you are is not known yet");
+    }
     Check("map: a dot a place", map.dots.size() == 8);
     bool inside = true;
     for (const im::MapDot& d : map.dots) inside = inside && d.u >= 0.0f && d.u <= 1.0f && d.v >= 0.0f && d.v <= 1.0f;

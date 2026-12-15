@@ -101,6 +101,7 @@ struct Seen {
     hs::Fizzle fizzled = hs::Fizzle::None;
     hs::Cancel cancelled = hs::Cancel::None;
     hs::Output last;
+    hs::Output ended;  // the frame the stance ended on (a cancel or a cast), if it did
 };
 
 Seen Run(hs::Recognizer* r, const hs::Input& in, float seconds) {
@@ -121,6 +122,7 @@ Seen Run(hs::Recognizer* r, const hs::Input& in, float seconds) {
         if (out.fizzled != hs::Fizzle::None) seen.fizzled = out.fizzled;
         if (out.cancelled != hs::Cancel::None) seen.cancelled = out.cancelled;
         seen.last = out;
+        if (out.cancelled != hs::Cancel::None || out.cast >= 0) seen.ended = out;
     }
     return seen;
 }
@@ -174,8 +176,8 @@ void TestTable() {
     Check("table: built-in ghost_host = R+90",
           empty.builtIn && empty.spells.size() == 1 && empty.spells[0].id == "ghost_host" &&
               empty.spells[0].signs.size() == 1 && empty.spells[0].signs[0] == hs::Sign{0, 2});
-    Check("table: defaults", Near(empty.hold, 0.25f) && Near(empty.tolerance, 15.0f) &&
-                                 Near(empty.timeout, 2.0f) && Near(empty.purity, 35.0f) &&
+    Check("table: defaults", Near(empty.hold, 0.19f) && Near(empty.tolerance, 20.0f) &&
+                                 Near(empty.timeout, 2.7f) && Near(empty.purity, 47.0f) &&
                                  empty.autocast && !empty.probe && empty.badLines == 0);
     const char* doc =
         "# hand_signs.txt\n"
@@ -350,7 +352,7 @@ void TestGhostHost() {
     Enter(&left);
     s = Run(&left, Sign(Clap(), 90.0f, 0.0f), 0.4f);
     Check("cast: L+90 is accepted, no cast", s.accepted == 1 && s.cast < 0 && s.hand == 0);
-    s = Run(&left, Sign(Clap(), 90.0f, 0.0f), 2.0f);
+    s = Run(&left, Sign(Clap(), 90.0f, 0.0f), 2.8f);
     Check("cast: and fizzles after the timeout", s.fizzled == hs::Fizzle::Timeout);
     Check("cast: the stance stays after a fizzle", s.last.stance && s.last.chain == 0);
 
@@ -409,7 +411,7 @@ void TestChains() {
     Run(&r2, Sign(Clap(), 45.0f, 0.0f), 0.4f);
     hs::Input release = Sign(Clap(), 45.0f, 0.0f);
     release.hands.trigger[0] = release.hands.trigger[1] = 0.0f;
-    s = Run(&r2, release, 0.1f);
+    s = Run(&r2, release, 0.5f);  // after the let-go grace
     Check("chain: released after L+45, a cast", s.cast == 1);
     Check("chain: and the stance ends", r2.state() == hs::State::After);
 
@@ -419,7 +421,7 @@ void TestChains() {
     Run(&r3, Sign(Clap(), 0.0f, 90.0f), 0.4f);
     hs::Input release3 = Sign(Clap(), 0.0f, 90.0f);
     release3.hands.trigger[0] = release3.hands.trigger[1] = 0.0f;
-    s = Run(&r3, release3, 0.1f);
+    s = Run(&r3, release3, 0.5f);
     Check("chain: released with no match, a fizzle", s.fizzled == hs::Fizzle::NoMatch && s.cast < 0 &&
                                                          s.last.stance && s.last.chain == 0);
     // The triggers relaxed with an empty chain: nothing.
@@ -461,7 +463,7 @@ void TestChains() {
     Check("noautocast: accepted, not cast", s.accepted == 1 && s.cast < 0);
     hs::Input release7 = Sign(Clap(), 0.0f, 90.0f);
     release7.hands.trigger[0] = release7.hands.trigger[1] = 0.0f;
-    s = Run(&r7, release7, 0.1f);
+    s = Run(&r7, release7, 0.5f);
     Check("noautocast: cast on the release", s.cast == 0);
 }
 
@@ -470,16 +472,16 @@ void TestCancels() {
         hs::Recognizer r = Make("");
         Enter(&r);
         hs::Input in = Clap();
-        in.hands.grip[0] = 0.1f;
-        Seen s = Run(&r, in, kFrame);
+        in.hands.grip[0] = in.hands.grip[1] = 0.1f;  // both: one alone never ends it (kLetGoGraceS)
+        Seen s = Run(&r, in, 0.45f);
         Check("cancel: a grip let go", s.cancelled == hs::Cancel::Grip && !s.last.stance && s.last.blockHands);
     }
     {
         hs::Recognizer r = Make("");
         Enter(&r);
         hs::Input in = Clap();
-        in.hands.at[0][0] = -0.12f;
-        in.hands.at[1][0] = 0.12f;
+        in.hands.at[0][0] = -0.15f;
+        in.hands.at[1][0] = 0.15f;
         Seen s = Run(&r, in, 0.2f);
         Check("cancel: apart 0.2 s is not yet", s.cancelled == hs::Cancel::None && s.last.stance);
         s = Run(&r, in, 0.15f);
@@ -497,10 +499,10 @@ void TestCancels() {
     {
         hs::Recognizer r = Make("");
         Enter(&r);
-        Seen s = Run(&r, Clap(), 7.9f);
-        Check("cancel: idle 7.9 s is not yet", s.cancelled == hs::Cancel::None);
+        Seen s = Run(&r, Clap(), 10.6f);
+        Check("cancel: idle 10.6 s is not yet", s.cancelled == hs::Cancel::None);
         s = Run(&r, Clap(), 0.2f);
-        Check("cancel: 8 s with no sign", s.cancelled == hs::Cancel::Idle);
+        Check("cancel: 10.7 s with no sign", s.cancelled == hs::Cancel::Idle);
     }
     {
         hs::Recognizer r = Make("");
@@ -620,7 +622,7 @@ void TestAxesRecognizer() {
     hs::Recognizer u = Make("spell sweep Ry+45\nspell host R+90\n");
     Enter(&u);
     in = Clap();
-    Turned(1, 0.0f, 1.0f, 0.0f, 25.0f, in.turn[1]);
+    Turned(1, 0.0f, 1.0f, 0.0f, 22.5f, in.turn[1]);
     s = Run(&u, in, 0.5f);
     Check("axes: between steps, nothing", s.accepted == 0 && s.cast < 0 && !s.last.hand[1].clear);
     // The x-only sign still works in the axes form.
@@ -658,13 +660,13 @@ void TestNoSignAndMenuTap() {
     {
         hs::Recognizer r = Make("");
         Enter(&r);
-        Run(&r, Sign(Clap(), 10.0f, 25.0f), 0.3f);  // short of a sign (45 +- 15)
-        Seen s = Run(&r, Let(Sign(Clap(), 10.0f, 25.0f)), kFrame);
-        Check("no sign: said on the cancel", s.cancelled == hs::Cancel::Grip && s.last.noSign);
-        Check("no sign: the peaks", Near(s.last.peak[0][0], 10.0f, 0.5f) &&
-                                        Near(s.last.peak[1][0], 25.0f, 0.5f));
-        Check("no sign: the stance's time", s.last.stanceS > 0.25f && s.last.stanceS < 0.4f);
-        Check("no sign: no menu without menutap", !s.last.menuTap);
+        Run(&r, Sign(Clap(), 10.0f, 22.0f), 0.3f);  // short of a sign (45 +- 20)
+        Seen s = Run(&r, Let(Sign(Clap(), 10.0f, 22.0f)), 0.45f);  // the let-go grace
+        Check("no sign: said on the cancel", s.cancelled == hs::Cancel::Grip && s.ended.noSign);
+        Check("no sign: the peaks", Near(s.ended.peak[0][0], 10.0f, 0.5f) &&
+                                        Near(s.ended.peak[1][0], 22.0f, 0.5f));
+        Check("no sign: the stance's time", s.ended.stanceS > 0.65f && s.ended.stanceS < 0.8f);
+        Check("no sign: no menu without menutap", !s.ended.menuTap);
         Check("table: menutap off by default", r.config().menuTap == 0.0f);
     }
     {
@@ -672,22 +674,22 @@ void TestNoSignAndMenuTap() {
         Check("table: menutap 1", r.config().menuTap == 1.0f && r.config().badLines == 0);
         Enter(&r);
         Run(&r, Clap(), 0.3f);
-        Seen s = Run(&r, Let(Clap()), kFrame);
-        Check("menutap: a quick clap opens the menu", s.last.menuTap && s.last.noSign);
+        Seen s = Run(&r, Let(Clap()), 0.45f);
+        Check("menutap: a quick clap opens the menu", s.ended.menuTap && s.ended.noSign);
     }
     {
         hs::Recognizer r = Make("menutap 0.5\n");
         Enter(&r);
         Run(&r, Clap(), 0.8f);
-        Seen s = Run(&r, Let(Clap()), kFrame);
-        Check("menutap: too long a clap does not", !s.last.menuTap && s.last.noSign);
+        Seen s = Run(&r, Let(Clap()), 0.45f);
+        Check("menutap: too long a clap does not", !s.ended.menuTap && s.ended.noSign);
     }
     {
         hs::Recognizer r = Make("menutap 3\nnoautocast\n");
         Enter(&r);
         Run(&r, Sign(Clap(), 0.0f, 90.0f), 0.4f);  // a sign accepted, not cast
-        Seen s = Run(&r, Let(Sign(Clap(), 0.0f, 90.0f)), kFrame);
-        Check("menutap: not after a sign", !s.last.menuTap && !s.last.noSign);
+        Seen s = Run(&r, Let(Sign(Clap(), 0.0f, 90.0f)), 0.45f);
+        Check("menutap: not after a sign", s.cancelled == hs::Cancel::Grip && !s.ended.menuTap && !s.ended.noSign);
     }
     {
         hs::Recognizer r = Make("menutap 3\n");
@@ -708,23 +710,24 @@ void TestBetaTable() {
     const hs::Config c = hs::Parse(true, hs::kBetaTable);
     Check("beta: eight spells, none bad", c.on && !c.builtIn && c.spells.size() == 8 && c.badLines == 0);
     Check("beta: x only (the simple recognizer)", !c.axes);
-    Check("beta: hold 0.2, menutap 1, step 90, tolerance 22",
-          Near(c.hold, 0.2f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 22.0f));
+    Check("beta: hold 0.15, menutap 1, step 90, tolerance 29, timeout 2.7, purity 47 (a third easier, 2026-12-15)",
+          Near(c.hold, 0.15f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 29.0f) &&
+              Near(c.timeout, 2.7f) && Near(c.purity, 47.0f));
     const char* ids[] = {"ghost_host", "chi_homura", "kemuri", "guide"};
     const hs::Sign signs[] = {hs::Sign{0, 1}, hs::Sign{1, 0}, hs::Sign{0, -1}, hs::Sign{-1, 0}};
     for (int i = 0; i < 4; ++i) {
         Check("beta: the spell's sign", c.spells[i].id == ids[i] && c.spells[i].effect == ids[i] &&
                                             c.spells[i].signs.size() == 1 && c.spells[i].signs[0] == signs[i]);
     }
-    // Each casts from its tip: 72 degrees is enough (90 - 22 = 68).
-    const float tips[4][2] = {{0.0f, 72.0f}, {72.0f, 0.0f}, {0.0f, -72.0f}, {-72.0f, 0.0f}};
+    // Each casts from its tip: 65 degrees is enough (90 - 29 = 61).
+    const float tips[4][2] = {{0.0f, 65.0f}, {65.0f, 0.0f}, {0.0f, -65.0f}, {-65.0f, 0.0f}};
     for (int i = 0; i < 4; ++i) {
         hs::Recognizer r = Make(hs::kBetaTable);
         Enter(&r);
-        Seen s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.17f);
+        Seen s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.12f);
         const bool early = s.cast < 0;
         s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.06f);
-        Check("beta: a 72-degree tip held 0.2 s casts its spell", early && s.cast == i);
+        Check("beta: a 65-degree tip held 0.15 s casts its spell", early && s.cast == i);
     }
     bool migrated = false;
     Check("migrate: the old shipped text is read as the beta's",
@@ -739,6 +742,23 @@ void TestBetaTable() {
     Check("migrate: the player's own text is kept", hs::Migrated(own, &migrated) == own && !migrated);
     Check("migrate: the beta's is kept", hs::Migrated(hs::kBetaTable, &migrated) == hs::kBetaTable && !migrated);
     Check("migrate: empty is kept", hs::Migrated("", &migrated).empty() && !migrated);
+    {
+        // 2026-12-15: the seven spells as shipped with the player's menutap 0.2 (the owner's file):
+        // today's spells, the player's settings kept.
+        std::string tuned = hs::kBetaSeven;
+        tuned.replace(tuned.find("menutap 1"), 9, "menutap 0.2");
+        const std::string got = hs::Migrated(tuned, &migrated);
+        const hs::Config c = hs::Parse(true, got);
+        Check("migrate: tuned seven gets the secret, keeps menutap 0.2",
+              migrated && c.spells.size() == 8 && c.spells[7].id == "kanashibari" && Near(c.menuTap, 0.2f, 1e-4f) &&
+                  c.badLines == 0 && c.probe);
+        std::string own2 = tuned + "spell mine L+90R+90 R+90\n";
+        Check("migrate: a tuned table with the player's own spell is kept", hs::Migrated(own2, &migrated) == own2 &&
+                                                                               !migrated);
+        std::string tunedNow = hs::kBetaTable;
+        tunedNow.replace(tunedNow.find("hold 0.15"), 9, "hold 0.3");
+        Check("migrate: a tuned table of today is kept", hs::Migrated(tunedNow, &migrated) == tunedNow && !migrated);
+    }
     Check("migrate: the four-spell beta is read as the seven",
           hs::Migrated(hs::kBetaFour, &migrated) == hs::kBetaTable && migrated);
     Check("migrate: the five-spell beta is read as the seven",
@@ -747,6 +767,20 @@ void TestBetaTable() {
           hs::Migrated(hs::kBetaSix, &migrated) == hs::kBetaTable && migrated);
     Check("migrate: the seven-spell beta is read as the eight",
           hs::Migrated(hs::kBetaSeven, &migrated) == hs::kBetaTable && migrated);
+    Check("migrate: the eight-spell beta is read as today's",
+          hs::Migrated(hs::kBetaEight, &migrated) == hs::kBetaTable && migrated);
+    // 2026-12-15: the four-sign Kanashibari (L+90R-90 L-90R+90 out in), as shipped or tuned,
+    // gets the three-sign one.
+    Check("migrate: the four-sign kanashibari is read as today's",
+          hs::Migrated(hs::kBetaNine, &migrated) == hs::kBetaTable && migrated);
+    {
+        std::string tuned = hs::kBetaNine;
+        tuned.replace(tuned.find("hold 0.15"), 9, "hold 0.3");
+        const hs::Config c9 = hs::Parse(true, hs::Migrated(tuned, &migrated));
+        Check("migrate: a tuned four-sign table gets the three signs, keeps hold 0.3",
+              migrated && c9.spells.size() == 8 && c9.spells[7].id == "kanashibari" && c9.spells[7].signs.size() == 3 &&
+                  Near(c9.hold, 0.3f, 1e-4f) && c9.badLines == 0);
+    }
     // Genjutsu: both hands forward at once, a sign no other spell starts with.
     const hs::Spell& gen = c.spells[6];
     Check("beta: genjutsu's sign", gen.id == "genjutsu" && gen.signs.size() == 1 &&
@@ -810,7 +844,7 @@ hs::Input Tipped2(hs::Input in, float outDeg, float half = 0.08f) {
 
 // 2026-12-14, Shuradō: Kanashibari (Kanashibari.h): `out` and `in` as both hands' standard tips
 // (the owner: out is each hand pointing out from the centre, in pointing into it), and the
-// secret chain L+90R-90 L-90R+90 out in.
+// secret chain L+90R-90 out in (2026-12-15: the L-90R+90 double flip dropped, "too hard").
 void TestTips() {
     hs::Sign s;
     Check("tip: out", hs::ParseSign("out", &s) && s.tip == 1 && s.Tip() && !s.Neutral() && hs::SignText(s) == "out");
@@ -820,8 +854,8 @@ void TestTips() {
     // The measure: the one-hand seal's (out is away from the middle for either hand).
     Check("tip of: left to the left is out", hs::TipOf(0.0f, -90.0f, 0) == 1 && hs::TipOf(0.0f, 90.0f, 0) == -1);
     Check("tip of: right to the right is out", hs::TipOf(0.0f, 90.0f, 1) == 1 && hs::TipOf(0.0f, -90.0f, 1) == -1);
-    Check("tip of: 65 counts, 55 does not", hs::TipOf(0.0f, 65.0f, 1) == 1 && hs::TipOf(0.0f, 55.0f, 1) == 0);
-    Check("tip of: tipped forward too is none", hs::TipOf(50.0f, 90.0f, 1) == 0);
+    Check("tip of: 46 counts, 40 does not", hs::TipOf(0.0f, 46.0f, 1) == 1 && hs::TipOf(0.0f, 40.0f, 1) == 0);
+    Check("tip of: tipped forward too is none", hs::TipOf(65.0f, 90.0f, 1) == 0);
     {
         float fwd = 0.0f, sd = 0.0f, q0[4], q[4], d[4];
         Base(1, q0);
@@ -833,9 +867,9 @@ void TestTips() {
     }
     const hs::Config c = hs::Parse(true, hs::kBetaTable);
     const hs::Spell& k = c.spells[7];
-    Check("kanashibari: its four signs", k.id == "kanashibari" && k.signs.size() == 4 &&
-                                             k.signs[0] == (hs::Sign{1, -1}) && k.signs[1] == (hs::Sign{-1, 1}) &&
-                                             k.signs[2].tip == 1 && k.signs[3].tip == -1);
+    Check("kanashibari: its three signs", k.id == "kanashibari" && k.signs.size() == 3 &&
+                                              k.signs[0] == (hs::Sign{1, -1}) && k.signs[1].tip == 1 &&
+                                              k.signs[2].tip == -1);
     Check("kanashibari: its first sign starts no other spell", [&] {
         for (const hs::Spell& other : c.spells)
             if (other.id != "kanashibari" && other.signs[0] == k.signs[0]) return false;
@@ -849,20 +883,16 @@ void TestTips() {
     std::vector<hs::Sign> chain;
     Check("next tip: none at the start", hs::NextTip(c, chain) == 0);
     chain.push_back(k.signs[0]);
-    Check("next tip: none after the first", hs::NextTip(c, chain) == 0);
+    Check("next tip: out after the first", hs::NextTip(c, chain) == 1);
     chain.push_back(k.signs[1]);
-    Check("next tip: out after the second", hs::NextTip(c, chain) == 1);
-    chain.push_back(k.signs[2]);
     Check("next tip: in after out", hs::NextTip(c, chain) == -1);
     {
         hs::Recognizer r = Make(hs::kBetaTable);
         Check("kanashibari: enter", Enter(&r));
         Seen a = Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
-        Seen b = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
-        Check("kanashibari: the first two signs cast nothing (not the spirit dog)",
-              a.accepted == 1 && a.cast < 0 && b.accepted == 1 && b.lastN == 2 && b.cast < 0);
+        Check("kanashibari: the first sign casts nothing", a.accepted == 1 && a.lastN == 1 && a.cast < 0);
         Seen o = Run(&r, Tipped2(Clap(), 85.0f, 0.15f), 0.3f);
-        Check("kanashibari: both out, the stance kept", o.accepted == 1 && o.lastN == 3 && o.cast < 0 &&
+        Check("kanashibari: both out, the stance kept", o.accepted == 1 && o.lastN == 2 && o.cast < 0 &&
                                                           o.cancelled == hs::Cancel::None &&
                                                           r.state() == hs::State::Stance && o.hand == 2);
         Seen i = Run(&r, Tipped2(Clap(), -80.0f, 0.08f), 0.3f);
@@ -873,7 +903,6 @@ void TestTips() {
         hs::Recognizer r = Make(hs::kBetaTable);
         Enter(&r);
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
-        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
         hs::Input in = Tipped2(Clap(), 85.0f);
         Base(0, in.turn[0]);  // the left still upright
         Seen o = Run(&r, in, 0.4f);
@@ -884,13 +913,12 @@ void TestTips() {
         hs::Recognizer r = Make(hs::kBetaTable);
         Enter(&r);
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
-        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
         Seen o = Run(&r, Tipped2(Clap(), -85.0f), 0.4f);
         Check("tip: in when out is wanted is nothing", o.accepted == 0);
     }
     {
         // Without the chain, no tip is looked for: whatever the hands' angles make, never `out`.
-        hs::Recognizer r = Make("spell kanashibari L+90R-90 L-90R+90 out in\n");
+        hs::Recognizer r = Make("spell kanashibari L+90R-90 out in\n");
         Enter(&r);
         Seen o = Run(&r, Tipped2(Clap(), 85.0f), 0.4f);
         bool tip = false;
@@ -909,9 +937,8 @@ void TestTips() {
         hs::Recognizer r = Make(hs::kBetaTable);
         Enter(&r);
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
-        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
         Run(&r, Tipped2(Clap(), 85.0f), 0.3f);
-        Seen o = Run(&r, Clap(), 2.5f);
+        Seen o = Run(&r, Clap(), 3.0f);
         Check("tip: out with no in in time fizzles", o.fizzled == hs::Fizzle::Timeout && o.cast < 0);
     }
     {
@@ -919,12 +946,11 @@ void TestTips() {
         hs::Recognizer r = Make(hs::kBetaTable);
         Enter(&r);
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
-        Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
         hs::Input in = Tipped2(Clap(), 85.0f);
         in.hands.trigger[0] = in.hands.trigger[1] = 0.0f;
         Seen o = Run(&r, in, 0.3f);
         Seen i = Run(&r, Tipped2(Clap(), -85.0f), 0.3f);
-        Check("tip: the triggers let go do not fizzle it", o.fizzled == hs::Fizzle::None && o.lastN == 3 && i.cast == 7);
+        Check("tip: the triggers let go do not fizzle it", o.fizzled == hs::Fizzle::None && o.lastN == 2 && i.cast == 7);
     }
     {
         hs::Recognizer r = Make(hs::kBetaTable);
@@ -932,11 +958,212 @@ void TestTips() {
         Seen s2 = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
         Check("tip: the spirit dog still casts by itself", s2.cast == 5);
     }
+    // 2026-12-15: after L+90R-90 only the tips go on with the chain: see TestOwnerKanashibari
+    // (the owner's controllers; this file's own base holds the hands sideways, where a turn about
+    // the palm is a side tip).
+    {
+        // A single sign is never locked: R-90 alone is still Kemuri.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen k = Run(&r, Sign(Clap(), 0.0f, -80.0f), 0.3f);
+        Check("lock: no chain, Kemuri casts", k.cast == 2);
+    }
+    {
+        const hs::Config c2 = hs::Parse(true, hs::kBetaTable);
+        std::vector<hs::Sign> ch{hs::Sign{1, -1}};
+        Check("passed over: R-90 after L+90R-90", hs::PassedOver(c2, ch, hs::Sign{0, -1}));
+        hs::Sign out;
+        out.tip = 1;
+        Check("passed over: not the next sign", !hs::PassedOver(c2, ch, out));
+        Check("passed over: never on an empty chain", !hs::PassedOver(c2, {}, hs::Sign{0, -1}));
+        Check("toward: kanashibari", hs::Toward(c2, ch) == 7 && hs::Toward(c2, {}) == -1 &&
+                                         hs::Toward(c2, {hs::Sign{0, 1}}) == 0);
+        Check("tip score: 90 out is 1", Near(hs::TipScore(0.0f, 90.0f, 1, 1), 1.0f, 1e-4f) &&
+                                            Near(hs::TipScore(0.0f, -90.0f, 0, 1), 1.0f, 1e-4f));
+        Check("tip score: the wrong way is 0", hs::TipScore(0.0f, 90.0f, 1, -1) == 0.0f);
+        Check("tip score: 67.5 is half", Near(hs::TipScore(0.0f, 67.5f, 1, 1), 0.5f, 1e-4f));
+        Check("tip score: at the edge 0", hs::TipScore(0.0f, 45.0f, 1, 1) == 0.0f &&
+                                              hs::TipScore(60.0f, 90.0f, 1, 1) == 0.0f);
+    }
+}
+
+// A world turn of `degrees` about the unit axis applied to `q` (q' = turn q).
+void WorldTurn(const float axis[3], float degrees, const float q[4], float out[4]) {
+    float t[4];
+    AxisAngle(axis[0], axis[1], axis[2], degrees, t);
+    hs::Multiply(t, q, out);
+}
+
+// The owner's controllers at the stance of 13:46:22.446 (the log's raw turns), turned 180 degrees
+// about up so the head looks down -Z as Clap()'s does (the log's frame faced +Z).
+void OwnerBase(int side, float q[4]) {
+    const float raw[2][4] = {{-0.314f, -0.765f, 0.562f, 0.003f}, {-0.116f, 0.570f, -0.803f, 0.135f}};
+    const float yaw[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+    float n[4];
+    hs::Normalized(raw[side], n);
+    hs::Multiply(yaw, n, q);
+}
+
+hs::Input OwnerClap() {
+    hs::Input in = Clap();
+    for (int side = 0; side < 2; ++side) OwnerBase(side, in.turn[side]);
+    return in;
+}
+
+// The owner's hand at a probe line's sign angle and swing (about its own X, then its own Y).
+hs::Input OwnerSign(float left, float swingL, float right, float swingR) {
+    hs::Input in = OwnerClap();
+    const float a[2] = {left, right}, w[2] = {swingL, swingR};
+    for (int side = 0; side < 2; ++side) {
+        float base[4], tip[4], off[4], t[4];
+        OwnerBase(side, base);
+        AxisAngle(1.0f, 0.0f, 0.0f, -a[side], tip);
+        AxisAngle(0.0f, 1.0f, 0.0f, w[side], off);
+        hs::Multiply(base, tip, t);
+        hs::Multiply(t, off, in.turn[side]);
+    }
+    return in;
+}
+
+// Both hands tipped `outDeg` out (negative: in) in the world, from the owner's base.
+hs::Input OwnerTip(float outDeg) {
+    hs::Input in = OwnerClap();
+    const float forward[3] = {0.0f, 0.0f, -1.0f};
+    float base[4];
+    OwnerBase(0, base);
+    WorldTurn(forward, -outDeg, base, in.turn[0]);  // the left out is to the left
+    OwnerBase(1, base);
+    WorldTurn(forward, outDeg, base, in.turn[1]);
+    in.hands.at[0][0] = -0.10f;
+    in.hands.at[1][0] = 0.10f;
+    return in;
+}
+
+// 2026-12-15, the owner's second test (13:45-13:47): "up/down, out, in", and it did not work.
+void TestOwnerKanashibari() {
+    // The measures: the owner's fingertips point up at the stance, so the world pitch is there,
+    // and the sign angle's + is the fingertips forward.
+    {
+        const float forward[3] = {0.0f, 0.0f, -1.0f}, right[3] = {1.0f, 0.0f, 0.0f};
+        float q0[4], q[4], pitch = 0.0f;
+        OwnerBase(1, q0);
+        const float r[3] = {1.0f, 0.0f, 0.0f};
+        WorldTurn(r, -60.0f, q0, q);  // about right by -60: the top goes forward
+        Check("finger pitch: the owner's hand tipped forward 60 in the world",
+              hs::FingerPitch(q0, q, forward, right, &pitch) && Near(pitch, 60.0f, 1.0f));
+        float angle = 0.0f, swing = 0.0f;
+        hs::Angle(q0, q, &angle, &swing);
+        Check("finger pitch: the twist reads it forward too", angle > 30.0f);
+        float b0[4];
+        Base(1, b0);  // the selftest's sideways base: no pitch
+        Check("finger pitch: fingertips not up at the stance: none", !hs::FingerPitch(b0, b0, forward, right, &pitch));
+    }
+    bool forming = false;
+    Check("pair: +33 and -72 is L+R-", hs::OppositePair(33.0f, -72.0f, 5.0f, 50.0f, &forming) == 1 && forming);
+    Check("pair: +28 and -52 is on its way", hs::OppositePair(28.0f, -52.0f, 7.0f, 42.0f, &forming) == 0 && !forming);
+    Check("pair: +33 and -52 forms, too little", hs::OppositePair(33.0f, -52.0f, 7.0f, 42.0f, &forming) == 0 && forming);
+    Check("pair: the same way is none", hs::OppositePair(60.0f, 70.0f, 0.0f, 0.0f, &forming) == 0 && !forming);
+    Check("pair: too much swing is none", hs::OppositePair(60.0f, -70.0f, 85.0f, 0.0f, &forming) == 0);
+    Check("pair: L-R+ is -1", hs::OppositePair(-40.0f, 80.0f, 0.0f, 0.0f, &forming) == -1);
+    Check("whole tip: the bigger pitch the same way", Near(hs::WholeTip(-72.0f, true, -85.0f), -85.0f) &&
+                                                         Near(hs::WholeTip(-72.0f, true, 85.0f), -72.0f) &&
+                                                         Near(hs::WholeTip(-72.0f, false, -85.0f), -72.0f) &&
+                                                         Near(hs::WholeTip(-72.0f, true, -60.0f), -72.0f));
+    // The replay: the probe lines of 13:46:22.446-22.885, each held ~0.11 s, then out and in.
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        bool in = false;
+        hs::Input clap = OwnerClap();
+        clap.dt = kFrame;
+        for (int i = 0; i < 40 && !in; ++i) in = r.Update(clap).entered;
+        Check("owner: into the stance", in && r.state() == hs::State::Stance);
+        Seen s1 = Run(&r, OwnerSign(27.9f, 6.9f, -51.7f, 42.4f), 0.11f);
+        Seen s2 = Run(&r, OwnerSign(33.2f, 4.3f, -72.2f, 50.6f), 0.11f);
+        Seen s3 = Run(&r, OwnerSign(33.4f, 5.6f, -63.9f, 50.7f), 0.11f);
+        Seen s4 = Run(&r, OwnerSign(5.4f, 16.8f, 6.7f, 9.6f), 0.11f);
+        const bool pair = s2.last.pair || s3.last.pair || s4.last.pair || s3.accepted || s4.accepted;
+        Check("owner: +33 / -72 (swing 50) is L+90R-90, not Kemuri",
+              s1.accepted == 0 && s1.cast < 0 && s2.cast < 0 && s3.cast < 0 && s4.cast < 0 && pair &&
+                  r.chain().size() == 1 && r.chain()[0] == (hs::Sign{1, -1}));
+        Seen o = Run(&r, OwnerTip(85.0f), 0.3f);
+        Seen i = Run(&r, OwnerTip(-80.0f), 0.3f);
+        Check("owner: then out and in cast Kanashibari", o.lastN == 2 && i.cast == 7);
+    }
+    {
+        // After L+90R-90 no angle sign is taken: the owner's log made Kemuri's R-90, Genjutsu's
+        // L+90R+90 and Chi-Homura's L+90 on the way. None is taken, and the tips still cast.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Input clap = OwnerClap();
+        clap.dt = kFrame;
+        for (int i = 0; i < 40; ++i) r.Update(clap);
+        Run(&r, OwnerSign(80.0f, 0.0f, -80.0f, 0.0f), 0.3f);
+        bool cast = false, tip = false;
+        for (const hs::Input& way : {OwnerSign(0.0f, 0.0f, -80.0f, 0.0f), OwnerSign(80.0f, 0.0f, 80.0f, 0.0f),
+                                     OwnerSign(80.0f, 0.0f, 0.0f, 0.0f), OwnerSign(-80.0f, 0.0f, 80.0f, 0.0f)}) {
+            Seen w = Run(&r, way, 0.4f);
+            cast = cast || w.cast >= 0;
+            tip = tip || w.accepted > 0;
+        }
+        Check("lock: no angle sign on the way to the tips", !cast && !tip && r.chain().size() == 1 &&
+                                                               r.state() == hs::State::Stance);
+        Run(&r, OwnerTip(85.0f), 0.3f);
+        Seen i = Run(&r, OwnerTip(-80.0f), 0.3f);
+        Check("lock: and it casts", i.cast == 7);
+    }
+    {
+        // The right hand alone back is still Kemuri; with the left 35 forward at once, the pair.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen k = Run(&r, Sign(Clap(), 10.0f, -80.0f), 0.3f);
+        Check("pair: the right back, the left 10: Kemuri", k.cast == 2);
+        hs::Recognizer r2 = Make(hs::kBetaTable);
+        Enter(&r2);
+        Seen p = Run(&r2, Sign(Clap(), 35.0f, -80.0f), 0.3f);
+        Check("pair: the right back, the left 35 forward: L+90R-90, nothing cast",
+              p.cast < 0 && r2.chain().size() == 1 && r2.chain()[0] == (hs::Sign{1, -1})); 
+        hs::Recognizer r3 = Make(hs::kBetaTable);
+        Enter(&r3);
+        Seen d = Run(&r3, Sign(Clap(), -40.0f, 75.0f), 0.3f);
+        Check("pair: the left 40 back, the right 75 forward: the Spirit Dog", d.cast == 5);
+    }
+}
+
+// 2026-12-15: the stance's let-go grace (kLetGoGraceS).
+void TestGrace() {
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        hs::Input one = Clap();
+        one.hands.grip[0] = one.hands.trigger[0] = 0.0f;
+        Seen s = Run(&r, one, 1.0f);
+        Check("grace: one hand let go never ends it", s.cancelled == hs::Cancel::None && r.state() == hs::State::Stance);
+        Seen k = Run(&r, Sign(one, 0.0f, -80.0f), 0.3f);
+        Check("grace: and a sign still casts", k.cast == 2);
+    }
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        Seen g = Run(&r, Let(Clap()), 0.25f);
+        Check("grace: both let go 0.25 s keeps the stance and the chain",
+              g.cancelled == hs::Cancel::None && g.last.graceGrip && r.chain().size() == 1);
+        Seen o = Run(&r, Tipped2(Clap(), 85.0f, 0.15f), 0.3f);
+        Seen i = Run(&r, Tipped2(Clap(), -80.0f, 0.08f), 0.3f);
+        Check("grace: then the tips cast", o.lastN == 2 && i.cast == 7);
+    }
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen g = Run(&r, Let(Clap()), 0.5f);
+        Check("grace: both let go 0.5 s ends it", g.cancelled == hs::Cancel::Grip && r.state() != hs::State::Stance);
+    }
 }
 
 }  // namespace
 
 int main() {
+    TestOwnerKanashibari();
+    TestGrace();
     TestSignText();
     TestTable();
     TestAngle();

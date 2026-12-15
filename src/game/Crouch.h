@@ -52,12 +52,14 @@ inline constexpr float kDownHold = 0.25f;   // s down before it counts (a nod is
 inline constexpr float kUpHold = 0.35f;     // s up before it counts
 
 // Where the standing height comes from (the log says which).
-enum class Source : uint8_t { None, Calibrated, HeadTop, LegsDrop };
+enum class Source : uint8_t { None, Calibrated, HeadTop, LegsDrop, Seated };
 
 inline const char* SourceName(Source src) {
     switch (src) {
         case Source::Calibrated: return "calibration.ini's eye height (the floor agrees)";
         case Source::HeadTop: return "the head's own top (the floor disagrees with calibration.ini)";
+        case Source::Seated:
+            return "the head's own top, under calibration.ini's: seated (the crouch sized from it)";
         case Source::LegsDrop: return "no floor from the runtime: the legs' drop";
         case Source::None: return "not known";
     }
@@ -70,6 +72,14 @@ inline const char* SourceName(Source src) {
 // calibration.ini's whenever the floor's reading agrees with it within kAgree; else the head's own
 // top (a floor that is off by a constant still gives the right drop). A recenter starts it again.
 inline constexpr float kAgree = 15.0f;  // cm
+// 2026-12-15 (the owner: "we support seated play"; v0.3.3 "crouch still broken"). Sized from
+// calibration.ini alone, a seated player (the head's top 111 to 124 cm all of 16:14 to 16:32 for a
+// 166 cm eye) had to drop the head 33 cm, to about 85 cm over the floor: never reached (no "the
+// player CROUCHES" in any log of 2026-12-14). A head top under calibration.ini's by more than
+// kAgree is a seated player (or a floor set low): the crouch is sized from that top (0.2 of 120:
+// 24 cm), never more than calibration.ini's size. kSeatedLeast keeps a very low top from a tiny
+// size (20 cm at 100 cm).
+inline constexpr float kSeatedLeast = 100.0f;  // cm
 
 class Body {
 public:
@@ -91,14 +101,21 @@ public:
                 lowFor_ += dt;
                 if (lowFor_ >= kLowFor) top_ += (eyeCm - top_) * Share(dt, kFall);
             }
+            float sizeFrom = standing_;
             if (calOk && std::fabs(top_ - calibratedCm) <= kAgree) {
                 standing_ = calibratedCm;
                 source_ = Source::Calibrated;
+                sizeFrom = calibratedCm;
+            } else if (calOk && top_ < calibratedCm - kAgree) {
+                standing_ = top_;
+                source_ = Source::Seated;
+                sizeFrom = top_ > kSeatedLeast ? top_ : kSeatedLeast;
             } else {
                 standing_ = top_;
                 source_ = Source::HeadTop;
+                sizeFrom = calOk ? calibratedCm : standing_;
             }
-            downCm_ = sneak::BodyDropFor(s, calOk ? calibratedCm : standing_);
+            downCm_ = sneak::BodyDropFor(s, sizeFrom);
             drop = standing_ - eyeCm;
         } else {
             downCm_ = calOk ? sneak::BodyDropFor(s, calibratedCm) : s.bodyDrop;
@@ -142,6 +159,42 @@ private:
     float downCm_ = 25.0f;
 };
 
+// --- The game's own crouch: its movement set ------------------------------------------------
+
+// 2026-12-15. The crouch probe (CameraProbe.cpp KeepCrouch, MushinLocoGame.h StanceNow) logged the
+// hero skill's movement-set key on each change through 2026-12-14. It became F50C99EF28 (speeds
+// 0/0/360) within 2 ms of each crouch that took (16:14:32.119, 16:42:39.611) and went back to
+// 10AC0C as he stood (16:14:33.765), and it stayed F50C99EF28 while he crouch-ran at 362 to 388
+// cm/s with his hips at 74 to 80 (16:42:41.6 to 42.4), which the hips and speed read as
+// "standing" (a run's speed is never the crouch, Sneak.h ReadHips): the decision then "put back" a
+// crouch the game still had, and that press, a dodge (B), stood him up. The set is the game's own
+// state: it is read first; the hips only when the set is not one of these.
+inline constexpr uint64_t kCrouchSetKey = 0xF50C99EF28ull;
+// Standing sets seen: 10AC0C (on foot), 75E153B (the katana's walk), 11ED39 (a sprint).
+inline constexpr uint64_t kStandSetKeys[] = {0x10AC0Cull, 0x75E153Bull, 0x11ED39ull};
+
+// The game's crouch from its movement-set key: 1 crouched, 0 standing, -1 not one of the known.
+inline int ReadSet(uint64_t key) {
+    if (key == kCrouchSetKey) return 1;
+    for (uint64_t k : kStandSetKeys) {
+        if (key == k) return 0;
+    }
+    return -1;
+}
+
+enum class ReadBy : uint8_t { None, Set, Hips };
+
+inline const char* ReadByName(ReadBy r) {
+    return r == ReadBy::Set ? "the game's movement set" : r == ReadBy::Hips ? "his hips" : "nothing";
+}
+
+// The game's crouch for the decision: the set's when it is known, else the hips' (-1 not plain).
+inline int GameRead(int setRead, int hipsRead, ReadBy* by = nullptr) {
+    const int r = setRead >= 0 ? setRead : hipsRead;
+    if (by) *by = setRead >= 0 ? ReadBy::Set : hipsRead >= 0 ? ReadBy::Hips : ReadBy::None;
+    return r;
+}
+
 // --- The one decision -----------------------------------------------------------------------
 
 // Why the crouch cannot be pressed now.
@@ -152,7 +205,17 @@ enum class Block : uint8_t {
     Katana,  // the katana drawn in the game (B is the dodge)
     Riding,  // on the horse (B dismounts)
     Scene,   // a scripted shot, or 2 s after one
+    // The game still has its katana drawn, but the player put it back by hand (NativeDraw.h
+    // Sheathed: shown in the scabbard, the game's put-away timer held off). 2026-12-15 08:59:44:
+    // the right stick click's tap was refused "the katana is drawn" 44 s after the player had
+    // sheathed it (08:59:00 `draw: SHEATHED ... game=1`), and the game kept it drawn until
+    // 09:01:37. Now a crouch wanted then asks the game to put its katana away first
+    // (vr_input.txt `crouch_putaway`), and is held, not forgotten, until it has (at most
+    // kPutAwayMs; then the katana's refusal).
+    Sheathing,
 };
+
+inline constexpr uint64_t kPutAwayMs = 3000;  // ms: the game's put-away for a crouch, at most
 
 inline const char* BlockName(Block b) {
     switch (b) {
@@ -162,12 +225,25 @@ inline const char* BlockName(Block b) {
         case Block::Katana: return "the katana is drawn (the game's button is the dodge)";
         case Block::Riding: return "riding";
         case Block::Scene: return "a scene";
+        case Block::Sheathing:
+            return "the game still has its katana drawn (shown sheathed): it is put away first";
     }
     return "?";
 }
 
 // Blocks that forget the toggle: the game stands Jin up itself there.
-inline bool Forgets(Block b) { return b != Block::None && b != Block::Busy; }
+inline bool Forgets(Block b) {
+    return b != Block::None && b != Block::Busy && b != Block::Sheathing;
+}
+
+// The katana's block, from the game's drawn katana (`gameDrawn`: 1 drawn, 0 not, -1 not known),
+// whether the player's sword is shown in the scabbard (`shownSheathed`), `putAway` (vr_input.txt
+// `crouch_putaway`) and how long the put-away has waited (`waitedMs`, 0 when it has not begun).
+inline Block KatanaBlock(int gameDrawn, bool shownSheathed, bool putAway, uint64_t waitedMs) {
+    if (gameDrawn != 1) return Block::None;
+    if (shownSheathed && putAway && waitedMs < kPutAwayMs) return Block::Sheathing;
+    return Block::Katana;
+}
 
 enum class Act : uint8_t { None, Crouch, Stand };
 
@@ -184,6 +260,9 @@ struct In {
     bool button = false;       // a button that may stand him up went down (not the mod's crouch)
     bool crouchButton = false; // the player's B went down for the game (its crouch toggle)
     bool keep = true;          // sneak.txt `keep`: a crouch the game ended with no button is put back
+    // A tap the pad's thread already pressed for (vr_input.txt crouch_fast, FastAct): 1 to
+    // crouch, 0 to stand up, -1 none. Taken before `taps`.
+    int fastTo = -1;
 };
 
 // What changed this update, for the log (one line each).
@@ -203,6 +282,8 @@ enum class Note : uint8_t {
     GameStood,     // the game stood him up with no button
     OwnB,          // the player's own B crouched him
     Unexplained,   // the hips read a crouch nobody pressed (a landing, a slope): not acted on
+    TapHeld,       // a tap while the last one is still held (the katana's put-away, a move)
+    TapFast,       // a tap the pad's thread pressed at once (crouch_fast)
 };
 
 inline const char* NoteText(Note n) {
@@ -222,6 +303,9 @@ inline const char* NoteText(Note n) {
         case Note::GameStood: return "the game stood Jin up with no button";
         case Note::OwnB: return "the player's own B crouched Jin";
         case Note::Unexplained: return "the hips read a crouch nobody pressed: left as it is";
+        case Note::TapHeld:
+            return "a tap while the last one still waits (held): the same crouch, still wanted";
+        case Note::TapFast: return "the tap: pressed at once on the pad's thread (crouch_fast)";
         case Note::None: return "nothing";
     }
     return "?";
@@ -256,7 +340,7 @@ public:
         const float dt = std::isfinite(in.dt) && in.dt > 0.0f ? in.dt : 0.0f;
         cooldown_ = cooldown_ > dt ? cooldown_ - dt : 0.0f;
         sincePress_ += dt;
-        const bool young = sincePress_ < kYoung;
+        bool young = sincePress_ < kYoung;
         sinceButton_ = in.button ? 0.0f : sinceButton_ + dt;
         sinceB_ = in.crouchButton ? 0.0f : sinceB_ + dt;
         const bool wasWant = want_;
@@ -274,11 +358,13 @@ public:
         block_ = in.block;
 
         // Blocked: nothing pressed. A fight, the katana, the horse or a scene forget the toggle
-        // and the taps (the game stands him up itself); a move holds everything for after.
+        // and the taps (the game stands him up itself); a move, or the game's put-away of a
+        // katana shown sheathed, holds everything for after.
         if (Forgets(in.block)) {
             if (in.taps > 0) note(Note::TapRefused);
             if (toggled_) note(Note::Forgot);
             toggled_ = false;
+            heldTap_ = false;
             veto_ = body_;  // a crouch for after must be a new one
             unconfirmed_ = false;
             tries_ = 0;
@@ -290,7 +376,38 @@ public:
             return out;
         }
 
+        // A tap the pad's thread already pressed (FastAct, from the last image): the flip, and the
+        // press as if made here, so the reading below sees it as a young press.
+        bool fast = false;
+        if (in.fastTo == 0 || in.fastTo == 1) {
+            if (Want()) {
+                toggled_ = false;
+                if (body_) veto_ = true;
+            } else {
+                toggled_ = true;
+                veto_ = false;
+            }
+            fast = true;
+            heldTap_ = false;
+            preRead_ = in.fastTo == 1 ? 0 : 1;
+            belief_ = in.fastTo;
+            pressedTo_ = in.fastTo;
+            unconfirmed_ = true;
+            sincePress_ = 0.0f;
+            young = true;
+            cooldown_ = kCooldown;
+            ++presses_;
+            note(Note::TapFast);
+        }
         for (int i = 0; i < in.taps; ++i) {
+            // 2026-12-15 11:22:11 to 13: a tap held for the katana's put-away (1.7 s in the game),
+            // a second tap flipped it to "stand up" while nothing had shown yet, so the put-away
+            // ended with nothing wanted and a third tap was needed. A tap while the last one
+            // still waits is the same ask again.
+            if (heldTap_ && (in.block == Block::Sheathing || in.block == Block::Busy)) {
+                note(Note::TapHeld);
+                continue;
+            }
             if (Want()) {
                 toggled_ = false;
                 if (body_) veto_ = true;
@@ -300,6 +417,8 @@ public:
                 veto_ = false;
                 note(Note::TapCrouch);
             }
+            // Held when the block keeps it from being pressed now (it stays wanted for after).
+            heldTap_ = in.block == Block::Sheathing || in.block == Block::Busy;
         }
 
         // The game's own reading, when it is plain and not in a move.
@@ -356,6 +475,10 @@ public:
             edge_ = true;
             unexplained_ = false;
         }
+        if (fast) {
+            tries_ = 1;  // the pad's press is this want's first
+            edge_ = false;
+        }
         lookFor_ = belief_ < 0 && in.block == Block::None ? lookFor_ + dt : 0.0f;
 
         // Press when wanted and believed differ. Not known: the hips are looked at for kLook
@@ -379,8 +502,32 @@ public:
             edge_ = false;
             ++presses_;
         }
+        // The held tap is over once pressed, or once nothing differs any more.
+        if (out.act != Act::None || want_ == (belief_ == 1)) heldTap_ = false;
         out.changed = want_ != wasWant || belief_ != wasBelief;
         return out;
+    }
+
+    // What the pad's thread may press for a tap at once (FastAct), as of this update.
+    struct Snap {
+        Block block = Block::None;
+        int belief = -1;
+        bool want = false;
+        bool unconfirmed = false;
+        bool unexplained = false;
+        bool held = false;
+        float cooldown = 0.0f;
+    };
+    Snap Snapshot() const {
+        Snap s;
+        s.block = block_;
+        s.belief = belief_;
+        s.want = want_;
+        s.unconfirmed = unconfirmed_;
+        s.unexplained = unexplained_;
+        s.held = heldTap_;
+        s.cooldown = cooldown_;
+        return s;
     }
 
     bool want() const { return want_; }
@@ -414,6 +561,49 @@ private:
     float sinceButton_ = 1e9f;
     float sinceB_ = 1e9f;
     Block block_ = Block::None;
+    bool heldTap_ = false;  // a tap's want waits for a block to end (Sheathing, Busy)
+};
+
+// --- The fast tap (vr_input.txt crouch_fast) ----------------------------------------------------
+
+// 2026-12-15 11:22:13: a tap went right stick click up -> Kage-Kubi's check on the next image
+// (+31 ms) -> the pad's thread -> the decision on the image after (+34 ms) -> the press -> the
+// game's movement set reading crouched (+33 ms): about 100 ms after the click was let go. When the
+// decision's last image (`snap`, at most kFastAgeMs old) is plain (nothing blocks, the game's
+// crouch known, no press still unseen, no cooldown), a tap's outcome is plain too: the flip of what
+// is wanted. The pad's thread then presses at once and tells the decision (In::fastTo), which takes
+// it as its own press. Anything else: the decision's next image, as before.
+inline constexpr uint64_t kFastAgeMs = 100;
+
+inline Act FastAct(const Decision::Snap& snap, uint64_t ageMs) {
+    if (ageMs > kFastAgeMs || snap.block != Block::None || snap.belief < 0 || snap.unconfirmed ||
+        snap.held || snap.cooldown > 0.0f) {
+        return Act::None;
+    }
+    const bool newWant = !snap.want;
+    const bool believed = snap.belief == 1;
+    if (newWant == believed) return Act::None;           // nothing to press (the decision's)
+    if (believed && snap.unexplained) return Act::None;  // never stood up by the decision
+    return newWant ? Act::Crouch : Act::Stand;
+}
+
+// A tap this soon after the last one taken is the same tap (a click that bounced, or two reads of
+// one): dropped, with its line. 2026-12-15 owner: "avoid double toggles".
+inline constexpr uint64_t kTapDebounceMs = 150;
+
+class TapGate {
+public:
+    // Whether a tap at `nowMs` is a new one (and if so, it is the last one taken).
+    bool Allow(uint64_t nowMs) {
+        if (taken_ && nowMs - last_ < kTapDebounceMs) return false;
+        taken_ = true;
+        last_ = nowMs;
+        return true;
+    }
+
+private:
+    bool taken_ = false;
+    uint64_t last_ = 0;
 };
 
 // --- The press, on the input thread ----------------------------------------------------------

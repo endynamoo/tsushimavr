@@ -1152,6 +1152,17 @@ inline GuardCut DecideGuard(bool guardCutOn, bool mushinActive) {
     return guardCutOn ? GuardCut::Cut : GuardCut::Kept;
 }
 
+// The same with the swing's power (2026-12-15, enemy_guards.txt `cut`, EnemyGuard.h): the guard
+// cut only for a swing of `cutPower` or more; a softer one is stopped by his guard. `cutPower` 0
+// (or not a number): every swing, as above.
+inline GuardCut DecideGuard(bool guardCutOn, bool mushinActive, float power, float cutPower) {
+    const GuardCut g = DecideGuard(guardCutOn, mushinActive);
+    if (g != GuardCut::Cut || !(cutPower > 0.0f)) {
+        return g;
+    }
+    return power >= cutPower ? GuardCut::Cut : GuardCut::Kept;
+}
+
 // A real hit's damage in Mushin (not the strike): `damage` times, for every hit in the focus.
 inline float FocusAmount(float amount, bool mushinActive, float damage) {
     return mushinActive ? amount * damage : amount;

@@ -13,11 +13,10 @@ expect problems, and keep your saves backed up.
 - **A PC VR headset with Meta Quest Touch controllers** (Quest 2, 3, 3S or Pro), and the
   PC software it connects through: Virtual Desktop, Meta Quest Link or SteamVR. It was
   tested with Virtual Desktop.
-- **ViGEmBus**, which lets the VR controllers act as a game controller. Install it from
-  <https://github.com/nefarius/ViGEmBus/releases> (the `.exe` of the latest release). The
-  launcher's home screen checks it and has a **Get ViGEmBus** button that opens that page,
-  and its **System** page also checks that it is running; it never installs a driver by
-  itself.
+- **No gamepad driver.** Since 2026-12-15 the VR controllers go straight into the game's own
+  pad: ViGEmBus is no longer needed. It is legacy, used only if `vr_input.txt` says `vigem`;
+  then the launcher's **System** page checks it and its **Get ViGEmBus** button opens
+  <https://github.com/nefarius/ViGEmBus/releases>. The launcher never installs a driver.
 - **An OpenXR runtime set as Windows' active one**: your headset's PC software does it
   (Virtual Desktop's Streamer, the Meta Quest Link app, SteamVR's settings, or Windows Mixed
   Reality). **Settings**, **System**, **OpenXR help** says how for each.
@@ -38,13 +37,13 @@ runtime, whether the game folder can be written, other D3D hooks in the game fol
    (Downloads is fine).
 3. It finds the game through Steam (or press **Browse...** in **Settings**, **System**).
    The banner says **Not installed**: press **Install**. The launcher checks your PC first
-   (Windows, the graphics card, the game and its version, ViGEmBus, an OpenXR runtime, the
+   (Windows, the graphics card, the game and its version, an OpenXR runtime, the
    game folder and free disk space), says what it found, and asks. Then it downloads the
    latest release from GitHub, checks it (the zip's SHA-256 against the release, and every
    file against the release's manifest), and puts it in the game folder. If the game folder
    needs administrator rights, Windows asks for them, for the copy only.
 4. Under the big **Play** button, one line says whether you can play. If something is
-   missing it names it, with one button to fix it (**Get ViGEmBus** ...). After installing
+   missing it names it, with one button to fix it (**Install**, **Browse...** ...). After installing
    something, press **Recheck**.
 5. Pick your headset's software under **Headset** and press **Play**. The game
    starts through Steam.
@@ -174,8 +173,8 @@ Close the game, then press **Uninstall...** in the launcher's **Settings**, **He
 logs**, or double-click `TsushimaVR-uninstall.bat` in the game folder. It puts back your own
 graphics settings and removes the mod's files, the launcher's backups and
 `%LOCALAPPDATA%\TsushimaVR` (its log and downloads), and the mod's preview image in `%TEMP%\tsushimavr`. The ASI loader (`d3d12.dll`) is removed too, unless another mod
-still needs it. ViGEmBus stays installed, as other programs use
-them: remove them in Windows' **Installed apps** if nothing else needs them.
+still needs it. ViGEmBus, if you installed it for an older version, stays installed, as other
+programs use it: remove it in Windows' **Installed apps** if nothing else needs it.
 
 ## What is in the zip
 

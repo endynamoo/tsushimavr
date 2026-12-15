@@ -81,6 +81,11 @@ struct FoeCount {
 };
 int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count);
 
+// One person now (the kunai's target, KunaiArc.h): false when `who` is no longer a person (freed,
+// or another kind of thing now). `at` his feet (cm, the game's space); `down` whether he is down
+// or dead (life state 2 or 3, or no health). Any thread; a few guarded reads.
+bool PersonNow(uintptr_t who, float at[3], bool* down);
+
 // The same world list, the other side: Jin's living allies within `radius` cm on the flat
 // (AllFoes.h JudgeAlly: of side 1 or 2 and not the hostile one). For the horde's count of the
 // beach (IntroHorde.h), whose samurai are in none of its tracked rosters. Empty without the

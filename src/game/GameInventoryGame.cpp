@@ -17,12 +17,14 @@
 #include "game/GearGame.h"
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuGame.h"
+#include "game/InGameMenuInventory.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::gameinv {
 namespace {
 
 namespace eq = tsv::ingamemenu::equip;
+namespace ip = tsv::ingamemenu::invpage;
 
 // The exe's gear kind names (pointers; as ItemGrantsGame.cpp and GearGame.cpp read them).
 constexpr uintptr_t kGearKindNames = 0x17C07F0;
@@ -43,6 +45,7 @@ uint64_t g_lastAt = 0;              // when it was read (g_mu)
 bool g_logged = false;              // the first snapshot logged (g_mu)
 Snapshot g_loggedSnap;              // the last one logged (g_mu)
 eq::State g_state;                  // the page's view (g_mu)
+ip::State g_invState;               // the Inventory page's view (g_mu)
 bool g_pageAdded = false;           // control thread
 
 bool Rd(uintptr_t address, void* out, size_t size) {
@@ -229,19 +232,18 @@ const char* FirstPage(std::initializer_list<const char*> names) {
 
 // --- The Equipment page --------------------------------------------------------------------
 
-ingamemenu::PageContent Content() {
+// What both pages are built from: the mod's gear (`*inv`), the game's snapshot (`*snap`).
+eq::In PageIn(gear::Inventory* inv_, Snapshot* snap_) {
     const Mode mode = Current();
-    eq::State st;
     std::wstring dir;
     {
         std::lock_guard lock(g_mu);
-        if (ingamemenu::CurrentAsk() == ingamemenu::Ask::Open) g_state = eq::State{};
-        st = g_state;
         dir = g_dir;
     }
+    gear::Inventory& inv = *inv_;
+    Snapshot& snap = *snap_;
     eq::In in;
     in.mode = mode;
-    gear::Inventory inv;
     in.gearOn = gear::MenuInventory(&inv);
     if (!in.gearOn) {
         // The mod's gear is off or not read yet: its save, read only.
@@ -254,7 +256,6 @@ ingamemenu::PageContent Content() {
         }
     }
     in.inv = &inv;
-    Snapshot snap;
     if (Reads(mode)) {
         snap = Latest(true);
         in.game = &snap;
@@ -265,6 +266,20 @@ ingamemenu::PageContent Content() {
     in.jutsuPage = FirstPage({"Jutsu", "Jutsu loadout"});
     in.loadoutPage = FirstPage({"Loadout", "War table"});
     in.last = gear::LastMenuResult();
+    gear::MenuOnYou(&in.present, &in.onBack);  // equip-loot
+    return in;
+}
+
+ingamemenu::PageContent Content() {
+    eq::State st;
+    {
+        std::lock_guard lock(g_mu);
+        if (ingamemenu::CurrentAsk() == ingamemenu::Ask::Open) g_state = eq::State{};
+        st = g_state;
+    }
+    gear::Inventory inv;
+    Snapshot snap;
+    const eq::In in = PageIn(&inv, &snap);
     return eq::Build(st, in);
 }
 
@@ -274,9 +289,21 @@ bool Row(const std::string& id, std::string* status) {
     switch (a.what) {
         case eq::RowAsk::What::Go:
         case eq::RowAsk::What::Open:
-        case eq::RowAsk::What::Next: {
+        case eq::RowAsk::What::Next:
+        case eq::RowAsk::What::Sort: {
+            if (a.what == eq::RowAsk::What::Open) {
+                // equip-loot: opened: its "new" marker goes (the game's thread clears it).
+                gear::Inventory inv;
+                gear::Item item;
+                if (gear::MenuInventory(&inv) && eq::Find(inv, a.id, nullptr, nullptr, &item) && item.fresh) {
+                    gear::RequestFromMenu(gear::MenuAction::Seen, a.id);
+                }
+            }
             std::lock_guard lock(g_mu);
             eq::Navigate(&g_state, a);
+            if (a.what == eq::RowAsk::What::Sort) {
+                Log("inventory: the Equipment page sorts the inventory by %s", gear::SortName(g_state.sort));
+            }
             return true;
         }
         case eq::RowAsk::What::Link:
@@ -304,14 +331,104 @@ bool Row(const std::string& id, std::string* status) {
                 return false;
             }
             *status = std::string(what == gear::MenuAction::Wear ? "Putting it on..." : what == gear::MenuAction::Stash
-                                                                                          ? "Into the satchel..."
+                                                                                          ? "Into the inventory..."
                                                                                           : "Dropping it...");
             Log("inventory: the Equipment page asks to %s #%u (%s)", gear::MenuActionName(what), a.id,
-                slot != gear::Slot::Count ? "worn" : "in the satchel");
+                slot != gear::Slot::Count ? "worn" : "in the inventory");
             std::lock_guard lock(g_mu);
-            g_state.view = slot != gear::Slot::Count && what != gear::MenuAction::Wear ? eq::View::TakeOff : eq::View::Satchel;
+            g_state.view = slot != gear::Slot::Count && what != gear::MenuAction::Wear ? eq::View::TakeOff : eq::View::Inventory;
             g_state.id = 0;
             g_state.part = 0;
+            return true;
+        }
+        default: return false;
+    }
+}
+
+// --- The Inventory page (InGameMenuInventory.h): everything carried, a press from the first page
+
+ingamemenu::PageContent InvContent() {
+    ip::State st;
+    const ingamemenu::Ask ask = ingamemenu::CurrentAsk();
+    {
+        std::lock_guard lock(g_mu);
+        if (ask == ingamemenu::Ask::Open) {
+            const gear::SortBy sort = g_invState.sort;  // the sort is kept while the game runs
+            g_invState = ip::State{};
+            g_invState.sort = sort;
+        }
+        st = g_invState;
+    }
+    gear::Inventory inv;
+    Snapshot snap;
+    const eq::In in = PageIn(&inv, &snap);
+    if (ask == ingamemenu::Ask::Open) {
+        const ip::Counts c = ip::CountsOf(in);
+        Log("inventory: the Inventory page opened: %d of %d in the satchel (%d new), %d worn; worn %d, weapons %d, "
+            "gadgets %d (+%d counts), satchel %d, materials %d counts; the game's counts %s; %s",
+            c.carried, gear::kSatchelSize, c.fresh, c.worn, c.pieces[0], c.pieces[1], c.pieces[2],
+            c.entries[2] - c.pieces[2], c.pieces[3], c.entries[4],
+            in.game && in.game->countsRead ? "read" : "NOT read",
+            gameinv::Acts(in.mode) && in.gearOn ? "its actions live" : "read only");
+    }
+    return ip::Build(st, in);
+}
+
+bool InvRow(const std::string& id, std::string* status) {
+    const ip::RowAsk a = ip::ParseRow(id);
+    const Mode mode = Current();
+    switch (a.what) {
+        case ip::RowAsk::What::Group:
+        case ip::RowAsk::What::Open:
+        case ip::RowAsk::What::Next:
+        case ip::RowAsk::What::Sort:
+        case ip::RowAsk::What::Back: {
+            if (a.what == ip::RowAsk::What::Open) {
+                gear::Inventory inv;
+                gear::Item item;
+                if (gear::MenuInventory(&inv) && eq::Find(inv, a.id, nullptr, nullptr, &item) && item.fresh) {
+                    gear::RequestFromMenu(gear::MenuAction::Seen, a.id);
+                }
+            }
+            std::lock_guard lock(g_mu);
+            ip::Navigate(&g_invState, a);
+            Log("inventory: the Inventory page: %s%s%s -> the %s view (%s)", ip::WhatName(a.what),
+                a.id ? " #" : "", a.id ? std::to_string(a.id).c_str() : "", ip::ViewName(g_invState.view),
+                g_invState.view == ip::View::Top ? "the groups"
+                : a.what == ip::RowAsk::What::Sort ? gear::SortName(g_invState.sort)
+                                                    : ip::GroupName(g_invState.group));
+            return true;
+        }
+        case ip::RowAsk::What::Link:
+            ingamemenu::OpenPage(a.page, "the Inventory page's link");
+            return true;
+        case ip::RowAsk::What::Wear:
+        case ip::RowAsk::What::Stash:
+        case ip::RowAsk::What::Drop: {
+            if (!Acts(mode)) {
+                *status = std::string("Read only (inventory.txt ") + ModeName(mode) + ").";
+                return false;
+            }
+            gear::Inventory inv;
+            gear::Slot slot = gear::Slot::Count;
+            const bool found = gear::MenuInventory(&inv) && eq::Find(inv, a.id, &slot, nullptr, nullptr);
+            const gear::MenuAction what = a.what == ip::RowAsk::What::Wear    ? gear::MenuAction::Wear
+                                          : a.what == ip::RowAsk::What::Stash ? gear::MenuAction::Stash
+                                                                              : gear::MenuAction::Drop;
+            if (!found || !gear::RequestFromMenu(what, a.id)) {
+                *status = !gear::On() ? "The mod's gear is off (gear.txt)." : !found ? "That piece is no longer there."
+                                                                                   : "Busy: try again.";
+                Log("inventory: the Inventory page's %s of #%u NOT asked: %s", ip::WhatName(a.what), a.id,
+                    status->c_str());
+                return false;
+            }
+            *status = what == gear::MenuAction::Wear    ? "Equipping..."
+                      : what == gear::MenuAction::Stash ? "Into the satchel..."
+                                                        : "Dropping it in front of you...";
+            Log("inventory: the Inventory page asks to %s #%u (%s)", ip::WhatName(a.what), a.id,
+                slot != gear::Slot::Count ? "worn" : "in the satchel");
+            std::lock_guard lock(g_mu);
+            ip::AfterAction(&g_invState);
             return true;
         }
         default: return false;
@@ -345,6 +462,9 @@ void ReadSwitch(const std::wstring& dir) {
     }
     if (!g_pageAdded) {
         g_pageAdded = true;
+        // The Inventory page first in the column (one press from the menu's first page), then
+        // the Equipment page where it was.
+        ingamemenu::AddPage(ip::kPageName, InvContent, InvRow, kEveryMs, 0);
         ingamemenu::AddPage(kPage, Content, Row, kEveryMs);
     }
 }

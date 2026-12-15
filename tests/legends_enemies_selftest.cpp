@@ -6,11 +6,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <iterator>
 
 #include "game/LegendsEnemies.h"
+#include "game/OniAbilities.h"
 #include "game/OniMasks.h"
 
 using namespace tsv;
@@ -606,7 +608,63 @@ void TestMasks() {
     Check("masks: a body part stays", !HideUnder(1, GroupHash("mongols_body_torso")) && !HideUnder(1, 12345));
 }
 
+// The Legends Oni's abilities (OniAbilities.h, 2026-12-15).
+void TestAbilities() {
+    namespace ab = tsv::oniabilities;
+    Check("abilities: the Oni archer's mortar", ab::AbilityOf(ab::kOniArcher) == ab::Ability::ArrowMortar &&
+                                                    ab::AbilityOf(ab::kOniArcherElite) == ab::Ability::ArrowMortar);
+    Check("abilities: the Oni shieldman's molotov", ab::AbilityOf(ab::kOniShieldman) == ab::Ability::ShieldMolotov &&
+                                                        ab::AbilityOf(ab::kOniShieldmanElite) == ab::Ability::ShieldMolotov);
+    Check("abilities: the archetype names", std::strcmp(tsv::animal::Name(ab::kOniArcher), "OniArcher") == 0 &&
+                                               std::strcmp(tsv::animal::Name(ab::kOniShieldman), "OniShieldman") == 0);
+    Check("abilities: none for a Mongol or an Oni brute", ab::AbilityOf(0) == ab::Ability::None &&
+                                                              ab::AbilityOf(-1) == ab::Ability::None);
+    Check("abilities: the Legends ammo", ab::LegendsAmmo(ab::Ability::ArrowMortar) == 5 &&
+                                            ab::LegendsAmmo(ab::Ability::ShieldMolotov) == 26);
+    Check("abilities: the stand-ins", ab::StandInAmmo(ab::Ability::ArrowMortar) == 1 &&
+                                         ab::StandInAmmo(ab::Ability::ShieldMolotov) == 16 &&
+                                         ab::AmmoFor(ab::Ability::None, true) == -1);
+    const uint64_t never = UINT64_MAX;
+    using W = ab::Why;
+    const auto m = ab::Ability::ArrowMortar;
+    Check("abilities: the mortar at 25 m on a targeting archer", ab::May(m, 25.0f, true, never, never, 10000) == W::Yes);
+    Check("abilities: not too near", ab::May(m, 5.0f, true, never, never, 10000) == W::Near);
+    Check("abilities: not too far", ab::May(m, 60.0f, true, never, never, 10000) == W::Far);
+    Check("abilities: only targeting the samurai", ab::May(m, 25.0f, false, never, never, 10000) == W::NotTargeting);
+    Check("abilities: resting after a use", ab::May(m, 25.0f, true, 5000, never, 10000) == W::Resting &&
+                                               ab::May(m, 25.0f, true, 15000, never, 10000) == W::Yes);
+    Check("abilities: a gap after anyone's", ab::May(m, 25.0f, true, never, 1000, 10000) == W::Gap);
+    Check("abilities: not at once after becoming Oni", ab::May(m, 25.0f, true, never, never, 1000) == W::Waking);
+    Check("abilities: the molotov at 10 m", ab::May(ab::Ability::ShieldMolotov, 10.0f, true, never, never, 10000) == W::Yes &&
+                                               ab::May(ab::Ability::ShieldMolotov, 25.0f, true, never, never, 10000) == W::Far);
+    Check("abilities: none without one", ab::May(ab::Ability::None, 10.0f, true, never, never, 10000) == W::NoAbility);
+    // The lob lands where asked: from + v t + g t^2 / 2.
+    const float from[3] = {0.0f, 0.0f, 170.0f}, to[3] = {2500.0f, 1000.0f, 0.0f};
+    float v[3] = {};
+    const float t = 2.4f, g = -980.0f;
+    const bool lob = ab::Lob(from, to, g, t, v);
+    float end[3];
+    for (int k = 0; k < 3; ++k) end[k] = from[k] + v[k] * t + (k == 2 ? 0.5f * g * t * t : 0.0f);
+    Check("abilities: the lob lands on the samurai", lob && std::fabs(end[0] - to[0]) < 0.5f &&
+                                                       std::fabs(end[1] - to[1]) < 0.5f && std::fabs(end[2] - to[2]) < 0.5f);
+    Check("abilities: the lob goes up first (a mortar)", lob && v[2] > 0.0f);
+    Check("abilities: no lob in no time or no gravity", !ab::Lob(from, to, g, 0.0f, v) && !ab::Lob(from, to, 0.0f, 1.0f, v));
+    float l0[3], l1[3], l2[3];
+    ab::LandingOf(to, 0, 3, 250.0f, 0.3f, l0);
+    ab::LandingOf(to, 1, 3, 250.0f, 0.3f, l1);
+    ab::LandingOf(to, 2, 3, 250.0f, 0.3f, l2);
+    Check("abilities: the first lands on the samurai", l0[0] == to[0] && l0[1] == to[1]);
+    Check("abilities: the others round him at the spread", std::fabs(std::hypot(l1[0] - to[0], l1[1] - to[1]) - 250.0f) < 0.5f &&
+                                                             std::fabs(std::hypot(l2[0] - to[0], l2[1] - to[1]) - 250.0f) < 0.5f &&
+                                                             std::hypot(l1[0] - l2[0], l1[1] - l2[1]) > 100.0f);
+    const float oni[3] = {0.0f, 0.0f, 0.0f}, samurai[3] = {1000.0f, 0.0f, 0.0f};
+    float hand[3];
+    ab::HandOf(oni, samurai, hand);
+    Check("abilities: thrown from his raised hand toward the samurai", hand[0] > 0.0f && hand[1] == 0.0f && hand[2] == ab::kHandUpCm);
+}
+
 int main() {
+    TestAbilities();
     TestMasks();
     TestCalled();
     TestCostumes();

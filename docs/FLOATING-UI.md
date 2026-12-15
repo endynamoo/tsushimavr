@@ -457,6 +457,37 @@ the UI pass` shows, the red is a UI-pass tint the guard's thresholds missed inst
 Checked offline: `hud_tint_selftest` (the fit's numbers, coloured UI untouched, the quads with the
 vignette and the fit on, the survey, the shader's lines).
 
+### Full-screen layers in the UI pass: corner blood and "twigs" (2026-12-15)
+
+The owner (headset): "VR HUD still draws corner blood and twigs from trees." The 212 traces of
+2026-12-10 (`D:/TsushimaVR-recordings/hud_traces-2026-12-10`) show the game drawing a
+**full-screen layer in the UI pass**: one triangle of 3 vertices, one instance, not indexed,
+straight-alpha over (`blend 1 5 6 1`), with the UI depth. It comes in two places:
+
+- **On a list of its own** (a frame's second list that binds the UI target with the UI depth):
+  `hud_trace_14307500.log` frames 23430 to 23441 read `list A: bind, clear; list B: bind,
+  FULLSCREEN; list A: bind, 14 quads, 2 text runs, 2 quads, 3 text runs`. The split's pair was
+  started by the first draw after a UI bind on any list, so it was made on list B around the
+  triangle alone: the HUD's quads showed only the full-screen layer (blood strongest at the
+  corners, and whatever picture it carries, the "twigs"), and none of the HUD.
+- **Last on the HUD's own list**, after its quads and text (`hud_trace_14307500.log` 23666 to
+  23671, `hud_trace_10752671.log` 2190 to 2193): the "after" copy at the list's Close had the
+  layer over the HUD.
+
+The hit tint guard (above) could not catch either: it needs a coloured tint over 10 % of the
+screen along lines meeting at one colour, and the layer with a picture in it is not one (the
+log of 2026-12-15 13:29 to 14:13: `0 had a tint kept out of the UI` in every line).
+
+**The fix** (`HudSplitRules.h ScreenEffectDraw`, `AtUiDraw`; `HudSplit.cpp UiDraw`): such a
+draw never starts the pair (the wait goes on to the HUD's first quad), and on a list whose pair
+is open it ends the pair (the "after" copy is recorded just before it). No widget is drawn so:
+text runs are lists of 6 vertices a glyph, quads are indexed. Nothing the game draws changes:
+the layer stays in the game's image. The damage feedback in VR is left to the mod's own view-edge effects
+(`combat fx`, the comfort vignette), not the HUD. Log: once `hud split: a full-screen layer in the UI pass ... kept
+out of the HUD`, and in the 10 s line `N full-screen layers in the UI pass kept out of the HUD
+(B before its first draw, E ending its pair), L UI draws after one left out` (L should stay 0:
+the traces never had a HUD draw after the layer). `hud_split_selftest` replays those frames.
+
 ### Prompts in the world, out of a fight (bout 174, 2026-12-04)
 
 The owner, bout 174: "You can't see quest objectives, and you can't see where the interact
@@ -595,7 +626,7 @@ What counts as the game waiting (`src/xr/FlatUi.h`, all logged by name):
 
 | Trigger | Source |
 |---|---|
-| a modal screen up: 73 HaikuMenu, 74 PlayerChoiceMenu, 75 StartMissionMenu, 76 SurveyLandscapeMenu, 77 MissionFail, 82 ConfirmationPopup, 83 RewardCelebration, 85 ToolUnlockFullscreen, 86 UpsellNotification, 87 LegendsInvite (a CMenu: its menu active; any other: shown and active) | `gamemenu::ModalScreen()`, read every image on the game's thread (GameMenuGame.cpp) |
+| a modal screen up: 73 HaikuMenu, 74 PlayerChoiceMenu, 75 StartMissionMenu, 76 SurveyLandscapeMenu, 77 MissionFail, 82 ConfirmationPopup, 83 RewardCelebration, 85 ToolUnlockFullscreen, 86 UpsellNotification, 87 LegendsInvite (a CMenu: its menu active; any other: shown and active); never a card the mod closes at once (Progression.h `FastClose`: 83/85 not pausing, or with item_banner.txt on; 2026-12-15, a kill's reward card took the headset for 1.8 s) | `gamemenu::ModalScreen()`, read every image on the game's thread (GameMenuGame.cpp) |
 | a game menu screen on the floating screen | `ingamemenu::GameMenuScreen()` |
 | the game's time stopped in play for 0.5 s (a tutorial's prompt) | `freeze::Prompt` (FreezePrompt.h), input thread |
 | a script's prompt stop standing in play (a new item's card) | `promptstop::Standing()` (PromptStopGame.cpp) |

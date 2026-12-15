@@ -75,6 +75,9 @@ std::mutex g_settingsLock;
 Settings g_settings;  // g_settingsLock
 bool g_settingsSaid = false;
 std::atomic<bool> g_hideWanted{true};
+// The view's follow of his turn in a kill move (MoveFollow.h): head_view.txt's move_follow words.
+movefollow::Settings g_follow;  // g_settingsLock
+bool g_followSaid = false;
 
 // --- The draw hooks' list --------------------------------------------------------------------
 std::atomic<int> g_hiddenCount{0};
@@ -301,6 +304,30 @@ void SetFile(bool exists, const std::string& text) {
         }
     }
     g_hideWanted.store(next.hides(), std::memory_order_relaxed);
+    int followBad = 0;
+    const movefollow::Settings follow =
+        exists ? movefollow::Parse(text, &followBad) : movefollow::Settings{};
+    bool followChanged = false;
+    {
+        std::lock_guard guard(g_settingsLock);
+        if (!g_followSaid || follow != g_follow) {
+            followChanged = true;
+            g_followSaid = true;
+            g_follow = follow;
+        }
+    }
+    if (followChanged) {
+        Log("move follow: %s: in the game's kill moves (finishers, executions, assassinations, "
+            "backstabs) the view's heading follows his turn by a snap once it is %.0f deg or "
+            "more (the player's gaze aligned to him at the start the same way)%s; its "
+            "position on his neck base (the bubble)%s%s%s",
+            follow.on ? "ON" : "off (head_view.txt move_follow off)", follow.turnDeg,
+            follow.fade ? ", with the quick fade" : ", no fade (move_follow_fade off)",
+            follow.head ? ", plus his head's own motion from it (the head lead)"
+                        : ", without his head's own motion (move_follow_head off)",
+            exists ? " (head_view.txt)" : " (the default)",
+            followBad ? "; a value of a move_follow word NOT understood" : "");
+    }
     if (changed) {
         Log("view: other people's bodies against the view: %s (push from %.0f cm of a body, at "
             "most %.0f cm, %.0f cm in a pair move; hide within %.0f cm in a pair move, held to "
@@ -309,6 +336,11 @@ void SetFile(bool exists, const std::string& text) {
             exists ? " (head_view.txt)" : " (the default)",
             bad ? "; a value of a bodies word NOT understood" : "");
     }
+}
+
+movefollow::Settings MoveFollow() {
+    std::lock_guard guard(g_settingsLock);
+    return g_follow;
 }
 
 bool HideWanted() {

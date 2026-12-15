@@ -139,13 +139,62 @@ int main() {
                 if (kRedPreset[i].id == id) return &kRedPreset[i];
             return nullptr;
         };
+        // 2026-12-15: the red is the sun's light, not an overlay; softer than the first look.
         const Red* d = find(37);
-        Check("preset desaturation >= 0.35", d && d->op == Op::AtLeast && d->v[0] >= 0.35f);
-        const Red* o = find(45);
-        Check("preset overlay ~0.15", o && near(o->v[0], 0.15f));
+        Check("preset desaturation mild", d && d->op == Op::AtLeast && d->v[0] > 0.0f && d->v[0] <= 0.2f);
+        Check("preset has no overlay wash", !find(44) && !find(45));
+        Check("preset keeps the contrast", !find(41) && !find(42));
         const Red* wb = find(283);
-        Check("preset white balance red", wb && wb->type == kRgb && wb->v[0] > wb->v[1] && wb->v[1] > 0.0f);
+        Check("preset white balance warm, mild", wb && wb->type == kRgb && wb->v[0] > wb->v[1] &&
+                                                     wb->v[1] > wb->v[2] && wb->v[2] >= 0.6f);
+        const Red* sun = find(200);
+        Check("preset sun red, its luminance kept near", sun && sun->op == Op::Times && sun->v[0] > 1.0f &&
+                                                             sun->v[0] > sun->v[1] &&
+                                                             0.2126f * sun->v[0] + 0.7152f * sun->v[1] +
+                                                                     0.0722f * sun->v[2] > 0.65f);
         Check("preset fog, sun, clouds", find(9) && find(21) && find(200) && find(244));
+    }
+    // The saturation.
+    {
+        float c[3] = {1.0f, 0.5f, 0.3f};
+        const float luma = 0.2126f * 1.0f + 0.7152f * 0.5f + 0.0722f * 0.3f;
+        SaturatedColour(c, 1.0f);
+        Check("saturation 1 as given", near(c[0], 1.0f) && near(c[1], 0.5f) && near(c[2], 0.3f));
+        SaturatedColour(c, 0.0f);
+        Check("saturation 0 grey", near(c[0], luma) && near(c[1], luma) && near(c[2], luma));
+        float h[3] = {1.0f, 0.5f, 0.3f};
+        SaturatedColour(h, 0.5f);
+        Check("saturation keeps the luminance", near(0.2126f * h[0] + 0.7152f * h[1] + 0.0722f * h[2], luma) &&
+                                                    near(h[0], (1.0f + luma) * 0.5f));
+        float bad[3] = {1.0f, 0.5f, 0.3f};
+        SaturatedColour(bad, 7.0f);
+        Check("saturation clamped", near(bad[0], 1.0f));
+        Check("saturation default 0.75", near(Parse(true, "red").saturation, 0.75f));
+        Check("saturation word", near(Parse(true, "red saturation 0.4").saturation, 0.4f) &&
+                                     near(Parse(true, "red saturation 3").saturation, 1.0f));
+        Check("saturation not same", !Same(Parse(true, "red"), Parse(true, "red saturation 0.5")));
+        // The recipe's colours are the preset's at that saturation; floats and overrides untouched.
+        const std::vector<Red> full = Recipe(Parse(true, "red saturation 1"));
+        const std::vector<Red> soft = Recipe(Parse(true, "red"));
+        bool same = full.size() == static_cast<size_t>(kRedPresetCount) && soft.size() == full.size();
+        for (size_t i = 0; same && i < full.size(); ++i) {
+            const Red& p = kRedPreset[i];
+            same = near(full[i].v[0], p.v[0]) && near(full[i].v[1], p.v[1]) && near(full[i].v[2], p.v[2]);
+            if (p.type == kRgb) {
+                float e[3] = {p.v[0], p.v[1], p.v[2]};
+                SaturatedColour(e, 0.75f);
+                same = same && near(soft[i].v[0], e[0]) && near(soft[i].v[2], e[2]) &&
+                       soft[i].v[0] - soft[i].v[2] < p.v[0] - p.v[2];
+            } else {
+                same = same && near(soft[i].v[0], p.v[0]);
+            }
+        }
+        Check("recipe colours at the saturation", same);
+        const std::vector<Red> o = Recipe(Parse(true, "red saturation 0 set sun_color 1 0.2 0.1"));
+        bool overrideKept = false;
+        for (const Red& x : o)
+            if (x.id == 200) overrideKept = near(x.v[1], 0.2f);
+        Check("override not desaturated", overrideKept);
     }
     // The words.
     {
@@ -237,23 +286,23 @@ int main() {
         fill();
         static uint8_t before[sizeof(set)];
         std::memcpy(before, set, sizeof(set));
-        const std::vector<Red> r = Recipe(Parse(true, "red"));
+        const std::vector<Red> r = Recipe(Parse(true, "red saturation 1"));
         Check("weight 0 writes nothing", ApplyRed(set, r, 0.0f) == 0 &&
                                              std::memcmp(before, set, sizeof(set)) == 0);
         const int wrote = ApplyRed(set, r, 1.0f);
-        // OVERLAY_COLOR, VOLFOG_ALBEDO, VOLFOG_RAYLEIGH_COLOR are floats in this fake set: left alone.
-        Check("type mismatch left alone", wrote == kRedPresetCount - 3 && f(44, 0) == 0.0f);
-        Check("white balance to", near(f(283, 0), 1.0f) && near(f(283, 1), 0.55f) && near(f(283, 2), 0.45f));
-        Check("4th follows blue", near(f(283, 3), 0.45f));
-        Check("sun times", near(f(200, 1), 0.949f * 0.47f) && near(f(200, 2), 0.934f * 0.32f) &&
-                               near(f(200, 3), f(200, 2)));
-        Check("fog add", near(f(9, 0), 8.0f));
+        // VOLFOG_ALBEDO and VOLFOG_RAYLEIGH_COLOR are floats in this fake set: left alone.
+        Check("type mismatch left alone", wrote == kRedPresetCount - 2 && f(14, 0) == 0.0f && f(21, 0) == 0.0f);
+        Check("white balance to", near(f(283, 0), 1.0f) && near(f(283, 1), 0.80f) && near(f(283, 2), 0.66f));
+        Check("4th follows blue", near(f(283, 3), 0.66f));
+        Check("sun times", near(f(200, 0), 1.10f) && near(f(200, 1), 0.949f * 0.62f) &&
+                               near(f(200, 2), 0.934f * 0.42f) && near(f(200, 3), f(200, 2)));
+        Check("fog add", near(f(9, 0), 7.5f));
         Check("desaturation at least keeps a higher game's", near(f(37, 0), 0.5f));
-        Check("overlay opacity at least", near(f(45, 0), 0.15f));
-        Check("cloud density at least", near(f(244, 0), 0.35f));
+        Check("no overlay written", f(44, 0) == 0.0f && f(45, 0) == 0.0f);
+        Check("cloud density at least", near(f(244, 0), 0.20f));
         fill();
         ApplyRed(set, r, 0.5f);
-        Check("half weight", near(f(9, 0), 7.0f) && near(f(283, 1), 0.903f + (0.55f - 0.903f) * 0.5f));
+        Check("half weight", near(f(9, 0), 6.75f) && near(f(283, 1), 0.903f + (0.80f - 0.903f) * 0.5f));
         fill();
         const float nan = std::nanf("");
         Entry(set + 9 * kEntry, 9, 0, &nan, 4);

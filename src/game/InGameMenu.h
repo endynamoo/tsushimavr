@@ -229,8 +229,8 @@ inline constexpr int kSideTop = 96, kSideStep = 56, kSideH = 48;
 using vrmainmenu::kHeight;
 using vrmainmenu::kWidth;
 
-// The first page's right column: 7 pages (Equipment, War table, Settings, then the jutsu loadout
-// and the samurai creator). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
+// The first page's right column: 7 pages (Inventory first, then War table, Equipment, the samurai
+// creator, Settings, the jutsu loadout and the training yard). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
 // the seventh still ends above Quit (540).
 inline constexpr int kMaxPages = 7;
 inline constexpr int kRoomyPages = 5;

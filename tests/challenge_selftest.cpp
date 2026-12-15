@@ -115,13 +115,21 @@ void TestThumbRest() {
     in.now += 10;
     beat.Update(in);
     in.now += kRestBeatMs;
-    Check("trigger: lifted and down again: fires again", beat.Update(in).fire);
+    Check("trigger: a 10 ms lift is forgiven: still spent", !beat.Update(in).fire);
+    in.rest = 0;
+    in.now += kThumbGraceMs + 1;
+    beat.Update(in);
+    in.rest = 1;
+    in.now += 10;
+    beat.Update(in);
+    in.now += kRestBeatMs;
+    Check("trigger: lifted past the grace and down again: fires again", beat.Update(in).fire);
     RestBeat drawn;
     in.stored = false;
     in.now = 5000;
     drawn.Update(in);
     in.now += kRestBeatMs;
-    Check("trigger: never with the katana out of its scabbard", !drawn.Update(in).fire);
+    Check("trigger: never with the katana going in or out", !drawn.Update(in).fire);
     RestBeat clicked;
     in.stored = true;
     in.click = true;
@@ -220,6 +228,191 @@ void TestThumbSense() {
         beat.Update(in);
         in.now = 2100 + kRestBeatMs;
         Check("thumb sense: challenge.txt stick: resting on it starts", beat.Update(in).fire);
+    }
+}
+
+// fix/challenge-gesture2 (2026-12-15): the owner's attempts of that morning, replayed from
+// tsushimavr.1.log (the thumb sensors' lines and the scabbard's), and the forgiving rules.
+void TestGestureReplay() {
+    // 08:57:57.307 the scabbard taken with the katana drawn (HELD); the thumb rest down at
+    // 57.742, up at 59.830: nothing happened then. Now it starts after kDrawnBeatMs.
+    {
+        RestBeat beat;
+        RestInput in;
+        in.scabbard = true;
+        in.drawn = true;
+        in.grip = true;
+        in.reach = 0.0f;
+        in.rest = 0;
+        bool fired = false;
+        uint64_t at = 0;
+        for (uint64_t t = 57307; t <= 59830; t += 11) {
+            in.now = t;
+            in.rest = t >= 57742 ? 1 : 0;
+            const RestOutput out = beat.Update(in);
+            if (out.fire && !fired) {
+                fired = true;
+                at = t;
+                beat.Spend();
+                Check("replay 08:57:57: it fires with the katana in the hand",
+                      out.katana == Katana::Hand && out.refuse == Refuse::None);
+            }
+        }
+        Check("replay 08:57:57: the drawn katana's 2.1 s rest starts it (after 1 s)",
+              fired && at >= 57742 + kDrawnBeatMs && at < 57742 + kDrawnBeatMs + 20);
+        // The same with challenge.txt `sheathed`: refused once, with the reason, and no start.
+        RestBeat strict;
+        in.sheathedOnly = true;
+        int refused = 0;
+        fired = false;
+        for (uint64_t t = 57307; t <= 59830; t += 11) {
+            in.now = t;
+            in.rest = t >= 57742 ? 1 : 0;
+            const RestOutput out = strict.Update(in);
+            fired = fired || out.fire;
+            refused += out.refuse == Refuse::Drawn ? 1 : 0;
+        }
+        Check("replay 08:57:57 with `sheathed`: refused once, never started", !fired && refused == 1);
+    }
+    // 08:58:09.395 the scabbard taken (SHEATHED), the rest down at 09.720: it started at 10.145.
+    {
+        RestBeat beat;
+        RestInput in;
+        in.scabbard = in.stored = true;
+        uint64_t at = 0;
+        for (uint64_t t = 58009395; t <= 58011000 && at == 0; t += 11) {
+            in.now = t;
+            in.rest = t >= 58009720 ? 1 : 0;
+            if (beat.Update(in).fire) at = t;
+        }
+        Check("replay 08:58:09: the sheathed katana starts after the beat",
+              at >= 58009720 + kRestBeatMs && at < 58009720 + kRestBeatMs + 20);
+    }
+    // 08:58:11.933 to 12.087: the rest read untouched for 150 ms in a steady rest: forgiven.
+    {
+        RestBeat beat;
+        RestInput in;
+        in.scabbard = in.stored = true;
+        in.rest = 1;
+        in.beatMs = 600;
+        for (in.now = 1000; in.now < 1300; in.now += 11) beat.Update(in);
+        in.rest = 0;
+        for (in.now = 1300; in.now < 1450; in.now += 11) beat.Update(in);
+        in.rest = 1;
+        in.now = 1450;
+        Check("forgiven: a 150 ms lift does not fire", !beat.Update(in).fire);
+        in.now = 1600;
+        const RestOutput out = beat.Update(in);
+        Check("forgiven: a 150 ms lift does not start the count again",
+              out.fire && out.forgiven == 1 && out.heldMs == 600);
+        RestBeat lifted;
+        in.rest = 1;
+        in.now = 5000;
+        lifted.Update(in);
+        in.rest = 0;
+        in.now = 5000 + kThumbGraceMs + 1;
+        lifted.Update(in);
+        in.rest = 1;
+        in.now = 5000 + 600;
+        Check("forgiven: a lift past the grace starts the count again", !lifted.Update(in).fire);
+        RestBeat strict;
+        in.graceMs = 0;
+        in.now = 9000;
+        strict.Update(in);
+        in.rest = 0;
+        in.now = 9100;
+        strict.Update(in);
+        in.rest = 1;
+        in.now = 9600;
+        Check("forgiven: `grace 0` forgives nothing", !strict.Update(in).fire);
+    }
+    // A sheathe with the thumb on the rest: drawn 0.6 s (under kDrawnBeatMs), going in 0.3 s,
+    // then in: no start while drawn; the beat counts from the sheathe.
+    {
+        RestBeat beat;
+        RestInput in;
+        in.scabbard = true;
+        in.rest = 1;
+        in.drawn = true;
+        bool early = false;
+        for (in.now = 0; in.now < 600; in.now += 11) early = early || beat.Update(in).fire;
+        in.drawn = false;
+        for (; in.now < 900; in.now += 11) early = early || beat.Update(in).fire;
+        in.stored = true;
+        uint64_t at = 0;
+        for (; in.now < 2000 && at == 0; in.now += 11) {
+            if (beat.Update(in).fire) at = in.now;
+        }
+        Check("sheathe: no start while the blade is drawn or going in", !early);
+        Check("sheathe: the beat counts from the sheathe", at >= 900 + kRestBeatMs && at < 900 + kRestBeatMs + 25);
+    }
+    // The near miss: the grip closed near the scabbard but not holding it.
+    {
+        RestBeat beat;
+        RestInput in;
+        in.grip = true;
+        in.reach = 20.0f;
+        in.stored = true;
+        in.rest = 1;
+        int refused = 0;
+        bool fired = false;
+        for (in.now = 0; in.now < 3000; in.now += 11) {
+            const RestOutput out = beat.Update(in);
+            refused += out.refuse == Refuse::OffScabbard ? 1 : 0;
+            fired = fired || out.fire;
+        }
+        Check("near miss: the grip by the scabbard is told once and starts nothing", refused == 1 && !fired);
+        in.grip = false;
+        beat.Update(in);
+        in.grip = true;
+        for (uint64_t end = in.now + 1000; in.now < end; in.now += 11) {
+            refused += beat.Update(in).refuse == Refuse::OffScabbard ? 1 : 0;
+        }
+        Check("near miss: a new grip is told again", refused == 2);
+        // The one-hand seal or Raiken (a fist at the chest, the thumb on the rest): far away.
+        RestBeat seal;
+        in.reach = 60.0f;
+        int told = 0;
+        for (in.now = 10000; in.now < 13000; in.now += 11) {
+            told += seal.Update(in).refuse != Refuse::None ? 1 : 0;
+        }
+        Check("near miss: a fist away from the scabbard is nothing", told == 0);
+        // The thumb not resting: nothing either.
+        RestBeat idle;
+        in.reach = 10.0f;
+        in.rest = 0;
+        for (in.now = 20000; in.now < 23000; in.now += 11) {
+            told += idle.Update(in).refuse != Refuse::None ? 1 : 0;
+        }
+        Check("near miss: no thumb, nothing told", told == 0);
+    }
+    // The scabbard held with no katana (dropped): told once, no start.
+    {
+        RestBeat beat;
+        RestInput in;
+        in.scabbard = true;
+        in.gone = true;
+        in.rest = 1;
+        int refused = 0;
+        bool fired = false;
+        for (in.now = 0; in.now < 3000; in.now += 11) {
+            const RestOutput out = beat.Update(in);
+            refused += out.refuse == Refuse::NoKatana ? 1 : 0;
+            fired = fired || out.fire;
+        }
+        Check("no katana: told once, no start", refused == 1 && !fired);
+    }
+    // The words.
+    {
+        const Settings d = Parse(false, "");
+        Check("gesture words: defaults", d.restMs == kRestBeatMs && d.graceMs == kThumbGraceMs && !d.sheathed);
+        const Settings s = Parse(true, "rest 0.6 grace 0.1 sheathed");
+        Check("gesture words: rest, grace, sheathed", s.restMs == 600 && s.graceMs == 100 && s.sheathed);
+        const Settings bad = Parse(true, "rest 9 grace 4");
+        Check("gesture words: out of range leaves the defaults",
+              bad.restMs == kRestBeatMs && bad.graceMs == kThumbGraceMs);
+        Check("gesture words: grace 0 allowed", Parse(true, "grace 0").graceMs == 0);
+        Check("gesture words: settings differ", !(d == s));
     }
 }
 
@@ -455,6 +648,20 @@ void TestFirstFlash() {
               how == Pick::Chain);
     Check("first: beyond `first`: nobody",
           PickFlashTarget(true, foes, 2, true, 0.0f, p, nullptr, 0, &apart, &how) == -1);
+    // 2026-12-15 (fix/iai-flash): the first flash takes the one looked at, and one within the
+    // dash's 20 m before one beyond it (08:58:16: an Oni cut 17.5 m away with no dash).
+    Foe looked[2] = {{kFoeA, 600.0f * 0.5f, 600.0f * 0.8660254f},             // 6 m, 60 deg off
+                     {kFoeB, 1500.0f * 0.9961947f, 1500.0f * 0.0871557f}};  // 15 m, 5 deg off
+    Check("first: the one looked at before a nearer one aside",
+          PickFlashTarget(true, looked, 2, true, 0.0f, s, nullptr, 0, &apart, &how) == 1 &&
+              how == Pick::FirstFront && std::fabs(apart - 1500.0f) < 1.0f);
+    Foe beyond[2] = {{kFoeA, 2500.0f, 0.0f},                              // 25 m ahead
+                     {kFoeB, 1500.0f * 0.5f, 1500.0f * 0.8660254f}};      // 15 m, 60 deg off
+    Check("first: within the dash's 20 m before one beyond it",
+          PickFlashTarget(true, beyond, 2, true, 0.0f, s, nullptr, 0, &apart, &how) == 1);
+    Check("first: beyond 20 m alone is still taken (never a plain draw)",
+          PickFlashTarget(true, beyond, 1, true, 0.0f, s, nullptr, 0, &apart, &how) == 0);
+    Check("first: the first flash dashes up to 20 m", Near(kFirstDashCm, 2000.0f));
 
     Check("kill: raised to kill", Near(CutTimes(true, 25.0f, 138.0f, 4.0f), 139.0f / 25.0f));
     Check("kill: never under Iai's", Near(CutTimes(true, 25.0f, 10.0f, 4.0f), 4.0f));
@@ -491,7 +698,7 @@ void TestFirstFlash() {
     e.freed = true;
     e.held = true;
     e.known = true;
-    e.speed = 20.0f;  // under the 35 cm/s default (owner 2026-12-08; was bout 237's 230)
+    e.speed = 20.0f;  // under the 100 cm/s default (2026-12-15; 35 from 2026-12-08)
     e.across = 33.0f;
     w.Update(e, is);
     e.freed = false;
@@ -683,6 +890,7 @@ int main() {
     TestSettings();
     TestThumbRest();
     TestThumbSense();
+    TestGestureReplay();
     TestStart();
     TestAnyWeaponFlashes();
     TestTarget();

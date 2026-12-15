@@ -156,6 +156,12 @@ float OnReviveCost(uintptr_t hero) {
 }
 
 void OnAudioSpawn(SafetyHookContext& ctx) {
+    // A silent signal bomb's own sounds (SmokeAtPointGame.h Muted: fortress_react's and raids'
+    // far signal columns), whatever spirit.txt says.
+    if (ctx.r9 != ~0ull && smokeatpoint::Muted(ctx.rdx)) {
+        ctx.r9 = ~0ull;
+        return;
+    }
     const uint64_t bomb = g_bomb.load(std::memory_order_relaxed);
     if (!bomb) return;
     const uint64_t since = GetTickCount64() - g_bombAt.load(std::memory_order_relaxed);
@@ -183,8 +189,8 @@ void InstallAudio(uintptr_t base) {
                       std::memcmp(bytes, kAudioBytes, sizeof(kAudioBytes)) == 0;
     if (same) g_audioHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kAudioHook), TSV_PERF_MID(OnAudioSpawn, "SpiritGame: OnAudioSpawn"));
     Log("%s: the game's audio spawn +0x5B4600 %s", kName,
-        !same         ? "NOT found (other bytes at +0x5B4609): the spirit's smoke bomb keeps its own sound"
-        : g_audioHook ? "hooked at +0x5B4615: the spirit's own smoke bomb's sounds can be dropped (`sound`)"
+        !same         ? "NOT found (other bytes at +0x5B4609): the spirit's smoke bomb and the far signal columns keep their own sounds"
+        : g_audioHook ? "hooked at +0x5B4615: the spirit's own smoke bomb's sounds can be dropped (`sound`), and the far signal columns' always are"
                       : "found, but the hook FAILED: the bomb keeps its own sound");
 }
 

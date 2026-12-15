@@ -18,8 +18,10 @@
 #include "game/OccupationGame.h"
 #include "game/Raids.h"
 #include "game/RoomMove.h"
+#include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/Territory.h"
+#include "game/QuestsGame.h"
 #include "xr/DebugPanelLayer.h"
 
 // The territory book's one instance is 0.2b's (TerritoryGame.cpp, `territory::Global()`). Until
@@ -132,9 +134,13 @@ bool RetakeAllowed(const Settings& s, const char** why) {
     return false;
 }
 
-void Alert(const Settings& s, const std::string& title, const std::string& body, uint64_t ms) {
-    if (s.alert && s.Real()) xr::debugpanellayer::ShowAlert(title, body, ms);
+// `native`: the game's own banner's short line (quests.txt banner; QuestBook.h NativeRaid*).
+void Alert(const Settings& s, const std::string& title, const std::string& body, uint64_t ms,
+           const std::string& native = std::string()) {
+    if (s.alert && s.Real()) quests::ShowAlert("raids", title, body, ms, native);  // the one voice (QuestsGame.h)
 }
+
+std::string Short(const std::string& name) { return fortressreact::ShortName(name); }
 
 void Handle(const Settings& s, const Action& a, const Input& in) {
     const bool probe = !s.Real();
@@ -147,10 +153,15 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
                 g_signalSaid = true;
                 break;
             }
-            const uintptr_t made = smokeatpoint::Spawn(s.smokeAmmo, a.pos, 250.0f, 0.5f, "a raid's signal");
+            // A far signal: a column of silent smoke bombs (SmokeAtPointGame.h SignalColumn), or the
+            // one ammo `smoke_ammo` names when it is not the smoke bomb.
+            const int made = s.smokeAmmo == smokeatpoint::kAmmoSmoke
+                                 ? smokeatpoint::SignalColumn(a.pos, 1, "a raid's far signal")
+                                 : (smokeatpoint::Spawn(s.smokeAmmo, a.pos, 250.0f, 0.5f, "a raid's signal") ? 1 : 0);
             if (!g_signalSaid) {
-                Say("raids: " + a.name + " signal: smoke column " + (made ? "made" : "NOT made") +
-                    " (again every 8 s while Jin is within " + Meters(s.smokeRangeM) + ")");
+                Say("raids: " + a.name + " signal: smoke column " + (made ? "made" : "NOT made") + " (" +
+                    std::to_string(made) + " bomb(s), silent; again every 20 s while Jin is " +
+                    Meters(s.smokeNearM) + " to " + Meters(s.smokeRangeM) + " away, never nearer)");
             }
             g_signalSaid = true;
             break;
@@ -162,7 +173,7 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
             Alert(s, "RAID",
                   "Mongols gather to raid " + a.name + ", " + Meters(a.distM) + " " + bearing + ". Watch for the smoke. "
                   "Ride there within " + std::to_string((s.warnMs + s.answerMs) / 60000) + " min to defend it.",
-                  9000);
+                  9000, quests::NativeRaidWarned(Short(a.name)));
             break;
         }
         case Act::Arrived: {
@@ -178,7 +189,8 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
             o.gapMs = s.gapMs;
             o.holdM = s.nearM + 50.0f;
             if (fortress::StartRaid(o)) {
-                Alert(s, "RAID", "The raiders are here. Beat every wave to hold " + a.name + ".", 5000);
+                Alert(s, "RAID", "The raiders are here. Beat every wave to hold " + a.name + ".", 5000,
+                      quests::NativeRaidArrived(Short(a.name)));
             } else {
                 for (const Action& b : g_director.Hear(territory::Global(), News::NoPlace, 0, in, s)) Handle(s, b, in);
             }
@@ -187,7 +199,7 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
         case Act::Held:
             Say(Line(a, probe));
             fortress::EndRaid(a.id);
-            Alert(s, "RAID BEATEN", a.name + " is held.", 5000);
+            Alert(s, "RAID BEATEN", a.name + " is held.", 5000, quests::NativeRaidHeld(Short(a.name)));
             break;
         case Act::Fizzled:
             Say(Line(a, probe));
@@ -199,7 +211,7 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
             const bool real = RetakeAllowed(s, &why);
             Say(Line(a, probe) + "; the map: " + (real ? "retaking the camp" : "NOT retaken") + " (" + why + ")");
             if (s.retake) fortress::RetakeForRaid(a.id, a.pos, real);
-            Alert(s, "RAID LOST", a.name + " has fallen to the Mongols.", 6000);
+            Alert(s, "RAID LOST", a.name + " has fallen to the Mongols.", 6000, quests::NativeRaidLost(Short(a.name)));
             break;
         }
         case Act::Reset:

@@ -21,17 +21,21 @@ The owner, bout 232 (13:02), after a standoff in the headset:
 
 ## How it plays
 
-1. **Start.** Hold the scabbard with the left grip, the katana in it, and rest the left thumb
-   on the thumb rest (or, on controllers without one, resting on the left stick: `ThumbSense.h`,
-   `thumb_rest.txt`) for a moment (the same gesture as the old standoff). With an enemy within
-   `radius` (any way since bout 237; in front only with `front`), the challenge starts: a short
-   buzz, and the enemies in front (or, with none in front, everyone near) are alerted the game's
+1. **Start.** Hold the scabbard with the left grip and rest the left thumb on the thumb rest
+   (or, on controllers without one, resting on the left stick: `ThumbSense.h`, `thumb_rest.txt`)
+   for 0.4 s (`rest`) with the katana in the scabbard, or for 1 s with the katana drawn in the
+   hand (since 2026-12-15; `sheathed` asks for the scabbard's katana only). A thumb lifted or the
+   hold lost for up to 0.25 s is forgiven (`grace`). With an enemy within
+   `radius` (any way since bout 237; in front only with `front`), the challenge starts: a firm
+   buzz in both hands, and the enemies in front (or, with none in front, everyone near) are alerted the game's
    own way (their encounter's alarm is raised), so they come at Jin and
    fight as they normally would. For 8 s after the start, every awareness meter filling for Jin
    fills at once (the sneak notice hook, `sneak::ForceNoticeUntil`; hotfix 2026-12-09, bout 265:
    an enemy in no encounter the mod can alarm stayed put), so loose enemies come too. It is not
    limited to the challenge's enemies yet. No camera, no walk-up, no kick, no held Y, and the game's own
-   standoff is never started. With nobody near, a long weak buzz: nothing starts.
+   standoff is never started. Refused (a short, weak buzz and one log line with the reason):
+   nobody near, the training yard running, the left grip closed near the scabbard but not on it
+   (it is taken only by a grip pressed at it: let go and grip again), or no katana to draw.
 2. **Flash.** While the challenge lasts, any weapon coming into your hand is an Iai Flash,
    however fast or slow: the katana drawn from the scabbard, the tanto drawn from its sheath,
    an enemy's weapon picked up, or a weapon force-pulled or caught into the hand. The flash is
@@ -79,6 +83,9 @@ On with no file. Words on any line:
 | `time 30` | 30 s (5 to 600) | No flash this long ends it |
 | `reach 2.5` | 2.5 m (1 to 4) | How far the flash's cut reaches |
 | `stick` | | The left stick's touch starts it, not the thumb rest |
+| `rest 0.4` | 0.4 s (0.2 to 3) | How long the thumb rests to start it (with the katana drawn: 1 s at least) |
+| `grace 0.25` | 0.25 s (0 to 1) | A thumb lift or a lost hold this short is forgiven |
+| `sheathed` | | Only the katana in its scabbard starts it (before 2026-12-15) |
 | `first 15` | `radius` (1 to 60) | How far the first flash (until a cut lands) reaches, in metres |
 | `front` | | The start needs an enemy in front (before bout 237) |
 | `nokill` | | The cuts do Iai's damage (`iai.txt` `damage`), not a sure kill |
@@ -109,6 +116,17 @@ gesture moved to `src/game/ThumbRest.h`, the dash pull (still Mushin's and Kage-
 - While the beat runs, no game move starts (its real-ms timings would run short in slowed time):
   the own hit instead, as in Mushin's focus.
 
+## Why the gesture did not start (2026-12-15)
+
+The owner: "Challenge was not triggering by gestures when I tried it earlier." The morning's
+log (tsushimavr.1.log): the scabbard held for 7 s at 08:57:57 with the katana drawn in the right
+hand and the thumb rested three times (2.1, 1.4 and 1.3 s): refused without a word, because only
+the scabbard's katana counted. Sheathed, it started at once (08:58:10). Every refusal is logged
+now (`challenge: the gesture REFUSED after ... : <why>`), and the drawn katana starts it after
+a 1 s rest. Also seen: the thumb rest read untouched for 150 ms in a steady rest (now forgiven),
+and the left stick's touch reads 0 even while the stick is clicked on this Quest 3, so a thumb on
+the stick is never seen there (the thumb rest is).
+
 ## The chain-slash's log
 
 Each link: `challenge: CHAIN LINK n of max: a slash (cm/s) s after the last cut landed (s since the
@@ -128,3 +146,11 @@ standoff), and its kills play the game's slowed animations. Mushin's own dash is
   guard. Enemies in no encounter the mod reads are not alerted; they come as they would.
 - Whether the cut lands from every draw angle (it uses Iai's fan of rays and his own collision
   part when no ray reaches him).
+
+## The first flash looks where you look (2026-12-15, fix/iai-flash, UNTESTED IN GAME)
+
+12-15 08:58:16: the first flash cut an Oni 17.5 m away "by a ray from above him", with no dash
+(the first flash dashed only within the chain's `dash`, 8 m). Now the first flash takes the enemy
+looked at within 90 degrees (not merely the nearest), one within 20 m before one beyond it, and
+dashes to anyone past 2 m up to 20 m (`Challenge.h` `PickFirstLooked`, `kFirstDashCm`). The rest
+(any way when nobody is in front, never a plain draw) is unchanged.

@@ -25,10 +25,21 @@ void SetSettings(bool exists, const std::string& text);
 Settings Current();
 
 // The pose job, each image before the draw by hand: the left grip on the scabbard (`scabbard`)
-// with the katana in it (`stored`), and the left thumb on the thumb rest for a beat (ThumbRest.h;
-// the left stick touched without a thumb-rest sensor). `click`: L3 is down (never a start).
+// with the katana in it (`stored`) or drawn in a hand (`drawn`, a longer rest), and the left
+// thumb on the thumb rest for a beat (ThumbRest.h; the left stick touched without a thumb-rest
+// sensor). `click`: L3 is down (never a start). `grip` and `reach`: the left grip closed and the
+// hand's distance to the scabbard's hold (cm, -1 not known), for the near miss's line and buzz.
 // True on the image the challenge is asked for.
-bool ThumbRest(bool scabbard, bool stored, bool click);
+struct Gesture {
+    bool scabbard = false;
+    bool stored = false;
+    bool drawn = false;
+    bool gone = false;
+    bool grip = false;
+    float reach = -1.0f;
+    bool click = false;
+};
+bool ThumbRest(const Gesture& gesture);
 
 // Something came into a hand: a draw, a take or a pull (`side`: 0 left, 1 right). Any thread;
 // taken by the next Drive.

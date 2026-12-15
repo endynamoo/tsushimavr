@@ -822,6 +822,78 @@ anchor; DecideGrip forward, reverse and the pull's last grip on each; PickAnchor
 under the guard, never met; the held def slid to the anchor; LastGripFor and LentGrips).
 **Headset:** untested.
 
+## Enemy weapons: forward grip by default, two-hand traits (2026-12-15)
+
+**Why (the owner, headset):** "Some enemy weapons are grabbed wrong: big brute swords are grabbed
+upside down when they should be in forward grip. Reverse grip should be an option. And it was
+missing the 2-hand trait, so it's not inheriting the right class."
+
+**Evidence** (tsushimavr.3.log): `07:53:23.445 pull: the right grip takes enemy weapon 45627FF1E00
+(type 49, elite sword, 141 cm): reverse grip (the hand never met the handle: its last grip, along
+-0.96; its last grip reverse, this hand's last blade grip)`; the right hand had held the tanto
+(`tanto right/reverse`, its default grip), so the pull fell back on the tanto's reverse, and the
+five later takes of that sword kept it (`this weapon's own`). Its axes were not flipped: drawn, a
+type 49 sits in joint 632 at its origin with its X along the hand's, as a saber does, its blade
+along +Z (boxes -14..77 and -27..108). No sword row was two-handed (`steersWithBoth` was only
+set for poles and heavies), so a second hand on any taken sword did nothing.
+
+**Now** (`ForeignWeapon.h`):
+
+- Rows carry traits: `twoHand` (both hands steer it, through the poles' `PoleTwoHand`),
+  `minLength` (a row for a type from that box length on) and `cls` (its weapon class). The katana
+  7 and the elite sword 49 are two-handed; type 49 from 115 cm on is the brutes' greatsword
+  (`kGreatswordClass`, two-handed, weight 1.8 and damage 1.3 of the katana's). Sabers 8 and 9 and
+  the shields stay one-handed; every pole and heavy is two-handed by its row.
+- `ChooseGrip`: the grip a take falls back on (a pull, a hand across the handle) is
+  `enemy_weapons.txt grip forward|reverse|auto` (forward by default), never another blade's; this
+  weapon's own last grip still holds; a hand meeting the handle clearly one way still snaps to that
+  grip. `grip auto` is the old rule.
+- One line per take: `pull: the right grip takes enemy weapon ... (type 49, elite sword, 135 cm box,
+  from 141 cm): forward grip (the hand never met the handle: its last grip, ...; it falls back on
+  forward: the forward grip (enemy_weapons.txt grip forward)); class an enemy's greatsword:
+  TWO-HAND (both hands steer it), sword, ...`.
+
+Not takeable yet (no row): hook swords 44/45, the grenadier's dagger 46, the fire lance 47, the
+torch 54 (rows added the same day, below).
+
+**Tests:** foreign_weapon_selftest TestTraitsAndGrip. **Headset:** untested.
+
+## Enemy weapons: the remaining types, and the Oni's (2026-12-15)
+
+**Why (the owner):** "Research and implement the Oni weapons and the remaining weapons."
+
+**The Oni's weapons (research).** The Oni carry no weapon types of their own. The game's table of
+80 carried-thing types (`WeaponTypes.h`, read from the exe) has no kanabo, Oni bow or Oni blade;
+the exe's strings name Oni archetypes, kills, masks and attacks (`OniArrowMortar`,
+`OniShieldMolotov`, `OniAura`, `OniCharge`), never an Oni weapon. In single player the Oni are the
+game's Mongol fighters given an Oni archetype (`legends::CallOni`), so each keeps the Mongol's
+weapon, and the logs show it: an OniArcher (63) died with a saber 8 and a Mongol longbow 20, an
+OniBerserker (64) with a spear 15, an OniShieldman dropped a round shield 17 (`gear: ... dropped by
+... (oni, OniShieldman; ... his weapon type 17)`). The OniBrute keeps the brute's mace 33 (the
+kanabo class) or heavy axe 50. All of these already had rows, so the Oni's weapons drop and can be
+taken exactly as the Mongols' do. The genuine Legends kinds (`brute_oni`, `oni_berserker`) never
+get a person from the pools, so their own prefabs' weapons are not seen.
+
+**Now** (`ForeignWeapon.h kClasses`), a row for every remaining enemy-held type:
+
+| Type | Class | Hands | Hit / weight (x katana) | Collision layer |
+|---|---|---|---|---|
+| 44, 45 hook sword | `kHookSwordClass` | one | 0.9 / 1.0 | blade, steel |
+| 46 grenadier's dagger | `kDaggerClass` | one | 0.6 / 0.4 | blade, steel; its blade runs down the fist (box -37..10), so the def is turned round (`BladeLow`, `Foreign::flipped`) |
+| 47 fire lance | pole (`kPoleClass`) | two | head 0.8, thrust 1.2, haft 0.4 / 1.6 | pole, steel head on a wooden haft |
+| 54 torch | `kTorchClass` | one | 0.5, every hit a blunt blow / 0.6 | blade, wood |
+
+All default to the forward grip; the one-hand ones allow reverse. The torch sets no one alight (the
+mod has no call that does; its hits are plain blows). Bows (19, 20) and thrown ammo (21, 27, 52)
+stay untakeable. A gear katana still rides only on a sword (the two-word `Takeable`). The take's
+line now also names its collision layer: `...; collision layer blade, wood on wood`.
+
+**Not done:** the held VR bow and the kunai in the hand are still off the collision layer: neither
+is a weapon def, and each needs its own slot in the stops (`TouchSwordWorld`, `StopSwordAtBody`),
+which is a feature of its own, not a row.
+
+**Tests:** foreign_weapon_selftest TestRemainingRows. **Headset:** untested.
+
 ## Death release: every held weapon let go at once (2026-12-10)
 
 **Why (the owner, 13:37):** when Jin dies, every held weapon (the katana, the tanto, an enemy's

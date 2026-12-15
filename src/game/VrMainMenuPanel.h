@@ -129,6 +129,47 @@ private:
     float away_ = 0.0f;
 };
 
+// R9 of the VR UI rework (vr_ui.txt menu_glide): when Follow says the panel comes round, its
+// heading glides there (time constant `tau` s) instead of jumping; the panel is placed at the
+// glide's heading each frame. Within half a degree the glide is done.
+class HeadingGlide {
+public:
+    void Start(float fromFx, float fromFz, float toFx, float toFz) {
+        yaw_ = std::atan2(fromFx, fromFz);
+        target_ = std::atan2(toFx, toFz);
+        active_ = std::isfinite(yaw_) && std::isfinite(target_);
+    }
+    void Stop() { active_ = false; }
+    bool active() const { return active_; }
+    // dt and tau in s; the heading now into (fx, fz). False: no glide (nothing written).
+    bool Update(float dt, float tau, float* fx, float* fz) {
+        if (!active_) return false;
+        if (!std::isfinite(dt) || dt < 0.0f) dt = 0.0f;
+        if (dt > 0.5f) dt = 0.5f;
+        const float off = Wrap(target_ - yaw_);
+        const float k = tau > 1.0e-3f ? 1.0f - std::exp(-dt / tau) : 1.0f;
+        yaw_ = Wrap(yaw_ + off * k);
+        if (std::fabs(Wrap(target_ - yaw_)) < 0.5f * 3.14159265f / 180.0f) {
+            yaw_ = target_;
+            active_ = false;
+        }
+        *fx = std::sin(yaw_);
+        *fz = std::cos(yaw_);
+        return true;
+    }
+
+private:
+    static float Wrap(float a) {
+        const float pi = 3.14159265f;
+        if (!std::isfinite(a)) return 0.0f;
+        a = std::fmod(a + pi, 2.0f * pi);
+        if (a < 0.0f) a += 2.0f * pi;
+        return a - pi;
+    }
+    bool active_ = false;
+    float yaw_ = 0.0f, target_ = 0.0f;
+};
+
 // The panel's level heading (toward it from the player): -its normal.
 inline void PanelForward(const prompt::Panel& p, float* fx, float* fz) {
     const float l = std::sqrt(p.right[0] * p.right[0] + p.right[2] * p.right[2]);
@@ -154,18 +195,20 @@ inline constexpr float kLaserFree = 1.5f;
 
 namespace dp = tsv::debugpanel;
 
-inline constexpr dp::Rgba kBack{18, 6, 6, 225};
-inline constexpr dp::Rgba kRow{70, 18, 14, 235};
-inline constexpr dp::Rgba kRowLit{190, 42, 30, 250};
-inline constexpr dp::Rgba kRowGrey{38, 26, 26, 200};
-inline constexpr dp::Rgba kEdge{150, 60, 45, 255};
-inline constexpr dp::Rgba kPaper{240, 226, 210, 255};
+// The shared panel look (debug/DebugPanel.h style; the VR UI rework): the same colours for every
+// mod panel and the banners.
+inline constexpr dp::Rgba kBack = dp::style::kBack;
+inline constexpr dp::Rgba kRow = dp::style::kRow;
+inline constexpr dp::Rgba kRowLit = dp::style::kRowLit;
+inline constexpr dp::Rgba kRowGrey = dp::style::kRowGrey;
+inline constexpr dp::Rgba kEdge = dp::style::kEdge;
+inline constexpr dp::Rgba kPaper = dp::style::kPaper;
 // The home page's title: the project's name (2026-12-09; formerly Tsushima VR), drawn with
 // a macron over its o (Draw).
 inline constexpr const char* kTitle = "Genko: Fallen Tsushima";
-inline constexpr dp::Rgba kDim{130, 110, 105, 255};
-inline constexpr dp::Rgba kNote{240, 200, 120, 255};
-inline constexpr dp::Rgba kDot{255, 245, 235, 255};
+inline constexpr dp::Rgba kDim = dp::style::kDim;
+inline constexpr dp::Rgba kNote = dp::style::kNote;
+inline constexpr dp::Rgba kDot = dp::style::kDot;
 
 inline void Frame(dp::Canvas* c, int x0, int y0, int x1, int y1, uint32_t v, int thick) {
     c->Fill(x0, y0, x1, y0 + thick, v);

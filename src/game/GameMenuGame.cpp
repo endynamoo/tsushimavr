@@ -569,6 +569,9 @@ void WatchCards(uint64_t now) {
             Describe(screens[d.seen]).c_str(),
             quick && progression::QuickCard(d.seen)
                 ? ": closed at once, no A, no pause (item_banner.txt on: a banner instead)"
+            : g_cards.Closing(d.seen)
+                ? ": closed at once, no A (it does not pause: a reward card waits for nobody; the "
+                  "headset keeps the player's view, no floating screen)"
             : mode == progression::Mode::StampOut
                 ? (progression::Pausing(screens[d.seen]) && d.seen != progression::kHeroUpgrades
                        ? ": A pressed for it, then closed (progression.txt off)"
@@ -1022,6 +1025,9 @@ void OnGameThread(uint64_t now) {
         // The modal screens (xr/FlatUi.h): the game waits for the player in play.
         int modal = -1;
         for (const int id : flatui::kModalScreens) {
+            // A card the mod closes at once (a kill's reward card, Progression.h FastClose) waits
+            // for nobody: the headset keeps the player's own view (the owner, 2026-12-15).
+            if (g_cards.Closing(id)) continue;
             if (flatui::ModalScreenUp(id, ReadScreen(id))) {
                 modal = id;
                 break;

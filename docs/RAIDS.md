@@ -13,8 +13,8 @@ A place you freed is raided now and then. The design rule is "raids must not bec
   and never while Jin is in a fight.
 - **Within reach, never on top of you.** Only a freed place 250 m to 1.5 km from Jin.
 - **Telegraphed.** A message in the headset ("RAID: Mongols gather to raid ..., 900 m north-east")
-  and a smoke column at the place (the game's own smoke bomb, made again every 8 s while Jin is
-  within 800 m). The attackers arrive after a 90 s warning.
+  and a smoke column at the place (the game's own smoke bombs, a silent column of three, made again
+  every 20 s while Jin is 120 to 800 m away and never nearer; docs/EFFECTS.md). The attackers arrive after a 90 s warning.
 - **Answerable by choice.** Go there (within 150 m): the attackers come in waves (the fortress
   loop's counter-attack: 2 waves of 4, 30 s apart, drawn from the nearest Mongol group and alarmed
   so they come at you). Beat them all and the place is **held**, which is what the war table can
@@ -50,7 +50,7 @@ Shipped `on` (pre-beta). Off without the file.
 | `waves <n>`, `size <n>`, `gap <s>` | The attack (2 waves of 4, 30 s apart). |
 | `no_retake` | A lost camp stays free on the map (the book still says lost). |
 | `allow_original_save` | The retake may write the game's own save (else only the mod's save). |
-| `no_smoke`, `smoke_ammo <n>`, `smoke_range <m>` | The signal (on, 19 the smoke bomb, 800 m). |
+| `no_smoke`, `smoke_ammo <n>`, `smoke_range <m>`, `smoke_near <m>` | The signal (on, 19 the smoke bomb, 800 m, none nearer than 120 m). |
 | `no_alert` | No headset message. |
 | `test` | For trying it: start 0, first 0, every 3 min, warn 30 s, answer 90 s. |
 

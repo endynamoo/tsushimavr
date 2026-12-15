@@ -557,6 +557,15 @@ void TestGuardCut() {
     Check("guard: in Mushin always through", DecideGuard(false, true) == GuardCut::Mushin &&
                                                  DecideGuard(true, true) == GuardCut::Mushin);
     Check("guard: names", std::strcmp(GuardCutName(GuardCut::Kept), "?") != 0);
+    // enemy_guards.txt `cut` (2026-12-15): only a firm swing cuts through.
+    Check("guard cut: a soft swing is stopped", DecideGuard(true, false, 0.7f, 1.0f) == GuardCut::Kept);
+    Check("guard cut: a firm swing cuts", DecideGuard(true, false, 1.0f, 1.0f) == GuardCut::Cut &&
+                                              DecideGuard(true, false, 1.6f, 1.0f) == GuardCut::Cut);
+    Check("guard cut: cut 0 is every swing", DecideGuard(true, false, 0.1f, 0.0f) == GuardCut::Cut);
+    Check("guard cut: Mushin always", DecideGuard(true, true, 0.1f, 1.0f) == GuardCut::Mushin &&
+                                          DecideGuard(false, true, 0.1f, 1.0f) == GuardCut::Mushin);
+    Check("guard cut: no_guard_cut: none", DecideGuard(false, false, 3.0f, 1.0f) == GuardCut::Kept);
+    Check("guard cut: NaN power is stopped", DecideGuard(true, false, NAN, 1.0f) == GuardCut::Kept);
     Check("guard: the focus's hits are stronger", Near(FocusAmount(25.0f, true, 6.0f), 150.0f) &&
                                                       Near(FocusAmount(25.0f, false, 6.0f), 25.0f));
 }

@@ -793,6 +793,23 @@ int NearFoes(NearFoe* out, int most, int* everyone) {
     return n;
 }
 
+bool PersonNow(uintptr_t who, float at[3], bool* down) {
+    if (!who || !IsPerson(who)) {
+        return false;
+    }
+    float place[3] = {};
+    if (!Read(who + kPlace, place, sizeof(place)) || !std::isfinite(place[0] + place[1] + place[2])) {
+        return false;
+    }
+    std::memcpy(at, place, sizeof(place));
+    const float health = Get<float>(who + kHealth, -1.0f);
+    const int32_t life = Get<int32_t>(who + gamemove::kLifeState, -9);
+    if (down) {
+        *down = life == 2 || life == 3 || !(health > 0.0f);
+    }
+    return true;
+}
+
 int AllFoesNear(NearFoe* out, int most, float radius, FoeCount* count) {
     static Roster roster;  // large: not on the stack
     static uintptr_t world[allfoes::Registry::kSize];

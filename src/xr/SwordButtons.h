@@ -7,9 +7,17 @@
 // What the game gets from the buttons that the sword uses (see game/NativeDraw.h). Pure
 // logic, tested offline in tests/native_draw_selftest.cpp.
 //
-//   stored            X, Y and LB do not reach the game, so they cannot draw it, but a
-//                     second press of X or Y within kTwiceMs of the first does (the game's
-//                     own draw from the pad: never stuck, the owner 2026-12-04)
+//   in play           (vr_input.txt `xy_keep`, the default; the owner 2026-12-15: "X attack and
+//                     Y attack are coming through when they shouldn't"): the player's own X
+//                     never reaches the game (the light attack, and its draw), drawn or put
+//                     away; the player's own Y only when the game shows a prompt (its current
+//                     interact: HandInteract.h Current) or he rides (the dismount), held as it
+//                     began until let go. The prompt not readable: Y as below (the double
+//                     press). The mod's own X and Y (the sword's draw, the hand interacts,
+//                     the reins, a standoff) are pressed after this and stay the mod's.
+//   stored            (`xy_keep off`, or not in play) X, Y and LB do not reach the game, so
+//                     they cannot draw it, but a second press of X or Y within kTwiceMs of the
+//                     first does (the game's own draw from the pad: never stuck, 2026-12-04)
 //   never             D-pad right and the right stick: the game's own sheathe gesture
 //                     (input::SheatheGesture) is always the player's
 //   in his hand       LB (the left grip) does not reach the game: the guard is only the
@@ -44,7 +52,30 @@ struct SwordState {
     // no_katana.txt (game/JinArms.h, docs/NO-KATANA.md): Jin owns no katana, so nothing draws
     // the game's: not the double press of X or Y either.
     bool noKatana = false;
+    // The face buttons' gate (`xy_keep`): set by the caller with the sword known.
+    bool xyKeep = false;       // vr_input.txt xy_keep
+    bool inPlay = false;       // gameplay: no menu, scene or tutorial's prompt has the buttons
+    bool riding = false;       // on the horse: Y is the dismount
+    bool promptKnown = false;  // the game's interacts are read (HandInteractGame.cpp hooked)
+    bool promptUp = false;     // the game shows a prompt now (a current interact)
 };
+
+// Why the player's X or Y was kept from the game on its last press (for the intent's line).
+enum class FaceKept : uint8_t { None, Attack, NoPrompt, Stored };
+
+inline const char* FaceKeptText(FaceKept k) {
+    switch (k) {
+        case FaceKept::Attack:
+            return "X in play: attacks come only from the sword (vr_input.txt xy_keep)";
+        case FaceKept::NoPrompt:
+            return "Y in play with no prompt shown and not riding: the game's heavy attack, kept "
+                   "(vr_input.txt xy_keep)";
+        case FaceKept::Stored:
+            return "the sword put away: only a second press within 400 ms reaches the game";
+        case FaceKept::None: return "not kept";
+    }
+    return "?";
+}
 
 // A blade in his hand: the katana drawn, held or on its way, or the tanto out.
 inline bool BladeInHand(const SwordState& sword) {
@@ -104,6 +135,8 @@ public:
     void Update(const SwordState& sword, input::GamepadState* pad, uint64_t nowMs = 0) {
         const bool grip[2] = {pad->leftShoulder, pad->rightShoulder};
         bool* const face[2] = {&pad->x, &pad->y};
+        xRose_ = pad->x && !faceWas_[0];
+        yRose_ = pad->y && !faceWas_[1];
         for (int i = 0; i < 2; ++i) {
             const bool down = *face[i];
             if (down && !faceWas_[i]) {
@@ -131,15 +164,44 @@ public:
         // the draw's RB below is the mod's too. The game's menus get the raw grip back later.
         pad->rightShoulder = false;
         if (!sword.known) {
+            yPass_ = false;
+            if (xRose_) kept_[0] = FaceKept::None;
+            if (yRose_) kept_[1] = FaceKept::None;
             return;
         }
         // The player's LB never reaches the game while the sword is known: put away it would
         // draw it, and drawn it would be a guard by grip, and the guard is only the blade's
         // pose (BlockHit.cpp). The draw below may still press it.
         pad->leftShoulder = false;
-        if (sword.stored || sword.moving) {
-            pad->x = pad->x && twice_[0] && !sword.noKatana;
-            pad->y = pad->y && twice_[1] && !sword.noKatana;
+        if (sword.xyKeep && sword.inPlay) {
+            // The player's X never; Y as the press began: a prompt, the horse, or (the prompt not
+            // readable) the double press. Held as it began until it is let go, so a held prompt
+            // (loot, pray) is not cut when the game's interact moves on from "current".
+            if (yRose_) {
+                yPass_ = sword.riding || sword.promptUp ||
+                         (!sword.promptKnown && twice_[1] && !sword.noKatana);
+                kept_[1] = yPass_ ? FaceKept::None : FaceKept::NoPrompt;
+                yWhy_ = sword.riding ? "riding (the dismount)"
+                        : sword.promptUp ? "the game shows a prompt"
+                        : yPass_ ? "the prompt not readable: the double press" : nullptr;
+            }
+            if (xRose_) kept_[0] = FaceKept::Attack;
+            // The double press's line only for the Y that went by it.
+            started_ = yRose_ && yPass_ && !sword.riding && !sword.promptUp;
+            yPass_ = yPass_ && pad->y;
+            pad->x = false;
+            pad->y = yPass_;
+        } else {
+            yPass_ = false;
+            if (sword.stored || sword.moving) {
+                if (xRose_) kept_[0] = twice_[0] && !sword.noKatana ? FaceKept::None : FaceKept::Stored;
+                if (yRose_) kept_[1] = twice_[1] && !sword.noKatana ? FaceKept::None : FaceKept::Stored;
+                pad->x = pad->x && twice_[0] && !sword.noKatana;
+                pad->y = pad->y && twice_[1] && !sword.noKatana;
+            } else {
+                if (xRose_) kept_[0] = FaceKept::None;
+                if (yRose_) kept_[1] = FaceKept::None;
+            }
         }
         if (sword.scabbard) {
             pad->leftThumb = false;
@@ -168,8 +230,19 @@ public:
         started_ = false;
         return started;
     }
+    // Why the last press of X (0) or Y (1) was kept from the game (None: it was not).
+    FaceKept Kept(int i) const { return i == 0 || i == 1 ? kept_[i] : FaceKept::None; }
+    // This update's new presses of the player's X (0) and Y (1).
+    bool Rose(int i) const { return i == 0 ? xRose_ : i == 1 ? yRose_ : false; }
+    // Why the player's Y reached the game on its last press with xy_keep (nullptr: kept or n/a).
+    const char* YWhy() const { return yPass_ ? yWhy_ : nullptr; }
 
 private:
+    FaceKept kept_[2] = {};
+    bool xRose_ = false;
+    bool yRose_ = false;
+    bool yPass_ = false;
+    const char* yWhy_ = nullptr;
     bool was_[2] = {};
     bool taken_[2] = {};
     bool faceWas_[2] = {};

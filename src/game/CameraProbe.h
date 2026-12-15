@@ -142,6 +142,9 @@ struct GadgetRelease {
     float speed = 0.0f;   // the hand's m/s
     int64_t qpc = 0;      // QueryPerformanceCounter when the grip opened
     uint64_t tick = 0;    // GetTickCount64 then
+    bool drop = false;    // a kunai let go without a throw: it falls to the ground below the
+                          // hand (KunaiArc.h), its count spent
+    bool tracked = true;  // the hand was tracked at the let-go (else its last tracked speed)
 };
 // Whether a throw can be made at the hand now (the game's code found and never faulted).
 bool DirectThrowReady();

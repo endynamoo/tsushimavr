@@ -137,6 +137,10 @@ void SheatheGesture(unsigned holdMs, unsigned stickFromMs);
 void PressRightTrigger(unsigned ms, PressWho who = PressWho::Unknown);
 void PulseAttack();
 void FocusGame();
+// A real controller edge (OpenXR) this update: when the game's window is not the foreground one,
+// it is brought to the front (vr_input.txt focus_on_input; at most once per 2 s), logged with
+// the window that had the focus. `what`: the edge, for the line.
+void FocusOnInput(bool edge, const char* what);
 // The mod presses the game's buttons (VR): through the virtual pad (ViGEm), or straight into
 // the game's own pad object (vr_input.txt `direct`, or no ViGEmBus: game/PadInjectGame.h).
 bool Active();

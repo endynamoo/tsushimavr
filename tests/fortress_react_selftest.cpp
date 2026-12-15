@@ -57,7 +57,27 @@ void TestWords() {
     s = Parse("free komatsu fortify 0x1234 free nowhere\n", true, &bad);
     Check("test words", s.tests.size() == 2 && !s.tests[0].fortify && s.tests[0].id == kTowns[0].liberation &&
                             s.tests[1].fortify && s.tests[1].id == 0x1234 && bad == 1);
+    s = Parse("test_level nearest 2 test_won azamo test_level komatsu 7 test_level 0xAB 0 test_won\n", true, &bad);
+    Check("dev testing words parsed", s.tests.size() == 3 && !s.dev);
+    Check("test_level nearest 2", s.tests.size() == 3 && s.tests[0].nearest && s.tests[0].id == 0 &&
+                                      s.tests[0].level == 2 && !s.tests[0].fortify &&
+                                      s.tests[0].word == "test_level nearest 2");
+    Check("test_won azamo", s.tests.size() == 3 && s.tests[1].level == -1 && !s.tests[1].fortify &&
+                                s.tests[1].id == kTowns[1].liberation && !s.tests[1].nearest);
+    Check("test_level 0xAB 0", s.tests.size() == 3 && s.tests[2].level == 0 && s.tests[2].id == 0xAB);
+    Check("a level past 3 and a bare test_won not understood", bad == 2);
+    Check("dev word", Parse("dev\n", true).dev && !Parse("on\n", true).dev &&
+                          Describe(Parse("dev\n", true)).find("dev:") != std::string::npos);
     Check("off wins", !Parse("off\n", true).on);
+    Check("dead: 10 by default", Parse("on\n", true).dead == 10 && Parse("on\n", true).DeadBodies() == 10);
+    Check("dead <n>, clamped", Parse("dead 15\n", true).DeadBodies() == 15 && Parse("dead 99\n", true).dead == 25 &&
+                                   Parse("dead 0\n", true).DeadBodies() == 0);
+    Check("no_dead", Parse("no_dead dead 12\n", true).DeadBodies() == 0);
+    Check("dead: none in probe or off", Parse("probe\n", true).DeadBodies() == 0 && Parse("on\n", false).DeadBodies() == 0);
+    int deadBad = 0;
+    Parse("dead\n", true, &deadBad);
+    Check("dead without a number not understood", deadBad == 1);
+    Check("describe: the dead", Describe(Parse("dead 12\n", true)).find("battlefield dead 12") != std::string::npos);
     Check("describe", Describe(Parse("on\n", true)).find("komatsu, azamo") != std::string::npos);
 }
 
@@ -87,20 +107,29 @@ void TestDeath() {
                                  !FailedAttempt(State::Occupied, State::Clearing) &&
                                  !FailedAttempt(State::Clearing, State::Freed));
     // Being cleared: within `leave` the attempt fails.
-    Check("death while clearing, near", DeathVerdict(State::Clearing, 300, 120, 400, -1, 0, 1000, 600000) ==
+    Check("death while clearing, near", DeathVerdict(State::Clearing, 300, 120, 400, -1, false, 0, 1000, 600000) ==
                                             DeathAct::Abandon);
-    Check("death while clearing, far", DeathVerdict(State::Clearing, 500, 120, 400, -1, 0, 1000, 600000) ==
+    Check("death while clearing, far", DeathVerdict(State::Clearing, 500, 120, 400, -1, false, 0, 1000, 600000) ==
                                            DeathAct::None);
     // Occupied: only within `clear` with the alarm up, once per `again`.
-    Check("death at an alarmed camp", DeathVerdict(State::Occupied, 100, 120, 400, 2, 0, 1000, 600000) ==
+    Check("death at an alarmed camp", DeathVerdict(State::Occupied, 100, 120, 400, 2, false, 0, 1000, 600000) ==
                                           DeathAct::Fortify);
-    Check("death at a calm camp", DeathVerdict(State::Occupied, 100, 120, 400, 1, 0, 1000, 600000) == DeathAct::None);
-    Check("death near, not in it", DeathVerdict(State::Occupied, 200, 120, 400, 3, 0, 1000, 600000) == DeathAct::None);
-    Check("death again soon: once", DeathVerdict(State::Occupied, 100, 120, 400, 2, 1000, 5000, 600000) ==
+    Check("death at a calm camp", DeathVerdict(State::Occupied, 100, 120, 400, 1, false, 0, 1000, 600000) == DeathAct::None);
+    Check("death near, not in it", DeathVerdict(State::Occupied, 200, 120, 400, 3, false, 0, 1000, 600000) == DeathAct::None);
+    Check("death again soon: once", DeathVerdict(State::Occupied, 100, 120, 400, 2, false, 1000, 5000, 600000) ==
                                         DeathAct::None);
-    Check("death again later", DeathVerdict(State::Occupied, 100, 120, 400, 2, 1000, 700000, 600000) ==
+    Check("death again later", DeathVerdict(State::Occupied, 100, 120, 400, 2, false, 1000, 700000, 600000) ==
                                    DeathAct::Fortify);
-    Check("a freed place: nothing", DeathVerdict(State::Freed, 10, 120, 400, 3, 0, 1, 600000) == DeathAct::None);
+    // The owner: "a death counts as a failed attempt": Mongols up near the onryō count as the alarm.
+    Check("death in a fight at a calm camp", DeathVerdict(State::Occupied, 100, 120, 400, 1, true, 0, 1000, 600000) ==
+                                                 DeathAct::Fortify);
+    Check("death in a fight, alarm unread", DeathVerdict(State::Lost, 50, 120, 400, -1, true, 0, 1000, 600000) ==
+                                                DeathAct::Fortify);
+    Check("death in a fight, outside clear", DeathVerdict(State::Occupied, 150, 120, 400, -1, true, 0, 1000, 600000) ==
+                                                 DeathAct::None);
+    Check("death in a fight again soon: once", DeathVerdict(State::Occupied, 100, 120, 400, 0, true, 1000, 5000, 600000) ==
+                                                   DeathAct::None);
+    Check("a freed place: nothing", DeathVerdict(State::Freed, 10, 120, 400, 3, false, 0, 1, 600000) == DeathAct::None);
 }
 
 void TestLadder() {
@@ -131,10 +160,26 @@ void TestLadder() {
     Check("wave: not for a garrison under 4", !WaveDue(few, 3, 0, 4));
 
     Visit sm;
-    Check("smoke: level 1 near", SmokeDue(sm, 1, 500, 800, 1000));
-    Check("smoke: every 8 s", !SmokeDue(sm, 1, 500, 800, 5000) && SmokeDue(sm, 1, 500, 800, 9000));
-    Check("smoke: not far", !SmokeDue(sm, 1, 900, 800, 30000));
-    Check("smoke: not level 0", !SmokeDue(sm, 0, 100, 800, 60000));
+    const Settings ds;
+    Check("smoke: defaults 120..800 m every 25 s", ds.smokeOn && ds.smokeNearM == 120.0f && ds.smokeM == 800.0f &&
+                                                       ds.smokeEveryS == 25.0f);
+    Check("smoke: level 1 in the band", SmokeDue(sm, ds, 1, 500, 1000));
+    Check("smoke: every 25 s", !SmokeDue(sm, ds, 1, 500, 20000) && SmokeDue(sm, ds, 1, 500, 26000));
+    Check("smoke: not far", !SmokeDue(sm, ds, 1, 900, 90000));
+    Check("smoke: never beside the onryo", !SmokeDue(sm, ds, 1, 60, 90000) && !SmokeDue(sm, ds, 3, 119, 95000));
+    Check("smoke: near leaves the clock alone, due once back out", SmokeDue(sm, ds, 1, 130, 95000));
+    Check("smoke: not level 0", !SmokeDue(sm, ds, 0, 300, 200000));
+    {
+        int bad = 0;
+        const Settings w = Parse("smoke_near 200 smoke_far 1500 smoke_every 60", true, &bad);
+        Check("smoke: words", bad == 0 && w.smokeNearM == 200.0f && w.smokeM == 1500.0f && w.smokeEveryS == 60.0f);
+        const Settings c = Parse("smoke_near 9000 smoke_every 1", true, &bad);
+        Check("smoke: words clamped", c.smokeNearM == 500.0f && c.smokeEveryS == 10.0f);
+        Visit q;
+        const Settings off = Parse("no_smoke", true, &bad);
+        Check("smoke: no_smoke", !off.smokeOn && !SmokeDue(q, off, 3, 400, 1000) &&
+                                     Describe(off).find("no_smoke") != std::string::npos);
+    }
 
     Check("pool: raised by add", RaisedCap(3, 16, 2) == 5);
     Check("pool: never past its slots", RaisedCap(15, 16, 4) == 16 && RaisedCap(16, 16, 2) == -1);
@@ -292,8 +337,58 @@ void TestTally() {
 
 }  // namespace
 
+void TestTesting() {
+    std::vector<tt::Place> places;
+    float d = -1;
+    Check("nearest: none", NearestPlace(places, 0, 0, &d) == -1 && d == 0.0f);
+    tt::Place a = MakePlace(1, tt::Kind::Camp);
+    a.x = 10000;  // 100 m east
+    tt::Place b = MakePlace(2, tt::Kind::Village);
+    b.x = -3000;
+    b.y = 4000;  // 50 m
+    tt::Place c = MakePlace(3, tt::Kind::Fortress);
+    c.y = 90000;
+    places = {a, b, c};
+    Check("nearest: the village 50 m away", NearestPlace(places, 0, 0, &d) == 1 && d > 49.9f && d < 50.1f);
+    Check("nearest: from elsewhere", NearestPlace(places, 0, 80000, &d) == 2 && d > 99.9f && d < 100.1f);
+    Check("the war table's level row: one up, past 3 back to 0",
+          NextTestLevel(0) == 1 && NextTestLevel(1) == 2 && NextTestLevel(2) == 3 && NextTestLevel(3) == 0 &&
+              NextTestLevel(-1) == 1);
+    // A test level then a ladder visit: arriving within range starts the grow at that level.
+    Settings s = Parse("on dev\n", true);
+    tt::Book book;
+    book.Know(a);
+    Check("test level set outright", book.SetFort(1, 3));
+    tt::Place got;
+    Check("test level read back", book.Get(1, &got) && got.fort == 3 && got.fails == 0);
+    Visit v;
+    int oni = 0;
+    Check("its visit at once within range", UpdateVisit(v, 150, s.rangeM) == VisitEdge::Arrived &&
+                                                 GrowFor(s, got.fort, &oni) == 6 && oni == 2);
+    // A test won: the book's move frees it (TakeMoves sets the level to 0 on that move).
+    Check("test won: the move", book.Move(1, State::Freed, "test", 1) && book.Get(1, &got) &&
+                                    got.state == State::Freed);
+    Check("test won twice: refused", !book.Move(1, State::Freed, "test", 2));
+    // A freed place raised by the test: freed -> raided -> lost, the lost move a failed attempt.
+    Check("freed raised: raided", book.Move(1, State::Raided, "test", 3));
+    Check("freed raised: lost", book.Move(1, State::Lost, "test", 4) && FailedAttempt(State::Raided, State::Lost) &&
+                                    book.Get(1, &got) && MongolHeld(got.state));
+    Check("range: a camp's whole area by default", Parse("on\n", true).rangeM == 300.0f);
+    Check("banner level 2", LevelBanner("Farmstead", 2, s) == "Farmstead: fortified (level 2): +4 Mongols, an Oni");
+    Check("banner level 1", LevelBanner("Farmstead", 1, s) == "Farmstead: alerted (level 1): +2 Mongols");
+    Check("banner level 3", LevelBanner("Farmstead", 3, s) ==
+                                "Farmstead: stronghold (level 3): +6 Mongols, 2 Oni, a counter wave, the fallen around it");
+    Check("banner level 3 without the dead", LevelBanner("Farmstead", 3, Parse("no_dead\n", true)) ==
+                                                 "Farmstead: stronghold (level 3): +6 Mongols, 2 Oni, a counter wave");
+    Check("banner level 0", LevelBanner("Farmstead", 0, s) == "Farmstead: the Mongols' own garrison");
+    Check("short name", ShortName("camp Farmstead 0x84D308889482BDAC") == "Farmstead" &&
+                            ShortName("komatsu") == "Komatsu" && ShortName("village Azamo Bay 0x9988") == "Azamo Bay" &&
+                            ShortName("place 0x12") == "Place");
+}
+
 int main() {
     TestWords();
+    TestTesting();
     TestTowns();
     TestDeath();
     TestLadder();

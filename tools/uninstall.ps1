@@ -8,9 +8,10 @@
 # removed too).
 #
 # Removed: the mod (tsushimavr.asi), its settings and logs, the launcher, and this script.
-# The ASI loader is only removed if no other .asi mod is left that needs it. ViGEmBus and
-# the Visual C++ runtime are left installed, as other programs use them too: remove them
-# in Windows' Installed apps if nothing else needs them.
+# The ASI loader is only removed if no other .asi mod is left that needs it. ViGEmBus (no
+# longer needed by the mod, legacy only) and the Visual C++ runtime are left installed if you
+# installed them, as other programs use them too: remove them in Windows' Installed apps if
+# nothing else needs them.
 #
 # For tests only: -GraphicsKey uses another key under HKCU instead of the game's, and
 # -NoPause does not wait for Enter at the end.
@@ -79,6 +80,8 @@ $names = @(
     # the mod's shipped switches already offered (core/ShippedDefaults.h), and the launcher's
     # developer mode's choices for one run (core/RunOverride.h)
     'tsushimavr_shipped.txt', 'launcher_run.txt',
+    # the switch-file migration's record (core/SwitchMigrate.h); its backups are *.bak-*, below
+    'tsushimavr_migrated.txt',
     # gear.txt's inventory (game/Gear.h): its save, a write in progress, a broken one set aside
     'tsushimavr_gear.json', 'tsushimavr_gear.json.tmp', 'tsushimavr_gear.json.bad',
     # creator.txt's look, the samurai creator's (game/SamuraiCreator.h): the same three
@@ -104,7 +107,7 @@ $names = @(
     'no_ground_rays.txt', 'no_blade_stick.txt', 'weapon_physics.txt', 'no_highlight.txt', 'bow_bend.txt', 'eye_tag.txt', 'controller_overlay.txt', 'launcher_dev.txt', 'no_heavy_swing.txt', 'no_arrow_assist.txt', 'no_gadget_meshes.txt', 'no_sword_hold.txt',
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
     'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'physical_sword.txt',
-    'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'hand_interact.txt', 'auto_traverse.txt', 'auto_interact.txt', 'scabbard.txt', 'dual_wield.txt', 'no_throw_release.txt', 'no_weapon_grip.txt', 'no_two_hand.txt', 'no_sheathe_guard.txt', 'no_weapon_pull.txt', 'no_weapon_collide.txt', 'hand_to_hand.txt', 'parry_kick.txt', 'hand_signs.txt', 'jutsu.txt', 'ki.txt', 'ghost_host.txt', 'weapon_finder.txt', 'no_katana.txt',
+    'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'hand_interact.txt', 'walkup.txt', 'auto_traverse.txt', 'auto_interact.txt', 'scabbard.txt', 'dual_wield.txt', 'no_throw_release.txt', 'no_weapon_grip.txt', 'no_two_hand.txt', 'no_sheathe_guard.txt', 'no_weapon_pull.txt', 'no_weapon_collide.txt', 'hand_to_hand.txt', 'parry_kick.txt', 'hand_signs.txt', 'jutsu.txt', 'ki.txt', 'ghost_host.txt', 'weapon_finder.txt', 'no_katana.txt',
     'sparks.txt',
     'anchors.txt', 'no_rein_anchors.txt', 'no_reins_follow_hands.txt',
     'hand_touch.txt', 'self_touch.txt', 'open_hand.txt', 'fingers.txt',
@@ -114,10 +117,10 @@ $names = @(
     'no_room_steps.txt', 'no_saddle_lead.txt', 'no_mount_lead_zero.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'foliage.txt', 'stereo_profile.txt', 'game_hud.txt', 'perf_meter.txt', 'flat_ui.txt', 'upscale.txt', 'vr_aa.txt', 'resolution.txt', 'tsushimavr_headset.txt', 'steady_render.txt', 'no_steady_render.txt', 'keep_tutorial_freeze.txt', 'prompt_stop.txt', 'more_attackers.txt',
-    'more_enemies.txt', 'heap_net.txt', 'oni.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'map_scroll.txt', 'thumb_rest.txt', 'standoffs.txt', 'challenge.txt', 'mushin.txt', 'raiken.txt', 'ibuki.txt', 'voice_slow.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'sunshine.txt', 'legends_world.txt', 'kage_kubi.txt', 'iai.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt', 'chi_homura.txt', 'grass_touch.txt', 'kanashibari.txt', 'jutsu_loadout.txt', 'controller.txt',, 'handedness.txt',, 'no_sense_fixes.txt',, 'no_controls_card.txt',
-    'damage_by_hit.txt', 'damage_power.txt', 'damage.txt', 'dismember.txt', 'no_glints.txt', 'attack_tell.txt', 'death_anims.txt', 'death_probe.txt', 'ragdoll.txt', 'hit_react.txt', 'enemy_weapons.txt', 'blood.txt', 'gash.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'lunge.txt', 'animal_hits.txt', 'prop_hits.txt', 'back_slot.txt', 'fsr_framegen.txt', 'game_fg.txt',
+    'more_enemies.txt', 'heap_net.txt', 'oni.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'map_scroll.txt', 'thumb_rest.txt', 'standoffs.txt', 'challenge.txt', 'mushin.txt', 'raiken.txt', 'ibuki.txt', 'voice_slow.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'sunshine.txt', 'legends_world.txt', 'kage_kubi.txt', 'iai.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt', 'chi_homura.txt', 'grass_touch.txt', 'kanashibari.txt', 'jutsu_loadout.txt', 'controller.txt', 'handedness.txt', 'no_sense_fixes.txt', 'no_controls_card.txt',
+    'damage_by_hit.txt', 'damage_power.txt', 'damage.txt', 'dismember.txt', 'no_glints.txt', 'attack_tell.txt', 'death_anims.txt', 'death_probe.txt', 'ragdoll.txt', 'hit_react.txt', 'enemy_weapons.txt', 'blood.txt', 'gash.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'lunge.txt', 'animal_hits.txt', 'prop_hits.txt', 'back_slot.txt', 'fsr_framegen.txt', 'game_fg.txt', 'headset_rate.txt', 'controller_profiles.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'infinite_resolve.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
-    'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'no_fade_spinner.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_hud_tint_guard.txt', 'hud_trace.txt', 'ui_window.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'title_scene.txt', 'systemic_dump.txt', 'game_menu.txt', 'jin_buffs.txt', 'wartable.txt', 'story.txt', 'spirit.txt', 'place.txt', 'battlefield.txt', 'zones.txt', 'legends_enemies.txt', 'appearance.txt', 'cutscene_skip_muted.txt', 'flat_ff.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'menu_button.txt', 'auto_continue.txt', 'seamless_boot.txt', 'debug_panel.txt', 'fps_cap.txt', 'boot_menu.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'fortress.txt', 'fortress_changes.txt', 'raids.txt', 'overrun.txt', 'overrun_state.txt', 'liberation.txt', 'fortress_react.txt', 'title_background.txt', 'gear.txt', 'equipment.txt', 'jump.txt', 'inventory.txt', 'creator.txt',
+    'horse_sword.txt', 'hud.txt', 'vr_ui.txt', 'no_floating_ui.txt', 'no_fade_spinner.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_hud_tint_guard.txt', 'hud_trace.txt', 'ui_window.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'title_scene.txt', 'systemic_dump.txt', 'game_menu.txt', 'jin_buffs.txt', 'wartable.txt', 'story.txt', 'spirit.txt', 'place.txt', 'battlefield.txt', 'zones.txt', 'legends_enemies.txt', 'appearance.txt', 'cutscene_skip_muted.txt', 'flat_ff.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'menu_button.txt', 'auto_continue.txt', 'seamless_boot.txt', 'debug_panel.txt', 'fps_cap.txt', 'boot_menu.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'fortress.txt', 'fortress_changes.txt', 'raids.txt', 'overrun.txt', 'overrun_state.txt', 'liberation.txt', 'fortress_react.txt', 'quests.txt', 'title_background.txt', 'gear.txt', 'equipment.txt', 'jump.txt', 'inventory.txt', 'creator.txt', 'unlock_fast_travel.txt',
     # auto calibration (docs/AUTO-CALIBRATION.md): the switch, the launcher's request, the
     # reach scale and the record (its backups are *.before_calibration, below)
     'auto_calibrate.txt', 'calibrate_now.txt', 'reach.txt', 'calibration.ini',
@@ -152,7 +155,7 @@ $names = @(
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt', 'combat_fx_probe.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'death_trace.csv', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', 'story_probe_*.log', 'story_tasks_*.csv', 'battlefield_probe_*.log', 'game_menu_dump_*.log', 'arrival_moves.log', '*.before_calibration')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', 'story_probe_*.log', 'story_tasks_*.csv', 'battlefield_probe_*.log', 'game_menu_dump_*.log', 'arrival_moves.log', '*.before_calibration', '*.txt.bak-*')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name
@@ -253,8 +256,8 @@ if (Test-Path -LiteralPath $modSaves) {
     Write-Host 'Delete that folder yourself if you no longer want them. Your original saves in Documents were never changed.'
 }
 
-Write-Host 'Genko: Fallen Tsushima (TsushimaVR) is removed. ViGEmBus and the Visual C++ runtime are still installed;'
-Write-Host "remove them in Windows' Installed apps if nothing else needs them."
+Write-Host 'Genko: Fallen Tsushima (TsushimaVR) is removed. If you installed ViGEmBus (older versions needed it) or'
+Write-Host "the Visual C++ runtime, they are still there: remove them in Windows' Installed apps if nothing else needs them."
 
 # 4. This script and the .bat that starts it, once they have finished. Only installed
 # copies are removed (named TsushimaVR-uninstall), never the one in the source.

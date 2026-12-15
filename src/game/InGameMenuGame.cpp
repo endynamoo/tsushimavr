@@ -18,6 +18,7 @@
 #include "game/InGameMenuPanel.h"
 #include "game/VrMainMenuPanel.h"
 #include "xr/ViGEmGamepad.h"
+#include "xr/VrUiFile.h"
 
 namespace tsv::ingamemenu {
 namespace {
@@ -53,6 +54,7 @@ bool g_failed = false;
 bool g_paused = false;  // the pause asked this opening
 prompt::Panel g_panel;
 vm::Follow g_follow;
+vm::HeadingGlide g_glide;  // vr_ui.txt menu_glide (R9)
 dp::Canvas g_canvas;
 bool g_dirty = true;
 bool g_bgra = false;
@@ -135,7 +137,7 @@ PageContent EquipmentContent() {
 }
 
 // Under g_mutex.
-void AddLocked(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs = 0) {
+void AddLocked(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs = 0, int at = -1) {
     for (Added& a : g_pages) {
         if (a.name == name) {
             a.content = content;
@@ -144,7 +146,18 @@ void AddLocked(const std::string& name, PageFn content, RowFn row, uint64_t refr
             return;
         }
     }
+    if (at >= 0 && at < static_cast<int>(g_pages.size())) {
+        g_pages.insert(g_pages.begin() + at, Added{name, content, row, refreshMs});
+        return;
+    }
     g_pages.push_back(Added{name, content, row, refreshMs});
+}
+
+bool HasLocked(const std::string& name) {
+    for (const Added& a : g_pages) {
+        if (a.name == name) return true;
+    }
+    return false;
 }
 
 int FindOpenLocked(const std::string& name) {
@@ -169,6 +182,7 @@ void OpenLocked(const XrIn& in, const char* by = "the menu button") {
     g_machine.Open(names);
     g_open = true;
     g_placed = false;
+    g_glide.Stop();
     g_dirty = true;
     g_dotKey[0] = g_dotKey[1] = -1;
     const bool pause = g_settings.pause && !in.cutscene;
@@ -219,7 +233,13 @@ void Setup(const std::wstring& dir) {
     g_settings = SettingsFromText(text);
     g_settingsText = there ? text : std::string("\x01");
     g_settingsRead = GetTickCount64();
-    AddLocked("Equipment", EquipmentContent, nullptr);
+    // The read-only Equipment page only as a place holder: the VR inventory's own page, when it
+    // was added first, stays (it was replaced by this one before 2026-12-15).
+    if (HasLocked("Equipment")) {
+        Log("vr menu (in game): the Equipment page is the VR inventory's (kept; the read-only one not put over it)");
+    } else {
+        AddLocked("Equipment", EquipmentContent, nullptr);
+    }
     Log("vr menu (in game): menu_button.txt %s: the menu button %s; pause %s; game menu screen %s",
         there ? "read" : "not there", g_settings.mode == ButtonMode::Game ? "is the game's START (game)"
                                                                           : "opens the mod's VR menu, never START (vr)",
@@ -231,19 +251,21 @@ Settings Current() {
     return g_settings;
 }
 
-void AddPage(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs) {
+void AddPage(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs, int at) {
     if (name.empty() || !content) return;
     std::lock_guard lock(g_mutex);
-    AddLocked(name, content, row, refreshMs);
-    Log("vr menu (in game): page \"%s\" added%s", name.c_str(), refreshMs ? " (its numbers asked again while shown)" : "");
+    AddLocked(name, content, row, refreshMs, at);
+    int place = 0;
+    for (size_t i = 0; i < g_pages.size(); ++i) {
+        if (g_pages[i].name == name) place = static_cast<int>(i);
+    }
+    Log("vr menu (in game): page \"%s\" added%s, place %d of the first page's column", name.c_str(),
+        refreshMs ? " (its numbers asked again while shown)" : "", place + 1);
 }
 
 bool HasPage(const std::string& name) {
     std::lock_guard lock(g_mutex);
-    for (const Added& a : g_pages) {
-        if (a.name == name) return true;
-    }
-    return false;
+    return HasLocked(name);
 }
 
 void OpenPage(const std::string& name, const char* why) {
@@ -356,10 +378,21 @@ XrOut XrUpdate(const XrIn& in) {
                 vm::LevelForward(in.headQ, &fx, &fz);
                 float px = 0.0f, pz = -1.0f;
                 vm::PanelForward(g_panel, &px, &pz);
-                if (!g_placed || g_follow.Update(fx, fz, px, pz, in.dt)) {
+                const bool comeRound = g_placed && g_follow.Update(fx, fz, px, pz, in.dt);
+                const float glide = vrui::MenuGlide(vrui::Current(g_dir));
+                if (!g_placed || (comeRound && !(glide > 0.0f))) {
                     g_panel = vm::Place(in.head, fx, fz);
                     g_placed = true;
+                    g_glide.Stop();
+                } else if (comeRound) {
+                    // vr_ui.txt menu_glide: round to where the player looks, gliding (it jumped).
+                    g_glide.Start(px, pz, fx, fz);
+                    Log("vr menu (in game): the panel glides round to the head's heading (%.0f deg, %.2f s; "
+                        "vr_ui.txt menu_glide)",
+                        std::fabs(std::atan2(px * fz - pz * fx, px * fx + pz * fz)) * 57.2958f, glide);
                 }
+                float gx = 0.0f, gz = -1.0f;
+                if (g_glide.Update(in.dt, glide, &gx, &gz)) g_panel = vm::Place(in.head, gx, gz);
                 for (int i = 0; i < 3; ++i) g_eye[i] = in.head[i];
             }
             if (g_placed) {
@@ -398,7 +431,13 @@ XrOut XrUpdate(const XrIn& in) {
                         o.refused ? " (greyed: nothing)" : "");
                 }
                 if (g_machine.page() != before) {
-                    Log("vr menu (in game): page %s -> %s", PageName(before), PageName(g_machine.page()));
+                    const int shown = g_machine.added();
+                    Log("vr menu (in game): page %s -> %s%s%s%s", PageName(before), PageName(g_machine.page()),
+                        shown >= 0 && shown < static_cast<int>(g_openPages.size()) ? " (\"" : "",
+                        shown >= 0 && shown < static_cast<int>(g_openPages.size())
+                            ? g_openPages[static_cast<size_t>(shown)].name.c_str()
+                            : "",
+                        shown >= 0 && shown < static_cast<int>(g_openPages.size()) ? "\")" : "");
                 }
                 action = o.action;
                 page = o.page;

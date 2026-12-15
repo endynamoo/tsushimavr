@@ -1,6 +1,7 @@
 #include "game/OccupationGame.h"
 #include "feature/Feature.h"
 #include "game/TaskGraphGateGame.h"
+#include "game/FastTravelUnlockGame.h"
 #include "core/SwitchFiles.h"
 
 #include <windows.h>
@@ -600,6 +601,8 @@ void NotePad(bool leftThumb, bool rightThumb) {
 bool PadHeld() { return g_padHeld.load(std::memory_order_relaxed); }
 
 void NoteImage(bool gameplay, bool menu) {
+    // unlock_fast_travel.txt (a dev switch, FastTravelUnlockGame.cpp): the same locations, shown.
+    fasttravel::NoteImage(gameplay, menu);
     const bool dumpOn = g_dumpOn.load(std::memory_order_relaxed);
     const bool occupyOn = g_occupyOn.load(std::memory_order_relaxed);
     if (!dumpOn && !occupyOn) return;
@@ -866,6 +869,7 @@ void ReadSwitch(const std::wstring& dir) {
     }
     for (const std::string& l : lines) Log("%s", l.c_str());
     for (const Dump& d : dumps) Write(dir, d);
+    fasttravel::ReadSwitch(dir);
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.

@@ -133,6 +133,11 @@ struct Settings {
     uint64_t timeMs = kTimeDefaultMs;
     float reach = kReachDefault;
     bool stick = false;  // "stick": the left stick's touch starts it, not the thumb rest
+    // The start gesture (ThumbRest.h, fix/challenge-gesture2): "rest <s>" the thumb's rest,
+    // "grace <s>" a lift or a lost hold forgiven, "sheathed" only the scabbard's katana starts it.
+    uint64_t restMs = kRestBeatMs;
+    uint64_t graceMs = kThumbGraceMs;
+    bool sheathed = false;
     float first = kRadiusDefault;  // cm: the first flash's range ("first 15", m); see kFirstConeCos
     bool firstSet = false;         // "first" given (else it follows `radius`)
     bool front = false;  // "front": the start needs an enemy in front (before bout 237: any near)
@@ -143,6 +148,7 @@ inline bool operator==(const Settings& a, const Settings& b) {
     return a.on == b.on && a.radius == b.radius && a.beatMs == b.beatMs && a.slow == b.slow &&
            a.chain == b.chain && a.chainOn == b.chainOn && a.followMs == b.followMs &&
            a.dash == b.dash && a.slash == b.slash && a.timeMs == b.timeMs && a.reach == b.reach && a.stick == b.stick &&
+           a.restMs == b.restMs && a.graceMs == b.graceMs && a.sheathed == b.sheathed &&
            a.first == b.first && a.firstSet == b.firstSet && a.front == b.front &&
            a.sure == b.sure;
 }
@@ -151,7 +157,9 @@ inline bool operator==(const Settings& a, const Settings& b) {
 // "chain on|off" (the chain-slash), "max 5" (or "chain 5": the most cuts), "dash 8" (m: a link's
 // reach), "slash 250" (cm/s: a slash), "slow 0.2" and "beat 1.5" (s: a slow beat after each cut),
 // "time 30" (s), "reach 2.5" (m), "stick", "first 15" (m: the first flash's range), "front"
-// (the start needs an enemy in front), "nokill" (Iai's damage, not a kill). A number out of range
+// (the start needs an enemy in front), "nokill" (Iai's damage, not a kill), "rest 0.4" (s: the
+// thumb's rest that starts it), "grace 0.25" (s: a lift forgiven), "sheathed" (a drawn katana
+// starts nothing). A number out of range
 // leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
@@ -183,6 +191,14 @@ inline Settings Parse(bool exists, const std::string& text) {
             s.on = true;
         } else if (w == "stick") {
             s.stick = true;
+        } else if (w == "sheathed") {
+            s.sheathed = true;
+        } else if (w == "rest") {
+            if (number(kRestLeastMs / 1000.0, kRestMostMs / 1000.0)) {
+                s.restMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            }
+        } else if (w == "grace") {
+            if (number(0.0, kThumbGraceMostMs / 1000.0)) s.graceMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
         } else if (w == "front") {
             s.front = true;
         } else if (w == "nokill") {
@@ -290,10 +306,52 @@ inline const char* PickName(Pick p) {
     switch (p) {
         case Pick::None: return "nobody";
         case Pick::Chain: return "the chain's gates (in reach, 45 deg either side)";
-        case Pick::FirstFront: return "the first flash: the nearest within 90 deg either side";
+        case Pick::FirstFront: return "the first flash: the one looked at within 90 deg either side";
         case Pick::FirstAnyWay: return "the first flash: none in front, the nearest any way";
     }
     return "?";
+}
+
+// The first flash's enemy in front (2026-12-15, fix/iai-flash): within `range` cm and 90 degrees
+// either side of the gaze (any way with no gaze), the one LOOKED AT: the least share of the 90
+// degrees off the gaze plus half the share of `range` away; one not cut yet first, and one within
+// kFirstDashCm (the dash's most, so the first flash flies Jin in rather than cutting him from afar)
+// before one beyond it. 12-15 08:58:16: the first flash cut an Oni 17.5 m away "by a ray from
+// above him", with no dash (the dash went to 8 m only). -1 for none.
+inline constexpr float kFirstDashCm = kDashMost;
+inline int PickFirstLooked(const Foe* foes, int n, bool headingKnown, float heading, float range,
+                           const uintptr_t* struck, int nStruck, float* apart = nullptr) {
+    const float fx = std::cos(heading), fy = std::sin(heading);
+    int best = -1;
+    float bestScore = 0.0f, bestCm = 0.0f;
+    bool bestFresh = false, bestNear = false;
+    for (int i = 0; i < n; ++i) {
+        if (!foes[i].who) continue;
+        const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
+        if (!std::isfinite(cm) || cm > range) continue;
+        float off = 0.0f;  // the share of 90 degrees off the gaze
+        if (headingKnown && cm > 1.0f) {
+            float c = (foes[i].dx * fx + foes[i].dy * fy) / cm;
+            if (c < kFirstConeCos) continue;
+            c = c > 1.0f ? 1.0f : c;
+            off = std::acos(c) / 1.57079633f;
+        }
+        const float score = off + 0.5f * cm / (range > 1.0f ? range : 1.0f);
+        const bool fresh = !StruckAlready(foes[i].who, struck, nStruck);
+        const bool nearby = cm <= kFirstDashCm;
+        const bool better = best < 0 || (fresh && !bestFresh) ||
+                            (fresh == bestFresh && nearby && !bestNear) ||
+                            (fresh == bestFresh && nearby == bestNear && score < bestScore);
+        if (better) {
+            best = i;
+            bestScore = score;
+            bestCm = cm;
+            bestFresh = fresh;
+            bestNear = nearby;
+        }
+    }
+    if (apart && best >= 0) *apart = bestCm;
+    return best;
 }
 
 // The flash's enemy, by the challenge's gates: the FIRST flash (no cut landed yet: `first`) takes
@@ -309,7 +367,7 @@ inline int PickFlashTarget(bool first, const Foe* foes, int n, bool headingKnown
         return i;
     }
     const float range = s.first > s.reach ? s.first : s.reach;
-    int i = PickTarget(foes, n, headingKnown, heading, range, struck, nStruck, apart, kFirstConeCos);
+    int i = PickFirstLooked(foes, n, headingKnown, heading, range, struck, nStruck, apart);
     if (i >= 0) {
         *how = Pick::FirstFront;
         return i;

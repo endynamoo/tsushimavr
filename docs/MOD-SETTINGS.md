@@ -29,6 +29,12 @@ the folder or the switch, and lists them in `tsushimavr_shipped.txt`. A file you
 stays as you left it. The **Shipped** column below gives the text the mod writes; `-` means it
 ships no file (the default is the feature's own).
 
+After an update, a file that is still exactly an older version's shipped text is replaced by
+today's; one with only your values changed keeps them and gets today's new words at its end.
+The old file is kept as `<name>.bak-<date>`, the log says so in one line, and
+`tsushimavr_migrated.txt` records it. Any other text, a `.off` file and `save.txt` are left alone
+(`src/core/SwitchMigrate.h`).
+
 To undo every change: uninstall from the launcher (Help) and install again; the uninstaller
 removes all of these files.
 
@@ -71,24 +77,25 @@ removes all of these files.
 | `no_block_effects.txt` | off | Sparks and a push when the blade blocks | - |
 | `sparks.txt` | on | Sparks where the blade meets something solid. Words for their look: glow, bright, flash, embers, size | empty file |
 | `recoil.txt` | on | Blocks push the blade and hand back by the enemy's weapon | empty file |
-| `more_attackers.txt` | on | More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers) | `8 8 0 1 8 3 6 4` |
+| `more_attackers.txt` | on | More enemies attack at once (up to 8 swinging together, melee budget 11, up to 6 archers) | `11 8 0 1 11 3 8 4` |
 | `more_enemies.txt` | on | More enemies in the open world, groups tripled | `48 24 12 size 3 garrison 3 person 0` |
 | `intro_horde.txt` | on | Story battles: more enemies, the allies fall | `10 14 1 72 3 2 8 20 100 1` |
 | `vr_bow.txt` | on | VR archery: draw the bow with the hands, aim along them | empty file |
 | `quiver_mesh.txt` | on | Jin's quiver sits where the right grip takes arrows, and shows as many arrows as he has (none left: none taken) | empty file |
-| `challenge.txt` | on | Challenge: thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time) | empty file |
+| `challenge.txt` | on | Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to send the enemies in front at you; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time) | empty file |
 | `mushin.txt` | on | Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed | empty file |
 | `raiken.txt` | on | Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes Jin into him, lightning on his body); the stance again ends it | empty file |
 | `voice_slow.txt` | on | Slow voices: in Mushin and the parry's slow motion, the enemies' shouts slow down with the rest of the world | empty file |
 | `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin | empty file |
 | `kanashibari.txt` | on | ⛩ Shuradō: Kanashibari: a secret jutsu (preview). The onryō can take its enemies to the realm they sent it to. Find the sign | empty file |
 | `jutsu_loadout.txt` | on | Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts | `on` |
+| `enemy_guards.txt` | on | Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s) | `ai` |
 | `no_guard_cut.txt` | off | Real hits cut through enemies' guards | - |
 | `infinite_arrows.txt` | on | Arrows and other ammunition are never used up | - |
 | `fake_attack.txt` | on | Enemies react to VR swings as to Jin's own attacks | empty file |
 | `fake_guard.txt` | on | Enemies take VR swings in their paired reactions (guard, stagger) | empty file |
 | `fake_events.txt` | on | Enemies answer the end of each VR swing (they may raise their guard) | empty file |
-| `enemy_dodge.txt` | on | Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0) | `1 1200 0` |
+| `enemy_dodge.txt` | on | Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0) | `1 900 0` |
 | `window_sparks.txt` | on | Sparks in the game's window too (for recordings) | - |
 
 ## Hands
@@ -108,7 +115,7 @@ removes all of these files.
 | `no_sense_fixes.txt` | off | 🧪 PSVR2 Sense fixes (with Sense controllers only) | - |
 | `no_controls_card.txt` | off | The first-run controls card opens by itself once (Settings in the VR menu has it) | - |
 | `map_scroll.txt` | choice | Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). No file: Off; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
-| `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | empty file |
+| `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | `kunai_assist 1; kunai_most 5; kunai_speed 0; kunai_range 25; kunai_cone 90` |
 | `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again. No file: On; `off`: Off | empty file |
 | `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on Jin and in his hand | - |
 | `no_touch_haptics.txt` | off | Controllers buzz when a hand touches something | - |
@@ -173,7 +180,7 @@ removes all of these files.
 | `stereo_ipd.txt` | on | Stereo half spacing (cm) | `0.01` |
 | `stereo_toe.txt` | on | Stereo toe-in (degrees) | `0.05` |
 | `stereo_on.txt` | on | Stereo in matched pairs (needs twice the headset's rate) | empty file |
-| `native_stereo.txt` | choice | 🧪 Experimental: native stereo, both eyes in each frame (the VR anti-aliasing's Automatic gives it the game's FSR per eye; SMAA or SMAA T2x stay selectable; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it. No file: Off; `on; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1; lod_eye=right; noise_hold=1; occlusion_off=0; history_cut=none; fade_keep=1; tile_left=0`: On (if it fails, the game says why and closes); `on fallback; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1; lod_eye=right; noise_hold=1; occlusion_off=0; history_cut=none; fade_keep=1; tile_left=0`: On, alternating eyes if it fails | - |
+| `native_stereo.txt` | choice | 🧪 Experimental: native stereo, both eyes in each frame (the VR anti-aliasing's Automatic gives it the game's FSR per eye; SMAA or SMAA T2x stay selectable; DLSS and XeSS are coming). The Graphics page's Native stereo pick writes it. No file: Off; `on; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1; lod_eye=right; noise_hold=1; occlusion_off=0; history_cut=none; fade_keep=1; tile_left=0; ss_shadows=0`: On (if it fails, the game says why and closes); `on fallback; own_streams=1; own_light=1; sky_query=1; eye_frustum=0; occlusion_own=1; present_key=frame; pace=pair; fog_history=1; fog_rays=1; own_proxy=1; history_eyes=1; lod_eye=right; noise_hold=1; occlusion_off=0; history_cut=none; fade_keep=1; tile_left=0; ss_shadows=0`: On, alternating eyes if it fails | - |
 | `fsr_framegen.txt` | on | 🧪 Experimental: the mod's own FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered). Waits while the game's own frame generation runs per eye (game_fg.txt) | - |
 | `game_fg.txt` | on | 🧪 Experimental: the game's own frame generation (Frame Generation in its Graphics menu, or the launcher's VR Frame gen box) per eye in VR: each eye's made frame between its own images (needs native stereo and FSR per eye; the headset's rate is never lowered). Without the file it is held in passthrough in VR. Words: debug=1 (AMD's tear lines), debug_view=1 | empty file |
 | `ui_window.txt` | on | 🧪 Experimental: the game's UI alone on a VR window of its own (menus on the floating screen's curve in front of you, the HUD a band low in view), exact edges; words in the file: scale=1\|2, menus=window\|screen, stub, hud_width, hud_drop (read at start for the capture) | - |
@@ -183,6 +190,7 @@ removes all of these files.
 | `no_clean_world.txt` | off | The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD) | - |
 | `game_hud.txt` | choice | The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it). No file: On: the game's HUD in front of you, as before; `minimal`: Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world; `off`: Off: none of the game's HUD (no subtitles, prompts or markers either) | - |
 | `flat_ui.txt` | choice | The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes). No file: Auto: when the game waits for you (a card, a prompt, a confirm box, a choice); `always`: Always: also whenever a card is on the game's HUD; `never`: Never: Jin's eyes stay, the cards only on the HUD | - |
+| `vr_ui.txt` | on | The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD a dashboard under the horizon that holds still in a fight, the banners 1.1 m away in the menus' look; a sharper HUD (the game's own size, with mipmaps); the controls guide 1.1 m away; the in-game menu glides round; the subtitles on their own, 15 degrees under the horizon; the prompt line in VR words; words: follow body\|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style shared\|old, hud_texture sharp\|old, guide_distance, menu_glide, subtitles own\|row, subtitle_pitch, subtitle_turn, prompts vr\|game | `on; hud_texture old` |
 | `hud.txt` | on | The HUD in front of you even with the floating UI off (numbers in the file) | - |
 | `no_view_fill.txt` | off | Fill the headset's view | - |
 | `no_cutscene_pov.txt` | off | Cutscenes from Jin's eyes when he is in them (else on the screen) | - |
@@ -207,7 +215,7 @@ removes all of these files.
 | `record_states.txt` | on | Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log | - |
 | `gadget_probe.txt` | on | Jin's quick-fire tool, his ammo counts, and every ammo launched near him | - |
 | `death_probe.txt` | on | Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall | - |
-| `enemy_weapons.txt` | on | Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole; nopoles: swords only) | `take` |
+| `enemy_weapons.txt` | on | Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole or a two-handed sword; nopoles: swords only; grip forward\|reverse\|auto: the grip a taken weapon comes in, forward by default) | `take` |
 | `standoff_probe.txt` | on | Standoff states, and Y and D-pad up as they go up (read when the game starts) | - |
 | `wave_trace.txt` | on | The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot) | - |
 | `enemy_census.txt` | on | Every second: the enemies near Jin, their class, health, guard points, move and pair state, distance | - |
@@ -230,6 +238,8 @@ removes all of these files.
 | `debug_overlay.txt` | on | The body's debug lines over the view in the headset | - |
 | `debug_panel.txt` | on | A see-through panel lower left in the headset: the stereo (native pairs, alternating eyes, mono), frame generation, upscaling, the frame rates and a graph of frame times; words: on, off, hidden, left, right, low, high, alpha <0..1>, scale <x>, distance <m>; both stick clicks together (within 50 ms) show or hide it (xr/DebugPanelLayer.h) | `on` |
 | `fps_cap.txt` | on | The game's frame-rate cap while the headset runs: on without the file, at the headset's rate (twice it with alternating eyes, 144 for 72 Hz); words: on, off, rate auto or <N> presents a second, backoff on\|off (off by default: lowering the frame rate in the headset makes people sick, xr/FpsCap.h) | - |
+| `controller_profiles.txt` | on | OpenXR bindings for every controller the runtime supports (Index, Vive, WMR, HP Reverb G2, Pico 4, simple, Steam Frame), Touch first; the word touch suggests Touch only; 'xr controllers:' names the active one (xr/ControllerBindings.h, docs/STEAM-FRAME.md) | empty file |
+| `headset_rate.txt` | on | The headset's refresh rate asked of the runtime (XR_FB_display_refresh_rate), never one below its own: empty asks for the rate its frame period names when its refresh is below it; words: max, keep, or a rate in Hz; an 'xr refresh: 10 s:' line names what holds the loop (xr/RefreshRate.h) | empty file |
 | `audio_probe.txt` | on | The game's audio listener and the sounds around it, once a second (read when the game starts) | - |
 | `sound_probe.txt` | on | The game's Wwise events, RTPCs and states around each slow motion (a perfect parry): the IDs for mushin_sound.txt and sound_block.txt, and each event the first time it plays (read when the game starts) | - |
 | `combat_fx_probe.txt` | on | The picture around each fight's start and each L3, 1.5 s before to 2.5 s after, to combat_fx_probe_<n>.log: time scale, fight flag, census, fader, and the floats it finds rising with the fight (it looks through memory: a short bout only) | - |
@@ -245,20 +255,24 @@ removes all of these files.
 | `grab_system.txt` | empty file |
 | `prayer_pose.txt` | `apart 0 tilt 0` |
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |
-| `hand_signs.txt` | `probe; step 90; tolerance 22; hold 0.2; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 L-90R+90 out in` |
+| `hand_signs.txt` | `probe; step 90; tolerance 29; hold 0.15; timeout 2.7; purity 47; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 out in` |
 | `ghost_host.txt` | `visible` |
 | `ki.txt` | empty file |
 | `dismember.txt` | `power 0.8` |
 | `ragdoll.txt` | `probe live` |
 | `kage_kubi.txt` | empty file |
+| `iai.txt` | empty file |
 | `legends_enemies.txt` | `looks_probe; looks mongols_heavy_oni_mask; looks mongols_melee_oni_mask_01; looks mongols_ranged_oni_mask_01; looks mongols_melee_oni_mask_02` |
 | `oni.txt` | `groups 2; size 3; every 45; near 40; far 150; masks` |
 | `fortress.txt` | `probe reoccupy` |
 | `raids.txt` | `on; no_alert` |
 | `jump.txt` | `on` |
+| `walkup.txt` | `probe` |
+| `hand_interact.txt` | empty file |
 | `overrun.txt` | `camps towns no_friendlies` |
 | `liberation.txt` | `on` |
 | `fortress_react.txt` | `on` |
+| `quests.txt` | `on banner pin` |
 | `battlefield.txt` | `dead_spacing 30; dead_cap 16` |
 | `zones.txt` | `# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's "Mark a zone here" adds a line.; auto on; live 3; near 60; far 150; dead_proxies on` |
 | `gear.txt` | `on` |
@@ -271,11 +285,11 @@ removes all of these files.
 | `cutscene_skip.txt` | `off` |
 | `story.txt` | `stamp` |
 | `spirit.txt` | `on; spawn_fx legends; sound legends; final_death on; hard off` |
-| `vr_input.txt` | `horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on` |
+| `vr_input.txt` | `vigem off; horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on; crouch_direct on` |
 | `game_depth.txt` | empty file |
 | `stereo_profile.txt` | `grass 4; flowers 2; far 1.5; bushes 1.5; shadows 1; near game; lod 3` |
 | `sunshine.txt` | `hour 12; weather clear; probe` |
-| `legends_world.txt` | `red; strength 0.7` |
+| `legends_world.txt` | `red; strength 0.7; saturation 0.75` |
 | `sound_block.txt` | empty file |
 | `main_menu.txt` | `vr on; yard on` |
 | `menu_button.txt` | `vr; pause on; screen on` |
