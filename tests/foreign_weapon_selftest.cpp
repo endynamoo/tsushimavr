@@ -521,7 +521,7 @@ void TestPoles() {
                                                    Near(scaled.thrust, 2.0f * c.thrust, 1e-5f) &&
                                                    Near(scaled.haft, 2.0f * kHaftShare, 1e-5f));
     }
-    Check("poles: five rows (spear, halberd, pike, glaive, bladed staff)", poles == 5);
+    Check("poles: six rows (spear, halberd, pike, glaive, bladed staff, fire lance)", poles == 6);
     Check("poles: a box too short is not a pole's", !Make(15, -40.0f, 60.0f).ok);
     Check("poles: a NaN box", !Make(16, NAN, 140.0f).ok);
     // Swords unchanged by the trait.
@@ -826,7 +826,96 @@ void TestTraitsAndGrip() {
     Check("traits: one-hand saber", DescribeTraits(saber, text, sizeof(text)) > 0 && std::strstr(text, "one-hand"));
 }
 
+// 2026-12-15: the remaining enemy types (hook swords 44/45, the grenadier's dagger 46, the fire lance
+// 47, the torch 54): a row each, its class, grip, hands, numbers and collision layer.
+void TestRemainingRows() {
+    namespace cl = tsv::collisionlayer;
+    namespace wt = tsv::weapontypes;
+    // Every enemy-held weapon type of the game's table now has a row (bows and thrown ammo aside).
+    for (const wt::Row& r : wt::kTypes) {
+        const bool held = r.enemy && r.kind != wt::Kind::Bow && r.kind != wt::Kind::Thrown;
+        if (held) Check("remaining: every enemy-held weapon type has a row", Takeable(r.type));
+    }
+    // The hook swords: one-hand, saber-like, their own class, forward by default, steel.
+    for (int type : {44, 45}) {
+        const Foreign h = Make(type, -18.0f, 82.0f);
+        Check("hook sword: taken, one-hand", h.ok && !h.def.steersWithBoth && !h.pole && !h.flipped);
+        Check("hook sword: its class", std::strcmp(h.def.cls.name, kHookSwordClass.name) == 0 &&
+                                           std::strcmp(h.def.name, "an enemy's hook sword") == 0);
+        Check("hook sword: a saber's hit, a little heavier", Near(h.damage, 0.9f, 1e-6f) &&
+                                                                 h.def.spec.mass > Make(8, -18.0f, 82.0f).def.spec.mass);
+        Check("hook sword: forward by default, reverse allowed",
+              h.def.defaultGrip == Grip::Forward && h.def.grips[0].allowed && h.def.grips[1].allowed);
+        const cl::Collider c = cl::ColliderOf(h.def);
+        Check("hook sword: a steel blade on the layer", c.build == cl::Build::Blade &&
+                                                            c.material == cl::Material::Steel);
+    }
+    // The grenadier's dagger, as logged (box -37..10): its blade down from the fist, turned round.
+    Check("dagger: BladeLow on its box, not on a saber's", BladeLow(-37.0f, 10.0f) && !BladeLow(-18.0f, 82.0f) &&
+                                                             !BladeLow(-5.0f, 10.0f) && !BladeLow(NAN, 10.0f));
+    const Foreign d = Make(46, -37.0f, 10.0f);
+    Check("dagger: taken, turned round", d.ok && d.flipped && Near(d.low, -10.0f, 1e-5f) && Near(d.high, 37.0f, 1e-5f));
+    Check("dagger: its blade along the def's +Z", d.def.spec.tip == 37.0f && d.def.spec.guard < d.def.spec.tip &&
+                                                      d.def.spec.pommel == -10.0f);
+    Check("dagger: one-hand, light, the tanto's share", !d.def.steersWithBoth && d.def.spec.mass < 0.5f &&
+                                                           Near(d.damage, 0.6f, 1e-6f));
+    Check("dagger: its class", std::strcmp(d.def.cls.name, kDaggerClass.name) == 0);
+    Check("dagger: forward by default", d.def.defaultGrip == Grip::Forward && d.def.grips[0].allowed);
+    float range[2];
+    LitRange(46, -37.0f, 10.0f, range);
+    Check("dagger: lit round its handle (the game's +Z)", range[0] < 0.0f && Near(range[1], 10.0f, 1e-5f));
+    char text[600];
+    DescribeTraits(d, text, sizeof(text));
+    Check("dagger: the take's line says turned round and its layer",
+          std::strstr(text, "blade at its low end") != nullptr && std::strstr(text, "collision layer blade") != nullptr);
+    // A frame turned round and back is the same (the game's object frame from the def's).
+    float frame[16], there[16], back[16];
+    Frame(0.4f, 0.7f, 10.0f, 20.0f, 30.0f, frame);
+    FlipFrame(d.flipped, frame, there);
+    FlipFrame(d.flipped, there, back);
+    bool same = there[10] == -frame[10];
+    for (int i = 0; i < 16; ++i) same = same && back[i] == frame[i];
+    Check("dagger: FlipFrame turns its Z and back", same);
+    // The fire lance, as logged (box -126..142): a two-hand pole, the spear's shape, heavier.
+    const Foreign lance = Make(47, -126.0f, 142.0f);
+    Check("fire lance: a two-hand pole", lance.ok && lance.pole && !lance.heavy && lance.def.steersWithBoth &&
+                                             IsPole(47) && IsLong(47));
+    Check("fire lance: heavier than the spear", lance.def.spec.mass > Make(15, -126.0f, 142.0f).def.spec.mass);
+    Check("fire lance: head, point and haft", lance.thrust > lance.damage && Near(lance.haft, kHaftShare, 1e-6f) &&
+                                                  ZoneOf(lance, tsv::swing::kPoints - 1, true) == Zone::Point &&
+                                                  ZoneOf(lance, 0, false) == Zone::Haft);
+    const cl::Collider lc = cl::ColliderOf(lance.def);
+    Check("fire lance: a pole on the layer, steel on wood", lc.build == cl::Build::Pole && lc.Whole() &&
+                                                                lc.material == cl::Material::Steel &&
+                                                                lc.haft == cl::Material::Wood);
+    Check("fire lance: nopoles keeps it", !Takeable(47, false));
+    // The torch: one-hand, wood, every hit a blow.
+    const Foreign t = Make(54, -15.0f, 55.0f);
+    Check("torch: taken, one-hand, blunt", t.ok && !t.def.steersWithBoth && t.blunt && !t.pole);
+    Check("torch: its class", std::strcmp(t.def.cls.name, kTorchClass.name) == 0);
+    const Shares ts = SharesOf(t);
+    bool blows = ts.on && ts.blow;
+    for (int i = 0; i < tsv::swing::kPoints; ++i) blows = blows && ts.blunt[i] && Near(ts.cut[i], 0.5f, 1e-6f);
+    Check("torch: every hit a blow at its share", blows);
+    const cl::Collider tc = cl::ColliderOf(t.def);
+    Check("torch: a wooden blade on the layer, a sword's recoil", tc.build == cl::Build::Blade &&
+                                                                      tc.material == cl::Material::Wood &&
+                                                                      tc.haft == cl::Material::Wood &&
+                                                                      cl::RecoilClass(tc) == tsv::recoil::Weapon::Sword &&
+                                                                      cl::SparkSurface(tc.material) == cl::kSurfaceWood);
+    // A sword still has an edge (no blunt shares), and the swords' layer stays the katana's steel.
+    Check("saber: no blows", !SharesOf(Make(8, -18.0f, 82.0f)).on);
+    // A gear katana rides only on a sword: never on a dagger or a torch.
+    Check("gear: the two-word gate takes hook swords, not daggers or torches",
+          Takeable(44, false) && !Takeable(46, true) && !Takeable(54, true));
+    // The enemy_weapons.txt gate: take takes them all.
+    const auto all = tsv::enemyweapons::ParseSwitch(true, "take");
+    Check("gate: take takes the remaining types", Takeable(44, all) && Takeable(45, all) && Takeable(46, all) &&
+                                                      Takeable(47, all) && Takeable(54, all));
+}
+
 int main() {
+    TestRemainingRows();
     TestTraitsAndGrip();
     TestBruteGear();
     TestInherits();

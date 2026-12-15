@@ -157,23 +157,26 @@ void TestTakeable() {
     for (const auto& c : tsv::foreignweapon::kClasses)
         kinds = kinds &&
                 (Is(c.type, Kind::Sword) || Is(c.type, Kind::Pole) || Is(c.type, Kind::Heavy) ||
-                 Is(c.type, Kind::Shield)) &&
+                 Is(c.type, Kind::Shield) || Is(c.type, Kind::Dagger) || Is(c.type, Kind::Torch)) &&
                 EnemyHolds(c.type);
-    Check("take: every takeable class is an enemy's sword, pole, heavy weapon or shield", kinds);
+    Check("take: every takeable class is an enemy's sword, pole, heavy weapon, shield, dagger or torch", kinds);
     int n = 0, swordsOnly = 0;
     for (int type = 0; type < kCount; ++type) {
         n += Takeable(type) ? 1 : 0;
         swordsOnly += Takeable(type, false) ? 1 : 0;
     }
     Check("take: the swords 7, 8, 9, 49, the poles 15, 16, 48, 53, 59 (P1), the heavies 33, 50 and the "
-          "shields 17, 18, 56 (2026-12-12)",
-          n == 14 && Takeable(7) && Takeable(8) && Takeable(9) && Takeable(49) && Takeable(15) && Takeable(16) &&
+          "shields 17, 18, 56 (2026-12-12); the hook swords 44, 45, the dagger 46, the fire lance 47, the torch 54 "
+          "(2026-12-15)",
+          n == 19 && Takeable(44) && Takeable(45) && Takeable(46) && Takeable(47) && Takeable(54) && Takeable(7) && Takeable(8) && Takeable(9) && Takeable(49) && Takeable(15) && Takeable(16) &&
               Takeable(48) && Takeable(53) && Takeable(59) && Takeable(33) && Takeable(50) && Takeable(17) &&
               Takeable(18) && Takeable(56));
-    Check("take: nopoles keeps to the four swords", swordsOnly == 4 && Takeable(7, false) && !Takeable(16, false));
-    Check("take: not the fire lance, a dagger or a torch", !Takeable(47) && !Takeable(46) && !Takeable(54));
+    Check("take: nopoles keeps to the six swords (the hook swords too)",
+          swordsOnly == 6 && Takeable(7, false) && Takeable(44, false) && !Takeable(16, false) &&
+              !Takeable(46, false) && !Takeable(54, false));
+    Check("take: not a bow or thrown ammo", !Takeable(19) && !Takeable(20) && !Takeable(21) && !Takeable(52));
     Check("take: IsPole by the table", tsv::foreignweapon::IsPole(15) && tsv::foreignweapon::IsPole(59) &&
-                                           !tsv::foreignweapon::IsPole(8) && !tsv::foreignweapon::IsPole(47) &&
+                                           !tsv::foreignweapon::IsPole(8) && tsv::foreignweapon::IsPole(47) &&
                                            !tsv::foreignweapon::IsPole(33));
     Check("take: IsHeavy and IsShield by the table",
           tsv::foreignweapon::IsHeavy(33) && tsv::foreignweapon::IsHeavy(50) && !tsv::foreignweapon::IsHeavy(16) &&

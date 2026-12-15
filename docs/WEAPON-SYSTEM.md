@@ -854,9 +854,45 @@ set for poles and heavies), so a second hand on any taken sword did nothing.
   TWO-HAND (both hands steer it), sword, ...`.
 
 Not takeable yet (no row): hook swords 44/45, the grenadier's dagger 46, the fire lance 47, the
-torch 54.
+torch 54 (rows added the same day, below).
 
 **Tests:** foreign_weapon_selftest TestTraitsAndGrip. **Headset:** untested.
+
+## Enemy weapons: the remaining types, and the Oni's (2026-12-15)
+
+**Why (the owner):** "Research and implement the Oni weapons and the remaining weapons."
+
+**The Oni's weapons (research).** The Oni carry no weapon types of their own. The game's table of
+80 carried-thing types (`WeaponTypes.h`, read from the exe) has no kanabo, Oni bow or Oni blade;
+the exe's strings name Oni archetypes, kills, masks and attacks (`OniArrowMortar`,
+`OniShieldMolotov`, `OniAura`, `OniCharge`), never an Oni weapon. In single player the Oni are the
+game's Mongol fighters given an Oni archetype (`legends::CallOni`), so each keeps the Mongol's
+weapon, and the logs show it: an OniArcher (63) died with a saber 8 and a Mongol longbow 20, an
+OniBerserker (64) with a spear 15, an OniShieldman dropped a round shield 17 (`gear: ... dropped by
+... (oni, OniShieldman; ... his weapon type 17)`). The OniBrute keeps the brute's mace 33 (the
+kanabo class) or heavy axe 50. All of these already had rows, so the Oni's weapons drop and can be
+taken exactly as the Mongols' do. The genuine Legends kinds (`brute_oni`, `oni_berserker`) never
+get a person from the pools, so their own prefabs' weapons are not seen.
+
+**Now** (`ForeignWeapon.h kClasses`), a row for every remaining enemy-held type:
+
+| Type | Class | Hands | Hit / weight (x katana) | Collision layer |
+|---|---|---|---|---|
+| 44, 45 hook sword | `kHookSwordClass` | one | 0.9 / 1.0 | blade, steel |
+| 46 grenadier's dagger | `kDaggerClass` | one | 0.6 / 0.4 | blade, steel; its blade runs down the fist (box -37..10), so the def is turned round (`BladeLow`, `Foreign::flipped`) |
+| 47 fire lance | pole (`kPoleClass`) | two | head 0.8, thrust 1.2, haft 0.4 / 1.6 | pole, steel head on a wooden haft |
+| 54 torch | `kTorchClass` | one | 0.5, every hit a blunt blow / 0.6 | blade, wood |
+
+All default to the forward grip; the one-hand ones allow reverse. The torch sets no one alight (the
+mod has no call that does; its hits are plain blows). Bows (19, 20) and thrown ammo (21, 27, 52)
+stay untakeable. A gear katana still rides only on a sword (the two-word `Takeable`). The take's
+line now also names its collision layer: `...; collision layer blade, wood on wood`.
+
+**Not done:** the held VR bow and the kunai in the hand are still off the collision layer: neither
+is a weapon def, and each needs its own slot in the stops (`TouchSwordWorld`, `StopSwordAtBody`),
+which is a feature of its own, not a row.
+
+**Tests:** foreign_weapon_selftest TestRemainingRows. **Headset:** untested.
 
 ## Death release: every held weapon let go at once (2026-12-10)
 

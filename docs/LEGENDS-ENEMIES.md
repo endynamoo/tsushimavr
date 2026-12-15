@@ -384,6 +384,15 @@ tint or smoke on the body (no Oni particle system is in the story prefabs' table
 The shipped `oni.txt` is unchanged (`groups 2 size 3 every 45 near 40 far 150`), and now means
 the Oni rules. `legends_enemies.txt` must be there (it is shipped): it carries the swap.
 
+## The Oni's weapons (2026-12-15, feat/oni-weapons)
+
+The Oni keep the Mongol fighter's own weapon: no Oni weapon type exists in the game's table of 80
+(`WeaponTypes.h`; no kanabo, Oni bow or Oni blade, and no such string in the exe), and the logs show
+an OniArcher dying with a saber 8 and a Mongol longbow 20, an OniBerserker with a spear 15, an
+OniShieldman with a round shield 17. Each of these drops and can be taken as the Mongols' does
+(`ForeignWeapon.h kClasses`; the OniBrute's mace 33 is the kanabo class). Details and the rows added
+for the remaining types: [WEAPON-SYSTEM.md](WEAPON-SYSTEM.md) "the remaining types, and the Oni's".
+
 ## What the logs of 2026-12-14 showed (fix/w2-oni-collision, 2026-12-15)
 
 Eleven runs, about 40 groups claimed from the far systemic rosters (124 to 148 m from Jin, 1 to 6
