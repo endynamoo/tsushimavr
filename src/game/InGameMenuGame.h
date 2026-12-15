@@ -12,7 +12,9 @@
 namespace tsv::ingamemenu {
 
 // Reads menu_button.txt in `dir` (the game folder) once, and adds the Equipment page's place (the
-// mod's gear, read only, until the VR inventory, GameInventoryGame.cpp, puts its own page there).
+// mod's gear, read only) unless the VR inventory (GameInventoryGame.cpp) already put its own page
+// there: it never replaces it (2026-12-15: every log of 12-14/12-15 had Setup run after the VR
+// inventory's page was added, so the menu showed the read-only page with no rows).
 // XR thread, before the first XrUpdate.
 void Setup(const std::wstring& dir);
 
@@ -31,8 +33,9 @@ using RowFn = bool (*)(const std::string& id, std::string* status);
 // replaces the page of the same name (the VR inventory's Equipment page replaces the read-only
 // one). `row` may be null (a page of text). `refreshMs` > 0: while the page is shown, its content
 // is asked again that often (CurrentAsk() == Ask::Refresh), for pages that show live numbers.
-// Any thread; shown at the next opening.
-void AddPage(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs = 0);
+// `at` >= 0: a new page goes in at that place of the column (0: the top; the Inventory page),
+// else last. Any thread; shown at the next opening.
+void AddPage(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs = 0, int at = -1);
 
 // A page of that name has been added. Any thread.
 bool HasPage(const std::string& name);
