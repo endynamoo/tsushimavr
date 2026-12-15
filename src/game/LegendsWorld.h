@@ -198,17 +198,24 @@ struct Red {
     float v[3];    // a float uses v[0]
 };
 
+// 2026-12-15, the owner, after seeing it in the headset ("Awesome"): "We need to make the red
+// slightly less saturated and vibrant so it mixes with the environment more instead of looking
+// like an overlay. It's the sun turning red and shining red." So the flat parts of the first look
+// are gone: no OVERLAY_COLOR wash (the red laid over the image), no contrast change, a much milder
+// white balance (a warm sunset grade, not "white turns red"), little desaturation. The red now
+// comes from the LIGHT: SUN_COLOR (the exe: "Color of solar radiation (in space). Affects sky,
+// volfog, clouds, and directional light.") turns a blood-orange sunset red and its luminance stays
+// near the game's (its red channel raised as green and blue fall), the air's Rayleigh colour and the
+// haze's albedo follow it, and the clouds open a little so the sun shines through. Every colour is
+// then pulled toward its own grey by `saturation` (SaturatedColour), 0.75 shipped.
 inline constexpr Red kRedPreset[] = {
-    {283, Op::To, kRgb, {1.0f, 0.55f, 0.45f}},        // WHITE_BALANCE: white turns warm red
-    {44, Op::To, kRgb, {0.55f, 0.04f, 0.03f}},        // OVERLAY_COLOR: the red wash
-    {45, Op::AtLeast, kFloat, {0.15f}},               // OVERLAY_OPACITY
-    {37, Op::AtLeast, kFloat, {0.35f}},               // DESATURATION: drained greens
-    {41, Op::Times, kFloat, {1.10f}},                 // CONTRAST_LOW: a little more (1.12 -> 1.23)
-    {9, Op::Add, kFloat, {2.0f}},                     // VOLFOG_SCATTERING: haze in the distance
-    {14, Op::Times, kRgb, {1.0f, 0.60f, 0.50f}},      // VOLFOG_ALBEDO: the haze itself red
-    {21, Op::To, kRgb, {1.0f, 0.40f, 0.30f}},         // VOLFOG_RAYLEIGH_COLOR: red, not blue air
-    {200, Op::Times, kRgb, {1.0f, 0.47f, 0.32f}},     // SUN_COLOR: a red sun (sky, fog, clouds)
-    {244, Op::AtLeast, kFloat, {0.35f}},              // CLOUD_DENSITY: a heavier sky
+    {283, Op::To, kRgb, {1.0f, 0.80f, 0.66f}},        // WHITE_BALANCE: a warm sunset grade
+    {37, Op::AtLeast, kFloat, {0.15f}},               // DESATURATION: the greens a little drained
+    {9, Op::Add, kFloat, {1.5f}},                     // VOLFOG_SCATTERING: haze to carry the light
+    {14, Op::Times, kRgb, {1.0f, 0.70f, 0.55f}},      // VOLFOG_ALBEDO: the haze lit red
+    {21, Op::To, kRgb, {1.0f, 0.50f, 0.32f}},         // VOLFOG_RAYLEIGH_COLOR: blood-orange air
+    {200, Op::Times, kRgb, {1.10f, 0.62f, 0.42f}},    // SUN_COLOR: the sun itself turns red
+    {244, Op::AtLeast, kFloat, {0.20f}},              // CLOUD_DENSITY: some sky, the sun through
 };
 inline constexpr int kRedPresetCount = static_cast<int>(sizeof(kRedPreset) / sizeof(kRedPreset[0]));
 
@@ -230,6 +237,15 @@ inline float Target(Op op, float game, float value) {
         case Op::Times: return game * value;
     }
     return game;
+}
+
+// A colour pulled toward its own grey (Rec. 709 luma) by `saturation` (1: as given, 0: grey of
+// the same luminance), so a softer red keeps the scene's brightness.
+inline void SaturatedColour(float v[3], float saturation) {
+    if (!(saturation >= 0.0f)) saturation = 0.0f;
+    if (saturation > 1.0f) saturation = 1.0f;
+    const float luma = 0.2126f * v[0] + 0.7152f * v[1] + 0.0722f * v[2];
+    for (int c = 0; c < 3; ++c) v[c] = luma + (v[c] - luma) * saturation;
 }
 
 // One entry of the look written into `set` at weight w. False (and nothing written) when the
@@ -409,6 +425,8 @@ struct Ease {
 //   camp <m>        an occupied camp with a live Oni within this of it is Oni-held (120; 10..1000)
 //   camps           any occupied camp, Oni in it or not (the first prototype's; a test word)
 //   strength <x>    the whole look's weight at most (0.7 since 2026-12-09, was 1; 0..1)
+//   saturation <x>  the preset's colours toward their grey: 1 as written, 0 grey (0.75 since
+//                   2026-12-15, the owner: "slightly less saturated and vibrant"; 0..1)
 //   ease <s>        seconds to fade in or out (2; 0..30)
 //   fall <s>        seconds to fade out when the last live Oni near is down (0.5; 0..30)
 //   everywhere      ignore the camps: the red is everywhere (for a first look)
@@ -435,6 +453,7 @@ struct Settings {
     float nearM = 80.0f;
     float farM = 250.0f;
     float strength = 0.7f;   // the owner, 2026-12-09: "lighten the red by 30%"
+    float saturation = 0.75f;  // the owner, 2026-12-15: "slightly less saturated and vibrant"
     uint32_t easeMs = 2000;
     uint32_t fallMs = 500;
     bool everywhere = false;
@@ -446,6 +465,7 @@ struct Settings {
 inline bool Same(const Settings& a, const Settings& b) {
     if (!(a.on == b.on && a.probe == b.probe && a.probeMs == b.probeMs && a.red == b.red &&
           a.nearM == b.nearM && a.farM == b.farM && a.strength == b.strength &&
+          a.saturation == b.saturation &&
           a.easeMs == b.easeMs && a.fallMs == b.fallMs && a.everywhere == b.everywhere && a.camps == b.camps &&
           a.campRadiusM == b.campRadiusM &&
           a.overrides.size() == b.overrides.size()))
@@ -561,7 +581,7 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
                 s.strength = static_cast<float>(detail::Clamp(x, 0.0, 1.0));
             }
         } else if ((w == "near" || w == "far" || w == "strength" || w == "ease" || w == "camp" ||
-                    w == "fall") &&
+                    w == "fall" || w == "saturation") &&
                    i + 1 < n &&
                    detail::Seconds(list[i + 1], &x)) {
             ++i;
@@ -571,6 +591,7 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
                 farGiven = true;
             }
             if (w == "strength") s.strength = static_cast<float>(detail::Clamp(x, 0.0, 1.0));
+            if (w == "saturation") s.saturation = static_cast<float>(detail::Clamp(x, 0.0, 1.0));
             if (w == "ease") s.easeMs = static_cast<uint32_t>(detail::Clamp(x * 1000.0, 0.0, 30000.0));
             if (w == "fall") s.fallMs = static_cast<uint32_t>(detail::Clamp(x * 1000.0, 0.0, 30000.0));
             if (w == "camp") s.campRadiusM = static_cast<float>(detail::Clamp(x, 10.0, 1000.0));
@@ -619,12 +640,17 @@ inline Settings Parse(bool exists, const std::string& text, int* bad = nullptr) 
     return s;
 }
 
-// The look as written: the preset with the file's overrides. An override is `To` its values (a
+// The look as written: the preset (its colours at the file's `saturation`) with the file's
+// overrides, which are taken as given. An override is `To` its values (a
 // colour given one value gets it in all three); its type is the preset's for that parameter, or
 // else rgb for three values and whichever the entry is (float or rgb) for one.
 inline std::vector<Red> Recipe(const Settings& s) {
     std::vector<Red> out;
-    for (int i = 0; i < kRedPresetCount; ++i) out.push_back(kRedPreset[i]);
+    for (int i = 0; i < kRedPresetCount; ++i) {
+        Red r = kRedPreset[i];
+        if (r.type == kRgb) SaturatedColour(r.v, s.saturation);
+        out.push_back(r);
+    }
     for (const Override& o : s.overrides) {
         int32_t type = o.n == 3 ? kRgb : -1;
         size_t found = out.size();
