@@ -18,6 +18,7 @@
 #include "game/OccupationGame.h"
 #include "game/Raids.h"
 #include "game/RoomMove.h"
+#include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/Territory.h"
 #include "game/QuestsGame.h"
@@ -152,10 +153,15 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
                 g_signalSaid = true;
                 break;
             }
-            const uintptr_t made = smokeatpoint::Spawn(s.smokeAmmo, a.pos, 250.0f, 0.5f, "a raid's signal");
+            // A far signal: a column of silent smoke bombs (SmokeAtPointGame.h SignalColumn), or the
+            // one ammo `smoke_ammo` names when it is not the smoke bomb.
+            const int made = s.smokeAmmo == smokeatpoint::kAmmoSmoke
+                                 ? smokeatpoint::SignalColumn(a.pos, 1, "a raid's far signal")
+                                 : (smokeatpoint::Spawn(s.smokeAmmo, a.pos, 250.0f, 0.5f, "a raid's signal") ? 1 : 0);
             if (!g_signalSaid) {
-                Say("raids: " + a.name + " signal: smoke column " + (made ? "made" : "NOT made") +
-                    " (again every 8 s while Jin is within " + Meters(s.smokeRangeM) + ")");
+                Say("raids: " + a.name + " signal: smoke column " + (made ? "made" : "NOT made") + " (" +
+                    std::to_string(made) + " bomb(s), silent; again every 20 s while Jin is " +
+                    Meters(s.smokeNearM) + " to " + Meters(s.smokeRangeM) + " away, never nearer)");
             }
             g_signalSaid = true;
             break;

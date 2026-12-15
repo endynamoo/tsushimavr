@@ -329,7 +329,7 @@ stay dead. Towns are never retaken on the map; at level ≥ 1 their `_occupied` 
 
 `off`; `probe` (log what would happen, request and spawn nothing); `no_restore`; `no_fortify`;
 `no_death` (a death does not fail an attempt); `people <s>` (60); `shops <min>` (10, or `shops load`);
-`grow <n1> <n2> <n3>` (2 4 6); `oni <n2> <n3>` (1 2); `alarm <m>` (60); `smoke <m>` (800);
+`grow <n1> <n2> <n3>` (2 4 6); `oni <n2> <n3>` (1 2); `alarm <m>` (60); `smoke <m>` / `smoke_far <m>` (800), `smoke_near <m>` (120), `smoke_every <s>` (25), `no_smoke`;
 `max <level>` (3); `dead <n>` (10; level 3's battlefield dead), `no_dead`; `allow_original_save`. Listed in the launcher's development list and the
 uninstaller, like the other switches.
 
@@ -350,8 +350,9 @@ uninstaller, like the other switches.
    (Oni by `oni[level]`), out of view; raise its encounters' alarm at `alarm` m for level ≥ 2; the
    level-3 wave through the fortress counter's code. Towns: pass the level to overrun's garrison size.
    Selftest for the table and the once-per-visit rule.
-4. **Signals** (2 h). Level ≥ 1: `smokeatpoint::Spawn` at the place's centre every 8 s within `smoke`
-   m (the raid code's pattern). Level ≥ 2: the place's Mongol ambient on (the town table's `_occupied`
+4. **Signals** (2 h). Level ≥ 1: a far signal at the place's centre (2026-12-15: a column of 3 to 5
+   silent smoke bombs, `smokeatpoint::SignalColumn`, every `smoke_every` s while the onryō is between
+   `smoke_near` and `smoke` m; never nearer, so no bomb pops beside the player; docs/EFFECTS.md). Level ≥ 2: the place's Mongol ambient on (the town table's `_occupied`
    / `_mongols` / `_stronghold`), and the MongolTertiary pool cap raised while Jin is within 500 m,
    put back when he leaves (overrun's pool-cap writer).
 5. **Camp restore** (3 h). On Freed for a camp: request its liberation Complete (2) if it is not;

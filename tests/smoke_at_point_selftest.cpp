@@ -404,6 +404,28 @@ void TestVerdicts() {
     none.clock = 99999;
     Check("no trigger (not a bomb): waiting until the end", Judge(none, 1900) == Verdict::Waiting);
     Check("verdict names", std::strstr(VerdictName(Verdict::Stuck), "STUCK") != nullptr);
+    // 2026-12-15: a bomb seen started, now off the list with its started bit cleared: it went off
+    // (the log's "NOT STARTED" at 1 s for the fortress signal), not a leak.
+    Reading off;
+    off.read = true;
+    off.sameClass = true;
+    off.flags = 0;
+    off.slot = -1;
+    off.trigger = 165077;
+    off.clock = 165783;
+    Check("never seen started: still not started", Judge(off, 1000) == Verdict::NotStarted);
+    off.seenStarted = true;
+    Check("seen started, retired after its trigger: gone (set off)", Judge(off, 1000) == Verdict::Gone);
+    Check("gone says retired", std::strstr(VerdictName(Verdict::Gone), "retired") != nullptr);
+}
+
+void TestSignalColumn() {
+    Check("signal: 3, 4, 5 bombs by level", SignalBombs(0) == 3 && SignalBombs(1) == 3 && SignalBombs(2) == 4 &&
+                                                SignalBombs(3) == 5 && SignalBombs(9) == 5);
+    Check("signal: never past the most", SignalBombs(3) <= kSignalMostBombs);
+    Check("signal: 2.5 m, then 5.5 m apart", SignalLift(0) == 250.0f && SignalLift(1) == 800.0f &&
+                                                 SignalLift(4) == 2450.0f);
+    Check("signal: muted long enough for the pop and the hiss", kMuteMs >= 3000);
 }
 
 // --- The game's exe -----------------------------------------------------------------------------
@@ -517,6 +539,7 @@ int main(int argc, char** argv) {
     TestThrow();
     TestPlan();
     TestVerdicts();
+    TestSignalColumn();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {
         const char* env = std::getenv("TSUSHIMAVR_GAME_EXE");

@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -44,9 +45,10 @@ struct Made {
     uint64_t at = 0;
     int ammo = -1;
     bool early = false;  // the 0.25 s line was written
+    bool seenStarted = false;  // started on the update list at the spawn or a later reading
     const char* label = "smoke at a point";  // the log's: Kage-Kubi's smoke, or a gadget throw
 };
-constexpr int kMostWatched = 4;
+constexpr int kMostWatched = 12;  // a signal column is up to 5 at once
 constexpr uint64_t kEarlyMs = 250;
 constexpr uint64_t kWatchMostMs = 2000;
 std::mutex g_lock;
@@ -206,6 +208,7 @@ Reading ReadMade(const Made& m) {
     r.read = ReadValue(m.object, &vtable) && ReadValue(m.object + kFlagsAt, &r.flags) &&
              ReadValue(m.object + kListSlotAt, &r.slot);
     r.sameClass = r.read && vtable == m.vtable;
+    r.seenStarted = m.seenStarted;
     if (g_found.prime) {
         ReadValue(m.object + g_found.triggerAt, &r.trigger);
     }
@@ -230,7 +233,7 @@ void LogMade(const Made& m, const Reading& r, uint64_t since, Verdict v) {
 }
 
 // A made ammo, watched for the log (Watch).
-void Keep(uintptr_t object, uintptr_t vtable, int ammo, const char* label) {
+void Keep(uintptr_t object, uintptr_t vtable, int ammo, const char* label, bool started = false) {
     std::lock_guard lock(g_lock);
     int slot = 0;
     for (int i = 0; i < kMostWatched; ++i) {
@@ -240,7 +243,7 @@ void Keep(uintptr_t object, uintptr_t vtable, int ammo, const char* label) {
         }
         if (g_made[i].at < g_made[slot].at) slot = i;  // full: the oldest goes
     }
-    g_made[slot] = Made{object, vtable, GetTickCount64(), ammo, false, label};
+    g_made[slot] = Made{object, vtable, GetTickCount64(), ammo, false, started, label};
 }
 
 // The direct throw's parts (SmokeAtPoint.h "Thrown from the hand"): each at its place, else by
@@ -359,7 +362,33 @@ bool Ready(bool* fused) {
     return spawn;
 }
 
-uintptr_t Spawn(int ammo, const float place[3], float lift, float fuse, const char* why) {
+// Silent bombs (SmokeAtPoint.h kMuteMs): written on the game's thread, read by the audio hook.
+constexpr int kMostMuted = 16;
+std::atomic<uint64_t> g_muteOwner[kMostMuted] = {};
+std::atomic<uint64_t> g_muteUntil[kMostMuted] = {};
+std::atomic<uint32_t> g_muteDrops{0};
+
+void MuteKeep(uintptr_t object) {
+    const uint64_t now = GetTickCount64();
+    int pick = 0;
+    uint64_t oldest = ~0ull;
+    for (int i = 0; i < kMostMuted; ++i) {
+        const uint64_t until = g_muteUntil[i].load(std::memory_order_relaxed);
+        if (until <= now) {
+            pick = i;
+            break;
+        }
+        if (until < oldest) {
+            oldest = until;
+            pick = i;
+        }
+    }
+    g_muteUntil[pick].store(0, std::memory_order_relaxed);
+    g_muteOwner[pick].store(object, std::memory_order_relaxed);
+    g_muteUntil[pick].store(now + kMuteMs, std::memory_order_release);
+}
+
+uintptr_t Spawn(int ammo, const float place[3], float lift, float fuse, const char* why, bool silent) {
     const SpawnFn spawn = g_spawn.load(std::memory_order_relaxed);
     if (!spawn || g_broken.load(std::memory_order_relaxed)) {
         return 0;
@@ -423,8 +452,35 @@ uintptr_t Spawn(int ammo, const float place[3], float lift, float fuse, const ch
         ClassName(classId), classId, fused, trigger, clock,
         trigger != kNoTrigger ? (trigger - clock) / kTicksPerSecond : 0.0,
         (flags & kStartedBit) ? "yes" : "not yet", kPrefabAt, prefab ? "set" : "EMPTY");
-    Keep(object, vtable, ammo, "smoke at a point");
+    if (silent) MuteKeep(object);
+    Keep(object, vtable, ammo, silent ? "smoke at a point (silent)" : "smoke at a point",
+         (flags & kStartedBit) != 0);
     return object;
+}
+
+bool Muted(uint64_t owner) {
+    if (!owner) return false;
+    const uint64_t now = GetTickCount64();
+    for (int i = 0; i < kMostMuted; ++i) {
+        if (g_muteOwner[i].load(std::memory_order_relaxed) == owner &&
+            now < g_muteUntil[i].load(std::memory_order_acquire)) {
+            g_muteDrops.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+    }
+    return false;
+}
+
+uint32_t MutedDrops() { return g_muteDrops.load(std::memory_order_relaxed); }
+
+int SignalColumn(const float place[3], int level, const char* why) {
+    if (!Ready()) return 0;
+    int made = 0;
+    const int bombs = std::min(SignalBombs(level), kSignalMostBombs);
+    for (int k = 0; k < bombs; ++k) {
+        if (Spawn(kAmmoSmoke, place, SignalLift(k), 0.5f, why, true)) ++made;
+    }
+    return made;
 }
 
 void Watch() {
@@ -435,6 +491,7 @@ void Watch() {
         const uint64_t since = now - m.at;
         if (since < kEarlyMs) continue;
         const Reading r = ReadMade(m);
+        if (r.read && r.sameClass && (r.flags & kStartedBit) && r.slot >= 0) m.seenStarted = true;
         const Verdict v = Judge(r, since);
         if (v != Verdict::Waiting || since >= kWatchMostMs) {
             LogMade(m, r, since, v);
@@ -586,7 +643,7 @@ ThrowMade Throw(const ThrowAsk& ask) {
     uint8_t flag = 0, flags = 0;
     made.launched = ReadValue(object + kLaunchedAt, &flag) && flag != 0;
     made.started = ReadValue(object + kFlagsAt, &flags) && (flags & kStartedBit) != 0;
-    Keep(object, vtable, ask.ammo, ask.label ? ask.label : "gadget throw");
+    Keep(object, vtable, ask.ammo, ask.label ? ask.label : "gadget throw", made.started);
     return made;
 }
 

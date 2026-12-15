@@ -48,7 +48,12 @@
 //   no_dead             no battlefield dead (the same as `dead 0`)
 //   range <m>           the ladder applies once the onryō is this near (300: a camp's whole area; 50..1000)
 //   alarm <m>           level 2's alarm distance (60; 10..300)
-//   smoke <m>           the smoke column while the onryō is this near (800; 100..3000)
+//   smoke <m>           the far signal smoke column while the onryō is this near (800; 100..3000);
+//                       `smoke_far <m>` the same
+//   smoke_near <m>      and no nearer than this (120; 0..500): a signal is for seeing from afar,
+//                       never a bomb popping beside the onryō
+//   smoke_every <s>     made again this often while in that band (25; 10..120)
+//   no_smoke            no signal smoke column
 //   pool <m>            level 2's pool cap raised this near (500; 0 never; ..3000)
 //   pool_add <n>        by this much (2; 0..8)
 //   max <level>         the highest level (3; 0..3)
@@ -167,7 +172,10 @@ struct Settings {
     bool deadOn = true;    // no_dead clears it
     float rangeM = 300.0f;
     float alarmM = 60.0f;
-    float smokeM = 800.0f;
+    float smokeM = 800.0f;      // the signal's far edge
+    float smokeNearM = 120.0f;  // and its near edge
+    float smokeEveryS = 25.0f;
+    bool smokeOn = true;        // no_smoke clears it
     float poolM = 500.0f;
     int poolAdd = 2;
     int maxLevel = 3;
@@ -295,8 +303,14 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             take(&s.rangeM, 50, 1000);
         } else if (w == "alarm") {
             take(&s.alarmM, 10, 300);
-        } else if (w == "smoke") {
+        } else if (w == "smoke" || w == "smoke_far") {
             take(&s.smokeM, 100, 3000);
+        } else if (w == "smoke_near") {
+            take(&s.smokeNearM, 0, 500);
+        } else if (w == "smoke_every") {
+            take(&s.smokeEveryS, 10, 120);
+        } else if (w == "no_smoke") {
+            s.smokeOn = false;
         } else if (w == "pool") {
             take(&s.poolM, 0, 3000);
         } else if (w == "pool_add") {
@@ -341,21 +355,26 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
 
 inline std::string Describe(const Settings& s) {
     if (!s.on) return "off";
-    char b[512];
+    char b[640];
+    char smoke[96] = "no signal smoke (no_smoke)";
+    if (s.smokeOn) {
+        std::snprintf(smoke, sizeof(smoke), "signal smoke %.0f..%.0f m every %.0f s", s.smokeNearM, s.smokeM,
+                      s.smokeEveryS);
+    }
     std::string towns;
     for (int i = 0; i < kTownCount; ++i) {
         if (s.TownOn(i)) towns += std::string(towns.empty() ? "" : ", ") + kTowns[i].name;
     }
     std::snprintf(b, sizeof(b),
                   "on%s: restore %s (people after %.0f s, shops %s; towns: %s%s); fortify %s (max %d; grow %d/%d/%d, "
-                  "Oni %d/%d, wave %d, battlefield dead %d; range %.0f m, alarm %.0f m, smoke %.0f m, pools +%d within %.0f m); a death "
+                  "Oni %d/%d, wave %d, battlefield dead %d; range %.0f m, alarm %.0f m, %s, pools +%d within %.0f m); a death "
                   "%s%s%s",
                   s.probe ? " (probe: logged only)" : "", s.restore ? "on" : "off (no_restore)", s.peopleS,
                   s.shopsLoadOnly ? "at the next load" : ("at the next load or after " +
                                                            std::to_string(static_cast<int>(s.shopsMin)) + " min").c_str(),
                   towns.empty() ? "none" : towns.c_str(), s.cleared ? "" : ", no_cleared",
                   s.fortify ? "on" : "off (no_fortify)", s.maxLevel, s.grow[1], s.grow[2], s.grow[3], s.oni[2],
-                  s.oni[3], s.wave, s.deadOn ? s.dead : 0, s.rangeM, s.alarmM, s.smokeM, s.poolAdd, s.poolM,
+                  s.oni[3], s.wave, s.deadOn ? s.dead : 0, s.rangeM, s.alarmM, smoke, s.poolAdd, s.poolM,
                   s.death ? "fails an attempt" : "fails nothing (no_death)",
                   s.allowOriginalSave ? "; the game's own save allowed" : "",
                   s.dev ? "; dev: the testing words and the war table's test rows run" : "");
@@ -437,11 +456,15 @@ inline bool WaveDue(const Visit& v, int level, int aliveNow, int wave) {
     return level >= 3 && wave > 0 && !v.waveSent && v.maxAlive >= 4 && aliveNow * 4 <= v.maxAlive;
 }
 
-// The smoke column: level 1+, within `smokeM`, every 8 s.
-inline constexpr uint64_t kSmokeEveryMs = 8000;
-inline bool SmokeDue(Visit& v, int level, float distM, float smokeM, uint64_t nowMs) {
-    if (level < 1 || distM > smokeM || nowMs < v.nextSmokeMs) return false;
-    v.nextSmokeMs = nowMs + kSmokeEveryMs;
+// The signal smoke column (2026-12-15): level 1+, the onryō between `smoke_near` and `smoke` m
+// away (a signal is for seeing from afar: never made beside the onryō, and near it the clock waits),
+// every `smoke_every` s.
+inline bool SmokeInBand(const Settings& s, float distM) {
+    return s.smokeOn && distM >= s.smokeNearM && distM <= s.smokeM;
+}
+inline bool SmokeDue(Visit& v, const Settings& s, int level, float distM, uint64_t nowMs) {
+    if (level < 1 || !SmokeInBand(s, distM) || nowMs < v.nextSmokeMs) return false;
+    v.nextSmokeMs = nowMs + static_cast<uint64_t>(s.smokeEveryS * 1000.0f);
     return true;
 }
 

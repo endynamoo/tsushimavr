@@ -175,3 +175,23 @@ write failures, the count comparison after a load, every refusal.
    lay: it is back on the belt.
 4. Load an old save (from before this build): `NO record ... the game's own gear`: both on him.
 5. `probe` in equipment.txt: the same logs, nothing changes.
+
+## Who asked for each save (2026-12-15)
+
+The owner's log of 2026-12-15 showed `auto.sav` written every 2 to 5 s for 80 s (13:35:12 to
+13:36:29, 27 saves) while the world map was open; no mod line (fortress_react, territory, overrun,
+quests) ran in that window, and the game's own autosaves before it came 20 to 60 s apart, each
+with the SaveNotification screen. The trigger is not in the log, so it is logged now.
+
+The game's autosave request is `+0x525AB0(flow, reason bits, flag)` [static]: AutoSaveGameState's
+native (`+0xD08F40` -> `+0x987250` -> `+0x525AA0`, flag 1), about 50 callers in the flow's own code
+(`+0x518xxx` to `+0x530xxx`) and four others (`+0x6C5AD3`, `+0x6CA4F1`, `+0x7EFB65`, `+0xB5EA1B`).
+It ORs the reason into the queued request of kind 0 (`+0x523630`) when the flow allows saves
+(`+0x91318`). `EquipmentGame.cpp` hooks it read only (its bytes checked) and notes each caller's
+return address; every slot write then logs:
+
+`equipment: the game wrote auto.sav: 2310 ms after the last; asked by +0x52C5DE (reason 0x02) x3,
+120 ms before, ...` or `NO autosave request seen since the last save (another path)`.
+
+The next burst names its callers; a caller in the mod's own call chain (a task-graph write) or the
+game's menu code then says which to fix.

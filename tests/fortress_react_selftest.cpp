@@ -160,10 +160,26 @@ void TestLadder() {
     Check("wave: not for a garrison under 4", !WaveDue(few, 3, 0, 4));
 
     Visit sm;
-    Check("smoke: level 1 near", SmokeDue(sm, 1, 500, 800, 1000));
-    Check("smoke: every 8 s", !SmokeDue(sm, 1, 500, 800, 5000) && SmokeDue(sm, 1, 500, 800, 9000));
-    Check("smoke: not far", !SmokeDue(sm, 1, 900, 800, 30000));
-    Check("smoke: not level 0", !SmokeDue(sm, 0, 100, 800, 60000));
+    const Settings ds;
+    Check("smoke: defaults 120..800 m every 25 s", ds.smokeOn && ds.smokeNearM == 120.0f && ds.smokeM == 800.0f &&
+                                                       ds.smokeEveryS == 25.0f);
+    Check("smoke: level 1 in the band", SmokeDue(sm, ds, 1, 500, 1000));
+    Check("smoke: every 25 s", !SmokeDue(sm, ds, 1, 500, 20000) && SmokeDue(sm, ds, 1, 500, 26000));
+    Check("smoke: not far", !SmokeDue(sm, ds, 1, 900, 90000));
+    Check("smoke: never beside the onryo", !SmokeDue(sm, ds, 1, 60, 90000) && !SmokeDue(sm, ds, 3, 119, 95000));
+    Check("smoke: near leaves the clock alone, due once back out", SmokeDue(sm, ds, 1, 130, 95000));
+    Check("smoke: not level 0", !SmokeDue(sm, ds, 0, 300, 200000));
+    {
+        int bad = 0;
+        const Settings w = Parse("smoke_near 200 smoke_far 1500 smoke_every 60", true, &bad);
+        Check("smoke: words", bad == 0 && w.smokeNearM == 200.0f && w.smokeM == 1500.0f && w.smokeEveryS == 60.0f);
+        const Settings c = Parse("smoke_near 9000 smoke_every 1", true, &bad);
+        Check("smoke: words clamped", c.smokeNearM == 500.0f && c.smokeEveryS == 10.0f);
+        Visit q;
+        const Settings off = Parse("no_smoke", true, &bad);
+        Check("smoke: no_smoke", !off.smokeOn && !SmokeDue(q, off, 3, 400, 1000) &&
+                                     Describe(off).find("no_smoke") != std::string::npos);
+    }
 
     Check("pool: raised by add", RaisedCap(3, 16, 2) == 5);
     Check("pool: never past its slots", RaisedCap(15, 16, 4) == 16 && RaisedCap(16, 16, 2) == -1);

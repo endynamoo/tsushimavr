@@ -117,6 +117,11 @@ void TestRare() {
     b.Get(1, &p);
     Check("rare: the book says raided", p.state == State::Raided);
     Check("rare: the smoke at once (Jin within range)", Has(a, raids::Act::Signal));
+    Check("smoke: a far signal band 120..800 m", raids::SignalBand(s, 500) && !raids::SignalBand(s, 60) &&
+                                                     !raids::SignalBand(s, 900));
+    const raids::Settings n = raids::Parse("smoke_near 300", true);
+    Check("smoke: smoke_near", n.smokeNearM == 300.0f && !raids::SignalBand(n, 250) && raids::SignalBand(n, 350));
+    Check("smoke: again every 20 s", raids::Director::kSignalEveryMs == 20000);
 }
 
 void TestPickRules() {
