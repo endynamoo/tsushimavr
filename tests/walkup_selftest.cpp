@@ -5,6 +5,7 @@
 //
 //   build\bin\walkup_selftest.exe
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -208,7 +209,7 @@ void TestConfig() {
     Check("config: notable: no row", RowOf(off, 0x988D64CD572740B8ull) == -1);
     Check("config: gestures of a row", GesturesFor(c, 0x988D64CD572740B8ull) == (kPray | kGrab));
     Check("config: gestures of an unknown prompt: all", GesturesFor(c, 0x42) == kAllGestures);
-    char text[600];
+    char text[900];
     Describe(c, text, sizeof(text));
     Check("config: described", std::strstr(text, "BAMBOO REPEAT") != nullptr);
     bool keys = true;
@@ -288,6 +289,137 @@ void TestRepeat() {
                                                      !GuardWrites(2.0f, 1.0f));
 }
 
+void TestRealCut() {
+    // The tilt: level, straight down, 45 degrees.
+    const float level[3] = {0.5f, 0.0f, 0.0f}, down[3] = {0.0f, -0.6f, 0.0f}, diag[3] = {0.4f, -0.4f, 0.0f};
+    Check("real cut: tilt level 0", std::fabs(CutTilt(level)) < 0.5f);
+    Check("real cut: tilt straight down 90", std::fabs(CutTilt(down) - 90.0f) < 0.5f);
+    Check("real cut: tilt diagonal 45", std::fabs(CutTilt(diag) - 45.0f) < 0.5f);
+    // The verdicts.
+    CutOut c;
+    c.strike = Strike::X;
+    c.speed = 3.8f;  // the 12:02:02 log's cut
+    c.path = 0.21f;
+    Check("real cut: 3.8 m/s across is clean", JudgeCut(c, kBambooSpeed) == CutVerdict::Clean);
+    c.speed = 2.0f;
+    Check("real cut: 2.0 m/s is too slow", JudgeCut(c, kBambooSpeed) == CutVerdict::TooSlow);
+    c.speed = 5.0f;
+    c.strike = Strike::LB;
+    Check("real cut: a thrust is no cut", JudgeCut(c, kBambooSpeed) == CutVerdict::Thrust);
+    CutOut s;
+    s.tooShort = true;
+    s.speed = 3.0f;
+    Check("real cut: a fast flick is too short", JudgeCut(s, kBambooSpeed) == CutVerdict::TooShort);
+    s.speed = 2.0f;
+    Check("real cut: a slow flick is nothing", JudgeCut(s, kBambooSpeed) == CutVerdict::None);
+    Check("real cut: no cut", JudgeCut(CutOut{}, kBambooSpeed) == CutVerdict::None);
+    // The detector gives the short flick and the cut's ends.
+    CutDetector d;
+    float hand[3] = {0.0f, 1.0f, -0.4f};
+    uint64_t t = 1000;
+    d.Update(t, hand, true, true, 0.0f, -1.0f);
+    bool flick = false;
+    for (int i = 0; i < 4; ++i) {
+        t += 10;
+        hand[0] += i < 3 ? 0.03f : 0.0f;
+        flick = flick || d.Update(t, hand, true, true, 0.0f, -1.0f).tooShort;
+    }
+    Check("real cut: the detector says a flick was short", flick);
+    t += 500;
+    d.Update(t, hand, true, true, 0.0f, -1.0f);
+    CutOut out;
+    for (int i = 0; i < 22 && out.strike == Strike::None; ++i) {
+        t += 10;
+        if (i < 20) {
+            hand[0] += 0.03f;
+            hand[1] -= 0.03f;
+        }
+        out = d.Update(t, hand, true, true, 0.0f, -1.0f);
+    }
+    Check("real cut: a diagonal cut ends with its ends", out.strike != Strike::None && !out.tooShort &&
+                                                          out.from[1] > out.to[1] + 0.5f);
+
+    // The sheathe gate: the 11:50:30 start (the sword out before, read as stored 168 ms in) does
+    // not leave; a sheathe after the katana was seen drawn does.
+    SheatheGate g;
+    g.Begin(10000);
+    Check("sheathe: the start's 'stored' is no exit", !g.Update(10168, true, false, true));
+    Check("sheathe: not known is nothing", !g.Update(12000, false, false, true));
+    Check("sheathe: sheathed at the start, still sheathed: no exit", !g.Update(12100, true, false, true));
+    Check("sheathe: drawn during it", !g.Update(12500, true, true, false) && g.Drawn());
+    Check("sheathe: then put away: exit, once", g.Update(13000, true, false, true) &&
+                                                   !g.Update(13010, true, false, true));
+    SheatheGate early;
+    early.Begin(0);
+    early.Update(100, true, true, false);  // drawn in the grace
+    Check("sheathe: drawn only in the grace is not seen", !early.Update(1600, true, false, true));
+
+    // The run: three clean cuts, the exit, then Complete when the reads stop.
+    BambooRun r;
+    RunStep st = r.Update(0, true, false, false, 3);
+    Check("run: began", st.began && !st.exit && r.Now() == BambooRun::State::Playing);
+    r.Update(100, true, true, false, 3);
+    st = r.Update(200, true, true, false, 3);
+    Check("run: two cuts, still playing", !st.exit && r.Cuts() == 2);
+    st = r.Update(300, true, true, false, 3);
+    Check("run: the third cut: the exit", st.exit && st.done && !st.complete);
+    st = r.Update(400, true, true, false, 3);
+    Check("run: no second exit", !st.exit && !st.complete);
+    st = r.Update(1900, false, false, false, 3);
+    Check("run: the reads stop: Complete, ended", st.complete && st.ended && r.Now() == BambooRun::State::Idle);
+    st = r.Update(2000, false, false, false, 3);
+    Check("run: nothing after", !st.complete && !st.ended && !st.began);
+    // The exit unread: Complete after kExitWaitMs while the reads go on.
+    BambooRun u;
+    u.Update(0, true, false, false, 1);
+    st = u.Update(10, true, true, false, 1);
+    Check("run: one cut needed", st.exit && st.done);
+    Check("run: still read: wait", !u.Update(10 + kExitWaitMs - 1, true, false, false, 1).complete);
+    Check("run: still read after the wait: Complete", u.Update(10 + kExitWaitMs, true, false, false, 1).complete);
+    // Left by a sheathe: the exit, never Complete.
+    BambooRun l;
+    l.Update(0, true, false, false, 3);
+    l.Update(10, true, true, false, 3);
+    st = l.Update(20, true, false, true, 3);
+    Check("run: a sheathe leaves", st.exit && st.left && !st.done);
+    st = l.Update(2000, false, false, false, 3);
+    Check("run: left: no Complete", st.ended && !st.complete);
+    // A new strike starts afresh.
+    st = l.Update(5000, true, false, false, 3);
+    Check("run: a new strike", st.began && l.Cuts() == 0);
+
+    // The stand to complete.
+    Stand stands[2];
+    stands[0].kind = kBambooKind;
+    stands[0].placed = true;
+    stands[0].pos[0] = 300.0f;
+    stands[0].state[0] = kRawComplete;
+    stands[0].state[1] = 3;  // Active
+    stands[1].kind = kBambooKind;
+    stands[1].placed = true;
+    stands[1].pos[0] = 3000.0f;
+    stands[1].state[0] = 2;
+    const float jin[3] = {0.0f, 0.0f, 0.0f};
+    Pick p = PickComplete(stands, 2, jin);
+    Check("complete: the near stand's Active slot", p.index == 0 && p.slot == 1);
+    stands[0].state[1] = kRawComplete;
+    Check("complete: complete already, the far one too far: none", PickComplete(stands, 2, jin).index == -1);
+
+    // The words.
+    const Config dflt = Parse(false, "");
+    Check("real cut: defaults", dflt.bambooSpeed == kBambooSpeed && dflt.bambooCuts == kBambooCuts &&
+                                     !dflt.strikes && dflt.complete);
+    const Config w = Parse(true, "bamboo_speed 3.2\nbamboo_cuts=1\nbamboo strikes\nbamboo nocomplete\n");
+    Check("real cut: words", w.bambooSpeed == 3.2f && w.bambooCuts == 1 && w.strikes && !w.complete);
+    const Config bad = Parse(true, "bamboo_speed 20 bamboo_cuts 0 bamboo_cuts 2.5 bamboo_speed x");
+    Check("real cut: out of range kept", bad.bambooSpeed == kBambooSpeed && bad.bambooCuts == kBambooCuts);
+    Check("real cut: config differs", dflt != w);
+    char text[900];
+    Describe(w, text, sizeof(text));
+    Check("real cut: described", std::strstr(text, "3.2 m/s") != nullptr &&
+                                     std::strstr(text, "nocomplete") != nullptr);
+}
+
 }  // namespace
 
 int main() {
@@ -300,6 +432,7 @@ int main() {
     TestConfig();
     TestPromptKind();
     TestRepeat();
+    TestRealCut();
     std::printf("walkup_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

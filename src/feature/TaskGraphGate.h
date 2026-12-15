@@ -36,7 +36,7 @@ inline const char* WriterName(Writer w) {
         case Writer::Fortress: return "fortress";
         case Writer::Overrun: return "overrun";
         case Writer::Occupation: return "occupation";
-        case Writer::Walkup: return "walkup (bamboo repeat)";
+        case Writer::Walkup: return "walkup (bamboo)";
         default: return "?";
     }
 }

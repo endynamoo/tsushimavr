@@ -18,7 +18,13 @@
 //      expected one), any clean cut is that one (Expected). When it reads all five, the cut's
 //      direction says which (CutDetector): A straight down, X left to right, Y right to left,
 //      B rising, LB a thrust (the doc's section 5 way 1).
-//    - Sheathing the katana while it runs answers BambooStrikeExit (99).
+//    - Sheathing the katana while it runs answers BambooStrikeExit (99) (SheatheGate: only a
+//      sheathe seen during it, after the katana was seen drawn).
+//    - Since 2026-12-15 afternoon (section 10, the owner: "a speed-based threshold ... and then you
+//      get the event reward"): no strike is answered by default. A cut faster than
+//      `bamboo_speed` is a clean cut; `bamboo_cuts` of them answer the exit, and once the script
+//      stops reading, the stand's own task is asked Complete (the task's on-Complete effects are
+//      the reward and the cut stalks). The old per-cut strikes are `bamboo strikes` (dev).
 //    - Without the hooks (bytes not as expected) or with `pad`: the pad button for kPadMs.
 // 2. The probes (section 6): every read of btnks 89..105 is counted per native and per btnk,
 //    with its caller, and logged once a second while any happen (`probe`).
@@ -40,6 +46,10 @@
 //   nobamboo            the cuts do not drive the bamboo strike
 //   bamboo direction    always the cut's direction (never the strike the game reads alone)
 //   bamboo repeat       DEV: a completed bamboo stand is offered again (see 4 above)
+//   bamboo strikes      DEV: each cut also answers a strike (the old button way)
+//   bamboo nocomplete   the cuts do not ask the stand's task Complete
+//   bamboo_speed <m/s>  a clean cut's least hand speed, 1 to 8 (2.5)
+//   bamboo_cuts <n>     clean cuts that complete a stand, 1 to 15 (3)
 //   pad                 press the pad buttons instead of answering the game's reads
 //   cut <m/s>           the hand's speed that starts a cut, 0.8 to 6 (1.8)
 //   notable             the text-id table is not used (every prompt as before)
@@ -332,10 +342,20 @@ inline Strike Classify(const float d[3], float fx, float fz) {
 
 struct CutOut {
     Strike strike = Strike::None;  // a cut ended now (its way)
+    bool tooShort = false;         // a fast move ended now, under kCutPath (strike None)
     float speed = 0.0f;            // its peak, m/s
     float path = 0.0f;             // m
     uint64_t ms = 0;
+    float from[3] = {};            // the hand where it began and ended (room metres, y up)
+    float to[3] = {};
 };
+
+// The tilt of a cut's way: 0 level, 90 straight up or down (degrees).
+inline float CutTilt(const float d[3]) {
+    const float level = std::sqrt(d[0] * d[0] + d[2] * d[2]);
+    if (!(level > 0.0f) && !(std::fabs(d[1]) > 0.0f)) return 0.0f;
+    return std::atan2(std::fabs(d[1]), level) * 57.29578f;
+}
 
 class CutDetector {
 public:
@@ -367,12 +387,18 @@ public:
                 on_ = false;
                 const float d[3] = {hand[0] - from_[0], hand[1] - from_[1], hand[2] - from_[2]};
                 const float path = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                out.speed = peak_;
+                out.path = path;
+                out.ms = now - since_;
+                for (int k = 0; k < 3; ++k) {
+                    out.from[k] = from_[k];
+                    out.to[k] = hand[k];
+                }
                 if (path >= kCutPath) {
                     out.strike = Classify(d, fx, fz);
-                    out.speed = peak_;
-                    out.path = path;
-                    out.ms = now - since_;
                     quietUntil_ = now + kCutQuietMs;
+                } else {
+                    out.tooShort = true;
                 }
             }
         }
@@ -400,6 +426,125 @@ inline Strike StrikeFor(Strike cut, Strike expected, bool directionOnly) {
     if (!directionOnly && expected != Strike::None && expected != Strike::Exit) return expected;
     return cut;
 }
+
+// --- Bamboo by a real cut (docs/WALKUP-INTERACTIONS.md section 10) -------------------------------
+
+// A clean cut: the hand's peak at least `bamboo_speed` m/s (the owner, 2026-12-15: "a speed-based
+// threshold"), a path of kCutPath or more, and a cut, not a thrust. `bamboo_cuts` of them complete
+// the stand: the minigame's exit is answered, then the stand's own task is asked Complete.
+inline constexpr float kBambooSpeed = 2.5f;     // m/s; today's one logged cut: 3.8
+inline constexpr float kBambooSpeedLeast = 1.0f;
+inline constexpr float kBambooSpeedMost = 8.0f;
+inline constexpr int kBambooCuts = 3;           // the game's first round
+inline constexpr int kBambooCutsMost = 15;      // its three rounds: 3 + 5 + 7
+inline constexpr uint64_t kSheatheGraceMs = 1500;  // the start's camera hand-over is no sheathe
+inline constexpr uint64_t kExitWaitMs = 3000;   // the exit unread this long: complete anyway
+
+enum class CutVerdict : uint8_t { None, Clean, TooSlow, TooShort, Thrust };
+inline const char* VerdictText(CutVerdict v) {
+    switch (v) {
+        case CutVerdict::None: return "no cut";
+        case CutVerdict::Clean: return "ACCEPTED: a clean cut";
+        case CutVerdict::TooSlow: return "not accepted: too slow";
+        case CutVerdict::TooShort: return "not accepted: too short (under 20 cm)";
+        case CutVerdict::Thrust: return "not accepted: a thrust, not a cut";
+    }
+    return "?";
+}
+
+// The cut that ended now (CutDetector), against `bamboo_speed`.
+inline CutVerdict JudgeCut(const CutOut& c, float least) {
+    if (c.tooShort) return c.speed >= least ? CutVerdict::TooShort : CutVerdict::None;
+    if (c.strike == Strike::None || c.strike == Strike::Exit) return CutVerdict::None;
+    if (c.strike == Strike::LB) return CutVerdict::Thrust;
+    if (!(c.speed >= least)) return CutVerdict::TooSlow;
+    return CutVerdict::Clean;
+}
+
+// Sheathing leaves the strike only when it is a sheathe DURING it: the katana seen drawn in the
+// hand (with the sword's state known) kSheatheGraceMs or more after the strike began, then seen
+// put away. A state not known is nothing (the start's camera hand-over read as "stored" before:
+// 11:50:30 log).
+class SheatheGate {
+public:
+    void Begin(uint64_t now) {
+        since_ = now;
+        drawn_ = false;
+    }
+    // Each frame of the strike: true once, when it is left by a sheathe.
+    bool Update(uint64_t now, bool known, bool inHand, bool putAway) {
+        if (!known) return false;
+        if (now < since_ + kSheatheGraceMs) return false;
+        if (inHand) {
+            drawn_ = true;
+            return false;
+        }
+        if (drawn_ && putAway) {
+            drawn_ = false;
+            return true;
+        }
+        return false;
+    }
+    bool Drawn() const { return drawn_; }
+
+private:
+    uint64_t since_ = 0;
+    bool drawn_ = false;
+};
+
+// One stand's run, each frame: the session (the script reads the strikes), a clean cut now, a
+// sheathe now. What the caller does this frame.
+struct RunStep {
+    bool began = false;     // the strike began
+    bool exit = false;      // answer BambooStrikeExit now
+    bool complete = false;  // ask the stand's task Complete now
+    bool ended = false;     // the strike is over (the reads stopped)
+    bool done = false;      // the cuts were all made (with `exit`)
+    bool left = false;      // left by a sheathe (with `exit`)
+};
+
+class BambooRun {
+public:
+    enum class State : uint8_t { Idle, Playing, Done, Left };
+
+    RunStep Update(uint64_t now, bool session, bool cleanCut, bool sheathed, int need) {
+        RunStep r;
+        if (need < 1) need = 1;
+        if (session && state_ == State::Idle) {
+            state_ = State::Playing;
+            cuts_ = 0;
+            asked_ = false;
+            r.began = true;
+        }
+        if (state_ == State::Playing && session) {
+            if (cleanCut && ++cuts_ >= need) {
+                state_ = State::Done;
+                doneAt_ = now;
+                r.exit = r.done = true;
+            } else if (!cleanCut && sheathed) {
+                state_ = State::Left;
+                r.exit = r.left = true;
+            }
+        }
+        if (state_ == State::Done && !asked_ && (!session || now >= doneAt_ + kExitWaitMs)) {
+            asked_ = true;
+            r.complete = true;
+        }
+        if (!session && state_ != State::Idle) {
+            r.ended = true;
+            state_ = State::Idle;
+        }
+        return r;
+    }
+    int Cuts() const { return cuts_; }
+    State Now() const { return state_; }
+
+private:
+    State state_ = State::Idle;
+    int cuts_ = 0;
+    bool asked_ = false;
+    uint64_t doneAt_ = 0;
+};
 
 // --- The text-id table (section 7 step 1) --------------------------------------------------------
 
@@ -470,6 +615,10 @@ struct Config {
     bool repeat = false;         // `bamboo repeat` (dev)
     bool pad = false;            // `pad`
     float cut = kCutStart;
+    float bambooSpeed = kBambooSpeed;  // `bamboo_speed <m/s>`
+    int bambooCuts = kBambooCuts;      // `bamboo_cuts <n>`
+    bool strikes = false;        // `bamboo strikes` (dev): each cut answers a strike, as before
+    bool complete = true;        // `bamboo nocomplete` clears it
     bool table = true;           // `notable` clears it
     bool activities = true;      // `noactivities` clears it
     int ids = 0;
@@ -478,7 +627,9 @@ struct Config {
 
     bool operator==(const Config& o) const {
         if (on != o.on || probe != o.probe || bamboo != o.bamboo || directionOnly != o.directionOnly ||
-            repeat != o.repeat || pad != o.pad || cut != o.cut || table != o.table ||
+            repeat != o.repeat || pad != o.pad || cut != o.cut || bambooSpeed != o.bambooSpeed ||
+            bambooCuts != o.bambooCuts || strikes != o.strikes || complete != o.complete ||
+            table != o.table ||
             activities != o.activities || ids != o.ids) {
             return false;
         }
@@ -521,6 +672,8 @@ inline Config Parse(bool exists, const std::string& text) {
                 v = Lower(v);
                 if (v == "direction") c.directionOnly = true;
                 else if (v == "repeat") c.repeat = true;
+                else if (v == "strikes") c.strikes = true;
+                else if (v == "nocomplete") c.complete = false;
                 else if (v == "expected") c.directionOnly = false;
                 else {
                     in.clear();
@@ -538,6 +691,26 @@ inline Config Parse(bool exists, const std::string& text) {
                 const float f = std::strtof(v.c_str(), &end);
                 if (end != v.c_str() && *end == '\0') {
                     if (std::isfinite(f) && f >= 0.8f && f <= 6.0f) c.cut = f;
+                } else {
+                    in.clear();
+                    in.seekg(at);
+                }
+            }
+        } else if (w == "bamboo_speed" || w == "bamboo_cuts") {
+            const std::streampos at = in.tellg();
+            std::string v;
+            char* end = nullptr;
+            if (in >> v) {
+                const float f = std::strtof(v.c_str(), &end);
+                if (end != v.c_str() && *end == '\0') {
+                    if (w == "bamboo_speed") {
+                        if (std::isfinite(f) && f >= kBambooSpeedLeast && f <= kBambooSpeedMost) {
+                            c.bambooSpeed = f;
+                        }
+                    } else if (f >= 1.0f && f <= static_cast<float>(kBambooCutsMost) &&
+                               f == std::floor(f)) {
+                        c.bambooCuts = static_cast<int>(f);
+                    }
                 } else {
                     in.clear();
                     in.seekg(at);
@@ -587,10 +760,14 @@ inline void Describe(const Config& c, char* out, size_t size) {
     int known = 0;
     for (const Row& r : kRows) known += r.text != 0 ? 1 : 0;
     std::snprintf(out, size,
-                  "ON: bamboo by cuts %s (%s, %s, a cut from %.1f m/s)%s; text-id table %s (%d "
+                  "ON: bamboo by real cuts %s (a clean cut from %.1f m/s, %d complete the stand%s; "
+                  "%s; %s, a cut from %.1f m/s)%s; text-id table %s (%d "
                   "row(s) known, %d id(s) from the file), activities by walking up %s; probe %s",
-                  c.bamboo ? "yes" : "no",
-                  c.directionOnly ? "always the cut's direction" : "the strike the game reads alone, else the direction",
+                  c.bamboo ? "yes" : "no", c.bambooSpeed, c.bambooCuts,
+                  c.complete ? ", then its task asked Complete" : ", its task NOT asked (`bamboo nocomplete`)",
+                  !c.strikes ? "no strike answered"
+                  : c.directionOnly ? "STRIKES (dev): always the cut's direction"
+                                    : "STRIKES (dev): the strike the game reads alone, else the direction",
                   c.pad ? "pad buttons (`pad`)" : "the game's own reads answered", c.cut,
                   c.repeat ? "; BAMBOO REPEAT (dev): completed stands offered again" : "",
                   c.table ? "used" : "not used (`notable`)", known, c.ids,
@@ -628,6 +805,28 @@ inline Pick PickRepeat(const Stand* stands, int n, const float jin[3]) {
         if (!(d <= kRepeatNear)) continue;
         for (int k = 0; k < 3; ++k) {
             if (s.state[k] != kRawComplete) continue;
+            if (p.index < 0 || d < p.distance) {
+                p.index = i;
+                p.slot = k;
+                p.distance = d;
+            }
+            break;
+        }
+    }
+    return p;
+}
+
+// The stand to complete: the nearest bamboo stand within kRepeatNear of `jin` with a task
+// Available or Active (raw 2 or 3); its first such slot.
+inline Pick PickComplete(const Stand* stands, int n, const float jin[3]) {
+    Pick p;
+    for (int i = 0; i < n; ++i) {
+        const Stand& s = stands[i];
+        if (s.kind != kBambooKind || !s.placed) continue;
+        const float d = std::hypot(s.pos[0] - jin[0], s.pos[1] - jin[1]);
+        if (!(d <= kRepeatNear)) continue;
+        for (int k = 0; k < 3; ++k) {
+            if (s.state[k] != 2 && s.state[k] != 3) continue;
             if (p.index < 0 || d < p.distance) {
                 p.index = i;
                 p.slot = k;
