@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "xr/BodyFollow.h"
+
 namespace tsv::debugpanel {
 
 // --- debug_panel.txt ------------------------------------------------------------------------
@@ -44,6 +46,10 @@ struct Settings {
     float distance = 0.8f;    // metres
     float follow = 0.35f;     // seconds to close ~63% of a turn (0: locked)
     bool understood = true;
+    // Body-locked (vr_ui.txt, xr/VrUi.h; the banners only): yaw only with a dead zone of
+    // `turnDeg`, `pitchDeg` from the horizon, not from the head's pitch.
+    bool body = false;
+    float turnDeg = 25.0f;
 };
 
 inline constexpr float kWidthM = 0.25f;   // at scale 1
@@ -176,6 +182,30 @@ inline constexpr Rgba kYellow{240, 210, 90, 255};
 inline constexpr Rgba kRed{250, 110, 100, 255};
 inline constexpr Rgba kCyan{90, 210, 250, 255};
 inline constexpr Rgba kOrange{250, 160, 70, 255};
+
+// --- The shared panel look (the VR UI rework, docs/VR-UI-REWORK.md) ---------------------------
+//
+// One palette and one size scale for the mod's own panels: the VR main menu, the in-game VR menu
+// and its pages (game/VrMainMenuPanel.h takes these), and the banners with vr_ui.txt's `style
+// shared` (DrawBanner). A dark lacquer back, an ember edge, paper text, a warm note colour.
+// Text sizes are font scales (a letter is kGlyphH times the scale in pixels): titles 5, rows 3 to
+// 4, notes 2 (never under 2 on a panel the player reads: vr_ui_selftest checks the angles).
+namespace style {
+inline constexpr Rgba kBack{18, 6, 6, 225};
+inline constexpr Rgba kRow{70, 18, 14, 235};
+inline constexpr Rgba kRowLit{190, 42, 30, 250};
+inline constexpr Rgba kRowGrey{38, 26, 26, 200};
+inline constexpr Rgba kEdge{150, 60, 45, 255};
+inline constexpr Rgba kPaper{240, 226, 210, 255};
+inline constexpr Rgba kDim{130, 110, 105, 255};
+inline constexpr Rgba kNote{240, 200, 120, 255};
+inline constexpr Rgba kDot{255, 245, 235, 255};
+inline constexpr int kEdgePx = 3;      // a panel's frame
+inline constexpr int kBannerEdgePx = 2;
+inline constexpr int kTitleScale = 5;
+inline constexpr int kRowScale = 3;
+inline constexpr int kNoteScale = 2;
+}  // namespace style
 
 struct Line {
     std::string text;
@@ -683,8 +713,19 @@ inline float WrapAngle(float a) {
 struct Follow {
     bool placed = false;
     float yaw = 0.0f, pitch = 0.0f;
+    bodyfollow::Follower body;  // s.body: the yaw's dead zone
     void Update(float headYaw, float headPitch, const Settings& s, float dt) {
         const float wantYaw = WrapAngle(headYaw + s.yawDeg * kDeg);
+        if (s.body) {
+            // Body-locked: still in the world until the head turns past turnDeg; at a fixed
+            // height under the horizon, so a glance down reads it (no chase of the head's pitch).
+            pitch = std::clamp(s.pitchDeg * kDeg, -1.45f, 1.45f);
+            if (!placed) body = bodyfollow::Follower{};
+            placed = true;
+            body.Update(wantYaw, s.turnDeg * kDeg, 0.0f, s.follow, dt > 0.5f ? 0.0f : dt);
+            yaw = body.yaw;
+            return;
+        }
         const float wantPitch = std::clamp(headPitch + s.pitchDeg * kDeg, -1.45f, 1.45f);
         if (!placed || s.follow <= 0.0f || dt <= 0.0f || dt > 0.5f) {
             placed = true;
@@ -872,16 +913,32 @@ inline constexpr float kBannerWidthM = 0.26f;       // the strip's width in the 
 inline constexpr float kBannerHeightM = kBannerWidthM * kBannerH / kWidth;
 inline constexpr int kBannerColumns = (kWidth - 2 * kMargin - 8) / (kCellW * kBannerTextScale);  // 27
 
-// Its place: `yawDeg` left of the view's centre, `pitchDeg` up (negative: down), lazily followed.
-inline Settings BannerSettings(float yawDeg, float pitchDeg) {
+// The banners' distance before the VR UI rework; their sizes below are for it.
+inline constexpr float kBannerBaseDistance = 0.9f;
+
+// Where the banners go (vr_ui.txt, xr/VrUi.h): the old way (head-followed at 0.9 m), or
+// body-locked, `distance` m away at the same angle times `scale`, a dead zone of `turnDeg`.
+struct BannerPlace {
+    bool body = false;
+    float distance = kBannerBaseDistance;
+    float scale = 1.0f;
+    float turnDeg = 25.0f;
+    bool sharedStyle = false;  // the menus' panel look (debug/DebugPanel.h style)
+};
+
+// Its place: `yawDeg` left of the view's centre, `pitchDeg` up (negative: down), lazily followed
+// (or body-locked, `pitchDeg` from the horizon, with `place.body`).
+inline Settings BannerSettings(float yawDeg, float pitchDeg, const BannerPlace& place = BannerPlace{}) {
     Settings s;
     s.there = s.on = true;
     s.yawDeg = yawDeg;
     s.pitchDeg = pitchDeg;
     s.alpha = 0.78f;
-    s.scale = 1.0f;
-    s.distance = 0.9f;
+    s.scale = place.scale;
+    s.distance = place.distance;
     s.follow = 0.35f;
+    s.body = place.body;
+    s.turnDeg = place.turnDeg;
     return s;
 }
 
@@ -913,8 +970,10 @@ inline constexpr float BannerHeightM(const BannerStyle& style) {
 inline Pose PlaceBanner(const float head[3], float yaw, float pitch, const Settings& s,
                         const BannerStyle& style = kItemBanner) {
     Pose p = Place(head, yaw, pitch, s);
-    p.width = style.widthM;
-    p.height = BannerHeightM(style);
+    // The same angle at any distance (the sizes are for kBannerBaseDistance), times the scale.
+    const float k = s.scale * s.distance / kBannerBaseDistance;
+    p.width = style.widthM * k;
+    p.height = BannerHeightM(style) * k;
     return p;
 }
 
@@ -931,12 +990,25 @@ inline void DrawBanner(Canvas* c, const std::string& text) {
 
 // The same in `style`'s size, into the top left `style.widthPx` x `style.heightPx` of a canvas
 // (the rest cleared): up to `style.rows` lines, split at '\n', each cut to BannerColumns(style).
-inline void DrawBanner(Canvas* c, const std::string& text, const BannerStyle& style) {
+// `shared`: the shared panel look (style::, vr_ui.txt `style shared`): the menus' back and edge,
+// the note colour's bar, paper text; otherwise the old dark strip with a gold bar.
+inline void DrawBanner(Canvas* c, const std::string& text, const BannerStyle& style, bool shared = false) {
     const int h = style.heightPx < c->height ? style.heightPx : c->height;
     const int w = style.widthPx < c->width ? style.widthPx : c->width;
     c->Fill(0, 0, c->width, c->height, 0);
-    c->Fill(0, 0, w, h, c->Pack({14, 12, 10, 255}, 0.78f));
-    c->Fill(0, 0, 6, h, c->Pack({235, 190, 90, 255}));
+    if (shared) {
+        c->Fill(0, 0, w, h, c->Pack(style::kBack));
+        const uint32_t edge = c->Pack(style::kEdge);
+        const int e = style::kBannerEdgePx;
+        c->Fill(0, 0, w, e, edge);
+        c->Fill(0, h - e, w, h, edge);
+        c->Fill(w - e, 0, w, h, edge);
+        c->Fill(0, 0, 6, h, c->Pack(style::kNote));
+    } else {
+        c->Fill(0, 0, w, h, c->Pack({14, 12, 10, 255}, 0.78f));
+        c->Fill(0, 0, 6, h, c->Pack({235, 190, 90, 255}));
+    }
+    const Rgba ink = shared ? style::kPaper : kWhite;
     std::vector<std::string> lines;
     size_t at = 0;
     while (static_cast<int>(lines.size()) < style.rows && at <= text.size()) {
@@ -950,7 +1022,7 @@ inline void DrawBanner(Canvas* c, const std::string& text, const BannerStyle& st
     const int total = n * glyph + (n > 1 ? (n - 1) * kBannerRowGap : 0);
     int y = (h - total) / 2;
     for (const std::string& line : lines) {
-        c->Text(kMargin + 8, y, line, c->Pack(kWhite), style.textScale, w - kMargin);
+        c->Text(kMargin + 8, y, line, c->Pack(ink), style.textScale, w - kMargin);
         y += glyph + kBannerRowGap;
     }
 }

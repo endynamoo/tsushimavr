@@ -154,18 +154,20 @@ inline constexpr float kLaserFree = 1.5f;
 
 namespace dp = tsv::debugpanel;
 
-inline constexpr dp::Rgba kBack{18, 6, 6, 225};
-inline constexpr dp::Rgba kRow{70, 18, 14, 235};
-inline constexpr dp::Rgba kRowLit{190, 42, 30, 250};
-inline constexpr dp::Rgba kRowGrey{38, 26, 26, 200};
-inline constexpr dp::Rgba kEdge{150, 60, 45, 255};
-inline constexpr dp::Rgba kPaper{240, 226, 210, 255};
+// The shared panel look (debug/DebugPanel.h style; the VR UI rework): the same colours for every
+// mod panel and the banners.
+inline constexpr dp::Rgba kBack = dp::style::kBack;
+inline constexpr dp::Rgba kRow = dp::style::kRow;
+inline constexpr dp::Rgba kRowLit = dp::style::kRowLit;
+inline constexpr dp::Rgba kRowGrey = dp::style::kRowGrey;
+inline constexpr dp::Rgba kEdge = dp::style::kEdge;
+inline constexpr dp::Rgba kPaper = dp::style::kPaper;
 // The home page's title: the project's name (2026-12-09; formerly Tsushima VR), drawn with
 // a macron over its o (Draw).
 inline constexpr const char* kTitle = "Genko: Fallen Tsushima";
-inline constexpr dp::Rgba kDim{130, 110, 105, 255};
-inline constexpr dp::Rgba kNote{240, 200, 120, 255};
-inline constexpr dp::Rgba kDot{255, 245, 235, 255};
+inline constexpr dp::Rgba kDim = dp::style::kDim;
+inline constexpr dp::Rgba kNote = dp::style::kNote;
+inline constexpr dp::Rgba kDot = dp::style::kDot;
 
 inline void Frame(dp::Canvas* c, int x0, int y0, int x1, int y1, uint32_t v, int thick) {
     c->Fill(x0, y0, x1, y0 + thick, v);

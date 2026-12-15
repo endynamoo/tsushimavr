@@ -8989,6 +8989,7 @@ float WorldUiShare() {
     }
     const bool fightNow = settings.fightClean && worldui::FightNow(signs, settings.fightRadius);
     const bool fight = hold.Update(fightNow, dt);
+    hudlayer::SetFight(fight);  // vr_ui.txt: the HUD's anchor holds still in a fight
     // game_hud.txt off (xr/GameHud.h): none of the game's UI in the eyes, fight or not.
     const bool eyesShown = gamehud::EyesShown(hudlayer::GameHudMode());
     const bool want = eyesShown && worldui::Wanted(settings.prompts, settings.fightClean, fight);
