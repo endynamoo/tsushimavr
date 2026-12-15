@@ -818,7 +818,7 @@ independently; no code was taken.
 
 **Community write-up:** [stylistme.com VR guide](https://stylistme.com/vr-ar-jeu-tuto/ghost-of-tsushima-vr)
 (NSFW site), and their video [10 AAA games in VR, 2026](https://www.youtube.com/watch?v=NH8blrd7yZo&t=633s)
-(our segment starts at 10:33). Thanks for covering VR play.
+(from 10:33). Thanks for covering VR play.
 
 GPL projects (OFXR-Bridge, 3Dmigoto, VRto3D) are **reference only** — no code is copied.
 See [docs/RESEARCH.md](docs/RESEARCH.md) for the full license matrix.
