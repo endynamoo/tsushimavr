@@ -322,6 +322,13 @@ void AtFeet(const float world[16], float out[3]) {
     ToWorld(world, m, out);
 }
 
+// In front of the player, on the ground (80 cm ahead of the feet): where a piece dropped from the
+// VR menu lies, in sight and in reach of a force pull (the Inventory page, 2026-12-15).
+void InFront(const float world[16], float out[3]) {
+    const float m[3] = {80.0f, 0.0f, 0.0f};
+    ToWorld(world, m, out);
+}
+
 // --- Deaths and drops --------------------------------------------------------------------
 uint32_t FlagsOf(int32_t archetype) {
     uint32_t flags = 0;
@@ -1084,6 +1091,26 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
             }
             continue;
         }
+        if (!f.dead && !f.jin && a.what == MenuAction::Drop) {
+            // Nowhere to put it in the world: the drop removes it (the Inventory page's rule).
+            Item gone;
+            bool wasWorn = false;
+            if (!TakeAway(g_inv, a.id, &gone, &wasWorn)) {
+                g_menuResult = "That piece is no longer there.";
+                continue;
+            }
+            g_dirty = true;
+            if (wasWorn) {
+                UpdateCapacities();
+                if (gone.kind == Kind::Armour) RefreshWear();
+                PouchOff(gone, sets);
+            }
+            g_menuResult = MenuName(gone) + " is gone (no place in the world to drop it).";
+            Log("gear: DROPPED %s from the VR menu with no world to put it in (Jin not known): removed from the "
+                "inventory (%s)",
+                Describe(gone).c_str(), wasWorn ? "it was worn" : "the satchel");
+            continue;
+        }
         if (f.dead || !f.jin) {
             g_menuResult = std::string("Not now (") + (f.dead ? "you are dead" : "you are not in the world") + ").";
             Log("gear: the VR menu's %s of #%u REFUSED: %s", what, a.id, f.dead ? "Jin is dead" : "Jin not known");
@@ -1178,8 +1205,13 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
             if (dropped.kind == Kind::Armour) RefreshWear();
             PouchOff(dropped, sets);
         }
-        AddGround(dropped, feet, wasWorn ? "dropped from the VR menu (it was worn)" : "dropped from the VR menu (the satchel)");
-        g_menuResult = MenuName(dropped) + " lies at your feet.";
+        float front[3];
+        InFront(f.world, front);
+        if (!Finite3(front)) std::memcpy(front, feet, sizeof(front));
+        AddGround(dropped, front,
+                  wasWorn ? "dropped from the VR menu, in front of the player (it was worn)"
+                          : "dropped from the VR menu, in front of the player (the satchel)");
+        g_menuResult = MenuName(dropped) + " lies in front of you.";
         Pulse(1, 0.35f);
     }
 }
