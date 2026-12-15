@@ -66,6 +66,15 @@ void Read(bool force) {
     } else {
         Log("upscale: %s%s, sharpening %.2f", ModeName(s.mode), there ? "" : " (no upscale.txt)",
             s.sharpen);
+        if (s.mode == Mode::Fsr) {
+            if (s.gameSharpen >= 0.0f) {
+                Log("upscale: game_sharpen %.2f: FSR's own sharpening in each eye's dispatch under native stereo is "
+                    "%s (the game asks its own; the mod's `sharpen` after it is apart)",
+                    s.gameSharpen, s.gameSharpen > 0.0f ? "set to this" : "OFF");
+            } else {
+                Log("upscale: game_sharpen not set: FSR's own sharpening as the game asks");
+            }
+        }
     }
 }
 
@@ -525,6 +534,9 @@ ffx::ReturnCode HookConfigure(ffx::Context* context, const ffx::Header* desc) {
 // with *out set when it was handled (the routed call's result).
 bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ffx::ReturnCode* out) {
     const uint64_t now = GetTickCount64();
+    // upscale.txt `game_sharpen` (Upscale.h ChooseFsrSharpen): FSR's own sharpening per eye.
+    const FsrSharpen sharpen = ChooseFsrSharpen(up.enableSharpening, up.sharpness, Current().gameSharpen);
+    const bool sharpenChanged = sharpen.on != up.enableSharpening || sharpen.amount != up.sharpness;
     const syncstereo::UpscaleMarks marks = syncstereo::Marks();
     RouteIn in;
     in.pairs = syncstereo::PairsPerTick();
@@ -575,6 +587,9 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
             inputs.preExposure = up.preExposure;
             inputs.mvScaleX = up.motionVectorScale.x;
             inputs.mvScaleY = up.motionVectorScale.y;
+            inputs.sharpenOn = sharpen.on;
+            inputs.sharpness = sharpen.amount;
+            inputs.sharpenByMod = sharpenChanged;
             e.masks.Note(i, inputs, up.renderSize.width, up.renderSize.height);
             if (!e.maskSince) e.maskSince = now;
         } else {
@@ -609,10 +624,14 @@ bool RouteDispatch(ffx::Context* context, const ffx::DispatchDescUpscale& up, ff
     // (a copy: the game's own is not written).
     const ffx::Header* send = &up.header;
     ffx::DispatchDescUpscale copy;
-    if (route.reset != up.reset || route.frameMs != up.frameTimeDelta) {
+    if (route.reset != up.reset || route.frameMs != up.frameTimeDelta || (route.routed && sharpenChanged)) {
         copy = up;
         copy.reset = route.reset;
         copy.frameTimeDelta = route.frameMs;
+        if (route.routed) {
+            copy.enableSharpening = sharpen.on;
+            copy.sharpness = sharpen.amount;
+        }
         send = &copy.header;
     }
     *out = g_dispatch(route.eye == 1 ? &twin : context, send);

@@ -1717,6 +1717,10 @@ void TestGuardAndHeadset() {
               NativeUpscaleText(true, true, "fsr sharpen 0.8\n") == "fsr per_eye sharpen 0.8\n" &&
               NativeUpscaleText(true, true, "fsr per_eye sharpen 0.5\n").empty() &&
               UpscalePerEye(NativeUpscaleText(true, true, "off\n")));
+    Check("upscale: native stereo keeps the player's game_sharpen",
+          NativeUpscaleText(true, true, "fsr sharpen 0.8 game_sharpen 0\n") ==
+                  "fsr per_eye sharpen 0.8 game_sharpen 0\n" &&
+              NativeUpscaleText(true, true, "fsr per_eye game_sharpen 0\n").empty());
     Check("upscale: native stereo with vr_aa.txt smaa leaves it",
           NativeUpscaleText(true, false, "sharpen 0.6\n").empty());
     Check("upscale: alternate eyes as before",

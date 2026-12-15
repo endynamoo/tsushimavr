@@ -31,6 +31,7 @@
 #include <cstdlib>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace tsv::upscale {
 
@@ -51,7 +52,22 @@ struct Settings {
     float sharpen = 0.0f;  // 0..1; 0 draws the plain blit
     bool understood = true;  // false: the text was not understood, so it is off
     bool perEye = false;     // `fsr per_eye`: a second FSR context for the right eye
+    // `fsr ... game_sharpen <0..1>`: the sharpening FSR itself applies in each eye's dispatch
+    // under native stereo (the game asks 0.60; RCAS inside FSR, before the mod's own `sharpen`).
+    // Below 0: the game's own (no word). 0: FSR's sharpening off. Live.
+    float gameSharpen = -1.0f;
 };
+
+// The sharpening FSR is asked for, given the game's and upscale.txt's `game_sharpen`.
+struct FsrSharpen {
+    bool on = false;
+    float amount = 0.0f;
+};
+inline FsrSharpen ChooseFsrSharpen(bool gameOn, float gameAmount, float word) {
+    if (!(word >= 0.0f)) return {gameOn, gameAmount};
+    const float amount = std::clamp(word, 0.0f, 1.0f);
+    return {amount > 0.0f, amount};
+}
 
 // The file's text. Words in any case; `#` starts a comment; numbers are clamped to 0..1.
 inline Settings Parse(const std::string& text) {
@@ -87,13 +103,48 @@ inline Settings Parse(const std::string& text) {
     }
     if (word == "fsr") {
         s.mode = Mode::Fsr;
-        std::string next;
-        if (!(in >> next)) return s;
-        if (next == "per_eye" || next == "per-eye") {
-            s.perEye = true;
-            if (!(in >> next)) return s;
+        // Then, each at most once and in this order: `per_eye`, `sharpen [<0..1>]`,
+        // `game_sharpen <0..1 | game>`.
+        std::vector<std::string> words;
+        for (std::string w; in >> w;) words.push_back(w);
+        const auto number = [](const std::string& w, float* out) {
+            char* end = nullptr;
+            const float value = std::strtof(w.c_str(), &end);
+            if (end == w.c_str() || *end != 0 || !std::isfinite(value)) return false;
+            *out = std::clamp(value, 0.0f, 1.0f);
+            return true;
+        };
+        int stage = 0;  // the next word may only come after the last one's place
+        for (size_t i = 0; i < words.size(); ++i) {
+            const std::string& w = words[i];
+            const int place = (w == "per_eye" || w == "per-eye") ? 1
+                              : w == "sharpen"                   ? 2
+                              : (w == "game_sharpen" || w == "game-sharpen") ? 3
+                                                                             : 0;
+            if (place == 0 || place <= stage) return Settings{Mode::Off, 0.0f, false};
+            stage = place;
+            if (place == 1) {
+                s.perEye = true;
+            } else if (place == 2) {
+                s.sharpen = kDefaultSharpen;
+                float value = 0.0f;
+                if (i + 1 < words.size() && number(words[i + 1], &value)) {
+                    s.sharpen = value;
+                    ++i;
+                }
+            } else {
+                float value = 0.0f;
+                if (i + 1 < words.size() && words[i + 1] == "game") {
+                    s.gameSharpen = -1.0f;
+                    ++i;
+                } else if (i + 1 < words.size() && number(words[i + 1], &value)) {
+                    s.gameSharpen = value;
+                    ++i;
+                } else {
+                    return Settings{Mode::Off, 0.0f, false};
+                }
+            }
         }
-        if (next != "sharpen" || !readSharpen(&s)) return Settings{Mode::Off, 0.0f, false};
         return s;
     }
     return Settings{Mode::Off, 0.0f, false};
@@ -383,6 +434,9 @@ struct DispatchInputs {
     uint32_t flags = 0;
     float preExposure = 0.0f;
     float mvScaleX = 0.0f, mvScaleY = 0.0f;
+    bool sharpenOn = false;      // FSR's own sharpening as sent (after game_sharpen)
+    float sharpness = 0.0f;
+    bool sharpenByMod = false;   // upscale.txt game_sharpen changed the game's
 };
 
 inline constexpr uint64_t kMaskLineMs = 10000;
@@ -439,18 +493,20 @@ struct MaskTally {
     }
 
     std::string Line() const {
-        char text[900];
+        char text[1100];
         const auto part = [](const Eye& m, char* out, size_t size) {
             snprintf(out, size,
                      "%d dispatches: reactive %d (%p), transparency+composition %d (%p), exposure %d; the same "
                      "texture as the other eye's: reactive %d, t&c %d, colour %d, motion vectors %d; reactive "
                      "texture changed %d; flags 0x%X, pre-exposure %.2f, mv scale (%.0f, %.0f), %d not minus "
-                     "the render size",
+                     "the render size; FSR's sharpening %s %.2f (%s)",
                      m.dispatches, m.reactive, m.last.reactive, m.composition, m.last.composition, m.exposure,
                      m.reactiveShared, m.compositionShared, m.colorShared, m.motionShared, m.reactiveMoved,
-                     m.last.flags, m.last.preExposure, m.last.mvScaleX, m.last.mvScaleY, m.mvScaleOdd);
+                     m.last.flags, m.last.preExposure, m.last.mvScaleX, m.last.mvScaleY, m.mvScaleOdd,
+                     m.last.sharpenOn ? "on" : "off", m.last.sharpness,
+                     m.last.sharpenByMod ? "upscale.txt game_sharpen" : "the game's");
         };
-        char left[400], right[400];
+        char left[480], right[480];
         part(eye[0], left, sizeof(left));
         part(eye[1], right, sizeof(right));
         const char* verdict =
