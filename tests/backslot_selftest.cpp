@@ -32,6 +32,11 @@ void Check(const char* name, bool ok) {
     }
 }
 
+// MissWhy's reason, "" when it slings (null). 2026-12-15: the test built a std::string straight
+// from it; with the reach raised to 32 the "out of the zone" case at 30 cm slung, MissWhy gave
+// null, and std::string(nullptr) read address 0 (the segfault).
+std::string Why(const char* why) { return why ? std::string(why) : std::string(); }
+
 bool Near(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
 
 float Dist(const float a[3], const float b[3]) {
@@ -66,7 +71,7 @@ void ChestPoint(const tg::Body& b, float f, float l, float u, float out[3]) {
 
 void TestConfig() {
     const bs::Config d = bs::Parse("");
-    Check("config: on with nothing", d.on && Near(d.reach, 22.0f, 0.01f) && Near(d.slow, 300.0f, 0.01f));
+    Check("config: on with nothing", d.on && Near(d.reach, 32.0f, 0.01f) && Near(d.slow, 450.0f, 0.01f));
     Check("config: off", !bs::Parse("off\n").on);
     const bs::Config c = bs::Parse("reach 30\nslow 500\n");
     Check("config: numbers", c.on && Near(c.reach, 30.0f, 0.01f) && Near(c.slow, 500.0f, 0.01f));
@@ -91,6 +96,16 @@ void TestZone() {
     ChestPoint(b, -3.0f, 16.0f, 18.0f, at);
     Check("zone: the bow's spot is out of it", !bs::InZone(c, bs::ZoneDistance(b, at)));
     Check("zone: nothing known", bs::ZoneDistance(b, nullptr) < 0.0f);
+    // At the widest reach (40) the left side of the back is still not the zone (kRightOf).
+    const bs::Config wide = bs::Parse("reach 40");
+    ChestPoint(b, -12.0f, 5.0f, 28.0f, at);
+    Check("zone: left of the spine is not, at any reach", bs::ZoneDistance(b, at) < 0.0f);
+    ChestPoint(b, -3.0f, 16.0f, 18.0f, at);
+    Check("zone: the bow's spot is out of the widest one", !bs::InZone(wide, bs::ZoneDistance(b, at)));
+    ChestPoint(b, -12.0f, 0.0f, 28.0f, at);
+    Check("zone: on the spine, 15 cm left of the spot, is in", bs::InZone(c, bs::ZoneDistance(b, at)));
+    ChestPoint(b, -12.0f, -15.0f, 28.0f + 30.0f, at);
+    Check("zone: 30 cm over the spot is in at 32", bs::InZone(c, bs::ZoneDistance(b, at)));
     bs::Config off;
     off.on = false;
     Check("zone: off is never in", !bs::InZone(off, 0.0f));
@@ -100,15 +115,15 @@ void TestLetGo() {
     const bs::Config c;
     Check("let go: slow in the zone slings", bs::OnLetGo(c, true, 10.0f, 50.0f) == bs::LetGo::Sling);
     Check("let go: speed unknown slings", bs::OnLetGo(c, true, 10.0f, NAN) == bs::LetGo::Sling);
-    Check("let go: a throw drops", bs::OnLetGo(c, true, 10.0f, 600.0f) == bs::LetGo::Drop);
-    Check("let go: out of the zone drops", bs::OnLetGo(c, true, 40.0f, 10.0f) == bs::LetGo::Drop);
+    Check("let go: a throw drops", bs::OnLetGo(c, true, 10.0f, c.slow + 50.0f) == bs::LetGo::Drop);
+    Check("let go: out of the zone drops", bs::OnLetGo(c, true, c.reach + 5.0f, 10.0f) == bs::LetGo::Drop);
     Check("let go: not the grip (the katana came, death) drops", bs::OnLetGo(c, false, 5.0f, 10.0f) == bs::LetGo::Drop);
     Check("let go: unknown place drops", bs::OnLetGo(c, true, -1.0f, 10.0f) == bs::LetGo::Drop);
     Check("unsling: all four", bs::MayUnsling(c, true, true, true, 10.0f));
     Check("unsling: empty slot", !bs::MayUnsling(c, false, true, true, 10.0f));
     Check("unsling: hand not free", !bs::MayUnsling(c, true, false, true, 10.0f));
     Check("unsling: no press", !bs::MayUnsling(c, true, true, false, 10.0f));
-    Check("unsling: far", !bs::MayUnsling(c, true, true, true, 30.0f));
+    Check("unsling: far", !bs::MayUnsling(c, true, true, true, c.reach + 5.0f));
     Check("slot: one at a time, a full one swaps",
           bs::SlingInto(false) == bs::Into::Put && bs::SlingInto(true) == bs::Into::Swap);
 }
@@ -256,6 +271,82 @@ void TestBelt() {
     Check("claim: only the belt's", tg::ClaimBelt(c, distance, hidden) == 0);
 }
 
+// The zone at 32 (and the widest, 40) does not take the other body slots' grabs: the belt's
+// gadgets, the satchel and the scabbard's hip are out of reach of it; the bow and the quiver,
+// whose spheres meet it, keep the presses nearer them (Yields).
+void TestNeighbours() {
+    const tg::Body b = Standing();
+    const bs::Config c;
+    const bs::Config wide = bs::Parse("reach 40");
+    Check("neighbours: the reach is 32", Near(c.reach, 32.0f, 0.01f) && Near(wide.reach, 40.0f, 0.01f));
+    float spot[3];
+    ChestPoint(b, bs::kSpot[0], bs::kSpot[1], bs::kSpot[2], spot);
+    const tg::Config gc;
+    // Each belt place and its own reach: the two spheres do not meet, even at the widest zone.
+    const tg::Item belt[3] = {tg::Item::Gourd, tg::Item::Smoke, tg::Item::Sticky};
+    for (const tg::Item item : belt) {
+        float at[3];
+        tg::PlacePoint(b, tg::kPlaces[static_cast<int>(item)], at);
+        Check("neighbours: a belt gadget's reach clear of the widest zone",
+              Dist(at, spot) > wide.reach + tg::ItemReach(gc, item) + 5.0f);
+        Check("neighbours: a hand at a belt gadget is not in the zone", !bs::InZone(wide, bs::ZoneDistance(b, at)));
+    }
+    float satchel[3], hip[3];
+    const float s[3] = {-20.0f, -17.0f, -4.0f};  // CameraProbe.cpp kGearSatchel (Gear.h kSatchelReach 14)
+    const float h[3] = {0.0f, 18.0f, 2.0f};      // CameraProbe.cpp kGearHip (kEquipReach 15)
+    tg::AnchorPoint(b, tg::Anchor::Belt, s, satchel);
+    tg::AnchorPoint(b, tg::Anchor::Belt, h, hip);
+    Check("neighbours: the satchel clear", Dist(satchel, spot) > wide.reach + 14.0f);
+    Check("neighbours: the scabbard's hip clear", Dist(hip, spot) > wide.reach + 15.0f);
+    // The hip quiver (bow_grips.txt's default) and the bow: their spheres meet the zone's.
+    const tsv::bowgrips::Config bg;
+    float quiver[3], bow[3];
+    tsv::bowgrips::SpotPoint(b, tsv::bowgrips::kHipQuiver, quiver);
+    tsv::bowgrips::SpotPoint(b, tsv::bowgrips::kBowSpot, bow);
+    Check("neighbours: a hand at the hip quiver is not in the zone", !bs::InZone(wide, bs::ZoneDistance(b, quiver)));
+    Check("neighbours: a hand at the bow is not in the zone", !bs::InZone(wide, bs::ZoneDistance(b, bow)));
+    // Between the spot and the hip quiver, nearer the quiver: the quiver's.
+    bs::Rival r[bs::kMostRivals];
+    float p[3];
+    for (int i = 0; i < 3; ++i) p[i] = spot[i] + 0.6f * (quiver[i] - spot[i]);
+    float cm = bs::ZoneDistance(b, p);
+    int n = bs::Rivals(b, p, tsv::bowgrips::Quiver::Hip, bg.bowReach, bg.quiverReach, r);
+    const bs::Rival* y = bs::Yields(cm, r, n);
+    Check("neighbours: nearer the hip quiver, in both reaches: the quiver's",
+          bs::InZone(c, cm) && y && std::string(y->name) == "quiver");
+    // Nearer the spot: the slot's.
+    for (int i = 0; i < 3; ++i) p[i] = spot[i] + 0.3f * (quiver[i] - spot[i]);
+    cm = bs::ZoneDistance(b, p);
+    n = bs::Rivals(b, p, tsv::bowgrips::Quiver::Hip, bg.bowReach, bg.quiverReach, r);
+    Check("neighbours: nearer the spot: the slot's", bs::InZone(c, cm) && !bs::Yields(cm, r, n));
+    // The shoulder quiver, 14 cm from the spot: a hand at it is the quiver's, one at the spot the slot's.
+    float sq[3];
+    tsv::bowgrips::SpotPoint(b, tsv::bowgrips::kShoulderQuiver, sq);
+    cm = bs::ZoneDistance(b, sq);
+    n = bs::Rivals(b, sq, tsv::bowgrips::Quiver::Shoulder, bg.bowReach, bg.quiverReach, r);
+    y = bs::Yields(cm, r, n);
+    Check("neighbours: at the shoulder quiver: the quiver's", bs::InZone(c, cm) && y && std::string(y->name) == "quiver");
+    n = bs::Rivals(b, spot, tsv::bowgrips::Quiver::Shoulder, bg.bowReach, bg.quiverReach, r);
+    Check("neighbours: at the spot with the shoulder quiver: the slot's", !bs::Yields(0.0f, r, n));
+    // On the spine at the spot's height, the bow 31 cm off (within its 45): the nearer wins.
+    ChestPoint(b, -8.0f, 1.0f, 24.0f, p);
+    cm = bs::ZoneDistance(b, p);
+    n = bs::Rivals(b, p, tsv::bowgrips::Quiver::Hip, bg.bowReach, bg.quiverReach, r);
+    y = bs::Yields(cm, r, n);
+    Check("neighbours: on the spine, the nearer of the bow and the slot",
+          bs::InZone(c, cm) && ((y && std::string(y->name) == "bow") == (Dist(p, bow) < cm)));
+    // Out of a rival's reach it never takes the press, however near; no rivals, none.
+    bs::Rival far;
+    far.name = "far";
+    far.cm = 5.0f;
+    far.reach = 4.0f;
+    Check("neighbours: out of its own reach, not a rival", !bs::Yields(10.0f, &far, 1));
+    Check("neighbours: none", !bs::Yields(10.0f, nullptr, 0) && bs::Rivals(b, nullptr, tsv::bowgrips::Quiver::Hip,
+                                                                         45.0f, 30.0f, r) == 0);
+    n = bs::Rivals(b, spot, tsv::bowgrips::Quiver::None, bg.bowReach, bg.quiverReach, r);
+    Check("neighbours: no quiver, only the bow", n == 1 && std::string(r[0].name) == "bow");
+}
+
 void TestRecord() {
     eq::Snapshot s;
     s.slung = 15;
@@ -317,9 +408,13 @@ void TestStretch() {
     off.on = false;
     Check("why: off", bs::MissWhy(off, true, 5.0f, 10.0f) != nullptr);
     Check("why: not the grip", bs::MissWhy(c, false, 5.0f, 10.0f) != nullptr);
-    Check("why: nowhere", std::string(bs::MissWhy(c, true, -1.0f, 10.0f)).find("behind") != std::string::npos);
-    Check("why: out of the zone", std::string(bs::MissWhy(c, true, 30.0f, 10.0f)) == "out of the zone");
-    Check("why: too fast", std::string(bs::MissWhy(c, true, 5.0f, 900.0f)).find("fast") != std::string::npos);
+    Check("why: nowhere", Why(bs::MissWhy(c, true, -1.0f, 10.0f)).find("behind") != std::string::npos);
+    Check("why: out of the zone", Why(bs::MissWhy(c, true, c.reach + 5.0f, 10.0f)) == "out of the zone");
+    Check("why: too fast", Why(bs::MissWhy(c, true, 5.0f, c.slow + 100.0f)).find("fast") != std::string::npos);
+    // The owner's halberd let-gos of 12-14 (bout log 15:16): the haft 22 and 27 cm from the spot,
+    // "out of the zone" at 22; slung at 32.
+    Check("why: the 12-14 halberd misses now sling", bs::MissWhy(c, true, 22.0f, 61.0f) == nullptr &&
+                                                         bs::MissWhy(c, true, 26.0f, 13.0f) == nullptr);
     Check("why: none, it slings", bs::MissWhy(c, true, 5.0f, 10.0f) == nullptr &&
                                       bs::OnLetGo(c, true, 5.0f, 10.0f) == bs::LetGo::Sling);
     // Every pole-class enemy weapon slings (spear, halberd, pike, glaive, bladed staff) as a pole.
@@ -466,6 +561,7 @@ int main() {
     TestLetGo();
     TestHang();
     TestBelt();
+    TestNeighbours();
     TestRecord();
     TestStretch();
     TestArmour();
