@@ -799,6 +799,11 @@ bool Shown(int eye, ID3D12DescriptorHeap** heap, D3D12_GPU_DESCRIPTOR_HANDLE* sr
     return true;
 }
 
+bool ShowingMade(int eye) {
+    Xr& x = X();
+    return x.showing && eye >= 0 && eye <= 1 && x.eye[eye].made;
+}
+
 cameramath::HeadSample ShownHead(int eye, const cameramath::HeadSample& image) {
     Xr& x = X();
     // Asked before Record on a new pair's frame: `pending` stands for the dispatches to come.

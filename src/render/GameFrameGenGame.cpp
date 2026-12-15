@@ -39,6 +39,10 @@ struct Eye {
     bool recording[kRing] = {};
     bool resetNext = true;
     bool loggedPrepare = false, loggedRecord = false, loggedCapture = false;
+    // fix/vr-fg-refresh: the eye's own frame IDs (EyeFrameId), the last sent to its prepare and to
+    // its dispatch, and whether the next prepare starts a fresh count (after unrouted calls).
+    uint64_t lastPrepareId = 0, lastDispatchId = 0;
+    bool freshIds = true;
 };
 
 struct State {
@@ -76,6 +80,7 @@ struct State {
         uint32_t prepares[2] = {0, 0}, unrouted = 0, resets[2] = {0, 0}, frameByMod[2] = {0, 0};
         uint32_t recorded[2] = {0, 0}, unpaired = 0, noImage = 0, busy = 0, failed[2] = {0, 0}, sizeOff = 0;
         uint32_t passedOn = 0, captures[2] = {0, 0}, stale = 0, configures = 0, twinFailed = 0;
+        uint32_t idSteps[2] = {0, 0}, idJumps[2] = {0, 0};  // dispatch IDs one up / not (AMD resets on a jump)
         double cpuMs = 0.0, cpuMost = 0.0;
         uint32_t cpuCount = 0;
     } n;
@@ -143,6 +148,7 @@ void Update(State& s) {
     if (mode != Mode::Route) {
         s.fifo.Clear();
         s.routingNow = false;
+        s.eye[0].freshIds = s.eye[1].freshIds = true;
     }
 }
 
@@ -174,12 +180,14 @@ void Report(State& s) {
             "%u/%u, frame time from the mod %u/%u; generations recorded left %u right %u, failed %u/%u, without "
             "their prepare %u, no eye image yet %u, ring busy %u, size not the game's %u, sent on as the game's %u; "
             "captures left %u right %u, recorded but never captured %u; FIFO dropped %u; recording CPU avg %.2f ms, "
-            "most %.2f ms; configures %u",
+            "most %.2f ms; configures %u; the eyes' frame IDs at their dispatches: one up left %u right %u, a jump "
+            "(AMD resets: the made frame is a copy of the new image) left %u right %u",
             s.mode == Mode::Route ? "per eye" : "held off", s.gameOn ? "ON" : "off", n.prepares[0], n.prepares[1],
             (n.prepares[0] + n.prepares[1]) / 2.0 / secs, n.unrouted, n.resets[0], n.resets[1], n.frameByMod[0],
             n.frameByMod[1], n.recorded[0], n.recorded[1], n.failed[0], n.failed[1], n.unpaired, n.noImage, n.busy,
             n.sizeOff, n.passedOn, n.captures[0], n.captures[1], n.stale, s.fifo.TakeDropped(),
-            n.cpuCount ? n.cpuMs / n.cpuCount : 0.0, n.cpuMost, n.configures);
+            n.cpuCount ? n.cpuMs / n.cpuCount : 0.0, n.cpuMost, n.configures, n.idSteps[0], n.idSteps[1],
+            n.idJumps[0], n.idJumps[1]);
     }
     s.n = State::Counts{};
     s.since = now;
@@ -408,6 +416,7 @@ bool Prepare(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* ou
     upscale::Route route;
     ffx::Context target = nullptr;
     bool first = false;
+    uint64_t eyeId = 0;
     {
         std::lock_guard lock(s.lock);
         if (s.mode != Mode::Route || !context || *context != s.game) return false;
@@ -419,6 +428,7 @@ bool Prepare(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* ou
             ++s.n.unrouted;
             s.routingNow = false;
             s.fifo.Clear();
+            s.eye[0].freshIds = s.eye[1].freshIds = true;
             return false;
         }
         s.routingNow = true;
@@ -426,7 +436,10 @@ bool Prepare(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* ou
         ++s.n.prepares[e];
         if (route.reset) ++s.n.resets[e];
         if (route.frameByMod) ++s.n.frameByMod[e];
-        s.fifo.Push({e, p.frameID, route.reset});
+        eyeId = EyeFrameId(s.eye[e].lastPrepareId, p.frameID, s.eye[e].freshIds);
+        s.eye[e].lastPrepareId = eyeId;
+        s.eye[e].freshIds = false;
+        s.fifo.Push({e, p.frameID, route.reset, eyeId});
         target = *ContextFor(s, e);
         first = !s.eye[e].loggedPrepare;
         s.eye[e].loggedPrepare = true;
@@ -434,15 +447,16 @@ bool Prepare(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* ou
     // The game's prepare as it was (its depth, motion vectors, camera chained), with the eye's frame time.
     fsrfg::DispatchDescFrameGenerationPrepare copy = p;
     copy.frameTimeDelta = route.frameMs;
+    copy.frameID = eyeId;  // the eye's own count: one up a prepare (EyeFrameId)
     *out = g_dispatch(&target, &copy.header);
     if (first) {
         Log("game fg: the first %s-eye prepare went to %s (%u): render %ux%u, frame %llu, jitter (%.3f, %.3f), mv "
-            "scale (%.0f, %.0f), frame %.1f ms%s, camera info %s, on thread %lu",
+            "scale (%.0f, %.0f), frame %.1f ms%s, camera info %s, the eye's own frame ID %llu, on thread %lu",
             EyeName(route.eye), route.eye ? "the twin" : "the game's context", static_cast<unsigned>(*out),
             p.renderSize.width, p.renderSize.height, static_cast<unsigned long long>(p.frameID), p.jitterOffset.x,
             p.jitterOffset.y, p.motionVectorScale.x, p.motionVectorScale.y, route.frameMs,
             route.frameByMod ? " (the mod's: the game's was not a frame's)" : "", p.header.next ? "chained" : "none",
-            GetCurrentThreadId());
+            static_cast<unsigned long long>(eyeId), GetCurrentThreadId());
     }
     return true;
 }
@@ -454,6 +468,7 @@ bool Generate(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* o
     const double t0 = QpcMs();
     int eye = -1, k = -1;
     bool reset = false;
+    uint64_t eyeId = 0;
     ffx::Context target = nullptr;
     ID3D12Resource* colour = nullptr;
     ID3D12Resource* made = nullptr;
@@ -476,6 +491,7 @@ bool Generate(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* o
             return true;
         }
         eye = p.eye;
+        eyeId = p.eyeId;
         Eye& e = s.eye[eye];
         if (!s.device || !s.fence) {
             ++s.n.noImage;
@@ -523,6 +539,7 @@ bool Generate(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* o
         copy.numGeneratedFrames = 1;
         copy.reset = reset;
         copy.generationRect = {0, 0, 0, 0};
+        copy.frameID = eyeId;  // its prepare's (EyeFrameId): one up from the eye's last, so AMD interpolates
         r = g_dispatch(&target, &copy.header);
         list->Close();
     }
@@ -534,6 +551,8 @@ bool Generate(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* o
         Eye& e = s.eye[eye];
         e.recording[k] = false;
         if (r == ffx::kOk) {
+            if (e.lastDispatchId) (eyeId == e.lastDispatchId + 1 ? s.n.idSteps : s.n.idJumps)[eye]++;
+            e.lastDispatchId = eyeId;
             e.ring.state[k] = EntryState::Recorded;
             e.ring.ticket[k] = ++e.ring.next;
             e.resetNext = false;
@@ -555,10 +574,10 @@ bool Generate(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* o
     if (first || r != ffx::kOk) {
         static std::atomic<int> failLogs{0};
         if (first || failLogs.fetch_add(1) < 10) {
-            Log("game fg: the %s eye's %s generation recorded (%u): frame %llu, %ux%u, reset %d, the game's %u "
-                "made frame(s) asked, its transfer %u, on thread %lu",
+            Log("game fg: the %s eye's %s generation recorded (%u): frame %llu (the eye's own %llu), %ux%u, reset %d, "
+                "the game's %u made frame(s) asked, its transfer %u, on thread %lu",
                 EyeName(eye), first ? "first" : "a", static_cast<unsigned>(r),
-                static_cast<unsigned long long>(g.frameID), w, h, reset ? 1 : 0, g.numGeneratedFrames,
+                static_cast<unsigned long long>(g.frameID), static_cast<unsigned long long>(eyeId), w, h, reset ? 1 : 0, g.numGeneratedFrames,
                 g.backbufferTransferFunction, GetCurrentThreadId());
         }
     }

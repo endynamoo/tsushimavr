@@ -178,9 +178,28 @@ inline framegen::ConfigureDescFrameGen TwinCopy(const framegen::ConfigureDescFra
 
 struct Prepared {
     int eye = 0;
-    uint64_t frameId = 0;
+    uint64_t frameId = 0;  // the game's frame ID (its dispatch carries the same)
     bool reset = false;  // the eye's history starts over (upscale::EyeRouter: fresh, stale, a cut)
+    uint64_t eyeId = 0;  // the eye's own frame ID, sent to its context (EyeFrameId)
 };
+
+// --- Each eye's own frame IDs (fix/vr-fg-refresh, the "ping pong") ------------------------------
+//
+// The game numbers its prepares one by one: under native stereo L gets N, R N+1, L N+2. Sent as
+// they are, each eye's context sees its frame ID jump by 2 at every dispatch, and AMD's frame
+// interpolation takes a jump as a cut (ffx_frameinterpolation.cpp, SDK v1.1.4:
+// `bFrameID_Skipped = (frameID - previousFrameID) > 1` makes `constants.Reset`), and after a reset
+// the made frame is a plain copy of the current image (ffx_frameinterpolation.h: "if we just reset
+// ... copy the current back buffer and don't interpolate"). So every "made" frame was the eye's
+// NEW image, shown first with the pose halfway back to the old one, then again with its own pose:
+// the picture stepped back and forth each pair. Each eye's context gets its own count, one up a
+// prepare; the prepare and its dispatch carry the same ID (the provider keeps the prepare by
+// frameID % its queue). After a pause in the routing (`fresh`) the count jumps to the game's ID,
+// so it never goes down (a jump there is a real cut, and AMD resets for it as it should).
+inline uint64_t EyeFrameId(uint64_t last, uint64_t gameId, bool fresh) {
+    if (last == 0 || fresh) return gameId > last ? gameId : last + 1;
+    return last + 1;
+}
 
 // The routed prepares waiting for their dispatch, oldest first. The game's dispatch carries the
 // frame ID of the prepare before it; a prepare whose dispatch never came is dropped when a newer
