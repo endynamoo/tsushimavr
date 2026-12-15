@@ -154,6 +154,40 @@ The options, from cheapest:
 So for the beta the mod draws its own words where it shows a prompt (above); the next step is the
 probe in option 2.
 
+## 3c. HUD parts audit (VR UI swarm, 2026-12-15, `fix/vrui-swarm-hud`)
+
+The owner, 14:50: with `hud_texture sharp` the UI "shows up split in half and flipped". The 14:41 log
+has native stereo's UI target at 2688 x 2880 (`hud split: backbuffer ... 2688x2880`). The sharp layer
+was made at 2688 x 2880 with 6 levels. At 14:42:58 it switched to `old`, 1600 x 1714 with 1 level.
+
+- **Source rectangles: the same in both images.** The HUD pass draws the game's image onto the HUD
+  image whole, with one full-screen triangle (u to x, v to y, row 0 at the top in both). Both images
+  have the eye's shape (0.933), so each part is the same fraction of either image and keeps its
+  shape. Nothing in the parts' path flips rows or splits a rectangle. `hud::SourceRect` (used by
+  `HudLayer.cpp Layers`) is now tested for every part at both sizes: inside the image, not empty,
+  y0 < y1, the bottom row under the top row, the bottom right right of the bottom left
+  (`hud_layout_selftest` TestSourceRects).
+- **So the sharp-only symptom is in the sharp image itself, not in the parts.** The only
+  differences are the size and the mip chain (`hud_mip.hlsl`, levels 1 to 5). The quads are 52 deg
+  across an image 2688 wide, so the compositor (Virtual Desktop's VDXR here) samples the small
+  levels. If VDXR mishandles a quad swapchain with mips, the result would look like this. That
+  path belongs to the R6 owner (`fix/banner-and-hud-sharp`). A check: `hud_texture sharp` with
+  mips 1 (same size, no chain) tells the two apart.
+- **The rectangles were measured on 16:9 images** (bouts 202 and 257, 2560 x 1440). At 2688 x 2880
+  the game lays its HUD out for a 0.93:1 frame (docs/VR-UI-WINDOW.md 1.2), and where it puts its
+  elements there was never measured. If its corners stay at the image's edges with the scale set by
+  the width, each element is about half as tall in v. The corner parts then still hold their
+  elements, but anything placed by a distance from the top or the middle moves. One example: the
+  area's name moves from v 0.22-0.27 to about v 0.12-0.14, across the pop-ups' top edge (v 0.14), so
+  half of it would be on the pop-up quad and half in the eyes, "split in half". This is a hypothesis.
+- **Evidence for next time: the UI's map** (`hud.txt ui_map`, on by default). Once a second the
+  probe draws a 32 x 36 map of where the UI pass drew. Every 30 s the log has the map as text, the
+  rows with UI in the left, middle and right bands, and every part whose edge has UI on both sides.
+  The rectangles for the eye's shape will be set from that map, not guessed.
+- **Placement** (shipped `vr_ui.txt`: 52 deg, bottom -27, top +2, up_max 6, eye tan 1.376 x 1.428),
+  tested in TestPartPlaces: every part's far edge is within 40 deg down and 15 up, and within 35 deg
+  left or right. The bottom row is below -10 and the top row above -5. No quad is upside down.
+
 ## 4. Public guidance used (facts only)
 
 - Microsoft, mixed reality comfort: content 1.25 to 5 m (never nearer than 0.4 m), 0 to 35 deg

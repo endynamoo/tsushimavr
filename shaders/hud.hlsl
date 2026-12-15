@@ -20,7 +20,8 @@ cbuffer Hud : register(b0) {
                    // wash over the image (HudLayout.h FitWash), where it draws: 0 the HUD's
                    // quads, 1 the eyes without the quads' parts, 2 the eyes, all of the image
                    // (xr/WorldUi.h EyesMode: the game's prompts in the world), 3 the probe:
-                   // the seams' sums (HudLayout.h SeamSums) into a 1 x 1 target for the CPU
+                   // the seams' sums (HudLayout.h SeamSums) into a 1 x 1 target for the CPU,
+                   // 4 the UI's map (HudLayout.h UiMap) into a kMapCols x kMapRows target
     float4 extra;  // x: the prompt line's share (xr/WorldUi.h PromptShare; 0 for the eyes),
                    // y: 1 with the banner's quad (HudLayout.h BannerPart), z: 1 with the
                    // pop-ups' quad (PopupPart); the eyes get them too, to leave them out;
@@ -29,7 +30,8 @@ cbuffer Hud : register(b0) {
     float4 tint;   // the hit tint guard (render/HudTint.h): its colour, and 1 as long as it
                    // holds a tint up (0 for the eyes, and with no_hud_tint_guard.txt)
     float4 fit;    // x: 1 to keep a see-through grey UI's world off the quads (HudLayout.h
-                   // NeutralUi; the quads with the hit tint guard on, 0 for the eyes); yzw: 0
+                   // NeutralUi; the quads with the hit tint guard on, 0 for the eyes); yz: the
+                   // map's cell size (mask.w 4; else 0); w: 0
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -562,5 +564,31 @@ float4 PSMain(VSOut input) : SV_Target {
     keep = keep * (1.0 - input.notice.z * PartAlpha(uv, float4(0.65, lerp(0.36, 0.50, input.notice.w), 1.00, 0.72)));
     // The probe (mask.w 3): the seams' sums for HudLayout.h CrossHold, in a float target.
     float probe = step(2.5, mask.w);
-    return lerp(float4(color * keep, a * keep), float4(input.seam.x, input.seam.y, input.notice.x, input.notice.y), probe);
+    float4 result = lerp(float4(color * keep, a * keep), float4(input.seam.x, input.seam.y, input.notice.x, input.notice.y), probe);
+    // The UI's map (mask.w 4): HudLayout.h UiMap, each pixel of a kMapCols x kMapRows target the
+    // mean of ChangedAny at kMapSub x kMapSub (4 x 4) points in its cell (fit.yz: the cell's size).
+    float2 cell = fit.yz;
+    float2 corner = uv - 0.5 * cell;
+    float t = max(mask.y, 0.001);
+    float3 wc = input.wash.rgb;
+    float wf = input.wash.w;
+    float lit = 0.0;
+    lit += ChangedAny(corner + float2(0.125, 0.125) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.375, 0.125) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.625, 0.125) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.875, 0.125) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.125, 0.375) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.375, 0.375) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.625, 0.375) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.875, 0.375) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.125, 0.625) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.375, 0.625) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.625, 0.625) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.875, 0.625) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.125, 0.875) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.375, 0.875) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.625, 0.875) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.875, 0.875) * cell, t, wc, wf);
+    float map = step(3.5, mask.w);
+    return lerp(result, float4(lit / 16.0, 0.0, 0.0, 1.0), map);
 }
