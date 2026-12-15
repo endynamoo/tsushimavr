@@ -816,10 +816,6 @@ Our code is MIT (see [LICENSE](LICENSE)). We adapt MIT-licensed work from:
 (GoTVR). Findings were documented as a written specification and re-implemented
 independently; no code was taken.
 
-**Community write-up:** [stylistme.com VR guide](https://stylistme.com/vr-ar-jeu-tuto/ghost-of-tsushima-vr)
-(NSFW site), and their video [10 AAA games in VR, 2026](https://www.youtube.com/watch?v=NH8blrd7yZo&t=633s)
-(Genkō is recommended from 10:33). Thanks for the recommendation!
-
 GPL projects (OFXR-Bridge, 3Dmigoto, VRto3D) are **reference only** — no code is copied.
 See [docs/RESEARCH.md](docs/RESEARCH.md) for the full license matrix.
 
@@ -845,6 +841,8 @@ is better for every report.
 - [Full Dive: "TsushimaVR: A Physical Katana, an Open Alpha, and One Modder"](https://www.youtube.com/watch?v=OHwaacyrmtE), video by [Full Dive](https://www.youtube.com/@FullDiveVRNews)
 - [VR Xtrem: "Gears of War Is Now Full VR + Ghost of Tsushima Gets Two VR Mods | PCVR Mod News #10"](https://www.youtube.com/watch?v=DWcOP8hmEb4&t=107s), video by [VR Xtrem](https://www.youtube.com/@VRXtrem)
 - [YouGotColdYogurt: first live gameplay impressions on PSVR2](https://www.youtube.com/watch?v=NrWDmGzHUaM), video by [YouGotColdYogurt](https://www.youtube.com/channel/UCc8ChcHA6Asg8PvVDG6wtlg)
+- [Stylistme.com: "10 AAA games in VR, 2026"](https://www.youtube.com/watch?v=NH8blrd7yZo&t=633s), video by [Stylistme.com](https://www.youtube.com/@Stylistmecom), recommends Genkō from 10:33
+- [Stylistme.com: VR guide](https://stylistme.com/vr-ar-jeu-tuto/ghost-of-tsushima-vr) (NSFW site)
 
 We proudly support those who support us. If you've reviewed, listed, covered or made a video about
 TsushimaVR, [let us know](https://github.com/endynamoo/tsushimavr/issues/new) and we'll add you here. Other
