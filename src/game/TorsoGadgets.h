@@ -1013,13 +1013,14 @@ public:
         }
     }
 
-    // The fastest in the window before `now`, and its direction; 0 if none.
-    float Peak(uint64_t now, float dir[3]) const {
+    // The fastest in the window before `now` (`window` ms, kWindow by default), and its
+    // direction; 0 if none.
+    float Peak(uint64_t now, float dir[3], uint64_t window = kWindow) const {
         float best = 0.0f;
         dir[0] = dir[1] = dir[2] = 0.0f;
         for (int k = 0; k < count_; ++k) {
             const int j = (start_ + k) % kSamples;
-            if (now >= t_[j] && now - t_[j] <= kWindow && speed_[j] > best) {
+            if (now >= t_[j] && now - t_[j] <= window && speed_[j] > best) {
                 best = speed_[j];
                 for (int i = 0; i < 3; ++i) {
                     dir[i] = v_[j][i] / best;
@@ -1261,7 +1262,9 @@ enum class Event {
     Drank,      // RT pressed with the gourd at the mouth: the heal (or too soon after the last)
     Thrown,     // let go fast: made at the hand (HandOutput::direct), or its tool selected and
                 // RB pressed for the game's throw
-    PutBack,    // let go slowly, or a gourd already drunk
+    PutBack,    // let go slowly, or a gourd already drunk (never a kunai: it drops)
+    Dropped,    // a kunai let go slowly (KunaiArc.h Decide): it falls to the ground below the
+                // hand, to be picked up again (the owner, 2026-12-15)
     Missed,     // the grip pressed near a place (within twice the reach) took nothing
 };
 
@@ -1305,6 +1308,7 @@ inline const char* EventName(Event event) {
         case Event::Drank: return "drank";
         case Event::Thrown: return "thrown";
         case Event::PutBack: return "put back";
+        case Event::Dropped: return "dropped";
         case Event::Missed: return "missed";
     }
     return "?";
@@ -1340,7 +1344,9 @@ struct HandOutput {
     Item held = Item::None;   // what the hand holds after this update
     bool take = false;        // the grip does not reach the game
     float distance = -1.0f;   // with Near, Took, Dry: cm to the place
-    float speed = 0.0f;       // with Thrown, PutBack: m/s (the fastest just before)
+    float speed = 0.0f;       // with Thrown, PutBack, Dropped: m/s (the fastest just before)
+    bool tracked = true;      // with Thrown, Dropped: the hand was tracked as it let go (else
+                              // its speed and line are the last tracked ones)
     float right = 0.0f;       // with Thrown: degrees right of the view, and up
     float up = 0.0f;
     float dir[3] = {};        // with Thrown: the hand's line in the room (a unit vector)
@@ -1433,10 +1439,14 @@ class Gadgets {
 public:
     Output Update(const Config& config, const Input& in) {
         Output out;
+        // A short tracking loss keeps the hand's history (a fast throw often loses it right at
+        // the let-go: the kunai then went back on the forearm unthrown, a dud); a long one
+        // forgets it.
         for (int side = 0; side < 2; ++side) {
             if (in.hand[side].tracked) {
                 motion_[side].Add(in.hand[side].position, in.now);
-            } else {
+                lastTracked_[side] = in.now;
+            } else if (in.now - lastTracked_[side] > kKeepUntrackedMs) {
                 motion_[side].Reset();
             }
         }
@@ -1502,6 +1512,13 @@ public:
     // A direct throw the game made nothing for (its template not loaded, a fault): thrown the
     // old way after all, its tool and then RB, so the let-go still throws.
     void Fallback(int ammo) { RequestRB(ammo); }
+
+    // A kunai's throw counts the hand's fastest over this long before the let-go (the grip often
+    // opens well after the fastest part of a throw: at kWindow's 200 ms such a throw was put
+    // back, a dud).
+    static constexpr uint64_t kKunaiWindow = 350;
+    // How long a lost hand keeps its history (Update).
+    static constexpr uint64_t kKeepUntrackedMs = 300;
 
 private:
     static constexpr uint64_t kGap = 60;  // ms between two presses of RB
@@ -1625,10 +1642,17 @@ private:
             near_[side] = Item::None;  // a new tick when it comes back
             if (item != Item::None) {
                 float dir[3];
-                const float speed = motion_[side].Peak(in.now, dir);
+                const bool kunai = item == Item::Kunai;
+                const float speed =
+                    motion_[side].Peak(in.now, dir, kunai ? kKunaiWindow : Motion::kWindow);
                 out->item = item;
                 out->speed = speed;
-                if (Throwable(item) && in.hand[side].tracked && speed >= config.throwSpeed) {
+                out->tracked = in.hand[side].tracked;
+                // A kunai is always released (the owner, 2026-12-15: "no dud throws"): thrown
+                // fast enough, tracked now or only just before, else dropped to the ground.
+                const bool fast = speed >= config.throwSpeed &&
+                                  (in.hand[side].tracked || (kunai && Length(dir) > 0.5f));
+                if (Throwable(item) && fast) {
                     out->event = Event::Thrown;
                     ThrowAngles(dir, in.viewForward, &out->right, &out->up);
                     for (int i = 0; i < 3; ++i) {
@@ -1639,6 +1663,11 @@ private:
                     out->direct = config.direct && in.direct && QuickFireAmmo(item) >= 0;
                     if (!out->direct) {
                         RequestRB(QuickFireAmmo(item));
+                    }
+                } else if (kunai) {
+                    out->event = Event::Dropped;
+                    for (int i = 0; i < 3; ++i) {
+                        out->dir[i] = dir[i];
                     }
                 } else {
                     out->event = Event::PutBack;
@@ -1697,6 +1726,7 @@ private:
     }
 
     Motion motion_[2];
+    uint64_t lastTracked_[2] = {};
     bool was_[2] = {};
     bool taken_[2] = {};
     bool swallow_[2] = {};  // a press near a gadget that took nothing: not the game's either

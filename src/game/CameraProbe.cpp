@@ -169,6 +169,7 @@
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniGroupsGame.h"
 #include "game/SmokeAtPoint.h"
+#include "game/KunaiArc.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritGame.h"
 #include "game/HorseSword.h"
@@ -18419,6 +18420,33 @@ struct HeldWorld {
     float at[3] = {};  // the held gadget's middle (cm, the world)
 };
 HeldWorld g_heldWorld[2];
+// Each hand's grip in the world as last placed (MeasureGadgets), held or not: where a let-go
+// whose held gadget was not drawn lately is made (the owner, 2026-12-15: "no dud throws"), and
+// the grips that pick a kunai up again (KunaiTick). Under g_releaseMutex.
+HeldWorld g_handWorld[2];
+
+// The kunai (KunaiArc.h, the owner 2026-12-15): torso_gadgets.txt's kunai words, the kunai lying
+// in the world (dropped, missed, or in a body), under g_kunaiMutex; the flights steered into
+// their enemies (KunaiTick, the game's thread only); the game's arrow speed at Jin's last launch.
+std::mutex g_kunaiMutex;
+kunai::Config g_kunaiConfig;
+kunai::Field g_kunaiField;
+std::atomic<float> g_arrowSpeed{0.0f};
+struct KunaiFlight {
+    bool used = false;
+    uintptr_t object = 0;
+    uintptr_t vtable = 0;
+    uintptr_t who = 0;          // its enemy, 0 none (straight)
+    kunai::Arc arc;
+    int64_t qpc = 0;            // its launch
+    float closest = 1.0e9f;     // cm, the nearest it came to his chest
+    float last[3] = {};         // its place, last read
+    float lastSpeed = 0.0f;
+    int steered = 0;            // frames its velocity was given
+    int refused = 0;            // frames the setter refused it
+};
+constexpr int kMostFlights = 6;
+KunaiFlight g_kunaiFlights[kMostFlights];
 
 void OnAmmoLaunch(SafetyHookContext& ctx) {
     TSV_PERF("hook: OnAmmoLaunch");  // perf/game-thread (core/PerfMeter.h)
@@ -18803,6 +18831,213 @@ bool SpendStraight(int kind, int* left) {
     return ok;
 }
 
+// Jin's kunai count given `delta` (a recovery +1, the cap's lowering): the game's own adjust (the
+// HUD follows), else written straight when the game kept it (its own most under the mod's 5).
+bool GiveKunai(uintptr_t jin, int delta, int* before, int* after) {
+    const int kind = torsogadgets::CraftKind(torsogadgets::Item::Kunai);
+    *before = JinCraftCount(kind);
+    if (!jin || *before < 0) {
+        *after = *before;
+        return false;
+    }
+    smokeatpoint::Adjust(jin, kind, delta);
+    *after = JinCraftCount(kind);
+    if (*after != *before + delta) {
+        const uintptr_t at = JinCraftCountAt(kind);
+        if (at && WriteInt32(at, *before + delta)) {
+            *after = JinCraftCount(kind);
+        }
+    }
+    return *after == *before + delta;
+}
+
+// Each camera update (the game's thread; KunaiArc.h): the kunai in flight steered along their
+// arcs into their enemies, and where each one ended (in his body, or on the ground); the kunai
+// lying in the world taken back (a grip near one, or walking over it; a downed body's by walking
+// near it); Jin's count kept at the most (5).
+void KunaiTick(uintptr_t jin) {
+    namespace tg = torsogadgets;
+    float feet[3] = {};
+    if (!jin || !ReadFloats(jin + kPawnPosition, feet, 3)) {
+        return;
+    }
+    kunai::Config kc;
+    {
+        std::lock_guard lock(g_kunaiMutex);
+        kc = g_kunaiConfig;
+    }
+    LARGE_INTEGER qpc{}, frequency{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&frequency);
+    static int64_t lastQpc = 0;
+    float dt = lastQpc ? static_cast<float>(smokeatpoint::MsBetween(lastQpc, qpc.QuadPart, frequency.QuadPart) / 1000.0)
+                       : 1.0f / 90.0f;
+    if (!(dt > 1.0e-4f) || dt > 0.1f) dt = 1.0f / 90.0f;
+    lastQpc = qpc.QuadPart;
+    const uint64_t now = GetTickCount64();
+
+    // 1. The flights.
+    for (KunaiFlight& f : g_kunaiFlights) {
+        if (!f.used) continue;
+        const float t = static_cast<float>(smokeatpoint::MsBetween(f.qpc, qpc.QuadPart, frequency.QuadPart) / 1000.0);
+        uintptr_t vtable = 0;
+        int32_t slot = -1;
+        float at[3] = {}, v[3] = {};
+        const bool alive = ReadPointer(f.object, &vtable) && vtable == f.vtable &&
+                           ReadBytes(f.object + smokeatpoint::kListSlotAt, &slot, 4) && slot != -1 &&
+                           ReadFloats(f.object + smokeatpoint::kPlaceAt, at, 3) &&
+                           std::isfinite(at[0] + at[1] + at[2]);
+        float chest[3] = {};
+        bool down = false;
+        const bool enemy = f.who && debugtools::PersonNow(f.who, chest, &down);
+        chest[2] += kunai::kChestCm;
+        const char* end = nullptr;
+        if (!alive) {
+            end = "it left the game's update list (it hit something)";
+        } else {
+            std::memcpy(f.last, at, sizeof(f.last));
+            ReadFloats(f.object + kAmmoVelocity, v, 3);
+            f.lastSpeed = kunai::Len(v);
+            float d = -1.0f;
+            if (enemy) {
+                d = kunai::Dist(at, chest);
+                if (d < f.closest) f.closest = d;
+            }
+            if (t > kunai::kFlightMostS) {
+                end = "followed for its most time";
+            } else if (d >= 0.0f && f.closest < 60.0f && d > f.closest + 150.0f) {
+                end = "it passed through its enemy (no more steering back)";
+            } else if (t > 0.1f && f.lastSpeed < 50.0f) {
+                end = "it stopped (stuck)";
+            } else if (f.arc.aimed && enemy) {
+                // Along its arc: the velocity that puts it on the curve by the next frame.
+                float want[3];
+                kunai::Steer(f.arc, enemy ? chest : nullptr, t, dt, at, want);
+                if (SetAmmoVelocity(f.object, f.vtable, want)) {
+                    ++f.steered;
+                } else {
+                    ++f.refused;
+                }
+            }
+        }
+        if (!end) continue;
+        const bool hit = f.who && f.closest <= kunai::kHitCm;
+        float place[3] = {f.last[0], f.last[1], f.last[2]};
+        if (!hit && !alive && place[2] > feet[2] + 100.0f) {
+            place[2] = feet[2];  // gone in the air: lies on the ground at Jin's height there
+        }
+        float bodyAt[3] = {};
+        bool bodyDown = false;
+        const bool bodyKnown = hit && debugtools::PersonNow(f.who, bodyAt, &bodyDown);
+        {
+            std::lock_guard lock(g_kunaiMutex);
+            if (bodyKnown) {
+                g_kunaiField.AddOnBody(f.who, bodyAt);
+            } else {
+                g_kunaiField.AddGround(place);
+            }
+        }
+        Log("kunai: flight %llX ended after %.2f s (%s): %s; steered %d frames (%d refused), it came "
+            "%.0f cm from its enemy's chest at the nearest; it lies %s at (%.0f, %.0f, %.0f) to take "
+            "back",
+            static_cast<unsigned long long>(f.object), t, end,
+            !f.who   ? "no enemy (straight)"
+            : hit    ? "it HIT its enemy"
+                     : "it MISSED its enemy",
+            f.steered, f.refused, f.who ? f.closest : -1.0f,
+            bodyKnown ? "in the enemy's body (taken back once he is down)" : "on the ground",
+            bodyKnown ? bodyAt[0] : place[0], bodyKnown ? bodyAt[1] : place[1],
+            bodyKnown ? bodyAt[2] : place[2]);
+        f = KunaiFlight{};
+    }
+
+    // 2. The kunai lying in the world: taken back.
+    static bool gripWas[2] = {};
+    const float* pressed[2] = {nullptr, nullptr};
+    HeldWorld hands[2];
+    {
+        std::lock_guard lock(g_releaseMutex);
+        hands[0] = g_handWorld[0];
+        hands[1] = g_handWorld[1];
+    }
+    for (int side = 0; side < 2; ++side) {
+        const bool grip = xr::GripHeld(side);
+        if (grip && !gripWas[side] && hands[side].tick != 0 && now - hands[side].tick <= 200 &&
+            xr::GadgetHeld(side) == tg::Item::None) {
+            pressed[side] = hands[side].at;
+        }
+        gripWas[side] = grip;
+    }
+    const int kind = tg::CraftKind(tg::Item::Kunai);
+    struct Taken {
+        kunai::Take how;
+        bool body;
+        float at[3];
+    };
+    Taken taken[kunai::Field::kMost];
+    int takenCount = 0;
+    static uint64_t fullSaid = 0;
+    {
+        std::lock_guard lock(g_kunaiMutex);
+        g_kunaiField.Arm(feet);
+        for (int i = 0; i < kunai::Field::kMost; ++i) {
+            kunai::Lying& k = g_kunaiField.at(i);
+            if (!k.used) continue;
+            bool down = false;
+            if (k.onBody) {
+                float at[3];
+                if (!debugtools::PersonNow(k.who, at, &down)) {
+                    const uintptr_t who = k.who;
+                    const int n = g_kunaiField.BodyGone(who);
+                    Log("kunai: the body %llX holding %d kunai is gone from the game: they lie on the "
+                        "ground at (%.0f, %.0f, %.0f), to take back",
+                        static_cast<unsigned long long>(who), n, k.at[0], k.at[1], k.at[2]);
+                } else {
+                    std::memcpy(k.at, at, sizeof(at));
+                }
+            }
+            const kunai::Take how = kunai::TakeNow(kc, k, feet, pressed, down);
+            if (how == kunai::Take::None) continue;
+            const int count = JinCraftCount(kind);
+            if (!kunai::CanTake(count, kc.most)) {
+                if (now - fullSaid > 5000) {
+                    fullSaid = now;
+                    Log("kunai: one %s NOT taken back: Jin has %d, the most (%d); it stays",
+                        kunai::TakeName(how), count, kc.most);
+                }
+                continue;
+            }
+            Taken& t = taken[takenCount++];
+            t.how = how;
+            t.body = k.onBody;
+            std::memcpy(t.at, k.at, sizeof(t.at));
+            g_kunaiField.Remove(i);
+        }
+    }
+    for (int i = 0; i < takenCount; ++i) {
+        int before = -1, after = -1;
+        const bool given = GiveKunai(jin, 1, &before, &after);
+        if (taken[i].how == kunai::Take::Hand) {
+            for (int side = 0; side < 2; ++side) {
+                if (pressed[side]) xr::PunchPulse(side, 0.5f);
+            }
+        }
+        Log("kunai: recovered one %s %s at (%.0f, %.0f, %.0f): kunai %d -> %d%s",
+            taken[i].body ? "from a downed enemy's body" : "from the ground", kunai::TakeName(taken[i].how),
+            taken[i].at[0], taken[i].at[1], taken[i].at[2], before, after,
+            given ? "" : " (the count did NOT take it)");
+    }
+
+    // 3. The cap: never more than the most (a restock, a pouch).
+    const int count = JinCraftCount(kind);
+    if (count > kc.most) {
+        int before = -1, after = -1;
+        const bool kept = GiveKunai(jin, kc.most - count, &before, &after);
+        Log("kunai: Jin had %d, over the most (%d): kept at %d%s", before, kc.most, after,
+            kept ? "" : " (NOT kept)");
+    }
+}
+
 // The camera update (the game's thread): each gadget let go since the last one, made at the
 // hand and launched along it, its count spent; one the game made nothing for goes back to the
 // input thread, which throws it the old way.
@@ -18810,7 +19045,7 @@ void ThrowReleasedGadgets(uintptr_t jin) {
     namespace tg = torsogadgets;
     GadgetRelease releases[kMostReleases];
     int count = 0;
-    HeldWorld held[2];
+    HeldWorld held[2], hand[2];
     {
         std::lock_guard lock(g_releaseMutex);
         if (g_releaseCount == 0) {
@@ -18821,6 +19056,8 @@ void ThrowReleasedGadgets(uintptr_t jin) {
         g_releaseCount = 0;
         held[0] = g_heldWorld[0];
         held[1] = g_heldWorld[1];
+        hand[0] = g_handWorld[0];
+        hand[1] = g_handWorld[1];
     }
     HandFrame frame;
     {
@@ -18841,16 +19078,87 @@ void ThrowReleasedGadgets(uintptr_t jin) {
         // Where the hand let go: its gadget as last drawn (one pose update before, at most
         // 150 ms), else the root's frame can not place it: the old throw.
         const int side = release.side == 0 ? 0 : 1;
-        const bool placeKnown = held[side].tick != 0 && now - held[side].tick <= 150 &&
-                                held[side].item == release.item;
+        // Where it leaves: the held gadget as last drawn; else (the owner, 2026-12-15: "no dud
+        // throws": a throw that lost the hand's tracking had its held mesh not drawn, and went
+        // to the old RB throw, which threw nothing when the game had another tool) the hand's
+        // grip as last placed, else his chest.
+        const bool heldKnown = held[side].tick != 0 && now - held[side].tick <= 150 &&
+                               held[side].item == release.item;
+        const bool handKnown = hand[side].tick != 0 && now - hand[side].tick <= 600;
         const bool frameKnown = frame.tick != 0 && now - frame.tick <= 500;
+        const char* from = heldKnown ? "the held kunai" : handKnown ? "the hand's last place" : "the chest";
         smokeatpoint::ThrowAsk ask;
         ask.ammo = release.ammo;
-        std::memcpy(ask.place, held[side].at, sizeof(ask.place));
+        if (heldKnown) {
+            std::memcpy(ask.place, held[side].at, sizeof(ask.place));
+        } else if (handKnown) {
+            std::memcpy(ask.place, hand[side].at, sizeof(ask.place));
+        } else {
+            ask.place[0] = feet[0];
+            ask.place[1] = feet[1];
+            ask.place[2] = feet[2] + kunai::kChestCm;
+        }
+        const bool placeKnown = heldKnown || handKnown || jinPlaced;
         tg::RoomToGame(release.dir, frame.turn, ask.line);
         ask.least = config.leastSpeed;
-        ask.groundZ = jinPlaced ? feet[2] : held[side].at[2] - 100.0f;
+        ask.groundZ = jinPlaced ? feet[2] : ask.place[2] - 100.0f;
         ask.thrower = jin;
+        const bool isKunai = item == tg::Item::Kunai;
+        kunai::Config kc;
+        {
+            std::lock_guard kunaiLock(g_kunaiMutex);
+            kc = g_kunaiConfig;
+        }
+        // A kunai let go without a throw: it drops to the ground below the hand, its count spent
+        // (picked up again in KunaiTick).
+        if (release.drop) {
+            const int before = JinCraftCount(tg::CraftKind(item));
+            bool spent = jin && smokeatpoint::Spend(jin, tg::CraftKind(item));
+            int after = JinCraftCount(tg::CraftKind(item));
+            if (jin && !spent) spent = SpendStraight(tg::CraftKind(item), &after);
+            float ground[3] = {ask.place[0], ask.place[1], jinPlaced ? feet[2] : ask.place[2] - 100.0f};
+            if (spent && placeKnown) {
+                std::lock_guard kunaiLock(g_kunaiMutex);
+                g_kunaiField.AddGround(ground);
+            }
+            Log("kunai: let go WITHOUT a throw at %.1f m/s (under %.1f)%s: released yes, DROPPED at "
+                "(%.0f, %.0f, %.0f) below %s, to pick up by hand (a grip within %.0f cm) or by walking "
+                "over it once %.0f m away; kunai %d -> %d%s",
+                release.speed, config.throwSpeed, release.tracked ? "" : " (the hand not tracked)",
+                ground[0], ground[1], ground[2], from, kc.handCm, kunai::kArmCm / 100.0f, before, after,
+                !spent ? " (NOT spent: none left or Jin not known, nothing dropped)"
+                : !placeKnown ? " (its place not known: not on the ground, lost)"
+                              : "");
+            continue;
+        }
+        // A kunai's enemy: the nearest living hostile within range and the cone of the throw
+        // (KunaiArc.h PickTarget), and its speed the bow's arrows' (LaunchSpeed).
+        uintptr_t who = 0;
+        float chest[3] = {};
+        kunai::Pick pick;
+        const char* speedWhy = "";
+        float speed = 0.0f;
+        int foes = 0;
+        if (isKunai && jinPlaced) {
+            debugtools::NearFoe foesNear[32];
+            debugtools::FoeCount census;
+            foes = debugtools::AllFoesNear(foesNear, 32, kc.rangeCm + 300.0f, &census);
+            float chests[32][3];
+            for (int i = 0; i < foes; ++i) {
+                chests[i][0] = feet[0] + foesNear[i].dx;
+                chests[i][1] = feet[1] + foesNear[i].dy;
+                chests[i][2] = feet[2] + foesNear[i].dz + kunai::kChestCm;
+            }
+            pick = kunai::PickTarget(ask.place, ask.line, chests, foes, kc.rangeCm, kc.coneDeg);
+            if (pick.index >= 0) {
+                who = foesNear[pick.index].who;
+                std::memcpy(chest, chests[pick.index], sizeof(chest));
+            }
+        }
+        if (isKunai) {
+            speed = kunai::LaunchSpeed(kc, g_arrowSpeed.load(std::memory_order_relaxed), &speedWhy);
+            ask.least = speed;
+        }
         smokeatpoint::ThrowMade made;
         if (!placeKnown || !frameKnown || !jin) {
             made.fail = !jin          ? "Jin is not known"
@@ -18858,6 +19166,53 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                                       : "where the hand held it is not known (not drawn lately)";
         } else {
             made = smokeatpoint::Throw(ask);
+        }
+        if (isKunai && !made.object) {
+            Log("kunai: thrown at %.1f m/s: released NO at the hand (%s): the old throw (its tool, "
+                "then RB) instead",
+                release.speed, made.fail);
+        }
+        if (isKunai && made.object) {
+            // Its flight: steered each frame along the arc into its enemy (KunaiTick).
+            kunai::Arc arc;
+            const bool arcMade = kunai::MakeArc(ask.place, ask.line, who ? chest : nullptr, made.speed,
+                                                kc.assist, &arc);
+            float end[3];
+            kunai::EndOf(arc, who ? chest : arc.straight, end);
+            if (arcMade) {
+                int slot = 0;
+                for (int i = 0; i < kMostFlights; ++i) {
+                    if (!g_kunaiFlights[i].used) {
+                        slot = i;
+                        break;
+                    }
+                    if (g_kunaiFlights[i].qpc < g_kunaiFlights[slot].qpc) slot = i;
+                }
+                KunaiFlight f;
+                f.used = true;
+                f.object = made.object;
+                ReadPointer(made.object, &f.vtable);
+                f.who = who;
+                f.arc = arc;
+                f.qpc = qpc.QuadPart;
+                std::memcpy(f.last, ask.place, sizeof(f.last));
+                g_kunaiFlights[slot] = f;
+            }
+            char targetText[96] = "";
+            if (who) {
+                std::snprintf(targetText, sizeof(targetText), " %llX at %.1f m, %.0f deg off the throw",
+                              static_cast<unsigned long long>(who), pick.cm / 100.0f, pick.offDeg);
+            }
+            Log("kunai: thrown at %.1f m/s by the hand%s: released YES from %s at %.0f m/s (%s); "
+                "target %s (%d hostile within %.0f m, %d in range, %d in the %.0f deg cone)%s; arc %s, "
+                "%.0f cm of bend over %.2f s, assist %.2f",
+                release.speed, release.tracked ? "" : " (NOT tracked at the let-go: its last speed)",
+                from, made.speed / 100.0f, speedWhy,
+                who ? "the nearest enemy" : "none: straight along the throw", foes,
+                (kc.rangeCm + 300.0f) / 100.0f, pick.inRange, pick.inCone, kc.coneDeg,
+                targetText,
+                arcMade ? (arc.aimed ? "bends into him" : "straight") : "NOT made (not steered)",
+                arcMade ? kunai::Bow(arc, end) : 0.0f, arc.seconds, kc.assist);
         }
         if (!made.object) {
             Log("gadget: %s released at grip-up +%.0f ms: NOT made at the hand (%s): thrown the "
@@ -20162,6 +20517,17 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         // Where each held gadget is in the world, as its mesh is drawn (meshes or not): the
         // direct throw makes it there when the hand lets go (ThrowReleasedGadgets).
         for (int side = 0; side < 2; ++side) {
+            if (valid[side]) {
+                // The grip itself, held or not (ThrowReleasedGadgets' fallback, KunaiTick's
+                // pick-ups).
+                gadgetmesh::Placed grip;
+                std::memcpy(grip.origin, grips[side], sizeof(grip.origin));
+                PlacedToWorld(world, &grip);
+                std::lock_guard release(g_releaseMutex);
+                g_handWorld[side].tick = meshTick;
+                g_handWorld[side].item = static_cast<int>(held[side]);
+                std::memcpy(g_handWorld[side].at, grip.origin, sizeof(grip.origin));
+            }
             gadgetmesh::Placed there;
             if (held[side] != tg::Item::None && handsTracked[side] &&
                 HeldPlace(hands[side], side, &there)) {
@@ -20299,11 +20665,37 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             // All in his model space, then to the world.
             if (inHand >= 0) {
                 ok = handsTracked[inHand] && HeldPlace(hands[inHand], inHand, &mesh);
+            } else if (placed[i] && shape == gadgetmesh::kKunai) {
+                // The owner, 2026-12-15: one kunai model per kunai carried (KunaiArc.h
+                // WornShown), side by side flat on the forearm at half size (bout 119), less
+                // the one in a hand.
+                tg::Frame frame;
+                tg::Pose pose;
+                if (placeFrame(i, &frame) && tg::WornPose(tg::kPlaces[i].item, frame, places[i], &pose)) {
+                    int most = kunai::kMostKunai;
+                    {
+                        std::lock_guard kunaiLock(g_kunaiMutex);
+                        most = g_kunaiConfig.most;
+                    }
+                    const bool inHand = held[0] == tg::Item::Kunai || held[1] == tg::Item::Kunai;
+                    const int n = kunai::WornShown(GadgetCount(i), most, inHand);
+                    for (int w = 0; w < n && count < gadgetmesh::kMostShown; ++w) {
+                        float across = 0.0f, along = 0.0f;
+                        kunai::WornOffset(w, n, &across, &along);
+                        gadgetmesh::Placed one;
+                        one.shape = gadgetmesh::kKunai;
+                        for (int k = 0; k < 3; ++k) {
+                            one.origin[k] = pose.at[k] + pose.x[k] * across + pose.z[k] * along;
+                            one.x[k] = pose.x[k] * 0.5f;
+                            one.y[k] = pose.y[k] * 0.5f;
+                            one.z[k] = pose.z[k] * 0.5f;
+                        }
+                        PlacedToWorld(world, &one);
+                        shown[count++] = one;
+                    }
+                }
             } else if (placed[i]) {
                 // A child of its anchor, giving a little to a free hand that comes to it.
-                if (shape == gadgetmesh::kKunai) {
-                    mesh.shape = gadgetmesh::kKunaiWorn;  // the pair in its strap
-                }
                 tg::Frame frame;
                 tg::Pose pose;
                 if (placeFrame(i, &frame) &&
@@ -20330,6 +20722,50 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             if (ok) {
                 PlacedToWorld(world, &mesh);
                 shown[count++] = mesh;
+            }
+        }
+        // The kunai lying in the world (KunaiArc.h): dropped or missed ones flat on the ground,
+        // one in a body standing up out of it at his chest; already in the world's space.
+        if (meshes) {
+            kunai::Lying lying[kunai::Field::kMost];
+            {
+                std::lock_guard kunaiLock(g_kunaiMutex);
+                for (int i = 0; i < kunai::Field::kMost; ++i) lying[i] = g_kunaiField.at(i);
+            }
+            for (int i = 0; i < kunai::Field::kMost && count < gadgetmesh::kMostShown; ++i) {
+                const kunai::Lying& k = lying[i];
+                if (!k.used) continue;
+                gadgetmesh::Placed one;
+                one.shape = gadgetmesh::kKunai;
+                // Its turn from its id, so two side by side are not alike.
+                const float a = static_cast<float>(k.id) * 2.39996f;
+                const float c = std::cos(a), sn = std::sin(a);
+                if (k.onBody) {
+                    one.origin[0] = k.at[0];
+                    one.origin[1] = k.at[1];
+                    one.origin[2] = k.at[2] + 100.0f;
+                    one.z[0] = c * 0.7f;
+                    one.z[1] = sn * 0.7f;
+                    one.z[2] = 0.7f;
+                    one.x[0] = -sn;
+                    one.x[1] = c;
+                    one.x[2] = 0.0f;
+                } else {
+                    one.origin[0] = k.at[0];
+                    one.origin[1] = k.at[1];
+                    one.origin[2] = k.at[2] + 1.0f;
+                    one.z[0] = c;
+                    one.z[1] = sn;
+                    one.z[2] = 0.0f;
+                    one.x[0] = -sn;
+                    one.x[1] = c;
+                    one.x[2] = 0.0f;
+                }
+                // y = z x x, so the shape keeps its turn (the kunai lie flat on its X).
+                one.y[0] = one.z[1] * one.x[2] - one.z[2] * one.x[1];
+                one.y[1] = one.z[2] * one.x[0] - one.z[0] * one.x[2];
+                one.y[2] = one.z[0] * one.x[1] - one.z[1] * one.x[0];
+                shown[count++] = one;
             }
         }
         // The map scroll (map_scroll.txt `forearm`): in the left hand while it holds it, else on
@@ -21661,6 +22097,15 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     }
     const bool wrote = WriteFloat(out, mine[0]) && WriteFloat(out + 4, mine[1]) &&
                        WriteFloat(out + 8, mine[2]);
+    {
+        // The kunai fly at the arrow's speed (KunaiArc.h LaunchSpeed): the game's own, kept.
+        const float arrowSpeed = std::sqrt(game[0] * game[0] + game[1] * game[1] + game[2] * game[2]);
+        const float was = g_arrowSpeed.exchange(arrowSpeed, std::memory_order_relaxed);
+        if (std::fabs(was - arrowSpeed) > 50.0f) {
+            Log("kunai: the game's arrow speed is %.0f cm/s (%.1f m/s): the kunai's speed (was %.0f)",
+                arrowSpeed, arrowSpeed / 100.0f, was);
+        }
+    }
     ReadBytes(out + 0x10, &target, 4);
     ReadFloats(out + 0x20, point, 3);
     // The game steers an aimed arrow each frame to its target until its arrival (+0x10, the
@@ -22596,10 +23041,12 @@ void OnSetPose(SafetyHookContext& ctx) {
                         g_twoHandShare[0].load(std::memory_order_relaxed) >= 1.0f ||
                         g_twoHandShare[1].load(std::memory_order_relaxed) >= 1.0f;
         feature::Table().Body(body, feature::BodyPoint::AfterDash);
-        // The torso gadgets let go since the last frame, made at the hand now.
+        // The torso gadgets let go since the last frame, made at the hand now; the kunai in
+        // flight steered and the kunai in the world taken back (KunaiArc.h).
         {
             TSV_PERF("hub: thrown gadgets");  // perf/game-thread
             ThrowReleasedGadgets(jinKnown ? jin : 0);
+            KunaiTick(jinKnown ? jin : 0);
         }
         // dismember.txt, blade_wipe.txt, death_probe.txt, ragdoll.txt, enemy_weapons.txt (and
         // its `take`), and the sparks' log line.
@@ -26471,6 +26918,32 @@ void ControlThread() {
                 }
             }
             const torsogadgets::Config gadgets = torsogadgets::Parse(exists, numbers, count);
+            {
+                // The kunai's words (KunaiArc.h): its arc's assist, the most carried, its speed,
+                // the enemy's range and cone, the recovery's reach.
+                const kunai::Config kc = kunai::Parse(text.c_str());
+                kunai::Config was;
+                {
+                    std::lock_guard kunaiLock(g_kunaiMutex);
+                    was = g_kunaiConfig;
+                    g_kunaiConfig = kc;
+                }
+                static bool kunaiSaid = false;
+                if (!kunaiSaid || was.assist != kc.assist || was.most != kc.most || was.speed != kc.speed ||
+                    was.rangeCm != kc.rangeCm || was.coneDeg != kc.coneDeg ||
+                    was.recoverCm != kc.recoverCm || was.handCm != kc.handCm) {
+                    kunaiSaid = true;
+                    Log("kunai: every let-go releases one (thrown at the throw speed or more, else dropped "
+                        "to the ground); a throw arcs into the nearest living enemy within %.0f m and %.0f "
+                        "deg of its line (kunai_assist %.2f: 1 always ends in him, 0 the plain throw), at "
+                        "%s; at most %d carried, one model on the forearm each; a dropped or missed one is "
+                        "taken back by a grip within %.0f cm or by walking within %.1f m of it (once %.0f m "
+                        "away), one in a body by walking within %.1f m once the enemy is down",
+                        kc.rangeCm / 100.0f, kc.coneDeg, kc.assist,
+                        kc.speed > 0.0f ? "kunai_speed" : "the bow's arrow speed", kc.most, kc.handCm,
+                        kc.recoverCm / 100.0f, kunai::kArmCm / 100.0f, kc.recoverCm / 100.0f);
+                }
+            }
             {
                 // fix/belt-height: the belt line from the player's eye height (calibration.ini)
                 // and "belt_up <cm>" in torso_gadgets.txt.

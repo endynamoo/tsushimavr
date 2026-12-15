@@ -3439,6 +3439,17 @@ set_target_properties(thumb_press_selftest PROPERTIES
 # docs/KOIGUCHI.md). Run: build/bin/koiguchi_selftest.exe (--write only for an intended change)
 tsv_selftest(koiguchi_selftest SOURCE_DIR)
 
+# The kunai's arc into the nearest enemy, its count and recovery (KunaiArc.h). Run:
+#   build/bin/kunai_arc_selftest.exe
+add_executable(kunai_arc_selftest tests/kunai_arc_selftest.cpp)
+target_include_directories(kunai_arc_selftest PRIVATE src)
+target_compile_options(kunai_arc_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(kunai_arc_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Weapon system: a release from the real hand motion (ThrowRelease.h; docs/WEAPON-SYSTEM.md). Run:
 #   build/bin/throw_release_selftest.exe
 add_executable(throw_release_selftest tests/throw_release_selftest.cpp)

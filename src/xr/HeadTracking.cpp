@@ -2394,13 +2394,16 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     asked = out.select;
     for (int side = 0; side < 2; ++side) {
         const tg::HandOutput& hand = out.hand[side];
-        if (hand.event == tg::Event::Thrown && hand.direct) {
-            // Made at the hand on the game's next frame (its line and speed from now).
+        if ((hand.event == tg::Event::Thrown && hand.direct) || hand.event == tg::Event::Dropped) {
+            // Made at the hand on the game's next frame (its line and speed from now); a kunai
+            // let go slowly drops there (KunaiArc.h).
             camera::GadgetRelease release;
             release.item = static_cast<int>(hand.item);
             release.side = side;
             release.ammo = tg::QuickFireAmmo(hand.item);
             release.speed = hand.speed;
+            release.drop = hand.event == tg::Event::Dropped;
+            release.tracked = hand.tracked;
             for (int i = 0; i < 3; ++i) {
                 release.dir[i] = hand.dir[i];
             }
@@ -2596,9 +2599,11 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 training::Note(training::Skill::Gadget);
                 if (hand.direct) {
                     Log("gadgets: %s let go at %.1f m/s by %s, %.0f deg right of the view and "
-                        "%.0f up: made at the hand on the game's next frame (%s, no RB)",
+                        "%.0f up: made at the hand on the game's next frame (%s, no RB)%s",
                         tg::Noun(hand.item), hand.speed, grip, hand.right, hand.up,
-                        tg::AmmoName(tg::QuickFireAmmo(hand.item)));
+                        tg::AmmoName(tg::QuickFireAmmo(hand.item)),
+                        hand.tracked ? "" : "; the hand was NOT tracked at the let-go: its last "
+                                            "tracked speed and line");
                     PulseHand(side, 0.6f, 30000000);
                     break;
                 }
@@ -2608,6 +2613,13 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                     tg::AmmoName(tg::QuickFireAmmo(hand.item)),
                     config.direct ? " (the direct throw is not ready: the old way)" : "");
                 PulseHand(side, 0.6f, 30000000);
+                break;
+            case tg::Event::Dropped:
+                Log("gadgets: %s let go of the %s at %.1f m/s (under %.1f, no throw): it drops to "
+                    "the ground below the hand, to pick up again%s",
+                    grip, tg::Noun(hand.item), hand.speed, config.throwSpeed,
+                    hand.tracked ? "" : " (the hand NOT tracked at the let-go)");
+                PulseHand(side, 0.25f, 20000000);
                 break;
             case tg::Event::PutBack:
                 if (hand.item == tg::Item::Gourd) {
