@@ -61,6 +61,10 @@ void Words() {
           "out of range or not a number: the defaults");
     s = Parse(true, "# grass 4\ngrass 1.5 # a note\nnear 1\nnear 2\n");
     Check(s.grass == 1.5f && s.nearShadows == 2.0f, "comments, the last wins");
+    s = Parse(true, "lod 6\n");
+    Check(s.lod == 6.0f, "lod 6 (up to 8 since 2026-12-15, far flicker)");
+    s = Parse(true, "lod 9\n");
+    Check(s.lod == 3.0f, "lod 9 is out of range: the default");
     s = Parse(true, "grass\n");
     Check(s.grass == 4.0f, "a word without a value");
     Check(Same(Parse(true, "near 2"), Parse(true, "near=2\n")), "Same");

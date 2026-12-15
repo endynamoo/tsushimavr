@@ -47,6 +47,8 @@ Mode CurrentMode();
 // Route, the game asked for frame generation ON in its last configure, and a made frame was
 // recorded in the last second.
 bool Active();
+// game_fg.txt's real_only= as last read (GameFrameGen.h kRealOnly*; 0: the made frames shown).
+int RealOnly();
 
 // --- The capture (the present's thread) --------------------------------------------------------
 

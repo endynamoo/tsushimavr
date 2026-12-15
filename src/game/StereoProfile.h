@@ -102,7 +102,7 @@ inline bool Number(const std::string& w, float* out) {
 //   grass <1..4>  flowers <1..8>  far <0.5..3>  bushes <0.5..3>   (foliage.txt's layers)
 //   shadows <0.5..4>              the sun's shadow distance (shadow_distance.txt's number)
 //   near <0.25..6> | near game    the sun's near cascades, times the flat game's
-//   lod <0.5..4>                  lod_scale= when native_stereo.txt has none
+//   lod <0.5..8>                  lod_scale= when native_stereo.txt has none (8 since 2026-12-15)
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     s.file = exists;
@@ -142,7 +142,7 @@ inline Settings Parse(bool exists, const std::string& text) {
         else if (w == "near") {
             if (next == "game" || next == "off") s.nearShadows = kNearGame;
             else if (num && Within(v, kNearLeast, kNearMost)) s.nearShadows = v;
-        } else if (w == "lod") { if (num && Within(v, 0.5f, 4.0f)) s.lod = v; }
+        } else if (w == "lod") { if (num && Within(v, 0.5f, 8.0f)) s.lod = v; }
         else took = false;
         if (took) ++i;
     }

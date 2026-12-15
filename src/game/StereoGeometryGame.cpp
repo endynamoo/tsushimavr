@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <iterator>
 #include <mutex>
@@ -14,6 +15,11 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/StereoProfile.h"
+#include "game/StereoProfileGame.h"
+#include "render/FsrFrameGenGame.h"
+#include "render/GameFrameGenGame.h"
+#include "render/UpscaleGame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::syncstereo::geometry {
@@ -35,6 +41,7 @@ std::atomic<int> g_lodEye{kLodEyeOff};     // B12-F
 std::atomic<float> g_lodScale{1.0f};      // B12-F
 std::atomic<bool> g_lodScaleGiven{false};  // B13-profile: lod_scale= in native_stereo.txt
 std::atomic<float> g_profileLod{1.0f};     // B13-profile: stereo_profile.txt's lod otherwise
+std::atomic<int> g_lodAt{kLodAtOcclusion}; // far flicker: lod_at=
 
 // B12-F: the occlusion's camera paths (kLodSteady, kLodCurrent). Game thread only (frame view).
 safetyhook::MidHook g_lodHooks[2];
@@ -48,6 +55,12 @@ bool g_lodChoiceSet = false;
 alignas(16) uint8_t g_lodFake[0x580] = {};  // what r12 points at instead of the camera
 uintptr_t g_scaleCamera = 0;
 ScaleTrack g_scaleTrack[3];
+std::mutex g_scaleLock;  // g_scaleCamera, g_scaleTrack: the occlusion's hook and the callback's
+// Far flicker (2026-12-15): the callback's end (lod_at=write) and two readers (the probe).
+safetyhook::MidHook g_scalesEndHook;
+safetyhook::MidHook g_rangeReadHooks[2];
+std::atomic<bool> g_farHooked{false};
+std::atomic<DWORD> g_occlusionThread{0};  // the thread of the last occlusion hook
 std::atomic<float> g_scaleBase[3] = {};  // for the 10 s line
 std::atomic<float> g_scaleNow[3] = {};
 
@@ -108,6 +121,14 @@ struct Counts {
     std::atomic<uint64_t> lodNotPair{0};     // renders not a pair's (left as before)
     std::atomic<uint64_t> lodOtherCamera{0}; // r12 not the main camera
     std::atomic<uint64_t> scaleWrites{0};    // lod_scale= writes (the game's value changed)
+    // Far flicker (2026-12-15).
+    std::atomic<uint64_t> cbMain{0};         // +0x808C90 ran on the main camera
+    std::atomic<uint64_t> cbOther{0};        // ... on another camera
+    std::atomic<uint64_t> cbSameThread{0};   // ... (main) on the occlusion hook's thread
+    std::atomic<uint64_t> cbScaled{0};       // ... (main) and lod_at=write wrote our scale there
+    std::atomic<uint64_t> foundGame{0};      // occlusion hooks that found the game's own value
+    std::atomic<uint64_t> occlRenders{0};    // occlusion hooks on the main camera
+    std::atomic<uint64_t> seen[2][3] = {};   // readers (+0x809FE0, +0x80A020): ours, game's, other
 };
 Counts g_counts;
 
@@ -253,18 +274,27 @@ void OnOcclusionCut(SafetyHookContext& ctx) {
 // B12-F lod_scale=: the main camera's three LOD distance scales, the game's value times x. The
 // game writes them only when the settings change (+0x808C90): a value that is not ours is the
 // game's new one.
+float ScaleInForce() {
+    return g_lodScaleGiven.load(std::memory_order_relaxed) ? g_lodScale.load(std::memory_order_relaxed)
+                                                           : g_profileLod.load(std::memory_order_relaxed);
+}
+
 void ApplyScale(uintptr_t camera) {
+    std::lock_guard lock(g_scaleLock);
+    g_occlusionThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    g_counts.occlRenders.fetch_add(1, std::memory_order_relaxed);
     if (camera != g_scaleCamera) {
         g_scaleCamera = camera;
         for (ScaleTrack& t : g_scaleTrack) t = {};
     }
     // B13-profile: native_stereo.txt's lod_scale= wins; without it, stereo_profile.txt's lod.
-    const float scale = g_lodScaleGiven.load(std::memory_order_relaxed)
-                            ? g_lodScale.load(std::memory_order_relaxed)
-                            : g_profileLod.load(std::memory_order_relaxed);
+    const float scale = ScaleInForce();
+    bool game = false;
     for (int k = 0; k < 3; ++k) {
         float now = 0.0f;
         if (!ReadBytes(camera + kLodScaleAt[k], &now, sizeof(now)) || !(now > 0.0f)) continue;
+        // Far flicker: the game wrote its own value since our last (+0x808C90 ran again).
+        if (g_scaleTrack[k].have && now != g_scaleTrack[k].written) game = true;
         const float want = NextScale(&g_scaleTrack[k], now, scale);
         if (want != now && WriteBytes(camera + kLodScaleAt[k], &want, sizeof(want))) {
             g_counts.scaleWrites.fetch_add(1, std::memory_order_relaxed);
@@ -272,7 +302,55 @@ void ApplyScale(uintptr_t camera) {
         g_scaleBase[k].store(g_scaleTrack[k].base, std::memory_order_relaxed);
         g_scaleNow[k].store(want, std::memory_order_relaxed);
     }
+    if (game) g_counts.foundGame.fetch_add(1, std::memory_order_relaxed);
 }
+
+// Far flicker: +0x808DCC (kLodScalesEnd), the end of the camera's LOD-scale callback; rbx the
+// camera. Counted always; with lod_at=write the main camera's three scales get ours here.
+void OnScalesEnd(SafetyHookContext& ctx) {
+    const uintptr_t camera = static_cast<uintptr_t>(ctx.rbx);
+    uintptr_t main = 0;
+    if (!ReadBytes(g_base + kMainCamera, &main, sizeof(main)) || !main || camera != main) {
+        g_counts.cbOther.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    g_counts.cbMain.fetch_add(1, std::memory_order_relaxed);
+    if (GetCurrentThreadId() == g_occlusionThread.load(std::memory_order_relaxed)) {
+        g_counts.cbSameThread.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (g_lodAt.load(std::memory_order_relaxed) != kLodAtWrite) return;
+    std::lock_guard lock(g_scaleLock);
+    if (camera != g_scaleCamera) {
+        g_scaleCamera = camera;
+        for (ScaleTrack& t : g_scaleTrack) t = {};
+    }
+    const float scale = ScaleInForce();
+    for (int k = 0; k < 3; ++k) {
+        float raw = 0.0f;
+        if (!ReadBytes(camera + kLodScaleAt[k], &raw, sizeof(raw)) || !(raw > 0.0f)) continue;
+        const float want = AtWrite(&g_scaleTrack[k], raw, scale);
+        if (want != raw) WriteBytes(camera + kLodScaleAt[k], &want, sizeof(want));
+        g_scaleBase[k].store(raw, std::memory_order_relaxed);
+        g_scaleNow[k].store(want, std::memory_order_relaxed);
+    }
+    g_counts.cbScaled.fetch_add(1, std::memory_order_relaxed);
+}
+
+// Far flicker probe: +0x809FEF / +0x80A02F, the proxy walk's range scales read (rax the camera):
+// whether the reader saw our scale or the game's own.
+void SeenAt(SafetyHookContext& ctx, int site) {
+    const uintptr_t camera = static_cast<uintptr_t>(ctx.rax);
+    uintptr_t main = 0;
+    if (!ReadBytes(g_base + kMainCamera, &main, sizeof(main)) || !main || camera != main) return;
+    const int k = site;  // +0x688 then +0x68C
+    float v = 0.0f;
+    if (!ReadBytes(camera + kLodScaleAt[k], &v, sizeof(v))) return;
+    const ScaleSeen seen = Seen(v, g_scaleBase[k].load(std::memory_order_relaxed),
+                                g_scaleNow[k].load(std::memory_order_relaxed));
+    g_counts.seen[site][static_cast<int>(seen)].fetch_add(1, std::memory_order_relaxed);
+}
+void OnRangeRead(SafetyHookContext& ctx) { SeenAt(ctx, 0); }
+void OnRangeRead2(SafetyHookContext& ctx) { SeenAt(ctx, 1); }
 
 // +0x9E5ACC (kLodSteady) and +0x9E5C3E (kLodCurrent): r12 is the main camera, read there only
 // for the VP and origin the occlusion object is given. With lod_eye= on in a pair tick, r12
@@ -423,6 +501,27 @@ void HookLod(uintptr_t base, bool found) {
             : "hooked, but the parity reads are not: lod_eye= does nothing, lod_scale= works");
 }
 
+void HookFarLod(uintptr_t base, bool found) {
+    g_base = base;
+    if (found && g_lodHooked.load()) {
+        g_scalesEndHook = safetyhook::create_mid(reinterpret_cast<void*>(base + kLodScalesEnd), &OnScalesEnd);
+        g_rangeReadHooks[0] = safetyhook::create_mid(reinterpret_cast<void*>(base + kLodRangeRead), &OnRangeRead);
+        g_rangeReadHooks[1] = safetyhook::create_mid(reinterpret_cast<void*>(base + kLodRangeRead2), &OnRangeRead2);
+    }
+    g_farHooked.store(static_cast<bool>(g_scalesEndHook), std::memory_order_release);
+    Log("sync stereo: far flicker: the LOD scales' callback end (+0x%X) and the range reads (+0x%X, "
+        "+0x%X) %s",
+        kLodScalesEnd, kLodRangeRead, kLodRangeRead2,
+        g_farHooked.load()
+            ? (g_rangeReadHooks[0] && g_rangeReadHooks[1]
+                   ? "found and hooked: lod_at=write applies lod_scale= where the game writes it; "
+                     "the readers are counted (`far flicker 10 s:`)"
+                   : "found and hooked (the range reads NOT hooked: not counted): lod_at=write works")
+        : !g_lodHooked.load() ? "left alone: B12-F's places were not hooked, lod_at= does nothing"
+        : found               ? "found but NOT hooked: lod_at= does nothing"
+                              : "NOT found (other bytes): lod_at= does nothing");
+}
+
 void HookFades(uintptr_t base, bool found) {
     g_base = base;
     if (found) {
@@ -467,6 +566,9 @@ void Unhook() {
     g_fadeHooked.store(false, std::memory_order_release);
     g_shadowFadeHook = {};
     g_shadowFadeHooked.store(false, std::memory_order_release);
+    g_scalesEndHook = {};
+    for (auto& h : g_rangeReadHooks) h = {};
+    g_farHooked.store(false, std::memory_order_release);
     for (auto& h : g_lodHooks) h = {};
     g_lodHooked.store(false, std::memory_order_release);
 }
@@ -488,6 +590,7 @@ void Apply(bool there, const std::string& text) {
     g_lodEye.store(w.lodEye, std::memory_order_relaxed);
     g_lodScale.store(w.lodScale, std::memory_order_relaxed);
     g_lodScaleGiven.store(w.lodScaleGiven, std::memory_order_relaxed);  // B13-profile
+    g_lodAt.store(w.lodAt, std::memory_order_relaxed);                  // far flicker
     if (!w.eyeFrustum) {
         for (Latch& l : g_latch) l.valid.store(false, std::memory_order_relaxed);
     }
@@ -518,6 +621,12 @@ void Apply(bool there, const std::string& text) {
         : !w.lodScaleGiven        ? "not in the file: stereo_profile.txt's lod (B13-profile)"
         : w.lodScale == 1.0f      ? "the game's LOD distances"
                                   : "the camera's LOD distance scales times it");
+    Log("sync stereo: far flicker words: lod_at=%s (%s)", LodAtName(w.lodAt),
+        !g_farHooked.load()       ? "its place was NOT found: the scale is applied at the occlusion"
+        : w.lodAt == kLodAtWrite  ? "lod_scale= applied where the game writes the scales: every "
+                                    "reader in a render sees it"
+                                  : "lod_scale= applied at the occlusion's camera, as before (readers "
+                                    "before it in a render see the game's own)");
     Log("sync stereo: B12-B words: sky_query=%d (%s), eye_frustum=%d (%s)", w.skyQuery ? 1 : 0,
         !g_skyHooked.load() ? "its place was NOT found: nothing changes"
         : w.skyQuery        ? "the right eye's sun and moon query without the eye offset"
@@ -597,6 +706,45 @@ void SetProfileLodScale(float scale) {
     g_profileLod.store(scale, std::memory_order_relaxed);
 }
 
+// Far flicker (2026-12-15, docs/NATIVE-STEREO.md "Far flicker: FG or LOD"): one line of what
+// is in force for distant detail: the game's frame generation and real_only=, the LOD scale and
+// where it is applied, what its readers saw, the profile's layers, and FSR's sharpening.
+static void LogFarFlicker() {
+    Counts& n = g_counts;
+    uint64_t shown[2] = {}, hidden[2] = {};
+    fsrfg::TakeMadeCounts(shown, hidden);
+    const upscale::GameView game = upscale::Game();
+    const upscale::Settings up = upscale::Current();
+    const stereoprofile::Settings prof = stereoprofile::Current();
+    const int realOnly = gamefg::RealOnly();
+    unsigned long long seen[2][3];
+    for (int i = 0; i < 2; ++i) {
+        for (int j = 0; j < 3; ++j) seen[i][j] = Take(n.seen[i][j]);
+    }
+    const int at = g_lodAt.load();
+    char sharpen[48];
+    if (up.gameSharpen >= 0.0f) std::snprintf(sharpen, sizeof(sharpen), "game_sharpen %.2f", up.gameSharpen);
+    else std::snprintf(sharpen, sizeof(sharpen), "game_sharpen not set (the game's 0.60)");
+    Log("sync stereo: far flicker 10 s: frame gen: the game's %s, %s; made pairs shown left %llu right %llu, "
+        "held back by real_only=%s left %llu right %llu | LOD: lod_scale x%.2f (%s) applied at %s%s: the "
+        "game's callback ran %llu on the main camera (%llu on the occlusion's thread, %llu given our scale "
+        "there), %llu on others; %llu of %llu renders found the game's own scale at the occlusion; range "
+        "reads (+0x688) ours %llu, the game's %llu, other %llu; (+0x68C) ours %llu, the game's %llu, other "
+        "%llu; +0x688 %.3f -> %.3f | profile %s: far %.2f, flowers %.2f, bushes %.2f, grass %.2f | FSR: %s, "
+        "the mod's sharpen %.2f",
+        game.frameGenSeen ? (game.frameGenPerEye ? "runs per eye" : "is seen but NOT per eye (held off)")
+                          : "is not running (not seen made: off in its menu or by the launcher)",
+        gamefg::Active() ? "made frames recorded" : "nothing made", static_cast<unsigned long long>(shown[0]),
+        static_cast<unsigned long long>(shown[1]), gamefg::RealOnlyName(realOnly),
+        static_cast<unsigned long long>(hidden[0]), static_cast<unsigned long long>(hidden[1]), ScaleInForce(),
+        g_lodScaleGiven.load() ? "native_stereo.txt" : "stereo_profile.txt's lod", LodAtName(at),
+        g_farHooked.load() ? "" : " (lod_at NOT hooked: occlusion)", Take(n.cbMain), Take(n.cbSameThread),
+        Take(n.cbScaled), Take(n.cbOther), Take(n.foundGame), Take(n.occlRenders), seen[0][0], seen[0][1],
+        seen[0][2], seen[1][0], seen[1][1], seen[1][2], g_scaleBase[0].load(), g_scaleNow[0].load(),
+        stereoprofile::InForce() ? "in force" : "NOT in force", prof.farLayer, prof.flowers, prof.bushes,
+        prof.grass, sharpen, up.sharpen);
+}
+
 void Log10s() {
     Counts& n = g_counts;
     const float worst = n.skyWorst.exchange(0.0f, std::memory_order_relaxed);
@@ -637,6 +785,7 @@ void Log10s() {
         Take(n.lodPinned), Take(n.lodNoSource), Take(n.lodNotPair), Take(n.lodOtherCamera),
         g_lodScaleGiven.load() ? g_lodScale.load() : g_profileLod.load(), g_scaleBase[0].load(), g_scaleNow[0].load(), g_scaleBase[1].load(),
         g_scaleNow[1].load(), g_scaleBase[2].load(), g_scaleNow[2].load(), Take(n.scaleWrites));
+    LogFarFlicker();
 }
 
 }  // namespace tsv::syncstereo::geometry

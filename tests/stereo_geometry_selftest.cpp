@@ -90,7 +90,18 @@ void TestWords() {
     Check("words: lod_eye=right needs the file", ParseWords(false, "lod_eye=right").lodEye == kLodEyeOff);
     Check("words: lod_eye off again", ParseWords(true, "lod_eye=left\nlod_eye=0").lodEye == kLodEyeOff);
     Check("words: lod_eye odd value leaves it", ParseWords(true, "lod_eye=left\nlod_eye=x").lodEye == kLodEyeLeft);
-    Check("words: lod_scale clamped to 4", ParseWords(true, "lod_scale=10").lodScale == kLodScaleMax);
+    Check("words: lod_scale clamped to 8", ParseWords(true, "lod_scale=10").lodScale == kLodScaleMax &&
+                                               kLodScaleMax == 8.0f);
+    Check("words: lod_scale=6 kept (above the old 4)", ParseWords(true, "lod_scale=6").lodScale == 6.0f);
+    // Far flicker (2026-12-15): lod_at=.
+    Check("words: lod_at occlusion by default", ParseWords(true, "on").lodAt == kLodAtOcclusion);
+    Check("words: lod_at=write", ParseWords(true, "LOD_AT=Write # A/B").lodAt == kLodAtWrite &&
+                                     ParseWords(true, "lod_at game").lodAt == kLodAtWrite);
+    Check("words: lod_at back to occlusion", ParseWords(true, "lod_at=write\nlod_at=occlusion").lodAt ==
+                                                 kLodAtOcclusion);
+    Check("words: lod_at unknown leaves it", ParseWords(true, "lod_at=write\nlod_at=maybe").lodAt == kLodAtWrite);
+    Check("words: lod_at alone is a change", !SameWords(ParseWords(true, ""), ParseWords(true, "lod_at=write")));
+    Check("words: lod_at no file", ParseWords(false, "lod_at=write").lodAt == kLodAtOcclusion);
     Check("words: lod_scale clamped to 0.5", ParseWords(true, "lod_scale=0.1").lodScale == kLodScaleMin);
     Check("words: lod_scale not a number leaves it",
           ParseWords(true, "lod_scale=2\nlod_scale=2x").lodScale == 2.0f &&
@@ -372,6 +383,35 @@ void TestLod() {
     Check("scale: back to 1 gives the game's", NextScale(&t, 2.4f, 1.0f) == 0.8f);
     Check("scale: the fields", kLodScaleAt[0] == 0x688 && kLodScaleAt[1] == 0x68C &&
                                    kLodScaleAt[2] == 0x690);
+
+    // Far flicker, lod_at=write: the callback writes ours, and the occlusion then leaves it.
+    ScaleTrack w;
+    Check("at write: ours written", AtWrite(&w, 1.055f, 4.0f) == 1.055f * 4.0f && w.base == 1.055f);
+    Check("at write: the occlusion finds it ours", NextScale(&w, 1.055f * 4.0f, 4.0f) == 1.055f * 4.0f &&
+                                                       w.base == 1.055f);
+    Check("at write: a new game value at the callback", AtWrite(&w, 2.25f, 4.0f) == 9.0f && w.base == 2.25f);
+    Check("at write: a live change at the occlusion", NextScale(&w, 9.0f, 2.0f) == 4.5f && w.base == 2.25f);
+    Check("at write: scale 1 is the game's", AtWrite(&w, 1.055f, 1.0f) == 1.055f);
+    // The probe: what a reader saw.
+    Check("seen: ours", Seen(4.22f, 1.055f, 4.22f) == ScaleSeen::Ours);
+    Check("seen: the game's", Seen(1.055f, 1.055f, 4.22f) == ScaleSeen::Game);
+    Check("seen: other", Seen(2.0f, 1.055f, 4.22f) == ScaleSeen::Other);
+    Check("seen: scale 1 is ours", Seen(1.055f, 1.055f, 1.055f) == ScaleSeen::Ours);
+    // The callback's end and the range reads, on a made image.
+    Image far;
+    for (const Piece& g : kFarPieces) far.Put(g.delta, g.pattern);
+    const auto ff = [&](uint32_t rva, size_t size) { return far.Fetch(rva, size); };
+    Check("far: found on a made image", CheckFarLod(ff));
+    Image farBad = far;
+    farBad.bytes[kLodScalesEnd + 4 - farBad.base] = 0x40;  // [rsp+0x40], not +0x30
+    const auto fb = [&](uint32_t rva, size_t size) { return farBad.Fetch(rva, size); };
+    Check("far: another callback end refused", !CheckFarLod(fb));
+    Image farRead = far;
+    farRead.bytes[kLodRangeRead2 + 4 - farRead.base] = 0x88;  // +0x688 at the +0x68C reader
+    const auto fr = [&](uint32_t rva, size_t size) { return farRead.Fetch(rva, size); };
+    Check("far: another range read refused", !CheckFarLod(fr));
+    Check("far: the reads are the divss at +0xF", kLodRangeRead == 0x809FE0 + 0xF &&
+                                                     kLodRangeRead2 == 0x80A020 + 0xF);
 }
 
 void TestGame(const std::string& path) {
@@ -394,6 +434,7 @@ void TestGame(const std::string& path) {
     Check("the exe: the CPU occlusion's places as written", CheckOcclusion(fetch));
     Check("the exe: the object fades' places as written", CheckFades(fetch));
     Check("the exe: the occlusion camera's and the LOD scales' places as written", CheckLod(fetch));
+    Check("the exe: the LOD scales' callback end and range reads as written (far flicker)", CheckFarLod(fetch));
 }
 
 // --- 3-5. The math ---------------------------------------------------------------------------------

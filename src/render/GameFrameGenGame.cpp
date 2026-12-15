@@ -112,6 +112,9 @@ double QpcMs() {
     return static_cast<double>(t.QuadPart) / perMs;
 }
 
+// real_only= (far flicker A/B), for the headset's thread (fsrfg).
+std::atomic<int> g_realOnly{0};
+
 // Under the lock. game_fg.txt again at most once a second.
 void ReadSwitch(State& s, bool force) {
     const uint64_t now = GetTickCount64();
@@ -127,6 +130,13 @@ void ReadSwitch(State& s, bool force) {
                             "the game's menu (native stereo `on` and FSR per eye needed)"
                           : "no game_fg.txt: the game's frame generation is kept in passthrough in VR (no made frames)");
     if (on) Log("game fg: debug=%d debug_view=%d", s.settings.debug ? 1 : 0, s.settings.debugView ? 1 : 0);
+    g_realOnly.store(s.settings.realOnly, std::memory_order_relaxed);
+    if (on) {
+        Log("game fg: real_only=%s (%s)", RealOnlyName(s.settings.realOnly),
+            s.settings.realOnly == 0 ? "the made frames shown between each eye's real images"
+                                     : "far flicker A/B: the made frames are still made but these eyes show their "
+                                       "real images only (`far flicker 10 s:` counts them)");
+    }
 }
 
 // Under the lock: the mode from what is known now, logged when it changes.
@@ -725,6 +735,8 @@ bool Generate(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* o
     }
     return true;
 }
+
+int RealOnly() { return g_realOnly.load(std::memory_order_relaxed); }
 
 Mode CurrentMode() {
     State& s = S();

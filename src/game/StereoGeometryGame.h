@@ -18,6 +18,7 @@ void HookSky(uintptr_t base, bool found);
 void HookOcclusion(uintptr_t base, bool found);  // occlusion_own=
 void HookFades(uintptr_t base, bool found);      // fade_keep=
 void HookLod(uintptr_t base, bool found);        // lod_eye=, lod_scale= (B12-F)
+void HookFarLod(uintptr_t base, bool found);     // lod_at=, the scale readers (far flicker)
 void Unhook();
 
 // history_cut= (B11) wrote the camera's cut before this render (0 the left eye, 1 the right):

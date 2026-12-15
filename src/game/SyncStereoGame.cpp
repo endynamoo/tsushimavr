@@ -1968,6 +1968,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     const bool occlusionFound = geometry::CheckOcclusion(fetch);
     const bool fadesFound = geometry::CheckFades(fetch);
     const bool lodFound = geometry::CheckLod(fetch);  // B12-F
+    const bool farLodFound = geometry::CheckFarLod(fetch);  // far flicker (lod_at=)
     const finish::Places finishFound = finish::CheckPlaces(fetch);  // B12-D
     const artifacts::Places artifactsFound = artifacts::CheckPlaces(fetch);  // B13
     const uint64_t passCutFound = passcut::CheckSites(fetch);  // B13-cut
@@ -2027,6 +2028,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
         geometry::HookOcclusion(base, occlusionFound);
         geometry::HookFades(base, fadesFound);
         geometry::HookLod(base, lodFound);  // B12-F: after HookOcclusion (its parity reads)
+        geometry::HookFarLod(base, farLodFound);  // far flicker: after HookLod (lod_at=, the probe)
         finish::Hook(base, finishFound);  // B12-D: optional; without it each part as before
         artifacts::Hook(base, artifactsFound);  // B13: optional; without it the game's noise
         passcut::Hook(base, passCutFound);  // B13-cut: optional; without it cut_pass= does nothing
