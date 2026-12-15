@@ -83,11 +83,41 @@ void TestPatterns() {
     sigs::Parse(kEnsurePattern, e);
     bool wild = true;
     for (Rel r : {kEnsureOwnReq, kEnsureRequests, kEnsureNewReq, kEnsureRegister, kEnsurePacks,
-                  kEnsureFind, kEnsureAdd}) {
+                  kEnsureFind, kEnsureAdd, kEnsureFlowArg, kEnsureFlow, kEnsureRelease, kEnsureRegFlag}) {
         for (int k = 0; k < 4; ++k) wild = wild && !e.keep[r.field + k];
         wild = wild && (r.end == r.field + 4 || r.end == r.field + 5);
     }
     Check("pattern: ensure's fields are wildcards", wild);
+    // The opcodes before the loader's fields: lea rcx (48 8D 0D), call (E8), call (E8), mov rax (48 8B 05).
+    Check("pattern: flow lea", e.bytes[kEnsureFlowArg.field - 1] == 0x0D && e.bytes[kEnsureFlowArg.field - 3] == 0x48);
+    Check("pattern: flow call", e.bytes[kEnsureFlow.field - 1] == 0xE8);
+    Check("pattern: release call after add [rcx+8], -1; jne",
+          e.bytes[kEnsureRelease.field - 1] == 0xE8 && e.bytes[kEnsureRelease.field - 3] == 0x75 &&
+              e.bytes[kEnsureRelease.field - 4] == 0xFF);
+    Check("pattern: registration flag mov rax",
+          e.bytes[kEnsureRegFlag.field - 1] == 0x05 && e.bytes[kEnsureRegFlag.field - 2] == 0x8B &&
+              e.bytes[kEnsureRegFlag.field + 4] == 0x80);
+    for (const char* q : {kNewReqPattern, kRegisterPattern, kAddPattern, kReleasePattern, kFlowPattern,
+                          kReqDtorPattern}) {
+        Check("pattern: a callee's parses", sigs::Parse(q, p) && p.bytes.size() >= 14);
+    }
+    // The deduplicating add, not the plain one (+0x91CC90: 41 8B F1 where the dedup has 41 8B E9).
+    const uint8_t plain[] = {0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48, 0x89, 0x7C,
+                             0x24, 0x20, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x20, 0x41, 0x8B, 0xF1, 0x49, 0x8B,
+                             0xE8, 0x48, 0x8B, 0xFA, 0x4C, 0x8B, 0xF1, 0x49, 0x83, 0xF8, 0xFF};
+    sigs::Parse(kAddPattern, p);
+    size_t where = 0;
+    Check("pattern: the add is not the plain one",
+          sigs::FindAll(plain, sizeof(plain), p, &where, 1) == 0 && p.bytes.size() == sizeof(plain));
+    // The build's own bytes of the release (+0x7E0560) and the flow test (+0x59A9F0).
+    const uint8_t release[] = {0x48, 0x85, 0xC9, 0x74, 0x0C, 0x48, 0x8B, 0x01, 0xBA,
+                               0x01, 0x00, 0x00, 0x00, 0x48, 0xFF, 0x60, 0x10};
+    sigs::Parse(kReleasePattern, p);
+    Check("pattern: release matches the build", sigs::FindAll(release, sizeof(release), p, &where, 1) == 1);
+    const uint8_t flow[] = {0x48, 0x83, 0xEC, 0x28, 0x48, 0x81, 0xC1, 0x88, 0xE9, 0x01, 0x00, 0xE8,
+                            0xF0, 0x58, 0xF7, 0xFF, 0x83, 0xF8, 0x03, 0x74, 0x0C, 0x83, 0xF8, 0x16};
+    sigs::Parse(kFlowPattern, p);
+    Check("pattern: flow matches the build", sigs::FindAll(flow, sizeof(flow), p, &where, 1) == 1);
     sigs::Pattern f;
     sigs::Parse(kFactoryPattern, f);
     Check("pattern: the factory's lea is last", kFactorySlots.end == kFactorySize && !f.keep[kFactorySlots.field]);
@@ -109,6 +139,10 @@ void TestFollow() {
     put(kEnsurePacks, 0x149BB60);
     put(kEnsureFind, 0x4ECBE0);
     put(kEnsureAdd, 0x91CD10);
+    put(kEnsureFlowArg, 0x1ED1FD0);
+    put(kEnsureFlow, 0x59A9F0);
+    put(kEnsureRelease, 0x7E0560);
+    put(kEnsureRegFlag, 0x1EF0958);
     Found f;
     FollowEnsure(code.data(), fn, &f);
     Check("follow: requests", f.requests == 0x180BE70);
@@ -119,6 +153,9 @@ void TestFollow() {
     Check("follow: FindPack", f.findPack == 0x4ECBE0);
     Check("follow: AddPackToReq", f.addPack == 0x91CD10);
     Check("follow: packs ready", f.Packs() && !f.Mode());
+    Check("follow: flow test", f.flow == 0x59A9F0 && f.flowArg == 0x1ED1FD0);
+    Check("follow: release", f.release == 0x7E0560);
+    Check("follow: registration flag", f.regFlag == 0x1EF0958);
     // The mode reader: the byte +0x1D865F8 and the inventory +0x1CF52B0 (+0x91348 apart).
     std::vector<uint8_t> mode(kModeSize, 0x90);
     const uint32_t at = 0x59C1BB;
@@ -157,6 +194,173 @@ void TestAppend() {
                             std::strcmp(ModeName(1), "Legends") == 0);
 }
 
+Found FullFound() {
+    Found f;
+    f.ensure = 0x657EA0;
+    f.requests = 0x180BE70;
+    f.packs = 0x149BB60;
+    f.newReq = 0x91DF40;
+    f.registerReq = 0x91C5D0;
+    f.addPack = 0x91CD10;
+    f.findPack = 0x4ECBE0;
+    f.release = 0x7E0560;
+    f.flow = 0x59A9F0;
+    f.flowArg = 0x1ED1FD0;
+    f.regFlag = 0x1EF0958;
+    f.calleesChecked = true;
+    f.slots = 0x33C88E0;
+    f.modeByte = 0x1D865F8;
+    f.inventory = 0x1CF52B0;
+    f.modeField = 0x91348;
+    f.isLegends = 0x59A960;
+    f.isLegendsReadsMode = true;
+    return f;
+}
+
+void TestGuard() {
+    const char* why = "";
+    Found f = FullFound();
+    Check("guard: all found passes", GuardOk(f, &why));
+    f.release = 0;
+    Check("guard: no release fails", !GuardOk(f, &why) && std::strstr(why, "callee"));
+    f = FullFound();
+    f.calleesChecked = false;
+    Check("guard: callee bytes differ fails", !GuardOk(f, &why) && std::strstr(why, "first bytes"));
+    f = FullFound();
+    f.slots = 0;
+    Check("guard: no factory slots fails", !GuardOk(f, &why));
+    f = FullFound();
+    f.isLegendsReadsMode = false;
+    Check("guard: IsLegends reading another byte fails", !GuardOk(f, &why));
+    f = FullFound();
+    f.modeField = 0x91340;
+    Check("guard: the byte not the field fails", !GuardOk(f, &why));
+    Check("guard: nothing found fails", !GuardOk(Found{}, &why) && std::strstr(why, "ENSURE"));
+}
+
+void TestPlan() {
+    Plan p = PlanFor("m_lm_soul_link");
+    Check("plan: soul link", p.ok && p.category == 29 && p.hash == NameHash("m_lm_soul_link.sprig"));
+    p = PlanFor("M_LM_Soul_Link.sprig");
+    Check("plan: case and .sprig", p.ok && std::strcmp(p.name, "m_lm_soul_link") == 0);
+    Check("plan: tengu", PlanFor("m_lm_tengu").ok);
+    Check("plan: never the lobby menu", !PlanFor("m_lm_menu").ok);
+    Check("plan: not a mission (sound)", !PlanFor("legends_mode_sound").ok);
+    Check("plan: not a mission (heroine)", !PlanFor("heroine").ok);
+    Check("plan: a story pack", !PlanFor("core_common").ok);
+    Check("plan: unknown", !PlanFor("m_lm_nothing").ok);
+    Check("plan: empty", !PlanFor("").ok && !PlanFor(nullptr).ok);
+    Check("category 29 is the warp's bit", kMissionBit == 0x20000000ull);
+}
+
+LoadInput Good() {
+    LoadInput in;
+    in.wanted = in.playing = in.guardOk = in.planOk = in.listed = in.modeStory = in.flowOk = true;
+    in.backup = 0;
+    return in;
+}
+
+void TestDecide() {
+    LoadInput in = Good();
+    LoadDecision d = Decide(LoadState::Off, in);
+    Check("decide: off -> backup first", d.next == LoadState::Backup && d.act == LoadDo::StartBackup);
+    d = Decide(LoadState::Backup, in);
+    Check("decide: backup running waits", d.next == LoadState::Backup && d.act == LoadDo::WaitBackup);
+    in.backup = -1;
+    d = Decide(LoadState::Backup, in);
+    Check("decide: backup failed refuses", d.next == LoadState::Refused && d.act == LoadDo::Refuse);
+    in.backup = 1;
+    d = Decide(LoadState::Backup, in);
+    Check("decide: backed up -> request", d.next == LoadState::Held && d.act == LoadDo::Request);
+    in.flowOk = false;
+    d = Decide(LoadState::Backup, in);
+    Check("decide: flow not now waits", d.next == LoadState::Backup && d.act == LoadDo::WaitFlow);
+    in = Good();
+    in.backup = 1;
+    in.modeStory = false;
+    d = Decide(LoadState::Backup, in);
+    Check("decide: mode not story after backup refuses", d.next == LoadState::Refused);
+    in = Good();
+    in.guardOk = false;
+    d = Decide(LoadState::Off, in);
+    Check("decide: guard failed refuses, no backup", d.next == LoadState::Refused && d.act == LoadDo::Refuse);
+    in = Good();
+    in.listed = false;
+    Check("decide: not listed refuses", Decide(LoadState::Off, in).act == LoadDo::Refuse);
+    in = Good();
+    in.planOk = false;
+    Check("decide: bad word refuses", Decide(LoadState::Off, in).act == LoadDo::Refuse);
+    in = Good();
+    in.modeStory = false;
+    Check("decide: not story refuses", Decide(LoadState::Off, in).act == LoadDo::Refuse);
+    in = Good();
+    in.playing = false;
+    Check("decide: waits for play", Decide(LoadState::Off, in).act == LoadDo::Nothing);
+    // Held.
+    in = Good();
+    Check("decide: held stays", Decide(LoadState::Held, in).act == LoadDo::Nothing);
+    in.wanted = false;
+    d = Decide(LoadState::Held, in);
+    Check("decide: word gone drops", d.next == LoadState::Off && d.act == LoadDo::Drop);
+    in = Good();
+    in.modeStory = false;
+    d = Decide(LoadState::Held, in);
+    Check("decide: mode change drops for good", d.next == LoadState::Dropped && d.act == LoadDo::Drop);
+    in = Good();
+    in.playing = false;
+    d = Decide(LoadState::Held, in);
+    Check("decide: play stopped drops", d.next == LoadState::Dropped && d.act == LoadDo::Drop);
+    in = Good();
+    Check("decide: dropped never asks again", Decide(LoadState::Dropped, in).act == LoadDo::Nothing);
+    Check("decide: refused never asks again", Decide(LoadState::Refused, in).act == LoadDo::Nothing);
+    in.wanted = false;
+    d = Decide(LoadState::Refused, in);
+    Check("decide: word gone forgets a refusal", d.next == LoadState::Off && d.act == LoadDo::Forget);
+    Check("decide: off stays off", Decide(LoadState::Off, in).act == LoadDo::Nothing);
+    in = Good();
+    in.wanted = false;
+    in.backup = 0;
+    d = Decide(LoadState::Backup, in);
+    Check("decide: word gone during the backup forgets (nothing held)", d.act == LoadDo::Forget);
+}
+
+void TestStatus() {
+    Check("status: first always", StatusDue(0, 0, true));
+    Check("status: each second early", StatusDue(5000, 1000, false) && !StatusDue(5000, 999, false));
+    Check("status: each 10 s later", !StatusDue(31000, 5000, false) && StatusDue(31000, 10000, false));
+    char out[128];
+    SlotChange(0, (1ull << 15) | (1ull << 46), out, sizeof(out));
+    Check("slots: filled", std::strcmp(out, "slot 15 FILLED, slot 46 FILLED") == 0);
+    SlotChange(1ull << 3, 0, out, sizeof(out));
+    Check("slots: emptied", std::strcmp(out, "slot 3 emptied") == 0);
+    SlotChange(7, 7, out, sizeof(out));
+    Check("slots: none", std::strcmp(out, "none") == 0);
+    Check("phase: settled", std::strncmp(CategoryPhase(0x800100, 0, kMissionBit), "settled", 7) == 0);
+    Check("phase: busy A", std::strstr(CategoryPhase(kMissionBit, 0, kMissionBit), "+0x78") != nullptr);
+    Check("phase: busy B", std::strstr(CategoryPhase(0, kMissionBit, kMissionBit), "+0x80") != nullptr);
+}
+
+void TestLoadWords() {
+    int bad = 0;
+    onigroups::Settings s = onigroups::Parse(true, "bridge_load M_LM_Soul_Link\n", &bad);
+    Check("oni.txt: bridge_load takes its package", std::strcmp(s.bridgeLoad, "m_lm_soul_link") == 0 && bad == 0);
+    Check("oni.txt: no unload by default", !s.bridgeUnload && !s.oniMoves);
+    s = onigroups::Parse(true, "bridge_load m_lm_tengu bridge_unload oni_moves groups 3", &bad);
+    Check("oni.txt: unload and oni_moves", s.bridgeUnload && s.oniMoves && s.groups == 3 && bad == 0 &&
+                                               std::strcmp(s.bridgeLoad, "m_lm_tengu") == 0);
+    s = onigroups::Parse(true, "bridge_load", &bad);
+    Check("oni.txt: bridge_load alone is not understood", s.bridgeLoad[0] == 0 && bad == 1);
+    Check("oni.txt: the package changes Same",
+          !onigroups::Same(onigroups::Parse(true, "bridge_load m_lm_tengu"),
+                           onigroups::Parse(true, "bridge_load m_lm_soul_link")));
+    Check("oni.txt: unload changes Same",
+          !onigroups::Same(onigroups::Parse(true, "bridge_unload"), onigroups::Parse(true, "")));
+    const onigroups::Settings shipped = onigroups::Parse(true, onigroups::kShippedText);
+    Check("oni.txt: shipped text loads nothing", shipped.bridgeLoad[0] == 0 && !shipped.oniMoves);
+    s = onigroups::Parse(true, "bridge_load m_lm_a_very_long_name_that_goes_past_the_end_of_the_buffer_xx", &bad);
+    Check("oni.txt: a long package word is cut", std::strlen(s.bridgeLoad) == sizeof(s.bridgeLoad) - 1);
+}
+
 }  // namespace
 
 int main() {
@@ -166,6 +370,11 @@ int main() {
     TestFollow();
     TestWord();
     TestAppend();
+    TestGuard();
+    TestPlan();
+    TestDecide();
+    TestStatus();
+    TestLoadWords();
     std::printf("legends_bridge_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

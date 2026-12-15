@@ -42,8 +42,8 @@ mode byte itself. Online code stays out: its call sites are left as story.
 **Recommended first step (built, find-only):** oni.txt's development word `bridge_probe`. It logs
 where the request API, the pack table, the mode field and the factory slots are, which Legends
 packages are listed and which are asked for now, and whether the Oni ammo templates are filled. It
-writes nothing. The second step (not built): load `m_lm_soul_link` through our own request in a
-throwaway save, flat, and log what resolves (section 6).
+writes nothing. The second step (built, untested: `bridge_load m_lm_soul_link`): load the package
+through our own request in a throwaway save, flat, and log what resolves (section 6).
 
 ## 1. How the game loads packages [static]
 
@@ -370,12 +370,37 @@ legends bridge: the factory slots: F of 60 filled; OniArrowMortar (slot 15) FILL
 itself asks for (and with which categories) in story, whether the Oni ammo templates are already
 filled, and that the mode byte is the inventory's field.
 
-**The next step (not built, needs the owner's go):** `bridge_load m_lm_soul_link` - make our own
-request (`NewPackReq(requests, 1, 0.0)`, `AddPackToReq(..., hash("m_lm_soul_link.sprig"), 29)`,
-`RegisterReq`), log the masks and the request list each second until bit 29 settles, then the
-factory slots, the census of nearby archetypes, and the Oni groups' person lines; drop the request
-after 2 minutes and log the unload. Flat, a throwaway save, save folder backed up, quit without
-saving.
+**The next step (built 2026-12-15 on `feat/legends-bridge-load`, the owner's go; untested):**
+oni.txt `bridge_load <package>` (development), `bridge_unload`, `oni_moves`.
+
+- **The guard:** refused unless every piece was found by its bytes at start (ENSURE and every
+  callee the loader calls: NewPackReq, RegisterReq, the deduplicating AddPackToReq, Release
+  `+0x7E0560`, ENSURE's flow test `+0x59A9F0`; the factory slots; the mode byte = the inventory's
+  field; IsLegends reads it). Logged once at start: `legends bridge: bridge_load's guard: PASSED|FAILED`.
+- **Only `m_lm_*` mission packages**, category 29, never `m_lm_menu` (the lobby's). Only while the
+  mode byte reads 0; the byte is never written. No task is requested; nothing online is called.
+- **The save folder is backed up first** (`SaveBackup.h`, the shared job); a failed backup refuses.
+- **The request** is ENSURE's sequence on the game's thread: `NewPackReq(requests, 1, 0.0)`, our
+  reference (`+0x08`), `RegisterReq`, `AddPackToReq(..., hash, 29)` (dedup), after ENSURE's own
+  flow test and its registration flag (`[+0x1EF0958] + 4`).
+- **The log:** `REQUEST SENT`, then a status line every second for 30 s and every 10 s after: our
+  entry's state, category 29's phase (bit 29 in `+0x78` / `+0x80`: what the warp waits on), the
+  masks, the mode byte, the pack table's count, the factory slots and what changed since the
+  request (slots 15, 16, 46 named), the roster starts since the request (a spawn started by the
+  load), and the whole request list whenever it changes (dependencies, or a script asking for
+  packs). Once bit 29 settles: `category 29 settled N s after the request`.
+- **The drop:** removing the word or `bridge_unload`: our reference is given back; at 0 the game's
+  destructor (its bytes checked first) unlinks the request and marks the requests for the resolver.
+  Also dropped (for good, until the word is written again) if the mode byte changes or play stops.
+  After the drop, the status every second for 30 s (the unload).
+- **`oni_moves`:** the move data of OniCharge / OniChargeBackDash / OniTeleportDash is not located
+  (no per-fighter reader of the AI action mask `+0x82EC00` names is known), so the word only
+  reports; once a load settles it says to watch whether the Oni now use them on their own.
+
+Owner's test (flat, about 5 minutes): a THROWAWAY save; oni.txt gets `bridge_probe` and
+`bridge_load m_lm_soul_link` (and `oni_moves`); start from the launcher, load the throwaway save,
+walk near Oni for 2 minutes, then remove `bridge_load` (or add `bridge_unload`), wait 30 s, quit
+WITHOUT saving.
 
 **Headset/flat test of the probe (about 3 minutes):** add the word `bridge_probe` to `oni.txt` in the
 game folder, start from the launcher, load any save, walk for a minute, quit. In `tsushimavr.log`

@@ -80,6 +80,14 @@ inline constexpr const char* kName = "oni";
 //                  Oni group (as `adopt`), one every 10 s unless `every` says otherwise, and the far
 //                  systemic rosters are not claimed (they would take the `groups` slots first).
 //                  Every adopt and every refusal is logged ("oni: test: ...")
+//   bridge_probe   DEVELOPMENT: the Legends bridge's find-only log every 10 s (LegendsBridge.h)
+//   bridge_load <package>  DEVELOPMENT, a THROWAWAY save only (quit without saving): one Legends
+//                  mission package (m_lm_soul_link) asked for through the game's own pack request,
+//                  category 29, after the save folder is backed up; everything that loads is
+//                  logged. Removing the word (or `bridge_unload`) drops the request
+//   bridge_unload  DEVELOPMENT: drops bridge_load's request (as removing its word)
+//   oni_moves      DEVELOPMENT: OniCharge / OniTeleportDash for our Oni if a loaded package brings
+//                  their move data (found: used; not found: only reported)
 
 inline constexpr int kMostGroups = 6;
 inline constexpr int kMostSlots = 12;   // the roaming groups and the adopted (the fortress's) together
@@ -109,6 +117,9 @@ struct Settings {
     bool test = false;      // `test`: adopt only (standing rosters near Jin), no far systemic claims
     bool abilities = true;  // the Legends Oni's abilities (OniAbilities.h): the archers' mortar, the shieldmen's molotov
     bool bridgeProbe = false;  // `bridge_probe` (development): the Legends bridge's find-only log (LegendsBridge.h)
+    char bridgeLoad[48] = {};  // `bridge_load <package>` (development): one Legends mission package asked for
+    bool bridgeUnload = false;  // `bridge_unload` (development): the package's request dropped
+    bool oniMoves = false;      // `oni_moves` (development): OniCharge / OniTeleportDash on our Oni, if their data is found
 };
 
 inline Settings Defaults() {
@@ -121,7 +132,9 @@ inline bool Same(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.groups != b.groups || a.size != b.size || a.everyMs != b.everyMs ||
         a.nearM != b.nearM || a.farM != b.farM || a.kindCount != b.kindCount ||
         a.genuine != b.genuine || a.adoptM != b.adoptM || a.masks != b.masks || a.test != b.test ||
-        a.abilities != b.abilities || a.bridgeProbe != b.bridgeProbe) {
+        a.abilities != b.abilities || a.bridgeProbe != b.bridgeProbe ||
+        std::strcmp(a.bridgeLoad, b.bridgeLoad) != 0 || a.bridgeUnload != b.bridgeUnload ||
+        a.oniMoves != b.oniMoves) {
         return false;
     }
     for (int i = 0; i < a.kindCount; ++i) {
@@ -217,6 +230,15 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
             }
         } else if (std::strcmp(w, "bridge_probe") == 0) {
             s.bridgeProbe = true;
+        } else if (std::strcmp(w, "bridge_load") == 0 && i + 1 < n) {
+            std::memset(s.bridgeLoad, 0, sizeof(s.bridgeLoad));
+            for (size_t k = 0; words[i + 1][k] && k + 1 < sizeof(s.bridgeLoad); ++k) s.bridgeLoad[k] = words[i + 1][k];
+            detail::Lower(s.bridgeLoad);
+            ++i;
+        } else if (std::strcmp(w, "bridge_unload") == 0) {
+            s.bridgeUnload = true;
+        } else if (std::strcmp(w, "oni_moves") == 0) {
+            s.oniMoves = true;
         } else if (std::strcmp(w, "adopt") == 0 && num) {
             s.adoptM = static_cast<float>(detail::Clamp(v, 0, kMostAdoptM));
             ++i;

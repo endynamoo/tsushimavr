@@ -716,6 +716,7 @@ void Install(bool rosterHooksReady) {
 }
 
 void Remove() {
+    legendsbridge::Remove();
     g_hooksReady.store(false);
     g_spawnBefore = {};
     g_spawnAfter = {};
@@ -744,6 +745,12 @@ bool TakeZoneWant(const float at[3], uint64_t now) {
 
 void AtRosterStart(uintptr_t roster) {
     if (!g_hooksReady.load(std::memory_order_relaxed) || !roster) return;
+    if (legendsbridge::Watching()) {  // bridge_load: does a loaded package start rosters by itself?
+        const uintptr_t data = Get<uintptr_t>(roster + horde::kRosterData, 0);
+        const uintptr_t entries = Get<uintptr_t>(data + horde::kEntries, 0);
+        legendsbridge::NoteRosterStart(entries ? Get<uint64_t>(entries, 0) : 0,
+                                       entries ? Get<int32_t>(data + horde::kEntryCount, 0) : 0);
+    }
     const bool inSpawn = t_inSpawn;
     float spawnAt[3] = {};
     if (inSpawn) std::memcpy(spawnAt, t_spawnAt, sizeof(spawnAt));
@@ -958,7 +965,14 @@ void Tick(const float eye[3], float yaw, bool playing) {
         g_now = g_settings;
         g_banned = 0;
     }
-    legendsbridge::Tick(playing && g_now.bridgeProbe, GetTickCount64());  // oni.txt `bridge_probe`
+    {
+        legendsbridge::Words words;  // oni.txt's development words (LegendsBridgeGame.h)
+        words.probe = g_now.bridgeProbe;
+        words.load = g_now.bridgeLoad;
+        words.unload = g_now.bridgeUnload;
+        words.oniMoves = g_now.oniMoves;
+        legendsbridge::Tick(words, playing, GetTickCount64());
+    }
     bool callers = false;  // a caller's groups (the fortress's) live on with oni.txt off
     g_groups.ForEach([&](Group& g) { callers = callers || g.adopted; });
     if ((!g_now.on && !callers) || !playing || !spawnsys::Ready() ||
