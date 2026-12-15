@@ -1059,6 +1059,9 @@ inline const std::vector<Setting>& Settings() {
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
         {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
         {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},
+        // vr_ui.txt (xr/VrUi.h, docs/VR-UI-REWORK.md; the owner, 2026-12-15: "UI rework to make it
+        // good in VR"): shipped present (core/ShippedDefaults.h).
+        {Tab::Picture, L"vr_ui.txt", Kind::On, L"The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD a dashboard under the horizon that holds still in a fight, the banners 1.1 m away in the menus' look; words: follow body|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style shared|old", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.

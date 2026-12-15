@@ -53,6 +53,10 @@ void Release();
 // hud.txt's numbers as last read (the defaults without it).
 const hud::Settings& CurrentSettings();
 
+// The player is in a fight (worldui::FightHold, HeadTracking.cpp WorldUiShare): with vr_ui.txt's
+// fight turn (hud::Settings::fightTurn) the HUD's anchor holds still then. Any thread.
+void SetFight(bool fight);
+
 // game_hud.txt (xr/GameHud.h): on, minimal or off; looked at once a second and logged when it
 // changes. Layers leaves out the quads the mode drops; the eyes' pass asks EyesShown.
 gamehud::Mode GameHudMode();

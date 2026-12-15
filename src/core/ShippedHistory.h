@@ -138,6 +138,7 @@ inline constexpr Past kPast[] = {
     {L"tanto.txt", ""},
     {L"tanto_impale.txt", ""},
     {L"torso_gadgets.txt", ""},
+    {L"torso_gadgets.txt", "kunai_assist 1\nkunai_most 5\nkunai_speed 0\nkunai_range 25\nkunai_cone 90\n"},
     {L"tutorials.txt", "off\n"},
     {L"upscale.txt", "sharpen 0.6\n"},
     {L"voice_slow.txt", ""},
@@ -149,6 +150,7 @@ inline constexpr Past kPast[] = {
     {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\ncrouch_direct on\n"},
     {L"vr_input.txt", "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
     {L"vr_input.txt", "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\ncrouch_direct on\n"},
+    {L"vr_ui.txt", "on\n"},
     {L"wartable.txt", "on\n"},
     {L"zones.txt", "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\nauto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},
 };

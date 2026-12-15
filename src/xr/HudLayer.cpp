@@ -1,6 +1,7 @@
 #include "xr/HudLayer.h"
 #include "core/SwitchFiles.h"
 
+#include <atomic>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -12,6 +13,7 @@
 #include "xr/GameHud.h"
 #include "xr/HudLayout.h"
 #include "xr/LayerStall.h"
+#include "xr/VrUi.h"
 
 namespace tsv::xr::hudlayer {
 namespace {
@@ -38,6 +40,9 @@ bool g_drawn = false;     // ... and was drawn this frame
 
 hud::Settings g_settings;
 hud::Anchor g_anchor;
+// vr_ui.txt (xr/VrUi.h): the base under hud.txt; the fight flag from the world UI's FightHold.
+vrui::Settings g_vrUi;
+std::atomic<bool> g_fight{false};
 LARGE_INTEGER g_lastLayer{};
 float g_promptShare = 0.0f;  // the prompt line's share in the image Record drew
 bool g_bannerOn = false;     // the banner's own quad (hud::BannerPart) in the image Record drew
@@ -418,16 +423,46 @@ int Probe(ID3D12GraphicsCommandList* list, const float constants[20]) {
     return bits;
 }
 
+// vr_ui.txt, read again when it changes (the caller looks once a second). True when it did.
+bool ReadVrUi() {
+    static FILETIME lastWrite{};
+    static bool lastThere = false;
+    static bool read = false;
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    const bool there = !g_dir.empty() &&
+                       GetFileAttributesExW((g_dir + vrui::kSwitchFile).c_str(), GetFileExInfoStandard, &data) != 0;
+    const FILETIME stamp = there ? data.ftLastWriteTime : FILETIME{};
+    if (read && there == lastThere && CompareFileTime(&stamp, &lastWrite) == 0) return false;
+    read = true;
+    lastThere = there;
+    lastWrite = stamp;
+    bool on = false;
+    const std::string text = switches::SwitchText(g_dir, vrui::kSwitchFile, &on);
+    g_vrUi = vrui::Parse(on, text);
+    const hud::Settings base = vrui::HudBase(g_vrUi);
+    if (vrui::Active(g_vrUi)) {
+        Log("hud: vr_ui.txt ON: the HUD follows the %s (turn %.0f deg, settle %.1f s, in a fight only "
+            "past %.0f deg), the game's image %.0f deg wide, no quad over %.0f deg above the horizon%s",
+            g_vrUi.body ? "body (yaw only, a dashboard under the horizon)" : "head (as before)",
+            base.threshold, base.reanchor, base.fightTurn, base.size, base.upMax,
+            g_vrUi.understood ? "" : "; some words not understood (see docs/MOD-SETTINGS.md)");
+    } else {
+        Log("hud: vr_ui.txt %s: the HUD as before (hud.txt and its defaults)", there ? "says off" : "not there");
+    }
+    return true;
+}
+
 void ReadSettings() {
     switches::Stream file(g_dir, L"hud.txt", std::ios::binary);
     const std::string text((std::istreambuf_iterator<char>(file)),
                            std::istreambuf_iterator<char>());
-    g_settings = hud::Parse(text);
+    g_settings = hud::Parse(text, vrui::HudBase(g_vrUi));
     Log("hud: settings distance=%.2f m size=%.0f deg band=%.2f opacity=%.2f key=%.2f "
         "reanchor=%.1f s threshold=%.0f deg smooth=%.2f s tilt=%.0f deg follow_pitch=%d "
         "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d "
         "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s card_scale=%.2f "
-        "card_hold=%.2f s card_frames=%d stall_guard=%d notice_max=%.0f s",
+        "card_hold=%.2f s card_frames=%d stall_guard=%d notice_max=%.0f s fight_turn=%.0f deg "
+        "up_max=%.0f deg",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
@@ -435,7 +470,8 @@ void ReadSettings() {
         g_settings.top, g_settings.mask, g_settings.fullLayer ? 1 : 0,
         g_settings.prompts ? 1 : 0, g_settings.fightClean ? 1 : 0, g_settings.fightRadius,
         g_settings.promptsEase, g_settings.cardScale, g_settings.cardHold,
-        g_settings.cardFrames, g_settings.stallGuard ? 1 : 0, g_settings.noticeMax);
+        g_settings.cardFrames, g_settings.stallGuard ? 1 : 0, g_settings.noticeMax,
+        g_settings.fightTurn, g_settings.upMax);
 }
 
 }  // namespace
@@ -523,6 +559,8 @@ bool Wanted() {
     const uint64_t now = GetTickCount64();
     if (now - lastCheck >= 1000) {
         lastCheck = now;
+        const bool vrUiChanged = ReadVrUi();
+        if (vrUiChanged) g_anchor = hud::Anchor{};
         WIN32_FILE_ATTRIBUTE_DATA data{};
         const bool there = GetFileAttributesExW((g_dir + L"hud.txt").c_str(),
                                                 GetFileExInfoStandard, &data) != 0;
@@ -532,15 +570,15 @@ bool Wanted() {
             g_anchor = hud::Anchor{};
             if (!there) {
                 // Without the file, the defaults: as an empty hud.txt.
-                g_settings = hud::Parse("");
+                g_settings = hud::Parse("", vrui::HudBase(g_vrUi));
                 lastWrite = {};
             }
         }
         if (there && CompareFileTime(&data.ftLastWriteTime, &lastWrite) != 0) {
             lastWrite = data.ftLastWriteTime;
             ReadSettings();
-        } else if (!read) {
-            ReadSettings();  // logs the defaults once
+        } else if (!read || vrUiChanged) {
+            ReadSettings();  // logs the defaults once, and again when vr_ui.txt changes
         }
         read = true;
     }
@@ -644,6 +682,8 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
 
 const hud::Settings& CurrentSettings() { return g_settings; }
 
+void SetFight(bool fight) { g_fight.store(fight, std::memory_order_relaxed); }
+
 gamehud::Mode GameHudMode() {
     PollGameHud();
     return g_gameHud;
@@ -719,9 +759,11 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
     float pitch = 0.0f;
     hud::YawPitch(headOrientation, &yaw, &pitch);
     const bool firstPlace = !g_anchor.placed;
-    if (g_anchor.Update(g_settings, yaw, pitch, dt) || firstPlace) {
-        Log("hud: anchor %s (%d) head yaw=%.0f pitch=%.0f deg", firstPlace ? "placed" : "gliding",
-            g_anchor.glides, yaw / hud::kDeg, pitch / hud::kDeg);
+    const bool fight = g_fight.load(std::memory_order_relaxed);
+    if (g_anchor.Update(g_settings, yaw, pitch, dt, fight) || firstPlace) {
+        Log("hud: anchor %s (%d) head yaw=%.0f pitch=%.0f deg%s", firstPlace ? "placed" : "gliding",
+            g_anchor.glides, yaw / hud::kDeg, pitch / hud::kDeg,
+            fight && g_settings.fightTurn > 0.0f ? " (in a fight: past the fight turn)" : "");
     }
     const auto fill = [&](XrCompositionLayerQuad* quad, const hud::Quad& placed, float u0,
                           float v0, float u1, float v1) {

@@ -298,6 +298,10 @@ inline const std::vector<Default>& All() {
         {L"seamless_boot.txt", "arrival probe\n"},
         // The debug panel in the headset, lower left (the owner, bout 245; on "for now").
         {L"debug_panel.txt", "on\n"},
+        // The VR UI rework (xr/VrUi.h kShippedText, docs/VR-UI-REWORK.md; the beta, 2026-12-15): the
+        // HUD and the banners body-locked (yaw only), the HUD held still in a fight, the banners
+        // 1.1 m away in the menus' look.
+        {L"vr_ui.txt", "on\n"},
     };
     return all;
 }

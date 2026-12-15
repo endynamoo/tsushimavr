@@ -99,6 +99,12 @@ struct Settings {
     // `notice_max` s is taken out of the quads and the eyes until it goes or changes
     // (NoticeHold). 0 keeps it, as before.
     float noticeMax = 8.0f;
+    // The VR UI rework (xr/VrUi.h, vr_ui.txt; docs/VR-UI-REWORK.md): in a fight the anchor only
+    // comes round past `fight_turn` degrees, never by time (0: as out of a fight, as before); a
+    // quad's middle never higher than `up_max` degrees above the anchor's pitch (90: no cap; the
+    // pop-ups sat 12 degrees up).
+    float fightTurn = 0.0f;
+    float upMax = 90.0f;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -134,13 +140,15 @@ inline Settings Valid(Settings s) {
     s.cardHold = Clamp(s.cardHold, 0.0f, 10.0f);
     s.cardFrames = s.cardFrames < 1 ? 1 : (s.cardFrames > 30 ? 30 : s.cardFrames);
     s.noticeMax = Clamp(s.noticeMax, 0.0f, 600.0f);
+    s.fightTurn = Clamp(s.fightTurn, 0.0f, 180.0f);
+    s.upMax = Clamp(s.upMax, -30.0f, 90.0f);
     return s;
 }
 
 // hud.txt: "name = number" lines, in any order; '#' or ';' starts a comment. An empty
-// file gives the defaults. Unknown names are left out.
-inline Settings Parse(const std::string& text) {
-    Settings s;
+// file gives `base` (the defaults, or vr_ui.txt's: xr/VrUi.h HudBase). Unknown names are left out.
+inline Settings Parse(const std::string& text, const Settings& base = Settings{}) {
+    Settings s = base;
     size_t start = 0;
     while (start <= text.size()) {
         size_t end = text.find('\n', start);
@@ -187,6 +195,8 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "card_frames"))
             s.cardFrames = value == value ? static_cast<int>(Clamp(value, 1.0f, 30.0f) + 0.5f) : 1;
         else if (!std::strcmp(name, "notice_max")) s.noticeMax = value;
+        else if (!std::strcmp(name, "fight_turn")) s.fightTurn = value;
+        else if (!std::strcmp(name, "up_max")) s.upMax = value;
     }
     return Valid(s);
 }
@@ -223,8 +233,10 @@ struct Anchor {
     float away = 0.0f;   // s the head has looked elsewhere
     int glides = 0;      // times it has come back, for the log
 
-    // dt in s. Returns true when a glide back has just started.
-    bool Update(const Settings& s, float headYaw, float headPitch, float dt) {
+    // dt in s. Returns true when a glide back has just started. `fight`: the player is in a
+    // fight (worldui::FightHold); with `fight_turn` set, only a turn past it brings the anchor
+    // round then, never the time looked away.
+    bool Update(const Settings& s, float headYaw, float headPitch, float dt, bool fight = false) {
         if (!(dt == dt) || dt < 0.0f) dt = 0.0f;
         if (dt > 0.5f) dt = 0.5f;
         if (!placed) {
@@ -241,7 +253,9 @@ struct Anchor {
         if (!gliding) {
             // A small look around does not count as looking elsewhere.
             away = off > 8.0f * kDeg ? away + dt : 0.0f;
-            if (off > s.threshold * kDeg || (s.reanchor > 0.0f && away >= s.reanchor)) {
+            const bool hold = fight && s.fightTurn > 0.0f;
+            const float threshold = hold && s.fightTurn > s.threshold ? s.fightTurn : s.threshold;
+            if (off > threshold * kDeg || (!hold && s.reanchor > 0.0f && away >= s.reanchor)) {
                 gliding = true;
                 started = true;
                 ++glides;
@@ -438,7 +452,8 @@ inline float PartPitch(const Settings& s, const Part& p, float aspect = 0.5625f)
 inline Quad PlacePart(const Settings& s, const Anchor& a, const float head[3], float imageTanH,
                       float imageTanV, const Part& p) {
     const float yaw = a.yaw + PartYaw(s, p) * s.spread * kDeg;
-    const float pitch = a.pitch + PartPitch(s, p, ImageAspect(imageTanH, imageTanV)) * kDeg;
+    const float up = PartPitch(s, p, ImageAspect(imageTanH, imageTanV));
+    const float pitch = a.pitch + (up < s.upMax ? up : s.upMax) * kDeg;
     Quad quad = PlaceAt(s.distance, yaw, pitch, head);
     const float du = p.u1 - p.u0, dv = p.v1 - p.v0;
     quad.width = 2.0f * s.distance * std::tan(0.5f * du * s.size * kDeg);
@@ -487,6 +502,7 @@ inline Quad PlacePopup(const Settings& s, const Anchor& a, const float head[3], 
     const float aspect = ImageAspect(imageTanH, imageTanV);
     float yaw = 0.0f, pitch = 0.0f;
     PopupAngles(p, degrees, aspect, yawRight, &yaw, &pitch);
+    if (pitch > s.upMax) pitch = s.upMax;
     Quad quad = PlaceAt(s.distance, a.yaw + yaw * kDeg, a.pitch + pitch * kDeg, head);
     const float du = p.u1 - p.u0, dv = p.v1 - p.v0;
     quad.width = 2.0f * s.distance * std::tan(0.5f * du * degrees * kDeg);

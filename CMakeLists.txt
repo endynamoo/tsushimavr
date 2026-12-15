@@ -3709,6 +3709,10 @@ tsv_selftest(fsr_framegen_selftest)
 # copies, the prepare/generation pairing, the ring, a native-stereo session.
 #   build\bin\game_fg_selftest.exe
 tsv_selftest(game_fg_selftest)
+# The VR UI rework (src/xr/VrUi.h, src/xr/BodyFollow.h): vr_ui.txt, the HUD's base, the body-locked follow,
+# the comfort box, the banners' angles, the letters' sizes, the shared panel look.
+#   build\bin\vr_ui_selftest.exe
+tsv_selftest(vr_ui_selftest)
 # Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
 #   build\bin\fortress_react_selftest.exe
 tsv_selftest(fortress_react_selftest)
