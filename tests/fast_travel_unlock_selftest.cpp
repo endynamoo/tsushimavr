@@ -117,8 +117,32 @@ void TestTally() {
 
 }  // namespace
 
+void TestLocks() {
+    int bad = -1;
+    Settings s = Parse("", true, &bad);
+    Check("locks: open by default with the file", s.on && s.locks && bad == 0);
+    s = Parse("keep_locks", true, &bad);
+    Check("locks: keep_locks keeps them", s.on && !s.locks && bad == 0);
+    s = Parse("keep_locks exile", true, &bad);
+    Check("locks: exile asks them open again", s.locks && bad == 0);
+    Check("locks: described", Describe(Parse("", true, &bad)).find("answered open") != std::string::npos &&
+                                  Describe(Parse("keep_locks", true, &bad)).find("kept") != std::string::npos);
+    // The game's names (the ability name table, index + 7).
+    Check("locks: the exile and the Iki intro read not held",
+          LockAnswer(true, 0xFC, 1) == 0 && LockAnswer(true, 0xFD, 1) == 0);
+    Check("locks: fast travel and the horse read held",
+          LockAnswer(true, 0x0B, 0) == 1 && LockAnswer(true, 0x18, 0) == 1 && LockAnswer(true, 0x1B, 0) == 1 &&
+              LockAnswer(true, 0x1C, 0) == 1);
+    Check("locks: other abilities are the game's", LockAnswer(true, 0x17, 0) == 0 && LockAnswer(true, 0x17, 1) == 1 &&
+                                                       LockAnswer(true, 0xFA, 0) == 0 && LockAnswer(true, 0, 1) == 1);
+    Check("locks: kept, every answer is the game's", LockAnswer(false, 0xFD, 1) == 1 && LockAnswer(false, 0x0B, 0) == 0);
+    Check("locks: rows", kLockCount == 6 && LockIndex(0xFC) == 0 && LockIndex(0x1C) == 5 && LockIndex(0x17) == -1);
+    for (int i = 0; i < kLockCount; ++i) Check("locks: in the set", kLocks[i].ability >= 0 && kLocks[i].ability < kAbilities);
+}
+
 int main() {
     TestFile();
+    TestLocks();
     TestChoose();
     TestValues();
     TestTally();

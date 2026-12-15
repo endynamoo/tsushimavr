@@ -44,8 +44,49 @@ because the marker reads the field. The map would then have nothing to pick.
 5. A new hero means a load: the map is forgotten, the new objects are walked again, and nothing is
    written to the old ones. When the file goes, every shown location is put back and redrawn.
 
+6. **The story's locks** (owner, 2026-12-15: "I need to be unexiled in game to be able to fast
+   travel everywhere, can you override it" and "Why can't I mount the horse?"). See below.
+
 What can still reach the save: scripts may read `DISCOVERY_STATE` (`+0xBF8880` returns the field). A
 script that polls it could act on a shown place. That is why the save is backed up first.
+
+## The story's locks: exile, the Iki intro, fast travel, the horse
+
+The owner's save was in the story stamp's Iki-intro state ([STORY-STAMP.md](STORY-STAMP.md), bout 256:
+`m_gp_exile` complete, `t_iki_intro_lock_fast_travel` and `t_iki_intro_disable_summon_hero_horse`
+active). The walk showed 54 places on Iki and counted 261 as `other island`; the horse would not
+take a mount, not even the game's own (the RT press reached the game: `ability: JIN asks
+000000F72E79D0C9 ... reason 117, arg5 0 ... -> other 0`, 2026-12-15 12:05:40).
+
+**How the game reads these locks** [static, the same build]: they are the player's **abilities**.
+The hero's ability set lives at `hero+0x4260`, one byte per ability at `+0x28+ability` (0x117 of
+them, `+0xA679C0`). The bytes are worked out by `+0xA72530` from layers the story's tasks push (a
+dword per ability: -1 none, 0 off, 1 on), so the save keeps the tasks, never the bytes. Every read
+goes through the getter `+0xA6A790` (`movsxd rax, edx; movzx eax, byte [rax+rcx+0x28]; ret`): 49
+direct calls, and `+0x8E87A0` (the generic "hero has ability") jumps to it for the hero. The names
+are the game's own: the ability name table at `+0x17CB3B8`, index + 7.
+
+| Ability | Read at | What it does |
+|---|---|---|
+| `ExileKamiagata` 0xFC | the island check `+0x962740` (row 1: island 2, answer 5); the map's island filter `+0x983090` | Held: no travel off Kamiagata. |
+| `IkiIntro` 0xFD | the island check (row 2: island 3, answer 6); `+0x9830D0` | Held: no travel off Iki. |
+| `FastTravel` 0xB | `+0x8EF270` (the hero's own blocks) | Not held: answer 1, no fast travel at all. |
+| `HorseCall` 0x18 | no constant read found (data-driven conditions, not traced) | Not held: no whistle [guess]. |
+| `RideHorse` 0x1B | `+0x9CE5BA` | Not held: no riding [guess, by the name]. |
+| `SummonHeroHorse` 0x1C | `+0x8F22C5` | Not held: the horse does not come [guess, by the name]. |
+
+**What the mod does:** while the file is on (not `dry`, not `keep_locks`), and once the hook is in
+and the save is backed up, the getter is hooked. For the hero's own set (`[+0x34DBC30] + 0x4260`)
+and these six abilities only, it answers open: the exile and the Iki intro not held, the other
+four held. Nothing is written, no task is asked (no `t_act_*`, no `m_gp_*`, no trophies), and
+removing the file gives the game's own answers back at once. The island check then allows
+Tsushima from Iki, so the walk shows Tsushima's places too.
+
+**The direct mount's arg5:** `arg5` in the `ability:` lines is the ask's third argument, the
+byte "now" (`+0x873320` stores it as a byte; the log reads a qword, hence the garbage above it).
+The game's own mount press asks with 0. The mod asked with 1. `mount_direct` now asks with 0
+(`DirectAsk.h` `Spec::now`). On 2026-12-15 the arg5 was not the whole story: the game refused
+its own asks too, because of the locks above.
 
 ## Words
 
@@ -53,7 +94,8 @@ script that polls it could act on a shown place. That is why the save is backed 
 - `kinds Shrine FoxShrine Onsen Haiku BambooGame SwordKitShrine Lighthouse`: only these kinds. Names
   come from `Fortress.h` `KindName`, or use their numbers.
 - `skip <Kind...>`: leave these kinds out.
-- `dry`: log what would be shown, change nothing.
+- `dry`: log what would be shown, change nothing (the locks too).
+- `keep_locks`: keep the story's locks as the game has them. `exile` asks them open again (the default).
 - `off`.
 
 ## Headset test
@@ -65,5 +107,10 @@ script that polls it could act on a shown place. That is why the save is backed 
 2. Open the map. Shrines, Inari shrines, hot springs, haiku spots, bamboo stands, lighthouses and
    pillars all over Tsushima show as named markers.
 3. Pick a far shrine and fast travel to it. You arrive there.
-4. Remove the file. Look for `fast travel: unlock_fast_travel.txt off: N of N locations put back to
+4. On a save in the Iki intro: look for `fast travel: the story's locks (...) answered OPEN for the
+   hero`, `fast travel: the hero's story locks as the game holds them: ExileKamiagata ..., IkiIntro
+   HELD, ...`, and one `fast travel: the story's lock <name> (...) is HELD by the game: answered ...`
+   line for each lock the game asks about. Then the walk shows Tsushima's places too (no `261 other
+   island`). Fast travel to a Tsushima shrine. Whistle for the horse and get on.
+5. Remove the file. Look for `fast travel: unlock_fast_travel.txt off: N of N locations put back to
    undiscovered`. The markers go back.

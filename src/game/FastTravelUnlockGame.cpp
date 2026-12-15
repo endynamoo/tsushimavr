@@ -19,6 +19,11 @@
 // the real value: the field is put back for the call, the caller's own change goes to the graph
 // (FastTravelUnlock.h RealAsk), and the mod's bit is set again after. A real discovery during the
 // bout (a discovery volume, or the script native with 0x10) is kept as the game's own.
+//
+// The story's locks (FastTravelUnlock.h kLocks): the hero's ability getter +0xA6A790
+// (movsxd rax, edx; movzx eax, byte [rax+rcx+0x28]; ret) is hooked; for the hero's own set
+// ([+0x34DBC30] + 0x4260) and the six lock abilities it answers open while the file is on. The
+// bytes themselves (worked out by +0xA72530 from the task layers) are never written.
 
 #include "core/PerfHook.h"  // perf/game-thread
 #include "game/FastTravelUnlockGame.h"
@@ -58,6 +63,11 @@ constexpr uintptr_t kTravelKinds = 0x121CAD0;  // 6 bytes a kind, byte 0: fast t
 constexpr uintptr_t kKindTable = 0x34EA200;    // 0x24 bytes a kind, +0x1D: needs discovery
 constexpr uintptr_t kDiscoveryRet1 = 0x9612A9, kDiscoveryRet2 = 0x962473;  // after the two calls
 constexpr uint64_t kWalkMs = 2000, kStatusMs = 10000;
+constexpr uintptr_t kAbilityGet = 0xA6A790;  // (ability set, ability) -> its byte
+constexpr uintptr_t kLocalHero = 0x34DBC30;  // the hero (+0x962740 reads its abilities so)
+constexpr uintptr_t kAbilitySet = 0x4260;    // the hero's ability set; its bytes at +0x28
+constexpr uintptr_t kAbilityBytes = 0x28;
+constexpr uint8_t kAbilityGetCode[] = {0x48, 0x63, 0xC2, 0x0F, 0xB6, 0x44, 0x08, 0x28, 0xC3};
 
 struct Spot {
     uintptr_t at;
@@ -157,6 +167,12 @@ std::atomic<bool> g_installed{false};
 bool g_installTried = false;               // control thread
 SafetyHookInline g_setHook, g_applyHook;
 SafetyHookMid g_scriptHook;
+SafetyHookInline g_abilityHook;
+std::atomic<uintptr_t> g_base{0};
+std::atomic<bool> g_lockHook{false};        // the getter's hook is in
+std::atomic<bool> g_locksOpen{false};       // the getter answers the locks open now
+std::atomic<uint32_t> g_lockAnswers[kLockCount];  // answers the mod changed, per lock
+std::atomic<bool> g_lockSaid[kLockCount];         // its first changed answer logged
 
 // The script native's own bits for the ask it is about to make (this thread only).
 thread_local uintptr_t t_scriptDest = 0;
@@ -251,9 +267,73 @@ void OnScriptSet(safetyhook::Context& ctx) {
     t_scriptBits = static_cast<uint32_t>(ctx.rdx);
 }
 
+// +0xA6A790: an ability set's byte. The hero's lock abilities answer open while g_locksOpen.
+// The game's getter zero-extends its byte into eax (movzx): so does this.
+uint32_t __fastcall AbilityDetour(uintptr_t set, int ability) {
+    const uint8_t real = static_cast<uint8_t>(g_abilityHook.unsafe_call<uint32_t>(set, ability));
+    if (!g_locksOpen.load(std::memory_order_relaxed)) return real;
+    const int i = LockIndex(ability);
+    if (i < 0) return real;
+    const uintptr_t hero = *reinterpret_cast<const volatile uintptr_t*>(g_base.load(std::memory_order_relaxed) + kLocalHero);
+    if (!hero || set != hero + kAbilitySet) return real;
+    const uint8_t answer = LockAnswer(true, ability, real);
+    if ((answer != 0) == (real != 0)) return real;
+    g_lockAnswers[i].fetch_add(1, std::memory_order_relaxed);
+    if (!g_lockSaid[i].exchange(true, std::memory_order_relaxed)) {
+        char b[220];
+        std::snprintf(b, sizeof(b),
+                      "fast travel: the story's lock %s (0x%X) is %s by the game: answered %s, so %s is open "
+                      "(the first such answer; the 10 s line counts them)",
+                      kLocks[i].name, ability, real ? "HELD" : "NOT held", answer ? "held" : "not held",
+                      kLocks[i].what);
+        Say(b);
+    }
+    return answer;
+}
+
+// The getter's hook, apart from the discovery hooks (either works without the other).
+void InstallLocks() {
+    const uintptr_t base = Base();
+    g_base.store(base, std::memory_order_relaxed);
+    if (std::memcmp(reinterpret_cast<const void*>(base + kAbilityGet), kAbilityGetCode, sizeof(kAbilityGetCode)) != 0) {
+        Log("fast travel: the code at +0x%X is not the ability getter (another game build?): the story's locks "
+            "stay the game's",
+            static_cast<unsigned>(kAbilityGet));
+        return;
+    }
+    g_abilityHook =
+        safetyhook::create_inline(reinterpret_cast<void*>(base + kAbilityGet), reinterpret_cast<void*>(&AbilityDetour));
+    const bool ok = static_cast<bool>(g_abilityHook);
+    g_lockHook.store(ok, std::memory_order_release);
+    Log("fast travel: the ability getter (+0xA6A790) hook %s",
+        ok ? "in: the story's locks can be answered open" : "FAILED: the story's locks stay the game's");
+}
+
+// The hero's real lock bytes now, as text ("ExileKamiagata HELD, IkiIntro not, ..."); empty with no hero.
+uintptr_t Hero() {
+    __try {
+        return *reinterpret_cast<const volatile uintptr_t*>(Base() + kLocalHero);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+std::string LockBytes() {
+    const uintptr_t hero = Hero();
+    if (!hero) return {};
+    std::string out;
+    for (int i = 0; i < kLockCount; ++i) {
+        uint8_t v = 0;
+        if (!ReadU8(hero + kAbilitySet + kAbilityBytes + static_cast<uintptr_t>(kLocks[i].ability), &v)) return {};
+        out += std::string(out.empty() ? "" : ", ") + kLocks[i].name + (v ? " HELD" : " not held");
+    }
+    return out;
+}
+
 void Install() {
     if (g_installTried) return;
     g_installTried = true;
+    InstallLocks();
     const uintptr_t base = Base();
     for (const Spot& s : Spots()) {
         if (std::memcmp(reinterpret_cast<const void*>(base + s.at), s.code.data(), s.code.size()) != 0) {
@@ -309,6 +389,7 @@ void Backup() {
 uint64_t g_nextWalk = 0, g_nextStatus = 0;
 uintptr_t g_jin = 0;
 std::string g_lastTally;
+std::string g_lastLocks;
 
 void Restore(const char* why) {
     std::map<uintptr_t, uint32_t> shown;
@@ -429,6 +510,22 @@ void ReadSwitch(const std::wstring& dir) {
         lastOn = on;
     }
     Backup();
+    {
+        bool want = false;
+        {
+            std::lock_guard lock(g_mutex);
+            want = g_settings.on && !g_settings.dry && g_settings.locks;
+        }
+        const bool ready = g_lockHook.load(std::memory_order_acquire) && g_backup.load(std::memory_order_relaxed) == 2;
+        const bool open = want && ready;
+        if (open != g_locksOpen.exchange(open, std::memory_order_relaxed)) {
+            for (auto& said : g_lockSaid) said.store(false, std::memory_order_relaxed);
+            Log("fast travel: the story's locks (exile, Iki intro, fast travel, the horse's call, riding, the horse "
+                "coming) %s",
+                open ? "answered OPEN for the hero from now (a runtime answer: no task asked, nothing written)"
+                     : "the game's own again");
+        }
+    }
     std::vector<std::string> lines;
     {
         std::lock_guard lock(g_mutex);
@@ -478,6 +575,14 @@ void NoteImage(bool gameplay, bool menu) {
     }
     if (now >= g_nextWalk) {
         g_nextWalk = now + kWalkMs;
+        const std::string bytes = LockBytes();
+        if (!bytes.empty() && bytes != g_lastLocks) {
+            g_lastLocks = bytes;
+            Say("fast travel: the hero's story locks as the game holds them: " + bytes +
+                (g_locksOpen.load(std::memory_order_relaxed) ? " (answered open by the mod)"
+                                                               : s.locks ? " (not answered yet: the hook or the backup)"
+                                                                         : " (kept: keep_locks)"));
+        }
         Walk(s);
     }
     if (now >= g_nextStatus) {
@@ -487,8 +592,15 @@ void NoteImage(bool gameplay, bool menu) {
             std::lock_guard lock(g_mutex);
             n = g_shown.size();
         }
+        std::string answers;
+        for (int i = 0; i < kLockCount; ++i) {
+            const uint32_t k = g_lockAnswers[i].load(std::memory_order_relaxed);
+            if (k) answers += std::string(answers.empty() ? "" : ", ") + kLocks[i].name + " " + std::to_string(k);
+        }
         Say("fast travel: 10 s: " + std::to_string(n) + " locations shown discovered by the mod" +
-            (s.dry ? " (dry)" : "") + "; last walk: " + (g_lastTally.empty() ? "none yet" : g_lastTally));
+            (s.dry ? " (dry)" : "") + "; last walk: " + (g_lastTally.empty() ? "none yet" : g_lastTally) +
+            "; the story's locks " + (g_locksOpen.load(std::memory_order_relaxed) ? "open" : "the game's") +
+            ", answers changed so far: " + (answers.empty() ? "none" : answers));
     }
 }
 
