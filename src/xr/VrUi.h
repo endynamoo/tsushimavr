@@ -31,8 +31,10 @@
 //   banner_scale <x>             0.5..2, their size on top of the distance (1)
 //   banner_turn <deg>            2..90, the banners' dead zone (25)
 //   style shared | old           the banners in the menus' panel look, or the old gold bar
-//   hud_texture sharp | old      R6: the HUD's image 16:9 at the game's own size (up to 3840 wide)
-//                                with a mip chain (sharp), or the eye's shape, 1600 wide, one mip
+//   hud_texture sharp | old      R6: the HUD drawn at the game's own size (up to 3840 wide) with a
+//                                mip chain of the mod's own, then filtered down to the runtime's
+//                                one-level image in the game's shape (sharp), or drawn straight
+//                                into the eye's shape, 1600 wide, one mip (old)
 //   wrist ... / wrist_hud ... / wrist_glance <deg> / wrist_cut <v>
 //                                R7, dropped (the owner, 2026-12-15): read and ignored, with
 //                                one log line; health and Resolve stay on the HUD
@@ -247,9 +249,16 @@ inline hud::Settings HudBase(const Settings& v) {
 
 inline bool SharpHud(const Settings& v) { return Active(v) && v.sharpHud; }
 
-// The HUD swapchain's size and mip levels.
+// The HUD's images. `width` x `height` with `mips` levels is where the HUD pass draws; the runtime
+// gets `swapWidth` x `swapHeight` with ONE level. The old image draws straight into the runtime's
+// (the two sizes the same, no mips). The sharp one (R6) draws into a texture of the mod's own at
+// the game's size, makes its mip chain, and samples it at `lod` into the runtime's image.
+// Headset 2026-12-15 (Virtual Desktop, native stereo, 2688 x 2880): a mip chain handed to the
+// runtime itself showed the HUD "split in half and flipped", so the runtime never gets one.
 struct HudImage {
     uint32_t width = 0, height = 0, mips = 1;
+    uint32_t swapWidth = 0, swapHeight = 0;
+    float lod = 0.0f;
 };
 
 // As before the rework: the eye's shape, at most 1600 wide (a quad of 46 degrees shows a whole
@@ -259,6 +268,8 @@ inline HudImage OldHudImage(uint32_t eyeWidth, uint32_t eyeHeight) {
     if (!eyeWidth || !eyeHeight) return i;
     i.width = eyeWidth > 1600 ? 1600 : eyeWidth;
     i.height = static_cast<uint32_t>(static_cast<double>(i.width) * eyeHeight / eyeWidth);
+    i.swapWidth = i.width;
+    i.swapHeight = i.height;
     return i;
 }
 
@@ -266,11 +277,16 @@ inline constexpr uint32_t kSharpMostWidth = 3840;
 inline constexpr uint32_t kSharpMostMips = 6;
 inline constexpr uint32_t kSharpLeastMip = 16;  // no mip under 16 pixels on its short side
 
-// R6: the game's own shape and size (one HUD pixel for one of the game's), at most
-// kSharpMostWidth wide, with a mip chain down to kSharpLeastMip (at most kSharpMostMips levels):
-// the compositor then shrinks a quad from a level near its size, without the shimmer of one
-// level resampled twice (docs/UI-AUDIT.md I-8: 1600 x 1714 for a 16:9 image).
-inline HudImage SharpHudImage(uint32_t gameWidth, uint32_t gameHeight) {
+// R6: drawn at the game's own shape and size (one HUD pixel for one of the game's), at most
+// kSharpMostWidth wide, with a mip chain down to kSharpLeastMip (at most kSharpMostMips levels).
+// The runtime's image: the game's shape (whatever it is: 16:9 flat, or the eye's own portrait
+// image under native stereo), as wide as the old one (the eye's width, at most 1600: about the
+// eyes' own sharpness for a quad of ~50 degrees), filled by a trilinear sample at the level that
+// matches (`lod`), so the compositor never shrinks it much and never needs mips of its own
+// (docs/UI-AUDIT.md I-8: the old 1600 x 1714 for a 16:9 image was one bilinear resample of 62 %
+// across). Without an eye size, the old width 1600.
+inline HudImage SharpHudImage(uint32_t gameWidth, uint32_t gameHeight, uint32_t eyeWidth = 0,
+                              uint32_t eyeHeight = 0) {
     HudImage i;
     if (gameWidth < 64 || gameHeight < 64) return i;
     i.width = gameWidth > kSharpMostWidth ? kSharpMostWidth : gameWidth;
@@ -278,7 +294,27 @@ inline HudImage SharpHudImage(uint32_t gameWidth, uint32_t gameHeight) {
     const uint32_t shortSide = i.width < i.height ? i.width : i.height;
     i.mips = 1;
     while (i.mips < kSharpMostMips && (shortSide >> i.mips) >= kSharpLeastMip) ++i.mips;
+    const uint32_t oldWidth = eyeWidth && eyeHeight ? OldHudImage(eyeWidth, eyeHeight).width : 1600u;
+    i.swapWidth = oldWidth < i.width ? oldWidth : i.width;
+    i.swapHeight = static_cast<uint32_t>(static_cast<double>(i.swapWidth) * i.height / i.width + 0.5);
+    if (!i.swapHeight) i.swapHeight = 1;
+    const double ratioX = static_cast<double>(i.width) / i.swapWidth;
+    const double ratioY = static_cast<double>(i.height) / i.swapHeight;
+    const double ratio = ratioX > ratioY ? ratioX : ratioY;
+    double lod = ratio > 1.0 ? std::log2(ratio) : 0.0;
+    if (lod > static_cast<double>(i.mips - 1)) lod = static_cast<double>(i.mips - 1);
+    i.lod = static_cast<float>(lod);
     return i;
+}
+
+// The texture coordinate a runtime-image pixel centre samples in the drawn image: the same
+// 0..1 across both (no flip, no half): the final pass is a full-screen triangle at the runtime's
+// size over the drawn image (shaders/hud_mip.hlsl), so pixel (x, y) of the runtime's image reads
+// ((x + 0.5) / swapWidth, (y + 0.5) / swapHeight). For the self-tests: a quad's rectangle in the
+// runtime's image (HudLayer.cpp Layers: u * swapWidth) shows the same part of the game's UI.
+inline void SharpSampleUv(const HudImage& i, uint32_t x, uint32_t y, float* u, float* v) {
+    *u = i.swapWidth ? (static_cast<float>(x) + 0.5f) / static_cast<float>(i.swapWidth) : 0.0f;
+    *v = i.swapHeight ? (static_cast<float>(y) + 0.5f) / static_cast<float>(i.swapHeight) : 0.0f;
 }
 
 // --- R8: the controls guide ---------------------------------------------------------------------

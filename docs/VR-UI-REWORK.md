@@ -98,6 +98,15 @@ own word, so the owner can turn one back alone.
   the HUD pass instead of 2.7 M, plus a third more for the levels; the headset frame rate is not
   touched (no caps). `XR_FB_composition_layer_settings` supersampling was not used: it is one
   vendor's, and the mips work on every runtime.
+  **Changed after the headset (2026-12-15, Virtual Desktop, native stereo):** with a 2688 x 2880
+  swapchain of 6 levels handed to the runtime, the HUD showed "split in half and flipped" (the
+  same layout with `hud_texture old` was right; the shape was the same, so the runtime's handling
+  of a multi-level quad swapchain is the difference). Now the runtime never gets a mip chain: the
+  HUD is drawn into a texture of the mod's own at the game's size (the eye's own portrait size
+  under native stereo), its levels made there, and a last pass samples the chain trilinearly
+  (`lod` = log2 of the ratio, `vrui::SharpHudImage`) into a one-level swapchain in the game's
+  shape, as wide as the old one (the eye's width, at most 1600). Self-tested with a 2688 x 2880
+  source (vr_ui_selftest: same size and shape as the old image, no half, no flip).
 - **R7, health and Resolve on the left wrist: dropped (the owner, 2026-12-15: "Remove the
   wrist panel, we're not building that.").** It was built in part 2 (a panel on the back of the
   left wrist, read with a glance, and the HUD's bottom left cut above its health and Resolve rows)

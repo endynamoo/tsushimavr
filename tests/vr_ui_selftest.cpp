@@ -321,6 +321,48 @@ void HudImage() {
     // A pixel of the game's for a pixel of the HUD's: the old one gave a 2560-wide image's 16 px
     // text 10 px across.
     Check("image: the sharp one keeps the game's text pixels", sharp.width >= 2560u && old.width * 100u / 2560u < 63u);
+    // The runtime gets one level, never the chain (Virtual Desktop, 2026-12-15: the HUD "split in
+    // half and flipped" with a 2688 x 2880 chain of 6 levels handed to it).
+    Check("image: the old one draws straight into the runtime's image",
+          old.swapWidth == old.width && old.swapHeight == old.height && old.lod == 0.0f);
+    const vrui::HudImage flat = vrui::SharpHudImage(2560, 1440, 2016, 2160);
+    Check("image: 16:9 sharp: the runtime's image the game's shape, the old width",
+          flat.swapWidth == 1600 && flat.swapHeight == 900);
+    Check("image: 16:9 sharp: sampled between levels 0 and 1 (2560 / 1600)",
+          Near(flat.lod, std::log2(2560.0f / 1600.0f), 1.0e-3f));
+    // Native stereo: the game's UI target is the eye's own portrait image (log 2026-12-15).
+    const vrui::HudImage portrait = vrui::SharpHudImage(2688, 2880, 2688, 2880);
+    const vrui::HudImage portraitOld = vrui::OldHudImage(2688, 2880);
+    Check("image: portrait 2688 x 2880: drawn at its own size and shape",
+          portrait.width == 2688 && portrait.height == 2880 && portrait.mips == vrui::kSharpMostMips);
+    Check("image: portrait: the runtime's image as the old one (1600 x 1714), the same shape",
+          portrait.swapWidth == portraitOld.width && portrait.swapHeight == portraitOld.height &&
+              portrait.swapWidth == 1600 && portrait.swapHeight == 1714);
+    Check("image: portrait: sampled at level log2(2688 / 1600)",
+          Near(portrait.lod, std::log2(2880.0f / 1714.0f), 2.0e-3f) && portrait.lod > 0.7f && portrait.lod < 0.8f);
+    // Each runtime pixel reads the same place of the drawn image (no half, no flip): its corners
+    // and middle, and the banner's rectangle (u 0.65-1.00, v 0.36-0.72) in both images.
+    float u = 0.0f, v = 0.0f;
+    vrui::SharpSampleUv(portrait, 0, 0, &u, &v);
+    Check("image: portrait: the top left reads the top left", u < 0.001f && v < 0.001f);
+    vrui::SharpSampleUv(portrait, portrait.swapWidth - 1, portrait.swapHeight - 1, &u, &v);
+    Check("image: portrait: the bottom right reads the bottom right", u > 0.999f && v > 0.999f);
+    bool monotonic = true;
+    float lastU = -1.0f, lastV = -1.0f;
+    for (uint32_t x = 0; x < portrait.swapWidth; x += 7) {
+        vrui::SharpSampleUv(portrait, x, x * portrait.swapHeight / portrait.swapWidth, &u, &v);
+        monotonic &= u > lastU && v > lastV && (x < portrait.swapWidth / 2) == (u < 0.5f);
+        lastU = u;
+        lastV = v;
+    }
+    Check("image: portrait: across and down in step, the left half from the left half", monotonic);
+    const uint32_t bannerX0 = static_cast<uint32_t>(0.65f * portrait.swapWidth + 0.5f);
+    const uint32_t bannerY1 = static_cast<uint32_t>(0.72f * portrait.swapHeight + 0.5f);
+    vrui::SharpSampleUv(portrait, bannerX0, bannerY1, &u, &v);
+    Check("image: portrait: the banner's rectangle reads the banner's part", Near(u, 0.65f, 1.0e-3f) &&
+                                                                                Near(v, 0.72f, 1.0e-3f));
+    Check("image: lod never past the last level", vrui::SharpHudImage(3840, 64, 100, 100).lod <=
+                                                     static_cast<float>(vrui::SharpHudImage(3840, 64, 100, 100).mips - 1));
 }
 
 // R8: the controls guide.

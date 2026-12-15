@@ -452,6 +452,7 @@ NativeQueue g_native;              // g_nativeMutex (the game's thread only try_
 std::atomic<bool> g_nativeWanted{false};
 std::atomic<uint64_t> g_nativePosted{0};
 uintptr_t g_heldItem = 0;          // the game's thread: our one reference to the last item
+uint64_t g_heldAtMs = 0;           // ... since (dropped kNativeHoldMs later: the banner goes with it)
 std::vector<NativeItem> g_nativeFailed;  // g_countMutex: the game's thread could not put them up
 std::atomic<int> g_kind{kAlertKind};     // the banner's kind (banner_tale: MissionStart)
 
@@ -486,9 +487,36 @@ bool CallPost(uintptr_t base, int kind, uint64_t tbid, uintptr_t* item) {
     }
 }
 
-// At most one banner every 2 s, in play with no menu up. The game's thread.
+// Our reference to the last item dropped: the game's Alert is up exactly as long as one is held
+// (QuestBook.h kNativeHoldMs), as its own caller (+0x905BE0) drops its when the alert's condition
+// clears. False: an exception. No C++ objects here (__try).
+bool CallDrop(uintptr_t base) {
+    __try {
+        const uintptr_t old = g_heldItem;
+        g_heldItem = 0;
+        if (old && --*reinterpret_cast<volatile int32_t*>(old + kItemRefs) == 0) {
+            reinterpret_cast<ReleaseFn>(base + kRelease)(old);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// At most one banner every 2 s, in play with no menu up; each taken down kNativeHoldMs after it
+// went up. The game's thread.
 void PostNative(uint64_t now, std::vector<std::string>* lines, std::vector<NativeItem>* failed) {
     if (g_nativeCode.load(std::memory_order_acquire) <= 0) return;
+    if (g_heldItem && NativeHoldOver(g_heldAtMs, now)) {
+        const uintptr_t old = g_heldItem;
+        const bool dropped = CallDrop(Base());
+        char b[64];
+        std::snprintf(b, sizeof(b), "%llu", static_cast<unsigned long long>(now - g_heldAtMs));
+        lines->push_back(std::string(kTag) + ": native: the game's item " + Hex(old) + " let go after " + b +
+                         " ms (" + (dropped ? "our reference dropped: its banner goes" : "an exception: not touched again") +
+                         ")");
+        g_heldItem = 0;
+    }
     NativeItem item;
     {
         std::unique_lock lock(g_nativeMutex, std::try_to_lock);
@@ -500,6 +528,7 @@ void PostNative(uint64_t now, std::vector<std::string>* lines, std::vector<Nativ
     char b[96];
     std::snprintf(b, sizeof(b), "kind %d %s", item.kind, MessageKindName(item.kind));
     if (ok && it) {
+        g_heldAtMs = now;
         g_nativePosted.fetch_add(1, std::memory_order_relaxed);
         lines->push_back(std::string(kTag) + ": native: " + b + " \"" + item.text + "\" (tbid " + Hex(tbid) +
                          ", the game's item " + Hex(it) + ")");
@@ -777,7 +806,7 @@ void Tell(const std::vector<Event>& events, const Settings& s) {
         const std::string banner = BannerOf(e);
         if (s.alert && !banner.empty()) {
             Log("%s: alert: \"%s\"", kTag, banner.c_str());
-            ShowBanner(kTag, banner, kBannerMs, kBannerYawDeg, kBannerPitchDeg);
+            ShowBanner(kTag, banner, kBannerMs, kBannerYawDeg, kBannerPitchDeg, NativeBannerOf(e));
         }
     }
 }
@@ -803,7 +832,10 @@ void PhaseLocked(const std::vector<tt::Place>& places, const Settings& s) {
         changed = true;
         const std::string text = std::string("The war: ") + PhaseName(phase) + ", " + PhaseText(phase);
         Log("%s: the war phase %d reached for the first time%s", kTag, phase, s.alert ? ": banner" : " (no_alert: no banner)");
-        if (s.alert) ShowBanner(kTag, text, kBannerMs + 2000, kBannerYawDeg, kBannerPitchDeg);
+        if (s.alert) {
+            ShowBanner(kTag, text, kBannerMs + 2000, kBannerYawDeg, kBannerPitchDeg,
+                       NativeClip(std::string("The war: ") + PhaseName(phase)));
+        }
     }
     if (changed) SaveLocked();
 }

@@ -2,8 +2,15 @@
 // each level from the one above it, a pixel the mean of the four under it (one linear sample at
 // their shared corner, the level above being twice the size). The HUD's image is premultiplied,
 // so the mean keeps its edges clean. Straight code, as the other shaders (render/ShaderSet.h).
+// The same shader then fills the runtime's one-level image from the whole chain: `lod` is 0 for
+// the levels (each SRV holds one level), and xr/VrUi.h SharpHudImage's lod for that last pass
+// (a trilinear sample between the two levels nearest the runtime's size).
 Texture2D<float4> source : register(t0);
 SamplerState linearSampler : register(s0);
+
+cbuffer Level : register(b0) {
+    float lod;
+};
 
 struct VSOut {
     float4 position : SV_Position;
@@ -19,5 +26,5 @@ VSOut VSMain(uint id : SV_VertexID) {
 }
 
 float4 PSMain(VSOut input) : SV_Target {
-    return source.SampleLevel(linearSampler, input.uv, 0.0);
+    return source.SampleLevel(linearSampler, input.uv, lod);
 }

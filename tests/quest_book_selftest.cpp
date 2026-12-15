@@ -366,21 +366,37 @@ void TestNative() {
     Check("native: the game's text ids are not ours", !IsNativeTextId(0x6A3F96AE2DB6ull));
     Check("native: a short line kept", NativeClip("Farmstead is held") == "Farmstead is held");
     const std::string longText(400, 'a');
-    Check("native: clipped", NativeClip(longText).size() == kNativeTextBytes - 1);
+    Check("native: clipped to the Alert's line", NativeClip(longText).size() == kNativeLineMost);
+    Check("native: never past the slot", NativeClip(longText, 1000).size() == kNativeTextBytes - 1);
     std::string words;
     for (int i = 0; i < 60; ++i) words += "word ";
     const std::string w = NativeClip(words);
-    Check("native: clipped at a word", w.size() < kNativeTextBytes && w.substr(w.size() - 3) == "..." &&
+    Check("native: clipped at a word", w.size() <= kNativeLineMost && w.substr(w.size() - 3) == "..." &&
                                            w[w.size() - 4] == 'd');
     Check("native: control characters", NativeClip("a\nb") == "a b");
     Check("native: the body's first sentence", NativeLine("RAID BEATEN", "Komatsu is held.") == "Komatsu is held" &&
                                                    NativeLine("RAID", "The raiders are here. Beat every wave.") ==
                                                        "The raiders are here" &&
                                                    NativeLine("Only a title", "") == "Only a title");
-    Check("native: the lines (gender-neutral)", NativeRaidWarned("Komatsu") == "Mongols are raiding Komatsu" &&
-                                                    NativeLevel("Farmstead", 2) == "Farmstead is fortified (level 2)" &&
-                                                    NativeRaidLost("Komatsu") == "Komatsu has fallen to the Mongols" &&
-                                                    NativeLevel("Farmstead", 0) == "Farmstead holds only its own garrison");
+    Check("native: the lines (gender-neutral, short)", NativeRaidWarned("Komatsu") == "Raid: Komatsu" &&
+                                                           NativeLevel("Farmstead", 2) == "Fortified: Farmstead (2)" &&
+                                                           NativeLevel("Town", 3) == "Stronghold: Town (3)" &&
+                                                           NativeLevel("Roadblock", 1) == "Alerted: Roadblock (1)" &&
+                                                           NativeRaidLost("Komatsu") == "Fallen: Komatsu" &&
+                                                           NativeRaidHeld("Komatsu") == "Held: Komatsu" &&
+                                                           NativeLevel("Farmstead", 0) == "Garrison only: Farmstead");
+    // Headset 2026-12-15 14:44: "Town is stronghold (level 3)" (28) ran out of the Alert's box.
+    Check("native: the 14:44 line now fits", NativeLevel("Town", 3).size() <= kNativeLineMost &&
+                                                 std::string("Town is stronghold (level 3)").size() > kNativeLineMost);
+    const std::string longPlace = NativeLevel("Kushi Bay Mongol Encampment", 2);
+    Check("native: a long place shortened, the level kept",
+          longPlace.size() <= kNativeLineMost && longPlace.rfind("Fortified: Kushi", 0) == 0 &&
+              longPlace.substr(longPlace.size() - 5) == ". (2)");
+    Check("native: every part's line fits", NativeRaidArrived("Kushi Bay Mongol Encampment").size() <= kNativeLineMost &&
+                                               NativeRaidLost("Kushi Bay Mongol Encampment").size() <= kNativeLineMost);
+    // The banner is taken down: our reference held kNativeHoldMs (the game's Alert has no time).
+    Check("native: held 6 s, then let go", !NativeHoldOver(1000, 1000 + kNativeHoldMs - 1) &&
+                                              NativeHoldOver(1000, 1000 + kNativeHoldMs) && kNativeHoldMs == 6000);
     Quest q;
     q.kind = Kind::Fortress;
     q.place = "Farmstead";
@@ -389,6 +405,7 @@ void TestNative() {
     e.what = Event::What::Ended;
     e.quest = q;
     Check("native: the book's own line", BannerOf(e) == "Tale done: Farmstead is free");
+    Check("native: the book's own line, short for the game's banner", NativeBannerOf(e) == "Freed: Farmstead");
     Check("native: kinds", std::string(MessageKindName(kAlertKind)) == "Alert" &&
                                std::string(MessageKindName(kMissionStartKind)) == "MissionStart");
 

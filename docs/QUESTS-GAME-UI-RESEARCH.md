@@ -331,6 +331,16 @@ screen 83 RewardCelebration`].
   kept with one reference and the last one dropped, as the game's Alert caller (`+0x90619B`) does.
   The headset banner is the fallback: code not this build's, the call failed, or 15 s waiting.
   `banner_tale` uses `0x44 MissionStart` for the probe run.
+- **Fix after the headset (2026-12-15 14:44: "Town is stronghold (level 3)" stayed up and ran out
+  of its box):** the HUD's queue holds a message item only **weakly**: `Enqueue` (`+0x6E6000`) puts
+  the item in its slot through `+0x8427A0(item+0x10, &slot)`, the item's weak list (the base
+  object: vtable, refcount `+0x8`, weak list `+0x10..+0x20`, `+0x7E03F0`). So an Alert is up
+  exactly as long as someone holds a reference: the game's own caller (`+0x905BE0`) keeps one while
+  its condition lasts and drops it (`add [rcx+8], -1; call +0x7E0560`) when it clears. We held ours
+  until the next banner, so it never went. Now ours is dropped `kNativeHoldMs` (6 s) after it
+  went up (logged: `quests: native: the game's item ... let go after ... ms`). The lines are short
+  (`kNativeLineMost` 24: "Stronghold: Town (3)", "Fortified: Farmstead (2)", "Raid: Komatsu",
+  "Held: Komatsu", "Fallen: Komatsu", "Freed: Farmstead"), the place shortened before the label.
 - **`pin`** (shipped): only the quest the player **picked** on the war table's Tales page (never
   an automatic one). Its place's `CHeroDestination` (found by the territory id, as TerritoryGame's
   `IdOf`) gets `SetFollowed(dest, 1)` (`+0x96E760`, 26 bytes checked). The place is written to

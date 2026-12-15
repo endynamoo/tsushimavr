@@ -805,16 +805,44 @@ inline uint64_t NativeTextId(uint32_t serial) { return kNativeTextBase | (serial
 inline bool IsNativeTextId(uint64_t tbid) { return (tbid & ~0xFFull) == kNativeTextBase; }
 inline size_t NativeSlotOf(uint64_t tbid) { return static_cast<size_t>(tbid & 0xFF); }
 
-// A banner's text for the game's one line: at most kNativeTextBytes - 1 bytes, cut at a word,
-// control characters as spaces.
-inline std::string NativeClip(const std::string& text) {
+// The game's Alert (kind 9) is one short line in a fixed box: "Town is stronghold (level 3)"
+// (28) ran out of it (headset, 2026-12-15 14:44). Our lines stay within kNativeLineMost.
+inline constexpr size_t kNativeLineMost = 24;
+
+// How long our banner stays up. The game's Alert has no time of its own: the HUD's queue holds the
+// item only weakly (Enqueue +0x6E6000 registers its slot in the item's weak list +0x10 through
+// +0x8427A0), so the widget lives exactly as long as someone holds a reference. The game's own
+// Alert caller (+0x905BE0) holds one while its condition lasts and drops it (refcount +0x8, the
+// release +0x7E0560) when the condition clears. We hold ours for kNativeHoldMs, then drop it.
+inline constexpr uint64_t kNativeHoldMs = 6000;
+inline bool NativeHoldOver(uint64_t heldAtMs, uint64_t nowMs) { return nowMs - heldAtMs >= kNativeHoldMs; }
+
+// A banner's text for the game's one line: at most `most` bytes (kNativeLineMost; never over the
+// slot's kNativeTextBytes - 1), cut at a word, control characters as spaces.
+inline std::string NativeClip(const std::string& text, size_t most = kNativeLineMost) {
     std::string out = LogText(text, 4096);
-    const size_t most = kNativeTextBytes - 1;
+    if (most > kNativeTextBytes - 1) most = kNativeTextBytes - 1;
+    if (most < 8) most = 8;
     if (out.size() <= most) return out;
     size_t cut = out.rfind(' ', most - 3);
     if (cut == std::string::npos || cut < most / 2) cut = most - 3;
     out.resize(cut);
+    while (!out.empty() && (out.back() == ' ' || out.back() == ',' || out.back() == ':')) out.pop_back();
     return out + "...";
+}
+
+// "<label>: <place><suffix>" within kNativeLineMost: the place is shortened (with ".") when the
+// whole would not fit, the label and the suffix kept.
+inline std::string NativeLabelled(const std::string& label, const std::string& place, const std::string& suffix = "") {
+    const std::string head = label + ": ";
+    std::string p = LogText(place, 4096);
+    const size_t room = head.size() + suffix.size() < kNativeLineMost ? kNativeLineMost - head.size() - suffix.size() : 0;
+    if (p.size() > room) {
+        p.resize(room > 1 ? room - 1 : 0);
+        while (!p.empty() && p.back() == ' ') p.pop_back();
+        p += ".";
+    }
+    return head + p + suffix;
 }
 
 // The game's line for a headset alert with no short text of its own: the body's first sentence
@@ -829,15 +857,32 @@ inline std::string NativeLine(const std::string& title, const std::string& body)
 }
 
 // The short lines the parts give the game's banner (gender-neutral; QuestBook's own lines are
-// BannerOf's).
-inline std::string NativeRaidWarned(const std::string& place) { return "Mongols are raiding " + place; }
-inline std::string NativeRaidArrived(const std::string& place) { return "The raiders are at " + place; }
-inline std::string NativeRaidHeld(const std::string& place) { return place + " is held"; }
-inline std::string NativeRaidLost(const std::string& place) { return place + " has fallen to the Mongols"; }
-// A fortify level (fortress_react): "Farmstead is fortified (level 2)".
+// BannerOf's), each within kNativeLineMost: "<what>: <place>".
+inline std::string NativeRaidWarned(const std::string& place) { return NativeLabelled("Raid", place); }
+inline std::string NativeRaidArrived(const std::string& place) { return NativeLabelled("Raiders at", place); }
+inline std::string NativeRaidHeld(const std::string& place) { return NativeLabelled("Held", place); }
+inline std::string NativeRaidLost(const std::string& place) { return NativeLabelled("Fallen", place); }
+// A fortify level (fortress_react): "Fortified: Farmstead (2)", "Stronghold: Town (3)".
 inline std::string NativeLevel(const std::string& place, int level) {
-    if (level <= 0) return place + " holds only its own garrison";
-    return place + " is " + fortressreact::LevelName(level) + " (level " + std::to_string(level) + ")";
+    if (level <= 0) return NativeLabelled("Garrison only", place);
+    std::string name = fortressreact::LevelName(level);
+    if (!name.empty()) name[0] = static_cast<char>(name[0] - ('a' <= name[0] && name[0] <= 'z' ? 32 : 0));
+    return NativeLabelled(name, place, " (" + std::to_string(level) + ")");
+}
+
+// The game's banner for the book's own events (BannerOf's, the headset keeps those): short.
+inline std::string NativeBannerOf(const Event& e) {
+    if (e.quiet) return {};
+    const Quest& q = e.quest;
+    if (q.kind == Kind::Raid) {
+        if (e.what == Event::What::Ended && q.state == State::Expired) return NativeLabelled("Raid over", q.place);
+        return {};
+    }
+    if (e.what == Event::What::Ended && q.state == State::Done) return NativeLabelled("Freed", q.place);
+    if (e.what == Event::What::Changed && q.state == State::Active && e.from == State::Offered) {
+        return NativeLabelled("Liberate", q.place);
+    }
+    return {};
 }
 
 // The banners waiting for the game's thread: the same text again within kSameMs is dropped, at
