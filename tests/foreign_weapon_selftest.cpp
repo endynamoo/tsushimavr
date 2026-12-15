@@ -949,9 +949,18 @@ void TestShieldRoll() {
     Check("shield roll: shield_roll_left the left alone", two.shieldRoll == 30.0f && two.shieldRollLeft == -60.0f);
     const auto bad = ParseSwitch(true, "take shield_roll 400");
     Check("shield roll: out of range ignored", bad.shieldRoll == 90.0f && bad.shieldRollLeft == 90.0f);
+    Check("shield pitch: 90 by default in both hands", d.shieldPitch == 90.0f && d.shieldPitchLeft == 90.0f &&
+                                                           kShieldPitch == 90.0f);
+    const auto p1 = ParseSwitch(true, "take shield_pitch -45");
+    Check("shield pitch: shield_pitch sets both", p1.shieldPitch == -45.0f && p1.shieldPitchLeft == -45.0f);
+    const auto p2 = ParseSwitch(true, "shield_pitch_left 0 take shield_pitch 60");
+    Check("shield pitch: shield_pitch_left the left alone", p2.shieldPitch == 60.0f && p2.shieldPitchLeft == 0.0f &&
+                                                                p2.shieldRoll == 90.0f);
+    Check("shield pitch: out of range ignored", ParseSwitch(true, "take shield_pitch -200").shieldPitch == 90.0f);
     char text[1024];
     Check("shield roll: described", tsv::enemyweapons::DescribeSwitch(two, text, sizeof(text)) > 0 &&
-                                        std::strstr(text, "shield rolled 30 deg (right) and -60 deg (left)") != nullptr);
+                                        std::strstr(text, "shield rolled 30 deg (right) and -60 deg (left)") != nullptr &&
+                                        std::strstr(text, "then tipped 90 deg (right) and 90 deg (left) forward") != nullptr);
 
     // The forearm in each hand's grip frame.
     for (int side = 0; side < 2; ++side) {
@@ -1006,6 +1015,54 @@ void TestShieldRoll() {
                 char line[512];
                 Check("shield roll: described", DescribeShieldHold(f, side, line, sizeof(line)) > 0 &&
                                                     std::strstr(line, "rolled 90 deg clockwise") != nullptr);
+                std::printf("%s\n", line);
+            }
+        }
+        // The pitch (16:05, "rotate 90 degrees forwards if I hold it with the controller pointing
+        // up"): after the roll, tipped round the hand's left-right axis, the thumb's way to the forearm's.
+        Foreign both = made;
+        RollShield(both, kShieldRoll, kShieldRoll, kShieldPitch, kShieldPitch);
+        Check("shield pitch: kept per hand", both.pitchDeg[0] == 90.0f && both.pitchDeg[1] == 90.0f &&
+                                                 both.rollDeg[0] == 90.0f && both.rollDeg[1] == 90.0f);
+        for (int side = 0; side < 2; ++side) {
+            float arm[3], tip[3], thumb[3];
+            const float jointThumb[3] = {0.0f, 0.0f, side == 0 ? -1.0f : 1.0f};
+            Check("shield pitch: its axis and the thumb known",
+                  TipAxisInGrip(side, tip) && ForearmInGrip(side, arm) && JointToGrip(side, jointThumb, thumb));
+            Check("shield pitch: across the forearm and the thumb, unit",
+                  Near(Dot3(tip, arm), 0.0f, 1e-4f) && Near(Dot3(tip, thumb), 0.0f, 1e-4f) && Near(Dot3(tip, tip), 1.0f, 1e-4f));
+            // A frame whose X is the thumb's way: tipped 90 forward, its X is the forearm's.
+            float probe[16] = {thumb[0], thumb[1], thumb[2], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+            float tipped[16];
+            TurnAbout(tip, 90.0f, probe, tipped);
+            Check("shield pitch: forward takes the thumb's way (up) to the forearm's (ahead)",
+                  Near(Dot3(tipped, arm), 1.0f, 1e-4f));
+            // The same in the hand joint's space, either hand: the axis is the joint's -Y.
+            float jointTip[3];
+            const float hand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            float cal[16];
+            tsv::weapon::Calibration(side, cal);
+            for (int k = 0; k < 3; ++k) jointTip[k] = cal[k] * tip[0] + cal[4 + k] * tip[1] + cal[8 + k] * tip[2];
+            Check("shield pitch: the joint's -Y in either hand", Near(jointTip[1], -1.0f, 1e-4f));
+            // Rolled, then pitched: as the two turns one after the other; the handle kept.
+            float rolled[16], want[16];
+            TurnAbout(arm, 90.0f, made.def.grips[0].pose, rolled);
+            TurnAbout(tip, 90.0f, rolled, want);
+            bool same = true;
+            for (int i = 0; i < 16; ++i) same = same && Near(both.sidePose[side][i], want[i], 1e-5f);
+            Check("shield pitch: the roll, then the pitch", same && tsv::nativesword::Rigid(both.sidePose[side]));
+            Check("shield pitch: its handle stays in the hand",
+                  both.sidePose[side][12] == made.def.grips[0].pose[12] &&
+                      both.sidePose[side][14] == made.def.grips[0].pose[14]);
+            Foreign held = both;
+            ForSide(held, side);
+            float frame[16];
+            Check("shield pitch: framed from the hand",
+                  tsv::weapon::FrameFromHand(held.def, side, Grip::Forward, 0.0f, hand, frame));
+            if (type == 18) {
+                char line[512];
+                Check("shield pitch: described", DescribeShieldHold(both, side, line, sizeof(line)) > 0 &&
+                                                     std::strstr(line, "then tipped 90 deg forward") != nullptr);
                 std::printf("%s\n", line);
             }
         }

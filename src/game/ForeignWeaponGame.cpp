@@ -473,8 +473,9 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
             static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type), l.low, l.high, f.why);
         return false;
     }
-    // 2026-12-15: a shield rolled round the holding forearm (enemy_weapons.txt shield_roll).
-    RollShield(f, sw.shieldRoll, sw.shieldRollLeft);
+    // 2026-12-15: a shield rolled round the holding forearm, then tipped forward
+    // (enemy_weapons.txt shield_roll, shield_pitch).
+    RollShield(f, sw.shieldRoll, sw.shieldRollLeft, sw.shieldPitch, sw.shieldPitchLeft);
     // equip-loot (docs/EQUIPMENT-LOOT.md 1): your gear's kept weapon of this type and charms scale
     // its hit share and its weight.
     float hit = 1.0f, mass = 1.0f;

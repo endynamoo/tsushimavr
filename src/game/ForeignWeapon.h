@@ -357,6 +357,7 @@ struct Foreign {
     // the def. `rolled` false: the def's own pose in either hand.
     bool rolled = false;
     float rollDeg[2] = {0.0f, 0.0f};
+    float pitchDeg[2] = {0.0f, 0.0f};  // then tipped forward round the hand's left-right axis
     float sidePose[2][16] = {};
     weapon::WeaponDef def;
     const char* why = "";           // when not ok
@@ -534,17 +535,24 @@ inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
 // either hand. Its collision layer (CollisionLayer.h: the face across its X along its Z) and its
 // guard (ShieldGuard.h) are in its own frame, so they turn with what is drawn.
 inline constexpr float kShieldRoll = enemyweapons::kShieldRollDefault;  // enemy_weapons.txt shield_roll
+//
+// Then the pitch (the owner, 16:05, after the roll: "The shield needs to rotate 90 degrees
+// forwards if I hold it with the controller pointing up"): turned `pitch` round the hand's
+// left-right axis, FORWARD: what was toward the thumb (up, with the controller pointing up) goes
+// toward the fingers (ahead, away from the player). The axis is the thumb crossed with the
+// forearm, from each hand's own thumb and forearm (the right joint's +Z and -X, the left's -Z
+// and +X), so it is the same forward tip in either hand, mirrored by the hands themselves.
+inline constexpr float kShieldPitch = enemyweapons::kShieldPitchDefault;  // enemy_weapons.txt shield_pitch
 
-// The forearm (elbow to hand, unit) in the grip frame of the hand `side`.
-inline bool ForearmInGrip(int side, float out[3]) {
+// A direction given in the hand joint's space of `side`, in that hand's grip frame (unit).
+inline bool JointToGrip(int side, const float joint[3], float out[3]) {
     float cal[16];
     if (!weapon::Calibration(side, cal)) {
         return false;
     }
-    const float fingers[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};  // in the joint's space
     float n = 0.0f;
     for (int k = 0; k < 3; ++k) {
-        out[k] = cal[4 * k] * fingers[0] + cal[4 * k + 1] * fingers[1] + cal[4 * k + 2] * fingers[2];
+        out[k] = cal[4 * k] * joint[0] + cal[4 * k + 1] * joint[1] + cal[4 * k + 2] * joint[2];
         n += out[k] * out[k];
     }
     n = std::sqrt(n);
@@ -555,6 +563,22 @@ inline bool ForearmInGrip(int side, float out[3]) {
         out[k] /= n;
     }
     return true;
+}
+
+// The forearm (elbow to hand, unit) in the grip frame of the hand `side`.
+inline bool ForearmInGrip(int side, float out[3]) {
+    const float fingers[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};  // in the joint's space
+    return JointToGrip(side, fingers, out);
+}
+
+// The hand's left-right axis for the forward tip (the thumb crossed with the forearm), unit, in
+// the grip frame of the hand `side`: a turn round it takes the thumb's way to the forearm's.
+inline bool TipAxisInGrip(int side, float out[3]) {
+    const float fingers[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};
+    const float thumb[3] = {0.0f, 0.0f, side == 0 ? -1.0f : 1.0f};
+    const float axis[3] = {thumb[1] * fingers[2] - thumb[2] * fingers[1], thumb[2] * fingers[0] - thumb[0] * fingers[2],
+                           thumb[0] * fingers[1] - thumb[1] * fingers[0]};
+    return JointToGrip(side, axis, out);
 }
 
 // `in` (a frame: rows X, Y, Z and its place) turned `deg` round the unit `axis` through its own
@@ -576,24 +600,27 @@ inline void TurnAbout(const float axis[3], float deg, const float in[16], float 
     }
 }
 
-// Each hand's grip pose of a shield, rolled `rightDeg` / `leftDeg` round that hand's forearm.
-// Nothing for a weapon that is not a shield; the def's own pose kept for a hand whose forearm is
-// not known.
-inline void RollShield(Foreign& f, float rightDeg, float leftDeg) {
+// Each hand's grip pose of a shield, rolled `rightDeg` / `leftDeg` round that hand's forearm,
+// then tipped forward `rightPitch` / `leftPitch` round its left-right axis. Nothing for a weapon
+// that is not a shield; the def's own pose kept for a hand whose axes are not known.
+inline void RollShield(Foreign& f, float rightDeg, float leftDeg, float rightPitch = 0.0f, float leftPitch = 0.0f) {
     if (!f.ok || !f.shield) {
         return;
     }
     f.rolled = true;
     for (int side = 0; side < 2; ++side) {
         const float deg = side == 0 ? leftDeg : rightDeg;
-        float forearm[3];
+        const float pitch = side == 0 ? leftPitch : rightPitch;
+        float forearm[3], tip[3], rolled[16];
         f.rollDeg[side] = deg;
-        if (!ForearmInGrip(side, forearm)) {
-            f.rollDeg[side] = 0.0f;
+        f.pitchDeg[side] = pitch;
+        if (!ForearmInGrip(side, forearm) || !TipAxisInGrip(side, tip)) {
+            f.rollDeg[side] = f.pitchDeg[side] = 0.0f;
             std::memcpy(f.sidePose[side], f.def.grips[0].pose, sizeof(f.sidePose[side]));
             continue;
         }
-        TurnAbout(forearm, deg, f.def.grips[0].pose, f.sidePose[side]);
+        TurnAbout(forearm, deg, f.def.grips[0].pose, rolled);
+        TurnAbout(tip, pitch, rolled, f.sidePose[side]);
     }
 }
 
@@ -614,13 +641,16 @@ inline void ForSide(Foreign& f, int side) {
 inline int DescribeShieldHold(const Foreign& f, int side, char* out, size_t size) {
     float forearm[3] = {NAN, NAN, NAN};
     const bool known = ForearmInGrip(side, forearm);
+    const int h = side == 0 ? 0 : 1;
     const float* p = f.rolled ? f.sidePose[side == 0 ? 0 : 1] : f.def.grips[0].pose;
     const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
     return std::snprintf(out, size,
-                         "shield hold (%s hand): rolled %.0f deg clockwise round the forearm; in the grip "
+                         "shield hold (%s hand): rolled %.0f deg clockwise round the forearm, then tipped "
+                         "%.0f deg forward; in the grip "
                          "frame its long axis Z (%.2f %.2f %.2f), its face Y (%.2f %.2f %.2f), the forearm "
                          "(%.2f %.2f %.2f)%s; the long axis along the forearm %.2f, the face along the forearm %.2f",
-                         side == 0 ? "left" : "right", static_cast<double>(f.rolled ? f.rollDeg[side == 0 ? 0 : 1] : 0.0f),
+                         side == 0 ? "left" : "right", static_cast<double>(f.rolled ? f.rollDeg[h] : 0.0f),
+                         static_cast<double>(f.rolled ? f.pitchDeg[h] : 0.0f),
                          p[8], p[9], p[10], p[4], p[5], p[6], forearm[0], forearm[1], forearm[2],
                          known ? "" : " (not known)", known ? dot(p + 8, forearm) : NAN,
                          known ? dot(p + 4, forearm) : NAN);
