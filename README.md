@@ -816,6 +816,9 @@ Our code is MIT (see [LICENSE](LICENSE)). We adapt MIT-licensed work from:
 (GoTVR). Findings were documented as a written specification and re-implemented
 independently; no code was taken.
 
+**Community write-up:** [stylistme.com VR guide](https://stylistme.com/vr-ar-jeu-tuto/ghost-of-tsushima-vr)
+(NSFW site). Thanks for covering VR play.
+
 GPL projects (OFXR-Bridge, 3Dmigoto, VRto3D) are **reference only** — no code is copied.
 See [docs/RESEARCH.md](docs/RESEARCH.md) for the full license matrix.
 
