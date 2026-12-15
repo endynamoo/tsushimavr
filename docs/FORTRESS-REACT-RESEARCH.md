@@ -40,6 +40,18 @@ the tool that read it is not committed.
   `test_level <place> <0..3>`, `test_won <place>` (= `free`), `fortify <place>`, where `<place>` is
   `komatsu`, `azamo`, a 0x id or `nearest`. Each logs one `fortress_react: TEST ...` line. Without
   `dev` they are ignored (logged once).
+- After the first headset test (2026-12-15): `range` is 300 m (a camp's whole area). A level
+  change shows an in-headset banner ("Farmstead: fortified (level 2): +4 Mongols, an Oni", with
+  "(within 300 m)" when farther). A test's level grows the garrison in view too, raises level 2's
+  alarm at once, and the signal smoke is one bomb per level stacked 2.5/8/14 m up. Raising a freed
+  place re-occupies it (book freed -> raided -> lost, the map through fortress.txt's raid retake).
+- The camp "won" request: asking only the liberation mission Complete was NOT taken while it was
+  Active (log 2026-12-15 09:02). The restore now asks its open tasks (Locked/Available/Active)
+  Complete first and runs the queue, then the mission, as the story stamp completes rows before
+  missions. A test's "won" asks the game first and frees the book only if the game took it; a
+  real free the game did not take logs "the book holds it freed, the game does NOT".
+- Not possible yet: Mongol props (banners, tents, fires) at a place (no prop path, 3.3); the
+  watchtower pools: 0 MongolTertiary pools matched near Farmstead in the test.
 - A death counts as a failed attempt (the owner): within `clear` of an occupied place, its alarm up
   (2+) or Mongols up within 60 m of the onryō. Each death logs the nearest place and why.
 

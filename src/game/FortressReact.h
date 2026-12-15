@@ -40,7 +40,7 @@
 //   grow <n1> <n2> <n3> members added by level (2 4 6; 0..8 each)
 //   oni <n2> <n3>       of them Oni at levels 2 and 3 (1 2; 0..4)
 //   wave <n>            level 3's counter wave (4; 0..8)
-//   range <m>           the ladder applies once the onryō is this near (200; 50..1000)
+//   range <m>           the ladder applies once the onryō is this near (300: a camp's whole area; 50..1000)
 //   alarm <m>           level 2's alarm distance (60; 10..300)
 //   smoke <m>           the smoke column while the onryō is this near (800; 100..3000)
 //   pool <m>            level 2's pool cap raised this near (500; 0 never; ..3000)
@@ -63,6 +63,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -156,7 +157,7 @@ struct Settings {
     int grow[kLevels] = {0, 2, 4, 6};
     int oni[kLevels] = {0, 0, 1, 2};
     int wave = 4;
-    float rangeM = 200.0f;
+    float rangeM = 300.0f;
     float alarmM = 60.0f;
     float smokeM = 800.0f;
     float poolM = 500.0f;
@@ -530,6 +531,34 @@ inline int NearestPlace(const std::vector<Place>& places, float x, float y, floa
     }
     if (distM) *distM = best < 0 ? 0.0f : static_cast<float>(std::sqrt(bestD2) / 100.0);
     return best;
+}
+
+// The in-headset banner when a place's level changes: "<name>: fortified (level 2): +4
+// Mongols, an Oni" (player-facing, short). Level 0: "<name>: back to the Mongols' own".
+inline std::string LevelBanner(const std::string& name, int level, const Settings& s) {
+    const int l = std::clamp(level, 0, kLevels - 1);
+    if (l == 0) return name + ": the Mongols' own garrison";
+    int oni = 0;
+    const int grow = GrowFor(s, l, &oni);
+    std::string text = name + ": " + LevelName(l) + " (level " + std::to_string(l) + "): +" + std::to_string(grow) +
+                       " Mongols";
+    if (oni == 1) text += ", an Oni";
+    if (oni > 1) text += ", " + std::to_string(oni) + " Oni";
+    if (l >= 3 && s.wave > 0) text += ", a counter wave";
+    return text;
+}
+
+// A banner's place name: the book's name without its 0x id ("camp Farmstead 0x84D3..." ->
+// "Farmstead"), or a town's.
+inline std::string ShortName(const std::string& bookName) {
+    std::string n = bookName;
+    const size_t hex = n.find(" 0x");
+    if (hex != std::string::npos) n.resize(hex);
+    for (const char* lead : {"camp ", "village ", "fortress ", "town "}) {
+        if (n.rfind(lead, 0) == 0 && n.size() > std::strlen(lead)) n = n.substr(std::strlen(lead));
+    }
+    if (!n.empty() && n[0] >= 'a' && n[0] <= 'z') n[0] = static_cast<char>(n[0] - 'a' + 'A');
+    return n;
 }
 
 // The war table's "level" test row: the next level up, past 3 back to 0.

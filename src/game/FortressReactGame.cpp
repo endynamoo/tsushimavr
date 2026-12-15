@@ -40,6 +40,7 @@
 #include "game/SystemicDumpGame.h"
 #include "game/TaskGraphGateGame.h"
 #include "game/TerritoryGame.h"
+#include "xr/DebugPanelLayer.h"
 
 namespace tsv::fortressreact {
 namespace {
@@ -60,6 +61,9 @@ constexpr int kMostHosts = 32;
 constexpr int kMakePerLook = 4;              // members asked of the spawn system per look
 constexpr uint32_t kPoolSlotRoom = 0x105C;   // a pool's slots (BattlefieldDeadGame.cpp, MoreEnemies.cpp)
 constexpr uint32_t kTertiaryBit = 1u << 5;   // MongolTertiary (SystemicDump.h EncounterKindName)
+constexpr float kBannerYawDeg = 20.0f;     // the item banner's strip (ResolveHud.h)
+constexpr float kBannerPitchDeg = -26.0f;
+constexpr uint64_t kBannerMs = 5000;
 constexpr uint32_t kMongolBits = (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6);  // MongolOnly..MongolDead
 
 // --- Shared between the threads ------------------------------------------------------------------
@@ -138,7 +142,9 @@ bool g_testsDone = false;
 struct Grow {
     int left = 0, oni = 0, made = 0, oniMade = 0;
     bool saidWait = false;
+    bool test = false;  // a dev test's level: made in view too (the tester wants to see them)
 };
+std::set<uint64_t> g_testVisit;  // places whose next arrival is a dev test's (made in view, alarmed at once)
 std::map<uint64_t, Visit> g_visits;
 std::map<uint64_t, Grow> g_grows;
 std::map<uint64_t, uint64_t> g_stageAt;    // place -> when it reached its stage (this session)
@@ -178,8 +184,32 @@ struct Job {
     bool town = false;
     std::vector<Ask> asks;
     uint64_t checkAt = 0;
+    bool testWin = false;  // a dev test's "won": the book frees it only once the game took it
+    std::string why;       // testWin: the book's reason
+    int rows = 0;          // the liberation's open tasks asked Complete first
 };
 Job g_job;
+
+// A dev test's "won" on a camp, waiting for the task graph (TryWin).
+struct Win {
+    uint64_t id = 0;
+    std::string why;
+    uint64_t until = 0;
+};
+Win g_win;
+bool g_quietBanner = false;  // a test's own moves: one banner, its own
+
+// The in-headset banner of a level change (LevelBanner), and its log line.
+void Banner(uint64_t id, int level, float distM) {
+    if (g_quietBanner) return;
+    const int town = TownOf(id);
+    std::string text = LevelBanner(ShortName(town >= 0 ? kTowns[town].name : NameOf(id)), level, g_now);
+    if (level >= 1 && distM > g_now.rangeM) {
+        text += " (within " + std::to_string(static_cast<int>(g_now.rangeM)) + " m)";
+    }
+    xr::debugpanellayer::ShowBanner(text, kBannerMs, kBannerYawDeg, kBannerPitchDeg);
+    Sayf("%s: banner: \"%s\"", kTag, text.c_str());
+}
 
 // Pools raised (level 2).
 struct Raised {
@@ -430,6 +460,37 @@ void StageReached(uint64_t id, int stage, uint64_t now) {
     g_stageLoad[id] = g_load;
 }
 
+// The open tasks (Locked, Available, Active) of `mission` asked Complete and the queue run: the
+// count asked, -1 when the graph could not be read.
+int CompleteRows(uint64_t mission, const std::string& name) {
+    std::vector<storyprobe::TaskState> graph;
+    if (!storyprobe::ReadsAllowed() || !storyprobe::GraphFound() || !storyprobe::ReadGraph(&graph)) {
+        Sayf("%s: %s: its liberation's tasks not read (the task graph's reads): the mission alone is asked", kTag,
+             name.c_str());
+        return -1;
+    }
+    std::map<int16_t, uint64_t> missionOf;
+    int open = 0, asked = 0, done = 0;
+    for (size_t w = 0; w < graph.size(); ++w) {
+        const storyprobe::TaskState& t = graph[w];
+        if (!t.id || t.slot < 0 || t.id == mission) continue;
+        auto it = missionOf.find(t.slot);
+        if (it == missionOf.end()) it = missionOf.emplace(t.slot, storyprobe::MissionOfSlot(t.slot)).first;
+        if (it->second != mission) continue;
+        if (t.graph == 4) ++done;
+        if (t.graph < 1 || t.graph > 3) continue;  // Unavailable (an unused branch) or Complete: left
+        ++open;
+        const uintptr_t task = storyprobe::RuntimeTask(static_cast<uint32_t>(w), t.id);
+        if (!task || !taskgate::RequestState(taskgate::Writer::Fortress, task, fortress::kReqComplete)) continue;
+        ++asked;  // not in fortress_changes.txt: `restore` puts the mission back, its rules the rest
+    }
+    const bool ran = asked > 0 && taskgate::RunRequests(taskgate::Writer::Fortress);
+    Sayf("%s: %s: its liberation's tasks: %d open asked Complete first (%d asked, %d Complete already); the "
+         "graph's queue %s",
+         kTag, name.c_str(), open, asked, done, asked ? (ran ? "ran" : "FAILED to run") : "not needed");
+    return asked;
+}
+
 // A camp's step: the requests, or the stage reached with none. False: nothing to do for it.
 bool PlanCamp(const occupation::Location& l, const std::map<uint64_t, int>& shared, const Place& p, RStep step,
               Job* job, uint64_t now) {
@@ -474,6 +535,12 @@ bool PlanCamp(const occupation::Location& l, const std::map<uint64_t, int>& shar
         return false;
     }
     const occupation::Task& t = step == RStep::ClearOut ? occ : amb;
+    if (step == RStep::ClearOut) {
+        // The game keeps an Active liberation Active when only the mission is asked Complete
+        // (2026-12-15: "its liberation Active (NOT taken)"): its open tasks first, as the story
+        // stamp completes a mission's rows before the mission (STORY-STAMP.md).
+        job->rows = CompleteRows(occ.id, name);
+    }
     const uintptr_t task = occupation::GraphTask(t);
     if (!task || !taskgate::RequestState(taskgate::Writer::Fortress, task, a.request)) {
         Sayf("%s: %s: %s NOT requested (its graph task, or the gate)", kTag, name.c_str(), a.what);
@@ -544,12 +611,14 @@ bool PlanTown(int town, const Place& p, RStep step, Job* job, uint64_t now) {
 }
 
 void StartJob(const Place& p, RStep step, const std::vector<occupation::Location>& locs,
-              const std::map<uint64_t, int>& shared, uint64_t now) {
+              const std::map<uint64_t, int>& shared, uint64_t now, const std::string& testWin = "") {
     const int town = TownOf(p.id);
     Job job;
     job.place = p.id;
     job.step = step;
     job.town = town >= 0;
+    job.testWin = !testWin.empty();
+    job.why = testWin;
     const std::string name = NameOf(p.id);
     if (!g_now.Real()) {
         if (g_probeSaid.insert(p.id * 8 + static_cast<uint64_t>(step)).second) {
@@ -568,6 +637,14 @@ void StartJob(const Place& p, RStep step, const std::vector<occupation::Location
             return;
         }
         started = PlanCamp(*l, shared, p, step, &job, now);
+        if (!started && job.testWin) {
+            const bool complete = l->task[occupation::kOccupied].state == lib::kMissionComplete;
+            const bool moved = complete && tt::Global().Move(p.id, State::Freed, testWin, GetTickCount64());
+            Sayf("%s: TEST won: %s: %s", kTag, name.c_str(),
+                 moved ? "its liberation is Complete already: freed in the book"
+                       : "NOT won: its liberation was not asked (the line above says why): the book left as it was");
+            return;
+        }
     }
     if (!started) return;
     const bool ran = taskgate::RunRequests(taskgate::Writer::Fortress);
@@ -606,6 +683,19 @@ void CheckJob(uint64_t now) {
     Place p;
     tt::Global().Get(g_job.place, &p);
     const std::string name = NameOf(g_job.place);
+    if (g_job.testWin) {
+        // The book follows the game: freed only once the game completed its liberation.
+        if (took == static_cast<int>(g_job.asks.size())) {
+            const bool moved = tt::Global().Move(g_job.place, State::Freed, g_job.why, GetTickCount64());
+            Sayf("%s: TEST won: %s: the game took it (%s; %d open task(s) asked first): %s", kTag, name.c_str(),
+                 states.c_str(), g_job.rows, moved ? "freed in the book" : "the book refused the move (freed already?)");
+        } else {
+            Sayf("%s: TEST won: %s: NOT won: the game kept it (%s; %d open task(s) asked first): the book left %s", kTag,
+                 name.c_str(), states.c_str(), g_job.rows, tt::StateName(p.state));
+        }
+        g_job = Job{};
+        return;
+    }
     if (took == static_cast<int>(g_job.asks.size())) {
         const int stage = StageAfter(g_job.step, p.restore);
         StageReached(g_job.place, stage, now);
@@ -613,8 +703,10 @@ void CheckJob(uint64_t now) {
              RestoreName(stage));
     } else {
         g_refused.insert(g_job.place);
-        Sayf("%s: %s: %s: %d of %zu taken (%s): not tried again this load", kTag, name.c_str(), RStepName(g_job.step),
-             took, g_job.asks.size(), states.c_str());
+        Sayf("%s: %s: %s: %d of %zu taken (%s; %d open task(s) asked first): not tried again this load%s", kTag,
+             name.c_str(), RStepName(g_job.step), took, g_job.asks.size(), states.c_str(), g_job.rows,
+             g_job.step == RStep::ClearOut ? ": the book holds it freed, the game does NOT (its map stays occupied)"
+                                           : "");
     }
     g_job = Job{};
 }
@@ -700,6 +792,11 @@ void FortifyOne(uint64_t id, const std::string& why) {
     tt::Global().Get(id, &p);
     Sayf("%s: %s fortify %d -> %d (%s) after a failed attempt: %s; %d failed in all", kTag, name.c_str(), before, after,
          LevelName(after), why.c_str(), p.fails);
+    if (after != before) {
+        float jin[3] = {};
+        const float at[3] = {p.x, p.y, p.z};
+        Banner(id, after, tt::JinPlace(jin) ? FlatM(jin, at) : 0.0f);
+    }
     const uint64_t now = GetTickCount64();
     if (g_deathAt && now - g_deathAt < kDeathWindowMs) g_keepOverLoad[id] = Kept{p.fort, p.fails};
 }
@@ -765,8 +862,19 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
                                           last == g_deathFortAt.end() ? 0 : last->second, now, kDeathAgainMs);
         if (d < nearestM) {
             nearestM = d;
-            nearest = NameOf(p.id) + " " + std::to_string(static_cast<int>(d)) + " m, " + tt::StateName(p.state) +
-                      ", alarm " + std::to_string(alarm) + (act == DeathAct::None ? ": no verdict" : "");
+            nearest = NameOf(p.id) + " " + std::to_string(static_cast<int>(d)) + " m, " + tt::StateName(p.state);
+            if (!MongolHeld(p.state)) {
+                nearest += ": yours, a death there costs nothing";
+            } else {
+                nearest += alarm >= 0 ? ", alarm " + std::to_string(alarm) : ", alarm not read";
+                if (act == DeathAct::None) {
+                    nearest += p.state == State::Clearing ? ": no verdict"
+                               : d > ls.clearM        ? ": no verdict (outside its " +
+                                                            std::to_string(static_cast<int>(ls.clearM)) + " m)"
+                                                      : ": no verdict (no alarm, no Mongols near, or fortified by a "
+                                                        "death within 10 min)";
+                }
+            }
         }
         if (act == DeathAct::None) continue;
         if (!g_now.Real()) {
@@ -818,6 +926,14 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
             g = Grow{};
             g.left = real ? grow : 0;  // made once the spawn system is ready (it may not be yet)
             g.oni = oni;
+            g.test = g_testVisit.erase(p.id) > 0;
+            if (g.test && p.fort == 2 && real) {
+                // A dev test: the alarm at once, not at `alarm` m (the tester stands back to watch).
+                const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, ls.campM * 100.0f, 2);
+                v.alarmed = true;
+                Sayf("%s: %s: a test's level 2: alarmed at once (%d encounter(s) raised, %d already)%s", kTag,
+                     name.c_str(), r.raised, r.already, r.ready ? "" : r.why);
+            }
             if (p.fort >= 3 && real) {
                 const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, ls.campM * 100.0f, 2);
                 v.alarmed = true;
@@ -832,7 +948,9 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
         if (!v.in || !real) continue;
         // The members, out of the onryō's view (as overrun's refill).
         Grow& g = g_grows[p.id];
-        if (g.left > 0 && spawnsys::Ready() && !CentreSeen(p)) MakeSome(p, g, ls.campM, "its garrison grows");
+        if (g.left > 0 && spawnsys::Ready() && (g.test || !CentreSeen(p))) {
+            MakeSome(p, g, ls.campM, g.test ? "its garrison grows (a test: in view)" : "its garrison grows");
+        }
         const int alive = AliveAt(p, ls.campM);
         v.maxAlive = std::max(v.maxAlive, alive);
         if (p.fort >= 2 && !v.alarmed && d <= g_now.alarmM) {
@@ -857,7 +975,13 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
         Visit& v = g_visits[smokeAt->id];
         const float at[3] = {smokeAt->x, smokeAt->y, smokeAt->z};
         if (SmokeDue(v, smokeAt->fort, smokeM, g_now.smokeM, now) && smokeatpoint::Ready()) {
-            const uintptr_t made = smokeatpoint::Spawn(19, at, 250.0f, 0.5f, "a fortified place's signal");
+            // A column, not a puff: one bomb a level, each higher (2.5 m, then 8 m, then 14 m).
+            uintptr_t made = 0;
+            for (int k = 0; k < std::clamp(smokeAt->fort, 1, 3); ++k) {
+                const uintptr_t one = smokeatpoint::Spawn(19, at, 250.0f + 575.0f * static_cast<float>(k), 0.5f,
+                                                          "a fortified place's signal");
+                made = made ? made : one;
+            }
             static uint64_t saidFor = 0;
             if (saidFor != smokeAt->id) {
                 saidFor = smokeAt->id;
@@ -950,15 +1074,41 @@ bool RunTest(const Test& t, const float jin[3], const char* from) {
             Sayf("%s: TEST %s: %s: would set its level to %d (probe)", kTag, why.c_str(), where, level);
             return true;
         }
+        std::string retaken;
+        if (level >= 1 && !MongolHeld(p.state)) {
+            // A freed place raised: the Mongols take it back (a raid lost, as the design's
+            // "they win it back"): freed -> raided -> lost in the book, the map re-occupied.
+            g_quietBanner = true;
+            const uint64_t now = GetTickCount64();
+            bool ok = p.state == State::Raided || tt::Global().Move(id, State::Raided, why, now);
+            ok = ok && tt::Global().Move(id, State::Lost, why + ": the Mongols took it back", now);
+            TakeMoves();  // the lost move's own failed attempt, before the level is set outright
+            g_quietBanner = false;
+            if (ok) {
+                const float pos[3] = {p.x, p.y, p.z};
+                fortress::RetakeForRaid(id, pos, true);
+                retaken = "; it was freed: the Mongols took it back (book lost, the map re-occupied through fortress.txt)";
+            } else {
+                retaken = "; it was freed and the book refused to make it lost";
+            }
+            tt::Global().Get(id, &p);
+        }
         tt::Global().SetFort(id, level);
         g_visits.erase(id);  // its visit starts again: the ladder applies at once within `range`
         g_grows.erase(id);
-        Sayf("%s: TEST %s: %s: level %d -> %d (%s)%s", kTag, why.c_str(), where, p.fort, level, LevelName(level),
+        if (level >= 1) g_testVisit.insert(id);  // made in view, alarmed at once
+        Sayf("%s: TEST %s: %s: level -> %d (%s)%s%s", kTag, why.c_str(), where, level, LevelName(level), retaken.c_str(),
              MongolHeld(p.state) ? (d <= g_now.rangeM ? "; the ladder applies now (within range)"
                                                       : "; the ladder applies on arrival within range")
                                  : "; it is not the Mongols' now: the level shows once it is again");
+        Banner(id, level, d);
     } else if (!g_now.Real()) {
         Sayf("%s: TEST %s: %s: would be won (probe)", kTag, why.c_str(), where);
+    } else if (p.kind == Kind::Camp && TownOf(id) < 0 && MongolHeld(p.state)) {
+        // A camp: the game's liberation first; the book follows only if the game takes it.
+        g_win = Win{id, why, GetTickCount64() + 15000};
+        Sayf("%s: TEST %s: %s: the game is asked to complete its liberation first; the book frees it only if it "
+             "takes", kTag, why.c_str(), where);
     } else {
         const bool ok = tt::Global().Move(id, State::Freed, why, GetTickCount64());
         Sayf("%s: TEST %s: %s: %s", kTag, why.c_str(), where,
@@ -966,6 +1116,37 @@ bool RunTest(const Test& t, const float jin[3], const char* from) {
                 : "NOT won (the book refused the move: freed already, or under raid)");
     }
     return true;
+}
+
+// A dev test's "won" on a camp: its liberation asked Complete (open tasks first) once the save,
+// the gate and the locations allow; CheckJob frees it in the book if the game took it.
+void TryWin(uint64_t now) {
+    if (!g_win.id) return;
+    const std::string name = NameOf(g_win.id);
+    if (now > g_win.until) {
+        Sayf("%s: TEST won: %s: NOT asked within 15 s (the save's backup, the task graph's gate, a scene, or "
+             "another restore under way): the book left as it was", kTag, name.c_str());
+        g_win = Win{};
+        return;
+    }
+    if (g_job.active || !SaveAllows()) return;
+    if (!taskgate::Allows(taskgate::Writer::Fortress) || !occupation::CanRequest() || clockslot::CutsceneNow(now)) return;
+    std::vector<occupation::Location> locs;
+    int bad = 0;
+    if (!occupation::ReadLocations(&locs, &bad) ||
+        occupation::LayoutLooksWrong(static_cast<int>(locs.size()) - bad, bad)) {
+        return;
+    }
+    Place p;
+    if (!tt::Global().Get(g_win.id, &p)) {
+        g_win = Win{};
+        return;
+    }
+    const Win w = g_win;
+    g_win = Win{};
+    g_refused.erase(w.id);
+    g_restoreSaid.erase(w.id);
+    StartJob(p, RStep::ClearOut, locs, occupation::SharedCounts(locs), now, w.why);
 }
 
 void RunTests(const float jin[3]) {
@@ -1069,6 +1250,7 @@ void NoteImage(bool gameplay, bool menu) {
         g_deathAt = 0;
     }
     RunTests(at);
+    TryWin(now);
     TakeMoves();
     const std::vector<Place> book = tt::Global().Snapshot();
     LookLadder(book, at, now);
