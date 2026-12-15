@@ -11850,6 +11850,18 @@ void DriveBackSlot(const torsogadgets::Body& body, const float grips[2][3], cons
         if (!pressed || !full || !backslot::InZone(cfg, seen.cm[side])) {
             continue;
         }
+        {
+            // Nearest wins: a press nearer the bow or the quiver (within their reach) is theirs.
+            const bowgrips::Config bg = xr::BowGripConfig();
+            backslot::Rival rivals[backslot::kMostRivals];
+            const int n = backslot::Rivals(body, grips[side], bg.quiver, bg.bowReach, bg.quiverReach, rivals);
+            if (const backslot::Rival* y = backslot::Yields(seen.cm[side], rivals, n)) {
+                Log("back slot: the %s grip pressed at the slot (%.0f cm) but nearer the %s (%.0f cm, its reach %.0f): "
+                    "left to it, %s stays",
+                    dualwield::SideName(side), seen.cm[side], y->name, y->cm, y->reach, slung.foreign.def.name);
+                continue;
+            }
+        }
         const bool bow = side == 0 ? (BowOnHand() || xr::BowGripHeld())
                                    : g_arrowFree.load(std::memory_order_relaxed) > 0.5f;
         const bool free = valid[side] && holds < 0 && !foreignweapon::Busy(side) &&
