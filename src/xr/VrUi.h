@@ -33,13 +33,9 @@
 //   style shared | old           the banners in the menus' panel look, or the old gold bar
 //   hud_texture sharp | old      R6: the HUD's image 16:9 at the game's own size (up to 3840 wide)
 //                                with a mip chain (sharp), or the eye's shape, 1600 wide, one mip
-//   wrist yes | no               R7: health and Resolve on the back of the left wrist, read with a
-//                                glance (turn the wrist toward the eyes, as to read a watch)
-//   wrist_hud hide | keep        R7: while the wrist shows them, the HUD's own health and Resolve
-//                                rows (the bottom left's lowest rows) are cut out of its quad
-//   wrist_glance <deg>           10..80, how squarely the wrist must face the eyes (45)
-//   wrist_cut <v>                0.66..1, where the bottom left's quad ends in the image (0.92;
-//                                the Resolve pips are at 0.95, the health bar at 0.97)
+//   wrist ... / wrist_hud ... / wrist_glance <deg> / wrist_cut <v>
+//                                R7, dropped (the owner, 2026-12-15): read and ignored, with
+//                                one log line; health and Resolve stay on the HUD
 //   guide_distance <m>           R8: 0.5..2, the controls guide's distance (1.1; it was 0.8), its
 //                                size grown to keep the same angle
 //   menu_glide <s>               R9: 0..2, the in-game menu's glide round (0.25; 0: the old jump)
@@ -80,16 +76,13 @@ struct Settings {
     float bannerTurn = 25.0f;    // degrees
     bool sharedStyle = true;
     bool sharpHud = true;          // R6
-    bool wrist = true;             // R7
-    bool wristHidesHud = true;     // R7
-    float wristGlance = 45.0f;     // degrees
-    float wristCut = 0.92f;        // v
     float guideDistance = 1.1f;    // R8, m
     float menuGlide = 0.25f;       // R9, s
     bool subtitlesOwn = true;      // R10
     float subtitlePitch = -15.0f;  // degrees
     float subtitleTurn = 20.0f;    // degrees
     bool vrPrompts = true;         // R11
+    bool droppedWrist = false;     // R7's words were there (dropped; ignored)
     bool understood = true;
 };
 
@@ -164,10 +157,11 @@ inline Settings Parse(bool there, const std::string& text) {
             s.understood &= choice("shared", "old", &s.sharedStyle);
         } else if (word == "hud_texture") {
             s.understood &= choice("sharp", "old", &s.sharpHud);
-        } else if (word == "wrist") {
-            s.understood &= choice("yes", "no", &s.wrist);
-        } else if (word == "wrist_hud") {
-            s.understood &= choice("hide", "keep", &s.wristHidesHud);
+        } else if (word == "wrist" || word == "wrist_hud") {
+            // R7, dropped: its word and its choice are skipped, not counted as not understood.
+            bool skip = false;
+            s.droppedWrist = true;
+            if (!choice("yes", "no", &skip)) choice("hide", "keep", &skip);
         } else if (word == "subtitles") {
             s.understood &= choice("own", "row", &s.subtitlesOwn);
         } else if (word == "prompts") {
@@ -181,8 +175,11 @@ inline Settings Parse(bool there, const std::string& text) {
         else if (word == "banner_distance") s.understood &= number(0.5f, 3.0f, &s.bannerDistance);
         else if (word == "banner_scale") s.understood &= number(0.5f, 2.0f, &s.bannerScale);
         else if (word == "banner_turn") s.understood &= number(2.0f, 90.0f, &s.bannerTurn);
-        else if (word == "wrist_glance") s.understood &= number(10.0f, 80.0f, &s.wristGlance);
-        else if (word == "wrist_cut") s.understood &= number(0.66f, 1.0f, &s.wristCut);
+        else if (word == "wrist_glance" || word == "wrist_cut") {
+            float skip = 0.0f;
+            s.droppedWrist = true;
+            number(-1.0e9f, 1.0e9f, &skip);
+        }
         else if (word == "guide_distance") s.understood &= number(0.5f, 2.0f, &s.guideDistance);
         else if (word == "menu_glide") s.understood &= number(0.0f, 2.0f, &s.menuGlide);
         else if (word == "subtitle_pitch") s.understood &= number(-40.0f, 0.0f, &s.subtitlePitch);
@@ -284,118 +281,6 @@ inline HudImage SharpHudImage(uint32_t gameWidth, uint32_t gameHeight) {
     return i;
 }
 
-// --- Small vector and turn helpers (x, y, z, w) -------------------------------------------------
-
-inline void Rotate(const float q[4], const float v[3], float out[3]) {
-    const float x = q[0], y = q[1], z = q[2], w = q[3];
-    const float tx = 2.0f * (y * v[2] - z * v[1]);
-    const float ty = 2.0f * (z * v[0] - x * v[2]);
-    const float tz = 2.0f * (x * v[1] - y * v[0]);
-    out[0] = v[0] + w * tx + (y * tz - z * ty);
-    out[1] = v[1] + w * ty + (z * tx - x * tz);
-    out[2] = v[2] + w * tz + (x * ty - y * tx);
-}
-
-inline void Multiply(const float a[4], const float b[4], float out[4]) {
-    const float x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
-    const float y = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
-    const float z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
-    const float w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
-    out[0] = x, out[1] = y, out[2] = z, out[3] = w;
-}
-
-inline float Dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-
-inline bool Normalize(float v[3]) {
-    const float n = std::sqrt(Dot(v, v));
-    if (!(n > 1.0e-6f) || !std::isfinite(n)) return false;
-    v[0] /= n, v[1] /= n, v[2] /= n;
-    return true;
-}
-
-// --- R7: health and Resolve on the left wrist ------------------------------------------------
-//
-// A small panel on the back of the left wrist (Half-Life: Alyx's health on the back of the glove,
-// docs/UI-AUDIT.md), read with a glance: the wrist turned toward the eyes, as to read a watch, and
-// the eyes on it. OpenXR's grip pose: -Z out of the fist (where the controller points), +X out of
-// the left palm, +Y up the thumb's side. Held as to read a watch (the left forearm across, the
-// back of the hand up), the panel's right is the way the fingers point (-Z), its up the far side
-// of the wrist (-Y), its face the back of the hand (-X): the turn (0.7071, 0, -0.7071, 0), 180
-// degrees about (1, 0, -1).
-
-inline bool Wrist(const Settings& v) { return Active(v) && v.wrist; }
-inline bool WristHidesHud(const Settings& v) { return Wrist(v) && v.wristHidesHud; }
-
-inline constexpr float kWristWidthM = 0.10f;     // the panel's size on the wrist
-inline constexpr float kWristHeightM = 0.04f;
-inline constexpr float kWristBackM = 0.075f;     // from the grip toward the elbow (+Z)
-inline constexpr float kWristOutM = 0.035f;      // out of the back of the hand (-X)
-inline constexpr float kWristLookDeg = 40.0f;    // the eyes within this of it
-inline constexpr float kWristHysteresisDeg = 8.0f;
-inline constexpr float kWristTurn[4] = {0.70710678f, 0.0f, -0.70710678f, 0.0f};
-
-struct WristPose {
-    float position[3];
-    float orientation[4];  // x, y, z, w: the quad's +Z (its face) out of the back of the hand
-    float normal[3];       // its face's way
-};
-
-inline WristPose PlaceWrist(const float grip[3], const float gripQ[4]) {
-    WristPose p{};
-    const float local[3] = {-kWristOutM, 0.0f, kWristBackM};
-    float off[3];
-    Rotate(gripQ, local, off);
-    for (int i = 0; i < 3; ++i) p.position[i] = grip[i] + off[i];
-    Multiply(gripQ, kWristTurn, p.orientation);
-    const float face[3] = {0.0f, 0.0f, 1.0f};
-    Rotate(p.orientation, face, p.normal);
-    return p;
-}
-
-// Whether the wrist is read: its face turned to the eyes within `glanceDeg`, and the eyes on it
-// within kWristLookDeg; a few degrees more to stay shown (`shown`: it is shown now), so it does
-// not flicker at the edge. headForward: the head's -Z in the same space.
-inline bool Glanced(const WristPose& p, const float head[3], const float headForward[3], float glanceDeg,
-                    bool shown) {
-    float toEyes[3] = {head[0] - p.position[0], head[1] - p.position[1], head[2] - p.position[2]};
-    if (!Normalize(toEyes)) return false;
-    float forward[3] = {headForward[0], headForward[1], headForward[2]};
-    if (!Normalize(forward)) return false;
-    const float more = shown ? kWristHysteresisDeg : 0.0f;
-    const float facing = std::acos(Clamp(Dot(p.normal, toEyes), -1.0f, 1.0f)) / kDeg;
-    const float toWrist[3] = {-toEyes[0], -toEyes[1], -toEyes[2]};
-    const float looking = std::acos(Clamp(Dot(forward, toWrist), -1.0f, 1.0f)) / kDeg;
-    return facing <= glanceDeg + more && looking <= kWristLookDeg + more;
-}
-
-// The values the wrist shows. Health has no known top: its share is of the most seen this run.
-struct Vitals {
-    bool healthRead = false;
-    float health = 0.0f;
-    float most = 0.0f;       // the most health seen
-    bool downed = false;
-    bool resolveRead = false;
-    float resolve = 0.0f;
-    float resolveMost = 0.0f;  // the most Resolve seen (pips: at least 3, at most 10)
-};
-
-inline float HealthShare(const Vitals& v) {
-    return v.healthRead && v.most > 0.0f ? Clamp(v.health / v.most, 0.0f, 1.0f) : 0.0f;
-}
-
-inline int ResolvePips(const Vitals& v) {
-    const float most = v.resolveMost > v.resolve ? v.resolveMost : v.resolve;
-    int n = static_cast<int>(std::ceil(most - 0.001f));
-    return n < 3 ? 3 : (n > 10 ? 10 : n);
-}
-
-// The same picture (redraw only when this changes): health in 2 % steps, Resolve in tenths.
-inline int VitalsKey(const Vitals& v) {
-    const int h = v.healthRead ? static_cast<int>(HealthShare(v) * 50.0f + 0.5f) : 99;
-    const int r = v.resolveRead ? static_cast<int>(v.resolve * 10.0f + 0.5f) : 999;
-    return ((h * 1000 + r) * 16 + ResolvePips(v)) * 2 + (v.downed ? 1 : 0);
-}
-
 // --- R8: the controls guide ---------------------------------------------------------------------
 
 inline constexpr float kOldGuideDistance = 0.80f;
@@ -420,13 +305,6 @@ inline hud::Quad PlaceSubtitles(const hud::Settings& s, float yaw, float basePit
     quad.width = 2.0f * s.distance * std::tan(0.5f * du * s.size * kDeg);
     quad.height = du > 0.0f ? quad.width * dv / du * hud::ImageAspect(imageTanH, imageTanV) : 0.0f;
     return quad;
-}
-
-// The bottom left's part with its lowest rows (health, Resolve) cut off at `cut` (v).
-inline hud::Part CutVitals(const hud::Part& p, float cut) {
-    hud::Part c = p;
-    if (cut > c.v0 + 0.02f && cut < c.v1) c.v1 = cut;
-    return c;
 }
 
 // --- R11: the prompt line in the mod's own words --------------------------------------------

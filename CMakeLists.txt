@@ -170,7 +170,6 @@ add_library(tsushimavr SHARED
     src/xr/HudLayer.cpp
     src/xr/DebugPanelLayer.cpp
     src/xr/VrUiFile.cpp
-    src/xr/WristLayer.cpp
     src/xr/IntentLayer.cpp
     src/xr/MenuRealmLayer.cpp
     src/xr/MenuPanelLayer.cpp
