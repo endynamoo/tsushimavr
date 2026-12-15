@@ -274,6 +274,19 @@ per level (6/2 at 0, then 8/2, 10/3, 12/4).
 **When it applies.** On approach (Jin within `range`, 200 m), once per visit, out of Jin's view
 (overrun's refill rule), never during a fight already under way. Nothing far away is spawned.
 
+**The battlefield dead (built 2026-12-15, untested in the headset).** While a place the Mongols hold
+is at level 3, the spawn zones call the game's own `JapaneseDead` encounters (five bodies each) to
+spots 30..60 m from its centre: `fortress_react.txt` `dead <n>` bodies (10 by default; 0..25; five a
+group, at most five groups: the five `JapaneseDead` proxies, shared with the roadside dead),
+`no_dead` for none. Twice as many spots as groups, seeded by the place's id (the same every load;
+nothing saved). A spot wakes when the onryō is 15..150 m from it and it is outside 80 degrees of the
+head's view; the game's own spot check keeps it on its path mesh (a spot in a wall, water or rock is
+refused; three refusals rest it 60 s and the next spot gets its turn). The dead do not count against
+`zones.txt`'s `live`. Freed or below level 3: its spots go, no more are called; groups already out
+stay until the game takes them away when the onryō is far (no unspawn call of ours: the manager's
+`+0x9FDC20` is the game's, called from its own loop; not called by the mod). Code: `SpawnZones.h`
+`BattlefieldSpots`, `SpawnZonesGame.cpp` (`battlefield dead:` log lines), `FortressReact.h` `dead`.
+
 ### 3.3 Set dressing: what can be placed [static + guess]
 
 - **The game's Mongol ambients** (above) are the only way known to bring the game's own Mongol props
@@ -317,7 +330,7 @@ stay dead. Towns are never retaken on the map; at level ≥ 1 their `_occupied` 
 `off`; `probe` (log what would happen, request and spawn nothing); `no_restore`; `no_fortify`;
 `no_death` (a death does not fail an attempt); `people <s>` (60); `shops <min>` (10, or `shops load`);
 `grow <n1> <n2> <n3>` (2 4 6); `oni <n2> <n3>` (1 2); `alarm <m>` (60); `smoke <m>` (800);
-`max <level>` (3); `allow_original_save`. Listed in the launcher's development list and the
+`max <level>` (3); `dead <n>` (10; level 3's battlefield dead), `no_dead`; `allow_original_save`. Listed in the launcher's development list and the
 uninstaller, like the other switches.
 
 ### 4.3 Build tasks (each a few hours)

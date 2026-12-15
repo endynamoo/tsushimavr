@@ -248,6 +248,167 @@ void TestTerritory() {
     Check("places: no fortify groups for a freed place", PlaceZones(places).size() == 2);
 }
 
+const Zone* FindZone(const std::vector<Zone>& z, const std::string& name) {
+    for (const Zone& x : z) {
+        if (x.name == name) return &x;
+    }
+    return nullptr;
+}
+
+void TestBattlefield() {
+    Check("dead: groups from bodies", DeadGroupsFor(0) == 0 && DeadGroupsFor(-3) == 0 && DeadGroupsFor(1) == 1 &&
+                                          DeadGroupsFor(5) == 1 && DeadGroupsFor(10) == 2 && DeadGroupsFor(12) == 3 &&
+                                          DeadGroupsFor(25) == 5 && DeadGroupsFor(400) == 5);
+    Check("dead: spots twice the groups", BattlefieldSpotCount(0) == 0 && BattlefieldSpotCount(2) == 4 &&
+                                              BattlefieldSpotCount(5) == 10 && BattlefieldSpotCount(9) == 10);
+    std::vector<PlaceIn> places(4);
+    places[0].id = 0xA1;  // a stronghold
+    places[0].at[0] = 500000.0f;
+    places[0].at[1] = -200000.0f;
+    places[0].at[2] = 4000.0f;
+    places[0].fort = 3;
+    places[1].id = 0xA2;  // level 2: no dead
+    places[1].fort = 2;
+    places[1].at[0] = 2000000.0f;
+    places[2].id = 0xA3;  // freed, level 3 left in the book: no dead
+    places[2].state = 2;
+    places[2].fort = 3;
+    places[2].at[1] = 2000000.0f;
+    places[3].id = 0xA4;  // lost (the Mongols took it back) and level 3: dead
+    places[3].state = 4;
+    places[3].fort = 3;
+    places[3].at[0] = -2000000.0f;
+    Check("dead: none without `dead`", PlaceZones(places).size() == PlaceZones(places, 0).size());
+    const std::vector<Zone> pz = PlaceZones(places, 2);
+    int bf = 0, a1 = 0, a4 = 0;
+    bool ok = true, ringOk = true, apart = true, named = true;
+    for (const Zone& z : pz) {
+        if (z.source != Source::Battlefield) continue;
+        ++bf;
+        a1 += z.owner == 0xA1;
+        a4 += z.owner == 0xA4;
+        ok = ok && z.kind == Kind::Dead && z.ownerWant == 2 && z.respawnMin == 0 && (z.owner == 0xA1 || z.owner == 0xA4);
+        const PlaceIn& p = z.owner == 0xA1 ? places[0] : places[3];
+        const float d = std::hypot(z.at[0] - p.at[0], z.at[1] - p.at[1]) / 100.0f;
+        ringOk = ringOk && d >= kBfRingInM - 0.01f && d <= kBfRingOutM + 0.01f && z.at[2] == p.at[2];
+        named = named && z.name.rfind(z.owner == 0xA1 ? "bf_A1_" : "bf_A4_", 0) == 0;
+    }
+    Check("dead: a stronghold's spots, held or lost, never level 2 or freed", bf == 8 && a1 == 4 && a4 == 4 && ok && named);
+    Check("dead: the spots in the camp's area (30..60 m), at its height", ringOk);
+    Check("dead: the same spots every load", pz.size() == PlaceZones(places, 2).size() &&
+                                                 FindZone(pz, "bf_A1_1")->at[0] == FindZone(PlaceZones(places, 2), "bf_A1_1")->at[0]);
+    // Apart over many places and every group count.
+    for (uint64_t id = 1; id < 400; ++id) {
+        for (int g = 1; g <= kDeadMostGroups; ++g) {
+            PlaceIn p;
+            p.id = id * 0x9E3779B97F4A7C15ull;
+            p.fort = 3;
+            std::vector<Zone> z;
+            BattlefieldSpots(p, g, &z);
+            if (static_cast<int>(z.size()) != BattlefieldSpotCount(g)) apart = false;
+            for (size_t i = 0; i < z.size(); ++i) {
+                for (size_t j = i + 1; j < z.size(); ++j) {
+                    apart = apart && std::hypot(z[i].at[0] - z[j].at[0], z[i].at[1] - z[j].at[1]) >= kBfMinApartM * 100.0f;
+                }
+            }
+        }
+    }
+    Check("dead: spots at least 12 m apart (400 places x 5 counts)", apart);
+    const std::vector<DeadOwner> owners = DeadOwners(pz);
+    Check("dead: owners for the batch lines", owners.size() == 2 && owners[0].id == 0xA1 && owners[0].groups == 2 &&
+                                                  owners[0].spots == 4 && owners[1].id == 0xA4);
+    places[0].fort = 2;  // the stronghold drops a level: its dead go from the list
+    const std::vector<DeadOwner> after = DeadOwners(PlaceZones(places, 2));
+    Check("dead: a level below 3 drops them", after.size() == 1 && after[0].id == 0xA4);
+    places[3].state = 2;  // and the other freed
+    Check("dead: freed drops them", DeadOwners(PlaceZones(places, 2)).empty());
+    Settings s = Parse("", true, nullptr);
+    Zone z;
+    z.source = Source::Battlefield;
+    Check("dead: they wake inside the camp, out of a wider view, at a smaller spacing",
+          NearOf(z, s) == kBfNearM && ViewOf(z) > kViewHalfRad && SpacingOf(z, s) == kBfSpacingM &&
+              WakeWhy(20.0f, true, false, s, NearOf(z, s)) == Why::Due && WakeWhy(10.0f, true, false, s, NearOf(z, s)) == Why::TooNear);
+    const float eye[3] = {0, 0, 0}, side70[3] = {std::cos(1.22f) * 3000.0f, std::sin(1.22f) * 3000.0f, 0};
+    Check("dead: 70 degrees off the head is in their view, not the others'", InView(side70, eye, 0.0f, ViewOf(z)) &&
+                                                                                 !InView(side70, eye, 0.0f));
+}
+
+// A stronghold's two groups: the dead wake inside the camp, out of view, never more than its
+// own count, past the zones' `live`, and come back when the game took them away.
+void TestBattlefieldDirector() {
+    Settings s = Parse("live 1", true, nullptr);
+    std::vector<PlaceIn> places(1);
+    places[0].id = 0xB1;
+    places[0].fort = 3;
+    std::vector<Zone> zones = PlaceZones(places, 2);  // 4 spots, 2 at once
+    Zone patrol;
+    patrol.name = "p";
+    patrol.at[0] = -10000.0f;
+    zones.push_back(patrol);
+    Director d;
+    d.SetZones(zones);
+    std::vector<std::string> lines;
+    const std::vector<bool> awake(zones.size(), false);
+    const float jin[3] = {0, 0, 0};
+    uint64_t now = 1000;
+    int woken = 0;
+    // The head's view not known: nothing wakes.
+    d.Tick(s, awake, true, jin, false, jin, 0.0f, now, 0.0, &lines);
+    Check("dead director: the view not known: none wakes", d.Waiting() < 0);
+    // Spawn as many as wake, with the patrol live too (live 1): the dead pass the zones' cap.
+    for (int k = 0; k < 60; ++k) {
+        now += 250;
+        const float yaw = 0.7f * static_cast<float>(k);  // the head turns round
+        d.Tick(s, awake, true, jin, true, jin, yaw, now, 0.0, &lines);
+        const int w = d.Waiting();
+        if (w >= 0) {
+            ++woken;
+            d.Spawned(w, 0, 0x100 + w, "0x", now + 10, &lines);
+        }
+    }
+    int bfLive = 0, patrolLive = 0;
+    for (size_t i = 0; i < d.zones().size(); ++i) {
+        if (d.runs()[i].phase != Phase::Live) continue;
+        (d.zones()[i].source == Source::Battlefield ? bfLive : patrolLive) += 1;
+    }
+    Check("dead director: two of its four spots up, the patrol too (past `live 1`)",
+          bfLive == 2 && patrolLive == 1 && d.OwnerLive(0xB1) == 2 && d.OwnerBusy(0xB1) == 2 && woken == 3);
+    bool saidDead = false;
+    for (const std::string& l : lines) saidDead = saidDead || (Has(l, "battlefield dead) woke") && Has(l, "dead pool"));
+    Check("dead director: the wake line names the battlefield dead", saidDead);
+    // The game takes one away (far): back to idle, not resting.
+    int first = -1;
+    for (size_t i = 0; i < d.zones().size(); ++i) {
+        if (d.zones()[i].source == Source::Battlefield && d.runs()[i].phase == Phase::Live) {
+            first = static_cast<int>(i);
+            break;
+        }
+    }
+    lines.clear();
+    d.Gone(first, 170.0f, now + 5000, 0.0, &lines);
+    Check("dead director: taken away, free again (never resting)", d.runs()[static_cast<size_t>(first)].phase == Phase::Idle &&
+                                                                       lines.size() == 1 && Has(lines[0], "back when the onryō returns"));
+    // Refused three times: rests 60 s, another spot gets its turn.
+    lines.clear();
+    now += 6000;
+    d.Tick(s, awake, true, jin, true, jin, 0.0f, now, 0.0, &lines);
+    int w = d.Waiting();
+    if (w < 0) {  // the next idle one may be in view: look away from each until one wakes
+        for (float yaw = 0.0f; yaw < 6.3f && w < 0; yaw += 0.5f) {
+            now += 250;
+            d.Tick(s, awake, true, jin, true, jin, yaw, now, 0.0, &lines);
+            w = d.Waiting();
+        }
+    }
+    Check("dead director: a free spot wakes again", w >= 0 && d.zones()[static_cast<size_t>(w)].source == Source::Battlefield);
+    d.Refused(w, 4, now, &lines);
+    d.Refused(w, 4, now, &lines);
+    Check("dead director: two refusals keep it waiting", d.Waiting() == w);
+    d.Refused(w, 4, now, &lines);
+    Check("dead director: three refusals (off the path mesh) rest the spot", d.Waiting() < 0 &&
+                                                                               d.runs()[static_cast<size_t>(w)].phase == Phase::Paused);
+}
+
 void TestWake() {
     Settings s = Parse("", true, nullptr);
     Check("wake: the ring", WakeWhy(59.0f, true, false, s) == Why::TooNear && WakeWhy(151.0f, true, false, s) == Why::TooFar &&
@@ -428,6 +589,8 @@ int main() {
     TestAuto();
     TestTerritory();
     TestWake();
+    TestBattlefield();
+    TestBattlefieldDirector();
     TestDirector();
     TestBook();
     TestLines();

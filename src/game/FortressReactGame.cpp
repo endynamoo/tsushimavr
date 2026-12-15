@@ -32,6 +32,7 @@
 #include "game/Overrun.h"
 #include "game/OverrunGame.h"
 #include "game/SmokeAtPointGame.h"
+#include "game/SpawnZonesGame.h"
 #include "game/SpawnSystem.h"
 #include "game/SpiritGame.h"
 #include "game/StoryProbeGame.h"
@@ -921,7 +922,10 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
             const int grow = GrowFor(g_now, p.fort, &oni);
             Sayf("%s: %s (level %d, %s) is %.0f m away: +%d (%d Oni)%s%s%s", kTag, name.c_str(), p.fort,
                  LevelName(p.fort), d, grow, oni, p.fort >= 2 ? ", alarmed near it" : "",
-                 p.fort >= 3 ? ", a counter wave when it falls" : "", real ? "" : " (probe: logged only)");
+                 p.fort >= 3 ? (g_now.DeadBodies() > 0 ? ", a counter wave when it falls, the battlefield dead round it (zones.txt calls them)"
+                                                       : ", a counter wave when it falls")
+                             : "",
+                 real ? "" : " (probe: logged only)");
             Grow& g = g_grows[p.id];
             g = Grow{};
             g.left = real ? grow : 0;  // made once the spawn system is ready (it may not be yet)
@@ -1312,6 +1316,7 @@ void ReadSwitch(const std::wstring& dir) {
         g_on.store(s.on, std::memory_order_release);
         g_dev.store(s.on && s.dev, std::memory_order_release);
         g_fortifyOn.store(s.on && s.fortify && !s.probe, std::memory_order_release);
+        spawnzones::SetBattlefieldDead(s.DeadBodies());
         g_generation.fetch_add(1, std::memory_order_acq_rel);
     }
     Backup();

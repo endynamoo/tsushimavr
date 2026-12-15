@@ -17,7 +17,10 @@
 //                     the Mongol ambient of a town on; the MongolTertiary pools' cap raised
 //                     while the onryō is within `pool` m.
 //       3 Stronghold: +grow[3] (oni[3] Oni); once three quarters of the garrison is down, one
-//                     counter wave of `wave` and the alarm critical.
+//                     counter wave of `wave` and the alarm critical; and the battlefield dead:
+//                     `dead` bodies (the game's JapaneseDead groups, five a group) called round
+//                     it by the spawn zones (SpawnZones.h BattlefieldSpots), out of view, while it
+//                     stays level 3. Nothing of them is saved.
 //     A town's garrison (overrun.txt towns) grows by two a level, and by an Oni from level 2.
 //   - Freeing a place sets its level to 0 and the restore runs (Place::restore):
 //       1 cleared out: a camp's liberation mission Complete (the map, label, fast travel flip);
@@ -40,6 +43,9 @@
 //   grow <n1> <n2> <n3> members added by level (2 4 6; 0..8 each)
 //   oni <n2> <n3>       of them Oni at levels 2 and 3 (1 2; 0..4)
 //   wave <n>            level 3's counter wave (4; 0..8)
+//   dead <n>            level 3's battlefield dead: bodies round the place (10; 0..25; five a group,
+//                       at most five groups: the game's JapaneseDead proxies); 0 none
+//   no_dead             no battlefield dead (the same as `dead 0`)
 //   range <m>           the ladder applies once the onryō is this near (300: a camp's whole area; 50..1000)
 //   alarm <m>           level 2's alarm distance (60; 10..300)
 //   smoke <m>           the smoke column while the onryō is this near (800; 100..3000)
@@ -157,6 +163,8 @@ struct Settings {
     int grow[kLevels] = {0, 2, 4, 6};
     int oni[kLevels] = {0, 0, 1, 2};
     int wave = 4;
+    int dead = 10;         // level 3's battlefield dead (bodies)
+    bool deadOn = true;    // no_dead clears it
     float rangeM = 300.0f;
     float alarmM = 60.0f;
     float smokeM = 800.0f;
@@ -167,6 +175,8 @@ struct Settings {
     std::vector<Test> tests;
 
     bool Real() const { return on && !probe; }
+    // The bodies the spawn zones call round a stronghold (0: none, also when off or probe).
+    int DeadBodies() const { return Real() && deadOn ? dead : 0; }
     bool TownOn(int town) const { return town >= 0 && town < kTownCount && (towns & (1u << town)) != 0; }
 };
 
@@ -277,6 +287,10 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             }
         } else if (w == "wave") {
             takeInt(&s.wave, 0, 8);
+        } else if (w == "dead") {
+            takeInt(&s.dead, 0, 25);
+        } else if (w == "no_dead") {
+            s.deadOn = false;
         } else if (w == "range") {
             take(&s.rangeM, 50, 1000);
         } else if (w == "alarm") {
@@ -334,14 +348,14 @@ inline std::string Describe(const Settings& s) {
     }
     std::snprintf(b, sizeof(b),
                   "on%s: restore %s (people after %.0f s, shops %s; towns: %s%s); fortify %s (max %d; grow %d/%d/%d, "
-                  "Oni %d/%d, wave %d; range %.0f m, alarm %.0f m, smoke %.0f m, pools +%d within %.0f m); a death "
+                  "Oni %d/%d, wave %d, battlefield dead %d; range %.0f m, alarm %.0f m, smoke %.0f m, pools +%d within %.0f m); a death "
                   "%s%s%s",
                   s.probe ? " (probe: logged only)" : "", s.restore ? "on" : "off (no_restore)", s.peopleS,
                   s.shopsLoadOnly ? "at the next load" : ("at the next load or after " +
                                                            std::to_string(static_cast<int>(s.shopsMin)) + " min").c_str(),
                   towns.empty() ? "none" : towns.c_str(), s.cleared ? "" : ", no_cleared",
                   s.fortify ? "on" : "off (no_fortify)", s.maxLevel, s.grow[1], s.grow[2], s.grow[3], s.oni[2],
-                  s.oni[3], s.wave, s.rangeM, s.alarmM, s.smokeM, s.poolAdd, s.poolM,
+                  s.oni[3], s.wave, s.deadOn ? s.dead : 0, s.rangeM, s.alarmM, s.smokeM, s.poolAdd, s.poolM,
                   s.death ? "fails an attempt" : "fails nothing (no_death)",
                   s.allowOriginalSave ? "; the game's own save allowed" : "",
                   s.dev ? "; dev: the testing words and the war table's test rows run" : "");
@@ -545,6 +559,7 @@ inline std::string LevelBanner(const std::string& name, int level, const Setting
     if (oni == 1) text += ", an Oni";
     if (oni > 1) text += ", " + std::to_string(oni) + " Oni";
     if (l >= 3 && s.wave > 0) text += ", a counter wave";
+    if (l >= 3 && s.deadOn && s.dead > 0) text += ", the fallen around it";
     return text;
 }
 

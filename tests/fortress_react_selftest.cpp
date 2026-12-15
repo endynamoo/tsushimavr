@@ -69,6 +69,15 @@ void TestWords() {
     Check("dev word", Parse("dev\n", true).dev && !Parse("on\n", true).dev &&
                           Describe(Parse("dev\n", true)).find("dev:") != std::string::npos);
     Check("off wins", !Parse("off\n", true).on);
+    Check("dead: 10 by default", Parse("on\n", true).dead == 10 && Parse("on\n", true).DeadBodies() == 10);
+    Check("dead <n>, clamped", Parse("dead 15\n", true).DeadBodies() == 15 && Parse("dead 99\n", true).dead == 25 &&
+                                   Parse("dead 0\n", true).DeadBodies() == 0);
+    Check("no_dead", Parse("no_dead dead 12\n", true).DeadBodies() == 0);
+    Check("dead: none in probe or off", Parse("probe\n", true).DeadBodies() == 0 && Parse("on\n", false).DeadBodies() == 0);
+    int deadBad = 0;
+    Parse("dead\n", true, &deadBad);
+    Check("dead without a number not understood", deadBad == 1);
+    Check("describe: the dead", Describe(Parse("dead 12\n", true)).find("battlefield dead 12") != std::string::npos);
     Check("describe", Describe(Parse("on\n", true)).find("komatsu, azamo") != std::string::npos);
 }
 
@@ -352,7 +361,9 @@ void TestTesting() {
     Check("banner level 2", LevelBanner("Farmstead", 2, s) == "Farmstead: fortified (level 2): +4 Mongols, an Oni");
     Check("banner level 1", LevelBanner("Farmstead", 1, s) == "Farmstead: alerted (level 1): +2 Mongols");
     Check("banner level 3", LevelBanner("Farmstead", 3, s) ==
-                                "Farmstead: stronghold (level 3): +6 Mongols, 2 Oni, a counter wave");
+                                "Farmstead: stronghold (level 3): +6 Mongols, 2 Oni, a counter wave, the fallen around it");
+    Check("banner level 3 without the dead", LevelBanner("Farmstead", 3, Parse("no_dead\n", true)) ==
+                                                 "Farmstead: stronghold (level 3): +6 Mongols, 2 Oni, a counter wave");
     Check("banner level 0", LevelBanner("Farmstead", 0, s) == "Farmstead: the Mongols' own garrison");
     Check("short name", ShortName("camp Farmstead 0x84D308889482BDAC") == "Farmstead" &&
                             ShortName("komatsu") == "Komatsu" && ShortName("village Azamo Bay 0x9988") == "Azamo Bay" &&

@@ -134,13 +134,14 @@ inline constexpr uint64_t kCycleMs = 3000;
 
 // --- The file ---------------------------------------------------------------------------------------
 
-enum class Source : uint8_t { Hand, Auto, Freed, Fort };
+enum class Source : uint8_t { Hand, Auto, Freed, Fort, Battlefield };
 inline const char* SourceName(Source s) {
     switch (s) {
         case Source::Hand: return "marked";
         case Source::Auto: return "auto";
         case Source::Freed: return "freed place";
         case Source::Fort: return "fortified place";
+        case Source::Battlefield: return "battlefield dead";
     }
     return "?";
 }
@@ -153,6 +154,8 @@ struct Zone {
     int respawnMin = 20;   // minutes of play after it is cleared; 0: the next load
     float facingDeg = 0.0f;
     Source source = Source::Hand;
+    uint64_t owner = 0;    // Battlefield: the stronghold's book id
+    int ownerWant = 0;     // Battlefield: its groups up at once (the spots are twice as many)
 };
 
 inline constexpr float kMinNearM = 60.0f, kMaxFarM = 150.0f;  // the frame budget's ring (fixed)
@@ -500,13 +503,94 @@ inline bool Freed(int state) { return state == 2; }
 inline bool Raided(int state) { return state == 3; }
 inline bool MongolHeld(int state) { return state == 0 || state == 1 || state == 4; }
 
+// --- The battlefield dead round a stronghold (fortress_react.txt `dead`) ---------------------------
+//
+// A place the Mongols hold at fortify level 3 (a stronghold) is littered with the dead: the game's
+// own JapaneseDead encounters (five bodies each, CDeadJob x5 [live, battlefield probe 20]) called to
+// spots in the camp's own area, 30..60 m from its centre, through the zones' redirect. There are
+// five JapaneseDead proxies, each one group at a time (docs/SPAWN-ZONES.md 1), so at most five
+// groups; the roadside dead share them. Twice as many spots as groups are made (a spot the game
+// refuses, off its path mesh: in a wall, water or rock, gives way to the next), and at most
+// `ownerWant` of a place's spots are up or waiting at once. They wake nearer than the other zones
+// (kBfNearM, inside the camp) and only out of a wider view (kBfViewHalfRad). Nothing is saved: the
+// spots come from the place's id, the same every load, while it stays level 3.
+
+inline constexpr int kDeadPerGroup = 5;        // bodies in one JapaneseDead encounter
+inline constexpr int kDeadMostGroups = 5;      // the JapaneseDead proxies
+inline constexpr int kDeadMostBodies = 25;
+inline constexpr float kBfRingInM = 30.0f, kBfRingOutM = 60.0f;
+inline constexpr float kBfNearM = 15.0f;       // the wake ring's inside for these spots
+inline constexpr float kBfViewHalfRad = 1.40f; // 80 degrees each side of the head: no pop-in at the edge
+inline constexpr float kBfSpacingM = 12.0f;    // the pool's spacing while one of these spawns
+inline constexpr float kBfMinApartM = 12.0f;   // two spots of a place at least this far apart
+inline constexpr int kBfMostRefusals = 3;      // a spot the game refused this often rests 60 s
+
+// Groups for `bodies` (fortress_react.txt `dead`): five a group, rounded up, at most the proxies.
+inline int DeadGroupsFor(int bodies) {
+    if (bodies <= 0) return 0;
+    return std::min(kDeadMostGroups, (std::min(bodies, kDeadMostBodies) + kDeadPerGroup - 1) / kDeadPerGroup);
+}
+inline int BattlefieldSpotCount(int groups) { return groups <= 0 ? 0 : std::min(2 * groups, 2 * kDeadMostGroups); }
+
+inline bool Stronghold(const PlaceIn& p) { return p.id && MongolHeld(p.state) && p.fort >= 3; }
+
+// The spots of a stronghold: evenly round, each turned a little and at its own distance (seeded
+// by the place's id), facing out from the centre; named bf_<id>_<k>.
+inline void BattlefieldSpots(const PlaceIn& p, int groups, std::vector<Zone>* out) {
+    const int n = BattlefieldSpotCount(groups);
+    if (n <= 0 || !Stronghold(p)) return;
+    const uint64_t seed = detail::Mix(p.id ^ 0xBA77EF1E1Dull);
+    const float base = detail::Frac(seed, 21) * 6.2831853f;
+    const float sector = 6.2831853f / static_cast<float>(n);
+    for (int k = 0; k < n; ++k) {
+        Zone z;
+        const float a = base + sector * (static_cast<float>(k) + 0.4f * (detail::Frac(seed, 100 + k) - 0.5f));
+        const float r = (kBfRingInM + (kBfRingOutM - kBfRingInM) * detail::Frac(seed, 200 + k)) * 100.0f;
+        z.at[0] = p.at[0] + std::cos(a) * r;
+        z.at[1] = p.at[1] + std::sin(a) * r;
+        z.at[2] = p.at[2];
+        char b[64];
+        std::snprintf(b, sizeof(b), "bf_%llX_%d", static_cast<unsigned long long>(p.id), k + 1);
+        z.name = b;
+        z.radiusM = 10.0f;
+        z.kind = Kind::Dead;
+        z.respawnMin = 0;
+        z.facingDeg = std::fmod(a * 57.29578f + 360.0f, 360.0f);
+        z.source = Source::Battlefield;
+        z.owner = p.id;
+        z.ownerWant = std::min(groups, kDeadMostGroups);
+        out->push_back(z);
+    }
+}
+
+// The strongholds the zones hold dead for, with their groups (for the batch lines).
+struct DeadOwner {
+    uint64_t id = 0;
+    int groups = 0, spots = 0;
+};
+inline std::vector<DeadOwner> DeadOwners(const std::vector<Zone>& zones) {
+    std::vector<DeadOwner> out;
+    for (const Zone& z : zones) {
+        if (z.source != Source::Battlefield) continue;
+        auto it = std::find_if(out.begin(), out.end(), [&](const DeadOwner& o) { return o.id == z.owner; });
+        if (it == out.end()) {
+            out.push_back({z.owner, z.ownerWant, 1});
+        } else {
+            ++it->spots;
+        }
+    }
+    return out;
+}
+
 // The zones the book adds: a freed place keeps one dead zone (the battle happened); a place the
 // Mongols hold with fortify level L gets L more groups outside it (150..250 m: fortress_react's
 // garrison growth is inside), the first of them Oni from level 2.
-inline std::vector<Zone> PlaceZones(const std::vector<PlaceIn>& places) {
+// `deadGroups` (DeadGroupsFor fortress_react.txt's `dead`; 0 none): a stronghold's battlefield dead.
+inline std::vector<Zone> PlaceZones(const std::vector<PlaceIn>& places, int deadGroups = 0) {
     std::vector<Zone> out;
     for (const PlaceIn& p : places) {
         if (!p.id) continue;
+        BattlefieldSpots(p, deadGroups, &out);
         const uint64_t seed = detail::Mix(p.id);
         char b[64];
         if (Freed(p.state)) {
@@ -561,14 +645,14 @@ inline bool Dormant(const Zone& z, const std::vector<PlaceIn>& places, const Pla
 inline constexpr float kViewHalfRad = 1.05f;  // 60 degrees each side of the head (Overrun.h's)
 
 // `spot` in the view of an eye at `eye` looking along `yaw` (radians, 0 is +X).
-inline bool InView(const float spot[3], const float eye[3], float yaw) {
+inline bool InView(const float spot[3], const float eye[3], float yaw, float halfRad = kViewHalfRad) {
     const float dx = spot[0] - eye[0], dy = spot[1] - eye[1];
     if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(yaw)) return true;
     if (dx * dx + dy * dy < 1.0f) return true;
     float off = std::atan2(dy, dx) - yaw;
     while (off > 3.14159265f) off -= 6.2831853f;
     while (off < -3.14159265f) off += 6.2831853f;
-    return std::fabs(off) <= kViewHalfRad;
+    return std::fabs(off) <= halfRad;
 }
 
 enum class Why : uint8_t { Due, TooNear, TooFar, InView, NoView };
@@ -583,12 +667,20 @@ inline const char* WhyName(Why w) {
     return "?";
 }
 
-inline Why WakeWhy(float distM, bool viewKnown, bool inView, const Settings& s) {
-    if (distM < s.nearM) return Why::TooNear;
+inline Why WakeWhy(float distM, bool viewKnown, bool inView, const Settings& s, float nearM = -1.0f) {
+    if (distM < (nearM >= 0.0f ? nearM : s.nearM)) return Why::TooNear;
     if (distM > s.farM) return Why::TooFar;
     if (!viewKnown) return Why::NoView;
     if (inView) return Why::InView;
     return Why::Due;
+}
+
+// A zone's own wake ring's inside and view cone: the battlefield dead wake inside the camp, out
+// of a wider view.
+inline float NearOf(const Zone& z, const Settings& s) { return z.source == Source::Battlefield ? kBfNearM : s.nearM; }
+inline float ViewOf(const Zone& z) { return z.source == Source::Battlefield ? kBfViewHalfRad : kViewHalfRad; }
+inline float SpacingOf(const Zone& z, const Settings& s) {
+    return z.source == Source::Battlefield ? std::min(kBfSpacingM, s.spacingM) : s.spacingM;
 }
 
 // The game's answer when +0x9FAC70 gives no proxy (its status word, [rsp+0x74] in state 6).
@@ -699,6 +791,8 @@ public:
         int live = 0, waiting = 0;
         for (size_t i = 0; i < runs_.size(); ++i) {
             Run& r = runs_[i];
+            const Zone& zi = zones_[i];
+            const bool bf = zi.source == Source::Battlefield;
             const bool sleep = i < dormant.size() && dormant[i];
             if (sleep && (r.phase == Phase::Idle || r.phase == Phase::Paused || r.phase == Phase::Waiting)) {
                 Move(i, Phase::Dormant, nowMs, "its place is freed", lines);
@@ -710,15 +804,15 @@ public:
             }
             if (r.phase == Phase::Paused && nowMs >= r.pauseUntilMs) Move(i, Phase::Idle, nowMs, "pause over", lines, true);
             if (r.phase == Phase::Live) {
-                ++live;
+                live += bf ? 0 : 1;  // the battlefield dead keep to their stronghold's own count
                 if (haveJin && detail::Flat(zones_[i].at, jin) <= s.nearM * 100.0f) r.met = true;
             }
             if (r.phase == Phase::Waiting) {
                 const float d = haveJin ? detail::Flat(zones_[i].at, jin) / 100.0f : -1.0f;
-                const bool seen = viewKnown && InView(zones_[i].at, eye, yaw);
+                const bool seen = viewKnown && InView(zones_[i].at, eye, yaw, ViewOf(zi));
                 if (!haveJin) {
                     Move(i, Phase::Idle, nowMs, "the onryō's place not known", lines);
-                } else if (d < s.nearM || d > s.farM) {
+                } else if (d < NearOf(zi, s) || d > s.farM) {
                     std::snprintf(b, sizeof(b), "the onryō left the wake ring (%.0f m)", d);
                     Move(i, Phase::Idle, nowMs, b, lines);
                 } else if (seen) {
@@ -732,14 +826,16 @@ public:
                 }
             }
         }
-        if (!s.on || !haveJin || waiting > 0 || live >= s.live) return;
+        if (!s.on || !haveJin || waiting > 0) return;
         int best = -1;
         float bestM = 1e30f;
         bool anyInView = false;
         for (size_t i = 0; i < runs_.size(); ++i) {
             if (runs_[i].phase != Phase::Idle) continue;
-            const float d = detail::Flat(zones_[i].at, jin) / 100.0f;
-            const Why w = WakeWhy(d, viewKnown, viewKnown && InView(zones_[i].at, eye, yaw), s);
+            const Zone& z = zones_[i];
+            if (z.source == Source::Battlefield ? OwnerBusy(z.owner) >= z.ownerWant : live >= s.live) continue;
+            const float d = detail::Flat(z.at, jin) / 100.0f;
+            const Why w = WakeWhy(d, viewKnown, viewKnown && InView(z.at, eye, yaw, ViewOf(z)), s, NearOf(z, s));
             anyInView = anyInView || w == Why::InView;
             if (w == Why::Due && d < bestM) {
                 bestM = d;
@@ -752,10 +848,35 @@ public:
         r.met = false;
         r.proxy = 0;
         r.pool = -1;
-        std::snprintf(b, sizeof(b), "the onryō %.0f m away, out of view; waiting for a pool (%d live of %d)", bestM,
-                      live, s.live);
+        if (zones_[static_cast<size_t>(best)].source == Source::Battlefield) {
+            const Zone& z = zones_[static_cast<size_t>(best)];
+            std::snprintf(b, sizeof(b), "the onryō %.0f m away, out of view; waiting for the dead pool (%d of %d of its stronghold's groups up or waiting)",
+                          bestM, OwnerBusy(z.owner), z.ownerWant);
+        } else {
+            std::snprintf(b, sizeof(b), "the onryō %.0f m away, out of view; waiting for a pool (%d live of %d)", bestM,
+                          live, s.live);
+        }
         ++counts_.woke;
         Move(static_cast<size_t>(best), Phase::Waiting, nowMs, b, lines, false, "woke");
+    }
+
+    // A stronghold's battlefield spots up or waiting.
+    int OwnerBusy(uint64_t owner) const {
+        int n = 0;
+        for (size_t i = 0; i < runs_.size(); ++i) {
+            if (zones_[i].source == Source::Battlefield && zones_[i].owner == owner &&
+                (runs_[i].phase == Phase::Live || runs_[i].phase == Phase::Waiting)) {
+                ++n;
+            }
+        }
+        return n;
+    }
+    int OwnerLive(uint64_t owner) const {
+        int n = 0;
+        for (size_t i = 0; i < runs_.size(); ++i) {
+            n += zones_[i].source == Source::Battlefield && zones_[i].owner == owner && runs_[i].phase == Phase::Live;
+        }
+        return n;
     }
 
     // The zone that waits (the redirect's), or -1.
@@ -787,7 +908,8 @@ public:
         if (i < 0 || static_cast<size_t>(i) >= runs_.size()) return;
         Run& r = runs_[static_cast<size_t>(i)];
         ++counts_.refusals[code >= 0 && code < kRefusalKinds ? code : 0];
-        if (r.phase != Phase::Waiting || ++r.refusals < kMostRefusals) return;
+        const int most = zones_[static_cast<size_t>(i)].source == Source::Battlefield ? kBfMostRefusals : kMostRefusals;
+        if (r.phase != Phase::Waiting || ++r.refusals < most) return;
         char b[160];
         std::snprintf(b, sizeof(b), "the game refused its spot %d times (last: %s); paused 60 s", r.refusals,
                       RefusalName(code));
@@ -819,7 +941,12 @@ public:
         const Zone& z = zones_[static_cast<size_t>(i)];
         char b[200];
         r.proxy = 0;
-        if (r.met) {
+        if (z.source == Source::Battlefield) {  // the dead come back whenever the onryō does, while it is a stronghold
+            ++counts_.takenAway;
+            std::snprintf(b, sizeof(b), "the game took the dead away (the onryō %.0f m away); back when the onryō returns",
+                          distM);
+            Move(static_cast<size_t>(i), Phase::Idle, nowMs, b, lines);
+        } else if (r.met) {
             ++r.timesCleared;
             ++counts_.cleared;
             r.restUntilS = z.respawnMin > 0 ? playS + z.respawnMin * 60.0 : kNextLoad;
