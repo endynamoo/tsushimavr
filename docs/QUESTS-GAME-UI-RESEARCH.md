@@ -321,6 +321,26 @@ screen 83 RewardCelebration`].
 - **Then `pin`:** `SetFollowed` on the tracked quest's place destination, restoring the game's
   followed list when the quest ends.
 
+### Built (2026-12-15, `feat/quests-native`; untested in the headset)
+
+- **`banner`** (shipped): `quests::ShowAlert` / `ShowBanner` queue a short line (QuestBook.h
+  `NativeLine`, `NativeRaid*`, `NativeLevel`, `BannerOf`), give it a text id from the reserved range
+  `0x47454E4B4F0000xx` (256 slots, answered by the `Find` detour) and, in play with no menu up, call
+  `PostMessage(0x09 Alert, tbid, nullptr, -1)` on the game's thread, one every 2 s. Checked:
+  `+0x6EF210` (40 bytes), `+0x6E5EF0` (`cmp edx, 52h; ja`), the release `+0x7E0560`. The item is
+  kept with one reference and the last one dropped, as the game's Alert caller (`+0x90619B`) does.
+  The headset banner is the fallback: code not this build's, the call failed, or 15 s waiting.
+  `banner_tale` uses `0x44 MissionStart` for the probe run.
+- **`pin`** (shipped): only the quest the player **picked** on the war table's Tales page (never
+  an automatic one). Its place's `CHeroDestination` (found by the territory id, as TerritoryGame's
+  `IdOf`) gets `SetFollowed(dest, 1)` (`+0x96E760`, 26 bytes checked). The place is written to
+  `tsushimavr_quests.ini` (`pinned=`) **before** the game is asked; it is let go
+  (`SetFollowed(dest, 0)`, found again by id, never through an old pointer) when the quest ends,
+  another is picked, `no_pin` / `off`, and on the first play after a load if the save kept it. A
+  place the player already followed is never recorded or unfollowed. Every 10 s ours is checked to
+  be still followed; if the player or the game unfollowed it, it is left alone. Not covered: a save
+  made while pinned, then the mod uninstalled (the game's own map track replaces it).
+
 ## 6. The probe (built here, `quests.txt probe`, find-only)
 
 Added to `QuestsGame.cpp` (dev word; nothing replaced, nothing written):

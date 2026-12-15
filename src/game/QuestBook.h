@@ -39,11 +39,20 @@ namespace tt = tsv::territory;
 // --- quests.txt --------------------------------------------------------------------------------
 
 // The file's words, any order, one or more a line, '#' a comment:
-//   on          the shipped parts: alert and journal (the war phase is always kept)
+//   on          the shipped parts: alert, journal, banner and pin (the war phase is always kept)
 //   off         nothing (the war phase not kept either); `probe` still works with it
 //   alert       the headset banner for quests and the war phase (one voice for raids and
 //               fortress_react's banners too)        no_alert: without it
 //   journal     the "Tales" view on the war table      no_journal: without it
+//   banner      the game's own banner with our text (docs/QUESTS-GAME-UI-RESEARCH.md 1): quest
+//               alerts go up through the game's PostMessage as kind 0x09 Alert, the text answered
+//               by our own text ids; the headset banner is the fallback       no_banner: without it
+//   banner_tale the dev word for the probe run: kind 0x44 MissionStart (the tale banner's look)
+//               in place of Alert
+//   pin         the guiding wind and the map's tracked mark point at the quest picked on the war
+//               table (the game's SetFollowed on the place's destination, the map's own "track");
+//               ours is cleared when the quest ends, another is picked, on a load and with
+//               no_pin; kept in tsushimavr_quests.ini so a reload clears a saved one   no_pin
 //   probe       the dev text-id probe: each text id the game looks up logged once, and the live
 //               message, waypoint and map-icon objects counted every 10 s (read only)
 //   hud         second step, after the probe: the tracked quest's words in the game's own texts
@@ -57,6 +66,9 @@ struct Settings {
     bool probe = false;
     bool hud = false;
     bool map = false;
+    bool banner = false;      // the game's own banner with our text
+    bool bannerTale = false;  // kind 0x44 MissionStart in place of 0x09 Alert (dev)
+    bool pin = false;         // the guiding wind at the picked quest's place
     int unknown = 0;       // words not understood
 };
 
@@ -66,6 +78,8 @@ inline Settings Parse(const std::string& text, bool present) {
     s.on = true;
     s.alert = true;
     s.journal = true;
+    s.banner = true;
+    s.pin = true;
     bool off = false;
     std::istringstream in(text);
     std::string line;
@@ -90,6 +104,17 @@ inline Settings Parse(const std::string& text, bool present) {
                 s.journal = true;
             } else if (w == "no_journal") {
                 s.journal = false;
+            } else if (w == "banner") {
+                s.banner = true;
+            } else if (w == "no_banner") {
+                s.banner = false;
+            } else if (w == "banner_tale") {
+                s.banner = true;
+                s.bannerTale = true;
+            } else if (w == "pin") {
+                s.pin = true;
+            } else if (w == "no_pin") {
+                s.pin = false;
             } else if (w == "probe") {
                 s.probe = true;
             } else if (w == "hud") {
@@ -102,7 +127,7 @@ inline Settings Parse(const std::string& text, bool present) {
         }
     }
     if (off) {
-        s.on = s.alert = s.journal = s.hud = s.map = false;
+        s.on = s.alert = s.journal = s.hud = s.map = s.banner = s.bannerTale = s.pin = false;
     }
     return s;
 }
@@ -112,6 +137,8 @@ inline std::string Describe(const Settings& s) {
     std::string out = "on:";
     out += s.alert ? " alert" : " no_alert";
     out += s.journal ? " journal" : " no_journal";
+    out += s.banner ? (s.bannerTale ? " banner_tale" : " banner") : " no_banner";
+    out += s.pin ? " pin" : " no_pin";
     if (s.probe) out += " probe";
     if (s.hud) out += " hud";
     if (s.map) out += " map";
@@ -485,12 +512,15 @@ struct Saved {
     int phase = 0;        // the phase last worked out
     int reached = 0;      // the highest phase reached (its banner is shown once)
     uint64_t tracked = 0; // the journal's pick (Book::Id), 0 none
+    uint64_t pinned = 0;  // the place (territory id) whose destination the mod may have followed
+                          // (quests.txt pin): written before the game is asked, cleared once
+                          // the game thread let it go; a load clears a saved one. 0 none
 };
 
 inline std::string SaveText(const Saved& s) {
-    char b[160];
-    std::snprintf(b, sizeof(b), "[quests]\nversion=1\nphase=%d\nreached=%d\ntracked=%llu\n", s.phase, s.reached,
-                  static_cast<unsigned long long>(s.tracked));
+    char b[200];
+    std::snprintf(b, sizeof(b), "[quests]\nversion=1\nphase=%d\nreached=%d\ntracked=%llu\npinned=%llu\n", s.phase,
+                  s.reached, static_cast<unsigned long long>(s.tracked), static_cast<unsigned long long>(s.pinned));
     return b;
 }
 
@@ -519,6 +549,8 @@ inline Saved LoadText(const std::string& text, int* bad) {
                 s.reached = p < 0 ? 0 : (p >= kPhases ? kPhases - 1 : p);
             } else if (k == "tracked") {
                 s.tracked = std::stoull(v);
+            } else if (k == "pinned") {
+                s.pinned = std::stoull(v);
             } else {
                 ++skipped;
             }
@@ -753,6 +785,215 @@ inline std::vector<std::pair<uint64_t, std::string>> HudRows(const Quest* tracke
         out.emplace_back(t.tbid, (tracked->kind == Kind::Raid ? "Defend " : "Free ") + tracked->place);
     }
     return out;
+}
+
+// --- banner: the game's own banner with our text (docs/QUESTS-GAME-UI-RESEARCH.md 1, rank 1) ------
+
+// The message kinds the banner uses: 0x09 Alert (the shipped one), 0x44 MissionStart (banner_tale,
+// the probe run's: the tale banner's look, which may want a mission in its dictionary).
+inline constexpr int kAlertKind = 0x09;
+inline constexpr int kMissionStartKind = 0x44;
+
+// Our own text ids: "GENKO" and a slot (0..255), never in the game's packages. The text lookup's
+// detour answers them from our slots; the slot of the n-th banner is n % kNativeSlots, so a text
+// stays readable for 255 banners after it went up.
+inline constexpr uint64_t kNativeTextBase = 0x47454E4B4F000000ull;
+inline constexpr size_t kNativeSlots = 256;
+inline constexpr size_t kNativeTextBytes = 160;  // a slot's text, NUL included
+
+inline uint64_t NativeTextId(uint32_t serial) { return kNativeTextBase | (serial % kNativeSlots); }
+inline bool IsNativeTextId(uint64_t tbid) { return (tbid & ~0xFFull) == kNativeTextBase; }
+inline size_t NativeSlotOf(uint64_t tbid) { return static_cast<size_t>(tbid & 0xFF); }
+
+// A banner's text for the game's one line: at most kNativeTextBytes - 1 bytes, cut at a word,
+// control characters as spaces.
+inline std::string NativeClip(const std::string& text) {
+    std::string out = LogText(text, 4096);
+    const size_t most = kNativeTextBytes - 1;
+    if (out.size() <= most) return out;
+    size_t cut = out.rfind(' ', most - 3);
+    if (cut == std::string::npos || cut < most / 2) cut = most - 3;
+    out.resize(cut);
+    return out + "...";
+}
+
+// The game's line for a headset alert with no short text of its own: the body's first sentence
+// ("Farmstead is held."), else the title.
+inline std::string NativeLine(const std::string& title, const std::string& body) {
+    if (body.empty()) return NativeClip(title);
+    std::string first = body;
+    const size_t dot = first.find(". ");
+    if (dot != std::string::npos) first.resize(dot);
+    while (!first.empty() && (first.back() == '.' || first.back() == ' ')) first.pop_back();
+    return NativeClip(first.empty() ? title : first);
+}
+
+// The short lines the parts give the game's banner (gender-neutral; QuestBook's own lines are
+// BannerOf's).
+inline std::string NativeRaidWarned(const std::string& place) { return "Mongols are raiding " + place; }
+inline std::string NativeRaidArrived(const std::string& place) { return "The raiders are at " + place; }
+inline std::string NativeRaidHeld(const std::string& place) { return place + " is held"; }
+inline std::string NativeRaidLost(const std::string& place) { return place + " has fallen to the Mongols"; }
+// A fortify level (fortress_react): "Farmstead is fortified (level 2)".
+inline std::string NativeLevel(const std::string& place, int level) {
+    if (level <= 0) return place + " holds only its own garrison";
+    return place + " is " + fortressreact::LevelName(level) + " (level " + std::to_string(level) + ")";
+}
+
+// The banners waiting for the game's thread: the same text again within kSameMs is dropped, at
+// most one goes up every kGapMs, and one that waited kStaleMs (a menu, a load) goes to the
+// headset instead. Not thread-safe: the caller locks.
+struct NativeItem {
+    std::string text;      // the game's line
+    int kind = kAlertKind;
+    uint64_t atMs = 0;     // queued
+    // The headset fallback.
+    bool alert = false;    // ShowAlert (title, body) or ShowBanner (body)
+    std::string title, body;
+    uint64_t ms = 0;
+    float yawDeg = 0, pitchDeg = 0;
+};
+
+class NativeQueue {
+public:
+    static constexpr uint64_t kSameMs = 2000;
+    static constexpr uint64_t kGapMs = 2000;
+    static constexpr uint64_t kStaleMs = 15000;
+    static constexpr size_t kMost = 8;
+
+    // False: dropped (the same text within kSameMs, or kMost waiting).
+    bool Push(const NativeItem& item) {
+        for (const NativeItem& q : items_) {
+            if (q.text == item.text) return false;
+        }
+        if (item.text == lastText_ && item.atMs - lastAtMs_ < kSameMs) return false;
+        if (items_.size() >= kMost) return false;
+        lastText_ = item.text;
+        lastAtMs_ = item.atMs;
+        items_.push_back(item);
+        return true;
+    }
+
+    // The next one due now (and not stale), taken; false none.
+    bool TakeDue(uint64_t nowMs, NativeItem* out) {
+        if (items_.empty() || (posted_ && nowMs - lastPostMs_ < kGapMs)) return false;
+        if (nowMs - items_.front().atMs >= kStaleMs) return false;  // TakeStale's
+        *out = items_.front();
+        items_.erase(items_.begin());
+        posted_ = true;
+        lastPostMs_ = nowMs;
+        return true;
+    }
+
+    // The ones that waited kStaleMs, taken (for the headset).
+    std::vector<NativeItem> TakeStale(uint64_t nowMs) {
+        std::vector<NativeItem> out;
+        while (!items_.empty() && nowMs - items_.front().atMs >= kStaleMs) {
+            out.push_back(items_.front());
+            items_.erase(items_.begin());
+        }
+        return out;
+    }
+
+    size_t Size() const { return items_.size(); }
+
+private:
+    std::vector<NativeItem> items_;
+    std::string lastText_;
+    uint64_t lastAtMs_ = 0;
+    bool posted_ = false;
+    uint64_t lastPostMs_ = 0;
+};
+
+// --- pin: the guiding wind at the picked quest (docs/QUESTS-GAME-UI-RESEARCH.md 3a, rank 2) ---------
+
+// The place to pin: the war table's pick while it is an open quest (never an automatic one: the
+// wind is the player's, so only a quest the player picked takes it); 0 none.
+inline uint64_t PinTarget(const Settings& s, const Book& book, uint64_t picked) {
+    if (!s.on || !s.pin || !picked) return 0;
+    for (const Quest& q : book.All()) {
+        if (Open(q.state) && Book::Id(q) == picked) return q.key;
+    }
+    return 0;
+}
+
+// The control thread's side. `pinned` is the ini's record (Saved::pinned): written before the
+// game's thread is asked to follow a place, so a crash or a save in between leaves a record a
+// load can clear; cleared when the game's thread let it go. A place the game already followed
+// (the player's own track) is never ours: never recorded, never unfollowed.
+struct PinOrder {
+    uint64_t want = 0;    // the place the game's thread should follow, 0 none
+    uint64_t record = 0;  // the place the game's thread should unfollow if it finds it followed
+    bool wrote = false;   // `pinned` changed: write the ini
+};
+
+class PinControl {
+public:
+    PinOrder Step(uint64_t target, uint64_t* pinned) {
+        if (target != notOurs_) notOurs_ = 0;
+        PinOrder o;
+        if (*pinned && *pinned != target) {
+            // An earlier one first: it is let go before another is followed.
+            o.record = *pinned;
+            return o;
+        }
+        if (target && target != notOurs_ && *pinned != target) {
+            *pinned = target;
+            o.wrote = true;
+        }
+        o.want = target;
+        o.record = *pinned;
+        return o;
+    }
+    // The game's thread let `id` go (unfollowed, or not followed to begin with, or gone).
+    bool Released(uint64_t id, uint64_t* pinned) {
+        if (*pinned != id || !id) return false;
+        *pinned = 0;
+        return true;
+    }
+    // `id` was followed already (the player's own track), or the player took the wind from it:
+    // left alone until the target changes.
+    bool NotOurs(uint64_t id, uint64_t* pinned) {
+        notOurs_ = id;
+        return Released(id, pinned);
+    }
+
+private:
+    uint64_t notOurs_ = 0;
+};
+
+// The game thread's next step, from what it holds now (`cur`: the place it followed or found
+// followed, 0 none) and the order.
+enum class PinStep : uint8_t {
+    Nothing,  // as wanted (the caller checks every 10 s that it still holds)
+    Release,  // let `cur` go (unfollow it if ours and still followed)
+    Sweep,    // a record from before (a load, a crash): unfollow it if followed
+    Follow,   // follow `want` (or adopt it when it is the record and already followed)
+};
+
+inline const char* PinStepName(PinStep s) {
+    switch (s) {
+        case PinStep::Nothing: return "nothing";
+        case PinStep::Release: return "release";
+        case PinStep::Sweep:   return "sweep";
+        case PinStep::Follow:  return "follow";
+    }
+    return "?";
+}
+
+inline PinStep PlanPin(uint64_t cur, const PinOrder& o) {
+    if (cur && cur != o.want) return PinStep::Release;
+    if (!cur && o.record && o.record != o.want) return PinStep::Sweep;
+    if (o.want && cur != o.want) return PinStep::Follow;
+    return PinStep::Nothing;
+}
+
+// What Follow does with the place as found: the game's follow byte (dest+0x244) now, and
+// whether it is the record (followed by us before a load).
+enum class PinFollow : uint8_t { Follow, Adopt, NotOurs };
+inline PinFollow OnFollow(bool followedNow, bool isRecord) {
+    if (!followedNow) return PinFollow::Follow;
+    return isRecord ? PinFollow::Adopt : PinFollow::NotOurs;
 }
 
 }  // namespace tsv::quests

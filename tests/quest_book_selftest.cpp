@@ -2,7 +2,8 @@
 // words, the territory book's moves and levels to quests (raids: held Done, fizzled Expired, lost
 // Failed; fortresses: Offered, Active on an attempt, Done when freed), a load's rebuild, the war
 // phase, the ini, the journal's order and labels, the war table's tales view, the text-id set and
-// the hud's rows.
+// the hud's rows, the game's banner (our text ids, the lines, the queue) and the pin (the target,
+// the ini's record, the game thread's plan).
 //   build\bin\quest_book_selftest.exe
 
 #include <cstdio>
@@ -53,9 +54,16 @@ tt::Change MakeChange(uint64_t id, tt::State from, tt::State to, const char* why
 
 void TestParse() {
     Settings s = Parse("", false);
-    Check("parse: no file: off", !s.on && !s.alert && !s.journal && !s.probe && !s.hud && !s.map);
+    Check("parse: no file: off", !s.on && !s.alert && !s.journal && !s.probe && !s.hud && !s.map && !s.banner && !s.pin);
     s = Parse("on\n", true);
-    Check("parse: on: alert and journal", s.on && s.alert && s.journal && !s.probe && !s.hud && !s.map && !s.unknown);
+    Check("parse: on: alert, journal, banner and pin", s.on && s.alert && s.journal && s.banner && !s.bannerTale && s.pin &&
+                                                       !s.probe && !s.hud && !s.map && !s.unknown);
+    s = Parse("on no_banner no_pin", true);
+    Check("parse: no_banner, no_pin", s.on && !s.banner && !s.pin && s.alert && !s.unknown);
+    s = Parse("on banner_tale", true);
+    Check("parse: banner_tale is banner with MissionStart", s.banner && s.bannerTale && !s.unknown);
+    s = Parse("off banner pin probe", true);
+    Check("parse: off drops banner and pin", !s.on && !s.banner && !s.pin && s.probe);
     s = Parse("", true);
     Check("parse: an empty file: on", s.on && s.alert && s.journal);
     s = Parse("on probe # dev\nno_alert\n", true);
@@ -64,7 +72,8 @@ void TestParse() {
     Check("parse: off keeps the probe", !s.on && !s.alert && !s.journal && s.probe);
     s = Parse("hud map no_journal bogus", true);
     Check("parse: hud, map, no_journal, one unknown", s.on && s.hud && s.map && !s.journal && s.unknown == 1);
-    Check("parse: describe", Describe(Parse("on probe", true)) == "on: alert journal probe" &&
+    Check("parse: describe", Describe(Parse("on probe", true)) == "on: alert journal banner pin probe" &&
+                                 Describe(Parse("on banner_tale no_pin", true)) == "on: alert journal banner_tale no_pin" &&
                                  Describe(Parse("off", true)) == "off" &&
                                  Describe(Parse("off probe", true)) == "off (the probe only)");
 }
@@ -239,9 +248,11 @@ void TestIni() {
     s.phase = 2;
     s.reached = 3;
     s.tracked = 0x8000000000000009ull;
+    s.pinned = 0x84D3000000000001ull;
     int bad = -1;
     const Saved r = LoadText(SaveText(s), &bad);
-    Check("ini: round trip", r.phase == 2 && r.reached == 3 && r.tracked == s.tracked && bad == 0);
+    Check("ini: round trip", r.phase == 2 && r.reached == 3 && r.tracked == s.tracked && r.pinned == s.pinned && bad == 0);
+    Check("ini: an old one has no pin", LoadText("[quests]\nversion=1\nphase=1\n", &bad).pinned == 0 && bad == 0);
     const Saved q = LoadText("[quests]\r\nphase=9\r\nreached=-2\r\nnonsense\r\nwho=1\r\ntracked=x\r\n", &bad);
     Check("ini: clamped and counted", q.phase == kPhases - 1 && q.reached == 0 && q.tracked == 0 && bad == 3);
 }
@@ -348,8 +359,131 @@ void TestTalesPage() {
 
 }  // namespace
 
+void TestNative() {
+    Check("native: our ids", NativeTextId(0) == 0x47454E4B4F000000ull && NativeTextId(257) == 0x47454E4B4F000001ull &&
+                                 IsNativeTextId(NativeTextId(255)) && !IsNativeTextId(0x47454E4B4E0000FFull) &&
+                                 !IsNativeTextId(0) && !IsNativeTextId(~0ull) && NativeSlotOf(NativeTextId(300)) == 44);
+    Check("native: the game's text ids are not ours", !IsNativeTextId(0x6A3F96AE2DB6ull));
+    Check("native: a short line kept", NativeClip("Farmstead is held") == "Farmstead is held");
+    const std::string longText(400, 'a');
+    Check("native: clipped", NativeClip(longText).size() == kNativeTextBytes - 1);
+    std::string words;
+    for (int i = 0; i < 60; ++i) words += "word ";
+    const std::string w = NativeClip(words);
+    Check("native: clipped at a word", w.size() < kNativeTextBytes && w.substr(w.size() - 3) == "..." &&
+                                           w[w.size() - 4] == 'd');
+    Check("native: control characters", NativeClip("a\nb") == "a b");
+    Check("native: the body's first sentence", NativeLine("RAID BEATEN", "Komatsu is held.") == "Komatsu is held" &&
+                                                   NativeLine("RAID", "The raiders are here. Beat every wave.") ==
+                                                       "The raiders are here" &&
+                                                   NativeLine("Only a title", "") == "Only a title");
+    Check("native: the lines (gender-neutral)", NativeRaidWarned("Komatsu") == "Mongols are raiding Komatsu" &&
+                                                    NativeLevel("Farmstead", 2) == "Farmstead is fortified (level 2)" &&
+                                                    NativeRaidLost("Komatsu") == "Komatsu has fallen to the Mongols" &&
+                                                    NativeLevel("Farmstead", 0) == "Farmstead holds only its own garrison");
+    Quest q;
+    q.kind = Kind::Fortress;
+    q.place = "Farmstead";
+    q.state = State::Done;
+    Event e;
+    e.what = Event::What::Ended;
+    e.quest = q;
+    Check("native: the book's own line", BannerOf(e) == "Tale done: Farmstead is free");
+    Check("native: kinds", std::string(MessageKindName(kAlertKind)) == "Alert" &&
+                               std::string(MessageKindName(kMissionStartKind)) == "MissionStart");
+
+    NativeQueue nq;
+    NativeItem a;
+    a.text = "A";
+    a.atMs = 1000;
+    NativeItem b = a;
+    b.text = "B";
+    Check("queue: in", nq.Push(a) && nq.Push(b) && nq.Size() == 2);
+    Check("queue: the same text waiting is dropped", !nq.Push(a));
+    NativeItem out;
+    Check("queue: the first goes", nq.TakeDue(1000, &out) && out.text == "A");
+    Check("queue: one every 2 s", !nq.TakeDue(2500, &out) && nq.TakeDue(3000, &out) && out.text == "B");
+    NativeItem a2 = b;  // B went in last, at 1000
+    a2.atMs = 2500;
+    Check("queue: the same text within 2 s dropped", !nq.Push(a2));
+    NativeItem b2 = b;
+    b2.atMs = 3500;
+    Check("queue: again after 2 s", nq.Push(b2));
+    Check("queue: a stale one is not due", !nq.TakeDue(3500 + NativeQueue::kStaleMs, &out));
+    const std::vector<NativeItem> stale = nq.TakeStale(3500 + NativeQueue::kStaleMs);
+    Check("queue: a stale one goes to the headset", stale.size() == 1 && stale[0].text == "B" && nq.Size() == 0);
+    NativeQueue full;
+    bool all = true;
+    for (int i = 0; i < 9; ++i) {
+        NativeItem n;
+        n.text = std::to_string(i);
+        n.atMs = 1;
+        all = full.Push(n) && all;
+    }
+    Check("queue: at most 8 waiting", !all && full.Size() == NativeQueue::kMost);
+}
+
+void TestPin() {
+    Book b;
+    std::vector<tt::Place> world = {MakePlace(1, "camp Farmstead", tt::Kind::Camp, tt::State::Occupied, 2),
+                                    MakePlace(2, "village Komatsu", tt::Kind::Village, tt::State::Raided, 0)};
+    b.Sync(world, 0);
+    uint64_t fort = 0, raid = 0;
+    for (const Quest& q : b.All()) (q.kind == Kind::Fortress ? fort : raid) = Book::Id(q);
+    const Settings on = Parse("on", true);
+    Check("pin: no pick, nothing (never an automatic one)", PinTarget(on, b, 0) == 0);
+    Check("pin: the pick's place", PinTarget(on, b, fort) == 1 && PinTarget(on, b, raid) == 2);
+    Check("pin: no_pin or off", PinTarget(Parse("on no_pin", true), b, fort) == 0 && PinTarget(Parse("off", true), b, fort) == 0);
+    world[0].state = tt::State::Freed;
+    b.Sync(world, 10);
+    Check("pin: the quest ended, nothing", PinTarget(on, b, fort) == 0);
+
+    PinControl c;
+    uint64_t pinned = 0;
+    PinOrder o = c.Step(7, &pinned);
+    Check("pin control: recorded before asked", o.want == 7 && o.record == 7 && o.wrote && pinned == 7);
+    o = c.Step(7, &pinned);
+    Check("pin control: steady", o.want == 7 && !o.wrote);
+    o = c.Step(9, &pinned);
+    Check("pin control: another picked: the earlier let go first", o.want == 0 && o.record == 7 && pinned == 7);
+    Check("pin control: released", c.Released(7, &pinned) && pinned == 0 && !c.Released(7, &pinned));
+    o = c.Step(9, &pinned);
+    Check("pin control: then the new one", o.want == 9 && o.record == 9 && pinned == 9);
+    o = c.Step(0, &pinned);
+    Check("pin control: the quest ended: let go", o.want == 0 && o.record == 9);
+    c.Released(9, &pinned);
+    pinned = 0;
+    o = c.Step(5, &pinned);
+    Check("pin control: the player's own: not ours", c.NotOurs(5, &pinned) && pinned == 0);
+    o = c.Step(5, &pinned);
+    Check("pin control: never recorded while not ours", o.want == 5 && o.record == 0 && !o.wrote && pinned == 0);
+    o = c.Step(6, &pinned);
+    Check("pin control: a new target records again", o.want == 6 && pinned == 6);
+    uint64_t fromLoad = 4;  // the ini after a reload
+    PinControl d;
+    o = d.Step(0, &fromLoad);
+    Check("pin control: a load's record with nothing picked is swept", o.want == 0 && o.record == 4);
+    o = d.Step(4, &fromLoad);
+    Check("pin control: a load's record that is still picked", o.want == 4 && o.record == 4 && !o.wrote);
+
+    Check("pin plan: nothing", PlanPin(0, PinOrder{}) == PinStep::Nothing);
+    Check("pin plan: follow", PlanPin(0, PinOrder{7, 7}) == PinStep::Follow);
+    Check("pin plan: held", PlanPin(7, PinOrder{7, 7}) == PinStep::Nothing);
+    Check("pin plan: release on end", PlanPin(7, PinOrder{0, 7}) == PinStep::Release);
+    Check("pin plan: release on another", PlanPin(7, PinOrder{9, 9}) == PinStep::Release);
+    Check("pin plan: sweep a load's record", PlanPin(0, PinOrder{0, 4}) == PinStep::Sweep);
+    Check("pin plan: adopt a load's record", PlanPin(0, PinOrder{4, 4}) == PinStep::Follow);
+    Check("pin plan: names", std::string(PinStepName(PinStep::Sweep)) == "sweep");
+    Check("pin follow: not followed: follow", OnFollow(false, false) == PinFollow::Follow &&
+                                                  OnFollow(false, true) == PinFollow::Follow);
+    Check("pin follow: ours from before: adopt", OnFollow(true, true) == PinFollow::Adopt);
+    Check("pin follow: the player's: not ours", OnFollow(true, false) == PinFollow::NotOurs);
+}
+
 int main() {
     TestParse();
+    TestNative();
+    TestPin();
     TestRaids();
     TestFortress();
     TestRebuild();
