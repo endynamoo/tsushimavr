@@ -133,6 +133,11 @@ struct Settings {
     uint64_t timeMs = kTimeDefaultMs;
     float reach = kReachDefault;
     bool stick = false;  // "stick": the left stick's touch starts it, not the thumb rest
+    // The start gesture (ThumbRest.h, fix/challenge-gesture2): "rest <s>" the thumb's rest,
+    // "grace <s>" a lift or a lost hold forgiven, "sheathed" only the scabbard's katana starts it.
+    uint64_t restMs = kRestBeatMs;
+    uint64_t graceMs = kThumbGraceMs;
+    bool sheathed = false;
     float first = kRadiusDefault;  // cm: the first flash's range ("first 15", m); see kFirstConeCos
     bool firstSet = false;         // "first" given (else it follows `radius`)
     bool front = false;  // "front": the start needs an enemy in front (before bout 237: any near)
@@ -143,6 +148,7 @@ inline bool operator==(const Settings& a, const Settings& b) {
     return a.on == b.on && a.radius == b.radius && a.beatMs == b.beatMs && a.slow == b.slow &&
            a.chain == b.chain && a.chainOn == b.chainOn && a.followMs == b.followMs &&
            a.dash == b.dash && a.slash == b.slash && a.timeMs == b.timeMs && a.reach == b.reach && a.stick == b.stick &&
+           a.restMs == b.restMs && a.graceMs == b.graceMs && a.sheathed == b.sheathed &&
            a.first == b.first && a.firstSet == b.firstSet && a.front == b.front &&
            a.sure == b.sure;
 }
@@ -151,7 +157,9 @@ inline bool operator==(const Settings& a, const Settings& b) {
 // "chain on|off" (the chain-slash), "max 5" (or "chain 5": the most cuts), "dash 8" (m: a link's
 // reach), "slash 250" (cm/s: a slash), "slow 0.2" and "beat 1.5" (s: a slow beat after each cut),
 // "time 30" (s), "reach 2.5" (m), "stick", "first 15" (m: the first flash's range), "front"
-// (the start needs an enemy in front), "nokill" (Iai's damage, not a kill). A number out of range
+// (the start needs an enemy in front), "nokill" (Iai's damage, not a kill), "rest 0.4" (s: the
+// thumb's rest that starts it), "grace 0.25" (s: a lift forgiven), "sheathed" (a drawn katana
+// starts nothing). A number out of range
 // leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
@@ -183,6 +191,14 @@ inline Settings Parse(bool exists, const std::string& text) {
             s.on = true;
         } else if (w == "stick") {
             s.stick = true;
+        } else if (w == "sheathed") {
+            s.sheathed = true;
+        } else if (w == "rest") {
+            if (number(kRestLeastMs / 1000.0, kRestMostMs / 1000.0)) {
+                s.restMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            }
+        } else if (w == "grace") {
+            if (number(0.0, kThumbGraceMostMs / 1000.0)) s.graceMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
         } else if (w == "front") {
             s.front = true;
         } else if (w == "nokill") {

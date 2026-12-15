@@ -24,7 +24,7 @@ namespace tsv::challenge {
 //   - the katana drawn in the hand starts it too, after a longer, deliberate rest (kDrawnBeatMs,
 //     so a sheathe with the thumb on the rest is not one); challenge.txt `sheathed` asks for the
 //     scabbard's katana as before;
-//   - a thumb lifted or the scabbard's hold lost for up to kGraceMs is forgiven (the count goes
+//   - a thumb lifted or the scabbard's hold lost for up to kThumbGraceMs is forgiven (the count goes
 //     on);
 //   - the near miss is told (Refuse): the thumb resting for the beat with the left grip closed
 //     near the scabbard but not on it (the draw machine takes it only on a press within its
@@ -33,10 +33,10 @@ inline constexpr uint64_t kRestBeatMs = 400;
 inline constexpr uint64_t kDrawnBeatMs = 1000;
 inline constexpr uint64_t kRestRetryMs = 1000;
 inline constexpr uint64_t kClickBlockMs = 1000;
-inline constexpr uint64_t kGraceMs = 250;
+inline constexpr uint64_t kThumbGraceMs = 250;
 inline constexpr uint64_t kRestLeastMs = 200;   // challenge.txt "rest <s>"
 inline constexpr uint64_t kRestMostMs = 3000;
-inline constexpr uint64_t kGraceMostMs = 1000;  // challenge.txt "grace <s>" (0 allowed)
+inline constexpr uint64_t kThumbGraceMostMs = 1000;  // challenge.txt "grace <s>" (0 allowed)
 // The left grip closed this near the scabbard's hold (cm; the draw machine takes it within 24.2)
 // but not holding it: a near miss.
 inline constexpr float kNearMissCm = 35.0f;
@@ -111,7 +111,7 @@ struct RestInput {
     bool stickOnly = false;  // challenge.txt "stick": always the stick, as if there were no thumb rest
     bool sheathedOnly = false;  // challenge.txt "sheathed": the drawn katana starts nothing
     uint64_t beatMs = kRestBeatMs;   // challenge.txt "rest <s>"
-    uint64_t graceMs = kGraceMs;     // challenge.txt "grace <s>"
+    uint64_t graceMs = kThumbGraceMs;     // challenge.txt "grace <s>"
 };
 
 struct RestOutput {
@@ -122,7 +122,7 @@ struct RestOutput {
     ThumbBy by = ThumbBy::Rest;
     Katana katana = Katana::Gone;  // where the katana was when it fired (or was refused)
     uint64_t heldMs = 0;     // how long the thumb had rested when it fired (or was refused)
-    int forgiven = 0;        // lifts or losses forgiven in this hold (kGraceMs)
+    int forgiven = 0;        // lifts or losses forgiven in this hold (kThumbGraceMs)
     Refuse refuse = Refuse::None;  // a near miss, once a hold
 };
 
