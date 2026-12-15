@@ -1,7 +1,7 @@
 // The game's buttons from the OpenXR controller actions: the game's own pad object (PadInject,
 // xr/PadInject.h: the default from 2026-12-15, no driver), or the legacy virtual Xbox 360 pad
-// (ViGEm: vr_input.txt `vigem`, or the fallback when the game's pad object is not found or never
-// steps; xr/InputPath.h). Every 10 s a line counts the presses per way.
+// (ViGEm: vr_input.txt `vigem`, or when the game's pad object is not found at all; never a
+// fallback for a stall; xr/InputPath.h). Every 10 s a line counts the presses per way.
 
 #include "xr/ViGEmGamepad.h"
 #include "core/SwitchFiles.h"
@@ -740,35 +740,32 @@ void Update(const GamepadState& state) {
         static inputpath::Every every(10000);
         const uint64_t now = GetTickCount64();
         if (every.Due(now)) {
+            inputpath::PadSeen seen;
+            seen.steps = padinject::PrimarySteps();
+            seen.stickSteps = padinject::StickSteps();
+            const uint32_t sticks = padinject::StickBytesNow();
+            for (int i = 0; i < 4; ++i) seen.sticks[i] = padinject::StickByte(sticks, i);
+            seen.connectedYes = padinject::ConnectedYes();
             Log("input path: %s",
                 inputpath::ReportText(g_live.load(std::memory_order_relaxed),
-                                      inputpath::Presses().Take(), padinject::PrimarySteps())
+                                      inputpath::Presses().Take(), seen)
                     .c_str());
         }
     }
     if (direct) {
-        // The safety net: the game's own pad object never stepping for the primary user means
-        // the game gets nothing from the mod; the virtual pad takes over if ViGEmBus is there.
+        // The game's own pad object no longer stepping for the primary user: the game gets
+        // nothing from the mod. Logged only, never a fallback (the owner, 2026-12-15).
         static inputpath::StallWatch stall;
-        if (!stall.done()) {
-            const inputpath::Stall st =
-                stall.Update(GetTickCount64(), padinject::PrimarySteps(), padinject::AnySteps(),
-                             padinject::UserKnown());
-            if (st != inputpath::Stall::None) {
-                Log("input path: PadInject STALLED (%s; %llu pad steps): trying the virtual pad "
-                    "(ViGEm) as the fallback",
-                    inputpath::StallName(st),
-                    static_cast<unsigned long long>(padinject::AnySteps()));
-                if (ConnectVigem()) {
-                    padinject::SetFull(false);
-                    g_live.store(inputpath::Path::Vigem, std::memory_order_relaxed);
-                    Log("input path: ViGEm from now on (the fallback; the moves the game takes by "
-                        "key still go direct)");
-                    return;
-                }
-                Log("input path: NO FALLBACK (ViGEmBus not there): PadInject stays; the VR "
-                    "controllers' buttons may not reach the game");
-            }
+        const inputpath::Stall st = stall.Update(GetTickCount64(), padinject::PrimarySteps(),
+                                                 padinject::AnySteps(), padinject::UserKnown());
+        if (st == inputpath::Stall::Resumed) {
+            Log("input path: PadInject steps again (%llu primary pad steps)",
+                static_cast<unsigned long long>(padinject::PrimarySteps()));
+        } else if (st != inputpath::Stall::None) {
+            Log("input path: PadInject STALLED (%s; %llu primary pad steps, %llu in all): the VR "
+                "controllers' buttons and sticks do not reach the game (no fallback)",
+                inputpath::StallName(st), static_cast<unsigned long long>(padinject::PrimarySteps()),
+                static_cast<unsigned long long>(padinject::AnySteps()));
         }
         padinject::Submit(effective);  // the game's own pad object, on its next frame
         return;

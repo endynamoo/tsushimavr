@@ -7,8 +7,8 @@
 //   - PadInject: the game's own pad object (xr/PadInject.h, game/PadInjectGame.cpp): the bits
 //                ORed in at its edge step, the sticks at its stick step. No driver. The default;
 //   - ViGEm:     the virtual Xbox 360 pad through the ViGEmBus driver. Legacy: only with the
-//                `vigem` word in vr_input.txt (kept one release as the fallback), or when the
-//                game's pad object is not found or never steps (StallWatch).
+//                `vigem` word in vr_input.txt (kept one release), or when the game's pad object
+//                is not found at all (another game build). Never a fallback for a stall.
 //
 // Counts of the presses per way, for the log's line every 10 s. Pure logic (no game or Windows
 // code): pad_inject_selftest.
@@ -125,34 +125,45 @@ private:
     uint64_t start_ = 0;
 };
 
+// What the game's pad object took, for the 10 s line (PadInjectGame.cpp).
+struct PadSeen {
+    uint64_t steps = 0;         // the primary user's pad's edge steps so far
+    uint64_t stickSteps = 0;    // its stick steps so far (both sticks)
+    uint8_t sticks[4] = {128, 128, 128, 128};  // the bytes that last reached it: left x y, right x y
+    uint64_t connectedYes = 0;  // the mod's IsPlayerConnected yes for the game's no, so far
+};
+
 // The 10 s line's text (after "input path: ").
-inline std::string ReportText(Path live, const Counts& c, uint64_t gameFrames) {
-    char line[320];
+inline std::string ReportText(Path live, const Counts& c, const PadSeen& pad) {
+    char line[400];
     std::snprintf(line, sizeof(line),
                   "live %s; presses in the last 10 s: direct %u, PadInject %u, ViGEm %u; the game's "
-                  "pad steps so far %llu",
-                  PathName(live), c.n[0], c.n[1], c.n[2],
-                  static_cast<unsigned long long>(gameFrames));
+                  "pad steps so far %llu, stick steps %llu, sticks that reached it L %u %u R %u %u "
+                  "(128 centre), kept connected %llu",
+                  PathName(live), c.n[0], c.n[1], c.n[2], static_cast<unsigned long long>(pad.steps),
+                  static_cast<unsigned long long>(pad.stickSteps), pad.sticks[0], pad.sticks[1],
+                  pad.sticks[2], pad.sticks[3], static_cast<unsigned long long>(pad.connectedYes));
     return line;
 }
 
 // --- The safety net ------------------------------------------------------------------------------
 //
-// PadInject reaches the game only through the primary user's pad's edge step. With no pad at all
-// (no real pad, no virtual pad) that step was never seen in a session yet. So, while the game has
-// a primary user: if other pads step for kStallMs and the primary's never does, or no pad steps
-// at all for kSilentMs (longer: a load can hold the pads), the game is getting nothing from the
-// mod, and the virtual pad takes over if ViGEmBus is there. Once the primary's step is seen, it
-// works: the watch ends. Fires once at most.
+// PadInject reaches the game only through the primary user's pad's edge step. While the game has
+// a primary user: if other pads step for kStallMs and the primary's does not, or no pad steps at
+// all for kSilentMs (longer: a load can hold the pads), the game is getting nothing from the mod.
+// Logged only (the owner, 2026-12-15: "No, don't fall back"): once per stall, and again when the
+// primary's steps come back. The headset's first session had exactly this: one step, then none
+// (PadInject.h SayConnected, the root cause).
 inline constexpr uint64_t kStallMs = 10000;
 inline constexpr uint64_t kSilentMs = 30000;
 
-enum class Stall : uint8_t { None, PrimaryNeverSteps, NoPadSteps };
+enum class Stall : uint8_t { None, PrimaryStopped, NoPadSteps, Resumed };
 
 inline const char* StallName(Stall s) {
     switch (s) {
-        case Stall::PrimaryNeverSteps: return "the game's pads step, but never the primary user's";
-        case Stall::NoPadSteps: return "no pad of the game stepped at all";
+        case Stall::PrimaryStopped: return "the game's pads step, but not the primary user's";
+        case Stall::NoPadSteps: return "no pad of the game steps at all";
+        case Stall::Resumed: return "the primary user's pad steps again";
         default: return "none";
     }
 }
@@ -162,39 +173,39 @@ public:
     // Each update while PadInject is the way. `primary`: the primary pad's edge steps so far;
     // `any`: every pad's; `userKnown`: the game has its input object and a primary user.
     Stall Update(uint64_t now, uint64_t primary, uint64_t any, bool userKnown) {
-        if (done_) return Stall::None;
-        if (primary > 0) {
-            done_ = true;  // it reaches the game
-            return Stall::None;
-        }
         if (!userKnown) {
             started_ = false;
             return Stall::None;
         }
-        if (!started_) {
+        if (!started_ || primary != primaryAt_) {
+            const bool resumed = started_ && stalled_;
             started_ = true;
+            stalled_ = false;
             since_ = now;
+            primaryAt_ = primary;
             anyAt_ = any;
-            return Stall::None;
+            return resumed ? Stall::Resumed : Stall::None;
         }
+        if (stalled_) return Stall::None;
         const uint64_t waited = now - since_;
         if (any != anyAt_ && waited >= kStallMs) {
-            done_ = true;
-            return Stall::PrimaryNeverSteps;
+            stalled_ = true;
+            return Stall::PrimaryStopped;
         }
         if (any == anyAt_ && waited >= kSilentMs) {
-            done_ = true;
+            stalled_ = true;
             return Stall::NoPadSteps;
         }
         return Stall::None;
     }
-    bool done() const { return done_; }
+    bool stalled() const { return stalled_; }
 
 private:
     uint64_t since_ = 0;
+    uint64_t primaryAt_ = 0;
     uint64_t anyAt_ = 0;
     bool started_ = false;
-    bool done_ = false;
+    bool stalled_ = false;
 };
 
 }  // namespace tsv::inputpath

@@ -61,7 +61,8 @@ std::atomic<uint32_t> g_crouchAsks{0};
 std::atomic<uint64_t> g_remapUntilMs{0};
 std::atomic<uint32_t> g_remapped{0};  // crouch btnk lookups moved to the keyboard column
 std::atomic<uint64_t> g_frame{0};  // the primary pad's edge steps
-std::atomic<uint64_t> g_anySteps{0};  // every pad's edge steps (the stall watch, InputPath.h)
+std::atomic<uint64_t> g_anySteps{0};
+std::atomic<uint64_t> g_stickSteps{0};  // the primary pad's stick steps (both sticks)  // every pad's edge steps (the stall watch, InputPath.h)
 std::atomic<uint64_t> g_sentMs[64]{};
 std::atomic<uint64_t> g_sentFrame[64]{};
 
@@ -82,6 +83,15 @@ uint64_t g_lastLoggedBits[kPadCount][2] = {};
 uint64_t g_probeMs = 0;
 std::string g_said[6];
 StickLogGate g_stickGate[kPadCount][2];
+
+// IsPlayerConnected's vtable slot (always, with the gamepad mode: PadInject.h SayConnected).
+uintptr_t g_connectedSlot = 0;   // the address of slot 0xD0, once wrapped
+uintptr_t g_origConnected = 0;
+bool g_connectedTried = false;
+bool g_connectedOk = false;
+std::atomic<int> g_connectPlayer{-1};       // the player the mod keeps connected, -1 none
+std::atomic<uint64_t> g_connectedYes{0};    // times the mod's yes stood for the game's no
+std::atomic<uint32_t> g_stickBytes{PackStickBytes(128, 128, 128, 128)};  // reached the game
 
 // The probe's NxInput vtable slots.
 uintptr_t g_vtableSlots = 0;  // the address of slot 0xD8
@@ -283,6 +293,39 @@ bool WriteSlot(uintptr_t slot, uintptr_t value) {
     return true;
 }
 
+bool OnIsConnected(uintptr_t nx, int player) {
+    const bool game = reinterpret_cast<bool (*)(uintptr_t, int)>(g_origConnected)(nx, player);
+    const bool said = SayConnected(game, player, g_connectPlayer.load(std::memory_order_relaxed));
+    if (said && !game) g_connectedYes.fetch_add(1, std::memory_order_relaxed);
+    return said;
+}
+
+// IsPlayerConnected's slot, wrapped once (the game's thread). False: not as expected.
+bool WrapConnected(uintptr_t nx) {
+    if (g_connectedTried) return g_connectedOk;
+    g_connectedTried = true;
+    const uintptr_t vtable = ReadOr<uintptr_t>(nx, 0);
+    const uintptr_t fn = vtable ? ReadOr<uintptr_t>(vtable + kNxSlotConnected, 0) : 0;
+    uint8_t bytes[24] = {};
+    if (!fn || !Read(fn, bytes, sizeof(bytes)) || !Matches(bytes, kNxConnectedBytes)) {
+        Log("%s: NxInput's IsPlayerConnected NOT as expected (slot 0xD0 -> +0x%llX): the game is "
+            "NOT put in gamepad mode (with no pad it would turn the pad object off)",
+            kName, static_cast<unsigned long long>(fn ? fn - g_base : 0));
+        return false;
+    }
+    g_origConnected = fn;
+    if (!WriteSlot(vtable + kNxSlotConnected, reinterpret_cast<uintptr_t>(&OnIsConnected))) {
+        Log("%s: NxInput's IsPlayerConnected slot could not be written: no gamepad mode", kName);
+        return false;
+    }
+    g_connectedSlot = vtable + kNxSlotConnected;
+    g_connectedOk = true;
+    Log("%s: NxInput's IsPlayerConnected (+0x%llX) wrapped: the player the mod keeps in gamepad "
+        "mode stays connected with no pad device (its pad object keeps stepping)",
+        kName, static_cast<unsigned long long>(fn - g_base));
+    return true;
+}
+
 // Who reads NxInput directly (menus that skip the pad manager): its two read slots wrapped.
 void PatchNxReads(uintptr_t nx) {
     if (g_vtableTried) return;
@@ -471,6 +514,10 @@ void SetGamepadMode(uintptr_t nx, int player, bool want) {
     }
     const auto setMode = reinterpret_cast<SetModeFn>(g_base + g_found.setMode);
     if (want) {
+        // First IsPlayerConnected: forced gamepad mode with no pad device turns the pad off
+        // (PadInject.h SayConnected). Not wrapped: no gamepad mode at all.
+        if (!WrapConnected(nx)) return;
+        g_connectPlayer.store(player, std::memory_order_relaxed);
         const int forced = ReadOr<int>(nx + NxPlayerField(player, kNxForced), 0);
         if (forced == 2) return;
         if (!g_forcedPad) {
@@ -483,6 +530,7 @@ void SetGamepadMode(uintptr_t nx, int player, bool want) {
             "controllers are live",
             kName, player, forced);
     } else if (g_forcedPad) {
+        g_connectPlayer.store(-1, std::memory_order_relaxed);
         g_forcedPad = false;
         setMode(nx, g_forcedPlayer, g_savedForced);
         Log("%s: the VR controllers are not live: the game's input mode back to %d", kName,
@@ -644,6 +692,14 @@ void OnPadStick(uintptr_t stick, uint32_t x, uint32_t y, uintptr_t a, uintptr_t 
                 out = MergeStick(game, mod);
             }
         }
+        if (primary) {
+            // What reached the game, for the 10 s line (the mod's or not).
+            uint32_t was = g_stickBytes.load(std::memory_order_relaxed);
+            const uint32_t now2 = side == 0 ? PackStickBytes(out.x, out.y, StickByte(was, 2), StickByte(was, 3))
+                                            : PackStickBytes(StickByte(was, 0), StickByte(was, 1), out.x, out.y);
+            g_stickBytes.store(now2, std::memory_order_relaxed);
+            g_stickSteps.fetch_add(1, std::memory_order_relaxed);
+        }
         if (g_probe && g_stickGate[which][side].Take(out, now, 10)) {
             Log("%s frame %llu pad %d%s %s stick x %u y %u%s", kProbe,
                 static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)), which,
@@ -796,6 +852,11 @@ void Install(uintptr_t base, const std::wstring& dir) {
 }
 
 void Uninstall() {
+    g_connectPlayer.store(-1, std::memory_order_relaxed);
+    if (g_connectedSlot) {
+        WriteSlot(g_connectedSlot, g_origConnected);
+        g_connectedSlot = 0;
+    }
     if (g_vtableSlots) {
         WriteSlot(g_vtableSlots + kNxSlotButtonState, g_origButtonState);
         WriteSlot(g_vtableSlots + kNxSlotAnalog, g_origAnalog);
@@ -825,6 +886,9 @@ bool Full() { return g_full.load(std::memory_order_relaxed); }
 
 uint64_t PrimarySteps() { return g_frame.load(std::memory_order_relaxed); }
 uint64_t AnySteps() { return g_anySteps.load(std::memory_order_relaxed); }
+uint64_t StickSteps() { return g_stickSteps.load(std::memory_order_relaxed); }
+uint32_t StickBytesNow() { return g_stickBytes.load(std::memory_order_relaxed); }
+uint64_t ConnectedYes() { return g_connectedYes.load(std::memory_order_relaxed); }
 
 bool UserKnown() {
     const uintptr_t nx = Nx();

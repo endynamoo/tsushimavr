@@ -59,15 +59,15 @@ pad object: buttons, triggers and sticks). Nothing in the mod calls ViGEm except
   release). No word, or `vigem off` (the shipped text): PadInject. `direct` is the old word, now
   the default anyway. The mod no longer even opens ViGEmBus unless asked
   (`padinject::TryVigem`), or unless the game's pad object is not found (another game build).
-- **Safety net** (`xr/InputPath.h StallWatch`): PadInject reaches the game only through the
-  primary user's pad's edge step. With no pad at all (no real pad, no virtual pad) that step has
-  **never been seen in a session** (every log on disk from 2026-12-14/15 ran on ViGEm). If other
-  pads step for 10 s but never the primary's, or no pad steps for 30 s while the game has a
-  primary user, the mod connects the virtual pad as the fallback (if ViGEmBus is there) and logs
-  `input path: PadInject STALLED`.
+- **Stall log** (`xr/InputPath.h StallWatch`): PadInject reaches the game only through the
+  primary user's pad's edge step. If other pads step for 10 s but the primary's does not, or no
+  pad steps for 30 s while the game has a primary user, the log says `input path: PadInject
+  STALLED (...)`, and `PadInject steps again` when it comes back. **No fallback** to the virtual
+  pad (the owner, 2026-12-15: "No, don't fall back").
 - Logs: once at start `input path: PadInject: ...` / `ViGEm: ...` / `NONE: ...`; every 10 s
   `input path: live <way>; presses in the last 10 s: direct N, PadInject N, ViGEm N; the game's
-  pad steps so far N` (direct = moves the game took by key, `CallDiveAsk`/`CallPlainAsk` yes;
+  pad steps so far N, stick steps N, sticks that reached it L x y R x y (128 centre), kept
+  connected N` (direct = moves the game took by key, `CallDiveAsk`/`CallPlainAsk` yes;
   pad = new button/trigger bits sent).
 - Launcher: ViGEmBus is no longer a must-have or a warning. Preflight shows "Controllers: the
   game's own pad (no driver needed)"; only with `vigem` asked and the bus missing is there a
@@ -88,7 +88,7 @@ the button only if the game says no).
 
 | # | What | Way now |
 |---|---|---|
-| I1 | ViGEm pad | Legacy: only with `vigem`, or the fallback (pad object not found / stalled) |
+| I1 | ViGEm pad | Legacy: only with `vigem`, or when the game's pad object is not found at all |
 | I2 | PadInject | **The default** for every button, trigger and stick |
 | I3 | PadHold timers | P (the timed holds are ORed into the state before the funnel; same either way) |
 | I4 | Base mapping (A/B/X/Y, menu, L3, triggers, grips, sticks) | P |
@@ -127,8 +127,8 @@ the button only if the game says no).
 
 **What still cannot go without the virtual pad, and why:**
 
-- Nothing by design: every button has a P path. Not yet proven in the headset: whether the
-  primary pad steps with no pad connected (the safety net covers it when ViGEmBus is installed).
+- Nothing by design: every button has a P path. The first headset session (below) found why the
+  pad stopped with no device; the fix waits for its headset test.
 - Screens that read NxInput directly do not see PadInject: known `+0x440B20` (the Win32 error
   dialog) and `+0x6F0BD0` (photo mode's free camera, mouse); the Nixxes PC settings screens are
   unchecked (`input_probe.txt` logs each direct reader once). Mouse and keyboard still work there.
@@ -137,7 +137,38 @@ the button only if the game says no).
 
 **Step 6 (the intent layer)** is not small (every feature edits `GamepadState` today): next,
 after one PadInject-only headset session. Step 7 (delete ViGEm, ViGEmClient, PadHold's ms
-timers) follows once the fallback was not needed for a release.
+timers) follows once a release has run with `vigem` unused.
+
+### First headset session, 2026-12-15 09:45: "can't move but some buttons work"
+
+**Log** (`tsushimavr.log`, `vigem` not set, no pad): every piece found; `the VR controllers now
+reach the game's pad object` and `the game kept in gamepad mode for player 0 (its mode was 0)`
+at 09:45:28.395, then every 10 s `the game's pad steps so far 1`, for the rest of the session.
+
+**Root cause** [static, `GhostOfTsushima.exe`]:
+
+- PadManager::Update (`+0x53E100`) runs the pad update `+0x53DA10` for all 4 pads every frame,
+  and that always calls the edge step `+0x53EE90` (`+0x53DD22`). The mod injects only into the
+  primary user's pad, the one whose player (`pad+8`) is NxInput's primary and whose enabled byte
+  (`pad+0xC`) is set (`IsPrimary`).
+- The pad update first calls `+0x540300`, which sets `pad+0xC` from NxInput's vtable slot `0xD0`,
+  **IsPlayerConnected** (`+0x44AB00`): yes in auto mode (forced `+0x69C` = 0) or keyboard mode;
+  in the forced gamepad mode only if the player's main pad (`+0x694`) is not -1 and connected.
+- On its first injected frame the mod called `SetInputMode(player 0, 2)` (`+0x44CC20`: forced 2,
+  active `+0x698` = 2), so that the pad update reads the pad path `+0x53F170` (whose stick step
+  `+0x53E790` carries the sticks) and not the keyboard path `+0x53F4B0`. With no pad device the
+  main pad is -1, so IsPlayerConnected said no from the next frame on: `pad+0xC` = 0, the pad was
+  never the primary's again, and the mod's bits, triggers and sticks stopped. The buttons that
+  still worked were the moves asked by key (direct) and the prompts' own calls.
+
+**Fix** (`PadInjectGame.cpp WrapConnected`, `PadInject.h SayConnected`): before it forces the
+gamepad mode, the mod wraps vtable slot `0xD0` (bytes checked, `kNxConnectedBytes`; restored at
+Uninstall) so the player it keeps in gamepad mode stays connected; the game's own yes always
+wins. Not wrapped (bytes not as expected): no gamepad mode at all, logged. With `pad+0xC` set,
+`+0x53F170` reads NxInput's pad keys (none: `GetAnalog` checks the main pad -1, `+0x448B94`) and
+then always calls the stick step, where the mod's sticks merge. The 10 s line now shows the
+stick steps, the stick bytes that reached the game and `kept connected N` (the mod's yes for
+the game's no).
 
 ## The intent layer, step 6 begun (2026-12-15)
 
