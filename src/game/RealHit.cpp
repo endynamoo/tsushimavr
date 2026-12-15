@@ -199,6 +199,8 @@ std::atomic<bool> g_on{false};
 std::atomic<bool> g_guards{false};
 // enemy_guards.txt `cut` (EnemyGuard.h): the power a swing needs to cut through a guard.
 std::atomic<float> g_guardCutPower{enemyguard::kCutDefault};
+// enemy_guards.txt `ai` (EnemyGuard.h, the guard rework): only his raised guard stops the blade.
+std::atomic<bool> g_guardAi{false};
 std::atomic<bool> g_guardBreak{false};
 std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
 std::atomic<bool> g_animals{false};       // animal_hits.txt
@@ -3468,10 +3470,37 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         isAnimal ? mushin::GuardCut::Kept
                  : mushin::DecideGuard(mushin::GuardCutOn(), mushin::Active(), guardPower,
                                        cutPower);
+    const bool guardAi = g_guardAi.load(std::memory_order_relaxed) &&
+                         g_guards.load(std::memory_order_relaxed);
     bool guarded = mayGuard && g_guards.load(std::memory_order_relaxed) &&
                    (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
                     WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
                    Facing(guard.owner ? guard.owner : target, hilt, guard.type);
+    // The guard rework (enemy_guards.txt `ai`): the blade met his weapon or shield; it stops only
+    // while his guard window (the game's guard animation) is up, held kAiHoldMs so a frame of a
+    // closed tag does not flip it. No paired deflect and no forced pose below: his guard is his.
+    if (guardAi) {
+        enemydefend::NoteThreat(target);
+        if (guarded) {
+            const uintptr_t owner = guard.owner ? guard.owner : target;
+            uint64_t ago = ~0ull;
+            const int w = fakeattack::GuardWindow(owner, &ago);
+            const bool up = enemyguard::AiUp(w, ago);
+            const enemyguard::AiVerdict verdict = enemyguard::DecideAi(
+                mayGuard, true, up, guardCut != mushin::GuardCut::Kept);
+            static ULONGLONG logged = 0;
+            if (GetTickCount64() - logged >= 200) {
+                logged = GetTickCount64();
+                Log("guard: swing %u at %llX: ai: the blade met his thing of type %d; his guard "
+                    "window %d (seen open %lld ms ago): %s (power x%.2f, the cut's x%.2f)",
+                    g_swing.number(), static_cast<unsigned long long>(target), guard.type, w,
+                    ago == ~0ull ? -1LL : static_cast<long long>(ago), enemyguard::AiName(verdict),
+                    guardPower, cutPower);
+            }
+            guarded = verdict == enemyguard::AiVerdict::Stopped ||
+                      verdict == enemyguard::AiVerdict::CutThrough;
+        }
+    }
     // fake_guard.txt: a foe whose guard window is open (the game's own test for blocking a
     // real X, +0x86F0F0) blocks a VR hit that comes from in front of him: no damage, sparks
     // and recoil as for a guard of his weapon.
@@ -3517,7 +3546,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // His own weapon or shield stopping the blade with his window open is a deflect too.
     bool deflect = false;
     const bool ownGuard = guarded && (guard.owner == target || !guard.owner);
-    if (mayGuard && guardCut == mushin::GuardCut::Kept && g_swing.MayMeet(target, point) &&
+    if (!guardAi && mayGuard && guardCut == mushin::GuardCut::Kept && g_swing.MayMeet(target, point) &&
         ((!windowBlock && !guarded && window >= 1 && facing) ||
          (ownGuard && fakeattack::GuardWindow(target) >= 1))) {
         const AfterGuard after = SinceGuard(target);
@@ -3525,7 +3554,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             deflect = fakeattack::DeflectAtContact(target);
         }
     }
-    if ((windowBlock || deflect) && !guarded && mayGuard && window >= 1 && facing) {
+    if (!guardAi && (windowBlock || deflect) && !guarded && mayGuard && window >= 1 && facing) {
         guarded = byWindow = true;
         guard = {};
         guard.type = 7;  // his katana
@@ -3619,6 +3648,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // body (EnemyReactionGame.h; enemy_block_anim.txt).
         enemyreaction::OnGuarded(guard.owner ? guard.owner : target, jin, g_swing.number(),
                                  realmParry ? "kanashibari: bound"
+                                 : guardAi  ? "his own guard is up (enemy_guards.txt ai: no forced pose)"
                                             : enemyreaction::GuardSkip(deflect, gameReaction, mushin::Active()));
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         arbiter::NoteContact(9);
@@ -7418,12 +7448,17 @@ bool StartGameMove(gamemove::Kind kind, uintptr_t target) {
 void SetGuards(bool on, const std::string& text) {
     const enemyguard::Settings s = enemyguard::Parse(text);
     const float was = g_guardCutPower.exchange(s.cut);
-    if (g_guards.exchange(on) != on || was != s.cut) {
-        Log("guard: shields and weapons stop swings: %s; the guard cut asks power x%.2f%s "
-            "(enemy_guards.txt `cut`; a softer swing is stopped by his weapon, shield or guard "
-            "window)",
-            on ? "ON" : "off", s.cut, s.cut > 0.0f ? "" : " (0: every swing cuts through)");
+    const bool aiWas = g_guardAi.exchange(s.ai);
+    if (g_guards.exchange(on) != on || was != s.cut || aiWas != s.ai) {
+        Log("guard: shields and weapons stop swings: %s; %s; the guard cut asks power x%.2f%s "
+            "(enemy_guards.txt `cut`)",
+            on ? "ON" : "off",
+            s.ai ? "ai: only his raised guard (the game's guard window) stops the blade, where "
+                   "the blade meets his weapon or shield; no forced pose"
+                 : "his weapon, shield or guard window stops a swing",
+            s.cut, s.cut > 0.0f ? "" : " (0: every swing cuts through)");
     }
+    enemydefend::SetHoldWhileThreatened(on && s.ai);
 }
 
 void SetGuardBreak(bool on) {

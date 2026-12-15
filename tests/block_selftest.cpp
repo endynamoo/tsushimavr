@@ -713,6 +713,23 @@ void TestGuardCutWords() {
                                               Parse("cut -1").cut == enemyguard::kCutDefault);
     Check("guard cut: not a number kept", Parse("cut hard").cut == enemyguard::kCutDefault);
     Check("guard cut: CRLF and case", Parse("CUT 0.8\r\n").cut == 0.8f);
+    // The guard rework (`ai`, 2026-12-15).
+    Check("ai: off without the word", !Parse("").ai && !Parse("cut 1").ai);
+    Check("ai: the word, a firm swing cuts", Parse("ai\n").ai && Parse("ai\n").cut == enemyguard::kAiCutDefault);
+    Check("ai: its cut can be set", Parse("ai\ncut 1.4").cut == 1.4f && Parse("cut 0 ai").cut == 0.0f &&
+                                        Parse("AI\r\n").ai);
+    using enemyguard::AiUp;
+    using enemyguard::AiVerdict;
+    using enemyguard::DecideAi;
+    Check("ai up: open now", AiUp(1, ~0ull));
+    Check("ai up: a closed frame just after", AiUp(0, 100) && AiUp(2, enemyguard::kAiHoldMs));
+    Check("ai up: closed longer: down", !AiUp(0, enemyguard::kAiHoldMs + 1) && !AiUp(0, ~0ull));
+    Check("ai up: unknown: down", !AiUp(-1, 0));
+    Check("ai: his raised guard stops a soft swing", DecideAi(true, true, true, false) == AiVerdict::Stopped);
+    Check("ai: a firm swing cuts through", DecideAi(true, true, true, true) == AiVerdict::CutThrough);
+    Check("ai: his weapon outside a guard stops nothing", DecideAi(true, true, false, false) == AiVerdict::GuardDown);
+    Check("ai: a blade past his guard lands", DecideAi(true, false, true, false) == AiVerdict::Lands);
+    Check("ai: he cannot guard: lands", DecideAi(false, true, true, false) == AiVerdict::Lands);
 }
 
 void TestGuardEnds() {

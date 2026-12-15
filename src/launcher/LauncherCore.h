@@ -601,7 +601,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // off, probe, radius <cm>; Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6).
         L"head_view.txt",
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
-        L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
+        L"cutscene_hold.txt", L"dxbc_shaders.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
         L"enemy_block_anim.txt",  // a guarded swing plays his own block, on without it (EnemyReaction.h)
         L"kage_kill_anim.txt",  // Kage-Kubi's cut plays his own Kill reaction, off without it
@@ -938,6 +938,9 @@ inline const std::vector<Setting>& Settings() {
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
+        // The guard rework (2026-12-15; EnemyGuard.h, docs/ENEMY-DEFEND.md): `ai` makes the
+        // enemy's own raised guard stop the blade where the blade meets it; no forced pose.
+        {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "ai\n"},
         // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
         {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
