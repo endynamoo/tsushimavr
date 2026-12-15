@@ -383,8 +383,10 @@ void TestInherits() {
         if (IsLong(c.type) || IsShield(c.type)) {
             continue;  // TestPoles, TestBruteGear
         }
-        const Foreign f = Make(c.type, -20.0f, 86.0f);
+        const float high = c.minLength > 0.0f ? c.minLength : 86.0f;  // a box its row is for
+        const Foreign f = Make(c.type, -20.0f, high);
         Check("inherit: every row makes a def", f.ok && std::strcmp(f.def.name, c.name) == 0);
+        Check("inherit: its two-hand trait", f.def.steersWithBoth == c.twoHand);
         Check("inherit: both grips allowed", f.def.grips[0].allowed && f.def.grips[1].allowed);
         Check("inherit: an anchor from its handle", f.def.anchorCount == 1 &&
                                                      Near(f.def.anchors[0].from, f.def.spec.pommel, 1e-4f) &&
@@ -737,7 +739,95 @@ void TestHeldSide() {
           left.pommel == s.def.spec.pommel && left.tip == s.def.spec.tip && right.tip == s.def.spec.tip);
 }
 
+// 2026-12-15, the owner: "big brute swords are grabbed upside down when they should be in forward
+// grip. Reverse grip should be an option. And it was missing the 2-hand trait".
+void TestTraitsAndGrip() {
+    using tsv::enemyweapons::GripDefault;
+    using tsv::enemyweapons::ParseSwitch;
+    using tsv::weapon::GripWhy;
+    // The words.
+    Check("grip word: forward by default", ParseSwitch(true, "take").grip == GripDefault::Forward);
+    Check("grip word: reverse", ParseSwitch(true, "take grip reverse").grip == GripDefault::Reverse);
+    Check("grip word: auto", ParseSwitch(true, "take grip auto slide 2").grip == GripDefault::Auto &&
+                                 ParseSwitch(true, "take grip auto slide 2").slide == 2.0f);
+    Check("grip word: forward", ParseSwitch(true, "grip forward take").grip == GripDefault::Forward);
+    Check("grip word: a bad value leaves the next word", ParseSwitch(true, "grip slide 3 take").slide == 3.0f &&
+                                                             ParseSwitch(true, "grip slide 3 take").grip ==
+                                                                 GripDefault::Forward);
+    char text[600];
+    Check("grip word: described", tsv::enemyweapons::DescribeSwitch(ParseSwitch(true, "take grip reverse"), text,
+                                                                    sizeof(text)) > 0 &&
+                                      std::strstr(text, "grip reverse") != nullptr);
+    // The brutes' greatsword: type 49 at 135 cm (box -27..108, as logged 2026-12-14 15:09:40).
+    const Foreign great = Make(49, -27.0f, 108.0f);
+    Check("greatsword: its class", great.ok && std::strcmp(great.def.cls.name, kGreatswordClass.name) == 0 &&
+                                       std::strcmp(great.def.name, "an enemy's greatsword") == 0);
+    Check("greatsword: two-hand", great.def.steersWithBoth && ClassOf(49, 135.0f)->twoHand);
+    Check("greatsword: heavier than the katana and the elite sword",
+          great.def.spec.mass > Make(49, -14.0f, 77.0f).def.spec.mass && great.def.spec.mass > 1.5f);
+    Check("greatsword: its long handle", Near(great.def.handle.from, -27.0f, 1e-4f) && great.def.handle.to > 0.0f);
+    Check("greatsword: named by its length", std::strcmp(NameOf(49, 135.0f), "an enemy's greatsword") == 0 &&
+                                                 std::strcmp(NameOf(49, 91.0f), "an enemy's elite sword") == 0 &&
+                                                 std::strcmp(NameOf(49), "an enemy's elite sword") == 0);
+    // The 91 cm elite sword (07:53:23's): two-hand too, its own class name.
+    const Foreign elite = Make(49, -14.0f, 77.0f);
+    Check("elite sword: two-hand, a sword's class", elite.ok && elite.def.steersWithBoth &&
+                                                        std::strcmp(elite.def.cls.name, kForeignClass.name) == 0);
+    // A saber: one hand.
+    const Foreign saber = Make(9, -14.0f, 77.0f);
+    Check("saber: one-hand", saber.ok && !saber.def.steersWithBoth);
+    Check("katana: two-hand", Make(7, -20.0f, 86.0f).def.steersWithBoth);
+    // The audit: every pole and heavy two-handed, every shield one-handed.
+    for (const ClassSpec& c : kClasses) {
+        if (IsLong(c.type)) Check("audit: a pole or heavy is two-handed", c.twoHand);
+        if (IsShield(c.type)) Check("audit: a shield is one-handed", !c.twoHand);
+    }
+    // The grip: 07:53:23, a pull from 141 cm (never met) right after the tanto (reverse) in that
+    // hand: forward now, by default.
+    const TakeGrip pulled = ChooseGrip(great.def, GripDefault::Forward, -0.96f, false, false, Grip::Forward, true,
+                                       Grip::Reverse);
+    Check("grip: brute sword pulled after the tanto: forward", pulled.grip == Grip::Forward &&
+                                                                   pulled.why == GripWhy::NotMet);
+    const TakeGrip near = ChooseGrip(elite.def, GripDefault::Forward, 0.10f, true, false, Grip::Forward, true,
+                                     Grip::Reverse);
+    Check("grip: met across the handle: forward", near.grip == Grip::Forward && near.why == GripWhy::Across);
+    const TakeGrip sab = ChooseGrip(saber.def, GripDefault::Forward, 0.9f, true, false, Grip::Forward, false,
+                                    Grip::Forward);
+    Check("grip: a saber, forward", sab.grip == Grip::Forward);
+    // Reverse on request: the switch, or the grip snap (the hand clearly toward the pommel).
+    Check("grip: grip reverse: a pull comes reverse",
+          ChooseGrip(great.def, GripDefault::Reverse, 0.9f, false, false, Grip::Forward, false, Grip::Forward).grip ==
+              Grip::Reverse);
+    Check("grip: the snap still takes reverse",
+          ChooseGrip(saber.def, GripDefault::Forward, -0.9f, true, false, Grip::Forward, true, Grip::Forward).grip ==
+              Grip::Reverse);
+    Check("grip: and forward under grip reverse",
+          ChooseGrip(saber.def, GripDefault::Reverse, 0.9f, true, false, Grip::Reverse, true, Grip::Reverse).grip ==
+              Grip::Forward);
+    // This weapon's own last grip holds (the force pull keeps the last grip).
+    Check("grip: a pull keeps this weapon's own last grip",
+          ChooseGrip(saber.def, GripDefault::Forward, 0.9f, false, true, Grip::Reverse, true, Grip::Forward).grip ==
+              Grip::Reverse);
+    // grip auto: the old rule, the hand's last blade grip.
+    Check("grip: auto falls back on the hand's",
+          ChooseGrip(great.def, GripDefault::Auto, 0.9f, false, false, Grip::Forward, true, Grip::Reverse).grip ==
+              Grip::Reverse);
+    // A pole has one grip: forward whatever is asked.
+    Check("grip: a pole forward under grip reverse",
+          ChooseGrip(Make(16, -115.0f, 140.0f).def, GripDefault::Reverse, -0.9f, true, false, Grip::Reverse, true,
+                     Grip::Reverse)
+                  .grip == Grip::Forward);
+    // The forward grip from its own axes: its +Z along the grip's (the blade up from the thumb).
+    Check("grip: the forward pose keeps its +Z", Near(great.def.grips[0].pose[10], 1.0f, 1e-5f) &&
+                                                     Near(great.def.grips[1].pose[10], -1.0f, 1e-5f));
+    // The line.
+    Check("traits: described", DescribeTraits(great, text, sizeof(text)) > 0 && std::strstr(text, "TWO-HAND") &&
+                                   std::strstr(text, "greatsword"));
+    Check("traits: one-hand saber", DescribeTraits(saber, text, sizeof(text)) > 0 && std::strstr(text, "one-hand"));
+}
+
 int main() {
+    TestTraitsAndGrip();
     TestBruteGear();
     TestInherits();
     TestWords();
