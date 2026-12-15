@@ -2935,6 +2935,84 @@ verified: its counts go by the render flag at the time a job ran].
 3. If pop-in at a distance is left (objects or grass switching detail): `lod 1` for 20 s. If that
    ends it, the open lead above is the next fix.
 
+## ns-soft-shadows. Soft shadows that move with the headset (2026-12-15, `noise_hold=` gated, `ss_shadows=`; fix/ns-soft-shadows)
+
+The owner (2026-12-15 ~09:15, native stereo, FSR 4 per eye): "Building and environment soft
+shadows can move with the headset in different places: off distant mountains, at right angles on
+buildings, and at tips." **Not tried in the headset.**
+
+**The log of 08:56-09:17.** `B13 words: noise_hold=shadows` (the launcher's words since
+2026-12-14 write `noise_hold=1`), `held reads ~2000 shared, ~2000 sun's shadow mask` every 10 s
+while pairs run; `upscale: FSR ... each eye its own FSR context (upscale.txt fsr per_eye)`, `fsr per
+eye: the right eye's context made ... each eye its own history`. Sun cascades: `0 with a fit that
+differed from the left eye's` in every line, `shadow frame left`. The game's registry (read
+2026-12-15): AmbientOcclusionQuality 4 (HBAO+: the launcher's VR value took), ScreenSpaceShadows 3,
+AA 5 (FSR native AA). The SSAO's per-eye history lines (`own histories ... SSAO 1`) only say its
+readers are hooked; with HBAO+ that pass does not run.
+
+**Root cause, best evidence: `noise_hold` held with FSR per eye [log + static].** B13 says it
+outright: the held noise is for SMAA (no history); "with a temporal AA per eye ... leave the word
+out". The defaults of 2026-12-14 baked `noise_hold=1` in and switched the anti-aliasing to FSR per
+eye the same day. The held value is one fixed rotation of the soft shadows' samples (the sun's
+mask `+0x6501BF`, constants +0x220) and of the shadow filter's and the lighting's (`+0x638820`)
+for every pixel: the dither is fixed to the screen. FSR carries its history in the world by the
+motion vectors, and the game counts on the rotation turning every frame so that history averages
+it into a smooth penumbra. Held, each new frame adds the same screen-fixed grain; where FSR throws
+its history away (depth edges: a ridge against the sky, a building's corner, the tips of leaves and
+roofs; and the wide penumbrae of a distant mountain's shadow) only that grain is left, and it stays
+on the screen while the world turns: soft shadows that move with the head, at exactly those places.
+
+**The fix:** `noise_hold=1` / `shadows` / `all` now hold only while no eye keeps a temporal
+history of its own: with FSR per eye (`SetPerEyeUpscale`, the twin made) the game's own turning
+sequence runs. With SMAA they hold as before. `noise_hold=always` (and `always_all`) is the old
+hold whatever the anti-aliasing: the A/B. The launcher's words are unchanged (`noise_hold=1`), so
+the owner's file needs no edit.
+
+**The other candidate: the game's screen-space shadows [static].** ScreenSpaceShadows (registered
+at `+0x460F6E`, field 0x98) is read through the graphics settings `+0x1A07108` by `+0x4D4E90`
+(`[+0x1A4] != 0`). `+0x64CC00` asks it (and two engine bytes); its only caller, the render step
+`+0x611340`, then calls the pass `+0x652010` or clears its target (pool texture 0x1F) to white,
+the game's own Off. The pass takes the sun's direction (`[+0x33C8BA0]+0x150`) times the main
+camera's relative view-projection `+0x430`, a screen-space light position, and builds up to four
+compute dispatches that march the render's own depth toward it (a dispatch list of 64 or 256
+wide waves): per pixel, no history and no frame noise. So it is per eye already (each render's
+camera and depth; with `eye_frustum=0` the relative VP is even the same matrix in both), but it
+is screen-space by nature: an occluder off one eye's screen or hidden behind an edge casts nothing,
+so at depth edges the two eyes' contact shadows differ and slide as the head moves. Nothing to
+make per eye; `ss_shadows=0` drops it while pairs run (the check's answer made "no" at
+`+0x611361`, so the game takes its own Off path; the sun's maps still shadow everything). Last
+resort only, if the A/B shows it.
+
+**The AO [static, B13-cut].** HBAO+ (`+0x60C0E0`) is given the main camera and reads the render's
+own depth; no history: not a suspect. **The sun's tile cache** (view kind 3, the shadows beyond the
+cascades: the distant mountains) refreshes one tile per render, the eyes in turn (B13-shared-
+shadows): `tile_left=1` (built, never tried) is the third A/B word for "off distant mountains".
+
+**Log:** at start `sync stereo: ns-soft-shadows places: the screen-space shadows (...) found and
+hooked ...` and `ns-soft-shadows: the game's settings at start: AmbientOcclusionQuality 4 (HBAO+
+(no history)), ScreenSpaceShadows 3 (drawn in each render, no history) ...`; when FSR per eye
+starts `ns-soft-shadows: FSR per eye on: noise_hold=shadows leaves the soft shadows' noise to the
+game now ...`; at each change `B13 words: noise_hold=shadows (...; FSR per eye runs now: NOT held
+...)` and `ns-soft-shadows words: ss_shadows=N (...)`; every 10 s `B13 10 s: noise_hold=...: held
+reads 0 shared, 0 sun's shadow mask, 0 fog; ... as the game's (FSR per eye) N` (N large), and with
+`ss_shadows=0` `ns-soft-shadows 10 s: ss_shadows=0: the screen-space shadows dropped in N renders`.
+
+`stereo_artifacts_selftest`: the words (`always`, `always_all`, `ss_shadows`), `HoldNow`, the
+check's answer, the AO names, and the screen-space shadows' places on the pinned exe (each of
+eight bytes changed: refused).
+
+### Headset test (a sunny village, 3 minutes)
+
+Stand near a building with a sharp corner, a distant mountain ridge in view; turn the head slowly
+left and right.
+1. As installed (`noise_hold=1`, now not held with FSR per eye): do the soft edges at the corner,
+   the ridge and the roof tips stay put in the world?
+2. Add `noise_hold=always` live (the old hold): do they move with the head again? Back to
+   `noise_hold=1`.
+3. If edges still slide at corners/tips: add `ss_shadows=0` live: gone? (the contact shadows then
+   come from the sun's maps only.)
+4. If only the distant mountain's shadow still moves: add `tile_left=1`.
+
 ## Sources
 
 - UEVR documentation, rendering methods: https://docs.uevr.io/ (moved from

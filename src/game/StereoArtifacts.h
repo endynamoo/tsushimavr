@@ -12,6 +12,11 @@
 //                        still dither instead of a new pattern every tick)
 //   noise_hold=all       the same, and the volumetric fog's too
 //   noise_hold=0         the game's own sequence (the default)
+//                        (fix/ns-soft-shadows: `shadows` and `all` hold only while the eyes keep no
+//                        temporal history of their own; with FSR per eye the game's sequence runs.
+//                        noise_hold=always / always_all hold whatever the anti-aliasing, as before)
+//   ss_shadows=0         the game's screen-space shadows (+0x652010) are not drawn while pairs run
+//                        (its own "Off" path: the target cleared to white); 1, the default: the game's
 //   fog_still=1          the volumetric fog draws without its history while pairs run
 //   particle_camera=1    the second render runs only the particles' camera (+0x74F2F0) in place
 //                        of the whole particle step (wins over particles=1, which hung)
@@ -35,13 +40,23 @@ inline const char* NoiseHoldName(NoiseHold h) {
 
 struct Words {
     NoiseHold noiseHold = NoiseHold::Game;
+    bool noiseAlways = false;  // noise_hold=always / always_all: held even with FSR per eye
     bool fogStill = false;  // fog_still=1
     bool particleCamera = false;  // particle_camera=1
+    bool ssShadows = true;  // ss_shadows=0 drops the game's screen-space shadows while pairs run
 };
 
 inline bool SameWords(const Words& a, const Words& b) {
-    return a.noiseHold == b.noiseHold && a.fogStill == b.fogStill &&
-           a.particleCamera == b.particleCamera;
+    return a.noiseHold == b.noiseHold && a.noiseAlways == b.noiseAlways &&
+           a.fogStill == b.fogStill && a.particleCamera == b.particleCamera &&
+           a.ssShadows == b.ssShadows;
+}
+
+// The word's name as written (`always` and `always_all` with noiseAlways).
+inline const char* NoiseHoldWord(NoiseHold h, bool always) {
+    if (h == NoiseHold::Game) return "0";
+    if (always) return h == NoiseHold::All ? "always_all" : "always";
+    return NoiseHoldName(h);
 }
 
 // "1", "on", "yes" turn a word on; "0", "off", "no" off; anything else leaves it as it was.
@@ -76,15 +91,26 @@ inline Words ParseWords(bool there, const std::string& text) {
                 if (key == "noise_hold") {
                     if (value == "1" || value == "yes" || value == "shadows") {
                         w.noiseHold = NoiseHold::Shadows;
+                        w.noiseAlways = false;
                     } else if (value == "all") {
                         w.noiseHold = NoiseHold::All;
+                        w.noiseAlways = false;
+                    } else if (value == "always") {
+                        w.noiseHold = NoiseHold::Shadows;
+                        w.noiseAlways = true;
+                    } else if (value == "always_all") {
+                        w.noiseHold = NoiseHold::All;
+                        w.noiseAlways = true;
                     } else if (value == "0" || value == "no" || value == "game") {
                         w.noiseHold = NoiseHold::Game;
+                        w.noiseAlways = false;
                     }
                 } else if (key == "fog_still") {
                     WordValue(value, &w.fogStill);
                 } else if (key == "particle_camera") {
                     WordValue(value, &w.particleCamera);
+                } else if (key == "ss_shadows") {
+                    WordValue(value, &w.ssShadows);
                 }
             }
         }
@@ -148,6 +174,21 @@ inline constexpr uint32_t kNoiseHookAfterLoad = 6;  // the hook: the `mov eax, i
 // Whether a site is held with this word.
 inline bool Holds(NoiseHold h, const NoiseSite& s) {
     return h == NoiseHold::All || (h == NoiseHold::Shadows && !s.fog);
+}
+
+// fix/ns-soft-shadows (the owner, 2026-12-15, FSR 4 per eye: "building and environment soft
+// shadows can move with the headset ... off distant mountains, at right angles on buildings, and
+// at tips"). The held value is one fixed rotation of the soft shadows' samples for every pixel,
+// so the dither is fixed to the screen. With SMAA (no history) that is a still grain. With a
+// temporal AA per eye (FSR per eye, each eye its own history since 2026-12-14) the game counts on
+// the rotation turning every frame: the history, carried in the world by the motion vectors,
+// averages the turning pattern into a smooth penumbra. Held, every new frame adds the same
+// screen-fixed pattern, and where the history is thrown away (a depth edge: a ridge against the
+// sky, a building's corner, the tips of leaves and roofs) only that screen-fixed grain is left:
+// soft edges that move with the head. So the plain word holds only while the eyes keep no
+// temporal history of their own; `always` keeps the old hold for the A/B.
+inline bool HoldNow(NoiseHold h, bool always, bool perEyeTemporal) {
+    return h != NoiseHold::Game && (always || !perEyeTemporal);
 }
 
 // The value held: one fixed point of the sequence (x = frac(77 * 0.618034) = 0.5886), away from
@@ -253,11 +294,74 @@ bool CheckParticleCamera(Fetch&& fetch) {
            Matches(fetch(kParticleStep + 0x2E, 3), "48 8B F9");  // mov rdi, rcx: the system kept
 }
 
+// --- 4. The game's screen-space shadows (ss_shadows=0) [static, build v1053.9.1110.1020] --------
+// fix/ns-soft-shadows. The ScreenSpaceShadows setting (registered at +0x460F6E) is read through the
+// graphics settings object +0x1A07108 by +0x4D4E90 (`cmp [rcx+0x1A4], 0; setne al`). +0x64CC00
+// asks it (and two engine bytes) whether the pass runs; its only caller, the render step +0x611340,
+// then either calls +0x652010 (the pass: the sun's direction from +0x33C8BA0 times the main
+// camera's relative view-projection +0x430, a screen-space light position, then up to four
+// compute dispatches that march the render's own depth toward it: per pixel, no history, no frame
+// noise) or, when it says no, clears its target (the pool's texture 0x1F) to white, the game's own
+// "Off". Each render reads its own depth and camera, so the two eyes' results are each correct for
+// their own view, but they are screen-space: an occluder off one eye's screen or behind an edge
+// casts nothing there, and at depth edges (ridges, corners, tips) the eyes disagree and the
+// shadows slide as the head moves. ss_shadows=0 is the last resort: while pairs run, the check's
+// answer (al after the call, at +0x611361) is made "no", so the game takes its own "Off" path.
+inline constexpr uint32_t kSsCheck = 0x64CC00;
+inline constexpr uint32_t kSsCheckCall = 0x61135C;     // call +0x64CC00 in +0x611340
+inline constexpr uint32_t kSsAfterCheck = 0x611361;    // mov rdx, rdi; test al, al: the hook
+inline constexpr uint32_t kSsPass = 0x652010;
+inline constexpr uint32_t kSsPassCall = 0x61137D;      // call +0x652010
+inline constexpr uint32_t kSsGetter = 0x4D4E90;
+inline constexpr uint32_t kGraphicsSettings = 0x1A07108;
+// mov rdi, rcx; call +0x64CC00; mov rdx, rdi; test al, al; je +0x1C
+inline constexpr const char* kSsCallerPattern = "48 8B F9 E8 ?? ?? ?? ?? 48 8B D7 84 C0 74 1C";
+// the check's last test: lea rcx, [settings]; call +0x4D4E90; test al, al
+inline constexpr uint32_t kSsCheckSettings = 0x64CC1D;
+inline constexpr const char* kSsCheckSettingsPattern = "48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 84 C0";
+// cmp dword ptr [rcx+0x1A4], 0; setne al; ret
+inline constexpr const char* kSsGetterPattern = "83 B9 A4 01 00 00 00 0F 95 C0 C3";
+// The "Off" path's target: mov r8, rdi; lea rcx, [pool]; mov edx, 0x1F
+inline constexpr uint32_t kSsOffTarget = 0x6113E2;
+inline constexpr const char* kSsOffTargetPattern = "4C 8B C7 48 8D 0D ?? ?? ?? ?? BA 1F 00 00 00";
+
+template <typename Fetch>
+bool CheckSsShadows(Fetch&& fetch) {
+    return Matches(fetch(kSsCheckCall - 3, PatternSize(kSsCallerPattern)), kSsCallerPattern) &&
+           RelTarget(kSsCheckCall, 1, 5, fetch) == kSsCheck &&
+           kSsCheckCall + 5 == kSsAfterCheck &&
+           Matches(fetch(kSsPassCall, 1), "E8") && RelTarget(kSsPassCall, 1, 5, fetch) == kSsPass &&
+           Matches(fetch(kSsCheckSettings, PatternSize(kSsCheckSettingsPattern)),
+                   kSsCheckSettingsPattern) &&
+           RelTarget(kSsCheckSettings, 3, 7, fetch) == kGraphicsSettings &&
+           RelTarget(kSsCheckSettings + 7, 1, 5, fetch) == kSsGetter &&
+           Matches(fetch(kSsGetter, PatternSize(kSsGetterPattern)), kSsGetterPattern) &&
+           Matches(fetch(kSsOffTarget, PatternSize(kSsOffTargetPattern)), kSsOffTargetPattern);
+}
+
+// The check's answer after the hook: "no" (al = 0) only while the word drops the pass and pairs
+// run; the rest of rax as it was.
+inline uint64_t SsAnswer(uint64_t rax, bool ssShadows, bool pairs) {
+    return ssShadows || !pairs ? rax : rax & ~uint64_t{0xFF};
+}
+
+// The game's AmbientOcclusionQuality and ScreenSpaceShadows (its registry values), for the log.
+inline const char* AoName(uint32_t v) {
+    switch (v) {
+        case 0: return "none";
+        case 1: case 2: return "SSAO (a history of its own per eye with history_eyes=1)";
+        case 3: return "XeGTAO (no history)";
+        case 4: return "HBAO+ (no history)";
+        default: return "unknown";
+    }
+}
+
 // Every place of this workstream found or not (the selftest's and the log's).
 struct Places {
     bool noise = false;
     bool fogStamp = false;
     bool particleCamera = false;
+    bool ssShadows = false;
 };
 
 template <typename Fetch>
@@ -266,6 +370,7 @@ Places CheckPlaces(Fetch&& fetch) {
     p.noise = CheckNoise(fetch);
     p.fogStamp = CheckFogStamp(fetch);
     p.particleCamera = CheckParticleCamera(fetch);
+    p.ssShadows = CheckSsShadows(fetch);
     return p;
 }
 

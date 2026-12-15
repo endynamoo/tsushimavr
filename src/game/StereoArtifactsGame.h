@@ -28,6 +28,10 @@ void AfterSecond(uint32_t counter);
 // the particle step with particle_camera=1, else 0.
 uintptr_t ParticleCameraFn();
 
+// fix/ns-soft-shadows: FSR per eye runs (each eye its own temporal history) or not
+// (SyncStereoGame.cpp SetPerEyeUpscale): noise_hold=shadows|all hold only while it does not.
+void SetPerEyeTemporal(bool on);
+
 // The 10 s line (with B11's), only while a word is on.
 void Log10s();
 
