@@ -107,7 +107,14 @@ inline const std::vector<Default>& All() {
         {L"fake_attack.txt", ""},
         {L"fake_guard.txt", ""},
         {L"fake_events.txt", ""},
-        {L"enemy_dodge.txt", "1 1200 0\n"},
+        // The owner, 2026-12-15: "make enemies dodge/block you 33% more": the chance is already
+        // 1 a swing, so each enemy's cooldown 1200 -> 900 ms (a third more dodges).
+        {L"enemy_dodge.txt", "1 900 0\n"},
+        // The owner, 2026-12-15: "I can hit enemies too easily": his weapon and shield stop a
+        // soft swing, a firm one (power x1) cuts through (EnemyGuard.h), and stopped swings
+        // wear his guard down (guard_break.txt).
+        {L"enemy_guards.txt", "cut 1.0\n"},
+        {L"guard_break.txt", ""},
         {L"enemy_weapons.txt", "take\n"},
         // The back slot for a taken enemy weapon (BackSlot.h, 2026-12-14). Empty: as it ships.
         {L"back_slot.txt", ""},
@@ -124,7 +131,9 @@ inline const std::vector<Default>& All() {
         // the log said "kage_kubi.txt not there ... off"). Empty: on, with its defaults.
         {L"kage_kubi.txt", ""},
         {L"vr_bow.txt", ""},
-        {L"more_attackers.txt", "8 8 0 1 8 3 6 4\n"},
+        // The owner, 2026-12-15: "attack you 33% more concurrently": at once 6 -> 8, the melee
+        // budget and the crowd 8 -> 11.
+        {L"more_attackers.txt", "11 8 0 1 11 3 8 4\n"},
         // Spawns: the mod's own numbers (MoreEnemies.h, the same with an empty file).
         // The tested "triple everything" (MoreEnemies.h kShippedText): the war scale was rolled
         // back for 0.2 (fix/crash-2025) and its text is read as this one.

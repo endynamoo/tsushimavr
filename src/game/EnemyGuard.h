@@ -6,8 +6,11 @@
 // A weapon guards by the player's own rule, the other way round: it is near the blade, and
 // not more than 45 degrees from a right angle to the swing. The difficulty does not matter.
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <string>
 
 #include "game/BladeBlock.h"
 #include "game/WeaponTypes.h"
@@ -105,6 +108,51 @@ inline bool FromFront(const float forward[3], const float place[3], const float 
     }
     const float cosine = (fx * dx + fy * dy) / (f * d);
     return cosine >= std::cos(most * 3.14159265f / 180.0f);
+}
+
+// --- enemy_guards.txt's words (2026-12-15) ---------------------------------------------------
+//
+// The owner, 2026-12-15 (headset): "I can hit enemies too easily". The log: every one of 25
+// swings that met an enemy landed; enemy_guards.txt was absent (his weapon and shield stopped
+// nothing), and the guard cut (no_guard_cut.txt absent) cut through them anyway. Now the mod
+// ships enemy_guards.txt, and the guard cut asks a firm swing: a swing of `cut` power or more
+// (DamagePower.h: x1 is a cut at 2500 cm/s of the blade, two hands and the heavy swing lift it)
+// cuts through his weapon or shield; a softer one is stopped (sparks, recoil, no damage, and
+// with guard_break.txt it wears his guard down). `cut 0`: every swing cuts through, as before.
+// Mushin's focus always cuts through (Mushin.h DecideGuard); no_guard_cut.txt: none does.
+inline constexpr float kCutDefault = 1.0f;
+inline constexpr float kCutMost = 3.0f;
+
+struct Settings {
+    float cut = kCutDefault;  // the power that cuts through a guard; 0: any swing
+    bool operator==(const Settings& o) const { return cut == o.cut; }
+};
+
+// Words on any line: "cut <power>" (0 to 3). Anything else is left alone (the file's presence is
+// the switch, SwitchOn).
+inline Settings Parse(const std::string& text) {
+    Settings s;
+    std::string words[16];
+    int count = 0;
+    std::string word;
+    for (size_t i = 0; i <= text.size() && count < 16; ++i) {
+        const char ch = i < text.size() ? text[i] : ' ';
+        if (std::isspace(static_cast<unsigned char>(ch)) || ch == ',' || ch == '=') {
+            if (!word.empty()) {
+                words[count++] = word;
+                word.clear();
+            }
+        } else {
+            word += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+    }
+    for (int i = 0; i + 1 < count; ++i) {
+        if (words[i] != "cut") continue;
+        char* end = nullptr;
+        const float v = std::strtof(words[i + 1].c_str(), &end);
+        if (end && *end == '\0' && std::isfinite(v) && v >= 0.0f && v <= kCutMost) s.cut = v;
+    }
+    return s;
 }
 
 }  // namespace tsv::enemyguard

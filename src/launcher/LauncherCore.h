@@ -598,7 +598,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // off, probe, radius <cm>; Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6).
         L"head_view.txt",
         L"camera_reset.txt", L"camera_target.txt", L"camera_yaw.txt",
-        L"cutscene_hold.txt", L"dxbc_shaders.txt", L"enemy_guards.txt", L"finisher_old_feel.txt",
+        L"cutscene_hold.txt", L"dxbc_shaders.txt", L"finisher_old_feel.txt",
         L"enemy_defend.txt",  // real hits count toward enemies defending, on without it (EnemyDefend.h)
         L"enemy_block_anim.txt",  // a guarded swing plays his own block, on without it (EnemyReaction.h)
         L"kage_kill_anim.txt",  // Kage-Kubi's cut plays his own Kill reaction, off without it
@@ -629,7 +629,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // `notices stamp` (the default) keeps the game's item, unlock and tutorial notices off the
         // HUD at their source; `notices keep|probe`, `stamp <kind>`, `show <kind>`.
         L"items.txt",
-        L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt", L"guard_break.txt",
+        L"first_person.txt", L"first_person_cameras.txt", L"focus_game.txt",
         L"guard_react.txt", L"guard_window_block.txt", L"hand_mount.txt", L"hand_mount_capture.txt",
         L"hit_kind.txt", L"hit_tag.txt", L"horse_call.txt", L"horse_gaze_steer.txt",
         L"legacy_camera_hooks.txt", L"neck_offset.txt", L"no_horse_hold.txt", L"no_horse_straight.txt",
@@ -888,7 +888,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"recoil.txt", Kind::On, L"Blocks push the blade and hand back by the enemy's weapon", 0, {}, {}, {}, Rule::None, true, true},
         // Owner, 2026-12-03: six melee enemies may swing at once (the game's cap is 1), and the
         // third number (archers with melee) stays off: an arrow wave holds every melee enemy back.
-        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "8 8 0 1 8 3 6 4\n"},
+        // Owner, 2026-12-15: "attack you 33% more concurrently": at once 6 -> 8, the melee
+        // budget 8 -> 11 and the crowd 8 -> 11 (x1.33, so the wave has the attackers for it).
+        {Tab::Combat, L"more_attackers.txt", Kind::On, L"More enemies attack at once (up to 8 swinging together, melee budget 11, up to 6 archers)", 0, {}, {}, {}, Rule::None, false, true, "11 8 0 1 11 3 8 4\n"},
         {Tab::Combat, L"more_enemies.txt", Kind::On, L"More enemies in the open world, groups tripled", 0, {}, {}, {}, Rule::None, false, true},
         // On by default (the owner's rule of 2026-12-03); not headset-tested yet
         // (docs/INTRO-HORDE.md). The owner's call for the intro's beach (2026-12-04): more
@@ -922,6 +924,12 @@ inline const std::vector<Setting>& Settings() {
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
+        // The owner, 2026-12-15: "I can hit enemies too easily" (every swing that met an enemy
+        // landed: neither file was there). His weapon and shield stop a soft swing; a firm one
+        // (`cut`, power x1: 2500 cm/s) cuts through (EnemyGuard.h); stopped swings wear his
+        // guard down until it breaks.
+        {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies' weapons and shields stop soft swings (sparks, no damage); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "cut 1.0\n"},
+        {Tab::Combat, L"guard_break.txt", Kind::On, L"Swings an enemy's guard stops wear it down, until it breaks", 0, {}, {}, {}, Rule::None, false, true},
         // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
         {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
@@ -930,7 +938,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"fake_attack.txt", Kind::On, L"Enemies react to VR swings as to Jin's own attacks", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_guard.txt", Kind::On, L"Enemies take VR swings in their paired reactions (guard, stagger)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_events.txt", Kind::On, L"Enemies answer the end of each VR swing (they may raise their guard)", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0)", 0, {}, {}, {}, Rule::None, true, true, "1 1200 0\n"},
+        {Tab::Combat, L"enemy_dodge.txt", Kind::On, L"Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0)", 0, {}, {}, {}, Rule::None, true, true, "1 900 0\n"},
         {Tab::Combat, L"window_sparks.txt", Kind::On, L"Sparks in the game's window too (for recordings)", 0, {}, {}, {}, Rule::None, true, false},
         // The owner's view (2026-12-03, the alpha's settings are the owner's own): the head
         // anchor's fallback (where the view goes from the game's chase camera when Jin cannot
