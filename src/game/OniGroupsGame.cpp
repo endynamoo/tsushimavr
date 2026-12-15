@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "game/AnimalKind.h"
 #include "game/IntroHorde.h"
+#include "game/LegendsBridgeGame.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniAbilitiesGame.h"
 #include "game/OniMasksGame.h"
@@ -696,6 +697,7 @@ void Summary(uint64_t now) {
 
 void Install(bool rosterHooksReady) {
     const uintptr_t base = Base();
+    legendsbridge::Install(base);  // find-only (oni.txt `bridge_probe` turns its log on)
     bool ok = rosterHooksReady && Matches(kSpawnCodeAt, kSpawnCode, sizeof(kSpawnCode));
     if (ok) {
         g_spawnBefore = safetyhook::create_mid(reinterpret_cast<void*>(base + kSpawnBeforeAt), TSV_PERF_MID(OnSpawnBefore, "OniGroupsGame: OnSpawnBefore"));
@@ -956,6 +958,7 @@ void Tick(const float eye[3], float yaw, bool playing) {
         g_now = g_settings;
         g_banned = 0;
     }
+    legendsbridge::Tick(playing && g_now.bridgeProbe, GetTickCount64());  // oni.txt `bridge_probe`
     bool callers = false;  // a caller's groups (the fortress's) live on with oni.txt off
     g_groups.ForEach([&](Group& g) { callers = callers || g.adopted; });
     if ((!g_now.on && !callers) || !playing || !spawnsys::Ready() ||

@@ -108,6 +108,7 @@ struct Settings {
     bool masks = true;      // the Legends Oni masks on the fighters given the Oni rules (OniMasks.h)
     bool test = false;      // `test`: adopt only (standing rosters near Jin), no far systemic claims
     bool abilities = true;  // the Legends Oni's abilities (OniAbilities.h): the archers' mortar, the shieldmen's molotov
+    bool bridgeProbe = false;  // `bridge_probe` (development): the Legends bridge's find-only log (LegendsBridge.h)
 };
 
 inline Settings Defaults() {
@@ -120,7 +121,7 @@ inline bool Same(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.groups != b.groups || a.size != b.size || a.everyMs != b.everyMs ||
         a.nearM != b.nearM || a.farM != b.farM || a.kindCount != b.kindCount ||
         a.genuine != b.genuine || a.adoptM != b.adoptM || a.masks != b.masks || a.test != b.test ||
-        a.abilities != b.abilities) {
+        a.abilities != b.abilities || a.bridgeProbe != b.bridgeProbe) {
         return false;
     }
     for (int i = 0; i < a.kindCount; ++i) {
@@ -214,6 +215,8 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
                 s.abilities = v != 0.0;
                 ++i;
             }
+        } else if (std::strcmp(w, "bridge_probe") == 0) {
+            s.bridgeProbe = true;
         } else if (std::strcmp(w, "adopt") == 0 && num) {
             s.adoptM = static_cast<float>(detail::Clamp(v, 0, kMostAdoptM));
             ++i;
