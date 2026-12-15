@@ -107,6 +107,7 @@ struct Settings {
     float adoptM = 0.0f;    // claim a standing hostile roster within this of Jin (0: none)
     bool masks = true;      // the Legends Oni masks on the fighters given the Oni rules (OniMasks.h)
     bool test = false;      // `test`: adopt only (standing rosters near Jin), no far systemic claims
+    bool abilities = true;  // the Legends Oni's abilities (OniAbilities.h): the archers' mortar, the shieldmen's molotov
 };
 
 inline Settings Defaults() {
@@ -118,7 +119,8 @@ inline Settings Defaults() {
 inline bool Same(const Settings& a, const Settings& b) {
     if (a.on != b.on || a.groups != b.groups || a.size != b.size || a.everyMs != b.everyMs ||
         a.nearM != b.nearM || a.farM != b.farM || a.kindCount != b.kindCount ||
-        a.genuine != b.genuine || a.adoptM != b.adoptM || a.masks != b.masks || a.test != b.test) {
+        a.genuine != b.genuine || a.adoptM != b.adoptM || a.masks != b.masks || a.test != b.test ||
+        a.abilities != b.abilities) {
         return false;
     }
     for (int i = 0; i < a.kindCount; ++i) {
@@ -204,6 +206,12 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
             s.masks = true;
             if (num) {
                 s.masks = v != 0.0;
+                ++i;
+            }
+        } else if (std::strcmp(w, "abilities") == 0) {
+            s.abilities = true;
+            if (num) {
+                s.abilities = v != 0.0;
                 ++i;
             }
         } else if (std::strcmp(w, "adopt") == 0 && num) {
@@ -457,6 +465,7 @@ struct Group {
     uint64_t lastMakeMs = 0;
     float at[3] = {};         // the pools' spawn place (0 0 0 not known)
     float distM = -1.0f;      // from Jin then
+    float nearestM = -1.0f;   // the nearest Jin came to `at` while it had no person (why none: far?)
     // The roster's entries and the Oni kind each was given (an index into the settings' kinds).
     int entries = 0;
     int8_t kindOf[kMostEntries] = {};

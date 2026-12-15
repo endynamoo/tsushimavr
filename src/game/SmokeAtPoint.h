@@ -58,6 +58,13 @@ inline constexpr char kSpawnPattern[] =
     "8B D8 48 85 C0 74 ?? 48 8B 10 48 8B C8 FF 52 20 83 C0 E3 83 F8 04";
 inline constexpr size_t kSpawnSize = 202;
 inline constexpr size_t kSpawnMostKind = 33;  // cmp ecx, imm8: the last kind it takes (30)
+// 2026-12-15 (feat/legends-oni-real, static): the spawn's two lea: +0x2B the kind -> slot table
+// (31 int32: OniArrowMortar 0xF, OniShieldMolotov 0x2E, -1 none), +0x35 the game's global object
+// slots (60 counted pointers at +0x33C88E0, read by +0x659010; a script native fills them,
+// +0xCF2DC0 -> +0x659130). An empty slot: the spawn makes nothing (its template not loaded).
+inline constexpr size_t kSpawnKindSlotsLea = 43;  // 48 8D 0D disp32: the kind -> slot table
+inline constexpr size_t kSpawnSlotsLea = 53;      // 48 8D 0D disp32: the global object slots
+inline constexpr int kMostSlot = 0x3B;
 
 // PRIME's native: lea rdx, [rcx+disp32] (the trigger), movss xmm3, [rax]; jmp the fuse.
 inline constexpr uint32_t kPrimeNative = 0xCE6880;
@@ -130,6 +137,8 @@ struct Found {
     uint32_t primeAt = 0;   // the fuse
     uint32_t triggerAt = 0; // the bomb's trigger time (0x7B0)
     uint32_t clockAt = 0;   // the game's clock (+0x149EDF4)
+    uint32_t kindSlotsAt = 0;  // the kind -> slot table (+0x1274C00), 0 not read
+    uint32_t slotsAt = 0;      // the global object slots (+0x33C88E0), 0 not read
 };
 
 inline int32_t Int32At(const uint8_t* p) {
@@ -168,6 +177,8 @@ Found Follow(uint32_t spawnAt, uint32_t nativeAt, Fetch&& fetch) {
         f.spawn = true;
         f.spawnAt = spawnAt;
         f.mostKind = spawn[kSpawnMostKind];
+        f.kindSlotsAt = Target(spawnAt + kSpawnKindSlotsLea, spawn + kSpawnKindSlotsLea, 3, 7);
+        f.slotsAt = Target(spawnAt + kSpawnSlotsLea, spawn + kSpawnSlotsLea, 3, 7);
     }
     const uint8_t* native = fetch(nativeAt, kPrimeNativeSize);
     if (!Matches(native, kPrimeNativePattern, kPrimeNativeSize)) {

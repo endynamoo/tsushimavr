@@ -487,6 +487,12 @@ void TestOniRules() {
         Check("masks: `masks 0` is the game's look", !oni::Parse(true, "masks 0\nsize 3\n", &badMasks).masks &&
                                                          badMasks == 0 && oni::Parse(true, "masks 0\nsize 3\n").size == 3);
         Check("masks: `masks 1`", oni::Parse(true, "masks 1\n").masks);
+        int badAbilities = -1;
+        Check("abilities: on with no word", oni::Parse(true, "groups 2\n").abilities &&
+                                                oni::ParseFile(true, oni::kShippedText).abilities);
+        Check("abilities: `abilities 0`", !oni::Parse(true, "abilities 0\nsize 3\n", &badAbilities).abilities &&
+                                              badAbilities == 0);
+        Check("abilities: a change", !oni::Same(oni::Parse(true, "abilities 0"), oni::Parse(true, "abilities")));
     }
     s = oni::Parse(true, "kind a kind b kind c kind d kind e kind f");
     s.kindCount = 0;

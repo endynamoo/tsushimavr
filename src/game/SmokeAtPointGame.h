@@ -40,6 +40,10 @@ struct ThrowAsk {
     float least = 1400.0f;       // cm/s it leaves at, at least (TorsoGadgets.h ThrowSpeed)
     float groundZ = 0.0f;        // Jin's feet (cm): a bomb's backstop fuse is where it lands
     uintptr_t thrower = 0;       // Jin (CHero): its owner, and his KunaiDamage
+    // 2026-12-15 (the Oni's abilities, OniAbilities.h): another thrower (an Oni) aims its own.
+    float exactSpeed = 0.0f;     // > 0: launched at exactly this (cm/s; a lob solved for its target)
+    float bulletDamage = -1.0f;  // an arrow's hit when its template sets none: < 0 Jin's KunaiDamage
+    const char* label = nullptr; // the log's (Watch): "gadget throw" when not given
 };
 
 struct ThrowMade {
@@ -62,6 +66,11 @@ struct ThrowMade {
 // The game's thread (the camera update): makes `ask.ammo` at the hand, Jin its owner, the
 // kunai's damage his, and launches it along the hand. Logged by the caller; failures say why.
 ThrowMade Throw(const ThrowAsk& ask);
+
+// Whether the spawn can make ammo `ammo` now: 1 its template is loaded (the game's global object
+// slot the spawn reads holds one), 0 not (the spawn would make nothing), -1 not known (the spawn
+// not found, or a kind with no slot). Read only, any thread.
+int TemplateLoaded(int ammo);
 
 // The ammo Throw is launching now (its launch passes the mod's launch hook: leave it), or 0.
 uintptr_t Launching();
