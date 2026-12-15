@@ -739,6 +739,23 @@ void TestBetaTable() {
     Check("migrate: the player's own text is kept", hs::Migrated(own, &migrated) == own && !migrated);
     Check("migrate: the beta's is kept", hs::Migrated(hs::kBetaTable, &migrated) == hs::kBetaTable && !migrated);
     Check("migrate: empty is kept", hs::Migrated("", &migrated).empty() && !migrated);
+    {
+        // 2026-12-15: the seven spells as shipped with the player's menutap 0.2 (the owner's file):
+        // today's spells, the player's settings kept.
+        std::string tuned = hs::kBetaSeven;
+        tuned.replace(tuned.find("menutap 1"), 9, "menutap 0.2");
+        const std::string got = hs::Migrated(tuned, &migrated);
+        const hs::Config c = hs::Parse(true, got);
+        Check("migrate: tuned seven gets the secret, keeps menutap 0.2",
+              migrated && c.spells.size() == 8 && c.spells[7].id == "kanashibari" && Near(c.menuTap, 0.2f, 1e-4f) &&
+                  c.badLines == 0 && c.probe);
+        std::string own2 = tuned + "spell mine L+90R+90 R+90\n";
+        Check("migrate: a tuned table with the player's own spell is kept", hs::Migrated(own2, &migrated) == own2 &&
+                                                                               !migrated);
+        std::string tunedNow = hs::kBetaTable;
+        tunedNow.replace(tunedNow.find("hold 0.2"), 8, "hold 0.3");
+        Check("migrate: a tuned table of today is kept", hs::Migrated(tunedNow, &migrated) == tunedNow && !migrated);
+    }
     Check("migrate: the four-spell beta is read as the seven",
           hs::Migrated(hs::kBetaFour, &migrated) == hs::kBetaTable && migrated);
     Check("migrate: the five-spell beta is read as the seven",
@@ -931,6 +948,46 @@ void TestTips() {
         Enter(&r);
         Seen s2 = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
         Check("tip: the spirit dog still casts by itself", s2.cast == 5);
+    }
+    // 2026-12-15: the chain locked on a longer spell. From L+90R-90 to L-90R+90 the left hand
+    // lags: R-90 (Kemuri's sign) is held on the way. It is passed over, not added.
+    {
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
+        bool passed = false;
+        hs::Input in = Sign(Clap(), 0.0f, -80.0f);
+        in.dt = kFrame;
+        for (int i = 0; i < 40; ++i) passed = r.Update(in).passedOver || passed;
+        Check("lock: R-90 on the way is passed over", passed && r.chain().size() == 1 &&
+                                                         r.state() == hs::State::Stance);
+        Seen b = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
+        Check("lock: then the second sign", b.lastN == 2 && b.cast < 0);
+        Run(&r, Tipped2(Clap(), 85.0f, 0.15f), 0.3f);
+        Seen i = Run(&r, Tipped2(Clap(), -80.0f, 0.08f), 0.3f);
+        Check("lock: and it casts", i.cast == 7);
+    }
+    {
+        // A single sign is never locked: R-90 alone is still Kemuri.
+        hs::Recognizer r = Make(hs::kBetaTable);
+        Enter(&r);
+        Seen k = Run(&r, Sign(Clap(), 0.0f, -80.0f), 0.3f);
+        Check("lock: no chain, Kemuri casts", k.cast == 2);
+    }
+    {
+        const hs::Config c2 = hs::Parse(true, hs::kBetaTable);
+        std::vector<hs::Sign> ch{hs::Sign{1, -1}};
+        Check("passed over: R-90 after L+90R-90", hs::PassedOver(c2, ch, hs::Sign{0, -1}));
+        Check("passed over: not the next sign", !hs::PassedOver(c2, ch, hs::Sign{-1, 1}));
+        Check("passed over: never on an empty chain", !hs::PassedOver(c2, {}, hs::Sign{0, -1}));
+        Check("toward: kanashibari", hs::Toward(c2, ch) == 7 && hs::Toward(c2, {}) == -1 &&
+                                         hs::Toward(c2, {hs::Sign{0, 1}}) == 0);
+        Check("tip score: 90 out is 1", Near(hs::TipScore(0.0f, 90.0f, 1, 1), 1.0f, 1e-4f) &&
+                                            Near(hs::TipScore(0.0f, -90.0f, 0, 1), 1.0f, 1e-4f));
+        Check("tip score: the wrong way is 0", hs::TipScore(0.0f, 90.0f, 1, -1) == 0.0f);
+        Check("tip score: 75 is half", Near(hs::TipScore(0.0f, 75.0f, 1, 1), 0.5f, 1e-4f));
+        Check("tip score: at the edge 0", hs::TipScore(0.0f, 60.0f, 1, 1) == 0.0f &&
+                                              hs::TipScore(45.0f, 90.0f, 1, 1) == 0.0f);
     }
 }
 
