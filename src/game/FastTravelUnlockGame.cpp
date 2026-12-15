@@ -37,6 +37,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/SaveBackup.h"
 #include "core/SwitchFiles.h"
 #include "game/FastTravelUnlock.h"
 #include "game/ModSaveGame.h"
@@ -278,30 +279,27 @@ void Install() {
         ok ? "in" : "FAILED: nothing will be shown");
 }
 
+// The backup runs on its own thread (src/game/SaveBackup.h: every share flag, 5 attempts over
+// about 10 s); after all of them failed it is tried again every 60 s.
+savebackup::Job g_backupJob;
+
 void Backup() {
-    if (g_backup.load(std::memory_order_relaxed) != 1) return;
+    const int b = g_backup.load(std::memory_order_relaxed);
+    if (b != 1 && b != -1) return;
     const std::wstring player = modsave::PlayerFolder();
     if (player.empty()) return;  // the game has not built its save folder yet: asked again
-    SYSTEMTIME t{};
-    GetLocalTime(&t);
-    const std::wstring folder =
-        storystamp::BackupFolder(modsave::SavesBase(), player,
-                                 storystamp::BackupName(t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond));
-    std::error_code ec;
-    bool ok = !folder.empty();
-    if (ok) {
-        std::filesystem::create_directories(folder, ec);
-        if (!ec) {
-            std::filesystem::copy(player, folder,
-                                  std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing,
-                                  ec);
-        }
-        ok = !ec;
+    const int r = g_backupJob.Step(true, modsave::SavesBase(), player, GetTickCount64(), "fast travel",
+                                   [](const std::string& line) { Log("%s", line.c_str()); });
+    if (r == 0) {
+        if (b == -1) g_backup.store(1, std::memory_order_relaxed);  // tried again
+        return;
     }
+    if (b == (r > 0 ? 2 : -1)) return;
+    const std::wstring folder = g_backupJob.Folder();
     Log("fast travel: before the first location is shown: the save folder %ls %s %ls", player.c_str(),
-        ok ? "backed up to" : "could NOT be backed up (nothing will be shown) to",
+        r > 0 ? "backed up to" : "could NOT be backed up (nothing is shown; tried again in 60 s) to",
         folder.empty() ? L"(no folder: the player's folder is not under the saves)" : folder.c_str());
-    g_backup.store(ok ? 2 : -1, std::memory_order_relaxed);
+    g_backup.store(r > 0 ? 2 : -1, std::memory_order_relaxed);
 }
 
 // --- The game thread -------------------------------------------------------------------------
