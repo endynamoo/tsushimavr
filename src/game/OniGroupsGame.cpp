@@ -16,6 +16,7 @@
 #include "game/AnimalKind.h"
 #include "game/IntroHorde.h"
 #include "game/LegendsEnemiesGame.h"
+#include "game/OniAbilitiesGame.h"
 #include "game/OniMasksGame.h"
 #include "game/LegendsLooks.h"
 #include "game/MoreEnemies.h"
@@ -229,8 +230,10 @@ void Watch(const float jinAt[3], uint64_t now) {
             // The Oni rules: every living fighter of it (the game's and the mod's) is called.
             const uintptr_t person = Get<uintptr_t>(member + horde::kMemberPerson, 0);
             if (!g.genuine && person && IsPerson(person) && Alive(person)) {
-                if (spawnsys::OniArchetype(Get<int32_t>(person + horde::kArchetype, -1))) {
+                const int32_t archetype = Get<int32_t>(person + horde::kArchetype, -1);
+                if (spawnsys::OniArchetype(archetype)) {
                     ++oni;
+                    oniabilities::Offer(person, archetype, now);
                 } else if (legends::CallOni(person)) {
                     ++called;
                 } else {
@@ -327,6 +330,10 @@ void Watch(const float jinAt[3], uint64_t now) {
         }
         g.persons = persons > g.persons ? persons : g.persons;
         g.members = members;
+        if (g.persons == 0 && PlaceOk(g.at)) {
+            const float d = FlatM(g.at, jinAt);
+            if (g.nearestM < 0.0f || d < g.nearestM) g.nearestM = d;
+        }
         // The Oni rules: members but no person yet after kPersonWaitMs: what the first member holds
         // where its person should be (0, or the RVA of what is there), once a group (why no Oni
         // came of the far systemic rosters, every run of 2026-12-14).
@@ -384,6 +391,12 @@ void EndGroups(uint64_t now) {
             !live ? "its roster ended" : (g.persons <= 0 ? "the game made no person in it" : "its Oni are all down"),
             reinterpret_cast<void*>(g.roster), g.persons, g.made, g.wanted, g.appeared, g.died,
             g.failures, static_cast<double>(now - g.startMs) / 1000.0);
+        if (live && g.persons <= 0) {
+            Log("%s: group %u: no person: %d member(s); the samurai was %.0f m from its spawn place at its "
+                "start and came no nearer than %.0f m (a pools' roster makes its people only near the "
+                "player?)",
+                kName, g.id, g.members, static_cast<double>(g.distM), static_cast<double>(g.nearestM));
+        }
         g_groups.End(g.id);
     });
 }
@@ -896,6 +909,7 @@ void SetSettings(bool exists, const std::string& text) {
     }
     g_version.fetch_add(1, std::memory_order_release);
     onimasks::SetOn(s.on && s.masks);  // `masks` (OniMasks.h): its own line
+    oniabilities::SetOn(s.on && s.abilities);  // `abilities` (OniAbilities.h): its own line
     if (!s.on) {
         Log("%s: oni.txt %s: no Oni groups (those made stay with their rosters)", kName,
             exists ? "says off" : "not there");
@@ -969,6 +983,7 @@ void Tick(const float eye[3], float yaw, bool playing) {
         g_groups.Clear();
         g_spawns.Clear();
         g_maskBook.Clear();
+        oniabilities::Clear();
         std::memset(g_converted, 0, sizeof(g_converted));
     }
     std::memcpy(g_jinAt, jinAt, sizeof(g_jinAt));
@@ -979,6 +994,7 @@ void Tick(const float eye[3], float yaw, bool playing) {
         AdoptNear(jinAt, now);
     }
     Watch(jinAt, now);
+    oniabilities::Tick(jin, jinAt, now);
     EndGroups(now);
     // The mod adds none in the story's big battles (intro_horde.txt's): those are the horde's.
     if (!enemies::HordeBigBattle()) Fill(now);

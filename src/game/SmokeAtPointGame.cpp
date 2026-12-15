@@ -446,6 +446,21 @@ void Watch() {
     }
 }
 
+int TemplateLoaded(int ammo) {
+    if (!g_found.spawn || !g_found.kindSlotsAt || !g_found.slotsAt || ammo < 0 ||
+        ammo > g_found.mostKind) {
+        return -1;
+    }
+    int32_t slot = -1;
+    if (!ReadValue(g_base + g_found.kindSlotsAt + static_cast<uintptr_t>(ammo) * 4, &slot) || slot < 0 ||
+        slot > kMostSlot) {
+        return -1;
+    }
+    uintptr_t held = 0;
+    if (!ReadValue(g_base + g_found.slotsAt + static_cast<uintptr_t>(slot) * 8, &held)) return -1;
+    return held ? 1 : 0;
+}
+
 bool ThrowReady() {
     return Ready() && g_throw.Ready() && !g_throwBroken.load(std::memory_order_relaxed);
 }
@@ -494,7 +509,7 @@ ThrowMade Throw(const ThrowAsk& ask) {
         made.fail = "its class is not one the direct throw launches (or other launches in its "
                     "vtable): left unlaunched";
         made.object = 0;
-        Keep(object, vtable, ask.ammo, "gadget throw (NOT launched)");
+        Keep(object, vtable, ask.ammo, ask.label ? ask.label : "gadget throw (NOT launched)");
         return made;
     }
     made.object = object;
@@ -513,8 +528,9 @@ ThrowMade Throw(const ThrowAsk& ask) {
         if (on) {
             made.attack = 2;
             ReadValue(object + kAttackDamageAt, &made.damage);
-        } else if (g_throw.statAt && ReadValue(ask.thrower + kKunaiDamageAt, &damage) &&
-                   SaneDamage(damage)) {
+        } else if (ask.bulletDamage >= 0.0f ? (damage = ask.bulletDamage, SaneDamage(damage))
+                                            : (g_throw.statAt && ReadValue(ask.thrower + kKunaiDamageAt, &damage) &&
+                                               SaneDamage(damage))) {
             const float second = 0.0f;
             const uint8_t one = 1;
             if (WriteBytes(object + kAttackDamageAt, &damage, sizeof(damage)) &&
@@ -527,7 +543,9 @@ ThrowMade Throw(const ThrowAsk& ask) {
     }
     ReadValue(object + kOwnSpeedAt, &made.ownSpeed);
     ReadValue(object + kThrowSpeedAt, &made.throwSpeed);
-    made.speed = tg::ThrowSpeed(made.ownSpeed, made.throwSpeed, ask.least);
+    made.speed = ask.exactSpeed > 0.0f && std::isfinite(ask.exactSpeed)
+                     ? ask.exactSpeed
+                     : tg::ThrowSpeed(made.ownSpeed, made.throwSpeed, ask.least);
     alignas(16) float v[4] = {dir[0] * made.speed, dir[1] * made.speed, dir[2] * made.speed, 0.0f};
     const auto setVelocity = reinterpret_cast<SetVelocityFn>(velocitySlot);
     const int32_t arrived = 0;  // no target: never steered back to one (as the bow's arrows)
@@ -568,7 +586,7 @@ ThrowMade Throw(const ThrowAsk& ask) {
     uint8_t flag = 0, flags = 0;
     made.launched = ReadValue(object + kLaunchedAt, &flag) && flag != 0;
     made.started = ReadValue(object + kFlagsAt, &flags) && (flags & kStartedBit) != 0;
-    Keep(object, vtable, ask.ammo, "gadget throw");
+    Keep(object, vtable, ask.ammo, ask.label ? ask.label : "gadget throw");
     return made;
 }
 

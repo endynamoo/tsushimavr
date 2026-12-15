@@ -168,6 +168,8 @@ void TestThisBuild() {
                                                              f.primeAt == 0xBB0460);
     Check("this build: the trigger at the bomb +0x7B0", f.triggerAt == 0x7B0);
     Check("this build: the clock +0x149EDF4 (SlowMotion.h's)", f.clockAt == 0x149EDF4);
+    Check("this build: the kind -> slot table +0x1274C00 (the Oni's abilities)", f.kindSlotsAt == 0x1274C00);
+    Check("this build: the global object slots +0x33C88E0", f.slotsAt == 0x33C88E0);
 }
 
 // A later build: the same code elsewhere, its jump and the clock's address moved.
