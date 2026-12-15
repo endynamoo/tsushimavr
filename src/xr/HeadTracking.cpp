@@ -19,6 +19,9 @@
 #include "xr/DebugPanelLayer.h"
 #include "xr/FadeSpinnerLayer.h"
 #include "xr/HudLayer.h"
+#include "xr/VrUiFile.h"
+#include "xr/Wrist.h"
+#include "xr/WristLayer.h"
 #include "xr/UiWindowLayer.h"  // vr-ui-layer
 // vr-ui-layer: the UI capture's hand-over (feat/vr-ui-capture), built in once it is in the tree.
 #if __has_include("render/UiWindowShared.h")
@@ -4749,6 +4752,15 @@ vrmenu::Output UpdateVrMenu(const float grip[2], const float trigger[2], bool b,
 
     UpdateControlsCard(in, all, dt);
 
+    // vr_ui.txt guide_distance (R8): where the next opening puts the guide.
+    const float guideDistance = vrui::GuideDistance(vrui::Current(g_exeDir));
+    if (guideDistance != g_vrMenu.distance()) {
+        Log("vr menu: the controls guide opens %.2f m ahead (%.2f m wide, the same angle as at %.2f m)%s",
+            guideDistance, vrmenu::Menu::kWidth * guideDistance / vrmenu::Menu::kDistance, vrmenu::Menu::kDistance,
+            guideDistance == vrmenu::Menu::kDistance ? " (as before)" : " (vr_ui.txt guide_distance)");
+        g_vrMenu.SetDistance(guideDistance);
+    }
+
     const vrmenu::Output out = g_vrMenu.Update(in);
     if (out.event == vrmenu::Event::Opened) {
         g_firstOpen.Shown();  // once a start, by itself or by clap
@@ -8083,11 +8095,14 @@ bool CreateHudLayer() {
     debugpanellayer::Init(g_device, g_queue, g_session, g_swapchainFormat, g_exeDir);
     // vr-ui-layer: the VR UI window reads ui_window.txt now; made the first time it is shown.
     uiwindowlayer::Init(g_device, g_session, g_swapchainFormat, g_exeDir);
+    // vr_ui.txt wrist (R7, xr/WristLayer.h): made the first time it has health or Resolve to show.
+    wristlayer::Init(g_device, g_queue, g_session, g_swapchainFormat);
     return hudlayer::Create(g_device, g_session, g_swapchainFormat, g_swapchainWidth,
                             g_swapchainHeight, g_exeDir);
 }
 
 float g_worldUiShare = 0.0f;  // WorldUiShare() of this frame, for the prompt line
+bool g_promptDowned = false;  // PromptLineShare: Jin is downed (not only low on health)
 
 // The game's prompt line on a quad of its own (hud::PromptPart, xr/WorldUi.h PromptLine): where
 // the eyes do not show the game's UI (a fight), while Jin is low on health or downed. Eased as
@@ -8110,6 +8125,7 @@ float PromptLineShare() {
     realhit::JinState(&healthRead, &health, &lifeRead, &life);
     const bool was = line.need();
     const bool need = line.Update(healthRead, health, lifeRead, life);
+    g_promptDowned = lifeRead && life == 2;
     if (need != was) {
         Log("hud: Jin %s (health %.1f of the most seen %.1f, life state %d%s)",
             need ? "needs the game's prompt line (low on health or downed)" : "is past it",
@@ -8119,8 +8135,38 @@ float PromptLineShare() {
     return worldui::PromptShare(g_worldUiShare, wanted);
 }
 
+// vr_ui.txt prompts vr (R11, xr/VrUi.h PromptText): the prompt line in the mod's own words for VR,
+// on the banners' two-row strip, while the game's line would be on its quad (`share` above 0).
+// True while the mod's words are up: the game's line (its pad glyph) is then left off its quad.
+// When the strip is taken (a new item's banner), the game's line stays as before.
+bool VrPromptLine(float share) {
+    static bool shown = false;
+    static bool lastDowned = false;
+    static uint64_t lastAsk = 0;
+    const bool want = share > 0.0f && vrui::VrPrompts(vrui::Current(g_exeDir));
+    if (!want) {
+        if (shown) Log("hud: the prompt line in the mod's words: gone (the need is past)");
+        shown = false;
+        return false;
+    }
+    const uint64_t now = GetTickCount64();
+    if (g_promptDowned == lastDowned && now - lastAsk < 250) return shown;  // asked 4 times a second
+    lastAsk = now;
+    const bool up = debugpanellayer::UpdateBanner(vrui::PromptText(g_promptDowned), 700, 20.0f, -26.0f,
+                                                  debugpanellayer::BannerSize::TwoRows);
+    if (up != shown || (up && g_promptDowned != lastDowned)) {
+        Log("hud: the prompt line in the mod's words: %s", up ? (g_promptDowned ? "DOWNED (the game's line kept off its quad)"
+                                                                               : "LOW HEALTH (the game's line kept off its quad)")
+                                                            : "the strip is taken (a new item): the game's line instead");
+    }
+    shown = up;
+    lastDowned = g_promptDowned;
+    return up;
+}
+
 // While the headset's frame is recorded: the right (or only) image's edges.
 void RecordHud(bool haveGame) {
+    if (haveGame) hudlayer::SetGameSize(g_frames[1].width, g_frames[1].height);  // vr_ui.txt hud_texture
     if (!haveGame || !g_frames[1].view.vr || ProjectionTest() || ProjectionSliceOne() ||
         !hudlayer::Wanted()) {
         return;
@@ -8146,8 +8192,9 @@ void RecordHud(bool haveGame) {
         lastNothing = nothing ? 1 : 0;
         if (nothing) Log("hud: nothing to show (the split has no pair: the game drew no HUD)");
     }
-    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing,
-                     beforeUi ? PromptLineShare() : 0.0f, g_frames[1].tint,
+    float promptShare = beforeUi ? PromptLineShare() : 0.0f;
+    if (VrPromptLine(promptShare)) promptShare = 0.0f;
+    hudlayer::Record(g_list, g_srvHeap, srv, before, beforeUi || nothing, promptShare, g_frames[1].tint,
                      g_frames[1].neutralUi);
 }
 
@@ -8164,6 +8211,74 @@ int HudQuads(const XrView* views, uint32_t viewCount, XrCompositionLayerQuad* qu
                                   views[0].pose.orientation.z, views[0].pose.orientation.w};
     return hudlayer::Layers(g_space, head, orientation, g_frames[1].view.tanH,
                             g_frames[1].view.tanV, quads, maxQuads);
+}
+
+// --- vr_ui.txt wrist (R7, xr/WristLayer.h, docs/VR-UI-REWORK.md) -----------------------------
+// Health and Resolve on the back of the left wrist, shown while the player glances at it.
+
+vrui::Vitals g_wristVitals;  // XR thread
+bool g_wristShown = false;   // XR thread: glanced at now
+bool g_wristOn = false;      // XR thread: vr_ui.txt's wrist, this frame
+
+// Once a frame: Jin's health and life state (RealHit.cpp's reading), and Resolve 4 times a second.
+void UpdateWristVitals() {
+    bool healthRead = false, lifeRead = false;
+    float health = 0.0f;
+    int32_t life = 0;
+    realhit::JinState(&healthRead, &health, &lifeRead, &life);
+    vrui::Vitals& v = g_wristVitals;
+    v.healthRead = healthRead && std::isfinite(health) && health >= 0.0f;
+    v.health = v.healthRead ? health : 0.0f;
+    if (v.healthRead && health > v.most) v.most = health;
+    v.downed = lifeRead && life == 2;
+    static uint64_t lastResolve = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastResolve >= 250) {
+        lastResolve = now;
+        float resolve = 0.0f;
+        static const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+        v.resolveRead = mushin::ReadJinResolve(base, &resolve);
+        v.resolve = v.resolveRead ? resolve : 0.0f;
+        if (v.resolveRead && resolve > v.resolveMost) v.resolveMost = resolve;
+    }
+}
+
+// The wrist's quad, if it is glanced at: the left controller's grip (as the player holds it, not
+// Jin's hand), the head between the eyes.
+bool WristQuad(const XrView* views, XrCompositionLayerQuad* quad) {
+    const vrui::Settings ui = vrui::Current(g_exeDir);
+    g_wristOn = vrui::Wrist(ui);
+    UpdateWristVitals();
+    // Its picture when the values changed (at most 5 times a second; a 320 x 128 copy on the
+    // session's queue, released before this frame's xrEndFrame takes the quad).
+    wristlayer::Update(g_wristOn, g_wristVitals);
+    hudlayer::SetWristVitals(g_wristOn && g_wristVitals.healthRead);
+    if (!g_wristOn || !g_handPoseValid[0].load(std::memory_order_relaxed) ||
+        (!g_wristVitals.healthRead && !g_wristVitals.resolveRead)) {
+        g_wristShown = false;
+        return false;
+    }
+    float grip[3], gripQ[4];
+    for (int i = 0; i < 3; ++i) grip[i] = g_handRaw[0][i].load(std::memory_order_relaxed);
+    for (int i = 0; i < 4; ++i) gripQ[i] = g_handRawQ[0][i].load(std::memory_order_relaxed);
+    const vrui::WristPose pose = vrui::PlaceWrist(grip, gripQ);
+    const float head[3] = {(views[0].pose.position.x + views[1].pose.position.x) * 0.5f,
+                           (views[0].pose.position.y + views[1].pose.position.y) * 0.5f,
+                           (views[0].pose.position.z + views[1].pose.position.z) * 0.5f};
+    const float headQ[4] = {views[0].pose.orientation.x, views[0].pose.orientation.y, views[0].pose.orientation.z,
+                            views[0].pose.orientation.w};
+    const float ahead[3] = {0.0f, 0.0f, -1.0f};
+    float forward[3];
+    vrui::Rotate(headQ, ahead, forward);
+    const bool glanced = vrui::Glanced(pose, head, forward, ui.wristGlance, g_wristShown);
+    if (glanced != g_wristShown) {
+        static uint32_t glances = 0;
+        if (glanced) ++glances;
+        Log("wrist: %s (%u so far): %s", glanced ? "glanced at" : "looked away", glances,
+            wrist::Describe(g_wristVitals).c_str());
+    }
+    g_wristShown = glanced;
+    return glanced && wristlayer::Layer(g_space, pose, quad);
 }
 
 // --- end of the HUD in VR ------------------------------------------------------------------
@@ -10366,9 +10481,16 @@ void ThreadMain() {
             rendered && !cover && g_maxLayers > 1 + panelRoom
                 ? mainmenuxr::InGameLayers(g_space, inGameLayers, std::min<uint32_t>(g_maxLayers - 1 - panelRoom, 3u))
                 : 0u;
+        // vr_ui.txt wrist (R7): health and Resolve on the left wrist while glanced at, in play
+        // only (not over the in-game menu), one quad taken from the HUD's room.
+        XrCompositionLayerQuad wristQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const bool wrist = rendered && !cover && viewCount >= 2 && showVr && !diagnosticView && boot.hud &&
+                           !inGameCount && g_maxLayers > 2 + panelRoom && WristQuad(views, &wristQuad);
+        const uint32_t wristRoom = wrist ? 1u : 0u;
         int hudRoom =
-            static_cast<int>(g_maxLayers > 1 + panelRoom + inGameCount
-                                 ? std::min<uint32_t>(g_maxLayers - 1 - panelRoom - inGameCount, hud::kMostQuads)
+            static_cast<int>(g_maxLayers > 1 + panelRoom + inGameCount + wristRoom
+                                 ? std::min<uint32_t>(g_maxLayers - 1 - panelRoom - inGameCount - wristRoom,
+                                                      hud::kMostQuads)
                                  : 0);
         // The stall guard (xr/LayerStall.h): the HUD on its one band quad for a while.
         if (g_stallGuard.Cut() && hudRoom > 1) hudRoom = 1;
@@ -10386,7 +10508,7 @@ void ThreadMain() {
                              : rendered && showVr && !diagnosticView && boot.hud && !inGameCount
                                  ? HudQuads(views, viewCount, hudQuads, hudRoom)
                                  : 0;
-        const XrCompositionLayerBaseHeader* firstPersonLayers[3 + hud::kMostQuads + 3] = {
+        const XrCompositionLayerBaseHeader* firstPersonLayers[3 + hud::kMostQuads + 4] = {
             reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projection)};
         for (int i = 0; i < hudCount; ++i) {
             firstPersonLayers[1 + i] = uiWindowPlay ? uiWindowLayers[i]  // vr-ui-layer
@@ -10410,12 +10532,17 @@ void ThreadMain() {
             firstPersonLayers[1 + hudCount + panelRoom + i] = inGameLayers[i];
             screenLayers[screenBase + panelRoom + i] = inGameLayers[i];
         }
+        if (wrist) {  // first person only (never with the in-game menu: inGameCount is 0 then)
+            firstPersonLayers[1 + hudCount + panelRoom + inGameCount] =
+                reinterpret_cast<const XrCompositionLayerBaseHeader*>(&wristQuad);
+        }
         clock.Lap(looptiming::Stage::Layers);
         XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
         endInfo.displayTime = frameState.predictedDisplayTime;
         endInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         endInfo.layerCount =
-            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) : screenBase) + panelRoom + inGameCount
+            rendered ? (firstPerson ? 1u + static_cast<uint32_t>(hudCount) + wristRoom : screenBase) + panelRoom +
+                           inGameCount
                      : 0u;
         endInfo.layers = rendered ? (firstPerson ? firstPersonLayers : screenLayers) : nullptr;
         XrCompositionLayerQuad coverQuad{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -10449,7 +10576,7 @@ void ThreadMain() {
                       : std::fmax(tsv::fade::Now(), seamless::FadeNow());
         const XrCompositionLayerBaseHeader* spinnerLayer = fadespinnerlayer::Frame(
             g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, &spinnerQuad);
-        const XrCompositionLayerBaseHeader* spinnerLayers[3 + hud::kMostQuads + 3 + 1] = {};
+        const XrCompositionLayerBaseHeader* spinnerLayers[3 + hud::kMostQuads + 4 + 1] = {};
         const bool spinner = spinnerLayer && endInfo.layerCount > 0 && endInfo.layerCount < g_maxLayers &&
                              endInfo.layerCount < std::size(spinnerLayers);
         if (spinner) {
@@ -10479,6 +10606,7 @@ void ThreadMain() {
             if (panel) layerSet.Add(layerstall::Kind::Panel);
             if (banner) layerSet.Add(layerstall::Kind::Banner);
             layerSet.Add(layerstall::Kind::InGame, inGameCount);
+            if (wrist && firstPerson) layerSet.Add(layerstall::Kind::Wrist);
         }
         const uint64_t endStartUs = NowUs();
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
@@ -10557,6 +10685,7 @@ void ThreadMain() {
     uiwindowlayer::Destroy();  // vr-ui-layer
     mainmenuxr::Destroy();
     debugpanellayer::Destroy();
+    wristlayer::Destroy();  // vr_ui.txt wrist
     if (g_space != XR_NULL_HANDLE) {
         xrDestroySpace(g_space);
         g_space = XR_NULL_HANDLE;

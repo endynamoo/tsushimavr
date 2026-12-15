@@ -1,0 +1,23 @@
+// The HUD's mip chain (the VR UI rework's R6, vr_ui.txt `hud_texture sharp`, xr/HudLayer.cpp):
+// each level from the one above it, a pixel the mean of the four under it (one linear sample at
+// their shared corner, the level above being twice the size). The HUD's image is premultiplied,
+// so the mean keeps its edges clean. Straight code, as the other shaders (render/ShaderSet.h).
+Texture2D<float4> source : register(t0);
+SamplerState linearSampler : register(s0);
+
+struct VSOut {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+VSOut VSMain(uint id : SV_VertexID) {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    VSOut output;
+    output.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    output.uv = uv;
+    return output;
+}
+
+float4 PSMain(VSOut input) : SV_Target {
+    return source.SampleLevel(linearSampler, input.uv, 0.0);
+}
