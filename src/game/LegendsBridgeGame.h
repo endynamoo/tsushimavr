@@ -1,9 +1,16 @@
 #pragma once
 
-// The Legends bridge's probe, the game's side (docs/LEGENDS-BRIDGE.md; the rules and the patterns
-// in LegendsBridge.h). Find-only: it reads the game's pack requests, its pack table, the mode byte
-// and the factory slots, and logs them. It never writes the game or calls its code.
-// oni.txt's development word `bridge_probe` turns it on (OniGroups.h).
+// The Legends bridge, the game's side (docs/LEGENDS-BRIDGE.md; the rules and the patterns in
+// LegendsBridge.h).
+// - `bridge_probe` (oni.txt, development): find-only. Reads the game's pack requests, its pack
+//   table, the mode byte and the factory slots every 10 s, and logs them.
+// - `bridge_load <package>` (oni.txt, development; approved by the owner 2026-12-15): after the
+//   save folder is backed up, asks for one Legends mission package (m_lm_*) through the game's own
+//   pack request (as ENSURE_DEFAULT_CHARACTERS does, category 29), logs what loads every second for
+//   30 s then every 10 s, and drops the request when the word goes (or `bridge_unload`). Refused
+//   unless every piece was found by its bytes. Never the mode byte, never a task, nothing online.
+// - `oni_moves` (development): reports whether the Oni move data (OniCharge, OniTeleportDash) can
+//   be given to our Oni.
 
 #include <cstdint>
 
@@ -12,8 +19,23 @@ namespace tsv::legendsbridge {
 // At start: the game's code found by its bytes (logged found / NOT found, piece by piece).
 void Install(uintptr_t base);
 
-// The game's thread, from the Oni groups' tick while the samurai is played: `on` is oni.txt's
-// `bridge_probe`. Logs every 10 s while on, and once when it goes.
-void Tick(bool on, uint64_t nowMs);
+// oni.txt's development words.
+struct Words {
+    bool probe = false;
+    const char* load = "";  // the package (empty: none)
+    bool unload = false;
+    bool oniMoves = false;
+};
+
+// The game's thread, from the Oni groups' tick (every frame, whatever oni.txt's `off` says).
+void Tick(const Words& words, bool playing, uint64_t nowMs);
+
+// The mod is unloading (not the game's thread): a held request is only logged, never touched.
+void Remove();
+
+// Whether a request is held or was dropped less than a minute ago (roster starts are counted).
+bool Watching();
+// Every roster start of the game (MoreEnemies' hook): counted while Watching().
+void NoteRosterStart(uint64_t firstKind, int entries);
 
 }  // namespace tsv::legendsbridge

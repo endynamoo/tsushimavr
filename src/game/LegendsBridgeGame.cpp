@@ -2,15 +2,21 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
+#include <string>
 
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "game/LegendsBridge.h"
+#include "game/ModSaveGame.h"
+#include "game/OniGroups.h"
+#include "game/SaveBackup.h"
 
-// The Legends bridge's probe, the game's side (LegendsBridgeGame.h). Find-only: reads, never
-// writes, never calls the game's code.
+// The Legends bridge, the game's side (LegendsBridgeGame.h). The probe reads only; the loader
+// (`bridge_load`) calls the game's own pack request API, on the game's thread, as
+// ENSURE_DEFAULT_CHARACTERS does.
 namespace tsv::legendsbridge {
 namespace {
 
@@ -96,6 +102,15 @@ uint32_t Locate(uint32_t textBegin, uint32_t textSize, uint32_t at, const char* 
 
 const uint8_t* Code(uint32_t rva) { return reinterpret_cast<const uint8_t*>(g_base + rva); }
 
+// Whether `pattern` matches at `at` (inside .text).
+bool BytesAt(uint32_t textBegin, uint32_t textSize, uint32_t at, const char* pattern) {
+    sigs::Pattern p;
+    if (!at || !sigs::Parse(pattern, p)) return false;
+    if (at < textBegin || at + p.bytes.size() > textBegin + textSize) return false;
+    size_t where = 0;
+    return sigs::FindAll(Code(at), p.bytes.size(), p, &where, 1) == 1 && where == 0;
+}
+
 void LogTable() {
     const uintptr_t table = Get<uintptr_t>(g_base + g_found.packs + kTable, 0);
     const int count = table ? Get<int32_t>(table + kTableCount, -1) : -1;
@@ -128,7 +143,7 @@ void LogTable() {
         count, legendsListed, legendsAll, a ? listed : "none", b ? missing : "none");
 }
 
-void LogRequests() {
+void LogRequests(bool summary = true) {
     const uintptr_t reqs = g_base + g_found.requests;
     uintptr_t req = Get<uintptr_t>(reqs + kReqsFirst, 0);
     int n = 0, entries = 0, legendsWanted = 0;
@@ -164,10 +179,12 @@ void LogRequests() {
     }
     const uint64_t maskA = Get<uint64_t>(reqs + kReqsMaskA, 0);
     const uint64_t maskB = Get<uint64_t>(reqs + kReqsMaskB, 0);
-    Log("legends bridge: pack requests: %d registered, %d entries; category masks %016llX / "
-        "%016llX; Legends packs asked for now: %s",
-        n, entries, static_cast<unsigned long long>(maskA), static_cast<unsigned long long>(maskB),
-        la ? legends : "none");
+    if (summary) {
+        Log("legends bridge: pack requests: %d registered, %d entries; category masks %016llX / "
+            "%016llX; Legends packs asked for now: %s",
+            n, entries, static_cast<unsigned long long>(maskA), static_cast<unsigned long long>(maskB),
+            la ? legends : "none");
+    }
     if (sum != g_lastReqSum) {
         g_lastReqSum = sum;
         Log("legends bridge: the requests changed: %s", aa ? all : "none");
@@ -260,15 +277,50 @@ void Install(uintptr_t base) {
             Locate(textBegin, textSize, kIsLegends, kIsLegendsPattern, kIsLegendsSize, &how)) {
         f.isLegends = at;
         const uint32_t reads = Target(Code(at), at, kIsLegendsByte);
+        f.isLegendsReadsMode = f.modeByte && reads == f.modeByte;
         Log("legends bridge: IsLegends found (+0x%X, %s): it reads +0x%X%s", at, how, reads,
             reads == f.modeByte ? " (the mode byte)" : " (NOT the mode byte found above)");
     } else {
         Log("legends bridge: IsLegends NOT found (%s)", how);
     }
+    if (f.ensure) {
+        struct Callee {
+            uint32_t at;
+            const char* pattern;
+            const char* what;
+        };
+        const Callee callees[] = {{f.newReq, kNewReqPattern, "NewPackReq"},
+                                  {f.registerReq, kRegisterPattern, "RegisterReq"},
+                                  {f.addPack, kAddPattern, "AddPackToReq (deduplicating)"},
+                                  {f.release, kReleasePattern, "Release"},
+                                  {f.flow, kFlowPattern, "the flow test"}};
+        bool all = true;
+        char bad[256];
+        size_t b = 0;
+        bad[0] = 0;
+        for (const Callee& c : callees) {
+            if (!BytesAt(textBegin, textSize, c.at, c.pattern)) {
+                all = false;
+                Append(bad, sizeof(bad), &b, "%s%s +0x%X", b ? ", " : "", c.what, c.at);
+            }
+        }
+        f.calleesChecked = all;
+        Log("legends bridge: the loader's callees (bridge_load): flow test +0x%X (on +0x%X), Release +0x%X, "
+            "the registration flag's owner +0x%X; their first bytes %s%s",
+            f.flow, f.flowArg, f.release, f.regFlag, all ? "match this build's" : "DIFFER: ",
+            all ? "" : bad);
+    }
+    const char* why = "";
+    const bool guard = GuardOk(f, &why);
+    Log("legends bridge: bridge_load's guard: %s (%s)", guard ? "PASSED" : "FAILED: bridge_load is refused", why);
     g_found = f;
 }
 
-void Tick(bool on, uint64_t nowMs) {
+namespace {
+
+// --- The probe (`bridge_probe`) --------------------------------------------------------------
+
+void ProbeTick(bool on, uint64_t nowMs) {
     if (!on) {
         if (g_wasOn) Log("legends bridge: probe off (oni.txt has no `bridge_probe`)");
         g_wasOn = false;
@@ -291,6 +343,364 @@ void Tick(bool on, uint64_t nowMs) {
         LogRequests();
     }
     if (g_found.slots) LogSlots();
+}
+
+// --- The loader (`bridge_load <package>`) ---------------------------------------------------
+
+using NewReqFn = uintptr_t (*)(uintptr_t requests, int priority, float f);
+using RegisterFn = void (*)(uintptr_t requests, uintptr_t req);
+using AddFn = int (*)(uintptr_t requests, uintptr_t req, uint64_t hash, int category);
+using ReleaseFn = void (*)(uintptr_t req);
+using FlowFn = bool (*)(uintptr_t game);  // true: not now (ENSURE returns at once)
+
+constexpr uintptr_t kReqRefs = 0x08;
+constexpr uint64_t kWatchAfterDropMs = 60000;  // roster starts and the masks watched this long after
+constexpr uint64_t kDropLogMs = 30000;         // after a drop, the status every second this long
+
+LoadState g_state = LoadState::Off;
+std::string g_word;             // the package word the state is for
+Plan g_plan;
+uintptr_t g_req = 0;            // our request (one reference ours)
+uint64_t g_reqAt = 0, g_lastStatus = 0, g_droppedAt = 0, g_settledAt = 0;
+bool g_settledOnce = false;
+uint64_t g_slotsAtReq = 0, g_slotsLast = 0;
+int g_tableAtReq = -1;
+savebackup::Job g_backup;
+bool g_announced = false;
+bool g_movesReported = false;
+std::atomic<bool> g_watching{false};
+std::atomic<uint32_t> g_rosterStarts{0}, g_oniRosterStarts{0};
+std::atomic<uint64_t> g_lastRosterKind{0};
+std::atomic<int> g_lastRosterEntries{0};
+
+uint8_t ModeNow() { return Get<uint8_t>(g_base + g_found.modeByte, 0xFF); }
+
+int TableCount() {
+    const uintptr_t table = Get<uintptr_t>(g_base + g_found.packs + kTable, 0);
+    return table ? Get<int32_t>(table + kTableCount, -1) : -1;
+}
+
+int ListedIndex(uint64_t hash) {
+    const uintptr_t table = Get<uintptr_t>(g_base + g_found.packs + kTable, 0);
+    const int count = table ? Get<int32_t>(table + kTableCount, -1) : -1;
+    const uintptr_t hashes = table ? Get<uintptr_t>(table + kTableHashes, 0) : 0;
+    if (count <= 0 || !hashes) return -1;
+    return FindPack(count, hash, [&](int k, uint64_t* out) {
+        return Read(hashes + static_cast<uintptr_t>(k) * 8, out, 8);
+    });
+}
+
+uint64_t SlotMask() {
+    uint64_t m = 0;
+    if (!g_found.slots) return 0;
+    for (int i = 0; i < kFactorySlotCount; ++i) {
+        if (Get<uintptr_t>(g_base + g_found.slots + static_cast<uintptr_t>(i) * 8, 0)) m |= 1ull << i;
+    }
+    return m;
+}
+
+int Bits(uint64_t m) {
+    int n = 0;
+    for (; m; m &= m - 1) ++n;
+    return n;
+}
+
+// ENSURE's own test: true when the game's flow allows a request now. Its registration flag too.
+bool FlowNow() {
+    bool notNow = true;
+    __try {
+        notNow = reinterpret_cast<FlowFn>(g_base + g_found.flow)(g_base + g_found.flowArg);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+    return !notNow;
+}
+
+bool RegisterFlag() {
+    const uintptr_t owner = Get<uintptr_t>(g_base + g_found.regFlag, 0);
+    return owner && Get<uint8_t>(owner + 4, 0) != 0;
+}
+
+// The request: made, our reference taken, registered, the package added (ENSURE's order).
+// 0 on any failure (what failed in *why; a request made but not used is released).
+uintptr_t MakeRequest(uint64_t hash, int category, int* index, const char** why) {
+    const uintptr_t requests = g_base + g_found.requests;
+    uintptr_t req = 0;
+    __try {
+        req = reinterpret_cast<NewReqFn>(g_base + g_found.newReq)(requests, 1, 0.0f);
+        if (!req) {
+            *why = "NewPackReq gave none (the pool of 32 requests is full)";
+            return 0;
+        }
+        ++*reinterpret_cast<volatile int32_t*>(req + kReqRefs);
+        reinterpret_cast<RegisterFn>(g_base + g_found.registerReq)(requests, req);
+        *index = reinterpret_cast<AddFn>(g_base + g_found.addPack)(requests, req, hash, category);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *why = "an exception in the game's request calls";
+        return 0;  // the request (if any) is left as it is: touching it again is not safe
+    }
+    return req;
+}
+
+// Our reference given back; at 0 the game's destructor (the vtable's third slot, checked by its
+// bytes first) unlinks it and marks the requests for the resolver. The refcount after, or -1.
+int DropRequest(uintptr_t req, bool* destroyed) {
+    *destroyed = false;
+    const uintptr_t vt = Get<uintptr_t>(req, 0);
+    const uintptr_t dtor = vt ? Get<uintptr_t>(vt + 0x10, 0) : 0;
+    uint32_t textBegin = 0, textSize = 0;
+    const bool dtorOk = dtor > g_base && ImageText(g_base, &textBegin, &textSize) &&
+                        BytesAt(textBegin, textSize, static_cast<uint32_t>(dtor - g_base), kReqDtorPattern);
+    int left = -1;
+    __try {
+        volatile int32_t* refs = reinterpret_cast<volatile int32_t*>(req + kReqRefs);
+        if (*refs <= 0) return -1;
+        if (*refs == 1 && !dtorOk) return -2;  // would run a destructor we do not recognise
+        left = --*refs;
+        if (left == 0) {
+            reinterpret_cast<ReleaseFn>(g_base + g_found.release)(req);
+            *destroyed = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -3;
+    }
+    return left;
+}
+
+void Status(uint64_t nowMs, const char* when) {
+    const uintptr_t reqs = g_base + g_found.requests;
+    const uint64_t maskA = Get<uint64_t>(reqs + kReqsMaskA, 0);
+    const uint64_t maskB = Get<uint64_t>(reqs + kReqsMaskB, 0);
+    int state = -1, cat = -1, count = -1, refs = -1, registered = -1;
+    if (g_req) {
+        count = Get<int32_t>(g_req + kReqCount, -1);
+        refs = Get<int32_t>(g_req + kReqRefs, -1);
+        registered = Get<uint8_t>(g_req + kReqRegistered, 0xFF);
+        const uintptr_t at = Get<uintptr_t>(g_req + kReqEntries, 0);
+        for (int i = 0; at && i < count && i < kMostEntries; ++i) {
+            if (Get<uint64_t>(at + static_cast<uintptr_t>(i) * 16, 0) == g_plan.hash) {
+                cat = Get<uint8_t>(at + static_cast<uintptr_t>(i) * 16 + 8, 0xFF);
+                state = Get<int8_t>(at + static_cast<uintptr_t>(i) * 16 + 9, -1);
+            }
+        }
+    }
+    const uint64_t slots = SlotMask();
+    char change[512];
+    SlotChange(g_slotsAtReq, slots, change, sizeof(change));
+    const int table = TableCount();
+    const uint64_t kind = g_lastRosterKind.load();
+    const char* phase = CategoryPhase(maskA, maskB, kMissionBit);
+    Log("legends bridge: load %s, %s +%llu s: our entry %s (category %d, state %d; the request: %d "
+        "entries, refcount %d, registered %d); category 29: %s; masks %016llX / %016llX; the mode byte %u; "
+        "the pack table %d packs (%d at the request); the factory slots %d of 60 filled, since the "
+        "request: %s; roster starts since the request: %u (of Oni kinds %u; the last: kind %016llX, %d "
+        "entries)",
+        g_plan.name ? g_plan.name : "?", when, static_cast<unsigned long long>((nowMs - g_reqAt) / 1000),
+        g_req ? (state >= 0 ? "in" : "NOT in the request") : "(dropped)", cat, state, count, refs, registered,
+        phase, static_cast<unsigned long long>(maskA), static_cast<unsigned long long>(maskB), ModeNow(),
+        table, g_tableAtReq, Bits(slots), change, g_rosterStarts.load(), g_oniRosterStarts.load(),
+        static_cast<unsigned long long>(kind), g_lastRosterEntries.load());
+    if (slots != g_slotsLast) {
+        char now[512];
+        SlotChange(g_slotsLast, slots, now, sizeof(now));
+        Log("legends bridge: the factory slots changed: %s (OniArrowMortar slot 15 %s, its fragment slot 16 %s, "
+            "OniShieldMolotov slot 46 %s)",
+            now, (slots >> 15) & 1 ? "FILLED" : "empty", (slots >> 16) & 1 ? "FILLED" : "empty",
+            (slots >> 46) & 1 ? "FILLED" : "empty");
+        g_slotsLast = slots;
+    }
+    LogRequests(false);  // logs the whole request list when it changed (the resolver's or a script's)
+    if (g_req && !g_settledOnce && (maskA & kMissionBit) == 0 && (maskB & kMissionBit) == 0 && state >= 0) {
+        g_settledOnce = true;
+        g_settledAt = nowMs;
+        Log("legends bridge: load %s: category 29 settled %.1f s after the request (our entry state %d). "
+            "Now watch: the `oni:` lines (do the Oni charge or teleport-dash?), `genuine` in oni.txt (does a "
+            "Legends kind get a person?), and any roster start or new pack request above (a script or a "
+            "spawn started by the load)",
+            g_plan.name, (nowMs - g_reqAt) / 1000.0, state);
+    }
+}
+
+void ReportMoves(bool on) {
+    if (!on) {
+        g_movesReported = false;
+        return;
+    }
+    if (g_movesReported) return;
+    if (g_state == LoadState::Held && !g_settledOnce) return;  // after the load settles
+    g_movesReported = true;
+    Log("legends bridge: oni_moves: OniCharge (0x20000), OniChargeBackDash (0x10000) and OniTeleportDash "
+        "(0x4) are bits of an AI action mask named by +0x82EC00 (a data enum's names); no per-fighter "
+        "reader of that mask is located in this build, and no loaded package names them, so their move "
+        "data is NOT found: nothing is given to our Oni (report only). %s",
+        g_state == LoadState::Held ? "The package is loaded: watch whether the Oni now charge or teleport-dash "
+                                     "on their own (the `oni:` lines)"
+                                   : "No package is loaded (write `bridge_load m_lm_soul_link` to try one)");
+}
+
+void Drop(uint64_t nowMs, const char* why) {
+    if (!g_req) return;
+    bool destroyed = false;
+    const int left = DropRequest(g_req, &destroyed);
+    if (left >= 0) {
+        Log("legends bridge: load %s: DROPPED (%s) %.1f s after the request: our reference given back "
+            "(refcount now %d)%s; the resolver unloads what no request wants",
+            g_plan.name, why, (nowMs - g_reqAt) / 1000.0, left,
+            destroyed ? ", the game's destructor ran (the request unlinked)" : ", another holder keeps it");
+    } else {
+        Log("legends bridge: load %s: the drop FAILED (%s; %s): the request is left as it is",
+            g_plan.name, why,
+            left == -2 ? "its destructor's bytes are not this build's" :
+            left == -3 ? "an exception" : "its refcount was already 0");
+    }
+    g_req = 0;
+    g_droppedAt = nowMs;
+    g_lastStatus = 0;
+}
+
+void LoadTick(const Words& w, bool playing, uint64_t nowMs) {
+    const std::string word = w.load ? w.load : "";
+    const bool wanted = !word.empty() && !w.unload;
+    if (!word.empty() && word != g_word) {
+        // A new package word: the old request goes first, then this one starts from Off.
+        if (g_state == LoadState::Held) Drop(nowMs, "the package word changed");
+        g_state = LoadState::Off;
+        g_word = word;
+        g_announced = false;
+        g_settledOnce = false;
+    }
+    if (wanted && !g_announced) {
+        g_announced = true;
+        Log("legends bridge: bridge_load %s (oni.txt, DEVELOPMENT): USE A THROWAWAY SAVE AND QUIT WITHOUT "
+            "SAVING. The save folder is backed up first (refused if that fails); the request is the game's own "
+            "(category 29); the mode byte is never set; no task, nothing online. Remove the word or write "
+            "`bridge_unload` to drop it",
+            word.c_str());
+    }
+    g_plan = PlanFor(word.c_str());
+    LoadInput in;
+    in.wanted = wanted;
+    in.playing = playing;
+    const char* guardWhy = "";
+    in.guardOk = GuardOk(g_found, &guardWhy);
+    in.planOk = g_plan.ok;
+    in.listed = in.guardOk && g_plan.ok && ListedIndex(g_plan.hash) >= 0;
+    in.modeStory = in.guardOk && ModeNow() == 0;
+    if (g_state == LoadState::Backup) {
+        in.backup = g_backup.Step(true, modsave::SavesBase(), modsave::PlayerFolder(), nowMs, "legends bridge",
+                                  [](const std::string& line) { Log("%s", line.c_str()); });
+        if (in.backup != 0) in.flowOk = playing && FlowNow() && RegisterFlag();
+    }
+    const LoadState was = g_state;
+    const LoadDecision d = Decide(g_state, in);
+    g_state = d.next;
+    switch (d.act) {
+        case LoadDo::Refuse:
+            Log("legends bridge: bridge_load %s REFUSED: %s (%s); nothing is asked for until the word is "
+                "removed and written again",
+                word.c_str(), d.why, !in.guardOk ? guardWhy : (!in.planOk ? g_plan.why : "the checks above"));
+            break;
+        case LoadDo::StartBackup:
+            Log("legends bridge: bridge_load %s: the guard PASSED (%s); the pack table lists it (#%d); the mode "
+                "byte 0; %s",
+                word.c_str(), guardWhy, ListedIndex(g_plan.hash), d.why);
+            g_backup.Reset();
+            g_backup.Step(true, modsave::SavesBase(), modsave::PlayerFolder(), nowMs, "legends bridge",
+                          [](const std::string& line) { Log("%s", line.c_str()); });
+            break;
+        case LoadDo::Request: {
+            Log("legends bridge: bridge_load %s: the save folder backed up to %ls", word.c_str(),
+                g_backup.Folder().c_str());
+            g_slotsAtReq = g_slotsLast = SlotMask();
+            g_tableAtReq = TableCount();
+            g_rosterStarts = 0;
+            g_oniRosterStarts = 0;
+            g_lastRosterKind = 0;
+            g_lastRosterEntries = 0;
+            g_settledOnce = false;
+            g_lastReqSum = 0;
+            LogRequests(true);  // the requests before ours
+            int index = -1;
+            const char* why = "";
+            g_req = MakeRequest(g_plan.hash, g_plan.category, &index, &why);
+            g_reqAt = nowMs;
+            g_lastStatus = 0;
+            if (!g_req || index < 0) {
+                Log("legends bridge: bridge_load %s: the request FAILED (%s): nothing asked for",
+                    word.c_str(), g_req ? "AddPackToReq refused the entry" : why);
+                if (g_req) Drop(nowMs, "the add failed");
+                g_state = LoadState::Refused;
+                break;
+            }
+            g_watching = true;
+            Log("legends bridge: bridge_load %s: REQUEST SENT: request %p (priority 1, refcount %d, registered %u), "
+                "entry %d = %s (hash %016llX, category %d); the factory slots %d of 60 filled",
+                word.c_str(), reinterpret_cast<void*>(g_req), Get<int32_t>(g_req + kReqRefs, -1),
+                Get<uint8_t>(g_req + kReqRegistered, 0xFF), index, g_plan.name,
+                static_cast<unsigned long long>(g_plan.hash), g_plan.category, Bits(g_slotsAtReq));
+            break;
+        }
+        case LoadDo::Drop:
+            Drop(nowMs, d.why);
+            break;
+        case LoadDo::Forget:
+            Log("legends bridge: bridge_load: %s (it was %s)", d.why, LoadStateName(was));
+            break;
+        case LoadDo::WaitBackup:
+        case LoadDo::WaitFlow:
+        case LoadDo::Nothing:
+            break;
+    }
+    if (d.act == LoadDo::WaitFlow && (g_lastStatus == 0 || nowMs - g_lastStatus >= kSlowEveryMs)) {
+        g_lastStatus = nowMs;
+        Log("legends bridge: bridge_load %s: backed up; waiting for the game's flow to allow a request "
+            "(ENSURE's own test) and its registration flag",
+            word.c_str());
+    }
+    // The status: held, every second for 30 s then every 10 s; after a drop, every second for 30 s.
+    if (g_req && g_state == LoadState::Held) {
+        if (StatusDue(nowMs - g_reqAt, nowMs - g_lastStatus, g_lastStatus == 0)) {
+            g_lastStatus = nowMs;
+            Status(nowMs, "held");
+        }
+    } else if (g_droppedAt && nowMs - g_droppedAt <= kDropLogMs) {
+        if (g_lastStatus == 0 || nowMs - g_lastStatus >= kFastEveryMs) {
+            g_lastStatus = nowMs;
+            Status(nowMs, "after the drop");
+        }
+    }
+    if (g_droppedAt && nowMs - g_droppedAt > kWatchAfterDropMs && !g_req) {
+        g_droppedAt = 0;
+        g_watching = false;
+    }
+    if (word.empty() && g_state == LoadState::Off) g_word.clear();
+}
+
+}  // namespace
+
+void Tick(const Words& words, bool playing, uint64_t nowMs) {
+    ProbeTick(words.probe && playing, nowMs);
+    LoadTick(words, playing, nowMs);
+    ReportMoves(words.oniMoves && playing);
+}
+
+void Remove() {
+    // Not the game's thread: the request is not touched here (the game's code is called only from
+    // its own thread); the process is ending, and its pack system with it.
+    if (g_req) {
+        Log("legends bridge: load %s: the mod is unloading with the request held (left to the game)",
+            g_plan.name ? g_plan.name : "?");
+    }
+}
+
+bool Watching() { return g_watching.load(std::memory_order_relaxed); }
+
+void NoteRosterStart(uint64_t firstKind, int entries) {
+    if (!Watching()) return;
+    g_rosterStarts.fetch_add(1, std::memory_order_relaxed);
+    if (onigroups::DefaultOniArchetype(firstKind) >= 0) g_oniRosterStarts.fetch_add(1, std::memory_order_relaxed);
+    g_lastRosterKind.store(firstKind, std::memory_order_relaxed);
+    g_lastRosterEntries.store(entries, std::memory_order_relaxed);
 }
 
 }  // namespace tsv::legendsbridge
