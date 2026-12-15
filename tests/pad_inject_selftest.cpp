@@ -326,6 +326,14 @@ void TestGame(const char* path) {
         }
     }
     Check("table: bit 32 is the crouch's alone (no btnk in any other column reads it)", only);
+    // crouch_direct: the hero skill's crouch toggle reads btnk 8 through FIsBtnkPressed.
+    Check("crouch_direct: the crouch toggle's read is the game's own",
+          image.size() > kCrouchReadAt + 14 && CrouchReadMatches(image.data() + kCrouchReadAt));
+    Check("crouch_direct: FIsBtnkPressed's first bytes",
+          image.size() > kBtnkPressedRva + sizeof(kBtnkPressedBytes) &&
+              std::memcmp(image.data() + kBtnkPressedRva, kBtnkPressedBytes,
+                          sizeof(kBtnkPressedBytes)) == 0);
+    Check("crouch_direct: btnk 8 is the crouch's in the keyboard column", column(kCrouchReadBtnk, 4) == 32);
 }
 
 }  // namespace
@@ -347,8 +355,37 @@ void TestCrouchColumn() {
     Check("crouch column: the window outlasts the game's 0.25 s press", kCrouchRemapMs >= 250);
 }
 
+// crouch_direct: one ask answers the crouch toggle's read once; it lapses unanswered.
+void TestCrouchAsk() {
+    CrouchAsk a;
+    Check("crouch ask: nothing waiting", !a.Waiting() && !a.Take(kCrouchReadBtnk, true, 1000));
+    a.Ask(1000);
+    Check("crouch ask: waits", a.Waiting());
+    Check("crouch ask: another btnk is not it", !a.Take(0x06, true, 1010));
+    Check("crouch ask: another caller of btnk 8 is not it", !a.Take(kCrouchReadBtnk, false, 1010));
+    Check("crouch ask: the toggle's read: yes", a.Take(kCrouchReadBtnk, true, 1016));
+    Check("crouch ask: once only", !a.Take(kCrouchReadBtnk, true, 1033) && !a.Waiting());
+    Check("crouch ask: answered: never lapses", !a.Lapsed(5000));
+    a.Ask(2000);
+    Check("crouch ask: not yet lapsed", !a.Lapsed(2000 + kCrouchAskMs - 1));
+    Check("crouch ask: too late to answer", !a.Take(kCrouchReadBtnk, true, 2000 + kCrouchAskMs));
+    Check("crouch ask: lapses once", a.Lapsed(2000 + kCrouchAskMs) && !a.Lapsed(9000) && !a.Waiting());
+    uint8_t code[14] = {0xBA, 0x08, 0, 0, 0, 0x49, 0x8B, 0x4F, 0x48, 0xE8, 0, 0, 0, 0};
+    const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(kBtnkPressedRva) -
+                                             static_cast<int64_t>(kCrouchReadReturn));
+    std::memcpy(code + 10, &rel, 4);
+    Check("crouch read: the bytes and the call", CrouchReadMatches(code));
+    code[1] = 0x06;
+    Check("crouch read: another btnk is not it", !CrouchReadMatches(code));
+    code[1] = 0x08;
+    const int32_t other = rel + 16;
+    std::memcpy(code + 10, &other, 4);
+    Check("crouch read: another callee is not it", !CrouchReadMatches(code));
+}
+
 int main(int argc, char** argv) {
     TestBits();
+    TestCrouchAsk();
     TestCrouchColumn();
     TestLatch();
     TestSticks();

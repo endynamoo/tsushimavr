@@ -29,6 +29,7 @@
 //   0x149E6A0 and 0x149E6B0, the keyboard flag 0x149D218, the glyph family 0x149D21C, XInput
 //   loaded 0x19C7378, enabled 0x149A95C, XInputGetState 0x19C7388.
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -113,6 +114,73 @@ inline constexpr int kKeyboardColumn = 4;
 inline constexpr uint64_t kCrouchRemapMs = 350;  // the game takes a press up to 0.25 s old
 
 inline bool IsCrouchBtnk(int btnk) { return btnk >= 0x06 && btnk <= 0x09; }
+
+// --- crouch_direct (docs/OPENXR-ONLY.md step 1): the game's own crouch toggle, asked directly --
+
+// 2026-12-15 08:24 (v0.3.3 + the keyboard-column press above): every press of bit 32 in the pad
+// column, with the mapper moving the crouch's btnks to the keyboard column (262 lookups moved in
+// each window), still did not crouch. Why [static, build v1053.9.1110.1020]: a btnk read
+// (FIsBtnkPressed +0x536970, and its siblings) first asks +0x5362F0 whether the input context
+// allows it: the btnk in the context's btnk mask ([ctx+0x50]) AND the MAPPED BIT in its raw-bit
+// mask ([ctx+0x70]) [static]. That mask holds the live column's bits [inferred: bit 32 pressed
+// worked only while the game itself was in the keyboard column], so in the pad column the read
+// is false however bit 32 is set. A button press cannot reach the crouch in the pad column
+// without B (the dodge's) or R3.
+//
+// The game's crouch toggle itself [static]: the hero skill's update reads
+// FIsBtnkPressed(ctx [skill+0x48], btnk 8 (the stealth binding), max age) at +0x904AD6; on a yes
+// and the Stealth permission (+0x8E87A0(.., 0)), it asks the stance 2 (crouched, the movement set
+// F50C99EF28) when [skill+0x660] is not 2, else the stance 3 (standing, 10AC0C): the game's own
+// toggle, with the game's own conditions. crouch_direct answers YES to that one read (by its
+// return address, +0x904ADB) once per ask, so the game crouches or stands exactly as for its own
+// button, with no pad bit at all. The ask lapses after kCrouchAskMs if the reader did not run
+// (a move, a menu): then the old press, logged.
+inline constexpr uint32_t kBtnkPressedRva = 0x536970;      // FIsBtnkPressed(ctx, btnk, max age)
+inline constexpr uint32_t kCrouchReadAt = 0x904ACD;        // mov edx,8; mov rcx,[r15+0x48]; call
+inline constexpr uint32_t kCrouchReadReturn = 0x904ADB;    // the call's return address
+inline constexpr uint8_t kCrouchReadBytes[] = {0xBA, 0x08, 0x00, 0x00, 0x00,
+                                               0x49, 0x8B, 0x4F, 0x48, 0xE8};
+inline constexpr uint8_t kBtnkPressedBytes[] = {0x48, 0x89, 0x74, 0x24, 0x10, 0x57,
+                                                0x48, 0x83, 0xEC, 0x30};
+inline constexpr int kCrouchReadBtnk = 0x08;
+inline constexpr uint64_t kCrouchAskMs = 500;
+
+// The code at the crouch's read is the game's own (`code` from kCrouchReadAt, 14 bytes: the
+// bytes, then the call's rel32 to FIsBtnkPressed).
+inline bool CrouchReadMatches(const uint8_t* code, uint32_t at = kCrouchReadAt) {
+    if (!code) return false;
+    for (size_t i = 0; i < sizeof(kCrouchReadBytes); ++i) {
+        if (code[i] != kCrouchReadBytes[i]) return false;
+    }
+    int32_t rel = 0;
+    std::memcpy(&rel, code + sizeof(kCrouchReadBytes), 4);
+    const int64_t target = static_cast<int64_t>(at) + static_cast<int64_t>(sizeof(kCrouchReadBytes)) + 4 + rel;
+    return target == kBtnkPressedRva && at + sizeof(kCrouchReadBytes) + 4 == kCrouchReadReturn;
+}
+
+// One ask at a time: Ask on the mod's thread, Take in the game's read (any game thread), Lapsed
+// on the game's pad step. 0: none waiting.
+class CrouchAsk {
+public:
+    void Ask(uint64_t now) { until_.store(now + kCrouchAskMs, std::memory_order_release); }
+    // The game's read of `btnk`; `atReader`: from the crouch toggle's own call. True: answer yes.
+    bool Take(int btnk, bool atReader, uint64_t now) {
+        if (btnk != kCrouchReadBtnk || !atReader) return false;
+        uint64_t until = until_.load(std::memory_order_acquire);
+        if (until == 0 || now >= until) return false;
+        return until_.compare_exchange_strong(until, 0, std::memory_order_acq_rel);
+    }
+    // The ask ran out unanswered (then it is gone).
+    bool Lapsed(uint64_t now) {
+        uint64_t until = until_.load(std::memory_order_acquire);
+        if (until == 0 || now < until) return false;
+        return until_.compare_exchange_strong(until, 0, std::memory_order_acq_rel);
+    }
+    bool Waiting() const { return until_.load(std::memory_order_acquire) != 0; }
+
+private:
+    std::atomic<uint64_t> until_{0};
+};
 
 // The column the game's btnk mapper should use: the keyboard's for the crouch's btnks while the
 // mod's crouch press is on (`window`), else the game's own.

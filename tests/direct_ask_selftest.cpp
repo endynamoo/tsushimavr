@@ -170,6 +170,25 @@ int main() {
                 unique = unique && std::string(SwitchWord(i)) != SwitchWord(j);
         Check("step 4: every switch has its own word", unique);
     }
+    // Step 1 (docs/OPENXR-ONLY.md): crouch_direct, on with no file or no word, its own switch.
+    {
+        Check("crouch_direct: on with no file", Parse("").on[kCrouchSwitch]);
+        Config c = Parse("crouch_direct off\n");
+        Check("crouch_direct: off", !c.on[kCrouchSwitch] && c.on[kBlockSwitch] &&
+                                        c.on[SwitchOf(Action::Heal)]);
+        c = Parse("block_direct off\n");
+        Check("crouch_direct: block_direct off leaves it on", c.on[kCrouchSwitch]);
+        Check("crouch_direct: its word and name",
+              std::string(SwitchWord(kCrouchSwitch)) == "crouch_direct" &&
+                  std::string(SwitchName(kCrouchSwitch)).find("crouch") != std::string::npos);
+        SetConfig(Parse("crouch_direct 0"));
+        Check("crouch_direct: OnCrouch() reads it", !OnCrouch() && OnBlock());
+        SetConfig(Config{});
+        Check("crouch_direct: on again", OnCrouch());
+        Check("crouch_direct: the switches fit the bits", kSwitches <= 31);
+        const tsv::padinject::Settings pad = tsv::padinject::ParseSettings(true, "crouch_direct on\n");
+        Check("crouch_direct: not the pad's `direct`", !pad.direct);
+    }
     // Which presses are asked.
     {
         XMove m = XMove::Heavy;

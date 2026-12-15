@@ -43,6 +43,11 @@ void Submit(const input::GamepadState& pad);
 // held kCrouchFrames game frames. False when the pad object cannot be reached.
 bool PressCrouch();
 
+// vr_input.txt crouch_direct (docs/OPENXR-ONLY.md step 1, PadInject.h CrouchAsk): the game's own
+// crouch toggle answered yes once, no pad bit; if it does not run within 500 ms, PressCrouch's
+// press instead (logged). False when its read was not found (then PressCrouch).
+bool AskCrouchDirect();
+
 // The probe's lag: the raw bits the mod just put down for the game (either way in).
 void NoteSent(uint64_t risingBits);
 
