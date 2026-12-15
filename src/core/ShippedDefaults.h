@@ -256,6 +256,10 @@ inline const std::vector<Default>& All() {
         // headset-rate (2026-12-15, xr/RefreshRate.h): asks the runtime for the rate its frame period
         // names when its refresh is below it (never lower); logs `xr refresh: 10 s:`.
         {L"headset_rate.txt", ""},
+        // controller-profiles (2026-12-15, xr/ControllerBindings.h, docs/STEAM-FRAME.md): bindings
+        // for every controller profile the runtime supports (Index, Vive, WMR, HP, Pico 4, simple,
+        // Steam Frame), Touch first; "touch" suggests Touch only. Not headset-tested yet.
+        {L"controller_profiles.txt", ""},
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
         // Native stereo's own profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): used
         // only while native stereo's pairs run; alternate eyes keep foliage.txt's and
