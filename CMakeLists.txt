@@ -143,6 +143,7 @@ add_library(tsushimavr SHARED
     src/game/OniGroupsGame.cpp
     src/game/OniMasksGame.cpp
     src/game/OniAbilitiesGame.cpp
+    src/game/LegendsBridgeGame.cpp
     src/game/PracticeYardGame.cpp
     src/game/InstructionHook.cpp
     src/game/TrainingYardGame.cpp
@@ -1637,6 +1638,18 @@ add_executable(legends_enemies_selftest tests/legends_enemies_selftest.cpp)
 target_include_directories(legends_enemies_selftest PRIVATE src)
 target_compile_options(legends_enemies_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(legends_enemies_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the Legends bridge's probe (src/game/LegendsBridge.h, header only;
+# docs/LEGENDS-BRIDGE.md): the name hash, the pack table's search, the patterns, oni.txt's word. Run:
+#   build\bin\legends_bridge_selftest.exe
+add_executable(legends_bridge_selftest tests/legends_bridge_selftest.cpp)
+target_include_directories(legends_bridge_selftest PRIVATE src)
+target_compile_options(legends_bridge_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(legends_bridge_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

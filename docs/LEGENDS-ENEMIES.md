@@ -379,6 +379,7 @@ tint or smoke on the body (no Oni particle system is in the story prefabs' table
 | `adopt <m>` | also claim the nearest standing hostile roster (a camp, a patrol) within m of Jin when a group is due (0 to 300; none by default): Oni found quickly. Only where the change is not seen (out of the head's view, or 100 m away; never nearer than 30 m), and with `masks` only rosters whose every fighter's model carries an Oni mask (the Mongols'; bandits, ronin and pirates are skipped) |
 | `abilities [1\|0]` | the Oni archers' arrow mortar and the Oni shieldmen's shield molotov at the samurai (Phase 4; on with no word); `abilities 0`: their weapons only |
 | `genuine` | the old conversion to the Legends kinds (no person so far) |
+| `bridge_probe` | development only: the Legends bridge's find-only log every 10 s (the pack table, the pack requests, the mode field, the factory slots; docs/LEGENDS-BRIDGE.md); writes nothing |
 | `masks [1\|0]` | each fighter given the Oni rules wears his model's Legends Oni mask, the helmet and hair under it hidden (on with no word; the shipped file says `masks`); `masks 0`: the game's look |
 | `test [m]` | development only, for a quick headset test: the nearest standing hostile roster within m of Jin (150; 10 to 300), by the same rules as `adopt`, is adopted as an Oni group, the next 10 s after the last (unless `every` is given), and no far systemic roster is claimed. Logs `oni: test: no standing hostile roster to adopt ...` (why, every 10 s) or `oni: group N adopted (test, oni.txt)` |
 
