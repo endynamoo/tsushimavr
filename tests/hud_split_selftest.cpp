@@ -287,6 +287,86 @@ void TestTrace() {
     Check("trace: blend off is known too", UnpackBlend(PackBlend(off), &back) && !back.on);
 }
 
+
+// The owner, 2026-12-15: "VR HUD still draws corner blood and twigs from trees." A full-screen
+// layer in the UI pass (one 3-vertex triangle) never starts the pair and ends an open one.
+void TestScreenEffects() {
+    Check("effect: the full-screen triangle", ScreenEffectDraw(false, false, 3, 1, 1));
+    Check("effect: viewport unknown counts", ScreenEffectDraw(false, false, 3, 1, -1));
+    Check("effect: not over the whole target", !ScreenEffectDraw(false, false, 3, 1, 0));
+    Check("effect: the HUD's quads (indexed 6)", !ScreenEffectDraw(true, false, 6, 1, 1));
+    Check("effect: an indexed triangle", !ScreenEffectDraw(true, false, 3, 1, 1));
+    Check("effect: text runs (66 to 258 vertices)", !ScreenEffectDraw(false, false, 66, 1, 1) &&
+                                                       !ScreenEffectDraw(false, false, 258, 1, 1));
+    Check("effect: instanced", !ScreenEffectDraw(false, false, 3, 2, 1));
+    Check("effect: indirect", !ScreenEffectDraw(false, true, 3, 1, 1));
+
+    Check("step: a widget draws", AtUiDraw(false, true, false) == UiDrawStep::Draw);
+    Check("step: a widget in an open pair", AtUiDraw(false, false, true) == UiDrawStep::Draw);
+    Check("step: an effect first waits", AtUiDraw(true, true, false) == UiDrawStep::SkipBefore);
+    Check("step: an effect after the HUD ends it", AtUiDraw(true, false, true) == UiDrawStep::EndPair);
+    Check("step: an effect outside a pair", AtUiDraw(true, false, false) == UiDrawStep::Draw);
+
+    // Frames of the traces of 2026-12-10, as the hooks see them in recording order. Each list:
+    // waiting for "before" (bound the UI target with the UI depth), pair open; the pair's list
+    // and what lies between its copies.
+    struct L {
+        bool waiting = false, open = false, ended = false;
+    };
+    struct Sim {
+        L list[2];
+        int pairList = -1;
+        int widgetsIn = 0, effectsIn = 0;
+        void Bind(int l) { list[l].waiting = true; }
+        void Draw(int l, bool effect) {
+            L& x = list[l];
+            switch (AtUiDraw(effect, x.waiting, x.open)) {
+                case UiDrawStep::SkipBefore: return;
+                case UiDrawStep::EndPair: x.open = false; x.ended = true; return;
+                case UiDrawStep::Draw: break;
+            }
+            if (x.waiting && pairList < 0) {
+                pairList = l;
+                x.open = true;
+            }
+            x.waiting = false;
+            if (x.open) (effect ? effectsIn : widgetsIn) += 1;
+        }
+    };
+    // hud_trace_14307500.log frame 23430: list 0 binds and clears, list 1 binds and draws only
+    // the triangle, then list 0 draws 14 quads, 2 text runs, 2 quads, 3 text runs.
+    {
+        Sim s;
+        s.Bind(0);
+        s.Bind(1);
+        s.Draw(1, true);
+        s.Bind(0);
+        for (int i = 0; i < 21; ++i) s.Draw(0, false);
+        Check("trace 23430: the pair is the HUD's list", s.pairList == 0);
+        Check("trace 23430: the whole HUD in it", s.widgetsIn == 21);
+        Check("trace 23430: the layer kept out", s.effectsIn == 0);
+    }
+    // hud_trace_14307500.log frame 23666: one list, 15 HUD draws, then the triangle last.
+    {
+        Sim s;
+        s.Bind(0);
+        s.Bind(0);
+        for (int i = 0; i < 15; ++i) s.Draw(0, false);
+        s.Draw(0, true);
+        Check("trace 23666: the pair is the HUD's list", s.pairList == 0);
+        Check("trace 23666: the whole HUD in it", s.widgetsIn == 15);
+        Check("trace 23666: the layer after the pair's end", s.effectsIn == 0 && s.list[0].ended);
+    }
+    // The usual frame (hud_trace_1177781.log 132299): the second list binds and draws nothing.
+    {
+        Sim s;
+        s.Bind(0);
+        s.Bind(1);
+        s.Bind(0);
+        for (int i = 0; i < 26; ++i) s.Draw(0, false);
+        Check("trace 132299: unchanged", s.pairList == 0 && s.widgetsIn == 26 && s.effectsIn == 0);
+    }
+}
 }  // namespace
 
 // The once-a-second line: quiet seconds every kQuietLogMs, a short second at once (UI audit).
@@ -311,6 +391,7 @@ int main() {
     TestCleanWorld();
     TestEmptyPass();
     TestTrace();
+    TestScreenEffects();
     std::printf("hud_split_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }
