@@ -3137,6 +3137,34 @@ the flower fields still flicker, try `flowers 4`.
 - **FG on a low real rate.** Made frames add no new samples, so FG cannot help the history, but it
   does not hurt it either: FSR's history is updated by the real frames only.
 
+### Town windows (the owner, 13:38: "Also check window flicker occurring in town")
+
+The session from 13:29, in town 13:32-13:35. The game's frame generation was **not running** (`the
+game's frame-generation context was not seen made`), so FG is not the cause here either. Each eye
+ran 31-34 frames a second while pairs ran. In both eyes the `masks 10 s:` line shows `reactive 0,
+transparency+composition 0`, with FSR's sharpening at 0.60 plus the mod's 0.30. `history_eyes=1`
+gave every right render its own TAA and screen-effect targets (`0 swaps that FAULTED`), and the
+fog had its own textures per eye. So there is no per-eye history mix-up in the pairs.
+
+The candidates, most likely first:
+1. **The shoji lattice is alpha-tested, sub-pixel detail**, the same family as the fence tips. At
+   a few metres a lattice bar is about one render pixel wide at 1792x1920. It lands on different
+   samples under each jitter, and the two sharpenings raise the contrast between frames. A/B:
+   upscale.txt `game_sharpen 0`, then `sharpen 0`.
+2. **Translucent or glowing paper with no reactive mask.** FSR has no mask that tells it to trust
+   the history less there, so lit paper that changes (lamp flicker, or the light behind it
+   through the lattice) can smear or pulse. There is no word for this: the game sends no mask
+   [static: none of its dispatches carries one]. If 1 does not change it, it points here.
+3. **Windows switching LOD on the buildings** (a flat card far away, the lattice mesh near). This
+   comes and goes at a set distance as you walk. A/B: native_stereo.txt `lod_at=write`, then
+   stereo_profile.txt `lod 6`.
+4. **Ticks without a pair.** In town there were bursts of `WARNING: N of M 3D ticks ... had no
+   pair (the camera not posed: a menu, the pause screen or a cutscene)`: 13:32:10, 13:33:10,
+   13:34:01, 13:34:11 and 13:34:53 (talking, menus). During those, the one FSR history takes the
+   eyes one after the other. Flicker that shows only right after a dialogue or menu, and settles
+   within a second, is this, not the windows.
+SSR on the windows is not ruled in or out by the log (no SSR line) [guess].
+
 ### The most likely cause, by the evidence
 
 1. **LOD transitions at distance** (fades and mesh switches), made worse by the scale reaching some
@@ -3177,6 +3205,10 @@ within a second).
    Check `second render 10 s:` pairs/s against step 1. If it falls, go back to `lod 5` or `lod 4`.
 4. **upscale.txt: add `game_sharpen 0`**, then also `sharpen 0`. Is the edge shimmer less?
 5. **Flower fields only:** stereo_profile.txt `flowers 4`.
+5b. **In town, at the windows** (stand 3-10 m from a shoji wall and turn slowly): `game_sharpen 0`,
+   then `sharpen 0` (the lattice). If the flicker is still there, walk toward and away from a house
+   with `lod_at=write` and then `lod 6` (window LOD). Note whether it happens only just after a
+   dialogue or menu (the `had no pair` warning).
 6. **FG (optional):** turn frame generation on in the game's graphics menu. Then add
    `real_only=1` to game_fg.txt and remove it again. If the flicker is there only without
    `real_only=1`, the made frames cause it. Log: `made pairs shown` vs `held back`.
