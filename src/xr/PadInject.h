@@ -98,6 +98,28 @@ inline constexpr int kCrouchBtnk = 0x06;
 inline constexpr int kCrouchFrames = 4;  // held this many game frames: one press
 inline constexpr int kBtnkCount = 0xB5;
 
+// 2026-12-14 (v0.3.3, the owner: "crouch still broken"). The log of 16:42:39 to 16:43:00: the one
+// crouch press made while the game was in its keyboard column (4) went in as bit 32 and crouched
+// the samurai (the movement set became the crouch's, F50C99EF28, in 2 ms); every press after the
+// VR controllers moved the game to the pad column (0) went in as bit 8, B, and each was followed
+// within 1 ms by an ability ask on the carried weapon with reason 117 (the dodge's) and no crouch,
+// 12 presses in 20 s. In the pad columns the crouch (btnks 6 and 9) and the dodge (0x0A and 0x14)
+// share bit 8, and the dodge takes it first; only the keyboard column gives the crouch a bit of
+// its own (32; the dodge is 40). So the crouch's press is ALWAYS the keyboard column's bit, and
+// for kCrouchRemapMs from the press the game's btnk mapper (+0x5375C0) is told to read the
+// crouch's btnks (6 to 9, all 32 in that column) through the keyboard column: the game sees
+// exactly the keyboard's crouch key, which is what worked, and B is not touched.
+inline constexpr int kKeyboardColumn = 4;
+inline constexpr uint64_t kCrouchRemapMs = 350;  // the game takes a press up to 0.25 s old
+
+inline bool IsCrouchBtnk(int btnk) { return btnk >= 0x06 && btnk <= 0x09; }
+
+// The column the game's btnk mapper should use: the keyboard's for the crouch's btnks while the
+// mod's crouch press is on (`window`), else the game's own.
+inline int CrouchColumn(int btnk, int column, bool window) {
+    return window && IsCrouchBtnk(btnk) ? kKeyboardColumn : column;
+}
+
 // What the game does with R3 (bit 15) in the pad presets (the btnk table +0x1130200): the
 // right stick click's tap used to pass it.
 inline const char* BtnkName(int btnk) {

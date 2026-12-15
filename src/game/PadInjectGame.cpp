@@ -41,6 +41,7 @@ std::atomic<bool> g_full{false};
 safetyhook::InlineHook g_edgesHook;
 safetyhook::InlineHook g_stickHook;
 safetyhook::InlineHook g_clearHook;
+safetyhook::InlineHook g_mapperHook;  // the crouch's press: its btnks through the keyboard column
 
 // From the mod's input thread (Submit, PressCrouch, NoteSent).
 std::atomic<uint64_t> g_level{0};
@@ -49,6 +50,10 @@ std::atomic<uint32_t> g_triggers{0};
 std::atomic<uint64_t> g_sticks{0};
 std::atomic<uint64_t> g_submitMs{0};
 std::atomic<uint32_t> g_crouchAsks{0};
+// Until when (GetTickCount64) the game's btnk mapper reads the crouch's btnks through the keyboard
+// column (PadInject.h CrouchColumn); set by the edge step at a press, read on the game's threads.
+std::atomic<uint64_t> g_remapUntilMs{0};
+std::atomic<uint32_t> g_remapped{0};  // crouch btnk lookups moved to the keyboard column
 std::atomic<uint64_t> g_frame{0};  // the primary pad's edge steps
 std::atomic<uint64_t> g_sentMs[64]{};
 std::atomic<uint64_t> g_sentFrame[64]{};
@@ -157,8 +162,26 @@ int Mode() {
     return reinterpret_cast<ColumnFn>(g_base + g_found.mode)(g_base + g_found.settings);
 }
 int BitOf(int btnk, int column, int mode) {
+    if (g_mapperHook) {
+        return g_mapperHook.unsafe_call<int>(g_base + g_found.padManager, btnk, column, mode);
+    }
     return reinterpret_cast<MapperFn>(g_base + g_found.mapper)(g_base + g_found.padManager, btnk,
                                                                column, mode);
+}
+
+static_assert(kCrouchRemapMs == 350, "the crouch press's log line says 350 ms");
+
+// The game's btnk mapper (+0x5375C0): while the mod's crouch press is on, the crouch's btnks are
+// read through the keyboard column (bit 32, the crouch's alone), never B (bit 8, the dodge's too).
+int OnMapper(uintptr_t padManager, int btnk, int column, int mode) {
+    if (IsCrouchBtnk(btnk) && column != kKeyboardColumn) {
+        const uint64_t until = g_remapUntilMs.load(std::memory_order_relaxed);
+        if (until != 0 && GetTickCount64() < until) {
+            g_remapped.fetch_add(1, std::memory_order_relaxed);
+            column = CrouchColumn(btnk, column, true);
+        }
+    }
+    return g_mapperHook.unsafe_call<int>(padManager, btnk, column, mode);
 }
 
 bool Live(uint64_t now) {
@@ -465,13 +488,26 @@ void Inject(uintptr_t pad, uintptr_t nx, int player, uint64_t now) {
     const uint32_t asks = g_crouchAsks.load(std::memory_order_relaxed);
     if (asks != g_crouchSeen) {
         g_crouchSeen = asks;
-        g_crouchBit = BitOf(kCrouchBtnk, column, mode);
+        // The keyboard column's bit (32), the crouch's alone: in the pad columns the crouch is B,
+        // which the dodge takes first (PadInject.h kKeyboardColumn). With the mapper hooked the
+        // game reads the crouch through that column for kCrouchRemapMs; without it, the game's
+        // own column as before.
+        const bool remap = static_cast<bool>(g_mapperHook);
+        const int pressColumn = remap ? kKeyboardColumn : column;
+        g_crouchBit = BitOf(kCrouchBtnk, pressColumn, mode);
         g_crouchFramesLeft = kCrouchFrames;
-        Log("%s: the crouch: btnk 0x%02X is bit %d in column %d mode %d, held %d frames from "
-            "frame %llu%s",
-            kName, kCrouchBtnk, g_crouchBit, column, mode, kCrouchFrames,
-            static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)),
-            pass ? "" : " (input blocked: not seen)");
+        const uint32_t before = g_remapped.exchange(0, std::memory_order_relaxed);
+        if (remap) g_remapUntilMs.store(now + kCrouchRemapMs, std::memory_order_relaxed);
+        Log("%s: the crouch: btnk 0x%02X is bit %d (the game in column %d mode %d; pressed %s), "
+            "held %d frames from frame %llu%s; the last press's window moved %u crouch lookups",
+            kName, kCrouchBtnk, g_crouchBit, column, mode,
+            remap ? (column == kKeyboardColumn ? "as the keyboard's crouch key"
+                                               : "as the keyboard's crouch key, the game reading "
+                                                 "the crouch through that column for 350 ms (B "
+                                                 "untouched)")
+                  : "through the game's own column: THE MAPPER IS NOT HOOKED",
+            kCrouchFrames, static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)),
+            pass ? "" : " (input blocked: not seen)", before);
     }
     if (g_crouchFramesLeft > 0) {
         --g_crouchFramesLeft;
@@ -657,6 +693,15 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_edgesHook = safetyhook::create_inline(reinterpret_cast<void*>(base + f.padEdges),
                                                 &OnPadEdges);
     }
+    if (g_edgesHook && f.mapper) {
+        g_mapperHook = safetyhook::create_inline(reinterpret_cast<void*>(base + f.mapper),
+                                                 &OnMapper);
+    }
+    Log("%s: the btnk mapper %s", kName,
+        g_mapperHook ? "hooked: the crouch's press is the keyboard column's crouch key (bit 32), "
+                       "never B (the dodge's in the pad columns)"
+                     : "NOT hooked: the crouch's press is the game's own column's bit (B in the "
+                       "pad columns, which the dodge can take)");
     g_ready.store(static_cast<bool>(g_edgesHook), std::memory_order_release);
     Log("%s: the edge step %s", kName,
         g_edgesHook ? "hooked: the game's pad object can be reached (the right stick click's "

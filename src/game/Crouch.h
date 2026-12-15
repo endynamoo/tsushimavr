@@ -52,12 +52,14 @@ inline constexpr float kDownHold = 0.25f;   // s down before it counts (a nod is
 inline constexpr float kUpHold = 0.35f;     // s up before it counts
 
 // Where the standing height comes from (the log says which).
-enum class Source : uint8_t { None, Calibrated, HeadTop, LegsDrop };
+enum class Source : uint8_t { None, Calibrated, HeadTop, LegsDrop, Seated };
 
 inline const char* SourceName(Source src) {
     switch (src) {
         case Source::Calibrated: return "calibration.ini's eye height (the floor agrees)";
         case Source::HeadTop: return "the head's own top (the floor disagrees with calibration.ini)";
+        case Source::Seated:
+            return "the head's own top, under calibration.ini's: seated (the crouch sized from it)";
         case Source::LegsDrop: return "no floor from the runtime: the legs' drop";
         case Source::None: return "not known";
     }
@@ -70,6 +72,14 @@ inline const char* SourceName(Source src) {
 // calibration.ini's whenever the floor's reading agrees with it within kAgree; else the head's own
 // top (a floor that is off by a constant still gives the right drop). A recenter starts it again.
 inline constexpr float kAgree = 15.0f;  // cm
+// 2026-12-15 (the owner: "we support seated play"; v0.3.3 "crouch still broken"). Sized from
+// calibration.ini alone, a seated player (the head's top 111 to 124 cm all of 16:14 to 16:32 for a
+// 166 cm eye) had to drop the head 33 cm, to about 85 cm over the floor: never reached (no "the
+// player CROUCHES" in any log of 2026-12-14). A head top under calibration.ini's by more than
+// kAgree is a seated player (or a floor set low): the crouch is sized from that top (0.2 of 120:
+// 24 cm), never more than calibration.ini's size. kSeatedLeast keeps a very low top from a tiny
+// size (20 cm at 100 cm).
+inline constexpr float kSeatedLeast = 100.0f;  // cm
 
 class Body {
 public:
@@ -91,14 +101,21 @@ public:
                 lowFor_ += dt;
                 if (lowFor_ >= kLowFor) top_ += (eyeCm - top_) * Share(dt, kFall);
             }
+            float sizeFrom = standing_;
             if (calOk && std::fabs(top_ - calibratedCm) <= kAgree) {
                 standing_ = calibratedCm;
                 source_ = Source::Calibrated;
+                sizeFrom = calibratedCm;
+            } else if (calOk && top_ < calibratedCm - kAgree) {
+                standing_ = top_;
+                source_ = Source::Seated;
+                sizeFrom = top_ > kSeatedLeast ? top_ : kSeatedLeast;
             } else {
                 standing_ = top_;
                 source_ = Source::HeadTop;
+                sizeFrom = calOk ? calibratedCm : standing_;
             }
-            downCm_ = sneak::BodyDropFor(s, calOk ? calibratedCm : standing_);
+            downCm_ = sneak::BodyDropFor(s, sizeFrom);
             drop = standing_ - eyeCm;
         } else {
             downCm_ = calOk ? sneak::BodyDropFor(s, calibratedCm) : s.bodyDrop;
@@ -141,6 +158,42 @@ private:
     float drop_ = NAN;
     float downCm_ = 25.0f;
 };
+
+// --- The game's own crouch: its movement set ------------------------------------------------
+
+// 2026-12-15. The crouch probe (CameraProbe.cpp KeepCrouch, MushinLocoGame.h StanceNow) logged the
+// hero skill's movement-set key on each change through 2026-12-14. It became F50C99EF28 (speeds
+// 0/0/360) within 2 ms of each crouch that took (16:14:32.119, 16:42:39.611) and went back to
+// 10AC0C as he stood (16:14:33.765), and it stayed F50C99EF28 while he crouch-ran at 362 to 388
+// cm/s with his hips at 74 to 80 (16:42:41.6 to 42.4), which the hips and speed read as
+// "standing" (a run's speed is never the crouch, Sneak.h ReadHips): the decision then "put back" a
+// crouch the game still had, and that press, a dodge (B), stood him up. The set is the game's own
+// state: it is read first; the hips only when the set is not one of these.
+inline constexpr uint64_t kCrouchSetKey = 0xF50C99EF28ull;
+// Standing sets seen: 10AC0C (on foot), 75E153B (the katana's walk), 11ED39 (a sprint).
+inline constexpr uint64_t kStandSetKeys[] = {0x10AC0Cull, 0x75E153Bull, 0x11ED39ull};
+
+// The game's crouch from its movement-set key: 1 crouched, 0 standing, -1 not one of the known.
+inline int ReadSet(uint64_t key) {
+    if (key == kCrouchSetKey) return 1;
+    for (uint64_t k : kStandSetKeys) {
+        if (key == k) return 0;
+    }
+    return -1;
+}
+
+enum class ReadBy : uint8_t { None, Set, Hips };
+
+inline const char* ReadByName(ReadBy r) {
+    return r == ReadBy::Set ? "the game's movement set" : r == ReadBy::Hips ? "his hips" : "nothing";
+}
+
+// The game's crouch for the decision: the set's when it is known, else the hips' (-1 not plain).
+inline int GameRead(int setRead, int hipsRead, ReadBy* by = nullptr) {
+    const int r = setRead >= 0 ? setRead : hipsRead;
+    if (by) *by = setRead >= 0 ? ReadBy::Set : hipsRead >= 0 ? ReadBy::Hips : ReadBy::None;
+    return r;
+}
 
 // --- The one decision -----------------------------------------------------------------------
 

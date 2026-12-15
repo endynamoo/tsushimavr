@@ -312,12 +312,44 @@ void TestGame(const char* path) {
     Check("table: the keyboard column tells them apart", column(kCrouchBtnk, 4) == 32 && column(0x14, 4) == 40);
     Check("table: block is LB", column(0x12, 0) == kLB);
     Check("table: R3 is the bow's concentration in preset 0", column(0x0D, 0) == kR3);
+    // The crouch's press (CrouchColumn): every crouch btnk is the keyboard's 32, which nothing
+    // else of the dodge's is.
+    bool crouch32 = true;
+    for (int b = 0x06; b <= 0x09; ++b) crouch32 = crouch32 && column(b, kKeyboardColumn) == 32;
+    Check("table: the crouch's btnks 6 to 9 are all 32 in the keyboard column", crouch32);
+    Check("table: the dodge's are not 32 there", column(0x0A, kKeyboardColumn) != 32 &&
+                                                   column(0x14, kKeyboardColumn) != 32);
+    bool only = true;
+    for (int b = 0; b < kBtnkCount; ++b) {
+        for (int c = 0; c < 6; ++c) {
+            if (column(b, c) == 32 && !(IsCrouchBtnk(b) && c == kKeyboardColumn)) only = false;
+        }
+    }
+    Check("table: bit 32 is the crouch's alone (no btnk in any other column reads it)", only);
 }
 
 }  // namespace
 
+// The crouch's press goes in through the keyboard column (2026-12-14 16:42: bit 8 in the pad
+// column became the dodge's ask, bit 32 in the keyboard column crouched).
+void TestCrouchColumn() {
+    Check("crouch column: the crouch's btnk in the window: the keyboard's",
+          CrouchColumn(kCrouchBtnk, 0, true) == kKeyboardColumn);
+    Check("crouch column: its second bindings too", CrouchColumn(0x07, 2, true) == kKeyboardColumn &&
+                                                        CrouchColumn(0x08, 0, true) == kKeyboardColumn &&
+                                                        CrouchColumn(0x09, 0, true) == kKeyboardColumn);
+    Check("crouch column: out of the window: the game's own", CrouchColumn(kCrouchBtnk, 0, false) == 0);
+    Check("crouch column: the dodge is never moved", CrouchColumn(0x14, 0, true) == 0 &&
+                                                         CrouchColumn(0x0A, 2, true) == 2);
+    Check("crouch column: B's other btnks never moved", CrouchColumn(0x05, 0, true) == 0 &&
+                                                            CrouchColumn(0x10, 0, true) == 0);
+    Check("crouch column: already the keyboard's", CrouchColumn(kCrouchBtnk, 4, true) == 4);
+    Check("crouch column: the window outlasts the game's 0.25 s press", kCrouchRemapMs >= 250);
+}
+
 int main(int argc, char** argv) {
     TestBits();
+    TestCrouchColumn();
     TestLatch();
     TestSticks();
     TestSettings();
