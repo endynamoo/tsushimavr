@@ -1151,7 +1151,7 @@ void TestNoModWrites(const char* root) {
                                  "occlusion_own=1\n", "present_key=frame\n", "pace=pair\n", "fog_history=1\n",
                                  "fog_rays=1\n", "own_proxy=1\n", "history_eyes=1\n", "lod_eye=right\n",
                                  "noise_hold=1\n", "occlusion_off=0\n", "history_cut=none\n", "fade_keep=1\n",
-                                 "tile_left=0\n"}) {
+                                 "tile_left=0\n", "ss_shadows=0\n"}) {
             all = all && text.find(word) != std::string::npos;
         }
         Check("native stereo: the tested word set", all && text.find("shadow_probe") == std::string::npos &&

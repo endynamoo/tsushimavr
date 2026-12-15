@@ -325,11 +325,12 @@ inline const std::vector<Choice>& FlatUiChoices() {
 // The words both "On" picks write after the mode: the set the owner tested in the headset on
 // 2026-12-14 ("looks good", "bake it in"; docs/NATIVE-STEREO.md "Defaults, 2026-12-14").
 // history_cut=none is game/SyncStereo.h's default, written out to be seen. Not in it:
-// shadow_probe (diagnostics only) and fog_composite (not headset-tested yet).
+// shadow_probe (diagnostics only) and fog_composite (not headset-tested yet). 2026-12-15 (owner:
+// "soft shadows looked better"): ss_shadows=0, the game's screen-space shadows off while pairs run.
 #define TSV_NATIVE_STEREO_WORDS                                                                        \
     "own_streams=1\nown_light=1\nsky_query=1\neye_frustum=0\nocclusion_own=1\npresent_key=frame\n" \
     "pace=pair\nfog_history=1\nfog_rays=1\nown_proxy=1\nhistory_eyes=1\nlod_eye=right\nnoise_hold=1\n" \
-    "occlusion_off=0\nhistory_cut=none\nfade_keep=1\ntile_left=0\n"
+    "occlusion_off=0\nhistory_cut=none\nfade_keep=1\ntile_left=0\nss_shadows=0\n"
 
 // EXPERIMENTAL (the owner, 2026-12-12): a player's pick on the Graphics page (PlayerPickFiles),
 // marked with the test tube (U+1F9EA), with kNativeStereoNote under it.
