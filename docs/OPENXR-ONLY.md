@@ -237,7 +237,10 @@ or a script's `IS_BTNK_PRESSED`.
 Each step sits behind a switch in `vr_input.txt`. The old pad path stays until the step is
 verified in the headset, then it is deleted in the next PR.
 
-1. **Crouch by key** (section 3). Smallest surface: one tap, one keeper, already broken.
+1. **Crouch by key** (section 3). Smallest surface: one tap, one keeper, already broken. **Built 2026-12-15 (untested):**
+   not an ability key but the game's own crouch toggle (the hero skill's btnk-8 read at
+   `+0x904AD6`, answered yes once per ask), `vr_input.txt crouch_direct`; docs/SNEAK.md
+   "crouch_direct".
    Switch `crouch_direct`.
 2. **Find-only hooks** (no behaviour change). `OnAbility` on all gadgets, commit/evaluate log for
    Jin, `+0x9CBFE0` log. One probe session, then fill the "F" rows of table 2 with keys.

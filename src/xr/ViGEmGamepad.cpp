@@ -16,6 +16,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/CombatFxProbeGame.h"
+#include "game/DirectAsk.h"
 #include "game/DirectBlock.h"
 #include "game/MushinGame.h"
 #include "game/OccupationGame.h"
@@ -754,6 +755,13 @@ void ToggleCrouch(const char* to) {
     // decision does not take its own press for the player's choice. `to`: what the decision
     // wants of it (the game's toggle itself has no direction).
     if (!to) to = "either way";
+    // vr_input.txt crouch_direct (on with no word): the game's own crouch toggle, asked directly.
+    if (directask::OnCrouch() && padinject::AskCrouchDirect()) {
+        Log("crouch: the game's toggle asked, to %s (crouch_direct: its own crouch toggle answered "
+            "yes once, no button; hips %.0f cm up)",
+            to, sneak::HipsRead());
+        return;
+    }
     if (padinject::PressCrouch()) {
         Log("crouch: the game's toggle pressed, to %s (the game's own pad object, no virtual pad; "
             "hips %.0f cm up)",
