@@ -145,11 +145,12 @@ void SetSettings(bool exists, const std::string& text) {
     if (s.red) {
         std::snprintf(red, sizeof(red),
                       "on (%s; near %.0f m, far %.0f m; a camp is Oni-held with an Oni within %.0f m; "
-                      "strength %.2f; ease %.1f s; %zu override(s))",
+                      "strength %.2f; saturation %.2f; ease %.1f s; %zu override(s))",
                       s.everywhere ? "everywhere (a test word)"
                       : s.camps    ? "near live Oni, Oni-held camps and any occupied camp (camps)"
                                    : "near live Oni and Oni-held camps",
-                      s.nearM, s.farM, s.campRadiusM, s.strength, s.easeMs / 1000.0, s.overrides.size());
+                      s.nearM, s.farM, s.campRadiusM, s.strength, s.saturation, s.easeMs / 1000.0,
+                      s.overrides.size());
     }
     Log("%s: on; probe %s (every %u ms); red %s%s", kName, s.probe ? "on" : "off", s.probeMs, red,
         bad ? "; some words not understood (ignored)" : "");

@@ -276,7 +276,7 @@ removes all of these files.
 | `game_depth.txt` | empty file |
 | `stereo_profile.txt` | `grass 4; flowers 2; far 1.5; bushes 1.5; shadows 1; near game; lod 3` |
 | `sunshine.txt` | `hour 12; weather clear; probe` |
-| `legends_world.txt` | `red; strength 0.7` |
+| `legends_world.txt` | `red; strength 0.7; saturation 0.75` |
 | `sound_block.txt` | empty file |
 | `main_menu.txt` | `vr on; yard on` |
 | `menu_button.txt` | `vr; pause on; screen on` |

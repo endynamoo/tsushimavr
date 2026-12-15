@@ -250,8 +250,9 @@ inline const std::vector<Default>& All() {
          "grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
-        // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").
-        {L"legends_world.txt", "red\nstrength 0.7\n"},
+        // red effect ... place it when we run into Oni enemies", "lighten the red by 30%"); 2026-12-15:
+        // "slightly less saturated ... the sun turning red and shining red" (the softer preset).
+        {L"legends_world.txt", "red\nstrength 0.7\nsaturation 0.75\n"},
         {L"sound_block.txt", ""},
         // The enemy voices slowed with the world in the slow motion (VoiceSlowLogic.h,
         // docs/VOICE-SLOWDOWN-RESEARCH.md; the owner, 2026-12-14). Empty: the drop measured live.
