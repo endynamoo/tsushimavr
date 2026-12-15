@@ -14,6 +14,7 @@
 #include "xr/FloatingUi.h"
 #include "xr/FpsCap.h"
 #include "xr/RefreshRate.h"
+#include "xr/ControllerBindings.h"
 #include "xr/HorseBack.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/FadeSpinnerLayer.h"
@@ -209,6 +210,11 @@ fpscap::Backoff g_fpsBackoff;         // XR thread
 // headset-rate (xr/RefreshRate.h, headset_rate.txt): XR_FB_display_refresh_rate's calls (XR
 // thread), the runtime's listed rates, and the 10 s check of the loop's real rate.
 bool g_fbRefreshExt = false;  // the extension enabled at the instance
+// controller-profiles (xr/ControllerBindings.h, controller_profiles.txt): the profiles' extensions
+// enabled at the instance (by bindings::kProfiles index), XR_EXT_dpad_binding, and "touch" only.
+bool g_profileExt[bindings::kProfileCount] = {};
+bool g_dpadExt = false;
+bool g_touchOnly = false;
 // fix/vr-fg-refresh: the eye swapchains' image index this loop (-1: none), for the submit sample.
 int g_eyeImageIndex[2] = {-1, -1};
 PFN_xrEnumerateDisplayRefreshRatesFB g_xrEnumerateRefresh = nullptr;
@@ -997,56 +1003,65 @@ bool CreateActions() {
         return false;
     }
 
-    const XrActionSuggestedBinding bindings[] = {
-        {g_aAction, Path("/user/hand/right/input/a/click")},
-        {g_bAction, Path("/user/hand/right/input/b/click")},
-        {g_xAction, Path("/user/hand/left/input/x/click")},
-        {g_yAction, Path("/user/hand/left/input/y/click")},
-        {g_menuAction, Path("/user/hand/left/input/menu/click")},
-        {g_leftStickClickAction, Path("/user/hand/left/input/thumbstick/click")},
-        {g_rightStickClickAction, Path("/user/hand/right/input/thumbstick/click")},
-        {g_leftStickTouchAction, Path("/user/hand/left/input/thumbstick/touch")},
-        // the controller overlay (controller_overlay.txt); every read names its hand
-        {g_leftStickTouchAction, Path("/user/hand/right/input/thumbstick/touch")},
-        {g_leftRestTouchAction, Path("/user/hand/left/input/thumbrest/touch")},
-        {g_leftRestTouchAction, Path("/user/hand/right/input/thumbrest/touch")},  // horse call
-        {g_triggerAction, Path("/user/hand/left/input/trigger/value")},
-        {g_triggerAction, Path("/user/hand/right/input/trigger/value")},
-        {g_gripAction, Path("/user/hand/left/input/squeeze/value")},
-        {g_gripAction, Path("/user/hand/right/input/squeeze/value")},
-        {g_stickAction, Path("/user/hand/left/input/thumbstick")},
-        {g_stickAction, Path("/user/hand/right/input/thumbstick")},
-        {g_poseAction, Path("/user/hand/left/input/grip/pose")},
-        {g_poseAction, Path("/user/hand/right/input/grip/pose")},
-        {g_aimAction, Path("/user/hand/left/input/aim/pose")},
-        {g_aimAction, Path("/user/hand/right/input/aim/pose")},
-        {g_hapticAction, Path("/user/hand/left/output/haptic")},
-        {g_hapticAction, Path("/user/hand/right/output/haptic")},
-    };
-    XrInteractionProfileSuggestedBinding suggested{
-        XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
-    suggested.interactionProfile = Path("/interaction_profiles/oculus/touch_controller");
-    suggested.suggestedBindings = bindings;
-    suggested.countSuggestedBindings =
-        static_cast<uint32_t>(sizeof(bindings) / sizeof(bindings[0]));
-    if (!Check(xrSuggestInteractionProfileBindings(g_instance, &suggested),
-               "xrSuggestInteractionProfileBindings")) {
-        return false;
-    }
-    // The intent layer's audit (xr/Intents.h): what was suggested, once; what the runtime bound
-    // is said by AuditBindings once a controller is known.
-    {
+    // controller-profiles (xr/ControllerBindings.h, docs/STEAM-FRAME.md): every profile whose
+    // extension the instance has gets its own bindings; Touch first, as before. A profile the
+    // runtime rejects is said and skipped (with dpad paths: tried again without them).
+    const XrAction* const acts[bindings::kActs] = {
+        &g_aAction, &g_bAction, &g_xAction, &g_yAction, &g_menuAction, &g_leftStickClickAction,
+        &g_rightStickClickAction, &g_leftStickTouchAction, &g_leftRestTouchAction,
+        &g_triggerAction, &g_gripAction, &g_stickAction, &g_poseAction, &g_aimAction,
+        &g_hapticAction};
+    const auto suggest = [&](const bindings::Profile& profile, bool dpad) -> XrResult {
+        const std::vector<bindings::Binding> chosen = bindings::Select(profile, dpad);
+        std::vector<XrActionSuggestedBinding> list;
         std::string text;
-        for (const XrActionSuggestedBinding& b : bindings) {
-            char path[XR_MAX_PATH_LENGTH] = "";
-            uint32_t size = 0;
-            if (XR_FAILED(xrPathToString(g_instance, b.binding, sizeof(path), &size, path))) {
-                std::snprintf(path, sizeof(path), "(not readable)");
-            }
-            text += std::string(text.empty() ? "" : ", ") + ActionName(b.action) + "=" + path;
+        for (const bindings::Binding& b : chosen) {
+            list.push_back({*acts[static_cast<int>(b.act)], Path(b.path)});
+            text += std::string(text.empty() ? "" : ", ") + ActionName(*acts[static_cast<int>(b.act)]) +
+                    "=" + b.path;
         }
-        Log("xr bindings: suggested for /interaction_profiles/oculus/touch_controller (%u): %s",
-            suggested.countSuggestedBindings, text.c_str());
+        XrInteractionProfileSuggestedBinding suggested{
+            XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        suggested.interactionProfile = Path(profile.path);
+        suggested.suggestedBindings = list.data();
+        suggested.countSuggestedBindings = static_cast<uint32_t>(list.size());
+        const XrResult result = xrSuggestInteractionProfileBindings(g_instance, &suggested);
+        if (XR_SUCCEEDED(result)) {
+            Log("xr bindings: suggested for %s (%s, %u%s): %s", profile.path, profile.name,
+                suggested.countSuggestedBindings, dpad ? ", trackpad zones" : "", text.c_str());
+        }
+        return result;
+    };
+    int accepted = 0;
+    for (int i = 0; i < bindings::kProfileCount; ++i) {
+        const bindings::Profile& profile = bindings::kProfiles[i];
+        if (g_touchOnly && i > 0) {
+            Log("xr bindings: %s (%s) not suggested: controller_profiles.txt says touch", profile.path,
+                profile.name);
+            continue;
+        }
+        if (profile.extension && !g_profileExt[i]) {
+            Log("xr bindings: %s (%s) not suggested: the runtime has no %s", profile.path,
+                profile.name, profile.extension);
+            continue;
+        }
+        const bool dpad = g_dpadExt && bindings::UsesDpad(profile);
+        XrResult result = suggest(profile, dpad);
+        if (XR_FAILED(result) && dpad) {
+            Log("xr bindings: %s (%s) with trackpad zones refused: %s (%d); again without them",
+                profile.path, profile.name, ResultName(result), static_cast<int>(result));
+            result = suggest(profile, false);
+        }
+        if (XR_FAILED(result)) {
+            Log("xr bindings: %s (%s) not suggested: the runtime refused it: %s (%d)", profile.path,
+                profile.name, ResultName(result), static_cast<int>(result));
+            continue;
+        }
+        ++accepted;
+    }
+    if (accepted == 0) {
+        Log("xr: xrSuggestInteractionProfileBindings: the runtime took no profile");
+        return false;
     }
 
     XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
@@ -1275,6 +1290,11 @@ void AuditBindings(uint64_t now) {
     }
     if (all == said) return;
     said = all;
+    {
+        const std::string left = HandProfile(0), right = HandProfile(1);
+        Log("xr controllers: left %s (%s), right %s (%s)", left.c_str(), bindings::NameOf(left),
+            right.c_str(), bindings::NameOf(right));
+    }
     Log("xr bindings: what the runtime bound (interaction profiles: left %s, right %s; -1: no "
         "controller on that hand yet):",
         HandProfile(0).c_str(), HandProfile(1).c_str());
@@ -9595,6 +9615,8 @@ bool TryCreateSession() {
     bool d3d12 = false;
     bool cylinder = false;
     bool refreshRate = false;
+    bool profileExt[bindings::kProfileCount] = {};
+    bool dpad = false;
     for (uint32_t i = 0; i < written; ++i) {
         if (std::strcmp(extensions[i].extensionName, XR_KHR_D3D12_ENABLE_EXTENSION_NAME) == 0) {
             d3d12 = true;
@@ -9607,6 +9629,13 @@ bool TryCreateSession() {
                         XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME) == 0) {
             refreshRate = true;
         }
+        for (int p = 0; p < bindings::kProfileCount; ++p) {
+            if (bindings::kProfiles[p].extension &&
+                std::strcmp(extensions[i].extensionName, bindings::kProfiles[p].extension) == 0) {
+                profileExt[p] = true;
+            }
+        }
+        if (std::strcmp(extensions[i].extensionName, bindings::kDpadExtension) == 0) dpad = true;
     }
     delete[] extensions;
     if (!d3d12) {
@@ -9619,11 +9648,33 @@ bool TryCreateSession() {
     // flat screen.
     // XR_FB_display_refresh_rate, when listed: its event tells the frame-rate cap (xr/FpsCap.h)
     // at once that the headset's rate changed; without it the cap follows xrWaitFrame's period.
-    const char* enabled[3] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
+    const char* enabled[4 + bindings::kProfileCount] = {XR_KHR_D3D12_ENABLE_EXTENSION_NAME};
     uint32_t enabledCount = 1;
     if (cylinder) enabled[enabledCount++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
     if (refreshRate) enabled[enabledCount++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
     g_fbRefreshExt = refreshRate;
+    // controller-profiles (xr/ControllerBindings.h): each controller profile's extension and
+    // XR_EXT_dpad_binding (trackpad zones), when listed; none with controller_profiles.txt "touch".
+    {
+        bool there = false;
+        const std::string text = ReadSwitchText(bindings::kSwitchFile, &there);
+        g_touchOnly = bindings::Parse(there, text).touchOnly;
+        std::string named;
+        for (int p = 0; p < bindings::kProfileCount; ++p) {
+            g_profileExt[p] = profileExt[p] && !g_touchOnly;
+            if (g_profileExt[p]) {
+                enabled[enabledCount++] = bindings::kProfiles[p].extension;
+                named += std::string(named.empty() ? "" : ", ") + bindings::kProfiles[p].extension;
+            }
+        }
+        g_dpadExt = dpad && !g_touchOnly;
+        if (g_dpadExt) {
+            enabled[enabledCount++] = bindings::kDpadExtension;
+            named += std::string(named.empty() ? "" : ", ") + bindings::kDpadExtension;
+        }
+        Log("xr: controller profiles: %s; extensions on: %s", there ? "controller_profiles.txt" : "no controller_profiles.txt",
+            g_touchOnly ? "none (touch only)" : (named.empty() ? "none listed by the runtime" : named.c_str()));
+    }
     Log("xr: %s", refreshRate ? "XR_FB_display_refresh_rate on: the fps cap hears of rate changes"
                               : "no XR_FB_display_refresh_rate: the fps cap follows the frame period");
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};

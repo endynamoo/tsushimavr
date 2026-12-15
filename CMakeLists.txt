@@ -3789,6 +3789,10 @@ tsv_selftest(fps_cap_selftest)
 # (src/xr/RefreshRate.h, headset_rate.txt).
 #   build\bin\refresh_rate_selftest.exe
 tsv_selftest(refresh_rate_selftest)
+# The OpenXR suggested bindings for every controller profile (src/xr/ControllerBindings.h,
+# docs/STEAM-FRAME.md, controller_profiles.txt).
+#   build\bin\controller_bindings_selftest.exe
+tsv_selftest(controller_bindings_selftest)
 # Native stereo's workstream C (src/game/StereoHistory.h, docs/NATIVE-STEREO.md B12-C): its
 # words, the places' bytes (and in the exe when it is there), present keying, the pace, the
 # hang guard and eye_size=.
