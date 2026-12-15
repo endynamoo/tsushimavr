@@ -102,6 +102,7 @@ inline constexpr Past kPast[] = {
     {L"more_enemies.txt", "48 24 12 size 3 garrison 3 person 0\n"},
     {L"more_enemies.txt", "96 48 24 size 9 garrison 9 animals 3\n"},
     {L"mushin.txt", ""},
+    {L"oni.txt", "groups 1\nsize 3\nevery 900\nnear 40\nfar 150\nmasks\n"},
     {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n"},
     {L"oni.txt", "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\nmasks\n"},
     {L"oni.txt", "groups 4\nsize 6\nevery 45\nnear 40\nfar 150\n"},

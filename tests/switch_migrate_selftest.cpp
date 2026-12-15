@@ -34,7 +34,7 @@ void Check(const char* name, bool ok) {
 }
 
 const char* kOniOld = "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\n";
-const char* kOniNow = "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\nmasks\n";
+const char* kOniNow = "groups 1\nsize 3\nevery 900\nnear 40\nfar 150\nmasks\n";
 
 std::string Today(const char* file) {
     for (const sh::Default& d : sh::All()) {

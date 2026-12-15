@@ -280,7 +280,7 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
 // groups of 6 (2026-12-09 evening) was rolled back with MoreEnemies.h's for 0.2 (fix/crash-2025:
 // both sessions that ran it crashed with the game's heap corrupted); its text, which the mod
 // wrote into folders this evening (kShippedWar), is read as the shipped one. A player's own stays.
-inline constexpr const char* kShippedText = "groups 2\nsize 3\nevery 45\nnear 40\nfar 150\nmasks\n";
+inline constexpr const char* kShippedText = "groups 1\nsize 3\nevery 900\nnear 40\nfar 150\nmasks\n";  // v0.3.4: Oni are rare (owner)
 inline constexpr const char* kShippedWar = "groups 4\nsize 6\nevery 45\nnear 40\nfar 150\n";
 inline Settings ParseFile(bool exists, const char* text, int* bad = nullptr) {
     int wrong = 0;

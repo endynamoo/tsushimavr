@@ -714,11 +714,11 @@ void TestShipped() {
     const oni::Settings o = oni::Parse(true, oniText.c_str(), &bad);
     Check("shipped: oni.txt on, understood", !oniText.empty() && o.on && bad == 0 && o.groups > 0 &&
                                                  o.size > 0);
-    Check("crash-2025: oni.txt ships 2 groups of 3 again", oniText == oni::kShippedText &&
-                                                              o.groups == 2 && o.size == 3);
+    Check("v0.3.4: oni.txt ships 1 group of 3, every 15 min (Oni are rare)", oniText == oni::kShippedText &&
+                                                              o.groups == 1 && o.size == 3);
     const oni::Settings down = oni::ParseFile(true, oni::kShippedWar, &bad);
-    Check("crash-2025: the war oni.txt written this evening is read as 2 of 3",
-          down.groups == 2 && down.size == 3 && bad == 0);
+    Check("crash-2025: the war oni.txt written this evening is read as the shipped one (1 of 3 since v0.3.4)",
+          down.groups == 1 && down.size == 3 && bad == 0);
     Check("crash-2025: an empty oni.txt is 2 of 3", oni::ParseFile(true, "").groups == 2 &&
                                                         oni::ParseFile(true, "").size == 3);
     Check("war: a player's own oni.txt stays", oni::ParseFile(true, "groups 1 size 3").groups == 1 &&

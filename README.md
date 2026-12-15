@@ -42,16 +42,39 @@ Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks wh
 - **Day 1 (Monday), shipped as v0.3.3 Ryōgan:** native stereo finished and verified in the headset, FSR 4 per
   eye, and the beta's content: fortress reactions, Legends Oni with masks, the training yard, Shuradō: Kanashibari,
   the jutsu loadout, Make your samurai and the VR inventory ([what's in it](#the-latest-release-v033-ryōgan)).
-- **Day 2 (Tuesday):**
-  - **The game's own frame generation per eye at 90 Hz** (verified).
-  - **Controls straight from OpenXR:**
-    - no virtual gamepad driver needed;
-    - the crouch and movement verified;
-    - 🧪 bindings for the Steam Frame, Index, Vive, Windows Mixed Reality, Reverb G2 and Pico.
-  - **Combat:** tougher fights, kunai that arc into the nearest enemy, the Iai flash and the challenge reworked, and more enemy weapons to take.
-  - **The world:** an Inventory page in the VR menu, a reworked VR UI, the fortress battlefield dead, and Oni ranged attacks.
-- **Next:** walk-up activities like the horse's (bamboo, shrines, hot springs), our own raid and fortress tales in the
-  game's banners and journal, and bringing the Legends systems into single player.
+- **Day 2 (Tuesday), shipped as v0.3.4:**
+  - ✅ **Verified in the headset:**
+    - controls straight from OpenXR with no gamepad driver (movement and the crouch);
+    - the game's own frame generation per eye at 90 Hz;
+    - soft shadows that stay put;
+    - natural enemy guards;
+    - fast travel and the horse after the story's locks;
+    - freeing and fortifying camps;
+    - Legends Oni turning out of sight, already masked;
+    - Kanashibari cast.
+  - 🧪 **New, still to verify:**
+    - kunai that arc into the nearest enemy;
+    - the Iai flash and the challenge reworked;
+    - more enemy weapons, with two-hand traits;
+    - shields that sit naturally;
+    - the bow and kunai on the collision layer;
+    - the assassination camera following the move;
+    - severed heads that fly;
+    - our own tales with the Guiding Wind;
+    - bamboo strikes by real cuts;
+    - the battlefield dead and Oni ranged attacks (Oni are rare);
+    - an Inventory page;
+    - the VR UI rework;
+    - bindings for the Steam Frame, Index, Vive, WMR, Reverb G2 and Pico.
+  - [Release notes](docs/release-notes/v0.3.4.md).
+- **Next (Day 3):**
+  - **The VR UI fixes, already built:** the HUD's parts, menus and the floating screen, and banner layout.
+  - **The samurai's shadow with frame generation, and the shield tilt.**
+  - **Walk-up activities** like the horse's (shrines, hot springs, haiku).
+  - **Our tales in the game's own banners:** banners that end on their own.
+  - **The game's own smoke and fire effects.**
+  - **The Legends bridge** (Legends gear and the lobby as the VR main menu).
+  - **A test on the SteamVR runtime.**
 - **Thursday:** 🧪 XeSS and DLSS per eye (Intel and NVIDIA cards), then crashes, smoothness and notes.
 - **Friday, December 18: the beta.**
 
@@ -520,14 +543,15 @@ All 🧪 experimental; how to cast each is in the [jutsu table](#jutsu-hand-sign
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
-- **The crouch is still unreliable.** It's being fixed. It stays refused with the katana drawn (the game's button is
-  the dodge then).
-- **VR frame generation isn't offered yet.** The launcher hides it in VR, and the mod holds the game's own frame
-  generation off in the headset. It's coming. Leave NVIDIA's DLSS frame generation off in the game's menu, and turn
-  AMD's Fluid Motion Frames (AFMF) off for the game in Adrenalin.
+- **Frame generation and the samurai's own shadow:** with the game's frame generation on, his shadow can flicker back
+  and forth. A fix is coming tomorrow. Frame generation is picked in the game's own graphics menu (the launcher no
+  longer overrides it). Leave NVIDIA's DLSS frame generation off, and turn AMD's Fluid Motion Frames (AFMF) off for the
+  game in Adrenalin.
+- **Taken shields:** they sit rolled for either hand, but held with the controller pointing up they still need to tip
+  90° forward. A fix is coming tomorrow; `shield_roll` in `enemy_weapons.txt` tunes the roll meanwhile.
+- **The sharper HUD texture** (`hud_texture sharp` in `vr_ui.txt`) is off until it's verified in the headset.
 - **The VR UI window (`ui_window.txt`) is experimental.**
-- **Equipment and loot v2 is coming** (in testing). Until then the VR inventory is v1.
-- **Much of v0.3.3 is new** (🧪). If a feature misbehaves, switch it off ([mod settings](docs/MOD-SETTINGS.md)) and tell
+- **Much of v0.3.4 is new** (🧪). If a feature misbehaves, switch it off ([mod settings](docs/MOD-SETTINGS.md)) and tell
   us.
 - **Iai Flash** works but triggers too rarely.
 - **A black screen at boot** can last a while (possibly the game compiling its shaders); the seamless boot can hold it
