@@ -505,6 +505,40 @@ at the hand (why): thrown the old way`.
 - Look for `launched NO`, `started not yet` in the 0.25 s line, `owner NOT Jin` or `its hit NOT
   set`: each says which part did not take.
 
+## 13. The kunai: every let-go releases one, arcs into the nearest enemy (2026-12-15)
+
+The owner's spec (2026-12-15): no dud throws; every kunai arcs from the hand into the nearest
+enemy (heavy aim assist, a visible curve); arrow speed; at most 5, one model per kunai; a kunai let
+go without a throw drops and can be picked up; kunai are always recovered from downed enemies.
+Pure logic in `src/game/KunaiArc.h` (tests/kunai_arc_selftest.cpp); the game side in
+CameraProbe.cpp (`ThrowReleasedGadgets`, `KunaiTick`).
+
+- **Why throws were duds** (read from the code; the logs of 12-14/15 hold one throw, made): a kunai
+  let go while its hand was not tracked, or whose fast part was over 200 ms before the grip opened,
+  was put back on the forearm unseen; a tracking blip during the swing wiped the hand's history; and
+  a let-go whose held mesh had not been drawn in the last 150 ms went to the old RB throw, which
+  throws nothing while the game's quick-fire tool is another. Now: the history survives 300 ms of
+  lost tracking, a kunai's throw counts the fastest 350 ms, a let-go under the throw speed DROPS the
+  kunai (never put back), and the throw is made at the hand's last grip place, else the chest.
+- **Target**: the nearest living hostile (`AllFoesNear`) whose chest is within `kunai_range` (25 m)
+  and `kunai_cone` (90 deg) of the throw's line. None: straight along the throw (game gravity).
+- **Arc**: a quadratic curve from the hand, its control point along the throw at half the distance,
+  its end on his chest (followed each frame as he moves; `kunai_assist` blends the end between the
+  straight throw's point and him). Each game frame the kunai's velocity is set (the game's own
+  setter, vtable +0x178) so it is on the curve by the next frame; past its end it flies on into him.
+- **Speed**: the game's arrow speed read at each of Jin's arrow launches (OnArrowLaunch), 55 m/s
+  until one is seen; `kunai_speed <m/s>` overrides.
+- **Count**: capped at `kunai_most` (5); one half-size kunai model per kunai on the left forearm,
+  less the one in a hand. A recovery adds one through the game's adjust (written straight when the
+  game keeps its own most).
+- **Recovery**: a flight that came within 90 cm of its enemy's chest stays in his body; once he is
+  down, walking within `kunai_recover` (1.5 m) of him takes it back (automatic: no reaching into a
+  body on the ground), or a grip within 80 cm of him. A body the game removes leaves its kunai on
+  the ground. A dropped or missed kunai lies on the ground: a grip within `kunai_hand` (25 cm) takes
+  it, or walking over it once Jin has been 2 m away (a drop at the feet stays down).
+- **Log**: `kunai: thrown ... released YES/NO ... target ... arc ...`, `kunai: let go WITHOUT a
+  throw ... DROPPED`, `kunai: flight ... ended ... HIT/MISSED`, `kunai: recovered one ...`.
+
 ## The map scroll (`map_scroll.txt`, 2026-12-09)
 
 The owner: "When we grab that scroll, the map opens up." Off with no file (the launcher's

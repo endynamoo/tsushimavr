@@ -128,3 +128,11 @@ standoff), and its kills play the game's slowed animations. Mushin's own dash is
   guard. Enemies in no encounter the mod reads are not alerted; they come as they would.
 - Whether the cut lands from every draw angle (it uses Iai's fan of rays and his own collision
   part when no ray reaches him).
+
+## The first flash looks where you look (2026-12-15, fix/iai-flash, UNTESTED IN GAME)
+
+12-15 08:58:16: the first flash cut an Oni 17.5 m away "by a ray from above him", with no dash
+(the first flash dashed only within the chain's `dash`, 8 m). Now the first flash takes the enemy
+looked at within 90 degrees (not merely the nearest), one within 20 m before one beyond it, and
+dashes to anyone past 2 m up to 20 m (`Challenge.h` `PickFirstLooked`, `kFirstDashCm`). The rest
+(any way when nobody is in front, never a plain draw) is unchanged.

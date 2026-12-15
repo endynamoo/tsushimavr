@@ -673,9 +673,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Kage-Kubi, the tanto's blink and cut: on with no file, "off" or its numbers (range,
         // cooldown, cost, fade, the smoke's) in it (docs/KAGE-KUBI.md).
         L"kage_kubi.txt",
-        // The Iai Flash, a fast draw across the draw line asks the game's parry counter: on with
-        // no file, "off" or its words (speed, across, reach, cooldown, cost, key, kill, fallback,
-        // damage, probe) in it (docs/IAI-FLASH.md).
+        // The Iai Flash, a quick draw from the scabbard cuts the enemy looked at: on with no file,
+        // "off" or its words (speed, draw_time, cone, far_cone, ready_tick, miss_pulse, across,
+        // reach, dash, dash_reach, dash_cone, cooldown, cost, strike, key, kill, fallback, damage,
+        // probe) in it (docs/IAI-FLASH.md).
         L"iai.txt",
         // Chi-Homura, the blade's life-stealing fire: on with no file, "off", its numbers, the
         // effects' IDs, `probe`, `list` and `cycle` in it (docs/CHI-HOMURA.md).

@@ -116,7 +116,7 @@ removes all of these files.
 | `no_sense_fixes.txt` | off | 🧪 PSVR2 Sense fixes (with Sense controllers only) | - |
 | `no_controls_card.txt` | off | The first-run controls card opens by itself once (Settings in the VR menu has it) | - |
 | `map_scroll.txt` | choice | Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). No file: Off; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
-| `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | empty file |
+| `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | `kunai_assist 1; kunai_most 5; kunai_speed 0; kunai_range 25; kunai_cone 90` |
 | `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again. No file: On; `off`: Off | empty file |
 | `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on Jin and in his hand | - |
 | `no_touch_haptics.txt` | off | Controllers buzz when a hand touches something | - |
@@ -260,6 +260,7 @@ removes all of these files.
 | `dismember.txt` | `power 0.8` |
 | `ragdoll.txt` | `probe live` |
 | `kage_kubi.txt` | empty file |
+| `iai.txt` | empty file |
 | `legends_enemies.txt` | `looks_probe; looks mongols_heavy_oni_mask; looks mongols_melee_oni_mask_01; looks mongols_ranged_oni_mask_01; looks mongols_melee_oni_mask_02` |
 | `oni.txt` | `groups 2; size 3; every 45; near 40; far 150; masks` |
 | `fortress.txt` | `probe reoccupy` |

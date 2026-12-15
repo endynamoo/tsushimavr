@@ -68,7 +68,7 @@ inline const std::vector<Default>& All() {
         {L"self_touch.txt", ""},
         {L"open_hand.txt", ""},
         {L"fingers.txt", ""},
-        {L"torso_gadgets.txt", ""},
+        {L"torso_gadgets.txt", "kunai_assist 1\nkunai_most 5\nkunai_speed 0\nkunai_range 25\nkunai_cone 90\n"},
         {L"quiver_mesh.txt", ""},
         {L"prayer_pose.txt", "apart 0 tilt 0\n"},
         {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
@@ -130,6 +130,10 @@ inline const std::vector<Default>& All() {
         // Kage-Kubi (KageKubi.h; 2026-12-10, the owner tapped R3 among enemies and nothing came:
         // the log said "kage_kubi.txt not there ... off"). Empty: on, with its defaults.
         {L"kage_kubi.txt", ""},
+        // The Iai Flash (Iai.h, docs/IAI-FLASH.md; 2026-12-15, fix/iai-flash). Empty: on, with its
+        // defaults: a quick draw (out within 0.8 s, the hand at 35 cm/s or more) cuts the enemy
+        // looked at, a tick on the hilt when one would.
+        {L"iai.txt", ""},
         {L"vr_bow.txt", ""},
         // The owner, 2026-12-15: "attack you 33% more concurrently": at once 6 -> 8, the melee
         // budget and the crowd 8 -> 11.

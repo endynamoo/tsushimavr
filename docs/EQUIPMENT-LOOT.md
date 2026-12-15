@@ -186,3 +186,32 @@ shield guard, the gourd and sticky pouches, a quiver, and the piece's own look o
 - Ghost of Tsushima Legends gear: docs/LEGENDS-GEAR.md (public sources cited there).
 - The mod's own research: docs/VR-INVENTORY-RESEARCH.md, docs/EQUIPMENT-PERSISTENCE.md,
   docs/ARMOUR.md, docs/MORE-WEAPONS.md.
+
+## 8. The Inventory page (2026-12-15)
+
+The owner, 2026-12-15: "We need to have an inventory system in the VR menu too."
+
+What a player saw before: the menu's first page listed War table, Equipment, Make your samurai,
+Settings, Jutsu, Training yard; no "Inventory". The inventory was a row inside Equipment, and in
+every log of 12-14 and 12-15 that page was the **read-only fallback with no rows**: the menu's
+`Setup` ran after the VR inventory had added its Equipment page and put its own read-only one over
+it (`AddLocked` replaces by name). The logs also show the Equipment page was never opened (every
+page opened was the War table or the samurai creator).
+
+Now (`src/game/InGameMenuInventory.h`, the game side in `GameInventoryGame.cpp`, inventory.txt):
+- **Inventory** is the first entry of the first page's column (`AddPage(..., at = 0)`); `Setup`
+  no longer replaces a page that is already there.
+- Top: the satchel n/24 (k new), what is worn, the back slot and what is slung, the game's kunai and
+  smoke-bomb counts, supplies and flowers, the summed stats; rows for the five groups with counts,
+  Sort, and a link to Equipment.
+- Groups: **Worn** (the mod's worn pieces; the weapon slung or on the forearm), **Weapons** (katanas
+  and kept enemy weapons in the satchel; your own katana, tanto and bow, read only), **Gadgets &
+  ammo** (pouches; the game's ammo and gadget counts, read only), **Satchel** (armour, charms),
+  **Materials** (the game's materials, supplies, flowers, read only). Six a part, Next.
+- A piece: **Inspect** (its perk, what it does, what it replaces), **Equip**, **Unequip** (into the
+  satchel; "stash" in the log), **Drop it** (it lies 80 cm in front of you, marked and force-pullable;
+  with no world to put it in, it is removed).
+- Logs: `inventory: the Inventory page opened: ...` (the counts by group), `inventory: the Inventory
+  page: <row> -> the <view> view`, `inventory: the Inventory page asks to <action> #id`, then
+  GearGame's `gear: EQUIPPED / STASHED ... from the VR menu`, `gear: ... lies at (...): dropped from the
+  VR menu, in front of the player`. The menu's `page main -> added ("<name>")` now names the page.

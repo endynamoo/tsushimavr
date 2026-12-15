@@ -455,6 +455,20 @@ void TestFirstFlash() {
               how == Pick::Chain);
     Check("first: beyond `first`: nobody",
           PickFlashTarget(true, foes, 2, true, 0.0f, p, nullptr, 0, &apart, &how) == -1);
+    // 2026-12-15 (fix/iai-flash): the first flash takes the one looked at, and one within the
+    // dash's 20 m before one beyond it (08:58:16: an Oni cut 17.5 m away with no dash).
+    Foe looked[2] = {{kFoeA, 600.0f * 0.5f, 600.0f * 0.8660254f},             // 6 m, 60 deg off
+                     {kFoeB, 1500.0f * 0.9961947f, 1500.0f * 0.0871557f}};  // 15 m, 5 deg off
+    Check("first: the one looked at before a nearer one aside",
+          PickFlashTarget(true, looked, 2, true, 0.0f, s, nullptr, 0, &apart, &how) == 1 &&
+              how == Pick::FirstFront && std::fabs(apart - 1500.0f) < 1.0f);
+    Foe beyond[2] = {{kFoeA, 2500.0f, 0.0f},                              // 25 m ahead
+                     {kFoeB, 1500.0f * 0.5f, 1500.0f * 0.8660254f}};      // 15 m, 60 deg off
+    Check("first: within the dash's 20 m before one beyond it",
+          PickFlashTarget(true, beyond, 2, true, 0.0f, s, nullptr, 0, &apart, &how) == 1);
+    Check("first: beyond 20 m alone is still taken (never a plain draw)",
+          PickFlashTarget(true, beyond, 1, true, 0.0f, s, nullptr, 0, &apart, &how) == 0);
+    Check("first: the first flash dashes up to 20 m", Near(kFirstDashCm, 2000.0f));
 
     Check("kill: raised to kill", Near(CutTimes(true, 25.0f, 138.0f, 4.0f), 139.0f / 25.0f));
     Check("kill: never under Iai's", Near(CutTimes(true, 25.0f, 10.0f, 4.0f), 4.0f));
@@ -491,7 +505,7 @@ void TestFirstFlash() {
     e.freed = true;
     e.held = true;
     e.known = true;
-    e.speed = 20.0f;  // under the 35 cm/s default (owner 2026-12-08; was bout 237's 230)
+    e.speed = 20.0f;  // under the 100 cm/s default (2026-12-15; 35 from 2026-12-08)
     e.across = 33.0f;
     w.Update(e, is);
     e.freed = false;
