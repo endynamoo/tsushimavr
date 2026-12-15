@@ -258,6 +258,47 @@ inline bool FullscreenDraw(bool indexed, uint32_t count, uint32_t instances, boo
     return covers && !indexed && count == 3 && instances == 1;
 }
 
+// ---------------------------------------------------------------- screen effects in the UI pass
+//
+// The owner, 2026-12-15 (headset): "VR HUD still draws corner blood and twigs from trees." The
+// game draws full-screen layers in its UI pass with the UI depth: one full-screen triangle (three
+// vertices, one instance, not indexed), straight-alpha over (SRC_ALPHA, INV_SRC_ALPHA), the
+// low-health vignette among them. The traces of 2026-12-10 (212 files,
+// D:/TsushimaVR-recordings/hud_traces-2026-12-10) show two places for it:
+// - on a list of its own, a frame's second list that binds the UI target with the UI depth and
+//   draws only that triangle (hud_trace_14307500.log frames 23430 to 23441: the clearing list
+//   binds and clears, the second list draws the triangle, then the clearing list draws the HUD);
+// - last on the HUD's own list, after its quads and text (hud_trace_14307500.log 23666 to 23671,
+//   hud_trace_10752671.log 2190 to 2193).
+// The pair was started by the first draw after a UI bind on any list. In the first case that was
+// the triangle on its own list: before and after held only it, so the HUD's quads showed the full-
+// screen layer (the corner blood, and whatever picture it carries) and none of the HUD; in the
+// second, the "after" copy at the list's Close had the layer over the HUD.
+// Now such a draw never starts the pair (it waits for the HUD's first draw), and on a list whose
+// pair is open it ends the pair (the "after" copy is made just before it). Nothing the game draws
+// is changed: the layer stays in the game's image (and the eyes); it is only kept out of the HUD.
+// No UI widget is drawn so (the text runs are lists of 6 vertices a glyph, the quads indexed).
+// The viewport is known only with the trace's hooks (hud_trace.txt): unknown counts as covering.
+inline bool ScreenEffectDraw(bool indexed, bool indirect, uint32_t count, uint32_t instances,
+                             int viewportCovers /* -1 unknown, 0 no, 1 yes */) {
+    return !indexed && !indirect && count == 3 && instances == 1 && viewportCovers != 0;
+}
+
+// What a draw on a list in the UI pass does to the pair.
+enum class UiDrawStep {
+    Draw,        // as before: the "before" copy first if the list waits for one, then the draw
+    SkipBefore,  // a screen effect before the HUD's first draw: no copy yet, the wait goes on
+    EndPair,     // a screen effect after the pair's "before" copy: the "after" copy, then the draw
+};
+// beforeWaiting: the list bound the UI target with the UI depth and has not copied "before" yet;
+// pairOpen: the list's pair has its "before" copy and waits for its "after" one.
+inline UiDrawStep AtUiDraw(bool effect, bool beforeWaiting, bool pairOpen) {
+    if (!effect) return UiDrawStep::Draw;
+    if (beforeWaiting) return UiDrawStep::SkipBefore;
+    if (pairOpen) return UiDrawStep::EndPair;
+    return UiDrawStep::Draw;
+}
+
 // The first render target's blend, packed for the trace: D3D12_RENDER_TARGET_BLEND_DESC's
 // numbers (blend on, source, destination, operation, alpha's three, write mask).
 struct Blend {

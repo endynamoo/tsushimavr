@@ -116,6 +116,15 @@ std::atomic<uint32_t> g_empties{0};  // pairs of a UI pass that drew nothing (Em
 // target a fourth time on about one image in three (its low-health vignette, render/HudTint.h):
 // this says whether that bind is on a list of its own.
 std::atomic<uint32_t> g_otherListBinds{0};
+// Full-screen layers drawn in the UI pass and kept out of the HUD (HudSplitRules.h
+// ScreenEffectDraw, AtUiDraw): before the HUD's first draw (no copy started at them), ending a
+// pair (its "after" copy made before them), and UI draws on a list after one ended its pair.
+std::atomic<uint32_t> g_effectsBefore{0};
+std::atomic<uint32_t> g_effectsEnd{0};
+std::atomic<uint32_t> g_lostAfterEffect{0};
+std::atomic<bool> g_effectBeforeLogged{false};
+std::atomic<bool> g_effectEndLogged{false};
+std::atomic<bool> g_lostLogged{false};
 std::mutex g_bindListsMutex;
 uint64_t g_bindListsFrame = 0;
 uintptr_t g_bindLists[4] = {};
@@ -429,6 +438,10 @@ void CountWaiting() {  // under g_pendingMutex
 struct Recording {
     List* list = nullptr;
     ID3D12Resource* target = nullptr;  // the UI pass's target to copy before the next draw
+    bool inUi = false;  // the list's last binding was the UI pass's (UiPassBind)
+    // A screen effect ended this list's pair (HudSplitRules.h AtUiDraw): UI draws after it on
+    // the list are left out of the HUD, counted for the log. Until the list's Reset or Close.
+    bool endedByEffect = false;
 };
 thread_local Recording t_recording[4];
 thread_local int t_nextRecording = 0;
@@ -443,6 +456,14 @@ Recording& RecordingOf(List* list) {
     t_nextRecording = (t_nextRecording + 1) % 4;
     r = Recording{list, nullptr};
     return r;
+}
+
+// The list's entry on this thread, or null: never takes another list's slot (Close).
+Recording* FindRecording(List* list) {
+    for (Recording& r : t_recording) {
+        if (r.list == list) return &r;
+    }
+    return nullptr;
 }
 
 D3D12_RESOURCE_BARRIER Transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before,
@@ -862,10 +883,73 @@ void BeforeDraw(List* self) {
     }
 }
 
+// The viewport over the whole target: known only with the trace's hooks (hud_trace.txt).
+int ViewportCoversNow(const void* list) {
+    if (!g_trace) return -1;
+    const TraceList& t = TraceOf(list);
+    if (!t.width) return -1;
+    return ViewportCovers(t.vp[0], t.vp[1], t.vp[2], t.vp[3], t.width, t.height) ? 1 : 0;
+}
+
+// Each draw (HudSplitRules.h AtUiDraw): a full-screen layer in the UI pass (the low-health
+// vignette and the like, 2026-12-15) never starts the pair and ends an open one; any other draw
+// starts the pair as before. False when the draw is a screen effect kept out of the HUD.
+void UiDraw(List* self, bool indexed, bool indirect, UINT count, UINT instances) {
+    Recording& r = RecordingOf(self);
+    if (!r.inUi) {
+        BeforeDraw(self);
+        return;
+    }
+    const bool effect =
+        ScreenEffectDraw(indexed, indirect, count, instances, ViewportCoversNow(self));
+    if (!effect && r.endedByEffect) {
+        g_lostAfterEffect.fetch_add(1, std::memory_order_relaxed);
+        if (!g_lostLogged.exchange(true, std::memory_order_relaxed)) {
+            Log("hud split: a UI draw after a full-screen layer that ended the HUD's pair (list "
+                "%p, frame %llu): left out of the HUD (counted in the 10 s line)",
+                static_cast<void*>(self), static_cast<unsigned long long>(probe::FrameIndex()));
+        }
+    }
+    Pending wait;
+    const bool took = effect && !r.target && TakeWait(self, 0, &wait);
+    switch (AtUiDraw(effect, r.target != nullptr, took)) {
+        case UiDrawStep::SkipBefore:
+            g_effectsBefore.fetch_add(1, std::memory_order_relaxed);
+            if (!g_effectBeforeLogged.exchange(true, std::memory_order_relaxed)) {
+                Log("hud split: a full-screen layer in the UI pass (one triangle of 3 vertices, "
+                    "the UI depth; the low-health vignette among them) before the HUD's first "
+                    "draw on list %p, frame %llu: kept out of the HUD (no copy starts at it; the "
+                    "game's image keeps it). Counted in the 10 s line",
+                    static_cast<void*>(self), static_cast<unsigned long long>(probe::FrameIndex()));
+            }
+            return;
+        case UiDrawStep::EndPair:
+            GuardedAfter(self, wait, D3D12_RESOURCE_STATE_RENDER_TARGET);
+            r.endedByEffect = true;
+            g_effectsEnd.fetch_add(1, std::memory_order_relaxed);
+            if (!g_effectEndLogged.exchange(true, std::memory_order_relaxed)) {
+                Log("hud split: a full-screen layer in the UI pass (one triangle of 3 vertices) "
+                    "after the HUD's draws on list %p, frame %llu: the HUD's copy is taken before "
+                    "it, so it is kept out of the HUD (the game's image keeps it). Counted in the "
+                    "10 s line",
+                    static_cast<void*>(self), static_cast<unsigned long long>(probe::FrameIndex()));
+            }
+            return;
+        case UiDrawStep::Draw:
+            break;
+    }
+    BeforeDraw(self);
+}
+
 HRESULT STDMETHODCALLTYPE HookReset(List* self, ID3D12CommandAllocator* allocator,
                                     ID3D12PipelineState* pso) {
     uicapture::OnReset(self);  // vr-ui-capture
-    RecordingOf(self).target = nullptr;
+    {
+        Recording& r = RecordingOf(self);
+        r.target = nullptr;
+        r.inUi = false;
+        r.endedByEffect = false;
+    }
     if (g_trace) {
         TraceList& t = TraceOf(self);
         if (t.draws) Trace(Ev::Reset, self);
@@ -884,6 +968,10 @@ HRESULT STDMETHODCALLTYPE HookClose(List* self) {
         TraceList& t = TraceOf(self);
         if (t.draws) Trace(Ev::Close, self);
         t.draws = false;
+    }
+    if (Recording* r = FindRecording(self)) {
+        r->inUi = false;
+        r->endedByEffect = false;
     }
     Pending wait;
     if (TakeWait(self, 0, &wait)) {
@@ -972,7 +1060,7 @@ void STDMETHODCALLTYPE HookDraw(List* self, UINT vertices, UINT instances, UINT 
         return;
     }
     if (g_trace) TraceDraw(self, false, false, vertices, instances);
-    BeforeDraw(self);
+    UiDraw(self, false, false, vertices, instances);
     Original<Fn>(self, kDraw)(self, vertices, instances, firstVertex, firstInstance);
     uicapture::AfterDraw(self, vertices, instances, firstVertex, 0, firstInstance, false);  // vr-ui-capture
 }
@@ -985,7 +1073,7 @@ void STDMETHODCALLTYPE HookDrawIndexed(List* self, UINT indices, UINT instances,
         return;
     }
     if (g_trace) TraceDraw(self, true, false, indices, instances);
-    BeforeDraw(self);
+    UiDraw(self, true, false, indices, instances);
     Original<Fn>(self, kDrawIndexed)(self, indices, instances, firstIndex, baseVertex, firstInstance);
     uicapture::AfterDraw(self, indices, instances, firstIndex, baseVertex, firstInstance, true);  // vr-ui-capture
 }
@@ -1001,7 +1089,7 @@ void STDMETHODCALLTYPE HookIndirect(List* self, ID3D12CommandSignature* signatur
         return;
     }
     if (g_trace) TraceDraw(self, false, true, maxCount, 1);
-    BeforeDraw(self);
+    UiDraw(self, false, true, maxCount, 1);
     Original<Fn>(self, kIndirect)(self, signature, maxCount, arguments, argumentOffset, countBuffer,
                                   countOffset);
     uicapture::AfterIndirect(self, signature, maxCount, arguments, argumentOffset, countBuffer,
@@ -1018,6 +1106,7 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
     if (g_trace) TraceBind(self, count, rtvs, dsv);
     Recording& r = RecordingOf(self);
     r.target = nullptr;
+    r.inUi = false;
     if (!count || !rtvs || !dsv || g_broken.load(std::memory_order_acquire)) return;
     // The cheap test first: the depth must be the UI pass's.
     const uintptr_t uiDepth = g_uiDepth.load(std::memory_order_relaxed);
@@ -1036,6 +1125,7 @@ void STDMETHODCALLTYPE HookTargets(List* self, UINT count, const D3D12_CPU_DESCR
     NoteBindList(reinterpret_cast<uintptr_t>(self), probe::FrameIndex());
     NoteBound(self, reinterpret_cast<uintptr_t>(first), probe::FrameIndex());
     r.target = first;
+    r.inUi = true;
     uicapture::OnUiBind(self, first, count, rtvs, dsv);  // vr-ui-capture
     const uintptr_t key = reinterpret_cast<uintptr_t>(first);
     if (g_uiTarget.exchange(key, std::memory_order_relaxed) != key) {
@@ -1366,11 +1456,15 @@ void LogSecond(const Pair& pair, uint64_t presentFrame) {
     const uint32_t byBarrier = g_afterByBarrier.exchange(0, std::memory_order_relaxed);
     const uint32_t byClose = g_afterByClose.exchange(0, std::memory_order_relaxed);
     const bool working = Working();
+    const uint32_t effectsBefore = g_effectsBefore.exchange(0, std::memory_order_relaxed);
+    const uint32_t effectsEnd = g_effectsEnd.exchange(0, std::memory_order_relaxed);
+    const uint32_t lostAfterEffect = g_lostAfterEffect.exchange(0, std::memory_order_relaxed);
     Log("hud split: in the last %llu s %u UI depth clears, %u binds of a target with the UI "
         "depth (%u on a frame's second list), %u copies before the UI and %u after it (%u at a "
         "barrier, %u at the list's end), %u passes that drew nothing (both copies the world); %u "
         "of %u images had the pair%s; %u gave the eyes the world without the UI%s; %u had a tint "
-        "kept out of the UI",
+        "kept out of the UI; %u full-screen layers in the UI pass kept out of the HUD (%u before "
+        "its first draw, %u ending its pair), %u UI draws after one left out",
         static_cast<unsigned long long>(span < 1 ? 1 : span), g_clears.exchange(0, std::memory_order_relaxed),
         g_uiBinds.exchange(0, std::memory_order_relaxed),
         g_otherListBinds.exchange(0, std::memory_order_relaxed),
@@ -1382,7 +1476,8 @@ void LogSecond(const Pair& pair, uint64_t presentFrame) {
                              : " (the split is off: the HUD uses the key)",
         g_cleanImages.exchange(0, std::memory_order_relaxed),
         g_worldWithoutUi ? "" : " (no_clean_world.txt)",
-        g_tintImages.exchange(0, std::memory_order_relaxed));
+        g_tintImages.exchange(0, std::memory_order_relaxed), effectsBefore + effectsEnd,
+        effectsBefore, effectsEnd, lostAfterEffect);
     // The pairing, for this image: both copies are of one UI pass (one ring entry, one list),
     // recorded at these frames, for the image presented at presentFrame.
     if (pair) {
