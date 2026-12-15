@@ -1377,6 +1377,11 @@ inline std::string ModSettingsDoc() {
         "the folder or the switch, and lists them in `tsushimavr_shipped.txt`. A file you change or delete\n"
         "stays as you left it. The **Shipped** column below gives the text the mod writes; `-` means it\n"
         "ships no file (the default is the feature's own).\n\n"
+        "After an update, a file that is still exactly an older version's shipped text is replaced by\n"
+        "today's; one with only your values changed keeps them and gets today's new words at its end.\n"
+        "The old file is kept as `<name>.bak-<date>`, the log says so in one line, and\n"
+        "`tsushimavr_migrated.txt` records it. Any other text, a `.off` file and `save.txt` are left alone\n"
+        "(`src/core/SwitchMigrate.h`).\n\n"
         "To undo every change: uninstall from the launcher (Help) and install again; the uninstaller\n"
         "removes all of these files.\n";
     for (int t = 0; t < static_cast<int>(Tab::Count); ++t) {

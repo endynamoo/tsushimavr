@@ -79,6 +79,8 @@ $names = @(
     # the mod's shipped switches already offered (core/ShippedDefaults.h), and the launcher's
     # developer mode's choices for one run (core/RunOverride.h)
     'tsushimavr_shipped.txt', 'launcher_run.txt',
+    # the switch-file migration's record (core/SwitchMigrate.h); its backups are *.bak-*, below
+    'tsushimavr_migrated.txt',
     # gear.txt's inventory (game/Gear.h): its save, a write in progress, a broken one set aside
     'tsushimavr_gear.json', 'tsushimavr_gear.json.tmp', 'tsushimavr_gear.json.bad',
     # creator.txt's look, the samurai creator's (game/SamuraiCreator.h): the same three
@@ -152,7 +154,7 @@ $names = @(
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt', 'combat_fx_probe.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'death_trace.csv', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', 'story_probe_*.log', 'story_tasks_*.csv', 'battlefield_probe_*.log', 'game_menu_dump_*.log', 'arrival_moves.log', '*.before_calibration')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', 'story_probe_*.log', 'story_tasks_*.csv', 'battlefield_probe_*.log', 'game_menu_dump_*.log', 'arrival_moves.log', '*.before_calibration', '*.txt.bak-*')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name

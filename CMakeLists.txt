@@ -3754,6 +3754,11 @@ tsv_selftest(genjutsu_selftest)
 #   build\bin\kanashibari_selftest.exe
 tsv_selftest(kanashibari_selftest)
 
+# The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
+# up to today's, tuned values kept with today's new words added, the player's own and .off left.
+#   build\bin\switch_migrate_selftest.exe
+tsv_selftest(switch_migrate_selftest)
+
 # The jutsu loadout (src/game/JutsuLoadout.h): jutsu_loadout.txt, the first-run loadout, the gate,
 # equip and take off, the secret found, the record, the signs in words and the VR menu's Jutsu
 # page; the panels' UTF-8 letters (src/debug/DebugPanel.h).
