@@ -60,6 +60,7 @@ inline constexpr Past kPast[] = {
     {L"hand_signs.txt", "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\nspell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\nspell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"},
     {L"hand_signs.txt", "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\nspell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\nspell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\nspell kanashibari L+90R-90 L-90R+90 out in\n"},
     {L"hand_signs.txt", "probe\nstep 90\ntolerance 22\nspell gh_x as ghost_host R+90\nspell gh_xn as ghost_host R-90\nspell gh_y as ghost_host Ry+90\nspell gh_yn as ghost_host Ry-90\nspell gh_z as ghost_host Rz+90\nspell gh_zn as ghost_host Rz-90\n"},
+    {L"hand_signs.txt", "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nspell ghost_host R+90\nspell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\nspell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\nspell kanashibari L+90R-90 L-90R+90 out in\n"},
     {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
     {L"hand_touch.txt", ""},
     {L"head_view.txt", "on\n"},

@@ -93,12 +93,12 @@ namespace tsv::handsigns {
 
 inline constexpr int kMaxSigns = 6;
 inline constexpr float kStep = 45.0f;  // the default step
-inline constexpr float kApartCancel = 0.20f;  // m between the controllers
+inline constexpr float kApartCancel = 0.27f;  // m between the controllers
 inline constexpr float kApartS = 0.30f;       // that long
 inline constexpr float kMuteAfterS = 0.30f;   // the fists stay muted after the stance
 inline constexpr float kDegrees = 57.2957795f;
-inline constexpr float kTipTolerance = 30.0f;  // out/in: 60..120 degrees to the side
-inline constexpr float kTipPurity = 45.0f;     // and under this forward or back
+inline constexpr float kTipTolerance = 40.0f;  // out/in: 60..120 degrees to the side
+inline constexpr float kTipPurity = 60.0f;     // and under this forward or back
 inline constexpr float kTipApartM = 0.60f;     // while a tip is wanted, the hands may part this far
 
 // The built-in table, when hand_signs.txt names no spell.
@@ -116,6 +116,13 @@ inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 // left back with the right forward, both hands tipped out, then both tipped in. No spell starts with
 // L+90R-90, so the first sign casts nothing and waits for the rest.
 inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nspell ghost_host R+90\n"
+    "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
+    "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
+    "spell kanashibari L+90R-90 L-90R+90 out in\n";
+// The eight-spell table of 2026-12-14, before the signs were made a third easier (2026-12-15,
+// owner): read as kBetaTable too.
+inline constexpr const char* kBetaEight =
     "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
     "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
     "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
@@ -189,7 +196,7 @@ inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     const std::string lines = Lines(text);
     const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
                      lines == Lines(kBetaFive) || lines == Lines(kBetaSix) ||
-                     lines == Lines(kBetaSeven);
+                     lines == Lines(kBetaSeven) || lines == Lines(kBetaEight);
     if (migrated) *migrated = old;
     if (old) return std::string(kBetaTable);
     const std::string spells = SpellLines(lines, true);
@@ -346,11 +353,11 @@ struct Config {
     bool on = false;
     std::vector<Spell> spells;
     bool builtIn = true;      // the built-in table (no spell line in the file)
-    float hold = 0.25f;       // s
-    float tolerance = 15.0f;  // degrees round each step
-    float timeout = 2.0f;     // s between signs
-    float purity = 35.0f;     // degrees off the axis
-    float idle = 8.0f;        // s in the stance with no sign
+    float hold = 0.19f;       // s (2026-12-15: a third easier, owner)
+    float tolerance = 20.0f;  // degrees round each step
+    float timeout = 2.7f;     // s between signs
+    float purity = 47.0f;     // degrees off the axis
+    float idle = 10.7f;       // s in the stance with no sign
     bool autocast = true;
     bool probe = false;
     float menuTap = 0.0f;     // s: a clap let go this soon with no sign opens the menu (0 off)
@@ -440,7 +447,7 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     }
     if (w.size() != 2) return false;
     if (key == "hold") return Number(w[1], 0.05f, 2.0f, &config->hold);
-    if (key == "tolerance") return Number(w[1], 5.0f, 22.0f, &config->tolerance);
+    if (key == "tolerance") return Number(w[1], 5.0f, 30.0f, &config->tolerance);
     if (key == "timeout") return Number(w[1], 0.5f, 10.0f, &config->timeout);
     if (key == "purity") return Number(w[1], 5.0f, 90.0f, &config->purity);
     if (key == "idle") return Number(w[1], 1.0f, 60.0f, &config->idle);

@@ -174,8 +174,8 @@ void TestTable() {
     Check("table: built-in ghost_host = R+90",
           empty.builtIn && empty.spells.size() == 1 && empty.spells[0].id == "ghost_host" &&
               empty.spells[0].signs.size() == 1 && empty.spells[0].signs[0] == hs::Sign{0, 2});
-    Check("table: defaults", Near(empty.hold, 0.25f) && Near(empty.tolerance, 15.0f) &&
-                                 Near(empty.timeout, 2.0f) && Near(empty.purity, 35.0f) &&
+    Check("table: defaults", Near(empty.hold, 0.19f) && Near(empty.tolerance, 20.0f) &&
+                                 Near(empty.timeout, 2.7f) && Near(empty.purity, 47.0f) &&
                                  empty.autocast && !empty.probe && empty.badLines == 0);
     const char* doc =
         "# hand_signs.txt\n"
@@ -350,7 +350,7 @@ void TestGhostHost() {
     Enter(&left);
     s = Run(&left, Sign(Clap(), 90.0f, 0.0f), 0.4f);
     Check("cast: L+90 is accepted, no cast", s.accepted == 1 && s.cast < 0 && s.hand == 0);
-    s = Run(&left, Sign(Clap(), 90.0f, 0.0f), 2.0f);
+    s = Run(&left, Sign(Clap(), 90.0f, 0.0f), 2.8f);
     Check("cast: and fizzles after the timeout", s.fizzled == hs::Fizzle::Timeout);
     Check("cast: the stance stays after a fizzle", s.last.stance && s.last.chain == 0);
 
@@ -478,8 +478,8 @@ void TestCancels() {
         hs::Recognizer r = Make("");
         Enter(&r);
         hs::Input in = Clap();
-        in.hands.at[0][0] = -0.12f;
-        in.hands.at[1][0] = 0.12f;
+        in.hands.at[0][0] = -0.15f;
+        in.hands.at[1][0] = 0.15f;
         Seen s = Run(&r, in, 0.2f);
         Check("cancel: apart 0.2 s is not yet", s.cancelled == hs::Cancel::None && s.last.stance);
         s = Run(&r, in, 0.15f);
@@ -497,10 +497,10 @@ void TestCancels() {
     {
         hs::Recognizer r = Make("");
         Enter(&r);
-        Seen s = Run(&r, Clap(), 7.9f);
-        Check("cancel: idle 7.9 s is not yet", s.cancelled == hs::Cancel::None);
+        Seen s = Run(&r, Clap(), 10.6f);
+        Check("cancel: idle 10.6 s is not yet", s.cancelled == hs::Cancel::None);
         s = Run(&r, Clap(), 0.2f);
-        Check("cancel: 8 s with no sign", s.cancelled == hs::Cancel::Idle);
+        Check("cancel: 10.7 s with no sign", s.cancelled == hs::Cancel::Idle);
     }
     {
         hs::Recognizer r = Make("");
@@ -620,7 +620,7 @@ void TestAxesRecognizer() {
     hs::Recognizer u = Make("spell sweep Ry+45\nspell host R+90\n");
     Enter(&u);
     in = Clap();
-    Turned(1, 0.0f, 1.0f, 0.0f, 25.0f, in.turn[1]);
+    Turned(1, 0.0f, 1.0f, 0.0f, 22.5f, in.turn[1]);
     s = Run(&u, in, 0.5f);
     Check("axes: between steps, nothing", s.accepted == 0 && s.cast < 0 && !s.last.hand[1].clear);
     // The x-only sign still works in the axes form.
@@ -658,11 +658,11 @@ void TestNoSignAndMenuTap() {
     {
         hs::Recognizer r = Make("");
         Enter(&r);
-        Run(&r, Sign(Clap(), 10.0f, 25.0f), 0.3f);  // short of a sign (45 +- 15)
-        Seen s = Run(&r, Let(Sign(Clap(), 10.0f, 25.0f)), kFrame);
+        Run(&r, Sign(Clap(), 10.0f, 22.0f), 0.3f);  // short of a sign (45 +- 20)
+        Seen s = Run(&r, Let(Sign(Clap(), 10.0f, 22.0f)), kFrame);
         Check("no sign: said on the cancel", s.cancelled == hs::Cancel::Grip && s.last.noSign);
         Check("no sign: the peaks", Near(s.last.peak[0][0], 10.0f, 0.5f) &&
-                                        Near(s.last.peak[1][0], 25.0f, 0.5f));
+                                        Near(s.last.peak[1][0], 22.0f, 0.5f));
         Check("no sign: the stance's time", s.last.stanceS > 0.25f && s.last.stanceS < 0.4f);
         Check("no sign: no menu without menutap", !s.last.menuTap);
         Check("table: menutap off by default", r.config().menuTap == 0.0f);
@@ -708,23 +708,24 @@ void TestBetaTable() {
     const hs::Config c = hs::Parse(true, hs::kBetaTable);
     Check("beta: eight spells, none bad", c.on && !c.builtIn && c.spells.size() == 8 && c.badLines == 0);
     Check("beta: x only (the simple recognizer)", !c.axes);
-    Check("beta: hold 0.2, menutap 1, step 90, tolerance 22",
-          Near(c.hold, 0.2f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 22.0f));
+    Check("beta: hold 0.15, menutap 1, step 90, tolerance 29, timeout 2.7, purity 47 (a third easier, 2026-12-15)",
+          Near(c.hold, 0.15f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 29.0f) &&
+              Near(c.timeout, 2.7f) && Near(c.purity, 47.0f));
     const char* ids[] = {"ghost_host", "chi_homura", "kemuri", "guide"};
     const hs::Sign signs[] = {hs::Sign{0, 1}, hs::Sign{1, 0}, hs::Sign{0, -1}, hs::Sign{-1, 0}};
     for (int i = 0; i < 4; ++i) {
         Check("beta: the spell's sign", c.spells[i].id == ids[i] && c.spells[i].effect == ids[i] &&
                                             c.spells[i].signs.size() == 1 && c.spells[i].signs[0] == signs[i]);
     }
-    // Each casts from its tip: 72 degrees is enough (90 - 22 = 68).
-    const float tips[4][2] = {{0.0f, 72.0f}, {72.0f, 0.0f}, {0.0f, -72.0f}, {-72.0f, 0.0f}};
+    // Each casts from its tip: 65 degrees is enough (90 - 29 = 61).
+    const float tips[4][2] = {{0.0f, 65.0f}, {65.0f, 0.0f}, {0.0f, -65.0f}, {-65.0f, 0.0f}};
     for (int i = 0; i < 4; ++i) {
         hs::Recognizer r = Make(hs::kBetaTable);
         Enter(&r);
-        Seen s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.17f);
+        Seen s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.12f);
         const bool early = s.cast < 0;
         s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.06f);
-        Check("beta: a 72-degree tip held 0.2 s casts its spell", early && s.cast == i);
+        Check("beta: a 65-degree tip held 0.15 s casts its spell", early && s.cast == i);
     }
     bool migrated = false;
     Check("migrate: the old shipped text is read as the beta's",
@@ -753,7 +754,7 @@ void TestBetaTable() {
         Check("migrate: a tuned table with the player's own spell is kept", hs::Migrated(own2, &migrated) == own2 &&
                                                                                !migrated);
         std::string tunedNow = hs::kBetaTable;
-        tunedNow.replace(tunedNow.find("hold 0.2"), 8, "hold 0.3");
+        tunedNow.replace(tunedNow.find("hold 0.15"), 9, "hold 0.3");
         Check("migrate: a tuned table of today is kept", hs::Migrated(tunedNow, &migrated) == tunedNow && !migrated);
     }
     Check("migrate: the four-spell beta is read as the seven",
@@ -837,8 +838,8 @@ void TestTips() {
     // The measure: the one-hand seal's (out is away from the middle for either hand).
     Check("tip of: left to the left is out", hs::TipOf(0.0f, -90.0f, 0) == 1 && hs::TipOf(0.0f, 90.0f, 0) == -1);
     Check("tip of: right to the right is out", hs::TipOf(0.0f, 90.0f, 1) == 1 && hs::TipOf(0.0f, -90.0f, 1) == -1);
-    Check("tip of: 65 counts, 55 does not", hs::TipOf(0.0f, 65.0f, 1) == 1 && hs::TipOf(0.0f, 55.0f, 1) == 0);
-    Check("tip of: tipped forward too is none", hs::TipOf(50.0f, 90.0f, 1) == 0);
+    Check("tip of: 55 counts, 45 does not", hs::TipOf(0.0f, 55.0f, 1) == 1 && hs::TipOf(0.0f, 45.0f, 1) == 0);
+    Check("tip of: tipped forward too is none", hs::TipOf(65.0f, 90.0f, 1) == 0);
     {
         float fwd = 0.0f, sd = 0.0f, q0[4], q[4], d[4];
         Base(1, q0);
@@ -928,7 +929,7 @@ void TestTips() {
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
         Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
         Run(&r, Tipped2(Clap(), 85.0f), 0.3f);
-        Seen o = Run(&r, Clap(), 2.5f);
+        Seen o = Run(&r, Clap(), 3.0f);
         Check("tip: out with no in in time fizzles", o.fizzled == hs::Fizzle::Timeout && o.cast < 0);
     }
     {
@@ -985,9 +986,9 @@ void TestTips() {
         Check("tip score: 90 out is 1", Near(hs::TipScore(0.0f, 90.0f, 1, 1), 1.0f, 1e-4f) &&
                                             Near(hs::TipScore(0.0f, -90.0f, 0, 1), 1.0f, 1e-4f));
         Check("tip score: the wrong way is 0", hs::TipScore(0.0f, 90.0f, 1, -1) == 0.0f);
-        Check("tip score: 75 is half", Near(hs::TipScore(0.0f, 75.0f, 1, 1), 0.5f, 1e-4f));
-        Check("tip score: at the edge 0", hs::TipScore(0.0f, 60.0f, 1, 1) == 0.0f &&
-                                              hs::TipScore(45.0f, 90.0f, 1, 1) == 0.0f);
+        Check("tip score: 70 is half", Near(hs::TipScore(0.0f, 70.0f, 1, 1), 0.5f, 1e-4f));
+        Check("tip score: at the edge 0", hs::TipScore(0.0f, 50.0f, 1, 1) == 0.0f &&
+                                              hs::TipScore(60.0f, 90.0f, 1, 1) == 0.0f);
     }
 }
 

@@ -75,7 +75,7 @@ inline const std::vector<Default>& All() {
         // The beta's spells (docs/JUTSU.md; HandSigns.h kBetaTable, the same text): x-axis signs,
         // hold 0.2 s, the quick clap opens the menu.
         {L"hand_signs.txt",
-         "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\n"
+         "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nspell ghost_host R+90\n"
          "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
          "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
          "spell kanashibari L+90R-90 L-90R+90 out in\n"},

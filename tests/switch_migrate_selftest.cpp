@@ -1,3 +1,4 @@
+#include <algorithm>
 // Offline checks for the switch-file migration (src/core/SwitchMigrate.h): an exact old shipped
 // default replaced by today's, tuned values kept with today's new words added, the player's own
 // text left alone, a file set aside as .off left alone, the backups, the ledger, save.txt, and
@@ -83,9 +84,12 @@ void TestDecide() {
     const size_t at = seven.find("menutap 1");
     seven.replace(at, 9, "menutap 0.2");
     r = mg::Decide(seven, hs::kBetaTable, {hs::kBetaSeven, hs::kBetaTable});
-    Check("hand_signs: a tuned seven-spell table gets Kanashibari only",
-          r.outcome == mg::Outcome::Merged && r.added.size() == 1 &&
-              r.added[0] == "spell kanashibari L+90R-90 L-90R+90 out in");
+    // 2026-12-15: today's table also names timeout and purity (the signs a third easier).
+    Check("hand_signs: a tuned seven-spell table gets Kanashibari and the new words",
+          r.outcome == mg::Outcome::Merged && r.added.size() == 3 &&
+              std::find(r.added.begin(), r.added.end(), "spell kanashibari L+90R-90 L-90R+90 out in") != r.added.end() &&
+              std::find(r.added.begin(), r.added.end(), "timeout 2.7") != r.added.end() &&
+              std::find(r.added.begin(), r.added.end(), "purity 47") != r.added.end());
     Check("hand_signs: the merged text reads as itself (HandSigns Migrated)", hs::Migrated(r.text) == r.text);
     r = mg::Decide(std::string(hs::kBetaSeven) + "spell mine R+90 L+90\n", hs::kBetaTable, {hs::kBetaSeven});
     Check("hand_signs: a spell of the player's: custom", r.outcome == mg::Outcome::Custom);
