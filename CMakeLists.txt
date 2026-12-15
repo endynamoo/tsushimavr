@@ -2468,6 +2468,18 @@ set_target_properties(body_view_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the view's follow of Jin's turn in the game's kill moves (head_view.txt
+# move_follow; header only: src/game/MoveFollow.h). Run:
+#   build\bin\move_follow_selftest.exe
+add_executable(move_follow_selftest tests/move_follow_selftest.cpp)
+target_include_directories(move_follow_selftest PRIVATE src)
+target_compile_options(move_follow_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(move_follow_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Jin's head on the camera (head_view.txt follow; header only). Run:
 #   build\bin\head_follow_selftest.exe
 add_executable(head_follow_selftest tests/head_follow_selftest.cpp)

@@ -4,6 +4,7 @@
 #include <string>
 
 #include "game/BodyView.h"
+#include "game/MoveFollow.h"
 
 // Other people's bodies against the view (BodyView.h has the rules): the game's side. The people
 // near Jin come from the enemy roster (debugtools AllFoesNear, AlliesNear) ten times a second;
@@ -15,6 +16,8 @@ namespace tsv::bodyview {
 // From headwear::Poll (the control thread): head_view.txt's text (`exists` false: the defaults).
 // Logs a change.
 void SetFile(bool exists, const std::string& text);
+// head_view.txt's move_follow words (MoveFollow.h), as SetFile last read them. Any thread.
+movefollow::Settings MoveFollow();
 // Whether the hide may be asked (the draw skips must be hooked for it).
 bool HideWanted();
 
