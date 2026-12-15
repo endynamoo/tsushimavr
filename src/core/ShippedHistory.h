@@ -80,6 +80,7 @@ inline constexpr Past kPast[] = {
     {L"legends_enemies.txt", "chance 1\nlooks_all\nlooks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\nlooks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\nspawn brute_oni\nspawn oni_berserker\n"},
     {L"legends_enemies.txt", "looks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\nlooks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\n"},
     {L"legends_world.txt", "red\nstrength 0.7\n"},
+    {L"legends_world.txt", "red\nstrength 0.7\nsaturation 0.75\n"},
     {L"liberation.txt", "on\n"},
     {L"lunge.txt", "on\n"},
     {L"main_menu.txt", "\n"},
@@ -140,6 +141,7 @@ inline constexpr Past kPast[] = {
     {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\n"},
     {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
     {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
+    {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\ncrouch_direct on\n"},
     {L"wartable.txt", "on\n"},
     {L"zones.txt", "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\nauto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},
 };
