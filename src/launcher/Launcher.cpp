@@ -3139,7 +3139,7 @@ installer::Request MakeRequest(const std::wstring& game, const installer::Releas
     for (const shipped::Default& d : shipped::All()) req.keep.push_back(d.file);
     for (const wchar_t* dev : DevSwitches()) req.keep.push_back(dev);
     for (const wchar_t* own : {modswitch::kFlatFile, modswitch::kRuntimeFile, kStateFile, L"launcher_dev.txt",
-                               shipped::kKnownFile}) {
+                               shipped::kKnownFile, L"tsushimavr_migrated.txt" /* core/SwitchMigrate.h */}) {
         req.keep.push_back(own);
     }
     req.keep.push_back(progress::kSafeModeFile);

@@ -29,6 +29,12 @@ the folder or the switch, and lists them in `tsushimavr_shipped.txt`. A file you
 stays as you left it. The **Shipped** column below gives the text the mod writes; `-` means it
 ships no file (the default is the feature's own).
 
+After an update, a file that is still exactly an older version's shipped text is replaced by
+today's; one with only your values changed keeps them and gets today's new words at its end.
+The old file is kept as `<name>.bak-<date>`, the log says so in one line, and
+`tsushimavr_migrated.txt` records it. Any other text, a `.off` file and `save.txt` are left alone
+(`src/core/SwitchMigrate.h`).
+
 To undo every change: uninstall from the launcher (Help) and install again; the uninstaller
 removes all of these files.
 
