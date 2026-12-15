@@ -13000,14 +13000,25 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     // His own speed tells a run (hips 82 to 85) from a standing still crouch: Sneak.h ReadHips.
     const float speed = roommove::JinSpeed();
     const bool crouched = sense.Update(hipsUp, onFoot, dt, speed);
-    const int read = !sense.known() || !onFoot || !sense.firm() ? -1 : crouched ? 1 : 0;
-    if (read != saidRead && read >= 0) {
-        Log("crouch: the hips read %s (hips %.0f cm up, %.0f cm/s; crouched at or under %.0f for "
-            "%.2f s, standing over %.0f or at %.0f cm/s)",
-            read ? "CROUCHED" : "standing", hipsUp, speed, sneak::kCrouchIn, sneak::kSettleIn,
-            sneak::kCrouchOut, sneak::kRunSpeed);
+    const int hipsRead = !sense.known() || !onFoot || !sense.firm() ? -1 : crouched ? 1 : 0;
+    // The game's own crouch: its movement set first (Crouch.h ReadSet), the hips when the set is
+    // not a known one.
+    mushinloco::Stance stance;
+    const bool stanceOk = mushinloco::StanceNow(&stance);
+    const int setRead = stanceOk && onFoot ? crouch::ReadSet(stance.setKey) : -1;
+    crouch::ReadBy readBy = crouch::ReadBy::None;
+    const int read = crouch::GameRead(setRead, hipsRead, &readBy);
+    static crouch::ReadBy saidBy = crouch::ReadBy::None;
+    if (read >= 0 && (read != saidRead || readBy != saidBy)) {
+        Log("crouch: the game's crouch reads %s by %s (the set %llX%s; hips %.0f cm up, %.0f cm/s, "
+            "which read %s)",
+            read ? "CROUCHED" : "standing", crouch::ReadByName(readBy),
+            static_cast<unsigned long long>(stance.setKey),
+            setRead < 0 ? ", not a known one" : "", hipsUp, speed,
+            hipsRead == 1 ? "crouched" : hipsRead == 0 ? "standing" : "not plain");
+        saidRead = read;
+        saidBy = readBy;
     }
-    if (read >= 0) saidRead = read;
 
     // The player's own crouch: the head over the floor against their standing height.
     float eyeCm = NAN;
@@ -13078,10 +13089,14 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     lastButton = button;
     lastB = b;
     const bool wantWas = decision.want();
+    const int beliefWas = decision.belief();
     const crouch::Out out = decision.Update(in);
+    const auto beliefName = [](int b) {
+        return b == 1 ? "crouched" : b == 0 ? "standing" : "not known";
+    };
     if (out.note != crouch::Note::None) {
         Log("crouch: %s%s%s (want %s: the toggle %s, the player %s%s; the game's crouch believed "
-            "%s; hips %.0f cm, %.0f cm/s)",
+            "%s, was %s, read %s by %s; hips %.0f cm, %.0f cm/s)",
             crouch::NoteText(out.note),
             out.note == crouch::Note::TapRefused || out.note == crouch::Note::Forgot ? ": " : "",
             out.note == crouch::Note::TapRefused || out.note == crouch::Note::Forgot
@@ -13089,16 +13104,20 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
                 : "",
             decision.want() ? "CROUCHED" : "standing", decision.toggled() ? "on" : "not set",
             decision.body() ? "down" : "up", decision.veto() ? " (held off until they stand)" : "",
-            decision.belief() == 1 ? "crouched" : decision.belief() == 0 ? "standing" : "not known",
-            hipsUp, speed);
+            beliefName(decision.belief()), beliefName(beliefWas), beliefName(read),
+            crouch::ReadByName(readBy), hipsUp, speed);
     } else if (decision.want() != wantWas) {
         Log("crouch: want %s (%s)", decision.want() ? "CROUCHED" : "standing",
             crouch::BlockName(block));
     }
     if (out.act != crouch::Act::None) {
         sneak::RequestPress(out.act == crouch::Act::Crouch ? 1 : 2);
-        Log("crouch: PRESS to %s (try %d, %d presses so far; hips %.0f cm, %.0f cm/s)",
-            crouch::ActName(out.act), decision.tries(), decision.presses(), hipsUp, speed);
+        Log("crouch: PRESS to %s (try %d, %d presses so far; why: want %s (the toggle %s, the "
+            "player %s); the game's crouch before: %s by %s; hips %.0f cm, %.0f cm/s)",
+            crouch::ActName(out.act), decision.tries(), decision.presses(),
+            decision.want() ? "CROUCHED" : "standing", decision.toggled() ? "on" : "not set",
+            decision.body() ? "down" : "up", beliefName(read), crouch::ReadByName(readBy), hipsUp,
+            speed);
     }
     // The enemies' noticing (SneakNotice.cpp) and the tap's fallback read the belief.
     sneak::PublishCrouch(decision.belief() == 1, decision.belief() >= 0, hipsUp, speed);
@@ -13109,15 +13128,13 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     static uint64_t lastStatus = 0;
     static mushinloco::Stance lastStance;
     static bool stanceSaid = false;
-    mushinloco::Stance stance;
-    const bool stanceOk = mushinloco::StanceNow(&stance);
     const bool stanceChanged = stanceOk && (!stanceSaid || stance.set != lastStance.set ||
                                             stance.setKey != lastStance.setKey ||
                                             stance.ctlMode != lastStance.ctlMode);
     if (stanceChanged) {
         Log("crouch probe: the movement set %llX (key %llX), controller mode %d, sub-mode %d, "
             "speeds %.0f/%.0f/%.0f cm/s (run/walk/sprint); the game's crouch believed %s, the "
-            "hips %s (%.0f cm, %.0f cm/s)",
+            "read %s (hips %.0f cm, %.0f cm/s)",
             static_cast<unsigned long long>(stance.set),
             static_cast<unsigned long long>(stance.setKey), stance.ctlMode, stance.subMode,
             stance.speed[0], stance.speed[1], stance.speed[2],
@@ -13130,7 +13147,7 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
         lastStatus = now;
         Log("crouch: want %s (the toggle %s, the player %s%s, standing %.0f cm from %s, the head "
             "%.0f cm down, down at %.0f cm); "
-            "the game's crouch believed %s, the hips %s (%.0f cm, %.0f cm/s); blocked by %s; %d "
+            "the game's crouch believed %s, read %s (hips %.0f cm, %.0f cm/s); blocked by %s; %d "
             "presses so far",
             decision.want() ? "CROUCHED" : "standing", decision.toggled() ? "on" : "not set",
             decision.body() ? "down" : "up", decision.veto() ? " (held off)" : "", body.standing(),

@@ -1,6 +1,6 @@
 # Sneaking
 
-> **Status (2026-12-14):** the crouch rebuilt as one decision (below): not yet tested in the headset. The noticing as before.
+> **Status (2026-12-15):** the crouch's press as the keyboard's crouch key, the game's crouch read from its movement set, and a seated crouch (below): not yet tested in the headset. The noticing as before.
 
 The owner, 2026-12-04 (bout 174): "It's rough trying to sneak. I hit the crouch button, but I
 still get detected like I'm not crouching. Adjust it so it's easier to sneak."
@@ -10,6 +10,38 @@ a run), `src/game/Sneak.h` (header only: the crouch from the hips, `sneak.txt`, 
 `src/game/CameraProbe.cpp KeepCrouch` (each image of the samurai), `src/xr/HeadTracking.cpp`
 (the right stick click's tap, the press), `src/xr/ViGEmGamepad.cpp ToggleCrouch`. Tests:
 `build\bin\crouch_selftest.exe`, `build\bin\sneak_selftest.exe`.
+
+## "Crouch still broken" after v0.3.3 (2026-12-15)
+
+The log of 2026-12-14 16:42:24 (and 16:14) showed three faults under the one decision:
+
+- **The press became a dodge.** The one press made while the game was still in its keyboard
+  column went in as bit 32 and crouched the samurai (`btnk 0x06 is bit 32 in column 4`, the
+  movement set the crouch's 2 ms later). Once the VR controllers moved the game to the pad column,
+  every press went in as bit 8, B (`bit 8 in column 0`), and each was followed within 1 ms by
+  `ability: JIN asks ... reason 117` (the dodge's ask) and no crouch: 12 presses in 20 s, none
+  took. In the pad columns the crouch (btnks 6 to 9) and the dodge (0x0A, 0x14) share B; only the
+  keyboard column gives the crouch a bit of its own, 32, which nothing else reads in any column
+  (pad_inject_selftest checks the table). **Now** the crouch's press is always bit 32, and for
+  350 ms the game's btnk mapper (+0x5375C0, hooked) reads the crouch's btnks through the keyboard
+  column: the game sees the keyboard's crouch key, B is never touched (`PadInject.h CrouchColumn`).
+- **A crouch-run read as standing.** The game's own crouch has a movement set of its own: the
+  hero skill's set key F50C99EF28 (speeds 0/0/360) from 2 ms after each crouch that took, until
+  he stood (10AC0C). It stayed the crouch's while he crouch-ran at 362 to 388 cm/s (hips 74 to 80),
+  which the hips and speed read as standing, so the decision "put back" a crouch the game still
+  had, three times. **Now** the set is read first (`Crouch.h ReadSet`, `GameRead`); the hips only
+  when the set is not a known one.
+- **Seated.** The head's top read 111 to 124 cm all session for a 166 cm calibration.ini eye: a
+  seated player, who had to drop the head 33 cm (to about 85 cm over the floor) and never did (no
+  `the player CROUCHES` in any log). **Now** a top more than 15 cm under calibration.ini's is
+  `seated`: the crouch is sized from the top (0.2 of 120: 24 cm, at least 20).
+
+The log: `input: direct: the btnk mapper hooked`, `input: direct: the crouch: btnk 0x06 is bit 32
+(the game in column 0 mode 0; pressed as the keyboard's crouch key, ...)`, `crouch: the game's
+crouch reads CROUCHED by the game's movement set`, `crouch: PRESS to crouch (... why: ...; the
+game's crouch before: ...)`, `crouch: the press took (... believed crouched, was standing, read
+crouched by the game's movement set ...)`, `crouch: the player's standing height from the head's
+own top, under calibration.ini's: seated`.
 
 ## The crouch, one decision (2026-12-14)
 
