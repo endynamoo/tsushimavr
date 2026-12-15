@@ -9,6 +9,9 @@
 //   pack request (as ENSURE_DEFAULT_CHARACTERS does, category 29), logs what loads every second for
 //   30 s then every 10 s, and drops the request when the word goes (or `bridge_unload`). Refused
 //   unless every piece was found by its bytes. Never the mode byte, never a task, nothing online.
+// - `bridge_hub` (oni.txt, development; docs/LEGENDS-HUB-MENU.md): find-only, from a thread of its
+//   own (also at the title): the world the game holds, its record's kinds, and whether the game's
+//   own rule allows a runtime pack request there; on each world change and every 10 s.
 // - `oni_moves` (development): reports whether the Oni move data (OniCharge, OniTeleportDash) can
 //   be given to our Oni.
 
@@ -26,6 +29,10 @@ struct Words {
     bool unload = false;
     bool oniMoves = false;
 };
+
+// oni.txt's `bridge_hub` (the control thread, whenever oni.txt is read): the hub probe on or not.
+// Its thread starts at the first `on`.
+void SetHubProbe(bool on);
 
 // The game's thread, from the Oni groups' tick (every frame, whatever oni.txt's `off` says).
 void Tick(const Words& words, bool playing, uint64_t nowMs);

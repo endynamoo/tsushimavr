@@ -402,6 +402,12 @@ Owner's test (flat, about 5 minutes): a THROWAWAY save; oni.txt gets `bridge_pro
 walk near Oni for 2 minutes, then remove `bridge_load` (or add `bridge_unload`), wait 30 s, quit
 WITHOUT saving.
 
+**The hub (2026-12-15, `bridge_hub`):** the Legends lobby as the VR main menu, and why a pack
+request cannot bring it at the title (ENSURE's rule: only worlds of kind 3 or 22), is in
+[LEGENDS-HUB-MENU.md](LEGENDS-HUB-MENU.md). Note from there: ENSURE's "registration flag" above
+(`[+0x1EF0958] + 4`) is the loaded world's name (the game object's world record), i.e. "a world
+is named", not a registration switch.
+
 **Headset/flat test of the probe (about 3 minutes):** add the word `bridge_probe` to `oni.txt` in the
 game folder, start from the launcher, load any save, walk for a minute, quit. In `tsushimavr.log`
 look for the four `legends bridge: ... found` lines at start and the `legends bridge:` lines every

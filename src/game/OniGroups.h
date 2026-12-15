@@ -86,6 +86,8 @@ inline constexpr const char* kName = "oni";
 //                  category 29, after the save folder is backed up; everything that loads is
 //                  logged. Removing the word (or `bridge_unload`) drops the request
 //   bridge_unload  DEVELOPMENT: drops bridge_load's request (as removing its word)
+//   bridge_hub     DEVELOPMENT: find-only, also at the title: the world the game holds, its kinds,
+//                  and whether a runtime pack request is allowed there (docs/LEGENDS-HUB-MENU.md)
 //   oni_moves      DEVELOPMENT: OniCharge / OniTeleportDash for our Oni if a loaded package brings
 //                  their move data (found: used; not found: only reported)
 
@@ -119,6 +121,7 @@ struct Settings {
     bool bridgeProbe = false;  // `bridge_probe` (development): the Legends bridge's find-only log (LegendsBridge.h)
     char bridgeLoad[48] = {};  // `bridge_load <package>` (development): one Legends mission package asked for
     bool bridgeUnload = false;  // `bridge_unload` (development): the package's request dropped
+    bool bridgeHub = false;     // `bridge_hub` (development): the hub probe (docs/LEGENDS-HUB-MENU.md)
     bool oniMoves = false;      // `oni_moves` (development): OniCharge / OniTeleportDash on our Oni, if their data is found
 };
 
@@ -133,7 +136,7 @@ inline bool Same(const Settings& a, const Settings& b) {
         a.nearM != b.nearM || a.farM != b.farM || a.kindCount != b.kindCount ||
         a.genuine != b.genuine || a.adoptM != b.adoptM || a.masks != b.masks || a.test != b.test ||
         a.abilities != b.abilities || a.bridgeProbe != b.bridgeProbe ||
-        std::strcmp(a.bridgeLoad, b.bridgeLoad) != 0 || a.bridgeUnload != b.bridgeUnload ||
+        std::strcmp(a.bridgeLoad, b.bridgeLoad) != 0 || a.bridgeUnload != b.bridgeUnload || a.bridgeHub != b.bridgeHub ||
         a.oniMoves != b.oniMoves) {
         return false;
     }
@@ -237,6 +240,8 @@ inline Settings Parse(bool exists, const char* text, int* bad = nullptr) {
             ++i;
         } else if (std::strcmp(w, "bridge_unload") == 0) {
             s.bridgeUnload = true;
+        } else if (std::strcmp(w, "bridge_hub") == 0) {
+            s.bridgeHub = true;
         } else if (std::strcmp(w, "oni_moves") == 0) {
             s.oniMoves = true;
         } else if (std::strcmp(w, "adopt") == 0 && num) {

@@ -917,6 +917,7 @@ void SetSettings(bool exists, const std::string& text) {
         g_settings = s;
     }
     g_version.fetch_add(1, std::memory_order_release);
+    legendsbridge::SetHubProbe(s.bridgeHub);  // `bridge_hub`: find-only, its own thread (also at the title)
     onimasks::SetOn(s.on && s.masks);  // `masks` (OniMasks.h): its own line
     oniabilities::SetOn(s.on && s.abilities);  // `abilities` (OniAbilities.h): its own line
     if (!s.on) {
