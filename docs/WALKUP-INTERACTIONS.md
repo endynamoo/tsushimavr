@@ -1,0 +1,301 @@
+# Walk-up interactions: every world interaction like the horse (research, 2026-12-15)
+
+> **Status (2026-12-15):** research only. Nothing here is built or run in the headset. Branch
+> `research/walkup-interactions` (from `test/beta`, c5b7e0e42).
+
+The owner, 2026-12-15: "Research bamboo stalks and all other interactions: how we implement the same
+walk-up behaviour we have for the horse."
+
+Marks: **[log]** the game folder's `tsushimavr*.log` (11 logs, 2026-12-14 15:08 to 2026-12-15 09:45,
+read only), **[static]** the pinned exe (v1053.9.1110.1020, 29,413,840 bytes, a read-only copy; the
+mod's own `all.asm` disassembly of it), **[public]** the sources at the end, **[guess]** inferred.
+Offsets are from the image base. Clean room: only our logs, the game binary and public pages; no other
+mod's code.
+
+Builds on: [INTERACTION.md](INTERACTION.md) (the interaction class, the horse),
+[AUTO-INTERACT.md](AUTO-INTERACT.md), [VR-INTERACTIONS-PLAN.md](VR-INTERACTIONS-PLAN.md),
+`build/housekeeping/captures/HAND-INTERACT-RESEARCH-2026-12-08.md` (CInteract, its states, SetState),
+[BLADE-TREES.md](BLADE-TREES.md) (bamboo props, `prop_hits`), [MESH-SLICING.md](MESH-SLICING.md),
+[CHALLENGE.md](CHALLENGE.md) (the standoff's replacement), [OPENXR-ONLY.md](OPENXR-ONLY.md) (M16, M17).
+
+## 1. The answer in short
+
+Almost every interaction in the list is **the same game object**: a `CInteract` prompt (class 0xCE)
+that turns CURRENT (state 1) when Jin is near and facing it, and starts when it goes to state 2. The
+mod already watches every prompt (the notifier hook, `HandInteractGame.cpp`), already has the
+walk-up machine (`Interaction.h`: zone, approach, dwell, cooldown, tries), and already has the
+game's own "do it" (`SetState(interact, 2)` at `+0x6B02F0`, with the game's RT as the fallback).
+**What is missing is telling the prompts apart.** In today's logs every prompt reads as class
+`0xFFFFFFFF`, icon `-1`, hold `0.00`, container `0`, and so its kind is always `none`: only the
+plain "prompt" kind matches it, which is right-trigger only. The one field that does read is the
+prompt's **text id** (`+0x2E8`), and it differs per prompt (six ids in 29 lines) [log].
+
+So the plan is one generic **activity kind table keyed by the prompt's text id**, filled from one
+walk-past bout, with each entry saying walk-up yes/no and which hand gesture (if any) does it. Then
+the activities' own inputs (the bamboo sequence, the hot spring's two choices, the haiku's three) are
+the game's named input actions, whose pad buttons are now known statically (section 3): a real cut
+or a pointing hand presses that button through PadInject, and later through a hook on the game's
+button query (no pad at all).
+
+### Ranked: value for the beta against effort
+
+| rank | interaction | VR behaviour | effort | value |
+|---|---|---|---|---|
+| 1 | **Loot, supplies, collectibles** (bodies, chests, records, artifacts, sashimono banners, crickets) | walk over it = take; or grip at it (built, probe-only) | **S** (text-id table) / M (fix the class read) | very high: dozens a session |
+| 2 | **Activity starts**: shrine top, Inari shrine, hot spring, haiku spot, pillar of honour, lighthouse, bamboo stand | walk up = start (as the horse) | **S** after one probe bout | high: removes every "press RT" at the open world's landmarks |
+| 3 | **Bamboo strike driven by real cuts** | each cut on a stalk = the next button of the sequence | **M** (L for real mesh slicing on the stalks) | high: the owner's showcase, and the base for slicing |
+| 4 | Hand gestures at activities: palms together at shrines (built, probe-only), fingertips on the fox, a hand in the water at hot springs | gesture = start, instead of walking | M | medium-high: "physical world" |
+| 5 | Hot spring and haiku choices by pointing | point at a floating choice, close the hand | M | medium |
+| 6 | Doors (push, built probe-only), barricades and barred doors (strike) | open hand push; a real hit | S/M | medium |
+| 7 | Grapple points | a throw motion at a grapple point | M | medium (already one button, A) |
+| 8 | NPC talk, vendors, rescues | right trigger only (no walk-up), or a raised palm | S | low: walk-up would grab every passer-by |
+| - | Ladders, ropes, climbing, the fox's chase, the guiding wind | the game's own already (walking), or not a prompt | - | - |
+| - | The standoff | retired; the challenge replaces it (CHALLENGE.md, confirmed) | - | - |
+
+**Build first:** (1) the text-id activity table with walk-up (covers ranks 1 and 2 in one change),
+(2) the bamboo strike by real cuts, (3) the hand gestures switched live for shrines, the fox and hot
+springs (HandInteract already has grab, push and pray behind `hand_interact.txt`, which ships as a
+probe). Section 7 has the order of work.
+
+## 2. What exists today, and what the logs say
+
+### The horse (M16) [log]
+
+`Interaction.h` `Kind::Horse`: the zone round the saddle (250 cm beside, 175 ahead, 300 behind),
+walking in at 5 cm/s, a jump, or standing facing it 0.2 s; after a dismount the gate is shut 1.0 s
+and eases over 1.5 s. The action alternates the game's mount ask (`000000F72E79D0C9` on Jin's type-25
+thing, reasons 117 then 123, `mount_direct`) and RT.
+
+The latest run (`tsushimavr.log` .. `.10.log`): **the direct ask was refused both times it was made**
+(16:38:51.970, 16:38:53.800: `direct: the horse mount NOT taken (the game said no): RT instead`), and
+the RT fallback mounted 86 ms later (`16:38:53.841 ability: JIN asks 000000F72E79D0C9 ... reason 117,
+arg5 0` then `16:38:53.886 animal hit: Jin rides`). The game's own ask carries **arg5 0**; ours carry
+`arg5 2874113972737`. Whether arg5 is why the game says no is not known [guess]; worth one look
+before the activities copy the pattern. The walk-up itself works: the RT that it pressed mounted him.
+
+### The prompts (M17) [log]
+
+- The notifier hook is installed every run: `hand interact: the interact notifier found
+  (+0x6AE4A0), its state read as expected (+0x5E0); the hook installed`.
+- Prompts now reach the scene (they did not on 2026-12-10): 29 `auto traverse: a prompt:` lines,
+  6 text ids: `988D64CD572740B8` (15), `DD753B1A68B7EB62` (4), `1712299B53680FFA` (4),
+  `D4661A4955782847` (3), `7C5298E987FDEBEB` (2), `5F40513EECEED428` (1).
+- **Every one** reads `class 0xFFFFFFFF < class 0xFFFFFFFF ...`, `navigation 0, icon -1, ... door
+  0, container 0, hold 0.00 s` and ends `auto interact kind: none`. So `loot` (walking in ON) never
+  matched anything; only `prompt` did, by the right trigger (`the game's prompt target ... in range
+  (placed): the right trigger -> Y`).
+- `ClassOf` (HandInteractGame.cpp) wants slot 8 of the object's vtable to be `mov eax, id; ret`.
+  It fails on every live prompt, so these are probably not plain CInteracts at their own vtable
+  (the secondary base at `+0x290`, or a subclass whose slot 8 differs) [guess]. Fixing it gives the
+  chain (`CItemContainer` 0x19, `CDoor` 0x16, `CCrawlspaceExit` 0x17) back. The text id does not
+  depend on it.
+- Places read and look right (e.g. 65 to 593 cm from Jin, own and parent places 10 to 100 cm apart).
+- Taking is instant for pickups: `CURRENT -> approach -> ready -> begin -> complete` in one ms
+  (09:01:26.671, 16:41:45.287).
+- `hand_interact.txt` ships as `probe` (ShippedDefaults.h: "logs only"): grab, push and pray decide
+  and log but press nothing.
+
+## 3. New static facts
+
+### 3.1 The game's input actions ("btnk") and their buttons [static]
+
+The query `+0x536970` (`FIsBtnkPressedNoClear`; HAND-INTERACT-RESEARCH) takes a btnk in `edx`,
+maps it to a binding through `+0x5375C0(+0x1DDDB30, btnk, mode, ...)`, and tests a pressed bit at
+`[input + 0xC8] + 0x79E0`. `+0x5375C0` reads a **static table at `+0x1130200`: 6 ints per btnk**
+(`btnk * 6 + mode`), plus a byte per btnk at `+0x1131340` (1 for the remappable ones). The btnk
+names are the enum whose name lookup is `+0x826391` (names from `+0x17C8050`, index = btnk).
+
+The values in column 0 match known controls (Jump = X/A, Attack1 = Square/X, Attack2 = Triangle/Y,
+Block = L1/LB, Dismount = Circle/B, CallHorse = PadLeft, Heal = PadDown, StandOff = PadUp), so the
+column is the pad layout (button enum: 1 PadUp, 2 PadDown, 3 PadLeft, 4 PadRight, 5 Triangle, 6 X,
+7 Square, 8 Circle, 9 L1, 10 L2, 11 R1, 12 R2, ...).
+
+| btnk | name | PlayStation | Xbox (our virtual pad) |
+|---|---|---|---|
+| 0 | `Use` (the interact) | R2 (column 2: Triangle) | RT |
+| 89, 90, 91 | `PlayerChoiceUp`, `Down`, `Right` | Triangle, X, Circle | Y, A, B |
+| **94** | **`BambooStrike1`** | **X** | **A** |
+| **95** | **`BambooStrike2`** | **Square** | **X** |
+| **96** | **`BambooStrike3`** | **Triangle** | **Y** |
+| **97** | **`BambooStrike4`** | **Circle** | **B** |
+| **98** | **`BambooStrike5`** | **L1** | **LB** |
+| **99** | **`BambooStrikeExit`** | **R2** | **RT** |
+| **104** | **`OnsenChoice1`** (hot spring) | **Square** | **X** |
+| **105** | **`OnsenChoice2`** | **Triangle** | **Y** |
+| 134, 135, 136 | `GuidingWind`, `BowGesture`, `PlayFlute` | none (touchpad gestures) | none |
+
+The bamboo and hot-spring rows are the same in all six columns: they cannot be remapped (flag 0).
+The keyboard column (4) has its own keys. "Use = R2" fits the mod's finding that RT is the game's
+interact in this stance (INTERACTION.md section 1).
+
+**What this means:** the bamboo strike's sequence is made of **five fixed buttons (A, X, Y, B, LB)**
+and RT leaves it; the hot spring's reflection is X or Y. The mod can press each through PadInject
+today (no RE left), or answer the btnk query directly later.
+
+### 3.2 The activities in the exe's names [static]
+
+- **Map/location kinds** (names from index 230 of the array at `+0x17BCBC0`): `Shrine`, `Haiku`,
+  `SashimonoMonk`, `WindsockMonk`, `FoxShrine`, `Onsen`, `BambooGame`, `SwordKitShrine` (the pillar
+  of honour: it gives sword kits [public]), `Vendor`, `VendorSwordsmith` .. `VendorFerryman`,
+  `Storyteller`, `GiftShrine`, `Duel`, `Lighthouse`.
+- **Completion stats/trophies** (names from `+0x17B6120`): `HonorShrine`, `HonorShrineMajor`,
+  `CompleteHaiku`, `CompleteOnsen`, `CompleteBambooGame`, `CompleteDuel`, `CompleteLighthouse`,
+  `CompleteSwordKitShrine`, `CompleteWindCosmeticShrine`, `CharmCats/Deer/Monkeys`.
+- **Scene kinds** (enum names from `+0x17BB5C0`, value = index): 0 `Artisan`, 1 `Vendor`, 2
+  `Peddler`, 3 `Haiku`, 4 `Shrine`, 5 `FoxShrine`, 6 `Onsen`, 7 `Bamboo`, 8 `Duel`, 9 `Fear`, 10
+  `Standoff`, ..., `WalkAndTalk`, `FoxPet`, `FluteCharm`, `PetCharmedAnimal`, `GrapplePullDown`. A
+  hook on whatever reads this enum would say which activity is running [guess: likely the
+  activity camera's kind].
+- **Prompt verbs** (enum names from `+0x17C01C0`): 0 `Break`, 1 `Bribe`, 2 `Burn`, 3 `Carry`, 4
+  `Climb`, 5 `Eavesdrop`, 6 `Enter`, 7 `Examine`, 8 `Hide`, 9 `Interrogate`, 10 `Investigate`, 11
+  `Kick`, 12 `Kill`, 13 `Light`, 14 `Open`, 15 `OpenContainer`, 16 `Pickpocket`, 17 `Push`, 18
+  `Read`, 19 `Take`, 20 `Talk`, 21 `Use`, 22 `Whisper`. Probably the ACTION_ICON values [guess];
+  today's icon read is -1, so either the offset `+0x2DC` is off or these prompts have none.
+- **Collectible kinds** (near `+0x17C0708`): `Haiku`, `Sashimono`, `Lighthouse`, `Cricket`,
+  `FlowerSet01..05`, `Journal`, `Artifact`, `Banner`, `IkiBanner`, `IkiJournal`, `IkiArtifact`.
+- **Components**: `CFoxChaseComponent` (+`FoxChaseJob`, `FoxChaseAnchor`, `FoxChaseWait`,
+  `FoxShrineApproachTree`, `FoxShrineComplete`), `CUseObjectComponent` (`CompEventUseObjectStart`
+  /`End`), `CDoor` (+`BreakDoor`), `CLadder` (`LadderMount`, `LadderDismount`), `CGrappleSite`,
+  `CGrappleRope`, `CStandoffComponent`, `CInteractMod` with `TalkInteractMod` and
+  `RescueInteractMod`; menus `HaikuMenu`, `MeditationMenu`; tutorials `t_train_bamboo_load_screen`,
+  `t_train_onsen_load_screen`, `t_train_haiku_load_screen`, `t_train_fox_shrines`,
+  `t_train_collectible_crickets` (Tutorials.h).
+
+## 4. Each interaction
+
+"Start" below always means: the activity's CInteract (identified by its text id) goes CURRENT, the
+walk-up machine decides, and the action is `SetState(interact, 2)` on the game's thread (built:
+`RequestSetState`, `Via::Call`), with RT (btnk 0 `Use`) as the fallback. Only what differs is
+written per row.
+
+| interaction | how the game offers it | the mod today | proposed VR behaviour | the game call | risks | effort |
+|---|---|---|---|---|---|---|
+| **Bamboo strike** | A prompt at the stand starts it [public, static: `BambooGame`, `t_train_bamboo_load_screen`]; then 3 rounds of 3, 5 and 7 button presses shown then hidden, against a timer [public]; buttons = btnk 94..98 (A, X, Y, B, LB), RT exits (99) [static]; reward: resolve [public] | prompt = RT only; the stalks may take `prop_hits` (surface Bamboo, class unknown: BLADE-TREES.md) | walk up = start; each **real cut on a stalk** = the next button; sheathing or walking off = exit | start: SetState; strikes: PadInject A/X/Y/B/LB (later: the btnk 94..98 query answered true); exit: RT | which button is "next" is the game's secret (section 5); the game's own Jin animation and the timer | **M**; real slicing **L** |
+| **Shinto shrine** (climb, pray at the top) | climbing is the player's (parkour); at the top a prompt (`Shrine`, `HonorShrine`, `ShrineClimb`) gives a charm in a short scene [static, public] | RT | walk up to the altar = pray; or **palms together** (HandInteract `pray`, probe-only) | SetState | the scene takes the camera (cutscene POV) | **S** |
+| **Inari shrine** (follow the fox, pray, pet) | the fox runs ahead (`CFoxChaseComponent`, waits at `FoxChaseWait`); the shrine prompt (`FoxShrine`); then a pet (`FoxPet` scene) [static, public] | the chase is the game's; prompts RT | follow = as now; shrine = walk up or palms together; **pet = fingertips on the fox** (the fox is a character, type 16: RE-NOTES.md; its place is known) for 0.3 s with a stroking motion | SetState on the pet prompt | the pet prompt may be off-centre from the fox; the fox moves | S (shrine), **M** (pet) |
+| **Hot spring** (sit, reflect) | prompt (`Onsen`), a sit scene, then a choice of two reflections: btnk 104/105 = X/Y [static]; raises health [public] | RT | walk into the water = start; **a hand dipped under the water** also; choose by pointing at one of two floating words (WorldUi) and closing the hand | SetState; X or Y via PadInject | the choice text is the game's UI (we need its place on the VR window) | S (start), M (choice) |
+| **Haiku spot** (sit, compose) | prompt (`Haiku`), `HaikuMenu`: three lines, three options each [public]; options most likely `PlayerChoiceUp/Down/Right` = Y/A/B [static names, the mapping a guess] | RT | walk up = sit; choose each line by pointing and closing the hand | SetState; Y/A/B via PadInject | which btnk the menu reads must be logged once (the menu may read the menu stick) | S (start), M (choice) |
+| **Pillar of honour** | prompt at the pillar (`SwordKitShrine`), gives a sword kit [static, public] | RT | walk up; or a **hand on the pillar** (grab, built) | SetState | none known | **S** |
+| **Lighthouse** | prompt at the beacon (`Lighthouse`, verb `Light` [guess]) [static, public] | RT | walk up; or the hand (or a lit torch) in the brazier | SetState | the lighting scene | **S** |
+| **Loot and supplies** (bodies, chests, baskets) | prompt (`CItemContainer` chain, verb `Take`/`OpenContainer` [guess]); some are hold prompts | walk-in ON but blind (kind `none`, section 2); RT works | **walk over = take** (the overtuned walk-in), and grip at it (HandInteract grab) | SetState | taking from enemy bodies in a fight (the ALLOW_IN_COMBAT field `+0x37C`); hold prompts | **S** |
+| **Records, artifacts, sashimono banners, journals** | collectibles: a prompt to read/take, sometimes a short read screen [static, public] | RT | walk up = take; banners: grab and pull | SetState | the read screen needs a close (B) | **S** |
+| **Singing crickets** | follow the sound, catch it at a prompt; a flute song is learned (`Cricket`, `t_train_collectible_crickets`) [static, public] | RT | **cupped hands** (both hands within 15 cm, low) at the cricket's prompt | SetState | a small prompt place; the cricket sound guides already | S |
+| **Doors, gates** | some are walk-through; others a `CDoor` prompt (`Open`, `Push`) | push built (probe-only), RT works | open hand pushed at the door (built) | SetState | which doors are prompts (probe lines `A DOOR`) | **S** (switch live) |
+| **Barricades, barred doors** | `BreakDoor`, verbs `Break`/`Kick` [static] | RT | a real sword hit or a hard palm shove at it | SetState on its prompt when the hit lands | a swing near enemies also hits them (fine) | M |
+| **Crawlspaces, squeezes, fence gaps** | navigation prompts | walk-in ON (`squeeze`, `crawl`), but the class read fails too | as now, once the classifier works | SetState | - | S (with rank 1) |
+| **Ladders, ropes, climbing** | `CLadder`/`LadderMount`, parkour: the game mounts them by walking at them | the game's | none needed: already walk-up | - | - | - |
+| **Grapple points** | in the air at a grapple point, A asks `002C301D55FDBF56` on the type-25 thing (GrappleRope) (DirectAsk.h) | A | a **throw motion** of the left hand toward the point while in the air | the grapple ask by key (D+P) | a throw that is a punch; timing in a jump | M |
+| **Guiding wind** | a gesture action (btnk 134, no pad button: the touchpad swipe) | CONTROLS.md: "wind call" planned | not an interaction (an arm raised to the sky is the gesture) | its key, once logged | - | M (separate task) |
+| **The standoff** | btnk 23 (PadUp) near unaware enemies | retired 2026-12-08; the challenge replaces it (walk up + scabbard, confirmed) | done | - | - | - |
+| **Petting animals** (Iki: flute charm, then pet) | `FluteCharm`, `PetCharmedAnimal`, `FluteGameCat/Deer/Monkey` [static] | none | as the fox: fingertips on the animal; the flute stays a button | SetState on the pet prompt | Iki only; the flute minigame | M |
+| **Meditation / sitting** | `MeditationMenu`, `EmoteMeditate` (an emote: btnk 138, a gesture) [static] | none | sitting down for real (head 60 cm under the standing height for 2 s) = the emote | the emote, through its key once logged | false triggers when crouching (crouch is R3) | M |
+| **NPC talk** | prompt with `TalkInteractMod` (verb `Talk`) [static] | `talk` kind, trigger only, `kAutoTalk = false` | trigger only; or a raised open palm toward them | SetState | walk-up would start a talk with everyone passed: keep it off | S (no change) |
+| **Vendors** | `Vendor*` prompts (talk) and the shop menu | as talk | as talk; the shop menu in the VR window | SetState | as talk | S |
+| **Rescues** | `RescueInteractMod` (free a captive) | RT | grip the captive's bonds (hand grab at the prompt) | SetState | in a fight | S |
+
+## 5. The bamboo strike in depth
+
+**How it starts.** The stand's prompt is an ordinary CInteract (it turns CURRENT and goes through the
+same states; the activity kind `BambooGame` and the tutorial `t_train_bamboo_load_screen` name it).
+Walk-up: an `activity` entry with the stand's text id, zone 150 cm, facing within 60 deg, dwell
+0.3 s (walking past a stand should not start it; the horse's "standing facing it" rule fits).
+
+**How it is driven.** Three rounds of 3, 5 and 7 inputs shown, then hidden after the first press, with
+a timer; Simplified Controls (Accessibility) removes the timer [public]. Each input is one of btnk
+94..98 = **A, X, Y, B, LB** on our pad (section 3.1). The game judges the order itself.
+
+Three ways to turn real cuts into those inputs, simplest first:
+
+1. **Cut direction = button (no RE).** Five cut directions, one per button, drawn on the stalks as a
+   small legend while the minigame runs: A = straight down, X = left to right, Y = right to left,
+   B = rising, LB = a thrust. A real cut (RealHit's swing at 200 cm/s or more, crossing a stalk's
+   column, or any swing in front of the stand when the stalk's collision is unknown) presses that
+   button for 80 ms through PadInject. The player reads the game's own sequence of glyphs and cuts
+   accordingly. Wrong cut = the game's fail, as on the pad. Works today.
+2. **Any cut = the expected button (a probe first).** If the game asks the btnk query only for the
+   next expected strike (or reads the sequence from a field we can find), any clean cut presses the
+   right one. Needs the probe in section 6 (log each `+0x536970` query of btnk 94..99 with its
+   caller, once a second, while the minigame runs). If the script polls all five every frame, this
+   way needs the sequence's field instead (a write watch while it is shown).
+3. **No pad.** A hook on the btnk query (`+0x536970`, and its siblings `+0x536860`, `+0x536580`,
+   `+0x536E50`, which take the same btnk) that answers "pressed" for the chosen btnk on the frame of
+   the cut. The OpenXR-only route (OPENXR-ONLY.md step 6); after 1 works.
+
+**Exit:** sheathing the katana, or walking 2 m away, presses RT (btnk 99).
+
+**The stalks.** Whether they are `CBreakable` (type 34), `CLiveGrowthSet` (12) or plain world with
+surface Bamboo is still open (BLADE-TREES.md, "Not known"); the `bladeprobe: met` line at the first
+poke answers it. For the owner's later wish of **real mesh slicing on the stalks**: the stand is a
+fixed place, the stalks are few and static, and the cut plane is the blade's (RealHit already has it),
+so they are the easiest first target for MESH-SLICING.md's fake slice (its render-time split by the
+blade's plane), before enemies. Separate task, **L**.
+
+**Risks.** The minigame plays its own Jin animation (the arms are the mod's, so the blade and the
+animation disagree; hide Jin's swing or accept it); the round timer is short for real arm swings
+(recommend Simplified Controls in the launcher's tips); a cut must not count twice (one press per
+swing id, as `MeetProp`).
+
+## 6. Probes needed (one walk-past bout; no new code needed for the first)
+
+1. **The text ids (no code).** `hand_interact.txt` `probe` (shipped) and the default prompts already
+   log `auto traverse: a prompt: ... text <id>` for every CURRENT prompt. One bout, walking up to each
+   activity once and saying its name on the recording: a bamboo stand, a shrine's altar, an Inari
+   shrine and its fox, a hot spring, a haiku spot, a pillar of honour, a lighthouse, a chest, a body,
+   a record, a sashimono banner, a cricket, a door, a barricade, a talk, a vendor. Each `text` id goes
+   into the activity table. (Text ids of the same activity are very likely the same everywhere, as
+   they are localisation ids [guess]; two of each kind confirm it.)
+2. **The class read (code, small).** Log the vtable, slot 8's first 8 bytes and the secondary base
+   for the first 4 CURRENT prompts, to fix `ClassOf` (so containers, doors and crawlspaces classify
+   again without a list).
+3. **The btnk queries (code, small; for bamboo way 2 and the haiku).** A record-only hook at
+   `+0x536970` logging, once a second, each btnk asked in 89..105 and the caller's return address,
+   only while a scene kind / activity runs. Behind a dev word (e.g. `walkup_probe.txt btnk`).
+
+Probes 2 and 3 are not built on this branch: neither is needed before the first build step, which
+only uses text ids from probe 1.
+
+## 7. Order of work
+
+1. **Activity table + walk-up** (`Interaction.h`, `Kind::Activity` or one kind per activity row,
+   keyed by text id; `activities.txt` or entries in `auto_interact.txt`: `activity <name> text <hex>
+   auto on|off gesture pray|touch|grab|none radius <cm> dwell <s>`). Loot and collectibles walk-in on;
+   shrines, Inari, hot springs, haiku, pillars, lighthouses, bamboo walk-up on with a 0.3 s facing
+   dwell; talk and vendors off. The action is the existing `Via::Call` (SetState) with RT on even
+   tries. Selftests: the table's parse and the per-kind decision. **S** once probe 1's ids are in.
+2. **Bamboo by cuts** (way 1): a `bamboo_cuts.txt` switch, the minigame detected by its stand's
+   prompt having been taken (and ended by RT or 60 s), RealHit's swing classified into five directions
+   (a pure header with a selftest), one PadInject press per swing. **M**.
+3. **Gestures live**: HandInteract's pray (shrines, Inari), grab (pillars, banners, crickets as cupped
+   hands), push (doors) switched from probe to act for the activity kinds only, plus the new
+   fingertip touch on the fox (fox pawn place, the index tip within 20 cm for 0.3 s). **M**.
+4. Hot spring and haiku choices by pointing (needs the VR UI window's choice places). **M**.
+5. Barricades by a real hit; grapple by a throw. **M** each.
+
+## 8. Risks shared by all
+
+- **Fights.** Walk-up must keep the existing gates (no walk-up prompts while the fight flag is on,
+  except loot, which the game itself allows in combat or not by ALLOW_IN_COMBAT).
+- **Scenes take the camera.** Shrines, hot springs and haiku play short scripted scenes: the
+  cutscene POV rules apply (CUTSCENE-POV.md), and our arms must hand over to the game's pose.
+- **Two prompts close together** (a body beside a chest): the game's CURRENT one wins; walk-up only
+  acts on it, so nothing is taken that the game would not offer.
+- **Text ids may differ per language** [guess: unlikely, ids are keys, not strings]. Check once with
+  another language.
+- **The direct mount ask is refused** in the latest run (section 2): copying its pattern for
+  activities (SetState first) is fine, since SetState is not the ability ask; but the mount itself
+  should be looked at (arg5).
+
+## Sources
+
+- Our logs: `tsushimavr.log` to `tsushimavr.10.log`, game folder, 2026-12-14/15 (read only).
+- The game binary (static, read only): addresses as given.
+- Inverse, "Ghost of Tsushima bamboo strikes tip": rounds of 3, 5 and 7 inputs, the sequence hidden
+  after the first press, the timer, Simplified Controls, resolve reward:
+  https://inverse.com/gaming/ghost-of-tsushima-bamboo-strikes-tip-guide-cheat
+- Steam community discussion (Simplified Controls for bamboo strikes):
+  https://steamcommunity.com/app/2215430/discussions/0/4330853251136411370/?ctp=2
+- GamingBolt, all collectibles and locations (hot springs, Inari shrines, haiku, Shinto shrines,
+  pillars of honour, lighthouses, bamboo strikes, singing crickets, records, artifacts, sashimono):
+  https://gamingbolt.com/?p=449963 and https://gamingbolt.com/ghost-of-tsushima-iki-island-guide-all-collectibles-and-their-locations
+- Kotaku, hot springs: https://kotaku.com/i-love-ghost-of-tsushimas-hot-springs-1844587225
+- Fextralife wiki, secrets: https://ghostoftsushima.wiki.fextralife.com/Secrets
