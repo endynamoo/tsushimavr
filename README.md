@@ -1,4 +1,4 @@
-> **⛩ Out now: v0.3.3, Ryōgan (両眼, "Both Eyes").** Native stereo with both eyes right (verified in the headset), and **FSR 4 per eye** as its default anti-aliasing. Plus: 🧪 fortresses that react when you win or lose them, 🧪 Legends Oni with their masks, ✅ the training yard, 🧪 ⛩ Shuradō: Kanashibari (preview), 🧪 the jutsu loadout, 🧪 Make your samurai v1, 🧪 the VR inventory, 🧪 spawn zones, 🧪 flying heads and Mushin dismembering every kill, 🧪 the back slot and the belt, 🧪 the forearm twist, ✅ enemy voices slowed in Mushin, and the launcher's new Graphics page. [Release notes](docs/release-notes/v0.3.3.md) · The beta: **Friday, December 18**.
+> **⛩ Out now: v0.3.4, Stairway to Beta Day 2.** ✅ Controls straight from OpenXR (no gamepad driver), ✅ the game's own frame generation per eye at 90 Hz, ✅ natural enemy guards, ✅ fast travel and the horse after the story's locks, ✅ fortress reactions and Legends Oni. Plus 🧪 kunai that arc into the nearest enemy, the Iai flash and the challenge reworked, more enemy weapons, our own tales with the Guiding Wind, bamboo strikes by real cuts, an Inventory page and the VR UI rework. [Release notes](docs/release-notes/v0.3.4.md) · The beta: **Friday, December 18**.
 
 <p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
@@ -13,7 +13,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling pre-beta: v0.3.3, Ryōgan (両眼)** · Total working hours: **153** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling pre-beta: v0.3.4, Stairway to Beta Day 2** · Total working hours: **161** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 

@@ -158,6 +158,7 @@ inline constexpr Past kPast[] = {
     {L"vr_input.txt", "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
     {L"vr_input.txt", "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\ncrouch_direct on\n"},
     {L"vr_ui.txt", "on\n"},
+    {L"vr_ui.txt", "on\nhud_texture old\n"},
     {L"walkup.txt", "probe\n"},
     {L"wartable.txt", "on\n"},
     {L"zones.txt", "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\nauto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},

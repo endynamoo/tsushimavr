@@ -329,7 +329,7 @@ inline const std::vector<Default>& All() {
         // The VR UI rework (xr/VrUi.h kShippedText, docs/VR-UI-REWORK.md; the beta, 2026-12-15): the
         // HUD and the banners body-locked (yaw only), the HUD held still in a fight, the banners
         // 1.1 m away in the menus' look.
-        {L"vr_ui.txt", "on\n"},
+        {L"vr_ui.txt", "on\nhud_texture old\n"},  // v0.3.4: the sharp HUD texture waits for the headset
     };
     return all;
 }
