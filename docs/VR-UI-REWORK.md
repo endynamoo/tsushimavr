@@ -40,7 +40,7 @@ fight, looking around moves it as well. The audit's fix for this (I-10, P1-3) wa
 | **R4** | The game's small HUD text is under the legibility floor: about 0.3 to 0.36 deg at 46 deg for the whole image (audit I-8). The pop-ups sit 12 deg above the eye line | Unreadable text. UI above +10 deg is in the lens's top rim | The image is 52 deg wide (text about 13 % larger, the bottom corners' outer edge 26 deg out); quads no higher than 6 deg above the horizon (`hud_size`, `hud_up`) | Small: **built**, needs the owner's eyes |
 | **R5** | Panels look different (banners in a gold-bar strip, menus in red lacquer) | Inconsistent look | One palette and size scale (`debugpanel::style`), used by the menus and, with `style shared`, the banners | Small: **built** |
 | R6 (**built**) | The HUD's swapchain is 1600 x 1714 for a 16:9 image (62 % across, 119 % down), resampled twice, one mip (audit I-8) | Soft, shimmering HUD text | A 16:9 swapchain at the game's width with a mip chain, or `XR_FB_composition_layer_settings` supersampling | Medium: needs a headset A/B for cost and look |
-| R7 (**built**) | Health and Resolve live on the bottom-left quad, 27 deg down, behind the hands and sword in melee (no depth on quads; audit I-9) | A stereo conflict: the UI floats over nearer hands | Draw health and Resolve on the left wrist from the values the mod already reads (`realhit::JinState`, Resolve); then `game_hud.txt minimal` drops the corner | Medium (2 days) |
+| R7 (**dropped**, the owner 2026-12-15) | Health and Resolve live on the bottom-left quad, 27 deg down, behind the hands and sword in melee (no depth on quads; audit I-9) | A stereo conflict: the UI floats over nearer hands | Draw health and Resolve on the left wrist from the values the mod already reads (`realhit::JinState`, Resolve); then `game_hud.txt minimal` drops the corner | Dropped (the owner, 2026-12-15: "Remove the wrist panel, we're not building that."): health and Resolve stay on the HUD's bottom left |
 | R8 (**built**) | The controls guide sits at 0.8 m | Too near | 1.0 to 1.2 m at the same angle (`VrMenu.h` kDistance, kWidth) | Small, but the guide's lasers and click areas need a headset check |
 | R9 (**built**) | The in-game menu snaps (re-placed at once) after 60 deg for 1 s | A jump, not a glide | Glide it with `bodyfollow::Follower` | Small |
 | R10 (**built**) | Subtitles are on the bottom row (-30 deg), the same quad row as health | Low for long reading. Guidance says 12 to 15 deg down | Their own quad at -15 deg, centred (a `subtitle_pitch` word) | Small, but it breaks the row's edge-to-edge alignment that the owner asked for (bout 153), so it needs a look first |
@@ -98,17 +98,13 @@ own word, so the owner can turn one back alone.
   the HUD pass instead of 2.7 M, plus a third more for the levels; the headset frame rate is not
   touched (no caps). `XR_FB_composition_layer_settings` supersampling was not used: it is one
   vendor's, and the mips work on every runtime.
-- **R7, health and Resolve on the left wrist (`wrist yes|no`, `wrist_hud hide|keep`,
-  `wrist_glance`, `wrist_cut`).** A 10 x 4 cm panel on the back of the left wrist (7.5 cm toward
-  the elbow from the grip, 3.5 cm out of the back of the hand), in the shared panel look: a health
-  bar (its share of the most health seen this run; the game's top is not read) and Resolve's pips
-  (one per point, the part of one filled in part; at least 3). It shows while it is glanced at: its
-  face within `wrist_glance` (45) degrees of the eyes and the eyes within 40 degrees of it, 8 more
-  to stay (no flicker), as one reads a watch. It uses the controller's own grip pose, not Jin's
-  hand. Health comes from `realhit::JinState`, Resolve from `mushin::ReadJinResolve` 4 times a
-  second; the picture is drawn again only when they change (at most 5 times a second). While the
-  wrist has health to show, the HUD's bottom left quad ends at v `wrist_cut` (0.92): its Resolve
-  pips (v 0.95) and health bar (v 0.97, UI-AUDIT I-16) are no longer on it; the tools above stay.
+- **R7, health and Resolve on the left wrist: dropped (the owner, 2026-12-15: "Remove the
+  wrist panel, we're not building that.").** It was built in part 2 (a panel on the back of the
+  left wrist, read with a glance, and the HUD's bottom left cut above its health and Resolve rows)
+  and taken out again: the wrist layer and its code are gone, and the HUD shows its own health
+  and Resolve as before. An old `vr_ui.txt` with `wrist`, `wrist_hud`, `wrist_glance` or
+  `wrist_cut` still reads: those words are skipped with one log line (`vr ui: vr_ui.txt has the
+  wrist words ... ignored`), never counted as not understood.
 - **R8, the controls guide (`guide_distance`).** 1.1 m ahead instead of 0.8, its width, height and
   drop under the eyes grown by 1.1 / 0.8, so it fills the same angle. The lasers and the tabs'
   boxes are in the panel's uv, so they follow (a laser a quarter across still hits u 0.75).
@@ -180,9 +176,8 @@ Part 2 (R6 to R11):
 
 1. Play: is the HUD's small text sharper and still when the head moves a little? Log:
    `hud: layer ready 2560x1440 ... levels=6 (vr_ui.txt hud_texture sharp ...)`.
-2. Turn the left wrist toward the eyes as to read a watch: health and Resolve show on it; turn it
-   away, they go. The HUD's bottom left no longer shows them. Log: `wrist: layer ready`,
-   `wrist: glanced at (1 so far): health ...`, `hud: the bottom left's health and Resolve rows cut`.
+2. (R7 dropped.) The HUD's bottom left shows health and Resolve as before; no panel on the left
+   wrist, and no `wrist:` lines in the log.
 3. Clap for the controls guide: it is 1.1 m away, as big to the eye; the lasers hit the tabs.
    Log: `vr menu: the controls guide opens 1.10 m ahead`.
 4. Open the in-game menu, turn away 90 degrees for a second: it glides round. Log:

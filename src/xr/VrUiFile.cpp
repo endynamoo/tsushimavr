@@ -37,17 +37,19 @@ Settings Current(const std::wstring& dir) {
     g_settings = Parse(on, text);
     const Settings& v = g_settings;
     if (Active(v)) {
-        Log("vr ui: vr_ui.txt ON: HUD image %s; wrist %s (glance %.0f deg, the HUD's health and Resolve %s, cut at "
-            "v %.2f); controls guide %.2f m; in-game menu glide %.2f s; subtitles %s (%.0f deg under the horizon, "
-            "dead zone %.0f deg); prompt line %s%s",
-            v.sharpHud ? "sharp (the game's size, mips)" : "as before", v.wrist ? "shown on a glance" : "not used",
-            v.wristGlance, v.wristHidesHud ? "cut from the HUD" : "kept on the HUD", v.wristCut, v.guideDistance,
-            v.menuGlide, v.subtitlesOwn ? "on a quad of their own" : "in the HUD's bottom row", -v.subtitlePitch,
-            v.subtitleTurn, v.vrPrompts ? "in the mod's VR words" : "the game's (pad glyphs)",
+        Log("vr ui: vr_ui.txt ON: HUD image %s; controls guide %.2f m; in-game menu glide %.2f s; subtitles %s "
+            "(%.0f deg under the horizon, dead zone %.0f deg); prompt line %s%s",
+            v.sharpHud ? "sharp (the game's size, mips)" : "as before", v.guideDistance, v.menuGlide,
+            v.subtitlesOwn ? "on a quad of their own" : "in the HUD's bottom row", -v.subtitlePitch, v.subtitleTurn,
+            v.vrPrompts ? "in the mod's VR words" : "the game's (pad glyphs)",
             v.understood ? "" : "; some words not understood (see docs/MOD-SETTINGS.md)");
     } else {
-        Log("vr ui: vr_ui.txt %s: the guide at %.2f m, the menu jumps, no wrist, the game's prompt line (as before)",
+        Log("vr ui: vr_ui.txt %s: the guide at %.2f m, the menu jumps, the game's prompt line (as before)",
             there ? "says off" : "not there", kOldGuideDistance);
+    }
+    if (v.droppedWrist) {
+        Log("vr ui: vr_ui.txt has the wrist words (wrist, wrist_hud, wrist_glance, wrist_cut): the wrist panel "
+            "was dropped, so they are ignored; health and Resolve stay on the HUD");
     }
     return g_settings;
 }

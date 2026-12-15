@@ -44,9 +44,6 @@ UINT g_srvSize = 0;
 ID3D12RootSignature* g_mipRoot = nullptr;
 ID3D12PipelineState* g_mipPso = nullptr;
 bool g_mipTried = false;
-// R7: the left wrist shows health and Resolve (HeadTracking.cpp): the bottom left's quad ends
-// above them (vr_ui.txt `wrist_hud hide`).
-std::atomic<bool> g_wristVitals{false};
 // R10: the subtitles' own follow (vr_ui.txt `subtitles own`).
 bodyfollow::Follower g_subtitles;
 // The same shader over the eyes (RecordEyes): premultiplied over the world. Made the first
@@ -923,8 +920,6 @@ void SetGameSize(uint32_t width, uint32_t height) {
     g_gameHeight.store(height, std::memory_order_relaxed);
 }
 
-void SetWristVitals(bool shown) { g_wristVitals.store(shown, std::memory_order_relaxed); }
-
 void SetFight(bool fight) { g_fight.store(fight, std::memory_order_relaxed); }
 
 gamehud::Mode GameHudMode() {
@@ -1043,17 +1038,8 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         const gamehud::Mode mode = g_gameHud;
         const auto shown = [mode](gamehud::Piece p) { return gamehud::PieceShown(mode, p); };
         int count = 0;
-        // R7 (vr_ui.txt wrist_hud hide): the left wrist shows health and Resolve, so the bottom
-        // left's quad ends above their rows. R10 (subtitles own): the subtitles on a quad of
-        // their own, centred under the horizon, following gently.
-        const bool cutVitals = vrui::WristHidesHud(g_vrUi) && g_wristVitals.load(std::memory_order_relaxed);
-        static int loggedCut = -1;
-        if (loggedCut != (cutVitals ? 1 : 0)) {
-            loggedCut = cutVitals ? 1 : 0;
-            Log("hud: the bottom left's health and Resolve rows %s", cutVitals
-                    ? "cut from its quad (vr_ui.txt wrist: the left wrist shows them)"
-                    : "on its quad (as before)");
-        }
+        // R10 (subtitles own): the subtitles on a quad of their own, centred under the horizon,
+        // following gently.
         const bool ownSubtitles = vrui::SubtitlesOwn(g_vrUi);
         if (ownSubtitles) {
             const bool firstSub = !g_subtitles.placed;
@@ -1069,7 +1055,7 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         for (int i = 0; i < hud::kParts; ++i) {
             if (card && hud::Overlap(parts[i], hud::CardBox())) continue;
             if (!shown(gamehud::PartPiece(i))) continue;
-            const hud::Part part = i == 0 && cutVitals ? vrui::CutVitals(parts[i], g_vrUi.wristCut) : parts[i];
+            const hud::Part& part = parts[i];
             const hud::Quad placed =
                 i == 4 && ownSubtitles
                     ? vrui::PlaceSubtitles(g_settings, g_subtitles.yaw, g_anchor.pitch, g_vrUi.subtitlePitch, head,

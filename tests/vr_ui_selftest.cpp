@@ -15,7 +15,6 @@
 #include "xr/BodyFollow.h"
 #include "xr/HudLayout.h"
 #include "xr/VrUi.h"
-#include "xr/Wrist.h"
 
 using namespace tsv;
 namespace dp = tsv::debugpanel;
@@ -263,37 +262,46 @@ void Style() {
           o.pixels[static_cast<size_t>((h / 2) * o.width + 2)] == o.Pack({235, 190, 90, 255}));
 }
 
-// R6 to R11's words: their defaults, and off restoring the old UI.
+// R6 to R11's words: their defaults, and off restoring the old UI. R7 (the wrist) was dropped:
+// its words are read and ignored, never "not understood".
 void WordsPart2() {
     vrui::Settings s = vrui::Parse(true, "");
-    Check("words 2: the defaults", s.sharpHud && s.wrist && s.wristHidesHud && Near(s.wristGlance, 45.0f) &&
-                                       Near(s.wristCut, 0.92f) && Near(s.guideDistance, 1.1f) &&
-                                       Near(s.menuGlide, 0.25f) && s.subtitlesOwn && Near(s.subtitlePitch, -15.0f) &&
-                                       Near(s.subtitleTurn, 20.0f) && s.vrPrompts && s.understood);
-    Check("words 2: all on with the file", vrui::SharpHud(s) && vrui::Wrist(s) && vrui::WristHidesHud(s) &&
-                                               vrui::SubtitlesOwn(s) && vrui::VrPrompts(s) &&
+    Check("words 2: the defaults", s.sharpHud && Near(s.guideDistance, 1.1f) && Near(s.menuGlide, 0.25f) &&
+                                       s.subtitlesOwn && Near(s.subtitlePitch, -15.0f) &&
+                                       Near(s.subtitleTurn, 20.0f) && s.vrPrompts && s.understood && !s.droppedWrist);
+    Check("words 2: all on with the file", vrui::SharpHud(s) && vrui::SubtitlesOwn(s) && vrui::VrPrompts(s) &&
                                                Near(vrui::GuideDistance(s), 1.1f) && Near(vrui::MenuGlide(s), 0.25f));
-    for (const char* text : {"off", "off\nwrist yes\nsubtitles own"}) {
+    for (const char* text : {"off", "off\nsubtitles own"}) {
         const vrui::Settings o = vrui::Parse(true, text);
-        Check("words 2: off brings back the old UI", !vrui::SharpHud(o) && !vrui::Wrist(o) && !vrui::WristHidesHud(o) &&
-                                                         !vrui::SubtitlesOwn(o) && !vrui::VrPrompts(o) &&
-                                                         Near(vrui::GuideDistance(o), 0.8f) && Near(vrui::MenuGlide(o), 0.0f));
+        Check("words 2: off brings back the old UI", !vrui::SharpHud(o) && !vrui::SubtitlesOwn(o) &&
+                                                         !vrui::VrPrompts(o) && Near(vrui::GuideDistance(o), 0.8f) &&
+                                                         Near(vrui::MenuGlide(o), 0.0f));
     }
     const vrui::Settings none = vrui::Parse(false, "");
-    Check("words 2: no file, the old UI", !vrui::Wrist(none) && Near(vrui::GuideDistance(none), 0.8f) &&
-                                              !vrui::SharpHud(none) && !vrui::VrPrompts(none));
-    s = vrui::Parse(true, "hud_texture old wrist no wrist_hud keep subtitles row prompts game menu_glide 0 "
-                          "guide_distance 1.3 wrist_glance 50 wrist_cut 0.9 subtitle_pitch -20 subtitle_turn 30");
-    Check("words 2: each word read", s.understood && !s.sharpHud && !s.wrist && !s.wristHidesHud && !s.subtitlesOwn &&
-                                         !s.vrPrompts && Near(s.menuGlide, 0.0f) && Near(s.guideDistance, 1.3f) &&
-                                         Near(s.wristGlance, 50.0f) && Near(s.wristCut, 0.9f) &&
+    Check("words 2: no file, the old UI", Near(vrui::GuideDistance(none), 0.8f) && !vrui::SharpHud(none) &&
+                                              !vrui::VrPrompts(none));
+    s = vrui::Parse(true, "hud_texture old subtitles row prompts game menu_glide 0 "
+                          "guide_distance 1.3 subtitle_pitch -20 subtitle_turn 30");
+    Check("words 2: each word read", s.understood && !s.sharpHud && !s.subtitlesOwn && !s.vrPrompts &&
+                                         Near(s.menuGlide, 0.0f) && Near(s.guideDistance, 1.3f) &&
                                          Near(s.subtitlePitch, -20.0f) && Near(s.subtitleTurn, 30.0f));
-    Check("words 2: wrist_hud hide needs the wrist", !vrui::WristHidesHud(vrui::Parse(true, "wrist no")));
-    s = vrui::Parse(true, "guide_distance 9 subtitle_pitch 10 wrist_cut 0.1 menu_glide -1");
+    s = vrui::Parse(true, "guide_distance 9 subtitle_pitch 10 menu_glide -1");
     Check("words 2: numbers clamped", Near(s.guideDistance, 2.0f) && Near(s.subtitlePitch, 0.0f) &&
-                                          Near(s.wristCut, 0.66f) && Near(s.menuGlide, 0.0f));
-    s = vrui::Parse(true, "wrist maybe");
-    Check("words 2: an unknown choice is not understood, kept", !s.understood && s.wrist);
+                                          Near(s.menuGlide, 0.0f));
+    s = vrui::Parse(true, "subtitles maybe");
+    Check("words 2: an unknown choice is not understood", !s.understood && s.subtitlesOwn);
+    // R7 dropped: an old file's wrist words are skipped quietly (one log line, VrUiFile.cpp), the
+    // words around them still read.
+    s = vrui::Parse(true, "wrist yes wrist_hud hide wrist_glance 50 wrist_cut 0.9 guide_distance 1.3 "
+                          "wrist no subtitles row wrist_hud keep");
+    Check("words 2: the dropped wrist words ignored, the rest read",
+          s.understood && s.droppedWrist && Near(s.guideDistance, 1.3f) && !s.subtitlesOwn);
+    s = vrui::Parse(true, "wrist subtitles row");
+    Check("words 2: a bare wrist word does not eat the next word",
+          s.understood && s.droppedWrist && !s.subtitlesOwn);
+    s = vrui::Parse(true, "wrist_cut menu_glide 1");
+    Check("words 2: a wrist number missing does not eat the next word",
+          s.understood && s.droppedWrist && Near(s.menuGlide, 1.0f));
 }
 
 // R6: the HUD's image.
@@ -313,109 +321,6 @@ void HudImage() {
     // A pixel of the game's for a pixel of the HUD's: the old one gave a 2560-wide image's 16 px
     // text 10 px across.
     Check("image: the sharp one keeps the game's text pixels", sharp.width >= 2560u && old.width * 100u / 2560u < 63u);
-}
-
-// R7: the wrist's place, the glance, the picture, the cut.
-void WristTests() {
-    // Held as to read a watch: the left forearm across, the fingers to the right (+X), the back of
-    // the hand up (+Y). The grip's -Z is +X, its -X is +Y, so its +Y is +Z (toward the player).
-    // That turn: X -> -Y... its columns (grip X, Y, Z in the world) are (0,-1,0), (0,0,1), (-1,0,0).
-    // As a quaternion: from the matrix.
-    const float m[3][3] = {{0.0f, 0.0f, -1.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}};  // rows
-    float q[4];
-    {
-        const float trace = m[0][0] + m[1][1] + m[2][2];
-        const float w = std::sqrt(std::fmax(0.0f, 1.0f + trace)) * 0.5f;
-        q[3] = w;
-        q[0] = (m[2][1] - m[1][2]) / (4.0f * w);
-        q[1] = (m[0][2] - m[2][0]) / (4.0f * w);
-        q[2] = (m[1][0] - m[0][1]) / (4.0f * w);
-    }
-    const float gripX[3] = {1.0f, 0.0f, 0.0f}, gripZ[3] = {0.0f, 0.0f, 1.0f};
-    float x[3], z[3];
-    vrui::Rotate(q, gripX, x);
-    vrui::Rotate(q, gripZ, z);
-    Check("wrist: the test's watch pose (palm down, fingers right)", Near(x[1], -1.0f, 1e-4f) && Near(z[0], -1.0f, 1e-4f));
-    const float grip[3] = {0.0f, 1.2f, -0.35f};
-    const vrui::WristPose p = vrui::PlaceWrist(grip, q);
-    Check("wrist: its face up, toward the eyes", Near(p.normal[1], 1.0f, 1e-4f));
-    Check("wrist: on the back of the hand, toward the elbow",
-          Near(p.position[1], 1.2f + vrui::kWristOutM, 1e-4f) && Near(p.position[0], -vrui::kWristBackM, 1e-4f));
-    float right[3];
-    const float quadX[3] = {1.0f, 0.0f, 0.0f};
-    vrui::Rotate(p.orientation, quadX, right);
-    Check("wrist: its text runs along the forearm, left to right", Near(right[0], 1.0f, 1e-4f));
-    float up[3];
-    const float quadY[3] = {0.0f, 1.0f, 0.0f};
-    vrui::Rotate(p.orientation, quadY, up);
-    Check("wrist: its top away from the player", Near(up[2], -1.0f, 1e-4f));
-    // The eyes above and behind it, looking down at it.
-    const float head[3] = {0.0f, 1.65f, 0.0f};
-    float look[3] = {p.position[0] - head[0], p.position[1] - head[1], p.position[2] - head[2]};
-    vrui::Normalize(look);
-    Check("wrist: glanced at (face to the eyes, the eyes on it)", vrui::Glanced(p, head, look, 45.0f, false));
-    const float ahead[3] = {0.0f, 0.0f, -1.0f};
-    Check("wrist: not while the eyes look ahead", !vrui::Glanced(p, head, ahead, 35.0f, false));
-    // The hand turned palm up: the face points down, away from the eyes.
-    const float flip[4] = {0.0f, 0.0f, 1.0f, 0.0f};  // 180 deg about the forearm's axis
-    float q2[4];
-    vrui::Multiply(q, flip, q2);
-    const vrui::WristPose down = vrui::PlaceWrist(grip, q2);
-    float look2[3] = {down.position[0] - head[0], down.position[1] - head[1], down.position[2] - head[2]};
-    vrui::Normalize(look2);
-    Check("wrist: not with the palm up", !vrui::Glanced(down, head, look2, 35.0f, false));
-    // The hysteresis: a turn of 40 deg is out of 35 from hidden, in from shown.
-    const float tilt = 40.0f * kDeg;
-    const float roll[4] = {std::sin(0.5f * tilt), 0.0f, 0.0f, std::cos(0.5f * tilt)};  // about the world's X
-    float q3[4];
-    vrui::Multiply(roll, q, q3);
-    const vrui::WristPose tilted = vrui::PlaceWrist(grip, q3);
-    float toEyes[3] = {head[0] - tilted.position[0], head[1] - tilted.position[1], head[2] - tilted.position[2]};
-    vrui::Normalize(toEyes);
-    const float facing = std::acos(vrui::Dot(tilted.normal, toEyes)) / kDeg;
-    float look3[3] = {-toEyes[0], -toEyes[1], -toEyes[2]};
-    const bool fromHidden = vrui::Glanced(tilted, head, look3, facing - 3.0f, false);
-    const bool fromShown = vrui::Glanced(tilted, head, look3, facing - 3.0f, true);
-    Check("wrist: a few degrees more to stay shown (no flicker)", !fromHidden && fromShown);
-    // The picture.
-    vrui::Vitals v;
-    v.healthRead = true;
-    v.health = 50.0f;
-    v.most = 200.0f;
-    v.resolveRead = true;
-    v.resolve = 2.5f;
-    v.resolveMost = 4.0f;
-    Check("wrist: health's share of the most seen", Near(vrui::HealthShare(v), 0.25f));
-    Check("wrist: Resolve's pips (the most seen, at least 3)", vrui::ResolvePips(v) == 4);
-    dp::Canvas c(wrist::kWidth, wrist::kHeight, false);
-    wrist::Draw(&c, v);
-    const int barY = wrist::kRowY[0] + 20;
-    Check("wrist: the health bar filled a quarter",
-          c.At(wrist::kBarX + wrist::kBarW / 8, barY) == c.Pack(wrist::kHealthLow) &&
-              c.At(wrist::kBarX + wrist::kBarW * 3 / 4, barY) == c.Pack(wrist::kEmpty));
-    const int pipY = wrist::kRowY[1] + 20;
-    const int pipW = (wrist::kBarW - 3 * 4) / 4;
-    Check("wrist: two pips and a half of Resolve",
-          c.At(wrist::kBarX + 2, pipY) == c.Pack(dp::style::kNote) &&
-              c.At(wrist::kBarX + 2 * (pipW + 4) + pipW / 4, pipY) == c.Pack(dp::style::kNote) &&
-              c.At(wrist::kBarX + 2 * (pipW + 4) + pipW * 3 / 4, pipY) == c.Pack(wrist::kEmpty) &&
-              c.At(wrist::kBarX + 3 * (pipW + 4) + 2, pipY) == c.Pack(wrist::kEmpty));
-    Check("wrist: the shared panel's edge", c.At(0, 0) == c.Pack(dp::style::kEdge));
-    vrui::Vitals same = v;
-    same.health = 50.4f;
-    Check("wrist: drawn again only when it changes", vrui::VitalsKey(same) == vrui::VitalsKey(v));
-    same.resolve = 2.6f;
-    Check("wrist: a tenth of Resolve changes it", vrui::VitalsKey(same) != vrui::VitalsKey(v));
-    // Its letters at a reading distance of 40 cm.
-    const float letter = vrui::LetterDeg(static_cast<float>(7 * wrist::kLabelScale), static_cast<float>(wrist::kWidth),
-                                         vrui::kWristWidthM, 0.40f);
-    Check("wrist: its letters at least 0.6 deg at 40 cm", letter >= vrui::kComfortLetterDeg);
-    // The bottom left's quad cut above health and Resolve (v 0.95 and 0.97).
-    const hud::Part& bl = hud::Parts()[0];
-    const hud::Part cut = vrui::CutVitals(bl, 0.92f);
-    Check("wrist: the bottom left ends above the Resolve pips", Near(cut.v1, 0.92f) && cut.v1 < 0.95f &&
-                                                                    Near(cut.v0, bl.v0) && Near(cut.u1, bl.u1));
-    Check("wrist: a cut outside the part changes nothing", Near(vrui::CutVitals(bl, 0.5f).v1, bl.v1));
 }
 
 // R8: the controls guide.
@@ -542,7 +447,6 @@ int main() {
     Style();
     WordsPart2();
     HudImage();
-    WristTests();
     Guide();
     MenuGlideTests();
     Subtitles();
