@@ -694,7 +694,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // mod's own X and Y: `finisher_direct`, `counter_direct`, `dodge_counter_direct`,
         // `execution_direct`, `end_suffering_direct`, `mushin_x_direct`, `heavy_direct` (step 4);
         // the game's block and parry: `block_direct` (step 5, game/DirectBlock.h); the crouch
-        // asked of the game's own toggle: `crouch_direct` (step 1, xr/PadInject.h CrouchAsk).
+        // asked of the game's own toggle: `crouch_direct` (step 1, xr/PadInject.h CrouchAsk); the
+        // intent layer (step 6, xr/Intents.h): `intents`, `input_edges`, `crouch_putaway`.
         L"vr_input.txt",
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.

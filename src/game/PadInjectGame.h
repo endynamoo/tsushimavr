@@ -54,6 +54,9 @@ bool PressCrouch();
 // crouch toggle answered yes once, no pad bit; if it does not run within 500 ms, PressCrouch's
 // press instead (logged). False when its read was not found (then PressCrouch).
 bool AskCrouchDirect();
+// What came of the last crouch_direct ask, said once (the game's pad step calls it; the pad's
+// thread too, so a lapse falls back even with no pad stepping). Any thread.
+void CheckCrouchAsk(uint64_t nowMs);
 
 // The probe's lag: the raw bits the mod just put down for the game (either way in).
 void NoteSent(uint64_t risingBits);

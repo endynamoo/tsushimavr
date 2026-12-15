@@ -23,6 +23,7 @@
 #include "game/MushinGame.h"
 #include "game/OccupationGame.h"
 #include "game/PadInjectGame.h"
+#include "xr/IntentLayer.h"
 #include "game/SneakNotice.h"
 #include "game/StandoffProbe.h"
 #include "game/ThumbPress.h"
@@ -808,23 +809,34 @@ void ToggleCrouch(const char* to) {
     // decision does not take its own press for the player's choice. `to`: what the decision
     // wants of it (the game's toggle itself has no direction).
     if (!to) to = "either way";
+    namespace il = xr::intentlayer;
+    using xr::intents::Intent;
+    using xr::intents::Result;
+    // A press with no intent open is the crouch's own (the player's body, a put-back): its line too.
+    il::BeginIfNone(Intent::Crouch, "the crouch's own decision (the player's body, or a put-back)");
     // vr_input.txt crouch_direct (on with no word): the game's own crouch toggle, asked directly.
     if (directask::OnCrouch() && padinject::AskCrouchDirect()) {
         Log("crouch: the game's toggle asked, to %s (crouch_direct: its own crouch toggle answered "
             "yes once, no button; hips %.0f cm up)",
             to, sneak::HipsRead());
+        il::Step(Intent::Crouch, "crouch_direct asked (the game's own toggle, once)");
         return;
     }
     if (padinject::PressCrouch()) {
         Log("crouch: the game's toggle pressed, to %s (the game's own pad object, no virtual pad; "
             "hips %.0f cm up)",
             to, sneak::HipsRead());
+        il::End(Intent::Crouch, Result::Pressed,
+                directask::OnCrouch() ? "the crouch key in the game's pad object (crouch_direct's "
+                                        "read not hooked)"
+                                      : "the crouch key in the game's pad object (crouch_direct off)");
         return;
     }
     PressB(PressWho::Sneak);
     Log("crouch: the game's toggle pressed, to %s: THE GAME'S PAD OBJECT WAS NOT FOUND at start "
         "(see the \"input: direct\" lines), so it is a B press on the virtual pad",
         to);
+    il::End(Intent::Crouch, Result::Pressed, "B on the virtual pad (the game's pad object not found)");
 }
 
 void FocusGame() {

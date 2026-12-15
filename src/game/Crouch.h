@@ -205,7 +205,17 @@ enum class Block : uint8_t {
     Katana,  // the katana drawn in the game (B is the dodge)
     Riding,  // on the horse (B dismounts)
     Scene,   // a scripted shot, or 2 s after one
+    // The game still has its katana drawn, but the player put it back by hand (NativeDraw.h
+    // Sheathed: shown in the scabbard, the game's put-away timer held off). 2026-12-15 08:59:44:
+    // the right stick click's tap was refused "the katana is drawn" 44 s after the player had
+    // sheathed it (08:59:00 `draw: SHEATHED ... game=1`), and the game kept it drawn until
+    // 09:01:37. Now a crouch wanted then asks the game to put its katana away first
+    // (vr_input.txt `crouch_putaway`), and is held, not forgotten, until it has (at most
+    // kPutAwayMs; then the katana's refusal).
+    Sheathing,
 };
+
+inline constexpr uint64_t kPutAwayMs = 3000;  // ms: the game's put-away for a crouch, at most
 
 inline const char* BlockName(Block b) {
     switch (b) {
@@ -215,12 +225,25 @@ inline const char* BlockName(Block b) {
         case Block::Katana: return "the katana is drawn (the game's button is the dodge)";
         case Block::Riding: return "riding";
         case Block::Scene: return "a scene";
+        case Block::Sheathing:
+            return "the game still has its katana drawn (shown sheathed): it is put away first";
     }
     return "?";
 }
 
 // Blocks that forget the toggle: the game stands Jin up itself there.
-inline bool Forgets(Block b) { return b != Block::None && b != Block::Busy; }
+inline bool Forgets(Block b) {
+    return b != Block::None && b != Block::Busy && b != Block::Sheathing;
+}
+
+// The katana's block, from the game's drawn katana (`gameDrawn`: 1 drawn, 0 not, -1 not known),
+// whether the player's sword is shown in the scabbard (`shownSheathed`), `putAway` (vr_input.txt
+// `crouch_putaway`) and how long the put-away has waited (`waitedMs`, 0 when it has not begun).
+inline Block KatanaBlock(int gameDrawn, bool shownSheathed, bool putAway, uint64_t waitedMs) {
+    if (gameDrawn != 1) return Block::None;
+    if (shownSheathed && putAway && waitedMs < kPutAwayMs) return Block::Sheathing;
+    return Block::Katana;
+}
 
 enum class Act : uint8_t { None, Crouch, Stand };
 
@@ -327,7 +350,8 @@ public:
         block_ = in.block;
 
         // Blocked: nothing pressed. A fight, the katana, the horse or a scene forget the toggle
-        // and the taps (the game stands him up itself); a move holds everything for after.
+        // and the taps (the game stands him up itself); a move, or the game's put-away of a
+        // katana shown sheathed, holds everything for after.
         if (Forgets(in.block)) {
             if (in.taps > 0) note(Note::TapRefused);
             if (toggled_) note(Note::Forgot);

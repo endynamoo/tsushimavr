@@ -167,6 +167,7 @@ add_library(tsushimavr SHARED
     src/xr/UiWindowLayer.cpp
     src/xr/HudLayer.cpp
     src/xr/DebugPanelLayer.cpp
+    src/xr/IntentLayer.cpp
     src/xr/MenuRealmLayer.cpp
     src/xr/MenuPanelLayer.cpp
     src/game/VrMainMenuGame.cpp
@@ -2702,6 +2703,18 @@ add_executable(native_turn_selftest tests/native_turn_selftest.cpp)
 target_include_directories(native_turn_selftest PRIVATE src)
 target_compile_options(native_turn_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_turn_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the intent layer and the crouch end to end (header only). Run:
+#   build\bin\intents_selftest.exe
+add_executable(intents_selftest tests/intents_selftest.cpp)
+target_include_directories(intents_selftest PRIVATE src)
+target_compile_options(intents_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(intents_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(intents_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
