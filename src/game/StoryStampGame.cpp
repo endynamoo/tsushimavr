@@ -28,6 +28,7 @@
 #include "game/StoryProbe.h"
 #include "game/StoryProbeGame.h"
 #include "game/TaskGraphGateGame.h"
+#include "game/SaveBackup.h"
 #include "game/StoryStamp.h"
 #include "platform/CrashGuard.h"
 #include "xr/Fade.h"
@@ -39,7 +40,7 @@ namespace {
 constexpr const char* kTag = "story stamp";
 constexpr uint64_t kPassMs = 500;           // the watch's pace
 constexpr uint64_t kBusyPassMs = 150;       // the pace under the black (the backup to the check)
-constexpr uint64_t kBackupWaitMs = 15000;   // the control thread's copy, at most
+constexpr uint64_t kBackupWaitMs = 25000;   // the backup thread's copy, at most (5 attempts over ~10 s)
 constexpr uint64_t kSettleAfterMs = 1000;   // after the last queue run, before the second look
 constexpr uint64_t kCheckAfterMs = 1000;    // after the second look, before the read-back
 constexpr uint64_t kHeroFreshMs = 1000;     // Jin's skeleton posed this recently counts
@@ -794,31 +795,27 @@ void ReadSwitch(const std::wstring& dir) {
 
     // The backup the game's thread asked for: <saves>\backup-<time>\<id>\, every file and folder
     // of the player's save folder.
+    // On its own thread (src/game/SaveBackup.h: every share flag, 5 attempts over about 10 s).
+    static savebackup::Job job;
+    static bool wanting = false;
     if (g_backupAsked.exchange(false, std::memory_order_relaxed)) {
-        SYSTEMTIME t{};
-        GetLocalTime(&t);
-        const std::wstring folder = BackupFolder(
-            modsave::SavesBase(), modsave::PlayerFolder(),
-            BackupName(t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond));
-        std::error_code ec;
-        bool ok = !folder.empty();
-        if (ok) {
-            std::filesystem::create_directories(folder, ec);
-            if (!ec) {
-                std::filesystem::copy(modsave::PlayerFolder(), folder,
-                                      std::filesystem::copy_options::recursive |
-                                          std::filesystem::copy_options::skip_existing,
-                                      ec);
-            }
-            ok = !ec;
+        job.Reset();
+        wanting = true;
+    }
+    if (wanting) {
+        const int r = job.Step(true, modsave::SavesBase(), modsave::PlayerFolder(), GetTickCount64(), kTag,
+                               [](const std::string& line) { Log("%s", line.c_str()); });
+        if (r != 0) {
+            wanting = false;
+            const std::wstring folder = job.Folder();
+            Log("%s: the save folder %ls %s %ls%s", kTag, modsave::PlayerFolder().c_str(),
+                r > 0 ? "backed up to" : "could NOT be backed up to",
+                folder.empty() ? L"(no folder: the player's folder is not under the saves)" : folder.c_str(),
+                r > 0 ? " (to roll back: quit the game, delete the player's folder's files and copy these "
+                        "back)"
+                      : "");
+            g_backupResult.store(r, std::memory_order_relaxed);
         }
-        Log("%s: the save folder %ls %s %ls%s", kTag, modsave::PlayerFolder().c_str(),
-            ok ? "backed up to" : "could NOT be backed up to",
-            folder.empty() ? L"(no folder: the player's folder is not under the saves)" : folder.c_str(),
-            ok ? " (to roll back: quit the game, delete the player's folder's files and copy these "
-                 "back)"
-               : "");
-        g_backupResult.store(ok ? 1 : -1, std::memory_order_relaxed);
     }
 
     std::vector<std::string> lines;

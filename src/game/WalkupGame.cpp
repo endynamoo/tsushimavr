@@ -24,6 +24,7 @@
 #include "game/ModSaveGame.h"
 #include "game/Occupation.h"
 #include "game/OccupationGame.h"
+#include "game/SaveBackup.h"
 #include "game/StoryStamp.h"
 #include "game/TaskGraphGateGame.h"
 
@@ -189,30 +190,26 @@ void ProbeLines(bool probe) {
 std::atomic<bool> g_backupAsked{false};
 std::atomic<int> g_backupResult{0};  // 0 not yet, 1 done, -1 failed
 
+// The backup runs on its own thread (src/game/SaveBackup.h: every share flag, 5 attempts over
+// about 10 s); after all of them failed it is tried again every 60 s while still asked.
+savebackup::Job g_backupJob;
+
 void Backup() {
-    if (!g_backupAsked.exchange(false, std::memory_order_relaxed)) return;
-    SYSTEMTIME t{};
-    GetLocalTime(&t);
+    if (!g_backupAsked.load(std::memory_order_relaxed)) return;
+    const int before = g_backupResult.load(std::memory_order_relaxed);
     const std::wstring player = modsave::PlayerFolder();
-    const std::wstring folder = storystamp::BackupFolder(
-        modsave::SavesBase(), player,
-        storystamp::BackupName(t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond));
-    std::error_code ec;
-    bool ok = !folder.empty();
-    if (ok) {
-        std::filesystem::create_directories(folder, ec);
-        if (!ec) {
-            std::filesystem::copy(player, folder,
-                                  std::filesystem::copy_options::recursive |
-                                      std::filesystem::copy_options::skip_existing,
-                                  ec);
-        }
-        ok = !ec;
+    const int r = g_backupJob.Step(true, modsave::SavesBase(), player, GetTickCount64(), kName,
+                                   [](const std::string& line) { Log("%s", line.c_str()); });
+    if (r == 0) {
+        if (before == -1) g_backupResult.store(0, std::memory_order_relaxed);  // tried again
+        return;
     }
+    if (before == r) return;
+    const std::wstring folder = g_backupJob.Folder();
     Log("%s: bamboo repeat: the save folder %ls %s %ls", kName, player.c_str(),
-        ok ? "backed up to" : "could NOT be backed up to (no repeat is asked)",
+        r > 0 ? "backed up to" : "could NOT be backed up to (no repeat is asked; tried again in 60 s)",
         folder.empty() ? L"(no folder: the player's folder is not under the saves)" : folder.c_str());
-    g_backupResult.store(ok ? 1 : -1, std::memory_order_relaxed);
+    g_backupResult.store(r, std::memory_order_relaxed);
 }
 
 struct Guard {

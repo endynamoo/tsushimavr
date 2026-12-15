@@ -3860,3 +3860,9 @@ set_target_properties(backslot_selftest PROPERTIES
 # the game's reads, the cut's direction, the text-id table, walkup.txt, bamboo repeat. Run:
 #   build\bin\walkup_selftest.exe
 tsv_selftest(walkup_selftest)
+
+# Offline checks for the shared save-folder backup (src/game/SaveBackup.h): a locked file fails an
+# attempt and its partial folder goes, the retries, the backup names, the pruning to the newest 10
+# (the live save never touched), the empty folders removed. Run:
+#   build\bin\save_backup_selftest.exe
+tsv_selftest(save_backup_selftest)
