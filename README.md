@@ -36,15 +36,23 @@ shoot the bow, throw gadgets, and cast jutsu with hand signs.
 
 ## Stairway to Beta (December 14–18)
 
-Beta week is a **feature freeze**: everything for the beta goes in this week, then we polish it as smooth as we can.
+We're **on track for the beta**. Everything planned for it is built, and we're adding small things as we go while we test and polish.
 Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks what stays experimental.
 
 - **Day 1 (Monday), shipped as v0.3.3 Ryōgan:** native stereo finished and verified in the headset, FSR 4 per
   eye, and the beta's content: fortress reactions, Legends Oni with masks, the training yard, Shuradō: Kanashibari,
   the jutsu loadout, Make your samurai and the VR inventory ([what's in it](#the-latest-release-v033-ryōgan)).
-- **Next:** a reliable crouch, then the sneaking rebuild; equipment and loot v2 in the VR menu; the game's own frame
-  generation per eye; Mushin and the back slot polished.
-- **Thursday:** 🧪 XeSS and DLSS per eye (Intel and NVIDIA cards), then the freeze: crashes, smoothness, notes.
+- **Day 2 (Tuesday):**
+  - **The game's own frame generation per eye at 90 Hz** (verified).
+  - **Controls straight from OpenXR:**
+    - no virtual gamepad driver needed;
+    - the crouch and movement verified;
+    - 🧪 bindings for the Steam Frame, Index, Vive, Windows Mixed Reality, Reverb G2 and Pico.
+  - **Combat:** tougher fights, kunai that arc into the nearest enemy, the Iai flash and the challenge reworked, and more enemy weapons to take.
+  - **The world:** an Inventory page in the VR menu, a reworked VR UI, the fortress battlefield dead, and Oni ranged attacks.
+- **Next:** walk-up activities like the horse's (bamboo, shrines, hot springs), our own raid and fortress tales in the
+  game's banners and journal, and bringing the Legends systems into single player.
+- **Thursday:** 🧪 XeSS and DLSS per eye (Intel and NVIDIA cards), then crashes, smoothness and notes.
 - **Friday, December 18: the beta.**
 
 ## The latest release: v0.3.3, Ryōgan
