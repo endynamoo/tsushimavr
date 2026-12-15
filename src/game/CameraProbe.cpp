@@ -11678,7 +11678,12 @@ void StopForeign(uintptr_t joints, const float* chest, const nativespine::Torso&
             nativedraw::Compose(stop.local, hand, frame);
         }
     }
-    const heldblade::Spec& spec = stop.foreign.def.spec;
+    // The hand that holds it and its grip: the def's spec says the right hand, forward (Katana(0)'s),
+    // whichever hand took it. Without this an enemy weapon in the LEFT hand was stopped by its own
+    // left palm and forearm, and a shield in the left by its own strap-side upper arm (the logs of
+    // 2026-12-14: "an enemy's saber stopped at his left palm (pad 0.0 cm)" right after "TOOK ...
+    // into the left hand"; ArmStopsFor frees the holding hand's, by this side).
+    const heldblade::Spec spec = foreignweapon::HeldSpec(stop.foreign.def.spec, main, now.grip);
     // Its collision layer (CollisionLayer.h): its shapes from its def, its name in every line.
     const bool shaped = g_weaponCollide.load(std::memory_order_relaxed);  // C4 (no_weapon_collide.txt: today's)
     const collisionlayer::Collider collider = collisionlayer::ColliderOf(stop.foreign.def, shaped);

@@ -273,3 +273,14 @@ spear: ON`).
 
 The face's width is taken along the shield's own X (the design's guess); the headset test says
 whether it is X or Y.
+
+## 7. Fix after the logs of 2026-12-14 (fix/w2-oni-collision)
+
+A taken enemy weapon's body stop used its def's spec, which always says the right hand (the
+katana's). In the left hand the holding palm and forearm were therefore stops for it, and a
+shield's strap-side upper arm too: `foreign: TOOK ... into the left hand` was followed by
+`collide: an enemy's saber stopped at his left palm (pad 0.0 cm)` again and again, and a tall shield
+by `stopped at his left upper arm`. `StopForeign` now passes the spec in the hand and grip it is
+held in (`foreignweapon::HeldSpec`; foreign_weapon_selftest `held side`). The pair (C2) already
+had the right hand. Still not built: C5 (an enemy's held weapon stopping ours), the held bow and
+kunai, and the rows with no `ClassSpec` (44 to 47, 54).

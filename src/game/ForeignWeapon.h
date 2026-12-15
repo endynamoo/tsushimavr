@@ -609,6 +609,14 @@ inline void FlipPoint(bool flipped, const float in[3], float out[3]) {
     out[2] = flipped ? -in[2] : in[2];
 }
 
+// The spec of a taken enemy weapon as it is held: in hand `side` (0 the left, 1 the right) and
+// grip `grip`. A def's spec is built from the katana's (the right hand, forward), whichever hand
+// took it; the body stop frees the holding hand's forearm and palm (and a reverse blade's or a
+// shield's upper arm) by this side (WeaponCollide.h ArmStopsFor).
+inline heldblade::Spec HeldSpec(const heldblade::Spec& spec, int side, weapon::Grip grip) {
+    return heldblade::InHand(spec, side, grip);
+}
+
 // Its shape for the stop at Jin's body (SwordBody.h): a sword's blade as the katana's; a pole's
 // WHOLE length, the butt end too (held at the hip it must not pass through him), the haft thin,
 // the head as a blade. The player's own hands and forearms on it are left out by the caller

@@ -295,6 +295,28 @@ void Watch(const float jinAt[3], uint64_t now) {
         }
         g.persons = persons > g.persons ? persons : g.persons;
         g.members = members;
+        // The Oni rules: members but no person yet after kPersonWaitMs: what the first member holds
+        // where its person should be (0, or the RVA of what is there), once a group (why no Oni
+        // came of the far systemic rosters, every run of 2026-12-14).
+        if (!g.genuine && !g.noPersonSaid && members > 0 && persons == 0 && now - g.startMs >= kPersonWaitMs) {
+            g.noPersonSaid = true;
+            uintptr_t first = 0;
+            for (int i = 0; list && i < n && i < kMostMembersRead && !first; ++i) {
+                const uintptr_t member = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+                if (member && !spawnsys::IsOurs(member)) first = member;
+            }
+            const uintptr_t held = first ? Get<uintptr_t>(first + horde::kMemberPerson, 0) : 0;
+            const uintptr_t vt = held ? Get<uintptr_t>(held, 0) : 0;
+            const uintptr_t base = Base();
+            Log("%s: group %u: own roster %p: %d member(s), no person after %.0f s (the first member %p holds "
+                "%p, vtable %s+0x%llX); %.0f m from Jin at its start: the game makes its people later, or "
+                "never (it ends after %.0f s with none)",
+                kName, g.id, reinterpret_cast<void*>(g.roster), members,
+                static_cast<double>(kPersonWaitMs) / 1000.0, reinterpret_cast<void*>(first),
+                reinterpret_cast<void*>(held), vt > base ? "" : "abs ",
+                static_cast<unsigned long long>(vt > base ? vt - base : vt), static_cast<double>(g.distM),
+                static_cast<double>(kNoneGiveUpMs) / 1000.0);
+        }
         // Members of a kind with no person by now: that kind is not used again (the game could not
         // make it here: its character not loaded, or its assets not streamed).
         if (!g.bannedSaid && waiting && now - g.startMs >= kPersonWaitMs) {
@@ -510,16 +532,34 @@ uint32_t Adopt(uintptr_t roster, int size, char evidence, const char* who, const
 void AdoptNear(const float jinAt[3], uint64_t now) {
     static enemies::HostileRoster cands[16];  // not on the game thread's stack (under the lock)
     const int n = enemies::HostileRostersNear(jinAt, g_now.adoptM * 100.0f, cands, 16);
-    int best = -1;
+    int best = -1, ours = 0, notPlain = 0, none = 0;
     for (int i = 0; i < n; ++i) {
-        if (g_groups.Of(cands[i].roster)) continue;
+        if (g_groups.Of(cands[i].roster)) {
+            ++ours;
+            continue;
+        }
         const Standing st = ReadStanding(cands[i].roster, jinAt);
-        if (!AdoptOk(st.living, st.notPlain, cands[i].cm / 100.0f, g_now.adoptM)) continue;
+        if (!AdoptOk(st.living, st.notPlain, cands[i].cm / 100.0f, g_now.adoptM)) {
+            ++(st.living <= 0 ? none : notPlain);
+            continue;
+        }
         if (best < 0 || cands[i].cm < cands[best].cm) best = i;
     }
-    if (best < 0) return;
+    if (best < 0) {
+        // One line per 10 s at most: why nothing was adopted (the test's first question).
+        static uint64_t lastNone = 0;
+        if (now - lastNone >= kWhyLineMs) {
+            lastNone = now;
+            Log("%s: %s: no standing hostile roster to adopt within %.0f m: %d seen, %d an Oni group's "
+                "already, %d with a fighter of no Oni counterpart (an elite, a grenadier, a villager, an "
+                "animal), %d with no living fighter",
+                kName, g_now.test ? "test" : "adopt", static_cast<double>(g_now.adoptM), n, ours, notPlain,
+                none);
+        }
+        return;
+    }
     const char* why = "";
-    if (!Adopt(cands[best].roster, g_now.size, 'a', "adopt, oni.txt", &why) &&
+    if (!Adopt(cands[best].roster, g_now.size, 'a', g_now.test ? "test, oni.txt" : "adopt, oni.txt", &why) &&
         now - g_lastWhyLine >= kWhyLineMs) {
         g_lastWhyLine = now;
         Log("%s: adopt: roster %p %.0f m from Jin not adopted: %s", kName,
@@ -641,7 +681,7 @@ void AtRosterStart(uintptr_t roster) {
     const bool zone = (inSpawn || ofInstance) && PlaceOk(spawnAt) && TakeZoneWant(spawnAt, now);
     ClaimInput c;
     c.on = g_now.on;
-    c.due = zone || g_groups.StartDue(g_now, now);
+    c.due = ClaimDue(g_now, zone, g_groups.StartDue(g_now, now));
     c.systemic = inSpawn || ofInstance;
     c.placeKnown = g_jinKnown && PlaceOk(spawnAt);
     c.distM = c.placeKnown ? FlatM(spawnAt, g_jinAt) : -1.0f;
@@ -807,7 +847,7 @@ void SetSettings(bool exists, const std::string& text) {
         at += static_cast<size_t>(w);
     }
     Log("%s: oni.txt there: ON, up to %d Oni group(s) at once, %d Oni each, one every %.0f s, "
-        "each a roster of the systemic pools %s, %.0f to %.0f m from Jin%s%s%s; adopt %s%s",
+        "each a roster of the systemic pools %s, %.0f to %.0f m from Jin%s%s%s; adopt %s%s%s",
         kName, s.groups, s.size, s.everyMs / 1000.0,
         s.genuine ? "made of the Legends kinds at its start (genuine)"
                   : "claimed at its start, its fighters given the Oni rules",
@@ -815,6 +855,8 @@ void SetSettings(bool exists, const std::string& text) {
         s.genuine ? (at ? kinds : "none") : "", "",
         s.adoptM > 0.0f ? (std::to_string(static_cast<int>(s.adoptM)) + " m (a standing hostile roster near Jin is claimed too)").c_str()
                         : "none",
+        s.test ? "; TEST (development): only standing rosters near Jin are adopted, no far systemic claims"
+               : "",
         bad ? "; some words not understood (ignored)" : "");
 }
 

@@ -459,6 +459,27 @@ void TestOniRules() {
                                              !oni::Same(oni::Parse(true, "adopt 50"), oni::Parse(true, "")));
     Check("rules: the shipped text is the Oni rules", !oni::ParseFile(true, oni::kShippedText).genuine);
     {
+        // `test [m]` (development): adopt only, near Jin, every 10 s; no far systemic claims.
+        int badTest = -1;
+        const oni::Settings t = oni::Parse(true, "groups 2 size 3 every 45 near 40 far 150 masks test", &badTest);
+        Check("test: read, adopt 60, every kept (given)", badTest == 0 && t.test && t.adoptM == 60.0f &&
+                                                             t.everyMs == 45000 && t.masks && !t.genuine);
+        const oni::Settings t2 = oni::Parse(true, "test 40");
+        Check("test: its own reach, every 10 s by default", t2.test && t2.adoptM == 40.0f &&
+                                                                t2.everyMs == oni::kTestEveryMs);
+        Check("test: a bigger adopt wins", oni::Parse(true, "adopt 120 test 40").adoptM == 120.0f);
+        Check("test: clamped", oni::Parse(true, "test 1").adoptM == 10.0f &&
+                                   oni::Parse(true, "test 5000").adoptM == oni::kMostAdoptM);
+        Check("test: no genuine with it", !oni::Parse(true, "genuine test").genuine);
+        Check("test: a change", !oni::Same(t, oni::Parse(true, "groups 2 size 3 every 45 near 40 far 150 masks")));
+        Check("test: not in the shipped text", !oni::ParseFile(true, oni::kShippedText).test);
+        Check("test: no far systemic claim under it", !oni::ClaimDue(t, false, true));
+        Check("test: an oni zone's still claimed", oni::ClaimDue(t, true, false));
+        const oni::Settings plain = oni::Parse(true, oni::kShippedText);
+        Check("test: without it, a due start claims", oni::ClaimDue(plain, false, true) &&
+                                                         !oni::ClaimDue(plain, false, false));
+    }
+    {
         int badMasks = -1;
         Check("masks: on with no word", oni::Parse(true, "groups 2\n").masks);
         Check("masks: the shipped text asks for them", oni::ParseFile(true, oni::kShippedText, &badMasks).masks &&
