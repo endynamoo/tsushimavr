@@ -1,6 +1,6 @@
 # Quests and Acts: our own mission framework (research, 2026-12-15)
 
-> **Status:** research only. Branch `research/quest-acts` (from `test/beta` de874d2a1). No code,
+> **Status:** research; the first step is built (see "First build"). Branch `research/quest-acts` (from `test/beta` de874d2a1). No code,
 > nothing run in the game, nothing written to the game folder or saves.
 
 **The owner (2026-12-15):** "For the quest system, research how to manipulate the Acts so we can
@@ -366,6 +366,38 @@ never waits on a game objective.
 - `alert` moved from raids and fortress_react into the book.
 
 `hud` and `map` follow the probe; `pin` follows a second look.
+
+## First build (2026-12-15, `feat/quest-framework`)
+
+`quests.txt` (shipped `on`): `src/game/QuestBook.h` (pure, `quest_book_selftest`) and
+`src/game/QuestsGame.cpp`. Untested in the game.
+
+- **The quest book**, fed by the territory book's moves (its listener) and its fortify levels (a
+  sync whenever the book's revision moves), found again on every load (quiet: no banners for 30 s).
+  Raid: `raid warned` opens it Active; `raid beaten` Done, `fizzled` / a load's reset Expired,
+  `raid lost` Failed. Fortress: level 1..3 on a Mongol-held place opens it Offered (its level
+  follows); clearing Active, giving up Offered, freed Done.
+- **Our Act, the war phase:** `PhaseOf(book)`: 0 Landfall (no village held), 1 Resistance (a
+  village held), 2 Counter-offensive (and 5 camps or castles), 3 Turning tide (half of all places).
+  Kept with the journal's pick in `tsushimavr_quests.ini` in the mod's save folder; the first time
+  a phase is reached, a banner.
+- **`alert`:** raids' alerts and fortress_react's level banners now go through
+  `quests::ShowAlert` / `ShowBanner` (the same text twice within 2 s dropped); the book adds the
+  ends nobody else says ("Tale done: <place> is free", a raid that came to nothing, an attempt
+  started).
+- **`journal`:** the war table's map view has a **Tales** row (Mark a zone here moves to the tales'
+  view); the tales show the phase, up to three quests (distance and direction, the tracked one
+  ticked; picking one tracks it) and the ended ones greyed.
+- **`probe`** (dev): the detour on `+0x4F1C50` (its 40 bytes checked) logs
+  `quests: text 0x... = "..." (screen up: N <name>)` once per id (2000 at most), every 10 s
+  `quests: probe: N text lookups ...` and `quests: live: N messages (CUiMessage), ...`; when the
+  `CWaypoint` count changes, its first 0x100 bytes (4 dumps at most).
+- **`hud`, `map`:** scaffolded, off: `QuestBook.h HudTexts()` is empty until the probe's run, so
+  nothing is replaced; `map` only logs that it is not built.
+- **The gate's guard:** `TaskGraphGate.h kForbidden` (every `t_act_*`, `t_trophy_*`,
+  `t_game_complete`, `m_gp_kill_khan`; 81 ids from the package table): any request on one is
+  refused whoever holds the gate, each one logged (`task graph gate: ... REFUSED: a story act,
+  ending or trophy task`).
 
 ## Unknowns
 

@@ -78,6 +78,7 @@
 #include "game/SystemicDumpGame.h"
 #include "game/TerritoryGame.h"
 #include "game/FortressReactGame.h"
+#include "game/QuestsGame.h"
 #include "game/TaskGraphGateGame.h"
 #include "game/TutorialsGame.h"
 #include "game/WarTableGame.h"
@@ -143,6 +144,9 @@ void Build(Registry& r) {
     r.Add(&territory::TableRow(), {{"occupation", "fortress", "overrun"}});
     // Fortress reactions (FortressReactGame.h): after the book's loop, whose moves they react to.
     r.Add(&fortressreact::TableRow(), {{"territory"}});
+    // The quest book and the war phase (QuestsGame.h): after fortress_react, whose levels and the
+    // book's moves it reads.
+    r.Add(&quests::TableRow(), {{"fortress_react"}});
     r.Add(&battlefield::TableRow());
     // Spawn zones (SpawnZonesGame.h): after the book's loop and its reactions, whose places and
     // fortify levels it reads; beside the battlefield's dead pool, whose busy draws it swaps.

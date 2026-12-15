@@ -19,7 +19,25 @@ using feature::taskgraph::Verdict;
 Gate g_gate;
 std::atomic<bool> g_held{false};  // as the story stamp last said (for the log's edges)
 
-void Note(Writer who, const Decision& d, const char* what) {
+// The task's own id: the runtime task's first qword (SystemicDump.h kTaskId; StoryProbeGame.cpp
+// RuntimeTask checks it the same way). 0 when it does not read.
+uint64_t TaskIdOf(uintptr_t graphTask) {
+    if (graphTask < 0x10000 || (graphTask & 7) != 0) return 0;
+    __try {
+        return *reinterpret_cast<const uint64_t*>(graphTask);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+void Note(Writer who, const Decision& d, const char* what, uint64_t taskId = 0) {
+    if (d.why == feature::taskgraph::Why::Forbidden) {
+        // Every one: these must never happen.
+        Log("task graph gate: %s's %s on %s (0x%016llX) REFUSED: %s", feature::taskgraph::WriterName(who), what,
+            feature::taskgraph::Forbidden(taskId), static_cast<unsigned long long>(taskId),
+            feature::taskgraph::WhyText(d.why));
+        return;
+    }
     if (d.granted() || !d.firstOfKind) return;
     Log("task graph gate: %s's %s %s: %s (held by %s); more like it this hold are not logged",
         feature::taskgraph::WriterName(who), what, feature::taskgraph::VerdictName(d.verdict),
@@ -35,6 +53,7 @@ public:
         h.active = g_held.load(std::memory_order_relaxed);
         const Gate::Totals t = g_gate.Counts();
         if (t.refused > 0) h.lastError = std::to_string(t.refused) + " writes refused";
+        if (t.forbidden > 0) h.lastError += " (" + std::to_string(t.forbidden) + " on forbidden story tasks)";
         return h;
     }
 };
@@ -58,8 +77,9 @@ void Hold(bool on) {
 bool Allows(Writer who) { return g_gate.Allows(who, GetTickCount64()); }
 
 bool Admit(Writer who, uintptr_t graphTask, int state) {
-    const Decision d = g_gate.Request(who, graphTask, state, GetTickCount64());
-    Note(who, d, "state request");
+    const uint64_t id = TaskIdOf(graphTask);
+    const Decision d = g_gate.Request(who, graphTask, state, GetTickCount64(), feature::taskgraph::Wait::Refuse, 0, id);
+    Note(who, d, "state request", id);
     return d.granted();
 }
 
