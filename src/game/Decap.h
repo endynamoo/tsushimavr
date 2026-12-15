@@ -922,9 +922,17 @@ inline const char* PartWhyName(PartWhy w) {
 
 // Whether a part can be drawn from the head's copy: its record's matrices lie in the worker's rows
 // [0, `joints`).
+//
+// A part with no skin record ([part+0x16] < 0) is skinned on his skeleton's own rows: the binder's
+// lookup (+0x9D8770: `movsx rax, word [part+0x16]; js -> xor eax, eax`) gives it start 0, and the
+// palette's size (+0x5793B0) puts his skeleton's rows first (the word at +0x90 of its second argument),
+// the records' after them. So it reads rows [0, his joints), exactly what the head's copy at [B, B + L) holds: it flies.
+// (2026-12-15: every mod-own head that day was refused as "no skin record", 6 of 6: the head was
+// hidden and only the stump seen.) The draw hook's own tests (the binding's palette, a part drawn
+// within 500 ms) still hide the head if such a part is not drawn from the palette after all.
 inline PartWhy PartFlies(const PartFacts& p, int32_t joints) {
     if (!p.mesh) return PartWhy::NoMesh;
-    if (p.record < 0) return PartWhy::NoRecord;
+    if (p.record < 0) return joints > 0 ? PartWhy::Ok : PartWhy::PastHim;
     if (!p.skinned) return PartWhy::NotSkinned;
     if (p.start < 0) return PartWhy::NoStart;
     if (p.joints <= 0 || static_cast<int64_t>(p.start) + p.joints > joints) return PartWhy::PastHim;

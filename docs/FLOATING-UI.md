@@ -595,7 +595,7 @@ What counts as the game waiting (`src/xr/FlatUi.h`, all logged by name):
 
 | Trigger | Source |
 |---|---|
-| a modal screen up: 73 HaikuMenu, 74 PlayerChoiceMenu, 75 StartMissionMenu, 76 SurveyLandscapeMenu, 77 MissionFail, 82 ConfirmationPopup, 83 RewardCelebration, 85 ToolUnlockFullscreen, 86 UpsellNotification, 87 LegendsInvite (a CMenu: its menu active; any other: shown and active) | `gamemenu::ModalScreen()`, read every image on the game's thread (GameMenuGame.cpp) |
+| a modal screen up: 73 HaikuMenu, 74 PlayerChoiceMenu, 75 StartMissionMenu, 76 SurveyLandscapeMenu, 77 MissionFail, 82 ConfirmationPopup, 83 RewardCelebration, 85 ToolUnlockFullscreen, 86 UpsellNotification, 87 LegendsInvite (a CMenu: its menu active; any other: shown and active); never a card the mod closes at once (Progression.h `FastClose`: 83/85 not pausing, or with item_banner.txt on; 2026-12-15, a kill's reward card took the headset for 1.8 s) | `gamemenu::ModalScreen()`, read every image on the game's thread (GameMenuGame.cpp) |
 | a game menu screen on the floating screen | `ingamemenu::GameMenuScreen()` |
 | the game's time stopped in play for 0.5 s (a tutorial's prompt) | `freeze::Prompt` (FreezePrompt.h), input thread |
 | a script's prompt stop standing in play (a new item's card) | `promptstop::Standing()` (PromptStopGame.cpp) |

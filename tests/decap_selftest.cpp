@@ -549,7 +549,8 @@ void TestPalette() {
     PartFacts f;
     Check("part: no mesh", PartFlies(f, 655) == PartWhy::NoMesh);
     f.mesh = true;
-    Check("part: no record", PartFlies(f, 655) == PartWhy::NoRecord);
+    Check("part: no record: his skeleton's own rows (start 0) fly", PartFlies(f, 655) == PartWhy::Ok);
+    Check("part: no record and no joints read: not", PartFlies(f, 0) != PartWhy::Ok);
     f.record = 0;
     Check("part: not skinned", PartFlies(f, 655) == PartWhy::NotSkinned);
     f.skinned = true;
