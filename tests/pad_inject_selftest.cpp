@@ -7,13 +7,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <vector>
 
 #include "core/SigScan.h"
+#include "core/ShippedDefaults.h"
 #include "core/Signatures.h"
+#include "xr/InputPath.h"
 #include "xr/PadInject.h"
 
 using namespace tsv;
@@ -147,26 +150,106 @@ void TestSettings() {
     Settings s = ParseSettings(false, "");
     Check("settings: no file", !s.exists && !s.direct && !s.vigem && !s.ignoreBlocked);
     s = ParseSettings(true, "direct\r\n");
-    Check("settings: direct", s.exists && s.direct && !s.vigem);
+    Check("settings: direct (the old word)", s.exists && s.direct && !s.vigem);
     s = ParseSettings(true, "Direct ignore_blocked");
     Check("settings: two words, any case", s.direct && s.ignoreBlocked);
     s = ParseSettings(true, "direct vigem");
     Check("settings: vigem wins", s.vigem && !s.direct);
     s = ParseSettings(true, "directly");
     Check("settings: whole words only", !s.direct);
+    s = ParseSettings(true, "vigem off\nhorse_call_direct on\n");
+    Check("settings: vigem off", !s.vigem);
+    s = ParseSettings(true, "VIGEM ON");
+    Check("settings: vigem on, any case", s.vigem);
+    s = ParseSettings(true, "vigem 0");
+    Check("settings: vigem 0", !s.vigem);
+    s = ParseSettings(true, "vigem\nheal_direct on");
+    Check("settings: vigem alone", s.vigem);
+    s = ParseSettings(true, "vigem on\nvigem off");
+    Check("settings: the last vigem wins", !s.vigem);
+    s = ParseSettings(true, "novigem vigem_pad");
+    Check("settings: vigem whole word only", !s.vigem);
+    s = ParseSettings(true, "crouch_direct on\nblock_direct on");
+    Check("settings: the direct-ask words are not `direct`", !s.direct && !s.vigem);
+    // The shipped file (core/ShippedDefaults.h): the game's own pad.
+    for (const tsv::shipped::Default& d : tsv::shipped::All()) {
+        if (std::wcscmp(d.file, L"vr_input.txt") != 0) continue;
+        const Settings shipped = ParseSettings(true, d.text);
+        Check("settings: shipped vr_input.txt: the game's own pad, not ViGEm", !shipped.vigem);
+        Check("settings: shipped vr_input.txt says vigem off",
+              std::string(d.text).find("vigem off") != std::string::npos);
+    }
 
+    // 2026-12-15: ViGEmBus deprecated. The game's own pad whenever found; ViGEm only when asked
+    // (and connected), or as the fallback when the game's pad object is not found.
     const Settings none{};
     Settings direct{};
     direct.direct = true;
     Settings vigem{};
     vigem.vigem = true;
-    Check("choose: the default is ViGEm", Choose(none, true, true) == Backend::Vigem);
-    Check("choose: direct asked", Choose(direct, true, true) == Backend::Direct);
-    Check("choose: direct asked, not found: ViGEm", Choose(direct, true, false) == Backend::Vigem);
-    Check("choose: no driver: direct", Choose(none, false, true) == Backend::Direct);
-    Check("choose: no driver, vigem asked: none", Choose(vigem, false, true) == Backend::None);
+    Check("choose: the default is the game's own pad", Choose(none, true, true) == Backend::Direct);
+    Check("choose: the default, no driver", Choose(none, false, true) == Backend::Direct);
+    Check("choose: direct (old word)", Choose(direct, true, true) == Backend::Direct);
+    Check("choose: vigem asked and connected", Choose(vigem, true, true) == Backend::Vigem);
+    Check("choose: vigem asked, no driver: the game's own pad", Choose(vigem, false, true) == Backend::Direct);
+    Check("choose: pad object not found: ViGEm the fallback", Choose(none, true, false) == Backend::Vigem);
     Check("choose: nothing", Choose(none, false, false) == Backend::None);
     Check("choose: names", std::strlen(BackendName(Backend::Direct)) > 0);
+    Check("try vigem: not by default", !TryVigem(none, true));
+    Check("try vigem: asked", TryVigem(vigem, true));
+    Check("try vigem: the pad object not found", TryVigem(none, false));
+}
+
+void TestInputPath() {
+    using namespace tsv::inputpath;
+    Check("path: vigem word", VigemAsked("vigem") && !VigemAsked("") && !VigemAsked("vigem off") &&
+                                  VigemAsked("x\r\nVigem true\r\n") && !VigemAsked("vigem false"));
+    Check("path: rises", Rises(0, 0) == 0 && Rises(0, 0b1011) == 3 && Rises(0b1011, 0b1011) == 0 &&
+                             Rises(0b0011, 0b0110) == 1);
+    Counter c;
+    c.Note(Path::Direct);
+    c.Note(Path::PadInject, 3);
+    c.Note(Path::Vigem, 2);
+    Counts got = c.Take();
+    Check("path: counts", got.n[0] == 1 && got.n[1] == 3 && got.n[2] == 2 && got.total() == 6);
+    got = c.Take();
+    Check("path: taken counts are zero again", got.total() == 0);
+    Every every(10000);
+    Check("path: every: the first call starts it", !every.Due(1000));
+    Check("path: every: not yet", !every.Due(10999));
+    Check("path: every: due", every.Due(11000));
+    Check("path: every: then not", !every.Due(12000) && every.Due(21000));
+    Counts some;
+    some.n[0] = 4;
+    some.n[1] = 17;
+    const std::string line = ReportText(Path::PadInject, some, 1234);
+    Check("path: the line", line.find("live PadInject") == 0 && line.find("direct 4, PadInject 17, ViGEm 0") !=
+                                                                    std::string::npos &&
+                                line.find("1234") != std::string::npos);
+    Check("path: names", std::strlen(PathName(Path::Vigem)) > 0 && std::strlen(StallName(Stall::NoPadSteps)) > 0);
+
+    // The stall watch.
+    StallWatch w;
+    Check("stall: no user yet: never", w.Update(1000, 0, 0, false) == Stall::None &&
+                                           w.Update(60000, 0, 0, false) == Stall::None);
+    Check("stall: user known starts", w.Update(61000, 0, 5, true) == Stall::None);
+    Check("stall: other pads step, primary not, too soon", w.Update(70000, 0, 400, true) == Stall::None);
+    Check("stall: other pads step, primary never: fires", w.Update(71000, 0, 450, true) == Stall::PrimaryNeverSteps);
+    Check("stall: fires once", w.Update(90000, 0, 900, true) == Stall::None && w.done());
+    StallWatch quiet;
+    quiet.Update(0, 0, 0, true);
+    Check("stall: nothing steps, before 30 s: no", quiet.Update(29999, 0, 0, true) == Stall::None);
+    Check("stall: nothing steps for 30 s: fires", quiet.Update(30000, 0, 0, true) == Stall::NoPadSteps);
+    StallWatch good;
+    good.Update(0, 0, 0, true);
+    Check("stall: the primary steps: done, never fires", good.Update(500, 3, 3, true) == Stall::None && good.done() &&
+                                                            good.Update(99999, 3, 3, true) == Stall::None);
+    StallWatch lost;
+    lost.Update(0, 0, 0, true);
+    lost.Update(5000, 0, 10, false);  // the user went away (a load): starts again
+    Check("stall: the user lost restarts the wait", lost.Update(6000, 0, 10, true) == Stall::None &&
+                                                        lost.Update(15000, 0, 20, true) == Stall::None &&
+                                                        lost.Update(16000, 0, 30, true) == Stall::PrimaryNeverSteps);
 }
 
 void TestNames() {
@@ -353,6 +436,7 @@ int main(int argc, char** argv) {
     TestLatch();
     TestSticks();
     TestSettings();
+    TestInputPath();
     TestNames();
     TestEmptyImage();
     const char* exe = argc > 1 ? argv[1]

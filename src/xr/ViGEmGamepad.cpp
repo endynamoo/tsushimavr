@@ -1,5 +1,7 @@
-// The game's buttons from the OpenXR controller actions: a virtual Xbox 360 pad (ViGEm), or the
-// game's own pad object (vr_input.txt `direct`, or no ViGEmBus; xr/PadInject.h).
+// The game's buttons from the OpenXR controller actions: the game's own pad object (PadInject,
+// xr/PadInject.h: the default from 2026-12-15, no driver), or the legacy virtual Xbox 360 pad
+// (ViGEm: vr_input.txt `vigem`, or the fallback when the game's pad object is not found or never
+// steps; xr/InputPath.h). Every 10 s a line counts the presses per way.
 
 #include "xr/ViGEmGamepad.h"
 #include "core/SwitchFiles.h"
@@ -24,6 +26,7 @@
 #include "game/StandoffProbe.h"
 #include "game/ThumbPress.h"
 #include "render/HudSplit.h"
+#include "xr/InputPath.h"
 #include "xr/PadHold.h"
 #include "xr/PadInject.h"
 
@@ -148,6 +151,10 @@ std::wstring ModDir() {
 }
 
 bool ConnectVigem();
+void DisconnectVigem();
+
+// The way the pad goes now (inputpath::Path::PadInject or Vigem), for the 10 s line.
+std::atomic<inputpath::Path> g_live{inputpath::Path::PadInject};
 
 }  // namespace
 
@@ -162,31 +169,38 @@ bool Start() {
         installed = true;
         padinject::Install(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), ModDir());
     }
+    // From 2026-12-15 the game's own pad object is the default (ViGEmBus deprecated): the virtual
+    // pad only with `vigem` in vr_input.txt (legacy, one release), or when the game's pad object
+    // is not found and ViGEmBus is there.
     const padinject::Settings settings = padinject::CurrentSettings();
-    if (settings.direct && padinject::SetFull(true)) {
-        Log("input: vr_input.txt says direct: the VR controllers go into the game's own pad "
-            "object (buttons, triggers and sticks), no virtual pad");
-        return true;
-    }
-    if (settings.direct) {
-        Log("input: vr_input.txt says direct, but the game's pad object was NOT found: the "
-            "virtual pad (ViGEm) instead");
-    }
-    const bool vigem = ConnectVigem();
-    padinject::Backend backend = padinject::Choose(settings, vigem, padinject::FullReady());
+    const bool directReady = padinject::FullReady();
+    const bool vigem = padinject::TryVigem(settings, directReady) && ConnectVigem();
+    padinject::Backend backend = padinject::Choose(settings, vigem, directReady);
     if (backend == padinject::Backend::Direct && !padinject::SetFull(true)) {
-        backend = padinject::Backend::None;
+        backend = vigem ? padinject::Backend::Vigem : padinject::Backend::None;
     }
+    if (backend == padinject::Backend::Direct && g_client) {
+        // Connected only to be the fallback; not used now.
+        DisconnectVigem();
+    }
+    g_live.store(backend == padinject::Backend::Direct ? inputpath::Path::PadInject
+                                                       : inputpath::Path::Vigem,
+                 std::memory_order_relaxed);
     if (backend == padinject::Backend::Direct) {
-        Log("input: NO VIRTUAL PAD (ViGEmBus missing or not opened): the VR controllers go into "
-            "the game's own pad object instead (direct), no driver needed");
+        Log("input path: PadInject: the VR controllers go into the game's own pad object (buttons, "
+            "triggers and sticks), no virtual pad, no driver%s; moves the game takes by key go "
+            "direct",
+            settings.vigem ? " (vr_input.txt asks vigem, but the virtual pad did not connect)" : "");
     } else if (backend == padinject::Backend::Vigem) {
-        Log("input: the VR controllers press the game's buttons through %s",
-            padinject::BackendName(backend));
+        Log("input path: ViGEm: the VR controllers press the game's buttons through %s (%s); moves "
+            "the game takes by key go direct",
+            padinject::BackendName(backend),
+            settings.vigem ? "vr_input.txt vigem" : "the game's pad object NOT found: the fallback");
     } else {
-        Log("input: NO WAY to press the game's buttons: no virtual pad, and the game's pad "
-            "object %s",
-            padinject::FullReady() ? "not used (vr_input.txt says vigem)" : "NOT found");
+        Log("input path: NONE: the game's pad object %s, and no virtual pad%s; only the moves the "
+            "game takes by key reach it",
+            directReady ? "could not be used" : "NOT found",
+            settings.vigem || !directReady ? " (ViGEmBus missing or not opened)" : "");
     }
     return backend != padinject::Backend::None;
 }
@@ -202,17 +216,16 @@ bool ConnectVigem() {
     const VIGEM_ERROR connect = vigem_connect(g_client);
     if (!VIGEM_SUCCESS(connect)) {
         if (connect == VIGEM_ERROR_BUS_NOT_FOUND) {
-            Log("input: ViGEmBus not installed: the VR controllers can't press the game's buttons; "
-                "the launcher's System tab installs it (vigem_connect 0x%08X)",
+            Log("input: ViGEmBus not installed: no virtual pad (it is legacy: the game's own pad "
+                "object needs no driver) (vigem_connect 0x%08X)",
                 static_cast<unsigned>(connect));
         } else if (connect == VIGEM_ERROR_BUS_VERSION_MISMATCH) {
-            Log("input: ViGEmBus is too old: the VR controllers can't press the game's buttons; "
-                "install the latest from the launcher's System tab (vigem_connect 0x%08X)",
+            Log("input: ViGEmBus is too old: no virtual pad (legacy; the game's own pad object "
+                "needs no driver) (vigem_connect 0x%08X)",
                 static_cast<unsigned>(connect));
         } else {
-            Log("input: ViGEmBus could not be opened: the VR controllers can't press the game's "
-                "buttons; restart the PC, or reinstall it from the launcher's System tab "
-                "(vigem_connect 0x%08X)",
+            Log("input: ViGEmBus could not be opened: no virtual pad (legacy; the game's own pad "
+                "object needs no driver) (vigem_connect 0x%08X)",
                 static_cast<unsigned>(connect));
         }
         vigem_free(g_client);
@@ -242,11 +255,7 @@ bool ConnectVigem() {
     return true;
 }
 
-}  // namespace
-
-void Stop() {
-    padinject::SetFull(false);
-    padinject::Uninstall();
+void DisconnectVigem() {
     if (g_client && g_pad) {
         vigem_target_remove(g_client, g_pad);
         vigem_target_free(g_pad);
@@ -257,6 +266,14 @@ void Stop() {
         vigem_free(g_client);
         g_client = nullptr;
     }
+}
+
+}  // namespace
+
+void Stop() {
+    padinject::SetFull(false);
+    padinject::Uninstall();
+    DisconnectVigem();
 }
 
 namespace {
@@ -712,9 +729,45 @@ void Update(const GamepadState& state) {
         const uint64_t bits = padinject::ButtonBits(effective) |
                               triggers.Update(effective.leftTrigger, effective.rightTrigger);
         padinject::NoteSent(bits & ~sent);
+        // The presses per way (xr/InputPath.h), for the line every 10 s.
+        inputpath::Presses().Note(direct ? inputpath::Path::PadInject : inputpath::Path::Vigem,
+                                  inputpath::Rises(sent, bits));
         sent = bits;
     }
+    {
+        static inputpath::Every every(10000);
+        const uint64_t now = GetTickCount64();
+        if (every.Due(now)) {
+            Log("input path: %s",
+                inputpath::ReportText(g_live.load(std::memory_order_relaxed),
+                                      inputpath::Presses().Take(), padinject::PrimarySteps())
+                    .c_str());
+        }
+    }
     if (direct) {
+        // The safety net: the game's own pad object never stepping for the primary user means
+        // the game gets nothing from the mod; the virtual pad takes over if ViGEmBus is there.
+        static inputpath::StallWatch stall;
+        if (!stall.done()) {
+            const inputpath::Stall st =
+                stall.Update(GetTickCount64(), padinject::PrimarySteps(), padinject::AnySteps(),
+                             padinject::UserKnown());
+            if (st != inputpath::Stall::None) {
+                Log("input path: PadInject STALLED (%s; %llu pad steps): trying the virtual pad "
+                    "(ViGEm) as the fallback",
+                    inputpath::StallName(st),
+                    static_cast<unsigned long long>(padinject::AnySteps()));
+                if (ConnectVigem()) {
+                    padinject::SetFull(false);
+                    g_live.store(inputpath::Path::Vigem, std::memory_order_relaxed);
+                    Log("input path: ViGEm from now on (the fallback; the moves the game takes by "
+                        "key still go direct)");
+                    return;
+                }
+                Log("input path: NO FALLBACK (ViGEmBus not there): PadInject stays; the VR "
+                    "controllers' buttons may not reach the game");
+            }
+        }
         padinject::Submit(effective);  // the game's own pad object, on its next frame
         return;
     }

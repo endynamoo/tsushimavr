@@ -744,12 +744,28 @@ void TestStatus() {
     Check("status: no game is one check", none.size() == 1 && none[0].fix == Fix::Browse);
     Check("status: no game stops flat too", Blockers(none, true) == 1 && Summary(none, true) == L"Find the game");
 
+    // ViGEmBus is legacy (2026-12-15): never needed; a note with its download only when
+    // vr_input.txt asks for the virtual pad.
     f = AllThere();
     f.vigem = false;
+    const auto noBus = Checks(f);
+    Check("status: no ViGEmBus is fine for VR", Blockers(noBus, false) == 0 && !FindCheck(noBus, L"ViGEmBus") &&
+                                                    FindCheck(noBus, L"Controllers") &&
+                                                    FindCheck(noBus, L"Controllers")->level == Level::Ok);
+    f.vigemAsked = true;
+    const auto asked = Checks(f);
+    Check("status: vigem asked, ViGEmBus missing: a note with a download, not a blocker",
+          Blockers(asked, false) == 0 && FindCheck(asked, L"ViGEmBus") &&
+              FindCheck(asked, L"ViGEmBus")->level == Level::Note &&
+              FindCheck(asked, L"ViGEmBus")->fix == Fix::GetVigem && !FindCheck(asked, L"ViGEmBus")->needed);
+    f.vigem = true;
+    Check("status: vigem asked and installed", FindCheck(Checks(f), L"ViGEmBus") &&
+                                                   FindCheck(Checks(f), L"ViGEmBus")->level == Level::Ok);
+
+    f = AllThere();
+    f.runtimes = 0;
     f.vcRuntime = false;
     const auto two = Checks(f);
-    Check("status: ViGEmBus has a download", FindCheck(two, L"ViGEmBus") &&
-                                                 FindCheck(two, L"ViGEmBus")->fix == Fix::GetVigem);
     Check("status: no runtime check", !FindCheck(two, L"Visual C++"));
     Check("status: one to fix for VR", Blockers(two, false) == 1 &&
                                            Summary(two, false) == L"1 to fix");
@@ -813,7 +829,7 @@ void TestStatus() {
     Check("home: no game", Home(none, true).fix == Fix::Browse);
     Check("home: checking", Home(wait, false).level == Level::Waiting);
     Check("home: one problem, no count", Home(two, false).line.find(L"more") == std::wstring::npos &&
-                                             Home(two, false).fix == Fix::GetVigem);
+                                             Home(two, false).line.find(L"Headset") == 0);
 
     for (Fix fix : {Fix::Browse, Fix::OpenFolder, Fix::GetVigem, Fix::GetVcRuntime, Fix::InstallGuide, Fix::Install,
                     Fix::Update}) {
@@ -838,7 +854,7 @@ void TestDiagnostics() {
     ReportInput in;
     in.release = L"33cbe63";
     Facts f = AllThere();
-    f.vigem = false;
+    f.runtimes = 0;
     in.checks = Checks(f);
     in.runtime = L"C:\\vd\\virtualdesktop-openxr.json";
     in.vr = PresetProfile(Preset::Performance);
@@ -850,7 +866,7 @@ void TestDiagnostics() {
     Check("report: the mode", has(L"mode: VR"));
     Check("report: the runtime", has(L"virtualdesktop-openxr.json"));
     Check("report: the preset", has(L"VR graphics: Performance ("));
-    Check("report: the problem", has(L"PROBLEM  ViGEmBus: Missing"));
+    Check("report: the problem", has(L"PROBLEM  Headset: No OpenXR runtime"));
     Check("report: the files", has(L"setting files: real_hits.txt room_scale.txt"));
     Check("report: the log", has(L"[12:00] hello"));
     Check("report: no system lines unless given", !has(L"system:") && !has(L"before play:"));
@@ -983,7 +999,7 @@ void TestSkip() {
     Check("skip: then it plays", DecideSkip(x) == SkipWhy::Skip);
     x = in;
     Facts f = AllThere();
-    f.vigem = false;
+    f.runtimes = 0;
     x.checks = Checks(f);
     Check("skip: something stops VR", DecideSkip(x) == SkipWhy::Blocked);
     x.flat = true;

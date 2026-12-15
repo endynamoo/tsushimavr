@@ -55,6 +55,7 @@ std::atomic<uint32_t> g_crouchAsks{0};
 std::atomic<uint64_t> g_remapUntilMs{0};
 std::atomic<uint32_t> g_remapped{0};  // crouch btnk lookups moved to the keyboard column
 std::atomic<uint64_t> g_frame{0};  // the primary pad's edge steps
+std::atomic<uint64_t> g_anySteps{0};  // every pad's edge steps (the stall watch, InputPath.h)
 std::atomic<uint64_t> g_sentMs[64]{};
 std::atomic<uint64_t> g_sentFrame[64]{};
 
@@ -547,6 +548,7 @@ void OnPadEdges(uintptr_t pad) {
         return;
     }
     const int which = PadIndex(pad);
+    g_anySteps.fetch_add(1, std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
     const uintptr_t nx = which >= 0 ? Nx() : 0;
     int player = -1;
@@ -618,7 +620,7 @@ void Install(uintptr_t base, const std::wstring& dir) {
     bool probeExists = false;
     ReadText(dir + L"input_probe.txt", &probeExists);
     g_probe = probeExists;
-    Log("%s: vr_input.txt %s%s%s%s", kName, exists ? "says" : "not there (the virtual pad, ViGEm)",
+    Log("%s: vr_input.txt %s%s%s%s", kName, exists ? "says" : "not there (the game's own pad object)",
         g_settings.direct ? " direct" : "", g_settings.vigem ? " vigem" : "",
         g_settings.ignoreBlocked ? " ignore_blocked" : "");
     uint32_t textBegin = 0, textSize = 0, image = 0;
@@ -748,6 +750,14 @@ bool SetFull(bool full) {
 }
 
 bool Full() { return g_full.load(std::memory_order_relaxed); }
+
+uint64_t PrimarySteps() { return g_frame.load(std::memory_order_relaxed); }
+uint64_t AnySteps() { return g_anySteps.load(std::memory_order_relaxed); }
+
+bool UserKnown() {
+    const uintptr_t nx = Nx();
+    return nx && ReadOr<int>(nx + kNxPrimary, -1) >= 0;
+}
 
 void Submit(const input::GamepadState& pad) {
     if (!g_full.load(std::memory_order_relaxed)) return;

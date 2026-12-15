@@ -8,9 +8,10 @@
 # removed too).
 #
 # Removed: the mod (tsushimavr.asi), its settings and logs, the launcher, and this script.
-# The ASI loader is only removed if no other .asi mod is left that needs it. ViGEmBus and
-# the Visual C++ runtime are left installed, as other programs use them too: remove them
-# in Windows' Installed apps if nothing else needs them.
+# The ASI loader is only removed if no other .asi mod is left that needs it. ViGEmBus (no
+# longer needed by the mod, legacy only) and the Visual C++ runtime are left installed if you
+# installed them, as other programs use them too: remove them in Windows' Installed apps if
+# nothing else needs them.
 #
 # For tests only: -GraphicsKey uses another key under HKCU instead of the game's, and
 # -NoPause does not wait for Enter at the end.
@@ -253,8 +254,8 @@ if (Test-Path -LiteralPath $modSaves) {
     Write-Host 'Delete that folder yourself if you no longer want them. Your original saves in Documents were never changed.'
 }
 
-Write-Host 'Genko: Fallen Tsushima (TsushimaVR) is removed. ViGEmBus and the Visual C++ runtime are still installed;'
-Write-Host "remove them in Windows' Installed apps if nothing else needs them."
+Write-Host 'Genko: Fallen Tsushima (TsushimaVR) is removed. If you installed ViGEmBus (older versions needed it) or'
+Write-Host "the Visual C++ runtime, they are still there: remove them in Windows' Installed apps if nothing else needs them."
 
 # 4. This script and the .bat that starts it, once they have finished. Only installed
 # copies are removed (named TsushimaVR-uninstall), never the one in the source.

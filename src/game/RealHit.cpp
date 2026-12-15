@@ -96,6 +96,7 @@
 #include "game/Lunge.h"
 #include "game/LungeGame.h"
 #include "game/SwingGate.h"
+#include "xr/InputPath.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
@@ -1136,6 +1137,7 @@ int CallDiveAsk(uintptr_t katana, uint64_t key, int reason) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         answer = -1;
     }
+    if (answer > 0) inputpath::NoteDirect();  // the 10 s line's count (xr/InputPath.h)
     return answer;
 }
 
@@ -1154,6 +1156,7 @@ int CallPlainAsk(uintptr_t thing, uint64_t key, int reason) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         answer = -1;
     }
+    if (answer > 0) inputpath::NoteDirect();  // the 10 s line's count (xr/InputPath.h)
     return answer;
 }
 

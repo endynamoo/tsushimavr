@@ -684,9 +684,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // through the game's displacement map: on with no file, "off", `probe`, `body <cm>`,
         // `hands <cm>`, `strength <x>`, `effect <hex|name>` (the psys) in it (docs/GRASS-TOUCH.md).
         L"grass_touch.txt",
-        // The VR controllers into the game's own pad object, no virtual gamepad: `direct`
-        // (off without it: ViGEm; used anyway when ViGEmBus is missing), `vigem`,
-        // `ignore_blocked` (xr/PadInject.h, OPENXR-INPUT-RESEARCH-2026-12-06.md); and the moves
+        // The VR controllers go into the game's own pad object, no virtual gamepad and no driver
+        // (the default from 2026-12-15): `vigem` (or `vigem on`) asks for the legacy virtual pad
+        // through ViGEmBus instead, `vigem off` or no word keeps the game's own pad; `direct` (the
+        // old word, now the default anyway), `ignore_blocked` (xr/PadInject.h, xr/InputPath.h,
+        // docs/OPENXR-ONLY.md "Re-audit 2026-12-15"); and the moves
         // asked of the game by key, on with no word: `horse_call_direct`, `heal_direct`,
         // `assassinate_direct`, `mount_direct` on|off (game/DirectAsk.h, docs/OPENXR-ONLY.md step 3), and the
         // mod's own X and Y: `finisher_direct`, `counter_direct`, `dodge_counter_direct`,
@@ -2492,7 +2494,8 @@ struct Facts {
     std::wstring buildLabel;  // the supported version, as the player sees it
     bool mod = false;         // tsushimavr.asi
     std::wstring loader;      // the ASI loader's file name, or empty
-    bool vigem = false;
+    bool vigem = false;       // ViGEmBus installed (legacy)
+    bool vigemAsked = false;  // vr_input.txt asks for the legacy virtual pad (`vigem`)
     bool vcRuntime = false;
     size_t runtimes = 0;          // OpenXR runtimes installed
     std::wstring activeRuntime;   // Windows' active one, as a name
@@ -2571,9 +2574,17 @@ inline std::vector<StatusCheck> Checks(const Facts& f) {
                       ? StatusCheck{Level::Ok, L"Loader", f.loader, Fix::None, true}
                       : StatusCheck{Level::Problem, L"Loader", L"Missing",
                               install, true});
-    out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed", Fix::None, true}
-                          : StatusCheck{Level::Problem, L"ViGEmBus", L"Missing",
-                                  Fix::GetVigem, true});
+    // ViGEmBus is legacy (2026-12-15): the VR controllers go into the game's own pad object, no
+    // driver. Never needed; a note only when vr_input.txt asks for the virtual pad (`vigem`).
+    if (f.vigemAsked) {
+        out.push_back(f.vigem ? StatusCheck{Level::Ok, L"ViGEmBus", L"Installed (vr_input.txt vigem, legacy)",
+                                            Fix::None, false}
+                              : StatusCheck{Level::Note, L"ViGEmBus",
+                                            L"Missing: vr_input.txt asks vigem (legacy); the game's own pad is used",
+                                            Fix::GetVigem, false});
+    } else {
+        out.push_back({Level::Ok, L"Controllers", L"The game's own pad, no driver needed", Fix::None, false});
+    }
     // No Visual C++ runtime check: the mod and the launcher carry their own (static) since
     // 2026-12-02 ("drop the VC++ runtime").
     if (f.runtimes == 0) {

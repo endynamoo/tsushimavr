@@ -103,8 +103,8 @@ Everything else is in [the changelog](CHANGELOG.md).
 launcher (`TsushimaVR.exe`) and the zip, with the install steps on the release page ([installing](docs/INSTALL.md)).
 
 You need Ghost of Tsushima: Director's Cut on PC, an OpenXR headset with motion controllers, and a GPU that can
-render the game twice. The launcher checks the game's version, the gamepad driver (ViGEmBus) and the OpenXR runtime
-before you play.
+render the game twice. No gamepad driver is needed: the controllers go straight into the game's own pad (ViGEmBus is
+legacy, only for `vr_input.txt vigem`). The launcher checks the game's version and the OpenXR runtime before you play.
 
 **It's a rolling pre-beta.** Fixes and features ship as soon as they're made, as numbered releases (0.3.x now). In the
 launcher, tick **Auto update (recommended)** on the home screen, or use **Settings → Help → Check updates**. The

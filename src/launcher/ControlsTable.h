@@ -8,7 +8,8 @@
 //
 // Each control: what it does (`label`, 1 to 3 words), how on a Quest 3 / Touch controller
 // (`how`, one short line), and the game's own control it replaces (`replaces`, the Xbox pad
-// the mod drives through ViGEmBus; "None" when the game has no button for it). `file` is the
+// button the mod presses in the game's own pad object, no driver; "None" when the game has no
+// button for it). `file` is the
 // setting that turns it on or off (LauncherCore.h Settings()), or none for the plain buttons.
 
 #include <cstdint>

@@ -632,7 +632,11 @@ void TestDeps() {
     const auto warn = DependencyCheck(x);
     int warnings = 0;
     for (const DepItem& i : warn) warnings += i.level == DepLevel::Warn ? 1 : 0;
-    Check("deps: these only warn", !DepsBlock(warn) && warnings == 5);
+    Check("deps: these only warn (no ViGEmBus is not one: no driver needed since 2026-12-15)",
+          !DepsBlock(warn) && warnings == 4);
+    bool busOk = false;
+    for (const DepItem& i : warn) busOk = busOk || (i.level == DepLevel::Ok && i.text.find(L"driver") != std::wstring::npos);
+    Check("deps: no gamepad driver needed", busOk);
     Check("deps: needed bytes", NeededBytes(10 << 20) > (60ull << 20));
 }
 

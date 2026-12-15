@@ -4,8 +4,10 @@
 // before Play). The finding is in Launcher.cpp; the rules are here, without Windows code, so
 // diagnostics_selftest can check them.
 //
-// Must-haves block Play in VR (with a "Play anyway"): ViGEmBus, and an OpenXR runtime whose
-// .json and .dll are there. The rest are warnings. Flat needs none of them.
+// Must-haves block Play in VR (with a "Play anyway"): an OpenXR runtime whose .json and .dll are
+// there. The rest are warnings. Flat needs none of them. ViGEmBus is no longer needed (2026-12-15:
+// the VR controllers go into the game's own pad object, no driver); it is checked only when
+// vr_input.txt asks for the legacy virtual pad (`vigem`), and then only as a warning.
 
 #include <string>
 #include <vector>
@@ -34,6 +36,7 @@ struct Input {
     std::wstring loader;             // the ASI loader's file name, or empty
     bool vigemInstalled = false;     // the ViGEmBus service
     bool vigemRunning = false;
+    bool vigemAsked = false;         // vr_input.txt asks for the legacy virtual pad (`vigem`)
     std::wstring runtimeName;        // the OpenXR runtime the mod will use, or empty
     bool runtimeJson = false;        // its .json is there
     bool runtimeLibrary = false;     // the .dll the .json names is there
@@ -53,12 +56,16 @@ inline std::vector<Item> Check(const Input& in) {
         return items;
     }
     if (!in.flat) {
-        if (!in.vigemInstalled) {
-            add(Level::Block, L"ViGEmBus missing", Fix::GetViGEmBus);
+        if (!in.vigemAsked) {
+            add(Level::Ok, L"Controllers: the game's own pad (no driver needed)");
+        } else if (!in.vigemInstalled) {
+            add(Level::Warn, L"vr_input.txt asks vigem (legacy), but ViGEmBus is missing: the game's own pad is used",
+                Fix::GetViGEmBus);
         } else if (!in.vigemRunning) {
-            add(Level::Block, L"ViGEmBus not running: restart the PC", Fix::GetViGEmBus);
+            add(Level::Warn, L"vr_input.txt asks vigem (legacy), but ViGEmBus is not running: the game's own pad is used",
+                Fix::GetViGEmBus);
         } else {
-            add(Level::Ok, L"ViGEmBus running");
+            add(Level::Ok, L"Controllers: ViGEmBus virtual pad (vr_input.txt vigem, legacy)");
         }
         if (in.runtimeName.empty()) {
             add(Level::Block, L"No OpenXR runtime", Fix::OpenXrHelp);

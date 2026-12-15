@@ -45,6 +45,100 @@ has not been checked live yet.
   already makes for the dive. The old path (`PadInject::PressCrouch`) stays behind
   `vr_input.txt crouch_direct 0` until the crouch is verified in the headset.
 
+## Re-audit 2026-12-15: ViGEmBus deprecated
+
+The owner, 2026-12-15: "we need to migrate to OpenXR input and deprecate ViGEmBus." Branch
+`feat/no-vigem` from `test/beta` (9ee3957).
+
+**What changed.** Every pad press goes through the one funnel `input::Update`
+(`ViGEmGamepad.cpp`), which already had both ends: ViGEm, or `padinject::Submit` (the game's own
+pad object: buttons, triggers and sticks). Nothing in the mod calls ViGEm except that funnel. So
+"without ViGEmBus" is the switch of the funnel's default, not a per-feature move:
+
+- `vr_input.txt vigem` (or `vigem on`) is now the only way to the virtual pad (legacy, kept one
+  release). No word, or `vigem off` (the shipped text): PadInject. `direct` is the old word, now
+  the default anyway. The mod no longer even opens ViGEmBus unless asked
+  (`padinject::TryVigem`), or unless the game's pad object is not found (another game build).
+- **Safety net** (`xr/InputPath.h StallWatch`): PadInject reaches the game only through the
+  primary user's pad's edge step. With no pad at all (no real pad, no virtual pad) that step has
+  **never been seen in a session** (every log on disk from 2026-12-14/15 ran on ViGEm). If other
+  pads step for 10 s but never the primary's, or no pad steps for 30 s while the game has a
+  primary user, the mod connects the virtual pad as the fallback (if ViGEmBus is there) and logs
+  `input path: PadInject STALLED`.
+- Logs: once at start `input path: PadInject: ...` / `ViGEm: ...` / `NONE: ...`; every 10 s
+  `input path: live <way>; presses in the last 10 s: direct N, PadInject N, ViGEm N; the game's
+  pad steps so far N` (direct = moves the game took by key, `CallDiveAsk`/`CallPlainAsk` yes;
+  pad = new button/trigger bits sent).
+- Launcher: ViGEmBus is no longer a must-have or a warning. Preflight shows "Controllers: the
+  game's own pad (no driver needed)"; only with `vigem` asked and the bus missing is there a
+  warning with "Get ViGEmBus". The installer's dependency list says no driver is needed.
+
+**Evidence from today's logs** (`tsushimavr*.log`, 2026-12-14 14:56 to 2026-12-15 08:33, 11
+sessions): every session says `input: the VR controllers press the game's buttons through the
+virtual pad (ViGEm)`. So every menu, riding, D-pad, bow, jump, run, attack and block press on
+record went through ViGEm; none went through PadInject's full path yet. What did go another
+way: the crouch (`input: direct: the crouch: btnk 0x06 is bit 32 ... keyboard's crouch key`, 34
+presses, PadInject), the heal (7 `direct: the heal ... TOOK`), the horse call (asked by key), and
+the guard (2 of 3 `direct: the guard ... TOOK`, one LB fallback). The headset test below is the
+first PadInject-only session.
+
+**The table** (Way: D = direct, asked by key or the game's own call; P = PadInject (the button
+in the game's own pad object, no driver; the ViGEm pad only with `vigem`); D+P = asked first,
+the button only if the game says no).
+
+| # | What | Way now |
+|---|---|---|
+| I1 | ViGEm pad | Legacy: only with `vigem`, or the fallback (pad object not found / stalled) |
+| I2 | PadInject | **The default** for every button, trigger and stick |
+| I3 | PadHold timers | P (the timed holds are ORed into the state before the funnel; same either way) |
+| I4 | Base mapping (A/B/X/Y, menu, L3, triggers, grips, sticks) | P |
+| I5 | Launcher ViGEmBus checks | Removed as a must-have; legacy note only with `vigem` |
+| I6 | `vr_input.txt` | `vigem` legacy word, default the game's pad |
+| P1 | B: dodge / back / dismount | P |
+| P2 | A: jump / confirm / cutscene skip hold | P |
+| P3 | X / Y player taps | P |
+| P4 | Start | P |
+| P5 | L3 run / gallop | P |
+| P6 | LT / RT / LB / RB | P |
+| P7-P9, P14-P16 | Filters (VR menu, seal stance, reins, snap turn, sword buttons) | Act on the state before the funnel: unchanged, P |
+| P10-P12 | Reins steer, spur (L3), horse back, ride aim (left stick) | P (sticks through the stick step `+0x53E790`) |
+| P13 | D-pad holds (standoff, heal, horse, gesture) | P; heal and horse call D+P (below) |
+| M1 | R3 crouch | P already (keyboard column bit 32); `crouch_direct` (D) on `fix/crouch-2b` |
+| M2 | Sneak keeper | P (same as M1) |
+| M3 | Thatch hop B / A | P |
+| M4, M5 | Block / parry / arrow deflect | D+P (`block_direct`: the guard asked by key, LB if no) |
+| M6 | Mushin's LB release | P (a release, no key) |
+| M7 | Finisher / counter / dash strike / execution / end suffering / Mushin X | D+P (`*_direct`; finisher and execution keys learned from the first X) |
+| M8 | Assassination (tanto neck touch, Kage-Kubi) | D+P (`assassinate_direct`) |
+| M9 | Kage-Kubi heavy | D+P (`heavy_direct`) |
+| M10 | X released | P |
+| M11 | Kage-Kubi smoke RB | P (tool choice D) |
+| M12 | Torso gadgets: throw RB / gourd heal | throw P; heal D+P (`heal_direct`) |
+| M13 | Physical bow (LT, RT, right stick) | P |
+| M14 | Horse call whistle | D+P (`horse_call_direct`) |
+| M15 | Rein mount / dismount buttons | P |
+| M16 | Walk-in mount | D+P (`mount_direct`) |
+| M17 | Hand at interact prompts | D (the game's SetState, AutoInteract) with P fallback |
+| M18 | Squeeze / crawl Y | P |
+| M19 | Sheathe gesture (D-pad right + right stick) | P |
+| M20 | Cutscene skip's Start | P |
+| M21 | Title menu (stick, D-pad, A, B, Start, holds) | P |
+| M22 | `PulseAttack` | Dead code, still there (remove with step 7) |
+
+**What still cannot go without the virtual pad, and why:**
+
+- Nothing by design: every button has a P path. Not yet proven in the headset: whether the
+  primary pad steps with no pad connected (the safety net covers it when ViGEmBus is installed).
+- Screens that read NxInput directly do not see PadInject: known `+0x440B20` (the Win32 error
+  dialog) and `+0x6F0BD0` (photo mode's free camera, mouse); the Nixxes PC settings screens are
+  unchecked (`input_probe.txt` logs each direct reader once). Mouse and keyboard still work there.
+- Rumble: the game's pad rumble had no receiver before either (the mod's own haptics only).
+- Glyphs: with no pad the game shows its cached family (Xbox One); with ViGEm it was Xbox 360.
+
+**Step 6 (the intent layer)** is not small (every feature edits `GamepadState` today): next,
+after one PadInject-only headset session. Step 7 (delete ViGEm, ViGEmClient, PadHold's ms
+timers) follows once the fallback was not needed for a release.
+
 ## 1. Inventory: every place the mod plays a gamepad
 
 **The funnel.** `PollActions` (`HeadTracking.cpp:3860`) builds one `input::GamepadState` a frame

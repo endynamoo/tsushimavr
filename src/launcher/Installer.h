@@ -702,8 +702,9 @@ inline std::vector<DepItem> DependencyCheck(const Deps& d) {
         default: add(DepLevel::Warn, L"The game's version is still being checked."); break;
     }
     add(d.gpu ? DepLevel::Ok : DepLevel::Warn, d.gpu ? L"Graphics card: " + d.gpuName : L"No graphics card was found.");
-    add(d.vigem ? DepLevel::Ok : DepLevel::Warn,
-        d.vigem ? L"ViGEmBus is installed." : L"ViGEmBus is missing: install it before playing in VR (Get ViGEmBus).");
+    // ViGEmBus is no longer needed (2026-12-15): the VR controllers go into the game's own pad.
+    add(DepLevel::Ok, d.vigem ? L"ViGEmBus is installed (not needed any more: the mod uses the game's own pad)."
+                              : L"No gamepad driver needed: the mod uses the game's own pad.");
     add(d.runtimes ? DepLevel::Ok : DepLevel::Warn,
         d.runtimes ? L"An OpenXR runtime is installed." : L"No OpenXR runtime: install your headset's PC software before playing in VR.");
     if (!d.writable) {

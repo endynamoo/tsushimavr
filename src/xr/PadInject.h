@@ -1,7 +1,7 @@
 #pragma once
 
 // The VR controllers straight into the game's own pad object, with no virtual gamepad
-// (vr_input.txt `direct`; the research: build/housekeeping/captures/OPENXR-INPUT-RESEARCH-2026-12-06.md).
+// (the default from 2026-12-15; vr_input.txt `vigem` for the legacy virtual pad; the research: build/housekeeping/captures/OPENXR-INPUT-RESEARCH-2026-12-06.md).
 //
 // The game never merges two pads: the pad that changed last is the player's only one
 // (NxInput +0x44B740), so ViGEm's virtual pad and a real pad fight. Sucker Punch's
@@ -36,6 +36,7 @@
 #include <string>
 
 #include "core/SigScan.h"
+#include "xr/InputPath.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::padinject {
@@ -278,8 +279,9 @@ inline float UnpackTrigger(uint32_t packed, int i) {
 
 struct Settings {
     bool exists = false;
-    bool direct = false;         // `direct`: the game's own pad object, no virtual pad
-    bool vigem = false;          // `vigem`: the virtual pad only, never the direct way
+    bool direct = false;         // `direct`: the old word for the game's own pad object, now the
+                                 // default anyway (kept so old files read the same)
+    bool vigem = false;          // `vigem` (or `vigem on`): the virtual pad, legacy (inputpath)
     bool ignoreBlocked = false;  // `ignore_blocked`: inject even while NxInput says blocked
 };
 
@@ -289,7 +291,6 @@ inline Settings ParseSettings(bool exists, const std::string& text) {
     std::string word;
     auto take = [&] {
         if (word == "direct") s.direct = true;
-        if (word == "vigem") s.vigem = true;
         if (word == "ignore_blocked") s.ignoreBlocked = true;
         word.clear();
     };
@@ -302,6 +303,7 @@ inline Settings ParseSettings(bool exists, const std::string& text) {
         }
     }
     take();
+    s.vigem = inputpath::VigemAsked(text);
     if (s.vigem) s.direct = false;
     return s;
 }
@@ -310,20 +312,24 @@ enum class Backend : uint8_t { None, Vigem, Direct };
 
 inline const char* BackendName(Backend b) {
     switch (b) {
-        case Backend::Vigem: return "the virtual pad (ViGEm)";
-        case Backend::Direct: return "the game's own pad object (direct)";
+        case Backend::Vigem: return "the virtual pad (ViGEm, legacy)";
+        case Backend::Direct: return "the game's own pad object (PadInject, no driver)";
         default: return "none";
     }
 }
 
-// `direct` asked and possible: direct. Else the virtual pad if it connected. Else, unless
-// `vigem` says otherwise, direct: no driver needed (the install's win).
+// From 2026-12-15 (ViGEmBus deprecated): the game's own pad object whenever it is found, unless
+// `vigem` asks for the virtual pad and it connected. The virtual pad otherwise only as the
+// fallback when the game's pad object is not found (another game build) and ViGEmBus is there.
 inline Backend Choose(const Settings& s, bool vigemConnected, bool directReady) {
-    if (s.direct && directReady) return Backend::Direct;
+    if (s.vigem && vigemConnected) return Backend::Vigem;
+    if (directReady) return Backend::Direct;
     if (vigemConnected) return Backend::Vigem;
-    if (directReady && !s.vigem) return Backend::Direct;
     return Backend::None;
 }
+
+// Whether input::Start tries the virtual pad at all: asked, or the game's pad object not there.
+inline bool TryVigem(const Settings& s, bool directReady) { return s.vigem || !directReady; }
 
 // --- Finding the game's pieces -----------------------------------------------------------------
 

@@ -42,6 +42,7 @@ using std::min;
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
 #include "game/VrMainMenu.h"
+#include "xr/InputPath.h"
 #include "launcher/Installer.h"
 #include "launcher/ControlArt.h"
 #include "launcher/ControlClips.h"
@@ -180,6 +181,11 @@ std::string ReadText(const std::wstring& path) {
     std::ifstream file(path, std::ios::binary);
     return file ? std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>())
                 : std::string{};
+}
+
+// vr_input.txt asks for the legacy virtual pad (`vigem`, xr/InputPath.h). Read only.
+bool VigemAsked(const std::wstring& game) {
+    return tsv::inputpath::VigemAsked(ReadText(game + L"vr_input.txt"));
 }
 
 // Writes a file. Never one of the mod's switch files (LauncherCore.h LauncherMayWrite, the
@@ -1269,6 +1275,7 @@ void ShowStatus() {
         f.running = GameRunning();
     }
     f.vigem = ServiceInstalled(L"ViGEmBus");
+    f.vigemAsked = f.gameFound && VigemAsked(game);
     f.vcRuntime = VcRuntimeInstalled();
     f.runtimes = g_runtimes.paths.size();
     f.activeRuntime = g_runtimes.active.empty() ? L"" : RuntimeName(g_runtimes.active);
@@ -2547,6 +2554,7 @@ std::vector<preflight::Item> Preflight() {
     in.loader = in.gameFound ? AsiLoader(game) : std::wstring{};
     in.vigemInstalled = ServiceInstalled(L"ViGEmBus");
     in.vigemRunning = ServiceRunning(L"ViGEmBus");
+    in.vigemAsked = in.gameFound && VigemAsked(game);
     const std::wstring chosen = ChosenRuntime();
     const std::wstring json = chosen.empty() ? g_runtimes.active : chosen;
     if (!json.empty()) {
@@ -2769,7 +2777,8 @@ void ShowSystem() {
     ShowSystemCards();
     bool vigem = false;
     for (const preflight::Item& item : items) {
-        vigem = vigem || (item.level == preflight::Level::Block && item.fix == preflight::Fix::GetViGEmBus);
+        // Only when vr_input.txt asks for the legacy virtual pad and ViGEmBus is not there.
+        vigem = vigem || (item.level != preflight::Level::Ok && item.fix == preflight::Fix::GetViGEmBus);
     }
     EnableWindow(g_getViGEmBus, vigem);
     InvalidateRect(g_getViGEmBus, nullptr, TRUE);
@@ -3609,7 +3618,8 @@ void CopyReport() {
 // No driver is installed without the player: the button opens ViGEmBus's release page.
 void GetViGEmBus() {
     if (MessageBoxW(g_window,
-                    L"ViGEmBus lets the VR controllers press the game's buttons, as a game controller.\n\n"
+                    L"ViGEmBus is not needed any more: the VR controllers go into the game's own pad. It is only "
+                    L"used when vr_input.txt says vigem (the legacy virtual game controller).\n\n"
                     L"Its official release page opens in your browser. Download the .exe of the latest "
                     L"release, run it, and accept its driver. Then press Check again.",
                     kProductName, MB_OKCANCEL | MB_ICONINFORMATION) == IDOK) {

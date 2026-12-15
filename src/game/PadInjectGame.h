@@ -1,11 +1,12 @@
 #pragma once
 
 // The game side of xr/PadInject.h: the VR controllers into the game's own pad object
-// (vr_input.txt `direct`), the right stick click's crouch (always, through the same pad
+// (the default; vr_input.txt `vigem` for the legacy virtual pad), the right stick click's crouch (always, through the same pad
 // object), and the read-only probe (input_probe.txt).
 //
 // Every piece is found at its offset by its bytes, or by its signature (core/Signatures.h),
-// and logged found or NOT found. Nothing found, nothing is hooked: the virtual pad stays.
+// and logged found or NOT found. Nothing found, nothing is hooked: the virtual pad (ViGEm) is
+// tried instead, if ViGEmBus is installed.
 
 #include <cstdint>
 #include <string>
@@ -34,6 +35,12 @@ bool FullReady();
 // it was not), or not. False when it cannot (the sticks' hook not made): nothing changes then.
 bool SetFull(bool full);
 bool Full();
+
+// The stall watch (xr/InputPath.h StallWatch), any thread: the primary user's pad's edge steps so
+// far, every pad's, and whether the game has its input object and a primary user now.
+uint64_t PrimarySteps();
+uint64_t AnySteps();
+bool UserKnown();
 
 // From the mod's input thread, each update: the pad as the game should get it (the VR
 // controllers and the mod's own presses). Only with SetFull(true).

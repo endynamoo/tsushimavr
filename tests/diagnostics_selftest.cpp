@@ -363,11 +363,21 @@ void TestPreflight() {
 
     Input in = good;
     in.vigemInstalled = in.vigemRunning = false;
-    Check("pre: no ViGEmBus blocks", Blocks(Run(in)) && has(Run(in), Level::Block, Fix::GetViGEmBus));
-    Check("pre: its fix comes first", FirstFix(Run(in)) == Fix::GetViGEmBus);
+    Check("pre: no ViGEmBus neither blocks nor warns (2026-12-15: the game's own pad, no driver)",
+          !Blocks(Run(in)) && warns(Run(in)) == 0 && !has(Run(in), Level::Block, Fix::GetViGEmBus) &&
+              !has(Run(in), Level::Warn, Fix::GetViGEmBus));
     in = good;
     in.vigemRunning = false;
-    Check("pre: ViGEmBus not running blocks", Blocks(Run(in)));
+    Check("pre: ViGEmBus not running, not asked: nothing", !Blocks(Run(in)) && warns(Run(in)) == 0);
+    in = good;
+    in.vigemAsked = true;
+    in.vigemInstalled = in.vigemRunning = false;
+    Check("pre: vigem asked and ViGEmBus missing only warns, with its fix",
+          !Blocks(Run(in)) && has(Run(in), Level::Warn, Fix::GetViGEmBus));
+    in.vigemInstalled = true;
+    Check("pre: vigem asked and ViGEmBus not running only warns", !Blocks(Run(in)) && warns(Run(in)) == 1);
+    in.vigemRunning = true;
+    Check("pre: vigem asked and ViGEmBus running: fine", !Blocks(Run(in)) && warns(Run(in)) == 0);
     in = good;
     in.runtimeName.clear();
     Check("pre: no OpenXR runtime blocks", has(Run(in), Level::Block, Fix::OpenXrHelp));

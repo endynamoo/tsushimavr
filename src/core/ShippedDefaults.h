@@ -216,12 +216,13 @@ inline const std::vector<Default>& All() {
         {L"reins.txt", ""},
         {L"horse_sword.txt", ""},
         {L"dismount_draw.txt", ""},
-        // Input: the horse call, the heal, the assassination, the horse mount, the mod's own X
-        // and Y moves and the game's guard (block and parry) asked of the game by key, the old
-        // button only if it says no (game/DirectAsk.h, game/DirectBlock.h; the same with no file
-        // or no word).
+        // Input: the VR controllers into the game's own pad object, no driver (`vigem off`; `vigem`
+        // alone or `vigem on` for the legacy ViGEmBus virtual pad, xr/InputPath.h); the horse
+        // call, the heal, the assassination, the horse mount, the mod's own X and Y moves and the
+        // game's guard (block and parry) asked of the game by key, the old button only if it says
+        // no (game/DirectAsk.h, game/DirectBlock.h; the same with no file or no word).
         {L"vr_input.txt",
-         "horse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\n"
+         "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\n"
          "finisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
          "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
         // Picture, world and menus
