@@ -361,6 +361,37 @@ void TestLoadWords() {
     Check("oni.txt: a long package word is cut", std::strlen(s.bridgeLoad) == sizeof(s.bridgeLoad) - 1);
 }
 
+// `bridge_hub` (docs/LEGENDS-HUB-MENU.md): +0x5102F0's pick, ENSURE's rule, the names, the word.
+void TestHub() {
+    Check("hub: ghost_title's hash", NameHash("ghost_title") == kTitleWorldHash);
+    const int none[] = {5, 7, 2};
+    Check("hub: no kind of 1/3/14/22 -> -1", FirstWorldKind(none, 3) == -1);
+    Check("hub: nothing -> -1", FirstWorldKind(none, 0) == -1);
+    const int story[] = {5, 3, 22};
+    Check("hub: the first of 1/3/14/22 wins", FirstWorldKind(story, 3) == 3);
+    const int title[] = {14, 3};
+    Check("hub: 14 before 3 -> 14", FirstWorldKind(title, 2) == 14);
+    Check("hub: 3 and 22 allow a request", PackRequestAllowed(3) && PackRequestAllowed(22));
+    Check("hub: 1, 14, -1 do not", !PackRequestAllowed(1) && !PackRequestAllowed(14) && !PackRequestAllowed(-1));
+    Check("hub: the title named", WorldNameOf(kTitleWorldHash) != nullptr);
+    Check("hub: the island named", WorldNameOf(NameHash("tsu")) != nullptr);
+    Check("hub: no world named", WorldNameOf(~0ull) != nullptr);
+    Check("hub: an unknown hash not named", WorldNameOf(12345) == nullptr);
+    Check("hub: the flow pattern's disp32 is at 7",
+          std::strncmp(kFlowPattern + kFlowRecordField * 3, "?? ?? ?? ??", 11) == 0);
+    Check("hub: due at the first look", HubDue(true, false, 0));
+    Check("hub: due on a change", HubDue(false, true, 10));
+    Check("hub: not due before 10 s", !HubDue(false, false, kHubEveryMs - 1));
+    Check("hub: due at 10 s", HubDue(false, false, kHubEveryMs));
+    int bad = -1;
+    onigroups::Settings s = onigroups::Parse(true, "off bridge_hub", &bad);
+    Check("oni.txt: bridge_hub", !s.on && s.bridgeHub && bad == 0);
+    Check("oni.txt: no bridge_hub by default", !onigroups::Parse(true, "groups 2").bridgeHub);
+    Check("oni.txt: bridge_hub changes Same",
+          !onigroups::Same(onigroups::Parse(true, "bridge_hub"), onigroups::Parse(true, "")));
+    Check("oni.txt: shipped text has no bridge_hub", !onigroups::Parse(true, onigroups::kShippedText).bridgeHub);
+}
+
 }  // namespace
 
 int main() {
@@ -375,6 +406,7 @@ int main() {
     TestDecide();
     TestStatus();
     TestLoadWords();
+    TestHub();
     std::printf("legends_bridge_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

@@ -36,6 +36,9 @@ bool g_wasOn = false;
 uint64_t g_last = 0;
 int g_lastTableCount = -1;
 uint64_t g_lastReqSum = 0;
+std::atomic<bool> g_hubOn{false};      // `bridge_hub` (the hub probe, its own thread)
+std::atomic<bool> g_hubWorker{false};  // its thread started
+std::atomic<uint32_t> g_gameTicks{0}, g_playingTicks{0};  // the game-thread tick, counted for the hub probe
 
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) return false;
@@ -314,9 +317,11 @@ void Install(uintptr_t base) {
     const bool guard = GuardOk(f, &why);
     Log("legends bridge: bridge_load's guard: %s (%s)", guard ? "PASSED" : "FAILED: bridge_load is refused", why);
     g_found = f;
+    if (g_hubOn.load(std::memory_order_relaxed)) SetHubProbe(true);  // oni.txt was read before the start
 }
 
 namespace {
+
 
 // --- The probe (`bridge_probe`) --------------------------------------------------------------
 
@@ -676,9 +681,155 @@ void LoadTick(const Words& w, bool playing, uint64_t nowMs) {
     if (word.empty() && g_state == LoadState::Off) g_word.clear();
 }
 
+// --- The hub probe (`bridge_hub`, docs/LEGENDS-HUB-MENU.md) ------------------------------------
+//
+// Find-only, on a worker thread of its own (the title may not run the game-thread tick): the world
+// the game object holds, its record's kinds, and whether ENSURE's rule allows a runtime pack request
+// there. Reads only, every read guarded; never calls the game.
+
+
+void NoteGameTick(bool playing) {
+    g_gameTicks.fetch_add(1, std::memory_order_relaxed);
+    if (playing) g_playingTicks.fetch_add(1, std::memory_order_relaxed);
+}
+
+// The world record's offset in the game object, from the flow test's own bytes (0 if unknown).
+uint32_t RecordOffset() {
+    if (!g_found.flow || !g_found.flowArg || !g_found.calleesChecked) return 0;
+    uint32_t off = 0;
+    if (!Read(g_base + g_found.flow + kFlowRecordField, &off, 4)) return 0;
+    return off;
+}
+
+void HubLook(uint64_t nowMs, uint64_t* last, uint64_t* lastSum, uint32_t* lastTicks, uint32_t* lastPlaying,
+             uint64_t* lastAt) {
+    const uint32_t off = RecordOffset();
+    const uintptr_t game = g_base + g_found.flowArg;
+    const uint64_t hash = Get<uint64_t>(game + kGameWorldHash, 0);
+    const uintptr_t rec = off ? game + off : 0;
+    char name[40] = "?";
+    if (rec) {
+        const uintptr_t str = Get<uintptr_t>(rec + kRecName, 0);
+        char raw[33] = {};
+        if (str && Read(str + 4, raw, 32)) {
+            size_t n = 0;
+            while (n < 32 && raw[n] >= 0x20 && raw[n] < 0x7F) ++n;
+            raw[n] = 0;
+            std::snprintf(name, sizeof(name), "\"%s\"", raw);
+        } else {
+            std::snprintf(name, sizeof(name), "%s", str ? "(not readable)" : "(none)");
+        }
+    }
+    int kinds[kMostRows] = {};
+    int count = rec ? Get<int32_t>(rec + kRecCount, -1) : -1;
+    const uintptr_t rows = rec ? Get<uintptr_t>(rec + kRecRows, 0) : 0;
+    int n = 0;
+    char list[256];
+    size_t la = 0;
+    list[0] = 0;
+    for (int i = 0; rows && i < count && i < kMostRows; ++i) {
+        kinds[n] = Get<int32_t>(rows + static_cast<uintptr_t>(i) * kRowSize + kRowKind, -1);
+        Append(list, sizeof(list), &la, "%s%d", la ? " " : "", kinds[n]);
+        ++n;
+    }
+    const int first = FirstWorldKind(kinds, n);
+    uint64_t sum = hash * 1099511628211ull + static_cast<uint64_t>(count);
+    for (int i = 0; i < n; ++i) sum = sum * 31u + static_cast<uint32_t>(kinds[i]);
+    const bool changed = sum != *lastSum;
+    if (!HubDue(*last == 0, changed, nowMs - *last)) return;
+    // The pack requests now: how many, and which Legends packs anyone asks for (no shared state).
+    int reqs = 0, entries = 0;
+    char legends[512];
+    size_t lg = 0;
+    legends[0] = 0;
+    if (g_found.Packs()) {
+        uintptr_t req = Get<uintptr_t>(g_base + g_found.requests + kReqsFirst, 0);
+        while (req && reqs < kMostRequests) {
+            ++reqs;
+            const int c = Get<int32_t>(req + kReqCount, 0);
+            const uintptr_t at = Get<uintptr_t>(req + kReqEntries, 0);
+            for (int i = 0; at && i < c && i < kMostEntries; ++i) {
+                ++entries;
+                const uint64_t h = Get<uint64_t>(at + static_cast<uintptr_t>(i) * 16, 0);
+                for (const PackName& p : kPacks) {
+                    if (p.legends && PackHash(p) == h) {
+                        Append(legends, sizeof(legends), &lg, "%s%s (category %u)", lg ? ", " : "", p.name,
+                               Get<uint8_t>(at + static_cast<uintptr_t>(i) * 16 + 8, 0xFF));
+                    }
+                }
+            }
+            req = Get<uintptr_t>(req + kReqNext, 0);
+        }
+    }
+    int menuAt = -1, trainingAt = -1;
+    for (const PackName& p : kPacks) {
+        if (std::strcmp(p.name, "m_lm_menu") == 0) menuAt = g_found.Packs() ? ListedIndex(PackHash(p)) : -1;
+        if (std::strcmp(p.name, "m_lm_training") == 0) trainingAt = g_found.Packs() ? ListedIndex(PackHash(p)) : -1;
+    }
+    const uint32_t ticks = g_gameTicks.load(std::memory_order_relaxed);
+    const uint32_t playing = g_playingTicks.load(std::memory_order_relaxed);
+    const double secs = *lastAt ? (nowMs - *lastAt) / 1000.0 : 0.0;
+    const char* known = WorldNameOf(hash);
+    char hex[24];
+    std::snprintf(hex, sizeof(hex), "%016llX", static_cast<unsigned long long>(hash));
+    Log("legends bridge: hub: world %s (hash %s: %s)%s; its record (+0x%X): %d rows, kinds [%s]; first kind %d "
+        "(+0x5102F0's pick of 1/3/14/22): a runtime pack request is %s here by ENSURE's rule (3 or 22); "
+        "m_lm_menu listed %s%d, m_lm_training listed %s%d; pack requests now: %d registered, %d entries, Legends "
+        "packs asked for: %s; the mode byte %u; the bridge's game-thread tick: %u (%u while playing) in the last "
+        "%.1f s",
+        name, hex, known ? known : "not a world the hub names", changed && *last ? " CHANGED" : "", off, count,
+        la ? list : "none", first, PackRequestAllowed(first) ? "ALLOWED" : "NOT allowed",
+        menuAt >= 0 ? "#" : "NO ", menuAt, trainingAt >= 0 ? "#" : "NO ", trainingAt, reqs, entries,
+        lg ? legends : "none", Get<uint8_t>(g_base + g_found.modeByte, 0xFF), ticks - *lastTicks,
+        playing - *lastPlaying, secs);
+    *last = nowMs;
+    *lastSum = sum;
+    *lastTicks = ticks;
+    *lastPlaying = playing;
+    *lastAt = nowMs;
+}
+
+DWORD WINAPI HubWorker(void*) {
+    uint64_t last = 0, lastSum = 0, lastAt = 0;
+    uint32_t lastTicks = 0, lastPlaying = 0;
+    bool was = false;
+    for (;;) {
+        const bool on = g_hubOn.load(std::memory_order_relaxed);
+        if (on != was) {
+            was = on;
+            if (on) {
+                last = lastSum = 0;
+                const uint32_t off = RecordOffset();
+                Log("legends bridge: hub probe ON (oni.txt `bridge_hub`, development): reads the world, its "
+                    "record's kinds and the pack requests on each world change and every %llu s, from its own "
+                    "thread; writes nothing, calls nothing (the game object +0x%X, its world record +0x%X%s)",
+                    static_cast<unsigned long long>(kHubEveryMs / 1000), g_found.flowArg, off,
+                    off ? "" : ": NOT known (the flow test's bytes were not checked), the kinds are not read");
+            } else {
+                Log("legends bridge: hub probe off (oni.txt has no `bridge_hub`)");
+            }
+        }
+        if (on && g_found.flowArg) HubLook(GetTickCount64(), &last, &lastSum, &lastTicks, &lastPlaying, &lastAt);
+        Sleep(500);
+    }
+}
+
 }  // namespace
 
+void SetHubProbe(bool on) {
+    g_hubOn.store(on, std::memory_order_relaxed);
+    if (on && g_base && !g_hubWorker.exchange(true)) {
+        if (HANDLE worker = CreateThread(nullptr, 0, HubWorker, nullptr, 0, nullptr)) {
+            CloseHandle(worker);
+        } else {
+            g_hubWorker = false;
+            Log("legends bridge: hub probe: its thread could not start (nothing is read)");
+        }
+    }
+}
+
 void Tick(const Words& words, bool playing, uint64_t nowMs) {
+    NoteGameTick(playing);
     ProbeTick(words.probe && playing, nowMs);
     LoadTick(words, playing, nowMs);
     ReportMoves(words.oniMoves && playing);

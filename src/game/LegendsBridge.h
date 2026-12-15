@@ -464,4 +464,57 @@ inline const char* CategoryPhase(uint64_t maskA, uint64_t maskB, uint64_t bit) {
     return "settled (bit clear in both: what the warp waits for)";
 }
 
+// --- `bridge_hub`: where the game is, for the Legends hub as the VR main menu ----------------
+//
+// docs/LEGENDS-HUB-MENU.md. Find-only: a worker thread reads, on each world change and every
+// 10 s, the world the game object holds and the kinds its world record lists, and says whether a
+// runtime pack request is allowed there by the game's own rule. [static, v1053.9.1110.1020]
+// - The flow test ENSURE makes first (+0x59A9F0) is `add rcx, 0x1E988` (the game object's world
+//   record) then +0x5102F0(record): the record's list (+0x08 the array, +0x10 the count; 0x18 a
+//   row, the kind an int at +0x10) gives the FIRST row whose kind is 1, 3, 14 or 22 (-1: none).
+//   ENSURE asks for packs only when that kind is 3 or 22.
+// - The warp (+0x917411..+0x91743E) uses the same test on the world it goes to and the world it
+//   leaves: both 3 or 22 -> flag bit 0; else bit 9 (FullyUnload). The title's own warp has bit 9
+//   (0x200303), so the title world is very likely not 3 or 22 [guess, medium-high]: no runtime pack
+//   request at the title, by the game's rule. The probe confirms it.
+// - The record's +0x00 is the world's name (a refcounted string: its letters at +4), the same
+//   pointer ENSURE's "registration flag" reads (`mov rax, [+0x1EF0958]; cmp byte [rax+4], 0`:
+//   whether a world is named at all; +0x1EF0958 = the game object +0x1ED1FD0 + 0x1E988).
+// - [game + 0x1E9C8] is the world's name hash (ghost_title 0x0362F519A3D60AEA; MainMenu.h).
+inline constexpr size_t kFlowRecordField = 7;  // kFlowPattern's disp32: the world record (0x1E988)
+inline constexpr uintptr_t kRecName = 0x00, kRecRows = 0x08, kRecCount = 0x10;
+inline constexpr uintptr_t kRowSize = 0x18, kRowKind = 0x10;
+inline constexpr uintptr_t kGameWorldHash = 0x1E9C8;
+inline constexpr uint64_t kTitleWorldHash = 0x0362F519A3D60AEAull;  // NameHash("ghost_title")
+inline constexpr int kMostRows = 32;
+inline constexpr uint64_t kHubEveryMs = 10000;
+
+// +0x5102F0's pick: the first kind of 1, 3, 14 or 22, else -1.
+inline int FirstWorldKind(const int* kinds, int count) {
+    for (int i = 0; i < count; ++i) {
+        const int k = kinds[i];
+        if (k == 1 || k == 3 || k == 14 || k == 22) return k;
+    }
+    return -1;
+}
+
+// ENSURE's rule: a runtime pack request only on a world whose first kind is 3 or 22.
+inline bool PackRequestAllowed(int firstKind) { return firstKind == 3 || firstKind == 22; }
+
+// The world's name hash as a short name the hub cares about.
+inline const char* WorldNameOf(uint64_t hash) {
+    if (hash == kTitleWorldHash) return "ghost_title (the title)";
+    if (hash == NameHash("tsu")) return "tsu (the island: the story, and Legends' lobby with m_lm_menu)";
+    if (hash == NameHash("iki")) return "iki";
+    if (hash == NameHash("raid_a")) return "raid_a (Iyo's raid)";
+    if (hash == ~0ull) return "none (no world)";
+    return nullptr;
+}
+
+// Whether the hub's log is due: at the first look, when the world or the kinds changed, else
+// every kHubEveryMs.
+inline bool HubDue(bool never, bool changed, uint64_t sinceLastMs) {
+    return never || changed || sinceLastMs >= kHubEveryMs;
+}
+
 }  // namespace tsv::legendsbridge
