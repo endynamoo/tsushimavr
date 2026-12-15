@@ -48,8 +48,15 @@
 //   max <level>         the highest level (3; 0..3)
 //   towns <names>       the towns restored: komatsu, azamo (both)
 //   allow_original_save the restore may write the game's own save (else the mod's save only)
-//   free <place>        testing: the book frees a place now (komatsu, azamo or a 0x id)
+//   dev                 the testing words below and the war table's two test rows; without it
+//                       they are ignored (logged once), so they never run in normal play
+//   test_level <place> <n>  testing: the place's level set to n (0..3) now; its visit starts
+//                       again, so the ladder applies at once if the onryō is within `range`
+//   test_won <place>    testing: the place won now (the book frees it: level 0, the restore
+//                       starts); `free <place>` is the same
 //   fortify <place>     testing: one failed attempt on a place now
+//   <place>: komatsu, azamo, a 0x id (the book's), or `nearest` (the book's place nearest the
+//   onryō when the word runs)
 
 #include <algorithm>
 #include <cmath>
@@ -124,8 +131,12 @@ inline int TownByName(const std::string& name) {
 
 // --- fortress_react.txt --------------------------------------------------------------------------
 
+inline constexpr int kNextLevel = -2;  // Test::level: one up, past 3 back to 0 (the war table's row)
+
 struct Test {
-    bool fortify = false;  // else free
+    bool fortify = false;  // one failed attempt (else free, or a level with level >= 0)
+    int level = -1;        // test_level: the level set outright (0..3), or kNextLevel
+    bool nearest = false;  // the place nearest the onryō when it runs (id 0)
     uint64_t id = 0;
     std::string word;      // as written, for the log
 };
@@ -138,6 +149,7 @@ struct Settings {
     bool death = true;
     bool cleared = true;
     bool allowOriginalSave = false;
+    bool dev = false;  // the testing words and the war table's test rows run
     float peopleS = 60.0f;
     float shopsMin = 10.0f;
     bool shopsLoadOnly = false;
@@ -162,8 +174,14 @@ inline std::string Lower(std::string s) {
     return s;
 }
 
-// A place word for `free` / `fortify`: a town's name or a 0x id.
-inline bool PlaceWord(const std::string& w, uint64_t* id) {
+// A place word for the testing words: a town's name, a 0x id, or `nearest` (*id 0, *nearest).
+inline bool PlaceWord(const std::string& w, uint64_t* id, bool* nearest = nullptr) {
+    if (nearest) *nearest = false;
+    if (w == "nearest" && nearest) {
+        *id = 0;
+        *nearest = true;
+        return true;
+    }
     const int t = TownByName(w);
     if (t >= 0) {
         *id = kTowns[t].liberation;
@@ -235,6 +253,8 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             s.death = false;
         } else if (w == "no_cleared") {
             s.cleared = false;
+        } else if (w == "dev") {
+            s.dev = true;
         } else if (w == "allow_original_save") {
             s.allowOriginalSave = true;
         } else if (w == "people") {
@@ -275,16 +295,25 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                 s.towns |= 1u << TownByName(words[i + 1]);
                 ++i;
             }
-        } else if (w == "free" || w == "fortify") {
+        } else if (w == "free" || w == "test_won" || w == "fortify" || w == "test_level") {
             Test t;
             t.fortify = w == "fortify";
-            if (i + 1 < words.size() && PlaceWord(words[i + 1], &t.id)) {
+            const bool level = w == "test_level";
+            double n = -1;
+            if (i + 1 < words.size() && PlaceWord(words[i + 1], &t.id, &t.nearest) &&
+                (!level || (number(i + 2, &n) && n >= 0 && n <= 3))) {
                 t.word = w + " " + words[i + 1];
+                if (level) {
+                    t.level = static_cast<int>(std::lround(n));
+                    t.word += " " + std::to_string(t.level);
+                    ++i;
+                }
                 s.tests.push_back(t);
                 ++i;
             } else {
                 ++unknown;
                 if (i + 1 < words.size()) ++i;  // its place word goes with it
+                if (level && i + 1 < words.size() && number(i + 1, &n)) ++i;  // and its level
             }
         } else {
             ++unknown;
@@ -305,7 +334,7 @@ inline std::string Describe(const Settings& s) {
     std::snprintf(b, sizeof(b),
                   "on%s: restore %s (people after %.0f s, shops %s; towns: %s%s); fortify %s (max %d; grow %d/%d/%d, "
                   "Oni %d/%d, wave %d; range %.0f m, alarm %.0f m, smoke %.0f m, pools +%d within %.0f m); a death "
-                  "%s%s",
+                  "%s%s%s",
                   s.probe ? " (probe: logged only)" : "", s.restore ? "on" : "off (no_restore)", s.peopleS,
                   s.shopsLoadOnly ? "at the next load" : ("at the next load or after " +
                                                            std::to_string(static_cast<int>(s.shopsMin)) + " min").c_str(),
@@ -313,7 +342,8 @@ inline std::string Describe(const Settings& s) {
                   s.fortify ? "on" : "off (no_fortify)", s.maxLevel, s.grow[1], s.grow[2], s.grow[3], s.oni[2],
                   s.oni[3], s.wave, s.rangeM, s.alarmM, s.smokeM, s.poolAdd, s.poolM,
                   s.death ? "fails an attempt" : "fails nothing (no_death)",
-                  s.allowOriginalSave ? "; the game's own save allowed" : "");
+                  s.allowOriginalSave ? "; the game's own save allowed" : "",
+                  s.dev ? "; dev: the testing words and the war table's test rows run" : "");
     return b;
 }
 
@@ -328,13 +358,14 @@ inline bool FailedAttempt(State from, State to) {
 enum class DeathAct : uint8_t { None, Abandon, Fortify };
 
 // A death of the onryō, per place. Being cleared and within `leaveM`: the attempt fails (the
-// book's move, which fortifies). Occupied (or lost), within `clearM` and its alarm up (2+): an
+// book's move, which fortifies). Occupied (or lost), within `clearM` and its alarm up (2+) or
+// Mongols up near the onryō (`fight`; the owner: "a death counts as a failed attempt"): an
 // attempt that never began clearing, failed once per `againMs` at most.
-inline DeathAct DeathVerdict(State s, float distM, float clearM, float leaveM, int alarm, uint64_t lastFortMs,
-                             uint64_t nowMs, uint64_t againMs) {
+inline DeathAct DeathVerdict(State s, float distM, float clearM, float leaveM, int alarm, bool fight,
+                             uint64_t lastFortMs, uint64_t nowMs, uint64_t againMs) {
     if (s == State::Clearing) return distM <= leaveM ? DeathAct::Abandon : DeathAct::None;
     if (s != State::Occupied && s != State::Lost) return DeathAct::None;
-    if (distM > clearM || alarm < 2) return DeathAct::None;
+    if (distM > clearM || (alarm < 2 && !fight)) return DeathAct::None;
     if (lastFortMs && nowMs >= lastFortMs && nowMs - lastFortMs < againMs) return DeathAct::None;
     return DeathAct::Fortify;
 }
@@ -482,6 +513,27 @@ inline int StageAfter(RStep step, int stage) {
         default: return stage;
     }
 }
+
+// --- Testing -----------------------------------------------------------------------------------
+
+// The book's place nearest (x, y) (world cm), or -1; `*distM` its flat distance in metres.
+inline int NearestPlace(const std::vector<Place>& places, float x, float y, float* distM = nullptr) {
+    int best = -1;
+    double bestD2 = 0;
+    for (size_t i = 0; i < places.size(); ++i) {
+        const double dx = static_cast<double>(places[i].x) - x, dy = static_cast<double>(places[i].y) - y;
+        const double d2 = dx * dx + dy * dy;
+        if (best < 0 || d2 < bestD2) {
+            best = static_cast<int>(i);
+            bestD2 = d2;
+        }
+    }
+    if (distM) *distM = best < 0 ? 0.0f : static_cast<float>(std::sqrt(bestD2) / 100.0);
+    return best;
+}
+
+// The war table's "level" test row: the next level up, past 3 back to 0.
+inline int NextTestLevel(int fort) { return fort >= kLevels - 1 ? 0 : std::max(0, fort) + 1; }
 
 // --- The war table -----------------------------------------------------------------------------
 
