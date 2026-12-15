@@ -567,13 +567,14 @@ void TestGraphics() {
                                                                ValueOf(forced, L"DLSSG") == 0);
     // game-fg: the game's frame generation in VR where the mod runs it per eye; DLSS's never.
     const Values perEye = GraphicsValues(p, true, false, VrAa::FsrNative, true);
-    Check("graphics: game-fg, the game's frame generation per eye in VR", ValueOf(perEye, L"FrameGen") == 1 &&
+    // 2026-12-15 (owner): in VR the game's own menu picks frame generation: FrameGen is not written.
+    Check("graphics: game-fg, FrameGen left to the game's menu in VR", ValueOf(perEye, L"FrameGen") == 999 &&
                                                                               ValueOf(perEye, L"DLSSG") == 0 &&
                                                                               ValueOf(perEye, L"VSync") == 0);
     Profile unticked = p;
     unticked.frameGen = false;
-    Check("graphics: game-fg, unticked stays off", ValueOf(GraphicsValues(unticked, true, false, VrAa::FsrNative, true),
-                                                           L"FrameGen") == 0);
+    Check("graphics: game-fg, unticked does not write it either", ValueOf(GraphicsValues(unticked, true, false, VrAa::FsrNative, true),
+                                                           L"FrameGen") == 999);
     const Values flat = GraphicsValues(p, false);
     Check("graphics: but flat, they can be on", ValueOf(flat, L"VSync") == 1 && ValueOf(flat, L"FrameGen") == 1 &&
                                                     ValueOf(flat, L"DLSSG") == 1);

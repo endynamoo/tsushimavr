@@ -2045,7 +2045,9 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrA
     v.push_back({L"AA", p.aa});
     // game-fg: in VR the game's frame generation only where the mod runs it per eye; DLSS's never.
     const bool frameGen = vr ? p.frameGen && gameFgPerEye : p.frameGen;
-    v.push_back({L"FrameGen", frameGen ? 1u : 0u});
+    // 2026-12-15 (owner): in VR, where the mod runs the game's frame generation per eye, the player
+    // picks it in the game's own menu: the launcher does not write FrameGen at all (no box in VR).
+    if (!(vr && gameFgPerEye)) v.push_back({L"FrameGen", frameGen ? 1u : 0u});
     v.push_back({L"DLSSG", !vr && frameGen && p.upscaler == 1 ? 1u : 0u});
     if (vr) {
         v.push_back({L"DynamicResolutionTargetFPS", 0});
@@ -2277,7 +2279,7 @@ inline std::vector<PlannedValue> PlanGraphics(const GraphicsInputs& in) {
             put(name, value, vr ? GraphicsSource::KeptAsSet : GraphicsSource::Original);
         }
     } else {
-        for (const auto& [name, value] : GraphicsValues(in.profile, vr, in.nvidia, VrAa::Keep)) {
+        for (const auto& [name, value] : GraphicsValues(in.profile, vr, in.nvidia, VrAa::Keep, in.gameFgPerEye)) {
             put(name, value, GraphicsSource::Profile);
         }
     }
