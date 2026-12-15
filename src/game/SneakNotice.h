@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "game/Crouch.h"
+
 namespace tsv::feature {
 class Feature;
 }  // namespace tsv::feature
@@ -34,6 +36,14 @@ void PublishCrouch(bool crouched, bool firm, float hips, float speed);
 // the decision takes them on the next image.
 void PostTap();
 int TakeTaps();
+// vr_input.txt crouch_fast (Crouch.h FastAct): the decision's last image for the input thread,
+// and a tap the input already pressed for (`to`: 1 crouch, 0 stand up), taken by the decision on
+// its next image (-1 none). FastPending: one posted and not yet taken (no second fast press).
+void PublishDecision(const crouch::Decision::Snap& snap);
+bool LatestDecision(crouch::Decision::Snap* out, uint64_t* ageMs);
+void PostFastTap(int to);
+int TakeFastTap();
+bool FastPending();
 // The decision's press for the input thread (Crouch.h Act as int: 1 crouch, 2 stand up; 0 none).
 void RequestPress(int act);
 int TakePress();

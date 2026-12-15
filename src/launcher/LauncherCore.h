@@ -691,7 +691,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The VR controllers go into the game's own pad object, no virtual gamepad and no driver
         // (the default from 2026-12-15): `vigem` (or `vigem on`) asks for the legacy virtual pad
         // through ViGEmBus instead, `vigem off` or no word keeps the game's own pad; `direct` (the
-        // old word, now the default anyway), `ignore_blocked` (xr/PadInject.h, xr/InputPath.h,
+        // old word, now the default anyway), `ignore_blocked`, `raw_sticks` (xr/PadInject.h, xr/InputPath.h,
         // docs/OPENXR-ONLY.md "Re-audit 2026-12-15"); and the moves
         // asked of the game by key, on with no word: `horse_call_direct`, `heal_direct`,
         // `assassinate_direct`, `mount_direct` on|off (game/DirectAsk.h, docs/OPENXR-ONLY.md step 3), and the
@@ -699,7 +699,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // `execution_direct`, `end_suffering_direct`, `mushin_x_direct`, `heavy_direct` (step 4);
         // the game's block and parry: `block_direct` (step 5, game/DirectBlock.h); the crouch
         // asked of the game's own toggle: `crouch_direct` (step 1, xr/PadInject.h CrouchAsk); the
-        // intent layer (step 6, xr/Intents.h): `intents`, `input_edges`, `crouch_putaway`.
+        // intent layer (step 6, xr/Intents.h): `intents`, `input_edges`, `crouch_putaway`,
+        // `xy_keep`, `crouch_fast`, `focus_on_input`.
         L"vr_input.txt",
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.

@@ -208,4 +208,27 @@ private:
     bool stalled_ = false;
 };
 
+// The game's window brought to the front on controller input (vr_input.txt focus_on_input; the
+// owner, 2026-12-15 11:27: "The game should take focus when XR input is sent if it's not in focus;
+// otherwise it causes a back and forth between the game auto-pausing and the user unpausing").
+// Only on a real OpenXR edge (a press, a stick pushed past half), never without one (the headset
+// off, the player at the desktop), and at most once per kFocusEveryMs.
+inline constexpr uint64_t kFocusEveryMs = 2000;
+
+class FocusAsk {
+public:
+    // `input`: a controller edge this update; `foreground`: the game's window has the focus.
+    bool Due(uint64_t now, bool enabled, bool input, bool foreground) {
+        if (!enabled || !input || foreground) return false;
+        if (tried_ && now - last_ < kFocusEveryMs) return false;
+        tried_ = true;
+        last_ = now;
+        return true;
+    }
+
+private:
+    bool tried_ = false;
+    uint64_t last_ = 0;
+};
+
 }  // namespace tsv::inputpath

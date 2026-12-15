@@ -76,6 +76,7 @@ struct Sim {
             if (o.act == Act::Stand) ++standPresses;
             if (o.note != Note::None) last = o.note;
             in.taps = 0;
+            in.fastTo = -1;
             in.button = false;
             in.crouchButton = false;
         }
@@ -532,8 +533,107 @@ void TestPresser() {
 
 }  // namespace
 
+// 2026-12-15 11:22:11 to 13 (the owner: "crouch works but needs more polish to be more
+// responsive"): a tap held for the katana's put-away, a second tap 1.3 s later while nothing had
+// shown yet. The second is the same ask: the crouch is pressed once the put-away is done.
+void TestHeldTap() {
+    Sim s;
+    s.in.read = 0;
+    s.Step(0.5f);
+    s.in.block = Block::Sheathing;
+    s.Tap();
+    Check("held: a tap during the put-away presses nothing yet", s.presses() == 0 && s.d.want());
+    s.Step(1.3f);
+    s.Tap();
+    Check("held: the second tap is the same ask (still wanted)", s.last == Note::TapHeld && s.d.want());
+    s.Step(0.4f);
+    s.in.block = Block::None;  // the game's katana put away
+    s.Step(kDt);
+    Check("held: crouch pressed once the put-away is done", s.crouchPresses == 1 && s.standPresses == 0);
+    s.in.read = 1;
+    s.Step(0.5f);
+    s.Tap();
+    Check("held: after it took, a tap stands up as ever", s.standPresses == 1 && !s.d.want());
+    // A tap with nothing held flips, as before (no absorption without a block).
+    Sim f;
+    f.in.read = 0;
+    f.Step(0.5f);
+    f.in.block = Block::Sheathing;
+    f.Tap();
+    f.in.block = Block::None;
+    f.Step(kDt);
+    Check("held: the hold ends with the press", f.crouchPresses == 1);
+    f.in.block = Block::Sheathing;
+    f.Step(0.1f);
+    f.Tap();  // the press is not held any more: a flip
+    Check("held: a tap after the press flips", !f.d.want());
+}
+
+// vr_input.txt crouch_fast: the pad's thread presses from the decision's last image (FastAct),
+// the decision takes it as its own press (In::fastTo).
+void TestFast() {
+    Sim s;
+    s.in.read = 0;
+    s.Step(0.5f);
+    Decision::Snap snap = s.d.Snapshot();
+    Check("fast: standing and plain: a tap crouches at once", FastAct(snap, 20) == Act::Crouch);
+    Check("fast: an image too old: the decision's", FastAct(snap, kFastAgeMs + 1) == Act::None);
+    s.in.fastTo = 1;
+    s.Step(kDt);
+    Check("fast: the decision takes the pad's press, presses nothing itself",
+          s.presses() == 0 && s.d.want() && s.d.belief() == 1 && s.d.verifying() &&
+              s.last == Note::TapFast);
+    s.in.read = 1;  // the movement set reads crouched on the next image
+    s.Step(kDt);
+    Check("fast: the press took", s.last == Note::Held && !s.d.verifying() && s.d.belief() == 1);
+    s.Step(0.5f);
+    Check("fast: nothing more pressed", s.presses() == 0);
+    snap = s.d.Snapshot();
+    Check("fast: crouched and plain: a tap stands up at once", FastAct(snap, 10) == Act::Stand);
+    s.in.fastTo = 0;
+    s.Step(kDt);
+    s.in.read = 0;
+    s.Step(1.0f);
+    Check("fast: stood up, nothing pressed by the decision", s.presses() == 0 && !s.d.want() &&
+                                                                 s.d.belief() == 0);
+    // Not plain: a young press, a block, the cooldown, a held tap, the belief not known.
+    Sim y;
+    y.in.read = 0;
+    y.Step(0.5f);
+    y.Tap();
+    Check("fast: a press still unseen: not fast", FastAct(y.d.Snapshot(), 10) == Act::None);
+    Sim b;
+    b.in.read = 0;
+    b.in.block = Block::Sheathing;
+    b.Step(0.5f);
+    Check("fast: a block: not fast", FastAct(b.d.Snapshot(), 10) == Act::None);
+    Sim n;
+    n.Step(kDt);
+    Check("fast: the game's crouch not known: not fast", FastAct(n.d.Snapshot(), 10) == Act::None);
+    // A fast press that did not take: the reading puts the belief back, then the decision presses.
+    Sim m;
+    m.in.read = 0;
+    m.Step(0.5f);
+    m.in.fastTo = 1;
+    m.Step(kDt);
+    m.Step(1.0f);
+    Check("fast: a press that did not take: the decision presses again", m.crouchPresses == 1);
+}
+
+void TestTapGate() {
+    TapGate g;
+    Check("debounce: the first tap", g.Allow(1000));
+    Check("debounce: 100 ms later is the same tap", !g.Allow(1100));
+    Check("debounce: 149 ms after the last taken still the same", !g.Allow(1149));
+    Check("debounce: 150 ms after: a new tap", g.Allow(1150));
+    Check("debounce: and another 400 ms later", g.Allow(1550));
+}
+
 int main() {
     TestBody();
+    TestHeldTap();
+    TestFast();
+    TestTapGate();
     TestTap();
     TestBodyDecision();
     TestBlocks();

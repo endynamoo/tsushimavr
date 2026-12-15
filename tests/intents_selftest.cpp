@@ -310,7 +310,18 @@ void TestCrouchEndToEnd() {
 
 }  // namespace
 
+void TestNewWords() {
+    const in::Settings none = in::Parse("");
+    Check("words: xy_keep, crouch_fast, focus_on_input default on",
+          none.xyKeep && none.crouchFast && none.focusOnInput);
+    const in::Settings off = in::Parse("xy_keep off\ncrouch_fast 0\nFOCUS_ON_INPUT false\n");
+    Check("words: each can be turned off", !off.xyKeep && !off.crouchFast && !off.focusOnInput &&
+                                              off.intents && off.putAway);
+    Check("words: they count in equality", none != off && off == in::Parse("xy_keep off crouch_fast off focus_on_input off"));
+}
+
 int main() {
+    TestNewWords();
     TestParse();
     TestTracker();
     TestRawEdges();

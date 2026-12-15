@@ -297,6 +297,42 @@ inline uint8_t CurveByte(const float c[4], float v) {
     return static_cast<uint8_t>(static_cast<int>(f));
 }
 
+// The game's XInput pad (the ViGEm path's) shapes each stick before the curve above: a radial
+// dead zone of XInput's standard size (left 7849, right 8689 of 32767), rescaled so the edge of
+// the dead zone is 0 and full is 1, each axis then clamped to -1..1 (static read of the build
+// v1053.9.1110.1020: +0x497890, the left stick at +0x497A06 with 1/24918 = 4.0132e-5, the right
+// at +0x4978C5 with 1/24078 = 4.1532e-5; the dead zones at the pad's +0xE4 and +0xE8). The mod's
+// sticks go straight to the curve in PadInject (they never pass that pad), so without this a
+// small push walked the samurai that ViGEm kept still, and a half push ran sooner (the owner,
+// 2026-12-15: "movement works ... but needs polish"). XInputStick gives PadInject the same.
+inline constexpr int kXInputLeftDeadzone = 7849;
+inline constexpr int kXInputRightDeadzone = 8689;
+
+struct StickAxes {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+inline StickAxes XInputStick(float x, float y, int deadzone) {
+    auto raw = [](float v) {  // as the virtual pad sent it (ViGEmGamepad.cpp Axis)
+        if (!std::isfinite(v)) v = 0.0f;
+        if (v > 1.0f) v = 1.0f;
+        if (v < -1.0f) v = -1.0f;
+        return static_cast<float>(static_cast<int>(v * 32767.0f));
+    };
+    const float sx = raw(x), sy = raw(y);
+    const float m2 = sx * sx + sy * sy;
+    const float dz = static_cast<float>(deadzone);
+    StickAxes out;
+    if (m2 <= dz * dz) return out;
+    const float scale = 1.0f / (32767.0f - dz);
+    const float m = std::sqrt(m2);
+    auto clamp = [](float v) { return v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v; };
+    out.x = clamp((sx - sx / m * dz) * scale);
+    out.y = clamp((sy - sy / m * dz) * scale);
+    return out;
+}
+
 struct StickBytes {
     uint8_t x = 127;
     uint8_t y = 127;
@@ -355,6 +391,7 @@ struct Settings {
                                  // default anyway (kept so old files read the same)
     bool vigem = false;          // `vigem` (or `vigem on`): the virtual pad, legacy (inputpath)
     bool ignoreBlocked = false;  // `ignore_blocked`: inject even while NxInput says blocked
+    bool rawSticks = false;      // `raw_sticks`: the sticks as read, without XInput's dead zone
 };
 
 inline Settings ParseSettings(bool exists, const std::string& text) {
@@ -364,6 +401,7 @@ inline Settings ParseSettings(bool exists, const std::string& text) {
     auto take = [&] {
         if (word == "direct") s.direct = true;
         if (word == "ignore_blocked") s.ignoreBlocked = true;
+        if (word == "raw_sticks") s.rawSticks = true;
         word.clear();
     };
     for (char c : text) {

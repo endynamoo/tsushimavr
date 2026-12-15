@@ -13135,6 +13135,7 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     crouch::In in;
     in.dt = dt;
     in.body = settings.body && bodyDown;
+    in.fastTo = sneak::TakeFastTap();  // a tap the pad's thread pressed at once (crouch_fast)
     in.taps = sneak::TakeTaps();
     in.read = read;
     in.block = block;
@@ -13146,6 +13147,7 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     const bool wantWas = decision.want();
     const int beliefWas = decision.belief();
     const crouch::Out out = decision.Update(in);
+    sneak::PublishDecision(decision.Snapshot());  // for the pad thread's fast tap (crouch_fast)
     const auto beliefName = [](int b) {
         return b == 1 ? "crouched" : b == 0 ? "standing" : "not known";
     };
@@ -13172,6 +13174,9 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
         using xr::intents::Result;
         if (out.note == crouch::Note::TapRefused) {
             il::End(Intent::Crouch, Result::Refused, crouch::BlockName(block));
+        } else if (out.note == crouch::Note::TapHeld) {
+            il::Step(Intent::Crouch, "a tap while the last one still waits (held): the same "
+                                     "crouch, still wanted, pressed when the block ends");
         } else if (out.note == crouch::Note::TapCrouch || out.note == crouch::Note::TapStand ||
                    out.note == crouch::Note::TapStandBody) {
             il::Step(Intent::Crouch, out.note == crouch::Note::TapCrouch ? "the decision: crouch"

@@ -3882,6 +3882,114 @@ void TestPad() {
         buttons.Update(sword, &pad, now += 14);
         Check("pad: no katana owned, the D-pad still reaches the game", pad.dpadRight);
     }
+    {
+        // vr_input.txt xy_keep (the owner, 2026-12-15: "X attack and Y attack are coming through
+        // when they shouldn't"): in play the player's X never reaches the game, drawn or stored,
+        // single or twice; Y only with a prompt shown, riding, or (the prompt not readable) twice.
+        for (const bool stored : {false, true}) {
+            SwordButtons buttons;
+            SwordState sword;
+            sword.known = true;
+            sword.stored = stored;
+            sword.xyKeep = sword.inPlay = sword.promptKnown = true;
+            uint64_t now = 10000;
+            bool anyX = false, anyY = false;
+            for (int i = 0; i < 6; ++i) {
+                Pad pad;
+                pad.x = pad.y = (i % 2) == 0;
+                buttons.Update(sword, &pad, now += 60);
+                anyX = anyX || pad.x;
+                anyY = anyY || pad.y;
+            }
+            Check(stored ? "xy_keep: stored, X never, mashed or twice"
+                         : "xy_keep: drawn, X never (the light attack)", !anyX);
+            Check(stored ? "xy_keep: stored, no prompt: Y never" : "xy_keep: drawn, no prompt: Y never",
+                  !anyY && !buttons.TakeDoublePress());
+            Check("xy_keep: the reason", buttons.Kept(0) == tsv::xr::FaceKept::Attack &&
+                                             buttons.Kept(1) == tsv::xr::FaceKept::NoPrompt);
+        }
+        {
+            // A prompt shown: Y goes, and stays down while held though the prompt moves on.
+            SwordButtons buttons;
+            SwordState sword;
+            sword.known = sword.stored = true;
+            sword.xyKeep = sword.inPlay = sword.promptKnown = sword.promptUp = true;
+            Pad pad;
+            pad.y = true;
+            buttons.Update(sword, &pad, 10000);
+            Check("xy_keep: Y takes a shown prompt", pad.y && buttons.Kept(1) == tsv::xr::FaceKept::None);
+            sword.promptUp = false;  // the game's interact begins: no longer "current"
+            pad = Pad();
+            pad.y = true;
+            buttons.Update(sword, &pad, 10500);
+            Check("xy_keep: a held prompt stays held", pad.y);
+            pad = Pad();
+            buttons.Update(sword, &pad, 10600);
+            pad.y = true;
+            buttons.Update(sword, &pad, 12000);
+            Check("xy_keep: the next Y with no prompt is kept", !pad.y);
+        }
+        {
+            SwordButtons buttons;
+            SwordState sword;
+            sword.known = sword.stored = true;
+            sword.xyKeep = sword.inPlay = sword.promptKnown = true;
+            sword.riding = true;
+            Pad pad;
+            pad.y = true;
+            pad.x = true;
+            buttons.Update(sword, &pad, 10000);
+            Check("xy_keep: riding, Y dismounts, X still kept", pad.y && !pad.x);
+        }
+        {
+            // The prompt not readable: Y's double press is the way, X stays kept.
+            SwordButtons buttons;
+            SwordState sword;
+            sword.known = sword.stored = true;
+            sword.xyKeep = sword.inPlay = true;
+            Pad pad;
+            pad.y = true;
+            buttons.Update(sword, &pad, 10000);
+            const bool first = pad.y;
+            pad = Pad();
+            buttons.Update(sword, &pad, 10050);
+            pad.y = true;
+            buttons.Update(sword, &pad, 10150);
+            Check("xy_keep: no prompt reading: Y only twice", !first && pad.y && buttons.TakeDoublePress());
+        }
+        {
+            // Not in play (a menu, a scene): the old rules; the mod's draw with X still presses.
+            SwordButtons buttons;
+            SwordState sword;
+            sword.known = true;
+            sword.xyKeep = true;
+            sword.inPlay = false;
+            Pad pad;
+            pad.x = true;
+            buttons.Update(sword, &pad, 10000);
+            Check("xy_keep: not in play, drawn: X as before", pad.x);
+            SwordButtons draws;
+            SwordState drawing;
+            drawing.known = drawing.stored = drawing.draw = true;
+            drawing.drawWith = tsv::xr::DrawButton::X;
+            drawing.xyKeep = drawing.inPlay = true;
+            Pad none;
+            draws.Update(drawing, &none, 10000);
+            Check("xy_keep: the mod's own draw with X still presses it", none.x);
+            SwordButtons off;
+            SwordState old;
+            old.known = old.stored = true;
+            old.inPlay = true;  // xy_keep off: the old double press
+            Pad p;
+            p.x = true;
+            off.Update(old, &p, 10000);
+            p = Pad();
+            off.Update(old, &p, 10050);
+            p.x = true;
+            off.Update(old, &p, 10150);
+            Check("xy_keep off: the old double press", p.x);
+        }
+    }
     // The D-pad from the right stick click: no snap turn eats the gesture's right stick.
     using tsv::xr::Dpad;
     using tsv::xr::StickShift;

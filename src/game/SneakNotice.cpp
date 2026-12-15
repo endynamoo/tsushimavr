@@ -1,4 +1,6 @@
 #include "game/SneakNotice.h"
+
+#include <mutex>
 #include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
@@ -234,6 +236,31 @@ namespace {
 std::atomic<int> g_taps{0};
 std::atomic<int> g_press{0};
 }  // namespace
+
+namespace {
+std::mutex g_snapLock;
+crouch::Decision::Snap g_snap;  // g_snapLock
+uint64_t g_snapMs = 0;          // g_snapLock
+std::atomic<int> g_fastTo{-1};
+}  // namespace
+
+void PublishDecision(const crouch::Decision::Snap& snap) {
+    std::lock_guard lock(g_snapLock);
+    g_snap = snap;
+    g_snapMs = GetTickCount64();
+}
+
+bool LatestDecision(crouch::Decision::Snap* out, uint64_t* ageMs) {
+    std::lock_guard lock(g_snapLock);
+    if (g_snapMs == 0) return false;
+    *out = g_snap;
+    *ageMs = GetTickCount64() - g_snapMs;
+    return true;
+}
+
+void PostFastTap(int to) { g_fastTo.store(to, std::memory_order_release); }
+int TakeFastTap() { return g_fastTo.exchange(-1, std::memory_order_acq_rel); }
+bool FastPending() { return g_fastTo.load(std::memory_order_acquire) >= 0; }
 
 void PostTap() { g_taps.fetch_add(1, std::memory_order_relaxed); }
 int TakeTaps() { return g_taps.exchange(0, std::memory_order_relaxed); }
