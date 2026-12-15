@@ -31,7 +31,9 @@
 // after the hands left it (neutral or another sign). A sign passed on the way to the next one
 // (one hand going on the same way, no neutral between) is replaced by it, so tipping slowly
 // through 45 to 90 is one sign. Up to kMaxSigns signs make a chain; `timeout` s with no new one
-// clears it (a fizzle). A chain that is a spell and that no longer spell starts with casts at
+// clears it (a fizzle). Once the chain is the start of a longer spell, a sign that goes on with
+// no spell is passed over, not added (PassedOver, 2026-12-15: a hand caught between two signs).
+// A chain that is a spell and that no longer spell starts with casts at
 // once (auto-cast, unless "noautocast"); otherwise it casts when both triggers are let go with
 // an exact match, and fizzles if it matches nothing. A cast ends the stance.
 //
@@ -164,14 +166,41 @@ inline std::string Lines(const std::string& text) {
     return out;
 }
 
+// The `spell` lines of Lines(text) (`spells` true) or every other line (false), in order.
+inline std::string SpellLines(const std::string& lines, bool spells) {
+    std::string out;
+    size_t at = 0;
+    while (at < lines.size()) {
+        size_t end = lines.find('\n', at);
+        if (end == std::string::npos) end = lines.size();
+        const std::string line = lines.substr(at, end - at);
+        at = end + 1;
+        const bool spell = line.compare(0, 6, "spell ") == 0 || line.compare(0, 6, "spell\t") == 0;
+        if (spell == spells) out += line + "\n";
+    }
+    return out;
+}
+
 // hand_signs.txt's text as it is read: a table the mod shipped before is read as the beta's.
+// A beta table with its spells as shipped but its settings tuned by the player (hold, menutap,
+// tolerance, probe...; the owner's of 2026-12-11 had menutap 0.2, so it never got the secret
+// jutsu of 2026-12-14) keeps those settings and gets today's spells (2026-12-15).
 inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     const std::string lines = Lines(text);
     const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
                      lines == Lines(kBetaFive) || lines == Lines(kBetaSix) ||
                      lines == Lines(kBetaSeven);
     if (migrated) *migrated = old;
-    return old ? std::string(kBetaTable) : text;
+    if (old) return std::string(kBetaTable);
+    const std::string spells = SpellLines(lines, true);
+    const std::string now = SpellLines(Lines(kBetaTable), true);
+    if (spells.empty() || spells == now) return text;
+    for (const char* before : {kBetaFour, kBetaFive, kBetaSix, kBetaSeven}) {
+        if (spells != SpellLines(Lines(before), true)) continue;
+        if (migrated) *migrated = true;
+        return SpellLines(lines, false) + now;
+    }
+    return text;
 }
 
 // --- A sign -------------------------------------------------------------------------------
@@ -524,6 +553,53 @@ inline bool LongerStarts(const Config& config, const std::vector<Sign>& signs) {
     return false;
 }
 
+// Some spell is `signs` or starts with them.
+inline bool AnyStarts(const Config& config, const std::vector<Sign>& signs) {
+    return SpellOf(config, signs) >= 0 || LongerStarts(config, signs);
+}
+
+// The chain locked (2026-12-15): `chain` is the start of a longer spell (two signs or more made
+// so far count; one made counts too) and `sign` does not go on with any spell that starts so.
+// Such a sign is a hand caught on its way between two signs (from L+90R-90 to L-90R+90 each
+// hand sweeps 180 degrees, and a hand that arrives first makes R-90 or L+90 for a moment): it
+// is passed over, not added, so the chain is not spoiled.
+inline bool PassedOver(const Config& config, const std::vector<Sign>& chain, const Sign& sign) {
+    if (chain.empty() || !LongerStarts(config, chain)) return false;
+    std::vector<Sign> next = chain;
+    next.push_back(sign);
+    return !AnyStarts(config, next);
+}
+
+// The longest spell `chain` is the start of (or is), for the log: its index, else -1.
+inline int Toward(const Config& config, const std::vector<Sign>& chain) {
+    int best = -1;
+    size_t most = 0;
+    for (size_t i = 0; i < config.spells.size(); ++i) {
+        const std::vector<Sign>& s = config.spells[i].signs;
+        if (s.size() < chain.size() || chain.empty()) continue;
+        bool same = true;
+        for (size_t k = 0; k < chain.size() && same; ++k) same = s[k] == chain[k];
+        if (same && s.size() > most) {
+            most = s.size();
+            best = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+// How well a hand's tip matches `want` (+1 out, -1 in), 0..1: 1 at 90 degrees to that side with
+// no forward part, 0 at the tolerance's edge or the wrong side (the dev log's match score).
+inline float TipScore(float fwd, float sideDeg, int hand, int want) {
+    if (!std::isfinite(fwd) || !std::isfinite(sideDeg) || want == 0) return 0.0f;
+    const bool toRight = sideDeg > 0.0f;
+    const int dir = (hand == 0) == toRight ? -1 : 1;
+    if (dir != want) return 0.0f;
+    const float side = 1.0f - std::fabs(std::fabs(sideDeg) - 90.0f) / kTipTolerance;
+    const float ahead = 1.0f - std::fabs(fwd) / kTipPurity;
+    const float s = std::fmin(side, ahead);
+    return s > 0.0f ? s : 0.0f;
+}
+
 // --- The angles ---------------------------------------------------------------------------
 
 // Quaternions as x, y, z, w (OpenXR's order).
@@ -749,6 +825,15 @@ struct Output {
                               // axes, y is the swing off x and z is 0)
     float stanceS = 0.0f;     // then: how long the stance lasted
     bool menuTap = false;     // then: `menutap`: a grip let go soon enough: open the VR menu
+    // A sign passed over now (PassedOver: the chain is locked on a longer spell).
+    bool passedOver = false;
+    Sign passed;
+    // A tip wanted next (NextTip): +1 out, -1 in, else 0; then each hand's measure and match.
+    int tipWant = 0;
+    float tipSide[2] = {};    // degrees, + to the player's right
+    float tipFwd[2] = {};     // degrees, + forward
+    float tipScore[2] = {};   // TipScore, 0..1
+    float tipHeld = 0.0f;     // both there this long (s)
 };
 
 // The hands' shape as the clap's, but without the buttons: together, side by side, at the
@@ -911,12 +996,19 @@ private:
         // The tip: both hands tipped out (or in), held `hold` s.
         if (want != 0 && tracked) {
             int got[2] = {0, 0};
+            out->tipWant = want;
             for (int side = 0; side < 2; ++side) {
                 float fwd = 0.0f, sd = 0.0f;
-                if (WorldTip(base_[side], in.turn[side], forward_, right_, &fwd, &sd)) got[side] = TipOf(fwd, sd, side);
+                if (WorldTip(base_[side], in.turn[side], forward_, right_, &fwd, &sd)) {
+                    got[side] = TipOf(fwd, sd, side);
+                    out->tipSide[side] = sd;
+                    out->tipFwd[side] = fwd;
+                    out->tipScore[side] = TipScore(fwd, sd, side, want);
+                }
             }
             const bool there = got[0] == want && got[1] == want;
             tipFor_ = there ? tipFor_ + dt : 0.0f;
+            out->tipHeld = tipFor_;
             if (got[0] != 0 || got[1] != 0) sinceSign_ = 0.0f;
             if (there && tipFor_ >= config_.hold) {
                 Sign s;
@@ -1025,6 +1117,32 @@ private:
         else if (released) triggersWere_ = false;
     }
 
+    // `sign` replaces the chain's last (passed on the way): one hand went on the same way from
+    // the last sign, no neutral between.
+    bool WouldReplace(const Sign& sign) const {
+        if (sign.Tip() || lastAccepted_.Tip() || neutralSince_ || chain_.empty() ||
+            !(chain_.back() == lastAccepted_)) {
+            return false;
+        }
+        const int half = static_cast<int>(180.0f / config_.step + 0.5f);
+        auto further = [half](int a, int b) {  // b is a went on the same way
+            return a != 0 && b != 0 && (a > 0) == (b > 0) && std::abs(b) > std::abs(a) &&
+                   std::abs(b) <= half;
+        };
+        // Exactly one of the six angles changed, and it went on the same way.
+        const Sign& last = lastAccepted_;
+        const int was[6] = {last.l, last.r, last.ly, last.lz, last.ry, last.rz};
+        const int is[6] = {sign.l, sign.r, sign.ly, sign.lz, sign.ry, sign.rz};
+        int changed = -1, count = 0;
+        for (int i = 0; i < 6; ++i) {
+            if (was[i] != is[i]) {
+                changed = i;
+                ++count;
+            }
+        }
+        return count == 1 && further(was[changed], is[changed]);
+    }
+
     void Peak(int side, int axis, float degrees) {
         const float a = std::fabs(degrees);
         if (std::isfinite(a) && a > peak_[side][axis]) peak_[side][axis] = a;
@@ -1034,6 +1152,13 @@ private:
         signMade_ = true;
         armed_ = false;
         sinceSign_ = 0.0f;
+        if (!WouldReplace(sign) && PassedOver(config_, chain_, sign)) {
+            // Locked on a longer spell (PassedOver): this sign is not added, and the chain's
+            // timeout goes on from its last real sign.
+            out->passedOver = true;
+            out->passed = sign;
+            return;
+        }
         sinceAccept_ = 0.0f;
         // The hand that moved, from the last sign (or neutral).
         const Sign from = neutralSince_ ? Sign() : lastAccepted_;
@@ -1042,27 +1167,7 @@ private:
         out->acceptHand = sign.Tip() || (movedL && movedR) ? 2 : movedL ? 0 : 1;
         // Passed on the way: one hand went on the same way from the last sign, no neutral
         // between; the last sign is replaced.
-        bool replace = false;
-        if (!sign.Tip() && !lastAccepted_.Tip() && !neutralSince_ && !chain_.empty() &&
-            chain_.back() == lastAccepted_) {
-            const int half = static_cast<int>(180.0f / config_.step + 0.5f);
-            auto further = [half](int a, int b) {  // b is a went on the same way
-                return a != 0 && b != 0 && (a > 0) == (b > 0) && std::abs(b) > std::abs(a) &&
-                       std::abs(b) <= half;
-            };
-            // Exactly one of the six angles changed, and it went on the same way.
-            const Sign& last = lastAccepted_;
-            const int was[6] = {last.l, last.r, last.ly, last.lz, last.ry, last.rz};
-            const int is[6] = {sign.l, sign.r, sign.ly, sign.lz, sign.ry, sign.rz};
-            int changed = -1, count = 0;
-            for (int i = 0; i < 6; ++i) {
-                if (was[i] != is[i]) {
-                    changed = i;
-                    ++count;
-                }
-            }
-            replace = count == 1 && further(was[changed], is[changed]);
-        }
+        const bool replace = WouldReplace(sign);
         lastAccepted_ = sign;
         // After a tip the hands' angles start afresh: the next angle sign is armed.
         neutralSince_ = sign.Tip();

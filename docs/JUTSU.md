@@ -531,6 +531,26 @@ selftested on the shipped table).
 `kanashibari.txt` (shipped empty, the defaults): `reach <m>`, `ring <m>`, `pull <s>`, `most <n>`,
 `leave <m>`, `pose <s>`, `freeze no`, `parry no`, `sky none`, `sky strength <0..1>`, `off`.
 
+**Fixes of 2026-12-15 (before its first headset test).**
+- *It could not be cast on a tuned install.* `hand_signs.txt` was migrated to the new table only when it
+  matched an older shipped table exactly; the owner's had `menutap 0.2`, so it kept seven spells and the
+  sign did nothing (`hand signs: no spell chain collides with another (7 spells; ...`). Now a shipped
+  table whose spells are as shipped but whose settings were tuned gets today's spells and keeps its
+  settings (`HandSigns.h` Migrated; a table with the player's own spells is still left alone).
+- *The chain is locked on a longer spell.* Between `L+90R-90` and `L-90R+90` each hand sweeps 180°; a hand
+  that arrives first makes `R-90` or `L+90` for a moment, which was added to the chain and spoiled it.
+  Once the chain is the start of a longer spell, a sign that goes on with no spell is passed over
+  (`HandSigns.h` PassedOver; `hand signs: <sign> passed over ...`). A single sign is never locked: Kemuri
+  and the rest cast as before.
+- *Never stuck.* The statue's pose writes stop by themselves when the camera update is over 0.5 s old
+  (a load screen, a pause), and the first update after 2 s without one, or 0.5 s without the onryō,
+  closes the realm and lets everyone go (`Kanashibari.h` PoseFresh, Stale, `Close::Lost`). Death, downs,
+  cutscenes, menus and loads closed it before. Mushin does not close it (kills inside pay Ki; Mushin's
+  own drain closes it when Ki runs out).
+- *Dev lines (with `probe`):* after each sign `hand signs: chain N of <spell>'s M; next: <sign>`, and while
+  a tip is wanted, 10 a second, `hand signs tip: want out; left side .. fwd .. match 0..1, right ...; both
+  held .. of .. s` (`HandSigns.h` TipScore: 1 at 90° to the side with no forward part).
+
 **Not built yet:** falling ash as particles of its own (only the weather's particles are tinted), the eye
 joints aimed by the mod (the game's head turn is relied on), and a ring of fog drawn at the ring itself
 (the haze is thickened everywhere).

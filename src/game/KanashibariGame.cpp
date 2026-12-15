@@ -43,6 +43,9 @@ std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_askOpen{false};
 std::atomic<bool> g_askClose{false};
 std::atomic<bool> g_open{false};  // open, or its opening asked
+std::atomic<uint64_t> g_stepAt{0};  // the camera update's last run while the realm is open (PoseFresh)
+uint64_t g_lastStep = 0;            // the camera update's last run (Stale)
+uint64_t g_jinSeenAt = 0;           // the onryo last found by the camera update
 
 // The realm (the camera update's; g_lock for the readers on other threads).
 struct Bound {
@@ -277,6 +280,7 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     g_openedAt = now;
     g_lastStatus = now;
     g_jinAt = jin;
+    g_jinSeenAt = now;
     g_kills = 0;
     g_kiPaid = 0.0f;
     g_cut.store(false, std::memory_order_relaxed);
@@ -446,6 +450,9 @@ void AskClose() {
 }
 
 void GameStep(uintptr_t jin, bool dead, uint64_t now) {
+    const bool stale = Stale(g_lastStep, now);
+    const uint64_t gap = g_lastStep && now > g_lastStep ? now - g_lastStep : 0;
+    g_lastStep = now;
     if (g_askOpen.exchange(false, std::memory_order_acquire)) {
         if (!g_realm) {
             Settings s;
@@ -462,9 +469,19 @@ void GameStep(uintptr_t jin, bool dead, uint64_t now) {
     }
     if (!g_realm) {
         g_askClose.store(false, std::memory_order_relaxed);
+        g_stepAt.store(0, std::memory_order_relaxed);
         return;
     }
+    g_stepAt.store(now, std::memory_order_relaxed);
     Watch w;
+    // The onryo not found for kPoseFreshMs (one frame's miss is not a load), or no update for kStaleMs.
+    if (jin) g_jinSeenAt = now;
+    const bool noJin = !jin && g_jinSeenAt && now - g_jinSeenAt > kPoseFreshMs;
+    w.lost = noJin || stale;
+    if (w.lost) {
+        Log("%s: %s while the realm is open (%llu ms since the last update)", kName,
+            noJin ? "the onryo is not found" : "the camera update stopped", static_cast<unsigned long long>(gap));
+    }
     w.sign = g_askClose.exchange(false, std::memory_order_acquire);
     w.off = !Enabled();
     w.down = dead;
@@ -525,6 +542,8 @@ void OnBlend(uint8_t* set, bool cutscene) {
 
 void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output) {
     if (g_posing.load(std::memory_order_relaxed) <= 0 || !joints || !output) return;
+    // The camera update stopped (a load, a pause): no statue is kept (PoseFresh).
+    if (!PoseFresh(g_stepAt.load(std::memory_order_relaxed), GetTickCount64())) return;
     for (PoseSlot& s : g_pose) {
         if (s.output.load(std::memory_order_acquire) != output) continue;
         std::lock_guard guard(s.lock);

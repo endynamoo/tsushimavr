@@ -31,7 +31,8 @@
 //   living are let go with a stagger (the game's Stun reaction). Ibuki inside refills Ki: it stays
 //   open longer.
 // - It also closes: the sign again, every bound enemy dead or gone, the onryō down, a cutscene, a
-//   menu or a load, or the onryō `leave` (30 m) from the ring's middle.
+//   menu or a load, or the onryō `leave` (30 m) from the ring's middle. And (2026-12-15) when the
+//   camera update stops (Stale, PoseFresh): no enemy stays a statue through a load or a pause.
 // - The look: the sky deep red, the haze thick and red (the wall of fog round the ring), drained
 //   colours, weather particles ash grey (ShuraLook, written into the game's blended environment as
 //   legends_world's red is, after it and after Genjutsu's black sky).
@@ -308,7 +309,7 @@ inline bool KiOut(float have, bool known, bool free) { return !free && known && 
 
 // --- Why it closes ----------------------------------------------------------------------------
 
-enum class Close : uint8_t { None, Sign, KiOut, Empty, Down, Cutscene, Load, Left, Off, Count };
+enum class Close : uint8_t { None, Sign, KiOut, Empty, Down, Cutscene, Load, Left, Off, Lost, Count };
 
 inline const char* CloseName(Close c) {
     switch (c) {
@@ -321,6 +322,7 @@ inline const char* CloseName(Close c) {
         case Close::Load: return "a load";
         case Close::Left: return "the onryo left the realm";
         case Close::Off: return "kanashibari.txt";
+        case Close::Lost: return "the onryo or the updates were lost (a load or a pause)";
         default: return "?";
     }
 }
@@ -331,6 +333,7 @@ struct Watch {
     bool down = false;
     bool cutscene = false;  // or a menu
     bool load = false;      // a new Jin
+    bool lost = false;      // no Jin, or no camera update for kStaleMs (Stale)
     bool off = false;
     float apartCm = NAN;
     float leaveCm = 3000.0f;
@@ -341,6 +344,7 @@ struct Watch {
 inline Close WhyClose(const Watch& w) {
     if (w.off) return Close::Off;
     if (w.load) return Close::Load;
+    if (w.lost) return Close::Lost;
     if (w.cutscene) return Close::Cutscene;
     if (w.down) return Close::Down;
     if (w.sign) return Close::Sign;
@@ -351,7 +355,27 @@ inline Close WhyClose(const Watch& w) {
 }
 
 // The hard ends take the red at once; the others ease it back.
-inline bool HardClose(Close c) { return c == Close::Cutscene || c == Close::Load || c == Close::Off; }
+inline bool HardClose(Close c) {
+    return c == Close::Cutscene || c == Close::Load || c == Close::Off || c == Close::Lost;
+}
+
+// --- Never stuck (2026-12-15) -----------------------------------------------------------------
+//
+// The statue's pose is written on the pose job's thread and the pins on the camera update's. If the
+// camera update stops (a load screen, a pause, the onryo not found) the realm's own closing never
+// runs: the pose writes stop by themselves once the update is kPoseFreshMs old (PoseFresh), and the
+// first update after kStaleMs closes the realm (Stale: Close::Lost) and lets everyone go.
+
+inline constexpr uint64_t kStaleMs = 2000;
+inline constexpr uint64_t kPoseFreshMs = 500;
+
+// The camera update last ran at `lastStep` (0: never): it stopped for longer than kStaleMs.
+inline bool Stale(uint64_t lastStep, uint64_t now) { return lastStep && now > lastStep && now - lastStep > kStaleMs; }
+
+// The pose may still be written: the camera update ran within kPoseFreshMs.
+inline bool PoseFresh(uint64_t lastStep, uint64_t now) {
+    return lastStep != 0 && (now <= lastStep || now - lastStep <= kPoseFreshMs);
+}
 
 // --- The look ---------------------------------------------------------------------------------
 //

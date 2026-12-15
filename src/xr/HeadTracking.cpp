@@ -4798,9 +4798,8 @@ void ReadHandSigns() {
     bool migrated = false;
     const handsigns::Config config = handsigns::Parse(exists, handsigns::Migrated(text, &migrated));
     if (migrated) {
-        Log("hand signs: hand_signs.txt is the table shipped before the beta (any right-hand turn "
-            "casts Ghost Host): read as the beta's (R+90 Ghost Host, L+90 Chi-Homura, R-90 Kemuri, "
-            "L-90 the guide; hold 0.2, menutap 1)");
+        Log("hand signs: hand_signs.txt has a spell table the mod shipped before: read with today's "
+            "spells (HandSigns.h kBetaTable), its other settings kept");
     }
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
@@ -4992,6 +4991,34 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
             handsigns::SignText(out.sign, config.step).c_str(), out.replaced ? ", replacing the one passed" : "",
             hand == 2 ? "both hands" : hand == 0 ? "the left hand" : "the right hand",
             out.hand[0].angle, out.hand[1].angle);
+        // The chain's way (dev): which spell it is the start of, and the next sign wanted.
+        const int toward = handsigns::Toward(config, g_handSigns.chain());
+        if (toward >= 0 && out.cast < 0) {
+            const handsigns::Spell& spell = config.spells[toward];
+            const size_t made = g_handSigns.chain().size();
+            Log("hand signs: chain %d of %s's %d; next: %s", static_cast<int>(made), spell.id.c_str(),
+                static_cast<int>(spell.signs.size()),
+                made < spell.signs.size() ? handsigns::SignText(spell.signs[made], config.step).c_str()
+                                          : "the triggers let go");
+        } else if (toward < 0 && out.cast < 0) {
+            Log("hand signs: chain %d starts no spell (it fizzles when the triggers let go)", out.accepted);
+        }
+    }
+    if (out.passedOver) {
+        Log("hand signs: %s passed over (the chain %d is the start of a longer spell; a hand on its way)",
+            handsigns::SignText(out.passed, config.step).c_str(), out.chain);
+    }
+    // Out and in (dev, `probe`): each hand's measure and match while a tip is wanted, 10 times a
+    // second.
+    if (config.probe && out.tipWant != 0) {
+        static uint64_t lastTip = 0;
+        if (now - lastTip >= 100) {
+            lastTip = now;
+            Log("hand signs tip: want %s; left side %+.0f fwd %+.0f match %.2f, right side %+.0f fwd %+.0f "
+                "match %.2f; both held %.2f of %.2f s",
+                out.tipWant > 0 ? "out" : "in", out.tipSide[0], out.tipFwd[0], out.tipScore[0], out.tipSide[1],
+                out.tipFwd[1], out.tipScore[1], out.tipHeld, config.hold);
+        }
     }
     if (out.cast >= 0 && out.cast < static_cast<int>(config.spells.size())) {
         const handsigns::Spell& spell = config.spells[out.cast];
