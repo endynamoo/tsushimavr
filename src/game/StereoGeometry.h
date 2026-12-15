@@ -17,7 +17,10 @@
 //                  lod_eye=right: both renders test the SAME depth with the SAME camera (the
 //                  last right eye's), so both eyes get one verdict (B13-radius)
 //   lod_scale=x    the main camera's own LOD distance scales (+0x688, +0x68C, +0x690) times x
-//                  (0.5 to 4; 1 = the game's), B12-F
+//                  (0.5 to 8; 1 = the game's), B12-F; 8 since 2026-12-15 (far flicker)
+//   lod_at=write   lod_scale= applied where the game writes the scales (+0x808C90's end), so every
+//                  reader in a render sees it; lod_at=occlusion (the default) applies it at the
+//                  occlusion's camera, as before ("Far flicker: FG or LOD, 2026-12-15")
 
 #include <cmath>
 #include <cstdint>
@@ -40,6 +43,7 @@ struct Words {
     int lodEye = 0;             // lod_eye= (B12-F, B13): kLodEyeOff, Left, Own, Right
     float lodScale = 1.0f;      // lod_scale= (B12-F)
     bool lodScaleGiven = false; // B13-profile: lod_scale= is in the file (else stereo_profile.txt's lod)
+    int lodAt = 0;              // lod_at= (far flicker): kLodAtOcclusion, kLodAtWrite
 };
 
 inline constexpr int kLodEyeOff = 0;
@@ -49,9 +53,24 @@ inline constexpr int kLodEyeOwn = 2;   // each eye: its own depth (a tick back) 
 // renders of a tick can read alike (see ChooseLod).
 inline constexpr int kLodEyeRight = 3;
 inline constexpr float kLodScaleMin = 0.5f;
-inline constexpr float kLodScaleMax = 4.0f;
+// 8 since 2026-12-15 (was 4): the game itself only keeps each scale at least 0.05 (+0x808DA0); the
+// grass's own reads clamp +0x688 to 2 (FoliageLayers.h), so above that only meshes, proxies and
+// the passes' distances move out. It costs GPU time: never lower the headset rate for it.
+inline constexpr float kLodScaleMax = 8.0f;
 
-// lod_scale=: a number, clamped to [0.5, 4]; "off" or anything else not a number leaves it.
+// lod_at= (far flicker, 2026-12-15): where lod_scale= is applied.
+inline constexpr int kLodAtOcclusion = 0;  // at the occlusion's camera (+0x9E5ACC), as since B12-F
+inline constexpr int kLodAtWrite = 1;      // where the game writes the scales (+0x808C90's end)
+
+// lod_at=: write (game, callback, 1) or occlusion (0, off, no); anything else leaves it.
+inline void LodAtValue(const std::string& value, int* mode) {
+    if (value == "write" || value == "game" || value == "callback" || value == "1") *mode = kLodAtWrite;
+    else if (value == "occlusion" || value == "0" || value == "off" || value == "no") *mode = kLodAtOcclusion;
+}
+
+inline const char* LodAtName(int mode) { return mode == kLodAtWrite ? "write" : "occlusion"; }
+
+// lod_scale=: a number, clamped to [0.5, 8]; "off" or anything else not a number leaves it.
 inline void ScaleValue(const std::string& value, float* scale) {
     if (value == "off" || value == "no") {
         *scale = 1.0f;
@@ -75,7 +94,7 @@ inline bool SameWords(const Words& a, const Words& b) {
     return a.skyQuery == b.skyQuery && a.eyeFrustum == b.eyeFrustum &&
            a.occlusionOwn == b.occlusionOwn && a.fadeKeep == b.fadeKeep &&
            a.occlusionOff == b.occlusionOff && a.lodEye == b.lodEye && a.lodScale == b.lodScale &&
-           a.lodScaleGiven == b.lodScaleGiven;
+           a.lodScaleGiven == b.lodScaleGiven && a.lodAt == b.lodAt;
 }
 
 // "1", "on", "yes" turn a word on; "0", "off", "no" off; anything else leaves it as it was.
@@ -112,6 +131,7 @@ inline Words ParseWords(bool there, const std::string& text) {
                 else if (key == "fade_keep") WordValue(value, &w.fadeKeep);
                 else if (key == "occlusion_off") WordValue(value, &w.occlusionOff);
                 else if (key == "lod_eye") LodEyeValue(value, &w.lodEye);
+                else if (key == "lod_at") LodAtValue(value, &w.lodAt);
                 else if (key == "lod_scale") {
                     ScaleValue(value, &w.lodScale);
                     w.lodScaleGiven = true;  // B13-profile
@@ -483,6 +503,49 @@ inline float NextScale(ScaleTrack* t, float now, float scale) {
     }
     t->written = t->base * scale;
     return t->written;
+}
+
+// --- Far flicker (2026-12-15): where the scale is applied, and what the readers see -----------
+// The log (2026-12-15 12:42-12:50, lod 4): `B12-F 10 s: ... 2058 writes` in 343 pairs, 6 a pair:
+// all three scales were found as the game's own value again in EVERY render, so +0x808C90 (the
+// only writer, B12-F) runs each render, not only when the settings change (FoliageLayers.h: its
+// LOD_ADJUST input is blended by the world volumes as Jin moves). Our scale was written only at
+// the occlusion's camera, so a reader before that point in a render sees the game's own scale
+// (1.055 in the headset), one after it ours (4.22): two LOD distances in one render, a quarter
+// apart. lod_at=write applies the scale at the callback's end instead (one exit, +0x808DCC:
+// movaps xmm6, [rsp+0x30]; rbx the camera), so every reader sees the same value.
+inline constexpr uint32_t kLodScalesEnd = 0x808DCC;  // the hook: after the stores and their clamps
+inline constexpr uint32_t kLodRangeRead = 0x809FEF;  // divss xmm3, [rax+0x688] (rax the camera)
+inline constexpr uint32_t kLodRangeRead2 = 0x80A02F; // divss xmm3, [rax+0x68C]
+inline constexpr Piece kFarPieces[] = {
+    {kLodScalesEnd, "0F 28 74 24 30 0F 28 7C 24 20 48 83 C4 40 5B C3"},
+    {0x809FE0, "F3 0F 10 1D ?? ?? ?? ?? 48 8B 81 E8 06 00 00 F3 0F 5E 98 88 06 00 00"},
+    {0x80A020, "F3 0F 10 1D ?? ?? ?? ?? 48 8B 81 E8 06 00 00 F3 0F 5E 98 8C 06 00 00"},
+};
+
+template <typename Fetch>
+bool CheckFarLod(Fetch&& fetch) {
+    for (const Piece& g : kFarPieces) {
+        if (!Matches(fetch(g.delta, PatternSize(g.pattern)), g.pattern)) return false;
+    }
+    return true;
+}
+
+// lod_at=write: at the callback's end, the game's new value `raw` becomes the base and ours is
+// written; the occlusion's NextScale then finds it as written and leaves it.
+inline float AtWrite(ScaleTrack* t, float raw, float scale) {
+    t->base = raw;
+    t->have = true;
+    t->written = raw * scale;
+    return t->written;
+}
+
+// What a reader of a scale saw, against the game's value and ours (the 10 s probe).
+enum class ScaleSeen { Ours, Game, Other };
+inline ScaleSeen Seen(float v, float base, float ours) {
+    if (v == ours) return ScaleSeen::Ours;  // also the game's when the scale is 1
+    if (v == base) return ScaleSeen::Game;
+    return ScaleSeen::Other;
 }
 
 // --- 4. Object fades (fade_keep=1) [static] -------------------------------------------------------

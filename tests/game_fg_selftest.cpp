@@ -32,6 +32,25 @@ void TestWords() {
     Check("words: empty file is per eye, no marks", Parse(true, "").there && !Parse(true, "").debug);
     Check("words: debug", Parse(true, "debug=1\n").debug && !Parse(true, "debug=1\n").debugView);
     Check("words: debug_view", Parse(true, "debug_view=1").debugView);
+    // Far flicker A/B (2026-12-15): real_only=.
+    Check("real_only: none by default", Parse(true, "debug=1").realOnly == 0);
+    Check("real_only=1 is both", Parse(true, "real_only=1\n").realOnly == kRealOnlyBoth);
+    Check("real_only both / left / right", Parse(true, "REAL_ONLY both").realOnly == kRealOnlyBoth &&
+                                               Parse(true, "real_only=left").realOnly == kRealOnlyLeft &&
+                                               Parse(true, "real_only = right # A/B").realOnly == kRealOnlyRight);
+    Check("real_only: the last wins, 0 clears", Parse(true, "real_only=1\nreal_only=0\n").realOnly == 0);
+    Check("real_only: a commented line does nothing", Parse(true, "# real_only=1\n").realOnly == 0);
+    Check("real_only: an unknown value leaves it", Parse(true, "real_only=left\nreal_only=maybe").realOnly ==
+                                                        kRealOnlyLeft);
+    Check("real_only: another word is not it", Parse(true, "real_only_x=1\nnot_real_only=1").realOnly == 0);
+    Check("real_only: no file", Parse(false, "real_only=1").realOnly == 0);
+    Check("real_only: only=1 is not real_only", Parse(true, "only=1").realOnly == 0);
+    Check("real_only: shown per eye", ShowMade(0, 0) && ShowMade(0, 1) && !ShowMade(kRealOnlyBoth, 0) &&
+                                          !ShowMade(kRealOnlyBoth, 1) && !ShowMade(kRealOnlyLeft, 0) &&
+                                          ShowMade(kRealOnlyLeft, 1) && ShowMade(kRealOnlyRight, 0) &&
+                                          !ShowMade(kRealOnlyRight, 1));
+    Check("real_only: names", std::string(RealOnlyName(kRealOnlyBoth)) == "both" &&
+                                  std::string(RealOnlyName(0)) == "none");
 }
 
 void TestMode() {

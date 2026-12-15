@@ -651,6 +651,19 @@ uint64_t TicketAtPresent(int eye) {
 
 // --- The headset's thread --------------------------------------------------------------------------
 
+// Far flicker (2026-12-15): the game's made pairs per eye, shown or held back by real_only=.
+namespace {
+std::atomic<uint64_t> g_madeShownPairs[2] = {};
+std::atomic<uint64_t> g_madeHidden[2] = {};
+}  // namespace
+
+void TakeMadeCounts(uint64_t shown[2], uint64_t hidden[2]) {
+    for (int eye = 0; eye < 2; ++eye) {
+        shown[eye] = g_madeShownPairs[eye].exchange(0, std::memory_order_relaxed);
+        hidden[eye] = g_madeHidden[eye].exchange(0, std::memory_order_relaxed);
+    }
+}
+
 void Frame(ID3D12Device* device, const std::wstring& dir, GateIn gate, const capture::Frame frames[2],
            uint64_t displayPeriodNs) {
     Xr& x = X();
@@ -723,6 +736,16 @@ void Frame(ID3D12Device* device, const std::wstring& dir, GateIn gate, const cap
         if (x.pending) {
             both = gamefg::Made(0, frames[0].fgGame, nullptr, nullptr) && gamefg::Made(1, frames[1].fgGame, nullptr, nullptr);
             for (EyeFg& f : x.eye) f.made = both;
+            // Far flicker A/B (game_fg.txt real_only=): made, but this eye shows its real image.
+            const int realOnly = gamefg::RealOnly();
+            for (int eye = 0; eye < 2 && both; ++eye) {
+                if (!gamefg::ShowMade(realOnly, eye)) {
+                    x.eye[eye].made = false;
+                    g_madeHidden[eye].fetch_add(1, std::memory_order_relaxed);
+                } else {
+                    g_madeShownPairs[eye].fetch_add(1, std::memory_order_relaxed);
+                }
+            }
             if (both) {
                 ++x.made;
             } else {

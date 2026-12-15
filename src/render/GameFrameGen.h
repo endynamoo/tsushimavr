@@ -64,7 +64,54 @@ struct Settings {
     bool there = false;
     bool debug = false;      // debug=1: AMD's tear lines and reset marks on the made frames
     bool debugView = false;  // debug_view=1: AMD's debug view in the made frames
+    // real_only= (far flicker A/B, 2026-12-15; live): the made frames are still made (the same GPU
+    // work) but not shown in these eyes, which show their real images only. Bit 0 the left eye,
+    // bit 1 the right: real_only=1 (both, yes), left, right; 0 (none, no) as the game's.
+    int realOnly = 0;
 };
+
+inline constexpr int kRealOnlyLeft = 1;
+inline constexpr int kRealOnlyRight = 2;
+inline constexpr int kRealOnlyBoth = kRealOnlyLeft | kRealOnlyRight;
+
+// real_only=: the last line that says it wins ('#' comments, `real_only=x` or `real_only x`, any
+// case); a value not known leaves it.
+inline int ParseRealOnly(const std::string& text) {
+    int mask = 0;
+    size_t at = 0;
+    while (at <= text.size()) {
+        size_t end = text.find_first_of("\r\n", at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        const size_t hash = line.find('#');
+        if (hash != std::string::npos) line.resize(hash);
+        for (char& c : line) c = (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+        const size_t first = line.find_first_not_of(" \t");
+        if (first != std::string::npos && line.compare(first, 9, "real_only") == 0) {
+            size_t v = first + 9;
+            if (v < line.size() && line[v] != ' ' && line[v] != '\t' && line[v] != '=') v = std::string::npos;
+            if (v != std::string::npos) {
+                v = line.find_first_not_of(" \t=", v);
+                std::string value = v == std::string::npos ? "" : line.substr(v);
+                value.resize(value.find_last_not_of(" \t") + 1);
+                if (value == "1" || value == "both" || value == "yes" || value == "on") mask = kRealOnlyBoth;
+                else if (value == "left") mask = kRealOnlyLeft;
+                else if (value == "right") mask = kRealOnlyRight;
+                else if (value == "0" || value == "none" || value == "no" || value == "off") mask = 0;
+            }
+        }
+        if (end == text.size()) break;
+    }
+    return mask;
+}
+
+inline const char* RealOnlyName(int mask) {
+    return mask == kRealOnlyBoth ? "both" : mask == kRealOnlyLeft ? "left" : mask == kRealOnlyRight ? "right" : "none";
+}
+
+// Whether `eye` (0 left, 1 right) shows its made frame, given that it was made.
+inline bool ShowMade(int mask, int eye) { return (mask & (eye ? kRealOnlyRight : kRealOnlyLeft)) == 0; }
 
 inline Settings Parse(bool there, const std::string& text) {
     const fsrfg::Settings words = fsrfg::Parse(there, text);
@@ -72,6 +119,7 @@ inline Settings Parse(bool there, const std::string& text) {
     s.there = there;
     s.debug = words.debug;
     s.debugView = words.debugView;
+    s.realOnly = there ? ParseRealOnly(text) : 0;
     return s;
 }
 
