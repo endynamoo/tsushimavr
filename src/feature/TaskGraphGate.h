@@ -27,7 +27,7 @@
 
 namespace tsv::feature::taskgraph {
 
-enum class Writer : uint8_t { StoryStamp, Tutorials, Fortress, Overrun, Occupation, Count };
+enum class Writer : uint8_t { StoryStamp, Tutorials, Fortress, Overrun, Occupation, Walkup, Count };
 
 inline const char* WriterName(Writer w) {
     switch (w) {
@@ -36,6 +36,7 @@ inline const char* WriterName(Writer w) {
         case Writer::Fortress: return "fortress";
         case Writer::Overrun: return "overrun";
         case Writer::Occupation: return "occupation";
+        case Writer::Walkup: return "walkup (bamboo repeat)";
         default: return "?";
     }
 }

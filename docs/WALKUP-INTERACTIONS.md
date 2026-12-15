@@ -1,7 +1,7 @@
 # Walk-up interactions: every world interaction like the horse (research, 2026-12-15)
 
-> **Status (2026-12-15):** research only. Nothing here is built or run in the headset. Branch
-> `research/walkup-interactions` (from `test/beta`, c5b7e0e42).
+> **Status (2026-12-15):** researched on `research/walkup-interactions`; the first items are built
+> on `feat/walkup-build` (section 9), untested in the headset.
 
 The owner, 2026-12-15: "Research bamboo stalks and all other interactions: how we implement the same
 walk-up behaviour we have for the horse."
@@ -284,6 +284,36 @@ only uses text ids from probe 1.
 - **The direct mount ask is refused** in the latest run (section 2): copying its pattern for
   activities (SetState first) is fine, since SetState is not the ability ask; but the mount itself
   should be looked at (arg5).
+
+## 9. Built (2026-12-15, `feat/walkup-build`; untested in the headset)
+
+- **The bamboo strike by real cuts** (`src/game/Walkup.h`, `WalkupGame.cpp`, HeadTracking.cpp
+  `PlayBamboo`). New static fact: no exe code asks for btnks 94..99 by a constant, so the minigame
+  reads them from its script through the btnk natives. Ten natives at `+0xCEC240..+0xCF9840`
+  (`40 53 48 83 EC 20 48 8B DA`, then `mov edx,[rdx+4]; call <query>`: down `+0x536580/+0x536620`
+  (bits `+0x79C0`), pressed `+0x5367B0/+0x536860/+0x5366C0/+0x536970/+0x536A70` (`+0x79E0`),
+  released `+0x536CB0/+0x536DB0/+0x536B10` (`+0x79F0`)) are hooked, each byte-checked; the query
+  `+0x536970` itself stays PadInjectGame.cpp's. A cut answers the script's own read of its btnk
+  (down 120 ms, pressed for one frame or until a clearing read, then released): no pad. The strike
+  the script reads alone is taken as the one it wants; else the cut's way (section 5 way 1).
+  Sheathing = BambooStrikeExit. Without the hooks or with `pad`: the pad button. While it runs,
+  A/X/Y/B/LB/RT from the mod's other systems are kept off the pad. Intents `BambooStrike`,
+  `BambooExit` (xr/Intents.h).
+- **Probes** (walkup.txt `probe`, shipped): `walkup: btnk reads in 1 s: ...` (every read of btnks
+  89..105 by native, with the caller); `walkup: prompt seen: interact X text <id> ...` once per
+  prompt, and `walkup: prompt text ids seen this run` every 30 s; `walkup: class probe: ...` once
+  per vtable whose class does not read. `ClassOf` now also follows a `jmp` thunk and knows the two
+  interact vtables by their place (`+0x11405C8` 0xCE, `+0x120CC58` 0xD0).
+- **The text-id table** (`Walkup.h kRows`, `Interaction.h Kind::Activity`): rows empty until the
+  walk-past bout; `text <row> <hex>` in walkup.txt fills them. Take rows are loot (walk over),
+  start rows an activity (walk up, 150 cm, facing 60 deg, standing 0.3 s, SetState then Y).
+- **Gestures live** (`hand_interact.txt` shipped empty = on): grab, push, pray, and the new touch
+  (a hand with no grip on the prompt 0.3 s) and water (a hand 95 cm under the head beside it 0.4 s)
+  start the prompt by `SetState(2)`; `pad` for the button.
+- **bamboo repeat** (dev word): a completed bamboo stand (location kind 13) within 15 m has its
+  mission asked back to Available (task-graph gate writer `Walkup`), after a save-folder backup;
+  the Resolve stat (Jin `+0x4644`) is held at its value until the stand is Complete again and
+  10 s pass; walking 30 m off unplayed asks it Complete again.
 
 ## Sources
 
