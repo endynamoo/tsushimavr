@@ -188,10 +188,13 @@ inline const std::vector<Default>& All() {
         {L"fortress_react.txt", "on\n"},
         // The quest book (QuestBook.h, docs/QUEST-ACTS-RESEARCH.md; the beta, 2026-12-15): raids and
         // dug-in places as quests, our own war phase kept in the mod's save (never the game's), one
-        // voice for their headset banners and a "Tales" view on the war table. No game writes: on.
-        // The dev word `probe` (the game's text ids, read only) and the second step's `hud` and
-        // `map` are left out.
-        {L"quests.txt", "on\n"},
+        // voice for their banners and a "Tales" view on the war table. `banner` (2026-12-15,
+        // docs/QUESTS-GAME-UI-RESEARCH.md 1): quest alerts as the game's own banner with our text
+        // (runtime only, nothing saved). `pin` (3a): the guiding wind at the quest picked on the war
+        // table, through the map's own follow setter; let go when the quest ends, and a load lets go
+        // of a saved one (the place is kept in tsushimavr_quests.ini first). No task-graph writes.
+        // The dev words `probe`, `banner_tale` and the second step's `hud` and `map` are left out.
+        {L"quests.txt", "on banner pin\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},

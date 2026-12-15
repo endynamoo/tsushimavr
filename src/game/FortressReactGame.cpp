@@ -206,11 +206,13 @@ bool g_quietBanner = false;  // a test's own moves: one banner, its own
 void Banner(uint64_t id, int level, float distM) {
     if (g_quietBanner) return;
     const int town = TownOf(id);
-    std::string text = LevelBanner(ShortName(town >= 0 ? kTowns[town].name : NameOf(id)), level, g_now);
+    const std::string name = ShortName(town >= 0 ? kTowns[town].name : NameOf(id));
+    std::string text = LevelBanner(name, level, g_now);
     if (level >= 1 && distM > g_now.rangeM) {
         text += " (within " + std::to_string(static_cast<int>(g_now.rangeM)) + " m)";
     }
-    quests::ShowBanner(kTag, text, kBannerMs, kBannerYawDeg, kBannerPitchDeg);  // the one voice (QuestsGame.h)
+    // The one voice (QuestsGame.h); the game's own banner says it short (QuestBook.h NativeLevel).
+    quests::ShowBanner(kTag, text, kBannerMs, kBannerYawDeg, kBannerPitchDeg, quests::NativeLevel(name, level));
     Sayf("%s: banner: \"%s\"", kTag, text.c_str());
 }
 

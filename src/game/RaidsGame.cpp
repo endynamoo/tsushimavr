@@ -133,9 +133,13 @@ bool RetakeAllowed(const Settings& s, const char** why) {
     return false;
 }
 
-void Alert(const Settings& s, const std::string& title, const std::string& body, uint64_t ms) {
-    if (s.alert && s.Real()) quests::ShowAlert("raids", title, body, ms);  // the one voice (QuestsGame.h)
+// `native`: the game's own banner's short line (quests.txt banner; QuestBook.h NativeRaid*).
+void Alert(const Settings& s, const std::string& title, const std::string& body, uint64_t ms,
+           const std::string& native = std::string()) {
+    if (s.alert && s.Real()) quests::ShowAlert("raids", title, body, ms, native);  // the one voice (QuestsGame.h)
 }
+
+std::string Short(const std::string& name) { return fortressreact::ShortName(name); }
 
 void Handle(const Settings& s, const Action& a, const Input& in) {
     const bool probe = !s.Real();
@@ -163,7 +167,7 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
             Alert(s, "RAID",
                   "Mongols gather to raid " + a.name + ", " + Meters(a.distM) + " " + bearing + ". Watch for the smoke. "
                   "Ride there within " + std::to_string((s.warnMs + s.answerMs) / 60000) + " min to defend it.",
-                  9000);
+                  9000, quests::NativeRaidWarned(Short(a.name)));
             break;
         }
         case Act::Arrived: {
@@ -179,7 +183,8 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
             o.gapMs = s.gapMs;
             o.holdM = s.nearM + 50.0f;
             if (fortress::StartRaid(o)) {
-                Alert(s, "RAID", "The raiders are here. Beat every wave to hold " + a.name + ".", 5000);
+                Alert(s, "RAID", "The raiders are here. Beat every wave to hold " + a.name + ".", 5000,
+                      quests::NativeRaidArrived(Short(a.name)));
             } else {
                 for (const Action& b : g_director.Hear(territory::Global(), News::NoPlace, 0, in, s)) Handle(s, b, in);
             }
@@ -188,7 +193,7 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
         case Act::Held:
             Say(Line(a, probe));
             fortress::EndRaid(a.id);
-            Alert(s, "RAID BEATEN", a.name + " is held.", 5000);
+            Alert(s, "RAID BEATEN", a.name + " is held.", 5000, quests::NativeRaidHeld(Short(a.name)));
             break;
         case Act::Fizzled:
             Say(Line(a, probe));
@@ -200,7 +205,7 @@ void Handle(const Settings& s, const Action& a, const Input& in) {
             const bool real = RetakeAllowed(s, &why);
             Say(Line(a, probe) + "; the map: " + (real ? "retaking the camp" : "NOT retaken") + " (" + why + ")");
             if (s.retake) fortress::RetakeForRaid(a.id, a.pos, real);
-            Alert(s, "RAID LOST", a.name + " has fallen to the Mongols.", 6000);
+            Alert(s, "RAID LOST", a.name + " has fallen to the Mongols.", 6000, quests::NativeRaidLost(Short(a.name)));
             break;
         }
         case Act::Reset:

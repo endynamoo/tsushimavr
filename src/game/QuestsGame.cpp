@@ -69,6 +69,37 @@ constexpr uintptr_t kFollowedListCheckAt = 0x9650F0;
 constexpr uint8_t kFollowedListCheck[] = {0x48, 0x63, 0x05, 0xF1, 0xA3, 0xEA, 0x00, 0x45,
                                           0x33, 0xC9, 0x4C, 0x8B, 0x05, 0xDF, 0xA3, 0xEA};
 constexpr int kMostFollowed = 8;
+
+// banner (docs/QUESTS-GAME-UI-RESEARCH.md 1): PostMessage(kind, tbid, dict, param) +0x6EF210 makes a
+// 0x60-byte HUD item (refcount +0x8, from 0) and hands it to +0x6E5EF0, which refuses a kind above
+// 0x52 and enqueues the rest; it returns the item. The game's callers (+0x90619B, the Alert) pass
+// a null dictionary and -1, take a reference and keep the item until their next one, dropping the
+// old with `add [rcx+8], -1; jne; call +0x7E0560` (the release: the item's virtual destructor).
+// Checked: PostMessage's first 40 bytes (through mov ecx, 60h; mov rdi, r8; mov r14, rdx),
+// +0x6E5EF0's cmp edx, 52h; ja, and the release's 17 bytes.
+constexpr uintptr_t kPostMessage = 0x6EF210;
+constexpr uint8_t kPostMessageCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24,
+                                        0x18, 0x48, 0x89, 0x7C, 0x24, 0x20, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x30, 0x8B, 0xF1,
+                                        0x41, 0x8B, 0xE9, 0xB9, 0x60, 0x00, 0x00, 0x00, 0x49, 0x8B, 0xF8, 0x4C};
+constexpr uintptr_t kSetKind = 0x6E5EF0;
+constexpr uint8_t kSetKindCode[] = {0x83, 0xFA, 0x52, 0x0F, 0x87, 0xFB, 0x00, 0x00, 0x00};
+constexpr uintptr_t kRelease = 0x7E0560;
+constexpr uint8_t kReleaseCode[] = {0x48, 0x85, 0xC9, 0x74, 0x0C, 0x48, 0x8B, 0x01, 0xBA,
+                                    0x01, 0x00, 0x00, 0x00, 0x48, 0xFF, 0x60, 0x10};
+constexpr uintptr_t kItemRefs = 0x8;
+
+// pin (docs/QUESTS-GAME-UI-RESEARCH.md 3a): SetFollowed(obj, bool) +0x96E760, the setter the
+// world map's "track" calls (+0xBC783C) on a CHeroDestination: the byte obj+0x244, the followed
+// list's remove (+0x9650F0) or add (+0x960810), then the refresh +0x96B450. It unfollows nothing
+// else. Checked: its first 26 bytes (through movzx eax, byte [rcx+244h]; movzx edi, dl; mov rbx,
+// rcx; cmp al, dl).
+constexpr uintptr_t kSetFollowed = 0x96E760;
+constexpr uint8_t kSetFollowedCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB6, 0x81,
+                                        0x44, 0x02, 0x00, 0x00, 0x0F, 0xB6, 0xFA, 0x48, 0x8B, 0xD9, 0x3A, 0xC2, 0x74};
+constexpr uintptr_t kDestFollowed = 0x244;
+constexpr uint32_t kDestinationClass = 0x116;
+constexpr uint64_t kPinTickMs = 1000;
+constexpr uint64_t kPinRetryMs = 10000;
 constexpr int kMostObjects = 4096;
 constexpr size_t kDumpBytes = 0x100;
 constexpr int kMostDumps = 4;
@@ -154,6 +185,32 @@ struct HudTable {
     std::vector<Row> rows;
 };
 
+// banner's text slots: our own text ids (QuestBook.h NativeTextId) answered by the detour. A slot
+// is filled before its id is handed to the game, and refilled only kNativeSlots banners later.
+struct NativeSlot {
+    Row row{0, nullptr};
+    char text[kNativeTextBytes] = {};
+    std::atomic<uint8_t> ready{0};
+};
+NativeSlot g_slots[kNativeSlots];
+std::atomic<uint32_t> g_nativeSerial{0};
+std::atomic<uint64_t> g_nativeReads{0};  // the game looked one of our ids up
+
+// Fills the next slot with `text`; its text id.
+uint64_t FillSlot(const std::string& text) {
+    const uint32_t serial = g_nativeSerial.fetch_add(1, std::memory_order_relaxed);
+    const uint64_t tbid = NativeTextId(serial);
+    NativeSlot& slot = g_slots[NativeSlotOf(tbid)];
+    slot.ready.store(0, std::memory_order_release);
+    const size_t n = text.size() < kNativeTextBytes - 1 ? text.size() : kNativeTextBytes - 1;
+    std::memcpy(slot.text, text.data(), n);
+    slot.text[n] = 0;
+    slot.row.tbid = static_cast<int64_t>(tbid);
+    slot.row.text = slot.text;
+    slot.ready.store(1, std::memory_order_release);
+    return tbid;
+}
+
 safetyhook::InlineHook g_findHook;
 std::atomic<bool> g_hooked{false};
 std::atomic<bool> g_probe{false};
@@ -164,6 +221,13 @@ TextIdSet g_seen;
 
 uintptr_t __fastcall FindDetour(uintptr_t dict, int64_t tbid) {
     g_lookups.fetch_add(1, std::memory_order_relaxed);
+    if (IsNativeTextId(static_cast<uint64_t>(tbid))) {
+        const NativeSlot& slot = g_slots[NativeSlotOf(static_cast<uint64_t>(tbid))];
+        if (slot.ready.load(std::memory_order_acquire) && slot.row.tbid == tbid) {
+            g_nativeReads.fetch_add(1, std::memory_order_relaxed);
+            return reinterpret_cast<uintptr_t>(&slot.row);
+        }
+    }
     if (const HudTable* t = g_hud.load(std::memory_order_acquire)) {
         for (const Row& r : t->rows) {
             if (r.tbid == tbid) {
@@ -180,22 +244,22 @@ uintptr_t __fastcall FindDetour(uintptr_t dict, int64_t tbid) {
 std::mutex g_hookMutex;
 int g_hookTried = 0;  // g_hookMutex: 0 not yet, 1 in, -1 refused
 
-// The detour, once, when the probe or the hud first wants it. Logged. Control thread.
+// The detour, once, when the probe, the hud or the banner first wants it. Logged. Control thread.
 bool EnsureHook() {
     std::lock_guard lock(g_hookMutex);
     if (g_hookTried) return g_hookTried > 0;
     const uintptr_t base = Base();
     if (!Same(base + kFind, kFindCode, sizeof(kFindCode))) {
         g_hookTried = -1;
-        Log("%s: probe: the text lookup Find (+0x%llX) is NOT this build's: not hooked, no text ids logged", kTag,
+        Log("%s: the text lookup Find (+0x%llX) is NOT this build's: not hooked (no text ids logged, no banner text)", kTag,
             static_cast<unsigned long long>(kFind));
         return false;
     }
     g_findHook = safetyhook::create_inline(reinterpret_cast<void*>(base + kFind), reinterpret_cast<void*>(&FindDetour));
     g_hookTried = g_findHook ? 1 : -1;
     g_hooked.store(g_hookTried > 0, std::memory_order_release);
-    Log("%s: probe: the text lookup Find(dict, tbid) (+0x%llX) checked and %s (lock-free; each text id logged once, "
-        "at most %zu)",
+    Log("%s: the text lookup Find(dict, tbid) (+0x%llX) checked and %s (lock-free; our banner text ids answered; with "
+        "the probe each text id logged once, at most %zu)",
         kTag, static_cast<unsigned long long>(kFind), g_findHook ? "hooked" : "the hook FAILED", TextIdSet::kMost);
     return g_hookTried > 0;
 }
@@ -380,6 +444,269 @@ void CountNow() {
     for (std::string& l : lines) g_dumpLines.push_back(std::move(l));
 }
 
+// --- banner: the game thread's side ---------------------------------------------------------------
+
+std::atomic<int> g_nativeCode{0};  // 0 not checked, 1 this build's (and Find hooked), -1 not
+std::mutex g_nativeMutex;
+NativeQueue g_native;              // g_nativeMutex (the game's thread only try_locks it)
+std::atomic<bool> g_nativeWanted{false};
+std::atomic<uint64_t> g_nativePosted{0};
+uintptr_t g_heldItem = 0;          // the game's thread: our one reference to the last item
+std::vector<NativeItem> g_nativeFailed;  // g_countMutex: the game's thread could not put them up
+std::atomic<int> g_kind{kAlertKind};     // the banner's kind (banner_tale: MissionStart)
+
+void Headset(const NativeItem& i) {
+    if (i.alert) {
+        xr::debugpanellayer::ShowAlert(i.title, i.body, i.ms);
+    } else {
+        xr::debugpanellayer::ShowBanner(i.body, i.ms, i.yawDeg, i.pitchDeg);
+    }
+}
+
+
+using PostFn = uintptr_t(__fastcall*)(int, int64_t, uintptr_t, int);
+using ReleaseFn = void(__fastcall*)(uintptr_t);
+
+// PostMessage(kind, tbid, nullptr, -1), as the game's Alert does; the item kept with one
+// reference (the last one's dropped), as its callers keep theirs. False: an exception. No C++
+// objects here (__try).
+bool CallPost(uintptr_t base, int kind, uint64_t tbid, uintptr_t* item) {
+    __try {
+        const uintptr_t it = reinterpret_cast<PostFn>(base + kPostMessage)(kind, static_cast<int64_t>(tbid), 0, -1);
+        *item = it;
+        if (it) ++*reinterpret_cast<volatile int32_t*>(it + kItemRefs);
+        const uintptr_t old = g_heldItem;
+        g_heldItem = it;
+        if (old && --*reinterpret_cast<volatile int32_t*>(old + kItemRefs) == 0) {
+            reinterpret_cast<ReleaseFn>(base + kRelease)(old);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// At most one banner every 2 s, in play with no menu up. The game's thread.
+void PostNative(uint64_t now, std::vector<std::string>* lines, std::vector<NativeItem>* failed) {
+    if (g_nativeCode.load(std::memory_order_acquire) <= 0) return;
+    NativeItem item;
+    {
+        std::unique_lock lock(g_nativeMutex, std::try_to_lock);
+        if (!lock.owns_lock() || !g_native.TakeDue(now, &item)) return;
+    }
+    const uint64_t tbid = FillSlot(item.text);
+    uintptr_t it = 0;
+    const bool ok = CallPost(Base(), item.kind, tbid, &it);
+    char b[96];
+    std::snprintf(b, sizeof(b), "kind %d %s", item.kind, MessageKindName(item.kind));
+    if (ok && it) {
+        g_nativePosted.fetch_add(1, std::memory_order_relaxed);
+        lines->push_back(std::string(kTag) + ": native: " + b + " \"" + item.text + "\" (tbid " + Hex(tbid) +
+                         ", the game's item " + Hex(it) + ")");
+    } else {
+        lines->push_back(std::string(kTag) + ": native: " + b + " \"" + item.text + "\" NOT put up (" +
+                         (ok ? "the game made no item" : "an exception in the call") + "): the headset banner instead");
+        failed->push_back(item);
+    }
+}
+
+// --- pin: the game thread's side ------------------------------------------------------------------
+
+int g_pinCode = 0;                      // the game's thread: 0 not checked, 1 ok, -1 not this build's
+std::atomic<uint64_t> g_pinWant{0};     // PinOrder, from the control thread
+std::atomic<uint64_t> g_pinRecord{0};
+std::atomic<bool> g_pinOrdered{false};  // the control thread has read the ini and ordered
+struct PinCur {
+    uint64_t id = 0;
+    uintptr_t ptr = 0;
+    bool owned = false;
+};
+PinCur g_pinCur;                        // the game's thread
+uint64_t g_pinNext = 0, g_pinVerify = 0;  // the game's thread
+uint64_t g_pinMissing = 0;              // the game's thread: the place last not found (logged once)
+std::atomic<int> g_pinState{0};         // for the summary: 0 none, 1 ours, 2 the player's, 3 not found yet
+std::atomic<uint64_t> g_pinShown{0};    // the place g_pinState is about
+std::vector<std::pair<char, uint64_t>> g_pinReports;  // g_countMutex: 'R' released, 'N' not ours
+
+bool CallSetFollowed(uintptr_t base, uintptr_t dest, bool on) {
+    __try {
+        reinterpret_cast<void(__fastcall*)(uintptr_t, bool)>(base + kSetFollowed)(dest, on);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The place's destination now (the territory book's id, as TerritoryGame's IdOf): 1 found, 0 not
+// there, -1 the locations did not read (a load, the title world: try again later).
+int FindDest(uint64_t id, uintptr_t* dest) {
+    std::vector<occupation::Location> locs;
+    int bad = 0;
+    if (!occupation::ReadLocations(&locs, &bad)) return -1;
+    for (const occupation::Location& l : locs) {
+        if (l.classId == kDestinationClass && territory::IdOf(l) == id) {
+            *dest = l.ptr;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// `dest` is still a live destination (the class registry's list), and its follow byte.
+bool LiveFollowed(uintptr_t base, uintptr_t dest, uint8_t* followed) {
+    uintptr_t o = P(base + kGame + kRegistry + static_cast<uintptr_t>(kDestinationClass) * 0x10);
+    for (int n = 0; o && n < kMostObjects; ++n, o = P(o + kNext)) {
+        if (o == dest) return Rd(dest + kDestFollowed, followed, 1);
+    }
+    return false;
+}
+
+std::string PinName(uint64_t id) {
+    tt::Place p;
+    char b[64];
+    std::snprintf(b, sizeof(b), " (0x%016llX)", static_cast<unsigned long long>(id));
+    return (tt::Global().Get(id, &p) ? ShortPlace(p) : std::string("a place")) + b;
+}
+
+// Unfollows `id`'s destination if it is followed. True when done with it (unfollowed, not
+// followed, or not in this world); false to try again (the locations did not read).
+bool LetGo(uintptr_t base, uint64_t id, const char* why, std::vector<std::string>* lines) {
+    uintptr_t dest = 0;
+    const int found = FindDest(id, &dest);
+    if (found < 0) return false;
+    uint8_t followed = 0;
+    if (found == 0 || !Rd(dest + kDestFollowed, &followed, 1)) {
+        lines->push_back(std::string(kTag) + ": pin: " + PinName(id) + " is not in this world: nothing to unfollow (" + why + ")");
+        return true;
+    }
+    if (!followed) {
+        lines->push_back(std::string(kTag) + ": pin: " + PinName(id) + " is not followed now: left as it is (" + why + ")");
+        return true;
+    }
+    const bool ok = CallSetFollowed(base, dest, false);
+    uint8_t after = 1;
+    Rd(dest + kDestFollowed, &after, 1);
+    lines->push_back(std::string(kTag) + ": pin: " + PinName(id) + (ok && !after ? " unfollowed" : " NOT unfollowed") +
+                     " (" + why + "; the game's SetFollowed(dest, 0), its byte now " + std::to_string(after) + ")");
+    return true;
+}
+
+void Report(char what, uint64_t id) {
+    std::lock_guard lock(g_countMutex);
+    g_pinReports.emplace_back(what, id);
+}
+
+// Once a second in play with no menu up. The game's thread.
+void PinTick(uint64_t now, std::vector<std::string>* lines) {
+    if (now < g_pinNext || !g_pinOrdered.load(std::memory_order_acquire)) return;
+    g_pinNext = now + kPinTickMs;
+    const uintptr_t base = Base();
+    PinOrder o;
+    o.want = g_pinWant.load(std::memory_order_acquire);
+    o.record = g_pinRecord.load(std::memory_order_acquire);
+    const PinStep step = PlanPin(g_pinCur.id, o);
+    if (step == PinStep::Nothing && !g_pinCur.id) return;
+    if (!g_pinCode) {
+        g_pinCode = Same(base + kSetFollowed, kSetFollowedCode, sizeof(kSetFollowedCode)) ? 1 : -1;
+        lines->push_back(std::string(kTag) + ": pin: the game's SetFollowed (+0x96E760) " +
+                         (g_pinCode > 0 ? "checked: the guiding wind can be pointed" : "is NOT this build's: nothing followed"));
+    }
+    if (g_pinCode < 0) return;
+    switch (step) {
+        case PinStep::Release: {
+            const PinCur cur = g_pinCur;
+            if (cur.owned && !LetGo(base, cur.id, o.want ? "another quest is picked" : "the quest ended or pin is off", lines)) {
+                g_pinNext = now + kPinRetryMs;
+                return;
+            }
+            if (!cur.owned) {
+                lines->push_back(std::string(kTag) + ": pin: " + PinName(cur.id) +
+                                 " left followed: the player's own track, not ours");
+            }
+            g_pinCur = PinCur{};
+            g_pinState.store(0, std::memory_order_relaxed);
+            Report('R', cur.id);
+            return;
+        }
+        case PinStep::Sweep:
+            if (!LetGo(base, o.record, "ours from before (a load or a crash)", lines)) {
+                g_pinNext = now + kPinRetryMs;
+                return;
+            }
+            Report('R', o.record);
+            return;
+        case PinStep::Follow: {
+            uintptr_t dest = 0;
+            const int found = FindDest(o.want, &dest);
+            uint8_t followed = 0;
+            if (found <= 0 || !Rd(dest + kDestFollowed, &followed, 1)) {
+                if (found == 0 && g_pinMissing != o.want) {
+                    g_pinMissing = o.want;
+                    lines->push_back(std::string(kTag) + ": pin: " + PinName(o.want) +
+                                     " has no destination in this world yet: tried again every 10 s");
+                }
+                g_pinState.store(3, std::memory_order_relaxed);
+                g_pinShown.store(o.want, std::memory_order_relaxed);
+                g_pinNext = now + kPinRetryMs;
+                return;
+            }
+            const PinFollow f = OnFollow(followed != 0, o.want == o.record);
+            if (f == PinFollow::NotOurs) {
+                g_pinCur = PinCur{o.want, dest, false};
+                g_pinState.store(2, std::memory_order_relaxed);
+                g_pinShown.store(o.want, std::memory_order_relaxed);
+                lines->push_back(std::string(kTag) + ": pin: " + PinName(o.want) +
+                                 " is followed already (the player's own track): left as the player's, never unfollowed by us");
+                Report('N', o.want);
+                return;
+            }
+            bool ok = true;
+            uint8_t after = followed;
+            if (f == PinFollow::Follow) {
+                ok = CallSetFollowed(base, dest, true);
+                Rd(dest + kDestFollowed, &after, 1);
+            }
+            if (!ok || !after) {
+                lines->push_back(std::string(kTag) + ": pin: " + PinName(o.want) + " NOT followed (" +
+                                 (ok ? "its byte stayed 0" : "an exception in the call") + "): tried again in 10 s");
+                g_pinNext = now + kPinRetryMs;
+                return;
+            }
+            g_pinCur = PinCur{o.want, dest, true};
+            g_pinVerify = now + kEveryMs;
+            g_pinState.store(1, std::memory_order_relaxed);
+            g_pinShown.store(o.want, std::memory_order_relaxed);
+            int32_t n = 0;
+            Rd(base + kFollowedCount, &n, sizeof(n));
+            lines->push_back(std::string(kTag) + ": pin: " + PinName(o.want) +
+                             (f == PinFollow::Adopt ? " still followed from before a load: kept as ours"
+                                                    : " followed: the guiding wind and the tracked mark point there") +
+                             " (destination " + Hex(dest) + ", " + std::to_string(n) +
+                             " followed in all; probably saved with the game: tsushimavr_quests.ini pinned= clears it on a load)");
+            return;
+        }
+        case PinStep::Nothing:
+            break;
+    }
+    // Ours still followed? Every 10 s.
+    if (!g_pinCur.owned || now < g_pinVerify) return;
+    g_pinVerify = now + kEveryMs;
+    uint8_t followed = 0;
+    if (!LiveFollowed(base, g_pinCur.ptr, &followed)) {
+        lines->push_back(std::string(kTag) + ": pin: " + PinName(g_pinCur.id) +
+                         "'s destination is gone (the world changed): found again");
+        g_pinCur = PinCur{};  // Follow again (the record adopts it if still followed)
+        return;
+    }
+    if (!followed) {
+        lines->push_back(std::string(kTag) + ": pin: " + PinName(g_pinCur.id) +
+                         " was unfollowed by the game or the player: left alone until another quest is picked");
+        g_pinCur.owned = false;
+        g_pinState.store(2, std::memory_order_relaxed);
+        Report('N', g_pinCur.id);
+    }
+}
+
 // --- The control thread's side -------------------------------------------------------------------
 
 std::mutex g_mu;
@@ -524,6 +851,101 @@ void HudLocked(const Settings& s, const std::vector<tt::Place>& places) {
     Log("%s: hud: %zu of the game's texts replaced by the tracked quest's words", kTag, t->rows.size());
 }
 
+// banner: wanted, its kind, and the game's code checked once (with the text lookup's detour).
+// Control thread.
+void NativeSwitch(const Settings& s) {
+    const bool want = s.on && s.banner;
+    g_kind.store(s.bannerTale ? kMissionStartKind : kAlertKind, std::memory_order_relaxed);
+    if (want && g_nativeCode.load(std::memory_order_acquire) == 0) {
+        const uintptr_t base = Base();
+        const bool post = Same(base + kPostMessage, kPostMessageCode, sizeof(kPostMessageCode));
+        const bool kind = Same(base + kSetKind, kSetKindCode, sizeof(kSetKindCode));
+        const bool release = Same(base + kRelease, kReleaseCode, sizeof(kReleaseCode));
+        const bool find = post && kind && release && EnsureHook();
+        g_nativeCode.store(find ? 1 : -1, std::memory_order_release);
+        Log("%s: native: the game's banner call PostMessage (+0x%llX) %s, its enqueue (+0x%llX) %s, the release "
+            "(+0x%llX) %s, the text lookup %s: %s",
+            kTag, static_cast<unsigned long long>(kPostMessage), post ? "checked" : "NOT this build's",
+            static_cast<unsigned long long>(kSetKind), kind ? "checked" : "NOT this build's",
+            static_cast<unsigned long long>(kRelease), release ? "checked" : "NOT this build's",
+            find ? "hooked" : "not hooked",
+            find ? "quest alerts go up as the game's own banner (in play, no menu up); the headset banner is the fallback"
+                 : "the headset banner only");
+    }
+    if (want != g_nativeWanted.load(std::memory_order_relaxed)) {
+        Log("%s: native: the game's banner %s (kind %d %s)", kTag, want ? "used for quest alerts" : "not used: headset banners only",
+            g_kind.load(std::memory_order_relaxed), MessageKindName(g_kind.load(std::memory_order_relaxed)));
+    }
+    g_nativeWanted.store(want, std::memory_order_relaxed);
+}
+
+// The game thread's lines, its failed banners and the banners that waited too long (to the
+// headset). Control thread.
+void DrainGame(uint64_t now) {
+    std::vector<std::string> lines;
+    std::vector<NativeItem> failed;
+    {
+        std::lock_guard lock(g_countMutex);
+        lines.swap(g_dumpLines);
+        failed.swap(g_nativeFailed);
+    }
+    for (const std::string& l : lines) Log("%s", l.c_str());
+    std::vector<NativeItem> stale;
+    {
+        std::lock_guard lock(g_nativeMutex);
+        stale = g_native.TakeStale(now);
+        if (!g_nativeWanted.load(std::memory_order_relaxed)) {
+            // banner turned off: the waiting ones go to the headset now.
+            for (NativeItem& i : g_native.TakeStale(~0ull >> 1)) stale.push_back(std::move(i));
+        }
+    }
+    for (const NativeItem& i : stale) {
+        Log("%s: native: \"%s\" waited %llu ms (a menu, a load): the headset banner instead", kTag, i.text.c_str(),
+            static_cast<unsigned long long>(now - i.atMs));
+        Headset(i);
+    }
+    for (const NativeItem& i : failed) Headset(i);
+    static uint64_t lastReads = 0;
+    const uint64_t reads = g_nativeReads.load(std::memory_order_relaxed);
+    if (reads != lastReads) {
+        Log("%s: native: the game read our banner text %llu time(s) so far (%llu banner(s) put up)", kTag,
+            static_cast<unsigned long long>(reads), static_cast<unsigned long long>(g_nativePosted.load(std::memory_order_relaxed)));
+        lastReads = reads;
+    }
+}
+
+PinControl g_pinControl;           // g_mu
+uint64_t g_pinSaidWant = ~0ull, g_pinSaidRecord = ~0ull;  // g_mu
+
+// pin: the place to follow from the war table's pick; the ini's record first; the game thread's
+// reports. g_mu held.
+void PinLocked(const Settings& s) {
+    if (!g_savedRead) return;
+    std::vector<std::pair<char, uint64_t>> reports;
+    {
+        std::lock_guard lock(g_countMutex);
+        reports.swap(g_pinReports);
+    }
+    bool write = false;
+    for (const auto& [what, id] : reports) {
+        write = (what == 'N' ? g_pinControl.NotOurs(id, &g_saved.pinned) : g_pinControl.Released(id, &g_saved.pinned)) || write;
+    }
+    const uint64_t target = PinTarget(s, g_book, g_saved.tracked);
+    const PinOrder o = g_pinControl.Step(target, &g_saved.pinned);
+    if (o.wrote || write) SaveLocked();
+    if (o.want != g_pinSaidWant || o.record != g_pinSaidRecord) {
+        Log("%s: pin: %s%s%s (tsushimavr_quests.ini pinned=%llu)", kTag,
+            o.want ? ("follow " + PinName(o.want)).c_str() : (target ? "waiting: the earlier one is let go first" : "nothing to follow"),
+            o.record && o.record != o.want ? "; let go of ours from before: " : "",
+            o.record && o.record != o.want ? PinName(o.record).c_str() : "", static_cast<unsigned long long>(g_saved.pinned));
+        g_pinSaidWant = o.want;
+        g_pinSaidRecord = o.record;
+    }
+    g_pinWant.store(o.want, std::memory_order_release);
+    g_pinRecord.store(o.record, std::memory_order_release);
+    g_pinOrdered.store(true, std::memory_order_release);
+}
+
 // The probe's lines: new text ids, and every 10 s the counts. Control thread.
 void ProbeLines(const Settings& s, uint64_t now) {
     if (s.probe && !EnsureHook()) return;
@@ -574,29 +996,93 @@ void ProbeLines(const Settings& s, uint64_t now) {
     }
 }
 
-}  // namespace
-
-void ShowAlert(const char* source, const std::string& title, const std::string& body, uint64_t ms) {
-    (void)source;
-    if (!Fresh(title, body)) return;
-    xr::debugpanellayer::ShowAlert(title, body, ms);
+// The game's own banner when it is wanted and this build's; false: the headset's.
+bool QueueNative(const char* source, const NativeItem& item) {
+    if (!g_nativeWanted.load(std::memory_order_relaxed) || g_nativeCode.load(std::memory_order_acquire) <= 0 ||
+        item.text.empty()) {
+        return false;
+    }
+    bool queued = false;
+    {
+        std::lock_guard lock(g_nativeMutex);
+        queued = g_native.Push(item);
+    }
+    // Any thread (fortress_react's level banner comes from the game's): the line is logged by the
+    // control thread.
+    std::lock_guard lock(g_countMutex);
+    g_dumpLines.push_back(std::string(kTag) + ": native: " + (source ? source : "?") + "'s \"" + item.text + "\" " +
+                          (queued ? "queued for the game's banner (the headset banner if it waits 15 s)"
+                                  : "dropped (the same text just went up)"));
+    return true;
 }
 
-void ShowBanner(const char* source, const std::string& text, uint64_t ms, float yawDeg, float pitchDeg) {
-    (void)source;
+}  // namespace
+
+void ShowAlert(const char* source, const std::string& title, const std::string& body, uint64_t ms,
+               const std::string& native) {
+    if (!Fresh(title, body)) return;
+    NativeItem i;
+    i.text = NativeClip(native.empty() ? NativeLine(title, body) : native);
+    i.kind = g_kind.load(std::memory_order_relaxed);
+    i.atMs = GetTickCount64();
+    i.alert = true;
+    i.title = title;
+    i.body = body;
+    i.ms = ms;
+    if (QueueNative(source, i)) return;
+    Headset(i);
+}
+
+void ShowBanner(const char* source, const std::string& text, uint64_t ms, float yawDeg, float pitchDeg,
+                const std::string& native) {
     if (!Fresh(std::string(), text)) return;
-    xr::debugpanellayer::ShowBanner(text, ms, yawDeg, pitchDeg);
+    NativeItem i;
+    i.text = NativeClip(native.empty() ? text : native);
+    i.kind = g_kind.load(std::memory_order_relaxed);
+    i.atMs = GetTickCount64();
+    i.body = text;
+    i.ms = ms;
+    i.yawDeg = yawDeg;
+    i.pitchDeg = pitchDeg;
+    if (QueueNative(source, i)) return;
+    Headset(i);
 }
 
 void NoteImage(bool gameplay, bool menu) {
-    if (!g_on.load(std::memory_order_relaxed) && !g_probe.load(std::memory_order_relaxed)) return;
+    const bool pinning = g_pinOrdered.load(std::memory_order_relaxed) &&
+                         (g_pinCur.id || g_pinWant.load(std::memory_order_relaxed) || g_pinRecord.load(std::memory_order_relaxed));
+    if (!g_on.load(std::memory_order_relaxed) && !g_probe.load(std::memory_order_relaxed) && !pinning &&
+        g_nativeCode.load(std::memory_order_relaxed) <= 0) {
+        return;
+    }
     const uintptr_t jin = occupation::JinNow();
     if (jin != g_jin) {
         g_jin = jin;
         if (jin) g_loadSeen.store(true, std::memory_order_relaxed);
+        // A load (or the title): the destinations are new objects; ours is found again by its id
+        // (a saved follow is adopted or let go through the ini's record), never touched through
+        // the old pointer.
+        if (g_pinCur.id) {
+            std::lock_guard lock(g_countMutex);
+            g_dumpLines.push_back(std::string(kTag) + ": pin: a load: " + PinName(g_pinCur.id) +
+                                  " is found again by its id (the old destination is not touched)");
+        }
+        g_pinCur = PinCur{};
+        g_pinState.store(0, std::memory_order_relaxed);
+        g_pinNext = GetTickCount64() + 3000;
     }
-    if (!g_probe.load(std::memory_order_relaxed) || !gameplay || menu) return;
+    if (!gameplay || menu || !jin) return;
     const uint64_t now = GetTickCount64();
+    std::vector<std::string> lines;
+    std::vector<NativeItem> failed;
+    PostNative(now, &lines, &failed);
+    if (pinning) PinTick(now, &lines);
+    if (!lines.empty() || !failed.empty()) {
+        std::lock_guard lock(g_countMutex);
+        for (std::string& l : lines) g_dumpLines.push_back(std::move(l));
+        for (NativeItem& f : failed) g_nativeFailed.push_back(std::move(f));
+    }
+    if (!g_probe.load(std::memory_order_relaxed)) return;
     if (now < g_nextCount) return;
     g_nextCount = now + kEveryMs;
     CountNow();
@@ -611,7 +1097,8 @@ void ReadSwitch(const std::wstring& dir) {
         std::lock_guard lock(g_mu);
         const Settings& o = g_settings;
         const bool changed = !g_settingsRead || s.on != o.on || s.alert != o.alert || s.journal != o.journal ||
-                             s.probe != o.probe || s.hud != o.hud || s.map != o.map || s.unknown != o.unknown;
+                             s.probe != o.probe || s.hud != o.hud || s.map != o.map || s.banner != o.banner ||
+                             s.bannerTale != o.bannerTale || s.pin != o.pin || s.unknown != o.unknown;
         if (changed && (present || g_settingsRead)) {
             Log("%s: quests.txt %s%s; %d word(s) not understood", kTag, present ? "" : "(no file) ", Describe(s).c_str(),
                 s.unknown);
@@ -622,6 +1109,8 @@ void ReadSwitch(const std::wstring& dir) {
     g_on.store(s.on, std::memory_order_relaxed);
     g_alert.store(s.on && s.alert, std::memory_order_relaxed);
     g_probe.store(s.probe, std::memory_order_relaxed);
+    NativeSwitch(s);
+    DrainGame(now);
     if (s.probe || g_hooked.load(std::memory_order_acquire)) ProbeLines(s, now);
     if (s.map && !g_mapSaid) {
         g_mapSaid = true;
@@ -631,6 +1120,7 @@ void ReadSwitch(const std::wstring& dir) {
     std::lock_guard lock(g_mu);
     if (!s.on) {
         HudLocked(s, {});
+        PinLocked(s);
         return;
     }
     Listen();
@@ -643,9 +1133,10 @@ void ReadSwitch(const std::wstring& dir) {
         int bad = 0;
         g_saved = there ? LoadText(saved, &bad) : Saved{};
         g_savedRead = true;
-        Log("%s: tsushimavr_quests.ini %s: war phase %d %s (highest %d), tracked %s (%d line(s) not understood)", kTag,
-            there ? "read" : "not there yet", g_saved.phase, PhaseName(g_saved.phase), g_saved.reached,
-            g_saved.tracked ? Hex(g_saved.tracked).c_str() : "none", bad);
+        Log("%s: tsushimavr_quests.ini %s: war phase %d %s (highest %d), tracked %s, pinned %s (%d line(s) not understood)",
+            kTag, there ? "read" : "not there yet", g_saved.phase, PhaseName(g_saved.phase), g_saved.reached,
+            g_saved.tracked ? Hex(g_saved.tracked).c_str() : "none",
+            g_saved.pinned ? (PinName(g_saved.pinned) + ": let go on the first play if still followed").c_str() : "none", bad);
     }
     // The book: the moves in order, then the record as it is (a load: found again).
     std::vector<tt::Change> moved;
@@ -677,6 +1168,7 @@ void ReadSwitch(const std::wstring& dir) {
         if (g_savedRead) PhaseLocked(places, s);
         HudLocked(s, places);
     }
+    PinLocked(s);
     // Every 10 s while a quest is open (and whenever the summary changes): what the book holds.
     int raids = 0, forts = 0;
     for (const Quest& q : g_book.All()) {
@@ -685,11 +1177,16 @@ void ReadSwitch(const std::wstring& dir) {
         forts += q.kind == Kind::Fortress;
     }
     const Quest* t = g_book.Tracked(g_saved.tracked, false, 0, 0);
-    char b[256];
-    std::snprintf(b, sizeof(b), "%s: %d open (%d raid(s), %d fortress(es)), %zu in the journal; tracked: %s; war phase %d %s",
+    static const char* const kPinStates[] = {"none", "followed", "the player's own track", "not found yet"};
+    const int pinState = g_pinState.load(std::memory_order_relaxed);
+    const std::string pin = g_pinWant.load(std::memory_order_relaxed) && pinState > 0
+                                ? PinName(g_pinShown.load(std::memory_order_relaxed)) + " " + kPinStates[pinState & 3]
+                                : std::string(s.pin ? "none" : "no_pin");
+    char b[384];
+    std::snprintf(b, sizeof(b), "%s: %d open (%d raid(s), %d fortress(es)), %zu in the journal; tracked: %s; war phase %d %s; pin: %s",
                   kTag, raids + forts, raids, forts, g_book.All().size(),
                   t ? (std::string(KindName(t->kind)) + " " + t->place).c_str() : "none", g_saved.phase,
-                  PhaseName(g_saved.phase));
+                  PhaseName(g_saved.phase), pin.c_str());
     static uint64_t nextSummary = 0;
     if (std::string(b) != g_lastReport || (raids + forts > 0 && now >= nextSummary)) {
         g_lastReport = b;

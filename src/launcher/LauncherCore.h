@@ -733,7 +733,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The quest book (QuestBook.h, docs/QUEST-ACTS-RESEARCH.md): raids and dug-in places as
         // quests, the mod's own war phase (tsushimavr_quests.ini beside the mod's saves), one voice
         // for their banners, the war table's "Tales"; in the shipped defaults. Words: on, off,
-        // alert/no_alert, journal/no_journal, probe (dev: the game's text ids), hud, map (second step).
+        // alert/no_alert, journal/no_journal, banner/no_banner (the game's own banner with our text),
+        // banner_tale (dev), pin/no_pin (the guiding wind at the picked quest), probe (dev: the
+        // game's text ids), hud, map (second step).
         L"quests.txt",
         // Legends gear in single player (GearGame.h, docs/LEGENDS-GEAR.md): enemies drop kunai and
         // smoke-bomb pouches and katana perks, worn by body slot or kept in the hip satchel, saved
