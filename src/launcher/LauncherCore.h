@@ -702,6 +702,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The Big Crunch's occupation (Occupation.h, docs/CRUNCH-OCCUPATION-RESEARCH.md): the
         // read-only dump, and the whole map put under Mongol control on each load.
         L"occupation_dump.txt", L"crunch_occupy.txt",
+        // Every fast-travel location shown discovered on the map for the session, at runtime only
+        // (the save's task graph is handed the real values; the save folder is backed up first);
+        // dry, kinds <Kind...>, skip <Kind...>, off (FastTravelUnlock.h, docs/FAST-TRAVEL-UNLOCK.md).
+        L"unlock_fast_travel.txt",
         // The fortress loop's first slice (Fortress.h, docs/FORTRESS.md): the fortresses near
         // Jin and their garrisons logged (probe, or an empty file), and the counter-attack on a
         // fortress just liberated (counter).

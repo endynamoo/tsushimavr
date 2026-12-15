@@ -24,6 +24,8 @@
 // - ui_window (2026-12-14, render/UiCapture.h, vr-ui-capture): the UI captured alone for the VR
 //   window; experimental until seen in the headset with the window layer (feat/vr-ui-layer,
 //   xr/UiWindow.h; the launcher's Picture page lists it with a test tube).
+// - unlock_fast_travel (2026-12-15, FastTravelUnlock.h): a development switch for walk-past bouts, never
+//   shipped: every fast-travel location shown discovered for the session.
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
 //   the game's own scroll model not found yet; MapScroll.h).
 // - game_hud (2026-12-11, xr/GameHud.h): `on` with no file, today's HUD, until `minimal` and
