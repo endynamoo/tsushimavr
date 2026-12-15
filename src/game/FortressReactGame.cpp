@@ -32,6 +32,7 @@
 #include "game/Overrun.h"
 #include "game/OverrunGame.h"
 #include "game/SaveBackup.h"
+#include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/SpawnZonesGame.h"
 #include "game/SpawnSystem.h"
@@ -912,7 +913,16 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
         const float at[3] = {p.x, p.y, p.z};
         const float d = FlatM(jin, at);
         if (p.fort >= 2 && g_now.poolM > 0 && d <= g_now.poolM) poolWanted = true;
-        if (d <= smokeM) {
+        if (real && g_now.smokeOn && d < g_now.smokeNearM) {
+            static uint64_t nearSaid = 0;
+            if (nearSaid != p.id) {
+                nearSaid = p.id;
+                Sayf("%s: %s (level %d) is %.0f m away, nearer than smoke_near %.0f m: no signal smoke while this "
+                     "near (it is for seeing from afar)",
+                     kTag, NameOf(p.id).c_str(), p.fort, d, g_now.smokeNearM);
+            }
+        }
+        if (SmokeInBand(g_now, d) && d <= smokeM) {
             smokeM = d;
             smokeAt = &p;
         }
@@ -976,23 +986,25 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
                  name.c_str(), v.maxAlive, g_now.wave, made ? "" : " (no roster left to send it)", r.raised);
         }
     }
-    // The smoke column: the nearest fortified place within `smoke`.
+    // The signal smoke column: the nearest fortified place between `smoke_near` and `smoke` m (a
+    // far signal: never beside the onryō), every `smoke_every` s, silent.
     if (smokeAt && real) {
         Visit& v = g_visits[smokeAt->id];
         const float at[3] = {smokeAt->x, smokeAt->y, smokeAt->z};
-        if (SmokeDue(v, smokeAt->fort, smokeM, g_now.smokeM, now) && smokeatpoint::Ready()) {
-            // A column, not a puff: one bomb a level, each higher (2.5 m, then 8 m, then 14 m).
-            uintptr_t made = 0;
-            for (int k = 0; k < std::clamp(smokeAt->fort, 1, 3); ++k) {
-                const uintptr_t one = smokeatpoint::Spawn(19, at, 250.0f + 575.0f * static_cast<float>(k), 0.5f,
-                                                          "a fortified place's signal");
-                made = made ? made : one;
-            }
+        if (SmokeDue(v, g_now, smokeAt->fort, smokeM, now) && smokeatpoint::Ready()) {
+            const int made = smokeatpoint::SignalColumn(at, smokeAt->fort, "a fortified place's far signal");
             static uint64_t saidFor = 0;
-            if (saidFor != smokeAt->id) {
+            static uint64_t saidAt = 0;
+            if (saidFor != smokeAt->id || now - saidAt >= 60000) {
                 saidFor = smokeAt->id;
-                Sayf("%s: %s (level %d): its signal smoke %s (again every 8 s while within %.0f m)", kTag,
-                     NameOf(smokeAt->id).c_str(), smokeAt->fort, made ? "made" : "NOT made", g_now.smokeM);
+                saidAt = now;
+                Sayf("%s: %s (level %d, %.0f m away): its far signal: %d of %d silent smoke bomb(s) made in a column "
+                     "%.1f to %.1f m up (again every %.0f s while %.0f..%.0f m away; none nearer; %u bomb sound(s) "
+                     "dropped so far)",
+                     kTag, NameOf(smokeAt->id).c_str(), smokeAt->fort, smokeM, made,
+                     smokeatpoint::SignalBombs(smokeAt->fort), smokeatpoint::SignalLift(0) / 100.0f,
+                     smokeatpoint::SignalLift(smokeatpoint::SignalBombs(smokeAt->fort) - 1) / 100.0f,
+                     g_now.smokeEveryS, g_now.smokeNearM, g_now.smokeM, smokeatpoint::MutedDrops());
             }
         }
     }
