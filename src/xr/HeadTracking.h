@@ -215,6 +215,14 @@ bool SmoothTurning();
 // hook, which adds it to the view's heading (ViewHeading::Turn).
 float TakeSnapTurn();
 
+// The view's heading was snapped by the mod itself (MoveFollow.h: it follows Jin's turn in a kill
+// move): the quick fade of a snap (Comfort.h SnapFade) is drawn from now, whatever turn_mode.txt
+// says. Any thread.
+void NoteViewSnap();
+// The vignette's pipeline is made for that fade from now (a follow began: its first snap's fade
+// must not wait for the pipeline). Any thread.
+void WantViewSnapFade();
+
 // True while the player pushes the left stick, and for a second after B (dodge).
 bool PlayerMoving();
 

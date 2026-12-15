@@ -413,6 +413,8 @@ std::atomic<uint64_t> g_turnTick{0};  // GetTickCount64 of the last right-stick 
 std::atomic<float> g_snapPending{0.0f};
 std::atomic<uint64_t> g_snapPendingTick{0};
 std::atomic<uint64_t> g_snapTick{0};  // GetTickCount64 of the last snap
+std::atomic<uint64_t> g_viewSnapTick{0};  // the last snap of the mod's own (NoteViewSnap)
+std::atomic<bool> g_viewSnapFadeWanted{false};  // WantViewSnapFade: the pipeline for its fade
 // A cutscene's view went into Jin's eyes (NoteCutsceneEyes): its fade, and that the
 // vignette's pipeline is now wanted for it.
 std::atomic<uint64_t> g_cutsceneEyesTick{0};
@@ -4254,6 +4256,7 @@ freeze::Output FreezeUpdate(freeze::Prompt& prompt, bool gameplay) {
 bool VignetteWanted() {
     return g_vignetteStrength != comfort::Strength::Off || (g_turnMode.snap && g_turnMode.fade) ||
            g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted() ||
+           g_viewSnapFadeWanted.load(std::memory_order_relaxed) ||  // MoveFollow.h's snaps
            g_combatFx.on ||  // the combat sting, made at the start: not at the first fight
            seamless::FadeWanted() ||  // the seamless boot's fade-in (made during its black)
            tsv::fade::Wanted();      // the mod's fade to black as a call (xr/Fade.h)
@@ -4391,6 +4394,10 @@ comfort::Shape VignetteShape() {
         if (snapped != 0) {
             fade = comfort::SnapFade(static_cast<float>(GetTickCount64() - snapped));
         }
+    }
+    const uint64_t viewSnapped = g_viewSnapTick.load(std::memory_order_relaxed);
+    if (viewSnapped != 0) {  // the mod's own snap (MoveFollow.h): its fade, always
+        fade = std::fmax(fade, comfort::SnapFade(static_cast<float>(GetTickCount64() - viewSnapped)));
     }
     const uint64_t eyes = g_cutsceneEyesTick.load(std::memory_order_relaxed);
     if (eyes != 0) {
@@ -11584,6 +11591,15 @@ bool SmoothTurning() {
 bool PlayerTurning() {
     const uint64_t snapped = g_snapTick.load(std::memory_order_relaxed);
     return SmoothTurning() || (snapped != 0 && GetTickCount64() - snapped <= 250);
+}
+
+void NoteViewSnap() {
+    g_viewSnapFadeWanted.store(true, std::memory_order_relaxed);
+    g_viewSnapTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void WantViewSnapFade() {
+    g_viewSnapFadeWanted.store(true, std::memory_order_relaxed);
 }
 
 float TakeSnapTurn() {
