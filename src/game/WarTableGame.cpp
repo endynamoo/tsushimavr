@@ -11,6 +11,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "game/FortressReactGame.h"
 #include "game/SpawnZonesGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/JinBuffsGame.h"
@@ -113,6 +114,7 @@ war::TableIn InLocked(const std::vector<tt::Place>& places) {
     in.worn = WornLocked(war::Count(places));
     in.nowMs = GetTickCount64();
     in.you = g_you;
+    in.fortDev = fortressreact::DevOn();
     return in;
 }
 
@@ -156,6 +158,23 @@ bool Row(const std::string& id, std::string* status) {
             Log("wartable: \"Mark a zone here\" (zones.txt)");
             if (status) *status = "A zone is marked here (zones.txt).";
             return true;
+        case war::RowAsk::What::FortLevel:
+        case war::RowAsk::What::FortWon: {
+            const bool won = ask.what == war::RowAsk::What::FortWon;
+            if (!fortressreact::DevOn()) {
+                if (status) *status = "Testing is off (fortress_react.txt has no dev).";
+                return false;
+            }
+            fortressreact::AskTest(won);
+            Log("wartable: \"%s\" asked (fortress_react.txt dev): it runs when the menu closes; look for "
+                "\"fortress_react: TEST\"",
+                won ? "Test: nearest place won" : "Test: nearest place level +1");
+            if (status) {
+                *status = won ? "Asked: the nearest place is won when the menu closes."
+                              : "Asked: the nearest place's level goes up one when the menu closes.";
+            }
+            return true;
+        }
         case war::RowAsk::What::Wear: break;
         default: return false;
     }

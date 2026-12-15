@@ -26,6 +26,15 @@ void NoteCounterLost(uint64_t key);
 // fortifies nothing. Any thread.
 int TownGarrison(uint64_t territoryId, int baseSize, int baseOni, int* oni);
 
+// fortress_react.txt has `dev` (and is on): the testing words run and the war table shows its
+// two test rows. Any thread.
+bool DevOn();
+
+// The war table's test rows (dev only; any thread): the book's place nearest the onryō won
+// (`won`), else its level one up (past 3 back to 0). Run on the game's thread once the menu is
+// closed, each with a "fortress_react: TEST" line.
+void AskTest(bool won);
+
 // The feature table's row (src/feature/Features.cpp): fortress_react.txt's read (control
 // thread), every image (the game's thread).
 feature::Feature& TableRow();

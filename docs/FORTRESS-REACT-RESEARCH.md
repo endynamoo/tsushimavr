@@ -24,7 +24,7 @@ the tool that read it is not committed.
 - The book is `territory 2` (`fort restore fails` appended); a death's fortify is put back after the
   reload that follows it (a slot read reloads the book).
 - Death verdict: a place being cleared within `leave` fails its attempt (the book's move,
-  `Jin died in it`); an occupied place within `clear` with its alarm up (2+) is fortified directly,
+  `Jin died in it`); an occupied place within `clear` with its alarm up (2+), or Mongols up within 60 m of the onryō, is fortified directly,
   once per 10 min. Riding off, a raid lost (`-> lost`) and fortress.txt's counter LOST fortify too.
 - The ladder finds the garrison by place (hostile rosters within `camp`, else the nearest within
   300 m), not by mission. Members are added out of view. Level 3's "dead around it" and the drawn
@@ -34,7 +34,14 @@ the tool that read it is not committed.
   `_cleared` is logged. `no_cleared` skips that step. Refugee camps' `_shops` are not built.
 - War table: a tally line ("Dug in 1/2/3 Restored n, m shops") and a level or stage per listed
   place. Rings and house marks on the dots need InGameMenu's dot drawing and are not built.
-- Testing words: `free komatsu`, `fortify <place>`.
+- Testing (dev only, 2026-12-15): add the word `dev` to fortress_react.txt, then either the war
+  table's two rows ("Test: nearest place level +1", "Test: nearest place won", run when the menu
+  closes; a "Test:" line names the nearest place, its distance and level) or the words
+  `test_level <place> <0..3>`, `test_won <place>` (= `free`), `fortify <place>`, where `<place>` is
+  `komatsu`, `azamo`, a 0x id or `nearest`. Each logs one `fortress_react: TEST ...` line. Without
+  `dev` they are ignored (logged once).
+- A death counts as a failed attempt (the owner): within `clear` of an occupied place, its alarm up
+  (2+) or Mongols up within 60 m of the onryō. Each death logs the nearest place and why.
 
 ## The answer in short
 

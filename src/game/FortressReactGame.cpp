@@ -80,6 +80,8 @@ struct Moved {
     bool counter = false;  // fortress.txt's counter-attack LOST (no book move)
 };
 std::vector<Moved> g_moved;
+std::vector<Test> g_asked;  // the war table's test rows (AskTest)
+std::atomic<bool> g_dev{false};
 
 void Say(const std::string& line) {
     std::lock_guard lock(g_mutex);
@@ -746,7 +748,10 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
     const lib::Settings ls = tt::Current();
     const uint64_t now = GetTickCount64();
     g_deathAt = now;
+    const bool fight = InFight(jin);  // Mongols up within kFightM of the onryō
     int abandoned = 0, fortified = 0;
+    std::string nearest = "none within " + std::to_string(static_cast<int>(ls.leaveM)) + " m";
+    float nearestM = 1.0e9f;
     for (const Place& p : tt::Global().Snapshot()) {
         const float at[3] = {p.x, p.y, p.z};
         const float d = FlatM(jin, at);
@@ -756,8 +761,13 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
             alarm = fortress::AlarmNear(at, ls.campM * 100.0f);
         }
         const auto last = g_deathFortAt.find(p.id);
-        const DeathAct act = DeathVerdict(p.state, d, ls.clearM, ls.leaveM, alarm,
+        const DeathAct act = DeathVerdict(p.state, d, ls.clearM, ls.leaveM, alarm, fight,
                                           last == g_deathFortAt.end() ? 0 : last->second, now, kDeathAgainMs);
+        if (d < nearestM) {
+            nearestM = d;
+            nearest = NameOf(p.id) + " " + std::to_string(static_cast<int>(d)) + " m, " + tt::StateName(p.state) +
+                      ", alarm " + std::to_string(alarm) + (act == DeathAct::None ? ": no verdict" : "");
+        }
         if (act == DeathAct::None) continue;
         if (!g_now.Real()) {
             Sayf("%s: a death %.0f m from %s: would %s (probe: logged only)", kTag, d, NameOf(p.id).c_str(),
@@ -769,12 +779,12 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
             if (tt::AbandonAtDeath(p.id, "Jin died in it")) ++abandoned;
         } else {
             g_deathFortAt[p.id] = now;
-            FortifyOne(p.id, "a death in it, its alarm " + std::to_string(alarm));
+            FortifyOne(p.id, "a death in it, its alarm " + std::to_string(alarm) + (fight ? ", Mongols up near" : ""));
             ++fortified;
         }
     }
-    Sayf("%s: a death at (%.0f, %.0f): %d attempt(s) failed, %d alarmed place(s) fortified", kTag, jin[0], jin[1],
-         abandoned, fortified);
+    Sayf("%s: a death at (%.0f, %.0f), Mongols up near: %s: %d attempt(s) failed, %d place(s) fortified; the nearest "
+         "place: %s", kTag, jin[0], jin[1], fight ? "yes" : "no", abandoned, fortified, nearest.c_str());
 }
 
 // --- The ladder ---------------------------------------------------------------------------------------
@@ -806,7 +816,7 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
                  p.fort >= 3 ? ", a counter wave when it falls" : "", real ? "" : " (probe: logged only)");
             Grow& g = g_grows[p.id];
             g = Grow{};
-            g.left = real && spawnsys::Ready() ? grow : 0;
+            g.left = real ? grow : 0;  // made once the spawn system is ready (it may not be yet)
             g.oni = oni;
             if (p.fort >= 3 && real) {
                 const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, ls.campM * 100.0f, 2);
@@ -822,7 +832,7 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
         if (!v.in || !real) continue;
         // The members, out of the onryō's view (as overrun's refill).
         Grow& g = g_grows[p.id];
-        if (g.left > 0 && !CentreSeen(p)) MakeSome(p, g, ls.campM, "its garrison grows");
+        if (g.left > 0 && spawnsys::Ready() && !CentreSeen(p)) MakeSome(p, g, ls.campM, "its garrison grows");
         const int alive = AliveAt(p, ls.campM);
         v.maxAlive = std::max(v.maxAlive, alive);
         if (p.fort >= 2 && !v.alarmed && d <= g_now.alarmM) {
@@ -908,27 +918,80 @@ void PutPoolsBack(const char* why) {
     g_raised.clear();
 }
 
-// --- Testing words: free / fortify a place now ------------------------------------------------------
+// --- Testing words (dev only): won, a level, a failed attempt -----------------------------------------
 
-void RunTests() {
+// One test, on the game's thread. False: its place is not in the book yet (tried again).
+bool RunTest(const Test& t, const float jin[3], const char* from) {
+    uint64_t id = t.id;
+    float d = -1.0f;
+    if (t.nearest) {
+        const std::vector<Place> book = tt::Global().Snapshot();
+        const int i = NearestPlace(book, jin[0], jin[1], &d);
+        if (i < 0) return false;
+        id = book[i].id;
+    }
+    Place p;
+    if (!tt::Global().Get(id, &p)) return false;
+    if (d < 0) {
+        const float at[3] = {p.x, p.y, p.z};
+        d = FlatM(jin, at);
+    }
+    const std::string name = NameOf(id);
+    char where[160];
+    std::snprintf(where, sizeof(where), "%s (%s, level %d, %.0f m away)", name.c_str(), tt::StateName(p.state), p.fort,
+                  d);
+    const std::string why = std::string(from) + " " + t.word + " (testing)";
+    if (t.fortify) {
+        Sayf("%s: TEST %s: %s: one failed attempt", kTag, why.c_str(), where);
+        FortifyOne(id, why);
+    } else if (t.level >= 0 || t.level == kNextLevel) {
+        const int level = t.level == kNextLevel ? NextTestLevel(p.fort) : t.level;
+        if (!g_now.Real()) {
+            Sayf("%s: TEST %s: %s: would set its level to %d (probe)", kTag, why.c_str(), where, level);
+            return true;
+        }
+        tt::Global().SetFort(id, level);
+        g_visits.erase(id);  // its visit starts again: the ladder applies at once within `range`
+        g_grows.erase(id);
+        Sayf("%s: TEST %s: %s: level %d -> %d (%s)%s", kTag, why.c_str(), where, p.fort, level, LevelName(level),
+             MongolHeld(p.state) ? (d <= g_now.rangeM ? "; the ladder applies now (within range)"
+                                                      : "; the ladder applies on arrival within range")
+                                 : "; it is not the Mongols' now: the level shows once it is again");
+    } else if (!g_now.Real()) {
+        Sayf("%s: TEST %s: %s: would be won (probe)", kTag, why.c_str(), where);
+    } else {
+        const bool ok = tt::Global().Move(id, State::Freed, why, GetTickCount64());
+        Sayf("%s: TEST %s: %s: %s", kTag, why.c_str(), where,
+             ok ? "won: freed in the book (its level to 0 and the restore follow)"
+                : "NOT won (the book refused the move: freed already, or under raid)");
+    }
+    return true;
+}
+
+void RunTests(const float jin[3]) {
+    std::vector<Test> asked;
+    {
+        std::lock_guard lock(g_mutex);
+        asked.swap(g_asked);
+    }
+    static bool saidNoDev = false;
+    if (!g_now.dev) {
+        if (!saidNoDev && (!asked.empty() || !g_now.tests.empty())) {
+            saidNoDev = true;
+            Sayf("%s: %zu testing word(s) ignored: fortress_react.txt has no `dev`", kTag,
+                 g_now.tests.size() + asked.size());
+        }
+        g_testsDone = true;
+        return;
+    }
+    saidNoDev = false;
+    for (const Test& t : asked) {
+        if (!RunTest(t, jin, "the war table's")) Sayf("%s: TEST %s: no place in the book yet", kTag, t.word.c_str());
+    }
     if (g_testsDone || g_now.tests.empty()) return;
     int left = 0;
     for (const Test& t : g_now.tests) {
-        Place p;
-        if (!tt::Global().Get(t.id, &p)) {
-            ++left;
-            continue;
-        }
-        if (t.fortify) {
-            FortifyOne(t.id, "fortress_react.txt " + t.word + " (testing)");
-        } else if (!g_now.Real()) {
-            Sayf("%s: %s: would free %s (probe)", kTag, t.word.c_str(), NameOf(t.id).c_str());
-        } else {
-            const bool ok = tt::Global().Move(t.id, State::Freed, "fortress_react.txt " + t.word + " (testing)",
-                                              GetTickCount64());
-            Sayf("%s: %s: %s %s (it was %s)", kTag, t.word.c_str(), NameOf(t.id).c_str(),
-                 ok ? "freed in the book" : "NOT freed (the book refused the move)", tt::StateName(p.state));
-        }
+        if (!RunTest(t, jin, "fortress_react.txt")) ++left;
     }
     if (left == 0) g_testsDone = true;
 }
@@ -1005,7 +1068,7 @@ void NoteImage(bool gameplay, bool menu) {
         g_keepOverLoad.clear();
         g_deathAt = 0;
     }
-    RunTests();
+    RunTests(at);
     TakeMoves();
     const std::vector<Place> book = tt::Global().Snapshot();
     LookLadder(book, at, now);
@@ -1065,6 +1128,7 @@ void ReadSwitch(const std::wstring& dir) {
             g_settings = s;
         }
         g_on.store(s.on, std::memory_order_release);
+        g_dev.store(s.on && s.dev, std::memory_order_release);
         g_fortifyOn.store(s.on && s.fortify && !s.probe, std::memory_order_release);
         g_generation.fetch_add(1, std::memory_order_acq_rel);
     }
@@ -1122,6 +1186,18 @@ int TownGarrison(uint64_t territoryId, int baseSize, int baseOni, int* oni) {
     if (!tt::Global().Get(territoryId, &p) || p.fort <= 0) return baseSize;
     if (oni) *oni = TownOni(p.fort, baseOni);
     return TownSize(p.fort, baseSize);
+}
+
+bool DevOn() { return g_dev.load(std::memory_order_relaxed); }
+
+void AskTest(bool won) {
+    if (!DevOn()) return;
+    Test t;
+    t.nearest = true;
+    t.level = won ? -1 : kNextLevel;
+    t.word = won ? "test_won nearest" : "test_level nearest +1";
+    std::lock_guard lock(g_mutex);
+    if (g_asked.size() < 16) g_asked.push_back(t);
 }
 
 feature::Feature& TableRow() { return g_tableRow; }
