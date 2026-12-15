@@ -1,8 +1,59 @@
 # Iai Flash (居合): the draw that is the cut
 
-> **Status (2026-12-10):** 🟡 built and on, not confirmed in the headset (README). In a challenge every draw is a flash (✅).
+> **Status (2026-12-15):** 🟡 built and on, the detection and targeting rework of 2026-12-15 not confirmed in the headset. In a challenge every draw is a flash (✅).
 
 In a challenge every draw is a flash, whatever its speed: [CHALLENGE.md](CHALLENGE.md).
+
+## Detection and usability (2026-12-15, fix/iai-flash, UNTESTED IN GAME)
+
+The owner: "Work on Iai flash to improve its detection and usability." The logs of 12-14 and
+12-15 (every `tsushimavr*.log` in the game folder; none older is kept) had **17 draws** from the
+scabbard. Every one was decided (each Sliding -> Held edge has its Iai line), and at `speed 35`
+**every one flashed**:
+
+| What | Draws | Exit cm/s | Blade out in (ms) | Notes |
+|---|---|---|---|---|
+| Flash with an enemy cut (regular) | 6 | 138 to 447 | 93 to 321 | 2 cut where he stood (0.9 m at 59 deg, 2.5 m at 35 deg), 4 dashes (8.5, 9.4, 11.8 m at 29 deg, **19.5 m**) |
+| Empty flash (nobody within 20 m) | 11 | 88 to 273 | 220 to 536 | the glint and pulse on draws with no fight: false triggers |
+| Inside Mushin (its draw-cut) | 2 | 71, 102 | | kept |
+| Challenge's first flash | 1 | 242 | | the Oni cut **17.5 m away with no dash** ("by a ray from above him": the first flash dashed only to 8 m) |
+| Missed (a meant draw that did not flash) | 0 | | | none: the speed gate passed everything |
+
+So detection was not missing draws; it was taking every draw, and the far targets needed only a
+60-degree cone (a 19.5 m dash at 15 deg, 11.8 m at 29 deg).
+
+What changed:
+
+- **The gesture.** The hilt taken at the scabbard, the blade **out within `draw_time` (0.8 s)**
+  of starting to slide, the hand at `speed` 35 cm/s or more as it comes free (the owner's
+  12-08 tune, kept). Every logged draw passes (93 to 536 ms); a slow, deliberate draw over 0.8 s is
+  a plain draw: the one way to draw the katana with no flash (before, every draw flashed).
+  Stricter, from the log: `draw_time 0.45` and `speed 100` would keep all six meant draws (138 to
+  447 cm/s, 93 to 321 ms) and drop three of the eleven empty ones. `across` stays 0.
+- **The target is the one looked at.** `cone` 60 deg either side of the gaze within `reach`, then
+  narrowing from `dash_cone` (60) at `reach` to `far_cone` (15) at `dash_reach`. Among those inside,
+  the best fit: the least share of his cone off the gaze, plus half the share of the most distance;
+  an attacker within `reach` first. With no gaze known, only within `reach` (never a blind dash).
+  Every logged flash is still taken with the live iai.txt; 19.5 m at 25 deg, 12 m at 45 deg and
+  6 m at 55 deg are not.
+- **The challenge's first flash** takes the one looked at (within 90 deg, as before), one within
+  20 m before one beyond, and **dashes** to anyone past 2 m up to 20 m (was 8 m): no more cuts from
+  17.5 m away. The difficulty caps (damage.txt `special 3`) are unchanged.
+- **The ready tick.** With the hand on the hilt of the sheathed katana, every 200 ms: would a draw
+  now strike someone? A subtle tick (0.2) in the right hand as it becomes so (at most every
+  0.6 s). No tick: a draw now is an empty flash (or refused), and the log says why, once a grip.
+- **On a flash:** the sharp pulse in both hands (as before). **On a miss:** one log line with the
+  reason; `miss_pulse on` adds a weak tick (0.12).
+- **One line per draw**, numbered: `Iai: draw #N by the right hand: FLASH | NOT a flash | an EMPTY
+  flash: exit 221 cm/s, across 40 deg, out in 234 ms ...`.
+
+New words: `draw_time <s>` (0.1 to 3, 0 any), `cone <deg>` (20 to 90), `far_cone <deg>` (5 to 90),
+`ready_tick on|off`, `miss_pulse on|off`. iai.txt now ships (empty: the defaults).
+
+Headset test: (1) hold the hilt facing an enemy within 8 m: one soft tick, `Iai: READY`; look away:
+no new tick; (2) snap the draw: `draw #N ... FLASH`; (3) draw slowly, over a second: `NOT a flash:
+... drawn too slowly`; (4) an enemy 12 m away 45 deg aside: no tick, a draw is an `EMPTY flash`;
+(5) a challenge with the nearest 10+ m away: `challenge: the first flash: N m away, so Jin dashes in`.
 
 **Reworked 2026-12-07** on branch `feat/iai-rework` (from main e940c00): phase 1 of
 `build/housekeeping/captures/IAI-REWORK-RESEARCH-2026-12-07.md`. **UNTESTED IN GAME**: built
@@ -137,11 +188,16 @@ A development switch: on with no file; `off` in it turns it off. Words on any li
 | Word | Default | Range | What |
 |---|---|---|---|
 | `speed` | 35 (300 until 2026-12-08) | 10 to 4000 cm/s | the drawing hand's speed at the exit |
+| `draw_time` | 0.8 | 0.1 to 3 s, 0 any | the blade out this soon after it starts to slide |
+| `cone` | 60 | 20 to 90 deg | either side of the gaze, within `reach` |
+| `far_cone` | 15 | 5 to 90 deg | either side of the gaze at `dash_reach` (from `dash_cone` at `reach`) |
+| `ready_tick` | on | on, off | a soft tick with the hand on the hilt when a draw would strike |
+| `miss_pulse` | off | on, off | a weak tick when a draw is not a flash |
 | `across` | 10 (30 until 2026-12-10) | 0 to 90 deg | off the draw line |
 | `reach` | 3 (2.5 until 2026-12-10) | 1 to 10 m | how far the enemy may be for the cut where he stands |
 | `dash` | on | on, off (or `dash <m>`: on, and its reach) | beyond `reach`: the dash and cut |
 | `dash_reach` | 8 | 2 to 20 m | how far the dash goes |
-| `dash_cone` | 60 | 10 to 90 deg | either side of the gaze, for the dash |
+| `dash_cone` | 60 | 10 to 90 deg | either side of the gaze at `reach`, narrowing to `far_cone` |
 | `strike` | own | own, dive, counter | the own cut at once; or the dash strike, or the parry counter, asked first |
 | `cooldown` | 0 (none, 2026-12-11) | 0 to 120 s | after a flash that struck |
 | `cost` | 0 | 0 to 10 | Resolve per flash |
