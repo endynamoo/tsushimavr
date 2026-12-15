@@ -689,6 +689,60 @@ void TestFrameGen() {
     Check("pace: a short window: at the present", fg::ChoosePace(in) == fg::PaceAt::Present);
 }
 
+void TestMasks() {
+    int a = 0, b = 0, c = 0, d = 0;  // stand-ins for the game's textures
+    DispatchInputs in;
+    in.color = &a;
+    in.motion = &b;
+    in.reactive = &c;
+    in.composition = &d;
+    in.mvScaleX = -1792.0f;
+    in.mvScaleY = -1920.0f;
+    MaskTally t;
+    Check("masks: no dispatch is not both masked", !t.BothMasked() && !t.Lopsided());
+    for (int k = 0; k < 4; ++k) {
+        t.Note(0, in, 1792, 1920);
+        t.Note(1, in, 1792, 1920);
+    }
+    Check("masks: both eyes masked", t.BothMasked() && !t.Lopsided());
+    Check("masks: right shares the left's textures", t.eye[1].reactiveShared == 4 && t.eye[1].colorShared == 4);
+    Check("masks: left shares from its second", t.eye[0].reactiveShared == 3);
+    Check("masks: mv scale is the game's", t.eye[0].mvScaleOdd == 0 && t.eye[1].mvScaleOdd == 0);
+    Check("masks: line says both", t.Line().find("BOTH EYES") != std::string::npos);
+    Check("masks: line names the right", t.Line().find("| right 4 dispatches") != std::string::npos);
+
+    MaskTally lop;
+    DispatchInputs bare = in;
+    bare.reactive = nullptr;
+    bare.composition = nullptr;
+    lop.Note(0, in, 1792, 1920);
+    lop.Note(1, bare, 1792, 1920);
+    Check("masks: right without masks is lopsided", lop.Lopsided() && !lop.BothMasked());
+    Check("masks: line says the eyes differ", lop.Line().find("THE EYES DIFFER") != std::string::npos);
+
+    MaskTally none;
+    none.Note(0, bare, 1792, 1920);
+    none.Note(1, bare, 1792, 1920);
+    Check("masks: none bound, alike", !none.Lopsided() && !none.BothMasked() &&
+                                          none.Line().find("no reactive or t&c") != std::string::npos);
+
+    MaskTally odd;
+    DispatchInputs flipped = in;
+    flipped.mvScaleX = 1792.0f;
+    odd.Note(1, flipped, 1792, 1920);
+    odd.Note(1, in, 2688, 2880);
+    Check("masks: mv scale not minus the render size counted", odd.eye[1].mvScaleOdd == 2);
+    Check("masks: one eye only", odd.Line().find("not both eyes") != std::string::npos);
+
+    MaskTally moved;
+    int c2 = 0;
+    DispatchInputs other = in;
+    other.reactive = &c2;
+    moved.Note(0, in, 1792, 1920);
+    moved.Note(0, other, 1792, 1920);
+    Check("masks: a changed reactive texture counted", moved.eye[0].reactiveMoved == 1);
+}
+
 int main() {
     TestParse();
     TestRcas();
@@ -700,6 +754,7 @@ int main() {
     TestPerEyeAdvice();
     TestFrameGen();
     TestDraw();
+    TestMasks();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -27,6 +27,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 #include <string>
@@ -360,6 +361,107 @@ struct EyeRouter {
         fresh[e] = false;
         lastMs[e] = in.nowMs;
         return r;
+    }
+};
+
+// FSR per eye: what each eye's dispatch was given (docs/UPSCALE.md "Masks per eye"). The game
+// fills the dispatch from its own per-render block (static RE 0x1404696D0: colour +0x80, depth
+// +0xA0, motion vectors +0xB0, reactive +0xD0, transparency and composition +0xE0, exposure +0xC0
+// unless +0x40, pre-exposure a constant, flags 0) and never calls AMD's reactive-mask generation
+// (no 0x10006 in the code). The router sends that description on unchanged except reset and frame
+// time, so each eye's context reads the masks the game bound for that render. The same texture
+// for both eyes is expected (the game reuses its targets; each render rewrites them before its
+// own dispatch, in GPU order on one queue). A mask that is null, or that only one eye gets, is
+// what this tally shows in its 10 s line.
+struct DispatchInputs {
+    const void* color = nullptr;
+    const void* depth = nullptr;
+    const void* motion = nullptr;
+    const void* exposure = nullptr;
+    const void* reactive = nullptr;
+    const void* composition = nullptr;  // transparency and composition
+    uint32_t flags = 0;
+    float preExposure = 0.0f;
+    float mvScaleX = 0.0f, mvScaleY = 0.0f;
+};
+
+inline constexpr uint64_t kMaskLineMs = 10000;
+
+struct MaskTally {
+    struct Eye {
+        int dispatches = 0;
+        int reactive = 0, composition = 0, exposure = 0;  // dispatches with the mask bound
+        int reactiveShared = 0, compositionShared = 0;    // the same texture as the other eye's last
+        int colorShared = 0, motionShared = 0;
+        int reactiveMoved = 0;  // a different reactive texture than this eye's last
+        int mvScaleOdd = 0;     // motion-vector scale not minus the render size (the game's own)
+        DispatchInputs last{};
+        bool haveLast = false;
+    } eye[2];
+
+    void Note(int e, const DispatchInputs& in, uint32_t renderW, uint32_t renderH) {
+        if (e < 0 || e > 1) return;
+        Eye& m = eye[e];
+        const Eye& o = eye[1 - e];
+        ++m.dispatches;
+        if (in.reactive) ++m.reactive;
+        if (in.composition) ++m.composition;
+        if (in.exposure) ++m.exposure;
+        if (o.haveLast) {
+            if (in.reactive && in.reactive == o.last.reactive) ++m.reactiveShared;
+            if (in.composition && in.composition == o.last.composition) ++m.compositionShared;
+            if (in.color && in.color == o.last.color) ++m.colorShared;
+            if (in.motion && in.motion == o.last.motion) ++m.motionShared;
+        }
+        if (m.haveLast && in.reactive != m.last.reactive) ++m.reactiveMoved;
+        if (std::fabs(in.mvScaleX + static_cast<float>(renderW)) > 0.5f ||
+            std::fabs(in.mvScaleY + static_cast<float>(renderH)) > 0.5f) {
+            ++m.mvScaleOdd;
+        }
+        m.last = in;
+        m.haveLast = true;
+    }
+
+    // Each routed eye got the reactive and the transparency-and-composition masks every dispatch.
+    bool BothMasked() const {
+        for (const Eye& m : eye) {
+            if (m.dispatches == 0 || m.reactive != m.dispatches || m.composition != m.dispatches) return false;
+        }
+        return true;
+    }
+
+    // A mask one eye has and the other lacks (the right eye fed differently from the left).
+    bool Lopsided() const {
+        if (eye[0].dispatches == 0 || eye[1].dispatches == 0) return false;
+        const auto has = [](const Eye& m, int n) { return n == m.dispatches ? 2 : (n == 0 ? 0 : 1); };
+        return has(eye[0], eye[0].reactive) != has(eye[1], eye[1].reactive) ||
+               has(eye[0], eye[0].composition) != has(eye[1], eye[1].composition);
+    }
+
+    std::string Line() const {
+        char text[900];
+        const auto part = [](const Eye& m, char* out, size_t size) {
+            snprintf(out, size,
+                     "%d dispatches: reactive %d (%p), transparency+composition %d (%p), exposure %d; the same "
+                     "texture as the other eye's: reactive %d, t&c %d, colour %d, motion vectors %d; reactive "
+                     "texture changed %d; flags 0x%X, pre-exposure %.2f, mv scale (%.0f, %.0f), %d not minus "
+                     "the render size",
+                     m.dispatches, m.reactive, m.last.reactive, m.composition, m.last.composition, m.exposure,
+                     m.reactiveShared, m.compositionShared, m.colorShared, m.motionShared, m.reactiveMoved,
+                     m.last.flags, m.last.preExposure, m.last.mvScaleX, m.last.mvScaleY, m.mvScaleOdd);
+        };
+        char left[400], right[400];
+        part(eye[0], left, sizeof(left));
+        part(eye[1], right, sizeof(right));
+        const char* verdict =
+            eye[0].dispatches == 0 || eye[1].dispatches == 0 ? "not both eyes in this window"
+            : BothMasked() ? "BOTH EYES got the game's reactive and t&c masks each dispatch (one texture each, "
+                             "rewritten by each eye's render before its own dispatch)"
+            : Lopsided()   ? "THE EYES DIFFER: a mask one eye gets and the other does not"
+                           : "the game bound no reactive or t&c mask on some dispatches (alike in both eyes)";
+        snprintf(text, sizeof(text), "upscale: fsr per eye: masks 10 s: left %s | right %s | %s", left, right,
+                 verdict);
+        return text;
     }
 };
 
