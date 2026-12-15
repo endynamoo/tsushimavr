@@ -914,7 +914,113 @@ void TestRemainingRows() {
                                                       Takeable(47, all) && Takeable(54, all));
 }
 
+// 2026-12-15, the owner (headset): "Shields need to be rotated 90 degrees clockwise when gripped
+// to feel natural in either hand." RollShield: each hand's pose turned round its own forearm.
+float Dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+void Cross3(const float* a, const float* b, float* o) {
+    o[0] = a[1] * b[2] - a[2] * b[1];
+    o[1] = a[2] * b[0] - a[0] * b[2];
+    o[2] = a[0] * b[1] - a[1] * b[0];
+}
+// `v` less its part along the unit `f`.
+void Across(const float* v, const float* f, float* o) {
+    const float d = Dot3(v, f);
+    for (int k = 0; k < 3; ++k) o[k] = v[k] - d * f[k];
+}
+// Turned clockwise (seen down `f`) by `deg` from `was` to `now`: the sine of the turn along +f.
+float TurnAlong(const float* was, const float* now, const float* f) {
+    float a[3], b[3], c[3];
+    Across(was, f, a);
+    Across(now, f, b);
+    Cross3(a, b, c);
+    const float n = std::sqrt(Dot3(a, a) * Dot3(b, b));
+    return n > 1e-6f ? Dot3(c, f) / n : NAN;
+}
+
+void TestShieldRoll() {
+    using tsv::enemyweapons::ParseSwitch;
+    // The words.
+    const auto d = ParseSwitch(true, "take");
+    Check("shield roll: 90 by default in both hands", d.shieldRoll == 90.0f && d.shieldRollLeft == 90.0f &&
+                                                          kShieldRoll == 90.0f);
+    const auto one = ParseSwitch(true, "take shield_roll 45");
+    Check("shield roll: shield_roll sets both", one.shieldRoll == 45.0f && one.shieldRollLeft == 45.0f);
+    const auto two = ParseSwitch(true, "shield_roll_left -60 take shield_roll 30");
+    Check("shield roll: shield_roll_left the left alone", two.shieldRoll == 30.0f && two.shieldRollLeft == -60.0f);
+    const auto bad = ParseSwitch(true, "take shield_roll 400");
+    Check("shield roll: out of range ignored", bad.shieldRoll == 90.0f && bad.shieldRollLeft == 90.0f);
+    char text[1024];
+    Check("shield roll: described", tsv::enemyweapons::DescribeSwitch(two, text, sizeof(text)) > 0 &&
+                                        std::strstr(text, "shield rolled 30 deg (right) and -60 deg (left)") != nullptr);
+
+    // The forearm in each hand's grip frame.
+    for (int side = 0; side < 2; ++side) {
+        float f[3];
+        Check("shield roll: each forearm known, unit", ForearmInGrip(side, f) && Near(Dot3(f, f), 1.0f, 1e-4f));
+    }
+
+    // Not a shield: nothing.
+    Foreign sword = Make(8, -22.0f, 85.0f);
+    const Foreign swordWas = sword;
+    RollShield(sword, 90.0f, 90.0f);
+    ForSide(sword, 0);
+    Check("shield roll: a sword is not rolled",
+          !sword.rolled && std::memcmp(sword.def.grips[0].pose, swordWas.def.grips[0].pose, sizeof(float) * 16) == 0);
+
+    for (const int type : {17, 18, 56}) {
+        const Foreign made = Make(type, type == 18 ? -41.0f : -31.0f, type == 18 ? 42.0f : 31.0f);
+        Foreign f = made;
+        RollShield(f, kShieldRoll, kShieldRoll);
+        Check("shield roll: a shield is rolled", made.ok && f.rolled && f.rollDeg[0] == 90.0f && f.rollDeg[1] == 90.0f);
+        for (int side = 0; side < 2; ++side) {
+            float arm[3];
+            ForearmInGrip(side, arm);
+            const float* was = made.def.grips[0].pose;
+            const float* now = f.sidePose[side];
+            Check("shield roll: its handle stays in the hand",
+                  was[12] == now[12] && was[13] == now[13] && was[14] == now[14]);
+            Check("shield roll: still a frame", tsv::nativesword::Rigid(now));
+            Check("shield roll: its long axis keeps its part along the forearm",
+                  Near(Dot3(was + 8, arm), Dot3(now + 8, arm), 1e-4f));
+            Check("shield roll: 90 degrees CLOCKWISE down the forearm (long axis and face)",
+                  Near(TurnAlong(was + 8, now + 8, arm), 1.0f, 1e-3f) && Near(TurnAlong(was + 4, now + 4, arm), 1.0f, 1e-3f));
+            // The def as held in that hand: its pose, and the frame from the hand.
+            Foreign held = f;
+            ForSide(held, side);
+            Check("shield roll: ForSide gives that hand's pose",
+                  std::memcmp(held.def.grips[0].pose, now, sizeof(float) * 16) == 0);
+            float plain[16], rolled[16];
+            const float hand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+            Check("shield roll: framed from the hand",
+                  tsv::weapon::FrameFromHand(made.def, side, Grip::Forward, 0.0f, hand, plain) &&
+                      tsv::weapon::FrameFromHand(held.def, side, Grip::Forward, 0.0f, hand, rolled));
+            // In the hand joint's space the forearm is its -X (the right) or +X (the left).
+            const float jointArm[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};
+            Check("shield roll: clockwise down the forearm, as the hand holds it",
+                  Near(TurnAlong(plain + 8, rolled + 8, jointArm), 1.0f, 1e-3f) &&
+                      Near(TurnAlong(plain + 4, rolled + 4, jointArm), 1.0f, 1e-3f));
+            Check("shield roll: the handle where the hand holds it",
+                  Near(plain[12], rolled[12], 1e-4f) && Near(plain[13], rolled[13], 1e-4f) &&
+                      Near(plain[14], rolled[14], 1e-4f));
+            if (type == 17) {
+                char line[512];
+                Check("shield roll: described", DescribeShieldHold(f, side, line, sizeof(line)) > 0 &&
+                                                    std::strstr(line, "rolled 90 deg clockwise") != nullptr);
+                std::printf("%s\n", line);
+            }
+        }
+        // shield_roll 0: as before in both hands.
+        Foreign zero = made;
+        RollShield(zero, 0.0f, 0.0f);
+        Check("shield roll: 0 is the old hold",
+              std::memcmp(zero.sidePose[0], made.def.grips[0].pose, sizeof(float) * 16) == 0 &&
+                  std::memcmp(zero.sidePose[1], made.def.grips[0].pose, sizeof(float) * 16) == 0);
+    }
+}
+
+
 int main() {
+    TestShieldRoll();
     TestRemainingRows();
     TestTraitsAndGrip();
     TestBruteGear();

@@ -352,6 +352,12 @@ struct Foreign {
     bool blunt = false;
     bool shield = false;
     float radius = 0.0f;
+    // 2026-12-15, a shield's roll in the hand (RollShield): its grip pose in each hand (0 the
+    // left, 1 the right), turned round that hand's forearm; ForSide puts the holding hand's into
+    // the def. `rolled` false: the def's own pose in either hand.
+    bool rolled = false;
+    float rollDeg[2] = {0.0f, 0.0f};
+    float sidePose[2][16] = {};
     weapon::WeaponDef def;
     const char* why = "";           // when not ok
 };
@@ -514,6 +520,110 @@ inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
     weapon::DefaultAnchors(d, "handle");
     f.ok = true;
     return f;
+}
+
+// --- A shield's roll round the forearm (2026-12-15) --------------------------------------------
+// The owner (headset, 13:48): "Shields need to be rotated 90 degrees clockwise when gripped to
+// feel natural in either hand." The forearm in a hand's grip frame (Weapon.h Calibration: the
+// frame FrameFromHand holds every weapon in) is the hand's own long axis, from the wrist to the
+// fingers: the hand joint's -X for the right (hilt::HandJoint: X back along the fingers), +X for
+// the left (joint 513: X along the fingers). The shield's grip pose is turned `deg` round that
+// axis through the fingers' middle (where its origin, its handle, is): positive is CLOCKWISE as
+// the player sees it looking down that forearm from the elbow to the hand (the right-hand rule
+// with the axis pointing away). Each hand by its own forearm, so "clockwise" is the player's in
+// either hand. Its collision layer (CollisionLayer.h: the face across its X along its Z) and its
+// guard (ShieldGuard.h) are in its own frame, so they turn with what is drawn.
+inline constexpr float kShieldRoll = enemyweapons::kShieldRollDefault;  // enemy_weapons.txt shield_roll
+
+// The forearm (elbow to hand, unit) in the grip frame of the hand `side`.
+inline bool ForearmInGrip(int side, float out[3]) {
+    float cal[16];
+    if (!weapon::Calibration(side, cal)) {
+        return false;
+    }
+    const float fingers[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};  // in the joint's space
+    float n = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        out[k] = cal[4 * k] * fingers[0] + cal[4 * k + 1] * fingers[1] + cal[4 * k + 2] * fingers[2];
+        n += out[k] * out[k];
+    }
+    n = std::sqrt(n);
+    if (!(n > 1e-4f)) {
+        return false;
+    }
+    for (int k = 0; k < 3; ++k) {
+        out[k] /= n;
+    }
+    return true;
+}
+
+// `in` (a frame: rows X, Y, Z and its place) turned `deg` round the unit `axis` through its own
+// place (the right-hand rule): its place kept.
+inline void TurnAbout(const float axis[3], float deg, const float in[16], float out[16]) {
+    std::memcpy(out, in, 16 * sizeof(float));
+    if (!std::isfinite(deg) || deg == 0.0f) {
+        return;
+    }
+    const float a = deg * 0.0174532925f, c = std::cos(a), s = std::sin(a), t = 1.0f - c;
+    const float x = axis[0], y = axis[1], z = axis[2];
+    const float r[3][3] = {{t * x * x + c, t * x * y - s * z, t * x * z + s * y},
+                           {t * x * y + s * z, t * y * y + c, t * y * z - s * x},
+                           {t * x * z - s * y, t * y * z + s * x, t * z * z + c}};
+    for (int row = 0; row < 3; ++row) {
+        for (int i = 0; i < 3; ++i) {
+            out[4 * row + i] = r[i][0] * in[4 * row] + r[i][1] * in[4 * row + 1] + r[i][2] * in[4 * row + 2];
+        }
+    }
+}
+
+// Each hand's grip pose of a shield, rolled `rightDeg` / `leftDeg` round that hand's forearm.
+// Nothing for a weapon that is not a shield; the def's own pose kept for a hand whose forearm is
+// not known.
+inline void RollShield(Foreign& f, float rightDeg, float leftDeg) {
+    if (!f.ok || !f.shield) {
+        return;
+    }
+    f.rolled = true;
+    for (int side = 0; side < 2; ++side) {
+        const float deg = side == 0 ? leftDeg : rightDeg;
+        float forearm[3];
+        f.rollDeg[side] = deg;
+        if (!ForearmInGrip(side, forearm)) {
+            f.rollDeg[side] = 0.0f;
+            std::memcpy(f.sidePose[side], f.def.grips[0].pose, sizeof(f.sidePose[side]));
+            continue;
+        }
+        TurnAbout(forearm, deg, f.def.grips[0].pose, f.sidePose[side]);
+    }
+}
+
+// The def as held in the hand `side`: a rolled shield gets that hand's pose (both grips: one is
+// allowed). Everything else as it was made.
+inline void ForSide(Foreign& f, int side) {
+    if (!f.rolled) {
+        return;
+    }
+    const float* pose = f.sidePose[side == 0 ? 0 : 1];
+    std::memcpy(f.def.grips[0].pose, pose, 16 * sizeof(float));
+    std::memcpy(f.def.grips[1].pose, pose, 16 * sizeof(float));
+}
+
+// The shield's held frame in the hand `side`, for the take's log line: its long axis (Z) and its
+// face (Y, the thin axis) against that hand's forearm, thumb side and palm (the grip frame's
+// own axes as the hand closes: the forearm, and the two across it).
+inline int DescribeShieldHold(const Foreign& f, int side, char* out, size_t size) {
+    float forearm[3] = {NAN, NAN, NAN};
+    const bool known = ForearmInGrip(side, forearm);
+    const float* p = f.rolled ? f.sidePose[side == 0 ? 0 : 1] : f.def.grips[0].pose;
+    const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    return std::snprintf(out, size,
+                         "shield hold (%s hand): rolled %.0f deg clockwise round the forearm; in the grip "
+                         "frame its long axis Z (%.2f %.2f %.2f), its face Y (%.2f %.2f %.2f), the forearm "
+                         "(%.2f %.2f %.2f)%s; the long axis along the forearm %.2f, the face along the forearm %.2f",
+                         side == 0 ? "left" : "right", static_cast<double>(f.rolled ? f.rollDeg[side == 0 ? 0 : 1] : 0.0f),
+                         p[8], p[9], p[10], p[4], p[5], p[6], forearm[0], forearm[1], forearm[2],
+                         known ? "" : " (not known)", known ? dot(p + 8, forearm) : NAN,
+                         known ? dot(p + 4, forearm) : NAN);
 }
 
 // The def from the game's type and box (`low`, `high` along its Z), and enemy_weapons.txt's

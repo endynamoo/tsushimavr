@@ -436,6 +436,11 @@ shield and weapons."
   it parries; logged `shield: ... BLOCKED/PARRIED`. Not done: arrows, block wear, a shield bash,
   and one foreign item at a time (a shield and the katana, not a shield and an enemy's sword).
 - **Switch words:** `take` takes them; `noheavy` and `noshields` keep them out.
+- **Shield roll (2026-12-15, the owner: "Shields need to be rotated 90 degrees clockwise when
+  gripped"):** a taken shield is turned `shield_roll 90` degrees round the holding forearm,
+  clockwise as you look down that forearm from the elbow (each hand by its own forearm;
+  `shield_roll_left` sets the left alone). Its face and guard are in its own frame, so they turn
+  with it. Logged once per take: `shield hold (... hand): rolled 90 deg clockwise round the forearm`.
 - **Dropped gear stays (`keep 120`, s; `keep 0` is the game's own time) [static]:** the game's
   cleanup object at `+0x14AFE10` keeps two lists of 16-byte entries {thing, deadline int32 +8,
   distance float +0xC}. DROP_GADGET (`+0xB0C490`) adds a dropped weapon through `+0x70F380`

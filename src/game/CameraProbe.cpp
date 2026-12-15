@@ -10360,6 +10360,25 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
     const bool known = PlayerHandJoint(side, hand) &&
                        (now.handLocal ? (nativedraw::Compose(now.local, hand, model), nativesword::Rigid(model))
                                       : weapon::FrameFromHand(def, side, now.grip, 0.0f, hand, model));
+    // 2026-12-15: a shield's held frame (rolled round the forearm, ForeignWeapon.h RollShield) as
+    // it is first held, once per take: its long axis, its face and the forearm, in Jin's space.
+    if (known && now.foreign.shield && now.phase == foreignweapon::Phase::Held) {
+        static uint32_t shieldSaid = 0;
+        if (shieldSaid != now.take) {
+            shieldSaid = now.take;
+            float forearm[3] = {NAN, NAN, NAN};
+            const float sign = side == 0 ? 1.0f : -1.0f;  // the joint's X along the fingers, or back
+            for (int k = 0; k < 3; ++k) forearm[k] = sign * hand[k];
+            Log("shield hold: %s in the %s hand, rolled %.0f deg: its long axis (%.2f %.2f %.2f), its face "
+                "(%.2f %.2f %.2f), the forearm (%.2f %.2f %.2f) in Jin's space; the long axis along the forearm "
+                "%.2f, the face along it %.2f",
+                now.foreign.def.name, dualwield::SideName(side),
+                static_cast<double>(now.foreign.rolled ? now.foreign.rollDeg[side == 0 ? 0 : 1] : 0.0f), model[8],
+                model[9], model[10], model[4], model[5], model[6], forearm[0], forearm[1], forearm[2],
+                model[8] * forearm[0] + model[9] * forearm[1] + model[10] * forearm[2],
+                model[4] * forearm[0] + model[5] * forearm[1] + model[6] * forearm[2]);
+        }
+    }
     // A pole (docs/MORE-WEAPONS.md P1): the other hand on its haft steers it too (PoleTwoHand).
     // The hand not known this image: its two hands kept as they were.
     if (known) {

@@ -173,6 +173,13 @@ bool TransformSetter(uintptr_t w, uintptr_t* fn) {
 }
 
 const char* SideName(int side) { return side == 0 ? "left" : "right"; }
+
+// 2026-12-15: a shield's held frame in the hand that holds it, once per take (RollShield).
+void LogShieldHold(const Foreign& f, int side) {
+    char text[512];
+    DescribeShieldHold(f, side, text, sizeof(text));
+    Log("%s: %s: %s", kName, f.def.name, text);
+}
 const char* HoldName(weapon::Grip g) { return g == weapon::Grip::Reverse ? "reverse" : "forward"; }
 
 // The game's thread only (bout 240): its place written as the game moves a thing, its local
@@ -466,6 +473,8 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
             static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type), l.low, l.high, f.why);
         return false;
     }
+    // 2026-12-15: a shield rolled round the holding forearm (enemy_weapons.txt shield_roll).
+    RollShield(f, sw.shieldRoll, sw.shieldRollLeft);
     // equip-loot (docs/EQUIPMENT-LOOT.md 1): your gear's kept weapon of this type and charms scale
     // its hit share and its weight.
     float hit = 1.0f, mass = 1.0f;
@@ -498,6 +507,7 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
             "guards that side (a block held still, a parry swung into the attack), %.0f cm round its long axis; "
             "no hits of its own; weight %.2f of the katana's",
             kName, f.def.name, l.type, f.high - f.low, SideName(side), f.radius, f.def.spec.mass);
+        LogShieldHold(f, side);
     } else if (f.pole) {
         // docs/MORE-WEAPONS.md P1: what the row made of it, for the bout's log.
         Log("%s: %s%s (type %d, %.0f cm): forward grip at %.1f cm on the haft (%.1f to %.1f), the head from "
@@ -525,6 +535,7 @@ bool NowTaken(Now* out) {
     if (out->handLocal) std::memcpy(out->local, g_handLocal, sizeof(out->local));
     if (out->phase == Phase::Idle) return false;
     out->foreign = g_foreign;
+    ForSide(out->foreign, out->side);  // a shield: the holding hand's roll (RollShield)
     FlipFrame(g_foreign.flipped, g_from, out->from);  // the def's frame (P1b `pole_head low`)
     return true;
 }
@@ -607,6 +618,7 @@ bool Sling(uint32_t take, bool forearm, bool* swapped) {
     g_openTake = g_take;  // the hand is open: it waits for the grip (GripHold)
     StartHold(now);
     if (swapped) *swapped = true;
+    if (g_foreign.shield) LogShieldHold(g_foreign, side);
     Log("%s: back slot: SWAP: %llX (%s) out of the slot into the %s hand, %s grip, from %.0f cm", kName,
         static_cast<unsigned long long>(was.weapon), was.foreign.def.name, SideName(side), HoldName(was.grip),
         std::isfinite(distance) ? distance : 40.0f);
@@ -631,6 +643,7 @@ bool Unsling(int side) {
         static_cast<unsigned long long>(s.weapon), s.foreign.def.name,
         s.forearm ? "the left forearm" : "behind the right shoulder", SideName(side), HoldName(g_holder.grip()),
         static_cast<double>(now - s.since) / 1000.0);
+    if (g_foreign.shield) LogShieldHold(g_foreign, side);
     return true;
 }
 
