@@ -319,9 +319,12 @@ void SetFile(bool exists, const std::string& text) {
     if (followChanged) {
         Log("move follow: %s: in the game's kill moves (finishers, executions, assassinations, "
             "backstabs) the view's heading follows his turn by a snap once it is %.0f deg or "
-            "more%s; its position stays on his neck base (the bubble)%s%s",
+            "more (the player's gaze aligned to him at the start the same way)%s; its "
+            "position on his neck base (the bubble)%s%s%s",
             follow.on ? "ON" : "off (head_view.txt move_follow off)", follow.turnDeg,
             follow.fade ? ", with the quick fade" : ", no fade (move_follow_fade off)",
+            follow.head ? ", plus his head's own motion from it (the head lead)"
+                        : ", without his head's own motion (move_follow_head off)",
             exists ? " (head_view.txt)" : " (the default)",
             followBad ? "; a value of a move_follow word NOT understood" : "");
     }

@@ -22756,6 +22756,8 @@ void OnSetPose(SafetyHookContext& ctx) {
     static cameramath::ViewHeading viewHeading;
     // The view's heading follows his turn in the game's kill moves (MoveFollow.h).
     static movefollow::Follower moveFollow;
+    static movefollow::HeadLead moveLead;  // the eye takes his head's motion in the move
+    static bool moveLeadOn = false;        // this image's: the move holds and move_follow_head
     static gamemove::Kind moveFollowKind = gamemove::Kind::Finisher;
     static LARGE_INTEGER moveFollowTime{};
     static float lastEye[3]{};
@@ -22789,6 +22791,7 @@ void OnSetPose(SafetyHookContext& ctx) {
     float heroRoot[3]{};
     float jinFront = NAN;  // the way Jin faces, for the bow's log
     float moveHead[3] = {NAN, NAN, NAN};  // his head joint, for the move follow's log
+    float moveHeadOff[3] = {NAN, NAN, NAN};  // and from his pose's root, for the head lead
     cameramath::HeadSample head;
     if (xr::ImmersiveWanted() && !g_cutsceneHold.load(std::memory_order_relaxed) &&
         xr::LatestHead(&head) && ReadFloats(view + 0x680, tangents, 2) &&
@@ -22817,6 +22820,9 @@ void OnSetPose(SafetyHookContext& ctx) {
             if (onHero) {
                 jinFront = front;
                 std::memcpy(moveHead, headBone, sizeof(moveHead));
+                for (int i = 0; i < 3; ++i) {
+                    moveHeadOff[i] = headBone[i] - root[i];
+                }
                 {
                     const autocal::Chase chase = autocal::ChaseOffset(base, headBone);
                     std::lock_guard chaseLock(g_chaseMutex);
@@ -22966,20 +22972,38 @@ void OnSetPose(SafetyHookContext& ctx) {
                               static_cast<double>(time.QuadPart - moveFollowTime.QuadPart) /
                               static_cast<double>(frequency.QuadPart));
                 moveFollowTime = time;
-                const movefollow::Step step =
-                    moveFollow.Update(killMove, onHero ? front : NAN, followDt, now, follow);
+                // The player's gaze (the view's own heading with the headset's turn): only the
+                // start compares it with his; the room's heading alone can be anywhere.
+                float gaze = NAN;
+                if (onHero && !moveFollow.active()) {
+                    float looking[16];
+                    cameramath::ComposeView(eye, facing, head, recenter, looking);
+                    gaze = cameramath::Heading(looking, looking + 8);
+                }
+                const movefollow::Step step = moveFollow.Update(
+                    killMove, onHero ? front : NAN, followDt, now, follow, gaze);
+                moveLeadOn = killMove && follow.on && follow.head;
                 if (step.started) {
                     moveFollowKind = kind;
                     if (follow.fade) {
                         xr::WantViewSnapFade();
                     }
+                    char aligned[64];
+                    if (step.snap != 0.0f) {
+                        std::snprintf(aligned, sizeof(aligned), "aligned at start by %.1f deg",
+                                      step.snap * 57.2957795f);
+                    } else {
+                        std::snprintf(aligned, sizeof(aligned), "not aligned (under %.0f deg)",
+                                      follow.turnDeg);
+                    }
                     Log("move follow: START in the game's %s on %llX: his heading %.1f deg, the "
-                        "view's %.1f (%.1f apart); a turn of %.0f deg or more is followed by a "
-                        "snap%s",
+                        "player's gaze %.1f (%.1f apart; the room's heading %.1f): %s; then a "
+                        "turn of %.0f deg or more is followed by a snap%s; the head lead %s",
                         gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(victim),
-                        front * 57.2957795f, facing * 57.2957795f,
-                        cameramath::WrapRadians(front - facing) * 57.2957795f, follow.turnDeg,
-                        follow.fade ? " with the quick fade" : " (no fade)");
+                        front * 57.2957795f, gaze * 57.2957795f,
+                        moveFollow.stats().startApartDeg, facing * 57.2957795f, aligned,
+                        follow.turnDeg, follow.fade ? " with the quick fade" : " (no fade)",
+                        follow.head ? "on" : "off (move_follow_head off)");
                 }
                 if (step.snap != 0.0f) {
                     facing = viewHeading.Turn(step.snap);
@@ -22987,7 +23011,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                         xr::NoteViewSnap();
                     }
                     Log("move follow: SNAP %.1f deg (he has turned %.1f deg since the start; "
-                        "snap %d)",
+                        "snap %d, the start's alignment counted)",
                         step.snap * 57.2957795f, moveFollow.stats().turnedNowDeg,
                         moveFollow.stats().snaps);
                 }
@@ -22996,11 +23020,14 @@ void OnSetPose(SafetyHookContext& ctx) {
                     Log("move follow: END of the game's %s after %llu ms, handed back: he turned "
                         "%.1f deg (%.1f at most), the view snapped %d time(s), %.1f deg in all; "
                         "the most not followed %.1f deg, at the end %.1f (the body turns to the "
-                        "view from here); the eye up to %.1f cm from his head joint; %d images%s",
+                        "view from here); aligned at the start by %.1f deg (%.1f apart); the "
+                        "head lead moved the eye up to %.1f cm; the eye up to %.1f cm from his "
+                        "head joint; %d images%s",
                         gamemove::ProfileOf(moveFollowKind).name,
                         static_cast<unsigned long long>(st.ms), st.turnedDeg, st.mostTurnDeg,
-                        st.snaps, st.snappedDeg, st.mostLeftDeg, st.leftDeg, st.mostEyeCm,
-                        st.images, follow.on ? "" : " (move_follow off)");
+                        st.snaps, st.snappedDeg, st.mostLeftDeg, st.leftDeg, st.alignedDeg,
+                        st.startApartDeg, st.mostLeadCm, st.mostEyeCm, st.images,
+                        follow.on ? "" : " (move_follow off)");
                 }
             }
             // Jin was moved toward the player, and the camera hangs on him. The room's
@@ -23078,6 +23105,41 @@ void OnSetPose(SafetyHookContext& ctx) {
         if (PlaceInBubble(bodyHero, centre, restView, heroRoot, facing, eye, now) > 0.0f) {
             cameramath::ComposeView(eye, facing, head, origin, centre);
             cameramath::ComposeView(eye, facing, restHead, origin, restView);
+        }
+        // The head lead (MoveFollow.h HeadLead): in a kill move the eye also takes his head's own
+        // motion from his neck base (a bend, a lunge), eased in and out.
+        {
+            static LARGE_INTEGER leadTime{};
+            LARGE_INTEGER time{}, frequency{};
+            QueryPerformanceCounter(&time);
+            QueryPerformanceFrequency(&frequency);
+            const float leadDt =
+                leadTime.QuadPart == 0
+                    ? 0.0f
+                    : static_cast<float>(static_cast<double>(time.QuadPart - leadTime.QuadPart) /
+                                         static_cast<double>(frequency.QuadPart));
+            leadTime = time;
+            float neckOff[3] = {NAN, NAN, NAN};
+            {
+                std::lock_guard lock(g_bubbleNeckMutex);
+                if (g_bubbleNeck.tick != 0 && now - g_bubbleNeck.tick <= 100) {
+                    std::memcpy(neckOff, g_bubbleNeck.drawn, sizeof(neckOff));
+                }
+            }
+            float lead[3];
+            std::lock_guard lock(recenterMutex);
+            const float moved = moveLead.Update(bodyHero && moveLeadOn, moveHeadOff, neckOff,
+                                                jinFront, leadDt, lead);
+            if (moved > 0.0f && bodyHero) {
+                for (int i = 0; i < 3; ++i) {
+                    eye[12 + i] += lead[i];
+                }
+                moveFollow.NoteLead(moved);
+                cameramath::ComposeView(eye, facing, head, origin, centre);
+                cameramath::ComposeView(eye, facing, restHead, origin, restView);
+            } else if (!bodyHero) {
+                moveLead.Reset();
+            }
         }
         // Other people's bodies (BodyView.h, head_view.txt `bodies`): the view pushed out of a
         // body it comes into, on foot in free play; who is hidden from the view in a pair move.
