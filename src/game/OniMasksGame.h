@@ -21,4 +21,11 @@ void Put(uintptr_t person, int32_t archetype);
 // line. The game's thread only.
 void Tick(uint64_t nowMs);
 
+// Whether the person's model carries an Oni mask set (every group of one): 1 yes, 0 none (a
+// bandit's, a ronin's model), -1 not readable. Reads only. The game's thread only.
+int Carries(uintptr_t person);
+
+// Whether the person wears a mask the mod put on (and still has it). The game's thread only.
+bool Wearing(uintptr_t person);
+
 }  // namespace tsv::onimasks

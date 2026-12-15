@@ -272,6 +272,28 @@ void Put(uintptr_t person, int32_t archetype) {
     Say(person, archetype, text);
 }
 
+int Carries(uintptr_t person) {
+    if (!g_base) g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (!person || !IsPerson(person) || Get<uintptr_t>(person + kOtherModel, 0)) return -1;
+    uintptr_t index = 0;
+    int32_t n = 0;
+    if (!Index(person, &index, &n)) return -1;
+    for (int s = 0; s < kSetCount; ++s) {
+        bool all = true;
+        for (int g = 0; g < kSets[s].count && all; ++g) all = GroupOf(index, n, SetGroup(s, g)) != 0;
+        if (all) return 1;
+    }
+    return 0;
+}
+
+bool Wearing(uintptr_t person) {
+    if (!person) return false;
+    for (const Masked& m : g_masked) {
+        if (m.who == person) return true;
+    }
+    return false;
+}
+
 void Tick(uint64_t nowMs) {
     if (g_faulted || g_code != 1) return;
     if (nowMs - g_lastCheck >= kCheckMs) {
