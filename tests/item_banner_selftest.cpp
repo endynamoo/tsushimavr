@@ -68,10 +68,13 @@ void TestText() {
     Check("text: blanks run together", ib::BannerText("  Sticky \t Bomb \n") == "Got: Sticky Bomb");
     Check("text: unprintable dropped", ib::BannerText("Ka\x01ta\xC3\xA9na") == "Got: Katana");
     Check("text: only unprintable is the fallback", ib::BannerText("\x01\x02") == "Got: new item");
-    const std::string longText = ib::BannerText("The Ghost Armor of the Long Winter Night");
+    const std::string longText =
+        ib::BannerText("The Ghost Armor of the Long Winter Night, Worn by the Last Onryo of Tsushima");
     Check("text: cut to fit", static_cast<int>(longText.size()) <= ib::kMostChars &&
                                   longText.substr(longText.size() - 3) == "...");
-    Check("text: fits the strip", ib::kMostChars <= debugpanel::kBannerColumns);
+    Check("text: fits the strip", ib::kMostChars <= debugpanel::BannerColumns(debugpanel::kWrapBanner) * 2);
+    Check("text: a 40-letter name whole", ib::BannerText("The Ghost Armor of the Long Winter Night") ==
+                                               "Got: The Ghost Armor of the Long Winter Night");
     Check("screens: 83 and 85 are items", ib::IsItemScreen(83) && ib::IsItemScreen(85) &&
                                               !ib::IsItemScreen(86) && !ib::IsItemScreen(56));
     Check("screens: 85 is a tool", ib::ScreenSource(85) == ib::Source::ToolCard &&

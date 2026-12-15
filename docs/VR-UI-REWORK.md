@@ -120,11 +120,45 @@ own word, so the owner can turn one back alone.
   that shows.
 - **R11, the prompt line in VR words (`prompts vr|game`).** Where the mod puts the game's prompt
   line on its own quad (a fight, Jin low on health or downed: `worldui::PromptLine`), it now shows
-  its own two rows on the banners' strip instead: "LOW HEALTH / Gourd to your mouth, trigger: heal"
+  its own rows on the banners' strip instead: "LOW HEALTH / Gourd to your mouth, trigger: heal"
   or "DOWNED / Gourd to your mouth, trigger: get up (Resolve)" (the heal in VR, docs/CONTROLS.md),
-  and leaves the game's line (with its D-pad glyph) off its quad. When the strip is taken by a new
-  item's banner, the game's line shows as before. The mod's other prompts (the banners, the guide,
-  the training yard, the calibration) already name VR actions, not pad buttons.
+  and leaves the game's line (with its D-pad glyph) off its quad. The prompt holds the strip while
+  it is needed (section 3c). The mod's other prompts (the banners, the guide, the training yard,
+  the calibration) already name VR actions, not pad buttons.
+
+## 3c. The mod's own text: fit, queue, bands (`fix/vrui-swarm-text`, 2026-12-15)
+
+From the logs of 2026-12-15 (`debug panel: the banner is in the layer: ...`):
+
+- **Cut text.** The item strip holds 27 letters; "Town: stronghold (level 3): +6 Mongols, 2 Oni, a
+  counter wave, the fallen around it" (84), "The war: Resistance, a village is free: raids begin"
+  (51), "Hachiman's Fury: 3.8 Ki, you have 1 (+0.8)" (42) and "Ki [###--] 3/5, next 25%  +1 Ki"
+  (31) were cut. Now every banner but the coach's uses one wrapped strip (36 letters, 1 to 3 rows,
+  0.75 degree letters, its height by its rows): a short title (up to the last ": " that fits a
+  row), then the detail wrapped at words, "..." only past three rows (logged once:
+  `debug panel: a banner's text did not fit`). `xr/BannerLayout.h` FitText.
+- **A flicker.** At low health the prompt words (4 a second) and the Ki readout took the one strip
+  from each other every 100 to 250 ms (13:21:12.9 to 13:21:16.2: 26 swaps in 3 s), each placed
+  afresh. Now a queue decides (`BannerLayout.h` Queue): a prompt holds the strip while asked; a
+  one-shot (an item, a fortress level, a quest, an ability) waits its turn (at most 4 waiting, the
+  same text once, dropped after 20 s), is up at least 1.5 s when others wait, and comes back after
+  a prompt with the time it had left; a readout (Ki, Resolve, a cooldown, the coach) takes only a
+  free strip. Nothing is up longer than 8 s in one go. Before, a second one-shot replaced the first
+  at once (two fortress levels in a row showed only the second).
+- **Banners over the HUD.** They sat 20 degrees left and 26 (the item 30) down: on the HUD's bottom
+  left quad, over health, Resolve and the tools (that corner's content is from 21 to 36 degrees
+  down at Quest 3's image aspect, 1.11). With `vr_ui.txt` on (body-locked), the banners go to the
+  left band: its bottom 0.6 degree above the corner's content (20.1 down), growing up with its rows
+  (to 16.6 down), pushed out left of the subtitles' quad (10 to 31 degrees left), under the top-left
+  corner. The coach's strip keeps its own place. Without `vr_ui.txt`, the callers' places as before.
+- **The debug panel.** At its default place (35 left, 20 down, head-followed) it covered the band's
+  outer end; with `vr_ui.txt` on it is raised just clear (to about 9.6 down). A place set in
+  `debug_panel.txt` is kept.
+
+Log lines: `debug panel: the banners' left band: 20.5 deg left, from 20.1 to ...`, `debug panel: a
+banner queued`, `debug panel: the next waiting banner is up`, `debug panel: a prompt took the
+strip`, `debug panel: at 35 deg left, 9.6 deg down (debug_panel.txt's default place, ...)`.
+Self-test: `banner_layout_selftest`.
 
 ### R11 research: can the game's own glyphs be swapped?
 

@@ -71,19 +71,25 @@ void ClearAlert(const std::string& title);
 
 // Any thread: a short line (a new item: game/ItemBanner.h) on a strip of its own at `yawDeg`
 // left of the view's centre and `pitchDeg` up (negative: down), for `ms` of it in the headset,
-// whether debug_panel.txt is on or not; the panel stays as it is. A later call replaces it. Not in
-// safe mode (no layer).
+// whether debug_panel.txt is on or not; the panel stays as it is. Not in safe mode (no layer).
+// A one-shot (xr/BannerLayout.h Queue): while another one-shot or a prompt is up it waits its
+// turn (the same text once); its text is fitted to up to three rows (a title, then the detail).
+// With vr_ui.txt on, its place is the left band (BannerLayout.h PlaceLeft), not yawDeg/pitchDeg.
 void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg);
 
 // Any thread: the same strip as a running readout (game/ResolveHud.h: Resolve in real time): a
 // new text, its place kept while it is up (no jump), `ms` more of it from now; the old text stays
 // in the headset until the new one is drawn. False (nothing done) while a ShowBanner banner (a
-// new item) is in its time: the item's banner is never replaced by it.
+// new item) is in its time, a one-shot waits, or a prompt holds the strip.
 // `size`: the strip's (BannerSize); TwoRows takes up to two lines split at '\n' (debug/DebugPanel.h
-// kTwoRowBanner: the training yard's coach).
+// kTwoRowBanner: the training yard's coach, kept at its own place). Line texts are fitted to up to
+// three rows like ShowBanner's, in the left band with vr_ui.txt on.
+// `use` Prompt (R11: LOW HEALTH, DOWNED): holds the strip while it is asked; a one-shot that was
+// up comes back after it, the readouts (Ki, Resolve) wait (they swapped with it every 250 ms).
 enum class BannerSize : uint8_t { Line, TwoRows };
+enum class BannerUse : uint8_t { Readout, Prompt };
 bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg,
-                  BannerSize size = BannerSize::Line);
+                  BannerSize size = BannerSize::Line, BannerUse use = BannerUse::Readout);
 
 // The banner's quad for this frame, while it is in its time (as Layer). XR thread.
 bool BannerLayer(XrSpace space, const float head[3], const float headOrientation[4],

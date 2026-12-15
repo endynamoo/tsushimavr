@@ -3755,6 +3755,11 @@ tsv_selftest(game_fg_selftest)
 # the comfort box, the banners' angles, the letters' sizes, the shared panel look.
 #   build\bin\vr_ui_selftest.exe
 tsv_selftest(vr_ui_selftest)
+# The mod's own text in the headset (src/xr/BannerLayout.h): a banner's text fitted to its rows, the
+# queue (one-shots wait, a prompt holds the strip, readouts take it free), the bands clear of the HUD,
+# the subtitles and the debug panel, the letters' sizes.
+#   build\bin\banner_layout_selftest.exe
+tsv_selftest(banner_layout_selftest)
 # Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
 #   build\bin\fortress_react_selftest.exe
 tsv_selftest(fortress_react_selftest)

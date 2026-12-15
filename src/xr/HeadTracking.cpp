@@ -8444,7 +8444,7 @@ float PromptLineShare() {
 }
 
 // vr_ui.txt prompts vr (R11, xr/VrUi.h PromptText): the prompt line in the mod's own words for VR,
-// on the banners' two-row strip, while the game's line would be on its quad (`share` above 0).
+// on the banners' strip (fitted to its rows), while the game's line would be on its quad (`share` above 0).
 // True while the mod's words are up: the game's line (its pad glyph) is then left off its quad.
 // When the strip is taken (a new item's banner), the game's line stays as before.
 bool VrPromptLine(float share) {
@@ -8460,8 +8460,11 @@ bool VrPromptLine(float share) {
     const uint64_t now = GetTickCount64();
     if (g_promptDowned == lastDowned && now - lastAsk < 250) return shown;  // asked 4 times a second
     lastAsk = now;
+    // A prompt (xr/BannerLayout.h Kind::Prompt): it holds the strip while asked, so the Ki and
+    // Resolve readouts no longer swap with it every 250 ms (2026-12-15 13:21:12, 26 swaps in 3 s).
     const bool up = debugpanellayer::UpdateBanner(vrui::PromptText(g_promptDowned), 700, 20.0f, -26.0f,
-                                                  debugpanellayer::BannerSize::TwoRows);
+                                                  debugpanellayer::BannerSize::Line,
+                                                  debugpanellayer::BannerUse::Prompt);
     if (up != shown || (up && g_promptDowned != lastDowned)) {
         Log("hud: the prompt line in the mod's words: %s", up ? (g_promptDowned ? "DOWNED (the game's line kept off its quad)"
                                                                                : "LOW HEALTH (the game's line kept off its quad)")
