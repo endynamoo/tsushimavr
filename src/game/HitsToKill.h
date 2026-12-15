@@ -31,9 +31,23 @@
 // fewer. Harder ones would be one more, but the owner asked for "4 max for now", so that is only
 // with `difficulty on`; `difficulty off` ignores it.
 //
+// The owner, 2026-12-15 (headset, hard): "I can hit enemies too easily and they die too
+// quickly." The log (08:56 to 09:06): 11 kills, 8 of them one-hit sure kills (6 perfect-parry
+// dash-kills, 1 challenge flash on an OniBerserker 17.5 m away, 1 Iai dash), the other 3 by the
+// game's finisher once his health was under the weapon's 25 (an OniArcher of 75 after 6 strikes,
+// not 8; a Shieldman of 70 after 4, not 5); and swings at x0.40 power did a full strike. Now:
+//   - `least` (0.6): a strike under power x1 does the floor times its power, never under `least`
+//     of it (a tap at x0.40 is 0.6 of a strike, a firm swing at x1 a whole one; `least 1` is the
+//     old rule, every strike that passed the gates the whole floor);
+//   - `special` (3): the sure kills (the perfect parry's or dodge's dash-kill, the challenge's
+//     flashes and chain) kill a normal enemy outright, but a brute, an Oni, an elite or a boss
+//     takes at most `special` strikes' worth (SureAmount; 0: no limit, as before);
+//   - the finisher's "would kill" follows N (RealHit.cpp, FinisherKills), not the weapon's 25.
+//
 // damage.txt: on without it. Its words, on any line: "hits off" (or "off"), "hits normal 4",
 // "hits brute 5", "hits oni 6", "hits oni_brute 7", "hits elite 6", "hits boss 5" (1 to 20),
-// "bonus 2" (1 to 4; 1: every strike the floor), "difficulty on|easier|off" (easier by default).
+// "bonus 2" (1 to 4; 1: every strike the floor), "difficulty on|easier|off" (easier by default),
+// "least 0.6" (0.1 to 1), "special 3" (0 to 20; 0 no limit).
 
 #include <cctype>
 #include <cmath>
@@ -67,6 +81,11 @@ inline constexpr uint32_t kTribeOni = 0x8000;
 inline constexpr int kDefaultHits[kKinds] = {5, 6, 8, 9, 8, 6};  // x1.25, half up (owner 2026-12-09): was 4 5 6 7 6 5
 inline constexpr int kLeastHits = 1, kMostHits = 20;
 inline constexpr float kDefaultBonus = 2.0f;
+// The weakest strike's share of the floor (2026-12-15): power x0.40 (a tap) did a whole strike.
+inline constexpr float kDefaultLeast = 0.6f;
+inline constexpr float kLeastLow = 0.1f;
+// The sure kills on the tough classes: at most this many strikes' worth (2026-12-15).
+inline constexpr int kDefaultSpecial = 3;
 
 enum class Difficulty : uint8_t { Easier, On, Off };
 
@@ -76,13 +95,16 @@ struct Config {
                         kDefaultHits[3], kDefaultHits[4], kDefaultHits[5]};
     float bonus = kDefaultBonus;
     Difficulty difficulty = Difficulty::Easier;
+    float least = kDefaultLeast;   // the weakest strike's share of the floor (1: the floor)
+    int special = kDefaultSpecial;  // the sure kills on brutes, Oni, elites, bosses (0: no limit)
 };
 
 inline bool operator==(const Config& a, const Config& b) {
     for (int i = 0; i < kKinds; ++i) {
         if (a.hits[i] != b.hits[i]) return false;
     }
-    return a.on == b.on && a.bonus == b.bonus && a.difficulty == b.difficulty;
+    return a.on == b.on && a.bonus == b.bonus && a.difficulty == b.difficulty &&
+           a.least == b.least && a.special == b.special;
 }
 
 inline Config Parse(const std::string& text) {
@@ -131,6 +153,13 @@ inline Config Parse(const std::string& text) {
             }
         } else if (w == "bonus") {
             number(i + 1, 1.0f, 4.0f, &c.bonus);
+        } else if (w == "least") {
+            number(i + 1, kLeastLow, 1.0f, &c.least);
+        } else if (w == "special") {
+            float v = 0.0f;
+            if (number(i + 1, 0.0f, static_cast<float>(kMostHits), &v)) {
+                c.special = static_cast<int>(std::lround(v));
+            }
         } else if (w == "difficulty" && i + 1 < count) {
             const std::string& k = words[i + 1];
             if (k == "on") c.difficulty = Difficulty::On;
@@ -186,18 +215,41 @@ inline float Floor(float most, int n) {
 
 // A strike's amount: what the chain made of it (`amount`, after every divisor), raised to the
 // floor times its power and part (`factor`, DamagePower's power times part; 1 when not known),
-// that times at most `bonus` and never under 1.
-inline float Least(float floor, float factor, float bonus) {
+// that times at most `bonus` and never under `weakest` (Config::least; 1: never under the floor).
+inline float Least(float floor, float factor, float bonus, float weakest = 1.0f) {
     if (!(floor > 0.0f)) return 0.0f;
     float f = std::isfinite(factor) ? factor : 1.0f;
     const float most = std::isfinite(bonus) && bonus >= 1.0f ? bonus : 1.0f;
-    f = f < 1.0f ? 1.0f : f > most ? most : f;
+    const float low = std::isfinite(weakest) && weakest >= kLeastLow
+                          ? (weakest > 1.0f ? 1.0f : weakest)
+                          : 1.0f;
+    f = f < low ? low : f > most ? most : f;
     return floor * f;
 }
-inline float Strike(float amount, float floor, float factor, float bonus) {
-    const float least = Least(floor, factor, bonus);
+inline float Strike(float amount, float floor, float factor, float bonus, float weakest = 1.0f) {
+    const float least = Least(floor, factor, bonus, weakest);
     if (!(least > 0.0f)) return amount;
     return std::isfinite(amount) && amount > least ? amount : least;
+}
+
+// A sure kill's amount (`amount`: his health and more) on a `kind` whose floor is `floor`: a
+// normal enemy keeps it; a brute, an Oni, an elite or a boss takes at most `special` floors (a
+// kill only when he is that low). `special` 0 or no floor: as it was.
+inline float SureAmount(Kind kind, float amount, float floor, int special) {
+    if (kind == Kind::Normal || special <= 0 || !(floor > 0.0f) || !std::isfinite(amount)) {
+        return amount;
+    }
+    const float most = floor * static_cast<float>(special);
+    return amount > most ? most : amount;
+}
+
+// Whether a landed strike is a killing one, for the game's finisher (RealHit.cpp): the strike
+// itself (`amount`) kills him; or, only when no floor was set for this hit (`floored` false:
+// hits to kill off, or his most health not known), the game's own attack (`plain`) would.
+// Before 2026-12-15 the weapon's 25 counted always: an Oni of 75 died to the finisher at 22.
+inline bool FinisherKills(float before, float amount, float plain, bool floored) {
+    if (!(before > amount)) return true;
+    return !floored && !(before > plain);
 }
 
 // At the game's damage function: `amount` (below 0 is damage) raised so that at least `floor`

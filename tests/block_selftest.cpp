@@ -702,6 +702,19 @@ void TestGuardFront() {
     Check("front: a narrower one", !FromFront(forward, place, side, 60.0f));
 }
 
+void TestGuardCutWords() {
+    using tsv::enemyguard::Parse;
+    namespace enemyguard = tsv::enemyguard;
+    Check("guard cut: empty is the default", Parse("").cut == enemyguard::kCutDefault);
+    Check("guard cut: default x1", enemyguard::kCutDefault == 1.0f);
+    Check("guard cut: cut 1.3", Parse("cut 1.3\n").cut == 1.3f);
+    Check("guard cut: cut 0 (every swing)", Parse("cut 0").cut == 0.0f);
+    Check("guard cut: out of range kept", Parse("cut 9").cut == enemyguard::kCutDefault &&
+                                              Parse("cut -1").cut == enemyguard::kCutDefault);
+    Check("guard cut: not a number kept", Parse("cut hard").cut == enemyguard::kCutDefault);
+    Check("guard cut: CRLF and case", Parse("CUT 0.8\r\n").cut == 0.8f);
+}
+
 void TestGuardEnds() {
     using namespace tsv::enemyguard;
     // Its Z points along world X, and it is at 10, 20, 130.
@@ -1229,6 +1242,7 @@ int main() {
     TestGuardTypes();
     TestGuardFront();
     TestGuardEnds();
+    TestGuardCutWords();
     TestGuards();
     TestGuardNext();
     TestClassify();

@@ -189,6 +189,39 @@ void TestDifficulty() {
     Check("easy: 4 strikes kill a normal", StrikesToKill(c, "Skirmisher", 138.0f, 2.0f, 1.0f, 0) == 4);
 }
 
+// 2026-12-15: weak strikes, the sure kills on the tough classes, the finisher's "would kill".
+void TestTougher() {
+    const float floor = hitskill::Floor(70.0f, 5);
+    Check("least: a x0.40 tap is 0.6 of a strike", std::fabs(hitskill::Least(floor, 0.4f, 2.0f, 0.6f) - floor * 0.6f) < 1e-3f);
+    Check("least: x0.8 is 0.8", std::fabs(hitskill::Least(floor, 0.8f, 2.0f, 0.6f) - floor * 0.8f) < 1e-3f);
+    Check("least: x1 is a whole strike", hitskill::Least(floor, 1.0f, 2.0f, 0.6f) == floor);
+    Check("least: 1 is the old rule", hitskill::Least(floor, 0.4f, 2.0f, 1.0f) == floor);
+    Check("least: nonsense is the old rule", hitskill::Least(floor, 0.4f, 2.0f, kNan) == floor &&
+                                                 hitskill::Least(floor, 0.4f, 2.0f, 0.0f) == floor);
+    Check("least: Strike follows", std::fabs(hitskill::Strike(1.0f, floor, 0.5f, 2.0f, 0.6f) - floor * 0.6f) < 1e-3f);
+    // Firm swings still kill a normal in N; taps take more.
+    hitskill::Config c;
+    int taps = 0;
+    for (float h = 70.0f; h > 0.0f && taps < 99; ++taps) h -= hitskill::Strike(1.0f, floor, 0.4f, c.bonus, c.least);
+    Check("least: taps kill a normal in 9", taps == 9);
+    // The sure kills.
+    const float oni = hitskill::Floor(120.0f, 8);
+    Check("special: a normal keeps the sure kill", hitskill::SureAmount(Kind::Normal, 71.0f, floor, 3) == 71.0f);
+    Check("special: an Oni takes 3 strikes' worth", std::fabs(hitskill::SureAmount(Kind::Oni, 121.0f, oni, 3) - oni * 3.0f) < 1e-3f);
+    Check("special: a low Oni still dies", hitskill::SureAmount(Kind::Oni, 31.0f, oni, 3) == 31.0f);
+    Check("special: brute, elite, boss held", hitskill::SureAmount(Kind::Brute, 500.0f, 10.0f, 3) == 30.0f &&
+                                                  hitskill::SureAmount(Kind::Elite, 500.0f, 10.0f, 3) == 30.0f &&
+                                                  hitskill::SureAmount(Kind::Boss, 500.0f, 10.0f, 3) == 30.0f);
+    Check("special 0: no limit", hitskill::SureAmount(Kind::Oni, 121.0f, oni, 0) == 121.0f);
+    Check("special: no floor, no limit", hitskill::SureAmount(Kind::Oni, 121.0f, 0.0f, 3) == 121.0f);
+    // The finisher: an Oni of 75 at 22 health, a strike of 10.4: not a kill any more.
+    Check("finisher: under the weapon's 25 is not a kill with a floor", !hitskill::FinisherKills(22.0f, 10.4f, 25.0f, true));
+    Check("finisher: without a floor it is, as before", hitskill::FinisherKills(22.0f, 10.4f, 25.0f, false));
+    Check("finisher: a strike that kills", hitskill::FinisherKills(9.0f, 9.4f, 25.0f, true) &&
+                                               hitskill::FinisherKills(9.4f, 9.4f, 25.0f, true));
+    Check("finisher: high health no", !hitskill::FinisherKills(60.0f, 14.0f, 25.0f, false));
+}
+
 void TestParse() {
     using hitskill::Parse;
     Check("empty: defaults", Parse("") == hitskill::Config{});
@@ -212,6 +245,12 @@ void TestParse() {
     Check("not a number kept", Parse("hits oni six").hits[2] == 8);
     Check("unknown class ignored", Parse("hits dragon 2") == hitskill::Config{});
     Check("bonus out of range kept", Parse("bonus 9").bonus == hitskill::kDefaultBonus);
+    Check("least 0.5", Parse("least 0.5").least == 0.5f);
+    Check("least out of range kept", Parse("least 2").least == hitskill::kDefaultLeast &&
+                                         Parse("least 0").least == hitskill::kDefaultLeast);
+    Check("special 4, 0", Parse("special 4").special == 4 && Parse("special 0").special == 0);
+    Check("special out of range kept", Parse("special 99").special == hitskill::kDefaultSpecial);
+    Check("defaults: least 0.6, special 3", hitskill::Config{}.least == 0.6f && hitskill::Config{}.special == 3);
     Check("defaults", hitskill::Config{}.hits[5] == 6 && hitskill::Config{}.hits[0] == 5 &&
                           hitskill::Config{}.hits[3] == 9);
 }
@@ -224,6 +263,7 @@ int main() {
     TestDivisorsNeverUnderFloor();
     TestStronger();
     TestDifficulty();
+    TestTougher();
     TestParse();
     std::printf("hits_to_kill_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -197,6 +197,8 @@ uintptr_t g_base = 0;
 std::atomic<bool> g_ready{false};
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_guards{false};
+// enemy_guards.txt `cut` (EnemyGuard.h): the power a swing needs to cut through a guard.
+std::atomic<float> g_guardCutPower{enemyguard::kCutDefault};
 std::atomic<bool> g_guardBreak{false};
 std::atomic<bool> g_failed{false};  // a call into the game failed: nothing more until a restart
 std::atomic<bool> g_animals{false};       // animal_hits.txt
@@ -732,15 +734,40 @@ void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
         return;
     }
     const float was = *amount;
-    const float least = hitskill::Least(floor, factor, c.bonus);
-    *amount = hitskill::Strike(was, floor, factor, c.bonus);
+    const float least = hitskill::Least(floor, factor, c.bonus, c.least);
+    *amount = hitskill::Strike(was, floor, factor, c.bonus, c.least);
     g_leastTarget = target;
     g_leastId = id;
     g_least = least;
     Log("hits to kill: %llX %s (%s), N %d (difficulty %d): floor %.1f of %.0f most health, "
-        "power x%.2f: at least %.1f; the chain's %.1f, the strike %.1f",
+        "power x%.2f (weakest x%.2f): at least %.1f; the chain's %.1f, the strike %.1f",
         static_cast<unsigned long long>(target), hitskill::Name(kind), animal::Name(archetype), n,
-        difficulty, floor, most, factor, least, was, *amount);
+        difficulty, floor, most, factor, c.least, least, was, *amount);
+}
+
+// damage.txt `special` (HitsToKill.h SureAmount, 2026-12-15): a sure kill (`what`: the perfect
+// counter, the challenge's flash or chain) on a brute, an Oni, an elite or a boss is at most
+// `special` strikes' worth of his floor; a normal enemy keeps it. Logged when it is held.
+float SureCap(uintptr_t target, float amount, const char* what) {
+    const hitskill::Config c = hitskill::Current();
+    if (!c.on || c.special <= 0 || !target) {
+        return amount;
+    }
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    hitskill::Kind kind = hitskill::Kind::Normal;
+    const int n = hitskill::HitsFor(c, flags, archetype, hitskill::GameDifficulty(), &kind);
+    const float floor = hitskill::Floor(most, n) * gear::FloorScale(kind);
+    const float out = hitskill::SureAmount(kind, amount, floor, c.special);
+    if (out != amount) {
+        Log("hits to kill: %llX %s (%s): %s held to %d strikes' worth: %.1f, not %.1f (N %d, "
+            "floor %.1f of %.0f; damage.txt `special`)",
+            static_cast<unsigned long long>(target), hitskill::Name(kind), animal::Name(archetype),
+            what, c.special, out, amount, n, floor, most);
+    }
+    return out;
 }
 
 bool WriteTarget(uintptr_t slot, uintptr_t value) {
@@ -1818,6 +1845,16 @@ float Meets(int point) {
     const float own = g_swing.speed(point);
     const float world = point >= 0 && point < swing::kPoints ? g_worldSpeed[point] : 0.0f;
     return std::isfinite(world) ? std::fmax(own, world) : own;
+}
+// The swing's power where it meets him (DamagePower.h Power: x1 a firm cut at 2500 cm/s, the
+// hands and the heavy swing in it), for the guard cut (enemy_guards.txt `cut`).
+float GuardPower(int point, bool thrust) {
+    damagepower::Swing s;
+    s.speed = g_swing.speed(point);
+    s.thrust = thrust;
+    s.heavy = HeavyNow() && !thrust;
+    s.twoHands = g_heavy.number() == g_swing.number() && g_heavy.verdict().twoHands;
+    return damagepower::Power(damagepower::Current(), s);
 }
 // A finisher's X on an enemy who guards is blocked, and so is the hit made after it
 // (2026-12-02, bout 16: a shield bearer at 1.5 health took three X presses, two were
@@ -3424,9 +3461,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken && !smokeBlind;
     // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
     // On by default (no_guard_cut.txt turns it off), and always in Mushin (Mushin.h).
+    // enemy_guards.txt `cut` (EnemyGuard.h, 2026-12-15): only a firm swing cuts through.
+    const float guardPower = GuardPower(point, thrust);
+    const float cutPower = g_guardCutPower.load(std::memory_order_relaxed);
     const mushin::GuardCut guardCut =
         isAnimal ? mushin::GuardCut::Kept
-                 : mushin::DecideGuard(mushin::GuardCutOn(), mushin::Active());
+                 : mushin::DecideGuard(mushin::GuardCutOn(), mushin::Active(), guardPower,
+                                       cutPower);
     bool guarded = mayGuard && g_guards.load(std::memory_order_relaxed) &&
                    (ShieldBetween(jin, ignore, hilt, ray.at, &guard) ||
                     WeaponBetween(target, hilt, ray.at, hit.speed, &guard)) &&
@@ -3493,16 +3534,28 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             guard.at[k] = ray.at[k];
         }
     }
+    if (guarded && guardCut == mushin::GuardCut::Kept && mushin::GuardCutOn() &&
+        cutPower > 0.0f) {
+        static ULONGLONG logged = 0;
+        if (GetTickCount64() - logged >= 200) {
+            logged = GetTickCount64();
+            Log("guard: swing %u at %llX: power x%.2f is under the cut's x%.2f "
+                "(enemy_guards.txt): his guard (a thing of type %d%s) holds",
+                g_swing.number(), static_cast<unsigned long long>(target), guardPower, cutPower,
+                guard.type, byWindow ? ", his guard window" : "");
+        }
+    }
     // A guard that would stop it: cut through it instead (no sparks, no recoil, no block), and
     // the hit below is made as damage.
     if (guarded && guardCut != mushin::GuardCut::Kept) {
         static ULONGLONG logged = 0;
         if (GetTickCount64() - logged >= 200) {
             logged = GetTickCount64();
-            Log("guard: swing %u at %llX (%.2f health): a thing of type %d%s would stop it, but %s",
+            Log("guard: swing %u at %llX (%.2f health): a thing of type %d%s would stop it, but %s "
+                "(power x%.2f, the cut's x%.2f)",
                 g_swing.number(), static_cast<unsigned long long>(target), Health(target),
                 guard.type, byWindow ? " (his guard window)" : "",
-                mushin::GuardCutName(guardCut));
+                mushin::GuardCutName(guardCut), guardPower, cutPower);
         }
         guarded = false;
     }
@@ -3900,7 +3953,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // health is lowered to what the game's attack takes, just before X, so its X kills
     // him with its finisher (below). If X is handed back, the player's own hit kills him.
     const bool swingKills = !(g_before > hit.amount);
-    const bool kills = !(g_before > plain) || swingKills;
+    // The game's own attack (`plain`, the weapon's 25) counts only when hits to kill set no floor
+    // for this hit (HitsToKill.h FinisherKills, 2026-12-15): else an Oni of 75 died at 22.
+    const bool floored = g_leastTarget == target && g_leastId == hit.id;
+    const bool kills = hitskill::FinisherKills(g_before, hit.amount, plain, floored);
     const bool lowerForX = swingKills && g_before > plain;
     const bool guarding = Lately(g_guardedTarget, g_guardedAt, target, kGuardedMs);
     const bool missed = Lately(g_missedTarget, g_missedAt, target, kMissedMs);
@@ -4472,7 +4528,9 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     }
     t.health = Health(target);
     if (damage == DashDamage::Counter) {
-        hit.amount = parrycounter::Amount(t.plain, t.health, ReactRank(target), counterTimes);
+        hit.amount = SureCap(target,
+                             parrycounter::Amount(t.plain, t.health, ReactRank(target), counterTimes),
+                             "the perfect counter");
     } else if (damage == DashDamage::Mushin) {
         hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
         if (mushin::StrikeTag()) {
@@ -4481,6 +4539,9 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     } else {
         hit.amount = t.plain * challenge::CutTimes(damage == DashDamage::Challenge, t.plain,
                                                    t.health, iai::Current().damage);
+        if (damage == DashDamage::Challenge) {
+            hit.amount = SureCap(target, hit.amount, "the challenge's chain-slash");
+        }
     }
     hit.throughGuard = true;
     t.amount = hit.amount;
@@ -5245,7 +5306,10 @@ void IaiOwnStrike(uintptr_t jin, uintptr_t ignore, const iai::Strike& k) {
     bool killed = false, made = false;
     float health = Health(k.target);
     // A challenge's cut (challenge.txt, the default): enough to kill him, up to 40x the weapon's.
-    const float times = k.challenge ? challenge::CutTimes(k.sure, plain, health, s.damage) : s.damage;
+    float times = k.challenge ? challenge::CutTimes(k.sure, plain, health, s.damage) : s.damage;
+    if (k.challenge && k.sure && plain > 0.0f) {
+        times = SureCap(k.target, plain * times, "the challenge's flash") / plain;
+    }
     if (!why) {
         made = IaiMakeCut(hit, plain, times, k.speed, &killed, &health);
     }
@@ -7351,9 +7415,14 @@ bool StartGameMove(gamemove::Kind kind, uintptr_t target) {
     return started;
 }
 
-void SetGuards(bool on) {
-    if (g_guards.exchange(on) != on) {
-        Log("guard: shields and weapons stop swings: %s", on ? "ON" : "off");
+void SetGuards(bool on, const std::string& text) {
+    const enemyguard::Settings s = enemyguard::Parse(text);
+    const float was = g_guardCutPower.exchange(s.cut);
+    if (g_guards.exchange(on) != on || was != s.cut) {
+        Log("guard: shields and weapons stop swings: %s; the guard cut asks power x%.2f%s "
+            "(enemy_guards.txt `cut`; a softer swing is stopped by his weapon, shield or guard "
+            "window)",
+            on ? "ON" : "off", s.cut, s.cut > 0.0f ? "" : " (0: every swing cuts through)");
     }
 }
 
@@ -10582,7 +10651,12 @@ public:
         switch (v.Point()) {
             case feature::SwitchPoint::AfterPhysicalBlocks: {
                 // real_hits.txt makes real swings hit enemies.
-                realhit::SetGuards(switches::SwitchOn(v.Dir(), L"enemy_guards.txt"));
+                // enemy_guards.txt: his weapon and shield stop swings; `cut <power>` the swing
+                // that cuts through them anyway (EnemyGuard.h).
+                bool guardsOn = false;
+                const std::string guardsText =
+                    switches::SwitchText(v.Dir(), L"enemy_guards.txt", &guardsOn);
+                realhit::SetGuards(guardsOn, guardsText);
                 realhit::SetFinishers(switches::SwitchOn(v.Dir(), L"finishers.txt"));
                 // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
                 // moves, with the old blend and timing (RealHit.h SetMoveFeel).

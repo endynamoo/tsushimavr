@@ -77,7 +77,7 @@ removes all of these files.
 | `no_block_effects.txt` | off | Sparks and a push when the blade blocks | - |
 | `sparks.txt` | on | Sparks where the blade meets something solid. Words for their look: glow, bright, flash, embers, size | empty file |
 | `recoil.txt` | on | Blocks push the blade and hand back by the enemy's weapon | empty file |
-| `more_attackers.txt` | on | More enemies attack at once (up to 6 swinging together, melee budget 8, up to 6 archers) | `8 8 0 1 8 3 6 4` |
+| `more_attackers.txt` | on | More enemies attack at once (up to 8 swinging together, melee budget 11, up to 6 archers) | `11 8 0 1 11 3 8 4` |
 | `more_enemies.txt` | on | More enemies in the open world, groups tripled | `48 24 12 size 3 garrison 3 person 0` |
 | `intro_horde.txt` | on | Story battles: more enemies, the allies fall | `10 14 1 72 3 2 8 20 100 1` |
 | `vr_bow.txt` | on | VR archery: draw the bow with the hands, aim along them | empty file |
@@ -89,12 +89,14 @@ removes all of these files.
 | `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin | empty file |
 | `kanashibari.txt` | on | ⛩ Shuradō: Kanashibari: a secret jutsu (preview). The onryō can take its enemies to the realm they sent it to. Find the sign | empty file |
 | `jutsu_loadout.txt` | on | Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts | `on` |
+| `enemy_guards.txt` | on | Enemies' weapons and shields stop soft swings (sparks, no damage); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s) | `cut 1.0` |
+| `guard_break.txt` | on | Swings an enemy's guard stops wear it down, until it breaks | empty file |
 | `no_guard_cut.txt` | off | Real hits cut through enemies' guards | - |
 | `infinite_arrows.txt` | on | Arrows and other ammunition are never used up | - |
 | `fake_attack.txt` | on | Enemies react to VR swings as to Jin's own attacks | empty file |
 | `fake_guard.txt` | on | Enemies take VR swings in their paired reactions (guard, stagger) | empty file |
 | `fake_events.txt` | on | Enemies answer the end of each VR swing (they may raise their guard) | empty file |
-| `enemy_dodge.txt` | on | Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0) | `1 1200 0` |
+| `enemy_dodge.txt` | on | Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep (1 or 0) | `1 900 0` |
 | `window_sparks.txt` | on | Sparks in the game's window too (for recordings) | - |
 
 ## Hands

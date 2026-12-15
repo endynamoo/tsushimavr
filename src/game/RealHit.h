@@ -31,8 +31,9 @@ namespace tsv::realhit {
 void Install(uintptr_t base);
 void Remove();
 void SetOn(bool on);
-// Shields and enemies' drawn weapons stop the blade (EnemyGuard.h).
-void SetGuards(bool on);
+// Shields and enemies' drawn weapons stop the blade (EnemyGuard.h); `text` enemy_guards.txt's
+// (`cut <power>`: the swing that cuts through a guard, EnemyGuard.h Parse).
+void SetGuards(bool on, const std::string& text);
 // guard_break.txt: a swing that an enemy's shield or weapon stops wears his block points
 // down through the game's own hit, with no health damage (Broken.h), until his guard breaks.
 void SetGuardBreak(bool on);

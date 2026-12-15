@@ -1149,6 +1149,13 @@ What the mod's guard model does with a real hit (RealHit.cpp `Meet`), and what c
   the game's script cancels: `pair_react.txt`, `react_solo.txt`). The log says
   `guard: swing N at X: a thing of type T would stop it, but it cuts through his guard (guard
   cut)`. `no_guard_cut.txt` brings the old guard back. **In Mushin always**, whatever the file.
+- **2026-12-15** (the owner: "I can hit enemies too easily"): the mod now ships
+  `enemy_guards.txt` (`cut 1.0`) and `guard_break.txt`, and the guard cut asks a **firm swing**:
+  power x`cut` or more (DamagePower.h: x1 is a cut at 2500 cm/s; two hands and the heavy swing
+  lift it). A softer swing into his weapon, shield or open guard window is stopped (sparks,
+  recoil, no damage) and wears his guard down. `cut 0`: every swing cuts through, as before.
+  Log: `guard: swing N at X: power xP is under the cut's xC (enemy_guards.txt): his guard ...
+  holds`.
 - **Confidence: high** that the mod's own block is gone: the mod's hit goes through the game's
   own damage request (`+0x84BA70` ... `+0x85AA40`), which the game does not block by itself
   (RE-NOTES "Broken guards": an enemy's block is played by his side, not by a hit; the mod's
