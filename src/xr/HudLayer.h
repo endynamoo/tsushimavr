@@ -53,6 +53,14 @@ void Release();
 // hud.txt's numbers as last read (the defaults without it).
 const hud::Settings& CurrentSettings();
 
+// The game's image size (capture::Frame width and height), before Wanted: vr_ui.txt's
+// `hud_texture sharp` makes the HUD's image at that size (R6). Any thread.
+void SetGameSize(uint32_t width, uint32_t height);
+
+// The left wrist shows health and Resolve now (xr/WristLayer.h; R7): with vr_ui.txt's `wrist_hud
+// hide` the bottom left's quad ends above its health and Resolve rows. Any thread.
+void SetWristVitals(bool shown);
+
 // The player is in a fight (worldui::FightHold, HeadTracking.cpp WorldUiShare): with vr_ui.txt's
 // fight turn (hud::Settings::fightTurn) the HUD's anchor holds still then. Any thread.
 void SetFight(bool fight);

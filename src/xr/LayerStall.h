@@ -37,12 +37,13 @@ enum class Kind : int {
     Cover,       // the black quad
     Spinner,     // the loading circle over the mod's black (xr/FadeSpinner.h)
     UiWindow,    // the VR UI window's layers (ui_window.txt, xr/UiWindow.h)
+    Wrist,       // health and Resolve on the left wrist (vr_ui.txt wrist, xr/WristLayer.h)
     Count
 };
 inline constexpr int kKinds = static_cast<int>(Kind::Count);
 inline constexpr const char* kKindNames[kKinds] = {"projection", "hud",    "panel", "banner",
                                                    "ingame",     "screen", "menu",  "cover",
-                                                   "spinner",    "ui_window"};
+                                                   "spinner",    "ui_window", "wrist"};
 
 // An xrEndFrame of at least this long is a stall (the runtime's steps were 100 and 200 ms; a
 // 72 Hz frame is 13.9 ms).
@@ -189,9 +190,9 @@ inline void Format(const Second& s, char* out, size_t size) {
 // Each swapchain's acquire/release balance and its making and destroying, a second at a time
 // (XR thread only): an image acquired and never released, or a swapchain made or destroyed in
 // play, shows in the stall line.
-enum class Chain : int { Eyes, Hud, Panel, Menu, Cover, UiWindow, Count };
+enum class Chain : int { Eyes, Hud, Panel, Menu, Cover, UiWindow, Wrist, Count };
 inline constexpr int kChains = static_cast<int>(Chain::Count);
-inline constexpr const char* kChainNames[kChains] = {"eyes", "hud", "panel", "menu", "cover", "ui_window"};
+inline constexpr const char* kChainNames[kChains] = {"eyes", "hud", "panel", "menu", "cover", "ui_window", "wrist"};
 
 struct ChainCounts {
     uint32_t acquired = 0;   // this second

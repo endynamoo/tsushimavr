@@ -18,6 +18,7 @@
 #include "game/InGameMenuPanel.h"
 #include "game/VrMainMenuPanel.h"
 #include "xr/ViGEmGamepad.h"
+#include "xr/VrUiFile.h"
 
 namespace tsv::ingamemenu {
 namespace {
@@ -53,6 +54,7 @@ bool g_failed = false;
 bool g_paused = false;  // the pause asked this opening
 prompt::Panel g_panel;
 vm::Follow g_follow;
+vm::HeadingGlide g_glide;  // vr_ui.txt menu_glide (R9)
 dp::Canvas g_canvas;
 bool g_dirty = true;
 bool g_bgra = false;
@@ -180,6 +182,7 @@ void OpenLocked(const XrIn& in, const char* by = "the menu button") {
     g_machine.Open(names);
     g_open = true;
     g_placed = false;
+    g_glide.Stop();
     g_dirty = true;
     g_dotKey[0] = g_dotKey[1] = -1;
     const bool pause = g_settings.pause && !in.cutscene;
@@ -375,10 +378,21 @@ XrOut XrUpdate(const XrIn& in) {
                 vm::LevelForward(in.headQ, &fx, &fz);
                 float px = 0.0f, pz = -1.0f;
                 vm::PanelForward(g_panel, &px, &pz);
-                if (!g_placed || g_follow.Update(fx, fz, px, pz, in.dt)) {
+                const bool comeRound = g_placed && g_follow.Update(fx, fz, px, pz, in.dt);
+                const float glide = vrui::MenuGlide(vrui::Current(g_dir));
+                if (!g_placed || (comeRound && !(glide > 0.0f))) {
                     g_panel = vm::Place(in.head, fx, fz);
                     g_placed = true;
+                    g_glide.Stop();
+                } else if (comeRound) {
+                    // vr_ui.txt menu_glide: round to where the player looks, gliding (it jumped).
+                    g_glide.Start(px, pz, fx, fz);
+                    Log("vr menu (in game): the panel glides round to the head's heading (%.0f deg, %.2f s; "
+                        "vr_ui.txt menu_glide)",
+                        std::fabs(std::atan2(px * fz - pz * fx, px * fx + pz * fz)) * 57.2958f, glide);
                 }
+                float gx = 0.0f, gz = -1.0f;
+                if (g_glide.Update(in.dt, glide, &gx, &gz)) g_panel = vm::Place(in.head, gx, gz);
                 for (int i = 0; i < 3; ++i) g_eye[i] = in.head[i];
             }
             if (g_placed) {

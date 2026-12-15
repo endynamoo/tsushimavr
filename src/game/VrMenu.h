@@ -572,7 +572,7 @@ private:
         open_ = true;
         first_ = false;
         stickArmed_ = std::fabs(in.stickX) < kStickRest;
-        panel_ = Place(in.hands.head, in.hands.headQ);
+        panel_ = Place(in.hands.head, in.hands.headQ, distance_);
         // The clap's triggers are still pulled: no click until each is let go.
         click_[0].Disarm();
         click_[1].Disarm();
@@ -623,18 +623,29 @@ public:
     static constexpr float kHeight = kWidth * 896.0f / 1024.0f;  // the pages' shape (VrMenuImage.h)
 
     static prompt::Panel Place(const float head[3], const float headQ[4]) {
+        return Place(head, headQ, kDistance);
+    }
+    // `distance` m ahead (vr_ui.txt guide_distance, the VR UI rework's R8: 1.1 m, nearer than 1 m
+    // strains the eyes), its size and drop under the eyes grown with it, so it fills the same
+    // angle as at kDistance; the lasers and the tabs' boxes follow (they are the panel's uv).
+    static prompt::Panel Place(const float head[3], const float headQ[4], float distance) {
+        if (!(distance >= 0.3f && distance <= 3.0f)) distance = kDistance;
+        const float k = distance / kDistance;
         float forward[3], right[3];
         Level(headQ, forward, right);
         prompt::Panel p;
         for (int i = 0; i < 3; ++i) {
-            p.centre[i] = head[i] + forward[i] * kDistance;
-            p.right[i] = right[i] * kWidth * 0.5f;
+            p.centre[i] = head[i] + forward[i] * distance;
+            p.right[i] = right[i] * kWidth * k * 0.5f;
             p.up[i] = 0.0f;
         }
-        p.centre[1] = head[1] - kBelow;
-        p.up[1] = kHeight * 0.5f;
+        p.centre[1] = head[1] - kBelow * k;
+        p.up[1] = kHeight * k * 0.5f;
         return p;
     }
+    // The distance the next opening uses (an open panel stays where it is).
+    void SetDistance(float distance) { distance_ = distance; }
+    float distance() const { return distance_; }
 
 private:
     Clap clap_;
@@ -646,6 +657,7 @@ private:
     bool bHeldAfter_ = false;
     bool handsHeldAfter_ = false;
     float fade_ = 0.0f;
+    float distance_ = kDistance;
     prompt::Panel panel_;
     Layout layout_;
     Aim aim_[2];

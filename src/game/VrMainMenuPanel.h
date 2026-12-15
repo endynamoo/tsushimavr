@@ -129,6 +129,47 @@ private:
     float away_ = 0.0f;
 };
 
+// R9 of the VR UI rework (vr_ui.txt menu_glide): when Follow says the panel comes round, its
+// heading glides there (time constant `tau` s) instead of jumping; the panel is placed at the
+// glide's heading each frame. Within half a degree the glide is done.
+class HeadingGlide {
+public:
+    void Start(float fromFx, float fromFz, float toFx, float toFz) {
+        yaw_ = std::atan2(fromFx, fromFz);
+        target_ = std::atan2(toFx, toFz);
+        active_ = std::isfinite(yaw_) && std::isfinite(target_);
+    }
+    void Stop() { active_ = false; }
+    bool active() const { return active_; }
+    // dt and tau in s; the heading now into (fx, fz). False: no glide (nothing written).
+    bool Update(float dt, float tau, float* fx, float* fz) {
+        if (!active_) return false;
+        if (!std::isfinite(dt) || dt < 0.0f) dt = 0.0f;
+        if (dt > 0.5f) dt = 0.5f;
+        const float off = Wrap(target_ - yaw_);
+        const float k = tau > 1.0e-3f ? 1.0f - std::exp(-dt / tau) : 1.0f;
+        yaw_ = Wrap(yaw_ + off * k);
+        if (std::fabs(Wrap(target_ - yaw_)) < 0.5f * 3.14159265f / 180.0f) {
+            yaw_ = target_;
+            active_ = false;
+        }
+        *fx = std::sin(yaw_);
+        *fz = std::cos(yaw_);
+        return true;
+    }
+
+private:
+    static float Wrap(float a) {
+        const float pi = 3.14159265f;
+        if (!std::isfinite(a)) return 0.0f;
+        a = std::fmod(a + pi, 2.0f * pi);
+        if (a < 0.0f) a += 2.0f * pi;
+        return a - pi;
+    }
+    bool active_ = false;
+    float yaw_ = 0.0f, target_ = 0.0f;
+};
+
 // The panel's level heading (toward it from the player): -its normal.
 inline void PanelForward(const prompt::Panel& p, float* fx, float* fz) {
     const float l = std::sqrt(p.right[0] * p.right[0] + p.right[2] * p.right[2]);
