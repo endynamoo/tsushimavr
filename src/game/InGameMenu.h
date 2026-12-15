@@ -208,7 +208,7 @@ struct MapDot {
 struct PageContent {
     std::string title;
     std::vector<std::string> lines;  // text above the rows (kMaxLines at most are shown)
-    std::vector<PageRow> rows;       // kMaxRows at most (fewer when there are lines)
+    std::vector<PageRow> rows;       // what fits under the lines (RowsLayout: tight or two columns when many)
     // With dots, a map box at the right (kMapX0..kMapX1, kMapY0..kMapY1) and the lines kept left
     // of it: a page with a map keeps its rows below kMapY1 (enough lines above them).
     std::vector<MapDot> dots;
@@ -282,15 +282,67 @@ inline int RowsTop(size_t lines) {
     return 96 + static_cast<int>(shown) * kLineH + (shown ? 16 : 0);
 }
 
-// How many of `rows` fit under `lines`.
-inline size_t RowsShown(size_t lines, size_t rows) {
-    const int top = RowsTop(lines);
-    size_t fit = 0;
-    while (fit < rows && fit < static_cast<size_t>(kMaxRows) && top + static_cast<int>(fit) * 70 + 60 <= kRowsBottom) {
-        ++fit;
+// Where an added page's rows go under its lines (VR UI swarm, 2026-12-15). Full size first (60 px
+// tall, 70 apart, the whole width); when they do not all fit above kRowsBottom, tight (48 tall, 54
+// apart); still not, tight in two columns (kColumnGap between them). Before, the rows past what fit
+// at full size were never drawn and could not be clicked: the war table's map, whose 9 lines leave
+// room for two rows, lost Tales and Loadouts whenever fortress_react.txt `dev` put its two test rows
+// first (the owner opened it 12 times on 2026-12-15 and clicked only the test row).
+inline constexpr int kRowStep = 70, kRowH = 60;
+inline constexpr int kTightStep = 54, kTightH = 48;
+inline constexpr int kRowsLeft = 40, kRowsRight = 920, kColumnGap = 20;
+
+struct RowGrid {
+    int top = 96;
+    int step = kRowStep;
+    int h = kRowH;
+    int columns = 1;
+    size_t shown = 0;  // the rows drawn and clickable, the first ones
+    bool Tight() const { return h != kRowH; }
+    // Row i's box (i < shown): column by column, top to bottom.
+    void Box(size_t i, int* x0, int* y0, int* x1, int* y1) const {
+        const size_t perColumn = columns > 1 ? (shown + 1) / 2 : shown;
+        const int column = perColumn && i >= perColumn ? 1 : 0;
+        const size_t at = column ? i - perColumn : i;
+        const int width = columns > 1 ? (kRowsRight - kRowsLeft - kColumnGap) / 2 : kRowsRight - kRowsLeft;
+        *x0 = kRowsLeft + column * (width + kColumnGap);
+        *x1 = *x0 + width;
+        *y0 = top + static_cast<int>(at) * step;
+        *y1 = *y0 + h;
     }
+};
+
+// How many rows of `step` and height `h` fit from `top` down to kRowsBottom.
+inline size_t RowsFitting(int top, int step, int h) {
+    size_t fit = 0;
+    while (top + static_cast<int>(fit) * step + h <= kRowsBottom) ++fit;
     return fit;
 }
+
+inline RowGrid RowsLayout(size_t lines, size_t rows) {
+    RowGrid g;
+    g.top = RowsTop(lines);
+    const size_t full = RowsFitting(g.top, kRowStep, kRowH);
+    const size_t fullCap = full < static_cast<size_t>(kMaxRows) ? full : kMaxRows;
+    if (rows <= fullCap) {
+        g.shown = rows;
+        return g;
+    }
+    g.step = kTightStep;
+    g.h = kTightH;
+    const size_t tight = RowsFitting(g.top, kTightStep, kTightH);
+    const size_t tightCap = tight < static_cast<size_t>(kMaxRows) ? tight : kMaxRows;
+    if (rows <= tightCap) {
+        g.shown = rows;
+        return g;
+    }
+    g.columns = 2;
+    g.shown = rows < 2 * tightCap ? rows : 2 * tightCap;
+    return g;
+}
+
+// How many of `rows` fit under `lines`.
+inline size_t RowsShown(size_t lines, size_t rows) { return RowsLayout(lines, rows).shown; }
 
 // --- The state machine ------------------------------------------------------------------------
 
@@ -394,11 +446,11 @@ public:
                     out.push_back({Item::Back, -1, 40, 540, 320, 600, true});
                     break;
                 }
-                const int top = RowsTop(content_.lines.size());
-                const size_t rows = RowsShown(content_.lines.size(), content_.rows.size());
-                for (size_t i = 0; i < rows; ++i) {
-                    const int y = top + static_cast<int>(i) * 70;
-                    out.push_back({Item::Row, static_cast<int>(i), 40, y, 920, y + 60, content_.rows[i].enabled});
+                const RowGrid grid = RowsLayout(content_.lines.size(), content_.rows.size());
+                for (size_t i = 0; i < grid.shown; ++i) {
+                    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+                    grid.Box(i, &x0, &y0, &x1, &y1);
+                    out.push_back({Item::Row, static_cast<int>(i), x0, y0, x1, y1, content_.rows[i].enabled});
                 }
                 out.push_back({Item::Back, -1, 40, 540, 320, 600, true});
                 break;

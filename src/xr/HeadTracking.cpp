@@ -8626,6 +8626,7 @@ struct FloatingScreen {
     floatui::Switches switches;
     LARGE_INTEGER last{};
     bool flickerLogged = false;
+    uint64_t sizeSaid = 0;  // the image size whose screen size was logged (width << 32 | height)
 };
 FloatingScreen g_floating;  // XR thread only
 
@@ -8662,13 +8663,16 @@ void UpdateFloatingUi() {
         }
         g_floating.settings = floatui::Parse(text);
         const floatui::ScreenSettings& s = g_floating.settings;
-        Log("floating ui: screen %.2f m wide at %.2f m (%.0f deg), %s, %.0f deg below the eyes; "
-            "glides back after %.1f s past %.0f deg or %.2f m; placed again after %.1f s closed "
-            "(%s)",
-            s.width, s.distance, 2.0f * std::atan(0.5f * s.width / s.distance) / floatui::kDeg,
+        const bool curved = s.curve && g_cylinderExtension;
+        const floatui::Size wide = floatui::ScreenSize(s, 9.0f / 16.0f);
+        Log("floating ui: screen %.2f m wide at %.2f m (%.0f deg for a 16:9 image), %s, %.0f deg below the "
+            "eyes, %.0f deg tall at most (max_height); glides back after %.1f s past %.0f deg or %.2f m; "
+            "placed again after %.1f s closed (%s)",
+            s.width, s.distance, floatui::AcrossDegrees(s, wide, curved),
             s.curve ? (g_cylinderExtension ? "curved" : "flat (no cylinder layers)") : "flat",
-            s.drop, s.followAfter, s.followAngle, s.followMove, s.reopenGap,
+            s.drop, s.maxHeight, s.followAfter, s.followAngle, s.followMove, s.reopenGap,
             there ? "floating_screen.txt" : "the defaults");
+        g_floating.sizeSaid = 0;  // the image's size line again with the new numbers
     }
 }
 
@@ -8954,6 +8958,23 @@ const XrCompositionLayerBaseHeader* ScreenLayer(const XrView* views, uint32_t vi
             f.screen.origin[1], f.screen.origin[2]);
     }
     const float aspect = floatui::ImageAspect(g_frames[1].width, g_frames[1].height);
+    // The screen's size for this image, once per image size (or new numbers): a tall image (an
+    // eye's 2688 x 2880) is held to max_height.
+    const uint64_t sizeKey = (static_cast<uint64_t>(g_frames[1].width) << 32) | g_frames[1].height;
+    if (show && sizeKey != 0 && sizeKey != f.sizeSaid) {
+        f.sizeSaid = sizeKey;
+        const bool curved = f.settings.curve && g_cylinderExtension;
+        const floatui::Size z = floatui::ScreenSize(f.settings, aspect);
+        const float across = floatui::AcrossDegrees(f.settings, z, curved);
+        Log("floating ui: the image %ux%u on a screen %.2f x %.2f m at %.2f m: %.0f deg across, %.0f deg tall "
+            "(%+.0f to %+.0f deg from the eyes' level), %.0f px/deg%s",
+            g_frames[1].width, g_frames[1].height, z.width, z.height, f.settings.distance, across,
+            floatui::TallDegrees(f.settings, z),
+            floatui::TallDegrees(f.settings, z) * 0.5f - f.settings.drop,
+            -(floatui::TallDegrees(f.settings, z) * 0.5f + f.settings.drop),
+            across > 0.0f ? static_cast<float>(g_frames[1].width) / across : 0.0f,
+            z.capped ? " (a tall image: narrower than `width`, held to max_height)" : "");
+    }
     if (f.settings.curve && g_cylinderExtension) {
         const floatui::Curved c = floatui::PlaceCurved(f.settings, f.screen, aspect);
         *cylinder = {XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};

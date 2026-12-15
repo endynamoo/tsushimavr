@@ -72,6 +72,7 @@ constexpr uint64_t kShownPageFreshMs = 250;
 PageAsk g_ask;              // OpenPage's (g_mutex)
 std::string g_askWhy;       // g_mutex
 uint64_t g_contentAt = 0;   // when the shown page's content was last asked (g_mutex)
+std::string g_gridSaid;     // the last rows' layout logged (page, rows, how), g_mutex
 thread_local Ask t_ask = Ask::Open;
 
 // A page's name as one number (FNV-1a 64), never 0.
@@ -187,9 +188,9 @@ void OpenLocked(const XrIn& in, const char* by = "the menu button") {
     g_dotKey[0] = g_dotKey[1] = -1;
     const bool pause = g_settings.pause && !in.cutscene;
     SetPause(pause);
-    Log("vr menu (in game): SHOWN by %s: the panel 1.2 m ahead; %s; the lasers click with "
+    Log("vr menu (in game): SHOWN by %s: the panel %.1f m ahead; %s; the lasers click with "
         "the triggers, the sticks move the highlight, A clicks, B goes back, the menu button closes it",
-        by, pause                 ? "the game's time stopped (menu_button.txt pause)"
+        by, static_cast<double>(vm::kDistance), pause                 ? "the game's time stopped (menu_button.txt pause)"
         : in.cutscene         ? "the game's time runs (a cutscene: only its controls are held)"
                               : "the game's time runs (menu_button.txt pause off: only its controls are held)");
 }
@@ -519,6 +520,19 @@ XrOut XrUpdate(const XrIn& in) {
             if (g_open && g_machine.page() == Page::Added && g_machine.added() == page) {
                 g_machine.SetContent(c);
                 if (!status.empty()) g_machine.SetStatus(status);
+                // How the rows are laid out, once per change (a tight or two-column grid, or rows cut).
+                if (!c.side && !c.rows.empty()) {
+                    const RowGrid grid = RowsLayout(c.lines.size(), c.rows.size());
+                    const char* how = grid.columns > 1 ? "tight, in two columns" : grid.Tight() ? "tight" : "full size";
+                    const std::string key = std::to_string(page) + "/" + std::to_string(c.lines.size()) + "/" +
+                                            std::to_string(c.rows.size()) + "/" + how;
+                    if (key != g_gridSaid) {
+                        g_gridSaid = key;
+                        Log("vr menu (in game): page %d's rows: %zu of %zu shown, %s, under %zu line(s)%s", page,
+                            grid.shown, c.rows.size(), how, c.lines.size(),
+                            grid.shown < c.rows.size() ? " (the rest NOT shown: too many for the panel)" : "");
+                    }
+                }
                 g_dirty = true;
             }
             break;

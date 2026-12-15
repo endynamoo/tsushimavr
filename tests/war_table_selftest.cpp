@@ -230,6 +230,10 @@ void TestPage() {
         Check("map (dev): the test rows first, both shown", fm.rows.size() >= 2 && fm.rows[0].id == "fort:level" &&
                                                              fm.rows[1].id == "fort:won" &&
                                                              im::RowsShown(fm.lines.size(), fm.rows.size()) >= 2);
+        // The rows after the test rows (Loadouts, Tales or Mark a zone) stay in reach: every row
+        // shown (two columns, tight), under the map's box (2026-12-15: they were cut off).
+        Check("map (dev): every row shown", im::RowsShown(fm.lines.size(), fm.rows.size()) == fm.rows.size() &&
+                                                fm.rows.size() >= 3 && im::RowsTop(fm.lines.size()) >= im::kMapY1);
         Check("map (dev): the nearest place's line", fm.lines.size() == kMapLines && fm.lines[2] == "Test: place 11 0 m L3");
         fi.you.known = false;
         Check("map (dev): not known where you are", MapPage(fi).lines[2] == "Test: where you are is not known yet");
