@@ -564,9 +564,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"perf_meter.txt",  // perf/game-thread: the word `off` stops the perf meter (PerfMeter.h); measures without it
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
-        L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray (HandInteract.h); probe logs them
+        L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray, touch, a hand in the water (HandInteract.h); probe logs them
+        L"walkup.txt",  // walk-up interactions: the bamboo strike by real cuts, the prompts' text-id table, the probe; bamboo repeat (dev) (Walkup.h)
         L"auto_traverse.txt",  // walking into a squeeze-through (or a crawl) takes it, on without it; off, probe (logs only), setstate, hide (AutoTraverse.h)
-        L"auto_interact.txt",  // the interaction system's rules per kind: horse, squeeze, crawl, door, loot, talk, prompt; walking in and the right trigger (Interaction.h, docs/INTERACTION.md)
+        L"auto_interact.txt",  // the interaction system's rules per kind: horse, squeeze, crawl, door, loot, talk, activity, prompt; walking in and the right trigger (Interaction.h, docs/INTERACTION.md)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
         L"dual_wield.txt",  // either blade in either hand, either way, on without it (DualWield.h)
         L"no_throw_release.txt",  // the old release speed (40 ms filters) and catch glides (ThrowRelease.h)

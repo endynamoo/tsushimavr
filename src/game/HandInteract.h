@@ -25,6 +25,17 @@
 //   pray   both hands open, together and side by side at the chest (the VR menu's clap shape
 //          without its four buttons), held `prayhold` s with a current interact within
 //          `prayreach` of Jin: the button is held while the hands stay together.
+//   touch  a hand with no grip (open, or the index pointing) within `touchreach` of the current
+//          interact for `touchhold` s: fingertips on the fox (Inari), a hand on a pillar
+//          (docs/WALKUP-INTERACTIONS.md section 4). A tap.
+//   water  a hand reached down `waterdepth` cm under the head for `waterhold` s with a current
+//          interact within `waterreach` of Jin: a hand into a hot spring's water (the water's
+//          surface is not read: the hand is low, beside the prompt). A tap.
+//
+// Each gesture STARTS the prompt the way the mod's walk-up does (2026-12-15, live): the game's
+// own SetState(interact, 2) on the game's thread (HandInteractGame.cpp RequestSetState), and the
+// button only when SetState is not there or with `pad`. walkup.txt's text-id table (Walkup.h)
+// says which gestures a known prompt takes; a prompt no row names takes all of them.
 //
 // Never while the sword is drawn or moving, the bow is up, he rides, a fight is on (Y is the
 // heavy attack then), or a menu, the hand signs' stance or a cutscene has the hands. Never
@@ -36,12 +47,16 @@
 //                      unless `press` is there too
 //   press              with probe: press as well
 //   off                nothing (as with no file)
-//   nograb nopush nopray   leave that gesture out
+//   nograb nopush nopray notouch nowater   leave that gesture out
+//   pad                the button instead of the game's SetState
 //   pushall            push works on any current interact, not only doors
 //   Y | B | A | X | RT the game's button (Y)
 //   reach <cm>         5 to 100 (35)          pushreach <cm>   5 to 150 (45)
 //   speed <cm/s>       20 to 500 (80)         prayreach <cm>   50 to 2000 (400)
 //   prayhold <s>       0.1 to 3 (0.5)         most <s>         0.5 to 20 (8)
+//   touchreach <cm>    5 to 60 (20)           touchhold <s>    0.1 to 2 (0.3)
+//   waterdepth <cm>    40 to 180 (95)         waterreach <cm>  50 to 1000 (300)
+//   waterhold <s>      0.1 to 3 (0.4)
 
 #include <cmath>
 #include <cstdint>
@@ -129,6 +144,9 @@ struct Config {
     bool push = true;
     bool pray = true;
     bool pushAll = false;
+    bool touch = true;
+    bool water = true;
+    bool direct = true;   // the game's SetState (false: `pad`, the button)
     Button button = Button::Y;
     float reach = 35.0f;       // cm, hand to the target, for the grab
     float pushReach = 45.0f;   // cm, for the push
@@ -136,12 +154,20 @@ struct Config {
     float prayReach = 400.0f;  // cm, Jin to the current interact, for the prayer
     float prayHold = 0.5f;     // s with the palms together
     float most = 8.0f;         // s, the longest hold
+    float touchReach = 20.0f;  // cm, the hand to the target, for the touch
+    float touchHold = 0.3f;    // s
+    float waterDepth = 95.0f;  // cm under the head, for the water
+    float waterReach = 300.0f; // cm, Jin to the current interact
+    float waterHold = 0.4f;    // s
 
     bool operator==(const Config& o) const {
         return on == o.on && probe == o.probe && press == o.press && grab == o.grab &&
-               push == o.push && pray == o.pray && pushAll == o.pushAll && button == o.button &&
+               push == o.push && pray == o.pray && pushAll == o.pushAll && touch == o.touch &&
+               water == o.water && direct == o.direct && button == o.button &&
                reach == o.reach && pushReach == o.pushReach && speed == o.speed &&
-               prayReach == o.prayReach && prayHold == o.prayHold && most == o.most;
+               prayReach == o.prayReach && prayHold == o.prayHold && most == o.most &&
+               touchReach == o.touchReach && touchHold == o.touchHold &&
+               waterDepth == o.waterDepth && waterReach == o.waterReach && waterHold == o.waterHold;
     }
     bool operator!=(const Config& o) const { return !(*this == o); }
 };
@@ -183,6 +209,14 @@ inline Config Parse(bool exists, const std::string& text) {
         else if (w == "nopush") c.push = false;
         else if (w == "nopray") c.pray = false;
         else if (w == "pushall") c.pushAll = true;
+        else if (w == "notouch") c.touch = false;
+        else if (w == "nowater") c.water = false;
+        else if (w == "pad") c.direct = false;
+        else if (w == "touchreach") number(5.0f, 60.0f, &c.touchReach);
+        else if (w == "touchhold") number(0.1f, 2.0f, &c.touchHold);
+        else if (w == "waterdepth") number(40.0f, 180.0f, &c.waterDepth);
+        else if (w == "waterreach") number(50.0f, 1000.0f, &c.waterReach);
+        else if (w == "waterhold") number(0.1f, 3.0f, &c.waterHold);
         else if (w == "y") c.button = Button::Y;
         else if (w == "b") c.button = Button::B;
         else if (w == "a") c.button = Button::A;
@@ -207,11 +241,14 @@ inline void Describe(const Config& c, char* out, size_t size) {
     }
     std::snprintf(out, size,
                   "ON%s%s: %s; grab %s (%.0f cm), push %s (%.0f cm, %.0f cm/s, %s), pray %s "
-                  "(%.0f cm from Jin, %.1f s); held at most %.1f s",
+                  "(%.0f cm from Jin, %.1f s), touch %s (%.0f cm, %.1f s), water %s (%.0f cm "
+                  "down, %.0f cm from Jin, %.1f s); held at most %.1f s",
                   c.probe ? ", probe" : "", c.press ? "" : " (logs only: presses nothing)",
-                  ButtonName(c.button), c.grab ? "on" : "off", c.reach, c.push ? "on" : "off",
+                  c.direct ? "the game's SetState, else the button" : ButtonName(c.button),
+                  c.grab ? "on" : "off", c.reach, c.push ? "on" : "off",
                   c.pushReach, c.speed, c.pushAll ? "any interact" : "doors", c.pray ? "on" : "off",
-                  c.prayReach, c.prayHold, c.most);
+                  c.prayReach, c.prayHold, c.touch ? "on" : "off", c.touchReach, c.touchHold,
+                  c.water ? "on" : "off", c.waterDepth, c.waterReach, c.waterHold, c.most);
 }
 
 // --- What the hands are near ------------------------------------------------------------------
@@ -268,6 +305,8 @@ struct Input {
     float other[2] = {-1.0f, -1.0f}; // cm to his own nearest thing the grip would take, -1 none
     float forward[2] = {0.0f, 0.0f}; // cm/s, the hand away from the head (level)
     bool palms = false;              // together at the chest, nothing pressed
+    float low[2] = {-1.0f, -1.0f};   // cm the hand is under the head (-1 not known)
+    uint8_t allowed = 0x1F;          // the gestures the current prompt takes (walkup::kPray..)
     bool swordOut = false;           // drawn or moving
     bool bowUp = false;
     bool riding = false;
@@ -334,7 +373,7 @@ inline Why GrabWould(const Config& c, const Input& in, int side, int* target, fl
     return Why::Press;
 }
 
-enum class Gesture { None, Grab, Push, Pray };
+enum class Gesture { None, Grab, Push, Pray, Touch, Water };
 
 inline const char* GestureName(Gesture g) {
     switch (g) {
@@ -342,9 +381,15 @@ inline const char* GestureName(Gesture g) {
         case Gesture::Grab: return "grab";
         case Gesture::Push: return "push";
         case Gesture::Pray: return "prayer";
+        case Gesture::Touch: return "touch";
+        case Gesture::Water: return "hand in the water";
     }
     return "";
 }
+
+// The bits of walkup::Row::gestures (Walkup.h kPray, kTouch, kGrab, kWater, kPush).
+inline constexpr uint8_t kAllowPray = 1, kAllowTouch = 2, kAllowGrab = 4, kAllowWater = 8,
+                         kAllowPush = 16;
 
 enum class Event {
     None,
@@ -366,6 +411,7 @@ struct Output {
     float held = 0.0f;       // s, with Release
     bool takeGrip[2] = {false, false};  // the grip goes to the game as nothing
     bool inReach[2] = {false, false};   // the hand just came within reach of the current one
+    bool direct = false;     // with Press: start it by the game's SetState (the button only if not there)
 };
 
 class Machine {
@@ -402,7 +448,9 @@ public:
                     keep = withinMost && (in.grip[side_] || heldMs < kMinPressMs) &&
                            (gates || heldMs < kMinPressMs);
                     break;
-                case Gesture::Push: keep = heldMs < kPushMs; break;
+                case Gesture::Push:
+                case Gesture::Touch:
+                case Gesture::Water: keep = heldMs < kPushMs; break;
                 case Gesture::Pray: keep = withinMost && in.palms && gates; break;
                 case Gesture::None: break;
             }
@@ -433,7 +481,9 @@ private:
         out.held = static_cast<float>(now - start_) / 1000.0f;
         out.press = false;
         gesture_ = Gesture::None;
-        quietUntil_ = now + (out.gesture == Gesture::Push ? kPushCooldownMs : kCooldownMs);
+        quietUntil_ = now + (out.gesture == Gesture::Grab || out.gesture == Gesture::Pray
+                                 ? kCooldownMs
+                                 : kPushCooldownMs);
         return out;
     }
 
@@ -445,7 +495,8 @@ private:
         out.distance = distance;
         if (!c.press) {
             out.event = Event::Dry;
-            quietUntil_ = in.now + (g == Gesture::Push ? kPushCooldownMs : kCooldownMs);
+            quietUntil_ = in.now + (g == Gesture::Grab || g == Gesture::Pray ? kCooldownMs
+                                                                             : kPushCooldownMs);
             return out;
         }
         out.event = Event::Press;
@@ -455,6 +506,7 @@ private:
         target_ = out.target;
         start_ = in.now;
         if (g == Gesture::Grab) gripTaken_[side] = true;
+        out.direct = c.direct;
         return out;
     }
 
@@ -467,6 +519,7 @@ private:
             float distance = -1.0f;
             const Why why = GrabWould(c, in, side, &target, &distance);
             if (why == Why::NoTarget || why == Why::GrabOff) continue;
+            if (why == Why::Press && !(in.allowed & kAllowGrab)) continue;
             if (why != Why::Press) {
                 out.event = Event::Refused;
                 out.gesture = Gesture::Grab;
@@ -481,8 +534,8 @@ private:
         }
         const bool gates = Gates(in) == Why::Press;
         // The push: an open hand speeding forward at a door's current interact.
-        if (c.push && gates && current >= 0 && (in.scene.t[current].door || c.pushAll) &&
-            in.now >= quietUntil_) {
+        if (c.push && gates && current >= 0 && (in.allowed & kAllowPush) &&
+            (in.scene.t[current].door || c.pushAll) && in.now >= quietUntil_) {
             for (int side = 0; side < 2; ++side) {
                 const float d = in.scene.t[current].hand[side];
                 const bool fast = in.forward[side] >= c.speed;
@@ -494,6 +547,7 @@ private:
         }
         // The prayer: palms together, held.
         const bool prayNow = c.pray && gates && in.palms && current >= 0 &&
+                             (in.allowed & kAllowPray) &&
                              in.scene.t[current].jin >= 0.0f &&
                              in.scene.t[current].jin <= c.prayReach && !in.busy[0] && !in.busy[1];
         if (!prayNow) {
@@ -504,6 +558,41 @@ private:
                 !prayedThisClasp_) {
                 prayedThisClasp_ = true;
                 return Begin(c, in, out, Gesture::Pray, -1, current, in.scene.t[current].jin);
+            }
+        }
+        // The touch: a hand with no grip held on the current one.
+        for (int side = 0; side < 2; ++side) {
+            const float d = current >= 0 ? in.scene.t[current].hand[side] : -1.0f;
+            const bool touching = c.touch && gates && current >= 0 && (in.allowed & kAllowTouch) &&
+                                  !in.grip[side] && !in.busy[side] && d >= 0.0f && d <= c.touchReach;
+            if (!touching) {
+                touchSince_[side] = 0;
+                touched_[side] = false;
+                continue;
+            }
+            if (touchSince_[side] == 0) touchSince_[side] = in.now;
+            if (!quiet && in.now >= quietUntil_ && !touched_[side] &&
+                static_cast<float>(in.now - touchSince_[side]) >= c.touchHold * 1000.0f) {
+                touched_[side] = true;
+                return Begin(c, in, out, Gesture::Touch, side, current, d);
+            }
+        }
+        // The water: a hand reached down beside the current one.
+        for (int side = 0; side < 2; ++side) {
+            const bool dipping = c.water && gates && current >= 0 && (in.allowed & kAllowWater) &&
+                                 !in.busy[side] && in.low[side] >= c.waterDepth &&
+                                 in.scene.t[current].jin >= 0.0f &&
+                                 in.scene.t[current].jin <= c.waterReach;
+            if (!dipping) {
+                waterSince_[side] = 0;
+                dipped_[side] = false;
+                continue;
+            }
+            if (waterSince_[side] == 0) waterSince_[side] = in.now;
+            if (!quiet && in.now >= quietUntil_ && !dipped_[side] &&
+                static_cast<float>(in.now - waterSince_[side]) >= c.waterHold * 1000.0f) {
+                dipped_[side] = true;
+                return Begin(c, in, out, Gesture::Water, side, current, in.scene.t[current].jin);
             }
         }
         return out;
@@ -528,6 +617,10 @@ private:
     bool wasFast_[2] = {false, false};
     bool gripTaken_[2] = {false, false};
     bool inReach_[2] = {false, false};
+    uint64_t touchSince_[2] = {0, 0};
+    bool touched_[2] = {false, false};
+    uint64_t waterSince_[2] = {0, 0};
+    bool dipped_[2] = {false, false};
 };
 
 }  // namespace tsv::handinteract

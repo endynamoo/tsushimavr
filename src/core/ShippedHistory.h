@@ -57,6 +57,7 @@ inline constexpr Past kPast[] = {
     {L"ghost_host.txt", "visible\n"},
     {L"grab_system.txt", ""},
     {L"guard_break.txt", ""},
+    {L"hand_interact.txt", ""},
     {L"hand_signs.txt", "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\nspell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"},
     {L"hand_signs.txt", "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\nspell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\nspell hachiman L-90R-90 L+90R+90\n"},
     {L"hand_signs.txt", "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\nspell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\nspell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\n"},
@@ -149,6 +150,7 @@ inline constexpr Past kPast[] = {
     {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\ncrouch_direct on\n"},
     {L"vr_input.txt", "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
     {L"vr_input.txt", "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\ncrouch_direct on\n"},
+    {L"walkup.txt", "probe\n"},
     {L"wartable.txt", "on\n"},
     {L"zones.txt", "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\nauto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},
 };

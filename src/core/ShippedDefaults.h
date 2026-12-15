@@ -12,7 +12,7 @@
 //   combat_records, death_probe, enemy_census, eye_tag, gadget_probe, headwear_probe, hud_trace,
 //   melee_tags, miss_mark, occupation_dump, recording, sound_probe, sync_marks, systemic_dump,
 //   rein_rope_probe, pose_latency, controller_overlay and window_sparks (recordings), and the
-//   switches whose text is a probe and nothing else: hand_interact (probe), parry_kick (probe),
+//   switches whose text is a probe and nothing else: parry_kick (probe),
 //   title_scene (probe), chi_homura (test);
 // - the player's own: reach (the body's calibration), turn_mode (comfort), launcher_dev;
 // - controller and handedness (2026-12-14, game/SenseControls.h, docs/PSVR2.md): the player's picks,
@@ -159,6 +159,14 @@ inline const std::vector<Default>& All() {
         // and then let him double jump"): x2.5 height, one double jump on A in the air, and no
         // fall damage for now. `fall_damage on` brings the damage back; `off` the game's jump.
         {L"jump.txt", "on\n"},
+        // Walk-up interactions (Walkup.h, docs/WALKUP-INTERACTIONS.md; the beta, 2026-12-15): the
+        // bamboo strike by real cuts (the game's own reads answered), the text-id table, and the
+        // probe the owner's walk-past bout fills that table from.
+        {L"walkup.txt", "probe\n"},
+        // The game's interacts by hand (HandInteract.h; 2026-12-15, the owner: walk-up behaviour
+        // for every interaction): grab, push, pray, touch and a hand in the water start the
+        // game's current prompt by its own SetState (no longer a probe).
+        {L"hand_interact.txt", ""},
         // Everything overrun (Overrun.h, 2026-12-09, the owner: "make every single location enemy
         // territory; take all the friendly NPCs out"): each part a word; camps write only the mod's save.
         {L"overrun.txt", "camps towns no_friendlies\n"},

@@ -44,8 +44,10 @@ enum class Intent : uint8_t {
     Stow,       // D-pad right: the game's gesture menu, its sheathe
     Recenter,
     DebugPanel,
+    BambooStrike,  // a real cut while the bamboo strike runs (game/Walkup.h)
+    BambooExit,    // the katana sheathed while it runs
 };
-inline constexpr int kIntents = 13;
+inline constexpr int kIntents = 15;
 
 enum class Way : uint8_t {
     Direct,  // the game's own request (by key, its own toggle): the pad button only if it says no
@@ -76,6 +78,10 @@ inline constexpr Spec kSpecs[kIntents] = {
     {Intent::Stow, "Stow", Way::Pad, nullptr, "D-pad right"},
     {Intent::Recenter, "Recenter", Way::Mod, "the mod's recenter", nullptr},
     {Intent::DebugPanel, "DebugPanel", Way::Mod, "the debug panel's toggle", nullptr},
+    {Intent::BambooStrike, "BambooStrike", Way::Direct,
+     "the game's own read of BambooStrike1..5 answered (walkup.txt, btnks 94..98)", "A/X/Y/B/LB"},
+    {Intent::BambooExit, "BambooExit", Way::Direct,
+     "the game's own read of BambooStrikeExit answered (btnk 99)", "RT"},
 };
 
 inline const Spec& SpecOf(Intent i) { return kSpecs[static_cast<int>(i)]; }

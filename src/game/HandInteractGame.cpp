@@ -9,12 +9,14 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
 #include "core/SigScan.h"
 #include "feature/Feature.h"
+#include "game/WalkupGame.h"
 
 namespace tsv::handinteract {
 namespace {
@@ -166,20 +168,123 @@ bool CallSetHidden(uintptr_t object, bool hidden) {
 
 // --- Classes ------------------------------------------------------------------------------------
 
-// The object's class id from its vtable's slot 8 (`mov eax, id; ret`), -1 if not one.
-int ClassOf(uintptr_t object, uintptr_t* vtableOut = nullptr) {
-    uintptr_t vtable = 0, getter = 0;
-    if (!ReadValue(object, &vtable) || !InImage(vtable) || !ReadValue(vtable + 8 * 8, &getter) ||
-        !InImage(getter)) {
-        return -1;
-    }
+// The two vtables whose slot 62 is the notifier (CInteract's, and class 0xD0's) [static,
+// 2026-12-15]: known by their place even when the getter does not read.
+constexpr uint32_t kOtherInteractVtable = 0x120CC58;
+
+// A getter `mov eax, id; ret`, or a `jmp` to one (one hop). -1 if not one.
+int GetterId(uintptr_t getter) {
     uint8_t code[6] = {};
-    if (!Read(getter, code, sizeof(code)) || code[0] != 0xB8 || code[5] != 0xC3) return -1;
+    if (!InImage(getter) || !Read(getter, code, sizeof(code))) return -1;
+    if (code[0] == 0xE9) {
+        int32_t rel = 0;
+        std::memcpy(&rel, code + 1, 4);
+        const uintptr_t to = getter + 5 + static_cast<intptr_t>(rel);
+        if (!InImage(to) || !Read(to, code, sizeof(code))) return -1;
+    }
+    if (code[0] != 0xB8 || code[5] != 0xC3) return -1;
     int32_t id = 0;
     std::memcpy(&id, code + 1, 4);
-    if (id < 0 || id >= kMostClass) return -1;
+    return id >= 0 && id < kMostClass ? id : -1;
+}
+
+// The object's class id from its vtable's slot 8 (`mov eax, id; ret`), or from its vtable's place
+// for the interacts' own two; -1 if neither (walkup.txt `probe` logs why: ProbeClass).
+int ClassOf(uintptr_t object, uintptr_t* vtableOut = nullptr) {
+    uintptr_t vtable = 0, getter = 0;
+    if (!ReadValue(object, &vtable) || !InImage(vtable)) return -1;
+    int id = ReadValue(vtable + 8 * 8, &getter) ? GetterId(getter) : -1;
+    if (id < 0 && vtable == g_base + kInteractVtable) id = kInteractClass;
+    if (id < 0 && vtable == g_base + kOtherInteractVtable) id = 0xD0;
+    if (id < 0) return -1;
     if (vtableOut) *vtableOut = vtable;
     return id;
+}
+
+// walkup.txt `probe` (docs/WALKUP-INTERACTIONS.md section 6 probe 2): why a live prompt's class
+// does not read, once per vtable (at most 8): its vtable, slots 0..9, slot 8's first bytes, the
+// RTTI name if its vtable has one.
+void ProbeClass(uintptr_t object) {
+    static uintptr_t seen[8] = {};
+    static int count = 0;
+    uintptr_t vtable = 0;
+    if (!ReadValue(object, &vtable)) return;
+    for (int i = 0; i < count; ++i) {
+        if (seen[i] == vtable) return;
+    }
+    if (count >= 8) return;
+    seen[count++] = vtable;
+    const auto rva = [](uintptr_t p) -> unsigned long long {
+        return InImage(p) ? static_cast<unsigned long long>(p - g_base) : static_cast<unsigned long long>(p);
+    };
+    char slots[400] = {};
+    size_t used = 0;
+    for (int s = 0; s < 10 && used < sizeof(slots); ++s) {
+        uintptr_t f = 0;
+        ReadValue(vtable + s * 8, &f);
+        used += static_cast<size_t>(std::snprintf(slots + used, sizeof(slots) - used, "%s%d +0x%llX",
+                                                  s ? ", " : "", s, rva(f)));
+    }
+    uintptr_t getter = 0;
+    uint8_t code[8] = {};
+    const bool read = ReadValue(vtable + 8 * 8, &getter) && Read(getter, code, sizeof(code));
+    char rtti[96] = "none";
+    uintptr_t col = 0;
+    uint32_t type = 0;
+    if (ReadValue(vtable - 8, &col) && InImage(col) && ReadValue(col + 0xC, &type) && type &&
+        InImage(g_base + type)) {
+        char name[80] = {};
+        if (Read(g_base + type + 0x10, name, sizeof(name) - 1)) {
+            name[sizeof(name) - 1] = 0;
+            std::snprintf(rtti, sizeof(rtti), "%s", name);
+        }
+    }
+    uintptr_t parent = 0;
+    const int parentClass = ReadValue(object + kParent, &parent) ? ClassOf(parent) : -2;
+    Log("%s: class probe: interact %llX's vtable %s0x%llX (%s); slots %s; slot 8's code %s%02X %02X "
+        "%02X %02X %02X %02X %02X %02X; RTTI %s; parent class %d",
+        walkup::kName, static_cast<unsigned long long>(object), InImage(vtable) ? "+" : "",
+        rva(vtable), InImage(vtable) ? "in the image" : "NOT in the image", slots,
+        read ? "" : "(not read) ", code[0], code[1], code[2], code[3], code[4], code[5], code[6],
+        code[7], rtti, parentClass);
+}
+
+// walkup.txt `probe` (section 6 probe 1): every prompt's text id, once per object, and the ids
+// seen so far every 30 s (the owner's walk-past bout fills the text-id table from these).
+struct SeenText {
+    uint64_t text = 0;
+    uint32_t count = 0;
+};
+SeenText g_texts[64];
+int g_textCount = 0;
+
+void NoteText(uint64_t text) {
+    for (int i = 0; i < g_textCount; ++i) {
+        if (g_texts[i].text == text) {
+            ++g_texts[i].count;
+            return;
+        }
+    }
+    if (g_textCount < 64) g_texts[g_textCount++] = SeenText{text, 1};
+}
+
+void TextSummary(uint64_t now) {
+    static uint64_t last = 0;
+    static int saidCount = -1;
+    if (now - last < 30000 || g_textCount == saidCount) return;
+    last = now;
+    saidCount = g_textCount;
+    const walkup::Config c = walkup::Current();
+    std::string list;
+    for (int i = 0; i < g_textCount; ++i) {
+        const int row = walkup::RowOf(c, g_texts[i].text);
+        char part[96];
+        std::snprintf(part, sizeof(part), "%s%016llX x%u (%s)", i ? ", " : "",
+                      static_cast<unsigned long long>(g_texts[i].text), g_texts[i].count,
+                      row >= 0 ? walkup::kRows[row].key : "no row yet");
+        list += part;
+    }
+    Log("%s: prompt text ids seen this run (%d): %s", walkup::kName, g_textCount, list.c_str());
 }
 
 void ClassName(int id, char* out, size_t size) {
@@ -233,6 +338,7 @@ struct Info {
     bool dumped = false;         // probe: its fields written once
     bool hidden = false;         // `hide` hid its prompt
     uint64_t hiddenAt = 0;
+    bool textSaid = false;       // walkup.txt probe: its text id logged
 };
 Info g_info[kSlots];  // by slot; only the camera update
 
@@ -242,6 +348,7 @@ void Learn(Info& info, uintptr_t object) {
     info = Info{};
     info.object = object;
     info.classId = ClassOf(object, &info.vtable);
+    if (info.classId < 0 && walkup::Current().probe) ProbeClass(object);
     if (info.classId < 0) {
         // No class id read (its vtable's slot 8 not `mov eax, id; ret`): its vtable alone tells
         // it is still the same object, so the game's CURRENT one still reaches the scene (the
@@ -687,6 +794,20 @@ void Measure(const float root[16], const float grips[2][3], const bool valid[2])
             t.toward[0] = t.toward[1] = 0.0f;
             t.hand[0] = t.hand[1] = -1.0f;
         }
+        if (!info.textSaid && t.facts.text != 0) {
+            const walkup::Config wc = walkup::Current();
+            if (wc.on && wc.probe) {
+                info.textSaid = true;
+                NoteText(t.facts.text);
+                const int row = walkup::RowOf(wc, t.facts.text);
+                Log("%s: prompt seen: interact %llX text %016llX (%s), %s, %.0f cm from Jin, class "
+                    "%s, icon %d, hold %.2f s",
+                    walkup::kName, static_cast<unsigned long long>(object),
+                    static_cast<unsigned long long>(t.facts.text),
+                    row >= 0 ? walkup::kRows[row].name : "no row of the table yet", StateName(state),
+                    t.jin, info.label, t.facts.icon, t.facts.hold);
+            }
+        }
         if (traverse.on) Traverse(traverse, info, object, state, t, t.jin >= 0.0f ? n : 0, now);
         if (!config.on) {
             seen[count++] = Seen{i, t};
@@ -711,6 +832,7 @@ void Measure(const float root[16], const float grips[2][3], const bool valid[2])
         }
         seen[count++] = Seen{i, t};
     }
+    TextSummary(now);
     // The nearest kMostTargets to Jin, the ones with no place last.
     const auto before = [](const Target& a, const Target& b) {
         if ((a.jin >= 0.0f) != (b.jin >= 0.0f)) return a.jin >= 0.0f;

@@ -25,7 +25,7 @@ using namespace tsv::interaction;
 void TestKinds() {
     bool ordered = true;
     for (int i = 0; i < kKindCount; ++i) ordered = ordered && static_cast<int>(kKinds[i].kind) == i;
-    Check("kinds: one entry per kind, in the enum's order", ordered && kKindCount == 7);
+    Check("kinds: one entry per kind, in the enum's order", ordered && kKindCount == 8);
     Kind k = Kind::Count;
     Check("kinds: loot, talk, prompt by key", KindByKey("loot", &k) && k == Kind::Loot &&
                                                   KindByKey("talk", &k) && k == Kind::Talk &&

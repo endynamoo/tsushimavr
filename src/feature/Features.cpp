@@ -35,6 +35,7 @@
 #include "game/GrassTouchGame.h"
 #include "game/GroundRay.h"
 #include "game/HandInteractGame.h"
+#include "game/WalkupGame.h"
 #include "game/HeadwearGame.h"
 #include "game/HitLog.h"
 #include "game/HitReactGame.h"
@@ -207,6 +208,9 @@ void Build(Registry& r) {
     r.Add(&gash::WipeRow(), {.body = kGadgets});
     r.Add(&deathprobe::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     r.Add(&handinteract::TableRow(), {.stage = kSwordTimer});
+    // walkup.txt (Walkup.h): the script's btnk natives (the bamboo strike by cuts, the probe),
+    // bamboo repeat.
+    r.Add(&walkup::TableRow(), {.stage = kSwordTimer});
     r.Add(&ragdoll::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     r.Add(&hitreact::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});
     r.Add(&enemyweapons::TableRow(), {.stage = kSwordTimer, .body = kGadgets, .reads = {AfterCombatPace}});

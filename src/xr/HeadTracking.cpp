@@ -100,6 +100,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/AutoTraverse.h"
 #include "game/HandInteract.h"
+#include "game/WalkupGame.h"
 #include "game/HandInteractGame.h"
 #include "game/ReinMount.h"
 #include "game/Interaction.h"
@@ -2842,7 +2843,7 @@ bool AutoCallSetState(uintptr_t target) {
 constexpr AutoCall kAutoCalls[ai::kKindCount] = {nullptr,          AutoCallSetState,
                                                  AutoCallSetState, AutoCallSetState,
                                                  AutoCallSetState, AutoCallSetState,
-                                                 AutoCallSetState};
+                                                 AutoCallSetState, AutoCallSetState};
 
 void PressAutoButton(input::GamepadState* pad, ai::Button b) {
     switch (b) {
@@ -2883,6 +2884,8 @@ void ReadAutoInteract(ai::Config* config, autotraverse::Config* words) {
     autotraverse::Config traverse = autotraverse::Parse(traverseFile, traverseText);
     ai::ApplyTraverse(traverse, &next);
     if (interactFile) next = ai::Parse(interact, next);
+    // walkup.txt `noactivities`: the table's activities on the trigger only.
+    if (!walkup::Current().activities) next[ai::Kind::Activity].autoOn = false;
     // The prompts' detector (HandInteractGame.cpp) runs while any prompt kind is on.
     traverse.on = traverse.probe = false;
     for (const ai::KindInfo& info : ai::kKinds) {
@@ -3165,8 +3168,9 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
     const bool sceneKnown = handinteract::LatestScene(&scene, 300);
     const int current = sceneKnown ? handinteract::Current(scene) : -1;
     const handinteract::Target* target = current >= 0 ? &scene.t[current] : nullptr;
+    const walkup::Config walkupTable = walkup::Current();  // its text-id table (Walkup.h)
     const ai::Kind promptKind =
-        target ? ai::PromptKind(words, target->facts, config) : ai::Kind::Count;
+        target ? ai::PromptKind(words, target->facts, config, &walkupTable) : ai::Kind::Count;
     const float stick = std::fmin(1.0f, std::hypot(pad->leftStickX, pad->leftStickY));
     bool ridingNow = false;
     {
@@ -3373,6 +3377,124 @@ bool InteractFight(uint64_t now) {
     return roommove::GameFight() || foeNear;
 }
 
+// The bamboo strike by real cuts (walkup.txt, game/Walkup.h, docs/WALKUP-INTERACTIONS.md section
+// 5). While the game's script reads the strikes (btnks 94..99: the minigame runs), each real cut
+// of the katana in the right hand is one strike: the one the script reads alone (it asks only for
+// the expected one), else the cut's way (down A, left to right X, right to left Y, rising B, a
+// thrust LB). The strike answers the game's own read of its btnk (WalkupGame.cpp's native hooks:
+// no pad); without the hooks, or with `pad`, its pad button for kBambooPadMs. Sheathing the
+// katana while it runs is BambooStrikeExit (RT). While it runs, A, X, Y, B, LB and RT from the
+// mod's other systems (a swing's attack, the interactions) are kept off the pad: each of them is
+// one of its strikes. Each strike is one intent line (xr/Intents.h BambooStrike, BambooExit).
+constexpr uint64_t kBambooPadMs = 100;
+
+void PressStrikeButton(input::GamepadState* pad, walkup::Strike s) {
+    switch (s) {
+        case walkup::Strike::A: pad->a = true; break;
+        case walkup::Strike::X: pad->x = true; break;
+        case walkup::Strike::Y: pad->y = true; break;
+        case walkup::Strike::B: pad->b = true; break;
+        case walkup::Strike::LB: pad->leftShoulder = true; break;
+        case walkup::Strike::Exit: pad->rightTrigger = 1.0f; break;
+        case walkup::Strike::None: break;
+    }
+}
+
+void PlayBamboo(input::GamepadState* pad, const SwordState& sword) {
+    namespace wu = walkup;
+    static wu::CutDetector cuts;
+    static bool wasSession = false;
+    static bool wasStored = true;
+    static int pending = -1;  // the btnk asked of the game's reads, its intent open
+    static wu::Strike padStrike = wu::Strike::None;
+    static uint64_t padUntil = 0;
+    static int strikes = 0, answered = 0, padded = 0;
+    const wu::Config c = wu::Current();
+    const uint64_t now = GetTickCount64();
+    uint64_t last[wu::kStrikes + 1];
+    wu::LastStrikeReads(last);
+    const bool session = c.on && c.bamboo && wu::SessionOn(last, now);
+    if (session != wasSession) {
+        if (session) {
+            strikes = answered = padded = 0;
+            Log("%s: bamboo: the strike runs: real cuts are its strikes (%s); sheathe to leave it",
+                wu::kName, wu::Hooked() && !c.pad ? "the game's own reads answered" : "the pad's buttons");
+        } else {
+            Log("%s: bamboo: the strike is over: %d strike(s) cut, %d answered by the game's reads, "
+                "%d by the pad", wu::kName, strikes, answered, padded);
+        }
+        wasSession = session;
+    }
+    // The open intent: the game read it, or nothing did in time.
+    if (pending >= 0) {
+        const intents::Intent it = pending == wu::kStrikeExit ? intents::Intent::BambooExit
+                                                             : intents::Intent::BambooStrike;
+        int lapsed = -1;
+        if (wu::Answered(pending)) {
+            ++answered;
+            intentlayer::End(it, intents::Result::Took, "the game's own read of it answered yes");
+            pending = -1;
+        } else if (wu::TakeLapsed(&lapsed)) {
+            intentlayer::End(it, intents::Result::NoResult,
+                             "no read of it by the game within 400 ms (the minigame may be between rounds)");
+            Log("%s: bamboo: %s (%d) was not read by the game within %llu ms", wu::kName,
+                wu::BtnkName(lapsed), lapsed, static_cast<unsigned long long>(wu::kLapseMs));
+            pending = -1;
+        }
+    }
+    float hand[3], q[4], forward[3], right[3];
+    for (int i = 0; i < 3; ++i) hand[i] = g_handRaw[1][i].load(std::memory_order_relaxed);
+    for (int i = 0; i < 4; ++i) q[i] = g_headOrientation[i].load(std::memory_order_relaxed);
+    vrmenu::Level(q, forward, right);
+    const bool tracked = g_handPoseValid[1].load(std::memory_order_relaxed);
+    const bool armed = session && BladeInHand(sword) && !sword.tanto;
+    const wu::CutOut cut = cuts.Update(now, hand, tracked, armed, forward[0], forward[2], c.cut);
+    const wu::Strike want = wu::Expected(last, now);
+    wu::Strike strike = wu::StrikeFor(cut.strike, want, c.directionOnly);
+    const bool stored = !sword.known || (sword.stored && !sword.moving);
+    if (session && stored && !wasStored) strike = wu::Strike::Exit;
+    wasStored = stored;
+    if (session && strike != wu::Strike::None) {
+        ++strikes;
+        const int btnk = wu::BtnkOf(strike);
+        const intents::Intent it = strike == wu::Strike::Exit ? intents::Intent::BambooExit
+                                                             : intents::Intent::BambooStrike;
+        char source[160];
+        if (strike == wu::Strike::Exit) {
+            std::snprintf(source, sizeof(source), "the katana sheathed during the bamboo strike");
+        } else {
+            std::snprintf(source, sizeof(source), "%s (%.1f m/s, %.2f m, %llu ms)",
+                          wu::CutName(cut.strike), cut.speed, cut.path,
+                          static_cast<unsigned long long>(cut.ms));
+        }
+        intentlayer::Begin(it, source);
+        const bool direct = wu::Press(btnk);
+        if (direct) {
+            pending = btnk;
+            intentlayer::Step(it, "the game's read of it asked to answer yes");
+        } else {
+            ++padded;
+            padStrike = strike;
+            padUntil = now + kBambooPadMs;
+            intentlayer::End(it, intents::Result::Pressed,
+                             wu::Hooked() ? "its pad button (walkup.txt pad)" : "its pad button (no native hooks)");
+        }
+        Log("%s: bamboo: %s -> %s (%d, pad %s)%s%s: %s", wu::kName, source, wu::BtnkName(btnk), btnk,
+            wu::PadName(strike),
+            strike != wu::Strike::Exit && want != wu::Strike::None && !c.directionOnly
+                ? " (the strike the game reads alone)" : "",
+            strike != wu::Strike::Exit && strike != cut.strike ? " [not the cut's own way]" : "",
+            direct ? "the game's own read answers it" : "the pad's button");
+        PulseHand(1, 0.6f, 40000000);
+    }
+    if (session) {
+        // Each of these is one of the minigame's strikes: none from anything but a cut.
+        pad->a = pad->x = pad->y = pad->b = pad->leftShoulder = false;
+        pad->rightTrigger = 0.0f;
+    }
+    if (now < padUntil) PressStrikeButton(pad, padStrike);
+}
+
 // The game's interacts by hand (game/HandInteract.h, hand_interact.txt; off without it): a grip
 // at the game's current interact, an open hand pushed at a door's, or the palms together near a
 // shrine presses the game's button (Y). After the sword, the bow, the gadgets and the horse
@@ -3458,6 +3580,18 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
         for (int i = 0; i < 3; ++i) lastAt[side][i] = hands.at[side][i];
     }
     in.palms = !anyPressed && handsigns::TogetherAtChest(hands);
+    for (int side = 0; side < 2; ++side) {
+        in.low[side] = hands.valid[side] && hands.headValid
+                           ? 100.0f * (hands.head[1] - hands.at[side][1])
+                           : -1.0f;
+    }
+    {
+        // walkup.txt's text-id table: the gestures the current prompt takes (all, when no row
+        // names it).
+        const int current = hi::Current(in.scene);
+        in.allowed = current >= 0 ? walkup::GesturesFor(walkup::Current(), in.scene.t[current].facts.text)
+                                  : walkup::kAllGestures;
+    }
     // What the hands hold, and what of his own each grip would take instead.
     const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
     const bool bow = LeftTriggerHeld() || (bowTick != 0 && now - bowTick <= 200);
@@ -3484,11 +3618,18 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
     in.blocked = blocked;
     const hi::Output out = machine.Update(config, in);
     const char* hand = out.side == 0 ? "LG" : out.side == 1 ? "RG" : "both hands";
+    static bool byCall = false;  // the gesture now started its prompt by SetState: no button
     switch (out.event) {
         case hi::Event::Press:
-            Log("%s: %s (%s) %.0f cm from interact %llX: %s down", hi::kName, hand,
+            byCall = out.direct && hi::RequestSetState(out.target);
+            if (byCall) hi::NoteTaken(out.target);
+            Log("%s: %s (%s) %.0f cm from interact %llX: %s", hi::kName, hand,
                 hi::GestureName(out.gesture), out.distance,
-                static_cast<unsigned long long>(out.target), hi::ButtonName(out.button));
+                static_cast<unsigned long long>(out.target),
+                byCall ? "the game's SetState(2) asked (the walk-up's own start; no button)"
+                : out.direct ? "SetState NOT available: the button instead"
+                             : "the button (`pad`)");
+            if (!byCall) Log("%s: %s down", hi::kName, hi::ButtonName(out.button));
             if (out.side >= 0) {
                 PulseHand(out.side, 0.5f, 35000000);
             } else {
@@ -3497,8 +3638,9 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
             }
             break;
         case hi::Event::Release:
-            Log("%s: %s (%s): %s up after %.2f s", hi::kName, hand, hi::GestureName(out.gesture),
-                hi::ButtonName(out.button), out.held);
+            Log("%s: %s (%s): %s after %.2f s", hi::kName, hand, hi::GestureName(out.gesture),
+                byCall ? "done" : (std::string(hi::ButtonName(out.button)) + " up").c_str(), out.held);
+            byCall = false;
             break;
         case hi::Event::Refused:
             Log("%s: %s gripped %.0f cm from interact %llX: not pressed, %s", hi::kName, hand,
@@ -3517,7 +3659,7 @@ void PlayInteract(input::GamepadState* pad, const bool grips[2], const SwordStat
             (side == 0 ? pad->leftShoulder : pad->rightShoulder) = false;
         }
     }
-    if (out.press) {
+    if (out.press && !byCall) {
         switch (out.button) {
             case hi::Button::Y: pad->y = true; break;
             case hi::Button::B: pad->b = true; break;
@@ -6368,6 +6510,10 @@ void PollActions(XrTime time) {
     PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay, ownTrigger[1],
                      ownGrip[1]);
     sources.Note("the auto interactions", pad);
+    // walkup.txt (game/Walkup.h): while the bamboo strike runs, real cuts are its strikes (the
+    // game's own reads answered) and the mod's other buttons stay off its five.
+    PlayBamboo(&pad, sword);
+    sources.Note("the bamboo strike", pad);
     // arm_sprint.txt (ArmSprint.h): running arms walk, run and sprint Jin; never in a menu, a
     // tutorial's freeze or with the left stick as the D-pad.
     PlayArmSprint(&pad, sword,

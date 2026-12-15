@@ -55,9 +55,9 @@ void TestParse() {
               wild.probe);
     Check("same and different", Parse(true, "reach 30") == Parse(true, "REACH 30") &&
                                     Parse(true, "reach 30") != Parse(true, "reach 31"));
-    char text[256];
+    char text[512];
     Describe(both, text, sizeof(text));
-    Check("described", std::strstr(text, "probe") != nullptr && std::strstr(text, "Y") != nullptr);
+    Check("described", std::strstr(text, "probe") != nullptr && std::strstr(text, "SetState") != nullptr);
 }
 
 // One interact, the game's current, 20 cm from the right hand and 80 from the left.
@@ -494,7 +494,56 @@ void TestGame(const std::string& path) {
 }
 }  // namespace
 
+// 2026-12-15: the touch (fingertips on the fox) and the hand in the water, live by SetState.
+void TestTouchAndWater() {
+    const Config c = Parse(true, "");
+    Check("live: on, the game's SetState", c.on && c.press && c.direct && c.touch && c.water);
+    const Config pad = Parse(true, "pad notouch nowater touchreach 30 waterdepth 80");
+    Check("live: words", !pad.direct && !pad.touch && !pad.water && pad.touchReach == 30.0f &&
+                             pad.waterDepth == 80.0f);
+    Machine m;
+    Input in = AtLoot(1000);
+    in.scene.t[0].hand[1] = 10.0f;
+    Output o = m.Update(c, in);
+    Check("touch: not at once", o.event == Event::None);
+    in.now = 1000 + static_cast<uint64_t>(c.touchHold * 1000.0f) + 1;
+    o = m.Update(c, in);
+    Check("touch: held on it: starts it, by SetState", o.event == Event::Press &&
+                                                         o.gesture == Gesture::Touch && o.direct && o.side == 1);
+    in.now += kPushMs + 1;
+    o = m.Update(c, in);
+    Check("touch: a tap", o.event == Event::Release);
+    in.now += kPushCooldownMs + 1000;
+    o = m.Update(c, in);
+    Check("touch: not again while the hand stays", o.event == Event::None);
+    Machine n;
+    Input w = AtLoot(5000);
+    w.scene.t[0].hand[0] = w.scene.t[0].hand[1] = 150.0f;
+    w.low[0] = c.waterDepth + 5.0f;
+    n.Update(c, w);
+    w.now += static_cast<uint64_t>(c.waterHold * 1000.0f) + 1;
+    o = n.Update(c, w);
+    Check("water: a hand down beside it starts it", o.event == Event::Press && o.gesture == Gesture::Water);
+    Machine q;
+    Input x = AtLoot(9000);
+    x.scene.t[0].hand[0] = x.scene.t[0].hand[1] = 150.0f;
+    x.low[0] = c.waterDepth + 5.0f;
+    x.allowed = kAllowPray;  // a row that takes only the prayer
+    q.Update(c, x);
+    x.now += 2000;
+    o = q.Update(c, x);
+    Check("water: not on a prompt whose row leaves it out", o.event == Event::None);
+    Machine r;
+    Input y = AtLoot(12000);
+    y.scene.t[0].hand[1] = 10.0f;
+    y.fight = true;
+    r.Update(c, y);
+    y.now += 1000;
+    Check("touch: never in a fight", r.Update(c, y).event == Event::None);
+}
+
 int main(int argc, char** argv) {
+    TestTouchAndWater();
     TestParse();
     TestGrab();
     TestQuickAndMost();

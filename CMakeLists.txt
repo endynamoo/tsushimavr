@@ -79,6 +79,7 @@ add_library(tsushimavr SHARED
     src/game/DecapFragmentGame.cpp
     src/game/DeathProbeGame.cpp
     src/game/HandInteractGame.cpp
+    src/game/WalkupGame.cpp
     src/game/EnemyWeaponProbeGame.cpp
     src/game/ForeignWeaponGame.cpp
     src/game/RagdollGame.cpp
@@ -3832,3 +3833,8 @@ set_target_properties(backslot_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+
+# Offline checks for the walk-up interactions (Walkup.h): the btnk natives' bytes, the answers to
+# the game's reads, the cut's direction, the text-id table, walkup.txt, bamboo repeat. Run:
+#   build\bin\walkup_selftest.exe
+tsv_selftest(walkup_selftest)
