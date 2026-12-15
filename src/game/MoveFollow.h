@@ -31,10 +31,25 @@
 //     as it is: no snap back, the body then turns to the view as it always does.
 // Position is the bubble's already; the headset rate is never touched.
 //
+// Headset test 2026-12-15 13:21-13:24 (owner: backs "look better", fronts "look no different"):
+// at the four STARTs the room's heading was 62-175 deg from his, but the player's GAZE was not:
+// 'turn:' view-root right after was -6, 7, 5 and -21 deg (the body follows the gaze up to the
+// move, and the player stands turned in the room). He then turned only 2 to 44 deg, so nothing
+// snapped, and rightly: the heading was never the fronts' problem. What was: the eye stays on
+// his neck base (the bubble: 30 cm over it, 14 in front) while the animation bends and lunges
+// his head ("the eye up to 36.4 cm from his head joint"; 13:24:28 "the eye came within -11 cm"
+// of the victim). So, added:
+//   - START: if the player's GAZE (not the room's heading) is `turnDeg` or more from his heading,
+//     one snap aligns it at once ("aligned at start by X deg");
+//   - HeadLead: in the move the eye also takes his head's own motion from his neck base since
+//     the start (in his level frame: a bend forward or down, a lunge of the head), eased in over
+//     kLeadInS and back out over kLeadOutS, at most kLeadMostCm (head_view.txt move_follow_head).
+//
 // head_view.txt words (the follow is ON with no word):
 //   move_follow on|off       the follow
 //   move_follow_turn <deg>   the turn that is followed (20 to 180; default 45)
 //   move_follow_fade on|off  the quick fade at each snap (default on)
+//   move_follow_head on|off  the eye takes his head's motion from his neck base (default on)
 
 #include <cctype>
 #include <cmath>
@@ -60,15 +75,17 @@ struct Settings {
     bool on = true;
     float turnDeg = kDefaultTurnDeg;
     bool fade = true;
+    bool head = true;
     bool operator==(const Settings& o) const {
-        return on == o.on && turnDeg == o.turnDeg && fade == o.fade;
+        return on == o.on && turnDeg == o.turnDeg && fade == o.fade && head == o.head;
     }
     bool operator!=(const Settings& o) const { return !(*this == o); }
 };
 
 // Whether a head_view.txt word is one of these (with its value): ParseHeadView skips them.
 inline bool IsWord(const std::string& w) {
-    return w == "move_follow" || w == "move_follow_turn" || w == "move_follow_fade";
+    return w == "move_follow" || w == "move_follow_turn" || w == "move_follow_fade" ||
+           w == "move_follow_head";
 }
 
 // head_view.txt's words for the follow. `bad` counts values not understood (the default kept).
@@ -111,6 +128,8 @@ inline Settings Parse(const std::string& text, int* bad = nullptr) {
             onOff(++i, &s.on);
         } else if (w == "move_follow_fade") {
             onOff(++i, &s.fade);
+        } else if (w == "move_follow_head") {
+            onOff(++i, &s.head);
         } else if (w == "move_follow_turn") {
             ++i;
             char* end = nullptr;
@@ -168,6 +187,9 @@ struct Stats {
     float mostLeftDeg = 0.0f;   // the most of his turn the view had not taken (before a snap)
     float leftDeg = 0.0f;       // and at the hand-back
     float mostEyeCm = 0.0f;     // the most the eye was from his head joint (NoteEye)
+    float startApartDeg = 0.0f; // his heading less the player's gaze at the start (signed)
+    float alignedDeg = 0.0f;    // the snap that aligned them at the start (0: none)
+    float mostLeadCm = 0.0f;    // the most the head lead moved the eye (NoteLead)
     int images = 0;
 };
 
@@ -175,8 +197,10 @@ class Follower {
 public:
     // Each image. `moving`: one of the kill moves has his body now (Follows). `jinHeading`: his
     // drawn heading (radians, the view's convention; NaN: not read this image). `dt` seconds since
-    // the last image, `now` ms.
-    Step Update(bool moving, float jinHeading, float dt, uint64_t now, const Settings& s) {
+    // the last image, `now` ms. `gaze`: the player's view heading now (NaN: not known), used only
+    // at the start: `turnDeg` or more from his heading is aligned there by one snap.
+    Step Update(bool moving, float jinHeading, float dt, uint64_t now, const Settings& s,
+                float gaze = NAN) {
         Step step;
         if (!s.on) {
             if (active_) End(now, &step);
@@ -192,6 +216,19 @@ public:
             lastSnapMs_ = 0;
             tailFrom_ = 0;
             stats_ = Stats();
+            if (std::isfinite(gaze)) {
+                const float apart = Wrap(jinHeading - gaze);
+                stats_.startApartDeg = apart * kDeg;
+                const float threshold =
+                    std::fmax(kMinTurnDeg, std::fmin(kMaxTurnDeg, s.turnDeg)) / kDeg;
+                if (std::fabs(apart) >= threshold - 1.0e-5f) {
+                    step.snap = apart;  // the reference stays his heading: the turn since is followed
+                    lastSnapMs_ = now ? now : 1;
+                    stats_.alignedDeg = apart * kDeg;
+                    ++stats_.snaps;
+                    stats_.snappedDeg += apart * kDeg;
+                }
+            }
         }
         if (moving) {
             tailFrom_ = 0;
@@ -235,6 +272,9 @@ public:
     void NoteEye(float cm) {
         if (active_ && std::isfinite(cm)) stats_.mostEyeCm = std::fmax(stats_.mostEyeCm, cm);
     }
+    void NoteLead(float cm) {
+        if (active_ && std::isfinite(cm)) stats_.mostLeadCm = std::fmax(stats_.mostLeadCm, cm);
+    }
 
     bool active() const { return active_; }
     const Stats& stats() const { return stats_; }
@@ -257,6 +297,71 @@ private:
     uint64_t lastSnapMs_ = 0;
     uint64_t tailFrom_ = 0;  // the move let go at (0: it holds)
     Stats stats_;
+};
+
+// --- The head lead ---------------------------------------------------------------------------
+
+inline constexpr float kLeadInS = 0.15f;
+inline constexpr float kLeadOutS = 0.35f;
+inline constexpr float kLeadMostCm = 40.0f;
+
+// His head's motion from his neck base since the move began, for the eye. `head` and `neck` are
+// his head joint and neck base from his root (world axes, cm), `heading` his drawn heading. The
+// offset at the start is the reference (in his level frame, so his turn does not count); `out`
+// gets the change since, back in world axes, at most kLeadMostCm, by the ease. Out of the move the
+// last change is held while it eases out, then all is forgotten. Returns the eased length.
+class HeadLead {
+public:
+    float Update(bool following, const float head[3], const float neck[3], float heading,
+                 float dt, float out[3]) {
+        out[0] = out[1] = out[2] = 0.0f;
+        if (!(dt >= 0.0f) || dt > 0.5f) dt = 0.0f;
+        bool read = std::isfinite(heading);
+        for (int i = 0; i < 3 && read; ++i) {
+            read = std::isfinite(head[i]) && std::isfinite(neck[i]);
+        }
+        if (following && read) {
+            float rel[3];
+            const float c = std::cos(heading), sn = std::sin(heading);
+            const float w[3] = {head[0] - neck[0], head[1] - neck[1], head[2] - neck[2]};
+            rel[0] = w[0] * c + w[1] * sn;
+            rel[1] = -w[0] * sn + w[1] * c;
+            rel[2] = w[2];
+            if (!have_) {
+                for (int i = 0; i < 3; ++i) start_[i] = rel[i];
+                have_ = true;
+            }
+            float d[3] = {rel[0] - start_[0], rel[1] - start_[1], rel[2] - start_[2]};
+            const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (len > kLeadMostCm) {
+                for (float& v : d) v *= kLeadMostCm / len;
+            }
+            delta_[0] = d[0] * c - d[1] * sn;
+            delta_[1] = d[0] * sn + d[1] * c;
+            delta_[2] = d[2];
+        }
+        if (following && have_) {
+            t_ = std::fmin(1.0f, t_ + dt / kLeadInS);
+        } else {
+            t_ = std::fmax(0.0f, t_ - dt / kLeadOutS);
+            if (t_ <= 0.0f) have_ = false;
+        }
+        if (!have_ && t_ <= 0.0f) return 0.0f;
+        const float k = t_ * t_ * (3.0f - 2.0f * t_);
+        for (int i = 0; i < 3; ++i) out[i] = delta_[i] * k;
+        return std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]);
+    }
+    void Reset() {
+        have_ = false;
+        t_ = 0.0f;
+    }
+    bool busy() const { return have_ || t_ > 0.0f; }
+
+private:
+    bool have_ = false;
+    float start_[3] = {};
+    float delta_[3] = {};
+    float t_ = 0.0f;
 };
 
 }  // namespace tsv::movefollow

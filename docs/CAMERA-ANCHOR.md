@@ -238,6 +238,13 @@ not read. In play the share stays 1 and nothing eases the anchor.
   the player's head. 0.4 s after the move the view is handed back as it is (no snap back).
   `move_follow off` turns it off. Log: `move follow: START`, `SNAP`, `END` (his turn, the snaps,
   the most not followed, the eye from his head joint).
+  Headset test 13:21-13:24: backs better, fronts unchanged. The player's gaze was within 21 deg
+  of his heading at every start (the logged 62-175 deg "apart" was the room's heading, which
+  never shows where the player looks), and he turned under 45 deg, so nothing snapped. Added:
+  the START aligns the GAZE (not the room's heading) by one snap if 45 deg or more apart, and
+  the head lead (`move_follow_head`): the eye also takes his head's own motion from his neck
+  base since the start (a bend, a lunge; his level frame, at most 40 cm, eased in 0.15 s and
+  out 0.35 s), since the eye sat up to 36 cm from his head joint and once went into the victim.
 - **The flashback's young Jin: not used** (his rig is not the grown one).
 - **The game's crouch:** his neck goes down with him at once (no spring, no crouch mode). A real
   crouch drops his legs as before (`DropGoal`); the neck as drawn includes that drop, so the view

@@ -183,6 +183,90 @@ int main() {
         Check("unread at the start: not started", !none.started && !g.active());
     }
 
+    // 9. The start's alignment by the player's gaze: the headset test of 2026-12-15 13:21-13:24.
+    //    The logged "apart" was against the room's heading (63.8 deg in all three backstabs); the
+    //    gaze (his heading plus 'turn:' view-root just after) was within 21 deg: no alignment.
+    {
+        struct Case { const char* name; float jin; float viewRoot; };
+        const Case cases[] = {{"13:21:21 finisher", -102.7f, -6.0f},
+                              {"13:23:58 backstab", -111.5f, 7.0f},
+                              {"13:24:21 backstab", -108.6f, 5.0f},
+                              {"13:24:28 backstab", -55.5f, -21.0f}};
+        for (const Case& c : cases) {
+            Follower f;
+            const Step step = f.Update(true, c.jin * kRad, 0.011f, 1000, s, (c.jin + c.viewRoot) * kRad);
+            char name[96];
+            std::snprintf(name, sizeof(name), "replay %s: gaze near him, no snap", c.name);
+            Check(name, step.started && step.snap == 0.0f &&
+                            Close(f.stats().startApartDeg, -c.viewRoot, 0.1f));
+            // Against the room's heading (63.8) it would have spun the player round: never used.
+            Follower g;
+            const Step wrong = g.Update(true, c.jin * kRad, 0.011f, 1000, s, 63.8f * kRad);
+            std::snprintf(name, sizeof(name), "replay %s: the room's heading would snap", c.name);
+            Check(name, std::fabs(wrong.snap / kRad) >= 45.0f);
+        }
+        // A front kill where the game turned him 120 deg before the hook saw the move.
+        Follower f;
+        const Step step = f.Update(true, 30.0f * kRad, 0.011f, 1000, s, -90.0f * kRad);
+        Check("front: aligned at start by 120", step.started && Close(step.snap / kRad, 120.0f, 0.1f) &&
+                                                   Close(f.stats().alignedDeg, 120.0f, 0.1f) &&
+                                                   f.stats().snaps == 1);
+        // Then his turn since the start is followed as before, the gap kept after the alignment.
+        int snaps = 0;
+        Run(f, s, 11, 300, true, [](uint64_t) { return 30.0f + 60.0f; }, &snaps);
+        Check("front: the gap after the alignment", snaps == 0);
+        Run(f, s, 311, 1000, true, [](uint64_t) { return 30.0f + 60.0f; }, &snaps);
+        Check("front: then the turn since the start", snaps == 1 &&
+                                                         Close(f.stats().snappedDeg, 180.0f, 0.5f));
+        // No gaze known: no alignment.
+        Follower g;
+        Check("no gaze: no alignment", g.Update(true, 0.0f, 0.011f, 1000, s).snap == 0.0f);
+    }
+    // 10. The head lead.
+    {
+        HeadLead lead;
+        float out[3];
+        const float neck[3] = {0.0f, 0.0f, 150.0f};
+        float headAt[3] = {0.0f, 0.0f, 160.0f};
+        float moved = lead.Update(true, headAt, neck, 0.0f, 0.011f, out);
+        Check("lead: nothing at the start", Close(moved, 0.0f));
+        // He bends: the head 20 cm forward and 10 down from the neck (heading 0: forward +X).
+        headAt[0] = 20.0f;
+        headAt[2] = 150.0f;
+        for (int i = 0; i < 30; ++i) moved = lead.Update(true, headAt, neck, 0.0f, 0.011f, out);
+        Check("lead: eased in, the bend taken", Close(out[0], 20.0f, 0.05f) && Close(out[2], -10.0f, 0.05f) &&
+                                                   Close(moved, std::sqrt(500.0f), 0.05f));
+        // He turns 90 deg with the same bend in his frame: the lead turns with him, no more.
+        const float turned[3] = {0.0f, 20.0f, 150.0f};
+        lead.Update(true, turned, neck, 90.0f * kRad, 0.011f, out);
+        Check("lead: in his frame", Close(out[0], 0.0f, 0.05f) && Close(out[1], 20.0f, 0.05f) &&
+                                        Close(out[2], -10.0f, 0.05f));
+        // A wild read is held to kLeadMostCm.
+        const float far[3] = {300.0f, 0.0f, 160.0f};
+        moved = lead.Update(true, far, neck, 0.0f, 0.011f, out);
+        Check("lead: at most kLeadMostCm", Close(moved, kLeadMostCm, 0.05f));
+        // The move lets go: the last held, eased out over kLeadOutS, then forgotten.
+        lead.Update(true, headAt, neck, 0.0f, 0.011f, out);
+        moved = lead.Update(false, headAt, neck, 0.0f, 0.1f, out);
+        Check("lead: easing out", moved > 0.0f && moved < std::sqrt(500.0f));
+        for (int i = 0; i < 10; ++i) moved = lead.Update(false, headAt, neck, 0.0f, 0.1f, out);
+        Check("lead: gone", Close(moved, 0.0f) && !lead.busy());
+        // A new move takes its own reference.
+        const float other[3] = {5.0f, 0.0f, 158.0f};
+        moved = lead.Update(true, other, neck, 0.0f, 0.011f, out);
+        Check("lead: a new reference", Close(moved, 0.0f));
+        // An unread head while following: nothing new, the last kept.
+        const float bad[3] = {NAN, 0.0f, 0.0f};
+        moved = lead.Update(true, bad, neck, 0.0f, 0.011f, out);
+        Check("lead: unread kept", std::isfinite(moved));
+    }
+    // 11. The words: move_follow_head.
+    {
+        Check("head default on", Parse("").head);
+        Check("head off", !Parse("move_follow_head off").head && IsWord("move_follow_head"));
+        Check("the head view skips it", tsv::headwear::ParseHeadView("move_follow_head off").unknown == 0);
+    }
+
     std::printf("move_follow_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
