@@ -246,6 +246,19 @@ void TestIni() {
     Check("ini: clamped and counted", q.phase == kPhases - 1 && q.reached == 0 && q.tracked == 0 && bad == 3);
 }
 
+void TestMessageKinds() {
+    Check("message kinds: 83, the enqueue's limit 0x52 is the last",
+          kMessageKindCount == 0x53 && std::string(MessageKindName(0x52)) == "LegendsSecretSkin");
+    Check("message kinds: the ones the research names",
+          std::string(MessageKindName(0x09)) == "Alert" && std::string(MessageKindName(0x24)) == "ObjectiveNew" &&
+              std::string(MessageKindName(0x26)) == "TaggedWaypoint" &&
+              std::string(MessageKindName(0x2B)) == "UnfollowedMissionUpdate" &&
+              std::string(MessageKindName(0x36)) == "Tutorial" && std::string(MessageKindName(0x44)) == "MissionStart" &&
+              std::string(MessageKindName(0x45)) == "DuelStart");
+    Check("message kinds: out of range", std::string(MessageKindName(-1)) == "(not a kind)" &&
+                                             std::string(MessageKindName(0x53)) == "(not a kind)");
+}
+
 void TestTextIdSet() {
     static TextIdSet set;
     Check("ids: first in", set.Insert(42, 0x1000));
@@ -344,6 +357,7 @@ int main() {
     TestPhase();
     TestIni();
     TestTextIdSet();
+    TestMessageKinds();
     TestHud();
     TestTalesPage();
     std::printf("quest_book_selftest: %d checks, %d failed\n", g_checks, g_failures);
