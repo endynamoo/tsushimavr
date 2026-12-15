@@ -42,6 +42,11 @@ safetyhook::InlineHook g_edgesHook;
 safetyhook::InlineHook g_stickHook;
 safetyhook::InlineHook g_clearHook;
 safetyhook::InlineHook g_mapperHook;  // the crouch's press: its btnks through the keyboard column
+safetyhook::InlineHook g_pressedHook;  // crouch_direct: FIsBtnkPressed, the crouch toggle's read
+CrouchAsk g_crouchAsk;                 // crouch_direct's ask (PadInject.h)
+std::atomic<uint32_t> g_crouchReads{0};   // the crouch toggle's reads seen (any answer)
+std::atomic<uint32_t> g_crouchAnswered{0};  // answered yes for an ask
+uint32_t g_crouchAnsweredSaid = 0;          // the game's thread
 
 // From the mod's input thread (Submit, PressCrouch, NoteSent).
 std::atomic<uint64_t> g_level{0};
@@ -171,6 +176,20 @@ int BitOf(int btnk, int column, int mode) {
 }
 
 static_assert(kCrouchRemapMs == 350, "the crouch press's log line says 350 ms");
+
+// FIsBtnkPressed (+0x536970): the hero skill's crouch toggle reads btnk 8 here (+0x904AD6); a
+// crouch_direct ask answers that one read yes (PadInject.h CrouchAsk).
+bool OnBtnkPressed(uintptr_t ctx, int btnk, float maxAge) {
+    if (btnk == kCrouchReadBtnk &&
+        reinterpret_cast<uintptr_t>(_ReturnAddress()) == g_base + kCrouchReadReturn) {
+        g_crouchReads.fetch_add(1, std::memory_order_relaxed);
+        if (g_crouchAsk.Take(btnk, true, GetTickCount64())) {
+            g_crouchAnswered.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+    }
+    return g_pressedHook.unsafe_call<bool>(ctx, btnk, maxAge);
+}
 
 // The game's btnk mapper (+0x5375C0): while the mod's crouch press is on, the crouch's btnks are
 // read through the keyboard column (bit 32, the crouch's alone), never B (bit 8, the dodge's too).
@@ -485,6 +504,25 @@ void Inject(uintptr_t pad, uintptr_t nx, int player, uint64_t now) {
     const int column = Column();
     const int mode = Mode();
     SayR3(column, mode);
+    // crouch_direct: what came of the last ask.
+    {
+        const uint32_t answered = g_crouchAnswered.load(std::memory_order_relaxed);
+        if (answered != g_crouchAnsweredSaid) {
+            g_crouchAnsweredSaid = answered;
+            Log("crouch: crouch_direct: the game's crouch toggle (+0x904AD6) took the ask: it "
+                "toggles its stance itself, with its own conditions (frame %llu, %u reads of it "
+                "so far)",
+                static_cast<unsigned long long>(g_frame.load(std::memory_order_relaxed)),
+                g_crouchReads.load(std::memory_order_relaxed));
+        }
+        if (g_crouchAsk.Lapsed(now)) {
+            Log("crouch: crouch_direct: the game's crouch toggle did not run within %llu ms (%u "
+                "reads of it so far; a move, a menu, or not on foot): the old press instead",
+                static_cast<unsigned long long>(kCrouchAskMs),
+                g_crouchReads.load(std::memory_order_relaxed));
+            g_crouchAsks.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     uint64_t lo = 0, hi = 0;
     const uint32_t asks = g_crouchAsks.load(std::memory_order_relaxed);
     if (asks != g_crouchSeen) {
@@ -699,6 +737,24 @@ void Install(uintptr_t base, const std::wstring& dir) {
         g_mapperHook = safetyhook::create_inline(reinterpret_cast<void*>(base + f.mapper),
                                                  &OnMapper);
     }
+    {
+        uint8_t code[sizeof(kCrouchReadBytes) + 4] = {};
+        uint8_t head[sizeof(kBtnkPressedBytes)] = {};
+        const bool readOk = Read(base + kCrouchReadAt, code, sizeof(code)) &&
+                            CrouchReadMatches(code);
+        const bool headOk = Read(base + kBtnkPressedRva, head, sizeof(head)) &&
+                            std::memcmp(head, kBtnkPressedBytes, sizeof(head)) == 0;
+        if (readOk && headOk) {
+            g_pressedHook = safetyhook::create_inline(
+                reinterpret_cast<void*>(base + kBtnkPressedRva), &OnBtnkPressed);
+        }
+        Log("%s: crouch_direct: the game's crouch toggle's read (+0x%X) %s, FIsBtnkPressed "
+            "(+0x%X) %s: %s",
+            kName, kCrouchReadAt, readOk ? "found" : "NOT as expected", kBtnkPressedRva,
+            headOk ? "found" : "NOT as expected",
+            g_pressedHook ? "hooked: the crouch is asked of the game's own toggle"
+                          : "NOT hooked: the crouch is the old press");
+    }
     Log("%s: the btnk mapper %s", kName,
         g_mapperHook ? "hooked: the crouch's press is the keyboard column's crouch key (bit 32), "
                        "never B (the dodge's in the pad columns)"
@@ -772,6 +828,12 @@ void Submit(const input::GamepadState& pad) {
     g_sticks.store(PackSticks(pad.leftStickX, pad.leftStickY, pad.rightStickX, pad.rightStickY),
                    std::memory_order_relaxed);
     g_submitMs.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+bool AskCrouchDirect() {
+    if (!g_pressedHook) return false;
+    g_crouchAsk.Ask(GetTickCount64());
+    return true;
 }
 
 bool PressCrouch() {

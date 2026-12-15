@@ -1,6 +1,6 @@
 # Legends' world look in the overworld (research, 2026-12-08)
 
-> **Status (2026-12-10):** 🧪 experimental (README: a red tone near Oni-held camps, `legends_world.txt`).
+> **Status (2026-12-15):** shipped on; seen in the headset 2026-12-15; the softer "red sun" look (below) untested (README: a red tone near Oni-held camps, `legends_world.txt`).
 
 **The owner (2026-12-08):** "Research how we can manipulate the overworld and start to merge some
 of the Legends maps, or some of the Legends effects that are in those maps, into the main game.
@@ -213,7 +213,7 @@ them itself through the same code).
 ### The prototype, built (feat/legends-red)
 
 `legends_world.txt` words: `red` (or `red on`; `red off`; `red 0.6` = on at strength 0.6),
-`near <m>` (80), `far <m>` (250), `strength <0..1>` (1; 0.7 since 2026-12-09), `ease <s>` (2), `everywhere` (ignore the
+`near <m>` (80), `far <m>` (250), `strength <0..1>` (1; 0.7 since 2026-12-09), `saturation <0..1>` (0.75 since 2026-12-15), `ease <s>` (2), `everywhere` (ignore the
 camps), `set <PARAM> <v> [g b]` (any of the probe's 43 names; a colour takes three values or one
 for all three; replaces the preset's entry), `set <PARAM> off` (drop it from the preset), `probe`
 as before (it now logs the game's values **before** the red is written).
@@ -260,6 +260,33 @@ The world look gate (`WorldLook.h`, 2026-12-09, after the intro's cutscene went 
 drops at once in a prologue mission, while the spirit start runs, on the title, in any cutscene
 and in a load, and comes back 1 s after the gate opens. `sunshine.txt` acts as off there too and
 gives the game its own clock and weather back.
+
+### Since 2026-12-15: the sun turns red (softer, shipped `saturation 0.75`)
+
+The owner, in the headset: "Awesome", but "We need to make the red slightly less saturated and
+vibrant so it mixes with the environment more instead of looking like an overlay. It's the sun
+turning red and shining red." The first look was mostly a grade over the image: WHITE_BALANCE set
+to (1 0.55 0.45) ("turns white into this color": every surface turned red alike), an
+OVERLAY_COLOR red wash at 0.15, DESATURATION 0.35 and a contrast push. All of that is gone or
+milder; the red now comes from the light the game itself renders:
+
+| Parameter | Op | Value (preset, before `saturation`) | Why |
+|---|---|---|---|
+| SUN_COLOR | times | (1.10 0.62 0.42) | the sun turns blood-orange red; lights sky, fog, clouds and the ground; its luminance stays near the game's |
+| VOLFOG_RAYLEIGH_COLOR | to | (1.0 0.50 0.32) | the air scatters red, not blue |
+| VOLFOG_ALBEDO | times | (1.0 0.70 0.55) | the haze lit red |
+| VOLFOG_SCATTERING | plus | 1.5 | enough haze to carry the light |
+| WHITE_BALANCE | to | (1.0 0.80 0.66) | a warm sunset grade, not a red one |
+| DESATURATION | at least | 0.15 | the greens a little drained |
+| CLOUD_DENSITY | at least | 0.20 | some sky; the sun shines through |
+| OVERLAY_COLOR / OPACITY, CONTRAST_LOW | (dropped) | | no flat wash, the scene's own contrast |
+
+`saturation <0..1>` (new word, shipped 0.75) pulls each preset colour toward its own grey of the
+same luminance (Rec. 709 luma), so the red softens without darkening the scene; `set` overrides
+are taken as given. `strength` (0.7), the Oni weight, the fade in, the fall when the last Oni is
+down and the world-look gate are unchanged. Kanashibari's Shura realm (`kShuraLook`,
+Kanashibari.h) shares only the writer (ApplyOne), not the preset, and keeps its own deeper,
+deliberately unnatural red.
 
 ### What to check in the prototype's first test (later)
 

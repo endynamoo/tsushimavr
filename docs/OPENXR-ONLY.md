@@ -48,7 +48,7 @@ has not been checked live yet.
 ## Re-audit 2026-12-15: ViGEmBus deprecated
 
 The owner, 2026-12-15: "we need to migrate to OpenXR input and deprecate ViGEmBus." Branch
-`feat/no-vigem` from `test/beta` (9ee3957).
+`feat/no-vigem` from `test/beta` (9ee3957, then c674ecd merged in).
 
 **What changed.** Every pad press goes through the one funnel `input::Update`
 (`ViGEmGamepad.cpp`), which already had both ends: ViGEm, or `padinject::Submit` (the game's own
@@ -103,7 +103,7 @@ the button only if the game says no).
 | P7-P9, P14-P16 | Filters (VR menu, seal stance, reins, snap turn, sword buttons) | Act on the state before the funnel: unchanged, P |
 | P10-P12 | Reins steer, spur (L3), horse back, ride aim (left stick) | P (sticks through the stick step `+0x53E790`) |
 | P13 | D-pad holds (standoff, heal, horse, gesture) | P; heal and horse call D+P (below) |
-| M1 | R3 crouch | P already (keyboard column bit 32); `crouch_direct` (D) on `fix/crouch-2b` |
+| M1 | R3 crouch | D+P: `crouch_direct` (the game's own toggle, merged from `fix/crouch-2b`); P (keyboard column bit 32) the fallback |
 | M2 | Sneak keeper | P (same as M1) |
 | M3 | Thatch hop B / A | P |
 | M4, M5 | Block / parry / arrow deflect | D+P (`block_direct`: the guard asked by key, LB if no) |
@@ -331,7 +331,10 @@ or a script's `IS_BTNK_PRESSED`.
 Each step sits behind a switch in `vr_input.txt`. The old pad path stays until the step is
 verified in the headset, then it is deleted in the next PR.
 
-1. **Crouch by key** (section 3). Smallest surface: one tap, one keeper, already broken.
+1. **Crouch by key** (section 3). Smallest surface: one tap, one keeper, already broken. **Built 2026-12-15 (untested):**
+   not an ability key but the game's own crouch toggle (the hero skill's btnk-8 read at
+   `+0x904AD6`, answered yes once per ask), `vr_input.txt crouch_direct`; docs/SNEAK.md
+   "crouch_direct".
    Switch `crouch_direct`.
 2. **Find-only hooks** (no behaviour change). `OnAbility` on all gadgets, commit/evaluate log for
    Jin, `+0x9CBFE0` log. One probe session, then fill the "F" rows of table 2 with keys.

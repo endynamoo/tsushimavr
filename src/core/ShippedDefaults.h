@@ -219,12 +219,14 @@ inline const std::vector<Default>& All() {
         // Input: the VR controllers into the game's own pad object, no driver (`vigem off`; `vigem`
         // alone or `vigem on` for the legacy ViGEmBus virtual pad, xr/InputPath.h); the horse
         // call, the heal, the assassination, the horse mount, the mod's own X and Y moves and the
-        // game's guard (block and parry) asked of the game by key, the old button only if it says
-        // no (game/DirectAsk.h, game/DirectBlock.h; the same with no file or no word).
+        // game's guard (block and parry) asked of the game by key, the crouch asked of its own
+        // toggle, the old button only if it says no (game/DirectAsk.h, game/DirectBlock.h; the
+        // same with no file or no word).
         {L"vr_input.txt",
          "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\n"
          "finisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
-         "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
+         "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"
+         "crouch_direct on\n"},
         // Picture, world and menus
         {L"camera_boom.txt", "300\n"},
         {L"camera_eye.txt", "70\n"},
@@ -251,8 +253,9 @@ inline const std::vector<Default>& All() {
          "grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
-        // red effect ... place it when we run into Oni enemies", "lighten the red by 30%").
-        {L"legends_world.txt", "red\nstrength 0.7\n"},
+        // red effect ... place it when we run into Oni enemies", "lighten the red by 30%"); 2026-12-15:
+        // "slightly less saturated ... the sun turning red and shining red" (the softer preset).
+        {L"legends_world.txt", "red\nstrength 0.7\nsaturation 0.75\n"},
         {L"sound_block.txt", ""},
         // The enemy voices slowed with the world in the slow motion (VoiceSlowLogic.h,
         // docs/VOICE-SLOWDOWN-RESEARCH.md; the owner, 2026-12-14). Empty: the drop measured live.

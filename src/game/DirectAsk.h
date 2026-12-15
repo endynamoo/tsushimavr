@@ -224,16 +224,21 @@ inline std::atomic<bool> g_ownAsk{false};
 // The switches: step 3's actions, then step 4's moves (each its own word), then step 5's guard
 // (DirectBlock.h: the block and parry asked by key, LB only if the game says no).
 inline constexpr int kBlockSwitch = kActions + kXMoves;
-inline constexpr int kSwitches = kBlockSwitch + 1;
+// Migration step 1 (docs/OPENXR-ONLY.md section 3): the crouch asked of the game's own crouch
+// reader (xr/PadInject.h CrouchAsk), the old pad press only if the reader does not run.
+inline constexpr int kCrouchSwitch = kBlockSwitch + 1;
+inline constexpr int kSwitches = kCrouchSwitch + 1;
 inline const char* SwitchWord(int i) {
     return i < kActions ? kSpecs[i].word
            : i < kBlockSwitch ? kXSpecs[i - kActions].word
-                              : "block_direct";
+           : i == kBlockSwitch ? "block_direct"
+                               : "crouch_direct";
 }
 inline const char* SwitchName(int i) {
     return i < kActions ? kSpecs[i].name
            : i < kBlockSwitch ? kXSpecs[i - kActions].name
-                              : "the block and parry (the game's guard)";
+           : i == kBlockSwitch ? "the block and parry (the game's guard)"
+                               : "the crouch (the game's own crouch toggle)";
 }
 inline int SwitchOf(Action a) { return static_cast<int>(a); }
 inline int SwitchOf(XMove m) { return kActions + static_cast<int>(m); }
@@ -303,6 +308,9 @@ inline bool On(XMove m) {
 }
 inline bool OnBlock() {
     return (g_onBits.load(std::memory_order_relaxed) >> kBlockSwitch) & 1u;
+}
+inline bool OnCrouch() {
+    return (g_onBits.load(std::memory_order_relaxed) >> kCrouchSwitch) & 1u;
 }
 
 // What StartMove does with the mod's press: ask first (true), or the old press at once. `keys`:

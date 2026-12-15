@@ -29,6 +29,12 @@ the folder or the switch, and lists them in `tsushimavr_shipped.txt`. A file you
 stays as you left it. The **Shipped** column below gives the text the mod writes; `-` means it
 ships no file (the default is the feature's own).
 
+After an update, a file that is still exactly an older version's shipped text is replaced by
+today's; one with only your values changed keeps them and gets today's new words at its end.
+The old file is kept as `<name>.bak-<date>`, the log says so in one line, and
+`tsushimavr_migrated.txt` records it. Any other text, a `.off` file and `save.txt` are left alone
+(`src/core/SwitchMigrate.h`).
+
 To undo every change: uninstall from the launcher (Help) and install again; the uninstaller
 removes all of these files.
 
@@ -272,11 +278,11 @@ removes all of these files.
 | `cutscene_skip.txt` | `off` |
 | `story.txt` | `stamp` |
 | `spirit.txt` | `on; spawn_fx legends; sound legends; final_death on; hard off` |
-| `vr_input.txt` | `vigem off; horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on` |
+| `vr_input.txt` | `vigem off; horse_call_direct on; heal_direct on; assassinate_direct on; mount_direct on; finisher_direct on; counter_direct on; dodge_counter_direct on; execution_direct on; end_suffering_direct on; mushin_x_direct on; heavy_direct on; block_direct on; crouch_direct on` |
 | `game_depth.txt` | empty file |
 | `stereo_profile.txt` | `grass 4; flowers 2; far 1.5; bushes 1.5; shadows 1; near game; lod 3` |
 | `sunshine.txt` | `hour 12; weather clear; probe` |
-| `legends_world.txt` | `red; strength 0.7` |
+| `legends_world.txt` | `red; strength 0.7; saturation 0.75` |
 | `sound_block.txt` | empty file |
 | `main_menu.txt` | `vr on; yard on` |
 | `menu_button.txt` | `vr; pause on; screen on` |

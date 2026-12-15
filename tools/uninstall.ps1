@@ -80,6 +80,8 @@ $names = @(
     # the mod's shipped switches already offered (core/ShippedDefaults.h), and the launcher's
     # developer mode's choices for one run (core/RunOverride.h)
     'tsushimavr_shipped.txt', 'launcher_run.txt',
+    # the switch-file migration's record (core/SwitchMigrate.h); its backups are *.bak-*, below
+    'tsushimavr_migrated.txt',
     # gear.txt's inventory (game/Gear.h): its save, a write in progress, a broken one set aside
     'tsushimavr_gear.json', 'tsushimavr_gear.json.tmp', 'tsushimavr_gear.json.bad',
     # creator.txt's look, the samurai creator's (game/SamuraiCreator.h): the same three
@@ -115,7 +117,7 @@ $names = @(
     'no_room_steps.txt', 'no_saddle_lead.txt', 'no_mount_lead_zero.txt', 'no_upright.txt', 'no_riding_upright.txt', 'no_horse_back.txt',
     'no_climb_release.txt', 'no_roll_release.txt', 'no_thatch_hop.txt', 'stereo_on.txt',
     'no_view_fill.txt', 'shadow_distance.txt', 'grass_detail.txt', 'foliage.txt', 'stereo_profile.txt', 'game_hud.txt', 'perf_meter.txt', 'flat_ui.txt', 'upscale.txt', 'vr_aa.txt', 'resolution.txt', 'tsushimavr_headset.txt', 'steady_render.txt', 'no_steady_render.txt', 'keep_tutorial_freeze.txt', 'prompt_stop.txt', 'more_attackers.txt',
-    'more_enemies.txt', 'heap_net.txt', 'oni.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'map_scroll.txt', 'thumb_rest.txt', 'standoffs.txt', 'challenge.txt', 'mushin.txt', 'raiken.txt', 'ibuki.txt', 'voice_slow.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'sunshine.txt', 'legends_world.txt', 'kage_kubi.txt', 'iai.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt', 'chi_homura.txt', 'grass_touch.txt', 'kanashibari.txt', 'jutsu_loadout.txt', 'controller.txt',, 'handedness.txt',, 'no_sense_fixes.txt',, 'no_controls_card.txt',
+    'more_enemies.txt', 'heap_net.txt', 'oni.txt', 'intro_horde.txt', 'recoil.txt', 'vr_bow.txt', 'quiver_mesh.txt', 'map_scroll.txt', 'thumb_rest.txt', 'standoffs.txt', 'challenge.txt', 'mushin.txt', 'raiken.txt', 'ibuki.txt', 'voice_slow.txt', 'mushin_wind.txt', 'mushin_layers.txt', 'sunshine.txt', 'legends_world.txt', 'kage_kubi.txt', 'iai.txt', 'no_guard_cut.txt', 'bow_grips.txt', 'bow_nock.txt', 'game_parry.txt', 'chi_homura.txt', 'grass_touch.txt', 'kanashibari.txt', 'jutsu_loadout.txt', 'controller.txt', 'handedness.txt', 'no_sense_fixes.txt', 'no_controls_card.txt',
     'damage_by_hit.txt', 'damage_power.txt', 'damage.txt', 'dismember.txt', 'no_glints.txt', 'attack_tell.txt', 'death_anims.txt', 'death_probe.txt', 'ragdoll.txt', 'hit_react.txt', 'enemy_weapons.txt', 'blood.txt', 'gash.txt', 'finishers.txt', 'finisher_old_feel.txt', 'combat_pace.txt', 'lunge.txt', 'animal_hits.txt', 'prop_hits.txt', 'back_slot.txt', 'fsr_framegen.txt', 'game_fg.txt', 'headset_rate.txt',
     'arrow_deflect.txt', 'infinite_arrows.txt', 'infinite_resolve.txt', 'torso_gadgets.txt', 'dismount_draw.txt',
     'horse_sword.txt', 'hud.txt', 'no_floating_ui.txt', 'no_fade_spinner.txt', 'floating_screen.txt', 'no_hud_split.txt', 'no_clean_world.txt', 'no_hud_tint_guard.txt', 'hud_trace.txt', 'ui_window.txt', 'no_cutscene_pov.txt', 'cutscene_pov.txt', 'cutscene_arms.txt', 'cutscene_skip.txt', 'title_scene.txt', 'systemic_dump.txt', 'game_menu.txt', 'jin_buffs.txt', 'wartable.txt', 'story.txt', 'spirit.txt', 'place.txt', 'battlefield.txt', 'zones.txt', 'legends_enemies.txt', 'appearance.txt', 'cutscene_skip_muted.txt', 'flat_ff.txt', 'skip_seek.txt', 'skip_probe.txt', 'main_menu.txt', 'menu_button.txt', 'auto_continue.txt', 'seamless_boot.txt', 'debug_panel.txt', 'fps_cap.txt', 'boot_menu.txt', 'skip_splash.txt', 'skip_candidate.txt', 'sound_probe.txt', 'mushin_sound.txt', 'sound_block.txt', 'occupation_dump.txt', 'crunch_occupy.txt', 'fortress.txt', 'fortress_changes.txt', 'raids.txt', 'overrun.txt', 'overrun_state.txt', 'liberation.txt', 'fortress_react.txt', 'title_background.txt', 'gear.txt', 'equipment.txt', 'jump.txt', 'inventory.txt', 'creator.txt',
@@ -153,7 +155,7 @@ $names = @(
     'combat_trace.txt', 'miss_mark.txt', 'sync_marks.txt', 'enemy_census.txt', 'jin_states.txt', 'combat_fx_probe.txt',
     'hit_snaps.bin', 'state_snaps.bin', 'death_trace.csv', 'recording.txt'
 )
-$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', 'story_probe_*.log', 'story_tasks_*.csv', 'battlefield_probe_*.log', 'game_menu_dump_*.log', 'arrival_moves.log', '*.before_calibration')
+$patterns = @('tsushimavr*.log', 'scan_*.txt', 'enemy_scan_*.txt', 'draw_trace_*.log', 'hud_trace_*.log', 'combat_fx_probe_*.log', 'occupation_dump_*.log', 'occupation_dump_*.csv', 'systemic_dump_*.log', 'systemic_tasks_*.csv', 'story_probe_*.log', 'story_tasks_*.csv', 'battlefield_probe_*.log', 'game_menu_dump_*.log', 'arrival_moves.log', '*.before_calibration', '*.txt.bak-*')
 $removed = 0
 foreach ($name in $names) {
     $path = Join-Path $GameDir $name

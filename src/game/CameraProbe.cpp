@@ -35,6 +35,7 @@
 #include "game/GameMove.h"
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
+#include "core/SwitchMigrate.h"
 
 #include <windows.h>
 
@@ -27315,6 +27316,20 @@ void Start(const std::wstring& moduleDir) {
         for (const std::string& n : written) names += (names.empty() ? "" : ", ") + n;
         if (!written.empty()) Log("settings: the mod's defaults written (new to this folder): %s", names.c_str());
         for (const std::string& n : failed) Log("settings: the mod's default %s could not be written", n.c_str());
+        // An older version's defaults brought up to today's (core/SwitchMigrate.h): one line a file.
+        {
+            SYSTEMTIME now{};
+            GetLocalTime(&now);
+            char date[16];
+            std::snprintf(date, sizeof(date), "%04u%02u%02u", now.wYear, now.wMonth, now.wDay);
+            int changed = 0;
+            for (const migrate::Report& r : migrate::Apply(g_dir, date)) {
+                const std::string line = migrate::LogLine(r);
+                if (!line.empty()) Log("%s", line.c_str());
+                if (!r.failed && (r.outcome == migrate::Outcome::Replaced || r.outcome == migrate::Outcome::Merged)) ++changed;
+            }
+            Log("settings: migrate: %d switch file(s) brought up to today's defaults this start", changed);
+        }
         // Read and taken away by the first switch read (core/SwitchFiles.h), here or earlier.
         const std::vector<runoverride::Line>& run = switches::Load(g_dir);
         if (switches::Run().fromFile) {

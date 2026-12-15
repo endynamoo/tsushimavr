@@ -1,6 +1,6 @@
 # Sneaking
 
-> **Status (2026-12-15):** the crouch's press as the keyboard's crouch key, the game's crouch read from its movement set, and a seated crouch (below): not yet tested in the headset. The noticing as before.
+> **Status (2026-12-15):** the crouch asked of the game's own toggle (`crouch_direct`), the game's crouch read from its movement set, and a seated crouch (below): not yet tested in the headset. The noticing as before.
 
 The owner, 2026-12-04 (bout 174): "It's rough trying to sneak. I hit the crouch button, but I
 still get detected like I'm not crouching. Adjust it so it's easier to sneak."
@@ -10,6 +10,34 @@ a run), `src/game/Sneak.h` (header only: the crouch from the hips, `sneak.txt`, 
 `src/game/CameraProbe.cpp KeepCrouch` (each image of the samurai), `src/xr/HeadTracking.cpp`
 (the right stick click's tap, the press), `src/xr/ViGEmGamepad.cpp ToggleCrouch`. Tests:
 `build\bin\crouch_selftest.exe`, `build\bin\sneak_selftest.exe`.
+
+## crouch_direct: the game's own crouch toggle, asked directly (2026-12-15, later)
+
+The keyboard-column press below did not take either (08:24:24 to 08:24:31: six presses as bit
+32 in the pad column, the mapper moving 262 crouch lookups each time, the movement set standing
+throughout). Why [static]: every btnk read (`FIsBtnkPressed +0x536970` and its siblings) first
+asks `+0x5362F0` whether the input context allows it, and that also checks the *mapped bit*
+against the context's raw-bit mask (`[ctx+0x70]`), which holds the live column's bits, so bit 32
+is refused in the pad column [the mask's contents inferred]. No button press reaches the crouch
+in the pad column except B (the dodge's) or R3.
+
+The crouch toggle itself [static]: the hero skill's update reads `FIsBtnkPressed(ctx
+[skill+0x48], btnk 8)` at `+0x904AD6`; on a yes and the Stealth permission (`+0x8E87A0(.., 0)`)
+it asks stance 2 (crouched; the movement-set key F50C99EF28) when `[skill+0x660]` is not 2, else
+stance 3 (standing; 10AC0C). The stance-to-key map is at `+0x8ED830`, the key table at
+`+0x1215620`.
+
+**Now** (`vr_input.txt crouch_direct`, on with no word; `xr/PadInject.h CrouchAsk`): the mod
+hooks `FIsBtnkPressed` and answers YES to that one read (by its return address `+0x904ADB`) once
+per ask. The game then crouches or stands exactly as for its own button, with its own conditions
+and no pad bit. The ask lapses after 500 ms if the toggle did not run (a move, a menu), and then
+the old press goes (logged). The result is read back from the movement set.
+
+The log: `input: direct: crouch_direct: the game's crouch toggle's read (+0x904ACD) found, ...
+hooked`, `crouch: the game's toggle asked, to crouch (crouch_direct: ...)`, `crouch:
+crouch_direct: the game's crouch toggle (+0x904AD6) took the ask`, then `crouch: the game's
+crouch reads CROUCHED by the game's movement set` and `crouch: the press took`. If it lapsed:
+`crouch: crouch_direct: the game's crouch toggle did not run within 500 ms`.
 
 ## "Crouch still broken" after v0.3.3 (2026-12-15)
 
