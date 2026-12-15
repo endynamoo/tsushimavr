@@ -1,7 +1,8 @@
 # Walk-up interactions: every world interaction like the horse (research, 2026-12-15)
 
 > **Status (2026-12-15):** researched on `research/walkup-interactions`; the first items are built
-> on `feat/walkup-build` (section 9), untested in the headset.
+> on `feat/walkup-build` (section 9), untested in the headset. Bamboo by one real cut (section 10) is
+> built on `feat/bamboo-real-cut`, untested.
 
 The owner, 2026-12-15: "Research bamboo stalks and all other interactions: how we implement the same
 walk-up behaviour we have for the horse."
@@ -314,6 +315,82 @@ only uses text ids from probe 1.
   mission asked back to Available (task-graph gate writer `Walkup`), after a save-folder backup;
   the Resolve stat (Jin `+0x4644`) is held at its value until the stand is Complete again and
   10 s pass; walking 30 m off unplayed asks it Complete again.
+
+## 10. Bamboo by one real cut (research, then build; 2026-12-15 afternoon, `feat/bamboo-real-cut`)
+
+The owner at a stand, 2026-12-15 ~13:45: "It should just be a speed-based threshold that aligns the
+sliced mesh with your cut, and then you get the event reward."
+
+### 10.1 What the logs say [log]
+
+- Every bamboo session so far (11:50:24, 11:50:30, 12:02:01, 12:02:06, 12:02:12, 13:40:21) ended
+  about 2 s after it began, because of the mod's own exit: `walkup: bamboo: the katana sheathed during
+  the bamboo strike -> BambooStrikeExit` came 130 to 170 ms after `the strike runs`, while the line
+  before said `the sword OUT (HELD)` (11:50:29.801). At the start the game takes the camera
+  (`camlock: active camera ... kind=scripted`, `floating ui: play -> cutscene or dialogue`), so the
+  mod's sword state goes not known or stored for a moment; `stored = !known || ...` read that as a
+  sheathe. So no one has yet reached the strike rounds in VR.
+- The script reads all five strikes the same number of times (3, 11 to 17 a second, each through
+  `pressed (clears)`, caller `+0x712161`) and the exit 1 to 2 more: it never reads the expected strike
+  alone in the phase seen, so "the strike read alone" never chose one.
+- `+0x712161` is inside `+0x7120E0`, one of the script VM's native-call handlers (CUTSCENE-SKIP.md:
+  `+0x711EB0`, `+0x7120E0`): the minigame is game script (bytecode in the data), not exe code. Its
+  sequence and its success branch are in that script [static].
+- The blade's probe at the stand met nothing but walls (`0x3B`) and `0x200` (11:50:29.637): the stalks
+  do not answer the blade's ray [log].
+
+### 10.2 How the game draws the stalks and their cut state [static, names; wiring a guess]
+
+- The exe has a breakable system with **authored break sequences**: `CBreakable`,
+  `CBreakableFragment`, `CBreakableSequence`, `CBreakableGraph` (data `SBreakableSequenceData`,
+  `SBreakableGraphData`), `CSo::CCallbackBreakSequenceToState` (vtable string `+0x1135D98`, built at
+  `+0x574330`), and the data fields `BREAK_TO_NAMED_STATE` (descriptor built at `+0xF7A4D`, hash
+  `0xBA7C0E57DB7EFB89`), `ENSURE_BREAKABLE_BROKEN`, `HANDLE_STANDARD_BREAKABLE`, `COMPLETED_BY_BREAKABLE`.
+- **The task data** has `SET_BREAK_SEQUENCE_STATE_ON_AVAILABLE` and `..._ON_COMPLETE` (descriptors in
+  the task-field block `+0x1D82C8..+0x1DBB0E`, beside `GEAR_STAT_INCREASE_REWARDS`,
+  `ADD_GEAR_STAT_BONUS_ON_COMPLETE`, `INCREMENT_TROPHY_COUNTER_ON_COMPLETE`, `UNLOCK_ITEM_ON_COMPLETE`).
+  So a stand's stalks are most likely a break sequence whose named state the stand's **task** sets:
+  whole while Available, cut once Complete [guess, strong: the names sit in the same table].
+- **So the cut pieces are authored**: a named state of a pre-made sequence, at fixed heights and
+  angles. Nothing in that path takes a plane, a height or an angle. Aligning the game's own pieces to
+  the blade is not reachable without moving the fragments by hand each frame (their transforms are
+  driven by the sequence), and true slicing of the stalk's mesh is MESH-SLICING.md's render-time
+  slice (built for characters, untested), which needs the stalks' draws first. **Gap: the stalk is
+  shown cut the game's way, not along the player's cut. Real slicing is a post-beta item.** The mod
+  logs each cut's height and tilt now, so that work has the numbers.
+
+### 10.3 The reward through the game's own path [static names, guess]
+
+- The same task block has `GEAR_STAT_INCREASE_REWARDS` (and `STAT_INCREASE_THUNK`, `REWARD_TASK`,
+  `NP_ACTIVITY_REWARD`): a stand's reward (Resolve) and its count for the trophy
+  (`INCREMENT_TROPHY_COUNTER_ON_COMPLETE`, `CompleteBambooGame`) are the task's on-Complete effects,
+  applied by the task system when the task turns Complete [guess, strong].
+- So the mod completes the stand the way the game's own success does at its end: **the stand's own
+  task asked Complete** through the task graph's request queue (`+0x6C2520`, state 2), through the
+  gate (writer Walkup; the gate refuses every act, ending and trophy task, TaskGraphGate.h
+  kForbidden). It is never a story or trophy task: it is the location's own task (map kind 13,
+  `BambooGame`, the nearest within 15 m with a task Available or Active).
+- The minigame itself is left first: the mod answers the script's own read of `BambooStrikeExit`
+  (99), then asks Complete once the script stopped reading (the minigame is over), so the script's
+  exit cannot undo it.
+- Not reachable today: the script's own success branch (its sequence is a script variable; reads give
+  no hint). A later probe could read the VM's locals at `+0x712161` (a mid hook gives the VM in rbx).
+
+### 10.4 The design as built
+
+1. While the minigame runs, a cut of the drawn katana (the mod's CutDetector: the right hand's peak
+   speed, at least 20 cm of path, not a thrust) faster than `bamboo_speed` (walkup.txt, m/s of the
+   hand, default 2.5; today's one logged cut was 3.8, idle moves stay under 1.8) is a clean cut. One
+   line per cut: speed, path, contact height (the hand's height over the floor at the middle of the
+   cut), tilt (0 level, 90 straight down), accepted or why not.
+2. No strike is answered (the button sequence is not the player's any more); `bamboo strikes` (dev)
+   brings back the old answers per cut.
+3. After `bamboo_cuts` clean cuts (default 3, the game's first round): the exit is answered, and when
+   the script stops reading, the stand's task is asked Complete (after a save-folder backup, as the
+   repeat). The Resolve stat is logged before and 5 s after. `bamboo nocomplete` leaves the task.
+4. Sheathing exits only when the katana was seen drawn in the hand during the strike, at least 1.5 s
+   after it began, and then seen sheathed (a not-known sword state is no sheathe).
+5. `bamboo repeat` keeps its reward hold: the stand turning Complete is what starts its 10 s hold.
 
 ## Sources
 

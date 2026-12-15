@@ -3424,15 +3424,18 @@ bool InteractFight(uint64_t now) {
     return roommove::GameFight() || foeNear;
 }
 
-// The bamboo strike by real cuts (walkup.txt, game/Walkup.h, docs/WALKUP-INTERACTIONS.md section
-// 5). While the game's script reads the strikes (btnks 94..99: the minigame runs), each real cut
-// of the katana in the right hand is one strike: the one the script reads alone (it asks only for
-// the expected one), else the cut's way (down A, left to right X, right to left Y, rising B, a
-// thrust LB). The strike answers the game's own read of its btnk (WalkupGame.cpp's native hooks:
-// no pad); without the hooks, or with `pad`, its pad button for kBambooPadMs. Sheathing the
-// katana while it runs is BambooStrikeExit (RT). While it runs, A, X, Y, B, LB and RT from the
-// mod's other systems (a swing's attack, the interactions) are kept off the pad: each of them is
-// one of its strikes. Each strike is one intent line (xr/Intents.h BambooStrike, BambooExit).
+// The bamboo strike by real cuts (walkup.txt, game/Walkup.h, docs/WALKUP-INTERACTIONS.md sections
+// 5 and 10). While the game's script reads the strikes (btnks 94..99: the minigame runs), a cut of
+// the drawn katana in the right hand faster than `bamboo_speed` is a clean cut (one line per cut:
+// speed, contact height, tilt, accepted or why not). `bamboo_cuts` clean cuts answer the game's own
+// read of BambooStrikeExit (WalkupGame.cpp's native hooks: no pad), and once the script stops
+// reading, the stand's own task is asked Complete on the game's thread (walkup::AskComplete: the
+// task's on-Complete effects are the reward and the cut stalks). No strike is answered unless
+// `bamboo strikes` (dev: the old way, the strike the script reads alone, else the cut's way).
+// Sheathing leaves it only when the katana was seen drawn during it (walkup::SheatheGate). Without
+// the hooks, or with `pad`, the pad's button for kBambooPadMs. While it runs, A, X, Y, B, LB and
+// RT from the mod's other systems are kept off the pad: each is one of its strikes. Each answer is
+// one intent line (xr/Intents.h BambooStrike, BambooExit).
 constexpr uint64_t kBambooPadMs = 100;
 
 void PressStrikeButton(input::GamepadState* pad, walkup::Strike s) {
@@ -3450,28 +3453,17 @@ void PressStrikeButton(input::GamepadState* pad, walkup::Strike s) {
 void PlayBamboo(input::GamepadState* pad, const SwordState& sword) {
     namespace wu = walkup;
     static wu::CutDetector cuts;
-    static bool wasSession = false;
-    static bool wasStored = true;
+    static wu::SheatheGate sheathe;
+    static wu::BambooRun run;
     static int pending = -1;  // the btnk asked of the game's reads, its intent open
     static wu::Strike padStrike = wu::Strike::None;
     static uint64_t padUntil = 0;
-    static int strikes = 0, answered = 0, padded = 0;
+    static int strikes = 0, answered = 0, padded = 0, rejected = 0;
     const wu::Config c = wu::Current();
     const uint64_t now = GetTickCount64();
     uint64_t last[wu::kStrikes + 1];
     wu::LastStrikeReads(last);
     const bool session = c.on && c.bamboo && wu::SessionOn(last, now);
-    if (session != wasSession) {
-        if (session) {
-            strikes = answered = padded = 0;
-            Log("%s: bamboo: the strike runs: real cuts are its strikes (%s); sheathe to leave it",
-                wu::kName, wu::Hooked() && !c.pad ? "the game's own reads answered" : "the pad's buttons");
-        } else {
-            Log("%s: bamboo: the strike is over: %d strike(s) cut, %d answered by the game's reads, "
-                "%d by the pad", wu::kName, strikes, answered, padded);
-        }
-        wasSession = session;
-    }
     // The open intent: the game read it, or nothing did in time.
     if (pending >= 0) {
         const intents::Intent it = pending == wu::kStrikeExit ? intents::Intent::BambooExit
@@ -3494,21 +3486,61 @@ void PlayBamboo(input::GamepadState* pad, const SwordState& sword) {
     for (int i = 0; i < 4; ++i) q[i] = g_headOrientation[i].load(std::memory_order_relaxed);
     vrmenu::Level(q, forward, right);
     const bool tracked = g_handPoseValid[1].load(std::memory_order_relaxed);
+    const bool inHand = sword.known && BladeInHand(sword) && !sword.tanto;
+    const bool putAway = sword.known && sword.stored && !sword.moving;
     const bool armed = session && BladeInHand(sword) && !sword.tanto;
-    const wu::CutOut cut = cuts.Update(now, hand, tracked, armed, forward[0], forward[2], c.cut);
-    const wu::Strike want = wu::Expected(last, now);
-    wu::Strike strike = wu::StrikeFor(cut.strike, want, c.directionOnly);
-    const bool stored = !sword.known || (sword.stored && !sword.moving);
-    if (session && stored && !wasStored) strike = wu::Strike::Exit;
-    wasStored = stored;
-    if (session && strike != wu::Strike::None) {
+    const wu::CutOut cut = cuts.Update(now, hand, tracked, armed, forward[0], forward[2],
+                                       std::fmin(c.cut, c.bambooSpeed));
+    const wu::CutVerdict verdict = session ? wu::JudgeCut(cut, c.bambooSpeed) : wu::CutVerdict::None;
+    const bool sheathed = session && sheathe.Update(now, sword.known, inHand, putAway);
+    const wu::RunStep step =
+        run.Update(now, session, verdict == wu::CutVerdict::Clean, sheathed, c.bambooCuts);
+    if (step.began) {
+        sheathe.Begin(now);
+        strikes = answered = padded = rejected = 0;
+        if (c.complete) wu::AskBackup();  // the completion waits for it
+        Log("%s: bamboo: the strike runs: %d clean cut(s) of the drawn katana from %.1f m/s complete "
+            "the stand (%s); sheathing the drawn katana leaves it",
+            wu::kName, c.bambooCuts, c.bambooSpeed,
+            c.strikes ? (wu::Hooked() && !c.pad ? "STRIKES (dev): each cut also answers a strike, the game's own reads"
+                                                : "STRIKES (dev): each cut also presses a strike's pad button")
+                      : "no strike is answered");
+    }
+    if (verdict != wu::CutVerdict::None) {
+        const float d[3] = {cut.to[0] - cut.from[0], cut.to[1] - cut.from[1], cut.to[2] - cut.from[2]};
+        const float midY = 0.5f * (cut.from[1] + cut.to[1]);
+        const float floorY = g_floorHeight.load(std::memory_order_relaxed);
+        const float headY = g_headPosition[1].load(std::memory_order_relaxed);
+        const bool floorKnown = std::isfinite(floorY);
+        if (verdict != wu::CutVerdict::Clean) ++rejected;
+        Log("%s: bamboo: cut %d: %s, %.1f m/s (least %.1f), %.2f m in %llu ms, contact height %.2f m %s, "
+            "tilt %.0f deg (0 level, 90 straight down): %s; %d of %d clean",
+            wu::kName, run.Cuts() + rejected, wu::CutName(cut.strike), cut.speed, c.bambooSpeed,
+            cut.path, static_cast<unsigned long long>(cut.ms),
+            floorKnown ? midY + floorY : headY - midY,
+            floorKnown ? "over the floor" : "under the eyes (no floor)", wu::CutTilt(d),
+            wu::VerdictText(verdict), run.Cuts(), c.bambooCuts);
+    }
+    wu::Strike strike = wu::Strike::None;
+    if (c.strikes && session && verdict == wu::CutVerdict::Clean) {
+        strike = wu::StrikeFor(cut.strike, wu::Expected(last, now), c.directionOnly);
+    }
+    if (step.exit) strike = wu::Strike::Exit;
+    if (step.done) {
+        Log("%s: bamboo: all %d clean cuts made: the exit answered; %s", wu::kName, c.bambooCuts,
+            c.complete ? "the stand's task is asked Complete once the strike is over"
+                       : "the stand's task is NOT asked (walkup.txt bamboo nocomplete)");
+    }
+    if (strike != wu::Strike::None) {
         ++strikes;
         const int btnk = wu::BtnkOf(strike);
         const intents::Intent it = strike == wu::Strike::Exit ? intents::Intent::BambooExit
                                                              : intents::Intent::BambooStrike;
         char source[160];
-        if (strike == wu::Strike::Exit) {
-            std::snprintf(source, sizeof(source), "the katana sheathed during the bamboo strike");
+        if (step.left) {
+            std::snprintf(source, sizeof(source), "the drawn katana sheathed during the bamboo strike");
+        } else if (step.done) {
+            std::snprintf(source, sizeof(source), "the bamboo stand's clean cuts all made");
         } else {
             std::snprintf(source, sizeof(source), "%s (%.1f m/s, %.2f m, %llu ms)",
                           wu::CutName(cut.strike), cut.speed, cut.path,
@@ -3526,13 +3558,21 @@ void PlayBamboo(input::GamepadState* pad, const SwordState& sword) {
             intentlayer::End(it, intents::Result::Pressed,
                              wu::Hooked() ? "its pad button (walkup.txt pad)" : "its pad button (no native hooks)");
         }
-        Log("%s: bamboo: %s -> %s (%d, pad %s)%s%s: %s", wu::kName, source, wu::BtnkName(btnk), btnk,
-            wu::PadName(strike),
-            strike != wu::Strike::Exit && want != wu::Strike::None && !c.directionOnly
-                ? " (the strike the game reads alone)" : "",
-            strike != wu::Strike::Exit && strike != cut.strike ? " [not the cut's own way]" : "",
-            direct ? "the game's own read answers it" : "the pad's button");
-        PulseHand(1, 0.6f, 40000000);
+        Log("%s: bamboo: %s -> %s (%d, pad %s): %s", wu::kName, source, wu::BtnkName(btnk), btnk,
+            wu::PadName(strike), direct ? "the game's own read answers it" : "the pad's button");
+    }
+    if (verdict == wu::CutVerdict::Clean) PulseHand(1, 0.6f, 40000000);
+    if (step.complete) {
+        if (c.complete) wu::AskComplete();
+        Log("%s: bamboo: the strike is %s: %s", wu::kName, session ? "still read 3 s after the exit" : "over",
+            c.complete ? "the stand's task asked Complete (the game's thread, after the save's backup)"
+                       : "nothing asked (bamboo nocomplete)");
+    }
+    if (step.ended) {
+        Log("%s: bamboo: the strike is over: %d clean cut(s) of %d, %d not accepted; %d answer(s) "
+            "(%d read by the game, %d by the pad)%s",
+            wu::kName, run.Cuts(), c.bambooCuts, rejected, strikes, answered, padded,
+            run.Cuts() >= c.bambooCuts ? "" : " - not completed");
     }
     if (session) {
         // Each of these is one of the minigame's strikes: none from anything but a cut.

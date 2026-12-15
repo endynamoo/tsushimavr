@@ -149,7 +149,7 @@ void ProbeLines(bool probe) {
     const bool session = SessionOn(strikes, now);
     if (session != sessionWas) {
         Log("%s: the bamboo strike's reads %s", kName,
-            session ? "BEGAN: the minigame runs (cuts answer its strikes; sheathing leaves it)"
+            session ? "BEGAN: the minigame runs (clean cuts complete the stand; sheathing the drawn katana leaves it)"
                     : "ENDED: the minigame is over");
         sessionWas = session;
     }
@@ -206,8 +206,8 @@ void Backup() {
     }
     if (before == r) return;
     const std::wstring folder = g_backupJob.Folder();
-    Log("%s: bamboo repeat: the save folder %ls %s %ls", kName, player.c_str(),
-        r > 0 ? "backed up to" : "could NOT be backed up to (no repeat is asked; tried again in 60 s)",
+    Log("%s: bamboo: the save folder %ls %s %ls", kName, player.c_str(),
+        r > 0 ? "backed up to" : "could NOT be backed up to (no repeat or completion is asked; tried again in 60 s)",
         folder.empty() ? L"(no folder: the player's folder is not under the saves)" : folder.c_str());
     g_backupResult.store(r, std::memory_order_relaxed);
 }
@@ -359,6 +359,101 @@ void Repeat(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
         before, kRepeatGuardMs / 1000.0);
 }
 
+// --- A stand completed by real cuts (section 10) -------------------------------------------------
+
+std::atomic<uint64_t> g_completeAsked{0};  // GetTickCount64 of the ask (0 none)
+
+struct Completion {
+    bool watching = false;
+    uint64_t at = 0;
+    float before = 0.0f;
+    uintptr_t jin = 0;
+};
+Completion g_completion;  // the game's thread
+
+// The game's thread, each image: the asked completion, once the backup is done.
+void CompleteStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
+    if (g_completion.watching && now - g_completion.at >= 5000) {
+        float after = 0.0f;
+        const bool read = g_completion.jin == (jinHint ? jinHint : occupation::JinNow()) &&
+                          ReadStat(g_completion.jin, &after);
+        if (read) {
+            Log("%s: bamboo: 5 s after the stand's task was asked Complete: the Resolve stat %.2f -> "
+                "%.2f (%s)", kName, g_completion.before, after,
+                after > g_completion.before + 0.001f ? "the reward came"
+                : g_guard.on ? "held: bamboo repeat's reward hold"
+                             : "NO rise: the reward did not come by the task");
+        } else {
+            Log("%s: bamboo: 5 s after the stand's task was asked Complete: the Resolve stat did not "
+                "read (a load?)", kName);
+        }
+        g_completion = Completion{};
+    }
+    const uint64_t asked = g_completeAsked.load(std::memory_order_relaxed);
+    if (!asked || !gameplay) return;
+    if (!c.on || !c.complete) {
+        g_completeAsked.store(0, std::memory_order_relaxed);
+        Log("%s: bamboo: the stand NOT asked Complete (%s)", kName,
+            c.on ? "walkup.txt bamboo nocomplete" : "walkup.txt off");
+        return;
+    }
+    const int backup = g_backupResult.load(std::memory_order_relaxed);
+    if (backup == 0) {
+        g_backupAsked.store(true, std::memory_order_relaxed);
+        if (now - asked < 30000) return;  // the backup's own tries take about 10 s
+    }
+    g_completeAsked.store(0, std::memory_order_relaxed);
+    if (backup <= 0) {
+        Log("%s: bamboo: the stand NOT asked Complete: the save folder could not be backed up%s",
+            kName, backup == 0 ? " within 30 s" : "");
+        return;
+    }
+    const uintptr_t jin = jinHint ? jinHint : occupation::JinNow();
+    float at[3];
+    std::vector<occupation::Location> locs;
+    int bad = 0;
+    if (!jin || !occupation::PlaceOf(jin, at) || !occupation::ReadLocations(&locs, &bad)) {
+        Log("%s: bamboo: the stand NOT asked Complete: %s", kName,
+            !jin ? "no hero" : "the hero's place or the map's locations did not read");
+        return;
+    }
+    std::vector<Stand> stands(locs.size());
+    for (size_t i = 0; i < locs.size(); ++i) {
+        stands[i].kind = locs[i].kind;
+        stands[i].placed = locs[i].posRead;
+        for (int k = 0; k < 3; ++k) {
+            stands[i].pos[k] = locs[i].pos[k];
+            stands[i].state[k] = locs[i].task[k].state;
+        }
+    }
+    const Pick p = PickComplete(stands.data(), static_cast<int>(stands.size()), at);
+    if (p.index < 0) {
+        Log("%s: bamboo: the stand NOT asked Complete: no bamboo stand within %.0f m with a task "
+            "Available or Active (already Complete?)", kName, kRepeatNear / 100.0f);
+        return;
+    }
+    const occupation::Task& t = locs[p.index].task[p.slot];
+    const uintptr_t task = occupation::GraphTask(t);
+    float before = 0.0f;
+    const bool statRead = ReadStat(jin, &before);
+    const bool queued = task && taskgate::RequestState(taskgate::Writer::Walkup, task, 2);
+    const bool ran = queued && taskgate::RunRequests(taskgate::Writer::Walkup);
+    Log("%s: bamboo: COMPLETE: the stand %.0f m away (%.0f, %.0f), its task %016llX (slot %d, %s) "
+        "asked Complete%s; the Resolve stat %.2f%s",
+        kName, p.distance / 100.0f, stands[p.index].pos[0], stands[p.index].pos[1],
+        static_cast<unsigned long long>(t.id), p.slot, occupation::StateName(t.state),
+        !task ? " but its graph task was NOT found"
+        : !queued ? " but NOT queued (the gate or the graph)"
+        : ran ? ", the queue ran" : ", the queue did NOT run",
+        before, statRead ? " before" : " (did not read)");
+    if (queued && statRead) {
+        g_completion.watching = true;
+        g_completion.at = now;
+        g_completion.before = before;
+        g_completion.jin = jin;
+    }
+}
+
 class TableRowFeature final : public feature::Feature {
 public:
     std::string_view Name() const override { return "walkup"; }
@@ -376,7 +471,7 @@ public:
         {
             std::lock_guard lock(g_configLock);
             if (!logged || next != g_config) {
-                char words[600];
+                char words[900];
                 Describe(next, words, sizeof(words));
                 Log("%s: %s (%s)", kName, words, exists ? "walkup.txt" : "no walkup.txt: the defaults");
                 logged = true;
@@ -389,7 +484,10 @@ public:
         if (g_hooked.load(std::memory_order_acquire)) ProbeLines(next.on && next.probe);
     }
     void OnImage(const feature::ImageCtx& c) override {
-        Repeat(Current(), c.gameplay, c.jin, c.nowMs ? c.nowMs : GetTickCount64());
+        const Config cfg = Current();
+        const uint64_t now = c.nowMs ? c.nowMs : GetTickCount64();
+        Repeat(cfg, c.gameplay, c.jin, now);
+        CompleteStand(cfg, c.gameplay, c.jin, now);
     }
 };
 TableRowFeature g_tableRow;
@@ -411,6 +509,13 @@ bool Press(int btnk) {
 }
 
 bool Answered(int btnk) { return g_answers.Answered(btnk); }
+
+void AskBackup() { g_backupAsked.store(true, std::memory_order_relaxed); }
+
+void AskComplete() {
+    g_backupAsked.store(true, std::memory_order_relaxed);
+    g_completeAsked.store(GetTickCount64(), std::memory_order_relaxed);
+}
 
 bool TakeLapsed(int* btnk) { return g_answers.Lapsed(GetTickCount64(), btnk); }
 
