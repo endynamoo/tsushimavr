@@ -1982,6 +1982,12 @@ inline const std::vector<const wchar_t*>& GraphicsKeys() {
 
 using Values = std::vector<std::pair<const wchar_t*, uint32_t>>;
 
+// The game's AmbientOcclusionQuality: 0 none, 1-2 SSAO, 3 XeGTAO, 4 HBAO+ (docs/NATIVE-STEREO.md).
+// The owner (2026-12-15): never SSAO or SSAO+ for the grass's soft shadows: HBAO+, XeGTAO or none.
+// SSAO keeps a history across frames, which flickers the grass's soft shadows in native stereo.
+inline constexpr uint32_t kAoHbaoPlus = 4;
+inline bool AoIsSsao(uint32_t ao) { return ao == 1 || ao == 2; }
+
 // What to write for a profile (not for `own`, which puts the kept values back). In VR,
 // dynamic resolution and frame generation are always off: one blurs the picture in the
 // headset, and the other makes frames that the mod cannot pair. On an NVIDIA card, VR also
@@ -2017,7 +2023,7 @@ inline Values GraphicsValues(const Profile& p, bool vr, bool nvidia = false, VrA
         const bool light = p.quality == Quality::Lighter;
         const Values preset = {
             {L"TextureQuality", 3}, {L"TextureFiltering", 3},
-            {L"ShadowQuality", light ? 2u : 3u}, {L"AmbientOcclusionQuality", 2},
+            {L"ShadowQuality", light ? 2u : 3u}, {L"AmbientOcclusionQuality", kAoHbaoPlus},
             {L"LevelOfDetail", 3}, {L"TerrainDetail", 2}, {L"HairQuality", 4},
             {L"ScreenSpaceReflections", light ? 1u : 3u},
             {L"ParticleLighting", light ? 1u : 3u},
@@ -2258,6 +2264,16 @@ inline std::vector<PlannedValue> PlanGraphics(const GraphicsInputs& in) {
             put(key, 0, GraphicsSource::VrNeeds);
         }
         if (in.nvidia) put(L"ReflexMode", 0, GraphicsSource::VrNeeds);
+        // No SSAO in VR (kAoHbaoPlus): SSAO or SSAO+, from the pick or set in the game, becomes HBAO+.
+        {
+            uint32_t ao = 0;
+            bool planned = false;
+            for (const PlannedValue& p : plan) {
+                if (std::wcscmp(p.key, L"AmbientOcclusionQuality") == 0) { ao = p.value; planned = true; }
+            }
+            if (!planned) planned = find(in.current, L"AmbientOcclusionQuality", &ao);
+            if (planned && AoIsSsao(ao)) put(L"AmbientOcclusionQuality", kAoHbaoPlus, GraphicsSource::VrNeeds);
+        }
         // The VR upscaling, over the values so far (Smaa keeps an AA that is off).
         Values values;
         for (const PlannedValue& p : plan) values.push_back({p.key, p.value});

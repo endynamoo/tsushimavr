@@ -455,7 +455,7 @@ void TestGraphicsPlan() {
     plan = PlanGraphics(next);
     Check("plan: a new pick (Performance) wins over the game's changes",
           Planned(plan, L"ShadowQuality")->value == 2 && Planned(plan, L"VolumetricFogQuality")->value == 1 &&
-              Planned(plan, L"AmbientOcclusionQuality")->value == 2 &&
+              Planned(plan, L"AmbientOcclusionQuality")->value == kAoHbaoPlus &&
               Planned(plan, L"ShadowQuality")->source == GraphicsSource::Profile);
     Check("plan: Performance is a 1920 x 1080 window", Planned(plan, L"WindowWidth")->value == 1920);
     // The window fitted to the monitor is the same pick (pick, not profile, is compared).
@@ -465,7 +465,29 @@ void TestGraphicsPlan() {
     Check("plan: a window fitted to the monitor is still the same pick",
           Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == 0);
     next.force = true;
-    Check("plan: forced (Default), the pick wins", Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == 2);
+    Check("plan: forced (Default), the pick wins", Planned(PlanGraphics(next), L"AmbientOcclusionQuality")->value == kAoHbaoPlus);
+    // No SSAO in VR (owner, 2026-12-15): SSAO or SSAO+ set in the game becomes HBAO+; XeGTAO, HBAO+, none stay.
+    for (uint32_t ao : {0u, 1u, 2u, 3u, 4u}) {
+        GraphicsInputs g = next;
+        g.force = false;
+        g.pick.clear();
+        g.profile = PresetProfile(Preset::Recommended);
+        g.lastProfile = GraphicsSignature(g.profile, false);
+        SetValue(&g.current, L"AmbientOcclusionQuality", ao);
+        const auto p = PlanGraphics(g);
+        const uint32_t want = AoIsSsao(ao) ? kAoHbaoPlus : ao;
+        Check("plan: VR never keeps SSAO (HBAO+, XeGTAO or none)",
+              Planned(p, L"AmbientOcclusionQuality")->value == want &&
+                  (!AoIsSsao(ao) || Planned(p, L"AmbientOcclusionQuality")->source == GraphicsSource::VrNeeds));
+        GraphicsInputs keepQ;
+        keepQ.profile = VrProfile();
+        keepQ.profile.quality = Quality::Keep;
+        keepQ.current = g.current;
+        const auto k = PlanGraphics(keepQ);
+        Check("plan: Quality Keep in VR still turns SSAO into HBAO+",
+              AoIsSsao(ao) ? (Planned(k, L"AmbientOcclusionQuality") && Planned(k, L"AmbientOcclusionQuality")->value == kAoHbaoPlus)
+                           : Planned(k, L"AmbientOcclusionQuality") == nullptr);
+    }
 
     // Keep my graphics in VR: the game's values as they are now (not the stale first snapshot).
     GraphicsInputs own;
@@ -531,7 +553,7 @@ void TestGraphics() {
     Check("graphics: SMAA (not temporal), no upscaling", ValueOf(vr, L"AA") == 1 && ValueOf(vr, L"UpscaleMethod") == 0);
     Check("graphics: Very High", ValueOf(vr, L"ShadowQuality") == 3 && ValueOf(vr, L"HairQuality") == 4 &&
                                      ValueOf(vr, L"ScreenSpaceReflections") == 3 &&
-                                     ValueOf(vr, L"AmbientOcclusionQuality") == 2);
+                                     ValueOf(vr, L"AmbientOcclusionQuality") == kAoHbaoPlus);
     Check("graphics: lens effects off", ValueOf(vr, L"DOFQuality") == 0 && ValueOf(vr, L"LensFlares") == 0 &&
                                             ValueOf(vr, L"MotionBlurScale") == 0);
     Check("graphics: no dynamic resolution in VR", ValueOf(vr, L"DynamicResolutionTargetFPS") == 0);
