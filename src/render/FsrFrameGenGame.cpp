@@ -174,6 +174,7 @@ struct Xr {
     // usable10: of them, the ones that showed a matched pair.
     uint32_t usable10 = 0;
     uint32_t frames10 = 0, pairs = 0, shownMade = 0, made = 0, failed = 0, noInputs = 0, skippedFast = 0;
+    uint32_t shownPairs = 0;  // pairs whose made frame was shown at least once (fix/vr-fg-refresh)
     double addedMsSum = 0.0;
     uint32_t addedCount = 0;
     double cpuMsSum = 0.0, cpuMsMost = 0.0;
@@ -244,10 +245,21 @@ void Report(Xr& x) {
             x.pacer.FramesPerPair(), x.cpuCount ? x.cpuMsSum / x.cpuCount : 0.0, x.cpuMsMost, x.failed,
             x.noInputs, x.skippedFast, g_copies.exchange(0), g_copyFails.exchange(0),
             g_presentsOne.exchange(0), g_presentsOther.exchange(0));
+        // fix/vr-fg-refresh: what the eye sees change a second, against the loop and the headset.
+        // One made frame a real pair (FSR 3.1 frame generation), so at most twice the real pairs,
+        // and never more than the loop's rate (the `xr refresh: 10 s:` line says what holds it).
+        const double loopRate = x.frames10 / s;
+        const double headsetHz = x.rate.HeadsetHz();
+        Log("fsr framegen: 10 s: the picture changed %.1f times a second per eye (%.1f real + %.1f made); the loop "
+            "ran %.1f/s of the headset's %.1f Hz%s",
+            (x.pairs + x.shownPairs) / s, x.pairs / s, x.shownPairs / s, loopRate, headsetHz,
+            headsetHz > 0.0 && loopRate < headsetHz * 0.95
+                ? ": the LOOP is under the headset's rate, so it caps the picture (see `xr refresh: 10 s:`)"
+                : "");
     }
     x.since = now;
     x.usable10 = 0;
-    x.frames10 = x.pairs = x.shownMade = x.made = x.failed = x.noInputs = x.skippedFast = 0;
+    x.frames10 = x.pairs = x.shownMade = x.made = x.failed = x.noInputs = x.skippedFast = x.shownPairs = 0;
     x.addedMsSum = x.cpuMsSum = x.cpuMsMost = 0.0;
     x.addedCount = x.cpuCount = 0;
 }
@@ -724,6 +736,7 @@ void Frame(ID3D12Device* device, const std::wstring& dir, GateIn gate, const cap
         }
         x.pending = both;
         x.showing = x.pacer.Frame(newPair, both, false);
+        if (newPair && x.showing) ++x.shownPairs;
         if (newPair && both) {
             x.addedMsSum += static_cast<double>(x.pacer.LastMade()) * static_cast<double>(displayPeriodNs) / 1.0e6;
             ++x.addedCount;
@@ -734,6 +747,7 @@ void Frame(ID3D12Device* device, const std::wstring& dir, GateIn gate, const cap
         return;
     }
     x.showing = x.pacer.Frame(newPair, x.pending, x.settings.only);
+    if (newPair && x.showing) ++x.shownPairs;
     if (newPair && x.pending) {
         const double added = static_cast<double>(x.pacer.LastMade()) * static_cast<double>(displayPeriodNs) / 1.0e6;
         x.addedMsSum += added;

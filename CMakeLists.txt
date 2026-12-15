@@ -3767,6 +3767,10 @@ tsv_selftest(layer_stall_selftest)
 # docs/XR-ENDFRAME-STALL.md).
 #   build\bin\fps_cap_selftest.exe
 tsv_selftest(fps_cap_selftest)
+# The headset's refresh rate asked of the runtime (never lower) and the loop's 10 s check
+# (src/xr/RefreshRate.h, headset_rate.txt).
+#   build\bin\refresh_rate_selftest.exe
+tsv_selftest(refresh_rate_selftest)
 # Native stereo's workstream C (src/game/StereoHistory.h, docs/NATIVE-STEREO.md B12-C): its
 # words, the places' bytes (and in the exe when it is there), present keying, the pace, the
 # hang guard and eye_size=.

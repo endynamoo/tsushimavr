@@ -13,6 +13,7 @@
 #include "xr/FlatUi.h"
 #include "xr/FloatingUi.h"
 #include "xr/FpsCap.h"
+#include "xr/RefreshRate.h"
 #include "xr/HorseBack.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/FadeSpinnerLayer.h"
@@ -202,6 +203,14 @@ std::atomic<float> g_presentRate{0.0f};
 std::atomic<float> g_backoffCap{0.0f};
 std::atomic<bool> g_backoffOn{true};  // fps_cap.txt `backoff`, read on the game thread
 fpscap::Backoff g_fpsBackoff;         // XR thread
+// headset-rate (xr/RefreshRate.h, headset_rate.txt): XR_FB_display_refresh_rate's calls (XR
+// thread), the runtime's listed rates, and the 10 s check of the loop's real rate.
+bool g_fbRefreshExt = false;  // the extension enabled at the instance
+PFN_xrEnumerateDisplayRefreshRatesFB g_xrEnumerateRefresh = nullptr;
+PFN_xrGetDisplayRefreshRateFB g_xrGetRefresh = nullptr;
+PFN_xrRequestDisplayRefreshRateFB g_xrRequestRefresh = nullptr;
+float g_refreshListed[16] = {};
+uint32_t g_refreshListedCount = 0;
 
 // Microseconds on a steady clock.
 uint64_t NowUs() {
@@ -9014,6 +9023,143 @@ void SignalLauncher(const wchar_t* name) {
     }
 }
 
+// headset-rate (xr/RefreshRate.h): the runtime's listed rates and its refresh rate now, logged
+// at the session's start (the extension is asked for only when listed). XR thread.
+void SetupRefreshRate() {
+    g_xrEnumerateRefresh = nullptr;
+    g_xrGetRefresh = nullptr;
+    g_xrRequestRefresh = nullptr;
+    g_refreshListedCount = 0;
+    if (!g_fbRefreshExt) {
+        Log("headset rate: the runtime has no XR_FB_display_refresh_rate: the mod cannot ask for a rate; the 10 s "
+            "check still runs");
+        return;
+    }
+    xrGetInstanceProcAddr(g_instance, "xrEnumerateDisplayRefreshRatesFB",
+                          reinterpret_cast<PFN_xrVoidFunction*>(&g_xrEnumerateRefresh));
+    xrGetInstanceProcAddr(g_instance, "xrGetDisplayRefreshRateFB",
+                          reinterpret_cast<PFN_xrVoidFunction*>(&g_xrGetRefresh));
+    xrGetInstanceProcAddr(g_instance, "xrRequestDisplayRefreshRateFB",
+                          reinterpret_cast<PFN_xrVoidFunction*>(&g_xrRequestRefresh));
+    char listed[160] = "none";
+    if (g_xrEnumerateRefresh) {
+        uint32_t n = 0;
+        if (XR_SUCCEEDED(g_xrEnumerateRefresh(g_session, 0, &n, nullptr)) && n > 0) {
+            if (n > 16) n = 16;
+            uint32_t got = 0;
+            if (XR_SUCCEEDED(g_xrEnumerateRefresh(g_session, n, &got, g_refreshListed))) {
+                g_refreshListedCount = got;
+                int used = 0;
+                for (uint32_t i = 0; i < got && used >= 0 && used < static_cast<int>(sizeof(listed)); ++i) {
+                    used += std::snprintf(listed + used, sizeof(listed) - static_cast<size_t>(used), "%s%.1f",
+                                          i ? ", " : "", static_cast<double>(g_refreshListed[i]));
+                }
+            }
+        }
+    }
+    float now = 0.0f;
+    const bool haveNow = g_xrGetRefresh && XR_SUCCEEDED(g_xrGetRefresh(g_session, &now));
+    Log("headset rate: the runtime lists %s Hz; its refresh rate now %.1f Hz%s (calls: enumerate %s, get %s, "
+        "request %s)",
+        listed, haveNow ? static_cast<double>(now) : 0.0, haveNow ? "" : " (not known)",
+        g_xrEnumerateRefresh ? "yes" : "no", g_xrGetRefresh ? "yes" : "no", g_xrRequestRefresh ? "yes" : "no");
+}
+
+// The runtime's refresh rate now (0: not known). XR thread.
+double FbRefreshNow() {
+    float now = 0.0f;
+    if (!g_xrGetRefresh || g_session == XR_NULL_HANDLE || XR_FAILED(g_xrGetRefresh(g_session, &now))) return 0.0;
+    return static_cast<double>(now);
+}
+
+// Asks the runtime for `hz` and logs what it says. XR thread.
+void RequestRefresh(double hz, const char* why) {
+    if (!g_xrRequestRefresh || hz <= 0.0) return;
+    const double before = FbRefreshNow();
+    const XrResult r = g_xrRequestRefresh(g_session, static_cast<float>(hz));
+    Log("headset rate: asked the runtime for %.1f Hz (%s; its refresh rate was %.1f Hz): result %d%s", hz, why,
+        before, static_cast<int>(r),
+        XR_SUCCEEDED(r) ? " (the change is told by the runtime's event: `the runtime says the headset's rate went`)"
+                        : " (REFUSED)");
+}
+
+// Each loop after xrEndFrame: the one request a session (after the frame period names a rate),
+// and the 10 s check of the loop's real rate against it (xr/RefreshRate.h Judge). XR thread.
+void RefreshTick(uint64_t waitUs, uint64_t endUs) {
+    static refreshrate::Window window;
+    static uint64_t since = 0;
+    static uint64_t settingsRead = 0;
+    static refreshrate::Settings settings;
+    static bool asked = false;
+    static bool reasked = false;
+    static XrSession askedFor = XR_NULL_HANDLE;
+    const uint64_t now = GetTickCount64();
+    if (askedFor != g_session) {  // a new session: ask again
+        askedFor = g_session;
+        asked = false;
+        reasked = false;
+        since = 0;
+    }
+    if (!settingsRead || now - settingsRead >= 10000) {
+        settingsRead = now;
+        bool there = false;
+        const std::string text = ReadSwitchText(refreshrate::kSwitchFile, &there);
+        const refreshrate::Settings was = settings;
+        settings = refreshrate::Parse(there, text);
+        static bool logged = false;
+        if (!logged || was.ask != settings.ask || was.hz != settings.hz || was.there != settings.there) {
+            logged = true;
+            Log("headset rate: %s: asks for %s (never a rate below the runtime's own)",
+                there ? "headset_rate.txt" : "no headset_rate.txt", refreshrate::AskText(settings.ask));
+            if (settings.ask == refreshrate::Ask::Hz) Log("headset rate: the number asked: %.1f Hz", settings.hz);
+        }
+    }
+    const double periodHz = g_refresh.Hz();
+    if (!asked && periodHz > 0.0) {
+        asked = true;
+        const double current = FbRefreshNow();
+        const double want =
+            refreshrate::Pick(settings, g_refreshListed, g_refreshListedCount, current, periodHz);
+        if (want > 0.0) {
+            RequestRefresh(want, refreshrate::AskText(settings.ask));
+        } else {
+            Log("headset rate: nothing asked (%s; the frame period names %.1f Hz, the runtime's refresh rate %.1f Hz, "
+                "%u rates listed)",
+                refreshrate::AskText(settings.ask), periodHz, current, g_refreshListedCount);
+        }
+    }
+    if (!since) {
+        since = now;
+        window = refreshrate::Window{};
+        return;
+    }
+    ++window.loops;
+    window.waitMs += static_cast<double>(waitUs) / 1000.0;
+    window.endMs += static_cast<double>(endUs) / 1000.0;
+    if (now - since < 10000) return;
+    window.seconds = static_cast<double>(now - since) / 1000.0;
+    window.periodHz = periodHz;
+    window.fbHz = FbRefreshNow();
+    char line[640];
+    refreshrate::Format(window, line, sizeof(line));
+    Log("%s", line);
+    // The runtime paces below its own period's rate while it says that rate: told once more what
+    // its period names (one try a session; a listed rate only, never lower).
+    if (!reasked && settings.ask != refreshrate::Ask::Keep &&
+        refreshrate::Judge(window) == refreshrate::Verdict::EndPaced) {
+        reasked = true;
+        double want = 0.0;
+        for (uint32_t i = 0; i < g_refreshListedCount; ++i) {
+            if (std::fabs(static_cast<double>(g_refreshListed[i]) - periodHz) <= 1.0) want = g_refreshListed[i];
+        }
+        if (want > 0.0 && want >= window.fbHz - 0.5) {  // never lower
+            RequestRefresh(want, "once more: the loop is held below the rate the frame period names");
+        }
+    }
+    since = now;
+    window = refreshrate::Window{};
+}
+
 bool TryCreateSession() {
     SignalLauncher(prompt::kXrStartingEvent);
     uint32_t extensionCount = 0;
@@ -9055,6 +9201,7 @@ bool TryCreateSession() {
     uint32_t enabledCount = 1;
     if (cylinder) enabled[enabledCount++] = XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME;
     if (refreshRate) enabled[enabledCount++] = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
+    g_fbRefreshExt = refreshRate;
     Log("xr: %s", refreshRate ? "XR_FB_display_refresh_rate on: the fps cap hears of rate changes"
                               : "no XR_FB_display_refresh_rate: the fps cap follows the frame period");
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
@@ -9141,6 +9288,7 @@ bool TryCreateSession() {
         return false;
     }
 
+    SetupRefreshRate();
     g_device = device;
     g_queue = queue;
     CreateActions();
@@ -9380,7 +9528,10 @@ void ThreadMain() {
 
         XrFrameWaitInfo waitInfo{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState frameState{XR_TYPE_FRAME_STATE};
-        if (XR_FAILED(xrWaitFrame(g_session, &waitInfo, &frameState))) {
+        const uint64_t waitStartUs = NowUs();
+        const XrResult waitResult = xrWaitFrame(g_session, &waitInfo, &frameState);
+        const uint64_t waitUs = NowUs() - waitStartUs;
+        if (XR_FAILED(waitResult)) {
             Sleep(10);
             continue;
         }
@@ -9845,6 +9996,7 @@ void ThreadMain() {
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         clock.Lap(looptiming::Stage::End);
         EndTick(layerSet, static_cast<uint32_t>(NowUs() - endStartUs), showVr && !diagnosticView);
+        RefreshTick(waitUs, NowUs() - endStartUs);
         StarveTick(loopStart, acquired.why, showVr && !diagnosticView);
         // The rows after xrEndFrame and the loop's timing (the next xrWaitFrame absorbs them):
         // the debug panel's drawing and copy (debug_panel.txt).
