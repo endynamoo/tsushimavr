@@ -10,7 +10,7 @@
 // kanashibari (金縛り), the golden binding: they cannot move, and only their eyes follow the
 // ghost. The in-game words are "opens the Shura kekkai" (never "Domain Expansion").
 //
-// The sign (two hands only; HandSigns.h kBetaTable): L+90R-90, L-90R+90, out, in. The sign is
+// The sign (two hands only; HandSigns.h kBetaTable): L+90R-90, out, in (2026-12-15: L-90R+90 dropped). It is
 // secret: the guide shows the jutsu under its torii ⛩ and not the sign.
 //
 // How it plays:
