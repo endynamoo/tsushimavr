@@ -21,7 +21,7 @@
 // it with the game's own Hide (+0x6F9220, the screen's TRIGGER_UI's opposite) and, if its menu is
 // still active after that, the menu's own SetActive(menu, 0) (+0x7D7D10: Unpause(game, 4) and its
 // input context released, as the game does when a menu goes). A card that does not pause (83 as
-// a HUD card) is only hidden, at kQuietHideMs. Each step is logged. While a pausing card is up it
+// a HUD card) is only hidden, at kQuietHideMs (83 and 85 at kQuickCloseMs: FastClose). Each step is logged. While a pausing card is up it
 // also counts as a game menu (GameMenu.h MenuScreenUp), so the floating screen shows it and the
 // player's buttons go to the game whatever happens: nobody is stuck behind a card again.
 //
@@ -151,6 +151,14 @@ inline constexpr uint64_t kQuickCloseMs = 150;
 inline constexpr uint64_t kQuickRetryMs = 200;
 inline bool QuickCard(int id) { return id == 83 || id == 85; }
 
+// A kill's reward card (the owner, 2026-12-15, Mushin: "Dismembering changes the XR view like pause
+// is being pressed"): a new item's or tool's card that does not pause (83 RewardCelebration "SHOWN,
+// active", no menu: a kill's reward item, tsushimavr.log 11:31:38.957) waits for nobody. Under
+// progression.txt off it goes at kQuickCloseMs whatever item_banner.txt says (it used to stay
+// kQuietHideMs, 1.5 s, and the floating screen took the headset for 1.8 s). A pausing one keeps
+// item_banner.txt's way (A, then Hide, with the banner off).
+inline bool FastClose(int id, bool pausing, bool quick) { return QuickCard(id) && (quick || !pausing); }
+
 struct Decision {
     int tapFor = -1;       // press A for this card now
     int tapNumber = 0;
@@ -188,15 +196,17 @@ public:
                 taps_[id] = closes_[id] = 0;
                 lastClose_[id] = 0;
                 givenUp_[id] = false;
+                fast_[id] = mode == Mode::StampOut && FastClose(id, Pausing(screens[id]), quick);
                 d.seen = id;
                 continue;
             }
+            const bool pausing = Pausing(screens[id]);
+            const bool fast = FastClose(id, pausing, quick);
+            fast_[id] = mode == Mode::StampOut && fast;
             if (mode != Mode::StampOut) continue;
             const bool acted = d.tapFor >= 0 || d.hide >= 0 || d.deactivate >= 0;
             if (acted) continue;
             const uint64_t age = now - since_[id];
-            const bool pausing = Pausing(screens[id]);
-            const bool fast = quick && QuickCard(id);
             if (pausing && !fast && taps_[id] < kMostTaps && id != kHeroUpgrades) {
                 if (age >= kFirstTapMs + static_cast<uint64_t>(taps_[id]) * kTapEveryMs) {
                     d.tapFor = id;
@@ -226,12 +236,19 @@ public:
 
     bool Tracking(int id) const { return id >= 0 && id < kScreens && since_[id] != 0; }
 
+    // The mod closes this card for the player at once (FastClose, not given up): it is no reason to
+    // hand the headset to the floating screen (xr/FlatUi.h, GameMenuGame.cpp's modal screen).
+    bool Closing(int id) const {
+        return Tracking(id) && fast_[id] && !givenUp_[id];
+    }
+
 private:
     uint64_t since_[kScreens] = {};
     int taps_[kScreens] = {};
     int closes_[kScreens] = {};
     uint64_t lastClose_[kScreens] = {};
     bool givenUp_[kScreens] = {};
+    bool fast_[kScreens] = {};  // on FastClose's way (progression.txt off)
 };
 
 }  // namespace tsv::progression
