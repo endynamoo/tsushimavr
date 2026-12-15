@@ -2084,6 +2084,18 @@ void ReadDirectAsks(uint64_t now) {
                 mine.putAway ? "a crouch with the game's katana drawn but shown sheathed puts it "
                                "away first"
                              : "the crouch is refused while the game has its katana drawn");
+            Log("intents: vr_input.txt xy_keep %s (%s), crouch_fast %s (%s), focus_on_input %s (%s)",
+                mine.xyKeep ? "on" : "off",
+                mine.xyKeep ? "in play the player's X and Y never attack in the game; Y still takes "
+                              "a prompt the game shows and the horse"
+                            : "X or Y pressed twice with the sword away reaches the game (the old escape)",
+                mine.crouchFast ? "on" : "off",
+                mine.crouchFast ? "a plain crouch tap is pressed at once from the decision's last image"
+                                : "every crouch tap waits for the decision's next image",
+                mine.focusOnInput ? "on" : "off",
+                mine.focusOnInput ? "controller input brings the game's window to the front when "
+                                    "another window has the focus"
+                                  : "the focus is never taken");
         }
     }
     if (!logged || next != was) {
@@ -5815,6 +5827,34 @@ void PollActions(XrTime time) {
         AuditBindings(intentNow);
         ReadRawEdges(intentNow);
         padinject::CheckCrouchAsk(intentNow);
+        // vr_input.txt focus_on_input: a real press, a stick or a trigger pushed past half while
+        // another window has the desktop's focus brings the game's window to the front (the
+        // game pauses itself without it). Never without such an edge.
+        {
+            static bool wasPushed[6] = {};
+            const char* what = nullptr;
+            for (int k = kRawA; k <= kRawR3 && !what; ++k) {
+                if (g_rawRose[k]) what = kRawSlots_[k].name;
+            }
+            const XrVector2f sticks[2] = {VectorState(g_stickAction, g_handPaths[0]),
+                                          VectorState(g_stickAction, g_handPaths[1])};
+            const bool pushed[6] = {
+                sticks[0].x * sticks[0].x + sticks[0].y * sticks[0].y > 0.25f,
+                sticks[1].x * sticks[1].x + sticks[1].y * sticks[1].y > 0.25f,
+                FloatState(g_triggerAction, g_handPaths[0]) > 0.5f,
+                FloatState(g_triggerAction, g_handPaths[1]) > 0.5f,
+                FloatState(g_gripAction, g_handPaths[0]) > 0.5f,
+                FloatState(g_gripAction, g_handPaths[1]) > 0.5f,
+            };
+            static const char* const kPushed[6] = {"the left stick", "the right stick",
+                                                    "the left trigger", "the right trigger",
+                                                    "the left grip", "the right grip"};
+            for (int k = 0; k < 6; ++k) {
+                if (pushed[k] && !wasPushed[k] && !what) what = kPushed[k];
+                wasPushed[k] = pushed[k];
+            }
+            input::FocusOnInput(what != nullptr, what);
+        }
     }
     UpdateThumbSense(GetTickCount64());  // before every gesture that reads the thumbs
     UpdateSense(GetTickCount64());       // PSVR2 Sense controllers (SenseControls.h)
@@ -6301,7 +6341,45 @@ void PollActions(XrTime time) {
     // with the left stick (the D-pad) are StickShift's, as before.
     {
         static bool r3Was = false;
+        static crouch::TapGate tapGate;
         const auto crouchTap = [&](const char* who) {
+            const uint64_t tapNow = GetTickCount64();
+            if (!tapGate.Allow(tapNow)) {
+                Log("crouch: %s within %llu ms of the last tap: the same tap, dropped (no double "
+                    "toggle)",
+                    who, static_cast<unsigned long long>(crouch::kTapDebounceMs));
+                intentlayer::End(intents::Intent::Crouch, intents::Result::Refused,
+                                 "a second tap within 150 ms: one tap");
+                return;
+            }
+            if (sneak::DecisionFresh() && intentlayer::Current().crouchFast && !sneak::FastPending() &&
+                !g_crouchPresser.stopping()) {
+                // vr_input.txt crouch_fast (Crouch.h FastAct): the decision's last image is plain,
+                // so the tap's press is plain: pressed now, the decision told on its next image.
+                crouch::Decision::Snap snap;
+                uint64_t age = 0;
+                if (sneak::LatestDecision(&snap, &age)) {
+                    const crouch::Act act = crouch::FastAct(snap, age);
+                    const float speed = roommove::JinSpeed();
+                    const bool running = std::isfinite(speed) && speed >= sneak::kRunSpeed;
+                    if (act != crouch::Act::None && !(act == crouch::Act::Crouch && running &&
+                                                      sneak::RunCrouchOn())) {
+                        sneak::PostFastTap(act == crouch::Act::Crouch ? 1 : 0);
+                        intentlayer::Step(intents::Intent::Crouch,
+                                          act == crouch::Act::Crouch
+                                              ? "the fast tap: PRESS to crouch at once (the decision's "
+                                                "last image plain)"
+                                              : "the fast tap: PRESS to stand up at once (the "
+                                                "decision's last image plain)");
+                        Log("crouch: %s: the fast tap: PRESS to %s at once (the decision's image %llu ms "
+                            "old: the game's crouch believed %s, nothing blocks; crouch_fast)",
+                            who, crouch::ActName(act), static_cast<unsigned long long>(age),
+                            snap.belief == 1 ? "crouched" : "standing");
+                        input::ToggleCrouch(crouch::ActName(act));
+                        return;
+                    }
+                }
+            }
             if (sneak::DecisionFresh()) {
                 intentlayer::Step(intents::Intent::Crouch, "the crouch's decision (the next image of Jin)");
                 sneak::PostTap();
@@ -6494,10 +6572,32 @@ void PollActions(XrTime time) {
     static SwordButtons swordButtons;
     static SwordState lastSword;
     const bool yAsked = pad.y;
+    if (sword.known) {
+        // The face buttons' gate (SwordButtons.h, vr_input.txt xy_keep): in play the player's X
+        // and Y are no attacks of the game's; Y still takes a prompt the game shows and the horse.
+        sword.xyKeep = intentlayer::Current().xyKeep;
+        sword.inPlay = gameplay && !menu.blockPad && !inGame.shown && !inGame.gameMenuScreen &&
+                       !gameMenuUp && !CutsceneDetected();
+        const uint64_t rideAt = g_rideTick.load(std::memory_order_acquire);
+        sword.riding = rideAt != 0 && GetTickCount64() - rideAt <= 200;
+        handinteract::Scene promptScene;
+        sword.promptKnown = handinteract::Hooked() && handinteract::LatestScene(&promptScene, 300);
+        sword.promptUp = sword.promptKnown && handinteract::Current(promptScene) >= 0;
+    }
     swordButtons.Update(sword, &pad, GetTickCount64());
     if (swordButtons.TakeDoublePress()) {
         Log("input: X or Y pressed twice with the sword put away: it reaches the game (its own "
             "draw from the pad, the escape)");
+    }
+    for (int face = 0; face < 2; ++face) {
+        // One line per press of the player's X or Y in play: kept, or why it went (xy_keep).
+        if (!swordButtons.Rose(face) || !sword.known || !sword.xyKeep || !sword.inPlay) continue;
+        if (swordButtons.Kept(face) != FaceKept::None) {
+            Log("input: the player's %s kept from the game: %s", face == 0 ? "X" : "Y",
+                FaceKeptText(swordButtons.Kept(face)));
+        } else if (const char* why = swordButtons.YWhy(); face == 1 && why) {
+            Log("input: the player's Y to the game: %s", why);
+        }
     }
     // A blade in his hand: LT is only the wipe's pinch, never the game's (bout 167).
     const bool ltKept = KeepLeftTrigger(sword, &pad);
@@ -6641,6 +6741,10 @@ void PollActions(XrTime time) {
                     : frozen.frozen                 ? "a tutorial's prompt has the buttons"
                     : p.intent == intents::Intent::Menu
                         ? "the in-game VR menu's button (menu_button.txt)"
+                    : (p.intent == intents::Intent::Attack || p.intent == intents::Intent::Heavy) &&
+                              swordButtons.Kept(p.intent == intents::Intent::Attack ? 0 : 1) !=
+                                  FaceKept::None
+                        ? FaceKeptText(swordButtons.Kept(p.intent == intents::Intent::Attack ? 0 : 1))
                         : "the mod's own use of it (the sword's buttons, the fists, the reins, the "
                           "horse, a gesture)";
                 intentlayer::End(p.intent, intents::Result::Kept, why);

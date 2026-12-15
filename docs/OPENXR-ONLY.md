@@ -217,7 +217,24 @@ log for every thread; HeadTracking.cpp PollActions):
 | Dodge, Jump, Attack, Heavy/Interact, Menu, Run | B, A, X, Y, Menu, left stick click | their pad button (PadInject); KEPT with the reason when the mod keeps it from the game |
 
 `vr_input.txt` words (on with no word): `intents` (the D-pad routing), `input_edges` (the raw lines),
-`crouch_putaway`. Not yet: the features still build a `GamepadState` (the filters act on buttons,
+`crouch_putaway`, `xy_keep`, `crouch_fast`, `focus_on_input`; and `raw_sticks` (off with no word).
+
+Input polish (2026-12-15, the owner's headset result at 11:25):
+- `xy_keep`: X and Y reached the game as attacks through the double-press escape (SwordButtons.h),
+  and with the sword drawn they always did. Now, in play with the sword system running, the
+  player's X never reaches the game and Y only with a prompt shown (HandInteract.h Current) or
+  riding (the dismount); the prompt not readable: Y's double press. Menus, scenes, the VR menu,
+  the game's menu screens and a tutorial's freeze keep the buttons as before. The mod's own X/Y
+  presses (the draw, the hand interacts, the reins, standoffs) come after and are untouched.
+- Crouch: a tap held for the katana's put-away (the game takes about 1.7 s) is no longer flipped
+  by a second tap (Crouch.h TapHeld); taps within 150 ms are one (TapGate); `crouch_fast` presses a
+  plain tap at once from the decision's last image (FastAct), saving the decision's image wait.
+- Sticks: the game's XInput pad (the ViGEm path) applies a radial dead zone of 7849 (left) and 8689
+  (right) of 32767 with a rescale before the curves at +0x149E6A0/+0x149E6B0 (+0x497890); PadInject
+  skipped it, so small pushes walked. `PadInject.h XInputStick` now gives the same; `raw_sticks`
+  sends them as read.
+- `focus_on_input`: a real controller edge while another window has the focus brings the game's
+  window to the front (AttachThreadInput, at most once per 2 s), one `focus:` line each time. Not yet: the features still build a `GamepadState` (the filters act on buttons,
 not intents); the gesture intents (gourd, whistle) keep their own asks; more interaction profiles.
 crouch_direct's answer and lapse are now also checked on the XR thread (PadInjectGame.cpp
 CheckCrouchAsk), so its fallback press is never lost when no pad steps.

@@ -21,6 +21,15 @@
 //   input_edges on|off     the raw edge lines (one release, for the tests)
 //   crouch_putaway on|off  a crouch wanted while the game still has its katana drawn but it is
 //                          shown sheathed: the game puts it away first (game/Crouch.h Sheathing)
+//   xy_keep on|off         in play, with the sword system running, the player's own X and Y never
+//                          reach the game as its attacks (the owner, 2026-12-15: attacks come only
+//                          from the sword); Y still goes to a prompt the game shows and to the
+//                          horse (xr/SwordButtons.h FaceGate). With `off`: the old double press
+//   crouch_fast on|off     the crouch tap pressed on the pad's thread at once from the decision's
+//                          last image, when that is plain (game/Crouch.h FastAct)
+//   focus_on_input on|off  real controller input while another window has the desktop's focus
+//                          brings the game's window to the front (at most once per 2 s; never
+//                          without controller input)
 //
 // No Windows, XR or game code: intents_selftest.
 
@@ -126,8 +135,12 @@ struct Settings {
     bool intents = true;
     bool edges = true;
     bool putAway = true;
+    bool xyKeep = true;
+    bool crouchFast = true;
+    bool focusOnInput = true;
     bool operator==(const Settings& o) const {
-        return intents == o.intents && edges == o.edges && putAway == o.putAway;
+        return intents == o.intents && edges == o.edges && putAway == o.putAway &&
+               xyKeep == o.xyKeep && crouchFast == o.crouchFast && focusOnInput == o.focusOnInput;
     }
     bool operator!=(const Settings& o) const { return !(*this == o); }
 };
@@ -142,6 +155,9 @@ inline Settings Parse(const std::string& text) {
         bool* target = prev == "intents"           ? &s.intents
                        : prev == "input_edges"    ? &s.edges
                        : prev == "crouch_putaway" ? &s.putAway
+                       : prev == "xy_keep"        ? &s.xyKeep
+                       : prev == "crouch_fast"    ? &s.crouchFast
+                       : prev == "focus_on_input" ? &s.focusOnInput
                                                   : nullptr;
         if (target) {
             if (word == "off" || word == "0" || word == "false") *target = false;

@@ -260,6 +260,9 @@ struct In {
     bool button = false;       // a button that may stand him up went down (not the mod's crouch)
     bool crouchButton = false; // the player's B went down for the game (its crouch toggle)
     bool keep = true;          // sneak.txt `keep`: a crouch the game ended with no button is put back
+    // A tap the pad's thread already pressed for (vr_input.txt crouch_fast, FastAct): 1 to
+    // crouch, 0 to stand up, -1 none. Taken before `taps`.
+    int fastTo = -1;
 };
 
 // What changed this update, for the log (one line each).
@@ -279,6 +282,8 @@ enum class Note : uint8_t {
     GameStood,     // the game stood him up with no button
     OwnB,          // the player's own B crouched him
     Unexplained,   // the hips read a crouch nobody pressed (a landing, a slope): not acted on
+    TapHeld,       // a tap while the last one is still held (the katana's put-away, a move)
+    TapFast,       // a tap the pad's thread pressed at once (crouch_fast)
 };
 
 inline const char* NoteText(Note n) {
@@ -298,6 +303,9 @@ inline const char* NoteText(Note n) {
         case Note::GameStood: return "the game stood Jin up with no button";
         case Note::OwnB: return "the player's own B crouched Jin";
         case Note::Unexplained: return "the hips read a crouch nobody pressed: left as it is";
+        case Note::TapHeld:
+            return "a tap while the last one still waits (held): the same crouch, still wanted";
+        case Note::TapFast: return "the tap: pressed at once on the pad's thread (crouch_fast)";
         case Note::None: return "nothing";
     }
     return "?";
@@ -332,7 +340,7 @@ public:
         const float dt = std::isfinite(in.dt) && in.dt > 0.0f ? in.dt : 0.0f;
         cooldown_ = cooldown_ > dt ? cooldown_ - dt : 0.0f;
         sincePress_ += dt;
-        const bool young = sincePress_ < kYoung;
+        bool young = sincePress_ < kYoung;
         sinceButton_ = in.button ? 0.0f : sinceButton_ + dt;
         sinceB_ = in.crouchButton ? 0.0f : sinceB_ + dt;
         const bool wasWant = want_;
@@ -356,6 +364,7 @@ public:
             if (in.taps > 0) note(Note::TapRefused);
             if (toggled_) note(Note::Forgot);
             toggled_ = false;
+            heldTap_ = false;
             veto_ = body_;  // a crouch for after must be a new one
             unconfirmed_ = false;
             tries_ = 0;
@@ -367,7 +376,38 @@ public:
             return out;
         }
 
+        // A tap the pad's thread already pressed (FastAct, from the last image): the flip, and the
+        // press as if made here, so the reading below sees it as a young press.
+        bool fast = false;
+        if (in.fastTo == 0 || in.fastTo == 1) {
+            if (Want()) {
+                toggled_ = false;
+                if (body_) veto_ = true;
+            } else {
+                toggled_ = true;
+                veto_ = false;
+            }
+            fast = true;
+            heldTap_ = false;
+            preRead_ = in.fastTo == 1 ? 0 : 1;
+            belief_ = in.fastTo;
+            pressedTo_ = in.fastTo;
+            unconfirmed_ = true;
+            sincePress_ = 0.0f;
+            young = true;
+            cooldown_ = kCooldown;
+            ++presses_;
+            note(Note::TapFast);
+        }
         for (int i = 0; i < in.taps; ++i) {
+            // 2026-12-15 11:22:11 to 13: a tap held for the katana's put-away (1.7 s in the game),
+            // a second tap flipped it to "stand up" while nothing had shown yet, so the put-away
+            // ended with nothing wanted and a third tap was needed. A tap while the last one
+            // still waits is the same ask again.
+            if (heldTap_ && (in.block == Block::Sheathing || in.block == Block::Busy)) {
+                note(Note::TapHeld);
+                continue;
+            }
             if (Want()) {
                 toggled_ = false;
                 if (body_) veto_ = true;
@@ -377,6 +417,8 @@ public:
                 veto_ = false;
                 note(Note::TapCrouch);
             }
+            // Held when the block keeps it from being pressed now (it stays wanted for after).
+            heldTap_ = in.block == Block::Sheathing || in.block == Block::Busy;
         }
 
         // The game's own reading, when it is plain and not in a move.
@@ -433,6 +475,10 @@ public:
             edge_ = true;
             unexplained_ = false;
         }
+        if (fast) {
+            tries_ = 1;  // the pad's press is this want's first
+            edge_ = false;
+        }
         lookFor_ = belief_ < 0 && in.block == Block::None ? lookFor_ + dt : 0.0f;
 
         // Press when wanted and believed differ. Not known: the hips are looked at for kLook
@@ -456,8 +502,32 @@ public:
             edge_ = false;
             ++presses_;
         }
+        // The held tap is over once pressed, or once nothing differs any more.
+        if (out.act != Act::None || want_ == (belief_ == 1)) heldTap_ = false;
         out.changed = want_ != wasWant || belief_ != wasBelief;
         return out;
+    }
+
+    // What the pad's thread may press for a tap at once (FastAct), as of this update.
+    struct Snap {
+        Block block = Block::None;
+        int belief = -1;
+        bool want = false;
+        bool unconfirmed = false;
+        bool unexplained = false;
+        bool held = false;
+        float cooldown = 0.0f;
+    };
+    Snap Snapshot() const {
+        Snap s;
+        s.block = block_;
+        s.belief = belief_;
+        s.want = want_;
+        s.unconfirmed = unconfirmed_;
+        s.unexplained = unexplained_;
+        s.held = heldTap_;
+        s.cooldown = cooldown_;
+        return s;
     }
 
     bool want() const { return want_; }
@@ -491,6 +561,49 @@ private:
     float sinceButton_ = 1e9f;
     float sinceB_ = 1e9f;
     Block block_ = Block::None;
+    bool heldTap_ = false;  // a tap's want waits for a block to end (Sheathing, Busy)
+};
+
+// --- The fast tap (vr_input.txt crouch_fast) ----------------------------------------------------
+
+// 2026-12-15 11:22:13: a tap went right stick click up -> Kage-Kubi's check on the next image
+// (+31 ms) -> the pad's thread -> the decision on the image after (+34 ms) -> the press -> the
+// game's movement set reading crouched (+33 ms): about 100 ms after the click was let go. When the
+// decision's last image (`snap`, at most kFastAgeMs old) is plain (nothing blocks, the game's
+// crouch known, no press still unseen, no cooldown), a tap's outcome is plain too: the flip of what
+// is wanted. The pad's thread then presses at once and tells the decision (In::fastTo), which takes
+// it as its own press. Anything else: the decision's next image, as before.
+inline constexpr uint64_t kFastAgeMs = 100;
+
+inline Act FastAct(const Decision::Snap& snap, uint64_t ageMs) {
+    if (ageMs > kFastAgeMs || snap.block != Block::None || snap.belief < 0 || snap.unconfirmed ||
+        snap.held || snap.cooldown > 0.0f) {
+        return Act::None;
+    }
+    const bool newWant = !snap.want;
+    const bool believed = snap.belief == 1;
+    if (newWant == believed) return Act::None;           // nothing to press (the decision's)
+    if (believed && snap.unexplained) return Act::None;  // never stood up by the decision
+    return newWant ? Act::Crouch : Act::Stand;
+}
+
+// A tap this soon after the last one taken is the same tap (a click that bounced, or two reads of
+// one): dropped, with its line. 2026-12-15 owner: "avoid double toggles".
+inline constexpr uint64_t kTapDebounceMs = 150;
+
+class TapGate {
+public:
+    // Whether a tap at `nowMs` is a new one (and if so, it is the last one taken).
+    bool Allow(uint64_t nowMs) {
+        if (taken_ && nowMs - last_ < kTapDebounceMs) return false;
+        taken_ = true;
+        last_ = nowMs;
+        return true;
+    }
+
+private:
+    bool taken_ = false;
+    uint64_t last_ = 0;
 };
 
 // --- The press, on the input thread ----------------------------------------------------------

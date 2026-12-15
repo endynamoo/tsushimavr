@@ -840,6 +840,45 @@ void FocusGame() {
     EnsureGameFocus();
 }
 
+void FocusOnInput(bool edge, const char* what) {
+    static inputpath::FocusAsk ask;
+    if (!edge) return;
+    if (!g_gameWindow || !IsWindow(g_gameWindow)) {
+        g_gameWindow = nullptr;
+        g_gameWindowArea = 0;
+        EnumWindows(&FindGameWindow, 0);
+        if (!g_gameWindow) return;
+    }
+    const HWND before = GetForegroundWindow();
+    const uint64_t now = GetTickCount64();
+    if (!ask.Due(now, xr::intentlayer::Current().focusOnInput, edge, before == g_gameWindow)) return;
+    wchar_t title[128]{};
+    DWORD pid = 0;
+    DWORD foregroundThread = 0;
+    if (before) {
+        GetWindowTextW(before, title, 128);
+        foregroundThread = GetWindowThreadProcessId(before, &pid);
+    }
+    // A background process may not take the foreground (SetForegroundWindow's rules); joined to
+    // the foreground window's input for the moment, it may (AttachThreadInput).
+    const DWORD self = GetCurrentThreadId();
+    const bool attached =
+        foregroundThread != 0 && foregroundThread != self && AttachThreadInput(self, foregroundThread, TRUE);
+    if (IsIconic(g_gameWindow)) ShowWindow(g_gameWindow, SW_RESTORE);
+    BringWindowToTop(g_gameWindow);
+    const BOOL set = SetForegroundWindow(g_gameWindow);
+    SetFocus(g_gameWindow);
+    SetActiveWindow(g_gameWindow);
+    if (attached) AttachThreadInput(self, foregroundThread, FALSE);
+    const bool now2 = GetForegroundWindow() == g_gameWindow;
+    Log("focus: controller input (%s) while another window had the focus (\"%ls\", process %lu): "
+        "the game's window brought to the front: %s (SetForegroundWindow %d, joined input %d; "
+        "vr_input.txt focus_on_input; at most once per 2 s)",
+        what ? what : "?", before ? title : L"none", static_cast<unsigned long>(pid),
+        now2 ? "it has the focus now" : "WINDOWS REFUSED: it still does not", set ? 1 : 0,
+        attached ? 1 : 0);
+}
+
 void PulseAttack() {
     g_attackPulse.store(true, std::memory_order_relaxed);
 }

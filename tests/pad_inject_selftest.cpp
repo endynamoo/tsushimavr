@@ -4,6 +4,7 @@
 //   build\bin\pad_inject_selftest.exe [path\to\GhostOfTsushima.exe]
 // Without an exe it looks in the Steam folder, and skips that part if the game is not there.
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -502,7 +503,45 @@ void TestCrouchAsk() {
     Check("crouch read: another callee is not it", !CrouchReadMatches(code));
 }
 
+// The sticks as the game's XInput pad shapes them (PadInject.h XInputStick; the ViGEm path's).
+void TestXInputStick() {
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.002f; };
+    StickAxes a = XInputStick(0.0f, 0.0f, kXInputLeftDeadzone);
+    Check("xinput: centre is 0", a.x == 0.0f && a.y == 0.0f);
+    a = XInputStick(0.2f, 0.0f, kXInputLeftDeadzone);
+    Check("xinput: a push inside the left dead zone (0.24) is 0", a.x == 0.0f && a.y == 0.0f);
+    a = XInputStick(0.0f, 1.0f, kXInputLeftDeadzone);
+    Check("xinput: full is full", near(a.y, 1.0f) && a.x == 0.0f);
+    a = XInputStick(0.0f, -1.0f, kXInputLeftDeadzone);
+    Check("xinput: full back is -1", near(a.y, -1.0f));
+    // Half a push: (16383 - 7849) / 24918 = 0.342.
+    a = XInputStick(0.0f, 0.5f, kXInputLeftDeadzone);
+    Check("xinput: half a push is 0.34 (the virtual pad's)", near(a.y, 0.3425f));
+    // Radial: a diagonal keeps its direction.
+    a = XInputStick(0.6f, 0.6f, kXInputLeftDeadzone);
+    Check("xinput: a diagonal keeps its direction", near(a.x, a.y) && a.x > 0.3f && a.x < 0.6f);
+    // The right stick's dead zone is 8689: 0.25 is inside.
+    a = XInputStick(0.25f, 0.0f, kXInputRightDeadzone);
+    Check("xinput: 0.25 inside the right dead zone", a.x == 0.0f);
+    a = XInputStick(NAN, 2.0f, kXInputLeftDeadzone);
+    Check("xinput: not finite is 0, over 1 is 1", a.x == 0.0f && near(a.y, 1.0f));
+}
+
+// focus_on_input (InputPath.h FocusAsk): only on controller input, only when the game is not in
+// front, at most once per 2 s.
+void TestFocusAsk() {
+    inputpath::FocusAsk f;
+    Check("focus: no input, never", !f.Due(1000, true, false, false));
+    Check("focus: the game in front, never", !f.Due(1000, true, true, true));
+    Check("focus: off, never", !f.Due(1000, false, true, false));
+    Check("focus: input with another window in front", f.Due(1000, true, true, false));
+    Check("focus: not again within 2 s", !f.Due(2500, true, true, false));
+    Check("focus: again after 2 s", f.Due(3000, true, true, false));
+}
+
 int main(int argc, char** argv) {
+    TestXInputStick();
+    TestFocusAsk();
     TestBits();
     TestCrouchAsk();
     TestCrouchColumn();

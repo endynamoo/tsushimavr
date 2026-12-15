@@ -905,9 +905,32 @@ void Submit(const input::GamepadState& pad) {
     g_level.store(bits, std::memory_order_relaxed);
     if (rises) g_rises.fetch_or(rises, std::memory_order_relaxed);
     g_triggers.store(PackTriggers(pad.leftTrigger, pad.rightTrigger), std::memory_order_relaxed);
-    g_sticks.store(PackSticks(pad.leftStickX, pad.leftStickY, pad.rightStickX, pad.rightStickY),
-                   std::memory_order_relaxed);
-    g_submitMs.store(GetTickCount64(), std::memory_order_relaxed);
+    // The sticks shaped as the game's XInput pad shapes them (PadInject.h XInputStick): walk and
+    // run as on the virtual pad. vr_input.txt `raw_sticks`: as read.
+    StickAxes left{pad.leftStickX, pad.leftStickY}, right{pad.rightStickX, pad.rightStickY};
+    const bool shape = !g_settings.rawSticks;
+    if (shape) {
+        left = XInputStick(pad.leftStickX, pad.leftStickY, kXInputLeftDeadzone);
+        right = XInputStick(pad.rightStickX, pad.rightStickY, kXInputRightDeadzone);
+    }
+    g_sticks.store(PackSticks(left.x, left.y, right.x, right.y), std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    g_submitMs.store(now, std::memory_order_relaxed);
+    {
+        // Every 10 s while a stick is pushed: what was read and what the game was given.
+        static uint64_t said = 0;
+        const bool pushed = std::fabs(pad.leftStickX) + std::fabs(pad.leftStickY) +
+                                std::fabs(pad.rightStickX) + std::fabs(pad.rightStickY) > 0.05f;
+        if (pushed && now - said >= 10000) {
+            said = now;
+            Log("%s: sticks %s: left read (%.2f, %.2f) -> given (%.2f, %.2f), right read (%.2f, %.2f) "
+                "-> given (%.2f, %.2f)%s",
+                kName, shape ? "shaped as the game's XInput pad (dead zone 7849/8689 of 32767, rescaled)"
+                             : "as read (vr_input.txt raw_sticks)",
+                pad.leftStickX, pad.leftStickY, left.x, left.y, pad.rightStickX, pad.rightStickY,
+                right.x, right.y, shape ? "" : "; the virtual pad's dead zone is not applied");
+        }
+    }
 }
 
 bool AskCrouchDirect() {
