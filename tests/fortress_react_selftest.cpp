@@ -344,6 +344,19 @@ void TestTesting() {
     Check("test won: the move", book.Move(1, State::Freed, "test", 1) && book.Get(1, &got) &&
                                     got.state == State::Freed);
     Check("test won twice: refused", !book.Move(1, State::Freed, "test", 2));
+    // A freed place raised by the test: freed -> raided -> lost, the lost move a failed attempt.
+    Check("freed raised: raided", book.Move(1, State::Raided, "test", 3));
+    Check("freed raised: lost", book.Move(1, State::Lost, "test", 4) && FailedAttempt(State::Raided, State::Lost) &&
+                                    book.Get(1, &got) && MongolHeld(got.state));
+    Check("range: a camp's whole area by default", Parse("on\n", true).rangeM == 300.0f);
+    Check("banner level 2", LevelBanner("Farmstead", 2, s) == "Farmstead: fortified (level 2): +4 Mongols, an Oni");
+    Check("banner level 1", LevelBanner("Farmstead", 1, s) == "Farmstead: alerted (level 1): +2 Mongols");
+    Check("banner level 3", LevelBanner("Farmstead", 3, s) ==
+                                "Farmstead: stronghold (level 3): +6 Mongols, 2 Oni, a counter wave");
+    Check("banner level 0", LevelBanner("Farmstead", 0, s) == "Farmstead: the Mongols' own garrison");
+    Check("short name", ShortName("camp Farmstead 0x84D308889482BDAC") == "Farmstead" &&
+                            ShortName("komatsu") == "Komatsu" && ShortName("village Azamo Bay 0x9988") == "Azamo Bay" &&
+                            ShortName("place 0x12") == "Place");
 }
 
 int main() {
