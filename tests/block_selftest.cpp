@@ -706,7 +706,7 @@ void TestGuardCutWords() {
     using tsv::enemyguard::Parse;
     namespace enemyguard = tsv::enemyguard;
     Check("guard cut: empty is the default", Parse("").cut == enemyguard::kCutDefault);
-    Check("guard cut: default x1", enemyguard::kCutDefault == 1.0f);
+    Check("guard cut: default 0 (every swing, as before)", enemyguard::kCutDefault == 0.0f);
     Check("guard cut: cut 1.3", Parse("cut 1.3\n").cut == 1.3f);
     Check("guard cut: cut 0 (every swing)", Parse("cut 0").cut == 0.0f);
     Check("guard cut: out of range kept", Parse("cut 9").cut == enemyguard::kCutDefault &&

@@ -120,7 +120,9 @@ inline bool FromFront(const float forward[3], const float place[3], const float 
 // cuts through his weapon or shield; a softer one is stopped (sparks, recoil, no damage, and
 // with guard_break.txt it wears his guard down). `cut 0`: every swing cuts through, as before.
 // Mushin's focus always cuts through (Mushin.h DecideGuard); no_guard_cut.txt: none does.
-inline constexpr float kCutDefault = 1.0f;
+// Reverted 2026-12-15 (the owner: "guarding unrealistically, between two states"): 0, every
+// swing cuts through a guard as before; a `cut` word still asks a firm one.
+inline constexpr float kCutDefault = 0.0f;
 inline constexpr float kCutMost = 3.0f;
 
 struct Settings {

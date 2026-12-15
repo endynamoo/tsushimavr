@@ -243,8 +243,7 @@ inline const char* RouteText(Route route) {
 inline constexpr uint64_t kGraceMs = 700;    // after the hit that reached `most`: the game's
                                              // routes first (0x99 comes at the swing's end)
 inline constexpr uint64_t kSeriesMs = 6000;  // real hits further apart are a new count
-// The owner, 2026-12-15: "make enemies dodge/block you 33% more": held a third longer (4000).
-inline constexpr uint64_t kHoldMs = 5300;    // the mod's react mode is taken back after this
+inline constexpr uint64_t kHoldMs = 4000;    // the mod's react mode is taken back after this
 inline constexpr uint64_t kEndedMs = 2500;   // a 0x99 this soon after a real hit is for it
 
 // One enemy's real hits, as his node update sees them.
