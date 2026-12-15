@@ -3399,8 +3399,19 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     // (ThumbRest); the left stick click (L3) never does, and stays the draw's thumb push as
     // before. Nothing is frozen and the hilt is not pushed up: the draw stays the player's.
     const bool click = in.thumb && !xr::RightStickHeld();  // both sticks: the jank mark
-    challenge::ThumbRest(last.hold[0], last.state == State::Stored || last.state == State::Sheathed,
-                         click);
+    // fix/challenge-gesture2 (2026-12-15): the katana drawn in the hand starts it too (a longer
+    // rest), and a grip closed near the scabbard but not on it is told (a line and a short buzz).
+    {
+        challenge::Gesture gesture;
+        gesture.scabbard = last.hold[0];
+        gesture.stored = last.state == State::Stored || last.state == State::Sheathed;
+        gesture.drawn = last.state == State::Held;
+        gesture.gone = last.state == State::Dropped || last.state == State::Unknown;
+        gesture.grip = in.grip[0];
+        gesture.reach = last.reach[0];
+        gesture.click = click;
+        challenge::ThumbRest(gesture);
+    }
     // mushin.txt: Mushin's kick pushes the hilt up (MushinGame.h), through the koiguchi's one
     // request (Koiguchi.h Ask: the kick is only taken when L3 does not push already).
     in.thumb = koiguchi::Pressed(koiguchi::Ask(in.thumb, mushin::TakeKickPush));
