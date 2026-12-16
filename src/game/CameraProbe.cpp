@@ -13152,8 +13152,7 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     if (bodyDown != bodyWas) {
         Log("crouch: the player %s (the head %.0f cm under their standing %.0f cm, %s %.0f cm%s)",
             bodyDown ? "CROUCHES" : "stands up", body.drop(), body.standing(),
-            bodyDown ? "down at" : "up under", bodyDown ? body.downCm()
-                                                        : body.downCm() * crouch::kUpShare,
+            bodyDown ? "down at" : "up at", bodyDown ? body.downCm() : body.upCm(),
             body.byFloor() ? "" : "; no floor: the legs' drop");
     }
 
@@ -26403,7 +26402,7 @@ void ControlThread() {
                     settings.tellStrength, settings.coverAssassinate ? 1 : 0, settings.behindReach);
             }
             if (changed) {
-                Log("sneak: keep=%d body=%d body_ratio=%.2f body_drop=%.0f cm notice=%.2f "
+                Log("sneak: keep=%d (the body's crouch the game ended is put back) body=%d body_ratio=%.2f body_drop=%.0f cm notice=%.2f "
                     "notice_stand=%.2f notice_run=%.2f (the rate the enemies' awareness of Jin "
                     "fills: times notice crouched, notice_stand standing, notice_run at a run) "
                     "run_crouch=%d (a crouch tap at a run ends the run first)",
