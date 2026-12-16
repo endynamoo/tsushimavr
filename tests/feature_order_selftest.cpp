@@ -291,6 +291,10 @@ void TestXrHub(const std::string& root) {
           "fade::Now()", "seamless::FadeNow()",
           "fadespinnerlayer::Frame(g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, "
           "&spinnerQuad)",
+          // hud.txt snapshot (xr/HudSnapshot.h, 2026-12-16): the frame's views and layers.
+          "hudsnap::Layers(g_queue, g_space, views, XR_SUCCEEDED(locate) ? viewCount : 0u, endInfo.layers, "
+          "endInfo.layerCount, hudlayer::Chain())",
+          "hudlayer::Chain()",
           "xrEndFrame(g_session, &endInfo)", "StarveTick(loopStart, acquired.why, projection)",
           "feature::Table().Xr:AfterEndFrame"});
     // The frame's snapshot gives the rows what the hub passed them: XrTick's three arguments
@@ -1093,6 +1097,10 @@ const std::vector<std::string> kXrBefore = {
     "fade::Now()",
     "seamless::FadeNow()",
     "fadespinnerlayer::Frame(g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, &spinnerQuad)",
+    // hud.txt snapshot (xr/HudSnapshot.h, 2026-12-16): the frame's views and layers.
+    "hudsnap::Layers(g_queue, g_space, views, XR_SUCCEEDED(locate) ? viewCount : 0u, endInfo.layers, "
+    "endInfo.layerCount, hudlayer::Chain())",
+    "hudlayer::Chain()",
     "xrEndFrame(g_session, &endInfo)",
     "StarveTick(loopStart, acquired.why, projection)",
     "debugpanellayer::Update(panelFrame)",

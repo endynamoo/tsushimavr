@@ -60,6 +60,7 @@ bool g_ready = false;
 
 bool g_acquired = false;  // an image is held until Release()
 bool g_drawn = false;     // ... and was drawn this frame
+uint32_t g_index = 0;     // the acquired image's index (hud.txt snapshot: DrawnImage)
 
 hud::Settings g_settings;
 hud::Anchor g_anchor;
@@ -1068,6 +1069,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
         return false;
     }
     g_acquired = true;
+    g_index = index;
     layerstall::Chains().Acquire(layerstall::Chain::Hud);
     // Acquired in RENDER_TARGET (XR_KHR_D3D12_enable), released in it: no transition.
     D3D12_CPU_DESCRIPTOR_HANDLE swapRtv = g_rtvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -1193,6 +1195,14 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
 }
 
 const hud::Settings& CurrentSettings() { return g_settings; }
+
+ID3D12Resource* DrawnImage(XrSwapchain* chain) {
+    if (chain) *chain = g_swapchain;
+    if (!g_acquired || !g_drawn || g_index >= g_images.size()) return nullptr;
+    return g_images[g_index].texture;
+}
+
+XrSwapchain Chain() { return g_swapchain; }
 
 void SetGameSize(uint32_t width, uint32_t height) {
     g_gameWidth.store(width, std::memory_order_relaxed);
