@@ -28,6 +28,10 @@ void HookList(IUnknown* list);
 // Records what render target and depth views point to, and the command signatures.
 void HookDevice(ID3D12Device* device);
 
+// A note from the mod while a capture runs (no list; the global sequence orders it among the
+// lists' records): kNote's what, a1..a4 (DrawTraceFormat.h). Nothing when not capturing.
+void Note(uint64_t what, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4);
+
 // From the probe's own hooks.
 void OnExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* lists);
 void OnPresent();

@@ -62,14 +62,20 @@ bool PlanFlight(const Cut& cut, const Settings& s, uintptr_t ignore, int skull, 
 // The camera update: his head is hidden on his body after all (dismember's HideAfterAll, after
 // Step), for a flying head given back while he is still there.
 void HideLater(uintptr_t person, const char* why);
+// The camera update, after Step: groups of a flying head to hide on his body after all (its
+// simulated gear, when it cannot be drawn rigid on the flying head: Decap.h "The head's simulated
+// gear"). False when none waits. `groups` holds `most`.
+bool NextGroupHide(uintptr_t* person, uint16_t* groups, int* count, int most, char* why, size_t size);
 
 // `head_fly fragment` (Decap.h "The head's own palette"; flying-head, 2026-12-14): his head's own
 // meshes drawn with a palette of their own, so the clean stump stays on his body and the head flies.
 namespace fragment {
 
-// One of his shown head, hair or gear groups: its index, its mesh range (parts) and its children.
+// One of his shown head, hair or gear groups: its index, its hash (the game's name hash of
+// "<mesh>_grp", 0 unread), its mesh range (parts) and its children.
 struct Group {
     uint16_t index = 0;
+    uint64_t hash = 0;
     uint16_t mesh[2] = {};
     int32_t children = 0;
 };

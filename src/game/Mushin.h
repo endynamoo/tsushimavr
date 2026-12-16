@@ -827,6 +827,22 @@ inline float GameOwnScale(float read, float focus) {
     return read < focus - 0.02f ? read : 1.0f;
 }
 
+// The in-game VR menu's pause on the focus slot (CutsceneSkipGame.cpp): 0 stops the game's time,
+// and with it the gameplay camera's posing; a page that keeps the play view (the samurai
+// creator's preview) asks for a near stop instead. `keep` outside 0.001..0.25 is the full stop.
+inline constexpr float kMenuKeepLeast = 0.001f, kMenuKeepMost = 0.25f;
+inline float MenuPauseScale(float keep) {
+    return keep >= kMenuKeepLeast && keep <= kMenuKeepMost ? keep : 0.0f;
+}
+
+// Whether the XR thread puts the menu's scale in the slot itself: the pause is on, the slot does
+// not hold it yet, and the game's thread (which puts it at its next image) has not looked for
+// `quietMs`: its camera stopped at 0, so it never will.
+inline constexpr uint64_t kMenuQuietMs = 150;
+inline bool MenuScaleFromHere(bool menuPause, float want, float applied, uint64_t quietMs) {
+    return menuPause && want != applied && quietMs >= kMenuQuietMs;
+}
+
 // The skip looks at 5, 3, 1; the focus at 3, 1, 5, never the other's.
 inline constexpr int kFocusSlots[] = {3, 1, 5};
 inline constexpr int kSkipSlots[] = {5, 3, 1};

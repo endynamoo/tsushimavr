@@ -88,15 +88,26 @@ constexpr uint8_t kReleaseCode[] = {0x48, 0x85, 0xC9, 0x74, 0x0C, 0x48, 0x8B, 0x
                                     0x01, 0x00, 0x00, 0x00, 0x48, 0xFF, 0x60, 0x10};
 constexpr uintptr_t kItemRefs = 0x8;
 
-// pin (docs/QUESTS-GAME-UI-RESEARCH.md 3a): SetFollowed(obj, bool) +0x96E760, the setter the
-// world map's "track" calls (+0xBC783C) on a CHeroDestination: the byte obj+0x244, the followed
-// list's remove (+0x9650F0) or add (+0x960810), then the refresh +0x96B450. It unfollows nothing
-// else. Checked: its first 26 bytes (through movzx eax, byte [rcx+244h]; movzx edi, dl; mov rbx,
-// rcx; cmp al, dl).
-constexpr uintptr_t kSetFollowed = 0x96E760;
-constexpr uint8_t kSetFollowedCode[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x0F, 0xB6, 0x81,
-                                        0x44, 0x02, 0x00, 0x00, 0x0F, 0xB6, 0xFA, 0x48, 0x8B, 0xD9, 0x3A, 0xC2, 0x74};
-constexpr uintptr_t kDestFollowed = 0x244;
+// pin (docs/QUESTS-GAME-UI-RESEARCH.md 3a): the CHeroDestination's OWN SetFollowed(dest, bool)
+// +0x9665A0 (QuestBook.h kPinDestFollowByte: the crash of 2026-12-16 came from calling the
+// waypoint's setter +0x96E760 on a destination). It sets the byte dest+0x220, takes the
+// destination out of or puts it into the followed list (+0x180F4E0), then calls the waypoint's
+// setter +0x96E760 on its own waypoint (dest+0x228; the world map's "track" +0xBC783C sets only
+// that one). The game calls it so on a mission's end (+0x9635A5) and on a load (+0x8B2CBE).
+// Checked: its first 27 bytes (through movzx eax, byte [rcx+220h]; movzx edi, dl; mov rbx, rcx;
+// cmp al, dl; je), the destination's vtable +0x121CC10 slot +0x108 = +0x962D20, and that one's
+// jmp to +0x9665A0 at +0x962D45. Each call checks the object first (QuestBook.h GuardPinTarget).
+constexpr uintptr_t kDestSetFollowed = 0x9665A0;
+constexpr uint8_t kDestSetFollowedCode[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC,
+                                            0x20, 0x0F, 0xB6, 0x81, 0x20, 0x02, 0x00, 0x00, 0x0F,
+                                            0xB6, 0xFA, 0x48, 0x8B, 0xD9, 0x3A, 0xC2, 0x0F, 0x84};
+constexpr uintptr_t kDestVtable = 0x121CC10;      // CHeroDestination (+0x960140, +0x9602A0)
+constexpr uintptr_t kDestSetterSlot = 0x108;      // its virtual SetFollowed
+constexpr uintptr_t kDestSetterVirtual = 0x962D20;
+constexpr uintptr_t kDestSetterJmpAt = 0x962D45;  // jmp +0x9665A0
+constexpr uint8_t kDestSetterJmpCode[] = {0xE9, 0x56, 0x38, 0x00, 0x00};
+constexpr uintptr_t kWaypointVtable = 0x121D190;  // the destination's waypoint (+0x969520)
+constexpr uintptr_t kDestFollowed = kPinDestFollowByte;
 constexpr uint32_t kDestinationClass = 0x116;
 constexpr uint64_t kPinTickMs = 1000;
 constexpr uint64_t kPinRetryMs = 10000;
@@ -557,13 +568,68 @@ std::atomic<int> g_pinState{0};         // for the summary: 0 none, 1 ours, 2 th
 std::atomic<uint64_t> g_pinShown{0};    // the place g_pinState is about
 std::vector<std::pair<char, uint64_t>> g_pinReports;  // g_countMutex: 'R' released, 'N' not ours
 
+// Only after ReadPinTarget said Ok for `dest` on this tick (the game's thread).
 bool CallSetFollowed(uintptr_t base, uintptr_t dest, bool on) {
     __try {
-        reinterpret_cast<void(__fastcall*)(uintptr_t, bool)>(base + kSetFollowed)(dest, on);
+        reinterpret_cast<void(__fastcall*)(uintptr_t, bool)>(base + kDestSetFollowed)(dest, on);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// The pin's target as it is now (QuestBook.h GuardPinTarget): a CHeroDestination with the
+// destination's setter in its slot and a 0/1 follow byte, or not touched at all.
+struct PinRead {
+    PinGuard guard = PinGuard::NotDestination;
+    uintptr_t vtable = 0;
+    uint8_t followed = 0;       // the destination's own byte (+0x220)
+    int waypointFollowed = -1;  // its waypoint's byte (+0x244), -1 no waypoint or not one
+    uint64_t banner = 0;        // +0x240, the field the old setter broke (for the proof line)
+    uint32_t discovery = 0;     // +0x248
+};
+PinRead ReadPinTarget(uintptr_t base, uintptr_t dest) {
+    PinRead r;
+    uintptr_t slot = 0;
+    uint8_t byte = 0;
+    if (!Rd(dest, &r.vtable, sizeof(r.vtable))) r.vtable = 0;
+    if (r.vtable >= 0x10000) Rd(r.vtable + kDestSetterSlot, &slot, sizeof(slot));
+    const int followByte = Rd(dest + kDestFollowed, &byte, 1) ? byte : -1;
+    r.guard = GuardPinTarget(r.vtable, base + kDestVtable, slot, base + kDestSetterVirtual, followByte);
+    if (r.guard != PinGuard::Ok) return r;
+    r.followed = byte;
+    Rd(dest + kPinDestBannerRef, &r.banner, sizeof(r.banner));
+    Rd(dest + kPinDestDiscovery, &r.discovery, sizeof(r.discovery));
+    const uintptr_t w = P(dest + kPinDestWaypoint);
+    uintptr_t wvt = 0;
+    uint8_t wb = 0;
+    if (w && Rd(w, &wvt, sizeof(wvt)) && wvt == base + kWaypointVtable && Rd(w + kPinWaypointFollowByte, &wb, 1) &&
+        wb <= 1) {
+        r.waypointFollowed = wb;
+    }
+    return r;
+}
+
+std::string PinRefusal(uintptr_t base, uintptr_t dest, const PinRead& r) {
+    char b[160];
+    std::snprintf(b, sizeof(b), "destination 0x%016llX is %s (vtable +0x%llX, the destination's +0x%llX): not touched",
+                  static_cast<unsigned long long>(dest), PinGuardName(r.guard),
+                  static_cast<unsigned long long>(r.vtable > base ? r.vtable - base : 0),
+                  static_cast<unsigned long long>(kDestVtable));
+    return b;
+}
+
+// After a call: the destination's bytes, and the proof that its banner pointer (+0x240) and its
+// discovery field (+0x248) are as before.
+std::string PinAfter(const PinRead& before, const PinRead& after) {
+    char b[200];
+    const bool kept = before.banner == after.banner && before.discovery == after.discovery;
+    std::snprintf(b, sizeof(b),
+                  "its follow byte (+0x220) %u, its waypoint's (+0x244) %d; its banner pointer (+0x240) 0x%016llX and "
+                  "discovery (+0x248) 0x%X %s",
+                  after.followed, after.waypointFollowed, static_cast<unsigned long long>(after.banner),
+                  after.discovery, kept ? "kept" : "CHANGED during the call");
+    return b;
 }
 
 // The place's destination now (the territory book's id, as TerritoryGame's IdOf): 1 found, 0 not
@@ -581,11 +647,16 @@ int FindDest(uint64_t id, uintptr_t* dest) {
     return 0;
 }
 
-// `dest` is still a live destination (the class registry's list), and its follow byte.
+// `dest` is still a live destination (the class registry's list, and ReadPinTarget's checks),
+// and its own follow byte.
 bool LiveFollowed(uintptr_t base, uintptr_t dest, uint8_t* followed) {
     uintptr_t o = P(base + kGame + kRegistry + static_cast<uintptr_t>(kDestinationClass) * 0x10);
     for (int n = 0; o && n < kMostObjects; ++n, o = P(o + kNext)) {
-        if (o == dest) return Rd(dest + kDestFollowed, followed, 1);
+        if (o != dest) continue;
+        const PinRead r = ReadPinTarget(base, dest);
+        if (r.guard != PinGuard::Ok) return false;
+        *followed = r.followed;
+        return true;
     }
     return false;
 }
@@ -603,20 +674,26 @@ bool LetGo(uintptr_t base, uint64_t id, const char* why, std::vector<std::string
     uintptr_t dest = 0;
     const int found = FindDest(id, &dest);
     if (found < 0) return false;
-    uint8_t followed = 0;
-    if (found == 0 || !Rd(dest + kDestFollowed, &followed, 1)) {
+    if (found == 0) {
         lines->push_back(std::string(kTag) + ": pin: " + PinName(id) + " is not in this world: nothing to unfollow (" + why + ")");
         return true;
     }
-    if (!followed) {
-        lines->push_back(std::string(kTag) + ": pin: " + PinName(id) + " is not followed now: left as it is (" + why + ")");
+    const PinRead before = ReadPinTarget(base, dest);
+    if (before.guard != PinGuard::Ok) {
+        lines->push_back(std::string(kTag) + ": pin: " + PinName(id) + " NOT unfollowed: " + PinRefusal(base, dest, before) +
+                         " (" + why + ")");
+        return true;
+    }
+    if (!before.followed) {
+        lines->push_back(std::string(kTag) + ": pin: " + PinName(id) + " is not followed now (its waypoint's byte " +
+                         std::to_string(before.waypointFollowed) + "): left as it is (" + why + ")");
         return true;
     }
     const bool ok = CallSetFollowed(base, dest, false);
-    uint8_t after = 1;
-    Rd(dest + kDestFollowed, &after, 1);
-    lines->push_back(std::string(kTag) + ": pin: " + PinName(id) + (ok && !after ? " unfollowed" : " NOT unfollowed") +
-                     " (" + why + "; the game's SetFollowed(dest, 0), its byte now " + std::to_string(after) + ")");
+    const PinRead after = ReadPinTarget(base, dest);
+    const bool done = ok && after.guard == PinGuard::Ok && !after.followed;
+    lines->push_back(std::string(kTag) + ": pin: " + PinName(id) + (done ? " unfollowed" : " NOT unfollowed") + " (" + why +
+                     "; the destination's own SetFollowed(dest, 0) +0x9665A0: " + PinAfter(before, after) + ")");
     return true;
 }
 
@@ -636,9 +713,18 @@ void PinTick(uint64_t now, std::vector<std::string>* lines) {
     const PinStep step = PlanPin(g_pinCur.id, o);
     if (step == PinStep::Nothing && !g_pinCur.id) return;
     if (!g_pinCode) {
-        g_pinCode = Same(base + kSetFollowed, kSetFollowedCode, sizeof(kSetFollowedCode)) ? 1 : -1;
-        lines->push_back(std::string(kTag) + ": pin: the game's SetFollowed (+0x96E760) " +
-                         (g_pinCode > 0 ? "checked: the guiding wind can be pointed" : "is NOT this build's: nothing followed"));
+        uintptr_t slot = 0;
+        const bool code = Same(base + kDestSetFollowed, kDestSetFollowedCode, sizeof(kDestSetFollowedCode));
+        const bool slotOk = Rd(base + kDestVtable + kDestSetterSlot, &slot, sizeof(slot)) && slot == base + kDestSetterVirtual;
+        const bool jmp = Same(base + kDestSetterJmpAt, kDestSetterJmpCode, sizeof(kDestSetterJmpCode));
+        g_pinCode = code && slotOk && jmp ? 1 : -1;
+        char b[200];
+        std::snprintf(b, sizeof(b),
+                      ": pin: the destination's own SetFollowed (+0x9665A0, its follow byte +0x220; not the waypoint's "
+                      "+0x96E760) %s (code %s, vtable slot %s, jmp %s)",
+                      g_pinCode > 0 ? "checked: the guiding wind can be pointed" : "is NOT this build's: nothing followed",
+                      code ? "ok" : "differs", slotOk ? "ok" : "differs", jmp ? "ok" : "differs");
+        lines->push_back(std::string(kTag) + b);
     }
     if (g_pinCode < 0) return;
     switch (step) {
@@ -667,8 +753,18 @@ void PinTick(uint64_t now, std::vector<std::string>* lines) {
         case PinStep::Follow: {
             uintptr_t dest = 0;
             const int found = FindDest(o.want, &dest);
-            uint8_t followed = 0;
-            if (found <= 0 || !Rd(dest + kDestFollowed, &followed, 1)) {
+            const PinRead before = found > 0 ? ReadPinTarget(base, dest) : PinRead{};
+            if (found > 0 && before.guard != PinGuard::Ok) {
+                lines->push_back(std::string(kTag) + ": pin: " + PinName(o.want) + " NOT followed: " +
+                                 PinRefusal(base, dest, before) + "; tried again in 10 s");
+                g_pinState.store(3, std::memory_order_relaxed);
+                g_pinShown.store(o.want, std::memory_order_relaxed);
+                g_pinNext = now + kPinRetryMs;
+                return;
+            }
+            // Followed now: ours through the destination, or the player's map track (its waypoint).
+            const bool followed = before.followed != 0 || before.waypointFollowed == 1;
+            if (found <= 0) {
                 if (found == 0 && g_pinMissing != o.want) {
                     g_pinMissing = o.want;
                     lines->push_back(std::string(kTag) + ": pin: " + PinName(o.want) +
@@ -679,7 +775,7 @@ void PinTick(uint64_t now, std::vector<std::string>* lines) {
                 g_pinNext = now + kPinRetryMs;
                 return;
             }
-            const PinFollow f = OnFollow(followed != 0, o.want == o.record);
+            const PinFollow f = OnFollow(followed, o.want == o.record);
             if (f == PinFollow::NotOurs) {
                 g_pinCur = PinCur{o.want, dest, false};
                 g_pinState.store(2, std::memory_order_relaxed);
@@ -690,12 +786,12 @@ void PinTick(uint64_t now, std::vector<std::string>* lines) {
                 return;
             }
             bool ok = true;
-            uint8_t after = followed;
+            PinRead after = before;
             if (f == PinFollow::Follow) {
                 ok = CallSetFollowed(base, dest, true);
-                Rd(dest + kDestFollowed, &after, 1);
+                after = ReadPinTarget(base, dest);
             }
-            if (!ok || !after) {
+            if (!ok || after.guard != PinGuard::Ok || !after.followed) {
                 lines->push_back(std::string(kTag) + ": pin: " + PinName(o.want) + " NOT followed (" +
                                  (ok ? "its byte stayed 0" : "an exception in the call") + "): tried again in 10 s");
                 g_pinNext = now + kPinRetryMs;
@@ -712,6 +808,10 @@ void PinTick(uint64_t now, std::vector<std::string>* lines) {
                                                     : " followed: the guiding wind and the tracked mark point there") +
                              " (destination " + Hex(dest) + ", " + std::to_string(n) +
                              " followed in all; probably saved with the game: tsushimavr_quests.ini pinned= clears it on a load)");
+            lines->push_back(std::string(kTag) + ": pin: " + PinName(o.want) +
+                             (f == PinFollow::Follow ? ": the destination's own SetFollowed(dest, 1) +0x9665A0: "
+                                                     : ": as found: ") +
+                             PinAfter(before, after));
             return;
         }
         case PinStep::Nothing:

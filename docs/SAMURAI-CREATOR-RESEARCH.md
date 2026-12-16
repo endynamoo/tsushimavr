@@ -255,6 +255,70 @@ it); some hair + helmet pairs clip; the Legends armours may need their own dye i
 - **Group sets probe:** the lists are `{u64* hashes, int count}` at `+0x3F48`/`+0x3F60` (+0x30 per
   set), each hash passed to AddGroup/RemoveGroup [static, `+0x68C45A`, `+0x68C485`].
 
+### 6.2 Why v1 never stepped out, and the fix (2026-12-16, `feat/creator-preview`; untested in the headset)
+
+The owner (2026-12-16): "it doesn't push the camera out in flat mode, or when VR mode gets put
+into the flat view ... we should also still have a VRIK body if we change the body".
+
+**What the logs said** [live, tsushimavr.4/.9.log of 12-15, and the three runs of 12-16]:
+
+- The page opened twice (`creator: page opened ... the view steps out of the body while it is
+  shown`, 11:46:28 and 14:55:05) and its rows worked (`creator: row "next:mask"`, `saved
+  tsushimavr_look.json`), but there was **never** a `creator: preview ON`, and never a `creator:
+  the look on the hero` or `the game's AddGroup ... found` line: **neither the preview nor the
+  look itself ever ran.**
+- **The preview:** every opening of the VR menu (`menu_button.txt pause on`) puts the focus slot
+  at 0 (`focus: the game's clock slot 3 1.00 -> 0.00 ... the VR menu's pause`), and half a second
+  later `floating ui: play -> menu, map or loading (camera not posed for a while)`: at 0 the game
+  stops posing its gameplay camera, so the headset shows the game's frozen image on the floating
+  screen ("VR put into the flat view"), and the camera hook, where the preview lives, never runs.
+  [static] The gameplay camera's update (`+0x673710`, its SetPose call `+0x6740BC`) reads the
+  clock's `+0x18` channel (`+0x149EE08` at `+0x6738E9`, `+0x673AC8`, `+0x673D3F`, `+0x673E35`):
+  the channel over slots up to 9, which holds the focus slot (3) and the game's pause (9) but not
+  the tutorial stops (0x16, whose freezes keep the camera posing). Mushin's 0.1 in that slot kept
+  the camera posing in every Mushin of 12-15 (no floating screen).
+- **The look:** the hub built the feature table's image context without Jin (`ImageCtx::jin`
+  was never filled), so the creator's `OnImage` always saw 0 and returned; `appearance.txt`'s
+  probe had the same fault.
+- **Flat mode** (`flat_mode.txt`): the mod does nothing at all there (Probe.cpp: no hooks, no VR
+  menu), so there is no creator page in flat mode. Bringing the creator to flat mode needs a flat
+  way to open the page: not built, a decision for the owner.
+
+**What is built:**
+
+1. `ImageCtx::jin` is the main view's pawn when it is the hero (CameraProbe.cpp OnSetPose, the
+   vtable checked as ReadHero does). The look's groups are now put on (with `his rig N joints
+   (Jin's own ...)` in its line) and the appearance probe runs.
+2. **The near stop.** `ingamemenu::KeepPlayView(page, scale)`: while that page is shown with the
+   menu's pause on, the focus slot holds `scale` instead of 0 (`clockslot::WantMenuPauseScale`,
+   each XR frame; put from the XR thread when the game's thread has been quiet for 150 ms, as its
+   camera already stopped, else by the game's thread at its next image). The creator asks
+   `preview_time` (0.01: a second of the game's time in 100 s), so the game keeps posing its
+   camera, the floating screen does not come up, the headset shows the play view, and the look's
+   changes are put on live. If the camera still does not pose 0.8 s after the page came up at the
+   near stop, Mushin's 0.1 is used for the rest of the start (logged once).
+3. **The view:** a 3/4 view (`preview_orbit 35`: 35 degrees round from the body's front, toward
+   its left), 220 cm out, at the eyes' own height (the ground stays where the player's feet are;
+   not lowered to the chest, for comfort), the body 40 degrees left of where the player looks so
+   the panel never covers it. World-locked: the player's head still looks round from there; the
+   mod adds no motion. A sideways push of either stick walks the view 45 degrees round the body
+   (an edge, not a glide). Each step out, round and back has the mod's quick fade (Comfort.h
+   SnapFade via `xr::NoteViewSnap`, its pipeline asked when the page opens).
+4. **The head:** in the preview the pose hook does no first-person edits (the game's own pose,
+   no head collapse) and `headwear::LeaveFirstPerson()` lets his head, hair, mask and helmet be
+   drawn in the main view at once; through the eyes again, the head hide is back.
+
+**The VR body with every look** [static + the selftest]: the looks only show or hide groups of
+the hero's own model; its rig (655 joints, HeroRig.h) is the same, so the IK, the legs, MapRoles
+(Appearance.h, only needed for another rig such as the heroine's) and the head-hide joints are
+unchanged. The view-only head hide skips draws by the submesh keys of every `hero_*` hair, mask
+and head-piece file (tools/headwear_keys.py); `samurai_creator_selftest` checks with the same
+name rule that every hair, beard, mask and head piece the creator can show is one of those parts
+(the counts match HeadwearKeys.h: face 1, hair 16, mask 49, helmet 69) and that no outfit piece
+is taken for one. The class looks' armour (outfit pieces) is always drawn, as the game's own
+armour is today; a high collar may be seen in first person (watch for it). While the preview is
+on, the body is the game's own pose (not the IK): it comes back the moment the page closes.
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |

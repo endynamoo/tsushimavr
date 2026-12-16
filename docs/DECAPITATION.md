@@ -627,3 +627,78 @@ At most 8 heads fly or lie about; a ninth hides the oldest's.
   hidden on his body instead (`clean`)`, then `dismember: HEAD of X hidden after all`.
 - `head_fly clean` turns it off (the head hidden, the stump shown), and `head_fly puppet` gives the old
   flight.
+
+## Masked heads (2026-12-16, fix/decap-masked-heads)
+
+The owner (headset, 2026-12-16 ~08:45): "When I dismember enemies I don't see their head pops, and it looks
+like when they're wearing a mask it stops it from working. ... when they have a mask, we trace that model ID
+and put it on the beheaded model so that it's consistent."
+
+**The evidence** (tsushimavr.log, session from 08:28). There were four head cuts, all of masked Oni. Each one's
+mask came from our AddGroup (`oni: masks: ... the Oni mask mongols_..._oni_mask_0N on`), none had attached things,
+and each hid part of the head:
+
+| Enemy | Mask (its groups) | The cut's line |
+|---|---|---|
+| 5C3F8AB7000 OniBerserker | mongols_melee_oni_mask_02 (mask, hair, rope) | `2 of 4 head group(s) fly ..., 2 hidden (0 with attached things, 2 with a part that cannot fly: its skin record lies past his joints)` |
+| 5C3F9939000 OniArcher | mongols_ranged_oni_mask_01 (mask, hair) | `1 of 3 head group(s) fly ..., 2 hidden (... 2 with a part that cannot fly ...)` |
+| 5C3F992F000 OniShieldman | mongols_melee_oni_mask_01 (mask, hair) | `2 of 3 head group(s) fly ..., 1 hidden (...)` |
+| 5C3F9948000 OniBrute | mongols_heavy_oni_mask (mask, hair) | `2 of 3 head group(s) fly ..., 1 hidden (...)` |
+
+The heads did fly (`the flying head is drawn from its own palette (... 52 parts drawn, 0 refused)`, then
+`head lands`, `head rests`), but they flew without their masks. The masks were not lost by the trace: they are
+model groups whose hashes are in HeadGroups.h, so each one was found as one of the head's groups. They were
+refused because of how they are skinned.
+
+**Why** [static, v1053.9.1110.1020, read 2026-12-16]:
+- `+0x5793B0`, the palette's size, gives every skin record with `[rec+0x18]` set a section of its own *after*
+  his skeleton's rows (the u16 at `[binding+0x90]`). The section starts at `[rec+0x9C]` and has `[[rec+0x10]]` rows.
+- `[rec+0x18]` and `[rec+0x20]` are two GPU buffers of `[[rec+0x10]]` float3s, made by `+0x57A570` for every
+  record that a *shown* part uses and dropped for the rest (`+0x9D7070`, which the group workers call). These are
+  a particle simulation's positions, now and before.
+- `+0x57D2A0` builds each record's simulation job every frame. It sets the time step, the damping and the gravity
+  from the record's data (`[rec+0x10]+0x20..+0x28`), the camera it last ran for (`+0x50`/`+0x60`), and the palette
+  section it writes: `[job+0x100]` = the start of its record (`[rec+8]+0xC`).
+- Neither CPU worker (`+0x59EC90`, `+0x59F050`) writes past his joints. They fill and upload his skeleton's L
+  rows, and the simulated rows are written on the GPU.
+
+So the Oni masks, their hair and ropes, the heavy's hair and any hanging helmet cloth are gear that the game
+**simulates**. The head's copy holds his skeleton's rows, moved by the flight, and it cannot carry rows that the
+GPU writes. Each such part was therefore hidden with the cut, and the head flew bare.
+
+**The fix (`head_gear rigid`, the default).** The simulated gear flies rigid on the skull:
+- The gear's vertices are in his model's bind space. A vertex weighted to several particles needs one common space,
+  and the mask sits on the head as authored. So the skull's own skinning row draws the gear where it sits on the
+  skull in his bind pose. That row is his skeleton's, kept at the cut and moved by the flight.
+- The palette gets G more rows after the head's copy, at [B + L, B + L + G). G is the most rows of any piece of gear
+  that flies, and each of those rows is the skull's moved row. A gear part's draw takes start B + L. Its local
+  particle indices are all in [0, G), and since every row is the same, the mesh moves as one with the skull.
+- The gear keeps its authored shape on the flying head. It does not swing. It is drawn nowhere on his body, because
+  each of its draws is the head's.
+- A check at the first copy: the skull's kept row, applied to the skull's bind place (from its inverse bind,
+  `[[[person+0x2F8]+0x660]+0xA8] + skull * 0x30`, local = M x + t as the worker reads it), must land within 15 cm
+  of where the game has his skull. If it does not, or if a draw of the gear has no palette of his, those groups
+  are hidden on his body after all by dismember's group hide. The rest of the head still flies.
+- `head_gear hide` (dismember.txt) gives the old look: that gear is hidden with the cut.
+
+**What is traced.** It is every shown head, hair and gear group by its id: the group's hash, the game's name hash
+of `<mesh>_grp`. HeadGroups.h covers the head, hair, brows, beards, helmets, hats and masks of every enemy kind,
+and it includes the Oni mask sets. The masks and helmets that the game's own flavors show are groups like these.
+A group with attached things (children: a hat hung on a joint) is still hidden. Today none of the masks had any.
+The game's DISMEMBER moves up to 8 such things onto its own head piece, but we spawn no piece.
+
+**Logs** (one line per cut, then one when the gear is settled):
+- `decap: X the head's groups at the cut (N shown, by name): #i the Oni mask mongols_melee_oni_mask_02_mask
+  B664888F370610FE, 3 part(s): FLIES (0 on his skeleton's rows, 3 the game simulates: rigid on the skull, R
+  row(s)); #j HEAD ...: FLIES (...)`;
+- in the HEAD off line: `... fly (P part(s) ..., L joints; G of them with gear the game simulates (... part(s)
+  rigid on the skull, R row(s); the skull's bind place read)) ...`;
+- `decap: X the head's simulated gear (masks, their hair and ropes) drawn RIGID on the flying skull: G group(s), R
+  row(s), N part draws so far; the skull's row checked D cm from his skull (at most 15)`;
+- when it cannot: `decap: X the head's simulated gear NOT drawn rigid on the flying skull: ...`, then
+  `dismember: the head gear of X hidden after all (...): hid H of G group(s); the rest of the head flies`;
+- `head lands` / `head rests` count the gear's draws too (`N of its simulated gear`).
+
+**Not known until the headset run:** whether the gear draws use his palette (otherwise it is hidden after all,
+which the log says); how well the bind-pose mask fits a face that the animation had moved at the cut; and how the
+motion vectors look on the first frame.

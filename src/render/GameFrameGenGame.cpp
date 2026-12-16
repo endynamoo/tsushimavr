@@ -11,6 +11,8 @@
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "game/ShadowMaskProbe.h"
+#include "game/ShadowMaskProbeGame.h"
 #include "game/SyncStereoGame.h"
 #include "render/FsrFrameGen.h"
 #include "render/ShaderSet.h"
@@ -161,6 +163,7 @@ void ReadSwitch(State& s, bool force) {
     if (on) Log("game fg: debug=%d debug_view=%d", s.settings.debug ? 1 : 0, s.settings.debugView ? 1 : 0);
     g_realOnly.store(s.settings.realOnly, std::memory_order_relaxed);
     g_overlayHold.store(s.settings.overlayHold, std::memory_order_relaxed);
+    maskprobe::SetWanted(on && maskprobe::ParseWord(text));  // mask_probe=1 (read-only)
     if (on) {
         Log("game fg: shadow_hold=%s (%s)",
             !s.settings.shadowHold ? "0" : s.settings.shadowRide ? "1" : "foot",
@@ -910,6 +913,15 @@ bool Generate(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* o
 }
 
 int RealOnly() { return g_realOnly.load(std::memory_order_relaxed); }
+
+void Poll() {
+    {
+        State& s = S();
+        std::lock_guard lock(s.lock);
+        ReadSwitch(s, false);
+    }
+    maskprobe::Log10s();
+}
 
 bool OverlayHold() { return g_overlayHold.load(std::memory_order_relaxed); }
 
