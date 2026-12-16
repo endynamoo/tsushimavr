@@ -750,3 +750,47 @@ stiff, spiky sheet at the neck.
 
 **Selftest:** `decap_selftest` "355" reproduces this session: the 650-joint rig, the hair's 39 simulated rows
 and a draw recorded before the frame's copy.
+
+
+## Bouts 356 and 357: the main view's skinning job, and a cut hidden at once (2026-12-16 11:18 and 11:31)
+
+The owner (11:31): "Arm works. Heads NOT cutting off when they just were, and the hair bug is back." Then, at
+11:55, about the README GIF (bout 356, 11:20:57): "That GIF shows we need to fix the flying head. I think it
+either flew off or didn't fly at all?"
+
+**What the logs say.**
+- **The GIF's cut was never a flight.** At 11:20:57.103, the take's own millisecond, the log reads `decap:
+  26B83458000 the flying head NOT drawn from its own palette: his palette was not made in 500 ms (0 sized, 0
+  copies ...)`, then `HEAD of 26B83458000 hidden after all`. The camera update reads its clock before the cut
+  is taken in the same update, so the unsigned `now - take` wrapped and was huge. The head was hidden on the
+  spot (`clean`). The GIF shows exactly that: the cut and no head.
+- **The other cuts.** Every one was "drawn from its own palette", yet the head stayed on his body in the view.
+  Throughout the 11:31 session, `0 of them recorded before their frame's copy`. So the draw-ordering cause
+  named for bout 355 did not happen. The draws the binder moved were real, but they were not the main view's.
+
+**Why the main view kept the head.** [static, v1053.9.1110.1020]
+- The main view's skinned meshes are skinned on the GPU by a job before they are drawn (`+0x778B70`, one item
+  per part, `[item+0x10]` the binding, `[item+0x18]` the part).
+- That job asks `+0x9D8770`, the binder's own lookup, for each part's start at `+0x778CD0`, then keeps it
+  (`mov r14d, eax`).
+- The flying head only hooked the binder (`+0xAADA10`), which serves the other passes. The main view therefore
+  skinned his head from his body's rows. The head stayed on his shoulders and covered the stump, and only the
+  shadows flew. The 08:33 masked Oni were the same: their masks and hair were hidden, but the faces stayed.
+
+**The fixes:**
+- A fifth hook (`kPreSkinSite`, `+0x778CD5`) gives the skinning job the same start as the binder: start + B
+  for his head and B + L for rigid gear, in a frame whose palette was made bigger (`Redirect`, shared by both).
+- The 500 ms checks use `Elapsed(now, since)`, which is 0 when the clock was read before the take.
+- If the skinning job skins him but has moved none of his head's parts 500 ms after the first copy, the head is
+  hidden with the stump shown (`MainViewMissed`). It is never left drawn on his body.
+- **`head_gear hide` is the default again.** Drawn rigid, the simulated hair was mangled ("the hair bug is
+  back"). That gear is now hidden with the cut, and the rest of the head flies. `head_gear rigid` remains as an
+  A/B.
+
+**Logs.** `decap: X the flying head is drawn from its own palette (N sized, N copies; THE MAIN VIEW M part
+draw(s) from the copy (its skinning job, C call(s) for him), the other passes P ...)`. When M is 0 and C > 0
+after 500 ms: `the main view's skinning job drew none of his head's parts from the copy in 500 ms`, then `HEAD of
+X hidden after all`. `head lands` and `head rests` give the main view's draws as well.
+
+**Selftest:** `decap_selftest` "357" covers the clock read before the take, the main-view judgement, the hair
+hidden by default, and the job's bytes on the pinned exe.

@@ -45,10 +45,11 @@
 //                          (the default), or the skull (c_head)
 //   head_bleed on|off      the blood at the neck (on)
 //   bleed_ms <ms>          how long the stump bleeds (1500)
-//   head_gear rigid|hide   the head's gear that the game simulates (the Oni masks, their hair and
-//                          ropes, hanging hair and helmet cloth): rigid on the flying head as
-//                          authored (the default, 2026-12-16), or hidden with the cut (`hide`, the
-//                          old look: a masked head flew bare). See "The head's simulated gear".
+//   head_gear hide|rigid   the head's gear that the game simulates (the Oni masks, their hair and
+//                          ropes, hanging hair and helmet cloth): hidden with the cut (`hide`, the
+//                          default again since bout 357, 2026-12-16: drawn rigid it was mangled),
+//                          or rigid on the flying head (`rigid`, an A/B). See "The head's
+//                          simulated gear".
 
 #include <cmath>
 #include <cstdint>
@@ -128,8 +129,10 @@ struct Settings {
     int sprayKind = -1;  // the table's entry (0 to 8); -1: the first one set
     bool trail = true;   // a spray on the flying head too, for the first pulses
     // `head_gear rigid` (2026-12-16; the owner: "when they're wearing a mask it stops it from
-    // working"): the head's gear the game simulates flies rigid on the skull (PartWhy::Gear).
-    bool gearRigid = true;
+    // working"): the head's gear the game simulates flies rigid on the skull (PartWhy::Gear). Off by
+    // default since bout 357 (the owner: "the hair bug is back"): drawn rigid, the simulated hair
+    // was mangled; reliability first, the head flies and that gear is hidden with the cut.
+    bool gearRigid = false;
     bool operator==(const Settings&) const = default;
 };
 
@@ -1145,8 +1148,27 @@ inline constexpr Site kFillSiteB = {"the palette's second worker (+0x59F050)", 0
 //    rax the part's start, rdi the binding, r15 the part, bl bit 0 the binding's own palette.
 inline constexpr Site kDrawSite = {"the palette binder (+0xAAD940)", 0xAADA0B,
                                    "E8 ?? ?? ?? ?? 89 44 24 30 F6 C3 01 74 ?? 48 8B 47 08", 5};
-inline constexpr const Site* kSites[] = {&kSizeSite, &kFillSiteA, &kFillSiteB, &kDrawSite};
-inline constexpr int kSiteCount = 4;
+// 4. The skinning job (+0x778B70, the main view's skinned meshes, skinned on the GPU before they
+//    are drawn) after its `call +0x9D8770` (the part's start, as the binder's): the hooked
+//    `movups xmm0, [rsp+0xB0]`: rax the start, r14 the binding ([item+0x10]), r15 the job's item
+//    ([item+0x18] the part). (bout 355/357, 2026-12-16: whenever the copy was used the main view
+//    still drew his head on his body; only the binder's passes took B.)
+inline constexpr Site kPreSkinSite = {"the skinning job's start (+0x778B70)", 0x778CC9,
+                                      "49 8B 57 18 49 8B CE E8 ?? ?? ?? ?? 0F 10 84 24 B0 00 00 00", 12};
+inline constexpr const Site* kSites[] = {&kSizeSite, &kFillSiteA, &kFillSiteB, &kDrawSite, &kPreSkinSite};
+inline constexpr int kSiteCount = 5;
+
+// Milliseconds from `since` to `now`, 0 when `now` is earlier (the camera update reads its clock
+// before a cut is taken in it: 11:20:57.103, the take's own update judged "not made in 500 ms" by
+// an unsigned `now - since` and hid the head at once).
+inline uint64_t Elapsed(uint64_t now, uint64_t since) { return now > since ? now - since : 0; }
+
+// Whether the main view drew the flying copy: its skinning job took B for his head's parts. A
+// person the job skins (`seen`) whose head it never moved in `waitMs` after the first copy has his
+// head drawn on his body in the main view: hidden instead (`clean`).
+inline bool MainViewMissed(uint32_t mainDraws, uint32_t seen, uint64_t sinceFirstCopyMs, uint64_t waitMs) {
+    return mainDraws == 0 && seen > 0 && sinceFirstCopyMs > waitMs;
+}
 
 // Whether `code` (at least the pattern's length) matches `pattern` ("?? " any byte).
 inline bool PatternAt(const uint8_t* code, const char* pattern) {

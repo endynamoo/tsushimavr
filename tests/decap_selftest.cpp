@@ -681,7 +681,8 @@ void TestPalette() {
     // The word.
     {
         Settings g;
-        Check("word: head_gear rigid by default", g.gearRigid);
+        // Bout 357 (2026-12-16 11:31): "the hair bug is back": hidden by default again.
+        Check("word: head_gear hide by default", !g.gearRigid);
         const std::string hide[2] = {"head_gear", "hide"};
         int at = 0;
         Check("word: head_gear hide", ParseWord(hide, 2, &at, &g) && !g.gearRigid && at == 1);
@@ -690,7 +691,9 @@ void TestPalette() {
         Check("word: head_gear rigid", ParseWord(rigid, 2, &at, &g) && g.gearRigid && at == 1);
         char text[1200];
         Describe(Settings{}, text, sizeof(text));
-        Check("word: described", std::strstr(text, "head_gear rigid") != nullptr);
+        Check("word: described", std::strstr(text, "head_gear hide") != nullptr);
+        Describe(g, text, sizeof(text));
+        Check("word: described rigid", std::strstr(text, "head_gear rigid") != nullptr);
     }
     PartSet set;
     set.Add(3);
@@ -719,7 +722,8 @@ void TestPalette() {
     const auto nowhere = [](const char*) -> uint32_t { return 0; };
     uint32_t at[kSiteCount] = {};
     LocateSites(fetch, nowhere, at);
-    Check("sites: at their places", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 && at[3] == 0xAADA10);
+    Check("sites: at their places", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 && at[3] == 0xAADA10 &&
+                                        at[4] == 0x778CD5);
     image[kDrawSite.rva + 5] = 0x00;  // the binder's bytes changed
     const auto moved = [](const char* pattern) -> uint32_t {
         return std::strcmp(pattern, kDrawSite.pattern) == 0 ? 0x123400u : 0u;
@@ -764,10 +768,19 @@ void TestExe(const char* path) {
     const auto nowhere = [](const char*) -> uint32_t { return 0; };
     uint32_t at[kSiteCount] = {};
     LocateSites(fetch, nowhere, at);
-    std::printf("game exe: the palette's size +0x%X, workers +0x%X +0x%X, binder +0x%X\n", at[0], at[1], at[2], at[3]);
+    std::printf("game exe: the palette's size +0x%X, workers +0x%X +0x%X, binder +0x%X, skinning job +0x%X\n", at[0],
+                at[1], at[2], at[3], at[4]);
     if (data.size() != 29413840) return;  // only the pinned build is checked
     Check("exe: every site at its place", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 &&
-                                              at[3] == 0xAADA10);
+                                              at[3] == 0xAADA10 && at[4] == 0x778CD5);
+    // Bout 357: the skinning job's start is the binder's own lookup (+0x9D8770's second caller).
+    const uint8_t* job = fetch(0x778CD0, 5);
+    int32_t jobRel = 0;
+    std::memcpy(&jobRel, job + 1, 4);
+    Check("exe: the skinning job asks +0x9D8770 for the part's start", job[0] == 0xE8 && 0x778CD0 + 5 + jobRel == 0x9D8770);
+    Check("exe: the job's item: binding [+0x10], part [+0x18]", PatternAt(fetch(0x778C0D, 4), "4D 8B 77 10") &&
+                                                                  PatternAt(fetch(0x778CC9, 4), "49 8B 57 18"));
+    Check("exe: the job keeps the start (`mov r14d, eax`)", PatternAt(fetch(0x778CE5, 3), "44 8B F0"));
     // The size's call is +0x5793B0; the binder's is +0x9D8770; the first worker reads his joints
     // at +0x280.
     const uint8_t* size = fetch(kSizeSite.rva, 5);
@@ -871,6 +884,38 @@ void TestSession355() {
     Check("upload: refused with no call", UploadTarget(fetch, fa, fb) == 0 && UploadTarget(fetch, 0, fb) == 0);
 }
 
+// 10. The headset sessions of 2026-12-16 11:18 and 11:31 (bouts 356, 357): the owner's GIF of
+// 11:20:57 showed the cut and no flying head anywhere; at 11:31 "Heads NOT cutting off ... and the
+// hair bug is back".
+void TestSession357() {
+    // The GIF's cut: the camera update's clock was read before the take in the same update, so the
+    // unsigned `now - take` was huge and the head was hidden at once ("his palette was not made in
+    // 500 ms", logged at the take's own millisecond, 11:20:57.103).
+    const uint64_t take = 1000500, now = 1000499;
+    Check("357: a clock read before the take is no time at all", Elapsed(now, take) == 0);
+    Check("357: the old test was fooled", now - take > 500);
+    Check("357: time after the take", Elapsed(take + 600, take) == 600);
+    // The main view: his skinning job moved none of his head's parts (the head stayed on his body
+    // in the view while the shadows flew): hidden instead after 500 ms; a person the job never
+    // skins is judged by the other passes only.
+    Check("357: the job skins him and never moved his head: hidden", MainViewMissed(0, 120, 600, 500));
+    Check("357: not before 500 ms", !MainViewMissed(0, 120, 400, 500));
+    Check("357: the job moved his head: it flies", !MainViewMissed(40, 120, 600, 500));
+    Check("357: the job never saw him: not judged here", !MainViewMissed(0, 0, 600, 500));
+    // The hair: the unmasked Mongols' hair group (10 parts on his skeleton, 18 simulated) is hidden
+    // with the cut by default now; the rest of the head flies.
+    GroupParts hair;
+    for (int k = 0; k < 10; ++k) hair.Add(PartWhy::Ok, 0);
+    for (int k = 0; k < 18; ++k) hair.Add(PartWhy::Gear, 39);
+    GroupParts head;
+    for (int k = 0; k < 19; ++k) head.Add(PartWhy::Ok, 0);
+    const Settings d;
+    Check("357: the hair hidden by default", hair.Fate(d.gearRigid) == GroupFate::Hidden);
+    Check("357: the head flies", head.Fate(d.gearRigid) == GroupFate::Flies);
+    // The redirect is the same for the binder and the job: start + B for his head, B + L for gear.
+    Check("357: the job's draw takes the copy in a frame made bigger", DrawTakesCopy(77, 77, 689 + 120, 650));
+}
+
 int main() {
     TestWords();
     TestLaunch();
@@ -882,6 +927,7 @@ int main() {
     TestCheckAndBlood();
     TestPalette();
     TestSession355();
+    TestSession357();
     TestExe("C:\\Program Files (x86)\\Steam\\steamapps\\common\\Ghost of Tsushima DIRECTOR'S CUT\\GhostOfTsushima.exe");
     std::printf("decap_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
