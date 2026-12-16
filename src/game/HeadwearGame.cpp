@@ -22,6 +22,7 @@
 #include "core/Signatures.h"
 #include "feature/Feature.h"
 #include "game/BodyViewGame.h"
+#include "game/DecapGame.h"  // the flying head's main-view census
 #include "platform/SliceProbe.h"
 
 // Jin's hair, mask and helmet in the view only (Headwear.h has the rules and the static notes).
@@ -356,6 +357,7 @@ void NoteSite(uintptr_t record, uintptr_t listSlot) {
     t_siteBinding = binding;
     t_sitePart = part;
     t_sitePass = pass == Pass::Main ? 1 : pass == Pass::Shadow ? 2 : 3;
+    decap::fragment::NoteSiteRecord(binding, part, t_sitePass);
 }
 
 // A: the record rdi (binding rcx, part r15, mesh r13 loaded from it), the list at [rsp+0x78].

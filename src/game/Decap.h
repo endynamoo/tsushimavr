@@ -1173,6 +1173,56 @@ inline bool MainViewMissed(uint32_t mainMoved, uint64_t sinceFirstCopyMs, uint64
     return mainMoved == 0 && sinceFirstCopyMs > waitMs;
 }
 
+// The main view's census (after bout 359; no cut happened in the 13:27-13:54 sessions, so the next
+// one must settle it): what the main view's records at Headwear's sites A/B were for him in the
+// first 300 ms after the first copy, and which cause that points to.
+struct Census {
+    static constexpr int kMostBindings = 6, kMostKeys = 12;
+    uint32_t ownHead = 0;    // records of his flying binding, a part of his head
+    uint32_t ownBody = 0;    // records of his flying binding, any other part
+    uint32_t other = 0;      // records of another binding of his (owned by him or by his model)
+    uintptr_t bindings[kMostBindings] = {};
+    int bindingCount = 0;
+    uint64_t keys[kMostKeys] = {};  // those records' mesh keys (mesh +0x50), distinct
+    int keyCount = 0;
+    void AddOther(uintptr_t binding, uint64_t key) {
+        ++other;
+        bool seen = false;
+        for (int i = 0; i < bindingCount; ++i) seen = seen || bindings[i] == binding;
+        if (!seen && bindingCount < kMostBindings) bindings[bindingCount++] = binding;
+        seen = key == 0;
+        for (int i = 0; i < keyCount && !seen; ++i) seen = keys[i] == key;
+        if (!seen && keyCount < kMostKeys) keys[keyCount++] = key;
+    }
+};
+
+enum class MainCause : uint8_t { Flies, KeptOnRows, OtherModel, HeadElsewhere, NotSeen };
+// `mainMoved`: his head's main-view binder draws that took the copy.
+inline MainCause CauseOf(const Census& c, uint32_t mainMoved) {
+    if (mainMoved > 0) return MainCause::Flies;
+    if (c.ownHead > 0) return MainCause::KeptOnRows;
+    if (c.other > 0) return MainCause::OtherModel;
+    if (c.ownBody > 0) return MainCause::HeadElsewhere;
+    return MainCause::NotSeen;
+}
+inline const char* CauseName(MainCause c) {
+    switch (c) {
+        case MainCause::Flies: return "the main view draws the flying copy";
+        case MainCause::KeptOnRows:
+            return "his head's main-view records reach the sites but the binder left them on his rows (a frame "
+                   "not made bigger, or a refusal)";
+        case MainCause::OtherModel:
+            return "the main view draws him through ANOTHER MODEL of his (a binding owned by him or his model, "
+                   "not [person+0x2E8]): the copy must be built for it";
+        case MainCause::HeadElsewhere:
+            return "the main view draws his body at the sites but none of his head's parts (his head drawn by "
+                   "another path)";
+        case MainCause::NotSeen:
+            return "no main-view record of his at the sites (not in view, or the sites not watched)";
+    }
+    return "?";
+}
+
 // Whether `code` (at least the pattern's length) matches `pattern` ("?? " any byte).
 inline bool PatternAt(const uint8_t* code, const char* pattern) {
     if (!code) return false;
