@@ -730,6 +730,55 @@ inline bool ChildPose(const ArrowFrame& f, const ArrowChildren& c, int k, int n,
     return true;
 }
 
+// The step from the game's arrow (its frame `f`) to extra `k`, in the extra's own space (its pose
+// `pose`'s x, y, z): ChildPose's step sideways and across (its turn, arrow_child_angle, left aside:
+// about parallel). A point of the extra less this is the same point of the game's arrow: the copy
+// of its look (render/GadgetMeshData.h Placed::copy, render/GadgetShade.h CopyTrust).
+inline bool ChildToGame(const ArrowFrame& f, const ArrowChildren& c, int k, int n, const Pose& pose, float out[3]) {
+    if (k < 0 || k >= 3 || n < 2 || k > n - 2) return false;
+    const int step = ChildStep(k, n);
+    float local[3] = {c.shift, static_cast<float>(step) * c.spread, 0.0f};
+    if (c.custom[k]) std::memcpy(local, c.offset[k], sizeof(local));
+    float away[3];
+    for (int i = 0; i < 3; ++i) away[i] = f.side[i] * local[1] + f.third[i] * local[2];
+    out[0] = Dot(away, pose.x);
+    out[1] = Dot(away, pose.y);
+    out[2] = Dot(away, pose.z);
+    return std::isfinite(out[0] + out[1] + out[2]);
+}
+
+// The extra arrows' look (multi_hold.txt, read live with the children's words; the owner,
+// 2026-12-16 ~15:10: "the shading should match more"):
+//   arrow_match <0..1>       the share of each pixel's look taken from the game's arrow beside it
+//                            where alike (render/GadgetShade.h CopyTrust); 0: the mod's own shading
+//   arrow_tint <r> <g> <b>   times their colour (each 0.2..3)
+//   arrow_brightness <x>     times their brightness (0.2..3)
+struct ArrowLookTrim {
+    float match = 0.9f;
+    float tint[3] = {1.0f, 1.0f, 1.0f};
+    float brightness = 1.0f;
+};
+
+inline ArrowLookTrim ParseArrowLook(const char* text) {
+    ArrowLookTrim t;
+    float v = 0.0f;
+    if (kunai::WordValue(text, "arrow_match", &v) && v >= 0.0f && v <= 1.0f) t.match = v;
+    if (kunai::WordValue(text, "arrow_brightness", &v) && v >= 0.2f && v <= 3.0f) t.brightness = v;
+    float rgb[3] = {};
+    if (WordNumbers(text, "arrow_tint", rgb, 3, nullptr) == 3) {
+        bool sane = true;
+        for (float x : rgb) sane = sane && x >= 0.2f && x <= 3.0f;
+        if (sane) std::memcpy(t.tint, rgb, sizeof(rgb));
+    }
+    return t;
+}
+
+inline bool operator==(const ArrowLookTrim& a, const ArrowLookTrim& b) {
+    return a.match == b.match && a.brightness == b.brightness && a.tint[0] == b.tint[0] && a.tint[1] == b.tint[1] &&
+           a.tint[2] == b.tint[2];
+}
+inline bool operator!=(const ArrowLookTrim& a, const ArrowLookTrim& b) { return !(a == b); }
+
 // The line of arrow `i` of the n loosed together (the game's own is CenterIndex(n)), from the aim's
 // `v`: level (`plane` null), FanOffset's level fan about `up`; or in the drawn children's plane
 // (`plane` their frame's third, unit), turned (i - centre) x `deg` about it, so the one drawn at

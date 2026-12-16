@@ -19605,6 +19605,7 @@ KunaiFlight g_kunaiFlights[kMostFlights];
 std::mutex g_multiHoldMutex;
 multihold::Config g_multiHold;
 multihold::ArrowChildren g_arrowChildren;  // the extra arrows as the game arrow's children
+multihold::ArrowLookTrim g_arrowLook;      // and their look (arrow_match, arrow_tint, arrow_brightness)
 // The extra arrows placed as children of the game's own arrow (PublishArrowChildren, the pose
 // thread after NockArrow): their meshes in the world, the game arrow's frame in the world (for the
 // shot's fan in the drawn plane), and the arrow's length axis in its joint (NockArrow learns it).
@@ -23688,10 +23689,12 @@ void PublishArrowChildren(uintptr_t job, uintptr_t joints, uint32_t count) {
     const uint64_t now = GetTickCount64();
     multihold::Config multi;
     multihold::ArrowChildren cfg;
+    multihold::ArrowLookTrim look;
     {
         std::lock_guard lock(g_multiHoldMutex);
         multi = g_multiHold;
         cfg = g_arrowChildren;
+        look = g_arrowLook;
     }
     multihold::Kind kind = multihold::Kind::None;
     const int held = xr::MultiHeld(1, &kind);
@@ -23756,6 +23759,16 @@ void PublishArrowChildren(uintptr_t job, uintptr_t joints, uint32_t count) {
         poses[posesMade++] = pose;
         placed[made] = SlotMesh(gadgetmesh::kArrowHeld, pose, root);
         handdepth::HoldIn(&placed[made], handdepth::kPinchCm);
+        // Their look (MultiHold.h ArrowLookTrim): the trims over it (the projection's 0.9
+        // brightness undone, so a copied pixel is the game's own), and nocked beside the game's
+        // arrow, its look copied from the same point of that arrow where alike (arrow_match, by
+        // how far into its place beside it: GadgetShade.h CopyTrust).
+        for (int ch = 0; ch < 3; ++ch) placed[made].tint[ch] = look.tint[ch] * look.brightness / 0.9f;
+        float toGame[3];
+        if (frameOk && t > 0.0f && multihold::ChildToGame(frame, cfg, k, held, pose, toGame)) {
+            std::memcpy(placed[made].copy, toGame, sizeof(toGame));
+            placed[made].copy[3] = look.match * t;
+        }
         ++made;
     }
     // arrow_child_debug: a small gizmo at the game arrow's joint, its along, side and third (short
@@ -29987,11 +30000,16 @@ void ControlThread() {
                     was = g_kunaiConfig;
                     g_kunaiConfig = kc;
                 }
+                // kunai_model: the mod's own kunai (the default) or the models file's.
+                gadgetmesh::UseOwnKunai(kc.ownModel);
                 static bool kunaiSaid = false;
                 if (!kunaiSaid || was.assist != kc.assist || was.most != kc.most || was.speed != kc.speed ||
                     was.rangeCm != kc.rangeCm || was.coneDeg != kc.coneDeg ||
-                    was.recoverCm != kc.recoverCm || was.handCm != kc.handCm) {
+                    was.recoverCm != kc.recoverCm || was.handCm != kc.handCm || was.ownModel != kc.ownModel) {
                     kunaiSaid = true;
+                    Log("kunai: drawn with %s (kunai_model %s)",
+                        kc.ownModel ? "the mod's own model, forged steel" : "the models file's model where it has one",
+                        kc.ownModel ? "own" : "game");
                     Log("kunai: every let-go releases one (thrown at the throw speed or more, else dropped "
                         "to the ground); a throw arcs into the nearest living enemy within %.0f m and %.0f "
                         "deg of its line (kunai_assist %.2f: 1 always ends in him, 0 the plain throw), at "
@@ -30107,6 +30125,21 @@ void ControlThread() {
                 std::lock_guard lock(g_multiHoldMutex);
                 childrenWas = g_arrowChildren;
                 g_arrowChildren = children;
+            }
+            const multihold::ArrowLookTrim look = multihold::ParseArrowLook(text.c_str());
+            multihold::ArrowLookTrim lookWas;
+            {
+                std::lock_guard lock(g_multiHoldMutex);
+                lookWas = g_arrowLook;
+                g_arrowLook = look;
+            }
+            static bool lookSaid = false;
+            if (!lookSaid || look != lookWas) {
+                lookSaid = true;
+                Log("multi-hold: the extra arrows' look: arrow_match %.2f (nocked, each pixel takes the look of the "
+                    "same point of the game's arrow beside it where alike; 0 the mod's own shading), arrow_tint "
+                    "(%.2f, %.2f, %.2f), arrow_brightness %.2f",
+                    look.match, look.tint[0], look.tint[1], look.tint[2], look.brightness);
             }
             static bool childrenSaid = false;
             if (!childrenSaid || children != childrenWas) {

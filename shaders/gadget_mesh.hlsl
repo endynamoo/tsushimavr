@@ -38,6 +38,10 @@ cbuffer Constants : register(b0) {
     float4 fist;   // xyz: the fist that holds the shape (its space); w: its radius, 0 not held
     float4 moved;  // xy: the game's depth is read this many target pixels back (a made frame's
                    // pixel is where the newer image had it plus this); zw: 0
+    float4 copy;   // xyz: the step from the game's shape beside it to this one (the extra arrows
+                   // beside the game's nocked one; a point less this is the same point of the
+                   // game's), the mesh's space; w: the share of its look taken from there where
+                   // alike (GadgetShade.h CopyTrust), 0 none
 };
 
 // Its bytes as stored, sRGB-encoded as the vertices' colours and the image are; mip mapped,
@@ -277,7 +281,27 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float lobe = lerp(pow(nDotH, shininess), brushed, 0.5 * metal);
     float3 highlight = F * ((shininess + 8.0) / 8.0 * lobe) * Esun * sun.rgb * (share * 2.2 * nDotL * shadow);
     float3 reflected = Fseen * seen * occlusion;
-    float3 linearLit = (diffuse + highlight + reflected) * tint.rgb;
+    float3 ours = diffuse + highlight + reflected;
+    // The game's own shape beside it (multi_hold.txt arrow_match): the same point of it, as the
+    // image shows it, lit by the game itself. Taken where it is alike (CopyTrust: about the same
+    // hue as ours there, a dark one whatever its hue, and within 16 times as bright or dark), else
+    // ours: a read that misses the game's arrow (the sky past its edge, the grass) changes nothing.
+    float4 twin = float4(i.local - copy.xyz, 1.0);
+    float twinW = max(dot(row3, twin), 1e-3);
+    float originW = max(row3.w, 1e-3);
+    float2 twinAt = float2(0.5 + 0.5 * dot(row0, twin) / twinW, 0.5 - 0.5 * dot(row1, twin) / twinW) +
+                    (spot.xy - float2(0.5 + 0.5 * row0.w / originW, 0.5 - 0.5 * row1.w / originW));
+    float3 twinSeen = SceneAt(twinAt * size, last);
+    float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+    float twinLuma = dot(twinSeen, lumaW);
+    float oursLuma = dot(ours, lumaW);
+    float apart = abs(log2((twinLuma + 0.003) / (oursLuma + 0.003)));
+    float3 twinHue = twinSeen / (twinSeen.r + twinSeen.g + twinSeen.b + 1e-4);
+    float3 oursHue = ours / (ours.r + ours.g + ours.b + 1e-4);
+    float hueMatters = smoothstep(0.002, 0.02, min(twinLuma, oursLuma));
+    float trust = (1.0 - smoothstep(4.0, 6.0, apart)) *
+                  (1.0 - hueMatters * smoothstep(0.08, 0.2, length(twinHue - oursHue)));
+    float3 linearLit = lerp(ours, twinSeen, saturate(copy.w) * trust) * tint.rgb;
     float3 scene = sqrt(saturate(linearLit));
 
     // The game's surface at this pixel: a mesh behind it by more than depth.w is not shown
