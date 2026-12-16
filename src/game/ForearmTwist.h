@@ -280,4 +280,127 @@ inline bool Apply(float* joints, uint32_t count, int side, const Settings& setti
     return true;
 }
 
+// ---------------------------------------------------------------------------------------
+// The forearm's own top, for what is worn on it (fix/forearm-kunai-twist, 2026-12-16).
+//
+// The owner, 2026-12-16 (headset): "When I mentioned the kunai math I meant for when it rotates
+// around my wrist BEFORE I pick it up - I have to guess where it's going to go." The kunai on the
+// left forearm (TorsoGadgets.h kPlaces, Anchor::Wrist) took its roll from the back of the HAND (the
+// controller's full roll), while the skin it lies on rolls only by the forearm joints' share: the
+// IK's forearm block keeps the elbow hinge's roll and Apply above gives the chain joints 10% + 25,
+// 50, 75% of the rest. At the kunai's middle (9 cm up from the wrist, 63% along) the skin turns by
+// about two thirds of the hand's roll, so the kunai drifted round the arm by the other third
+// (bout 360's log: a left twist of -79 deg as the right hand took it, -179 for minutes in
+// bout 362: 25 to 60 deg off the skin, 3 to 7 cm round a 6.5 cm radius).
+//
+// So a thing worn on a forearm takes its top from the posed skeleton: the back of the skinned
+// forearm joints at its place along the arm, the very frame the sleeve and the skin follow,
+// whatever turns them (this file's split, or the game's own animation when the twist is not run).
+
+// Where a worn thing's middle is, from the wrist toward the elbow (cm): the kunai pair's middle
+// (TorsoGadgets.h kPlaces), the map scroll's (MapScroll.h kPlace) within a cm.
+inline constexpr float kWornFromWristCm = 9.0f;
+
+// The back of a joint (the direction the back of the hand faces when the hand is not twisted):
+// the left side's -Y, the right side's +Y (NativeArms.h: palm +Y left, -Y right; the bind pose's
+// forearm joints have the hand's orientation, so at no twist both backs agree).
+inline void BackOf(const float* m, int side, float out[3]) {
+    const float s = side == 0 ? -1.0f : 1.0f;
+    for (int i = 0; i < 3; ++i) {
+        out[i] = s * m[4 + i];
+    }
+}
+
+// `v` made perpendicular to the unit `axis`, unit. False if it lies along it.
+inline bool Across(const float v[3], const float axis[3], float out[3]) {
+    const float along = nativearms::Dot(v, axis);
+    for (int i = 0; i < 3; ++i) {
+        out[i] = v[i] - axis[i] * along;
+    }
+    return nativearms::Normalize(out);
+}
+
+// The signed angle (radians) from `from` to `to` about the unit `axis` (right-handed), both seen
+// across it. 0 when either lies along it.
+inline float RollBetween(const float from[3], const float to[3], const float axis[3]) {
+    float a[3], b[3], c[3];
+    if (!Across(from, axis, a) || !Across(to, axis, b)) {
+        return 0.0f;
+    }
+    nativearms::Cross(a, b, c);
+    return std::atan2(nativearms::Dot(c, axis), nativearms::Dot(a, b));
+}
+
+// The forearm's skinned joints from the elbow to the hand, with their places along it.
+inline void SurfaceJoints(int side, uint32_t joints[5], float along[5]) {
+    const nativearms::ArmJoints& arm = nativearms::kArms[side];
+    const TwistJoints& tj = kTwist[side];
+    const uint32_t j[5] = {arm.forearm, tj.foreChain[0], tj.foreChain[1], tj.foreChain[2], arm.hand};
+    const float a[5] = {0.0f, kAlong[0], kAlong[1], kAlong[2], 1.0f};
+    for (int k = 0; k < 5; ++k) {
+        joints[k] = j[k];
+        along[k] = a[k];
+    }
+}
+
+// The top of the forearm's skin at `along` (0 the elbow, 1 the wrist), unit and across the
+// elbow-to-wrist line, from the posed skeleton: the two skinned joints around it, their backs
+// blended by place (as the skin's weights blend them). False when the skeleton is not usable.
+inline bool SurfaceBack(const float* joints, uint32_t count, int side, float along, float out[3]) {
+    if (side < 0 || side > 1 || !joints) {
+        return false;
+    }
+    const nativearms::ArmJoints& arm = nativearms::kArms[side];
+    if (count <= arm.last || !std::isfinite(along)) {
+        return false;
+    }
+    const float* fore = joints + arm.forearm * 16;
+    const float* hand = joints + arm.hand * 16;
+    float axis[3];
+    for (int i = 0; i < 3; ++i) {
+        axis[i] = hand[12 + i] - fore[12 + i];
+    }
+    if (!nativearms::Normalize(axis)) {
+        return false;
+    }
+    uint32_t j[5];
+    float a[5];
+    SurfaceJoints(side, j, a);
+    along = along < 0.0f ? 0.0f : (along > 1.0f ? 1.0f : along);
+    int k = 0;
+    while (k < 3 && along > a[k + 1]) {
+        ++k;
+    }
+    const float t = (along - a[k]) / (a[k + 1] - a[k]);
+    float b0[3], b1[3], raw0[3], raw1[3];
+    BackOf(joints + j[k] * 16, side, raw0);
+    BackOf(joints + j[k + 1] * 16, side, raw1);
+    if (!Across(raw0, axis, b0) || !Across(raw1, axis, b1)) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        out[i] = b0[i] * (1.0f - t) + b1[i] * t;
+    }
+    // Two backs half a turn apart blend to nothing: the nearer one then.
+    if (!nativearms::Normalize(out)) {
+        std::memcpy(out, t < 0.5f ? b0 : b1, 3 * sizeof(float));
+    }
+    return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
+// SurfaceBack at a worn thing's middle, `fromWrist` cm up from the wrist on this arm.
+inline bool WornBack(const float* joints, uint32_t count, int side, float fromWrist, float out[3]) {
+    if (side < 0 || side > 1 || !joints || count <= nativearms::kArms[side].last) {
+        return false;
+    }
+    const float* fore = joints + nativearms::kArms[side].forearm * 16;
+    const float* hand = joints + nativearms::kArms[side].hand * 16;
+    const float d[3] = {hand[12] - fore[12], hand[13] - fore[13], hand[14] - fore[14]};
+    const float length = std::sqrt(nativearms::Dot(d, d));
+    if (!(length > 1.0f) || !std::isfinite(length)) {
+        return false;
+    }
+    return SurfaceBack(joints, count, side, 1.0f - fromWrist / length, out);
+}
+
 }  // namespace tsv::forearmtwist
