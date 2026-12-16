@@ -24641,7 +24641,17 @@ void OnGrassTiles(SafetyHookContext& ctx) {
         end - ctx.r14 < 0x48ull * 1000000ull) {
         g_grassTiles.fetch_add((end - ctx.r14) / 0x48, std::memory_order_relaxed);
     }
-    foliage::TileRules(ctx.xmm15.f32, ctx.xmm13.f32[0], FoliageLatched());
+    // The view's unclamped LOD scale: the pass took it as [[r13] + 0x6E8] + 0x688 (+0x7987D1,
+    // +0x7987E5, +0x806160) and clamped it to 2 (FoliageLayers.h GrassBase).
+    float raw = NAN;
+    {
+        uintptr_t owner = 0, view = 0;
+        if (!ReadPointer(static_cast<uintptr_t>(ctx.r13), &owner) || !owner ||
+            !ReadPointer(owner + 0x6E8, &view) || !view || !ReadFloats(view + 0x688, &raw, 1)) {
+            raw = NAN;
+        }
+    }
+    foliage::TileRules(ctx.xmm15.f32, ctx.xmm13.f32[0], FoliageLatched(), raw);
     if (g_rideCensusOn.load(std::memory_order_relaxed) && end) {
         const uint64_t tick = GetTickCount64();
         uint64_t last = g_rideCensusTick.load(std::memory_order_relaxed);
@@ -24818,13 +24828,14 @@ void OnGrassDraw(SafetyHookContext& ctx) {
     g_grassDrawCalls.fetch_add(1, std::memory_order_relaxed);
     const foliage::Latched l = FoliageLatched();
     float tanV = 0.0f;
+    float raw = NAN;  // the view's unclamped LOD scale (FoliageLayers.h GrassBase)
     uintptr_t view = 0;
-    if (l.align && ReadPointer(static_cast<uintptr_t>(ctx.rbp) - 0x60, &view) && view &&
-        !ReadFloats(view + 0x684, &tanV, 1)) {
-        tanV = 0.0f;
+    if (ReadPointer(static_cast<uintptr_t>(ctx.rbp) - 0x60, &view) && view) {
+        if (!l.align || !ReadFloats(view + 0x684, &tanV, 1)) tanV = 0.0f;
+        if (!ReadFloats(view + 0x688, &raw, 1)) raw = NAN;
     }
     foliage::DrawRanges(ctx.xmm14.f32[0], ctx.xmm13.f32[0], ctx.xmm12.f32[0], ctx.xmm11.f32[0],
-                        ctx.xmm9.f32[0], tanV, l);
+                        ctx.xmm9.f32[0], tanV, l, raw);
 }
 
 bool WriteFloat(uintptr_t address, float value) {
@@ -26555,6 +26566,10 @@ void RideProbe(bool on, float speed, bool tune) {
         static_cast<unsigned long long>(count));
 }
 
+// Whether native stereo's profile (StereoProfile.h) is in force now: its pairs run and it is
+// not off.
+bool ProfileInForce() { return stereoprofile::InForce(); }
+
 // The native stereo profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile; its row reads
 // stereo_profile.txt): while native stereo's pairs run, its layers and sun shadow distance replace
 // foliage.txt's and shadow_distance.txt's.
@@ -26750,8 +26765,20 @@ void ControlThread() {
                     meter.Reset();
                 }
                 const bool was = rideTune;
+                // Not while native stereo's profile is in force (stereo_profile.txt): its lod
+                // and layers are one set of distances for walking and riding alike. The tune
+                // on top (bushes x1.5 at 4 m/s) moved every mesh band out by half and back
+                // at each change of pace (2026-12-16, "conflicting radii").
+                const bool profile = ProfileInForce();
                 rideTune = gate.Update(mounted, speed, settings.rideSpeed, real) && settings.ride &&
-                           !settings.off;
+                           !settings.off && !profile;
+                static bool lastProfile = false;
+                if (profile != lastProfile) {
+                    lastProfile = profile;
+                    Log("foliage: ride: %s", profile ? "the riding distances held off: native "
+                        "stereo's profile is in force (one set of distances, walking or riding)"
+                        : "the riding distances as foliage.txt says (the profile not in force)");
+                }
                 if (rideTune != was) {
                     Log("foliage: ride: %s at %.1f m/s (ride_speed %.1f): far x%.2f, bushes x%.2f, "
                         "shadows x%.2f %s",

@@ -408,29 +408,59 @@ inline float AlignFactor(float tanV, float s, float boost) {
     return a < 0.25f ? 0.25f : (a > 8.0f ? 8.0f : a);
 }
 
-// The tile hook (GrassDetail.h kTileOffset): `lanes` is xmm15 (s, in all four lanes), `limit`
-// xmm13's first lane (1250^2). The far end becomes s * far / bushes, the ring s * grass /
-// bushes. Values that are not the expected ones are left alone; returns whether it changed them.
-inline bool TileRules(float lanes[4], float& limit, const Latched& l) {
+// The game clamps the view's LOD scale to 0..2 for the grass (min/max at +0x79882C in the tile
+// pass and +0x79A09C in the draw pass [static]). Under native stereo our lod_scale= makes the
+// view's +0x688 4..9, so the grass sees 2 whatever the bushes layer is: the bushes' share is
+// already gone. Taking it out of the clamped 2 again (as the rules did before 2026-12-16) drew
+// the grass in whenever bushes rose: riding (bushes 1.5 -> 2.25) pulled the detail ring from
+// 66.7 to 44.4 m, the flower range with it and the far end from 420 to 372 m, rows of tiles
+// going at once (the owner's "distinct patches of grass not rendering", 2026-12-16 10:16).
+//
+// GrassBase: the scale the grass's rules use, without the bushes' share: min(raw / boost, 2),
+// `raw` the view's unclamped +0x688 when it agrees with `clamped` (the register the game
+// clamped); otherwise (raw not read, NAN, or another view) clamped / boost as before.
+inline constexpr float kGrassClamp = 2.0f;
+
+inline float ValidBoost(float bushes) {
+    return InRange(bushes, kLeast[kBushes], kMost[kBushes]) ? bushes : 1.0f;
+}
+
+inline float GrassBase(float clamped, float raw, float boost) {
+    const float b = ValidBoost(boost);
+    if (raw > 0.0f && raw < 1.0e6f) {
+        const float c = raw > kGrassClamp ? kGrassClamp : raw;
+        if (std::fabs(c - clamped) <= 1.0e-3f * (clamped > 1.0f ? clamped : 1.0f)) {
+            const float base = raw / b;
+            return base > kGrassClamp ? kGrassClamp : base;
+        }
+    }
+    return clamped / b;
+}
+
+// The tile hook (GrassDetail.h kTileOffset): `lanes` is xmm15 (s, clamped by the game to 0..2,
+// in all four lanes), `limit` xmm13's first lane (1250^2), `raw` the view's unclamped +0x688 (NAN
+// if not read). The far end becomes base * far, the ring base * grass (base: GrassBase). Values
+// that are not the expected ones are left alone; returns whether it changed them.
+inline bool TileRules(float lanes[4], float& limit, const Latched& l, float raw = NAN) {
     if (limit != grass::kTileLimit || !(lanes[0] >= 0.0f && lanes[0] <= 2.0f)) return false;
     const float grass = grass::ValidScale(l.grass);
-    const float boost = InRange(l.bushes, kLeast[kBushes], kMost[kBushes]) ? l.bushes : 1.0f;
     const float farS = InRange(l.farScale, kLeast[kFar], kMost[kFar]) ? l.farScale : 1.0f;
-    const float m = farS / boost;
-    for (int i = 0; i < 4; ++i) lanes[i] *= m;
-    limit = grass::kTileLimit * grass * grass / (farS * farS);  // ring: s * grass / boost
+    const float base = GrassBase(lanes[0], raw, l.bushes);
+    for (int i = 0; i < 4; ++i) lanes[i] = base * farS;
+    limit = grass::kTileLimit * grass * grass / (farS * farS);  // ring: base * grass
     return true;
 }
 
 inline float ValidEdge(float edge) { return InRange(edge, kLeastEdge, 1.0f) ? edge : 1.0f; }
 
 // The draw hook: the morph ramp (1000..1250) and the second range (500..2500). `s` is xmm9's
-// first lane, `tanV` the view's (+0x684), or 0 when it could not be read. Each range is left
-// alone when its values are not the expected ones.
+// first lane (clamped by the game to 0..2), `tanV` the view's (+0x684), or 0 when it could not be
+// read, `raw` the view's unclamped +0x688 (NAN if not read). Each range is left alone when its
+// values are not the expected ones.
 inline void DrawRanges(float& fadeStart, float& fadeEnd, float& secondStart, float& secondEnd,
-                       float s, float tanV, const Latched& l) {
-    const float boost = InRange(l.bushes, kLeast[kBushes], kMost[kBushes]) ? l.bushes : 1.0f;
-    const float a = l.align ? AlignFactor(tanV, s, boost) : 1.0f;
+                       float s, float tanV, const Latched& l, float raw = NAN) {
+    const float base = GrassBase(s, raw, l.bushes);
+    const float a = l.align ? AlignFactor(tanV, base, 1.0f) : 1.0f;
     if (fadeStart == grass::kFadeStart && fadeEnd == grass::kFadeEnd) {
         const float k = grass::ValidScale(l.grass) * a * ValidEdge(l.edge);
         fadeStart *= k;
@@ -452,6 +482,7 @@ struct Distances {
     float gameRing = 0, gameMorph = 0, gameSecond = 0, gameFar = 0;  // the game's own
 };
 
+// `s` is the view's unclamped +0x688 (the game clamps it to 0..2 for the grass).
 inline Distances Measure(float s, float tanV, const Latched& l) {
     Distances d;
     const float sc = s < 0.0f ? 0.0f : (s > 2.0f ? 2.0f : s);
@@ -460,9 +491,8 @@ inline Distances Measure(float s, float tanV, const Latched& l) {
     d.gameFar = kFarEnd * sc / 100.0f;
     d.gameMorph = grass::kFadeEnd / shader / 100.0f;
     d.gameSecond = kSecondEnd / shader / 100.0f;
-    const float boost = InRange(l.bushes, kLeast[kBushes], kMost[kBushes]) ? l.bushes : 1.0f;
-    const float base = sc / boost;  // s without the bushes' share
-    const float a = l.align ? AlignFactor(tanV, s, boost) : 1.0f;
+    const float base = GrassBase(sc, s, l.bushes);  // s without the bushes' share, clamped
+    const float a = l.align ? AlignFactor(tanV, base, 1.0f) : 1.0f;
     const float grass = grass::ValidScale(l.grass);
     const float flowers = InRange(l.flowers, kLeast[kFlowers], kMost[kFlowers]) ? l.flowers : 1.0f;
     const float farS = InRange(l.farScale, kLeast[kFar], kMost[kFar]) ? l.farScale : 1.0f;

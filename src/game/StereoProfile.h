@@ -60,22 +60,28 @@ inline constexpr float kNearMost = 6.0f;
 struct Settings {
     bool file = false;    // stereo_profile.txt is there
     bool on = true;       // `off`: native stereo uses the same files as alternate eyes
-    // foliage.txt's layers (FoliageLayers.h ranges), while native stereo runs.
-    // Since 2026-12-14 the same as alternate eyes for grass and flowers (the owner's
-    // headset-tested set, "bake it in"); shadows stay 1: 2x made the tree-top shadows flicker.
-    float grass = 4.0f;   // the detailed blades' ring (alternate eyes: 4)
-    float flowers = 2.0f; // the second shader range (alternate eyes: 6); 2 under native stereo: 6 made the flower shadows flicker (owner, 2026-12-14)
-    float farLayer = 1.5f;    // the grass's far end (as alternate eyes)
-    float bushes = 1.5f;  // every mesh's LOD (as alternate eyes)
+    // foliage.txt's layers (FoliageLayers.h ranges), while native stereo runs. Since 2026-12-16
+    // one set of distances (docs/NATIVE-STEREO.md "One set of radii"): under native stereo the
+    // view's LOD scale is lod x the game's (4..9), which the game clamps to 2 for the grass, so the
+    // grass's distances are 25 m x grass (the detailed ring and its morph), 50 m x flowers (the
+    // second range's end) and 420 m x far (the far end), whatever the bushes. These keep the
+    // owner's tested 2026-12-14 distances (66.7 m, 66.7 m, 420 m), which the old rule made from
+    // grass 4, flowers 2, far 1.5 by taking bushes 1.5 out of the clamped 2.
+    float grass = 2.7f;    // the detailed blades' ring: 67.5 m
+    float flowers = 1.35f; // the second shader range's end: 67.5 m, with the ring (6 flickered, 2026-12-14)
+    float farLayer = 1.0f; // the grass's far end: 420 m
+    float bushes = 1.5f;   // every mesh's LOD (as alternate eyes)
     // shadows 1 (ns-popin, 2026-12-14 14:22): with `shadows 2` the owner saw the tree tops'
     // shadow shapes on the ground flicker; `shadows 1` ended it ("clear now, looks great").
     float shadows = 1.0f; // the sun's shadow distance, times the game's (alternate eyes: 2)
-    // The sun's near cascades, times the flat game's (kNearGame: as is). The game's by default
-    // since 2026-12-14: with `near 3.75` the owner saw the left eye's soft tree shadows flicker
-    // every few seconds while walking, gone with `near game` (fix/ns-canopy-light); the scaled
-    // splits stay a word to try until the fit's stabilisation is made to follow them.
-    float nearShadows = kNearGame;
-    float lod = 3.0f;     // native_stereo.txt's lod_scale= when that file does not say
+    // The sun's near cascades, times the flat game's (kNearGame: as is). `near 1` since
+    // 2026-12-16: the flat game's 9.1 m and 30 m, the splits the game is made for. The headset's
+    // own (near game) are 4.3 m and 14.1 m: the sharp-to-blurry line 4 m and 14 m away, and the
+    // last cascade (14 to 200 m) 14 times the second's size ("a sharp transition of sharp shadows
+    // right into blurry shadows"). `near 3.75` once made the left eye's soft tree shadows flicker
+    // (2026-12-14 13:57, before the sun was pinned); `near game` stays the word to go back.
+    float nearShadows = 1.0f;
+    float lod = 6.0f;     // native_stereo.txt's lod_scale= when that file does not say (the owner's 2026-12-16)
 };
 
 inline bool Within(float v, float least, float most) { return v >= least && v <= most; }
@@ -99,7 +105,8 @@ inline bool Number(const std::string& w, float* out) {
 // stereo_profile.txt: words on any lines, `word value` or `word=value`, '#' comments, any case,
 // the last wins. A value out of range leaves the default.
 //   off | on
-//   grass <1..4>  flowers <1..8>  far <0.5..3>  bushes <0.5..3>   (foliage.txt's layers)
+//   grass <1..4>  flowers <1..8>  far <0.5..3>  bushes <0.5..3>   (foliage.txt's layers;
+//                 under native stereo 25 m x grass, 50 m x flowers, 420 m x far)
 //   shadows <0.5..4>              the sun's shadow distance (shadow_distance.txt's number)
 //   near <0.25..6> | near game    the sun's near cascades, times the flat game's
 //   lod <0.5..8>                  lod_scale= when native_stereo.txt has none (8 since 2026-12-15)

@@ -299,11 +299,13 @@ inline const std::vector<Default>& All() {
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
         // Native stereo's own profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): used
         // only while native stereo's pairs run; alternate eyes keep foliage.txt's and
-        // shadow_distance.txt's. The values are the defaults, written out to be edited live: the
-        // set the owner tested in the headset on 2026-12-14 ("looks good", "bake it in"), with
-        // shadows 1: 2x sun shadows made the tree-top shadow shapes flicker (the owner, 14:22).
+        // shadow_distance.txt's. The values are the defaults, written out to be edited live: one
+        // set of distances (2026-12-16, docs/NATIVE-STEREO.md "One set of radii"): the grass's
+        // ring and flowers at 67.5 m and its far end at 420 m (the owner's tested 2026-12-14
+        // distances, in the words' new meaning), the flat game's sun cascades (near 1), lod 6
+        // (the owner's), shadows 1 (2x made the tree-top shadow shapes flicker, 2026-12-14).
         {L"stereo_profile.txt",
-         "grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
+         "grass 2.7\nflowers 1.35\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 6\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%"); 2026-12-15:
