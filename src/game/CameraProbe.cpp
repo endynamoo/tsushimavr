@@ -183,6 +183,7 @@
 #include "game/InfiniteArrows.h"
 #include "game/QuiverMesh.h"
 #include "game/QuiverPlace.h"
+#include "game/BowPlace.h"  // fix/bow-visible-spot: the bow sits where it is taken
 #include "game/MapScroll.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/NoGlintsGame.h"
@@ -1088,6 +1089,19 @@ bool QuiverHandle(float at[3], float axis[3]) {
     }
     std::memcpy(at, g.quiverAt, 3 * sizeof(float));
     if (axis) std::memcpy(axis, g.quiverAxis, 3 * sizeof(float));
+    return true;
+}
+
+// The bow's grab handle over the left shoulder (his model space): its grip as it sits there
+// (BowPlace.h; else BowGrips.h kBowSpot), as MeasureBowReach measured it within the last 200 ms.
+// For the back slot's neighbours.
+bool BowHandle(float at[3]) {
+    std::lock_guard lock(g_grabSysMutex);
+    const GrabPlacesSeen& g = g_grabPlaces;
+    if (!g.bow || g.bowTick == 0 || GetTickCount64() - g.bowTick > 200) {
+        return false;
+    }
+    std::memcpy(at, g.bowAt, 3 * sizeof(float));
     return true;
 }
 
@@ -12019,8 +12033,10 @@ void DriveBackSlot(const torsogadgets::Body& body, const float grips[2][3], cons
             backslot::Rival rivals[backslot::kMostRivals];
             float quiverAt[3];  // the quiver's handle as measured (its mouth across the lower back)
             const bool quiverSeen = QuiverHandle(quiverAt, nullptr);
+            float bowAt[3];  // the bow's grip as it sits over the left shoulder (BowPlace.h)
+            const bool bowSeen = BowHandle(bowAt);
             const int n = backslot::Rivals(body, grips[side], bg.quiver, bg.bowReach, bg.quiverReach, rivals,
-                                           quiverSeen ? quiverAt : nullptr);
+                                           quiverSeen ? quiverAt : nullptr, bowSeen ? bowAt : nullptr);
             if (const backslot::Rival* y = backslot::Yields(seen.cm[side], rivals, n)) {
                 Log("back slot: the %s grip pressed at the slot (%.0f cm) but nearer the %s (%.0f cm, its reach %.0f): "
                     "left to it, %s stays",
@@ -17820,6 +17836,15 @@ quiverplace::Settings QuiverPlaceSettings() {
     return g_quiverPlace;
 }
 
+// back_slot.txt's bow_* words (BowPlace.h): the game's bow over the left shoulder, where the left
+// grip takes it. The control thread's reading; g_quiverMutex.
+bowplace::Settings g_bowPlace;
+
+bowplace::Settings BowPlaceSettings() {
+    std::lock_guard lock(g_quiverMutex);
+    return g_bowPlace;
+}
+
 // A carried thing's local place: +0x100 scale, +0x110 turn (a quaternion, x y z w), +0x120
 // position (QuiverMesh.h, QuiverPlace.h), the w after it left alone.
 constexpr uintptr_t kThingTurn = 0x110;
@@ -18210,6 +18235,277 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
     }
 }
 
+// What MoveBow placed, in his model space: the bow's grip (its origin) as the game draws it
+// (+0x150, on his back only) and as planned this image (BowPlace.h).
+struct BowSeen {
+    bool drawn = false;
+    float grip[3] = {};
+    bool planned = false;  // placed over the left shoulder this image
+    float plan[3] = {};
+    bool onPlan = false;   // drawn within bowplace::kOnPlanCm of the plan
+};
+
+// fix/bow-visible-spot: puts the game's bow (`item`, on `joint`) over the left shoulder where the
+// left grip takes it (back_slot.txt's bow_* words, BowPlace.h) while it hangs on his back (joint
+// 5), or back where the game hangs it. `root` his world matrix; `body` his anchors (the chest's
+// frame it follows); `eye` the view in his model space (the log's room), or null. As MoveQuiver
+// writes the quiver: the local place (+0x120) and turn (+0x110) in joint 5, the turn's way watched.
+void MoveBow(uintptr_t item, uint32_t joint, const float root[16], const torsogadgets::Body& body,
+             const float* eye, const bowplace::Settings& place, BowSeen* seen) {
+    namespace qp = quiverplace;
+    namespace bp = bowplace;
+    static quivermesh::Keeper keeper;
+    static uint64_t logged = 0;
+    static int lastWhy = -1;
+    static uintptr_t ownSaid = 0;  // the own line was said for this bow at this place
+    static float ownSaidAt[3] = {};
+    static uintptr_t wayItem = 0;  // +0x110's way was told for this bow
+    static int way = 1;            // +1 as read, -1 its conjugate
+    static int ownImages = 0;      // images in a row with the game's own drawn (nothing written)
+    static qp::TurnWatch watch;
+    static float wanted[16] = {};  // the world rows written last image
+    static bool wantedKnown = false;
+    static bool turnWritten = false;
+    static float share = 0.0f;     // 0 the foot's place, 1 the saddle's (eased, kBlendSeconds)
+    static uint64_t shareTick = 0;
+    static int saidSaddle = -1;
+    static float leastEye = 1.0e9f;  // the view's least room from it since the last line
+    *seen = BowSeen();
+    const bool onBack = item && joint == kBack;
+    uintptr_t parent = 0, joints = 0;
+    uint8_t attached = 0;
+    float local[3]{}, turn[4]{}, thing[16]{}, jointAt[16]{};
+    const bool readable =
+        onBack && ReadPointer(item + kThingParent, &parent) && parent &&
+        ReadBytes(item + kThingAttached, &attached, 1) && attached &&
+        ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + kThingTurn, turn, 4) &&
+        ReadFloats(item + 0x150, thing, 16) && nativesword::Rigid(thing) &&
+        ReadPointer(parent + kParentJoints, &joints) && joints &&
+        ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
+    float drawnZ[3] = {0.0f, 0.0f, 1.0f};  // its length as drawn, his model space
+    if (readable && nativedraw::ToLocal(thing + 12, root, seen->grip)) {
+        seen->drawn = true;
+        WorldDirToRoot(root, thing + 8, drawnZ);
+    }
+    const auto putBack = [&](const char* why) {
+        if (item && keeper.item() == item && (keeper.wrote() || keeper.wroteTurn())) {
+            // On his back: the game's own place there. Off it (in his hand): only if what is there
+            // is still the mod's (the game carried it as it was); else the game set its own for
+            // the hand, and that stays.
+            bool mine = onBack;
+            if (!mine) {
+                float nowLocal[3], nowTurn[4];
+                mine = ReadFloats(item + kThingLocal, nowLocal, 3) &&
+                       ReadFloats(item + kThingTurn, nowTurn, 4) && keeper.Ours(item, nowLocal, nowTurn);
+            }
+            if (mine) {
+                WriteLocal(item, keeper.own());
+                if (keeper.wroteTurn() && keeper.turnKnown()) {
+                    WriteTurn(item, keeper.ownTurn());
+                }
+            }
+            Log("bow: the game's bow %s (%s)",
+                mine ? "put back where the game hangs it" : "left as the game set it in his hand", why);
+        }
+        keeper.Forget();
+        wantedKnown = false;
+        turnWritten = false;
+        ownImages = 0;
+    };
+    if (!place.on || !readable) {
+        const int why = !place.on ? 1 : !item ? 2 : !onBack ? 3 : 4;
+        putBack(why == 1   ? "bow_place 0 in back_slot.txt"
+                : why == 2 ? "no bow"
+                : why == 3 ? "it is off his back"
+                           : "it cannot be read now");
+        if (why != lastWhy) {
+            lastWhy = why;
+            if (why == 1) {
+                Log("bow: bow_place 0 (back_slot.txt): the game's bow stays where the game hangs it "
+                    "(the middle of the back); it is still taken over the left shoulder");
+            } else if (why == 2) {
+                Log("bow: Jin has no bow (type 10) now: nothing placed");
+            } else if (why == 3) {
+                Log("bow: the bow is off his back (on joint %u; 639 is his left hand): placed again once "
+                    "it is back on joint 5",
+                    joint);
+            } else {
+                Log("bow: the game's bow (type 10) on joint 5 cannot be read: item %llX, attached %u; "
+                    "it is not moved",
+                    static_cast<unsigned long long>(item), attached);
+            }
+        }
+        return;
+    }
+    if (keeper.Seen(item, local, turn)) {
+        // Said once for each bow and each own place the game gives it.
+        const float* o = keeper.own();
+        if (item != ownSaid || std::fabs(o[0] - ownSaidAt[0]) > 0.01f ||
+            std::fabs(o[1] - ownSaidAt[1]) > 0.01f || std::fabs(o[2] - ownSaidAt[2]) > 0.01f) {
+            ownSaid = item;
+            std::memcpy(ownSaidAt, o, sizeof(ownSaidAt));
+            Log("bow: the game's bow %llX on joint %u, its own local place (%.1f, %.1f, %.1f) cm and "
+                "turn (%.3f, %.3f, %.3f, %.3f)",
+                static_cast<unsigned long long>(item), joint, o[0], o[1], o[2], keeper.ownTurn()[0],
+                keeper.ownTurn()[1], keeper.ownTurn()[2], keeper.ownTurn()[3]);
+        }
+    }
+    const uint64_t now = GetTickCount64();
+    // 1. The way: on foot or in the saddle, eased over (a gap of half a second snaps).
+    const bool saddle = HeroRiding() == 1;
+    if (shareTick == 0 || now - shareTick > 500) {
+        share = saddle ? 1.0f : 0.0f;
+    } else {
+        share = bp::Ease(share, saddle, static_cast<float>(now - shareTick) / 1000.0f);
+    }
+    shareTick = now;
+    if (saidSaddle != (saddle ? 1 : 0)) {
+        saidSaddle = saddle ? 1 : 0;
+        const float* o = saddle ? place.saddleOffset : place.offset;
+        const float* t = saddle ? place.saddleTurn : place.turn;
+        Log("bow: %s: its grip to %.0f %.0f %.0f cm of his chest joint, tilted %.0f deg, leaning %.0f, "
+            "rolled %.0f (%s), eased over %.1f s",
+            saddle ? "in the saddle: raised and more across the back, clear of the saddle"
+                   : "on foot: behind the left shoulder, beside the head",
+            o[0], o[1], o[2], t[0], t[1], t[2],
+            saddle ? "bow_saddle_offset, bow_saddle_turn" : "bow_offset, bow_turn", bp::kBlendSeconds);
+    }
+    // 2. The game's own drawn twice with nothing of the mod's written: +0x110's way for this bow.
+    ownImages = keeper.wrote() || keeper.wroteTurn() ? 0 : ownImages + 1;
+    if (wayItem != item) {
+        if (ownImages < 2) {
+            return;
+        }
+        wayItem = item;
+        float lp[3], lr[16];
+        const int told = qp::LocalIn(jointAt, thing, lp, lr) ? qp::TurnWay(turn, lr, qp::kWayLeast) : 0;
+        way = told != 0 ? told : 1;
+        watch.Reset();
+        Log("bow: +0x110 of the game's bow %llX %s",
+            static_cast<unsigned long long>(item),
+            told > 0   ? "matches its drawn rows as read"
+            : told < 0 ? "matches its drawn rows as the conjugate (written the other way round)"
+                       : "not told from its drawn rows: written as read, as the weapons'");
+    }
+    // 3. The plan, in his model space on his chest, into the world and the game's joint.
+    qp::Frame chest;
+    bp::Place plan;
+    const bp::Wear wear = bp::Worn(place, share);
+    if (!bp::ChestFrame(body, &chest) || !bp::Plan(chest, wear, &plan)) {
+        putBack("his chest is not known now");
+        if (lastWhy != 5) {
+            lastWhy = 5;
+            Log("bow: his chest's frame is not known now: the game's bow where the game hangs it");
+        }
+        return;
+    }
+    float world[16];
+    bp::ToWorld(root, plan, world);
+    if (watch.kept()) {
+        // The game keeps its own turn: only the place, its grip on the plan with its own rows.
+        for (int r = 0; r < 3; ++r) {
+            for (int k = 0; k < 3; ++k) {
+                world[r * 4 + k] = thing[r * 4 + k];
+            }
+        }
+    }
+    float next[3]{}, nextRows[16]{};
+    if (!qp::LocalIn(jointAt, world, next, nextRows) || !bp::LocalOk(next)) {
+        putBack("its place cannot be solved");
+        if (lastWhy != 6) {
+            lastWhy = 6;
+            Log("bow: NOT placed over the left shoulder: its place (%.1f, %.1f, %.1f) on joint %u "
+                "cannot be solved or is more than %.0f cm from it",
+                next[0], next[1], next[2], joint, bp::kMostLocal);
+        }
+        return;
+    }
+    // 4. The watch: did the game draw the turn written last image?
+    if (wantedKnown && turnWritten) {
+        const float deg = qp::AngleDeg(thing + 8, wanted + 8);
+        const float d[3] = {thing[12] - wanted[12], thing[13] - wanted[13], thing[14] - wanted[14]};
+        const float cm = quivermesh::Length(d);
+        switch (watch.Add(deg, cm)) {
+            case qp::TurnWatch::Say::Took:
+                Log("bow: the game draws the turn written at +0x110 (%s): its length %.0f deg from the "
+                    "one written, its grip %.1f cm",
+                    way > 0 ? "as read" : "the conjugate", deg, cm);
+                break;
+            case qp::TurnWatch::Say::Flip:
+                way = -way;
+                Log("bow: the game's bow did NOT turn as written (its length %.0f deg off for half a "
+                    "second, its grip %.1f cm): +0x110 written %s from now",
+                    deg, cm, way > 0 ? "as read" : "as the conjugate");
+                break;
+            case qp::TurnWatch::Say::Kept:
+                Log("bow: the game keeps its own turn (+0x110 written both ways, its length still %.0f "
+                    "deg off): only its place is written, its grip on the spot",
+                    deg);
+                break;
+            default:
+                break;
+        }
+    }
+    // 5. Written as the game hangs it: the place, and the turn unless the game keeps its own.
+    const bool withTurn = !watch.kept();
+    float q[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    bool wroteOk = WriteLocal(item, next);
+    if (withTurn) {
+        qp::QuatFromRows(way, nextRows, q);
+        wroteOk = WriteTurn(item, q) && wroteOk;
+    } else {
+        std::memcpy(q, keeper.ownTurn(), sizeof(q));
+        if (keeper.wroteTurn()) {
+            WriteTurn(item, q);  // the game's own again
+        }
+    }
+    if (wroteOk) {
+        keeper.Wrote(next, withTurn ? q : nullptr);
+    }
+    turnWritten = wroteOk && withTurn;
+    std::memcpy(wanted, world, sizeof(wanted));
+    wantedKnown = true;
+    seen->planned = true;
+    std::memcpy(seen->plan, plan.grip, sizeof(seen->plan));
+    const float apart[3] = {seen->grip[0] - plan.grip[0], seen->grip[1] - plan.grip[1],
+                            seen->grip[2] - plan.grip[2]};
+    seen->onPlan = seen->drawn && quivermesh::Length(apart) <= bp::kOnPlanCm;
+    const float eyeRoom = eye && std::isfinite(eye[0] + eye[1] + eye[2]) ? bp::Room(plan, eye) : NAN;
+    if (std::isfinite(eyeRoom)) {
+        leastEye = std::fmin(leastEye, eyeRoom);
+    }
+    // Said as it starts and every 10 s.
+    if (lastWhy != 7 || now - logged >= 10000) {
+        float pts[bp::kPoints][3], up[3], low[3], grip[3], z[3];
+        bp::Points(plan, pts);
+        bp::InFrame(chest, pts[bp::kUpperTip], up);
+        bp::InFrame(chest, pts[bp::kLowerTip], low);
+        bp::InFrame(chest, plan.grip, grip);
+        qp::ToBody(chest, plan.rows + 8, z);
+        const float modelUp[3] = {0.0f, 0.0f, 1.0f};
+        Log("bow: %s %s: its grip %.0f %.0f %.0f cm forward, left, up of his chest joint (%.0f, %.0f, "
+            "%.0f in Jin's root space), its length (%.2f, %.2f, %.2f) (tilt %.0f, lean %.0f, roll %.0f), "
+            "its tips about %.0f %.0f %.0f and %.0f %.0f %.0f; on joint %u its local place (%.1f, %.1f, "
+            "%.1f), turn (%.3f, %.3f, %.3f, %.3f) %s; drawn %.1f cm and %.0f deg from the plan; the view "
+            "%.0f cm from it (the least %.0f since the last line); its lowest point %.0f cm over his hip "
+            "joint",
+            lastWhy != 7 ? "the game's bow PLACED" : "placed",
+            share >= 1.0f ? "over the left shoulder (in the saddle)"
+            : share <= 0.0f ? "over the left shoulder (on foot)"
+                            : "over the left shoulder (easing between foot and saddle)",
+            grip[0], grip[1], grip[2], plan.grip[0], plan.grip[1], plan.grip[2], z[0], z[1], z[2],
+            wear.turn[0], wear.turn[1], wear.turn[2], up[0], up[1], up[2], low[0], low[1], low[2], joint,
+            next[0], next[1], next[2], q[0], q[1], q[2], q[3],
+            !withTurn ? "(the game's own)" : way > 0 ? "(as read)" : "(the conjugate)",
+            seen->drawn ? quivermesh::Length(apart) : -1.0f, qp::AngleDeg(drawnZ, plan.rows + 8),
+            std::isfinite(eyeRoom) ? eyeRoom : -1.0f, leastEye < 1.0e8f ? leastEye : -1.0f,
+            bp::LowestOver(plan, modelUp, body.hips));
+        lastWhy = 7;
+        logged = now;
+        leastEye = 1.0e9f;
+    }
+}
+
 // The anchors that what the grips take from his body hangs on (torsogadgets::AnchorFrame):
 // from `joints` 0 to 10 as posed (model space), the chest's axes, and the left hand as drawn
 // (`leftHand` like joint 513, or null: no wrist anchor). The gadgets, the bow's spot and the
@@ -18287,6 +18583,12 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
             QuiverSeen unused;
             MoveQuiver(FindThing(kQuiverType, &joint), joint, root, body, none, false, lowerBack,
                        mesh, place, &unused);
+            // The bow still sits over the left shoulder (back_slot.txt's bow_* words, BowPlace.h):
+            // it is seen there whatever takes it.
+            uint32_t bowJoint = 0;
+            BowSeen unusedBow;
+            MoveBow(FindThing(kBowType, &bowJoint), bowJoint, root, body, eye, BowPlaceSettings(),
+                    &unusedBow);
             {
                 std::lock_guard quiverLock(g_quiverMutex);
                 g_quiverDraw = QuiverDraw();
@@ -18309,7 +18611,7 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     // The spots, children of the chest and the belt (BowGrips.h).
     float bowSpot[3]{}, quiverSpot[3]{};
     const bool hasQuiver = grips.quiver != bowgrips::Quiver::None;
-    const bool bowSpotKnown = bowgrips::SpotPoint(body, bowgrips::kBowSpot, bowSpot);
+    bool bowSpotKnown = bowgrips::SpotPoint(body, bowgrips::kBowSpot, bowSpot);
     bool quiverSpotKnown =
         hasQuiver && bowgrips::SpotPoint(body, bowgrips::QuiverSpot(grips.quiver), quiverSpot);
     if (!spotsLogged.exchange(true, std::memory_order_relaxed)) {
@@ -18323,9 +18625,10 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     const uintptr_t bowItem = FindThing(kBowType, &bowJoint);
     const bool bowKnown = bowJoint == kBack && ThingInModel(bowItem, root, bow);
     {
-        // Where the game hangs the bow on his back, in his chest's frame (once for each bow):
-        // for the owner's 13:20 "make it sit over the left shoulder" (its own place is not known
-        // yet; its box is 164 cm along its Z, its string 22 cm behind its grip along -X).
+        // Where the game hangs the bow on his back, in his chest's frame (once for each bow, before
+        // MoveBow places it: it waits two images of the game's own): the owner's 13:20 "make it
+        // sit over the left shoulder" is placed from it (BowPlace.h: its box is 164 cm along its
+        // Z, its string 22 cm behind its grip along -X).
         static uintptr_t bowSaid = 0;
         float drawn[16];
         torsogadgets::Frame chest;
@@ -18366,6 +18669,16 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
                 grip[0], grip[1], grip[2], zc[0], zc[1], zc[2], -xc[0], -xc[1], -xc[2], ends[0][0],
                 ends[0][1], ends[0][2], ends[1][0], ends[1][1], ends[1][2], spot[0], spot[1], spot[2]);
         }
+    }
+    // fix/bow-visible-spot: the bow SITS where it is taken (BowPlace.h, back_slot.txt's bow_*
+    // words): its grip over the left shoulder, and the spot is that grip as the game draws it (as
+    // planned until it is drawn there), so the hand goes where the bow is seen. The game's own
+    // place above was logged first: MoveBow writes a new bow only after two images of the game's.
+    BowSeen seenBow;
+    MoveBow(bowItem, bowJoint, root, body, eye, BowPlaceSettings(), &seenBow);
+    if (seenBow.planned) {
+        std::memcpy(bowSpot, seenBow.onPlan ? seenBow.grip : seenBow.plan, sizeof(bowSpot));
+        bowSpotKnown = true;
     }
     if (valid[0]) {
         // Over the left shoulder only (BowGrips.h kBowSpot, the owner 12-16: "a TOP-LEFT grab
@@ -18459,8 +18772,11 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
         reach.bowInFront =
             valid[0] && bowgrips::InFront(body, bowgrips::kBowSpot, gripsAt[0], true);
         // Over the left shoulder only (BowGrips.h kBowAbove): 13:14 to 13:18 of 2026-12-16 the
-        // bow was taken at 4 to 7 cm over the chest joint, "bottom-left".
-        reach.bowBelow = valid[0] && bowgrips::BelowShoulder(body, gripsAt[0]);
+        // bow was taken at 4 to 7 cm over the chest joint, "bottom-left". The floor follows a bow
+        // placed lower than the default (bow_offset; BowFloor).
+        const float bowFloor =
+            bowSpotKnown ? bowgrips::BowFloor(bowgrips::OverChest(body, bowSpot)) : bowgrips::kBowAbove;
+        reach.bowBelow = valid[0] && bowgrips::BelowShoulder(body, gripsAt[0], bowFloor);
         reach.quiverInFront =
             valid[1] && hasQuiver &&
             bowgrips::InFront(body, bowgrips::QuiverSpot(grips.quiver), gripsAt[1], false);
@@ -18470,7 +18786,8 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
         std::lock_guard grabLock(g_grabSysMutex);
         GrabPlacesSeen& g = g_grabPlaces;
         g.bowTick = GetTickCount64();
-        // The bow's handle over the left shoulder (kBowSpot), its object only without the spot.
+        // The bow's handle over the left shoulder (its grip as it sits there, else kBowSpot), its
+        // object only without the spot.
         g.bow = bowKnown || bowSpotKnown;
         std::memcpy(g.bowAt, bowSpotKnown ? bowSpot : bow, sizeof(g.bowAt));
         g.quiverKnown = hasQuiver && (quiverKnown || quiverSpotKnown);
@@ -28536,6 +28853,33 @@ void ControlThread() {
                 } else {
                     Log("quiver: quiver_lower_back 0 (back_slot.txt): its mouth on the belt's hip spot with "
                         "the game's own turn, as before 2026-12-16");
+                }
+            }
+            // Its bow_* words (BowPlace.h): the game's bow over the left shoulder, where it is taken.
+            const bowplace::Settings bowPlace = bowplace::Parse(text);
+            static bool bowSaid = false;
+            bool bowChanged = false;
+            {
+                std::lock_guard lock(g_quiverMutex);
+                bowChanged = !bowSaid || !bowplace::Same(g_bowPlace, bowPlace);
+                g_bowPlace = bowPlace;
+                bowSaid = true;
+            }
+            if (bowChanged) {
+                if (bowPlace.on) {
+                    Log("bow: sits where it is taken (back_slot.txt%s): on foot its grip %.0f %.0f %.0f cm "
+                        "forward, left, up of his chest joint along his chest, tilted %.0f deg toward his "
+                        "left, leaning %.0f, rolled %.0f; in the saddle %.0f %.0f %.0f, tilted %.0f, leaning "
+                        "%.0f, rolled %.0f; written as the game hangs it (+0x120, +0x110) while on joint 5; "
+                        "the grab spot on its grip",
+                        text.find("bow_") == std::string::npos ? ": the defaults" : "", bowPlace.offset[0],
+                        bowPlace.offset[1], bowPlace.offset[2], bowPlace.turn[0], bowPlace.turn[1],
+                        bowPlace.turn[2], bowPlace.saddleOffset[0], bowPlace.saddleOffset[1],
+                        bowPlace.saddleOffset[2], bowPlace.saddleTurn[0], bowPlace.saddleTurn[1],
+                        bowPlace.saddleTurn[2]);
+                } else {
+                    Log("bow: bow_place 0 (back_slot.txt): the game's bow where the game hangs it (the "
+                        "middle of the back), as before; it is still taken over the left shoulder");
                 }
             }
         }

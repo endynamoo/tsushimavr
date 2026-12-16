@@ -442,14 +442,16 @@ void TestMisses() {
         for (const auto& p : high) {
             float g[3];
             at(p[0], p[1], p[2], g);
-            highIn += !grips::BelowShoulder(rest, g) && Apart(g, spot) < 20.0f &&
+            highIn += !grips::BelowShoulder(rest, g) && Apart(g, spot) < 27.0f &&
                               !grips::InFront(rest, grips::kBowSpot, g, true)
                           ? 1
                           : 0;
         }
         Check("bow: the low takes of 13:14-13:18 are below the shoulder and out of the grab system's 35 cm",
               lowOut == static_cast<int>(std::size(low)));
-        Check("bow: the presses over the shoulder are within 20 cm of the spot, over it, behind",
+        // fix/bow-visible-spot: the spot is the bow's grip as it now sits, 11 cm further back
+        // (behind the head, BowPlace.h): 17 to 25 cm from them, in the grab system's 35.
+        Check("bow: the presses over the shoulder are within 27 cm of the spot, over it, behind",
               highIn == static_cast<int>(std::size(high)));
         // Below takes nothing, no buzz; over the shoulder it takes as before.
         Archer a;
@@ -593,10 +595,11 @@ void TestSpots() {
     Check("spots: the shoulder quiver over 25 cm from the sticky bomb",
           Apart(shoulder, sticky) > 25.0f);
     // 2026-12-16 13:20: the bow over the left shoulder where the owner's left grip goes for it:
-    // 5 behind the chest joint, 15 left, 48 up.
+    // 5 behind the chest joint, 15 left, 48 up; since fix/bow-visible-spot the bow's grip as it
+    // sits there, 16 behind, 15 left, 47 up (behind the head: BowPlace.h).
     Check("spots: the bow over the left shoulder",
-          Near(bow[0], rest.chest[0] - 5.0f, 1e-3f) && Near(bow[1], 15.0f, 1e-3f) &&
-              Near(bow[2], rest.chest[2] + 48.0f, 1e-3f));
+          Near(bow[0], rest.chest[0] - 16.0f, 1e-3f) && Near(bow[1], 15.0f, 1e-3f) &&
+              Near(bow[2], rest.chest[2] + 47.0f, 1e-3f));
     Check("spots: the bow and the shoulder quiver on either side, the bow further back and higher",
           bow[1] > 0.0f && shoulder[1] < 0.0f && bow[0] < shoulder[0] && bow[2] > shoulder[2]);
     // No gadget place is inside the quiver's reach (30 cm from the wrist since bout 108) but
@@ -649,7 +652,7 @@ void TestSpots() {
     turned.left[1] = 0.0f;
     grips::SpotPoint(turned, grips::kBowSpot, at);
     Check("spots: turned, the bow still on his left (now -X)",
-          Near(at[0], rest.chest[0] - 15.0f, 1e-3f) && Near(at[1], -5.0f, 1e-3f));
+          Near(at[0], rest.chest[0] - 15.0f, 1e-3f) && Near(at[1], -16.0f, 1e-3f));
     grips::SpotPoint(turned, grips::kHipQuiver, at);
     Check("spots: turned, the quiver still on his right (now +X)",
           Near(at[0], rest.hips[0] + 11.1f, 1e-3f) && Near(at[1], -17.7f, 1e-3f));

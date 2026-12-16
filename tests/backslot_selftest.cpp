@@ -92,9 +92,12 @@ void TestZone() {
     Check("zone: in front of the shoulder is not", bs::ZoneDistance(b, at) < 0.0f);
     ChestPoint(b, -12.0f, 16.0f, 28.0f, at);
     Check("zone: behind the left shoulder (the bow) is not", !bs::InZone(c, bs::ZoneDistance(b, at)));
-    // The bow's spot (BowGrips.h kBowSpot, Chest {-5, 15, 48} since 2026-12-16) is well clear.
+    // The bow's spot (BowGrips.h kBowSpot, Chest {-5, 15, 48} at 13:20 of 2026-12-16, {-16, 15,
+    // 47} since fix/bow-visible-spot: the bow's grip as it sits) is well clear, both.
     ChestPoint(b, -5.0f, 15.0f, 48.0f, at);
     Check("zone: the bow's spot is out of it", !bs::InZone(c, bs::ZoneDistance(b, at)));
+    ChestPoint(b, -16.0f, 15.0f, 47.0f, at);
+    Check("zone: the bow's grip as it sits is out of it", !bs::InZone(c, bs::ZoneDistance(b, at)));
     Check("zone: nothing known", bs::ZoneDistance(b, nullptr) < 0.0f);
     // At the widest reach (40) the left side of the back is still not the zone (kRightOf).
     const bs::Config wide = bs::Parse("reach 40");

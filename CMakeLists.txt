@@ -2901,6 +2901,13 @@ set_target_properties(quiver_mesh_selftest PROPERTIES
 # Run: build\bin\quiver_place_selftest.exe
 tsv_selftest(quiver_place_selftest)
 
+# The game's bow sitting over the left shoulder where it is taken (BowPlace.h, back_slot.txt's
+# bow_* words; fix/bow-visible-spot): the words, the ease to the saddle, its axes against the game's
+# own, the place in the game's joint and back, its shape against a modeled body, the view, a
+# modeled saddle in the riding pose, and the grab spot on its grip (header only).
+# Run: build\bin\bow_place_selftest.exe
+tsv_selftest(bow_place_selftest)
+
 # Offline checks for map_scroll.txt: the scroll's place on the right forearm (the kunai's
 # mirrored), the left grip's take and let-go and the map's presses, the thumb rest at the quiver,
 # and its mesh (header only). Run:

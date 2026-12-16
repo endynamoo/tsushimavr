@@ -169,12 +169,25 @@ struct Spot {
 // takes of bouts 1xx at 43 and 46 over it. The three takes of 13:14 to 13:18 were low, at 4 to 7
 // over the chest joint (mid-back, or in front of the left armpit), 17 to 21 cm from the old spot.
 // So: 5 behind the chest joint, 15 left, 48 over it (about the side of his head), and nothing
-// lower than kBowAbove takes it. It is THE place the bow is taken from: the bow's own object on
-// his back (its grip, the middle of his back) does not count (MeasureBowReach).
-inline constexpr Spot kBowSpot = {torsogadgets::Anchor::Chest, {-5.0f, 15.0f, 48.0f}};
+// lower than kBowAbove takes it; at 14:00 it took the bow there (LG pressed at chest {-4.3, 12.6,
+// 53.3}, 6 cm from it). It is THE place the bow is taken from: the bow's own object in the middle
+// of his back does not count (MeasureBowReach).
+// fix/bow-visible-spot (2026-12-16): the bow now SITS there (BowPlace.h, back_slot.txt's bow_*
+// words), its grip on this spot, so the hand goes where the bow is seen: 11 cm further back than
+// the take's spot (behind the head, so the bow's lower limb crosses behind it and the neck, not
+// through them) and 1 lower; the 13:14 presses are 17 to 25 cm from it and the 14:00 take 14, in
+// the grab system's 35. Live, the spot is the bow's grip as the game draws it (MoveBow): this
+// one is bow_offset's default and the spot when the bow is not placed.
+inline constexpr Spot kBowSpot = {torsogadgets::Anchor::Chest, {-16.0f, 15.0f, 47.0f}};
 // A left grip lower than this over the chest joint (cm, along the chest's up) is not over the
 // shoulder: it does not take the bow (Refusal::Below), so the old low places never do.
 inline constexpr float kBowAbove = 30.0f;
+// With the bow placed elsewhere (back_slot.txt's bow_offset), the floor is this far under its grip
+// when that is lower than kBowAbove (cm): the default grip, 47 over the chest joint, keeps 30.
+inline constexpr float kBowUnderGrip = 17.0f;
+inline float BowFloor(float gripUp) {
+    return std::isfinite(gripUp) ? std::fmin(kBowAbove, gripUp - kBowUnderGrip) : kBowAbove;
+}
 inline constexpr Spot kShoulderQuiver = {torsogadgets::Anchor::Chest, {-3.0f, -16.0f, 18.0f}};
 // Bout 121: where the owner's right grip pressed for it (three presses, within 2 cm).
 inline constexpr Spot kHipQuiver = {torsogadgets::Anchor::Belt, {-17.7f, -11.1f, 13.6f}};
@@ -220,16 +233,22 @@ inline bool InFront(const torsogadgets::Body& body, const Spot& spot, const floa
            forward > (bow ? kBowFront : kQuiverFront);
 }
 
-// Whether a left grip at `grip` (Jin's model space) is lower than kBowAbove over his chest joint,
-// along the chest's up: not over the shoulder, so not the bow's. False when it cannot be told.
-inline bool BelowShoulder(const torsogadgets::Body& body, const float grip[3]) {
+// How far a point (Jin's model space) is over his chest joint along the chest's up (cm), or NAN.
+inline float OverChest(const torsogadgets::Body& body, const float point[3]) {
     torsogadgets::Frame frame;
-    if (!grip || !torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Chest, &frame)) {
-        return false;
+    if (!point || !torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Chest, &frame)) {
+        return NAN;
     }
-    const float up = (grip[0] - frame.at[0]) * frame.up[0] + (grip[1] - frame.at[1]) * frame.up[1] +
-                     (grip[2] - frame.at[2]) * frame.up[2];
-    return std::isfinite(up) && up < kBowAbove;
+    return (point[0] - frame.at[0]) * frame.up[0] + (point[1] - frame.at[1]) * frame.up[1] +
+           (point[2] - frame.at[2]) * frame.up[2];
+}
+
+// Whether a left grip at `grip` (Jin's model space) is lower than `floor` (kBowAbove, or BowFloor
+// of the bow's grip as it sits) over his chest joint, along the chest's up: not over the
+// shoulder, so not the bow's. False when it cannot be told.
+inline bool BelowShoulder(const torsogadgets::Body& body, const float grip[3], float floor = kBowAbove) {
+    const float up = OverChest(body, grip);
+    return std::isfinite(up) && up < floor;
 }
 
 // The quiver's spot for bow_grips.txt's choice (Hip or Shoulder).
