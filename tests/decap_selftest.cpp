@@ -781,6 +781,18 @@ void TestExe(const char* path) {
     Check("exe: the job's item: binding [+0x10], part [+0x18]", PatternAt(fetch(0x778C0D, 4), "4D 8B 77 10") &&
                                                                   PatternAt(fetch(0x778CC9, 4), "49 8B 57 18"));
     Check("exe: the job keeps the start (`mov r14d, eax`)", PatternAt(fetch(0x778CE5, 3), "44 8B F0"));
+    // The census's binder callers: site A's and site B's calls return to +0x6473E8 and +0xAAFD37,
+    // and the binder's frame keeps its return address at [rbp+0x98] (`mov rax, rsp; push rbp;
+    // push r13; lea rbp, [rax-0x98]`).
+    const auto callsBinder = [&](uint32_t at) {
+        const uint8_t* c = fetch(at, 5);
+        int32_t r = 0;
+        if (!c) return false;
+        std::memcpy(&r, c + 1, 4);
+        return c[0] == 0xE8 && at + 5 + r == 0xAAD940;
+    };
+    Check("exe: site A and site B call the binder", callsBinder(0x6473E3) && callsBinder(0xAAFD32));
+    Check("exe: the binder's return address at [rbp+0x98]", PatternAt(fetch(0xAAD940, 13), "48 8B C4 55 41 55 48 8D A8 68 FF FF FF"));
     // The size's call is +0x5793B0; the binder's is +0x9D8770; the first worker reads his joints
     // at +0x280.
     const uint8_t* size = fetch(kSizeSite.rva, 5);
@@ -905,6 +917,26 @@ void TestSession357() {
     Check("359: not before 300 ms", !MainViewMissed(0, 299, 300));
     Check("359: the main view drew the copy: it flies", !MainViewMissed(40, 600, 300));
     Check("359: the session's case: the job never saw him, the main view 0: hidden", MainViewMissed(0, 1500, 300));
+    // The census that settles the cause at the next cut (none happened from 13:27 to 13:54).
+    Census none;
+    Check("census: nothing seen", CauseOf(none, 0) == MainCause::NotSeen);
+    Check("census: the main view moved his head: it flies", CauseOf(none, 12) == MainCause::Flies);
+    Census kept;
+    kept.ownHead = 30;
+    kept.ownBody = 200;
+    Check("census: his head reached the sites, kept on his rows", CauseOf(kept, 0) == MainCause::KeptOnRows);
+    Census other;
+    other.ownBody = 150;
+    for (int k = 0; k < 40; ++k) other.AddOther(0x5000 + (k % 3) * 0x100, 0xABC0 + (k % 20));
+    Check("census: another model of his", CauseOf(other, 0) == MainCause::OtherModel && other.other == 40 &&
+                                              other.bindingCount == 3 && other.keyCount == Census::kMostKeys);
+    other.AddOther(0x9000, 0);
+    Check("census: a key of 0 not kept", other.bindingCount == 4 && other.keyCount == Census::kMostKeys);
+    Census body;
+    body.ownBody = 80;
+    Check("census: his body but not his head", CauseOf(body, 0) == MainCause::HeadElsewhere);
+    Check("census: every cause named", std::strlen(CauseName(MainCause::OtherModel)) > 20 &&
+                                           std::strlen(CauseName(MainCause::KeptOnRows)) > 20);
     // The hair: the unmasked Mongols' hair group (10 parts on his skeleton, 18 simulated) is hidden
     // with the cut by default now; the rest of the head flies.
     GroupParts hair;

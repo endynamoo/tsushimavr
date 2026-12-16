@@ -824,3 +824,23 @@ cannot be told apart (`MainViewMissed(mainMoved, ms, 300)`):
 `decap: X the flying head NOT drawn from its own palette: the main view drew none of his head's parts from the
 copy in 300 ms (THE MAIN VIEW 0 ..., N of another model of his; shadows S ...)`, then `HEAD of X hidden after all`.
 When it works: `decap: X the flying head is drawn from its own palette IN THE MAIN VIEW (...)`.
+
+
+**The census (2026-12-16 14:40).** The 13:27, 13:38 and 13:54 sessions ran eae62d411 but had no neck cut, so
+the cause is still open. The next cut settles it with one line, 300 ms after the first copy:
+`decap: X THE MAIN VIEW'S CENSUS (300 ms after the first copy): at the draw sites, H record(s) of his flying
+model's head, B of its other parts, O of another model of his (n binding(s) ..., mesh keys ...); his head's binder
+calls via site A a, site B b, other c; the main view moved M, kept K: <cause>`.
+
+The cause (`Decap.h CauseOf`) is one of:
+- **flies**: the main view drew the copy.
+- **kept on his rows**: his head's main-view records reached the sites, but the binder left them on his rows.
+  The fix is a frame or refusal gap in `Redirect`.
+- **another model of his**: the main view draws him through a binding that is not `[person+0x2E8]`. The fix is
+  to build the copy for that binding; its id and mesh keys are in the line.
+- **head drawn elsewhere**: the main view draws his body at the sites but no part of his head. The head is drawn
+  by another path.
+- **not seen**: no main-view record of him, because he was out of view or the sites were not watched.
+
+Headwear's sites A/B feed the census (`decap::fragment::NoteSiteRecord`) while a head flies. The binder's
+caller is read from its frame (`[rbp+0x98]`: site A returns to `+0x6473E8`, site B to `+0xAAFD37`).

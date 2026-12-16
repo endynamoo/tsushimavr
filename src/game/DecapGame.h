@@ -92,6 +92,9 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
           int* hideCount, char* text, size_t size);
 // The camera update: the checks (each head drawn from its palette, else hidden), the landings.
 void Step(uint64_t now);
+// Headwear's draw sites A/B, for each record while a head flies (any render thread): its binding,
+// part and pass (1 main, 2 shadow, 3 other, 0 unknown). The main view's census (Decap.h Census).
+void NoteSiteRecord(uintptr_t binding, uintptr_t part, int pass);
 
 // What is stuck in a flying head (StuckFollow.h FollowHead): its skull joint, the skull's world
 // matrix in his palette (16 floats by rows) when the head's rows were kept at the cut, and the

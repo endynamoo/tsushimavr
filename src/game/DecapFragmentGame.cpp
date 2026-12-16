@@ -58,6 +58,10 @@ constexpr uintptr_t kRecordSize = 0xD0;
 constexpr uintptr_t kRecordJoints = 0x10;  // [[record+0x10]]: int32
 constexpr uintptr_t kRecordSkinned = 0x18;
 constexpr uintptr_t kRecordStart = 0x9C;
+constexpr uintptr_t kMeshKey = 0x50;           // [part] the mesh; its 64-bit key at +0x50
+constexpr uint32_t kBinderRetA = 0x6473E8;     // after site A's `call +0xAAD940` (+0x6473E3)
+constexpr uint32_t kBinderRetB = 0xAAFD37;     // after site B's (+0xAAFD32)
+constexpr uintptr_t kBinderReturn = 0x98;      // [rbp+0x98] in the binder: its return address
 
 constexpr int kSlots = 8;
 constexpr int kMostGearGroups = 16;     // a head's groups with simulated gear, kept for a hide after all
@@ -170,6 +174,12 @@ struct alignas(64) Slot {
     std::atomic<uint32_t> jobSeen{0};    // the skinning job's calls for his binding (any part)
     // The binder's draws of his head by pass (Headwear's sites): moved to the copy, or not.
     std::atomic<uint32_t> mainMoved{0}, mainKept{0}, mainOther{0}, shadowMoved{0}, otherMoved{0}, unknownMoved{0};
+    // The main view's census (Decap.h Census): its records of him at Headwear's sites, and his
+    // head's binder calls by caller (site A's +0x6473E3, site B's +0xAAFD32).
+    std::mutex censusLock;
+    Census census;
+    std::atomic<uint32_t> viaA{0}, viaB{0}, viaOther{0};
+    bool censusSaid = false;
     std::atomic<uint32_t> stayed{0};     // copies that kept the game's own rows (the head could not move)
     std::atomic<int> gearState{kGearNone};
     std::atomic<uint64_t> firstFillTick{0};
@@ -453,6 +463,10 @@ void OnDraw(SafetyHookContext& ctx) {
         (s.gear.Has(static_cast<int>(index)) ? s.gearStandIns : s.standIns).fetch_add(1, std::memory_order_relaxed);
         return;
     }
+    uintptr_t ret = 0;
+    ReadValue(ctx.rbp + kBinderReturn, &ret);
+    (ret == g_base + kBinderRetA ? s.viaA : ret == g_base + kBinderRetB ? s.viaB : s.viaOther)
+        .fetch_add(1, std::memory_order_relaxed);
     uint32_t start = 0;
     bool gear = false;
     const int pass = headwear::SitePass(ctx.rdi, ctx.r15);
@@ -493,6 +507,12 @@ void OnPreSkin(SafetyHookContext& ctx) {
 }
 
 using HookFn = void (*)(SafetyHookContext&);
+
+// The first 300 ms after a slot's first copy: the census window.
+bool CensusOpen(const Slot& s) {
+    const uint64_t first = s.firstFillTick.load(std::memory_order_relaxed);
+    return first && Elapsed(GetTickCount64(), first) <= kMainViewMs;
+}
 
 }  // namespace
 
@@ -745,8 +765,13 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
         slot.early.store(0, std::memory_order_relaxed);
         slot.jobDraws.store(0, std::memory_order_relaxed);
         slot.jobSeen.store(0, std::memory_order_relaxed);
+        {
+            std::lock_guard census(slot.censusLock);
+            slot.census = Census{};
+        }
+        slot.censusSaid = false;
         for (auto* c : {&slot.mainMoved, &slot.mainKept, &slot.mainOther, &slot.shadowMoved, &slot.otherMoved,
-                        &slot.unknownMoved}) {
+                        &slot.unknownMoved, &slot.viaA, &slot.viaB, &slot.viaOther}) {
             c->store(0, std::memory_order_relaxed);
         }
         slot.stayed.store(0, std::memory_order_relaxed);
@@ -878,6 +903,31 @@ void Step(uint64_t now) {
         // The main view (bout 359: "Still on body"): none of his head's main-view draws took the copy
         // 300 ms after the first one, so the view still draws his head on his shoulders: hidden
         // instead, the stump shown (`clean`). Never left on his shoulders.
+        // The census, once, as the 300 ms are up (whatever the decision): which cause it is.
+        if (firstFill && !s.censusSaid && Elapsed(now, firstFill) > kMainViewMs) {
+            s.censusSaid = true;
+            Census c;
+            {
+                std::lock_guard census(s.censusLock);
+                c = s.census;
+            }
+            char others[400];
+            int used = std::snprintf(others, sizeof(others), "%d binding(s)", c.bindingCount);
+            for (int k = 0; k < c.bindingCount && used > 0 && used < static_cast<int>(sizeof(others)); ++k) {
+                used += std::snprintf(others + used, sizeof(others) - static_cast<size_t>(used), " %llX",
+                                      static_cast<unsigned long long>(c.bindings[k]));
+            }
+            for (int k = 0; k < c.keyCount && used > 0 && used < static_cast<int>(sizeof(others)); ++k) {
+                used += std::snprintf(others + used, sizeof(others) - static_cast<size_t>(used), "%s%016llX",
+                                      k ? " " : ", mesh keys ", static_cast<unsigned long long>(c.keys[k]));
+            }
+            Log("%s: %llX THE MAIN VIEW'S CENSUS (%llu ms after the first copy): at the draw sites, %u record(s) of "
+                "his flying model's head, %u of its other parts, %u of another model of his (%s); his head's binder "
+                "calls via site A %u, site B %u, other %u; the main view moved %u, kept %u: %s",
+                kName, who, static_cast<unsigned long long>(kMainViewMs), c.ownHead, c.ownBody, c.other, others,
+                s.viaA.load(std::memory_order_relaxed), s.viaB.load(std::memory_order_relaxed),
+                s.viaOther.load(std::memory_order_relaxed), mainMoved, mainKept, CauseName(CauseOf(c, mainMoved)));
+        }
         if (firstFill && MainViewMissed(mainMoved, Elapsed(now, firstFill), kMainViewMs)) {
             char why[560];
             std::snprintf(why, sizeof(why),
@@ -952,6 +1002,37 @@ bool HeadNowOf(uintptr_t person, HeadNow* out) {
         return true;
     }
     return false;
+}
+
+void NoteSiteRecord(uintptr_t binding, uintptr_t part, int pass) {
+    if (pass != 1 || g_active.load(std::memory_order_relaxed) == 0 || binding < 0x10000) return;
+    uintptr_t owner = 0;
+    bool ownerRead = false;
+    for (Slot& s : g_slots) {
+        const uintptr_t own = s.binding.load(std::memory_order_acquire);
+        if (!own || !CensusOpen(s)) continue;
+        if (binding == own) {
+            uintptr_t parts = 0;
+            const bool head = ReadValue(binding + kParts, &parts) && part >= parts && (part - parts) % kPartSize == 0 &&
+                              (part - parts) / kPartSize < static_cast<uintptr_t>(kMostParts) &&
+                              s.parts.Has(static_cast<int>((part - parts) / kPartSize));
+            std::lock_guard census(s.censusLock);
+            ++(head ? s.census.ownHead : s.census.ownBody);
+            return;
+        }
+        if (!ownerRead) {
+            ownerRead = true;
+            if (!ReadValue(binding + kOwner, &owner)) owner = 0;
+        }
+        if (owner && (owner == s.person || owner == own)) {
+            uintptr_t mesh = 0;
+            uint64_t key = 0;
+            if (ReadValue(part, &mesh) && mesh >= 0x10000) ReadValue(mesh + kMeshKey, &key);
+            std::lock_guard census(s.censusLock);
+            s.census.AddOther(binding, key);
+            return;
+        }
+    }
 }
 
 }  // namespace tsv::decap::fragment
