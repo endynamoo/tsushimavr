@@ -303,8 +303,9 @@ void Close(const char* why) {
 
 bool Shown() { return g_shown.load(std::memory_order_relaxed); }
 
-void KeepPlayView(const std::string& name, float timeScale) {
-    if (name.empty()) return;
+void KeepPlayView(const std::string& asked, float timeScale) {
+    if (asked.empty()) return;
+    const std::string name = PageNameNow(asked);  // an old name (before the one-word rule): the new
     std::lock_guard lock(g_mutex);
     for (Keep& k : g_keeps) {
         if (k.name != name) continue;
