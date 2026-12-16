@@ -16,8 +16,11 @@ cbuffer Constants : register(b0) {
     float4 c8;  // the earlier capsule
     float4 c9;  // the newer radius, the earlier radius, the farthest (cm), 0
     float4 c10; // the newer camera from the made one on its own (forward, right, up) (cm); 1: turned out
+    float4 c11; // the newer image's depth to cm: x / (depth * y + z); w: the slack (cm), 0 no depth gate
 };
 Texture2D<float4> realImage : register(t0);
+// The newer image's depth (the game's, R32_FLOAT, at its render size: read stretched), or a null view.
+Texture2D<float> realDepth : register(t1);
 SamplerState linearClamp : register(s0);
 
 struct VSOut {
@@ -59,5 +62,15 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float ia = 1.0 / max(ra, 1e-4);
     float2 uv = float2(0.5 + 0.5 * rb * ia / c0.x, 0.5 - 0.5 * rc * ia / c0.y);
     float4 colour = realImage.SampleLevel(linearClamp, uv, 0);
-    return float4(colour.rgb, w);
+    // The depth gate (FgShadowHold.h DepthKeep): only where the newer image's surface is the plane's
+    // point; the horse, the rider's legs and hands keep AMD's made frame.
+    uint dw, dh;
+    realDepth.GetDimensions(dw, dh);
+    int2 texel = int2(clamp(uv, 0.0, 0.9999) * float2(dw, dh));
+    float depth = realDepth.Load(int3(texel, 0));
+    float cm = c11.x / (depth * c11.y + c11.z);
+    float slack = max(c11.w, 0.12 * ra);
+    float keep = 1.0 - smoothstep(slack, 2.0 * slack, abs(cm - ra));
+    keep = lerp(1.0, keep, step(1e-3, c11.w));
+    return float4(colour.rgb, w * keep);
 }

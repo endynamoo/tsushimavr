@@ -575,6 +575,77 @@ void TestShadowHold() {
     ride.handKnown[1] = true;
     ride.hand[1][0] = 1180.0f, ride.hand[1][1] = 2000.0f, ride.hand[1][2] = 650.0f;  // a sword held out
     Check("riding: wide enough for a held-out hand", Make(ride).radius > kRideRadius && Make(ride).radius <= kRideMost);
+    // fix/fg-riding: the depth gate. The ground point's distance along the newer camera's forward,
+    // and the newer image's depth there decide: the ground keeps the patch, the horse does not.
+    Check("depth: in the saddle only with the game's depth", gamefg::MayHold(false, false) && gamefg::MayHold(false, true) &&
+                                                             gamefg::MayHold(true, true) && !gamefg::MayHold(true, false));
+    DepthGate gate;
+    gate.on = true;
+    gate.x = 10.0f, gate.y = 1.0f - 10.0f / 1.0e7f, gate.z = 10.0f / 1.0e7f;  // GameDepth.h MakeParams(near 10, far 1e7)
+    const auto raw = [&](float cm) { return (gate.x / cm - gate.z) / gate.y; };  // the game's depth for cm
+    Constants kd;
+    Check("depth: built with the gate", Build(f, cam, f2, slid, tanH, tanV, 1.0f, &kd, gate) &&
+                                            kd.v[47] == kDepthSlackCm && std::fabs(kd.v[44] - 10.0f) < 1e-6f);
+    float ahead = 0.0f;
+    Check("depth: the plane's point", ToImage(madeSlid, mid2, tanH, tanV, &u, &v) && Weight(kd, u, v, &su, &sv, &ahead) > 0.99f);
+    float fwd = 0.0f;
+    for (int i = 0; i < 3; ++i) fwd += slid.m[i] * (mid2[i] - slid.m[12 + i]);
+    Check("depth: its distance along the newer forward", std::fabs(ahead - fwd) < 0.5f);
+    Check("depth: the ground there keeps the patch", DepthKeep(kd, ahead, raw(ahead)) > 0.999f &&
+                                                       DepthKeep(kd, ahead, raw(ahead + 20.0f)) > 0.999f);
+    Check("depth: the horse's neck in front of it drops it", DepthKeep(kd, ahead, raw(ahead * 0.5f)) < 1e-3f);
+    Check("depth: far behind it drops it too", DepthKeep(kd, ahead, raw(ahead * 2.0f)) < 1e-3f);
+    const float edge = DepthKeep(kd, ahead, raw(ahead - 1.5f * std::fmax(kDepthSlackCm, kDepthShare * ahead)));
+    Check("depth: soft between", edge > 0.05f && edge < 0.95f);
+    Check("depth: no gate keeps it", DepthKeep(k, ahead, raw(ahead * 0.5f)) == 1.0f && k.v[47] == 0.0f);
+}
+
+// body_hold= (render/FgBodyHold.h): what is near and not the ground, from the newer image.
+void TestBodyHold() {
+    using namespace fgshadow;
+    Check("body_hold: on by default", gamefg::Parse(true, "").bodyHold && gamefg::Parse(false, "body_hold=0").bodyHold);
+    Check("body_hold=0", !gamefg::Parse(true, "body_hold=0").bodyHold && !gamefg::Parse(true, "BODY_HOLD off").bodyHold &&
+                             gamefg::Parse(true, "body_hold=0\nbody_hold=1").bodyHold);
+    const float tanH = 1.2f, tanV = 1.2f;
+    const Camera a = LookDown(1000.0f, 2000.0f, 665.0f, -1.5707963f);
+    const Camera b = LookDown(1010.0f, 2000.0f, 665.0f, -1.5707963f + 0.08f);  // a step and a turn
+    DepthGate gate;
+    gate.on = true;
+    gate.x = 10.0f, gate.y = 1.0f - 10.0f / 1.0e7f, gate.z = 10.0f / 1.0e7f;
+    const auto raw = [&](float cm) { return (gate.x / cm - gate.z) / gate.y; };
+    fgbody::Constants k;
+    Check("body: no depth builds none", !fgbody::Build(a, b, tanH, tanV, 1.0f, false, true, 500.0f, true, DepthGate(), &k));
+    Check("body: built", fgbody::Build(a, b, tanH, tanV, 1.0f, false, true, 500.0f, true, gate, &k) &&
+                             k.v[3] == fgbody::kNearCm && k.v[15] == 1.0f && k.v[47] == 1.0f);
+    fgbody::Constants kr;
+    Check("body: riding reaches the horse's head", fgbody::Build(a, b, tanH, tanV, 1.0f, true, true, 400.0f, false, gate, &kr) &&
+                                                       kr.v[3] == fgbody::kRideNearCm && kr.v[47] == 0.0f);
+    Check("body: depth to cm", std::fabs(fgbody::DepthCm(k, raw(150.0f)) - 150.0f) < 0.1f);
+    // A thing fixed in the newer camera's view (a hand 60 cm ahead, on its axis): its made-frame pixel
+    // is where the turn only puts the newer camera's middle, and that reads the newer image's middle.
+    const Camera made = Halfway(a, b);
+    float u = 0, v = 0, su = 0, sv = 0;
+    const float hand[3] = {b.m[12] + b.m[0] * 1.0e4f, b.m[13] + b.m[1] * 1.0e4f, b.m[14] + b.m[2] * 1.0e4f};
+    Check("body: the turn only reads the newer middle", ToImage(made, hand, tanH, tanV, &u, &v) &&
+                                                         fgbody::Turned(k, 16, u, v, &su, &sv) &&
+                                                         std::fabs(su - 0.5f) < 1e-3f && std::fabs(sv - 0.5f) < 1e-3f);
+    // The plane's point along the newer forward (its move turned out), against the real geometry.
+    const float ground[3] = {1000.0f, 1800.0f, 500.0f};
+    float ahead = 0.0f;
+    Check("body: the plane's point", ToImage(made, ground, tanH, tanV, &u, &v) &&
+                                         fgbody::PlaneAhead(k, 16, 28, u, v, &ahead));
+    float fwd = 0.0f;
+    for (int i = 0; i < 3; ++i) fwd += b.m[i] * (ground[i] - b.m[12 + i]);
+    Check("body: its distance along the newer forward", std::fabs(ahead - fwd) < 0.5f);
+    // Near and not the ground: him; the ground near his feet: not; far: not.
+    Check("body: a hand 60 cm away is him", fgbody::Body(k, 60.0f, ahead, true) > 0.999f);
+    Check("body: the ground at his feet is not", fgbody::Body(k, ahead, ahead, true) < 1e-3f);
+    Check("body: far is not", fgbody::Body(k, 400.0f, 400.0f + 300.0f, true) < 1e-3f &&
+                                  fgbody::Body(k, 400.0f, 0.0f, false) < 1e-3f);
+    Check("body: near without a plane is him", fgbody::Body(k, 150.0f, 0.0f, false) > 0.999f);
+    Check("body: soft at the edge", fgbody::Body(k, fgbody::kNearCm * 1.125f, 0.0f, false) > 0.05f &&
+                                        fgbody::Body(k, fgbody::kNearCm * 1.125f, 0.0f, false) < 0.95f);
+    Check("body: in the saddle the horse's neck at 2.5 m is it", fgbody::Body(kr, 250.0f, 420.0f, true) > 0.999f);
 }
 
 // overlay_hold= (render/FgOverlayHold.h): the mod's overlays over a made frame.
@@ -720,6 +791,7 @@ int main() {
     TestLifecycle();
     TestShadowHold();
     TestOverlayHold();
+    TestBodyHold();
     std::printf("game_fg_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

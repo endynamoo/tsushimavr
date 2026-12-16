@@ -607,6 +607,50 @@ ground point the made frame's pixel sees, the camera's MOVE turned out as well a
 turn-only read let the ground slide inside the patch at a gallop). `shadow_hold=foot` keeps the
 on-foot-only patch of 2026-12-15; `shadow_hold=0` none.
 
+**Riding: the bottom of the view warped (fix/fg-riding, 2026-12-16).** The owner, 10:35 (FG on):
+"Bottom of screen warping a lot while riding the horse." The session's `shadow hold 10 s:` lines
+show the saddle patch working while riding (10:22:15-10:24:45: 400-517 made frames a 10 s "in the
+saddle"; the lines with 0 are the times on foot, matching the `legs: ... riding=` lines). That patch
+was the cause: it reads every pixel in the capsule as the ground plane under him and turns out the
+camera's move for that plane, but in the saddle the bottom of the view inside it is the horse's neck
+and head and the rider's legs and hands, 1-2 m above the plane and moving with the camera. Read as
+ground 2.5 m down, each made frame shifted them by the gallop's half step seen from the plane, and
+the next real image put them back. The overlays are not it (the reins' marker is only shown on foot,
+and the gadget meshes are held halfway, as the world). The game's own FG on the horse is not ruled
+out for what may remain; the window's recording cannot show it (the desktop gets the real images
+only). Now the game's depth of the newer image (copied at the same present for the gadget meshes:
+game_depth.txt, or native stereo) gates each pixel of the patch: only where that image's surface is
+the plane's point (within 25 cm or 12% of its distance, soft to twice that) does the patch take the
+newer image; the horse, the rider and anything else above or below the plane keep AMD's made frame,
+which has their motion vectors. In the saddle the patch is used only with that depth. The 10 s line
+adds "N kept off the horse, the rider and anything above the ground by the newer image's depth" and
+"N in the saddle without the game's depth".
+
+**His body, the horse and the creator's look (`body_hold=`, on by default, live).** The owner, 10:55:
+"Seems like the new looks we added through Samurai need the FG doubling fix, and that was the
+warping I was seeing on the horse." The log fits both readings for that ride: from 10:22:15 he rode
+with the creator's look (`hair topknot, ... look samurai_ink, mask fox`: `the look on the hero ...: 4
+group(s) to show, 200 to hide`) and the saddle patch on; at 10:23:05 the look was reset to the
+game's own (`0 group(s) to show, 0 to hide`) and he rode on to about 10:24:45. The window's
+recording shows the real images only, so it cannot show which. What does not depend on the reading:
+everything that moves with the camera (his body, the horse under him, what his hands hold, the
+creator's groups, much of which the game simulates on the GPU: docs/DECAPITATION.md "Masked heads")
+is kept in place in a made frame only by its own motion vectors, and where they are missing or wrong
+AMD's frame moves it with the world under it: doubled or smeared, back on the next real image. So in
+each made frame, every pixel that is near (2 m on foot, 3.2 m in the saddle, soft to 25% beyond) in
+either of the eye's two real images, by the game's depth of each (copied at their presents into the
+eye's own pair of textures), and is not the ground plane under him, comes from the newer real image
+turned to the made frame's camera by the turn only (render/FgBodyHold.h, shaders/fg_body_hold.hlsl,
+drawn after the shadow's patch). Things that move with the camera move with its place, so the turn
+alone puts them where the made frame's pose wants them; where the earlier image had him and the
+newer does not, the newer image's background is taken, so no ghost is left. The cost: near things
+(also tall grass and a wall within reach) are shown at the real images' rate in the made frames,
+turned but not interpolated. `body_hold=0` leaves them as AMD makes them. Every 10 s: `game fg: body
+hold 10 s: body_hold=1: made frames with his body's patch left L right R (S in the saddle, N with the
+newer image's depth only, N without the ground plane); without it: ... by body_hold=0, ... no depth
+of the image, ... no camera, ... no pipeline; depths copied C, failed F`. It needs the game's depth
+of each image (game_depth.txt, shipped, or native stereo's copy).
+
 **Not done: other casters' shadows, and the game's shadow mask.** A generic hold ("take the newer
 image where the shadow changed between the two real images") needs, per eye, either the sun's
 shadow mask (written by `+0x64FB70` into `[+0x338AEF0]+0x48`, docs/NATIVE-STEREO.md B13) or the

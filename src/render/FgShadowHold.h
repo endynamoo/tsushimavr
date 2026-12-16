@@ -34,6 +34,19 @@
 // newer image's camera): at a gallop the half step is 10-15 cm, which the turn-only read showed as
 // ground sliding inside the patch.
 //
+// fix/fg-riding (2026-12-16 10:35, the owner, FG on: "Bottom of screen warping a lot while riding
+// the horse"; the session's `shadow hold 10 s:` lines had 400-500 made frames a 10 s "in the saddle").
+// The patch reads every pixel in it as if it were the ground plane under him, the camera's move
+// turned out for that plane. In the saddle the bottom of the view inside the capsule is the horse's
+// neck and head, the rider's legs and hands, 1-2 m above that plane and moving with the camera: read
+// as ground 2.5 m down, each made frame shifted them by the gallop's half step seen from the plane,
+// and the next real image put them back: the bottom of the view warped at the headset's rate. On
+// foot the same held for his legs and hands, smaller. Now the newer image's own depth (the game's,
+// copied at the same present: game_depth.txt / native stereo, render/MainDepth.h) gates it: a pixel
+// whose surface in the newer image is not the plane's point (nearer or farther than kDepthSlackCm or
+// kDepthShare of its distance) keeps AMD's made frame, which has that surface's motion vectors. In
+// the saddle the patch is used only with that depth (DepthGate); without it, on foot only.
+//
 // No Windows or D3D12 code here: tests/game_fg_selftest.cpp checks it.
 
 #include <cmath>
@@ -63,6 +76,8 @@ inline constexpr float kFeather = 25.0f;       // cm of soft edge inside the rad
 inline constexpr float kFarthest = 3000.0f;    // cm along the view: ground farther off is left as AMD made it
 inline constexpr float kRideRadius = 170.0f;   // cm around the horse's feet to the rider's head's shadow
 inline constexpr float kRideMost = 220.0f;     // cm: riding, a hand's shadow farther off than that is not his
+inline constexpr float kDepthSlackCm = 25.0f;   // the newer image's surface this near the plane's point is the ground
+inline constexpr float kDepthShare = 0.12f;     // ... or this share of its distance, whichever is more
 
 // His shadow on the ground at his feet: a capsule (game world, cm, X and Y).
 struct Footprint {
@@ -181,7 +196,7 @@ inline Camera Halfway(const Camera& a, const Camera& b) {
 
 // --- The shader's constants (shaders/fg_shadow_hold.hlsl) ----------------------------------
 
-inline constexpr unsigned kConstants = 44;  // eleven float4
+inline constexpr unsigned kConstants = 48;  // twelve float4
 
 // c0: tanH, tanV, strength, feather (cm)
 // c1: the made camera's forward, the ground's height from it (cm)
@@ -193,14 +208,22 @@ inline constexpr unsigned kConstants = 44;  // eleven float4
 // c9: the newer radius, the earlier radius, the farthest (cm), 0
 // c10: the newer image's camera from the made one (cm) on the newer image's (forward, right, up);
 //      1 (the move turned out for ground pixels)
+// c11: the newer image's depth to cm along its forward (render/GameDepth.h Params x, y, z: cm =
+//      x / (depth * y + z)), and kDepthSlackCm (0: no depth: no gate)
 struct Constants {
     float v[kConstants] = {};
 };
 
 // Both footprints and cameras of the made frame: `before` the earlier real image's, `now` the
 // newer one's (whose pixels go into the patch). False when there is nothing to hold.
+// The newer image's depth for the gate (render/GameDepth.h Params): none when `on` is false.
+struct DepthGate {
+    bool on = false;
+    float x = 10.0f, y = 1.0f, z = 0.0f;
+};
+
 inline bool Build(const Footprint& before, const Camera& cameraBefore, const Footprint& now, const Camera& cameraNow,
-                  float tanH, float tanV, float strength, Constants* out) {
+                  float tanH, float tanV, float strength, Constants* out, const DepthGate& depth = DepthGate()) {
     *out = Constants();
     if (!now.ok || !(tanH > 0.01f) || !(tanV > 0.01f) || !(strength > 0.0f)) return false;
     const Camera made = before.ok ? Halfway(cameraBefore, cameraNow) : cameraNow;
@@ -243,6 +266,8 @@ inline bool Build(const Footprint& before, const Camera& cameraBefore, const Foo
         c[40 + row] = realAxes[row][0] * move[0] + realAxes[row][1] * move[1] + realAxes[row][2] * move[2];
     }
     c[43] = 1.0f;
+    c[44] = depth.x, c[45] = depth.y, c[46] = depth.z;
+    c[47] = depth.on ? kDepthSlackCm : 0.0f;
     for (float v : out->v) {
         if (!std::isfinite(v)) {
             *out = Constants();
@@ -262,7 +287,9 @@ inline float Smooth(float e0, float e1, float x) {
 
 // The patch's weight at the made frame's pixel (u, v in 0..1, v down), and where the real image
 // is read (*su, *sv).
-inline float Weight(const Constants& k, float u, float v, float* su, float* sv) {
+// `*aheadCm` (when given): how far along the newer image's forward the plane's point is (cm), what
+// its depth there should say for the pixel to be the ground.
+inline float Weight(const Constants& k, float u, float v, float* su, float* sv, float* aheadCm = nullptr) {
     const float* c = k.v;
     const float tx = (u * 2.0f - 1.0f) * c[0];
     const float ty = (1.0f - v * 2.0f) * c[1];
@@ -287,7 +314,20 @@ inline float Weight(const Constants& k, float u, float v, float* su, float* sv) 
     const float ia = ra > 1.0e-4f ? 1.0f / ra : 1.0e4f;
     *su = 0.5f + 0.5f * rb * ia / c[0];
     *sv = 0.5f - 0.5f * rc * ia / c[1];
+    if (aheadCm) *aheadCm = ra;
     return w;
+}
+
+// The depth gate at a pixel: 1 when the newer image's depth where the patch reads (`depth`, the
+// game's raw value) is the plane's point `aheadCm` away, falling to 0 past twice the slack; 1 with no
+// depth (c11.w 0). The shader does the same.
+inline float DepthKeep(const Constants& k, float aheadCm, float depth) {
+    const float* c = k.v;
+    if (!(c[47] > 1.0e-3f)) return 1.0f;
+    const float cm = c[44] / (depth * c[45] + c[46]);
+    const float slack = c[47] > kDepthShare * aheadCm ? c[47] : kDepthShare * aheadCm;
+    const float off = std::fabs(cm - aheadCm);
+    return 1.0f - Smooth(slack, 2.0f * slack, off);
 }
 
 }  // namespace tsv::fgshadow
