@@ -51,6 +51,7 @@
 #include <cstdint>
 #include <string>
 
+#include "render/FgBodyHold.h"
 #include "render/FgShadowHold.h"
 #include "render/FrameGenPolicy.h"
 #include "render/FsrFrameGen.h"
@@ -82,6 +83,11 @@ struct Settings {
     // frame has the world; overlay_hold=0 draws them where the newer real image has them (as before:
     // half a step ahead of the made frame's world, back and forth at the headset's rate).
     bool overlayHold = true;
+    // body_hold= (fix/fg-riding, 2026-12-16, live; render/FgBodyHold.h): in each made frame, what is
+    // near in either real image and not the ground under him (his body, the horse, what he holds,
+    // the creator's look) comes from the newer real image, turned to the made frame's camera;
+    // body_hold=0 leaves them as AMD makes them (they doubled and warped while riding).
+    bool bodyHold = true;
 };
 
 inline constexpr int kRealOnlyLeft = 1;
@@ -185,6 +191,7 @@ inline Settings Parse(bool there, const std::string& text) {
     s.shadowHold = there ? ParseShadowHold(text) : true;
     s.shadowRide = there ? ParseShadowRide(text) : true;
     s.overlayHold = there ? YesNo(WordValue(text, "overlay_hold"), true) : true;
+    s.bodyHold = there ? YesNo(WordValue(text, "body_hold"), true) : true;
     return s;
 }
 
@@ -375,7 +382,16 @@ struct Image {
     float camera[16] = {};  // rows forward, left, up, position (cm)
     float tanH = 0.0f, tanV = 0.0f;
     fgshadow::Caster caster;
+    // fix/fg-riding: the game's depth of this same image (the mod's R32 copy, render/GameDepthCopy.h,
+    // in PIXEL_SHADER_RESOURCE once the capture's list ran; an ID3D12Resource*), or null; and how
+    // its values turn into cm (render/GameDepth.h Params).
+    void* depth = nullptr;
+    fgshadow::DepthGate depthGate;
 };
+
+// fix/fg-riding: whether the shadow's patch may go over a made frame. In the saddle only with the
+// newer image's depth (the horse and the rider are in the patch: FgShadowHold.h DepthGate).
+inline bool MayHold(bool riding, bool depth) { return !riding || depth; }
 
 enum class EntryState : uint8_t { Free, Recorded, Submitted };
 

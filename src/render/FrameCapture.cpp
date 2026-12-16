@@ -1037,6 +1037,16 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, static_cast<float>(shown.Width),
                               static_cast<float>(shown.Height), &fgImage.tanH, &fgImage.tanV);
     fgImage.caster = view.caster;
+    // fix/fg-riding: the game's depth of this same image (copied above), for the patch's depth gate.
+    if (depthCopied && slot.depth.Texture()) {
+        const gamedepth::FileSettings fgDepth = maindepth::GameDepth();
+        fgImage.depth = slot.depth.Texture();
+        fgImage.depthGate.on = true;
+        const gamedepth::Params p = gamedepth::MakeParams(true, 0.0f, fgDepth.depth.nearCm, fgDepth.depth.farCm);
+        fgImage.depthGate.x = p.x;
+        fgImage.depthGate.y = p.y;
+        fgImage.depthGate.z = p.z;
+    }
     const uint64_t fgGame = gamefg::AtCapture(device.Get(), slot.list.Get(), slot.texture.Get(), &slotState,
                                               view.pair != 0 ? static_cast<int>(view.eye) : -1, fgImage);
     D3D12_RESOURCE_BARRIER end[2] = {
