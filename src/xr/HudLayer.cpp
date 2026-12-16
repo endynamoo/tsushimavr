@@ -676,6 +676,21 @@ void MapUi(ID3D12GraphicsCommandList* list, const float constants[20]) {
         Log("hud: the UI's rows (v, UI at least %.0f%% of the time): left band %.2f-%.2f, middle %.2f-%.2f, right "
             "band %.2f-%.2f (-1: none)",
             100.0f * hud::kMapCutLeast, l0, l1, m0, m1, r0, r1);
+        // The single flat quad's research (docs/VR-UI-SINGLE-QUAD.md): the UI's box and the
+        // hollow middle a cropped source rectangle could leave out.
+        const hud::MapExtent box = hud::MapBox(g_map, hud::kMapCutLeast);
+        const hud::MapExtent any = hud::MapBox(g_map, 1.0e-6f);
+        Log("hud: the UI's box (UI at least %.0f%% of the time): u %.2f-%.2f v %.2f-%.2f, its empty rows v "
+            "%.2f-%.2f; UI ever: u %.2f-%.2f v %.2f-%.2f, empty rows v %.2f-%.2f (-1: none; image %ux%u)",
+            100.0f * hud::kMapCutLeast, box.u0, box.u1, box.v0, box.v1, box.gap0, box.gap1, any.u0, any.u1,
+            any.v0, any.v1, any.gap0, any.gap1, g_gameWidth.load(std::memory_order_relaxed),
+            g_gameHeight.load(std::memory_order_relaxed));
+        if (g_settings.uiMapFull) {
+            char full[hud::kMapCols * hud::kMapRows + hud::kMapRows];
+            hud::MapTextFull(g_map, full, sizeof(full));
+            Log("hud: the UI's full map (%dx%d cells, one a character, rows top to bottom; hud.txt ui_map_full): %s",
+                hud::kMapCols, hud::kMapRows, full);
+        }
         const hud::Part* parts = hud::Parts();
         const hud::Part* more[] = {&hud::PromptPart(), &hud::BannerPart(), &hud::PopupPart()};
         int cuts = 0;

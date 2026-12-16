@@ -110,6 +110,9 @@ struct Settings {
     // where in the image the game's UI drew, and every kMapLogS s the log has the map and the
     // parts whose edges cut UI in two. `ui_map = 0` leaves it out.
     bool uiMap = true;
+    // The single flat quad's research (docs/VR-UI-SINGLE-QUAD.md): `ui_map_full = 1` also logs the
+    // map one character a cell (32 x 36) with the UI's box and its hollow middle.
+    bool uiMapFull = false;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -203,6 +206,7 @@ inline Settings Parse(const std::string& text, const Settings& base = Settings{}
         else if (!std::strcmp(name, "fight_turn")) s.fightTurn = value;
         else if (!std::strcmp(name, "up_max")) s.upMax = value;
         else if (!std::strcmp(name, "ui_map")) s.uiMap = value != 0.0f;
+        else if (!std::strcmp(name, "ui_map_full")) s.uiMapFull = value != 0.0f;
     }
     return Valid(s);
 }
@@ -669,6 +673,91 @@ inline void MapRowsWithUi(const UiMap& m, float u0, float u1, float least, float
         if (*v0 < 0.0f) *v0 = static_cast<float>(r) / kMapRows;
         *v1 = static_cast<float>(r + 1) / kMapRows;
     }
+}
+
+// --- The single flat quad's research (docs/VR-UI-SINGLE-QUAD.md, 2026-12-16) ------------------
+//
+// The UI's extent: the box around every cell with UI at least `least` of the time, and the
+// tallest run of rows with no UI inside it (the hollow middle a cropped source can leave out).
+// All -1 with no UI; the gap's both -1 with none.
+struct MapExtent {
+    float u0 = -1.0f, u1 = -1.0f, v0 = -1.0f, v1 = -1.0f;
+    float gap0 = -1.0f, gap1 = -1.0f;
+};
+inline MapExtent MapBox(const UiMap& m, float least) {
+    MapExtent e;
+    int r0 = -1, r1 = -1, c0 = kMapCols, c1 = -1;
+    bool rowLit[kMapRows] = {};
+    for (int r = 0; r < kMapRows; ++r) {
+        for (int c = 0; c < kMapCols; ++c) {
+            if (m.Share(r, c) < least || m.Share(r, c) <= 0.0f) continue;
+            rowLit[r] = true;
+            if (r0 < 0) r0 = r;
+            r1 = r;
+            if (c < c0) c0 = c;
+            if (c > c1) c1 = c;
+        }
+    }
+    if (r0 < 0) return e;
+    e.u0 = static_cast<float>(c0) / kMapCols;
+    e.u1 = static_cast<float>(c1 + 1) / kMapCols;
+    e.v0 = static_cast<float>(r0) / kMapRows;
+    e.v1 = static_cast<float>(r1 + 1) / kMapRows;
+    int best = 0, bestStart = -1, run = 0;
+    for (int r = r0; r <= r1; ++r) {
+        run = rowLit[r] ? 0 : run + 1;
+        if (run > best) {
+            best = run;
+            bestStart = r - run + 1;
+        }
+    }
+    if (best > 0) {
+        e.gap0 = static_cast<float>(bestStart) / kMapRows;
+        e.gap1 = static_cast<float>(bestStart + best) / kMapRows;
+    }
+    return e;
+}
+
+// The map at full resolution, one character a cell (kMapCols x kMapRows), rows split by '|', the
+// same characters as MapText. `out` needs kMapCols * kMapRows + kMapRows bytes.
+inline void MapTextFull(const UiMap& m, char* out, size_t size) {
+    if (!out || size == 0) return;
+    size_t n = 0;
+    for (int r = 0; r < kMapRows; ++r) {
+        for (int c = 0; c < kMapCols; ++c) {
+            const float s = m.Share(r, c);
+            const char ch = s <= 0.0f ? ' ' : (s < 0.25f ? '.' : (s < 0.6f ? ':' : '#'));
+            if (n + 1 < size) out[n++] = ch;
+        }
+        if (r + 1 < kMapRows && n + 1 < size) out[n++] = '|';
+    }
+    out[n] = '\0';
+}
+
+// A flat quad centred on the gaze, `widthDeg` wide as seen from the eyes, `aspect` its height
+// over its width: degrees from the middle of the view to its corner.
+inline float FlatCornerDeg(float widthDeg, float aspect) {
+    const float t = std::tan(0.5f * Clamp(widthDeg, 0.0f, 179.0f) * kDeg);
+    return std::atan(t * std::sqrt(1.0f + aspect * aspect)) / kDeg;
+}
+
+// The widest such quad (degrees) whose corners stay within `cornerDeg` of the middle.
+inline float FlatWidthForCorner(float cornerDeg, float aspect) {
+    const float t = std::tan(Clamp(cornerDeg, 0.0f, 89.0f) * kDeg) / std::sqrt(1.0f + aspect * aspect);
+    return 2.0f * std::atan(t) / kDeg;
+}
+
+// Degrees a feature `share` of the image's width spans at the quad's middle (a flat quad
+// `widthDeg` wide): the largest it looks anywhere on the quad; at its edge it looks smaller.
+inline float FlatFeatureDeg(float share, float widthDeg) {
+    const float t = std::tan(0.5f * Clamp(widthDeg, 0.0f, 179.0f) * kDeg);
+    return std::atan(share * 2.0f * t) / kDeg;
+}
+
+// The width (degrees) at which a feature `share` of the image's width spans `deg` at the middle.
+inline float FlatWidthForFeature(float share, float deg) {
+    if (!(share > 0.0f)) return 0.0f;
+    return 2.0f * std::atan(std::tan(deg * kDeg) / (2.0f * share)) / kDeg;
 }
 
 // --- Whole or not at all (bout 258) ----------------------------------------------------------
