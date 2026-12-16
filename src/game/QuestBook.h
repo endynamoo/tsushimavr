@@ -1033,12 +1033,62 @@ inline PinStep PlanPin(uint64_t cur, const PinOrder& o) {
     return PinStep::Nothing;
 }
 
-// What Follow does with the place as found: the game's follow byte (dest+0x244) now, and
-// whether it is the record (followed by us before a load).
+// What Follow does with the place as found: followed now (the destination's own follow byte
+// +0x220, or its waypoint's +0x244 when the player tracked it on the map), and whether it is the
+// record (followed by us before a load).
 enum class PinFollow : uint8_t { Follow, Adopt, NotOurs };
 inline PinFollow OnFollow(bool followedNow, bool isRecord) {
     if (!followedNow) return PinFollow::Follow;
     return isRecord ? PinFollow::Adopt : PinFollow::NotOurs;
+}
+
+// The pin's target, a CHeroDestination (crash 2026-12-16 08:48:11, +0x6E70A3 from the
+// destination's update +0x968C90). The pin used to call the WAYPOINT's setter +0x96E760 on the
+// destination: that setter writes the waypoint's follow byte +0x244 and its refresh's bytes +0x245
+// and +0x248, which in a destination are the high half of its banner reference (+0x240, a
+// counted pointer the update hands to +0x6E70A0 when not null) and the low byte of its discovery
+// field (+0x248). The banner pointer became 0x0000010100000000 and the next update near the place
+// read through it. A destination is followed through its OWN setter +0x9665A0 (its vtable's
+// slot +0x108, +0x962D20, ends in a jmp there): the byte +0x220, the followed list, and then the
+// waypoint's setter on its own waypoint (+0x228). The layout, by the destination's constructor
+// +0x960140 (vtable +0x121CC10) and the waypoint's +0x969520 (vtable +0x121D190):
+inline constexpr uintptr_t kPinDestFollowByte = 0x220;   // the destination's follow byte
+inline constexpr uintptr_t kPinDestWaypoint = 0x228;     // its waypoint (a CWaypoint-like object)
+inline constexpr uintptr_t kPinDestBannerRef = 0x240;    // its banner's counted pointer (8 bytes)
+inline constexpr uintptr_t kPinDestDiscovery = 0x248;    // its discovery field (4 bytes)
+inline constexpr uintptr_t kPinWaypointFollowByte = 0x244;  // the waypoint's follow byte
+
+// True when the byte at `at` lies inside none of the destination's fields the pin must never
+// write (the banner pointer, the discovery field, the waypoint pointer).
+inline constexpr bool PinByteClearOfDestFields(uintptr_t at) {
+    return !(at >= kPinDestBannerRef && at < kPinDestBannerRef + 8) &&
+           !(at >= kPinDestDiscovery && at < kPinDestDiscovery + 4) &&
+           !(at >= kPinDestWaypoint && at < kPinDestWaypoint + 8);
+}
+static_assert(PinByteClearOfDestFields(kPinDestFollowByte), "the pin's follow byte overlaps a destination field");
+
+// May the pin call the destination's setter on this object? Read on the game's thread just before
+// each call: the object's vtable (`vtable`, 0 unread) against the destination's (`wantVtable`),
+// its setter slot +0x108 (`slot`) against +0x962D20 (`wantSlot`), and its follow byte (`followByte`,
+// -1 unread): a follow byte is 0 or 1 and anything else is not a destination's layout.
+enum class PinGuard : uint8_t { Ok, NotDestination, SetterMoved, ByteUnread, ByteNotBool };
+inline PinGuard GuardPinTarget(uintptr_t vtable, uintptr_t wantVtable, uintptr_t slot, uintptr_t wantSlot,
+                               int followByte) {
+    if (!vtable || vtable != wantVtable) return PinGuard::NotDestination;
+    if (slot != wantSlot) return PinGuard::SetterMoved;
+    if (followByte < 0) return PinGuard::ByteUnread;
+    if (followByte > 1) return PinGuard::ByteNotBool;
+    return PinGuard::Ok;
+}
+inline const char* PinGuardName(PinGuard g) {
+    switch (g) {
+        case PinGuard::Ok:             return "a destination";
+        case PinGuard::NotDestination: return "not a CHeroDestination (another vtable)";
+        case PinGuard::SetterMoved:    return "its setter slot is not the destination's";
+        case PinGuard::ByteUnread:     return "its follow byte did not read";
+        case PinGuard::ByteNotBool:    return "its follow byte is neither 0 nor 1";
+    }
+    return "?";
 }
 
 }  // namespace tsv::quests
