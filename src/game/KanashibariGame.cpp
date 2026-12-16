@@ -23,6 +23,7 @@
 #include "game/JinBuffsGame.h"
 #include "game/JutsuGame.h"
 #include "game/KiGame.h"
+#include "game/MushinGame.h"
 #include "game/PlaceJinGame.h"
 #include "game/RealHit.h"
 #include "game/SteadyRender.h"
@@ -60,6 +61,9 @@ struct Bound {
     Spot spot;
     int failures = 0;
     bool placed = false;  // the first pin went
+    int timeId = -1;      // the game's time dilation on him (frozen in time), -1 none
+    uint64_t timeAt = 0;
+    bool timeSaid = false;
 };
 std::mutex g_lock;
 Bound g_bound[kMostBound];
@@ -196,6 +200,11 @@ void Unfreeze(int i) {
 void Drop(int i) {
     std::lock_guard lock(g_lock);
     Unfreeze(i);
+    // His own time back (a killed one's death plays at his speed).
+    if (g_bound[i].timeId >= 0) {
+        mushin::ReleaseTime(g_bound[i].timeId);
+        g_bound[i].timeId = -1;
+    }
     const int last = g_count - 1;
     if (i != last) {
         g_bound[i] = g_bound[last];
@@ -331,6 +340,7 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     Spot spots[kMostBound];
     PlanRing(me, places, take, g_now.ringCm, spots);
     int parried = 0;
+    bool played[kMostBound] = {};
     {
         std::lock_guard lock(g_lock);
         g_count = 0;
@@ -345,7 +355,8 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     }
     for (int i = 0; i < take; ++i) {
         // The parry pose: his own Blocked reaction, then his pose taken a moment later.
-        if (enemyreaction::OnKicked(who[i], jin, enemyreaction::kBlocked)) ++parried;
+        played[i] = enemyreaction::OnKicked(who[i], jin, enemyreaction::kBlocked);
+        if (played[i]) ++parried;
         if (g_now.freeze) Freeze(i, who[i], now + g_now.poseMs);
     }
     std::memcpy(g_center, me, sizeof(g_center));
@@ -385,9 +396,13 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     for (int i = 0; i < take; ++i) {
         int32_t archetype = -1;
         ReadValue(who[i] + animal::kArchetype, &archetype);
-        Log("%s: bound %llX (%s): from (%.0f, %.0f) to (%.0f, %.0f), facing %.0f deg", kName,
+        Log("%s: bound %llX (%s): from (%.0f, %.0f) to (%.0f, %.0f), facing %.0f deg; his attack %s; %s", kName,
             static_cast<unsigned long long>(who[i]), animal::Name(archetype), places[i][0], places[i][1],
-            spots[i].at[0], spots[i].at[1], spots[i].yaw);
+            spots[i].at[0], spots[i].at[1], spots[i].yaw,
+            played[i] ? "cut by the parry pose (the game's Blocked reaction)" : "NOT cut (the Blocked reaction refused)",
+            !g_now.freeze                  ? "not frozen (freeze no)"
+            : mushin::TimeDilationReady() ? "his own time to be held still after the pose"
+                                          : "NOT frozen in time (the game's time dilation not found in this exe)");
     }
     // Who was left, and why (at most 16 lines).
     for (int i = 0, said = 0; i < n && said < 16; ++i) {
@@ -425,6 +440,31 @@ bool StepBound(int i, uintptr_t jin, uint64_t now, Close* why) {
         Drop(i);
         if (k.close) *why = Close::KiOut;
         return true;
+    }
+    // Frozen in time once the parry pose is taken (Kanashibari.h PlanTime).
+    {
+        const bool want = g_now.freeze && g_now.frozenTime < 1.0f && now >= g_openedAt + g_now.poseMs;
+        const bool present = b.timeId >= 0 && mushin::TimeHeld(b.person, b.timeId);
+        const TimePlan plan = PlanTime(want, b.timeId, present, b.timeAt, now);
+        int id = -1;
+        if (plan.hold) id = mushin::HoldTime(b.person, g_now.frozenTime, kTimeHoldS);
+        if (plan.release && b.timeId >= 0) mushin::ReleaseTime(b.timeId);
+        if (plan.release || plan.hold) b.timeId = id;
+        if (plan.hold && id >= 0) {
+            b.timeAt = now;
+            if (!b.timeSaid) {
+                b.timeSaid = true;
+                Log("%s: %llX frozen in time: the game's time dilation %d holds his own time at x%.3f (his "
+                    "animation, moves and attacks), %.2f s after the bind",
+                    kName, static_cast<unsigned long long>(b.person), id, g_now.frozenTime,
+                    (now - g_openedAt) / 1000.0);
+            }
+        } else if (plan.hold && !b.timeSaid) {
+            b.timeSaid = true;
+            Log("%s: %llX could NOT be frozen in time (the game's time dilation refused): he is pinned and "
+                "harmless, his pose held",
+                kName, static_cast<unsigned long long>(b.person));
+        }
     }
     float at[3];
     Slide(b.from, b.spot.at, PullShare(now - g_openedAt, g_now.pullMs), at);
@@ -611,11 +651,11 @@ void SetSettings(bool exists, const std::string& text) {
     } else {
         Log("%s: kanashibari.txt: reach %.0f m, ring %.1f m, pull %.2f s, at most %d, leave %.0f m, pose after %.2f s, "
             "freeze %s, frontal parry %s, sky %s (strength %.2f); kana_targets %s, kana_radius %.0f m; kana_realm %s "
-            "(dark %.2f, red %.2f %.2f %.2f, %d crows, %d leaves, smoke %s)",
+            "(dark %.2f, red %.2f %.2f %.2f, %d crows, %d leaves, smoke %s); the bound's own time x%.3f",
             kName, s.reachCm / 100.0f, s.ringCm / 100.0f, s.pullMs / 1000.0, s.most, s.leaveCm / 100.0f,
             s.poseMs / 1000.0, s.freeze ? "yes" : "no", s.parry ? "yes" : "no", s.sky ? "red" : "none",
             s.skyStrength, s.engaged ? "engaged" : "near", s.radiusCm / 100.0f, s.realm ? "on" : "off", s.realmDark,
-            s.enemyRed[0], s.enemyRed[1], s.enemyRed[2], s.crows, s.leaves, s.smoke ? "on" : "off");
+            s.enemyRed[0], s.enemyRed[1], s.enemyRed[2], s.crows, s.leaves, s.smoke ? "on" : "off", s.frozenTime);
     }
     if (s.badLines > 0) {
         Log("%s: %d line(s) of kanashibari.txt not understood, the first: \"%s\"", kName, s.badLines,
