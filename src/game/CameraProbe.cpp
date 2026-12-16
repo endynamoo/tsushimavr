@@ -10549,7 +10549,8 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
         realhit::ShieldFeed feed;
         float a[3], b[3], reach = 0.0f;
         // From its collider (CollisionLayer.h C4): the guard and the face are one shape.
-        if (collisionlayer::GuardSegment(collisionlayer::ColliderOf(def), a, b, &reach)) {
+        const collisionlayer::Collider collider = collisionlayer::ColliderOf(def);
+        if (collisionlayer::GuardSegment(collider, a, b, &reach)) {
             float am[3], bm[3];
             nativedraw::ToModel(a, model, am);
             nativedraw::ToModel(b, model, bm);
@@ -10558,6 +10559,13 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
             feed.side = side;
             feed.radius = reach;
             feed.name = def.name;
+            // 2026-12-16, the shield bash (ShieldBash.h): in a hand it bashes with its face.
+            feed.held = true;
+            std::memcpy(feed.frame, world, sizeof(feed.frame));
+            collisionlayer::ShieldFace(collider, &feed.face.low, &feed.face.high, &feed.face.mid, &feed.face.across);
+            std::memcpy(feed.root, root + 12, sizeof(feed.root));
+            feed.mass = def.spec.mass;
+            feed.bash = enemyweapons::Current().bash;
             realhit::SetShield(feed);
         }
         return;

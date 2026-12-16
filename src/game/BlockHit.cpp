@@ -537,6 +537,21 @@ void NoteArmPerfect(uintptr_t owner, int arm, bool byMod, float swing) {
     g_armPerfect.byMod = byMod;
     g_armPerfect.swing = swing;
 }
+// The last parry by a held shield the mod met (LastShieldParry, the shield's counter).
+std::mutex g_shieldParryLock;
+ShieldParry g_shieldParry;
+void NoteShieldParry(uintptr_t owner, int arm, blade::Guard guard, float swing, const char* name) {
+    std::lock_guard lock(g_shieldParryLock);
+    const uint32_t number = g_shieldParry.number + 1;
+    g_shieldParry = ShieldParry{};
+    g_shieldParry.number = number == 0 ? 1 : number;
+    g_shieldParry.owner = owner;
+    g_shieldParry.arm = arm;
+    g_shieldParry.guard = guard;
+    g_shieldParry.tick = GetTickCount64();
+    g_shieldParry.swing = swing;
+    g_shieldParry.name = name ? name : "";
+}
 struct LastUnmet {
     double at = -1.0;
     uintptr_t owner = 0;
@@ -1842,6 +1857,10 @@ bool Meets(uintptr_t request) {
             if (armGuard == blade::Guard::Perfect) {
                 NoteArmPerfect(owner, side, true, armSwing);
             }
+            // A held shield swung into it: its counter (ShieldBash.h, RealHit.cpp ShieldCounter).
+            if (g_arms.shield[side] && (armGuard == blade::Guard::Soft || armGuard == blade::Guard::Perfect)) {
+                NoteShieldParry(owner, side, armGuard, armSwing, g_arms.shieldName[side]);
+            }
             weapon->cover.Set(now);
             weapon->metId = id;  // the rest of it stays the mod's (MetHolds)
             weapon->metAt = now;
@@ -2257,6 +2276,15 @@ bool LastArmPerfect(ArmPerfect* out) {
         return false;
     }
     *out = g_armPerfect;
+    return true;
+}
+
+bool LastShieldParry(ShieldParry* out) {
+    std::lock_guard lock(g_shieldParryLock);
+    if (g_shieldParry.number == 0) {
+        return false;
+    }
+    *out = g_shieldParry;
     return true;
 }
 

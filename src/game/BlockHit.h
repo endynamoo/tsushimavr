@@ -145,6 +145,21 @@ struct ArmPerfect {
 };
 bool LastArmPerfect(ArmPerfect* out);
 
+// The last PARRY of an attack by a held shield (ShieldGuard.h) that the mod met: swung into it,
+// soft or perfect (a block held still is none; the game's guard, LB with the katana in a hand,
+// plays its own reaction). For the shield's counter (ShieldBash.h, RealHit.cpp ShieldCounter: the
+// attacker recoils). Any thread; false if there was none.
+struct ShieldParry {
+    uint32_t number = 0;          // from 1, a new one for each
+    uintptr_t owner = 0;          // the attacker
+    int arm = -1;                 // the hand that holds the shield: 0 the left, 1 the right
+    blade::Guard guard = blade::Guard::None;
+    unsigned long long tick = 0;  // GetTickCount64
+    float swing = 0.0f;           // the shield's swing into it, cm/s
+    const char* name = "";        // the shield's (a literal)
+};
+bool LastShieldParry(ShieldParry* out);
+
 // Shows something that stopped the blade: sparks (not for the game's own guards, which
 // have theirs), a push (Recoil.h) and a clash in the controllers. `number` is set here.
 void Show(const Met& met);

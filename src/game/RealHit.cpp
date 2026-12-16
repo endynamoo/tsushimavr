@@ -2013,6 +2013,12 @@ uint64_t g_scabbardTick = 0;
 std::mutex g_shieldLock;
 ShieldFeed g_shield;
 uint64_t g_shieldTick = 0;
+// And the one in a HAND alone (`held`), for the shield bash (ShieldBash.h): when it came, its own
+// time (QPC seconds) and number, so each feed is followed once; a worn one never mixes in.
+ShieldFeed g_heldShield;
+uint64_t g_heldShieldTick = 0;
+double g_heldShieldTime = 0.0;
+uint32_t g_heldShieldNumber = 0;
 // The bare hands (SetFists, Unarmed.h, hand_to_hand.txt): the pose's last feed, when it came
 // (GetTickCount64), its own time (QPC seconds) and number, so each feed is followed once.
 std::mutex g_fistLock;
@@ -7743,9 +7749,18 @@ void SetScabbard(const ScabbardFeed& feed) {
 }
 
 void SetShield(const ShieldFeed& feed) {
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
     std::lock_guard guard(g_shieldLock);
     g_shield = feed;
     g_shieldTick = GetTickCount64();
+    if (feed.held) {
+        g_heldShield = feed;
+        g_heldShieldTick = g_shieldTick;
+        g_heldShieldTime = static_cast<double>(time.QuadPart) / static_cast<double>(frequency.QuadPart);
+        ++g_heldShieldNumber;
+    }
 }
 
 namespace {
@@ -9286,6 +9301,481 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     }
 }
 
+// --- A held shield's counter and bash (ShieldBash.h, enemy_weapons.txt; 2026-12-16) ------------
+
+// The bumps, launches, counters and the rest, said every 10 s while there were any. The camera
+// update only.
+shieldbash::Tally g_bashTally;
+
+void SayBashTally(uint64_t now) {
+    if (!g_bashTally.Due(now)) {
+        return;
+    }
+    Log("shield bash: in the last %llu s: %d bump(s), %d launch(es), %d counter(s); %d held by "
+        "block_cooldown, %d person(s) met with its rim or back (not its face)",
+        static_cast<unsigned long long>(shieldbash::kEveryMs / 1000), g_bashTally.bumps,
+        g_bashTally.launches, g_bashTally.counters, g_bashTally.held, g_bashTally.edge);
+    g_bashTally.Clear(now);
+}
+
+// His rank (EliteBoss.h) and archetype, as the charged punch reads them.
+eliteboss::Rank RankOfPerson(uintptr_t target, int32_t* archetype) {
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, archetype, &flags, &most);
+    return eliteboss::RankOf(flags, *archetype);
+}
+
+// His recoil or bump: the game's Stumble along `way` (unit, on the ground; KnockDownGame.h); when
+// the game refuses it, or for a boss (`boss`), a stagger: a hit with the blocked tag and no damage,
+// as a punch's. `like`: a hit on him to copy for it, or null: a ray from Jin's chest makes one
+// (RayHitOn). What it did, for the log (written into `text`).
+const char* StumbleOrStagger(uintptr_t jin, uintptr_t ignore, uintptr_t target, const float way[2], bool boss,
+                             const Hit* like, char* text, size_t size) {
+    const char* refused = nullptr;
+    if (!boss) {
+        float w[4];
+        knockdown::StumbleWay(way, w);
+        refused = knockdown::RequestStumble(target, w);
+        if (!refused) {
+            std::snprintf(text, size, "the game's STUMBLE along (%.2f %.2f)", way[0], way[1]);
+            return text;
+        }
+    }
+    char first[112] = "";
+    if (refused) {
+        std::snprintf(first, sizeof(first), "the game's Stumble refused (%s), so ", refused);
+    }
+    if (!g_guardReact.load(std::memory_order_relaxed) || !g_addTagReady.load(std::memory_order_relaxed)) {
+        std::snprintf(text, size, "%sno stagger (guard_react.txt 0, or the tag hook is not in)", first);
+        return text;
+    }
+    Hit blocked;
+    float plain = 0.0f;
+    const char* no = nullptr;
+    if (like) {
+        blocked = *like;
+    } else if (!jin || !ignore) {
+        no = "Jin is not known";
+    } else {
+        no = RayHitOn(jin, ignore, target, &blocked, &plain);
+    }
+    if (no) {
+        std::snprintf(text, size, "%sno stagger: %s", first, no);
+        return text;
+    }
+    blocked.id = Function<NewIdFn>(kNewId)();
+    blocked.amount = 0.0f;
+    blocked.block = 0.0f;
+    blocked.extraTag = kBlockedTag;
+    blocked.throughGuard = false;
+    std::snprintf(text, size, "%s%s", first,
+                  MakeHit(blocked) ? "a STAGGER (a blocked-tag hit, no damage)" : "the stagger hit FAILED");
+    return text;
+}
+
+// The shield's counter (ShieldBash.h): a parry by a held shield that the mod met
+// (blockhit::LastShieldParry) makes the attacker recoil, once each, as a blade's parry does. `may`:
+// Jin up and in no game's move. Never held by the block cooldown: it is that block. The camera
+// update (the thread the mod meets attacks on).
+void ShieldCounter(uintptr_t jin, uintptr_t ignore, bool may, const shieldbash::Config& config) {
+    static uint32_t seen = 0;
+    blockhit::ShieldParry p;
+    if (!blockhit::LastShieldParry(&p) || p.number == seen) {
+        return;
+    }
+    seen = p.number;
+    const uint64_t now = GetTickCount64();
+    const uint64_t age = now > p.tick ? now - p.tick : 0;
+    const bool parry = p.guard == blade::Guard::Soft || p.guard == blade::Guard::Perfect;
+    const char* name = p.name && p.name[0] ? p.name : "a shield";
+    const char* hand = unarmed::HandName(p.arm == 0 ? 0 : 1);
+    const uintptr_t target = p.owner;
+    if (const char* no = shieldbash::CounterWhyNot(config.on, !may, parry, age)) {
+        Log("shield counter: %s (the %s hand) parried %llX's strike: no recoil: %s", name, hand,
+            static_cast<unsigned long long>(target), no);
+        return;
+    }
+    if (!target || !Strikable(target)) {
+        Log("shield counter: %s (the %s hand) parried %llX's strike: no recoil: not a person to strike "
+            "(dead, an ally, or not known)",
+            name, hand, static_cast<unsigned long long>(target));
+        return;
+    }
+    int32_t archetype = -1;
+    const eliteboss::Rank rank = RankOfPerson(target, &archetype);
+    // Away from the player: from Jin to him.
+    float feet[3] = {}, mine[3] = {};
+    float fromJin[2] = {0.0f, 0.0f};
+    if (jin && ReadValue(target + 0x180, &feet) && ReadValue(jin + 0x180, &mine)) {
+        fromJin[0] = feet[0] - mine[0];
+        fromJin[1] = feet[1] - mine[1];
+    }
+    float way[2] = {0.0f, 0.0f};
+    const bool wayKnown = knockdown::WayOf(nullptr, fromJin, way);
+    char text[224];
+    const char* did = wayKnown || rank == eliteboss::Rank::Boss
+                          ? StumbleOrStagger(jin, ignore, target, way, rank == eliteboss::Rank::Boss, nullptr, text,
+                                             sizeof(text))
+                          : "no recoil: no way from the player to him";
+    ++g_bashTally.counters;
+    Log("shield counter: %s (the %s hand) PARRIED %llX's strike (%s %s; a %s, the shield swung %.0f cm/s "
+        "into it, %llu ms ago): he RECOILS: %s (the counter is the block itself: block_cooldown does not "
+        "hold it)",
+        name, hand, static_cast<unsigned long long>(target), eliteboss::RankName(rank), animal::Name(archetype),
+        blade::Name(p.guard), p.swing, static_cast<unsigned long long>(age), did);
+}
+
+// A held shield's face in one image, for its rays' meetings (ShieldBashMeet).
+struct BashFace {
+    float normal[3] = {};  // its outer face (unit)
+    float centre[3] = {};  // its middle
+    int side = -1;         // the hand: 0 the left, 1 the right
+    float mass = 0.0f;
+    const char* name = "a shield";  // a literal
+    shieldbash::Config config;
+};
+
+// A ray of a held shield met something at `velocity` (that point's, cm/s, Jin's run left out): a
+// person its face drives into at shield_bash_hit or more along it is BUMPED, at
+// shield_bash_launch SENT FLYING (ShieldBash.h). Through the blunt path (BluntTarget: a person,
+// alive, no ally, once a stroke; held just after a block). True if it hit.
+bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, const float velocity[3],
+                    const BashFace& face, shieldbash::Stroke* stroke) {
+    const shieldbash::Facing f = shieldbash::FaceInto(face.normal, velocity, face.centre, ray.at);
+    const shieldbash::Grade grade = f.ok ? shieldbash::GradeOf(f.push, face.config) : shieldbash::Grade::None;
+    const int side = face.side == 0 ? 0 : 1;
+    const char* hand = unarmed::HandName(side);
+    if (grade == shieldbash::Grade::None) {
+        // A person met, but not by its face driving in: said once a stroke.
+        static uint32_t saidStroke = 0;
+        uintptr_t parts = 0;
+        const uintptr_t who = CharacterIn(jin, ray, &parts);
+        if (who && stroke->May(who) && saidStroke != stroke->number()) {
+            saidStroke = stroke->number();
+            if (!f.ok) {
+                ++g_bashTally.edge;
+            }
+            Log("shield bash: %s (the %s hand) met %llX at %.0f cm/s, but NO bash: %s (%.0f cm/s along its "
+                "face, %.0f deg off it; the point %.0f cm %s it)",
+                face.name, hand, static_cast<unsigned long long>(who), f.speed,
+                f.ok ? "slower than shield_bash_hit along its face" : f.why, f.push, f.off, std::fabs(f.ahead),
+                f.ahead < 0.0f ? "behind" : "in front of");
+        }
+        return false;
+    }
+    Hit hit;
+    float before = 0.0f, speed = 0.0f;
+    const char* refused = nullptr;
+    const uintptr_t target =
+        BluntTarget(jin, ray, velocity, *stroke, "a held shield", &hit, &before, &speed, &refused);
+    if (!target) {
+        if (refused && std::strncmp(refused, "held", 4) == 0) {
+            ++g_bashTally.held;  // BluntTarget logged it ("hit held:")
+            stroke->Spend();     // and the rest of this stroke hits nobody (BlockCooldown.h)
+        } else if (refused) {
+            static uint64_t said = 0;
+            const uint64_t now = GetTickCount64();
+            if (now - said >= 1000) {
+                said = now;
+                Log("shield bash: %s (the %s hand) met a person but NO bash: %s", face.name, hand, refused);
+            }
+        }
+        return false;
+    }
+    // The swing that kicked him (the parry kick) is no bash on him too.
+    if (target == g_kickedFoe.load(std::memory_order_relaxed) &&
+        GetTickCount64() - g_kickedTick.load(std::memory_order_relaxed) < kKickedNoPunchMs) {
+        stroke->Hit(target);
+        return false;
+    }
+    const shieldbash::Config c = shieldbash::Valid(face.config);
+    int32_t archetype = -1;
+    const eliteboss::Rank rank = RankOfPerson(target, &archetype);
+    char what[64];
+    std::snprintf(what, sizeof(what), "%s %s", eliteboss::RankName(rank), animal::Name(archetype));
+    // A launch only where the game may have one: not in Mushin, a standoff, a game's move or the
+    // game's slow motion (as the head punch's launch); a bump then.
+    const bool busy = mushin::Active() || challenge::Slowed() || g_moving.load(std::memory_order_relaxed) ||
+                      blockhit::SlowMotion();
+    const bool launch = grade == shieldbash::Grade::Launch && !busy;
+    float feet[3] = {}, mine[3] = {};
+    float fromJin[2] = {0.0f, 0.0f};
+    float measured = NAN;
+    if (ReadValue(target + 0x180, &feet)) {
+        measured = ray.at[2] - feet[2];
+        if (jin && ReadValue(jin + 0x180, &mine)) {
+            fromJin[0] = feet[0] - mine[0];
+            fromJin[1] = feet[1] - mine[1];
+        }
+    }
+    float way[2] = {0.0f, 0.0f};
+    const bool wayKnown = shieldbash::LaunchWay(velocity, fromJin, way);
+    const float plain = hit.amount;
+    hit.amount = plain * c.damage;
+    char text[224];
+    if (!launch) {
+        // A BUMP: a little damage, his guard worn a bit (broken when little is left), and the
+        // game's Stumble along the push.
+        const broken::Guard was = GuardOf(target);
+        const float wear = was.left > broken::kEmpty && std::isfinite(was.most) && was.most > 0.0f
+                               ? was.most * shieldbash::kHitWear
+                               : 0.0f;
+        const bool breaks = wear > 0.0f && broken::Breaks(was, wear);
+        hit.block = breaks ? broken::BreakingBlock(was, wear) : wear;
+        if (!MakeHit(hit)) {
+            Log("shield bash: %s (the %s hand) bump on %llX at %.0f cm/s FAILED", face.name, hand,
+                static_cast<unsigned long long>(target), f.push);
+            return false;
+        }
+        stroke->Hit(target);
+        NoteFoe(target);
+        const bool killed = hit.amount > 0.0f && !(before > hit.amount);
+        xr::PunchPulse(side, 0.85f);  // a heavy thud in the hand that holds it
+        BodyKick(jin, target, ray.at, velocity, measured, killed);
+        const char* reaction = killed   ? "no bump (the bash killed him)"
+                               : breaks ? "his guard BROKEN: the game's guard break is his reaction"
+                               : !wayKnown
+                                   ? "no bump (no way to push him)"
+                                   : StumbleOrStagger(jin, ignore, target, way, rank == eliteboss::Rank::Boss, &hit,
+                                                      text, sizeof(text));
+        ++g_bashTally.bumps;
+        Log("shield bash: %s (the %s hand) BUMPS %llX (%s) at %.0f cm/s along its face (%.0f cm/s, %.0f deg "
+            "off it; shield_bash_hit %.0f, shield_bash_launch %.0f)%s: %.1f into %.2f health (x%.2f of the "
+            "katana's %.1f); his guard %.1f of %.1f, worn %.1f%s; %s%s",
+            face.name, hand, static_cast<unsigned long long>(target), what, f.push, f.speed, f.off, c.hit,
+            c.launch,
+            grade == shieldbash::Grade::Launch
+                ? " (hard enough to launch, but Mushin, a standoff, a game's move or its slow motion: a bump)"
+                : "",
+            hit.amount, before, c.damage, plain, was.left, was.most, hit.block, breaks ? ": BREAKS it" : "",
+            reaction, killed ? "; KILLED" : "");
+        return true;
+    }
+    // A LAUNCH, by his rank as the parry kick (ParryKick.h EffectFor): through his guard; a normal
+    // enemy knocked down the game's way and sent flying, an elite his guard broken and half the
+    // flight, a boss a stagger.
+    const parrykick::Effect effect = parrykick::EffectFor(rank);
+    const float impulse = shieldbash::Impulse(f.push, face.mass, c);
+    hit.throughGuard = true;
+    if (effect.guardBreak) {
+        hit.block = charge::kGuardBreak;
+    }
+    if (!MakeHit(hit)) {
+        Log("shield bash: %s (the %s hand) launch of %llX at %.0f cm/s FAILED", face.name, hand,
+            static_cast<unsigned long long>(target), f.push);
+        return false;
+    }
+    stroke->Hit(target);
+    NoteFoe(target);
+    const bool killed = hit.amount > 0.0f && !(before > hit.amount);
+    // His fall: a normal enemy the game's knock-down along the push (a Throw), a boss a stagger.
+    const float throwSpeed = shieldbash::ThrowSpeed(impulse, c);
+    bool thrown = false;
+    char fall[160] = "";
+    if (killed) {
+        std::snprintf(fall, sizeof(fall), "no fall of his own (the bash killed him)");
+    } else if (rank == eliteboss::Rank::Boss) {
+        std::snprintf(fall, sizeof(fall), "a boss: %s",
+                      StumbleOrStagger(jin, ignore, target, way, true, &hit, text, sizeof(text)));
+    } else if (rank != eliteboss::Rank::Normal) {
+        std::snprintf(fall, sizeof(fall), "an elite: no knock-down");
+    } else if (!(throwSpeed > 0.0f)) {
+        std::snprintf(fall, sizeof(fall), "no knock-down (shield_bash_force 0)");
+    } else if (!wayKnown) {
+        std::snprintf(fall, sizeof(fall), "no knock-down (no way to throw him)");
+    } else {
+        float v[4];
+        knockdown::ThrowVelocity(way, throwSpeed, v);
+        v[2] = shieldbash::ThrowLift(impulse);
+        const char* no = knockdown::RequestThrow(target, v);
+        thrown = no == nullptr;
+        if (thrown) {
+            std::snprintf(fall, sizeof(fall), "the game's KNOCK-DOWN (a Throw at %.0f cm/s, %.0f up)", throwSpeed,
+                          v[2]);
+        } else {
+            std::snprintf(fall, sizeof(fall), "the game's knock-down refused (%s)", no);
+        }
+    }
+    // His reaction when he did not fall the game's way: the parry kick's (a normal enemy his Stun,
+    // an elite his guard break).
+    const char* reaction = "";
+    if (!killed && !thrown && effect.reaction != parrykick::kReactionNone) {
+        reaction = enemyreaction::OnKicked(target, jin, effect.reaction) ? parrykick::ReactionName(effect.reaction)
+                                                                         : "his reaction did NOT start";
+    }
+    // The flight, along the shield's motion (not from the player to him: a sideways bash sends him
+    // sideways).
+    const float distance = shieldbash::LaunchDistance(impulse, c) * effect.launchShare;
+    bool launched = false;
+    if (distance > 0.0f && wayKnown) {
+        launched = roommove::Launch(target, 0, way, distance, shieldbash::kLaunchSeconds, what, killed);
+    }
+    // ragdoll.txt `live`: a moment of the mod's ragdoll over it, the shield's push as the blow.
+    const ragdoll::Switch rs = ragdoll::Current();
+    const liveragdoll::Start start =
+        liveragdoll::Decide(rs.mode != ragdoll::Mode::Off, rs.live, rs.mode == ragdoll::Mode::On, !killed);
+    const char* live = liveragdoll::StartName(start);
+    if (start == liveragdoll::Start::Yes || start == liveragdoll::Start::NotWriting) {
+        const float shove[3] = {velocity[0] * impulse, velocity[1] * impulse, velocity[2] * impulse};
+        if (const char* why = ragdoll::StartLive(target, jin, hit.at, shove)) live = why;
+    }
+    xr::PunchPulse(side, 1.0f);  // a heavier thud: the hand, and both
+    xr::CuePulse(0.7f, 160, haptics::Category::Impact);
+    BodyKick(jin, target, ray.at, velocity, measured, killed);
+    ++g_bashTally.launches;
+    Log("shield bash: %s (the %s hand) SENDS %llX (%s) FLYING at %.0f cm/s along its face (%.0f cm/s, %.0f deg "
+        "off it; shield_bash_launch %.0f), impulse x%.2f (mass %.2f, force x%.2f): %.1f into %.2f health (x%.2f "
+        "of the katana's %.1f), through his guard%s; %s%s%s; %s %.1f m in %.2f s along (%.2f %.2f); %s%s",
+        face.name, hand, static_cast<unsigned long long>(target), what, f.push, f.speed, f.off, c.launch, impulse,
+        face.mass, c.force, hit.amount, before, c.damage, plain, effect.guardBreak ? ", his guard BROKEN" : "",
+        fall, *reaction ? "; " : "", reaction,
+        distance > 0.0f ? (launched ? "launched" : "NOT launched (his place could not be read)")
+                        : "no flight (a boss, or shield_bash_force 0)",
+        distance / 100.0f, shieldbash::kLaunchSeconds, way[0], way[1], live, killed ? "; KILLED" : "");
+    return true;
+}
+
+// Follows a held shield's face (ShieldBash.h): five points on it (its middle, its rims across,
+// its ends) and two lines across it; while its face drives at shield_bash_hit or more, their rays
+// (cast here, or on the game's threads an image later as the swing's are: RayBatch.h). Its
+// counter too (ShieldCounter). The camera update.
+void ShieldBashUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
+    constexpr int kPoints = shieldbash::kFacePoints;
+    constexpr int kRaysMade = kPoints + 2;  // and its face's two lines, across and along
+    static_assert(kRaysMade <= raybatch::kRays, "RayBatch.h holds the shield's rays");
+    static shieldbash::Stroke stroke;
+    static float last[kPoints][3] = {};
+    static float lastRoot[3] = {};
+    static bool lastKnown = false;
+    static double lastTime = 0.0;
+    static uint32_t lastNumber = 0;
+    static int lastSide = -1;
+    static uint32_t posted = 0, next = 0;
+    static float postedVelocity[kRaysMade][3] = {};
+    static BashFace postedFace;
+    static raybatch::Answer<groundray::BladeHit> answer;
+    static shieldbash::Config lastConfig;  // the counter's, between feeds
+    const uint64_t now = GetTickCount64();
+    ShieldFeed feed;
+    bool fresh = false;
+    double time = 0.0;
+    uint32_t number = 0;
+    {
+        std::lock_guard guard(g_shieldLock);
+        feed = g_heldShield;
+        fresh = g_heldShieldTick != 0 && now - g_heldShieldTick <= 100;
+        time = g_heldShieldTime;
+        number = g_heldShieldNumber;
+    }
+    SayBashTally(now);
+    if (fresh) {
+        lastConfig = feed.bash;
+    }
+    ShieldCounter(jin, ignore, may, lastConfig);
+    const bool on = may && fresh && feed.held && jin && ignore && feed.bash.on && (feed.side == 0 || feed.side == 1);
+    const shieldbash::Config config = shieldbash::Valid(feed.bash);
+    if (posted && groundray::TakeBlade(posted, &answer)) {
+        for (int i = 0; i < answer.count && on; ++i) {
+            if (answer.hit[i] && ShieldBashMeet(jin, ignore, answer.blade[i], postedVelocity[i], postedFace, &stroke)) {
+                break;
+            }
+        }
+        posted = 0;
+    }
+    if (!on) {
+        lastKnown = false;
+        stroke.Update(0.0f, config.hit);
+        return;
+    }
+    if (number == lastNumber) {
+        return;  // the same feed: each is followed once
+    }
+    lastNumber = number;
+    const float dt = static_cast<float>(time - lastTime);
+    lastTime = time;
+    if (feed.side != lastSide) {
+        lastKnown = false;  // taken in the other hand
+        lastSide = feed.side;
+    }
+    BashFace face;
+    if (!shieldbash::OuterFace(feed.frame, face.normal)) {
+        lastKnown = false;
+        stroke.Update(0.0f, config.hit);
+        return;
+    }
+    float local[kPoints][3], here[kPoints][3];
+    shieldbash::FaceLocal(feed.face, local);
+    for (int i = 0; i < kPoints; ++i) {
+        shieldbash::ToWorld(local[i], feed.frame, here[i]);
+    }
+    std::memcpy(face.centre, here[0], sizeof(face.centre));
+    face.side = feed.side;
+    face.mass = feed.mass;
+    face.name = feed.name && feed.name[0] ? feed.name : "a shield";
+    face.config = feed.bash;
+    const bool timed = lastKnown && dt > 0.0f && dt <= 0.5f;
+    float rootMove[3] = {};
+    for (int k = 0; k < 3 && timed; ++k) {
+        rootMove[k] = (feed.root[k] - lastRoot[k]) / dt;  // Jin's own motion: not the shield's
+    }
+    float velocity[kRaysMade][3] = {};
+    float best = 0.0f;
+    bool jump = false;
+    for (int i = 0; i < kPoints && timed; ++i) {
+        float size = 0.0f, push = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            velocity[i][k] = (here[i][k] - last[i][k]) / dt - rootMove[k];
+            size += velocity[i][k] * velocity[i][k];
+            push += velocity[i][k] * face.normal[k];
+        }
+        jump = jump || !(std::sqrt(size) <= swing::kFastest);
+        if (std::isfinite(push)) {
+            best = std::fmax(best, push);
+        }
+    }
+    // Its two lines move as its middle does.
+    std::memcpy(velocity[kPoints], velocity[0], sizeof(velocity[kPoints]));
+    std::memcpy(velocity[kPoints + 1], velocity[0], sizeof(velocity[kPoints + 1]));
+    stroke.Update(timed && !jump ? best : 0.0f, config.hit);
+    if (timed && !jump && stroke.fast()) {
+        float from[kRaysMade][3], to[kRaysMade][3];
+        for (int i = 0; i < kPoints; ++i) {
+            std::memcpy(from[i], last[i], sizeof(from[i]));
+            std::memcpy(to[i], here[i], sizeof(to[i]));
+        }
+        std::memcpy(from[kPoints], here[1], sizeof(from[kPoints]));  // across its middle, rim to rim
+        std::memcpy(to[kPoints], here[2], sizeof(to[kPoints]));
+        std::memcpy(from[kPoints + 1], here[3], sizeof(from[kPoints + 1]));  // along it, end to end
+        std::memcpy(to[kPoints + 1], here[4], sizeof(to[kPoints + 1]));
+        if (groundray::CanCast()) {
+            for (int i = 0; i < kRaysMade; ++i) {
+                groundray::BladeHit ray;
+                if (groundray::CastBlade(from[i], to[i], ignore, &ray) &&
+                    ShieldBashMeet(jin, ignore, ray, velocity[i], face, &stroke)) {
+                    break;
+                }
+            }
+        } else if (!posted && groundray::CanDefer()) {
+            raybatch::Ask ask;
+            ask.id = posted = 0x08000000u | (++next & 0x07FFFFFFu);
+            ask.count = kRaysMade;
+            ask.ignore = ignore;
+            for (int i = 0; i < kRaysMade; ++i) {
+                std::memcpy(ask.from[i], from[i], sizeof(ask.from[i]));
+                std::memcpy(ask.to[i], to[i], sizeof(ask.to[i]));
+                ask.use[i] = true;
+            }
+            std::memcpy(postedVelocity, velocity, sizeof(postedVelocity));
+            postedFace = face;
+            groundray::PostBlade(ask);
+        }
+    }
+    std::memcpy(last, here, sizeof(last));
+    std::memcpy(lastRoot, feed.root, sizeof(lastRoot));
+    lastKnown = true;
+}
+
 // Judges the answers that came, as the loop in Update judges its own rays: in order, the
 // first that Meet takes ends it; breakables where the blade met nothing it took. Only for
 // the swing they were made in, while it has not hit yet.
@@ -10793,7 +11283,12 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         FistUpdate(jin, ignore,
                    !out && !Finishing() && g_on.load(std::memory_order_relaxed) &&
                        g_ready.load(std::memory_order_relaxed) && !g_failed.load());
-        LaunchWalls(ignore);  // the charged punch's launches: the walls ahead of them
+        // A held shield's counter and bash (ShieldBash.h, enemy_weapons.txt): before the walls,
+        // so that a launch has its walls in this image.
+        ShieldBashUpdate(jin, ignore,
+                         !out && !Finishing() && g_on.load(std::memory_order_relaxed) &&
+                             g_ready.load(std::memory_order_relaxed) && !g_failed.load());
+        LaunchWalls(ignore);  // the charged punch's and the shield's launches: the walls ahead of them
     }
     blockhit::Update(jin, blade ? world[0] : nullptr,
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);
