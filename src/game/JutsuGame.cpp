@@ -14,6 +14,7 @@
 #include "game/ChiHomuraGame.h"
 #include "game/GenjutsuGame.h"
 #include "game/GhostClones.h"
+#include "game/IkazuchiGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KanashibariGame.h"
 #include "game/JutsuLoadoutGame.h"
@@ -123,10 +124,19 @@ bool Start(Spell spell, const Decision& d, float power) {
             // Nothing spent to open: the camera update finds its enemies (or refunds), and each
             // kill inside pays its own Ki (KanashibariGame.cpp).
             return kanashibari::AskOpen();
-        case Spell::Hachiman:
-            // The camera update plans the chain and pays (RealHit.cpp HachimanStep).
-            realhit::CastHachiman(d.pay == Pay::Resolve, d.resolve, power);
-            return true;
+        case Spell::Hachiman: {
+            // Ikazuchi takes Hachiman's Fury's place (docs/JUTSU-TREE.md 5.1: `hachiman` -> `ikazuchi`;
+            // the old dash-cut chain stays as Ikazuchi III's, RealHit.cpp HachimanStep). The one call
+            // that registers it: feat/jutsu-signs' Spell::Ikazuchi row takes this case. The aim, the
+            // strike and the pay are IkazuchiGame.cpp's (Ki is paid when the bolt strikes).
+            ikazuchi::CastAsk ask;
+            ask.spend = d.pay == Pay::Resolve;
+            ask.resolve = d.resolve;
+            ask.empowered = power > 1.0f;
+            ask.ability = AbilityOf(spell);
+            ask.spell = spell;
+            return ikazuchi::Cast(ask);
+        }
         default:
             return false;
     }

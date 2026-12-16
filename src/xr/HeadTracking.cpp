@@ -134,6 +134,7 @@
 #include "game/GameMenuGame.h"
 #include "game/PromptStopGame.h"
 #include "game/JutsuGame.h"
+#include "game/IkazuchiGame.h"
 #include "game/KanashibariGame.h"
 #include "game/JutsuLoadoutGame.h"
 #include "game/KiGame.h"
@@ -148,6 +149,7 @@
 #include "render/NativeStereo.h"
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
+#include "render/Bolt.h"
 #include "render/Flame.h"
 #include "render/Realm.h"
 #include "game/JutsuSound.h"
@@ -5562,6 +5564,27 @@ void ReadKanashibari() {
     kanashibari::SetSettings(exists, text);
 }
 
+// ikazuchi.txt (game/Ikazuchi.h): the lightning jutsu, read again when it changes.
+void ReadIkazuchi() {
+    static uint64_t last = 0;
+    static bool first = true;
+    static std::string seen;
+    const uint64_t now = GetTickCount64();
+    if (!first && now - last < 1000) {
+        return;
+    }
+    last = now;
+    bool exists = false;
+    const std::string text = ReadSmallFile(g_exeDir + L"ikazuchi.txt", &exists);
+    const std::string key = (exists ? "1" : "0") + text;
+    if (!first && key == seen) {
+        return;
+    }
+    first = false;
+    seen = key;
+    ikazuchi::SetSettings(exists, text);
+}
+
 // ki.txt (game/Ki.h): Ki, the mod's abilities' keys, read again when it changes.
 void ReadKi() {
     static uint64_t last = 0;
@@ -5720,6 +5743,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadHandSigns();
     ReadJutsu();
     ReadKanashibari();
+    ReadIkazuchi();
     ReadKi();
     ki::Tick(jutsu::Base(), GetTickCount64());  // Ki's gains, regen, floor and readout (KiGame.h)
     static LARGE_INTEGER last{};
@@ -5734,8 +5758,11 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     const uint64_t now = GetTickCount64();
     PlaySignTicks(now);
     // The jutsu's sounds (JutsuSound.h): the realm's drone, and quiet while the game is paused.
-    jutsusound::Tick(now, kanashibari::RealmWeight(now),
-                     !ShowingGameplay() || clockslot::MenuNow(now) || CutsceneDetected() || clockslot::CutsceneNow(now));
+    const bool jutsuPaused =
+        !ShowingGameplay() || clockslot::MenuNow(now) || CutsceneDetected() || clockslot::CutsceneNow(now);
+    jutsusound::Tick(now, kanashibari::RealmWeight(now), jutsuPaused);
+    // Ikazuchi (IkazuchiGame.h): the aim, its line, the release and the strike's sounds and feel.
+    ikazuchi::XrTick(now, jutsuPaused);
     const handsigns::Config& config = g_handSigns.config();
     if (!config.on) {
         g_signsMute.store(false, std::memory_order_relaxed);
@@ -7860,6 +7887,17 @@ bool MakeFlame() {
     return false;
 }
 
+bool MakeBolt() {
+    bolt::Error error;  // Ikazuchi's lightning (render/BoltMath.h): only its aim and its strike need it
+    if (bolt::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("bolt: ready (Ikazuchi's lightning)");
+        return true;
+    }
+    Log("bolt: NOT available, %s failed (0x%08X): Ikazuchi's bolt is not drawn (it still strikes)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
 bool MakeRealm() {
     realm::Error error;  // Kanashibari's Shura realm (render/RealmMath.h): only the open realm needs it
     if (realm::Initialize(g_device, g_swapchainFormat, &error)) {
@@ -7970,6 +8008,7 @@ constexpr Overlay kOverlays[] = {
     {"highlight", MakeHighlight},
     {"sparks", MakeSparks},
     {"flame", MakeFlame},
+    {"bolt", MakeBolt},
     {"realm", MakeRealm},
     {"gadget_meshes", MakeGadgetMeshes},
     {"hud", MakeHud},
@@ -8358,13 +8397,14 @@ void LogFgOverlays() {
         Log("fg overlays 10 s: overlay_hold=%d: made frames with the overlays held halfway left %u right %u, as "
             "the newer image has them %u (overlay_hold=0), without the earlier image %u; held / moved by the "
             "camera's turn only: highlights and markers %u/%u, sparks %u/%u, fire %u/%u, gadget meshes %u/%u, "
-            "Kanashibari's realm %u/%u; the "
+            "Kanashibari's realm %u/%u, Ikazuchi's bolt %u/%u; the "
             "game's world prompts moved on %u made frames; the camera's turn on a made frame %.1f px on average "
             "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
             "later than halfway %u, not held %u",
             gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
             k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
-            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, seen.prompts, seen.turns ? seen.turnPx / seen.turns : 0.0,
+            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, k.bolt.held, k.bolt.shifted,
+            seen.prompts, seen.turns ? seen.turnPx / seen.turns : 0.0,
             seen.turnMost, seen.turns, later, lost);
     }
     seen = FgOverlaySeen();
@@ -10307,6 +10347,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                                  lightFromLeft);
                 sparks::Draw(g_list, shown.sparks);
                 flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
+                bolt::Draw(g_list, shown.bolt);    // Ikazuchi's lightning (render/BoltMath.h)
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.

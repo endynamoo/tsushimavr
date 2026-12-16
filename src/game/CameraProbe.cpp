@@ -94,6 +94,7 @@
 #include "game/OverrunGame.h"
 #include "game/GearGame.h"
 #include "game/GenjutsuGame.h"
+#include "game/IkazuchiGame.h"
 #include "game/KanashibariGame.h"
 #include "game/EquipmentGame.h"
 #include "game/CombatFxProbeGame.h"
@@ -23666,6 +23667,17 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
                        tangents[1], &rendered.flame);
     }
+    // Ikazuchi's lightning (render/BoltMath.h, IkazuchiGame.h BoltScene): one scene (the aim's line
+    // and the bolts, jagged in the world) for both images of a pair, each projected with its own camera.
+    {
+        static std::mutex boltMutex;
+        static bolt::ForPair boltPair;
+        std::lock_guard boltLock(boltMutex);
+        if (boltPair.Need(rendered.pair)) {
+            ikazuchi::BoltScene(GetTickCount64(), &boltPair.Fill(rendered.pair));
+        }
+        bolt::Project(boltPair.scene(), t_pose, tangents[0], tangents[1], &rendered.bolt);
+    }
     // Kanashibari's Shura realm (render/RealmMath.h, KanashibariGame.h RealmScene): one scene (the
     // bound's joints, the crows, leaves and smoke) for both images of a pair, each projected with
     // its own camera.
@@ -29377,6 +29389,46 @@ bool HandFree(int side) {
     const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
     if (side < 0 || side > 1 || at == 0 || GetTickCount64() - at > 300) return false;
     return g_handFree[side].load(std::memory_order_relaxed);
+}
+
+bool AimFrameNow(AimFrame* out) {
+    *out = AimFrame();
+    HandFrame frame;
+    {
+        std::lock_guard lock(g_handMutex);
+        frame = g_handFrame;
+    }
+    const uint64_t now = GetTickCount64();
+    if (frame.tick == 0 || now - frame.tick > 500) return false;
+    out->turn = frame.turn;
+    for (int k = 0; k < 3; ++k) {
+        out->eye[k] = frame.root[k] + frame.viewFromRoot[k];
+        out->forward[k] = frame.viewForward[k];
+    }
+    HeldWorld hands[2];
+    {
+        std::lock_guard lock(g_releaseMutex);
+        hands[0] = g_handWorld[0];
+        hands[1] = g_handWorld[1];
+    }
+    float head[3] = {}, headTurn[4] = {};
+    const bool headKnown = xr::HeadPose(head, headTurn);
+    for (int side = 0; side < 2; ++side) {
+        if (hands[side].tick != 0 && now - hands[side].tick <= 300) {
+            std::memcpy(out->at[side], hands[side].at, sizeof(out->at[side]));
+            out->hand[side] = out->placed[side] = true;
+            continue;
+        }
+        float at[3] = {}, turn[4] = {};
+        if (headKnown && xr::HandPose(side, at, turn)) {
+            const float room[3] = {at[0] - head[0], at[1] - head[1], at[2] - head[2]};
+            float game[3];
+            torsogadgets::RoomToGame(room, frame.turn, game);
+            for (int k = 0; k < 3; ++k) out->at[side][k] = out->eye[k] + game[k] * 100.0f;
+            out->hand[side] = std::isfinite(out->at[side][0] + out->at[side][1] + out->at[side][2]);
+        }
+    }
+    return true;
 }
 
 bool TantoAtHip() {

@@ -661,6 +661,7 @@ struct FakeView {
     sparks::Shown sparks;
     flame::Shown flame;
     realm::Shown realm;
+    bolt::Shown bolt;
 };
 
 void Facing(float yaw, float x, float camera[16]) {
@@ -750,6 +751,18 @@ void TestOverlayHold() {
     Counts fn;
     HoldFlame(f0, f1, 0.5f, s, tanH, tanV, &fo, &fn);
     Check("fire: halfway", std::fabs(fo.tongue[0][0] - 0.1f) < 1e-6f && fn.held == 1);
+    // Ikazuchi's bolt: a segment both images have halfway, a new one moved by the turn.
+    bolt::Shown b0, b1, bo;
+    b0.strength = b1.strength = 1.0f;
+    b0.look[0][1] = b1.look[0][1] = 1.0f;
+    b0.seg[0][0] = 0.0f, b1.seg[0][0] = 0.2f;
+    b1.look[1][1] = 1.0f;
+    b1.seg[1][2] = 0.4f;
+    Counts bn;
+    HoldBolt(b0, b1, 0.5f, s, tanH, tanV, &bo, &bn);
+    Check("bolt: halfway and moved", std::fabs(bo.seg[0][0] - 0.1f) < 1e-6f &&
+                                         std::fabs(bo.seg[1][2] - (0.4f + s.x * tanH / tanV)) < 1e-6f &&
+                                         bn.held + bn.shifted == 1);
 
     // A whole view: two images with other frusta are not mixed (moved by the turn only).
     FakeView v0, v1, vo;

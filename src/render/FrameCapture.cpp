@@ -28,6 +28,7 @@
 #include "render/HeadsetResolutionGame.h"
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
+#include "render/Bolt.h"
 #include "render/Flame.h"
 #include "render/Realm.h"
 #include "render/Sparks.h"
@@ -87,6 +88,10 @@ struct State {
     flame::Painter flames;
     DXGI_FORMAT flamesFormat = DXGI_FORMAT_UNKNOWN;
     bool flamesReady = false;
+    // Ikazuchi's lightning in the window too (with the sparks' switch: recordings).
+    bolt::Painter bolts;
+    DXGI_FORMAT boltsFormat = DXGI_FORMAT_UNKNOWN;
+    bool boltsReady = false;
     // Kanashibari's Shura realm in the window too (with the sparks' switch: recordings).
     realm::Painter realms;
     DXGI_FORMAT realmsFormat = DXGI_FORMAT_UNKNOWN;
@@ -599,6 +604,31 @@ bool PrepareFlames(State& s, ID3D12Device* device, DXGI_FORMAT format) {
     return s.flamesReady && s.flamesFormat == format;
 }
 
+// Ikazuchi's lightning, for this format (once, as the sparks' painter).
+bool PrepareBolts(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines, as the sparks' painter
+    }
+    if (s.boltsFormat == DXGI_FORMAT_UNKNOWN && s.targets) {
+        s.boltsFormat = format;
+        // The same shaders as the headset's bolt, so the same switches (CrashGuard.h).
+        if (!crash::PipelineAllowed("bolt")) {
+            return false;
+        }
+        bolt::Error error;
+        Log("pipeline: making window_bolt");
+        crash::BeginPipeline("window_bolt");
+        s.boltsReady = s.bolts.Initialize(device, format, &error);
+        crash::EndPipeline("window_bolt");
+        if (s.boltsReady) {
+            Log("bolt: also in the window (format %d)", static_cast<int>(format));
+        } else {
+            Log("bolt: NOT in the window, %s failed (0x%08X)", error.step, static_cast<unsigned>(error.result));
+        }
+    }
+    return s.boltsReady && s.boltsFormat == format;
+}
+
 // Kanashibari's Shura realm, for this format (once, as the sparks' painter).
 bool PrepareRealms(State& s, ID3D12Device* device, DXGI_FORMAT format) {
     if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
@@ -1020,17 +1050,21 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                           windowRealmDepth.texture ? &windowRealmDepth : nullptr);
         }
     }
-    // Chi-Homura's own fire, where the 3D view is (recordings: window_sparks.txt).
-    if (g_windowSparks.load(std::memory_order_relaxed) && view.vr && view.flame.strength > 0.0f &&
-        source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
+    // Chi-Homura's own fire and Ikazuchi's lightning, where the 3D view is (recordings:
+    // window_sparks.txt).
+    if (g_windowSparks.load(std::memory_order_relaxed) && view.vr &&
+        (view.flame.strength > 0.0f || view.bolt.strength > 0.0f) && source.SampleDesc.Count == 1 &&
+        (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
         const float width = static_cast<float>(shown.Width);
         const float height = static_cast<float>(shown.Height);
         float tanH = 0.0f, tanV = 0.0f;
         cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, width, height, &tanH, &tanV);
         float place[4];
-        if (sparks::Region(view.tanH, view.tanV, tanH, tanV, width, height, place) &&
-            PreparePainter(s, device.Get(), source.Format) &&
-            PrepareFlames(s, device.Get(), source.Format)) {
+        const bool flames = view.flame.strength > 0.0f && PreparePainter(s, device.Get(), source.Format) &&
+                            PrepareFlames(s, device.Get(), source.Format);
+        const bool bolts = view.bolt.strength > 0.0f && PreparePainter(s, device.Get(), source.Format) &&
+                           PrepareBolts(s, device.Get(), source.Format);
+        if (sparks::Region(view.tanH, view.tanV, tanH, tanV, width, height, place) && (flames || bolts)) {
             if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
                 const D3D12_RESOURCE_BARRIER target =
                     Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -1047,7 +1081,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             slot.list->RSSetViewports(1, &viewport);
             slot.list->RSSetScissorRects(1, &scissor);
             slot.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-            s.flames.Draw(slot.list.Get(), view.flame);
+            if (flames) s.flames.Draw(slot.list.Get(), view.flame);
+            if (bolts) s.bolts.Draw(slot.list.Get(), view.bolt);
         }
     }
     // controller_overlay.txt: the Touch controllers in the lower corners, the same on every

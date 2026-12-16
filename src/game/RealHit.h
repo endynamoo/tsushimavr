@@ -159,6 +159,26 @@ void CastHachiman(bool spend, float resolve, float power = 1.0f);  // power: mor
 // camera update asks the game's stealth kill at him, else makes the mod's own killing hit, and
 // answers by genjutsu::Struck.
 void GenjutsuStrike(uintptr_t target);
+// A jutsu's strike (Ikazuchi's bolt, game/Ikazuchi.h), the camera update only (Ikazuchi's game step
+// runs in it): the game's own hit request on `target` (found as the Iai Flash's cut is: a fan of rays,
+// else his own collision part), through his guard, for `strikes` of his hits-to-kill floor
+// (HitsToKill.h: his most health / N by his class), else of the lent weapon's amount when the floor
+// is not known. His reaction and death are the game's; a kill gives Ki. `why` a literal for the log.
+// True when the hit was made; `out` says what it did, or why none was made.
+struct SpellStrike {
+    bool made = false;
+    bool killed = false;   // the amount was his health or more
+    bool boss = false;     // a boss or duelist (EliteBoss.h Rank::Boss): never stunned
+    bool floored = false;  // by his hits-to-kill floor (else the weapon's amount)
+    float amount = 0.0f;
+    float before = 0.0f;   // his health before it
+    const char* how = nullptr;  // which ray found him (IaiCut), a literal
+    const char* why = nullptr;  // no hit: why, a literal
+};
+bool SpellHit(uintptr_t jin, uintptr_t ignore, uintptr_t target, float strikes, const char* why,
+              SpellStrike* out);
+// Any thread: a boss or a duelist (EliteBoss.h Rank::Boss), by his class now.
+bool IsBoss(uintptr_t person);
 // The challenge's chain-slash (ChallengeGame.cpp), any thread: a link on `target`: the camera
 // update runs Mushin's own dash and hit on him (`sure`: a kill) and answers by challenge::CutOver.
 void AskChainDash(uintptr_t target, bool sure);

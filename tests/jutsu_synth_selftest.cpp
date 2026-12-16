@@ -53,13 +53,12 @@ double Rms(const std::vector<float>& b, double from, double to) {
 }
 
 void TestEach() {
-    const float lengths[js::kSounds] = {js::kTickS, js::kTickS, js::kTickS, js::kCastS, js::kFizzleS, js::kDroneS};
     for (int s = 0; s < js::kSounds; ++s) {
         const js::Sound sound = static_cast<js::Sound>(s);
         const std::vector<float> b = js::Render(sound);
         char label[96];
         std::snprintf(label, sizeof(label), "%s: its length", js::Name(sound));
-        Check(label, static_cast<int>(b.size()) == js::Samples(lengths[s]));
+        Check(label, js::LengthS(sound) > 0.0f && static_cast<int>(b.size()) == js::Samples(js::LengthS(sound)));
         const float peak = js::Peak(b);
         std::snprintf(label, sizeof(label), "%s: heard, never clipping (peak %.2f)", js::Name(sound), peak);
         Check(label, peak > 0.2f && peak <= js::kMostPeak);
@@ -148,6 +147,72 @@ void TestFizzleAndDrone() {
     Check("drone: beats slowly", most > 2.0 * least);
 }
 
+// Ikazuchi's three (JutsuSynth.h): the build-up's clicks come faster, the crack is sharp and short,
+// the thunder is low, long and rolls.
+void TestIkazuchi() {
+    const std::vector<float> c = js::Crackle();
+    // Count the clicks: rises of the high band's loudness over a fast threshold, in each half.
+    // The gate a third of the half's own loudest millisecond (the build-up starts soft).
+    const auto clicks = [&](double from, double to) {
+        int count = 0;
+        bool up = false;
+        double loudest = 0.0;
+        for (double t = from; t < to; t += 0.001) loudest = std::fmax(loudest, Rms(c, t, t + 0.001));
+        const double gate = loudest / 3.0;
+        for (double t = from; t < to; t += 0.001) {
+            const double r = Rms(c, t, t + 0.001);
+            if (!up && r > gate) {
+                ++count;
+                up = true;
+            } else if (up && r < 0.5 * gate) {
+                up = false;
+            }
+        }
+        return count;
+    };
+    const int early = clicks(0.1, 0.6), late = clicks(0.9, 1.4);
+    std::printf("  ikazuchi crackle: %d clicks from 0.1 to 0.6 s, %d from 0.9 to 1.4 s\n", early, late);
+    Check("ikazuchi crackle: the clicks come faster", late > early && early >= 1);
+    Check("ikazuchi crackle: it builds (louder at the end)", Rms(c, 1.2, 1.45) > 2.0 * Rms(c, 0.05, 0.3));
+    Check("ikazuchi crackle: the clicks' rate rises", js::CrackleRate(0.0) < js::CrackleRate(0.5) &&
+                                                          js::CrackleRate(0.5) < js::CrackleRate(1.0) &&
+                                                          Near(js::CrackleRate(1.0), js::kCrackleLast, 1e-6));
+    Check("ikazuchi crackle: bright (more over 3 kHz than at the buzz's 70 Hz)",
+          Energy(c, 1.0, 1.5, 4500.0) > Energy(c, 1.0, 1.5, 70.0) * 0.3);
+    const std::vector<float> k = js::Crack();
+    std::printf("  ikazuchi crack: loudness 0-20 ms %.3f, 50-100 ms %.3f, 300-400 ms %.4f\n", Rms(k, 0.0, 0.02),
+                Rms(k, 0.05, 0.1), Rms(k, 0.3, 0.4));
+    Check("ikazuchi crack: sharp (struck within 1 ms)", Rms(k, 0.0005, 0.002) > 0.15);
+    Check("ikazuchi crack: short (most of it in 20 ms)", Rms(k, 0.0, 0.02) > 4.0 * Rms(k, 0.05, 0.1));
+    Check("ikazuchi crack: broad (highs and a low punch)", Energy(k, 0.0, 0.02, 5000.0) > 0.005 &&
+                                                             Energy(k, 0.0, 0.08, 70.0) > 0.01);
+    Check("ikazuchi crack: louder than the cast's release", js::Peak(k) > js::Peak(js::Cast()) - 0.01f);
+    const std::vector<float> th = js::Thunder();
+    std::printf("  ikazuchi thunder: loudness by 0.25 s:");
+    for (double t = 0.0; t < 3.49; t += 0.25) std::printf(" %.3f", Rms(th, t, t + 0.25));
+    std::printf("\n");
+    Check("ikazuchi thunder: low (60 Hz far over 2 kHz)",
+          Energy(th, 0.0, 1.0, 60.0) > 10.0 * Energy(th, 0.0, 1.0, 2000.0));
+    Check("ikazuchi thunder: long (still rumbling at 2 to 2.5 s)", Rms(th, 2.0, 2.5) > 0.1 * Rms(th, 0.1, 0.4));
+    // It rolls: after the first swell it comes back louder at least twice.
+    int rolls = 0;
+    double last = Rms(th, 0.4, 0.5);
+    bool falling = true;
+    for (double t = 0.5; t < 3.0; t += 0.1) {
+        const double r = Rms(th, t, t + 0.1);
+        if (falling && r > last * 1.15) {
+            ++rolls;
+            falling = false;
+        } else if (!falling && r < last) {
+            falling = true;
+        }
+        last = r;
+    }
+    std::printf("  ikazuchi thunder: %d rolls after the first swell\n", rolls);
+    Check("ikazuchi thunder: it rolls (2 or more swells after the first)", rolls >= 2);
+    Check("ikazuchi thunder: dies away", Rms(th, 3.2, 3.5) < 0.2 * Rms(th, 0.1, 0.4));
+}
+
 void TestPanEaseWav() {
     float l = 0, r = 0;
     js::PanGains(0.0f, &l, &r);
@@ -185,6 +250,7 @@ int main(int argc, char** argv) {
     TestTicks();
     TestCast();
     TestFizzleAndDrone();
+    TestIkazuchi();
     TestPanEaseWav();
     TestWords();
     if (argc == 3 && std::strcmp(argv[1], "--write-wavs") == 0) {

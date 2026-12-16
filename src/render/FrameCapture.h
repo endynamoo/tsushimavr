@@ -4,6 +4,7 @@
 
 #include "game/CameraMath.h"
 #include "game/WeaponFinder.h"
+#include "render/BoltMath.h"
 #include "render/GadgetMeshData.h"
 #include "render/FgShadowHold.h"
 #include "render/GlowMath.h"
@@ -44,6 +45,7 @@ struct RenderedView {
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
     flame::Shown flame;    // Chi-Homura's own fire (render/FlameMath.h), in this image
+    bolt::Shown bolt;      // Ikazuchi's lightning (render/BoltMath.h), in this image
     realm::Shown realm;    // Kanashibari's Shura realm (render/RealmMath.h): the ink, the red, the crows
     // fsr_framegen.txt (render/FsrFrameGen.h): the game camera this image was drawn with (the
     // pose's rows: forward, left, up, position in cm) and when it was posed (QueryPerformanceCounter).

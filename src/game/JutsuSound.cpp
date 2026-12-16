@@ -35,6 +35,7 @@ UINT32 g_channels = 2;
 std::vector<float> g_buffer[jutsusynth::kSounds];
 IXAudio2SourceVoice* g_voice[kVoices] = {};
 uint64_t g_voiceAt[kVoices] = {};
+int g_voiceSound[kVoices] = {-1, -1, -1, -1, -1, -1};  // what each voice was given last (Quiet)
 IXAudio2SourceVoice* g_drone = nullptr;
 
 // The XR thread's.
@@ -99,7 +100,7 @@ void Start() {
         g_drone->SetVolume(0.0f);
     }
     Log("jutsu sounds: ready: %d sounds synthesized in %llu ms (ticks, the cast's release, the fizzle, the realm's "
-        "drone), XAudio2 2.9 with %d voices and the drone, %u output channels",
+        "drone, Ikazuchi's crackle, crack and thunder), XAudio2 2.9 with %d voices and the drone, %u output channels",
         jutsusynth::kSounds, static_cast<unsigned long long>(made - began), voices, g_channels);
     g_state.store(2, std::memory_order_release);
 }
@@ -158,8 +159,22 @@ void Play(Sound s, float pan, const char* what) {
     if (SUCCEEDED(v->SubmitSourceBuffer(&b))) {
         v->Start(0);
         g_voiceAt[pick] = GetTickCount64();
+        g_voiceSound[pick] = static_cast<int>(s);
         ++g_played[static_cast<int>(s)];
         if (what) Log("jutsu sounds: %s (pan %+.1f)", what, pan);
+    }
+}
+
+// A sound still playing turned down to nothing (XAudio2 eases a volume change, so it does not
+// click); its voice is free again once its buffer ends, or taken by the next one.
+void Quiet(Sound s) {
+    if (!Ready()) return;
+    for (int i = 0; i < kVoices; ++i) {
+        if (!g_voice[i] || g_voiceSound[i] != static_cast<int>(s)) continue;
+        XAUDIO2_VOICE_STATE st{};
+        g_voice[i]->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        if (st.BuffersQueued > 0) g_voice[i]->SetVolume(0.0f);
+        g_voiceSound[i] = -1;
     }
 }
 
@@ -185,6 +200,16 @@ void Sign(int sign, int hand) {
 void Cast(int hand) { Play(Sound::Cast, jutsusynth::PanFor(hand), "the cast's release"); }
 
 void Fizzle() { Play(Sound::Fizzle, 0.0f, "the fizzle"); }
+
+void BoltBuild(int hand) { Play(Sound::Crackle, jutsusynth::PanFor(hand), "ikazuchi: the crackle builds"); }
+
+void BoltStrike(float pan) {
+    Quiet(Sound::Crackle);
+    Play(Sound::Crack, pan, "ikazuchi: the crack");
+    Play(Sound::Thunder, 0.0f, "ikazuchi: the rolling thunder");
+}
+
+void BoltQuiet() { Quiet(Sound::Crackle); }
 
 void Tick(uint64_t now, float realmWeight, bool paused) {
     if (paused != g_paused) {
@@ -227,10 +252,11 @@ void Tick(uint64_t now, float realmWeight, bool paused) {
         uint32_t any = g_skipped;
         for (uint32_t n : g_played) any += n;
         if (any > 0 || g_droneMost > 0.0f) {
-            Log("jutsu sounds 10 s: %u sign ticks, %u casts, %u fizzles, %u not played (paused); the drone at most "
-                "%.2f",
+            Log("jutsu sounds 10 s: %u sign ticks, %u casts, %u fizzles, %u ikazuchi build-ups, %u ikazuchi "
+                "strikes, %u not played (paused); the drone at most %.2f",
                 g_played[0] + g_played[1] + g_played[2], g_played[static_cast<int>(Sound::Cast)],
-                g_played[static_cast<int>(Sound::Fizzle)], g_skipped, g_droneMost);
+                g_played[static_cast<int>(Sound::Fizzle)], g_played[static_cast<int>(Sound::Crackle)],
+                g_played[static_cast<int>(Sound::Crack)], g_skipped, g_droneMost);
         }
         for (uint32_t& n : g_played) n = 0;
         g_skipped = 0;

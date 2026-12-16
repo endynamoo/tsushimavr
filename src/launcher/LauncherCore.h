@@ -974,6 +974,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"ibuki.txt", Kind::On, L"Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin", 0, {}, {}, {}, Rule::None, false, true},
         // Shuradō: Kanashibari (2026-12-14, the owner's design; Kanashibari.h): the secret jutsu, a
         // beta preview. Its sign is never shown. On by default; not headset-tested yet.
+        // 雷 Ikazuchi (2026-12-16, docs/JUTSU-TREE.md 2.3; Ikazuchi.h): the lightning jutsu of the
+        // Elements school, on the old both-back-then-both-forward sign until the new sign table lands.
+        // On by default (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"ikazuchi.txt", Kind::On, L"\x96F7 Ikazuchi: after its sign, point a hand at an enemy (a thin line shows who) and pull a trigger: a bolt of lightning strikes them for two strikes' damage and stuns them and any enemy close by. Two hands: twice the damage", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"kanashibari.txt", Kind::On, L"\x26E9 Shurad\x014D: Kanashibari: a secret jutsu (preview). The onry\x014D can take its enemies to the realm they sent it to. Find the sign", 0, {}, {}, {}, Rule::None, false, true},
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.

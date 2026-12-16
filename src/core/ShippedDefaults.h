@@ -93,6 +93,9 @@ inline const std::vector<Default>& All() {
         // The secret jutsu Shuradō: Kanashibari (Kanashibari.h, 2026-12-14): its own file, empty
         // for the defaults (the realm's reach, ring, Ki per kill, the red sky).
         {L"kanashibari.txt", ""},
+        // 雷 Ikazuchi, the lightning jutsu (Ikazuchi.h, 2026-12-16): its own file, empty for the
+        // defaults (range, cone, aim, strikes, splash, rank, where the bolt comes from).
+        {L"ikazuchi.txt", ""},
         {L"ghost_host.txt", "visible\n"},
         // The jutsu loadout (JutsuLoadout.h, 2026-12-14): only the jutsu equipped on the VR menu's
         // Jutsu page cast; 6 slots, every jutsu equipped on the first run.

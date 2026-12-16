@@ -74,6 +74,7 @@
 #include "game/GroundRay.h"
 #include "game/HeavySwing.h"
 #include "game/Hachiman.h"
+#include "game/IkazuchiGame.h"
 #include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
@@ -6039,6 +6040,71 @@ bool KageKill(uintptr_t jin, uintptr_t ignore, uintptr_t target, const char* whe
     return made;
 }
 
+// A jutsu's strike (Ikazuchi's bolt, Ikazuchi.h; RealHit.h SpellHit): the game's own hit request
+// (MakeHit) on him, found as the Iai Flash's cut is (IaiCut: a fan of rays, else his own collision
+// part), through his guard, for `strikes` of his hits-to-kill floor (HitsToKill.h: his most health /
+// N by his class, the worn katana's perk too), else of the lent weapon's own amount when the floor
+// is not known (damage.txt off, or his most health not read). The game's damage step lands at least
+// that (NoteLeast, as StrikeFloor's). His reaction and his death are the game's own. Camera update.
+bool SpellHitOn(uintptr_t jin, uintptr_t ignore, uintptr_t target, float strikes, const char* why,
+                SpellStrike* out) {
+    *out = SpellStrike();
+    out->boss = BossForCut(target);
+    if (!g_ready.load(std::memory_order_relaxed) || g_failed.load()) {
+        out->why = !g_ready.load(std::memory_order_relaxed) ? "the game's hit code was not found"
+                                                            : "a hit failed earlier: hits are off until a restart";
+        return false;
+    }
+    if (!jin || !ignore) {
+        out->why = "the onryo is not known";
+        return false;
+    }
+    if (!Strikable(target) || LifeOf(target) != 0) {
+        out->why = "he is gone, dead, dying or an ally";
+        return false;
+    }
+    Hit hit;
+    float plain = 25.0f;
+    const char* how = nullptr;
+    if (const char* no = IaiCut(jin, ignore, target, &hit, &plain, &how)) {
+        out->why = no;
+        return false;
+    }
+    out->how = how;
+    const hitskill::Config c = hitskill::Current();
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    hitskill::Kind kind = hitskill::Kind::Normal;
+    const int n = hitskill::HitsFor(c, flags, archetype, hitskill::GameDifficulty(), &kind);
+    const float floor = c.on ? hitskill::Floor(most, n) * gear::FloorScale(kind) : 0.0f;
+    out->floored = floor > 0.0f;
+    out->amount = (out->floored ? floor : plain) * (strikes > 0.0f && std::isfinite(strikes) ? strikes : 1.0f);
+    out->before = Health(target);
+    hit.amount = out->amount;
+    hit.throughGuard = true;
+    if (out->floored) {
+        // The game's damage step lands at least this (its own divisors on an Oni and armour made up).
+        g_leastTarget = target;
+        g_leastId = hit.id;
+        g_least = out->amount;
+    }
+    out->made = MakeHit(hit);
+    out->killed = out->made && !(out->before > out->amount);
+    Log("%s: the spell's hit on %llX (%s, %s): %.2f strikes of %s %.1f = %.1f into %.2f health through his "
+        "guard (%s)%s",
+        why ? why : "a jutsu", static_cast<unsigned long long>(target), animal::Name(archetype), hitskill::Name(kind),
+        strikes, out->floored ? "his floor" : "the weapon's", out->floored ? floor : plain, out->amount, out->before,
+        how ? how : "?", !out->made ? ": the hit FAILED" : out->killed ? ": a kill" : "");
+    if (out->made) {
+        arbiter::NoteHit();
+        roommove::NoteFoe(target);
+        if (out->killed) KiKill(target, why ? why : "a jutsu's hit");
+    }
+    return out->made;
+}
+
 // A game move as the cut (kage_kubi.txt `pair assassinate|finisher|heavy`).
 void KagePair(uintptr_t jin, uintptr_t ignore, uintptr_t target, ULONGLONG now,
               kagekubi::Pair pair) {
@@ -7573,6 +7639,13 @@ void NoteJinMoveStart(uint64_t key, uintptr_t target) {
 }
 
 bool StrikableNow(uintptr_t target) { return target && Strikable(target) && LifeOf(target) == 0; }
+
+bool SpellHit(uintptr_t jin, uintptr_t ignore, uintptr_t target, float strikes, const char* why, SpellStrike* out) {
+    SpellStrike none;
+    return SpellHitOn(jin, ignore, target, strikes, why, out ? out : &none);
+}
+
+bool IsBoss(uintptr_t person) { return person && BossForCut(person); }
 
 float TipSpeed() {
     const uint64_t at = g_tipTick.load(std::memory_order_relaxed);
@@ -11141,6 +11214,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     OwnDashStep(jin, ignore, out, now);
     // Hachiman's Fury (Hachiman.h): a hand sign's chain of dash-cuts (or the game's flurry).
     HachimanStep(jin, ignore, out, now);
+    // Ikazuchi (IkazuchiGame.h): a released bolt strikes (the spell's hit, the Stun, the pay).
+    ikazuchi::GameStep(jin, ignore, out, now);
     // Genjutsu (GenjutsuGame.h): the stab behind the killer after the swap.
     GenjutsuStrikeStep(jin, ignore, out);
     // The Iai Flash (IaiGame.h): the game's counter asked at him, followed; the fallback hit.

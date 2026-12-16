@@ -22,6 +22,14 @@ void Cast(int hand);
 // A chain broken or wrong.
 void Fizzle();
 
+// Ikazuchi (game/IkazuchiGame.cpp; game/Ikazuchi.h): the crackle's build-up as a hand aims (`hand`
+// as Sign's); the crack (panned toward the struck: `pan` -1 the left .. +1 the right) and the
+// rolling thunder as the bolt strikes, the build-up cut; and the build-up cut alone (a cast that
+// never fell).
+void BoltBuild(int hand);
+void BoltStrike(float pan);
+void BoltQuiet();
+
 // Each XR frame: Kanashibari's realm's weight now (0 .. 1: its drone), and whether the game is
 // paused (a menu, a cutscene, not in play): the drone goes quiet and no new sound starts.
 void Tick(uint64_t now, float realmWeight, bool paused);
