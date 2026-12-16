@@ -3801,6 +3801,13 @@ tsv_selftest(hud_single_selftest)
 # the subtitles and the debug panel, the letters' sizes.
 #   build\bin\banner_layout_selftest.exe
 tsv_selftest(banner_layout_selftest)
+# The banners' ink look (src/xr/BannerArt.h; vr_ui.txt style ink) and the war table's picked tale:
+# kinds, the title/meter/detail split, the layout, the sizes as angles, the soft edges, the slide
+# and fade, the chosen row and the confirmation. `--preview <dir>` writes the pictures that
+# tools/banner_image.py lays over a backdrop into docs/banners/ (with the system's fonts).
+#   build\bin\banner_art_selftest.exe
+tsv_selftest(banner_art_selftest SOURCES src/debug/WideGlyphs.cpp)
+target_compile_definitions(banner_art_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 # Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
 #   build\bin\fortress_react_selftest.exe
 tsv_selftest(fortress_react_selftest)

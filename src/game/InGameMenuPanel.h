@@ -12,6 +12,7 @@
 
 #include "game/InGameMenu.h"
 #include "game/VrMainMenuPanel.h"
+#include "xr/BannerArt.h"
 
 namespace tsv::ingamemenu {
 
@@ -86,6 +87,57 @@ inline std::string FitText(const std::string& text, int scale, int width) {
     return out + "..";
 }
 
+// --- A picked row and the confirmation (the owner, 2026-12-16: "I didn't see a real good visual
+// feedback that a Tale was selected") ------------------------------------------------------------
+
+// A chosen row (PageRow::chosen): a warmer red than a plain row, a gold bar at its left.
+inline constexpr dp::Rgba kRowChosen{120, 34, 22, 245};
+inline constexpr int kChosenBar = 8;
+
+// The tag at a chosen row's right ("TRACKED"): its width at scale 2, the pill round it.
+inline int TagWidth(const std::string& tag) {
+    return tag.empty() ? 0 : static_cast<int>(tag.size()) * dp::kCellW * 2 - 2 + 2 * 12;
+}
+
+inline std::string UpperAscii(const std::string& s) {
+    std::string out = s;
+    for (char& c : out) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
+    return out;
+}
+
+// The check in a chosen row's box: one brush stroke down, then a longer one up.
+inline void CheckMark(dp::Canvas* c, int bx, int by, int box, uint32_t v) {
+    const float b = static_cast<float>(box);
+    const float x = static_cast<float>(bx), y = static_cast<float>(by);
+    bannerart::Brush(c, x + 0.20f * b, y + 0.52f * b, x + 0.42f * b, y + 0.76f * b, 2.6f, 3.4f, v);
+    bannerart::Brush(c, x + 0.42f * b, y + 0.76f * b, x + 0.84f * b, y + 0.20f * b, 3.4f, 1.6f, v);
+}
+
+// The confirmation at the panel's foot, right of Back: the banners' ink look (xr/BannerArt.h) at
+// the panel's own size (960 pixels over its 44 degrees: 22 a degree), at most two rows of detail.
+inline constexpr int kToastX = 340;
+inline constexpr int kToastW = 580;
+inline constexpr int kToastBottom = 624;
+inline constexpr int kToastRows = 2;
+inline constexpr uint64_t kToastMs = 3000;
+inline bannerart::Metrics ToastMetrics() { return bannerart::MetricsFor(bannerart::kMenuPxPerDeg, kToastW); }
+
+// The confirmation's picture for `text` (drawn once when it is set; Draw lays it over the panel).
+inline void ToastArt(dp::Canvas* out, const std::string& text, bool bgra) {
+    const bannerart::Metrics tm = ToastMetrics();
+    bannerart::Laid l = bannerart::Lay(text, bannerart::Kind::Auto, tm);
+    if (static_cast<int>(l.rows.size()) > kToastRows) {
+        l.rows.resize(kToastRows);
+        const bannerart::Measure body = [&](const std::string& s) {
+            return bannerart::TextWidth(bannerart::Face::Body, s, tm.bodyCap, 0);
+        };
+        l.rows.back() = bannerart::CutToWidth(l.rows.back(), tm.textRight - tm.textX, body);
+        l.height = bannerart::HeightPx(tm, kToastRows);
+    }
+    *out = dp::Canvas(kToastW, l.height, bgra);
+    bannerart::Draw(out, l, tm);
+}
+
 inline std::string Label(const Button& b, const Machine& m) {
     switch (b.item) {
         case Item::Resume: return "Resume";
@@ -120,8 +172,9 @@ inline std::string Title(const Machine& m) {
     return "";
 }
 
-// The whole panel. `paused`: the game's time is stopped (the first page says so).
-inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paused) {
+// The whole panel. `paused`: the game's time is stopped (the first page says so). `toast`: the
+// confirmation's picture (ToastArt), shown while the machine has one.
+inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paused, const dp::Canvas* toast = nullptr) {
     c->Fill(0, 0, c->width, c->height, c->Pack(vm::kBack));
     vm::Frame(c, 0, 0, c->width, c->height, c->Pack(vm::kEdge), 3);
     const Page page = m.page();
@@ -132,16 +185,34 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
         const bool lit = b.enabled && (static_cast<int>(i) == m.focus() || static_cast<int>(i) == m.hover(0) ||
                                        static_cast<int>(i) == m.hover(1));
         const uint32_t text = c->Pack(b.enabled ? vm::kPaper : vm::kDim);
-        c->Fill(b.x0, b.y0, b.x1, b.y1, c->Pack(!b.enabled ? vm::kRowGrey : lit ? vm::kRowLit : vm::kRow));
+        const PageRow* row = b.item == Item::Row && b.index >= 0 && b.index < static_cast<int>(m.content().rows.size())
+                                 ? &m.content().rows[static_cast<size_t>(b.index)]
+                                 : nullptr;
+        const bool chosen = row && row->chosen && b.enabled;
+        c->Fill(b.x0, b.y0, b.x1, b.y1,
+                c->Pack(!b.enabled ? vm::kRowGrey : lit ? vm::kRowLit : chosen ? kRowChosen : vm::kRow));
         if (lit) vm::Frame(c, b.x0, b.y0, b.x1, b.y1, c->Pack(vm::kPaper), 3);
+        else if (chosen) vm::Frame(c, b.x0, b.y0, b.x1, b.y1, c->Pack(vm::kNote), 2);
+        if (chosen) c->Fill(b.x0, b.y0, b.x0 + kChosenBar, b.y1, c->Pack(vm::kNote));
         int x = b.x0 + 20;
-        if (b.item == Item::Row && b.index >= 0 && b.index < static_cast<int>(m.content().rows.size())) {
-            const PageRow& row = m.content().rows[static_cast<size_t>(b.index)];
-            if (row.toggle) {
-                const int box = 36, bx = b.x0 + 12, by = b.y0 + (b.y1 - b.y0 - box) / 2;
-                vm::Frame(c, bx, by, bx + box, by + box, c->Pack(lit ? vm::kPaper : vm::kEdge), 4);
-                if (row.ticked) c->Fill(bx + 9, by + 9, bx + box - 9, by + box - 9, c->Pack(vm::kNote));
+        int right = b.x1 - 10;
+        if (row) {
+            if (row->toggle) {
+                const int box = 36, bx = b.x0 + 12 + (chosen ? kChosenBar : 0), by = b.y0 + (b.y1 - b.y0 - box) / 2;
+                vm::Frame(c, bx, by, bx + box, by + box, c->Pack(lit ? vm::kPaper : chosen ? vm::kNote : vm::kEdge), 4);
+                if (chosen) CheckMark(c, bx, by, box, c->Pack(vm::kPaper));
+                else if (row->ticked) c->Fill(bx + 9, by + 9, bx + box - 9, by + box - 9, c->Pack(vm::kNote));
                 x = bx + box + 16;
+            }
+            if (chosen && !row->tag.empty()) {
+                // The tag: gold capitals in a dark pill with a gold edge, at the row's right.
+                const std::string tag = UpperAscii(row->tag);
+                const int tw = TagWidth(tag), th = 30;
+                const int tx = b.x1 - 12 - tw, ty = b.y0 + (b.y1 - b.y0 - th) / 2;
+                c->Fill(tx, ty, tx + tw, ty + th, c->Pack(vm::kBack));
+                vm::Frame(c, tx, ty, tx + tw, ty + th, c->Pack(vm::kNote), 2);
+                c->Text(tx + 12, ty + (th - dp::kGlyphH * 2) / 2 + 1, tag, c->Pack(vm::kNote), 2, tx + tw - 4);
+                right = tx - 12;
             }
         }
         const std::string label = Label(b, m);
@@ -154,9 +225,9 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
         int scale = b.item == Item::Row ? 3 : 4;
         // A label too long for its button at that size goes down a size (the side column's rows, the
         // tight and two-column rows), and at 2 is cut with ".." (FitText).
-        while (scale > 2 && FitText(label, scale, b.x1 - 10 - x) != label) --scale;
+        while (scale > 2 && FitText(label, scale, right - x) != label) --scale;
         const int h = dp::kGlyphH * scale;
-        c->Text(x, b.y0 + (b.y1 - b.y0 - h) / 2, FitText(label, scale, b.x1 - 10 - x), text, scale, b.x1 - 10);
+        c->Text(x, b.y0 + (b.y1 - b.y0 - h) / 2, FitText(label, scale, right - x), text, scale, right);
     }
     if (page == Page::Main) {
         c->Text(40, 372, "Game: the game's own pause menu (skills, map,", c->Pack(vm::kDim), 2, 600);
@@ -180,7 +251,17 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
         c->Text(40, 180, "Anything since the game's last save is lost.", c->Pack(vm::kDim), 2, c->width - 40);
         c->Text(40, 206, "B goes back.", c->Pack(vm::kDim), 2, c->width - 40);
     }
-    if (!m.status().empty()) {
+    const bool toastUp = toast && !m.toast().empty() && toast->width > 0 && toast->height > 0;
+    if (toastUp) {
+        const int ty = kToastBottom - toast->height;
+        for (int y = 0; y < toast->height; ++y) {
+            for (int x = 0; x < toast->width; ++x) {
+                const uint32_t v = toast->pixels[static_cast<size_t>(y) * static_cast<size_t>(toast->width) + static_cast<size_t>(x)];
+                if (v) bannerart::Over(c, kToastX + x, ty + y, v, 1.0f);
+            }
+        }
+    }
+    if (!m.status().empty() && !toastUp) {
         const int y = page == Page::Main ? 440 : 506;
         const bool narrow = page == Page::Main || (page == Page::Added && m.content().side);
         const int right = narrow ? 600 : c->width - 40;

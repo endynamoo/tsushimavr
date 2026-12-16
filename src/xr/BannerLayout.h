@@ -168,6 +168,7 @@ struct Item {
     int rows = 1;         // the caller's: its rows
     float yawDeg = 0.0f, pitchDeg = 0.0f;  // the caller's own place (without the band)
     uint64_t askedAt = 0; // when it was asked (a waiting one's age)
+    uint8_t art = 0;      // the caller's: its look's kind (xr/BannerArt.h Kind; 0 Auto: from the words)
 };
 
 enum class Verdict : uint8_t {
@@ -360,8 +361,10 @@ struct Placed {
 // The left band: the mod's banners (items, Ki, Resolve, fortress, quests, abilities, prompts).
 // Just above the HUD's bottom-left content, under the top-left corner, right of nothing: its
 // inner edge kept left of the subtitles' quad when they share rows. Grows up with its rows.
+// `tallest`: the look's tallest strip (the wrapped strip's three rows, or the ink look's,
+// xr/BannerArt.h kTallestStrip), so the band's yaw is the same for any of its strips.
 inline Placed PlaceLeft(const hud::Settings& s, const vrui::Settings& v, const dp::BannerStyle& style,
-                        float aspect = kAssumedAspect) {
+                        float aspect = kAssumedAspect, const dp::BannerStyle& tallest = dp::kWrapBanner) {
     float w = 0, h = 0;
     StripDegrees(style, vrui::Active(v) ? v.bannerScale : 1.0f, &w, &h);
     const hud::Part* parts = hud::Parts();
@@ -374,10 +377,11 @@ inline Placed PlaceLeft(const hud::Settings& s, const vrui::Settings& v, const d
     std::vector<Box> avoid = {corner, top};
     if (vrui::SubtitlesOwn(v)) avoid.push_back(SubtitlesBox(s, v, aspect));
     // Pushed out to the left past whatever it meets (the subtitles), at most to kMostOutDeg. The
-    // push is for its tallest (kWrapBanner's rows, the same bottom edge), so the band's yaw does
+    // push is for its tallest (`tallest`'s rows, the same bottom edge), so the band's yaw does
     // not jump when a readout's rows change.
     float tallW = 0, tallH = 0;
-    StripDegrees(dp::kWrapBanner, vrui::Active(v) ? v.bannerScale : 1.0f, &tallW, &tallH);
+    StripDegrees(tallest, vrui::Active(v) ? v.bannerScale : 1.0f, &tallW, &tallH);
+    if (tallW > w) w = tallW;
     if (tallH < h) tallH = h;
     const float tallPitch = bottom + 0.5f * tallH;
     for (int i = 0; i < 4; ++i) {
@@ -394,6 +398,7 @@ inline Placed PlaceLeft(const hud::Settings& s, const vrui::Settings& v, const d
         }
         if (!moved) break;
     }
+    StripDegrees(style, vrui::Active(v) ? v.bannerScale : 1.0f, &w, &h);
     out.box = Centred(out.yaw, out.pitch, w, h);
     for (const Box& b : avoid) {
         if (Overlap(out.box, b)) out.clear = false;
@@ -403,8 +408,9 @@ inline Placed PlaceLeft(const hud::Settings& s, const vrui::Settings& v, const d
 }
 
 // The left band's tallest box (three rows): what the debug panel keeps clear of.
-inline Box LeftBandBox(const hud::Settings& s, const vrui::Settings& v, float aspect = kAssumedAspect) {
-    return PlaceLeft(s, v, dp::kWrapBanner, aspect).box;
+inline Box LeftBandBox(const hud::Settings& s, const vrui::Settings& v, float aspect = kAssumedAspect,
+                       const dp::BannerStyle& tallest = dp::kWrapBanner) {
+    return PlaceLeft(s, v, tallest, aspect, tallest).box;
 }
 
 // The debug panel's pitch (head-followed: the same angles while looking ahead): at its own

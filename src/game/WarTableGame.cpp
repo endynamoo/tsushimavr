@@ -167,6 +167,9 @@ bool Row(const std::string& id, std::string* status) {
             // quests' own lock is taken inside (the war table's held first: the one order).
             const bool ok = quests::Track(ask.tale, status);
             g_view = war::View::Tales;
+            // The pick confirmed on the panel in the banners' look, with a light tick (the row
+            // itself is drawn chosen with its "Tracked" tag when the page comes back).
+            if (ok && status && !status->empty()) ingamemenu::Confirm(*status);
             return ok;
         }
         case war::RowAsk::What::MarkZone:

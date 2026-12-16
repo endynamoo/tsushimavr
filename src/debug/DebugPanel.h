@@ -927,6 +927,7 @@ struct BannerPlace {
     float scale = 1.0f;
     float turnDeg = 25.0f;
     bool sharedStyle = false;  // the menus' panel look (debug/DebugPanel.h style)
+    bool ink = false;          // the ink-wash look (xr/BannerArt.h; vr_ui.txt `style ink`)
 };
 
 // Its place: `yawDeg` left of the view's centre, `pitchDeg` up (negative: down), lazily followed
@@ -976,9 +977,15 @@ inline constexpr BannerStyle WrapStyle(int rows) {
                        WrapHeightPx(rows < 1 ? 1 : (rows > kWrapRows ? kWrapRows : rows))};
 }
 inline constexpr BannerStyle kWrapBanner = WrapStyle(kWrapRows);  // 74 pixels tall
+// The ink-wash strip (xr/BannerArt.h, vr_ui.txt `style ink`; the owner, 2026-12-16: "We need
+// prettier banners"): 23 degrees at 32 pixels a degree, up to a title and three rows tall.
+inline constexpr int kInkWidthPx = 736;
+inline constexpr int kInkMaxHeightPx = 216;
 inline constexpr int kMaxOf(int a, int b) { return a > b ? a : b; }
-inline constexpr int kBannerMaxW = kMaxOf(kMaxOf(kTwoRowBanner.widthPx, kWidth), kWrapBanner.widthPx);
-inline constexpr int kBannerMaxH = kMaxOf(kMaxOf(kTwoRowBanner.heightPx, kBannerH), kWrapBanner.heightPx);
+inline constexpr int kBannerMaxW =
+    kMaxOf(kMaxOf(kMaxOf(kTwoRowBanner.widthPx, kWidth), kWrapBanner.widthPx), kInkWidthPx);
+inline constexpr int kBannerMaxH =
+    kMaxOf(kMaxOf(kMaxOf(kTwoRowBanner.heightPx, kBannerH), kWrapBanner.heightPx), kInkMaxHeightPx);
 inline constexpr int BannerColumns(const BannerStyle& style) {
     return (style.widthPx - 2 * kMargin - 8) / (kCellW * style.textScale);  // the item's 27, two rows' 48
 }

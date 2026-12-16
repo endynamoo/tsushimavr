@@ -15,7 +15,9 @@
 //     debug/DebugPanel.h PlaceBanner) are body-locked the same way, `banner_distance` m away
 //     and `banner_scale` times their size (their angle kept when only the distance changes);
 //     they no longer chase every small head motion.
-//   - `style shared` (the default): the banners use the VR menu's panel look (debug/DebugPanel.h style).
+//   - `style ink` (the default since the owner, 2026-12-16: "We need prettier banners"): the banners
+//     as an ink-wash stroke with a seal, a title and a brush rule (xr/BannerArt.h), sliding and
+//     fading in and out; `style shared`: the VR menu's panel look (debug/DebugPanel.h style).
 // With no file, or `off`: everything as before (hud.txt and the old head-following banners).
 // hud.txt, when it is there, still has the last word on the HUD's own numbers.
 //
@@ -32,7 +34,8 @@
 //   banner_distance <m>          0.5..3, the banners' distance (1.1; they were 0.9)
 //   banner_scale <x>             0.5..2, their size on top of the distance (1)
 //   banner_turn <deg>            2..90, the banners' dead zone (25)
-//   style shared | old           the banners in the menus' panel look, or the old gold bar
+//   style ink | shared | old     the banners as an ink-wash notice (xr/BannerArt.h), in the menus'
+//                                panel look, or the old gold bar
 //   hud_texture sharp | old      R6: the HUD drawn at the game's own size (up to 3840 wide) with a
 //                                mip chain of the mod's own, then filtered down to the runtime's
 //                                one-level image in the game's shape (sharp), or drawn straight
@@ -106,6 +109,7 @@ struct Settings {
     float bannerScale = 1.0f;
     float bannerTurn = 25.0f;    // degrees
     bool sharedStyle = true;
+    bool inkStyle = true;          // style ink (xr/BannerArt.h); the coach's strip keeps the shared look
     bool sharpHud = true;          // R6
     float guideDistance = 1.1f;    // R8, m
     float menuGlide = 0.25f;       // R9, s
@@ -198,7 +202,16 @@ inline Settings Parse(bool there, const std::string& text) {
                 s.understood = false;
             }
         } else if (word == "style") {
-            s.understood &= choice("shared", "old", &s.sharedStyle);
+            // ink | shared | old: ink keeps the shared look for what it does not draw (the coach).
+            std::string how;
+            const size_t back = at;
+            if (next(&how) && (how == "ink" || how == "shared" || how == "old")) {
+                s.inkStyle = how == "ink";
+                s.sharedStyle = how != "old";
+            } else {
+                at = back;
+                s.understood = false;
+            }
         } else if (word == "hud_texture") {
             s.understood &= choice("sharp", "old", &s.sharpHud);
         } else if (word == "wrist" || word == "wrist_hud") {

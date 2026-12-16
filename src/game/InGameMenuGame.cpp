@@ -85,6 +85,14 @@ std::string g_askWhy;       // g_mutex
 uint64_t g_contentAt = 0;   // when the shown page's content was last asked (g_mutex)
 std::string g_gridSaid;     // the last rows' layout logged (page, rows, how), g_mutex
 thread_local Ask t_ask = Ask::Open;
+thread_local bool t_inRow = false;      // inside a RowFn (Confirm is heard only there)
+thread_local std::string t_confirm;     // Confirm's text, taken after the RowFn returns
+dp::Canvas g_toastArt;                  // the confirmation's picture (g_mutex)
+uint64_t g_tickAt = 0;                  // the confirmation's light tick, due then (0 none; g_mutex)
+int g_tickHand = 1;
+constexpr uint64_t kTickAfterMs = 110;  // after the click's own pulse (30 ms), felt as a second tick
+constexpr float kTickStrength = 0.22f;
+constexpr uint64_t kTickNs = 12000000;
 
 // A page's name as one number (FNV-1a 64), never 0.
 uint64_t NameKey(const std::string& name) {
@@ -300,6 +308,10 @@ void OpenPage(const std::string& name, const char* why) {
 
 Ask CurrentAsk() { return t_ask; }
 
+void Confirm(const std::string& text) {
+    if (t_inRow) t_confirm = text;
+}
+
 void Close(const char* why) {
     std::lock_guard lock(g_mutex);
     CloseLocked(why && *why ? why : "?");
@@ -474,6 +486,7 @@ XrOut XrUpdate(const XrIn& in) {
                 }
                 if (o.clicked != Item::None) {
                     const int hand = o.clickHand == 0 || o.clickHand == 1 ? o.clickHand : 1;
+                    g_tickHand = hand;
                     out.pulse[hand] = o.refused ? 0.3f : 0.6f;
                     out.pulseNs[hand] = o.refused ? 15000000 : 30000000;
                     Log("vr menu (in game): %s clicked with %s%s", ItemName(o.clicked), HandName(o.clickHand),
@@ -503,6 +516,15 @@ XrOut XrUpdate(const XrIn& in) {
                 }
             }
         }
+        // The confirmation: its tick when due, its picture down when its time is over.
+        if (g_tickAt && now >= g_tickAt) {
+            g_tickAt = 0;
+            if (g_open && out.pulse[g_tickHand] <= 0.0f) {
+                out.pulse[g_tickHand] = kTickStrength;
+                out.pulseNs[g_tickHand] = kTickNs;
+            }
+        }
+        if (g_open && g_machine.ExpireToast(now)) g_dirty = true;
         if (g_open && askPage >= 0 && action == Action::None) {
             action = Action::OpenPage;
             page = askPage;
@@ -552,8 +574,14 @@ XrOut XrUpdate(const XrIn& in) {
         case Action::Row: {
             std::string status;
             bool ok = true;
+            std::string confirm;
             if (action == Action::Row) {
+                t_inRow = true;
+                t_confirm.clear();
                 ok = row && row(rowId, &status);
+                t_inRow = false;
+                confirm.swap(t_confirm);
+                if (!ok) confirm.clear();
                 Log("vr menu (in game): row \"%s\" of page %d: %s%s%s", rowId.c_str(), page, ok ? "done" : "nothing",
                     status.empty() ? "" : ": ", status.c_str());
                 if (!ok) {
@@ -568,6 +596,16 @@ XrOut XrUpdate(const XrIn& in) {
             if (g_open && g_machine.page() == Page::Added && g_machine.added() == page) {
                 g_machine.SetContent(c);
                 if (!status.empty()) g_machine.SetStatus(status);
+                if (!confirm.empty()) {
+                    const uint64_t at = GetTickCount64();
+                    g_machine.SetToast(confirm, at + kToastMs);
+                    ToastArt(&g_toastArt, confirm, g_bgra);
+                    g_tickAt = at + kTickAfterMs;
+                    Log("vr menu (in game): confirmed: \"%s\" (shown %.1f s at the panel's foot in the banners' look, "
+                        "a light tick in %s)",
+                        confirm.c_str(), static_cast<double>(kToastMs) / 1000.0,
+                        g_tickHand == 0 ? "the left hand" : "the right hand");
+                }
                 // How the rows are laid out, once per change (a tight or two-column grid, or rows cut).
                 if (!c.side && !c.rows.empty()) {
                     const RowGrid grid = RowsLayout(c.lines.size(), c.rows.size());
@@ -595,9 +633,10 @@ XrOut XrUpdate(const XrIn& in) {
             if (g_bgra != in.bgra || g_canvas.width != kWidth) {
                 g_bgra = in.bgra;
                 g_canvas = dp::Canvas(kWidth, kHeight, g_bgra);
+                if (!g_machine.toast().empty()) ToastArt(&g_toastArt, g_machine.toast(), g_bgra);
                 g_dirty = true;
             }
-            if (g_dirty && g_placed) Draw(&g_canvas, g_machine, g_hands, g_paused);
+            if (g_dirty && g_placed) Draw(&g_canvas, g_machine, g_hands, g_paused, &g_toastArt);
         }
         out.shown = g_open;
         if (!g_open) {

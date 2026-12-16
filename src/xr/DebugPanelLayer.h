@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <string>
 
+#include "xr/BannerArt.h"
+
 // The debug panel in the headset (debug/DebugPanel.h says what it shows; debug_panel.txt turns
 // it on, read again once a second). A quad layer of its own, its pixels drawn on the CPU and
 // copied into its swapchain after xrEndFrame: the text 5 times a second, the graph every frame.
@@ -75,7 +77,10 @@ void ClearAlert(const std::string& title);
 // A one-shot (xr/BannerLayout.h Queue): while another one-shot or a prompt is up it waits its
 // turn (the same text once); its text is fitted to up to three rows (a title, then the detail).
 // With vr_ui.txt on, its place is the left band (BannerLayout.h PlaceLeft), not yawDeg/pitchDeg.
-void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg);
+// `kind`: its seal and colours in the ink look (xr/BannerArt.h, vr_ui.txt `style ink`); Auto: from
+// its words (BannerArt.h Classify).
+void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg,
+                bannerart::Kind kind = bannerart::Kind::Auto);
 
 // Any thread: the same strip as a running readout (game/ResolveHud.h: Resolve in real time): a
 // new text, its place kept while it is up (no jump), `ms` more of it from now; the old text stays
@@ -89,9 +94,12 @@ void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchD
 enum class BannerSize : uint8_t { Line, TwoRows };
 enum class BannerUse : uint8_t { Readout, Prompt };
 bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg,
-                  BannerSize size = BannerSize::Line, BannerUse use = BannerUse::Readout);
+                  BannerSize size = BannerSize::Line, BannerUse use = BannerUse::Readout,
+                  bannerart::Kind kind = bannerart::Kind::Auto);
 
-// The banner's quad for this frame, while it is in its time (as Layer). XR thread.
+// The banner's quad for this frame, while it is in its time (as Layer). XR thread. None while the
+// in-game VR menu is up (it covers the left band): a banner asked then (the war table's
+// "Tracking: <tale>") starts its time when the menu closes.
 bool BannerLayer(XrSpace space, const float head[3], const float headOrientation[4],
                  XrCompositionLayerQuad* quad);
 

@@ -42,6 +42,14 @@ void Words() {
     Check("words: no file, not active", !vrui::Active(s));
     s = vrui::Parse(true, "");
     Check("words: an empty file is on, body-locked, shared look", vrui::Active(s) && s.body && s.sharedStyle && s.understood);
+    Check("words: the ink look by default", s.inkStyle);
+    {
+        const vrui::Settings ink = vrui::Parse(true, "style ink"), shared = vrui::Parse(true, "style shared"),
+                             old = vrui::Parse(true, "style old"), bad = vrui::Parse(true, "style paper");
+        Check("words: style ink|shared|old", ink.inkStyle && ink.sharedStyle && ink.understood && !shared.inkStyle &&
+                                                 shared.sharedStyle && shared.understood && !old.inkStyle &&
+                                                 !old.sharedStyle && old.understood && !bad.understood && bad.inkStyle);
+    }
     Check("words: the defaults", Near(s.hudTurn, 20.0f) && Near(s.hudSettle, 1.5f) && Near(s.hudFightTurn, 70.0f) &&
                                      Near(s.hudSize, 52.0f) && Near(s.hudUp, 6.0f) && Near(s.bannerDistance, 1.1f) &&
                                      Near(s.bannerScale, 1.0f) && Near(s.bannerTurn, 25.0f));
