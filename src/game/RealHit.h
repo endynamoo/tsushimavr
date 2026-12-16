@@ -176,6 +176,30 @@ uintptr_t FinishTarget();
 // Any thread: the game's move that has Jin's body now (Finishing): its kind and the enemy it
 // was started on (0: none known). False when none runs. For the rescue (Rescue.h).
 bool CurrentMove(gamemove::Kind* kind, uintptr_t* target);
+// The same, lock-free, and only once the move really started (KillMoveConfirmed): the lock
+// break's damage step (LockBreak.h). `lock` a number of the move's own (when its X went in),
+// never 0 while it runs.
+bool MoveNow(gamemove::Kind* kind, uintptr_t* target, uint64_t* lock);
+// The lock break (LockBreak.h): the game's move that has Jin's body is over for the mod now, as if
+// it had ended: his body, arms, guard, blade and the camera go back to the player at once (the
+// move's view fades back). Past its kill point (it landed) with the enemy still standing, the
+// killing hit follows (the late hit). False when none runs.
+struct MoveBreak {
+    gamemove::Kind kind = gamemove::Kind::Finisher;
+    uintptr_t target = 0;
+    bool landed = false;    // the game's blow had landed on him
+    uint64_t sinceX = 0;    // ms since its X (or ask)
+    float health = 0.0f;    // his, at the break
+    int32_t life = -1;      // his life state (GameMove.h kLifeState), -1 unread
+    bool lateKill = false;  // his killing hit follows
+};
+bool BreakMove(MoveBreak* out);
+// Any thread: the game's move that runs really started (LockBreak.h Confirmed): it landed, or its
+// enemy is in a pair with Jin. Before that a hit on Jin means it never started (Update hands back
+// at once). The rescue's wave and the lock break wait for it.
+bool KillMoveConfirmed();
+// Any thread: when Jin last started a move (NoteJinMoveStart), GetTickCount64; 0 never.
+uint64_t LastJinMoveStartMs();
 // Hands Jin to one of the game's own attack moves on `target` (GameMove.h): X is pressed,
 // and the game has his body until it lands and plays out, or misses. For a standoff's
 // strike, for example.
