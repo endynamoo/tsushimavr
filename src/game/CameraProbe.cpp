@@ -10378,11 +10378,13 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
                 outer[k] = -model[4 + k];        // its outer face: its -Y (its +Y the handle's side)
             }
             const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
-            Log("shield hold: %s in the %s hand, trims %.0f deg round the fingers' way and %.0f deg forward: its "
+            Log("shield hold: %s in the %s hand, spun %.0f deg round its face, trims %.0f deg round the fingers' "
+                "way and %.0f deg forward: its "
                 "long axis (%.2f %.2f %.2f), its outer face (%.2f %.2f %.2f), the fingers' way (%.2f %.2f %.2f), "
                 "the thumb (%.2f %.2f %.2f) in Jin's space; the long axis along the thumb %.2f and the fingers "
                 "%.2f, the outer face along the fingers %.2f",
                 now.foreign.def.name, dualwield::SideName(side),
+                static_cast<double>(now.foreign.rolled ? now.foreign.spinDeg[side == 0 ? 0 : 1] : 0.0f),
                 static_cast<double>(now.foreign.rolled ? now.foreign.rollDeg[side == 0 ? 0 : 1] : 0.0f),
                 static_cast<double>(now.foreign.rolled ? now.foreign.pitchDeg[side == 0 ? 0 : 1] : 0.0f), model[8],
                 model[9], model[10], outer[0], outer[1], outer[2], fingers[0], fingers[1], fingers[2], thumb[0],
