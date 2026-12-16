@@ -24000,22 +24000,49 @@ void OnSetPose(SafetyHookContext& ctx) {
                     recenter.yaw * 57.2957795f, front * 57.2957795f,
                     heading * 57.2957795f);
             }
+            // The player's gaze with the room's heading at `room`: the room's heading plus the
+            // headset's own turn in the room (MoveFollow.h GazeTurn, RoomForGaze).
+            const auto gazeAt = [&](float room) {
+                float looking[16];
+                cameramath::ComposeView(eye, room, head, recenter, looking);
+                return cameramath::Heading(looking, looking + 8);
+            };
             // Genjutsu's swap turned Jin to face the killer's back: the view turns with him at
             // once, so the stab is seen ahead and not behind (the swap is under 3 m, no teleport).
+            // The GAZE faces him, not the room's heading (2026-12-16 09:43:07: the room's heading
+            // on him left the gaze 91 deg off, the body turned to it, the kill swung him back).
             float swapFacing = 0.0f;
             const bool swapped = genjutsu::TakeSwapFacing(&swapFacing);
             if (swapped) {
                 const float was = viewHeading.Turn(0.0f);  // the view before (unchanged)
+                const float gazeWas = gazeAt(was);
+                const float room = movefollow::RoomForGaze(swapFacing, gazeWas, was);
                 viewHeading.Reset();
-                facing = viewHeading.Update(heading, xr::SmoothTurning(), swapFacing);
-                Log("camlock: genjutsu swap, the view turned %.1f deg to face %.1f (Jin's body "
-                    "%.1f)",
-                    cameramath::WrapRadians(swapFacing - was) * 57.2957795f,
-                    swapFacing * 57.2957795f, front * 57.2957795f);
+                facing = viewHeading.Update(heading, xr::SmoothTurning(), room);
+                Log("camlock: genjutsu swap, the view turned %.1f deg so the gaze faces %.1f (the "
+                    "gaze was %.1f, now %.1f; the room's heading %.1f; Jin's body %.1f)",
+                    cameramath::WrapRadians(room - was) * 57.2957795f, swapFacing * 57.2957795f,
+                    gazeWas * 57.2957795f, gazeAt(facing) * 57.2957795f, room * 57.2957795f,
+                    front * 57.2957795f);
             }
             // Smooth turn: the view follows the game camera's turn. Snap turn: the view turns
             // by the step at once, and the game camera is not turned (turn_mode.txt).
             facing = viewHeading.Update(heading, xr::SmoothTurning(), front);
+            // A reset faces him: the GAZE, not only the room's heading. A recentre or a return
+            // take the headset's heading as the room's (no turn here); a jump of the eye (3 m in
+            // one image: a teleport, a Kage-Kubi blink) kept the room, so the gaze was off by the
+            // headset's turn in it (2026-12-16).
+            if (viewReset && onHero) {
+                const float gazeNow = gazeAt(facing);
+                const float turn = movefollow::GazeTurn(front, gazeNow);
+                if (std::fabs(turn) > 0.0175f) {
+                    facing = viewHeading.Turn(turn);
+                    Log("camlock: the view faces him again: the gaze turned %.1f deg onto his "
+                        "heading %.1f (the headset turned %.1f deg in the room)",
+                        turn * 57.2957795f, front * 57.2957795f,
+                        cameramath::WrapRadians(gazeNow - facing + turn) * 57.2957795f);
+                }
+            }
             if (const float snap = xr::TakeSnapTurn(); snap != 0.0f) {
                 facing = viewHeading.Turn(snap);
             }
@@ -24041,14 +24068,10 @@ void OnSetPose(SafetyHookContext& ctx) {
                               static_cast<double>(time.QuadPart - moveFollowTime.QuadPart) /
                               static_cast<double>(frequency.QuadPart));
                 moveFollowTime = time;
-                // The player's gaze (the view's own heading with the headset's turn): only the
-                // start compares it with his; the room's heading alone can be anywhere.
-                float gaze = NAN;
-                if (onHero && !moveFollow.active()) {
-                    float looking[16];
-                    cameramath::ComposeView(eye, facing, head, recenter, looking);
-                    gaze = cameramath::Heading(looking, looking + 8);
-                }
+                // The player's gaze (the view's own heading with the headset's turn): the start
+                // aligns it to him, the move and its end keep it from facing away from him; the
+                // room's heading alone can be anywhere.
+                const float gaze = onHero ? gazeAt(facing) : NAN;
                 const movefollow::Step step = moveFollow.Update(
                     killMove, onHero ? front : NAN, followDt, now, follow, gaze);
                 moveLeadOn = killMove && follow.on && follow.head;
@@ -24079,10 +24102,18 @@ void OnSetPose(SafetyHookContext& ctx) {
                     if (follow.fade) {
                         xr::NoteViewSnap();
                     }
-                    Log("move follow: SNAP %.1f deg (he has turned %.1f deg since the start; "
-                        "snap %d, the start's alignment counted)",
-                        step.snap * 57.2957795f, moveFollow.stats().turnedNowDeg,
-                        moveFollow.stats().snaps);
+                    const movefollow::Stats& st = moveFollow.stats();
+                    const char why = st.lastWhy;
+                    Log("move follow: SNAP %.1f deg (%s; he has turned %.1f deg since the start; "
+                        "his heading %.1f, the gaze now %.1f; snap %d, the start's alignment "
+                        "counted)",
+                        step.snap * 57.2957795f,
+                        why == 'B'   ? "the gaze was backwards from him"
+                        : why == 'E' ? "the hand-back: the gaze was backwards from him"
+                        : why == 'S' ? "the start's alignment"
+                                     : "his turn",
+                        st.turnedNowDeg, front * 57.2957795f, gazeAt(facing) * 57.2957795f,
+                        st.snaps);
                 }
                 if (step.ended) {
                     const movefollow::Stats& st = moveFollow.stats();
@@ -24097,6 +24128,12 @@ void OnSetPose(SafetyHookContext& ctx) {
                         st.snaps, st.snappedDeg, st.mostLeftDeg, st.leftDeg, st.alignedDeg,
                         st.startApartDeg, st.mostLeadCm, st.mostEyeCm, st.images,
                         follow.on ? "" : " (move_follow off)");
+                    char headings[512];
+                    movefollow::Headings(st, headings, sizeof(headings));
+                    Log("move follow: HEADINGS in the game's %s (degrees, ms from the start; S "
+                        "start, T his turn, B the gaze backwards, E the end): %s; %d backwards in "
+                        "the move",
+                        gamemove::ProfileOf(moveFollowKind).name, headings, st.backSnaps);
                 }
             }
             // Jin was moved toward the player, and the camera hangs on him. The room's
