@@ -170,30 +170,102 @@ private:
 // crouch the game still had, and that press, a dodge (B), stood him up. The set is the game's own
 // state: it is read first; the hips only when the set is not one of these.
 inline constexpr uint64_t kCrouchSetKey = 0xF50C99EF28ull;
+// 2026-12-16 (the owner, ~10:35: "Tall grass also seems to be physically colliding with Jin,
+// popping him out of crouch"). Not a collision: the game's crouch has other sets (Sneak.h
+// kGrassCrouchKey, [static] +0x8EF7C0). At 09:59:42.828 and 10:08:28.345 a crouch-run into tall
+// grass turned the set to A748B53156AB6F34, which was not a known one, so the hips read it: 62 to
+// 70 cm at 332 to 349 cm/s, "standing" (a run's speed is never the crouch, Sneak.h ReadHips). The
+// decision said "the game stood Jin up with no button" and put the crouch back: it let go of the
+// move stick (he stopped dead, as at a wall) and pressed the toggle, which STOOD HIM UP (the set
+// 10AC0C 36 ms later), then crouched him again, then up, three tries. Every crouch set is the
+// crouch now; an unknown set reads the stance field the toggle itself reads before the hips.
+inline constexpr uint64_t kCrouchSetKeys[] = {kCrouchSetKey, sneak::kGrassCrouchKey,
+                                              sneak::kCrouchOtherKey};
 // Standing sets seen: 10AC0C (on foot), 75E153B (the katana's walk), 11ED39 (a sprint).
 inline constexpr uint64_t kStandSetKeys[] = {0x10AC0Cull, 0x75E153Bull, 0x11ED39ull};
 
 // The game's crouch from its movement-set key: 1 crouched, 0 standing, -1 not one of the known.
 inline int ReadSet(uint64_t key) {
-    if (key == kCrouchSetKey) return 1;
+    for (uint64_t k : kCrouchSetKeys) {
+        if (key == k) return 1;
+    }
     for (uint64_t k : kStandSetKeys) {
         if (key == k) return 0;
     }
     return -1;
 }
 
-enum class ReadBy : uint8_t { None, Set, Hips };
+// The set's name for the log.
+inline const char* SetName(uint64_t key) {
+    switch (key) {
+        case kCrouchSetKey: return "the crouch";
+        case sneak::kGrassCrouchKey: return "the crouch in tall grass";
+        case sneak::kCrouchOtherKey: return "the crouch's other set";
+        case 0x10AC0Cull: return "standing";
+        case 0x75E153Bull: return "the katana's walk";
+        case 0x11ED39ull: return "a sprint";
+        default: return "not a known one";
+    }
+}
+
+// The game's crouch from the hero skill's stance field [skill+0x660], which the game's own toggle
+// reads (+0x904AD6: it asks the crouch when the field is not 2, else standing): 2 crouched; the
+// other stances (0, 1, 3, 4) standing; anything else not known.
+inline int ReadStance(int field) {
+    if (field == 2) return 1;
+    if (field >= 0 && field <= 4) return 0;
+    return -1;
+}
+
+enum class ReadBy : uint8_t { None, Set, Hips, Stance };
 
 inline const char* ReadByName(ReadBy r) {
-    return r == ReadBy::Set ? "the game's movement set" : r == ReadBy::Hips ? "his hips" : "nothing";
+    switch (r) {
+        case ReadBy::Set: return "the game's movement set";
+        case ReadBy::Stance: return "the game's stance field";
+        case ReadBy::Hips: return "his hips";
+        case ReadBy::None: return "nothing";
+    }
+    return "nothing";
 }
 
-// The game's crouch for the decision: the set's when it is known, else the hips' (-1 not plain).
-inline int GameRead(int setRead, int hipsRead, ReadBy* by = nullptr) {
-    const int r = setRead >= 0 ? setRead : hipsRead;
-    if (by) *by = setRead >= 0 ? ReadBy::Set : hipsRead >= 0 ? ReadBy::Hips : ReadBy::None;
+// The game's crouch for the decision: the set's when it is known, else the stance field's, else
+// the hips' (-1 not plain).
+inline int GameRead(int setRead, int stanceRead, int hipsRead, ReadBy* by) {
+    ReadBy b = ReadBy::None;
+    int r = -1;
+    if (setRead >= 0) {
+        r = setRead;
+        b = ReadBy::Set;
+    } else if (stanceRead >= 0) {
+        r = stanceRead;
+        b = ReadBy::Stance;
+    } else if (hipsRead >= 0) {
+        r = hipsRead;
+        b = ReadBy::Hips;
+    }
+    if (by) *by = b;
     return r;
 }
+
+// The set's when it is known, else the hips' (no stance field).
+inline int GameRead(int setRead, int hipsRead, ReadBy* by = nullptr) {
+    return GameRead(setRead, -1, hipsRead, by);
+}
+
+// The crouch in tall grass, counted for a line every 10 s (CameraProbe.cpp KeepCrouch): images in
+// it, and how many of them the hips alone would have read as standing (each a "put back" press
+// that stood him up before 2026-12-16).
+struct GrassTally {
+    int images = 0;
+    int hipsWouldStand = 0;
+    void Add(uint64_t setKey, int hipsRead) {
+        if (setKey != sneak::kGrassCrouchKey) return;
+        ++images;
+        if (hipsRead == 0) ++hipsWouldStand;
+    }
+    void Reset() { images = hipsWouldStand = 0; }
+};
 
 // --- The one decision -----------------------------------------------------------------------
 

@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 #include "game/Crouch.h"
 
@@ -458,13 +459,101 @@ void TestReadSet() {
     Check("set: 10AC0C is standing", ReadSet(0x10AC0Cull) == 0);
     Check("set: the katana's walk and the sprint are standing",
           ReadSet(0x75E153Bull) == 0 && ReadSet(0x11ED39ull) == 0);
-    Check("set: an unknown set (or none) is not known", ReadSet(0xA748B53156AB6F34ull) == -1 &&
+    Check("set: an unknown set (or none) is not known", ReadSet(0x123456789ull) == -1 &&
                                                          ReadSet(0) == -1);
     ReadBy by = ReadBy::None;
     Check("read: the set first", GameRead(1, 0, &by) == 1 && by == ReadBy::Set);
     Check("read: the set's standing over the hips' low", GameRead(0, 1, &by) == 0 && by == ReadBy::Set);
     Check("read: the hips when the set is not known", GameRead(-1, 1, &by) == 1 && by == ReadBy::Hips);
     Check("read: neither", GameRead(-1, -1, &by) == -1 && by == ReadBy::None);
+}
+
+// 2026-12-16 (the owner: "Tall grass also seems to be physically colliding with Jin, popping him
+// out of crouch"): the crouch's other sets [static +0x8EF7C0] are the crouch; an unknown set reads
+// the stance field the game's toggle reads; the hips last.
+void TestGrassSets() {
+    Check("grass: A748B53156AB6F34 (the crouch in tall grass) is the crouch",
+          ReadSet(0xA748B53156AB6F34ull) == 1 && ReadSet(tsv::sneak::kGrassCrouchKey) == 1);
+    Check("grass: A748B5313DB02CDF (the crouch's other set) is the crouch",
+          ReadSet(0xA748B5313DB02CDFull) == 1);
+    Check("grass: the sets are named", std::string(SetName(tsv::sneak::kGrassCrouchKey)) ==
+                                           "the crouch in tall grass" &&
+                                       std::string(SetName(0x123ull)) == "not a known one");
+    Check("stance: 2 is the crouch", ReadStance(2) == 1);
+    Check("stance: 0, 1, 3 and 4 are standing (the toggle asks the crouch from them)",
+          ReadStance(0) == 0 && ReadStance(1) == 0 && ReadStance(3) == 0 && ReadStance(4) == 0);
+    Check("stance: anything else is not known", ReadStance(-1) == -1 && ReadStance(5) == -1 &&
+                                                    ReadStance(0x7FFF) == -1);
+    ReadBy by = ReadBy::None;
+    Check("read: the set over the stance field",
+          GameRead(1, 0, 0, &by) == 1 && by == ReadBy::Set);
+    Check("read: the stance field over the hips (an unknown set)",
+          GameRead(-1, 1, 0, &by) == 1 && by == ReadBy::Stance);
+    Check("read: the hips when neither the set nor the field is known",
+          GameRead(-1, -1, 0, &by) == 0 && by == ReadBy::Hips);
+    Check("read: none of them", GameRead(-1, -1, -1, &by) == -1 && by == ReadBy::None);
+    // The 10 s tally: only the grass's set, and the crouch-runs the hips alone read as standing.
+    GrassTally g;
+    g.Add(tsv::sneak::kGrassCrouchKey, 0);
+    g.Add(tsv::sneak::kGrassCrouchKey, 0);
+    g.Add(tsv::sneak::kGrassCrouchKey, 1);
+    g.Add(tsv::sneak::kGrassCrouchKey, -1);
+    g.Add(kCrouchSetKey, 0);
+    g.Add(0x10AC0Cull, 0);
+    Check("tally: four images in the grass, two the hips would have stood up",
+          g.images == 4 && g.hipsWouldStand == 2);
+    g.Reset();
+    Check("tally: reset", g.images == 0 && g.hipsWouldStand == 0);
+}
+
+// The log of 2026-12-16 09:59:41 to 09:59:45 (log_r1): the tap crouched him (F50C99EF28), he
+// crouch-ran into tall grass and the set became A748B53156AB6F34 at 349 cm/s with his hips at 70
+// (the hips and speed: "standing"). Before: "the game stood Jin up with no button", a put-back
+// press that stood him up (the set 10AC0C), three tries, then it gave up with him standing. Now:
+// the crouch in tall grass is the crouch: nothing pressed, still crouched.
+void TestLive0959Grass() {
+    // Before the fix (the set not known: the hips read it), as the log had it.
+    Sim old;
+    old.in.read = GameRead(ReadSet(0x10AC0Cull), 0);
+    old.Step(1.0f);
+    old.Tap();
+    old.in.read = GameRead(ReadSet(kCrouchSetKey), -1);
+    old.Step(1.0f);
+    old.in.read = GameRead(-1, 0);  // the grass's set unknown, the hips "standing" at 349 cm/s
+    old.Step(0.05f);
+    Check("09:59:42 before: the grass's crouch read standing, a put-back pressed",
+          old.crouchPresses == 2);
+    // Now.
+    Sim s;
+    s.in.read = GameRead(ReadSet(0x10AC0Cull), ReadStance(3), 0, nullptr);
+    s.Step(1.0f);
+    s.Tap();
+    Check("09:59:41: the tap presses the crouch once", s.crouchPresses == 1);
+    s.in.read = GameRead(ReadSet(kCrouchSetKey), ReadStance(2), -1, nullptr);
+    s.Step(0.3f);
+    Check("09:59:41.243: the press took", s.last == Note::Held && s.d.belief() == 1);
+    // 09:59:42.828: into tall grass, a crouch-run: the set A748B53156AB6F34, hips 70 at 349 cm/s.
+    s.in.read = GameRead(ReadSet(0xA748B53156AB6F34ull), ReadStance(2), 0, nullptr);
+    s.Step(3.0f);
+    Check("09:59:42: in tall grass still the crouch: nothing pressed, no stand-up",
+          s.presses() == 1 && s.d.want() && s.d.belief() == 1 && s.last == Note::Held);
+    // 09:59:56: out of the grass (F50C99EF28) and back in (A748..) at 10:08: still nothing.
+    s.in.read = GameRead(ReadSet(kCrouchSetKey), ReadStance(2), 0, nullptr);
+    s.Step(1.0f);
+    s.in.read = GameRead(ReadSet(0xA748B53156AB6F34ull), ReadStance(2), 0, nullptr);
+    s.Step(2.0f);
+    Check("10:08:28: in and out of the grass at a crouch-run: still nothing pressed",
+          s.presses() == 1 && s.d.belief() == 1);
+    // A set never seen yet, with the stance field 2 (the crouch): read by the field, not the hips.
+    s.in.read = GameRead(ReadSet(0x123456789ull), ReadStance(2), 0, nullptr);
+    s.Step(2.0f);
+    Check("an unknown crouch set: the stance field keeps the crouch", s.presses() == 1 &&
+                                                                       s.d.belief() == 1);
+    // The tap to stand up in the grass: pressed once, the set standing shows it took.
+    s.Tap();
+    s.in.read = GameRead(ReadSet(0x10AC0Cull), ReadStance(3), -1, nullptr);
+    s.Step(1.0f);
+    Check("the stand tap in the grass took", s.standPresses == 1 && s.d.belief() == 0 && !s.d.want());
 }
 
 // 2026-12-14 16:42:39 to 16:42:43 (v0.3.3, "crouch still broken"): the tap crouched him (the set
@@ -644,6 +733,8 @@ int main() {
     TestBodyCalibrated();
     TestSeated();
     TestReadSet();
+    TestGrassSets();
+    TestLive0959Grass();
     TestLive1642();
     std::printf("crouch: self-test %s checks=%d failures=%d\n", g_failures ? "FAILED" : "PASSED",
                 g_checks, g_failures);

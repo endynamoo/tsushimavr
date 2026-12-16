@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "game/Sneak.h"
 
@@ -269,6 +270,18 @@ void TestRebuild() {
     Check("stance: an unknown key reads the field in mode 1", GameStance(0x1234ull, 1, 1) == 1);
     Check("stance: an unknown key in another mode is standing", GameStance(0x1234ull, 21, 1) == 3);
     Check("hidden: stance 1 only", HiddenStance(1) && !HiddenStance(2) && !HiddenStance(3) && !HiddenStance(-1));
+    // 2026-12-16: the crouch in tall grass (the set A748B53156AB6F34, stance 2) is cover; the
+    // game's own stealthy check reads its stance from the field (2), as before.
+    Check("grass: the game's stance in it is the crouch's (the field in mode 1)",
+          GameStance(kGrassCrouchKey, 1, 2) == 2);
+    Check("grass: cover in tall grass", InCover(GameStance(kGrassCrouchKey, 1, 2), kGrassCrouchKey));
+    Check("grass: cover in the hidden stance", InCover(1, kHiddenSetKey));
+    Check("grass: no cover in the plain crouch or standing",
+          !InCover(2, 0xF50C99EF28ull) && !InCover(3, 0x10AC0Cull) && !InCover(-1, 0));
+    Check("grass: the crouch's other set is no cover (not known what it is)",
+          !InCover(2, kCrouchOtherKey));
+    Check("grass: named", std::strcmp(CoverName(2, kGrassCrouchKey), "the game's crouch in tall grass") == 0 &&
+                              std::strcmp(CoverName(1, kHiddenSetKey), "the game's hidden stance") == 0);
     // The tell.
     Check("tell: the first", TellNow(true, false, 5000, 0));
     Check("tell: not in a fight", !TellNow(true, true, 5000, 0));

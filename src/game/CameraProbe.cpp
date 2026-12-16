@@ -13074,23 +13074,46 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     const float speed = roommove::JinSpeed();
     const bool crouched = sense.Update(hipsUp, onFoot, dt, speed);
     const int hipsRead = !sense.known() || !onFoot || !sense.firm() ? -1 : crouched ? 1 : 0;
-    // The game's own crouch: its movement set first (Crouch.h ReadSet), the hips when the set is
-    // not a known one.
+    // The game's own crouch: its movement set first (Crouch.h ReadSet: every crouch set, the one in
+    // tall grass too), then the stance field its toggle reads (ReadStance), the hips when neither
+    // is known.
     mushinloco::Stance stance;
     const bool stanceOk = mushinloco::StanceNow(&stance);
     const int setRead = stanceOk && onFoot ? crouch::ReadSet(stance.setKey) : -1;
+    const int stanceRead = stanceOk && onFoot ? crouch::ReadStance(stance.stance) : -1;
     crouch::ReadBy readBy = crouch::ReadBy::None;
-    const int read = crouch::GameRead(setRead, hipsRead, &readBy);
+    const int read = crouch::GameRead(setRead, stanceRead, hipsRead, &readBy);
     static crouch::ReadBy saidBy = crouch::ReadBy::None;
     if (read >= 0 && (read != saidRead || readBy != saidBy)) {
-        Log("crouch: the game's crouch reads %s by %s (the set %llX%s; hips %.0f cm up, %.0f cm/s, "
-            "which read %s)",
+        Log("crouch: the game's crouch reads %s by %s (the set %llX, %s; the stance field %d; hips "
+            "%.0f cm up, %.0f cm/s, which read %s)",
             read ? "CROUCHED" : "standing", crouch::ReadByName(readBy),
-            static_cast<unsigned long long>(stance.setKey),
-            setRead < 0 ? ", not a known one" : "", hipsUp, speed,
+            static_cast<unsigned long long>(stance.setKey), crouch::SetName(stance.setKey),
+            stance.stance, hipsUp, speed,
             hipsRead == 1 ? "crouched" : hipsRead == 0 ? "standing" : "not plain");
         saidRead = read;
         saidBy = readBy;
+    }
+    // The crouch in tall grass: every 10 s while it was seen, how often, and how often the hips
+    // alone would have read a crouch-run in it as standing (a "put back" press that stood him up
+    // before 2026-12-16). The grass's bend is the game's own displacement and grass touch's, which
+    // this never touches.
+    {
+        static crouch::GrassTally grass;
+        static uint64_t grassSince = 0;
+        if (onFoot && stanceOk) grass.Add(stance.setKey, hipsRead);
+        if (grassSince == 0) grassSince = now;
+        if (now - grassSince >= 10000) {
+            if (grass.images > 0) {
+                Log("crouch: in 10 s: %d images in the game's crouch in tall grass (the set %llX), "
+                    "read CROUCHED by the set; %d of them the hips alone read as standing (a "
+                    "crouch-run): ignored, nothing pressed",
+                    grass.images, static_cast<unsigned long long>(sneak::kGrassCrouchKey),
+                    grass.hipsWouldStand);
+            }
+            grass.Reset();
+            grassSince = now;
+        }
     }
 
     // The player's own crouch: the head over the floor against their standing height.
@@ -13246,12 +13269,12 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     // The enemies' noticing (SneakNotice.cpp) and the tap's fallback read the belief.
     sneak::PublishCrouch(decision.belief() == 1, decision.belief() >= 0, hipsUp, speed);
 
-    // Sneaking in VR (docs/SNEAK.md "Sneaking in VR"): the game's own stance (its hidden stance
-    // is cover: tall grass expected) and how low the player's head is, for the noticing and the
-    // tanto's assassination from cover.
+    // Sneaking in VR (docs/SNEAK.md "Sneaking in VR"): the game's own stance (its hidden stance,
+    // or its crouch in tall grass, is cover: Sneak.h InCover) and how low the player's head is,
+    // for the noticing and the tanto's assassination from cover.
     const int gameStance =
         stanceOk && onFoot ? sneak::GameStance(stance.setKey, stance.ctlMode, stance.stance) : -1;
-    const bool hidden = sneak::HiddenStance(gameStance);
+    const bool hidden = stanceOk && onFoot && sneak::InCover(gameStance, stance.setKey);
     const float duck = std::isfinite(body.drop()) && std::isfinite(body.standing()) &&
                                body.standing() > 50.0f
                            ? std::fmax(0.0f, body.drop() / body.standing())
@@ -13259,12 +13282,16 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     sneak::PublishPosture(hidden, duck);
     {
         static bool saidHidden = false;
+        static const char* coverWas = "no cover";
         if (hidden != saidHidden) {
             saidHidden = hidden;
-            Log("sneak: the game's hidden stance %s (stance %d: the set key %llX, controller mode "
-                "%d, stance field %d; tall grass expected): the noticing x%.2f more while in it",
-                hidden ? "BEGINS" : "ends", gameStance, static_cast<unsigned long long>(stance.setKey),
-                stance.ctlMode, stance.stance, settings.noticeCover);
+            const char* name = hidden ? sneak::CoverName(gameStance, stance.setKey) : coverWas;
+            coverWas = name;
+            Log("sneak: cover %s (%s; stance %d: the set key %llX, controller mode %d, stance "
+                "field %d): the noticing x%.2f more while in it",
+                hidden ? "BEGINS" : "ends", name, gameStance,
+                static_cast<unsigned long long>(stance.setKey), stance.ctlMode, stance.stance,
+                settings.noticeCover);
         }
         static bool saidDuck = false;
         const bool ducked = decision.belief() == 1 && std::isfinite(duck) && duck >= settings.duckShare;
@@ -13312,13 +13339,15 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     static bool stanceSaid = false;
     const bool stanceChanged = stanceOk && (!stanceSaid || stance.set != lastStance.set ||
                                             stance.setKey != lastStance.setKey ||
-                                            stance.ctlMode != lastStance.ctlMode);
+                                            stance.ctlMode != lastStance.ctlMode ||
+                                            stance.stance != lastStance.stance);
     if (stanceChanged) {
-        Log("crouch probe: the movement set %llX (key %llX), controller mode %d, sub-mode %d, "
-            "speeds %.0f/%.0f/%.0f cm/s (run/walk/sprint); the game's crouch believed %s, the "
-            "read %s (hips %.0f cm, %.0f cm/s)",
+        Log("crouch probe: the movement set %llX (key %llX, %s), controller mode %d, sub-mode %d, "
+            "stance field %d, speeds %.0f/%.0f/%.0f cm/s (run/walk/sprint); the game's crouch "
+            "believed %s, the read %s (hips %.0f cm, %.0f cm/s)",
             static_cast<unsigned long long>(stance.set),
-            static_cast<unsigned long long>(stance.setKey), stance.ctlMode, stance.subMode,
+            static_cast<unsigned long long>(stance.setKey), crouch::SetName(stance.setKey),
+            stance.ctlMode, stance.subMode, stance.stance,
             stance.speed[0], stance.speed[1], stance.speed[2],
             decision.belief() == 1 ? "crouched" : decision.belief() == 0 ? "standing" : "not known",
             read == 1 ? "crouched" : read == 0 ? "standing" : "not plain", hipsUp, speed);
