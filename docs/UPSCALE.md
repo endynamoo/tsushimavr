@@ -619,6 +619,49 @@ shadows move at their casters' own speed, so on a made frame they lag by half of
 cm), not by the camera-locked jump his own shadow made. Next step if the owner still sees one:
 read the 10 s lines for which band it is, then locate the mask resource live.
 
+**The sun's shadow mask per eye: what is known (2026-12-16, branch fix/fg-shadow-mask, research
+only; static, build v1053.9.1110.1020, read-only copy of the exe).** The generic hold ("on a made
+frame, take the newer real image where the two real images' sun masks differ") needs each eye's
+mask. Found so far:
+- **The pass.** `+0x64FB70(rcx, context rdx, camera r8, mask r9)` is queued once per drawn cascade
+  by the sun view's draw `+0x6451C0`; r9 is the mask's 0x20-byte texture object (B13:
+  `[+0x338AEF0]+0x48`). The engine is bindless: each input is turned into a descriptor index by
+  `+0x7E0EF0` (SRV) and the mask by `+0x7E0FE0` (UAV, at `+0x64FCF7`, its index stored at
+  constants +0xE0), and the pass records into the engine's own context, not straight into a D3D12
+  list.
+- **From the texture object to the D3D12 resource.** `+0x7E0FE0` makes a UAV every call: it takes a
+  descriptor slot (`+0x505150`, `+0x4FF230` gives its CPU handle), makes sure the texture exists
+  (`+0x4FCD50(+0x1CF4400, record)`), looks the resource up with `+0x501810(record)` and calls
+  `ID3D12Device::CreateUnorderedAccessView` (vtable +0x98) with `[result+8]`. So:
+  `record = *(u64*)(object+0x10)` (the object's +0x1C bit 0x4000000 says it is made);
+  `+0x501810`: `i = *(i32*)(record+0x38)` (no resource when negative), `k = *(i32*)(record+0x3C)`
+  when the dword `+0x149CEA8` is not 0 else 0, `entry = *(u64*)(*(u64*)(*(u64*)(+0x149CD38) + i*24)
+  + k*8)`, and the `ID3D12Resource*` is `*(u64*)(entry+8)`. The record also holds the description
+  from +0x40 (+0x40 the DXGI format, +0x44 the width, +0x48 the height, +0x50 the dimension, +0x54
+  the mips, +0x78 flags; `+0x4FCD50` reads them to create it through `+0x414200`, a pooled
+  allocator). The `k` index (two per record when the global is set) points at per-frame copies.
+- **Two ways to name it live, both read-only:** (1) a mid hook after `+0x64FCF7` reading the chain
+  above from the object r9 had at the pass's entry; (2) a hook on `CreateUnorderedAccessView` that
+  takes the resource created on the pass's thread between `+0x64FCF7` and `+0x64FCFC` (no table
+  walk, the D3D12 object itself).
+
+**What is NOT known, and why nothing was built.** Copying the mask per eye means a `CopyResource`
+on a D3D12 list at a point where the mask holds that eye's final mask, from the exact state it is
+in there. Unknown: which list and where the engine's recording turns into D3D12 commands; the
+mask's state after its last reader (the shadow filter `+0x643350` reads +0x48 and +0x50); whether
+`+0x414200` aliases its memory with other transient targets later in the render (then the copy at
+present, as native stereo's depth copy does, would read something else); and whether `k` flips per
+render (two masks, one per eye, would make the copy unnecessary). A wrong state before a copy can
+remove the device (a crash), so no copy was guessed. A luminance heuristic was not built either.
+
+**Next (one headset session, then build):** a probe word that logs, every 10 s and per eye, the
+mask's resource from the chain above (pointer, format, size, `k`, whether it changes between the
+two renders of a tick), with `draw_trace.txt` saved once while pairs run: the trace then shows the
+mask's barriers in each eye's lists (its state at present, any later writer = aliasing). With that,
+the copy goes where native stereo copies the main depth (FrameCapture's capture, `GameDepthCopy`
+with the measured state), the previous copy is kept per eye, and the made frame's patch takes the
+newer real image where the two masks differ (dilated, feathered), as `shadow_hold=mask`.
+
 **Logs.** At each change: `game fg: shadow_hold=1|foot|0 (...)`, `game fg: overlay_hold=1|0
 (...)`. Every 10 s: `game fg: shadow hold 10 s: shadow_hold=...: made frames with his shadow's
 patch left L right R (S of them in the saddle, with the horse's); without it: ... by
