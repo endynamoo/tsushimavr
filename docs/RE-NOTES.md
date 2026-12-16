@@ -1769,6 +1769,34 @@ it to the lower back instead so it can be seen". Used by `src/game/QuiverPlace.h
   tip by the raised left arm; it is a 164 cm bow (box Z -79.5..84.5) with its grip in the middle of
   the back, so it is not moved yet: the log now says where the game hangs it, in the chest's frame
   ("bow: on his back as the game hangs it ..."), for a sitting place that does not reach the saddle.
+- **The bow sits where it is taken (fix/bow-visible-spot, after the 14:00 take worked)**: the owner
+  saw the game's bow low in the middle of the back and reached top-left blind. The 13:54 log
+  [live]: `bow: on his back as the game hangs it (joint 5), in his chest's frame ...: its grip at
+  -17 -12 -4, its length +Z (-0.03, 0.47, 0.88), its string side -X (-0.34, 0.82, -0.45), its ends
+  about -27 44 56 and -22 -31 -85`. So the game already slings it diagonally (the upper limb to the
+  upper left, 28 deg from upright; flat on the back, the string toward the lower left, 20 deg out
+  from it): in `BowPlace.h`'s terms tilt 28, lean -2, roll 20 (bow_place_selftest reproduces the
+  log's axes and tips). The mod keeps that diagonal and moves it up: its grip 16 behind, 15 left of
+  and 47 over the chest joint (behind the left shoulder, beside and behind the head), tilt 31, lean 6
+  (the upper limb forward, so the lower limb stands off the upper back), roll 20, in the CHEST's
+  frame (it follows the torso). Its upper tip rises over the left shoulder (about 105 over the chest
+  joint, 74 left, 15 behind); its lower limb crosses behind the neck to the right of the spine at
+  the hips. The take's spot (5 behind) would put the lower limb through the head, so the grip is
+  11 cm further back and `kBowSpot` moved onto it; live the grab spot is the grip as the game draws
+  it (`MoveBow`), the back slot's bow neighbour too. In the saddle it is raised to 58 and tilted 38
+  (the foot's place reaches the modeled rear arch with the rider leaning back), eased over 0.4 s.
+  Written as the quiver is: `+0x120` and `+0x110` in joint 5 each image while the bow is on joint
+  5, `+0x110`'s way told from the game's own (two images first) and watched; put back when
+  `bow_place 0`; in the hand only if `+0x120`/`+0x110` still hold the mod's values. The joint is 70
+  to 90 cm from the grip, past the quiver's 70 cm check, so the bow has its own (130). Clearance
+  against a modeled body (not measured: a head sphere 12 cm round at 1 0 40 from the logs' eye and
+  neck base, the topknot, the neck, a back plane at -13 that the game's own bow just clears, the
+  shoulders and arms): 6.8 cm or more (the back; the head 7.7); from the player's eyes turned up to 120 deg and leaning 15 cm
+  to the side, 5 back or 10 up: 9 cm or more; the quiver's saddle model in the riding pose (leaning
+  -10 to 25, the chest turned 45 deg either way from the pelvis): 9 cm. [not seen in the game yet]
+  Not known: whether the game re-sets `+0x120` when the bow goes into the hand (the put-back covers
+  both), and whether the bow's own skeleton (its string) follows `+0x150` (WatchBowJob found it on
+  the bow's world matrix, so it should).
 - **Nothing else fights it**: the view-only head hide skips only the head, hair, mask and helmet
   draws by key (`Headwear.h`); the quiver is a carried thing of its own. The gadget meshes' body
   occluder is a tube hips to chest of 11 cm; the quiver and its arrows stay outside it

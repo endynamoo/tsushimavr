@@ -20,6 +20,8 @@
 // The shading's and the depth's polish (fix/gadget-polish): the vertices' metal, the light's colour
 // and share, the fist, the finger bones (render/GadgetShade.h, game/HandDepth.h).
 #define TSV_GADGET_SHADE 1
+// The own kunai (kKunaiOwn) and the copied look (Placed::copy).
+#define TSV_GADGET_COPY 1
 
 namespace tsv::gadgetmesh {
 
@@ -60,8 +62,23 @@ namespace tsv::gadgetmesh {
 // Unlike the stand-ins of his arms and torso it is drawn with the game's depth too: the game's
 // image of the hand is of the pose it was rendered for and the game's depth test lets a mesh show
 // up to its bias (3 cm) behind it, more than a finger is thick.
+//
+// kKunaiOwn (the owner, 2026-12-16 ~15:35, on the lit renders: "Give kunai your darker model with
+// rough metal"): the mod's own kunai, kept beside the file's (kKunai is the file's when the file
+// has it). Every kunai the mod draws (worn, held, the multi-hold fan, lying) is drawn with it
+// unless torso_gadgets.txt says `kunai_model game` (render/GadgetMesh.h UseOwnKunai).
 enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kScroll, kOccluderBall,
-             kOccluderTube, kCollarCap, kArrowShaft, kArrowHeld, kOccluderFinger, kShapes };
+             kOccluderTube, kCollarCap, kArrowShaft, kArrowHeld, kOccluderFinger, kKunaiOwn, kShapes };
+
+// The shape a kunai is drawn with: the mod's own (`own`), or the file's (kKunai, kKunaiWorn).
+inline int KunaiShape(int shape, bool own) {
+    return own && (shape == kKunai || shape == kKunaiWorn) ? kKunaiOwn : shape;
+}
+
+// torso_gadgets.txt `kunai_model own|game` for every painter (render/GadgetMesh.cpp; declared here,
+// with no D3D12, for the game side that sets it).
+void UseOwnKunai(bool own);
+bool OwnKunai();
 inline constexpr int kFirstOccluder = kOccluderBall;  // a file's shapes from here are skipped
 // Depth only, never seen: drawn with alpha 0 into the meshes' own depth.
 inline bool IsOccluder(int shape) {
@@ -508,6 +525,15 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         ranges[kOccluderFinger].count =
             static_cast<uint32_t>(out->size()) - ranges[kOccluderFinger].first;
     }
+    // The mod's own kunai again, never replaced by a file's (kKunaiOwn).
+    {
+        ranges[kKunaiOwn].first = static_cast<uint32_t>(out->size());
+        const Range kunai = ranges[kKunai];
+        for (uint32_t i = 0; i < kunai.count; ++i) {
+            out->push_back((*out)[kunai.first + i]);
+        }
+        ranges[kKunaiOwn].count = kunai.count;
+    }
 }
 
 // The game's own models (assets/gadget_models.bin, made by tools/gadget_models.py from the
@@ -746,6 +772,11 @@ struct Placed {
     // The fist that holds it (game world, cm): its middle and radius, 0 when it is not in a hand.
     // Its shade on the shape (render/GadgetShade.h FistOcclusion, FistShadow).
     float fist[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // A shape that copies its look from the same shape the game draws beside it (multi_hold.txt's
+    // extra arrows, beside the game's nocked one: arrow_match): xyz the step from the game's shape
+    // to this one (each of its points less this is the same point of the game's; its own space,
+    // cm), w the share copied (0 none).
+    float copy[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 // The game's sun or moon for the shading (render/SceneLight.h, render/GadgetShade.h): toward it
@@ -772,6 +803,8 @@ struct Instance {
     float sun[4] = {1.0f, 1.0f, 1.0f, 0.55f};
     // The fist in the shape's space: its middle and radius (0: not held).
     float fist[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // Placed::copy as it is (the shape's own space).
+    float copy[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 // Up to 6 gadgets, 14 of his body's occluders, the collar's cap and the quiver's arrows
@@ -779,7 +812,7 @@ struct Instance {
 // pickups on the ground and in the hands (gear.txt, game/GearGame.h kMostMeshes: 8); the
 // kunai and arrows held between the fingers (multi_hold.txt: 2 more kunai, 3 arrows); and the
 // finger bones of a holding hand (kOccluderFinger: 15 a hand).
-inline constexpr int kMostShown = 64;
+inline constexpr int kMostShown = 64;  // (kKunaiOwn draws in a kunai's place: no more)
 struct Shown {
     int count = 0;
     Instance item[kMostShown];
@@ -908,6 +941,12 @@ inline bool Project(const Placed& placed, const float camera[16], float tanH, fl
             out->fist[0] = out->fist[1] = out->fist[2] = out->fist[3] = 0.0f;
         }
     }
+    // The copy, as given (a share within 0..1; none when not a number).
+    for (int k = 0; k < 4; ++k) out->copy[k] = placed.copy[k];
+    if (!std::isfinite(out->copy[0] + out->copy[1] + out->copy[2] + out->copy[3])) {
+        out->copy[0] = out->copy[1] = out->copy[2] = out->copy[3] = 0.0f;
+    }
+    out->copy[3] = std::fmin(1.0f, std::fmax(0.0f, out->copy[3]));
     const float bright = std::fmax(0.2f, std::fmin(1.2f, brightness));
     for (int k = 0; k < 3; ++k) {
         const float t = placed.tint[k];

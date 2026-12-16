@@ -51,6 +51,8 @@
 //   <kind> radius <cm>                 the zone (horse: to either side of the saddle; prompts:
 //                                      only when the prompt's place is known)
 //   <kind> speed <cm/s>                toward it (horse) or along his facing (prompts)
+//   <kind> slow <cm/s>                 walking in counts only under this ground speed: a run
+//                                      past it does nothing (0: any speed; loot 250)
 //   <kind> facing <deg>                the cone he must face it within (0: any way)
 //   <kind> face <s> | face off         standing in the zone facing it this long counts too
 //   <kind> dwell <s>                   the approach held this long first
@@ -105,6 +107,7 @@ struct Rules {
     bool trigger = true;      // the right trigger in the zone does it
     float radius = 100.0f;    // cm: the zone (reach 1 at its edge); 0: the detector's own zone
     float speed = 40.0f;      // cm/s at it that counts as approaching
+    float slow = 0.0f;        // cm/s: walking in only under this ground speed (0: any speed)
     bool stick = false;       // the move stick pushed (kStickMoves) counts as approaching
     bool jump = false;        // a jump or a fall that is not away from it counts too
     float facing = 0.0f;      // degrees: he must face it within this (0: any way)
@@ -123,7 +126,8 @@ struct Rules {
 
     bool operator==(const Rules& o) const {
         return on == o.on && probe == o.probe && autoOn == o.autoOn && trigger == o.trigger &&
-               radius == o.radius && speed == o.speed && stick == o.stick && jump == o.jump &&
+               radius == o.radius && speed == o.speed && slow == o.slow && stick == o.stick &&
+               jump == o.jump &&
                facing == o.facing && face == o.face && dwell == o.dwell && shut == o.shut &&
                ease == o.ease && hardScale == o.hardScale && hardSpeed == o.hardSpeed &&
                cooldown == o.cooldown && rearm == o.rearm && tries == o.tries &&
@@ -202,7 +206,9 @@ inline constexpr KindInfo kKinds[kKindCount] = {
     {Kind::Crawl, "crawl", "crawlspace", nullptr, true, detail::PromptRules(true)},
     // Off when measured: the push of an open hand opens doors (HandInteract.h).
     {Kind::Door, "door", "door", nullptr, true, detail::PromptRules(false)},
-    // Loot and supplies (a CItemContainer in the prompt's chain).
+    // Loot and supplies (a CItemContainer in the prompt's chain), and walkup.txt's take rows: the
+    // game's "Collect" prompt (Walkup.h kCollectText) and the collectibles. Walked up to within
+    // reach, or stood at facing it, at a walk: the tune block's kLoot numbers.
     {Kind::Loot, "loot", "pick up", nullptr, true, detail::PromptRules(true, false)},
     // A prompt with a listed talk icon or text (`talk icon`, `talk text`).
     {Kind::Talk, "talk", "talk", nullptr, true, detail::PromptRules(true, false)},
@@ -257,6 +263,16 @@ inline constexpr float kPromptDwell = 0.1f;        // s (0.2)
 inline constexpr float kPromptCooldown = 1.5f;     // s (3)
 inline constexpr float kPromptRearm = 0.5f;        // s (1)
 inline constexpr int kPromptTries = 2;             // (1)
+// Loot and the game's "Collect" prompts (2026-12-16, the owner at a reward in the headset: "it
+// says 'Collect' -- this should be an auto-walk interaction"): walk up to it within reach, or
+// stand at it facing it, for a short dwell; at a walk, so running past takes nothing. The game's
+// own prompt is CURRENT up to about 3 m away (today's log: 242 to 297 cm on a walk past); the
+// owner stood at the reward 100 to 112 cm from it.
+inline constexpr float kLootZone = 200.0f;         // cm, when the prompt is placed
+inline constexpr float kLootFacing = 60.0f;        // deg: the cone for standing at it
+inline constexpr float kLootFace = 0.3f;           // s standing in the zone facing it
+inline constexpr float kLootDwell = 0.3f;          // s walking at it in the zone
+inline constexpr float kLootSlow = 250.0f;         // cm/s: faster (a run, 385 to his reward) is no walk-up
 // Which kinds walking in does (the rest: the right trigger only).
 inline constexpr bool kAutoDoor = false;           // an open hand's push opens doors already
 inline constexpr bool kAutoLoot = true;            // walking over loot picks it up
@@ -288,7 +304,14 @@ inline void Overtune(Kind k, Rules* r) {
     r->rearm = tune::kPromptRearm;
     r->tries = tune::kPromptTries;
     if (k == Kind::Door) r->autoOn = tune::kAutoDoor;
-    if (k == Kind::Loot) r->autoOn = tune::kAutoLoot;
+    if (k == Kind::Loot) {  // walked up to, not walked past: within reach, a dwell, at a walk
+        r->autoOn = tune::kAutoLoot;
+        r->radius = tune::kLootZone;
+        r->facing = tune::kLootFacing;
+        r->face = tune::kLootFace;
+        r->dwell = tune::kLootDwell;
+        r->slow = tune::kLootSlow;
+    }
     if (k == Kind::Talk) r->autoOn = tune::kAutoTalk;
     if (k == Kind::Prompt) r->autoOn = tune::kAutoPrompt;
     if (k == Kind::Activity) {  // walking past must not start it: the measured zone, a dwell
@@ -412,6 +435,7 @@ inline void KindWords(std::istringstream& in, Rules* r, Config* talk) {
         else if (w == "trigger") r->trigger = OnOff(in);
         else if (w == "radius") number(0.0f, 1000.0f, &r->radius);
         else if (w == "speed") number(0.0f, 500.0f, &r->speed);
+        else if (w == "slow") number(0.0f, 2000.0f, &r->slow);
         else if (w == "facing") number(0.0f, 180.0f, &r->facing);
         else if (w == "face") {
             const std::streampos at = in.tellg();
@@ -567,13 +591,15 @@ inline void Describe(Kind k, const Rules& r, char* out, size_t size) {
     if (r.face >= 0.0f) std::snprintf(face, sizeof(face), "%.1f s within %.0f deg", r.face, r.facing);
     char cone[32] = "any way";
     if (r.facing > 0.0f && r.face < 0.0f) std::snprintf(cone, sizeof(cone), "within %.0f deg", r.facing);
+    char slow[48] = "";
+    if (r.slow > 0.0f) std::snprintf(slow, sizeof(slow), ", only under %.0f cm/s", r.slow);
     std::snprintf(out, size,
-                  "%s: %s; right trigger %s, walking in %s; zone %.0f cm, %.0f cm/s%s%s, facing "
+                  "%s: %s; right trigger %s, walking in %s; zone %.0f cm, %.0f cm/s%s%s%s, facing "
                   "it %s, standing facing it %s, dwell %.2f s; %s %.1f s then %.0f%% and %.0f "
                   "cm/s easing over %.1f s; cooldown %.1f s, rearm %.1f s, %d tr%s; %s%s",
                   info.name, r.probe ? "PROBE (logs only)" : "ON", r.trigger ? "on" : "off",
                   r.autoOn ? "on" : "off", r.radius, r.speed, r.stick ? " or the stick" : "",
-                  r.jump ? " or a jump" : "", cone, face, r.dwell,
+                  r.jump ? " or a jump" : "", slow, cone, face, r.dwell,
                   info.opposite ? info.opposite : "after the opposite", r.shut,
                   r.hardScale * 100.0f, r.hardSpeed, r.ease, r.cooldown, r.rearm, r.tries,
                   r.tries == 1 ? "y" : "ies",
@@ -666,6 +692,7 @@ struct Sample {
     float reach = INFINITY;   // how far into the FULL zone: 1 at its edge (0: the game's zone)
     bool moved = false;       // `approach` and `rise` are known
     float approach = 0.0f;    // cm/s at it
+    float speed = NAN;        // cm/s his ground speed, any way (NAN: not known: |approach| then)
     float rise = 0.0f;        // cm/s up (negative: falling)
     float stick = 0.0f;       // the move stick, 0 to 1
     float facingCos = NAN;    // cos of the angle between his facing and the way to it
@@ -693,6 +720,7 @@ enum class Why : uint8_t {
     Away,       // not facing it within the cone
     Still,      // not approaching it
     Dwell,      // approaching, waiting the dwell
+    Hurried,    // moving faster than the kind's `slow`: walking past it
     Cooldown,
     Taken,      // acted on this approach already: leave it first
     Other,      // another kind acts now
@@ -716,6 +744,7 @@ inline const char* WhyText(Why w) {
         case Why::Away: return "not facing it";
         case Why::Still: return "not moving at it";
         case Why::Dwell: return "moving at it (waiting the dwell)";
+        case Why::Hurried: return "too fast: passing it, not walking up";
         case Why::Cooldown: return "just acted";
         case Why::Taken: return "acted on this approach already";
         case Why::Other: return "another kind acts";
@@ -916,11 +945,16 @@ public:
             d.why = Why::Away;
             return d;
         }
-        const bool moving = s.moved && s.approach >= d.gate.speed;
-        const bool pushing = r.stick && s.stick >= kStickMoves;
-        const bool jumping = r.jump && s.moved && std::fabs(s.rise) >= kJumpSpeed &&
+        // Faster than the kind's `slow` (a run past it): neither the walk at it nor standing at it
+        // counts, and no retry; the dwell starts again once he is at a walk.
+        const float pace = std::isfinite(s.speed) ? s.speed : std::fabs(s.approach);
+        const bool hurried = r.slow > 0.0f && s.moved && pace > r.slow;
+        const bool moving = !hurried && s.moved && s.approach >= d.gate.speed;
+        const bool pushing = !hurried && r.stick && s.stick >= kStickMoves;
+        const bool jumping = !hurried && r.jump && s.moved && std::fabs(s.rise) >= kJumpSpeed &&
                              s.approach >= -kJumpAway;
-        const bool standing = r.face >= 0.0f && facingIt && d.gate.state == GateState::Easy;
+        const bool standing =
+            !hurried && r.face >= 0.0f && facingIt && d.gate.state == GateState::Easy;
         movingSince_ = moving || pushing || jumping ? (movingSince_ ? movingSince_ : Stamp(now)) : 0;
         facingSince_ = standing ? (facingSince_ ? facingSince_ : Stamp(now)) : 0;
         const bool movedLongEnough =
@@ -938,8 +972,8 @@ public:
             }
             return d;
         }
-        if (!retry && !d.approaching) {
-            d.why = movingSince_ || facingSince_ ? Why::Dwell : Why::Still;
+        if (!d.approaching && (!retry || hurried)) {
+            d.why = hurried ? Why::Hurried : movingSince_ || facingSince_ ? Why::Dwell : Why::Still;
             return d;
         }
         if (!Cool(r, now)) {

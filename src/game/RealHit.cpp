@@ -69,6 +69,8 @@
 #include "game/KiGame.h"
 #include "game/GenjutsuGame.h"
 #include "game/KanashibariGame.h"
+#include "game/RescueGame.h"
+#include "game/LockBreak.h"
 #include "game/JutsuGame.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/GroundRay.h"
@@ -2067,6 +2069,12 @@ std::atomic<bool> g_moveIsMushin{false};  // the move is Mushin's strike (the di
 std::atomic<bool> g_moveTanto{false};
 std::atomic<bool> g_movePulls{false};
 std::atomic<bool> g_moveLanded{false};  // the pull ends there (MovesFree)
+// The kind of the move g_moving says runs (the lock break's damage step reads it lock-free).
+std::atomic<int> g_moveKindNow{0};
+// The kill move really started (KillMoveConfirmed): it landed, or its enemy is in a pair now. Until
+// then a hit on Jin means it did not start (his hit reaction, not the move: 2026-12-16 14:48:25).
+std::atomic<bool> g_moveConfirmed{false};
+std::atomic<float> g_moveJinHealth{0.0f};  // Jin's health as the move's X went in
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
                bool letGoOfLb = false);
 bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t key = 0,
@@ -2122,6 +2130,7 @@ bool g_tantoAskDodge = false;  // the camera update's own: the tanto's ask was i
 std::atomic<uint64_t> g_jinMoves{0};  // how many moves Jin started (a count)
 std::atomic<uint64_t> g_jinMoveKey{0};
 std::atomic<uintptr_t> g_jinMoveTarget{0};
+std::atomic<uint64_t> g_jinMoveTick{0};  // GetTickCount64 of the last (NoteJinMoveStart)
 std::atomic<uint64_t> g_gameHitTick{0};
 std::atomic<uintptr_t> g_gameHitTarget{0};
 uintptr_t g_followed = 0;  // its health is logged a little later
@@ -3221,6 +3230,9 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
             g_moveIsMushin.store(false, std::memory_order_relaxed);
             g_moveTanto.store(false, std::memory_order_relaxed);
             g_moveAssassin.store(true, std::memory_order_relaxed);
+            g_moveKindNow.store(static_cast<int>(g_move.kind()), std::memory_order_relaxed);
+            g_moveConfirmed.store(false, std::memory_order_relaxed);
+            g_moveJinHealth.store(g_jinHealth.load(std::memory_order_relaxed), std::memory_order_relaxed);
             g_moving.store(true, std::memory_order_relaxed);
         }
         // Kage-Kubi's slowdown would play his half of the pair at a tenth of the speed: it ends
@@ -5316,6 +5328,9 @@ bool StartIaiCounter(uintptr_t jin, IaiRun& r, uint64_t now) {
         g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
         g_moveIsMushin.store(false, std::memory_order_relaxed);
         g_moveTanto.store(false, std::memory_order_relaxed);
+        g_moveKindNow.store(static_cast<int>(g_move.kind()), std::memory_order_relaxed);
+        g_moveConfirmed.store(false, std::memory_order_relaxed);
+        g_moveJinHealth.store(g_jinHealth.load(std::memory_order_relaxed), std::memory_order_relaxed);
         g_moving.store(true, std::memory_order_relaxed);
     }
     // Outside the lock: the ask runs the game's plan and start, and its hooks.
@@ -6412,6 +6427,9 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
         fakeattack::ExpectEndSuffering(
             took ? 0 : GetTickCount64() + (letGoOfLb ? gamemove::kLetGoForXMs : 0) + pressMs + 300);
     }
+    g_moveKindNow.store(static_cast<int>(g_move.kind()), std::memory_order_relaxed);
+    g_moveConfirmed.store(false, std::memory_order_relaxed);
+    g_moveJinHealth.store(g_jinHealth.load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_moving.store(true, std::memory_order_relaxed);
     return true;
 }
@@ -6475,6 +6493,9 @@ bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t
         g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
         g_moveIsMushin.store(gamemove::IsMushin(kind), std::memory_order_relaxed);
         g_moveTanto.store(kind == gamemove::Kind::TantoImpale, std::memory_order_relaxed);
+        g_moveKindNow.store(static_cast<int>(g_move.kind()), std::memory_order_relaxed);
+        g_moveConfirmed.store(false, std::memory_order_relaxed);
+        g_moveJinHealth.store(g_jinHealth.load(std::memory_order_relaxed), std::memory_order_relaxed);
         g_moving.store(true, std::memory_order_relaxed);
     }
     // Outside the lock: the ask runs the game's plan and start, and its hooks.
@@ -7609,7 +7630,59 @@ void NoteGameHit(uintptr_t target, uint32_t flags) {
 void NoteJinMoveStart(uint64_t key, uintptr_t target) {
     g_jinMoveKey.store(key, std::memory_order_relaxed);
     g_jinMoveTarget.store(target, std::memory_order_relaxed);
+    g_jinMoveTick.store(GetTickCount64(), std::memory_order_relaxed);
     g_jinMoves.fetch_add(1, std::memory_order_relaxed);
+}
+
+uint64_t LastJinMoveStartMs() { return g_jinMoveTick.load(std::memory_order_relaxed); }
+
+bool KillMoveConfirmed() {
+    return Finishing() && g_moveConfirmed.load(std::memory_order_relaxed);
+}
+
+
+bool MoveNow(gamemove::Kind* kind, uintptr_t* target, uint64_t* lock) {
+    if (!KillMoveConfirmed()) {
+        return false;
+    }
+    *kind = static_cast<gamemove::Kind>(g_moveKindNow.load(std::memory_order_relaxed));
+    *target = g_finishTarget.load(std::memory_order_relaxed);
+    const uint64_t at = g_moveXAt.load(std::memory_order_relaxed);
+    *lock = at ? at : 1;
+    return true;
+}
+
+bool BreakMove(MoveBreak* out) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard guard(g_moveLock);
+    if (!g_move.running()) {
+        return false;
+    }
+    const uintptr_t target = g_finishTarget.load(std::memory_order_relaxed);
+    out->kind = g_move.kind();
+    out->target = target;
+    out->landed = g_move.phase() == gamemove::Phase::Landed;
+    out->sinceX = now >= g_move.startedAt() ? now - g_move.startedAt() : 0;
+    out->health = target ? Health(target) : 0.0f;
+    out->life = target ? LifeOf(target) : -1;
+    out->lateKill = false;
+    g_move.Cancel();
+    g_moving.store(false, std::memory_order_relaxed);
+    g_moveLanded.store(false, std::memory_order_relaxed);
+    g_dive.on = false;
+    if (out->kind == gamemove::Kind::EndSuffering) {
+        input::ReleaseAttack();               // its held X
+        fakeattack::ExpectEndSuffering(0);    // a later X is the player's
+    }
+    // Past its kill point (the game's blow landed) and he still stands: the killing hit now, made
+    // by the late hit once the move is over (below in Update), as after a miss.
+    if (out->landed && target && out->health > 0.0f && out->life == 0 && g_pendingKnown) {
+        g_pendingKills = true;
+        g_lateHitWho = "lock break";
+        g_lateHitAt.store(now, std::memory_order_relaxed);
+        out->lateKill = true;
+    }
+    return true;
 }
 
 bool StrikableNow(uintptr_t target) { return target && Strikable(target) && LifeOf(target) == 0; }
@@ -7684,6 +7757,7 @@ void JinState(bool* healthRead, float* health, bool* lifeRead, int32_t* life) {
 void NoteAttackerOfJin(uintptr_t attacker) {
     genjutsu::NoteAttacker(attacker);  // Genjutsu's killer, when a hit would kill Jin
     kanashibari::NoteAttacker(attacker);  // a bound enemy's hit does nothing (Kanashibari.h)
+    rescue::NoteAttacker(attacker);  // the lock break's log: who struck (LockBreak.h)
     // The aim and the tell know him from his first attack on Jin. Before the lock: NoteFoe
     // asks IsAlly, which takes it too.
     NoteFoe(attacker);
@@ -10657,6 +10731,9 @@ void GenjutsuStrikeStep(uintptr_t jin, uintptr_t ignore, bool dead) {
             g_moveIsMushin.store(false, std::memory_order_relaxed);
             g_moveTanto.store(false, std::memory_order_relaxed);
             g_moveAssassin.store(true, std::memory_order_relaxed);
+            g_moveKindNow.store(static_cast<int>(g_move.kind()), std::memory_order_relaxed);
+            g_moveConfirmed.store(false, std::memory_order_relaxed);
+            g_moveJinHealth.store(g_jinHealth.load(std::memory_order_relaxed), std::memory_order_relaxed);
             g_moving.store(true, std::memory_order_relaxed);
         }
         AskBackstab(jin, target, &askWhy, &yesKey);
@@ -10800,6 +10877,66 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 Log("finisher: the game's end-suffering was not offered: X let go, handed back at "
                     "once (step closer to him and swing again)");
                 return;
+            }
+            // The lock break's root (LockBreak.h): the kill move is real once it landed or its
+            // enemy is in a pair with Jin; a hit on Jin before that means it never started (bout
+            // 364, 14:48:25: the victim's own blow 24 ms after X, Jin's hit reaction taken for the
+            // finisher, his guard and blade held off for 1.6 s, then the second blow killed him).
+            if (lockbreak::IsKillMove(g_move.kind()) && !g_moveConfirmed.load(std::memory_order_relaxed)) {
+                const bool paired = target && ReactingToJin(target);
+                if (lockbreak::Confirmed(g_move.phase() == gamemove::Phase::Landed, paired)) {
+                    g_moveConfirmed.store(true, std::memory_order_relaxed);
+                    Log("finisher: the game's %s on %llX STARTED for real %llu ms after X (%s)",
+                        g_move.profile().name, static_cast<unsigned long long>(target),
+                        static_cast<unsigned long long>(now >= g_move.startedAt() ? now - g_move.startedAt() : 0),
+                        paired ? "he is in a pair with Jin" : "its blow landed");
+                } else if (healthRead &&
+                           lockbreak::HitBeforeStart(g_move.phase() == gamemove::Phase::Waiting, false,
+                                                     g_moveJinHealth.load(std::memory_order_relaxed),
+                                                     health)) {
+                    const char* name = g_move.profile().name;
+                    const gamemove::Kind kind = g_move.kind();
+                    const float healthAtX = g_moveJinHealth.load(std::memory_order_relaxed);
+                    const uint64_t since = now >= g_move.startedAt() ? now - g_move.startedAt() : 0;
+                    g_move.Cancel();
+                    g_moving.store(false, std::memory_order_relaxed);
+                    g_moveLanded.store(false, std::memory_order_relaxed);
+                    g_dive.on = false;
+                    if (kind == gamemove::Kind::EndSuffering) {
+                        input::ReleaseAttack();
+                        fakeattack::ExpectEndSuffering(0);
+                    }
+                    // The swing that asked for it did reach him: the player's own hit, as when X
+                    // starts nothing; never into a pair of his (bout 23: a hit made in a paired
+                    // move, then a crash).
+                    const float left = target ? Health(target) : 0.0f;
+                    uintptr_t targetComp = 0;
+                    int32_t targetPair = 0;
+                    const bool unpaired = target && ReadValue(target + kHolder, &targetComp) &&
+                                          targetComp >= 0x10000 &&
+                                          ReadValue(targetComp + 0x10B0, &targetPair) && targetPair == -1;
+                    bool made = false;
+                    if (g_pendingKnown && unpaired && left > 0.0f && LifeOf(target) == 0) {
+                        made = MakeHit(g_pendingHit);
+                        if (made) {
+                            g_followed = target;
+                            g_followedKind = nullptr;
+                            g_before = left;
+                            g_followTick = now;
+                        }
+                    }
+                    Log("finisher: the game's %s on %llX did NOT start: Jin was hit %llu ms after X, "
+                        "before it landed (health %.1f -> %.1f; his hit reaction is not the move): "
+                        "handed back at once (his guard, blade and view stay his, no rescue wave); "
+                        "the player's hit %s",
+                        name, static_cast<unsigned long long>(target),
+                        static_cast<unsigned long long>(since), static_cast<double>(healthAtX),
+                        static_cast<double>(health),
+                        made              ? "is made"
+                        : !g_pendingKnown ? "none known"
+                        : !unpaired       ? "NOT made (he is in a pair)"
+                                          : "NOT made (he is down or gone)");
+                }
             }
             // Jin's own melee move: its end with nothing landed is the move's miss (GameMove.h
             // kMoveOverMs), not 1.6 s later.

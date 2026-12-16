@@ -209,6 +209,37 @@ Log lines: `banner letters: title Palatino Linotype ..., detail Segoe UI Semibol
 (tale, 1 row(s), title 40 px) Tracking: Town`, `vr menu (in game): confirmed: "Tracking: Town"`,
 `quests: journal: fortress Town picked: tracked`, `quests: pin: follow ...`.
 
+### 3e. The VR menus in the ink look (`feat/menu-ink`, 2026-12-16)
+
+The owner, in the headset: "The entire VR menu needs the same makeover as our banners so it makes
+sense." Pictures, before and after: `docs/menus/` (`python tools/menu_ink_image.py`).
+
+- **One kit (`game/MenuInk.h`)** for the in-game VR menu (`InGameMenuPanel.h`) and the VR main menu
+  at boot (`VrMainMenuPanel.h`): the panel an ink-wash surface with soft brushed edges (no frame);
+  a header with the page's seal (戦 War, 侍 Samurai, 品 Inventory, 装 Equipment, 術 Jutsu, 設
+  Settings, 練 Training, 休 the paused first page, 元 the home page, 記 Load, 新 New, 終 Quit), the
+  title in spaced serif capitals and a gold brush rule; every button an ink stroke (lacquer red;
+  lit: vermilion with a gold brush line; chosen: the gold bar and brush check of the tracked tale;
+  greyed: dull brown). One-word buttons and links in Palatino Linotype (mixed case), the rows that
+  name the player's things or a value ("Fort L3: Town ...", "Hair: game's") and the lines in Segoe
+  UI Semibold, through the banners' glyph path (drawn ahead off the XR thread).
+- **Only the picture.** Every button keeps its box, every page its rows, words and actions; the
+  one-word rule (`InGameMenu.h OneWord`) and its self-test are unchanged.
+- **Sizes at 1.2 m (22 px a degree).** Title capitals 1.22 deg, a button's word 1.1 deg capitals,
+  a row's x-height 0.67 deg, a line's 0.5 (the 5x8 lines were 0.45); a word too long shrinks
+  (to 0.8 / 0.7 / 0.62 deg capitals), then is cut with "...".
+- **Cost.** The picture is composed once per state (page, rows, lit and chosen, lines, status,
+  confirmation: `menuink::Painter`, keyed) and kept; a frame where only a pointer moved copies it
+  and draws the dots (0.1 ms in `menu_ink_selftest`).
+- **The controls guide** (its own mask and shader): the same look in `shaders/vr_menu.hlsl` (ink
+  panel with brushed edges, vermilion chosen tab, the 操 seal's box, the gold rule) and
+  `tools/vr_menu_image.py` (the title "CONTROLS GUIDE" in spaced Palatino capitals, the seal's kanji,
+  the brush rule); `src/render/VrMenuImage.h` made again.
+- **The old picture:** `vr_ui.txt style shared` (or `old`) draws the menus as before (`DrawOld`).
+
+Log lines: `vr menu (in game): drawn in the ink look (vr_ui.txt style)`, `vr main menu: drawn in
+the ink look (vr_ui.txt style)`, `banner letters: N drawn ahead in X ms`.
+
 ### R11 research: can the game's own glyphs be swapped?
 
 What is known (static, docs/OPENXR-ONLY.md, docs/SIGNATURES.md `InputGlyphFamily`, `InputGlyph`,

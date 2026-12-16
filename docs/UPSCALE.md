@@ -793,6 +793,44 @@ whether each eye has its own copy (`k`, SAME/DIFFERENT). Then the copy goes wher
 the main depth, the previous copy is kept per eye, and the made frame takes the newer real image
 where the two masks differ (dilated, feathered), as `shadow_hold=mask`.
 
+**What the probe showed (the owner's sessions of 2026-12-16 up to 14:53, about 1,900 `mask probe` lines,
+read only).** From the 12:09 session on (after the negative-index fix) every pass walked with `failed: none`:
+- **One mask for both eyes, reused.** Each session has exactly one resource (e.g. `0x2058B6013D0`)
+  for every pass of both renders, and every pair tick says `the right render's mask the SAME
+  resource as the left's` (e.g. 325 of 325, DIFFERENT 0). `k` is always 0 (`per-frame copies no`):
+  no second copy. So the right render overwrites the left's mask; a hold needs the mod's own copy
+  per eye, taken before the next render's mask pass (at each eye's present, as the main depth is).
+- **Format 61 (R8_UNORM), 1792x1920**, the render size per eye (FSR's input, 2/3 of 2688x2880).
+- **The right render's passes are seen** (the 11:31 question is closed): left and right count the
+  same (975/975, 972/972), three passes per render (one per drawn cascade, about 325 renders of
+  each eye per 10 s).
+- **Not answered: the mask's state at each eye's present, and whether anything else is written
+  into its memory between its last reader and the present** (aliasing, a discard, a later write).
+  No draw trace was saved today (`draw_trace.txt` was there at start, so the hooks were in, but
+  it was never saved again in game), and a copy from a guessed state can remove the device. So
+  `shadow_hold=mask` is still not built.
+The draw trace's depth section now follows the mask too (branch fix/fg-shadow-mask): the
+resource each `NOTE shadow mask` names gets a `shadow-mask 0x...` row with its NOTEs per eye,
+every transition, UAV barrier, aliasing, discard and copy on it in execution order with the
+queue each list ran on (`q=0x...(direct|compute|copy)`), and `----- present N: all=<state>`
+at each present: the state a copy at present starts from. The raw `## trace` lines already
+have all of it with the DLL from before this, only not sorted into execution order.
+
+**The 1-minute capture that answers it** (native stereo pairs, FSR per eye, outside in the sun,
+`mask_probe=1` in game_fg.txt, `draw_trace.txt` in the game folder at game start):
+1. Stand outside in sun where the samurai's and an enemy's or a tree's shadow are in view for
+   20 s (`mask probe 10 s:` lines with `failed: none`).
+2. Save `draw_trace.txt` again (open it, save). The next 4 presents (2 pairs) go to
+   `draw_trace_<n>.log` next to the DLL (log: `draw trace: armed, recording the next 4 frames`, then
+   `draw trace: wrote ...`).
+3. Do it once more 10 s later (a second trace, to see the same pattern twice), then quit or keep
+   playing. Hand over `draw_trace_<n>.log` (both) and tsushimavr.log.
+From the `shadow-mask` row: the state at each present (the copy's `before`), whether the right
+eye's NOTE comes after the left eye's present (then a copy at the left present holds the left
+mask), whether the mask is written, aliased or discarded after its last read and before the
+present, and the queue (a compute queue's work needs the present's wait to be after it). Then
+`shadow_hold=mask` is built with that state, as native stereo's `depth_state=` was measured.
+
 **Logs.** At each change: `game fg: shadow_hold=1|foot|0 (...)`, `game fg: overlay_hold=1|0
 (...)`. Every 10 s: `game fg: shadow hold 10 s: shadow_hold=...: made frames with his shadow's
 patch left L right R (S of them in the saddle, with the horse's); without it: ... by

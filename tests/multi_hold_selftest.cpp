@@ -5,6 +5,7 @@
 //   build\bin\multi_hold_selftest.exe
 
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 
 #include "game/MultiHold.h"
@@ -367,7 +368,187 @@ void TestPick() {
 
 }  // namespace
 
+// The game arrow's joint: turned `deg` about Z, at `at`; its length along the joint's +X.
+void ArrowJoint(float deg, const float at[3], float m[16]) {
+    const float c = std::cos(deg * mh::kDegree), s = std::sin(deg * mh::kDegree);
+    const float j[16] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, at[0], at[1], at[2], 1};
+    for (int k = 0; k < 16; ++k) m[k] = j[k];
+}
+
+void TestChildren() {
+    const mh::ArrowChildren d = mh::ParseChildren("");
+    Check("children: defaults", d.frame == mh::ChildFrame::String && d.spread == 1.6f && d.angleDeg == 0.0f &&
+                                    d.shift == 6.0f && d.blendMs == 100.0f && !d.debug && !d.custom[0]);
+    const mh::ArrowChildren c = mh::ParseChildren(
+        "fan_deg 4\narrow_child_frame shaft\narrow_child_spread 2.5\narrow_child_angle 3\n"
+        "arrow_child_shift 10\narrow_nock_blend 250\narrow_child_debug 1\n"
+        "arrow_child_offset 2 1 -2 0.5\narrow_child_offset 3, 4, 5, 6\narrow_child_offset 9 1 1 1\n");
+    Check("children: words", c.frame == mh::ChildFrame::Shaft && c.spread == 2.5f && c.angleDeg == 3.0f &&
+                                 c.shift == 10.0f && c.blendMs == 250.0f && c.debug);
+    Check("children: offsets by index", !c.custom[0] && c.custom[1] && c.offset[1][0] == 1.0f &&
+                                            c.offset[1][1] == -2.0f && c.offset[1][2] == 0.5f && c.custom[2] &&
+                                            c.offset[2][2] == 6.0f);
+    Check("children: debug 1 logs only, no gizmo", c.debug && !c.gizmo);
+    const mh::ArrowChildren g2 = mh::ParseChildren("arrow_child_debug 2");
+    Check("children: debug 2 adds the gizmo", g2.debug && g2.gizmo && g2 != c);
+    Check("children: frame hand", mh::ParseChildren("arrow_child_frame hand").frame == mh::ChildFrame::Hand);
+    Check("children: out of range kept", mh::ParseChildren("arrow_child_spread 50").spread == 1.6f);
+    Check("children: changed", c != d && d == mh::ParseChildren("nothing here"));
+
+    // Steps skip the game's own (the middle).
+    Check("children: steps of 4", mh::ChildStep(0, 4) == -1 && mh::ChildStep(1, 4) == 1 && mh::ChildStep(2, 4) == 2);
+    Check("children: steps of 3 and 2", mh::ChildStep(0, 3) == -1 && mh::ChildStep(1, 3) == 1 && mh::ChildStep(0, 2) == 1);
+
+    // The game arrow along +X at (50, 0, 140), Jin up +Z: the string frame's side is +Z.
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    const float axis[3] = {1.0f, 0.0f, 0.0f};
+    const float at[3] = {50.0f, 0.0f, 140.0f};
+    float joint[16];
+    ArrowJoint(0.0f, at, joint);
+    mh::ArrowFrame f;
+    Check("frame: string", mh::ArrowFrameOf(joint, axis, mh::ChildFrame::String, up, nullptr, &f));
+    Check("frame: along the arrow, side up", f.along[0] > 0.999f && f.side[2] > 0.999f && f.third[1] < -0.999f);
+    // Children: parallel to the game's (nock backward), spaced along the side, shifted along it.
+    mh::Pose p[3];
+    bool all = true;
+    for (int k = 0; k < 3; ++k) all = all && mh::ChildPose(f, d, k, 4, &p[k]);
+    Check("children: placed", all);
+    Check("children: parallel, nocks back", p[0].z[0] < -0.999f && p[1].z[0] < -0.999f && p[2].z[0] < -0.999f);
+    Check("children: spaced on the string line", Near(p[0].at[2], 140.0f - 1.6f, 1e-4f) &&
+                                                     Near(p[1].at[2], 141.6f, 1e-4f) && Near(p[2].at[2], 143.2f, 1e-4f));
+    Check("children: shifted along the arrow", Near(p[0].at[0], 56.0f, 1e-4f));
+    Check("children: no fourth extra", !mh::ChildPose(f, d, 2, 3, &p[0]) && !mh::ChildPose(f, d, 0, 1, &p[0]));
+    // Follow like children: the game's arrow turned and moved, each child keeps its place in its frame.
+    const float at2[3] = {10.0f, -30.0f, 120.0f};
+    float joint2[16];
+    ArrowJoint(40.0f, at2, joint2);
+    mh::ArrowFrame g;
+    mh::ArrowFrameOf(joint2, axis, mh::ChildFrame::String, up, nullptr, &g);
+    bool follows = true;
+    for (int k = 0; k < 3; ++k) {
+        mh::Pose a, b;
+        mh::ChildPose(f, d, k, 4, &a);
+        mh::ChildPose(g, d, k, 4, &b);
+        float la[3], lb[3];
+        const float da[3] = {a.at[0] - f.at[0], a.at[1] - f.at[1], a.at[2] - f.at[2]};
+        const float db[3] = {b.at[0] - g.at[0], b.at[1] - g.at[1], b.at[2] - g.at[2]};
+        la[0] = mh::Dot(da, f.along); la[1] = mh::Dot(da, f.side); la[2] = mh::Dot(da, f.third);
+        lb[0] = mh::Dot(db, g.along); lb[1] = mh::Dot(db, g.side); lb[2] = mh::Dot(db, g.third);
+        follows = follows && Near3(la, lb, 1e-3f) && Near(mh::Dot(b.z, g.along), -1.0f, 1e-4f);
+    }
+    Check("children: follow the game's arrow", follows);
+    // The angle: each step turned that much in the fan's plane (about third).
+    mh::ArrowChildren turned = d;
+    turned.angleDeg = 4.0f;
+    mh::Pose t;
+    mh::ChildPose(f, turned, 2, 4, &t);  // step +2
+    const float back[3] = {-t.z[0], -t.z[1], -t.z[2]};
+    Check("children: turned 2 steps of 4 deg", Near(mh::Apart(back, f.along), 8.0f, 0.01f));
+    // A custom offset replaces the place outright.
+    mh::ArrowChildren custom = d;
+    custom.custom[0] = true;
+    custom.offset[0][0] = 3.0f; custom.offset[0][1] = 0.0f; custom.offset[0][2] = 2.0f;
+    mh::ChildPose(f, custom, 0, 4, &t);
+    const float want[3] = {53.0f, -2.0f, 140.0f};  // third is -Y here
+    Check("children: offset in the frame", Near3(t.at, want, 1e-4f));
+    // Frames: shaft (the joint's own axis least along), hand (the knuckle line), and safe fallbacks.
+    Check("frame: shaft", mh::ArrowFrameOf(joint, axis, mh::ChildFrame::Shaft, up, nullptr, &g) &&
+                              std::fabs(g.side[1]) > 0.999f);
+    const float across[3] = {0.3f, 1.0f, 0.0f};
+    Check("frame: hand", mh::ArrowFrameOf(joint, axis, mh::ChildFrame::Hand, up, across, &g) && g.side[1] > 0.999f);
+    const float vertical[3] = {0.0f, 0.0f, 1.0f};  // the arrow straight up: up is along it, the shaft's used
+    Check("frame: string straight up falls back", mh::ArrowFrameOf(joint, vertical, mh::ChildFrame::String, up, nullptr, &g) &&
+                                                      std::fabs(mh::Dot(g.side, g.along)) < 1e-4f);
+    float bad[16];
+    ArrowJoint(0.0f, at, bad);
+    bad[5] = std::nanf("");
+    Check("frame: a NaN joint is nothing", !mh::ArrowFrameOf(bad, axis, mh::ChildFrame::String, up, nullptr, &g));
+    const float none[3] = {0.0f, 0.0f, 0.0f};
+    Check("frame: no axis is nothing", !mh::ArrowFrameOf(joint, none, mh::ChildFrame::String, up, nullptr, &g));
+    // The shot's fan: level as before, or in the drawn plane (step x deg about third).
+    Check("launch: level by default", !d.launchDrawn && mh::ParseChildren("arrow_launch_plane drawn").launchDrawn);
+    const float v[3] = {5000.0f, 0.0f, 0.0f};
+    float line[3];
+    mh::FanLine(v, 3, 4, 4.0f, up, nullptr, line);
+    float level[3];
+    mh::FanDir(v, up, mh::FanOffset(3, 4, 4.0f), level);
+    Check("launch: level is the old fan", Near3(line, level, 1e-3f));
+    mh::FanLine(v, 3, 4, 4.0f, up, f.third, line);  // step +2 in the string frame: up
+    Check("launch: drawn plane, toward +side", line[2] > 0.0f && Near(mh::Apart(line, v), 8.0f, 0.01f) &&
+                                                   Near(mh::Len(line), 5000.0f, 0.5f));
+    mh::FanLine(v, 1, 4, 4.0f, up, f.third, line);
+    Check("launch: the game's own stays on the aim", Near3(line, v, 1e-3f));
+    // The blend: 100 ms to the children, back the same, eased; poses mixed stay square.
+    float share = 0.0f;
+    share = mh::BlendStep(share, true, 0.05f, 100.0f);
+    Check("blend: half way in 50 ms", Near(share, 0.5f, 1e-5f));
+    share = mh::BlendStep(share, true, 0.08f, 100.0f);
+    Check("blend: there, not past", share == 1.0f);
+    Check("blend: 0 ms is at once", mh::BlendStep(0.0f, true, 0.001f, 0.0f) == 1.0f);
+    Check("blend: back off the string", mh::BlendStep(1.0f, false, 0.025f, 100.0f) == 0.75f);
+    Check("ease", mh::Ease(0.0f) == 0.0f && mh::Ease(1.0f) == 1.0f && Near(mh::Ease(0.5f), 0.5f, 1e-6f));
+    mh::Pose a, b, m;
+    mh::ChildPose(f, d, 0, 4, &a);
+    b = a;
+    b.at[1] += 10.0f;
+    b.z[0] = 0.0f; b.z[1] = -1.0f; b.z[2] = 0.0f;
+    b.x[0] = 0.0f; b.x[1] = 0.0f; b.x[2] = 1.0f;
+    mh::Cross(b.z, b.x, b.y);
+    mh::BlendPose(a, b, 0.5f, &m);
+    Check("blend: place half way", Near(m.at[1], a.at[1] + 5.0f, 1e-4f));
+    Check("blend: square axes", Near(mh::Len(m.z), 1.0f, 1e-4f) && Near(mh::Dot(m.z, m.x), 0.0f, 1e-4f) &&
+                                    Near(mh::Len(m.y), 1.0f, 1e-4f));
+    mh::BlendPose(a, b, 0.0f, &m);
+    Check("blend: 0 is the first", Near3(m.at, a.at, 1e-5f) && Near3(m.z, a.z, 1e-5f));
+}
+
+// The extra arrows' look (the owner, 2026-12-16 ~15:10: "the shading should match more").
+void TestArrowLook() {
+    const mh::ArrowLookTrim d = mh::ParseArrowLook("on");
+    Check("look: defaults", d.match == 0.9f && d.brightness == 1.0f && d.tint[0] == 1.0f && d.tint[1] == 1.0f &&
+                                d.tint[2] == 1.0f);
+    const mh::ArrowLookTrim t = mh::ParseArrowLook("arrow_match 0.5\narrow_tint 1.1 0.9 0.8\narrow_brightness 0.7");
+    Check("look: words", t.match == 0.5f && t.brightness == 0.7f && Near(t.tint[0], 1.1f, 1e-6f) &&
+                             Near(t.tint[1], 0.9f, 1e-6f) && Near(t.tint[2], 0.8f, 1e-6f));
+    const mh::ArrowLookTrim bad = mh::ParseArrowLook("arrow_match 2 arrow_tint 1 9 1 arrow_brightness 0.01");
+    Check("look: out of range keeps the default", bad.match == 0.9f && bad.tint[1] == 1.0f && bad.brightness == 1.0f);
+    Check("look: a tint of two numbers is none", mh::ParseArrowLook("arrow_tint 1.2 1.2").tint[0] == 1.0f);
+    Check("look: changes compare", t != d && d == mh::ParseArrowLook(""));
+    // The step from the game's arrow to each extra: its points less it are the game's.
+    mh::ArrowFrame f;
+    f.at[0] = 10.0f;
+    f.at[1] = -4.0f;
+    f.at[2] = 120.0f;
+    const float s = std::sqrt(0.5f);
+    const float along[3] = {s, s, 0.0f}, side[3] = {-s, s, 0.0f}, third[3] = {0.0f, 0.0f, 1.0f};
+    std::memcpy(f.along, along, sizeof(along));
+    std::memcpy(f.side, side, sizeof(side));
+    std::memcpy(f.third, third, sizeof(third));
+    mh::ArrowChildren c;
+    bool all = true;
+    for (int k = 0; k < 3; ++k) {
+        mh::Pose p;
+        float step[3];
+        all = all && mh::ChildPose(f, c, k, 4, &p) && mh::ChildToGame(f, c, k, 4, p, step);
+        // A point of the extra (its nock, +Z 6) less the step, in the world: on the game's arrow.
+        float point[3], game[3];
+        for (int i = 0; i < 3; ++i) {
+            point[i] = p.at[i] + p.z[i] * 6.0f;
+            game[i] = point[i] - (p.x[i] * step[0] + p.y[i] * step[1] + p.z[i] * step[2]);
+        }
+        const float d0[3] = {game[0] - f.at[0], game[1] - f.at[1], game[2] - f.at[2]};
+        const float alongCm = mh::Dot(d0, f.along);
+        const float off[3] = {d0[0] - f.along[0] * alongCm, d0[1] - f.along[1] * alongCm, d0[2] - f.along[2] * alongCm};
+        all = all && mh::Len(off) < 1e-3f && mh::Len(step) > 1.0f;
+    }
+    Check("look: each extra less its step lies on the game's arrow", all);
+    mh::Pose p;
+    float step[3];
+    Check("look: no step for an extra not held", !mh::ChildToGame(f, c, 2, 3, p, step));
+}
+
 int main() {
+    TestArrowLook();
     TestParse();
     TestLimit();
     TestCounter();
@@ -375,6 +556,7 @@ int main() {
     TestSlots();
     TestBasis();
     TestPick();
+    TestChildren();
     std::printf("multi_hold_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

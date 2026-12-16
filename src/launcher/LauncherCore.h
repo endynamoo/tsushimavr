@@ -234,7 +234,8 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
 // Getting on the horse by walking or jumping to it (auto_mount.txt: AutoInteract.h's horse kind,
 // the owner 2026-12-08).
 // map_scroll.txt (game/MapScroll.h): the scroll on the right forearm that opens the game's map
-// while the left grip holds it, or the right thumb rest at the quiver. Off with no file.
+// while the left grip holds it, or the right thumb rest at the quiver. Off with no file. The same
+// file's `focus_grip off` turns the focus grip off (game/FocusGrip.h; on with no file).
 inline const std::vector<Choice>& MapScrollChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -308,7 +309,8 @@ inline const std::vector<Choice>& AutoMountChoices() {
 // on top"; 2026-12-16: "just leave the health and our banners and stuff"): which of the game's own
 // HUD the headset shows. Menus, map, cutscenes and the mod's own banners are never touched; the
 // flat window keeps the game's HUD. Health only (no file) is the default since 2026-12-16, not
-// headset-tested yet.
+// headset-tested yet. Its words top_band_down and top_right_in (xr/HudMoves.h, 2026-12-16) move the
+// area's name and the pick-ups lower and further in, in the eyes, with any choice.
 inline const std::vector<Choice>& GameHudChoices() {
     static const std::vector<Choice> all = {
         {L"Health only: the health bar, the heal/revive and standoff prompts and subtitles in front of you; no Resolve pips or stance corner; markers in the world", nullptr},
@@ -601,7 +603,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray, touch, a hand in the water (HandInteract.h); probe logs them
-        L"walkup.txt",  // walk-up interactions: the bamboo strike by real cuts, the prompts' text-id table, the probe; bamboo repeat (dev) (Walkup.h)
+        L"walkup.txt",  // walk-up interactions: the bamboo strike by real cuts, the prompts' text-id table (the game's Collect prompts taken by walking up; nocollect), the probe; bamboo repeat (dev) (Walkup.h)
         L"auto_traverse.txt",  // walking into a squeeze-through (or a crawl) takes it, on without it; off, probe (logs only), setstate, hide (AutoTraverse.h)
         L"auto_interact.txt",  // the interaction system's rules per kind: horse, squeeze, crawl, door, loot, talk, activity, prompt; walking in and the right trigger (Interaction.h, docs/INTERACTION.md)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
@@ -1016,7 +1018,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"handedness.txt", Kind::Choice, L"\U0001F9EA Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HandednessChoices()},
         {Tab::Hands, L"no_sense_fixes.txt", Kind::Off, L"\U0001F9EA PSVR2 Sense fixes (with Sense controllers only)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_controls_card.txt", Kind::Off, L"The first-run controls card opens by itself once (Settings in the VR menu has it)", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
+        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on the samurai's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). A free hand's grip at either ear holds the focused hearing; the word focus_grip off in the file turns that off", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"multi_hold.txt", Kind::On, L"Hold more than one: grip a kunai on your forearm or an arrow at the quiver, then each trigger press adds one between your fingers; they throw or shoot together in a fan", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"back_slot.txt", Kind::Choice, L"Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &BackSlotChoices()},
@@ -1114,13 +1116,13 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"no_hud_split.txt", Kind::Off, L"The HUD shows only its own pixels (copied before the game's UI pass)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
-        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
+        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it; words: top_band_down <share> for the area's name, 0.33 lower with no word, top_right_in <factor> for the pick-ups, 3 times nearer the middle with no word)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
         {Tab::Picture, L"hud_hide.txt", Kind::Choice, L"The game's pop-ups: the stance and tool wheels, the stance symbol, the tool icons and the hit marker (words: screen names, none, hold_rt, hold_rb)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HudHideChoices()},
         {Tab::Picture, L"hud_style.txt", Kind::Choice, L"The game's HUD Style and arrow warnings as its scripts see them (your save is not changed; a change may wait for a load)", 0, {}, {}, {}, Rule::None, true, false, nullptr, false, &HudStyleChoices()},
         {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},
         // vr_ui.txt (xr/VrUi.h, docs/VR-UI-REWORK.md; the owner, 2026-12-15: "UI rework to make it
         // good in VR"): shipped present (core/ShippedDefaults.h).
-        {Tab::Picture, L"vr_ui.txt", Kind::On, L"The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD on one flat quad sized from the headset (every edge within 35 degrees), a dashboard under the horizon that holds still in a fight, the banners 1.1 m away as ink-wash notices with a seal, a title and a brush rule, sliding and fading in; a sharper HUD (the game's own size, with mipmaps); the controls guide 1.1 m away; the in-game menu glides round; the subtitles on their own, 15 degrees under the horizon; the game's prompt line on the HUD; words: follow body|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style ink|shared|old, hud_texture sharp|old, guide_distance, menu_glide, subtitles own|row, subtitle_pitch, subtitle_turn, prompts game|vr, hud_layout single|parts, hud_distance, hud_width_deg, hud_height_deg, hud_tilt, hud_src, hud_compose auto|whole, hud_gaps, hud_linger, hud_head_follow, hud_head_follow_fight, hud_head_max", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Picture, L"vr_ui.txt", Kind::On, L"The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD on one flat quad sized from the headset (every edge within 35 degrees), a dashboard under the horizon that holds still in a fight, the banners 1.1 m away as ink-wash notices with a seal, a title and a brush rule, sliding and fading in, and the VR menus in the same ink look; a sharper HUD (the game's own size, with mipmaps); the controls guide 1.1 m away; the in-game menu glides round; the subtitles on their own, 15 degrees under the horizon; the game's prompt line on the HUD; words: follow body|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style ink|shared|old, hud_texture sharp|old, guide_distance, menu_glide, subtitles own|row, subtitle_pitch, subtitle_turn, prompts game|vr, hud_layout single|parts, hud_distance, hud_width_deg, hud_height_deg, hud_tilt, hud_src, hud_compose auto|whole, hud_gaps, hud_linger, hud_head_follow, hud_head_follow_fight, hud_head_max", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.

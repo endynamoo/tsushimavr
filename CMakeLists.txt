@@ -2814,6 +2814,18 @@ set_target_properties(rescue_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the lock break: a strike on the samurai in a kill move breaks it (header
+# only, LockBreak.h). Run:
+#   build\bin\lock_break_selftest.exe
+add_executable(lock_break_selftest tests/lock_break_selftest.cpp)
+target_include_directories(lock_break_selftest PRIVATE src)
+target_compile_options(lock_break_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(lock_break_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for more enemies in story battles, intro_horde.txt (header only). Run:
 #   build\bin\intro_horde_selftest.exe
 add_executable(intro_horde_selftest tests/intro_horde_selftest.cpp)
@@ -2900,6 +2912,13 @@ set_target_properties(quiver_mesh_selftest PROPERTIES
 # joint, +0x110's ways, the turn's watch, the waiting arrow, and a modeled saddle (header only).
 # Run: build\bin\quiver_place_selftest.exe
 tsv_selftest(quiver_place_selftest)
+
+# The game's bow sitting over the left shoulder where it is taken (BowPlace.h, back_slot.txt's
+# bow_* words; fix/bow-visible-spot): the words, the ease to the saddle, its axes against the game's
+# own, the place in the game's joint and back, its shape against a modeled body, the view, a
+# modeled saddle in the riding pose, and the grab spot on its grip (header only).
+# Run: build\bin\bow_place_selftest.exe
+tsv_selftest(bow_place_selftest)
 
 # Offline checks for map_scroll.txt: the scroll's place on the right forearm (the kunai's
 # mirrored), the left grip's take and let-go and the map's presses, the thumb rest at the quiver,
@@ -3878,6 +3897,11 @@ tsv_selftest(hud_single_selftest)
 # shaders/hud.hlsl's numbers against the header's.
 #   build\bin\hud_health_selftest.exe
 tsv_selftest(hud_health_selftest SOURCE_DIR)
+# game_hud.txt top_band_down and top_right_in (src/xr/HudMoves.h): the area's name and the pick-ups drawn
+# lower and further in by the eyes: the rectangles, the moves, the words, the moved draws' viewports, the
+# UI's map over a rectangle, and shaders/hud.hlsl and xr/HudLayer.cpp's constants.
+#   build\bin\hud_moves_selftest.exe
+tsv_selftest(hud_moves_selftest SOURCE_DIR)
 # hud_hide.txt and hud_style.txt (src/game/HudHide.h, src/game/HudStyle.h): the words, the defaults, the
 # limits on the mod's held RT and RB (the wheels' root), the screens' openings, the getters' answers.
 #   build\bin\hud_hide_selftest.exe
@@ -3894,6 +3918,12 @@ tsv_selftest(banner_layout_selftest)
 #   build\bin\banner_art_selftest.exe
 tsv_selftest(banner_art_selftest SOURCES src/debug/WideGlyphs.cpp)
 target_compile_definitions(banner_art_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+# The VR menus in the ink look (src/game/MenuInk.h; the in-game menu and the VR main menu): the
+# pages' seals, the rows' states, the soft panel, the kept picture, every button drawn, the sizes.
+# `--preview <dir>` writes the pages for tools/menu_ink_image.py (docs/menus/).
+#   build\bin\menu_ink_selftest.exe
+tsv_selftest(menu_ink_selftest SOURCES src/debug/WideGlyphs.cpp)
+target_compile_definitions(menu_ink_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 # Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
 #   build\bin\fortress_react_selftest.exe
 tsv_selftest(fortress_react_selftest)

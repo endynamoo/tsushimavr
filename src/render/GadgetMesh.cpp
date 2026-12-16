@@ -1,6 +1,7 @@
 #include "render/GadgetMesh.h"
 #include "render/ShaderSet.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -96,6 +97,7 @@ struct Constants {
     float sun[4];    // the game's light's colour and share (render/GadgetShade.h)
     float fist[4];   // the fist that holds it, in its space; w its radius (0 none)
     float moved[4];  // xy: the game's depth read this many target pixels back (a made frame)
+    float copy[4];   // Instance::copy: to the same point of the game's shape beside it; w its share
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
 constexpr UINT kPaintAt = offsetof(Constants, paint) / sizeof(float);
@@ -103,9 +105,13 @@ constexpr UINT kDepthAt = offsetof(Constants, depth) / sizeof(float);
 constexpr UINT kSpotAt = offsetof(Constants, spot) / sizeof(float);
 constexpr UINT kSunAt = offsetof(Constants, sun) / sizeof(float);
 constexpr UINT kMovedAt = offsetof(Constants, moved) / sizeof(float);
-// 52 constants and three tables: 55 of the root signature's 64 DWORDs.
-static_assert(kValues == 52 && kPaintAt == 28 && kDepthAt == 32 && kSpotAt == 36 && kSunAt == 40 &&
-              kMovedAt == 48);
+constexpr UINT kCopyAt = offsetof(Constants, copy) / sizeof(float);
+// 56 constants and three tables: 59 of the root signature's 64 DWORDs.
+static_assert(kValues == 56 && kPaintAt == 28 && kDepthAt == 32 && kSpotAt == 36 && kSunAt == 40 &&
+              kMovedAt == 48 && kCopyAt == 52);
+
+// torso_gadgets.txt kunai_model (UseOwnKunai): the mod's own kunai by default.
+std::atomic<bool> g_ownKunai{true};
 constexpr DXGI_FORMAT kGameDepthView = DXGI_FORMAT_R32_FLOAT;
 
 bool Painter::Fail(Error* error, const char* step, HRESULT result) {
@@ -589,12 +595,14 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
     const float depthValues[4] = {depthParams.x, depthParams.y, depthParams.z, depthParams.w};
     list->SetGraphicsRoot32BitConstants(0, 4, depthValues, kDepthAt);
     const int count = shown.count < kMostShown ? shown.count : kMostShown;
+    const bool ownKunai = g_ownKunai.load(std::memory_order_relaxed);
     for (int i = 0; i < count; ++i) {
         const Instance& item = shown.item[i];
         if (item.shape < 0 || item.shape >= kShapes ||
             (dropOccluders && IsStandIn(item.shape))) {
             continue;
         }
+        const int shape = KunaiShape(item.shape, ownKunai);
         Constants constants{};
         std::memcpy(constants.row, item.row, sizeof(constants.row));
         std::memcpy(constants.eye, item.eye, sizeof(constants.eye));
@@ -605,11 +613,13 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         std::memcpy(constants.sun, item.sun, sizeof(constants.sun));
         std::memcpy(constants.fist, item.fist, sizeof(constants.fist));
         list->SetGraphicsRoot32BitConstants(0, 8, constants.sun, kSunAt);
+        std::memcpy(constants.copy, item.copy, sizeof(constants.copy));
+        list->SetGraphicsRoot32BitConstants(0, 4, constants.copy, kCopyAt);
         const int from = sceneIsLightCamera ? 2 : 0;
         const float spot[4] = {item.spot[from], item.spot[from + 1], softEdge ? 1.0f : 0.0f,
                                fadeCm};
         list->SetGraphicsRoot32BitConstants(0, 4, spot, kSpotAt);
-        const Range drawn = partRanges_[item.shape];
+        const Range drawn = partRanges_[shape];
         for (uint32_t p = drawn.first; p < drawn.first + drawn.count; ++p) {
             const Part& part = parts_[p];
             const bool own = textured && part.texture >= 0 && part.texture < textureCount;
@@ -657,6 +667,9 @@ void Painter::Stop() {
         partRanges_[s] = Range();
     }
 }
+
+void UseOwnKunai(bool own) { g_ownKunai.store(own, std::memory_order_relaxed); }
+bool OwnKunai() { return g_ownKunai.load(std::memory_order_relaxed); }
 
 Painter& Headset() {
     static Painter* painter = new Painter;  // never destroyed: not from DllMain

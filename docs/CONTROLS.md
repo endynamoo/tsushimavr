@@ -24,6 +24,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | D-pad | Hold R stick in, push L stick (the right stick held in, the left stick pushed up, down, left or right; on every controller, PSVR2 Sense too) | D-pad | Both, DPad | - | On | Tested |
 | Raiken | Fists at ribs, thumbs on rests (or, on controllers without one, resting on the sticks) | None | Both, GripTrigger | `raiken.txt` | On | New |
 | Ibuki | Fists at ribs, thumbs up (off the thumb rests, or, on controllers without one, off the sticks) | None | Both, GripTrigger | `ibuki.txt` | On | New |
+| Focused hearing | A free hand's grip cupped at either ear: the game's focus while held, let go to end it (`focus_grip off` in `map_scroll.txt` turns it off; the bow takes a left grip at its spot by the left side of the head first) | View (touch pad press) | Either, Grip | `map_scroll.txt` | On | New |
 
 ## Comfort
 
@@ -113,7 +114,7 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
 | Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
-| Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens; let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | View | Left, Grip | `map_scroll.txt` | Option | New |
+| Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens (the mod presses START, then LB to the Map tab); let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | START, LB | Left, Grip | `map_scroll.txt` | Option | New |
 | Sticky bomb | Grip belt front, throw: on the belt at the gourd's height, two places left of the gourd, just right of the middle (moved from the right chest, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Smoke bomb | Grip belt by gourd, throw: on the belt just left of the gourd (moved from over the right shoulder, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |
@@ -169,7 +170,7 @@ Not done: the clips themselves (none recorded yet; CONTROL-CLIPS.md lists them),
 
 ## Unclear, for the owner
 
-1. **View/Back** (the game's map, the pad's touch pad) is sent only by the VR menu's Map row (2026-12-09, `input::PressBack`). The map gesture below is still not built.
+1. **View/Back** (the pad's touch pad press) is the game's **Focus**, the focused hearing, not the map (2026-12-16: the game's btnk table, MapScroll.h "The game's map"). The mod sends it only for the focus grip at the ears. The map is the game menu's Map tab: the VR menu's Map row and the map scroll press START, then LB to it.
 2. **Left trigger is kept from the game in play** (bow_grips.txt 7th number 0): LT only reaches the game in menus. Bow only from the back.
 3. **Right trigger passes through**: what it does in the game is not in the code; the guide just says RT. Since 2026-12-16 (`hud_hide.txt`, docs/HUD-PERIPHERAL-CUES.md 12) the game sees it, and the mod's own RT and RB, held 150 ms at most (not while LT aims): a held RT opened the game's stance wheel (a sword's trigger hold, Chi-Homura's), a held RB its tool wheel. R3 no longer reaches the game (2026-12-06): the right stick click's tap is the crouch. In the pad presets R3 was the bow's concentration (btnk 0x0D), a second stealth binding (btnks 7 and 8) and the menus' R3; the mod logs the live list once at start ("crouch: ... is:").
 4. ~~An empty right grip is still RB~~ Decided 2026-12-14 (the owner: "hitting the RG is sending kunai"): the right grip never reaches the game as RB; the "Chosen tool" row is gone. Gadgets come only from the body (the mod presses RB for their throws).

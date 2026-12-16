@@ -30,7 +30,9 @@
 //   the game's own scroll model not found yet; MapScroll.h).
 // - game_hud (2026-12-11, xr/GameHud.h): `health` with no file since 2026-12-16 (the health bar,
 //   the prompt lines and the subtitles; xr/HudHealth.h); `on`, `minimal` and `off` are the file's
-//   words (the launcher's Picture page lists them).
+//   words (the launcher's Picture page lists them). With no file the eyes also draw the area's name
+//   a third of the view lower and the pick-ups three times nearer the middle (xr/HudMoves.h); the
+//   words top_band_down and top_right_in change or stop that.
 // - hud_hide (2026-12-16, game/HudHide.h): on with no file (the game's stance and tool wheels, the
 //   stance symbol, the tool icons and the hit marker hidden; the mod's RT and RB held 150 ms at
 //   most); the file holds the player's own list or `off`.
@@ -180,8 +182,11 @@ inline const std::vector<Default>& All() {
         {L"jump.txt", "on\n"},
         // Walk-up interactions (Walkup.h, docs/WALKUP-INTERACTIONS.md; the beta, 2026-12-15): the
         // bamboo strike by real cuts (the game's own reads answered), the text-id table, and the
-        // probe the owner's walk-past bout fills that table from.
-        {L"walkup.txt", "probe\n"},
+        // probe the owner's walk-past bout fills that table from. 2026-12-16: the game's Collect
+        // prompt (rewards, supplies, flowers, resources) taken by walking up to it; its id is in
+        // the table itself (Walkup.h kCollectText: a player's own walkup.txt gets it too) and is
+        // listed here so the file shows how a `text <row> <id>` line from the probe is added.
+        {L"walkup.txt", "probe\ntext collect 988D64CD572740B8\n"},
         // The game's interacts by hand (HandInteract.h; 2026-12-15, the owner: walk-up behaviour
         // for every interaction): grab, push, pray, touch and a hand in the water start the
         // game's current prompt by its own SetState (no longer a probe).
@@ -304,10 +309,10 @@ inline const std::vector<Default>& All() {
         // holes at lod 6"): the owner's live A/B at 13:35-13:42 found whole patches of ground
         // missing past ~15 m (worse on head turns, both eyes, real images too) at lod 6 and at
         // lod 6 on +0x688 alone, gone at lod 1, 2 and 4 at first, but lod 4 lost it again after a while (13:49); lod 1, the game's own,
-        // stays whole and "looks the best" (the owner); grass 1 (the owner: "make grass 1"), the flat game's sun
+        // stays whole and "looks the best" (the owner); then lod 3 tested whole (16:05) and shipped; grass 1 (the owner: "make grass 1"), the flat game's sun
         // cascades (near 1), shadows 1 (2x made the tree-top shadow shapes flicker, 2026-12-14).
         {L"stereo_profile.txt",
-         "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 1\n"},
+         "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 3\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%"); 2026-12-15:

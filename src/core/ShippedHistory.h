@@ -143,6 +143,7 @@ inline constexpr Past kPast[] = {
     {L"stereo_profile.txt", "grass 2.7\nflowers 1.35\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 6\n"},
     {L"stereo_profile.txt", "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 4\n"},
     {L"stereo_profile.txt", "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 1\n"},
+    {L"stereo_profile.txt", "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 3\n"},
     {L"stereo_profile.txt", "grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
     {L"stereo_profile.txt", "grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
     {L"stereo_profile.txt", "grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 2\nnear game\nlod 3\n"},
@@ -167,6 +168,7 @@ inline constexpr Past kPast[] = {
     {L"vr_ui.txt", "on\n"},
     {L"vr_ui.txt", "on\nhud_texture old\n"},
     {L"walkup.txt", "probe\n"},
+    {L"walkup.txt", "probe\ntext collect 988D64CD572740B8\n"},
     {L"wartable.txt", "on\n"},
     {L"zones.txt", "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\nauto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},
 };

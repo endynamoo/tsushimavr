@@ -11,7 +11,7 @@
 // `InteractiveDeformation` (the bushes, the tall flowers) with the environment's
 // DISPLACEMENT_SCALE_FOR_GEOM. Trees, rocks and buildings do not read it. So a collider is fed
 // by starting the game's displacement particle system (a psys resource, kind 0x3C8, found by its
-// name hash in a prefab table: EFFECT-CATALOGUE-2026-12-08.md) once per point, as Jin's child,
+// name hash among every loaded psys, PsysKindList.h, or in a prefab table) once per point, as Jin's child,
 // with its local place and parent joint set on the instance (docs/GRASS-TOUCH.md): the game
 // moves it with the joint every frame, and both eyes see the same map.
 //
@@ -57,9 +57,10 @@ inline constexpr int kMostPerCapsule = 12;
 
 // The displacement psys tried when grass_touch.txt names none, in order. `grass_displacement`:
 // its hash (0x7A8D3E8B2642E9B8) is in core_common.sprig (always loaded) four times, in records
-// of one kind [data]; `PsysGrassDisplacement` is the exe's own name for it (index 3 of the
-// code-known prefabs at +0x17BC610) [static]; the others are guesses. Which table holds it is
-// only known in the game (`probe`).
+// of one kind [data]; `PsysGrassDisplacement` is entry 3 of the exe's code-prefab enum (names at
+// +0x17BC610), held by index, not by name, so its hash is unlikely to match [static]; the others
+// are guesses. Each is looked for among every loaded psys (PsysKindList.h), then in the tables
+// near Jin; when none is found, the census logs the psys running under Jin (docs/GRASS-TOUCH.md).
 inline constexpr const char* kDefaultNames[] = {"grass_displacement", "PsysGrassDisplacement",
                                                 "fx_grass_displacement", "grassdisplacement"};
 inline constexpr int kDefaultNameCount =
@@ -69,6 +70,17 @@ inline constexpr int kDefaultNameCount =
 // cutscene's stand-in): no arm emitters are placed.
 inline constexpr float kLeastForearm = 12.0f, kMostForearm = 45.0f;
 inline constexpr float kLeastHand = 8.0f, kMostHand = 30.0f;
+
+// The arms push only while low (owner 2026-12-16: "the VR hands/arms ... when low"): the map the
+// grass reads is drawn from above, so a raised hand would still part the grass under it. A
+// forearm or hand whose lowest end is more than `low` cm above the ground under Jin has its
+// points held inside the body's cylinder (where the body pushes anyway) until it comes back
+// below; kLowBand keeps it from flickering at the line.
+inline constexpr float kDefaultLow = 110.0f;  // cm above the ground: tall grass's height
+inline constexpr float kLeastLow = 30.0f, kMostLow = 200.0f;
+inline constexpr float kLowBand = 15.0f;
+// Where a held arm point waits: on the body's axis, at the knees (the entity's frame).
+inline constexpr float kHeldPlace[4] = {0.0f, 0.0f, 40.0f, 1.0f};
 
 // --- grass_touch.txt ---------------------------------------------------------------------------
 
@@ -81,6 +93,8 @@ struct Settings {
     float bodyRadius = kDefaultBody;
     float handRadius = kDefaultHands;
     float strength = 1.0f;  // more emitters closer together: the game's map adds them up
+    // "low <cm>": the arms push only below this height above the ground; "low off": always.
+    float low = kDefaultLow;  // 0: always
     // The displacement psys by name hash (`effect <hex|name>`); none: kDefaultNames.
     uint64_t effect[kMostEffects] = {};
     int effects = 0;
@@ -127,7 +141,7 @@ inline bool ReadEffect(const std::string& word, uint64_t* out) {
 
 // Words, any order, `#` starts a comment; unknown words are ignored, numbers out of range too.
 //   off | probe | body <cm> | body off | hands <cm> | hands off | strength <x> |
-//   effect <hex|name>
+//   low <cm> | low off | effect <hex|name>
 inline Settings Parse(const std::string& text, bool file = true) {
     Settings s;
     s.file = file;
@@ -184,6 +198,12 @@ inline Settings Parse(const std::string& text, bool file = true) {
             }
         } else if (w == "strength" && ReadFloat(next, &v)) {
             if (v >= kLeastStrength && v <= kMostStrength) s.strength = v;
+            ++i;
+        } else if (w == "low" && next == "off") {
+            s.low = 0.0f;
+            ++i;
+        } else if (w == "low" && ReadFloat(next, &v)) {
+            if (v >= kLeastLow && v <= kMostLow) s.low = v;
             ++i;
         } else if (w == "effect" && ReadEffect(next, &id)) {
             bool seen = false;
@@ -402,6 +422,78 @@ inline Counts Count(const Emitter* e, int n, int capsules) {
     c.total = n;
     c.capsules = capsules;
     return c;
+}
+
+// --- The arms only when low ---------------------------------------------------------------------
+
+// The lowest end of a world capsule above the ground at `groundZ` (cm).
+inline float LowestAbove(const Capsule& c, float groundZ) {
+    return (c.a.z < c.b.z ? c.a.z : c.b.z) - groundZ;
+}
+
+// Whether an arm part pushes now: below `low` to start, back above `low` + kLowBand to stop.
+// `low` 0 ("low off"): always. A height not known keeps what it was.
+inline bool StaysLow(float lowest, bool wasLow, float low) {
+    if (!(low > 0.0f)) return true;
+    if (!std::isfinite(lowest)) return wasLow;
+    return wasLow ? lowest <= low + kLowBand : lowest <= low;
+}
+
+// Settings that change only the gate, not the shapes: no new spawn needed.
+inline bool SameGate(const Settings& a, const Settings& b) { return a.low == b.low; }
+
+// --- What was fed, for the 10 s line ------------------------------------------------------------
+
+inline constexpr uint64_t kFedLogMs = 10000;
+
+// One tick: the points on their joints and running, by part; the arm points held at the body
+// (raised arms); the points whose instance keeps no count (the game's: assumed to run).
+struct FedTick {
+    int fed[kPartCount] = {};
+    int held = 0;
+    int unknown = 0;
+};
+
+inline int Total(const FedTick& t) {
+    int n = t.unknown;
+    for (int p = 0; p < kPartCount; ++p) n += t.fed[p];
+    return n;
+}
+
+// The ticks of one window, summed.
+struct FedWindow {
+    uint64_t start = 0;  // 0: not begun
+    int ticks = 0;
+    int64_t fed[kPartCount] = {};
+    int64_t held = 0;
+    int64_t unknown = 0;
+    int peak = 0;      // the most points fed at one tick
+    int restarts = 0;  // ended instances started again
+};
+
+inline void Add(FedWindow& w, const FedTick& t, uint64_t now) {
+    if (!w.start) w.start = now ? now : 1;
+    ++w.ticks;
+    for (int p = 0; p < kPartCount; ++p) w.fed[p] += t.fed[p];
+    w.held += t.held;
+    w.unknown += t.unknown;
+    const int total = Total(t);
+    if (total > w.peak) w.peak = total;
+}
+
+inline bool Due(const FedWindow& w, uint64_t now) {
+    return w.start != 0 && now >= w.start && now - w.start >= kFedLogMs;
+}
+
+// A sum over the window as the average per tick.
+inline float PerTick(const FedWindow& w, int64_t sum) {
+    return w.ticks > 0 ? static_cast<float>(sum) / static_cast<float>(w.ticks) : 0.0f;
+}
+
+inline float FedPerTick(const FedWindow& w) {
+    int64_t sum = w.unknown;
+    for (int p = 0; p < kPartCount; ++p) sum += w.fed[p];
+    return PerTick(w, sum);
 }
 
 }  // namespace tsv::grasstouch

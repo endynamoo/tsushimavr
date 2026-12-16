@@ -3,8 +3,9 @@
 // The map scroll (map_scroll.txt; the owner, 2026-12-09: "When we grab that scroll, the map
 // opens up"). A rolled scroll lies on Jin's RIGHT forearm, mirrored from the kunai on his left
 // one (TorsoGadgets.h kPlaces, bouts 107 to 120): the LEFT grip closes on it and the game's map
-// opens (the pad's BACK, input::PressBack, as the VR menu's Map row); letting go of the grip puts
-// it back and closes the map (B, the game's own back), unless the player closed it already.
+// opens (the game menu, then its Map tab: MapOpener below, as the VR menu's Map row); letting go
+// of the grip puts it back and closes the map (B, the game's own back), unless the player closed
+// it already.
 //
 // Or, with the word `quiver`, no scroll: the RIGHT hand at the quiver behind his lower back with
 // ONLY its thumb on the thumb rest for kRestMs opens the map (again: closes it). Any trigger,
@@ -15,12 +16,16 @@
 // is found: none was among the unpacked meshes on 2026-12-09 (no scroll, letter or makimono prop
 // outside the levels' sets); a gadget_models.bin with shape 5 replaces it, as the kunai's.
 //
+// The same file holds the focus grip's words (game/FocusGrip.h): `focus_grip on|off` (on with no
+// file) and `focus_end tap|release`.
+//
 // No game or OpenXR code here, so it is tested on its own (tests/map_scroll_selftest.cpp).
 
 #include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "game/TorsoGadgets.h"
 
@@ -37,27 +42,77 @@ inline const char* ModeName(Mode mode) {
     return "?";
 }
 
+// How the focus grip ends the game's focus when its hand lets go (FocusGrip.h): `tap` presses the
+// game's focus button again (the game's focus is a toggle), `release` only lets go (for a game
+// whose focus ends by itself).
+enum class FocusEnd : uint8_t { Tap, Release };
+
+inline const char* FocusEndName(FocusEnd end) {
+    return end == FocusEnd::Release ? "release" : "tap";
+}
+
 struct Settings {
     Mode mode = Mode::Off;
+    bool focusGrip = true;             // the focus grip at either side of the head (FocusGrip.h)
+    FocusEnd focusEnd = FocusEnd::Tap;
+    bool unknown = false;              // a word not understood (logged)
 };
 
-// map_scroll.txt: no file is off; a file with no word, or `forearm`, the scroll on the right
-// forearm; `quiver` the thumb rest at the quiver; `off` off. Anything else: the scroll.
+// map_scroll.txt: no file is off; a file with no mode word, or `forearm`, the scroll on the right
+// forearm; `quiver` the thumb rest at the quiver; `off` the scroll off. Anything else not
+// understood: the scroll. Also `focus_grip on|off` (the focus grip; on with no file or no word)
+// and `focus_end tap|release`. Words in any order, `#` starts a comment to the end of its line.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
         return s;
     }
+    std::vector<std::string> words;
     std::string word;
+    bool comment = false;
     for (char c : text) {
-        if (std::isspace(static_cast<unsigned char>(c))) {
-            if (!word.empty()) break;
+        if (c == '\n' || c == '\r') comment = false;
+        if (comment) continue;
+        if (c == '#') {
+            comment = true;
+        }
+        if (comment || std::isspace(static_cast<unsigned char>(c))) {
+            if (!word.empty()) words.push_back(word);
+            word.clear();
             continue;
         }
-        if (c == '#') break;
         word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
     }
-    s.mode = word == "off" ? Mode::Off : word == "quiver" ? Mode::Quiver : Mode::Forearm;
+    if (!word.empty()) words.push_back(word);
+    s.mode = Mode::Forearm;
+    bool modeSeen = false;
+    for (size_t i = 0; i < words.size(); ++i) {
+        const std::string& w = words[i];
+        const std::string next = i + 1 < words.size() ? words[i + 1] : std::string();
+        if (w == "focus_grip") {
+            if (next == "off" || next == "0") {
+                s.focusGrip = false;
+                ++i;
+            } else if (next == "on" || next == "1") {
+                s.focusGrip = true;
+                ++i;
+            } else {
+                s.unknown = true;
+            }
+        } else if (w == "focus_end") {
+            if (next == "tap" || next == "release") {
+                s.focusEnd = next == "release" ? FocusEnd::Release : FocusEnd::Tap;
+                ++i;
+            } else {
+                s.unknown = true;
+            }
+        } else if (!modeSeen && (w == "off" || w == "quiver" || w == "forearm")) {
+            modeSeen = true;
+            s.mode = w == "off" ? Mode::Off : w == "quiver" ? Mode::Quiver : Mode::Forearm;
+        } else {
+            s.unknown = true;
+        }
+    }
     return s;
 }
 
@@ -197,14 +252,35 @@ private:
     bool wasGrip_ = false;
 };
 
+// ---------------------------------------------------------------------------------------
+// The game's map (2026-12-16).
+//
+// The owner (14:40, in the headset): "The map scroll on the right arm is actually focus mode".
+// Each take sent the pad's BACK (14:32:21, 14:32:59, 14:34:37: "map scroll: the left grip took
+// the scroll: BACK (the map)"), and no map screen came. Why [static: the game's btnk table at
+// +0x1130200, 6 columns per btnk, names from +0x17C8050; build v1053.9.1110.1020, a read-only
+// copy]: BACK is the pad's raw bit 18 (TouchClick: the PlayStation touch pad's press, the Xbox
+// View), and in every pad column bit 18 is btnk 21 `Focus` (keyboard slot 33) and btnk 88
+// `OpenPaintingMap` (not remappable; its own key only on the keyboard, slot 108). In play the
+// Focus takes it: BACK is the focused hearing ("Focused Hearing" is the touch pad's press in the
+// game's own control lists [public: GamePressure's and USgamer's control lists]), never the map.
+// The pad's way to the map is the game menu (START, btnk 5 `GameMenu`) and its Map tab: L1 and R1
+// move between the tabs [public: Twinfinite's map guide], and Map is the first tab (the tab
+// labels laid out at boot: Map, Journal, Gear, Techniques, ...; MainMenu.h). The game menu opens
+// on its last tab (docs/GAME-MENU.md 1.3), so: START, then LB until the map's own screen (36
+// WorldMap) is up (MapOpener). The VR menu's Map row sent BACK too, and now asks the same.
+
+// The map's screen (GameMenu.h's table): up (shown and active) while the Map tab is.
+inline constexpr int kWorldMapScreen = 36;
+
 // What to press for the map. `screensUp`: the game's menu screens up now (GameMenuGame.h
 // MenuScreens), -1 when they cannot be read.
-enum class MapPress : uint8_t { None, Back, B };
+enum class MapPress : uint8_t { None, Map, B };
 
 inline const char* MapPressName(MapPress press) {
     switch (press) {
         case MapPress::None: return "nothing";
-        case MapPress::Back: return "BACK (the map)";
+        case MapPress::Map: return "the map (START, then LB to the game menu's Map tab)";
         case MapPress::B: return "B (back to play)";
     }
     return "?";
@@ -212,16 +288,156 @@ inline const char* MapPressName(MapPress press) {
 
 // The scroll taken: the map, unless a screen is up already (the map or a menu).
 inline MapPress OnTake(int screensUp) {
-    return screensUp > 0 ? MapPress::None : MapPress::Back;
+    return screensUp > 0 ? MapPress::None : MapPress::Map;
 }
 
 // The scroll let go: B while a screen is up; when they cannot be read, B only if the take
-// pressed BACK (B in play is the crouch).
+// opened the map (B in play is the crouch).
 inline MapPress OnLetGo(int screensUp, bool opened) {
     if (screensUp > 0) return MapPress::B;
     if (screensUp < 0 && opened) return MapPress::B;
     return MapPress::None;
 }
+
+// The way to the map (the input thread): START once, then, with the game menu up, LB every
+// kStepMs until the map's screen is up, kMaxSteps at most (Map is the first tab: LB reaches it
+// from any tab, whether the tab bar wraps or not).
+inline constexpr uint64_t kMenuWaitMs = 1500;  // START to the game menu up, at most
+inline constexpr uint64_t kSettleMs = 350;     // the menu up: its last tab's screen comes up
+inline constexpr uint64_t kStepMs = 350;       // between LB presses (a tab's screen loads)
+inline constexpr int kMaxSteps = 8;            // the tabs: Map, Journal, Gear, Techniques, ...
+
+enum class OpenerEvent : uint8_t {
+    None,
+    MenuUp,     // the game menu came up
+    MapUp,      // the map's screen is up: done
+    Stepped,    // LB pressed (one tab to the left)
+    GaveUp,     // kMaxSteps pressed and still no map: left to the player
+    NoMenu,     // no game menu came within kMenuWaitMs
+    MenuGone,   // the game menu went (the player closed it)
+    NotRead,    // the screens cannot be read: START alone (the menu on its last tab)
+    ClosedLate, // let go before the menu came: it came, B closed it
+};
+
+inline const char* OpenerEventName(OpenerEvent e) {
+    switch (e) {
+        case OpenerEvent::None: return "nothing";
+        case OpenerEvent::MenuUp: return "the game menu is up";
+        case OpenerEvent::MapUp: return "the map is up";
+        case OpenerEvent::Stepped: return "LB: one tab to the left";
+        case OpenerEvent::GaveUp: return "still no map after every LB: left to the player";
+        case OpenerEvent::NoMenu: return "no game menu came";
+        case OpenerEvent::MenuGone: return "the game menu went";
+        case OpenerEvent::NotRead: return "the game's screens cannot be read: START alone (its last tab)";
+        case OpenerEvent::ClosedLate: return "let go before the menu came: B closed it";
+    }
+    return "?";
+}
+
+struct OpenerIn {
+    uint64_t now = 0;
+    int screensUp = -1;  // the game's menu screens up (-1 not read)
+    bool mapUp = false;  // the map's screen (kWorldMapScreen) up
+};
+
+struct OpenerOut {
+    bool pressLb = false;
+    bool pressB = false;
+    OpenerEvent event = OpenerEvent::None;
+    int steps = 0;        // LB presses so far
+    uint64_t ms = 0;      // since START
+};
+
+class MapOpener {
+public:
+    // START is pressed now by the caller (always true: the caller presses it).
+    void Begin(uint64_t now) {
+        stage_ = Stage::Wait;
+        at_ = begun_ = now;
+        steps_ = 0;
+    }
+    // Walking to the map (or waiting to close it): the game's Gear tab is passed, not acted on.
+    bool Busy() const { return stage_ != Stage::Idle; }
+    bool Walking() const { return stage_ == Stage::Wait || stage_ == Stage::Settle || stage_ == Stage::Step; }
+    void Reset() { stage_ = Stage::Idle; }
+
+    // The scroll let go (or the rest's beat to close): what to press now. Before the menu came
+    // up, B waits for it (ClosedLate), kMenuWaitMs at most.
+    MapPress LetGo(uint64_t now, int screensUp, bool opened) {
+        if (stage_ == Stage::Wait && opened && screensUp == 0) {
+            stage_ = Stage::ClosePending;
+            at_ = now;
+            return MapPress::None;
+        }
+        stage_ = Stage::Idle;
+        return OnLetGo(screensUp, opened);
+    }
+
+    OpenerOut Update(const OpenerIn& in) {
+        OpenerOut out;
+        out.steps = steps_;
+        out.ms = in.now >= begun_ ? in.now - begun_ : 0;
+        const uint64_t since = in.now >= at_ ? in.now - at_ : 0;
+        switch (stage_) {
+            case Stage::Idle:
+                break;
+            case Stage::Wait:
+                if (in.mapUp) {
+                    Done(&out, OpenerEvent::MapUp);
+                } else if (in.screensUp < 0) {
+                    Done(&out, OpenerEvent::NotRead);
+                } else if (in.screensUp > 0) {
+                    stage_ = Stage::Settle;
+                    at_ = in.now;
+                    out.event = OpenerEvent::MenuUp;
+                } else if (since >= kMenuWaitMs) {
+                    Done(&out, OpenerEvent::NoMenu);
+                }
+                break;
+            case Stage::Settle:
+            case Stage::Step:
+                if (in.mapUp) {
+                    Done(&out, OpenerEvent::MapUp);
+                } else if (in.screensUp < 0) {
+                    Done(&out, OpenerEvent::NotRead);
+                } else if (in.screensUp == 0) {
+                    Done(&out, OpenerEvent::MenuGone);
+                } else if (since >= (stage_ == Stage::Settle ? kSettleMs : kStepMs)) {
+                    if (steps_ >= kMaxSteps) {
+                        Done(&out, OpenerEvent::GaveUp);
+                    } else {
+                        ++steps_;
+                        out.steps = steps_;
+                        out.pressLb = true;
+                        out.event = OpenerEvent::Stepped;
+                        stage_ = Stage::Step;
+                        at_ = in.now;
+                    }
+                }
+                break;
+            case Stage::ClosePending:
+                if (in.screensUp != 0) {
+                    out.pressB = true;  // the menu came (or cannot be read: as OnLetGo)
+                    Done(&out, OpenerEvent::ClosedLate);
+                } else if (since >= kMenuWaitMs) {
+                    Done(&out, OpenerEvent::NoMenu);
+                }
+                break;
+        }
+        return out;
+    }
+
+private:
+    enum class Stage : uint8_t { Idle, Wait, Settle, Step, ClosePending };
+    void Done(OpenerOut* out, OpenerEvent e) {
+        out->event = e;
+        stage_ = Stage::Idle;
+    }
+    Stage stage_ = Stage::Idle;
+    uint64_t at_ = 0;
+    uint64_t begun_ = 0;
+    int steps_ = 0;
+};
 
 // ---------------------------------------------------------------------------------------
 // The thumb rest at the quiver (map_scroll.txt `quiver`; the input thread).
@@ -287,7 +503,7 @@ private:
 
 // The thumb's beat fired: the map when nothing is up, B when a screen is.
 inline MapPress OnRest(int screensUp) {
-    return screensUp > 0 ? MapPress::B : MapPress::Back;
+    return screensUp > 0 ? MapPress::B : MapPress::Map;
 }
 
 }  // namespace tsv::mapscroll

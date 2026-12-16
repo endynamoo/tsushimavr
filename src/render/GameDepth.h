@@ -25,7 +25,10 @@ inline constexpr float kGameFarCm = 1.0e7f;  // view+0x668
 inline constexpr float kOff = 1.0e30f;
 // How far behind the game's surface a mesh's pixel still shows (cm): the game's depth is of
 // the frame it was rendered for, and Jin's hand holds what the meshes draw.
-inline constexpr float kDefaultBiasCm = 3.0f;
+// 12 cm (the owner, 2026-12-16 ~15:58, live: "the kunai Z depth layer has to be over us"): at 3 the
+// player's own armoured forearm hid the kunai worn on it; the fingers still hide what they cover
+// through the mod's own finger depth (HandDepth.h), and the world 12 cm or more in front still does.
+inline constexpr float kDefaultBiasCm = 12.0f;
 
 // DXGI_FORMAT numbers (checked against dxgiformat.h by tests/draw_trace_vtable.cpp).
 inline constexpr uint32_t kR32G8X24Typeless = 19;

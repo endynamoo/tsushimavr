@@ -6,7 +6,8 @@
 // HudLayout.h Parts(), each with a soft rim (PartAlpha), and the prompt line (PromptPart) by
 // its share; the runtime shows each on a quad of its own. layout = 2 (the single flat quad,
 // xr/HudSingle.h) keeps all of it: the `src` rectangle of the game's image drawn over the whole
-// target (the quads' pass only; every other pass gets 0 0 1 1), and the eyes none of it.
+// target (the quads' pass, and the eyes' draws of a moved rectangle, xr/HudMoves.h; every other
+// pass gets 0 0 1 1), and the eyes none of it.
 //
 // What: with the game's UI target from before its UI pass (t1) and from after it (t0, then not
 // the presented image: render/HudSplit.h; mask.x = 1), only what the UI pass changed
@@ -35,13 +36,19 @@ cbuffer Hud : register(b0) {
                    // NeutralUi; the quads with the hit tint guard on, 0 for the eyes); yz: the
                    // map's cell size (mask.w 4; else 0); w: 0
     float4 src;    // the rectangle (u0, v0, u1, v1) of the game's image drawn over the target:
-                   // vr_ui.txt hud_src with the single quad, else 0 0 1 1
+                   // vr_ui.txt hud_src with the single quad, a moved rectangle (xr/HudMoves.h)
+                   // in its own draw over the eyes, else 0 0 1 1
     float4 compose;  // x: the single quad's composite's height in source heights (xr/HudSingle.h
                      // Compose, ComposeV); else 1 (as it is); yzw: 0
     float4 cutAt;    // the composite's rows where a left-out run starts (unused: 2)
     float4 cutAdd;   // each run's height (unused: 0)
     float4 health;   // game_hud.txt health (xr/HudHealth.h): x 1 on, y the game's image's width over
                      // its height (the bottom rectangles are in widths up from the bottom edge); zw 0
+    float4 moveOut;  // xr/HudMoves.h: x 1 in the eyes' own draw, which leaves moveA and moveB out
+                     // (each is drawn again at its new place by a draw of its own); yzw 0
+    float4 moveA;    // the top band where the game drew it (u0, v0, u1, v1) when it is moved,
+                     // else 0 0 0 0
+    float4 moveB;    // the pick-ups at the right where the game drew them, when moved, else 0 0 0 0
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -469,6 +476,11 @@ float4 PSMain(VSOut input) : SV_Target {
     where = lerp(where, 1.0 - where, saturate(mask.w));
     where = lerp(where, 1.0, saturate(mask.w - 1.0));
     where = where * (1.0 - dropH);
+    // xr/HudMoves.h: the eyes' own draw leaves the moved rectangles out where the game drew them
+    // (hard edges, as the drops); their own draws (moveOut.x 0, src the rectangle, the viewport its
+    // new place) show them there.
+    float movedOut = max(DropIn(uv, moveA), DropIn(uv, moveB)) * step(0.5, moveOut.x);
+    where = where * (1.0 - movedOut);
 
     float3 post = source.Sample(linearSampler, uv).rgb;
     float3 pre = beforeUi.Sample(linearSampler, uv).rgb;

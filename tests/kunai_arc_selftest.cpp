@@ -45,6 +45,12 @@ void TestParse() {
     const ka::Config bad = ka::Parse("kunai_assist 2 kunai_most 9 kunai_speed 5 xkunai_cone 30");
     Check("parse: out of range keeps the default",
           bad.assist == 1.0f && bad.most == 5 && bad.speed == 0.0f && bad.coneDeg == 90.0f);
+    Check("model: the mod's own by default", d.ownModel && c.ownModel);
+    Check("model: the file's with kunai_model game", !ka::Parse("kunai_model game").ownModel &&
+                                                       !ka::Parse("12 1.2\nkunai_model=game\n").ownModel);
+    Check("model: own, or anything else, is the mod's", ka::Parse("kunai_model own").ownModel &&
+                                                           ka::Parse("kunai_model games").ownModel &&
+                                                           ka::Parse("xkunai_model game").ownModel);
     const char* why = nullptr;
     Check("speed: the words' first", ka::LaunchSpeed(c, 4000.0f, &why) == 6000.0f);
     Check("speed: the game's arrow", ka::LaunchSpeed(d, 4000.0f, &why) == 4000.0f);
