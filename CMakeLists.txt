@@ -1708,6 +1708,8 @@ set_target_properties(sync_stereo_selftest PROPERTIES
 # words, the streams' and light buffers' swaps, the view windows, and the places on the pinned
 # exe (a moved call or global refused). Run:
 #   build\bin\stereo_buffers_selftest.exe
+# The frame-aware pose freshness (game/PoseFresh.h), with bout 356's death and respawn replayed.
+tsv_selftest(pose_fresh_selftest)
 tsv_selftest(stereo_buffers_selftest)
 
 # Offline checks for native stereo's last open items (src/game/StereoFinish.h,

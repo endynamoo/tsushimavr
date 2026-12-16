@@ -104,9 +104,17 @@
 #include "xr/ViGEmGamepad.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
+#include "game/CameraProbe.h"
+#include "game/PoseFresh.h"
 
 namespace tsv::realhit {
 namespace {
+
+// A sample stamped at one of Jin's poses is this image's: 100 ms, longer while the game's ticks
+// are slow (game/PoseFresh.h; the arms went unposed at 9 fps after a death, bout 356).
+bool PoseFresh(uint64_t tick, uint64_t now) {
+    return posefresh::Fresh(tick, now, camera::PoseFreshMs());
+}
 
 // The game's own steps for a sword's hit, in the order that +0x875510 uses them.
 struct Code {
@@ -7070,7 +7078,7 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
         feed = g_tanto;
         tick = g_tantoTick;
     }
-    const bool held = feed.held && tick != 0 && now - tick <= 100;
+    const bool held = feed.held && tick != 0 && PoseFresh(tick, now);
     // From cover (sneak.txt cover_assassinate, Sneak.h AssassinArmedBy): the player's own crouch
     // as before, or the game's crouch, or its hidden stance (tall grass).
     const bool gameCrouched = sneak::CrouchRead() == 1;
@@ -7576,7 +7584,7 @@ bool StrikableNow(uintptr_t target) { return target && Strikable(target) && Life
 
 float TipSpeed() {
     const uint64_t at = g_tipTick.load(std::memory_order_relaxed);
-    return at != 0 && GetTickCount64() - at <= 100 ? g_tipSpeed.load(std::memory_order_relaxed)
+    return at != 0 && PoseFresh(at, GetTickCount64()) ? g_tipSpeed.load(std::memory_order_relaxed)
                                                    : -1.0f;
 }
 
@@ -7787,17 +7795,17 @@ void SetFists(const FistFeed& feed) {
 
 bool TantoInHand() {
     std::lock_guard guard(g_tantoLock);
-    return g_tanto.held && g_tantoTick != 0 && GetTickCount64() - g_tantoTick <= 100;
+    return g_tanto.held && g_tantoTick != 0 && PoseFresh(g_tantoTick, GetTickCount64());
 }
 
 bool BladeInHand() {
     std::lock_guard guard(g_lock);
-    return g_tick != 0 && GetTickCount64() - g_tick <= 100;
+    return g_tick != 0 && PoseFresh(g_tick, GetTickCount64());
 }
 
 bool KatanaEnds(float first[3], float last[3]) {
     std::lock_guard guard(g_lock);
-    if (g_tick == 0 || GetTickCount64() - g_tick > 100 || g_mainTanto || g_mainForeign > 0.0f) {
+    if (g_tick == 0 || !PoseFresh(g_tick, GetTickCount64()) || g_mainTanto || g_mainForeign > 0.0f) {
         return false;
     }
     std::memcpy(first, g_world[0], sizeof(g_world[0]));
@@ -7809,14 +7817,14 @@ bool HeldBladeEnds(bool tanto, float first[3], float last[3]) {
     const ULONGLONG now = GetTickCount64();
     {
         std::lock_guard guard(g_lock);
-        if (g_tick != 0 && now - g_tick <= 100 && g_mainTanto == tanto && !(g_mainForeign > 0.0f)) {
+        if (g_tick != 0 && PoseFresh(g_tick, now) && g_mainTanto == tanto && !(g_mainForeign > 0.0f)) {
             std::memcpy(first, g_world[0], sizeof(g_world[0]));
             std::memcpy(last, g_world[swing::kPoints - 1], sizeof(g_world[0]));
             return true;
         }
     }
     std::lock_guard guard(g_secondLock);
-    if (g_tick2 != 0 && now - g_tick2 <= 100 && g_secondTanto == tanto && !(g_secondForeign > 0.0f)) {
+    if (g_tick2 != 0 && PoseFresh(g_tick2, now) && g_secondTanto == tanto && !(g_secondForeign > 0.0f)) {
         std::memcpy(first, g_world2[0], sizeof(g_world2[0]));
         std::memcpy(last, g_world2[swing::kPoints - 1], sizeof(g_world2[0]));
         return true;
@@ -8006,7 +8014,7 @@ void BluntUpdate(uintptr_t jin, uintptr_t ignore, bool may, float dt) {
     {
         std::lock_guard guard(g_scabbardLock);
         feed = g_scabbard;
-        fresh = g_scabbardTick != 0 && GetTickCount64() - g_scabbardTick <= 100;
+        fresh = g_scabbardTick != 0 && PoseFresh(g_scabbardTick, GetTickCount64());
     }
     const bool on = may && fresh && feed.held && jin && ignore && scabbard::Hits(feed.config);
     if (posted && groundray::TakeBlade(posted, &answer)) {
@@ -8633,7 +8641,7 @@ void ParryKickUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     {
         std::lock_guard guard(g_fistLock);
         feed = g_fists;
-        fresh = g_fistTick != 0 && GetTickCount64() - g_fistTick <= 100;
+        fresh = g_fistTick != 0 && PoseFresh(g_fistTick, GetTickCount64());
         time = g_fistTime;
         number = g_fistNumber;
     }
@@ -9104,7 +9112,7 @@ void FistUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     {
         std::lock_guard guard(g_fistLock);
         feed = g_fists;
-        fresh = g_fistTick != 0 && GetTickCount64() - g_fistTick <= 100;
+        fresh = g_fistTick != 0 && PoseFresh(g_fistTick, GetTickCount64());
         time = g_fistTime;
         number = g_fistNumber;
     }
@@ -11196,7 +11204,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         {
             std::lock_guard guard(g_scabbardLock);
             held = g_scabbard;
-            fresh = g_scabbardTick != 0 && now - g_scabbardTick <= 100;
+            fresh = g_scabbardTick != 0 && PoseFresh(g_scabbardTick, now);
         }
         const bool guards = fresh && held.held && !out && !Finishing() &&
                             scabbard::Blocks(held.config);
@@ -11218,7 +11226,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         {
             std::lock_guard guard(g_fistLock);
             fists = g_fists;
-            fistsFresh = g_fistTick != 0 && now - g_fistTick <= 100;
+            fistsFresh = g_fistTick != 0 && PoseFresh(g_fistTick, now);
         }
         blockhit::ArmGuards arms;
         arms.on = fistsFresh && !out && !Finishing() && unarmed::Guards(fists.config);
@@ -11230,7 +11238,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                       : out                         ? " (Jin is down)"
                       : Finishing()                  ? " (a game's move has his arms: a finisher, "
                                                        "a counter, a grab)"
-                      : !fistsFresh                  ? " (no pose of his arms in 0.1 s: a menu, a "
+                      : !fistsFresh                  ? " (no fresh pose of his arms: a menu, a "
                                                        "cutscene)"
                                                      : nullptr;
         arms.reach = fists.config.reach;
@@ -11254,7 +11262,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
             {
                 std::lock_guard guard(g_shieldLock);
                 shield = g_shield;
-                shieldFresh = g_shieldTick != 0 && now - g_shieldTick <= 100;
+                shieldFresh = g_shieldTick != 0 && PoseFresh(g_shieldTick, now);
             }
             const int s = shield.side;
             if (shieldFresh && s >= 0 && s < 2 && !out && !Finishing()) {

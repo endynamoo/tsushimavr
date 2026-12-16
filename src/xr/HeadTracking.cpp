@@ -480,6 +480,10 @@ std::atomic<bool> g_vrBowOn{false};
 bowgrips::Config g_bowGripConfig;  // under g_vrBowMutex, as the two below
 bowgrips::Reaches g_bowReach;
 uint64_t g_bowReachTick = 0;
+// The bow's measured places (CameraProbe's MeasureBowReach, once a pose of Jin's) count for 200 ms,
+// longer while the game's ticks are slow (game/PoseFresh.h: "no pose lately" at 9 fps after a
+// death, bout 356).
+uint64_t BowReachFreshMs() { return std::max<uint64_t>(200, camera::PoseFreshMs() + 100); }
 std::atomic<uint32_t> g_bowLaunches{0};      // Jin's arrows launched (NoteBowLaunch)
 std::atomic<bool> g_bowLaunchWatched{false};  // the launch hook is in
 std::atomic<uint64_t> g_bowGripTick{0};  // while the left grip holds the bow
@@ -1610,7 +1614,7 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     {
         std::lock_guard lock(g_vrBowMutex);
         gripConfig = g_bowGripConfig;
-        if (g_bowReachTick != 0 && now - g_bowReachTick <= 200) {
+        if (g_bowReachTick != 0 && now - g_bowReachTick <= BowReachFreshMs()) {
             in.reach = g_bowReach;
         }
     }
@@ -2363,7 +2367,7 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
         in.now = now;
         {
             std::lock_guard lock(g_vrBowMutex);
-            in.inZone = g_bowReachTick != 0 && now - g_bowReachTick <= 200 &&
+            in.inZone = g_bowReachTick != 0 && now - g_bowReachTick <= BowReachFreshMs() &&
                         g_bowReach.quiver.in && !g_bowReach.quiverInFront;
         }
         in.rest = ThumbDown(1);  // the thumb rest, or the stick without one (ThumbSense.h)
@@ -2446,7 +2450,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     {
         std::lock_guard lock(g_vrBowMutex);
         if (g_vrBowConfig.on && g_vrBowConfig.grips && g_bowReachTick != 0 &&
-            now - g_bowReachTick <= 200) {
+            now - g_bowReachTick <= BowReachFreshMs()) {
             // Not a grip in front of him, nor the right hand at the hilt (BowGrips.h): the bow
             // and the quiver would not take it, so a gadget there may.
             in.bowPlace[0] = g_bowReach.bow.in && !g_bowReach.bowInFront;
@@ -10835,6 +10839,18 @@ void PumpEvents(bool& running, bool& beginSession) {
     while (xrPollEvent(g_instance, &event) == XR_SUCCESS) {
         if (event.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             const auto* changed = reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
+            {
+                // One line a change: a runtime's own menu over the game (the session VISIBLE, not
+                // FOCUSED) takes the controllers away from the mod (bout 356's long menu presses).
+                static const char* const kStates[] = {"unknown", "idle", "ready", "synchronized",
+                                                      "visible", "focused", "stopping",
+                                                      "loss pending", "exiting"};
+                const int state = static_cast<int>(changed->state);
+                Log("xr: the session is now %s%s", state >= 0 && state <= 8 ? kStates[state] : "?",
+                    changed->state == XR_SESSION_STATE_VISIBLE
+                        ? " (the runtime's own menu or overlay has the controllers)"
+                        : "");
+            }
             switch (changed->state) {
                 case XR_SESSION_STATE_READY:
                     beginSession = true;
