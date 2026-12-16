@@ -372,6 +372,33 @@ inline int GameStance(uint64_t setKey, int ctlMode, int stanceField) {
 
 inline bool HiddenStance(int stance) { return stance == 1; }
 
+// The crouch in tall grass [static, build v1053.9; logs 2026-12-16; tall grass from the owner's
+// report]. The game's crouch (stance 2) has more than one movement set. The hero's set key for a
+// stance (+0x8EF7C0, and the same choice in the hero skill's update at +0x905772) gives, for
+// stance 2 only:
+//   - A748B53156AB6F34 (speeds 0/0/341) when the hero is concealed: +0x691AE0 (a value of the
+//     hero's query at +0xA90 over 75), or his tag 0x97, or a zone flag (kind 0xD, bit 23);
+//   - A748B5313DB02CDF when [skill+0xAD4] is set (not seen in a log yet);
+//   - else the stance table at +0x1215620: F50C99EF28.
+// The logs of 2026-12-16 09:59:42 and 10:08:28: crouch-running into tall grass, the set became
+// A748B53156AB6F34 with his hips at 62 to 70 cm at 332 to 349 cm/s. The game's stealthy check
+// (+0x8ED760) does not list these keys, so in controller mode 1 it reads the stance field (2,
+// crouched): GameStance above stays the game's own. The game's crouch in tall grass is cover.
+inline constexpr uint64_t kGrassCrouchKey = 0xA748B53156AB6F34ull;
+inline constexpr uint64_t kCrouchOtherKey = 0xA748B5313DB02CDFull;
+
+// Cover for the noticing and the tanto (`notice_cover`, AssassinArmedBy's `hidden`): the game's
+// hidden stance (1), or its crouch in tall grass (the set kGrassCrouchKey).
+inline bool InCover(int stance, uint64_t setKey) {
+    return HiddenStance(stance) || setKey == kGrassCrouchKey;
+}
+
+inline const char* CoverName(int stance, uint64_t setKey) {
+    if (setKey == kGrassCrouchKey) return "the game's crouch in tall grass";
+    if (HiddenStance(stance)) return "the game's hidden stance";
+    return "no cover";
+}
+
 // The tell: a meter for the samurai first passing `at` (SneakNotice.cpp), felt at most once in
 // kTellGapMs, and never in a fight (every meter is full there, and the fight has its own sting).
 inline constexpr uint64_t kTellGapMs = 4000;

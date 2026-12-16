@@ -11,6 +11,47 @@ a run), `src/game/Sneak.h` (header only: the crouch from the hips, `sneak.txt`, 
 (the right stick click's tap, the press), `src/xr/ViGEmGamepad.cpp ToggleCrouch`. Tests:
 `build\bin\crouch_selftest.exe`, `build\bin\sneak_selftest.exe`.
 
+## Tall grass "popped" the crouch (2026-12-16)
+
+> **Status:** fixed, not yet tested in the headset.
+
+The owner, 2026-12-16 ~10:35: "Tall grass also seems to be physically colliding with Jin, popping
+him out of crouch." **It was not a collision.** The mod has no capsule or stand-up query for the
+samurai's body (its own rays, `GroundRay.h CastTouch`/`CastHard`, already pass through grass and
+water, and only serve the hands, the blade and dropped items), and the game's own controller did
+not stop him. The crouch's own decision stood him up:
+
+- `09:59:42.828` (log of 09:53, `tsushimavr.1.log`): crouch-running into tall grass, the hero
+  skill's movement-set key became **A748B53156AB6F34** (speeds 0/0/341), which `ReadSet` did not
+  know, so the hips read it: 70 cm at 349 cm/s, "standing" (a run's speed is never the crouch).
+  `crouch: the game stood Jin up with no button`, then `PRESS to crouch ... at a run: the move
+  stick let go to end the run first` (he stopped dead for 297 ms, as at a wall), and the press
+  toggled the game's crouch, which **stood him up** (`the set 10AC0C` 36 ms later). Two more tries
+  crouched and stood him again, then `presses did not take: it waits for a new ask`, standing.
+- `10:08:28.345`: the same, from the same set.
+
+**Why the set [static, build v1053.9].** The hero's set key for a stance (`+0x8EF7C0`; the same
+choice in the hero skill's update at `+0x905772`) gives, for stance 2 (the crouch) only:
+A748B53156AB6F34 when he is concealed (`+0x691AE0`, a value of his query at `+0xA90` over 75; or
+his tag 0x97; or a zone flag, kind 0xD bit 23), A748B5313DB02CDF when `[skill+0xAD4]` is set, else
+the stance table at `+0x1215620` (F50C99EF28). The game's toggle itself reads the stance field
+`[skill+0x660]` (2 crouched) at `+0x904AD6`. Tall grass is the owner's report; the 75 test and the
+tag are read, not named.
+
+**Now** (`Crouch.h ReadSet`, `ReadStance`, `GameRead`): every crouch set reads as the crouch; an
+unknown set reads the stance field (2 crouched, 0/1/3/4 standing); the hips only when neither is
+known. The grass's bend is unchanged: the game's own displacement, and grass touch's capsules when
+its psys is found (`grass_touch.txt`; every log of 2026-12-15 and 16 says `no displacement psys
+found: nothing fed`, a separate fault). The crouch in tall grass is also **cover** now
+(`Sneak.h InCover`): stance 1 never showed in tall grass, because the game keeps stance 2 there with
+the grass's set.
+
+The log: `crouch: the game's crouch reads CROUCHED by the game's movement set (the set
+A748B53156AB6F34, the crouch in tall grass; ...)`, every 10 s in it `crouch: in 10 s: N images in
+the game's crouch in tall grass (the set A748B53156AB6F34), read CROUCHED by the set; M of them the
+hips alone read as standing (a crouch-run): ignored, nothing pressed`, and `sneak: cover BEGINS (the
+game's crouch in tall grass; ...)`. No `the game stood Jin up with no button` in the grass.
+
 ## Sneaking in VR (2026-12-16, the rebuild)
 
 > **Status:** built, not yet tested in the headset.
@@ -48,7 +89,8 @@ skill's movement-set key (10AC0C 3, 75E153B 0, **26D1B3AB5 1**, F50C99EF28 2, 11
 controller mode 1 its field `+0x660`, else 3. Stances 1 and 2 are stealthy; 2 is the crouch. Stance
 1 has never shown in the crouch probe's lines up to 2026-12-15, and tall grass is the game's other
 hiding place, so it is expected to be stance 1: to be seen live. The light was not found: no light
-term is read.
+term is read. **2026-12-16:** tall grass is not stance 1 but the crouch's own set A748B53156AB6F34
+(stance 2; "Tall grass popped the crouch" above); cover is stance 1 or that set (`InCover`).
 
 **2. Quiet movement:** the table above (a creep standing counts as sneaking; a crouch-run is as
 loud as a standing walk; a sprint is the game's own).
