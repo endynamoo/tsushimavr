@@ -156,6 +156,11 @@ inline const std::vector<Choice>& UpscaleChoices() {
         {L"Sharpen, medium", "sharpen 0.6\n"},
         {L"Sharpen, strong", "sharpen 1\n"},
         {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
+        // XeSS and DLSS per eye (render/PerEyeUpscale.h, 2026-12-16): untested on Intel and NVIDIA cards.
+        {L"\U0001F9EA The game's XeSS per eye under native stereo (Intel Arc; any card for a test), sharpened lightly",
+         "xess per_eye sharpen 0.3\n"},
+        {L"\U0001F9EA The game's DLSS per eye under native stereo (NVIDIA RTX), sharpened lightly",
+         "dlss per_eye sharpen 0.3\n"},
         {L"The game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly: native stereo's default",
          "fsr per_eye sharpen 0.3\n"},
     };
@@ -169,13 +174,15 @@ inline const std::vector<Choice>& VrAaChoices() {
         // The owner (2026-12-14): "recommend upscaling with FSR 4, as that's what is tested". FSR
         // is the recommended pick, the other vendors stay selectable, marked not per eye yet.
         // The order is VrAa's (VrAaIndex).
-        {L"Automatic (recommended): FSR per eye with native stereo, FSR 4 on a Radeon RX 9000", nullptr},
+        {L"Automatic (recommended): per eye with native stereo, by the card: FSR 4 on a Radeon RX 9000, "
+         L"\U0001F9EA DLSS on an RTX, \U0001F9EA XeSS on an Arc", nullptr},
         {L"SMAA, no upscaler", "smaa\n"},
         {L"FSR Quality upscaling (FSR 4, tested per eye): the most frame rate", "fsr\n"},
-        {L"DLSS Quality (NVIDIA RTX): not per eye yet, \U0001F9EA soon", "dlss\n"},
-        {L"DLAA, no upscaler (NVIDIA RTX): not per eye yet, \U0001F9EA soon", "dlaa\n"},
-        {L"XeSS Quality: not per eye yet, \U0001F9EA soon", "xess\n"},
+        {L"\U0001F9EA DLSS Quality per eye (NVIDIA RTX; untested)", "dlss\n"},
+        {L"\U0001F9EA DLAA per eye, no upscaler (NVIDIA RTX; untested): automatic on an RTX card", "dlaa\n"},
+        {L"\U0001F9EA XeSS Quality per eye (untested on Intel Arc)", "xess\n"},
         {L"FSR native AA, no upscaler (FSR 4, tested per eye)", "fsr_native\n"},
+        {L"\U0001F9EA XeAA per eye, no upscaler (XeSS; untested on Intel Arc): automatic on an Arc card", "xess_native\n"},
     };
     return all;
 }
@@ -354,7 +361,7 @@ inline constexpr const wchar_t* kHeadsetScaleIntro =
     L"Start at your headset's preset, 100%; lower it for more frame rate, raise it for sharpness.";
 inline constexpr const wchar_t* kUpscaleRecommendation =
     L"Recommended: FSR 4 (tested). With native stereo, each eye gets its own FSR history. FSR Quality upscaling "
-    L"gives the most frame rate. DLSS and XeSS per eye: being worked on (\U0001F9EA soon).";
+    L"gives the most frame rate. DLSS and XeSS per eye: \U0001F9EA untested, Automatic on an NVIDIA RTX or Intel Arc card.";
 // game-fg (2026-12-14, the owner: "I should be setting the game's frame gen on, and it should
 // work"): the VR profile's Frame gen box is the GAME'S own Frame Generation (its FrameGen setting),
 // which the mod runs per eye in VR (game_fg.txt, render/GameFrameGen.h). It is written for VR only
@@ -1686,7 +1693,7 @@ inline bool TemporalProfile(const Profile& p) { return p.upscaler != 0 || p.aa >
 // (stereo_on.txt, AER) and with native stereo too (native_stereo.txt `on`: both eyes rendered
 // each tick, one after the other through the same history; docs/NATIVE-STEREO.md B6): bout 244
 // (2026-12-09), FSR native AA under native stereo doubled the picture. So stereo is SMAA and no
-// upscaler until each eye has its own history (kPerEyeHistory). In mono (neither), the
+// upscaler until each eye has its own history (per eye: ChooseVrAa below). In mono (neither), the
 // profile's own choice is kept. vr_aa.txt (Mod, Picture:
 // developers only) overrides the choice. The game's values (GhostOfTsushima.exe v1053.9.1110,
 // the name tables after "XeAA" at file offset 0x14993B8): AA 0 Off, 1 SMAA, 2 SMAAT2x, 3 TAA,
@@ -1694,7 +1701,7 @@ inline bool TemporalProfile(const Profile& p) { return p.upscaler != 0 || p.aa >
 // Performance, 1 Performance, 2 Balanced, 3 Quality, 4 Ultra Quality, 5 Ultra Quality Plus.
 // Docs: docs/UPSCALE.md, docs/HEADSET-RESOLUTION.md.
 
-enum class VrAa { Keep, Smaa, Fsr, Dlss, Dlaa, Xess, FsrNative };
+enum class VrAa { Keep, Smaa, Fsr, Dlss, Dlaa, Xess, FsrNative, XessNative };
 
 // The main GPU, for the choice: the DXGI adapter's vendor id and its name.
 enum class GpuKind { Other, Amd, NvidiaRtx, NvidiaOther, IntelArc, IntelOther };
@@ -1767,6 +1774,7 @@ inline VrAa ParseVrAa(const std::string& text) {
     if (word == "dlaa") return VrAa::Dlaa;
     if (word == "xess") return VrAa::Xess;
     if (word == "fsr_native" || word == "fsrnative") return VrAa::FsrNative;
+    if (word == "xess_native" || word == "xeaa") return VrAa::XessNative;
     return VrAa::Keep;
 }
 
@@ -1781,15 +1789,46 @@ struct VrAaPick {
 };
 
 // The choice. `native`: native_stereo.txt `on`; `pairs`: stereo_on.txt; `high`: the game
-// already draws many pixels (resolution.txt `eye`, or a 4K profile), where DLSS's own
-// resolution is enough and DLAA is the better use of the card.
-// Each eye with its own temporal history under native stereo, for every upscaler: not yet (see
-// above). FSR alone has it: upscale.txt `fsr per_eye` (`perEyeFsr`, UpscalePerEye below) gives
-// the right eye its own FSR context (docs/UPSCALE.md "FSR 4 per eye"). Headset-tested by the
-// owner on 2026-12-14 with FSR native AA ("looks great"), so it is native stereo's automatic
-// choice since then: ChooseVrAa gives FsrNative, and the launcher writes upscale.txt
-// `fsr per_eye` (NativeUpscaleText). Alternate eyes are unchanged (SMAA).
-inline constexpr bool kPerEyeHistory = false;
+// already draws many pixels (resolution.txt `eye`, or a 4K profile; kept for the callers, the
+// per-eye choice is the native-resolution AA on every card).
+//
+// Each eye with its own temporal history under native stereo, by the card (2026-12-16, the owner:
+// "the launcher choosing by card"): AMD and any other card the game's FSR native AA with FSR per
+// eye (headset-tested on an RX 9070 XT 2026-12-14, "looks great"); an NVIDIA RTX card DLAA with
+// DLSS per eye (Streamline viewport 1 for the right eye); an Intel Arc card XeAA with XeSS per eye
+// (a second XeSS context). DLSS and XeSS per eye are 🧪: no NVIDIA or Intel card in-house; each
+// is switched here (kAutoDlssPerEye, kAutoXessPerEye), and when the mod wrote that it failed
+// (`upscale: PER-EYE FAILED: xess|dlss` in the last log, PerEyeFailedInLog) the next start
+// falls back to FSR per eye. vr_aa.txt (the Graphics page's VR upscaling) is over all of it.
+// Alternate eyes are unchanged (SMAA).
+inline constexpr bool kAutoDlssPerEye = true;
+inline constexpr bool kAutoXessPerEye = true;
+
+// Which upscaler keeps a history per eye for a choice (upscale.txt's first word).
+enum class PerEyeKind { None, Fsr, Xess, Dlss };
+inline PerEyeKind PerEyeKindOf(VrAa aa) {
+    switch (aa) {
+        case VrAa::Keep:  // Automatic leaves FSR unless the card says otherwise (ChooseVrAa)
+        case VrAa::Fsr:
+        case VrAa::FsrNative: return PerEyeKind::Fsr;
+        case VrAa::Xess:
+        case VrAa::XessNative: return PerEyeKind::Xess;
+        case VrAa::Dlss:
+        case VrAa::Dlaa: return PerEyeKind::Dlss;
+        default: return PerEyeKind::None;
+    }
+}
+
+// The per-eye paths that failed in the last run (the mod's markers, render/PerEyeUpscale.h).
+struct PerEyeFailures {
+    bool xess = false, dlss = false;
+};
+inline PerEyeFailures PerEyeFailedInLog(const std::string& log) {
+    PerEyeFailures f;
+    f.xess = log.find("upscale: PER-EYE FAILED: xess") != std::string::npos;
+    f.dlss = log.find("upscale: PER-EYE FAILED: dlss") != std::string::npos;
+    return f;
+}
 
 // upscale.txt asks for FSR per eye (`fsr per_eye ...`; render/Upscale.h Parse).
 inline bool UpscalePerEye(const std::string& text) {
@@ -1797,44 +1836,72 @@ inline bool UpscalePerEye(const std::string& text) {
     return s.mode == tsv::upscale::Mode::Fsr && s.perEye;
 }
 
-// upscale.txt's text for native stereo, at Play and at the native stereo pick: with native
-// stereo and an FSR in the game (`fsr`: the VR anti-aliasing chose one), `fsr per_eye` with the
-// player's FSR sharpening (0.3 when the file had none); without native stereo, a `fsr per_eye`
-// goes back to the shipped `sharpen 0.6` (alternate eyes as before 2026-12-14). Empty: the
-// file stays as it is.
+// upscale.txt's per-eye upscaler (None when it has no `per_eye`).
+inline PerEyeKind UpscalePerEyeKind(const std::string& text) {
+    const tsv::upscale::Settings s = tsv::upscale::Parse(text);
+    if (!s.perEye) return PerEyeKind::None;
+    switch (s.mode) {
+        case tsv::upscale::Mode::Fsr: return PerEyeKind::Fsr;
+        case tsv::upscale::Mode::Xess: return PerEyeKind::Xess;
+        case tsv::upscale::Mode::Dlss: return PerEyeKind::Dlss;
+        default: return PerEyeKind::None;
+    }
+}
+
+inline const char* PerEyeWord(PerEyeKind kind) {
+    switch (kind) {
+        case PerEyeKind::Fsr: return "fsr";
+        case PerEyeKind::Xess: return "xess";
+        case PerEyeKind::Dlss: return "dlss";
+        default: return "";
+    }
+}
+
+// upscale.txt's text for native stereo, at Play and at the native stereo and VR upscaling picks:
+// with native stereo and an upscaler that has a history per eye (`kind`: the VR anti-aliasing's
+// choice), `<kind> per_eye` with the player's sharpening (0.3 when the file had none; FSR's own
+// game_sharpen kept for FSR); without native stereo, a `per_eye` goes back to the shipped
+// `sharpen 0.6` (alternate eyes as before 2026-12-14). Empty: the file stays as it is.
 inline constexpr float kNativeFsrSharpen = 0.3f;
-inline std::string NativeUpscaleText(bool native, bool fsr, const std::string& current) {
+inline std::string NativeUpscaleText(bool native, PerEyeKind kind, const std::string& current) {
     const tsv::upscale::Settings s = tsv::upscale::Parse(current);
-    const bool perEye = s.mode == tsv::upscale::Mode::Fsr && s.perEye;
-    if (!native) return perEye ? std::string("sharpen 0.6\n") : std::string();
-    if (!fsr || perEye) return std::string();
-    const float sharpen = s.mode == tsv::upscale::Mode::Fsr ? s.sharpen : kNativeFsrSharpen;
+    const PerEyeKind now = UpscalePerEyeKind(current);
+    if (!native) return now != PerEyeKind::None ? std::string("sharpen 0.6\n") : std::string();
+    if (kind == PerEyeKind::None || now == kind) return std::string();
+    const bool upscaler = s.mode == tsv::upscale::Mode::Fsr || s.mode == tsv::upscale::Mode::Xess ||
+                          s.mode == tsv::upscale::Mode::Dlss;
+    const float sharpen = upscaler ? s.sharpen : kNativeFsrSharpen;
     char text[96];
-    if (s.mode == tsv::upscale::Mode::Fsr && s.gameSharpen >= 0.0f) {  // the player's game_sharpen kept
+    if (kind == PerEyeKind::Fsr && s.mode == tsv::upscale::Mode::Fsr && s.gameSharpen >= 0.0f) {
         std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g game_sharpen %g\n", static_cast<double>(sharpen),
                       static_cast<double>(s.gameSharpen));
     } else {
-        std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g\n", static_cast<double>(sharpen));
+        std::snprintf(text, sizeof(text), "%s per_eye sharpen %g\n", PerEyeWord(kind), static_cast<double>(sharpen));
     }
     return text;
 }
+// FSR (`fsr` true) or nothing, as before XeSS and DLSS per eye.
+inline std::string NativeUpscaleText(bool native, bool fsr, const std::string& current) {
+    return NativeUpscaleText(native, fsr ? PerEyeKind::Fsr : PerEyeKind::None, current);
+}
 
 inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa forced = VrAa::Keep,
-                           bool perEyeFsr = false) {
+                           bool perEyeFsr = false, PerEyeFailures failed = {}) {
     if (forced != VrAa::Keep) return {forced, true};
-    // FSR per eye: the game's FSR native AA on any GPU (FSR 4 from the driver on an RX 9000),
-    // since only FSR has a context per eye. `perEyeFsr` no longer changes the choice: the
-    // launcher writes `fsr per_eye` with it (NativeUpscaleText).
+    // `perEyeFsr` no longer changes the choice: the launcher writes upscale.txt with it
+    // (NativeUpscaleText).
     (void)perEyeFsr;
-    if (native && !kPerEyeHistory) return {VrAa::FsrNative, false};
-    if (native && kPerEyeHistory) {
+    (void)high;
+    if (native) {
         switch (gpu) {
-            case GpuKind::NvidiaRtx: return {high ? VrAa::Dlaa : VrAa::Dlss, false};
-            case GpuKind::IntelArc: return {VrAa::Xess, false};
-            default: return {VrAa::Fsr, false};  // AMD, and any other card: FSR runs anywhere
+            case GpuKind::NvidiaRtx:
+                return {kAutoDlssPerEye && !failed.dlss ? VrAa::Dlaa : VrAa::FsrNative, false};
+            case GpuKind::IntelArc:
+                return {kAutoXessPerEye && !failed.xess ? VrAa::XessNative : VrAa::FsrNative, false};
+            default: return {VrAa::FsrNative, false};  // AMD, and any other card: FSR runs anywhere
         }
     }
-    return {native || pairs ? VrAa::Smaa : VrAa::Keep, false};
+    return {pairs ? VrAa::Smaa : VrAa::Keep, false};
 }
 
 // Whether the VR Frame generation box can be used: the game's frame generation per eye (game-fg)
@@ -1857,6 +1924,7 @@ inline const wchar_t* VrAaName(VrAa aa) {
         case VrAa::Dlaa: return L"the game's DLAA";
         case VrAa::Xess: return L"the game's XeSS at Quality";
         case VrAa::FsrNative: return L"the game's FSR native AA, no upscaler";
+        case VrAa::XessNative: return L"the game's XeAA (XeSS), no upscaler";
         default: return L"the profile's own";
     }
 }
@@ -1902,17 +1970,34 @@ inline void ApplyVrAa(VrAa aa, std::vector<std::pair<const wchar_t*, uint32_t>>*
             set(L"UpscaleQuality", 3, false);
             set(L"AA", 6, false);
             break;
+        case VrAa::XessNative:
+            set(L"UpscaleMethod", 0, false);
+            set(L"AA", 6, false);
+            break;
         default:
             break;
     }
 }
 
-// The Graphics page's line: what VR uses and why.
+// The Graphics page's line: what VR uses and why. `perEyeFsr`: upscale.txt has `fsr per_eye`;
+// `failed`: the per-eye paths the last run said failed (PerEyeFailedInLog).
 inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuKind gpu,
-                             bool perEyeFsr = false) {
+                             bool perEyeFsr = false, PerEyeFailures failed = {}) {
     std::wstring line = L"VR anti-aliasing: ";
     line += VrAaName(pick.aa);
-    if (pick.forced && native && perEyeFsr && !kPerEyeHistory) {
+    const PerEyeKind kind = PerEyeKindOf(pick.aa);
+    if (native && (kind == PerEyeKind::Xess || kind == PerEyeKind::Dlss)) {
+        // XeSS or DLSS per eye (🧪): upscale.txt follows at Play (NativeUpscaleText).
+        line += pick.forced ? L" (VR upscaling pick)" : L", because native stereo is on and this is ";
+        if (!pick.forced) line += GpuKindName(gpu);
+        line += kind == PerEyeKind::Dlss
+                    ? L": each eye its own DLSS history (Streamline viewport 1 for the right eye). \U0001F9EA untested on "
+                      L"an NVIDIA card: if the log says it failed, the next start uses FSR per eye."
+                    : L": each eye its own XeSS history (a second XeSS context). \U0001F9EA untested on an Intel card: "
+                      L"if the log says it failed, the next start uses FSR per eye.";
+        return line;
+    }
+    if (pick.forced && native && perEyeFsr) {
         // vr_aa.txt is over all: FSR per eye works only when it leaves the game an FSR.
         if (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative) {
             return line + L" (VR upscaling pick), each eye its own FSR history (Sharpness: FSR per eye).";
@@ -1921,22 +2006,18 @@ inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuK
                       L"VR upscaling to Automatic or an FSR.";
     }
     if (pick.forced) return line + L" (VR upscaling pick).";
-    if (native && !kPerEyeHistory && (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative)) {
+    if (native && (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative)) {
         line += perEyeFsr ? L", because native stereo is on: each eye its own FSR history (Sharpness: FSR per eye)"
                           : L", because native stereo is on: each eye gets its own FSR history (Sharpness is set to "
                             L"FSR per eye at Play)";
         if (gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
+        if (gpu == GpuKind::NvidiaRtx && failed.dlss) line += L"; DLSS per eye failed in the last run (see the log)";
+        if (gpu == GpuKind::IntelArc && failed.xess) line += L"; XeSS per eye failed in the last run (see the log)";
         return line + L".";
-    }
-    if (native && !kPerEyeHistory) {
-        return line + L", because native stereo is on (the game keeps one history for both eyes; a "
-                      L"temporal one would double the picture).";
     }
     if (native) {
-        line += L", because native stereo is on (each eye keeps its own history) on ";
-        line += GpuKindName(gpu);
-        if (pick.aa == VrAa::Fsr && gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
-        return line + L".";
+        return line + L", because native stereo is on (the game keeps one history for both eyes; a "
+                      L"temporal one would double the picture).";
     }
     if (pairs) return line + L", because the eyes alternate (a temporal one would mix them).";
     return line + L" (mono).";
@@ -2242,7 +2323,8 @@ inline std::vector<const wchar_t*> VrAaKeys(VrAa aa) {
     switch (aa) {
         case VrAa::Smaa:
         case VrAa::Dlaa:
-        case VrAa::FsrNative: return {L"UpscaleMethod", L"AA"};
+        case VrAa::FsrNative:
+        case VrAa::XessNative: return {L"UpscaleMethod", L"AA"};
         case VrAa::Fsr:
         case VrAa::Dlss:
         case VrAa::Xess: return {L"UpscaleMethod", L"UpscaleQuality", L"AA"};

@@ -56,7 +56,7 @@ void TestParse() {
                                           Parse("fsr per-eye").perEye);
     Check("parse: per eye only when asked", !Parse("fsr").perEye && !Parse("fsr sharpen 0.3").perEye &&
                                                 !Parse("sharpen 0.5").perEye);
-    for (const char* bad : {"sharp 1", "sharpen x", "sharpen 0.5 more", "fsr blur", "dlss", "sharpen nan",
+    for (const char* bad : {"sharp 1", "sharpen x", "sharpen 0.5 more", "fsr blur", "dlss blur", "sharpen nan",
                             "per_eye", "sharpen per_eye", "fsr per_eye blur", "fsr sharpen 0.3 per_eye",
                             "fsr per_eye per_eye"}) {
         const Settings b = Parse(bad);
