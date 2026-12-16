@@ -144,7 +144,9 @@ inline Config Parse(const float* numbers, int count) {
 // At rest, beside the gadgets (torsogadgets::kPlaces; the gourd on the belt is 26 cm forward
 // of the hips and 9 to their right, the kunai on the chest strap 23 forward of the chest
 // joint and 9 to its left):
-//   the bow             3 cm behind the chest joint (near his back), 16 to its left and 18
+//   the bow             (since 2026-12-16 12 cm behind the chest joint, 16 to its left and 22
+//                       above it: over the left shoulder, below) until then 3 cm behind the chest
+//                       joint (near his back), 16 to its left and 18
 //                       above it: behind the left shoulder. 36 cm from the kunai, 26 behind
 //                       it, 24 higher and 7 further left
 //   the shoulder quiver the bow's spot on his right: 35 cm from the sticky bomb
@@ -159,7 +161,13 @@ struct Spot {
     float offset[3];  // cm: forward, left, up from the anchor
 };
 
-inline constexpr Spot kBowSpot = {torsogadgets::Anchor::Chest, {-3.0f, 16.0f, 18.0f}};
+// 2026-12-16 (the owner, 12:35: "The bow needs to be a TOP-LEFT grab anchor"): over the left
+// shoulder, 12 cm behind the chest joint and 22 above it (was 3 behind and 18 above, near the
+// shoulder joint itself), the back slot's spot mirrored but 6 cm lower. It is THE place the bow is
+// taken from: the bow's own object on his back (its grip, the middle of his back) no longer
+// counts (MeasureBowReach), so the left hand goes up and back over the shoulder, not to the
+// middle of the back where it took it at 12:19:36 (7 cm from the object, 26 from the old spot).
+inline constexpr Spot kBowSpot = {torsogadgets::Anchor::Chest, {-12.0f, 16.0f, 22.0f}};
 inline constexpr Spot kShoulderQuiver = {torsogadgets::Anchor::Chest, {-3.0f, -16.0f, 18.0f}};
 // Bout 121: where the owner's right grip pressed for it (three presses, within 2 cm).
 inline constexpr Spot kHipQuiver = {torsogadgets::Anchor::Belt, {-17.7f, -11.1f, 13.6f}};
@@ -258,6 +266,10 @@ struct Reaches {
     // Jin has none of the arrow kind the half bow is set to (quiver_mesh.txt, QuiverMesh.h):
     // the quiver gives nothing. Not known is not empty.
     bool quiverEmpty = false;
+    // grab_system.txt's selection (phase 3): the grab system does not hover the quiver for the
+    // right hand now (it hovers another thing, or nothing yet: a hand still sweeping in, faster
+    // than its hover follows). Its word goes before the old choosers' (the hilt, in front).
+    bool quiverNotHovered = false;
 };
 
 // Whether the right hand at the hilt goes to the sword first: within the hilt's reach
@@ -280,6 +292,7 @@ enum class Refusal {
     HiltFirst,      // the right hand is at the sheathed sword's hilt (its draw goes first)
     InFront,        // the grip is in front of him, not behind him where these hang
     Empty,          // at the quiver, but none of the arrows the bow is set to are left
+    NotHovered,     // grab_system.txt: the grab system hovers another thing (or nothing yet)
 };
 
 // A refusal for a grip meant for something else (the sword, the gourd, the guard): no
@@ -287,7 +300,7 @@ enum class Refusal {
 inline bool MeantElsewhere(Refusal why) {
     return why == Refusal::ScabbardFirst || why == Refusal::HiltFirst ||
            why == Refusal::InFront || why == Refusal::GourdFirst ||
-           why == Refusal::SwordOutNear;
+           why == Refusal::SwordOutNear || why == Refusal::NotHovered;
 }
 
 inline const char* RefusalName(Refusal why) {
@@ -302,6 +315,9 @@ inline const char* RefusalName(Refusal why) {
         case Refusal::SwordOut: return "the sword is out (bow_grips.txt's 8th number is 0)";
         case Refusal::GourdFirst: return "the gourd is nearer and goes first";
         case Refusal::Empty: return "no arrows left";
+        case Refusal::NotHovered:
+            return "the grab system does not hover the quiver yet (another thing, or nothing: "
+                   "with the bow held it takes the arrow while RG stays closed, once it does)";
         case Refusal::SwordOutNear:
             return "the sword is out: the left hand must be within 15 cm of the bow";
     }
@@ -318,6 +334,11 @@ inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Confi
     }
     if (left && r.scabbardFirst) {
         return Refusal::ScabbardFirst;
+    }
+    // The grab system's word first (grab_system.txt): with its selection on, the old choosers'
+    // rules (the hilt, in front) only stand where it hovers the quiver.
+    if (!left && r.quiverNotHovered) {
+        return Refusal::NotHovered;
     }
     if (!left && r.hiltFirst) {
         return Refusal::HiltFirst;
@@ -545,9 +566,13 @@ public:
                 // As the katana's grip does: closed short of it, it takes the arrow as the hand
                 // gets there, for as long as the grip is held (only with the bow out: else the
                 // grip was meant for something else).
-                // Not for a grip meant for something else (the hilt, the gourd, in front).
+                // Not for a grip meant for something else (the hilt, the gourd, in front). With
+                // grab_system.txt's selection, also a grip pressed before its hover came to the
+                // quiver (2026-12-16 12:19:38: RG pressed 17 cm from the mouth, the hand at 109
+                // cm/s, the hover on the quiver 200 ms later at 8 cm: nothing taken).
                 reachingQuiver_ = bow_ && config.quiver != Quiver::None &&
-                                  out.refusal == Refusal::OutOfReach;
+                                  (out.refusal == Refusal::OutOfReach ||
+                                   out.refusal == Refusal::NotHovered);
             }
         } else if (reachingQuiver_ && in.grip[1] && !arrow_ && bow_) {
             const Refusal late = Take(in.reach, in.reach.quiver, false, config);

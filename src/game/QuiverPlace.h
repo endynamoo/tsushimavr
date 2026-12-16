@@ -20,21 +20,27 @@
 //     with the game's turn, went through the saddle and the horse.
 //
 // What the mod does now (MoveQuiver):
-//   1. A frame rigid on one of Jin's joints (`quiver_joint`, 3 the hips by default: the pelvis,
-//      which the mod's spine follow never turns, sitting in the saddle). The joint's own axes are
-//      matched to his body's forward, left and up once (SnapAxes, against the chest's axes, as
-//      joint 10 has them: +X up the spine, +Y his right, +Z forward), so the place is given in
-//      the body's terms whatever the joint's own axes are.
-//   2. The quiver's mouth (where the hand takes arrows) at `quiver_offset` cm forward, left and
-//      up in that frame, its length (+Z, the mouth's way) to his right (`quiver_turn`: rise,
-//      sweep back, roll): level across the lower back, the mouth and the arrows' fletchings
-//      out behind the right hip. Its face (the way its X and Y lie round its length) is the
-//      game's own, turned the short way from the game's own length (OwnInBody, Plan).
+//   1. Two ways, by where he is. ON FOOT (the owner, 12:35 the same day: "the quiver needs to be
+//      BOTTOM-RIGHT — right now it feels like bottom-left/centre"): at the right hip, behind it,
+//      its mouth up and leaning back, in his hips' place along his chest's level heading: the
+//      frame the belt's gadgets hang in (BeltFrameWorld), which follows where the player faces.
+//      The game's pelvis does not: in the bow's stance it turned the hips' right-back point to
+//      behind his middle. IN THE SADDLE: level across the lower back, rigid on one of Jin's
+//      joints (`quiver_joint`, 3 the hips: the pelvis, which sits in the saddle and which the
+//      mod's spine follow never turns), so it never swings into the saddle or the horse as the
+//      chest turns. That joint's own axes are matched to his body's forward, left and up once
+//      (SnapAxes, against the chest's axes, as joint 10 has them: +X up the spine, +Y his right,
+//      +Z forward); live, joint 3 matched the same way.
+//   2. The quiver's mouth (where the hand takes arrows) at the way's offset, cm forward, left
+//      and up in that frame, its length (+Z, the mouth's way) by its turn (rise, sweep back,
+//      roll). Its face (the way its X and Y lie round its length) is the game's own, turned the
+//      short way from the game's own length (OwnInBody, Plan).
 //   3. Written as the game hangs it: the local place (+0x120) and turn (+0x110, a quaternion)
 //      in the game's own joint (5), so the game draws it there, lit and shadowed. Each image,
 //      from the posed joints; the game's own put back when the switch goes or a place cannot be
 //      read. Whether the game takes the turn is watched (TurnWatch): drawn as written, the other
-//      way round once (the quaternion's conjugate), or kept the game's own (said once).
+//      way round once (the quaternion's conjugate), or kept the game's own (said once). Live
+//      (12-16, bout 358): drawn as written, as read, within 1 deg.
 //   4. The grab spot, the bow's reach (MeasureBowReach), the grab system's quiver handle, the
 //      drawn arrows (quiver_mesh.txt) and the arrow that waits in the quiver all follow the
 //      quiver's mouth as drawn (from +0x150), or as planned when that cannot be read.
@@ -42,12 +48,15 @@
 // back_slot.txt words for it (one a line, # comments; the back slot's own words are its own and
 // the back slot ignores these):
 //   quiver_lower_back 0        the old way: the mouth on the belt's hip spot, the game's turn
-//   quiver_joint <n>           the joint it follows (default 3, the hips; 5 the lower spine)
-//   quiver_offset <f> <l> <u>  the mouth, cm forward, left and up from the joint in his body's
+//   quiver_offset <f> <l> <u>  on foot: the mouth, cm forward, left and up of his hip joint
+//                              along his chest (default -20 -30 28: behind the right hip)
+//   quiver_turn <rise> [<back> [<roll>]]  on foot, degrees: the mouth's rise over level, its
+//                              sweep from straight right toward his back, its roll about its
+//                              own length (default 75 90 0: up, leaning 15 deg back)
+//   quiver_joint <n>           in the saddle, the joint it is rigid on (default 3, the hips)
+//   quiver_saddle_offset <f> <l> <u>  in the saddle, the mouth from that joint in his body's
 //                              terms (default -21 -24 14: 21 behind, 24 to his right, 14 up)
-//   quiver_turn <rise> [<back> [<roll>]]  degrees: the mouth's rise over level, its sweep from
-//                              straight right toward his back, its roll about its own length
-//                              (default 0 0 0: level, straight across)
+//   quiver_saddle_turn <rise> [<back> [<roll>]]  in the saddle (default 0 0 0: level, across)
 //
 // Jin's model space: cm, X forward, Y left, Z up. Matrices are the game's: rows X, Y, Z and the
 // place (row vectors).
@@ -61,15 +70,31 @@
 
 #include "game/NativeDraw.h"  // ToQuaternion (+0x110's way, as foreignweapon's QuaternionWay)
 #include "game/QuiverMesh.h"  // LocalFor, Length
+#include "game/TorsoGadgets.h"  // the belt frame on foot
 
 namespace tsv::quiverplace {
 
 struct Settings {
-    bool lowerBack = true;                    // quiver_lower_back
-    int joint = 3;                            // quiver_joint
-    float offset[3] = {-21.0f, -24.0f, 14.0f};  // quiver_offset: forward, left, up (cm)
-    float turn[3] = {0.0f, 0.0f, 0.0f};       // quiver_turn: rise, back, roll (deg)
+    bool lowerBack = true;  // quiver_lower_back: the mod's own places (0: the old belt spot)
+    int joint = 3;          // quiver_joint: the joint it is rigid on in the saddle
+    // On foot (the owner, 12:35: "the quiver needs to be BOTTOM-RIGHT"): at the right hip,
+    // behind it, its mouth up and leaning back, in his hips' place along his chest's level
+    // heading (the gadgets' belt frame, torsogadgets::Anchor::Belt).
+    float offset[3] = {-20.0f, -30.0f, 28.0f};  // quiver_offset: forward, left, up (cm)
+    float turn[3] = {75.0f, 90.0f, 0.0f};       // quiver_turn: rise, back, roll (deg)
+    // In the saddle: level across the lower back, rigid on `joint` (clear of the saddle).
+    float saddleOffset[3] = {-21.0f, -24.0f, 14.0f};  // quiver_saddle_offset
+    float saddleTurn[3] = {0.0f, 0.0f, 0.0f};         // quiver_saddle_turn
 };
+
+// The way it is worn now: on foot or in the saddle.
+struct Wear {
+    const float* offset;
+    const float* turn;
+};
+inline Wear Worn(const Settings& s, bool saddle) {
+    return saddle ? Wear{s.saddleOffset, s.saddleTurn} : Wear{s.offset, s.turn};
+}
 
 inline constexpr int kGameJoint = 5;        // where the game hangs it (and the bow), put away
 inline constexpr int kMostJoint = 1023;     // Jin has about 640
@@ -96,15 +121,18 @@ inline Settings Parse(const std::string& text) {
         } else if (name == "quiver_joint" && n >= 1 && v[0] >= 0.0f && v[0] <= kMostJoint &&
                    v[0] == std::floor(v[0])) {
             s.joint = static_cast<int>(v[0]);
-        } else if (name == "quiver_offset" && n == 3 && std::fabs(v[0]) <= kMostOffset &&
-                   std::fabs(v[1]) <= kMostOffset && std::fabs(v[2]) <= kMostOffset) {
-            for (int k = 0; k < 3; ++k) s.offset[k] = v[k];
-        } else if (name == "quiver_turn" && n >= 1) {
+        } else if ((name == "quiver_offset" || name == "quiver_saddle_offset") && n == 3 &&
+                   std::fabs(v[0]) <= kMostOffset && std::fabs(v[1]) <= kMostOffset &&
+                   std::fabs(v[2]) <= kMostOffset) {
+            float* to = name == "quiver_offset" ? s.offset : s.saddleOffset;
+            for (int k = 0; k < 3; ++k) to[k] = v[k];
+        } else if ((name == "quiver_turn" || name == "quiver_saddle_turn") && n >= 1) {
             // Each number in its range, or the whole word is left (as quiver_offset).
             const bool ok = std::fabs(v[0]) <= 90.0f && (n < 2 || std::fabs(v[1]) <= 90.0f) &&
                             (n < 3 || std::fabs(v[2]) <= 180.0f);
+            float* to = name == "quiver_turn" ? s.turn : s.saddleTurn;
             if (ok) {
-                for (int k = 0; k < 3; ++k) s.turn[k] = k < n ? v[k] : 0.0f;
+                for (int k = 0; k < 3; ++k) to[k] = k < n ? v[k] : 0.0f;
             }
         }
     }
@@ -114,7 +142,9 @@ inline Settings Parse(const std::string& text) {
 inline bool Same(const Settings& a, const Settings& b) {
     return a.lowerBack == b.lowerBack && a.joint == b.joint &&
            std::memcmp(a.offset, b.offset, sizeof(a.offset)) == 0 &&
-           std::memcmp(a.turn, b.turn, sizeof(a.turn)) == 0;
+           std::memcmp(a.turn, b.turn, sizeof(a.turn)) == 0 &&
+           std::memcmp(a.saddleOffset, b.saddleOffset, sizeof(a.saddleOffset)) == 0 &&
+           std::memcmp(a.saddleTurn, b.saddleTurn, sizeof(a.saddleTurn)) == 0;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -248,6 +278,27 @@ inline bool JointFrame(const float joint[16], const Axes& a, Frame* out) {
     return true;
 }
 
+// On foot: his hips (joint 3) along his chest's level heading, the frame the belt's gadgets hang
+// in (torsogadgets::Anchor::Belt), from his model space into the world through `root` (his world
+// matrix: rows forward, left, up and his place). The game's pelvis turns away from where the
+// player faces (the bow's stance, the walk): the 12:19 reaches of 2026-12-16 found the hips'
+// right-back point 6 cm LEFT of the middle along his chest, and the owner felt the quiver
+// "bottom-left/centre". The gadgets in this frame feel where they are.
+inline bool BeltFrameWorld(const torsogadgets::Body& body, const float root[16], Frame* out) {
+    torsogadgets::Frame b;
+    if (!torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Belt, &b)) return false;
+    Frame f;
+    for (int k = 0; k < 3; ++k) {
+        f.at[k] = root[12 + k] + b.at[0] * root[k] + b.at[1] * root[4 + k] + b.at[2] * root[8 + k];
+        f.forward[k] = b.forward[0] * root[k] + b.forward[1] * root[4 + k] + b.forward[2] * root[8 + k];
+        f.left[k] = b.left[0] * root[k] + b.left[1] * root[4 + k] + b.left[2] * root[8 + k];
+        f.up[k] = b.up[0] * root[k] + b.up[1] * root[4 + k] + b.up[2] * root[8 + k];
+    }
+    if (!Unit(f.forward) || !Unit(f.left) || !Unit(f.up) || !Finite3(f.at)) return false;
+    *out = f;
+    return true;
+}
+
 // A direction in the frame's terms (forward, left, up) in its space.
 inline void FromBody(const Frame& f, const float b[3], float out[3]) {
     for (int k = 0; k < 3; ++k) out[k] = b[0] * f.forward[k] + b[1] * f.left[k] + b[2] * f.up[k];
@@ -265,9 +316,9 @@ inline void ToBody(const Frame& f, const float v[3], float out[3]) {
 
 // Its length's way (+Z, out of the mouth) in his body's terms: to his right (-left), risen by
 // `rise` deg toward his up and swept `back` deg toward his back.
-inline void MouthWay(const Settings& s, float out[3]) {
+inline void MouthWay(const float turn[3], float out[3]) {
     constexpr float kDeg = 0.0174532925f;
-    const float rise = s.turn[0] * kDeg, back = s.turn[1] * kDeg;
+    const float rise = turn[0] * kDeg, back = turn[1] * kDeg;
     out[0] = -std::cos(rise) * std::sin(back);
     out[1] = -std::cos(rise) * std::cos(back);
     out[2] = std::sin(rise);
@@ -341,10 +392,10 @@ struct Place {
     float rows[16] = {};  // X, Y, Z; the origin at 12..14
 };
 
-inline bool Plan(const Frame& f, const Settings& s, float mouthCm, const Own& own, Place* out) {
-    if (!std::isfinite(mouthCm)) return false;
+inline bool Plan(const Frame& f, const Wear& w, float mouthCm, const Own& own, Place* out) {
+    if (!std::isfinite(mouthCm) || !w.offset || !w.turn) return false;
     float zb[3], xb[3];
-    MouthWay(s, zb);
+    MouthWay(w.turn, zb);
     if (own.known) {
         TurnShortWay(own.z, zb, own.x, xb);
     } else {
@@ -361,7 +412,7 @@ inline bool Plan(const Frame& f, const Settings& s, float mouthCm, const Own& ow
         for (int k = 0; k < 3; ++k) xb[k] = pick[k] - a * zb[k];
         if (!Unit(xb)) return false;
     }
-    if (s.turn[2] != 0.0f) TurnAbout(zb, s.turn[2], xb, xb);
+    if (w.turn[2] != 0.0f) TurnAbout(zb, w.turn[2], xb, xb);
     float yb[3];
     Cross(zb, xb, yb);
     Place p;
@@ -369,7 +420,7 @@ inline bool Plan(const Frame& f, const Settings& s, float mouthCm, const Own& ow
     FromBody(f, yb, p.rows + 4);
     FromBody(f, zb, p.rows + 8);
     for (int k = 0; k < 3; ++k) {
-        p.mouth[k] = f.at[k] + s.offset[0] * f.forward[k] + s.offset[1] * f.left[k] + s.offset[2] * f.up[k];
+        p.mouth[k] = f.at[k] + w.offset[0] * f.forward[k] + w.offset[1] * f.left[k] + w.offset[2] * f.up[k];
         p.rows[12 + k] = p.mouth[k] - mouthCm * p.rows[8 + k];
     }
     p.rows[3] = p.rows[7] = p.rows[11] = 0.0f;
@@ -566,12 +617,23 @@ inline float LowestOver(const Place& p, const float up[3], const float from[3],
 }
 
 // The game's arrow while it waits in the quiver (bow_grips.txt's 6th number; joint 637, the arrow
-// along its joint's +X, ArrowNock.h kArrowAxis): its tip down the quiver (+X = -z), its nock
-// kNockOut cm out of the mouth, its other two rows the hand's (`held`) made square. Until
-// 2026-12-16 it only took the quiver's origin, keeping the hand's turn, so it stood out of the
-// quiver any way the right hand pointed. False when `z` is no way.
-inline constexpr float kNockOut = 4.0f;
-inline bool WaitingArrow(const float held[16], const float mouth[3], const float zIn[3], float out[16]) {
+// along its joint's +X, ArrowNock.h kArrowAxis): its tip down the quiver (+X = -z), its joint
+// `outCm` out of the mouth (WaitingOut), its other two rows the hand's (`held`) made square.
+// Until 2026-12-16 it only took the quiver's origin, keeping the hand's turn, so it stood out of
+// the quiver any way the right hand pointed. False when `z` is no way.
+inline constexpr float kNockOut = 4.0f;  // the least its joint stands out of the mouth (cm)
+
+// How far its joint stands out of the mouth so that its front (`front` cm ahead of the joint:
+// ArrowNock.h kArrowReach, 72) stops at the quiver's closed end (`mouthCm` + `below` in from the
+// mouth), not through it: at 12:19 of 2026-12-16 the game's arrow, its joint 4 cm out, came out
+// of the closed end by the left hip, by the bow hand.
+inline float WaitingOut(float front, float mouthCm, float below = kBodyBelowOrigin) {
+    const float out = front - (mouthCm + below);
+    return std::isfinite(out) && out > kNockOut ? out : kNockOut;
+}
+
+inline bool WaitingArrow(const float held[16], const float mouth[3], const float zIn[3], float outCm,
+                         float out[16]) {
     float x[3] = {-zIn[0], -zIn[1], -zIn[2]};
     if (!Unit(x) || !Finite3(mouth)) return false;
     float y[3] = {held[4], held[5], held[6]};
@@ -594,7 +656,7 @@ inline bool WaitingArrow(const float held[16], const float mouth[3], const float
         out[k] = x[k];
         out[4 + k] = y[k];
         out[8 + k] = z[k];
-        out[12 + k] = mouth[k] - kNockOut * x[k];
+        out[12 + k] = mouth[k] - (std::isfinite(outCm) ? outCm : kNockOut) * x[k];
     }
     out[3] = held[3];
     out[7] = held[7];
