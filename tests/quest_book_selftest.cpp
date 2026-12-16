@@ -495,6 +495,29 @@ void TestPin() {
                                                   OnFollow(false, true) == PinFollow::Follow);
     Check("pin follow: ours from before: adopt", OnFollow(true, true) == PinFollow::Adopt);
     Check("pin follow: the player's: not ours", OnFollow(true, false) == PinFollow::NotOurs);
+
+    // Crash 2026-12-16 08:48: the waypoint's follow byte (+0x244) lies inside a destination's
+    // banner pointer; the destination's own (+0x220) lies clear of every field the pin must keep.
+    Check("pin layout: the waypoint's byte is inside a destination's banner pointer",
+          !PinByteClearOfDestFields(kPinWaypointFollowByte) && !PinByteClearOfDestFields(0x245) &&
+              !PinByteClearOfDestFields(0x248));
+    Check("pin layout: the destination's own follow byte is clear", PinByteClearOfDestFields(kPinDestFollowByte));
+    // The broken pointer as the crash's dump had it: a null pointer with +0x244 and +0x245 set to 1.
+    uint64_t banner = 0;
+    reinterpret_cast<uint8_t*>(&banner)[kPinWaypointFollowByte - kPinDestBannerRef] = 1;
+    reinterpret_cast<uint8_t*>(&banner)[0x245 - kPinDestBannerRef] = 1;
+    Check("pin layout: the old setter's bytes make the dump's pointer", banner == 0x0000010100000000ull);
+
+    constexpr uintptr_t kDest = 0x14121CC10, kSlot = 0x140962D20, kWaypoint = 0x14121D190;
+    Check("pin guard: a destination, unfollowed", GuardPinTarget(kDest, kDest, kSlot, kSlot, 0) == PinGuard::Ok);
+    Check("pin guard: a destination, followed", GuardPinTarget(kDest, kDest, kSlot, kSlot, 1) == PinGuard::Ok);
+    Check("pin guard: a waypoint is refused", GuardPinTarget(kWaypoint, kDest, kSlot, kSlot, 0) == PinGuard::NotDestination);
+    Check("pin guard: an unread vtable is refused", GuardPinTarget(0, kDest, kSlot, kSlot, 0) == PinGuard::NotDestination);
+    Check("pin guard: another setter in the slot is refused",
+          GuardPinTarget(kDest, kDest, 0x14096BA70, kSlot, 0) == PinGuard::SetterMoved);
+    Check("pin guard: an unread byte is refused", GuardPinTarget(kDest, kDest, kSlot, kSlot, -1) == PinGuard::ByteUnread);
+    Check("pin guard: a byte of a pointer is refused", GuardPinTarget(kDest, kDest, kSlot, kSlot, 0xAF) == PinGuard::ByteNotBool);
+    Check("pin guard: names", std::string(PinGuardName(PinGuard::NotDestination)).find("CHeroDestination") != std::string::npos);
 }
 
 int main() {

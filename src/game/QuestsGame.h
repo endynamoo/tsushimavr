@@ -22,15 +22,17 @@ class Feature;
 //   - `banner`: quest alerts as the game's own banner with our text (docs/QUESTS-GAME-UI-
 //     RESEARCH.md 1): PostMessage +0x6EF210 on the game's thread, our own text ids answered by the
 //     text lookup's detour (+0x4F1C50); the headset banner is the fallback;
-//   - `pin`: the guiding wind at the quest picked on the war table (3a): SetFollowed +0x96E760 on
-//     its place's CHeroDestination, the map's own "track". Ours is let go when the quest ends,
+//   - `pin`: the guiding wind at the quest picked on the war table (3a): the CHeroDestination's
+//     own SetFollowed +0x9665A0 on its place's destination (which follows its waypoint too; the
+//     waypoint's setter +0x96E760 on a destination broke its banner pointer: crash 2026-12-16,
+//     QuestBook.h GuardPinTarget). Ours is let go when the quest ends,
 //     another is picked or pin is off; the place is kept in the ini first (pinned=), so a load
 //     lets go of a follow the game saved. A place the player already followed is left alone.
 // The dev word `probe` (read only): a detour of the game's text lookup Find(dict, tbid) at
 // +0x4F1C50 (its bytes checked first) logs each text id and its text once, and every 10 s the
 // live message, waypoint and map-icon objects are counted through the class registry. `hud` and
 // `map` are the second step, scaffolded and off. Nothing here writes the game's task graph; pin
-// sets only the follow byte the map's "track" sets.
+// sets only the destination's follow (its own setter, as a mission's end and a load do).
 namespace tsv::quests {
 
 // quests.txt in `dir` (the game folder), live; the book, the phase, the ini and the probe's log
