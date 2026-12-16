@@ -2160,6 +2160,10 @@ set_target_properties(exit_guard_selftest PROPERTIES
 #   build\bin\block_selftest.exe
 tsv_selftest(block_selftest)
 
+# Offline checks for the attack cooldown after a block (src/game/BlockCooldown.h, real_hits.txt
+# block_cooldown). Run: build\bin\block_cooldown_selftest.exe
+tsv_selftest(block_cooldown_selftest)
+
 # Offline checks for the perfect dodge's window, widened (src/game/DodgeWindow.h,
 # docs/DODGE-WINDOW.md). Run: build\bin\dodge_window_selftest.exe
 tsv_selftest(dodge_window_selftest)

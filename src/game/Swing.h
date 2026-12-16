@@ -590,6 +590,14 @@ public:
         return true;
     }
 
+    // A hit of this stroke was held (BlockCooldown.h: it touched someone just after a block):
+    // it hits nobody any more. The next stroke can.
+    void Spend() {
+        if (active_) {
+            spent_ = true;
+        }
+    }
+
     // Put away, dropped, or not known. The number goes on.
     void Stop() {
         known_ = false;

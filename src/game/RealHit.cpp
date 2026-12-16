@@ -28,6 +28,7 @@
 #include "game/SneakNotice.h"
 #include "game/StabAnim.h"
 #include "game/BladeReach.h"
+#include "game/BlockCooldown.h"
 #include "game/BlockHit.h"
 #include "game/Broken.h"
 #include "game/CombatArbiter.h"
@@ -529,6 +530,67 @@ void TallySay(uint64_t now) {
 void Tally(const char* why) {
     g_refusals.Add(why);
     TallySay(GetTickCount64());
+}
+
+// The attack cooldown after a block (BlockCooldown.h, real_hits.txt block_cooldown): how long,
+// and the held hits counted for the line every 10 s (the camera update only).
+std::atomic<uint32_t> g_blockCooldownMs{blockcooldown::kDefaultMs};
+blockcooldown::Count g_heldCount;
+struct HeldNow {
+    bool holds = false;
+    uint64_t since = ~0ull;  // ms since the guard that stopped an attack
+    uint32_t ms = 0;         // block_cooldown
+    blockhit::Stopped by;
+};
+// Whether a hit is held now: a guard of the player's stopped an attack within block_cooldown.
+HeldNow BlockHeld() {
+    HeldNow held;
+    held.ms = g_blockCooldownMs.load(std::memory_order_relaxed);
+    if (held.ms == 0) {
+        return held;
+    }
+    held.by = blockhit::LastStopped();
+    held.holds = blockcooldown::Holds(GetTickCount64(), held.by.tick, held.ms, &held.since);
+    return held;
+}
+// One held hit: its line and its count. `weapon` and `note` are literals or the caller's text;
+// `speed` (cm/s) below 0 when not known.
+void HoldHit(const HeldNow& held, const char* weapon, uintptr_t target, float speed,
+             const char* note) {
+    g_heldCount.Add();
+    char by[48] = "";
+    if (held.by.attacker) {
+        std::snprintf(by, sizeof(by), " of %llX's attack",
+                      static_cast<unsigned long long>(held.by.attacker));
+    }
+    char fast[40] = "";
+    if (speed >= 0.0f && std::isfinite(speed)) {
+        std::snprintf(fast, sizeof(fast), " at %.0f cm/s", speed);
+    }
+    Log("hit held: %llu ms after a block (%s%s): %s%s on %llX: no damage, no stagger, no kill, "
+        "and nobody more in this stroke (block_cooldown %u ms)%s",
+        static_cast<unsigned long long>(held.since), held.by.what ? held.by.what : "a guard", by,
+        weapon ? weapon : "a weapon", fast, static_cast<unsigned long long>(target), held.ms,
+        note ? note : "");
+}
+// The blade followed now (the main track's or the second's, SwapTrack), for the log: literals.
+const char* TrackWeapon() {
+    if (g_secondTrack) {
+        return g_trackForeign > 0.0f ? "an enemy's weapon (the other hand)"
+               : g_trackTanto        ? "the tanto (the other hand)"
+                                     : "the katana (the other hand)";
+    }
+    return g_trackForeign > 0.0f ? "an enemy's weapon" : g_trackTanto ? "the tanto" : "the katana";
+}
+// The camera update: the held hits of the last 10 s, while there were any.
+void SayHeldCount(uint64_t now) {
+    if (!g_heldCount.Due(now)) {
+        return;
+    }
+    const int n = g_heldCount.Take(now);
+    Log("block cooldown: %d hit%s held in the last %llu s (block_cooldown %u ms)", n,
+        n == 1 ? "" : "s", static_cast<unsigned long long>(blockcooldown::kEveryMs / 1000),
+        g_blockCooldownMs.load(std::memory_order_relaxed));
 }
 
 void Why(const char* why, uintptr_t target, uintptr_t vtable) {
@@ -3340,6 +3402,22 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Why("no health", target, vtable);
         return false;
     }
+    // The attack cooldown after a block (BlockCooldown.h, real_hits.txt block_cooldown, the owner
+    // 2026-12-16): just after a guard of the player's stopped an attack, the stroke that touches
+    // anyone is held (no damage, no stagger, no kill) and hits nobody for the rest of it. In the
+    // game's slow motion after a perfect parry its counter (the game's move) may still start:
+    // `heldButCounter` holds only the player's own hit, below.
+    const HeldNow held = BlockHeld();
+    const bool heldButCounter = held.holds && blockhit::CounterWindow();
+    const char* heldWeapon = TrackWeapon();
+    if (held.holds && !heldButCounter) {
+        if (g_swing.MayMeet(target, point)) {
+            HoldHit(held, heldWeapon, target, Meets(point),
+                    isAnimal ? " (an animal)" : "");
+            g_swing.Spend();
+        }
+        return false;
+    }
     // Not the one Jin guarded against just now, or anyone if that is not known; another
     // enemy only by a clearly meant cut (MeantAfter, below). After a guard with the blade
     // (not a parry), a clearly meant counter-cut lands past swing::kPhysicalNoHitMs (bout 160).
@@ -3774,6 +3852,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // finisher or execution, and not kept for LastHits (a person's body parts).
         const float plain = hit.amount;
         const float speed = g_swing.speed(point);
+        if (heldButCounter) {  // the attack cooldown: no game move for an animal
+            HoldHit(held, heldWeapon, target, speed, " (an animal, in the game's slow motion)");
+            g_swing.Spend();
+            return false;
+        }
         hit.amount = animal::Amount(plain, speed);
         Log("hit: animal %s (%s) swing %u id %u target %llX (%.2f health) point %d at %.0f "
             "cm/s%s: %s, %.1f of the weapon's %.0f (%.0f cm swept, %.0f by the hand, %.0f "
@@ -4119,6 +4202,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         return false;
     }
     if (chosen) {
+        if (heldButCounter) {
+            Log("block cooldown: swing %u at %llX %llu ms after a block (%s), in the game's slow "
+                "motion: its %s plays (the game's move, never held)",
+                g_swingNumber, static_cast<unsigned long long>(target),
+                static_cast<unsigned long long>(held.since), held.by.what,
+                gamemove::ProfileOf(kind).name);
+        }
         if (counter && !suffering) {
             blockhit::CounterUsed();
         }
@@ -4159,6 +4249,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         xr::HitLanded(1.0f, gameKills || !counter || suffering);
         if (gameKills) KiKill(target, "the game's finisher");
         return true;
+    }
+    // The attack cooldown, in the game's slow motion: only its own move went ahead (above).
+    if (heldButCounter) {
+        HoldHit(held, heldWeapon, target, landed.speed,
+                " (in the game's slow motion: only its counter may start)");
+        g_swing.Spend();
+        return false;
     }
     // enemy_defend.txt: the hit counts toward his decision to defend as the game's own attack
     // does (EnemyDefend.h): its tag, and his responses to being hit raised when it arrives.
@@ -7168,6 +7265,25 @@ void Remove() {
     g_specUpdateHook = {};
 }
 
+void SetBlockCooldown(uint32_t ms) {
+    ms = ms > blockcooldown::kMostMs ? blockcooldown::kMostMs : ms;
+    static std::atomic<bool> said{false};
+    const uint32_t was = g_blockCooldownMs.exchange(ms, std::memory_order_relaxed);
+    const bool first = !said.exchange(true);
+    if (was == ms && !first) {
+        return;
+    }
+    if (ms > 0) {
+        Log("block cooldown: %u ms (real_hits.txt block_cooldown): after a guard stops an "
+            "attack, the player's weapons hit nobody for that long (the game's own counter still "
+            "plays)",
+            ms);
+    } else {
+        Log("block cooldown: none (real_hits.txt block_cooldown 0): a hit may land at once after "
+            "a block");
+    }
+}
+
 void SetOn(bool on) {
     if (g_on.exchange(on) != on) {
         Log("real hit: swings hit enemies: %s", on ? "ON" : "off");
@@ -7727,10 +7843,11 @@ void PostDeferred(uintptr_t ignore, bool props, const swing::Ray* rays, int coun
 // katana's weapon object (FindKatana, sheathed too, or the last seen weapon of Jin's), its
 // speed capped, its own attack id. `hit->amount` is the katana's plain hit; `before` his health,
 // `speed` the blow's. The target, or 0. `refused` (may be null): why a person the ray met took
-// no hit (null when the ray met nobody, or he was already hit in this blow).
+// no hit (null when the ray met nobody, or he was already hit in this blow). Just after a block
+// (BlockCooldown.h) the blow is held on him: no hit, and none for the rest of it (swing.Hit).
 template <class Blow>
 uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float velocity[3],
-                      const Blow& swing, const char* what, Hit* out, float* before, float* speed,
+                      Blow& swing, const char* what, Hit* out, float* before, float* speed,
                       const char** refused = nullptr, bool* animalOut = nullptr) {
     const char* unused = nullptr;
     const char*& no = refused ? *refused : unused;
@@ -7763,6 +7880,17 @@ uintptr_t BluntTarget(uintptr_t jin, const groundray::BladeHit& ray, const float
     *before = Health(target);
     if (!(*before > 0.0f)) {
         no = "no health left (dead or downed)";
+        return 0;
+    }
+    // The attack cooldown after a block (BlockCooldown.h, real_hits.txt block_cooldown).
+    if (const HeldNow held = BlockHeld(); held.holds) {
+        float fast = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            fast += velocity[k] * velocity[k];
+        }
+        HoldHit(held, what, target, std::sqrt(fast), beast ? " (an animal)" : "");
+        swing.Hit(target);  // the rest of this blow leaves him alone
+        no = "held, just after a block (block_cooldown)";
         return 0;
     }
     const uintptr_t weapon = FindLender(jin);
@@ -10040,6 +10168,7 @@ void NoteJinStruck(float amount) {
 }
 
 void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
+    SayHeldCount(GetTickCount64());  // the attack cooldown's held hits (BlockCooldown.h)
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -10832,7 +10961,12 @@ public:
                 break;
             }
             case feature::SwitchPoint::AfterMushinLock: {
-                realhit::SetOn(switches::SwitchOn(v.Dir(), L"real_hits.txt"));
+                // real_hits.txt's word block_cooldown <ms> (BlockCooldown.h): the attack cooldown
+                // after a block; 50 ms without it, 0 for none. Read live.
+                bool on = false;
+                const std::string text = switches::SwitchText(v.Dir(), L"real_hits.txt", &on);
+                realhit::SetOn(on);
+                realhit::SetBlockCooldown(blockcooldown::Parse(text));
                 break;
             }
             case feature::SwitchPoint::AfterPoleParry: {

@@ -198,6 +198,9 @@ std::atomic<float> g_recoilSettle{recoil::kSettle};
 constexpr int kBlocked = 4;
 std::atomic<uintptr_t> g_blocked[kBlocked];  // attackers whose hit on Jin the game blocked
 std::atomic<uint32_t> g_blockedNext{0};
+// The last guard that stopped an attack (NoteAttackStopped): the attack cooldown after a block.
+std::mutex g_stoppedLock;
+Stopped g_stopped;
 std::atomic<ULONGLONG> g_perfectTick{0};  // a perfect parry was pressed
 constexpr ULONGLONG kCounterMs = 2000;
 // The weapons in the hands (SetHandWeapons, DefenseEvents.h): their rows grade their parries.
@@ -1399,6 +1402,7 @@ Met MetBy(const Weapon* weapon, uintptr_t owner, blade::Guard guard, Source sour
     met.guard = guard;
     met.twoHands = g_twoHands;
     met.source = source;
+    met.owner = owner;
     const bool crossed = at.distance < 1.0e8f;
     for (int k = 0; k < 3; ++k) {
         met.at[k] = crossed ? at.at[k] : 0.5f * (g_hilt[k] + g_tip[k]);
@@ -1904,6 +1908,10 @@ void UpdateSlowMotion() {
         e.time = now;
         e.gameWindow = true;
         publish = true;
+        if (!g_slowFromDodge) {
+            // The attack cooldown (BlockCooldown.h): its counter still plays (RealHit's Meet).
+            NoteAttackStopped("the game's perfect parry (its slow motion)", 0);
+        }
     }
     if (publish) {
         e.source = defense::Source::Game;
@@ -2070,7 +2078,30 @@ const char* Name(Source source) {
     }
 }
 
+void NoteAttackStopped(const char* what, uintptr_t attacker) {
+    std::lock_guard lock(g_stoppedLock);
+    g_stopped.tick = GetTickCount64();
+    g_stopped.what = what ? what : "a guard";
+    g_stopped.attacker = attacker;
+}
+
+Stopped LastStopped() {
+    std::lock_guard lock(g_stoppedLock);
+    return g_stopped;
+}
+
 void Show(const Met& in) {
+    // The attack cooldown (BlockCooldown.h): the mod met an attack, or the game's guard landed. A
+    // block of the game's is noted at its hit on Jin (HitLog.cpp), an enemy's guard is none.
+    if (in.source == Source::Met) {
+        NoteAttackStopped(in.arm >= 0 ? (in.guard == blade::Guard::Block ? "a forearm's or shield's block"
+                                                                         : "a forearm's or shield's parry")
+                          : in.guard == blade::Guard::Block ? "the blade's block"
+                                                            : "the blade's parry",
+                          in.owner);
+    } else if (in.source == Source::GameParry) {
+        NoteAttackStopped("the game's guard landed", in.owner);
+    }
     {
         std::lock_guard lock(g_metMutex);
         const uint32_t number = g_met.number + 1;
