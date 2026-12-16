@@ -474,8 +474,8 @@ void TestOnFoot() {
     grips::SpotPoint(rest, grips::kBowSpot, bow);
     Check("foot: the bow's spot top-left, the quiver's mouth bottom-right",
           bow[1] > 10.0f && p.mouth[1] < -20.0f && bow[2] - p.mouth[2] > 20.0f);
-    Check("bow: over the left shoulder: behind the chest joint, left of it, above it",
-          bow[0] < rest.chest[0] - 10.0f && bow[1] > 15.0f && bow[2] > rest.chest[2] + 20.0f);
+    Check("bow: over the left shoulder: behind the chest joint, left of it, well above it",
+          bow[0] < rest.chest[0] && bow[1] >= 15.0f && bow[2] > rest.chest[2] + 40.0f);
     // It turns with his chest's heading (not his pelvis): turned to his left, still on his right.
     tg::Body turned = rest;
     turned.forward[0] = 0.0f;

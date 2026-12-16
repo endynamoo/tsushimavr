@@ -18256,6 +18256,51 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     }
     const uintptr_t bowItem = FindThing(kBowType, &bowJoint);
     const bool bowKnown = bowJoint == kBack && ThingInModel(bowItem, root, bow);
+    {
+        // Where the game hangs the bow on his back, in his chest's frame (once for each bow):
+        // for the owner's 13:20 "make it sit over the left shoulder" (its own place is not known
+        // yet; its box is 164 cm along its Z, its string 22 cm behind its grip along -X).
+        static uintptr_t bowSaid = 0;
+        float drawn[16];
+        torsogadgets::Frame chest;
+        if (bowKnown && bowItem != bowSaid && ReadFloats(bowItem + 0x150, drawn, 16) &&
+            nativesword::Rigid(drawn) &&
+            torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Chest, &chest)) {
+            bowSaid = bowItem;
+            float z[3], x[3], ends[2][3];
+            WorldDirToRoot(root, drawn + 8, z);
+            WorldDirToRoot(root, drawn, x);
+            const auto inChest = [&](const float p[3], float out[3]) {
+                const float d[3] = {p[0] - chest.at[0], p[1] - chest.at[1], p[2] - chest.at[2]};
+                out[0] = quiverplace::Dot(d, chest.forward);
+                out[1] = quiverplace::Dot(d, chest.left);
+                out[2] = quiverplace::Dot(d, chest.up);
+            };
+            const auto dirInChest = [&](const float v[3], float out[3]) {
+                out[0] = quiverplace::Dot(v, chest.forward);
+                out[1] = quiverplace::Dot(v, chest.left);
+                out[2] = quiverplace::Dot(v, chest.up);
+            };
+            float grip[3], zc[3], xc[3];
+            inChest(bow, grip);
+            dirInChest(z, zc);
+            dirInChest(x, xc);
+            for (int e = 0; e < 2; ++e) {
+                float at[3];
+                const float along = e == 0 ? 80.0f : -80.0f;
+                for (int k = 0; k < 3; ++k) at[k] = bow[k] + along * z[k] - 22.0f * x[k];
+                inChest(at, ends[e]);
+            }
+            float spot[3];
+            inChest(bowSpot, spot);
+            Log("bow: on his back as the game hangs it (joint 5), in his chest's frame (forward, left, "
+                "up cm of joint 10): its grip at %.0f %.0f %.0f, its length +Z (%.2f, %.2f, %.2f), its "
+                "string side -X (%.2f, %.2f, %.2f), its ends about %.0f %.0f %.0f and %.0f %.0f %.0f; "
+                "it is taken at %.0f %.0f %.0f (kBowSpot)",
+                grip[0], grip[1], grip[2], zc[0], zc[1], zc[2], -xc[0], -xc[1], -xc[2], ends[0][0],
+                ends[0][1], ends[0][2], ends[1][0], ends[1][1], ends[1][2], spot[0], spot[1], spot[2]);
+        }
+    }
     if (valid[0]) {
         // Over the left shoulder only (BowGrips.h kBowSpot, the owner 12-16: "a TOP-LEFT grab
         // anchor"): the bow's object on his back is the middle of his back.
@@ -18347,6 +18392,9 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
                                               draw.reach[1], quiverCm);
         reach.bowInFront =
             valid[0] && bowgrips::InFront(body, bowgrips::kBowSpot, gripsAt[0], true);
+        // Over the left shoulder only (BowGrips.h kBowAbove): 13:14 to 13:18 of 2026-12-16 the
+        // bow was taken at 4 to 7 cm over the chest joint, "bottom-left".
+        reach.bowBelow = valid[0] && bowgrips::BelowShoulder(body, gripsAt[0]);
         reach.quiverInFront =
             valid[1] && hasQuiver &&
             bowgrips::InFront(body, bowgrips::QuiverSpot(grips.quiver), gripsAt[1], false);

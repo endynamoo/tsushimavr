@@ -1747,6 +1747,20 @@ it to the lower back instead so it can be seen". Used by `src/game/QuiverPlace.h
   spot over the left shoulder (`kBowSpot`, 12 behind, 16 left of and 22 over the chest joint; the
   back slot's mirrored, 6 cm lower): its object on his back is the middle of his back, where the
   12:19:36 take happened.
+- **The bow over the shoulder (13:05 session, bout 360)**: the quiver at the right hip, arrows and
+  multi-nocks were verified; the owner: "Bow still bottom-left, needs to be top-left". The spot was
+  in the chest's frame (joint 10's axes), not the pelvis's, and no other handle took the bow: the
+  three takes were the bow's own spot, but at 4 to 7 cm over the chest joint (the "gadget spot: LG
+  pressed at chest" lines: {-29.4, -8.3, 7.0}, {-22.0, 30.4, 6.2}, {6.8, 20.3, 4.3}), 17 to 21 cm
+  from a spot 22 cm over it, within the grips' 45. The owner's own presses over the shoulder were
+  54 to 60 over the chest joint ({-2.6, 9.8, 59.1}, {-4.1, 7.6, 57.4}, {-2.2, 25.2, 54.1},
+  {5.6, 16.0, 59.9}), 35 to 40 cm from the spot: out of the grab system's 35, refused. Now the spot
+  is 5 behind, 15 left of and 48 over the chest joint (12 to 16 cm from those presses), and a left
+  grip lower than 30 cm over it never takes the bow (`BowGrips.h` `kBowAbove`, `Refusal::Below`). In
+  the recording (bout 360 at 455.5 s) the game's own bow on his back already shows its upper limb's
+  tip by the raised left arm; it is a 164 cm bow (box Z -79.5..84.5) with its grip in the middle of
+  the back, so it is not moved yet: the log now says where the game hangs it, in the chest's frame
+  ("bow: on his back as the game hangs it ..."), for a sitting place that does not reach the saddle.
 - **Nothing else fights it**: the view-only head hide skips only the head, hair, mask and helmet
   draws by key (`Headwear.h`); the quiver is a carried thing of its own. The gadget meshes' body
   occluder is a tube hips to chest of 11 cm; the quiver and its arrows stay outside it

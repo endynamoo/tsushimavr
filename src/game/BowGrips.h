@@ -161,13 +161,20 @@ struct Spot {
     float offset[3];  // cm: forward, left, up from the anchor
 };
 
-// 2026-12-16 (the owner, 12:35: "The bow needs to be a TOP-LEFT grab anchor"): over the left
-// shoulder, 12 cm behind the chest joint and 22 above it (was 3 behind and 18 above, near the
-// shoulder joint itself), the back slot's spot mirrored but 6 cm lower. It is THE place the bow is
-// taken from: the bow's own object on his back (its grip, the middle of his back) no longer
-// counts (MeasureBowReach), so the left hand goes up and back over the shoulder, not to the
-// middle of the back where it took it at 12:19:36 (7 cm from the object, 26 from the old spot).
-inline constexpr Spot kBowSpot = {torsogadgets::Anchor::Chest, {-12.0f, 16.0f, 22.0f}};
+// 2026-12-16 (the owner, 12:35: "The bow needs to be a TOP-LEFT grab anchor"; 13:20, after the
+// spot went to 12 behind and 22 over the chest joint: "Bow still bottom-left, needs to be
+// top-left"). Where the owner's left grip goes over the shoulder for it, in the chest's frame:
+// the four presses of 13:14 at {-2.6, 9.8, 59.1}, {-4.1, 7.6, 57.4}, {-2.2, 25.2, 54.1} and
+// {5.6, 16.0, 59.9} (refused: 35 to 40 cm from the spot, out of the grab system's 35), and the
+// takes of bouts 1xx at 43 and 46 over it. The three takes of 13:14 to 13:18 were low, at 4 to 7
+// over the chest joint (mid-back, or in front of the left armpit), 17 to 21 cm from the old spot.
+// So: 5 behind the chest joint, 15 left, 48 over it (about the side of his head), and nothing
+// lower than kBowAbove takes it. It is THE place the bow is taken from: the bow's own object on
+// his back (its grip, the middle of his back) does not count (MeasureBowReach).
+inline constexpr Spot kBowSpot = {torsogadgets::Anchor::Chest, {-5.0f, 15.0f, 48.0f}};
+// A left grip lower than this over the chest joint (cm, along the chest's up) is not over the
+// shoulder: it does not take the bow (Refusal::Below), so the old low places never do.
+inline constexpr float kBowAbove = 30.0f;
 inline constexpr Spot kShoulderQuiver = {torsogadgets::Anchor::Chest, {-3.0f, -16.0f, 18.0f}};
 // Bout 121: where the owner's right grip pressed for it (three presses, within 2 cm).
 inline constexpr Spot kHipQuiver = {torsogadgets::Anchor::Belt, {-17.7f, -11.1f, 13.6f}};
@@ -211,6 +218,18 @@ inline bool InFront(const torsogadgets::Body& body, const Spot& spot, const floa
     float forward = 0.0f;
     return Forward(body, spot.anchor, grip, &forward) &&
            forward > (bow ? kBowFront : kQuiverFront);
+}
+
+// Whether a left grip at `grip` (Jin's model space) is lower than kBowAbove over his chest joint,
+// along the chest's up: not over the shoulder, so not the bow's. False when it cannot be told.
+inline bool BelowShoulder(const torsogadgets::Body& body, const float grip[3]) {
+    torsogadgets::Frame frame;
+    if (!grip || !torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Chest, &frame)) {
+        return false;
+    }
+    const float up = (grip[0] - frame.at[0]) * frame.up[0] + (grip[1] - frame.at[1]) * frame.up[1] +
+                     (grip[2] - frame.at[2]) * frame.up[2];
+    return std::isfinite(up) && up < kBowAbove;
 }
 
 // The quiver's spot for bow_grips.txt's choice (Hip or Shoulder).
@@ -262,6 +281,7 @@ struct Reaches {
     bool hiltFirst = false;      // the right hand is in reach of the sheathed sword's hilt
                                  // and nearer it than the quiver: the sword's draw goes first
     bool bowInFront = false;     // the left grip is in front of his chest (kBowFront)
+    bool bowBelow = false;       // the left grip is lower than kBowAbove over his chest joint
     bool quiverInFront = false;  // the right grip is in front of the quiver's anchor
     // Jin has none of the arrow kind the half bow is set to (quiver_mesh.txt, QuiverMesh.h):
     // the quiver gives nothing. Not known is not empty.
@@ -291,6 +311,7 @@ enum class Refusal {
     GourdFirst,     // the right hand is nearer the gourd on the belt than the quiver
     HiltFirst,      // the right hand is at the sheathed sword's hilt (its draw goes first)
     InFront,        // the grip is in front of him, not behind him where these hang
+    Below,          // the left grip is not over the shoulder (kBowAbove): not the bow's
     Empty,          // at the quiver, but none of the arrows the bow is set to are left
     NotHovered,     // grab_system.txt: the grab system hovers another thing (or nothing yet)
 };
@@ -300,7 +321,7 @@ enum class Refusal {
 inline bool MeantElsewhere(Refusal why) {
     return why == Refusal::ScabbardFirst || why == Refusal::HiltFirst ||
            why == Refusal::InFront || why == Refusal::GourdFirst ||
-           why == Refusal::SwordOutNear || why == Refusal::NotHovered;
+           why == Refusal::SwordOutNear || why == Refusal::NotHovered || why == Refusal::Below;
 }
 
 inline const char* RefusalName(Refusal why) {
@@ -308,6 +329,7 @@ inline const char* RefusalName(Refusal why) {
         case Refusal::None: return "none";
         case Refusal::HiltFirst: return "the hand is at the sword's hilt: the sword goes first";
         case Refusal::InFront: return "the hand is in front of him, not reaching behind";
+        case Refusal::Below: return "the hand is not up over the left shoulder (the bow is taken there)";
         case Refusal::NotKnown: return "the places are not measured (no pose lately)";
         case Refusal::HandLost: return "the hand is not tracked";
         case Refusal::OutOfReach: return "out of reach";
@@ -342,6 +364,9 @@ inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Confi
     }
     if (!left && r.hiltFirst) {
         return Refusal::HiltFirst;
+    }
+    if (left && r.bowBelow) {
+        return Refusal::Below;
     }
     if (left ? r.bowInFront : r.quiverInFront) {
         return Refusal::InFront;
