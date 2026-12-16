@@ -565,14 +565,51 @@ game side is CameraProbe.cpp: `OnArrowLaunch` and `MakeMultiNock` queue each arr
   target ...`, `... let go after ...`, `... ended after ... HIT/MISSED ...` (judged from the game's
   hit place), and every 10 s while arrows flew, `bow: arrow aim: the last 10 s: ...`.
 
+## Worn on a forearm: it rides the sleeve (fix/forearm-kunai-twist, 2026-12-16)
+
+The owner (headset): "When I mentioned the kunai math I meant for when it rotates around my wrist
+BEFORE I pick it up - I have to guess where it's going to go." The wrist anchor (the kunai and the
+darts on the left forearm, the map scroll on the right, a shield slung on the left forearm) took
+its roll from the back of the hand, the controller's whole roll. The skin and the sleeve follow
+the forearm's skinned joints (505, 508, 509, 510; `ForearmTwist.h`), which turn by only their
+share of it (10% at the elbow, then 25/50/75% of the rest), so at the kunai's middle the arm
+turned by about two thirds of the hand's roll and the kunai slid round it by the other third
+(bout 360: a left twist of -79 deg as the right hand took it; -179 for minutes in bout 362: 25
+to 60 deg, 3 to 7 cm, off the skin).
+
+Now the anchor's up is the forearm's own top from the posed skeleton: the back (left -Y, right
++Y) of the two skinned joints around the worn things' middle, 9 cm up from the wrist, blended by
+place (`forearmtwist::WornBack`), kept with the posed elbow each image (`PosedArm`). The reach,
+the grab's segment, the multi-hold's source and the meshes all use that frame; the throw is the
+hand's, as before. Without a posed arm it falls back to the back of the hand.
+
+**Always in view** (bout 363, the owner: "Always stays behind the forearm"). With the left hand
+turned palm up (the log's twist -98 as the right hand hovered it) the skin's top, and the kunai
+with it, faced down and away; the frames show the fan of kunai sticking out from under both edges
+of the arm, and the game's depth rightly hid the rest behind it. So the kunai rides the skin only
+within 45 deg of the eye's side of the forearm (round its line); past that it slides along the
+skin to stay at that edge (`torsogadgets::FaceTheEye`, the gadgets' own body only: the eye from
+the view in his model space). It is never behind its own arm, so the game's depth test is left as
+it is: the other hand, its fingers and the world in front still hide it.
+
+- **Log**, once a second while the kunai is worn: `kunai roll: worn on the left forearm at A deg
+  round from the elbow's joint, the skin under it ... S, the hand H (the twist's total T); the
+  kunai D deg off the skin ... (it rides the skin); slid X deg to stay on the eye's side`. D stays
+  about 0; H moves by the whole roll; `SLID` when it was kept in view.
+- **Tests**: `forearm_twist_selftest` section 5 (the hand rolled -90..+90: the kunai within 1
+  deg of its spot on the skin, turning the twist joints' way by less than the hand; the old
+  anchor drifted over 20 deg), section 7 (the forearm's top all the way round: the kunai within
+  45 deg of the eye's side, unmoved inside it, as far up the arm and 6.5 cm from its line),
+  `map_scroll_selftest` (the scroll rides the sleeve).
+
 ## The map scroll (`map_scroll.txt`, 2026-12-09)
 
 The owner: "When we grab that scroll, the map opens up." Off with no file (the launcher's
 Hands tab, "Map scroll"); `game/MapScroll.h`, `tests/map_scroll_selftest.cpp`.
 
 - **`forearm`** (or an empty file): a rolled scroll lies on Jin's **right** forearm, the kunai's
-  place on the left forearm mirrored (6.5 cm from the forearm's line, rolling with the back of
-  the right hand), 5 cm further up the arm so its 14 cm lie along it. The **left** grip closed
+  place on the left forearm mirrored (6.5 cm from the forearm's line, rolling with the sleeve: see
+  "Worn on a forearm" below), 5 cm further up the arm so its 14 cm lie along it. The **left** grip closed
   on it (within 10 cm of it anywhere along it, nearer it than any gadget, the left hand not
   holding the scabbard, the bow or a gadget) takes it: a firm pulse and the pad's BACK (the
   game's map, `input::PressBack`), unless a game screen is up already. While held it is drawn in

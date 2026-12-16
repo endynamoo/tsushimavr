@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "game/ForearmTwist.h"
+#include "game/TorsoGadgets.h"
 
 using namespace tsv;
 using namespace tsv::forearmtwist;
@@ -309,6 +310,207 @@ int main() {
         Check("finite", finite);
         Check("bad side refused", !Apply(first.data(), kCount, 2, Settings{}, nullptr, 0, nullptr));
         Check("short skeleton refused", !Apply(first.data(), arm.last, side, Settings{}, nullptr, 0, nullptr));
+    }
+
+    // 5. fix/forearm-kunai-twist: a thing worn on the forearm (the kunai, TorsoGadgets.h kPlaces)
+    // rides the skin: with the hand rolled -90..+90 about the forearm, the kunai stays at one spot
+    // round the forearm's skin at its place (the forearm joints' share there, interpolated from
+    // the split), and turns the same way as the twist joints, by less than the hand. The old anchor
+    // (the back of the hand) drifted by a third of the hand's roll.
+    for (int side = 0; side < 2; ++side) {
+        namespace tg = torsogadgets;
+        const nativearms::ArmJoints& arm = nativearms::kArms[side];
+        const float sign = side == 0 ? 1.0f : -1.0f;
+        const float out = side == 0 ? 1.0f : -1.0f;
+        const nativearms::ElbowGuide guide = {{-0.30f, 0.70f * out, -0.65f},
+                                              {0.0f, out, 1.0f},
+                                              {0.0f, 0.0f, 1.0f}};
+        nativearms::HandTarget target{};
+        const float* shoulder = rest.data() + arm.upper * 16 + 12;
+        for (int i = 0; i < 3; ++i) {
+            target.wrist[i] = shoulder[i];
+        }
+        target.wrist[0] += 25.0f;
+        target.wrist[2] -= 25.0f;
+        target.fingers[0] = 1.0f;
+        target.thumb[1] = 1.0f;
+        std::vector<float> first = rest;
+        nativearms::PoseArm(first.data(), kCount, side, target, guide);
+        const float* f0 = At(first, arm.forearm);
+        float axis[3];
+        for (int i = 0; i < 3; ++i) {
+            axis[i] = first[arm.hand * 16 + 12 + i] - f0[12 + i];
+        }
+        nativearms::Normalize(axis);
+        float neutralFingers[3], neutralThumb[3];
+        for (int i = 0; i < 3; ++i) {
+            neutralFingers[i] = sign * f0[i];
+            neutralThumb[i] = -sign * f0[8 + i];
+        }
+        const tg::Place& kunai = tg::kPlaces[static_cast<int>(tg::Item::Kunai)];
+        float baseNew = NAN, baseOld = NAN, startNew = NAN;
+        float driftNew = 0.0f, driftOld = 0.0f, worstTop = 0.0f;
+        bool known = true, sameSign = true, lessThanHand = true, upIsTop = true;
+        for (int n = -1; n <= 36; ++n) {
+            const int deg = n < 0 ? 0 : -90 + 5 * n;  // the neutral hand first, then -90..+90
+            const float angle = static_cast<float>(deg) * kDeg;
+            RollVector(neutralFingers, axis, std::cos(angle), std::sin(angle), target.fingers);
+            RollVector(neutralThumb, axis, std::cos(angle), std::sin(angle), target.thumb);
+            std::vector<float> posed = rest;
+            if (!nativearms::PoseArm(posed.data(), kCount, side, target, guide)) {
+                known = false;
+                continue;
+            }
+            const std::vector<float> solved = posed;
+            Split split;
+            if (!Apply(posed.data(), kCount, side, Settings{}, nullptr, 0, &split)) {
+                known = false;
+                continue;
+            }
+            const float* hand = At(posed, arm.hand);
+            const float* fore = At(posed, arm.forearm);
+            float line[3];
+            for (int i = 0; i < 3; ++i) {
+                line[i] = hand[12 + i] - fore[12 + i];
+            }
+            const float length = std::sqrt(nativearms::Dot(line, line));
+            nativearms::Normalize(line);
+            float top[3];
+            known = known && WornBack(posed.data(), kCount, side, kWornFromWristCm, top);
+            // The skin's roll at the kunai's place from the solved forearm bone: the split's
+            // shares at the skinned joints (0 the elbow's, 25/50/75% the chain, 1 the hand),
+            // interpolated to its place.
+            const float a = 1.0f - kWornFromWristCm / length;
+            const float at[5] = {0.0f, kAlong[0], kAlong[1], kAlong[2], 1.0f};
+            const float share[5] = {split.upper, split.chain[0], split.chain[1], split.chain[2],
+                                    split.total};
+            int k = 0;
+            while (k < 3 && a > at[k + 1]) ++k;
+            const float t = (a - at[k]) / (at[k + 1] - at[k]);
+            const float skin = share[k] + (share[k + 1] - share[k]) * t;
+            float solvedBack[3];
+            BackOf(solved.data() + arm.forearm * 16, side, solvedBack);
+            // The skin's own top as WornBack read it: at its share.
+            worstTop = std::fmax(worstTop,
+                                 std::fabs(Wrap(RollBetween(solvedBack, top, line) - skin)));
+            tg::Body body;
+            body.wristKnown = body.elbowKnown = body.wristUpKnown = true;
+            for (int i = 0; i < 3; ++i) {
+                body.wrist[i] = hand[12 + i];
+                body.elbow[i] = fore[12 + i];
+                body.wristForward[i] = sign * hand[i];
+            }
+            BackOf(hand, side, body.wristUp);
+            const auto roll = [&](const tg::Body& b) {
+                float p[3], r[3];
+                if (!tg::PlacePoint(b, kunai, p)) return NAN;
+                for (int i = 0; i < 3; ++i) r[i] = p[i] - fore[12 + i];
+                return RollBetween(solvedBack, r, line);
+            };
+            const float old = roll(body);  // the back of the hand
+            body.forearmTopKnown = true;
+            std::memcpy(body.forearmTop, top, sizeof(top));
+            const float now = roll(body);  // the skin's top
+            tg::Frame frame;
+            upIsTop = upIsTop && tg::AnchorFrame(body, tg::Anchor::Wrist, &frame) &&
+                      std::fabs(RollBetween(top, frame.up, line)) < 0.5f * kDeg;
+            if (!std::isfinite(baseNew)) {
+                baseNew = Wrap(now - skin);
+                baseOld = Wrap(old - skin);
+            }
+            if (n < 0) startNew = now;
+            driftNew = std::fmax(driftNew, std::fabs(Wrap(now - skin - baseNew)));
+            driftOld = std::fmax(driftOld, std::fabs(Wrap(old - skin - baseOld)));
+            if (deg != 0 && std::isfinite(startNew)) {
+                const float moved = Wrap(now - startNew);
+                sameSign = sameSign && (moved > 0.0f) == (split.chain[2] > 0.0f) &&
+                           (moved > 0.0f) == (deg > 0);
+                lessThanHand = lessThanHand && std::fabs(moved) < std::fabs(split.total);
+            }
+        }
+        Check("worn: skin known", known);
+        Check("worn: WornBack is the skin's share", worstTop < 1.0f * kDeg, worstTop / kDeg);
+        Check("worn: the anchor's up is the skin's top", upIsTop);
+        Check("worn: kunai keeps its spot on the skin, wrist +-90", driftNew < 1.0f * kDeg,
+              driftNew / kDeg);
+        Check("worn: the hand's back drifted (the old anchor)", driftOld > 20.0f * kDeg,
+              driftOld / kDeg);
+        Check("worn: kunai turns the twist joints' way", sameSign);
+        Check("worn: kunai turns less than the hand", lessThanHand);
+        // Off the skeleton: nothing.
+        float none[3];
+        Check("worn: short skeleton refused", !WornBack(rest.data(), arm.last, side, 9.0f, none));
+        Check("worn: bad side refused", !WornBack(rest.data(), kCount, 2, 9.0f, none));
+    }
+
+    // 6. RollBetween: signed about the axis, right-handed.
+    {
+        const float x[3] = {1.0f, 0.0f, 0.0f}, y[3] = {0.0f, 1.0f, 0.0f}, z[3] = {0.0f, 0.0f, 1.0f};
+        Check("roll x to y about z is +90", std::fabs(RollBetween(x, y, z) - 0.5f * kPi) < 1.0e-5f);
+        Check("roll y to x about z is -90", std::fabs(RollBetween(y, x, z) + 0.5f * kPi) < 1.0e-5f);
+        Check("roll along the axis is 0", RollBetween(z, x, z) == 0.0f);
+    }
+
+    // 7. FaceTheEye (bout 363, "always stays behind the forearm"): the kunai worn on the forearm
+    // stays within 45 deg of the eye's side of it, round its line; within that it rides the skin.
+    {
+        namespace tg = torsogadgets;
+        const tg::Place& kunai = tg::kPlaces[static_cast<int>(tg::Item::Kunai)];
+        const float eye[3] = {-10.0f, -15.0f, 45.0f};  // above and toward his middle
+        float worst = 0.0f, worstSquare = 0.0f, worstKept = 0.0f;
+        bool slidSome = false, keptSome = false;
+        for (int deg = -180; deg < 180; deg += 5) {
+            tg::Body body;
+            body.wristKnown = body.elbowKnown = body.forearmTopKnown = true;
+            body.wrist[0] = 24.0f;  // the forearm along +X, elbow at the origin
+            const float a = static_cast<float>(deg) * kDeg;
+            body.forearmTop[1] = std::sin(a);
+            body.forearmTop[2] = std::cos(a);
+            float free[3], held[3];
+            tg::PlacePoint(body, kunai, free);
+            body.eyeKnown = true;
+            std::memcpy(body.eye, eye, sizeof(eye));
+            tg::PlacePoint(body, kunai, held);
+            tg::Frame frame;
+            tg::AnchorFrame(body, tg::Anchor::Wrist, &frame);
+            // The kunai's way out from the line and the eye's, across it.
+            const float line[3] = {1.0f, 0.0f, 0.0f};
+            const float out[3] = {0.0f, held[1], held[2]};
+            const float toEye[3] = {0.0f, eye[1], eye[2] - body.wrist[2]};
+            const float apart = std::fabs(RollBetween(toEye, out, line));
+            worst = std::fmax(worst, apart);
+            worstSquare = std::fmax(worstSquare,
+                                    std::fabs(nativearms::Dot(frame.up, frame.left)) +
+                                        std::fabs(nativearms::Dot(frame.up, frame.forward)) +
+                                        std::fabs(std::sqrt(nativearms::Dot(frame.up, frame.up)) - 1.0f));
+            const float freeOut[3] = {0.0f, free[1], free[2]};
+            const float freeApart = std::fabs(RollBetween(toEye, freeOut, line));
+            const float moved = std::hypot(held[0] - free[0], held[1] - free[1], held[2] - free[2]);
+            if (freeApart < 44.0f * kDeg) {
+                keptSome = true;
+                worstKept = std::fmax(worstKept, moved);
+            } else if (freeApart > 46.0f * kDeg) {
+                slidSome = slidSome || moved > 0.5f;
+            }
+            // Its distance from the line is kept (it slides along the skin).
+            Check("face the eye: still 6.5 cm from the line",
+                  std::fabs(std::hypot(held[1], held[2]) - 6.5f) < 0.05f, std::hypot(held[1], held[2]));
+            Check("face the eye: as far up the arm", std::fabs(held[0] - free[0]) < 1.0e-3f, held[0]);
+        }
+        Check("face the eye: always within 45 deg of the eye's side", worst < 45.5f * kDeg, worst / kDeg);
+        Check("face the eye: within it, it rides the skin", keptSome && worstKept < 1.0e-3f, worstKept);
+        Check("face the eye: past it, it slides", slidSome);
+        Check("face the eye: the frame stays square", worstSquare < 1.0e-4f, worstSquare);
+        // No eye: as on the skin (section 5's test is without one).
+        tg::Frame plain;
+        plain.forward[0] = 1.0f;
+        const float behind[3] = {0.0f, 0.0f, -50.0f};  // below the arm: the kunai on top slides down
+        tg::Frame turned = plain;
+        const float turn = tg::FaceTheEye(behind, &turned);
+        Check("face the eye: an eye below turns it", std::fabs(turn) > 90.0f * kDeg, turn / kDeg);
+        const float within[3] = {0.0f, 0.5f * 50.0f, 0.866f * 50.0f};  // along the kunai's way out
+        tg::Frame same = plain;
+        Check("face the eye: an eye along it turns nothing", tg::FaceTheEye(within, &same) == 0.0f);
     }
 
     std::printf("forearm_twist_selftest: %d checks, %d failures\n", g_checks, g_failures);

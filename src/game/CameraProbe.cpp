@@ -1649,6 +1649,11 @@ void KeepLeftElbow(const float elbow[3]) {
 // for the occluders that hide a gadget mesh behind his arm (gadgetmesh::kOccluderTube).
 struct PosedArm {
     float shoulder[3] = {}, elbow[3] = {}, wrist[3] = {}, fingers[3] = {1.0f, 0.0f, 0.0f};
+    // fix/forearm-kunai-twist: the forearm's own top where things are worn on it (ForearmTwist.h
+    // WornBack), and for the log the back of the hand and of the elbow's joint (505/553), all as
+    // posed. `top` only when topKnown.
+    bool topKnown = false;
+    float top[3] = {0.0f, 0.0f, 1.0f}, handBack[3] = {}, elbowBack[3] = {};
     uint64_t tick = 0;
 };
 PosedArm g_posedArm[2];  // under g_leftElbowMutex
@@ -1660,13 +1665,18 @@ autocal::Chase g_chase;
 uint64_t g_chaseTick = 0;
 
 void KeepArm(int side, const float shoulder[3], const float elbow[3], const float wrist[3],
-             const float fingers[3]) {
+             const float fingers[3], bool topKnown, const float top[3], const float handBack[3],
+             const float elbowBack[3]) {
     std::lock_guard lock(g_leftElbowMutex);
     PosedArm& a = g_posedArm[side];
     std::memcpy(a.shoulder, shoulder, sizeof(a.shoulder));
     std::memcpy(a.elbow, elbow, sizeof(a.elbow));
     std::memcpy(a.wrist, wrist, sizeof(a.wrist));
     std::memcpy(a.fingers, fingers, sizeof(a.fingers));
+    a.topKnown = topKnown;
+    std::memcpy(a.top, top, sizeof(a.top));
+    std::memcpy(a.handBack, handBack, sizeof(a.handBack));
+    std::memcpy(a.elbowBack, elbowBack, sizeof(a.elbowBack));
     a.tick = GetTickCount64();
 }
 
@@ -1674,6 +1684,8 @@ bool PoseArmSafely(float* joints, uint32_t count, int side,
                    const nativearms::HandTarget& target,
                    const nativearms::ElbowGuide& guide, float wrist[3], float* lift) {
     float elbow[3], shoulder[3];
+    float top[3] = {0.0f, 0.0f, 1.0f}, handBack[3] = {}, elbowBack[3] = {};
+    bool topKnown = false;
     __try {
         if (!nativearms::PoseArm(joints, count, side, target, guide, lift)) {
             return false;
@@ -1702,13 +1714,18 @@ bool PoseArmSafely(float* joints, uint32_t count, int side,
             elbow[i] = fore[12 + i];
             shoulder[i] = upper[12 + i];
         }
+        // fix/forearm-kunai-twist: the skin's top where things are worn on this forearm, as the
+        // twist (or the game's animation) left its joints: their anchor (torsogadgets::Body).
+        topKnown = forearmtwist::WornBack(joints, count, side, forearmtwist::kWornFromWristCm, top);
+        forearmtwist::BackOf(hand, side, handBack);
+        forearmtwist::BackOf(fore, side, elbowBack);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
     if (side == 0) {
         KeepLeftElbow(elbow);
     }
-    KeepArm(side, shoulder, elbow, wrist, target.fingers);
+    KeepArm(side, shoulder, elbow, wrist, target.fingers, topKnown, top, handBack, elbowBack);
     return true;
 }
 
@@ -5489,7 +5506,7 @@ struct LateArm {
 
 torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
                                const float* leftHand, bool leftTracked,
-                               const float* elbow = nullptr);
+                               const float* elbow = nullptr, const float* forearmTop = nullptr);
 void MeasureBowReach(const float root[16], const float wrists[2][3],
                      const float gripsAt[2][3], const bool valid[2],
                      const torsogadgets::Body& body, const float eye[3],
@@ -5499,7 +5516,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
                     const nativearms::HandTarget hands[2], const bool handsTracked[2],
-                    const float* elbow, const float* neck);
+                    const float* elbow, const float* neck,
+                    const float* forearmTop = nullptr);
 // gear.txt (GearGame.h): Legends gear's drops, pickups, body slots and satchel, each image.
 // `eye`, `look`, `lookUp`: the player's eye and the view's forward and up, his model space (a
 // piece dropped from the VR menu appears in front of the view, GearDrop.h); null: not known.
@@ -12230,15 +12248,23 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         // are posed after this), so the forearm's things lie along it.
         float elbowAt[3];
         bool elbowRead = false;
+        // fix/forearm-kunai-twist: and the left forearm's own top as posed with it (PosedArm).
+        float topAt[3] = {0.0f, 0.0f, 1.0f};
+        bool topRead = false;
         {
             std::lock_guard lock(g_leftElbowMutex);
             elbowRead = g_leftElbowTick != 0 && GetTickCount64() - g_leftElbowTick < 200;
             std::memcpy(elbowAt, g_leftElbow, sizeof(elbowAt));
+            const PosedArm& left = g_posedArm[0];
+            topRead = left.topKnown && left.tick != 0 && GetTickCount64() - left.tick < 200;
+            std::memcpy(topAt, left.top, sizeof(topAt));
         }
         elbowRead = elbowRead && std::isfinite(elbowAt[0]) && std::isfinite(elbowAt[1]) &&
                     std::isfinite(elbowAt[2]);
         const float* elbow = elbowRead ? elbowAt : nullptr;
-        const torsogadgets::Body body = BodyAnchors(chest, torso, leftHand, tracked[0], elbow);
+        const float* forearmTop = elbowRead && topRead ? topAt : nullptr;
+        const torsogadgets::Body body =
+            BodyAnchors(chest, torso, leftHand, tracked[0], elbow, forearmTop);
         MeasureBowReach(world, wrists, gripsAt, frame.valid, body, eye, draw);  // vr_bow.txt, the grips
         // His neck base (joint 12) for the collar's cap (collar.txt, CollarCap.h).
         float neckJoint[16]{};
@@ -12250,7 +12276,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         MeasureBeltBody(joints, chest, torso);  // back-slot: the belt's gadgets on the armour
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
                        world, targets, tracked, elbow,
-                       neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
+                       neckRead ? neckJoint + 12 : nullptr, forearmTop);  // torso_gadgets.txt
         {
             // The view's forward and up, his model space: a VR menu drop appears in front of it.
             float look[3], lookUp[3];
@@ -18189,11 +18215,19 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
 // (`leftHand` like joint 513, or null: no wrist anchor). The gadgets, the bow's spot and the
 // quivers' spots all use it, so they follow his body together.
 torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
-                               const float* leftHand, bool leftTracked, const float* elbow) {
+                               const float* leftHand, bool leftTracked, const float* elbow,
+                               const float* forearmTop) {
     torsogadgets::Body body;
     if (elbow && leftHand && leftTracked) {
         body.elbowKnown = true;
         std::memcpy(body.elbow, elbow, sizeof(body.elbow));
+        // fix/forearm-kunai-twist: the left forearm's own top as posed with that elbow (PosedArm
+        // top): the wrist anchor rolls with the skin, not with the whole hand.
+        if (forearmTop && std::isfinite(forearmTop[0]) && std::isfinite(forearmTop[1]) &&
+            std::isfinite(forearmTop[2])) {
+            body.forearmTopKnown = true;
+            std::memcpy(body.forearmTop, forearmTop, sizeof(body.forearmTop));
+        }
     }
     for (int i = 0; i < 3; ++i) {
         body.chest[i] = joints[nativespine::kChest * 16 + 12 + i];
@@ -21702,7 +21736,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
                     const nativearms::HandTarget hands[2], const bool handsTracked[2],
-                    const float* elbow, const float* neck) {
+                    const float* elbow, const float* neck, const float* forearmTop) {
     namespace tg = torsogadgets;
     LightDropped(grips, valid, world);
     const tg::Config config = xr::GadgetConfig();
@@ -21719,7 +21753,13 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         g_gadgetPlacedCount = 0;
         return;
     }
-    const tg::Body body = BodyAnchors(joints, torso, leftHand, leftTracked, elbow);
+    tg::Body body = BodyAnchors(joints, torso, leftHand, leftTracked, elbow, forearmTop);
+    // fix/forearm-kunai-twist (bout 363, "always stays behind the forearm"): the kunai on the left
+    // forearm stays on the side of it the eye sees (TorsoGadgets.h FaceTheEye).
+    if (eye && std::isfinite(eye[0]) && std::isfinite(eye[1]) && std::isfinite(eye[2])) {
+        body.eyeKnown = true;
+        std::memcpy(body.eye, eye, sizeof(body.eye));
+    }
     // Bout 110 (the owner: "record where I want to grab it"): where each RG press is, around
     // the left forearm, to put the kunai there. Along it from the wrist to the elbow, how far
     // off its line, and how far round it: from its top (his up) and from the back of the hand.
@@ -21972,6 +22012,56 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
         }
     }
+    // fix/forearm-kunai-twist: once a second while the kunai is worn on the left forearm, its roll
+    // round the forearm against the hand's and the skin's (the forearm joints' at its place), all
+    // from the elbow's joint (505) as posed, + by the right hand about the elbow-to-wrist line.
+    // The kunai's should be the skin's (it rides the sleeve), not the hand's.
+    {
+        static uint64_t rollSaid = 0;
+        const uint64_t now = GetTickCount64();
+        int k = -1;
+        for (int i = 0; i < tg::kItems; ++i) {
+            if (tg::kPlaces[i].item == tg::Item::Kunai) k = i;
+        }
+        tg::Frame wristFrame;  // as on the skin, before FaceTheEye
+        tg::Body onSkin = body;
+        onSkin.eyeKnown = false;
+        if (k >= 0 && placed[k] && xr::GadgetHeld(1) != tg::Item::Kunai && now - rollSaid >= 1000 &&
+            body.elbowKnown && tg::AnchorFrame(onSkin, tg::Anchor::Wrist, &wristFrame)) {
+            PosedArm left;
+            {
+                std::lock_guard lock(g_leftElbowMutex);
+                left = g_posedArm[0];
+            }
+            if (left.tick != 0 && now - left.tick < 200) {
+                rollSaid = now;
+                constexpr float kToDeg = 57.2957795f;
+                const float hand = forearmtwist::RollBetween(left.elbowBack, left.handBack,
+                                                             wristFrame.forward) * kToDeg;
+                const float skin = left.topKnown ? forearmtwist::RollBetween(
+                                                       left.elbowBack, left.top, wristFrame.forward) *
+                                                       kToDeg
+                                                 : NAN;
+                const float kunai = forearmtwist::RollBetween(left.elbowBack, wristFrame.up,
+                                                              wristFrame.forward) *
+                                    kToDeg;
+                const float off = std::isfinite(skin) ? std::remainder(kunai - skin, 360.0f) : NAN;
+                tg::Frame seen = wristFrame;
+                const float slid =
+                    body.eyeKnown ? tg::FaceTheEye(body.eye, &seen) * kToDeg : 0.0f;
+                Log("kunai roll: worn on the left forearm at %.0f deg round from the elbow's joint, "
+                    "the skin under it (the forearm joints %.0f cm up from the wrist) %.0f, the hand "
+                    "%.0f (the twist's total %.0f); the kunai %.0f deg off the skin, %.1f cm round "
+                    "its 6.5 cm (%s); %s %.0f deg to stay on the eye's side",
+                    kunai, forearmtwist::kWornFromWristCm, skin, hand,
+                    g_twistSplit[0][0].load(std::memory_order_relaxed), off,
+                    std::isfinite(off) ? std::fabs(off) * 0.0174532925f * 6.5f : NAN,
+                    body.forearmTopKnown ? "it rides the skin"
+                                         : "the skin not known: on the back of the hand",
+                    slid != 0.0f ? "SLID" : "slid", slid);
+            }
+        }
+    }
     for (int side = 0; side < 2; ++side) {
         // Bout 24: "in the sword's reach" (the hilt, the scabbard) refused every take of the
         // gourd. Only a hand that holds the scabbard or the handle is the sword's now; within
@@ -22147,7 +22237,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         const uint64_t tick = GetTickCount64();
         if (handsTracked[1] && arm.tick != 0 && tick - arm.tick <= 200) {
             const tg::Body right = mapscroll::RightForearm(arm.wrist, arm.elbow, true,
-                                                           hands[1].fingers, hands[1].thumb);
+                                                           hands[1].fingers, hands[1].thumb,
+                                                           arm.topKnown ? arm.top : nullptr);
             scrollPlaced = mapscroll::WornPose(right, &scrollPose);
         }
         float gadgetCm = -1.0f;
