@@ -47,8 +47,11 @@
 //                                horizon and following gently (own), or in the HUD's bottom row
 //   subtitle_pitch <deg>         -40..0, how far under the horizon (-15)
 //   subtitle_turn <deg>          5..90, the subtitles' dead zone (20)
-//   prompts vr | game            R11: where the mod shows the game's prompt line in a fight (low
-//                                health, downed), its own words for VR instead of pad glyphs
+//   prompts game | vr            R11: the game's prompt line in a fight (low health, downed) as the
+//                                game draws it, on the HUD (game, the default since the owner,
+//                                2026-12-16: "drive everything back through the new VR UI"), or the
+//                                mod's own VR words on the banners' strip instead (vr). The strip
+//                                stays for the mod's own events.
 //   hud_layout single | parts    the game's HUD on ONE flat quad in front of the player, sized
 //                                from the headset (single, the default; xr/HudSingle.h; the owner,
 //                                2026-12-16), or on the curved parts as before (parts: a fallback
@@ -59,6 +62,11 @@
 //   hud_height_deg <deg>         0 or 20..110, its height instead (hud_width_deg wins when both)
 //   hud_tilt <deg>               -45..20, the single quad's middle under (-) the horizon (-3;
 //                                docs/VR-UI-SINGLE-QUAD.md: on the horizon, at most -5)
+//   hud_head_follow <0..1>       the single quad's yaw leans this share of the head's turn away
+//                                from its body-follow anchor (0.35; the owner, 2026-12-16: "it can
+//                                follow the head a little bit"), smoothed, yaw only, at most
+//   hud_head_max <deg>           0..60 degrees off the anchor (25)
+//   hud_head_follow_fight <0..1> the share in a fight (0.15: steadier)
 //   hud_linger <s>               0..10, the single quad keeps the game's HUD this long after the game
 //                                fades it out, the last 0.6 s fading (2.5; 0: as the game does)
 //   hud_compose auto | whole     the single quad leaves out the rows where the game never drew UI
@@ -104,7 +112,7 @@ struct Settings {
     bool subtitlesOwn = true;      // R10
     float subtitlePitch = -15.0f;  // degrees
     float subtitleTurn = 20.0f;    // degrees
-    bool vrPrompts = true;         // R11
+    bool vrPrompts = false;        // R11: prompts vr (the default is game)
     // The single quad (xr/HudSingle.h; the owner, 2026-12-16).
     bool hudSingle = true;         // hud_layout single | parts
     float hudDistance = 1.4f;      // m
@@ -113,6 +121,9 @@ struct Settings {
     float hudTilt = -3.0f;         // degrees, the quad's middle from the horizon
     bool hudComposeAuto = true;    // hud_compose auto | whole
     float hudLinger = 2.5f;        // s, hud_linger
+    float hudHeadFollow = 0.35f;      // hud_head_follow
+    float hudHeadFollowFight = 0.15f; // hud_head_follow_fight
+    float hudHeadMax = 25.0f;         // hud_head_max, degrees
     float hudGaps[2] = {0.0f, 0.0f};  // hud_gaps (top < bottom when set)
     float hudSrc[4] = {0.0f, 0.0f, 1.0f, 1.0f};  // u0 v0 u1 v1 of the game's UI image
     bool droppedWrist = false;     // R7's words were there (dropped; ignored)
@@ -201,6 +212,12 @@ inline Settings Parse(bool there, const std::string& text) {
             s.understood &= choice("vr", "game", &s.vrPrompts);
         } else if (word == "hud_layout") {
             s.understood &= choice("single", "parts", &s.hudSingle);
+        } else if (word == "hud_head_follow") {
+            s.understood &= number(0.0f, 1.0f, &s.hudHeadFollow);
+        } else if (word == "hud_head_follow_fight") {
+            s.understood &= number(0.0f, 1.0f, &s.hudHeadFollowFight);
+        } else if (word == "hud_head_max") {
+            s.understood &= number(0.0f, 60.0f, &s.hudHeadMax);
         } else if (word == "hud_linger") {
             s.understood &= number(0.0f, 10.0f, &s.hudLinger);
         } else if (word == "hud_compose") {
