@@ -1093,6 +1093,11 @@ void OnExecute(ID3D12CommandQueue* queue, UINT count, ID3D12CommandList* const* 
     }
 }
 
+void Note(uint64_t what, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
+    if (!g_enabled || !g_capturing.load(std::memory_order_relaxed)) return;
+    Put(kNote, nullptr, what, a1, a2, a3, a4);
+}
+
 void OnPresent() {
     if (!g_enabled) {
         return;

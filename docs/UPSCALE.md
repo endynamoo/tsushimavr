@@ -654,13 +654,33 @@ present, as native stereo's depth copy does, would read something else); and whe
 render (two masks, one per eye, would make the copy unnecessary). A wrong state before a copy can
 remove the device (a crash), so no copy was guessed. A luminance heuristic was not built either.
 
-**Next (one headset session, then build):** a probe word that logs, every 10 s and per eye, the
-mask's resource from the chain above (pointer, format, size, `k`, whether it changes between the
-two renders of a tick), with `draw_trace.txt` saved once while pairs run: the trace then shows the
-mask's barriers in each eye's lists (its state at present, any later writer = aliasing). With that,
-the copy goes where native stereo copies the main depth (FrameCapture's capture, `GameDepthCopy`
-with the measured state), the previous copy is kept per eye, and the made frame's patch takes the
-newer real image where the two masks differ (dilated, feathered), as `shadow_hold=mask`.
+**The probe (`mask_probe=1` in game_fg.txt, read-only, branch probe/shadow-mask).** Nothing is hooked
+until the word is first seen; then one mid hook at `+0x64FCFC` (right after the mask's UAV is made;
+the bytes at `+0x64FCCF`, the call's target `+0x7E0FE0` and the lookup `+0x501810` with its two
+globals are checked in memory first) walks the chain above with guarded reads only, never calling
+the resource. Each pass is counted for the left render, the right render (the second render of a
+pair tick) or "not a pair's". Every 10 s, per kind of render: `mask probe 10 s: left renders: N mask
+passes; resources 0x... xN[, ...]; format F, WxH, dimension D; per-frame copies yes|no (k 0: a, k 1:
+b; the other copy 0x...); failed: <step> n | none`, and `mask probe 10 s: pair ticks: the right
+render's mask the SAME resource as the left's in S, a DIFFERENT one in D`. At the word: `game fg:
+mask_probe=1 (...)` and once `mask probe: the sun's shadow mask pass (...) found and hooked`. While
+a draw trace captures (draw_trace.txt saved), each pass adds `NOTE shadow mask eye=left|right
+resource=0x... k=K counter=C` to the trace, in the trace's global order, so the barriers on that
+resource in the lists after it are that eye's. `shadow_mask_probe_selftest` covers the word, the
+walk and each step that fails, the 10 s numbers, and the places (made, and on the pinned exe with a
+byte changed at each).
+
+**Headset capture (one session, FG on or off, native stereo pairs running):**
+1. Add `mask_probe=1` to game_fg.txt (live). Play outside in sun for 30 s. Log: `game fg: mask_probe=1`,
+   `mask probe: ... found and hooked`, then `mask probe 10 s:` lines for left and right.
+2. While still outside in pairs, save `draw_trace.txt` once (touch it: the next 4 presents, 2 pairs,
+   are traced to `draw_trace_<n>.log` next to the DLL). Needs `draw_trace.txt` present at game start.
+3. Remove `mask_probe=1`. Hand over tsushimavr.log and the draw_trace log.
+From these: the mask's state at each eye's present and after its last reader, whether another
+resource is aliased onto it (barriers of type ALIASING, writes to it after the shadow filter), and
+whether each eye has its own copy (`k`, SAME/DIFFERENT). Then the copy goes where native stereo copies
+the main depth, the previous copy is kept per eye, and the made frame takes the newer real image
+where the two masks differ (dilated, feathered), as `shadow_hold=mask`.
 
 **Logs.** At each change: `game fg: shadow_hold=1|foot|0 (...)`, `game fg: overlay_hold=1|0
 (...)`. Every 10 s: `game fg: shadow hold 10 s: shadow_hold=...: made frames with his shadow's
