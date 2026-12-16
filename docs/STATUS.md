@@ -32,7 +32,7 @@ item are in [CHANGELOG.md](../CHANGELOG.md) under [Unreleased].
 | The title menu, passes 3 to 5: rows taken out, the cursor skip, Options in the corner, silent presses (PR #49) | Verified (bout 195) | [MAIN-MENU.md](MAIN-MENU.md) |
 | Bow aim help 43% more: cone 8.6 deg, turn up to 5.7 deg (PR #49) | Verified | CHANGELOG |
 | The quiver mesh on the grab spot, its arrows the count (`quiver_mesh.txt`) | Built | [RE-NOTES.md](RE-NOTES.md) "The quiver on Jin" |
-| The quiver at the right hip on foot, across the lower back in the saddle (clear of it); the bow taken over the left shoulder (back_slot.txt `quiver_*`) | Built; the saddle way headset-seen, the rest not tested | [RE-NOTES.md](RE-NOTES.md) "The quiver across the lower back" |
+| The quiver at the right hip on foot, across the lower back in the saddle (clear of it); the bow taken over the left shoulder (back_slot.txt `quiver_*`), and sitting there: its grip behind the left shoulder, slung diagonally, raised in the saddle (back_slot.txt `bow_*`) | Built; the saddle way headset-seen, the take over the shoulder headset-verified (14:00), the bow sitting there not tested | [RE-NOTES.md](RE-NOTES.md) "The quiver across the lower back" |
 | Downed is not dead (the game's life state); downed, no swings and the game has his body; on death the sword flies out | Built | CHANGELOG |
 | The HUD: no red cards from the hit flash, the bow's banners whole, the low-health and revive prompt line in a fight | Built | [FLOATING-UI.md](FLOATING-UI.md) |
 | Enemy defend: real hits count toward guarding (`enemy_defend.txt`) | First fix inert (bout 206); the second (the tag, the context-0 raise, the react-mode fallback) built | [ENEMY-DEFEND.md](ENEMY-DEFEND.md) |
