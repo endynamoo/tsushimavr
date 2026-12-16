@@ -817,9 +817,10 @@ inline float PulseAmount(int k, int pulses) {
 //      matrices, the head's copy at [B, B + L), L his joints less the root;
 //   2. fill (+0x59EFC8 / +0x59F352, before the copy): the first time, his rows as the worker wrote
 //      them are kept, made absolute (+ the camera); every frame the copy is written: each kept row
-//      moved by the flight (Fly below) and made relative to this frame's camera. The copy's size is
-//      raised to B + L;
-//   3. draw (+0xAADA10, the binder): a part of his head (a bit in the set) takes start + B.
+//      moved by the flight (Fly below) and made relative to this frame's camera, and uploaded on its
+//      own at offset B (the game's upload of [0, L) untouched: "Two fixes from the headset");
+//   3. draw (+0xAADA10, the binder): in a frame whose palette was made bigger, a part of his head (a
+//      bit in the set) takes start + B (the draws are recorded before the fill runs).
 // The body, the stump and every other part keep his palette as the game posed it: nothing stretches.
 // The head keeps its whole mesh as it was at the cut (the neck's ring included, as the game's own
 // head piece), turned and moved as one. Both eyes, every shadow and every pass draw the same.
@@ -904,6 +905,53 @@ inline bool Enlarge(int32_t total, int32_t joints, int32_t gearRows, int32_t* ou
     return true;
 }
 inline bool Enlarge(int32_t total, int32_t joints, int32_t* out) { return Enlarge(total, joints, 0, out); }
+
+// --- Two fixes from the headset (2026-12-16 10:19 session, bout 355) -------------------------------
+//
+// The owner: "Dismembering broken. Unmasked enemies' hair mangles the neck mesh up, and no head shown
+// as dismembered, nor stump." (and at 08:45, before the gear: "I don't see their head pops"). The log
+// said every head flew ("the flying head is drawn from its own palette", thousands of parts drawn);
+// the recording showed his head still on his shoulders and his hair a spiky sheet at the neck.
+//
+// 1. The draws came before the copy. +0x59F880 sizes and allocates his palette, hands him to the
+//    bone job and returns; the draw lists then record his draws (the binder) at once, while the bone
+//    job (the fill) runs on a worker thread. The draw hook took B only when this frame's rows were
+//    already the ones the copy went into, so the main view's draws (recorded first) were never
+//    moved: his head stayed drawn on his body (over the stump), and only later passes (shadows)
+//    flew. Now a draw takes the copy whenever his palette was made bigger for this frame
+//    (DrawTakesCopy: [binding+0x18] is the frame the size hook saw); the binder only records the
+//    start, and the fill writes the rows before the GPU reads them. A fill that cannot move the head
+//    writes the game's own rows there instead, so a moved draw never reads rows nobody wrote.
+// 2. The upload covered rows the GPU writes. The fill raised the game's upload (+0x5063C0(rows,
+//    bytes, buffer, offset 0): a deferred copy of the CPU rows into the palette's GPU buffer) from
+//    his L rows to B + L + G, so it also copied [L, B), the simulated records' sections, from CPU
+//    rows nobody writes: stale memory over the simulation's output. Every simulated piece on a
+//    flying-head body (an unmasked Mongol's hair: 18 parts, 39 rows) was drawn from garbage. Now the
+//    game's upload is left as it is ([0, L)), and the head's rows go up on their own
+//    (CopyUpload: [B, B + L + G) at offset B), never touching [L, B).
+inline bool DrawTakesCopy(uint32_t bindingFrame, uint32_t sizedFrame, int32_t base, int32_t joints) {
+    return sizedFrame != 0xFFFFFFFFu && bindingFrame == sizedFrame && joints > 0 && base >= joints;
+}
+
+// The head's own upload (bytes from the start of the rows, the same offset in the GPU buffer).
+struct Upload {
+    uint32_t offset = 0;
+    uint32_t bytes = 0;
+};
+inline bool CopyUpload(int32_t base, int32_t joints, int32_t gearRows, Upload* out) {
+    if (joints <= 0 || base < joints || gearRows < 0) return false;
+    const uint64_t offset = static_cast<uint64_t>(base) * kRowBytes;
+    const uint64_t bytes = static_cast<uint64_t>(joints + gearRows) * kRowBytes;
+    if (offset + bytes > 0x7FFFFFFFull) return false;
+    out->offset = static_cast<uint32_t>(offset);
+    out->bytes = static_cast<uint32_t>(bytes);
+    return true;
+}
+// Whether an upload [offset, offset + bytes) touches the simulated sections [L, B) (rows).
+inline bool TouchesSimulated(const Upload& u, int32_t joints, int32_t base) {
+    const uint64_t lo = static_cast<uint64_t>(joints) * kRowBytes, hi = static_cast<uint64_t>(base) * kRowBytes;
+    return lo < hi && u.offset < hi && static_cast<uint64_t>(u.offset) + u.bytes > lo;
+}
 
 // The head's parts, a bit each.
 struct PartSet {
@@ -1125,6 +1173,25 @@ inline size_t PatternSize(const char* pattern) {
         ++n;
     }
     return n;
+}
+
+// The game's upload +0x5063C0, as both workers call it right after their fill hooks: at the first's
+// hook + 9 (`call`), at the second's hook + 17 (`mov r8, [rax+8]; mov r8, [r8]; call`). Its RVA when
+// both calls are there and agree, else 0 (then nothing is hooked: `clean`).
+inline constexpr char kFillBUploadTail[] = "4C 8B 40 08 4D 8B 00 E8";
+inline constexpr uint32_t kFillAUploadAt = 9, kFillBUploadAt = 17;
+template <typename Fetch>
+inline uint32_t UploadTarget(Fetch&& fetch, uint32_t fillA, uint32_t fillB) {
+    if (!fillA || !fillB) return 0;
+    const uint8_t* a = fetch(fillA + kFillAUploadAt, 5);
+    const uint8_t* b = fetch(fillB + kFillBUploadAt, 12);
+    if (!a || a[0] != 0xE8 || !b || !PatternAt(b, kFillBUploadTail)) return 0;
+    int32_t ra = 0, rb = 0;
+    std::memcpy(&ra, a + 1, 4);
+    std::memcpy(&rb, b + 8, 4);
+    const uint32_t ta = fillA + kFillAUploadAt + 5 + static_cast<uint32_t>(ra);
+    const uint32_t tb = fillB + kFillBUploadAt + 12 + static_cast<uint32_t>(rb);
+    return ta == tb ? ta : 0;
 }
 
 // Each site's hooked instruction (an RVA), 0 when not found: at its place, else by `find` (the
