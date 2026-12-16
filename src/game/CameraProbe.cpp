@@ -12027,6 +12027,13 @@ void DriveBackSlot(const torsogadgets::Body& body, const float grips[2][3], cons
         if (!pressed || !full || !backslot::InZone(cfg, seen.cm[side])) {
             continue;
         }
+        if (xr::FocusGripHand() == side) {
+            // The focus grip (FocusGrip.h) took this press at the ear first: the hand is beside the
+            // head, not reaching back over the shoulder.
+            Log("back slot: the %s grip pressed at the slot (%.0f cm) but at the ear: the focus grip's, %s stays",
+                dualwield::SideName(side), seen.cm[side], slung.foreign.def.name);
+            continue;
+        }
         {
             // Nearest wins: a press nearer the bow or the quiver (within their reach) is theirs.
             const bowgrips::Config bg = xr::BowGripConfig();
@@ -29918,7 +29925,18 @@ void ControlThread() {
                 all << file.rdbuf();
                 text = all.str();
             }
-            xr::SetMapScrollMode(static_cast<int>(mapscroll::Parse(exists, text).mode));
+            const mapscroll::Settings scroll = mapscroll::Parse(exists, text);
+            xr::SetMapScrollMode(static_cast<int>(scroll.mode));
+            // The focus grip's words in the same file (FocusGrip.h): on with no file.
+            xr::SetFocusGrip(scroll.focusGrip, static_cast<int>(scroll.focusEnd));
+            static int saidUnknown = -1;
+            if (static_cast<int>(scroll.unknown) != saidUnknown) {
+                saidUnknown = static_cast<int>(scroll.unknown);
+                if (scroll.unknown) {
+                    Log("map scroll: map_scroll.txt has words not understood (forearm, quiver, off, "
+                        "focus_grip on|off, focus_end tap|release)");
+                }
+            }
         }
         // quiver_mesh.txt (QuiverMesh.h): the game's quiver where the right grip takes arrows,
         // its arrows as many as Jin has, and none left gives nothing. On with the file.

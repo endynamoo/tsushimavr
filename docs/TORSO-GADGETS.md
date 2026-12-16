@@ -611,10 +611,28 @@ Hands tab, "Map scroll"); `game/MapScroll.h`, `tests/map_scroll_selftest.cpp`.
   place on the left forearm mirrored (6.5 cm from the forearm's line, rolling with the sleeve: see
   "Worn on a forearm" below), 5 cm further up the arm so its 14 cm lie along it. The **left** grip closed
   on it (within 10 cm of it anywhere along it, nearer it than any gadget, the left hand not
-  holding the scabbard, the bow or a gadget) takes it: a firm pulse and the pad's BACK (the
-  game's map, `input::PressBack`), unless a game screen is up already. While held it is drawn in
-  the left fist and that grip is not LB. Letting go puts it back and presses B while a game
-  screen is still up (none when the player closed the map already).
+  holding the scabbard, the bow or a gadget) takes it: a firm pulse and the game's map, unless a
+  game screen is up already. While held it is drawn in the left fist and that grip is not LB (nor
+  in the game menu). Letting go puts it back and presses B while a game screen is still up (none
+  when the player closed the map already); let go before the menu came, B waits for it (1.5 s).
+- **The way to the map** (2026-12-16, `MapScroll.h` MapOpener; the VR menu's Map row asks the
+  same): START (the game menu), then LB every 0.35 s until the map's own screen (36 WorldMap) is
+  up, 8 at most (Map is the first tab, so LB reaches it from any tab). The pad's BACK was sent
+  before: the owner, 14:40 in the headset, "The map scroll on the right arm is actually focus
+  mode". The game's btnk table (`+0x1130200`, build v1053.9.1110.1020) has the pad's BACK, raw
+  bit 18 (the touch pad's press, the Xbox View), as btnk 21 `Focus` (the focused hearing) and btnk
+  88 `OpenPaintingMap` (keyboard only); in play the Focus takes it. While the tabs are walked the
+  VR inventory leaves the Gear tab alone. Log: `map:` lines (each step, with the time since START).
+- **The focus grip** (2026-12-16, `game/FocusGrip.h`; the owner: "a grip at either side of the
+  headset"): a free hand closing its grip at either ear (within 13 cm of it in the headset's own
+  frame; not on the face's middle line, not more than 4 cm behind the ear, not 10 cm under it or
+  9 over it) taps BACK, the game's focused hearing, with a soft tick; letting go taps it again
+  (`focus_end tap`; `focus_end release` only lets go). Not with that hand holding anything, not a
+  left grip with the sword out (its guard), not in a menu or a scene; a left grip the bow took (its
+  spot is at the left side of the head) is the bow's; the back slot leaves a grip the focus took.
+  The grip is kept from the game's LB and RB and from the gadgets while held. On with no file;
+  `focus_grip off` in `map_scroll.txt` turns it off. Log: `focus grip:` lines (each start, end,
+  refusal with its reason, every 10 s while held).
 - **`quiver`**: no scroll. The right hand at the quiver (the bow grips' quiver reach, behind the
   hip) with **only** the right thumb on its thumb rest for 0.3 s opens the map (again: B closes
   it). Any trigger, grip, A, B or stick click cancels the count and blocks it until the thumb is
@@ -625,4 +643,4 @@ Hands tab, "Map scroll"); `game/MapScroll.h`, `tests/map_scroll_selftest.cpp`.
 - **Needs** `torso_gadgets.txt` (the scroll is placed by the gadgets' pose step) and, for
   `quiver`, `vr_bow.txt` with its grips.
 - **Log:** `map scroll:` lines (the mode, the scroll's place once, each take, let-go and press,
-  and the game's screens up).
+  and the game's screens up), `map:` lines for the way to the map.

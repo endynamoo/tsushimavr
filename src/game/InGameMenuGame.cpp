@@ -17,6 +17,7 @@
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuPanel.h"
 #include "game/VrMainMenuPanel.h"
+#include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/VrUiFile.h"
 
@@ -558,8 +559,9 @@ XrOut XrUpdate(const XrIn& in) {
                 "it, its screen on the floating screen)");
             break;
         case Action::Map:
-            input::PressBack(input::PressWho::InGameMenu);
-            Log("vr menu (in game): Map: BACK sent once (the pad's touch pad: the game's map)");
+            // Not BACK: that is the game's Focus, the focused hearing (MapScroll.h "The game's map").
+            xr::AskGameMap("the VR menu's Map row");
+            Log("vr menu (in game): Map: the game's map asked (START, then LB to the game menu's Map tab)");
             break;
         case Action::Quit: {
             HWND window = GameWindow();

@@ -38,6 +38,11 @@ int ModalScreen();
 // tab, sent to our Equipment page). Any thread.
 int FocusScreen();
 
+// Whether the game's menu screen `id` (GameMenu.h ids; a menu screen or a card) is up now (shown and
+// active, or its menu active: GameMenu.h MenuScreenUp); read with MenuScreens. For the map's way
+// (MapScroll.h MapOpener: 36 WorldMap, the Map tab). False when not read. Any thread.
+bool ScreenUp(int id);
+
 // game_menu.txt in `dir` (the game folder), live. Control thread.
 void ReadSettings(const std::wstring& dir);
 

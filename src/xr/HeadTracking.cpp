@@ -132,6 +132,7 @@
 #include "game/OneHandSeal.h"
 #include "game/SignPose.h"
 #include "game/MapScroll.h"
+#include "game/FocusGrip.h"
 #include "game/GameMenuGame.h"
 #include "game/PromptStopGame.h"
 #include "game/JutsuGame.h"
@@ -502,6 +503,15 @@ std::atomic<float> g_mapScrollCm{-1.0f};
 std::atomic<float> g_mapScrollGadgetCm{-1.0f};
 std::atomic<uint64_t> g_mapScrollTick{0};
 std::atomic<bool> g_mapScrollHeld{false};
+// The way to the map (MapScroll.h MapOpener): asked by the VR menu's Map row (AskGameMap: the
+// asker's name, null none), walking now (MapOpening, for the inventory's Gear tab).
+std::atomic<const char*> g_mapAsk{nullptr};
+std::atomic<bool> g_mapOpening{false};
+// The focus grip (FocusGrip.h; map_scroll.txt focus_grip, focus_end): its words, and the hand
+// that holds the game's focus now (-1 none).
+std::atomic<bool> g_focusGripOn{true};
+std::atomic<int> g_focusEnd{static_cast<int>(mapscroll::FocusEnd::Tap)};
+std::atomic<int> g_focusHand{-1};
 // Gadgets on Jin's body (torso_gadgets.txt, TorsoGadgets.h).
 std::mutex g_gadgetMutex;
 torsogadgets::Config g_gadgetConfig;  // under g_gadgetMutex, as the two below
@@ -2303,6 +2313,63 @@ void PlayHorseCall(input::GamepadState* pad) {
     }
 }
 
+// The way to the game's map (MapScroll.h MapOpener): START, then LB to the game menu's Map tab.
+// Asked by the scroll's take, the thumb's rest at the quiver and the VR menu's Map row
+// (AskGameMap); one at a time, the latest ask winning. The input thread, every tick (whatever
+// map_scroll.txt says: the VR menu's Map row asks too).
+mapscroll::MapOpener g_mapOpener;
+bool g_mapOpened = false;  // the latest open was the scroll's or the rest's (its let-go closes it)
+
+int GameScreensUp() {
+    int count = 0;
+    return gamemenu::MenuScreens(&count) ? count : -1;
+}
+
+void BeginGameMap(const char* who, uint64_t now) {
+    g_mapOpener.Begin(now);
+    input::PressStart(input::PressWho::MapScroll);
+    Log("map: %s: START (the game menu), then LB to its Map tab until the map's screen (%d WorldMap) "
+        "is up, %d at most %llu ms apart (BACK is the game's Focus, the focused hearing: not the map)",
+        who, mapscroll::kWorldMapScreen, mapscroll::kMaxSteps,
+        static_cast<unsigned long long>(mapscroll::kStepMs));
+}
+
+void StepGameMap(uint64_t now) {
+    namespace ms = mapscroll;
+    if (const char* asked = g_mapAsk.exchange(nullptr, std::memory_order_acq_rel)) {
+        const int up = GameScreensUp();
+        if (up > 0) {
+            Log("map: %s: a game screen is up already (%d): nothing pressed", asked, up);
+        } else {
+            g_mapOpened = false;
+            BeginGameMap(asked, now);
+        }
+    }
+    if (!g_mapOpener.Busy()) {
+        g_mapOpening.store(false, std::memory_order_relaxed);
+        return;
+    }
+    ms::OpenerIn in;
+    in.now = now;
+    in.screensUp = GameScreensUp();
+    in.mapUp = in.screensUp > 0 && gamemenu::ScreenUp(ms::kWorldMapScreen);
+    const ms::OpenerOut out = g_mapOpener.Update(in);
+    if (out.pressLb) {
+        input::HoldLeftShoulder(120, input::PressWho::MapScroll);
+    }
+    if (out.pressB) {
+        input::PressB(input::PressWho::MapScroll);
+    }
+    if (out.event != ms::OpenerEvent::None) {
+        Log("map: %s (%llu ms after START, %d LB so far; the game's screens up: %d, -1 not read)%s",
+            ms::OpenerEventName(out.event), static_cast<unsigned long long>(out.ms), out.steps,
+            in.screensUp,
+            out.pressLb && input::NoGameBlock() ? " (no_katana.txt keeps LB from the game: the tab may not move)"
+                                                : "");
+    }
+    g_mapOpening.store(g_mapOpener.Walking(), std::memory_order_relaxed);
+}
+
 // map_scroll.txt (MapScroll.h): the scroll on the right forearm, taken with the left grip, opens
 // the game's map and closes it when let go; or (`quiver`) the right thumb alone on its rest at
 // the quiver opens it. Before the gadgets: true while the left grip is the scroll's, so it is
@@ -2311,9 +2378,9 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
     namespace ms = mapscroll;
     static ms::Grab grab;
     static ms::RestBeat beat;
-    static bool opened = false;
     static int lastMode = -1;
     const uint64_t now = GetTickCount64();
+    StepGameMap(now);
     const auto mode = static_cast<ms::Mode>(g_mapScrollMode.load(std::memory_order_relaxed));
     if (static_cast<int>(mode) != lastMode) {
         Log("map scroll: map_scroll.txt %s%s", ms::ModeName(mode),
@@ -2326,18 +2393,16 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
         lastMode = static_cast<int>(mode);
         grab.Reset();
         beat.Reset();
-        opened = false;
+        g_mapOpened = false;
         g_mapScrollHeld.store(false, std::memory_order_relaxed);
     }
     int up = -1;
-    const auto screens = [&] {
-        int count = 0;
-        return gamemenu::MenuScreens(&count) ? count : -1;
-    };
     const auto press = [&](ms::MapPress p, const char* why) {
-        if (p == ms::MapPress::Back) {
-            input::PressBack(input::PressWho::MapScroll);
+        if (p == ms::MapPress::Map) {
+            g_mapOpened = true;
+            BeginGameMap(why, now);
         } else if (p == ms::MapPress::B) {
+            g_mapOpener.Reset();
             input::PressB(input::PressWho::MapScroll);
         }
         Log("map scroll: %s: %s (the game's screens up: %d, -1 not read)", why,
@@ -2363,16 +2428,22 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
         wasNear = out.nearby;
         if (out.took) {
             PulseHand(0, 0.55f, 35000000);
-            up = screens();
-            const ms::MapPress p = ms::OnTake(up);
-            opened = p == ms::MapPress::Back;
-            press(p, "the left grip took the scroll");
+            up = GameScreensUp();
+            press(ms::OnTake(up), "the left grip took the scroll");
         }
         if (out.letGo) {
             PulseHand(0, 0.3f, 20000000);
-            up = screens();
-            press(ms::OnLetGo(up, opened), "the scroll put back");
-            opened = false;
+            up = GameScreensUp();
+            const bool opened = g_mapOpened;
+            g_mapOpened = false;
+            const ms::MapPress p = g_mapOpener.LetGo(now, up, opened);
+            if (p == ms::MapPress::None && g_mapOpener.Busy()) {
+                Log("map scroll: the scroll put back before the game menu came: B once it comes "
+                    "(%llu ms at most)",
+                    static_cast<unsigned long long>(ms::kMenuWaitMs));
+            } else {
+                press(p, "the scroll put back");
+            }
         }
         g_mapScrollHeld.store(out.held, std::memory_order_relaxed);
         if (out.held || out.letGo) {
@@ -2402,11 +2473,130 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
         }
         if (out.fire) {
             PulseHand(1, 0.4f, 40000000);
-            up = screens();
+            up = GameScreensUp();
             press(ms::OnRest(up), "the right thumb rested at the quiver");
         }
     }
     return false;
+}
+
+// The focus grip (FocusGrip.h; map_scroll.txt focus_grip, on with no file): a free hand closing
+// its grip at either ear taps the game's focus (BACK: the focused hearing); letting go taps it
+// again (focus_end tap). After the bow and the scroll, before the gadgets. `inPlay`: play, no
+// menu, VR menu or scene. Returns which grips are the focus's now (kept from the game's LB and RB
+// and from the mod's grabs).
+void PlayFocusGrip(input::GamepadState* pad, const bool grips[2], const SwordState& sword, bool inPlay,
+                   bool keep[2]) {
+    namespace fg = focusgrip;
+    static fg::Grip machine;
+    static bool wasOn = true;
+    static uint64_t heldLogged = 0;
+    keep[0] = keep[1] = false;
+    const uint64_t now = GetTickCount64();
+    const bool on = g_focusGripOn.load(std::memory_order_relaxed);
+    if (on != wasOn) {
+        Log("focus grip: map_scroll.txt focus_grip %s", on ? "on: a free hand closing its grip at either ear "
+                                                             "taps the game's focus (the focused hearing)"
+                                                           : "off");
+        wasOn = on;
+    }
+    fg::Input in;
+    in.now = now;
+    in.on = on;
+    in.grip[0] = grips[0];
+    in.grip[1] = grips[1];
+    float head[3], headQ[4];
+    const bool headKnown = HeadPose(head, headQ);
+    bool empty[2] = {}, fresh = false;
+    {
+        std::lock_guard lock(g_fistGateMutex);
+        empty[0] = g_fistGateEmpty[0];
+        empty[1] = g_fistGateEmpty[1];
+        fresh = g_fistGateFeedTick != 0 && now - g_fistGateFeedTick <= 300;
+    }
+    in.inPlay = inPlay && fresh;
+    const char* busyWhy[2] = {nullptr, nullptr};
+    const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+    const bool bowTook = bowTick != 0 && now - bowTick <= 200;
+    const bool swordOut = sword.known && !sword.stored;
+    for (int side = 0; side < 2; ++side) {
+        float grip[3];
+        if (headKnown && RawHandPose(side, grip)) {
+            in.zone[side] = fg::Measure(head, headQ, grip);
+        }
+        if (side == 0 && bowTook) {
+            busyWhy[side] = "the bow took it (its spot over the left shoulder, at the side of the head)";
+        } else if (side == 0 && g_mapScrollHeld.load(std::memory_order_relaxed)) {
+            busyWhy[side] = "it holds the map scroll";
+        } else if (g_gadgetHeld[side].load(std::memory_order_relaxed) !=
+                   static_cast<int>(torsogadgets::Item::None)) {
+            busyWhy[side] = "it holds a gadget";
+        } else if (!empty[side]) {
+            busyWhy[side] = "it holds something (a weapon, a scabbard, the bow, a gadget or the reins)";
+        } else if (side == 0 && swordOut) {
+            busyWhy[side] = "the sword is out: the left grip is its guard";
+        }
+        in.busy[side] = busyWhy[side] != nullptr;
+    }
+    const fg::Output out = machine.Update(in);
+    const char* const kHand[2] = {"left", "right"};
+    const char* const kEar[2] = {"left", "right"};
+    const auto where = [&](int side, char* text, size_t size) {
+        const fg::Zone& z = in.zone[side];
+        std::snprintf(text, size, "the %s ear, %.0f cm from it (%.0f out, %.0f up, %.0f back)",
+                      z.ear >= 0 ? kEar[z.ear] : "?", z.cm, z.out, z.up, z.back);
+    };
+    char text[128];
+    if (out.start >= 0) {
+        input::PressBack(input::PressWho::FocusGrip);
+        PulseHand(out.start, 0.25f, 15000000);
+        heldLogged = now;
+        where(out.start, text, sizeof(text));
+        Log("focus grip: the %s grip closed at %s: BACK tapped (the game's Focus: the focused hearing "
+            "starts; focus_end %s)",
+            kHand[out.start], text,
+            mapscroll::FocusEndName(static_cast<mapscroll::FocusEnd>(g_focusEnd.load(std::memory_order_relaxed))));
+    }
+    if (out.end >= 0) {
+        const auto end = static_cast<mapscroll::FocusEnd>(g_focusEnd.load(std::memory_order_relaxed));
+        const int up = GameScreensUp();
+        const bool tap = fg::TapsAtEnd(end, up);
+        if (tap) {
+            input::PressBack(input::PressWho::FocusGrip);
+        }
+        Log("focus grip: the %s grip let go after %.1f s%s: %s (the game's screens up: %d, -1 not read)",
+            kHand[out.end], static_cast<double>(out.heldMs) / 1000.0, on ? "" : " (focus_grip turned off)",
+            tap ? "BACK tapped again (the game's focus ends)"
+            : end == mapscroll::FocusEnd::Release ? "nothing pressed (focus_end release: the game's focus ends "
+                                                    "on its own)"
+                                                  : "nothing pressed (a game screen is up: BACK there is the "
+                                                    "menu's own)",
+            up);
+    }
+    if (out.refused >= 0) {
+        where(out.refused, text, sizeof(text));
+        Log("focus grip: the %s grip closed at %s: no focus (%s)", kHand[out.refused], text,
+            out.why == fg::Refusal::NotInPlay ? "not in play: a menu, a scene, or the hands not known"
+            : busyWhy[out.refused]            ? busyWhy[out.refused]
+                                              : "the hand is busy");
+    }
+    if (out.hand >= 0 && out.start < 0 && now - heldLogged >= 10000) {
+        heldLogged = now;
+        where(out.hand, text, sizeof(text));
+        Log("focus grip: still held by the %s grip (%s)", kHand[out.hand], text);
+    }
+    g_focusHand.store(out.hand, std::memory_order_relaxed);
+    for (int side = 0; side < 2; ++side) {
+        keep[side] = out.keep[side];
+        if (keep[side] || out.end == side) {
+            // The focus's grip, not LB or RB.
+            if (side == 0) {
+                pad->leftShoulder = false;
+            } else {
+                pad->rightShoulder = false;
+            }
+        }
+    }
 }
 
 void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState& sword) {
@@ -7204,7 +7394,17 @@ void PollActions(XrTime time) {
     // The map scroll (map_scroll.txt) before the gadgets: its left grip is no one else's.
     const bool scrollGrip = PlayMapScroll(&pad, grips, sword);
     sources.Note("the map scroll", pad);
-    const bool gadgetGrips[2] = {grips[0] && !scrollGrip, grips[1]};
+    // The focus grip (map_scroll.txt focus_grip, FocusGrip.h): a free hand's grip at either ear,
+    // after the bow (which takes a left grip at its spot by the left side of the head first).
+    bool focusKeep[2] = {};
+    {
+        const bool focusGrips[2] = {grips[0] && !scrollGrip, grips[1]};
+        const bool focusInPlay = gameplay && !menu.blockPad && !menu.blockHands && !gameMenuUp &&
+                                 !inGame.shown && !CutsceneDetected();
+        PlayFocusGrip(&pad, focusGrips, sword, focusInPlay, focusKeep);
+    }
+    sources.Note("the focus grip", pad);
+    const bool gadgetGrips[2] = {grips[0] && !scrollGrip && !focusKeep[0], grips[1] && !focusKeep[1]};
     PlayGadgets(&pad, gadgetGrips, sword);  // after the sword and the bow, which come first
     sources.Note("the gadgets", pad);
     DropKageSmoke(&pad);  // Kage-Kubi's smoke bomb, after the gadgets' own throws
@@ -7263,8 +7463,11 @@ void PollActions(XrTime time) {
         pad.b = rawB;
         pad.x = rawX;
         pad.y = rawY;
-        pad.leftShoulder = rawShoulder[0];
-        pad.rightShoulder = rawShoulder[1];
+        // Not a grip that holds the map scroll or the focus (it closed in play, kept from LB then):
+        // let into the menu it would be a new LB, a tab to the left, and it would hold LB down
+        // under the map's own LB steps (MapScroll.h MapOpener).
+        pad.leftShoulder = rawShoulder[0] && !scrollGrip && !focusKeep[0];
+        pad.rightShoulder = rawShoulder[1] && !focusKeep[1];
         pad.leftTrigger = rawTrigger[0];
         pad.rightTrigger = rawTrigger[1];
         pad.leftThumb = rawL3;
@@ -11977,6 +12180,23 @@ void SetMapScrollReach(float scrollCm, float gadgetCm) {
 
 bool MapScrollHeld() {
     return g_mapScrollHeld.load(std::memory_order_relaxed);
+}
+
+void SetFocusGrip(bool on, int end) {
+    g_focusGripOn.store(on, std::memory_order_relaxed);
+    g_focusEnd.store(end, std::memory_order_relaxed);
+}
+
+int FocusGripHand() {
+    return g_focusHand.load(std::memory_order_relaxed);
+}
+
+void AskGameMap(const char* who) {
+    g_mapAsk.store(who ? who : "asked", std::memory_order_release);
+}
+
+bool MapOpening() {
+    return g_mapOpening.load(std::memory_order_relaxed);
 }
 
 int MultiHeld(int hand, multihold::Kind* kind) {

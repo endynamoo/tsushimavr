@@ -146,6 +146,11 @@ inline constexpr Control kControls[] = {
     // Ibuki (Ibuki.h): the breath that fills Ki.
     {Group::Basics, L"Ibuki", L"Fists at ribs, thumbs up", L"None",
      Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"ibuki.txt", Status::New, Default::On, nullptr},
+    // The focus grip (game/FocusGrip.h, 2026-12-16): a free hand's grip cupped at either ear holds
+    // the game's focused hearing (its View, the touch pad's press); `focus_grip off` in
+    // map_scroll.txt turns it off.
+    {Group::Basics, L"Focused hearing", L"Grip at either ear, hold", L"View",
+     Hand::Either, Part::Grip, Spot::None, Motion::None, L"map_scroll.txt", Status::New, Default::On, nullptr},
     // --- Comfort -----------------------------------------------------------------------------
     {Group::Comfort, L"Recenter", L"Hold right stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"recenter.gif"},
@@ -258,8 +263,9 @@ inline constexpr Control kControls[] = {
     {Group::Gadgets, L"Kunai", L"Grip left forearm, throw", L"RB",
      Hand::Right, Part::Grip, Spot::LeftForearm, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"kunai.gif"},
     // map_scroll.txt (game/MapScroll.h, 2026-12-09): the scroll on the right forearm opens the
-    // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver).
-    {Group::Gadgets, L"Map scroll", L"Grip right forearm, hold", L"View",
+    // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver). The
+    // mod presses START, then LB to the game menu's Map tab (View is the focused hearing).
+    {Group::Gadgets, L"Map scroll", L"Grip right forearm, hold", L"Start, LB",
      Hand::Left, Part::Grip, Spot::RightForearm, Motion::None, L"map_scroll.txt", Status::New, Default::Option, nullptr},
     // 2026-12-14 (the owner): the bombs moved to the belt beside the gourd (TorsoGadgets.h kPlaces):
     // from the right hip going left, the gourd, the smoke bomb, the sticky bomb.
