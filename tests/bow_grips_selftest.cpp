@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <string>
 
 #include "game/BowGrips.h"
 
@@ -61,6 +62,7 @@ struct Archer {
     bool hiltFirst = false;
     bool bowInFront = false;
     bool quiverInFront = false;
+    bool quiverNotHovered = false;  // grab_system.txt: its hover is not on the quiver
     bool gameShot = false;  // one update: the game launched an arrow
     bool launchWatched = true;
     bool known = true;
@@ -84,6 +86,7 @@ struct Archer {
         in.reach.hiltFirst = hiltFirst;
         in.reach.bowInFront = bowInFront;
         in.reach.quiverInFront = quiverInFront;
+        in.reach.quiverNotHovered = quiverNotHovered;
         in.gameShot = gameShot;
         in.launchWatched = launchWatched;
         gameShot = false;
@@ -347,6 +350,71 @@ void TestMisses() {
         Check("reaching: not without the bow", c.Count(Event::TookArrow) == 0);
     }
     {
+        // 2026-12-16 12:19:38 (grab_system.txt's selection): RG closed 17 cm from the quiver's
+        // mouth with the hand still sweeping in (109 cm/s): the grab system hovered nothing, the
+        // press was refused as "in front", and its hover came to the quiver 200 ms later at 8 cm
+        // with the grip still closed: nothing was taken. Now: its own refusal, then taken.
+        Archer a;
+        a.bowInReach = true;
+        a.grip[0] = true;
+        a.Step();
+        a.quiverInReach = true;
+        a.quiverNotHovered = true;
+        a.quiverInFront = true;  // the old chooser's word: the grab system's comes first
+        a.grip[1] = true;
+        a.Step();
+        Check("not hovered: refused as not hovered, no buzz",
+              a.last.event == Event::ArrowMissed && !a.last.arrow &&
+                  a.last.refusal == grips::Refusal::NotHovered &&
+                  grips::MeantElsewhere(a.last.refusal));
+        a.Run(150);
+        Check("not hovered: nothing while the hover stays off", !a.last.arrow && a.Count(Event::TookArrow) == 0);
+        a.quiverNotHovered = false;  // the hover comes to the quiver: it clears the old words
+        a.quiverInFront = false;
+        a.Step();
+        Check("not hovered: taken when the hover comes, the grip still closed",
+              a.last.event == Event::TookArrow && a.last.arrow && a.Count(Event::TookArrow) == 1);
+        // Let go before the hover came: nothing.
+        Archer b;
+        b.bowInReach = true;
+        b.grip[0] = true;
+        b.Step();
+        b.quiverInReach = true;
+        b.quiverNotHovered = true;
+        b.grip[1] = true;
+        b.Step();
+        b.grip[1] = false;
+        b.Step();
+        b.quiverNotHovered = false;
+        b.Step();
+        Check("not hovered: not once the grip is let go", !b.last.arrow && b.Count(Event::TookArrow) == 0);
+        // The geometric "in front" alone (no grab system) still takes nothing later.
+        Archer c;
+        c.bowInReach = true;
+        c.grip[0] = true;
+        c.Step();
+        c.quiverInReach = true;
+        c.quiverInFront = true;
+        c.grip[1] = true;
+        c.Step();
+        c.quiverInFront = false;
+        c.Step();
+        Check("in front (no grab system): not armed", c.last.refusal != grips::Refusal::NotHovered &&
+                                                          c.Count(Event::TookArrow) == 0);
+        grips::Reaches r;
+        r.known = true;
+        r.quiverNotHovered = true;
+        r.hiltFirst = true;
+        grips::Reach at;
+        at.in = true;
+        at.spot = 5.0f;
+        Check("not hovered: before the hilt, right hand only",
+              grips::Take(r, at, false, grips::Config()) == grips::Refusal::NotHovered &&
+                  grips::Take(r, at, true, grips::Config()) != grips::Refusal::NotHovered);
+        Check("not hovered: named", std::string(grips::RefusalName(grips::Refusal::NotHovered)).find("grab system") !=
+                                        std::string::npos);
+    }
+    {
         Archer a;
         a.grip[1] = true;
         a.Step();
@@ -430,9 +498,9 @@ void TestSpots() {
         const grips::Spot* spot;
         float fromEye[3];
     };
-    // (The hip quiver moved in bout 121 to where the owner reaches for it.)
-    const Old old[2] = {{&grips::kBowSpot, {-12.0f, 16.0f, -22.0f}},
-                        {&grips::kShoulderQuiver, {-12.0f, -16.0f, -22.0f}}};
+    // (The hip quiver moved in bout 121 to where the owner reaches for it, and the bow on
+    // 2026-12-16 over the left shoulder: "a TOP-LEFT grab anchor".)
+    const Old old[1] = {{&grips::kShoulderQuiver, {-12.0f, -16.0f, -22.0f}}};
     for (const Old& o : old) {
         float was[3], now[3];
         for (int i = 0; i < 3; ++i) {
@@ -472,9 +540,13 @@ void TestSpots() {
     // default) shares that place with it.
     Check("spots: the shoulder quiver over 25 cm from the sticky bomb",
           Apart(shoulder, sticky) > 25.0f);
-    Check("spots: the shoulder quiver mirrors the bow",
-          Near(shoulder[0], bow[0], 1e-4f) && Near(shoulder[1], -bow[1], 1e-4f) &&
-              Near(shoulder[2], bow[2], 1e-4f));
+    // 2026-12-16: the bow over the left shoulder, the back slot's spot (behind the right one)
+    // mirrored and 6 cm lower: 12 behind the chest joint, 16 left, 22 up.
+    Check("spots: the bow over the left shoulder",
+          Near(bow[0], rest.chest[0] - 12.0f, 1e-3f) && Near(bow[1], 16.0f, 1e-3f) &&
+              Near(bow[2], rest.chest[2] + 22.0f, 1e-3f));
+    Check("spots: the bow and the shoulder quiver on either side, the bow further back and higher",
+          bow[1] > 0.0f && shoulder[1] < 0.0f && bow[0] < shoulder[0] && bow[2] > shoulder[2]);
     // No gadget place is inside the quiver's reach (30 cm from the wrist since bout 108) but
     // the gourd, 27 cm away: between those two the nearer goes first (tg::GourdFirst).
     for (int i = 0; i < tg::kItems; ++i) {
@@ -525,7 +597,7 @@ void TestSpots() {
     turned.left[1] = 0.0f;
     grips::SpotPoint(turned, grips::kBowSpot, at);
     Check("spots: turned, the bow still on his left (now -X)",
-          Near(at[0], rest.chest[0] - 16.0f, 1e-3f) && Near(at[1], -3.0f, 1e-3f));
+          Near(at[0], rest.chest[0] - 16.0f, 1e-3f) && Near(at[1], -12.0f, 1e-3f));
     grips::SpotPoint(turned, grips::kHipQuiver, at);
     Check("spots: turned, the quiver still on his right (now +X)",
           Near(at[0], rest.hips[0] + 11.1f, 1e-3f) && Near(at[1], -17.7f, 1e-3f));
@@ -538,8 +610,9 @@ void TestSpots() {
     lean.up[0] = s;
     lean.up[2] = c;
     grips::SpotPoint(lean, grips::kBowSpot, at);
-    Check("spots: leaning, the bow tips forward with the chest",
-          at[0] > bow[0] + 5.0f && at[2] < bow[2]);
+    // (Behind the chest joint since 2026-12-16, it rises a little as he leans forward.)
+    Check("spots: leaning, the bow tips forward with the chest, as far from it",
+          at[0] > bow[0] + 5.0f && Near(Apart(at, lean.chest), Apart(bow, rest.chest), 1e-3f));
     grips::SpotPoint(lean, grips::kHipQuiver, at);
     Check("spots: leaning, the quiver stays level", Apart(at, hip) < 1e-3f);
 }

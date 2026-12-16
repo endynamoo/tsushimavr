@@ -15,8 +15,8 @@
 //
 // back_slot.txt: on with no file. Words: "off"; "reach <cm>" (the zone round the spot, 8 to 40);
 // "slow <cm/s>" (a let-go faster than this is a throw, not a sling; 50 to 1000). The same file's
-// quiver_* lines (quiver_lower_back, quiver_joint, quiver_offset, quiver_turn) place the game's
-// quiver across the lower back (QuiverPlace.h); this parser passes over them.
+// quiver_* lines (quiver_lower_back, quiver_offset, quiver_turn, quiver_joint, quiver_saddle_offset,
+// quiver_saddle_turn) place the game's quiver (QuiverPlace.h); this parser passes over them.
 
 #include <cmath>
 #include <cstdint>
@@ -76,7 +76,7 @@ inline constexpr float kSpot[3] = {-12.0f, -15.0f, 28.0f};
 inline constexpr float kBehind = 2.0f;
 // And right of this (cm along the chest's left; the spine is 0): the zone is behind the RIGHT
 // shoulder, so however wide the reach, a hand behind the left shoulder (the bow's, BowGrips.h
-// kBowSpot, 31 cm from kSpot) is never in it.
+// kBowSpot, 32 cm from kSpot) is never in it.
 inline constexpr float kRightOf = 2.0f;
 
 // How far the grip at `grip` (Jin's model space) is from the spot (cm), or -1 when it cannot be
