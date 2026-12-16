@@ -1163,11 +1163,14 @@ inline constexpr int kSiteCount = 5;
 // an unsigned `now - since` and hid the head at once).
 inline uint64_t Elapsed(uint64_t now, uint64_t since) { return now > since ? now - since : 0; }
 
-// Whether the main view drew the flying copy: its skinning job took B for his head's parts. A
-// person the job skins (`seen`) whose head it never moved in `waitMs` after the first copy has his
-// head drawn on his body in the main view: hidden instead (`clean`).
-inline bool MainViewMissed(uint32_t mainDraws, uint32_t seen, uint64_t sinceFirstCopyMs, uint64_t waitMs) {
-    return mainDraws == 0 && seen > 0 && sinceFirstCopyMs > waitMs;
+// Whether the main view drew the flying copy (bout 359, 2026-12-16 12:48: "Still on body"; the
+// skinning job never saw these men, C = 0, so the job alone cannot say). `mainMoved`: his head's
+// draws in the main view that took the copy (the binder's, told by Headwear's draw sites, and the
+// skinning job's). None `waitMs` after the first copy: the view still draws his head on his
+// shoulders, so it is hidden instead with the stump shown (`clean`). Never left on his shoulders,
+// also when the passes cannot be told apart (then nothing counts as the main view's).
+inline bool MainViewMissed(uint32_t mainMoved, uint64_t sinceFirstCopyMs, uint64_t waitMs) {
+    return mainMoved == 0 && sinceFirstCopyMs > waitMs;
 }
 
 // Whether `code` (at least the pattern's length) matches `pattern` ("?? " any byte).

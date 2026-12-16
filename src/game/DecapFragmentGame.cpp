@@ -29,6 +29,7 @@
 #include "core/SigScan.h"
 #include "game/BlockHit.h"     // GameTimeScale
 #include "game/DeathProbe.h"   // the person's offsets
+#include "game/HeadwearGame.h"  // SitePass: the main view's draws told from the shadows'
 #include "game/Dismember.h"    // kHeadJoint, HeadKindOf
 #include "game/OniMasks.h"     // MaskGroupName (the log)
 #include "game/RagdollDrive.h" // Clock
@@ -66,6 +67,7 @@ constexpr int kGearNone = 0, kGearPending = 1, kGearRigid = 2, kGearRefused = 3;
 constexpr float kStall = 0.25f;         // s of wall time with no frame: the clock stands (a pause)
 constexpr uint64_t kFirstFillMs = 500;  // no copy written this soon after the cut: hidden instead
 constexpr uint64_t kFirstDrawMs = 500;  // no part drawn from it this soon after the first copy: hidden
+constexpr uint64_t kMainViewMs = 300;   // no main-view draw of his head from the copy by then: hidden
 
 // The game's upload of palette rows, +0x5063C0(rows, bytes, buffer, offset): a deferred copy of
 // `bytes` from `rows` into the GPU buffer at `offset` (both workers call it right after the fill
@@ -151,8 +153,10 @@ struct alignas(64) Slot {
     std::atomic<uint32_t> sized{0}, fills{0}, draws{0}, refused{0}, standIns{0};
     std::atomic<uint32_t> gearDraws{0}, gearStandIns{0};
     std::atomic<uint32_t> early{0};      // draws recorded before that frame's copy was written
-    std::atomic<uint32_t> mainDraws{0};  // the main view's (the skinning job's) parts moved to the copy
-    std::atomic<uint32_t> mainSeen{0};   // the skinning job's calls for his binding (any part)
+    std::atomic<uint32_t> jobDraws{0};   // the skinning job's parts moved to the copy
+    std::atomic<uint32_t> jobSeen{0};    // the skinning job's calls for his binding (any part)
+    // The binder's draws of his head by pass (Headwear's sites): moved to the copy, or not.
+    std::atomic<uint32_t> mainMoved{0}, mainKept{0}, mainOther{0}, shadowMoved{0}, otherMoved{0}, unknownMoved{0};
     std::atomic<uint32_t> stayed{0};     // copies that kept the game's own rows (the head could not move)
     std::atomic<int> gearState{kGearNone};
     std::atomic<uint64_t> firstFillTick{0};
@@ -397,10 +401,26 @@ bool Redirect(Slot& s, uintptr_t binding, uintptr_t part, uint32_t start, uint32
 // and the passes not skinned by the job), before the bone job has filled this frame's rows: a draw
 // takes the copy whenever this frame's palette was made bigger (Decap.h DrawTakesCopy), and the
 // fill writes those rows before the GPU reads them.
+// A draw of a binding that is not his flying head's: his all the same (another model of his, e.g.
+// the main view's)? Counted on his slot by pass (the log's), never moved.
+void NoteOtherBinding(uintptr_t binding, uintptr_t part) {
+    uintptr_t owner = 0;
+    if (!ReadValue(binding + kOwner, &owner) || owner < 0x10000) return;
+    for (Slot& s : g_slots) {
+        if (s.binding.load(std::memory_order_relaxed) && s.person == owner) {
+            if (headwear::SitePass(binding, part) == 1) s.mainOther.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+    }
+}
+
 void OnDraw(SafetyHookContext& ctx) {
     if (g_active.load(std::memory_order_relaxed) == 0) return;
     const int i = SlotOf(ctx.rdi);
-    if (i < 0) return;
+    if (i < 0) {
+        NoteOtherBinding(ctx.rdi, ctx.r15);
+        return;
+    }
     Slot& s = g_slots[i];
     uintptr_t parts = 0, palette = 0, rows = 0;
     if (!ReadValue(ctx.rdi + kParts, &parts) || ctx.r15 < parts || (ctx.r15 - parts) % kPartSize != 0) return;
@@ -415,9 +435,15 @@ void OnDraw(SafetyHookContext& ctx) {
     }
     uint32_t start = 0;
     bool gear = false;
-    if (!Redirect(s, ctx.rdi, ctx.r15, static_cast<uint32_t>(ctx.rax), &start, &gear)) return;
+    const int pass = headwear::SitePass(ctx.rdi, ctx.r15);
+    if (!Redirect(s, ctx.rdi, ctx.r15, static_cast<uint32_t>(ctx.rax), &start, &gear)) {
+        if (pass == 1) s.mainKept.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
     ctx.rax = start;
     (gear ? s.gearDraws : s.draws).fetch_add(1, std::memory_order_relaxed);
+    (pass == 1 ? s.mainMoved : pass == 2 ? s.shadowMoved : pass == 3 ? s.otherMoved : s.unknownMoved)
+        .fetch_add(1, std::memory_order_relaxed);
     // Recorded before this frame's copy (the old test refused these).
     if (ReadValue(ctx.rdi + kPalettes, &palette) && ReadValue(palette, &rows) &&
         rows != s.written.load(std::memory_order_acquire)) {
@@ -434,14 +460,15 @@ void OnPreSkin(SafetyHookContext& ctx) {
     const int i = SlotOf(ctx.r14);
     if (i < 0) return;
     Slot& s = g_slots[i];
-    s.mainSeen.fetch_add(1, std::memory_order_relaxed);
+    s.jobSeen.fetch_add(1, std::memory_order_relaxed);
     uintptr_t part = 0;
     if (!ReadValue(ctx.r15 + kJobPart, &part)) return;
     uint32_t start = 0;
     bool gear = false;
     if (!Redirect(s, ctx.r14, part, static_cast<uint32_t>(ctx.rax), &start, &gear)) return;
     ctx.rax = start;
-    s.mainDraws.fetch_add(1, std::memory_order_relaxed);
+    s.jobDraws.fetch_add(1, std::memory_order_relaxed);
+    s.mainMoved.fetch_add(1, std::memory_order_relaxed);  // the job skins for the main view
     if (gear) s.gearDraws.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -696,8 +723,12 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
         slot.gearState.store(gearParts > 0 ? kGearPending : kGearNone, std::memory_order_relaxed);
         slot.gearDraws.store(0, std::memory_order_relaxed);
         slot.early.store(0, std::memory_order_relaxed);
-        slot.mainDraws.store(0, std::memory_order_relaxed);
-        slot.mainSeen.store(0, std::memory_order_relaxed);
+        slot.jobDraws.store(0, std::memory_order_relaxed);
+        slot.jobSeen.store(0, std::memory_order_relaxed);
+        for (auto* c : {&slot.mainMoved, &slot.mainKept, &slot.mainOther, &slot.shadowMoved, &slot.otherMoved,
+                        &slot.unknownMoved}) {
+            c->store(0, std::memory_order_relaxed);
+        }
         slot.stayed.store(0, std::memory_order_relaxed);
         slot.gearStandIns.store(0, std::memory_order_relaxed);
         slot.gearOff = -1.0f;
@@ -722,6 +753,7 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
     }
     slot.binding.store(binding, std::memory_order_release);
     g_active.fetch_add(1, std::memory_order_relaxed);
+    headwear::WatchDraws(true);
     char gearText[200];
     if (gearParts > 0) {
         std::snprintf(gearText, sizeof(gearText),
@@ -746,6 +778,7 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
 }
 
 void Step(uint64_t now) {
+    headwear::WatchDraws(g_active.load(std::memory_order_relaxed) > 0);
     if (g_active.load(std::memory_order_relaxed) == 0) return;
     for (int i = 0; i < kSlots; ++i) {
         Slot& s = g_slots[i];
@@ -764,8 +797,22 @@ void Step(uint64_t now) {
         const uint32_t gearDraws = s.gearDraws.load(std::memory_order_relaxed);
         const uint32_t gearStandIns = s.gearStandIns.load(std::memory_order_relaxed);
         const uint32_t early = s.early.load(std::memory_order_relaxed);
-        const uint32_t mainDraws = s.mainDraws.load(std::memory_order_relaxed);
-        const uint32_t mainSeen = s.mainSeen.load(std::memory_order_relaxed);
+        const uint32_t jobDraws = s.jobDraws.load(std::memory_order_relaxed);
+        const uint32_t jobSeen = s.jobSeen.load(std::memory_order_relaxed);
+        const uint32_t mainMoved = s.mainMoved.load(std::memory_order_relaxed);
+        const uint32_t mainKept = s.mainKept.load(std::memory_order_relaxed);
+        const uint32_t mainOther = s.mainOther.load(std::memory_order_relaxed);
+        const uint32_t shadowMoved = s.shadowMoved.load(std::memory_order_relaxed);
+        const uint32_t otherMoved = s.otherMoved.load(std::memory_order_relaxed);
+        const uint32_t unknownMoved = s.unknownMoved.load(std::memory_order_relaxed);
+        char passes[360];
+        std::snprintf(passes, sizeof(passes),
+                      "THE MAIN VIEW %u part draw(s) from the copy, %u of his head's left on his rows, %u of another "
+                      "model of his; shadows %u, other cameras %u, not told %u (the passes %s); the skinning job %u of "
+                      "%u",
+                      mainMoved, mainKept, mainOther, shadowMoved, otherMoved, unknownMoved,
+                      headwear::SitesWatchable() ? "told by the draw sites" : "NOT told: the draw sites are not hooked",
+                      jobDraws, jobSeen);
         const uint32_t stayed = s.stayed.load(std::memory_order_relaxed);
         const uint64_t firstFill = s.firstFillTick.load(std::memory_order_relaxed);
         float age = 0.0f, gearOff = -1.0f;
@@ -803,23 +850,27 @@ void Step(uint64_t now) {
                        : "his palette was not made in 500 ms (not drawn, or the size hook never saw him)");
             continue;
         }
-        if (fills > 0 && draws + gearDraws + mainDraws == 0 && firstFill && Elapsed(now, firstFill) > kFirstDrawMs) {
+        if (fills > 0 && draws + gearDraws + jobDraws == 0 && firstFill && Elapsed(now, firstFill) > kFirstDrawMs) {
             stop("the head's copy was written but none of his head's parts was drawn from it in 500 ms");
             continue;
         }
-        // The main view: his skinning job moved none of his head's parts to the copy, so the main
-        // view still draws his head on his body: hidden instead, the stump shown (`clean`).
-        if (firstFill && MainViewMissed(mainDraws, mainSeen, Elapsed(now, firstFill), kFirstDrawMs)) {
-            stop("the main view's skinning job drew none of his head's parts from the copy in 500 ms (his head "
-                 "would stay on his body in the view)");
+        // The main view (bout 359: "Still on body"): none of his head's main-view draws took the copy
+        // 300 ms after the first one, so the view still draws his head on his shoulders: hidden
+        // instead, the stump shown (`clean`). Never left on his shoulders.
+        if (firstFill && MainViewMissed(mainMoved, Elapsed(now, firstFill), kMainViewMs)) {
+            char why[560];
+            std::snprintf(why, sizeof(why),
+                          "the main view drew none of his head's parts from the copy in %llu ms (%s): his head would "
+                          "stay on his shoulders",
+                          static_cast<unsigned long long>(kMainViewMs), passes);
+            stop(why);
             continue;
         }
-        if (!s.workSaid && (draws > 0 || mainDraws > 0) && (mainDraws > 0 || mainSeen == 0 || fills >= 3)) {
+        if (!s.workSaid && mainMoved > 0) {
             s.workSaid = true;
-            Log("%s: %llX the flying head is drawn from its own palette (%u sized, %u copies; THE MAIN VIEW %u part "
-                "draw(s) from the copy (its skinning job, %u call(s) for him), the other passes %u (%u of them recorded "
-                "before their frame's copy), %u refused): the stump stays on his body",
-                kName, who, sized, fills, mainDraws, mainSeen, draws, early, refused);
+            Log("%s: %llX the flying head is drawn from its own palette IN THE MAIN VIEW (%u sized, %u copies; %s; %u "
+                "recorded before their frame's copy, %u refused): the stump stays on his body",
+                kName, who, sized, fills, passes, early, refused);
         }
         // His gear (Decap.h "The head's simulated gear"): rigid on the flying skull, or hidden on his
         // body after all (the check at the first copy failed, or a draw of it used no palette of his).
@@ -850,18 +901,16 @@ void Step(uint64_t now) {
         }
         if (!s.landSaid && f.landAt >= 0.0f && age >= f.landAt) {
             s.landSaid = true;
-            Log("%s: %llX head lands %.0f cm from the neck after %.0f ms (%u copies; the main view %u part draws, "
-                "the other passes %u, %u of its simulated gear)",
+            Log("%s: %llX head lands %.0f cm from the neck after %.0f ms (%u copies; %s; %u of its simulated gear)",
                 kName, who, std::hypot(f.landed[0] - s.launchAt[0], f.landed[1] - s.launchAt[1]), f.landAt * 1000.0f,
-                fills, mainDraws, draws, gearDraws);
+                fills, passes, gearDraws);
         }
         if (!s.restSaid && age >= f.restAt) {
             s.restSaid = true;
-            Log("%s: %llX head rests %.0f cm from the neck after %.0f ms, %d bounce(s) (%u copies; the main view %u "
-                "part draws, the other passes %u, %u of its simulated gear, %u recorded before their frame's copy, %u "
-                "refused, %u copies of the game's own rows); it stays until his body is gone",
-                kName, who, f.reach, f.restAt * 1000.0f, f.bounces, fills, mainDraws, draws, gearDraws, early, refused,
-                stayed);
+            Log("%s: %llX head rests %.0f cm from the neck after %.0f ms, %d bounce(s) (%u copies; %s; %u of its "
+                "simulated gear, %u recorded before their frame's copy, %u refused, %u copies of the game's own rows); it "
+                "stays until his body is gone",
+                kName, who, f.reach, f.restAt * 1000.0f, f.bounces, fills, passes, gearDraws, early, refused, stayed);
         }
     }
 }
