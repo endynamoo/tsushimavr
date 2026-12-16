@@ -12896,7 +12896,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         // recoil.txt: the hand that holds the drawn blade goes back with its push, and the
         // blade with it. Not while the game has his arms, or in its finisher or counter.
         if (side == bladeSide && (katanaHeld || tantoHeld) &&
-            control >= 1.0f && blockhit::RecoilOn() && !realhit::Finishing()) {
+            control >= 1.0f && (blockhit::RecoilOn() || blockhit::MagnetOn()) && !realhit::Finishing()) {
             float shift[3];
             if (RecoilShift(shift)) {
                 toModel(shift, late->recoil);
@@ -14314,6 +14314,7 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
 void KickBlade(uintptr_t job, uintptr_t joints, bool held, uint32_t sword, float pivotZ) {
     static std::mutex mutex;
     static recoil::Recoil push;
+    static magblock::Pull pull;  // the magnet's pull to an attack (MagneticBlock.h)
     static LARGE_INTEGER lastTime{};
     static uint32_t seen = 0;
     std::lock_guard lock(mutex);
@@ -14332,23 +14333,37 @@ void KickBlade(uintptr_t job, uintptr_t joints, bool held, uint32_t sword, float
     seen = any ? met.number : seen;
     float strength = 1.0f, settle = recoil::kSettle;
     const bool full = blockhit::RecoilOn(&strength, &settle);
+    // Magnetic blocks (physical_blocks.txt, MagneticBlock.h): the hand goes with the push and the
+    // magnet's pull, recoil.txt or not.
+    const bool magnet = blockhit::MagnetOn();
     const bool own = g_control.load(std::memory_order_relaxed) >= 1.0f && !realhit::Finishing();
     if (!held || !own || !g_blockEffects.load(std::memory_order_relaxed) ||
         !ReadFloats(job, root, 16) || !nativesword::Rigid(root) ||
         !ReadFloats(joints + sword * 0x40, joint, 16) || !nativesword::Rigid(joint)) {
         push = recoil::Recoil();
+        pull = magblock::Pull();
+        blockhit::NotePulled(0.0f);
         SetRecoilShift(nullptr);
         return;
     }
     nativedraw::Compose(joint, root, world);
-    if (fresh && age < 0.2f && full) {
+    if (fresh && age < 0.2f && (full || met.push > 0.0f)) {
         recoil::Hit hit;
         hit.guard = met.guard;
         hit.twoHands = met.twoHands;
         hit.weapon = recoil::ClassOf(met.type, met.length);
         hit.speed = std::sqrt(nativeweight::Dot(met.move, met.move));
         hit.lever = recoil::LeverOf(world, pivotZ, met.at);
-        const recoil::Kick kick = recoil::Plan(hit, strength, settle);
+        recoil::Kick kick = recoil::Plan(hit, strength, settle);
+        if (met.push > 0.0f) {
+            // The magnet's push (MagneticBlock.h PushCm): the hand back by the attack's weight and
+            // the grade, back in kPushSettle s; the blade's turn no more than kPushTurn.
+            kick.shift = std::fmin(recoil::kMostShift, met.push);
+            kick.angle = std::fmin(kick.angle, magblock::kPushTurn);
+            kick.settle = magblock::kPushSettle;
+            kick.spring = recoil::kSettleTimes / kick.settle;
+            kick.damping = 1.0f;
+        }
         // Where the enemy's weapon went; if that is not known, from him to Jin.
         const bool moving = hit.speed >= blade::kMoving;
         const bool pushed = push.Push(world + 8, moving ? met.move : met.away, kick);
@@ -14365,11 +14380,26 @@ void KickBlade(uintptr_t job, uintptr_t joints, bool held, uint32_t sword, float
         Log("block: the blade is pushed up to %.0f deg%s", kick.angle * 57.2957795f,
             pushed ? "" : ", but not this way");
     }
-    if (!push.Update(dt, turn, shift)) {
+    // The pull toward an attack the blade captured, eased in over a few frames and back after.
+    float target[3], pulled[3];
+    const bool aim = magnet && blockhit::MagnetTarget(target);
+    pull.Update(dt, aim ? target : nullptr, blockhit::Magnet().radius * magblock::kHeldScale, pulled);
+    const float pulledCm = pull.Size();
+    blockhit::NotePulled(pulledCm);
+    const bool pulling = pulledCm > 0.05f;
+    const bool pushing = push.Update(dt, turn, shift);
+    if (!pushing && !pulling) {
         SetRecoilShift(nullptr);
         return;
     }
-    SetRecoilShift(full ? shift : nullptr);
+    float hand[3] = {};
+    for (int k = 0; k < 3; ++k) {
+        hand[k] = (pushing && (full || magnet) ? shift[k] : 0.0f) + (pulling ? pulled[k] : 0.0f);
+    }
+    SetRecoilShift(full || magnet ? hand : nullptr);
+    if (!pushing) {
+        return;
+    }
     recoil::Apply(turn, pivotZ, world);
     if (nativesword::Carry(world, root, kIdentity, model)) {
         WriteJoint(joints, sword, model);
@@ -22891,10 +22921,9 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
     blockhit::Met met;
     float age = 0.0f;
     sparks::Burst burst;
-    // The game's own guards have the game's own sparks.
-    if (g_blockEffects.load(std::memory_order_relaxed) && blockhit::Last(&met, &age) &&
-        met.source != blockhit::Source::GameParry &&
-        met.source != blockhit::Source::GameBlock) {
+    // Every blade-on-blade contact that Show says makes sparks (Met.sparks): the mod's own, an
+    // enemy's guard, and with the magnet (MagneticBlock.h) the game's own guards too.
+    if (g_blockEffects.load(std::memory_order_relaxed) && blockhit::Last(&met, &age) && met.sparks) {
         // Away from the attack, and up.
         float speed = 0.0f;
         for (float v : met.move) {
@@ -22906,8 +22935,9 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
             burst.away[k] = (speed > 1.0f ? -met.move[k] / speed : 0.0f) +
                             (k == 2 ? 0.6f : 0.0f);
         }
+        // Bigger for a parry; a perfect one adds a second burst (BlockHit.cpp ShowMet): a shower.
         burst.power = met.guard == blade::Guard::Perfect ? 1.0f
-                      : met.guard == blade::Guard::Soft  ? 0.8f
+                      : met.guard == blade::Guard::Soft  ? 0.85f
                                                          : 0.6f;
         burst.seed = met.number;
     }

@@ -2168,6 +2168,10 @@ set_target_properties(exit_guard_selftest PROPERTIES
 #   build\bin\block_selftest.exe
 tsv_selftest(block_selftest)
 
+# Offline checks for magnetic blocks (src/game/MagneticBlock.h: the capture test, the pull, the
+# push, the chip, physical_blocks.txt's words). Run: build\bin\magnetic_block_selftest.exe
+tsv_selftest(magnetic_block_selftest)
+
 # Offline checks for the attack cooldown after a block (src/game/BlockCooldown.h, real_hits.txt
 # block_cooldown). Run: build\bin\block_cooldown_selftest.exe
 tsv_selftest(block_cooldown_selftest)

@@ -313,6 +313,36 @@ death interception, arrow swats. The word `guard` (or `block`, `blocks`) in
 a forearm held still is hit, one swung into the attack parries; against a spear, a still blade
 across the shaft is hit, a flick into it parries.
 
+### 2.10 Magnetic blocks (owner, 2026-12-16)
+
+The owner, in the headset: "The blocking should feel a little more connected and magnetic. Right
+now it feels like I'm trying to block and sometimes I get a reaction, or a good block, or a hit,
+when they should really come to collide and get that visual feedback that the force is pushing
+your own hand. And the sparks."
+
+The logs of that morning (08:37 to 09:48, the `block: an attack by` lines): 27 strikes reached
+the mod's guard; 5 were parried (2 soft, 1 perfect, 2 more soft/perfect against a pole and a
+sword at 52 to 60 cm apart), 21 hit Jin. Of the 21: 16 had the blade near the attack's path but
+held or moved slowly (5.7 to 58.5 cm apart; 8 slow, 8 swung "not into the attack"), and parries
+only let them through; 2 were out of reach (28.5 cm at 84 degrees, 69.9 cm); 3 came with no blade
+in the hand. A parry could count 56 cm away while a still guard 5.7 cm away was hit, and nothing
+showed the blades meet. `MagneticBlock.h` (words in `physical_blocks.txt`):
+
+| What | Before | Now |
+|---|---|---|
+| The capture | none | The blade within `magnet_radius` (25 cm) of the attacking weapon (segment to segment), up to 1.4 times that for a guard held still, and no more than 55 degrees from square to the attack's way, while its attack is live (hit window open, or the game grading it on Jin) |
+| The drawn blade (only what is shown) | where the hand is | Pulled to the contact over a few frames (`magnet_strength`, the share of the gap closed; eased in 35 ms, out 80 ms); never the controller. Log `magblock: pull:` |
+| A guard held in the path, at the hit | No guard (parries only) | A **block** (`hold_blocks`): the mod meets it, `chip` % (4) of Jin's most health goes through (by the weapon's weight, never his last point). Log `block: a guard in its path: a BLOCK by the magnet` |
+| Parries | By swing speed, timing and angle | Kept as they were |
+| The push | recoil.txt's plan, 3 to 17 cm, back in 0.24 to 0.4 s | `push_cm` (8) for a sword's block, by weight and grade: 4 to 12 cm (a brute's heavier, a perfect parry the least), back in 0.15 s, the blade's turn at most 20 degrees; a haptic thud as strong as the push |
+| Sparks | The mod's own contacts only | Every blade-on-blade contact, the game's guards too; bigger for parries, a second burst (a shower) for perfect ones |
+| The log | | `magblock: contact N: a block by the blade ...: pulled N cm, pushed N cm, chip N health`; every 10 s `magblock: 10 s: N attack(s) on the guard: N met (...), N through` |
+
+Against that morning's 16 near hits, the capture makes 9 blocks; the 7 from 37 cm out stay hits.
+`hold_blocks off` brings parries only back as it was; `magnet_strength 0` stops the pull, `push_cm
+0` the magnet's push. There is no clash sound: the mod plays no audio of its own and the game has
+no event for it that the mod can post yet. Tests: `magnetic_block_selftest`.
+
 ## 3. Styles (the four stances, rebuilt)
 
 The original stances counter enemy types. In VR they become **physical styles** with

@@ -160,6 +160,9 @@ struct Crossing {
     float mine = 0.5f;        // where on the second (the player's): 0 its hilt, 1 its tip
     float at[3] = {};         // in the middle between their nearest places
     float move[3] = {};       // how the first blade moves there (cm/s), or 0
+    // From the second's nearest place to the first's (cm): which way, and how far, the player's
+    // blade would go to touch the attack's (MagneticBlock.h PullToward).
+    float gap[3] = {};
 };
 
 // How far a blade is from a right angle to a move (degrees), or 90 if either is unreadable.
@@ -261,6 +264,7 @@ inline Crossing Cross(const float a0[3], const float a1[3], const float b0[3],
     for (int k = 0; k < 3; ++k) {
         const float apart = w[k] + u[k] * s - v[k] * t;
         size += apart * apart;
+        out.gap[k] = apart;
         out.at[k] = 0.5f * (a0[k] + u[k] * s + b0[k] + v[k] * t);
     }
     out.distance = std::sqrt(size);
@@ -445,6 +449,15 @@ public:
             return std::isfinite(*eta);
         }
         return false;
+    }
+
+    // The newest crossing, if it is no older than kRecent (MagneticBlock.h: the magnet's pull).
+    bool Newest(double now, Crossing* out) const {
+        if (count_ < 1 || !(now - time_[next_] <= kRecent) || !(now >= time_[next_])) {
+            return false;
+        }
+        *out = crossing_[next_];
+        return true;
     }
 
     void Clear() { count_ = 0; }

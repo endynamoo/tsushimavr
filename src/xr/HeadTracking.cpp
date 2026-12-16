@@ -11135,17 +11135,17 @@ void ClashFelt(const haptics::GuardFeel& guard, const haptics::Attack& attack) {
         g_clashAttack.blockDamage = g_blockDamage;  // the game's, just before
     }
     const float weight = haptics::Weight(g_clashAttack);
-    g_clashRing = haptics::ImpactRing(guard, weight);
+    g_clashRing = haptics::Thud(haptics::ImpactRing(guard, weight), attack.push);
     QueryPerformanceCounter(&g_clashStart);
     static uint64_t logged = 0;
     if (GetTickCount64() - logged >= 250) {
         logged = GetTickCount64();
         Log("haptics: clash, %s, %.0f deg off, %.2f along, swing %.0f cm/s, %s: badness %.2f, "
-            "weight %.2f (block damage %.1f): hit %.2f, ring %.2f for %.0f ms",
+            "weight %.2f (block damage %.1f): hit %.2f, ring %.2f for %.0f ms (push %.1f cm)",
             blade::Name(guard.guard), guard.off, guard.along, guard.swing,
             guard.twoHands ? "both hands" : "one hand", haptics::Badness(guard), weight,
             g_clashAttack.blockDamage, g_clashRing.hit, g_clashRing.strength,
-            g_clashRing.length * 1000.0f);
+            g_clashRing.length * 1000.0f, attack.push);
     }
 }
 
@@ -11163,7 +11163,7 @@ void NoteBlockDamage(float amount) {
         g_clashAttack.blockDamage = amount;
         const float weight = haptics::Weight(g_clashAttack);
         if (weight > was) {
-            const clash::Ring ring = haptics::ImpactRing(g_clashGuard, weight);
+            const clash::Ring ring = haptics::Thud(haptics::ImpactRing(g_clashGuard, weight), g_clashAttack.push);
             g_clashRing.strength = ring.strength;
             g_clashRing.fade = ring.fade;
             g_clashRing.length = ring.length;  // the hit is already felt
