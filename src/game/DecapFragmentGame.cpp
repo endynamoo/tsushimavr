@@ -419,13 +419,15 @@ bool Redirect(Slot& s, uintptr_t binding, uintptr_t part, uint32_t start, uint32
 // and the passes not skinned by the job), before the bone job has filled this frame's rows: a draw
 // takes the copy whenever this frame's palette was made bigger (Decap.h DrawTakesCopy), and the
 // fill writes those rows before the GPU reads them.
-// A draw of a binding that is not his flying head's: his all the same (another model of his, e.g.
-// the main view's)? Counted on his slot by pass (the log's), never moved.
+// A draw of a binding that is not his flying head's: his all the same (another model of his, owned
+// by him or by his render model, as Headwear's MatchJin allows for Jin), e.g. the main view's?
+// Counted on his slot by pass (the log's), never moved.
 void NoteOtherBinding(uintptr_t binding, uintptr_t part) {
     uintptr_t owner = 0;
     if (!ReadValue(binding + kOwner, &owner) || owner < 0x10000) return;
     for (Slot& s : g_slots) {
-        if (s.binding.load(std::memory_order_relaxed) && s.person == owner) {
+        const uintptr_t own = s.binding.load(std::memory_order_relaxed);
+        if (own && (s.person == owner || own == owner)) {
             if (headwear::SitePass(binding, part) == 1) s.mainOther.fetch_add(1, std::memory_order_relaxed);
             return;
         }
