@@ -118,6 +118,33 @@ float3 Fresnel(float3 f0, float cosine) {
     return f0 + (1.0 - f0) * (m2 * m2 * m);
 }
 
+// GadgetShade.h FresnelRough, three channels.
+float3 FresnelRough(float3 f0, float cosine, float rough) {
+    float m = 1.0 - saturate(cosine);
+    float m2 = m * m;
+    float3 top = max(float3(1.0 - rough, 1.0 - rough, 1.0 - rough), f0);
+    return f0 + (top - f0) * (m2 * m2 * m);
+}
+
+// GadgetShade.h Hash01 and ValueNoise: the same bits.
+float Hash01(int2 c) {
+    uint2 q = asuint(c);
+    uint n = ((q.x * 1597334677u) ^ (q.y * 3812015801u)) * 1597334677u;
+    return float(n >> 8) * (1.0 / 16777216.0);
+}
+
+float ValueNoise(float2 p) {
+    float2 c = floor(p);
+    float2 f = p - c;
+    float2 u = f * f * (3.0 - 2.0 * f);
+    int2 i = int2(c);
+    float a = Hash01(i);
+    float b = Hash01(i + int2(1, 0));
+    float cc = Hash01(i + int2(0, 1));
+    float d = Hash01(i + int2(1, 1));
+    return lerp(lerp(a, b, u.x), lerp(cc, d, u.x), u.y);
+}
+
 float4 PSMain(VSOut i) : SV_TARGET {
     float3 texel = colourMap.Sample(colourSampler, i.uv).rgb;
     float3 base = lerp(i.color, texel, paint.x);
@@ -172,16 +199,30 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float wUR = RingWeight(float2(k, -k), facing), wDL = RingWeight(float2(-k, k), facing);
     float3 sides = (wR * cR + wL * cL + wD * cD + wU * cU + wDR * cDR + wUL * cUL + wUR * cUR + wDL * cDL) /
                    (wR + wL + wD + wU + wDR + wUL + wUR + wDL);
-    // What it mirrors: the reads the reflection points to (sharper), where it points into the
-    // scene (GadgetShade.h MirrorBehind for the eye's own side, below).
-    float mR = pow(saturate(0.5 + 0.5 * dot(float2(1.0, 0.0), mirrorWay)), 6.0);
-    float mL = pow(saturate(0.5 + 0.5 * dot(float2(-1.0, 0.0), mirrorWay)), 6.0);
-    float mD = pow(saturate(0.5 + 0.5 * dot(float2(0.0, 1.0), mirrorWay)), 6.0);
-    float mU = pow(saturate(0.5 + 0.5 * dot(float2(0.0, -1.0), mirrorWay)), 6.0);
-    float mDR = pow(saturate(0.5 + 0.5 * dot(float2(k, k), mirrorWay)), 6.0);
-    float mUL = pow(saturate(0.5 + 0.5 * dot(float2(-k, -k), mirrorWay)), 6.0);
-    float mUR = pow(saturate(0.5 + 0.5 * dot(float2(k, -k), mirrorWay)), 6.0);
-    float mDL = pow(saturate(0.5 + 0.5 * dot(float2(-k, k), mirrorWay)), 6.0);
+    // The surface: steel or not (Vertex::m). Forged steel (GadgetShade.h): its roughness over
+    // the blade from brushed streaks (fine across it, long along its Z) and forge marks, in the
+    // shape's own place, so they stay on it.
+    float metal = saturate(i.metal);
+    float width = i.local.x + 0.35 * i.local.y;  // across the blade
+    float streaks = 0.65 * ValueNoise(float2(width * 9.0, i.local.z * 0.35)) +
+                    0.35 * ValueNoise(float2(width * 23.0, i.local.z * 0.9));
+    float blotches = 0.6 * ValueNoise(float2(width * 0.8, i.local.z * 0.8)) +
+                     0.4 * ValueNoise(float2(width * 2.1, i.local.z * 2.1 + 17.0));
+    float steelRough = clamp(0.45 + 0.16 * (streaks - 0.5) + 0.12 * (blotches - 0.5), 0.35, 0.58);
+    float rough = lerp(0.62, steelRough, metal);
+
+    // What it mirrors: the reads the reflection points to, as sharp as its roughness allows
+    // (MirrorSharpness), where it points into the scene (MirrorBehind for the eye's own side,
+    // below).
+    float sharp = 6.0 - 4.5 * saturate((rough - 0.2) / 0.5);
+    float mR = pow(saturate(0.5 + 0.5 * dot(float2(1.0, 0.0), mirrorWay)), sharp);
+    float mL = pow(saturate(0.5 + 0.5 * dot(float2(-1.0, 0.0), mirrorWay)), sharp);
+    float mD = pow(saturate(0.5 + 0.5 * dot(float2(0.0, 1.0), mirrorWay)), sharp);
+    float mU = pow(saturate(0.5 + 0.5 * dot(float2(0.0, -1.0), mirrorWay)), sharp);
+    float mDR = pow(saturate(0.5 + 0.5 * dot(float2(k, k), mirrorWay)), sharp);
+    float mUL = pow(saturate(0.5 + 0.5 * dot(float2(-k, -k), mirrorWay)), sharp);
+    float mUR = pow(saturate(0.5 + 0.5 * dot(float2(k, -k), mirrorWay)), sharp);
+    float mDL = pow(saturate(0.5 + 0.5 * dot(float2(-k, k), mirrorWay)), sharp);
     float3 mirrored = (mR * cR + mL * cL + mD * cD + mU * cU + mDR * cDR + mUL * cUL + mUR * cUR + mDL * cDL +
                        0.02 * around) /
                       (mR + mL + mD + mU + mDR + mUL + mUR + mDL + 0.02);
@@ -192,6 +233,8 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float3 behind = lerp(below, above, saturate(0.5 + 0.75 * dot(R, upward)));
     float into = saturate(dot(R, away) + 0.35);
     float3 seen = lerp(behind, mirrored, into * saturate(mirrorLen * 1.5));
+    // Rough: blurred into the light from the sides (MirrorBlur).
+    seen = lerp(seen, lerp(around, sides, 0.5), saturate(rough * 1.2));
 
     // The light: the scene's (a grey card's 0.18; LightOf), the sun's share of it by N.L.
     float3 E = min(LightOf(around) * (1.0 / 0.18), float3(1.6, 1.6, 1.6));
@@ -210,18 +253,29 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float3 direct = Esun * sun.rgb * (share * 2.2 * nDotL * shadow);
     float3 fromSides = Eside * ((1.0 - share) * occlusion);
 
-    // The surface: steel or not (Vertex::m), its colour about linear.
-    float metal = saturate(i.metal);
-    float3 albedo = base * base;
-    float rough = lerp(0.62, 0.32, metal);
+    // Its colour about linear; steel's darker in the forge scale and toward its edges as seen
+    // (SteelShade).
+    float steelShade = (0.72 + 0.33 * smoothstep(0.25, 0.75, blotches)) * (1.0 - 0.3 * (1.0 - nDotV) * (1.0 - nDotV));
+    float3 albedo = base * base * lerp(1.0, steelShade, metal);
     float a = rough * rough;
     float shininess = 2.0 / (a * a) - 2.0;
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), 0.5 * (albedo + 0.56), metal);
     float3 F = Fresnel(f0, vDotH);
-    float3 Fseen = Fresnel(f0, nDotV) * lerp(0.35, 1.0, metal);
+    float3 Fseen = FresnelRough(f0, nDotV, rough);
     float3 diffuse = albedo * lerp(1.0, 0.25, metal) * (direct + fromSides);
-    float3 highlight = F * ((shininess + 8.0) / 8.0 * pow(nDotH, shininess)) * Esun * sun.rgb *
-                       (share * 2.2 * nDotL * shadow);
+    // The sun's highlight: Blinn-Phong, and for steel half of it brushed along its Z
+    // (BrushedHighlight, Ashikhmin-Shirley's two exponents): sharp along the grooves, wide across
+    // them, so it is drawn out across the blade.
+    float3 groove = normalize(float3(1e-4, 0.0, 1.0) - N * N.z);
+    float3 aside = cross(N, groove);
+    float hT = dot(H, groove);
+    float hB = dot(H, aside);
+    float nT = shininess * 2.0;
+    float nB = shininess * 0.3;
+    float spread = (nT * hT * hT + nB * hB * hB) / max(1.0 - nDotH * nDotH, 1e-4);
+    float brushed = sqrt((nT + 8.0) * (nB + 8.0)) / (shininess + 8.0) * pow(nDotH, spread);
+    float lobe = lerp(pow(nDotH, shininess), brushed, 0.5 * metal);
+    float3 highlight = F * ((shininess + 8.0) / 8.0 * lobe) * Esun * sun.rgb * (share * 2.2 * nDotL * shadow);
     float3 reflected = Fseen * seen * occlusion;
     float3 linearLit = (diffuse + highlight + reflected) * tint.rgb;
     float3 scene = sqrt(saturate(linearLit));

@@ -345,7 +345,18 @@ game depth; looks flat", "Multi arrows need to be the same arrow mesh".
 `gadget_mesh_selftest --render-lit <gadget_models.bin or -> <out.png>` draws six of them lit over a
 sky and field, to compare (bout-free before/after frames).
 
-### 8.3 Still approximate
+### 8.3 Forged steel, not chrome (the owner's QA of 9217b007e, ~14:00: "metal too smooth, needs roughness")
+
+Steel's roughness was 0.32 (Blinn-Phong exponent 188: a mirror with a pin highlight). Now it is
+0.45 on average and varies over the blade between 0.35 and 0.58 (`GadgetShade.h`
+`SteelRoughness`), from a value noise of the shape's own place: brushed streaks fine across the
+blade and long along it, and forge marks about a centimetre across. Half of the sun's highlight is
+an Ashikhmin-Shirley lobe brushed along the shape's Z (sharp along the grooves, wide across them);
+what it mirrors is blurred by the roughness, and a rough surface mirrors at most 1 - roughness at
+a grazing view (Lagarde's Fresnel). Its colour darkens in the forge scale and toward its edges as
+seen. Wood, cloth, the gourd and the feathers keep 0.62. Placement and depth are untouched.
+
+### 8.4 Still approximate
 
 - The light is read around the shape's origin in the image; an object half in a shadow's edge is
   lit as one. No shadow from the world on the shapes (the game's shadow maps are not read).
