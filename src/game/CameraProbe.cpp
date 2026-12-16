@@ -19918,7 +19918,7 @@ void MakeMultiNock(uintptr_t jin) {
         ask.groundZ = jinPlaced ? feet[2] : m.start[2] - 150.0f;
         ask.thrower = jin;
         ask.bulletDamage = m.damage;
-        ask.label = "multi-nock arrow";
+        ask.label = "multinock";  // one word: the menu test scans every .label
         const smokeatpoint::ThrowMade t = smokeatpoint::Throw(ask);
         if (!t.object) {
             fail = t.fail;
