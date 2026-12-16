@@ -618,6 +618,10 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![In a sunny camp, one hand holds three kunai fanned between the fingers and throws them together; the three blades streak to the Mongols by the hut and two go down, then the hand fans out three more](assets/kunai-volley.gif)
+
+*Three kunai at once: hold them fanned between the fingers and throw, and they spread to the enemies in front; two go down from one volley (2026-12-16, bout 358).*
+
 ![In Mushin's night storm the onryō dashes into a charging Mongol and cuts; when the lightning flashes, his headless body is still standing in the grass](assets/mushin-decap.gif)
 
 *Dismemberment: Mushin's dash takes the head clean off, and the lightning shows the body still standing without it (2026-12-16, bout 356, native stereo).*
