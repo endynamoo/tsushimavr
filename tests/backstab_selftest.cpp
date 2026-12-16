@@ -536,6 +536,15 @@ void TestPutBack() {
     Check("retake: on its way: left alone", TantoRetake(0, -1, false, false) == Retake::None);
     Check("retake: names", RetakeName(Retake::PickUp)[0] == 'p');
 }
+void TestPairRefusal() {
+    // 12:16:29: the victim mid-attack: not asked (the game's pair would not hold him).
+    Check("pair: mid-attack refused", PairRefusal(3, -1) != nullptr);
+    Check("pair: move state 0 is an attack too", PairRefusal(0, -1) != nullptr);
+    // The four that landed (aware, in no attack) and a staggered enemy (a reaction): asked.
+    Check("pair: in no attack asked", PairRefusal(-1, -1) == nullptr);
+    Check("pair: a reaction (staggered) asked", PairRefusal(-1, 2) == nullptr);
+    Check("pair: unread asked", PairRefusal(kStateUnread, kStateUnread) == nullptr);
+}
 }  // namespace
 
 int main() {
@@ -553,6 +562,7 @@ int main() {
     TestHold();
     TestTriggerKept();
     TestPutBack();
+    TestPairRefusal();
     std::printf("backstab: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
