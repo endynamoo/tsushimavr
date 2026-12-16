@@ -75,6 +75,13 @@ struct ScreenSettings {
     float followMove = 0.75f;  // m the head moved away before it glides back
     float reopenGap = 1.0f;    // s closed before an opening places it again
     float smooth = 0.45f;      // s: how slowly it glides
+    // Degrees tall at most, seen from the eyes. A tall image (the owner's 2688 x 2880, an eye's
+    // size: the game lays its UI out for that 0.93:1 frame) at `width` is 2.4 x 2.57 m, 61 degrees
+    // tall, +20 to -40 degrees. Past max_height it is made narrower to keep its shape (54: 2.10 x
+    // 2.24 m, +17 to -37, but 48 degrees across and its text 13 % smaller, under the VR UI window
+    // brief's 60 to 80 degrees, docs/VR-UI-WINDOW.md). 90 by default, so nothing is narrowed until
+    // a headset test chooses; a 16:9 image (35 degrees tall) is never touched.
+    float maxHeight = 90.0f;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -95,6 +102,8 @@ inline ScreenSettings Valid(ScreenSettings s) {
     s.followMove = Clamp(s.followMove, 0.2f, 10.0f);
     s.reopenGap = Clamp(s.reopenGap, 0.0f, 30.0f);
     s.smooth = Clamp(s.smooth, 0.05f, 3.0f);
+    if (!(s.maxHeight == s.maxHeight)) s.maxHeight = d.maxHeight;
+    s.maxHeight = Clamp(s.maxHeight, 20.0f, 120.0f);
     return s;
 }
 
@@ -126,6 +135,7 @@ inline ScreenSettings Parse(const std::string& text) {
         else if (!std::strcmp(name, "follow_move")) s.followMove = value;
         else if (!std::strcmp(name, "reopen_gap")) s.reopenGap = value;
         else if (!std::strcmp(name, "smooth")) s.smooth = value;
+        else if (!std::strcmp(name, "max_height")) s.maxHeight = value;
     }
     return Valid(s);
 }
@@ -247,6 +257,34 @@ inline float ImageAspect(uint32_t width, uint32_t height) {
     return Clamp(static_cast<float>(height) / static_cast<float>(width), 0.2f, 2.0f);
 }
 
+// The screen's size in metres for an image of `aspect` (height over width): `width` wide, unless
+// that makes it more than maxHeight degrees tall seen from the eyes (at `distance`, the middle
+// column of either shape); then that tall, and narrower by the image's shape.
+struct Size {
+    float width;
+    float height;
+    bool capped;  // made narrower than `width` (a tall image)
+};
+
+inline Size ScreenSize(const ScreenSettings& s, float aspect) {
+    Size z{s.width, s.width * aspect, false};
+    const float most = 2.0f * s.distance * std::tan(0.5f * s.maxHeight * kDeg);
+    if (aspect > 0.0f && z.height > most) {
+        z.height = most;
+        z.width = most / aspect;
+        z.capped = true;
+    }
+    return z;
+}
+
+// Degrees across (curved: the arc; flat: seen from the eyes) and tall, for the log.
+inline float AcrossDegrees(const ScreenSettings& s, const Size& z, bool curved) {
+    return curved ? z.width / s.distance / kDeg : 2.0f * std::atan(0.5f * z.width / s.distance) / kDeg;
+}
+inline float TallDegrees(const ScreenSettings& s, const Size& z) {
+    return 2.0f * std::atan(0.5f * z.height / s.distance) / kDeg;
+}
+
 // A flat screen (XrCompositionLayerQuad): its centre, its orientation (x, y, z, w) and size.
 // It faces the eyes it was placed for, tilted back by `drop` so that it is square to the
 // line of sight.
@@ -272,8 +310,9 @@ inline Flat PlaceFlat(const ScreenSettings& s, const Screen& screen, float aspec
     f.orientation[1] = yy * pw;
     f.orientation[2] = -yy * px;
     f.orientation[3] = yw * pw;
-    f.width = s.width;
-    f.height = s.width * aspect;
+    const Size z = ScreenSize(s, aspect);
+    f.width = z.width;
+    f.height = z.height;
     return f;
 }
 
@@ -301,9 +340,9 @@ inline Curved PlaceCurved(const ScreenSettings& s, const Screen& screen, float a
     c.orientation[2] = 0.0f;
     c.orientation[3] = std::cos(hy);
     c.radius = s.distance;
-    c.centralAngle = Clamp(s.width / s.distance, 0.05f, 2.0f * kPi);
-    const float height = s.width * aspect;
-    c.aspectRatio = height > 0.0f ? s.width / height : 16.0f / 9.0f;
+    const Size z = ScreenSize(s, aspect);
+    c.centralAngle = Clamp(z.width / s.distance, 0.05f, 2.0f * kPi);
+    c.aspectRatio = z.height > 0.0f ? z.width / z.height : 16.0f / 9.0f;
     return c;
 }
 

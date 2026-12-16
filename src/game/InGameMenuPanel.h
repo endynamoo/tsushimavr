@@ -60,6 +60,32 @@ inline void DrawMap(dp::Canvas* c, const std::vector<MapDot>& dots) {
     }
 }
 
+// `text` as it fits `width` pixels at `scale` (each letter kCellW * scale, a letter past ASCII
+// counted as one): whole when it fits, else cut at a letter with ".." at its end, so a line too long
+// shows it is cut (Canvas::Text stops at its maxX without a sign, mid-word).
+inline std::string FitText(const std::string& text, int scale, int width) {
+    const int cell = dp::kCellW * (scale > 0 ? scale : 1);
+    // The last letter needs only its glyph, not the column after it.
+    const int room = (width - dp::kGlyphW * (scale > 0 ? scale : 1)) / cell + 1;
+    if (room <= 0) return std::string();
+    int letters = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        if ((static_cast<unsigned char>(text[i]) & 0xC0) != 0x80) ++letters;
+    }
+    if (letters <= room) return text;
+    const int keep = room > 2 ? room - 2 : 0;
+    std::string out;
+    int count = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const bool starts = (static_cast<unsigned char>(text[i]) & 0xC0) != 0x80;
+        if (starts && count == keep) break;
+        if (starts) ++count;
+        out += text[i];
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    return out + "..";
+}
+
 inline std::string Label(const Button& b, const Machine& m) {
     switch (b.item) {
         case Item::Resume: return "Resume";
@@ -126,10 +152,11 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
             continue;
         }
         int scale = b.item == Item::Row ? 3 : 4;
-        // A label too long for its button at that size goes down a size (the side column's rows).
-        while (scale > 2 && x + static_cast<int>(label.size()) * dp::kCellW * scale > b.x1 - 10) --scale;
+        // A label too long for its button at that size goes down a size (the side column's rows, the
+        // tight and two-column rows), and at 2 is cut with ".." (FitText).
+        while (scale > 2 && FitText(label, scale, b.x1 - 10 - x) != label) --scale;
         const int h = dp::kGlyphH * scale;
-        c->Text(x, b.y0 + (b.y1 - b.y0 - h) / 2, label, text, scale, b.x1 - 10);
+        c->Text(x, b.y0 + (b.y1 - b.y0 - h) / 2, FitText(label, scale, b.x1 - 10 - x), text, scale, b.x1 - 10);
     }
     if (page == Page::Main) {
         c->Text(40, 372, "Game menu: the game's own pause menu (skills, map,", c->Pack(vm::kDim), 2, 600);
@@ -142,9 +169,10 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
         if (map) DrawMap(c, m.content().dots);
         const bool left = map || m.content().side;  // the lines kept left of the map or the rows
         const size_t shown = lines.size() < static_cast<size_t>(kMaxLines) ? lines.size() : kMaxLines;
+        const int right = left ? kMapX0 - 16 : c->width - 40;
         for (size_t i = 0; i < shown; ++i) {
-            c->Text(40, 96 + static_cast<int>(i) * kLineH, lines[i], c->Pack(vm::kPaper), 2,
-                    left ? kMapX0 - 16 : c->width - 40);
+            c->Text(40, 96 + static_cast<int>(i) * kLineH, FitText(lines[i], 2, right - 40), c->Pack(vm::kPaper), 2,
+                    right);
         }
     }
     if (page == Page::ConfirmQuit) {
@@ -155,7 +183,8 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
     if (!m.status().empty()) {
         const int y = page == Page::Main ? 440 : 506;
         const bool narrow = page == Page::Main || (page == Page::Added && m.content().side);
-        c->Text(40, y, m.status(), c->Pack(vm::kNote), 2, narrow ? 600 : c->width - 40);
+        const int right = narrow ? 600 : c->width - 40;
+        c->Text(40, y, FitText(m.status(), 2, right - 40), c->Pack(vm::kNote), 2, right);
     }
     for (int h = 0; h < 2; ++h) {
         if (!hands[h].onPanel) continue;

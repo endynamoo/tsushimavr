@@ -189,8 +189,9 @@ inline im::PageContent MapPage(const TableIn& in) {
     add(tt::State::Freed, true, 0);
     while (page.lines.size() < kMapLines - 1) page.lines.push_back("");
     page.lines.push_back(kLegend);
-    // fortress_react.txt `dev`: its two test rows first (only two rows fit under the map's lines,
-    // so Loadouts and Mark a zone are out of reach while `dev` is in the file).
+    // fortress_react.txt `dev`: its two test rows first. Two rows fit under the map's lines at full
+    // size; with the test rows there are four, laid out tight in two columns (InGameMenu.h
+    // RowsLayout), so Tales and Loadouts stay in reach.
     if (in.fortDev) {
         page.rows.push_back({"fort:level", "Test: nearest place level +1", true, false, false});
         page.rows.push_back({"fort:won", "Test: nearest place won", true, false, false});

@@ -59,11 +59,16 @@ a still screen in a dark room is like a cinema.
 - **Sharp:** its image is the eye image's (about 2000 pixels wide on current headsets): over
   62 degrees, about 33 pixels a degree, more than the headsets show.
 - **Surround:** black. Nothing else is drawn while it is open.
-- **Its shape:** the game window's (from the copied image's size), 16:9 for 2560 x 1440.
+- **Its shape:** the game window's (from the copied image's size), 16:9 for 2560 x 1440. A tall
+  image keeps its shape (never cropped or squashed): the owner's 2688 x 2880 (an eye's size; the
+  game lays its UI out for that 0.93:1 frame) is 2.4 x 2.57 m, 61 degrees tall, from +20 to -40
+  degrees. `max_height` (degrees, 90: nothing narrowed) holds it lower by making it narrower
+  (54: 2.10 x 2.24 m, +17 to -37, text 13 % smaller; 2026-12-15, for a headset A/B). The log says
+  the size once per image size: `floating ui: the image 2688x2880 on a screen ...`.
 
 All of these are numbers in `floating_screen.txt` (`name = number` lines, read again when
 saved; `docs/STATUS.md` lists them): `distance`, `width`, `curve`, `drop`, `follow_angle`,
-`follow_after` (0: only placed when it opens), `follow_move`, `reopen_gap`, `smooth`.
+`follow_after` (0: only placed when it opens), `follow_move`, `reopen_gap`, `smooth`, `max_height`.
 
 ### The HUD in play
 

@@ -277,10 +277,86 @@ void TestMachine() {
             Check("every button on the panel", b.x0 >= 0 && b.y0 >= 0 && b.x1 <= ig::kWidth && b.y1 <= ig::kHeight);
         }
     }
-    Check("rows under many lines fit", ig::RowsShown(ig::kMaxLines, 6) <= 6 &&
-                                           ig::RowsTop(ig::kMaxLines) + static_cast<int>(ig::RowsShown(ig::kMaxLines, 6)) * 70 <=
-                                               ig::kRowsBottom + 10);
-    Check("no lines: 5 rows", ig::RowsShown(0, 9) == 5);
+    Check("no lines: 5 rows at full size", ig::RowsShown(0, 5) == 5 && !ig::RowsLayout(0, 5).Tight());
+    Check("no lines: 6 rows tight", ig::RowsShown(0, 6) == 6 && ig::RowsLayout(0, 6).Tight() &&
+                                        ig::RowsLayout(0, 6).columns == 1);
+    Check("no lines: 9 rows in two columns", ig::RowsShown(0, 9) == 9 && ig::RowsLayout(0, 9).columns == 2);
+    // Every layout's boxes: on the panel, above the status line, apart from each other and Back.
+    for (size_t lines = 0; lines <= static_cast<size_t>(ig::kMaxLines); ++lines) {
+        for (size_t rows = 0; rows <= 14; ++rows) {
+            const ig::RowGrid g = ig::RowsLayout(lines, rows);
+            bool ok = g.shown <= rows;
+            // Everything shown whenever two tight columns hold it.
+            const size_t tight = ig::RowsFitting(ig::RowsTop(lines), ig::kTightStep, ig::kTightH);
+            const size_t cap = tight < static_cast<size_t>(ig::kMaxRows) ? tight : ig::kMaxRows;
+            ok = ok && (g.shown == rows || g.shown == 2 * cap);
+            for (size_t i = 0; i < g.shown; ++i) {
+                int x0, y0, x1, y1;
+                g.Box(i, &x0, &y0, &x1, &y1);
+                ok = ok && x0 >= 0 && x1 <= ig::kWidth && x1 - x0 >= 400 && y0 >= ig::RowsTop(lines) &&
+                     y1 <= ig::kRowsBottom && y1 - y0 >= ig::kTightH;
+                for (size_t j = 0; j < i; ++j) {
+                    int a0, b0, a1, b1;
+                    g.Box(j, &a0, &b0, &a1, &b1);
+                    ok = ok && (x1 <= a0 || a1 <= x0 || y1 <= b0 || b1 <= y0);
+                }
+            }
+            if (!ok) {
+                std::printf("  layout %zu lines, %zu rows: %zu shown, %d columns\n", lines, rows, g.shown, g.columns);
+            }
+            Check("rows: every layout fits the panel, nothing overlaps", ok);
+        }
+    }
+    // The map page's case (9 lines, kMapY1 at 356): four rows (the dev test rows, Tales, Loadouts).
+    {
+        ig::Machine m;
+        m.Open({"War table"});
+        LaserClick(m, ig::Item::OpenPage);
+        ig::PageContent c;
+        c.lines.assign(9, "line");
+        c.dots.push_back({0.5f, 0.5f, 0, false});
+        for (const char* id : {"fort:level", "fort:won", "view:tales", "view:loadouts"}) c.rows.push_back({id, id});
+        m.SetContent(c);
+        int rows = 0;
+        bool under = true;
+        for (const auto& b : m.Buttons()) {
+            if (b.item != ig::Item::Row) continue;
+            ++rows;
+            under = under && b.y0 >= ig::kMapY1;
+        }
+        Check("map page: all four rows reachable", rows == 4);
+        Check("map page: rows under the map", under);
+        // The laser reaches the last row (Loadouts).
+        const auto buttons = m.Buttons();
+        const ig::Button* last = nullptr;
+        for (const auto& b : buttons) {
+            if (b.item == ig::Item::Row && b.index == 3) last = &b;
+        }
+        bool hit = false;
+        if (last) {
+            ig::Input in;
+            in.hand[1].onPanel = true;
+            in.hand[1].u = (last->x0 + last->x1) * 0.5f / ig::kWidth;
+            in.hand[1].v = (last->y0 + last->y1) * 0.5f / ig::kHeight;
+            in.hand[1].trigger = 0.0f;
+            m.Update(in);
+            in.hand[1].trigger = 1.0f;
+            const ig::Output o = m.Update(in);
+            hit = o.action == ig::Action::Row && o.rowId == "view:loadouts";
+        }
+        Check("map page: a laser clicks Loadouts", hit);
+    }
+    // FitText: whole when it fits, cut with ".." when not, never past the width.
+    Check("fit: short kept", ig::FitText("Tales", 2, 200) == "Tales");
+    {
+        const std::string longLine(80, 'x');
+        const std::string cut = ig::FitText(longLine, 2, 584);
+        const int letters = static_cast<int>(cut.size());
+        Check("fit: long cut with ..", cut.size() < longLine.size() && cut.substr(cut.size() - 2) == "..");
+        Check("fit: the cut fits", 40 + (letters - 1) * tsv::debugpanel::kCellW * 2 + tsv::debugpanel::kGlyphW * 2 <= 40 + 584);
+        Check("fit: exactly full kept", ig::FitText(std::string(48, 'y'), 2, 584) == std::string(48, 'y'));
+        Check("fit: utf-8 counted by letter", ig::FitText("onry\xC5\x8D", 2, 584) == "onry\xC5\x8D");
+    }
 }
 
 bool Has(const ig::PageContent& p, const std::string& text) {

@@ -19,7 +19,7 @@
 //     survey, the mission failed screen, the confirm box, the full-screen reward / tool / upsell
 //     / invite cards) up: its menu active (a CMenu), or shown and active (any other screen);
 //   - a game menu screen already sent to the floating screen (menu_button.txt `screen`,
-//     ingamemenu::GameMenuScreen), named for the log;
+//     ingamemenu::GameMenuScreen), named for the log; alone, it has no hold (its watch waited);
 //   - the game's time stopped in play (xr/FreezePrompt.h: a tutorial's prompt waits);
 //   - a script's prompt stop standing in play (game/PromptStop.h: a new item's card);
 //   - a card on the HUD (xr/HudLayout.h, the card detection): in `auto` only while the screen
@@ -192,6 +192,7 @@ public:
         if (bits != 0) {
             if (since_ == 0) since_ = nowMs;
             lastTrigger_ = nowMs;
+            lastBits_ = bits;
         } else {
             since_ = 0;
         }
@@ -211,7 +212,11 @@ public:
                 d.started = true;
                 d.startedBy = bits;
             }
-        } else if (bits == 0 && nowMs - lastTrigger_ >= kHoldMs) {
+        } else if (bits == 0 && (nowMs - lastTrigger_ >= kHoldMs || lastBits_ == kGameMenu)) {
+            // A game menu screen alone ends it at once: its watch (InGameMenu.h GameMenuWatch) has
+            // already waited kGameMenuCloseMs for the menu's signs to go, and the hold kept the flat
+            // screen up 0.6 s more after each pause menu closed, the game already running (every
+            // "flat ui: SHOWN ... a game menu screen" on 2026-12-15 ended 0.9 s later "dismissed").
             up_ = false;
             d.ended = true;
             cardSince_ = 0;
@@ -227,6 +232,7 @@ private:
     uint64_t since_ = 0;        // the triggers stand since (0: none)
     uint64_t lastTrigger_ = 0;  // the last update with a trigger
     uint64_t cardSince_ = 0;    // a card alone since (auto's cap)
+    uint32_t lastBits_ = 0;     // the triggers at the last update with one
 };
 
 // The triggers in words, for the log: "a modal screen (ToolUnlockFullscreen), the game's time
