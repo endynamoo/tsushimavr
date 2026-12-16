@@ -308,7 +308,8 @@ inline const std::vector<Choice>& AutoMountChoices() {
 // on top"; 2026-12-16: "just leave the health and our banners and stuff"): which of the game's own
 // HUD the headset shows. Menus, map, cutscenes and the mod's own banners are never touched; the
 // flat window keeps the game's HUD. Health only (no file) is the default since 2026-12-16, not
-// headset-tested yet.
+// headset-tested yet. Its words top_band_down and top_right_in (xr/HudMoves.h, 2026-12-16) move the
+// area's name and the pick-ups lower and further in, in the eyes, with any choice.
 inline const std::vector<Choice>& GameHudChoices() {
     static const std::vector<Choice> all = {
         {L"Health only: the health bar, the heal/revive and standoff prompts and subtitles in front of you; no Resolve pips or stance corner; markers in the world", nullptr},
@@ -1114,7 +1115,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"no_hud_split.txt", Kind::Off, L"The HUD shows only its own pixels (copied before the game's UI pass)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
-        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
+        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it; words: top_band_down <share> for the area's name, 0.33 lower with no word, top_right_in <factor> for the pick-ups, 3 times nearer the middle with no word)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
         {Tab::Picture, L"hud_hide.txt", Kind::Choice, L"The game's pop-ups: the stance and tool wheels, the stance symbol, the tool icons and the hit marker (words: screen names, none, hold_rt, hold_rb)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HudHideChoices()},
         {Tab::Picture, L"hud_style.txt", Kind::Choice, L"The game's HUD Style and arrow warnings as its scripts see them (your save is not changed; a change may wait for a load)", 0, {}, {}, {}, Rule::None, true, false, nullptr, false, &HudStyleChoices()},
         {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},

@@ -30,7 +30,9 @@
 //   the game's own scroll model not found yet; MapScroll.h).
 // - game_hud (2026-12-11, xr/GameHud.h): `health` with no file since 2026-12-16 (the health bar,
 //   the prompt lines and the subtitles; xr/HudHealth.h); `on`, `minimal` and `off` are the file's
-//   words (the launcher's Picture page lists them).
+//   words (the launcher's Picture page lists them). With no file the eyes also draw the area's name
+//   a third of the view lower and the pick-ups three times nearer the middle (xr/HudMoves.h); the
+//   words top_band_down and top_right_in change or stop that.
 // - hud_hide (2026-12-16, game/HudHide.h): on with no file (the game's stance and tool wheels, the
 //   stance symbol, the tool icons and the hit marker hidden; the mod's RT and RB held 150 ms at
 //   most); the file holds the player's own list or `off`.

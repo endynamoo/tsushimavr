@@ -32,10 +32,23 @@
 //            interact prompts and the objective marker go too.
 // `#` starts a comment; an unknown word is logged and leaves the mode as it was read so far.
 //
+// Where the eyes show two of the game's elements (xr/HudMoves.h; the owner, 2026-12-16, in the
+// headset: the area's name "too high and cut off", the pick-ups "too top-right"), with any mode:
+//   top_band_down <share>   the area's name ("MONGOL TERRITORY") and the titles at the top in the
+//                           middle that share of the view lower (0.33 with no word; 0: not moved)
+//   top_right_in <factor>   the pick-ups at the right ("26x Supplies") that many times nearer the
+//                           view's middle (3 with no word; 1: not moved)
+//   top_band_rect u0 v0 u1 v1, top_right_rect u0 v0 u1 v1   the rectangles moved (shares of the
+//                           image), for when a headset run shows an element outside its own.
+// A word's number missing or not understood leaves its value as it was, and is logged.
+//
 // Pure (no Windows, no game), so game_hud_selftest can test it on its own.
 
+#include <cstdlib>
 #include <cstring>
 #include <string>
+
+#include "xr/HudMoves.h"
 
 namespace tsv::gamehud {
 
@@ -61,18 +74,67 @@ inline constexpr int kPieces = 10;
 struct Config {
     Mode mode = Mode::Health;
     bool unknown = false;  // a word not understood (logged)
+    hudmoves::Settings moves;  // top_band_down, top_right_in and their rectangles
 };
+
+// A number word: the whole word read as a float.
+inline bool Number(const std::string& word, float* out) {
+    if (word.empty()) return false;
+    char* end = nullptr;
+    const float v = std::strtof(word.c_str(), &end);
+    if (!end || *end != '\0' || !(v == v)) return false;
+    *out = v;
+    return true;
+}
 
 inline Config Parse(const std::string& text) {
     Config c;
     std::string word;
     bool comment = false;
+    // A word that takes numbers: which (1 top_band_down, 2 top_right_in, 3 top_band_rect, 4
+    // top_right_rect), how many it still wants, and those read so far.
+    int key = 0, wanted = 0, got = 0;
+    float numbers[4] = {};
+    const auto finish = [&]() {
+        if (!key) return;
+        if (got < wanted) {
+            c.unknown = true;  // a word's numbers missing: its value stays
+        } else if (key == 1) {
+            c.moves.topBandDown = hudmoves::BandDown(numbers[0]);
+        } else if (key == 2) {
+            c.moves.topRightIn = hudmoves::RightIn(numbers[0]);
+        } else {
+            const hudmoves::Rect r = {numbers[0], numbers[1], numbers[2], numbers[3]};
+            if (!hudmoves::Valid(r)) {
+                c.unknown = true;
+            } else if (key == 3) {
+                c.moves.topBand = r;
+            } else {
+                c.moves.topRight = r;
+            }
+        }
+        key = wanted = got = 0;
+    };
     const auto take = [&]() {
         if (word.empty()) return;
         for (char& ch : word) {
             if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
         }
-        if (word == "health" || word == "health_only") {
+        if (key) {
+            float v = 0.0f;
+            if (Number(word, &v)) {
+                numbers[got++] = v;
+                if (got == wanted) finish();
+                word.clear();
+                return;
+            }
+            finish();  // not a number: the word before it lacked its numbers
+        }
+        if (word == "top_band_down" || word == "top_right_in" || word == "top_band_rect" || word == "top_right_rect") {
+            key = word == "top_band_down" ? 1 : word == "top_right_in" ? 2 : word == "top_band_rect" ? 3 : 4;
+            wanted = key <= 2 ? 1 : 4;
+            got = 0;
+        } else if (word == "health" || word == "health_only") {
             c.mode = Mode::Health;
         } else if (word == "on" || word == "1" || word == "full") {
             c.mode = Mode::On;
@@ -104,6 +166,7 @@ inline Config Parse(const std::string& text) {
         word += ch;
     }
     take();
+    finish();
     return c;
 }
 
