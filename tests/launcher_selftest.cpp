@@ -1656,21 +1656,12 @@ void TestGuardAndHeadset() {
     };
     // By the card (2026-12-16): RTX DLAA with DLSS per eye, Arc XeAA with XeSS per eye (both 🧪),
     // the rest FSR per eye; a per-eye path the last run said failed falls back to FSR per eye.
-    Check("vr aa: by the card is on", kAutoDlssPerEye && kAutoXessPerEye);
-    Check("vr aa: NVIDIA RTX is DLAA per eye", pick(true, false, GpuKind::NvidiaRtx) == VrAa::Dlaa &&
-                                                   pick(true, true, GpuKind::NvidiaRtx, true) == VrAa::Dlaa);
-    Check("vr aa: Intel Arc is XeAA per eye", pick(true, false, GpuKind::IntelArc) == VrAa::XessNative &&
-                                                  pick(true, true, GpuKind::IntelArc, true) == VrAa::XessNative);
+    // 2026-12-16 (owner): Automatic keeps every card on FSR per eye until a tester confirms DLSS/XeSS per eye.
+    Check("vr aa: by the card is off (FSR until confirmed)", !kAutoDlssPerEye && !kAutoXessPerEye);
+    Check("vr aa: NVIDIA RTX and Intel Arc stay on FSR per eye", pick(true, false, GpuKind::NvidiaRtx) == VrAa::FsrNative &&
+                                                                    pick(true, false, GpuKind::IntelArc) == VrAa::FsrNative);
     PerEyeFailures failed;
-    failed.dlss = true;
-    Check("vr aa: DLSS per eye failed: FSR per eye on RTX, Arc unchanged",
-          ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Keep, false, failed).aa == VrAa::FsrNative &&
-              ChooseVrAa(true, false, GpuKind::IntelArc, false, VrAa::Keep, false, failed).aa == VrAa::XessNative);
-    failed = PerEyeFailures{};
     failed.xess = true;
-    Check("vr aa: XeSS per eye failed: FSR per eye on Arc",
-          ChooseVrAa(true, false, GpuKind::IntelArc, false, VrAa::Keep, false, failed).aa == VrAa::FsrNative &&
-              ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Keep, false, failed).aa == VrAa::Dlaa);
     Check("vr aa: a manual pick is over a failure",
           ChooseVrAa(true, false, GpuKind::IntelArc, false, VrAa::Xess, false, failed).aa == VrAa::Xess);
     {
@@ -1704,11 +1695,11 @@ void TestGuardAndHeadset() {
                                                    UpscalePerEyeKind("dlss sharpen 0.3") == PerEyeKind::None &&
                                                    !UpscalePerEye("dlss per_eye"));
     {
-        const std::wstring rtx = VrAaNote(ChooseVrAa(true, false, GpuKind::NvidiaRtx, false), true, false, GpuKind::NvidiaRtx);
+        const std::wstring rtx = VrAaNote(ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Dlaa), true, false, GpuKind::NvidiaRtx);
         Check("vr aa: the note for DLSS per eye", rtx.find(L"DLAA") != std::wstring::npos &&
                                                       rtx.find(L"viewport 1") != std::wstring::npos &&
                                                       rtx.find(L"\U0001F9EA") != std::wstring::npos);
-        const std::wstring arc = VrAaNote(ChooseVrAa(true, false, GpuKind::IntelArc, false), true, false, GpuKind::IntelArc);
+        const std::wstring arc = VrAaNote(ChooseVrAa(true, false, GpuKind::IntelArc, false, VrAa::XessNative), true, false, GpuKind::IntelArc);
         Check("vr aa: the note for XeSS per eye", arc.find(L"XeAA") != std::wstring::npos &&
                                                       arc.find(L"own XeSS history") != std::wstring::npos);
         PerEyeFailures f;

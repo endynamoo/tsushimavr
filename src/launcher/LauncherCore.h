@@ -1801,8 +1801,8 @@ struct VrAaPick {
 // (`upscale: PER-EYE FAILED: xess|dlss` in the last log, PerEyeFailedInLog) the next start
 // falls back to FSR per eye. vr_aa.txt (the Graphics page's VR upscaling) is over all of it.
 // Alternate eyes are unchanged (SMAA).
-inline constexpr bool kAutoDlssPerEye = true;
-inline constexpr bool kAutoXessPerEye = true;
+inline constexpr bool kAutoDlssPerEye = false;  // owner 12-16: FSR until a tester confirms
+inline constexpr bool kAutoXessPerEye = false;  // owner 12-16: FSR until a tester confirms
 
 // Which upscaler keeps a history per eye for a choice (upscale.txt's first word).
 enum class PerEyeKind { None, Fsr, Xess, Dlss };
