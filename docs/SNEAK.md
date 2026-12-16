@@ -11,6 +11,71 @@ a run), `src/game/Sneak.h` (header only: the crouch from the hips, `sneak.txt`, 
 (the right stick click's tap, the press), `src/xr/ViGEmGamepad.cpp ToggleCrouch`. Tests:
 `build\bin\crouch_selftest.exe`, `build\bin\sneak_selftest.exe`.
 
+## Sneaking in VR (2026-12-16, the rebuild)
+
+> **Status:** built, not yet tested in the headset.
+
+The owner, 2026-12-14: "Rebuild sneaking: detection while crouched, moving quietly, and
+assassinations from cover." Code: `game/Sneak.h` (`NoticeScaleFor`, `GameStance`, `TellNow`,
+`AssassinArmedBy`, `BehindExtra`), `game/SneakNotice.cpp` (the fill's hooks and the tell),
+`CameraProbe.cpp KeepCrouch` (the posture each image), `RealHit.cpp TantoLook` (the tanto's
+assassination). Tests: `sneak_selftest`, `tanto_selftest`.
+
+**What the logs of 2026-12-15 showed.** Most `SPOTTED` lines came at a run or a sprint (400 to
+620 cm/s, x0.80), several standing still at 24 to 30 m (x0.50), and one crouched still at 6.9 m
+(x0.30, 14:45:56). The game's crouch was believed for the noticing only from the crouch's own
+decision; the player's own height, the gait and cover did not count. The tanto's assassination was
+armed only by the player's own 20 cm drop (`tanto.txt crouch`), so a seated player, or one who
+pressed the crouch, could not assassinate at all.
+
+**1. Detection by posture, gait and cover.** Each fill of an enemy's awareness meter for the
+samurai is times:
+
+| Posture | Creep (under 150 cm/s) | Walk | Run (330) | Sprint (500 and over) |
+|---|---|---|---|---|
+| Standing | `notice_creep` 0.4 | `notice_stand` 0.5 | `notice_run` 0.8 | `notice_sprint` 1.0 |
+| Crouched | `notice` 0.3 | `notice` 0.3 | `notice_stand` 0.5 | `notice_sprint` 1.0 |
+
+then times `notice_duck` (0.7) when crouched and the player's head is down by `duck_share` (40%)
+of their standing height, and times `notice_cover` (0.5) in the game's hidden stance; the product
+is at least 0.05. The speed is the samurai's own step (`roommove::JinSpeed`), which follows both
+the stick and real walking, so a slow real walk or a stick creep is quiet.
+
+**Cover: the game's hidden stance [static, build v1053.9; inferred for tall grass].** The game's
+"is the hero stealthy" check (`+0x8E8C80` -> `+0x8E8CC0`, whose yes multiplies the sight rate by
+`STEALTHY_TARGET_AWARENESS_BUILDUP_MULTIPLIER`) asks `+0x8ED760` for his stance: from the hero
+skill's movement-set key (10AC0C 3, 75E153B 0, **26D1B3AB5 1**, F50C99EF28 2, 11ED39 4), else with
+controller mode 1 its field `+0x660`, else 3. Stances 1 and 2 are stealthy; 2 is the crouch. Stance
+1 has never shown in the crouch probe's lines up to 2026-12-15, and tall grass is the game's other
+hiding place, so it is expected to be stance 1: to be seen live. The light was not found: no light
+term is read.
+
+**2. Quiet movement:** the table above (a creep standing counts as sneaking; a crouch-run is as
+loud as a standing walk; a sprint is the game's own).
+
+**3. Assassinations from cover.** The tanto's neck touch (`tanto.txt`, Tanto.h AssassinGate) is
+armed by the player's own crouch as before, and with `cover_assassinate` also by the game's
+crouch or its hidden stance: press the crouch (or sit) or be in tall grass, hold the tanto, touch
+its tip to an unaware neck. From behind (within 70 degrees of the middle of his back) the neck may
+be `behind_reach` (10) cm further, since the neck is a guess (his feet plus 150 cm). The rest is
+the game's own assassination, asked by key (`assassinate_direct`).
+
+**4. The tell.** When an enemy's meter for the samurai first passes `tell_at` (0.25), one light
+buzz in both hands (`tell_strength` 0.25, 90 ms), out of a fight only, at most once every 4 s. The
+game's own awareness marks over the heads are the visual (the prompts in the world); nothing is
+added to the view.
+
+**sneak.txt words** (all present by default with no file): `notice_creep`, `notice_sprint`,
+`notice_duck`, `duck_share`, `notice_cover`, `tell` (0 for none), `tell_at`, `tell_strength`,
+`cover_assassinate` (0: the player's own crouch alone), `behind_reach` (cm, 0 to 30).
+
+**The log:** at the start `sneak: in VR: notice_creep=0.40 ...`; every 5 s while an enemy watches
+`sneak: noticing x0.20 (standing, creeping, 90 cm/s; the posture and gait x0.40, the game's hidden
+stance) ...`; `sneak: the game's hidden stance BEGINS (stance 1 ...)` and `ends`; `sneak: the player
+DUCKS LOW`; `sneak: TELL: <who> starts noticing the samurai ...`; `tanto: the assassination ARMED
+(the player's own crouch no, the game's crouch yes, ...)`; `tanto: <who>'s neck 27 cm from the tip
+(..., from behind: more reach)`.
+
 ## The katana the game still holds drawn: put away first (2026-12-15, `crouch_putaway`)
 
 The owner's run of 2026-12-15 08:56 ("crouch not working"): the right stick click reached the crouch

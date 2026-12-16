@@ -13243,6 +13243,64 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
     // The enemies' noticing (SneakNotice.cpp) and the tap's fallback read the belief.
     sneak::PublishCrouch(decision.belief() == 1, decision.belief() >= 0, hipsUp, speed);
 
+    // Sneaking in VR (docs/SNEAK.md "Sneaking in VR"): the game's own stance (its hidden stance
+    // is cover: tall grass expected) and how low the player's head is, for the noticing and the
+    // tanto's assassination from cover.
+    const int gameStance =
+        stanceOk && onFoot ? sneak::GameStance(stance.setKey, stance.ctlMode, stance.stance) : -1;
+    const bool hidden = sneak::HiddenStance(gameStance);
+    const float duck = std::isfinite(body.drop()) && std::isfinite(body.standing()) &&
+                               body.standing() > 50.0f
+                           ? std::fmax(0.0f, body.drop() / body.standing())
+                           : NAN;
+    sneak::PublishPosture(hidden, duck);
+    {
+        static bool saidHidden = false;
+        if (hidden != saidHidden) {
+            saidHidden = hidden;
+            Log("sneak: the game's hidden stance %s (stance %d: the set key %llX, controller mode "
+                "%d, stance field %d; tall grass expected): the noticing x%.2f more while in it",
+                hidden ? "BEGINS" : "ends", gameStance, static_cast<unsigned long long>(stance.setKey),
+                stance.ctlMode, stance.stance, settings.noticeCover);
+        }
+        static bool saidDuck = false;
+        const bool ducked = decision.belief() == 1 && std::isfinite(duck) && duck >= settings.duckShare;
+        if (ducked != saidDuck) {
+            saidDuck = ducked;
+            Log("sneak: the player %s (the head %.0f%% under their standing %.0f cm, duck_share "
+                "%.0f%%): the noticing x%.2f more while crouched and this low",
+                ducked ? "DUCKS LOW" : "is no longer ducked low", 100.0f * (std::isfinite(duck) ? duck : 0.0f),
+                body.standing(), 100.0f * settings.duckShare, settings.noticeDuck);
+        }
+    }
+    // The tell: an enemy starts noticing the samurai (his meter past tell_at): one light buzz
+    // in both hands, out of a fight, at most once every kTellGapMs (Sneak.h TellNow).
+    {
+        static uint64_t lastTell = 0;
+        uintptr_t who = 0;
+        float meter = 0.0f;
+        const int tells = sneak::TakeTell(&who, &meter);
+        if (tells > 0) {
+            const bool fight = roommove::InFight();
+            if (sneak::TellNow(settings.tell, fight, now, lastTell)) {
+                lastTell = now;
+                xr::CuePulse(settings.tellStrength, 90);
+                Log("sneak: TELL: %llX starts noticing the samurai (his meter %.2f, past %.2f; %d "
+                    "meter(s) since the last image): a light buzz in both hands (%.2f, 90 ms)",
+                    static_cast<unsigned long long>(who), meter, settings.tellAt, tells,
+                    settings.tellStrength);
+            } else {
+                static uint64_t saidSkip = 0;
+                if (now - saidSkip >= 2000) {
+                    saidSkip = now;
+                    Log("sneak: tell not felt: %llX passed %.2f (%s)", static_cast<unsigned long long>(who),
+                        settings.tellAt,
+                        !settings.tell ? "tell 0" : fight ? "a fight" : "too soon after the last");
+                }
+            }
+        }
+    }
+
     // Every 10 s: the whole state, and what the game's walk/run and hero skills say (the probe
     // for the game's own crouch flag, docs/SNEAK.md "Finding the game's crouch"), and at once
     // whenever those change.
@@ -26231,7 +26289,18 @@ void ControlThread() {
                 g_sneakSaid = true;
             }
             sneak::SetNotice(settings.notice, settings.noticeStand, settings.noticeRun);
+            sneak::SetSneak(settings);
             sneak::SetRunCrouch(settings.runCrouch);
+            if (changed) {
+                Log("sneak: in VR: notice_creep=%.2f (standing under %.0f cm/s) notice_sprint=%.2f "
+                    "(%.0f cm/s and over) notice_duck=%.2f (crouched, the head %.0f%% down) "
+                    "notice_cover=%.2f (the game's hidden stance) tell=%d tell_at=%.2f "
+                    "tell_strength=%.2f cover_assassinate=%d behind_reach=%.0f cm",
+                    settings.noticeCreep, sneak::kCreepSpeed, settings.noticeSprint,
+                    sneak::kSprintSpeed, settings.noticeDuck, 100.0f * settings.duckShare,
+                    settings.noticeCover, settings.tell ? 1 : 0, settings.tellAt,
+                    settings.tellStrength, settings.coverAssassinate ? 1 : 0, settings.behindReach);
+            }
             if (changed) {
                 Log("sneak: keep=%d body=%d body_ratio=%.2f body_drop=%.0f cm notice=%.2f "
                     "notice_stand=%.2f notice_run=%.2f (the rate the enemies' awareness of Jin "

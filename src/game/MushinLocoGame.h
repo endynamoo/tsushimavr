@@ -45,6 +45,7 @@ struct Stance {
     float speed[3] = {};    // the run, walk and sprint speeds (skill +0x8C, +0x90, +0x94)
     int32_t subMode = -1;   // skill +0x60
     int32_t ctlMode = -1;   // the hero skill's controller mode +0x658
+    int32_t stance = -1;    // the hero skill's stance +0x660 (2 crouched, 3 standing; Sneak.h GameStance)
 };
 bool StanceNow(Stance* out);
 

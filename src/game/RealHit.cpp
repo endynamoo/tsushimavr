@@ -24,6 +24,8 @@
 #include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
 #include "game/Backstab.h"
+#include "game/Sneak.h"
+#include "game/SneakNotice.h"
 #include "game/StabAnim.h"
 #include "game/BladeReach.h"
 #include "game/BlockHit.h"
@@ -6962,8 +6964,30 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
         tick = g_tantoTick;
     }
     const bool held = feed.held && tick != 0 && now - tick <= 100;
-    const bool armed = held && feed.crouched && feed.config.on && feed.config.assassinate &&
+    // From cover (sneak.txt cover_assassinate, Sneak.h AssassinArmedBy): the player's own crouch
+    // as before, or the game's crouch, or its hidden stance (tall grass).
+    const bool gameCrouched = sneak::CrouchRead() == 1;
+    const bool hidden = sneak::HiddenRead();
+    const bool down = sneak::AssassinArmedBy(feed.crouched, gameCrouched, hidden,
+                                             sneak::CoverAssassinate());
+    const bool armed = held && down && feed.config.on && feed.config.assassinate &&
                        !g_moving.load(std::memory_order_relaxed) && !JinIsDead() && !JinIsDowned();
+    {
+        static bool saidArmed = false;
+        if (held && armed != saidArmed) {
+            saidArmed = armed;
+            Log("tanto: the assassination %s (the player's own crouch %s, the game's crouch %s, its "
+                "hidden stance %s; cover_assassinate %d)",
+                armed ? "ARMED" : "no longer armed", feed.crouched ? "yes" : "no",
+                gameCrouched ? "yes" : "no", hidden ? "yes" : "no",
+                sneak::CoverAssassinate() ? 1 : 0);
+        } else if (!held) {
+            saidArmed = false;
+        }
+    }
+    const float behindReach = sneak::BehindReach();
+    float jinAt[3] = {NAN, NAN, NAN};
+    if (jin) Read(jin + 0x180, jinAt, sizeof(jinAt));
     tanto::Foe foes[4];
     uintptr_t who[4] = {};
     uint32_t flags[4] = {};
@@ -7022,6 +7046,14 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
                 tanto::Foe& f = foes[count];
                 f.id = person;
                 f.neck = std::sqrt(neck[0] * neck[0] + neck[1] * neck[1] + neck[2] * neck[2]);
+                // From behind, a little more reach (sneak.txt behind_reach, Sneak.h BehindExtra).
+                {
+                    float forward[3] = {};
+                    const float back = std::isfinite(jinAt[0]) && Read(person + 0x150, forward, sizeof(forward))
+                                           ? backstab::BackAngle(forward, feet, jinAt)
+                                           : NAN;
+                    f.extra = sneak::BehindExtra(back, behindReach);
+                }
                 f.alive = Health(person) > 0.0f && LifeOf(person) == 0;
                 // In a Kage-Kubi's smoke he is blinded: the tanto may take him, aware or not.
                 f.aware = (FoughtLately(person) || debugtools::InFight(person)) &&
@@ -7044,10 +7076,11 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
         saidWho = who[0];
         saidWhy = why;
         saidAt = now;
-        Log("tanto: %llX's neck %.0f cm from the tip (%s, %s, AI flags %08X)%s%s",
+        Log("tanto: %llX's neck %.0f cm from the tip (%s, %s, AI flags %08X; %s)%s%s",
             static_cast<unsigned long long>(who[0]), foes[0].neck,
             foes[0].alive ? "alive" : "dead", foes[0].aware ? "AWARE of Jin" : "unaware",
-            flags[0], fire ? "" : ": no assassination, ", fire ? "" : why);
+            flags[0], foes[0].extra > 0.0f ? "from behind: more reach" : "not from behind",
+            fire ? "" : ": no assassination, ", fire ? "" : why);
     } else if (count == 0) {
         saidWho = 0;
     }

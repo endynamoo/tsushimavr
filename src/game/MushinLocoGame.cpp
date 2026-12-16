@@ -271,6 +271,9 @@ bool StanceNow(Stance* out) {
     for (int i = 0; i < 128 && skill; ++i) {
         if (ReadPtr(skill) == base + kHeroSkillVtable) {
             out->setKey = static_cast<uint64_t>(ReadPtr(skill + 0x670));
+            // Its stance (+0x660), as the game's stealthy check reads it with controller mode 1
+            // (+0x8ED760; Sneak.h GameStance).
+            out->stance = static_cast<int32_t>(ReadPtr(skill + 0x660) & 0xFFFFFFFFull);
             break;
         }
         skill = ReadPtr(skill + kSkillNext);
