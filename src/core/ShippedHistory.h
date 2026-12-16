@@ -142,6 +142,7 @@ inline constexpr Past kPast[] = {
     {L"stereo_profile.txt", "grass 2\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
     {L"stereo_profile.txt", "grass 2.7\nflowers 1.35\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 6\n"},
     {L"stereo_profile.txt", "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 4\n"},
+    {L"stereo_profile.txt", "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 1\n"},
     {L"stereo_profile.txt", "grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
     {L"stereo_profile.txt", "grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
     {L"stereo_profile.txt", "grass 4\nflowers 6\nfar 1.5\nbushes 1.5\nshadows 2\nnear game\nlod 3\n"},

@@ -303,11 +303,11 @@ inline const std::vector<Default>& All() {
         // set of distances (2026-12-16, docs/NATIVE-STEREO.md "One set of radii" and "The floor's
         // holes at lod 6"): the owner's live A/B at 13:35-13:42 found whole patches of ground
         // missing past ~15 m (worse on head turns, both eyes, real images too) at lod 6 and at
-        // lod 6 on +0x688 alone, gone at lod 1, 2 and 4: lod 4 keeps the floor whole with the
-        // pop-in the owner accepts; grass 1 (the owner: "make grass 1"), the flat game's sun
+        // lod 6 on +0x688 alone, gone at lod 1, 2 and 4 at first, but lod 4 lost it again after a while (13:49); lod 1, the game's own,
+        // stays whole and "looks the best" (the owner); grass 1 (the owner: "make grass 1"), the flat game's sun
         // cascades (near 1), shadows 1 (2x made the tree-top shadow shapes flicker, 2026-12-14).
         {L"stereo_profile.txt",
-         "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 4\n"},
+         "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 1\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%"); 2026-12-15:

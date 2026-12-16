@@ -3466,3 +3466,5 @@ leading reading is that the detail asked for at x6 reaches past what the game st
 for the ground. The shipped `stereo_profile.txt` is now `grass 1, flowers 1, far 1, bushes 1.5,
 shadows 1, near 1, lod 4`. `lod_only=688+68c+690` (or any of them; `all` by default) in
 native_stereo.txt picks which of the three scales take `lod_scale=`, for the next A/B.
+
+**Update 13:49-13:55:** lod 4 lost the floor again after a while; lod 1 (the game's own scale) stays whole and, in the owner's words, "looks the best". The shipped profile is now lod 1. The over-tuned multipliers (lod 6, grass 2.7, flowers 1.35) were chasing pop-in and broke the ground; the one non-1 value left is bushes 1.5 (LOD_ADJUST).
