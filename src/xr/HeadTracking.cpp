@@ -2620,7 +2620,9 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 release.tick = now;
                 std::memcpy(release.dir, hand.dir, sizeof(release.dir));
                 if (multi.volley) {
-                    multihold::FanDir(hand.dir, roomUp, multihold::FanOffset(i, n, multi.kunaiFanDeg), release.dir);
+                    // Each on the side of the hand it was held on (MultiHold.h VolleyOffset).
+                    multihold::FanDir(hand.dir, roomUp, multihold::VolleyOffset(i, n, multi.kunaiFanDeg, side),
+                                      release.dir);
                     camera::ReleaseGadget(release);
                 } else if (i == 0) {
                     camera::ReleaseGadget(release);
@@ -2632,7 +2634,9 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             }
             Log("multi-hold: %s threw %d kunai held together at %.1f m/s: %s (volley %u)",
                 side == 0 ? "LG" : "RG", n, hand.speed,
-                multi.volley ? "all at once, fanned about the throw's line" : "one after another along it",
+                multi.volley ? (side == 1 ? "all at once, fanned about the throw's line, the index's to the left"
+                                          : "all at once, fanned about the throw's line, the index's to the right")
+                             : "one after another along it",
                 volley);
             continue;
         }
@@ -8277,6 +8281,7 @@ struct FgOverlaySeen {
     uint32_t noBefore = 0;         // made frames shown without the earlier image's view
     fgoverlay::ViewCounts kinds;
     uint32_t prompts = 0;          // made frames whose world prompts were moved
+    uint32_t meshDepthMoved = 0;   // made frames whose gadget meshes read the game's depth moved
     double turnPx = 0.0, turnMost = 0.0;
     uint32_t turns = 0;
 };
@@ -8365,13 +8370,14 @@ void LogFgOverlays() {
             "the newer image has them %u (overlay_hold=0), without the earlier image %u; held / moved by the "
             "camera's turn only: highlights and markers %u/%u, sparks %u/%u, fire %u/%u, gadget meshes %u/%u, "
             "Kanashibari's realm %u/%u; the "
-            "game's world prompts moved on %u made frames; the camera's turn on a made frame %.1f px on average "
+            "game's world prompts moved on %u made frames; the gadget meshes' depth test read the newer image's "
+            "depth moved by the turn on %u; the camera's turn on a made frame %.1f px on average "
             "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
             "later than halfway %u, not held %u",
             gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
             k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
-            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, seen.prompts, seen.turns ? seen.turnPx / seen.turns : 0.0,
-            seen.turnMost, seen.turns, later, lost);
+            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, seen.prompts, seen.meshDepthMoved,
+            seen.turns ? seen.turnPx / seen.turns : 0.0, seen.turnMost, seen.turns, later, lost);
     }
     seen = FgOverlaySeen();
     seen.since = now;
@@ -10286,6 +10292,16 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 meshDepthInput.dropOccluders = !meshDepth.keepOccluders;
                 meshDepthInput.softEdge = meshDepth.softEdge;
                 meshDepthInput.fadeCm = meshDepth.fadeCm;
+                // A made frame: its world is the newer image's moved by the camera's turn, and
+                // the depth is the newer image's: read it where that image had each pixel.
+                if (madeShift.ok) {
+                    fgoverlay::ShiftPixels(madeShift, static_cast<float>(g_swapchainWidth),
+                                           static_cast<float>(g_swapchainHeight), &meshDepthInput.movedX,
+                                           &meshDepthInput.movedY);
+                    if (meshDepthTexture) {
+                        ++g_fgOverlaySeen.meshDepthMoved;
+                    }
+                }
                 NoteGadgetDepth(meshDepth.depth.on, meshFrame.depth, meshDepthTexture != nullptr,
                                 meshDepthTexture && !SlotDepthIsImageSize(meshFrame));
                 // stereo_light=left: native stereo's right eye reads its gadgets' light from the

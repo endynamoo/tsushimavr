@@ -297,3 +297,57 @@ forearm and the gourd on the belt sit in the same place on the armour in both, w
 light and colour. Cross the right arm over the left forearm: the kunai hides behind it in both
 eyes with a clean edge. Hold the gourd in front of a tree, then the sky: its light changes as a
 whole, not in patches. The log has the two lines above.
+
+## 8. 2026-12-16 afternoon: real shading, the hand in the depth, the game's arrow look (`fix/gadget-polish`)
+
+The owner in the headset (session from 12:09, bout 358): "Gadgets need real shading - they look
+flat", "Kunai Z depth buffer needs to be implemented - currently it doesn't respect VRIK depth and
+game depth; looks flat", "Multi arrows need to be the same arrow mesh".
+
+### 8.1 What was wrong [live, bout 358; static]
+
+- **Shading.** One light per vertex (0.45 + 0.55 N.L) times the game's image around the shape,
+  per channel. A dark texture (the game's kunai blade, `assets/gadget_models.bin`) came out black
+  (bout 358 at 08:32: the three kunai between the fingers are black claws), steel had no shine,
+  and the image's colour was taken as the light's: over grass every gadget went olive.
+- **Depth.** The game's depth hides a mesh only where its surface is more than its bias (3 cm)
+  in front, and the stand-ins of his arms are left out where it is used: a finger is under 2 cm
+  thick, so a kunai between the fingers and the handle in the fist were drawn over the fingers.
+  On a made frame (game FG) the depth read is the newer image's, but the meshes are held halfway:
+  every depth edge was off by the camera's turn (the `fg overlays 10 s` line: 5 to 20 px on
+  average, up to 100).
+- **Arrows.** The extra arrows (`kArrowHeld`) and the quiver's (`kArrowShaft`) were plain tan
+  cylinders; the game's nocked arrow beside them (bout 358 at 22:42) is black lacquer with gold
+  bands, rust-red under barred white feathers. Their vanes were single quads, seen from one side.
+
+### 8.2 What was built
+
+- **Per-pixel shading** (`render/GadgetShade.h`, `shaders/gadget_mesh.hlsl`; the math is tested in
+  `gadget_mesh_selftest`): the scene's light is the image around the shape as a grey card's
+  (0.18), the game's own exposure, but only 0.3 of its colour; the eight reads around it weighed
+  by the way each surface faces (a side to the sky is lit by it); the game's sun or moon (its
+  direction `+0x90`, its colour from the sun's `+0x20` and the moon's `+0x80`, the brighter one's,
+  static: the blend `+0x65A830` weighs them there) takes 0.3 to 0.6 of the light by how high it
+  stands, by N.L; Blinn-Phong for its highlight and Schlick's Fresnel, the image as what the
+  surface mirrors (the reads above or below for a reflection toward the eye: sky over ground).
+  Steel (the vertices' new `m`: the kunai's blade and ring, an arrowhead; a file's kunai by its
+  colour and its blade's height) reflects about half the light in its own grey, wood and cloth
+  0.04. A held shape is shaded by its fist: a sphere's occlusion and shadow (`HoldIn`).
+- **The hand in the depth** (`game/HandDepth.h`): while a hand holds a gadget, kunai or arrows,
+  its five fingers (the IK's own joints and tips, read after the fingers are posed and kept in the
+  frame of the hand's target, as the slots between the fingers) are drawn first into the meshes'
+  depth as tubes, `kOccluderFinger`, also where the game's depth is used. The meshes keep their own
+  depth among themselves (three kunai in a fan sort per pixel).
+- **Made frames**: the game's depth is read where the newer image had the pixel
+  (`GameDepthInput::movedX/Y`, the overlays' camera shift).
+- **Arrows**: both arrow shapes rebuilt in the game's look (`ArrowLook`), barred vanes from both sides.
+
+`gadget_mesh_selftest --render-lit <gadget_models.bin or -> <out.png>` draws six of them lit over a
+sky and field, to compare (bout-free before/after frames).
+
+### 8.3 Still approximate
+
+- The light is read around the shape's origin in the image; an object half in a shadow's edge is
+  lit as one. No shadow from the world on the shapes (the game's shadow maps are not read).
+- The fingers' depth is a tube per bone (no palm): the back of the fist is the game's depth.
+- The arrows are the mod's shapes in the game's colours, not the game's arrow mesh (no game file).

@@ -170,7 +170,9 @@
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniGroupsGame.h"
 #include "game/SmokeAtPoint.h"
+#include "game/HandDepth.h"
 #include "game/KunaiArc.h"
+#include "render/GadgetShade.h"
 #include "game/MultiHold.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritGame.h"
@@ -18475,35 +18477,85 @@ struct HandSlots {
     nativearms::HandTarget target{};
     uint64_t tick = 0;        // the knuckles, after the fingers were posed to that target
     float local[4][3] = {};
+    // The depth's hand (the owner, 2026-12-16: "Kunai Z depth buffer needs to be implemented"):
+    // while the hand holds something the meshes draw (MeasureGadgets sets `holding`), its five
+    // fingers' joints and tips as posed, in the same frame (fingersTick when read).
+    uint64_t holding = 0;
+    uint64_t fingersTick = 0;
+    float fingers[fingers::kFingers][handdepth::kPoints][3] = {};
 };
 std::mutex g_handSlotsMutex;
 HandSlots g_handSlots[2];
 
 // multi_hold.txt (MultiHold.h): each hand's four knuckles once its fingers are posed, kept in the
 // frame of the target the hand was posed to (MeasureGadgets keeps it), so the next image's slots
-// between the fingers follow its target. Only while that hand holds more than one.
+// between the fingers follow its target. Only while that hand holds more than one. And for the
+// meshes' depth (render/GadgetMeshData.h kOccluderFinger, game/HandDepth.h): while the hand holds
+// a gadget, a kunai or arrows, its fingers' joints and tips the same way.
 void PublishHandSlots(uintptr_t joints, uint32_t count) {
-    if (!MultiHoldConfig().on || count <= fingers::kHands[1] + 25) {
+    if (count <= fingers::kHands[1] + 25) {
         return;
     }
+    const bool multiOn = MultiHoldConfig().on;
     const uint64_t now = GetTickCount64();
     for (int side = 0; side < 2; ++side) {
         multihold::Kind kind = multihold::Kind::None;
-        if (xr::MultiHeld(side, &kind) < 2) {
-            continue;
-        }
+        const bool wantKnuckles = multiOn && xr::MultiHeld(side, &kind) >= 2;
         nativearms::HandTarget target{};
+        bool wantFingers = false;
         {
             std::lock_guard lock(g_handSlotsMutex);
-            if (g_handSlots[side].targetTick == 0 || !PoseFresh(g_handSlots[side].targetTick, now)) {
+            wantFingers = g_handSlots[side].holding != 0 && now - g_handSlots[side].holding <= 300;
+            if ((!wantKnuckles && !wantFingers) || g_handSlots[side].targetTick == 0 ||
+                !PoseFresh(g_handSlots[side].targetTick, now)) {
                 continue;
             }
             target = g_handSlots[side].target;
         }
         multihold::Basis basis;
-        float wrist[3]{}, knuckles[4][3]{}, local[4][3]{};
-        bool read = ReadFloats(joints + fingers::kHands[side] * 0x40 + 0x30, wrist, 3) &&
-                    multihold::TargetBasis(wrist, target.fingers, target.thumb, &basis);
+        float wrist[3]{};
+        if (!ReadFloats(joints + fingers::kHands[side] * 0x40 + 0x30, wrist, 3) ||
+            !multihold::TargetBasis(wrist, target.fingers, target.thumb, &basis)) {
+            continue;
+        }
+        if (wantFingers) {
+            float chains[fingers::kFingers][handdepth::kPoints][3]{};
+            bool read = true;
+            for (int f = 0; read && f < fingers::kFingers; ++f) {
+                float m[16]{};
+                for (int j = 0; read && j < 3; ++j) {
+                    read = ReadFloats(joints + (fingers::kHands[side] + fingers::kChain[f][j + 1]) * 0x40, m, 16);
+                    float world[3] = {m[12], m[13], m[14]};
+                    multihold::ToLocal(basis, world, chains[f][j]);
+                }
+                // The tip: past the last joint along its own X (away from the hand on the left
+                // hand, toward it on the right: FingerPose.h Read).
+                float tip[3];
+                handdepth::Tip(m + 12, m, side, tip);
+                multihold::ToLocal(basis, tip, chains[f][3]);
+            }
+            static bool saidFingers[2] = {};
+            if (read && handdepth::ChainsSane(chains)) {
+                std::lock_guard lock(g_handSlotsMutex);
+                g_handSlots[side].fingersTick = now;
+                std::memcpy(g_handSlots[side].fingers, chains, sizeof(chains));
+                if (!saidFingers[side]) {
+                    saidFingers[side] = true;
+                    Log("gadget depth: the %s hand's five fingers read for the meshes' depth (the index's tip %.1f cm "
+                        "from the wrist): a held kunai or arrow is hidden where a finger is in front of it",
+                        side == 0 ? "left" : "right", multihold::Len(chains[0][3]));
+                }
+            } else if (read && !saidFingers[side]) {
+                saidFingers[side] = true;
+                Log("gadget depth: the %s hand's fingers lie far from its wrist: no finger depth for its meshes",
+                    side == 0 ? "left" : "right");
+            }
+        }
+        if (!wantKnuckles) {
+            continue;
+        }
+        float knuckles[4][3]{}, local[4][3]{};
+        bool read = true;
         for (int f = 0; read && f < 4; ++f) {
             read = ReadFloats(joints + (fingers::kHands[side] + fingers::kChain[f][1]) * 0x40 + 0x30,
                               knuckles[f], 3);
@@ -20159,6 +20211,35 @@ bool GameLightToward(float toward[3]) {
     return got;
 }
 
+// The game's light for the gadget meshes' shading (render/GadgetShade.h): toward it
+// (GameLightToward), its colour from the sun's and the moon's in the same time-of-day state
+// (SceneLight.h kSunColourAt, kMoonColourAt; white when they cannot be read) and its share of the
+// light by how high it stands. False (and the fixed light from above) as GameLightToward. Logs
+// the colour and share with GameLightToward's 10 s line.
+bool GameSun(gadgetmesh::SunLight* out) {
+    *out = gadgetmesh::SunLight();
+    if (!GameLightToward(out->toward)) return false;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    float sunColour[3] = {}, moonColour[3] = {};
+    const bool sunRead = SceneLightRaw(base + scenelight::kState + scenelight::kSunColourAt, sunColour);
+    const bool moonRead = SceneLightRaw(base + scenelight::kState + scenelight::kMoonColourAt, moonColour);
+    bool moon = false;
+    const bool coloured = gadgetshade::LightColour(sunRead ? sunColour : nullptr, moonRead ? moonColour : nullptr,
+                                                   out->colour, &moon);
+    out->share = gadgetshade::DirectShare(out->toward[2], moon);
+    static uint64_t lastLog = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastLog >= 10000) {
+        lastLog = now;
+        Log("gadget light: its colour %s (%.2f, %.2f, %.2f; the sun's (%.2f, %.2f, %.2f), the moon's (%.2f, %.2f, "
+            "%.2f)), %.0f%% of the light from it (%.0f deg up), the rest from the sides; per pixel, steel shines",
+            !coloured ? "NOT read (white)" : moon ? "the moon's" : "the sun's", out->colour[0], out->colour[1],
+            out->colour[2], sunColour[0], sunColour[1], sunColour[2], moonColour[0], moonColour[1], moonColour[2],
+            out->share * 100.0f, std::asin(std::fmax(-1.0f, std::fmin(1.0f, out->toward[2]))) * 57.2958f);
+    }
+    return true;
+}
+
 // game_fg.txt shadow_hold= (render/FgShadowHold.h): the direction toward the game's sun or moon,
 // whatever game_depth.txt's light= says (the places checked once, as GameLightToward's).
 bool SunToward(float toward[3]) {
@@ -21336,6 +21417,11 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         multihold::Kind multiKind[2] = {multihold::Kind::None, multihold::Kind::None};
         const int multi[2] = {xr::MultiHeld(0, &multiKind[0]), xr::MultiHeld(1, &multiKind[1])};
         bool slotsPosed[2] = {};
+        // The depth's hands: a hand holding what the meshes draw gets its fingers as occluders
+        // (kOccluderFinger), from its fingers as last posed in its target's frame.
+        bool holding[2] = {};
+        bool fingersPosed[2] = {};
+        float fingerChains[2][fingers::kFingers][handdepth::kPoints][3] = {};
         {
             std::lock_guard slots(g_handSlotsMutex);
             for (int side = 0; side < 2; ++side) {
@@ -21344,6 +21430,15 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     g_handSlots[side].targetTick = meshTick;
                 }
                 slotsPosed[side] = g_handSlots[side].tick != 0 && meshTick - g_handSlots[side].tick <= 300;
+                holding[side] = held[side] != tg::Item::None || multi[side] >= 2;
+                if (holding[side]) {
+                    g_handSlots[side].holding = meshTick;
+                }
+                fingersPosed[side] = g_handSlots[side].fingersTick != 0 &&
+                                     meshTick - g_handSlots[side].fingersTick <= 300;
+                if (fingersPosed[side]) {
+                    std::memcpy(fingerChains[side], g_handSlots[side].fingers, sizeof(fingerChains[side]));
+                }
             }
         }
         static int saidMulti[2] = {-1, -1};
@@ -21446,6 +21541,48 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 }
             }
             tube(body.hips, body.chest, 11.0f);
+            // The fingers of a hand that holds something (HandDepth.h): each bone a tube a little
+            // past its joints, kept with the game's depth too (kOccluderFinger).
+            static int saidFingerDepth[2] = {-1, -1};
+            for (int side = 0; side < 2; ++side) {
+                int bones = 0;
+                multihold::Basis basis;
+                if (holding[side] && fingersPosed[side] && handsTracked[side] &&
+                    multihold::TargetBasis(hands[side].wrist, hands[side].fingers, hands[side].thumb, &basis)) {
+                    for (int f = 0; f < fingers::kFingers; ++f) {
+                        float points[handdepth::kPoints][3];
+                        for (int j = 0; j < handdepth::kPoints; ++j) {
+                            multihold::FromLocal(basis, fingerChains[side][f][j], points[j]);
+                        }
+                        for (int j = 0; j + 1 < handdepth::kPoints && count < gadgetmesh::kMostShown; ++j) {
+                            handdepth::Bone bone;
+                            if (!handdepth::BoneFrom(points[j], points[j + 1], handdepth::Radius(f), &bone)) {
+                                continue;
+                            }
+                            gadgetmesh::Placed p;
+                            p.shape = gadgetmesh::kOccluderFinger;
+                            std::memcpy(p.origin, bone.origin, sizeof(p.origin));
+                            std::memcpy(p.x, bone.x, sizeof(p.x));
+                            std::memcpy(p.y, bone.y, sizeof(p.y));
+                            std::memcpy(p.z, bone.z, sizeof(p.z));
+                            PlacedToWorld(world, &p);
+                            shown[count++] = p;
+                            ++bones;
+                        }
+                    }
+                }
+                const int said = holding[side] ? bones : -1;
+                if (said != saidFingerDepth[side]) {
+                    saidFingerDepth[side] = said;
+                    if (holding[side]) {
+                        Log("gadget depth: the %s hand holds a mesh: %d finger bones in the meshes' depth%s",
+                            side == 0 ? "left" : "right", bones,
+                            bones > 0              ? " (a kunai or arrow behind a finger is hidden there)"
+                            : !fingersPosed[side] ? " (NONE: its fingers not read since it took hold)"
+                                                   : " (NONE: the hand not tracked)");
+                    }
+                }
+            }
         }
         const int occluders = count;
         // The collar's cap (collar.txt, CollarCap.h): after the occluders, so his arms and
@@ -21509,7 +21646,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     for (int k = 0; k < multi[inHand] && k < 3 && count < gadgetmesh::kMostShown; ++k) {
                         multihold::Pose pose;
                         if (multihold::KunaiPose(hand, k, multi[inHand], &pose)) {
-                            shown[count++] = SlotMesh(gadgetmesh::kKunai, pose, world);
+                            shown[count] = SlotMesh(gadgetmesh::kKunai, pose, world);
+                            handdepth::HoldIn(&shown[count], handdepth::kFistCm);
+                            ++count;
                             ++drawn;
                         }
                     }
@@ -21586,6 +21725,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
             if (ok) {
                 PlacedToWorld(world, &mesh);
+                if (inHand >= 0) {
+                    handdepth::HoldIn(&mesh, handdepth::kFistCm);  // its fist's shade (GadgetShade.h)
+                }
                 shown[count++] = mesh;
             }
         }
@@ -21699,7 +21841,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 for (int k = 0; k < multi[side] - 1 && k < 3 && count < gadgetmesh::kMostShown; ++k) {
                     multihold::Pose pose;
                     if (multihold::ArrowPose(hand, k, &pose)) {
-                        shown[count++] = SlotMesh(gadgetmesh::kArrowHeld, pose, world);
+                        shown[count] = SlotMesh(gadgetmesh::kArrowHeld, pose, world);
+                        handdepth::HoldIn(&shown[count], handdepth::kPinchCm);
+                        ++count;
                         ++drawn;
                     }
                 }
@@ -23591,14 +23735,16 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
             }
         }
         rendered.meshes.count = 0;
-        // Lit from the game's own sun or moon (SceneLight.h), else from above.
-        float towardLight[3] = {0.0f, 0.0f, 1.0f};
-        const float* gameLight =
-            GameLightToward(towardLight) ? towardLight : nullptr;
+        // Lit from the game's own sun or moon (SceneLight.h): its direction, colour and share
+        // (render/GadgetShade.h), else from above.
+        gadgetmesh::SunLight sunLight;
+        const bool sunKnown = GameSun(&sunLight);
+        const float* gameLight = sunKnown ? sunLight.toward : nullptr;
+        const gadgetmesh::SunLight* sunUsed = sunKnown ? &sunLight : nullptr;
         for (int i = 0; i < count; ++i) {
             if (gadgetmesh::Project(placed[i], t_pose, tangents[0], tangents[1], 0.9f,
                                     &rendered.meshes.item[rendered.meshes.count],
-                                    gameLight, lightCamera)) {
+                                    gameLight, lightCamera, sunUsed)) {
                 ++rendered.meshes.count;
             }
         }
@@ -23617,7 +23763,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         for (int i = 0; i < gearCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
             if (gadgetmesh::Project(gearPlaced[i], t_pose, tangents[0], tangents[1], 0.9f,
                                     &rendered.meshes.item[rendered.meshes.count],
-                                    gameLight, lightCamera)) {
+                                    gameLight, lightCamera, sunUsed)) {
                 ++rendered.meshes.count;
             }
         }

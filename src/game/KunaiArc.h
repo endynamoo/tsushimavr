@@ -28,6 +28,19 @@
 //      also taken back by walking over it, once Jin has been `kArmCm` away from it (so a drop at
 //      the feet stays on the ground).
 //
+//   7. It arcs over and down, never up or back (the owner, 2026-12-16 in the headset: "Kunai need
+//      the OPPOSITE rotating math - it feels like it rolls away from me naturally"). The game turns
+//      a flying kunai to its flight every update (CBullet's constructor +0xBA9150 sets +0x679;
+//      the ammo tick +0xBAC9B0 then rebuilds its turn with X along +0x200 through +0x977E10,
+//      keeping its roll; static, build v1053.9.1110.1020): what turns is the line the mod steers
+//      it along. Thrown level at an enemy as high as the hand or higher, the arc bent UP into him
+//      (the kunai's point rising, turning toward the thrower), and a kunai that passed the end of
+//      its arc between two updates was steered straight back at it (bout 358 at 08:36: the
+//      trails hook back toward the player). Now the arc's middle is never below the line from the
+//      hand to its end, by at least what gravity would drop it over the flight (Lift: a thrown
+//      thing's arc, its point only ever turning forward and down, away from the thrower), and the
+//      steer never sends it back against the arc's way (Steer).
+//
 // torso_gadgets.txt's words (after its numbers): "kunai_assist <0..1>", "kunai_most <1..5>",
 // "kunai_speed <m/s, 0 the arrow's>", "kunai_range <m>", "kunai_cone <deg>",
 // "kunai_recover <m>", "kunai_hand <cm>".
@@ -48,6 +61,8 @@ inline constexpr float kBodyHandCm = 80.0f;    // a grip this near a downed body
 inline constexpr float kHitCm = 90.0f;         // a flight that came this near its enemy's chest hit him
 inline constexpr float kFlightMostS = 3.0f;    // a flight is followed at most this long
 inline constexpr float kBend = 0.5f;           // the first control point, along the throw, of the distance
+inline constexpr float kGravityCm = 980.0f;    // cm/s^2: the drop a thrown kunai's arc has at least
+inline constexpr float kMostTurnCos = 0.5f;    // past its end, a kunai turns at most 60 degrees into it
 
 struct Config {
     float assist = 1.0f;      // 0 the plain throw .. 1 always ends in the enemy
@@ -212,6 +227,28 @@ inline void EndOf(const Arc& arc, const float chest[3], float out[3]) {
     for (int k = 0; k < 3; ++k) out[k] = arc.straight[k] + (chest[k] - arc.straight[k]) * a;
 }
 
+// 7. How high the control point stands at least over the middle of the line from `p0` to `end`
+// (game world, z up): a quadratic's middle lies half that over the line, so twice the drop
+// gravity gives a flight of `seconds` at its middle (g t^2 / 8): g t^2 / 4.
+inline float Lift(float seconds) {
+    const float t = std::isfinite(seconds) && seconds > 0.0f ? seconds : 0.0f;
+    return kGravityCm * t * t * 0.25f;
+}
+
+// The control point `p1` raised so the arc from `p0` to `end` bows up over that line, never
+// down below it (a throw at an enemy above the hand's line arcs over into him, not up into
+// him). Its place across the line (a throw to his side) stays. `seconds` the flight's.
+inline void OverTheTop(const float p0[3], const float end[3], float seconds, float p1[3]) {
+    const float mid = 0.5f * (p0[2] + end[2]);
+    const float least = mid + Lift(seconds);
+    if (p1[2] < least) p1[2] = least;
+}
+
+// The arc's way at `u` (0..1), any length: the curve's derivative.
+inline void WayAt(const float p0[3], const float p1[3], const float p2[3], float u, float out[3]) {
+    for (int k = 0; k < 3; ++k) out[k] = 2.0f * (1.0f - u) * (p1[k] - p0[k]) + 2.0f * u * (p2[k] - p1[k]);
+}
+
 // The arc of a throw from `from` along `dir` at `speed` (cm/s) to `chest` (null: no enemy,
 // straight). False for a line or speed that means nothing.
 inline bool MakeArc(const float from[3], const float dir[3], const float* chest, float speed,
@@ -239,6 +276,8 @@ inline bool MakeArc(const float from[3], const float dir[3], const float* chest,
     }
     float end[3];
     EndOf(arc, chest, end);
+    // 7. Over the top: by the straight line's time, the curve's own after.
+    OverTheTop(arc.p0, end, Dist(end, arc.p0) / speed, arc.p1);
     arc.seconds = CurveLength(arc.p0, arc.p1, end) / speed;
     *out = arc;
     return true;
@@ -264,15 +303,26 @@ inline void Steer(const Arc& arc, const float* chest, float t, float dt, const f
         float want[3];
         Bezier(arc.p0, arc.p1, end, u, want);
         for (int k = 0; k < 3; ++k) v[k] = (want[k] - now[k]) / dt;
+        // 7. Never back against the arc's way (a kunai ahead of its place on the curve waits
+        // for it by flying on along the curve, not by turning round).
+        float way[3], wayUnit[3];
+        WayAt(arc.p0, arc.p1, end, u, way);
+        if (Unit(way, wayUnit) && Dot(v, wayUnit) <= 0.0f) {
+            for (int k = 0; k < 3; ++k) v[k] = wayUnit[k] * arc.speed;
+        }
     } else {
-        float to[3] = {end[0] - now[0], end[1] - now[1], end[2] - now[2]};
+        // Past its end: into the end while it is still ahead along the arc's last way (within
+        // 60 degrees), else on along that way; never back toward the thrower (7.).
+        float last[3], lastUnit[3];
+        for (int k = 0; k < 3; ++k) last[k] = end[k] - arc.p1[k];
+        if (!Unit(last, lastUnit)) {
+            for (int k = 0; k < 3; ++k) lastUnit[k] = arc.dir[k];
+        }
+        const float to[3] = {end[0] - now[0], end[1] - now[1], end[2] - now[2]};
         float line[3];
-        if (!Unit(to, line) || Len(to) < 1.0f) {
-            // At the end: on along the arc's last tangent.
-            for (int k = 0; k < 3; ++k) to[k] = end[k] - arc.p1[k];
-            if (!Unit(to, line)) {
-                for (int k = 0; k < 3; ++k) line[k] = arc.dir[k];
-            }
+        const bool ahead = Unit(to, line) && Len(to) >= 1.0f && Dot(line, lastUnit) >= kMostTurnCos;
+        if (!ahead) {
+            for (int k = 0; k < 3; ++k) line[k] = lastUnit[k];
         }
         for (int k = 0; k < 3; ++k) v[k] = line[k] * arc.speed;
     }

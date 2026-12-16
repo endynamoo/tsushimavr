@@ -189,7 +189,24 @@ void TestFan() {
     const float vertical[3] = {0.0f, 0.0f, 1.0f};
     float same[3];
     Check("fan: straight up is not fanned", !mh::FanDir(vertical, up, 5.0f, same) && Near3(same, vertical, 1e-6f));
-}
+
+    // Each kunai of a volley on its own hand's side (VolleyOffset): the room's up Y, forward -Z.
+    {
+        const float roomUp[3] = {0.0f, 1.0f, 0.0f};
+        const float forward[3] = {0.0f, 0.0f, -1.0f};
+        float right0[3], right2[3], left0[3], left2[3];
+        mh::FanDir(forward, roomUp, mh::VolleyOffset(0, 3, 8.0f, 1), right0);
+        mh::FanDir(forward, roomUp, mh::VolleyOffset(2, 3, 8.0f, 1), right2);
+        mh::FanDir(forward, roomUp, mh::VolleyOffset(0, 3, 8.0f, 0), left0);
+        mh::FanDir(forward, roomUp, mh::VolleyOffset(2, 3, 8.0f, 0), left2);
+        Check("volley: the right hand's index kunai leaves on its thumb side (left)", right0[0] < -0.1f);
+        Check("volley: the right hand's little-finger kunai on the right", right2[0] > 0.1f);
+        Check("volley: the left hand's index kunai leaves on its thumb side (right)", left0[0] > 0.1f);
+        Check("volley: the left hand's little-finger kunai on the left", left2[0] < -0.1f);
+        Check("volley: the middle one on the throw", mh::VolleyOffset(1, 3, 8.0f, 1) == 0.0f &&
+                                                       mh::VolleyOffset(1, 3, 8.0f, 0) == 0.0f);
+        Check("volley: one alone on the throw", mh::VolleyOffset(0, 1, 8.0f, 1) == 0.0f);
+    }}
 
 // A right hand, palm down, at the origin pointing +X: the thumb toward +Y (Jin's left), its back up.
 mh::Hand RightHand() {

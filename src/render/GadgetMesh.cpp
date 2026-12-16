@@ -1,6 +1,7 @@
 #include "render/GadgetMesh.h"
 #include "render/ShaderSet.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <fstream>
@@ -92,12 +93,19 @@ struct Constants {
     float paint[4];  // x: 1 where the part's texture is drawn, 0 for its vertices' colours
     float depth[4];  // the game's depth: render/GameDepth.h Params
     float spot[4];   // xy: where its light is read (0..1); z: 1 the soft depth test; w: its fade, cm
+    float sun[4];    // the game's light's colour and share (render/GadgetShade.h)
+    float fist[4];   // the fist that holds it, in its space; w its radius (0 none)
+    float moved[4];  // xy: the game's depth read this many target pixels back (a made frame)
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
 constexpr UINT kPaintAt = offsetof(Constants, paint) / sizeof(float);
 constexpr UINT kDepthAt = offsetof(Constants, depth) / sizeof(float);
 constexpr UINT kSpotAt = offsetof(Constants, spot) / sizeof(float);
-static_assert(kValues == 40 && kPaintAt == 28 && kDepthAt == 32 && kSpotAt == 36);
+constexpr UINT kSunAt = offsetof(Constants, sun) / sizeof(float);
+constexpr UINT kMovedAt = offsetof(Constants, moved) / sizeof(float);
+// 52 constants and three tables: 55 of the root signature's 64 DWORDs.
+static_assert(kValues == 52 && kPaintAt == 28 && kDepthAt == 32 && kSpotAt == 36 && kSunAt == 40 &&
+              kMovedAt == 48);
 constexpr DXGI_FORMAT kGameDepthView = DXGI_FORMAT_R32_FLOAT;
 
 bool Painter::Fail(Error* error, const char* step, HRESULT result) {
@@ -286,10 +294,12 @@ bool Painter::InitializeWith(ID3D12Device* device, DXGI_FORMAT format, const Mod
          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"COLOR", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, c),
          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32_FLOAT, 0, offsetof(Vertex, m),
+         D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
     };
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = root_;
-    pso.InputLayout = {kLayout, 4};
+    pso.InputLayout = {kLayout, 5};
     // A face turned away from the eye has alpha 0 and leaves what is under it.
     D3D12_RENDER_TARGET_BLEND_DESC& blend = pso.BlendState.RenderTarget[0];
     blend.BlendEnable = TRUE;
@@ -551,6 +561,7 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
     bool dropOccluders = false;
     bool softEdge = false;
     float fadeCm = gamedepth::kDefaultFadeCm;
+    float moved[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     if (gameDepth && gameDepth->texture && device_ &&
         gameDepth->texture->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D) {
         const UINT index = depthBase_ + 1 + (depthNext_++ % kSceneViews);
@@ -568,7 +579,12 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         dropOccluders = gameDepth->dropOccluders && depthParams.w < gamedepth::kOff;
         softEdge = gameDepth->softEdge;
         fadeCm = gameDepth->fadeCm > 0.01f ? gameDepth->fadeCm : gamedepth::kDefaultFadeCm;
+        if (std::isfinite(gameDepth->movedX) && std::isfinite(gameDepth->movedY)) {
+            moved[0] = gameDepth->movedX;
+            moved[1] = gameDepth->movedY;
+        }
     }
+    list->SetGraphicsRoot32BitConstants(0, 4, moved, kMovedAt);
     list->SetGraphicsRootDescriptorTable(3, depthTable);
     const float depthValues[4] = {depthParams.x, depthParams.y, depthParams.z, depthParams.w};
     list->SetGraphicsRoot32BitConstants(0, 4, depthValues, kDepthAt);
@@ -576,7 +592,7 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
     for (int i = 0; i < count; ++i) {
         const Instance& item = shown.item[i];
         if (item.shape < 0 || item.shape >= kShapes ||
-            (dropOccluders && IsOccluder(item.shape))) {
+            (dropOccluders && IsStandIn(item.shape))) {
             continue;
         }
         Constants constants{};
@@ -585,6 +601,10 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         std::memcpy(constants.light, item.light, sizeof(constants.light));
         std::memcpy(constants.tint, item.tint, sizeof(constants.tint));
         list->SetGraphicsRoot32BitConstants(0, kPaintAt, &constants, 0);
+        // The light's colour and share, and the fist (render/GadgetShade.h).
+        std::memcpy(constants.sun, item.sun, sizeof(constants.sun));
+        std::memcpy(constants.fist, item.fist, sizeof(constants.fist));
+        list->SetGraphicsRoot32BitConstants(0, 8, constants.sun, kSunAt);
         const int from = sceneIsLightCamera ? 2 : 0;
         const float spot[4] = {item.spot[from], item.spot[from + 1], softEdge ? 1.0f : 0.0f,
                                fadeCm};

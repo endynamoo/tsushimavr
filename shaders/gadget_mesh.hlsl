@@ -1,5 +1,8 @@
 // The torso gadgets' meshes (render/GadgetMesh.h): lit by the game's sun or moon and the light of
-// the game's image where they are, with a depth of their own and the game's.
+// the game's image where they are, with a depth of their own and the game's. The shading's math is
+// render/GadgetShade.h's, step for step (per pixel: the scene's light from the sides each face
+// faces, the sun's share by N.L and its highlight, the image as what the surface reflects, steel
+// apart from wood and cloth, and the fist's shade on a held shape).
 // A face turned away from the eye gets alpha 0, and blending leaves the image as it was there.
 // A part with a texture of the game's (paint.x 1) takes its colour from it; one without (0)
 // from its vertices. With the game's depth for the image (t2; not fed in the game yet), a pixel behind
@@ -20,7 +23,7 @@ cbuffer Constants : register(b0) {
     float4 row2;
     float4 row3;
     float4 eye;    // xyz: the eye, in the mesh's space
-    float4 light;  // xyz: toward the light, in the mesh's space; w: the ambient share
+    float4 light;  // xyz: toward the light, in the mesh's space; w: the ambient share (unlit way)
     float4 tint;   // rgb: times the colour; a: alpha
     float4 paint;  // x: the texture's share of the colour (1 or 0); y: 1 lit by the scene
                    // (the game's image is bound at t1); zw: 1 / the target's size
@@ -31,6 +34,10 @@ cbuffer Constants : register(b0) {
                    // down: its origin, in this image or, under native stereo, the left eye's,
                    // so both eyes are lit the same); z: 1 the soft depth test
                    // (render/GameDepth.h SoftKeep), 0 the hard one (Keep); w: its fade (cm)
+    float4 sun;    // rgb: the game's light's colour (luminance 1); w: its share of the light
+    float4 fist;   // xyz: the fist that holds the shape (its space); w: its radius, 0 not held
+    float4 moved;  // xy: the game's depth is read this many target pixels back (a made frame's
+                   // pixel is where the newer image had it plus this); zw: 0
 };
 
 // Its bytes as stored, sRGB-encoded as the vertices' colours and the image are; mip mapped,
@@ -51,15 +58,19 @@ struct VSIn {
     float3 normal : NORMAL;
     float2 uv : TEXCOORD0;
     float3 color : COLOR;
+    float metal : TEXCOORD1;
 };
 
 struct VSOut {
     float4 position : SV_POSITION;
     float3 color : COLOR;
-    float3 shade : TEXCOORD1;  // the light and the tint, times the colour
+    float3 shade : TEXCOORD1;  // the light and the tint, times the colour (the unlit way)
     float2 uv : TEXCOORD2;
     float facing : TEXCOORD0;
     float viewCm : TEXCOORD3;  // the distance along the view (clip w), cm
+    float3 local : TEXCOORD4;  // the point, in the mesh's space
+    float3 normal : TEXCOORD5;
+    float metal : TEXCOORD6;
 };
 
 VSOut VSMain(VSIn v) {
@@ -73,6 +84,9 @@ VSOut VSMain(VSIn v) {
     o.uv = v.uv;
     o.facing = dot(n, eye.xyz - v.position);
     o.viewCm = o.position.w;
+    o.local = v.position;
+    o.normal = n;
+    o.metal = v.metal;
     return o;
 }
 
@@ -85,10 +99,30 @@ float KeepFade(float meshCm, float d, float fade) {
     return saturate((depth.x / (d * depth.y + depth.z) + depth.w - meshCm) / fade + 0.5);
 }
 
+// GadgetShade.h LightOf: the light a part of the image stands for: its brightness, and only a
+// part of its colour (green grass is lit by white light; a blue sky does light things blue).
+float3 LightOf(float3 c) {
+    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+    return lerp(float3(l, l, l), c, 0.3);
+}
+
+// GadgetShade.h RingWeight.
+float RingWeight(float2 d, float2 n) {
+    return max(1.0 + dot(d, n), 0.15);
+}
+
+// GadgetShade.h Fresnel, three channels.
+float3 Fresnel(float3 f0, float cosine) {
+    float m = 1.0 - saturate(cosine);
+    float m2 = m * m;
+    return f0 + (1.0 - f0) * (m2 * m2 * m);
+}
+
 float4 PSMain(VSOut i) : SV_TARGET {
     float3 texel = colourMap.Sample(colourSampler, i.uv).rgb;
     float3 base = lerp(i.color, texel, paint.x);
     float3 flat = base * i.shade;
+
     // The light where it is: one place for the whole shape (spot.xy, its origin), so what lies
     // behind it in the image does not show through it as light and shade; ten reads, the place
     // twice, four 3% of the image's height away and four 6% away on the diagonals.
@@ -99,22 +133,107 @@ float4 PSMain(VSOut i) : SV_TARGET {
     int2 last = int2(size) - int2(1, 1);
     float r = 0.03 * size.y;
     float q = 0.0424 * size.y;  // 6% on a diagonal
-    float3 around = (2.0 * SceneAt(at, last) + SceneAt(at + float2(r, 0.0), last) +
-                     SceneAt(at - float2(r, 0.0), last) + SceneAt(at + float2(0.0, r), last) +
-                     SceneAt(at - float2(0.0, r), last) + SceneAt(at + float2(q, q), last) +
-                     SceneAt(at - float2(q, q), last) + SceneAt(at + float2(q, -q), last) +
-                     SceneAt(at + float2(-q, q), last)) * 0.1;
-    // What lies around reflects about 0.18 of its light: the light is that over 0.18, at
-    // most 1.6 (a bright sky behind is not all on it). Its own shape's light on top.
-    float3 light = min(around * (1.0 / 0.18), float3(1.6, 1.6, 1.6));
-    float3 scene = sqrt(saturate(base * base * light * i.shade));
+    float3 c0 = SceneAt(at, last);
+    float3 cR = SceneAt(at + float2(r, 0.0), last);
+    float3 cL = SceneAt(at - float2(r, 0.0), last);
+    float3 cD = SceneAt(at + float2(0.0, r), last);
+    float3 cU = SceneAt(at - float2(0.0, r), last);
+    float3 cDR = SceneAt(at + float2(q, q), last);
+    float3 cUL = SceneAt(at - float2(q, q), last);
+    float3 cUR = SceneAt(at + float2(q, -q), last);
+    float3 cDL = SceneAt(at + float2(-q, q), last);
+    float3 around = (2.0 * c0 + cR + cL + cD + cU + cDR + cUL + cUR + cDL) * 0.1;
+
+    // The surface (GadgetShade.h): its normal toward the eye's side, the eye, the light.
+    float3 V = normalize(eye.xyz - i.local);
+    float3 N = normalize(i.normal);
+    N = N * PICK(dot(N, V) < 0.0, -1.0, 1.0);
+    float3 L = normalize(light.xyz);
+    float3 H = normalize(L + V + float3(0.0, 0.0, 1e-5));
+    float nDotL = saturate(dot(N, L));
+    float nDotV = saturate(dot(N, V));
+    float nDotH = saturate(dot(N, H));
+    float vDotH = saturate(dot(V, H));
+    // The image's own ways in the mesh's space: across (right), up, and away from the eye.
+    float3 across = normalize(row0.xyz);
+    float3 upward = normalize(row1.xyz);
+    float3 away = normalize(row3.xyz);
+    float2 facing = float2(dot(N, across), -dot(N, upward));  // across and down the image
+    float3 R = reflect(-V, N);
+    float2 mirror = float2(dot(R, across), -dot(R, upward));
+    float mirrorLen = max(length(mirror), 1e-3);
+    float2 mirrorWay = mirror / mirrorLen;
+
+    // From the sides: the eight reads weighed by the way the surface faces (RingWeight).
+    const float k = 0.7071;
+    float wR = RingWeight(float2(1.0, 0.0), facing), wL = RingWeight(float2(-1.0, 0.0), facing);
+    float wD = RingWeight(float2(0.0, 1.0), facing), wU = RingWeight(float2(0.0, -1.0), facing);
+    float wDR = RingWeight(float2(k, k), facing), wUL = RingWeight(float2(-k, -k), facing);
+    float wUR = RingWeight(float2(k, -k), facing), wDL = RingWeight(float2(-k, k), facing);
+    float3 sides = (wR * cR + wL * cL + wD * cD + wU * cU + wDR * cDR + wUL * cUL + wUR * cUR + wDL * cDL) /
+                   (wR + wL + wD + wU + wDR + wUL + wUR + wDL);
+    // What it mirrors: the reads the reflection points to (sharper), where it points into the
+    // scene (GadgetShade.h MirrorBehind for the eye's own side, below).
+    float mR = pow(saturate(0.5 + 0.5 * dot(float2(1.0, 0.0), mirrorWay)), 6.0);
+    float mL = pow(saturate(0.5 + 0.5 * dot(float2(-1.0, 0.0), mirrorWay)), 6.0);
+    float mD = pow(saturate(0.5 + 0.5 * dot(float2(0.0, 1.0), mirrorWay)), 6.0);
+    float mU = pow(saturate(0.5 + 0.5 * dot(float2(0.0, -1.0), mirrorWay)), 6.0);
+    float mDR = pow(saturate(0.5 + 0.5 * dot(float2(k, k), mirrorWay)), 6.0);
+    float mUL = pow(saturate(0.5 + 0.5 * dot(float2(-k, -k), mirrorWay)), 6.0);
+    float mUR = pow(saturate(0.5 + 0.5 * dot(float2(k, -k), mirrorWay)), 6.0);
+    float mDL = pow(saturate(0.5 + 0.5 * dot(float2(-k, k), mirrorWay)), 6.0);
+    float3 mirrored = (mR * cR + mL * cL + mD * cD + mU * cU + mDR * cDR + mUL * cUL + mUR * cUR + mDL * cDL +
+                       0.02 * around) /
+                      (mR + mL + mD + mU + mDR + mUL + mUR + mDL + 0.02);
+    // Toward the eye's own side nothing of it is in the image: the reads above for a reflection
+    // that points up the image, those below for one that points down (sky over ground).
+    float3 above = (cU + cUL + cUR) * (1.0 / 3.0);
+    float3 below = (cD + cDL + cDR) * (1.0 / 3.0);
+    float3 behind = lerp(below, above, saturate(0.5 + 0.75 * dot(R, upward)));
+    float into = saturate(dot(R, away) + 0.35);
+    float3 seen = lerp(behind, mirrored, into * saturate(mirrorLen * 1.5));
+
+    // The light: the scene's (a grey card's 0.18; LightOf), the sun's share of it by N.L.
+    float3 E = min(LightOf(around) * (1.0 / 0.18), float3(1.6, 1.6, 1.6));
+    float3 Eside = min(LightOf(sides) * (1.0 / 0.18), float3(1.6, 1.6, 1.6));
+    float Esun = dot(E, float3(0.2126, 0.7152, 0.0722));
+    float share = saturate(sun.w);
+    // The fist (GadgetShade.h FistOcclusion, FistShadow); none with fist.w 0.
+    float held = step(0.001, fist.w);
+    float3 toFist = fist.xyz - i.local;
+    float fistCm = max(length(toFist), 1e-3);
+    float hug = saturate(fist.w * fist.w / (fistCm * fistCm));
+    float occlusion = 1.0 - 0.85 * held * saturate(dot(N, toFist) / fistCm) * hug;
+    float along = dot(toFist, L);
+    float off = length(toFist - L * along);
+    float shadow = lerp(1.0, smoothstep(fist.w * 0.6, fist.w * 1.25, off), held * step(0.0, along));
+    float3 direct = Esun * sun.rgb * (share * 2.2 * nDotL * shadow);
+    float3 fromSides = Eside * ((1.0 - share) * occlusion);
+
+    // The surface: steel or not (Vertex::m), its colour about linear.
+    float metal = saturate(i.metal);
+    float3 albedo = base * base;
+    float rough = lerp(0.62, 0.32, metal);
+    float a = rough * rough;
+    float shininess = 2.0 / (a * a) - 2.0;
+    float3 f0 = lerp(float3(0.04, 0.04, 0.04), 0.5 * (albedo + 0.56), metal);
+    float3 F = Fresnel(f0, vDotH);
+    float3 Fseen = Fresnel(f0, nDotV) * lerp(0.35, 1.0, metal);
+    float3 diffuse = albedo * lerp(1.0, 0.25, metal) * (direct + fromSides);
+    float3 highlight = F * ((shininess + 8.0) / 8.0 * pow(nDotH, shininess)) * Esun * sun.rgb *
+                       (share * 2.2 * nDotL * shadow);
+    float3 reflected = Fseen * seen * occlusion;
+    float3 linearLit = (diffuse + highlight + reflected) * tint.rgb;
+    float3 scene = sqrt(saturate(linearLit));
+
     // The game's surface at this pixel: a mesh behind it by more than depth.w is not shown
-    // (alpha 0 leaves the game's image). step, not a branch: 1 where it shows.
+    // (alpha 0 leaves the game's image). step, not a branch: 1 where it shows. On a made frame
+    // the game's depth is the newer image's: read where that image had this pixel (moved.xy).
     uint dw = 1, dh = 1;
     gameDepth.GetDimensions(dw, dh);
     float2 dsize = float2(max(dw, 1u), max(dh, 1u));
     int2 dlast = int2(dsize) - int2(1, 1);
-    float2 dat = i.position.xy * paint.zw * dsize;
+    float2 dat = (i.position.xy - moved.xy) * paint.zw * dsize;
     int2 dtexel = clamp(int2(dat), int2(0, 0), dlast);
     float d = gameDepth.Load(int3(dtexel, 0));
     float gameCm = depth.x / (d * depth.y + depth.z);
