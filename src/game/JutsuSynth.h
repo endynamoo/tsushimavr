@@ -4,7 +4,8 @@
 // audio feedback for the player"). No recorded audio and nothing of another game or mod: each sound
 // is made at start from sines, noise, filters and envelopes into a buffer (game/JutsuSound.cpp plays
 // them through XAudio2 inside the game's process, so the game-only recording has them).
-//   Tick1..3  a sign of the chain made: a small woodblock, a third higher each sign (1 < 2 < 3)
+//   Tick1..3  a sign of the chain made: a crystal chime, a major third higher each sign (1 < 2 < 3;
+//             the owner, 2026-12-16 11:35: "more of a crystal chime", was a woodblock)
 //   Cast      the release: a breath's whoosh, a low taiko thump and a shimmering bell tail (1 s)
 //   Fizzle    a broken or wrong chain: a dull, muted click
 //   Drone     Kanashibari's realm: a sub-bass hum beating slowly (a 4 s loop, seamless)
@@ -41,16 +42,26 @@ inline const char* Name(Sound s) {
 }
 
 // Lengths (s).
-inline constexpr float kTickS = 0.18f;
+inline constexpr float kTickS = 0.9f;
 inline constexpr float kCastS = 1.0f;
 inline constexpr float kFizzleS = 0.1f;
 inline constexpr float kDroneS = 4.0f;  // every partial whole cycles in it: the loop is seamless
 
-// The ticks' pitch: the first sign's, then a major third up each sign.
+// The chimes' pitch: E6 for the first sign, then a major third up each sign (E6, G#6, C7: the
+// cast's bell is C5, so the last chime is in its key).
+inline constexpr float kChimeHz = 1318.51f;
 inline float TickHz(int sign) {
     if (sign < 1) sign = 1;
-    return 880.0f * static_cast<float>(std::pow(2.0, (sign - 1) * 4.0 / 12.0));
+    return kChimeHz * static_cast<float>(std::pow(2.0, (sign - 1) * 4.0 / 12.0));
 }
+
+// A struck crystal's partials (a free bar's, as a glass bowl's): the fundamental and 2.76, 5.40 and
+// 8.93 times it, the higher ones softer and dying first, each with a softer twin a few Hz apart
+// that beats against it (the shimmer).
+inline constexpr double kChimeRatio[4] = {1.0, 2.76, 5.40, 8.93};
+inline constexpr double kChimeAmp[4] = {1.0, 0.45, 0.25, 0.12};
+inline constexpr double kChimeDecay[4] = {0.3, 0.14, 0.07, 0.035};  // s: e^-1; the whole about 0.8 s
+inline constexpr double kChimeBeat[4] = {2.1, 3.3, 4.7, 6.1};       // Hz between each pair
 
 // A small noise, the same on every machine.
 struct Noise {
@@ -107,23 +118,24 @@ inline void Finish(std::vector<float>* b, float peak, float fadeS) {
     }
 }
 
-// A sign made: a woodblock, its body at TickHz(sign), a brighter partial and a click.
+// A sign made: a crystal chime at TickHz(sign), struck (a 1 ms attack) and ringing out.
 inline std::vector<float> Tick(int sign) {
     std::vector<float> b(static_cast<size_t>(Samples(kTickS)));
     const double f = TickHz(sign);
-    Noise noise;
-    float last = 0.0f;
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
-        const float attack = static_cast<float>(std::fmin(1.0, t / 0.0015));
-        const float body = static_cast<float>(std::sin(kTwoPi * f * t) * std::exp(-t / 0.035));
-        const float bright = 0.4f * static_cast<float>(std::sin(kTwoPi * f * 2.4 * t) * std::exp(-t / 0.015));
-        const float n = noise.Next();
-        const float click = 0.3f * (n - last) * static_cast<float>(std::exp(-t / 0.0015));
-        last = n;
-        b[i] = attack * (body + bright) + click;
+        const double attack = std::fmin(1.0, t / 0.001);
+        double sum = 0.0;
+        for (int k = 0; k < 4; ++k) {
+            const double hz = f * kChimeRatio[k];
+            if (hz * 2.0 >= kRate * 0.9) continue;  // never near the top of the band
+            // The pair a third as loud: a gentle swell (the shimmer), never a tremolo's full dip.
+            sum += kChimeAmp[k] * std::exp(-t / kChimeDecay[k]) *
+                   (std::sin(kTwoPi * hz * t) + 0.3 * std::sin(kTwoPi * (hz + kChimeBeat[k]) * t + 0.7 * k)) / 1.3;
+        }
+        b[i] = static_cast<float>(attack * sum);
     }
-    Finish(&b, 0.5f, 0.01f);
+    Finish(&b, 0.5f, 0.05f);
     return b;
 }
 

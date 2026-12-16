@@ -543,8 +543,10 @@ drone for the realm's sound is the next hook, not made).
 the player." Every jutsu's signs now sound, synthesized at start from sines, noise, filters and envelopes
 (`game/JutsuSynth.h`; no recorded audio, nothing of another game's or mod's) and played through XAudio2
 inside the game's process (`game/JutsuSound.cpp`), so the game-only recording has them:
-- each sign made: a small woodblock tick, a major third higher each sign (sign 1 < 2 < 3), panned lightly
-  toward the hand that made it;
+- each sign made: a crystal chime (a struck glass's partials, 1, 2.76, 5.40 and 8.93 times the note, the
+  high ones dying first, each with a softer twin beating against it; rings out over about 0.8 s), E6, G#6
+  and C7 for signs 1, 2 and 3 (a major third up each, the last in the cast bell's key), panned lightly
+  toward the hand that made it (the owner, 11:35: "more of a crystal chime"; it was a woodblock);
 - the cast: a breath's whoosh, a low taiko thump and a shimmering bell tail (1 s);
 - a broken or wrong chain (the fizzle): a dull, muted click;
 - Kanashibari's realm: a sub-bass drone (55 Hz beating against 55.75 Hz) that swells in with the realm

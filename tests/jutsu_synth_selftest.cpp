@@ -78,10 +78,11 @@ void TestEach() {
 }
 
 void TestTicks() {
-    Check("ticks: rising, a third a sign", js::TickHz(1) < js::TickHz(2) && js::TickHz(2) < js::TickHz(3) &&
-                                               Near(js::TickHz(1), 880.0, 0.01) &&
+    Check("chimes: rising, a third a sign, high (1.2 to 2.5 kHz)",
+          js::TickHz(1) < js::TickHz(2) && js::TickHz(2) < js::TickHz(3) && js::TickHz(1) >= 1200.0f &&
+              js::TickHz(3) <= 2500.0f && Near(js::TickHz(1), 1318.51, 0.01) &&
                                                Near(js::TickHz(2) / js::TickHz(1), std::pow(2.0, 4.0 / 12.0), 1e-4));
-    Check("ticks: the sound of each sign", js::TickFor(1) == js::Sound::Tick1 && js::TickFor(2) == js::Sound::Tick2 &&
+    Check("chimes: the sound of each sign", js::TickFor(1) == js::Sound::Tick1 && js::TickFor(2) == js::Sound::Tick2 &&
                                                js::TickFor(3) == js::Sound::Tick3 && js::TickFor(5) == js::Sound::Tick3 &&
                                                js::TickFor(0) == js::Sound::Tick1);
     // Each tick's strongest pitch is its own.
@@ -90,12 +91,21 @@ void TestTicks() {
         const double own = Energy(b, 0.0, 0.06, js::TickHz(n));
         const double other = Energy(b, 0.0, 0.06, js::TickHz(n == 3 ? 1 : n + 1));
         char label[64];
-        std::snprintf(label, sizeof(label), "ticks: sign %d sounds at its pitch", n);
+        std::snprintf(label, sizeof(label), "chimes: sign %d sounds at its pitch", n);
         Check(label, own > 3.0 * other);
     }
-    // Short: most of it gone by 0.1 s.
+    // It rings out over about 0.8 s, the higher partials dying first.
     const std::vector<float> t = js::Tick(1);
-    Check("ticks: short", Rms(t, 0.1, 0.18) < 0.1 * Rms(t, 0.0, 0.03));
+    Check("chimes: struck at once", Rms(t, 0.0, 0.005) > 0.05);
+    Check("chimes: still ringing at 0.3 s", Rms(t, 0.3, 0.4) > 0.08 * Rms(t, 0.0, 0.1));
+    Check("chimes: gone by 0.9 s", Rms(t, 0.8, 0.9) < 0.05 * Rms(t, 0.0, 0.1));
+    const double f = js::TickHz(1);
+    const double highEarly = Energy(t, 0.0, 0.05, f * 5.40) / Energy(t, 0.0, 0.05, f);
+    const double highLate = Energy(t, 0.2, 0.3, f * 5.40) / Energy(t, 0.2, 0.3, f);
+    std::printf("  chime: the 5.40 partial against the fundamental %.3f early, %.3f at 0.2 s\n", highEarly, highLate);
+    Check("chimes: the high partials die first", highLate < 0.5 * highEarly);
+    Check("chimes: its partials (2.76 and 5.40 times)", Energy(t, 0.0, 0.05, f * 2.76) > 0.02 &&
+                                                            Energy(t, 0.0, 0.05, f * 5.40) > 0.01);
 }
 
 void TestCast() {
