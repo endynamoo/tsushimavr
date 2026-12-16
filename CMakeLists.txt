@@ -3768,6 +3768,10 @@ tsv_selftest(game_fg_selftest)
 # the comfort box, the banners' angles, the letters' sizes, the shared panel look.
 #   build\bin\vr_ui_selftest.exe
 tsv_selftest(vr_ui_selftest)
+# The single flat HUD quad (src/xr/HudSingle.h; vr_ui.txt hud_layout single): the headset's numbers,
+# the comfort limit, the quad's size and the texture's, for Quest 3, 16:9 and 0.93:1 sources, other FOVs.
+#   build\bin\hud_single_selftest.exe
+tsv_selftest(hud_single_selftest)
 # The mod's own text in the headset (src/xr/BannerLayout.h): a banner's text fitted to its rows, the
 # queue (one-shots wait, a prompt holds the strip, readouts take it free), the bands clear of the HUD,
 # the subtitles and the debug panel, the letters' sizes.

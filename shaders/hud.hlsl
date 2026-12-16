@@ -4,7 +4,9 @@
 // Where: layout = 0 (the band) keeps a band along each side of the image, fading towards the
 // middle (HudLayout.h BandAlpha); layout = 1 (the parts) keeps the five rectangles of
 // HudLayout.h Parts(), each with a soft rim (PartAlpha), and the prompt line (PromptPart) by
-// its share; the runtime shows each on a quad of its own.
+// its share; the runtime shows each on a quad of its own. layout = 2 (the single flat quad,
+// xr/HudSingle.h) keeps all of it: the `src` rectangle of the game's image drawn over the whole
+// target (the quads' pass only; every other pass gets 0 0 1 1), and the eyes none of it.
 //
 // What: with the game's UI target from before its UI pass (t1) and from after it (t0, then not
 // the presented image: render/HudSplit.h; mask.x = 1), only what the UI pass changed
@@ -32,6 +34,10 @@ cbuffer Hud : register(b0) {
     float4 fit;    // x: 1 to keep a see-through grey UI's world off the quads (HudLayout.h
                    // NeutralUi; the quads with the hit tint guard on, 0 for the eyes); yz: the
                    // map's cell size (mask.w 4; else 0); w: 0
+    float4 src;    // the rectangle (u0, v0, u1, v1) of the game's image drawn over the target:
+                   // vr_ui.txt hud_src with the single quad, else 0 0 1 1
+    float4 compose;  // the single quad's composite (xr/HudSingle.h Compose, ComposeV): its height,
+                     // top, bottom and middle's shift, in source heights; else 1 1 1 0 (as it is)
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -235,7 +241,7 @@ VSOut VSMain(uint id : SV_VertexID) {
     float2 uv = float2((id << 1) & 2, id & 2);
     VSOut o;
     o.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    o.uv = uv;
+    o.uv = uv;  // the target's own: PSMain maps it to the image (src, compose)
     float t = max(mask.y, 0.001);
     Sums s;
     s.m0 = float3(0.0, 0.0, 0.0);
@@ -396,7 +402,12 @@ void Weigh(float2 uv, float2 at, float a, inout float2 sum) {
 }
 
 float4 PSMain(VSOut input) : SV_Target {
-    float2 uv = input.uv;
+    // The target's point to the game's image: the composite's rows (HudSingle.h ComposeV: s under
+    // top as it is, from bottom on shifted by 1 - height, between by the middle's shift), then the
+    // source rectangle. Identity for every pass but the single quad's.
+    float rows = input.uv.y * compose.x;
+    rows += step(compose.y, rows) * lerp(compose.w, 1.0 - compose.x, step(compose.z, rows));
+    float2 uv = src.xy + float2(input.uv.x, rows) * (src.zw - src.xy);
     float band = info.x;
     float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     float feather = band * 0.25;
@@ -420,6 +431,8 @@ float4 PSMain(VSOut input) : SV_Target {
                           PartAlpha(uv, float4(0.32, 0.64, 0.68, 0.97)));
     parts = max(parts, cardAlpha * input.seam.z);
     float where = lerp(bandAlpha, parts, saturate(info.w));
+    // The single quad (layout 2): all of it.
+    where = lerp(where, 1.0, step(1.5, info.w));
     // The eyes (xr/WorldUi.h Where): what the quads do not show, or everything without them.
     where = lerp(where, 1.0 - where, saturate(mask.w));
     where = lerp(where, 1.0, saturate(mask.w - 1.0));

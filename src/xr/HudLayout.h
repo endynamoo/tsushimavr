@@ -32,6 +32,9 @@
 
 namespace tsv::hud {
 
+// Settings::layout 2: the whole UI image (or vr_ui.txt's hud_src) on one flat quad (xr/HudSingle.h).
+inline constexpr int kLayoutSingle = 2;
+
 struct Settings {
     float distance = 1.4f;    // m from the eyes
     float size = 46.0f;       // degrees: the quad's width, as seen from the eyes
@@ -46,7 +49,8 @@ struct Settings {
     float smooth = 0.35f;     // s: how slowly it glides back
     float tilt = -6.0f;       // degrees below the head's pitch
     bool followPitch = true;  // also follow the head up and down
-    int layout = 1;           // 1: the parts (kParts quads); 0: the band, one quad
+    int layout = 1;           // 1: the parts (kParts quads); 0: the band, one quad; 2: the single
+                              // flat quad (kLayoutSingle, xr/HudSingle.h; vr_ui.txt hud_layout)
     float spread = 1.0f;      // 0.5 to 2: how far the parts are from the middle
     // Degrees from the head's pitch to the middle of the parts below and above. The owner
     // (bout 126, 2026-12-03): "UI layout needs to be lower"; they were -21 and +5 with the
@@ -133,7 +137,7 @@ inline Settings Valid(Settings s) {
     s.threshold = Clamp(s.threshold, 5.0f, 120.0f);
     s.smooth = Clamp(s.smooth, 0.02f, 3.0f);
     s.tilt = Clamp(s.tilt, -45.0f, 45.0f);
-    s.layout = s.layout == 0 ? 0 : 1;
+    s.layout = s.layout == 0 ? 0 : (s.layout >= kLayoutSingle ? kLayoutSingle : 1);
     s.spread = Clamp(s.spread, 0.5f, 2.0f);
     s.bottom = Clamp(s.bottom, -60.0f, 0.0f);
     s.top = Clamp(s.top, -30.0f, 30.0f);
@@ -183,7 +187,8 @@ inline Settings Parse(const std::string& text, const Settings& base = Settings{}
         else if (!std::strcmp(name, "smooth")) s.smooth = value;
         else if (!std::strcmp(name, "tilt")) s.tilt = value;
         else if (!std::strcmp(name, "follow_pitch")) s.followPitch = value != 0.0f;
-        else if (!std::strcmp(name, "layout")) s.layout = value != 0.0f ? 1 : 0;
+        else if (!std::strcmp(name, "layout"))
+            s.layout = value >= 1.5f ? kLayoutSingle : (value != 0.0f ? 1 : 0);
         else if (!std::strcmp(name, "spread")) s.spread = value;
         else if (!std::strcmp(name, "bottom")) s.bottom = value;
         else if (!std::strcmp(name, "top")) s.top = value;

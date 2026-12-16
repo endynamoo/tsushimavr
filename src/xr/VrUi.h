@@ -47,6 +47,23 @@
 //   subtitle_turn <deg>          5..90, the subtitles' dead zone (20)
 //   prompts vr | game            R11: where the mod shows the game's prompt line in a fight (low
 //                                health, downed), its own words for VR instead of pad glyphs
+//   hud_layout single | parts    the game's HUD on ONE flat quad in front of the player, sized
+//                                from the headset (single, the default; xr/HudSingle.h; the owner,
+//                                2026-12-16), or on the curved parts as before (parts: a fallback
+//                                for one release)
+//   hud_distance <m>             0.5..5, the HUD's distance (1.4)
+//   hud_width_deg <deg>          0 or 20..110, the single quad's width as seen (0: the widest that
+//                                keeps every edge within the comfort angle; xr/HudSingle.h)
+//   hud_height_deg <deg>         0 or 20..110, its height instead (hud_width_deg wins when both)
+//   hud_tilt <deg>               -45..20, the single quad's middle under (-) the horizon (-3;
+//                                docs/VR-UI-SINGLE-QUAD.md: on the horizon, at most -5)
+//   hud_compose auto | whole     a tall UI image (native stereo): a 16:9 composite with the hollow
+//                                middle rows left out once the UI's map found them (auto), or the
+//                                whole image undistorted (whole); xr/HudSingle.h
+//   hud_gaps <top> <bottom>      0..1, the hollow rows by hand (the composite without the map)
+//   hud_src <u0> <v0> <u1> <v1>  0..1, the part of the game's UI image the single quad shows
+//                                (0 0 1 1: all of it; a band, e.g. 0 0.5 1 1, if the HUD only uses
+//                                part of a tall image)
 //
 // Pure (no Windows, D3D, OpenXR or game code): vr_ui_selftest.
 
@@ -84,6 +101,15 @@ struct Settings {
     float subtitlePitch = -15.0f;  // degrees
     float subtitleTurn = 20.0f;    // degrees
     bool vrPrompts = true;         // R11
+    // The single quad (xr/HudSingle.h; the owner, 2026-12-16).
+    bool hudSingle = true;         // hud_layout single | parts
+    float hudDistance = 1.4f;      // m
+    float hudWidthDeg = 0.0f;      // 0: auto
+    float hudHeightDeg = 0.0f;     // 0: auto (the width wins)
+    float hudTilt = -3.0f;         // degrees, the quad's middle from the horizon
+    bool hudComposeAuto = true;    // hud_compose auto | whole
+    float hudGaps[2] = {0.0f, 0.0f};  // hud_gaps (top < bottom when set)
+    float hudSrc[4] = {0.0f, 0.0f, 1.0f, 1.0f};  // u0 v0 u1 v1 of the game's UI image
     bool droppedWrist = false;     // R7's words were there (dropped; ignored)
     bool understood = true;
 };
@@ -168,7 +194,33 @@ inline Settings Parse(bool there, const std::string& text) {
             s.understood &= choice("own", "row", &s.subtitlesOwn);
         } else if (word == "prompts") {
             s.understood &= choice("vr", "game", &s.vrPrompts);
+        } else if (word == "hud_layout") {
+            s.understood &= choice("single", "parts", &s.hudSingle);
+        } else if (word == "hud_compose") {
+            s.understood &= choice("auto", "whole", &s.hudComposeAuto);
+        } else if (word == "hud_gaps") {
+            float g[2] = {0.0f, 0.0f};
+            if (number(0.0f, 1.0f, &g[0]) && number(0.0f, 1.0f, &g[1]) && g[1] - g[0] >= 0.05f) {
+                s.hudGaps[0] = g[0];
+                s.hudGaps[1] = g[1];
+            } else {
+                s.understood = false;
+            }
+        } else if (word == "hud_src") {
+            float r[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+            bool all = true;
+            for (float& v : r) all = all && number(0.0f, 1.0f, &v);
+            // At least 5 % of the image each way, the right way round; else all of it.
+            if (all && r[2] - r[0] >= 0.05f && r[3] - r[1] >= 0.05f) {
+                for (int i = 0; i < 4; ++i) s.hudSrc[i] = r[i];
+            } else {
+                s.understood = false;
+            }
         }
+        else if (word == "hud_distance") s.understood &= number(0.5f, 5.0f, &s.hudDistance);
+        else if (word == "hud_width_deg") s.understood &= number(0.0f, 110.0f, &s.hudWidthDeg);
+        else if (word == "hud_height_deg") s.understood &= number(0.0f, 110.0f, &s.hudHeightDeg);
+        else if (word == "hud_tilt") s.understood &= number(-45.0f, 20.0f, &s.hudTilt);
         else if (word == "hud_turn") s.understood &= number(5.0f, 120.0f, &s.hudTurn);
         else if (word == "hud_settle") s.understood &= number(0.0f, 60.0f, &s.hudSettle);
         else if (word == "hud_fight_turn") s.understood &= number(0.0f, 180.0f, &s.hudFightTurn);
@@ -242,6 +294,9 @@ inline hud::Settings HudBase(const Settings& v) {
     }
     h.size = v.hudSize;
     h.upMax = v.hudUp;
+    h.distance = v.hudDistance;
+    h.tilt = v.hudTilt;
+    h.layout = v.hudSingle ? hud::kLayoutSingle : 1;
     return hud::Valid(h);
 }
 
