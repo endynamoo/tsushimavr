@@ -212,6 +212,8 @@ inline constexpr Control kControls[] = {
      Hand::Either, Part::Grip, Spot::None, Motion::Pull, L"challenge.txt", Status::Changing, Default::On, nullptr},
     {Group::Standoffs, L"Chain-slash", L"Slash again right after a kill", L"None",
      Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"challenge.txt", Status::Changing, Default::On, nullptr},
+    {Group::Standoffs, L"War horn", L"Raise sword overhead, clap", L"None",
+     Hand::Both, Part::Grip, Spot::None, Motion::Push, L"challenge.txt", Status::Changing, Default::On, nullptr},
     // --- Horse -------------------------------------------------------------------------------
     {Group::Horse, L"Call horse", L"Thumb rest or stick, at mouth", L"D-pad left",
      Hand::Either, Part::ThumbRest, Spot::Mouth, Motion::None, nullptr, Status::Tested, Default::On, L"call-horse.gif"},

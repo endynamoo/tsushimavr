@@ -146,7 +146,10 @@ inline const std::vector<Default>& All() {
         // The challenge (docs/CHALLENGE.md): on in the launcher's tested settings, which wrote it
         // into a new folder until 2026-12-10; the mod ships it now that the launcher writes none.
         // Empty: the code's defaults, among them the start gesture's (2026-12-15: `rest 0.4`,
-        // `grace 0.25`, a drawn katana allowed after 1 s; `sheathed` asks for the old rule).
+        // `grace 0.25`, a drawn katana allowed after 1 s; `sheathed` asks for the old rule), and
+        // the overhaul's (2026-12-16, ChallengeOverhaul.h): the war horn, the Oni wave at a
+        // fortified place and the terror after a win, each with its own word (`horn`, `oni`,
+        // `terror`).
         {L"challenge.txt", ""},
         {L"intro_horde.txt", "10 14 1 72 3 2 8 20 100 1\n"},
         // The Mongols stay the game's (2026-12-09, the owner: "I still want Mongols"): no swaps

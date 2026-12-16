@@ -3410,6 +3410,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         gesture.grip = in.grip[0];
         gesture.reach = last.reach[0];
         gesture.click = click;
+        gesture.katanaSide = last.state == State::Held
+                                 ? (g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed) == 0 ? 0 : 1)
+                                 : -1;
         challenge::ThumbRest(gesture);
     }
     // mushin.txt: Mushin's kick pushes the hilt up (MushinGame.h), through the koiguchi's one

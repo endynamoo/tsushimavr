@@ -38,7 +38,10 @@ struct Gesture {
     bool grip = false;
     float reach = -1.0f;
     bool click = false;
+    int katanaSide = -1;  // the hand that holds the drawn katana (0 left, 1 right; -1 none)
 };
+// Also the war horn's (ChallengeOverhaul.h WarHorn): a raise of the scabbard's hand or the katana's
+// over the head, or this gesture, then a clap of the two controllers.
 bool ThumbRest(const Gesture& gesture);
 
 // Something came into a hand: a draw, a take or a pull (`side`: 0 left, 1 right). Any thread;
@@ -63,7 +66,8 @@ bool EverStarted();
 void CutOver(uintptr_t target, bool landed, bool killed);
 
 // The game's thread, each image of the main view: the alert asked by a start (the encounters'
-// alarm, FortressGame.h RaiseAlarmFor).
+// alarm, FortressGame.h RaiseAlarmFor), the war horn's alarm, the Oni wave's call
+// (fortressreact::CallOniWave) and the terror's Stumbles (knockdown::RequestStumble).
 void GameThreadStep();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):

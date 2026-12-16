@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <string>
 
+#include "game/ChallengeOverhaul.h"  // the war horn, the Oni wave, the terror
 #include "game/Mushin.h"     // Spacing, Number
 #include "game/ThumbRest.h"
 
@@ -142,6 +143,16 @@ struct Settings {
     bool firstSet = false;         // "first" given (else it follows `radius`)
     bool front = false;  // "front": the start needs an enemy in front (before bout 237: any near)
     bool sure = true;    // the cuts kill (kSureMost); "nokill": Iai's own damage (iai.txt)
+    // The challenge overhaul (ChallengeOverhaul.h).
+    bool horn = true;                         // "horn on|off|<m>": the war horn
+    float hornM = kHornDefault;               // who hears it
+    uint64_t hornEveryMs = kHornEveryDefaultMs;  // "horn_every <s>"
+    bool oni = true;                          // "oni on|off": a fortified place's Oni wave
+    int oniPerLevel = kOniPerLevelDefault;    // "oni_per_level <n>"
+    bool leader = true;                       // "leader on|off": the wave's leader
+    bool terror = true;                       // "terror on|off|<m>"
+    float terrorCm = kTerrorDefault;
+    uint64_t terrorMs = kTerrorTimeDefaultMs; // "terror_time <s>"
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
@@ -150,7 +161,10 @@ inline bool operator==(const Settings& a, const Settings& b) {
            a.dash == b.dash && a.slash == b.slash && a.timeMs == b.timeMs && a.reach == b.reach && a.stick == b.stick &&
            a.restMs == b.restMs && a.graceMs == b.graceMs && a.sheathed == b.sheathed &&
            a.first == b.first && a.firstSet == b.firstSet && a.front == b.front &&
-           a.sure == b.sure;
+           a.sure == b.sure && a.horn == b.horn && a.hornM == b.hornM &&
+           a.hornEveryMs == b.hornEveryMs && a.oni == b.oni && a.oniPerLevel == b.oniPerLevel &&
+           a.leader == b.leader && a.terror == b.terror && a.terrorCm == b.terrorCm &&
+           a.terrorMs == b.terrorMs;
 }
 
 // Words on any line: "off", "radius 15" (m), "window 1.2" (s: the chain-slash's window),
@@ -159,8 +173,10 @@ inline bool operator==(const Settings& a, const Settings& b) {
 // "time 30" (s), "reach 2.5" (m), "stick", "first 15" (m: the first flash's range), "front"
 // (the start needs an enemy in front), "nokill" (Iai's damage, not a kill), "rest 0.4" (s: the
 // thumb's rest that starts it), "grace 0.25" (s: a lift forgiven), "sheathed" (a drawn katana
-// starts nothing). A number out of range
-// leaves the default.
+// starts nothing). The overhaul's (ChallengeOverhaul.h): "horn off" or "horn 200" (m: who hears the
+// war horn), "horn_every 30" (s), "oni off" (no Oni wave at a fortified place), "oni_per_level 1",
+// "leader off", "terror off" or "terror 15" (m: who is terrified), "terror_time 20" (s). A number
+// out of range leaves the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     (void)exists;  // on with no file
@@ -185,7 +201,25 @@ inline Settings Parse(bool exists, const std::string& text) {
             ++i;
             return v >= least && v <= most;
         };
-        if (w == "off") {
+        const bool toggle = i + 1 < count && (words[i + 1] == "on" || words[i + 1] == "off");
+        if ((w == "horn" || w == "oni" || w == "leader" || w == "terror") && toggle) {
+            const bool on = words[++i] == "on";
+            (w == "horn" ? s.horn : w == "oni" ? s.oni : w == "leader" ? s.leader : s.terror) = on;
+        } else if (w == "horn") {
+            if (number(kHornLeast, kHornMost)) s.hornM = static_cast<float>(v);
+        } else if (w == "horn_every") {
+            if (number(kHornEveryLeastMs / 1000.0, kHornEveryMostMs / 1000.0)) {
+                s.hornEveryMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            }
+        } else if (w == "oni_per_level") {
+            if (number(1.0, kOniPerLevelMost)) s.oniPerLevel = static_cast<int>(v + 0.5);
+        } else if (w == "terror") {
+            if (number(kTerrorLeast / 100.0, kTerrorMost / 100.0)) s.terrorCm = static_cast<float>(v * 100.0);
+        } else if (w == "terror_time") {
+            if (number(kTerrorTimeLeastMs / 1000.0, kTerrorTimeMostMs / 1000.0)) {
+                s.terrorMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+            }
+        } else if (w == "off") {
             s.on = false;
         } else if (w == "on") {
             s.on = true;
@@ -560,6 +594,8 @@ struct Output {
     bool link = false;           // with Landed or Missed: the cut was a chain link's
     uint64_t sinceLand = 0;      // with Link: ms since the last cut landed
     uint64_t sinceSlash = 0;     // with Link: ms since the last link's slash (0: the first link)
+    Win won = Win::None;         // the challenge was won on this image (the terror's), once
+    uint64_t fightMs = 0;        // with `won`: ms from the start to the win
 };
 
 class Run {
@@ -583,6 +619,7 @@ public:
                     startAt_ = lastAt_ = nearAt_ = in.now;
                     chain_ = 0;
                     nStruck_ = 0;
+                    won_ = false;
                     slowUntil_ = 0;
                     followUntil_ = 0;
                     slashAt_ = 0;
@@ -615,6 +652,11 @@ public:
                     landAt_ = in.now;
                     slash_.Rearm(in.now);
                     out.event = Event::Landed;
+                    if (chain_ >= s.chain && !won_) {
+                        won_ = true;
+                        out.won = Win::ChainFull;
+                        out.fightMs = in.now - startAt_;
+                    }
                 } else {
                     followUntil_ = 0;  // a link's miss ends the chain; a flash's had none open
                     out.event = Event::Missed;
@@ -687,6 +729,12 @@ public:
             }
         }
         if (end != End::None) {
+            if (!won_ && chain_ >= kWinCuts && end != End::Abort && end != End::Off &&
+                end != End::Cap) {
+                won_ = true;
+                out.won = Win::EndedWithCuts;
+                out.fightMs = in.now - startAt_;
+            }
             (out.event == Event::None ? out.event : out.second) = Event::Ended;
             out.end = end;
             step_ = Step::Off;
@@ -732,6 +780,7 @@ private:
     // A link's dash may take its pull's time (up to 20 m at 22 m/s) and owndash's miss time.
     uint64_t CutWaitMs() const { return link_ ? kLinkWaitMs : kCutWaitMs; }
     bool beatWas_ = false;
+    bool won_ = false;  // the win was told in this challenge
     int chain_ = 0;
     uintptr_t struck_[kMostStruck] = {};
     int nStruck_ = 0;
