@@ -791,6 +791,84 @@ void TestExe(const char* path) {
     std::memcpy(&rel, make + 1, 4);
     Check("exe: a shown part's record gets its buffers (+0x9D7070 calls +0x57A570)",
           make[0] == 0xE8 && 0x9D71CA + 5 + rel == 0x57A570);
+    // 2026-12-16 10:19 (bout 355): the head's own upload is the game's +0x5063C0, called right
+    // after both fill hooks.
+    Check("exe: both workers' upload is +0x5063C0", UploadTarget(fetch, 0x59EFC8, 0x59F352) == 0x5063C0);
+    Check("exe: the upload takes (rows, bytes, buffer, offset): `mov ebp, r9d` is the copy's offset",
+          at_(0x50642E, "41 8B E9") && at_(0x50648B, "48 89 6C 24 38"));
+    Check("exe: the buffer's rows at +0x38 (+0x7E2440)", at_(0x7E2448, "8B 40 38 C3"));
+}
+
+// 9. The headset session of 2026-12-16 10:19 (bout 355): "Unmasked enemies' hair mangles the neck
+// mesh up, and no head shown as dismembered, nor stump." Every unmasked Mongol's hair group
+// (6E56E2EEF35DAC22, 28 parts: 10 on his skeleton's rows, 18 simulated, 39 rows) on a 650-joint rig.
+void TestSession355() {
+    const int32_t L = 650, hair = 39, others = 120;  // his joints, the hair's record, the rest's records
+    const int32_t B = L + hair + others;              // the game's palette: skeleton, then the records
+    const int32_t G = hair;
+    // 1. The draws came before the copy: the main view's draw of his head is recorded while this
+    //    frame's rows are not yet the ones the copy went into. The old test (rows == written)
+    //    refused it, so his head stayed on his body over the stump. Now the enlarged frame decides.
+    const uint32_t frame = 4711;
+    Check("355: a draw before the frame's copy takes the copy", DrawTakesCopy(frame, frame, B, L));
+    Check("355: a frame not made bigger does not", !DrawTakesCopy(frame + 1, frame, B, L) &&
+                                                       !DrawTakesCopy(frame, 0xFFFFFFFFu, B, L));
+    Check("355: a palette smaller than his joints does not", !DrawTakesCopy(frame, frame, L - 1, L) &&
+                                                                 !DrawTakesCopy(frame, frame, B, 0));
+    // 2. The upload covered the simulated sections: the old raised upload [0, B + L + G) copied
+    //    [L, B) (the hair's 39 simulated rows among them) from CPU rows nobody writes.
+    Upload old;
+    old.offset = 0;
+    old.bytes = static_cast<uint32_t>((B + L + G) * kRowBytes);
+    Check("355: the old upload overwrote the simulated rows", TouchesSimulated(old, L, B));
+    Upload own;
+    Check("355: the head's own upload", CopyUpload(B, L, G, &own) && own.offset == static_cast<uint32_t>(B * kRowBytes) &&
+                                            own.bytes == static_cast<uint32_t>((L + G) * kRowBytes));
+    Check("355: it never touches the simulated rows", !TouchesSimulated(own, L, B));
+    Upload game;
+    game.bytes = static_cast<uint32_t>(L * kRowBytes);
+    Check("355: nor does the game's own upload of his joints", !TouchesSimulated(game, L, B));
+    Check("355: the two uploads together cover the head's rows and his skeleton's, nothing between",
+          game.offset + game.bytes == static_cast<uint32_t>(L * kRowBytes) && own.offset >= game.bytes &&
+              own.offset + own.bytes == static_cast<uint32_t>((B + L + G) * kRowBytes));
+    Check("355: no copy for a palette smaller than his joints", !CopyUpload(L - 1, L, G, &own) &&
+                                                                    !CopyUpload(B, 0, G, &own));
+    Check("355: a palette with no simulated pieces", !TouchesSimulated(game, L, L));
+    // The hair group flies whole with its 18 simulated parts drawn rigid (the session's line).
+    GroupParts hairGroup;
+    for (int k = 0; k < 10; ++k) hairGroup.Add(PartWhy::Ok, 0);
+    for (int k = 0; k < 18; ++k) hairGroup.Add(PartWhy::Gear, 39);
+    Check("355: the hair group flies", hairGroup.Fate(true) == GroupFate::Flies && hairGroup.gearRows == 39 &&
+                                           hairGroup.parts == 28);
+    // The upload target in a fake image: both calls, and refused when they disagree or are missing.
+    std::vector<uint8_t> image(0x700000, 0x90);
+    const auto put = [&](uint32_t at, const char* pattern) {
+        size_t i = 0;
+        for (const char* q = pattern; *q;) {
+            while (*q == ' ') ++q;
+            if (!*q) break;
+            image[at + i] = static_cast<uint8_t>(std::strtoul(std::string(q, 2).c_str(), nullptr, 16));
+            q += 2;
+            ++i;
+        }
+    };
+    const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+        return rva + size <= image.size() ? image.data() + rva : nullptr;
+    };
+    const uint32_t fa = 0x59EFC8, fb = 0x59F352;
+    // call +0x5063C0 at fa + 9 and at fb + 24.
+    const int32_t ra = 0x5063C0 - static_cast<int32_t>(fa + 9 + 5), rb = 0x5063C0 - static_cast<int32_t>(fb + 24 + 5);
+    image[fa + 9] = 0xE8;
+    std::memcpy(&image[fa + 10], &ra, 4);
+    put(fb + 17, kFillBUploadTail);
+    std::memcpy(&image[fb + 25], &rb, 4);
+    Check("upload: found after both fills", UploadTarget(fetch, fa, fb) == 0x5063C0);
+    const int32_t wrong = rb + 0x10;
+    std::memcpy(&image[fb + 25], &wrong, 4);
+    Check("upload: refused when the two calls disagree", UploadTarget(fetch, fa, fb) == 0);
+    std::memcpy(&image[fb + 25], &rb, 4);
+    image[fa + 9] = 0x90;
+    Check("upload: refused with no call", UploadTarget(fetch, fa, fb) == 0 && UploadTarget(fetch, 0, fb) == 0);
 }
 
 int main() {
@@ -803,6 +881,7 @@ int main() {
     TestNames();
     TestCheckAndBlood();
     TestPalette();
+    TestSession355();
     TestExe("C:\\Program Files (x86)\\Steam\\steamapps\\common\\Ghost of Tsushima DIRECTOR'S CUT\\GhostOfTsushima.exe");
     std::printf("decap_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

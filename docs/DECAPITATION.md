@@ -702,3 +702,51 @@ The game's DISMEMBER moves up to 8 such things onto its own head piece, but we s
 **Not known until the headset run:** whether the gear draws use his palette (otherwise it is hidden after all,
 which the log says); how well the bind-pose mask fits a face that the animation had moved at the cut; and how the
 motion vectors look on the first frame.
+
+
+## Bout 355: the head never left the body in the main view (2026-12-16 10:19)
+
+The owner: "Dismembering broken. Unmasked enemies' hair mangles the neck mesh up, and no head shown as
+dismembered, nor stump." At 08:45 the same morning, before the gear fix, the owner had already said "I don't
+see their head pops". The log showed every one of the 8 cuts as a success: `the flying head is drawn from its
+own palette`, then thousands of parts drawn, `lands` and `rests`. The unmasked Mongols' hair group
+`6E56E2EEF35DAC22` (28 parts: 10 on his skeleton's rows and 18 simulated, 39 rows) was `drawn RIGID`. The
+recording (bout355_part1.mp4, about 141 to 143 s) showed the head still on the shoulders, with the hair as a
+stiff, spiky sheet at the neck.
+
+**Two causes** [static, v1053.9.1110.1020]:
+1. **The draws came before the copy.** `+0x59F880` sizes and allocates his palette, adds him to the bone job's
+   list and returns. The draw lists then record his draws through the binder `+0xAAD940` straight away, while
+   the bone job (`+0x59EC90`/`+0x59F050`, the fill) runs on a worker. The binder only records a start index,
+   and the GPU reads the rows later. The draw hook redirected a draw only when this frame's rows were already
+   the ones the copy had gone into (`rows == written`). The main view's draws are recorded first, so they were
+   never moved: the head stayed on the body and covered the stump, and only later passes (shadows) flew. The
+   counters counted those later passes.
+2. **The upload covered rows the GPU writes.** `+0x5063C0(rows, bytes, buffer, offset)` copies CPU rows into
+   the palette's GPU buffer: it stages them now and queues the copy. The fill had raised the game's upload from
+   his L rows to B + L + G. That also copied [L, B), the simulated records' sections, from CPU ring rows that
+   nothing writes, so stale memory landed over the simulation's output. Every simulated piece still shown on a
+   flying-head body was drawn from garbage. That is the unmasked Mongols' hair at the neck. Before the gear fix
+   the hair group was hidden, so the same garbage went unseen.
+
+**The fix:**
+- A draw now takes the copy whenever his palette was made bigger for this frame. `Decap.h DrawTakesCopy`
+  checks that `[binding+0x18]` is the frame the size hook saw. The fill writes those rows before the GPU reads
+  them, in every such frame. When the head cannot be moved in a frame, the fill writes the game's own rows
+  there instead. That puts the head where his body has it, so a redirected draw never reads rows that nobody
+  wrote.
+- The game's upload is left as it is ([0, L)). The head's rows, [B, B + L + G), go up on their own through the
+  same `+0x5063C0` at offset B (`Decap.h CopyUpload`). They never touch [L, B), and they stay inside the
+  buffer's rows (`[buffer+0x38]`) times its stride (`[buffer+0x3C]`).
+- The upload function is found as the call that follows both fill hooks (`UploadTarget`: the first worker's
+  hook + 9, the second's hook + 24). If either is missing or they disagree, nothing is hooked: `clean`.
+
+**Logs:**
+- The start line names the upload: `... the head's rows go up by the game's upload +0x5063C0 on their own, the
+  simulated sections untouched`.
+- The work line counts the draws that the old test refused: `N parts drawn, E of them recorded before their
+  frame's copy (the main view's)`.
+- `head rests` adds those, plus the copies that kept the game's own rows.
+
+**Selftest:** `decap_selftest` "355" reproduces this session: the 650-joint rig, the hair's 39 simulated rows
+and a draw recorded before the frame's copy.
