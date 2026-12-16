@@ -23117,6 +23117,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     static movefollow::Follower moveFollow;
     static movefollow::HeadLead moveLead;  // the eye takes his head's motion in the move
     static bool moveLeadOn = false;        // this image's: the move holds and move_follow_head
+    static bool moveViewOn = false;        // this image's: the move holds (MoveFollow.h MoveView)
+    static movefollow::Settings moveViewSet;  // its words this image
+    static movefollow::MoveViewEase moveViewEase;
     static gamemove::Kind moveFollowKind = gamemove::Kind::Finisher;
     static LARGE_INTEGER moveFollowTime{};
     static float lastEye[3]{};
@@ -23365,6 +23368,8 @@ void OnSetPose(SafetyHookContext& ctx) {
                 const movefollow::Step step = moveFollow.Update(
                     killMove, onHero ? front : NAN, followDt, now, follow, gaze);
                 moveLeadOn = killMove && follow.on && follow.head;
+                moveViewOn = killMove && follow.on;
+                moveViewSet = follow;
                 if (step.started) {
                     moveFollowKind = kind;
                     if (follow.fade) {
@@ -23555,6 +23560,44 @@ void OnSetPose(SafetyHookContext& ctx) {
             moveFollow.NoteEye(std::sqrt((centre[12] - moveHead[0]) * (centre[12] - moveHead[0]) +
                                          (centre[13] - moveHead[1]) * (centre[13] - moveHead[1]) +
                                          (centre[14] - moveHead[2]) * (centre[14] - moveHead[2])));
+        }
+        // The move's view (MoveFollow.h MoveView): in a kill move the eye backs up and rises
+        // over him and the room pitches down, eased within the quick fade, gone at the end.
+        {
+            static LARGE_INTEGER viewTime{};
+            LARGE_INTEGER time{}, frequency{};
+            QueryPerformanceCounter(&time);
+            QueryPerformanceFrequency(&frequency);
+            const float viewDt =
+                viewTime.QuadPart == 0
+                    ? 0.0f
+                    : static_cast<float>(static_cast<double>(time.QuadPart - viewTime.QuadPart) /
+                                         static_cast<double>(frequency.QuadPart));
+            viewTime = time;
+            std::lock_guard lock(recenterMutex);
+            const movefollow::Settings& vs = moveViewSet;
+            const bool any = vs.viewBackCm != 0.0f || vs.viewUpCm != 0.0f || vs.viewTiltDeg != 0.0f;
+            bool changed = false;
+            const float w = moveViewEase.Update(bodyHero && moveViewOn && any, viewDt, &changed);
+            if (changed && vs.fade) {
+                xr::NoteViewSnap();  // the quick fade covers the ease (black 40..120 ms)
+            }
+            if (changed) {
+                Log("move view: %s: %.0f cm back along his heading, %.0f cm up, the room %.0f deg "
+                    "down, eased within the quick fade%s",
+                    moveViewEase.weight() < 0.5f && bodyHero && moveViewOn ? "IN" : "OUT",
+                    vs.viewBackCm, vs.viewUpCm, vs.viewTiltDeg, vs.fade ? "" : " (no fade)");
+            }
+            if (w > 0.0f) {
+                const float along = std::isfinite(jinFront) ? jinFront : facing;
+                const float tilt = vs.viewTiltDeg * w / 57.2957795f;
+                movefollow::ApplyMoveView(centre, along, vs.viewBackCm * w, vs.viewUpCm * w, tilt);
+                movefollow::ApplyMoveView(restView, along, vs.viewBackCm * w, vs.viewUpCm * w,
+                                          tilt);
+                eye[12] -= std::cos(along) * vs.viewBackCm * w;  // the eye's own place with it
+                eye[13] -= std::sin(along) * vs.viewBackCm * w;
+                eye[14] += vs.viewUpCm * w;
+            }
         }
         nativespine::NeckLean(centre, restView, lean,
                               g_neckBack.load(std::memory_order_relaxed),

@@ -107,9 +107,15 @@ struct Settings {
     bool fade = true;
     bool head = true;
     float backDeg = kDefaultBackDeg;
+    // The move's view (MoveView below): back from his neck base along his heading, up, and the
+    // room pitched down, in the kill moves only.
+    float viewBackCm = 40.0f;
+    float viewUpCm = 20.0f;
+    float viewTiltDeg = 12.0f;
     bool operator==(const Settings& o) const {
         return on == o.on && turnDeg == o.turnDeg && fade == o.fade && head == o.head &&
-               backDeg == o.backDeg;
+               backDeg == o.backDeg && viewBackCm == o.viewBackCm && viewUpCm == o.viewUpCm &&
+               viewTiltDeg == o.viewTiltDeg;
     }
     bool operator!=(const Settings& o) const { return !(*this == o); }
 };
@@ -117,7 +123,8 @@ struct Settings {
 // Whether a head_view.txt word is one of these (with its value): ParseHeadView skips them.
 inline bool IsWord(const std::string& w) {
     return w == "move_follow" || w == "move_follow_turn" || w == "move_follow_fade" ||
-           w == "move_follow_head" || w == "move_follow_back";
+           w == "move_follow_head" || w == "move_follow_back" || w == "move_back_cm" ||
+           w == "move_up_cm" || w == "move_tilt_deg";
 }
 
 // head_view.txt's words for the follow. `bad` counts values not understood (the default kept).
@@ -168,6 +175,18 @@ inline Settings Parse(const std::string& text, int* bad = nullptr) {
             const float v = i < words.size() ? std::strtof(words[i].c_str(), &end) : NAN;
             if (end && *end == '\0' && v >= kMinTurnDeg && v <= kMaxTurnDeg) {
                 s.turnDeg = v;
+            } else {
+                ++wrong;
+            }
+        } else if (w == "move_back_cm" || w == "move_up_cm" || w == "move_tilt_deg") {
+            ++i;
+            char* end = nullptr;
+            const float v = i < words.size() ? std::strtof(words[i].c_str(), &end) : NAN;
+            const bool back = w == "move_back_cm", up = w == "move_up_cm";
+            const float lo = back ? 0.0f : up ? -20.0f : 0.0f;
+            const float hi = back ? 80.0f : up ? 50.0f : 30.0f;
+            if (end && *end == '\0' && v >= lo && v <= hi) {
+                (back ? s.viewBackCm : up ? s.viewUpCm : s.viewTiltDeg) = v;
             } else {
                 ++wrong;
             }
@@ -440,6 +459,78 @@ private:
     uint64_t tailFrom_ = 0;  // the move let go at (0: it holds)
     Stats stats_;
 };
+
+// --- The move's view ---------------------------------------------------------------------------
+//
+// Owner 2026-12-16 ~12:20 (headset, after the gaze fix): "The assassination camera still needs
+// work - perhaps back it up a bit so the tilt is slightly down, so you see the action." In the
+// kill moves the eye goes `viewBackCm` back from where the bubble puts it, along HIS heading, and
+// `viewUpCm` up, and the room is pitched `viewTiltDeg` down about the axis across his heading:
+// looking straight ahead then sees the victim and the blade. The headset's own pitch is never
+// touched (a turn of the room, the head tracked in it as always). It eases in and out within the
+// snap's quick fade (Comfort.h: black from 40 to 120 ms), so it never pops, and at the end it is
+// exactly gone (weight 0: nothing applied).
+// head_view.txt: move_back_cm <0..80> (40), move_up_cm <-20..50> (20), move_tilt_deg <0..30> (12);
+// all three 0 is the old view.
+
+inline constexpr float kViewDelayS = 0.04f;  // the fade is black from here
+inline constexpr float kViewRampS = 0.08f;   // and still black at the ramp's end (120 ms)
+
+class MoveViewEase {
+public:
+    // Each image: `want` while the kill move holds. Returns the weight 0..1; `changed` is set in
+    // the image the wish changes (for the fade).
+    float Update(bool want, float dt, bool* changed = nullptr) {
+        if (changed) *changed = false;
+        if (!(dt >= 0.0f) || dt > 0.5f) dt = 0.0f;
+        if (want != want_) {
+            want_ = want;
+            from_ = weight_;
+            t_ = 0.0f;
+            if (changed) *changed = true;
+        } else {
+            t_ += dt;
+        }
+        const float to = want_ ? 1.0f : 0.0f;
+        float k = (t_ - kViewDelayS) / kViewRampS;
+        k = k <= 0.0f ? 0.0f : k >= 1.0f ? 1.0f : k * k * (3.0f - 2.0f * k);
+        weight_ = k >= 1.0f ? to : from_ + (to - from_) * k;
+        return weight_;
+    }
+    float weight() const { return weight_; }
+    void Reset() { want_ = false; weight_ = from_ = t_ = 0.0f; }
+
+private:
+    bool want_ = false;
+    float weight_ = 0.0f;
+    float from_ = 0.0f;
+    float t_ = 0.0f;
+};
+
+// A view (row-vector 4x4, rows forward, left, up, position; game cm, Z up) moved `back` cm back
+// along `heading` (radians) and `up` cm up, and turned `tilt` radians down about the level axis
+// across `heading` (the room pitched: forward goes down, the eye stays where it is).
+inline void ApplyMoveView(float view[16], float heading, float back, float up, float tilt) {
+    if (!std::isfinite(heading)) return;
+    const float c = std::cos(heading), sn = std::sin(heading);
+    view[12] -= c * back;
+    view[13] -= sn * back;
+    view[14] += up;
+    if (tilt == 0.0f || !std::isfinite(tilt)) return;
+    const float a[3] = {-sn, c, 0.0f};  // his left: a turn about it by +tilt takes forward down
+    const float ct = std::cos(tilt), st = std::sin(tilt);
+    for (int row = 0; row < 3; ++row) {
+        float* v = view + row * 4;
+        const float cross[3] = {a[1] * v[2] - a[2] * v[1], a[2] * v[0] - a[0] * v[2],
+                                a[0] * v[1] - a[1] * v[0]};
+        const float dot = a[0] * v[0] + a[1] * v[1] + a[2] * v[2];
+        float out[3];
+        for (int i = 0; i < 3; ++i) {
+            out[i] = v[i] * ct + cross[i] * st + a[i] * dot * (1.0f - ct);
+        }
+        for (int i = 0; i < 3; ++i) v[i] = out[i];
+    }
+}
 
 // --- The head lead ---------------------------------------------------------------------------
 
