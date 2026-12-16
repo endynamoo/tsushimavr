@@ -45,6 +45,11 @@
 // torso_gadgets.txt's words (after its numbers): "kunai_assist <0..1>", "kunai_most <1..5>",
 // "kunai_speed <m/s, 0 the arrow's>", "kunai_range <m>", "kunai_cone <deg>",
 // "kunai_recover <m>", "kunai_hand <cm>".
+//
+// The pick (PickTarget, Toward), the arc (MakeArc, Lift, OverTheTop) and the steer (Steer) are
+// shared with the bow's arrows (ArrowAim.h, the owner 2026-12-16: "Arrows should get the same
+// kunai treatment"): an arc carries its projectile's own gravity and the most the steer may drive
+// it (Arc::gravity, Arc::mostSpeed); the kunai's are kGravityCm and kMostSpeed, as before.
 
 #include <cctype>
 #include <cmath>
@@ -66,6 +71,7 @@ inline constexpr float kFlightMostS = 3.0f;    // a flight is followed at most t
 inline constexpr float kBend = 0.5f;           // the first control point, along the throw, of the distance
 inline constexpr float kGravityCm = 980.0f;    // cm/s^2: the drop a thrown kunai's arc has at least
 inline constexpr float kMostTurnCos = 0.5f;    // past its end, a kunai turns at most 60 degrees into it
+inline constexpr float kMostSpeed = 1.6f;      // the steer drives a kunai at most this times its speed
 
 struct Config {
     float assist = 1.0f;      // 0 the plain throw .. 1 always ends in the enemy
@@ -77,10 +83,10 @@ struct Config {
     float handCm = 25.0f;     // a grip this near a ground kunai takes it
 };
 
-// "<word> <number>" anywhere in `text` (a word on its own, followed by a space, '=' or ':'):
-// true and the number when it is there and a number.
-inline bool WordValue(const char* text, const char* word, float* out) {
-    if (!text || !word || !word[0]) return false;
+// Where the value of "<word> <value>" starts in `text` (the word on its own, followed by a space,
+// '=' or ':'), or null when the word is not there. WordValue's, and ArrowAim.h's words.
+inline const char* WordAt(const char* text, const char* word) {
+    if (!text || !word || !word[0]) return nullptr;
     for (const char* p = text; *p; ++p) {
         int n = 0;
         while (word[n] && p[n] == word[n]) ++n;
@@ -89,13 +95,20 @@ inline bool WordValue(const char* text, const char* word, float* out) {
         const char* q = p + n;
         if (*q != ' ' && *q != '\t' && *q != '=' && *q != ':') continue;
         while (*q == ' ' || *q == '\t' || *q == '=' || *q == ':') ++q;
-        char* end = nullptr;
-        const double v = std::strtod(q, &end);
-        if (end == q || !std::isfinite(v)) return false;
-        *out = static_cast<float>(v);
-        return true;
+        return q;
     }
-    return false;
+    return nullptr;
+}
+
+// "<word> <number>" anywhere in `text`: true and the number when it is there and a number.
+inline bool WordValue(const char* text, const char* word, float* out) {
+    const char* q = WordAt(text, word);
+    if (!q) return false;
+    char* end = nullptr;
+    const double v = std::strtod(q, &end);
+    if (end == q || !std::isfinite(v)) return false;
+    *out = static_cast<float>(v);
+    return true;
 }
 
 // The words, each kept at its default when missing or out of range.
@@ -167,6 +180,21 @@ struct Pick {
     int inCone = 0;        // and of them in the cone
 };
 
+// `point` from `from` against the unit `line`: false when it means nothing (at `from`, or not a
+// number), else its distance in `cm` and the cosine of its angle off the line in `cosOff`.
+inline bool Toward(const float from[3], const float line[3], const float point[3], float* cm, float* cosOff) {
+    const float d[3] = {point[0] - from[0], point[1] - from[1], point[2] - from[2]};
+    *cm = Len(d);
+    if (!std::isfinite(*cm) || *cm < 1.0f) return false;
+    *cosOff = Dot(d, line) / *cm;
+    return true;
+}
+
+// The degrees of an angle from its cosine.
+inline float DegreesOf(float cosine) {
+    return std::acos(cosine > 1.0f ? 1.0f : (cosine < -1.0f ? -1.0f : cosine)) / kDegree;
+}
+
 // `from` the hand, `dir` the throw's line (any length), `chests` the living hostiles' chests
 // (cm, the game's space). The nearest within `rangeCm` whose chest lies within `coneDeg` of the
 // line.
@@ -177,17 +205,15 @@ inline Pick PickTarget(const float from[3], const float dir[3], const float (*ch
     if (!Unit(dir, line) || !chests) return pick;
     const float cosCone = std::cos(coneDeg * kDegree);
     for (int i = 0; i < count; ++i) {
-        const float d[3] = {chests[i][0] - from[0], chests[i][1] - from[1], chests[i][2] - from[2]};
-        const float cm = Len(d);
-        if (!std::isfinite(cm) || cm > rangeCm || cm < 1.0f) continue;
+        float cm = 0.0f, c = 0.0f;
+        if (!Toward(from, line, chests[i], &cm, &c) || cm > rangeCm) continue;
         ++pick.inRange;
-        const float c = Dot(d, line) / cm;
         if (c < cosCone - 1.0e-6f) continue;
         ++pick.inCone;
         if (pick.index < 0 || cm < pick.cm) {
             pick.index = i;
             pick.cm = cm;
-            pick.offDeg = std::acos(c > 1.0f ? 1.0f : c) / kDegree;
+            pick.offDeg = DegreesOf(c);
         }
     }
     return pick;
@@ -206,6 +232,8 @@ struct Arc {
     float speed = kArrowSpeedCm;
     float seconds = 0.0f;    // the flight to the end, at launch
     float assist = 1.0f;
+    float gravity = kGravityCm;   // cm/s^2 down: the projectile's own (its arc bows over by its drop)
+    float mostSpeed = kMostSpeed; // the steer drives it at most this times `speed`
 };
 
 inline void Bezier(const float p0[3], const float p1[3], const float p2[3], float u, float out[3]) {
@@ -232,18 +260,21 @@ inline void EndOf(const Arc& arc, const float chest[3], float out[3]) {
 
 // 7. How high the control point stands at least over the middle of the line from `p0` to `end`
 // (game world, z up): a quadratic's middle lies half that over the line, so twice the drop
-// gravity gives a flight of `seconds` at its middle (g t^2 / 8): g t^2 / 4.
-inline float Lift(float seconds) {
+// gravity gives a flight of `seconds` at its middle (g t^2 / 8): g t^2 / 4. That is the control
+// point of the thrown thing's own parabola from `p0` to `end` in `seconds`. `gravity` cm/s^2.
+inline float Lift(float seconds, float gravity = kGravityCm) {
     const float t = std::isfinite(seconds) && seconds > 0.0f ? seconds : 0.0f;
-    return kGravityCm * t * t * 0.25f;
+    const float g = std::isfinite(gravity) && gravity > 0.0f ? gravity : 0.0f;
+    return g * t * t * 0.25f;
 }
 
 // The control point `p1` raised so the arc from `p0` to `end` bows up over that line, never
 // down below it (a throw at an enemy above the hand's line arcs over into him, not up into
 // him). Its place across the line (a throw to his side) stays. `seconds` the flight's.
-inline void OverTheTop(const float p0[3], const float end[3], float seconds, float p1[3]) {
+inline void OverTheTop(const float p0[3], const float end[3], float seconds, float p1[3],
+                       float gravity = kGravityCm) {
     const float mid = 0.5f * (p0[2] + end[2]);
-    const float least = mid + Lift(seconds);
+    const float least = mid + Lift(seconds, gravity);
     if (p1[2] < least) p1[2] = least;
 }
 
@@ -253,13 +284,16 @@ inline void WayAt(const float p0[3], const float p1[3], const float p2[3], float
 }
 
 // The arc of a throw from `from` along `dir` at `speed` (cm/s) to `chest` (null: no enemy,
-// straight). False for a line or speed that means nothing.
+// straight). False for a line or speed that means nothing. `gravity` (cm/s^2) and `mostSpeed`
+// (times `speed`) are the projectile's: the kunai's by default, an arrow's own (ArrowAim.h).
 inline bool MakeArc(const float from[3], const float dir[3], const float* chest, float speed,
-                    float assist, Arc* out) {
+                    float assist, Arc* out, float gravity = kGravityCm, float mostSpeed = kMostSpeed) {
     Arc arc;
     if (!Unit(dir, arc.dir) || !(speed > 1.0f) || !std::isfinite(speed)) return false;
     arc.speed = speed;
     arc.assist = assist;
+    arc.gravity = std::isfinite(gravity) && gravity >= 0.0f ? gravity : kGravityCm;
+    arc.mostSpeed = std::isfinite(mostSpeed) && mostSpeed >= 1.0f ? mostSpeed : kMostSpeed;
     for (int k = 0; k < 3; ++k) arc.p0[k] = from[k];
     if (!chest) {
         for (int k = 0; k < 3; ++k) {
@@ -280,7 +314,7 @@ inline bool MakeArc(const float from[3], const float dir[3], const float* chest,
     float end[3];
     EndOf(arc, chest, end);
     // 7. Over the top: by the straight line's time, the curve's own after.
-    OverTheTop(arc.p0, end, Dist(end, arc.p0) / speed, arc.p1);
+    OverTheTop(arc.p0, end, Dist(end, arc.p0) / speed, arc.p1, arc.gravity);
     arc.seconds = CurveLength(arc.p0, arc.p1, end) / speed;
     *out = arc;
     return true;
@@ -288,8 +322,8 @@ inline bool MakeArc(const float from[3], const float dir[3], const float* chest,
 
 // The velocity (cm/s) to give the kunai now, `t` s after its launch, at `now` (its place), so it
 // is on the arc `dt` s later. Past the end it keeps on toward the end at the arc's speed (into
-// the enemy). Never more than 1.6 times the arc's speed. `chest` the enemy's chest now (null:
-// none, the straight line's end).
+// the enemy). Never more than the arc's `mostSpeed` (1.6 for a kunai) times its speed. `chest` the
+// enemy's chest now (null: none, the straight line's end).
 inline void Steer(const Arc& arc, const float* chest, float t, float dt, const float now[3],
                   float out[3]) {
     float end[3];
@@ -329,7 +363,7 @@ inline void Steer(const Arc& arc, const float* chest, float t, float dt, const f
         }
         for (int k = 0; k < 3; ++k) v[k] = line[k] * arc.speed;
     }
-    const float s = Len(v), most = 1.6f * arc.speed;
+    const float s = Len(v), most = arc.mostSpeed * arc.speed;
     if (s > most && s > 0.0f) {
         for (int k = 0; k < 3; ++k) v[k] *= most / s;
     }

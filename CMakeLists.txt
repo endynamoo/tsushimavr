@@ -3583,6 +3583,10 @@ set_target_properties(kunai_arc_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# The arrows steered in flight on the kunai's arc (ArrowAim.h, vr_bow.txt's arrow_aim words). Run:
+#   build/bin/arrow_aim_selftest.exe
+tsv_selftest(arrow_aim_selftest)
+
 # Multi-hold: more kunai or arrows in one hand with the trigger, between the fingers, thrown or
 # shot in a fan (MultiHold.h, multi_hold.txt). Run: build/bin/multi_hold_selftest.exe
 tsv_selftest(multi_hold_selftest)
