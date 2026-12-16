@@ -7,6 +7,7 @@
 #include "game/CalibrationPrompt.h"
 #include "game/CameraMath.h"
 #include "game/FistGate.h"
+#include "game/MultiHold.h"
 #include "game/Reins.h"
 #include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
@@ -172,6 +173,9 @@ struct GadgetThrow {
 GadgetThrow LastGadgetThrow();
 // What that hand holds (TorsoGadgets.h), for the marker drawn on it.
 torsogadgets::Item GadgetHeld(int hand);
+// multi_hold.txt (game/MultiHold.h): how many kunai or arrows that hand holds together (0 none,
+// 1 one as before), and which. Any thread.
+int MultiHeld(int hand, multihold::Kind* kind);
 // The map scroll (map_scroll.txt, game/MapScroll.h): its mode, from the settings loop; how far
 // the left grip is from the scroll on the right forearm and from the nearest gadget (cm, -1
 // not known), from the pose (they count for 0.2 s); and whether the left hand holds it now.

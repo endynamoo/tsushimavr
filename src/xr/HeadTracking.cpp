@@ -500,6 +500,10 @@ uint64_t g_gadgetReachTick = 0;
 std::atomic<uint64_t> g_gadgetPressTick{0};
 std::atomic<int> g_gadgetPressItem{static_cast<int>(torsogadgets::Item::None)};
 GadgetThrow g_gadgetThrow;  // under g_gadgetMutex
+// multi_hold.txt (MultiHold.h): how many kunai (PlayGadgets) and arrows (PlayBowGrips) each hand
+// holds together, 0 none (MultiHeld).
+std::atomic<int> g_multiKunai[2] = {0, 0};
+std::atomic<int> g_multiArrows[2] = {0, 0};
 std::atomic<int> g_gadgetHeld[2] = {static_cast<int>(torsogadgets::Item::None),
                                     static_cast<int>(torsogadgets::Item::None)};
 bool TrainingMode();
@@ -1673,6 +1677,66 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     if (out.takeRight) {
         pad->rightShoulder = false;
     }
+    // multi_hold.txt (MultiHold.h): with an arrow in the right hand at the quiver, not nocked yet,
+    // each press of RT adds one more, up to arrows_max and the arrows the player has; RT pressed
+    // there never reaches the game. Loosed holding more than one: a multi-nock (the game's shot
+    // fanned, the rest made beside it, CameraProbe.cpp). Let go with no shot: all put back.
+    {
+        static multihold::Counter arrows;
+        if (reset) {
+            arrows.Reset();
+        }
+        const multihold::Config multi = camera::MultiHoldConfig();
+        const int before = arrows.count();
+        multihold::Input mi;
+        mi.holding = multi.on && out.arrow;
+        const bool early = out.stage != vrbow::Stage::Nocked && out.stage != vrbow::Stage::Drawing &&
+                           out.stage != vrbow::Stage::Full;
+        const bowgrips::Reach& at = in.reach.quiver;
+        float quiverCm = at.object;
+        if (at.spot >= 0.0f && (quiverCm < 0.0f || at.spot < quiverCm)) {
+            quiverCm = at.spot;
+        }
+        mi.atSource = mi.holding && early &&
+                      (at.in || multihold::AtSource(quiverCm, gripConfig.quiverReach, multi.sourceShare));
+        mi.trigger = g_handPaths[1] != XR_NULL_PATH ? FloatState(g_triggerAction, g_handPaths[1]) : 0.0f;
+        mi.most = multi.arrowsMax;
+        mi.stock = mi.holding ? camera::HoldStock(multihold::Kind::Arrow) : -1;
+        const multihold::Output m = arrows.Update(mi);
+        if (m.keepTrigger && !out.bow && !out.holdRT) {
+            pad->rightTrigger = 0.0f;  // the bow's RT is its own already
+        }
+        switch (m.event) {
+            case multihold::Event::Added:
+                Log("multi-hold: RG at the quiver (%.0f cm): RT added an arrow, %d held (at most %d: arrows_max "
+                    "%d, the player has %d, -1 not counted)",
+                    quiverCm, m.count, m.limit, multi.arrowsMax, mi.stock);
+                PulseHand(1, 0.35f, 18000000);
+                break;
+            case multihold::Event::Full:
+                Log("multi-hold: RG at the quiver: RT pressed with %d arrows held, the most (arrows_max %d)",
+                    m.count, multi.arrowsMax);
+                PulseHand(1, 0.15f, 40000000);
+                break;
+            case multihold::Event::NoStock:
+                Log("multi-hold: RG at the quiver: RT pressed with %d arrows held, all the player has (%d)",
+                    m.count, mi.stock);
+                PulseHand(1, 0.25f, 150000000);
+                break;
+            default:
+                break;
+        }
+        if ((out.event == bowgrips::Event::Loose || out.event == bowgrips::Event::GameShot) && before >= 2) {
+            camera::RequestMultiNock(before, multi.fanDeg);
+            Log("multi-hold: %s holding %d arrows: a multi-nock, %.1f deg apart (fan_deg), centred on the aim",
+                out.event == bowgrips::Event::Loose ? "loosed" : "the game shot", before, multi.fanDeg);
+            arrows.Reset();
+        } else if (m.event == multihold::Event::Ended && m.ended >= 2) {
+            Log("multi-hold: RG let go of %d arrows held together with no shot (%s): all put back, none spent",
+                m.ended, bowgrips::Event::LetDown == out.event ? "let down" : "not loosed");
+        }
+        g_multiArrows[1].store(multi.on && out.arrow ? arrows.count() : 0, std::memory_order_relaxed);
+    }
     SteerAndFeelBow(pad, config, draw, out.event == bowgrips::Event::None, stickX, stickY, now);
 
     const float cm = out.apart * 100.0f;
@@ -1896,6 +1960,9 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
         config = g_vrBowConfig;
     }
     const uint64_t now = GetTickCount64();
+    if (!config.on || !config.grips) {
+        g_multiArrows[1].store(0, std::memory_order_relaxed);  // multi_hold.txt: the grips' only
+    }
     if (!config.on) {
         if (wasOn) {
             draw = vrbow::Draw();
@@ -2335,12 +2402,39 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             in.reach = g_gadgetReach;
         }
     }
+    // multi_hold.txt (MultiHold.h): the kunai of a volley thrown one after another (kunai_volley 0),
+    // each let go when its time comes.
+    struct Staggered {
+        camera::GadgetRelease release;
+        uint64_t due = 0;
+    };
+    constexpr int kMostStaggered = 8;
+    static Staggered staggered[kMostStaggered];
+    static int staggeredCount = 0;
+    for (int i = 0; i < staggeredCount;) {
+        if (now < staggered[i].due) {
+            ++i;
+            continue;
+        }
+        camera::GadgetRelease release = staggered[i].release;
+        LARGE_INTEGER qpc{};
+        QueryPerformanceCounter(&qpc);
+        release.qpc = qpc.QuadPart;
+        release.tick = now;
+        camera::ReleaseGadget(release);
+        Log("multi-hold: kunai %d of %d let go %llu ms after the first (kunai_volley 0)", release.index + 1,
+            release.count, static_cast<unsigned long long>(now - staggered[i].release.tick));
+        for (int j = i + 1; j < staggeredCount; ++j) staggered[j - 1] = staggered[j];
+        --staggeredCount;
+    }
     if (!config.on) {
         if (wasOn) {
             machine = tg::Gadgets();
             wasRB = false;
             heldBack[0] = heldBack[1] = 0;
         }
+        g_multiKunai[0].store(0, std::memory_order_relaxed);
+        g_multiKunai[1].store(0, std::memory_order_relaxed);
         g_gadgetGrip[0].store(false, std::memory_order_relaxed);
         g_gadgetGrip[1].store(false, std::memory_order_relaxed);
         g_gadgetHeld[0].store(static_cast<int>(tg::Item::None), std::memory_order_relaxed);
@@ -2425,6 +2519,50 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         g_gadgetGrip[side].store(grips[side] && machine.taken(side), std::memory_order_relaxed);
         g_gadgetHeld[side].store(static_cast<int>(machine.held(side)), std::memory_order_relaxed);
     }
+    // multi_hold.txt (MultiHold.h): with a kunai held at the forearm, each press of that hand's
+    // trigger adds one more, up to kunai_max and what the player has; that trigger is kept from
+    // the game there. Ended on the let-go, with how many were held (the throw below).
+    const multihold::Config multi = camera::MultiHoldConfig();
+    static multihold::Counter kunaiCount[2];
+    static uint32_t volleys = 0;
+    multihold::Output more[2];
+    for (int side = 0; side < 2; ++side) {
+        multihold::Input mi;
+        mi.holding = multi.on && machine.held(side) == tg::Item::Kunai;
+        const float sourceCm = camera::KunaiSourceCm(side);
+        mi.atSource = mi.holding &&
+                      multihold::AtSource(sourceCm, tg::ItemReach(config, tg::Item::Kunai), multi.sourceShare);
+        mi.trigger = g_handPaths[side] != XR_NULL_PATH ? FloatState(g_triggerAction, g_handPaths[side]) : 0.0f;
+        mi.most = multi.kunaiMax;
+        mi.stock = mi.holding ? camera::HoldStock(multihold::Kind::Kunai) : -1;
+        more[side] = kunaiCount[side].Update(mi);
+        g_multiKunai[side].store(more[side].count, std::memory_order_relaxed);
+        if (more[side].keepTrigger) {
+            (side == 0 ? pad->leftTrigger : pad->rightTrigger) = 0.0f;
+        }
+        const char* grip = side == 0 ? "LG" : "RG";
+        const char* trigger = side == 0 ? "LT" : "RT";
+        switch (more[side].event) {
+            case multihold::Event::Added:
+                Log("multi-hold: %s at the kunai (%.0f cm): %s added one, %d held (at most %d: kunai_max %d, "
+                    "the player has %d, -1 not counted)",
+                    grip, sourceCm, trigger, more[side].count, more[side].limit, multi.kunaiMax, mi.stock);
+                PulseHand(side, 0.35f, 18000000);
+                break;
+            case multihold::Event::Full:
+                Log("multi-hold: %s at the kunai: %s pressed with %d held, the most (kunai_max %d)", grip, trigger,
+                    more[side].count, multi.kunaiMax);
+                PulseHand(side, 0.15f, 40000000);
+                break;
+            case multihold::Event::NoStock:
+                Log("multi-hold: %s at the kunai: %s pressed with %d held, all the player has (%d)", grip,
+                    trigger, more[side].count, mi.stock);
+                PulseHand(side, 0.25f, 150000000);
+                break;
+            default:
+                break;
+        }
+    }
     // A throw waits for its tool: ask the game for it (its saved choice; the game makes it
     // his tool on its next frame), once on the first update and again if it changes. The
     // player's own choice is put back after the throw (keeper, below).
@@ -2444,8 +2582,56 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         camera::QuickFireTool(out.select);
     }
     asked = out.select;
+    bool putBack[2] = {};  // multi_hold.txt: kunai held together let go with no throw
+    int heldTogether[2] = {1, 1};
     for (int side = 0; side < 2; ++side) {
         const tg::HandOutput& hand = out.hand[side];
+        const int n = hand.item == tg::Item::Kunai && more[side].event == multihold::Event::Ended
+                          ? more[side].ended
+                          : 1;
+        heldTogether[side] = n;
+        if (hand.event == tg::Event::Dropped && n >= 2) {
+            // multi_hold.txt: all of them back on the forearm, none spent (nothing was).
+            putBack[side] = true;
+            continue;
+        }
+        if (hand.event == tg::Event::Thrown && hand.direct && n >= 2) {
+            // multi_hold.txt: the volley, each made at the hand on the game's next frame: all at
+            // once fanned about the throw's line (kunai_fan_deg), or one after another along it.
+            const uint32_t volley = ++volleys == 0 ? ++volleys : volleys;
+            const float roomUp[3] = {0.0f, 1.0f, 0.0f};
+            LARGE_INTEGER qpc{};
+            QueryPerformanceCounter(&qpc);
+            for (int i = 0; i < n; ++i) {
+                camera::GadgetRelease release;
+                release.item = static_cast<int>(hand.item);
+                release.side = side;
+                release.ammo = tg::QuickFireAmmo(hand.item);
+                release.speed = hand.speed;
+                release.tracked = hand.tracked;
+                release.volley = volley;
+                release.index = i;
+                release.count = n;
+                release.qpc = qpc.QuadPart;
+                release.tick = now;
+                std::memcpy(release.dir, hand.dir, sizeof(release.dir));
+                if (multi.volley) {
+                    multihold::FanDir(hand.dir, roomUp, multihold::FanOffset(i, n, multi.kunaiFanDeg), release.dir);
+                    camera::ReleaseGadget(release);
+                } else if (i == 0) {
+                    camera::ReleaseGadget(release);
+                } else if (staggeredCount < kMostStaggered) {
+                    staggered[staggeredCount].release = release;
+                    staggered[staggeredCount].due = now + static_cast<uint64_t>(multi.gapMs) * static_cast<uint64_t>(i);
+                    ++staggeredCount;
+                }
+            }
+            Log("multi-hold: %s threw %d kunai held together at %.1f m/s: %s (volley %u)",
+                side == 0 ? "LG" : "RG", n, hand.speed,
+                multi.volley ? "all at once, fanned about the throw's line" : "one after another along it",
+                volley);
+            continue;
+        }
         if ((hand.event == tg::Event::Thrown && hand.direct) || hand.event == tg::Event::Dropped) {
             // Made at the hand on the game's next frame (its line and speed from now); a kunai
             // let go slowly drops there (KunaiArc.h).
@@ -2465,6 +2651,10 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             release.tick = now;
             camera::ReleaseGadget(release);
         } else if (hand.event == tg::Event::Thrown && pendingCount < 3) {
+            if (n >= 2) {
+                Log("multi-hold: %d kunai held together, but the direct throw is not ready: one thrown the "
+                    "old way (its tool, then RB), %d put back (none spent)", n, n - 1);
+            }
             GadgetThrow& next = pending[pendingCount++];
             next.item = hand.item;
             next.ammo = tg::QuickFireAmmo(hand.item);
@@ -2672,6 +2862,13 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 PulseHand(side, 0.6f, 30000000);
                 break;
             case tg::Event::Dropped:
+                if (putBack[side]) {
+                    Log("multi-hold: %s let go of %d kunai held together at %.1f m/s (under %.1f, no throw): "
+                        "all put back on the forearm, none spent",
+                        grip, heldTogether[side], hand.speed, config.throwSpeed);
+                    PulseHand(side, 0.2f, 15000000);
+                    break;
+                }
                 Log("gadgets: %s let go of the %s at %.1f m/s (under %.1f, no throw): it drops to "
                     "the ground below the hand, to pick up again%s",
                     grip, tg::Noun(hand.item), hand.speed, config.throwSpeed,
@@ -11619,6 +11816,24 @@ void SetMapScrollReach(float scrollCm, float gadgetCm) {
 
 bool MapScrollHeld() {
     return g_mapScrollHeld.load(std::memory_order_relaxed);
+}
+
+int MultiHeld(int hand, multihold::Kind* kind) {
+    if (kind) *kind = multihold::Kind::None;
+    if (hand < 0 || hand > 1) {
+        return 0;
+    }
+    const int kunai = g_multiKunai[hand].load(std::memory_order_relaxed);
+    const int arrows = g_multiArrows[hand].load(std::memory_order_relaxed);
+    if (kunai > 0) {
+        if (kind) *kind = multihold::Kind::Kunai;
+        return kunai;
+    }
+    if (arrows > 0) {
+        if (kind) *kind = multihold::Kind::Arrow;
+        return arrows;
+    }
+    return 0;
 }
 
 torsogadgets::Item GadgetHeld(int hand) {

@@ -39,8 +39,12 @@ namespace tsv::gadgetmesh {
 // kScroll (map_scroll.txt, game/MapScroll.h): a rolled paper scroll on wooden rods, its middle at
 // 0 and the paper from Z -7 to 7, tied with a red cord. The mod's own until the game's scroll is
 // found; a file's shape 5 replaces it.
+//
+// kArrowHeld (multi_hold.txt, game/MultiHold.h): a whole arrow held between the fingers, its 0
+// where the fingers hold it, its nock at +Z 6 (toward the wrist), the fletching from there to
+// -6, the shaft forward to -66 and its steel head to -71. The mod's own shape, built here.
 enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kScroll, kOccluderBall,
-             kOccluderTube, kCollarCap, kArrowShaft, kShapes };
+             kOccluderTube, kCollarCap, kArrowShaft, kArrowHeld, kShapes };
 inline constexpr int kFirstOccluder = kOccluderBall;  // a file's shapes from here are skipped
 inline bool IsOccluder(int shape) { return shape == kOccluderBall || shape == kOccluderTube; }
 
@@ -396,6 +400,38 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         ranges[kArrowShaft].count =
             static_cast<uint32_t>(out->size()) - ranges[kArrowShaft].first;
     }
+    // A whole arrow held between the fingers (multi_hold.txt): the shaft, a steel head forward,
+    // the vanes behind the fingers and the nock toward the wrist.
+    {
+        const float shaft[3] = {0.62f, 0.52f, 0.34f};
+        const float feather[3] = {0.80f, 0.78f, 0.72f};
+        const float nock[3] = {0.12f, 0.10f, 0.09f};
+        const float steel[3] = {0.55f, 0.56f, 0.60f};
+        ranges[kArrowHeld].first = static_cast<uint32_t>(out->size());
+        Cylinder(0.45f, -66.0f, 5.0f, 8, shaft, out);
+        Cylinder(0.52f, 5.0f, 6.0f, 8, nock, out);
+        const Ring head[] = {{0.0f, -71.0f, {steel[0], steel[1], steel[2]}},
+                             {0.95f, -67.5f, {steel[0], steel[1], steel[2]}},
+                             {0.5f, -66.0f, {steel[0], steel[1], steel[2]}},
+                             {0.0f, -65.9f, {steel[0], steel[1], steel[2]}}};
+        Lathe(head, 4, 8, out);
+        for (int v = 0; v < 3; ++v) {
+            const float a = 2.0f * kPi * static_cast<float>(v) / 3.0f;
+            const float d[3] = {std::cos(a), std::sin(a), 0.0f};
+            const float n[3] = {-d[1], d[0], 0.0f};
+            const float p0[3] = {0.45f * d[0], 0.45f * d[1], -6.0f};
+            const float p1[3] = {0.45f * d[0], 0.45f * d[1], 4.6f};
+            const float p2[3] = {1.6f * d[0], 1.6f * d[1], 3.6f};
+            const float p3[3] = {1.1f * d[0], 1.1f * d[1], -4.8f};
+            Push(out, p0, n, feather);
+            Push(out, p1, n, feather);
+            Push(out, p2, n, feather);
+            Push(out, p0, n, feather);
+            Push(out, p2, n, feather);
+            Push(out, p3, n, feather);
+        }
+        ranges[kArrowHeld].count = static_cast<uint32_t>(out->size()) - ranges[kArrowHeld].first;
+    }
 }
 
 // The game's own models (assets/gadget_models.bin, made by tools/gadget_models.py from the
@@ -621,8 +657,9 @@ struct Instance {
 
 // Up to 6 gadgets, 14 of his body's occluders, the collar's cap and the quiver's arrows
 // (quiver_mesh.txt: at most 12, game/QuiverMesh.h kMostArrows; 6 by default), then the gear
-// pickups on the ground and in the hands (gear.txt, game/GearGame.h kMostMeshes: 8).
-inline constexpr int kMostShown = 42;
+// pickups on the ground and in the hands (gear.txt, game/GearGame.h kMostMeshes: 8); and the
+// kunai and arrows held between the fingers (multi_hold.txt: 2 more kunai, 3 arrows).
+inline constexpr int kMostShown = 48;
 struct Shown {
     int count = 0;
     Instance item[kMostShown];

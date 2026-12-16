@@ -170,6 +170,7 @@
 #include "game/OniGroupsGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/KunaiArc.h"
+#include "game/MultiHold.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritGame.h"
 #include "game/HorseSword.h"
@@ -15380,6 +15381,7 @@ bool ConeCull(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& 
 void WatchBowJob(uintptr_t job, uintptr_t joints);
 void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut);
 void PublishKnuckles(uintptr_t job, uintptr_t joints);
+void PublishHandSlots(uintptr_t joints, uint32_t count);
 void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& before, bool bowOut);
 
 // One arm, with nothing kept for play (PoseArmSafely keeps the elbow for the gadgets).
@@ -15908,6 +15910,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
             "screen)");
     }
     PublishKnuckles(job, joints);  // vr_bow.txt: the arrow's line, from his drawn hands
+    PublishHandSlots(joints, count);  // multi_hold.txt: the knuckles, for the slots between the fingers
     NockArrow(job, joints, props, bowOut);  // the 7th number 3: the arrow between the fingers
     {
         TSV_PERF("pose: near-eye cull");  // perf/game-thread
@@ -18386,6 +18389,63 @@ void PublishKnuckles(uintptr_t job, uintptr_t joints) {
     std::memcpy(g_knuckles.nock, world[1], sizeof(world[1]));
 }
 
+// multi_hold.txt (MultiHold.h): each hand's knuckles as last posed, in the frame of the target it
+// was posed to (PublishHandSlots), for the slots between the fingers (MeasureGadgets).
+struct HandSlots {
+    uint64_t targetTick = 0;  // the hand's target, as MeasureGadgets last had it
+    nativearms::HandTarget target{};
+    uint64_t tick = 0;        // the knuckles, after the fingers were posed to that target
+    float local[4][3] = {};
+};
+std::mutex g_handSlotsMutex;
+HandSlots g_handSlots[2];
+
+// multi_hold.txt (MultiHold.h): each hand's four knuckles once its fingers are posed, kept in the
+// frame of the target the hand was posed to (MeasureGadgets keeps it), so the next image's slots
+// between the fingers follow its target. Only while that hand holds more than one.
+void PublishHandSlots(uintptr_t joints, uint32_t count) {
+    if (!MultiHoldConfig().on || count <= fingers::kHands[1] + 25) {
+        return;
+    }
+    const uint64_t now = GetTickCount64();
+    for (int side = 0; side < 2; ++side) {
+        multihold::Kind kind = multihold::Kind::None;
+        if (xr::MultiHeld(side, &kind) < 2) {
+            continue;
+        }
+        nativearms::HandTarget target{};
+        {
+            std::lock_guard lock(g_handSlotsMutex);
+            if (g_handSlots[side].targetTick == 0 || now - g_handSlots[side].targetTick > 100) {
+                continue;
+            }
+            target = g_handSlots[side].target;
+        }
+        multihold::Basis basis;
+        float wrist[3]{}, knuckles[4][3]{}, local[4][3]{};
+        bool read = ReadFloats(joints + fingers::kHands[side] * 0x40 + 0x30, wrist, 3) &&
+                    multihold::TargetBasis(wrist, target.fingers, target.thumb, &basis);
+        for (int f = 0; read && f < 4; ++f) {
+            read = ReadFloats(joints + (fingers::kHands[side] + fingers::kChain[f][1]) * 0x40 + 0x30,
+                              knuckles[f], 3);
+            multihold::ToLocal(basis, knuckles[f], local[f]);
+        }
+        static bool saidBad[2] = {};
+        if (!read || !multihold::KnucklesSane(local)) {
+            if (read && !saidBad[side]) {
+                saidBad[side] = true;
+                Log("multi-hold: the %s hand's knuckles lie far from its wrist (%.1f cm to the index): the "
+                    "slots use a hand's usual knuckles", side == 0 ? "left" : "right",
+                    multihold::Len(local[0]));
+            }
+            continue;
+        }
+        std::lock_guard lock(g_handSlotsMutex);
+        g_handSlots[side].tick = now;
+        std::memcpy(g_handSlots[side].local, local, sizeof(local));
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Gadgets on Jin's body (torso_gadgets.txt, TorsoGadgets.h, docs/TORSO-GADGETS.md).
 
@@ -18868,7 +18928,7 @@ std::atomic<uint64_t> g_gadgetLaunchFound{0};
 // those it made nothing for (thrown the old way after all), and where each hand held its
 // gadget last (MeasureGadgets: the world, as its mesh was drawn), under g_releaseMutex.
 std::mutex g_releaseMutex;
-constexpr int kMostReleases = 4;
+constexpr int kMostReleases = 8;  // multi_hold.txt: a volley of 3 kunai at once, with room
 GadgetRelease g_releases[kMostReleases];
 int g_releaseCount = 0;
 GadgetRelease g_fallbacks[kMostReleases];
@@ -18906,6 +18966,29 @@ struct KunaiFlight {
 };
 constexpr int kMostFlights = 6;
 KunaiFlight g_kunaiFlights[kMostFlights];
+
+// multi_hold.txt (MultiHold.h): its settings (the settings loop); the multi-nock asked for by the
+// input thread as the arrow is loosed, then, from the game's launch of it (OnArrowLaunch), the
+// extra arrows to make on its next frame (MakeMultiNock); and each hand's knuckles as last posed,
+// in the frame of the target it was posed to (PublishHandSlots), for the slots between the
+// fingers (MeasureGadgets).
+std::mutex g_multiHoldMutex;
+multihold::Config g_multiHold;
+struct MultiNock {
+    uint64_t asked = 0;      // GetTickCount64 of the loose, 0 none waiting
+    int count = 0;           // arrows held, the game's own included
+    float fanDeg = 4.0f;
+    bool ready = false;      // the game's launch was seen: make the rest
+    uint64_t launched = 0;
+    uintptr_t arrow = 0;     // the game's own
+    float start[3] = {};     // where it left (cm, the world)
+    float velocity[3] = {};  // the aim's (cm/s), before the game's own was turned into the fan
+    float damage = -1.0f;    // the game's own arrow's hit, -1 not read
+};
+std::mutex g_multiNockMutex;
+MultiNock g_multiNock;
+std::atomic<float> g_kunaiSourceCm[2] = {-1.0f, -1.0f};  // cm from each grip to the forearm's kunai
+std::atomic<uint64_t> g_kunaiSourceTick{0};
 
 void OnAmmoLaunch(SafetyHookContext& ctx) {
     TSV_PERF("hook: OnAmmoLaunch");  // perf/game-thread (core/PerfMeter.h)
@@ -19608,10 +19691,30 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                 chests[i][1] = feet[1] + foesNear[i].dy;
                 chests[i][2] = feet[2] + foesNear[i].dz + kunai::kChestCm;
             }
-            pick = kunai::PickTarget(ask.place, ask.line, chests, foes, kc.rangeCm, kc.coneDeg);
+            // multi_hold.txt: the kunai of one volley each take their own enemy where there are
+            // enough (MultiHold.h PickUntaken); on its own, the nearest in its cone.
+            static uint32_t volleySeen = 0;
+            static uintptr_t volleyTaken[kMostReleases] = {};
+            static int volleyTakenCount = 0;
+            if (release.volley != volleySeen) {
+                volleySeen = release.volley;
+                volleyTakenCount = 0;
+            }
+            bool taken[32] = {};
+            for (int i = 0; release.volley && i < foes; ++i) {
+                for (int t = 0; t < volleyTakenCount; ++t) {
+                    taken[i] = taken[i] || foesNear[i].who == volleyTaken[t];
+                }
+            }
+            pick = release.volley ? multihold::PickUntaken(ask.place, ask.line, chests, foes, kc.rangeCm,
+                                                           kc.coneDeg, taken)
+                                  : kunai::PickTarget(ask.place, ask.line, chests, foes, kc.rangeCm, kc.coneDeg);
             if (pick.index >= 0) {
                 who = foesNear[pick.index].who;
                 std::memcpy(chest, chests[pick.index], sizeof(chest));
+                if (release.volley && volleyTakenCount < kMostReleases) {
+                    volleyTaken[volleyTakenCount++] = who;
+                }
             }
         }
         if (isKunai) {
@@ -19657,10 +19760,16 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                 std::memcpy(f.last, ask.place, sizeof(f.last));
                 g_kunaiFlights[slot] = f;
             }
-            char targetText[96] = "";
+            char targetText[160] = "";
             if (who) {
                 std::snprintf(targetText, sizeof(targetText), " %llX at %.1f m, %.0f deg off the throw",
                               static_cast<unsigned long long>(who), pick.cm / 100.0f, pick.offDeg);
+            }
+            if (release.volley) {
+                const size_t used = std::strlen(targetText);
+                std::snprintf(targetText + used, sizeof(targetText) - used,
+                              "; kunai %d of %d held together (multi_hold.txt volley %u)", release.index + 1,
+                              release.count, release.volley);
             }
             Log("kunai: thrown at %.1f m/s by the hand%s: released YES from %s at %.0f m/s (%s); "
                 "target %s (%d hostile within %.0f m, %d in range, %d in the %.0f deg cone)%s; arc %s, "
@@ -19725,6 +19834,83 @@ void ThrowReleasedGadgets(uintptr_t jin) {
         if (made.fail[0]) {
             Log("gadget: %s: %s", tg::Noun(item), made.fail);
         }
+    }
+}
+
+// multi_hold.txt (MultiHold.h): the camera update (the game's thread) after the game launched
+// its own arrow of a multi-nock: the rest made through the mod's projectile spawn (SmokeAtPointGame.h
+// Throw), each along the aim fanned `fanDeg` apart, at the game's arrow's speed, its hit the
+// game's own arrow's (when its template sets none); one arrow of the bow's kind spent for each made.
+void MakeMultiNock(uintptr_t jin) {
+    MultiNock m;
+    {
+        std::lock_guard lock(g_multiNockMutex);
+        if (!g_multiNock.ready) {
+            return;
+        }
+        m = g_multiNock;
+        g_multiNock.ready = false;
+    }
+    int kind = -1;
+    const int before = QuiverArrows(&kind);
+    int ammo = multihold::ArrowAmmo(kind);
+    const int loaded = smokeatpoint::TemplateLoaded(ammo);
+    if (loaded == 0 && ammo != 0) {
+        ammo = 0;  // that kind's own is not loaded here: the plain arrow
+    }
+    float feet[3] = {};
+    const bool jinPlaced = jin && ReadFloats(jin + kPawnPosition, feet, 3);
+    const bool infinite = HoldStock(multihold::Kind::Arrow) < 0 && before >= 0;
+    const int center = multihold::CenterIndex(m.count);
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    const float speed = multihold::Len(m.velocity);
+    int made = 0, spent = 0;
+    const char* fail = "";
+    for (int i = 0; i < m.count && jin; ++i) {
+        if (i == center) {
+            continue;  // the game's own
+        }
+        smokeatpoint::ThrowAsk ask;
+        ask.ammo = ammo;
+        // A little apart, so two are never inside each other at the start.
+        std::memcpy(ask.place, m.start, sizeof(ask.place));
+        ask.place[2] += 1.5f * static_cast<float>(i - center);
+        multihold::FanDir(m.velocity, up, multihold::FanOffset(i, m.count, m.fanDeg), ask.line);
+        ask.exactSpeed = speed;
+        ask.least = speed;
+        ask.groundZ = jinPlaced ? feet[2] : m.start[2] - 150.0f;
+        ask.thrower = jin;
+        ask.bulletDamage = m.damage;
+        ask.label = "multi-nock arrow";
+        const smokeatpoint::ThrowMade t = smokeatpoint::Throw(ask);
+        if (!t.object) {
+            fail = t.fail;
+            continue;
+        }
+        ++made;
+        if (infinite || kind < 0) {
+            continue;
+        }
+        // The game's own adjust (the HUD follows), else written straight.
+        const int was = JinCraftCount(kind);
+        smokeatpoint::Adjust(jin, kind, -1);
+        int now = JinCraftCount(kind);
+        if (now == was && was > 0) {
+            SpendStraight(kind, &now);
+        }
+        spent += now < was ? 1 : 0;
+    }
+    Log("bow: multi-nock: %d arrows loosed together, %.1f deg apart, centred on the aim: the game shot its "
+        "own (%llX, turned %.1f deg into the fan), %d of %d more made beside it (%s, its template %s) at "
+        "%.0f cm/s, each hit %.0f (%s); %d spent of %s arrows (%d -> %d)%s",
+        m.count, m.fanDeg, static_cast<unsigned long long>(m.arrow),
+        multihold::FanOffset(center, m.count, m.fanDeg), made, m.count - 1,
+        torsogadgets::AmmoName(ammo), loaded > 0 ? "loaded" : loaded == 0 ? "NOT loaded" : "not known", speed,
+        m.damage, m.damage >= 0.0f ? "the game's arrow's own" : "the template's, or Jin's kunai damage",
+        spent, quivermesh::ArrowKindName(kind), before, kind >= 0 ? JinCraftCount(kind) : -1,
+        infinite ? " (infinite_arrows.txt: none spent)" : "");
+    if (fail[0]) {
+        Log("bow: multi-nock: %s", fail);
     }
 }
 
@@ -20473,6 +20659,39 @@ void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bo
     g_gearPlacedTick = GetTickCount64();
 }
 
+// multi_hold.txt (MultiHold.h): a hand for the slots between its fingers, from its target this
+// image and its knuckles as last posed (PublishHandSlots; a hand's usual ones until then).
+bool SlotHand(const nativearms::HandTarget& target, int side, multihold::Hand* out) {
+    multihold::Basis basis;
+    if (!multihold::TargetBasis(target.wrist, target.fingers, target.thumb, &basis)) {
+        return false;
+    }
+    float local[4][3];
+    multihold::DefaultKnuckles(local);
+    {
+        std::lock_guard lock(g_handSlotsMutex);
+        const uint64_t now = GetTickCount64();
+        if (g_handSlots[side].tick != 0 && now - g_handSlots[side].tick <= 300) {
+            std::memcpy(local, g_handSlots[side].local, sizeof(local));
+        }
+    }
+    return multihold::HandFrom(basis, side, local, out);
+}
+
+// A slot's pose (model space) as a mesh of `shape`, to the world.
+gadgetmesh::Placed SlotMesh(int shape, const multihold::Pose& pose, const float world[16]) {
+    gadgetmesh::Placed mesh;
+    mesh.shape = shape;
+    for (int k = 0; k < 3; ++k) {
+        mesh.origin[k] = pose.at[k];
+        mesh.x[k] = pose.x[k];
+        mesh.y[k] = pose.y[k];
+        mesh.z[k] = pose.z[k];
+    }
+    PlacedToWorld(world, &mesh);
+    return mesh;
+}
+
 void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const float grips[2][3], const bool valid[2], const float leftHand[16],
                     bool leftTracked, const float eye[3],
@@ -20879,6 +21098,16 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         std::memcpy(g.from, seen.from, sizeof(g.from));
         std::memcpy(g.to, seen.to, sizeof(g.to));
     }
+    {
+        // multi_hold.txt: each hand's distance to the kunai on the forearm before the grab
+        // system's selection below leaves only the hovered place: a hand that holds a kunai is
+        // at its source there (KunaiSourceCm).
+        const int k = static_cast<int>(tg::Item::Kunai);
+        for (int side = 0; side < 2; ++side) {
+            g_kunaiSourceCm[side].store(reach.distance[side][k], std::memory_order_relaxed);
+        }
+        g_kunaiSourceTick.store(GetTickCount64(), std::memory_order_release);
+    }
     if (GrabSelects()) {
         // grab_system.txt (phase 3): a hand takes only the gadget the core hovers for it, at
         // once (the core's hover has its own dwell and its fast-hand rule): every other place is
@@ -21023,6 +21252,25 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         lastMeshTick = meshTick;
         const tg::Item held[2] = {xr::GadgetHeld(0), xr::GadgetHeld(1)};
         const bool meshes = g_gadgetMeshes.load(std::memory_order_relaxed);
+        // multi_hold.txt: how many each hand holds (0 or 1: as before), and the target its fingers
+        // are posed to this image, for their knuckles (PublishHandSlots).
+        multihold::Kind multiKind[2] = {multihold::Kind::None, multihold::Kind::None};
+        const int multi[2] = {xr::MultiHeld(0, &multiKind[0]), xr::MultiHeld(1, &multiKind[1])};
+        bool slotsPosed[2] = {};
+        {
+            std::lock_guard slots(g_handSlotsMutex);
+            for (int side = 0; side < 2; ++side) {
+                if (handsTracked[side]) {
+                    g_handSlots[side].target = hands[side];
+                    g_handSlots[side].targetTick = meshTick;
+                }
+                slotsPosed[side] = g_handSlots[side].tick != 0 && meshTick - g_handSlots[side].tick <= 300;
+            }
+        }
+        static int saidMulti[2] = {-1, -1};
+        for (int side = 0; side < 2; ++side) {
+            if (multi[side] < 2) saidMulti[side] = -1;  // said again the next time
+        }
         // Where each held gadget is in the world, as its mesh is drawn (meshes or not): the
         // direct throw makes it there when the hand lets go (ThrowReleasedGadgets).
         for (int side = 0; side < 2; ++side) {
@@ -21172,7 +21420,29 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 }
             }
             // All in his model space, then to the world.
-            if (inHand >= 0) {
+            if (inHand >= 0 && shape == gadgetmesh::kKunai && multiKind[inHand] == multihold::Kind::Kunai &&
+                multi[inHand] >= 2) {
+                // multi_hold.txt: the kunai held together fanned out of the fist like claws, one in
+                // each finger gap, from the hand's own knuckles.
+                multihold::Hand hand;
+                int drawn = 0;
+                if (handsTracked[inHand] && SlotHand(hands[inHand], inHand, &hand)) {
+                    for (int k = 0; k < multi[inHand] && k < 3 && count < gadgetmesh::kMostShown; ++k) {
+                        multihold::Pose pose;
+                        if (multihold::KunaiPose(hand, k, multi[inHand], &pose)) {
+                            shown[count++] = SlotMesh(gadgetmesh::kKunai, pose, world);
+                            ++drawn;
+                        }
+                    }
+                }
+                if (drawn != saidMulti[inHand]) {
+                    saidMulti[inHand] = drawn;
+                    Log("multi-hold: %d kunai drawn between the %s hand's fingers (%d held; its knuckles %s)",
+                        drawn, inHand == 0 ? "left" : "right", multi[inHand],
+                        slotsPosed[inHand] ? "as posed" : "a hand's usual ones");
+                }
+                continue;
+            } else if (inHand >= 0) {
                 ok = handsTracked[inHand] && HeldPlace(hands[inHand], inHand, &mesh);
             } else if (placed[i] && shape == gadgetmesh::kKunai) {
                 // The owner, 2026-12-15: one kunai model per kunai carried (KunaiArc.h
@@ -21186,8 +21456,15 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                         std::lock_guard kunaiLock(g_kunaiMutex);
                         most = g_kunaiConfig.most;
                     }
-                    const bool inHand = held[0] == tg::Item::Kunai || held[1] == tg::Item::Kunai;
-                    const int n = kunai::WornShown(GadgetCount(i), most, inHand);
+                    // Less the ones in a hand (multi_hold.txt: as many as it holds).
+                    int inHand = 0;
+                    for (int side = 0; side < 2; ++side) {
+                        if (held[side] == tg::Item::Kunai) {
+                            inHand += multiKind[side] == multihold::Kind::Kunai && multi[side] > 1 ? multi[side] : 1;
+                        }
+                    }
+                    const int worn = kunai::WornShown(GadgetCount(i), most, false) - inHand;
+                    const int n = worn < 0 ? 0 : worn;
                     for (int w = 0; w < n && count < gadgetmesh::kMostShown; ++w) {
                         float across = 0.0f, along = 0.0f;
                         kunai::WornOffset(w, n, &across, &along);
@@ -21329,6 +21606,31 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 mesh.y[2] = arrow.z[0] * arrow.x[1] - arrow.z[1] * arrow.x[0];
                 PlacedToWorld(world, &mesh);
                 shown[count++] = mesh;
+            }
+        }
+        // multi_hold.txt: the extra arrows held between the fingers (the game draws its own, in
+        // the pinch), one in each finger gap, nocks toward the wrist.
+        for (int side = 0; meshes && side < 2; ++side) {
+            if (multiKind[side] != multihold::Kind::Arrow || multi[side] < 2) {
+                continue;
+            }
+            multihold::Hand hand;
+            int drawn = 0;
+            if (handsTracked[side] && SlotHand(hands[side], side, &hand)) {
+                for (int k = 0; k < multi[side] - 1 && k < 3 && count < gadgetmesh::kMostShown; ++k) {
+                    multihold::Pose pose;
+                    if (multihold::ArrowPose(hand, k, &pose)) {
+                        shown[count++] = SlotMesh(gadgetmesh::kArrowHeld, pose, world);
+                        ++drawn;
+                    }
+                }
+            }
+            if (drawn != saidMulti[side]) {
+                saidMulti[side] = drawn;
+                Log("multi-hold: %d more arrows drawn between the %s hand's fingers (%d held with the game's "
+                    "own; its knuckles %s)",
+                    drawn, side == 0 ? "left" : "right", multi[side],
+                    slotsPosed[side] ? "as posed" : "a hand's usual ones");
             }
         }
         if (count != lastCount ||static_cast<int>(held[0]) != lastHeld[0] ||
@@ -22607,6 +22909,42 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     if (!ReadFloats(out, game, 4) || !vrbow::LaunchVelocity(game, shot.dir, mine)) {
         Log("bow: an arrow of Jin's was launched with a velocity that cannot be read or used");
         return;
+    }
+    // multi_hold.txt (MultiHold.h): loosed holding more than one arrow, the game's own takes its
+    // place in the fan (the one nearest the middle) and the rest are made on the game's next
+    // frame beside it (MakeMultiNock), along the aim's line fanned.
+    {
+        const uint64_t nockNow = GetTickCount64();
+        std::lock_guard nockLock(g_multiNockMutex);
+        MultiNock& m = g_multiNock;
+        if (m.asked != 0 && nockNow - m.asked <= 1500 && m.count >= 2) {
+            std::memcpy(m.velocity, mine, sizeof(m.velocity));
+            const float up[3] = {0.0f, 0.0f, 1.0f};
+            float turned[3];
+            if (multihold::FanDir(mine, up, multihold::FanOffset(multihold::CenterIndex(m.count), m.count, m.fanDeg),
+                                  turned)) {
+                std::memcpy(mine, turned, sizeof(turned));
+            }
+            uint8_t on = 0;
+            float damage = -1.0f;
+            if (ReadBytes(arrow + smokeatpoint::kAttackOnAt, &on, 1) && on &&
+                ReadFloats(arrow + smokeatpoint::kAttackDamageAt, &damage, 1) && std::isfinite(damage) &&
+                damage >= 0.0f) {
+                m.damage = damage;
+            } else {
+                m.damage = -1.0f;
+            }
+            ReadFloats(arrow + 0x640, m.start, 3);
+            m.arrow = arrow;
+            m.launched = nockNow;
+            m.asked = 0;
+            m.ready = true;
+        } else if (m.asked != 0 && nockNow - m.asked > 1500) {
+            Log("bow: multi-nock: %d arrows were loosed but the game's launch came %llu ms later (1500 at "
+                "most): the extra arrows are not made, none spent",
+                m.count, static_cast<unsigned long long>(nockNow - m.asked));
+            m.asked = 0;
+        }
     }
     const bool wrote = WriteFloat(out, mine[0]) && WriteFloat(out + 4, mine[1]) &&
                        WriteFloat(out + 8, mine[2]);
@@ -23899,6 +24237,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         {
             TSV_PERF("hub: thrown gadgets");  // perf/game-thread
             ThrowReleasedGadgets(jinKnown ? jin : 0);
+            MakeMultiNock(jinKnown ? jin : 0);  // multi_hold.txt: the extra arrows of a multi-nock
             KunaiTick(jinKnown ? jin : 0);
         }
         // dismember.txt, blade_wipe.txt, death_probe.txt, ragdoll.txt, enemy_weapons.txt (and
@@ -27772,6 +28111,41 @@ void ControlThread() {
             }
             xr::SetGadgets(gadgets);
         }
+        // multi_hold.txt (MultiHold.h): more kunai or arrows in one hand with the trigger, held
+        // between the fingers, thrown or shot in a fan. Its words read live.
+        {
+            const bool exists = switches::SwitchOn(g_dir, L"multi_hold.txt");
+            std::string text;
+            if (exists) {
+                switches::Stream file(g_dir, L"multi_hold.txt");
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) text.resize(4096);
+            }
+            const multihold::Config next = multihold::Parse(exists, text.c_str());
+            multihold::Config was;
+            {
+                std::lock_guard lock(g_multiHoldMutex);
+                was = g_multiHold;
+                g_multiHold = next;
+            }
+            static bool said = false;
+            if (!said || next != was) {
+                said = true;
+                if (next.on) {
+                    Log("multi-hold: multi_hold.txt ON: with RG holding a kunai at the left forearm (within "
+                        "%.1f times its reach), each RT press adds one, up to %d (kunai_max); with RG holding "
+                        "an arrow at the quiver, up to %d (arrows_max); never more than the player has; held "
+                        "between the fingers; kunai thrown %s (kunai_fan_deg %.1f, kunai_gap_ms %u), arrows "
+                        "shot %.1f deg apart (fan_deg); let go with no throw or shot puts them all back",
+                        next.sourceShare, next.kunaiMax, next.arrowsMax,
+                        next.volley ? "all at once in a fan" : "one after another along the throw",
+                        next.kunaiFanDeg, next.gapMs, next.fanDeg);
+                } else {
+                    Log("multi-hold: multi_hold.txt %s: one kunai or arrow a grip, as before",
+                        exists ? "says off" : "not there");
+                }
+            }
+        }
         // gadget_probe.txt: logs only. Jin's quick-fire tool and saved choice when they
         // change, his ammo counts (craft items 6 to 18, all three banks) when they change, and
         // every ammo launched within 4 m of him: to find the black powder bomb's throw.
@@ -28951,6 +29325,49 @@ int GadgetCount(int item) {
         return -1;
     }
     return count;
+}
+
+multihold::Config MultiHoldConfig() {
+    std::lock_guard lock(g_multiHoldMutex);
+    return g_multiHold;
+}
+
+int HoldStock(multihold::Kind kind) {
+    if (!g_mainImageBase) {
+        return -1;
+    }
+    const auto mode = practiceyard::Running()
+                          ? infinitearrows::Mode::AllAmmo
+                          : static_cast<infinitearrows::Mode>(g_infiniteArrows.load(std::memory_order_relaxed));
+    if (kind == multihold::Kind::Kunai) {
+        const int craft = torsogadgets::CraftKind(torsogadgets::Item::Kunai);
+        return infinitearrows::Covers(mode, craft) ? -1 : JinCraftCount(craft);
+    }
+    if (kind == multihold::Kind::Arrow) {
+        int craft = -1;
+        const int left = QuiverArrows(&craft);
+        return craft >= 0 && infinitearrows::Covers(mode, craft) ? -1 : left;
+    }
+    return -1;
+}
+
+float KunaiSourceCm(int side) {
+    const uint64_t tick = g_kunaiSourceTick.load(std::memory_order_acquire);
+    if (side < 0 || side > 1 || tick == 0 || GetTickCount64() - tick > 200) {
+        return -1.0f;
+    }
+    return g_kunaiSourceCm[side].load(std::memory_order_relaxed);
+}
+
+void RequestMultiNock(int count, float fanDeg) {
+    std::lock_guard lock(g_multiNockMutex);
+    g_multiNock = MultiNock{};
+    if (count < 2) {
+        return;
+    }
+    g_multiNock.asked = GetTickCount64();
+    g_multiNock.count = count > multihold::kMostArrows ? multihold::kMostArrows : count;
+    g_multiNock.fanDeg = fanDeg;
 }
 
 int QuickFireTool(int want) {
