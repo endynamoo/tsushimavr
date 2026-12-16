@@ -363,6 +363,63 @@ probe (`83 of 83 VR-body joints found by name ...: Jin's own`).
    are the radius (the head is drawn while the eye is over 52 cm from the skull, as some 10 s lines of 12-15
    show) and the draw lists D and E, which the head hide reads but never skips.
 
+### 6.4 Bout 354 (2026-12-16 10:19): verified, and the class sounds greyed "soon"
+
+Verified in the headset: the current armour, live changes, Back then Resume with no frozen screen,
+no mask in the first-person view (`head pieces' draw keys given to the head hide: 1454 part(s) of 130
+... groups; 0 of the keys NOT in its built-in table`: the table had them all).
+
+**The class sounds: broken, greyed.** With SetSwitch now reaching Wwise, `class sounds: hero_outfit
+0x89194218 on the hero's sound object 1735 (forced on every set of the game's)` held Hunter's `archer`
+from 10:20:56 to the reset at 10:23:05 (the game set the switch again on object 1775 meanwhile, forced
+by the hook), and the owner heard "no change" swinging, hitting and walking. The reset's line shows the
+game's own value for the worn armour: `0x12664DD9`, `samurai`, so the Samurai choice can never differ.
+Why it cannot be made audible here:
+- `hero_outfit` is the story's armour-foley switch: its values are armours (naked, traveler, sakai,
+  kamakura, straw, ...; research 3.2), set by the gear manager's chest slot. A Legends class sets the
+  same switch; what it changes is in the Wwise project, and a whole class's worth of minutes changed
+  nothing the owner could hear.
+- The Legends class attack and effort sounds are not a code switch (research 3.3): no bank name is in
+  the exe (banks are hashed inside the audio archives, `cache_pc/psarc/*audio*.psarc`), and no path of
+  the Legends mode that loads its banks has been found. Finding and calling it is a research task of
+  its own (the Legends session's bank load, then which events its classes post).
+So the row stays, greyed, "Sounds: soon" (`sounds on`, the default), and nothing is forced.
+`creator.txt` `sounds test` makes it live for a headset try, with the next lever added: the
+`hero_legends_archetype` RTPC (0..3, as a Legends session sends it with the class) on the same object,
+reset to its default with the game's own switch; both follow the game when it moves the switch to
+another of the hero's sound objects.
+
+Also from this bout: the five Oni masks are not groups of the hero's model (`shown ones missing:
+hero_oni_mask_01` ... `05`): a click showed nothing five times. The rows now skip every option none of
+whose meshes is on the model (`creator: N option(s) not on the hero's model, skipped by their rows`).
+
+### 6.5 "The armours that disappear": the game's own simulation is already on the AddGroup path
+
+The owner (2026-12-16 ~11:00): "We need that same GPU simulation on the armors that disappear." The
+question: do pieces the creator shows (class looks, masks, hair) miss their GPU simulation (the skin
+records `docs/DECAPITATION.md` "Masked heads" found: particle buffers and palette rows past the
+skeleton's), as if only an equip built them?
+
+[static, v1053.9.1110.1020, read 2026-12-16] No: showing a group IS the game's own path to it.
+- AddGroup's worker `+0x5875A0(pawn, group record)` reads the group's part range (the record's first
+  two u16, the same the creator reads), takes the binding `[pawn+0x2E8]`, shows the parts
+  (`+0x9D6FA0(binding, first, end)`), then refreshes the binding (`+0x9D8C40`).
+- `+0x9D8C40`, for a binding with simulated parts (`[binding+0x3A]` bit 0x10), calls `+0x9D7070`, the
+  only maker of the particle buffers (`+0x57A570`, `[rec+0x18]`/`[rec+0x20]`) for every skin record a
+  shown part uses. Its other callers are `+0x58CC8A` and `+0x5900A3` (the game's own group code).
+- The palette is sized every frame by the CPU workers (`+0x5793B0` from `+0x59F936` and `+0x59FAA5`),
+  which give each such record its rows (`[rec+0x9C]`), and `+0x57D2A0` builds each record's GPU job
+  every frame. Nothing waits for an equip.
+So there is no separate refresh to call, and building any of it by hand would only race the game.
+The creator reads, without writing anything (motion vectors and the previous palette rows untouched),
+whether it all happened: a second after each look change one line names every shown piece: `creator:
+pieces of the look (a simulating model): N shown group(s), D drawn as far as read, X NOT: <mesh>
+shown|REMOVED again, P part(s) (some with no mesh), S simulated (NO palette rows for some) (records with
+no particle buffers), with attached things; the body's groups removed under it: ...`. If a piece still
+vanishes, that line says which and why. Two other causes it will show and that are not simulation: a
+class look is a guessed set of meshes (research 6.1), and the body's own groups (torso, chest, legs)
+stay removed under it as the worn armour had them, so a set that does not cover them leaves a gap.
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |

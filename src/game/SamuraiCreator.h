@@ -34,7 +34,10 @@
 //   preview_time <scale>      the game's time while the page is shown (0.001..0.25, 0.01): the VR
 //                             menu's pause is this near stop, not 0, so the game keeps posing its
 //                             camera (at 0 it stops, and the headset shows the floating screen)
-//   sounds on|off             the class sounds row (default on)
+//   sounds on|off|test        the class sounds row: `on` (the default) shows it greyed, "Sounds:
+//                             soon" (2026-12-16, bout 354: the switch reached Wwise and nothing
+//                             was heard, SoundsWhy); `test` makes it live for headset tries (the
+//                             hero_outfit switch and the hero_legends_archetype RTPC); `off` none
 //   set <row> <key> <mesh>... the meshes an option shows instead of its own (row: hair, look,
 //                             mask), for trying the sets in the headset without a build
 // '#' starts a comment.
@@ -347,6 +350,21 @@ inline constexpr Option kSounds[] = {
 inline constexpr uint32_t kHeroOutfit = 0x0A5E1FF5u;  // hero_outfit
 inline constexpr uint32_t kSoundValues[] = {0u, 0x12664DD9u /* samurai */, 0x89194218u /* archer */,
                                             0x710291EFu /* ronin */, 0x3834C20Fu /* ninja */};
+// The RTPC a Legends session sends with the class (research 3.2: the archetype 0..3 of +0x8EED60,
+// in the table's order samurai, archer, ronin, ninja), set with the switch under `sounds test`.
+inline constexpr uint32_t kLegendsArchetype = 0xC06D339Eu;  // hero_legends_archetype
+
+// Why the row is greyed "soon" (the log's and the hand-back's), 2026-12-16 bout 354: with
+// SetSwitch reaching Wwise (no "did NOT take it"), `hero_outfit` held Hunter's `archer` on the
+// hero's sound object for 2 min 9 s, the game's own sets forced as well, and the owner heard "no
+// change" swinging, hitting and walking. The game's own value for the worn armour was already
+// `samurai`. `hero_outfit` is the armour-foley switch in story (its values are armours: naked,
+// traveler, sakai, kamakura, ...); the Legends class attack and effort sounds are not on it, and
+// the Legends banks are not known to be loaded in story (no bank name in the exe: banks are hashed
+// in the audio archives; no LoadBank path of the Legends mode found yet).
+inline constexpr const char* kSoundsWhy =
+    "the hero_outfit switch reached Wwise and held the class for minutes with no audible change; it is "
+    "the armour-foley switch, and the Legends class sounds need the Legends banks, not loaded in story";
 
 struct Options {
     const Option* list;
@@ -417,7 +435,8 @@ struct Config {
     float sideDeg = 40.0f;
     float orbitDeg = 35.0f;    // preview_orbit: the 3/4 view, round the body from its front
     float timeScale = 0.01f;   // preview_time: the VR menu's pause while the page is shown
-    bool sounds = true;
+    bool sounds = true;       // the row is there (greyed "soon" unless soundsTest)
+    bool soundsTest = false;  // `sounds test`: the row live, the switch and the RTPC forced
     std::vector<MeshSet> sets;
     int unknown = 0;  // lines not understood
 };
@@ -508,8 +527,13 @@ inline Config ParseConfig(const std::string& text, bool present) {
             ok = detail::OnOff(w[0], &c.on);
         } else if (w.size() == 2 && w[0] == "preview") {
             ok = detail::OnOff(w[1], &c.preview);
+        } else if (w.size() == 2 && w[0] == "sounds" && w[1] == "test") {
+            c.sounds = true;
+            c.soundsTest = true;
+            ok = true;
         } else if (w.size() == 2 && w[0] == "sounds") {
             ok = detail::OnOff(w[1], &c.sounds);
+            c.soundsTest = false;
         } else if (w.size() == 2 && w[0] == "preview_distance" && detail::Number(w[1], &v)) {
             c.distanceCm = v < kLeastDistanceCm ? kLeastDistanceCm : v > kMostDistanceCm ? kMostDistanceCm : v;
             ok = true;
@@ -614,8 +638,13 @@ inline std::vector<GroupWant> Plan(const Look& l, const Config& c) {
 inline uint32_t SoundValue(const Look& l, const Config& c) {
     const int i = l.at(Row::Sounds);
     constexpr int n = static_cast<int>(sizeof(kSoundValues) / sizeof(kSoundValues[0]));
-    if (!c.on || !c.sounds || i <= 0 || i >= n) return 0;
+    if (!c.on || !c.sounds || !c.soundsTest || i <= 0 || i >= n) return 0;
     return kSoundValues[i];
+}
+
+// The hero_legends_archetype value with it (0..3), or -1: none (the game's own).
+inline int ArchetypeValue(const Look& l, const Config& c) {
+    return SoundValue(l, c) ? l.at(Row::Sounds) - 1 : -1;
 }
 
 // --- The page --------------------------------------------------------------------------------------
@@ -666,9 +695,11 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
     p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "the armour you wear") +
                       (l.at(Row::Look) ? " (a Legends class)" : ""));
     p.lines.push_back(std::string("Hair: ") + (l.at(Row::Hair) ? PickedOption(l, Row::Hair).label : "as the armour has it"));
-    if (c.sounds) {
+    if (c.sounds && !c.soundsTest) {
+        p.lines.push_back("Sounds: soon (not heard in story yet)");
+    } else if (c.sounds) {
         p.lines.push_back(std::string("Sounds: ") + (l.at(Row::Sounds) ? PickedOption(l, Row::Sounds).label : "the game's own") +
-                          " (the outfit sound set)");
+                          " (a test: the outfit set)");
         if (l.at(Row::Sounds) && !s.soundSeen) p.lines.push_back("  heard from the next armour change or load");
     }
     p.lines.push_back("Kept with each save slot. The game's own save");
@@ -679,6 +710,10 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         ingamemenu::PageRow row;
         row.id = std::string(kNextPrefix) + RowKey(r);
         row.label = RowLabel(l, r);
+        if (r == Row::Sounds && !c.soundsTest) {
+            row.label = std::string(RowTitle(r)) + ": soon";  // greyed: its word greyed, the value "soon"
+            row.enabled = false;
+        }
         p.rows.push_back(row);
     }
     ingamemenu::PageRow reset;
@@ -689,9 +724,19 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
     return p;
 }
 
+// The options of a row that are not on the hero's model (none of their meshes is a group of it):
+// bit i for option i, the game's side (SamuraiCreatorGame.cpp) reads them once a model. The bout of
+// 2026-12-16 10:23: the five Oni masks ("shown ones missing: hero_oni_mask_01" ...) each showed
+// nothing, five clicks for no change.
+struct Missing {
+    uint64_t bits[kRows] = {};
+    bool Has(Row r, int i) const { return i > 0 && i < 64 && ((bits[static_cast<int>(r)] >> i) & 1ull) != 0; }
+};
+
 // A row clicked: the next option of that row (round), or every row back to the game's own.
-// False: not one of the page's rows (or nothing changed).
-inline bool Click(const std::string& id, Look* l, std::string* status) {
+// False: not one of the page's rows (or nothing changed). `missing`: options skipped (not on the
+// model); option 0, the game's own, never is.
+inline bool Click(const std::string& id, Look* l, std::string* status, const Missing* missing = nullptr) {
     if (id == kResetRow) {
         if (l->Game()) return false;
         const std::string body = l->body;
@@ -705,7 +750,12 @@ inline bool Click(const std::string& id, Look* l, std::string* status) {
     if (!RowOfKey(id.substr(std::string(kNextPrefix).size()), &r)) return false;
     const Options o = OptionsOf(r);
     int& p = l->pick[static_cast<int>(r)];
-    p = (p + 1) % o.count;
+    const int was = p;
+    for (int step = 0; step < o.count; ++step) {
+        p = (p + 1) % o.count;
+        if (!missing || !missing->Has(r, p)) break;
+    }
+    if (p == was) return false;
     if (status) *status = RowLabel(*l, r);
     return true;
 }

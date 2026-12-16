@@ -721,6 +721,16 @@ std::mutex g_switchHookMutex;  // the SetSwitch hook's making (the probe's or Fo
 // hook's jump, so Same() fails from then on (2026-12-16: every SetSwitchNow of the creator's
 // said "did NOT take it" without calling the game, as PostEvent's check did in bout 163).
 std::atomic<bool> g_switchChecked{false};
+// The same for SetRTPCValue and ResetRTPCValue (sound_probe.txt hooks the first; the focus sound's
+// FocusCode and the probe's CheckAll read their bytes first).
+std::atomic<bool> g_rtpcChecked{false};
+
+bool RtpcCodeOk() {
+    if (g_rtpcChecked.load(std::memory_order_acquire)) return true;
+    if (!Same(kSetRtpcCode) || !Same(kResetRtpcCode)) return false;
+    g_rtpcChecked.store(true, std::memory_order_release);
+    return true;
+}
 
 void OnSetSwitch(SafetyHookContext& ctx) {
     const uint32_t group = static_cast<uint32_t>(ctx.rcx);
@@ -1498,6 +1508,7 @@ void StartHooks() {
     }
     if (probe) {
         int ok = events;
+        g_rtpcChecked.store(true, std::memory_order_release);  // CheckAll read its bytes before the hook
         ok += HookAt(&g_hookRtpc, kSetRtpcCode, &OnSetRtpc);
         ok += HookAt(&g_hookState, kSetStateCode, &OnSetState);
         {
@@ -1589,6 +1600,22 @@ bool SetSwitchNow(uint32_t group, uint32_t state, uint64_t object) {
     const int result = reinterpret_cast<SetSwitchFn>(Base() + kSetSwitch)(group, state, object);
     t_ours = false;
     return result == 1;  // AK_Success
+}
+
+bool SetRtpcNow(uint32_t id, float value, uint64_t object) {
+    if (!RtpcCodeOk()) return false;
+    t_ours = true;
+    const int result = reinterpret_cast<SetRtpcFn>(Base() + kSetRtpcValue)(id, value, object, 0, kCurveLinear, false);
+    t_ours = false;
+    return result == 1;
+}
+
+bool ResetRtpcNow(uint32_t id, uint64_t object) {
+    if (!RtpcCodeOk()) return false;
+    t_ours = true;
+    const int result = reinterpret_cast<ResetRtpcFn>(Base() + kResetRtpcValue)(id, object, 0, kCurveLinear, false);
+    t_ours = false;
+    return result == 1;
 }
 
 void QuietFor(unsigned ms) {
