@@ -361,6 +361,74 @@ void GiveBack(const std::vector<Entry>& old, uintptr_t pawn) {
     if (back) Log("%s: %d group(s) given back as the game had them", kName, back);
 }
 
+// His model's binding and parts (DecapFragmentGame.cpp's layout, as for every person): the binding
+// [pawn+0x2E8] (its owner [+0x68] the pawn), its parts [+0x70] (0x20 bytes each, [part] the mesh,
+// the key at mesh +0x50 as the head hide reads it), their count [[+0x48]+8]; a group record's first
+// two u16 are its parts' range.
+constexpr uintptr_t kBindingAt = 0x2E8, kBindingOwner = 0x68, kBindingParts = 0x70, kBindingResource = 0x48,
+                    kPartSize = 0x20, kMeshKey = 0x50;
+constexpr int32_t kMostParts = 8192;
+uintptr_t g_keysPawn = 0, g_keysDef = 0;  // the model whose head keys were given to the head hide
+
+headwear::Part HeadHidePart(HideAs h) {
+    switch (h) {
+        case HideAs::Face: return headwear::Part::Face;
+        case HideAs::Hair: return headwear::Part::Hair;
+        case HideAs::Mask: return headwear::Part::Mask;
+        case HideAs::Helmet: return headwear::Part::Helmet;
+        default: return headwear::Part::None;
+    }
+}
+
+// The draw keys of every hair, beard, mask and head-piece group of his model (shown or not: the
+// keys do not change with the look), given to the view-only head hide, once per model. The owner
+// (2026-12-16): "The mask we add to the player needs to be included in camera culling for our
+// camera". The built-in table comes from the hero_*.xmesh files; these are what the model draws,
+// its GPU-simulated hair and ropes (DECAPITATION.md "Masked heads") among them.
+void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
+    if (pawn == g_keysPawn && def == g_keysDef) return;
+    g_keysPawn = pawn;
+    g_keysDef = def;
+    const uintptr_t binding = Get<uintptr_t>(pawn + kBindingAt, 0);
+    const uintptr_t parts = binding ? Get<uintptr_t>(binding + kBindingParts, 0) : 0;
+    const uintptr_t resource = binding ? Get<uintptr_t>(binding + kBindingResource, 0) : 0;
+    const int32_t partCount = resource ? Get<int32_t>(resource + 8, -1) : -1;
+    if (!binding || Get<uintptr_t>(binding + kBindingOwner, 0) != pawn || parts < 0x10000 || partCount <= 0 ||
+        partCount > kMostParts) {
+        Log("%s: head pieces' draw keys NOT read (his model's binding %llX, its owner not him or its parts not "
+            "read): the head hide keeps its built-in table only",
+            kName, static_cast<unsigned long long>(binding));
+        return;
+    }
+    std::vector<uint64_t> keys;
+    std::vector<headwear::Part> what;
+    int groups = 0, missing = 0;
+    for (int i = 0; i < kHeroMeshCount; ++i) {
+        const headwear::Part part = HeadHidePart(HeadHideOf(kHeroMeshes[i]));
+        if (part == headwear::Part::None) continue;
+        const intptr_t record = GroupOf(pawn, def, GroupHash(kHeroMeshes[i]));
+        if (record <= 0) {
+            ++missing;
+            continue;
+        }
+        uint16_t range[2] = {0, 0};
+        if (!Read(static_cast<uintptr_t>(record), range, sizeof(range))) continue;
+        ++groups;
+        for (int p = range[0]; p < range[1] && p < partCount; ++p) {
+            const uintptr_t mesh = Get<uintptr_t>(parts + static_cast<uintptr_t>(p) * kPartSize, 0);
+            const uint64_t key = mesh >= 0x10000 ? Get<uint64_t>(mesh + kMeshKey, 0) : 0;
+            if (!key) continue;
+            keys.push_back(key);
+            what.push_back(part);
+        }
+    }
+    const int unknown = headwear::SetWornKeys(keys.data(), what.data(), static_cast<int>(keys.size()));
+    Log("%s: head pieces' draw keys given to the head hide: %zu part(s) of %d hair, beard, mask and head-piece "
+        "group(s) of his model (%d not on it); %d of the keys NOT in its built-in table (hidden through the eyes "
+        "only from now)",
+        kName, keys.size(), groups, missing, unknown);
+}
+
 void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     std::vector<GroupWant> plan;
     {
@@ -404,6 +472,7 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
         g_entries.push_back(e);
     }
     g_otherSaid = false;
+    PublishHeadKeys(pawn, def);
     if (samePawn) GiveBack(old, pawn);
     g_pawn = pawn;
     g_def = def;

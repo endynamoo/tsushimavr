@@ -75,6 +75,10 @@ struct Keep {
     float scale = 0.0f;
 };
 std::vector<Keep> g_keeps;
+// The near stop kept for the rest of this opening once a KeepPlayView page was shown (g_mutex):
+// leaving that page back to the menu's own never drops the slot to 0 on the way out (09:28:13:
+// Back put 0.01 -> 0.00, the camera stopped under the panel), and the close lets go from it.
+float g_keepThisOpening = 0.0f;
 std::atomic<float> g_stickX{0.0f}, g_stickY{0.0f};  // Stick: the last XR frame's, while shown
 PageAsk g_ask;              // OpenPage's (g_mutex)
 std::string g_askWhy;       // g_mutex
@@ -190,6 +194,7 @@ void OpenLocked(const XrIn& in, const char* by = "the menu button") {
     g_machine.Open(names);
     g_open = true;
     g_placed = false;
+    g_keepThisOpening = 0.0f;
     g_glide.Stop();
     g_dirty = true;
     g_dotKey[0] = g_dotKey[1] = -1;
@@ -207,6 +212,7 @@ void CloseLocked(const char* why) {
     if (!g_open) return;
     g_open = false;
     g_letGo.Arm();
+    g_keepThisOpening = 0.0f;
     SetPause(false);
     Log("vr menu (in game): closed (%s); the game's controls come back once everything is let go", why);
 }
@@ -616,6 +622,7 @@ XrOut XrUpdate(const XrIn& in) {
                 if (k.name == name) keep = k.scale;
             }
         }
+        keep = KeepFor(g_open && g_paused, keep, &g_keepThisOpening);
         clockslot::WantMenuPauseScale(keep);  // logs each change ("focus: the VR menu's pause at x...")
     }
     return out;

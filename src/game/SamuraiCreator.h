@@ -292,8 +292,12 @@ inline constexpr Option kBeards[] = {
 
 // The Legends classes' looks on the hero's own model (docs/SAMURAI-CREATOR-RESEARCH.md 2). Which
 // meshes make a whole set is a guess from their names until seen in the headset (`set look`).
+// Option 0 (the default) is the armour the player wears now, with its dye, as the game shows it:
+// the plan hides no outfit piece then (only a class look does), so hair, beard, mask and helmet
+// choices sit on the current armour. The owner (2026-12-16): "It doesn't show the current armor
+// the player has": the class looks are overrides, chosen on purpose.
 inline constexpr Option kLooks[] = {
-    {"own", "your own", ""},
+    {"own", "Current armour", ""},
     {"samurai_ash", "Samurai, Ash", "hero_samurai_armor_legends_ash hero_samurai_armor_footwear_all_ranks"},
     {"samurai_blood", "Samurai, Blood", "hero_samurai_armor_legends_blood hero_samurai_armor_footwear_all_ranks"},
     {"samurai_ink", "Samurai, Ink", "hero_samurai_armor_legends_ink hero_samurai_armor_footwear_all_ranks"},
@@ -659,7 +663,7 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         }
         p.lines.push_back(line);
     }
-    p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "your own armour") +
+    p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "the armour you wear") +
                       (l.at(Row::Look) ? " (a Legends class)" : ""));
     p.lines.push_back(std::string("Hair: ") + (l.at(Row::Hair) ? PickedOption(l, Row::Hair).label : "as the armour has it"));
     if (c.sounds) {

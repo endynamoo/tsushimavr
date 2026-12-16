@@ -842,6 +842,13 @@ inline constexpr uint64_t kMenuQuietMs = 150;
 inline bool MenuScaleFromHere(bool menuPause, float want, float applied, uint64_t quietMs) {
     return menuPause && want != applied && quietMs >= kMenuQuietMs;
 }
+// And the let-go: the pause is off, the slot still holds what the menu put there (`menuHolds`),
+// and the game's thread has been quiet as long: its camera stopped at that 0, so it will not put
+// the slot back itself (2026-12-16 09:28:13: Back, then Resume 0.9 s later, waited for a second
+// of quiet that the XR thread never checked again; the view stood on the floating screen).
+inline bool MenuReleaseFromHere(bool menuPause, bool menuHolds, uint64_t quietMs) {
+    return !menuPause && menuHolds && quietMs >= kMenuQuietMs;
+}
 
 // The skip looks at 5, 3, 1; the focus at 3, 1, 5, never the other's.
 inline constexpr int kFocusSlots[] = {3, 1, 5};

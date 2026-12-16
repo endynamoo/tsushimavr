@@ -152,6 +152,12 @@ float MushinSideWant() {
 }
 std::atomic<bool> g_menuPause{false};  // clockslot::WantMenuPause: the focus slot at 0
 std::atomic<float> g_menuPauseScale{0.0f};  // clockslot::WantMenuPauseScale: or at this near stop
+// The focus slot holds what the VR menu's pause put there (0 or its near stop), not yet the others'
+// again. 2026-12-16 09:28:13: Back (the slot 0.01 -> 0.00, the camera stopped), then Resume 0.92 s
+// later; the let-go waited for a second of the game's quiet, so it was never put back from the XR
+// thread, and the stopped game thread never put it back either: the time stood at 0 and the view
+// on the floating screen until the game's own menu was opened 14 s later.
+std::atomic<bool> g_menuHolds{false};
 std::atomic<float> g_focusApplied{1.0f};  // FocusScale, for any thread
 int g_standoffSlot = -1;  // the focus slot
 float g_standoffApplied = 1.0f;
@@ -417,6 +423,7 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
                               : menuScale > 0.0f ? "the game's thread, the VR menu's pause keeping the play view"
                                                  : "the game's thread, the VR menu's pause");
     }
+    g_menuHolds.store(menuPause, std::memory_order_relaxed);
     // Jin keeps his real speed in Mushin's focus (the game's time dilation on him, the inverse
     // of what the slot holds now), on this thread with the slot; not in the standoff's.
     mushin::JinTime(!menuPause && focus.owner == mushin::Owner::Mushin && g_focusOwner == mushin::Owner::Mushin
@@ -683,12 +690,15 @@ void WantMenuPause(bool on) {
     Log("focus: the VR menu's pause %s", on ? "wanted (the game's time to 0 at its next image)"
                                             : "let go (the game's time as before)");
     if (on) return;
-    // Let go while the game's thread is quiet (a load): the slot back to what the others want.
-    if (GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) > 1000) {
+    // Let go while the game's thread is quiet (its camera stopped at 0, or a load): the slot back
+    // to what the others want from here. WantMenuPauseScale, each XR frame, does it again if the
+    // game's thread went quiet only after this.
+    if (GetTickCount64() - g_lastGameApply.load(std::memory_order_relaxed) >= mushin::kMenuQuietMs) {
         const mushin::SlotWant want = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
                                                         MushinSideWant());
         std::lock_guard lock(g_slotMutex);
         if (g_standoffApplied != want.scale) PutStandoff(want.scale, "the VR menu, the game's thread was quiet");
+        g_menuHolds.store(false, std::memory_order_relaxed);
     }
 }
 
@@ -708,11 +718,25 @@ void WantMenuPauseScale(float scale) {
     const uint64_t now = GetTickCount64();
     const uint64_t last = g_lastGameApply.load(std::memory_order_relaxed);
     const uint64_t quiet = now >= last ? now - last : 0;
-    if (!mushin::MenuScaleFromHere(pause, keep, g_focusApplied.load(std::memory_order_relaxed), quiet)) return;
-    std::lock_guard lock(g_slotMutex);
-    if (g_standoffSlot >= 0 && g_standoffApplied != keep) {
-        PutStandoff(keep, keep > 0.0f ? "the VR menu keeps the play view, the game's thread was quiet"
-                                      : "the VR menu, the game's thread was quiet");
+    if (mushin::MenuScaleFromHere(pause, keep, g_focusApplied.load(std::memory_order_relaxed), quiet)) {
+        std::lock_guard lock(g_slotMutex);
+        if (g_standoffSlot >= 0 && g_standoffApplied != keep) {
+            PutStandoff(keep, keep > 0.0f ? "the VR menu keeps the play view, the game's thread was quiet"
+                                          : "the VR menu, the game's thread was quiet");
+            g_menuHolds.store(true, std::memory_order_relaxed);
+        }
+        return;
+    }
+    // The menu let go, but the slot still holds its stop and the game's thread (its camera stopped
+    // by that stop) will never look again: the others' want from here (the stuck view of 09:28:13).
+    if (mushin::MenuReleaseFromHere(pause, g_menuHolds.load(std::memory_order_relaxed), quiet)) {
+        const mushin::SlotWant want = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
+                                                        MushinSideWant());
+        std::lock_guard lock(g_slotMutex);
+        if (g_standoffSlot >= 0 && g_standoffApplied != want.scale) {
+            PutStandoff(want.scale, "the VR menu let go, its stop still in the slot and the game's thread quiet");
+        }
+        g_menuHolds.store(false, std::memory_order_relaxed);
     }
 }
 

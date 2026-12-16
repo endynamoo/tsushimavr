@@ -717,6 +717,10 @@ std::atomic<uint32_t> g_forceGameState{0};
 std::atomic<bool> g_forceSeen{false};
 std::atomic<uint32_t> g_forceReplaced{0};
 std::mutex g_switchHookMutex;  // the SetSwitch hook's making (the probe's or ForceSwitch's)
+// SetSwitch's bytes were checked before the hook went in. Once hooked its first bytes are the
+// hook's jump, so Same() fails from then on (2026-12-16: every SetSwitchNow of the creator's
+// said "did NOT take it" without calling the game, as PostEvent's check did in bout 163).
+std::atomic<bool> g_switchChecked{false};
 
 void OnSetSwitch(SafetyHookContext& ctx) {
     const uint32_t group = static_cast<uint32_t>(ctx.rcx);
@@ -1499,6 +1503,7 @@ void StartHooks() {
         {
             std::lock_guard lock(g_switchHookMutex);  // ForceSwitch may have made it already
             ok += g_hookSwitch ? 1 : HookAt(&g_hookSwitch, kSetSwitchCode, &OnSetSwitch);
+            if (g_hookSwitch) g_switchChecked.store(true, std::memory_order_release);  // CheckAll read its bytes
         }
         ok += HookAt(&g_hookAction, kActionCode, &OnAction);
         ok += HookAt(&g_hookPush, kPushStateCode, &OnPush);
@@ -1556,6 +1561,7 @@ bool ForceSwitch(uint32_t group, uint32_t state) {
                 return false;
             }
             if (!HookAt(&g_hookSwitch, kSetSwitchCode, &OnSetSwitch)) return false;
+            g_switchChecked.store(true, std::memory_order_release);  // its bytes checked just above
             Log("gamesound: Wwise's SetSwitch hooked (+0x%X) for a forced switch", static_cast<unsigned>(kSetSwitch));
         }
     }
@@ -1576,7 +1582,9 @@ bool LastSwitch(uint64_t* object, uint32_t* state) {
 
 bool SetSwitchNow(uint32_t group, uint32_t state, uint64_t object) {
     using SetSwitchFn = int(__fastcall*)(uint32_t group, uint32_t state, uint64_t object);
-    if (!Same(kSetSwitchCode)) return false;
+    // Its bytes as checked before our hook (a call reaches the game through the hook, which
+    // leaves our own calls alone), or as they are now when nothing hooked it.
+    if (!g_switchChecked.load(std::memory_order_acquire) && !Same(kSetSwitchCode)) return false;
     t_ours = true;  // not noted as the game's own call
     const int result = reinterpret_cast<SetSwitchFn>(Base() + kSetSwitch)(group, state, object);
     t_ours = false;
