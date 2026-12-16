@@ -1475,6 +1475,18 @@ set_target_properties(sunshine_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for a long menu press (MenuHold.h: its watch and one line) and the focus guard's
+# window messages (FocusKeep.h: what the game never reads in VR) (header only). Run:
+#   build/bin/menu_hold_selftest.exe
+add_executable(menu_hold_selftest tests/menu_hold_selftest.cpp)
+target_include_directories(menu_hold_selftest PRIVATE src)
+target_compile_options(menu_hold_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(menu_hold_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the practice yard (PracticeYard.h: the posts, the hold, who may be a dummy,
 # the yard's state machine) (header only). Run:
 #   build/bin/practice_yard_selftest.exe
