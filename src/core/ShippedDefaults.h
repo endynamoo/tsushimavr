@@ -28,9 +28,14 @@
 //   shipped: every fast-travel location shown discovered for the session.
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
 //   the game's own scroll model not found yet; MapScroll.h).
-// - game_hud (2026-12-11, xr/GameHud.h): `on` with no file, today's HUD, until `minimal` and
-//   `off` are seen in the headset; the owner decides. To ship one, add
-//   {L"game_hud.txt", "minimal\n"} below (the launcher's Picture page shows it as Minimal).
+// - game_hud (2026-12-11, xr/GameHud.h): `health` with no file since 2026-12-16 (the health bar,
+//   the prompt lines and the subtitles; xr/HudHealth.h); `on`, `minimal` and `off` are the file's
+//   words (the launcher's Picture page lists them).
+// - hud_hide (2026-12-16, game/HudHide.h): on with no file (the game's stance and tool wheels, the
+//   stance symbol, the tool icons and the hit marker hidden; the mod's RT and RB held 150 ms at
+//   most); the file holds the player's own list or `off`.
+// - hud_style (2026-12-16, game/HudStyle.h): the game's own options with no file (no hook); its
+//   words are A/B tests (`arrow_indicator 0` once the edge cues ship, `minimal`).
 // No game or Windows code here, so it can be tested on its own (launcher_selftest).
 
 #include <cstddef>

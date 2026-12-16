@@ -23,6 +23,12 @@
 //   - `pips` part: the mod's own small readout ("Resolve [##+-] 2.6") on the item banner's strip
 //     (xr/DebugPanelLayer.h UpdateBanner), while Mushin or Chi-Homura runs and for kLingerMs after
 //     a change of the mod's or the end of either; never over an item's banner.
+//     Since 2026-12-16 (game_hud.txt health drops the game's own pips: docs/HUD-PERIPHERAL-CUES.md
+//     5) also for kLingerMs after EVERY change of Resolve (the game's own too: a kill, a parry, a
+//     heal), and while a heal is refused for lack of it ("Resolve [-] 0.4: not enough to heal",
+//     with the dry double tick); with a soft tick in the off (left) hand for each whole pip gained
+//     or spent (WholePips). With Ki on (ki.txt) the readout waits while Ki's has the strip, its
+//     time held, and Mushin and Chi-Homura running do not show it (they spend Ki).
 //   `resolve_hud on` (the default) is both; `game`, `pips`, or `off`.
 
 #include <cmath>
@@ -143,10 +149,20 @@ struct ReadoutIn {
     uint64_t now = 0;
     bool running = false;   // Mushin or Chi-Homura
     bool modChange = false; // the mod changed Resolve this image (not the game's setter)
+    bool gameChange = false;  // Resolve changed since the last image, the game's own change too
+    bool refused = false;   // a heal asked with under one Resolve (shown kLingerMs, "not enough")
+    bool yield = false;     // another readout (Ki's) has the strip: wait, the time held
     bool known = false;     // Resolve read
     float resolve = 0.0f;
     float most = 0.0f;
 };
+
+// Whole pips gained (positive) or spent (negative) from `before` to `after`: how many whole numbers
+// the value crossed (a hair under one counts as one: kSame). 0 when either is not a Resolve.
+inline int WholePips(float before, float after) {
+    if (!Sane(before) || !Sane(after)) return 0;
+    return static_cast<int>(std::floor(after + kSame)) - static_cast<int>(std::floor(before + kSame));
+}
 
 struct ReadoutOut {
     bool show = false;     // the banner wanted now
@@ -159,12 +175,25 @@ class Readout {
 public:
     ReadoutOut Update(const ReadoutIn& in, char* text, size_t size) {
         ReadoutOut out;
-        if (in.running || in.modChange) lingerUntil_ = in.now + kLingerMs;
-        if (wasRunning_ && !in.running) lingerUntil_ = in.now + kLingerMs;
+        // Waiting for the strip: the time left is held, so it shows once the other readout ends.
+        if (in.yield && lastNow_ && in.now > lastNow_) {
+            if (lingerUntil_ > lastNow_) lingerUntil_ += in.now - lastNow_;
+            if (refusedUntil_ > lastNow_) refusedUntil_ += in.now - lastNow_;
+        }
+        lastNow_ = in.now;
+        const auto later = [](uint64_t* until, uint64_t at) {
+            if (at > *until) *until = at;
+        };
+        if (in.running || in.modChange || in.gameChange || in.refused) later(&lingerUntil_, in.now + kLingerMs);
+        if (in.refused) later(&refusedUntil_, in.now + kLingerMs);
+        if (wasRunning_ && !in.running) later(&lingerUntil_, in.now + kLingerMs);
         wasRunning_ = in.running;
-        out.show = in.known && (in.running || in.now < lingerUntil_);
+        out.show = !in.yield && in.known && (in.running || in.now < lingerUntil_);
         if (out.show) {
-            Text(in.resolve, in.most, text, size);
+            const int n = Text(in.resolve, in.most, text, size);
+            if (in.now < refusedUntil_ && n > 0 && static_cast<size_t>(n) < size) {
+                std::snprintf(text + n, size - static_cast<size_t>(n), ": not enough to heal");
+            }
             const std::string now(text);
             out.redraw = now != last_ || in.now >= refreshAt_;
             if (out.redraw) {
@@ -183,6 +212,8 @@ public:
 
 private:
     uint64_t lingerUntil_ = 0;
+    uint64_t refusedUntil_ = 0;
+    uint64_t lastNow_ = 0;
     uint64_t refreshAt_ = 0;
     bool wasRunning_ = false;
     bool shown_ = false;

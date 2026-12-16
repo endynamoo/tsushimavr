@@ -19,6 +19,8 @@
 #include "core/ModSwitches.h"
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
+#include "game/HudHide.h"
+#include "game/HudStyle.h"
 #include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/HeadsetPresets.h"
@@ -2141,13 +2143,38 @@ void TestGameHud() {
         if (std::wcscmp(s.file, L"game_hud.txt") == 0) g = &s;
     }
     Check("game hud: a Picture choice", g && g->tab == Tab::Picture && g->kind == Kind::Choice &&
-                                            g->choices && g->choices->size() == 3);
-    if (!g || !g->choices || g->choices->size() != 3) return;
+                                            g->choices && g->choices->size() == 4);
+    if (!g || !g->choices || g->choices->size() != 4) return;
     const auto& c = *g->choices;
-    Check("game hud: on with no file", !c[0].text && !FileWanted(*g, Default(*g)));
+    Check("game hud: health only with no file (2026-12-16)", !c[0].text && !FileWanted(*g, Default(*g)) &&
+                                                                 tsv::gamehud::Parse("").mode == tsv::gamehud::Mode::Health);
     Check("game hud: not tested yet", !g->tested);
-    Check("game hud: minimal", c[1].text && tsv::gamehud::Parse(c[1].text).mode == tsv::gamehud::Mode::Minimal);
-    Check("game hud: off", c[2].text && tsv::gamehud::Parse(c[2].text).mode == tsv::gamehud::Mode::Off);
+    Check("game hud: on", c[1].text && tsv::gamehud::Parse(c[1].text).mode == tsv::gamehud::Mode::On);
+    Check("game hud: minimal", c[2].text && tsv::gamehud::Parse(c[2].text).mode == tsv::gamehud::Mode::Minimal);
+    Check("game hud: off", c[3].text && tsv::gamehud::Parse(c[3].text).mode == tsv::gamehud::Mode::Off);
+    // hud_hide.txt (game/HudHide.h): hidden with no file; Shown is the file's `off`.
+    const Setting* h = Find(L"hud_hide.txt");
+    Check("hud hide: a Picture choice, hidden with no file", h && h->tab == Tab::Picture && h->kind == Kind::Choice &&
+                                                                h->choices && h->choices->size() == 2 &&
+                                                                !(*h->choices)[0].text && !h->tested);
+    if (h && h->choices && h->choices->size() == 2) {
+        const tsv::hudhide::Settings shown = tsv::hudhide::Parse((*h->choices)[1].text);
+        Check("hud hide: Shown hides nothing and holds nothing back",
+              shown.Count() == 0 && shown.holdRtMs == 0 && shown.holdRbMs == 0 && shown.unknown.empty());
+        Check("hud hide: no file hides the defaults", tsv::hudhide::Parse("").Count() == 6);
+    }
+    // hud_style.txt (game/HudStyle.h): the game's own with no file; each choice understood.
+    const Setting* st = Find(L"hud_style.txt");
+    Check("hud style: a Picture choice, the game's own with no file",
+          st && st->tab == Tab::Picture && st->kind == Kind::Choice && st->choices && st->choices->size() == 3 &&
+              !(*st->choices)[0].text && !st->tested);
+    if (st && st->choices && st->choices->size() == 3) {
+        const tsv::hudstyle::Settings arrow = tsv::hudstyle::Parse((*st->choices)[1].text);
+        const tsv::hudstyle::Settings minimal = tsv::hudstyle::Parse((*st->choices)[2].text);
+        Check("hud style: the arrow warnings' choice", arrow.arrow == 0 && arrow.style == tsv::hudstyle::kOwn &&
+                                                           arrow.unknown.empty());
+        Check("hud style: the minimal choice", minimal.style == tsv::hudstyle::kMinimal && minimal.unknown.empty());
+    }
 }
 
 // flat_ui.txt (xr/FlatUi.h, 2026-12-11): a Picture choice, auto with no file, each choice's text

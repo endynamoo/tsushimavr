@@ -27,6 +27,7 @@ std::atomic<bool> g_on{true};          // ki.txt has no `off`
 std::atomic<bool> g_back{false};       // Jin came back (the respawn): the floor at the next tick
 std::atomic<uint64_t> g_secondAt{0};   // a refusal's second short pulse is due then
 std::atomic<bool> g_keyGained{false};  // a key completed (the readout's "+key")
+std::atomic<bool> g_readoutUp{false};  // the readout had the strip at the last Tick (ReadoutUp)
 
 std::mutex g_refuseLock;               // the newest refusal's text, for the readout
 std::string g_refusal;
@@ -64,6 +65,8 @@ Pool& The() {
 }
 
 bool On() { return g_on.load(std::memory_order_relaxed); }
+
+bool ReadoutUp() { return g_readoutUp.load(std::memory_order_relaxed); }
 
 bool Free() { return On() ? The().Free() : infiniteresolve::On(); }
 
@@ -263,6 +266,7 @@ void Tick(uintptr_t base, uint64_t now) {
         if (!refusal.empty()) {
             xr::debugpanellayer::UpdateBanner(refusal, kRefuseMs, kYawDeg, kPitchDeg);
         }
+        g_readoutUp.store(false, std::memory_order_relaxed);
         return;
     }
     // The floor: a load (Jin's object changed) or the respawn (Spirit's Back).
@@ -340,6 +344,7 @@ void Tick(uintptr_t base, uint64_t now) {
     if (!refusal.empty()) in.refusal = refusal.c_str();
     char text[96];
     const ReadoutOut out = readout.Update(in, text, sizeof(text));
+    g_readoutUp.store(out.show, std::memory_order_relaxed);
     if (out.show && out.redraw) {
         xr::debugpanellayer::UpdateBanner(text, kBannerMs, kYawDeg, kPitchDeg);
     }

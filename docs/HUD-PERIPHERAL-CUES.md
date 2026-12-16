@@ -1,7 +1,8 @@
 # A health-only HUD, and cues at the edge of the view (research, 2026-12-16)
 
-> **Status:** research only (branch `research/hud-peripheral`, from `test/beta` 46af06d3). No code
-> was changed. The follow-up build tasks are in section 8.
+> **Status:** research on `research/hud-peripheral` (from `test/beta` 46af06d3). Build steps 2, 3, 5
+> and 6 are built on `feat/hud-health-only` (section 12), not headset-tested yet; step 4 (the edge
+> cues) is on `feat/peripheral-cues`.
 
 The owner, 2026-12-16 ~09:20, in the headset, with the HUD now on one flat quad:
 
@@ -501,3 +502,44 @@ getter, the marker type names), its registry keys, the mod's own logs and HUD sn
 Earlier research this builds on: `build/housekeeping/captures/UI-DISABLE-RESEARCH.md` (2026-12-11),
 `docs/VR-UI-SINGLE-QUAD.md`, `docs/GAME-MENU.md`, `docs/UI-AUDIT.md`, `docs/COMBAT-ENTRY-FX.md`,
 `docs/SNEAK.md`, `docs/FLOATING-UI.md` ("Jin hurt").
+
+---
+
+## 12. Built (feat/hud-health-only, 2026-12-16; not headset-tested)
+
+- **Step 2, `hud_hide.txt`** (`game/HudHide.h`, `game/HudHideGame.cpp`): with no file, StanceSelect
+  (24), ToolSelect (25), HeroStanceIcon (10), HeroQuickFireIcon (9), QuickFire (4) and HitMarker (11)
+  are closed with the game's Hide on every image they are shown (the game's thread, CutsceneSkipGame
+  NoteImage). Names or numbers in the file replace the list (`defaults` adds it back), `none` hides
+  nothing, `off` also lifts the limits below. Each opening is logged with the screen's name and the
+  mod's pad at that moment (`hud hide: StanceSelect (24) OPENED by the game: hidden ...; the mod's
+  pad: RT down 320 ms ...`), and every 10 s the counts: the first headset run says which screen each
+  pop-up is (3.4's probe, without the probe).
+  **The root:** the player's own right trigger reached the game as RT whenever nothing took it (the
+  sword's trigger: Chi-Homura's 0.5 s hold), and the mod holds RT 250 ms to mount and RB 90 ms for a
+  throw. `PadInjectGame.cpp Submit` now lets the game see the mod's RT and RB held at most `hold_rt` /
+  `hold_rb` ms (150 each): the press lands, the hold that opens the stance wheel (RT) or the tool wheel
+  (RB) is let up until the mod lets go. Not while LT is down (the bow draws with RT) or a game menu is
+  up. Logged: `hud hide: the mod's RT held 150 ms: let up for the game ...`.
+- **Step 3, `game_hud.txt health`** (the default; `xr/HudHealth.h`, `shaders/hud.hlsl`): 4.2's
+  rectangles, the bottom ones in widths up from the bottom edge. Kept: the bar (u 0.03-0.45, 0.015 to
+  0.036), the subtitles and bottom prompts (u 0.30-0.70, 0.030 to 0.190; the subtitles' place is a
+  guess), the prompt line (u 0.25-0.75, v 0.54-0.64). Dropped from every pass, the eyes too: the
+  pips (u 0.03-0.30, 0.036 to 0.075) and the corner (u 0.85-1.00, 0.010 to 0.100). The rest goes to
+  the eyes out of a fight. Cards are not kept on the quad: the ones that wait for the player are on
+  the floating screen (`flat_ui.txt`), the others in the eyes out of a fight. The composite keeps only
+  the keep rectangles' rows from the first frame (on the eye's 0.93:1 image: 0.36 of its height), the
+  map's readings count only kept pixels (the HUD's presence, the linger), and the plan keeps the whole
+  image's width and its bottom edge (`HudSingle.h keepBottom`): the bar stays where it was, about 30
+  deg down, the quad shrinks to a strip above it (option B without its caveat: nothing grows back).
+  Logged every 30 s: `hud: game_hud.txt health's rectangles on the UI's map ...` with the rectangles
+  drawn in ('X' UI in a dropped one, '#' kept, ':' the eyes').
+- **Step 5** (`game/ResolveHud.h`, `InfiniteResolveGame.cpp SyncHud`): the Resolve readout on every
+  change (the game's own too), and "Resolve [----] 0.4: not enough to heal" with the dry double tick when
+  the gourd is pressed at the mouth with under one; a soft tick in the left hand for each whole pip
+  gained or spent. With Ki on it waits while Ki's readout has the strip.
+- **Step 6, `hud_style.txt`** (`game/HudStyle.h`, `HudStyleGame.cpp`): the getters +0x98C620 and
+  +0x98B0A0 hooked the first time a word asks (`minimal`, `standard`, `arrow_indicator 0|1`); no file:
+  no hook. The native reads of the arrow byte (+0x693698, +0x6A509F) are not changed. Ship
+  `arrow_indicator 0` once the edge cues are in.
+

@@ -441,6 +441,11 @@ struct Input {
     // source, undistorted. vr_ui.txt hud_gaps, else the session's empty rows (hud_compose auto).
     Run runs[kMostCuts];
     int runCount = 0;
+    // game_hud.txt health (xr/HudHealth.h): the quad sized as for the whole source (the kept rows
+    // keep their size), and with a composite its middle lowered so its bottom edge stays where the
+    // whole source's was (raised only as far as the corners' limit needs): the health bar does not
+    // move, the rows left out come off the top.
+    bool keepBottom = false;
 };
 
 struct Plan {
@@ -460,6 +465,7 @@ struct Plan {
     float textDeg = 0.0f;          // the game's small text (kSmallTextShare), at the middle
     bool textOk = false;
     float pxPerDeg = 0.0f;         // the headset's, at the middle of the eye
+    bool keptBottom = false;       // keepBottom moved the tilt (tiltDeg is the quad's own then)
     Compose compose;               // the composite (off: the source as it is)
     vrui::HudImage image;          // the runtime's image (swapWidth x swapHeight) and where it is drawn
 };
@@ -566,9 +572,11 @@ inline Plan Make(const Input& in) {
     for (int i = 0; i < 4; ++i) p.src[i] = r[i];
     p.srcWidthPx = (r[2] - r[0]) * static_cast<float>(in.gameWidth);
     p.srcHeightPx = (r[3] - r[1]) * static_cast<float>(in.gameHeight);
+    const float wholeAspect = p.srcHeightPx / p.srcWidthPx;  // before the composite
     p.compose = MakeCompose(in.runs, in.runCount);
     p.srcHeightPx *= p.compose.height;  // the composite's own pixels (1:1 with the source's)
     p.aspect = p.srcHeightPx / p.srcWidthPx;
+    const float sizeAspect = in.keepBottom ? wholeAspect : p.aspect;  // what the size is worked out for
     p.distance = vrui::Clamp(in.distance, 0.5f, 5.0f);
     p.tiltDeg = vrui::Clamp(in.tiltDeg, -45.0f, 20.0f);
     p.edgeLimitDeg = EdgeLimitDeg(in.headset);
@@ -578,9 +586,28 @@ inline Plan Make(const Input& in) {
         tanHalf = std::tan(0.5f * vrui::Clamp(in.widthDeg, kLeastWidthDeg, kMostWidthDeg) * kDeg);
     } else if (in.heightDeg >= 1.0f) {
         p.autoSize = false;
-        tanHalf = std::tan(0.5f * vrui::Clamp(in.heightDeg, kLeastWidthDeg, kMostWidthDeg) * kDeg) / p.aspect;
+        tanHalf = std::tan(0.5f * vrui::Clamp(in.heightDeg, kLeastWidthDeg, kMostWidthDeg) * kDeg) / sizeAspect;
     } else {
-        tanHalf = AutoTanHalf(p.aspect, p.tiltDeg, p.edgeLimitDeg);
+        tanHalf = AutoTanHalf(sizeAspect, p.tiltDeg, p.edgeLimitDeg);
+    }
+    if (in.keepBottom && p.compose.on) {
+        // A flat quad facing the eye: its bottom edge's middle is atan(half-height) under its middle.
+        const float bottom = p.tiltDeg * kDeg - std::atan(tanHalf * wholeAspect);
+        float tilt = (bottom + std::atan(tanHalf * p.aspect)) / kDeg;
+        // Lowered, the quad faces further down and its bottom corners reach a little further out:
+        // auto-sized, it is raised just enough to keep them within the limit (its size stays; the
+        // whole source's own tilt always fits, being taller at the same width).
+        if (p.autoSize && WorstEdge(tanHalf, p.aspect, tilt) > p.edgeLimitDeg) {
+            float lo = tilt, hi = p.tiltDeg;
+            for (int i = 0; i < 40; ++i) {
+                const float mid = 0.5f * (lo + hi);
+                if (WorstEdge(tanHalf, p.aspect, mid) <= p.edgeLimitDeg) hi = mid;
+                else lo = mid;
+            }
+            tilt = hi;
+        }
+        p.tiltDeg = tilt;
+        p.keptBottom = true;
     }
     p.widthDeg = 2.0f * std::atan(tanHalf) / kDeg;
     p.heightDeg = 2.0f * std::atan(tanHalf * p.aspect) / kDeg;

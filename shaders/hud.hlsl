@@ -40,6 +40,8 @@ cbuffer Hud : register(b0) {
                      // Compose, ComposeV); else 1 (as it is); yzw: 0
     float4 cutAt;    // the composite's rows where a left-out run starts (unused: 2)
     float4 cutAdd;   // each run's height (unused: 0)
+    float4 health;   // game_hud.txt health (xr/HudHealth.h): x 1 on, y the game's image's width over
+                     // its height (the bottom rectangles are in widths up from the bottom edge); zw 0
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -396,6 +398,23 @@ float PartAlpha(float2 uv, float4 rect) {
     return smoothstep(0.0, 0.012, min(inside.x, inside.y));
 }
 
+// xr/HudHealth.h: a rectangle measured up from the image's bottom edge in its widths (u0, from, u1,
+// to) as (u0, v0, u1, v1); how far a point is outside a rectangle (negative inside); a keep
+// rectangle (fading out over kKeepFeather 0.006 outside it) and a drop rectangle (hard).
+float4 Bottom(float4 r, float wh) {
+    return float4(r.x, 1.0 - r.w * wh, r.z, 1.0 - r.y * wh);
+}
+float Outside(float2 uv, float4 rect) {
+    float2 d = max(rect.xy - uv, uv - rect.zw);
+    return max(d.x, d.y);
+}
+float KeepIn(float2 uv, float4 rect) {
+    return 1.0 - smoothstep(0.0, 0.006, Outside(uv, rect));
+}
+float DropIn(float2 uv, float4 rect) {
+    return 1.0 - step(0.0, Outside(uv, rect));
+}
+
 // WashStrength: a probe's strength, weighed by 1 / (d^2 + kWashNear)^2 (v times kWashAspect).
 void Weigh(float2 uv, float2 at, float a, inout float2 sum) {
     float2 d = (uv - at) * float2(1.0, 0.5625);
@@ -435,9 +454,21 @@ float4 PSMain(VSOut input) : SV_Target {
     float where = lerp(bandAlpha, parts, saturate(info.w));
     // The single quad (layout 2): all of it.
     where = lerp(where, 1.0, step(1.5, info.w));
+    // game_hud.txt health (xr/HudHealth.h kKeep, kDrop): the single quad keeps the health bar, the
+    // subtitles and bottom prompts, and the prompt line; the Resolve pips and the stance and
+    // tools' corner are dropped from every pass, the eyes too.
+    float wh = max(health.y, 0.01);
+    float healthOn = step(0.5, health.x);
+    float keepH = KeepIn(uv, Bottom(float4(0.03, 0.015, 0.45, 0.036), wh));
+    keepH = max(keepH, KeepIn(uv, Bottom(float4(0.30, 0.030, 0.70, 0.190), wh)));
+    keepH = max(keepH, KeepIn(uv, float4(0.25, 0.54, 0.75, 0.64)));
+    float dropH = max(DropIn(uv, Bottom(float4(0.03, 0.036, 0.30, 0.075), wh)),
+                      DropIn(uv, Bottom(float4(0.85, 0.010, 1.00, 0.100), wh))) * healthOn;
+    where = lerp(where, keepH, healthOn * step(1.5, info.w));
     // The eyes (xr/WorldUi.h Where): what the quads do not show, or everything without them.
     where = lerp(where, 1.0 - where, saturate(mask.w));
     where = lerp(where, 1.0, saturate(mask.w - 1.0));
+    where = where * (1.0 - dropH);
 
     float3 post = source.Sample(linearSampler, uv).rgb;
     float3 pre = beforeUi.Sample(linearSampler, uv).rgb;

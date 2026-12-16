@@ -15,7 +15,15 @@
 // (xr/FloatingUi.h) and are never touched. The mod's own surfaces (the item banner, Resolve
 // pips, Ki, the ability banners, the debug panel) are layers of their own: never touched.
 //
-//   on       (no file, an empty file, or "on"): everything, as before.
+//   health   (no file, an empty file, or "health"; the owner, 2026-12-16: "just leave the health
+//            and our banners and stuff"; docs/HUD-PERIPHERAL-CUES.md 4): the single quad keeps only
+//            the health bar, the game's prompt lines (LOW HEALTH, STANDOFF) and the subtitles
+//            (xr/HudHealth.h's rectangles); the Resolve pips and the stance and tools' corner are
+//            dropped from the quad and the eyes; the rest of the game's UI (the meters over heads,
+//            interact prompts, markers) goes to the eyes out of a fight, as before the single
+//            quad. With the parts or the band (hud_layout parts, hud.txt layout band) every piece
+//            stays, less the dropped corners.
+//   on       everything, as before.
 //   minimal  the subtitles, the prompt line and a card on quads; the game's UI in the eyes out
 //            of a fight. The corners (health, tools, objective, pick-ups), the banner and the
 //            pop-ups are dropped. With the band layout (hud.txt layout band, or the stall
@@ -31,7 +39,7 @@
 
 namespace tsv::gamehud {
 
-enum class Mode { On = 0, Minimal = 1, Off = 2 };
+enum class Mode { On = 0, Minimal = 1, Off = 2, Health = 3 };
 
 // The pieces of the game's HUD the headset can show (xr/HudLayout.h): the five parts in the
 // order of hud::Parts(), then the quads that come and go, then the band.
@@ -51,7 +59,7 @@ enum class Piece {
 inline constexpr int kPieces = 10;
 
 struct Config {
-    Mode mode = Mode::On;
+    Mode mode = Mode::Health;
     bool unknown = false;  // a word not understood (logged)
 };
 
@@ -64,7 +72,9 @@ inline Config Parse(const std::string& text) {
         for (char& ch : word) {
             if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
         }
-        if (word == "on" || word == "1" || word == "full") {
+        if (word == "health" || word == "health_only") {
+            c.mode = Mode::Health;
+        } else if (word == "on" || word == "1" || word == "full") {
             c.mode = Mode::On;
         } else if (word == "minimal" || word == "min") {
             c.mode = Mode::Minimal;
@@ -98,12 +108,12 @@ inline Config Parse(const std::string& text) {
 }
 
 inline const char* Name(Mode m) {
-    return m == Mode::Off ? "off" : (m == Mode::Minimal ? "minimal" : "on");
+    return m == Mode::Off ? "off" : m == Mode::Minimal ? "minimal" : m == Mode::Health ? "health" : "on";
 }
 
 // Whether a piece of the game's HUD is put on its quad in this mode.
 inline bool PieceShown(Mode m, Piece p) {
-    if (m == Mode::On) return true;
+    if (m == Mode::On || m == Mode::Health) return true;  // health: the shader keeps its rectangles
     if (m == Mode::Off) return false;
     return p == Piece::Subtitles || p == Piece::PromptLine || p == Piece::Card || p == Piece::Band;
 }
@@ -125,6 +135,11 @@ inline const char* Describe(Mode m) {
     if (m == Mode::Minimal) {
         return "the subtitles, the prompt line and cards on quads, the prompts and markers in "
                "the eyes out of a fight; the corners, the banner and the pop-ups dropped";
+    }
+    if (m == Mode::Health) {
+        return "the health bar, the game's prompt lines (LOW HEALTH, STANDOFF) and the subtitles on the "
+               "HUD's quad; the Resolve pips and the stance and tools' corner dropped from the quad and the "
+               "eyes; the rest of the game's UI (markers, interact prompts) in the eyes out of a fight";
     }
     return "the game's HUD as before (all its quads, its prompts in the eyes out of a fight)";
 }
