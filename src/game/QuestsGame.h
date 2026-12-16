@@ -11,7 +11,7 @@ class Feature;
 }  // namespace tsv::feature
 
 // The quest book's game side (quests.txt; the rules in QuestBook.h, the research and the design in
-// docs/QUEST-ACTS-RESEARCH.md). Shipped with `on banner pin` (alert, journal, banner, pin):
+// docs/QUEST-ACTS-RESEARCH.md). Shipped with `on no_banner pin` (alert, journal, pin; the mod's ink banners, owner 12-16):
 //   - the quest book, fed by the territory book's moves and levels (TerritoryGame.h), found again
 //     on every load; each quest's opening, change and end logged ("quests: ...");
 //   - our Act, the war phase (QuestBook.h PhaseOf), logged and kept in tsushimavr_quests.ini in the

@@ -197,7 +197,7 @@ inline const std::vector<Default>& All() {
         // table, through the map's own follow setter; let go when the quest ends, and a load lets go
         // of a saved one (the place is kept in tsushimavr_quests.ini first). No task-graph writes.
         // The dev words `probe`, `banner_tale` and the second step's `hud` and `map` are left out.
-        {L"quests.txt", "on banner pin\n"},
+        {L"quests.txt", "on no_banner pin\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
