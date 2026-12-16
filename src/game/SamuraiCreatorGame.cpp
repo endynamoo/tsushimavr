@@ -60,6 +60,10 @@ bool g_feedSeen = false;
 std::atomic<uint32_t> g_planVersion{1};
 std::vector<GroupWant> g_plan;  // g_mu
 std::atomic<uint32_t> g_sound{0};  // hero_outfit's forced value (0 the game's)
+std::atomic<int> g_archetype{-1};  // hero_legends_archetype's (-1 the game's), `sounds test` only
+// The options not on the hero's model (Click skips them), read once a model on the game's thread.
+std::mutex g_missingMu;
+Missing g_missingOptions;  // g_missingMu
 
 // What the page shows of the game's side.
 std::atomic<int> g_shown{0}, g_hidden{0}, g_missing{0};
@@ -76,6 +80,7 @@ std::string ReadAll(const std::wstring& path, bool* there) {
 void Replan() {
     g_plan = Plan(g_saved.current, g_config);
     g_sound.store(SoundValue(g_saved.current, g_config));
+    g_archetype.store(ArchetypeValue(g_saved.current, g_config));
     g_planVersion.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -202,7 +207,12 @@ bool Row(const std::string& id, std::string* status) {
         std::lock_guard lock(g_mu);
         if (!g_config.on) return false;
         const Look before = g_saved.current;
-        if (!Click(id, &g_saved.current, status)) return false;
+        Missing missing;
+        {
+            std::lock_guard lockMissing(g_missingMu);
+            missing = g_missingOptions;
+        }
+        if (!Click(id, &g_saved.current, status, &missing)) return false;
         Log("%s: row \"%s\": %s (was %s)", kName, id.c_str(), Describe(g_saved.current).c_str(),
             Describe(before).c_str());
         Replan();
@@ -429,6 +439,8 @@ void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
         kName, keys.size(), groups, missing, unknown);
 }
 
+void PublishMissing(uintptr_t pawn, uintptr_t def);  // below, with the sounds
+
 void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     std::vector<GroupWant> plan;
     {
@@ -473,6 +485,7 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     }
     g_otherSaid = false;
     PublishHeadKeys(pawn, def);
+    PublishMissing(pawn, def);
     if (samePawn) GiveBack(old, pawn);
     g_pawn = pawn;
     g_def = def;
@@ -491,15 +504,21 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
         missed.c_str(), joints, RigVerdict(joints));
 }
 
+uint64_t g_soundObject = 0;  // the game's thread: the object the last apply went to
+
 void ApplySound() {
     if (!g_soundHooked.load(std::memory_order_relaxed)) return;
     const uint32_t want = g_sound.load(std::memory_order_relaxed);
+    const int archetype = g_archetype.load(std::memory_order_relaxed);
     uint64_t object = 0;
     uint32_t game = 0;
     const bool seen = gamesound::LastSwitch(&object, &game);
     const uint32_t key = want ^ (seen ? 0x80000000u : 0u);
-    if (key == g_soundApplied) return;
+    // Again when the game moved the switch to another sound object of the hero's (bout 354: 1735,
+    // then 1775): the switch follows by the hook, the RTPC only from here.
+    if (key == g_soundApplied && object == g_soundObject) return;
     g_soundApplied = key;
+    g_soundObject = object;
     gamesound::ForceSwitch(kHeroOutfit, want);
     static bool everForced = false;  // the game's own, never changed: nothing to say or set back
     if (!want && !everForced) return;
@@ -512,9 +531,137 @@ void ApplySound() {
     }
     const uint32_t now = want ? want : game;
     const bool ok = gamesound::SetSwitchNow(kHeroOutfit, now, object);
-    Log("%s: class sounds: hero_outfit 0x%08X on the hero's sound object %llu (%s)%s", kName, now,
-        static_cast<unsigned long long>(object), want ? "forced on every set of the game's" : "the game's own again",
-        ok ? "" : ": Wwise's SetSwitch did NOT take it");
+    // The class's archetype RTPC with it, as a Legends session sends both; the game's own default
+    // again with the game's own switch.
+    const bool rtpc = archetype >= 0 ? gamesound::SetRtpcNow(kLegendsArchetype, static_cast<float>(archetype), object)
+                                     : gamesound::ResetRtpcNow(kLegendsArchetype, object);
+    Log("%s: class sounds (sounds test): hero_outfit 0x%08X on the hero's sound object %llu (%s)%s; "
+        "hero_legends_archetype %s%s",
+        kName, now, static_cast<unsigned long long>(object),
+        want ? "forced on every set of the game's" : "the game's own again", ok ? "" : ": SetSwitch NOT reached",
+        archetype >= 0 ? std::to_string(archetype).c_str() : "the default again", rtpc ? "" : " (NOT reached)");
+}
+
+// The rows' options none of whose meshes is a group of this model (Click skips them), once a model.
+void PublishMissing(uintptr_t pawn, uintptr_t def) {
+    static uintptr_t s_pawn = 0, s_def = 0;
+    if (pawn == s_pawn && def == s_def) return;
+    s_pawn = pawn;
+    s_def = def;
+    Config c;
+    {
+        std::lock_guard lock(g_mu);
+        c = g_config;
+    }
+    Missing m;
+    std::string names;
+    int count = 0;
+    for (const creator::Row r : {creator::Row::Hair, creator::Row::Look, creator::Row::Mask}) {
+        const Options o = OptionsOf(r);
+        for (int i = 1; i < o.count && i < 64; ++i) {
+            const std::vector<std::string> meshes = detail::Words(MeshesOf(r, i, c));
+            if (meshes.empty()) continue;  // shows nothing of its own (a "none"): never skipped
+            bool any = false;
+            for (const std::string& mesh : meshes) any = any || GroupOf(pawn, def, GroupHash(mesh)) > 0;
+            if (any) continue;
+            m.bits[static_cast<int>(r)] |= 1ull << i;
+            ++count;
+            if (names.size() < 200) names += std::string(names.empty() ? "" : ", ") + RowKey(r) + " " + o.list[i].key;
+        }
+    }
+    {
+        std::lock_guard lock(g_missingMu);
+        g_missingOptions = m;
+    }
+    Log("%s: %d option(s) not on the hero's model, skipped by their rows%s%s", kName, count, count ? ": " : "",
+        names.c_str());
+}
+
+// --- Each shown piece, a second after a look is put on (the owner, 2026-12-16 11:00: "We need that
+// same GPU simulation on the armors that disappear") -------------------------------------------------
+// [static, v1053.9.1110.1020] Showing a group is already the game's own path to its simulation:
+// AddGroup's worker (+0x5875A0) calls the binding's refresh +0x9D8C40, which, for a binding with
+// simulated parts ([binding+0x3A] bit 0x10), calls +0x9D7070: the two particle buffers ([rec+0x18],
+// [rec+0x20], +0x57A570) for every skin record a shown part uses. The CPU workers size the palette
+// each frame (+0x5793B0 from +0x59F936 / +0x59FAA5), giving each such record its rows after the
+// skeleton's ([rec+0x9C]), and +0x57D2A0 builds its GPU job each frame. So nothing more is called
+// here: this line says, per piece, whether that happened, so a piece that does not draw is named
+// with its reason (removed again, no mesh, a simulated record with no buffers or no rows).
+constexpr uintptr_t kBindingRecords = 0x78, kRecordSize = 0xD0, kRecordRows = 0x10, kRecordSim = 0x18,
+                    kRecordStart = 0x9C, kGroupChildren = 0x38, kBindingFlags = 0x3A;
+constexpr uint64_t kCheckAfterMs = 1000;
+uint64_t g_checkAt = 0;  // the game's thread: when the next per-piece line is due (0 none)
+
+void CheckPieces(uintptr_t pawn) {
+    const uintptr_t binding = Get<uintptr_t>(pawn + kBindingAt, 0);
+    const uintptr_t parts = binding ? Get<uintptr_t>(binding + kBindingParts, 0) : 0;
+    const uintptr_t records = binding ? Get<uintptr_t>(binding + kBindingRecords, 0) : 0;
+    const uintptr_t resource = binding ? Get<uintptr_t>(binding + kBindingResource, 0) : 0;
+    const int32_t partCount = resource ? Get<int32_t>(resource + 8, -1) : -1;
+    if (!binding || Get<uintptr_t>(binding + kBindingOwner, 0) != pawn || parts < 0x10000 || records < 0x10000 ||
+        partCount <= 0 || partCount > kMostParts) {
+        Log("%s: pieces: his model's parts not read (binding %llX): no per-piece line", kName,
+            static_cast<unsigned long long>(binding));
+        return;
+    }
+    const bool simModel = (Get<uint8_t>(binding + kBindingFlags, 0) & 0x10) != 0;
+    std::string each;
+    int groups = 0, drawn = 0, doubtful = 0;
+    for (const Entry& e : g_entries) {
+        if (e.want.want != Want::Show || !e.record) continue;
+        ++groups;
+        uint16_t range[2] = {0, 0};
+        Read(e.record, range, sizeof(range));
+        const int32_t children = Get<int32_t>(e.record + kGroupChildren, 0);
+        const int removed = Removed(pawn, e.record);
+        int count = 0, noMesh = 0, sim = 0, noBuffers = 0, noRows = 0;
+        for (int p = range[0]; p < range[1] && p < partCount; ++p) {
+            ++count;
+            const uintptr_t entry = parts + static_cast<uintptr_t>(p) * kPartSize;
+            if (Get<uintptr_t>(entry, 0) < 0x10000) {
+                ++noMesh;
+                continue;
+            }
+            const int16_t rec = Get<int16_t>(entry + 0x16, -1);
+            if (rec < 0) continue;
+            const uintptr_t r = records + static_cast<uintptr_t>(rec) * kRecordSize;
+            const uintptr_t rowsAt = Get<uintptr_t>(r + kRecordRows, 0);
+            const int32_t rows = rowsAt ? Get<int32_t>(rowsAt, 0) : 0;
+            const uintptr_t buffers = Get<uintptr_t>(r + kRecordSim, 0);
+            const int32_t start = Get<int32_t>(r + kRecordStart, -1);
+            // A simulated record: buffers made for it (shown), or its rows past the skeleton's.
+            if (buffers) {
+                ++sim;
+                if (start < 0 || rows <= 0) ++noRows;
+            } else if (simModel && rows > 0 && start < 0) {
+                ++noBuffers;
+            }
+        }
+        const bool ok = removed == 0 && count > noMesh && noRows == 0;
+        if (ok) ++drawn; else ++doubtful;
+        if (each.size() < 1500) {
+            char line[200];
+            std::snprintf(line, sizeof(line), "%s%s %s, %d part(s)%s, %d simulated%s%s%s", each.empty() ? "" : "; ",
+                          e.want.mesh.c_str(), removed == 1 ? "REMOVED again" : removed == 0 ? "shown" : "not read",
+                          count, noMesh ? " (some with no mesh)" : "", sim,
+                          noRows ? " (NO palette rows for some)" : "",
+                          noBuffers ? " (records with no particle buffers)" : "",
+                          children > 0 ? ", with attached things" : "");
+            each += line;
+        }
+    }
+    std::string body;
+    for (int i = 0; i < kHeroMeshCount; ++i) {
+        if (PartOf(kHeroMeshes[i]) != creator::Part::Body) continue;
+        const intptr_t record = GroupOf(pawn, Get<uintptr_t>(pawn + kDefAt, 0), GroupHash(kHeroMeshes[i]));
+        if (record <= 0) continue;
+        const int removed = Removed(pawn, static_cast<uintptr_t>(record));
+        if (removed == 1) body += std::string(body.empty() ? "" : ", ") + (kHeroMeshes[i] + 5);  // past "hero_"
+    }
+    Log("%s: pieces of the look (%s model): %d shown group(s), %d drawn as far as read, %d NOT: %s; the body's groups "
+        "removed under it: %s",
+        kName, simModel ? "a simulating" : "a plain", groups, drawn, doubtful, each.empty() ? "none" : each.c_str(),
+        body.empty() ? "none" : body.c_str());
 }
 
 void OnImageGame(uintptr_t pawn, uint64_t now) {
@@ -524,7 +671,14 @@ void OnImageGame(uintptr_t pawn, uint64_t now) {
     const uintptr_t def = Get<uintptr_t>(pawn + kDefAt, 0);
     if (!def) return;
     const uint32_t version = g_planVersion.load(std::memory_order_relaxed);
-    if (pawn != g_pawn || def != g_def || version != g_version) Resolve(pawn, def, version);
+    if (pawn != g_pawn || def != g_def || version != g_version) {
+        Resolve(pawn, def, version);
+        g_checkAt = now + kCheckAfterMs;
+    }
+    if (g_checkAt && now >= g_checkAt) {
+        g_checkAt = 0;
+        CheckPieces(pawn);
+    }
     for (Entry& e : g_entries) {
         const bool wasTouched = e.touched;
         bool changed = false;
@@ -616,16 +770,22 @@ void ReadSwitch(const std::wstring& dir) {
                 "set(s) from the file%s",
                 kName, present ? "read" : "not there (the defaults)", g_config.on ? "ON" : "off",
                 g_config.preview ? "on" : "off", g_config.distanceCm, g_config.orbitDeg, std::fabs(g_config.sideDeg),
-                g_config.sideDeg >= 0.0f ? "left" : "right", g_config.timeScale, g_config.sounds ? "on" : "off",
+                g_config.sideDeg >= 0.0f ? "left" : "right", g_config.timeScale,
+                !g_config.sounds ? "off" : g_config.soundsTest ? "test (the row live)" : "greyed (soon)",
                 g_config.sets.size(), g_config.unknown ? "; some lines not understood" : "");
             LoadLocked();
             Replan();
+            if (g_config.on && g_config.sounds && !g_config.soundsTest) {
+                Log("%s: class sounds: the row greyed, \"Sounds: soon\" (%s); creator.txt `sounds test` makes it "
+                    "live for a headset try",
+                    kName, kSoundsWhy);
+            }
         }
         if (g_config.on && !g_pageAdded) {
             g_pageAdded = true;
             ingamemenu::AddPage(kPageName, Content, Row, 500);
         }
-        hook = g_config.on && g_config.sounds && !g_soundHooked.load();
+        hook = g_config.on && g_config.sounds && g_config.soundsTest && !g_soundHooked.load();
         if (g_config.on) FollowSlotsLocked();
         g_previewEnabled.store(g_config.on && g_config.preview);
         g_previewDistance.store(g_config.distanceCm);

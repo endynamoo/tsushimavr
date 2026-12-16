@@ -211,13 +211,23 @@ void Plans() {
 }
 
 void SoundValues() {
-    Config c;
+    Config c = ParseConfig("sounds test\n", true);
+    Check("sound: `sounds test` makes the row live", c.sounds && c.soundsTest && c.unknown == 0);
     Look l;
-    Check("sound: the game's own", SoundValue(l, c) == 0);
+    Check("sound: the game's own", SoundValue(l, c) == 0 && ArchetypeValue(l, c) == -1);
     l.pick[static_cast<int>(Row::Sounds)] = OptionIndex(Row::Sounds, "hunter");
     Check("sound: the Hunter is archer", SoundValue(l, c) == tsv::gamesound::WwiseId("archer"));
+    Check("sound: the Hunter's archetype is 1", ArchetypeValue(l, c) == 1);
     l.pick[static_cast<int>(Row::Sounds)] = OptionIndex(Row::Sounds, "assassin");
     Check("sound: the Assassin is ninja", SoundValue(l, c) == tsv::gamesound::WwiseId("ninja"));
+    Check("sound: the Assassin's archetype is 3", ArchetypeValue(l, c) == 3);
+    Check("sound: hero_legends_archetype's id", tsv::gamesound::WwiseId("hero_legends_archetype") == kLegendsArchetype);
+    // The default (bout 354, nothing heard): the row greyed, nothing forced whatever the save says.
+    const Config d;
+    Check("sound: by default nothing is forced", d.sounds && !d.soundsTest && SoundValue(l, d) == 0 &&
+                                                     ArchetypeValue(l, d) == -1);
+    Check("sound: `sounds on` is the greyed row", !ParseConfig("sounds on\n", true).soundsTest &&
+                                                      ParseConfig("sounds on\n", true).sounds);
     c.sounds = false;
     Check("sound: sounds off", SoundValue(l, c) == 0);
 }
@@ -234,6 +244,17 @@ void Pages() {
     Config noSounds;
     noSounds.sounds = false;
     Check("page: no sounds row with sounds off", Page(l, noSounds, PageState{}).rows.size() == static_cast<size_t>(kRows));
+    {
+        const im::PageRow& sounds = p.rows[static_cast<size_t>(Row::Sounds)];
+        Check("page: the sounds row greyed, its value soon", sounds.id == "next:sounds" && !sounds.enabled &&
+                                                                 sounds.label == "Sounds: soon" &&
+                                                                 im::OneWord(sounds.label));
+        const im::PageContent live = Page(l, ParseConfig("sounds test\n", true), PageState{});
+        Check("page: `sounds test` the row live", live.rows[static_cast<size_t>(Row::Sounds)].enabled);
+        bool every = true;
+        for (const im::PageRow& r : p.rows) every = every && im::OneWord(r.label);
+        Check("page: every row one word", every);
+    }
     bool fit = true;
     l.pick[static_cast<int>(Row::Sounds)] = 1;
     PageState s;
@@ -257,6 +278,22 @@ void Pages() {
     Check("click: reset", Click("reset", &k, &status) && k.Game());
     Check("click: reset again does nothing", !Click("reset", &k, &status));
     Check("click: not a row", !Click("next:legs", &k, &status) && !Click("what", &k, &status));
+
+    // Options not on the model are skipped (bout 354: the five Oni masks showed nothing).
+    Missing missing;
+    for (int i = OptionIndex(Row::Mask, "oni_1"); i <= OptionIndex(Row::Mask, "oni_5"); ++i) {
+        missing.bits[static_cast<int>(Row::Mask)] |= 1ull << i;
+    }
+    Look m;
+    m.pick[static_cast<int>(Row::Mask)] = OptionIndex(Row::Mask, "none");
+    Check("click: past the missing Oni masks", Click("next:mask", &m, &status, &missing) &&
+                                                   m.at(Row::Mask) == OptionIndex(Row::Mask, "kitsune"));
+    Check("click: the game's own is never missing", !missing.Has(Row::Mask, 0));
+    Missing all;
+    all.bits[static_cast<int>(Row::Helmet)] = ~0ull;
+    Look h;
+    Check("click: every other option missing goes round to the game's own", Click("next:helmet", &h, &status, &all) == false &&
+                                                                                h.at(Row::Helmet) == 0);
 }
 
 void Saves() {
