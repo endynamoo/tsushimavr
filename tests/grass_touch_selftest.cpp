@@ -2,9 +2,11 @@
 // points along them, a joint's frame, and the spawn's packing.
 
 #include "game/GrassTouch.h"
+#include "game/PsysKindList.h"
 
 #include <cmath>
 #include <cstdio>
+#include <map>
 
 using namespace tsv::grasstouch;
 
@@ -242,6 +244,123 @@ int main() {
                                          std::string(PartName(kRightHand)) == "right hand" &&
                                          std::string(PartName(99)) == "?");
     Check("budget: body + both arms fit", 25 + 20 <= kMostEmitters);
+
+    // --- the arms only when low ---
+    {
+        Check("low: default 110 cm", Parse("").low == kDefaultLow && kDefaultLow == 110.0f);
+        Check("low: 90", Parse("low 90").low == 90.0f);
+        Check("low: off is always", Parse("low off").low == 0.0f);
+        Check("low: out of range ignored", Parse("low 10 low 500").low == kDefaultLow);
+        Check("low: a gate change is not a shape change",
+              SameShapes(Parse("low 90"), Parse("low 120")) && !SameGate(Parse("low 90"), Parse("low 120")));
+        Check("low: same gate", SameGate(Parse("low 90 body 40"), Parse("low 90")));
+
+        Capsule hand;
+        hand.a = {0, 0, 180};
+        hand.b = {0, 0, 160};
+        Check("lowest: the lower end above the ground", Near(LowestAbove(hand, 50.0f), 110.0f));
+        Check("gate: below the line starts", StaysLow(100.0f, false, 110.0f));
+        Check("gate: at the line starts", StaysLow(110.0f, false, 110.0f));
+        Check("gate: above the line does not start", !StaysLow(115.0f, false, 110.0f));
+        Check("gate: inside the band stays", StaysLow(120.0f, true, 110.0f));
+        Check("gate: past the band stops", !StaysLow(126.0f, true, 110.0f));
+        Check("gate: off is always low", StaysLow(500.0f, false, 0.0f));
+        Check("gate: NAN keeps the state", StaysLow(NAN, true, 110.0f) && !StaysLow(NAN, false, 110.0f));
+        Check("held: on the body's axis, inside its cylinder",
+              kHeldPlace[0] == 0.0f && kHeldPlace[1] == 0.0f && kHeldPlace[2] >= kBodyBottom &&
+                  kHeldPlace[2] <= kBodyTop && kHeldPlace[3] == 1.0f);
+    }
+
+    // --- the 10 s count ---
+    {
+        FedWindow w;
+        Check("window: not due before it begins", !Due(w, 50000));
+        FedTick t;
+        t.fed[kBody] = 25;
+        t.fed[kLeftHand] = 4;
+        t.held = 6;
+        t.unknown = 1;
+        Check("tick: total is fed and unknown, not held", Total(t) == 30);
+        Add(w, t, 1000);
+        FedTick u;
+        u.fed[kBody] = 15;
+        Add(w, u, 1100);
+        Check("window: two ticks", w.ticks == 2 && w.start == 1000);
+        Check("window: body per tick", Near(PerTick(w, w.fed[kBody]), 20.0f));
+        Check("window: all fed per tick", Near(FedPerTick(w), 22.5f));
+        Check("window: held per tick", Near(PerTick(w, w.held), 3.0f));
+        Check("window: peak", w.peak == 30);
+        Check("window: not due at 9.9 s", !Due(w, 10900));
+        Check("window: due at 10 s", Due(w, 11000));
+        Check("window: no ticks is 0", PerTick(FedWindow{}, 5) == 0.0f);
+        FedWindow z;
+        Add(z, FedTick{}, 0);
+        Check("window: a start at time 0 still begins", z.start != 0);
+    }
+
+    // --- every loaded psys: the scene's list ---
+    {
+        using namespace tsv::psyskinds;
+        Check("list: psys list's place in the scene",
+              ListHead(0x140000000ull, kPsysKind) == 0x140000000ull + 0x1ED1FD0 + 0x12078 + 0x3C80);
+        std::map<uint64_t, uint64_t> mem;
+        auto read = [&](uint64_t a, uint64_t* out) {
+            const auto it = mem.find(a);
+            if (it == mem.end()) return false;
+            *out = it->second;
+            return true;
+        };
+        const uint64_t head = 0x5000000;
+        mem[head] = 0x100000;  // first
+        mem[0x100000 + kNext] = 0x200000;
+        mem[0x200000 + kNext] = 0x300000;
+        mem[0x300000 + kNext] = 0;
+        int n = 0;
+        uint64_t seen[8] = {};
+        int at = 0;
+        Walked w = Walk(head, read, [&](uint64_t r) { seen[at < 7 ? at++ : 7] = r; return true; }, 100, &n);
+        Check("walk: three to the end", w == Walked::kEnd && n == 3 && seen[0] == 0x100000 &&
+                                            seen[2] == 0x300000);
+        w = Walk(head, read, [&](uint64_t r) { return r != 0x200000; }, 100, &n);
+        Check("walk: stops when asked", w == Walked::kStopped && n == 2);
+        w = Walk(head, read, [](uint64_t) { return true; }, 2, &n);
+        Check("walk: cut at its bound", w == Walked::kCut && n == 2);
+        mem[0x300000 + kNext] = 0x100000;  // back to the first
+        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
+        Check("walk: a loop to the first refused", w == Walked::kBroken && n == 3);
+        mem[0x300000 + kNext] = 0x300000;  // to itself
+        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
+        Check("walk: a self-loop refused", w == Walked::kBroken);
+        mem[0x300000 + kNext] = 0x400000;  // unreadable next's next
+        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
+        Check("walk: an unreadable entry is broken", w == Walked::kBroken && n == 4);
+        mem[0x300000 + kNext] = 0x20;  // a low address
+        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
+        Check("walk: a low address is broken", w == Walked::kBroken && n == 3);
+        mem[head] = 0;
+        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
+        Check("walk: an empty list", w == Walked::kEnd && n == 0);
+        w = Walk(0x7777, read, [](uint64_t) { return true; }, 100, &n);
+        Check("walk: an unreadable head", w == Walked::kBroken && n == 0);
+        Check("walk: names", std::string(WalkedName(Walked::kCut)).find("CUT") != std::string::npos);
+
+        Ranked top[3];
+        int k = 0;
+        const int counts[] = {5, 9, 1, 9, 12, 3};
+        for (int i = 0; i < 6; ++i) {
+            Ranked r;
+            r.hash = static_cast<uint64_t>(i + 1);
+            r.instances = counts[i];
+            k = KeepTop(top, k, 3, r);
+        }
+        Check("top: three kept", k == 3);
+        Check("top: largest first", top[0].instances == 12 && top[1].instances == 9 &&
+                                        top[2].instances == 9);
+        Check("top: a tie keeps the first seen first", top[1].hash == 2 && top[2].hash == 4);
+        Ranked one;
+        one.instances = 1;
+        Check("top: no room keeps none", KeepTop(top, 0, 0, one) == 0);
+    }
 
     std::printf("grass_touch_selftest: %d/%d checks passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;

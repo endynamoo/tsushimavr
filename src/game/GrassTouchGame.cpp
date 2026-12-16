@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/EffectCatalogue.h"
+#include "game/PsysKindList.h"
 #include "game/PsysLookupGame.h"
 
 namespace tsv::grasstouch {
@@ -70,6 +71,28 @@ constexpr Code kNotify{0x93FD30,
                         0xFF, 0xA0, 0x58, 0x01, 0x00, 0x00, 0xC3},
                        20};
 constexpr uintptr_t kVtNotify = 0x160;
+
+// Every loaded psys (PsysKindList.h): the game's own walk of the scene's psys list (+0x74DB1D:
+// mov edx, 0x3C8; lea rcx, [rip -> +0x1ED1FD0]; call +0x85F2C0; mov rax, [rax]; lea rbx,
+// [rax + 0x20]), the list's place in the scene (+0x85F2C0: kind * 16 + 0x12078), and a psys's
+// live instances (+0x747BD5: count [res + 0x98], handles [res + 0x90]). The scene's address and
+// the call are in the first check's bytes, so another build fails it.
+constexpr Code kKindWalk{0x74DB1D,
+                         {0xBA, 0xC8, 0x03, 0x00, 0x00, 0x48, 0x8D, 0x0D, 0xA7, 0x44, 0x78, 0x01,
+                          0xE8, 0x92, 0x17, 0x11, 0x00, 0x48, 0x8B, 0x00, 0x48, 0x8D, 0x58, 0x20},
+                         24};
+constexpr Code kKindHead{0x85F2C0,
+                         {0x48, 0x63, 0xC2, 0x48, 0xC1, 0xE0, 0x04, 0x48, 0x05, 0x78, 0x20, 0x01,
+                          0x00, 0x48, 0x03, 0xC1, 0xC3},
+                         17};
+constexpr Code kInstanceArray{0x747BD5,
+                              {0x39, 0x9A, 0x98, 0x00, 0x00, 0x00, 0x7E, 0x39, 0x4C, 0x8B, 0xC3,
+                               0x48, 0x8B, 0x82, 0x90, 0x00, 0x00, 0x00},
+                              18};
+constexpr int kMostInstancesRead = 64;  // a psys's instances looked at in the census
+constexpr int kMostUnderJin = 16;       // census lines of psys under Jin
+constexpr int kMostTop = 6;             // census lines of the most-instanced psys
+constexpr int kJinDepth = 3;            // an instance's parents looked at for Jin
 constexpr uintptr_t kNodeParent = 0x38, kNodeJoint = 0xF0, kNodeAttached = 0xF4,
                     kNodeRotation = 0x110, kNodePlace = 0x120;
 // A node's children: [node+0x2C8] the first, each child's next at +0x40 (+0x9D6360).
@@ -210,6 +233,7 @@ using psyslookup::PsysIn;
 
 std::atomic<uintptr_t> g_base{0};
 std::atomic<int> g_ready{-1};  // -1 not checked, 0 other bytes, 1 found
+std::atomic<int> g_kinds{-1};  // the scene's psys list: -1 not checked, 0 other bytes, 1 found
 
 std::mutex g_lock;
 Settings g_settings;
@@ -225,6 +249,7 @@ struct Spawned {
     int part = kBody;
     uint64_t lastStart = 0;
     bool alone = false;  // started without a count: the game's, left alone
+    bool held = false;   // an arm point held at the body while its arm is raised
 };
 Spawned g_spawned[kMostSpawned];
 int g_spawnedCount = 0;
@@ -232,9 +257,21 @@ uintptr_t g_spawnedJin = 0;
 uint64_t g_spawnedRev = ~0ull;
 bool g_spawnedArms = false;  // the arms were placed (else tried again)
 bool g_found = false;        // a psys was found for the last spawn
+uint64_t g_foundHash = 0;    // the first psys found (for the 10 s line)
 uint64_t g_lastTick = 0, g_lastArms = 0, g_lastFind = 0, g_lastProbe = 0;
 uintptr_t g_listedJin = 0;  // `probe`: the psys listed for this Jin
 uint64_t g_listedRev = ~0ull;
+uintptr_t g_censusJin = 0;  // the census was logged for this Jin
+uint64_t g_censusAt = 0;    // when; once more a minute later (the world loaded round him)
+bool g_censusAgain = false;
+constexpr uint64_t kCensusAgainMs = 60000;
+// The arms' gate (StaysLow), by part; how often a part was raised or lowered in the window.
+bool g_low[kPartCount] = {true, true, true, true, true};
+int g_gateFlips = 0;
+FedWindow g_window;
+// The last walk of the scene's psys list, for the 10 s line when nothing was found.
+int g_lastLoaded = -1;
+psyskinds::Walked g_lastWalk = psyskinds::Walked::kEnd;
 
 uintptr_t Jin(uintptr_t base) {
     uintptr_t jin = 0;
@@ -356,6 +393,151 @@ const char* DefaultName(uint64_t hash) {
     return "named in grass_touch.txt";
 }
 
+// A name for the census: a default's, the catalogue's, or none.
+const char* AnyName(uint64_t hash) {
+    for (int i = 0; i < kDefaultNameCount; ++i) {
+        if (fxcat::NameHash(kDefaultNames[i]) == hash) return kDefaultNames[i];
+    }
+    const char* name = fxcat::NameOf(hash);
+    return name ? name : "no name known";
+}
+
+// --- Every loaded psys: the scene's list (PsysKindList.h) ------------------------------------------
+
+bool ReadWord(uint64_t address, uint64_t* out) {
+    return ReadValue(static_cast<uintptr_t>(address), out);
+}
+
+uint64_t PsysListHead(uintptr_t base) {
+    return static_cast<uint64_t>(psyskinds::ListHead(base, psyskinds::kPsysKind));
+}
+
+// `res` when it is a psys resource (its kind 0x3C8), with its own name hash.
+bool LoadedPsys(uintptr_t res, uint64_t* own) {
+    int32_t kind = 0;
+    return ReadValue(res + psyskinds::kKind, &kind) && kind == psyskinds::kPsysKind &&
+           ReadValue(res + psyskinds::kOwnHash, own);
+}
+
+// Each of `hashes` among every loaded psys, in one walk: `out[k]` the resource, 0 when it is not
+// loaded. Returns how many were found.
+int FindLoaded(uintptr_t base, const uint64_t* hashes, int n, uintptr_t* out) {
+    for (int k = 0; k < n; ++k) out[k] = 0;
+    if (g_kinds.load(std::memory_order_relaxed) != 1 || n <= 0) return 0;
+    int found = 0, walked = 0;
+    const psyskinds::Walked how = psyskinds::Walk(
+        PsysListHead(base), ReadWord,
+        [&](uint64_t r) {
+            uint64_t own = 0;
+            if (!LoadedPsys(static_cast<uintptr_t>(r), &own)) return true;
+            for (int k = 0; k < n; ++k) {
+                if (!out[k] && hashes[k] == own) {
+                    out[k] = static_cast<uintptr_t>(r);
+                    ++found;
+                }
+            }
+            return found < n;
+        },
+        psyskinds::kMostLoaded, &walked);
+    g_lastLoaded = walked;
+    g_lastWalk = how;
+    return found;
+}
+
+// The psys instance a handle holds, when it is of the psys class this was read from.
+uintptr_t InstanceAt(uintptr_t base, uintptr_t handles, int32_t i) {
+    uintptr_t handle = 0, instance = 0, vt = 0;
+    if (!ReadValue(handles + static_cast<uintptr_t>(i) * 8, &handle) || handle < 0x10000 ||
+        !ReadValue(handle, &instance) || instance < 0x10000) {
+        return 0;
+    }
+    return ReadValue(instance, &vt) && vt == base + kPsysVtable ? instance : 0;
+}
+
+// How many parents up `instance` hangs under Jin (1: his own child), 0 when not under him.
+int UnderJin(uintptr_t instance, uintptr_t jin) {
+    uintptr_t at = instance;
+    for (int depth = 1; depth <= kJinDepth; ++depth) {
+        uintptr_t parent = 0;
+        if (!ReadValue(at + kNodeParent, &parent) || parent < 0x10000 || parent == at) return 0;
+        if (parent == jin) return depth;
+        at = parent;
+    }
+    return 0;
+}
+
+// The census: every loaded psys, the ones with live instances, the ones running under Jin (the
+// game's own bend round Jin is one of them when it is a psys), and the most-instanced ones (a
+// psys every character carries). Read only; logged once per Jin, and in `probe`.
+void Census(uintptr_t base, uintptr_t jin, const char* why) {
+    if (g_kinds.load(std::memory_order_relaxed) != 1) {
+        Log("%s: census (%s): the scene's psys list NOT found (another build?): no census", kName, why);
+        return;
+    }
+    int loaded = 0, live = 0, read = 0, under = 0, listed = 0, walked = 0;
+    psyskinds::Ranked top[kMostTop];
+    int topCount = 0;
+    const psyskinds::Walked how = psyskinds::Walk(
+        PsysListHead(base), ReadWord,
+        [&](uint64_t r) {
+            const uintptr_t res = static_cast<uintptr_t>(r);
+            uint64_t own = 0;
+            if (!LoadedPsys(res, &own)) return true;
+            ++loaded;
+            int32_t count = 0;
+            uintptr_t handles = 0;
+            if (!ReadValue(res + psyskinds::kInstanceCount, &count) || count <= 0 ||
+                count > psyskinds::kMostInstances || !ReadValue(res + psyskinds::kInstances, &handles) ||
+                handles < 0x10000) {
+                return true;
+            }
+            ++live;
+            psyskinds::Ranked rank;
+            rank.hash = own;
+            rank.res = r;
+            rank.instances = count;
+            topCount = psyskinds::KeepTop(top, topCount, kMostTop, rank);
+            const int look = count < kMostInstancesRead ? count : kMostInstancesRead;
+            int mine = 0, depth = 0;
+            uintptr_t first = 0;
+            for (int i = 0; i < look; ++i) {
+                const uintptr_t instance = InstanceAt(base, handles, i);
+                if (!instance || Ours(instance)) continue;
+                ++read;
+                const int d = UnderJin(instance, jin);
+                if (!d) continue;
+                if (!mine++) {
+                    first = instance;
+                    depth = d;
+                }
+            }
+            if (!mine) return true;
+            ++under;
+            if (listed++ >= kMostUnderJin) return true;
+            int32_t joint = -1;
+            float place[4] = {};
+            ReadValue(first + kNodeJoint, &joint);
+            Read(first + kNodePlace, place, sizeof(place));
+            Log("%s: census: psys %016llX (%s) runs under Jin: %d of its %d instance(s) (the first %s, "
+                "joint %d, at (%.0f, %.0f, %.0f) cm, %s); resource %llX",
+                kName, static_cast<unsigned long long>(own), AnyName(own), mine, count,
+                depth == 1 ? "his own child" : "under one of his things", joint, place[0], place[1],
+                place[2], PsysRuns(first) ? "running" : "not running", static_cast<unsigned long long>(res));
+            return true;
+        },
+        psyskinds::kMostLoaded, &walked);
+    for (int i = 0; i < topCount; ++i) {
+        Log("%s: census: most instanced %d: psys %016llX (%s), %d instance(s); resource %llX", kName,
+            i + 1, static_cast<unsigned long long>(top[i].hash), AnyName(top[i].hash), top[i].instances,
+            static_cast<unsigned long long>(top[i].res));
+    }
+    Log("%s: census (%s): %d psys loaded (the scene's list: %d walked, %s), %d with live instances "
+        "(%d instance(s) read), %d under Jin%s. The game's own bend round Jin, when it is a psys, is "
+        "one of those under Jin: try one with `effect <hex>` in grass_touch.txt",
+        kName, why, loaded, walked, psyskinds::WalkedName(how), live, read, under,
+        listed > kMostUnderJin ? " (the first 16 listed)" : "");
+}
+
 // `probe`: every psys of the tables and every psys child under Jin, logged once per Jin.
 void ListPsys(uintptr_t jin) {
     uintptr_t tables[kMostAncestors + 1] = {}, owners[kMostAncestors + 1] = {};
@@ -460,6 +642,13 @@ void Unplace(uintptr_t base, uintptr_t object, bool kept) {
     }
 }
 
+// Where a point goes now: its joint and place, or (an arm raised) held at the body.
+bool PlaceNow(uintptr_t base, uintptr_t object, const Spawned& sp) {
+    alignas(16) float place[4];
+    std::memcpy(place, sp.held ? kHeldPlace : sp.place, sizeof(place));
+    return Place(base, object, sp.held ? kRootJoint : sp.joint, place);
+}
+
 Started Start(uintptr_t base, uintptr_t jin, Spawned& sp, uint64_t now) {
     bool kept = false;
     const uintptr_t object = CallTrigger(base, sp.psys, jin, &kept);
@@ -467,9 +656,8 @@ Started Start(uintptr_t base, uintptr_t jin, Spawned& sp, uint64_t now) {
     sp.object = 0;
     sp.kept = false;
     if (!object) return Started::kNone;
-    alignas(16) float place[4];
-    std::memcpy(place, sp.place, sizeof(place));
-    if (!Place(base, object, sp.joint, place)) {
+    if (!kept) sp.held = false;  // no count: never touched again, so placed on its joint
+    if (!PlaceNow(base, object, sp)) {
         Unplace(base, object, kept);  // never left at the psys's own place
         return Started::kUnplaced;
     }
@@ -492,10 +680,24 @@ void SpawnAll(uintptr_t base, uintptr_t jin, const Settings& s, uint64_t rev, ui
     // A search that found nothing is logged once for this Jin and these settings, not each retry.
     const bool tell = jin != g_spawnedJin || rev != g_spawnedRev || g_found;
     const int tries = s.effects > 0 ? s.effects : kDefaultNameCount;
+    // First every loaded psys by its own name (the scene's list: wherever it was loaded from),
+    // then the old search (Jin's and his things' prefab tables, the global scan).
+    uint64_t wanted[kMostEffects > kDefaultNameCount ? kMostEffects : kDefaultNameCount] = {};
+    uintptr_t loaded[kMostEffects > kDefaultNameCount ? kMostEffects : kDefaultNameCount] = {};
+    for (int k = 0; k < tries; ++k) {
+        wanted[k] = s.effects > 0 ? s.effect[k] : fxcat::NameHash(kDefaultNames[k]);
+    }
+    FindLoaded(base, wanted, tries, loaded);
     for (int k = 0; k < tries && found < kMostEffects; ++k) {
-        const uint64_t hash = s.effects > 0 ? s.effect[k] : fxcat::NameHash(kDefaultNames[k]);
+        const uint64_t hash = wanted[k];
         char where[192] = {};
-        const uintptr_t res = FindPsys(jin, hash, where, sizeof(where));
+        uintptr_t res = loaded[k];
+        if (res) {
+            std::snprintf(where, sizeof(where), "the scene's list of loaded psys (resource %llX)",
+                          static_cast<unsigned long long>(res));
+        } else {
+            res = FindPsys(jin, hash, where, sizeof(where));
+        }
         if (res || tell) {
             Log("%s: displacement psys %016llX (%s): %s%s", kName,
                 static_cast<unsigned long long>(hash),
@@ -512,10 +714,21 @@ void SpawnAll(uintptr_t base, uintptr_t jin, const Settings& s, uint64_t rev, ui
     g_spawnedRev = rev;
     g_lastFind = now;
     g_found = found > 0;
+    g_foundHash = found ? hashes[0] : 0;
     if (!found) {
-        if (tell) Log("%s: no displacement psys found: nothing fed (tried again every %.0f s). `probe` in "
-            "grass_touch.txt lists the psys Jin's tables hold; name one with `effect <hex|name>`",
-            kName, kFindRetryMs / 1000.0);
+        if (tell) {
+            Log("%s: no displacement psys found: nothing fed (tried again every %.0f s); %s of the %d "
+                "loaded psys (the scene's list, %s) has its name. `effect <hex|name>` in "
+                "grass_touch.txt names one (the census lists those running under Jin)",
+                kName, kFindRetryMs / 1000.0, g_kinds.load() == 1 ? "none" : "(list NOT read) none",
+                g_lastLoaded, psyskinds::WalkedName(g_lastWalk));
+        }
+        if (tell && g_censusJin != jin) {
+            g_censusJin = jin;
+            g_censusAt = now;
+            g_censusAgain = false;
+            Census(base, jin, "no displacement psys found by name");
+        }
         g_spawnedArms = true;
         return;
     }
@@ -534,6 +747,7 @@ void SpawnAll(uintptr_t base, uintptr_t jin, const Settings& s, uint64_t rev, ui
             sp.psys = psys[k];
             sp.joint = e[i].joint;
             sp.part = e[i].part;
+            sp.held = sp.part != kBody && !g_low[sp.part];
             Pack(e[i], sp.place);
             const Started got = Start(base, jin, sp, now);
             if (got == Started::kNone || got == Started::kUnplaced) {
@@ -560,6 +774,83 @@ void SpawnAll(uintptr_t base, uintptr_t jin, const Settings& s, uint64_t rev, ui
         s.hands && !arms ? "the arms NOT read yet (tried again each second)" : "arms placed");
 }
 
+// The ground under Jin: his own matrix's height (palette entry 0).
+bool GroundZ(uintptr_t palette, float* z) {
+    float m[16];
+    if (!Read(palette, m, sizeof(m)) || !std::isfinite(m[14])) return false;
+    *z = m[14];
+    return true;
+}
+
+// The arms only when low: each forearm and hand pushes while its lowest end is below `low`; a
+// part that changes has its kept points moved, held at the body or back on their joints.
+void Gate(uintptr_t base, uintptr_t jin, const Settings& s) {
+    if (!s.hands) return;
+    uintptr_t palette = 0;
+    const ArmJoints j = ReadArms(jin, &palette);
+    float ground = 0.0f;
+    if (!palette || !GroundZ(palette, &ground)) return;  // not read: each part keeps its state
+    Capsule caps[4];
+    const int n = ArmCapsules(j, s.handRadius, caps, 4);
+    for (int c = 0; c < n; ++c) {
+        const int p = caps[c].part;
+        const bool low = StaysLow(LowestAbove(caps[c], ground), g_low[p], s.low);
+        if (low != g_low[p]) {
+            g_low[p] = low;
+            ++g_gateFlips;
+        }
+    }
+    for (int i = 0; i < g_spawnedCount; ++i) {
+        Spawned& sp = g_spawned[i];
+        if (sp.part == kBody || !sp.kept || !sp.object) continue;
+        const bool held = !g_low[sp.part];
+        if (sp.held == held) continue;
+        sp.held = held;
+        PlaceNow(base, sp.object, sp);
+    }
+}
+
+// This tick's points: on their joints and running, held at the body, or without a count.
+FedTick CountFed() {
+    FedTick t;
+    for (int i = 0; i < g_spawnedCount; ++i) {
+        const Spawned& sp = g_spawned[i];
+        if (sp.alone) {
+            ++t.unknown;
+        } else if (sp.object && PsysRuns(sp.object)) {
+            if (sp.held) {
+                ++t.held;
+            } else if (sp.part >= 0 && sp.part < kPartCount) {
+                ++t.fed[sp.part];
+            }
+        }
+    }
+    return t;
+}
+
+// Every 10 s, one line: what was fed (or why nothing was).
+void LogWindow(uint64_t now) {
+    if (!Due(g_window, now)) return;
+    const FedWindow& w = g_window;
+    if (!g_found) {
+        Log("%s: last 10 s: nothing fed: no displacement psys found by name (%d loaded psys searched, "
+            "%s); the census lists the psys running under Jin",
+            kName, g_lastLoaded, psyskinds::WalkedName(g_lastWalk));
+    } else {
+        Log("%s: last 10 s: %.1f point(s) fed on average (body %.1f, forearms %.1f, hands %.1f, %.1f "
+            "without a count, assumed running), peak %d of %d placed; %.1f arm point(s) held at the "
+            "body while raised; %d arm part(s) raised or lowered; %d ended instance(s) started again; "
+            "psys %016llX",
+            kName, FedPerTick(w), PerTick(w, w.fed[kBody]),
+            PerTick(w, w.fed[kLeftForearm] + w.fed[kRightForearm]),
+            PerTick(w, w.fed[kLeftHand] + w.fed[kRightHand]), PerTick(w, w.unknown), w.peak,
+            g_spawnedCount, PerTick(w, w.held), g_gateFlips, w.restarts,
+            static_cast<unsigned long long>(g_foundHash));
+    }
+    g_window = FedWindow{};
+    g_gateFlips = 0;
+}
+
 }  // namespace
 
 void Install(uintptr_t base) {
@@ -583,6 +874,17 @@ void Install(uintptr_t base) {
         vtable ? "found" : "NOT found", static_cast<unsigned long long>(kWorldRead.offset),
         world ? "found" : "NOT found", static_cast<unsigned long long>(kNotify.offset),
         notify ? "found" : "NOT found");
+    const bool walk = Same(base, kKindWalk), head = Same(base, kKindHead),
+               instances = Same(base, kInstanceArray);
+    const bool kinds = walk && head && instances;
+    g_kinds.store(kinds ? 1 : 0);
+    Log("%s: the scene's list of loaded psys %s (the game's walk +0x%llX %s, the list's place +0x%llX "
+        "%s, a psys's instances +0x%llX %s)",
+        kName, kinds ? "found: every loaded psys is searched by its own name"
+                     : "NOT found (another build?): only Jin's prefab tables and the global scan searched",
+        static_cast<unsigned long long>(kKindWalk.offset), walk ? "found" : "NOT found",
+        static_cast<unsigned long long>(kKindHead.offset), head ? "found" : "NOT found",
+        static_cast<unsigned long long>(kInstanceArray.offset), instances ? "found" : "NOT found");
 }
 
 void Remove() {
@@ -597,19 +899,26 @@ void SetSettings(bool exists, const std::string& text) {
     static bool told = false;
     {
         std::lock_guard lock(g_lock);
-        changed = !SameShapes(g_settings, s) || g_settings.file != s.file;
+        const bool shapes = !SameShapes(g_settings, s);
+        changed = shapes || !SameGate(g_settings, s) || g_settings.file != s.file;
         if (changed) {
             g_settings = s;
-            ++g_settingsRev;
+            if (shapes) ++g_settingsRev;  // a new spawn; the gate alone is read each tick
         }
     }
     if (told && !changed) return;
     told = true;
+    char low[64];
+    if (s.low > 0.0f) {
+        std::snprintf(low, sizeof(low), "below %.0f cm above the ground", s.low);
+    } else {
+        std::snprintf(low, sizeof(low), "at any height (low off)");
+    }
     Log("%s: grass_touch.txt %s: %s%s; body %s (radius %.0f cm), hands and forearms %s (radius "
-        "%.0f cm), strength %.2f, %d displacement psys named%s",
+        "%.0f cm, pushing %s), strength %.2f, %d displacement psys named%s",
         kName, exists ? "there" : "not there (on by default)", s.on ? "ON" : "off",
         s.probe ? " (PROBE: the shapes and the psys logged, nothing spawned)" : "",
-        s.body ? "on" : "off", s.bodyRadius, s.hands ? "on" : "off", s.handRadius, s.strength,
+        s.body ? "on" : "off", s.bodyRadius, s.hands ? "on" : "off", s.handRadius, low, s.strength,
         s.effects, s.effects ? "" : " (none: grass_displacement and the other defaults tried)");
 }
 
@@ -632,6 +941,7 @@ void GameTick() {
             g_listedJin = jin;
             g_listedRev = rev;
             ListPsys(jin);
+            Census(base, jin, "probe");
             const int tries = s.effects > 0 ? s.effects : kDefaultNameCount;
             for (int k = 0; k < tries; ++k) {
                 const uint64_t hash = s.effects > 0 ? s.effect[k] : fxcat::NameHash(kDefaultNames[k]);
@@ -657,6 +967,8 @@ void GameTick() {
     if (!want) {
         if (g_spawnedCount) StopAll(base, !s.on ? "off" : s.probe ? "probe" : "Jin not there");
         g_spawnedJin = 0;
+        g_window = FedWindow{};
+        g_gateFlips = 0;
         return;
     }
     const bool armsAgain = !g_spawnedArms && now - g_lastArms >= kArmsRetryMs;
@@ -668,16 +980,24 @@ void GameTick() {
                                                 : "the arms read at last");
         }
         SpawnAll(base, jin, s, rev, now);
-        return;
+        if (!g_found && g_censusJin == jin && !g_censusAgain && now - g_censusAt >= kCensusAgainMs) {
+            g_censusAgain = true;
+            Census(base, jin, "still none found by name, a minute later");
+        }
+    } else {
+        // An instance whose system ended (a one-shot) is let go and started again.
+        for (int i = 0; i < g_spawnedCount; ++i) {
+            Spawned& sp = g_spawned[i];
+            if (sp.alone || (sp.object && PsysRuns(sp.object))) continue;
+            if (now - sp.lastStart < kAgainMs) continue;
+            if (sp.object && sp.kept) LetPsys(base, sp.object, false);
+            Start(base, jin, sp, now);
+            ++g_window.restarts;
+        }
     }
-    // An instance whose system ended (a one-shot) is let go and started again.
-    for (int i = 0; i < g_spawnedCount; ++i) {
-        Spawned& sp = g_spawned[i];
-        if (sp.alone || (sp.object && PsysRuns(sp.object))) continue;
-        if (now - sp.lastStart < kAgainMs) continue;
-        if (sp.object && sp.kept) LetPsys(base, sp.object, false);
-        Start(base, jin, sp, now);
-    }
+    Gate(base, jin, s);
+    Add(g_window, CountFed(), now);
+    LogWindow(now);
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.
