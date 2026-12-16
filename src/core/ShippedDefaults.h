@@ -263,6 +263,10 @@ inline const std::vector<Default>& All() {
          "finisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
          "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"
          "crouch_direct on\n"},
+        // The peripheral cues (2026-12-16, xr/PeripheralCues.h, docs/HUD-PERIPHERAL-CUES.md; the
+        // owner: "an FPS-style blur around your peripheral"): seen, targeted and hit at the view's
+        // edge, and the low-health beat. Empty: every kind, at full strength; not headset-tested yet.
+        {L"peripheral_cues.txt", ""},
         // Picture, world and menus
         {L"camera_boom.txt", "300\n"},
         {L"camera_eye.txt", "70\n"},

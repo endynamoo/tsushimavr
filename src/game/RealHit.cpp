@@ -2,6 +2,7 @@
 #include "core/PerfHook.h"  // perf/game-thread
 #include "game/TrainingYardGame.h"
 #include "game/PracticeYardGame.h"
+#include "game/ThreatCues.h"
 
 #include <windows.h>
 
@@ -311,6 +312,9 @@ void OnWindow(SafetyHookContext& ctx) {
     if (open && jin && owner && owner != jin && ReadValue(owner, &vtable) &&
         vtable == g_base + kPersonVtable) {
         roommove::NoteFoe(owner);  // somebody attacks: a fight, for Jin's pace
+        if (!IsAlly(owner)) {
+            threatcues::NoteWindow(owner);  // the peripheral cues' targeted pulse
+        }
     }
     if (jin && owner == jin &&
         g_seen.exchange(ctx.rcx, std::memory_order_relaxed) != ctx.rcx) {

@@ -10,6 +10,7 @@
 #include "core/SwitchFiles.h"
 #include "xr/Comfort.h"
 #include "xr/CombatFx.h"
+#include "xr/PeripheralCues.h"
 #include "xr/FlatUi.h"
 #include "xr/FloatingUi.h"
 #include "xr/FpsCap.h"
@@ -93,6 +94,7 @@
 #include "game/Crouch.h"
 #include "game/Sneak.h"
 #include "game/SneakNotice.h"
+#include "game/ThreatCues.h"
 #include "game/Clash.h"
 #include "game/HorseCall.h"
 #include "game/ThumbSense.h"
@@ -4175,6 +4177,11 @@ comfort::VignetteAmount g_vignetteAmount;
 combatfx::Settings g_combatFx;
 combatfx::Sting g_sting;
 float g_stingAmount = 0.0f;  // this frame's, the same for both eyes
+// The peripheral cues (xr/PeripheralCues.h, docs/HUD-PERIPHERAL-CUES.md): peripheral_cues.txt,
+// no_peripheral_cues.txt. This frame's lobes and low-health band, the same for both eyes.
+cues::Settings g_cues;
+cues::Resolved g_cueLobes;
+float g_cueLow = 0.0f;
 
 std::string ReadSmallFile(const std::wstring& path, bool* exists) {
     *exists = switches::SwitchOnAt(path);
@@ -4246,6 +4253,29 @@ void ReadComfort() {
         }
     }
     g_combatFx = fx;
+    // The peripheral cues: peripheral_cues.txt (shipped), unless no_peripheral_cues.txt.
+    bool noCues = false;
+    ReadSmallFile(g_exeDir + L"no_peripheral_cues.txt", &noCues);
+    const std::string cueText = ReadSmallFile(g_exeDir + L"peripheral_cues.txt", &exists);
+    const cues::Settings cs = cues::Parse(exists, cueText, noCues);
+    if (first || !cues::Same(cs, g_cues)) {
+        if (cs.on) {
+            Log("cues: peripheral_cues.txt ON%s: seen %s, targeted %s, hit %s, low health %s "
+                "(ring %.0f-%.0f deg, strength %.2f, at most 4 lobes, alpha at most %.2f); the "
+                "meter hook %d of 2; drawn in the comfort vignette's pass, the same in both eyes%s",
+                cs.probe ? " as a probe (logged, nothing drawn)" : "", cs.seen ? "on" : "off",
+                cs.targeted ? "on" : "off", cs.hit ? "on" : "off", cs.low ? "on" : "off", cs.inner,
+                cs.outer, cs.strength, cues::kMostAlpha, sneak::NoticeHooks(),
+                cs.unknown ? "; peripheral_cues.txt has words not understood" : "");
+        } else {
+            Log("cues: no peripheral cues (%s)",
+                cs.noFile     ? "no_peripheral_cues.txt"
+                : !cs.file    ? "no peripheral_cues.txt"
+                : cs.offWord  ? "\"off\" in peripheral_cues.txt"
+                              : "peripheral_cues.txt turns every kind or the strength to 0");
+        }
+    }
+    g_cues = cs;
 }
 
 // Whether the image in the headset is gameplay from the head (not a menu, map or cutscene).
@@ -4302,6 +4332,7 @@ bool VignetteWanted() {
            g_cutsceneFadeWanted.load(std::memory_order_relaxed) || kagekubi::FadeWanted() ||
            g_viewSnapFadeWanted.load(std::memory_order_relaxed) ||  // MoveFollow.h's snaps
            g_combatFx.on ||  // the combat sting, made at the start: not at the first fight
+           g_cues.on ||      // the peripheral cues (peripheral_cues.txt), made at the start too
            seamless::FadeWanted() ||  // the seamless boot's fade-in (made during its black)
            tsv::fade::Wanted();      // the mod's fade to black as a call (xr/Fade.h)
 }
@@ -4430,6 +4461,175 @@ void UpdateCombatSting(bool gameplay) {
         gameplay ? g_sting.Amount(now, g_combatFx.ms) * g_combatFx.strength : 0.0f;
 }
 
+// The peripheral cues (xr/PeripheralCues.h, docs/HUD-PERIPHERAL-CUES.md 6), once a poll: the
+// sources from their hooks (game/ThreatCues.h), each turned into a direction from the head of the
+// image the headset shows (its camera's rows: forward, left, up, position), followed over time,
+// merged into at most four lobes; and the low-health band. The same lobes go to both eyes
+// (VignetteShape). Logs each cue's start (one line a kind a second at most), and every 10 s while
+// any ran.
+void UpdatePeripheralCues(bool gameplay) {
+    static cues::Engine engine;
+    static cues::HitTracker hits;
+    static bool running = false;
+    const uint64_t now = GetTickCount64();
+    const capture::RenderedView& view = g_frames[1].view;
+    if (!g_cues.on || !gameplay || !view.cameraKnown) {
+        if (running) {
+            engine.Reset();
+            hits.Forget();
+        }
+        running = false;
+        g_cueLobes = cues::Resolved();
+        g_cueLow = 0.0f;
+        return;
+    }
+    running = true;
+    const float* cam = view.camera;  // rows: forward, left, up, position (cm)
+    // From the head, cm: x right, y up, z forward; `lift` cm over the place (a person's feet).
+    const auto fromHead = [&](const float at[3], float lift, cues::Observation* o) {
+        const float d[3] = {at[0] - cam[12], at[1] - cam[13], at[2] + lift - cam[14]};
+        o->x = -(d[0] * cam[4] + d[1] * cam[5] + d[2] * cam[6]);
+        o->y = d[0] * cam[8] + d[1] * cam[9] + d[2] * cam[10];
+        o->z = d[0] * cam[0] + d[1] * cam[1] + d[2] * cam[2];
+    };
+    static uint64_t lastSaid[cues::kKinds] = {};
+    static int unsaid = 0;
+    const auto say = [&](cues::Kind kind) {
+        uint64_t& last = lastSaid[static_cast<int>(kind)];
+        if (last != 0 && now - last < 1000) {
+            ++unsaid;
+            return false;
+        }
+        last = now;
+        return true;
+    };
+    const auto bearing = [](const cues::Observation& o, float* right, float* up, float* metres) {
+        cues::Bearing(o.x, o.y, o.z, right, up);
+        *metres = std::sqrt(o.x * o.x + o.y * o.y + o.z * o.z) / 100.0f;
+    };
+    static threatcues::Snapshot snap;  // large: not on the stack
+    threatcues::Take(&snap, now);
+    bool started = false;
+    float right = 0.0f, up = 0.0f, metres = 0.0f;
+    // Seen: each onlooker filling his meter for the samurai, within kSeenFarthestM.
+    for (int i = 0; i < snap.seen; ++i) {
+        const threatcues::Source& s = snap.seenBy[i];
+        cues::Observation o;
+        o.kind = cues::Kind::Seen;
+        o.key = s.who;
+        o.value = s.value;
+        fromHead(s.at, 150.0f, &o);
+        bearing(o, &right, &up, &metres);
+        if (metres > cues::kSeenFarthestM) continue;
+        const cues::Kind kind = engine.Observe(o, now, &started);
+        if (started && say(kind)) {
+            Log("cues: %s by %llX at %.0f deg %s, %.0f deg %s, %.1f m (meter %.2f)",
+                kind == cues::Kind::Spotted ? "SPOTTED" : "SEEN",
+                static_cast<unsigned long long>(s.who), std::fabs(right),
+                right >= 0.0f ? "right" : "left", std::fabs(up), up >= 0.0f ? "above" : "below",
+                metres, s.value);
+        }
+    }
+    // Targeted: the game's ring of attacks on him, and hit windows opening near him.
+    for (int i = 0; i < snap.attackers; ++i) {
+        const threatcues::Source& s = snap.attacker[i];
+        cues::Observation o;
+        o.kind = cues::Kind::Targeted;
+        o.key = s.who;
+        o.edge = s.edge;
+        fromHead(s.at, 120.0f, &o);
+        engine.Observe(o, now, &started);
+        if (started && say(cues::Kind::Targeted)) {
+            bearing(o, &right, &up, &metres);
+            Log("cues: TARGETED by %llX at %.0f deg %s, %.1f m (%s)",
+                static_cast<unsigned long long>(s.who), std::fabs(right),
+                right >= 0.0f ? "right" : "left", metres,
+                s.edge ? "his hit window opened" : "in the game's ring of attacks, not waiting");
+        }
+    }
+    // Arrows in flight at him.
+    for (int i = 0; i < snap.arrows; ++i) {
+        const threatcues::Source& s = snap.arrow[i];
+        cues::Observation o;
+        o.kind = cues::Kind::Arrow;
+        o.key = s.who;
+        o.value = s.value;
+        fromHead(s.at, 0.0f, &o);
+        engine.Observe(o, now, &started);
+        if (started && say(cues::Kind::Arrow)) {
+            bearing(o, &right, &up, &metres);
+            Log("cues: ARROW at %.0f deg %s, %.1f m, %.2f s to land", std::fabs(right),
+                right >= 0.0f ? "right" : "left", metres, s.value);
+        }
+    }
+    // Hit: the health dropping; the attacker of the last hit with damage gives the side, at his
+    // place when it started (a fixed place: the blood slides round the rim as the head turns).
+    static uint64_t hitNo = 0, hitAt = 0;
+    static bool hitKnown = false;
+    static float hitPlace[3] = {};
+    static float hitStrength = 0.0f;
+    const cues::HitEvent hit = hits.Update(snap.jin, snap.health, snap.most, now);
+    if (hit.started) {
+        ++hitNo;
+        hitAt = now;
+        hitKnown = snap.hitByRead && snap.hitTick != 0 && now - snap.hitTick <= 1000;
+        if (hitKnown) std::memcpy(hitPlace, snap.hitByAt, sizeof(hitPlace));
+    }
+    if (hit.started || hit.grew) hitStrength = hit.strength;
+    if (hitNo != 0 && now - hitAt < static_cast<uint64_t>(cues::kHitEndMs)) {
+        cues::Observation o;
+        o.kind = cues::Kind::Hit;
+        o.key = hitNo;
+        o.known = hitKnown;
+        o.value = hitStrength;
+        o.edge = hit.started;
+        if (hitKnown) fromHead(hitPlace, 120.0f, &o);
+        engine.Observe(o, now, &started);
+        if (started) {
+            bearing(o, &right, &up, &metres);
+            if (hitKnown) {
+                Log("cues: HIT from %.0f deg %s by %llX (health %.1f of %.0f, down %.1f; blood "
+                    "strength %.2f)",
+                    std::fabs(right), right >= 0.0f ? "right" : "left",
+                    static_cast<unsigned long long>(snap.hitBy), snap.health, snap.most,
+                    hit.damage, hit.strength);
+            } else {
+                Log("cues: HIT, no attacker read (health %.1f of %.0f, down %.1f): blood on both "
+                    "sides, strength %.2f",
+                    snap.health, snap.most, hit.damage, hit.strength);
+            }
+        }
+    }
+    cues::Lobe lobes[64];
+    const int n = engine.Lobes(now, g_cues, lobes, 64);
+    g_cueLobes = cues::Resolve(lobes, n);
+    engine.NoteResolved(g_cueLobes);
+    g_cueLow = g_cues.low && snap.jin && snap.most > 0.0f
+                   ? cues::LowAmount(snap.health / snap.most, now)
+                   : 0.0f;
+    // Every 10 s while any ran.
+    static uint64_t summary = 0;
+    static bool lowSeen = false;
+    lowSeen = lowSeen || g_cueLow > 0.0f;
+    if (summary == 0) summary = now;
+    if (now - summary >= 10000) {
+        summary = now;
+        const cues::Stats st = engine.TakeStats();
+        int total = 0;
+        for (int k = 0; k < cues::kKinds; ++k) total += st.started[k];
+        if (total > 0 || lowSeen) {
+            Log("cues: the last 10 s: seen %d, spotted %d, targeted %d, arrows %d, hits %d; at "
+                "most %d lobes at once, %d merged, %d left out; low health %s; %d start lines "
+                "not logged%s",
+                st.started[0], st.started[1], st.started[2], st.started[3], st.started[4],
+                st.mostLobes, st.merged, st.dropped, lowSeen ? "beat" : "not reached", unsaid,
+                g_cues.probe ? " (probe: nothing drawn)" : "");
+        }
+        unsaid = 0;
+        lowSeen = false;
+    }
+}
+
 // What the vignette pass draws this frame.
 comfort::Shape VignetteShape() {
     float fade = 0.0f;
@@ -4453,8 +4653,11 @@ comfort::Shape VignetteShape() {
     const comfort::Shape shape =
         comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
     // The combat sting (xr/CombatFx.h) over it, the same in both eyes.
-    return comfort::WithSting(shape, g_combatFx.inner, g_combatFx.outer, g_stingAmount,
-                              g_combatFx.tint);
+    const comfort::Shape stung = comfort::WithSting(shape, g_combatFx.inner, g_combatFx.outer,
+                                                    g_stingAmount, g_combatFx.tint);
+    // The peripheral cues over both (xr/PeripheralCues.h), the same in both eyes.
+    if (!g_cues.on || g_cues.probe) return stung;
+    return cues::Apply(stung, g_cueLobes, g_cueLow, g_cues);
 }
 
 // The frustum an eye's image is shown with, as the projection layer is given it (the frame
@@ -6290,6 +6493,7 @@ void PollActions(XrTime time) {
     UpdateVignette(shift.blockMove ? 0.0f : std::hypot(left.x, left.y), right.x, gameplay,
                    stickNow);
     UpdateCombatSting(gameplay);  // the combat sting at a fight's start (combat_fx.txt)
+    UpdatePeripheralCues(gameplay);  // seen, targeted, hit at the view's edge (peripheral_cues.txt)
     SteerByReins(&pad);  // reins.txt: held, the hands give the stick, steered as the player's
     // Pulling back on the horse (see HorseBack.h). After the D-pad, which comes first.
     {

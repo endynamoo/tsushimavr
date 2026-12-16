@@ -20,6 +20,8 @@ namespace tsv::sneak {
 // base: the game's image. The hook is made only if the game's code there is as expected.
 void InstallNotice(uintptr_t base);
 void RemoveNotice();
+// How many of the two hooks are in (the peripheral cues' start line).
+int NoticeHooks();
 // From the control thread: sneak.txt's `notice` (crouched), `notice_stand` and `notice_run`
 // (each 0.1 to 1; Sneak.h NoticeScale). Every fill of an onlooker's meter for Jin is scaled.
 void SetNotice(float crouched, float standing, float running);

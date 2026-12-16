@@ -267,6 +267,17 @@ struct Shape {
     float stingOuterTan = 0.0f;
     float sting = 0.0f;
     float tint[3] = {0.0f, 0.0f, 0.0f};
+    // The peripheral cues (xr/PeripheralCues.h Apply): up to four lobes on a ring of their own,
+    // each its direction on the rim (x right, y up), the cosine of its half width, its alpha,
+    // its colour and the blood's seed (0 none); each lobe's ring moved inward by `cueInset`
+    // (tangent); and the low-health band's amount and edges. All 0: nothing drawn.
+    float cueInnerTan = 0.0f;
+    float cueOuterTan = 0.0f;
+    float cue[4][8] = {};
+    float cueInset[4] = {};
+    float low = 0.0f;
+    float lowInnerTan = 0.0f;
+    float lowOuterTan = 0.0f;
 };
 
 inline Shape ShapeFor(Strength strength, float amount, float fade) {
