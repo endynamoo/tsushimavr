@@ -23,11 +23,16 @@
 //     arrows stand out.
 //
 // What the mod does with it:
-//   1. Moves the game's quiver (only its local position, +0x120; its turn stays the game's) so
-//      that its mouth, `mouth` cm along its Z from its origin, is on the grab spot. Every
-//      frame, as the spot moves with the belt. The game's own local is kept, and put back when
-//      the switch goes off. A move of more than kMostMove from the game's own place is not
-//      made (something is off: logged).
+//   1. Since 2026-12-16 (the owner: "When riding the horse the quiver on the back clips
+//      through ... attach it to the lower back instead so it can be seen"): lays the game's
+//      quiver level across the lower back, its mouth behind the right hip, rigid on the hips
+//      (its local place +0x120 and turn +0x110; QuiverPlace.h, back_slot.txt's quiver_* words).
+//      With `quiver_lower_back 0` in back_slot.txt, the way before: moves the game's quiver
+//      (only its local position, +0x120; its turn stays the game's) so that its mouth, `mouth`
+//      cm along its Z from its origin, is on the grab spot. Every frame, as the spot moves with
+//      the belt. A move of more than kMostMove from the game's own place is not made (something
+//      is off: logged). Either way the game's own local is kept, and put back when the switch
+//      goes off.
 //   2. The arrows: the game's quiver mesh has no arrow count of its own (the count getter's
 //      14 callers are the HUD's counters, the crafting costs, the shops and the scripts; none
 //      reaches a mesh or a gear piece [static]). So the mod draws `arrows` shafts at most
@@ -253,40 +258,68 @@ inline bool LocalFor(const float joint[16], const float wanted[3], float out[3])
     return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
 }
 
-// The game's own local position of the quiver, kept so that it can be put back: taken the
-// first time a thing is seen, and again whenever what is read is not what the mod wrote last
-// (the game set it again: a load, a change of gear).
+// The game's own local position of the quiver (and, since 2026-12-16, its local turn, +0x110,
+// for the lower back: QuiverPlace.h), kept so that it can be put back: taken the first time a
+// thing is seen, and again whenever what is read is not what the mod wrote last (the game set it
+// again: a load, a change of gear).
 class Keeper {
 public:
-    // `read`: its local position now. Returns true when the game's own was (re)taken.
-    bool Seen(uintptr_t item, const float read[3]) {
+    // `read`: its local position now; `turn` its local turn now (x y z w), or null when the turn
+    // is not kept. Returns true when the game's own was (re)taken and differs from before. The
+    // place and the turn are each the game's own unless they are what the mod wrote last, so a
+    // game that set only one of them again (its turn each image, say) keeps the other's own.
+    bool Seen(uintptr_t item, const float read[3], const float turn[4] = nullptr) {
         if (item != item_) {
             item_ = item;
             wrote_ = false;
+            wroteTurn_ = false;
             std::memcpy(own_, read, sizeof(own_));
+            turnKnown_ = turn != nullptr;
+            if (turn) std::memcpy(ownTurn_, turn, sizeof(ownTurn_));
             return true;
         }
-        if (wrote_ && Same(read, written_)) {
-            return false;  // the mod's own is still there
+        bool changed = false;
+        if (!(wrote_ && Same(read, written_))) {
+            // Not moved yet, or the game set it again.
+            changed = !Same(read, own_);
+            std::memcpy(own_, read, sizeof(own_));
+            wrote_ = false;
         }
-        // Not moved yet, or the game set it again.
-        const bool changed = !Same(read, own_);
-        std::memcpy(own_, read, sizeof(own_));
-        wrote_ = false;
+        if (turn && !(wroteTurn_ && SameTurn(turn, writtenTurn_))) {
+            changed = changed || (turnKnown_ && !SameTurn(turn, ownTurn_));
+            std::memcpy(ownTurn_, turn, sizeof(ownTurn_));
+            turnKnown_ = true;
+            wroteTurn_ = false;
+        }
         return changed;
     }
-    void Wrote(const float local[3]) {
+    void Wrote(const float local[3], const float turn[4] = nullptr) {
         std::memcpy(written_, local, sizeof(written_));
         wrote_ = true;
+        wroteTurn_ = turn != nullptr;
+        if (turn) std::memcpy(writtenTurn_, turn, sizeof(writtenTurn_));
     }
     // After putting the game's own back (or losing the thing).
     void Forget() {
         item_ = 0;
         wrote_ = false;
+        wroteTurn_ = false;
     }
     uintptr_t item() const { return item_; }
     bool wrote() const { return wrote_; }
+    bool wroteTurn() const { return wrote_ && wroteTurn_; }
     const float* own() const { return own_; }
+    bool turnKnown() const { return turnKnown_; }
+    const float* ownTurn() const { return ownTurn_; }
+
+    // Two turns the same (q and -q are one turn; either of any length).
+    static bool SameTurn(const float a[4], const float b[4]) {
+        const float d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+        const float la = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3]);
+        const float lb = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2] + b[3] * b[3]);
+        if (!(la > 1.0e-3f) || !(lb > 1.0e-3f)) return false;
+        return std::fabs(std::fabs(d) / (la * lb) - 1.0f) <= 1.0e-4f;
+    }
 
 private:
     static bool Same(const float a[3], const float b[3]) {
@@ -295,8 +328,12 @@ private:
     }
     uintptr_t item_ = 0;
     bool wrote_ = false;
+    bool wroteTurn_ = false;
+    bool turnKnown_ = false;
     float own_[3] = {};
     float written_[3] = {};
+    float ownTurn_[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float writtenTurn_[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 };
 
 // Whether a move from the game's own local to `next` is small enough to make.
