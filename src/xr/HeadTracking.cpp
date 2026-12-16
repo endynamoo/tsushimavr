@@ -137,6 +137,7 @@
 #include "game/KanashibariGame.h"
 #include "game/JutsuLoadoutGame.h"
 #include "game/KiGame.h"
+#include "game/SkillTreeGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
 #include "render/GadgetMesh.h"
@@ -5522,6 +5523,7 @@ void CastSpell(const std::string& id, uint64_t now, bool empowered) {
 // jutsu.txt (game/Jutsu.h): the spells' costs and cooldowns, read again when it changes.
 void ReadJutsu() {
     jutsu::loadout::Tick(g_exeDir);  // the jutsu loadout (JutsuLoadout.h): its own once-a-second pace
+    skills::Tick(g_exeDir);          // the skill tree and its Skills page (SkillTree.h): its own pace
     static uint64_t last = 0;
     static bool first = true;
     static std::string seen;
@@ -5574,13 +5576,16 @@ void ReadKi() {
     last = now;
     bool exists = false;
     const std::string text = ReadSmallFile(g_exeDir + L"ki.txt", &exists);
-    const std::string key = (exists ? "1" : "0") + text;
+    // The skill tree's Combat and Spirit skills (SkillTree.h: Hara, Zanshin, Inori): their words
+    // after the player's, a word the player's file names left to it; read again when they change.
+    const std::string tree = skills::KiWords(text);
+    const std::string key = (exists ? "1" : "0") + text + "\x01" + tree;
     if (!first && key == seen) {
         return;
     }
     first = false;
     seen = key;
-    ki::SetSettings(exists, text);
+    ki::SetSettings(exists || !tree.empty(), tree.empty() ? text : text + "\n" + tree);
 }
 
 // The stance's feel (game/Jutsu.h Feel): a hum while it is held, a tick half way to a sign.
@@ -5645,7 +5650,8 @@ void ReadHandSigns() {
     }
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
-    jutsu::loadout::SetHandSigns(config);  // the VR menu's Jutsu page shows the signs
+    jutsu::loadout::SetHandSigns(config);
+    skills::SetHandSigns(config);  // the VR menu's Skills page shows the signs
     jutsusound::Configure(config.on && config.sounds, config.volume);  // the jutsu's synthesized sounds
     if (!config.on) {
         if (was) g_handSigns.Reset();

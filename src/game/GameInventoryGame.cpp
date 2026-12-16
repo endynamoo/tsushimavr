@@ -264,7 +264,7 @@ eq::In PageIn(gear::Inventory* inv_, Snapshot* snap_) {
         in.gameWhy = "inventory.txt off";
     }
     // The links' pages by name (InGameMenu.h kPageNames), the old names after (HasPage knows them too).
-    in.jutsuPage = FirstPage({ingamemenu::kPageJutsu, "Jutsu loadout"});
+    in.jutsuPage = FirstPage({ingamemenu::kPageSkills, ingamemenu::kPageJutsu});  // the Skills page has the loadout
     in.loadoutPage = FirstPage({"Loadout", ingamemenu::kPageWar, "War table"});
     in.last = gear::LastMenuResult();
     gear::MenuOnYou(&in.present, &in.onBack);  // equip-loot

@@ -26,6 +26,7 @@
 #include "game/GameSound.h"
 #include "game/IaiGame.h"
 #include "game/RealHit.h"
+#include "game/SkillTreeGame.h"
 #include "game/SneakNotice.h"
 #include "xr/HeadTracking.h"
 
@@ -701,6 +702,7 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
     if (out.won != Win::None) {
         g_terrorFor = g_lastStart;
         MakeTerror(s, out.won, out.fightMs, out.chain, now);
+        skills::Earn(skills::Deed::StandoffWin, WinName(out.won));  // the skill tree's Tama
     }
     std::string wavePlace;
     if (fortressreact::TakeOniWaveBeaten(&wavePlace)) {

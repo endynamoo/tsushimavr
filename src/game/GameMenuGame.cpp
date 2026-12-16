@@ -13,8 +13,10 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "game/GameMenu.h"
+#include "game/ItemBanner.h"
 #include "game/ItemBannerGame.h"
 #include "game/Progression.h"
+#include "game/SkillTreeGame.h"
 #include "game/ProgressionXpGame.h"
 #include "xr/FlatUi.h"
 #include "xr/ViGEmGamepad.h"
@@ -580,6 +582,8 @@ void WatchCards(uint64_t now) {
                                                     "screen and the player's buttons)"
                                                   : ": logged only (progression.txt probe)");
         if (quick) itembanner::NoteScreen(d.seen);  // 83 and 85 only: "Got: new item" / "new tool"
+        // A reward card (a shrine's charm, a haiku's headband, a new tool): the skill tree's Tama.
+        if (itembanner::IsItemScreen(d.seen)) skills::Earn(skills::Deed::Reward, ScreenName(d.seen));
     }
     if (d.gone >= 0) {
         Log("progression: screen %d %s gone after %.1f s", d.gone, ScreenName(d.gone),

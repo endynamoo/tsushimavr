@@ -763,14 +763,14 @@ void TestEquipment() {
                                                          RowNamed(p, "view:the game's gear"));
     Check("worn: no jutsu page yet: greyed", RowNamed(p, "link:") && !RowNamed(p, "link:")->enabled);
     Check("worn: the loadout link", RowNamed(p, "link:War") && RowNamed(p, "link:War")->enabled);
-    Check("worn: no jutsu page yet: the word greyed, no (soon)", RowNamed(p, "link:")->label == "Jutsu");
+    Check("worn: no skills page yet: the word greyed, no (soon)", RowNamed(p, "link:")->label == "Skills");
     Check("worn: the game's gear and gadgets, one word", RowNamed(p, "view:the game's gear")->label == "Gear" &&
                                                           RowNamed(p, "view:gadgets & ammo")->label == "Gadgets");
     Fits(p, "worn: fits");
     NoJin(p, "worn: gender-neutral");
-    in.jutsuPage = "Jutsu";
+    in.jutsuPage = "Skills";
     p = eq::Build(st, in);
-    Check("worn: the jutsu link once its page is there", RowNamed(p, "link:Jutsu") && RowNamed(p, "link:Jutsu")->enabled);
+    Check("worn: the skills link once its page is there", RowNamed(p, "link:Skills") && RowNamed(p, "link:Skills")->enabled);
 
     // Navigation by row ids.
     eq::Navigate(&st, eq::ParseRow("view:inventory"));
@@ -1115,7 +1115,7 @@ void TestOneWord(const std::string& root) {
         in.game = &snap;
         in.mode = gi::Mode::On;
         for (const bool links : {false, true}) {
-            in.jutsuPage = links ? ig::kPageJutsu : "";
+            in.jutsuPage = links ? ig::kPageSkills : "";
             in.loadoutPage = links ? ig::kPageWar : "";
             for (int v = 0; v <= static_cast<int>(eq::View::Game); ++v) {
                 eq::State st;

@@ -153,6 +153,7 @@ add_library(tsushimavr SHARED
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
     src/game/JutsuLoadoutGame.cpp
+    src/game/SkillTreeGame.cpp
     src/game/GenjutsuGame.cpp
     src/game/KanashibariGame.cpp
     src/game/KiGame.cpp
