@@ -24,7 +24,15 @@
 // direction toward the sun (render/SceneLight.h), laid on a flat ground at his feet: one capsule
 // per image from his feet to his head's shadow, wide enough for his hands' shadows. Anything else
 // the patch covers (his own legs, a step) comes from the newer real image too, which is only
-// slightly less smooth there. Riding is left as it was (the horse's shadow is not in the patch).
+// slightly less smooth there.
+//
+// fix/fg-pingpong-all (2026-12-16; the owner, FG per eye: "Jin's shadow is fixed, but some soft
+// shadows ... need the same fix"): riding too (the horse's shadow and the rider's move with the
+// camera just as his own does on foot: one wider capsule from the horse's feet, kRideRadius), and
+// the patch is read from the newer real image with the camera's MOVE between the two images
+// turned out too, not only its turn (the ground point the made frame's pixel sees, seen from the
+// newer image's camera): at a gallop the half step is 10-15 cm, which the turn-only read showed as
+// ground sliding inside the patch.
 //
 // No Windows or D3D12 code here: tests/game_fg_selftest.cpp checks it.
 
@@ -43,6 +51,8 @@ struct Caster {
     bool handKnown[2] = {false, false};
     float sun[3] = {};       // toward the sun or moon (unit, z >= 0: render/SceneLight.h Toward)
     bool sunKnown = false;
+    // In the saddle: `root` is then the horse's feet (on the ground), `head` the rider's head.
+    bool riding = false;
 };
 
 inline constexpr float kLowestSun = 0.25f;     // z of the sun's direction used at least: a shadow ~4x his height
@@ -51,6 +61,8 @@ inline constexpr float kHandMargin = 25.0f;    // cm past a hand's shadow
 inline constexpr float kMostRadius = 160.0f;   // cm: a hand's shadow farther off than that is not his
 inline constexpr float kFeather = 25.0f;       // cm of soft edge inside the radius
 inline constexpr float kFarthest = 3000.0f;    // cm along the view: ground farther off is left as AMD made it
+inline constexpr float kRideRadius = 170.0f;   // cm around the horse's feet to the rider's head's shadow
+inline constexpr float kRideMost = 220.0f;     // cm: riding, a hand's shadow farther off than that is not his
 
 // His shadow on the ground at his feet: a capsule (game world, cm, X and Y).
 struct Footprint {
@@ -93,18 +105,20 @@ inline Footprint Make(const Caster& c) {
     Footprint f;
     if (!c.known || !c.sunKnown || !Finite3(c.root) || !Finite3(c.head) || !Finite3(c.sun)) return f;
     const float tall = c.head[2] - c.root[2];
-    if (!(tall > 60.0f) || tall > 260.0f) return f;  // not standing on the ground he is on (a jump, the saddle)
+    // Not standing on the ground he is on (a jump; on foot, the saddle), or the horse in the air.
+    if (c.riding ? (!(tall > 120.0f) || tall > 420.0f) : (!(tall > 60.0f) || tall > 260.0f)) return f;
     f.groundZ = c.root[2];
     f.a[0] = c.root[0];
     f.a[1] = c.root[1];
     OnGround(c.head, c.sun, f.groundZ, f.b);
-    f.radius = kBodyRadius;
+    f.radius = c.riding ? kRideRadius : kBodyRadius;
+    const float most = c.riding ? kRideMost : kMostRadius;
     for (int i = 0; i < 2; ++i) {
         if (!c.handKnown[i] || !Finite3(c.hand[i])) continue;
         float s[2];
         OnGround(c.hand[i], c.sun, f.groundZ, s);
         const float d = SegmentDistance(s, f.a, f.b) + kHandMargin;
-        if (d > f.radius && d <= kMostRadius) f.radius = d;
+        if (d > f.radius && d <= most) f.radius = d;
     }
     f.ok = true;
     return f;
@@ -167,7 +181,7 @@ inline Camera Halfway(const Camera& a, const Camera& b) {
 
 // --- The shader's constants (shaders/fg_shadow_hold.hlsl) ----------------------------------
 
-inline constexpr unsigned kConstants = 40;  // ten float4
+inline constexpr unsigned kConstants = 44;  // eleven float4
 
 // c0: tanH, tanV, strength, feather (cm)
 // c1: the made camera's forward, the ground's height from it (cm)
@@ -177,6 +191,8 @@ inline constexpr unsigned kConstants = 40;  // ten float4
 // c7: the newer capsule (a.xy, b.xy) from the made camera's position (cm)
 // c8: the earlier capsule
 // c9: the newer radius, the earlier radius, the farthest (cm), 0
+// c10: the newer image's camera from the made one (cm) on the newer image's (forward, right, up);
+//      1 (the move turned out for ground pixels)
 struct Constants {
     float v[kConstants] = {};
 };
@@ -220,6 +236,13 @@ inline bool Build(const Footprint& before, const Camera& cameraBefore, const Foo
     c[37] = was.radius;
     c[38] = kFarthest;
     c[39] = 0.0f;
+    // The newer camera's place from the made camera's, on the newer camera's own axes.
+    const float* npos = cameraNow.m + 12;
+    const float move[3] = {npos[0] - pos[0], npos[1] - pos[1], npos[2] - pos[2]};
+    for (int row = 0; row < 3; ++row) {
+        c[40 + row] = realAxes[row][0] * move[0] + realAxes[row][1] * move[1] + realAxes[row][2] * move[2];
+    }
+    c[43] = 1.0f;
     for (float v : out->v) {
         if (!std::isfinite(v)) {
             *out = Constants();
@@ -254,9 +277,13 @@ inline float Weight(const Constants& k, float u, float v, float* su, float* sv) 
     const float m0 = 1.0f - Smooth(c[36] - c[3], c[36], SegmentDistance(p, a0, b0));
     const float m1 = 1.0f - Smooth(c[37] - c[3], c[37], SegmentDistance(p, a1, b1));
     const float w = (m0 > m1 ? m0 : m1) * down * inReach * c[2];
-    const float ra = c[16] + tx * c[17] + ty * c[18];
-    const float rb = c[20] + tx * c[21] + ty * c[22];
-    const float rc = c[24] + tx * c[25] + ty * c[26];
+    // The ground point the pixel sees, from the newer image's camera (its move turned out); off
+    // the ground (no patch there) the direction only.
+    const float g = down * inReach * c[43];
+    const float s = g * t + (1.0f - g);
+    const float ra = s * (c[16] + tx * c[17] + ty * c[18]) - g * c[40];
+    const float rb = s * (c[20] + tx * c[21] + ty * c[22]) - g * c[41];
+    const float rc = s * (c[24] + tx * c[25] + ty * c[26]) - g * c[42];
     const float ia = ra > 1.0e-4f ? 1.0f / ra : 1.0e4f;
     *su = 0.5f + 0.5f * rb * ia / c[0];
     *sv = 0.5f - 0.5f * rc * ia / c[1];

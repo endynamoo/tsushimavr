@@ -15,6 +15,7 @@ cbuffer Constants : register(b0) {
     float4 c7;  // the newer capsule: feet.xy, head's shadow.xy (cm from the made camera)
     float4 c8;  // the earlier capsule
     float4 c9;  // the newer radius, the earlier radius, the farthest (cm), 0
+    float4 c10; // the newer camera from the made one on its own (forward, right, up) (cm); 1: turned out
 };
 Texture2D<float4> realImage : register(t0);
 SamplerState linearClamp : register(s0);
@@ -48,9 +49,13 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float m1 = 1.0 - smoothstep(c9.y - c0.w, c9.y, Capsule(p, c8.xy, c8.zw));
     float w = max(m0, m1) * down * inReach * c0.z;
     float3 m = float3(1.0, tx, ty);
-    float ra = dot(c4.xyz, m);
-    float rb = dot(c5.xyz, m);
-    float rc = dot(c6.xyz, m);
+    // The ground point this pixel sees, from the newer image's camera (its move turned out too);
+    // off the ground (no patch there) the direction only.
+    float g = down * inReach * c10.w;
+    float s = g * t + (1.0 - g);
+    float ra = s * dot(c4.xyz, m) - g * c10.x;
+    float rb = s * dot(c5.xyz, m) - g * c10.y;
+    float rc = s * dot(c6.xyz, m) - g * c10.z;
     float ia = 1.0 / max(ra, 1e-4);
     float2 uv = float2(0.5 + 0.5 * rb * ia / c0.x, 0.5 - 0.5 * rc * ia / c0.y);
     float4 colour = realImage.SampleLevel(linearClamp, uv, 0);

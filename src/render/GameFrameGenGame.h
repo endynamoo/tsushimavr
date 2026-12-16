@@ -49,6 +49,8 @@ Mode CurrentMode();
 bool Active();
 // game_fg.txt's real_only= as last read (GameFrameGen.h kRealOnly*; 0: the made frames shown).
 int RealOnly();
+// game_fg.txt's overlay_hold= as last read (render/FgOverlayHold.h; true without the file).
+bool OverlayHold();
 
 // --- The capture (the present's thread) --------------------------------------------------------
 

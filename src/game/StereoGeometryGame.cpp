@@ -41,7 +41,7 @@ std::atomic<int> g_lodEye{kLodEyeOff};     // B12-F
 std::atomic<float> g_lodScale{1.0f};      // B12-F
 std::atomic<bool> g_lodScaleGiven{false};  // B13-profile: lod_scale= in native_stereo.txt
 std::atomic<float> g_profileLod{1.0f};     // B13-profile: stereo_profile.txt's lod otherwise
-std::atomic<int> g_lodAt{kLodAtOcclusion}; // far flicker: lod_at=
+std::atomic<int> g_lodAt{kLodAtWrite};     // far flicker: lod_at= (write by default since 2026-12-16)
 
 // B12-F: the occlusion's camera paths (kLodSteady, kLodCurrent). Game thread only (frame view).
 safetyhook::MidHook g_lodHooks[2];
@@ -55,6 +55,10 @@ bool g_lodChoiceSet = false;
 alignas(16) uint8_t g_lodFake[0x580] = {};  // what r12 points at instead of the camera
 uintptr_t g_scaleCamera = 0;
 ScaleTrack g_scaleTrack[3];
+PairScales g_pairScales;  // fix/fg-pingpong-all: the left render's scales for the right one (PinToLeft)
+SteadyBase g_steady[3];   // lod_steady=: the game's own scales held from moving in while pairs run
+std::atomic<bool> g_lodSteady{true};
+std::atomic<float> g_steadyBase{0.0f};  // +0x688's base as scaled (held or the game's), for the 10 s line
 std::mutex g_scaleLock;  // g_scaleCamera, g_scaleTrack: the occlusion's hook and the callback's
 // Far flicker (2026-12-15): the callback's end (lod_at=write) and two readers (the probe).
 safetyhook::MidHook g_scalesEndHook;
@@ -126,6 +130,9 @@ struct Counts {
     std::atomic<uint64_t> cbOther{0};        // ... on another camera
     std::atomic<uint64_t> cbSameThread{0};   // ... (main) on the occlusion hook's thread
     std::atomic<uint64_t> cbScaled{0};       // ... (main) and lod_at=write wrote our scale there
+    std::atomic<uint64_t> steadyHeld{0};     // renders whose game's own scale was below the held one (lod_steady)
+    std::atomic<uint64_t> pairPinned{0};     // right renders' scales given the left render's of the tick
+    std::atomic<uint64_t> pinDiffered{0};    // ... where the right render's own differed (both eyes' LOD apart)
     std::atomic<uint64_t> foundGame{0};      // occlusion hooks that found the game's own value
     std::atomic<uint64_t> occlRenders{0};    // occlusion hooks on the main camera
     std::atomic<uint64_t> seen[2][3] = {};   // readers (+0x809FE0, +0x80A020): ours, game's, other
@@ -279,6 +286,37 @@ float ScaleInForce() {
                                                            : g_profileLod.load(std::memory_order_relaxed);
 }
 
+// Under g_scaleLock: scale k's value for this render, the right render of a pair tick getting the
+// left render's (PinToLeft), and kept as written so the next look finds it as ours.
+// Pairs run: the last second render was this tick or the one before.
+bool PairsNow() {
+    const uint32_t last = g_lastRight.load(std::memory_order_relaxed);
+    return last != 0 && Counter() - last <= 2u;
+}
+
+// Under g_scaleLock: lod_steady='s held base for scale k (null: the game's own).
+SteadyBase* SteadyFor(int k) { return g_lodSteady.load(std::memory_order_relaxed) ? &g_steady[k] : nullptr; }
+
+// +0x688's base as scaled this render, and whether the game's own was held up.
+void NoteSteady(float used, float game) {
+    g_steadyBase.store(used, std::memory_order_relaxed);
+    if (used > game * 1.0001f) g_counts.steadyHeld.fetch_add(1, std::memory_order_relaxed);
+}
+
+float Pin(int k, float want, bool count) {
+    bool pinned = false, differed = false;
+    const float v = PinToLeft(&g_pairScales, k, g_right.load(std::memory_order_acquire), Counter(), want, &pinned,
+                              &differed);
+    if (pinned) {
+        g_scaleTrack[k].written = v;
+        if (k == 0 && count) {
+            g_counts.pairPinned.fetch_add(1, std::memory_order_relaxed);
+            if (differed) g_counts.pinDiffered.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    return v;
+}
+
 void ApplyScale(uintptr_t camera) {
     std::lock_guard lock(g_scaleLock);
     g_occlusionThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
@@ -289,13 +327,17 @@ void ApplyScale(uintptr_t camera) {
     }
     // B13-profile: native_stereo.txt's lod_scale= wins; without it, stereo_profile.txt's lod.
     const float scale = ScaleInForce();
+    const int at = g_lodAt.load(std::memory_order_relaxed);
     bool game = false;
     for (int k = 0; k < 3; ++k) {
         float now = 0.0f;
         if (!ReadBytes(camera + kLodScaleAt[k], &now, sizeof(now)) || !(now > 0.0f)) continue;
         // Far flicker: the game wrote its own value since our last (+0x808C90 ran again).
         if (g_scaleTrack[k].have && now != g_scaleTrack[k].written) game = true;
-        const float want = NextScale(&g_scaleTrack[k], now, scale);
+        float want = NextScale(&g_scaleTrack[k], now, scale, SteadyFor(k), PairsNow());
+        const bool here = at != kLodAtWrite || !g_farHooked.load();  // the mode in force writes and counts here
+        if (k == 0 && scale > 0.0f && here) NoteSteady(want / scale, g_scaleTrack[0].base);
+        want = Pin(k, want, here);
         if (want != now && WriteBytes(camera + kLodScaleAt[k], &want, sizeof(want))) {
             g_counts.scaleWrites.fetch_add(1, std::memory_order_relaxed);
         }
@@ -328,7 +370,8 @@ void OnScalesEnd(SafetyHookContext& ctx) {
     for (int k = 0; k < 3; ++k) {
         float raw = 0.0f;
         if (!ReadBytes(camera + kLodScaleAt[k], &raw, sizeof(raw)) || !(raw > 0.0f)) continue;
-        const float want = AtWrite(&g_scaleTrack[k], raw, scale);
+        const float want = Pin(k, AtWrite(&g_scaleTrack[k], raw, scale, SteadyFor(k), PairsNow()), true);
+        if (k == 0 && scale > 0.0f) NoteSteady(want / scale, raw);
         if (want != raw) WriteBytes(camera + kLodScaleAt[k], &want, sizeof(want));
         g_scaleBase[k].store(raw, std::memory_order_relaxed);
         g_scaleNow[k].store(want, std::memory_order_relaxed);
@@ -591,6 +634,7 @@ void Apply(bool there, const std::string& text) {
     g_lodScale.store(w.lodScale, std::memory_order_relaxed);
     g_lodScaleGiven.store(w.lodScaleGiven, std::memory_order_relaxed);  // B13-profile
     g_lodAt.store(w.lodAt, std::memory_order_relaxed);                  // far flicker
+    g_lodSteady.store(w.lodSteady, std::memory_order_relaxed);          // 2026-12-16
     if (!w.eyeFrustum) {
         for (Latch& l : g_latch) l.valid.store(false, std::memory_order_relaxed);
     }
@@ -621,6 +665,12 @@ void Apply(bool there, const std::string& text) {
         : !w.lodScaleGiven        ? "not in the file: stereo_profile.txt's lod (B13-profile)"
         : w.lodScale == 1.0f      ? "the game's LOD distances"
                                   : "the camera's LOD distance scales times it");
+    Log("sync stereo: LOD words: lod_steady=%d (%s)", w.lodSteady ? 1 : 0,
+        w.lodSteady ? "while pairs run the game's own LOD scale is held at the highest it wrote since they began "
+                      "(at most the flat game's 2.25): its world volumes no longer move every LOD distance in as "
+                      "you walk; the right render of a pair gets the left render's scales"
+                    : "the game's own LOD scale as it comes (its world volumes move every LOD distance); the right "
+                      "render of a pair gets the left render's scales");
     Log("sync stereo: far flicker words: lod_at=%s (%s)", LodAtName(w.lodAt),
         !g_farHooked.load()       ? "its place was NOT found: the scale is applied at the occlusion"
         : w.lodAt == kLodAtWrite  ? "lod_scale= applied where the game writes the scales: every "
@@ -730,7 +780,9 @@ static void LogFarFlicker() {
         "game's callback ran %llu on the main camera (%llu on the occlusion's thread, %llu given our scale "
         "there), %llu on others; %llu of %llu renders found the game's own scale at the occlusion; range "
         "reads (+0x688) ours %llu, the game's %llu, other %llu; (+0x68C) ours %llu, the game's %llu, other "
-        "%llu; +0x688 %.3f -> %.3f | profile %s: far %.2f, flowers %.2f, bushes %.2f, grass %.2f | FSR: %s, "
+        "%llu; +0x688 %.3f (lod_steady=%d: scaled from %.3f, the game's own held up in %llu renders) -> %.3f; "
+        "right renders given the left render's scales %llu (their own differed "
+        "in %llu: the eyes' LOD would have been apart) | profile %s: far %.2f, flowers %.2f, bushes %.2f, grass %.2f | FSR: %s, "
         "the mod's sharpen %.2f",
         game.frameGenSeen ? (game.frameGenPerEye ? "runs per eye" : "is seen but NOT per eye (held off)")
                           : "is not running (not seen made: off in its menu or by the launcher)",
@@ -740,7 +792,8 @@ static void LogFarFlicker() {
         g_lodScaleGiven.load() ? "native_stereo.txt" : "stereo_profile.txt's lod", LodAtName(at),
         g_farHooked.load() ? "" : " (lod_at NOT hooked: occlusion)", Take(n.cbMain), Take(n.cbSameThread),
         Take(n.cbScaled), Take(n.cbOther), Take(n.foundGame), Take(n.occlRenders), seen[0][0], seen[0][1],
-        seen[0][2], seen[1][0], seen[1][1], seen[1][2], g_scaleBase[0].load(), g_scaleNow[0].load(),
+        seen[0][2], seen[1][0], seen[1][1], seen[1][2], g_scaleBase[0].load(), g_lodSteady.load() ? 1 : 0,
+        g_steadyBase.load(), Take(n.steadyHeld), g_scaleNow[0].load(), Take(n.pairPinned), Take(n.pinDiffered),
         stereoprofile::InForce() ? "in force" : "NOT in force", prof.farLayer, prof.flowers, prof.bushes,
         prof.grass, sharpen, up.sharpen);
 }

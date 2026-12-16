@@ -19568,13 +19568,19 @@ bool SunToward(float toward[3]) {
            scenelight::Toward(raw, toward);
 }
 
-// His feet, head and hands and the sun for one image (on foot only: `onFoot`).
-fgshadow::Caster FgShadowCaster(bool onFoot, const float root[3], const float centre[16]) {
+// His feet, head and hands and the sun for one image: on foot (`riding` 0), or in the saddle
+// (`riding` 1: the horse's feet in place of his, fix/fg-pingpong-all); nothing while not known.
+fgshadow::Caster FgShadowCaster(bool body, int riding, const float root[3], const float centre[16]) {
     fgshadow::Caster c;
-    if (!onFoot) return c;
+    if (!body) return c;  // riding -1 (not read) is on foot, as before
+    float feet[3] = {root[0], root[1], root[2]};
+    if (riding == 1) {
+        if (!ReadMountPosition(feet)) return c;
+        c.riding = true;
+    }
     c.sunKnown = SunToward(c.sun);
     for (int i = 0; i < 3; ++i) {
-        c.root[i] = root[i];
+        c.root[i] = feet[i];
         c.head[i] = centre[12 + i];
     }
     proxy::InputSnapshot snapshot{};
@@ -23635,10 +23641,10 @@ void OnSetPose(SafetyHookContext& ctx) {
         rendered.cameraKnown = true;
         std::memcpy(rendered.camera, t_pose, sizeof(rendered.camera));
         rendered.cameraQpc = cameraTime.QuadPart;
-        // game_fg.txt shadow_hold= (render/FgShadowHold.h): where he and the sun are for this image.
+        // game_fg.txt shadow_hold= (render/FgShadowHold.h): where he (or his horse) and the sun are.
         {
             TSV_PERF("hub: fg shadow caster");  // perf/game-thread
-            rendered.caster = FgShadowCaster(bodyHero && HeroRiding() != 1, heroRoot, centre);
+            rendered.caster = FgShadowCaster(bodyHero, HeroRiding(), heroRoot, centre);
         }
         {
             TSV_PERF("hub: overlays (glow, meshes, sparks, flame)");  // perf/game-thread

@@ -334,6 +334,24 @@ inline cameramath::HeadSample Midway(const cameramath::HeadSample& a, const came
     return m;
 }
 
+// `t` of the way from `a` to `b` (0.5: Midway): the positions mixed, the turns too (normalised).
+inline cameramath::HeadSample Toward(const cameramath::HeadSample& a, const cameramath::HeadSample& b, float t) {
+    cameramath::HeadSample m;
+    for (int i = 0; i < 3; ++i) m.position[i] = a.position[i] + (b.position[i] - a.position[i]) * t;
+    float dot = 0.0f;
+    for (int i = 0; i < 4; ++i) dot += a.orientation[i] * b.orientation[i];
+    const float sign = dot < 0.0f ? -1.0f : 1.0f;
+    float n = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        m.orientation[i] = a.orientation[i] * (1.0f - t) + sign * b.orientation[i] * t;
+        n += m.orientation[i] * m.orientation[i];
+    }
+    n = std::sqrt(n);
+    if (n < 1.0e-6f) return b;
+    for (float& v : m.orientation) v /= n;
+    return m;
+}
+
 // --- The matched-pair decision (fix/fsr-framegen-2) --------------------------------------------
 //
 // Whether a headset frame may show a made frame, with one reason each way, so the log says which
