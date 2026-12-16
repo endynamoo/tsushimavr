@@ -484,12 +484,12 @@ void TestRegistryPair() {
 
 // 2026-12-15: a shield rolled round the forearm (ForeignWeapon.h RollShield, the owner: "rotated 90
 // degrees clockwise when gripped"): its face and guard are in its own frame, so the stop and the
-// guard turn with what is drawn. Built from the rolled frame of each hand, the face's strips run
+// guard turn with what is drawn. And tipped forward (shield_pitch, the owner at 16:05). Built from the rolled frame of each hand, the face's strips run
 // along that frame's Z and lie across its X; the guard's segment along its Z.
 void TestShieldRollFollows() {
     fw::Foreign made = fw::Make(18, -41.0f, 42.0f);
     fw::Foreign f = made;
-    fw::RollShield(f, fw::kShieldRoll, fw::kShieldRoll);
+    fw::RollShield(f, fw::kShieldRoll, fw::kShieldRoll, fw::kShieldPitch, fw::kShieldPitch);  // and tipped forward
     const cl::Collider c = cl::ColliderOf(made.def), cr = cl::ColliderOf(f.def);
     Check("shield roll: the same collider (its own frame)", c.Face() && cr.Face() && c.halfWidth == cr.halfWidth &&
                                                                  c.spec.pommel == cr.spec.pommel && c.spec.tip == cr.spec.tip);

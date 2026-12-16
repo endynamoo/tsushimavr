@@ -36,7 +36,11 @@
 // "shield_roll 90" (2026-12-15, degrees, -180 to 180: a taken shield turned round the forearm of
 // the hand holding it, clockwise as the player looks down that forearm from the elbow; the owner:
 // "Shields need to be rotated 90 degrees clockwise when gripped"; ForeignWeapon.h RollShield),
-// "shield_roll_left 90" (the left hand's alone; by default as shield_roll).
+// "shield_roll_left 90" (the left hand's alone; by default as shield_roll), "shield_pitch 90"
+// (2026-12-15, degrees, -180 to 180: then tipped forward, away from the player, round the hand's
+// left-right axis, so with the controller held pointing up its face looks ahead and its long axis
+// stands up; the owner: "The shield needs to rotate 90 degrees forwards if I hold it with the
+// controller pointing up"), "shield_pitch_left 90" (the left hand's alone; else shield_pitch).
 //
 // Bout 308 (2026-12-12): an enemy killed by the game's own finisher or backstab has his drawn
 // weapon and his shield gone from his list by the time he dies (the two Heavy Shieldmen: "died
@@ -101,7 +105,8 @@ inline const char* GripDefaultName(GripDefault g) {
     return g == GripDefault::Reverse ? "reverse" : g == GripDefault::Auto ? "auto" : "forward";
 }
 
-inline constexpr float kShieldRollDefault = 90.0f;  // shield_roll, degrees (ForeignWeapon.h RollShield)
+inline constexpr float kShieldRollDefault = 90.0f;   // shield_roll, degrees (ForeignWeapon.h RollShield)
+inline constexpr float kShieldPitchDefault = 90.0f;  // shield_pitch, degrees (ForeignWeapon.h RollShield)
 
 struct Switch {
     bool on = false;
@@ -123,6 +128,8 @@ struct Switch {
     GripDefault grip = GripDefault::Forward;
     float shieldRoll = kShieldRollDefault;      // 2026-12-15: a shield round the right forearm
     float shieldRollLeft = kShieldRollDefault;  // and the left (shield_roll_left; else shield_roll)
+    float shieldPitch = kShieldPitchDefault;      // then tipped forward in the right hand
+    float shieldPitchLeft = kShieldPitchDefault;  // and the left (shield_pitch_left; else shield_pitch)
     bool operator==(const Switch&) const = default;
 };
 inline constexpr int kMostFollowed = 16;
@@ -130,7 +137,7 @@ inline constexpr int kMostFollowed = 16;
 inline Switch ParseSwitch(bool exists, const std::string& text) {
     Switch s;
     s.on = exists;
-    bool noPoles = false, noHeavy = false, noShields = false, leftRoll = false;
+    bool noPoles = false, noHeavy = false, noShields = false, leftRoll = false, leftPitch = false;
     size_t at = 0;
     std::string word, value;
     while (deathprobe::NextWord(text, &at, &word)) {
@@ -183,8 +190,14 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
             s.shieldRollLeft = v;
             leftRoll = true;
         }
+        else if (word == "shield_pitch" && number(-180.0f, 180.0f)) s.shieldPitch = v;
+        else if (word == "shield_pitch_left" && number(-180.0f, 180.0f)) {
+            s.shieldPitchLeft = v;
+            leftPitch = true;
+        }
     }
     if (!leftRoll) s.shieldRollLeft = s.shieldRoll;
+    if (!leftPitch) s.shieldPitchLeft = s.shieldPitch;
     s.poles = s.take && !noPoles;
     s.heavy = s.take && !noHeavy;
     s.shields = s.take && !noShields;
@@ -210,7 +223,8 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                              "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
                              "damage %s%.2f)%s%s; a dropped one kept %.0f s after the death (keep; 0: the "
                              "game's own time); grip %s (unless the hand meets the handle clearly the other way); "
-                             "a shield rolled %.0f deg (right) and %.0f deg (left) clockwise round the forearm",
+                             "a shield rolled %.0f deg (right) and %.0f deg (left) clockwise round the forearm, "
+                             "then tipped %.0f deg (right) and %.0f deg (left) forward",
                              s.range / 100.0f, s.watch, s.every, s.most,
                              !s.poles ? " (nopoles: no poles)"
                              : s.poleHeadLow ? " or spearman's pole (both hands steer it; pole_head low: its head at its box's low end)"
@@ -220,7 +234,8 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                                      : "; noheavy: no maces or heavy axes",
                              s.shields ? "; a shield too, held in a hand to guard that side"
                                        : "; noshields: no shields",
-                             s.keep, GripDefaultName(s.grip), s.shieldRoll, s.shieldRollLeft);
+                             s.keep, GripDefaultName(s.grip), s.shieldRoll, s.shieldRollLeft, s.shieldPitch,
+                             s.shieldPitchLeft);
     }
     return n + std::snprintf(out, size,
                          "ON (read only): the weapons of enemies dying within %.0f m, followed for "

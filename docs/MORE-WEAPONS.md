@@ -440,7 +440,11 @@ shield and weapons."
   gripped"):** a taken shield is turned `shield_roll 90` degrees round the holding forearm,
   clockwise as you look down that forearm from the elbow (each hand by its own forearm;
   `shield_roll_left` sets the left alone). Its face and guard are in its own frame, so they turn
-  with it. Logged once per take: `shield hold (... hand): rolled 90 deg clockwise round the forearm`.
+  with it. Then (16:05, "The shield needs to rotate 90 degrees forwards if I hold it with the
+  controller pointing up") it is tipped `shield_pitch 90` degrees forward round the hand's
+  left-right axis (the thumb's way goes to the forearm's: with the controller up, its face looks
+  ahead); `shield_pitch_left` sets the left alone. Logged once per take: `shield hold (... hand):
+  rolled 90 deg clockwise round the forearm, then tipped 90 deg forward`.
 - **Dropped gear stays (`keep 120`, s; `keep 0` is the game's own time) [static]:** the game's
   cleanup object at `+0x14AFE10` keeps two lists of 16-byte entries {thing, deadline int32 +8,
   distance float +0xC}. DROP_GADGET (`+0xB0C490`) adds a dropped weapon through `+0x70F380`

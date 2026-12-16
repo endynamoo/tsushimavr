@@ -10368,15 +10368,22 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
             shieldSaid = now.take;
             float forearm[3] = {NAN, NAN, NAN};
             const float sign = side == 0 ? 1.0f : -1.0f;  // the joint's X along the fingers, or back
-            for (int k = 0; k < 3; ++k) forearm[k] = sign * hand[k];
-            Log("shield hold: %s in the %s hand, rolled %.0f deg: its long axis (%.2f %.2f %.2f), its face "
-                "(%.2f %.2f %.2f), the forearm (%.2f %.2f %.2f) in Jin's space; the long axis along the forearm "
-                "%.2f, the face along it %.2f",
+            float thumb[3];  // the right joint's +Z, the left's -Z
+            for (int k = 0; k < 3; ++k) {
+                forearm[k] = sign * hand[k];
+                thumb[k] = -sign * hand[8 + k];
+            }
+            Log("shield hold: %s in the %s hand, rolled %.0f deg, tipped %.0f deg forward: its long axis (%.2f %.2f "
+                "%.2f), its face (%.2f %.2f %.2f), the forearm (%.2f %.2f %.2f) in Jin's space; the long axis along "
+                "the forearm %.2f and the thumb %.2f, the face along the forearm %.2f and the thumb %.2f",
                 now.foreign.def.name, dualwield::SideName(side),
-                static_cast<double>(now.foreign.rolled ? now.foreign.rollDeg[side == 0 ? 0 : 1] : 0.0f), model[8],
+                static_cast<double>(now.foreign.rolled ? now.foreign.rollDeg[side == 0 ? 0 : 1] : 0.0f),
+                static_cast<double>(now.foreign.rolled ? now.foreign.pitchDeg[side == 0 ? 0 : 1] : 0.0f), model[8],
                 model[9], model[10], model[4], model[5], model[6], forearm[0], forearm[1], forearm[2],
                 model[8] * forearm[0] + model[9] * forearm[1] + model[10] * forearm[2],
-                model[4] * forearm[0] + model[5] * forearm[1] + model[6] * forearm[2]);
+                model[8] * thumb[0] + model[9] * thumb[1] + model[10] * thumb[2],
+                model[4] * forearm[0] + model[5] * forearm[1] + model[6] * forearm[2],
+                model[4] * thumb[0] + model[5] * thumb[1] + model[6] * thumb[2]);
         }
     }
     // A pole (docs/MORE-WEAPONS.md P1): the other hand on its haft steers it too (PoleTwoHand).
