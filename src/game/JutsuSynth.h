@@ -26,7 +26,7 @@ inline constexpr int kRate = 48000;
 inline constexpr float kMostPeak = 0.9f;
 inline constexpr double kTwoPi = 6.283185307179586;
 
-enum class Sound : int { Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Count };
+enum class Sound : int { Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Clap, Count };
 inline constexpr int kSounds = static_cast<int>(Sound::Count);
 
 inline const char* Name(Sound s) {
@@ -37,6 +37,7 @@ inline const char* Name(Sound s) {
         case Sound::Cast: return "cast";
         case Sound::Fizzle: return "fizzle";
         case Sound::Drone: return "drone";
+        case Sound::Clap: return "clap";
         default: return "?";
     }
 }
@@ -45,6 +46,7 @@ inline const char* Name(Sound s) {
 inline constexpr float kCastS = 1.0f;
 inline constexpr float kFizzleS = 0.1f;
 inline constexpr float kDroneS = 4.0f;  // every partial whole cycles in it: the loop is seamless
+inline constexpr float kClapS = 0.22f;  // the seal's clap (owner 2026-12-16: "synthesize a jutsu clap noise")
 
 // The air slices: each sign its own length, its own sweep's top and its own noise, so a chain of
 // them sounds like quick hand motions, each a little higher and longer than the last.
@@ -226,6 +228,35 @@ inline std::vector<float> Drone() {
     return b;
 }
 
+// The seal's clap, the palms meeting as the seal stance forms (owner 2026-12-16: "We need to
+// synthesize a jutsu clap noise"): a few close bursts of band-passed noise (a real clap's air
+// pockets and the slap of the palms, 7 ms apart and fading), a short low body under them, and a
+// faint room tail. No asset: made here, the same on every machine.
+inline std::vector<float> Clap() {
+    std::vector<float> b(static_cast<size_t>(Samples(kClapS)));
+    Noise noise;
+    noise.s = 0xC1A9u;
+    LowPass low, high;
+    const double bursts[4] = {0.0, 0.007, 0.0135, 0.021};
+    const double weights[4] = {1.0, 0.75, 0.5, 0.3};
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float n = noise.Next();
+        const float band = high.Step(n - low.Step(n, 700.0f), 2600.0f);  // about 0.7 to 2.6 kHz
+        double env = 0.0;
+        for (int k = 0; k < 4; ++k) {
+            const double d = t - bursts[k];
+            if (d >= 0.0) env += weights[k] * std::exp(-d / 0.011);
+        }
+        env += 0.25 * std::exp(-t / 0.06);  // the room
+        const float body = 0.35f * static_cast<float>(std::sin(kTwoPi * 230.0 * t) * std::exp(-t / 0.018));
+        const float attack = static_cast<float>(std::fmin(1.0, t / 0.0008));  // no click at the start
+        b[i] = attack * (band * static_cast<float>(env) * 1.6f + body);
+    }
+    Finish(&b, 0.6f, 0.03f);
+    return b;
+}
+
 inline std::vector<float> Render(Sound s) {
     switch (s) {
         case Sound::Tick1: return Tick(1);
@@ -234,6 +265,7 @@ inline std::vector<float> Render(Sound s) {
         case Sound::Cast: return Cast();
         case Sound::Fizzle: return Fizzle();
         case Sound::Drone: return Drone();
+        case Sound::Clap: return Clap();
         default: return {};
     }
 }

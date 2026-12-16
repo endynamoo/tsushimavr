@@ -185,6 +185,7 @@ void Sign(int sign, int hand) {
 void Cast(int hand) { Play(Sound::Cast, jutsusynth::PanFor(hand), "the cast's release"); }
 
 void Fizzle() { Play(Sound::Fizzle, 0.0f, "the fizzle"); }
+void Clap() { Play(Sound::Clap, 0.0f, "the clap"); }
 
 void Tick(uint64_t now, float realmWeight, bool paused) {
     if (paused != g_paused) {

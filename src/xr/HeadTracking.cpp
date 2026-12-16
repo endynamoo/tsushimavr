@@ -5809,6 +5809,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     // Forming: said once per squeeze, for the headset test.
     if (before == handsigns::State::Idle && g_handSigns.state() == handsigns::State::Building) {
         Log("hand signs: the clap forms at the chest: the grips and triggers kept from the game");
+        jutsusound::Clap();  // the palms meet (owner 2026-12-16: "synthesize a jutsu clap noise")
     }
     if (out.entered) {
         PulseHand(0, 0.5f, 40000000, haptics::Category::Interaction);
