@@ -168,6 +168,7 @@ removes all of these files.
 | `turn_mode.txt` | choice | Turning. No file: Smooth; `snap 30`: Snap 30°; `snap 45`: Snap 45°; `snap 60`: Snap 60°; `snap 90`: Snap 90° | - |
 | `snap_fade.txt` | on | Snap fade | - |
 | `comfort_vignette.txt` | choice | Vignette. No file: Off; `low`: Low; `medium`: Medium; `high`: High | - |
+| `peripheral_cues.txt` | on | Edge cues: a soft glow at the view's edge toward an enemy noticing you (white to yellow as they notice), a red-orange pulse toward an attack or an arrow coming at you, blood from the side a hit came from, and a slow red beat at low health | empty file |
 | `no_combat_fx.txt` | off | A fight's start: a quick dark-red pulse at the view's edges (0.3 s, the middle clear) | - |
 
 ## Picture

@@ -155,6 +155,7 @@ add_library(tsushimavr SHARED
     src/game/KanashibariGame.cpp
     src/game/KiGame.cpp
     src/game/SneakNotice.cpp
+    src/game/ThreatCues.cpp
     src/game/RoomMove.cpp
     src/game/BlockHit.cpp
     src/game/ArrowDeflect.cpp
@@ -2103,6 +2104,23 @@ target_compile_definitions(comfort_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
 target_compile_options(comfort_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(comfort_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(comfort_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the peripheral cues (src/xr/PeripheralCues.h, docs/HUD-PERIPHERAL-CUES.md:
+# peripheral_cues.txt, the way to turn, each kind's timings, the hit from the health's drop, the
+# merge), and the vignette's shader drawing them on the software device. --write-previews <dir>
+# draws a PNG of each cue. Run:
+#   build\bin\peripheral_cues_selftest.exe
+add_executable(peripheral_cues_selftest tests/peripheral_cues_selftest.cpp src/render/Vignette.cpp src/render/ShaderSet.cpp)
+target_include_directories(peripheral_cues_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(peripheral_cues_selftest tsv_shaders)
+target_compile_definitions(peripheral_cues_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(peripheral_cues_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(peripheral_cues_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(peripheral_cues_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

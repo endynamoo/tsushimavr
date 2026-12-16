@@ -15,6 +15,7 @@
 #include "feature/Feature.h"
 #include "game/IntroHorde.h"
 #include "game/Sneak.h"
+#include "game/ThreatCues.h"
 
 namespace tsv::sneak {
 namespace {
@@ -142,6 +143,14 @@ void OnRate(safetyhook::Context& ctx) {
         if (hero != 0 && who == hero && ctx.xmm6.f32[0] < kForceRate) {
             ctx.xmm6.f32[0] = kForceRate;
             g_forced.fetch_add(1, std::memory_order_relaxed);
+            // The peripheral cues see this fill too (the challenge's call).
+            float meter = NAN, dt = NAN;
+            uintptr_t onlooker = 0;
+            if (SafeRead(ctx.rbx + kRecordMeter, &meter, sizeof(meter)) &&
+                SafeRead(g_base + kGameDt, &dt, sizeof(dt)) && std::isfinite(dt) && dt > 0.0f &&
+                SafeRead(ctx.rdi + kAwarenessOwner, &onlooker, sizeof(onlooker))) {
+                threatcues::NoteSeen(onlooker, meter + kForceRate * dt);
+            }
             return;
         }
     }
@@ -182,6 +191,13 @@ void OnRate(safetyhook::Context& ctx) {
     if (SafeRead(ctx.rbx + kRecordMeter, &meter, sizeof(meter)) &&
         SafeRead(g_base + kGameDt, &dt, sizeof(dt)) && std::isfinite(dt) && dt > 0.0f) {
         LogCross(ctx, jin, meter, scaled * dt, scaled, rate, crouched, speed, scale);
+        // The peripheral cues' seen glow (xr/PeripheralCues.h): who, and his meter after the fill.
+        {
+            uintptr_t who = 0;
+            if (SafeRead(ctx.rdi + kAwarenessOwner, &who, sizeof(who))) {
+                threatcues::NoteSeen(who, meter + scaled * dt);
+            }
+        }
         // The tell (Sneak.h TellNow): the pose takes it and decides (a fight, the gap).
         if (g_tellOn.load(std::memory_order_relaxed) &&
             Crosses(meter, scaled * dt, g_tellAt.load(std::memory_order_relaxed))) {
@@ -231,6 +247,12 @@ void ForceNoticeUntil(uint64_t untilMs) {
         "(%llu meters filled fast by the last call)",
         static_cast<double>(kForceRate), static_cast<double>(untilMs - GetTickCount64()) / 1000.0,
         static_cast<unsigned long long>(before));
+}
+
+int NoticeHooks() {
+    int made = 0;
+    for (const auto& hook : g_hooks) made += hook ? 1 : 0;
+    return made;
 }
 
 void RemoveNotice() {

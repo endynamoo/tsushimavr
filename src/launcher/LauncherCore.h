@@ -857,6 +857,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The combat sting's numbers: ms, strength, tint, rearm, inner, outer, off (COMBAT-ENTRY-FX.md);
         // on without it (no_combat_fx.txt is the setting).
         L"combat_fx.txt",
+        // The peripheral cues all left out whatever peripheral_cues.txt says (an A/B of all of
+        // them; docs/HUD-PERIPHERAL-CUES.md 9).
+        L"no_peripheral_cues.txt",
         // Native stereo's own profile: grass, flowers, sun shadows, the near cascades and the LOD
         // scale used only while native stereo's pairs run (StereoProfile.h, NATIVE-STEREO.md
         // B13-profile); its defaults without it. Shipped written out.
@@ -1056,6 +1059,11 @@ inline const std::vector<Setting>& Settings() {
         // The owner (2026-12-07): the game's "entered combat" smear, made quick for VR. On by
         // default (no file); not headset-tested yet (docs/COMBAT-ENTRY-FX.md). Its numbers are
         // in combat_fx.txt, a development switch.
+        // The owner (2026-12-16): "an FPS-style blur around your peripheral" for being seen,
+        // targeted or hit, and from which side (docs/HUD-PERIPHERAL-CUES.md). Shipped by the mod;
+        // its words (each kind alone, the strength, the ring) are in peripheral_cues.txt; not
+        // headset-tested yet.
+        {Tab::Movement, L"peripheral_cues.txt", Kind::On, L"Edge cues: a soft glow at the view's edge toward an enemy noticing you (white to yellow as they notice), a red-orange pulse toward an attack or an arrow coming at you, blood from the side a hit came from, and a slow red beat at low health", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_combat_fx.txt", Kind::Off, L"A fight's start: a quick dark-red pulse at the view's edges (0.3 s, the middle clear)", 0, {}, {}, {}, Rule::None, false, false},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},

@@ -11,8 +11,10 @@
 // keeps it from being made.
 namespace tsv::vignette {
 
-// The root constants the shader takes: the frustum, the shape, the sting and its tint.
-inline constexpr unsigned kConstants = 16;
+// The root constants the shader takes: the frustum, the shape, the sting and its tint, then the
+// peripheral cues (xr/PeripheralCues.h): their ring, the low band, four lobes of 8 and the insets.
+// The root signature allows 64.
+inline constexpr unsigned kConstants = 60;
 
 // The last step that failed, and its result. Empty when all is well.
 struct Error {

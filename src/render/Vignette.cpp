@@ -1,5 +1,7 @@
 #include "render/Vignette.h"
 
+#include <cstring>
+
 #include "render/ShaderSet.h"
 
 namespace tsv::vignette {
@@ -13,6 +15,10 @@ struct Constants {
     float shape[4];
     float sting[4];
     float tint[4];
+    float cueRing[4];
+    float lowRing[4];
+    float lobes[4][8];
+    float inset[4];
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
 static_assert(kValues == kConstants);
@@ -92,10 +98,16 @@ void Draw(ID3D12GraphicsCommandList* list, const Frustum& frustum, const comfort
     if (!list || !g_pso || !shape.draw) {
         return;
     }
-    const Constants constants{{frustum.left, frustum.right, frustum.up, frustum.down},
-                              {shape.innerTan, shape.outerTan, shape.fade, 0.0f},
-                              {shape.stingInnerTan, shape.stingOuterTan, shape.sting, 0.0f},
-                              {shape.tint[0], shape.tint[1], shape.tint[2], 0.0f}};
+    Constants constants{{frustum.left, frustum.right, frustum.up, frustum.down},
+                        {shape.innerTan, shape.outerTan, shape.fade, 0.0f},
+                        {shape.stingInnerTan, shape.stingOuterTan, shape.sting, 0.0f},
+                        {shape.tint[0], shape.tint[1], shape.tint[2], 0.0f},
+                        {shape.cueInnerTan, shape.cueOuterTan, shape.low, 0.0f},
+                        {shape.lowInnerTan, shape.lowOuterTan, 0.0f, 0.0f},
+                        {},
+                        {shape.cueInset[0], shape.cueInset[1], shape.cueInset[2], shape.cueInset[3]}};
+    // The peripheral cues' lobes (xr/PeripheralCues.h Apply), as the shader's lobeA/lobeB pairs.
+    std::memcpy(constants.lobes, shape.cue, sizeof(constants.lobes));
     list->SetGraphicsRootSignature(g_root);
     list->SetPipelineState(g_pso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

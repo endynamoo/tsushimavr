@@ -11,6 +11,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "game/ThreatCues.h"
 #include "feature/Feature.h"
 #include "game/BladeBlock.h"
 #include "game/BlockHit.h"
@@ -499,6 +500,8 @@ void Follow(Arrow& arrow, double now, const float chest[3], const float* hilt, c
         return;
     }
     arrow.landAt = now + in.eta;
+    // The peripheral cues' arrow (xr/PeripheralCues.h): where it is, and how soon it lands.
+    threatcues::NoteArrow(static_cast<int>(&arrow - g_arrows), arrow.object, place, in.eta);
     if (!arrow.at) {
         arrow.at = true;
         arrow.target = target;

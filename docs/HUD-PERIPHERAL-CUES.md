@@ -1,7 +1,8 @@
 # A health-only HUD, and cues at the edge of the view (research, 2026-12-16)
 
-> **Status:** research only (branch `research/hud-peripheral`, from `test/beta` 46af06d3). No code
-> was changed. The follow-up build tasks are in section 8.
+> **Status:** research (branch `research/hud-peripheral`, from `test/beta` 46af06d3). Build step 4,
+> the peripheral cues, is built on `feat/peripheral-cues` (section 6.8); not headset-tested yet. The
+> other build tasks are in section 8.
 
 The owner, 2026-12-16 ~09:20, in the headset, with the HUD now on one flat quad:
 
@@ -415,6 +416,31 @@ felt like "detected as if not crouching". After the owner has played with both: 
 (the getter hook) removes them, together with the prompt text. A cleaner removal of the meters alone
 needs RE of `AwarenessMarker` (post-beta, L).
 
+### 6.8 Built (2026-12-16, `feat/peripheral-cues`)
+
+- **Pure logic:** `src/xr/PeripheralCues.h` (the words, the timings of 6.2, the behind rule, the
+  hit from the health's drop, the merge and priority, the shape for the shader, and the shader on
+  the CPU), tested by `tests/peripheral_cues_selftest.cpp`, which also draws the real shader on the
+  software device and compares it pixel by pixel.
+- **Sources:** `src/game/ThreatCues.cpp`: atomics filled by `SneakNotice.cpp` OnRate (seen),
+  `RealHit.cpp` OnWindow (an enemy's hit window, allies left out), `HitLog.cpp` OnDamage (the
+  attacker of a hit with damage), `ArrowDeflect.cpp` Follow (arrows); the samurai's ring of
+  attacks, his health and every place are read on the headset's thread with guarded reads.
+- **Direction:** worked out on the headset's thread from the camera of the image the headset shows
+  (`capture::RenderedView::camera`), not in `ProjectOverlays`: the same camera, one set of lobes
+  for both eyes, nothing added to the camera thread.
+- **Drawn:** `shaders/vignette.hlsl` (60 root constants of the 64 allowed), `HeadTracking.cpp`
+  `UpdatePeripheralCues` (once a poll) and `VignetteShape`.
+- **Changes from 6.2:** the low-health beat ships on (`low 0` takes it out): the game's own
+  low-health vignette is drawn in its UI pass, which the eyes leave out in a fight
+  (`render/HudTint.h`), so in a fight there is none. A targeted pulse from the same enemy waits
+  500 ms after the last one (2 Hz at most). A hit with no attacker read bleeds on both sides. The
+  blood gets wider (not stronger than 0.55) at low health.
+- **Switch:** `peripheral_cues.txt`, shipped empty (every kind, full strength), in the launcher's
+  list; `no_peripheral_cues.txt` takes them all out. Both in `tools/uninstall.ps1`.
+- **Previews:** `docs/peripheral-cues/` (`all_cues.png` and one PNG each), drawn by
+  `peripheral_cues_selftest.exe --write-previews docs/peripheral-cues`.
+
 ---
 
 ## 7. Risks
@@ -456,7 +482,7 @@ together.
 |---|---|---|
 | `game_hud.txt` | `health` (new, the default) / `on` / `minimal` / `off` | the health-only quad vs the whole UI image |
 | `hud_hide.txt` | a list of screen names / `none` | the game's pop-ups and corner icons hidden at the source, or not |
-| `peripheral_cues.txt` | `seen 0`, `targeted 0`, `hit 0` (each kind alone), `low 1` (our low-health beat), `strength 0.5` (0 to 1), `inner 30`, `outer 55`, `probe` (log only, nothing drawn) | each cue on its own, its strength, the ring |
+| `peripheral_cues.txt` | `seen 0`, `targeted 0`, `hit 0` (each kind alone), `low 0` (our low-health beat, shipped; 6.8), `strength 0.5` (0 to 1), `inner 30`, `outer 55`, `probe` (log only, nothing drawn) | each cue on its own, its strength, the ring |
 | `no_peripheral_cues.txt` | present / absent | all cues |
 | `hud_style.txt` | `minimal` (the game's Expert HUD, the save untouched), `arrow_indicator 0` | the game's own detection meters and arrow warnings, or ours |
 | `vr_ui.txt` | `hud_tilt -12` with `hud_compose auto` | option B's strip, later |

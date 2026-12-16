@@ -1,5 +1,6 @@
 #include "game/HitLog.h"
 #include "core/PerfHook.h"  // perf/game-thread
+#include "game/ThreatCues.h"
 
 #include <windows.h>
 
@@ -306,6 +307,10 @@ void OnDamage(safetyhook::Context& ctx) {
                 float most = 0.0f;
                 Read(target + 0x1970, &most, 4);
                 xr::DamageTaken(amounts[0], most);
+                // The peripheral cues' blood: the attacker's side (the health's drop starts it).
+                uintptr_t by = 0;
+                Read(hit + 0x48, &by, 8);
+                threatcues::NoteHitOnJin(by);
             }
         }
     }

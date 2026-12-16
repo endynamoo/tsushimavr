@@ -108,6 +108,7 @@ inline constexpr Past kPast[] = {
     {L"oni.txt", "groups 4\nsize 6\nevery 45\nnear 40\nfar 150\n"},
     {L"open_hand.txt", ""},
     {L"overrun.txt", "camps towns no_friendlies\n"},
+    {L"peripheral_cues.txt", ""},
     {L"physical_blocks.txt", ""},
     {L"physical_sword.txt", ""},
     {L"prayer_pose.txt", "apart 0 tilt 0\n"},
