@@ -66,9 +66,14 @@
 //   kana_realm_dark <0.3..1>   how dark the world goes toward red-black (0.55; 11:45 the owner:
 //                        "too black", was 0.92); the sun goes black instead (an eclipse)
 //   kana_enemy_red <r> <g> <b> the bound enemies' red, 0..1 each (1 0.08 0.05)
-//   kana_crows <n>       0 to 32 (24): red crows circling 5 to 15 m out
-//   kana_leaves <n>      0 to 64 (48): red leaves falling round the ring
-//   kana_smoke on|off    red smoke at the bound enemies' feet and the realm's edges
+//   kana_crows <n>       0 to 32 (24): red crows circling 5 to 15 m (times the scale) out
+//   kana_leaves <n>      0 to 96 (64): red leaves falling through the realm
+//   kana_smoke on|off    red smoke at the bound enemies' feet and high in the sky
+//   kana_radius_scale <x>  1 to 30 (10): the sprites' realm this many times the first one's
+//                        (16:00, the owner: "the small dome should be like 10 times bigger"); the
+//                        fog wall of the look thinned as much (its scattering's add / x)
+//   kana_sky_height <m>  5 to 200 (30): the leaves fall from here, the high smoke drifts here
+//   kana_crow_height <m> 5 to 200 (40): the crows circle round here (0.62 to 1.5 of it)
 //
 // Pure: no game or Windows code (tests/kanashibari_selftest.cpp).
 
@@ -114,7 +119,10 @@ struct Settings {
     float realmDark = 0.55f;  // kana_realm_dark
     float enemyRed[3] = {1.0f, 0.08f, 0.05f};  // kana_enemy_red
     int crows = 24;           // kana_crows
-    int leaves = 48;          // kana_leaves
+    int leaves = 64;          // kana_leaves
+    float radiusScale = 10.0f;  // kana_radius_scale
+    float skyCm = 3000.0f;      // kana_sky_height
+    float crowCm = 4000.0f;     // kana_crow_height
     bool smoke = true;        // kana_smoke
     float frozenTime = 0.01f; // kana_frozen_time: the bound's own time (12:48: "not frozen in time")
     int badLines = 0;
@@ -210,8 +218,17 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w.size() == 2 && w[0] == "kana_crows" && Number(w[1], 0.0f, 32.0f, &v) && v == std::floor(v)) {
             s.crows = static_cast<int>(v);
             ok = true;
-        } else if (w.size() == 2 && w[0] == "kana_leaves" && Number(w[1], 0.0f, 64.0f, &v) && v == std::floor(v)) {
+        } else if (w.size() == 2 && w[0] == "kana_leaves" && Number(w[1], 0.0f, 96.0f, &v) && v == std::floor(v)) {
             s.leaves = static_cast<int>(v);
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_radius_scale" && Number(w[1], 1.0f, 30.0f, &v)) {
+            s.radiusScale = v;
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_sky_height" && Number(w[1], 5.0f, 200.0f, &v)) {
+            s.skyCm = v * 100.0f;
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_crow_height" && Number(w[1], 5.0f, 200.0f, &v)) {
+            s.crowCm = v * 100.0f;
             ok = true;
         } else if (w.size() == 2 && w[0] == "kana_frozen_time" && Number(w[1], 0.001f, 1.0f, &v)) {
             s.frozenTime = v;
@@ -594,10 +611,17 @@ inline constexpr legendsworld::Red kShuraLook[] = {
 };
 inline constexpr int kShuraLookCount = static_cast<int>(sizeof(kShuraLook) / sizeof(kShuraLook[0]));
 
-// The whole look at weight `w`; how many entries were written.
-inline int ApplyLook(uint8_t* set, float w) {
+// The whole look at weight `w`; how many entries were written. `radiusScale` (kana_radius_scale):
+// the fog wall (VOLFOG_SCATTERING's add) thinned as many times, so the realm is not a small dome.
+inline constexpr int kFogWallId = 9;
+inline legendsworld::Red Scaled(const legendsworld::Red& r, float radiusScale) {
+    legendsworld::Red out = r;
+    if (r.id == kFogWallId && radiusScale > 1.0f) out.v[0] = r.v[0] / radiusScale;
+    return out;
+}
+inline int ApplyLook(uint8_t* set, float w, float radiusScale = 1.0f) {
     int wrote = 0;
-    for (const legendsworld::Red& r : kShuraLook) wrote += legendsworld::ApplyOne(set, r, w) ? 1 : 0;
+    for (const legendsworld::Red& r : kShuraLook) wrote += legendsworld::ApplyOne(set, Scaled(r, radiusScale), w) ? 1 : 0;
     return wrote;
 }
 
