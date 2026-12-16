@@ -151,6 +151,11 @@ struct Switch {
     float shieldPitchLeft = kShieldPitchDefault;  // and the left (shield_pitch_left; else shield_pitch)
     float shieldSpin = kShieldSpinDefault;        // 2026-12-16: the round shield round its face, right hand
     float shieldSpinLeft = MirroredSpin(kShieldSpinDefault);  // the left (shield_spin_left; else the mirror)
+    // 2026-12-16 ~15:00, the owner's live tuning (any shield): turns applied LAST, in the shield's
+    // own frame: round its face's normal (shield_face: 180 turns it upside down) and round its long
+    // axis (shield_long: 180 puts it on the other side of the arm; a few degrees angle it in).
+    float shieldFace = 0.0f, shieldFaceLeft = 0.0f;
+    float shieldLong = 0.0f, shieldLongLeft = 0.0f;
     shieldbash::Config bash;  // 2026-12-16: the shield bash's words (ShieldBash.h)
     bool operator==(const Switch&) const = default;
 };
@@ -160,6 +165,7 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
     Switch s;
     s.on = exists;
     bool noPoles = false, noHeavy = false, noShields = false, leftRoll = false, leftPitch = false, leftSpin = false;
+    bool leftFace = false, leftLong = false;
     size_t at = 0;
     std::string word, value;
     while (deathprobe::NextWord(text, &at, &word)) {
@@ -222,6 +228,16 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
             s.shieldSpinLeft = v;
             leftSpin = true;
         }
+        else if (word == "shield_face" && number(-180.0f, 180.0f)) s.shieldFace = v;
+        else if (word == "shield_face_left" && number(-180.0f, 180.0f)) {
+            s.shieldFaceLeft = v;
+            leftFace = true;
+        }
+        else if (word == "shield_long" && number(-180.0f, 180.0f)) s.shieldLong = v;
+        else if (word == "shield_long_left" && number(-180.0f, 180.0f)) {
+            s.shieldLongLeft = v;
+            leftLong = true;
+        }
         else if (word == "noshield_bash") s.bash.on = false;
         else if (word == "shield_bash_hit" && number(shieldbash::kSlowest, shieldbash::kMostHit)) s.bash.hit = v;
         else if (word == "shield_bash_launch" && number(shieldbash::kSlowest, shieldbash::kMostLaunch)) s.bash.launch = v;
@@ -231,6 +247,8 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
     if (!leftRoll) s.shieldRollLeft = s.shieldRoll;
     if (!leftPitch) s.shieldPitchLeft = s.shieldPitch;
     if (!leftSpin) s.shieldSpinLeft = MirroredSpin(s.shieldSpin);
+    if (!leftFace) s.shieldFaceLeft = s.shieldFace;
+    if (!leftLong) s.shieldLongLeft = -s.shieldLong;  // mirrored: "toward the centre" in both hands
     s.poles = s.take && !noPoles;
     s.heavy = s.take && !noHeavy;
     s.shields = s.take && !noShields;

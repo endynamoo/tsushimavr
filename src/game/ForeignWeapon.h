@@ -662,7 +662,8 @@ inline bool ShieldHoldInGrip(int side, const float made[16], float out[16]) {
 // hand's fingers' way, then tipped forward `rightPitch` / `leftPitch` (the live trims). Nothing
 // for a weapon that is not a shield; the def's own pose kept for a hand whose axes are not known.
 inline void HoldShield(Foreign& f, float rightDeg, float leftDeg, float rightPitch = 0.0f, float leftPitch = 0.0f,
-                       float rightSpin = 0.0f, float leftSpin = 0.0f) {
+                       float rightSpin = 0.0f, float leftSpin = 0.0f, float rightFace = 0.0f, float leftFace = 0.0f,
+                       float rightLong = 0.0f, float leftLong = 0.0f) {
     if (!f.ok || !f.shield) {
         return;
     }
@@ -685,7 +686,17 @@ inline void HoldShield(Foreign& f, float rightDeg, float leftDeg, float rightPit
         const float ahead[3] = {-base[4], -base[5], -base[6]};
         TurnAbout(ahead, spin, base, spun);
         TurnAbout(forearm, deg, spun, rolled);
-        TurnAbout(tip, pitch, rolled, f.sidePose[side]);
+        float tipped[16];
+        TurnAbout(tip, pitch, rolled, tipped);
+        // The owner's last turns, in the shield's own frame as it now sits (2026-12-16 ~15:00):
+        // round its face's normal (its Y), then round its long axis (its Z).
+        const float face = side == 0 ? leftFace : rightFace;
+        const float along = side == 0 ? leftLong : rightLong;
+        const float normal[3] = {tipped[4], tipped[5], tipped[6]};
+        float faced[16];
+        TurnAbout(normal, face, tipped, faced);
+        const float longAxis[3] = {faced[8], faced[9], faced[10]};
+        TurnAbout(longAxis, along, faced, f.sidePose[side]);
     }
 }
 
