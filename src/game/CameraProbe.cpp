@@ -5492,9 +5492,11 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     const nativearms::HandTarget hands[2], const bool handsTracked[2],
                     const float* elbow, const float* neck);
 // gear.txt (GearGame.h): Legends gear's drops, pickups, body slots and satchel, each image.
+// `eye`, `look`, `lookUp`: the player's eye and the view's forward and up, his model space (a
+// piece dropped from the VR menu appears in front of the view, GearDrop.h); null: not known.
 void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bool valid[2],
                const float world[16], const nativedraw::SwordDraw::Output& draw,
-               const float scabbard[16]);
+               const float scabbard[16], const float* eye, const float* look, const float* lookUp);
 
 // Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
 // horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
@@ -12240,7 +12242,13 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
                        world, targets, tracked, elbow,
                        neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
-        DriveGear(body, gripsAt, frame.valid, world, draw, scabbard);  // gear.txt
+        {
+            // The view's forward and up, his model space: a VR menu drop appears in front of it.
+            float look[3], lookUp[3];
+            toModel(frame.viewForward, look);
+            toModel(frame.viewUp, lookUp);
+            DriveGear(body, gripsAt, frame.valid, world, draw, scabbard, eye, look, lookUp);  // gear.txt
+        }
         DriveBackSlot(body, gripsAt, frame.valid, world, draw);  // back-slot: back_slot.txt (BackSlot.h)
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
         handinteract::Measure(world, gripsAt, frame.valid);  // hand_interact.txt
@@ -21045,7 +21053,7 @@ constexpr float kGearHead[3] = {6.0f, 0.0f, 36.0f};
 
 void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bool valid[2],
                const float world[16], const nativedraw::SwordDraw::Output& draw,
-               const float scabbard[16]) {
+               const float scabbard[16], const float* eye, const float* look, const float* lookUp) {
     namespace tg = torsogadgets;
     static bool accessSet = false;
     if (!accessSet) {
@@ -21056,6 +21064,16 @@ void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bo
     f.jin = g_heroPawn.load(std::memory_order_acquire);
     f.dead = realhit::JinIsDead();
     std::memcpy(f.world, world, sizeof(f.world));
+    const auto finite3 = [](const float* v) {
+        return v && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+    };
+    f.viewKnown = finite3(eye) && finite3(look) && finite3(lookUp);
+    if (f.viewKnown) {
+        std::memcpy(f.eye, eye, sizeof(f.eye));
+        std::memcpy(f.look, look, sizeof(f.look));
+        std::memcpy(f.lookUp, lookUp, sizeof(f.lookUp));
+    }
+    f.groundRays = g_groundRays.load(std::memory_order_relaxed);
     const int katanaSide = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
     const int tantoSide = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
     const bool tantoOut = realhit::TantoInHand();
