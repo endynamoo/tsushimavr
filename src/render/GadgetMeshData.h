@@ -612,6 +612,11 @@ struct Instance {
     float eye[4] = {};     // the eye, in the shape's space
     float light[4] = {};   // toward the light, in the shape's space; w: the ambient share
     float tint[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    // Where its light is read in the game's image (0..1 across and down; docs/GADGET-RENDER-PLAN.md
+    // section 7): xy in this image's own, zw in the image of the light camera (Project's
+    // `lightCamera`: native stereo's left eye, so both eyes read one place of one image and are
+    // lit the same). The same four numbers without a light camera.
+    float spot[4] = {0.5f, 0.5f, 0.5f, 0.5f};
 };
 
 // Up to 6 gadgets, 14 of his body's occluders, the collar's cap and the quiver's arrows
@@ -629,13 +634,42 @@ inline float Dot(const float a[3], const float b[3]) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+// Where a world point is in an image drawn with `camera` (as Project's), 0..1 across (left to
+// right) and down (top to bottom), clamped to the image. A point nearer than kNearCm along the
+// view (or behind it) has no place: false, and the middle (0.5, 0.5).
+inline bool ImageSpot(const float point[3], const float camera[16], float tanH, float tanV,
+                      float uv[2]) {
+    uv[0] = uv[1] = 0.5f;
+    const float* forward = camera;
+    const float* left = camera + 4;
+    const float* up = camera + 8;
+    const float* at = camera + 12;
+    const float from[3] = {point[0] - at[0], point[1] - at[1], point[2] - at[2]};
+    const float ahead = Dot(forward, from);
+    if (!(ahead >= kNearCm) || !(tanH > 0.01f) || !(tanV > 0.01f)) {
+        return false;
+    }
+    const float x = -Dot(left, from) / (ahead * tanH);
+    const float y = Dot(up, from) / (ahead * tanV);
+    if (!std::isfinite(x) || !std::isfinite(y)) {
+        return false;
+    }
+    uv[0] = std::fmin(1.0f, std::fmax(0.0f, 0.5f + 0.5f * x));
+    uv[1] = std::fmin(1.0f, std::fmax(0.0f, 0.5f - 0.5f * y));
+    return true;
+}
+
 // For an image drawn with `camera` (rows forward, left, up and position; game world, cm) and
 // the half-angle tangents of its frustum, as glow::Project: the image's x is -left/(forward
 // tanH) and y is up/(forward tanV). False when it cannot be shown.
 // `towardLight` (game world, unit; render/SceneLight.h): the game's own sun or moon; null for
 // the fixed light from above and a little from the eye.
+// `lightCamera` (same tangents): the camera of the image its light is read from (Instance
+// spot zw), when that is another image's (native stereo's right eye reads the left one's);
+// null: this one's.
 inline bool Project(const Placed& placed, const float camera[16], float tanH, float tanV,
-                    float brightness, Instance* out, const float* towardLight = nullptr) {
+                    float brightness, Instance* out, const float* towardLight = nullptr,
+                    const float* lightCamera = nullptr) {
     if (placed.shape < 0 || placed.shape >= kShapes || !(tanH > 0.01f) || !(tanV > 0.01f)) {
         return false;
     }
@@ -691,6 +725,15 @@ inline bool Project(const Placed& placed, const float camera[16], float tanH, fl
         out->tint[k] = bright * (std::isfinite(t) && t >= 0.0f && t <= 4.0f ? t : 1.0f);
     }
     out->tint[3] = IsOccluder(placed.shape) ? 0.0f : 1.0f;  // depth only: the image stays
+    // Its light is read around its origin (one place for all of it, so what lies behind it in
+    // the image does not show through as light and shade on it).
+    ImageSpot(placed.origin, camera, tanH, tanV, out->spot);
+    if (lightCamera) {
+        ImageSpot(placed.origin, lightCamera, tanH, tanV, out->spot + 2);
+    } else {
+        out->spot[2] = out->spot[0];
+        out->spot[3] = out->spot[1];
+    }
     out->shape = placed.shape;
     return true;
 }

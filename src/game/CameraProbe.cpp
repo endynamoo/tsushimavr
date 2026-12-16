@@ -22692,6 +22692,187 @@ bool PoseCutscene(SafetyHookContext& ctx, uintptr_t view, uint32_t site, uint64_
 thread_local float t_lastPose[16];
 thread_local bool t_lastPoseFresh = false;
 
+// Native stereo's right eye (RecordSecondEye): its overlays are projected with its own camera
+// (ProjectOverlays). Logged once when it starts, and every 10 s: how many meshes each eye has
+// and how far apart the first one's origin is in the two images (the disparity, in pixels of a
+// 2000-pixel-wide image: 0 was the old copy of the left eye's).
+void NoteSecondEyeOverlays(const capture::RenderedView& left, const capture::RenderedView& right) {
+    static uint64_t logged = 0;
+    static uint64_t pairs = 0;
+    ++pairs;
+    const uint64_t now = GetTickCount64();
+    if (logged != 0 && now - logged < 10000) {
+        return;
+    }
+    const bool first = logged == 0;
+    logged = now;
+    float apart = 0.0f;
+    if (left.meshes.count > 0 && right.meshes.count > 0) {
+        apart = (left.meshes.item[0].spot[0] - right.meshes.item[0].spot[0]) * 2000.0f;
+    }
+    Log("gadget meshes: %snative stereo's right eye projects its own overlays from its own camera "
+        "(%llu pairs): meshes left %d right %d, the first one %.1f px apart (of 2000)",
+        first ? "from now on " : "", static_cast<unsigned long long>(pairs), left.meshes.count,
+        right.meshes.count, apart);
+}
+
+// The overlays of one image (the highlights, the gadget meshes, the sparks, Chi-Homura's fire),
+// projected with the camera it is drawn with: `camera` (rows forward, left, up, position) and its
+// half-angle tangents. `lightCamera`: the camera of the image the meshes' light is read from when
+// it is another's (native stereo's right eye reads the left eye's image: both lit the same), null
+// for this one's. The sparks and the fire keep one burst and one scene per pair (ForPair).
+void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const float* tangents,
+                     uint64_t now, const float* lightCamera) {
+    // With the very camera that this image is drawn with (native stereo's right eye: its own,
+    // RecordSecondEye's view, not the left eye's copied).
+    glow::Line line;
+    {
+        std::lock_guard lock(g_bladeMutex);
+        if (g_glowTick != 0 && now - g_glowTick <= 100) {
+            line = g_glowLine;
+        }
+    }
+    glow::Project(line, t_pose, tangents[0], tangents[1], &rendered.scabbard);
+    glow::Line gadget;
+    {
+        std::lock_guard lock(g_gadgetGlowMutex);
+        if (g_gadgetGlowTick != 0 && now - g_gadgetGlowTick <= 100) {
+            gadget = g_gadgetGlow;
+        }
+    }
+    glow::Project(gadget, t_pose, tangents[0], tangents[1], &rendered.gadget);
+    {
+        gadgetmesh::Placed placed[gadgetmesh::kMostShown];
+        int count = 0;
+        {
+            std::lock_guard lock(g_gadgetGlowMutex);
+            if (g_gadgetPlacedTick != 0 && now - g_gadgetPlacedTick <= 100) {
+                count = g_gadgetPlacedCount;
+                for (int i = 0; i < count; ++i) {
+                    placed[i] = g_gadgetPlaced[i];
+                }
+            }
+        }
+        rendered.meshes.count = 0;
+        // Lit from the game's own sun or moon (SceneLight.h), else from above.
+        float towardLight[3] = {0.0f, 0.0f, 1.0f};
+        const float* gameLight =
+            GameLightToward(towardLight) ? towardLight : nullptr;
+        for (int i = 0; i < count; ++i) {
+            if (gadgetmesh::Project(placed[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                    &rendered.meshes.item[rendered.meshes.count],
+                                    gameLight, lightCamera)) {
+                ++rendered.meshes.count;
+            }
+        }
+        // gear.txt's pickups and the gear in the hands (GearGame.h), after them.
+        gadgetmesh::Placed gearPlaced[gear::kMostMeshes];
+        int gearCount = 0;
+        {
+            std::lock_guard lock(g_gadgetGlowMutex);
+            if (g_gearPlacedTick != 0 && now - g_gearPlacedTick <= 100) {
+                gearCount = g_gearPlacedCount;
+                for (int i = 0; i < gearCount; ++i) {
+                    gearPlaced[i] = g_gearPlaced[i];
+                }
+            }
+        }
+        for (int i = 0; i < gearCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
+            if (gadgetmesh::Project(gearPlaced[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                    &rendered.meshes.item[rendered.meshes.count],
+                                    gameLight, lightCamera)) {
+                ++rendered.meshes.count;
+            }
+        }
+    }
+    {
+        // The dropped weapons and scabbards, and their markers (WeaponFinder.h).
+        glow::Line dropped[finder::kMost];
+        float markAt[finder::kMost][3] = {};
+        float markStrength[finder::kMost] = {};
+        float markHue[finder::kMost] = {};
+        float markSize = 1.0f;
+        {
+            std::lock_guard lock(g_droppedGlowMutex);
+            if (g_droppedGlowTick != 0 && now - g_droppedGlowTick <= 100) {
+                for (int i = 0; i < finder::kMost; ++i) {
+                    dropped[i] = g_droppedGlow[i];
+                    markStrength[i] = g_finderStrength[i];
+                    markHue[i] = g_finderHue[i];
+                    std::memcpy(markAt[i], g_finderAt[i], sizeof(markAt[i]));
+                }
+                markSize = g_finderSize;
+            }
+        }
+        for (int i = 0; i < finder::kMost; ++i) {
+            glow::Project(dropped[i], t_pose, tangents[0], tangents[1],
+                          &rendered.dropped[i]);
+            finder::ProjectMarker(markAt[i], markStrength[i], markSize, t_pose,
+                                  tangents[0], tangents[1], &rendered.markers[i]);
+            rendered.markers[i].hue = markHue[i];  // a gear item's rarity (GearLook.h)
+        }
+    }
+    glow::Line mount;
+    {
+        std::lock_guard lock(g_mountGlowMutex);
+        if (g_mountGlowTick != 0 && now - g_mountGlowTick <= 100) {
+            mount = g_mountGlow;
+        }
+    }
+    glow::Project(mount, t_pose, tangents[0], tangents[1], &rendered.mount);
+
+    blockhit::Met met;
+    float age = 0.0f;
+    sparks::Burst burst;
+    // The game's own guards have the game's own sparks.
+    if (g_blockEffects.load(std::memory_order_relaxed) && blockhit::Last(&met, &age) &&
+        met.source != blockhit::Source::GameParry &&
+        met.source != blockhit::Source::GameBlock) {
+        // Away from the attack, and up.
+        float speed = 0.0f;
+        for (float v : met.move) {
+            speed += v * v;
+        }
+        speed = std::sqrt(speed);
+        for (int k = 0; k < 3; ++k) {
+            burst.at[k] = met.at[k];
+            burst.away[k] = (speed > 1.0f ? -met.move[k] / speed : 0.0f) +
+                            (k == 2 ? 0.6f : 0.0f);
+        }
+        burst.power = met.guard == blade::Guard::Perfect ? 1.0f
+                      : met.guard == blade::Guard::Soft  ? 0.8f
+                                                         : 0.6f;
+        burst.seed = met.number;
+    }
+    // sparks.txt: and where the blade met something solid. The newest two at once.
+    sparks::Burst all[3], two[2];
+    float ages[3], twoAges[2];
+    all[0] = burst;
+    ages[0] = burst.power > 0.0f ? age : -1.0f;
+    blockhit::ContactBursts(all + 1, ages + 1);
+    sparks::Newest(all, ages, 3, two, twoAges);
+    static std::mutex sparksMutex;
+    static sparks::ForPair forPair;
+    std::lock_guard sparksLock(sparksMutex);
+    forPair.Update(rendered.pair, two[0], twoAges[0], two[1], twoAges[1]);
+    sparks::Project(forPair.burst(), forPair.age(), forPair.older(), forPair.olderAge(),
+                    t_pose, tangents[0], tangents[1], &rendered.sparks,
+                    blockhit::SparksLook());
+    // Chi-Homura's own fire (ChiHomuraGame.h FlameScene): one scene and one time for
+    // both images of a pair.
+    {
+        const uint64_t flameNow = GetTickCount64();
+        flame::Scene flameScene;
+        chihomura::FlameScene(flameNow, &flameScene);
+        static std::mutex flameMutex;
+        static flame::ForPair flamePair;
+        std::lock_guard flameLock(flameMutex);
+        flamePair.Update(rendered.pair, flameScene, flame::ShaderTime(flameNow));
+        flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
+                       tangents[1], &rendered.flame);
+    }
+}
+
 void OnSetPose(SafetyHookContext& ctx) {
     TSV_PERF("hub: SetPose (the camera)");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t view = static_cast<uintptr_t>(ctx.rcx);
@@ -23400,154 +23581,7 @@ void OnSetPose(SafetyHookContext& ctx) {
         }
         {
             TSV_PERF("hub: overlays (glow, meshes, sparks, flame)");  // perf/game-thread
-            // With the very camera that this image is drawn with. The right eye's image
-            // has the left one's pose, so its scabbard is in the same place too.
-            glow::Line line;
-            {
-                std::lock_guard lock(g_bladeMutex);
-                if (g_glowTick != 0 && now - g_glowTick <= 100) {
-                    line = g_glowLine;
-                }
-            }
-            glow::Project(line, t_pose, tangents[0], tangents[1], &rendered.scabbard);
-            glow::Line gadget;
-            {
-                std::lock_guard lock(g_gadgetGlowMutex);
-                if (g_gadgetGlowTick != 0 && now - g_gadgetGlowTick <= 100) {
-                    gadget = g_gadgetGlow;
-                }
-            }
-            glow::Project(gadget, t_pose, tangents[0], tangents[1], &rendered.gadget);
-            {
-                gadgetmesh::Placed placed[gadgetmesh::kMostShown];
-                int count = 0;
-                {
-                    std::lock_guard lock(g_gadgetGlowMutex);
-                    if (g_gadgetPlacedTick != 0 && now - g_gadgetPlacedTick <= 100) {
-                        count = g_gadgetPlacedCount;
-                        for (int i = 0; i < count; ++i) {
-                            placed[i] = g_gadgetPlaced[i];
-                        }
-                    }
-                }
-                rendered.meshes.count = 0;
-                // Lit from the game's own sun or moon (SceneLight.h), else from above.
-                float towardLight[3] = {0.0f, 0.0f, 1.0f};
-                const float* gameLight =
-                    GameLightToward(towardLight) ? towardLight : nullptr;
-                for (int i = 0; i < count; ++i) {
-                    if (gadgetmesh::Project(placed[i], t_pose, tangents[0], tangents[1], 0.9f,
-                                            &rendered.meshes.item[rendered.meshes.count],
-                                            gameLight)) {
-                        ++rendered.meshes.count;
-                    }
-                }
-                // gear.txt's pickups and the gear in the hands (GearGame.h), after them.
-                gadgetmesh::Placed gearPlaced[gear::kMostMeshes];
-                int gearCount = 0;
-                {
-                    std::lock_guard lock(g_gadgetGlowMutex);
-                    if (g_gearPlacedTick != 0 && now - g_gearPlacedTick <= 100) {
-                        gearCount = g_gearPlacedCount;
-                        for (int i = 0; i < gearCount; ++i) {
-                            gearPlaced[i] = g_gearPlaced[i];
-                        }
-                    }
-                }
-                for (int i = 0; i < gearCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
-                    if (gadgetmesh::Project(gearPlaced[i], t_pose, tangents[0], tangents[1], 0.9f,
-                                            &rendered.meshes.item[rendered.meshes.count],
-                                            gameLight)) {
-                        ++rendered.meshes.count;
-                    }
-                }
-            }
-            {
-                // The dropped weapons and scabbards, and their markers (WeaponFinder.h).
-                glow::Line dropped[finder::kMost];
-                float markAt[finder::kMost][3] = {};
-                float markStrength[finder::kMost] = {};
-                float markHue[finder::kMost] = {};
-                float markSize = 1.0f;
-                {
-                    std::lock_guard lock(g_droppedGlowMutex);
-                    if (g_droppedGlowTick != 0 && now - g_droppedGlowTick <= 100) {
-                        for (int i = 0; i < finder::kMost; ++i) {
-                            dropped[i] = g_droppedGlow[i];
-                            markStrength[i] = g_finderStrength[i];
-                            markHue[i] = g_finderHue[i];
-                            std::memcpy(markAt[i], g_finderAt[i], sizeof(markAt[i]));
-                        }
-                        markSize = g_finderSize;
-                    }
-                }
-                for (int i = 0; i < finder::kMost; ++i) {
-                    glow::Project(dropped[i], t_pose, tangents[0], tangents[1],
-                                  &rendered.dropped[i]);
-                    finder::ProjectMarker(markAt[i], markStrength[i], markSize, t_pose,
-                                          tangents[0], tangents[1], &rendered.markers[i]);
-                    rendered.markers[i].hue = markHue[i];  // a gear item's rarity (GearLook.h)
-                }
-            }
-            glow::Line mount;
-            {
-                std::lock_guard lock(g_mountGlowMutex);
-                if (g_mountGlowTick != 0 && now - g_mountGlowTick <= 100) {
-                    mount = g_mountGlow;
-                }
-            }
-            glow::Project(mount, t_pose, tangents[0], tangents[1], &rendered.mount);
-
-            blockhit::Met met;
-            float age = 0.0f;
-            sparks::Burst burst;
-            // The game's own guards have the game's own sparks.
-            if (g_blockEffects.load(std::memory_order_relaxed) && blockhit::Last(&met, &age) &&
-                met.source != blockhit::Source::GameParry &&
-                met.source != blockhit::Source::GameBlock) {
-                // Away from the attack, and up.
-                float speed = 0.0f;
-                for (float v : met.move) {
-                    speed += v * v;
-                }
-                speed = std::sqrt(speed);
-                for (int k = 0; k < 3; ++k) {
-                    burst.at[k] = met.at[k];
-                    burst.away[k] = (speed > 1.0f ? -met.move[k] / speed : 0.0f) +
-                                    (k == 2 ? 0.6f : 0.0f);
-                }
-                burst.power = met.guard == blade::Guard::Perfect ? 1.0f
-                              : met.guard == blade::Guard::Soft  ? 0.8f
-                                                                 : 0.6f;
-                burst.seed = met.number;
-            }
-            // sparks.txt: and where the blade met something solid. The newest two at once.
-            sparks::Burst all[3], two[2];
-            float ages[3], twoAges[2];
-            all[0] = burst;
-            ages[0] = burst.power > 0.0f ? age : -1.0f;
-            blockhit::ContactBursts(all + 1, ages + 1);
-            sparks::Newest(all, ages, 3, two, twoAges);
-            static std::mutex sparksMutex;
-            static sparks::ForPair forPair;
-            std::lock_guard sparksLock(sparksMutex);
-            forPair.Update(rendered.pair, two[0], twoAges[0], two[1], twoAges[1]);
-            sparks::Project(forPair.burst(), forPair.age(), forPair.older(), forPair.olderAge(),
-                            t_pose, tangents[0], tangents[1], &rendered.sparks,
-                            blockhit::SparksLook());
-            // Chi-Homura's own fire (ChiHomuraGame.h FlameScene): one scene and one time for
-            // both images of a pair.
-            {
-                const uint64_t flameNow = GetTickCount64();
-                flame::Scene flameScene;
-                chihomura::FlameScene(flameNow, &flameScene);
-                static std::mutex flameMutex;
-                static flame::ForPair flamePair;
-                std::lock_guard flameLock(flameMutex);
-                flamePair.Update(rendered.pair, flameScene, flame::ShaderTime(flameNow));
-                flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
-                               tangents[1], &rendered.flame);
-            }
+            ProjectOverlays(rendered, t_pose, tangents, now, nullptr);
         }
         rendered.aspect = viewAspect;
         g_lockTick.store(now, std::memory_order_relaxed);
@@ -23574,15 +23608,33 @@ void OnSetPose(SafetyHookContext& ctx) {
     }
     g_mainPoses.fetch_add(1, std::memory_order_relaxed);
     {
-        std::lock_guard lock(g_secondEyeMutex);
-        g_secondEyeReady = syncstereo::SecondEyeFor(rendered.vr, rendered.pair, rendered.eye,
-                                                    syncstereo::PairsPerTick());
-        if (g_secondEyeReady) {
-            g_secondEye = rendered;
-            g_secondEye.eye = 1;
-            g_secondEye.head = cameramath::EyeSample(pairHead, 1, pairHalfIpd);
+        const bool second = syncstereo::SecondEyeFor(rendered.vr, rendered.pair, rendered.eye,
+                                                     syncstereo::PairsPerTick());
+        // Outside the lock: the overlays take their own locks.
+        thread_local capture::RenderedView secondView;
+        if (second) {
+            secondView = rendered;
+            secondView.eye = 1;
+            secondView.head = cameramath::EyeSample(pairHead, 1, pairHalfIpd);
             // fsr_framegen.txt: the right eye's own camera, the same moment.
-            cameramath::EyeView(pairCentre, 1, pairHalfIpd, g_secondEye.camera);
+            cameramath::EyeView(pairCentre, 1, pairHalfIpd, secondView.camera);
+            // The overlays from that camera too: copied from the left eye they were drawn at the
+            // left eye's places over the right eye's image (the gadgets at the wrong depth, and
+            // tested against the right render's depth at the wrong pixels). The meshes' light is
+            // read from the left eye's image, where the left eye's is (game_depth.txt
+            // stereo_light=left), so both eyes are lit the same.
+            {
+                TSV_PERF("hub: overlays, the right eye");  // perf/game-thread
+                const float secondTangents[2] = {rendered.tanH, rendered.tanV};
+                ProjectOverlays(secondView, secondView.camera, secondTangents, now,
+                                rendered.cameraKnown ? rendered.camera : nullptr);
+            }
+            NoteSecondEyeOverlays(rendered, secondView);
+        }
+        std::lock_guard lock(g_secondEyeMutex);
+        g_secondEyeReady = second;
+        if (second) {
+            g_secondEye = secondView;
             g_secondEyeFrame = frame;
         }
     }

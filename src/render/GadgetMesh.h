@@ -29,6 +29,10 @@ struct GameDepthInput {
     // approximate (too thick or thin, they hid gadgets wrongly or let them show through).
     // game_depth.txt's occluders=keep sets it false.
     bool dropOccluders = true;
+    // game_depth.txt edge=soft (gamedepth::SoftKeep): the test fades over fadeCm around the bias,
+    // mixed over the 2 x 2 depth texels around each pixel; false: 1 or 0 at the nearest texel.
+    bool softEdge = false;
+    float fadeCm = gamedepth::kDefaultFadeCm;
 };
 
 // One set of meshes and a pipeline, for render targets of one format: the headset's (the free
@@ -73,9 +77,13 @@ public:
     // `scene`: the game's image the target was blitted from (shader-readable), to light the
     // gadgets by; null for the old light. `gameDepth`: the game's depth for that image (null,
     // or params.w = kOff: not used, the meshes are over all of the game's image).
+    // `sceneIsLightCamera`: `scene` is the image of the light camera the instances were
+    // projected with (Instance spot zw: native stereo's left eye, for the right eye), not
+    // this image's own (spot xy).
     void Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
               D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height,
-              ID3D12Resource* scene = nullptr, const GameDepthInput* gameDepth = nullptr);
+              ID3D12Resource* scene = nullptr, const GameDepthInput* gameDepth = nullptr,
+              bool sceneIsLightCamera = false);
 
     // The GPU must not be using it.
     void Stop();
@@ -132,7 +140,7 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error,
 bool Ready();
 void Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_CPU_DESCRIPTOR_HANDLE target,
           uint32_t width, uint32_t height, ID3D12Resource* scene = nullptr,
-          const GameDepthInput* gameDepth = nullptr);
+          const GameDepthInput* gameDepth = nullptr, bool sceneIsLightCamera = false);
 void Stop();
 
 }  // namespace tsv::gadgetmesh

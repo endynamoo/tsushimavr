@@ -1,4 +1,5 @@
-// The torso gadgets' meshes (render/GadgetMesh.h): lit from above, with a depth of their own.
+// The torso gadgets' meshes (render/GadgetMesh.h): lit by the game's sun or moon and the light of
+// the game's image where they are, with a depth of their own and the game's.
 // A face turned away from the eye gets alpha 0, and blending leaves the image as it was there.
 // A part with a texture of the game's (paint.x 1) takes its colour from it; one without (0)
 // from its vertices. With the game's depth for the image (t2; not fed in the game yet), a pixel behind
@@ -26,6 +27,10 @@ cbuffer Constants : register(b0) {
     float4 depth;  // the game's depth at t2 (render/GameDepth.h): its distance from the eye is
                    // x / (d * y + z) cm; w: how far behind that a pixel still shows (cm), 1e30
                    // when the game's depth is not used (game_depth.txt)
+    float4 spot;   // xy: where the shape's light is read in the scene image (0..1 across and
+                   // down: its origin, in this image or, under native stereo, the left eye's,
+                   // so both eyes are lit the same); z: 1 the soft depth test
+                   // (render/GameDepth.h SoftKeep), 0 the hard one (Keep); w: its fade (cm)
 };
 
 // Its bytes as stored, sRGB-encoded as the vertices' colours and the image are; mip mapped,
@@ -76,20 +81,29 @@ float3 SceneAt(float2 at, int2 last) {
     return c * c;  // about linear (the image is sRGB-encoded)
 }
 
+float KeepFade(float meshCm, float d, float fade) {
+    return saturate((depth.x / (d * depth.y + depth.z) + depth.w - meshCm) / fade + 0.5);
+}
+
 float4 PSMain(VSOut i) : SV_TARGET {
     float3 texel = colourMap.Sample(colourSampler, i.uv).rgb;
     float3 base = lerp(i.color, texel, paint.x);
     float3 flat = base * i.shade;
-    // The light around it: five reads of the game's image, here and 3% of its height away.
+    // The light where it is: one place for the whole shape (spot.xy, its origin), so what lies
+    // behind it in the image does not show through it as light and shade; ten reads, the place
+    // twice, four 3% of the image's height away and four 6% away on the diagonals.
     uint w = 1, h = 1;
     sceneImage.GetDimensions(w, h);
     float2 size = float2(max(w, 1u), max(h, 1u));
-    float2 at = i.position.xy * paint.zw * size;
+    float2 at = spot.xy * size;
     int2 last = int2(size) - int2(1, 1);
     float r = 0.03 * size.y;
-    float3 around = (SceneAt(at, last) + SceneAt(at + float2(r, 0.0), last) +
+    float q = 0.0424 * size.y;  // 6% on a diagonal
+    float3 around = (2.0 * SceneAt(at, last) + SceneAt(at + float2(r, 0.0), last) +
                      SceneAt(at - float2(r, 0.0), last) + SceneAt(at + float2(0.0, r), last) +
-                     SceneAt(at - float2(0.0, r), last)) * 0.2;
+                     SceneAt(at - float2(0.0, r), last) + SceneAt(at + float2(q, q), last) +
+                     SceneAt(at - float2(q, q), last) + SceneAt(at + float2(q, -q), last) +
+                     SceneAt(at + float2(-q, q), last)) * 0.1;
     // What lies around reflects about 0.18 of its light: the light is that over 0.18, at
     // most 1.6 (a bright sky behind is not all on it). Its own shape's light on top.
     float3 light = min(around * (1.0 / 0.18), float3(1.6, 1.6, 1.6));
@@ -99,9 +113,25 @@ float4 PSMain(VSOut i) : SV_TARGET {
     uint dw = 1, dh = 1;
     gameDepth.GetDimensions(dw, dh);
     float2 dsize = float2(max(dw, 1u), max(dh, 1u));
-    int2 dtexel = clamp(int2(i.position.xy * paint.zw * dsize), int2(0, 0), int2(dsize) - int2(1, 1));
+    int2 dlast = int2(dsize) - int2(1, 1);
+    float2 dat = i.position.xy * paint.zw * dsize;
+    int2 dtexel = clamp(int2(dat), int2(0, 0), dlast);
     float d = gameDepth.Load(int3(dtexel, 0));
     float gameCm = depth.x / (d * depth.y + depth.z);
-    float keep = step(i.viewCm, gameCm + depth.w);
+    float hard = step(i.viewCm, gameCm + depth.w);
+    // The soft test: the 2 x 2 texels around the pixel's place, each fading over spot.w cm
+    // around the bias, mixed by how near the place is to each (render/GameDepth.h SoftKeep).
+    float2 dp = dat - 0.5;
+    float2 db = floor(dp);
+    float2 df = dp - db;
+    int2 t0 = clamp(int2(db), int2(0, 0), dlast);
+    int2 t1 = clamp(int2(db) + int2(1, 1), int2(0, 0), dlast);
+    float fade = max(spot.w, 0.01);
+    float k00 = KeepFade(i.viewCm, gameDepth.Load(int3(t0.x, t0.y, 0)), fade);
+    float k10 = KeepFade(i.viewCm, gameDepth.Load(int3(t1.x, t0.y, 0)), fade);
+    float k01 = KeepFade(i.viewCm, gameDepth.Load(int3(t0.x, t1.y, 0)), fade);
+    float k11 = KeepFade(i.viewCm, gameDepth.Load(int3(t1.x, t1.y, 0)), fade);
+    float soft = lerp(lerp(k00, k10, df.x), lerp(k01, k11, df.x), df.y);
+    float keep = lerp(hard, soft, saturate(spot.z));
     return float4(lerp(flat, scene, paint.y), PICK(i.facing > 0.0, tint.a, 0.0) * keep);
 }

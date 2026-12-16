@@ -91,11 +91,13 @@ struct Constants {
     float tint[4];
     float paint[4];  // x: 1 where the part's texture is drawn, 0 for its vertices' colours
     float depth[4];  // the game's depth: render/GameDepth.h Params
+    float spot[4];   // xy: where its light is read (0..1); z: 1 the soft depth test; w: its fade, cm
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
 constexpr UINT kPaintAt = offsetof(Constants, paint) / sizeof(float);
 constexpr UINT kDepthAt = offsetof(Constants, depth) / sizeof(float);
-static_assert(kValues == 36 && kPaintAt == 28 && kDepthAt == 32);
+constexpr UINT kSpotAt = offsetof(Constants, spot) / sizeof(float);
+static_assert(kValues == 40 && kPaintAt == 28 && kDepthAt == 32 && kSpotAt == 36);
 constexpr DXGI_FORMAT kGameDepthView = DXGI_FORMAT_R32_FLOAT;
 
 bool Painter::Fail(Error* error, const char* step, HRESULT result) {
@@ -501,7 +503,8 @@ bool Painter::TexturesReady(uint32_t waitMs) {
 
 void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
                    D3D12_CPU_DESCRIPTOR_HANDLE target, uint32_t width, uint32_t height,
-                   ID3D12Resource* scene, const GameDepthInput* gameDepth) {
+                   ID3D12Resource* scene, const GameDepthInput* gameDepth,
+                   bool sceneIsLightCamera) {
     if (!list || !pso_ || !srvHeap_ || shown.count <= 0 || !Depth(width, height)) {
         return;
     }
@@ -546,6 +549,8 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
     depthTable.ptr += static_cast<UINT64>(depthBase_) * srvSize_;
     gamedepth::Params depthParams = gamedepth::MakeParams(false);
     bool dropOccluders = false;
+    bool softEdge = false;
+    float fadeCm = gamedepth::kDefaultFadeCm;
     if (gameDepth && gameDepth->texture && device_ &&
         gameDepth->texture->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D) {
         const UINT index = depthBase_ + 1 + (depthNext_++ % kSceneViews);
@@ -561,6 +566,8 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         depthTable.ptr += static_cast<UINT64>(index) * srvSize_;
         depthParams = gameDepth->params;
         dropOccluders = gameDepth->dropOccluders && depthParams.w < gamedepth::kOff;
+        softEdge = gameDepth->softEdge;
+        fadeCm = gameDepth->fadeCm > 0.01f ? gameDepth->fadeCm : gamedepth::kDefaultFadeCm;
     }
     list->SetGraphicsRootDescriptorTable(3, depthTable);
     const float depthValues[4] = {depthParams.x, depthParams.y, depthParams.z, depthParams.w};
@@ -578,6 +585,10 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         std::memcpy(constants.light, item.light, sizeof(constants.light));
         std::memcpy(constants.tint, item.tint, sizeof(constants.tint));
         list->SetGraphicsRoot32BitConstants(0, kPaintAt, &constants, 0);
+        const int from = sceneIsLightCamera ? 2 : 0;
+        const float spot[4] = {item.spot[from], item.spot[from + 1], softEdge ? 1.0f : 0.0f,
+                               fadeCm};
+        list->SetGraphicsRoot32BitConstants(0, 4, spot, kSpotAt);
         const Range drawn = partRanges_[item.shape];
         for (uint32_t p = drawn.first; p < drawn.first + drawn.count; ++p) {
             const Part& part = parts_[p];
@@ -641,8 +652,8 @@ bool Ready() { return Headset().Ready(); }
 
 void Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_CPU_DESCRIPTOR_HANDLE target,
           uint32_t width, uint32_t height, ID3D12Resource* scene,
-          const GameDepthInput* gameDepth) {
-    Headset().Draw(list, shown, target, width, height, scene, gameDepth);
+          const GameDepthInput* gameDepth, bool sceneIsLightCamera) {
+    Headset().Draw(list, shown, target, width, height, scene, gameDepth, sceneIsLightCamera);
 }
 
 void Stop() { Headset().Stop(); }

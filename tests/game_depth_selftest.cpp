@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "game/CameraMath.h"
 #include "render/GadgetMesh.h"
 #include "render/GadgetMeshData.h"
 #include "render/GameDepth.h"
@@ -203,6 +204,96 @@ void TestTexelsAndPlan() {
     Check("plan: D32_FLOAT", PlanCopy(kD32Float).ok);
     Check("plan: D24 is not (its plane is not R32)", !PlanCopy(45).ok);
     Check("plan: D16 is not", !PlanCopy(55).ok);
+}
+
+// feat/gadget-shading (docs/GADGET-RENDER-PLAN.md section 7): the words, the soft depth test,
+// and where a shape's light is read, for both eyes of native stereo.
+void TestGadgetShading() {
+    using namespace gamedepth;
+    const FileSettings none = ParseFile(true, "");
+    Check("shading words: soft edge, fade 2 cm and the left eye's light by default",
+          none.softEdge && none.fadeCm == kDefaultFadeCm && none.stereoLightLeft);
+    const FileSettings set = ParseFile(true, "3\nedge=hard\nfade=5\nstereo_light=own\n");
+    Check("shading words: edge=hard fade=5 stereo_light=own",
+          !set.softEdge && set.fadeCm == 5.0f && !set.stereoLightLeft && set.depth.biasCm == 3.0f);
+    Check("shading words: edge 0 is hard", !ParseFile(true, "edge 0").softEdge);
+    Check("shading words: edge=soft", ParseFile(true, "edge=soft").softEdge);
+    Check("shading words: a fade out of range is refused",
+          ParseFile(true, "fade=100").fadeCm == kDefaultFadeCm &&
+              ParseFile(true, "fade=0").fadeCm == kDefaultFadeCm &&
+              ParseFile(true, "fade=much").fadeCm == kDefaultFadeCm);
+    Check("shading words: stereo_light=left", ParseFile(true, "stereo_light=left").stereoLightLeft);
+
+    // The soft test: half at the bias, all of it in front, none far behind.
+    const Params on = MakeParams(true, 3.0f);
+    Check("soft: at the bias, half", Near(KeepFade(40.0f, DeviceDepth(37.0f), on, 2.0f), 0.5f, 1e-3f));
+    Check("soft: within the bias by more than half the fade, whole",
+          KeepFade(40.0f, DeviceDepth(39.0f), on, 2.0f) == 1.0f);
+    Check("soft: behind by more than the bias and half the fade, none",
+          KeepFade(40.0f, DeviceDepth(35.5f), on, 2.0f) == 0.0f);
+    Check("soft: a wall far in front hides", KeepFade(40.0f, DeviceDepth(30.0f), on, 2.0f) == 0.0f);
+    Check("soft: the sky shows", KeepFade(40.0f, 0.0f, on, 2.0f) == 1.0f);
+    Check("soft: off shows in front of a wall",
+          KeepFade(40.0f, DeviceDepth(11.0f), MakeParams(false), 2.0f) == 1.0f);
+    // Between the texels: a silhouette (his arm at 30 cm on the left, the ground at 200 on the
+    // right) is a share by the place, not a step.
+    const float arm = DeviceDepth(30.0f), ground = DeviceDepth(200.0f);
+    Check("soft: on the arm's texels, hidden", SoftKeep(40.0f, arm, arm, arm, arm, 0.3f, 0.7f, on, 2.0f) == 0.0f);
+    Check("soft: half way to the ground's, half",
+          Near(SoftKeep(40.0f, arm, ground, arm, ground, 0.5f, 0.2f, on, 2.0f), 0.5f, 1e-5f));
+    Check("soft: a quarter of the way, a quarter",
+          Near(SoftKeep(40.0f, arm, ground, arm, ground, 0.25f, 0.9f, on, 2.0f), 0.25f, 1e-5f));
+    Check("soft: on the ground's texels, whole",
+          SoftKeep(40.0f, ground, ground, ground, ground, 0.0f, 0.0f, on, 2.0f) == 1.0f);
+    Check("soft: a fade of 0 is a step", KeepFade(40.0f, DeviceDepth(37.1f), on, 0.0f) == 1.0f &&
+                                             KeepFade(40.0f, DeviceDepth(36.9f), on, 0.0f) == 0.0f);
+
+    // Where a shape's light is read: its origin in the image, 0..1 across and down.
+    constexpr float kCamera[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float uv[2] = {};
+    const float ahead[3] = {40.0f, 0.0f, 0.0f};
+    Check("spot: straight ahead is the middle",
+          gadgetmesh::ImageSpot(ahead, kCamera, 1.0f, 1.0f, uv) && uv[0] == 0.5f && uv[1] == 0.5f);
+    const float leftUp[3] = {40.0f, 20.0f, 10.0f};
+    Check("spot: to the left and up is left of and above the middle",
+          gadgetmesh::ImageSpot(leftUp, kCamera, 1.0f, 1.0f, uv) && Near(uv[0], 0.25f, 1e-5f) &&
+              Near(uv[1], 0.375f, 1e-5f));
+    const float outside[3] = {40.0f, -400.0f, 0.0f};
+    Check("spot: out of the image is clamped",
+          gadgetmesh::ImageSpot(outside, kCamera, 1.0f, 1.0f, uv) && uv[0] == 1.0f);
+    const float behind[3] = {-10.0f, 0.0f, 0.0f};
+    Check("spot: behind the eye has none (the middle)",
+          !gadgetmesh::ImageSpot(behind, kCamera, 1.0f, 1.0f, uv) && uv[0] == 0.5f);
+
+    // Native stereo's two eyes, 6.4 cm apart, and a kunai 40 cm ahead: each eye's own place
+    // (its depth is right: the images' disparity), and both read the light at the left one's.
+    float leftEye[16], rightEye[16];
+    cameramath::EyeView(kCamera, 0, 0.032f, leftEye);
+    cameramath::EyeView(kCamera, 1, 0.032f, rightEye);
+    gadgetmesh::Placed kunai;
+    kunai.shape = gadgetmesh::kKunai;
+    kunai.origin[0] = 40.0f;
+    gadgetmesh::Instance l, r, rOwn;
+    const bool projected =
+        gadgetmesh::Project(kunai, leftEye, 1.0f, 1.0f, 1.0f, &l) &&
+        gadgetmesh::Project(kunai, rightEye, 1.0f, 1.0f, 1.0f, &r, nullptr, leftEye) &&
+        gadgetmesh::Project(kunai, rightEye, 1.0f, 1.0f, 1.0f, &rOwn);
+    Check("stereo: both eyes projected", projected);
+    // The left eye is 3.2 cm to the kunai's left, so it is right of that image's middle:
+    // x = 3.2 / 40, u = 0.5 + 0.04; the right eye's mirrored.
+    Check("stereo: the left eye's place", Near(l.spot[0], 0.54f, 1e-4f));
+    Check("stereo: the right eye's own place, mirrored", Near(r.spot[0], 0.46f, 1e-4f));
+    Check("stereo: the two places differ by the disparity (0.08 of the image)",
+          Near(l.spot[0] - r.spot[0], 0.08f, 1e-3f));
+    Check("stereo: the right eye reads its light where the left one does",
+          r.spot[2] == l.spot[0] && r.spot[3] == l.spot[1]);
+    Check("stereo: without a light camera, its own place",
+          rOwn.spot[2] == rOwn.spot[0] && rOwn.spot[3] == rOwn.spot[1]);
+    Check("stereo: the clip rows differ by the eye (not the left eye's copied)",
+          r.row[0][3] != l.row[0][3] && r.row[3][3] == l.row[3][3]);
+    Check("stereo: the same light in both eyes",
+          r.light[0] == l.light[0] && r.light[1] == l.light[1] && r.light[2] == l.light[2] &&
+              r.tint[0] == l.tint[0]);
 }
 
 // The meshes' clip w is the distance along the view, as the game's is (both in cm).
@@ -570,6 +661,79 @@ void TestHidden(Bench& bench) {
     }
 }
 
+// feat/gadget-shading: the soft test on the device, both kinds of shader. The gourd 40 cm ahead
+// over the near wall (30 cm, left half) and the far one (60 cm, right half): soft, it is still
+// hidden behind the near wall and whole in front of the far one, but for the column of texels
+// where the two walls meet (a share there, an even edge).
+void TestSoftEdge(Bench& bench) {
+    constexpr float kCamera[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    gadgetmesh::Shown shown;
+    gadgetmesh::Placed gourd;
+    gourd.shape = gadgetmesh::kGourd;
+    gourd.origin[0] = 40.0f;
+    gadgetmesh::Project(gourd, kCamera, 1.0f, 1.0f, 1.0f, &shown.item[shown.count++]);
+    const shaders::Kind kinds[2] = {shaders::Kind::Dxil, shaders::Kind::Dxbc};
+    for (const shaders::Kind kind : kinds) {
+        gadgetmesh::Painter painter;
+        painter.OnlyShaders(kind);
+        gadgetmesh::Error error;
+        char name[160];
+        std::snprintf(name, sizeof(name), "soft edge (%s): painter", shaders::KindName(kind));
+        if (!painter.InitializeWith(bench.device, DXGI_FORMAT_R8G8B8A8_UNORM, nullptr, &error)) {
+            Check(name, false);
+            continue;
+        }
+        gamedepth::DepthCopy copy;
+        // 0: hard; 1: soft.
+        int changed[2][2] = {};
+        for (int mode = 0; mode < 2; ++mode) {
+            bool ok = bench.Begin();
+            if (ok) {
+                const D3D12_CPU_DESCRIPTOR_HANDLE rtv = bench.rtvHeap->GetCPUDescriptorHandleForHeapStart();
+                bench.ClearWalls();
+                ok = copy.Record(bench.device, bench.list, bench.gameDepth,
+                                 D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                const D3D12_VIEWPORT viewport{0, 0, float(kSize), float(kSize), 0, 1};
+                const D3D12_RECT scissor{0, 0, LONG(kSize), LONG(kSize)};
+                bench.list->RSSetViewports(1, &viewport);
+                bench.list->RSSetScissorRects(1, &scissor);
+                bench.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+                bench.list->ClearRenderTargetView(rtv, kBlue, 0, nullptr);
+                gadgetmesh::GameDepthInput input;
+                input.texture = copy.Texture();
+                input.params = gamedepth::MakeParams(true, 3.0f);
+                input.softEdge = mode == 1;
+                input.fadeCm = 2.0f;
+                painter.Draw(bench.list, shown, rtv, kSize, kSize, nullptr, &input);
+                ok = bench.Finish() && ok;
+            }
+            std::vector<uint32_t> image;
+            ok = ok && bench.Read(bench.target, D3D12_RESOURCE_STATE_RENDER_TARGET, &image);
+            std::snprintf(name, sizeof(name), "soft edge (%s): drawn, mode %d", shaders::KindName(kind), mode);
+            Check(name, ok);
+            if (!ok) continue;
+            for (UINT y = 0; y < kSize; ++y) {
+                for (UINT x = 0; x < kSize; ++x) {
+                    const uint32_t p = image[y * kSize + x];
+                    const bool blue = (p & 0xFF) < 15 && ((p >> 16) & 0xFF) > 240;
+                    changed[mode][x < kSize / 2 ? 0 : 1] += blue ? 0 : 1;
+                }
+            }
+        }
+        std::printf("  %s: changed left/right: hard %d/%d, soft %d/%d\n", shaders::KindName(kind),
+                    changed[0][0], changed[0][1], changed[1][0], changed[1][1]);
+        std::snprintf(name, sizeof(name), "soft edge (%s): hidden behind the near wall but its edge",
+                      shaders::KindName(kind));
+        Check(name, changed[0][1] > 500 && changed[1][0] <= static_cast<int>(kSize));
+        std::snprintf(name, sizeof(name), "soft edge (%s): whole in front of the far wall but its edge",
+                      shaders::KindName(kind));
+        Check(name, changed[1][1] >= changed[0][1] - static_cast<int>(kSize) &&
+                        changed[1][1] <= changed[0][1]);
+        copy.Stop();
+        painter.Stop();
+    }
+}
+
 // fix/gadget-render: (1) the game's depth at its render size (half the target's each way, as
 // under FSR performance) hides the gourd behind the near wall and shows it in front of the far
 // one, as the full-size depth does; (2) a stand-in shape of his arm in front of the gourd hides
@@ -680,11 +844,13 @@ int main() {
     TestTexelsAndPlan();
     TestGadgetRenderWords();
     TestMeshW();
+    TestGadgetShading();
     Bench bench;
     if (bench.Setup()) {
         TestCopy(bench);
         TestHidden(bench);
         TestScaledAndOccluders(bench);
+        TestSoftEdge(bench);
     } else {
         Check("software device", false);
     }

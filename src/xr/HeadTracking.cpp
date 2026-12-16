@@ -7762,6 +7762,23 @@ void NoteGadgetDepth(bool on, bool frameHasDepth, bool used, bool scaled = false
                      "found, or game_depth.txt was not there at start)");
 }
 
+// game_depth.txt stereo_light=: where the right eye's gadgets read their light, logged when it
+// changes (XR thread only): 0 its own image (no pair, or `own`), 1 the left eye's image of the
+// same native stereo pair (both eyes lit the same).
+void NoteGadgetStereoLight(int now, bool wanted) {
+    static int last = -1;
+    if (now == last) {
+        return;
+    }
+    last = now;
+    Log("gadget light: the right eye's gadgets %s",
+        now == 1  ? "read their light from the LEFT eye's image of the same pair, at the place "
+                    "the left eye's read it: both eyes lit the same (stereo_light=left)"
+        : wanted  ? "read their light from their own image (no native stereo pair with both "
+                    "images here)"
+                  : "read their light from their own image (stereo_light=own)");
+}
+
 void NoteHighlight(const glow::Glow& glow) {
     if (!(glow.strength > 0.0f)) {
         return;
@@ -9670,11 +9687,33 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 meshDepthInput.texture = meshDepthTexture;
                 meshDepthInput.params = gamedepth::ParamsFor(meshDepth.depth);
                 meshDepthInput.dropOccluders = !meshDepth.keepOccluders;
+                meshDepthInput.softEdge = meshDepth.softEdge;
+                meshDepthInput.fadeCm = meshDepth.fadeCm;
                 NoteGadgetDepth(meshDepth.depth.on, meshFrame.depth, meshDepthTexture != nullptr,
                                 meshDepthTexture && !SlotDepthIsImageSize(meshFrame));
+                // stereo_light=left: native stereo's right eye reads its gadgets' light from the
+                // left eye's image of the same pair, where the left eye's gadgets read it
+                // (Instance spot zw, projected with the left camera): both eyes lit the same.
+                ID3D12Resource* meshLight = capture::SlotTexture(meshFrame.slot);
+                bool lightFromLeft = false;
+                if (stereo && eye == 1 && !g_reproject) {
+                    const capture::Frame& leftFrame = g_frames[0];
+                    ID3D12Resource* leftImage =
+                        leftFrame.slot >= 0 ? capture::SlotTexture(leftFrame.slot) : nullptr;
+                    lightFromLeft = meshDepth.stereoLightLeft && leftImage &&
+                                    meshFrame.view.pair != 0 && meshFrame.view.eye == 1 &&
+                                    leftFrame.view.pair == meshFrame.view.pair &&
+                                    leftFrame.view.eye == 0;
+                    if (lightFromLeft) {
+                        meshLight = leftImage;
+                    }
+                    if (shown.meshes.count > 0) {
+                        NoteGadgetStereoLight(lightFromLeft ? 1 : 0, meshDepth.stereoLightLeft);
+                    }
+                }
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
-                                 capture::SlotTexture(meshFrame.slot),
-                                 meshDepthTexture ? &meshDepthInput : nullptr);
+                                 meshLight, meshDepthTexture ? &meshDepthInput : nullptr,
+                                 lightFromLeft);
                 sparks::Draw(g_list, shown.sparks);
                 flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
                 // The game's prompts and markers where it drew them in this eye's world, out
