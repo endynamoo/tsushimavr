@@ -8367,11 +8367,11 @@ void LogFgOverlays() {
             "Kanashibari's realm %u/%u; the "
             "game's world prompts moved on %u made frames; the camera's turn on a made frame %.1f px on average "
             "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
-            "later than halfway %u, not held %u",
+            "later than halfway %u, not held %u; across a cut (as the newer image has them) %u",
             gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
             k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
             k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, seen.prompts, seen.turns ? seen.turnPx / seen.turns : 0.0,
-            seen.turnMost, seen.turns, later, lost);
+            seen.turnMost, seen.turns, later, lost, k.cuts);
     }
     seen = FgOverlaySeen();
     seen.since = now;

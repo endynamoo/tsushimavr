@@ -37,8 +37,11 @@
 
 namespace tsv::fgbody {
 
-inline constexpr float kNearCm = 200.0f;      // on foot: his feet seen from his eyes, his hands out
-inline constexpr float kRideNearCm = 320.0f;  // in the saddle: the horse's head and neck too
+// fix/fg-holds-cuts (the owner, 12:20: "road textures break"): near enough for his arms, sleeves and
+// what he holds, short of the road under him (his eyes 160-170 cm over it): the road is not his body
+// and the turn alone is not its motion; the plane test alone missed it on slopes and kerbs.
+inline constexpr float kNearCm = 120.0f;      // on foot: his hands out, his sleeves, a held blade
+inline constexpr float kRideNearCm = 220.0f;  // in the saddle: the horse's head and neck (the road 240+ cm down)
 inline constexpr float kFadeShare = 0.25f;    // the edge: from near to near * (1 + this)
 inline constexpr float kPlaneSlackCm = 25.0f; // the ground plane's slack (and FgShadowHold.h kDepthShare)
 inline constexpr float kFarCm = 5000.0f;      // far_hold=: this far in both images is the newer one's, turned
@@ -48,7 +51,7 @@ inline constexpr unsigned kConstants = 52;  // thirteen float4
 
 // c0: tanH, tanV, strength, near (cm)
 // c1: the made camera's forward (world), the ground's height from it (cm)
-// c2: its right, 0
+// c2: its right, 1 at a cut (FgShadowHold.h IsCut: the whole made frame is the newer image, turned)
 // c3: its up, 1 when the ground plane is known
 // c4-c6: the newer image's forward, right, up on the made camera's (forward, right, up)
 // c7: the newer camera from the made one on the newer's own axes (cm), the plane's slack (cm)
@@ -88,9 +91,10 @@ inline void Axes(const fgshadow::Camera& made, const fgshadow::Camera& real, flo
 // `body`: the near hold (body_hold=); `distant`: the far hold (far_hold=). At least one.
 inline bool Build(const fgshadow::Camera& before, const fgshadow::Camera& now, float tanH, float tanV, float strength,
                   bool riding, bool groundKnown, float groundZ, bool earlierDepth, const fgshadow::DepthGate& depth,
-                  Constants* out, bool body = true, bool distant = false) {
+                  Constants* out, bool body = true, bool distant = false, bool cut = false) {
     *out = Constants();
-    if (!(tanH > 0.01f) || !(tanV > 0.01f) || !(strength > 0.0f) || !depth.on || !(body || distant)) return false;
+    if (!(tanH > 0.01f) || !(tanV > 0.01f) || !(strength > 0.0f)) return false;
+    if (!cut && (!depth.on || !(body || distant))) return false;
     const fgshadow::Camera made = fgshadow::Halfway(before, now);
     float* c = out->v;
     c[0] = tanH, c[1] = tanV, c[2] = strength > 1.0f ? 1.0f : strength;
@@ -99,13 +103,14 @@ inline bool Build(const fgshadow::Camera& before, const fgshadow::Camera& now, f
     const float* l = made.m + 4;
     const float* u = made.m + 8;
     c[4] = f[0], c[5] = f[1], c[6] = f[2], c[7] = groundKnown ? groundZ - made.m[14] : 0.0f;
-    c[8] = -l[0], c[9] = -l[1], c[10] = -l[2], c[11] = 0.0f;
+    c[8] = -l[0], c[9] = -l[1], c[10] = -l[2], c[11] = cut ? 1.0f : 0.0f;
     c[12] = u[0], c[13] = u[1], c[14] = u[2], c[15] = groundKnown ? 1.0f : 0.0f;
     Axes(made, now, c, 16, 28);
     c[31] = kPlaneSlackCm;
     Axes(made, before, c, 32, 44);
     c[47] = earlierDepth ? 1.0f : 0.0f;
-    c[48] = depth.x, c[49] = depth.y, c[50] = depth.z, c[51] = distant ? kFarCm : 0.0f;
+    c[48] = depth.x, c[49] = depth.y, c[50] = depth.z, c[51] = distant && depth.on ? kFarCm : 0.0f;
+    if (!depth.on) c[3] = kNoNearCm;  // a cut without the depth: the whole frame only
     for (float v : out->v) {
         if (!std::isfinite(v)) {
             *out = Constants();

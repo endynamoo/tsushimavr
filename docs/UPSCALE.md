@@ -688,6 +688,31 @@ made frames hidden) should show it as well, and the next suspects are the soft s
 dither under FSR per eye at about 24 images a second per eye (`noise_hold=always` holds it: A/B)
 and `near 3` against `near 1` (`stereo_profile.txt`).
 
+**Cuts, and the road near him (fix/fg-holds-cuts, 2026-12-16).** The owner, 12:20 (FG on, the
+session from 12:09 with `far_hold` and `body_hold`): distant soft shadows steady, but "now close
+rendering is broken — Genjutsu changes road and sky, and road textures break." Two causes, both in
+the body patch:
+- **The road.** `body_hold` took what was within 2 m on foot (3.2 m in the saddle) and not on the
+  plane at his feet from the newer image by the turn only. His eyes are 160-170 cm over the road, so
+  the road ahead and beside him was within reach of that test; wherever it was not on the flat plane
+  through his feet (a slope, a kerb, the camber, a step) it counted as his body and was turned with
+  the head instead of interpolated: as he walked, its texture slid and broke at the made frames.
+  `body_hold` now takes what is within 120 cm on foot (his hands out, his sleeves, a held blade) and
+  220 cm in the saddle (the horse's head and neck; the road is 240 cm or more down), so the road is
+  never in it; the plane test stays for what is left.
+- **Cuts.** Genjutsu's swap (12:11:56: `THE SWAP ... (1.8 m apart)`) put the eye's two real images
+  1.8 m apart. No made frame between them is right, and the patches (the turn only, the plane, the
+  capsule) laid the newer image's pixels where they did not belong: the road and the sky jumped. Now
+  a camera that moved over 120 cm, or turned over 25 degrees (600 degrees a second at 24 images a
+  second per eye), between an eye's two real images is a cut (FgShadowHold.h `IsCut`; a gallop moves
+  about 60 cm): the made frame is the newer image whole, turned to the made frame's camera (the body
+  pass, also without a depth), the shadow patch is left out, and the overlays are the newer image's.
+  Kage-Kubi's blink, teleports and recentres are cuts the same way. The 10 s line adds `cuts between
+  an eye's images ... N, made frames that were the newer image whole there N, shadow patches left out
+  there N`, and `fg overlays 10 s:` adds `across a cut (as the newer image has them) N`.
+The sky is not a cause: its depth is 0 (reverse-Z), which reads as 100 km, far, and the turn alone is
+exactly its motion.
+
 The mask probe's walk (`mask_probe=1`) also follows the lookup's other branch now: in the 11:31
 session every mask pass ended in `failed: no index` because the mask's record has no table index
 and its entry is `[record+0x20]` itself (`+0x50183F`). All passes counted as the left eye's: the
