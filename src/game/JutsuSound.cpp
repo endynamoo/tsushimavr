@@ -99,7 +99,7 @@ void Start() {
         g_drone->SetVolume(0.0f);
     }
     Log("jutsu sounds: ready: %d sounds synthesized in %llu ms (ticks, the cast's release, the fizzle, the realm's "
-        "drone), XAudio2 2.9 with %d voices and the drone, %u output channels",
+        "drone, the four schools' casts), XAudio2 2.9 with %d voices and the drone, %u output channels",
         jutsusynth::kSounds, static_cast<unsigned long long>(made - began), voices, g_channels);
     g_state.store(2, std::memory_order_release);
 }
@@ -121,7 +121,7 @@ void Pan(IXAudio2Voice* v, float pan) {
 
 bool Ready() { return g_on.load(std::memory_order_relaxed) && g_state.load(std::memory_order_acquire) == 2; }
 
-void Play(Sound s, float pan, const char* what) {
+void PlayAt(Sound s, float pan, const char* what) {
     if (!Ready()) return;
     if (g_paused) {
         ++g_skipped;
@@ -179,12 +179,17 @@ void Configure(bool on, float volume) {
 }
 
 void Sign(int sign, int hand) {
-    Play(jutsusynth::TickFor(sign), jutsusynth::PanFor(hand), nullptr);
+    PlayAt(jutsusynth::TickFor(sign), jutsusynth::PanFor(hand), nullptr);
 }
 
-void Cast(int hand) { Play(Sound::Cast, jutsusynth::PanFor(hand), "the cast's release"); }
+void Cast(int hand) { PlayAt(Sound::Cast, jutsusynth::PanFor(hand), "the cast's release"); }
 
-void Fizzle() { Play(Sound::Fizzle, 0.0f, "the fizzle"); }
+void Play(jutsusynth::Sound sound, int hand, const char* what) {
+    if (static_cast<int>(sound) < 0 || sound >= Sound::Count) return;
+    PlayAt(sound, jutsusynth::PanFor(hand), what);
+}
+
+void Fizzle() { PlayAt(Sound::Fizzle, 0.0f, "the fizzle"); }
 
 void Tick(uint64_t now, float realmWeight, bool paused) {
     if (paused != g_paused) {
@@ -227,10 +232,14 @@ void Tick(uint64_t now, float realmWeight, bool paused) {
         uint32_t any = g_skipped;
         for (uint32_t n : g_played) any += n;
         if (any > 0 || g_droneMost > 0.0f) {
-            Log("jutsu sounds 10 s: %u sign ticks, %u casts, %u fizzles, %u not played (paused); the drone at most "
-                "%.2f",
-                g_played[0] + g_played[1] + g_played[2], g_played[static_cast<int>(Sound::Cast)],
-                g_played[static_cast<int>(Sound::Fizzle)], g_skipped, g_droneMost);
+            const auto n = [](Sound s) { return g_played[static_cast<int>(s)]; };
+            Log("jutsu sounds 10 s: %u sign ticks, %u casts (%u the plain release, %u combat, %u elements, %u spirit, "
+                "%u stealth), %u fizzles, %u not played (paused); the drone at most %.2f",
+                n(Sound::Tick1) + n(Sound::Tick2) + n(Sound::Tick3),
+                n(Sound::Cast) + n(Sound::CastCombat) + n(Sound::CastElements) + n(Sound::CastSpirit) +
+                    n(Sound::CastStealth),
+                n(Sound::Cast), n(Sound::CastCombat), n(Sound::CastElements), n(Sound::CastSpirit),
+                n(Sound::CastStealth), n(Sound::Fizzle), g_skipped, g_droneMost);
         }
         for (uint32_t& n : g_played) n = 0;
         g_skipped = 0;

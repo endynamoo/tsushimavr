@@ -5507,10 +5507,12 @@ void RefuseBuzz(uint64_t now) {
 }
 
 // A spell's effect, by its id: the jutsu rules (game/Jutsu.h: cost, cooldown, refusals) decide
-// and start it (JutsuGame.cpp); the guide is the VR menu's, opened here.
-// `empowered`: cast with both hands (the clap, the fist seal; Jutsu.h PowerOf).
-void CastSpell(const std::string& id, uint64_t now, bool empowered) {
-    if (!jutsu::Ask(id, empowered)) {
+// and start it (JutsuGame.cpp, through the art's registered code: JutsuArts.h), and play its cast
+// sound or the fizzle (JutsuSound.h); the guide is the VR menu's, opened here.
+// `empowered`: cast with both hands (the clap, the fist seal; Jutsu.h PowerOf). `hand`: the hand
+// that made the last sign (0 left, 1 right, 2 both), the sound's side.
+void CastSpell(const std::string& id, uint64_t now, bool empowered, int hand) {
+    if (!jutsu::Ask(id, empowered, hand)) {
         RefuseBuzz(now);
         return;
     }
@@ -5885,8 +5887,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "");
-        jutsusound::Cast(2);
-        CastSpell(spell.effect, now, true);  // the clap: both hands, empowered
+        CastSpell(spell.effect, now, true, 2);  // the clap: both hands, empowered; the art's sound
     }
     {
         // The let-go grace (kLetGoGraceS): said once each time it starts.
@@ -6067,8 +6068,7 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
         if (out.fist) PulseHand(0, 0.9f, 120000000, haptics::Category::Interaction);
         Log("%s: CAST %s%s", out.fist ? "fist seal" : "one-hand seal", out.cast,
             out.empowered ? " (EMPOWERED: two hands)" : "");
-        jutsusound::Cast(out.fist || out.empowered ? 2 : out.side);
-        CastSpell(out.cast, now, out.empowered);
+        CastSpell(out.cast, now, out.empowered, out.fist || out.empowered ? 2 : out.side);
     }
     if (out.cancelled != onehandseal::Cancel::None) {
         Log("one-hand seal: ends: %s%s%s", onehandseal::CancelName(out.cancelled),
