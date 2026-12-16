@@ -3669,9 +3669,21 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         guarded = false;
     }
     hit.throughGuard = guardCut != mushin::GuardCut::Kept;
-    // Shuradō: Kanashibari (Kanashibari.h): an enemy bound in the realm parries every blade from
-    // in front of him, whatever else holds (not cut through, not worn down, no reaction of his
-    // own: he is a statue). Circle behind him to kill.
+    // Shuradō: Kanashibari (2026-12-16 12:20, the owner: "don't let enemies block it ... just make it
+    // a one-hit kill"): a bound enemy never guards (his guard window, enemy_guards.txt's ai, his
+    // weapon in the way: all refused) and the strike lands (KanashibariGame.cpp OnDamage kills).
+    // `parry yes` in kanashibari.txt brings back the old frontal parry (Parries).
+    if (guarded && !isAnimal && kanashibari::IsBound(target)) {
+        static ULONGLONG saidBound = 0;
+        if (GetTickCount64() - saidBound >= 500) {
+            saidBound = GetTickCount64();
+            Log("guard: swing %u at %llX: a thing of type %d would stop it, but he is bound in Kanashibari's "
+                "realm: no guard",
+                g_swing.number(), static_cast<unsigned long long>(target), guard.type);
+        }
+        guarded = false;
+        hit.throughGuard = true;
+    }
     bool realmParry = false;
     if (!guarded && !isAnimal && !suffering && kanashibari::Parries(target, hilt)) {
         guarded = realmParry = true;

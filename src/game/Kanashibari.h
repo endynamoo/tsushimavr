@@ -46,7 +46,8 @@
 //   leave <m>            5 to 100 (30): the realm closes this far from its middle
 //   pose <s>             0 to 2 (0.35): the parry pose is taken this long after the bind
 //   freeze no            no statue: pinned and harmless, but the game animates them
-//   parry no             no frontal parry
+//   parry yes            the old frontal parry (2026-12-16 12:20: none by default; the owner:
+//                        "don't let enemies block it ... just make it a one-hit kill")
 //   sky none             no red sky; sky strength <0..1> (1)
 //   off                  the jutsu does nothing (its sign fizzles with a refusal)
 //
@@ -99,7 +100,7 @@ struct Settings {
     float leaveCm = 3000.0f;
     uint32_t poseMs = 350;
     bool freeze = true;
-    bool parry = true;
+    bool parry = false;       // `parry yes`: the bound parry from the front (12:20: none)
     bool sky = true;
     float skyStrength = 1.0f;
     uint32_t easeMs = 1000;   // the red in
@@ -278,6 +279,39 @@ inline int SelectTargets(const Candidate* c, int n, bool engaged, float reachCm,
         if (s == Skip::Taken) taken[count++] = i;
     }
     return count;
+}
+
+// --- One strike (2026-12-16 12:20) --------------------------------------------------------------
+//
+// The owner: "don't let enemies block it - it reads as confusing. Just make it a one-hit kill, since
+// it's supposed to be a powerful jutsu." A bound enemy never guards or dodges (RealHit, EnemyDodge)
+// and any damaging hit of the onryō's (blade, tanto, kunai, arrow, bash) kills him; a boss takes two
+// (the first halves him: a boss stays a boss). Done in the game's damage function (HitLog.cpp), so
+// every weapon's hit is the same.
+
+inline constexpr float kKillMargin = 50.0f;  // past his health
+inline constexpr int kBossStrikes = 2;
+
+// The hit's amount (below 0 is damage) made the realm's: `health` his now, `boss` and how many of
+// the onryō's strikes this boss took in the realm before. A hit doing no damage is left.
+inline float StrikeAmount(float amount, float health, bool boss, int bossStrikesBefore) {
+    if (!(amount < 0.0f) || !(health > 0.0f)) return amount;
+    if (boss && bossStrikesBefore + 1 < kBossStrikes) {
+        const float half = -(health * 0.5f);
+        return half < amount ? half : amount;
+    }
+    return -(health + kKillMargin);
+}
+
+// Whether `at` (a person's feet, world cm) is within `withinCm` on the flat of one of `n` arrow
+// launches: he shot at the onryō (arrows::RecentLaunches).
+inline constexpr float kLaunchNearCm = 300.0f;
+inline bool NearLaunch(const float at[3], const float (*launches)[3], int n, float withinCm = kLaunchNearCm) {
+    for (int i = 0; i < n; ++i) {
+        const float dx = launches[i][0] - at[0], dy = launches[i][1] - at[1];
+        if (dx * dx + dy * dy <= withinCm * withinCm) return true;
+    }
+    return false;
 }
 
 // --- The ring ---------------------------------------------------------------------------------

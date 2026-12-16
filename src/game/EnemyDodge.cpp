@@ -13,6 +13,7 @@
 
 #include <safetyhook.hpp>
 
+#include "game/KanashibariGame.h"
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/EnemySidestep.h"
@@ -163,7 +164,7 @@ Foe g_foes[kMostFoes];
 // that list (entries of 0x40) holds the reactions the node can play now. +0xA88A80 fills it
 // with an evade set (type 1, the set at node +0x320) only when the node's data has one for his
 // class and stance. The old line ("busy, no room, or no evade set") did not say which.
-enum class Why { None, NoList, Empty, NoRule, NoRoom, NoPlace };
+enum class Why { None, NoList, Empty, NoRule, NoRoom, NoPlace, Bound };
 const char* WhyText(Why why) {
     switch (why) {
         case Why::None: return "no update of his node read";
@@ -172,6 +173,7 @@ const char* WhyText(Why why) {
         case Why::NoRule: return "his node had reactions, none of the rule type asked for";
         case Why::NoRoom: return "no direction had room";
         case Why::NoPlace: return "his place or Jin's could not be read";
+        case Why::Bound: return "he is bound in Kanashibari's realm (no dodge)";
     }
     return "?";
 }
@@ -309,6 +311,10 @@ bool Evade(uintptr_t node, uintptr_t person, uintptr_t jin, int* rules, int* tri
     uintptr_t entries = 0, gadget = 0;
     int count = 0;
     *why = Why::NoList;
+    if (kanashibari::IsBound(person)) {  // a statue in the realm: no dodge
+        *why = Why::Bound;
+        return false;
+    }
     if (!ReadValue(node + kNodeRuleCount, &count) || !ReadValue(node + kNodeEvadeSet, set)) {
         return false;
     }
