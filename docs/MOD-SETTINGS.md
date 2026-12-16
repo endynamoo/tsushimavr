@@ -271,7 +271,7 @@ removes all of these files.
 | `fortress.txt` | `probe reoccupy` |
 | `raids.txt` | `on; no_alert` |
 | `jump.txt` | `on` |
-| `walkup.txt` | `probe` |
+| `walkup.txt` | `probe; text collect 988D64CD572740B8` |
 | `hand_interact.txt` | empty file |
 | `overrun.txt` | `camps towns no_friendlies` |
 | `liberation.txt` | `on` |

@@ -180,8 +180,11 @@ inline const std::vector<Default>& All() {
         {L"jump.txt", "on\n"},
         // Walk-up interactions (Walkup.h, docs/WALKUP-INTERACTIONS.md; the beta, 2026-12-15): the
         // bamboo strike by real cuts (the game's own reads answered), the text-id table, and the
-        // probe the owner's walk-past bout fills that table from.
-        {L"walkup.txt", "probe\n"},
+        // probe the owner's walk-past bout fills that table from. 2026-12-16: the game's Collect
+        // prompt (rewards, supplies, flowers, resources) taken by walking up to it; its id is in
+        // the table itself (Walkup.h kCollectText: a player's own walkup.txt gets it too) and is
+        // listed here so the file shows how a `text <row> <id>` line from the probe is added.
+        {L"walkup.txt", "probe\ntext collect 988D64CD572740B8\n"},
         // The game's interacts by hand (HandInteract.h; 2026-12-15, the owner: walk-up behaviour
         // for every interaction): grab, push, pray, touch and a hand in the water start the
         // game's current prompt by its own SetState (no longer a probe).
