@@ -133,6 +133,7 @@ add_library(tsushimavr SHARED
     src/game/StereoPassCutGame.cpp
     src/game/StereoAsyncGame.cpp
     src/game/StereoShadowProbeGame.cpp
+    src/game/ShadowMaskProbeGame.cpp
     src/game/StereoSharedShadowsGame.cpp
     src/game/ChallengeGame.cpp
     src/game/MoreAttackers.cpp
@@ -1722,6 +1723,10 @@ tsv_selftest(stereo_pass_cut_selftest)
 # renders' cascades, casters, matrices and proxy items, and the places on the game's exe. Run:
 #   build\bin\stereo_shadow_probe_selftest.exe
 tsv_selftest(stereo_shadow_probe_selftest)
+# The sun's shadow mask probe (src/game/ShadowMaskProbe.h; game_fg.txt mask_probe=1): the places, the
+# read-only walk to its resource, the 10 s numbers. With the exe's path, its bytes too.
+#   build\bin\shadow_mask_probe_selftest.exe [GhostOfTsushima.exe]
+tsv_selftest(shadow_mask_probe_selftest)
 # Offline checks for native stereo's shared shadow work (src/game/StereoSharedShadows.h,
 # docs/NATIVE-STEREO.md B13-shared-shadows; header only): tile_left=, the skip rule, and the
 # shadow tile cache's places on the game's exe when it is there (refused with a byte changed). Run:

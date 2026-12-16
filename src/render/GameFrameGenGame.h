@@ -49,6 +49,9 @@ Mode CurrentMode();
 bool Active();
 // game_fg.txt's real_only= as last read (GameFrameGen.h kRealOnly*; 0: the made frames shown).
 int RealOnly();
+// Each present (FrameCapture's Submit): game_fg.txt again at most once a second, and the probes'
+// 10 s lines (mask_probe=1: game/ShadowMaskProbeGame.h), whatever the game's frame generation does.
+void Poll();
 // game_fg.txt's overlay_hold= as last read (render/FgOverlayHold.h; true without the file).
 bool OverlayHold();
 

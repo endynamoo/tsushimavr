@@ -56,6 +56,9 @@ enum Kind : uint16_t {
                       // values, for kArgConstants), a[4] = the first constants (two per word)
     kSliceDraw,       // the next draw is the marked enemy's: a[0] = bit 0 by his constant
                       // block's address, bit 1 by the thread tag; a[1] = the root parameter
+    // Added for the sun's shadow mask probe (game/ShadowMaskProbe.h; game_fg.txt mask_probe=1).
+    kNote,            // a note from the mod, no list: a[0] = what (1: the shadow mask), a[1] = eye (0 left,
+                      // 1 right, 2 not a pair's), a[2] = resource, a[3] = k, a[4] = the frame counter
 };
 
 // kRootArg's a[0].
@@ -463,6 +466,11 @@ inline std::string FormatRecord(const Record& r) {
             std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX ROOT[%llu] %s 0x%llX", seq, t, list, u(1),
                           RootArgName(r.a[0]), u(2));
         }
+        return line;
+    case kNote:
+        std::snprintf(line, sizeof(line), "%llu t%u NOTE %s eye=%s resource=0x%llX k=%llu counter=%llu", seq, t,
+                      u(0) == 1 ? "shadow mask" : "?", u(1) == 0 ? "left" : u(1) == 1 ? "right" : "not-a-pair",
+                      u(2), u(3), u(4));
         return line;
     case kSliceDraw:
         std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX SLICE his next draw:%s%s (param %llu)", seq, t,

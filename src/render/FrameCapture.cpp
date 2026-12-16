@@ -1029,6 +1029,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     }
     // game-fg: this eye's generation from the game's own frame generation takes this image (copied
     // into its own presentColor on this list; its recorded generation runs right after the list).
+    gamefg::Poll();  // game_fg.txt's words and probes, each present
     gamefg::Image fgImage;
     fgImage.cameraKnown = view.cameraKnown;
     std::memcpy(fgImage.camera, view.camera, sizeof(fgImage.camera));
