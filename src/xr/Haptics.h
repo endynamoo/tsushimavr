@@ -169,6 +169,7 @@ struct Attack {
     float blockDamage = -1.0f;  // the game's block damage of the hit (hit +0x98), below 0 not known
     bool heavy = false;         // the game's heavy attack
     bool unblockable = false;   // a red-glint attack
+    float push = 0.0f;          // cm the drawn hand is pushed back (MagneticBlock.h PushCm), 0 none
 };
 
 inline constexpr float kCutSpeed = 800.0f;     // cm/s: an ordinary cut (Recoil.h kSpeed)
@@ -202,6 +203,22 @@ inline clash::Ring ImpactRing(const GuardFeel& g, float weight) {
     ring.strength = std::fmin(1.0f, 0.25f + 0.45f * b + 0.30f * d);
     ring.fade = 0.05f + 0.10f * b + 0.08f * d;
     ring.length = 0.15f + 0.30f * b + 0.25f * d;
+    return ring;
+}
+
+// A magnetic block's push on the drawn hand (MagneticBlock.h, `push` cm): the hit is a thud as
+// strong as the push (0.7 at the least, full at kThudPush cm), and the ring lasts at least as long
+// as the hand takes to come back (kThudLength s). No push: the ring as it was.
+inline constexpr float kThudPush = 12.0f;    // cm
+inline constexpr float kThudLength = 0.16f;  // s
+inline clash::Ring Thud(clash::Ring ring, float push) {
+    if (!(push > 0.0f) || !std::isfinite(push)) {
+        return ring;
+    }
+    const float p = Clamp01(push / kThudPush);
+    ring.hit = std::fmax(ring.hit, 0.7f + 0.3f * p);
+    ring.strength = std::fmax(ring.strength, 0.35f + 0.35f * p);
+    ring.length = std::fmax(ring.length, kThudLength);
     return ring;
 }
 

@@ -162,6 +162,7 @@ struct Weapon {
     double unmetAt = -1.0;
     uint32_t lateId = kNoId;
     double notParryLog = -10.0;  // "not a parry" said for it then (ParriesOnly.h), for Press
+    bool pulling = false;  // the magnet pulls the drawn blade to it (MagneticBlock.h)
 };
 
 // Windows that opened or closed, from any thread, for the camera update to pick up. Every
@@ -181,6 +182,30 @@ std::atomic<bool> g_gameParry{false};
 // physical_blocks.txt (ParriesOnly.h): a guard held still blocks nothing, only parries count.
 std::atomic<bool> g_parriesOnly{true};
 bool OnlyParries() { return g_parriesOnly.load(std::memory_order_relaxed); }
+// physical_blocks.txt's magnet words (MagneticBlock.h), and what became of the attacks since the
+// last 10 s line (the camera update's, and Show's from any thread).
+std::mutex g_magLock;
+magblock::Settings g_mag;
+bool g_magSaid = false;
+magblock::Counts g_magCounts;
+magblock::Settings Mag() {
+    std::lock_guard lock(g_magLock);
+    return g_mag;
+}
+void CountAttack(blade::Guard guard, bool byMagnet) {
+    std::lock_guard lock(g_magLock);
+    g_magCounts.Add(guard);
+    g_magCounts.captured += byMagnet && guard == blade::Guard::Block;
+}
+// Where the magnet pulls the drawn blade (MagnetTarget): set by the camera update, read by the
+// pose job; and the pull it shows (NotePulled).
+std::mutex g_pullLock;
+float g_pullTarget[3] = {};
+ULONGLONG g_pullTick = 0;  // 0: none
+std::atomic<float> g_pulledNow{0.0f};
+// Show, with the magnet's chip and capture (below Meets).
+void ShowMet(const Met& met, float chip, const magblock::Capture* capture);
+float Chip(const Weapon* weapon);
 constexpr float kNearJin = 600.0f;  // cm: the attacker is no further than this
 constexpr unsigned kTapMs = 150;    // a parry
 constexpr float kPerfectAfterMs = 150.0f;  // a perfect's guard, after the blades meet
@@ -541,6 +566,19 @@ bool ReadValue(uintptr_t address, T* out) {
     return Read(address, out, sizeof(T));
 }
 
+// No C++ objects in here either.
+bool WriteFloat(uintptr_t address, float value) {
+    if (address < 0x10000) {
+        return false;
+    }
+    __try {
+        *reinterpret_cast<float*>(address) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 uintptr_t OwnerOf(uintptr_t weapon) {
     uintptr_t vtable = 0, holder = 0, owner = 0;
     return ReadValue(weapon, &vtable) && vtable == g_base + kWeaponVtable &&
@@ -794,6 +832,7 @@ Weapon* Follow(uintptr_t address) {
     use->pressArm = -1;
     use->unmetAt = -1.0;
     use->lateId = kNoId;
+    use->pulling = false;
     return use;
 }
 
@@ -1021,11 +1060,19 @@ void Press(Weapon* weapon, uintptr_t owner, double now) {
     if (OnlyParries() && guard == blade::Guard::Block) {
         if (now - weapon->notParryLog >= 0.5) {
             weapon->notParryLog = now;
-            Log("parry: no LB against %llX: not a parry (blade %.0f cm/s, %s; a soft parry is %.0f): "
-                "parries only, a held guard blocks nothing",
-                static_cast<unsigned long long>(owner), swing,
-                blade::NotParryWhy(swing, g_swing[0].load(std::memory_order_relaxed)),
-                g_swing[0].load(std::memory_order_relaxed));
+            if (Mag().hold) {
+                Log("parry: no LB against %llX for a held guard (blade %.0f cm/s, %s; a soft parry is %.0f, "
+                    "%.1f cm apart): the mod meets it at its hit if the blade is in its path (hold_blocks)",
+                    static_cast<unsigned long long>(owner), swing,
+                    blade::NotParryWhy(swing, g_swing[0].load(std::memory_order_relaxed)),
+                    g_swing[0].load(std::memory_order_relaxed), at.distance);
+            } else {
+                Log("parry: no LB against %llX: not a parry (blade %.0f cm/s, %s; a soft parry is %.0f): "
+                    "parries only, a held guard blocks nothing",
+                    static_cast<unsigned long long>(owner), swing,
+                    blade::NotParryWhy(swing, g_swing[0].load(std::memory_order_relaxed)),
+                    g_swing[0].load(std::memory_order_relaxed));
+            }
         }
         return;
     }
@@ -1253,6 +1300,7 @@ int MeetArms(Weapon* weapon, double now, const blade::Crossing& bladeAt, bool bl
         // and one only held across a pole is no parry: the arm must swing into it.
         // A shield held still blocks, parries only or not (ShieldGuard.h Grade).
         const blade::Guard graded = grade[side];
+        // hold_blocks (MagneticBlock.h) is the blade's: a bare forearm held still is still no guard.
         grade[side] = shieldguard::Grade(graded, g_arms.shield[side], swings[side], forearm.soft, OnlyParries());
         if (blade::ParriesOnlyDropped(graded, grade[side])) {
             g_armNotParryAt[side] = now;
@@ -1441,6 +1489,23 @@ Met MetBy(const Weapon* weapon, uintptr_t owner, blade::Guard guard, Source sour
     return met;
 }
 
+// hold_blocks' chip (MagneticBlock.h ChipDamage): a held block lets a little of the attack
+// through, by its weight, and never Jin's last point of health. The health taken, or 0.
+float Chip(const Weapon* weapon) {
+    const magblock::Settings mag = Mag();
+    float health = 0.0f, most = 0.0f;
+    if (!g_jin || !(mag.chip > 0.0f) || !ReadValue(g_jin + 0x1974, &health) ||
+        !ReadValue(g_jin + 0x1970, &most)) {
+        return 0.0f;
+    }
+    const float mass = recoil::Mass(recoil::ClassOf(weapon ? weapon->type : -1, weapon ? weapon->length : 0.0f));
+    const float chip = magblock::ChipDamage(mag.chip, mass, most, health);
+    if (!(chip > 0.0f) || !WriteFloat(g_jin + 0x1974, health - chip)) {
+        return 0.0f;
+    }
+    return chip;
+}
+
 // recoil.txt: the game's guard of this weapon's attack lands now, if it does.
 void Land(Weapon* weapon, uintptr_t owner, double now) {
     if (!g_recoil.load(std::memory_order_relaxed) || !weapon->pressed || weapon->landed ||
@@ -1580,6 +1645,10 @@ bool Meets(uintptr_t request) {
             g_before = Health();
             g_checkTick = GetTickCount64();
             g_rest = 0;
+            {
+                std::lock_guard lock(g_magLock);
+                ++g_magCounts.toGame;
+            }
             Log("parry: the attack by %llX goes to the game (LB was pressed %.0f ms before, for "
                 "a %s), health %.1f",
                 static_cast<unsigned long long>(owner), (now - weapon->pressedAt) * 1000.0,
@@ -1601,6 +1670,8 @@ bool Meets(uintptr_t request) {
     blade::Guard guard = blade::Guard::None;
     bool reverse = false;
     float metSwing = -1.0f;
+    magblock::Capture capture;  // the magnet's test (MagneticBlock.h)
+    bool byMagnet = false;      // the block is the magnet's: a held guard in the path
     if (!held && arms) {
         Look(weapon, now);  // the forearms alone
     }
@@ -1670,12 +1741,44 @@ bool Meets(uintptr_t request) {
                 blade::PerfectWhyName(why), at.distance, blade::kPerfectApart * ReachOf(*weapon));
             if (why != blade::PerfectWhy::Meets) guard = blade::Guard::Soft;
         }
-        if (OnlyParries() && guard == blade::Guard::Block) {
+        // Magnetic blocks (MagneticBlock.h): the blade captured the attack (near its path, across
+        // it), so the blades meet; a guard held there blocks (hold_blocks), parries stay parries.
+        // Its nearest crossing, or the newest when nearer (a frame from meeting).
+        {
+            const magblock::Settings mag = Mag();
             const float soft = g_swing[0].load(std::memory_order_relaxed);
-            Log("block: not a parry (blade %.0f cm/s, %s; a soft parry is %.0f, %.1f cm apart): "
-                "parries only, the hit lands",
-                metSwing, blade::NotParryWhy(metSwing, soft), soft, at.distance);
-            guard = blade::Guard::None;
+            float capSwing = metSwing;
+            if (!(capSwing >= 0.0f)) {
+                const UseTips tips(second);
+                capSwing = Swing(now);
+            }
+            blade::Crossing capAt = at.distance < 1.0e8f ? at : weapon->recent.Nearest(now);
+            blade::Crossing newest;
+            if (weapon->recent.Newest(now, &newest) && newest.distance < capAt.distance) {
+                capAt = newest;
+            }
+            capture = magblock::Captures(capAt.distance, capAt.off, capSwing, mag.radius, soft);
+            const blade::Guard graded = guard;
+            guard = magblock::AtTheHit(graded, OnlyParries(), mag.hold, capture);
+            byMagnet = guard == blade::Guard::Block && (graded != blade::Guard::Block || OnlyParries());
+            if (byMagnet && graded == blade::Guard::None) {
+                at = capAt;  // the contact is where it captured
+            }
+            if (metSwing < 0.0f) {
+                metSwing = capSwing;
+            }
+            if (byMagnet) {
+                Log("block: a guard in its path: a BLOCK by the magnet (blade %.0f cm/s, %s; %.1f cm apart, "
+                    "it captures within %.0f; %.1f deg from a right angle; graded %s)",
+                    capSwing, blade::NotParryWhy(capSwing, soft), capAt.distance, capture.radius, capAt.off,
+                    blade::Name(graded));
+            } else if (OnlyParries() && graded == blade::Guard::Block) {
+                Log("block: not a parry (blade %.0f cm/s, %s; a soft parry is %.0f, %.1f cm apart): "
+                    "parries only, the hit lands (the magnet: %s, within %.0f cm%s)",
+                    capSwing, blade::NotParryWhy(capSwing, soft), soft, at.distance,
+                    magblock::WhyName(capture.why), capture.radius,
+                    mag.hold ? "" : "; hold_blocks off");
+            }
         }
         PublishGuard(guard, HandWeapon(second), second ? 1 : 0, owner, at.distance, at.off,
                      metSwing);
@@ -1715,6 +1818,10 @@ bool Meets(uintptr_t request) {
         Log("parry: perfect (mod), the game's guard up: the attack by %llX goes to the game for its "
             "perfect parry",
             static_cast<unsigned long long>(owner));
+        {
+            std::lock_guard lock(g_magLock);
+            ++g_magCounts.toGame;
+        }
         return false;
     }
     // The forearms (hand_to_hand.txt): one of them takes it when it is the nearest guard that
@@ -1747,7 +1854,8 @@ bool Meets(uintptr_t request) {
             met.along = armAt.mine;
             met.swing = armSwing;
             met.arm = side;
-            Show(met);
+            CountAttack(armGuard, false);
+            ShowMet(met, 0.0f, nullptr);
             return true;
         }
     }
@@ -1755,6 +1863,7 @@ bool Meets(uintptr_t request) {
         LogArmsMissed(weapon, owner, now);
         NoteHitNotMet(owner, held ? "the blade did not meet it" : "no blade", -1.0, now);
         weapon->unmetAt = now;  // it struck: no guard is judged against it now (Press)
+        CountAttack(guard, false);
         return false;
     }
     NoteGuard(weapon, owner, guard, true, now);
@@ -1765,12 +1874,73 @@ bool Meets(uintptr_t request) {
     weapon->metLogged = false;
     weapon->landed = true;  // the mod's own: the game's guard does not land as well
     StartGuarding(swing::GuardingWhy::Met, owner);
-    Show(MetBy(weapon, owner, guard, Source::Met, at));
+    // A held guard's block (hold_blocks) lets a little through: its chip, not a slip.
+    const float chip = byMagnet && OnlyParries() ? Chip(weapon) : 0.0f;
+    g_before -= chip;
+    CountAttack(guard, byMagnet);
+    ShowMet(MetBy(weapon, owner, guard, Source::Met, at), chip, held ? &capture : nullptr);
     return true;
 }
 
 uintptr_t OnSubmit(uintptr_t request, int mode) {
     return Meets(request) ? 0 : g_hook.call<uintptr_t>(request, mode);
+}
+
+// The magnet's pull (MagneticBlock.h): this weapon's attack is live (its hit window open, or the
+// game grading it on Jin), not already met, and the drawn blade in the first hand captured it:
+// where to pull the blade (`to`, cm in the world) and how far apart they are. Logged as it starts.
+bool AimPull(Weapon* weapon, uintptr_t owner, double now, float to[3], float* apart) {
+    const magblock::Settings mag = Mag();
+    if (!(mag.strength > 0.0f) || g_bladeIsSecond || weapon->bySecond || MetHolds(weapon, now) ||
+        weapon->cover.Clashes(now)) {
+        return false;
+    }
+    uint8_t windowByte = 0;
+    const bool live = weapon->open ||
+                      (ReadValue(weapon->weapon + kWindow, &windowByte) && windowByte == 1) ||
+                      dodgewindow::ParryAttackComing(weapon->weapon);
+    blade::Crossing newest;
+    if (!live || !weapon->recent.Newest(now, &newest)) {
+        return false;
+    }
+    const float swing = Swing(now);
+    const magblock::Capture capture = magblock::Captures(newest.distance, newest.off, swing, mag.radius,
+                                                         g_swing[0].load(std::memory_order_relaxed));
+    if (!capture.met()) {
+        return false;
+    }
+    magblock::PullToward(newest.gap, mag.strength, mag.radius * magblock::kHeldScale, to);
+    *apart = newest.distance;
+    if (!weapon->pulling) {
+        weapon->pulling = true;
+        {
+            std::lock_guard lock(g_magLock);
+            ++g_magCounts.pulls;
+        }
+        Log("magblock: pull: the blade to the attack by %llX: %.1f cm apart (it captures within %.0f), "
+            "%.1f deg from a right angle, blade %.0f cm/s, %s",
+            static_cast<unsigned long long>(owner), newest.distance, capture.radius, newest.off, swing,
+            weapon->open ? "its window open" : "the game grades it on Jin");
+    }
+    return true;
+}
+
+// Every 10 s while attacks come to the guard: what became of them.
+void LogMagnetCounts(ULONGLONG tick) {
+    static ULONGLONG last = 0;
+    if (tick - last < 10000) {
+        return;
+    }
+    last = tick;
+    magblock::Counts counts;
+    {
+        std::lock_guard lock(g_magLock);
+        counts = g_magCounts;
+        g_magCounts = magblock::Counts();
+    }
+    if (counts.Any()) {
+        Log("magblock: 10 s: %s", magblock::CountsText(counts).c_str());
+    }
 }
 
 }  // namespace
@@ -1818,6 +1988,41 @@ void SetParriesOnly(bool only) {
 }
 
 bool ParriesOnly() { return OnlyParries(); }
+
+void SetMagnet(const magblock::Settings& settings) {
+    bool changed = false;
+    {
+        std::lock_guard lock(g_magLock);
+        changed = !g_magSaid || g_mag != settings;
+        g_mag = settings;
+        g_magSaid = true;
+    }
+    if (changed) {
+        Log("block: magnetic blocks (physical_blocks.txt): %s", magblock::Text(settings).c_str());
+    }
+}
+
+magblock::Settings Magnet() { return Mag(); }
+
+bool MagnetOn() {
+    const magblock::Settings mag = Mag();
+    return On() && (mag.strength > 0.0f || mag.push > 0.0f);
+}
+
+bool MagnetTarget(float out[3]) {
+    std::lock_guard lock(g_pullLock);
+    for (int k = 0; k < 3; ++k) {
+        out[k] = g_pullTarget[k];
+    }
+    return g_pullTick != 0 && GetTickCount64() - g_pullTick <= kFreshMs;
+}
+
+void NotePulled(float cm) {
+    const float size = std::isfinite(cm) ? std::fmax(0.0f, cm) : 0.0f;
+    g_pulledNow.store(size, std::memory_order_relaxed);
+    std::lock_guard lock(g_magLock);
+    g_magCounts.mostPull = std::fmax(g_magCounts.mostPull, size);
+}
 
 bool GameParry() {
     return g_on.load(std::memory_order_relaxed) && g_gameParry.load(std::memory_order_relaxed);
@@ -2090,7 +2295,24 @@ Stopped LastStopped() {
     return g_stopped;
 }
 
-void Show(const Met& in) {
+void Show(const Met& in) { ShowMet(in, 0.0f, nullptr); }
+
+namespace {
+
+// Show, with what the magnet made of it (MagneticBlock.h): the chip a held block let through
+// (health) and the capture test, or null when the mod did not meet it at a hit.
+void ShowMet(const Met& met, float chip, const magblock::Capture* capture) {
+    Met in = met;
+    const magblock::Settings mag = Mag();
+    const bool magnet = MagnetOn();
+    // The push on the drawn hand and blade, by the attack's weight and the grade (no blade is
+    // pushed for a forearm's or a shield's guard); the pull the pose job shows now.
+    const float mass = recoil::Mass(recoil::ClassOf(in.type, in.length));
+    in.push = magnet && in.arm < 0 ? magblock::PushCm(mag.push, in.guard, mass) : 0.0f;
+    in.pull = in.arm < 0 ? g_pulledNow.load(std::memory_order_relaxed) : 0.0f;
+    // Sparks at every blade-on-blade contact: the mod's own, an enemy's guard, and with the magnet
+    // the game's guards too (the owner: "And the sparks.").
+    in.sparks = in.source == Source::Met || in.source == Source::Guarded || magnet;
     // The attack cooldown (BlockCooldown.h): the mod met an attack, or the game's guard landed. A
     // block of the game's is noted at its hit on Jin (HitLog.cpp), an enemy's guard is none.
     if (in.source == Source::Met) {
@@ -2102,17 +2324,57 @@ void Show(const Met& in) {
     } else if (in.source == Source::GameParry) {
         NoteAttackStopped("the game's guard landed", in.owner);
     }
+    uint32_t number = 0;
     {
         std::lock_guard lock(g_metMutex);
-        const uint32_t number = g_met.number + 1;
+        number = g_met.number + 1;
         g_met = in;
         g_met.number = number;
         g_metTime = Now();
     }
-    // The worse the guard and the heavier the weapon, the harder it is felt (xr/Haptics.h).
-    xr::ClashFelt(FeelOf(in.guard, in.twoHands, in.off, in.along, in.swing),
-                  AttackOf(in.type, in.length, in.move));
+    // The worse the guard and the heavier the weapon, the harder it is felt (xr/Haptics.h), and a
+    // thud as strong as the push on the hand.
+    haptics::Attack attack = AttackOf(in.type, in.length, in.move);
+    attack.push = in.push;
+    xr::ClashFelt(FeelOf(in.guard, in.twoHands, in.off, in.along, in.swing), attack);
+    // A perfect parry's shower: a second burst at once, with sparks.txt's contact sparks.
+    if (in.sparks && in.guard == blade::Guard::Perfect && ContactSparks()) {
+        sparks::Burst burst;
+        const float speed = std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] + in.move[2] * in.move[2]);
+        for (int k = 0; k < 3; ++k) {
+            burst.at[k] = in.at[k];
+            burst.away[k] = (speed > 1.0f ? -in.move[k] / speed : 0.0f) + (k == 2 ? 0.9f : 0.0f);
+        }
+        burst.power = 1.0f;
+        burst.seed = 0x85EBCA6Bu * number + 7u;
+        burst.size = 1.0f;
+        constexpr int kSteel = 3;  // SolidMetal (ContactSparks.h)
+        Contact(&burst, kSteel, false);
+    }
+    {
+        std::lock_guard lock(g_magLock);
+        g_magCounts.mostPush = std::fmax(g_magCounts.mostPush, in.push);
+        g_magCounts.chip += chip;
+    }
+    char cap[96] = "";
+    if (capture) {
+        std::snprintf(cap, sizeof(cap), ", the magnet %s (within %.0f cm)", magblock::WhyName(capture->why),
+                      capture->radius);
+    }
+    Log("magblock: contact %u: a %s by %s from %llX (%s, %.0f cm/s) %.0f%% along the blade: pulled %.1f cm, "
+        "pushed %.1f cm, chip %.1f health, sparks %s%s",
+        number, blade::Name(in.guard), Name(in.source), static_cast<unsigned long long>(in.owner),
+        recoil::Name(recoil::ClassOf(in.type, in.length)),
+        std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] + in.move[2] * in.move[2]),
+        in.along >= 0.0f ? in.along * 100.0f : -1.0f, in.pull, in.push, chip,
+        !in.sparks                              ? "no"
+        : in.guard == blade::Guard::Perfect     ? "a shower"
+        : in.guard == blade::Guard::Soft        ? "big"
+                                                : "yes",
+        cap);
 }
+
+}  // namespace
 
 void SetRecoil(bool on, float strength, float settle) {
     strength = recoil::ValidStrength(strength);
@@ -2300,6 +2562,7 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
                 }
             }
         }
+        LogMagnetCounts(tick);
         return;
     }
     std::memcpy(g_hilt, hilt, sizeof(g_hilt));
@@ -2315,6 +2578,9 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     }
     TakeBlocked(now);  // before a closed window lets the same attack land again
     TakeWindows(jin, now);
+    Weapon* pull = nullptr;  // the nearest attack the magnet pulls the blade to
+    float pullAt[3] = {};
+    float pullApart = 1.0e9f;
     for (Weapon& weapon : g_weapons) {
         if (!weapon.weapon) {
             continue;
@@ -2328,8 +2594,24 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
             HoldPerfect(&weapon, now);
             PressArm(&weapon, owner, now);  // hand_to_hand.txt: a forearm's LB, the katana drawn
             Land(&weapon, owner, now);
+            float to[3];
+            float apart = 0.0f;
+            if (AimPull(&weapon, owner, now, to, &apart) && apart < pullApart) {
+                pull = &weapon;
+                pullApart = apart;
+                std::memcpy(pullAt, to, sizeof(pullAt));
+            }
         }
     }
+    for (Weapon& weapon : g_weapons) {
+        weapon.pulling = weapon.pulling && &weapon == pull;
+    }
+    {
+        std::lock_guard lock(g_pullLock);
+        std::memcpy(g_pullTarget, pullAt, sizeof(g_pullTarget));
+        g_pullTick = pull ? tick : 0;
+    }
+    LogMagnetCounts(tick);
 }
 
 namespace {
@@ -2501,6 +2783,9 @@ public:
                 const std::string blocksText = switches::SwitchText(v.Dir(), L"physical_blocks.txt", &blocksOn);
                 blockhit::SetOn(blocksOn);
                 blockhit::SetParriesOnly(blade::ParseParriesOnly(blocksText));
+                // Its magnet words (MagneticBlock.h): magnet_radius, magnet_strength, push_cm,
+                // hold_blocks, chip.
+                blockhit::SetMagnet(magblock::Parse(blocksText));
                 break;
             }
             case feature::SwitchPoint::AfterHorde: {
