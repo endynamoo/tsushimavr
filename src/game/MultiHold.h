@@ -232,6 +232,17 @@ inline float FanOffset(int i, int n, float deg) {
     return (static_cast<float>(i) - 0.5f * static_cast<float>(n - 1)) * deg;
 }
 
+// The kunai of a volley, each on its own hand's side (the owner, 2026-12-16: "Kunai need the
+// OPPOSITE rotating math"): kunai i is held in gap i from the index, the thumb's side (KunaiPose
+// fans it that way). The right hand's thumb side is its left in a throw (palm down or forward),
+// the left hand's its right; the fan turns + to the left (FanDir), so the right hand's offsets
+// are FanOffset's turned over. Before, the right hand's index-side kunai left to the right and
+// its little-finger one to the left: the fan crossed over itself at the hand.
+inline float VolleyOffset(int i, int n, float deg, int side) {
+    const float offset = FanOffset(i, n, deg);
+    return side == 1 ? -offset : offset;
+}
+
 // The one of n nearest the middle (the game's own arrow takes it; with an even n, the one just
 // left of the middle).
 inline int CenterIndex(int n) { return n < 1 ? 0 : (n - 1) / 2; }
