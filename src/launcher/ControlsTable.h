@@ -35,7 +35,9 @@ inline const wchar_t* GroupName(Group g) {
 }
 
 // The launcher's Controls page shows the groups in five contexts, one tab each: where the
-// player is, not what the code calls it.
+// player is, not what the code calls it. One word a tab (the in-headset guide has them too; the
+// owner, 2026-12-16: one word per button, game/InGameMenu.h OneWord): Movement is on foot, Gear
+// the bow and the gadgets.
 enum class Context : uint8_t { OnFoot, Sword, Riding, BowGadgets, Menus, Count };
 
 inline Context ContextOf(Group g) {
@@ -55,10 +57,10 @@ inline Context ContextOf(Group g) {
 
 inline const wchar_t* ContextName(Context c) {
     switch (c) {
-        case Context::OnFoot: return L"On foot";
+        case Context::OnFoot: return L"Movement";  // on foot
         case Context::Sword: return L"Sword";
         case Context::Riding: return L"Riding";
-        case Context::BowGadgets: return L"Bow, gadgets";
+        case Context::BowGadgets: return L"Gear";  // the bow and the gadgets
         case Context::Menus: return L"Menus";
         default: return L"";
     }
@@ -144,6 +146,11 @@ inline constexpr Control kControls[] = {
     // Ibuki (Ibuki.h): the breath that fills Ki.
     {Group::Basics, L"Ibuki", L"Fists at ribs, thumbs up", L"None",
      Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"ibuki.txt", Status::New, Default::On, nullptr},
+    // The focus grip (game/FocusGrip.h, 2026-12-16): a free hand's grip cupped at either ear holds
+    // the game's focused hearing (its View, the touch pad's press); `focus_grip off` in
+    // map_scroll.txt turns it off.
+    {Group::Basics, L"Focused hearing", L"Grip at either ear, hold", L"View",
+     Hand::Either, Part::Grip, Spot::None, Motion::None, L"map_scroll.txt", Status::New, Default::On, nullptr},
     // --- Comfort -----------------------------------------------------------------------------
     {Group::Comfort, L"Recenter", L"Hold right stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"recenter.gif"},
@@ -189,7 +196,7 @@ inline constexpr Control kControls[] = {
     {Group::Sword, L"Draw tanto", L"Crouch, grip at waist, pull", L"None",
      Hand::Right, Part::Grip, Spot::Waist, Motion::Pull, L"tanto.txt", Status::New, Default::On, L"draw-tanto.gif"},
     // kage_kubi.txt is a development switch (on with no file), not one the launcher writes.
-    {Group::Sword, L"Kage-Kubi", L"Tanto in hand, tap stick in", L"None",
+    {Group::Sword, L"Kage-Kubi", L"Unseen, tanto, tap stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     // chi_homura.txt is a development switch (on with no file), not one the launcher writes.
     {Group::Sword, L"Chi-Homura", L"Sword in hand, hold trigger", L"None",
@@ -256,8 +263,9 @@ inline constexpr Control kControls[] = {
     {Group::Gadgets, L"Kunai", L"Grip left forearm, throw", L"RB",
      Hand::Right, Part::Grip, Spot::LeftForearm, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"kunai.gif"},
     // map_scroll.txt (game/MapScroll.h, 2026-12-09): the scroll on the right forearm opens the
-    // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver).
-    {Group::Gadgets, L"Map scroll", L"Grip right forearm, hold", L"View",
+    // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver). The
+    // mod presses START, then LB to the game menu's Map tab (View is the focused hearing).
+    {Group::Gadgets, L"Map scroll", L"Grip right forearm, hold", L"Start, LB",
      Hand::Left, Part::Grip, Spot::RightForearm, Motion::None, L"map_scroll.txt", Status::New, Default::Option, nullptr},
     // 2026-12-14 (the owner): the bombs moved to the belt beside the gourd (TorsoGadgets.h kPlaces):
     // from the right hip going left, the gourd, the smoke bomb, the sticky bomb.
@@ -288,13 +296,13 @@ inline constexpr Control kControls[] = {
     {Group::Menus, L"Skip cutscene", L"Hold A button for 2 s", L"None",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::Option, L"skip-cutscene.gif"},
     // The menu button opens the mod's VR menu in play, never the game's START (2026-12-09,
-    // menu_button.txt, a file the launcher has no control for yet; its Game menu row opens the
+    // menu_button.txt, a file the launcher has no control for yet; its Game row opens the
     // game's own pause menu, Map its map).
     {Group::Menus, L"VR menu, pause", L"Left menu button", L"Start",
      Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     // The training yard (2026-12-14, a beta gate; PracticeYard.h, TrainingYard.h): its page in the VR
     // menu starts it where you stand, with dummies and a lesson strip.
-    {Group::Menus, L"Training yard", L"Menu button, Training yard", L"None",
+    {Group::Menus, L"Training yard", L"Menu button, Training", L"None",
      Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     {Group::Menus, L"Choose", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},

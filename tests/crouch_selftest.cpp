@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 #include "game/Crouch.h"
 
@@ -44,8 +45,14 @@ void TestBody() {
     Check("body: a nod (0.1 s, 40 cm) is no crouch", !RunBody(b, 125.0f, 0.1f, s));
     RunBody(b, 165.0f, 0.5f, s);
     Check("body: 40 cm down for 0.3 s is the crouch", RunBody(b, 125.0f, 0.3f, s));
-    Check("body: 20 cm down (over 0.6 of 33) still crouched", RunBody(b, 145.0f, 2.0f, s));
-    Check("body: up again (5 cm down) after 0.35 s", !RunBody(b, 160.0f, 0.4f, s));
+    // 2026-12-16: one band of kBand (6 cm) under the drop, kHold (0.15 s) each way.
+    Check("body: up at 27 cm down (6 under 33)", std::fabs(b.upCm() - 27.0f) < 0.5f, b.upCm());
+    Check("body: 28 cm down (inside the band) still crouched", RunBody(b, 136.5f, 2.0f, s));
+    Check("body: 26 cm down for 0.1 s: still crouched", RunBody(b, 139.0f, 0.1f, s));
+    Check("body: 26 cm down for 0.2 s: up", !RunBody(b, 139.0f, 0.1f, s));
+    Check("body: 30 cm down (inside the band) from standing: no crouch", !RunBody(b, 135.0f, 1.0f, s));
+    Check("body: 35 cm down for 0.2 s: down again", RunBody(b, 130.0f, 0.2f, s));
+    Check("body: up again (5 cm down) after 0.15 s", !RunBody(b, 160.0f, 0.2f, s));
     // Crouched for 15 s: the standing height does not follow down.
     RunBody(b, 125.0f, 15.0f, s);
     Check("body: a long crouch keeps the standing height", std::fabs(b.standing() - 165.0f) < 1.0f,
@@ -152,7 +159,8 @@ void TestBodyDecision() {
     s.in.body = true;
     s.Step(kDt);
     Check("body: down again crouches again", s.crouchPresses == 3);
-    // A tap's crouch stays when the player crouches and stands up again.
+    // 2026-12-16 (the owner: "the player's stand-up must always win immediately"): the head
+    // rising ends the tap's crouch too.
     Sim t;
     t.in.read = 0;
     t.Step(0.5f);
@@ -162,8 +170,9 @@ void TestBodyDecision() {
     t.in.body = true;
     t.Step(1.0f);
     t.in.body = false;
-    t.Step(1.0f);
-    Check("body: the tap's crouch outlasts the body's", t.presses() == 1 && t.d.want());
+    t.Step(kDt);
+    Check("body: the head rising ends the tap's crouch at once", t.presses() == 2 &&
+                                                                     t.standPresses == 1 && !t.d.want());
     // Not known (no plain reading yet): the player crouches: crouch pressed.
     Sim u;
     u.in.read = -1;
@@ -257,15 +266,41 @@ void TestStandUps() {
     b.Step(3.0f);
     Check("button: stood up by a button: not put back", b.presses() == 1 && !b.d.want() &&
                                                             b.last == Note::ButtonStood);
-    // The game stood him up with no button: put back once.
+    // The game stood him up with no button. 2026-12-16 (the owner: "the mod must never re-crouch
+    // someone who stood"): a tap's crouch is not put back; the next tap crouches at once.
     Sim g;
     g.in.read = 0;
     g.Tap();
     g.in.read = 1;
     g.Step(3.0f);
     g.in.read = 0;
-    g.Step(kDt);
-    Check("game: stood up with no button: put back", g.crouchPresses == 2 && g.d.want());
+    g.Step(2.0f);
+    Check("game: a tap's crouch the game ended: not put back", g.crouchPresses == 1 && !g.d.want() &&
+                                                                    g.last == Note::GameStood);
+    g.Tap();
+    Check("game: then one tap crouches", g.crouchPresses == 2 && g.d.want());
+    // The player's own body still down: put back once (sneak.txt keep).
+    Sim gb;
+    gb.in.read = 0;
+    gb.Step(0.5f);
+    gb.in.body = true;
+    gb.Step(kDt);
+    gb.in.read = 1;
+    gb.Step(3.0f);
+    gb.in.read = 0;
+    gb.Step(kDt);
+    Check("game: the body still down: put back", gb.crouchPresses == 2 && gb.d.want());
+    Sim gk;
+    gk.in.keep = false;
+    gk.in.read = 0;
+    gk.Step(0.5f);
+    gk.in.body = true;
+    gk.Step(kDt);
+    gk.in.read = 1;
+    gk.Step(3.0f);
+    gk.in.read = 0;
+    gk.Step(2.0f);
+    Check("game: keep 0, the body still down: left", gk.crouchPresses == 1 && !gk.d.want());
     Sim n;
     n.in.keep = false;
     n.in.read = 0;
@@ -294,13 +329,16 @@ void TestNotTaken() {
     s.in.read = 0;
     s.Tap();
     s.Step(10.0f);
-    Check("not taken: three presses, then it waits", s.crouchPresses == 3 && s.d.want(),
+    Check("not taken: three presses, then it waits", s.crouchPresses == 3,
           static_cast<float>(s.crouchPresses));
     s.Step(10.0f);
     Check("not taken: no more", s.crouchPresses == 3);
-    s.Tap();  // stand: nothing to press (believed standing)
-    s.Tap();  // a new ask
-    Check("not taken: a new ask tries again", s.crouchPresses == 4);
+    // 2026-12-16 11:19:51.677: given up, what is wanted follows the game (standing), so the next
+    // tap crouches at once (11:19:53.617 swallowed it: "the tap: stand up", nothing pressed).
+    Check("not taken: given up, the want follows the game", !s.d.want() && s.d.belief() == 0 &&
+                                                                !s.d.toggled());
+    s.Tap();
+    Check("not taken: one tap tries again", s.crouchPresses == 4);
     // Hips not plain (the crouch-walk, between the lines): the press is believed.
     Sim w;
     w.in.read = 0;
@@ -367,8 +405,10 @@ void TestLive1618() {
     const int before = d.presses();
     d.Tap();
     d.Step(2.0f);
-    Check("a stand tap with the hips standing presses nothing", d.presses() == before &&
-                                                                  d.standPresses == 0);
+    // 2026-12-16: the presses gave up and the want followed the game (standing), so this tap is a
+    // new crouch ask (retried, as it does not take), never a stand press with the hips standing.
+    Check("a tap after the give-up never presses a stand", d.standPresses == 0 &&
+                                                             d.crouchPresses > before);
 }
 
 void TestBodyCalibrated() {
@@ -420,7 +460,7 @@ void TestSeated() {
     for (float t = 0.0f; t < 0.3f; t += kDt) down = b.Update(94.0f, NAN, s, kDt, 166.0f);
     Check("seated: ducking 26 cm for 0.3 s crouches", down);
     for (float t = 0.0f; t < 5.0f; t += kDt) down = b.Update(100.0f, NAN, s, kDt, 166.0f);
-    Check("seated: held down (20 cm, over 0.6 of 24) stays crouched", down);
+    Check("seated: held down (20 cm, over 24 less the 6 cm band) stays crouched", down);
     for (float t = 0.0f; t < 0.4f; t += kDt) down = b.Update(118.0f, NAN, s, kDt, 166.0f);
     Check("seated: sitting up again stands", !down);
     Check("seated: the top stays", std::fabs(b.standing() - 120.0f) < 1.0f, b.standing());
@@ -458,13 +498,197 @@ void TestReadSet() {
     Check("set: 10AC0C is standing", ReadSet(0x10AC0Cull) == 0);
     Check("set: the katana's walk and the sprint are standing",
           ReadSet(0x75E153Bull) == 0 && ReadSet(0x11ED39ull) == 0);
-    Check("set: an unknown set (or none) is not known", ReadSet(0xA748B53156AB6F34ull) == -1 &&
+    Check("set: an unknown set (or none) is not known", ReadSet(0x123456789ull) == -1 &&
                                                          ReadSet(0) == -1);
     ReadBy by = ReadBy::None;
     Check("read: the set first", GameRead(1, 0, &by) == 1 && by == ReadBy::Set);
     Check("read: the set's standing over the hips' low", GameRead(0, 1, &by) == 0 && by == ReadBy::Set);
     Check("read: the hips when the set is not known", GameRead(-1, 1, &by) == 1 && by == ReadBy::Hips);
     Check("read: neither", GameRead(-1, -1, &by) == -1 && by == ReadBy::None);
+}
+
+// 2026-12-16 (the owner: "Tall grass also seems to be physically colliding with Jin, popping him
+// out of crouch"): the crouch's other sets [static +0x8EF7C0] are the crouch; an unknown set reads
+// the stance field the game's toggle reads; the hips last.
+void TestGrassSets() {
+    Check("grass: A748B53156AB6F34 (the crouch in tall grass) is the crouch",
+          ReadSet(0xA748B53156AB6F34ull) == 1 && ReadSet(tsv::sneak::kGrassCrouchKey) == 1);
+    Check("grass: A748B5313DB02CDF (the crouch's other set) is the crouch",
+          ReadSet(0xA748B5313DB02CDFull) == 1);
+    Check("grass: the sets are named", std::string(SetName(tsv::sneak::kGrassCrouchKey)) ==
+                                           "the crouch in tall grass" &&
+                                       std::string(SetName(0x123ull)) == "not a known one");
+    Check("stance: 2 is the crouch", ReadStance(2) == 1);
+    Check("stance: 0, 1, 3 and 4 are standing (the toggle asks the crouch from them)",
+          ReadStance(0) == 0 && ReadStance(1) == 0 && ReadStance(3) == 0 && ReadStance(4) == 0);
+    Check("stance: anything else is not known", ReadStance(-1) == -1 && ReadStance(5) == -1 &&
+                                                    ReadStance(0x7FFF) == -1);
+    ReadBy by = ReadBy::None;
+    Check("read: the set over the stance field",
+          GameRead(1, 0, 0, &by) == 1 && by == ReadBy::Set);
+    Check("read: the stance field over the hips (an unknown set)",
+          GameRead(-1, 1, 0, &by) == 1 && by == ReadBy::Stance);
+    Check("read: the hips when neither the set nor the field is known",
+          GameRead(-1, -1, 0, &by) == 0 && by == ReadBy::Hips);
+    Check("read: none of them", GameRead(-1, -1, -1, &by) == -1 && by == ReadBy::None);
+    // The 10 s tally: only the grass's set, and the crouch-runs the hips alone read as standing.
+    GrassTally g;
+    g.Add(tsv::sneak::kGrassCrouchKey, 0);
+    g.Add(tsv::sneak::kGrassCrouchKey, 0);
+    g.Add(tsv::sneak::kGrassCrouchKey, 1);
+    g.Add(tsv::sneak::kGrassCrouchKey, -1);
+    g.Add(kCrouchSetKey, 0);
+    g.Add(0x10AC0Cull, 0);
+    Check("tally: four images in the grass, two the hips would have stood up",
+          g.images == 4 && g.hipsWouldStand == 2);
+    g.Reset();
+    Check("tally: reset", g.images == 0 && g.hipsWouldStand == 0);
+}
+
+// The log of 2026-12-16 09:59:41 to 09:59:45 (log_r1): the tap crouched him (F50C99EF28), he
+// crouch-ran into tall grass and the set became A748B53156AB6F34 at 349 cm/s with his hips at 70
+// (the hips and speed: "standing"). Before: "the game stood Jin up with no button", a put-back
+// press that stood him up (the set 10AC0C), three tries, then it gave up with him standing. Now:
+// the crouch in tall grass is the crouch: nothing pressed, still crouched.
+void TestLive0959Grass() {
+    // Even with the set not known (the hips read it, as the log had it), a tap's crouch the game
+    // seems to end is no longer put back (the stickiness fix, 2026-12-16 11:40).
+    Sim old;
+    old.in.read = GameRead(ReadSet(0x10AC0Cull), 0);
+    old.Step(1.0f);
+    old.Tap();
+    old.in.read = GameRead(ReadSet(kCrouchSetKey), -1);
+    old.Step(1.0f);
+    old.in.read = GameRead(-1, 0);  // the grass's set unknown, the hips "standing" at 349 cm/s
+    old.Step(0.05f);
+    Check("09:59:42 misread: no put-back press for a tap's crouch",
+          old.crouchPresses == 1 && old.last == Note::GameStood);
+    // Now.
+    Sim s;
+    s.in.read = GameRead(ReadSet(0x10AC0Cull), ReadStance(3), 0, nullptr);
+    s.Step(1.0f);
+    s.Tap();
+    Check("09:59:41: the tap presses the crouch once", s.crouchPresses == 1);
+    s.in.read = GameRead(ReadSet(kCrouchSetKey), ReadStance(2), -1, nullptr);
+    s.Step(0.3f);
+    Check("09:59:41.243: the press took", s.last == Note::Held && s.d.belief() == 1);
+    // 09:59:42.828: into tall grass, a crouch-run: the set A748B53156AB6F34, hips 70 at 349 cm/s.
+    s.in.read = GameRead(ReadSet(0xA748B53156AB6F34ull), ReadStance(2), 0, nullptr);
+    s.Step(3.0f);
+    Check("09:59:42: in tall grass still the crouch: nothing pressed, no stand-up",
+          s.presses() == 1 && s.d.want() && s.d.belief() == 1 && s.last == Note::Held);
+    // 09:59:56: out of the grass (F50C99EF28) and back in (A748..) at 10:08: still nothing.
+    s.in.read = GameRead(ReadSet(kCrouchSetKey), ReadStance(2), 0, nullptr);
+    s.Step(1.0f);
+    s.in.read = GameRead(ReadSet(0xA748B53156AB6F34ull), ReadStance(2), 0, nullptr);
+    s.Step(2.0f);
+    Check("10:08:28: in and out of the grass at a crouch-run: still nothing pressed",
+          s.presses() == 1 && s.d.belief() == 1);
+    // A set never seen yet, with the stance field 2 (the crouch): read by the field, not the hips.
+    s.in.read = GameRead(ReadSet(0x123456789ull), ReadStance(2), 0, nullptr);
+    s.Step(2.0f);
+    Check("an unknown crouch set: the stance field keeps the crouch", s.presses() == 1 &&
+                                                                       s.d.belief() == 1);
+    // The tap to stand up in the grass: pressed once, the set standing shows it took.
+    s.Tap();
+    s.in.read = GameRead(ReadSet(0x10AC0Cull), ReadStance(3), -1, nullptr);
+    s.Step(1.0f);
+    Check("the stand tap in the grass took", s.standPresses == 1 && s.d.belief() == 0 && !s.d.want());
+}
+
+// The log of 2026-12-16 11:18 (the build from 11:18, before e0daf32b0; the owner ~11:40: "Crouch
+// is sticky and pushes up in grass"). 11:19:46.329 the tap (held 0.24 s by a game move, pressed
+// 46.568, the set A748B53156AB6F34 at 46.686); 49.216 and 56.750 the crouch-run in it read
+// "standing" by the hips, three put-backs each (the stick let go 250 to 547 ms; up, down, up);
+// 51.677 and 59.131 "presses did not take" with the crouch still WANTED and the samurai standing;
+// 53.617 the player's tap flipped that want to "stand up" (nothing pressed) and a second tap was
+// needed (55.116); 11:20:03 and 11:20:13 the head 14 and 22 cm down (down at 28) did nothing.
+void TestLive1119Sticky() {
+    // The grass's set is the crouch now (e0daf32b0): the crouch-runs press nothing.
+    Sim a;
+    a.in.read = GameRead(ReadSet(0x10AC0Cull), ReadStance(3), 0, nullptr);
+    a.Step(1.0f);
+    a.in.block = Block::Busy;  // 46.329: the tap in a game move: held
+    a.Tap();
+    a.Step(0.24f);
+    a.in.block = Block::None;
+    a.Step(kDt);
+    Check("11:19:46: the held tap pressed once the move ended", a.crouchPresses == 1);
+    a.in.read = GameRead(ReadSet(tsv::sneak::kGrassCrouchKey), ReadStance(2), 1, nullptr);
+    a.Step(0.5f);
+    a.in.read = GameRead(ReadSet(tsv::sneak::kGrassCrouchKey), ReadStance(2), 0, nullptr);  // 49.216
+    a.Step(5.0f);
+    Check("11:19:49: the crouch-run in the grass: no put-back", a.presses() == 1 && a.d.belief() == 1);
+
+    // A real stand-up by the game with no button seen (as the misread looked): the tap's crouch is
+    // not put back, nothing fights, and the first tap after it crouches at once.
+    Sim b;
+    b.in.read = 0;
+    b.Step(1.0f);
+    b.Tap();
+    b.in.read = 1;
+    b.Step(2.0f);
+    b.in.read = 0;
+    b.Step(4.0f);
+    Check("11:19:49: the game's stand-up is left: no put-back, no stick let go",
+          b.crouchPresses == 1 && !b.d.want() && b.d.belief() == 0);
+    b.Tap();  // 53.617
+    Check("11:19:53: the first tap crouches", b.crouchPresses == 2 && b.d.want());
+
+    // Presses that did not take (the game refusing them): given up, the want follows the game; the
+    // next tap is a new ask, never swallowed.
+    Sim c;
+    c.in.read = 0;
+    c.Step(1.0f);
+    c.Tap();
+    c.Step(10.0f);
+    Check("11:19:51: three presses, then the want follows the game", c.crouchPresses == 3 &&
+                                                                       !c.d.want());
+    c.Tap();
+    Check("11:19:53: one tap presses again", c.crouchPresses == 4);
+    // The fast tap (the pad's thread) agrees: standing believed, a tap is a crouch.
+    Sim f;
+    f.in.read = 0;
+    f.Step(1.0f);
+    f.Tap();
+    f.Step(10.0f);
+    f.Step(1.0f);
+    Check("fast: after the give-up, the pad's tap is a crouch", FastAct(f.d.Snapshot(), 10) == Act::Crouch);
+
+    // A crouch nobody pressed (a landing read as the crouch): a tap stands it up now.
+    Sim u;
+    u.in.read = 0;
+    u.Step(1.0f);
+    u.in.read = 1;
+    u.Step(1.0f);
+    Check("unexplained: left as it is", u.presses() == 0 && u.d.belief() == 1 && !u.d.want());
+    Check("unexplained: the pad's tap stands it up", FastAct(u.d.Snapshot(), 10) == Act::Stand);
+    u.Tap();
+    Check("unexplained: the tap stands it up", u.standPresses == 1);
+
+    // The head (11:20:03 to 13: 14 and 22 cm down, down at 28 for a 140 cm top): 22 to 28 is the
+    // band, so no crouch from standing; at 28 for 0.15 s it crouches, and rising to 22 stands Jin
+    // up 0.15 s later, the tap's crouch with it.
+    const tsv::sneak::Settings set = tsv::sneak::Parse("");
+    Body h;
+    for (float t = 0.0f; t < 3.0f; t += kDt) h.Update(140.0f, NAN, set, kDt, 166.0f);
+    Check("head: seated top 140: down at 28, up at 22",
+          std::fabs(h.downCm() - 28.0f) < 0.1f && std::fabs(h.upCm() - 22.0f) < 0.1f, h.upCm());
+    bool down = false;
+    for (float t = 0.0f; t < 1.0f; t += kDt) down = h.Update(118.0f, NAN, set, kDt, 166.0f);
+    Check("head: 22 cm down: no crouch", !down);
+    for (float t = 0.0f; t < 0.1f; t += kDt) down = h.Update(111.0f, NAN, set, kDt, 166.0f);
+    Check("head: 29 cm down for 0.1 s: not yet", !down);
+    for (float t = 0.0f; t < 0.1f; t += kDt) down = h.Update(111.0f, NAN, set, kDt, 166.0f);
+    Check("head: 29 cm down for 0.2 s: crouched", down);
+    for (float t = 0.0f; t < 1.0f; t += kDt) down = h.Update(116.0f, NAN, set, kDt, 166.0f);
+    Check("head: 24 cm down (in the band): still crouched", down);
+    float rise = 0.0f;
+    while (down && rise < 1.0f) {
+        down = h.Update(119.0f, NAN, set, kDt, 166.0f);
+        rise += kDt;
+    }
+    Check("head: 21 cm down: up within 0.15 s", !down && rise <= kHold + 2.0f * kDt, rise);
 }
 
 // 2026-12-14 16:42:39 to 16:42:43 (v0.3.3, "crouch still broken"): the tap crouched him (the set
@@ -644,6 +868,9 @@ int main() {
     TestBodyCalibrated();
     TestSeated();
     TestReadSet();
+    TestGrassSets();
+    TestLive0959Grass();
+    TestLive1119Sticky();
     TestLive1642();
     std::printf("crouch: self-test %s checks=%d failures=%d\n", g_failures ? "FAILED" : "PASSED",
                 g_checks, g_failures);

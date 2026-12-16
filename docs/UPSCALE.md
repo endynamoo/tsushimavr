@@ -31,6 +31,7 @@ is `docs/FSR4.md` on the unmerged branch `feat/fsr4` (2026-12-03).
 | `sharpen <0..1>` (`sharpen` alone is 0.5) | each eye's image through RCAS (AMD's contrast-adaptive sharpening from FSR 1, MIT) as it is drawn into the headset (`shaders/xr_blit_sharp.hlsl`). Spatial only: no history, so it is right with alternating eyes and in mono. Not under native stereo's warp (it draws the eyes itself) or with the debug lines. |
 | `fsr per_eye [sharpen <0..1>]` | as `fsr`, and under native stereo the right eye gets its own FSR context (below, "FSR 4 per eye"). Read at start. |
 | `fsr per_eye [sharpen <0..1>] game_sharpen <0..1 \| game>` (2026-12-15) | FSR's own sharpening in each eye's dispatch under native stereo (the game asks on 0.60; RCAS inside FSR, before the mod's `sharpen`): `0` turns it off, a number sets it, `game` (or no word) leaves the game's. Live (read about once a second). Shown in `masks 10 s:` as `FSR's sharpening off 0.00 (upscale.txt game_sharpen)`. |
+| `xess per_eye [sharpen <0..1>]`, `dlss per_eye [sharpen <0..1>]` (2026-12-16, 🧪) | the same for the game's XeSS (a second XeSS context for the right eye) and DLSS (Streamline viewport 1 for the right eye); below, "XeSS and DLSS per eye". `xess` / `dlss` alone: watched in the log only. Read at start. |
 | `fsr` / `fsr sharpen <0..1>` | read at the game's start: the mod watches the game's FidelityFX calls through its import table (`render/UpscaleGame.cpp`) and logs which upscaler really runs (`upscale: fsr: the game's upscaler is 4.x ...: FSR 4 from the driver`, or not), its sizes and the jitter every 5 s. **Nothing in the calls is changed**, and AMD's signed DLL is not touched, so the driver's upgrade still applies. Optional sharpening as above. |
 
 The launcher: Picture page, "Sharpness" (Off, light 0.3, medium 0.6, strong 1, the game's FSR
@@ -63,8 +64,8 @@ The owner: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". **In stereo** 
 `native_stereo.txt` `on`, or alternating eyes, `stereo_on.txt`) the launcher writes SMAA and no
 upscaler: the game keeps one temporal history for both eyes, so a temporal AA blends each eye
 with the other's last image (bout 244, 2026-12-09: FSR native AA under native stereo doubled the
-picture; docs/NATIVE-STEREO.md B6). When each eye has its own history (`kPerEyeHistory` in
-LauncherCore.h), native stereo gets the GPU's own upscaler again: FSR at Quality on AMD (FSR 4
+picture; docs/NATIVE-STEREO.md B6). Since 2026-12-16 each eye has its own history by the card
+(below, "XeSS and DLSS per eye"); the 2026-12-09 plan was: native stereo gets the GPU's own upscaler again: FSR at Quality on AMD (FSR 4
 from the driver on an RX 9000) and any other card, DLSS at Quality on NVIDIA RTX (DLAA when
 `resolution.txt` is `eye` or the profile is 2160 lines), XeSS at Quality on Intel Arc. In mono the profile's own is kept. The
 developers' override is `vr_aa.txt` (Mod, Picture). Table, game values and checks:
@@ -309,6 +310,46 @@ Back to the stopgap: Sharpness "Sharpen, medium" and `vr_aa.txt` `smaa`. Done 20
 owner found it right in the headset, so `fsr per_eye` is the default under native stereo
 (`ChooseVrAa`, `NativeUpscaleText`; "The launcher's automatic choice" above).
 
+### XeSS and DLSS per eye (built 2026-12-16, 🧪 not run on an Intel or NVIDIA card)
+
+`render/PerEyeUpscale.h` (pure, `pereye_upscale_selftest`) and `render/PerEyeUpscaleGame.cpp`,
+from the research below (docs/XESS-DLSS-RESEARCH.md). Only the game's import-table entries are
+changed; Intel's and NVIDIA's signed DLLs are not touched, shipped or replaced.
+
+- **XeSS** (`upscale.txt` `xess per_eye ...`, native stereo `on`): when the game makes its XeSS
+  context, a twin on the same device; each `xessD3D12Init` goes to the twin too (without the
+  game's temp heaps, so the two never share memory), `xessSetVelocityScale` is mirrored, and each
+  `xessD3D12Execute` is routed by `EyeRouter` (right eye to the twin, the router's reset in a copy
+  of the execute parameters). Ends with the game's. The game has no vendor check for XeSS, so it
+  runs on any card with DP4a (the owner's RX 9070 XT included): XeSS per eye can be checked here.
+- **DLSS** (`dlss per_eye ...`, native stereo `on`): the game's `slDLSSSetOptions` (fetched
+  through `slGetFeatureFunction`) also goes to viewport 1; each `slSetConstants` is routed by a
+  router (right render: viewport 1, a copy of the constants with that eye's reset, versions 1 and
+  2 only); each DLSS `slEvaluateFeature` by a second router, the right eye's inputs a copy with the
+  viewport handle (found by its GUID) pointing at viewport 1; `slFreeResources` frees viewport 1
+  too. Nothing is routed until viewport 1 took the game's options. The constants' eye is checked
+  against the evaluate's every call (`MISMATCHED` in the 10 s line).
+- **DLSS frame generation** (always in VR): the game's `slDLSSGSetOptions` goes through the mod;
+  asking for it on sends options with the mode off (`framegen: the game asked for DLSS frame
+  generation ...: in VR the mod sends it OFF`), and a call that does not read as DLSSGOptions is
+  not sent on. The debug panel shows `Frame gen: DLSS FG ON, held off in VR` in yellow.
+- **Giving up:** 10 failed right-eye calls in a row (or the twin or viewport 1 never made) put the
+  right eye back on the game's history and log `upscale: PER-EYE FAILED: xess|dlss ...`. The
+  launcher reads that line from the last log and its Automatic uses FSR per eye at the next start.
+- **The launcher by the card** (`ChooseVrAa`, `kAutoDlssPerEye`, `kAutoXessPerEye`): with native
+  stereo, AMD and any other card FSR native AA with `fsr per_eye`; an NVIDIA RTX card DLAA with
+  `dlss per_eye`; an Intel Arc card XeAA (`vr_aa.txt` `xess_native`) with `xess per_eye`. The VR
+  upscaling pick (`vr_aa.txt`) is the manual override, and upscale.txt follows it.
+- **A swapper** (OptiScaler) is a local test tool only, never shipped; when its module or settings
+  file is there the log says `a third-party upscaler swapper is loaded ... a routing check only`.
+
+Logs: `upscale: xess: watching the game's XeSS calls ...`, `xess per eye: the right eye's context
+made`, `... took the game's init (0; ...)`, `xess per eye: 10 s: ... left N, right N ...`;
+`upscale: dlss: watching the game's Streamline calls ...`, `upscale: dlss: the game fetched
+slDLSSSetOptions`, `dlss per eye: viewport 1 options set`, `dlss per eye: 10 s: constants ...
+routed left N right N; evaluates ...; N matched, 0 MISMATCHED ...`. Without `per_eye` the same
+watch writes `upscale: xess: 10 s:` / `upscale: dlss: 10 s:` lines (one history), the control.
+
 ### DLSS and XeSS per eye (feasibility only, 2026-12-14)
 
 The game imports both statically (`GhostOfTsushima.exe`'s import table, read-only):
@@ -470,7 +511,339 @@ interpolates between a left and a right image.
 ### `game_fg.txt`
 
 The file being there is the switch (shipped present). Words: `debug=1` (AMD's tear lines and reset
-marks on the made frames), `debug_view=1` (AMD's debug view).
+marks on the made frames), `debug_view=1` (AMD's debug view), `real_only=` (far flicker A/B),
+`shadow_hold=0` (his shadow's patch off: the A/B for the section below; live within a second).
+
+### His shadow in the made frames (`shadow_hold=`, 2026-12-15, on by default; branch fix/fg-shadow-pingpong)
+
+The owner, in the headset with FG per eye: "FG makes Jin's shadow ping-pong, like it has different
+shadow maps."
+
+**Cause.** Each eye's made frame is AMD's interpolation between that eye's last two real images,
+from the game's motion vectors and AMD's own optical flow (AMD, frame interpolation, in Sources).
+A shadow has no motion vectors of its own: its pixels carry the ground's, which only the camera
+moves. His shadow is the one shadow that moves every frame (his body follows the headset, so the
+head's sway moves it), so in the made frame it is left where the ground takes it, or doubled
+(the earlier and newer place blended), while the real images on either side have it where it is.
+Real, made, real, made at the headset's rate: it goes back and forth, and looks like two shadow
+maps. **Not the shadow maps themselves** [log, 15:40-15:44 sessions]: `ns-right-radius 10 s:
+shadow_probe=1: ... shadow/light matrices: 312 uploads compared, ... 0 with matrices that differ`,
+casters per cascade equal left/right (`0.1 184/184 0, 0.2 171/171 0, 0.3 1248/1248 0`), `sun
+cascades left: ... 0 with a fit that differed`, and `shadow frame left (N kept the left eye's)`:
+both renders of a pair draw his shadow from the same maps and frame, and each eye's real images
+show it alike. The made frames are what differs (`real_only=1` shows the real images only and is
+the other A/B).
+
+**Fix (render/FgShadowHold.h, shaders/fg_shadow_hold.hlsl).** After AMD's generation for an eye,
+the mod draws a patch over the made frame: where his shadow is, in the earlier real image or the
+newer one, the made frame takes the newer real image's pixels, turned from that image's camera
+to the made frame's (the cameras' halfway, as the headset is given it: FsrFrameGen.h Midway),
+with a 25 cm soft edge. The place comes from the capture of each image (CameraProbe.cpp
+FgShadowCaster): his feet (the pose's root), head (the eye) and hands, and the direction toward
+the game's sun or moon (render/SceneLight.h), laid on a flat ground at his feet: one capsule per
+image from his feet to his head's shadow, 40 cm wide, wider to reach his hands' shadows (up to
+1.6 m), the sun taken at least 0.25 up (a shadow at most ~4x his height). Anything else inside the
+patch (his legs, a step) also comes from the newer real image, a little less smooth there. Not on
+foot (the saddle, a jump: the head more than 2.6 m over his feet), no sun found, or a camera not
+known: no patch. Riding is as before (the horse's shadow is not in it). The patch runs on its own
+list right after AMD's, on the present queue, at the eye's capture; the headset's rate is not
+touched. The shadow under a fast head turn: the patch's ground is the newer image's, half a real
+frame of movement off at the patch's edge; the soft edge hides most of it.
+
+**A/B:** `shadow_hold=0` in game_fg.txt (live): the made frames as AMD makes them.
+
+**Logs.** At each read of game_fg.txt `game fg: shadow_hold=1 (...)`; once `game fg: shadow hold:
+the game's sun (+0x14AD970 +0x90) found ...`, `game fg: shadow hold: the patch's pipeline made
+(DXIL (SM 6.0), format N)` and `game fg: shadow hold: the first made frame with his shadow's patch
+(the left eye)`. Every 10 s with the FG line: `game fg: shadow hold 10 s: shadow_hold=1: made
+frames with his shadow's patch left L right R; without it: ... by shadow_hold=0, ... not on foot
+or not known, ... no sun, ... not standing on the ground, ... no pipeline; his shadow's far end
+moved X cm on average between an eye's real images (most Y, N images)`. X is what the made frames'
+motion vectors miss: a few cm standing, more walking.
+
+`game_fg_selftest` covers the word, the capsule (feet, the head's shadow, hands, the low sun's
+cap, not standing, no sun), the shader's weight on the CPU (full over the shadow, none beside it
+or above the horizon, the earlier place too) and the read from the newer image (exact when the
+cameras only turn).
+
+### Everything that went back and forth in the made frames (`overlay_hold=`, `shadow_hold=`, 2026-12-16; branch fix/fg-pingpong-all)
+
+The owner, 2026-12-16 08:30 (FG per eye at 90 Hz): "Jin's shadow is fixed, but some soft shadows
+and our weapon highlighting UI need the same fix to stop the ping-ponging in FG mode." The audit
+of everything the mod draws or changes per frame, against the image AMD interpolates (each eye's
+`presentColor`: the slot copy of the game's target from before its UI pass, render/HudSplit.h
+CleanWorld, taken at the eye's capture; `hudLessColor` is sent empty, so FG never sees a UI):
+
+| What | Drawn where | In FG's image? | Motion vectors? | Went back and forth? | Now |
+|---|---|---|---|---|---|
+| Weapon/scabbard/pickup highlights, finder markers, the horse's reins, the torso gadget's marker (`highlight::Draw`) | XR thread, over the shown image | no (after FG) | n/a | yes: drawn from the newer real image's projection over a made frame posed halfway | held halfway (`overlay_hold=`) |
+| Gadget meshes (kunai, gourd, bombs, quiver, gear pickups; `gadgetmesh::Draw`) | XR thread | no | n/a | yes, same | rows halfway; light read where the newer image has it |
+| Sparks, Chi-Homura fire (`sparks::Draw`, `flame::Draw`) | XR thread | no | n/a | yes, same (and their own motion) | halfway per spark / tongue; new ones moved by the turn |
+| The game's world prompts out of a fight (UI pass pixels, `hudlayer::RecordEyes`) | XR thread | no | n/a | yes: the newer image's pixels | moved by the camera's turn to the made frame |
+| Comfort vignette, combat sting, snap fades | XR thread, fixed to the view | no | n/a | no: the made frame's pose is as late for its time as the real one's | unchanged |
+| Cutscene skip ring, calibration prompt, the VR menu drawn in the eyes | XR thread, from this frame's layer pose | no | n/a | no: drawn with the pose the layer is submitted with | unchanged |
+| HUD quads, VR UI window, menu realm, debug panel | own OpenXR layers | no (composited by the runtime) | n/a | no | unchanged |
+| Blade blood, gash decals, the realm's red tint, fortress smoke, ghost clones | the game's own draws (the mod only changes the game's state; no mod shader draws them) | yes | the game's own | as the game draws them | unchanged |
+| His shadow on foot | the game | yes | no (the ground's) | yes (fixed 2026-12-15) | `shadow_hold=` |
+| His and his horse's shadow in the saddle | the game | yes | no | yes (left out on 2026-12-15) | `shadow_hold=` now in the saddle too |
+| Soft-shadow noise (`noise_hold`), screen-space shadows (`ss_shadows=0`) | the game | yes | no | the dither turns each tick under FSR per eye (not held then); a made frame blends two | unchanged |
+| Enemies', foliage's shadows | the game | yes | no | half a step of the caster's own move, not a jump | see "Not done" |
+
+**Overlays (`overlay_hold=`, on by default, live).** Nothing the mod draws is in FG's image: all
+of it is drawn on the headset's thread over whichever image the eye shows. But each overlay was
+projected with the NEWER real image's camera, and a made frame shows the world (and is posed)
+halfway between the eye's two real images: every overlay was half a step ahead of the world under
+it on each made frame and back on the next real one. Over a made frame each overlay is now drawn
+halfway between where the eye's earlier real image had it and where the newer one has it
+(render/FgOverlayHold.h), as AMD's interpolation places the world. New ones, or ones that moved
+too far to be the same thing (another weapon in the finder's slot), are moved by the camera's turn
+alone. When the headset's thread missed a pair, the made frame is later than halfway between the
+two it has (`MadeAt`: 1 - 0.5/gap), and the made frame's pose follows the same `t`
+(FsrFrameGen.h `Toward`). `overlay_hold=0` draws them where the newer image has them, as before.
+
+**Shadows (`shadow_hold=`).** The patch now also works in the saddle (a capsule from the horse's
+feet, `kRideRadius` 170 cm, to the rider's head's shadow) and reads the newer real image at the
+ground point the made frame's pixel sees, the camera's MOVE turned out as well as its turn (the
+turn-only read let the ground slide inside the patch at a gallop). `shadow_hold=foot` keeps the
+on-foot-only patch of 2026-12-15; `shadow_hold=0` none.
+
+**Riding: the bottom of the view warped (fix/fg-riding, 2026-12-16).** The owner, 10:35 (FG on):
+"Bottom of screen warping a lot while riding the horse." The session's `shadow hold 10 s:` lines
+show the saddle patch working while riding (10:22:15-10:24:45: 400-517 made frames a 10 s "in the
+saddle"; the lines with 0 are the times on foot, matching the `legs: ... riding=` lines). That patch
+was the cause: it reads every pixel in the capsule as the ground plane under him and turns out the
+camera's move for that plane, but in the saddle the bottom of the view inside it is the horse's neck
+and head and the rider's legs and hands, 1-2 m above the plane and moving with the camera. Read as
+ground 2.5 m down, each made frame shifted them by the gallop's half step seen from the plane, and
+the next real image put them back. The overlays are not it (the reins' marker is only shown on foot,
+and the gadget meshes are held halfway, as the world). The game's own FG on the horse is not ruled
+out for what may remain; the window's recording cannot show it (the desktop gets the real images
+only). Now the game's depth of the newer image (copied at the same present for the gadget meshes:
+game_depth.txt, or native stereo) gates each pixel of the patch: only where that image's surface is
+the plane's point (within 25 cm or 12% of its distance, soft to twice that) does the patch take the
+newer image; the horse, the rider and anything else above or below the plane keep AMD's made frame,
+which has their motion vectors. In the saddle the patch is used only with that depth. The 10 s line
+adds "N kept off the horse, the rider and anything above the ground by the newer image's depth" and
+"N in the saddle without the game's depth".
+
+**His body, the horse and the creator's look (`body_hold=`, on by default, live).** The owner, 10:55:
+"Seems like the new looks we added through Samurai need the FG doubling fix, and that was the
+warping I was seeing on the horse." The log fits both readings for that ride: from 10:22:15 he rode
+with the creator's look (`hair topknot, ... look samurai_ink, mask fox`: `the look on the hero ...: 4
+group(s) to show, 200 to hide`) and the saddle patch on; at 10:23:05 the look was reset to the
+game's own (`0 group(s) to show, 0 to hide`) and he rode on to about 10:24:45. The window's
+recording shows the real images only, so it cannot show which. What does not depend on the reading:
+everything that moves with the camera (his body, the horse under him, what his hands hold, the
+creator's groups, much of which the game simulates on the GPU: docs/DECAPITATION.md "Masked heads")
+is kept in place in a made frame only by its own motion vectors, and where they are missing or wrong
+AMD's frame moves it with the world under it: doubled or smeared, back on the next real image. So in
+each made frame, every pixel that is near (2 m on foot, 3.2 m in the saddle, soft to 25% beyond) in
+either of the eye's two real images, by the game's depth of each (copied at their presents into the
+eye's own pair of textures), and is not the ground plane under him, comes from the newer real image
+turned to the made frame's camera by the turn only (render/FgBodyHold.h, shaders/fg_body_hold.hlsl,
+drawn after the shadow's patch). Things that move with the camera move with its place, so the turn
+alone puts them where the made frame's pose wants them; where the earlier image had him and the
+newer does not, the newer image's background is taken, so no ghost is left. The cost: near things
+(also tall grass and a wall within reach) are shown at the real images' rate in the made frames,
+turned but not interpolated. `body_hold=0` leaves them as AMD makes them. Every 10 s: `game fg: body
+hold 10 s: body_hold=1: made frames with his body's patch left L right R (S in the saddle, N with the
+newer image's depth only, N without the ground plane); without it: ... by body_hold=0, ... no depth
+of the image, ... no camera, ... no pipeline; depths copied C, failed F`. It needs the game's depth
+of each image (game_depth.txt, shipped, or native stereo's copy).
+
+**Distant soft shadows warping as the head turns (`far_hold=`, fix/fg-distant-shadows, 2026-12-16).**
+The owner, 11:45 (FG on, the session from 11:31 with the shipped profile `near 1`: splits 9.1 m and
+30 m, `lod 6`): "Turning my head is warping soft shadows that are DISTANT." What the log and the exe
+say about the four readings:
+- **(b) the cascades' fit under a turn: not for the distant ones [static].** The sun view's fit
+  `+0x653E50` calls `+0x64AFB0` -> `+0x648B00` once per cascade with r9 = a local box for cascade 0
+  only (`+0x65460B: cmovne r9, r15`, r15 = 0, on the cascade index r14d). With r9 set (cascade 0, the
+  nearest) the map's size is the light-space box of the frustum slice (`+0x6490E9..+0x649117`: the
+  larger of its width and height), which changes as the view turns; without it (cascades 1 and on:
+  30 m and beyond under `near 1`) the size comes from the camera's FOV `[camera+0x678]` alone
+  (`+0x649120..`), the same for every heading, and the centre is snapped to the map's texels
+  (`+0x649559..+0x6495FF`). So the distant cascades are the stable kind by design; a turn moves
+  their centre a whole texel at a time. The two eyes' shadow and light matrices are the same in 81
+  of the session's 94 lines (`ns-right-radius 10 s: ... 0 with matrices that differ`); in the other 13
+  ONE matrix of the upload differs in some ticks (`up to 1`, a different index each time: #2, #4, #63,
+  #94, #96, #106, #132, #246), not the sun's cascades as a set (`cascades=left`).
+- **(c) the body or shadow patch: not by design** (the body patch takes what is within 2-3.2 m, the
+  shadow patch a capsule round his feet, both by the game's depth), and an A/B: `body_hold=0`,
+  `shadow_hold=0`.
+- **(d) the screen-space shadows: off** (`ns-soft-shadows 10 s: ss_shadows=0: the screen-space shadows
+  dropped in 486 renders, drawn in 0`).
+- **(a) the made frames: the one left that a turn drives.** Far off, a made frame is AMD's
+  interpolation of soft, low-contrast penumbrae and dither between two real images under the turn's
+  motion vectors plus its optical flow; a soft edge is the kind of feature optical flow tracks worst.
+So, `far_hold=` (on by default, live): in each made frame what is 50 m or more away in BOTH real
+images (by the game's depth of each, the body patch's copies) comes from the newer real image turned
+to the made frame's camera. Far off the turn is the whole of the camera's motion (a gallop's half
+step is 0.2 degrees at 50 m), so this is what the made frame should show there, with no
+interpolation left to warp it; a nearer thing's edge in front of it (a tree, a roof) stays AMD's
+in either of its places. It is drawn in the body patch's pass (shaders/fg_body_hold.hlsl), so it
+costs nothing more. `far_hold=0` leaves the far part as AMD makes it. The 10 s line: `game fg: body
+hold 10 s: body_hold=1 far_hold=1: made frames with the patch ... left L right R (F with the far
+part, ...)`. If the warping stays with it, it is in the real images too: then `real_only=1` (the
+made frames hidden) should show it as well, and the next suspects are the soft shadows' per-frame
+dither under FSR per eye at about 24 images a second per eye (`noise_hold=always` holds it: A/B)
+and `near 3` against `near 1` (`stereo_profile.txt`).
+
+**Cuts, and the road near him (fix/fg-holds-cuts, 2026-12-16).** The owner, 12:20 (FG on, the
+session from 12:09 with `far_hold` and `body_hold`): distant soft shadows steady, but "now close
+rendering is broken — Genjutsu changes road and sky, and road textures break." Two causes, both in
+the body patch:
+- **The road.** `body_hold` took what was within 2 m on foot (3.2 m in the saddle) and not on the
+  plane at his feet from the newer image by the turn only. His eyes are 160-170 cm over the road, so
+  the road ahead and beside him was within reach of that test; wherever it was not on the flat plane
+  through his feet (a slope, a kerb, the camber, a step) it counted as his body and was turned with
+  the head instead of interpolated: as he walked, its texture slid and broke at the made frames.
+  `body_hold` now takes what is within 120 cm on foot (his hands out, his sleeves, a held blade) and
+  220 cm in the saddle (the horse's head and neck; the road is 240 cm or more down), so the road is
+  never in it; the plane test stays for what is left.
+- **Cuts.** Genjutsu's swap (12:11:56: `THE SWAP ... (1.8 m apart)`) put the eye's two real images
+  1.8 m apart. No made frame between them is right, and the patches (the turn only, the plane, the
+  capsule) laid the newer image's pixels where they did not belong: the road and the sky jumped. Now
+  a camera that moved over 120 cm, or turned over 25 degrees (600 degrees a second at 24 images a
+  second per eye), between an eye's two real images is a cut (FgShadowHold.h `IsCut`; a gallop moves
+  about 60 cm): the made frame is the newer image whole, turned to the made frame's camera (the body
+  pass, also without a depth), the shadow patch is left out, and the overlays are the newer image's.
+  Kage-Kubi's blink, teleports and recentres are cuts the same way. The 10 s line adds `cuts between
+  an eye's images ... N, made frames that were the newer image whole there N, shadow patches left out
+  there N`, and `fg overlays 10 s:` adds `across a cut (as the newer image has them) N`.
+The sky is not a cause: its depth is 0 (reverse-Z), which reads as 100 km, far, and the turn alone is
+exactly its motion.
+
+The mask probe's walk (`mask_probe=1`) also follows the lookup's other branch now: in the 11:31
+session every mask pass ended in `failed: no index` because the mask's record has no table index
+and its entry is `[record+0x20]` itself (`+0x50183F`). All passes counted as the left eye's: the
+right render's mask passes were not seen with the second render's flag set (open).
+
+**Not done: other casters' shadows, and the game's shadow mask.** A generic hold ("take the newer
+image where the shadow changed between the two real images") needs, per eye, either the sun's
+shadow mask (written by `+0x64FB70` into `[+0x338AEF0]+0x48`, docs/NATIVE-STEREO.md B13) or the
+game's motion vectors with both real images, so a change not explained by motion can be told from
+motion. The mask is an engine texture object; the D3D12 resource behind it, its format and the
+point in each eye's render where it is final are not known yet (static RE plus a live capture),
+and a luminance heuristic without motion vectors would also take every moving thing (enemies,
+water, foliage) from the newer image, losing FG's smoothness there. Enemies' and swaying foliage's
+shadows move at their casters' own speed, so on a made frame they lag by half of that step (a few
+cm), not by the camera-locked jump his own shadow made. Next step if the owner still sees one:
+read the 10 s lines for which band it is, then locate the mask resource live.
+
+**The sun's shadow mask per eye: what is known (2026-12-16, branch fix/fg-shadow-mask, research
+only; static, build v1053.9.1110.1020, read-only copy of the exe).** The generic hold ("on a made
+frame, take the newer real image where the two real images' sun masks differ") needs each eye's
+mask. Found so far:
+- **The pass.** `+0x64FB70(rcx, context rdx, camera r8, mask r9)` is queued once per drawn cascade
+  by the sun view's draw `+0x6451C0`; r9 is the mask's 0x20-byte texture object (B13:
+  `[+0x338AEF0]+0x48`). The engine is bindless: each input is turned into a descriptor index by
+  `+0x7E0EF0` (SRV) and the mask by `+0x7E0FE0` (UAV, at `+0x64FCF7`, its index stored at
+  constants +0xE0), and the pass records into the engine's own context, not straight into a D3D12
+  list.
+- **From the texture object to the D3D12 resource.** `+0x7E0FE0` makes a UAV every call: it takes a
+  descriptor slot (`+0x505150`, `+0x4FF230` gives its CPU handle), makes sure the texture exists
+  (`+0x4FCD50(+0x1CF4400, record)`), looks the resource up with `+0x501810(record)` and calls
+  `ID3D12Device::CreateUnorderedAccessView` (vtable +0x98) with `[result+8]`. So:
+  `record = *(u64*)(object+0x10)` (the object's +0x1C bit 0x4000000 says it is made);
+  `+0x501810`: `i = *(i32*)(record+0x38)` (no resource when negative), `k = *(i32*)(record+0x3C)`
+  when the dword `+0x149CEA8` is not 0 else 0, `entry = *(u64*)(*(u64*)(*(u64*)(+0x149CD38) + i*24)
+  + k*8)`, and the `ID3D12Resource*` is `*(u64*)(entry+8)`. The record also holds the description
+  from +0x40 (+0x40 the DXGI format, +0x44 the width, +0x48 the height, +0x50 the dimension, +0x54
+  the mips, +0x78 flags; `+0x4FCD50` reads them to create it through `+0x414200`, a pooled
+  allocator). The `k` index (two per record when the global is set) points at per-frame copies.
+- **Two ways to name it live, both read-only:** (1) a mid hook after `+0x64FCF7` reading the chain
+  above from the object r9 had at the pass's entry; (2) a hook on `CreateUnorderedAccessView` that
+  takes the resource created on the pass's thread between `+0x64FCF7` and `+0x64FCFC` (no table
+  walk, the D3D12 object itself).
+
+**What is NOT known, and why nothing was built.** Copying the mask per eye means a `CopyResource`
+on a D3D12 list at a point where the mask holds that eye's final mask, from the exact state it is
+in there. Unknown: which list and where the engine's recording turns into D3D12 commands; the
+mask's state after its last reader (the shadow filter `+0x643350` reads +0x48 and +0x50); whether
+`+0x414200` aliases its memory with other transient targets later in the render (then the copy at
+present, as native stereo's depth copy does, would read something else); and whether `k` flips per
+render (two masks, one per eye, would make the copy unnecessary). A wrong state before a copy can
+remove the device (a crash), so no copy was guessed. A luminance heuristic was not built either.
+
+**The probe (`mask_probe=1` in game_fg.txt, read-only, branch probe/shadow-mask).** Nothing is hooked
+until the word is first seen; then one mid hook at `+0x64FCFC` (right after the mask's UAV is made;
+the bytes at `+0x64FCCF`, the call's target `+0x7E0FE0` and the lookup `+0x501810` with its two
+globals are checked in memory first) walks the chain above with guarded reads only, never calling
+the resource. Each pass is counted for the left render, the right render (the second render of a
+pair tick) or "not a pair's". Every 10 s, per kind of render: `mask probe 10 s: left renders: N mask
+passes; resources 0x... xN[, ...]; format F, WxH, dimension D; per-frame copies yes|no (k 0: a, k 1:
+b; the other copy 0x...); failed: <step> n | none`, and `mask probe 10 s: pair ticks: the right
+render's mask the SAME resource as the left's in S, a DIFFERENT one in D`. At the word: `game fg:
+mask_probe=1 (...)` and once `mask probe: the sun's shadow mask pass (...) found and hooked`. While
+a draw trace captures (draw_trace.txt saved), each pass adds `NOTE shadow mask eye=left|right
+resource=0x... k=K counter=C` to the trace, in the trace's global order, so the barriers on that
+resource in the lists after it are that eye's. `shadow_mask_probe_selftest` covers the word, the
+walk and each step that fails, the 10 s numbers, and the places (made, and on the pinned exe with a
+byte changed at each).
+
+**Headset capture (one session, FG on or off, native stereo pairs running):**
+1. Add `mask_probe=1` to game_fg.txt (live). Play outside in sun for 30 s. Log: `game fg: mask_probe=1`,
+   `mask probe: ... found and hooked`, then `mask probe 10 s:` lines for left and right.
+2. While still outside in pairs, save `draw_trace.txt` once (touch it: the next 4 presents, 2 pairs,
+   are traced to `draw_trace_<n>.log` next to the DLL). Needs `draw_trace.txt` present at game start.
+3. Remove `mask_probe=1`. Hand over tsushimavr.log and the draw_trace log.
+From these: the mask's state at each eye's present and after its last reader, whether another
+resource is aliased onto it (barriers of type ALIASING, writes to it after the shadow filter), and
+whether each eye has its own copy (`k`, SAME/DIFFERENT). Then the copy goes where native stereo copies
+the main depth, the previous copy is kept per eye, and the made frame takes the newer real image
+where the two masks differ (dilated, feathered), as `shadow_hold=mask`.
+
+**What the probe showed (the owner's sessions of 2026-12-16 up to 14:53, about 1,900 `mask probe` lines,
+read only).** From the 12:09 session on (after the negative-index fix) every pass walked with `failed: none`:
+- **One mask for both eyes, reused.** Each session has exactly one resource (e.g. `0x2058B6013D0`)
+  for every pass of both renders, and every pair tick says `the right render's mask the SAME
+  resource as the left's` (e.g. 325 of 325, DIFFERENT 0). `k` is always 0 (`per-frame copies no`):
+  no second copy. So the right render overwrites the left's mask; a hold needs the mod's own copy
+  per eye, taken before the next render's mask pass (at each eye's present, as the main depth is).
+- **Format 61 (R8_UNORM), 1792x1920**, the render size per eye (FSR's input, 2/3 of 2688x2880).
+- **The right render's passes are seen** (the 11:31 question is closed): left and right count the
+  same (975/975, 972/972), three passes per render (one per drawn cascade, about 325 renders of
+  each eye per 10 s).
+- **Not answered: the mask's state at each eye's present, and whether anything else is written
+  into its memory between its last reader and the present** (aliasing, a discard, a later write).
+  No draw trace was saved today (`draw_trace.txt` was there at start, so the hooks were in, but
+  it was never saved again in game), and a copy from a guessed state can remove the device. So
+  `shadow_hold=mask` is still not built.
+The draw trace's depth section now follows the mask too (branch fix/fg-shadow-mask): the
+resource each `NOTE shadow mask` names gets a `shadow-mask 0x...` row with its NOTEs per eye,
+every transition, UAV barrier, aliasing, discard and copy on it in execution order with the
+queue each list ran on (`q=0x...(direct|compute|copy)`), and `----- present N: all=<state>`
+at each present: the state a copy at present starts from. The raw `## trace` lines already
+have all of it with the DLL from before this, only not sorted into execution order.
+
+**The 1-minute capture that answers it** (native stereo pairs, FSR per eye, outside in the sun,
+`mask_probe=1` in game_fg.txt, `draw_trace.txt` in the game folder at game start):
+1. Stand outside in sun where the samurai's and an enemy's or a tree's shadow are in view for
+   20 s (`mask probe 10 s:` lines with `failed: none`).
+2. Save `draw_trace.txt` again (open it, save). The next 4 presents (2 pairs) go to
+   `draw_trace_<n>.log` next to the DLL (log: `draw trace: armed, recording the next 4 frames`, then
+   `draw trace: wrote ...`).
+3. Do it once more 10 s later (a second trace, to see the same pattern twice), then quit or keep
+   playing. Hand over `draw_trace_<n>.log` (both) and tsushimavr.log.
+From the `shadow-mask` row: the state at each present (the copy's `before`), whether the right
+eye's NOTE comes after the left eye's present (then a copy at the left present holds the left
+mask), whether the mask is written, aliased or discarded after its last read and before the
+present, and the queue (a compute queue's work needs the present's wait to be after it). Then
+`shadow_hold=mask` is built with that state, as native stereo's `depth_state=` was measured.
+
+**Logs.** At each change: `game fg: shadow_hold=1|foot|0 (...)`, `game fg: overlay_hold=1|0
+(...)`. Every 10 s: `game fg: shadow hold 10 s: shadow_hold=...: made frames with his shadow's
+patch left L right R (S of them in the saddle, with the horse's); without it: ... by
+shadow_hold=0, ... in the saddle by shadow_hold=foot, ...` and `fg overlays 10 s: overlay_hold=1:
+made frames with the overlays held halfway left L right R, as the newer image has them N
+(overlay_hold=0), without the earlier image N; held / moved by the camera's turn only: highlights
+and markers a/b, sparks a/b, fire a/b, gadget meshes a/b; the game's world prompts moved on N made
+frames; the camera's turn on a made frame X px on average (most Y, N frames): what the overlays
+were off by before; pairs the headset missed: made frame later than halfway N, not held N`.
+
+`game_fg_selftest` covers the words, the riding capsule, the read with the camera's move turned
+out (moved only and turned only), MadeAt, Between, CameraShift, each overlay kind (held, moved,
+another thing, nothing), a whole view (another frustum not mixed) and Toward.
 
 ### The launcher
 
@@ -518,6 +891,8 @@ AMD FidelityFX SDK v1.1.4, MIT (https://github.com/GPUOpen-LibrariesAndSDKs/Fide
 0x30002-0x30007), `ffx-api/src/ffx_provider_framegeneration.cpp` (configure with no swapchain
 notify, the prepare's toggle, the dispatch), `samples/fsrapi` (the use without the callback). The
 game's calls: a read-only copy of the game's exe, addresses only. No other mod's code.
+AMD GPUOpen, FidelityFX frame interpolation (FSR 3.1 frame generation: game motion vectors plus
+optical flow): https://gpuopen.com/manuals/fidelityfx_sdk/techniques/frame-interpolation/
 
 ## FSR frame generation per eye (`fsr_framegen.txt`, 2026-12-14, 🧪 experimental, opt-in, not headset-tested)
 

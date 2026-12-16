@@ -15,11 +15,14 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
+#include "game/CutsceneSkipGame.h"
 #include "game/EquipmentGame.h"
 #include "game/GameSound.h"
 #include "game/Gear.h"
+#include "game/HeadwearGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/SamuraiCreator.h"
+#include "xr/HeadTracking.h"
 
 namespace tsv::creator {
 namespace {
@@ -42,7 +45,14 @@ bool g_savePending = false;  // g_mu
 std::string g_saveText, g_saveWhy;  // g_mu
 // creator.txt's preview, for the camera hook without g_mu.
 std::atomic<bool> g_previewEnabled{false};
-std::atomic<float> g_previewDistance{220.0f}, g_previewSide{40.0f};
+std::atomic<float> g_previewDistance{220.0f}, g_previewSide{40.0f}, g_previewOrbit{35.0f};
+// The VR menu's near stop (PreviewTime): stepped up to Mushin's 0.1 once, if the game's camera
+// did not pose at the near stop (the control thread's).
+bool g_timeStepped = false;
+float g_keepAsked = -1.0f;        // the last KeepPlayView asked (the control thread's)
+uint64_t g_pageShownSince = 0;    // the control thread's: the page seen shown since (0: not)
+std::atomic<uint64_t> g_cameraCall{0};  // PreviewView's last call (the camera posed in VR play)
+std::atomic<bool> g_flickReset{false};  // the page opened: a stick already pushed is not a step
 uint32_t g_reads = 0, g_writes = 0;  // the slot feed's counts handled
 bool g_feedSeen = false;
 
@@ -50,6 +60,10 @@ bool g_feedSeen = false;
 std::atomic<uint32_t> g_planVersion{1};
 std::vector<GroupWant> g_plan;  // g_mu
 std::atomic<uint32_t> g_sound{0};  // hero_outfit's forced value (0 the game's)
+std::atomic<int> g_archetype{-1};  // hero_legends_archetype's (-1 the game's), `sounds test` only
+// The options not on the hero's model (Click skips them), read once a model on the game's thread.
+std::mutex g_missingMu;
+Missing g_missingOptions;  // g_missingMu
 
 // What the page shows of the game's side.
 std::atomic<int> g_shown{0}, g_hidden{0}, g_missing{0};
@@ -66,6 +80,7 @@ std::string ReadAll(const std::wstring& path, bool* there) {
 void Replan() {
     g_plan = Plan(g_saved.current, g_config);
     g_sound.store(SoundValue(g_saved.current, g_config));
+    g_archetype.store(ArchetypeValue(g_saved.current, g_config));
     g_planVersion.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -180,6 +195,9 @@ ingamemenu::PageContent Content() {
     if (ingamemenu::CurrentAsk() == ingamemenu::Ask::Open) {
         Log("%s: page opened (%s)%s", kName, Describe(g_saved.current).c_str(),
             g_config.preview ? "; the view steps out of the body while it is shown" : "; preview off (creator.txt)");
+        // The quick fade of the steps out and back (Comfort.h SnapFade): its pipeline made now.
+        if (g_config.preview) xr::WantViewSnapFade();
+        g_flickReset.store(true, std::memory_order_relaxed);
     }
     return Page(g_saved.current, g_config, s);
 }
@@ -189,7 +207,12 @@ bool Row(const std::string& id, std::string* status) {
         std::lock_guard lock(g_mu);
         if (!g_config.on) return false;
         const Look before = g_saved.current;
-        if (!Click(id, &g_saved.current, status)) return false;
+        Missing missing;
+        {
+            std::lock_guard lockMissing(g_missingMu);
+            missing = g_missingOptions;
+        }
+        if (!Click(id, &g_saved.current, status, &missing)) return false;
         Log("%s: row \"%s\": %s (was %s)", kName, id.c_str(), Describe(g_saved.current).c_str(),
             Describe(before).c_str());
         Replan();
@@ -216,6 +239,8 @@ constexpr uint8_t kRemoveCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8
 // bit u16 at +0xC in the removed bits [pawn+0x4F0]; another model at [pawn+0x580] (not touched).
 constexpr uintptr_t kDefAt = 0x28, kGroups = 0x90, kGroupCount = 0x98, kGroupSize = 0x40, kOtherModel = 0x580,
                     kRemovedBits = 0x4F0, kGroupBit = 0xC;
+// The model's rig (AppearanceGame.cpp kSkeletonAt): [def+0x190] -> [+0x18], its joint count +0x18.
+constexpr uintptr_t kSkeletonAt = 0x190;
 constexpr int32_t kMostGroups = 8192;
 
 // No C++ objects in the SEH functions.
@@ -346,6 +371,76 @@ void GiveBack(const std::vector<Entry>& old, uintptr_t pawn) {
     if (back) Log("%s: %d group(s) given back as the game had them", kName, back);
 }
 
+// His model's binding and parts (DecapFragmentGame.cpp's layout, as for every person): the binding
+// [pawn+0x2E8] (its owner [+0x68] the pawn), its parts [+0x70] (0x20 bytes each, [part] the mesh,
+// the key at mesh +0x50 as the head hide reads it), their count [[+0x48]+8]; a group record's first
+// two u16 are its parts' range.
+constexpr uintptr_t kBindingAt = 0x2E8, kBindingOwner = 0x68, kBindingParts = 0x70, kBindingResource = 0x48,
+                    kPartSize = 0x20, kMeshKey = 0x50;
+constexpr int32_t kMostParts = 8192;
+uintptr_t g_keysPawn = 0, g_keysDef = 0;  // the model whose head keys were given to the head hide
+
+headwear::Part HeadHidePart(HideAs h) {
+    switch (h) {
+        case HideAs::Face: return headwear::Part::Face;
+        case HideAs::Hair: return headwear::Part::Hair;
+        case HideAs::Mask: return headwear::Part::Mask;
+        case HideAs::Helmet: return headwear::Part::Helmet;
+        default: return headwear::Part::None;
+    }
+}
+
+// The draw keys of every hair, beard, mask and head-piece group of his model (shown or not: the
+// keys do not change with the look), given to the view-only head hide, once per model. The owner
+// (2026-12-16): "The mask we add to the player needs to be included in camera culling for our
+// camera". The built-in table comes from the hero_*.xmesh files; these are what the model draws,
+// its GPU-simulated hair and ropes (DECAPITATION.md "Masked heads") among them.
+void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
+    if (pawn == g_keysPawn && def == g_keysDef) return;
+    g_keysPawn = pawn;
+    g_keysDef = def;
+    const uintptr_t binding = Get<uintptr_t>(pawn + kBindingAt, 0);
+    const uintptr_t parts = binding ? Get<uintptr_t>(binding + kBindingParts, 0) : 0;
+    const uintptr_t resource = binding ? Get<uintptr_t>(binding + kBindingResource, 0) : 0;
+    const int32_t partCount = resource ? Get<int32_t>(resource + 8, -1) : -1;
+    if (!binding || Get<uintptr_t>(binding + kBindingOwner, 0) != pawn || parts < 0x10000 || partCount <= 0 ||
+        partCount > kMostParts) {
+        Log("%s: head pieces' draw keys NOT read (his model's binding %llX, its owner not him or its parts not "
+            "read): the head hide keeps its built-in table only",
+            kName, static_cast<unsigned long long>(binding));
+        return;
+    }
+    std::vector<uint64_t> keys;
+    std::vector<headwear::Part> what;
+    int groups = 0, missing = 0;
+    for (int i = 0; i < kHeroMeshCount; ++i) {
+        const headwear::Part part = HeadHidePart(HeadHideOf(kHeroMeshes[i]));
+        if (part == headwear::Part::None) continue;
+        const intptr_t record = GroupOf(pawn, def, GroupHash(kHeroMeshes[i]));
+        if (record <= 0) {
+            ++missing;
+            continue;
+        }
+        uint16_t range[2] = {0, 0};
+        if (!Read(static_cast<uintptr_t>(record), range, sizeof(range))) continue;
+        ++groups;
+        for (int p = range[0]; p < range[1] && p < partCount; ++p) {
+            const uintptr_t mesh = Get<uintptr_t>(parts + static_cast<uintptr_t>(p) * kPartSize, 0);
+            const uint64_t key = mesh >= 0x10000 ? Get<uint64_t>(mesh + kMeshKey, 0) : 0;
+            if (!key) continue;
+            keys.push_back(key);
+            what.push_back(part);
+        }
+    }
+    const int unknown = headwear::SetWornKeys(keys.data(), what.data(), static_cast<int>(keys.size()));
+    Log("%s: head pieces' draw keys given to the head hide: %zu part(s) of %d hair, beard, mask and head-piece "
+        "group(s) of his model (%d not on it); %d of the keys NOT in its built-in table (hidden through the eyes "
+        "only from now)",
+        kName, keys.size(), groups, missing, unknown);
+}
+
+void PublishMissing(uintptr_t pawn, uintptr_t def);  // below, with the sounds
+
 void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     std::vector<GroupWant> plan;
     {
@@ -389,6 +484,8 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
         g_entries.push_back(e);
     }
     g_otherSaid = false;
+    PublishHeadKeys(pawn, def);
+    PublishMissing(pawn, def);
     if (samePawn) GiveBack(old, pawn);
     g_pawn = pawn;
     g_def = def;
@@ -396,20 +493,32 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     g_shown.store(shown);
     g_hidden.store(hidden);
     g_missing.store(missing);
-    Log("%s: the look on the hero %llX: %d group(s) to show, %d to hide, %d of the plan not on this model%s%s", kName,
-        static_cast<unsigned long long>(pawn), shown, hidden, missing, missed.empty() ? "" : "; shown ones missing: ",
-        missed.c_str());
+    // The look changes only the model's groups: its rig, which the VR body (IK, legs, head hide)
+    // works on, is the same. Said with each new look, so a headset test can see it.
+    const uintptr_t skeleton = Get<uintptr_t>(def + kSkeletonAt, 0);
+    const uintptr_t rig = skeleton ? Get<uintptr_t>(skeleton + 0x18, 0) : 0;
+    const int joints = rig ? Get<int32_t>(rig + 0x18, -1) : -1;
+    Log("%s: the look on the hero %llX: %d group(s) to show, %d to hide, %d of the plan not on this model%s%s; his rig "
+        "%d joints (%s)",
+        kName, static_cast<unsigned long long>(pawn), shown, hidden, missing, missed.empty() ? "" : "; shown ones missing: ",
+        missed.c_str(), joints, RigVerdict(joints));
 }
+
+uint64_t g_soundObject = 0;  // the game's thread: the object the last apply went to
 
 void ApplySound() {
     if (!g_soundHooked.load(std::memory_order_relaxed)) return;
     const uint32_t want = g_sound.load(std::memory_order_relaxed);
+    const int archetype = g_archetype.load(std::memory_order_relaxed);
     uint64_t object = 0;
     uint32_t game = 0;
     const bool seen = gamesound::LastSwitch(&object, &game);
     const uint32_t key = want ^ (seen ? 0x80000000u : 0u);
-    if (key == g_soundApplied) return;
+    // Again when the game moved the switch to another sound object of the hero's (bout 354: 1735,
+    // then 1775): the switch follows by the hook, the RTPC only from here.
+    if (key == g_soundApplied && object == g_soundObject) return;
     g_soundApplied = key;
+    g_soundObject = object;
     gamesound::ForceSwitch(kHeroOutfit, want);
     static bool everForced = false;  // the game's own, never changed: nothing to say or set back
     if (!want && !everForced) return;
@@ -422,9 +531,137 @@ void ApplySound() {
     }
     const uint32_t now = want ? want : game;
     const bool ok = gamesound::SetSwitchNow(kHeroOutfit, now, object);
-    Log("%s: class sounds: hero_outfit 0x%08X on the hero's sound object %llu (%s)%s", kName, now,
-        static_cast<unsigned long long>(object), want ? "forced on every set of the game's" : "the game's own again",
-        ok ? "" : ": Wwise's SetSwitch did NOT take it");
+    // The class's archetype RTPC with it, as a Legends session sends both; the game's own default
+    // again with the game's own switch.
+    const bool rtpc = archetype >= 0 ? gamesound::SetRtpcNow(kLegendsArchetype, static_cast<float>(archetype), object)
+                                     : gamesound::ResetRtpcNow(kLegendsArchetype, object);
+    Log("%s: class sounds (sounds test): hero_outfit 0x%08X on the hero's sound object %llu (%s)%s; "
+        "hero_legends_archetype %s%s",
+        kName, now, static_cast<unsigned long long>(object),
+        want ? "forced on every set of the game's" : "the game's own again", ok ? "" : ": SetSwitch NOT reached",
+        archetype >= 0 ? std::to_string(archetype).c_str() : "the default again", rtpc ? "" : " (NOT reached)");
+}
+
+// The rows' options none of whose meshes is a group of this model (Click skips them), once a model.
+void PublishMissing(uintptr_t pawn, uintptr_t def) {
+    static uintptr_t s_pawn = 0, s_def = 0;
+    if (pawn == s_pawn && def == s_def) return;
+    s_pawn = pawn;
+    s_def = def;
+    Config c;
+    {
+        std::lock_guard lock(g_mu);
+        c = g_config;
+    }
+    Missing m;
+    std::string names;
+    int count = 0;
+    for (const creator::Row r : {creator::Row::Hair, creator::Row::Look, creator::Row::Mask}) {
+        const Options o = OptionsOf(r);
+        for (int i = 1; i < o.count && i < 64; ++i) {
+            const std::vector<std::string> meshes = detail::Words(MeshesOf(r, i, c));
+            if (meshes.empty()) continue;  // shows nothing of its own (a "none"): never skipped
+            bool any = false;
+            for (const std::string& mesh : meshes) any = any || GroupOf(pawn, def, GroupHash(mesh)) > 0;
+            if (any) continue;
+            m.bits[static_cast<int>(r)] |= 1ull << i;
+            ++count;
+            if (names.size() < 200) names += std::string(names.empty() ? "" : ", ") + RowKey(r) + " " + o.list[i].key;
+        }
+    }
+    {
+        std::lock_guard lock(g_missingMu);
+        g_missingOptions = m;
+    }
+    Log("%s: %d option(s) not on the hero's model, skipped by their rows%s%s", kName, count, count ? ": " : "",
+        names.c_str());
+}
+
+// --- Each shown piece, a second after a look is put on (the owner, 2026-12-16 11:00: "We need that
+// same GPU simulation on the armors that disappear") -------------------------------------------------
+// [static, v1053.9.1110.1020] Showing a group is already the game's own path to its simulation:
+// AddGroup's worker (+0x5875A0) calls the binding's refresh +0x9D8C40, which, for a binding with
+// simulated parts ([binding+0x3A] bit 0x10), calls +0x9D7070: the two particle buffers ([rec+0x18],
+// [rec+0x20], +0x57A570) for every skin record a shown part uses. The CPU workers size the palette
+// each frame (+0x5793B0 from +0x59F936 / +0x59FAA5), giving each such record its rows after the
+// skeleton's ([rec+0x9C]), and +0x57D2A0 builds its GPU job each frame. So nothing more is called
+// here: this line says, per piece, whether that happened, so a piece that does not draw is named
+// with its reason (removed again, no mesh, a simulated record with no buffers or no rows).
+constexpr uintptr_t kBindingRecords = 0x78, kRecordSize = 0xD0, kRecordRows = 0x10, kRecordSim = 0x18,
+                    kRecordStart = 0x9C, kGroupChildren = 0x38, kBindingFlags = 0x3A;
+constexpr uint64_t kCheckAfterMs = 1000;
+uint64_t g_checkAt = 0;  // the game's thread: when the next per-piece line is due (0 none)
+
+void CheckPieces(uintptr_t pawn) {
+    const uintptr_t binding = Get<uintptr_t>(pawn + kBindingAt, 0);
+    const uintptr_t parts = binding ? Get<uintptr_t>(binding + kBindingParts, 0) : 0;
+    const uintptr_t records = binding ? Get<uintptr_t>(binding + kBindingRecords, 0) : 0;
+    const uintptr_t resource = binding ? Get<uintptr_t>(binding + kBindingResource, 0) : 0;
+    const int32_t partCount = resource ? Get<int32_t>(resource + 8, -1) : -1;
+    if (!binding || Get<uintptr_t>(binding + kBindingOwner, 0) != pawn || parts < 0x10000 || records < 0x10000 ||
+        partCount <= 0 || partCount > kMostParts) {
+        Log("%s: pieces: his model's parts not read (binding %llX): no per-piece line", kName,
+            static_cast<unsigned long long>(binding));
+        return;
+    }
+    const bool simModel = (Get<uint8_t>(binding + kBindingFlags, 0) & 0x10) != 0;
+    std::string each;
+    int groups = 0, drawn = 0, doubtful = 0;
+    for (const Entry& e : g_entries) {
+        if (e.want.want != Want::Show || !e.record) continue;
+        ++groups;
+        uint16_t range[2] = {0, 0};
+        Read(e.record, range, sizeof(range));
+        const int32_t children = Get<int32_t>(e.record + kGroupChildren, 0);
+        const int removed = Removed(pawn, e.record);
+        int count = 0, noMesh = 0, sim = 0, noBuffers = 0, noRows = 0;
+        for (int p = range[0]; p < range[1] && p < partCount; ++p) {
+            ++count;
+            const uintptr_t entry = parts + static_cast<uintptr_t>(p) * kPartSize;
+            if (Get<uintptr_t>(entry, 0) < 0x10000) {
+                ++noMesh;
+                continue;
+            }
+            const int16_t rec = Get<int16_t>(entry + 0x16, -1);
+            if (rec < 0) continue;
+            const uintptr_t r = records + static_cast<uintptr_t>(rec) * kRecordSize;
+            const uintptr_t rowsAt = Get<uintptr_t>(r + kRecordRows, 0);
+            const int32_t rows = rowsAt ? Get<int32_t>(rowsAt, 0) : 0;
+            const uintptr_t buffers = Get<uintptr_t>(r + kRecordSim, 0);
+            const int32_t start = Get<int32_t>(r + kRecordStart, -1);
+            // A simulated record: buffers made for it (shown), or its rows past the skeleton's.
+            if (buffers) {
+                ++sim;
+                if (start < 0 || rows <= 0) ++noRows;
+            } else if (simModel && rows > 0 && start < 0) {
+                ++noBuffers;
+            }
+        }
+        const bool ok = removed == 0 && count > noMesh && noRows == 0;
+        if (ok) ++drawn; else ++doubtful;
+        if (each.size() < 1500) {
+            char line[200];
+            std::snprintf(line, sizeof(line), "%s%s %s, %d part(s)%s, %d simulated%s%s%s", each.empty() ? "" : "; ",
+                          e.want.mesh.c_str(), removed == 1 ? "REMOVED again" : removed == 0 ? "shown" : "not read",
+                          count, noMesh ? " (some with no mesh)" : "", sim,
+                          noRows ? " (NO palette rows for some)" : "",
+                          noBuffers ? " (records with no particle buffers)" : "",
+                          children > 0 ? ", with attached things" : "");
+            each += line;
+        }
+    }
+    std::string body;
+    for (int i = 0; i < kHeroMeshCount; ++i) {
+        if (PartOf(kHeroMeshes[i]) != creator::Part::Body) continue;
+        const intptr_t record = GroupOf(pawn, Get<uintptr_t>(pawn + kDefAt, 0), GroupHash(kHeroMeshes[i]));
+        if (record <= 0) continue;
+        const int removed = Removed(pawn, static_cast<uintptr_t>(record));
+        if (removed == 1) body += std::string(body.empty() ? "" : ", ") + (kHeroMeshes[i] + 5);  // past "hero_"
+    }
+    Log("%s: pieces of the look (%s model): %d shown group(s), %d drawn as far as read, %d NOT: %s; the body's groups "
+        "removed under it: %s",
+        kName, simModel ? "a simulating" : "a plain", groups, drawn, doubtful, each.empty() ? "none" : each.c_str(),
+        body.empty() ? "none" : body.c_str());
 }
 
 void OnImageGame(uintptr_t pawn, uint64_t now) {
@@ -434,7 +671,14 @@ void OnImageGame(uintptr_t pawn, uint64_t now) {
     const uintptr_t def = Get<uintptr_t>(pawn + kDefAt, 0);
     if (!def) return;
     const uint32_t version = g_planVersion.load(std::memory_order_relaxed);
-    if (pawn != g_pawn || def != g_def || version != g_version) Resolve(pawn, def, version);
+    if (pawn != g_pawn || def != g_def || version != g_version) {
+        Resolve(pawn, def, version);
+        g_checkAt = now + kCheckAfterMs;
+    }
+    if (g_checkAt && now >= g_checkAt) {
+        g_checkAt = 0;
+        CheckPieces(pawn);
+    }
     for (Entry& e : g_entries) {
         const bool wasTouched = e.touched;
         bool changed = false;
@@ -459,14 +703,53 @@ uintptr_t g_previewJin = 0;
 uint64_t g_previewLast = 0;   // the last image it moved
 bool g_previewHeld = false;
 uint64_t g_previewSince = 0;
+float g_orbit = 35.0f;        // the camera hook's: where the view stands round the body now
+Flick g_flick;                // the camera hook's: the sideways push that walks it round
+int g_steps = 0;              // walks round this preview (the log)
 
 void EndPreview(const char* why, uint64_t now) {
     if (!g_previewHeld) return;
     g_previewHeld = false;
     g_previewOn.store(false);
     g_previewTick.store(0);
-    Log("%s: preview ENDED after %.1f s (%s): the view is back in the body", kName,
-        static_cast<double>(now - g_previewSince) / 1000.0, why);
+    xr::NoteViewSnap();  // the quick fade hides the step back into the body
+    Log("%s: preview ENDED after %.1f s (%s): the view is back in the body (the quick fade), the head hidden "
+        "again through the eyes; walked round %d time(s)",
+        kName, static_cast<double>(now - g_previewSince) / 1000.0, why, g_steps);
+}
+
+// The control thread (ReadSwitch, every half second): the VR menu's near stop for the page, and
+// its one step up when the game's camera did not pose at it.
+void KeepTime(uint64_t now) {
+    Config c;
+    {
+        std::lock_guard lock(g_mu);
+        c = g_config;
+    }
+    const bool shown = ingamemenu::PageShown(kPageName);
+    if (!shown) {
+        g_pageShownSince = 0;
+    } else if (!g_pageShownSince) {
+        g_pageShownSince = now;
+    }
+    float keep = PreviewTime(c, g_timeStepped);
+    // Only while the slot already holds the near stop asked (so the menu's pause is on and put)
+    // and no cutscene has the camera: then a camera that does not pose is waiting for more time.
+    const uint64_t call = g_cameraCall.load(std::memory_order_relaxed);
+    const uint64_t sinceCall = call && now >= call ? now - call : UINT64_MAX;
+    if (shown && keep > 0.0f && std::fabs(clockslot::FocusScale() - keep) < 1.0e-4f && !clockslot::CutsceneNow(now) &&
+        StepUp(c, g_timeStepped, now - g_pageShownSince, sinceCall)) {
+        g_timeStepped = true;
+        keep = PreviewTime(c, true);
+        Log("%s: the game did not pose its camera in %.1f s at the VR menu's x%.3f: x%.2f (Mushin's, known to keep "
+            "it posing) while the page is shown, from now on this start (creator.txt preview_time)",
+            kName, static_cast<double>(now - g_pageShownSince) / 1000.0, c.timeScale, keep);
+        g_pageShownSince = now;
+    }
+    if (keep != g_keepAsked) {
+        g_keepAsked = keep;
+        ingamemenu::KeepPlayView(kPageName, keep);
+    }
 }
 
 // creator.txt (the control thread): the config, the page, the save, the slots, the sound hook.
@@ -482,25 +765,34 @@ void ReadSwitch(const std::wstring& dir) {
             g_read = true;
             g_configText = key;
             g_config = ParseConfig(text, present);
-            Log("%s: creator.txt %s: %s; preview %s (%.0f cm out, the body %.0f deg %s of the view); class "
-                "sounds %s; %zu mesh set(s) from the file%s",
+            Log("%s: creator.txt %s: %s; preview %s (%.0f cm out, %.0f deg round from the front, the body %.0f "
+                "deg %s of the view; the VR menu's pause x%.3f while the page is shown); class sounds %s; %zu mesh "
+                "set(s) from the file%s",
                 kName, present ? "read" : "not there (the defaults)", g_config.on ? "ON" : "off",
-                g_config.preview ? "on" : "off", g_config.distanceCm, std::fabs(g_config.sideDeg),
-                g_config.sideDeg >= 0.0f ? "left" : "right", g_config.sounds ? "on" : "off", g_config.sets.size(),
-                g_config.unknown ? "; some lines not understood" : "");
+                g_config.preview ? "on" : "off", g_config.distanceCm, g_config.orbitDeg, std::fabs(g_config.sideDeg),
+                g_config.sideDeg >= 0.0f ? "left" : "right", g_config.timeScale,
+                !g_config.sounds ? "off" : g_config.soundsTest ? "test (the row live)" : "greyed (soon)",
+                g_config.sets.size(), g_config.unknown ? "; some lines not understood" : "");
             LoadLocked();
             Replan();
+            if (g_config.on && g_config.sounds && !g_config.soundsTest) {
+                Log("%s: class sounds: the row greyed, \"Sounds: soon\" (%s); creator.txt `sounds test` makes it "
+                    "live for a headset try",
+                    kName, kSoundsWhy);
+            }
         }
         if (g_config.on && !g_pageAdded) {
             g_pageAdded = true;
             ingamemenu::AddPage(kPageName, Content, Row, 500);
         }
-        hook = g_config.on && g_config.sounds && !g_soundHooked.load();
+        hook = g_config.on && g_config.sounds && g_config.soundsTest && !g_soundHooked.load();
         if (g_config.on) FollowSlotsLocked();
         g_previewEnabled.store(g_config.on && g_config.preview);
         g_previewDistance.store(g_config.distanceCm);
         g_previewSide.store(g_config.sideDeg);
+        g_previewOrbit.store(g_config.orbitDeg);
     }
+    KeepTime(GetTickCount64());
     FlushSave();
     if (hook) {
         // Watch hero_outfit from now on (the hero's sound object is learned at the game's next
@@ -528,6 +820,7 @@ TableRowFeature g_tableRow;
 
 bool PreviewView(uintptr_t jin, const float root[3], float front, const float centre[16], float pose[16],
                  uint64_t now) {
+    g_cameraCall.store(now, std::memory_order_relaxed);
     const bool enabled = g_previewEnabled.load(std::memory_order_relaxed);
     const float distance = g_previewDistance.load(std::memory_order_relaxed);
     const float side = g_previewSide.load(std::memory_order_relaxed);
@@ -543,22 +836,42 @@ bool PreviewView(uintptr_t jin, const float root[3], float front, const float ce
         EndPreview("the hero is not known", now);
         return false;
     }
-    if (!g_previewHeld || jin != g_previewJin) {
+    if (g_flickReset.exchange(false, std::memory_order_relaxed)) g_flick.Reset();
+    float stickX = 0.0f, stickY = 0.0f;
+    const int step = ingamemenu::Stick(&stickX, &stickY) ? g_flick.Update(stickX, stickY) : 0;
+    const bool fresh = !g_previewHeld || jin != g_previewJin;
+    if (fresh || step != 0) {
+        const float orbit = fresh ? g_previewOrbit.load(std::memory_order_relaxed) : OrbitAfter(g_orbit, step);
         Preview p;
-        if (!Latch(centre, root, front, distance, side, &p)) {
+        if (!Latch(centre, root, front, distance, side, orbit, &p)) {
             EndPreview("the hero's place or facing could not be read", now);
             return false;
         }
+        // A walk round latches again from the head as it is now (`centre`, before the preview's
+        // move): the body is `side` left of where the player looks at that moment.
         g_preview = p;
-        g_previewJin = jin;
-        g_previewHeld = true;
-        g_previewSince = now;
-        g_previewOn.store(true);
-        Log("%s: preview ON: the view %.0f cm in front of the hero, the body %.0f deg %s of where you look "
-            "(turned %.0f deg); the head shown, nothing of the first-person body edits",
-            kName, distance, std::fabs(side), side >= 0.0f ? "left" : "right", g_preview.turn * 57.2957795f);
+        g_orbit = orbit;
+        xr::NoteViewSnap();  // the quick fade: dark before the new place reaches the headset
+        if (fresh) {
+            g_previewJin = jin;
+            g_previewHeld = true;
+            g_previewSince = now;
+            g_steps = 0;
+            g_previewOn.store(true);
+            Log("%s: preview ON (the quick fade): the view %.0f cm from the hero, %.0f deg round from the hero's "
+                "front (%s), at the eyes' own height, the body %.0f deg %s of where you look (turned %.0f deg); the head, "
+                "mask and helmet shown, nothing of the first-person body edits (the game's own pose); a stick "
+                "pushed sideways walks round %.0f deg",
+                kName, distance, std::fabs(orbit), orbit > 0.5f ? "its left" : orbit < -0.5f ? "its right" : "in front",
+                std::fabs(side), side >= 0.0f ? "left" : "right", g_preview.turn * 57.2957795f, kOrbitStepDeg);
+        } else {
+            ++g_steps;
+            Log("%s: preview: walked round to the %s (the quick fade): now %.0f deg round from the hero's front",
+                kName, step > 0 ? "right" : "left", orbit);
+        }
     }
     ApplyPreview(g_preview, pose);
+    headwear::LeaveFirstPerson();  // his head drawn in the view at once (not 150 ms later)
     g_previewLast = now;
     g_previewTick.store(now);
     return true;

@@ -627,3 +627,220 @@ At most 8 heads fly or lie about; a ninth hides the oldest's.
   hidden on his body instead (`clean`)`, then `dismember: HEAD of X hidden after all`.
 - `head_fly clean` turns it off (the head hidden, the stump shown), and `head_fly puppet` gives the old
   flight.
+
+## Masked heads (2026-12-16, fix/decap-masked-heads)
+
+The owner (headset, 2026-12-16 ~08:45): "When I dismember enemies I don't see their head pops, and it looks
+like when they're wearing a mask it stops it from working. ... when they have a mask, we trace that model ID
+and put it on the beheaded model so that it's consistent."
+
+**The evidence** (tsushimavr.log, session from 08:28). There were four head cuts, all of masked Oni. Each one's
+mask came from our AddGroup (`oni: masks: ... the Oni mask mongols_..._oni_mask_0N on`), none had attached things,
+and each hid part of the head:
+
+| Enemy | Mask (its groups) | The cut's line |
+|---|---|---|
+| 5C3F8AB7000 OniBerserker | mongols_melee_oni_mask_02 (mask, hair, rope) | `2 of 4 head group(s) fly ..., 2 hidden (0 with attached things, 2 with a part that cannot fly: its skin record lies past his joints)` |
+| 5C3F9939000 OniArcher | mongols_ranged_oni_mask_01 (mask, hair) | `1 of 3 head group(s) fly ..., 2 hidden (... 2 with a part that cannot fly ...)` |
+| 5C3F992F000 OniShieldman | mongols_melee_oni_mask_01 (mask, hair) | `2 of 3 head group(s) fly ..., 1 hidden (...)` |
+| 5C3F9948000 OniBrute | mongols_heavy_oni_mask (mask, hair) | `2 of 3 head group(s) fly ..., 1 hidden (...)` |
+
+The heads did fly (`the flying head is drawn from its own palette (... 52 parts drawn, 0 refused)`, then
+`head lands`, `head rests`), but they flew without their masks. The masks were not lost by the trace: they are
+model groups whose hashes are in HeadGroups.h, so each one was found as one of the head's groups. They were
+refused because of how they are skinned.
+
+**Why** [static, v1053.9.1110.1020, read 2026-12-16]:
+- `+0x5793B0`, the palette's size, gives every skin record with `[rec+0x18]` set a section of its own *after*
+  his skeleton's rows (the u16 at `[binding+0x90]`). The section starts at `[rec+0x9C]` and has `[[rec+0x10]]` rows.
+- `[rec+0x18]` and `[rec+0x20]` are two GPU buffers of `[[rec+0x10]]` float3s, made by `+0x57A570` for every
+  record that a *shown* part uses and dropped for the rest (`+0x9D7070`, which the group workers call). These are
+  a particle simulation's positions, now and before.
+- `+0x57D2A0` builds each record's simulation job every frame. It sets the time step, the damping and the gravity
+  from the record's data (`[rec+0x10]+0x20..+0x28`), the camera it last ran for (`+0x50`/`+0x60`), and the palette
+  section it writes: `[job+0x100]` = the start of its record (`[rec+8]+0xC`).
+- Neither CPU worker (`+0x59EC90`, `+0x59F050`) writes past his joints. They fill and upload his skeleton's L
+  rows, and the simulated rows are written on the GPU.
+
+So the Oni masks, their hair and ropes, the heavy's hair and any hanging helmet cloth are gear that the game
+**simulates**. The head's copy holds his skeleton's rows, moved by the flight, and it cannot carry rows that the
+GPU writes. Each such part was therefore hidden with the cut, and the head flew bare.
+
+**The fix (`head_gear rigid`, the default).** The simulated gear flies rigid on the skull:
+- The gear's vertices are in his model's bind space. A vertex weighted to several particles needs one common space,
+  and the mask sits on the head as authored. So the skull's own skinning row draws the gear where it sits on the
+  skull in his bind pose. That row is his skeleton's, kept at the cut and moved by the flight.
+- The palette gets G more rows after the head's copy, at [B + L, B + L + G). G is the most rows of any piece of gear
+  that flies, and each of those rows is the skull's moved row. A gear part's draw takes start B + L. Its local
+  particle indices are all in [0, G), and since every row is the same, the mesh moves as one with the skull.
+- The gear keeps its authored shape on the flying head. It does not swing. It is drawn nowhere on his body, because
+  each of its draws is the head's.
+- A check at the first copy: the skull's kept row, applied to the skull's bind place (from its inverse bind,
+  `[[[person+0x2F8]+0x660]+0xA8] + skull * 0x30`, local = M x + t as the worker reads it), must land within 15 cm
+  of where the game has his skull. If it does not, or if a draw of the gear has no palette of his, those groups
+  are hidden on his body after all by dismember's group hide. The rest of the head still flies.
+- `head_gear hide` (dismember.txt) gives the old look: that gear is hidden with the cut.
+
+**What is traced.** It is every shown head, hair and gear group by its id: the group's hash, the game's name hash
+of `<mesh>_grp`. HeadGroups.h covers the head, hair, brows, beards, helmets, hats and masks of every enemy kind,
+and it includes the Oni mask sets. The masks and helmets that the game's own flavors show are groups like these.
+A group with attached things (children: a hat hung on a joint) is still hidden. Today none of the masks had any.
+The game's DISMEMBER moves up to 8 such things onto its own head piece, but we spawn no piece.
+
+**Logs** (one line per cut, then one when the gear is settled):
+- `decap: X the head's groups at the cut (N shown, by name): #i the Oni mask mongols_melee_oni_mask_02_mask
+  B664888F370610FE, 3 part(s): FLIES (0 on his skeleton's rows, 3 the game simulates: rigid on the skull, R
+  row(s)); #j HEAD ...: FLIES (...)`;
+- in the HEAD off line: `... fly (P part(s) ..., L joints; G of them with gear the game simulates (... part(s)
+  rigid on the skull, R row(s); the skull's bind place read)) ...`;
+- `decap: X the head's simulated gear (masks, their hair and ropes) drawn RIGID on the flying skull: G group(s), R
+  row(s), N part draws so far; the skull's row checked D cm from his skull (at most 15)`;
+- when it cannot: `decap: X the head's simulated gear NOT drawn rigid on the flying skull: ...`, then
+  `dismember: the head gear of X hidden after all (...): hid H of G group(s); the rest of the head flies`;
+- `head lands` / `head rests` count the gear's draws too (`N of its simulated gear`).
+
+**Not known until the headset run:** whether the gear draws use his palette (otherwise it is hidden after all,
+which the log says); how well the bind-pose mask fits a face that the animation had moved at the cut; and how the
+motion vectors look on the first frame.
+
+
+## Bout 355: the head never left the body in the main view (2026-12-16 10:19)
+
+The owner: "Dismembering broken. Unmasked enemies' hair mangles the neck mesh up, and no head shown as
+dismembered, nor stump." At 08:45 the same morning, before the gear fix, the owner had already said "I don't
+see their head pops". The log showed every one of the 8 cuts as a success: `the flying head is drawn from its
+own palette`, then thousands of parts drawn, `lands` and `rests`. The unmasked Mongols' hair group
+`6E56E2EEF35DAC22` (28 parts: 10 on his skeleton's rows and 18 simulated, 39 rows) was `drawn RIGID`. The
+recording (bout355_part1.mp4, about 141 to 143 s) showed the head still on the shoulders, with the hair as a
+stiff, spiky sheet at the neck.
+
+**Two causes** [static, v1053.9.1110.1020]:
+1. **The draws came before the copy.** `+0x59F880` sizes and allocates his palette, adds him to the bone job's
+   list and returns. The draw lists then record his draws through the binder `+0xAAD940` straight away, while
+   the bone job (`+0x59EC90`/`+0x59F050`, the fill) runs on a worker. The binder only records a start index,
+   and the GPU reads the rows later. The draw hook redirected a draw only when this frame's rows were already
+   the ones the copy had gone into (`rows == written`). The main view's draws are recorded first, so they were
+   never moved: the head stayed on the body and covered the stump, and only later passes (shadows) flew. The
+   counters counted those later passes.
+2. **The upload covered rows the GPU writes.** `+0x5063C0(rows, bytes, buffer, offset)` copies CPU rows into
+   the palette's GPU buffer: it stages them now and queues the copy. The fill had raised the game's upload from
+   his L rows to B + L + G. That also copied [L, B), the simulated records' sections, from CPU ring rows that
+   nothing writes, so stale memory landed over the simulation's output. Every simulated piece still shown on a
+   flying-head body was drawn from garbage. That is the unmasked Mongols' hair at the neck. Before the gear fix
+   the hair group was hidden, so the same garbage went unseen.
+
+**The fix:**
+- A draw now takes the copy whenever his palette was made bigger for this frame. `Decap.h DrawTakesCopy`
+  checks that `[binding+0x18]` is the frame the size hook saw. The fill writes those rows before the GPU reads
+  them, in every such frame. When the head cannot be moved in a frame, the fill writes the game's own rows
+  there instead. That puts the head where his body has it, so a redirected draw never reads rows that nobody
+  wrote.
+- The game's upload is left as it is ([0, L)). The head's rows, [B, B + L + G), go up on their own through the
+  same `+0x5063C0` at offset B (`Decap.h CopyUpload`). They never touch [L, B), and they stay inside the
+  buffer's rows (`[buffer+0x38]`) times its stride (`[buffer+0x3C]`).
+- The upload function is found as the call that follows both fill hooks (`UploadTarget`: the first worker's
+  hook + 9, the second's hook + 24). If either is missing or they disagree, nothing is hooked: `clean`.
+
+**Logs:**
+- The start line names the upload: `... the head's rows go up by the game's upload +0x5063C0 on their own, the
+  simulated sections untouched`.
+- The work line counts the draws that the old test refused: `N parts drawn, E of them recorded before their
+  frame's copy (the main view's)`.
+- `head rests` adds those, plus the copies that kept the game's own rows.
+
+**Selftest:** `decap_selftest` "355" reproduces this session: the 650-joint rig, the hair's 39 simulated rows
+and a draw recorded before the frame's copy.
+
+
+## Bouts 356 and 357: the main view's skinning job, and a cut hidden at once (2026-12-16 11:18 and 11:31)
+
+The owner (11:31): "Arm works. Heads NOT cutting off when they just were, and the hair bug is back." Then, at
+11:55, about the README GIF (bout 356, 11:20:57): "That GIF shows we need to fix the flying head. I think it
+either flew off or didn't fly at all?"
+
+**What the logs say.**
+- **The GIF's cut was never a flight.** At 11:20:57.103, the take's own millisecond, the log reads `decap:
+  26B83458000 the flying head NOT drawn from its own palette: his palette was not made in 500 ms (0 sized, 0
+  copies ...)`, then `HEAD of 26B83458000 hidden after all`. The camera update reads its clock before the cut
+  is taken in the same update, so the unsigned `now - take` wrapped and was huge. The head was hidden on the
+  spot (`clean`). The GIF shows exactly that: the cut and no head.
+- **The other cuts.** Every one was "drawn from its own palette", yet the head stayed on his body in the view.
+  Throughout the 11:31 session, `0 of them recorded before their frame's copy`. So the draw-ordering cause
+  named for bout 355 did not happen. The draws the binder moved were real, but they were not the main view's.
+
+**Why the main view kept the head.** [static, v1053.9.1110.1020]
+- The main view's skinned meshes are skinned on the GPU by a job before they are drawn (`+0x778B70`, one item
+  per part, `[item+0x10]` the binding, `[item+0x18]` the part).
+- That job asks `+0x9D8770`, the binder's own lookup, for each part's start at `+0x778CD0`, then keeps it
+  (`mov r14d, eax`).
+- The flying head only hooked the binder (`+0xAADA10`), which serves the other passes. The main view therefore
+  skinned his head from his body's rows. The head stayed on his shoulders and covered the stump, and only the
+  shadows flew. The 08:33 masked Oni were the same: their masks and hair were hidden, but the faces stayed.
+
+**The fixes:**
+- A fifth hook (`kPreSkinSite`, `+0x778CD5`) gives the skinning job the same start as the binder: start + B
+  for his head and B + L for rigid gear, in a frame whose palette was made bigger (`Redirect`, shared by both).
+- The 500 ms checks use `Elapsed(now, since)`, which is 0 when the clock was read before the take.
+- If the skinning job skins him but has moved none of his head's parts 500 ms after the first copy, the head is
+  hidden with the stump shown (`MainViewMissed`). It is never left drawn on his body.
+- **`head_gear hide` is the default again.** Drawn rigid, the simulated hair was mangled ("the hair bug is
+  back"). That gear is now hidden with the cut, and the rest of the head flies. `head_gear rigid` remains as an
+  A/B.
+
+**Logs.** `decap: X the flying head is drawn from its own palette (N sized, N copies; THE MAIN VIEW M part
+draw(s) from the copy (its skinning job, C call(s) for him), the other passes P ...)`. When M is 0 and C > 0
+after 500 ms: `the main view's skinning job drew none of his head's parts from the copy in 500 ms`, then `HEAD of
+X hidden after all`. `head lands` and `head rests` give the main view's draws as well.
+
+**Selftest:** `decap_selftest` "357" covers the clock read before the take, the main-view judgement, the hair
+hidden by default, and the job's bytes on the pinned exe.
+
+
+## Bout 359: the skinning job never saw them; the main view told apart by the draw sites (2026-12-16 12:48)
+
+The owner: "Still on body." Every one of the 6 cuts logged `THE MAIN VIEW 0 part draw(s) from the copy (its
+skinning job, 0 call(s) for him), the other passes 50-82`.
+- The job `+0x778B70` never handled these men (C = 0). So the bout 357 rule (`MainViewMissed` only when the job
+  had seen him) never tripped, and the head stayed on the shoulders.
+- The binder's draws were moved, yet the view kept the head on the body.
+- What the log cannot say: which of the binder's draws are the main view's, and whether the main view's draws
+  of his head reach the binder through his render model (`[person+0x2E8]`) at all.
+
+**The pass of each binder call.** Headwear's two skinned draw sites (A `+0x647341`, B `+0xAAFC74`, the loops
+that call the binder for each record) already tell the main view from the shadows, by the draw list's camera
+against the main camera. While a head flies (`headwear::WatchDraws`), each site notes the record's binding, its
+part and its pass on its own thread, and the binder (called right after for that record) reads them
+(`headwear::SitePass`). Per cut, the log now gives:
+- the main view's draws of his head that took the copy;
+- the main view's draws of his head left on his rows (the frame not made bigger, or a part past his joints);
+- the main view's draws of **another model of his** (a binding whose owner is him but is not `[person+0x2E8]`).
+  Those are never moved, and would be the main view's real path if that count is above 0;
+- the shadows, other cameras, and draws whose pass could not be told;
+- the skinning job's moves and calls.
+
+**Never on his shoulders.** If none of his head's main-view draws took the copy 300 ms after the first copy, the
+head is hidden on his body and the stump shown (`clean`). This holds whoever skins him, and also when the passes
+cannot be told apart (`MainViewMissed(mainMoved, ms, 300)`):
+`decap: X the flying head NOT drawn from its own palette: the main view drew none of his head's parts from the
+copy in 300 ms (THE MAIN VIEW 0 ..., N of another model of his; shadows S ...)`, then `HEAD of X hidden after all`.
+When it works: `decap: X the flying head is drawn from its own palette IN THE MAIN VIEW (...)`.
+
+
+**The census (2026-12-16 14:40).** The 13:27, 13:38 and 13:54 sessions ran eae62d411 but had no neck cut, so
+the cause is still open. The next cut settles it with one line, 300 ms after the first copy:
+`decap: X THE MAIN VIEW'S CENSUS (300 ms after the first copy): at the draw sites, H record(s) of his flying
+model's head, B of its other parts, O of another model of his (n binding(s) ..., mesh keys ...); his head's binder
+calls via site A a, site B b, other c; the main view moved M, kept K: <cause>`.
+
+The cause (`Decap.h CauseOf`) is one of:
+- **flies**: the main view drew the copy.
+- **kept on his rows**: his head's main-view records reached the sites, but the binder left them on his rows.
+  The fix is a frame or refusal gap in `Redirect`.
+- **another model of his**: the main view draws him through a binding that is not `[person+0x2E8]`. The fix is
+  to build the copy for that binding; its id and mesh keys are in the line.
+- **head drawn elsewhere**: the main view draws his body at the sites but no part of his head. The head is drawn
+  by another path.
+- **not seen**: no main-view record of him, because he was out of view or the sites were not watched.
+
+Headwear's sites A/B feed the census (`decap::fragment::NoteSiteRecord`) while a head flies. The binder's
+caller is read from its frame (`[rbp+0x98]`: site A returns to `+0x6473E8`, site B to `+0xAAFD37`).

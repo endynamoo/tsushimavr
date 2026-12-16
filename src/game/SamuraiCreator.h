@@ -1,19 +1,22 @@
 #pragma once
 
-// "Make your samurai", the samurai creator v1 (docs/SAMURAI-CREATOR-RESEARCH.md section 6; the
+// "Samurai", the samurai creator v1 (docs/SAMURAI-CREATOR-RESEARCH.md section 6; the
 // owner, 2026-12-14: "make a samurai character creator ... in the VR menu, where we would render
 // the model there ... a lot of different options, and even maybe choosing the Legends attack
 // sounds"). Pure: no game, Windows or OpenXR code, tested by samurai_creator_selftest; the game's
 // side is SamuraiCreatorGame.cpp.
 //
-// A page of the in-game VR menu ("Make your samurai") with six rows: hair (20 choices), beard,
+// A page of the in-game VR menu ("Samurai") with six rows: hair (20 choices), beard,
 // class look (the Legends classes' armour on the hero's own model, or your own armour), mask,
 // helmet, and class sounds. The look is the hero model's own mesh groups (`<mesh>_grp`, the
 // game's AddGroup +0x587700 / RemoveGroup +0x58F150 by name hash), put back whenever the game's
 // own gear refresh (+0x8DC9D0) changes them; the sounds are the game's Wwise switch `hero_outfit`
 // on the hero's sound object (what a Legends session sets for its class, +0x9075F0), forced on
 // the game's own SetSwitch calls. While the page is open the view steps out of the body to look
-// at it (Preview below), and goes back when the page closes.
+// at it (Preview below), and goes back when the page closes. The VR menu's pause would stop the
+// game's camera (2026-12-15 logs: "floating ui: play -> menu, map or loading (camera not posed
+// for a while)" half a second after every opening, and no "creator: preview ON" ever), so the
+// page asks the menu for a near stop instead (preview_time).
 //
 // Player-facing text is gender-neutral ("you", "your samurai"). The body is the hero's model for
 // now; `body` is in the save (always "hero") so a body choice (the Legends heroine, the woman
@@ -25,7 +28,16 @@
 //   preview_distance <cm>     how far in front of the body the view stands (120..400, 220)
 //   preview_side <deg>        where the body is seen, left of where you look (-80..80, 40;
 //                             negative: right), so the menu's panel never covers it
-//   sounds on|off             the class sounds row (default on)
+//   preview_orbit <deg>       where the view stands round the body, from its front (-180..180,
+//                             35: a 3/4 view from its left; 0 straight in front); a sideways
+//                             push of a stick walks it round by kOrbitStepDeg with the quick fade
+//   preview_time <scale>      the game's time while the page is shown (0.001..0.25, 0.01): the VR
+//                             menu's pause is this near stop, not 0, so the game keeps posing its
+//                             camera (at 0 it stops, and the headset shows the floating screen)
+//   sounds on|off|test        the class sounds row: `on` (the default) shows it greyed, "Sounds:
+//                             soon" (2026-12-16, bout 354: the switch reached Wwise and nothing
+//                             was heard, SoundsWhy); `test` makes it live for headset tries (the
+//                             hero_outfit switch and the hero_legends_archetype RTPC); `off` none
 //   set <row> <key> <mesh>... the meshes an option shows instead of its own (row: hair, look,
 //                             mask), for trying the sets in the headset without a build
 // '#' starts a comment.
@@ -52,7 +64,7 @@ namespace tsv::creator {
 
 inline constexpr const wchar_t* kSwitchFile = L"creator.txt";
 inline constexpr const char* kSaveName = "tsushimavr_look.json";
-inline constexpr const char* kPageName = "Make your samurai";
+inline constexpr const char* kPageName = ingamemenu::kPageSamurai;  // "Samurai" (one word a button)
 inline constexpr int kVersion = 1;
 inline constexpr size_t kMostSlots = 64;  // slot records kept (the oldest goes first)
 
@@ -283,8 +295,12 @@ inline constexpr Option kBeards[] = {
 
 // The Legends classes' looks on the hero's own model (docs/SAMURAI-CREATOR-RESEARCH.md 2). Which
 // meshes make a whole set is a guess from their names until seen in the headset (`set look`).
+// Option 0 (the default) is the armour the player wears now, with its dye, as the game shows it:
+// the plan hides no outfit piece then (only a class look does), so hair, beard, mask and helmet
+// choices sit on the current armour. The owner (2026-12-16): "It doesn't show the current armor
+// the player has": the class looks are overrides, chosen on purpose.
 inline constexpr Option kLooks[] = {
-    {"own", "your own", ""},
+    {"own", "Current armour", ""},
     {"samurai_ash", "Samurai, Ash", "hero_samurai_armor_legends_ash hero_samurai_armor_footwear_all_ranks"},
     {"samurai_blood", "Samurai, Blood", "hero_samurai_armor_legends_blood hero_samurai_armor_footwear_all_ranks"},
     {"samurai_ink", "Samurai, Ink", "hero_samurai_armor_legends_ink hero_samurai_armor_footwear_all_ranks"},
@@ -334,6 +350,21 @@ inline constexpr Option kSounds[] = {
 inline constexpr uint32_t kHeroOutfit = 0x0A5E1FF5u;  // hero_outfit
 inline constexpr uint32_t kSoundValues[] = {0u, 0x12664DD9u /* samurai */, 0x89194218u /* archer */,
                                             0x710291EFu /* ronin */, 0x3834C20Fu /* ninja */};
+// The RTPC a Legends session sends with the class (research 3.2: the archetype 0..3 of +0x8EED60,
+// in the table's order samurai, archer, ronin, ninja), set with the switch under `sounds test`.
+inline constexpr uint32_t kLegendsArchetype = 0xC06D339Eu;  // hero_legends_archetype
+
+// Why the row is greyed "soon" (the log's and the hand-back's), 2026-12-16 bout 354: with
+// SetSwitch reaching Wwise (no "did NOT take it"), `hero_outfit` held Hunter's `archer` on the
+// hero's sound object for 2 min 9 s, the game's own sets forced as well, and the owner heard "no
+// change" swinging, hitting and walking. The game's own value for the worn armour was already
+// `samurai`. `hero_outfit` is the armour-foley switch in story (its values are armours: naked,
+// traveler, sakai, kamakura, ...); the Legends class attack and effort sounds are not on it, and
+// the Legends banks are not known to be loaded in story (no bank name in the exe: banks are hashed
+// in the audio archives; no LoadBank path of the Legends mode found yet).
+inline constexpr const char* kSoundsWhy =
+    "the hero_outfit switch reached Wwise and held the class for minutes with no audible change; it is "
+    "the armour-foley switch, and the Legends class sounds need the Legends banks, not loaded in story";
 
 struct Options {
     const Option* list;
@@ -402,13 +433,20 @@ struct Config {
     bool preview = true;
     float distanceCm = 220.0f;
     float sideDeg = 40.0f;
-    bool sounds = true;
+    float orbitDeg = 35.0f;    // preview_orbit: the 3/4 view, round the body from its front
+    float timeScale = 0.01f;   // preview_time: the VR menu's pause while the page is shown
+    bool sounds = true;       // the row is there (greyed "soon" unless soundsTest)
+    bool soundsTest = false;  // `sounds test`: the row live, the switch and the RTPC forced
     std::vector<MeshSet> sets;
     int unknown = 0;  // lines not understood
 };
 
 inline constexpr float kLeastDistanceCm = 120.0f, kMostDistanceCm = 400.0f;
 inline constexpr float kMostSideDeg = 80.0f;
+inline constexpr float kMostOrbitDeg = 180.0f;
+// preview_time: the game's camera stops posing at 0; Mushin's 0.1 is known to keep it posing
+// (every Mushin of 12-15), so 0.1 is the step up when the near stop does not (PreviewTime).
+inline constexpr float kLeastTimeScale = 0.001f, kMostTimeScale = 0.25f, kKnownPosingScale = 0.1f;
 
 namespace detail {
 inline std::string Lower(std::string s) {
@@ -489,13 +527,24 @@ inline Config ParseConfig(const std::string& text, bool present) {
             ok = detail::OnOff(w[0], &c.on);
         } else if (w.size() == 2 && w[0] == "preview") {
             ok = detail::OnOff(w[1], &c.preview);
+        } else if (w.size() == 2 && w[0] == "sounds" && w[1] == "test") {
+            c.sounds = true;
+            c.soundsTest = true;
+            ok = true;
         } else if (w.size() == 2 && w[0] == "sounds") {
             ok = detail::OnOff(w[1], &c.sounds);
+            c.soundsTest = false;
         } else if (w.size() == 2 && w[0] == "preview_distance" && detail::Number(w[1], &v)) {
             c.distanceCm = v < kLeastDistanceCm ? kLeastDistanceCm : v > kMostDistanceCm ? kMostDistanceCm : v;
             ok = true;
         } else if (w.size() == 2 && w[0] == "preview_side" && detail::Number(w[1], &v)) {
             c.sideDeg = v < -kMostSideDeg ? -kMostSideDeg : v > kMostSideDeg ? kMostSideDeg : v;
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "preview_orbit" && detail::Number(w[1], &v)) {
+            c.orbitDeg = v < -kMostOrbitDeg ? -kMostOrbitDeg : v > kMostOrbitDeg ? kMostOrbitDeg : v;
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "preview_time" && detail::Number(w[1], &v)) {
+            c.timeScale = v < kLeastTimeScale ? kLeastTimeScale : v > kMostTimeScale ? kMostTimeScale : v;
             ok = true;
         } else if (w.size() >= 4 && w[0] == "set") {
             MeshSet s;
@@ -589,8 +638,13 @@ inline std::vector<GroupWant> Plan(const Look& l, const Config& c) {
 inline uint32_t SoundValue(const Look& l, const Config& c) {
     const int i = l.at(Row::Sounds);
     constexpr int n = static_cast<int>(sizeof(kSoundValues) / sizeof(kSoundValues[0]));
-    if (!c.on || !c.sounds || i <= 0 || i >= n) return 0;
+    if (!c.on || !c.sounds || !c.soundsTest || i <= 0 || i >= n) return 0;
     return kSoundValues[i];
+}
+
+// The hero_legends_archetype value with it (0..3), or -1: none (the game's own).
+inline int ArchetypeValue(const Look& l, const Config& c) {
+    return SoundValue(l, c) ? l.at(Row::Sounds) - 1 : -1;
 }
 
 // --- The page --------------------------------------------------------------------------------------
@@ -619,6 +673,7 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
     if (s.previewOn) {
         p.lines.push_back("Your samurai, seen from outside while this");
         p.lines.push_back("page is open. Click a row to change it.");
+        p.lines.push_back("Push a stick sideways to walk round.");
     } else {
         p.lines.push_back("Your samurai: click a row on the right to");
         p.lines.push_back("change it.");
@@ -637,12 +692,14 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         }
         p.lines.push_back(line);
     }
-    p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "your own armour") +
+    p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "the armour you wear") +
                       (l.at(Row::Look) ? " (a Legends class)" : ""));
     p.lines.push_back(std::string("Hair: ") + (l.at(Row::Hair) ? PickedOption(l, Row::Hair).label : "as the armour has it"));
-    if (c.sounds) {
+    if (c.sounds && !c.soundsTest) {
+        p.lines.push_back("Sounds: soon (not heard in story yet)");
+    } else if (c.sounds) {
         p.lines.push_back(std::string("Sounds: ") + (l.at(Row::Sounds) ? PickedOption(l, Row::Sounds).label : "the game's own") +
-                          " (the outfit sound set)");
+                          " (a test: the outfit set)");
         if (l.at(Row::Sounds) && !s.soundSeen) p.lines.push_back("  heard from the next armour change or load");
     }
     p.lines.push_back("Kept with each save slot. The game's own save");
@@ -653,19 +710,33 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         ingamemenu::PageRow row;
         row.id = std::string(kNextPrefix) + RowKey(r);
         row.label = RowLabel(l, r);
+        if (r == Row::Sounds && !c.soundsTest) {
+            row.label = std::string(RowTitle(r)) + ": soon";  // greyed: its word greyed, the value "soon"
+            row.enabled = false;
+        }
         p.rows.push_back(row);
     }
     ingamemenu::PageRow reset;
     reset.id = kResetRow;
-    reset.label = "Game's own look";
+    reset.label = "Reset";  // every row back to the game's own look
     reset.enabled = !l.Game();
     p.rows.push_back(reset);
     return p;
 }
 
+// The options of a row that are not on the hero's model (none of their meshes is a group of it):
+// bit i for option i, the game's side (SamuraiCreatorGame.cpp) reads them once a model. The bout of
+// 2026-12-16 10:23: the five Oni masks ("shown ones missing: hero_oni_mask_01" ...) each showed
+// nothing, five clicks for no change.
+struct Missing {
+    uint64_t bits[kRows] = {};
+    bool Has(Row r, int i) const { return i > 0 && i < 64 && ((bits[static_cast<int>(r)] >> i) & 1ull) != 0; }
+};
+
 // A row clicked: the next option of that row (round), or every row back to the game's own.
-// False: not one of the page's rows (or nothing changed).
-inline bool Click(const std::string& id, Look* l, std::string* status) {
+// False: not one of the page's rows (or nothing changed). `missing`: options skipped (not on the
+// model); option 0, the game's own, never is.
+inline bool Click(const std::string& id, Look* l, std::string* status, const Missing* missing = nullptr) {
     if (id == kResetRow) {
         if (l->Game()) return false;
         const std::string body = l->body;
@@ -679,7 +750,12 @@ inline bool Click(const std::string& id, Look* l, std::string* status) {
     if (!RowOfKey(id.substr(std::string(kNextPrefix).size()), &r)) return false;
     const Options o = OptionsOf(r);
     int& p = l->pick[static_cast<int>(r)];
-    p = (p + 1) % o.count;
+    const int was = p;
+    for (int step = 0; step < o.count; ++step) {
+        p = (p + 1) % o.count;
+        if (!missing || !missing->Has(r, p)) break;
+    }
+    if (p == was) return false;
     if (status) *status = RowLabel(*l, r);
     return true;
 }
@@ -801,9 +877,12 @@ inline bool SlotRead(Saved* s, const std::string& slot, bool* found = nullptr) {
 // --- The preview: the view out of the body while the page is open --------------------------------
 // The view (rows forward, left, up, position in cm; game space: x forward, y left, z up at yaw 0)
 // is moved as one rigid piece: every pose V becomes to + Yaw(turn) (V - pivot). At the latch the
-// view stands `distance` in front of the body (from its root, at the eye's height), and the way
-// the player looks then (toward the menu's panel) is turned so that the body is seen `side` to
-// the left of it. The player's own head still moves the view; the mod adds no motion.
+// view stands `distance` from the body's root, `orbit` round from its front (counter-clockwise
+// seen from above: toward its left), at the eye's own height (the ground stays where the
+// player's feet are), and the way the player looks then (toward the menu's panel) is turned so
+// that the body is seen `side` to the left of it. The player's own head still moves the view
+// (world-locked: it looks round the body from there); the mod adds no motion. A walk round (the
+// stick's sideways push) is a new latch with the quick fade, never a glide.
 
 struct Preview {
     float pivot[3] = {};
@@ -816,23 +895,125 @@ inline constexpr float kPi = 3.14159265358979f;
 // `view`: the composed view at the latch; `root`: the body's root (cm); `front`: the way the body
 // faces (radians). False when something is not a number.
 inline bool Latch(const float view[16], const float root[3], float front, float distanceCm, float sideDeg,
-                  Preview* out) {
-    if (!std::isfinite(front) || !std::isfinite(distanceCm) || !std::isfinite(sideDeg)) return false;
+                  float orbitDeg, Preview* out) {
+    if (!std::isfinite(front) || !std::isfinite(distanceCm) || !std::isfinite(sideDeg) ||
+        !std::isfinite(orbitDeg)) {
+        return false;
+    }
     for (int i = 0; i < 3; ++i) {
         if (!std::isfinite(view[12 + i]) || !std::isfinite(root[i])) return false;
     }
     const float gaze = cameramath::Heading(view, view + 8);
     const float side = sideDeg * kPi / 180.0f;
+    const float at = front + orbitDeg * kPi / 180.0f;  // the heading from the body to the view
     Preview p;
     for (int i = 0; i < 3; ++i) p.pivot[i] = view[12 + i];
-    p.to[0] = root[0] + std::cos(front) * distanceCm;
-    p.to[1] = root[1] + std::sin(front) * distanceCm;
+    p.to[0] = root[0] + std::cos(at) * distanceCm;
+    p.to[1] = root[1] + std::sin(at) * distanceCm;
     p.to[2] = view[14];
-    // From `to` the body is at the heading front + pi; the turned gaze is gaze + turn, and the
-    // body should be `side` left of it: front + pi = gaze + turn + side.
-    p.turn = static_cast<float>(std::remainder(front + kPi - side - gaze, 2.0f * kPi));
+    // From `to` the body is at the heading at + pi; the turned gaze is gaze + turn, and the body
+    // should be `side` left of it: at + pi = gaze + turn + side.
+    p.turn = static_cast<float>(std::remainder(at + kPi - side - gaze, 2.0f * kPi));
     *out = p;
     return true;
+}
+
+// The walk round: a sideways push of a stick (past kFlickOn, more sideways than up or down) is
+// one step, the next only after the stick came back under kFlickOff. +1 a push right: the view
+// walks to its own right round the body, -1 left, 0 none.
+inline constexpr float kOrbitStepDeg = 45.0f;
+inline constexpr float kFlickOn = 0.7f, kFlickOff = 0.3f;
+
+class Flick {
+public:
+    int Update(float x, float y) {
+        if (!std::isfinite(x) || !std::isfinite(y)) x = y = 0.0f;
+        const float ax = std::fabs(x);
+        if (!armed_) {
+            if (ax < kFlickOff) armed_ = true;
+            return 0;
+        }
+        if (ax >= kFlickOn && ax > std::fabs(y)) {
+            armed_ = false;
+            return x > 0.0f ? 1 : -1;
+        }
+        return 0;
+    }
+    // A page opened with the stick already pushed: wait for it to come back first.
+    void Reset() { armed_ = false; }
+
+private:
+    bool armed_ = false;
+};
+
+// The orbit after `steps`, kept in -180..180. Facing the body, the view's right is the way the
+// orbit grows (counter-clockwise seen from above), so a push right adds.
+inline float OrbitAfter(float orbitDeg, int steps) {
+    float o = orbitDeg + static_cast<float>(steps) * kOrbitStepDeg;
+    o = static_cast<float>(std::remainder(o, 360.0f));
+    return o <= -180.0f ? o + 360.0f : o;
+}
+
+// The VR menu's pause while the page is shown (preview_time), and its one step up: when the game
+// has not posed its camera for kNoCameraMs since the page came up at the near stop, its camera
+// waits for more than a near stop, so Mushin's 0.1 (known to keep it posing) is used from then on
+// this start. `stepped`: that happened already.
+inline constexpr uint64_t kNoCameraMs = 800;
+inline float PreviewTime(const Config& c, bool stepped) {
+    if (!c.on || !c.preview) return 0.0f;
+    const float t = c.timeScale < kLeastTimeScale ? kLeastTimeScale : c.timeScale > kMostTimeScale ? kMostTimeScale : c.timeScale;
+    return stepped && t < kKnownPosingScale ? kKnownPosingScale : t;
+}
+inline bool StepUp(const Config& c, bool stepped, uint64_t shownForMs, uint64_t sincePreviewMs) {
+    return c.on && c.preview && !stepped && c.timeScale < kKnownPosingScale && shownForMs >= kNoCameraMs &&
+           sincePreviewMs >= kNoCameraMs;
+}
+
+// --- The VR body with every look ----------------------------------------------------------------
+// The looks only show or hide groups of the hero's own model: its skeleton is the same (the VR
+// body's joint numbers, HeroRig.h's 655, and Appearance.h MapRoles stay Jin's), so the IK, the
+// legs and the head hide work as before. What the head hide needs: every hair, beard, mask and
+// head piece the creator can show must be one of HeadwearKeys.h's parts, whose keys come from
+// tools/headwear_keys.py `part_of` by the mesh's name. This is that rule, for the self-test.
+enum class HideAs : uint8_t { None, Face, Hair, Mask, Helmet };
+inline HideAs HeadHideOf(std::string_view name) {
+    std::vector<std::string_view> words;
+    for (size_t from = 0; from <= name.size();) {
+        size_t to = name.find('_', from);
+        if (to == std::string_view::npos) to = name.size();
+        words.push_back(name.substr(from, to - from));
+        from = to + 1;
+    }
+    const auto word = [&](std::string_view w) {
+        for (std::string_view x : words) {
+            if (x == w) return true;
+        }
+        return false;
+    };
+    const auto has = [&](std::string_view s) { return name.find(s) != std::string_view::npos; };
+    if (name == "hero_head") return HideAs::Face;
+    if (word("prop") || has("dagger")) return HideAs::None;
+    if (has("mask") && word("hair") && name.rfind("hero_hair_", 0) != 0) return HideAs::Mask;
+    if (word("hair")) return HideAs::Hair;
+    if (has("mask")) return HideAs::Mask;
+    bool hat = false;
+    for (std::string_view x : words) {
+        if (x == "hat") hat = true;
+        if (x.size() > 3 && x.substr(0, 3) == "hat") {
+            bool digits = true;
+            for (char ch : x.substr(3)) digits = digits && ch >= '0' && ch <= '9';
+            hat = hat || digits;
+        }
+    }
+    if (has("helmet") || has("headband") || word("crest") || word("strawhat") || hat) return HideAs::Helmet;
+    return HideAs::None;
+}
+
+// The rig the look is on, for the log (the joint count of its model data).
+inline const char* RigVerdict(int joints) {
+    if (joints == static_cast<int>(appearance::kJinJoints)) return "Jin's own: the VR body's joints as they are";
+    if (joints <= 0) return "not read";
+    return "NOT Jin's 655: the VR body waits for its own rig check (HeroRig.h)";
 }
 
 inline void ApplyPreview(const Preview& p, float m[16]) {

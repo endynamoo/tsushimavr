@@ -560,12 +560,141 @@ void TestPalette() {
     Check("part: the skeleton's record flies", PartFlies(f, 655) == PartWhy::Ok);
     f.start = 655;
     f.joints = 40;
-    Check("part: a record past his joints does not", PartFlies(f, 655) == PartWhy::PastHim);
-    Check("part: why named", std::strcmp(PartWhyName(PartWhy::PastHim), "flies") != 0);
+    // 2026-12-16 (fix/decap-masked-heads): a record wholly after his joints is the game's simulated
+    // gear (the Oni masks' groups: "2 with a part that cannot fly: its skin record lies past his
+    // joints"); it flies rigid on the skull.
+    Check("part: a record past his joints is simulated gear", PartFlies(f, 655) == PartWhy::Gear);
+    Check("part: gear flies when rigid", PartCanFly(PartWhy::Gear, true) && !PartCanFly(PartWhy::Gear, false));
+    Check("part: his skeleton's rows fly either way", PartCanFly(PartWhy::Ok, false) && PartCanFly(PartWhy::Ok, true));
+    Check("part: nothing else flies", !PartCanFly(PartWhy::PastHim, true) && !PartCanFly(PartWhy::NotSkinned, true));
+    f.start = 700;
+    Check("part: a later section is gear too", PartFlies(f, 655) == PartWhy::Gear);
+    f.start = 640;
+    Check("part: a record straddling his joints does not fly", PartFlies(f, 655) == PartWhy::PastHim);
+    f.start = 655;
+    f.joints = kMostGearRows + 1;
+    Check("part: too many gear rows does not fly", PartFlies(f, 655) == PartWhy::PastHim);
+    f.joints = 0;
+    Check("part: a record with no rows does not fly", PartFlies(f, 655) == PartWhy::PastHim);
+    Check("part: why named", std::strcmp(PartWhyName(PartWhy::PastHim), "flies") != 0 &&
+                                 std::strcmp(PartWhyName(PartWhy::Gear), "flies") != 0);
     Check("group: flies", GroupFateOf(4, 4, 0) == GroupFate::Flies);
     Check("group: one part cannot: hidden", GroupFateOf(4, 3, 0) == GroupFate::Hidden);
     Check("group: attached things: hidden", GroupFateOf(4, 4, 1) == GroupFate::Hidden);
     Check("group: nothing drawn: empty", GroupFateOf(0, 0, 0) == GroupFate::Empty);
+
+    // The head's groups at the cut, as today's masked Oni had them (bout of 2026-12-16 08:33): his
+    // head on his skeleton's rows, the Oni mask's mask, hair and rope simulated by the game.
+    {
+        GroupParts head, mask, rope, mixed, hung, empty;
+        for (int k = 0; k < 6; ++k) head.Add(PartWhy::Ok, 0);
+        mask.Add(PartWhy::Gear, 48);
+        mask.Add(PartWhy::Gear, 64);
+        mask.Add(PartWhy::NoMesh, 0);
+        rope.Add(PartWhy::Gear, 12);
+        mixed.Add(PartWhy::Ok, 0);
+        mixed.Add(PartWhy::Gear, 30);
+        hung.Add(PartWhy::Ok, 0);
+        hung.children = 1;
+        Check("groups: the head flies", head.Fate(true) == GroupFate::Flies && head.Fate(false) == GroupFate::Flies);
+        Check("groups: the mask flies rigid", mask.Fate(true) == GroupFate::Flies && mask.parts == 2 &&
+                                                  mask.gear == 2 && mask.gearRows == 64);
+        Check("groups: the mask hidden with `head_gear hide`", mask.Fate(false) == GroupFate::Hidden &&
+                                                                   std::strlen(mask.Why(false)) > 0);
+        Check("groups: a rope flies", rope.Fate(true) == GroupFate::Flies && rope.Flying(true) == 1);
+        Check("groups: a group of both flies whole", mixed.Fate(true) == GroupFate::Flies &&
+                                                         mixed.Fate(false) == GroupFate::Hidden);
+        Check("groups: attached things stay hidden", hung.Fate(true) == GroupFate::Hidden &&
+                                                         std::strcmp(hung.Why(true), "attached things") == 0);
+        Check("groups: nothing drawn is empty", empty.Fate(true) == GroupFate::Empty);
+        GroupParts bad;
+        bad.Add(PartWhy::Ok, 0);
+        bad.Add(PartWhy::PastHim, 2000);
+        Check("groups: a part that cannot fly hides the group", bad.Fate(true) == GroupFate::Hidden &&
+                                                                    bad.firstNo == PartWhy::PastHim);
+    }
+
+    // The size with gear rows: B + L + G.
+    Check("size: gear rows after the head's copy", Enlarge(700, 655, 64, &n) && n == 700 + 655 + 64);
+    Check("size: no gear is the old size", Enlarge(700, 655, 0, &n) && n == 1355);
+    Check("size: too many gear rows refused", !Enlarge(700, 655, kMostGearRows + 1, &n) && !Enlarge(700, 655, -1, &n));
+
+    // The skull's bind place from its inverse bind, and the check of his gear's rigid row.
+    {
+        // His skull bound at p = (3, -4, 150) in his model, turned 90 deg about Z: the inverse bind
+        // is x -> R^T (x - p).
+        const float p[3] = {3.0f, -4.0f, 150.0f};
+        const float R[9] = {0, -1, 0, 1, 0, 0, 0, 0, 1};  // rows
+        float ib[12];
+        for (int i = 0; i < 3; ++i) {
+            // Row i of R^T is column i of R.
+            const float r[3] = {R[i], R[3 + i], R[6 + i]};
+            ib[i * 4] = r[0];
+            ib[i * 4 + 1] = r[1];
+            ib[i * 4 + 2] = r[2];
+            ib[i * 4 + 3] = -(r[0] * p[0] + r[1] * p[1] + r[2] * p[2]);
+        }
+        float bind[3];
+        Check("bind: the skull's bind place", BindPlace(ib, bind) && Near(bind[0], 3.0f, 1e-4f) &&
+                                                  Near(bind[1], -4.0f, 1e-4f) && Near(bind[2], 150.0f, 1e-4f));
+        float flat[12] = {};
+        Check("bind: not invertible refused", !BindPlace(flat, bind));
+        // His skull posed at world (500, 200, 160), turned 30 deg about Z from the bind: the skinning
+        // row is pose * inverse bind (absolute). It draws the bind place at the skull.
+        const float c = std::cos(kPi / 6.0f), s = std::sin(kPi / 6.0f);
+        const float P[9] = {c, -s, 0, s, c, 0, 0, 0, 1};  // the joint's world turn, rows
+        const float at[3] = {500.0f, 200.0f, 160.0f};
+        float row[kRowFloats];
+        for (int i = 0; i < 3; ++i) {
+            for (int k = 0; k < 3; ++k) {
+                row[i * 4 + k] = P[i * 3] * ib[k] + P[i * 3 + 1] * ib[4 + k] + P[i * 3 + 2] * ib[8 + k];
+            }
+            row[i * 4 + 3] = P[i * 3] * ib[3] + P[i * 3 + 1] * ib[7] + P[i * 3 + 2] * ib[11] + at[i];
+        }
+        float off = -1.0f;
+        Check("gear: the skull's row checks", GearRowChecks(row, bind, at, &off) && off < 1e-3f);
+        const float elsewhere[3] = {500.0f, 200.0f, 185.0f};
+        Check("gear: a row off his skull refused", !GearRowChecks(row, bind, elsewhere, &off) && Near(off, 25.0f, 1e-3f));
+        // A vertex of the mask 12 cm in front of his face in the bind pose keeps its 12 cm from the
+        // skull on the flying head, wherever the flight takes it.
+        const float vertex[3] = {p[0] + 12.0f, p[1], p[2]};
+        float drawn[3];
+        Apply(row, vertex, drawn);
+        Check("gear: the mask sits on the skull as authored", Near(Apart(drawn, at), 12.0f, 1e-3f));
+        const float cam[3] = {100.0f, 50.0f, 10.0f};
+        const float to[3] = {700.0f, 260.0f, 20.0f};
+        const float axis[3] = {0.0f, 1.0f, 0.0f};
+        const Move m = FlightMove(at, to, axis, 2.0f);
+        float moved[kRowFloats];
+        Check("gear: the row moves with the flight", Moved(row, 1, m, cam, moved));
+        float flown[3], skullFlown[3];
+        Apply(moved, vertex, flown);
+        Apply(moved, bind, skullFlown);
+        for (int k = 0; k < 3; ++k) {
+            flown[k] += cam[k];
+            skullFlown[k] += cam[k];
+        }
+        Check("gear: the skull lands where the head flies", Apart(skullFlown, to) < 1e-2f);
+        Check("gear: the mask stays 12 cm from the flying skull", Near(Apart(flown, skullFlown), 12.0f, 1e-2f));
+    }
+
+    // The word.
+    {
+        Settings g;
+        // Bout 357 (2026-12-16 11:31): "the hair bug is back": hidden by default again.
+        Check("word: head_gear hide by default", !g.gearRigid);
+        const std::string hide[2] = {"head_gear", "hide"};
+        int at = 0;
+        Check("word: head_gear hide", ParseWord(hide, 2, &at, &g) && !g.gearRigid && at == 1);
+        const std::string rigid[2] = {"head_gear", "rigid"};
+        at = 0;
+        Check("word: head_gear rigid", ParseWord(rigid, 2, &at, &g) && g.gearRigid && at == 1);
+        char text[1200];
+        Describe(Settings{}, text, sizeof(text));
+        Check("word: described", std::strstr(text, "head_gear hide") != nullptr);
+        Describe(g, text, sizeof(text));
+        Check("word: described rigid", std::strstr(text, "head_gear rigid") != nullptr);
+    }
     PartSet set;
     set.Add(3);
     set.Add(3);
@@ -593,7 +722,8 @@ void TestPalette() {
     const auto nowhere = [](const char*) -> uint32_t { return 0; };
     uint32_t at[kSiteCount] = {};
     LocateSites(fetch, nowhere, at);
-    Check("sites: at their places", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 && at[3] == 0xAADA10);
+    Check("sites: at their places", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 && at[3] == 0xAADA10 &&
+                                        at[4] == 0x778CD5);
     image[kDrawSite.rva + 5] = 0x00;  // the binder's bytes changed
     const auto moved = [](const char* pattern) -> uint32_t {
         return std::strcmp(pattern, kDrawSite.pattern) == 0 ? 0x123400u : 0u;
@@ -638,10 +768,31 @@ void TestExe(const char* path) {
     const auto nowhere = [](const char*) -> uint32_t { return 0; };
     uint32_t at[kSiteCount] = {};
     LocateSites(fetch, nowhere, at);
-    std::printf("game exe: the palette's size +0x%X, workers +0x%X +0x%X, binder +0x%X\n", at[0], at[1], at[2], at[3]);
+    std::printf("game exe: the palette's size +0x%X, workers +0x%X +0x%X, binder +0x%X, skinning job +0x%X\n", at[0],
+                at[1], at[2], at[3], at[4]);
     if (data.size() != 29413840) return;  // only the pinned build is checked
     Check("exe: every site at its place", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 &&
-                                              at[3] == 0xAADA10);
+                                              at[3] == 0xAADA10 && at[4] == 0x778CD5);
+    // Bout 357: the skinning job's start is the binder's own lookup (+0x9D8770's second caller).
+    const uint8_t* job = fetch(0x778CD0, 5);
+    int32_t jobRel = 0;
+    std::memcpy(&jobRel, job + 1, 4);
+    Check("exe: the skinning job asks +0x9D8770 for the part's start", job[0] == 0xE8 && 0x778CD0 + 5 + jobRel == 0x9D8770);
+    Check("exe: the job's item: binding [+0x10], part [+0x18]", PatternAt(fetch(0x778C0D, 4), "4D 8B 77 10") &&
+                                                                  PatternAt(fetch(0x778CC9, 4), "49 8B 57 18"));
+    Check("exe: the job keeps the start (`mov r14d, eax`)", PatternAt(fetch(0x778CE5, 3), "44 8B F0"));
+    // The census's binder callers: site A's and site B's calls return to +0x6473E8 and +0xAAFD37,
+    // and the binder's frame keeps its return address at [rbp+0x98] (`mov rax, rsp; push rbp;
+    // push r13; lea rbp, [rax-0x98]`).
+    const auto callsBinder = [&](uint32_t at) {
+        const uint8_t* c = fetch(at, 5);
+        int32_t r = 0;
+        if (!c) return false;
+        std::memcpy(&r, c + 1, 4);
+        return c[0] == 0xE8 && at + 5 + r == 0xAAD940;
+    };
+    Check("exe: site A and site B call the binder", callsBinder(0x6473E3) && callsBinder(0xAAFD32));
+    Check("exe: the binder's return address at [rbp+0x98]", PatternAt(fetch(0xAAD940, 13), "48 8B C4 55 41 55 48 8D A8 68 FF FF FF"));
     // The size's call is +0x5793B0; the binder's is +0x9D8770; the first worker reads his joints
     // at +0x280.
     const uint8_t* size = fetch(kSizeSite.rva, 5);
@@ -651,6 +802,153 @@ void TestExe(const char* path) {
     Check("exe: the size is +0x5793B0's", kSizeSite.rva + 5 + rel == 0x5793B0);
     std::memcpy(&rel, draw + 1, 4);
     Check("exe: the binder's start is +0x9D8770's", kDrawSite.rva + 5 + rel == 0x9D8770);
+    // The head's simulated gear (Decap.h, 2026-12-16): what the research read, at its place.
+    const auto at_ = [&](uint32_t rva, const char* pattern) { return PatternAt(fetch(rva, PatternSize(pattern)), pattern); };
+    Check("exe: the size starts the records after his skeleton's rows (word [binding+0x90])",
+          at_(0x5793BF, "44 0F B7 82 90 00 00 00"));
+    Check("exe: a record with [rec+0x18] gets start [rec+0x9C] and [[rec+0x10]] rows",
+          at_(0x5793EB, "4A 83 7C 08 18 00") && at_(0x5793FA, "4A 8B 4C 08 10 41 8B D0 44 03 01 42 89 94 08 9C 00 00 00"));
+    Check("exe: [rec+0x18] and [rec+0x20] are the simulation's two buffers (+0x57A570)",
+          at_(0x57A576, "48 83 79 18 00") && at_(0x57A5C3, "48 89 43 18") && at_(0x57A606, "48 89 7B 20"));
+    Check("exe: the simulation's job writes its record's section (+0x57D2A0: [job+0x100] = the start)",
+          at_(0x57DCF8, "8B 8C 01 9C 00 00 00 41 89 8E 00 01 00 00"));
+    const uint8_t* make = fetch(0x9D71CA, 5);
+    std::memcpy(&rel, make + 1, 4);
+    Check("exe: a shown part's record gets its buffers (+0x9D7070 calls +0x57A570)",
+          make[0] == 0xE8 && 0x9D71CA + 5 + rel == 0x57A570);
+    // 2026-12-16 10:19 (bout 355): the head's own upload is the game's +0x5063C0, called right
+    // after both fill hooks.
+    Check("exe: both workers' upload is +0x5063C0", UploadTarget(fetch, 0x59EFC8, 0x59F352) == 0x5063C0);
+    Check("exe: the upload takes (rows, bytes, buffer, offset): `mov ebp, r9d` is the copy's offset",
+          at_(0x50642E, "41 8B E9") && at_(0x50648B, "48 89 6C 24 38"));
+    Check("exe: the buffer's rows at +0x38 (+0x7E2440)", at_(0x7E2448, "8B 40 38 C3"));
+}
+
+// 9. The headset session of 2026-12-16 10:19 (bout 355): "Unmasked enemies' hair mangles the neck
+// mesh up, and no head shown as dismembered, nor stump." Every unmasked Mongol's hair group
+// (6E56E2EEF35DAC22, 28 parts: 10 on his skeleton's rows, 18 simulated, 39 rows) on a 650-joint rig.
+void TestSession355() {
+    const int32_t L = 650, hair = 39, others = 120;  // his joints, the hair's record, the rest's records
+    const int32_t B = L + hair + others;              // the game's palette: skeleton, then the records
+    const int32_t G = hair;
+    // 1. The draws came before the copy: the main view's draw of his head is recorded while this
+    //    frame's rows are not yet the ones the copy went into. The old test (rows == written)
+    //    refused it, so his head stayed on his body over the stump. Now the enlarged frame decides.
+    const uint32_t frame = 4711;
+    Check("355: a draw before the frame's copy takes the copy", DrawTakesCopy(frame, frame, B, L));
+    Check("355: a frame not made bigger does not", !DrawTakesCopy(frame + 1, frame, B, L) &&
+                                                       !DrawTakesCopy(frame, 0xFFFFFFFFu, B, L));
+    Check("355: a palette smaller than his joints does not", !DrawTakesCopy(frame, frame, L - 1, L) &&
+                                                                 !DrawTakesCopy(frame, frame, B, 0));
+    // 2. The upload covered the simulated sections: the old raised upload [0, B + L + G) copied
+    //    [L, B) (the hair's 39 simulated rows among them) from CPU rows nobody writes.
+    Upload old;
+    old.offset = 0;
+    old.bytes = static_cast<uint32_t>((B + L + G) * kRowBytes);
+    Check("355: the old upload overwrote the simulated rows", TouchesSimulated(old, L, B));
+    Upload own;
+    Check("355: the head's own upload", CopyUpload(B, L, G, &own) && own.offset == static_cast<uint32_t>(B * kRowBytes) &&
+                                            own.bytes == static_cast<uint32_t>((L + G) * kRowBytes));
+    Check("355: it never touches the simulated rows", !TouchesSimulated(own, L, B));
+    Upload game;
+    game.bytes = static_cast<uint32_t>(L * kRowBytes);
+    Check("355: nor does the game's own upload of his joints", !TouchesSimulated(game, L, B));
+    Check("355: the two uploads together cover the head's rows and his skeleton's, nothing between",
+          game.offset + game.bytes == static_cast<uint32_t>(L * kRowBytes) && own.offset >= game.bytes &&
+              own.offset + own.bytes == static_cast<uint32_t>((B + L + G) * kRowBytes));
+    Check("355: no copy for a palette smaller than his joints", !CopyUpload(L - 1, L, G, &own) &&
+                                                                    !CopyUpload(B, 0, G, &own));
+    Check("355: a palette with no simulated pieces", !TouchesSimulated(game, L, L));
+    // The hair group flies whole with its 18 simulated parts drawn rigid (the session's line).
+    GroupParts hairGroup;
+    for (int k = 0; k < 10; ++k) hairGroup.Add(PartWhy::Ok, 0);
+    for (int k = 0; k < 18; ++k) hairGroup.Add(PartWhy::Gear, 39);
+    Check("355: the hair group flies", hairGroup.Fate(true) == GroupFate::Flies && hairGroup.gearRows == 39 &&
+                                           hairGroup.parts == 28);
+    // The upload target in a fake image: both calls, and refused when they disagree or are missing.
+    std::vector<uint8_t> image(0x700000, 0x90);
+    const auto put = [&](uint32_t at, const char* pattern) {
+        size_t i = 0;
+        for (const char* q = pattern; *q;) {
+            while (*q == ' ') ++q;
+            if (!*q) break;
+            image[at + i] = static_cast<uint8_t>(std::strtoul(std::string(q, 2).c_str(), nullptr, 16));
+            q += 2;
+            ++i;
+        }
+    };
+    const auto fetch = [&](uint32_t rva, size_t size) -> const uint8_t* {
+        return rva + size <= image.size() ? image.data() + rva : nullptr;
+    };
+    const uint32_t fa = 0x59EFC8, fb = 0x59F352;
+    // call +0x5063C0 at fa + 9 and at fb + 24.
+    const int32_t ra = 0x5063C0 - static_cast<int32_t>(fa + 9 + 5), rb = 0x5063C0 - static_cast<int32_t>(fb + 24 + 5);
+    image[fa + 9] = 0xE8;
+    std::memcpy(&image[fa + 10], &ra, 4);
+    put(fb + 17, kFillBUploadTail);
+    std::memcpy(&image[fb + 25], &rb, 4);
+    Check("upload: found after both fills", UploadTarget(fetch, fa, fb) == 0x5063C0);
+    const int32_t wrong = rb + 0x10;
+    std::memcpy(&image[fb + 25], &wrong, 4);
+    Check("upload: refused when the two calls disagree", UploadTarget(fetch, fa, fb) == 0);
+    std::memcpy(&image[fb + 25], &rb, 4);
+    image[fa + 9] = 0x90;
+    Check("upload: refused with no call", UploadTarget(fetch, fa, fb) == 0 && UploadTarget(fetch, 0, fb) == 0);
+}
+
+// 10. The headset sessions of 2026-12-16 11:18 and 11:31 (bouts 356, 357): the owner's GIF of
+// 11:20:57 showed the cut and no flying head anywhere; at 11:31 "Heads NOT cutting off ... and the
+// hair bug is back".
+void TestSession357() {
+    // The GIF's cut: the camera update's clock was read before the take in the same update, so the
+    // unsigned `now - take` was huge and the head was hidden at once ("his palette was not made in
+    // 500 ms", logged at the take's own millisecond, 11:20:57.103).
+    const uint64_t take = 1000500, now = 1000499;
+    Check("357: a clock read before the take is no time at all", Elapsed(now, take) == 0);
+    Check("357: the old test was fooled", now - take > 500);
+    Check("357: time after the take", Elapsed(take + 600, take) == 600);
+    // The main view: his skinning job moved none of his head's parts (the head stayed on his body
+    // in the view while the shadows flew): hidden instead after 500 ms; a person the job never
+    // skins is judged by the other passes only.
+    // Bout 359 (12:48, "Still on body"): every cut said "THE MAIN VIEW 0 part draw(s) from the copy
+    // (its skinning job, 0 call(s) for him)" and the old rule (the job's calls > 0) never tripped.
+    // Now no main-view draw from the copy 300 ms after the first copy hides the head, whoever skins.
+    Check("359: no main-view draw of the copy in 300 ms: hidden", MainViewMissed(0, 301, 300));
+    Check("359: not before 300 ms", !MainViewMissed(0, 299, 300));
+    Check("359: the main view drew the copy: it flies", !MainViewMissed(40, 600, 300));
+    Check("359: the session's case: the job never saw him, the main view 0: hidden", MainViewMissed(0, 1500, 300));
+    // The census that settles the cause at the next cut (none happened from 13:27 to 13:54).
+    Census none;
+    Check("census: nothing seen", CauseOf(none, 0) == MainCause::NotSeen);
+    Check("census: the main view moved his head: it flies", CauseOf(none, 12) == MainCause::Flies);
+    Census kept;
+    kept.ownHead = 30;
+    kept.ownBody = 200;
+    Check("census: his head reached the sites, kept on his rows", CauseOf(kept, 0) == MainCause::KeptOnRows);
+    Census other;
+    other.ownBody = 150;
+    for (int k = 0; k < 40; ++k) other.AddOther(0x5000 + (k % 3) * 0x100, 0xABC0 + (k % 20));
+    Check("census: another model of his", CauseOf(other, 0) == MainCause::OtherModel && other.other == 40 &&
+                                              other.bindingCount == 3 && other.keyCount == Census::kMostKeys);
+    other.AddOther(0x9000, 0);
+    Check("census: a key of 0 not kept", other.bindingCount == 4 && other.keyCount == Census::kMostKeys);
+    Census body;
+    body.ownBody = 80;
+    Check("census: his body but not his head", CauseOf(body, 0) == MainCause::HeadElsewhere);
+    Check("census: every cause named", std::strlen(CauseName(MainCause::OtherModel)) > 20 &&
+                                           std::strlen(CauseName(MainCause::KeptOnRows)) > 20);
+    // The hair: the unmasked Mongols' hair group (10 parts on his skeleton, 18 simulated) is hidden
+    // with the cut by default now; the rest of the head flies.
+    GroupParts hair;
+    for (int k = 0; k < 10; ++k) hair.Add(PartWhy::Ok, 0);
+    for (int k = 0; k < 18; ++k) hair.Add(PartWhy::Gear, 39);
+    GroupParts head;
+    for (int k = 0; k < 19; ++k) head.Add(PartWhy::Ok, 0);
+    const Settings d;
+    Check("357: the hair hidden by default", hair.Fate(d.gearRigid) == GroupFate::Hidden);
+    Check("357: the head flies", head.Fate(d.gearRigid) == GroupFate::Flies);
+    // The redirect is the same for the binder and the job: start + B for his head, B + L for gear.
+    Check("357: the job's draw takes the copy in a frame made bigger", DrawTakesCopy(77, 77, 689 + 120, 650));
 }
 
 int main() {
@@ -663,6 +961,8 @@ int main() {
     TestNames();
     TestCheckAndBlood();
     TestPalette();
+    TestSession355();
+    TestSession357();
     TestExe("C:\\Program Files (x86)\\Steam\\steamapps\\common\\Ghost of Tsushima DIRECTOR'S CUT\\GhostOfTsushima.exe");
     std::printf("decap_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

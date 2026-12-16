@@ -15,22 +15,27 @@
 //     debug/DebugPanel.h PlaceBanner) are body-locked the same way, `banner_distance` m away
 //     and `banner_scale` times their size (their angle kept when only the distance changes);
 //     they no longer chase every small head motion.
-//   - `style shared` (the default): the banners use the VR menu's panel look (debug/DebugPanel.h style).
+//   - `style ink` (the default since the owner, 2026-12-16: "We need prettier banners"): the banners
+//     as an ink-wash stroke with a seal, a title and a brush rule (xr/BannerArt.h), sliding and
+//     fading in and out; `style shared`: the VR menu's panel look (debug/DebugPanel.h style).
 // With no file, or `off`: everything as before (hud.txt and the old head-following banners).
 // hud.txt, when it is there, still has the last word on the HUD's own numbers.
 //
 // Words, in any order, '#' starts a comment:
 //   on | off                     the rework (an empty file is on)
 //   follow body | head           body: yaw only, a dead zone (the default); head: as before
-//   hud_turn <deg>               5..120, the turn before the HUD comes round (45)
-//   hud_settle <s>               0..60, looked away this long, it comes round (0: by angle only) (6)
+//   hud_turn <deg>               5..120, the turn before the HUD comes round (20; it was 45 until
+//                                the owner, 2026-12-16: "follow a little faster")
+//   hud_settle <s>               0..60, looked away this long, it comes round (0: by angle only)
+//                                (1.5; it was 6)
 //   hud_fight_turn <deg>         in a fight only past this turn (0: the same as hud_turn) (70)
 //   hud_size <deg>               30..80, the game's image width as seen (52; hud.txt's was 46)
 //   hud_up <deg>                 -10..30, the highest a HUD quad's middle above the horizon (6)
 //   banner_distance <m>          0.5..3, the banners' distance (1.1; they were 0.9)
 //   banner_scale <x>             0.5..2, their size on top of the distance (1)
 //   banner_turn <deg>            2..90, the banners' dead zone (25)
-//   style shared | old           the banners in the menus' panel look, or the old gold bar
+//   style ink | shared | old     the banners as an ink-wash notice (xr/BannerArt.h), in the menus'
+//                                panel look, or the old gold bar
 //   hud_texture sharp | old      R6: the HUD drawn at the game's own size (up to 3840 wide) with a
 //                                mip chain of the mod's own, then filtered down to the runtime's
 //                                one-level image in the game's shape (sharp), or drawn straight
@@ -45,8 +50,35 @@
 //                                horizon and following gently (own), or in the HUD's bottom row
 //   subtitle_pitch <deg>         -40..0, how far under the horizon (-15)
 //   subtitle_turn <deg>          5..90, the subtitles' dead zone (20)
-//   prompts vr | game            R11: where the mod shows the game's prompt line in a fight (low
-//                                health, downed), its own words for VR instead of pad glyphs
+//   prompts game | vr            R11: the game's prompt line in a fight (low health, downed) as the
+//                                game draws it, on the HUD (game, the default since the owner,
+//                                2026-12-16: "drive everything back through the new VR UI"), or the
+//                                mod's own VR words on the banners' strip instead (vr). The strip
+//                                stays for the mod's own events.
+//   hud_layout single | parts    the game's HUD on ONE flat quad in front of the player, sized
+//                                from the headset (single, the default; xr/HudSingle.h; the owner,
+//                                2026-12-16), or on the curved parts as before (parts: a fallback
+//                                for one release)
+//   hud_distance <m>             0.5..5, the HUD's distance (1.4)
+//   hud_width_deg <deg>          0 or 20..110, the single quad's width as seen (0: the widest that
+//                                keeps every edge within the comfort angle; xr/HudSingle.h)
+//   hud_height_deg <deg>         0 or 20..110, its height instead (hud_width_deg wins when both)
+//   hud_tilt <deg>               -45..20, the single quad's middle under (-) the horizon (-3;
+//                                docs/VR-UI-SINGLE-QUAD.md: on the horizon, at most -5)
+//   hud_head_follow <0..1>       the single quad's yaw leans this share of the head's turn away
+//                                from its body-follow anchor (0.35; the owner, 2026-12-16: "it can
+//                                follow the head a little bit"), smoothed, yaw only, at most
+//   hud_head_max <deg>           0..60 degrees off the anchor (25)
+//   hud_head_follow_fight <0..1> the share in a fight (0.15: steadier)
+//   hud_linger <s>               0..10, the single quad keeps the game's HUD this long after the game
+//                                fades it out, the last 0.6 s fading (2.5; 0: as the game does)
+//   hud_compose auto | whole     the single quad leaves out the rows where the game never drew UI
+//                                this session (auto: the UI's map, after 30 s; rows seen once stay
+//                                kept), or shows the whole image undistorted (whole); xr/HudSingle.h
+//   hud_gaps <top> <bottom>      0..1, one run of rows left out by hand (instead of the map's)
+//   hud_src <u0> <v0> <u1> <v1>  0..1, the part of the game's UI image the single quad shows
+//                                (0 0 1 1: all of it; a band, e.g. 0 0.5 1 1, if the HUD only uses
+//                                part of a tall image)
 //
 // Pure (no Windows, D3D, OpenXR or game code): vr_ui_selftest.
 
@@ -68,8 +100,8 @@ struct Settings {
     bool there = false;
     bool on = false;
     bool body = true;            // follow body (yaw only, dead zone) or head (as before)
-    float hudTurn = 45.0f;       // degrees
-    float hudSettle = 6.0f;      // s
+    float hudTurn = 20.0f;       // degrees
+    float hudSettle = 1.5f;      // s
     float hudFightTurn = 70.0f;  // degrees (0: hudTurn)
     float hudSize = 52.0f;       // degrees for the game's whole image
     float hudUp = 6.0f;          // degrees above the horizon, at most
@@ -77,13 +109,27 @@ struct Settings {
     float bannerScale = 1.0f;
     float bannerTurn = 25.0f;    // degrees
     bool sharedStyle = true;
+    bool inkStyle = true;          // style ink (xr/BannerArt.h); the coach's strip keeps the shared look
     bool sharpHud = true;          // R6
     float guideDistance = 1.1f;    // R8, m
     float menuGlide = 0.25f;       // R9, s
     bool subtitlesOwn = true;      // R10
     float subtitlePitch = -15.0f;  // degrees
     float subtitleTurn = 20.0f;    // degrees
-    bool vrPrompts = true;         // R11
+    bool vrPrompts = false;        // R11: prompts vr (the default is game)
+    // The single quad (xr/HudSingle.h; the owner, 2026-12-16).
+    bool hudSingle = true;         // hud_layout single | parts
+    float hudDistance = 1.4f;      // m
+    float hudWidthDeg = 0.0f;      // 0: auto
+    float hudHeightDeg = 0.0f;     // 0: auto (the width wins)
+    float hudTilt = -3.0f;         // degrees, the quad's middle from the horizon
+    bool hudComposeAuto = true;    // hud_compose auto | whole
+    float hudLinger = 2.5f;        // s, hud_linger
+    float hudHeadFollow = 0.35f;      // hud_head_follow
+    float hudHeadFollowFight = 0.15f; // hud_head_follow_fight
+    float hudHeadMax = 25.0f;         // hud_head_max, degrees
+    float hudGaps[2] = {0.0f, 0.0f};  // hud_gaps (top < bottom when set)
+    float hudSrc[4] = {0.0f, 0.0f, 1.0f, 1.0f};  // u0 v0 u1 v1 of the game's UI image
     bool droppedWrist = false;     // R7's words were there (dropped; ignored)
     bool understood = true;
 };
@@ -156,7 +202,16 @@ inline Settings Parse(bool there, const std::string& text) {
                 s.understood = false;
             }
         } else if (word == "style") {
-            s.understood &= choice("shared", "old", &s.sharedStyle);
+            // ink | shared | old: ink keeps the shared look for what it does not draw (the coach).
+            std::string how;
+            const size_t back = at;
+            if (next(&how) && (how == "ink" || how == "shared" || how == "old")) {
+                s.inkStyle = how == "ink";
+                s.sharedStyle = how != "old";
+            } else {
+                at = back;
+                s.understood = false;
+            }
         } else if (word == "hud_texture") {
             s.understood &= choice("sharp", "old", &s.sharpHud);
         } else if (word == "wrist" || word == "wrist_hud") {
@@ -168,7 +223,41 @@ inline Settings Parse(bool there, const std::string& text) {
             s.understood &= choice("own", "row", &s.subtitlesOwn);
         } else if (word == "prompts") {
             s.understood &= choice("vr", "game", &s.vrPrompts);
+        } else if (word == "hud_layout") {
+            s.understood &= choice("single", "parts", &s.hudSingle);
+        } else if (word == "hud_head_follow") {
+            s.understood &= number(0.0f, 1.0f, &s.hudHeadFollow);
+        } else if (word == "hud_head_follow_fight") {
+            s.understood &= number(0.0f, 1.0f, &s.hudHeadFollowFight);
+        } else if (word == "hud_head_max") {
+            s.understood &= number(0.0f, 60.0f, &s.hudHeadMax);
+        } else if (word == "hud_linger") {
+            s.understood &= number(0.0f, 10.0f, &s.hudLinger);
+        } else if (word == "hud_compose") {
+            s.understood &= choice("auto", "whole", &s.hudComposeAuto);
+        } else if (word == "hud_gaps") {
+            float g[2] = {0.0f, 0.0f};
+            if (number(0.0f, 1.0f, &g[0]) && number(0.0f, 1.0f, &g[1]) && g[1] - g[0] >= 0.05f) {
+                s.hudGaps[0] = g[0];
+                s.hudGaps[1] = g[1];
+            } else {
+                s.understood = false;
+            }
+        } else if (word == "hud_src") {
+            float r[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+            bool all = true;
+            for (float& v : r) all = all && number(0.0f, 1.0f, &v);
+            // At least 5 % of the image each way, the right way round; else all of it.
+            if (all && r[2] - r[0] >= 0.05f && r[3] - r[1] >= 0.05f) {
+                for (int i = 0; i < 4; ++i) s.hudSrc[i] = r[i];
+            } else {
+                s.understood = false;
+            }
         }
+        else if (word == "hud_distance") s.understood &= number(0.5f, 5.0f, &s.hudDistance);
+        else if (word == "hud_width_deg") s.understood &= number(0.0f, 110.0f, &s.hudWidthDeg);
+        else if (word == "hud_height_deg") s.understood &= number(0.0f, 110.0f, &s.hudHeightDeg);
+        else if (word == "hud_tilt") s.understood &= number(-45.0f, 20.0f, &s.hudTilt);
         else if (word == "hud_turn") s.understood &= number(5.0f, 120.0f, &s.hudTurn);
         else if (word == "hud_settle") s.understood &= number(0.0f, 60.0f, &s.hudSettle);
         else if (word == "hud_fight_turn") s.understood &= number(0.0f, 180.0f, &s.hudFightTurn);
@@ -242,6 +331,9 @@ inline hud::Settings HudBase(const Settings& v) {
     }
     h.size = v.hudSize;
     h.upMax = v.hudUp;
+    h.distance = v.hudDistance;
+    h.tilt = v.hudTilt;
+    h.layout = v.hudSingle ? hud::kLayoutSingle : 1;
     return hud::Valid(h);
 }
 
@@ -348,8 +440,9 @@ inline hud::Quad PlaceSubtitles(const hud::Settings& s, float yaw, float basePit
 inline bool VrPrompts(const Settings& v) { return Active(v) && v.vrPrompts; }
 
 // The game's "LOW HEALTH! PRESS (+) TO HEAL." and "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE."
-// with the VR way to do it (docs/CONTROLS.md: Heal, the gourd at the mouth and the trigger), two
-// rows of at most 48 letters (debug/DebugPanel.h kTwoRowBanner). Gender-neutral.
+// with the VR way to do it (docs/CONTROLS.md: Heal, the gourd at the mouth and the trigger), a
+// title row and the action, fitted to the wrapped strip's rows (xr/BannerLayout.h FitText: at
+// most 3 rows of 36). Gender-neutral.
 inline const char* PromptText(bool downed) {
     return downed ? "DOWNED\nGourd to your mouth, trigger: get up (Resolve)"
                   : "LOW HEALTH\nGourd to your mouth, trigger: heal";

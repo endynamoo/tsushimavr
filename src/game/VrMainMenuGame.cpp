@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "debug/WideGlyphs.h"
 #include "game/AutoCalibration.h"
 #include "game/MainMenuGame.h"
 #include "game/PracticeYardGame.h"
@@ -21,6 +22,7 @@
 #include "game/VrMainMenu.h"
 #include "game/VrMainMenuPanel.h"
 #include "platform/CrashGuard.h"
+#include "xr/VrUiFile.h"
 
 namespace tsv::vrmainmenu {
 namespace {
@@ -231,6 +233,10 @@ void Setup(const std::wstring& dir) {
     if (done) return;
     done = true;
     g_dir = dir;
+    // The ink look's letters (game/MenuInk.h: the serif, Segoe UI, the seals' kanji), the common
+    // ones drawn ahead on a thread of their own.
+    debugpanel::wideglyphs::Install();
+    debugpanel::wideglyphs::WarmBannerLetters();
     bool menuThere = false;
     const std::string menuText = ReadAll(dir + L"main_menu.txt", &menuThere);
     const bool vr = VrFromText(menuText);
@@ -238,7 +244,7 @@ void Setup(const std::wstring& dir) {
     g_yard.store(vr && yard, std::memory_order_relaxed);
     g_yardSwitch.store(yard, std::memory_order_relaxed);
     Log("training yard: main_menu.txt %s: the training yard %s", menuThere ? "read" : "not there",
-        yard ? "ON (the in-game menu's Training yard page)" : "OFF (`yard off`)");
+        yard ? "ON (the in-game menu's Training page)" : "OFF (`yard off`)");
     bool stateThere = false;
     const std::string stateText = ReadAll(dir + kStateFile, &stateThere);
     const AutoLoad autoLoad = AutoLoadFromText(stateText);
@@ -431,7 +437,18 @@ XrOut UpdateLocked(const XrIn& in, Output* picked) {
         g_canvas = dp::Canvas(kWidth, kHeight, g_bgra);
         g_dirty = true;
     }
-    if (g_dirty) Draw(&g_canvas, g_machine, g_hands);
+    if (g_dirty) {
+        // vr_ui.txt `style ink` (the default): the ink look, its picture kept per state (only the
+        // lasers' dots drawn when nothing else changed); `style shared|old`: as before.
+        static menuink::Painter painter;
+        static int lastInk = -1;
+        const bool ink = menuink::InkMenus(vrui::Current(g_dir));
+        if (static_cast<int>(ink) != lastInk) {
+            lastInk = ink;
+            Log("vr main menu: drawn in the %s look (vr_ui.txt style)", ink ? "ink" : "old panel");
+        }
+        Draw(&g_canvas, g_machine, g_hands, &painter, ink);
+    }
     return out;
 }
 
@@ -467,9 +484,9 @@ void PickNow(const Output& o) {
             if (fresh) {
                 const bool ok = fresh(&message);
                 Log("vr main menu: Start fresh: %s (%s)", ok ? "done" : "NOT done", message.c_str());
-                if (message.empty()) message = ok ? "Start fresh: done." : "Start fresh could not be done.";
+                if (message.empty()) message = ok ? "Fresh: done." : "Fresh could not be done.";
             } else {
-                message = "Start fresh is coming: a new save of the mod's own.";
+                message = "Fresh is coming: a new save of the mod's own.";
                 Log("vr main menu: Start fresh: coming (the mod's save is not in this build)");
             }
             std::lock_guard lock(g_mutex);

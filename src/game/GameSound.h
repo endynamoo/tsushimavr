@@ -70,6 +70,10 @@ bool ForceSwitch(uint32_t group, uint32_t state);
 bool LastSwitch(uint64_t* object, uint32_t* state);
 // Sets a switch now through Wwise's SetSwitch (byte-checked). Any thread.
 bool SetSwitchNow(uint32_t group, uint32_t state, uint64_t object);
+// Sets (or resets to its default) a game parameter on one object now, through Wwise's
+// SetRTPCValue / ResetRTPCValue (byte-checked before any hook). True when Wwise took it. Any thread.
+bool SetRtpcNow(uint32_t id, float value, uint64_t object);
+bool ResetRtpcNow(uint32_t id, uint64_t object);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P2):
 // the game's own sounds, every image.

@@ -62,14 +62,20 @@ bool PlanFlight(const Cut& cut, const Settings& s, uintptr_t ignore, int skull, 
 // The camera update: his head is hidden on his body after all (dismember's HideAfterAll, after
 // Step), for a flying head given back while he is still there.
 void HideLater(uintptr_t person, const char* why);
+// The camera update, after Step: groups of a flying head to hide on his body after all (its
+// simulated gear, when it cannot be drawn rigid on the flying head: Decap.h "The head's simulated
+// gear"). False when none waits. `groups` holds `most`.
+bool NextGroupHide(uintptr_t* person, uint16_t* groups, int* count, int most, char* why, size_t size);
 
 // `head_fly fragment` (Decap.h "The head's own palette"; flying-head, 2026-12-14): his head's own
 // meshes drawn with a palette of their own, so the clean stump stays on his body and the head flies.
 namespace fragment {
 
-// One of his shown head, hair or gear groups: its index, its mesh range (parts) and its children.
+// One of his shown head, hair or gear groups: its index, its hash (the game's name hash of
+// "<mesh>_grp", 0 unread), its mesh range (parts) and its children.
 struct Group {
     uint16_t index = 0;
+    uint64_t hash = 0;
     uint16_t mesh[2] = {};
     int32_t children = 0;
 };
@@ -86,6 +92,20 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
           int* hideCount, char* text, size_t size);
 // The camera update: the checks (each head drawn from its palette, else hidden), the landings.
 void Step(uint64_t now);
+// Headwear's draw sites A/B, for each record while a head flies (any render thread): its binding,
+// part and pass (1 main, 2 shadow, 3 other, 0 unknown). The main view's census (Decap.h Census).
+void NoteSiteRecord(uintptr_t binding, uintptr_t part, int pass);
+
+// What is stuck in a flying head (StuckFollow.h FollowHead): its skull joint, the skull's world
+// matrix in his palette (16 floats by rows) when the head's rows were kept at the cut, and the
+// flight's move since then (x -> R x + t). False when `person` has no head flying from its own
+// palette now (not taken, its rows not kept yet, or given back). Any thread.
+struct HeadNow {
+    int skull = -1;
+    float skullKept[16] = {};
+    Move move;
+};
+bool HeadNowOf(uintptr_t person, HeadNow* out);
 
 }  // namespace fragment
 

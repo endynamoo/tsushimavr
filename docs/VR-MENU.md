@@ -36,8 +36,8 @@ The prayer clap is now the **seal stance**'s (`game/HandSigns.h`, `hand_signs.tx
 ## Since 0.2 (2026-12-09): the menu button opens the mod's in-game VR menu
 
 The controller's menu button no longer reaches the game as START in play: it opens the mod's
-in-game VR menu (Resume, Game menu, Map, Equipment, Settings, Quit game), and that menu's
-**Game menu** row is the way to the game's own pause menu (`menu_button.txt`: `vr`, `pause on`,
+in-game VR menu (Resume, Game, Map, Equipment, Settings, Quit; one word a button since
+2026-12-16, VR-MAIN-MENU.md 4.7), and that menu's **Game** row is the way to the game's own pause menu (`menu_button.txt`: `vr`, `pause on`,
 `screen on` shipped; `game` gives the old START). Its Settings page opens this controls guide.
 See [VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6. So "the menu button still reaches the game" below
 (the pause, test step 9) holds only with `menu_button.txt` `game`.
@@ -165,7 +165,7 @@ does the same. `prayer_pose.txt` (a development switch) takes words, in any orde
 
 ### The pages
 
-Six tabs: **On foot, Sword, Riding, Bow, gadgets, Menus** (the launcher's Controls page's
+Six tabs: **Movement, Sword, Riding, Gear, Menus** (the launcher's Controls page's
 contexts, `controls::Context`), then **Settings**. The right stick flicked left or right moves
 one tab (round and round); it has to come back under 0.3 before the next. The menu opens on
 the tab it was left on.
@@ -179,7 +179,7 @@ are named at its bottom. The Settings page says "Settings (coming)" and what wil
 The text is baked offline, there is no font at run time: `tools/vr_menu_image.py` reads
 `ControlsTable.h` and writes `src/render/VrMenuImage.h` (all six pages as one coverage mask,
 1024 wide, 16 levels, run-length coded; about 0.5 MB of runs, 5.5 MB decoded into one upload
-buffer the first time the menu opens). The chosen tab's amber box is drawn by the shader from
+buffer the first time the menu opens). The chosen tab's vermilion box (amber before the ink look, 2026-12-16) is drawn by the shader from
 the tab boxes the tool writes. `--preview` writes `build/vr_menu_preview.png`.
 
 Each page has a **Close** button at its top right (a frame, a cross and "Close", baked into the
@@ -211,7 +211,7 @@ the index points:
 | The click | that hand's trigger pulled (0.5 or more) **after it was let go** (under 0.3) since the menu opened or since its last click: the triggers still held from the clap that opened it never click, nor a trigger held on | `vrmenu::Click` |
 
 - **Drawn:** a dot where each ray meets the panel (a warm white disc with a dark rim, about
-  5 mm), the tab or Close under it lit (grey on a dim tab or Close, brighter amber on the
+  5 mm), the tab or Close under it lit (dark red on a dim tab or Close, brighter vermilion on the
   chosen tab), and a thin ray (4 mm, see-through, fading toward the hand) from the fingertip
   to the dot, as a second quad with the panel's pipeline (`vrmenupanel::DrawRay`,
   `vrmenu::RayStrip`). A ray that misses the panel is not drawn.
@@ -251,14 +251,15 @@ panel's lower half, the page's text, so it should not happen; a tab changed then
   them starts the 5 s again, and a frame longer than 0.1 s counts 0.1 s. Then it opens as soon
   as the hands are free (no sword, bow, gadget or reins, the menu closed, not all four
   pressed). Once a start (`vrmenu::FirstOpen`); a clap opening before it counts.
-- **What:** the guide on the On foot tab, and a strip over the panel's top edge (the panel's
+- **What:** the guide on the Movement tab (was On foot), and a strip over the panel's top edge (the panel's
   width, 96 px of the image, 12 px gap; `vrmenu::BannerOf`): "Prayer clap at your chest (both
-  grips and triggers) / opens this guide any time." and a **Don't show again** button. The
+  grips and triggers) / opens this guide any time." and an **Understood** button (was Don't show
+  again; one word a button, VR-MAIN-MENU.md 4.7). The
   strip is a band of the image under the pages (`vrmenuimage::kBannerTop`, made by
   `tools/vr_menu_image.py`), drawn as its own quad (`vrmenupanel::DrawBanner`, the same
   shader: it reads the band as page `kBannerTop / kBannerHeight` of 96 rows).
 - **Closing:** Close (pointed), B or a clap, as always: it opens again at the next game start.
-  **Don't show again** (pointed, the trigger pulled; its own dot, lit box and click on the
+  **Understood** (pointed, the trigger pulled; its own dot, lit box and click on the
   strip) closes it and writes `guide_seen=1` (the file's other lines kept): it never opens by
   itself again. The clap opens it any time, without the strip.
 - The uninstall script removes `tsushimavr_state.txt`.
@@ -383,7 +384,7 @@ Start the game from TsushimaVR.exe with the default settings (the new setting is
 2. Read the page. **Expect:** sharp, readable text in both eyes, the same in each (no
    doubling), not swimming when the head moves (world-fixed).
 3. Flick the right stick right five times, then left once. **Expect:** Sword, Riding, Bow,
-   gadgets, Menus, Settings, then Menus; a light buzz on each; the amber box follows.
+   gadgets, Menus, Settings, then Menus; a light buzz on each; the vermilion box follows.
 4. Clap again (let go first). **Expect:** it closes with a buzz; the grips and triggers did
    nothing in the game.
 5. Open it, press B. **Expect:** it closes; Jin does not dodge.

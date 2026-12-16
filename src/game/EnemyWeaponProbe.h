@@ -33,10 +33,22 @@
 // "pole_head high" (P1b: which end of a pole's box its head is at; `low` turns every pole round,
 // should the headset show the haft's butt ahead of the hand), "noheavy" (2026-12-12: `take` takes the
 // brutes' maces and heavy axes too; this keeps them out), "noshields" (likewise the shields),
-// "shield_roll 90" (2026-12-15, degrees, -180 to 180: a taken shield turned round the forearm of
-// the hand holding it, clockwise as the player looks down that forearm from the elbow; the owner:
-// "Shields need to be rotated 90 degrees clockwise when gripped"; ForeignWeapon.h RollShield),
-// "shield_roll_left 90" (the left hand's alone; by default as shield_roll).
+// "shield_roll 0" and "shield_pitch 0" (2026-12-16, degrees, -180 to 180: live trims round a
+// taken shield's solved hold, ForeignWeapon.h HoldShield, where its long axis runs along the
+// controller's handle and its outer face looks ahead: `shield_roll` turns it round the fingers'
+// way, clockwise as the player looks along it; `shield_pitch` then tips it forward round the
+// hand's left-right axis; `shield_pitch 90` is the strapped hold for a forearm raised upright),
+// "shield_roll_left" and "shield_pitch_left" (the left hand's alone; else as the right's),
+// "shield_spin 90" (2026-12-16, degrees, -180 to 180: the ROUND shield turned round its own centre,
+// round its face, clockwise as the player sees it from behind; the owner: "R hand round needs to
+// keep its position and rotate around the model's center 90 degrees either way so the sword cutout
+// works correctly"; the tall shield and the buckler are not turned), "shield_spin_left" (the left
+// hand's; by default the mirror of the right's, 180 less shield_spin: "L hand round needs a
+// symmetrical flip").
+// The shield bash (2026-12-16, ShieldBash.h): "shield_bash_hit 150" (cm/s: a held shield's face
+// driven into an enemy this fast bumps him), "shield_bash_launch 450" (cm/s: this fast it sends him
+// flying), "shield_bash_force 1" (how hard), "shield_bash_damage 0.1" (of the katana's hit), and
+// "noshield_bash" (the shield guards only: no recoil after its parry, no bash).
 //
 // Bout 308 (2026-12-12): an enemy killed by the game's own finisher or backstab has his drawn
 // weapon and his shield gone from his list by the time he dies (the two Heavy Shieldmen: "died
@@ -60,6 +72,7 @@
 #include "game/EnemyGuard.h"  // IsWeapon, IsShield
 #include "game/ForcePull.h"
 #include "game/Recoil.h"      // ClassOf
+#include "game/ShieldBash.h"  // Config
 #include "game/WeaponTypes.h"
 
 namespace tsv::enemyweapons {
@@ -101,7 +114,18 @@ inline const char* GripDefaultName(GripDefault g) {
     return g == GripDefault::Reverse ? "reverse" : g == GripDefault::Auto ? "auto" : "forward";
 }
 
-inline constexpr float kShieldRollDefault = 90.0f;  // shield_roll, degrees (ForeignWeapon.h RollShield)
+// 2026-12-16: trims round the solved hold (ForeignWeapon.h HoldShield); it needs none.
+inline constexpr float kShieldRollDefault = 0.0f;   // shield_roll, degrees
+inline constexpr float kShieldPitchDefault = 0.0f;  // shield_pitch, degrees
+inline constexpr float kShieldSpinDefault = 90.0f;  // shield_spin, degrees (the round shield only)
+// The left hand's spin that mirrors the right hand's `right` (ForeignWeapon.h HoldShield): 180
+// less it, in -180..180.
+inline float MirroredSpin(float right) {
+    float v = 180.0f - right;
+    while (v > 180.0f) v -= 360.0f;
+    while (v <= -180.0f) v += 360.0f;
+    return v;
+}
 
 struct Switch {
     bool on = false;
@@ -121,8 +145,18 @@ struct Switch {
     float slide = 0.0f;     // cm along its Z: the hand's place on its handle
     float damage = 0.0f;    // of the katana's hit; 0: the class's own
     GripDefault grip = GripDefault::Forward;
-    float shieldRoll = kShieldRollDefault;      // 2026-12-15: a shield round the right forearm
+    float shieldRoll = kShieldRollDefault;      // 2026-12-16: a trim round the right hand's fingers' way
     float shieldRollLeft = kShieldRollDefault;  // and the left (shield_roll_left; else shield_roll)
+    float shieldPitch = kShieldPitchDefault;      // then tipped forward in the right hand
+    float shieldPitchLeft = kShieldPitchDefault;  // and the left (shield_pitch_left; else shield_pitch)
+    float shieldSpin = kShieldSpinDefault;        // 2026-12-16: the round shield round its face, right hand
+    float shieldSpinLeft = MirroredSpin(kShieldSpinDefault);  // the left (shield_spin_left; else the mirror)
+    // 2026-12-16 ~15:00, the owner's live tuning (any shield): turns applied LAST, in the shield's
+    // own frame: round its face's normal (shield_face: 180 turns it upside down) and round its long
+    // axis (shield_long: 180 puts it on the other side of the arm; a few degrees angle it in).
+    float shieldFace = 0.0f, shieldFaceLeft = 0.0f;
+    float shieldLong = 0.0f, shieldLongLeft = 0.0f;
+    shieldbash::Config bash;  // 2026-12-16: the shield bash's words (ShieldBash.h)
     bool operator==(const Switch&) const = default;
 };
 inline constexpr int kMostFollowed = 16;
@@ -130,7 +164,8 @@ inline constexpr int kMostFollowed = 16;
 inline Switch ParseSwitch(bool exists, const std::string& text) {
     Switch s;
     s.on = exists;
-    bool noPoles = false, noHeavy = false, noShields = false, leftRoll = false;
+    bool noPoles = false, noHeavy = false, noShields = false, leftRoll = false, leftPitch = false, leftSpin = false;
+    bool leftFace = false, leftLong = false;
     size_t at = 0;
     std::string word, value;
     while (deathprobe::NextWord(text, &at, &word)) {
@@ -183,8 +218,37 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
             s.shieldRollLeft = v;
             leftRoll = true;
         }
+        else if (word == "shield_pitch" && number(-180.0f, 180.0f)) s.shieldPitch = v;
+        else if (word == "shield_pitch_left" && number(-180.0f, 180.0f)) {
+            s.shieldPitchLeft = v;
+            leftPitch = true;
+        }
+        else if (word == "shield_spin" && number(-180.0f, 180.0f)) s.shieldSpin = v;
+        else if (word == "shield_spin_left" && number(-180.0f, 180.0f)) {
+            s.shieldSpinLeft = v;
+            leftSpin = true;
+        }
+        else if (word == "shield_face" && number(-180.0f, 180.0f)) s.shieldFace = v;
+        else if (word == "shield_face_left" && number(-180.0f, 180.0f)) {
+            s.shieldFaceLeft = v;
+            leftFace = true;
+        }
+        else if (word == "shield_long" && number(-180.0f, 180.0f)) s.shieldLong = v;
+        else if (word == "shield_long_left" && number(-180.0f, 180.0f)) {
+            s.shieldLongLeft = v;
+            leftLong = true;
+        }
+        else if (word == "noshield_bash") s.bash.on = false;
+        else if (word == "shield_bash_hit" && number(shieldbash::kSlowest, shieldbash::kMostHit)) s.bash.hit = v;
+        else if (word == "shield_bash_launch" && number(shieldbash::kSlowest, shieldbash::kMostLaunch)) s.bash.launch = v;
+        else if (word == "shield_bash_force" && number(0.0f, shieldbash::kMostForce)) s.bash.force = v;
+        else if (word == "shield_bash_damage" && number(0.0f, shieldbash::kMostDamage)) s.bash.damage = v;
     }
     if (!leftRoll) s.shieldRollLeft = s.shieldRoll;
+    if (!leftPitch) s.shieldPitchLeft = s.shieldPitch;
+    if (!leftSpin) s.shieldSpinLeft = MirroredSpin(s.shieldSpin);
+    if (!leftFace) s.shieldFaceLeft = s.shieldFace;
+    if (!leftLong) s.shieldLongLeft = -s.shieldLong;  // mirrored: "toward the centre" in both hands
     s.poles = s.take && !noPoles;
     s.heavy = s.take && !noHeavy;
     s.shields = s.take && !noShields;
@@ -204,13 +268,16 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
         size -= static_cast<size_t>(n);
     }
     if (s.take) {
-        return n + std::snprintf(out, size,
+        const int m = std::snprintf(out, size,
                              "ON, TAKE: the weapons of enemies dying within %.0f m, followed (lines for "
                              "%.0f s, every %.1f s), at most %d; a grip at a dead swordsman's sword%s or a "
                              "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
                              "damage %s%.2f)%s%s; a dropped one kept %.0f s after the death (keep; 0: the "
                              "game's own time); grip %s (unless the hand meets the handle clearly the other way); "
-                             "a shield rolled %.0f deg (right) and %.0f deg (left) clockwise round the forearm",
+                             "a shield in the solved hold (its long axis along the controller's handle, its face ahead), "
+                             "trimmed %.0f deg (right) and %.0f deg (left) round the fingers' way, then "
+                             "%.0f deg (right) and %.0f deg (left) forward; the round shield spun %.0f deg (right) and %.0f "
+                             "deg (left) round its face",
                              s.range / 100.0f, s.watch, s.every, s.most,
                              !s.poles ? " (nopoles: no poles)"
                              : s.poleHeadLow ? " or spearman's pole (both hands steer it; pole_head low: its head at its box's low end)"
@@ -220,7 +287,15 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                                      : "; noheavy: no maces or heavy axes",
                              s.shields ? "; a shield too, held in a hand to guard that side"
                                        : "; noshields: no shields",
-                             s.keep, GripDefaultName(s.grip), s.shieldRoll, s.shieldRollLeft);
+                             s.keep, GripDefaultName(s.grip), s.shieldRoll, s.shieldRollLeft, s.shieldPitch,
+                             s.shieldPitchLeft, s.shieldSpin, s.shieldSpinLeft);
+        if (m < 0 || static_cast<size_t>(m) >= size || !s.shields) return n + m;
+        // The shield bash (ShieldBash.h), after the shield's words.
+        out += m;
+        size -= static_cast<size_t>(m);
+        const int b = std::snprintf(out, size, "; ");
+        if (b < 0 || static_cast<size_t>(b) >= size) return n + m + b;
+        return n + m + b + shieldbash::Describe(s.bash, out + b, size - static_cast<size_t>(b));
     }
     return n + std::snprintf(out, size,
                          "ON (read only): the weapons of enemies dying within %.0f m, followed for "

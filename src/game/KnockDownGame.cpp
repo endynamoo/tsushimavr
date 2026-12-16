@@ -60,6 +60,7 @@ using ReleaseFn = void (*)(uintptr_t object);
 uintptr_t g_base = 0;
 std::atomic<int> g_state{0};  // 0 not checked, 1 ready, -1 not as expected
 std::atomic<bool> g_failed{false};
+std::atomic<bool> g_heroFailed{false};  // the stumble on Jin faulted (RequestHeroStumble)
 
 bool Read(uintptr_t address, void* out, size_t size) {
     __try {
@@ -115,14 +116,15 @@ bool Ready() {
     return s == 1 && !g_failed.load(std::memory_order_relaxed);
 }
 
-// Why `person` cannot be knocked down now, or nullptr.
-const char* Refuse(uintptr_t person) {
+// Why `person` cannot be knocked down now, or nullptr. `hero`: Jin (the lock break's stagger,
+// LockBreak.h) in place of a person on foot.
+const char* Refuse(uintptr_t person, bool hero = false) {
     if (!Ready()) {
         return g_failed.load() ? "the game's knock-down faulted before (off until a restart)"
                                : "the game's knock-down is not as expected (the log says where)";
     }
-    if (VtableOf(person) != kPersonVtable) {
-        return "not a person on foot";
+    if (VtableOf(person) != (hero ? kHeroVtable : kPersonVtable)) {
+        return hero ? "not Jin" : "not a person on foot";
     }
     int32_t life = 0;
     if (!ReadValue(person + kLifeState, &life) || life >= 2) {
@@ -201,6 +203,25 @@ const char* RequestStumble(uintptr_t person, const float way[4]) {
         Log("knockdown: the game's stumble FAULTED on %llX: off until the game restarts",
             static_cast<unsigned long long>(person));
         return "the game's stumble faulted";
+    }
+    return why;
+}
+
+const char* RequestHeroStumble(uintptr_t jin, const float way[4]) {
+    if (g_heroFailed.load(std::memory_order_relaxed)) {
+        return "the game's stumble on Jin faulted before (off until a restart)";
+    }
+    if (const char* why = Refuse(jin, true)) {
+        return why;
+    }
+    alignas(16) float w[4] = {way[0], way[1], way[2], 0.0f};
+    const char* why = nullptr;
+    if (!CallStumble(jin, w, &why)) {
+        g_heroFailed.store(true);  // the enemies' stumble and knock-down stay
+        Log("knockdown: the game's stumble FAULTED on Jin %llX: Jin's stagger off until the game "
+            "restarts",
+            static_cast<unsigned long long>(jin));
+        return "the game's stumble on Jin faulted";
     }
     return why;
 }

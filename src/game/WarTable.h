@@ -4,14 +4,17 @@
 // panel, before the physical table in the hub. Two views on one page (InGameMenu.h AddPage):
 //   - the map: the counts, the upgrades, the class worn, the places under raid, lost and held,
 //     and a little top-down map of every known place coloured by its state (north up, east
-//     right, the player a white ring), its legend the last line; rows Loadouts, Mark a zone here
-//     (with fortress_react.txt `dev`: a "Test:" line and two test rows before them).
+//     right, the player a white ring), its legend the last line; rows Loadouts, Mark (a zone
+//     here) (with fortress_react.txt `dev`: a "Test:" line and two test rows, Fortify and Win,
+//     before them).
 //   - the loadouts: the four classes (locked ones greyed with what unlocks them, the worn one
-//     ticked; picking it again takes it off) and a row back to the map.
+//     ticked; picking it again takes it off) and Back (to the map).
 //   - the tales (quests.txt journal, QuestBook.h): the war phase, then the quests as rows (open
 //     ones first, nearest first, with distance and direction; ended ones greyed), the tracked one
-//     ticked (picking it tracks it), then Mark a zone here and a row back. With the journal on,
-//     the map view's two rows are Tales and Loadouts (Mark a zone here moves to the tales).
+//     ticked (picking it tracks it), then Mark and Back. With the journal on, the map view's two
+//     rows are Tales and Loadouts (Mark moves to the tales).
+// Its page is "War" (InGameMenu.h kPageWar): one word a button (OneWord), the tales' and the
+// loadouts' own names apart.
 // Pure: tested by war_table_selftest. Lines on the map view stay left of the map's box and
 // short (about 48 characters at the panel's scale 2).
 
@@ -189,17 +192,18 @@ inline im::PageContent MapPage(const TableIn& in) {
     add(tt::State::Freed, true, 0);
     while (page.lines.size() < kMapLines - 1) page.lines.push_back("");
     page.lines.push_back(kLegend);
-    // fortress_react.txt `dev`: its two test rows first (only two rows fit under the map's lines,
-    // so Loadouts and Mark a zone are out of reach while `dev` is in the file).
+    // fortress_react.txt `dev`: its two test rows first. Two rows fit under the map's lines at full
+    // size; with the test rows there are four, laid out tight in two columns (InGameMenu.h
+    // RowsLayout), so Tales and Loadouts stay in reach.
     if (in.fortDev) {
-        page.rows.push_back({"fort:level", "Test: nearest place level +1", true, false, false});
-        page.rows.push_back({"fort:won", "Test: nearest place won", true, false, false});
+        page.rows.push_back({"fort:level", "Fortify", true, false, false});  // the nearest place's level +1
+        page.rows.push_back({"fort:won", "Win", true, false, false});          // the nearest place won
     }
-    // quests.txt journal: the tales first (Mark a zone here is on the tales' view then).
+    // quests.txt journal: the tales first (Mark is on the tales' view then).
     if (in.journal.on) page.rows.push_back({"view:tales", TalesRowLabel(in.journal), true, false, false});
     page.rows.push_back({"view:loadouts", "Loadouts", true, false, false});
     // zones.txt (SpawnZones.h): a zone where the onryō stands, as Ctrl+F7.
-    if (!in.journal.on) page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
+    if (!in.journal.on) page.rows.push_back({"zone:mark", "Mark", true, false, false});  // a zone here
     page.dots = Dots(in.places, in.you);
     if (page.dots.empty()) page.dots.push_back({0.5f, 0.5f, 0, false});  // the empty box still drawn
     return page;
@@ -229,40 +233,52 @@ inline im::PageContent LoadoutPage(const TableIn& in) {
             label += ": free " + std::to_string(UnlockAt(c)) + " villages";
         }
         if (label.size() > kMostRowChars) label.resize(kMostRowChars);
-        page.rows.push_back({RowId(c), label, open, true, in.worn == c});
+        const bool worn = in.worn == c;
+        page.rows.push_back({RowId(c), label, open, true, worn, worn && open, worn && open ? "Worn" : ""});
     }
-    page.rows.push_back({"view:map", "Back to the map", true, false, false});
+    page.rows.push_back({"view:map", "Back", true, false, false});  // to the map
     return page;
 }
 
 // The tales' view: quests as rows at most (with one line above them, five rows fit: the quests,
-// Mark a zone here and Back to the map).
+// Mark and Back).
 inline constexpr size_t kTaleRows = 3;
 
 inline std::string TaleRowId(const quests::Quest& q) {
     return "tale:" + std::to_string(quests::Book::Id(q));
 }
 
+// The tracked tale's row: ticked, drawn chosen (InGameMenuPanel.h: a gold bar, a brush check, a
+// warmer red) with this tag at its right (the owner, 2026-12-16: "I didn't see a real good visual
+// feedback that a Tale was selected").
+inline constexpr const char* kTrackedTag = "Tracked";
+
 inline im::PageContent TalesPage(const TableIn& in) {
     im::PageContent page;
     page.title = "War table: tales";
     const quests::Journal& j = in.journal;
     int open = 0;
-    for (const quests::Quest& q : j.quests) open += quests::Open(q.state);
-    char b[160];
+    const quests::Quest* tracked = nullptr;
+    for (const quests::Quest& q : j.quests) {
+        open += quests::Open(q.state);
+        if (quests::Open(q.state) && j.tracked && quests::Book::Id(q) == j.tracked) tracked = &q;
+    }
+    const std::string more = " +" + std::to_string(j.quests.size() > kTaleRows ? j.quests.size() - kTaleRows : 0) + " more.";
+    const std::string pick = tracked ? " Tracking: " + tracked->place.substr(0, 20) + "." : std::string(" Pick one to track.");
+    char b[192];
     std::snprintf(b, sizeof(b), "War phase %d: %s. %d open.%s", j.phase, quests::PhaseName(j.phase), open,
-                  j.quests.size() > kTaleRows ? (" +" + std::to_string(j.quests.size() - kTaleRows) + " more.").c_str()
-                                              : " Pick one to track.");
+                  j.quests.size() > kTaleRows ? more.c_str() : pick.c_str());
     page.lines.push_back(b);
     if (j.quests.empty()) page.lines.push_back("No tales yet: raids and dug-in camps come here.");
     for (size_t i = 0; i < j.quests.size() && i < kTaleRows; ++i) {
         const quests::Quest& q = j.quests[i];
         const bool open = quests::Open(q.state);
+        const bool picked = open && quests::Book::Id(q) == j.tracked;
         page.rows.push_back({TaleRowId(q), quests::JournalLabel(q, in.you.known, in.you.x, in.you.y, kMostRowChars),
-                             open, true, open && quests::Book::Id(q) == j.tracked});
+                             open, true, picked, picked, picked ? kTrackedTag : ""});
     }
-    page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
-    page.rows.push_back({"view:map", "Back to the map", true, false, false});
+    page.rows.push_back({"zone:mark", "Mark", true, false, false});  // a zone here
+    page.rows.push_back({"view:map", "Back", true, false, false});    // to the map
     return page;
 }
 

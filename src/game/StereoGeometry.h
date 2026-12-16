@@ -19,9 +19,16 @@
 //   lod_scale=x    the main camera's own LOD distance scales (+0x688, +0x68C, +0x690) times x
 //                  (0.5 to 8; 1 = the game's), B12-F; 8 since 2026-12-15 (far flicker)
 //   lod_at=write   lod_scale= applied where the game writes the scales (+0x808C90's end), so every
-//                  reader in a render sees it; lod_at=occlusion (the default) applies it at the
-//                  occlusion's camera, as before ("Far flicker: FG or LOD, 2026-12-15")
+//                  reader in a render sees it (the default since 2026-12-16, fix/fg-pingpong-all);
+//                  lod_at=occlusion applies it at the occlusion's camera, as before ("Far flicker:
+//                  FG or LOD, 2026-12-15"). Either way the right render of a pair tick gets the left
+//                  render's scales (PinToLeft), so both eyes choose every LOD alike.
+//   lod_steady=1   while pairs run, the scales never move in: the game's own value is held at the
+//                  highest it wrote since pairs began (at most the flat game's 2.25, SteadyBase),
+//                  so its world volumes' LOD changes no longer switch things at every distance as
+//                  you walk (the default, 2026-12-16); lod_steady=0: the game's value as it comes
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -43,7 +50,11 @@ struct Words {
     int lodEye = 0;             // lod_eye= (B12-F, B13): kLodEyeOff, Left, Own, Right
     float lodScale = 1.0f;      // lod_scale= (B12-F)
     bool lodScaleGiven = false; // B13-profile: lod_scale= is in the file (else stereo_profile.txt's lod)
-    int lodAt = 0;              // lod_at= (far flicker): kLodAtOcclusion, kLodAtWrite
+    int lodAt = 1;              // lod_at= (far flicker): kLodAtWrite (default since 2026-12-16), kLodAtOcclusion
+    bool lodSteady = true;      // lod_steady= (2026-12-16): the game's own scale held from moving in while pairs run
+    // lod_only= (2026-12-16, the owner's floor holes): which of the three scales (+0x688, +0x68C,
+    // +0x690: bits 1, 2, 4) take lod_scale=; the others keep the game's own. 7 = all three.
+    int lodOnly = 7;
 };
 
 inline constexpr int kLodEyeOff = 0;
@@ -90,11 +101,32 @@ inline void LodEyeValue(const std::string& value, int* mode) {
     else if (value == "off" || value == "0" || value == "no") *mode = kLodEyeOff;
 }
 
+// lod_only=: "all", or any of 688, 68c, 690 joined by + or , (e.g. 688+690). Unknown: left as is.
+inline void LodOnlyValue(const std::string& value, int* out) {
+    if (value == "all") { *out = 7; return; }
+    int mask = 0;
+    size_t at = 0;
+    while (at <= value.size()) {
+        size_t end = value.find_first_of("+,", at);
+        if (end == std::string::npos) end = value.size();
+        std::string part = value.substr(at, end - at);
+        for (char& c : part) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (part == "688" || part == "0x688") mask |= 1;
+        else if (part == "68c" || part == "0x68c") mask |= 2;
+        else if (part == "690" || part == "0x690") mask |= 4;
+        else if (part == "none") mask |= 0;
+        else return;  // not understood: keep what was there
+        at = end + 1;
+    }
+    *out = mask;
+}
+
 inline bool SameWords(const Words& a, const Words& b) {
     return a.skyQuery == b.skyQuery && a.eyeFrustum == b.eyeFrustum &&
            a.occlusionOwn == b.occlusionOwn && a.fadeKeep == b.fadeKeep &&
            a.occlusionOff == b.occlusionOff && a.lodEye == b.lodEye && a.lodScale == b.lodScale &&
-           a.lodScaleGiven == b.lodScaleGiven && a.lodAt == b.lodAt;
+           a.lodScaleGiven == b.lodScaleGiven && a.lodAt == b.lodAt && a.lodSteady == b.lodSteady &&
+           a.lodOnly == b.lodOnly;
 }
 
 // "1", "on", "yes" turn a word on; "0", "off", "no" off; anything else leaves it as it was.
@@ -132,6 +164,8 @@ inline Words ParseWords(bool there, const std::string& text) {
                 else if (key == "occlusion_off") WordValue(value, &w.occlusionOff);
                 else if (key == "lod_eye") LodEyeValue(value, &w.lodEye);
                 else if (key == "lod_at") LodAtValue(value, &w.lodAt);
+                else if (key == "lod_steady") WordValue(value, &w.lodSteady);
+                else if (key == "lod_only") LodOnlyValue(value, &w.lodOnly);
                 else if (key == "lod_scale") {
                     ScaleValue(value, &w.lodScale);
                     w.lodScaleGiven = true;  // B13-profile
@@ -487,6 +521,38 @@ inline LodChoice ChooseLod(int mode, bool right, uint32_t counter, uint32_t last
     return c;
 }
 
+// lod_steady= (2026-12-16; the owner: pop-in at ~10 m, ~50 m, ~100 m and 500-1000 m, buildings and
+// their soft shadows). The log of 08:37-08:40 (FG per eye, lod 4): `B12-F 10 s: ... +0x688 1.055 ->
+// 4.219` at 08:38:03, `1.572 -> 6.289` ten seconds later, then 1.582; 08:28-08:30 the same: 1.055,
+// 1.115, 1.079, 1.580, 1.566 (and the foliage probe's "LOD scales" 4.22, 4.27, 4.30, 5.60, 6.32,
+// 6.16, 5.42 in between: a blend, not a step). The game's own scale is its FOV term (0.469 in the
+// headset) times the world volumes' LOD_ADJUST (2.25 out in the open, 3.37 in some places), blended
+// as Jin walks between volumes. Every LOD distance follows it, so while it blends down every
+// distance band moves in at once: things switch to their lower detail (or out) at 10 m and at
+// 1000 m alike, a third nearer. That is the game's own behaviour (flat play does it too, at 1/0.469
+// times the distances, where a switch is fewer pixels); our lod_scale= only multiplies it. Held:
+// while pairs run, the base is the highest the game wrote since they began (never above the flat
+// game's 2.25: the cost stays bounded), so the distances only ever move out; a pause, a menu or a
+// cutscene (not pairs) start it over.
+inline constexpr float kSteadyMost = 2.25f;
+struct SteadyBase {
+    bool have = false;
+    float most = 0.0f;
+};
+
+inline float Steady(SteadyBase* s, float base, bool pairs, bool on) {
+    if (!on || !pairs || !(base > 0.0f) || !std::isfinite(base)) {
+        s->have = false;
+        return base;
+    }
+    if (!s->have || base > s->most) {
+        s->most = base;
+        s->have = true;
+    }
+    const float cap = base > kSteadyMost ? base : kSteadyMost;
+    return s->most < cap ? s->most : cap;
+}
+
 // lod_scale=: the value a scale field gets, tracking what the game wrote. `base` is the game's
 // value, `written` ours; a value that is neither means the game wrote it again (its settings
 // callback): that is the new base.
@@ -496,12 +562,13 @@ struct ScaleTrack {
     float written = 0.0f;
 };
 
-inline float NextScale(ScaleTrack* t, float now, float scale) {
+// `steady` (lod_steady=): the base to scale, when given; the game's own otherwise.
+inline float NextScale(ScaleTrack* t, float now, float scale, SteadyBase* steady = nullptr, bool pairs = false) {
     if (!t->have || now != t->written) {
         t->base = now;
         t->have = true;
     }
-    t->written = t->base * scale;
+    t->written = (steady ? Steady(steady, t->base, pairs, true) : t->base) * scale;
     return t->written;
 }
 
@@ -531,12 +598,45 @@ bool CheckFarLod(Fetch&& fetch) {
     return true;
 }
 
+// Both eyes' LOD alike (fix/fg-pingpong-all, 2026-12-16; the owner: "pop-in of far (~100 m)
+// buildings and their soft shadows, and pop-in at medium (~50 m)"). The game writes its scale again
+// in every render from inputs that follow the camera (its world volumes' LOD_ADJUST, the FOV term),
+// so the left and the right render of one tick could each get their own value: at a LOD boundary
+// one eye would switch a tick before the other, and each eye's frame generation would interpolate
+// across it. The right render of a pair tick gets the scales the left render of the same tick got.
+struct PairScales {
+    uint32_t counter = 0;  // the tick of the left render that wrote them
+    bool have[3] = {false, false, false};
+    float value[3] = {};
+};
+
+// `want` for scale k in this render: the left render's of the same tick in the right render (and
+// *differed when the right render's own differed), else `want` (kept for the right one).
+inline float PinToLeft(PairScales* p, int k, bool right, uint32_t counter, float want, bool* pinned,
+                       bool* differed) {
+    *pinned = *differed = false;
+    if (k < 0 || k > 2) return want;
+    if (!right) {
+        if (p->counter != counter) {
+            p->have[0] = p->have[1] = p->have[2] = false;
+            p->counter = counter;
+        }
+        p->have[k] = true;
+        p->value[k] = want;
+        return want;
+    }
+    if (!p->have[k] || p->counter != counter) return want;
+    *pinned = true;
+    *differed = p->value[k] != want;
+    return p->value[k];
+}
+
 // lod_at=write: at the callback's end, the game's new value `raw` becomes the base and ours is
 // written; the occlusion's NextScale then finds it as written and leaves it.
-inline float AtWrite(ScaleTrack* t, float raw, float scale) {
+inline float AtWrite(ScaleTrack* t, float raw, float scale, SteadyBase* steady = nullptr, bool pairs = false) {
     t->base = raw;
     t->have = true;
-    t->written = raw * scale;
+    t->written = (steady ? Steady(steady, raw, pairs, true) : raw) * scale;
     return t->written;
 }
 

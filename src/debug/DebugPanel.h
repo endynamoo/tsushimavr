@@ -159,6 +159,7 @@ struct Status {
     // it ON and the mod kept it in passthrough; or a call was left alone (not AMD's layout).
     bool frameGenHeld = false, frameGenLeftAlone = false;
     bool frameGenPerEye = false;  // game-fg: the game's frame generation runs per eye (GameFrameGenGame.h)
+    bool dlssgHeld = false;       // the game asked for DLSS frame generation; the mod sent it off (PerEyeUpscaleGame.h)
     std::string provider;          // the FidelityFX watch's name of the upscaler ("" unknown)
     uint32_t gameWidth = 0, gameHeight = 0;      // the game's image (backbuffer)
     uint32_t renderWidth = 0, renderHeight = 0;  // the upscaler's input, when watched
@@ -264,12 +265,14 @@ inline Line FrameGenLine(const Status& s) {
     // The mod's own: headset frames that showed the held image again, reprojected by the runtime.
     const std::string repeated = Printf(", reproj %.0f/s", s.repeatedPerSecond);
     // FSR's: kept in passthrough by the mod in VR, so it makes no frames (yellow: the game's
-    // menu still has it on). DLSS-G is not held off yet (red), nor a call the mod left alone.
+    // menu still has it on). DLSS-G likewise (yellow) once its options came through the mod; a
+    // call the mod left alone is red.
     // game-fg: the game's own frame generation, per eye in the headset (green).
     if (s.frameGenPerEye && !s.frameGenLeftAlone) return {"Frame gen: game ON, per eye" + repeated, kGreen};
     if (s.frameGenHeld && !s.frameGenLeftAlone) {
         return {"Frame gen: game ON, held off in VR" + repeated, kYellow};
     }
+    if (s.dlssgHeld && !s.frameGenLeftAlone) return {"Frame gen: DLSS FG ON, held off in VR" + repeated, kYellow};
     if (s.frameGen || s.frameGenLeftAlone) {
         return {std::string("Frame gen: ON (") + (s.dlssg ? "DLSS FG" : "FSR FG") + ")" +
                     (s.frameGenLeftAlone ? ", a call not read (dropped)" : "") + repeated,
@@ -924,6 +927,7 @@ struct BannerPlace {
     float scale = 1.0f;
     float turnDeg = 25.0f;
     bool sharedStyle = false;  // the menus' panel look (debug/DebugPanel.h style)
+    bool ink = false;          // the ink-wash look (xr/BannerArt.h; vr_ui.txt `style ink`)
 };
 
 // Its place: `yawDeg` left of the view's centre, `pitchDeg` up (negative: down), lazily followed
@@ -957,8 +961,31 @@ struct BannerStyle {
 inline constexpr int kBannerRowGap = 6;  // pixels between two rows
 inline constexpr BannerStyle kItemBanner{1, kBannerTextScale, kBannerWidthM, kWidth, kBannerH};
 inline constexpr BannerStyle kTwoRowBanner{2, 2, 0.44f, 600, 2 * kGlyphH * 2 + kBannerRowGap + 2 * 7};  // 52 pixels
-inline constexpr int kBannerMaxW = kTwoRowBanner.widthPx > kWidth ? kTwoRowBanner.widthPx : kWidth;
-inline constexpr int kBannerMaxH = kTwoRowBanner.heightPx > kBannerH ? kTwoRowBanner.heightPx : kBannerH;
+// The wrapped banner (the VR UI swarm, 2026-12-15: "Town: stronghold (level 3): +6 Mongols, 2 Oni,
+// a counter wave, the fallen around it" was cut at the item strip's 27 letters): up to three rows
+// of 36 letters at the two rows' letter size (the same millimetres a column), its height by the
+// rows it holds (xr/BannerLayout.h Fit: a short title, then the detail). One width for every
+// banner of the left band, so a Ki line that grows by "+1 Ki" does not jump.
+inline constexpr int kWrapRows = 3;
+inline constexpr int kWrapWidthPx = 456;
+inline constexpr float kWrapWidthM = kTwoRowBanner.widthM * kWrapWidthPx / kTwoRowBanner.widthPx;  // 0.3344
+inline constexpr int WrapHeightPx(int rows) {
+    return rows * kGlyphH * 2 + (rows > 1 ? (rows - 1) * kBannerRowGap : 0) + 2 * 7;
+}
+inline constexpr BannerStyle WrapStyle(int rows) {
+    return BannerStyle{rows < 1 ? 1 : (rows > kWrapRows ? kWrapRows : rows), 2, kWrapWidthM, kWrapWidthPx,
+                       WrapHeightPx(rows < 1 ? 1 : (rows > kWrapRows ? kWrapRows : rows))};
+}
+inline constexpr BannerStyle kWrapBanner = WrapStyle(kWrapRows);  // 74 pixels tall
+// The ink-wash strip (xr/BannerArt.h, vr_ui.txt `style ink`; the owner, 2026-12-16: "We need
+// prettier banners"): 23 degrees at 32 pixels a degree, up to a title and three rows tall.
+inline constexpr int kInkWidthPx = 736;
+inline constexpr int kInkMaxHeightPx = 216;
+inline constexpr int kMaxOf(int a, int b) { return a > b ? a : b; }
+inline constexpr int kBannerMaxW =
+    kMaxOf(kMaxOf(kMaxOf(kTwoRowBanner.widthPx, kWidth), kWrapBanner.widthPx), kInkWidthPx);
+inline constexpr int kBannerMaxH =
+    kMaxOf(kMaxOf(kMaxOf(kTwoRowBanner.heightPx, kBannerH), kWrapBanner.heightPx), kInkMaxHeightPx);
 inline constexpr int BannerColumns(const BannerStyle& style) {
     return (style.widthPx - 2 * kMargin - 8) / (kCellW * style.textScale);  // the item's 27, two rows' 48
 }

@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstring>
@@ -11,6 +12,8 @@
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <safetyhook.hpp>
 
@@ -19,6 +22,7 @@
 #include "core/Signatures.h"
 #include "feature/Feature.h"
 #include "game/BodyViewGame.h"
+#include "game/DecapGame.h"  // the flying head's main-view census
 #include "platform/SliceProbe.h"
 
 // Jin's hair, mask and helmet in the view only (Headwear.h has the rules and the static notes).
@@ -234,6 +238,39 @@ bool OtherBody(uintptr_t binding, uintptr_t listSlot) {
     return true;
 }
 
+// --- His worn head pieces' keys, as his model draws them (SetWornKeys) ---------------------------
+// Sorted, published under a sequence word (odd while written); the hooks read without a lock and
+// take "not known" for a read that crossed a write.
+constexpr int kMostWorn = 2048;
+std::atomic<uint32_t> g_wornSeq{0};
+std::atomic<int> g_wornCount{0};
+std::atomic<uint64_t> g_wornKey[kMostWorn];
+std::atomic<uint8_t> g_wornPart[kMostWorn];
+std::mutex g_wornWrite;
+std::atomic<uint32_t> g_wornHits{0};  // his draws whose part only the worn keys knew (the log's)
+
+Part WornPart(uint64_t key) {
+    const uint32_t before = g_wornSeq.load(std::memory_order_acquire);
+    if (before & 1u) return Part::None;
+    int lo = 0, hi = g_wornCount.load(std::memory_order_relaxed);
+    Part found = Part::None;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        const uint64_t at = g_wornKey[mid].load(std::memory_order_relaxed);
+        if (at == key) {
+            found = static_cast<Part>(g_wornPart[mid].load(std::memory_order_relaxed));
+            break;
+        }
+        if (at < key) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    std::atomic_thread_fence(std::memory_order_acquire);
+    return g_wornSeq.load(std::memory_order_relaxed) == before ? found : Part::None;
+}
+
 // One draw at a site (0 A, 1 B, 2 D, 3 E): true to skip it (set ZF on the game's je for an
 // empty mesh). `record`: the 0x80-byte draw record; `listSlot`: where the site keeps its draw
 // list (Headwear.h ListSlot).
@@ -257,6 +294,10 @@ bool Decide(int site, uintptr_t record, uintptr_t listSlot, bool observe = false
     d.jin = jin;
     d.pass = PassOf(f.view, mainCamera, f.kind, c.kind);
     d.part = PartOf(c, f.key);
+    if (d.part == Part::None && f.key) {
+        d.part = WornPart(f.key);  // a head piece of his model the built-in table does not have
+        if (d.part != Part::None) g_wornHits.fetch_add(1, std::memory_order_relaxed);
+    }
     d.firstPerson = now - g_firstPersonTick.load(std::memory_order_relaxed) <= kFirstPersonMs;
     HeadView radius;
     radius.radiusCm = g_radiusCm.load(std::memory_order_relaxed);
@@ -298,8 +339,30 @@ uintptr_t MainCameraAt() {
     return g_found.mainView ? g_base + g_found.mainView : 0;
 }
 
+// The flying head's pass test (HeadwearGame.h WatchDraws, SitePass): this thread's last record.
+std::atomic<bool> g_watchDraws{false};
+thread_local uintptr_t t_siteBinding = 0, t_sitePart = 0;
+thread_local int t_sitePass = 0;
+void NoteSite(uintptr_t record, uintptr_t listSlot) {
+    uintptr_t binding = 0, part = 0, list = 0;
+    uint64_t view = 0, mainCamera = 0;
+    int32_t kind = 0;
+    if (!ReadValue(record + kRecordBinding, &binding) || !ReadValue(record + kRecordPart, &part)) {
+        t_siteBinding = 0;
+        return;
+    }
+    if (ReadValue(listSlot, &list) && list && ReadValue(list, &view) && view) ReadValue(view + kCameraKind, &kind);
+    if (g_found.mainView) ReadValue(g_base + g_found.mainView, &mainCamera);
+    const Pass pass = PassOf(view, mainCamera, kind, HookConfig().kind);
+    t_siteBinding = binding;
+    t_sitePart = part;
+    t_sitePass = pass == Pass::Main ? 1 : pass == Pass::Shadow ? 2 : 3;
+    decap::fragment::NoteSiteRecord(binding, part, t_sitePass);
+}
+
 // A: the record rdi (binding rcx, part r15, mesh r13 loaded from it), the list at [rsp+0x78].
 void OnSiteA(SafetyHookContext& ctx) {
+    if (g_watchDraws.load(std::memory_order_relaxed)) NoteSite(ctx.rdi, Slot(ctx, kListA));
     if (sliceprobe::Probing()) sliceprobe::OnSite(0, ctx.rdi, Slot(ctx, kListA), MainCameraAt());
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsA.fetch_add(1, std::memory_order_relaxed);
@@ -308,6 +371,7 @@ void OnSiteA(SafetyHookContext& ctx) {
 
 // B: the record r15 (binding r13, part rdi, mesh rax), the list at [rbp-0x80].
 void OnSiteB(SafetyHookContext& ctx) {
+    if (g_watchDraws.load(std::memory_order_relaxed)) NoteSite(ctx.r15, Slot(ctx, kListB));
     if (sliceprobe::Probing()) sliceprobe::OnSite(1, ctx.r15, Slot(ctx, kListB), MainCameraAt());
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsB.fetch_add(1, std::memory_order_relaxed);
@@ -569,13 +633,14 @@ void LogHeadViewDecision() {
     const uint32_t out = g_hvOut.exchange(0, std::memory_order_relaxed);
     const uint32_t kept = g_hvRadius.exchange(0, std::memory_order_relaxed);
     const uint32_t other = g_hvOther.exchange(0, std::memory_order_relaxed);
+    const uint32_t worn = TakeWornHits();
     const uint64_t since = g_decisionLogTick;
     g_decisionLogTick = now;
-    if (!since || (at == EyeAt::OnFoot && !kept && !other)) return;  // nothing to tell
+    if (!since || (at == EyeAt::OnFoot && !kept && !other && !worn)) return;  // nothing to tell
     Log("%s: head view (%s): in %.0f s %u of his head's main-view draws left out, %u left in by "
-        "the radius (%.0f cm), %u by other cameras; the eye %.0f cm from his skull as the view "
-        "reads it%s",
-        kName, EyeAtName(at), (now - since) * 0.001f, out, kept, radius, other, cm, where);
+        "the radius (%.0f cm), %u by other cameras; %u draw(s) known only by the worn keys (the "
+        "creator's); the eye %.0f cm from his skull as the view reads it%s",
+        kName, EyeAtName(at), (now - since) * 0.001f, out, kept, radius, other, worn, cm, where);
 }
 
 }  // namespace
@@ -601,6 +666,14 @@ void NoteEyeToHead(float cm, EyeAt at, float placedCm) {
     g_placedCm.store(placedCm, std::memory_order_relaxed);
     g_eyeToHeadTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
+
+void WatchDraws(bool on) { g_watchDraws.store(on, std::memory_order_relaxed); }
+
+int SitePass(uintptr_t binding, uintptr_t part) {
+    return binding && t_siteBinding == binding && t_sitePart == part ? t_sitePass : 0;
+}
+
+bool SitesWatchable() { return g_skipsReady.load(std::memory_order_acquire) && g_found.mainView != 0; }
 
 void Install(uintptr_t base) {
     g_base = base;
@@ -752,6 +825,36 @@ void NoteFirstPerson() {
     const uint64_t last = g_firstPersonTick.exchange(now, std::memory_order_relaxed);
     if (now - last > kFirstPersonMs) g_firstPersonSince.store(now, std::memory_order_relaxed);
 }
+
+void LeaveFirstPerson() { g_firstPersonTick.store(0, std::memory_order_relaxed); }
+
+int SetWornKeys(const uint64_t* keys, const Part* parts, int count) {
+    std::vector<std::pair<uint64_t, Part>> rows;
+    for (int i = 0; i < count; ++i) {
+        if (keys[i] && parts[i] != Part::None) rows.emplace_back(keys[i], parts[i]);
+    }
+    std::sort(rows.begin(), rows.end());
+    rows.erase(std::unique(rows.begin(), rows.end(),
+                           [](const auto& a, const auto& b) { return a.first == b.first; }),
+               rows.end());
+    if (rows.size() > static_cast<size_t>(kMostWorn)) rows.resize(kMostWorn);
+    int unknown = 0;
+    {
+        std::lock_guard lock(g_wornWrite);
+        g_wornSeq.fetch_add(1, std::memory_order_acq_rel);  // odd: being written
+        std::atomic_thread_fence(std::memory_order_release);
+        for (size_t i = 0; i < rows.size(); ++i) {
+            g_wornKey[i].store(rows[i].first, std::memory_order_relaxed);
+            g_wornPart[i].store(static_cast<uint8_t>(rows[i].second), std::memory_order_relaxed);
+            if (BuiltInPart(rows[i].first) == Part::None) ++unknown;
+        }
+        g_wornCount.store(static_cast<int>(rows.size()), std::memory_order_relaxed);
+        g_wornSeq.fetch_add(1, std::memory_order_release);  // even: done
+    }
+    return unknown;
+}
+
+uint32_t TakeWornHits() { return g_wornHits.exchange(0, std::memory_order_relaxed); }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
 namespace {

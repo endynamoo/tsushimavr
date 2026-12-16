@@ -5,9 +5,11 @@
 #include "game/CameraMath.h"
 #include "game/WeaponFinder.h"
 #include "render/GadgetMeshData.h"
+#include "render/FgShadowHold.h"
 #include "render/GlowMath.h"
 #include "render/PairPick.h"
 #include "render/FlameMath.h"
+#include "render/RealmMath.h"
 #include "render/SparkMath.h"
 #include "xr/FloatingUi.h"
 
@@ -42,11 +44,15 @@ struct RenderedView {
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
     flame::Shown flame;    // Chi-Homura's own fire (render/FlameMath.h), in this image
+    realm::Shown realm;    // Kanashibari's Shura realm (render/RealmMath.h): the ink, the red, the crows
     // fsr_framegen.txt (render/FsrFrameGen.h): the game camera this image was drawn with (the
     // pose's rows: forward, left, up, position in cm) and when it was posed (QueryPerformanceCounter).
     bool cameraKnown = false;
     float camera[16] = {};
     int64_t cameraQpc = 0;
+    // game_fg.txt shadow_hold= (render/FgShadowHold.h): his feet, head and hands and the sun's
+    // direction as this image is drawn, for the patch of his shadow in the eye's made frame.
+    fgshadow::Caster caster;
 };
 
 struct Frame {
@@ -127,6 +133,9 @@ bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descript
 // The image in a slot Acquire returned (held until its next call), or null: shader-readable,
 // for the gadget meshes' light (gadgetmesh::Draw).
 ID3D12Resource* SlotTexture(int slot);
+// The game's UI target from just after its UI pass (render/HudSplit.h) of the image in that slot,
+// in COMMON (read by implicit promotion), or null when the image has no pair (hud.txt snapshot).
+ID3D12Resource* SlotUiAfter(int slot);
 // The game's main depth of the image in that slot (R32_TYPELESS, read as R32_FLOAT, in
 // PIXEL_SHADER_RESOURCE), copied at the same present as its colour when native_stereo.txt asks for
 // it (render/MainDepth.h, docs/NATIVE-STEREO.md); null if the slot's frame has none.

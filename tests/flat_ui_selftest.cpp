@@ -231,6 +231,28 @@ void TestGate() {
         in.modalScreen = 82;
         Check("never: nothing shown", !Run(g, Mode::Never, in, 0, 5000).show);
     }
+    {
+        // A game menu screen alone (its watch already waited for its signs to go): no hold after
+        // it, back to the eyes at once (each pause menu closed with 0.6 s more of the flat screen).
+        flatui::Gate g;
+        flatui::Inputs in = Play();
+        in.gameMenu = true;
+        flatui::Decision d = Run(g, Mode::Auto, in, 0, 2000);
+        Check("game menu: shown", d.show && d.why == flatui::kGameMenu);
+        in.gameMenu = false;
+        bool ended = false;
+        d = Run(g, Mode::Auto, in, 2011, 2011, nullptr, &ended);
+        Check("game menu alone: ended at once, no hold", !d.show && ended);
+        // With a time stop as well, the hold stays.
+        in.gameMenu = true;
+        in.timeStop = true;
+        Run(g, Mode::Auto, in, 3000, 5000);
+        in.gameMenu = false;
+        in.timeStop = false;
+        ended = false;
+        d = Run(g, Mode::Auto, in, 5011, 5011 + flatui::kHoldMs - 20, nullptr, &ended);
+        Check("game menu and a time stop: held a moment", d.show && !ended);
+    }
 }
 
 void TestDescribe() {

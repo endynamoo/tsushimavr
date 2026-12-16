@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 #include <string>
 
@@ -28,6 +29,7 @@
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
 #include "render/Flame.h"
+#include "render/Realm.h"
 #include "render/Sparks.h"
 
 namespace tsv::capture {
@@ -85,6 +87,10 @@ struct State {
     flame::Painter flames;
     DXGI_FORMAT flamesFormat = DXGI_FORMAT_UNKNOWN;
     bool flamesReady = false;
+    // Kanashibari's Shura realm in the window too (with the sparks' switch: recordings).
+    realm::Painter realms;
+    DXGI_FORMAT realmsFormat = DXGI_FORMAT_UNKNOWN;
+    bool realmsReady = false;
     // The controller overlay (controller_overlay.txt), in the window only.
     controlleroverlay::Painter controllers;
     DXGI_FORMAT controllersFormat = DXGI_FORMAT_UNKNOWN;
@@ -593,6 +599,31 @@ bool PrepareFlames(State& s, ID3D12Device* device, DXGI_FORMAT format) {
     return s.flamesReady && s.flamesFormat == format;
 }
 
+// Kanashibari's Shura realm, for this format (once, as the sparks' painter).
+bool PrepareRealms(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines, as the sparks' painter
+    }
+    if (s.realmsFormat == DXGI_FORMAT_UNKNOWN && s.targets) {
+        s.realmsFormat = format;
+        // The same shaders as the headset's realm, so the same switches (CrashGuard.h).
+        if (!crash::PipelineAllowed("realm")) {
+            return false;
+        }
+        realm::Error error;
+        Log("pipeline: making window_realm");
+        crash::BeginPipeline("window_realm");
+        s.realmsReady = s.realms.Initialize(device, format, &error);
+        crash::EndPipeline("window_realm");
+        if (s.realmsReady) {
+            Log("realm: also in the window (format %d)", static_cast<int>(format));
+        } else {
+            Log("realm: NOT in the window, %s failed (0x%08X)", error.step, static_cast<unsigned>(error.result));
+        }
+    }
+    return s.realmsReady && s.realmsFormat == format;
+}
+
 // The gadgets' meshes, for this format (once, as the sparks' painter).
 bool PrepareMeshes(State& s, ID3D12Device* device, DXGI_FORMAT format) {
     if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
@@ -942,10 +973,51 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             windowDepthInput.texture = slot.depth.Texture();
             windowDepthInput.params = gamedepth::ParamsFor(windowDepth.depth);
             windowDepthInput.dropOccluders = !windowDepth.keepOccluders;
+            windowDepthInput.softEdge = windowDepth.softEdge;
+            windowDepthInput.fadeCm = windowDepth.fadeCm;
             const bool windowUsesDepth = depthCopied && windowDepth.depth.on && windowDepthInput.texture;
             s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(shown.Width),
                           static_cast<uint32_t>(shown.Height), slot.texture.Get(),
                           windowUsesDepth ? &windowDepthInput : nullptr);
+        }
+    }
+    // Kanashibari's Shura realm, where the 3D view is (recordings: window_sparks.txt), under the fire.
+    if (g_windowSparks.load(std::memory_order_relaxed) && view.vr && view.realm.strength > 0.0f &&
+        source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
+        const float width = static_cast<float>(shown.Width);
+        const float height = static_cast<float>(shown.Height);
+        float tanH = 0.0f, tanV = 0.0f;
+        cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, width, height, &tanH, &tanV);
+        float place[4];
+        if (sparks::Region(view.tanH, view.tanV, tanH, tanV, width, height, place) &&
+            PreparePainter(s, device.Get(), source.Format) && PrepareRealms(s, device.Get(), source.Format)) {
+            if (last != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+                const D3D12_RESOURCE_BARRIER target =
+                    Transition(backbuffer, last, D3D12_RESOURCE_STATE_RENDER_TARGET);
+                slot.list->ResourceBarrier(1, &target);
+                last = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            }
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtv = s.targets->GetCPUDescriptorHandleForHeapStart();
+            device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+            const D3D12_VIEWPORT viewport{place[0], place[1], place[2], place[3], 0.0f, 1.0f};
+            const D3D12_RECT scissor{static_cast<LONG>(std::floor(place[0])),
+                                     static_cast<LONG>(std::floor(place[1])),
+                                     static_cast<LONG>(std::ceil(place[0] + place[2])),
+                                     static_cast<LONG>(std::ceil(place[1] + place[3]))};
+            slot.list->RSSetViewports(1, &viewport);
+            slot.list->RSSetScissorRects(1, &scissor);
+            // game_depth.txt: the game's depth of this image, copied above (as the gadget meshes').
+            const gamedepth::FileSettings windowDepth = maindepth::GameDepth();
+            realm::DepthInput windowRealmDepth;
+            windowRealmDepth.texture = depthCopied && windowDepth.depth.on ? slot.depth.Texture() : nullptr;
+            const gamedepth::Params windowParams = gamedepth::ParamsFor(windowDepth.depth);
+            windowRealmDepth.params[0] = windowParams.x;
+            windowRealmDepth.params[1] = windowParams.y;
+            windowRealmDepth.params[2] = windowParams.z;
+            windowRealmDepth.params[3] = windowParams.w;
+            s.realms.Draw(slot.list.Get(), view.realm, rtv, static_cast<uint32_t>(shown.Width),
+                          static_cast<uint32_t>(shown.Height),
+                          windowRealmDepth.texture ? &windowRealmDepth : nullptr);
         }
     }
     // Chi-Homura's own fire, where the 3D view is (recordings: window_sparks.txt).
@@ -1026,8 +1098,26 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     }
     // game-fg: this eye's generation from the game's own frame generation takes this image (copied
     // into its own presentColor on this list; its recorded generation runs right after the list).
+    gamefg::Poll();  // game_fg.txt's words and probes, each present
+    gamefg::Image fgImage;
+    fgImage.cameraKnown = view.cameraKnown;
+    std::memcpy(fgImage.camera, view.camera, sizeof(fgImage.camera));
+    // The image's own tangents (the view's region in the window, as the headset is given them).
+    cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, static_cast<float>(shown.Width),
+                              static_cast<float>(shown.Height), &fgImage.tanH, &fgImage.tanV);
+    fgImage.caster = view.caster;
+    // fix/fg-riding: the game's depth of this same image (copied above), for the patch's depth gate.
+    if (depthCopied && slot.depth.Texture()) {
+        const gamedepth::FileSettings fgDepth = maindepth::GameDepth();
+        fgImage.depth = slot.depth.Texture();
+        fgImage.depthGate.on = true;
+        const gamedepth::Params p = gamedepth::MakeParams(true, 0.0f, fgDepth.depth.nearCm, fgDepth.depth.farCm);
+        fgImage.depthGate.x = p.x;
+        fgImage.depthGate.y = p.y;
+        fgImage.depthGate.z = p.z;
+    }
     const uint64_t fgGame = gamefg::AtCapture(device.Get(), slot.list.Get(), slot.texture.Get(), &slotState,
-                                              view.pair != 0 ? static_cast<int>(view.eye) : -1);
+                                              view.pair != 0 ? static_cast<int>(view.eye) : -1, fgImage);
     D3D12_RESOURCE_BARRIER end[2] = {
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
         Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};
@@ -1168,6 +1258,16 @@ ID3D12Resource* SlotTexture(int slot) {
     State& s = GetState();
     std::lock_guard lock(s.mutex);
     return s.slots[slot].texture.Get();
+}
+
+ID3D12Resource* SlotUiAfter(int slot) {
+    if (slot < 0 || slot >= kSlots) {
+        return nullptr;
+    }
+    State& s = GetState();
+    std::lock_guard lock(s.mutex);
+    const Slot& held = s.slots[slot];
+    return held.frame.beforeUi && held.beforeUi && held.afterUi ? held.afterUi.Get() : nullptr;
 }
 
 ID3D12Resource* SlotDepth(int slot) {

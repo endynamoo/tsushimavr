@@ -1061,6 +1061,16 @@ bool Owns(uintptr_t output) {
     return false;
 }
 
+bool RoleJoints(uintptr_t person, uintptr_t jin, int16_t roles[kRoles], uint32_t* joints) {
+    if (!person || !roles) return false;
+    LearnJin(jin);
+    const RigEntry* e = MapRig(person);
+    if (!e || !e->ok) return false;
+    std::memcpy(roles, e->map.role, sizeof(e->map.role));
+    if (joints) *joints = static_cast<uint32_t>(e->count);
+    return true;
+}
+
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
 namespace {
 

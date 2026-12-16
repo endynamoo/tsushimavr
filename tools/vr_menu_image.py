@@ -5,10 +5,12 @@
 Reads src/launcher/ControlsTable.h (the launcher's Controls page: the same rows, the same
 tabs) and writes src/render/VrMenuImage.h: one coverage mask (0 to 255) per page, 1024 x 896,
 all pages one under the other, run-length coded. The headset's menu (render/VrMenuPanel.cpp,
-shaders/vr_menu.hlsl) draws it white on a dark panel and lights the chosen tab from
-kTabLeft/kTabRight. Pages: one per context of the table (On foot, Sword, Riding, Bow, gadgets,
-Menus), then "Settings (coming)"; under the pages, the first opening's strip (kBannerTop): the
-line on where the guide is any time and a "Don't show again" button, drawn over the panel the first time the
+shaders/vr_menu.hlsl) draws it paper-white on an ink panel with soft brushed edges (the mod's
+menus' ink look, src/game/MenuInk.h), fills the seal's box vermilion under its kanji, colours the
+rule under the tabs gold, and lights the chosen tab vermilion from kTabLeft/kTabRight. Pages: one per context of the table (Movement, Sword, Riding, Gear, Menus),
+then "Settings (coming)"; under the pages, the first opening's strip (kBannerTop): the
+line on where the guide is any time and an "Understood" button (don't show it again; one word a
+button, game/InGameMenu.h OneWord), drawn over the panel the first time the
 guide opens by itself (game/VrMenu.h FirstOpen). Each guide page: the name of a control in bold and how, dim,
 under it, in two columns, a thin heading per group; a dot marks "not tested in the headset
 yet", a ring "changing soon", "Off" an option that is off by default. Before each row's words,
@@ -40,10 +42,20 @@ ART_HEIGHT = 46        # a row's picture, px (rows are 46 to 58)
 LETTER = 13           # L and R beside the picture
 
 BOLD = ['segoeuib.ttf', 'arialbd.ttf']
+SERIF = ['palab.ttf', 'georgiab.ttf', 'timesbd.ttf']  # the ink look's title (src/game/MenuInk.h)
+KANJI = ['YuGothB.ttc', 'meiryob.ttc', 'msgothic.ttc']  # the seal's kanji
 SEMI = ['seguisb.ttf', 'segoeuib.ttf', 'arialbd.ttf']
 PLAIN = ['segoeui.ttf', 'arial.ttf']
 
 TITLE_Y = 26
+# The ink look (src/game/MenuInk.h, the owner 2026-12-16: "The entire VR menu needs the same
+# makeover as our banners"): the seal at the top left (shaders/vr_menu.hlsl fills its box in
+# vermilion under the kanji drawn here), the title in spaced serif capitals right of it, a gold
+# brush rule under the tabs (the shader colours the rule's rows gold).
+TITLE = 'Controls guide'
+SEAL_LEFT, SEAL_TOP, SEAL_SIZE = 40, 22, 52
+SEAL_KANJI = '\u64cd'  # 操: to handle, to work (the controls)
+RULE_Y = 156            # TAB_BOTTOM + 16: shaders/vr_menu.hlsl kRuleTop..kRuleBottom
 TAB_TOP, TAB_BOTTOM = 92, 140
 # The Close button, top right (pointed at and clicked with a trigger, game/VrMenu.h).
 CLOSE_LEFT, CLOSE_RIGHT, CLOSE_TOP, CLOSE_BOTTOM = 846, 984, 22, 74
@@ -58,6 +70,8 @@ WHITE, HOW, DIM, LINE = 255, 178, 140, 70
 # The first opening's strip (game/VrMenu.h kBannerRows): 96 rows under the pages, so its top
 # is a whole number of strips down (the shader finds it as page kBannerTop / kBannerHeight).
 BANNER = 96
+# The strip's button: the guide never opens by itself again (one word a button).
+DONT_SHOW = 'Understood'
 BANNER_LINES = ['This guide opens by itself once.', "The launcher's Controls page has it any time."]
 DONT_LEFT, DONT_RIGHT, DONT_TOP, DONT_BOTTOM = 704, 984, 22, 74
 
@@ -116,9 +130,58 @@ def text_at(draw, xy, text, f, fill, right=None):
     return box
 
 
+def spaced(draw, xy, text, f, fill, track):
+    """`text` from xy, `track` px between its letters. Returns its box."""
+    x, y = xy
+    left = x
+    top, bottom = None, None
+    for ch in text:
+        box = draw.textbbox((x, y), ch, font=f)
+        draw.text((x, y), ch, font=f, fill=fill)
+        top = box[1] if top is None else min(top, box[1])
+        bottom = box[3] if bottom is None else max(bottom, box[3])
+        x += draw.textlength(ch, font=f) + track
+    return (left, top, x - track, bottom)
+
+
+def brush_rule(draw, x0, x1, y, thick):
+    """A gold brush rule (the shader colours its rows): pressed at its start, thinning to its end."""
+    for x in range(x0, x1):
+        u = (x - x0) / max(1, x1 - x0)
+        t = thick * (0.55 + 0.45 * min(1.0, u / 0.06)) * (1.0 - 0.7 * max(0.0, (u - 0.5) / 0.5))
+        fade = 1.0 - 0.9 * max(0.0, (u - 0.72) / 0.28)
+        half = t / 2.0
+        for yy in range(int(y - half - 1), int(y + half + 2)):
+            cover = max(0.0, min(1.0, half + 0.5 - abs(yy + 0.5 - y)))
+            v = int(255 * cover * fade)
+            if v > 0:
+                old = draw.im.getpixel((x, yy))
+                draw.point((x, yy), fill=max(old, v))
+
+
+def seal(draw):
+    """The seal's kanji, white, in the middle of its box (the shader fills the box vermilion)."""
+    f = font(KANJI, 38)
+    cx, cy = SEAL_LEFT + SEAL_SIZE / 2, SEAL_TOP + SEAL_SIZE / 2
+    draw.text((cx, cy), SEAL_KANJI, font=f, fill=WHITE, anchor='mm')
+    # The paper line inside its edge.
+    inset = SEAL_SIZE // 11
+    draw.rectangle((SEAL_LEFT + inset, SEAL_TOP + inset, SEAL_LEFT + SEAL_SIZE - 1 - inset,
+                    SEAL_TOP + SEAL_SIZE - 1 - inset), outline=200, width=1)
+
+
 def header(draw, tabs, chosen):
-    title = font(BOLD, 40)
-    title_box = text_at(draw, (MARGIN, TITLE_Y), 'Motion controls guide', title, WHITE)
+    seal(draw)
+    left = SEAL_LEFT + SEAL_SIZE + 16
+    size = 34
+    while True:
+        title = font(SERIF, size)
+        track = max(1, size // 12)
+        width = sum(draw.textlength(ch, font=title) for ch in TITLE.upper()) + track * (len(TITLE) - 1)
+        if left + width <= 520 or size <= 22:
+            break
+        size -= 1
+    title_box = spaced(draw, (left, SEAL_TOP + SEAL_SIZE / 2 - size * 0.62), TITLE.upper(), title, WHITE, track)
     # The Close button: a frame with a cross and the word; the shader lights it when pointed at.
     draw.rounded_rectangle((CLOSE_LEFT, CLOSE_TOP, CLOSE_RIGHT, CLOSE_BOTTOM), radius=10,
                            outline=LINE + 40, width=2)
@@ -150,7 +213,7 @@ def header(draw, tabs, chosen):
                   fill=WHITE if i == chosen else DIM, anchor='mm')
         if i != chosen:  # a thin frame round the others; the shader fills the chosen one
             draw.rounded_rectangle((left, TAB_TOP, right, TAB_BOTTOM), radius=10, outline=LINE, width=2)
-    draw.line((MARGIN, TAB_BOTTOM + 16, WIDTH - MARGIN, TAB_BOTTOM + 16), fill=LINE, width=2)
+    brush_rule(draw, MARGIN, WIDTH - MARGIN + 10, RULE_Y, 3.0)
     return lefts, rights
 
 
@@ -318,8 +381,8 @@ def banner_strip(draw):
             sys.exit('the strip\'s line runs off its bottom')
     draw.rounded_rectangle((DONT_LEFT, DONT_TOP, DONT_RIGHT, DONT_BOTTOM), radius=10,
                            outline=LINE + 40, width=2)
-    button = fit(draw, "Don't show again", SEMI, 26, DONT_RIGHT - DONT_LEFT - 24)
-    draw.text(((DONT_LEFT + DONT_RIGHT) / 2, (DONT_TOP + DONT_BOTTOM) / 2), "Don't show again",
+    button = fit(draw, DONT_SHOW, SEMI, 26, DONT_RIGHT - DONT_LEFT - 24)
+    draw.text(((DONT_LEFT + DONT_RIGHT) / 2, (DONT_TOP + DONT_BOTTOM) / 2), DONT_SHOW,
               font=button, fill=WHITE, anchor='mm')
 
 

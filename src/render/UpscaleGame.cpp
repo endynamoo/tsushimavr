@@ -18,6 +18,7 @@
 #include "render/FsrFrameGen.h"
 #include "render/FsrFrameGenGame.h"
 #include "render/GameFrameGenGame.h"
+#include "render/PerEyeUpscaleGame.h"
 
 namespace tsv::upscale {
 namespace {
@@ -62,7 +63,8 @@ void Read(bool force) {
     const Settings s = there ? Parse(ReadFile(path)) : Settings{};
     g_settings = s;
     if (!s.understood) {
-        Log("upscale: upscale.txt was not understood (off | sharpen <0..1> | fsr [sharpen <0..1>]): off");
+        Log("upscale: upscale.txt was not understood (off | sharpen <0..1> | fsr|xess|dlss [per_eye] [sharpen "
+            "<0..1>]): off");
     } else {
         Log("upscale: %s%s, sharpening %.2f", ModeName(s.mode), there ? "" : " (no upscale.txt)",
             s.sharpen);
@@ -123,7 +125,7 @@ void LogGame(Mode mode) {
         "stereo_on.txt %s, native stereo %s%s",
         width, height, GameAaName(aa), GameUpscalerName(method), quality, pairs ? "there" : "not there",
         native ? "on" : "not on", Exists(L"vr_aa.txt") ? "; vr_aa.txt chose it" : "");
-    Log("upscale: %s", ModeLine(aa, method, native, pairs, mode == Mode::Fsr && Current().perEye).c_str());
+    Log("upscale: %s", ModeLine(aa, method, native, pairs, Current().perEye, mode).c_str());
     const char* advice = Advice(aa, method, pairs, native, mode, Current().perEye);
     if (advice[0]) Log("upscale: %s", advice);
 }
@@ -861,6 +863,9 @@ void Install(uintptr_t base, const std::wstring& dir) {
     // The mod is in VR here (flat_mode.txt and an unsupported build never start it).
     g_vr = true;
     if (base) InstallWatch(base, s.mode == Mode::Fsr);
+    // XeSS and DLSS (render/PerEyeUpscaleGame.h): watched in VR, DLSS-G held off, and with
+    // `xess per_eye` / `dlss per_eye` and native stereo `on`, the right eye's own history.
+    if (base) pereye::Install(base, s.mode, s.perEye, syncstereo::CurrentMode() == syncstereo::Mode::On);
 }
 
 void Poll() {
@@ -889,8 +894,19 @@ GameView Game() {
         view = g_view;
     }
     view.frameGenPerEye = gamefg::Active();  // game-fg
+    const pereye::View pe = pereye::Get();
+    view.xessPerEye = pe.xessTwin;
+    view.dlssPerEye = pe.dlssRight;
+    view.dlssgHeld = pe.dlssgHeld;
     return view;
 }
+
+namespace detail {
+void** ImportSlot(uintptr_t base, const char* dll, const char* function) {
+    return upscale::ImportSlot(base, dll, function);
+}
+bool Patch(void** slot, void* hook, void** original) { return upscale::Patch(slot, hook, original); }
+}  // namespace detail
 
 void SetGamePacer(void (*pace)()) { g_gamePacer.store(pace, std::memory_order_release); }
 

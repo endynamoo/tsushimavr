@@ -135,7 +135,8 @@ private:
 // --- sneak.txt --------------------------------------------------------------------------------
 
 struct Settings {
-    bool keep = true;          // put back a crouch the game ended with no button (Crouch.h)
+    bool keep = true;          // put back the player's own body crouch (still down) the game
+                               // ended with no button; a tap's crouch never (Crouch.h)
     bool body = true;          // the player's own crouch crouches Jin
     float bodyDrop = 25.0f;    // cm the player's head is down for "crouched" (10 to 80)
     // The rate the enemies' awareness of Jin fills, times this while he is crouched (0.1 to 1;
@@ -153,6 +154,33 @@ struct Settings {
     // physically crouch"): the head at or under this share of the player's standing eye height
     // is "crouched" (0.5 to 0.95; 0 uses body_drop's cm alone). BodyDropFor below.
     float bodyRatio = 0.8f;
+
+    // --- The sneaking rebuild for VR (2026-12-16, docs/SNEAK.md "Sneaking in VR") -----------
+    // The owner, 2026-12-14: "Rebuild sneaking: detection while crouched, moving quietly, and
+    // assassinations from cover." Each multiplies the noticing above (NoticeScaleFor).
+    // Quiet movement: standing at a creep (under kCreepSpeed: a slow real walk or a stick creep)
+    // counts as sneaking; a sprint (kSprintSpeed and over) is loud.
+    float noticeCreep = 0.4f;   // standing at a creep (0.1 to 1)
+    float noticeSprint = 1.0f;  // at a sprint (0.1 to 1; 1: the game's own)
+    // The player's own body: crouched in the game and the head down by at least `duck_share` of
+    // their standing height (kneeling, or flat behind cover), times `notice_duck`.
+    float noticeDuck = 0.7f;    // 0.1 to 1
+    float duckShare = 0.4f;     // 0.2 to 0.8 of their standing eye height
+    // Cover: the game's own hidden stance (its stealthy stance other than the crouch, stance 1:
+    // tall grass expected), times `notice_cover`.
+    float noticeCover = 0.5f;   // 0.1 to 1
+    // The tell: a short, light buzz in both hands when an enemy's awareness of the samurai
+    // first passes `tell_at` (0 to 1 of his meter), at most once every kTellGapMs. Out of a
+    // fight only. `tell 0`: none.
+    bool tell = true;
+    float tellAt = 0.25f;       // 0.05 to 0.9
+    float tellStrength = 0.25f; // 0.05 to 1
+    // Assassinations from cover (the tanto's neck touch, RealHit.cpp TantoLook): armed by the
+    // game's crouch or its hidden stance too, not only the player's own 20 cm drop
+    // (`cover_assassinate 0`: the player's drop alone, as before), and from behind (Jin within
+    // kBehindCone of the middle of his back) the neck may be `behind_reach` cm further.
+    bool coverAssassinate = true;
+    float behindReach = 10.0f;  // cm, 0 to 30
 };
 
 inline float Clamp(float v, float lo, float hi) { return v >= lo ? (v <= hi ? v : hi) : lo; }
@@ -183,12 +211,30 @@ inline Settings Parse(const std::string& text) {
         else if (!std::strcmp(name, "notice_stand")) s.noticeStand = value;
         else if (!std::strcmp(name, "notice_run")) s.noticeRun = value;
         else if (!std::strcmp(name, "body_ratio")) s.bodyRatio = value;
+        else if (!std::strcmp(name, "notice_creep")) s.noticeCreep = value;
+        else if (!std::strcmp(name, "notice_sprint")) s.noticeSprint = value;
+        else if (!std::strcmp(name, "notice_duck")) s.noticeDuck = value;
+        else if (!std::strcmp(name, "duck_share")) s.duckShare = value;
+        else if (!std::strcmp(name, "notice_cover")) s.noticeCover = value;
+        else if (!std::strcmp(name, "tell")) s.tell = value != 0.0f;
+        else if (!std::strcmp(name, "tell_at")) s.tellAt = value;
+        else if (!std::strcmp(name, "tell_strength")) s.tellStrength = value;
+        else if (!std::strcmp(name, "cover_assassinate")) s.coverAssassinate = value != 0.0f;
+        else if (!std::strcmp(name, "behind_reach")) s.behindReach = value;
     }
     s.bodyDrop = Clamp(s.bodyDrop, 10.0f, 80.0f);
     s.notice = Clamp(s.notice, 0.1f, 1.0f);
     s.noticeStand = Clamp(s.noticeStand, 0.1f, 1.0f);
     s.noticeRun = Clamp(s.noticeRun, 0.1f, 1.0f);
     s.bodyRatio = s.bodyRatio <= 0.0f ? 0.0f : Clamp(s.bodyRatio, 0.5f, 0.95f);
+    s.noticeCreep = Clamp(s.noticeCreep, 0.1f, 1.0f);
+    s.noticeSprint = Clamp(s.noticeSprint, 0.1f, 1.0f);
+    s.noticeDuck = Clamp(s.noticeDuck, 0.1f, 1.0f);
+    s.duckShare = Clamp(s.duckShare, 0.2f, 0.8f);
+    s.noticeCover = Clamp(s.noticeCover, 0.1f, 1.0f);
+    s.tellAt = Clamp(s.tellAt, 0.05f, 0.9f);
+    s.tellStrength = Clamp(s.tellStrength, 0.05f, 1.0f);
+    s.behindReach = Clamp(s.behindReach, 0.0f, 30.0f);
     return s;
 }
 
@@ -223,6 +269,162 @@ inline float NoticeScale(const Settings& s, bool crouched, float speed) {
                     : (std::isfinite(speed) && speed >= kRunSpeed) ? s.noticeRun
                                                                     : s.noticeStand;
     return std::isfinite(n) ? Clamp(n, 0.1f, 1.0f) : 1.0f;
+}
+
+// --- Sneaking in VR (2026-12-16): posture, gait and cover --------------------------------------
+
+// His gait from his own speed (the game's step, which follows both the stick and the player's
+// real walking: RoomMove.cpp JinSpeed). The game's walk tops out near 280 cm/s, its run is 425,
+// its sprint 600 (the crouch probe's speeds, 2026-12-15 logs).
+inline constexpr float kCreepSpeed = 150.0f;   // cm/s: under this, a creep (quiet)
+inline constexpr float kSprintSpeed = 500.0f;  // cm/s: at or over this, a sprint (loud)
+
+enum class Gait : uint8_t { Unknown, Creep, Walk, Run, Sprint };
+
+inline Gait GaitOf(float speed) {
+    if (!std::isfinite(speed) || speed < 0.0f) return Gait::Unknown;
+    if (speed < kCreepSpeed) return Gait::Creep;
+    if (speed < kRunSpeed) return Gait::Walk;
+    if (speed < kSprintSpeed) return Gait::Run;
+    return Gait::Sprint;
+}
+
+inline const char* GaitName(Gait g) {
+    switch (g) {
+        case Gait::Unknown: return "speed not known";
+        case Gait::Creep: return "creeping";
+        case Gait::Walk: return "walking";
+        case Gait::Run: return "running";
+        case Gait::Sprint: return "sprinting";
+    }
+    return "?";
+}
+
+// What the noticing is scaled by, for one image of the samurai.
+struct Posture {
+    bool crouched = false;  // the game's crouch (Crouch.h Decision's belief)
+    bool cover = false;     // the game's hidden stance (Stance below: stance 1)
+    float duck = NAN;       // the player's head under their standing height, as a share (0 to 1)
+    float speed = NAN;      // his own speed, cm/s
+};
+
+struct NoticeWhy {
+    float scale = 1.0f;  // the multiplier on the fill (0.05 to 1)
+    float base = 1.0f;   // from the posture and the gait alone
+    Gait gait = Gait::Unknown;
+    bool duck = false;   // notice_duck applied
+    bool cover = false;  // notice_cover applied
+};
+
+inline constexpr float kLeastScale = 0.05f;  // the product never goes under this
+
+// The noticing's multiplier (SneakNotice.cpp OnRate):
+//   crouched: `notice` at a creep or a walk; a crouch-run is as loud as standing (`notice_stand`),
+//             a sprint `notice_sprint`;
+//   standing: a creep `notice_creep` (quiet movement counts as sneaking), a walk or speed not
+//             known `notice_stand`, a run `notice_run`, a sprint `notice_sprint`;
+//   then times `notice_duck` when crouched and the player's head is down by `duck_share`, and
+//   times `notice_cover` in the game's hidden stance. Each 0.1 to 1; the product 0.05 to 1.
+inline NoticeWhy NoticeScaleFor(const Settings& s, const Posture& p) {
+    const auto clean = [](float n) { return std::isfinite(n) ? Clamp(n, 0.1f, 1.0f) : 1.0f; };
+    NoticeWhy w;
+    w.gait = GaitOf(p.speed);
+    if (p.crouched) {
+        w.base = w.gait == Gait::Sprint ? clean(s.noticeSprint)
+                 : w.gait == Gait::Run  ? clean(s.noticeStand)
+                                        : clean(s.notice);
+    } else {
+        w.base = w.gait == Gait::Creep    ? clean(s.noticeCreep)
+                 : w.gait == Gait::Run    ? clean(s.noticeRun)
+                 : w.gait == Gait::Sprint ? clean(s.noticeSprint)
+                                          : clean(s.noticeStand);
+    }
+    float scale = w.base;
+    w.duck = p.crouched && std::isfinite(p.duck) && p.duck >= Clamp(s.duckShare, 0.2f, 0.8f);
+    if (w.duck) scale *= clean(s.noticeDuck);
+    w.cover = p.cover;
+    if (w.cover) scale *= clean(s.noticeCover);
+    w.scale = Clamp(scale, kLeastScale, 1.0f);
+    return w;
+}
+
+// The game's own stance of the samurai, as its "is the hero stealthy" check reads it [static,
+// build v1053.9: +0x8ED760, called by +0x8E8CC0 which +0x8E8C80 wraps, the check whose yes
+// multiplies the sight rate by STEALTHY_TARGET_AWARENESS_BUILDUP_MULTIPLIER]: the hero skill's
+// movement-set key first (10AC0C 3 standing, 75E153B 0, 26D1B3AB5 1, F50C99EF28 2 crouched,
+// 11ED39 4), else with controller mode 1 its stance field (+0x660), else 3. The game counts
+// stances 1 and 2 as stealthy. 2 is the crouch (crouch_direct asks it); 1 is its other stealthy
+// stance, never seen in the logs up to 2026-12-15: tall grass is expected [inferred, to be seen
+// live: `sneak: the game's hidden stance` in the log while in tall grass].
+inline constexpr uint64_t kHiddenSetKey = 0x26D1B3AB5ull;
+
+inline int GameStance(uint64_t setKey, int ctlMode, int stanceField) {
+    switch (setKey) {
+        case 0x10AC0Cull: return 3;
+        case 0x75E153Bull: return 0;
+        case kHiddenSetKey: return 1;
+        case 0xF50C99EF28ull: return 2;
+        case 0x11ED39ull: return 4;
+        default: break;
+    }
+    if (ctlMode == 1) return stanceField;
+    return 3;
+}
+
+inline bool HiddenStance(int stance) { return stance == 1; }
+
+// The crouch in tall grass [static, build v1053.9; logs 2026-12-16; tall grass from the owner's
+// report]. The game's crouch (stance 2) has more than one movement set. The hero's set key for a
+// stance (+0x8EF7C0, and the same choice in the hero skill's update at +0x905772) gives, for
+// stance 2 only:
+//   - A748B53156AB6F34 (speeds 0/0/341) when the hero is concealed: +0x691AE0 (a value of the
+//     hero's query at +0xA90 over 75), or his tag 0x97, or a zone flag (kind 0xD, bit 23);
+//   - A748B5313DB02CDF when [skill+0xAD4] is set (not seen in a log yet);
+//   - else the stance table at +0x1215620: F50C99EF28.
+// The logs of 2026-12-16 09:59:42 and 10:08:28: crouch-running into tall grass, the set became
+// A748B53156AB6F34 with his hips at 62 to 70 cm at 332 to 349 cm/s. The game's stealthy check
+// (+0x8ED760) does not list these keys, so in controller mode 1 it reads the stance field (2,
+// crouched): GameStance above stays the game's own. The game's crouch in tall grass is cover.
+inline constexpr uint64_t kGrassCrouchKey = 0xA748B53156AB6F34ull;
+inline constexpr uint64_t kCrouchOtherKey = 0xA748B5313DB02CDFull;
+
+// Cover for the noticing and the tanto (`notice_cover`, AssassinArmedBy's `hidden`): the game's
+// hidden stance (1), or its crouch in tall grass (the set kGrassCrouchKey).
+inline bool InCover(int stance, uint64_t setKey) {
+    return HiddenStance(stance) || setKey == kGrassCrouchKey;
+}
+
+inline const char* CoverName(int stance, uint64_t setKey) {
+    if (setKey == kGrassCrouchKey) return "the game's crouch in tall grass";
+    if (HiddenStance(stance)) return "the game's hidden stance";
+    return "no cover";
+}
+
+// The tell: a meter for the samurai first passing `at` (SneakNotice.cpp), felt at most once in
+// kTellGapMs, and never in a fight (every meter is full there, and the fight has its own sting).
+inline constexpr uint64_t kTellGapMs = 4000;
+
+inline bool TellNow(bool on, bool fight, uint64_t now, uint64_t lastMs) {
+    return on && !fight && (lastMs == 0 || now < lastMs || now - lastMs >= kTellGapMs);
+}
+
+// Assassinations from cover: the tanto's neck touch is armed when the player's own body is down
+// (as before), or with `cover` also the game's crouch or its hidden stance (a player who pressed
+// the crouch, or sits, or is in tall grass, need not also kneel).
+inline bool AssassinArmedBy(bool playerDown, bool gameCrouched, bool hidden, bool cover) {
+    return playerDown || (cover && (gameCrouched || hidden));
+}
+
+// From behind (Jin within kBehindCone degrees of the middle of his back: Backstab.h BackAngle,
+// 0 straight behind) the neck may be `behind_reach` cm further: the neck is a guess (his feet
+// plus 150 cm), and an approach from behind is the one the game's assassination plays best.
+inline constexpr float kBehindCone = 70.0f;
+
+inline float BehindExtra(float backAngle, float behindReach) {
+    if (!std::isfinite(backAngle) || !std::isfinite(behindReach) || backAngle > kBehindCone) {
+        return 0.0f;
+    }
+    return Clamp(behindReach, 0.0f, 30.0f);
 }
 
 // A detection event for the log: the meter (0 to 1) crosses `line` with this fill.

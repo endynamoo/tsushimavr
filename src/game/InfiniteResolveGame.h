@@ -34,6 +34,9 @@ void SetHudMode(uint8_t mode, bool bad);
 // the game's setter so the HUD's meter moves at once, and the mod's own pips while Mushin or
 // Chi-Homura runs (ResolveHud.h).
 void SyncHud(uintptr_t jin);
+// The gourd pressed at the mouth (HeadTracking.cpp PlayGadgets, any thread): with under one
+// Resolve the readout says the heal is refused, with the dry double tick (ResolveHud.h).
+void NoteHealAsked();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();

@@ -18,6 +18,7 @@
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuGame.h"
 #include "game/InGameMenuInventory.h"
+#include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::gameinv {
@@ -30,7 +31,7 @@ namespace ip = tsv::ingamemenu::invpage;
 constexpr uintptr_t kGearKindNames = 0x17C07F0;
 constexpr uint64_t kEveryMs = 1000;     // the snapshot while the VR menu is up
 constexpr uint64_t kStaleMs = 2500;     // the page reads it itself when older (the game's thread asleep)
-constexpr const char* kPage = "Equipment";
+constexpr const char* kPage = ingamemenu::kPageEquipment;
 
 uintptr_t g_base = 0;
 Layout g_layout;                    // set once at install
@@ -263,8 +264,9 @@ eq::In PageIn(gear::Inventory* inv_, Snapshot* snap_) {
     } else {
         in.gameWhy = "inventory.txt off";
     }
-    in.jutsuPage = FirstPage({"Jutsu", "Jutsu loadout"});
-    in.loadoutPage = FirstPage({"Loadout", "War table"});
+    // The links' pages by name (InGameMenu.h kPageNames), the old names after (HasPage knows them too).
+    in.jutsuPage = FirstPage({ingamemenu::kPageJutsu, "Jutsu loadout"});
+    in.loadoutPage = FirstPage({"Loadout", ingamemenu::kPageWar, "War table"});
     in.last = gear::LastMenuResult();
     gear::MenuOnYou(&in.present, &in.onBack);  // equip-loot
     return in;
@@ -477,8 +479,13 @@ void OnImage(const feature::ImageCtx& ctx) {
 
     // The game's Gear tab sent to ours.
     static GearTab tab;
-    const TabOut t = tab.Update(gamemenu::FocusScreen(), now, SendsGearTab(mode));
-    if (t.entered) {
+    // The map's way (MapScroll.h MapOpener) walks the tabs to the Map with LB: the Gear tab it
+    // passes is left alone (B there would close the game menu under it).
+    const bool walking = xr::MapOpening();
+    const TabOut t = tab.Update(gamemenu::FocusScreen(), now, SendsGearTab(mode) && !walking);
+    if (t.entered && walking) {
+        Log("inventory: the game's Gear tab opened on the way to the map's tab: left alone");
+    } else if (t.entered) {
         Log(mode == Mode::On      ? "inventory: the game's Gear tab opened: sent back (B), our Equipment page asked for"
             : mode == Mode::Game  ? "inventory: the game's Gear tab opened: left alone (inventory.txt game)"
                                   : "inventory: probe: the game's Gear tab opened (inventory.txt on would press B and "

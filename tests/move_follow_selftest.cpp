@@ -8,9 +8,13 @@
 // 6. The hand-back: the tail, no snap back, the stats; a new move in the tail goes on.
 // 7. Off: nothing; turned off in a follow: it ends at once.
 // 8. A rebase (the view faced him again), the wrap at 180 deg, an unread heading.
+// 12-18 (2026-12-16, "assassinations point me backwards"): the heading math (wrap, sign, the
+//    gaze against the room's heading), genjutsu's swap replayed, a gaze backwards in the move and
+//    at the hand-back, no turn applied twice, the tail held, the HEADINGS line, move_follow_back.
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "game/Headwear.h"
 #include "game/MoveFollow.h"
@@ -51,6 +55,33 @@ float Run(Follower& f, const Settings& s, uint64_t from, uint64_t to, bool movin
     }
     return total;
 }
+
+// A player in the room: the view's heading `room` (what the mod turns), the headset's own turn in
+// the room `head` (what the player turns); the gaze is their sum. Each image his heading and the
+// player's head from the functions (degrees, by ms since the start); every snap turns the room.
+struct Player {
+    float room = 0.0f;
+    float gaze(float head) const { return Wrap((room + head) * kRad) / kRad; }
+};
+
+template <typename J, typename H>
+float Sim(Follower& f, const Settings& s, Player& p, uint64_t from, uint64_t to, bool moving, J jin,
+          H head, int* snaps = nullptr, bool* ended = nullptr) {
+    float total = 0.0f;
+    for (uint64_t t = from; t <= to; t += 11) {
+        const Step step =
+            f.Update(moving, jin(t) * kRad, 0.011f, 1000 + t, s, p.gaze(head(t)) * kRad);
+        if (step.snap != 0.0f) {
+            p.room = Wrap((p.room + step.snap / kRad) * kRad) / kRad;
+            total += step.snap / kRad;
+            if (snaps) ++*snaps;
+        }
+        if (ended && step.ended) *ended = true;
+    }
+    return total;
+}
+
+float Apart(float a, float b) { return std::fabs(Wrap((a - b) * kRad) / kRad); }
 
 }  // namespace
 
@@ -265,6 +296,258 @@ int main() {
         Check("head default on", Parse("").head);
         Check("head off", !Parse("move_follow_head off").head && IsWord("move_follow_head"));
         Check("the head view skips it", tsv::headwear::ParseHeadView("move_follow_head off").unknown == 0);
+    }
+
+    // 12. The heading math: wrap, sign, the gaze and the room's heading.
+    {
+        Check("wrap 190 is -170", Close(Wrap(190.0f * kRad) / kRad, -170.0f, 0.01f));
+        Check("wrap -190 is 170", Close(Wrap(-190.0f * kRad) / kRad, 170.0f, 0.01f));
+        Check("wrap 540 is +-180", Close(std::fabs(Wrap(540.0f * kRad) / kRad), 180.0f, 0.01f));
+        Check("wrap NaN is 0", Wrap(NAN) == 0.0f);
+        Check("gaze turn: 17 onto 108 is +91 (left)",
+              Close(GazeTurn(108.0f * kRad, 17.0f * kRad) / kRad, 91.0f, 0.01f));
+        Check("gaze turn: 108 onto 17 is -91 (right)",
+              Close(GazeTurn(17.0f * kRad, 108.0f * kRad) / kRad, -91.0f, 0.01f));
+        Check("gaze turn: across 180 the short way (170 onto -170 is +20)",
+              Close(GazeTurn(-170.0f * kRad, 170.0f * kRad) / kRad, 20.0f, 0.01f));
+        Check("gaze turn: unknown is none", GazeTurn(NAN, 1.0f) == 0.0f && GazeTurn(1.0f, NAN) == 0.0f);
+        // The room's heading for a gaze: the headset's turn in the room kept.
+        const float room = RoomForGaze(108.0f * kRad, -52.2f * kRad, 38.6f * kRad) / kRad;
+        Check("room for gaze: the headset's -90.8 kept",
+              Close(Wrap((room - 90.8f) * kRad) / kRad, 108.0f, 0.05f));
+        Check("room for gaze: no gaze, the target", Close(RoomForGaze(1.0f, NAN, 0.3f), 1.0f, 1e-5f));
+    }
+    // 13. Genjutsu's swap replayed (tsushimavr.2.log 09:43:07): the room's heading 38.6, the
+    //     headset turned -90.8 in the room, Jin placed facing 107.8 at the swap.
+    {
+        const float head = -90.8f, was = 38.6f, facing = 107.8f;
+        // The old way: the room's heading on him, the gaze 91 deg off ("the player's gaze 17.0").
+        Check("swap, the old way: the gaze 91 deg off", Close(Apart(facing + head, facing), 90.8f, 0.05f));
+        const float room = RoomForGaze(facing * kRad, (was + head) * kRad, was * kRad) / kRad;
+        Check("swap: the gaze on him", Apart(room + head, facing) < 0.05f);
+        // Then the game's kill from behind turns him a little more (108 -> 123): no snap needed.
+        Follower f;
+        Player p;
+        p.room = room;
+        int snaps = 0;
+        Sim(f, s, p, 0, 3000, true,
+            [&](uint64_t t) { return facing + 15.0f * std::fmin(1.0f, t / 1000.0f); },
+            [&](uint64_t) { return head; }, &snaps);
+        Check("swap: the kill followed with no snap, the gaze on him",
+              snaps == 0 && Apart(p.gaze(head), 122.8f) < 16.0f);
+    }
+    // 14. No turn applied twice: he turns +110 over the move (09:43:07's backstab), the player's
+    //     head still: the view turns 110 in all, the gaze ends on him, the backwards check never
+    //     adds to the turn snaps.
+    {
+        Follower f;
+        Player p;
+        p.room = 24.0f;
+        int snaps = 0;
+        bool ended = false;
+        const auto jin = [](uint64_t t) { return 24.0f + 110.0f * std::fmin(1.0f, t / 1200.0f); };
+        const auto still = [](uint64_t) { return 0.0f; };
+        float total = Sim(f, s, p, 0, 3400, true, jin, still, &snaps);
+        total += Sim(f, s, p, 3411, 4000, false, [&](uint64_t) { return jin(3400); }, still,
+                     &snaps, &ended);
+        // What the view took plus what is left under the threshold is his turn: once, not twice.
+        Check("twice: the view turned his turn, once",
+              Close(total + f.stats().leftDeg, 110.0f, 1.0f) && total > 45.0f && total < 111.0f);
+        Check("twice: the gaze within the threshold of him at the end",
+              ended && Apart(p.gaze(0.0f), 134.0f) < 45.0f &&
+                  Close(Apart(p.gaze(0.0f), 134.0f), std::fabs(f.stats().leftDeg), 1.0f));
+        Check("twice: no end snap", Close(f.stats().endAlignedDeg, 0.0f));
+        // The same with the sign the other way, across +-180.
+        Follower g;
+        Player q;
+        q.room = 170.0f;
+        const auto right = [](uint64_t t) { return 170.0f - 130.0f * std::fmin(1.0f, t / 900.0f); };
+        total = Sim(g, s, q, 0, 3000, true, right, still);
+        total += Sim(g, s, q, 3011, 3600, false, [&](uint64_t) { return right(3000); }, still);
+        Check("twice: the other way, -130 once",
+              Close(total + g.stats().leftDeg, -130.0f, 1.0f) && total < -45.0f &&
+                  total > -131.0f && Apart(q.gaze(0.0f), 40.0f) < 45.0f);
+    }
+    // 15. The gaze backwards in the move (tsushimavr.9.log 14:46:07: view-root -151 deg, no snap):
+    //     aligned at once, and his turn after is measured from there.
+    {
+        Follower f;
+        Player p;
+        p.room = -91.3f;
+        int snaps = 0;
+        // The player's head turns 151 deg right over 0.5 s, 1 s in; he stands at -91.3, then
+        // turns +60 at 2 s.
+        const auto head = [](uint64_t t) {
+            return t < 1000 ? 0.0f : -151.0f * std::fmin(1.0f, (t - 1000) / 500.0f);
+        };
+        const auto jin = [](uint64_t t) {
+            return -91.3f + (t < 2000 ? 0.0f : 60.0f * std::fmin(1.0f, (t - 2000) / 300.0f));
+        };
+        Sim(f, s, p, 0, 1990, true, jin, head, &snaps);
+        Check("backwards: one alignment", snaps == 1 && f.stats().backSnaps == 1 &&
+                                              f.stats().lastWhy == 'B');
+        Check("backwards: the gaze within backDeg of him",
+              Apart(p.gaze(head(1990)), jin(1990)) < 90.0f);
+        Sim(f, s, p, 2001, 3500, true, jin, head, &snaps);
+        // His +60 with the gaze 61 aside: past backDeg (aligned) or followed, one snap either way.
+        Check("backwards: then his turn once more, not twice",
+              snaps == 2 && Apart(p.gaze(head(3500)), jin(3500)) < 90.0f);
+        // A look aside under backDeg (60 deg) is the player's own: never snapped.
+        Follower g;
+        Player q;
+        int none = 0;
+        Sim(g, s, q, 0, 2000, true, [](uint64_t) { return 0.0f; },
+            [](uint64_t t) { return t < 500 ? 0.0f : 60.0f; }, &none);
+        Check("backwards: a look aside of 60 kept", none == 0);
+    }
+    // 16. The hand-back aligns a gaze backwards from his heading at the let-go; one aside is kept.
+    {
+        Follower f;
+        Player p;
+        bool ended = false;
+        int snaps = 0;
+        Sim(f, s, p, 0, 1000, true, [](uint64_t) { return 0.0f; }, [](uint64_t) { return 0.0f; });
+        // The player turns round in the tail (no check there), the end aligns it.
+        Sim(f, s, p, 1011, 1600, false, [](uint64_t) { return 0.0f; },
+            [](uint64_t t) { return t < 1100 ? 0.0f : 150.0f; }, &snaps, &ended);
+        Check("end: aligned", ended && snaps == 1 && f.stats().lastWhy == 'E' &&
+                                  Close(f.stats().endAlignedDeg, -150.0f, 0.5f) &&
+                                  Close(f.stats().endApartDeg, -150.0f, 0.5f));
+        Check("end: the gaze on him", Apart(p.gaze(150.0f), 0.0f) < 0.5f &&
+                                          Close(f.stats().endGazeDeg, 0.0f, 0.5f));
+        Follower g;
+        Player q;
+        int aside = 0;
+        Sim(g, s, q, 0, 1000, true, [](uint64_t) { return 0.0f; }, [](uint64_t) { return 0.0f; });
+        Sim(g, s, q, 1011, 1600, false, [](uint64_t) { return 0.0f; },
+            [](uint64_t) { return 50.0f; }, &aside, &ended);
+        Check("end: 50 aside kept", aside == 0 && Close(g.stats().endApartDeg, -50.0f, 0.5f));
+        // Turned off: no alignment at the end.
+        Follower h;
+        Settings off = s;
+        Run(h, s, 0, 100, true, [](uint64_t) { return 0.0f; });
+        off.on = false;
+        const Step step = h.Update(true, 0.0f, 0.011f, 2000, off, 170.0f * kRad);
+        Check("end: off, no alignment", step.ended && step.snap == 0.0f);
+    }
+    // 17. The tail holds his heading at the let-go: the body turning to the view after the move
+    //     is not chased (it would turn the view away from the body turning to it).
+    {
+        Follower f;
+        Player p;
+        int snaps = 0;
+        bool ended = false;
+        Sim(f, s, p, 0, 1000, true, [](uint64_t) { return 30.0f; }, [](uint64_t) { return -30.0f; });
+        Sim(f, s, p, 1011, 1600, false, [](uint64_t t) { return 30.0f - 60.0f * std::fmin(1.0f, (t - 1011) / 200.0f); },
+            [](uint64_t) { return -30.0f; }, &snaps, &ended);
+        Check("tail: not chased", ended && snaps == 0 && Close(f.stats().endHisDeg, 30.0f, 0.1f) &&
+                                      Close(f.stats().turnedDeg, 0.0f, 0.1f));
+    }
+    // 18. The HEADINGS line and move_follow_back.
+    {
+        Follower f;
+        Player p;
+        const auto jin = [](uint64_t t) { return 24.0f + 110.0f * std::fmin(1.0f, t / 1200.0f); };
+        Sim(f, s, p, 0, 3000, true, jin, [](uint64_t) { return 17.0f - 24.0f; });
+        Sim(f, s, p, 3011, 3600, false, [&](uint64_t) { return jin(3000); },
+            [](uint64_t) { return 17.0f - 24.0f; });
+        char line[512];
+        Headings(f.stats(), line, sizeof(line));
+        Check("headings: start, snaps and end in one line",
+              std::strstr(line, "start his 24 gaze -7") && !std::strstr(line, "snaps none") &&
+                  std::strstr(line, "; end his 134") && !std::strchr(line, '\n'));
+        char tiny[16];
+        Headings(f.stats(), tiny, sizeof(tiny));
+        Check("headings: a small buffer is cut, ended", std::strlen(tiny) < sizeof(tiny));
+        Check("back default 90", Close(Parse("").backDeg, 90.0f));
+        Check("back 120", Close(Parse("move_follow_back 120").backDeg, 120.0f));
+        int bad = 0;
+        Check("back 30 refused", Close(Parse("move_follow_back 30", &bad).backDeg, 90.0f) && bad == 1);
+        Check("back is a word, skipped by the head view",
+              IsWord("move_follow_back") &&
+                  tsv::headwear::ParseHeadView("move_follow_back 120").unknown == 0);
+    }
+
+    // 19. The move's view (owner 12:20 "back it up a bit so the tilt is slightly down"): the
+    //     words, the offset and the room's pitch, the ease within the fade, exactly gone after.
+    {
+        Settings d = Parse("");
+        Check("view: defaults 40 back, 20 up, 12 down",
+              Close(d.viewBackCm, 40.0f) && Close(d.viewUpCm, 20.0f) && Close(d.viewTiltDeg, 12.0f));
+        int bad = 0;
+        d = Parse("move_back_cm 50 move_up_cm 25 move_tilt_deg 15", &bad);
+        Check("view: words", bad == 0 && Close(d.viewBackCm, 50.0f) && Close(d.viewUpCm, 25.0f) &&
+                                 Close(d.viewTiltDeg, 15.0f));
+        d = Parse("move_back_cm 200 move_tilt_deg -5 move_up_cm x", &bad);
+        Check("view: out of range kept", bad == 3 && Close(d.viewBackCm, 40.0f) &&
+                                             Close(d.viewTiltDeg, 12.0f) && Close(d.viewUpCm, 20.0f));
+        Check("view: words skipped by the head view",
+              IsWord("move_back_cm") && IsWord("move_up_cm") && IsWord("move_tilt_deg") &&
+                  tsv::headwear::ParseHeadView("move_back_cm 40 move_up_cm 20 move_tilt_deg 12").unknown == 0);
+        // Facing +Y (90 deg): back is -Y, the forward goes down by the tilt, the left stays level.
+        float v[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 100, 200, 150, 1};
+        ApplyMoveView(v, 90.0f * kRad, 40.0f, 20.0f, 12.0f * kRad);
+        Check("view: back along his heading and up",
+              Close(v[12], 100.0f, 0.01f) && Close(v[13], 160.0f, 0.01f) && Close(v[14], 170.0f, 0.01f));
+        Check("view: forward pitched 12 down, the same heading",
+              Close(std::atan2(-v[2], std::hypot(v[0], v[1])) / kRad, 12.0f, 0.01f) &&
+                  Close(std::atan2(v[1], v[0]) / kRad, 90.0f, 0.01f));
+        Check("view: the left axis level (no roll)", Close(v[6], 0.0f, 1e-5f) && Close(v[4], -1.0f, 1e-5f));
+        Check("view: still orthonormal",
+              Close(v[0] * v[8] + v[1] * v[9] + v[2] * v[10], 0.0f, 1e-5f) &&
+                  Close(v[8] * v[8] + v[9] * v[9] + v[10] * v[10], 1.0f, 1e-5f));
+        // A headset looking 40 deg down already: the room's pitch adds, the head's own kept.
+        const float p = 40.0f * kRad;
+        float h[16] = {std::cos(p), 0, -std::sin(p), 0, 0, 1, 0, 0, std::sin(p), 0, std::cos(p), 0, 0, 0, 0, 1};
+        ApplyMoveView(h, 0.0f, 0.0f, 0.0f, 12.0f * kRad);
+        Check("view: the head's pitch kept, the room's added",
+              Close(std::atan2(-h[2], std::hypot(h[0], h[1])) / kRad, 52.0f, 0.01f));
+        float same[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1};
+        ApplyMoveView(same, 0.3f, 0.0f, 0.0f, 0.0f);
+        Check("view: all zero changes nothing", same[0] == 1.0f && same[12] == 5.0f && same[14] == 7.0f);
+        // The ease: nothing before the fade is black (40 ms), all by 120 ms, then exactly 0 after.
+        MoveViewEase e;
+        bool changed = false;
+        float w = e.Update(true, 0.011f, &changed);
+        Check("ease: the change seen, nothing yet", changed && w == 0.0f);
+        float at35 = 0.0f, at125 = 0.0f;
+        for (int ms = 11; ms <= 130; ms += 11) {
+            w = e.Update(true, 0.011f, &changed);
+            if (ms <= 35) at35 = w;
+            if (ms >= 121 && at125 == 0.0f) at125 = w;
+        }
+        Check("ease: still under the fade's black", at35 == 0.0f && at125 == 1.0f && w == 1.0f);
+        e.Update(false, 0.011f, &changed);
+        Check("ease out: the change seen", changed);
+        for (int i = 0; i < 12; ++i) w = e.Update(false, 0.011f, &changed);
+        Check("ease out: exactly gone", w == 0.0f && !changed);
+        // Wanted again half way out: from where it is, no jump.
+        e.Update(true, 0.011f);
+        for (int i = 0; i < 12; ++i) e.Update(true, 0.011f);
+        e.Update(false, 0.011f);
+        for (int i = 0; i < 7; ++i) e.Update(false, 0.011f);
+        const float mid = e.weight();
+        const float back = e.Update(true, 0.011f);
+        Check("ease: turned again mid-way, no jump", mid > 0.0f && mid < 1.0f && Close(back, mid, 1e-6f));
+    }
+
+    // 20. His head in the view (owner ~13:00): shown only while the view is moved, from inside the
+    //     fade's black (not before 40 ms) until it is back (hidden again by 120 ms of the out-fade).
+    {
+        MoveViewEase e;
+        bool shownEarly = false;
+        int ms = 0;
+        for (; ms <= 33; ms += 11) shownEarly |= MoveViewShowsHead(e.Update(true, ms ? 0.011f : 0.0f));
+        Check("head: not shown before the fade is black", !shownEarly);
+        for (; ms <= 132; ms += 11) e.Update(true, 0.011f);
+        Check("head: shown while the view is backed up", MoveViewShowsHead(e.weight()));
+        bool hiddenEarly = false;
+        e.Update(false, 0.011f);
+        for (int t = 11; t <= 33; t += 11) hiddenEarly |= !MoveViewShowsHead(e.Update(false, 0.011f));
+        Check("head: still shown while the view is still out (fade going black)", !hiddenEarly);
+        for (int t = 44; t <= 132; t += 11) e.Update(false, 0.011f);
+        Check("head: hidden again once the view is back, inside the fade",
+              !MoveViewShowsHead(e.weight()) && e.weight() == 0.0f);
     }
 
     std::printf("move_follow_selftest: %d checks, %d failures\n", g_checks, g_failures);

@@ -34,14 +34,15 @@ enum class Who : uint8_t {
     BladeWipe,     // the put-away after a fight: D-pad right (CameraProbe.cpp)
     Sneak,         // the crouch keeper: B (CameraProbe.cpp)
     CutsceneSkip,  // skip_candidate: START (CutsceneSkipGame.cpp)
-    InGameMenu,    // the in-game VR menu's Game menu and Map: START, BACK (InGameMenuGame.cpp)
+    InGameMenu,    // the in-game VR menu's Game and Map: START, BACK (InGameMenuGame.cpp)
     GameMenu,      // progression's screens: A (GameMenuGame.cpp)
     PromptStop,    // the prompt card's confirm: A (PromptStopGame.cpp)
     MainMenu,      // the title menu: A, B, START, D-pad (MainMenuGame.cpp)
     Mushin,        // the focus: LB let go and held again (Mushin.cpp)
     RealHit,       // finishers: X, Y, RT, LB let go (RealHit.cpp)
     StoryStamp,    // the spirit start's dismount: Y (StoryStampGame.cpp)
-    MapScroll,     // the map's scroll: BACK, B (HeadTracking.cpp)
+    MapScroll,     // the map's way: START, LB to its tab, B (HeadTracking.cpp)
+    FocusGrip,     // the focus grip at the ears: BACK (HeadTracking.cpp)
     Count
 };
 
@@ -61,6 +62,7 @@ inline const char* WhoName(Who w) {
         case Who::RealHit: return "realhit";
         case Who::StoryStamp: return "story stamp";
         case Who::MapScroll: return "map scroll";
+        case Who::FocusGrip: return "focus grip";
         default: return "?";
     }
 }
@@ -82,6 +84,7 @@ inline int Priority(Who w) {
         case Who::PromptStop: return 40;
         case Who::Thatch:
         case Who::Sneak:
+        case Who::FocusGrip:
         case Who::BladeWipe: return 30;
         default: return 0;
     }

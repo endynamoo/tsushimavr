@@ -255,6 +255,171 @@ it); some hair + helmet pairs clip; the Legends armours may need their own dye i
 - **Group sets probe:** the lists are `{u64* hashes, int count}` at `+0x3F48`/`+0x3F60` (+0x30 per
   set), each hash passed to AddGroup/RemoveGroup [static, `+0x68C45A`, `+0x68C485`].
 
+### 6.2 Why v1 never stepped out, and the fix (2026-12-16, `feat/creator-preview`; untested in the headset)
+
+The owner (2026-12-16): "it doesn't push the camera out in flat mode, or when VR mode gets put
+into the flat view ... we should also still have a VRIK body if we change the body".
+
+**What the logs said** [live, tsushimavr.4/.9.log of 12-15, and the three runs of 12-16]:
+
+- The page opened twice (`creator: page opened ... the view steps out of the body while it is
+  shown`, 11:46:28 and 14:55:05) and its rows worked (`creator: row "next:mask"`, `saved
+  tsushimavr_look.json`), but there was **never** a `creator: preview ON`, and never a `creator:
+  the look on the hero` or `the game's AddGroup ... found` line: **neither the preview nor the
+  look itself ever ran.**
+- **The preview:** every opening of the VR menu (`menu_button.txt pause on`) puts the focus slot
+  at 0 (`focus: the game's clock slot 3 1.00 -> 0.00 ... the VR menu's pause`), and half a second
+  later `floating ui: play -> menu, map or loading (camera not posed for a while)`: at 0 the game
+  stops posing its gameplay camera, so the headset shows the game's frozen image on the floating
+  screen ("VR put into the flat view"), and the camera hook, where the preview lives, never runs.
+  [static] The gameplay camera's update (`+0x673710`, its SetPose call `+0x6740BC`) reads the
+  clock's `+0x18` channel (`+0x149EE08` at `+0x6738E9`, `+0x673AC8`, `+0x673D3F`, `+0x673E35`):
+  the channel over slots up to 9, which holds the focus slot (3) and the game's pause (9) but not
+  the tutorial stops (0x16, whose freezes keep the camera posing). Mushin's 0.1 in that slot kept
+  the camera posing in every Mushin of 12-15 (no floating screen).
+- **The look:** the hub built the feature table's image context without Jin (`ImageCtx::jin`
+  was never filled), so the creator's `OnImage` always saw 0 and returned; `appearance.txt`'s
+  probe had the same fault.
+- **Flat mode** (`flat_mode.txt`): the mod does nothing at all there (Probe.cpp: no hooks, no VR
+  menu), so there is no creator page in flat mode. Bringing the creator to flat mode needs a flat
+  way to open the page: not built, a decision for the owner.
+
+**What is built:**
+
+1. `ImageCtx::jin` is the main view's pawn when it is the hero (CameraProbe.cpp OnSetPose, the
+   vtable checked as ReadHero does). The look's groups are now put on (with `his rig N joints
+   (Jin's own ...)` in its line) and the appearance probe runs.
+2. **The near stop.** `ingamemenu::KeepPlayView(page, scale)`: while that page is shown with the
+   menu's pause on, the focus slot holds `scale` instead of 0 (`clockslot::WantMenuPauseScale`,
+   each XR frame; put from the XR thread when the game's thread has been quiet for 150 ms, as its
+   camera already stopped, else by the game's thread at its next image). The creator asks
+   `preview_time` (0.01: a second of the game's time in 100 s), so the game keeps posing its
+   camera, the floating screen does not come up, the headset shows the play view, and the look's
+   changes are put on live. If the camera still does not pose 0.8 s after the page came up at the
+   near stop, Mushin's 0.1 is used for the rest of the start (logged once).
+3. **The view:** a 3/4 view (`preview_orbit 35`: 35 degrees round from the body's front, toward
+   its left), 220 cm out, at the eyes' own height (the ground stays where the player's feet are;
+   not lowered to the chest, for comfort), the body 40 degrees left of where the player looks so
+   the panel never covers it. World-locked: the player's head still looks round from there; the
+   mod adds no motion. A sideways push of either stick walks the view 45 degrees round the body
+   (an edge, not a glide). Each step out, round and back has the mod's quick fade (Comfort.h
+   SnapFade via `xr::NoteViewSnap`, its pipeline asked when the page opens).
+4. **The head:** in the preview the pose hook does no first-person edits (the game's own pose,
+   no head collapse) and `headwear::LeaveFirstPerson()` lets his head, hair, mask and helmet be
+   drawn in the main view at once; through the eyes again, the head hide is back.
+
+**The VR body with every look** [static + the selftest]: the looks only show or hide groups of
+the hero's own model; its rig (655 joints, HeroRig.h) is the same, so the IK, the legs, MapRoles
+(Appearance.h, only needed for another rig such as the heroine's) and the head-hide joints are
+unchanged. The view-only head hide skips draws by the submesh keys of every `hero_*` hair, mask
+and head-piece file (tools/headwear_keys.py); `samurai_creator_selftest` checks with the same
+name rule that every hair, beard, mask and head piece the creator can show is one of those parts
+(the counts match HeadwearKeys.h: face 1, hair 16, mask 49, helmet 69) and that no outfit piece
+is taken for one. The class looks' armour (outfit pieces) is always drawn, as the game's own
+armour is today; a high collar may be seen in first person (watch for it). While the preview is
+on, the body is the game's own pose (not the IK): it comes back the moment the page closes.
+
+### 6.3 First headset run (2026-12-16 09:27, bout 353) and the fixes (`feat/creator-preview`; untested in the headset)
+
+The owner: "it still needs work. It doesn't show the current armor the player has. And when I change
+the sounds, it crashed." and "The mask we add to the player needs to be included in camera culling for
+our camera".
+
+What worked [live]: the near stop (`focus: the game's clock slot 3 0.00 -> 0.01 ... the game's thread was
+quiet`), `creator: preview ON` 25 ms later and `floating ui: ... -> play`; the look put on live (`the look
+on the hero ...: 4 group(s) to show, 201 to hide ...; his rig 655 joints (Jin's own ...)`); the appearance
+probe (`83 of 83 VR-body joints found by name ...: Jin's own`).
+
+1. **"It crashed" was a stopped clock, not a crash.** At 09:28:13.026 Back put the slot `0.01 -> 0.00`
+   (the main page stopped the time again), the camera stopped, and Resume came 0.92 s later. The menu's
+   let-go was put from the XR thread only after a second of the game thread's quiet, and the stopped game
+   thread never looked again, so the time stood at 0 and the headset on the frozen floating screen
+   (`662 of 662 3D ticks had no pair`) until the game's own menu ran its camera 14 s later. Fixed twice:
+   - once a page kept the play view, the rest of that opening keeps the near stop (`InGameMenu.h
+     KeepFor`): Back never drops to 0, and the close lets go from the near stop;
+   - the let-go is put from the XR thread as soon as the game's thread has been quiet 150 ms, checked
+     every XR frame while the slot still holds the menu's stop (`Mushin.h MenuReleaseFromHere`,
+     `clockslot::WantMenuPauseScale`), the same rule as the near stop's.
+   The sound clicks did not stop anything (the camera posed through both).
+2. **Class sounds: SetSwitch was never called.** `gamesound::SetSwitchNow` checked the export's first
+   bytes before calling, but those bytes are our own hook's jump once `ForceSwitch` hooked it (the bout-163
+   PostEvent fault again), so every call returned "did NOT take it" without reaching Wwise. [static] The
+   export (`+0xF262C0`) queues the message and always returns 1 (AK_Success). Now the bytes are checked
+   once before the hook and the call goes through the hook (which leaves our own calls alone). Whether the
+   switch is *audible* (the Legends bank may not be loaded in story, research 3.3) is the next headset
+   question; the game's own sets of `hero_outfit` are forced too (an armour change, a load).
+3. **The current armour.** Option 0 of the Look row (the default) is the armour worn now, now named
+   "Current armour"; with it the plan hides no outfit or body group whatever else is chosen (selftest). The
+   run started on `look samurai_ash` from the earlier test's save, then Ink: a class look hides every
+   outfit piece (201) by design. One click on Look (or "Game's own look") brings the worn armour back.
+4. **The mask in the first-person view.** The view-only head hide skips his draws by their part keys,
+   built from the `hero_*.xmesh` files. The creator now reads, once per model, the keys his model really
+   draws for every hair, beard, mask and head-piece group (each group's parts: `[pawn+0x2E8]` the binding,
+   `[+0x70]` its parts, mesh `+0x50` the key), the GPU-simulated hair and ropes included, and gives them to
+   the head hide (`headwear::SetWornKeys`); a key its table lacked is hidden through the eyes from then on,
+   and shown in the preview and in his shadow. Logged: `creator: head pieces' draw keys given to the head
+   hide: ... N of the keys NOT in its built-in table`, and the head view's 10 s line counts the draws only
+   those keys found. If N is 0 and the mask still shows, the keys were never the problem: the next suspects
+   are the radius (the head is drawn while the eye is over 52 cm from the skull, as some 10 s lines of 12-15
+   show) and the draw lists D and E, which the head hide reads but never skips.
+
+### 6.4 Bout 354 (2026-12-16 10:19): verified, and the class sounds greyed "soon"
+
+Verified in the headset: the current armour, live changes, Back then Resume with no frozen screen,
+no mask in the first-person view (`head pieces' draw keys given to the head hide: 1454 part(s) of 130
+... groups; 0 of the keys NOT in its built-in table`: the table had them all).
+
+**The class sounds: broken, greyed.** With SetSwitch now reaching Wwise, `class sounds: hero_outfit
+0x89194218 on the hero's sound object 1735 (forced on every set of the game's)` held Hunter's `archer`
+from 10:20:56 to the reset at 10:23:05 (the game set the switch again on object 1775 meanwhile, forced
+by the hook), and the owner heard "no change" swinging, hitting and walking. The reset's line shows the
+game's own value for the worn armour: `0x12664DD9`, `samurai`, so the Samurai choice can never differ.
+Why it cannot be made audible here:
+- `hero_outfit` is the story's armour-foley switch: its values are armours (naked, traveler, sakai,
+  kamakura, straw, ...; research 3.2), set by the gear manager's chest slot. A Legends class sets the
+  same switch; what it changes is in the Wwise project, and a whole class's worth of minutes changed
+  nothing the owner could hear.
+- The Legends class attack and effort sounds are not a code switch (research 3.3): no bank name is in
+  the exe (banks are hashed inside the audio archives, `cache_pc/psarc/*audio*.psarc`), and no path of
+  the Legends mode that loads its banks has been found. Finding and calling it is a research task of
+  its own (the Legends session's bank load, then which events its classes post).
+So the row stays, greyed, "Sounds: soon" (`sounds on`, the default), and nothing is forced.
+`creator.txt` `sounds test` makes it live for a headset try, with the next lever added: the
+`hero_legends_archetype` RTPC (0..3, as a Legends session sends it with the class) on the same object,
+reset to its default with the game's own switch; both follow the game when it moves the switch to
+another of the hero's sound objects.
+
+Also from this bout: the five Oni masks are not groups of the hero's model (`shown ones missing:
+hero_oni_mask_01` ... `05`): a click showed nothing five times. The rows now skip every option none of
+whose meshes is on the model (`creator: N option(s) not on the hero's model, skipped by their rows`).
+
+### 6.5 "The armours that disappear": the game's own simulation is already on the AddGroup path
+
+The owner (2026-12-16 ~11:00): "We need that same GPU simulation on the armors that disappear." The
+question: do pieces the creator shows (class looks, masks, hair) miss their GPU simulation (the skin
+records `docs/DECAPITATION.md` "Masked heads" found: particle buffers and palette rows past the
+skeleton's), as if only an equip built them?
+
+[static, v1053.9.1110.1020, read 2026-12-16] No: showing a group IS the game's own path to it.
+- AddGroup's worker `+0x5875A0(pawn, group record)` reads the group's part range (the record's first
+  two u16, the same the creator reads), takes the binding `[pawn+0x2E8]`, shows the parts
+  (`+0x9D6FA0(binding, first, end)`), then refreshes the binding (`+0x9D8C40`).
+- `+0x9D8C40`, for a binding with simulated parts (`[binding+0x3A]` bit 0x10), calls `+0x9D7070`, the
+  only maker of the particle buffers (`+0x57A570`, `[rec+0x18]`/`[rec+0x20]`) for every skin record a
+  shown part uses. Its other callers are `+0x58CC8A` and `+0x5900A3` (the game's own group code).
+- The palette is sized every frame by the CPU workers (`+0x5793B0` from `+0x59F936` and `+0x59FAA5`),
+  which give each such record its rows (`[rec+0x9C]`), and `+0x57D2A0` builds each record's GPU job
+  every frame. Nothing waits for an equip.
+So there is no separate refresh to call, and building any of it by hand would only race the game.
+The creator reads, without writing anything (motion vectors and the previous palette rows untouched),
+whether it all happened: a second after each look change one line names every shown piece: `creator:
+pieces of the look (a simulating model): N shown group(s), D drawn as far as read, X NOT: <mesh>
+shown|REMOVED again, P part(s) (some with no mesh), S simulated (NO palette rows for some) (records with
+no particle buffers), with attached things; the body's groups removed under it: ...`. If a piece still
+vanishes, that line says which and why. Two other causes it will show and that are not simulation: a
+class look is a guessed set of meshes (research 6.1), and the body's own groups (torso, chest, legs)
+stay removed under it as the worn armour had them, so a set that does not cover them leaves a gap.
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |

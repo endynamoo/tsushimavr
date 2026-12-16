@@ -1,5 +1,6 @@
 #include "game/HitLog.h"
 #include "core/PerfHook.h"  // perf/game-thread
+#include "game/ThreatCues.h"
 
 #include <windows.h>
 
@@ -20,6 +21,7 @@
 #include "game/DirectBlock.h"
 #include "game/ChiHomuraGame.h"
 #include "game/HitsToKillGame.h"
+#include "game/KanashibariGame.h"
 #include "game/KnockDownGame.h"
 #include "game/Broken.h"
 #include "game/LegendsEnemiesGame.h"
@@ -243,6 +245,14 @@ void Route(const safetyhook::Context& ctx, char* text, size_t size) {
 void OnDamage(safetyhook::Context& ctx) {
     const uintptr_t target = ctx.rcx;
     const uintptr_t hit = ctx.rdx;
+    // Shuradō: Kanashibari (KanashibariGame.h OnDamage): one strike kills a bound enemy, and a
+    // bound enemy's hit (his arrow too) on the onryō does nothing. First, so the kill is seen by
+    // legends' and the floors after it.
+    {
+        uintptr_t by = 0;
+        Read(hit + 0x48, &by, 8);
+        kanashibari::OnDamage(target, hit, VtableOf(by) == kEnemyVtable, VtableOf(target) == kHeroVtable);
+    }
     // legends_enemies.txt: a killing blow on a swapped enemy gives him his own archetype back
     // first, so the game counts the story's kill (LegendsEnemiesGame.h).
     legends::OnDamage(target, hit);
@@ -298,10 +308,18 @@ void OnDamage(safetyhook::Context& ctx) {
         if (Read(hit + 0x90, &flags, 4) && Read(hit + 0x94, amounts, sizeof(amounts))) {
             if (flags == kBlockedFlags && amounts[0] == 0.0f) {
                 xr::NoteBlockDamage(amounts[1]);
+                // The attack cooldown after a block (BlockCooldown.h): the game's guard stopped it.
+                uintptr_t by = 0;
+                Read(hit + 0x48, &by, 8);
+                blockhit::NoteAttackStopped("the game's block of a hit on Jin", by);
             } else if (amounts[0] > 0.0f) {
                 float most = 0.0f;
                 Read(target + 0x1970, &most, 4);
                 xr::DamageTaken(amounts[0], most);
+                // The peripheral cues' blood: the attacker's side (the health's drop starts it).
+                uintptr_t by = 0;
+                Read(hit + 0x48, &by, 8);
+                threatcues::NoteHitOnJin(by);
             }
         }
     }

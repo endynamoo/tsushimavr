@@ -5,7 +5,7 @@
 #include "game/TrainingYard.h"
 
 // The training yard's lessons on the game side (TrainingYard.h has the pure coach): the notes from
-// the mod's sites, the coach's strip in the headset, the in-game menu's Training yard page, and
+// the mod's sites, the coach's strip in the headset, the in-game menu's Training page, and
 // the one-time first-run hint.
 namespace tsv::training {
 

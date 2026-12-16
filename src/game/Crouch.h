@@ -25,10 +25,12 @@
 //   - the player's own crouch (Body): the head over the floor against the player's standing
 //     height (learnt as the highest the head has been lately, so it does not drift down while
 //     crouched or after a recenter), with a gap between down and up and a short hold each way;
-//   - the tap (the right stick click, or Kage-Kubi's tap with no enemy): it flips what is
-//     wanted now; a tap that stands Jin up while the player is down holds until they stand;
+//   - the tap (the right stick click, or Kage-Kubi's tap with no enemy): it flips what the
+//     player sees (the game's crouch as believed); a tap that stands Jin up while the player is
+//     down holds until they stand; the player's head rising ends the tap's crouch too;
 //   - the player's own B (the game's toggle) and the game's own stand-ups (a button, a sprint,
-//     a jump): the game's choice is respected, never fought;
+//     a jump): the game's choice is respected, never fought; only the player's own body, still
+//     down, is put back (sneak.txt keep), and presses that do not take leave the game's state;
 // and presses the game's toggle only when what is wanted and what the game has differ. What the
 // game has is a belief: each press flips it, a plain hips reading (still, or at a run) corrects
 // it; it is never flipped by an unexplained reading alone. Never in a fight, with the katana
@@ -47,9 +49,13 @@ inline constexpr float kEyeMost = 230.0f;
 inline constexpr float kRise = 0.5f;        // s: the standing height follows a higher head this fast
 inline constexpr float kLowFor = 20.0f;     // s under the standing height before it follows down
 inline constexpr float kFall = 10.0f;       // s: then it follows down this slowly
-inline constexpr float kUpShare = 0.6f;     // up again once the drop is under this share of down
-inline constexpr float kDownHold = 0.25f;   // s down before it counts (a nod is not a crouch)
-inline constexpr float kUpHold = 0.35f;     // s up before it counts
+// 2026-12-16 11:40 (the owner: "Crouch is sticky [...] crouching by head height should engage and
+// release with a small, symmetric hysteresis"). Was: down at the full drop for 0.25 s, up only
+// under 0.6 of it for 0.35 s (a 13 cm band for a 33 cm crouch, and a stand-up held 0.35 s). Now
+// one band of kBand cm under the drop, the same hold both ways: down at downCm, up at downCm -
+// kBand, each after kHold.
+inline constexpr float kBand = 6.0f;   // cm between down and up (3 cm either side of the middle)
+inline constexpr float kHold = 0.15f;  // s each way (a nod or a tracking blip is not a crouch)
 
 // Where the standing height comes from (the log says which).
 enum class Source : uint8_t { None, Calibrated, HeadTop, LegsDrop, Seated };
@@ -124,11 +130,11 @@ public:
         }
         drop_ = drop;
         const bool down = std::isfinite(drop) && drop >= downCm_;
-        const bool up = !(std::isfinite(drop) && drop >= downCm_ * kUpShare);
+        const bool up = !(std::isfinite(drop) && drop > UpCm(downCm_));
         downFor_ = down ? downFor_ + dt : 0.0f;
         upFor_ = up ? upFor_ + dt : 0.0f;
-        if (!crouched_ && downFor_ >= kDownHold) crouched_ = true;
-        if (crouched_ && upFor_ >= kUpHold) crouched_ = false;
+        if (!crouched_ && downFor_ >= kHold) crouched_ = true;
+        if (crouched_ && upFor_ >= kHold) crouched_ = false;
         return crouched_;
     }
     // A recenter (or a new floor): the head's top is learnt again.
@@ -141,9 +147,17 @@ public:
     float standing() const { return known_ || source_ == Source::Calibrated ? standing_ : NAN; }
     float top() const { return known_ ? top_ : NAN; }
     float drop() const { return drop_; }      // cm down now
-    float downCm() const { return downCm_; }  // cm down for "crouched"
+    float downCm() const { return downCm_; }        // cm down for "crouched"
+    float upCm() const { return UpCm(downCm_); }    // at or under this, up again
     bool byFloor() const { return source_ != Source::LegsDrop; }
     Source source() const { return source_; }
+
+    // Up again at or under kBand less than down (never under half of it: a tiny crouch keeps a
+    // band of its own).
+    static float UpCm(float down) {
+        const float up = down - kBand;
+        return up > 0.5f * down ? up : 0.5f * down;
+    }
 
 private:
     static float Share(float dt, float time) { return dt / (dt + time); }
@@ -170,30 +184,102 @@ private:
 // crouch the game still had, and that press, a dodge (B), stood him up. The set is the game's own
 // state: it is read first; the hips only when the set is not one of these.
 inline constexpr uint64_t kCrouchSetKey = 0xF50C99EF28ull;
+// 2026-12-16 (the owner, ~10:35: "Tall grass also seems to be physically colliding with Jin,
+// popping him out of crouch"). Not a collision: the game's crouch has other sets (Sneak.h
+// kGrassCrouchKey, [static] +0x8EF7C0). At 09:59:42.828 and 10:08:28.345 a crouch-run into tall
+// grass turned the set to A748B53156AB6F34, which was not a known one, so the hips read it: 62 to
+// 70 cm at 332 to 349 cm/s, "standing" (a run's speed is never the crouch, Sneak.h ReadHips). The
+// decision said "the game stood Jin up with no button" and put the crouch back: it let go of the
+// move stick (he stopped dead, as at a wall) and pressed the toggle, which STOOD HIM UP (the set
+// 10AC0C 36 ms later), then crouched him again, then up, three tries. Every crouch set is the
+// crouch now; an unknown set reads the stance field the toggle itself reads before the hips.
+inline constexpr uint64_t kCrouchSetKeys[] = {kCrouchSetKey, sneak::kGrassCrouchKey,
+                                              sneak::kCrouchOtherKey};
 // Standing sets seen: 10AC0C (on foot), 75E153B (the katana's walk), 11ED39 (a sprint).
 inline constexpr uint64_t kStandSetKeys[] = {0x10AC0Cull, 0x75E153Bull, 0x11ED39ull};
 
 // The game's crouch from its movement-set key: 1 crouched, 0 standing, -1 not one of the known.
 inline int ReadSet(uint64_t key) {
-    if (key == kCrouchSetKey) return 1;
+    for (uint64_t k : kCrouchSetKeys) {
+        if (key == k) return 1;
+    }
     for (uint64_t k : kStandSetKeys) {
         if (key == k) return 0;
     }
     return -1;
 }
 
-enum class ReadBy : uint8_t { None, Set, Hips };
+// The set's name for the log.
+inline const char* SetName(uint64_t key) {
+    switch (key) {
+        case kCrouchSetKey: return "the crouch";
+        case sneak::kGrassCrouchKey: return "the crouch in tall grass";
+        case sneak::kCrouchOtherKey: return "the crouch's other set";
+        case 0x10AC0Cull: return "standing";
+        case 0x75E153Bull: return "the katana's walk";
+        case 0x11ED39ull: return "a sprint";
+        default: return "not a known one";
+    }
+}
+
+// The game's crouch from the hero skill's stance field [skill+0x660], which the game's own toggle
+// reads (+0x904AD6: it asks the crouch when the field is not 2, else standing): 2 crouched; the
+// other stances (0, 1, 3, 4) standing; anything else not known.
+inline int ReadStance(int field) {
+    if (field == 2) return 1;
+    if (field >= 0 && field <= 4) return 0;
+    return -1;
+}
+
+enum class ReadBy : uint8_t { None, Set, Hips, Stance };
 
 inline const char* ReadByName(ReadBy r) {
-    return r == ReadBy::Set ? "the game's movement set" : r == ReadBy::Hips ? "his hips" : "nothing";
+    switch (r) {
+        case ReadBy::Set: return "the game's movement set";
+        case ReadBy::Stance: return "the game's stance field";
+        case ReadBy::Hips: return "his hips";
+        case ReadBy::None: return "nothing";
+    }
+    return "nothing";
 }
 
-// The game's crouch for the decision: the set's when it is known, else the hips' (-1 not plain).
-inline int GameRead(int setRead, int hipsRead, ReadBy* by = nullptr) {
-    const int r = setRead >= 0 ? setRead : hipsRead;
-    if (by) *by = setRead >= 0 ? ReadBy::Set : hipsRead >= 0 ? ReadBy::Hips : ReadBy::None;
+// The game's crouch for the decision: the set's when it is known, else the stance field's, else
+// the hips' (-1 not plain).
+inline int GameRead(int setRead, int stanceRead, int hipsRead, ReadBy* by) {
+    ReadBy b = ReadBy::None;
+    int r = -1;
+    if (setRead >= 0) {
+        r = setRead;
+        b = ReadBy::Set;
+    } else if (stanceRead >= 0) {
+        r = stanceRead;
+        b = ReadBy::Stance;
+    } else if (hipsRead >= 0) {
+        r = hipsRead;
+        b = ReadBy::Hips;
+    }
+    if (by) *by = b;
     return r;
 }
+
+// The set's when it is known, else the hips' (no stance field).
+inline int GameRead(int setRead, int hipsRead, ReadBy* by = nullptr) {
+    return GameRead(setRead, -1, hipsRead, by);
+}
+
+// The crouch in tall grass, counted for a line every 10 s (CameraProbe.cpp KeepCrouch): images in
+// it, and how many of them the hips alone would have read as standing (each a "put back" press
+// that stood him up before 2026-12-16).
+struct GrassTally {
+    int images = 0;
+    int hipsWouldStand = 0;
+    void Add(uint64_t setKey, int hipsRead) {
+        if (setKey != sneak::kGrassCrouchKey) return;
+        ++images;
+        if (hipsRead == 0) ++hipsWouldStand;
+    }
+    void Reset() { images = hipsWouldStand = 0; }
+};
 
 // --- The one decision -----------------------------------------------------------------------
 
@@ -349,11 +435,15 @@ public:
             if (out.note == Note::None || n == Note::TapRefused) out.note = n;
         };
 
-        // The player's own crouch, its edges.
+        // The player's own crouch, its edges. The head rising always wins (2026-12-16, the owner:
+        // "the player's stand-up must always win immediately"): it ends the tap's crouch too.
         if (in.body != body_) {
             body_ = in.body;
             note(body_ ? Note::BodyDown : Note::BodyUp);
-            if (!body_) veto_ = false;  // stood up: the body may crouch Jin again
+            if (!body_) {
+                veto_ = false;  // stood up: the body may crouch Jin again
+                toggled_ = false;
+            }
         }
         block_ = in.block;
 
@@ -380,9 +470,8 @@ public:
         // press as if made here, so the reading below sees it as a young press.
         bool fast = false;
         if (in.fastTo == 0 || in.fastTo == 1) {
-            if (Want()) {
-                toggled_ = false;
-                if (body_) veto_ = true;
+            if (in.fastTo == 0) {  // the way the pad's thread pressed
+                StandAsked();
             } else {
                 toggled_ = true;
                 veto_ = false;
@@ -408,9 +497,12 @@ public:
                 note(Note::TapHeld);
                 continue;
             }
-            if (Want()) {
-                toggled_ = false;
-                if (body_) veto_ = true;
+            // 2026-12-16 11:19:53.617: after three presses that did not take, the decision still
+            // wanted the crouch with the samurai standing, so the player's tap flipped it to
+            // "stand up" (nothing to press) and a second tap was needed (11:19:55.116). A tap
+            // flips what the player sees: the game's crouch as believed, once it is settled.
+            if (Seen()) {
+                StandAsked();
                 note(body_ ? Note::TapStandBody : Note::TapStand);
             } else {
                 toggled_ = true;
@@ -434,7 +526,14 @@ public:
                 // The hips say plainly the press did not move him: the belief follows the hips.
                 belief_ = in.read;
                 unconfirmed_ = false;
-                note(tries_ >= kMostTries ? Note::GaveUp : Note::NotTaken);
+                if (tries_ >= kMostTries) {
+                    // Given up: what is wanted follows the game (11:19:51.677: it kept wanting
+                    // the crouch with him standing, and the next tap was swallowed).
+                    note(Note::GaveUp);
+                    FollowGame();
+                } else {
+                    note(Note::NotTaken);
+                }
             } else if (in.read != belief_) {
                 if (belief_ == 1 && in.read == 0) {
                     belief_ = 0;
@@ -445,11 +544,12 @@ public:
                         if (body_) veto_ = true;
                         note(Note::ButtonStood);
                     } else {
+                        // 2026-12-16 (the owner: "the mod must never re-crouch someone who
+                        // stood"): a tap's crouch the game ended stays ended. Only the player's
+                        // own body, still down, is put back (sneak.txt keep).
                         note(Note::GameStood);
-                        if (!in.keep) {
-                            toggled_ = false;
-                            if (body_) veto_ = true;
-                        }
+                        toggled_ = false;
+                        if (!in.keep && body_) veto_ = true;
                     }
                 } else if (in.read == 1) {
                     belief_ = 1;
@@ -542,6 +642,25 @@ public:
 
 private:
     bool Want() const { return toggled_ || (body_ && !veto_); }
+    // What the player sees: the game's crouch as believed once it is known and no press is still
+    // unseen; else what is wanted (a second tap before the first press shows).
+    bool Seen() const { return belief_ >= 0 && !unconfirmed_ ? belief_ == 1 : Want(); }
+    // The player asked to stand up (a tap, or the pad's fast press): the tap's crouch ends, the
+    // body's is held off until they stand, and a crouch nobody pressed may be stood up.
+    void StandAsked() {
+        toggled_ = false;
+        if (body_) veto_ = true;
+        unexplained_ = false;
+    }
+    // What is wanted becomes what the game has (after presses that did not take).
+    void FollowGame() {
+        if (belief_ == 1) {
+            if (!Want()) toggled_ = true;
+        } else if (belief_ == 0) {
+            toggled_ = false;
+            if (body_) veto_ = true;
+        }
+    }
 
     bool want_ = false;
     bool toggled_ = false;
@@ -580,11 +699,10 @@ inline Act FastAct(const Decision::Snap& snap, uint64_t ageMs) {
         snap.held || snap.cooldown > 0.0f) {
         return Act::None;
     }
-    const bool newWant = !snap.want;
-    const bool believed = snap.belief == 1;
-    if (newWant == believed) return Act::None;           // nothing to press (the decision's)
-    if (believed && snap.unexplained) return Act::None;  // never stood up by the decision
-    return newWant ? Act::Crouch : Act::Stand;
+    // A tap flips what the player sees (Decision::Seen): the game's crouch as believed. Before
+    // 2026-12-16 it flipped what was wanted, so a want left over (presses that did not take)
+    // swallowed the tap, and a crouch nobody pressed was never stood up by one.
+    return snap.belief == 1 ? Act::Stand : Act::Crouch;
 }
 
 // A tap this soon after the last one taken is the same tap (a click that bounced, or two reads of

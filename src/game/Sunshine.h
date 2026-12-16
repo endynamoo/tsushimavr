@@ -138,6 +138,18 @@ inline bool KeepSunThroughGate(bool wanted, bool gateOpen, bool closedForLoad) {
     return wanted && !gateOpen && closedForLoad;
 }
 
+// fix/weather-through-menus (2026-12-16, the owner at 12:20 and 13:00: "road textures break", "the
+// road and sky change"): the weather request kept through a closed gate too, for a load only (a menu
+// over the world, the VR menu's pause, a fast travel), as the sun's override is. Taken away at each
+// menu, the game's own weather came back for its length (the place's rain: the title's probe read
+// `Thunder` from the game), and ours was asked again blended after it: the roads went wet (the
+// rain's puddles: a glossy, broken-looking path near him) and the sky changed, a little more with
+// every map or menu, and dried slowly between. A cutscene, the title or the prologue still get the
+// game's own weather. `wanted`: sunshine on with a weather word, before the gate.
+inline bool KeepWeatherThroughGate(bool wanted, bool gateOpen, bool closedForLoad) {
+    return wanted && !gateOpen && closedForLoad;
+}
+
 inline bool Same(const Settings& a, const Settings& b) {
     return a.on == b.on && a.time == b.time && a.hour == b.hour && a.from == b.from &&
            a.to == b.to && a.weather == b.weather && a.probe == b.probe && a.probeMs == b.probeMs &&

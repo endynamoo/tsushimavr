@@ -4,6 +4,7 @@
 #include <string>
 
 #include "game/Kanashibari.h"
+#include "render/RealmMath.h"
 
 // Shuradō: Kanashibari, the game's side (Kanashibari.h has the rules and the design). The cast
 // (the jutsu's Ask, the XR thread) asks the realm open or closed; the camera update (jutsu::
@@ -41,7 +42,21 @@ void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
 bool Parries(uintptr_t target, const float from[3]);
 // Any thread: `person` is bound in the realm now.
 bool IsBound(uintptr_t person);
+// The game's damage function (HitLog.cpp OnDamage, the game's thread), first: a damaging hit on a
+// bound enemy not by another enemy (`byEnemy`) kills him (a boss in two: Kanashibari.h
+// StrikeAmount); a hit on the onryō (`onJin`) by a bound enemy, or an arrow loosed where a bound
+// enemy stood, does nothing. Writes the hit's amount. One atomic load while the realm is closed.
+void OnDamage(uintptr_t target, uintptr_t hit, bool byEnemy, bool onJin);
 // Any thread (RealHit's NoteAttackerOfJin): `attacker`'s hit is on the onryō now.
 void NoteAttacker(uintptr_t attacker);
+
+// The realm's look (render/RealmMath.h), once a stereo pair from the overlays' projection
+// (CameraProbe.cpp ProjectOverlays, the render thread): the bound enemies' capsules from their
+// joints, the onryō's own forearms and blade (the dims), the crows, leaves and smoke, and the
+// fade. False (and `out` empty) when nothing is to be drawn: closed and faded, or kana_realm off.
+bool RealmScene(uint64_t now, realm::Scene* out);
+// Any thread: the realm's weight now (0 .. 1, RealmMath.h Weight; 0 with kana_realm off): its drone
+// (JutsuSound.h).
+float RealmWeight(uint64_t now);
 
 }  // namespace tsv::kanashibari

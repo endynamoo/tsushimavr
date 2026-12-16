@@ -7,6 +7,7 @@
 #include "game/CalibrationPrompt.h"
 #include "game/CameraMath.h"
 #include "game/FistGate.h"
+#include "game/MultiHold.h"
 #include "game/Reins.h"
 #include "game/TorsoGadgets.h"
 #include "game/VrBow.h"
@@ -50,6 +51,10 @@ void HitLanded(float share, bool kill);
 // category is never felt.
 void CuePulse(float strength, unsigned ms,
               haptics::Category category = haptics::Category::Interaction);
+// A soft tick in the off (left) hand, 0 to 1, for `ms`: a whole pip of Resolve gained or spent
+// (game/ResolveHud.h; the game's own pips are off the HUD with game_hud.txt health). Any thread.
+// Interaction.
+void OffHandTick(float strength, unsigned ms);
 // A short tick for the right hand, 0 to 1: a tanto's take (Interaction), or the blade meeting
 // something solid (sparks.txt; Contact).
 void TickPulse(float strength, haptics::Category category = haptics::Category::Interaction);
@@ -168,6 +173,9 @@ struct GadgetThrow {
 GadgetThrow LastGadgetThrow();
 // What that hand holds (TorsoGadgets.h), for the marker drawn on it.
 torsogadgets::Item GadgetHeld(int hand);
+// multi_hold.txt (game/MultiHold.h): how many kunai or arrows that hand holds together (0 none,
+// 1 one as before), and which. Any thread.
+int MultiHeld(int hand, multihold::Kind* kind);
 // The map scroll (map_scroll.txt, game/MapScroll.h): its mode, from the settings loop; how far
 // the left grip is from the scroll on the right forearm and from the nearest gadget (cm, -1
 // not known), from the pose (they count for 0.2 s); and whether the left hand holds it now.
@@ -175,6 +183,17 @@ void SetMapScrollMode(int mode);
 int MapScrollMode();
 void SetMapScrollReach(float scrollCm, float gadgetCm);
 bool MapScrollHeld();
+// The focus grip (map_scroll.txt focus_grip and focus_end, game/FocusGrip.h): its words from the
+// settings loop (`end` a mapscroll::FocusEnd); the hand that holds the game's focus now (0 left,
+// 1 right, -1 none). Any thread.
+void SetFocusGrip(bool on, int end);
+int FocusGripHand();
+// The game's map (MapScroll.h MapOpener): START, then LB to the game menu's Map tab until the
+// map's screen is up. `who` names the asker in the log (a string literal). Any thread; the input
+// thread presses.
+void AskGameMap(const char* who);
+// The way to the map walks the game menu's tabs now (the inventory leaves the Gear tab alone).
+bool MapOpening();
 // The right stick that turns the game camera to the bow's line, while it is drawn. It counts
 // for 0.15 s, and never while the player pushes the right stick.
 void SetBowSteer(float x, float y);

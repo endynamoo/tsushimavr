@@ -1084,6 +1084,7 @@ struct Foe {
     float neck = 1.0e9f;  // cm from the tanto's tip to his neck
     bool aware = true;    // unknown is aware
     bool alive = false;
+    float extra = 0.0f;   // cm more reach for him (from behind: Sneak.h BehindExtra)
 };
 
 class AssassinGate {
@@ -1101,11 +1102,12 @@ public:
             if (!f.alive || !std::isfinite(f.neck)) {
                 continue;
             }
+            const float reach = neck + (std::isfinite(f.extra) && f.extra > 0.0f ? f.extra : 0.0f);
             nearest = std::fmin(nearest, f.neck);
-            if (f.neck <= neck && f.aware) {
+            if (f.neck <= reach && f.aware) {
                 awareNear = true;
             }
-            if (f.neck <= neck && !f.aware && (best == 0 || f.neck < bestNeck_)) {
+            if (f.neck <= reach && !f.aware && (best == 0 || f.neck < bestNeck_)) {
                 best = f.id;
                 bestNeck_ = f.neck;
             }

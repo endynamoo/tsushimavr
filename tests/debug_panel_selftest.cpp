@@ -97,6 +97,11 @@ void Lines() {
     s.frameGenHeld = s.frameGenLeftAlone = false;
     s.dlssg = true;
     Check("lines: DLSS frame gen", Has(dp::FrameGenLine(s).text, "ON (DLSS FG)"));
+    s.dlssgHeld = true;  // its options came through the mod and went out off (PerEyeUpscaleGame.h)
+    Check("lines: DLSS frame gen held off in VR is yellow",
+          dp::FrameGenLine(s).text == "Frame gen: DLSS FG ON, held off in VR, reproj 27/s" &&
+              dp::FrameGenLine(s).colour.r == dp::kYellow.r);
+    s.dlssgHeld = false;
 
     s.aa = 1;
     s.method = 0;

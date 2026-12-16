@@ -70,7 +70,7 @@ One switch file, `vr_ui.txt` (`src/xr/VrUi.h`). With no file, or with `off`, eve
 - **One panel look.** `debugpanel::style`: the colours and the text scales. `vrmainmenu::kBack`
   and the rest now alias it, with the same values.
 - **Words:** `on|off`, `follow body|head`, `hud_turn`, `hud_settle`, `hud_fight_turn`, `hud_size`,
-  `hud_up`, `banner_distance`, `banner_scale`, `banner_turn`, `style shared|old`
+  `hud_up`, `banner_distance`, `banner_scale`, `banner_turn`, `style ink|shared|old` (ink: section 3d)
   (see `docs/MOD-SETTINGS.md`).
 - **Log lines:** `hud: vr_ui.txt ON: the HUD follows the body ...`; `hud: settings ... fight_turn=70 deg up_max=6 deg`;
   `hud: anchor gliding (N) ... (in a fight: past the fight turn)`; `debug panel: vr_ui.txt ON: the banners body-locked ...`.
@@ -129,11 +129,116 @@ own word, so the owner can turn one back alone.
   that shows.
 - **R11, the prompt line in VR words (`prompts vr|game`).** Where the mod puts the game's prompt
   line on its own quad (a fight, Jin low on health or downed: `worldui::PromptLine`), it now shows
-  its own two rows on the banners' strip instead: "LOW HEALTH / Gourd to your mouth, trigger: heal"
+  its own rows on the banners' strip instead: "LOW HEALTH / Gourd to your mouth, trigger: heal"
   or "DOWNED / Gourd to your mouth, trigger: get up (Resolve)" (the heal in VR, docs/CONTROLS.md),
-  and leaves the game's line (with its D-pad glyph) off its quad. When the strip is taken by a new
-  item's banner, the game's line shows as before. The mod's other prompts (the banners, the guide,
-  the training yard, the calibration) already name VR actions, not pad buttons.
+  and leaves the game's line (with its D-pad glyph) off its quad. The prompt holds the strip while
+  it is needed (section 3c). The mod's other prompts (the banners, the guide, the training yard,
+  the calibration) already name VR actions, not pad buttons.
+
+## 3c. The mod's own text: fit, queue, bands (`fix/vrui-swarm-text`, 2026-12-15)
+
+From the logs of 2026-12-15 (`debug panel: the banner is in the layer: ...`):
+
+- **Cut text.** The item strip holds 27 letters; "Town: stronghold (level 3): +6 Mongols, 2 Oni, a
+  counter wave, the fallen around it" (84), "The war: Resistance, a village is free: raids begin"
+  (51), "Hachiman's Fury: 3.8 Ki, you have 1 (+0.8)" (42) and "Ki [###--] 3/5, next 25%  +1 Ki"
+  (31) were cut. Now every banner but the coach's uses one wrapped strip (36 letters, 1 to 3 rows,
+  0.75 degree letters, its height by its rows): a short title (up to the last ": " that fits a
+  row), then the detail wrapped at words, "..." only past three rows (logged once:
+  `debug panel: a banner's text did not fit`). `xr/BannerLayout.h` FitText.
+- **A flicker.** At low health the prompt words (4 a second) and the Ki readout took the one strip
+  from each other every 100 to 250 ms (13:21:12.9 to 13:21:16.2: 26 swaps in 3 s), each placed
+  afresh. Now a queue decides (`BannerLayout.h` Queue): a prompt holds the strip while asked; a
+  one-shot (an item, a fortress level, a quest, an ability) waits its turn (at most 4 waiting, the
+  same text once, dropped after 20 s), is up at least 1.5 s when others wait, and comes back after
+  a prompt with the time it had left; a readout (Ki, Resolve, a cooldown, the coach) takes only a
+  free strip. Nothing is up longer than 8 s in one go. Before, a second one-shot replaced the first
+  at once (two fortress levels in a row showed only the second).
+- **Banners over the HUD.** They sat 20 degrees left and 26 (the item 30) down: on the HUD's bottom
+  left quad, over health, Resolve and the tools (that corner's content is from 21 to 36 degrees
+  down at Quest 3's image aspect, 1.11). With `vr_ui.txt` on (body-locked), the banners go to the
+  left band: its bottom 0.6 degree above the corner's content (20.1 down), growing up with its rows
+  (to 16.6 down), pushed out left of the subtitles' quad (10 to 31 degrees left), under the top-left
+  corner. The coach's strip keeps its own place. Without `vr_ui.txt`, the callers' places as before.
+- **The debug panel.** At its default place (35 left, 20 down, head-followed) it covered the band's
+  outer end; with `vr_ui.txt` on it is raised just clear (to about 9.6 down). A place set in
+  `debug_panel.txt` is kept.
+
+Log lines: `debug panel: the banners' left band: 20.5 deg left, from 20.1 to ...`, `debug panel: a
+banner queued`, `debug panel: the next waiting banner is up`, `debug panel: a prompt took the
+strip`, `debug panel: at 35 deg left, 9.6 deg down (debug_panel.txt's default place, ...)`.
+Self-test: `banner_layout_selftest`.
+
+### 3d. The banners' ink look and the picked tale (`feat/banner-design`, 2026-12-16)
+
+The owner, in the headset: "We need prettier banners. We need a better design for them, but it's
+working", and "I didn't see a real good visual feedback that a Tale was selected". Pictures:
+`docs/banners/` (`python tools/banner_image.py` makes them from the mod's own drawing code).
+
+- **The look (`vr_ui.txt style ink`, the default; `xr/BannerArt.h`).** Every banner of the left band
+  is a dark ink-wash stroke with soft, brushed edges and a frayed right end (no rectangle), a
+  vermilion seal with the kind's kanji (砦 fortress or camp, 襲 raid, 任 tale, 気 Ki, 決 Resolve,
+  技 technique, 品 item, 危 warning, 報 anything else), the title in tracked serif capitals over a
+  thin gold brush rule (vermilion for raids and warnings), the detail under it (up to three rows,
+  wrapped by the letters' real widths). Ki's and Resolve's `[###--]` become gold diamonds with the
+  numbers on the same line. The kind comes from the words (`Classify`) unless the caller names it.
+- **Sizes (angles, any `banner_distance`).** 23 degrees wide at 32 pixels a degree; the title's
+  capitals 1.22 degrees (capitals only, so that is its x-height), a long title shrinks to 1.0; the
+  detail's capitals 0.86 (x-height about 0.61, over the 0.6 comfort line). The strip grows up from
+  the same bottom edge as before, 21.5 degrees left (10 to 33), clear of the HUD's corners and the
+  subtitles at every height (`banner_art_selftest`).
+- **Letters.** From the system's fonts through GDI (`debug/WideGlyphs.cpp`): Palatino Linotype
+  bold (else Georgia, Constantia, ...) for the title, Segoe UI Semibold for the detail, Yu Mincho
+  or Yu Gothic bold for the seal. No font is shipped; with none, the panels' 5x8 font.
+- **Motion.** It slides in 1.4 degrees from the outside and fades in over 250 ms, and fades out
+  (drifting 0.7 degrees out) over its last 220 ms. The strip is drawn once at full strength and
+  sent again at 12 steps of its fade; a readout refreshed with the same words is not drawn again.
+  A readout refreshed every 300 ms of its 600 never reaches its fade-out (no flicker).
+- **Under the in-game menu.** Banners are not shown while the in-game VR menu is up (it covers
+  the left band); one asked from the menu starts its time when the menu closes.
+- **The picked tale (war table, Tales).** The tracked tale's row is drawn chosen: a gold bar at its
+  left, a brush check in its box, a warmer red and a gold edge, and a "TRACKED" tag at its right;
+  the line above says "Tracking: <tale>". A pick is confirmed at the panel's foot in the banners'
+  look for 3 s ("TRACKING / <tale>", `ingamemenu::Confirm`), with a light second haptic tick
+  110 ms after the click's; the pin's order follows at once (`quests: pin: follow ...`), and the
+  left band shows "Tracking: <tale>" when the menu closes. The loadouts page marks the worn class
+  the same way ("WORN").
+
+Log lines: `banner letters: title Palatino Linotype ..., detail Segoe UI Semibold ..., seal ...`,
+`debug panel: vr_ui.txt ON: ... the ink-wash (...) look`, `debug panel: the banner is in the layer:
+(tale, 1 row(s), title 40 px) Tracking: Town`, `vr menu (in game): confirmed: "Tracking: Town"`,
+`quests: journal: fortress Town picked: tracked`, `quests: pin: follow ...`.
+
+### 3e. The VR menus in the ink look (`feat/menu-ink`, 2026-12-16)
+
+The owner, in the headset: "The entire VR menu needs the same makeover as our banners so it makes
+sense." Pictures, before and after: `docs/menus/` (`python tools/menu_ink_image.py`).
+
+- **One kit (`game/MenuInk.h`)** for the in-game VR menu (`InGameMenuPanel.h`) and the VR main menu
+  at boot (`VrMainMenuPanel.h`): the panel an ink-wash surface with soft brushed edges (no frame);
+  a header with the page's seal (戦 War, 侍 Samurai, 品 Inventory, 装 Equipment, 術 Jutsu, 設
+  Settings, 練 Training, 休 the paused first page, 元 the home page, 記 Load, 新 New, 終 Quit), the
+  title in spaced serif capitals and a gold brush rule; every button an ink stroke (lacquer red;
+  lit: vermilion with a gold brush line; chosen: the gold bar and brush check of the tracked tale;
+  greyed: dull brown). One-word buttons and links in Palatino Linotype (mixed case), the rows that
+  name the player's things or a value ("Fort L3: Town ...", "Hair: game's") and the lines in Segoe
+  UI Semibold, through the banners' glyph path (drawn ahead off the XR thread).
+- **Only the picture.** Every button keeps its box, every page its rows, words and actions; the
+  one-word rule (`InGameMenu.h OneWord`) and its self-test are unchanged.
+- **Sizes at 1.2 m (22 px a degree).** Title capitals 1.22 deg, a button's word 1.1 deg capitals,
+  a row's x-height 0.67 deg, a line's 0.5 (the 5x8 lines were 0.45); a word too long shrinks
+  (to 0.8 / 0.7 / 0.62 deg capitals), then is cut with "...".
+- **Cost.** The picture is composed once per state (page, rows, lit and chosen, lines, status,
+  confirmation: `menuink::Painter`, keyed) and kept; a frame where only a pointer moved copies it
+  and draws the dots (0.1 ms in `menu_ink_selftest`).
+- **The controls guide** (its own mask and shader): the same look in `shaders/vr_menu.hlsl` (ink
+  panel with brushed edges, vermilion chosen tab, the 操 seal's box, the gold rule) and
+  `tools/vr_menu_image.py` (the title "CONTROLS GUIDE" in spaced Palatino capitals, the seal's kanji,
+  the brush rule); `src/render/VrMenuImage.h` made again.
+- **The old picture:** `vr_ui.txt style shared` (or `old`) draws the menus as before (`DrawOld`).
+
+Log lines: `vr menu (in game): drawn in the ink look (vr_ui.txt style)`, `vr main menu: drawn in
+the ink look (vr_ui.txt style)`, `banner letters: N drawn ahead in X ms`.
 
 ### R11 research: can the game's own glyphs be swapped?
 
@@ -162,6 +267,40 @@ The options, from cheapest:
 
 So for the beta the mod draws its own words where it shows a prompt (above); the next step is the
 probe in option 2.
+
+## 3c. HUD parts audit (VR UI swarm, 2026-12-15, `fix/vrui-swarm-hud`)
+
+The owner, 14:50: with `hud_texture sharp` the UI "shows up split in half and flipped". The 14:41 log
+has native stereo's UI target at 2688 x 2880 (`hud split: backbuffer ... 2688x2880`). The sharp layer
+was made at 2688 x 2880 with 6 levels. At 14:42:58 it switched to `old`, 1600 x 1714 with 1 level.
+
+- **Source rectangles: the same in both images.** The HUD pass draws the game's image onto the HUD
+  image whole, with one full-screen triangle (u to x, v to y, row 0 at the top in both). Both images
+  have the eye's shape (0.933), so each part is the same fraction of either image and keeps its
+  shape. Nothing in the parts' path flips rows or splits a rectangle. `hud::SourceRect` (used by
+  `HudLayer.cpp Layers`) is now tested for every part at both sizes: inside the image, not empty,
+  y0 < y1, the bottom row under the top row, the bottom right right of the bottom left
+  (`hud_layout_selftest` TestSourceRects).
+- **So the sharp-only symptom is in the sharp image itself, not in the parts.** The only
+  differences are the size and the mip chain (`hud_mip.hlsl`, levels 1 to 5). The quads are 52 deg
+  across an image 2688 wide, so the compositor (Virtual Desktop's VDXR here) samples the small
+  levels. If VDXR mishandles a quad swapchain with mips, the result would look like this. That
+  path belongs to the R6 owner (`fix/banner-and-hud-sharp`). A check: `hud_texture sharp` with
+  mips 1 (same size, no chain) tells the two apart.
+- **The rectangles were measured on 16:9 images** (bouts 202 and 257, 2560 x 1440). At 2688 x 2880
+  the game lays its HUD out for a 0.93:1 frame (docs/VR-UI-WINDOW.md 1.2), and where it puts its
+  elements there was never measured. If its corners stay at the image's edges with the scale set by
+  the width, each element is about half as tall in v. The corner parts then still hold their
+  elements, but anything placed by a distance from the top or the middle moves. One example: the
+  area's name moves from v 0.22-0.27 to about v 0.12-0.14, across the pop-ups' top edge (v 0.14), so
+  half of it would be on the pop-up quad and half in the eyes, "split in half". This is a hypothesis.
+- **Evidence for next time: the UI's map** (`hud.txt ui_map`, on by default). Once a second the
+  probe draws a 32 x 36 map of where the UI pass drew. Every 30 s the log has the map as text, the
+  rows with UI in the left, middle and right bands, and every part whose edge has UI on both sides.
+  The rectangles for the eye's shape will be set from that map, not guessed.
+- **Placement** (shipped `vr_ui.txt`: 52 deg, bottom -27, top +2, up_max 6, eye tan 1.376 x 1.428),
+  tested in TestPartPlaces: every part's far edge is within 40 deg down and 15 up, and within 35 deg
+  left or right. The bottom row is below -10 and the top row above -5. No quad is upside down.
 
 ## 4. Public guidance used (facts only)
 

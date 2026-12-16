@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include "game/MultiHold.h"
 #include "render/FrameCapture.h"
 
 namespace tsv::autocal {
@@ -57,6 +58,11 @@ void FoliageMark();
 // Jin's skeleton as last posed: its joint count (655: the grown Jin; young Jin's in the training
 // flashback has 634, HeroRig.h) and when (GetTickCount64), or 0 when never seen. Any thread.
 uint32_t HeroJoints(uint64_t* tick);
+
+// How old (ms) a sample stamped at one of Jin's poses may be and still be this image's: 100 ms,
+// longer while the game's ticks are slow (game/PoseFresh.h; the camera left his neck at 9 fps
+// after a death, bout 356). Any thread.
+uint64_t PoseFreshMs();
 
 // The eye of the last camera update in matched pairs (stereo_on.txt): 0 left, 1 right, -1 one
 // image (the middle view). For native stereo's probe (game/SyncStereo.h).
@@ -145,13 +151,32 @@ struct GadgetRelease {
     bool drop = false;    // a kunai let go without a throw: it falls to the ground below the
                           // hand (KunaiArc.h), its count spent
     bool tracked = true;  // the hand was tracked at the let-go (else its last tracked speed)
+    // multi_hold.txt (MultiHold.h): one of a volley of kunai let go together, `index` of `count`
+    // (its line already fanned by the input thread); the kunai of one volley each take their own
+    // enemy where there are enough. 0: a kunai on its own.
+    uint32_t volley = 0;
+    int index = 0;
+    int count = 1;
 };
 // Whether a throw can be made at the hand now (the game's code found and never faulted).
 bool DirectThrowReady();
-// The input thread: queues a let-go for the game's next frame (at most 4 waiting).
+// The input thread: queues a let-go for the game's next frame (at most 8 waiting).
 void ReleaseGadget(const GadgetRelease& release);
 // The input thread: a let-go the game made nothing for, to throw the old way; false: none.
 bool TakeGadgetFallback(GadgetRelease* out);
+
+// multi_hold.txt (game/MultiHold.h): its settings, read live by the settings loop. Any thread.
+multihold::Config MultiHoldConfig();
+// How many of `kind` the player has to hold (the kunai's count, or the arrows of the kind the
+// bow is set to), -1 not known or not used up (infinite_arrows.txt covers it). Any thread.
+int HoldStock(multihold::Kind kind);
+// cm from hand `side`'s grip to the kunai on the left forearm as last measured (before the grab
+// system's selection), -1 not known or not measured in the last 0.2 s. Any thread.
+float KunaiSourceCm(int side);
+// The input thread, as the nocked arrow is loosed holding `count` arrows (2 to 4): the game's
+// own shot is fanned and `count - 1` more are made beside it (OnArrowLaunch, then the game's
+// next frame), `fanDeg` apart. It waits 1.5 s for the game's launch.
+void RequestMultiNock(int count, float fanDeg);
 
 // For auto calibration (AutoCalibrate.h): Jin's T-pose shape, from his posed shoulders when
 // they are fresh (else the estimate), and the game's chase camera from his head in the

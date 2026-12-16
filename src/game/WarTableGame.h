@@ -7,7 +7,7 @@ class Feature;
 }  // namespace tsv::feature
 
 // The war table (Big Crunch 0.2d, wartable.txt; docs/WAR-TABLE.md). The in-game VR menu's
-// "War table" page (WarTable.h), the upgrades from freed villages and the four loadouts
+// "War" page (WarTable.h), the upgrades from freed villages and the four loadouts
 // (WarUpgrades.h), handed to Jin's buffs (jinbuffs::SetExtra). Reads the territory book only
 // (Territory.h Global(), filled by 0.2b and 0.2c), and listens to it for raids held.
 namespace tsv::wartable {

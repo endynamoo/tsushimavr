@@ -30,6 +30,10 @@ bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_
 // Whether the floating UI is on (the XR thread says so when no_floating_ui.txt changes).
 void SetFloating(bool on);
 
+// vr_ui.txt, hud.txt and game_hud.txt looked at (once a second) and read again when they change,
+// whether or not the HUD is drawn: call every frame from the XR thread.
+void Poll();
+
 // Whether the HUD is shown: the floating UI is on, or hud.txt is there (looked at once a
 // second; the numbers are read again when it changes).
 bool Wanted();
@@ -50,6 +54,12 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             bool neutralUi = false);
 void Release();
 
+// hud.txt snapshot (xr/HudSnapshot.h): the runtime's image Record drew this frame (in
+// RENDER_TARGET, until Release), or null when nothing was drawn; `chain` (optional) gets the
+// HUD's swapchain either way. Chain: the HUD's swapchain (XR_NULL_HANDLE without one).
+ID3D12Resource* DrawnImage(XrSwapchain* chain = nullptr);
+XrSwapchain Chain();
+
 // hud.txt's numbers as last read (the defaults without it).
 const hud::Settings& CurrentSettings();
 
@@ -61,6 +71,12 @@ void SetGameSize(uint32_t width, uint32_t height);
 // fight turn (hud::Settings::fightTurn) the HUD's anchor holds still then. Any thread.
 void SetFight(bool fight);
 
+// The headset for the single flat quad (xr/HudSingle.h): the runtime's recommended eye size, the
+// eye image's size and each view's fov angles {left, right, up, down} (radians, XrFovf). Called each
+// located frame from the XR thread; taken (and logged) once a session, the first time it is usable.
+void SetHeadset(uint32_t recommendedWidth, uint32_t recommendedHeight, uint32_t eyeWidth, uint32_t eyeHeight,
+                const float fov0[4], const float fov1[4]);
+
 // game_hud.txt (xr/GameHud.h): on, minimal or off; looked at once a second and logged when it
 // changes. Layers leaves out the quads the mode drops; the eyes' pass asks EyesShown.
 gamehud::Mode GameHudMode();
@@ -70,13 +86,16 @@ gamehud::Mode GameHudMode();
 bool CardHeld();
 
 // The game's UI over the eye being drawn (xr/WorldUi.h): the eye's target, viewport and scissor
-// are already set on the list. `after` and `before` are the UI target from after and before
-// its UI pass of the eye's own image; `weight` the UI's share (0 draws nothing); `mode`
-// worldui::EyesMode. The list's root signature and pipeline are changed. False when nothing
-// was drawn (its pipeline is made the first time; a failure leaves the eyes clean).
+// are already set on the list; `viewport` is that viewport (moved for native stereo or a made
+// frame): the area's name and the pick-ups are drawn again in narrower viewports inside it
+// (game_hud.txt top_band_down, top_right_in: xr/HudMoves.h), and it is set again after. `after`
+// and `before` are the UI target from after and before its UI pass of the eye's own image;
+// `weight` the UI's share (0 draws nothing); `mode` worldui::EyesMode. The list's root signature
+// and pipeline are changed. False when nothing was drawn (its pipeline is made the first time; a
+// failure leaves the eyes clean).
 bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
                 D3D12_GPU_DESCRIPTOR_HANDLE after, D3D12_GPU_DESCRIPTOR_HANDLE before,
-                float weight, float mode);
+                float weight, float mode, const D3D12_VIEWPORT& viewport);
 
 // The quads for this frame, if Record drew into the HUD's image: head is the point between
 // the eyes, headOrientation the head's (x, y, z, w), both in `space`; imageTanH/V the game

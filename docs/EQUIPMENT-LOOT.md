@@ -94,7 +94,8 @@ after a load, and no spawn of a weapon object is known). So:
 
 The menu queues an action by item id; GearGame runs it on the game's thread with the same rules
 as the hands: Wear (from the inventory; what was worn there goes back into it), To the inventory,
-Drop (at your feet). A pouch for a gadget not unlocked is refused; a kept weapon without its
+Drop (it appears in front of your view at chest to waist height and falls to the ground: GearDrop.h,
+2026-12-16). A pouch for a gadget not unlocked is refused; a kept weapon without its
 physical one is refused. After each change the stats are summed again (`gear::TotalsOf`) and
 handed to their systems: the floor (read on every hit), the pouch counts, Jin's buffs, the taken
 weapon numbers (read at each take).
@@ -209,9 +210,13 @@ Now (`src/game/InGameMenuInventory.h`, the game side in `GameInventoryGame.cpp`,
   ammo** (pouches; the game's ammo and gadget counts, read only), **Satchel** (armour, charms),
   **Materials** (the game's materials, supplies, flowers, read only). Six a part, Next.
 - A piece: **Inspect** (its perk, what it does, what it replaces), **Equip**, **Unequip** (into the
-  satchel; "stash" in the log), **Drop it** (it lies 80 cm in front of you, marked and force-pullable;
-  with no world to put it in, it is removed).
+  satchel; "stash" in the log), **Drop it** (it appears 70 cm in front of your eye along the view's
+  heading, 55 cm under it, and falls to the ground found by a ray (a wall in the way: 25 cm in front);
+  marked and force-pullable; with no world to put it in, it is removed). Before 2026-12-16 it lay on
+  the ground 80 cm along Jin's root's forward, which in VR is often 70 deg off where you look.
 - Logs: `inventory: the Inventory page opened: ...` (the counts by group), `inventory: the Inventory
   page: <row> -> the <view> view`, `inventory: the Inventory page asks to <action> #id`, then
-  GearGame's `gear: EQUIPPED / STASHED ... from the VR menu`, `gear: ... lies at (...): dropped from the
-  VR menu, in front of the player`. The menu's `page main -> added ("<name>")` now names the page.
+  GearGame's `gear: EQUIPPED / STASHED ... from the VR menu`, `gear: DROPPED ... from the VR menu
+  (...): it appears at (...), 70 cm in front of your eye by the view's heading (N deg from Jin's
+  forward ...)`, `gear: the ground under ...: found by a ray, ...`, `gear: ... LANDED at (...) after
+  0.46 s, on ...`. The menu's `page main -> added ("<name>")` now names the page.

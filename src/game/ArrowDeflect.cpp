@@ -11,6 +11,7 @@
 #include <string>
 
 #include "common/Log.h"
+#include "game/ThreatCues.h"
 #include "feature/Feature.h"
 #include "game/BladeBlock.h"
 #include "game/BlockHit.h"
@@ -132,6 +133,15 @@ struct Sample {
 uintptr_t g_base = 0;
 std::atomic<bool> g_ready{false};
 std::mutex g_configLock;
+
+// Where the arrows at Jin were loosed (RecentLaunches), newest last.
+struct Launch {
+    float at[3] = {};
+    uint64_t tick = 0;
+};
+std::mutex g_launchLock;
+Launch g_launches[8];
+int g_launchNext = 0;
 Config g_config;
 std::atomic<bool> g_on{false};
 
@@ -499,6 +509,8 @@ void Follow(Arrow& arrow, double now, const float chest[3], const float* hilt, c
         return;
     }
     arrow.landAt = now + in.eta;
+    // The peripheral cues' arrow (xr/PeripheralCues.h): where it is, and how soon it lands.
+    threatcues::NoteArrow(static_cast<int>(&arrow - g_arrows), arrow.object, place, in.eta);
     if (!arrow.at) {
         arrow.at = true;
         arrow.target = target;
@@ -507,6 +519,13 @@ void Follow(Arrow& arrow, double now, const float chest[3], const float* hilt, c
         const bool known = Read(arrow.object + kLaunchedAt, launched, sizeof(launched)) &&
                            std::isfinite(launched[0]) && Length(launched) > 1.0f;
         arrow.from = (known ? Distance(launched, chest) : Distance(place, chest)) / 100.0f;
+        if (known) {
+            std::lock_guard lock(g_launchLock);
+            Launch& l = g_launches[g_launchNext];
+            std::memcpy(l.at, launched, sizeof(l.at));
+            l.tick = GetTickCount64();
+            g_launchNext = (g_launchNext + 1) % static_cast<int>(std::size(g_launches));
+        }
         Log("arrow: a %s at Jin from %.1f m, %.0f cm/s, lands in %.2f s (%s, aimed at %llX, "
             "Jin %llX, passes %.0f cm from his chest)",
             kClasses[arrow.kind].name, arrow.from, Length(arrow.move), in.eta,
@@ -703,5 +722,18 @@ TableRowFeature g_tableRow;
 }  // namespace
 
 feature::Feature& TableRow() { return g_tableRow; }
+
+int RecentLaunches(float (*out)[3], int most, uint64_t withinMs) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_launchLock);
+    int n = 0;
+    const int size = static_cast<int>(std::size(g_launches));
+    for (int k = 1; k <= size && n < most; ++k) {
+        const Launch& l = g_launches[(g_launchNext - k + size) % size];
+        if (!l.tick || now - l.tick > withinMs) continue;
+        std::memcpy(out[n++], l.at, sizeof(l.at));
+    }
+    return n;
+}
 
 }  // namespace tsv::arrows

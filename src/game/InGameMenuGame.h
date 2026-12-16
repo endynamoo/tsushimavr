@@ -48,6 +48,11 @@ void OpenPage(const std::string& name, const char* why);
 // Inside a PageFn: why its content is asked (Open, Row, Refresh). Open otherwise.
 Ask CurrentAsk();
 
+// Inside a RowFn that returns true: the pick is confirmed with `text` ("Tracking: Town"), shown in
+// the banners' ink look at the panel's foot for kToastMs (InGameMenuPanel.h ToastArt) and felt as a
+// light second tick in the hand that clicked, just after the click's. Ignored elsewhere.
+void Confirm(const std::string& text);
+
 // Closes the panel (a row's handler that leads elsewhere: the controls guide). Any thread but
 // inside XrUpdate's lock (the row handlers are called outside it).
 void Close(const char* why);
@@ -67,6 +72,7 @@ struct XrIn {
     vrmenu::Ray ray[2];
     float trigger[2] = {0.0f, 0.0f};
     float stickY = 0.0f;
+    float stickX = 0.0f;     // the stronger sideways push of the two sticks (Stick)
     bool a = false;
     bool b = false;
     bool headValid = false;
@@ -82,7 +88,7 @@ struct XrOut {
     bool holdPad = false;      // closed, a button from then not let go yet (held, below)
     Buttons held;              // those buttons: kept from the game each until its own release;
                                // the sticks and the rest of the pad are the game's at once
-    bool pressedStart = false; // Game menu sent the game's START (for the log's fast-travel hint)
+    bool pressedStart = false; // Game sent the game's START (for the log's fast-travel hint)
     // A game menu screen is up (menu_button.txt `screen`): the player's own buttons and sticks
     // go straight to the game, past the mod's blocks, so its menus can always be left.
     bool gameMenuScreen = false;
@@ -97,6 +103,16 @@ bool Shown();
 // The panel is up on the added page `name` (any thread, lock-free; the last XR frame's): a page
 // that changes the view while it is shown (the samurai creator's preview).
 bool PageShown(const std::string& name);
+// While the added page `name` is shown and the menu's pause is on, the game's time runs at
+// `timeScale` (a near stop, Mushin.h MenuPauseScale: 0.001 to 0.25) instead of stopping, so the
+// game keeps posing its gameplay camera and the headset keeps the play view instead of the
+// floating screen (the samurai creator's preview looks at the body). 0: the page stops the time
+// as every other. Any thread; the XR thread asks clockslot::WantMenuPauseScale each frame.
+void KeepPlayView(const std::string& name, float timeScale);
+// The sticks while the panel is up (the stronger of the two hands on each axis; the last XR
+// frame's): a page that uses the sideways push (the creator's preview walks around the body).
+// False when the panel is not up.
+bool Stick(float* x, float* y);
 // A game menu screen is up and menu_button.txt `screen` is on: the headset shows the game's image
 // on the floating screen instead of Jin's eyes (any thread; the last XR frame's).
 bool GameMenuScreen();

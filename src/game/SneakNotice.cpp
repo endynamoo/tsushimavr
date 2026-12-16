@@ -15,6 +15,7 @@
 #include "feature/Feature.h"
 #include "game/IntroHorde.h"
 #include "game/Sneak.h"
+#include "game/ThreatCues.h"
 
 namespace tsv::sneak {
 namespace {
@@ -69,6 +70,22 @@ std::atomic<uint64_t> g_scaled{0};
 std::atomic<uint64_t> g_lastLog{0};
 std::atomic<uint64_t> g_forceUntil{0};
 std::atomic<uint64_t> g_forced{0};
+// The rebuild's words (Sneak.h NoticeScaleFor) and the posture of the last image.
+std::atomic<float> g_noticeCreep{0.4f};
+std::atomic<float> g_noticeSprint{1.0f};
+std::atomic<float> g_noticeDuck{0.7f};
+std::atomic<float> g_duckShare{0.4f};
+std::atomic<float> g_noticeCover{0.5f};
+std::atomic<bool> g_tellOn{true};
+std::atomic<float> g_tellAt{0.25f};
+std::atomic<bool> g_hidden{false};
+std::atomic<bool> g_coverAssassinate{true};
+std::atomic<float> g_behindReach{10.0f};
+std::atomic<float> g_duck{NAN};
+// The tell: meters for the samurai that passed tell_at, not yet taken by the pose.
+std::atomic<int> g_tells{0};
+std::atomic<uintptr_t> g_tellWho{0};
+std::atomic<float> g_tellMeter{0.0f};
 
 bool Matches(uintptr_t offset, const uint8_t* bytes, size_t size) {
     return std::memcmp(reinterpret_cast<const void*>(g_base + offset), bytes, size) == 0;
@@ -126,6 +143,14 @@ void OnRate(safetyhook::Context& ctx) {
         if (hero != 0 && who == hero && ctx.xmm6.f32[0] < kForceRate) {
             ctx.xmm6.f32[0] = kForceRate;
             g_forced.fetch_add(1, std::memory_order_relaxed);
+            // The peripheral cues see this fill too (the challenge's call).
+            float meter = NAN, dt = NAN;
+            uintptr_t onlooker = 0;
+            if (SafeRead(ctx.rbx + kRecordMeter, &meter, sizeof(meter)) &&
+                SafeRead(g_base + kGameDt, &dt, sizeof(dt)) && std::isfinite(dt) && dt > 0.0f &&
+                SafeRead(ctx.rdi + kAwarenessOwner, &onlooker, sizeof(onlooker))) {
+                threatcues::NoteSeen(onlooker, meter + kForceRate * dt);
+            }
             return;
         }
     }
@@ -147,22 +172,51 @@ void OnRate(safetyhook::Context& ctx) {
     s.notice = g_notice.load(std::memory_order_relaxed);
     s.noticeStand = g_noticeStand.load(std::memory_order_relaxed);
     s.noticeRun = g_noticeRun.load(std::memory_order_relaxed);
-    const float scale = NoticeScale(s, crouched, speed);
+    s.noticeCreep = g_noticeCreep.load(std::memory_order_relaxed);
+    s.noticeSprint = g_noticeSprint.load(std::memory_order_relaxed);
+    s.noticeDuck = g_noticeDuck.load(std::memory_order_relaxed);
+    s.duckShare = g_duckShare.load(std::memory_order_relaxed);
+    s.noticeCover = g_noticeCover.load(std::memory_order_relaxed);
+    const bool fresh = at != 0 && now - at <= kCrouchFreshMs;
+    Posture posture;
+    posture.crouched = crouched;
+    posture.speed = speed;
+    posture.cover = fresh && g_hidden.load(std::memory_order_relaxed);
+    posture.duck = fresh ? g_duck.load(std::memory_order_relaxed) : NAN;
+    const NoticeWhy why = NoticeScaleFor(s, posture);
+    const float scale = why.scale;
     const float scaled = rate * scale;
     ctx.xmm6.f32[0] = scaled;
     float meter = NAN, dt = NAN;
     if (SafeRead(ctx.rbx + kRecordMeter, &meter, sizeof(meter)) &&
         SafeRead(g_base + kGameDt, &dt, sizeof(dt)) && std::isfinite(dt) && dt > 0.0f) {
         LogCross(ctx, jin, meter, scaled * dt, scaled, rate, crouched, speed, scale);
+        // The peripheral cues' seen glow (xr/PeripheralCues.h): who, and his meter after the fill.
+        {
+            uintptr_t who = 0;
+            if (SafeRead(ctx.rdi + kAwarenessOwner, &who, sizeof(who))) {
+                threatcues::NoteSeen(who, meter + scaled * dt);
+            }
+        }
+        // The tell (Sneak.h TellNow): the pose takes it and decides (a fight, the gap).
+        if (g_tellOn.load(std::memory_order_relaxed) &&
+            Crosses(meter, scaled * dt, g_tellAt.load(std::memory_order_relaxed))) {
+            uintptr_t who = 0;
+            SafeRead(ctx.rdi + kAwarenessOwner, &who, sizeof(who));
+            g_tellWho.store(who, std::memory_order_relaxed);
+            g_tellMeter.store(meter + scaled * dt, std::memory_order_relaxed);
+            g_tells.fetch_add(1, std::memory_order_release);
+        }
     }
     const uint64_t count = g_scaled.fetch_add(1, std::memory_order_relaxed) + 1;
     uint64_t last = g_lastLog.load(std::memory_order_relaxed);
     if (now - last >= 5000 && g_lastLog.compare_exchange_strong(last, now)) {
-        Log("sneak: noticing x%.2f (%s, %.0f cm/s): an enemy's awareness of Jin fills at %.3f/s, "
-            "not %.3f/s (%llu scaled so far)",
-            static_cast<double>(scale),
-            crouched ? "crouched" : (std::isfinite(speed) && speed >= kRunSpeed) ? "running" : "standing",
-            static_cast<double>(speed), static_cast<double>(scaled), static_cast<double>(rate),
+        Log("sneak: noticing x%.2f (%s, %s, %.0f cm/s; the posture and gait x%.2f%s%s): an "
+            "enemy's awareness of the samurai fills at %.3f/s, not %.3f/s (%llu scaled so far)",
+            static_cast<double>(scale), crouched ? "crouched" : "standing", GaitName(why.gait),
+            static_cast<double>(speed), static_cast<double>(why.base),
+            why.duck ? ", the player ducked low" : "", why.cover ? ", the game's hidden stance" : "",
+            static_cast<double>(scaled), static_cast<double>(rate),
             static_cast<unsigned long long>(count));
     }
 }
@@ -195,6 +249,12 @@ void ForceNoticeUntil(uint64_t untilMs) {
         static_cast<unsigned long long>(before));
 }
 
+int NoticeHooks() {
+    int made = 0;
+    for (const auto& hook : g_hooks) made += hook ? 1 : 0;
+    return made;
+}
+
 void RemoveNotice() {
     for (auto& hook : g_hooks) hook = {};
 }
@@ -204,6 +264,43 @@ void SetNotice(float crouched, float standing, float running) {
     g_notice.store(clean(crouched), std::memory_order_relaxed);
     g_noticeStand.store(clean(standing), std::memory_order_relaxed);
     g_noticeRun.store(clean(running), std::memory_order_relaxed);
+}
+
+void SetSneak(const Settings& s) {
+    const auto clean = [](float n) { return std::isfinite(n) ? Clamp(n, 0.1f, 1.0f) : 1.0f; };
+    g_noticeCreep.store(clean(s.noticeCreep), std::memory_order_relaxed);
+    g_noticeSprint.store(clean(s.noticeSprint), std::memory_order_relaxed);
+    g_noticeDuck.store(clean(s.noticeDuck), std::memory_order_relaxed);
+    g_duckShare.store(std::isfinite(s.duckShare) ? Clamp(s.duckShare, 0.2f, 0.8f) : 0.4f,
+                      std::memory_order_relaxed);
+    g_noticeCover.store(clean(s.noticeCover), std::memory_order_relaxed);
+    g_tellOn.store(s.tell, std::memory_order_relaxed);
+    g_tellAt.store(std::isfinite(s.tellAt) ? Clamp(s.tellAt, 0.05f, 0.9f) : 0.25f,
+                   std::memory_order_relaxed);
+    g_coverAssassinate.store(s.coverAssassinate, std::memory_order_relaxed);
+    g_behindReach.store(std::isfinite(s.behindReach) ? Clamp(s.behindReach, 0.0f, 30.0f) : 0.0f,
+                        std::memory_order_relaxed);
+}
+
+bool CoverAssassinate() { return g_coverAssassinate.load(std::memory_order_relaxed); }
+float BehindReach() { return g_behindReach.load(std::memory_order_relaxed); }
+
+void PublishPosture(bool hidden, float duck) {
+    g_hidden.store(hidden, std::memory_order_relaxed);
+    g_duck.store(duck, std::memory_order_relaxed);
+}
+
+bool HiddenRead() {
+    const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= kCrouchFreshMs &&
+           g_hidden.load(std::memory_order_relaxed);
+}
+
+int TakeTell(uintptr_t* who, float* meter) {
+    const int n = g_tells.exchange(0, std::memory_order_acquire);
+    if (who) *who = g_tellWho.load(std::memory_order_relaxed);
+    if (meter) *meter = g_tellMeter.load(std::memory_order_relaxed);
+    return n;
 }
 
 namespace {

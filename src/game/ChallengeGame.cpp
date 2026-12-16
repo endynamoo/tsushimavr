@@ -17,6 +17,12 @@
 #include "feature/Feature.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/FortressGame.h"
+#include "game/FortressReactGame.h"
+#include "game/JinBuffsGame.h"
+#include "game/KnockDown.h"
+#include "game/KnockDownGame.h"
+#include "game/OccupationGame.h"
+#include "game/TerritoryGame.h"
 #include "game/GameSound.h"
 #include "game/IaiGame.h"
 #include "game/RealHit.h"
@@ -64,6 +70,27 @@ uintptr_t g_alert[kMostFoes] = {};
 int g_alertCount = 0;
 bool g_alertWaiting = false;
 
+// The challenge overhaul (ChallengeOverhaul.h): the war horn (the pose job's), its call and the
+// Oni wave's call (the game's thread), the terror's stumbles (the game's thread).
+WarHorn g_horn;                    // the pose job's
+std::atomic<bool> g_hornWaiting{false};
+std::atomic<bool> g_oniWaiting{false};
+struct Scared {
+    uintptr_t who = 0;
+    float way[2] = {};
+};
+std::mutex g_terrorLock;
+Scared g_scared[kMostFoes] = {};   // g_terrorLock
+int g_scaredCount = 0;
+bool g_scaredWaiting = false;
+// The last challenge (the Oni wave's win comes later): its start and cuts, and whether its terror
+// was made.
+uint64_t g_lastStart = 0;          // the pose job's
+int g_lastCuts = 0;
+uint64_t g_terrorFor = 0;          // the start whose terror was made
+uint64_t g_terrifyUntil = 0;       // the raised terrify stats end then (0: none raised)
+constexpr const char* kTerrorWho = "the challenge's terror";
+
 bool Fresh() {
     const uint64_t at = g_tick.load(std::memory_order_relaxed);
     return at != 0 && GetTickCount64() - at <= kStaleMs;
@@ -108,6 +135,21 @@ void LogSettings(const Settings& s, bool exists) {
             kName, s.slash, s.followMs / 1000.0, s.dash / 100.0f, s.chain);
     } else {
         Log("%s: the chain-slash: OFF (`chain off`): only draws and pulls flash", kName);
+    }
+    Log("%s: the war horn: %s; the Oni wave: %s; the terror: %s", kName,
+        s.horn ? "ON: raise the scabbard or the sword over the head (or rest the thumb on the thumb "
+                 "rest), then clap: the game's alarm on every encounter within the horn's reach"
+               : "OFF (`horn off`)",
+        s.oni ? "ON: a challenge in a fortified place calls its Oni garrison and its leader; beat "
+                "them to free it"
+              : "OFF (`oni off`)",
+        s.terror ? "ON: a won challenge staggers those left near, and raises the game's terrify on kills"
+                 : "OFF (`terror off`)");
+    if (s.horn || s.oni || s.terror) {
+        Log("%s: the overhaul's numbers: the horn reaches %.0f m, at most one every %.0f s; %d Oni a "
+            "fortify level%s; the terror reaches %.0f m and its raised terrify lasts %.0f s",
+            kName, s.hornM, s.hornEveryMs / 1000.0, s.oniPerLevel, s.leader ? " and the leader" : ", no leader",
+            s.terrorCm / 100.0f, s.terrorMs / 1000.0);
     }
 }
 
@@ -246,8 +288,11 @@ Settings Current() {
     return g_settings;
 }
 
-bool ThumbRest(const Gesture& g) {
-    const Settings s = Current();
+namespace {
+
+// The thumb-rest beat itself; `fired` the gesture itself (even when refused after).
+bool ThumbRestBeat(const Gesture& g, const Settings& s, bool* fired) {
+    *fired = false;
     if (!s.on) {
         g_beat = RestBeat();
         return false;
@@ -281,6 +326,7 @@ bool ThumbRest(const Gesture& g) {
         return false;
     }
     g_beat.Spend();  // one ask a hold: the thumb is lifted before the next
+    *fired = true;
     // The training yard (PracticeYardGame.h): no challenge while it runs (the dummies are held).
     if (practiceyard::Running()) {
         xr::CuePulse(0.3f, 50);
@@ -292,6 +338,124 @@ bool ThumbRest(const Gesture& g) {
     Log("%s: the thumb-rest gesture (%s, %.2f s, %s, %d short lift(s) forgiven)", kName,
         ThumbByName(beat.by), beat.heldMs / 1000.0, KatanaName(beat.katana), beat.forgiven);
     return true;
+}
+
+// The war horn (ChallengeOverhaul.h WarHorn), each image of the pose job.
+void HornStep(const Gesture& g, const Settings& s, bool thumbFired) {
+    HornInput in;
+    in.now = GetTickCount64();
+    in.on = s.on && s.horn;
+    in.everyMs = s.hornEveryMs;
+    in.thumbRest = thumbFired;
+    float hand[2][3] = {}, q[4] = {}, head[3] = {};
+    const bool known[2] = {xr::HandPose(0, hand[0], q), xr::HandPose(1, hand[1], q)};
+    const bool headKnown = xr::HeadPose(head, q);
+    in.handsKnown = known[0] && known[1];
+    if (in.handsKnown) {
+        const float d[3] = {hand[0][0] - hand[1][0], hand[0][1] - hand[1][1], hand[0][2] - hand[1][2]};
+        in.apartCm = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) * 100.0f;
+    }
+    int raisedBy = -1;  // 0 the scabbard's hand, 1 the katana's
+    if (headKnown) {
+        if (g.scabbard && known[0] && RaisedOverHead(hand[0], head)) raisedBy = 0;
+        const int k = g.katanaSide;
+        if (raisedBy < 0 && g.drawn && (k == 0 || k == 1) && known[k] && RaisedOverHead(hand[k], head)) {
+            raisedBy = 1;
+        }
+    }
+    in.raised = raisedBy >= 0;
+    in.bothTriggers = xr::TriggerHeld(0) && xr::TriggerHeld(1);
+    const HornOutput out = g_horn.Update(in);
+    switch (out.event) {
+        case HornEvent::Armed:
+            xr::CuePulse(0.25f, 40);  // a light tick: now clap
+            Log("%s: the war horn ARMED by %s%s: clap within %.0f s", kName, ArmedName(out.by),
+                out.by == Armed::Raise ? (raisedBy == 0 ? " (the scabbard)" : " (the sword)") : "",
+                kArmMs / 1000.0);
+            break;
+        case HornEvent::Lapsed:
+            Log("%s: the war horn: no clap within %.0f s of %s: not blown", kName, kArmMs / 1000.0,
+                ArmedName(out.by));
+            break;
+        case HornEvent::TooSoon:
+            xr::CuePulse(0.3f, 50);
+            Log("%s: the war horn: a clap (%.0f cm/s) after %s, but the last horn was too recent: the "
+                "next in %.0f s",
+                kName, out.closing, ArmedName(out.by), out.waitMs / 1000.0);
+            break;
+        case HornEvent::Blown: {
+            xr::CuePulse(1.0f, 400);  // long and strong, both hands: the horn
+            static debugtools::NearFoe listed[kMostFoes];
+            debugtools::FoeCount counted;
+            const int n = debugtools::AllFoesNear(listed, kMostFoes, s.hornM * 100.0f, &counted);
+            g_hornWaiting.store(true, std::memory_order_release);
+            Log("%s: the WAR HORN blown (%s, then a clap at %.0f cm/s): %d living foe(s) listed within %.0f "
+                "m (the census had %d, the world's list %d); the game's alarm goes to every encounter "
+                "there, and its spotting is forced for %.0f s",
+                kName, ArmedName(out.by), out.closing, n, s.hornM, counted.roster, counted.world,
+                kHornHearMs / 1000.0);
+            break;
+        }
+        case HornEvent::None:
+            break;
+    }
+}
+
+// The terror (ChallengeOverhaul.h item 6), the pose job: those left within `terrorCm` stagger
+// (the game's thread makes the Stumbles), and the game's terrify stats are raised for `terrorMs`.
+void MakeTerror(const Settings& s, Win why, uint64_t fightMs, int cuts, uint64_t now) {
+    if (!s.terror) {
+        Log("%s: a WIN (%s): no terror (`terror off`)", kName, WinName(why));
+        return;
+    }
+    const float strength = TerrorStrength(fightMs, cuts);
+    static debugtools::NearFoe listed[kMostFoes];
+    const int n = debugtools::AllFoesNear(listed, kMostFoes, s.terrorCm, nullptr);
+    int staggered = 0, calm = 0;
+    {
+        std::lock_guard lock(g_terrorLock);
+        g_scaredCount = 0;
+        for (int i = 0; i < n; ++i) {
+            if (!listed[i].who || !realhit::StrikableNow(listed[i].who)) continue;
+            Scared sc;
+            if (!Staggers(listed[i].who, now, strength) || !AwayWay(listed[i].dx, listed[i].dy, sc.way)) {
+                ++calm;
+                continue;
+            }
+            sc.who = listed[i].who;
+            if (g_scaredCount < kMostFoes) g_scared[g_scaredCount++] = sc;
+            ++staggered;
+        }
+        g_scaredWaiting = g_scaredCount > 0;
+    }
+    // The game's own terrify on kills (its scripts roll it): the hero's chances raised for a while.
+    jinbuffs::Settings fear;
+    fear.on = true;
+    const int stats[3] = {kStatKillTerrifyChance, kStatShowdownTerrifyChance, kStatStandoffFearChance};
+    for (const int id : stats) {
+        fear.stats[fear.statCount].id = id;
+        fear.stats[fear.statCount].op = '=';
+        fear.stats[fear.statCount].value = TerrifyChance(strength);
+        ++fear.statCount;
+    }
+    jinbuffs::SetExtra(fear, kTerrorWho);
+    g_terrifyUntil = now + s.terrorMs;
+    xr::CuePulse(0.9f, 250);
+    Log("%s: a WIN (%s) in %.1f s with %d cut(s) (%.1f s a cut): TERROR %.2f: %d of %d foe(s) within "
+        "%.0f m stagger away (the game's Stumble), %d hold; the game's terrify on kills (KillTerrifyChance, "
+        "ShowdownTerrifyChance, StandoffFearChance) set to %.2f for %.0f s",
+        kName, WinName(why), fightMs / 1000.0, cuts, cuts > 0 ? fightMs / 1000.0 / cuts : 0.0, strength,
+        staggered, staggered + calm, s.terrorCm / 100.0f, calm, TerrifyChance(strength), s.terrorMs / 1000.0);
+}
+
+}  // namespace
+
+bool ThumbRest(const Gesture& g) {
+    const Settings s = Current();
+    bool fired = false;
+    const bool asked = ThumbRestBeat(g, s, &fired);
+    HornStep(g, s, fired);
+    return asked;
 }
 
 void NoteDraw(Source source, int side) {
@@ -359,6 +523,9 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
         switch (e) {
             case Event::Started: {
                 g_everStarted.store(true, std::memory_order_relaxed);
+                g_lastStart = run.startAt();
+                g_lastCuts = 0;
+                if (s.oni) g_oniWaiting.store(true, std::memory_order_release);
                 // Those in front are alerted; with none in front (no `front`), everyone near.
                 const bool fronts = nearby.front > 0;
                 const int alerted = fronts ? nearby.front : nearby.all;
@@ -529,6 +696,26 @@ void Drive(uintptr_t base, float slashSpeed, bool blade) {
                 break;
         }
     }
+    if (run.active() || out.event == Event::Ended || out.second == Event::Ended) g_lastCuts = out.chain;
+    // The terror (ChallengeOverhaul.h item 6): a win of this challenge, or its Oni wave beaten.
+    if (out.won != Win::None) {
+        g_terrorFor = g_lastStart;
+        MakeTerror(s, out.won, out.fightMs, out.chain, now);
+    }
+    std::string wavePlace;
+    if (fortressreact::TakeOniWaveBeaten(&wavePlace)) {
+        Log("%s: the Oni wave of %s is BEATEN (the place's win is asked of fortress_react)", kName,
+            wavePlace.c_str());
+        if (g_lastStart) {
+            g_terrorFor = g_lastStart;
+            MakeTerror(s, Win::OniBeaten, now - g_lastStart, g_lastCuts > 0 ? g_lastCuts : 1, now);
+        }
+    }
+    if (g_terrifyUntil && now >= g_terrifyUntil) {
+        g_terrifyUntil = 0;
+        jinbuffs::SetExtra(jinbuffs::Settings{}, kTerrorWho);
+        Log("%s: the terror is over: the game's terrify chances are its own again", kName);
+    }
     clockslot::WantStandoff(out.scale);
     g_active.store(run.active(), std::memory_order_relaxed);
     g_slowed.store(run.Slowed(now), std::memory_order_relaxed);
@@ -549,7 +736,78 @@ void CutOver(uintptr_t target, bool landed, bool killed) {
     g_answered.store(true, std::memory_order_release);
 }
 
+namespace {
+
+// The onryō's place for the game's own alarm (the game's thread): his object's, else the loop's.
+bool JinAt(float at[3]) {
+    const uintptr_t jin = occupation::JinNow();
+    return (jin && occupation::PlaceOf(jin, at)) || territory::JinPlace(at);
+}
+
+// The overhaul's game-thread work: the horn's alarm, the Oni wave's call, the terror's stumbles.
+void OverhaulStep() {
+    const Settings s = Current();
+    if (g_hornWaiting.exchange(false, std::memory_order_acq_rel)) {
+        float at[3] = {};
+        if (!JinAt(at)) {
+            Log("%s: the war horn: the onryō's place is not known: no alarm", kName);
+        } else {
+            const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, s.hornM * 100.0f, 3);
+            sneak::ForceNoticeUntil(GetTickCount64() + kHornHearMs);
+            if (!r.ready) {
+                Log("%s: the war horn: the alarm NOT raised (%s); the spotting is forced for %.0f s", kName,
+                    r.why, kHornHearMs / 1000.0);
+            } else {
+                Log("%s: the war horn HEARD: the game's alarm critical on %d encounter(s) within %.0f m (%d "
+                    "already alarmed); their camps come at the onryō; the spotting forced for %.0f s",
+                    kName, r.raised, s.hornM, r.already, kHornHearMs / 1000.0);
+            }
+        }
+    }
+    if (g_oniWaiting.exchange(false, std::memory_order_acq_rel)) {
+        const fortressreact::OniCall c = fortressreact::CallOniWave(s.oniPerLevel, s.leader);
+        if (c.called) {
+            xr::CuePulse(0.7f, 300);
+            Log("%s: the challenge CALLS THE ONI at %s (level %d): %d Oni%s as a boss wave; beat them to "
+                "free it", kName, c.place.c_str(), c.level, c.oni, c.leader ? " and their leader" : "");
+        } else {
+            Log("%s: no Oni wave: %s%s%s", kName, c.why.c_str(), c.place.empty() ? "" : " (",
+                c.place.empty() ? "" : (c.place + ", level " + std::to_string(c.level) + ")").c_str());
+        }
+    }
+    Scared scared[kMostFoes];
+    int n = 0;
+    {
+        std::lock_guard lock(g_terrorLock);
+        if (g_scaredWaiting) {
+            n = g_scaredCount;
+            for (int i = 0; i < n; ++i) scared[i] = g_scared[i];
+            g_scaredWaiting = false;
+            g_scaredCount = 0;
+        }
+    }
+    if (n > 0) {
+        int took = 0;
+        const char* lastWhy = "";
+        for (int i = 0; i < n; ++i) {
+            float w[4];
+            knockdown::StumbleWay(scared[i].way, w);
+            const char* why = knockdown::RequestStumble(scared[i].who, w);
+            if (!why) {
+                ++took;
+            } else {
+                lastWhy = why;
+            }
+        }
+        Log("%s: the terror: the game's Stumble asked on %d foe(s), %d taken%s%s", kName, n, took,
+            took < n ? "; the last refusal: " : "", took < n ? lastWhy : "");
+    }
+}
+
+}  // namespace
+
 void GameThreadStep() {
+    OverhaulStep();
     uintptr_t people[kMostFoes];
     int n = 0;
     {

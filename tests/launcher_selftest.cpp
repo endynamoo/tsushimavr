@@ -19,6 +19,8 @@
 #include "core/ModSwitches.h"
 #include "core/RunOverride.h"
 #include "core/ShippedDefaults.h"
+#include "game/HudHide.h"
+#include "game/HudStyle.h"
 #include "core/SwitchFiles.h"
 #include "launcher/LauncherCore.h"
 #include "launcher/HeadsetPresets.h"
@@ -1107,7 +1109,8 @@ void TestNoModWrites(const char* root) {
     Check("graphics: the Headset and Scale intro", std::wstring(kHeadsetScaleIntro).find(L"how many pixels each eye renders") != std::wstring::npos &&
                                                        std::wstring(kHeadsetScaleIntro).find(L"100%") != std::wstring::npos);
     Check("graphics: FSR 4 recommended", std::wstring(kUpscaleRecommendation).rfind(L"Recommended: FSR 4 (tested).", 0) == 0 &&
-                                             std::wstring(kUpscaleRecommendation).find(L"DLSS and XeSS per eye") != std::wstring::npos);
+                                             std::wstring(kUpscaleRecommendation).find(L"DLSS and XeSS per eye") != std::wstring::npos &&
+                                             std::wstring(kUpscaleRecommendation).find(L"\U0001F9EA") != std::wstring::npos);
     Check("vr upscaling: no file is Automatic", VrAaIndex(false, "dlss\n") == 0);
     for (size_t i = 0; i < VrAaChoices().size(); ++i) {
         const char* text = VrAaChoices()[i].text;
@@ -1119,8 +1122,11 @@ void TestNoModWrites(const char* root) {
                                                                     label(VrAa::Fsr).find(L"tested") != std::wstring::npos &&
                                                                     label(VrAa::FsrNative).find(L"tested") != std::wstring::npos);
         bool marked = true;
-        for (VrAa aa : {VrAa::Dlss, VrAa::Dlaa, VrAa::Xess}) marked = marked && label(aa).find(L"not per eye yet") != std::wstring::npos;
-        Check("vr upscaling: other vendors marked not per eye yet", marked);
+        for (VrAa aa : {VrAa::Dlss, VrAa::Dlaa, VrAa::Xess, VrAa::XessNative}) {
+            marked = marked && label(aa).find(L"per eye") != std::wstring::npos &&
+                     label(aa).find(L"\U0001F9EA") == 0 && label(aa).find(L"untested") != std::wstring::npos;
+        }
+        Check("vr upscaling: other vendors per eye, marked untested", marked);
     }
     Check("vr frame gen: native stereo and an FSR", FsrFrameGenAvailable(true, VrAa::FsrNative) &&
                                                         FsrFrameGenAvailable(true, VrAa::Fsr) &&
@@ -1128,7 +1134,7 @@ void TestNoModWrites(const char* root) {
                                                         !FsrFrameGenAvailable(true, VrAa::Smaa) &&
                                                         !FsrFrameGenAvailable(true, VrAa::Dlss));
     Check("vr frame gen: the automatic choice with native stereo allows it",
-          FsrFrameGenAvailable(true, ChooseVrAa(true, true, GpuKind::NvidiaRtx, false).aa));
+          FsrFrameGenAvailable(true, ChooseVrAa(true, true, GpuKind::Amd, false).aa));
     Check("vr frame gen: the test tube, the game's per eye", std::wstring(kFrameGenVrLabel).find(L"\U0001F9EA") == 0 &&
                                                                  std::wstring(kFrameGenVrLabel).find(L"the game's, per eye") != std::wstring::npos &&
                                                                  std::wstring(kFrameGenVrTip).find(L"never lowered") != std::wstring::npos);
@@ -1650,9 +1656,62 @@ void TestGuardAndHeadset() {
     const auto pick = [](bool native, bool pairs, GpuKind gpu, bool high = false) {
         return ChooseVrAa(native, pairs, gpu, high).aa;
     };
-    Check("vr aa: no per-eye history yet", !kPerEyeHistory);
-    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::NvidiaOther, GpuKind::IntelArc,
-                        GpuKind::IntelOther, GpuKind::Other}) {
+    // By the card (2026-12-16): RTX DLAA with DLSS per eye, Arc XeAA with XeSS per eye (both 🧪),
+    // the rest FSR per eye; a per-eye path the last run said failed falls back to FSR per eye.
+    // 2026-12-16 (owner): Automatic keeps every card on FSR per eye until a tester confirms DLSS/XeSS per eye.
+    Check("vr aa: by the card is off (FSR until confirmed)", !kAutoDlssPerEye && !kAutoXessPerEye);
+    Check("vr aa: NVIDIA RTX and Intel Arc stay on FSR per eye", pick(true, false, GpuKind::NvidiaRtx) == VrAa::FsrNative &&
+                                                                    pick(true, false, GpuKind::IntelArc) == VrAa::FsrNative);
+    PerEyeFailures failed;
+    failed.xess = true;
+    Check("vr aa: a manual pick is over a failure",
+          ChooseVrAa(true, false, GpuKind::IntelArc, false, VrAa::Xess, false, failed).aa == VrAa::Xess);
+    {
+        const PerEyeFailures none = PerEyeFailedInLog("upscale: xess: 10 s: ...\n");
+        const PerEyeFailures both = PerEyeFailedInLog("x\nupscale: PER-EYE FAILED: xess (y)\nupscale: PER-EYE FAILED: dlss (z)\n");
+        Check("vr aa: failures read from the log", !none.xess && !none.dlss && both.xess && both.dlss);
+    }
+    Check("vr aa: per-eye kinds", PerEyeKindOf(VrAa::Dlaa) == PerEyeKind::Dlss && PerEyeKindOf(VrAa::Dlss) == PerEyeKind::Dlss &&
+                                      PerEyeKindOf(VrAa::XessNative) == PerEyeKind::Xess &&
+                                      PerEyeKindOf(VrAa::Xess) == PerEyeKind::Xess &&
+                                      PerEyeKindOf(VrAa::FsrNative) == PerEyeKind::Fsr &&
+                                      PerEyeKindOf(VrAa::Smaa) == PerEyeKind::None);
+    Check("vr aa: xess_native and xeaa", ParseVrAa("xess_native\n") == VrAa::XessNative && ParseVrAa("XeAA") == VrAa::XessNative);
+    {
+        Values v = {{L"AA", 1}, {L"UpscaleMethod", 2}};
+        ApplyVrAa(VrAa::XessNative, &v);
+        Check("vr aa: XeAA alone", ValueOf(v, L"AA") == 6 && ValueOf(v, L"UpscaleMethod") == 0);
+    }
+    // upscale.txt follows the card's per-eye upscaler.
+    Check("upscale: native stereo writes the card's per eye",
+          NativeUpscaleText(true, PerEyeKind::Dlss, "sharpen 0.6\n") == "dlss per_eye sharpen 0.3\n" &&
+              NativeUpscaleText(true, PerEyeKind::Xess, "fsr per_eye sharpen 0.5\n") == "xess per_eye sharpen 0.5\n" &&
+              NativeUpscaleText(true, PerEyeKind::Fsr, "dlss per_eye sharpen 0.4\n") == "fsr per_eye sharpen 0.4\n" &&
+              NativeUpscaleText(true, PerEyeKind::Dlss, "dlss per_eye sharpen 0.4\n").empty() &&
+              NativeUpscaleText(true, PerEyeKind::None, "dlss per_eye sharpen 0.4\n").empty() &&
+              NativeUpscaleText(false, PerEyeKind::None, "xess per_eye sharpen 0.3\n") == "sharpen 0.6\n" &&
+              NativeUpscaleText(true, PerEyeKind::Xess, "fsr per_eye sharpen 0.8 game_sharpen 0\n") ==
+                  "xess per_eye sharpen 0.8\n");
+    Check("upscale: per-eye kind of the file", UpscalePerEyeKind("xess per_eye\n") == PerEyeKind::Xess &&
+                                                   UpscalePerEyeKind("dlss per_eye sharpen 0.3") == PerEyeKind::Dlss &&
+                                                   UpscalePerEyeKind("dlss sharpen 0.3") == PerEyeKind::None &&
+                                                   !UpscalePerEye("dlss per_eye"));
+    {
+        const std::wstring rtx = VrAaNote(ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Dlaa), true, false, GpuKind::NvidiaRtx);
+        Check("vr aa: the note for DLSS per eye", rtx.find(L"DLAA") != std::wstring::npos &&
+                                                      rtx.find(L"viewport 1") != std::wstring::npos &&
+                                                      rtx.find(L"\U0001F9EA") != std::wstring::npos);
+        const std::wstring arc = VrAaNote(ChooseVrAa(true, false, GpuKind::IntelArc, false, VrAa::XessNative), true, false, GpuKind::IntelArc);
+        Check("vr aa: the note for XeSS per eye", arc.find(L"XeAA") != std::wstring::npos &&
+                                                      arc.find(L"own XeSS history") != std::wstring::npos);
+        PerEyeFailures f;
+        f.dlss = true;
+        const std::wstring back = VrAaNote(ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Keep, false, f), true,
+                                           false, GpuKind::NvidiaRtx, false, f);
+        Check("vr aa: the note says DLSS per eye failed", back.find(L"FSR native AA") != std::wstring::npos &&
+                                                              back.find(L"DLSS per eye failed") != std::wstring::npos);
+    }
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaOther, GpuKind::IntelOther, GpuKind::Other}) {
         Check("vr aa: native stereo is FSR (per eye) on any GPU", pick(true, false, gpu) == VrAa::FsrNative &&
                                                                      pick(true, true, gpu) == VrAa::FsrNative &&
                                                                      pick(true, false, gpu, true) == VrAa::FsrNative &&
@@ -1674,7 +1733,7 @@ void TestGuardAndHeadset() {
     Check("vr aa: upscale.txt per eye", UpscalePerEye("fsr per_eye sharpen 0.3\n") && UpscalePerEye("fsr per_eye") &&
                                             !UpscalePerEye("fsr sharpen 0.3\n") && !UpscalePerEye("") &&
                                             !UpscalePerEye("sharpen 0.6\n") && !UpscalePerEye("per_eye"));
-    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaOther, GpuKind::IntelOther, GpuKind::Other}) {
         Check("vr aa: native stereo with FSR per eye is FSR",
               ChooseVrAa(true, false, gpu, false, VrAa::Keep, true).aa == VrAa::FsrNative &&
                   ChooseVrAa(true, true, gpu, true, VrAa::Keep, true).aa == VrAa::FsrNative);
@@ -1731,7 +1790,7 @@ void TestGuardAndHeadset() {
               ShippedText(L"upscale.txt") == std::string("sharpen 0.6\n"));
     Check("stereo profile: the tested set is the default",
           ShippedText(L"stereo_profile.txt") ==
-              std::string("grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"));
+              std::string("grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 3\n"));
     Check("vr aa: high pixels", HighPixels("eye\n", 1440) && HighPixels("", 2160) && !HighPixels("match\n", 1440) &&
                                     !HighPixels("", 1440));
 
@@ -2084,13 +2143,38 @@ void TestGameHud() {
         if (std::wcscmp(s.file, L"game_hud.txt") == 0) g = &s;
     }
     Check("game hud: a Picture choice", g && g->tab == Tab::Picture && g->kind == Kind::Choice &&
-                                            g->choices && g->choices->size() == 3);
-    if (!g || !g->choices || g->choices->size() != 3) return;
+                                            g->choices && g->choices->size() == 4);
+    if (!g || !g->choices || g->choices->size() != 4) return;
     const auto& c = *g->choices;
-    Check("game hud: on with no file", !c[0].text && !FileWanted(*g, Default(*g)));
+    Check("game hud: health only with no file (2026-12-16)", !c[0].text && !FileWanted(*g, Default(*g)) &&
+                                                                 tsv::gamehud::Parse("").mode == tsv::gamehud::Mode::Health);
     Check("game hud: not tested yet", !g->tested);
-    Check("game hud: minimal", c[1].text && tsv::gamehud::Parse(c[1].text).mode == tsv::gamehud::Mode::Minimal);
-    Check("game hud: off", c[2].text && tsv::gamehud::Parse(c[2].text).mode == tsv::gamehud::Mode::Off);
+    Check("game hud: on", c[1].text && tsv::gamehud::Parse(c[1].text).mode == tsv::gamehud::Mode::On);
+    Check("game hud: minimal", c[2].text && tsv::gamehud::Parse(c[2].text).mode == tsv::gamehud::Mode::Minimal);
+    Check("game hud: off", c[3].text && tsv::gamehud::Parse(c[3].text).mode == tsv::gamehud::Mode::Off);
+    // hud_hide.txt (game/HudHide.h): hidden with no file; Shown is the file's `off`.
+    const Setting* h = Find(L"hud_hide.txt");
+    Check("hud hide: a Picture choice, hidden with no file", h && h->tab == Tab::Picture && h->kind == Kind::Choice &&
+                                                                h->choices && h->choices->size() == 2 &&
+                                                                !(*h->choices)[0].text && !h->tested);
+    if (h && h->choices && h->choices->size() == 2) {
+        const tsv::hudhide::Settings shown = tsv::hudhide::Parse((*h->choices)[1].text);
+        Check("hud hide: Shown hides nothing and holds nothing back",
+              shown.Count() == 0 && shown.holdRtMs == 0 && shown.holdRbMs == 0 && shown.unknown.empty());
+        Check("hud hide: no file hides the defaults", tsv::hudhide::Parse("").Count() == 6);
+    }
+    // hud_style.txt (game/HudStyle.h): the game's own with no file; each choice understood.
+    const Setting* st = Find(L"hud_style.txt");
+    Check("hud style: a Picture choice, the game's own with no file",
+          st && st->tab == Tab::Picture && st->kind == Kind::Choice && st->choices && st->choices->size() == 3 &&
+              !(*st->choices)[0].text && !st->tested);
+    if (st && st->choices && st->choices->size() == 3) {
+        const tsv::hudstyle::Settings arrow = tsv::hudstyle::Parse((*st->choices)[1].text);
+        const tsv::hudstyle::Settings minimal = tsv::hudstyle::Parse((*st->choices)[2].text);
+        Check("hud style: the arrow warnings' choice", arrow.arrow == 0 && arrow.style == tsv::hudstyle::kOwn &&
+                                                           arrow.unknown.empty());
+        Check("hud style: the minimal choice", minimal.style == tsv::hudstyle::kMinimal && minimal.unknown.empty());
+    }
 }
 
 // flat_ui.txt (xr/FlatUi.h, 2026-12-11): a Picture choice, auto with no file, each choice's text

@@ -225,8 +225,17 @@ screen 83 RewardCelebration`].
     `+0xE2 & 4`;
   - `+0x963E40`, the tracking refresh: classes 0x112/0x113 (`CWaypoint`) and 0x116/0x117
     (`CHeroDestination`, `CNavPainting`).
-- **`+0x96E760 SetFollowed(obj, bool)`**, the script's `IS_FOLLOWED` setter on a waypoint or
-  destination (registrar, after `IS_IN_EXILED_AREA`):
+- **Correction (crash 2026-12-16 08:48, `+0x6E70A3`):** `+0x96E760` is the **waypoint's**
+  setter (vtable `+0x121D190`, made by `+0x969520`), not the destination's. A `CHeroDestination`
+  (vtable `+0x121CC10`, made by `+0x960140`) keeps its banner's counted pointer at `+0x240` and its
+  discovery at `+0x248`, so `+0x96E760` on a destination wrote the pointer's high bytes
+  (`+0x244`, `+0x245`) and the discovery's low byte, and the destination's update (`+0x968C90`)
+  read through the broken pointer. The destination's own setter is **`+0x9665A0`** (its vtable's
+  slot `+0x108` is `+0x962D20`, which jumps there): its byte `dest+0x220`, the followed list, then
+  `+0x96E760` on its own waypoint `dest+0x228`. The pin uses that one (QuestBook.h
+  `GuardPinTarget` checks the object first).
+- **`+0x96E760 SetFollowed(obj, bool)`**, the script's `IS_FOLLOWED` setter on a waypoint
+  (registrar, after `IS_IN_EXILED_AREA`):
   - the byte `obj+0x244`;
   - off: RemoveFollowed; on: AddFollowed;
   - then the refresh `+0x96B450`.
@@ -343,7 +352,8 @@ screen 83 RewardCelebration`].
   "Held: Komatsu", "Fallen: Komatsu", "Freed: Farmstead"), the place shortened before the label.
 - **`pin`** (shipped): only the quest the player **picked** on the war table's Tales page (never
   an automatic one). Its place's `CHeroDestination` (found by the territory id, as TerritoryGame's
-  `IdOf`) gets `SetFollowed(dest, 1)` (`+0x96E760`, 26 bytes checked). The place is written to
+  `IdOf`) gets the destination's own `SetFollowed(dest, 1)` (`+0x9665A0`, 27 bytes, the vtable slot and
+  the virtual's jmp checked; until 2026-12-16 it was the waypoint's `+0x96E760`, see the correction above). The place is written to
   `tsushimavr_quests.ini` (`pinned=`) **before** the game is asked; it is let go
   (`SetFollowed(dest, 0)`, found again by id, never through an old pointer) when the quest ends,
   another is picked, `no_pin` / `off`, and on the first play after a load if the save kept it. A

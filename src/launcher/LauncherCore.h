@@ -156,6 +156,11 @@ inline const std::vector<Choice>& UpscaleChoices() {
         {L"Sharpen, medium", "sharpen 0.6\n"},
         {L"Sharpen, strong", "sharpen 1\n"},
         {L"The game's FSR (FSR 4 on a Radeon RX 9000), checked in the log, sharpened lightly", "fsr sharpen 0.3\n"},
+        // XeSS and DLSS per eye (render/PerEyeUpscale.h, 2026-12-16): untested on Intel and NVIDIA cards.
+        {L"\U0001F9EA The game's XeSS per eye under native stereo (Intel Arc; any card for a test), sharpened lightly",
+         "xess per_eye sharpen 0.3\n"},
+        {L"\U0001F9EA The game's DLSS per eye under native stereo (NVIDIA RTX), sharpened lightly",
+         "dlss per_eye sharpen 0.3\n"},
         {L"The game's FSR per eye under native stereo (FSR 4 on a Radeon RX 9000), sharpened lightly: native stereo's default",
          "fsr per_eye sharpen 0.3\n"},
     };
@@ -169,13 +174,15 @@ inline const std::vector<Choice>& VrAaChoices() {
         // The owner (2026-12-14): "recommend upscaling with FSR 4, as that's what is tested". FSR
         // is the recommended pick, the other vendors stay selectable, marked not per eye yet.
         // The order is VrAa's (VrAaIndex).
-        {L"Automatic (recommended): FSR per eye with native stereo, FSR 4 on a Radeon RX 9000", nullptr},
+        {L"Automatic (recommended): per eye with native stereo, by the card: FSR 4 on a Radeon RX 9000, "
+         L"\U0001F9EA DLSS on an RTX, \U0001F9EA XeSS on an Arc", nullptr},
         {L"SMAA, no upscaler", "smaa\n"},
         {L"FSR Quality upscaling (FSR 4, tested per eye): the most frame rate", "fsr\n"},
-        {L"DLSS Quality (NVIDIA RTX): not per eye yet, \U0001F9EA soon", "dlss\n"},
-        {L"DLAA, no upscaler (NVIDIA RTX): not per eye yet, \U0001F9EA soon", "dlaa\n"},
-        {L"XeSS Quality: not per eye yet, \U0001F9EA soon", "xess\n"},
+        {L"\U0001F9EA DLSS Quality per eye (NVIDIA RTX; untested)", "dlss\n"},
+        {L"\U0001F9EA DLAA per eye, no upscaler (NVIDIA RTX; untested): automatic on an RTX card", "dlaa\n"},
+        {L"\U0001F9EA XeSS Quality per eye (untested on Intel Arc)", "xess\n"},
         {L"FSR native AA, no upscaler (FSR 4, tested per eye)", "fsr_native\n"},
+        {L"\U0001F9EA XeAA per eye, no upscaler (XeSS; untested on Intel Arc): automatic on an Arc card", "xess_native\n"},
     };
     return all;
 }
@@ -227,7 +234,8 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
 // Getting on the horse by walking or jumping to it (auto_mount.txt: AutoInteract.h's horse kind,
 // the owner 2026-12-08).
 // map_scroll.txt (game/MapScroll.h): the scroll on the right forearm that opens the game's map
-// while the left grip holds it, or the right thumb rest at the quiver. Off with no file.
+// while the left grip holds it, or the right thumb rest at the quiver. Off with no file. The same
+// file's `focus_grip off` turns the focus grip off (game/FocusGrip.h; on with no file).
 inline const std::vector<Choice>& MapScrollChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
@@ -298,13 +306,41 @@ inline const std::vector<Choice>& AutoMountChoices() {
 // tick. Off with no file. When it cannot run, the game says why and closes (the owner,
 // 2026-12-09: no silent fall-back), or with `on fallback` the eyes alternate for that run.
 // game_hud.txt (xr/GameHud.h; the owner, 2026-12-11: "disable the UI ... build our own new UI
-// on top"): which of the game's own HUD the headset shows. Menus, map, cutscenes and the mod's
-// own banners are never touched; the flat window keeps the game's HUD. Not headset-tested yet.
+// on top"; 2026-12-16: "just leave the health and our banners and stuff"): which of the game's own
+// HUD the headset shows. Menus, map, cutscenes and the mod's own banners are never touched; the
+// flat window keeps the game's HUD. Health only (no file) is the default since 2026-12-16, not
+// headset-tested yet. Its words top_band_down and top_right_in (xr/HudMoves.h, 2026-12-16) move the
+// area's name and the pick-ups lower and further in, in the eyes, with any choice.
 inline const std::vector<Choice>& GameHudChoices() {
     static const std::vector<Choice> all = {
-        {L"On: the game's HUD in front of you, as before", nullptr},
+        {L"Health only: the health bar, the heal/revive and standoff prompts and subtitles in front of you; no Resolve pips or stance corner; markers in the world", nullptr},
+        {L"On: the game's whole HUD in front of you, as before", "on\n"},
         {L"Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world", "minimal\n"},
         {L"Off: none of the game's HUD (no subtitles, prompts or markers either)", "off\n"},
+    };
+    return all;
+}
+
+// hud_hide.txt (game/HudHide.h, docs/HUD-PERIPHERAL-CUES.md 3; the owner, 2026-12-16: "Remove the
+// gadget selection and the weapon style selection from the UI so it doesn't pop up anymore ... Same
+// with the hit indicator"): the game's own pop-ups and corner icons hidden at their source (the
+// flat window too), and the mod's held RT and RB kept short so the wheels never open. Hidden with
+// no file. Not headset-tested yet.
+inline const std::vector<Choice>& HudHideChoices() {
+    static const std::vector<Choice> all = {
+        {L"Hidden: the stance and tool wheels, the stance symbol, the tool icons and the hit marker never pop up", nullptr},
+        {L"Shown: the game's own pop-ups and corner icons, as before", "off\n"},
+    };
+    return all;
+}
+
+// hud_style.txt (game/HudStyle.h, docs/HUD-PERIPHERAL-CUES.md 2): the game's HUD options as its
+// scripts see them, the save untouched. The game's own with no file. Not headset-tested yet.
+inline const std::vector<Choice>& HudStyleChoices() {
+    static const std::vector<Choice> all = {
+        {L"The game's own HUD Style and arrow warnings (its Options)", nullptr},
+        {L"No arrow warnings (the game's Projectile Indicator), for the mod's own edge cues", "arrow_indicator 0\n"},
+        {L"Minimal: the game's Expert HUD (no detection meters, and no text on button prompts)", "minimal\n"},
     };
     return all;
 }
@@ -354,7 +390,7 @@ inline constexpr const wchar_t* kHeadsetScaleIntro =
     L"Start at your headset's preset, 100%; lower it for more frame rate, raise it for sharpness.";
 inline constexpr const wchar_t* kUpscaleRecommendation =
     L"Recommended: FSR 4 (tested). With native stereo, each eye gets its own FSR history. FSR Quality upscaling "
-    L"gives the most frame rate. DLSS and XeSS per eye: being worked on (\U0001F9EA soon).";
+    L"gives the most frame rate. DLSS and XeSS per eye: \U0001F9EA untested, Automatic on an NVIDIA RTX or Intel Arc card.";
 // game-fg (2026-12-14, the owner: "I should be setting the game's frame gen on, and it should
 // work"): the VR profile's Frame gen box is the GAME'S own Frame Generation (its FrameGen setting),
 // which the mod runs per eye in VR (game_fg.txt, render/GameFrameGen.h). It is written for VR only
@@ -477,7 +513,7 @@ inline const std::vector<DebugSwitch>& DebugSwitches() {
         {L"record_states.txt", DebugGroup::Combat, L"Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log"},
         {L"gadget_probe.txt", DebugGroup::Combat, L"Jin's quick-fire tool, his ammo counts, and every ammo launched near him"},
         {L"death_probe.txt", DebugGroup::Combat, L"Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall"},
-        {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole or a two-handed sword; nopoles: swords only; grip forward|reverse|auto: the grip a taken weapon comes in, forward by default)"},
+        {L"enemy_weapons.txt", DebugGroup::Combat, L"Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole or a two-handed sword; nopoles: swords only; grip forward|reverse|auto: the grip a taken weapon comes in, forward by default); a taken shield guards, makes an attacker recoil when swung into his strike, and bashes with its face: a bump from shield_bash_hit 150 cm/s, sent flying from shield_bash_launch 450 (shield_bash_force 1, shield_bash_damage 0.1 of the katana's hit; noshield_bash: it guards only)"},
         {L"standoff_probe.txt", DebugGroup::Combat, L"Standoff states, and Y and D-pad up as they go up (read when the game starts)"},
         // Enemy AI and directors
         {L"wave_trace.txt", DebugGroup::Enemies, L"The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot)"},
@@ -567,7 +603,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"grab_prefer.txt",  // the grabs' weights: nearness, the palm's way (GrabChoice.h)
         L"grab_system.txt",  // the grab system's selection and weights (Grab.h); its shadow runs without it
         L"hand_interact.txt",  // the game's interacts by hand: grab loot, push doors, pray, touch, a hand in the water (HandInteract.h); probe logs them
-        L"walkup.txt",  // walk-up interactions: the bamboo strike by real cuts, the prompts' text-id table, the probe; bamboo repeat (dev) (Walkup.h)
+        L"walkup.txt",  // walk-up interactions: the bamboo strike by real cuts, the prompts' text-id table (the game's Collect prompts taken by walking up; nocollect), the probe; bamboo repeat (dev) (Walkup.h)
         L"auto_traverse.txt",  // walking into a squeeze-through (or a crawl) takes it, on without it; off, probe (logs only), setstate, hide (AutoTraverse.h)
         L"auto_interact.txt",  // the interaction system's rules per kind: horse, squeeze, crawl, door, loot, talk, activity, prompt; walking in and the right trigger (Interaction.h, docs/INTERACTION.md)
         L"scabbard.txt",  // a held scabbard as a weapon, on without it (Scabbard.h)
@@ -766,7 +802,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The big jump (BigJump.h): on (shipped) or off; height <x>, double on|off,
         // double_height <x>, fall_damage on|off.
         L"jump.txt",
-        // The war table (Big Crunch 0.2d, docs/WAR-TABLE.md): the in-game VR menu's War table page,
+        // The war table (Big Crunch 0.2d, docs/WAR-TABLE.md): the in-game VR menu's War page,
         // upgrades from freed villages, loadouts; words off, no_buffs, no_upgrades, unlock_all,
         // loadout <class>. The mod ships it on.
         L"wartable.txt",
@@ -775,10 +811,11 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // the game's Gear tab sent to it. `game` leaves the Gear tab alone, `probe` logs only,
         // `off` reads nothing. The mod ships it on; it never writes the game's save.
         L"inventory.txt",
-        // "Make your samurai" (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
-        // menu's page (hair, beard, class look, mask, helmet, class sounds), the view out of the
+        // The samurai creator (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
+        // menu's Samurai page (hair, beard, class look, mask, helmet, class sounds), the view out of the
         // body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,
-        // preview on|off, preview_distance, preview_side, sounds on|off, set <row> <key> <meshes>.
+        // preview on|off, preview_distance, preview_side, preview_orbit, preview_time, sounds
+        // on|off|test (the class sounds row greyed "soon" unless `test`), set <row> <key> <meshes>.
         // The mod ships it on; it never writes the game's save.
         L"creator.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
@@ -849,6 +886,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The combat sting's numbers: ms, strength, tint, rearm, inner, outer, off (COMBAT-ENTRY-FX.md);
         // on without it (no_combat_fx.txt is the setting).
         L"combat_fx.txt",
+        // The peripheral cues all left out whatever peripheral_cues.txt says (an A/B of all of
+        // them; docs/HUD-PERIPHERAL-CUES.md 9).
+        L"no_peripheral_cues.txt",
         // Native stereo's own profile: grass, flowers, sun shadows, the near cascades and the LOD
         // scale used only while native stereo's pairs run (StereoProfile.h, NATIVE-STEREO.md
         // B13-profile); its defaults without it. Shipped written out.
@@ -888,7 +928,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Sword, L"sword_curve.txt", Kind::Numbers, L"Blade curve: radius, and where it is level (cm)", 2, {600.0f, 16.0f}, {-10000.0f, -50.0f}, {10000.0f, 100.0f}, Rule::Curve, true, false},
         // Combat
         {Tab::Combat, L"real_hits.txt", Kind::On, L"Real swings of the katana hit enemies", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"physical_blocks.txt", Kind::On, L"Parry with the real blade: a guard held still blocks nothing (the word guard brings plain blocks back)", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"physical_blocks.txt", Kind::On, L"Block and parry with the real blade: the blades meet by a magnet, a guard held in the attack's path blocks with a little damage through, parries by a swing into it (words: magnet_radius, magnet_strength, push_cm, hold_blocks, chip; the word guard brings plain blocks back)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"game_parry.txt", Kind::On, L"The blade makes the game's own blocks and parries (it presses LB)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"damage_by_hit.txt", Kind::On, L"Damage by how hard and where a swing hits", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"finishers.txt", Kind::On, L"Killing swings become the game's finishers and executions", 0, {}, {}, {}, Rule::None, false, true},
@@ -920,7 +960,7 @@ inline const std::vector<Setting>& Settings() {
         // The challenge (docs/CHALLENGE.md), which replaced the scripted standoff (standoffs.txt,
         // retired 2026-12-08, owner bout 232). On by default (the owner's rule of 2026-12-03:
         // every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to send the enemies in front at you; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time)", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"challenge.txt", Kind::On, L"Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to send the enemies in front at you; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time). Raise the scabbard or the sword over your head (or rest the thumb), then clap: the war horn calls every enemy within 200 m. A challenge in a fortified place calls its Oni and their leader; beat them to free it. A won challenge terrifies the enemies left near", 0, {}, {}, {}, Rule::None, false, true},
         // Mushin, Jin's first ability (the owner, 2026-12-04; docs/MUSHIN.md). On by default
         // (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"mushin.txt", Kind::On, L"Mushin: hand on the scabbard, push the hilt up with the left stick: a few seconds of focus, the world slowed", 0, {}, {}, {}, Rule::None, false, true},
@@ -978,8 +1018,9 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"handedness.txt", Kind::Choice, L"\U0001F9EA Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HandednessChoices()},
         {Tab::Hands, L"no_sense_fixes.txt", Kind::Off, L"\U0001F9EA PSVR2 Sense fixes (with Sense controllers only)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_controls_card.txt", Kind::Off, L"The first-run controls card opens by itself once (Settings in the VR menu has it)", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
+        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on the samurai's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). A free hand's grip at either ear holds the focused hearing; the word focus_grip off in the file turns that off", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Hands, L"multi_hold.txt", Kind::On, L"Hold more than one: grip a kunai on your forearm or an arrow at the quiver, then each trigger press adds one between your fingers; they throw or shoot together in a fan", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"back_slot.txt", Kind::Choice, L"Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &BackSlotChoices()},
         {Tab::Hands, L"no_gadget_meshes.txt", Kind::Off, L"Show the gourd, kunai and bombs on Jin and in his hand", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_touch_haptics.txt", Kind::Off, L"Controllers buzz when a hand touches something", 0, {}, {}, {}, Rule::None, false, false},
@@ -1048,6 +1089,11 @@ inline const std::vector<Setting>& Settings() {
         // The owner (2026-12-07): the game's "entered combat" smear, made quick for VR. On by
         // default (no file); not headset-tested yet (docs/COMBAT-ENTRY-FX.md). Its numbers are
         // in combat_fx.txt, a development switch.
+        // The owner (2026-12-16): "an FPS-style blur around your peripheral" for being seen,
+        // targeted or hit, and from which side (docs/HUD-PERIPHERAL-CUES.md). Shipped by the mod;
+        // its words (each kind alone, the strength, the ring) are in peripheral_cues.txt; not
+        // headset-tested yet.
+        {Tab::Movement, L"peripheral_cues.txt", Kind::On, L"Edge cues: a soft glow at the view's edge toward an enemy noticing you (white to yellow as they notice), a red-orange pulse toward an attack or an arrow coming at you, blood from the side a hit came from, and a slow red beat at low health", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Movement, L"no_combat_fx.txt", Kind::Off, L"A fight's start: a quick dark-red pulse at the view's edges (0.3 s, the middle clear)", 0, {}, {}, {}, Rule::None, false, false},
         // Picture
         {Tab::Picture, L"stereo_on.txt", Kind::On, L"Stereo in matched pairs (needs twice the headset's rate)", 0, {}, {}, {}, Rule::None, false, true},
@@ -1058,7 +1104,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"fsr_framegen.txt", Kind::On, L"\U0001F9EA Experimental: the mod's own FSR frame generation per eye, a made frame between the game's eye pairs from its own motion vectors (needs FSR per eye under native stereo; adds a little latency; the headset's rate is never lowered). Waits while the game's own frame generation runs per eye (game_fg.txt)", 0, {}, {}, {}, Rule::None, false, false},
         // game_fg.txt (render/GameFrameGen.h, docs/UPSCALE.md "The game's frame generation per eye"):
         // game-fg, shipped present; not headset-tested yet.
-        {Tab::Picture, L"game_fg.txt", Kind::On, L"\U0001F9EA Experimental: the game's own frame generation (Frame Generation in its Graphics menu, or the launcher's VR Frame gen box) per eye in VR: each eye's made frame between its own images (needs native stereo and FSR per eye; the headset's rate is never lowered). Without the file it is held in passthrough in VR. Words: debug=1 (AMD's tear lines), debug_view=1", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Picture, L"game_fg.txt", Kind::On, L"\U0001F9EA Experimental: the game's own frame generation (Frame Generation in its Graphics menu, or the launcher's VR Frame gen box) per eye in VR: each eye's made frame between its own images (needs native stereo and FSR per eye; the headset's rate is never lowered). Without the file it is held in passthrough in VR. Words: debug=1 (AMD's tear lines), debug_view=1, shadow_hold=0 (the made frames as AMD makes them: your shadow may go back and forth), shadow_hold=foot (on foot only, not in the saddle), body_hold=0 (your body and the horse in the made frames as AMD makes them), far_hold=0 (the distance in the made frames as AMD makes it), overlay_hold=0 (the highlights, markers and effects drawn where the newer real image has them: half a step ahead on made frames)", 0, {}, {}, {}, Rule::None, false, false},
         // ui_window.txt (render/UiCapture.h captures, xr/UiWindow.h shows; docs/VR-UI-WINDOW.md; the UI
         // swarm, 2026-12-14): opt-in, not headset-tested. One file for both halves.
         {Tab::Picture, L"ui_window.txt", Kind::On, L"\U0001F9EA Experimental: the game's UI alone on a VR window of its own (menus on the floating screen's curve in front of you, the HUD a band low in view), exact edges; words in the file: scale=1|2, menus=window|screen, stub, hud_width, hud_drop (read at start for the capture)", 0, {}, {}, {}, Rule::None, false, false},
@@ -1070,11 +1116,13 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"no_hud_split.txt", Kind::Off, L"The HUD shows only its own pixels (copied before the game's UI pass)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
-        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
+        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it; words: top_band_down <share> for the area's name, 0.33 lower with no word, top_right_in <factor> for the pick-ups, 3 times nearer the middle with no word)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
+        {Tab::Picture, L"hud_hide.txt", Kind::Choice, L"The game's pop-ups: the stance and tool wheels, the stance symbol, the tool icons and the hit marker (words: screen names, none, hold_rt, hold_rb)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HudHideChoices()},
+        {Tab::Picture, L"hud_style.txt", Kind::Choice, L"The game's HUD Style and arrow warnings as its scripts see them (your save is not changed; a change may wait for a load)", 0, {}, {}, {}, Rule::None, true, false, nullptr, false, &HudStyleChoices()},
         {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},
         // vr_ui.txt (xr/VrUi.h, docs/VR-UI-REWORK.md; the owner, 2026-12-15: "UI rework to make it
         // good in VR"): shipped present (core/ShippedDefaults.h).
-        {Tab::Picture, L"vr_ui.txt", Kind::On, L"The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD a dashboard under the horizon that holds still in a fight, the banners 1.1 m away in the menus' look; a sharper HUD (the game's own size, with mipmaps); the controls guide 1.1 m away; the in-game menu glides round; the subtitles on their own, 15 degrees under the horizon; the prompt line in VR words; words: follow body|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style shared|old, hud_texture sharp|old, guide_distance, menu_glide, subtitles own|row, subtitle_pitch, subtitle_turn, prompts vr|game", 0, {}, {}, {}, Rule::None, false, false},
+        {Tab::Picture, L"vr_ui.txt", Kind::On, L"The VR UI rework: the HUD and the mod's banners stay still in the world while you look around (they follow the body, not the head), the HUD on one flat quad sized from the headset (every edge within 35 degrees), a dashboard under the horizon that holds still in a fight, the banners 1.1 m away as ink-wash notices with a seal, a title and a brush rule, sliding and fading in, and the VR menus in the same ink look; a sharper HUD (the game's own size, with mipmaps); the controls guide 1.1 m away; the in-game menu glides round; the subtitles on their own, 15 degrees under the horizon; the game's prompt line on the HUD; words: follow body|head, hud_turn, hud_settle, hud_fight_turn, hud_size, hud_up, banner_distance, banner_scale, banner_turn, style ink|shared|old, hud_texture sharp|old, guide_distance, menu_glide, subtitles own|row, subtitle_pitch, subtitle_turn, prompts game|vr, hud_layout single|parts, hud_distance, hud_width_deg, hud_height_deg, hud_tilt, hud_src, hud_compose auto|whole, hud_gaps, hud_linger, hud_head_follow, hud_head_follow_fight, hud_head_max", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Picture, L"hud.txt", Kind::On, L"The HUD in front of you even with the floating UI off (numbers in the file)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_view_fill.txt", Kind::Off, L"Fill the headset's view", 0, {}, {}, {}, Rule::None, false, false},
         // On by default, as every gameplay feature; a cutscene it cannot do stays on the screen.
@@ -1686,7 +1734,7 @@ inline bool TemporalProfile(const Profile& p) { return p.upscaler != 0 || p.aa >
 // (stereo_on.txt, AER) and with native stereo too (native_stereo.txt `on`: both eyes rendered
 // each tick, one after the other through the same history; docs/NATIVE-STEREO.md B6): bout 244
 // (2026-12-09), FSR native AA under native stereo doubled the picture. So stereo is SMAA and no
-// upscaler until each eye has its own history (kPerEyeHistory). In mono (neither), the
+// upscaler until each eye has its own history (per eye: ChooseVrAa below). In mono (neither), the
 // profile's own choice is kept. vr_aa.txt (Mod, Picture:
 // developers only) overrides the choice. The game's values (GhostOfTsushima.exe v1053.9.1110,
 // the name tables after "XeAA" at file offset 0x14993B8): AA 0 Off, 1 SMAA, 2 SMAAT2x, 3 TAA,
@@ -1694,7 +1742,7 @@ inline bool TemporalProfile(const Profile& p) { return p.upscaler != 0 || p.aa >
 // Performance, 1 Performance, 2 Balanced, 3 Quality, 4 Ultra Quality, 5 Ultra Quality Plus.
 // Docs: docs/UPSCALE.md, docs/HEADSET-RESOLUTION.md.
 
-enum class VrAa { Keep, Smaa, Fsr, Dlss, Dlaa, Xess, FsrNative };
+enum class VrAa { Keep, Smaa, Fsr, Dlss, Dlaa, Xess, FsrNative, XessNative };
 
 // The main GPU, for the choice: the DXGI adapter's vendor id and its name.
 enum class GpuKind { Other, Amd, NvidiaRtx, NvidiaOther, IntelArc, IntelOther };
@@ -1767,6 +1815,7 @@ inline VrAa ParseVrAa(const std::string& text) {
     if (word == "dlaa") return VrAa::Dlaa;
     if (word == "xess") return VrAa::Xess;
     if (word == "fsr_native" || word == "fsrnative") return VrAa::FsrNative;
+    if (word == "xess_native" || word == "xeaa") return VrAa::XessNative;
     return VrAa::Keep;
 }
 
@@ -1781,15 +1830,46 @@ struct VrAaPick {
 };
 
 // The choice. `native`: native_stereo.txt `on`; `pairs`: stereo_on.txt; `high`: the game
-// already draws many pixels (resolution.txt `eye`, or a 4K profile), where DLSS's own
-// resolution is enough and DLAA is the better use of the card.
-// Each eye with its own temporal history under native stereo, for every upscaler: not yet (see
-// above). FSR alone has it: upscale.txt `fsr per_eye` (`perEyeFsr`, UpscalePerEye below) gives
-// the right eye its own FSR context (docs/UPSCALE.md "FSR 4 per eye"). Headset-tested by the
-// owner on 2026-12-14 with FSR native AA ("looks great"), so it is native stereo's automatic
-// choice since then: ChooseVrAa gives FsrNative, and the launcher writes upscale.txt
-// `fsr per_eye` (NativeUpscaleText). Alternate eyes are unchanged (SMAA).
-inline constexpr bool kPerEyeHistory = false;
+// already draws many pixels (resolution.txt `eye`, or a 4K profile; kept for the callers, the
+// per-eye choice is the native-resolution AA on every card).
+//
+// Each eye with its own temporal history under native stereo, by the card (2026-12-16, the owner:
+// "the launcher choosing by card"): AMD and any other card the game's FSR native AA with FSR per
+// eye (headset-tested on an RX 9070 XT 2026-12-14, "looks great"); an NVIDIA RTX card DLAA with
+// DLSS per eye (Streamline viewport 1 for the right eye); an Intel Arc card XeAA with XeSS per eye
+// (a second XeSS context). DLSS and XeSS per eye are 🧪: no NVIDIA or Intel card in-house; each
+// is switched here (kAutoDlssPerEye, kAutoXessPerEye), and when the mod wrote that it failed
+// (`upscale: PER-EYE FAILED: xess|dlss` in the last log, PerEyeFailedInLog) the next start
+// falls back to FSR per eye. vr_aa.txt (the Graphics page's VR upscaling) is over all of it.
+// Alternate eyes are unchanged (SMAA).
+inline constexpr bool kAutoDlssPerEye = false;  // owner 12-16: FSR until a tester confirms
+inline constexpr bool kAutoXessPerEye = false;  // owner 12-16: FSR until a tester confirms
+
+// Which upscaler keeps a history per eye for a choice (upscale.txt's first word).
+enum class PerEyeKind { None, Fsr, Xess, Dlss };
+inline PerEyeKind PerEyeKindOf(VrAa aa) {
+    switch (aa) {
+        case VrAa::Keep:  // Automatic leaves FSR unless the card says otherwise (ChooseVrAa)
+        case VrAa::Fsr:
+        case VrAa::FsrNative: return PerEyeKind::Fsr;
+        case VrAa::Xess:
+        case VrAa::XessNative: return PerEyeKind::Xess;
+        case VrAa::Dlss:
+        case VrAa::Dlaa: return PerEyeKind::Dlss;
+        default: return PerEyeKind::None;
+    }
+}
+
+// The per-eye paths that failed in the last run (the mod's markers, render/PerEyeUpscale.h).
+struct PerEyeFailures {
+    bool xess = false, dlss = false;
+};
+inline PerEyeFailures PerEyeFailedInLog(const std::string& log) {
+    PerEyeFailures f;
+    f.xess = log.find("upscale: PER-EYE FAILED: xess") != std::string::npos;
+    f.dlss = log.find("upscale: PER-EYE FAILED: dlss") != std::string::npos;
+    return f;
+}
 
 // upscale.txt asks for FSR per eye (`fsr per_eye ...`; render/Upscale.h Parse).
 inline bool UpscalePerEye(const std::string& text) {
@@ -1797,44 +1877,72 @@ inline bool UpscalePerEye(const std::string& text) {
     return s.mode == tsv::upscale::Mode::Fsr && s.perEye;
 }
 
-// upscale.txt's text for native stereo, at Play and at the native stereo pick: with native
-// stereo and an FSR in the game (`fsr`: the VR anti-aliasing chose one), `fsr per_eye` with the
-// player's FSR sharpening (0.3 when the file had none); without native stereo, a `fsr per_eye`
-// goes back to the shipped `sharpen 0.6` (alternate eyes as before 2026-12-14). Empty: the
-// file stays as it is.
+// upscale.txt's per-eye upscaler (None when it has no `per_eye`).
+inline PerEyeKind UpscalePerEyeKind(const std::string& text) {
+    const tsv::upscale::Settings s = tsv::upscale::Parse(text);
+    if (!s.perEye) return PerEyeKind::None;
+    switch (s.mode) {
+        case tsv::upscale::Mode::Fsr: return PerEyeKind::Fsr;
+        case tsv::upscale::Mode::Xess: return PerEyeKind::Xess;
+        case tsv::upscale::Mode::Dlss: return PerEyeKind::Dlss;
+        default: return PerEyeKind::None;
+    }
+}
+
+inline const char* PerEyeWord(PerEyeKind kind) {
+    switch (kind) {
+        case PerEyeKind::Fsr: return "fsr";
+        case PerEyeKind::Xess: return "xess";
+        case PerEyeKind::Dlss: return "dlss";
+        default: return "";
+    }
+}
+
+// upscale.txt's text for native stereo, at Play and at the native stereo and VR upscaling picks:
+// with native stereo and an upscaler that has a history per eye (`kind`: the VR anti-aliasing's
+// choice), `<kind> per_eye` with the player's sharpening (0.3 when the file had none; FSR's own
+// game_sharpen kept for FSR); without native stereo, a `per_eye` goes back to the shipped
+// `sharpen 0.6` (alternate eyes as before 2026-12-14). Empty: the file stays as it is.
 inline constexpr float kNativeFsrSharpen = 0.3f;
-inline std::string NativeUpscaleText(bool native, bool fsr, const std::string& current) {
+inline std::string NativeUpscaleText(bool native, PerEyeKind kind, const std::string& current) {
     const tsv::upscale::Settings s = tsv::upscale::Parse(current);
-    const bool perEye = s.mode == tsv::upscale::Mode::Fsr && s.perEye;
-    if (!native) return perEye ? std::string("sharpen 0.6\n") : std::string();
-    if (!fsr || perEye) return std::string();
-    const float sharpen = s.mode == tsv::upscale::Mode::Fsr ? s.sharpen : kNativeFsrSharpen;
+    const PerEyeKind now = UpscalePerEyeKind(current);
+    if (!native) return now != PerEyeKind::None ? std::string("sharpen 0.6\n") : std::string();
+    if (kind == PerEyeKind::None || now == kind) return std::string();
+    const bool upscaler = s.mode == tsv::upscale::Mode::Fsr || s.mode == tsv::upscale::Mode::Xess ||
+                          s.mode == tsv::upscale::Mode::Dlss;
+    const float sharpen = upscaler ? s.sharpen : kNativeFsrSharpen;
     char text[96];
-    if (s.mode == tsv::upscale::Mode::Fsr && s.gameSharpen >= 0.0f) {  // the player's game_sharpen kept
+    if (kind == PerEyeKind::Fsr && s.mode == tsv::upscale::Mode::Fsr && s.gameSharpen >= 0.0f) {
         std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g game_sharpen %g\n", static_cast<double>(sharpen),
                       static_cast<double>(s.gameSharpen));
     } else {
-        std::snprintf(text, sizeof(text), "fsr per_eye sharpen %g\n", static_cast<double>(sharpen));
+        std::snprintf(text, sizeof(text), "%s per_eye sharpen %g\n", PerEyeWord(kind), static_cast<double>(sharpen));
     }
     return text;
 }
+// FSR (`fsr` true) or nothing, as before XeSS and DLSS per eye.
+inline std::string NativeUpscaleText(bool native, bool fsr, const std::string& current) {
+    return NativeUpscaleText(native, fsr ? PerEyeKind::Fsr : PerEyeKind::None, current);
+}
 
 inline VrAaPick ChooseVrAa(bool native, bool pairs, GpuKind gpu, bool high, VrAa forced = VrAa::Keep,
-                           bool perEyeFsr = false) {
+                           bool perEyeFsr = false, PerEyeFailures failed = {}) {
     if (forced != VrAa::Keep) return {forced, true};
-    // FSR per eye: the game's FSR native AA on any GPU (FSR 4 from the driver on an RX 9000),
-    // since only FSR has a context per eye. `perEyeFsr` no longer changes the choice: the
-    // launcher writes `fsr per_eye` with it (NativeUpscaleText).
+    // `perEyeFsr` no longer changes the choice: the launcher writes upscale.txt with it
+    // (NativeUpscaleText).
     (void)perEyeFsr;
-    if (native && !kPerEyeHistory) return {VrAa::FsrNative, false};
-    if (native && kPerEyeHistory) {
+    (void)high;
+    if (native) {
         switch (gpu) {
-            case GpuKind::NvidiaRtx: return {high ? VrAa::Dlaa : VrAa::Dlss, false};
-            case GpuKind::IntelArc: return {VrAa::Xess, false};
-            default: return {VrAa::Fsr, false};  // AMD, and any other card: FSR runs anywhere
+            case GpuKind::NvidiaRtx:
+                return {kAutoDlssPerEye && !failed.dlss ? VrAa::Dlaa : VrAa::FsrNative, false};
+            case GpuKind::IntelArc:
+                return {kAutoXessPerEye && !failed.xess ? VrAa::XessNative : VrAa::FsrNative, false};
+            default: return {VrAa::FsrNative, false};  // AMD, and any other card: FSR runs anywhere
         }
     }
-    return {native || pairs ? VrAa::Smaa : VrAa::Keep, false};
+    return {pairs ? VrAa::Smaa : VrAa::Keep, false};
 }
 
 // Whether the VR Frame generation box can be used: the game's frame generation per eye (game-fg)
@@ -1857,6 +1965,7 @@ inline const wchar_t* VrAaName(VrAa aa) {
         case VrAa::Dlaa: return L"the game's DLAA";
         case VrAa::Xess: return L"the game's XeSS at Quality";
         case VrAa::FsrNative: return L"the game's FSR native AA, no upscaler";
+        case VrAa::XessNative: return L"the game's XeAA (XeSS), no upscaler";
         default: return L"the profile's own";
     }
 }
@@ -1902,17 +2011,34 @@ inline void ApplyVrAa(VrAa aa, std::vector<std::pair<const wchar_t*, uint32_t>>*
             set(L"UpscaleQuality", 3, false);
             set(L"AA", 6, false);
             break;
+        case VrAa::XessNative:
+            set(L"UpscaleMethod", 0, false);
+            set(L"AA", 6, false);
+            break;
         default:
             break;
     }
 }
 
-// The Graphics page's line: what VR uses and why.
+// The Graphics page's line: what VR uses and why. `perEyeFsr`: upscale.txt has `fsr per_eye`;
+// `failed`: the per-eye paths the last run said failed (PerEyeFailedInLog).
 inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuKind gpu,
-                             bool perEyeFsr = false) {
+                             bool perEyeFsr = false, PerEyeFailures failed = {}) {
     std::wstring line = L"VR anti-aliasing: ";
     line += VrAaName(pick.aa);
-    if (pick.forced && native && perEyeFsr && !kPerEyeHistory) {
+    const PerEyeKind kind = PerEyeKindOf(pick.aa);
+    if (native && (kind == PerEyeKind::Xess || kind == PerEyeKind::Dlss)) {
+        // XeSS or DLSS per eye (🧪): upscale.txt follows at Play (NativeUpscaleText).
+        line += pick.forced ? L" (VR upscaling pick)" : L", because native stereo is on and this is ";
+        if (!pick.forced) line += GpuKindName(gpu);
+        line += kind == PerEyeKind::Dlss
+                    ? L": each eye its own DLSS history (Streamline viewport 1 for the right eye). \U0001F9EA untested on "
+                      L"an NVIDIA card: if the log says it failed, the next start uses FSR per eye."
+                    : L": each eye its own XeSS history (a second XeSS context). \U0001F9EA untested on an Intel card: "
+                      L"if the log says it failed, the next start uses FSR per eye.";
+        return line;
+    }
+    if (pick.forced && native && perEyeFsr) {
         // vr_aa.txt is over all: FSR per eye works only when it leaves the game an FSR.
         if (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative) {
             return line + L" (VR upscaling pick), each eye its own FSR history (Sharpness: FSR per eye).";
@@ -1921,22 +2047,18 @@ inline std::wstring VrAaNote(const VrAaPick& pick, bool native, bool pairs, GpuK
                       L"VR upscaling to Automatic or an FSR.";
     }
     if (pick.forced) return line + L" (VR upscaling pick).";
-    if (native && !kPerEyeHistory && (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative)) {
+    if (native && (pick.aa == VrAa::Fsr || pick.aa == VrAa::FsrNative)) {
         line += perEyeFsr ? L", because native stereo is on: each eye its own FSR history (Sharpness: FSR per eye)"
                           : L", because native stereo is on: each eye gets its own FSR history (Sharpness is set to "
                             L"FSR per eye at Play)";
         if (gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
+        if (gpu == GpuKind::NvidiaRtx && failed.dlss) line += L"; DLSS per eye failed in the last run (see the log)";
+        if (gpu == GpuKind::IntelArc && failed.xess) line += L"; XeSS per eye failed in the last run (see the log)";
         return line + L".";
-    }
-    if (native && !kPerEyeHistory) {
-        return line + L", because native stereo is on (the game keeps one history for both eyes; a "
-                      L"temporal one would double the picture).";
     }
     if (native) {
-        line += L", because native stereo is on (each eye keeps its own history) on ";
-        line += GpuKindName(gpu);
-        if (pick.aa == VrAa::Fsr && gpu == GpuKind::Amd) line += L"; AMD's driver makes it FSR 4 on an RX 9000";
-        return line + L".";
+        return line + L", because native stereo is on (the game keeps one history for both eyes; a "
+                      L"temporal one would double the picture).";
     }
     if (pairs) return line + L", because the eyes alternate (a temporal one would mix them).";
     return line + L" (mono).";
@@ -2242,7 +2364,8 @@ inline std::vector<const wchar_t*> VrAaKeys(VrAa aa) {
     switch (aa) {
         case VrAa::Smaa:
         case VrAa::Dlaa:
-        case VrAa::FsrNative: return {L"UpscaleMethod", L"AA"};
+        case VrAa::FsrNative:
+        case VrAa::XessNative: return {L"UpscaleMethod", L"AA"};
         case VrAa::Fsr:
         case VrAa::Dlss:
         case VrAa::Xess: return {L"UpscaleMethod", L"UpscaleQuality", L"AA"};

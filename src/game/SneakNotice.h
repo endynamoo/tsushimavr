@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include "game/Crouch.h"
+#include "game/Sneak.h"
 
 namespace tsv::feature {
 class Feature;
@@ -19,9 +20,27 @@ namespace tsv::sneak {
 // base: the game's image. The hook is made only if the game's code there is as expected.
 void InstallNotice(uintptr_t base);
 void RemoveNotice();
+// How many of the two hooks are in (the peripheral cues' start line).
+int NoticeHooks();
 // From the control thread: sneak.txt's `notice` (crouched), `notice_stand` and `notice_run`
 // (each 0.1 to 1; Sneak.h NoticeScale). Every fill of an onlooker's meter for Jin is scaled.
 void SetNotice(float crouched, float standing, float running);
+// sneak.txt's rebuild words (2026-12-16, Sneak.h NoticeScaleFor): notice_creep, notice_sprint,
+// notice_duck, duck_share, notice_cover, and the tell's tell and tell_at.
+void SetSneak(const Settings& s);
+// From the pose (CameraProbe.cpp KeepCrouch), each image, after PublishCrouch: the game's hidden
+// stance (Sneak.h HiddenStance) and how far the player's head is down (a share of their standing
+// height, NAN not known).
+void PublishPosture(bool hidden, float duck);
+// The game's hidden stance as last published (false when stale).
+bool HiddenRead();
+// The tell (Sneak.h TellNow): an enemy's awareness of the samurai first passed tell_at since the
+// last call. Returns how many did; `who` the last onlooker, `meter` his meter after the fill.
+int TakeTell(uintptr_t* who, float* meter);
+// sneak.txt's cover_assassinate and behind_reach (Sneak.h AssassinArmedBy, BehindExtra), for the
+// tanto's assassination (RealHit.cpp TantoLook).
+bool CoverAssassinate();
+float BehindReach();
 // HOTFIX 2026-12-09 (bout 265, orchestrator): the challenge calls enemies that are in no
 // encounter the mod can alarm, and they stayed put. Until `untilMs` (GetTickCount64), every
 // enemy whose awareness meter is filling for Jin fills it at least at kForceRate per second, so

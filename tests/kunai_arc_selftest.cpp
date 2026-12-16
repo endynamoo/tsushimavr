@@ -45,6 +45,12 @@ void TestParse() {
     const ka::Config bad = ka::Parse("kunai_assist 2 kunai_most 9 kunai_speed 5 xkunai_cone 30");
     Check("parse: out of range keeps the default",
           bad.assist == 1.0f && bad.most == 5 && bad.speed == 0.0f && bad.coneDeg == 90.0f);
+    Check("model: the mod's own by default", d.ownModel && c.ownModel);
+    Check("model: the file's with kunai_model game", !ka::Parse("kunai_model game").ownModel &&
+                                                       !ka::Parse("12 1.2\nkunai_model=game\n").ownModel);
+    Check("model: own, or anything else, is the mod's", ka::Parse("kunai_model own").ownModel &&
+                                                           ka::Parse("kunai_model games").ownModel &&
+                                                           ka::Parse("xkunai_model game").ownModel);
     const char* why = nullptr;
     Check("speed: the words' first", ka::LaunchSpeed(c, 4000.0f, &why) == 6000.0f);
     Check("speed: the game's arrow", ka::LaunchSpeed(d, 4000.0f, &why) == 4000.0f);
@@ -167,6 +173,92 @@ void TestArc() {
     Check("arc: no speed is no arc", !ka::MakeArc(from, dir, chest, 0.0f, 1.0f, &none));
 }
 
+// 7. The owner, 2026-12-16: "Kunai need the OPPOSITE rotating math - it feels like it rolls away
+// from me naturally". The game points a flying kunai along its flight; the arc it is steered on
+// must only ever turn its point forward and down, never up or back toward the thrower.
+float Pitch(const float v[3]) { return std::atan2(v[2], std::sqrt(v[0] * v[0] + v[1] * v[1])); }
+
+void TestOverTheTop() {
+    const float from[3] = {0.0f, 0.0f, 150.0f};
+    const float level[3] = {1.0f, 0.0f, 0.0f};
+    // An enemy on a rock 2 m above, 15 m ahead (bout 358's volleys were thrown about level).
+    float chest[3] = {1500.0f, 0.0f, 330.0f};
+    ka::Arc arc;
+    Check("over: made", ka::MakeArc(from, level, chest, 5500.0f, 1.0f, &arc) && arc.aimed);
+    float end[3];
+    ka::EndOf(arc, chest, end);
+    // Its middle is over the line from the hand to him, by about gravity's drop over the flight.
+    float mid[3];
+    ka::Bezier(arc.p0, arc.p1, end, 0.5f, mid);
+    const float chordMid = 0.5f * (from[2] + end[2]);
+    Check("over: its middle above the line to him", mid[2] >= chordMid + 0.5f * ka::Lift(0.25f) - 0.01f);
+    // Its way only turns down from start to end (the point rolls forward, away from the thrower).
+    float lastPitch = 10.0f;
+    bool down = true;
+    for (int i = 0; i <= 20; ++i) {
+        float way[3];
+        ka::WayAt(arc.p0, arc.p1, end, static_cast<float>(i) / 20.0f, way);
+        const float pitch = Pitch(way);
+        down = down && pitch <= lastPitch + 1e-5f;
+        lastPitch = pitch;
+    }
+    Check("over: its point only turns down along the arc", down);
+    float wayStart[3], wayEnd[3];
+    ka::WayAt(arc.p0, arc.p1, end, 0.0f, wayStart);
+    ka::WayAt(arc.p0, arc.p1, end, 1.0f, wayEnd);
+    Check("over: it leaves rising and comes down into him", Pitch(wayStart) > 0.05f && Pitch(wayEnd) < Pitch(wayStart));
+    float first[3], live[3] = {chest[0], chest[1], chest[2]};
+    const float still[3] = {0.0f, 0.0f, 0.0f};
+    Check("over: still ends in him", Fly(arc, live, still, first, nullptr) < 25.0f);
+    // Before: the control point along the level throw, below the line to him: the arc bent up.
+    float before[3] = {from[0] + 750.0f, from[1], from[2]};
+    float beforeStart[3], beforeEnd[3];
+    ka::WayAt(from, before, end, 0.0f, beforeStart);
+    ka::WayAt(from, before, end, 1.0f, beforeEnd);
+    Check("over: (the old arc turned its point up)", Pitch(beforeEnd) > Pitch(beforeStart));
+    // A throw already lobbed high keeps its own arc (higher than the least).
+    const float lob[3] = {0.8f, 0.0f, 0.6f};
+    ka::Arc high;
+    ka::MakeArc(from, lob, chest, 5500.0f, 1.0f, &high);
+    Check("over: a lob keeps its height", Near(high.p1[2], from[2] + 0.6f * 0.5f * ka::Dist(chest, from), 0.5f));
+    // Across the line (a throw to his side) the bend stays: only the height changes.
+    Check("over: its side kept", Near(arc.p1[1], 0.0f, 1e-3f));
+}
+
+void TestNoTurnBack() {
+    const float from[3] = {0.0f, 0.0f, 150.0f};
+    const float dir[3] = {1.0f, 0.0f, 0.0f};
+    float chest[3];
+    Chest(10.0f, 20.0f, chest);
+    ka::Arc arc;
+    ka::MakeArc(from, dir, chest, 5500.0f, 1.0f, &arc);
+    float end[3];
+    ka::EndOf(arc, chest, end);
+    float lastWay[3] = {end[0] - arc.p1[0], end[1] - arc.p1[1], end[2] - arc.p1[2]};
+    float lastUnit[3];
+    ka::Unit(lastWay, lastUnit);
+    // Past the end by 80 cm (one 60 Hz update at 55 m/s goes 92 cm): on along its way, not back.
+    float past[3];
+    for (int k = 0; k < 3; ++k) past[k] = end[k] + lastUnit[k] * 80.0f;
+    float v[3];
+    ka::Steer(arc, chest, arc.seconds + 0.02f, 1.0f / 60.0f, past, v);
+    Check("past the end: on along its way", ka::Dot(v, lastUnit) > 0.9f * arc.speed);
+    // Just short of it: still into it.
+    float short_[3];
+    for (int k = 0; k < 3; ++k) short_[k] = end[k] - lastUnit[k] * 40.0f;
+    ka::Steer(arc, chest, arc.seconds + 0.01f, 1.0f / 60.0f, short_, v);
+    float to[3] = {end[0] - short_[0], end[1] - short_[1], end[2] - short_[2]}, toUnit[3];
+    ka::Unit(to, toUnit);
+    Check("short of the end: into it", ka::Dot(v, toUnit) > 0.99f * arc.speed);
+    // Mid-flight, ahead of its place on the curve (a slow update): never back along it.
+    float ahead[3];
+    ka::Bezier(arc.p0, arc.p1, end, 0.7f, ahead);
+    ka::Steer(arc, chest, 0.0f, 1.0f / 90.0f, ahead, v);
+    float way[3];
+    ka::WayAt(arc.p0, arc.p1, end, 1.0f / 90.0f / arc.seconds, way);
+    Check("ahead of its place: never back", ka::Dot(v, way) > 0.0f);
+}
+
 void TestCount() {
     Check("count: capped", ka::CapCount(7, 5) == 5 && ka::CapCount(5, 5) == 5 &&
                                ka::CapCount(3, 5) == 3 && ka::CapCount(-1, 5) == -1);
@@ -255,6 +347,8 @@ int main() {
     TestDecide();
     TestPick();
     TestArc();
+    TestOverTheTop();
+    TestNoTurnBack();
     TestCount();
     TestField();
     std::printf("kunai_arc_selftest: %d checks, %d failures\n", g_checks, g_failures);

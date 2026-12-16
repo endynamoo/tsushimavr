@@ -56,6 +56,9 @@ enum Kind : uint16_t {
                       // values, for kArgConstants), a[4] = the first constants (two per word)
     kSliceDraw,       // the next draw is the marked enemy's: a[0] = bit 0 by his constant
                       // block's address, bit 1 by the thread tag; a[1] = the root parameter
+    // Added for the sun's shadow mask probe (game/ShadowMaskProbe.h; game_fg.txt mask_probe=1).
+    kNote,            // a note from the mod, no list: a[0] = what (1: the shadow mask), a[1] = eye (0 left,
+                      // 1 right, 2 not a pair's), a[2] = resource, a[3] = k, a[4] = the frame counter
 };
 
 // kRootArg's a[0].
@@ -464,6 +467,11 @@ inline std::string FormatRecord(const Record& r) {
                           RootArgName(r.a[0]), u(2));
         }
         return line;
+    case kNote:
+        std::snprintf(line, sizeof(line), "%llu t%u NOTE %s eye=%s resource=0x%llX k=%llu counter=%llu", seq, t,
+                      u(0) == 1 ? "shadow mask" : "?", u(1) == 0 ? "left" : u(1) == 1 ? "right" : "not-a-pair",
+                      u(2), u(3), u(4));
+        return line;
     case kSliceDraw:
         std::snprintf(line, sizeof(line), "%llu t%u L=0x%llX SLICE his next draw:%s%s (param %llu)", seq, t,
                       list, (u(0) & 1) ? " by his block's address" : "", (u(0) & 2) ? " by the thread tag" : "",
@@ -553,7 +561,11 @@ struct ListState {
 // The depth targets' states (docs/GAME-DEPTH-PLAN.md): every barrier, discard and copy that
 // touches a resource bound or cleared as a depth target, in the order the GPU runs them (a
 // list's, when it is executed), and each one's state at every present. records must be sorted
-// by seq. `maxEvents`: lines shown per depth target.
+// by seq. `maxEvents`: lines shown per depth target (four times that for the shadow mask).
+// The sun's shadow mask (a resource a kNote names, game_fg.txt mask_probe=1; docs/UPSCALE.md
+// "The sun's shadow mask per eye") is followed the same way, with its UAV barriers, the queue
+// each list ran on, and each eye's NOTE where the engine recorded that eye's mask pass: its
+// state at each present is the state a copy of it at present must start from.
 inline std::string DepthStates(const std::vector<Record>& records, size_t maxEvents = 120) {
     struct Depth {
         uint64_t view = 0;
@@ -565,6 +577,9 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
         bool known = false;
         bool layouts = false;  // its states are enhanced barriers' layouts
         bool colour = false;   // an R32_FLOAT render target, not a depth target
+        bool mask = false;     // the sun's shadow mask (named by a kNote)
+        uint64_t notes[3] = {};  // its NOTEs: left, right, not a pair's
+        uint64_t uavs = 0;       // its UAV barriers
         uint64_t mismatches = 0, aliased = 0, discards = 0, copiedFrom = 0, copiedTo = 0;
         uint64_t events = 0;
         std::string text;
@@ -591,6 +606,11 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
             }
             d.colour = d.colour || r.kind == kRtv;
         }
+        if (r.kind == kNote && r.a[0] == 1 && r.a[2]) {
+            Depth& d = depths[r.a[2]];
+            d.mask = true;
+            if (r.seq < d.firstSeq) d.firstSeq = r.seq;
+        }
     }
     if (depths.empty()) return "\n## depth targets: none seen\n";
 
@@ -601,8 +621,11 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
     int frame = 0;  // as Summarize: the first present starts frame 0
     bool presented = false;
     char line[400];
+    std::map<uint64_t, uint32_t> queueTypes;  // queue -> D3D12_COMMAND_LIST_TYPE
+    char queueText[64] = "";  // the mask's lines: the queue the playing list runs on
+    const auto Q = [&](const Depth& d) -> const char* { return d.mask ? queueText : ""; };
     const auto Note = [&](Depth& d, const std::string& text) {
-        if (d.events++ < maxEvents) {
+        if (d.events++ < (d.mask ? maxEvents * 4 : maxEvents)) {
             d.text += text;
         }
     };
@@ -628,8 +651,8 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
         if (sub != kAllSubresources) std::snprintf(subText, sizeof(subText), "%u", sub);
         const std::string b = d.layouts ? LayoutText(before) : StateText(before);
         const std::string a = d.layouts ? LayoutText(after) : StateText(after);
-        std::snprintf(line, sizeof(line), "  f%d L=0x%llX %s sub=%s %s -> %s%s\n", frame,
-                      static_cast<unsigned long long>(list), what, subText, b.c_str(), a.c_str(),
+        std::snprintf(line, sizeof(line), "  f%d L=0x%llX%s %s sub=%s %s -> %s%s\n", frame,
+                      static_cast<unsigned long long>(list), Q(d), what, subText, b.c_str(), a.c_str(),
                       mismatch ? "  (MISMATCH: the trace had it elsewhere)" : "");
         Note(d, line);
     };
@@ -642,8 +665,8 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
                 if (it == depths.end()) break;
                 const uint32_t flags = BarrierFlags(e.a[0]);
                 if (flags == 1) {  // a split barrier's start: the state changes at its end
-                    std::snprintf(line, sizeof(line), "  f%d L=0x%llX split barrier begins -> %s\n", frame,
-                                  static_cast<unsigned long long>(e.list),
+                    std::snprintf(line, sizeof(line), "  f%d L=0x%llX%s split barrier begins -> %s\n", frame,
+                                  static_cast<unsigned long long>(e.list), Q(it->second),
                                   StateText(static_cast<uint32_t>(e.a[4])).c_str());
                     Note(it->second, line);
                     break;
@@ -657,13 +680,20 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
                     if (it == depths.end()) continue;
                     ++it->second.aliased;
                     std::snprintf(line, sizeof(line),
-                                  "  f%d L=0x%llX ALIASING 0x%llX -> 0x%llX  (shares memory: its contents "
+                                  "  f%d L=0x%llX%s ALIASING 0x%llX -> 0x%llX  (shares memory: its contents "
                                   "are not kept)\n",
-                                  frame, static_cast<unsigned long long>(e.list),
+                                  frame, static_cast<unsigned long long>(e.list), Q(it->second),
                                   static_cast<unsigned long long>(e.a[1]),
                                   static_cast<unsigned long long>(e.a[2]));
                     Note(it->second, line);
                 }
+            } else {
+                auto it = depths.find(e.a[1]);
+                if (it == depths.end() || !it->second.mask) break;
+                ++it->second.uavs;
+                std::snprintf(line, sizeof(line), "  f%d L=0x%llX%s UAV barrier  (its writes before it finish)\n",
+                              frame, static_cast<unsigned long long>(e.list), queueText);
+                Note(it->second, line);
             }
             break;
         }
@@ -681,8 +711,8 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
             auto it = depths.find(e.a[0]);
             if (it == depths.end()) break;
             ++it->second.discards;
-            std::snprintf(line, sizeof(line), "  f%d L=0x%llX DISCARD  (its contents are undefined after)\n",
-                          frame, static_cast<unsigned long long>(e.list));
+            std::snprintf(line, sizeof(line), "  f%d L=0x%llX%s DISCARD  (its contents are undefined after)\n",
+                          frame, static_cast<unsigned long long>(e.list), Q(it->second));
             Note(it->second, line);
             break;
         }
@@ -691,8 +721,8 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
                 auto it = depths.find(e.a[k]);
                 if (it == depths.end()) continue;
                 (k == 0 ? it->second.copiedTo : it->second.copiedFrom) += 1;
-                std::snprintf(line, sizeof(line), "  f%d L=0x%llX %s %s 0x%llX\n", frame,
-                              static_cast<unsigned long long>(e.list),
+                std::snprintf(line, sizeof(line), "  f%d L=0x%llX%s %s %s 0x%llX\n", frame,
+                              static_cast<unsigned long long>(e.list), Q(it->second),
                               e.a[3] ? "COPYREGION" : "COPYRESOURCE", k == 0 ? "from" : "to",
                               static_cast<unsigned long long>(e.a[1 - k]));
                 Note(it->second, line);
@@ -756,11 +786,33 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
         case kCopy:
             pending[r.list].push_back(&r);
             break;
+        case kExecute:
+            queueTypes[r.list] = static_cast<uint32_t>(r.a[1]);
+            break;
         case kExecuteList: {
             auto it = pending.find(r.list);
             if (it == pending.end()) break;
+            const auto type = queueTypes.find(r.a[0]);
+            const uint32_t t = type == queueTypes.end() ? 99 : type->second;
+            std::snprintf(queueText, sizeof(queueText), " q=0x%llX(%s)",
+                          static_cast<unsigned long long>(r.a[0]),
+                          t == 0 ? "direct" : t == 2 ? "compute" : t == 3 ? "copy" : "?");
             for (const Record* e : it->second) Play(*e);
             it->second.clear();  // executed once; a list run again without a reset is rare
+            break;
+        }
+        case kNote: {
+            if (r.a[0] != 1) break;
+            auto it = depths.find(r.a[2]);
+            if (it == depths.end()) break;
+            const uint64_t eye = r.a[1] < 2 ? r.a[1] : 2;
+            ++it->second.notes[eye];
+            std::snprintf(line, sizeof(line),
+                          "  f%d NOTE the engine recorded the %s mask pass here (k=%llu counter=%llu); "
+                          "its D3D12 lists run later\n",
+                          frame, eye == 0 ? "left eye's" : eye == 1 ? "right eye's" : "not-a-pair",
+                          static_cast<unsigned long long>(r.a[3]), static_cast<unsigned long long>(r.a[4]));
+            Note(it->second, line);
             break;
         }
         default:
@@ -771,7 +823,7 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
     // The main view's depth: the most draws.
     uint64_t main = 0, most = 0;
     for (const auto& [resource, d] : depths) {
-        if (!d.colour && d.draws > most) {
+        if (!d.colour && !d.mask && d.draws > most) {
             most = d.draws;
             main = resource;
         }
@@ -786,6 +838,31 @@ inline std::string DepthStates(const std::vector<Record>& records, size_t maxEve
     for (const auto& [resource, dp] : ordered) {
         const Depth& d = *dp;
         const View v = UnpackView(d.view);
+        if (d.mask) {
+            std::snprintf(line, sizeof(line),
+                          "shadow-mask 0x%llX (the sun's shadow mask: NOTEs left=%llu right=%llu not-a-pair=%llu) "
+                          "| mismatches=%llu aliased=%llu discards=%llu copied-from=%llu copied-to=%llu "
+                          "uav-barriers=%llu events=%llu\n",
+                          static_cast<unsigned long long>(resource),
+                          static_cast<unsigned long long>(d.notes[0]),
+                          static_cast<unsigned long long>(d.notes[1]),
+                          static_cast<unsigned long long>(d.notes[2]),
+                          static_cast<unsigned long long>(d.mismatches),
+                          static_cast<unsigned long long>(d.aliased),
+                          static_cast<unsigned long long>(d.discards),
+                          static_cast<unsigned long long>(d.copiedFrom),
+                          static_cast<unsigned long long>(d.copiedTo),
+                          static_cast<unsigned long long>(d.uavs),
+                          static_cast<unsigned long long>(d.events));
+            out += line;
+            out += d.text;
+            if (d.events > maxEvents * 4) {
+                std::snprintf(line, sizeof(line), "  ... %llu more\n",
+                              static_cast<unsigned long long>(d.events - maxEvents * 4));
+                out += line;
+            }
+            continue;
+        }
         std::snprintf(line, sizeof(line),
                       "%s 0x%llX %ux%u arr=%u fmt=%u(%s) ms=%u | binds=%llu draws=%llu clears=%llu "
                       "(last flags=%u depth=%g) mismatches=%llu aliased=%llu discards=%llu "

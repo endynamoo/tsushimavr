@@ -291,6 +291,10 @@ void TestXrHub(const std::string& root) {
           "fade::Now()", "seamless::FadeNow()",
           "fadespinnerlayer::Frame(g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, "
           "&spinnerQuad)",
+          // hud.txt snapshot (xr/HudSnapshot.h, 2026-12-16): the frame's views and layers.
+          "hudsnap::Layers(g_queue, g_space, views, XR_SUCCEEDED(locate) ? viewCount : 0u, endInfo.layers, "
+          "endInfo.layerCount, hudlayer::Chain())",
+          "hudlayer::Chain()",
           "xrEndFrame(g_session, &endInfo)", "StarveTick(loopStart, acquired.why, projection)",
           "feature::Table().Xr:AfterEndFrame"});
     // The frame's snapshot gives the rows what the hub passed them: XrTick's three arguments
@@ -1093,6 +1097,10 @@ const std::vector<std::string> kXrBefore = {
     "fade::Now()",
     "seamless::FadeNow()",
     "fadespinnerlayer::Frame(g_session, g_device, g_queue, g_swapchainFormat, g_exeDir, loadingBlack, &spinnerQuad)",
+    // hud.txt snapshot (xr/HudSnapshot.h, 2026-12-16): the frame's views and layers.
+    "hudsnap::Layers(g_queue, g_space, views, XR_SUCCEEDED(locate) ? viewCount : 0u, endInfo.layers, "
+    "endInfo.layerCount, hudlayer::Chain())",
+    "hudlayer::Chain()",
     "xrEndFrame(g_session, &endInfo)",
     "StarveTick(loopStart, acquired.why, projection)",
     "debugpanellayer::Update(panelFrame)",
@@ -1286,12 +1294,12 @@ const std::vector<std::string> kControlBefore = {
     "eye_tag.txt", "controller_overlay.txt", "window_sparks.txt", "bow_bend.txt", "no_gadget_meshes.txt",
     "no_highlight.txt", "no_sword_turn.txt", "force_pull_speed.txt", "auto_center.txt", "ride_camera.txt",
     "shadow_distance.txt", "perf_meter.txt", "camera_legacy.txt", "eye_sphere_hide.txt", "eye_anchor.txt", "sneak.txt",
-    "sneak::Parse(text)", "sneak::SetNotice(settings.notice, settings.noticeStand, settings.noticeRun)", "sneak::SetRunCrouch(settings.runCrouch)",
+    "sneak::Parse(text)", "sneak::SetNotice(settings.notice, settings.noticeStand, settings.noticeRun)", "sneak::SetSneak(settings)", "sneak::SetRunCrouch(settings.runCrouch)",
     "lean_body.txt", "anchor_bubble.txt", "back_slot.txt", "collar.txt", "body_cull.txt", "eye_offset.txt", "anchors.txt",
     "no_rein_anchors.txt", "no_reins_follow_hands.txt", "rein_bisect.txt", "open_hand.txt", "fingers.txt",
     "no_touch_haptics.txt", "haptics.txt", "physical_blocks.txt",
     // physical_blocks.txt's words (2026-12-11, game/ParriesOnly.h): the same file, read for its text too.
-    "blockhit::SetOn(blocksOn)", "blockhit::SetParriesOnly(blade::ParseParriesOnly(blocksText))", "enemy_guards.txt", "realhit::SetGuards(guardsOn, guardsText)",
+    "blockhit::SetOn(blocksOn)", "blockhit::SetParriesOnly(blade::ParseParriesOnly(blocksText))", "blockhit::SetMagnet(magblock::Parse(blocksText))", "enemy_guards.txt", "realhit::SetGuards(guardsOn, guardsText)",
     "realhit::SetFinishers(switches::SwitchOn(dir, L\"finishers.txt\"))", "finishers.txt",
     "realhit::SetMoveFeel(!switches::SwitchOn(dir, L\"finisher_old_feel.txt\"))", "finisher_old_feel.txt",
     "realhit::SetGuardBreak(switches::SwitchOn(dir, L\"guard_break.txt\"))", "guard_break.txt",
@@ -1337,7 +1345,8 @@ const std::vector<std::string> kControlBefore = {
     "legends_enemies.txt", "legends::SetSettings(exists, text)", "oni.txt", "challenge::EverStarted()",
     "enemies::HordeBigBattle()", "mushin::SetUnlocked(true)",
     "mushin::SetGuardCut(!switches::SwitchOn(dir, L\"no_guard_cut.txt\"))", "no_guard_cut.txt",
-    "realhit::SetOn(switches::SwitchOn(dir, L\"real_hits.txt\"))", "real_hits.txt", "more_attackers.txt",
+    "real_hits.txt", "realhit::SetOn(on)",
+    "realhit::SetBlockCooldown(blockcooldown::Parse(text))", "more_attackers.txt",
     "attackers::Set(on, attackers::Parse(text.c_str()))", "attackers::Parse(text.c_str())", "more_enemies.txt",
     "enemies::Set(on, enemies::ParseFile(on ? text.c_str() : \"\"))",
     "enemies::ParseFile(on ? text.c_str() : \"\")", "intro_horde.txt",
@@ -1349,7 +1358,7 @@ const std::vector<std::string> kControlBefore = {
     "realhit::SetTantoImpale(tantoimpale::Parse(exists, text))", "recoil.txt", "recoil.txt",
     "blockhit::SetRecoil(on, strength, settle)", "hitlog::WatchBlocks(on)", "bow_nock.txt", "vr_bow.txt",
     "vr_bow.txt", "bow_grips.txt", "bow_grips.txt", "map_scroll.txt", "map_scroll.txt", "quiver_mesh.txt",
-    "quiver_mesh.txt", "torso_gadgets.txt", "torso_gadgets.txt", "gadget_probe.txt", "infinite_arrows.txt",
+    "quiver_mesh.txt", "torso_gadgets.txt", "torso_gadgets.txt", "multi_hold.txt", "multi_hold.txt", "gadget_probe.txt", "infinite_arrows.txt",
     "infinite_resolve.txt", "infiniteresolve::SetFile(exists, text)", "infiniteresolve::TopUp(base)",
     "no_glints.txt", "attack_tell.txt", "noglints::SetFiles(glintsExists, glints, tellExists, tell)",
     "arrow_deflect.txt", "arrow_deflect.txt", "arrows::Set(arrows::Parse(exists, numbers, count))",

@@ -11,6 +11,150 @@ a run), `src/game/Sneak.h` (header only: the crouch from the hips, `sneak.txt`, 
 (the right stick click's tap, the press), `src/xr/ViGEmGamepad.cpp ToggleCrouch`. Tests:
 `build\bin\crouch_selftest.exe`, `build\bin\sneak_selftest.exe`.
 
+## "Crouch is sticky" (2026-12-16, later)
+
+> **Status:** fixed, not yet tested in the headset.
+
+The owner, ~11:40 (the build from 11:18, before the tall-grass fix below): "Crouch is sticky and
+pushes up in grass." The log of 11:18:49:
+
+- **Pushes up in grass:** the tall-grass case below. `11:19:46.686` the set A748B53156AB6F34
+  right after the tap's press; `11:19:49.216` and `11:19:56.750` a crouch-run in it read
+  "standing" by the hips (59 cm at 336 to 338 cm/s), and three put-backs each (the stick let go 250,
+  547, 250 and 250, 531, 250 ms): up, down, up.
+- **Sticky, 1: the want left behind.** `11:19:51.677` and `11:19:59.131` `presses did not take: it
+  waits for a new ask` with the crouch still **wanted** and the samurai standing. At
+  `11:19:53.617` the player's tap flipped that want to "stand up" (nothing to press: he stood) and
+  a second tap was needed (`11:19:55.116`).
+- **Sticky, 2: nothing else could move it.** With the crouch already wanted and the tries spent,
+  the player's head 14 and then 22 cm down (`11:20:03`, `11:20:13`; down at 28 cm, the seated
+  size from a 140 cm top) could change nothing either.
+- **The put-back itself.** Each "the game stood Jin up with no button" put a tap's crouch back,
+  with the move stick let go first at a run: the samurai stopped dead and was toggled against the
+  player.
+
+**Now** (`Crouch.h Decision`, `FastAct`, `Body`):
+- A tap flips what the player sees: the game's crouch as believed once it is settled (`Seen`), so
+  a want left behind never swallows it; the pad's fast tap the same (`FastAct`), and a crouch nobody
+  pressed is stood up by a tap.
+- Presses that do not take leave the game's state: the want follows the game (`FollowGame`).
+- The game's stand-up with no button ends a tap's crouch for good: never put back. Only the
+  player's own body, still down, is put back (`sneak.txt keep`).
+- The player's head rising ends the tap's crouch too: their stand-up always wins.
+- The head's crouch: down at the drop (`downCm`), up again 6 cm less (`kBand`), 0.15 s each way
+  (`kHold`). Was up at 0.6 of the drop after 0.35 s (a 13 cm band for 33 cm).
+
+The log: `crouch: presses did not take: it waits for a new ask (want standing ...)`, `crouch: the
+game stood Jin up with no button (want standing ...)` with no `PRESS to crouch` after it, `crouch:
+the player stands up (... up at 22 cm)`. Tests: crouch_selftest `TestLive1119Sticky`.
+
+## Tall grass "popped" the crouch (2026-12-16)
+
+> **Status:** fixed, not yet tested in the headset.
+
+The owner, 2026-12-16 ~10:35: "Tall grass also seems to be physically colliding with Jin, popping
+him out of crouch." **It was not a collision.** The mod has no capsule or stand-up query for the
+samurai's body (its own rays, `GroundRay.h CastTouch`/`CastHard`, already pass through grass and
+water, and only serve the hands, the blade and dropped items), and the game's own controller did
+not stop him. The crouch's own decision stood him up:
+
+- `09:59:42.828` (log of 09:53, `tsushimavr.1.log`): crouch-running into tall grass, the hero
+  skill's movement-set key became **A748B53156AB6F34** (speeds 0/0/341), which `ReadSet` did not
+  know, so the hips read it: 70 cm at 349 cm/s, "standing" (a run's speed is never the crouch).
+  `crouch: the game stood Jin up with no button`, then `PRESS to crouch ... at a run: the move
+  stick let go to end the run first` (he stopped dead for 297 ms, as at a wall), and the press
+  toggled the game's crouch, which **stood him up** (`the set 10AC0C` 36 ms later). Two more tries
+  crouched and stood him again, then `presses did not take: it waits for a new ask`, standing.
+- `10:08:28.345`: the same, from the same set.
+
+**Why the set [static, build v1053.9].** The hero's set key for a stance (`+0x8EF7C0`; the same
+choice in the hero skill's update at `+0x905772`) gives, for stance 2 (the crouch) only:
+A748B53156AB6F34 when he is concealed (`+0x691AE0`, a value of his query at `+0xA90` over 75; or
+his tag 0x97; or a zone flag, kind 0xD bit 23), A748B5313DB02CDF when `[skill+0xAD4]` is set, else
+the stance table at `+0x1215620` (F50C99EF28). The game's toggle itself reads the stance field
+`[skill+0x660]` (2 crouched) at `+0x904AD6`. Tall grass is the owner's report; the 75 test and the
+tag are read, not named.
+
+**Now** (`Crouch.h ReadSet`, `ReadStance`, `GameRead`): every crouch set reads as the crouch; an
+unknown set reads the stance field (2 crouched, 0/1/3/4 standing); the hips only when neither is
+known. The grass's bend is unchanged: the game's own displacement, and grass touch's capsules when
+its psys is found (`grass_touch.txt`; every log of 2026-12-15 and 16 says `no displacement psys
+found: nothing fed`, a separate fault). The crouch in tall grass is also **cover** now
+(`Sneak.h InCover`): stance 1 never showed in tall grass, because the game keeps stance 2 there with
+the grass's set.
+
+The log: `crouch: the game's crouch reads CROUCHED by the game's movement set (the set
+A748B53156AB6F34, the crouch in tall grass; ...)`, every 10 s in it `crouch: in 10 s: N images in
+the game's crouch in tall grass (the set A748B53156AB6F34), read CROUCHED by the set; M of them the
+hips alone read as standing (a crouch-run): ignored, nothing pressed`, and `sneak: cover BEGINS (the
+game's crouch in tall grass; ...)`. No `the game stood Jin up with no button` in the grass.
+
+## Sneaking in VR (2026-12-16, the rebuild)
+
+> **Status:** built, not yet tested in the headset.
+
+The owner, 2026-12-14: "Rebuild sneaking: detection while crouched, moving quietly, and
+assassinations from cover." Code: `game/Sneak.h` (`NoticeScaleFor`, `GameStance`, `TellNow`,
+`AssassinArmedBy`, `BehindExtra`), `game/SneakNotice.cpp` (the fill's hooks and the tell),
+`CameraProbe.cpp KeepCrouch` (the posture each image), `RealHit.cpp TantoLook` (the tanto's
+assassination). Tests: `sneak_selftest`, `tanto_selftest`.
+
+**What the logs of 2026-12-15 showed.** Most `SPOTTED` lines came at a run or a sprint (400 to
+620 cm/s, x0.80), several standing still at 24 to 30 m (x0.50), and one crouched still at 6.9 m
+(x0.30, 14:45:56). The game's crouch was believed for the noticing only from the crouch's own
+decision; the player's own height, the gait and cover did not count. The tanto's assassination was
+armed only by the player's own 20 cm drop (`tanto.txt crouch`), so a seated player, or one who
+pressed the crouch, could not assassinate at all.
+
+**1. Detection by posture, gait and cover.** Each fill of an enemy's awareness meter for the
+samurai is times:
+
+| Posture | Creep (under 150 cm/s) | Walk | Run (330) | Sprint (500 and over) |
+|---|---|---|---|---|
+| Standing | `notice_creep` 0.4 | `notice_stand` 0.5 | `notice_run` 0.8 | `notice_sprint` 1.0 |
+| Crouched | `notice` 0.3 | `notice` 0.3 | `notice_stand` 0.5 | `notice_sprint` 1.0 |
+
+then times `notice_duck` (0.7) when crouched and the player's head is down by `duck_share` (40%)
+of their standing height, and times `notice_cover` (0.5) in the game's hidden stance; the product
+is at least 0.05. The speed is the samurai's own step (`roommove::JinSpeed`), which follows both
+the stick and real walking, so a slow real walk or a stick creep is quiet.
+
+**Cover: the game's hidden stance [static, build v1053.9; inferred for tall grass].** The game's
+"is the hero stealthy" check (`+0x8E8C80` -> `+0x8E8CC0`, whose yes multiplies the sight rate by
+`STEALTHY_TARGET_AWARENESS_BUILDUP_MULTIPLIER`) asks `+0x8ED760` for his stance: from the hero
+skill's movement-set key (10AC0C 3, 75E153B 0, **26D1B3AB5 1**, F50C99EF28 2, 11ED39 4), else with
+controller mode 1 its field `+0x660`, else 3. Stances 1 and 2 are stealthy; 2 is the crouch. Stance
+1 has never shown in the crouch probe's lines up to 2026-12-15, and tall grass is the game's other
+hiding place, so it is expected to be stance 1: to be seen live. The light was not found: no light
+term is read. **2026-12-16:** tall grass is not stance 1 but the crouch's own set A748B53156AB6F34
+(stance 2; "Tall grass popped the crouch" above); cover is stance 1 or that set (`InCover`).
+
+**2. Quiet movement:** the table above (a creep standing counts as sneaking; a crouch-run is as
+loud as a standing walk; a sprint is the game's own).
+
+**3. Assassinations from cover.** The tanto's neck touch (`tanto.txt`, Tanto.h AssassinGate) is
+armed by the player's own crouch as before, and with `cover_assassinate` also by the game's
+crouch or its hidden stance: press the crouch (or sit) or be in tall grass, hold the tanto, touch
+its tip to an unaware neck. From behind (within 70 degrees of the middle of his back) the neck may
+be `behind_reach` (10) cm further, since the neck is a guess (his feet plus 150 cm). The rest is
+the game's own assassination, asked by key (`assassinate_direct`).
+
+**4. The tell.** When an enemy's meter for the samurai first passes `tell_at` (0.25), one light
+buzz in both hands (`tell_strength` 0.25, 90 ms), out of a fight only, at most once every 4 s. The
+game's own awareness marks over the heads are the visual (the prompts in the world); nothing is
+added to the view.
+
+**sneak.txt words** (all present by default with no file): `notice_creep`, `notice_sprint`,
+`notice_duck`, `duck_share`, `notice_cover`, `tell` (0 for none), `tell_at`, `tell_strength`,
+`cover_assassinate` (0: the player's own crouch alone), `behind_reach` (cm, 0 to 30).
+
+**The log:** at the start `sneak: in VR: notice_creep=0.40 ...`; every 5 s while an enemy watches
+`sneak: noticing x0.20 (standing, creeping, 90 cm/s; the posture and gait x0.40, the game's hidden
+stance) ...`; `sneak: the game's hidden stance BEGINS (stance 1 ...)` and `ends`; `sneak: the player
+DUCKS LOW`; `sneak: TELL: <who> starts noticing the samurai ...`; `tanto: the assassination ARMED
+(the player's own crouch no, the game's crouch yes, ...)`; `tanto: <who>'s neck 27 cm from the tip
+(..., from behind: more reach)`.
+
 ## The katana the game still holds drawn: put away first (2026-12-15, `crouch_putaway`)
 
 The owner's run of 2026-12-15 08:56 ("crouch not working"): the right stick click reached the crouch

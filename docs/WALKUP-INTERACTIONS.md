@@ -392,9 +392,54 @@ sliced mesh with your cut, and then you get the event reward."
    after it began, and then seen sheathed (a not-known sword state is no sheathe).
 5. `bamboo repeat` keeps its reward hold: the stand turning Complete is what starts its 10 s hold.
 
+## 11. The game's "Collect" prompt, walked up to (2026-12-16, `fix/walkup-collect`; untested in the headset)
+
+The owner in the headset, 2026-12-16 ~14:40: "I'm in front of a reward interaction; it says
+'Collect' -- this should be an auto-walk interaction."
+
+### 11.1 What the logs say [log]
+
+- `tsushimavr.1.log` (13:54 to 14:40): the owner stood at one prompt from 14:34:50 to 14:36:06:
+  `walkup: prompt seen: interact 53986291C00 text 988D64CD572740B8 ... CURRENT, 108 cm from Jin`,
+  then once a second `interact: the game's prompt: in range: the right trigger does it ... walking 5
+  cm/s` (101 to 112 cm, -42 to 5 cm/s). The prompt was `Kind::Prompt` (`auto interact kind: none`:
+  no row, `container 0`, class unread), so only the right trigger did it.
+- 14:36:06.411 the trigger's Y started it (`CURRENT -> active`, his crouch began), and the stick
+  pulled back undid it (`active -> off`); 14:36:08.611 Y again: `approach -> ready -> begin`, then
+  `begin -> complete` at 14:36:13.254 (4.6 s: an animation, not the instant pickup of section 2).
+- `988D64CD572740B8` is the most common text id: 17 of today's 37 `prompt seen` lines, 15 of 29 on
+  12-14/15, on many objects (fixed places met again on every run, e.g. (-138079, -405764) and
+  (-137377, -407762)). One id for many objects fits one verb, "Collect".
+- Other ids today, not named: `1712299B53680FFA` (5), `BA786A1BEF97A24A` (4, a cluster of four
+  walked past at 87 cm/s, 14:51:11), `7C5298E987FDEBEB` (3), `5F40513EECEED428` (3),
+  `11B9A577026F1446` (3), `E734E0AA6A4AD40A` (2). They stay the game's prompt (the trigger).
+
+### 11.2 As built
+
+- `Walkup.h`: the row `collect` ("Collect (a reward, supplies, flowers, resources)", take, grab)
+  with its id in the table itself (`kCollectText`), so every walkup.txt has it, the owner's own one
+  included (`probe / text haiku ... / bamboo repeat` is left alone by the migration). The shipped
+  walkup.txt also lists it (`probe` + `text collect 988D64CD572740B8`), so a player's old default
+  (`probe`) is brought up to it at the next start (SwitchMigrate.h, ShippedHistory.h), and the line
+  shows how a probe's id is added. `nocollect` leaves Collect prompts and loot to the trigger.
+- A take row is `Kind::Loot` (Interaction.h). Loot's tune (the tune block's `kLoot` numbers):
+  walking in on; within **200 cm** when the prompt is placed (the game's own CURRENT otherwise);
+  **standing facing it within 60 deg for 0.3 s**, or walking at it (20 cm/s along his facing, or the
+  stick) for **0.3 s**; only under **250 cm/s** ground speed (the new `slow` rule: a run past takes
+  nothing, no retry while running; the dwell starts over once at a walk); Y 150 ms, a second try
+  after 1.5 s if it is still there, then left until he walks off. `loot slow <cm/s>` in
+  auto_interact.txt changes the speed (0: any).
+- Never in a fight (the game's flag or an enemy within 15 m), with the sword or tanto out, the bow
+  up or a gadget in hand (Y is theirs), riding, in the fist stance, a menu or a cutscene: the
+  machine's blockers (`interact: pick up: would act, but ...`). The right trigger still takes it at
+  once, at any speed.
+- Each one taken by walking up: `walkup: AUTO-COLLECT #n (walked up, try 1): Collect (...), text
+  988D64CD572740B8, interact X, N cm from Jin, N cm/s (N along his facing): Y`.
+
 ## Sources
 
-- Our logs: `tsushimavr.log` to `tsushimavr.10.log`, game folder, 2026-12-14/15 (read only).
+- Our logs: `tsushimavr.log` to `tsushimavr.10.log`, game folder, 2026-12-14/15 and 2026-12-16
+  (read only).
 - The game binary (static, read only): addresses as given.
 - Inverse, "Ghost of Tsushima bamboo strikes tip": rounds of 3, 5 and 7 inputs, the sequence hidden
   after the first press, the timer, Simplified Controls, resolve reward:

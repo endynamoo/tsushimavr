@@ -306,7 +306,8 @@ void Drive(uintptr_t base, bool riding) {
     // Jin's speed each image (KageKubi.h MoveSpeed): a moving Jin's reach leads (Reach).
     const uintptr_t jinNow = Jin(base);
     float feet[3] = {};
-    if (jinNow && ReadValue(jinNow + 0x180, &feet)) {  // his feet (BlinkBegan reads the same)
+    const bool feetKnown = jinNow && ReadValue(jinNow + 0x180, &feet);
+    if (feetKnown) {  // his feet (BlinkBegan reads the same)
         g_speed.Note(now, feet[0], feet[1]);
     }
     const uint64_t click = g_click.exchange(0, std::memory_order_relaxed);
@@ -334,7 +335,9 @@ void Drive(uintptr_t base, bool riding) {
     in.menu = clockslot::MenuNow(now);
     in.mounted = riding;
     in.standoff = challenge::Slowed() || mushin::Active();  // a challenge's slow beat
-    in.busy = realhit::Finishing();
+    // A game move, or the tanto's own assassination or impale, has Jin's body.
+    in.busy = realhit::Finishing() || realhit::TantoAssassinationRunning() ||
+              realhit::TantoImpaleRunning();
     float resolve = 0.0f;
     // infinite_resolve.txt keeps Resolve full: nothing is spent (bout 213 spent 6 -> 5 with it on).
     // Ki (KiGame.h): its keys and its cost while on (ki.txt `free` frees it); the game's
@@ -347,10 +350,12 @@ void Drive(uintptr_t base, bool riding) {
     uint64_t left = 0;
     Refuse refused;
     bool chainWait = false;
+    Smoke smoke;
     {
         std::lock_guard lock(g_lock);
         refused = g_gate.Check(in, paying, &left);
         chainWait = CooldownMs(g_gate.smoke(), now, s) < s.cooldownMs;
+        smoke = g_gate.smoke();
     }
     uintptr_t target = 0;
     float apart = 0.0f;
@@ -366,6 +371,7 @@ void Drive(uintptr_t base, bool riding) {
         static debugtools::NearFoe listed[kMostFoes];
         static Seen seen[kMostFoes];
         static Miss verdict[kMostFoes];
+        static bool barred[kMostFoes];
         const int listedCount =
             debugtools::AllFoesNear(listed, kMostFoes, allfoes::kDefaultRadius, &counted);
         for (int i = 0; i < listedCount; ++i) {
@@ -373,15 +379,31 @@ void Drive(uintptr_t base, bool riding) {
             seen[i].dy = listed[i].dy;
             seen[i].dz = listed[i].dz;
             if (allfoes::Dashable(listed[i].dz)) ++dashable;  // for the log, as before
+            // The proper conditions (KageKubi.h Eligible): unaware of Jin, or in the live smoke.
+            const bool aware =
+                listed[i].aware || (listed[i].who && debugtools::InFight(listed[i].who));
+            bool inSmoke = false;
+            if (aware && feetKnown) {
+                const float at[3] = {feet[0] + listed[i].dx, feet[1] + listed[i].dy,
+                                     feet[2] + listed[i].dz};
+                inSmoke = InSmoke(smoke, now, s, at);
+            }
+            // The practice yard's dummies stay targets (its lesson: "Kage-Kubi a dummy").
+            barred[i] = !Eligible(aware, inSmoke, s) &&
+                        !(listed[i].who && practiceyard::IsDummy(listed[i].who));
         }
         float gaze = 0.0f;
         gazeKnown = realhit::Gaze(&gaze);
         // The nearest within the gaze's cone and the moving reach; a slope's height allowed.
-        const int pick = Pick(seen, listedCount, gazeKnown, gaze, reach, verdict, &apart);
+        // The aware ones out of the smoke are never taken (Miss::Aware); the nearest eligible is.
+        const int pick =
+            Pick(seen, listedCount, gazeKnown, gaze, reach, verdict, &apart, barred);
         if (pick >= 0 && listed[pick].who) {
             target = listed[pick].who;
         } else {
-            if (refused == Refuse::None) refused = Refuse::NoEnemy;
+            if (refused == Refuse::None) {
+                refused = AnyAware(verdict, listedCount) ? Refuse::Seen : Refuse::NoEnemy;
+            }
             // Each one's reason, as listed (at most 8), for the log.
             size_t used = 0;
             for (int i = 0; i < listedCount && i < 8 && used + 1 < sizeof(seenText); ++i) {
@@ -411,6 +433,10 @@ void Drive(uintptr_t base, bool riding) {
                 reach / 100.0f, s.range / 100.0f, speed / 100.0f, counted.listed, dashable,
                 counted.aware, counted.unaware, counted.world,
                 gazeKnown ? "" : "; the gaze not known: any way", seenText);
+        } else if (why == r3tap::Why::Seen) {
+            Log("r3: crouch (the tanto at the hip; %s: %s within %.1f m: %d aware, %d unaware%s)",
+                kName, RefuseName(refused), reach / 100.0f, counted.aware, counted.unaware,
+                seenText);
         } else {
             Log("r3: crouch (%s: %s)", r3tap::WhyText(why), RefuseName(refused));
         }
@@ -421,6 +447,17 @@ void Drive(uintptr_t base, bool riding) {
             static_cast<unsigned long long>(target), apart / 100.0f);
         xr::intentlayer::End(xr::intents::Intent::Crouch, xr::intents::Result::Taken,
                              "Kage-Kubi's tap (an enemy targeted, it waits): no crouch");
+    }
+    if (owner == r3tap::Owner::KageRefused && !target && refused == Refuse::Seen) {
+        // The proper conditions (KageKubi.h Eligible): a weak tick and "they see you".
+        ki::Refuse(ki::Ability::KageKubi, ki::Refusal::Seen, resolve, paying.cost);
+        xr::intentlayer::End(xr::intents::Intent::Crouch, xr::intents::Result::Taken,
+                             "Kage-Kubi's tap (the tanto in the hand, the enemies aware): no crouch");
+        Log("%s: the click refused: %s (within %.1f m: %d aware, %d unaware; the smoke %s%s); "
+            "no crouch",
+            kName, RefuseName(refused), reach / 100.0f, counted.aware, counted.unaware,
+            SmokeLive(smoke, now, s) ? "live" : "gone or never dropped", seenText);
+        return;
     }
     if (owner == r3tap::Owner::KageRefused && !target) {
         // Never silent, never a crouch: the haptic and the banner (Ki.h Refusal::NoTarget).

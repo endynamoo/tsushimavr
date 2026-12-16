@@ -49,6 +49,11 @@ Mode CurrentMode();
 bool Active();
 // game_fg.txt's real_only= as last read (GameFrameGen.h kRealOnly*; 0: the made frames shown).
 int RealOnly();
+// Each present (FrameCapture's Submit): game_fg.txt again at most once a second, and the probes'
+// 10 s lines (mask_probe=1: game/ShadowMaskProbeGame.h), whatever the game's frame generation does.
+void Poll();
+// game_fg.txt's overlay_hold= as last read (render/FgOverlayHold.h; true without the file).
+bool OverlayHold();
 
 // --- The capture (the present's thread) --------------------------------------------------------
 
@@ -56,11 +61,13 @@ int RealOnly();
 // barriers: the eye's newest recorded generation takes this image (copied on `list` into its own
 // presentColor). Moves the slot texture to COPY_SOURCE (*slotState updated). Returns its ticket
 // (0: none). `eye` -1 for an image that is not a pair's.
+// `image`: its camera and his shadow's caster (game_fg.txt shadow_hold=, render/FgShadowHold.h).
 uint64_t AtCapture(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12Resource* slotTexture,
-                   D3D12_RESOURCE_STATES* slotState, int eye);
+                   D3D12_RESOURCE_STATES* slotState, int eye, const Image& image);
 
 // In Submit, right after the slot's list went to `queue` (before its fence): runs the generation
-// AtCapture took, so the slot's fence covers it.
+// AtCapture took, so the slot's fence covers it, and after it the shadow hold's patch on its made
+// frame (shadow_hold=).
 void AfterCapture(ID3D12CommandQueue* queue);
 
 // --- The headset's thread ----------------------------------------------------------------------

@@ -4,7 +4,10 @@
 // Where: layout = 0 (the band) keeps a band along each side of the image, fading towards the
 // middle (HudLayout.h BandAlpha); layout = 1 (the parts) keeps the five rectangles of
 // HudLayout.h Parts(), each with a soft rim (PartAlpha), and the prompt line (PromptPart) by
-// its share; the runtime shows each on a quad of its own.
+// its share; the runtime shows each on a quad of its own. layout = 2 (the single flat quad,
+// xr/HudSingle.h) keeps all of it: the `src` rectangle of the game's image drawn over the whole
+// target (the quads' pass, and the eyes' draws of a moved rectangle, xr/HudMoves.h; every other
+// pass gets 0 0 1 1), and the eyes none of it.
 //
 // What: with the game's UI target from before its UI pass (t1) and from after it (t0, then not
 // the presented image: render/HudSplit.h; mask.x = 1), only what the UI pass changed
@@ -20,7 +23,8 @@ cbuffer Hud : register(b0) {
                    // wash over the image (HudLayout.h FitWash), where it draws: 0 the HUD's
                    // quads, 1 the eyes without the quads' parts, 2 the eyes, all of the image
                    // (xr/WorldUi.h EyesMode: the game's prompts in the world), 3 the probe:
-                   // the seams' sums (HudLayout.h SeamSums) into a 1 x 1 target for the CPU
+                   // the seams' sums (HudLayout.h SeamSums) into a 1 x 1 target for the CPU,
+                   // 4 the UI's map (HudLayout.h UiMap) into a kMapCols x kMapRows target
     float4 extra;  // x: the prompt line's share (xr/WorldUi.h PromptShare; 0 for the eyes),
                    // y: 1 with the banner's quad (HudLayout.h BannerPart), z: 1 with the
                    // pop-ups' quad (PopupPart); the eyes get them too, to leave them out;
@@ -29,7 +33,22 @@ cbuffer Hud : register(b0) {
     float4 tint;   // the hit tint guard (render/HudTint.h): its colour, and 1 as long as it
                    // holds a tint up (0 for the eyes, and with no_hud_tint_guard.txt)
     float4 fit;    // x: 1 to keep a see-through grey UI's world off the quads (HudLayout.h
-                   // NeutralUi; the quads with the hit tint guard on, 0 for the eyes); yzw: 0
+                   // NeutralUi; the quads with the hit tint guard on, 0 for the eyes); yz: the
+                   // map's cell size (mask.w 4; else 0); w: 0
+    float4 src;    // the rectangle (u0, v0, u1, v1) of the game's image drawn over the target:
+                   // vr_ui.txt hud_src with the single quad, a moved rectangle (xr/HudMoves.h)
+                   // in its own draw over the eyes, else 0 0 1 1
+    float4 compose;  // x: the single quad's composite's height in source heights (xr/HudSingle.h
+                     // Compose, ComposeV); else 1 (as it is); yzw: 0
+    float4 cutAt;    // the composite's rows where a left-out run starts (unused: 2)
+    float4 cutAdd;   // each run's height (unused: 0)
+    float4 health;   // game_hud.txt health (xr/HudHealth.h): x 1 on, y the game's image's width over
+                     // its height (the bottom rectangles are in widths up from the bottom edge); zw 0
+    float4 moveOut;  // xr/HudMoves.h: x 1 in the eyes' own draw, which leaves moveA and moveB out
+                     // (each is drawn again at its new place by a draw of its own); yzw 0
+    float4 moveA;    // the top band where the game drew it (u0, v0, u1, v1) when it is moved,
+                     // else 0 0 0 0
+    float4 moveB;    // the pick-ups at the right where the game drew them, when moved, else 0 0 0 0
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -233,7 +252,7 @@ VSOut VSMain(uint id : SV_VertexID) {
     float2 uv = float2((id << 1) & 2, id & 2);
     VSOut o;
     o.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
-    o.uv = uv;
+    o.uv = uv;  // the target's own: PSMain maps it to the image (src, compose)
     float t = max(mask.y, 0.001);
     Sums s;
     s.m0 = float3(0.0, 0.0, 0.0);
@@ -386,6 +405,23 @@ float PartAlpha(float2 uv, float4 rect) {
     return smoothstep(0.0, 0.012, min(inside.x, inside.y));
 }
 
+// xr/HudHealth.h: a rectangle measured up from the image's bottom edge in its widths (u0, from, u1,
+// to) as (u0, v0, u1, v1); how far a point is outside a rectangle (negative inside); a keep
+// rectangle (fading out over kKeepFeather 0.006 outside it) and a drop rectangle (hard).
+float4 Bottom(float4 r, float wh) {
+    return float4(r.x, 1.0 - r.w * wh, r.z, 1.0 - r.y * wh);
+}
+float Outside(float2 uv, float4 rect) {
+    float2 d = max(rect.xy - uv, uv - rect.zw);
+    return max(d.x, d.y);
+}
+float KeepIn(float2 uv, float4 rect) {
+    return 1.0 - smoothstep(0.0, 0.006, Outside(uv, rect));
+}
+float DropIn(float2 uv, float4 rect) {
+    return 1.0 - step(0.0, Outside(uv, rect));
+}
+
 // WashStrength: a probe's strength, weighed by 1 / (d^2 + kWashNear)^2 (v times kWashAspect).
 void Weigh(float2 uv, float2 at, float a, inout float2 sum) {
     float2 d = (uv - at) * float2(1.0, 0.5625);
@@ -394,7 +430,12 @@ void Weigh(float2 uv, float2 at, float a, inout float2 sum) {
 }
 
 float4 PSMain(VSOut input) : SV_Target {
-    float2 uv = input.uv;
+    // The target's point to the game's image: the composite's rows (HudSingle.h ComposeV: each
+    // left-out run at or above the row shifts it down by its height), then the source rectangle.
+    // Identity for every pass but the single quad's.
+    float rows = input.uv.y * compose.x;
+    rows += dot(step(cutAt, float4(rows, rows, rows, rows)), cutAdd);
+    float2 uv = src.xy + float2(input.uv.x, rows) * (src.zw - src.xy);
     float band = info.x;
     float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
     float feather = band * 0.25;
@@ -418,9 +459,28 @@ float4 PSMain(VSOut input) : SV_Target {
                           PartAlpha(uv, float4(0.32, 0.64, 0.68, 0.97)));
     parts = max(parts, cardAlpha * input.seam.z);
     float where = lerp(bandAlpha, parts, saturate(info.w));
+    // The single quad (layout 2): all of it.
+    where = lerp(where, 1.0, step(1.5, info.w));
+    // game_hud.txt health (xr/HudHealth.h kKeep, kDrop): the single quad keeps the health bar, the
+    // subtitles and bottom prompts, and the prompt line; the Resolve pips and the stance and
+    // tools' corner are dropped from every pass, the eyes too.
+    float wh = max(health.y, 0.01);
+    float healthOn = step(0.5, health.x);
+    float keepH = KeepIn(uv, Bottom(float4(0.03, 0.015, 0.45, 0.036), wh));
+    keepH = max(keepH, KeepIn(uv, Bottom(float4(0.30, 0.030, 0.70, 0.190), wh)));
+    keepH = max(keepH, KeepIn(uv, float4(0.25, 0.54, 0.75, 0.64)));
+    float dropH = max(DropIn(uv, Bottom(float4(0.03, 0.036, 0.30, 0.075), wh)),
+                      DropIn(uv, Bottom(float4(0.85, 0.010, 1.00, 0.100), wh))) * healthOn;
+    where = lerp(where, keepH, healthOn * step(1.5, info.w));
     // The eyes (xr/WorldUi.h Where): what the quads do not show, or everything without them.
     where = lerp(where, 1.0 - where, saturate(mask.w));
     where = lerp(where, 1.0, saturate(mask.w - 1.0));
+    where = where * (1.0 - dropH);
+    // xr/HudMoves.h: the eyes' own draw leaves the moved rectangles out where the game drew them
+    // (hard edges, as the drops); their own draws (moveOut.x 0, src the rectangle, the viewport its
+    // new place) show them there.
+    float movedOut = max(DropIn(uv, moveA), DropIn(uv, moveB)) * step(0.5, moveOut.x);
+    where = where * (1.0 - movedOut);
 
     float3 post = source.Sample(linearSampler, uv).rgb;
     float3 pre = beforeUi.Sample(linearSampler, uv).rgb;
@@ -562,5 +622,31 @@ float4 PSMain(VSOut input) : SV_Target {
     keep = keep * (1.0 - input.notice.z * PartAlpha(uv, float4(0.65, lerp(0.36, 0.50, input.notice.w), 1.00, 0.72)));
     // The probe (mask.w 3): the seams' sums for HudLayout.h CrossHold, in a float target.
     float probe = step(2.5, mask.w);
-    return lerp(float4(color * keep, a * keep), float4(input.seam.x, input.seam.y, input.notice.x, input.notice.y), probe);
+    float4 result = lerp(float4(color * keep, a * keep), float4(input.seam.x, input.seam.y, input.notice.x, input.notice.y), probe);
+    // The UI's map (mask.w 4): HudLayout.h UiMap, each pixel of a kMapCols x kMapRows target the
+    // mean of ChangedAny at kMapSub x kMapSub (4 x 4) points in its cell (fit.yz: the cell's size).
+    float2 cell = fit.yz;
+    float2 corner = uv - 0.5 * cell;
+    float t = max(mask.y, 0.001);
+    float3 wc = input.wash.rgb;
+    float wf = input.wash.w;
+    float lit = 0.0;
+    lit += ChangedAny(corner + float2(0.125, 0.125) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.375, 0.125) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.625, 0.125) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.875, 0.125) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.125, 0.375) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.375, 0.375) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.625, 0.375) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.875, 0.375) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.125, 0.625) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.375, 0.625) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.625, 0.625) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.875, 0.625) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.125, 0.875) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.375, 0.875) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.625, 0.875) * cell, t, wc, wf);
+    lit += ChangedAny(corner + float2(0.875, 0.875) * cell, t, wc, wf);
+    float map = step(3.5, mask.w);
+    return lerp(result, float4(lit / 16.0, 0.0, 0.0, 1.0), map);
 }

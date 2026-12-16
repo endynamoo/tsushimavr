@@ -17,6 +17,13 @@
 //                        a second FSR context for the right eye, made by the game's own SDK
 //                        DLL with the game's create description, so each eye keeps its own
 //                        history (EyeRouter below; render/UpscaleGame.cpp). Read at start.
+//   xess per_eye [sharpen <0..1>]
+//   dlss per_eye [sharpen <0..1>]
+//                        the same for the game's XeSS (a second XeSS context for the right eye)
+//                        and DLSS (a second Streamline viewport, id 1, for the right eye):
+//                        render/PerEyeUpscale.h, render/PerEyeUpscaleGame.cpp,
+//                        docs/XESS-DLSS-RESEARCH.md. 🧪: not run on an Intel or NVIDIA card yet.
+//                        `xess`/`dlss` without per_eye: the game's own, watched in the log only.
 //
 // The sharpening is AMD's RCAS (robust contrast-adaptive sharpening, FidelityFX FSR 1,
 // MIT licence: see the notice in shaders/xr_blit_sharp.hlsl), written again from its
@@ -35,13 +42,36 @@
 
 namespace tsv::upscale {
 
-enum class Mode { Off, Sharpen, Fsr };
+enum class Mode { Off, Sharpen, Fsr, Xess, Dlss };
 
 inline const char* ModeName(Mode mode) {
     switch (mode) {
         case Mode::Sharpen: return "sharpen";
         case Mode::Fsr: return "fsr";
+        case Mode::Xess: return "xess";
+        case Mode::Dlss: return "dlss";
         default: return "off";
+    }
+}
+
+// The upscaler's name for the log ("FSR", "XeSS", "DLSS"), or "" for off and sharpen.
+inline const char* UpscalerOf(Mode mode) {
+    switch (mode) {
+        case Mode::Fsr: return "FSR";
+        case Mode::Xess: return "XeSS";
+        case Mode::Dlss: return "DLSS";
+        default: return "";
+    }
+}
+
+// Whether the game's settings run `mode`'s upscaler: as the upscaler (UpscaleMethod 1 DLSS, 2 FSR,
+// 3 XeSS), or as the AA with no upscaler (AA 4 DLAA, 5 FSR native AA, 6 XeAA).
+inline bool GameRuns(Mode mode, unsigned aa, unsigned method) {
+    switch (mode) {
+        case Mode::Fsr: return method == 2 || (method == 0 && aa == 5);
+        case Mode::Xess: return method == 3 || (method == 0 && aa == 6);
+        case Mode::Dlss: return method == 1 || (method == 0 && aa == 4);
+        default: return false;
     }
 }
 
@@ -51,7 +81,7 @@ struct Settings {
     Mode mode = Mode::Off;
     float sharpen = 0.0f;  // 0..1; 0 draws the plain blit
     bool understood = true;  // false: the text was not understood, so it is off
-    bool perEye = false;     // `fsr per_eye`: a second FSR context for the right eye
+    bool perEye = false;     // `fsr|xess|dlss per_eye`: the right eye's own history (context or viewport)
     // `fsr ... game_sharpen <0..1>`: the sharpening FSR itself applies in each eye's dispatch
     // under native stereo (the game asks 0.60; RCAS inside FSR, before the mod's own `sharpen`).
     // Below 0: the game's own (no word). 0: FSR's sharpening off. Live.
@@ -101,8 +131,8 @@ inline Settings Parse(const std::string& text) {
         if (!readSharpen(&s)) return Settings{Mode::Off, 0.0f, false};
         return s;
     }
-    if (word == "fsr") {
-        s.mode = Mode::Fsr;
+    if (word == "fsr" || word == "xess" || word == "dlss") {
+        s.mode = word == "fsr" ? Mode::Fsr : word == "xess" ? Mode::Xess : Mode::Dlss;
         // Then, each at most once and in this order: `per_eye`, `sharpen [<0..1>]`,
         // `game_sharpen <0..1 | game>`.
         std::vector<std::string> words;
@@ -122,6 +152,7 @@ inline Settings Parse(const std::string& text) {
                               : (w == "game_sharpen" || w == "game-sharpen") ? 3
                                                                              : 0;
             if (place == 0 || place <= stage) return Settings{Mode::Off, 0.0f, false};
+            if (place == 3 && s.mode != Mode::Fsr) return Settings{Mode::Off, 0.0f, false};  // FSR's own only
             stage = place;
             if (place == 1) {
                 s.perEye = true;
@@ -220,6 +251,7 @@ inline const char* Advice(unsigned aa, unsigned method, bool pairs, bool native,
                           bool perEye = false) {
     const bool temporal = GameTemporal(aa, method);
     const bool fsr = method == 2 || (method == 0 && aa == 5);
+    const bool runs = GameRuns(mode, aa, method);
     if (perEye && mode == Mode::Fsr && fsr && !native) {
         return "upscale.txt says fsr per_eye, but native stereo is not on: one FSR context, as "
                "the game made it (per_eye works only with native_stereo.txt `on`)";
@@ -228,9 +260,29 @@ inline const char* Advice(unsigned aa, unsigned method, bool pairs, bool native,
         return "FSR per eye: the right eye gets a second FSR context with its own history (look "
                "for `fsr per eye: the right eye's context made`); not headset-tested yet";
     }
+    if (perEye && mode == Mode::Xess && runs) {
+        return native ? "XeSS per eye (test): the right eye gets a second XeSS context with its own history "
+                        "(look for `xess per eye: the right eye's context made`)"
+                      : "upscale.txt says xess per_eye, but native stereo is not on: one XeSS context, as "
+                        "the game made it";
+    }
+    if (perEye && mode == Mode::Dlss && runs) {
+        return native ? "DLSS per eye (test): the right eye gets Streamline viewport 1 with its own history "
+                        "(look for `dlss per eye: viewport 1 options set`)"
+                      : "upscale.txt says dlss per_eye, but native stereo is not on: one DLSS viewport, as "
+                        "the game made it";
+    }
     if (mode == Mode::Fsr && !fsr) {
         return "upscale.txt says fsr, but the game does not use FSR: set FSR native AA, or "
                "the upscaler FSR, in the game's graphics (the launcher's Graphics page)";
+    }
+    if (mode == Mode::Xess && !runs) {
+        return "upscale.txt says xess, but the game does not use XeSS: set XeAA, or the upscaler XeSS, in "
+               "the game's graphics (the launcher's VR upscaling)";
+    }
+    if (mode == Mode::Dlss && !runs) {
+        return "upscale.txt says dlss, but the game does not use DLSS: set DLAA, or the upscaler DLSS, in "
+               "the game's graphics (the launcher's VR upscaling; NVIDIA RTX only)";
     }
     if (temporal && pairs && !native) {
         return "the game's picture is temporal while the eyes alternate (stereo_on.txt): its one "
@@ -271,12 +323,22 @@ inline const char* GameTemporalName(unsigned aa, unsigned method) {
 // LauncherCore.h ChooseVrAa: SMAA in stereo, native or alternating, as the game keeps one
 // history for both eyes). `native`: native stereo `on` runs; `pairs`: stereo_on.txt.
 // `perEye`: upscale.txt `fsr per_eye` (each eye its own FSR context under native stereo).
-inline std::string ModeLine(unsigned aa, unsigned method, bool native, bool pairs, bool perEye = false) {
+// `mode`: which upscaler `perEye` is for (upscale.txt's first word).
+inline std::string ModeLine(unsigned aa, unsigned method, bool native, bool pairs, bool perEye = false,
+                            Mode mode = Mode::Fsr) {
     const char* temporal = GameTemporalName(aa, method);
     const bool fsr = method == 2 || (method == 0 && aa == 5);
-    if (native && perEye && fsr) {
+    if (native && perEye && mode == Mode::Fsr && fsr) {
         return std::string(temporal) +
                " with native stereo, each eye its own FSR context (upscale.txt fsr per_eye; native stereo's default)";
+    }
+    if (native && perEye && mode == Mode::Xess && GameRuns(mode, aa, method)) {
+        return std::string(temporal) + " with native stereo, each eye its own XeSS context (upscale.txt xess per_eye; test)";
+    }
+    if (native && perEye && mode == Mode::Dlss && GameRuns(mode, aa, method)) {
+        return std::string(temporal) +
+               " with native stereo, each eye its own DLSS history: Streamline viewport 1 for the right eye "
+               "(upscale.txt dlss per_eye; test)";
     }
     if (native) {
         if (temporal) return std::string(temporal) + " with native stereo on (see the warning below)";

@@ -5,6 +5,7 @@
 //   build\bin\r3_tap_selftest.exe
 
 #include <cstdio>
+#include <cstring>
 
 #include "game/R3Tap.h"
 
@@ -78,6 +79,15 @@ void TestJob() {
         Check("job: Waits", Waits(r));
     }
     Check("job: a state is not a wait", !Waits(Refuse::Dead) && !Waits(Refuse::None));
+    // 2026-12-16 (the owner: "Kage-Kubi can be done whenever"): every enemy in front aware and
+    // out of the smoke: the crouch with the tanto at the hip, refused with it in the hand.
+    Check("job: seen, the tanto at the hip: crouch",
+          AtJob(Refuse::Seen, false, &why, false) == Owner::Crouch && why == Why::Seen);
+    Check("job: seen, the tanto in the hand: Kage-Kubi refused, no crouch",
+          AtJob(Refuse::Seen, false, &why, true) == Owner::KageRefused && why == Why::Seen);
+    Check("job: seen is not a wait", !Waits(Refuse::Seen));
+    Check("job: seen's text", std::strcmp(WhyText(Why::Seen),
+                                          "every enemy in front is aware of Jin (in a fight), none in the smoke") == 0);
     // 2026-12-11: the tanto IN the hand and no target is Kage-Kubi's refusal, never a crouch.
     Check("job: the tanto in the hand, no target: Kage-Kubi refused, no crouch",
           AtJob(Refuse::NoEnemy, false, &why, true) == Owner::KageRefused && why == Why::NoTarget);

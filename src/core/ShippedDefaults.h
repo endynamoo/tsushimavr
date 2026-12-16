@@ -28,9 +28,16 @@
 //   shipped: every fast-travel location shown discovered for the session.
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,
 //   the game's own scroll model not found yet; MapScroll.h).
-// - game_hud (2026-12-11, xr/GameHud.h): `on` with no file, today's HUD, until `minimal` and
-//   `off` are seen in the headset; the owner decides. To ship one, add
-//   {L"game_hud.txt", "minimal\n"} below (the launcher's Picture page shows it as Minimal).
+// - game_hud (2026-12-11, xr/GameHud.h): `health` with no file since 2026-12-16 (the health bar,
+//   the prompt lines and the subtitles; xr/HudHealth.h); `on`, `minimal` and `off` are the file's
+//   words (the launcher's Picture page lists them). With no file the eyes also draw the area's name
+//   a third of the view lower and the pick-ups three times nearer the middle (xr/HudMoves.h); the
+//   words top_band_down and top_right_in change or stop that.
+// - hud_hide (2026-12-16, game/HudHide.h): on with no file (the game's stance and tool wheels, the
+//   stance symbol, the tool icons and the hit marker hidden; the mod's RT and RB held 150 ms at
+//   most); the file holds the player's own list or `off`.
+// - hud_style (2026-12-16, game/HudStyle.h): the game's own options with no file (no hook); its
+//   words are A/B tests (`arrow_indicator 0` once the edge cues ship, `minimal`).
 // No game or Windows code here, so it can be tested on its own (launcher_selftest).
 
 #include <cstddef>
@@ -71,6 +78,10 @@ inline const std::vector<Default>& All() {
         {L"open_hand.txt", ""},
         {L"fingers.txt", ""},
         {L"torso_gadgets.txt", "kunai_assist 1\nkunai_most 5\nkunai_speed 0\nkunai_range 25\nkunai_cone 90\n"},
+        // Multi-hold (MultiHold.h; the owner 2026-12-16): the trigger adds more kunai or arrows to a
+        // grip at their source, held between the fingers, thrown or shot in a fan. Empty: its
+        // defaults (kunai_max 3, arrows_max 4, fan_deg 4).
+        {L"multi_hold.txt", ""},
         {L"quiver_mesh.txt", ""},
         {L"prayer_pose.txt", "apart 0 tilt 0\n"},
         {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
@@ -146,7 +157,10 @@ inline const std::vector<Default>& All() {
         // The challenge (docs/CHALLENGE.md): on in the launcher's tested settings, which wrote it
         // into a new folder until 2026-12-10; the mod ships it now that the launcher writes none.
         // Empty: the code's defaults, among them the start gesture's (2026-12-15: `rest 0.4`,
-        // `grace 0.25`, a drawn katana allowed after 1 s; `sheathed` asks for the old rule).
+        // `grace 0.25`, a drawn katana allowed after 1 s; `sheathed` asks for the old rule), and
+        // the overhaul's (2026-12-16, ChallengeOverhaul.h): the war horn, the Oni wave at a
+        // fortified place and the terror after a win, each with its own word (`horn`, `oni`,
+        // `terror`).
         {L"challenge.txt", ""},
         {L"intro_horde.txt", "10 14 1 72 3 2 8 20 100 1\n"},
         // The Mongols stay the game's (2026-12-09, the owner: "I still want Mongols"): no swaps
@@ -168,8 +182,11 @@ inline const std::vector<Default>& All() {
         {L"jump.txt", "on\n"},
         // Walk-up interactions (Walkup.h, docs/WALKUP-INTERACTIONS.md; the beta, 2026-12-15): the
         // bamboo strike by real cuts (the game's own reads answered), the text-id table, and the
-        // probe the owner's walk-past bout fills that table from.
-        {L"walkup.txt", "probe\n"},
+        // probe the owner's walk-past bout fills that table from. 2026-12-16: the game's Collect
+        // prompt (rewards, supplies, flowers, resources) taken by walking up to it; its id is in
+        // the table itself (Walkup.h kCollectText: a player's own walkup.txt gets it too) and is
+        // listed here so the file shows how a `text <row> <id>` line from the probe is added.
+        {L"walkup.txt", "probe\ntext collect 988D64CD572740B8\n"},
         // The game's interacts by hand (HandInteract.h; 2026-12-15, the owner: walk-up behaviour
         // for every interaction): grab, push, pray, touch and a hand in the water start the
         // game's current prompt by its own SetState (no longer a probe).
@@ -194,7 +211,7 @@ inline const std::vector<Default>& All() {
         // table, through the map's own follow setter; let go when the quest ends, and a load lets go
         // of a saved one (the place is kept in tsushimavr_quests.ini first). No task-graph writes.
         // The dev words `probe`, `banner_tale` and the second step's `hud` and `map` are left out.
-        {L"quests.txt", "on banner pin\n"},
+        {L"quests.txt", "on no_banner pin\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
@@ -260,6 +277,10 @@ inline const std::vector<Default>& All() {
          "finisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
          "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"
          "crouch_direct on\n"},
+        // The peripheral cues (2026-12-16, xr/PeripheralCues.h, docs/HUD-PERIPHERAL-CUES.md; the
+        // owner: "an FPS-style blur around your peripheral"): seen, targeted and hit at the view's
+        // edge, and the low-health beat. Empty: every kind, at full strength; not headset-tested yet.
+        {L"peripheral_cues.txt", ""},
         // Picture, world and menus
         {L"camera_boom.txt", "300\n"},
         {L"camera_eye.txt", "70\n"},
@@ -283,11 +304,15 @@ inline const std::vector<Default>& All() {
         {L"foliage.txt", "flowers 6\nfar 1.5\nbattle 4\nstill 20\n"},
         // Native stereo's own profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): used
         // only while native stereo's pairs run; alternate eyes keep foliage.txt's and
-        // shadow_distance.txt's. The values are the defaults, written out to be edited live: the
-        // set the owner tested in the headset on 2026-12-14 ("looks good", "bake it in"), with
-        // shadows 1: 2x sun shadows made the tree-top shadow shapes flicker (the owner, 14:22).
+        // shadow_distance.txt's. The values are the defaults, written out to be edited live: one
+        // set of distances (2026-12-16, docs/NATIVE-STEREO.md "One set of radii" and "The floor's
+        // holes at lod 6"): the owner's live A/B at 13:35-13:42 found whole patches of ground
+        // missing past ~15 m (worse on head turns, both eyes, real images too) at lod 6 and at
+        // lod 6 on +0x688 alone, gone at lod 1, 2 and 4 at first, but lod 4 lost it again after a while (13:49); lod 1, the game's own,
+        // stays whole and "looks the best" (the owner); then lod 3 tested whole (16:05) and shipped; grass 1 (the owner: "make grass 1"), the flat game's sun
+        // cascades (near 1), shadows 1 (2x made the tree-top shadow shapes flicker, 2026-12-14).
         {L"stereo_profile.txt",
-         "grass 4\nflowers 2\nfar 1.5\nbushes 1.5\nshadows 1\nnear game\nlod 3\n"},
+         "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 3\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%"); 2026-12-15:
@@ -312,7 +337,7 @@ inline const std::vector<Default>& All() {
         // Equipment page shows the game's counts and slots, wears, stashes and drops the mod's gear,
         // and the game's Gear tab is sent to it. It never writes the game's inventory or save.
         {L"inventory.txt", "on\n"},
-        // "Make your samurai" (SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md; the owner,
+        // The samurai creator, its page "Samurai" (SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md; the owner,
         // 2026-12-14: "make a samurai character creator ... in the VR menu"): its page in that
         // menu (hair, beard, class look, mask, helmet, class sounds), the view out of the body
         // while it is shown, the look kept per save slot in tsushimavr_look.json. Never the

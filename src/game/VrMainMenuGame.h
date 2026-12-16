@@ -18,7 +18,7 @@ void Setup(const std::wstring& dir);
 
 // main_menu.txt's `vr` this launch (on: the seamless boot is forced on, B is the menu's).
 bool Wanted();
-// main_menu.txt's `yard` this launch, with the VR main menu on (its Training yard row offered; on
+// main_menu.txt's `yard` this launch, with the VR main menu on (its Training row offered; on
 // by default). Any thread.
 bool YardWanted();
 // main_menu.txt's `yard` this launch, whatever `vr` says: the training yard itself (the in-game

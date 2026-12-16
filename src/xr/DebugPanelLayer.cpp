@@ -1,6 +1,7 @@
 #include "xr/DebugPanelLayer.h"
 
 #include <atomic>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -10,15 +11,21 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "debug/DebugPanel.h"
+#include "debug/WideGlyphs.h"
 #include "feature/Feature.h"
+#include "game/InGameMenuGame.h"
 #include "game/SyncStereoGame.h"
 #include "render/FrameCapture.h"
 #include "render/UpscaleGame.h"
+#include "xr/BannerLayout.h"
+#include "xr/HudLayer.h"
 #include "xr/LayerStall.h"
 #include "xr/VrUi.h"
 
 namespace tsv::xr::debugpanellayer {
 namespace dp = tsv::debugpanel;
+namespace bl = tsv::bannerlayout;
+namespace ba = tsv::bannerart;
 namespace {
 
 uint64_t NowUs() {
@@ -103,15 +110,21 @@ dp::Follow g_alertFollow;
 // shown on the XR thread, on a quad of its own (BannerLayer).
 std::mutex g_bannerLock;
 struct Banner {
-    std::string text;
+    std::string text;  // fitted (xr/BannerLayout.h FitText): rows split at '\n'
     uint64_t ms = 0;
     float yawDeg = 20.0f, pitchDeg = -30.0f;
     uint32_t seq = 0;  // 0: none asked
     bool keep = false; // UpdateBanner: the same banner's new text (its place and time kept)
-    BannerSize size = BannerSize::Line;
+    bool coach = false;  // the training yard coach's two-row strip, at its own place
+    int rows = 1;
+    uint8_t art = 0;     // its kind in the ink look (xr/BannerArt.h Kind; 0 Auto)
 };
 Banner g_banner;                         // under g_bannerLock
-uint64_t g_itemUntilMs = 0;              // under g_bannerLock: ShowBanner's banner is up till then
+// Who has the strip (xr/BannerLayout.h): one-shots wait their turn, a prompt holds it, readouts
+// take it only when it is free. Under g_bannerLock.
+bl::Queue g_bannerQueue;
+uint32_t g_bannerDroppedLogged = 0;       // under g_bannerLock
+constexpr int kCoachTag = 1;             // bl::Item::tag: the coach's strip; 0 the left band
 std::atomic<uint32_t> g_bannerSeq{0};
 std::atomic<bool> g_bannerPendingKeep{false};  // the asked one is UpdateBanner's
 dp::Canvas g_bannerCanvas;
@@ -122,10 +135,110 @@ uint64_t g_bannerMs = 0;       // XR thread: its time
 dp::Settings g_bannerSettings;
 dp::Follow g_bannerFollow;
 dp::BannerStyle g_bannerStyle = dp::kItemBanner;  // XR thread: the drawn banner's size
+bool g_bannerCoach = false;     // XR thread: the drawn banner is the coach's (its own place)
 dp::BannerPlace g_bannerPlace;  // XR thread: vr_ui.txt's (xr/VrUi.h), read with debug_panel.txt
+vrui::Settings g_vrui;          // XR thread: the same file, whole (the bands need the subtitles')
+// The ink look (xr/BannerArt.h, vr_ui.txt `style ink`): the asked texts kept whole for it (any
+// thread reads it; ReadVrUi sets it).
+std::atomic<bool> g_inkLook{false};
+// XR thread: the ink strip at full strength (g_bannerArt), what it says, and the fade's step sent
+// (g_bannerCanvas is g_bannerArt at that step; -1: send it again).
+ba::Painter g_painter;
+dp::Canvas g_bannerArt;
+std::string g_bannerArtText;
+uint8_t g_bannerArtKind = 0;
+bool g_bannerInk = false;        // the drawn banner is the ink look's (it fades and slides)
+int g_bannerAlphaStep = -1;
 
-dp::BannerStyle StyleOf(BannerSize size) {
-    return size == BannerSize::TwoRows ? dp::kTwoRowBanner : dp::kItemBanner;
+// The coach's strip as before; every other banner the wrapped strip, as tall as its rows.
+dp::BannerStyle StyleOf(bool coach, int rows) { return coach ? dp::kTwoRowBanner : dp::WrapStyle(rows); }
+
+// A banner's text on one log line.
+std::string OneLine(const std::string& text) {
+    std::string s;
+    for (char ch : text) {
+        if (ch == '\n') s += " / ";
+        else s += ch;
+    }
+    return s;
+}
+
+// A banner asked: its text fitted to its strip's rows (logged when something had to be cut).
+// The ink look (not the coach's strip) keeps the text whole: it is laid out when it is drawn
+// (xr/BannerArt.h Lay: a title, a meter, the detail wrapped by the letters' own widths).
+bl::Item MakeItem(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg, bool coach, bl::Kind kind,
+                  ba::Kind art = ba::Kind::Auto) {
+    bl::Item i;
+    i.art = static_cast<uint8_t>(art);
+    if (!coach && g_inkLook.load(std::memory_order_acquire)) {
+        i.text = text;
+        i.rows = 1;
+        i.ms = ms;
+        i.kind = kind;
+        i.tag = 0;
+        i.yawDeg = yawDeg;
+        i.pitchDeg = pitchDeg;
+        return i;
+    }
+    const bl::Fit fit = coach ? bl::FitText(text, dp::BannerColumns(dp::kTwoRowBanner), dp::kTwoRowBanner.rows)
+                              : bl::FitText(text);
+    i.text = fit.Joined();
+    i.rows = fit.rows.empty() ? 1 : static_cast<int>(fit.rows.size());
+    i.ms = ms;
+    i.kind = kind;
+    i.tag = coach ? kCoachTag : 0;
+    i.yawDeg = yawDeg;
+    i.pitchDeg = pitchDeg;
+    if (fit.cut) {
+        static std::string lastCut;  // under g_bannerLock (the callers hold it)
+        if (lastCut != text) {
+            lastCut = text;
+            Log("debug panel: a banner's text did not fit %d rows of %d letters: \"%s\" shown as \"%s\"",
+                coach ? dp::kTwoRowBanner.rows : bl::kRows,
+                coach ? dp::BannerColumns(dp::kTwoRowBanner) : bl::kCols, OneLine(text).c_str(),
+                OneLine(i.text).c_str());
+        }
+    }
+    return i;
+}
+
+// Under g_bannerLock: the queue's current banner into g_banner (a new seq; `keep`: the same
+// banner's new text).
+void PublishLocked(bool keep) {
+    const bl::Item& i = g_bannerQueue.Current();
+    g_banner.text = i.text;
+    g_banner.ms = i.ms;
+    g_banner.yawDeg = i.yawDeg;
+    g_banner.pitchDeg = i.pitchDeg;
+    g_banner.coach = i.tag == kCoachTag;
+    g_banner.rows = i.rows;
+    g_banner.art = i.art;
+    g_banner.keep = keep;
+    g_banner.seq = g_banner.seq + 1 == 0 ? 1 : g_banner.seq + 1;
+    g_bannerPendingKeep.store(keep, std::memory_order_release);
+    g_bannerSeq.store(g_banner.seq, std::memory_order_release);
+}
+
+// Under g_bannerLock: waiting one-shots dropped (too many, or too old) since the last line.
+void LogDroppedLocked() {
+    if (g_bannerQueue.Dropped() == g_bannerDroppedLogged) return;
+    Log("debug panel: %u waiting banner(s) dropped (more than %zu waiting, or waiting over %llu s); %u so far",
+        g_bannerQueue.Dropped() - g_bannerDroppedLogged, bl::kMostWaiting,
+        static_cast<unsigned long long>(bl::kMostWaitMs / 1000), g_bannerQueue.Dropped());
+    g_bannerDroppedLogged = g_bannerQueue.Dropped();
+}
+
+// XR thread, each frame: the next waiting banner when the strip frees.
+void PumpQueue() {
+    std::lock_guard lock(g_bannerLock);
+    if (!g_bannerQueue.Waiting()) return;
+    const uint64_t now = GetTickCount64();
+    if (g_bannerQueue.Pump(now)) {
+        PublishLocked(false);
+        Log("debug panel: the next waiting banner is up (%zu more waiting): %s", g_bannerQueue.Waiting(),
+            OneLine(g_bannerQueue.Current().text).c_str());
+    }
+    LogDroppedLocked();
 }
 
 // XR thread: a banner to show now (asked, and not yet shown for its time).
@@ -174,14 +287,20 @@ void ReadVrUi() {
         place.scale = v.bannerScale;
         place.turnDeg = v.bannerTurn;
         place.sharedStyle = v.sharedStyle;
+        place.ink = v.inkStyle;
     }
     g_bannerPlace = place;
+    g_vrui = v;
+    g_inkLook.store(place.ink, std::memory_order_release);
     if (vrui::Active(v)) {
         Log("debug panel: vr_ui.txt ON: the banners %s, %.2f m away, scale %.2f (the same angle as at "
             "%.1f m), %s look",
             place.body ? "body-locked (yaw only, still until the head turns past the dead zone)"
                        : "follow the head (as before)",
-            place.distance, place.scale, dp::kBannerBaseDistance, place.sharedStyle ? "the menus'" : "the old");
+            place.distance, place.scale, dp::kBannerBaseDistance,
+            place.ink ? "the ink-wash (a seal, a title over a brush rule, the detail; sliding and fading in and out "
+                        "over 0.25 s; xr/BannerArt.h)"
+                      : place.sharedStyle ? "the menus'" : "the old");
     } else {
         Log("debug panel: vr_ui.txt %s: the banners as before (0.9 m, following the head)",
             there ? "says off" : "not there");
@@ -418,6 +537,7 @@ dp::Status Gather(const Frame& frame, uint64_t nowUs) {
     s.frameGenHeld = game.frameGenHeld;
     s.frameGenLeftAlone = game.frameGenLeftAlone;
     s.frameGenPerEye = game.frameGenPerEye;  // game-fg
+    s.dlssgHeld = game.dlssgHeld;
     s.provider = game.provider;
     s.renderWidth = game.renderWidth;
     s.renderHeight = game.renderHeight;
@@ -499,6 +619,10 @@ void Init(ID3D12Device* device, ID3D12CommandQueue* queue, XrSession session, DX
     g_session = session;
     g_format = format;
     g_dir = dir;
+    // The banners' letters (xr/BannerArt.h FaceSource: the title's serif, the detail's Segoe UI,
+    // the seal's kanji) and the panels' letters past ASCII; the common ones drawn ahead.
+    debugpanel::wideglyphs::Install();
+    debugpanel::wideglyphs::WarmBannerLetters();
 }
 
 void NoteGamePresent(uint32_t width, uint32_t height) {
@@ -517,6 +641,7 @@ void Update(const Frame& frame) {
     if (frame.rendered) ++g_rates.headsetFrames;
     TickRates(start);
     ReadSettings();
+    PumpQueue();
     const bool alert = AlertWanted();
     const bool banner = BannerWanted();
     if (!dp::Shown(g_settings) && !alert && !banner) {
@@ -538,6 +663,7 @@ void Update(const Frame& frame) {
     if (g_fence->GetCompletedValue() < g_fenceValue) return;
     // A new banner: its strip, sent with whatever else is sent this frame.
     bool bannerNew = false;
+    bool stripDirty = false;  // the ink strip at a new step of its fade
     std::string bannerText;
     const uint32_t bannerSeq = g_bannerSeq.load(std::memory_order_acquire);
     if (banner && bannerSeq != g_bannerDrawn) {
@@ -546,14 +672,48 @@ void Update(const Frame& frame) {
             std::lock_guard lock(g_bannerLock);
             b = g_banner;
         }
-        g_bannerStyle = StyleOf(b.size);
-        dp::DrawBanner(&g_bannerCanvas, b.text, g_bannerStyle, g_bannerPlace.sharedStyle);
-        bannerText = b.text;
-        UploadBanner();
-        bannerNew = true;
         // UpdateBanner while the strip is up: the same banner, new text; its place stays and its
         // time runs on from now (no jump, no log line per update).
         const bool keep = b.keep && g_bannerDrawn != 0 && g_bannerShownMs < g_bannerMs;
+        g_bannerCoach = b.coach;
+        bannerText = OneLine(b.text);
+        if (g_bannerPlace.ink && !b.coach) {
+            // The ink look (xr/BannerArt.h): laid out and drawn at full strength into g_bannerArt;
+            // the fade below sends it at its step. A readout's refresh with the same words keeps it.
+            const bool same = keep && g_bannerInk && b.text == g_bannerArtText && b.art == g_bannerArtKind;
+            if (!same) {
+                const ba::Laid laid = ba::Lay(b.text, static_cast<ba::Kind>(b.art), ba::StripMetrics());
+                g_bannerStyle = ba::StripStyle(static_cast<int>(laid.rows.size()));
+                g_bannerArt = dp::Canvas(dp::kBannerMaxW, dp::kBannerMaxH, g_bannerCanvas.bgra);
+                g_painter.Draw(&g_bannerArt, laid, ba::StripMetrics());
+                g_bannerArtText = b.text;
+                g_bannerArtKind = b.art;
+                g_bannerAlphaStep = -1;
+                bannerNew = true;
+                if (laid.cut) {
+                    static std::string lastCut;
+                    if (lastCut != b.text) {
+                        lastCut = b.text;
+                        Log("debug panel: a banner did not fit the ink strip (%d rows of detail at most): \"%s\" "
+                            "shown as \"%s\" / %s",
+                            ba::kMostRows, bannerText.c_str(), laid.title.c_str(),
+                            laid.rows.empty() ? laid.inlineDetail.c_str() : laid.rows.back().c_str());
+                    }
+                }
+                if (!keep) {
+                    bannerText = std::string("(") + ba::KindName(laid.kind) + ", " +
+                                 std::to_string(laid.rows.size()) + " row(s), title " + std::to_string(laid.titleCap) +
+                                 " px) " + bannerText;
+                }
+            }
+            g_bannerInk = true;
+        } else {
+            g_bannerStyle = StyleOf(b.coach, b.rows);
+            dp::DrawBanner(&g_bannerCanvas, b.text, g_bannerStyle, g_bannerPlace.sharedStyle);
+            UploadBanner();
+            bannerNew = true;
+            g_bannerInk = false;
+        }
         g_bannerDrawn = b.seq;
         if (keep) {
             g_bannerMs = g_bannerShownMs + b.ms;
@@ -566,17 +726,33 @@ void Update(const Frame& frame) {
             g_bannerFollow = dp::Follow{};
         }
     }
+    // The ink strip's fade (xr/BannerArt.h MotionAt): sent again at each of its steps, in and out.
+    if (g_bannerInk && g_bannerDrawn != 0 && !g_bannerArt.pixels.empty()) {
+        int step = ba::AlphaStep(ba::MotionAt(g_bannerShownMs, g_bannerMs).alpha);
+        if (step < 1 && g_bannerShownMs == 0) step = 1;  // before its first frame in the headset
+        if (step != g_bannerAlphaStep) {
+            ba::Faded(g_bannerArt, &g_bannerCanvas, step);
+            UploadBanner();
+            g_bannerAlphaStep = step;
+            stripDirty = true;
+        }
+    }
     if (bannerNew && !bannerText.empty()) {
         Log("debug panel: the banner is in the layer: %s", bannerText.c_str());
     }
+    // A send that failed: a new banner is drawn again next frame, a fade's step sent again.
+    const auto sendFailed = [&] {
+        if (bannerNew) g_bannerDrawn = 0;
+        if (stripDirty) g_bannerAlphaStep = -1;
+    };
     if (!dp::Shown(g_settings) && !alert) {  // the banner alone
-        if (bannerNew && !Send(start)) g_bannerDrawn = 0;  // drawn again next frame
+        if ((bannerNew || stripDirty) && !Send(start)) sendFailed();
         return;
     }
     if (alert) {
         const uint32_t seq = g_alertSeq.load(std::memory_order_acquire);
         if (seq == g_alertDrawn) {  // drawn: the image stays (a new banner's strip goes with it)
-            if (bannerNew && !Send(start)) g_bannerDrawn = 0;
+            if ((bannerNew || stripDirty) && !Send(start)) sendFailed();
             return;
         }
         Alert a;
@@ -586,7 +762,10 @@ void Update(const Frame& frame) {
         }
         dp::DrawAlert(&g_canvas, a.title, a.body);
         Upload(0, dp::kHeight);
-        if (!Send(start)) return;
+        if (!Send(start)) {
+            if (stripDirty) g_bannerAlphaStep = -1;
+            return;
+        }
         g_alertDrawn = a.seq;
         g_alertDrawnSeen.store(a.seq, std::memory_order_release);
         g_alertMs = a.ms;
@@ -614,7 +793,10 @@ void Update(const Frame& frame) {
     dp::DrawGraph(&g_canvas, g_gameSamples, g_xrSamples, refreshMs, g_panelUs, alpha);
     Upload(textChanged ? 0 : dp::kGraphY, dp::kHeight);
 
-    if (!Send(start)) return;
+    if (!Send(start)) {
+        if (stripDirty) g_bannerAlphaStep = -1;
+        return;
+    }
     const float us = static_cast<float>(NowUs() - start);
     g_panelUs = g_panelUs > 0.0f ? g_panelUs + (us - g_panelUs) * 0.05f : us;
 }
@@ -630,7 +812,20 @@ bool Layer(XrSpace space, const float head[3], const float headOrientation[4],
     g_lastLayerUs = now;
     float yaw = 0.0f, pitch = 0.0f;
     dp::HeadYawPitch(headOrientation, &yaw, &pitch);
-    const dp::Settings settings = alert ? dp::AlertSettings() : g_settings;
+    dp::Settings settings = alert ? dp::AlertSettings() : g_settings;
+    if (!alert && vrui::Active(g_vrui) && g_bannerPlace.body && bl::PanelAtDefault(settings)) {
+        // At its default place the panel covered the left band's outer end: raised clear of it.
+        settings.pitchDeg = bl::PanelPitch(
+            settings, bl::LeftBandBox(hudlayer::CurrentSettings(), g_vrui, bl::kAssumedAspect,
+                                      g_bannerPlace.ink ? ba::kTallestStrip : dp::kWrapBanner));
+        static float logged = 1.0e9f;
+        if (std::fabs(logged - settings.pitchDeg) > 0.5f) {
+            logged = settings.pitchDeg;
+            Log("debug panel: at %.0f deg left, %.1f deg %s (debug_panel.txt's default place, kept clear of "
+                "the banners' left band)",
+                settings.yawDeg, std::fabs(settings.pitchDeg), settings.pitchDeg < 0.0f ? "down" : "up");
+        }
+    }
     dp::Follow& follow = alert ? g_alertFollow : g_follow;
     follow.Update(yaw, pitch, settings, dt);
     const dp::Pose pose = dp::Place(head, follow.yaw, follow.pitch, settings);
@@ -662,15 +857,42 @@ bool BannerLayer(XrSpace space, const float head[3], const float headOrientation
         return false;
     }
     if (g_bannerShownMs >= g_bannerMs) return false;
+    // Not under the in-game VR menu (it covers the left band): a banner asked from it (the war
+    // table's "Tracking: <tale>") starts its time when the menu closes.
+    if (ingamemenu::Shown()) return false;
     const uint64_t now = NowUs();
     static uint64_t lastUs = 0;
     const float dt = lastUs ? static_cast<float>(now - lastUs) * 1.0e-6f : 0.0f;
     lastUs = now;
     float yaw = 0.0f, pitch = 0.0f;
     dp::HeadYawPitch(headOrientation, &yaw, &pitch);
+    if (!g_bannerCoach && vrui::Active(g_vrui) && g_bannerPlace.body) {
+        // The left band (xr/BannerLayout.h): above the HUD's bottom-left content, left of the
+        // subtitles, under the top-left corner; its bottom edge fixed, it grows up with its rows.
+        const bl::Placed band = bl::PlaceLeft(hudlayer::CurrentSettings(), g_vrui, g_bannerStyle, bl::kAssumedAspect,
+                                              g_bannerInk ? ba::kTallestStrip : dp::kWrapBanner);
+        g_bannerSettings.yawDeg = band.yaw;
+        g_bannerSettings.pitchDeg = band.pitch;
+        static float loggedYaw = 1.0e9f, loggedBottom = 1.0e9f;
+        if (std::fabs(loggedYaw - band.yaw) > 0.5f || std::fabs(loggedBottom - band.box.bottom) > 0.5f) {
+            loggedYaw = band.yaw;
+            loggedBottom = band.box.bottom;
+            Log("debug panel: the banners' left band: %.1f deg left, from %.1f to %.1f deg down (%d row(s)); %s",
+                band.yaw, -band.box.bottom, -band.box.top, g_bannerStyle.rows,
+                band.clear ? "clear of the HUD's bottom left, the subtitles and the top left"
+                           : "NOT clear of the HUD or the subtitles (hud.txt or vr_ui.txt numbers)");
+        }
+    }
     g_bannerFollow.Update(yaw, pitch, g_bannerSettings, dt);
+    // The ink look slides in from the side as it fades in, and a little out as it goes
+    // (xr/BannerArt.h MotionAt): away from the view's middle (left for the left band).
+    float slide = 0.0f;
+    if (g_bannerInk) {
+        const float side = g_bannerSettings.yawDeg >= 0.0f ? 1.0f : -1.0f;
+        slide = side * ba::MotionAt(g_bannerShownMs, g_bannerMs).slideDeg * 0.0174532925f;
+    }
     const dp::Pose pose =
-        dp::PlaceBanner(head, g_bannerFollow.yaw, g_bannerFollow.pitch, g_bannerSettings, g_bannerStyle);
+        dp::PlaceBanner(head, g_bannerFollow.yaw + slide, g_bannerFollow.pitch, g_bannerSettings, g_bannerStyle);
     if (g_bannerFirstUs == 0) g_bannerFirstUs = now;
     g_bannerShownMs = (now - g_bannerFirstUs) / 1000;
     *quad = {XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -721,35 +943,37 @@ void ShowAlert(const std::string& title, const std::string& body, uint64_t ms) {
     g_alertSeq.store(g_alert.seq, std::memory_order_release);
 }
 
-void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg) {
+void ShowBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg, ba::Kind kind) {
     std::lock_guard lock(g_bannerLock);
-    g_banner.size = BannerSize::Line;
-    g_banner.text = text;
-    g_banner.ms = ms;
-    g_banner.yawDeg = yawDeg;
-    g_banner.pitchDeg = pitchDeg;
-    g_banner.keep = false;
-    g_itemUntilMs = GetTickCount64() + ms;
-    g_banner.seq = g_banner.seq + 1 == 0 ? 1 : g_banner.seq + 1;
-    g_bannerPendingKeep.store(false, std::memory_order_release);
-    g_bannerSeq.store(g_banner.seq, std::memory_order_release);
+    const bool upBefore = g_bannerQueue.Up(GetTickCount64());
+    const std::string what = upBefore ? OneLine(g_bannerQueue.Current().text) : std::string();
+    const bl::Verdict v =
+        g_bannerQueue.Ask(MakeItem(text, ms, yawDeg, pitchDeg, false, bl::Kind::Once, kind), GetTickCount64());
+    if (v == bl::Verdict::Show || v == bl::Verdict::Same) {
+        PublishLocked(v == bl::Verdict::Same);
+    } else {
+        Log("debug panel: a banner %s (%zu waiting; up now: %s %s): %s", bl::VerdictName(v), g_bannerQueue.Waiting(),
+            bl::KindName(g_bannerQueue.Current().kind), what.c_str(), OneLine(text).c_str());
+    }
+    LogDroppedLocked();
 }
 
-bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg, BannerSize size) {
+bool UpdateBanner(const std::string& text, uint64_t ms, float yawDeg, float pitchDeg, BannerSize size,
+                  BannerUse use, ba::Kind kind) {
     std::lock_guard lock(g_bannerLock);
-    if (GetTickCount64() < g_itemUntilMs) return false;  // an item's banner is up: it stays
-    // Another size, place or owner (the Ki readout after the coach's card): a new banner, placed
-    // afresh, not the same strip's new text.
-    const bool same = g_banner.size == size && g_banner.yawDeg == yawDeg && g_banner.pitchDeg == pitchDeg;
-    g_banner.text = text;
-    g_banner.ms = ms;
-    g_banner.yawDeg = yawDeg;
-    g_banner.pitchDeg = pitchDeg;
-    g_banner.size = size;
-    g_banner.keep = same;
-    g_banner.seq = g_banner.seq + 1 == 0 ? 1 : g_banner.seq + 1;
-    g_bannerPendingKeep.store(same, std::memory_order_release);
-    g_bannerSeq.store(g_banner.seq, std::memory_order_release);
+    const uint64_t now = GetTickCount64();
+    const bool prompt = use == BannerUse::Prompt;
+    const bool coach = size == BannerSize::TwoRows && !prompt;
+    const size_t waitingBefore = g_bannerQueue.Waiting();
+    const bl::Verdict v = g_bannerQueue.Ask(
+        MakeItem(text, ms, yawDeg, pitchDeg, coach, prompt ? bl::Kind::Prompt : bl::Kind::Live, kind), now);
+    if (v != bl::Verdict::Show && v != bl::Verdict::Same) return false;
+    PublishLocked(v == bl::Verdict::Same);
+    if (prompt && g_bannerQueue.Waiting() > waitingBefore) {
+        Log("debug panel: a prompt took the strip: the one-shot banner up comes back after it (%zu waiting)",
+            g_bannerQueue.Waiting());
+    }
+    LogDroppedLocked();
     return true;
 }
 
@@ -772,6 +996,12 @@ void Destroy() {
     Release();
     g_alertDrawn = 0;
     g_bannerDrawn = 0;
+    g_bannerInk = false;
+    g_bannerAlphaStep = -1;
+    {
+        std::lock_guard lock(g_bannerLock);
+        g_bannerQueue.Clear();
+    }
     g_failed = false;
     g_firstImageLogged = false;
     g_session = XR_NULL_HANDLE;  // Init again with the next session

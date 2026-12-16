@@ -306,6 +306,67 @@ void TestTarget() {
 
 // 2026-12-11, the owner: "The Kage-Kubi spell only works when you're not moving". The log's taps
 // while running up a slope: the nearest 9.5 m away (outside 8 m), others up the slope.
+// The proper conditions (2026-12-16, the owner: "Kage-Kubi can be done whenever. It should be
+// gated to its proper conditions."): the target unaware of Jin, or in Kage-Kubi's live smoke.
+void TestEligible() {
+    const Settings s = Parse(true, "");
+    Check("eligible: aware is refused by default", !s.awareOk);
+    Check("eligible: an unaware enemy", Eligible(false, false, s));
+    Check("eligible: an unaware enemy in the smoke", Eligible(false, true, s));
+    Check("eligible: an aware enemy out of the smoke: NO", !Eligible(true, false, s));
+    Check("eligible: an aware enemy in the live smoke (blinded): the chain", Eligible(true, true, s));
+    const Settings any = Parse(true, "aware 1");
+    Check("eligible: `aware 1` takes the aware ones too", any.awareOk && Eligible(true, false, any));
+    Check("eligible: `aware 0`", !Parse(true, "aware 1 aware 0").awareOk);
+    Check("eligible: `aware` with a bad value keeps the default", !Parse(true, "aware 2").awareOk);
+    Check("eligible: the refusal's name",
+          std::strcmp(RefuseName(Refuse::Seen),
+                      "every enemy in front is aware of Jin (in a fight), none in the smoke") == 0);
+    Check("eligible: the miss's name",
+          std::strcmp(MissName(Miss::Aware), "aware of Jin, not in the smoke") == 0);
+
+    // The pick: the nearest ELIGIBLE one in front, the aware nearer one passed over.
+    const float heading = 0.0f;  // +x
+    Seen seen[3];
+    seen[0].dx = 300.0f;   // aware, nearest
+    seen[1].dx = 600.0f;   // unaware
+    seen[2].dx = -200.0f;  // unaware, but behind
+    bool barred[3] = {true, false, false};
+    Miss why[3];
+    float apart = 0.0f;
+    int pick = Pick(seen, 3, true, heading, 800.0f, why, &apart, barred);
+    Check("pick: the aware nearer one passed over for the unaware one",
+          pick == 1 && Near(apart, 600.0f) && why[0] == Miss::Aware && why[1] == Miss::Target &&
+              why[2] == Miss::Behind && AnyAware(why, 3));
+    // Only aware ones in front: no target, and the refusal is Seen (AnyAware), not NoEnemy.
+    bool all[3] = {true, true, false};
+    pick = Pick(seen, 3, true, heading, 800.0f, why, &apart, all);
+    Check("pick: only aware ones in front: none", pick == -1 && AnyAware(why, 3));
+    // An aware one too far is "too far", not "aware" (so the refusal is NoEnemy).
+    Seen far[1];
+    far[0].dx = 1200.0f;
+    bool farBarred[1] = {true};
+    pick = Pick(far, 1, true, heading, 800.0f, why, &apart, farBarred);
+    Check("pick: an aware one out of reach is too far", pick == -1 && why[0] == Miss::Far &&
+                                                            !AnyAware(why, 1));
+    // No barred list: as before (any one in front).
+    pick = Pick(seen, 3, true, heading, 800.0f, why, &apart);
+    Check("pick: no barred list is the old pick", pick == 0 && Near(apart, 300.0f));
+
+    // The chain: an aware enemy inside the dropped smoke is eligible while it lives.
+    Gate g;
+    const float place[3] = {1000.0f, 0.0f, 0.0f};
+    g.SmokeDropped(5000, place);
+    const float in[3] = {1200.0f, 100.0f, 0.0f};
+    const float out[3] = {1600.0f, 0.0f, 0.0f};
+    Check("chain: an aware one in the live smoke is eligible",
+          Eligible(true, InSmoke(g.smoke(), 6000, s, in), s));
+    Check("chain: an aware one 6 m from it is not",
+          !Eligible(true, InSmoke(g.smoke(), 6000, s, out), s));
+    Check("chain: after the smoke is gone, not",
+          !Eligible(true, InSmoke(g.smoke(), 5000 + s.smokeMs + 1, s, in), s));
+}
+
 void TestMovingTarget() {
     const Settings s = Parse(true, "");
     Check("moving: standing keeps the range", Near(Reach(s.range, 0.0f), 800.0f));
@@ -646,6 +707,7 @@ int main() {
     TestRefusals();
     TestTarget();
     TestMovingTarget();
+    TestEligible();
     TestFade();
     TestSlow();
     TestBlinkPull();

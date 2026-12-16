@@ -52,7 +52,8 @@ inline constexpr uint64_t kCardCloseMs = 150;    // a reward / tool card: closed
 inline constexpr uint64_t kCardRetryMs = 200;    // and again this often while it stays
 inline constexpr uint64_t kPairMs = 3000;        // a HUD card this near a stop or a screen
 inline constexpr uint64_t kSameBannerMs = 1500;  // one banner for one item's stop, card, screen
-inline constexpr int kMostChars = 27;            // the banner's text at most (with "Got: ")
+inline constexpr int kMostChars = 72;            // the banner's text at most (with "Got: "): two of
+                                                 // the wrapped strip's 36-letter rows (xr/BannerLayout.h)
 
 inline constexpr int kRewardCelebration = 83;
 inline constexpr int kToolUnlockFullscreen = 85;

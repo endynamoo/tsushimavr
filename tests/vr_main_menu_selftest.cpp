@@ -556,7 +556,11 @@ void TestDraw() {
     vm::Draw(&c, m, hands);
     const uint32_t middle = c.At(vm::kWidth / 2, static_cast<int>(0.9f * vm::kHeight));
     Check("draw: the laser's dot is drawn where it hits", middle == c.Pack(vm::kDot));
-    Check("draw: the panel is not see-through", (c.At(5, 300) >> 24) > 200);
+    // Not see-through inside its edge (the ink look's edge is soft for its first ~16 px: game/MenuInk.h).
+    Check("draw: the panel is not see-through", (c.At(40, 300) >> 24) > 200);
+    tsv::debugpanel::Canvas old(vm::kWidth, vm::kHeight, false);
+    vm::Draw(&old, m, hands, nullptr, false);
+    Check("draw: the old look's panel is not see-through to its edge", (old.At(5, 300) >> 24) > 200);
     Click(m, vm::Item::Load);
     vm::Draw(&c, m, hands);
     Click(m, vm::Item::Back);

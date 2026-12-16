@@ -35,6 +35,24 @@ bool DevOn();
 // closed, each with a "fortress_react: TEST" line.
 void AskTest(bool won);
 
+// The challenge (ChallengeGame.cpp; docs/CHALLENGE.md "The Oni wave"), the game's thread: a
+// challenge started. If the onryō stands in a fortified place (the Mongols', level 1 or more,
+// within liberation.txt's clear range), its Oni garrison and its leader are called as a boss wave
+// (level x `perLevel` Oni, and the leader with `leader`), made through the one spawn system in the
+// place's own rosters, whatever oni.txt's pacing. Beaten, the place is won through the war table's
+// own path (a camp: the game completes its liberation first). `why` says why not.
+struct OniCall {
+    bool called = false;
+    std::string place;
+    int level = 0;
+    int oni = 0;
+    bool leader = false;
+    std::string why;
+};
+OniCall CallOniWave(int perLevel, bool leader);
+// Any thread: a called wave was beaten since the last ask (once each); `place` its name.
+bool TakeOniWaveBeaten(std::string* place);
+
 // The feature table's row (src/feature/Features.cpp): fortress_react.txt's read (control
 // thread), every image (the game's thread).
 feature::Feature& TableRow();

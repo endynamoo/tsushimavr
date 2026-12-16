@@ -2894,6 +2894,22 @@ brings the old saw back for an A/B. Log: `sunshine: sunshine.txt ON: the world's
   `ClosedForLoad`): no more sun snaps from the held hour to the world's clock and back at each menu
   (16:20-16:23: 12:00 -> 13:30, 13:54, 14:00, 14:05). A cutscene, the title or the prologue still
   give it back. Log: `held back: ... (a load); the sun's override kept at the held hour`.
+- **The weather request is kept through a load or a menu too** (fix/weather-through-menus,
+  2026-12-16, `KeepWeatherThroughGate`). The owner, 12:20 and 13:00 (FG on): "road textures break",
+  "the road and sky change". The 12:48 session's recording (bout359, t = 290 s, 12:52:55) shows the
+  path near him glossy and wet, with puddles, under a clear sky, the same in both eyes: in the real
+  images, so not frame generation (the made frames never reach the window). The log before it:
+  `world look: CLOSED (a load)` at 12:48:40, 12:51:14, 12:51:26, 12:51:35, 12:52:50, 12:53:09 (the
+  map and menus: neither play nor the menu camera is a "load"), each followed by `sunshine: weather:
+  our Clear request N taken away: the game's weather picks its own again`, and the request asked
+  again, blended, when play resumed. The game's own weather there was rain (the title's probe:
+  `1 request(s) [prio 1 id 0 Thunder ...]`): every map or menu let it rain for its length, the
+  wetness (the rain's puddles on the paths, `WETNESS_PUDDLE`) built up and dried only slowly after,
+  and the sky changed with it. Now our request stays through a load or a menu, as the sun's
+  override does; a cutscene, the title or the prologue still get the game's own weather. Log: `held
+  back: ... (a load); the sun's override kept at the held hour (no sun snap); our weather request
+  kept (no rain or wet roads from the game's own weather)`, and no `taken away` line at a menu.
+  Mushin's storm still asks for Thunder at priority 100 (its rain and wet roads are its own).
 - Note: sunshine.txt with no `hour` line is still `hour 12` (the default), so "no hour line" never
   meant a moving sun: the log says `the world's clock held at 12:00`. `hour off` lets it move.
 
@@ -3080,8 +3096,8 @@ it differently (one pass has the detailed mesh, the other the proxy or nothing),
 flicker at the boundary. If the order changes from frame to frame, it comes and goes [guess: the
 probe below says whether it happens].
 
-**`lod_at=write`** (native_stereo.txt, live; `lod_at=occlusion` is the default and today's
-behaviour). It applies lod_scale= at the callback's single exit, `+0x808DCC` (`movaps xmm6,
+**`lod_at=write`** (native_stereo.txt, live; the default since 2026-12-16, see "Pop-in at every
+distance"; `lod_at=occlusion` the old behaviour). It applies lod_scale= at the callback's single exit, `+0x808DCC` (`movaps xmm6,
 [rsp+0x30]`, after the three stores and their 0.05 clamps; rbx is the camera, the main camera only).
 From then on every reader in the render sees our value. The occlusion's hook then finds its own
 value and writes nothing. The callback's own `+0x690 = f() * +0x688 * g` still uses the game's
@@ -3213,6 +3229,178 @@ within a second).
    `real_only=1` to game_fg.txt and remove it again. If the flicker is there only without
    `real_only=1`, the made frames cause it. Log: `made pairs shown` vs `held back`.
 
+## Pop-in at every distance, 2026-12-16 (`lod_steady=`, `lod_at=write` the default, both eyes' scales pinned; branch fix/fg-pingpong-all)
+
+The owner, 2026-12-16 08:40 and 08:55 (FG per eye): "pop-in of far (~100 m) buildings and their
+soft shadows, and pop-in at medium (~50 m)", then "also close, at about 10 m, and extremely far, at
+about 500 to 1,000 m".
+
+**What the log shows (08:28-08:32 and 08:37-08:40, lod 4).** The game's own LOD scale moves while
+pairs run: `B12-F 10 s: ... +0x688 1.055 -> 4.219` at 08:38:03, `1.572 -> 6.289` at 08:38:13, then
+`1.582`; 08:29-08:30: 1.055, 1.115, 1.079, 1.580, 1.566. The foliage probe in between reads LOD
+scales 4.22, 4.27, 4.30, 5.60, 6.32, 6.16, 5.42: a blend, not a step. That value is the FOV term
+(0.469 in the headset) times the world volumes' LOD_ADJUST (2.25 in the open, 3.37 here; FoliageLayers.h),
+blended as Jin walks. Every LOD distance (meshes, proxies, the far proxies and the passes'
+distances) grows and shrinks with it, so while it blends down every band moves in at once by up to
+a third: a switch to lower detail at 10 m and at 1000 m alike, the buildings' shadows switching
+with them [guess: their shadow-casting LOD follows the same scale]. On every range reader the probe counted, the scale was
+ours (`range reads (+0x688) ours 1.3-1.9 million, the game's 0`), and `lod_eye=right` gave both
+renders one occlusion verdict (`left 379 right 379 ..., 0 pair renders without it`).
+
+**Per band, against the three readings asked:**
+
+| Band | (a) a real LOD switch the game makes too | (b) the eyes disagree | (c) our scale applied late |
+|---|---|---|---|
+| ~10 m (props, small meshes; grass morph, flower range) | yes: mesh LODs follow the moving scale; the grass ring and far end too (they read +0x688); the flower range does not (the shader's own distance) | the scale could differ between the left and right render of a tick (each render rewrites it); now pinned. Occlusion: one verdict (`lod_eye=right`) | not seen on the counted readers; `lod_at=write` closes the rest |
+| ~50 m, ~100 m (buildings and their shadows) | yes, the same scale | as above | as above |
+| 500-1000 m (far proxies, distant tiles) | yes, the same scale (the far proxies' range reads are the counted `+0x809FEF/+0x80A02F`) | as above | as above |
+
+FG does not make a pop: each eye's made frame interpolates between that eye's own two real images,
+so a switch between two ticks becomes a one-frame cross-fade (softer, not new). The pops also
+happen while FG is held off (the `far flicker 10 s:` lines alternate "runs per eye" and "held off").
+
+**The fixes (all on by default, live in native_stereo.txt):**
+- **`lod_steady=1`**: while pairs run, the game's own scale is held at the highest it wrote since
+  they began (never above the flat game's 2.25, so the cost stays bounded), and our `lod` multiplies
+  that. The distances only ever move out while playing; a pause, menu or cutscene starts it over.
+  `lod_steady=0` gives the game's moving value. The 10 s line says how many renders were held up.
+- **`lod_at=write`** is now the default: the scale is applied where the game writes it, so every
+  reader in a render sees one value, also any reader before the occlusion. It costs one hook per
+  render that was already installed for the probe. `lod_at=occlusion` is the old way.
+- **Both eyes alike**: the right render of a pair tick gets the scales the left render of the same
+  tick got (`PinToLeft`), so the two eyes choose every LOD the same, with `lod_at` either way.
+
+**Values to try (not changed in the shipped files).** `lod 4` (the owner's file) is 1.9x the flat
+game's distances with the base at 1.055, and with `lod_steady=1` up to 2.8x where the base reached
+1.58. If pops remain at a band after this: `lod 5`, then `lod 6`, watching `second render 10 s:`
+pairs/s (30/s per eye at 08:29-08:30). `far` is the grass's far end only (315 m at 1.5), not the
+buildings: leave it. A pop only when turning the head past a wall or a corner, at any distance, is
+the occlusion's one-tick-old depth (both eyes test the last right render's depth): A/B with
+`occlusion_off=1` (more GPU), which this change does not touch.
+
+**Logs.** At each change: `sync stereo: LOD words: lod_steady=1 (...)` and `sync stereo: far
+flicker words: lod_at=write (...)`. Every 10 s, in `sync stereo: far flicker 10 s:`: `+0x688 a
+(lod_steady=1: scaled from b, the game's own held up in N renders) -> c; right renders given the
+left render's scales P (their own differed in D: the eyes' LOD would have been apart)`.
+`stereo_geometry_selftest` covers the words (lod_at write by default, lod_steady), Steady (taken,
+held up, started over, the 2.25 cap, off), NextScale and AtWrite with it, and PinToLeft.
+
+## One set of radii, 2026-12-16 (the grass's clamp, the ride tune held off, `near 1`, `lod 6`; branch fix/qa-lod-shadows)
+
+The owner, 10:16-10:35 (native stereo, `lod 6` live, lod_steady=1, lod_at=write): pop-in "a bit
+better" but still at ~10 m, 50-100 m and 500+ m; "a sharp transition of sharp shadows right into
+blurry shadows"; "distinct PATCHES of grass are not rendering"; "it's like we have CONFLICTING
+radii on draw distance and details". Evidence: tsushimavr.log 09:53-10:19 (kept as
+tsushimavr.1.log), bout354 parts 2, 4 and 10.
+
+### 1. The missing grass patches: the ride tune drew the grass in [log + static]
+
+- **Not lod 6, not a cap, not occlusion.** lod 4 -> 6 changed no grass distance: `foliage: probe`
+  at 10:15:59 (lod 6) says ring 66.7 m, far end 420 m, as at lod 4 (09:55-10:09). The tile census
+  never found a tile missing (`tiles: 1621 listed, 1216 looked at, 1216 loaded, 0 not loaded`), and
+  no caster or proxy count sat at a ceiling (`ns-right-radius 10 s:` casters 1279-4484 in the last
+  cascade, proxies 300-1206, all moving freely).
+- **What changed at 10:16:13 was the first ride of the session.** `foliage: layer far scale 1.50
+  -> 2.00` and `bushes 1.50 -> 2.25` (the ride tune at 4 m/s), and the ride probe shows the grass
+  going IN: `s 6.329 ... ring 66.7 m, far end 420 m` -> `s 9.493 ... ring 44.4 m, far end 372 m`
+  (10:16:13-10:16:29), and out again when the horse stopped (10:16:42, 10:18:34).
+- **Why [static]:** both grass passes clamp the view's scale to 0..2 (`minps` at `+0x79882C` in the
+  tile pass, `+0x79A09C` in the draw pass, the constant 2.0). Under native stereo `+0x688` is
+  lod x the game's, 4..9, so the grass always sees 2: the bushes layer's share is already gone.
+  FoliageLayers.h then took bushes out of that 2 again (`s * far / bushes`, `s * grass / bushes`).
+  Raising bushes for the ride (1.5 -> 2.25) therefore drew the detailed ring in by 22 m and the far
+  end in by 48 m over 3 s, rows of tiles at once, and back at each change of pace.
+- **The log's "flowers end 16.9 m" was wrong.** `Measure` passed the unclamped s (4.2-9.5) to
+  `AlignFactor`, which refuses s over 4 and returns 1. The draw hook gets the clamped 2, so the
+  flowers really ended at 66.7 m (44.4 m riding).
+
+**Fix (FoliageLayers.h `GrassBase`):** the grass's scale without the bushes' share is
+`min(raw / bushes, 2)`, `raw` the view's unclamped `+0x688`, read in the tile hook through
+`[[r13] + 0x6E8] + 0x688` (the pass's own path, `+0x7987D1`/`+0x7987E5`/`+0x806160`) and in the
+draw hook from the view at `[rbp-0x60]`. When raw does not agree with the clamped register (another
+view, not read) the old rule stays. Under 2 (alternate eyes: s 0.703) nothing changes. Under native
+stereo the words now mean plain distances: **ring = 25 m x grass, flowers end = 50 m x flowers, far
+end = 420 m x far**, whatever bushes is. foliage_layers_selftest covers it (the 10:16 ride: ring and
+far end held; no raw: the old rule; the log's 16.9 m gone).
+
+**The ride tune is held off while the profile is in force** (CameraProbe.cpp, the foliage block).
+Its `bushes x1.5` on top of `lod 6` took every mesh band (and their shadow casters, below) from
+6.3 to 9.5 at each start and back at each stop: the "conflicting radii". Those were also the
+session's dearest windows (10:16:20-10:16:40: 22.0-22.3 pairs/s, the GPU 22.0-23.4 ms an image).
+Log: `foliage: ride: the riding distances held off: native stereo's profile is in force (one set of
+distances, walking or riding)`; the ride probe then says `tune off` in the saddle. Alternate eyes
+keep the tune as before.
+
+### 2. The sharp-to-blurry line: the headset's near cascades [static, as B13-profile]
+
+With `near game` the headset's splits are 4.3 and 14.1 m (`stereo profile: 10 s: near game: ... the
+game's splits 4.3, 14.1, 0.0 m`), then the last cascade runs to the sun's 200 m. The last cascade
+is 14 times the second's size, so at 14 m the shadows go from sharp to blurry in one step, and the
+grass's small casters stop there. The flat game's splits are 9.1 and 30 m (a 6.7x step). No blend
+band between cascades was found: the shadow filter's only distance constants (`+0x643350`, `+0x220`
+scale and `+0x224` offset) fade the last cascade's end, not a split; the game's two other split
+rules (`+0x654160`: x0.64 and x1.97 by a setting) move splits, not a blend. So the line is moved and
+the step made smaller: **`near 1`**, the flat game's 9.1 and 30 m, the splits the game's art and
+stabilisation are made for. The sharpest cascade's texels are about 2x the headset's own (9.1 m
+instead of 4.3 m on the same map). `near 3.75` once made the left eye's soft tree shadows flicker
+(2026-12-14 13:57, before the sun was pinned by `still`); if that comes back, `near game` is the
+way back, and `near 2` (18 m, 60 m) the next step out. Cost not measured yet (the first two
+cascades cover about 4.4x their area; the ride tune's hold-off frees more than that on horseback).
+
+### 3. Do the shadow casters have their own LOD? No [static + log]
+
+The shadow manager's caster test (`+0x641E89`) reads `+0x690` (`+0x806150`: `[view+0x6E8]+0x690`).
+The game makes `+0x690` from `+0x688` in the same callback (`+0x808D88`), and `lod_at=write`
+scales all three alike: `B12-F 10 s: ... +0x688 1.338 -> 8.015, +0x68C 0.469 -> 2.813, +0x690
+1.338 -> 8.015`. So meshes and their sun-shadow casters switch at the same radius. Shadows can still
+end apart from their meshes at the sun's distance (200 m): beyond it the far tile cache (view 3)
+carries the shadows, refreshed tile by tile.
+
+### The radii now (native stereo, the shipped stereo_profile.txt)
+
+`s` below is the main camera's `+0x688`. In the headset the game's own is 0.703 (the quality row
+1.5 x the FOV term 0.469); bushes 1.5 makes it 1.055; flat play is 1.5 (2.25 with bushes 1.5).
+
+| Radius | The game's in the headset | The flat game's | Our factor | Now | Before (10:16, owner's file) |
+|---|---|---|---|---|---|
+| Meshes' LOD switches (and their shadow casters, `+0x690`) | s 0.703 | s 1.5 | bushes 1.5 x lod 6 | s 6.33 (2.8x the flat game's 2.25; held up by lod_steady) | 6.33 walking, 9.5 riding |
+| Grass detailed ring (15 -> 7-point blades, whole tiles) | 8.8 m | 18.8 m | 25 m x grass 2.7 | 67.5 m | 66.7 m walking, 44.4 m riding |
+| Grass morph end | 4.2 m | 12.5 m | aligned to the ring | 67.5 m | as the ring |
+| Flowers (second range) | 1.7-8.5 m | 5-25 m | 50 m x flowers 1.35 | 13.5-67.5 m | 66.7 m (logged as 16.9), 44.4 riding |
+| Grass far end (tiles not drawn) | 148 m | 315 m | 420 m x far 1 | 420 m | 420 m walking, 372 m riding |
+| Sun cascade 1 (sharp) | 4.3 m | 9.1 m | near 1 | 9.1 m | 4.3 m |
+| Sun cascade 2 | 14.1 m | 30 m | near 1 | 30 m | 14.1 m |
+| Sun shadows' end (last cascade) | 200 m | 200 m | shadows 1 | 200 m | 200 m |
+| Past the sun's end | far shadow tile cache | | | as the game | as the game |
+
+The order is details inside their parents: flowers and detailed blades end together (67.5 m)
+inside the grass's far end (420 m); meshes and their casters share one scale; the sharp cascades
+(9.1, 30 m) sit inside the sun's 200 m. The one detail past its shadows is the detailed blades from
+30 to 67.5 m (their tiny shadows are drawn only in the near cascades), as in flat play past 30 m.
+Nothing moves with the horse's pace any more, and nothing but lod_steady's hold moves at all.
+
+**Shipped `stereo_profile.txt`:** `grass 2.7, flowers 1.35, far 1, bushes 1.5, shadows 1, near 1,
+lod 6`. An installed file with the old words (`grass 4, flowers 2, far 1.5`) now gives 100 m,
+100 m and 630 m under native stereo: replace it with the shipped one.
+
+**Cost (the 09:53-10:19 session, GPU-bound, 90 Hz headset loop held by FG at 84-90/s):** lod 4
+on foot 22.1-28.8 pairs/s, the GPU 16.8-23.0 ms an image; lod 6 on foot 23.4-26.0 pairs/s, 18.0-22.0
+ms (10:16:10, 10:18:51); lod 6 riding (s 9.5) 22.0-22.3 pairs/s, 22.0-23.4 ms, the session's top.
+With the ride tune held off, riding costs what walking does. `near 1`: not measured.
+
+### Headset test (5 minutes, sun, open grass with a field of flowers, then on the horse)
+
+1. Deploy; the shipped stereo_profile.txt (`grass 2.7 ... near 1, lod 6`). Log: `stereo profile:
+   IN FORCE ... near cascades x1.00 (sharp to 9.1 m, next to 30 m), lod 6.00`; `stereo profile: 10
+   s: near x1.00: ... -> 9.1, 30.0, 0.0 m`.
+2. Stand still, look at the ground 5-40 m ahead: the sharp-to-blurry line should be ~30 m out,
+   softer. Any periodic shadow flicker? If yes: `near game` (and tell).
+3. Ride at a gallop and stop, several times: no rows of grass going and coming at 40-70 m or far
+   away, no band of meshes popping at each start. Log: `foliage: ride: the riding distances held
+   off`, ride probe `tune off` with `ring 67.5 m, flowers end 67.5 m, far end 420 m` throughout.
+4. Check `sync stereo: B13 10 s: ... pairs/s` and `the GPU took X ms a left image` against 22-29
+   pairs/s and 17-23 ms; `xr refresh: 10 s: the loop ran` 84-90.
+
 ## Sources
 
 - AMD GPUOpen, FidelityFX Super Resolution 3 (upscaling): reactive and transparency-and-composition
@@ -3255,3 +3443,28 @@ tested setup is now what the launcher and the shipped defaults give:
   `fsr per_eye sharpen 0.3` (docs/UPSCALE.md "The launcher's automatic choice"). SMAA stays
   selectable (`vr_aa.txt`, which stays over all). Alternate eyes are unchanged (SMAA,
   `sharpen 0.6`).
+
+## The floor's holes at lod 6 (2026-12-16, the owner's live A/B; `lod_only=`)
+
+The owner, in the headset: whole patches of the ground missing past about 15 m, moving with the
+player, worse on head turns, in both eyes and in the real images (`real_only=1` and `far_hold=0`
+changed nothing; `occlusion_off=1` made it worse). Live, one word at a time (13:33-13:42):
+
+| Setting | Floor | Pop-in |
+|---|---|---|
+| lod 6 (all three scales) | patches missing | good |
+| lod 6 on +0x688 only (`lod_only=688`) | patches missing | worse |
+| lod 6 with grass 1, flowers 1, far 1 | patches missing | - |
+| lod 1 (the game's own) | whole | bad |
+| lod 2 | whole | bad |
+| **lod 4** | **whole** | **acceptable** |
+
+So the mesh-detail scale +0x688 past about x4 drops whole ground patches. Its readers (the
+proxy walk's 1/s, +0x784B00, +0x58C8AE, +0x9DA283, the occlusion job +0x9E6432, and +0x806160's
++0x625154, +0x627860, +0x6289FD, +0x633B30) were not narrowed down further [the A/B only]; the
+leading reading is that the detail asked for at x6 reaches past what the game streams or budgets
+for the ground. The shipped `stereo_profile.txt` is now `grass 1, flowers 1, far 1, bushes 1.5,
+shadows 1, near 1, lod 4`. `lod_only=688+68c+690` (or any of them; `all` by default) in
+native_stereo.txt picks which of the three scales take `lod_scale=`, for the next A/B.
+
+**Update 13:49-13:55:** lod 4 lost the floor again after a while; lod 1 (the game's own scale) stays whole and, in the owner's words, "looks the best". The shipped profile is now lod 1. The over-tuned multipliers (lod 6, grass 2.7, flowers 1.35) were chasing pop-in and broke the ground; the one non-1 value left is bushes 1.5 (LOD_ADJUST).

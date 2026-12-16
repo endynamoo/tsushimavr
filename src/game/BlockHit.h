@@ -8,6 +8,7 @@
 
 #include "game/BladeBlock.h"
 #include "game/DefenseEvents.h"
+#include "game/MagneticBlock.h"
 #include "game/PoleParry.h"
 #include "game/Swing.h"
 #include "render/SparkMath.h"
@@ -31,10 +32,22 @@ void SetOn(bool on);
 bool On();  // it is on, and ready: the game's own block can be left out
 // physical_blocks.txt's words (ParriesOnly.h): parries only (the default), or plain blocks back
 // with the word guard. Under parries only a blade, held guard or forearm held still or slow in
-// an attack's path blocks nothing (the hit lands), and LB goes to the game only for a parry.
-// Any thread.
+// an attack's path blocks nothing (the hit lands), and LB goes to the game only for a parry;
+// with hold_blocks (MagneticBlock.h, the default) a blade the magnet says is in the attack's path
+// blocks, met by the mod, with its chip. Any thread.
 void SetParriesOnly(bool only);
 bool ParriesOnly();
+// physical_blocks.txt's magnet words (MagneticBlock.h): magnet_radius, magnet_strength, push_cm,
+// hold_blocks, chip. Read live; any thread. Logs them when they change.
+void SetMagnet(const magblock::Settings& settings);
+magblock::Settings Magnet();
+// Physical blocks on, and the magnet pulls or pushes the drawn blade (strength or push above 0).
+bool MagnetOn();
+// The pose job: where the magnet pulls the drawn blade in the first hand now (cm, in the world,
+// MagneticBlock.h PullToward), fresh from the camera update. False when it pulls nowhere.
+bool MagnetTarget(float out[3]);
+// The pose job: the pull it shows now (cm), for the contact's log line.
+void NotePulled(float cm);
 
 // The camera update only, which is on the thread of the game's hits. `hilt` and `tip` are the
 // drawn blade's ends in the world (cm), or null. `jin` is 0 when he is not the one to show.
@@ -109,6 +122,12 @@ struct Met {
     // The forearm that met it (hand_to_hand.txt): 0 the left, 1 the right; -1 a blade or a held
     // guard. No blade is pushed back for an arm's guard.
     int arm = -1;
+    uintptr_t owner = 0;  // the attacker (MetBy), 0 when not known
+    // Set by Show (MagneticBlock.h): the push on the drawn hand and blade (cm, 0: Recoil.h's own
+    // plan), the magnet's pull shown at the contact (cm), and whether it makes sparks.
+    float push = 0.0f;
+    float pull = 0.0f;
+    bool sparks = false;
 };
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);
@@ -126,6 +145,21 @@ struct ArmPerfect {
 };
 bool LastArmPerfect(ArmPerfect* out);
 
+// The last PARRY of an attack by a held shield (ShieldGuard.h) that the mod met: swung into it,
+// soft or perfect (a block held still is none; the game's guard, LB with the katana in a hand,
+// plays its own reaction). For the shield's counter (ShieldBash.h, RealHit.cpp ShieldCounter: the
+// attacker recoils). Any thread; false if there was none.
+struct ShieldParry {
+    uint32_t number = 0;          // from 1, a new one for each
+    uintptr_t owner = 0;          // the attacker
+    int arm = -1;                 // the hand that holds the shield: 0 the left, 1 the right
+    blade::Guard guard = blade::Guard::None;
+    unsigned long long tick = 0;  // GetTickCount64
+    float swing = 0.0f;           // the shield's swing into it, cm/s
+    const char* name = "";        // the shield's (a literal)
+};
+bool LastShieldParry(ShieldParry* out);
+
 // Shows something that stopped the blade: sparks (not for the game's own guards, which
 // have theirs), a push (Recoil.h) and a clash in the controllers. `number` is set here.
 void Show(const Met& met);
@@ -138,6 +172,19 @@ bool RecoilOn(float* strength = nullptr, float* settle = nullptr);  // false whe
 // Any thread (the game's damage function): a hit on Jin by `attacker` that the game
 // blocked. For recoil.txt, picked up by the camera update.
 void BlockedOnJin(uintptr_t attacker);
+
+// The attack cooldown after a block (BlockCooldown.h, real_hits.txt block_cooldown). Any thread:
+// a guard of the player's stopped an enemy's attack now: the mod met it (a blade, a held guard,
+// a forearm, a shield: Show with Source::Met), the game's guard landed (Source::GameParry), the
+// game blocked a hit on Jin (HitLog.cpp), or the game's perfect parry opened its slow motion.
+// `what`: a literal, for the log; `attacker` 0 when not known.
+void NoteAttackStopped(const char* what, uintptr_t attacker);
+struct Stopped {
+    uint64_t tick = 0;       // GetTickCount64, 0: none yet
+    const char* what = "";   // a literal
+    uintptr_t attacker = 0;  // 0 when not known
+};
+Stopped LastStopped();
 
 // The camera update only: the blade is meeting this person's attack, or just did, so it
 // does not hit them.

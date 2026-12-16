@@ -914,13 +914,20 @@ void TestRemainingRows() {
                                                       Takeable(47, all) && Takeable(54, all));
 }
 
-// 2026-12-15, the owner (headset): "Shields need to be rotated 90 degrees clockwise when gripped
-// to feel natural in either hand." RollShield: each hand's pose turned round its own forearm.
+// 2026-12-15/16, the owner (headset): "Shields need to be rotated 90 degrees clockwise when
+// gripped", "rotate 90 degrees forwards if I hold it with the controller pointing up", and (L3
+// marks 5 to 8) "how I want it to be when I hold it straight up". HoldShield: the solved hold, its
+// long axis along the controller's handle (the thumb's line), its outer face ahead (the fingers'
+// way), with live trims round it.
 float Dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 void Cross3(const float* a, const float* b, float* o) {
     o[0] = a[1] * b[2] - a[2] * b[1];
     o[1] = a[2] * b[0] - a[0] * b[2];
     o[2] = a[0] * b[1] - a[1] * b[0];
+}
+void Unit3(float* v) {
+    const float n = std::sqrt(Dot3(v, v));
+    for (int k = 0; k < 3; ++k) v[k] /= n;
 }
 // `v` less its part along the unit `f`.
 void Across(const float* v, const float* f, float* o) {
@@ -936,90 +943,255 @@ float TurnAlong(const float* was, const float* now, const float* f) {
     const float n = std::sqrt(Dot3(a, a) * Dot3(b, b));
     return n > 1e-6f ? Dot3(c, f) / n : NAN;
 }
+// An OpenXR grip pose's turn (x, y, z, w) as the hand's fingers' way (-Y) and thumb (-Z), as
+// NativeArms.h TargetFromGrip reads it, in the space the pose is in (Y up).
+void HandFromGrip(const float q[4], float fingers[3], float thumb[3]) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float gy[3] = {2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)};
+    const float gz[3] = {2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)};
+    for (int k = 0; k < 3; ++k) {
+        fingers[k] = -gy[k];
+        thumb[k] = -gz[k];
+    }
+}
+// The shield's frame held by the hand `side` whose fingers and thumb are these (world, Y up).
+bool HeldFrame(const Foreign& f, int side, const float fingers[3], const float thumb[3], float out[16]) {
+    tsv::nativearms::HandTarget t{};
+    for (int k = 0; k < 3; ++k) {
+        t.wrist[k] = 0.0f;
+        t.fingers[k] = fingers[k];
+        t.thumb[k] = thumb[k];
+    }
+    float joint[16];
+    Foreign held = f;
+    ForSide(held, side);
+    return tsv::dualwield::HandJoint(side, t, joint) &&
+           tsv::weapon::FrameFromHand(held.def, side, Grip::Forward, 0.0f, joint, out);
+}
+// Mirrored across the player's own middle (the plane of up and `ahead`, both unit and level).
+void Mirror(const float* v, const float* ahead, float* o) {
+    const float up[3] = {0.0f, 1.0f, 0.0f};
+    float side[3];
+    Cross3(up, ahead, side);
+    const float d = Dot3(v, side);
+    for (int k = 0; k < 3; ++k) o[k] = v[k] - 2.0f * d * side[k];
+}
 
 void TestShieldRoll() {
     using tsv::enemyweapons::ParseSwitch;
-    // The words.
+    // The words: trims round the solved hold, none by default.
     const auto d = ParseSwitch(true, "take");
-    Check("shield roll: 90 by default in both hands", d.shieldRoll == 90.0f && d.shieldRollLeft == 90.0f &&
-                                                          kShieldRoll == 90.0f);
+    Check("shield trims: none by default", d.shieldRoll == 0.0f && d.shieldRollLeft == 0.0f && d.shieldPitch == 0.0f &&
+                                               d.shieldPitchLeft == 0.0f && kShieldRoll == 0.0f && kShieldPitch == 0.0f);
     const auto one = ParseSwitch(true, "take shield_roll 45");
     Check("shield roll: shield_roll sets both", one.shieldRoll == 45.0f && one.shieldRollLeft == 45.0f);
     const auto two = ParseSwitch(true, "shield_roll_left -60 take shield_roll 30");
     Check("shield roll: shield_roll_left the left alone", two.shieldRoll == 30.0f && two.shieldRollLeft == -60.0f);
-    const auto bad = ParseSwitch(true, "take shield_roll 400");
-    Check("shield roll: out of range ignored", bad.shieldRoll == 90.0f && bad.shieldRollLeft == 90.0f);
-    char text[1024];
-    Check("shield roll: described", tsv::enemyweapons::DescribeSwitch(two, text, sizeof(text)) > 0 &&
-                                        std::strstr(text, "shield rolled 30 deg (right) and -60 deg (left)") != nullptr);
+    Check("shield roll: out of range ignored", ParseSwitch(true, "take shield_roll 400").shieldRoll == 0.0f);
+    const auto p1 = ParseSwitch(true, "take shield_pitch -45");
+    Check("shield pitch: shield_pitch sets both", p1.shieldPitch == -45.0f && p1.shieldPitchLeft == -45.0f);
+    const auto p2 = ParseSwitch(true, "shield_pitch_left 0 take shield_pitch 60");
+    Check("shield pitch: shield_pitch_left the left alone", p2.shieldPitch == 60.0f && p2.shieldPitchLeft == 0.0f);
+    Check("shield pitch: out of range ignored", ParseSwitch(true, "take shield_pitch -200").shieldPitch == 0.0f);
+    char text[1536];
+    Check("shield trims: described", tsv::enemyweapons::DescribeSwitch(two, text, sizeof(text)) > 0 &&
+                                         std::strstr(text, "solved hold") != nullptr &&
+                                         std::strstr(text, "trimmed 30 deg (right) and -60 deg (left)") != nullptr);
 
-    // The forearm in each hand's grip frame.
+    // Each hand's axes in its grip frame.
     for (int side = 0; side < 2; ++side) {
-        float f[3];
-        Check("shield roll: each forearm known, unit", ForearmInGrip(side, f) && Near(Dot3(f, f), 1.0f, 1e-4f));
+        float f[3], t[3], a[3];
+        Check("shield hold: the hand's axes known, unit",
+              ForearmInGrip(side, f) && ThumbInGrip(side, t) && TipAxisInGrip(side, a) && Near(Dot3(f, f), 1.0f, 1e-4f) &&
+                  Near(Dot3(t, t), 1.0f, 1e-4f) && Near(Dot3(f, t), 0.0f, 1e-4f) && Near(Dot3(a, f), 0.0f, 1e-4f) &&
+                  Near(Dot3(a, t), 0.0f, 1e-4f));
     }
 
     // Not a shield: nothing.
     Foreign sword = Make(8, -22.0f, 85.0f);
     const Foreign swordWas = sword;
-    RollShield(sword, 90.0f, 90.0f);
+    HoldShield(sword, 90.0f, 90.0f, 90.0f, 90.0f);
     ForSide(sword, 0);
-    Check("shield roll: a sword is not rolled",
+    Check("shield hold: a sword is not touched",
           !sword.rolled && std::memcmp(sword.def.grips[0].pose, swordWas.def.grips[0].pose, sizeof(float) * 16) == 0);
 
+    // A raised fist with the controller upright (the thumb up, the fingers level ahead), either
+    // hand, facing four ways: the long axis stands up (along the controller's handle), the outer
+    // face looks ahead, the inner side (the handle's) toward the player, the handle in the fist.
     for (const int type : {17, 18, 56}) {
-        const Foreign made = Make(type, type == 18 ? -41.0f : -31.0f, type == 18 ? 42.0f : 31.0f);
+        const Foreign made = Make(type, type == 18 ? -41.0f : type == 56 ? -17.0f : -31.0f,
+                                  type == 18 ? 42.0f : type == 56 ? 17.0f : 31.0f);
         Foreign f = made;
-        RollShield(f, kShieldRoll, kShieldRoll);
-        Check("shield roll: a shield is rolled", made.ok && f.rolled && f.rollDeg[0] == 90.0f && f.rollDeg[1] == 90.0f);
+        HoldShield(f, kShieldRoll, kShieldRoll, kShieldPitch, kShieldPitch);
+        Check("shield hold: a shield is held per hand", made.ok && f.rolled);
         for (int side = 0; side < 2; ++side) {
-            float arm[3];
-            ForearmInGrip(side, arm);
-            const float* was = made.def.grips[0].pose;
-            const float* now = f.sidePose[side];
-            Check("shield roll: its handle stays in the hand",
-                  was[12] == now[12] && was[13] == now[13] && was[14] == now[14]);
-            Check("shield roll: still a frame", tsv::nativesword::Rigid(now));
-            Check("shield roll: its long axis keeps its part along the forearm",
-                  Near(Dot3(was + 8, arm), Dot3(now + 8, arm), 1e-4f));
-            Check("shield roll: 90 degrees CLOCKWISE down the forearm (long axis and face)",
-                  Near(TurnAlong(was + 8, now + 8, arm), 1.0f, 1e-3f) && Near(TurnAlong(was + 4, now + 4, arm), 1.0f, 1e-3f));
-            // The def as held in that hand: its pose, and the frame from the hand.
-            Foreign held = f;
-            ForSide(held, side);
-            Check("shield roll: ForSide gives that hand's pose",
-                  std::memcmp(held.def.grips[0].pose, now, sizeof(float) * 16) == 0);
-            float plain[16], rolled[16];
-            const float hand[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-            Check("shield roll: framed from the hand",
-                  tsv::weapon::FrameFromHand(made.def, side, Grip::Forward, 0.0f, hand, plain) &&
-                      tsv::weapon::FrameFromHand(held.def, side, Grip::Forward, 0.0f, hand, rolled));
-            // In the hand joint's space the forearm is its -X (the right) or +X (the left).
-            const float jointArm[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};
-            Check("shield roll: clockwise down the forearm, as the hand holds it",
-                  Near(TurnAlong(plain + 8, rolled + 8, jointArm), 1.0f, 1e-3f) &&
-                      Near(TurnAlong(plain + 4, rolled + 4, jointArm), 1.0f, 1e-3f));
-            Check("shield roll: the handle where the hand holds it",
-                  Near(plain[12], rolled[12], 1e-4f) && Near(plain[13], rolled[13], 1e-4f) &&
-                      Near(plain[14], rolled[14], 1e-4f));
-            if (type == 17) {
-                char line[512];
-                Check("shield roll: described", DescribeShieldHold(f, side, line, sizeof(line)) > 0 &&
-                                                    std::strstr(line, "rolled 90 deg clockwise") != nullptr);
+            Check("shield hold: its handle stays in the hand", f.sidePose[side][12] == made.def.grips[0].pose[12] &&
+                                                                   f.sidePose[side][13] == made.def.grips[0].pose[13] &&
+                                                                   f.sidePose[side][14] == made.def.grips[0].pose[14]);
+            Check("shield hold: still a frame", tsv::nativesword::Rigid(f.sidePose[side]));
+            for (const float yaw : {0.0f, 90.0f, 200.0f, -45.0f}) {
+                const float r = yaw * 0.0174532925f;
+                const float ahead[3] = {std::sin(r), 0.0f, -std::cos(r)}, up[3] = {0.0f, 1.0f, 0.0f};
+                float frame[16];
+                Check("shield hold: framed from a raised fist", HeldFrame(f, side, ahead, up, frame));
+                const float outer[3] = {-frame[4], -frame[5], -frame[6]};
+                Check("shield hold: its long axis along the controller's handle (upright)",
+                      Near(std::fabs(Dot3(frame + 8, up)), 1.0f, 1e-3f));
+                Check("shield hold: its outer face ahead, its handle's side toward the player",
+                      Dot3(outer, ahead) > 0.999f);
+                Check("shield hold: its width across", Near(Dot3(frame, ahead), 0.0f, 1e-3f) &&
+                                                           Near(Dot3(frame, up), 0.0f, 1e-3f));
+            }
+        }
+        // Mirrored by the hands: the right hand's hold is the left's seen in a mirror (the long
+        // axis and the outer face; the width turns over so the frame stays right-handed).
+        {
+            const float ahead[3] = {0.0f, 0.0f, -1.0f};
+            float fl[3] = {0.3f, 0.4f, -0.8f}, tl[3];
+            Unit3(fl);
+            const float lean[3] = {0.8f, 0.6f, 0.0f};  // a thumb leant out, across the fingers
+            Across(lean, fl, tl);
+            Unit3(tl);
+            float fr[3], tr[3], left[16], right[16], zm[3], om[3];
+            Mirror(fl, ahead, fr);
+            Mirror(tl, ahead, tr);
+            Check("shield hold: framed in both hands", HeldFrame(f, 0, fl, tl, left) && HeldFrame(f, 1, fr, tr, right));
+            Mirror(left + 8, ahead, zm);
+            const float outerL[3] = {-left[4], -left[5], -left[6]};
+            Mirror(outerL, ahead, om);
+            Check("shield hold: the right hand's the left's in a mirror",
+                  Dot3(zm, right + 8) > 0.999f && -Dot3(om, right + 4) > 0.999f);
+            Check("shield hold: the long axis along the thumb's line, the face along the fingers, any wrist",
+                  Near(std::fabs(Dot3(left + 8, tl)), 1.0f, 1e-3f) && Dot3(outerL, fl) > 0.999f &&
+                      Near(std::fabs(Dot3(right + 8, tr)), 1.0f, 1e-3f) && -Dot3(right + 4, fr) > 0.999f);
+        }
+        // The owner's own marks (bout 348, the left controller's grip pose): mark 6 (08:33:57, the
+        // tall shield) and mark 7 (08:34:46, the round one), the controller "straight up". Each in
+        // the left hand, and mirrored into the right.
+        const float marks[2][4] = {{0.074f, 0.649f, -0.748f, 0.121f}, {0.319f, 0.544f, -0.735f, 0.249f}};
+        for (const auto& q : marks) {
+            float fl[3], tl[3];
+            HandFromGrip(q, fl, tl);
+            float ahead[3] = {fl[0], 0.0f, fl[2]};
+            Unit3(ahead);
+            float fr[3], tr[3];
+            Mirror(fl, ahead, fr);
+            Mirror(tl, ahead, tr);
+            const float up[3] = {0.0f, 1.0f, 0.0f};
+            for (int side = 0; side < 2; ++side) {
+                float frame[16];
+                const bool ok = HeldFrame(f, side, side == 0 ? fl : fr, side == 0 ? tl : tr, frame);
+                const float outer[3] = {-frame[4], -frame[5], -frame[6]};
+                Check("shield hold: the marks: its long axis stands up", ok && std::fabs(Dot3(frame + 8, up)) > 0.95f);
+                Check("shield hold: the marks: its outer face ahead", ok && Dot3(outer, ahead) > 0.95f);
+            }
+        }
+        // The trims: shield_roll turns it clockwise round the fingers' way; shield_pitch 90 tips
+        // it forward (the strapped hold for a forearm raised upright: the long axis along the
+        // fingers' way, the outer face away from the thumb).
+        Foreign trimmed = made;
+        HoldShield(trimmed, 90.0f, 90.0f, 0.0f, 0.0f);
+        Foreign pitched = made;
+        HoldShield(pitched, 0.0f, 0.0f, 90.0f, 90.0f);
+        for (int side = 0; side < 2; ++side) {
+            float fg[3], tg[3];
+            ForearmInGrip(side, fg);
+            ThumbInGrip(side, tg);
+            Check("shield roll: 90 degrees clockwise round the fingers' way",
+                  Near(TurnAlong(f.sidePose[side] + 8, trimmed.sidePose[side] + 8, fg), 1.0f, 1e-3f));
+            const float* p = pitched.sidePose[side];
+            Check("shield pitch: 90 forward: the long axis along the fingers' way, the face away from the thumb",
+                  Near(std::fabs(Dot3(p + 8, fg)), 1.0f, 1e-3f) && Near(Dot3(p + 4, tg), 1.0f, 1e-3f));
+            Check("shield trims: the handle stays in the hand", trimmed.sidePose[side][14] == made.def.grips[0].pose[14] &&
+                                                                    pitched.sidePose[side][14] == made.def.grips[0].pose[14]);
+            if (type == 18) {
+                char line[600];
+                Check("shield hold: described", DescribeShieldHold(f, side, line, sizeof(line)) > 0 &&
+                                                    std::strstr(line, "solved hold") != nullptr);
                 std::printf("%s\n", line);
             }
         }
-        // shield_roll 0: as before in both hands.
-        Foreign zero = made;
-        RollShield(zero, 0.0f, 0.0f);
-        Check("shield roll: 0 is the old hold",
-              std::memcmp(zero.sidePose[0], made.def.grips[0].pose, sizeof(float) * 16) == 0 &&
-                  std::memcmp(zero.sidePose[1], made.def.grips[0].pose, sizeof(float) * 16) == 0);
     }
 }
 
+// 2026-12-16, headset QA: "L hand round needs a symmetrical flip. R hand round needs to keep its
+// position and rotate around the model's center 90 degrees either way so the sword cutout works
+// correctly." The round shield is spun round its own face (shield_spin, clockwise as the player
+// sees it); the left hand's default mirrors the right's.
+void TestShieldSpin() {
+    using tsv::enemyweapons::ParseSwitch;
+    using tsv::enemyweapons::MirroredSpin;
+    const auto d = ParseSwitch(true, "take");
+    Check("shield spin: 90 in the right hand, its mirror (90) in the left",
+          d.shieldSpin == 90.0f && d.shieldSpinLeft == 90.0f && kShieldSpin == 90.0f);
+    Check("shield spin: the left follows the right's mirror", ParseSwitch(true, "take shield_spin -90").shieldSpinLeft == -90.0f &&
+                                                                  ParseSwitch(true, "take shield_spin 0").shieldSpinLeft == 180.0f &&
+                                                                  ParseSwitch(true, "take shield_spin 30").shieldSpinLeft == 150.0f);
+    const auto own = ParseSwitch(true, "shield_spin_left 10 take shield_spin 30");
+    Check("shield spin: shield_spin_left the left alone", own.shieldSpin == 30.0f && own.shieldSpinLeft == 10.0f);
+    Check("shield spin: out of range ignored", ParseSwitch(true, "take shield_spin 999").shieldSpin == 90.0f);
+    Check("shield spin: the mirror wraps", MirroredSpin(-170.0f) == -10.0f && MirroredSpin(-180.0f) == 0.0f &&
+                                               MirroredSpin(180.0f) == 0.0f);
+    char text[1536];
+    Check("shield spin: described", tsv::enemyweapons::DescribeSwitch(d, text, sizeof(text)) > 0 &&
+                                        std::strstr(text, "round shield spun 90 deg (right) and 90 deg (left)") != nullptr);
+
+    const float up[3] = {0.0f, 1.0f, 0.0f}, ahead[3] = {0.0f, 0.0f, -1.0f};
+    // Only the round shield spins: the tall shield and the buckler are as they were.
+    for (const int type : {18, 56}) {
+        const Foreign made = Make(type, type == 18 ? -41.0f : -17.0f, type == 18 ? 42.0f : 17.0f);
+        Foreign plain = made, spun = made;
+        HoldShield(plain, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        HoldShield(spun, kShieldRoll, kShieldRoll, kShieldPitch, kShieldPitch, kShieldSpin, MirroredSpin(kShieldSpin));
+        Check("shield spin: the tall shield and the buckler are not spun",
+              spun.spinDeg[0] == 0.0f && spun.spinDeg[1] == 0.0f &&
+                  std::memcmp(plain.sidePose, spun.sidePose, sizeof(plain.sidePose)) == 0);
+    }
+    const Foreign round = Make(17, -34.0f, 34.0f);
+    Foreign none = round, held = round;
+    HoldShield(none, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    HoldShield(held, kShieldRoll, kShieldRoll, kShieldPitch, kShieldPitch, kShieldSpin, MirroredSpin(kShieldSpin));
+    Check("shield spin: the round shield spun in both hands", held.spinDeg[0] == 90.0f && held.spinDeg[1] == 90.0f);
+    for (int side = 0; side < 2; ++side) {
+        float was[16], now[16];
+        Check("shield spin: framed from a raised fist",
+              HeldFrame(none, side, ahead, up, was) && HeldFrame(held, side, ahead, up, now));
+        const float cutWas[3] = {-was[0], -was[1], -was[2]}, cutNow[3] = {-now[0], -now[1], -now[2]};
+        float left[3];
+        Cross3(up, ahead, left);  // the player's left
+        Check("shield spin: unspun, the cutout (its -X) at the player's left in either hand",
+              Dot3(cutWas, left) > 0.999f);
+        Check("shield spin: 90 clockwise puts it at the top, either hand", Dot3(cutNow, up) > 0.999f);
+        Check("shield spin: clockwise as the player sees it from behind",
+              Near(TurnAlong(cutWas, cutNow, ahead), 1.0f, 1e-3f));
+        Check("shield spin: its face still ahead, its centre where it was",
+              -Dot3(now + 4, ahead) > 0.999f && Near(now[12], was[12], 1e-4f) && Near(now[13], was[13], 1e-4f) &&
+                  Near(now[14], was[14], 1e-4f));
+    }
+    // Any right-hand spin with the left's default: the left's cutout is the mirror of the right's,
+    // for any wrist.
+    float fl[3] = {0.3f, 0.4f, -0.8f}, tl[3];
+    Unit3(fl);
+    const float lean[3] = {0.8f, 0.6f, 0.0f};
+    Across(lean, fl, tl);
+    Unit3(tl);
+    float fr[3], tr[3];
+    Mirror(fl, ahead, fr);
+    Mirror(tl, ahead, tr);
+    for (const float spin : {90.0f, -90.0f, 30.0f, 0.0f, 175.0f}) {
+        Foreign f = round;
+        HoldShield(f, 0.0f, 0.0f, 0.0f, 0.0f, spin, MirroredSpin(spin));
+        float l[16], r[16];
+        Check("shield spin: framed in both hands", HeldFrame(f, 0, fl, tl, l) && HeldFrame(f, 1, fr, tr, r));
+        const float cutL[3] = {-l[0], -l[1], -l[2]}, cutR[3] = {-r[0], -r[1], -r[2]};
+        float mirrored[3];
+        Mirror(cutR, ahead, mirrored);
+        Check("shield spin: the left's cutout the mirror of the right's", Dot3(mirrored, cutL) > 0.999f);
+    }
+}
 
 int main() {
+    TestShieldSpin();
     TestShieldRoll();
     TestRemainingRows();
     TestTraitsAndGrip();

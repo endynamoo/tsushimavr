@@ -307,6 +307,61 @@ void TestSwitches() {
 
 }  // namespace
 
+// A tall image (an eye's 2688 x 2880 under resolution.txt `eye`, the owner's Quest 3): its shape
+// kept (never squashed or cropped), held to max_height degrees tall, and its uv still the image's.
+void TestPortrait() {
+    // The defaults keep the VR UI window brief's 60 to 80 degrees across for it: not narrowed.
+    const ScreenSettings d = Valid(ScreenSettings{});
+    const float aspect = ImageAspect(2688, 2880);
+    Near("portrait: the image's shape", aspect, 2880.0f / 2688.0f);
+    const Size dz = ScreenSize(d, aspect);
+    Check("portrait, defaults: not narrowed", !dz.capped);
+    Near("portrait, defaults: its shape kept", dz.height / dz.width, aspect, 1.0e-4f);
+    Check("portrait, defaults: 60 to 80 deg across", AcrossDegrees(d, dz, true) >= 60.0f &&
+                                                         AcrossDegrees(d, dz, true) <= 80.0f);
+    // max_height 54 (floating_screen.txt): held to 54 degrees tall.
+    const ScreenSettings s = Parse("max_height = 54");
+    const Size z = ScreenSize(s, aspect);
+    Check("portrait: made narrower", z.capped && z.width < s.width);
+    Near("portrait: its shape kept (not squashed)", z.height / z.width, aspect, 1.0e-4f);
+    Near("portrait: max_height tall", TallDegrees(s, z), s.maxHeight, 0.05f);
+    Near("portrait: 2.10 m wide", z.width, 2.092f, 0.01f);
+    Check("portrait: its bottom no lower than 40 deg", TallDegrees(s, z) * 0.5f + s.drop <= 40.0f);
+    Check("portrait: still sharp (px/deg over a Quest 3's ~25)",
+          2688.0f / AcrossDegrees(s, z, true) > 40.0f);
+    // A 16:9 image is untouched.
+    const Size wide = ScreenSize(s, 9.0f / 16.0f);
+    Check("16:9: untouched", !wide.capped);
+    Near("16:9: the width", wide.width, s.width);
+    // The placed layers agree with the size.
+    Screen screen;
+    const float head[3] = {0.0f, 1.6f, 0.0f};
+    screen.Update(s, true, head, 0.0f, 0.011f);
+    const Curved c = PlaceCurved(s, screen, aspect);
+    Near("portrait curved: the arc is the size's width", c.radius * c.centralAngle, z.width, 1.0e-3f);
+    Near("portrait curved: its shape", c.aspectRatio, 2688.0f / 2880.0f, 1.0e-4f);
+    const Flat f = PlaceFlat(s, screen, aspect);
+    Near("portrait flat: width", f.width, z.width);
+    Near("portrait flat: height", f.height, z.height);
+    // Not flipped: up on the screen is the image's top (v 0), right is u 1.
+    float u = 0, v = 0;
+    const float upish[3] = {0.0f, 0.3f, -1.0f};
+    Check("portrait curved uv: up hits", CurvedUv(c, upish, &u, &v));
+    Check("portrait curved uv: up is the image's top half", v < 0.5f);
+    const float rightish[3] = {0.3f, 0.0f, -1.0f};
+    Check("portrait curved uv: right hits", CurvedUv(c, rightish, &u, &v));
+    Check("portrait curved uv: right is the image's right half", u > 0.5f);
+    // max_height from the file, clamped.
+    Near("parse: max_height", Parse("max_height = 40").maxHeight, 40.0f);
+    Near("parse: max_height clamped", Parse("max_height = 5").maxHeight, 20.0f);
+    Near("parse: max_height NAN", Parse("max_height = nan").maxHeight, ScreenSettings{}.maxHeight);
+    // With a big max_height the old size comes back.
+    ScreenSettings old = s;
+    old.maxHeight = 120.0f;
+    Near("max_height 120: the width as before", ScreenSize(old, aspect).width, s.width);
+    Near("parse: max_height default", Parse("").maxHeight, 90.0f);
+}
+
 int main() {
     TestParse();
     TestDefaults();
@@ -317,6 +372,7 @@ int main() {
     TestFlat();
     TestCurved();
     TestSwitches();
+    TestPortrait();
     std::printf("floating_ui_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }

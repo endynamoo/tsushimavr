@@ -17,6 +17,7 @@
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuPanel.h"
 #include "game/VrMainMenuPanel.h"
+#include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/VrUiFile.h"
 
@@ -69,10 +70,30 @@ std::atomic<bool> g_menuScreen{false};
 std::atomic<uint64_t> g_shownPage{0};  // NameKey of the added page shown, 0 none (PageShown)
 std::atomic<uint64_t> g_shownPageTick{0};  // when the XR thread last said it (a stale one is none)
 constexpr uint64_t kShownPageFreshMs = 250;
+// KeepPlayView's pages (g_mutex): name and the near stop asked while it is shown.
+struct Keep {
+    std::string name;
+    float scale = 0.0f;
+};
+std::vector<Keep> g_keeps;
+// The near stop kept for the rest of this opening once a KeepPlayView page was shown (g_mutex):
+// leaving that page back to the menu's own never drops the slot to 0 on the way out (09:28:13:
+// Back put 0.01 -> 0.00, the camera stopped under the panel), and the close lets go from it.
+float g_keepThisOpening = 0.0f;
+std::atomic<float> g_stickX{0.0f}, g_stickY{0.0f};  // Stick: the last XR frame's, while shown
 PageAsk g_ask;              // OpenPage's (g_mutex)
 std::string g_askWhy;       // g_mutex
 uint64_t g_contentAt = 0;   // when the shown page's content was last asked (g_mutex)
+std::string g_gridSaid;     // the last rows' layout logged (page, rows, how), g_mutex
 thread_local Ask t_ask = Ask::Open;
+thread_local bool t_inRow = false;      // inside a RowFn (Confirm is heard only there)
+thread_local std::string t_confirm;     // Confirm's text, taken after the RowFn returns
+dp::Canvas g_toastArt;                  // the confirmation's picture (g_mutex)
+uint64_t g_tickAt = 0;                  // the confirmation's light tick, due then (0 none; g_mutex)
+int g_tickHand = 1;
+constexpr uint64_t kTickAfterMs = 110;  // after the click's own pulse (30 ms), felt as a second tick
+constexpr float kTickStrength = 0.22f;
+constexpr uint64_t kTickNs = 12000000;
 
 // A page's name as one number (FNV-1a 64), never 0.
 uint64_t NameKey(const std::string& name) {
@@ -182,14 +203,15 @@ void OpenLocked(const XrIn& in, const char* by = "the menu button") {
     g_machine.Open(names);
     g_open = true;
     g_placed = false;
+    g_keepThisOpening = 0.0f;
     g_glide.Stop();
     g_dirty = true;
     g_dotKey[0] = g_dotKey[1] = -1;
     const bool pause = g_settings.pause && !in.cutscene;
     SetPause(pause);
-    Log("vr menu (in game): SHOWN by %s: the panel 1.2 m ahead; %s; the lasers click with "
+    Log("vr menu (in game): SHOWN by %s: the panel %.1f m ahead; %s; the lasers click with "
         "the triggers, the sticks move the highlight, A clicks, B goes back, the menu button closes it",
-        by, pause                 ? "the game's time stopped (menu_button.txt pause)"
+        by, static_cast<double>(vm::kDistance), pause                 ? "the game's time stopped (menu_button.txt pause)"
         : in.cutscene         ? "the game's time runs (a cutscene: only its controls are held)"
                               : "the game's time runs (menu_button.txt pause off: only its controls are held)");
 }
@@ -199,6 +221,7 @@ void CloseLocked(const char* why) {
     if (!g_open) return;
     g_open = false;
     g_letGo.Arm();
+    g_keepThisOpening = 0.0f;
     SetPause(false);
     Log("vr menu (in game): closed (%s); the game's controls come back once everything is let go", why);
 }
@@ -228,6 +251,7 @@ void Setup(const std::wstring& dir) {
     g_setUp = true;
     g_dir = dir;
     debugpanel::wideglyphs::Install();  // the pages' letters past ASCII (kanji, the o of onryo)
+    debugpanel::wideglyphs::WarmBannerLetters();  // the ink look's letters, drawn ahead
     bool there = false;
     const std::string text = ReadAll(dir + kSwitchFile, &there);
     g_settings = SettingsFromText(text);
@@ -235,10 +259,10 @@ void Setup(const std::wstring& dir) {
     g_settingsRead = GetTickCount64();
     // The read-only Equipment page only as a place holder: the VR inventory's own page, when it
     // was added first, stays (it was replaced by this one before 2026-12-15).
-    if (HasLocked("Equipment")) {
+    if (HasLocked(kPageEquipment)) {
         Log("vr menu (in game): the Equipment page is the VR inventory's (kept; the read-only one not put over it)");
     } else {
-        AddLocked("Equipment", EquipmentContent, nullptr);
+        AddLocked(kPageEquipment, EquipmentContent, nullptr);
     }
     Log("vr menu (in game): menu_button.txt %s: the menu button %s; pause %s; game menu screen %s",
         there ? "read" : "not there", g_settings.mode == ButtonMode::Game ? "is the game's START (game)"
@@ -251,33 +275,44 @@ Settings Current() {
     return g_settings;
 }
 
-void AddPage(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs, int at) {
-    if (name.empty() || !content) return;
+void AddPage(const std::string& asked, PageFn content, RowFn row, uint64_t refreshMs, int at) {
+    if (asked.empty() || !content) return;
+    const std::string name = PageNameNow(asked);  // an old name (before the one-word rule): the new
     std::lock_guard lock(g_mutex);
     AddLocked(name, content, row, refreshMs, at);
     int place = 0;
     for (size_t i = 0; i < g_pages.size(); ++i) {
         if (g_pages[i].name == name) place = static_cast<int>(i);
     }
-    Log("vr menu (in game): page \"%s\" added%s, place %d of the first page's column", name.c_str(),
-        refreshMs ? " (its numbers asked again while shown)" : "", place + 1);
+    Log("vr menu (in game): page \"%s\" added%s, place %d of the first page's column%s%s%s", name.c_str(),
+        refreshMs ? " (its numbers asked again while shown)" : "", place + 1, name != asked ? " (asked as \"" : "",
+        name != asked ? asked.c_str() : "", name != asked ? "\", its old name)" : "");
+    if (!OneWord(name)) {
+        Log("vr menu (in game): page \"%s\" BREAKS the one-word rule (InGameMenu.h OneWord): its button shows it "
+            "anyway; give it one word",
+            name.c_str());
+    }
 }
 
 bool HasPage(const std::string& name) {
     std::lock_guard lock(g_mutex);
-    return HasLocked(name);
+    return HasLocked(PageNameNow(name));
 }
 
 void OpenPage(const std::string& name, const char* why) {
     if (name.empty()) return;
     std::lock_guard lock(g_mutex);
-    g_ask.Ask(name, GetTickCount64());
+    g_ask.Ask(PageNameNow(name), GetTickCount64());
     g_askWhy = why && *why ? why : "?";
     Log("vr menu (in game): page \"%s\" asked for (%s)%s", name.c_str(), g_askWhy.c_str(),
         g_open ? "" : ": the panel opens on it once no game menu screen is up");
 }
 
 Ask CurrentAsk() { return t_ask; }
+
+void Confirm(const std::string& text) {
+    if (t_inRow) t_confirm = text;
+}
 
 void Close(const char* why) {
     std::lock_guard lock(g_mutex);
@@ -288,12 +323,40 @@ void Close(const char* why) {
 
 bool Shown() { return g_shown.load(std::memory_order_relaxed); }
 
+void KeepPlayView(const std::string& asked, float timeScale) {
+    if (asked.empty()) return;
+    const std::string name = PageNameNow(asked);  // an old name (before the one-word rule): the new
+    std::lock_guard lock(g_mutex);
+    for (Keep& k : g_keeps) {
+        if (k.name != name) continue;
+        if (k.scale != timeScale) {
+            Log("vr menu (in game): page \"%s\" %s", name.c_str(),
+                timeScale > 0.0f ? "keeps the play view while shown (the pause a near stop, not 0)"
+                                 : "stops the game's time while shown, as the others");
+        }
+        k.scale = timeScale;
+        return;
+    }
+    g_keeps.push_back(Keep{name, timeScale});
+    if (timeScale > 0.0f) {
+        Log("vr menu (in game): page \"%s\" keeps the play view while shown (the pause x%.3f, not 0)",
+            name.c_str(), timeScale);
+    }
+}
+
+bool Stick(float* x, float* y) {
+    if (!g_shown.load(std::memory_order_relaxed)) return false;
+    if (x) *x = g_stickX.load(std::memory_order_relaxed);
+    if (y) *y = g_stickY.load(std::memory_order_relaxed);
+    return true;
+}
+
 bool PageShown(const std::string& name) {
     // The XR thread's word, if it still speaks: a stopped XR loop never leaves a page "shown".
     const uint64_t shown = g_shownPage.load(std::memory_order_relaxed);
     const uint64_t tick = g_shownPageTick.load(std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
-    return shown != 0 && now >= tick && now - tick <= kShownPageFreshMs && shown == NameKey(name);
+    return shown != 0 && now >= tick && now - tick <= kShownPageFreshMs && shown == NameKey(PageNameNow(name));
 }
 
 bool GameMenuScreen() { return g_menuScreen.load(std::memory_order_relaxed); }
@@ -425,6 +488,7 @@ XrOut XrUpdate(const XrIn& in) {
                 }
                 if (o.clicked != Item::None) {
                     const int hand = o.clickHand == 0 || o.clickHand == 1 ? o.clickHand : 1;
+                    g_tickHand = hand;
                     out.pulse[hand] = o.refused ? 0.3f : 0.6f;
                     out.pulseNs[hand] = o.refused ? 15000000 : 30000000;
                     Log("vr menu (in game): %s clicked with %s%s", ItemName(o.clicked), HandName(o.clickHand),
@@ -454,6 +518,15 @@ XrOut XrUpdate(const XrIn& in) {
                 }
             }
         }
+        // The confirmation: its tick when due, its picture down when its time is over.
+        if (g_tickAt && now >= g_tickAt) {
+            g_tickAt = 0;
+            if (g_open && out.pulse[g_tickHand] <= 0.0f) {
+                out.pulse[g_tickHand] = kTickStrength;
+                out.pulseNs[g_tickHand] = kTickNs;
+            }
+        }
+        if (g_open && g_machine.ExpireToast(now)) g_dirty = true;
         if (g_open && askPage >= 0 && action == Action::None) {
             action = Action::OpenPage;
             page = askPage;
@@ -486,8 +559,9 @@ XrOut XrUpdate(const XrIn& in) {
                 "it, its screen on the floating screen)");
             break;
         case Action::Map:
-            input::PressBack(input::PressWho::InGameMenu);
-            Log("vr menu (in game): Map: BACK sent once (the pad's touch pad: the game's map)");
+            // Not BACK: that is the game's Focus, the focused hearing (MapScroll.h "The game's map").
+            xr::AskGameMap("the VR menu's Map row");
+            Log("vr menu (in game): Map: the game's map asked (START, then LB to the game menu's Map tab)");
             break;
         case Action::Quit: {
             HWND window = GameWindow();
@@ -495,7 +569,7 @@ XrOut XrUpdate(const XrIn& in) {
             Log("vr menu (in game): Quit game: %s", sent ? "WM_CLOSE sent to the game's window"
                                                         : "the game's window was NOT found");
             std::lock_guard lock(g_mutex);
-            if (!sent) g_machine.SetStatus("The game's window was not found: quit from the Game menu.");
+            if (!sent) g_machine.SetStatus("The game's window was not found: quit from the game's own menu (Game).");
             g_dirty = true;
             break;
         }
@@ -503,8 +577,14 @@ XrOut XrUpdate(const XrIn& in) {
         case Action::Row: {
             std::string status;
             bool ok = true;
+            std::string confirm;
             if (action == Action::Row) {
+                t_inRow = true;
+                t_confirm.clear();
                 ok = row && row(rowId, &status);
+                t_inRow = false;
+                confirm.swap(t_confirm);
+                if (!ok) confirm.clear();
                 Log("vr menu (in game): row \"%s\" of page %d: %s%s%s", rowId.c_str(), page, ok ? "done" : "nothing",
                     status.empty() ? "" : ": ", status.c_str());
                 if (!ok) {
@@ -519,6 +599,29 @@ XrOut XrUpdate(const XrIn& in) {
             if (g_open && g_machine.page() == Page::Added && g_machine.added() == page) {
                 g_machine.SetContent(c);
                 if (!status.empty()) g_machine.SetStatus(status);
+                if (!confirm.empty()) {
+                    const uint64_t at = GetTickCount64();
+                    g_machine.SetToast(confirm, at + kToastMs);
+                    ToastArt(&g_toastArt, confirm, g_bgra);
+                    g_tickAt = at + kTickAfterMs;
+                    Log("vr menu (in game): confirmed: \"%s\" (shown %.1f s at the panel's foot in the banners' look, "
+                        "a light tick in %s)",
+                        confirm.c_str(), static_cast<double>(kToastMs) / 1000.0,
+                        g_tickHand == 0 ? "the left hand" : "the right hand");
+                }
+                // How the rows are laid out, once per change (a tight or two-column grid, or rows cut).
+                if (!c.side && !c.rows.empty()) {
+                    const RowGrid grid = RowsLayout(c.lines.size(), c.rows.size());
+                    const char* how = grid.columns > 1 ? "tight, in two columns" : grid.Tight() ? "tight" : "full size";
+                    const std::string key = std::to_string(page) + "/" + std::to_string(c.lines.size()) + "/" +
+                                            std::to_string(c.rows.size()) + "/" + how;
+                    if (key != g_gridSaid) {
+                        g_gridSaid = key;
+                        Log("vr menu (in game): page %d's rows: %zu of %zu shown, %s, under %zu line(s)%s", page,
+                            grid.shown, c.rows.size(), how, c.lines.size(),
+                            grid.shown < c.rows.size() ? " (the rest NOT shown: too many for the panel)" : "");
+                    }
+                }
                 g_dirty = true;
             }
             break;
@@ -533,9 +636,21 @@ XrOut XrUpdate(const XrIn& in) {
             if (g_bgra != in.bgra || g_canvas.width != kWidth) {
                 g_bgra = in.bgra;
                 g_canvas = dp::Canvas(kWidth, kHeight, g_bgra);
+                if (!g_machine.toast().empty()) ToastArt(&g_toastArt, g_machine.toast(), g_bgra);
                 g_dirty = true;
             }
-            if (g_dirty && g_placed) Draw(&g_canvas, g_machine, g_hands, g_paused);
+            if (g_dirty && g_placed) {
+                // vr_ui.txt `style ink` (the default): the ink look (game/MenuInk.h), its picture kept
+                // per state, only the lasers' dots drawn when nothing else changed; else as before.
+                static menuink::Painter painter;
+                static int lastInk = -1;
+                const bool ink = menuink::InkMenus(vrui::Current(g_dir));
+                if (static_cast<int>(ink) != lastInk) {
+                    lastInk = ink;
+                    Log("vr menu (in game): drawn in the %s look (vr_ui.txt style)", ink ? "ink" : "old panel");
+                }
+                Draw(&g_canvas, g_machine, g_hands, g_paused, &g_toastArt, &painter, ink);
+            }
         }
         out.shown = g_open;
         if (!g_open) {
@@ -549,6 +664,19 @@ XrOut XrUpdate(const XrIn& in) {
                               : 0,
                           std::memory_order_relaxed);
         g_shownPageTick.store(GetTickCount64(), std::memory_order_relaxed);
+        g_stickX.store(g_open ? in.stickX : 0.0f, std::memory_order_relaxed);
+        g_stickY.store(g_open ? in.stickY : 0.0f, std::memory_order_relaxed);
+        // KeepPlayView: the shown page's near stop while the pause is on (0 otherwise), each frame,
+        // so the slot follows a page change, a close and a camera that already stopped.
+        float keep = 0.0f;
+        if (g_open && g_paused && shownPage >= 0 && shownPage < static_cast<int>(g_openPages.size())) {
+            const std::string& name = g_openPages[static_cast<size_t>(shownPage)].name;
+            for (const Keep& k : g_keeps) {
+                if (k.name == name) keep = k.scale;
+            }
+        }
+        keep = KeepFor(g_open && g_paused, keep, &g_keepThisOpening);
+        clockslot::WantMenuPauseScale(keep);  // logs each change ("focus: the VR menu's pause at x...")
     }
     return out;
 }

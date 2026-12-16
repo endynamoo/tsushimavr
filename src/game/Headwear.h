@@ -475,7 +475,8 @@ inline bool Skip(const Config& c, const Draw& d) {
 //   neck_limit <deg>  how far the head may turn from the game's own head (5 to 90; default 60)
 //   bodies, body_margin, body_hide, body_push_most, body_pair_push  other people's bodies against the view
 //                 (BodyView.h, 2026-12-10), each with its value; read there, skipped here
-//   move_follow, move_follow_turn, move_follow_fade, move_follow_head  the view follows his turn in the game's
+//   move_follow, move_follow_turn, move_follow_fade, move_follow_head, move_follow_back, move_back_cm, move_up_cm,
+//                 move_tilt_deg  the view follows his turn in the game's
 //                 kill moves (MoveFollow.h, 2026-12-15), each with its value; read there, skipped here
 inline constexpr float kDefaultRadiusCm = 52.0f;  // was 45; owner 2026-12-09: the crest showed at some angles, +15%
 inline constexpr float kDefaultNeckLimitDeg = 60.0f;
@@ -537,7 +538,8 @@ inline HeadView ParseHeadView(const std::string& text) {
                    w == "body_push_most" || w == "body_pair_push") {
             ++i;  // other people's bodies against the view (BodyView.h Parse): its own words
         } else if (w == "move_follow" || w == "move_follow_turn" || w == "move_follow_fade" ||
-                   w == "move_follow_head") {
+                   w == "move_follow_head" || w == "move_follow_back" || w == "move_back_cm" ||
+                   w == "move_up_cm" || w == "move_tilt_deg") {
             ++i;  // the view follows his turn in a kill move (MoveFollow.h Parse): its own words
         } else if (w == "radius" && i + 1 < words.size()) {
             char* end = nullptr;

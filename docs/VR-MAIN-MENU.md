@@ -222,7 +222,7 @@ launcher Play ──> headset: THE REALM (was: black) ──┬── Auto load 
     with a 0.3 s fade, so a seated player can always find it.
 - **Layout:**
   - **left column:** Continue (big, with the newest save's name and date), Load, New game,
-    Start fresh*, Practice yard*;
+    Start fresh*, Practice yard* (since 2026-12-16 one word each: New, Fresh, Training; 4.7);
   - **right:** Settings, Quit;
   - **bottom left:** the **[x] Auto load** box with its line "Skip this menu next time: load
     the newest save straight away. Press B while it loads to come back here."
@@ -434,7 +434,7 @@ wire it into our VR menu so it opens how we want."
 - **The button's routing** (`src/game/InGameMenu.h` `Router`, run in HeadTracking.cpp
   `PollActions`): the left menu button (`/user/hand/left/input/menu/click`, which was the pad's
   START) now opens the mod's panel and **never sends START**. A second press, or B on the first
-  page, closes it. When a game menu screen is up (one the Game menu row opened, the map, the
+  page, closes it. When a game menu screen is up (one the Game row opened, the map, the
   title) the press is the game's START, held as long as the button is, so START still closes the
   game's own menus. With the VR main menu in the boot's realm, or the controls guide open, the
   button does nothing.
@@ -443,7 +443,7 @@ wire it into our VR menu so it opens how we want."
   second looked away. The HUD gives way to it.
 - **The pages** (`InGameMenu.h` `Machine`, `InGameMenuPanel.h`):
   - **Resume**;
-  - **Game menu:** closes ours and sends START once (`input::PressStart`): the game's own pause
+  - **Game** (was Game menu): closes ours and sends START once (`input::PressStart`): the game's own pause
     menu, the way to skills, gear, the map's options and the game's settings until ours replace
     them;
   - **Map:** sends the pad's BACK (the touch pad) once (`input::PressBack`, new);
@@ -453,9 +453,9 @@ wire it into our VR menu so it opens how we want."
     - **Equipment**, a placeholder (`InGameMenuEquipment.h`): the mod's gear from
       `tsushimavr_gear.json` (Gear.h), Jin's own katana and tanto, the satchel's count. Read
       only. The equipment work replaces it with `AddPage("Equipment", ...)`.
-    - **Settings** (HeadTracking.cpp): the controls guide, and show or hide the debug panel. The
-      rest is in the launcher and the game's Options.
-  - **Quit game** with a confirm (`WM_CLOSE` to the game's window, as the main menu's Quit).
+    - **Settings** (HeadTracking.cpp): Controls (the controls guide), Debug (show or hide the
+      debug panel) and Tips (the first-run card). The rest is in the launcher and the game's Options.
+  - **Quit** (was Quit game) with a confirm, Yes or No (`WM_CLOSE` to the game's window, as the main menu's Quit).
     **Quit to title is left out:** no native path is known (MAIN-MENU.md: Exit to Title Screen
     is only the scripts' pause-menu row).
 - **The pause:** while the panel is up the game's time stops the way its own pause does: a clock
@@ -482,8 +482,50 @@ wire it into our VR menu so it opens how we want."
   Shipped as `vr`, `pause on`, `screen on` (`ShippedDefaults.h`); re-read every second, so a
   change takes effect live. If the panel's swapchain cannot be made, the button goes back to START for that start.
 - **Tests:** `in_game_menu_selftest` (the switch, the routing, the let-go, the game menu watch,
-  the pages, the Equipment page, the picture).
+  the pages, the Equipment page, the picture, the one-word rule).
 - **Log:** `vr menu (in game): ...` for every press, opening, page, click and close.
+
+### 4.7 One word per button (the owner, 2026-12-16)
+
+**Rule: every button the mod's menus offer is one word** (the in-game VR menu's pages and their
+rows, the VR main menu, the controls guide's tabs). The owner: "Instead of saying 'Make your
+samurai', it should say 'Samurai'. That way it fits cleanly with the rest of the options in the
+menu. We should make a rule that it's only one word per button that we're offering."
+
+- **What counts as the word** (`InGameMenu.h` `ButtonWord`, `OneWord`): a value after it is not a
+  word: a setting's `: value` ("Hair: 3", "Sort: newest", "Next: 3 Parry"), a count ("Worn (3)",
+  "Next (1 of 2)", "Tales (2 open)", "Inspect 2", "Inventory 3/24") and a "(new)" mark. A button not
+  ready yet is its word greyed, never "Jutsu (soon)". Rows that name the player's own things (a
+  save, a tale, a jutsu, a worn piece, a loadout class) keep those names. Page titles are not
+  buttons ("War table", "Training yard", "Quit game" stay as headings).
+- **The pages' names** are one table, `InGameMenu.h` `kPageNames` (Inventory, War, Equipment,
+  Samurai, Settings, Jutsu, Training). The old names still find their page (`kOldPageNames`,
+  `PageNameNow`: AddPage, HasPage, OpenPage and PageShown map War table, Training yard, Make your
+  samurai and Jutsu loadout to the new ones).
+- **Checked:** `in_game_menu_selftest` walks the page names, the first page's and the quit's
+  buttons, the VR main menu's (lit and greyed), the Equipment and Inventory pages' rows in every
+  view, and every literal page name and row label in `src/game` and `src/xr` (AddPage, OpenPage,
+  `kPage... =`, `rows.push_back({id, "..."`, `Row(&p, id, "..."`, `.label = "..."`), so a button
+  added later follows it too. `war_table_selftest` and `jutsu_loadout_selftest` walk their pages'
+  rows. At run time AddPage logs a page name that breaks it (`BREAKS the one-word rule`).
+
+| Where | Before | After |
+|---|---|---|
+| First page | Game menu, Quit game | Game, Quit |
+| First page's pages | War table, Make your samurai, Training yard | War, Samurai, Training |
+| Quit's confirm | Yes, quit | Yes |
+| VR main menu | New game, Start fresh, Training yard (needs a save) | New, Fresh, Training (greyed without a save) |
+| VR main menu, New's confirm | Yes, new game | Yes |
+| Equipment | Gadgets & ammo, The game's gear, Jutsu (soon) | Gadgets, Gear, Jutsu (greyed) |
+| Equipment, a piece | Wear it, To the inventory, Drop it | Equip, Unequip (greyed with a line when the satchel is full), Drop |
+| Inventory | Gadgets & ammo (n), Unequip (to the satchel), Unequip (satchel full), Drop it | Gadgets (n), Unequip, Unequip greyed (with a line), Drop |
+| War | Mark a zone here, Back to the map, Test: nearest place level +1, Test: nearest place won | Mark, Back, Fortify, Win |
+| Jutsu | Take off, Slots full, All jutsu | Unequip, Equip (greyed, "every slot is full"), Back |
+| Samurai | Game's own look | Reset |
+| Training | Start the yard here, Leave the yard, Reset dummies, Sparring partner, Next lesson: n | Start, Leave, Reset, Sparring, Next: n |
+| Settings | Controls guide, Debug panel: show or hide, First steps card | Controls, Debug, Tips |
+| The first-run card | Got it | Done |
+| Controls guide (tabs, strip) | On foot, Bow, gadgets, Don't show again | Movement, Gear, Understood |
 
 ## 5. The beta plan (Fri 2026-12-18)
 

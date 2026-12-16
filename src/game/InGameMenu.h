@@ -7,10 +7,10 @@
 //
 // In play, the left controller's menu button opens the mod's own panel (the VR main menu's
 // panel and lasers, with an in-game page set) and never sends START to the game. Pressing it
-// again, or B on the first page, closes it. Its pages: Resume; Game menu (the game's own pause
+// again, or B on the first page, closes it. Its pages: Resume; Game (the game's own pause
 // menu, by one START: the way to skills, the map's options and the game's settings until ours
-// replace them); Map (the game's map button, the pad's touch pad); the pages the mod's parts
-// add (AddPage: Equipment, Settings); Quit game (with a confirm).
+// replace them); Map (the game's map: the game menu's Map tab, MapScroll.h MapOpener); the pages the mod's parts
+// add (AddPage: Equipment, Settings); Quit (with a confirm).
 //
 // menu_button.txt: `vr` (the default, also with no file) or `game` (the old way: the button is
 // the game's START); `pause on|off` (on with no line): the game's time stopped while the panel
@@ -21,6 +21,8 @@
 // The pure part, tested offline by in_game_menu_selftest: the switch, the button's routing,
 // the let-go after closing, and the menu's pages and state machine. No game, Windows or OpenXR
 // code: the game side is InGameMenuGame.cpp, the picture InGameMenuPanel.h.
+//
+// One word per button: every page name and button the mod's menus offer is one word (OneWord).
 
 #include <cstdint>
 #include <string>
@@ -96,7 +98,7 @@ struct RouteOut {
 
 // Where each press of the menu button goes. `game`: always the game's START. `vr`: a press
 // opens or closes our panel and never reaches the game, but when the game's own menu is up (one
-// the Game menu row opened, the map, the title) the press is the game's, held as long as the
+// the Game row opened, the map, the title) the press is the game's, held as long as the
 // button is: START closes the game's menus.
 class Router {
 public:
@@ -182,6 +184,88 @@ private:
     Buttons held_;
 };
 
+// --- One word per button ------------------------------------------------------------------------
+// The owner, 2026-12-16: "Instead of saying 'Make your samurai', it should say 'Samurai'. That way
+// it fits cleanly with the rest of the options in the menu. We should make a rule that it's only
+// one word per button that we're offering." Every button the mod's menus offer (this menu's first
+// page and the pages' names, the pages' links and actions, the VR main menu's buttons) is ONE
+// word. A value after the word is not a word: a setting's ": value" ("Hair: 3", "Sort: newest"), a
+// count ("Worn (3)", "Next (1 of 2)", "Tales (2 open)", "Inspect 2", "Inventory 3/24") and a
+// "(new)" mark. A button not ready yet is its word greyed, never "Jutsu (soon)". Rows that name
+// the player's own things (a save, a tale, a jutsu, a worn piece, a loadout) show those names.
+// Checked by in_game_menu_selftest (the tables here and in VrMainMenuPanel.h, the pages' rows,
+// and every literal label in src/); AddPage logs a name that breaks it.
+
+namespace detail {
+inline bool Digit(char c) { return c >= '0' && c <= '9'; }
+}  // namespace detail
+
+// A button's word: its label up to the value after it (above), without spaces round it.
+inline std::string ButtonWord(const std::string& label) {
+    size_t end = label.size();
+    const size_t colon = label.find(':');
+    if (colon != std::string::npos) end = colon;
+    for (size_t i = 0; i + 1 < end; ++i) {
+        if (label[i] != ' ') continue;
+        const char next = label[i + 1];
+        // A count: a number, or brackets with one (or "(new)"); a label's start that a count is
+        // added to ("Next (" + ...) ends with its bracket.
+        const bool count = detail::Digit(next) ||
+                           (next == '(' && (i + 2 == label.size() || detail::Digit(label[i + 2]) ||
+                                            label.compare(i + 1, 5, "(new)") == 0));
+        if (count) {
+            end = i;
+            break;
+        }
+    }
+    size_t from = 0;
+    while (from < end && label[from] == ' ') ++from;
+    while (end > from && label[end - 1] == ' ') --end;
+    return label.substr(from, end - from);
+}
+
+// The rule: the button's word is there and is one word (no space in it).
+inline bool OneWord(const std::string& label) {
+    const std::string word = ButtonWord(label);
+    return !word.empty() && word.find(' ') == std::string::npos;
+}
+
+// The pages the mod's parts add (AddPage), by name: the first page's right column, in its order.
+inline constexpr const char* kPageInventory = "Inventory";  // InGameMenuInventory.h
+inline constexpr const char* kPageWar = "War";              // the war table, WarTable.h
+inline constexpr const char* kPageEquipment = "Equipment";  // InGameMenuEquipment.h
+inline constexpr const char* kPageSamurai = "Samurai";      // the samurai creator, SamuraiCreator.h
+inline constexpr const char* kPageSettings = "Settings";    // xr/HeadTracking.cpp
+inline constexpr const char* kPageJutsu = "Jutsu";          // the jutsu loadout, JutsuLoadout.h
+inline constexpr const char* kPageTraining = "Training";    // the training yard, TrainingYard.h
+inline constexpr const char* kPageNames[] = {kPageInventory, kPageWar,   kPageEquipment, kPageSamurai,
+                                             kPageSettings,  kPageJutsu, kPageTraining};
+
+// The Settings page's rows (xr/HeadTracking.cpp; the controls card's are ControlsCard.h's).
+inline constexpr const char* kSettingsControls = "Controls";  // the controls guide (VrMenu.h)
+inline constexpr const char* kSettingsDebug = "Debug";        // the debug panel, shown or hidden
+
+// The pages' names before the rule (2026-12-16), each with its name now: a page asked for by its
+// old name (AddPage, HasPage, OpenPage, PageShown) is the new one, so a link or a part that still
+// says it opens the page.
+struct OldPageName {
+    const char* old;
+    const char* now;
+};
+inline constexpr OldPageName kOldPageNames[] = {
+    {"War table", kPageWar},
+    {"Training yard", kPageTraining},
+    {"Make your samurai", kPageSamurai},
+    {"Jutsu loadout", kPageJutsu},
+};
+
+inline std::string PageNameNow(const std::string& name) {
+    for (const OldPageName& o : kOldPageNames) {
+        if (name == o.old) return o.now;
+    }
+    return name;
+}
+
 // --- The pages the mod's parts add (AddPage) --------------------------------------------------
 
 struct PageRow {
@@ -190,6 +274,11 @@ struct PageRow {
     bool enabled = true;
     bool toggle = false;  // drawn with a box
     bool ticked = false;
+    // The one picked of a list (the war table's tracked tale; the owner, 2026-12-16: "I didn't see a
+    // real good visual feedback that a Tale was selected"): drawn chosen (a filled gold bar at its
+    // left, a brush check in its box, the row a warmer red) with `tag` at its right ("Tracked").
+    bool chosen = false;
+    std::string tag;
 };
 
 // A dot on a page's little map (the war table, WarTable.h): u, v in 0..1 across the map's box
@@ -208,7 +297,7 @@ struct MapDot {
 struct PageContent {
     std::string title;
     std::vector<std::string> lines;  // text above the rows (kMaxLines at most are shown)
-    std::vector<PageRow> rows;       // kMaxRows at most (fewer when there are lines)
+    std::vector<PageRow> rows;       // what fits under the lines (RowsLayout: tight or two columns when many)
     // With dots, a map box at the right (kMapX0..kMapX1, kMapY0..kMapY1) and the lines kept left
     // of it: a page with a map keeps its rows below kMapY1 (enough lines above them).
     std::vector<MapDot> dots;
@@ -229,8 +318,8 @@ inline constexpr int kSideTop = 96, kSideStep = 56, kSideH = 48;
 using vrmainmenu::kHeight;
 using vrmainmenu::kWidth;
 
-// The first page's right column: 7 pages (Inventory first, then War table, Equipment, the samurai
-// creator, Settings, the jutsu loadout and the training yard). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
+// The first page's right column: 7 pages (kPageNames: Inventory first, then War, Equipment,
+// Samurai, Settings, Jutsu and Training). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
 // the seventh still ends above Quit (540).
 inline constexpr int kMaxPages = 7;
 inline constexpr int kRoomyPages = 5;
@@ -282,15 +371,67 @@ inline int RowsTop(size_t lines) {
     return 96 + static_cast<int>(shown) * kLineH + (shown ? 16 : 0);
 }
 
-// How many of `rows` fit under `lines`.
-inline size_t RowsShown(size_t lines, size_t rows) {
-    const int top = RowsTop(lines);
-    size_t fit = 0;
-    while (fit < rows && fit < static_cast<size_t>(kMaxRows) && top + static_cast<int>(fit) * 70 + 60 <= kRowsBottom) {
-        ++fit;
+// Where an added page's rows go under its lines (VR UI swarm, 2026-12-15). Full size first (60 px
+// tall, 70 apart, the whole width); when they do not all fit above kRowsBottom, tight (48 tall, 54
+// apart); still not, tight in two columns (kColumnGap between them). Before, the rows past what fit
+// at full size were never drawn and could not be clicked: the war table's map, whose 9 lines leave
+// room for two rows, lost Tales and Loadouts whenever fortress_react.txt `dev` put its two test rows
+// first (the owner opened it 12 times on 2026-12-15 and clicked only the test row).
+inline constexpr int kRowStep = 70, kRowH = 60;
+inline constexpr int kTightStep = 54, kTightH = 48;
+inline constexpr int kRowsLeft = 40, kRowsRight = 920, kColumnGap = 20;
+
+struct RowGrid {
+    int top = 96;
+    int step = kRowStep;
+    int h = kRowH;
+    int columns = 1;
+    size_t shown = 0;  // the rows drawn and clickable, the first ones
+    bool Tight() const { return h != kRowH; }
+    // Row i's box (i < shown): column by column, top to bottom.
+    void Box(size_t i, int* x0, int* y0, int* x1, int* y1) const {
+        const size_t perColumn = columns > 1 ? (shown + 1) / 2 : shown;
+        const int column = perColumn && i >= perColumn ? 1 : 0;
+        const size_t at = column ? i - perColumn : i;
+        const int width = columns > 1 ? (kRowsRight - kRowsLeft - kColumnGap) / 2 : kRowsRight - kRowsLeft;
+        *x0 = kRowsLeft + column * (width + kColumnGap);
+        *x1 = *x0 + width;
+        *y0 = top + static_cast<int>(at) * step;
+        *y1 = *y0 + h;
     }
+};
+
+// How many rows of `step` and height `h` fit from `top` down to kRowsBottom.
+inline size_t RowsFitting(int top, int step, int h) {
+    size_t fit = 0;
+    while (top + static_cast<int>(fit) * step + h <= kRowsBottom) ++fit;
     return fit;
 }
+
+inline RowGrid RowsLayout(size_t lines, size_t rows) {
+    RowGrid g;
+    g.top = RowsTop(lines);
+    const size_t full = RowsFitting(g.top, kRowStep, kRowH);
+    const size_t fullCap = full < static_cast<size_t>(kMaxRows) ? full : kMaxRows;
+    if (rows <= fullCap) {
+        g.shown = rows;
+        return g;
+    }
+    g.step = kTightStep;
+    g.h = kTightH;
+    const size_t tight = RowsFitting(g.top, kTightStep, kTightH);
+    const size_t tightCap = tight < static_cast<size_t>(kMaxRows) ? tight : kMaxRows;
+    if (rows <= tightCap) {
+        g.shown = rows;
+        return g;
+    }
+    g.columns = 2;
+    g.shown = rows < 2 * tightCap ? rows : 2 * tightCap;
+    return g;
+}
+
+// How many of `rows` fit under `lines`.
+inline size_t RowsShown(size_t lines, size_t rows) { return RowsLayout(lines, rows).shown; }
 
 // --- The state machine ------------------------------------------------------------------------
 
@@ -350,6 +491,7 @@ public:
         hover_[0] = hover_[1] = -1;
         focus_ = FirstLit();
         status_.clear();
+        toast_.clear();
     }
 
     // Opened straight on added page `index` (ingamemenu::OpenPage: the game's Gear tab sent to the
@@ -367,6 +509,19 @@ public:
         if (focus_ >= static_cast<int>(Buttons().size())) focus_ = FirstLit();
     }
     void SetStatus(const std::string& s) { status_ = s; }
+    // A pick confirmed (ingamemenu::Confirm from a row's handler: "Tracking: Town"): shown in the
+    // banners' ink look at the panel's foot until `untilMs`, in place of the status line.
+    void SetToast(const std::string& text, uint64_t untilMs) {
+        toast_ = text;
+        toastUntil_ = untilMs;
+    }
+    // The toast's time over at `nowMs`: taken down. True when that changed the picture.
+    bool ExpireToast(uint64_t nowMs) {
+        if (toast_.empty() || nowMs < toastUntil_) return false;
+        toast_.clear();
+        return true;
+    }
+    const std::string& toast() const { return toast_; }
 
     std::vector<Button> Buttons() const {
         std::vector<Button> out;
@@ -394,11 +549,11 @@ public:
                     out.push_back({Item::Back, -1, 40, 540, 320, 600, true});
                     break;
                 }
-                const int top = RowsTop(content_.lines.size());
-                const size_t rows = RowsShown(content_.lines.size(), content_.rows.size());
-                for (size_t i = 0; i < rows; ++i) {
-                    const int y = top + static_cast<int>(i) * 70;
-                    out.push_back({Item::Row, static_cast<int>(i), 40, y, 920, y + 60, content_.rows[i].enabled});
+                const RowGrid grid = RowsLayout(content_.lines.size(), content_.rows.size());
+                for (size_t i = 0; i < grid.shown; ++i) {
+                    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+                    grid.Box(i, &x0, &y0, &x1, &y1);
+                    out.push_back({Item::Row, static_cast<int>(i), x0, y0, x1, y1, content_.rows[i].enabled});
                 }
                 out.push_back({Item::Back, -1, 40, 540, 320, 600, true});
                 break;
@@ -528,6 +683,7 @@ private:
         hover_[0] = hover_[1] = -1;
         focus_ = FirstLit();
         status_.clear();
+        toast_.clear();
     }
 
     void Press(const Button& b, Output* out) {
@@ -578,6 +734,8 @@ private:
     int hover_[2] = {-1, -1};
     int focus_ = -1;
     std::string status_;
+    std::string toast_;
+    uint64_t toastUntil_ = 0;
 };
 
 // --- A page asked for from outside (ingamemenu::OpenPage) ------------------------------------
@@ -662,5 +820,21 @@ private:
     uint64_t since_ = 0;
     uint64_t goneSince_ = 0;
 };
+
+// --- KeepPlayView (InGameMenuGame.h): the menu's pause while a page looks at the world ----------
+// `paused`: the panel is up with the menu's pause on; `pageKeep`: the shown page's near stop (0
+// none); `kept`: the most kept this opening (the caller's, reset at each open and close). Once a
+// page kept the play view, the rest of the opening keeps it too: leaving the page never drops the
+// game's time to 0 under the panel (its camera would stop there and the close would let go from
+// a stopped game), and the close lets go from the near stop. Returns the near stop to ask (0: a
+// full stop, or no pause).
+inline float KeepFor(bool paused, float pageKeep, float* kept) {
+    if (!paused) {
+        *kept = 0.0f;
+        return 0.0f;
+    }
+    if (pageKeep > *kept) *kept = pageKeep;
+    return *kept;
+}
 
 }  // namespace tsv::ingamemenu

@@ -6,7 +6,7 @@ yet.** The physical table in the hub (objects you touch) is still the goal
 
 ## What it is
 
-- **A "War table" page** in the in-game VR menu (the menu button; `InGameMenu.h` AddPage), with two
+- **A "War" page** (titled War table; one word a button since 2026-12-16) in the in-game VR menu (the menu button; `InGameMenu.h` AddPage), with two
   views:
   - **Map:** freed / occupied / raided / lost counts, the upgrades, the class worn, the places under
     raid (with the minutes since the raid began: 0.2c does not expose a raid's own clock yet), lost
@@ -14,9 +14,9 @@ yet.** The physical table in the hub (objects you touch) is still the goal
     state (red occupied, orange clearing, green freed, yellow raided, purple lost; settlements big),
     **north up, east right**, with an **N** over the box, **you** as a white ring with a short line
     where your head looks, and a legend as the last line (`N up  big=town  white=you  green=free
-    red=held`). Rows: **Loadouts**, **Mark a zone here** (zones.txt).
+    red=held`). Rows: **Loadouts**, **Mark** (a zone here, zones.txt).
   - **Loadouts:** Samurai, Hunter, Ronin, Assassin (locked ones greyed, with what unlocks them; the
-    worn one ticked; picking it again takes it off) and **Back to the map**.
+    worn one ticked; picking it again takes it off) and **Back** (to the map).
   - Laser + trigger, or the stick + A, as the rest of the menu; B goes back to the first page.
 - **Upgrades** from what is held now (`WarUpgrades.h`): a village held (freed, or raided and not lost
   yet) is a point, a fortress two, at most 12. Each point: 3% less damage taken, 4% more maximum

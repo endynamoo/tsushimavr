@@ -606,6 +606,13 @@ void TestMasks() {
                                                   !HideUnder(0, GroupHash("mongols_heavy_oni_hair")));
     Check("masks: another mask's hair goes under", HideUnder(1, GroupHash("mongols_ranged_oni_mask_01_hair")));
     Check("masks: a body part stays", !HideUnder(1, GroupHash("mongols_body_torso")) && !HideUnder(1, 12345));
+    // The decapitation's log names the mask that flies with a head (fix/decap-masked-heads).
+    Check("masks: a mask group named by its hash",
+          MaskGroupName(0xB664888F370610FEull) != nullptr &&
+              std::strcmp(MaskGroupName(0xB664888F370610FEull), "mongols_melee_oni_mask_02_mask") == 0 &&
+              std::strcmp(MaskGroupName(GroupHash("mongols_heavy_oni_hair")), "mongols_heavy_oni_hair") == 0);
+    Check("masks: other groups not named", MaskGroupName(GroupHash("mongols_06_head")) == nullptr &&
+                                               MaskGroupName(0) == nullptr);
 }
 
 // The Legends Oni's abilities (OniAbilities.h, 2026-12-15).

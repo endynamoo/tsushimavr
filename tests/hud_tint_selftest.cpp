@@ -454,10 +454,21 @@ void TestShader() {
               text.find("maskAlpha = lerp(maskAlpha, nLeast, nWeight);") != std::string::npos);
     Check("shader: no branches", text.find("if (") == std::string::npos);
     const std::string layer = ReadAll(std::string(TSUSHIMAVR_SOURCE_DIR) + "/src/xr/HudLayer.cpp");
-    Check("pipeline: 20 numbers for b0", layer.find("Num32BitValues = 20;") != std::string::npos);
-    Check("pipeline: every draw gives 20", layer.find("SetGraphicsRoot32BitConstants(1, 12") == std::string::npos &&
+    // 36 since the single quad's source rectangle and composite (src, compose, cutAt, cutAdd); 40
+    // since game_hud.txt health (health: xr/HudHealth.h); 52 since game_hud.txt top_band_down and
+    // top_right_in (moveOut, moveA, moveB: xr/HudMoves.h).
+    Check("pipeline: 52 numbers for b0", layer.find("constexpr UINT kConstants = 52;") != std::string::npos &&
+                                             layer.find("Num32BitValues = kConstants;") != std::string::npos &&
+                                             text.find("float4 health;") != std::string::npos &&
+                                             text.find("float4 moveB;") != std::string::npos);
+    Check("pipeline: every draw gives 52", layer.find("SetGraphicsRoot32BitConstants(1, 12") == std::string::npos &&
                                                layer.find("SetGraphicsRoot32BitConstants(1, 16") == std::string::npos &&
-                                               layer.find("SetGraphicsRoot32BitConstants(1, 20") != std::string::npos);
+                                               layer.find("SetGraphicsRoot32BitConstants(1, 20") == std::string::npos &&
+                                               layer.find("SetGraphicsRoot32BitConstants(1, kConstants") != std::string::npos);
+    Check("pipeline: no 20-number arrays left", layer.find("[20]") == std::string::npos);
+    Check("shader: the src rectangle and composite in b0",
+          text.find("float4 src;") != std::string::npos && text.find("float4 compose;") != std::string::npos &&
+              text.find("float2 uv = src.xy + float2(input.uv.x, rows) * (src.zw - src.xy);") != std::string::npos);
     Check("pipeline: no 16-number arrays left", layer.find("[16]") == std::string::npos);
     Check("pipeline: the fit on the quads with the pair",
           layer.find("haveBeforeUi && neutralUi ? 1.0f : 0.0f") != std::string::npos);

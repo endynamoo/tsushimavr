@@ -1,5 +1,10 @@
 # XeSS and DLSS per eye: research (2026-12-14)
 
+> **Built 2026-12-16** (branch feat/xess-dlss-per-eye): XeSS per eye, DLSS per eye on Streamline
+> viewport 1, the DLSS-G hold-off in VR, and the launcher choosing by card. What was built and its
+> logs: docs/UPSCALE.md "XeSS and DLSS per eye". Not built: the NGX fallback (section 3), PCL
+> marker filtering (only if a tester's log shows Streamline complaining).
+
 The owner, 2026-12-14: "Research how we can get XeSS and DLSS working for other systems as well."
 Later the same day: "We can test with a swapper though, right, and that should at least make the
 software correct?"

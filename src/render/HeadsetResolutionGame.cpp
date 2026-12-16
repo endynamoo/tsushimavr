@@ -16,6 +16,7 @@
 #include "game/StereoHistory.h"
 #include "game/SyncStereo.h"
 #include "render/HeadsetResolution.h"
+#include "xr/HudLayout.h"
 
 namespace tsv::headsetres {
 namespace {
@@ -413,6 +414,22 @@ void SetEyeFov(const float left[4], const float right[4]) {
     Log("resolution: the eyes cover tan %.3f across and %.3f up and down (shape %.3f); the "
         "eye's own density %.0f x %.0f pixels a tangent",
         need.tanH, need.tanV, need.tanH / need.tanV, eye.DensityX(), eye.DensityY());
+    // The single flat HUD quad's research (docs/VR-UI-SINGLE-QUAD.md): the eye's degrees and
+    // pixels a degree in its middle, and the widest flat quad that keeps its corners 35 deg in.
+    {
+        const float d = 180.0f / 3.14159265f;
+        const float ppd = eye.DensityX() / d;
+        const float w169 = hud::FlatWidthForCorner(35.0f, 9.0f / 16.0f);
+        const float eyeAspect = static_cast<float>(eye.height) / static_cast<float>(eye.width);
+        const float wEye = hud::FlatWidthForCorner(35.0f, eyeAspect);
+        Log("hud fit: the left eye L %.1f R %.1f U %.1f D %.1f deg, %.1f eye pixels a degree in the middle; one flat "
+            "quad within 35 deg corners: 16:9 %.1f deg wide (text of 22 px of 1440 at %.2f deg, 18 px at %.2f), "
+            "the eye's shape %.1f deg wide; 0.6 deg for 22 px text needs %.1f deg",
+            std::atan(eye.tanLeft < 0 ? -eye.tanLeft : eye.tanLeft) * d, std::atan(eye.tanRight) * d,
+            std::atan(eye.tanUp) * d, std::atan(eye.tanDown < 0 ? -eye.tanDown : eye.tanDown) * d, ppd, w169,
+            hud::FlatFeatureDeg(22.0f / 2560.0f, w169), hud::FlatFeatureDeg(18.0f / 2560.0f, w169), wEye,
+            hud::FlatWidthForFeature(22.0f / 2560.0f, 0.6f));
+    }
     // What each word would give from the game's present size, for the docs' table.
     const Size game = g_asked.Valid() ? g_asked : (g_gameResolution.Valid() ? g_gameResolution : Size{2560, 1440});
     LogCoverage(g_given.Valid() ? "the game's own size was" : "the game's", game.width, game.height, eye, need);

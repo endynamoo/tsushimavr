@@ -14,6 +14,9 @@ namespace tsv::knockdown {
 const char* RequestThrow(uintptr_t person, const float velocity[4]);
 // The same for a Stumble along `way` (unit, KnockDown.h StumbleWay).
 const char* RequestStumble(uintptr_t person, const float way[4]);
+// The same Stumble on Jin himself (the lock break's stagger out of a kill move, LockBreak.h): the
+// game's own reaction to a hit. A fault turns only this off until the game restarts.
+const char* RequestHeroStumble(uintptr_t jin, const float way[4]);
 
 // The game thread, at the start of the game's damage function (+0x694180(target, hit), from
 // HitLog's hook). Read-only: logs the stun kind the game gave a person (`stun:` lines), so a

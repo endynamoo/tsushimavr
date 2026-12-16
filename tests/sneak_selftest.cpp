@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "game/Sneak.h"
 
@@ -208,7 +209,101 @@ void TestBodyRatio() {
 }
 
 
+// Sneaking in VR (2026-12-16): posture, gait, cover, the tell and the assassination from cover.
+void TestRebuild() {
+    const Settings d = Parse("");
+    Check("rebuild: defaults", d.noticeCreep == 0.4f && d.noticeSprint == 1.0f &&
+                                   d.noticeDuck == 0.7f && d.duckShare == 0.4f &&
+                                   d.noticeCover == 0.5f && d.tell && d.tellAt == 0.25f &&
+                                   d.coverAssassinate && d.behindReach == 10.0f);
+    Check("gait: bands", GaitOf(0.0f) == Gait::Creep && GaitOf(149.0f) == Gait::Creep &&
+                             GaitOf(150.0f) == Gait::Walk && GaitOf(329.0f) == Gait::Walk &&
+                             GaitOf(330.0f) == Gait::Run && GaitOf(499.0f) == Gait::Run &&
+                             GaitOf(500.0f) == Gait::Sprint && GaitOf(NAN) == Gait::Unknown &&
+                             GaitOf(-1.0f) == Gait::Unknown);
+    const auto scale = [&](bool crouched, float speed, bool cover = false, float duck = NAN) {
+        Posture p;
+        p.crouched = crouched;
+        p.speed = speed;
+        p.cover = cover;
+        p.duck = duck;
+        return NoticeScaleFor(d, p).scale;
+    };
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+    // Standing: a creep is quiet, a walk the standing rate, a run and a sprint loud.
+    Check("scale: standing creep 0.4", near(scale(false, 100.0f), 0.4f));
+    Check("scale: standing walk 0.5", near(scale(false, 250.0f), 0.5f));
+    Check("scale: standing run 0.8", near(scale(false, 425.0f), 0.8f));
+    Check("scale: standing sprint 1 (the game's)", near(scale(false, 600.0f), 1.0f));
+    Check("scale: speed not known is the standing walk", near(scale(false, NAN), 0.5f));
+    // Crouched: a creep or a walk is the crouch's, a crouch-run as standing, a sprint loud.
+    Check("scale: crouched still 0.3", near(scale(true, 0.0f), 0.3f));
+    Check("scale: crouched walk 0.3", near(scale(true, 250.0f), 0.3f));
+    Check("scale: crouch-run 0.5", near(scale(true, 380.0f), 0.5f));
+    Check("scale: crouched sprint 1", near(scale(true, 600.0f), 1.0f));
+    // The player's head low: only with the game's crouch, from duck_share.
+    Check("duck: crouched and 45% down: x0.7", near(scale(true, 0.0f, false, 0.45f), 0.21f));
+    Check("duck: crouched and 30% down: nothing more", near(scale(true, 0.0f, false, 0.3f), 0.3f));
+    Check("duck: standing in the game: nothing more", near(scale(false, 100.0f, false, 0.6f), 0.4f));
+    // Cover: the game's hidden stance, x0.5 on whatever else.
+    Check("cover: x0.5 standing creep", near(scale(false, 100.0f, true), 0.2f));
+    Check("cover: crouched and ducked in it", near(scale(true, 0.0f, true, 0.5f), 0.105f));
+    // The product's floor.
+    const Settings low = Parse("notice 0.1\nnotice_duck 0.1\nnotice_cover 0.1");
+    Posture p;
+    p.crouched = true;
+    p.speed = 0.0f;
+    p.cover = true;
+    p.duck = 0.8f;
+    Check("scale: never under 0.05", NoticeScaleFor(low, p).scale == kLeastScale);
+    const Settings one = Parse("notice 1\nnotice_stand 1\nnotice_run 1\nnotice_creep 1\nnotice_sprint 1\n"
+                               "notice_duck 1\nnotice_cover 1");
+    Check("scale: all 1 is the game's own", NoticeScaleFor(one, p).scale == 1.0f);
+    const Settings w = Parse("notice_creep 0\nnotice_sprint 7\nduck_share 2\ntell_at 0\nbehind_reach 99\ntell 0\ncover_assassinate 0");
+    Check("rebuild: clamped", w.noticeCreep == 0.1f && w.noticeSprint == 1.0f && w.duckShare == 0.8f &&
+                                  w.tellAt == 0.05f && w.behindReach == 30.0f && !w.tell &&
+                                  !w.coverAssassinate);
+    // The game's stance, as its stealthy check reads it (+0x8ED760).
+    Check("stance: the set keys", GameStance(0x10AC0Cull, 1, 2) == 3 && GameStance(0xF50C99EF28ull, 1, 3) == 2 &&
+                                      GameStance(kHiddenSetKey, 1, 3) == 1 && GameStance(0x75E153Bull, 1, 3) == 0 &&
+                                      GameStance(0x11ED39ull, 1, 3) == 4);
+    Check("stance: an unknown key reads the field in mode 1", GameStance(0x1234ull, 1, 1) == 1);
+    Check("stance: an unknown key in another mode is standing", GameStance(0x1234ull, 21, 1) == 3);
+    Check("hidden: stance 1 only", HiddenStance(1) && !HiddenStance(2) && !HiddenStance(3) && !HiddenStance(-1));
+    // 2026-12-16: the crouch in tall grass (the set A748B53156AB6F34, stance 2) is cover; the
+    // game's own stealthy check reads its stance from the field (2), as before.
+    Check("grass: the game's stance in it is the crouch's (the field in mode 1)",
+          GameStance(kGrassCrouchKey, 1, 2) == 2);
+    Check("grass: cover in tall grass", InCover(GameStance(kGrassCrouchKey, 1, 2), kGrassCrouchKey));
+    Check("grass: cover in the hidden stance", InCover(1, kHiddenSetKey));
+    Check("grass: no cover in the plain crouch or standing",
+          !InCover(2, 0xF50C99EF28ull) && !InCover(3, 0x10AC0Cull) && !InCover(-1, 0));
+    Check("grass: the crouch's other set is no cover (not known what it is)",
+          !InCover(2, kCrouchOtherKey));
+    Check("grass: named", std::strcmp(CoverName(2, kGrassCrouchKey), "the game's crouch in tall grass") == 0 &&
+                              std::strcmp(CoverName(1, kHiddenSetKey), "the game's hidden stance") == 0);
+    // The tell.
+    Check("tell: the first", TellNow(true, false, 5000, 0));
+    Check("tell: not in a fight", !TellNow(true, true, 5000, 0));
+    Check("tell: tell 0", !TellNow(false, false, 5000, 0));
+    Check("tell: not within the gap", !TellNow(true, false, 5000 + kTellGapMs - 1, 5000));
+    Check("tell: after the gap", TellNow(true, false, 5000 + kTellGapMs, 5000));
+    Check("tell: a clock behind", TellNow(true, false, 100, 5000));
+    // The assassination from cover.
+    Check("armed: the player's own crouch, as before", AssassinArmedBy(true, false, false, false));
+    Check("armed: the game's crouch with cover_assassinate", AssassinArmedBy(false, true, false, true));
+    Check("armed: the hidden stance with cover_assassinate", AssassinArmedBy(false, false, true, true));
+    Check("armed: not without it", !AssassinArmedBy(false, true, true, false));
+    Check("armed: standing, nothing", !AssassinArmedBy(false, false, false, true));
+    Check("behind: straight behind", BehindExtra(0.0f, 10.0f) == 10.0f);
+    Check("behind: at the cone", BehindExtra(kBehindCone, 10.0f) == 10.0f);
+    Check("behind: from the side, none", BehindExtra(kBehindCone + 1.0f, 10.0f) == 0.0f);
+    Check("behind: not known, none", BehindExtra(NAN, 10.0f) == 0.0f);
+    Check("behind: clamped", BehindExtra(10.0f, 99.0f) == 30.0f && BehindExtra(10.0f, -5.0f) == 0.0f);
+}
+
 int main() {
+    TestRebuild();
     TestSpeed();
     TestNoticeScale();
     TestBodyRatio();

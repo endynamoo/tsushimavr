@@ -14,6 +14,7 @@
 #include <string>
 
 #include "game/Scabbard.h"
+#include "game/ShieldBash.h"
 #include "game/Swing.h"
 #include "game/Tanto.h"
 #include "game/Unarmed.h"
@@ -31,6 +32,11 @@ namespace tsv::realhit {
 void Install(uintptr_t base);
 void Remove();
 void SetOn(bool on);
+// real_hits.txt's word block_cooldown (BlockCooldown.h): for `ms` after a guard of the player's
+// stops an enemy's attack (blockhit::NoteAttackStopped), the player's weapons hit nobody: the
+// stroke that touches someone then is held ("hit held:"), and the held hits are counted every
+// 10 s ("block cooldown:"). 0 for none. Logs a change.
+void SetBlockCooldown(uint32_t ms);
 // Shields and enemies' drawn weapons stop the blade (EnemyGuard.h); `text` enemy_guards.txt's
 // (`cut <power>`: the swing that cuts through a guard, EnemyGuard.h Parse).
 void SetGuards(bool on, const std::string& text);
@@ -170,6 +176,30 @@ uintptr_t FinishTarget();
 // Any thread: the game's move that has Jin's body now (Finishing): its kind and the enemy it
 // was started on (0: none known). False when none runs. For the rescue (Rescue.h).
 bool CurrentMove(gamemove::Kind* kind, uintptr_t* target);
+// The same, lock-free, and only once the move really started (KillMoveConfirmed): the lock
+// break's damage step (LockBreak.h). `lock` a number of the move's own (when its X went in),
+// never 0 while it runs.
+bool MoveNow(gamemove::Kind* kind, uintptr_t* target, uint64_t* lock);
+// The lock break (LockBreak.h): the game's move that has Jin's body is over for the mod now, as if
+// it had ended: his body, arms, guard, blade and the camera go back to the player at once (the
+// move's view fades back). Past its kill point (it landed) with the enemy still standing, the
+// killing hit follows (the late hit). False when none runs.
+struct MoveBreak {
+    gamemove::Kind kind = gamemove::Kind::Finisher;
+    uintptr_t target = 0;
+    bool landed = false;    // the game's blow had landed on him
+    uint64_t sinceX = 0;    // ms since its X (or ask)
+    float health = 0.0f;    // his, at the break
+    int32_t life = -1;      // his life state (GameMove.h kLifeState), -1 unread
+    bool lateKill = false;  // his killing hit follows
+};
+bool BreakMove(MoveBreak* out);
+// Any thread: the game's move that runs really started (LockBreak.h Confirmed): it landed, or its
+// enemy is in a pair with Jin. Before that a hit on Jin means it never started (Update hands back
+// at once). The rescue's wave and the lock break wait for it.
+bool KillMoveConfirmed();
+// Any thread: when Jin last started a move (NoteJinMoveStart), GetTickCount64; 0 never.
+uint64_t LastJinMoveStartMs();
 // Hands Jin to one of the game's own attack moves on `target` (GameMove.h): X is pressed,
 // and the game has his body until it lands and plays out, or misses. For a standoff's
 // strike, for example.
@@ -228,12 +258,24 @@ void SetScabbard(const ScabbardFeed& feed);
 // the pose, in each image it is held: the hand that holds it, its guard's segment along its long
 // axis in the world (cm) and its radius, and its name for the log. It guards that side in place of
 // that forearm (blockhit::ArmGuards `shield`): a block held still, a parry swung into the attack.
+//
+// 2026-12-16, the shield bash (ShieldBash.h): a shield in a HAND (`held`; one worn on the forearm
+// only guards) also bashes with its face and counters with its parry. For that: its frame in the
+// world (rows X across its face, Y its inner side, Z its long axis, then its handle), its face in
+// its own frame (CollisionLayer.h ShieldFace), Jin's root in the world (the bash's speed is against
+// it), its mass (ForeignWeapon.h) and enemy_weapons.txt's words.
 struct ShieldFeed {
     int side = -1;
     float from[3] = {};
     float to[3] = {};
     float radius = 0.0f;
     const char* name = "";  // a literal
+    bool held = false;
+    float frame[16] = {};
+    shieldbash::Face face;
+    float root[3] = {};
+    float mass = 0.0f;
+    shieldbash::Config bash;
 };
 void SetShield(const ShieldFeed& feed);
 // The bare hands (Unarmed.h, hand_to_hand.txt, hand-to-hand H1 and H2): from the pose, in each

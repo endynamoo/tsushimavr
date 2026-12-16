@@ -55,6 +55,9 @@ struct GameView {
     bool frameGenHeld = false;       // the last asked for it ON and the mod kept it in passthrough
     bool frameGenLeftAlone = false;  // the last did not read as AMD's layout: not sent on
     bool frameGenPerEye = false;     // game-fg: the game's frame generation runs per eye now (GameFrameGenGame.h)
+    // XeSS / DLSS per eye (render/PerEyeUpscaleGame.h): the right eye's own history exists.
+    bool xessPerEye = false, dlssPerEye = false;
+    bool dlssgHeld = false;          // the game asked for DLSS frame generation and the mod sent it off (VR)
 };
 GameView Game();
 
@@ -68,6 +71,13 @@ void SetGamePacer(void (*pace)());
 // the cap waits here at the present (true) or on the game's own thread (false). The cap's rate
 // is the same either way.
 bool NotePresent();
+
+// The game's import-table entry for `function` of `dll`, or null; and the entry changed to `hook`
+// (the old kept in *original). For render/PerEyeUpscaleGame.cpp's watch.
+namespace detail {
+void** ImportSlot(uintptr_t base, const char* dll, const char* function);
+bool Patch(void** slot, void* hook, void** original);
+}  // namespace detail
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();

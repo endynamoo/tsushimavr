@@ -49,7 +49,7 @@ Play (it opens Controls).
   card: the menu button (or the quick clap), Training yard, the Controls guide, recenter (hold the
   right stick in), crouch (tap the right stick in), the D-pad, the sword, the force pull, and the
   thumb on the stick on Sense. `controls_card_seen=1` in `tsushimavr_state.txt` keeps it from
-  opening again; Settings → First steps card shows it any time. Log: `controls card: OPENED by
+  opening again; Settings → Tips shows it any time. Log: `controls card: OPENED by
   itself after 20 s of play`.
 
 ## The D-pad (no change needed)

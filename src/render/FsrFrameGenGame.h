@@ -63,6 +63,13 @@ bool ShowingMade(int eye);
 
 // The pose an eye's image is shown with: halfway between its last two images' while the made
 // frame shows, else the image's own.
+// fix/fg-pingpong-all (render/FgOverlayHold.h): while this frame shows the eye's made frame, the
+// eye's earlier real image's view (its overlays and camera; the newer one is the eye's Frame's) and
+// where the made frame is between the two (*t, 0 the earlier, 1 the newer); null otherwise.
+const capture::RenderedView* MadeBefore(int eye, float* t);
+// Pairs the headset's thread missed since the last call: made frames placed later than halfway, and
+// ones whose overlays were not held (too far apart). Cleared.
+void TakeGapCounts(uint32_t* later, uint32_t* lost);
 cameramath::HeadSample ShownHead(int eye, const cameramath::HeadSample& image);
 
 }  // namespace tsv::fsrfg

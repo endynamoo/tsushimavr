@@ -1485,6 +1485,14 @@ All [static], from the pinned exe; nothing here has been seen in the game yet. U
 - **What it hit.** The hit `+0xBAD500` (from vtable `+0x210`: `+0xBACAB0`, `+0xBB2060`)
   stores what it stuck in at `+0x5A0` (`+0xBAB230`). Arrows on Jin are its third way to
   hit, with no id (see "There are two ways to hit").
+- **After a hit** (2026-12-16, [static], for `StuckFollow.h`). Unless it glances off (`+0x6F8`),
+  the hit copies the hit record's place (`+0xA0`) to `+0x5F0`, its normal (`+0xB0`) to `+0x600`,
+  a 12-bit index from the struck collider's `+0xA4` to `+0x610` and the entity it struck to
+  `+0x5E0` (cleared again after the script's hit event, vtable `+0x0`, event `0xED`). With the
+  record's byte `+0xE1` it then retires the ammo (`+0x848240`: `+0xE2` bit 1, vtable `+0x48`)
+  and hands it to a list that deletes it later (`+0x70F380`, event `0x95`). So a kunai leaves
+  the world at its hit [live: "it left the game's update list (it hit something)", 2026-12-16]:
+  the kunai seen in a body is the mod's own model, fastened to his bone since 2026-12-16.
 - **Finding them.** The game's update lists at `+0x1EF27C8`, `{entries, count}` every
   0x18 bytes. Every ammo adds its entry `+0x590` to list `[+0x59C]` (0, set by the
   constructor) at slot `[+0x598]` when it spawns (vtable `+0x120`, `+0xBAB170`), and clears
@@ -1676,6 +1684,123 @@ and 200 to 203. Used by `quiver_mesh.txt` (`src/game/QuiverMesh.h`, `CameraProbe
   were the first usable entries. It is not the bow's arrow kind.
 - **The "Hide bow and quiver" option** is the byte `+0x1CF5301` (`hide_bow_quiver`, saved at
   `+0x5548C6`) [static]; the mod only logs it.
+
+## The quiver across the lower back (2026-12-16)
+
+The owner (headset, 09:40): "When riding the horse the quiver on the back clips through ... attach
+it to the lower back instead so it can be seen". Used by `src/game/QuiverPlace.h` (back_slot.txt's
+`quiver_*` words) and `CameraProbe.cpp` `MoveQuiver`.
+
+- **Why it clipped** [live, the 08:37 to 08:39 ride in that morning's log]: the mod moved the game's
+  quiver every image so its mouth sat on the hip quiver's grab spot, a child of the *belt* anchor
+  (joint 3's place, turned by the *chest's* heading made level). In the saddle that heading swings
+  with the chest: `quiver: the game's quiver MOVED: its mouth ... on the grab spot (-14, 30, 98 in
+  Jin)` and `(-10, -27, 98)`, 30 cm to his left and 27 to his right, with `NOT moved: ... more than
+  40 cm from the game's own` between. The quiver kept the game's own turn (hanging down from the
+  mouth, its body past the hip joint toward the thigh), so it went through the saddle and the
+  horse. The game's own place hangs the same way (its origin about 24 cm behind the hip joint and
+  4 below it, `bow: reach` lines). Each put-back also logged the "own local place" line again every
+  image (09:27:27); now it is said once per quiver and place.
+- **The fix**: a frame rigid on one of Jin's joints (joint 3 by default, the hips: the mod's spine
+  follow never turns it, and it sits in the saddle). Its own axes are matched once to the chest's
+  forward, left and up (joint 10: +X up the spine, +Y his right, +Z forward) as the nearest signed
+  axes within 37 deg, a turn and not a mirror; then the place is given in his body's terms. The
+  quiver's mouth goes 21 cm behind, 24 to the right of and 14 above joint 3 (about the belt line),
+  its length level and out to his right, its face (X, Y about its length) the game's own turned the
+  short way. Written as the game hangs it: `+0x120` (place) and `+0x110` (turn) in the game's own
+  joint 5, each image, nothing called.
+- **`+0x110`'s way** [live for weapons, not yet for the quiver]: foreign weapons' `+0x110` read as
+  `nativedraw::ToQuaternion` of their rows in 10 takes of 10 ("local turn as read"). For the quiver
+  it is checked against its drawn rows (`+0x150` in joint 5's axes) when first seen, and then
+  watched: drawn within 12 deg of what was written for 10 images says so; 30 deg or more off for 60
+  images while its place followed writes the conjugate once, and after that keeps the game's own
+  turn (only the place written). That `+0x120` writes are drawn each image is known from the
+  12-16 log (the quiver's origin 17 to 18.5 cm from the moved spot after each move).
+- **Not known**: the quiver mesh's length and girth (no box at data `+0x290`). The log's "lowest
+  point" and the selftest's saddle take 28 cm below the origin and 5.5 cm round; the saddle in the
+  selftest is a model (a 14 cm rear arch over the seat, 11 cm under the hip joint), not measured.
+- **What follows the mouth**: the bow grips' reach (`MeasureBowReach`, the drawn mouth rather than
+  the origin), the grab system's quiver handle (`g_grabPlaces.quiverAt` / `quiverAxis`,
+  `QuiverHandle`), the back slot's neighbours, the drawn arrows (`quiver_mesh.txt`) and the arrow
+  that waits in the quiver (joint 637, now laid down the quiver, its nock 4 cm out of the mouth).
+- **The first headset session (12:09 to 12:22, bout 358)** [live]: the game drew every turn written
+  ("the game draws the turn written at +0x110 (as read): its length 1 deg from the one written"),
+  joint 3 matched the chest as joint 10's axes (+Z forward, -Y left, +X up, within 13 deg), and in
+  the saddle its lowest point stayed 8 cm over the hip joint. What failed: no arrow was taken. With
+  the bow held (12:19:37 to 12:19:56), RG closed 17, 36 and 43 cm from the mouth; the first while
+  the hand still swept in at 109 cm/s, so the grab system hovered nothing, and its hover came to
+  the quiver 200 ms later at 8 cm. The press had been refused as "in front" (the grab system's
+  not-hovered was written into `quiverInFront`), which never takes later. Now it is its own refusal
+  (`BowGrips.h` `NotHovered`), and with the bow held the grip takes the arrow once the hover comes,
+  while it stays closed. The grab system's quiver handle now takes either palm facing (the reaches
+  faced away, -0.71 to -0.98). The waiting arrow's front went through the closed end by the left
+  hip (its joint 4 cm out of the mouth, its front 72 cm ahead): now its joint stands 27 cm out, its
+  front at the closed end. The reach line's "the bow on his back (joint 639, at 0 0 0)" was the bow
+  in the hand, not a failed read; it now says so. The mouth's numbers in Jin's model space follow
+  his root, not his body (the body turns from the root by up to 180 deg), so the logs now also give
+  it from his hips along his chest.
+- **Two ways since 12:35 (the owner: "The bow needs to be a TOP-LEFT grab anchor, and the quiver
+  needs to be BOTTOM-RIGHT — right now it feels like bottom-left/centre")**. The laid quiver's
+  mouth was on the pelvis's right-back, as written (joint 5's local +Y 23 cm, where the game's own
+  right-hip quiver sits at +17). But the game turns Jin's pelvis away from where the player faces
+  (the bow's stance, the walk: "turn: body=179 deg from root" in the morning's log), and the
+  quiver's body ran from that point across the back to 21 cm left of the middle. At 12:19:38 the
+  right grip pressed 17 cm from the mouth stood 6.6 cm LEFT of the middle along the chest ("gadget
+  spot: RG pressed at ... belt line {-32.0, 6.6, -1.3}"): the pelvis was turned about 60 deg from
+  the chest. So: on foot the quiver hangs at the right hip in the belt's gadgets' frame (his hips
+  along his chest's level heading, which feels right to the owner for the gourd and the bombs), its
+  mouth 20 cm behind, 30 right of and 28 over the hip joint, up and leaning 15 deg back, all of it
+  right of the middle; in the saddle it is laid across the lower back on the pelvis as before
+  (`quiver_saddle_offset`, `quiver_saddle_turn`), clear of the saddle. The bow is taken only at its
+  spot over the left shoulder (`kBowSpot`, 12 behind, 16 left of and 22 over the chest joint; the
+  back slot's mirrored, 6 cm lower): its object on his back is the middle of his back, where the
+  12:19:36 take happened.
+- **The bow over the shoulder (13:05 session, bout 360)**: the quiver at the right hip, arrows and
+  multi-nocks were verified; the owner: "Bow still bottom-left, needs to be top-left". The spot was
+  in the chest's frame (joint 10's axes), not the pelvis's, and no other handle took the bow: the
+  three takes were the bow's own spot, but at 4 to 7 cm over the chest joint (the "gadget spot: LG
+  pressed at chest" lines: {-29.4, -8.3, 7.0}, {-22.0, 30.4, 6.2}, {6.8, 20.3, 4.3}), 17 to 21 cm
+  from a spot 22 cm over it, within the grips' 45. The owner's own presses over the shoulder were
+  54 to 60 over the chest joint ({-2.6, 9.8, 59.1}, {-4.1, 7.6, 57.4}, {-2.2, 25.2, 54.1},
+  {5.6, 16.0, 59.9}), 35 to 40 cm from the spot: out of the grab system's 35, refused. Now the spot
+  is 5 behind, 15 left of and 48 over the chest joint (12 to 16 cm from those presses), and a left
+  grip lower than 30 cm over it never takes the bow (`BowGrips.h` `kBowAbove`, `Refusal::Below`). In
+  the recording (bout 360 at 455.5 s) the game's own bow on his back already shows its upper limb's
+  tip by the raised left arm; it is a 164 cm bow (box Z -79.5..84.5) with its grip in the middle of
+  the back, so it is not moved yet: the log now says where the game hangs it, in the chest's frame
+  ("bow: on his back as the game hangs it ..."), for a sitting place that does not reach the saddle.
+- **The bow sits where it is taken (fix/bow-visible-spot, after the 14:00 take worked)**: the owner
+  saw the game's bow low in the middle of the back and reached top-left blind. The 13:54 log
+  [live]: `bow: on his back as the game hangs it (joint 5), in his chest's frame ...: its grip at
+  -17 -12 -4, its length +Z (-0.03, 0.47, 0.88), its string side -X (-0.34, 0.82, -0.45), its ends
+  about -27 44 56 and -22 -31 -85`. So the game already slings it diagonally (the upper limb to the
+  upper left, 28 deg from upright; flat on the back, the string toward the lower left, 20 deg out
+  from it): in `BowPlace.h`'s terms tilt 28, lean -2, roll 20 (bow_place_selftest reproduces the
+  log's axes and tips). The mod keeps that diagonal and moves it up: its grip 16 behind, 15 left of
+  and 47 over the chest joint (behind the left shoulder, beside and behind the head), tilt 31, lean 6
+  (the upper limb forward, so the lower limb stands off the upper back), roll 20, in the CHEST's
+  frame (it follows the torso). Its upper tip rises over the left shoulder (about 105 over the chest
+  joint, 74 left, 15 behind); its lower limb crosses behind the neck to the right of the spine at
+  the hips. The take's spot (5 behind) would put the lower limb through the head, so the grip is
+  11 cm further back and `kBowSpot` moved onto it; live the grab spot is the grip as the game draws
+  it (`MoveBow`), the back slot's bow neighbour too. In the saddle it is raised to 58 and tilted 38
+  (the foot's place reaches the modeled rear arch with the rider leaning back), eased over 0.4 s.
+  Written as the quiver is: `+0x120` and `+0x110` in joint 5 each image while the bow is on joint
+  5, `+0x110`'s way told from the game's own (two images first) and watched; put back when
+  `bow_place 0`; in the hand only if `+0x120`/`+0x110` still hold the mod's values. The joint is 70
+  to 90 cm from the grip, past the quiver's 70 cm check, so the bow has its own (130). Clearance
+  against a modeled body (not measured: a head sphere 12 cm round at 1 0 40 from the logs' eye and
+  neck base, the topknot, the neck, a back plane at -13 that the game's own bow just clears, the
+  shoulders and arms): 6.8 cm or more (the back; the head 7.7); from the player's eyes turned up to 120 deg and leaning 15 cm
+  to the side, 5 back or 10 up: 9 cm or more; the quiver's saddle model in the riding pose (leaning
+  -10 to 25, the chest turned 45 deg either way from the pelvis): 9 cm. [not seen in the game yet]
+  Not known: whether the game re-sets `+0x120` when the bow goes into the hand (the put-back covers
+  both), and whether the bow's own skeleton (its string) follows `+0x150` (WatchBowJob found it on
+  the bow's world matrix, so it should).
+- **Nothing else fights it**: the view-only head hide skips only the head, hair, mask and helmet
+  draws by key (`Headwear.h`); the quiver is a carried thing of its own. The gadget meshes' body
+  occluder is a tube hips to chest of 11 cm; the quiver and its arrows stay outside it
+  (quiver_place_selftest).
 ## Jin's Resolve (2026-12-06, static)
 
 All [static], from build v1053.9.1110.1020 (capstone on a copy of the exe); not seen in the game

@@ -148,25 +148,25 @@ void Probe(uint64_t now, float alpha) {
 // so `fresh` goes into save.txt for the NEXT start; the menu offers Quit to restart.
 bool MenuStartFresh(std::string* message) {
     if (modsave::ActiveWhere() != modsave::Where::Mod) {
-        *message = "Start fresh needs the mod's own save (save.txt): the game's own save is in use.";
+        *message = "Fresh needs the mod's own save (save.txt): the game's own save is in use.";
         Log("vr main menu: Start fresh refused: the mod's save is not in use this launch");
         return false;
     }
     if (!modsave::ChooseSave(modsave::Choice::Fresh)) {
-        *message = "Start fresh could not be set: save.txt could not be written.";
+        *message = "Fresh could not be set: save.txt could not be written.";
         return false;
     }
     // `fresh` only empties a folder with no saves yet (modsave::Decide): say so when it has some.
     const std::wstring player = modsave::PlayerFolder();
     if (!player.empty() && modsave::HasGameSaves(modsave::FilesIn(player))) {
-        *message = "Start fresh applies at the next start, not now. TsushimaVR Save already has saves, so "
+        *message = "Fresh applies at the next start, not now. TsushimaVR Save already has saves, so "
                    "the next start opens them: move them out of the folder for an empty save.";
         Log("vr main menu: Start fresh: save.txt set to fresh for the next start, but %ls already has saves "
             "(they are kept and load next start)",
             player.c_str());
         return true;
     }
-    *message = "Start fresh applies at the next start, not now: an empty save then. Quit and restart for it.";
+    *message = "Fresh applies at the next start, not now: an empty save then. Quit and restart for it.";
     Log("vr main menu: Start fresh: save.txt set to fresh: the next start opens an empty save (Quit to restart)");
     return true;
 }

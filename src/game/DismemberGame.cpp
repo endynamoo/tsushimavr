@@ -759,6 +759,41 @@ int PiecesAlive(uint64_t now) {
     return n;
 }
 
+// What was cut off each body lately, for what the player stuck in him (StuckFollow.h, PiecesOf and
+// HeadOf): the game's pieces (an arm, the game's own head piece) with the joint of his they were
+// cut at, and his head as the mod cut it (1 flying, 2 hidden on his body). The camera update's own.
+struct CutRecord {
+    uintptr_t person = 0;
+    uintptr_t piece = 0;
+    int32_t joint = -1;
+    int head = 0;
+    uint64_t tick = 0;
+};
+constexpr int kCutRecords = 32;
+CutRecord g_cutRecords[kCutRecords];
+int g_cutRecordNext = 0;
+
+void KeepPiece(uintptr_t person, uintptr_t piece, int32_t joint, uint64_t now) {
+    if (!person || !piece) return;
+    CutRecord& r = g_cutRecords[g_cutRecordNext];
+    g_cutRecordNext = (g_cutRecordNext + 1) % kCutRecords;
+    r = CutRecord{person, piece, joint, 0, now};
+}
+
+void KeepHead(uintptr_t person, int head, uint64_t now) {
+    if (!person) return;
+    for (CutRecord& r : g_cutRecords) {
+        if (r.person == person && !r.piece && r.head) {
+            r.head = head;
+            r.tick = now;
+            return;
+        }
+    }
+    CutRecord& r = g_cutRecords[g_cutRecordNext];
+    g_cutRecordNext = (g_cutRecordNext + 1) % kCutRecords;
+    r = CutRecord{person, 0, -1, head, now};
+}
+
 int BloodOption() {
     uint8_t v = 0;
     if (!g_found.bloodOption || !ReadValue(g_base + g_found.bloodOption, &v)) return -1;
@@ -1010,7 +1045,7 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     }
     // Decapitation stage 3 (Decap.h): his head flies, unless it cannot (then it is hidden, stage 1).
     const decap::Cut dc = DecapCut(p, rows);
-    char flight[640] = "";
+    char flight[900] = "";
     // flying-head (2026-12-14): `head_fly fragment`, the default: his shown head groups' meshes fly
     // with a palette of their own and the stump stays (DecapFragmentGame.cpp); a group that cannot
     // fly so is hidden as `clean` hides it. Refused: `clean`.
@@ -1018,6 +1053,9 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     HeadPlan rest;  // the groups hidden all the same
     if (c.fly.fly == decap::Fly::Fragment) {
         decap::fragment::Group groups[kMostGroups];
+        // Each group's id (its hash), for the cut's log line of what he wore on his head.
+        std::vector<uint64_t> hashes;
+        GroupHashes(rows, &hashes);
         int n = 0;
         for (int k = 0; k < own.plan.hideCount && n < kMostGroups; ++k) {
             bool known = false;
@@ -1025,6 +1063,7 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
             const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.hide[k]) * kGroupSize;
             decap::fragment::Group& g = groups[n];
             g.index = own.plan.hide[k];
+            g.hash = g.index < hashes.size() ? hashes[g.index] : 0;
             if (!Read(rec, g.mesh, 4)) continue;
             ReadValue(rec + 0x38, &g.children);
             ++n;
@@ -1057,6 +1096,7 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     }
     g_cut[g_cutNext] = b.target;
     g_cutNext = (g_cutNext + 1) % 32;
+    KeepHead(b.target, flying ? 1 : 2, now);  // what is stuck in his head follows it (StuckFollow.h)
     const OwnHead after = PlanOwnHead(b.target, rows);
     char blood[160];
     Bleed(p, rows, c, v.bloodOption, blood, sizeof(blood));
@@ -1064,7 +1104,7 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     // The fragment's head is drawn apart from his skeleton: the spray goes on the stump (as `clean`).
     decap::Bleed(dc, c.fly, flying && !fragment, v.bloodOption, neckBlood, sizeof(neckBlood));
     g_lastHeadMs = now;
-    char head[900];
+    char head[1300];
     if (fragment) {
         std::snprintf(head, sizeof(head),
                       "his HEAD FLIES apart from a clean stump (`head_fly fragment`, no spawn: his head's meshes drawn "
@@ -1126,9 +1166,36 @@ void HideAfterAll(uintptr_t person, const char* why) {
             kName, static_cast<unsigned long long>(person), hid);
         return;
     }
+    KeepHead(person, 2, GetTickCount64());  // what is stuck in his head goes with it (StuckFollow.h)
     const OwnHead after = PlanOwnHead(person, rows);
     Log("%s: HEAD of %llX hidden after all (%s): hid %d of %d head group(s), %d head(s) still shown (reads back)",
         kName, static_cast<unsigned long long>(person), why, hid, own.plan.hideCount, after.visible);
+}
+
+// A flying head's simulated gear that cannot be drawn rigid on it (Decap.h "The head's simulated
+// gear"): those groups hidden on his body, the rest of the head still flies. The camera update.
+void HideGroupsAfterAll(uintptr_t person, const uint16_t* groups, int count, const char* why) {
+    Rows rows;
+    if (g_faulted || !g_found.ownHead() || !ReadRows(person, &rows) || !rows.groups) {
+        Log("%s: the head gear of %llX NOT hidden after all (%s): %s", kName, static_cast<unsigned long long>(person),
+            why, g_faulted ? "the game's code faulted earlier" : "his groups or the group workers are not there");
+        return;
+    }
+    HeadPlan plan;
+    for (int k = 0; k < count && plan.hideCount < kMostGroups; ++k) {
+        if (groups[k] < rows.groupCount) plan.hide[plan.hideCount++] = groups[k];
+    }
+    bool fault = false;
+    const int hid = HideShown(person, rows, plan, &fault);
+    if (fault) {
+        g_faulted = true;
+        Log("%s: the game's group worker FAULTED hiding %llX's head gear after all (%d hidden): no more cuts until "
+            "the game restarts",
+            kName, static_cast<unsigned long long>(person), hid);
+        return;
+    }
+    Log("%s: the head gear of %llX hidden after all (%s): hid %d of %d group(s); the rest of the head flies", kName,
+        static_cast<unsigned long long>(person), why, hid, plan.hideCount);
 }
 
 // --- The game's own pieces (2026-12-14) --------------------------------------------------------
@@ -1261,6 +1328,18 @@ void StepGamePieces(uint64_t now) {
             Read(free->note.person + kSlotsAt, slots, sizeof(slots));
             for (int k = 0; k < kSlots; ++k) {
                 if (slots[k] == free->note.data) slot = k;
+            }
+            // What is stuck in the part follows it (StuckFollow.h): the joint it was cut at is its row's
+            // piece joint, else the joint it hangs on.
+            {
+                int32_t cutAt = free->joint;
+                Rows rows;
+                if (ReadRows(free->note.person, &rows)) {
+                    for (int k = 0; k < rows.count; ++k) {
+                        if (rows.row[k].data == free->note.data) cutAt = rows.row[k].pieceKind;
+                    }
+                }
+                KeepPiece(free->note.person, free->note.piece, cutAt, free->note.tick);
             }
             const bool flung = free->note.joint == ~0ULL;
             char joint[96];
@@ -1440,6 +1519,7 @@ void CutPart(Pending& p, uint64_t now) {
     g_cutNext = (g_cutNext + 1) % 32;
     g_pieces[g_piecesNext] = now;
     g_piecesNext = (g_piecesNext + 1) % 32;
+    KeepPiece(b.target, piece, row.pieceKind, now);  // what is stuck in it follows it (StuckFollow.h)
     // The push: along the blade.
     char pushed[200];
     alignas(16) float velocity[4] = {};
@@ -1617,7 +1697,7 @@ void SetFile(bool exists, const std::string& text) {
     char words[2048];
     DescribeConfig(next, words, sizeof(words));
     Log("%s: %s%s", kName, words, exists ? " (dismember.txt)" : " (no dismember.txt: the defaults)");
-    char head[400];
+    char head[700];
     decap::Describe(next.fly, head, sizeof(head));
     Log("%s: the severed head: %s", kName, head);
     for (int i = 0; i < next.rowCount; ++i) {
@@ -1951,6 +2031,29 @@ void KageKubiCut(const Blow& blow) {
     Cut(p, GetTickCount64());
 }
 
+int PiecesOf(uintptr_t person, CutOff* out, int most) {
+    if (!person || !out || most <= 0) return 0;
+    const uint64_t now = GetTickCount64();
+    int n = 0;
+    for (int k = 1; k <= kCutRecords && n < most; ++k) {
+        const CutRecord& r = g_cutRecords[(g_cutRecordNext - k + kCutRecords) % kCutRecords];
+        if (r.person != person || !r.piece || now - r.tick > kPieceLifeMs) continue;
+        out[n].piece = r.piece;
+        out[n].joint = r.joint;
+        out[n].tick = r.tick;
+        ++n;
+    }
+    return n;
+}
+
+int HeadOf(uintptr_t person) {
+    if (!person) return 0;
+    for (const CutRecord& r : g_cutRecords) {
+        if (r.person == person && !r.piece && r.head) return r.head;
+    }
+    return 0;
+}
+
 void Step(uint64_t now) {
     for (Pending& p : g_pending) {
         if (!p.live) continue;
@@ -1979,6 +2082,11 @@ void Step(uint64_t now) {
     uintptr_t person = 0;
     char why[160];
     while (decap::NextHide(&person, why, sizeof(why))) HideAfterAll(person, why);
+    uint16_t gearGroups[16];
+    int gearCount = 0;
+    while (decap::NextGroupHide(&person, gearGroups, &gearCount, 16, why, sizeof(why))) {
+        HideGroupsAfterAll(person, gearGroups, gearCount, why);
+    }
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.

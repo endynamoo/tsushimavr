@@ -517,6 +517,16 @@ void TestAssassination() {
     Foe both[2] = {{4, 18.0f, false, true}, {5, 9.0f, false, true}};
     AssassinGate nearest;
     Check("several: the nearest neck", nearest.Update(100, true, both, 2, 20.0f) == 5);
+    // From behind (Sneak.h BehindExtra): his own extra reach counts; others keep `neck`.
+    AssassinGate behind;
+    Foe back{12, 27.0f, false, true};
+    Check("behind: 27 cm is out of reach with no extra", behind.Update(100, true, &back, 1, 20.0f) == 0);
+    AssassinGate behind2;
+    back.extra = 10.0f;
+    Check("behind: 27 cm is within 20 + 10 from behind", behind2.Update(100, true, &back, 1, 20.0f) == 12);
+    AssassinGate behind3;
+    back.extra = std::nanf("");
+    Check("behind: a bad extra is none", behind3.Update(100, true, &back, 1, 20.0f) == 0);
     Foe dead{9, 2.0f, false, false};
     AssassinGate none;
     Check("dead: never", none.Update(100, true, &dead, 1, 20.0f) == 0);

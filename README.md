@@ -13,7 +13,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling pre-beta: v0.3.4, Stairway to Beta Day 2** · Total working hours: **161** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling pre-beta: v0.3.5, Stairway to Beta Day 3** · Total working hours: **171** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -67,14 +67,37 @@ Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks wh
     - the VR UI rework;
     - bindings for the Steam Frame, Index, Vive, WMR, Reverb G2 and Pico.
   - [Release notes](docs/release-notes/v0.3.4.md).
-- **Next (Day 3):**
-  - **The VR UI fixes, already built:** the HUD's parts, menus and the floating screen, and banner layout.
-  - **The samurai's shadow with frame generation, and the shield tilt.**
-  - **Walk-up activities** like the horse's (shrines, hot springs, haiku).
-  - **Our tales in the game's own banners:** banners that end on their own.
-  - **The game's own smoke and fire effects.**
-  - **The Legends bridge** (Legends gear and the lobby as the VR main menu).
-  - **A test on the SteamVR runtime.**
+- **Day 3 (Wednesday), shipped as v0.3.5** (a QA and polish day):
+  - ✅ **Verified in the headset:**
+    - the crash after a save or load fixed;
+    - the ground whole (the detail distance back near the game's own);
+    - the weather holding through menus;
+    - the frame generation fixes;
+    - a health-only HUD with peripheral cues;
+    - ink banners and ink menus;
+    - magnetic blocking;
+    - three kunai at once;
+    - multi-nock;
+    - Kanashibari's frozen, one-hit realm under a black sun;
+    - the bow over the left shoulder and the quiver at the right hip;
+    - forearm kunai on top of the arm;
+    - focused hearing by cupping the right ear;
+    - the crouch in tall grass;
+    - the assassination camera;
+    - the samurai creator's camera.
+  - 🧪 **New, still to verify:**
+    - finishers that only lock once they really start;
+    - arrows that curve into your target;
+    - the shield bash;
+    - walking up to Collect rewards;
+    - the area's name and pick-ups moved into view;
+    - grass bending around you.
+  - [Release notes](docs/release-notes/v0.3.5.md), with the known issues.
+- **Next (Day 4):**
+  - **The jutsu skill tree:** original arts (ward, heal, fireball, lightning, ghost kunai, ink cloak) with Tama points and a Skills page.
+  - **The inventory redesign:** real items you can store and drop.
+  - **Severed heads and the forearm kunai row:** fixes ready.
+  - **Moving soft shadows with frame generation.**
 - **Thursday:** 🧪 XeSS and DLSS per eye (Intel and NVIDIA cards), then crashes, smoothness and notes.
 - **Friday, December 18: the beta.**
 
@@ -96,7 +119,7 @@ stereo with FSR, is done. ✅ is verified in the headset; 🧪 is new and not ve
   levels. Only the mod's own save is touched, backed up first.
 - 🧪 👹 **Legends Oni with their Oni masks** and their class rules.
 - 🧪 ⛩ **Shuradō: Kanashibari** (preview): a secret jutsu. Find the sign.
-- 🧪 **The VR menu:** the jutsu loadout (6 slots), **Make your samurai** v1 (hair, beard, class look, mask, helmet,
+- 🧪 **The VR menu:** the jutsu loadout (6 slots), the samurai creator (**Samurai**) v1 (hair, beard, class look, mask, helmet,
   class sounds, with an out-of-body preview), the VR inventory v1 (wear, stash, drop; the game's Gear tab sends you
   here), and the War table map, north up with "you are here".
 - 🧪 **Spawn zones:** about 300 automatic zones plus your own marks (Ctrl+F7 or the War table), all 5 groups of the
@@ -152,9 +175,9 @@ version you're on is shown under the launcher's name.
 1. **Start a New game in VR.** The intro ride plays in the headset. When the horse goes down (or when you get off
    it during the beach charge) the screen fades, and you wake on the shore as the onryō, alone, with your katana,
    tanto and armour. If you can't move on the shore, restart the game.
-2. **Learn the moves in the training yard:** the menu button opens the mod's VR menu; pick **Training yard**.
+2. **Learn the moves in the training yard:** the menu button opens the mod's VR menu; pick **Training**.
 3. **Play the open world:** fight, explore, ride, and free (or lose) the fortresses. The game's own menus are under
-   **Game menu** in the VR menu, on a floating screen. Sometimes you have to hold A or press B to leave them.
+   **Game** in the VR menu, on a floating screen. Sometimes you have to hold A or press B to leave them.
 4. **Tell us what breaks.** Please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the
    launcher's report, where you were and what happened. Check [Known issues](#known-issues) first. Most features
    have an off switch if something feels wrong ([mod settings](docs/MOD-SETTINGS.md)).
@@ -199,8 +222,8 @@ may change.
 | Hold the right stick click, then push the left stick | D-pad, on every controller (PSVR2 Sense too; start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the left grip on the scabbard and the sword in it: Mushin on and off |
 | Both stick clicks (L3 + R3) | Hide or show the frame-rate panel |
-| Left menu button | The mod's VR menu: Resume, Game menu, Map, Equipment, Jutsu, Make your samurai, War table, Training yard, Settings, Quit. Press again or B to close |
-| Left menu button, Training yard | Start the yard where you stand: three dummies ahead (one further off for the bow), a lesson strip for 12 lessons, a sparring partner and Reset dummies on the same page. You can't die there |
+| Left menu button | The mod's VR menu, one word a button: Resume, Game, Map, Inventory, War, Equipment, Samurai, Settings, Jutsu, Training, Quit. Press again or B to close |
+| Left menu button, Training | Start: the yard where you stand, three dummies ahead (one further off for the bow), a lesson strip for 12 lessons, Sparring (a sparring partner) and Reset (the dummies) on the same page. You can't die there |
 | A quick clap (both grips and triggers, palms together at your chest, let go at once) | Also opens the VR menu |
 | A / B (right), X / Y (left) | A / B, X / Y (A jumps; A again in the air is Onryō's second leap) |
 | Triggers | LT, RT |
@@ -211,7 +234,7 @@ may change.
 | Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
 | D-pad left, or a thumb on the thumb rest (Thumb rest: No, resting on the stick) with the hand at your mouth | Call the horse |
 | Left grip on the scroll on the right forearm (with `map_scroll.txt`) | Open the map; let go to close it |
-| Ctrl+F7 on the keyboard, or the War table's "Mark a zone here" | 🧪 Mark a spawn zone where you stand |
+| Ctrl+F7 on the keyboard, or the War page's "Mark" | 🧪 Mark a spawn zone where you stand |
 
 ### Weapons, fists and gadgets
 
@@ -561,7 +584,7 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **Flower-field pop-in on AMD (Radeon RX 9000 series)** looks like a driver issue on the 9000 series. If it's really
   bad for you, [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with your graphics card.
 - **Story missions are being stamped out.** The game's own story and its people may still show up in places.
-- **The game's menus** (map, gear, skills, options) open from the VR menu's **Game menu** on a floating screen,
+- **The game's menus** (map, gear, skills, options) open from the VR menu's **Game** on a floating screen,
   driven with the controller's buttons. Sometimes you have to hold A or press B to leave them.
 - **Stuck on the shore** (no walking, no sword): restart the game.
 - **Finishers** can cause a slight stutter, and **closing the game** could crash it (the AMD crash popup).

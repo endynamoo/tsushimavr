@@ -230,6 +230,10 @@ void TestPage() {
         Check("map (dev): the test rows first, both shown", fm.rows.size() >= 2 && fm.rows[0].id == "fort:level" &&
                                                              fm.rows[1].id == "fort:won" &&
                                                              im::RowsShown(fm.lines.size(), fm.rows.size()) >= 2);
+        // The rows after the test rows (Loadouts, Tales or Mark a zone) stay in reach: every row
+        // shown (two columns, tight), under the map's box (2026-12-15: they were cut off).
+        Check("map (dev): every row shown", im::RowsShown(fm.lines.size(), fm.rows.size()) == fm.rows.size() &&
+                                                fm.rows.size() >= 3 && im::RowsTop(fm.lines.size()) >= im::kMapY1);
         Check("map (dev): the nearest place's line", fm.lines.size() == kMapLines && fm.lines[2] == "Test: place 11 0 m L3");
         fi.you.known = false;
         Check("map (dev): not known where you are", MapPage(fi).lines[2] == "Test: where you are is not known yet");
@@ -300,11 +304,30 @@ void TestPage() {
     Check("row ask: a class", AskOf(lo.rows[1].id).what == RowAsk::What::Wear && AskOf(lo.rows[1].id).cls == Class::Hunter);
     Check("row ask: none", AskOf("class:none").what == RowAsk::What::Nothing && AskOf("x").what == RowAsk::What::Nothing);
 
-    // Through the menu's machine: the War table page's row clicked by A.
+    // Through the menu's machine: the War page's row clicked by A.
     im::Machine m;
-    m.Open({"Equipment", "War table"});
+    m.Open({"Equipment", im::kPageWar});
     m.SetContent(map);
-    Check("machine: the War table page on the first page", m.Buttons().size() == 6 && m.pages()[1] == "War table");
+    Check("machine: the War page on the first page", m.Buttons().size() == 6 && m.pages()[1] == "War");
+
+    // One word per button (InGameMenu.h OneWord): every row of the three views but the classes'
+    // and the tales' own (their names), with and without the dev rows and the journal.
+    TableIn all = in;
+    all.fortDev = true;
+    std::vector<im::PageContent> pages = {MapPage(in), MapPage(all), LoadoutPage(in), TalesPage(in)};
+    all.journal.on = true;
+    pages.push_back(MapPage(all));
+    pages.push_back(TalesPage(all));
+    for (const im::PageContent& p : pages) {
+        for (const im::PageRow& r : p.rows) {
+            if (r.id.rfind("class:", 0) == 0 || r.id.rfind("tale:", 0) == 0) continue;
+            if (!im::OneWord(r.label)) std::printf("  \"%s\" (%s) is not one word\n", r.label.c_str(), r.id.c_str());
+            Check("one word: a War row", im::OneWord(r.label));
+        }
+    }
+    Check("one word: Mark, Back, Fortify, Win", MapPage(in).rows[1].label == "Mark" && lo.rows[4].label == "Back" &&
+                                                  MapPage(all).rows.size() >= 2 && pages[1].rows[0].label == "Fortify" &&
+                                                  pages[1].rows[1].label == "Win");
 }
 
 }  // namespace

@@ -32,7 +32,10 @@
 //    reads on the live prompts) to an activity: walk over loot/supplies/collectibles = take, walk
 //    up to an activity = start (Interaction.h Kind::Activity), which gestures start it. The ids
 //    come from the owner's walk-past bout; until then each row is empty and `text <row> <hex>`
-//    in walkup.txt fills it.
+//    in walkup.txt fills it. The game's "Collect" prompt (rewards, supplies, flowers, resources;
+//    the owner 2026-12-16 in the headset: "it says 'Collect' -- this should be an auto-walk
+//    interaction") is the `collect` row, known: walking up to one within reach, or standing at
+//    it, takes it (Interaction.h Kind::Loot; docs/WALKUP-INTERACTIONS.md section 11).
 // 4. `bamboo repeat` (dev, the owner 2026-12-15: "make bamboo strike repeatable so we can tune
 //    it"): walking up to a COMPLETED bamboo stand (map location kind 13, BambooGame) asks its
 //    mission back to Available through the task graph's gate (TaskGraphGateGame.h), after a
@@ -54,9 +57,12 @@
 //   cut <m/s>           the hand's speed that starts a cut, 0.8 to 6 (1.8)
 //   notable             the text-id table is not used (every prompt as before)
 //   noactivities        activities are not started by walking up (the trigger still works)
+//   nocollect           Collect prompts and loot are not taken by walking up (the trigger still
+//                       takes them); `collect` puts walking up back
 //   text <row> <hex>    a text id for a row of the table (bamboo, shrine, inari, fox, onsen,
-//                       haiku, pillar, lighthouse, chest, body, supplies, record, artifact,
-//                       banner, cricket, door, talk, vendor); up to kMostIds in all
+//                       haiku, pillar, lighthouse, collect, chest, body, supplies, record,
+//                       artifact, banner, cricket, door, talk, vendor); up to kMostIds in all.
+//                       The file's ids are looked up before the table's own.
 
 #include <atomic>
 #include <cmath>
@@ -571,10 +577,20 @@ struct Row {
     uint64_t text;     // the known id; 0 = not known yet (the walk-past bout fills it)
 };
 
-// The prompts' text ids seen in the logs of 2026-12-14/15 (29 lines, none named yet):
-// 988D64CD572740B8 (15), DD753B1A68B7EB62 (4), 1712299B53680FFA (4), D4661A4955782847 (3),
-// 7C5298E987FDEBEB (2), 5F40513EECEED428 (1). Each goes into its row once the owner's
-// walk-past bout names it.
+// The prompts' text ids seen in the logs of 2026-12-14/15 (29 lines): 988D64CD572740B8 (15),
+// DD753B1A68B7EB62 (4), 1712299B53680FFA (4), D4661A4955782847 (3), 7C5298E987FDEBEB (2),
+// 5F40513EECEED428 (1); and 2026-12-16 (`walkup: prompt seen`): 988D64CD572740B8 (17),
+// 1712299B53680FFA (5), BA786A1BEF97A24A (4, a cluster of four), 7C5298E987FDEBEB (3),
+// 5F40513EECEED428 (3), 11B9A577026F1446 (3), E734E0AA6A4AD40A (2). Each goes into its row once
+// a bout names it.
+//
+// Named: 988D64CD572740B8 is the game's "Collect" prompt (kCollectText). The owner stood at one,
+// a reward that read "Collect", 14:34:50 to 14:36:06 on 2026-12-16 (tsushimavr.1.log: `walkup:
+// prompt seen: interact 53986291C00 text 988D64CD572740B8 ... CURRENT, 108 cm from Jin`, walking
+// 0 to 5 cm/s), the right trigger's Y took it at 14:36:08.611 (`approach -> ready -> begin`,
+// `begin -> complete` 4.6 s later); the same id on many other objects all over the map.
+inline constexpr uint64_t kCollectText = 0x988D64CD572740B8ull;
+
 inline constexpr Row kRows[] = {
     {"bamboo", "bamboo stand", Act::Start, 0, 0},
     {"shrine", "shrine altar", Act::Start, kPray | kGrab, 0},
@@ -584,6 +600,7 @@ inline constexpr Row kRows[] = {
     {"haiku", "haiku spot", Act::Start, 0, 0},
     {"pillar", "pillar of honour", Act::Start, kGrab | kTouch, 0},
     {"lighthouse", "lighthouse", Act::Start, kGrab, 0},
+    {"collect", "Collect (a reward, supplies, flowers, resources)", Act::Take, kGrab, kCollectText},
     {"chest", "chest", Act::Take, kGrab, 0},
     {"body", "body", Act::Take, kGrab, 0},
     {"supplies", "supplies", Act::Take, kGrab, 0},
@@ -621,6 +638,7 @@ struct Config {
     bool complete = true;        // `bamboo nocomplete` clears it
     bool table = true;           // `notable` clears it
     bool activities = true;      // `noactivities` clears it
+    bool collect = true;         // `nocollect` clears it: Collect and loot on the trigger only
     int ids = 0;
     int idRow[kMostIds] = {};
     uint64_t id[kMostIds] = {};
@@ -629,8 +647,8 @@ struct Config {
         if (on != o.on || probe != o.probe || bamboo != o.bamboo || directionOnly != o.directionOnly ||
             repeat != o.repeat || pad != o.pad || cut != o.cut || bambooSpeed != o.bambooSpeed ||
             bambooCuts != o.bambooCuts || strikes != o.strikes || complete != o.complete ||
-            table != o.table ||
-            activities != o.activities || ids != o.ids) {
+            table != o.table || activities != o.activities || collect != o.collect ||
+            ids != o.ids) {
             return false;
         }
         for (int i = 0; i < ids; ++i) {
@@ -683,6 +701,8 @@ inline Config Parse(bool exists, const std::string& text) {
         } else if (w == "pad") c.pad = true;
         else if (w == "notable") c.table = false;
         else if (w == "noactivities") c.activities = false;
+        else if (w == "nocollect") c.collect = false;
+        else if (w == "collect") c.collect = true;
         else if (w == "cut") {
             const std::streampos at = in.tellg();
             std::string v;
@@ -762,7 +782,8 @@ inline void Describe(const Config& c, char* out, size_t size) {
     std::snprintf(out, size,
                   "ON: bamboo by real cuts %s (a clean cut from %.1f m/s, %d complete the stand%s; "
                   "%s; %s, a cut from %.1f m/s)%s; text-id table %s (%d "
-                  "row(s) known, %d id(s) from the file), activities by walking up %s; probe %s",
+                  "row(s) known, %d id(s) from the file), activities by walking up %s, Collect "
+                  "prompts and loot by walking up %s; probe %s",
                   c.bamboo ? "yes" : "no", c.bambooSpeed, c.bambooCuts,
                   c.complete ? ", then its task asked Complete" : ", its task NOT asked (`bamboo nocomplete`)",
                   !c.strikes ? "no strike answered"
@@ -771,7 +792,8 @@ inline void Describe(const Config& c, char* out, size_t size) {
                   c.pad ? "pad buttons (`pad`)" : "the game's own reads answered", c.cut,
                   c.repeat ? "; BAMBOO REPEAT (dev): completed stands offered again" : "",
                   c.table ? "used" : "not used (`notable`)", known, c.ids,
-                  c.activities ? "yes" : "no (`noactivities`)", c.probe ? "yes" : "no");
+                  c.activities ? "yes" : "no (`noactivities`)",
+                  c.collect ? "yes" : "no (`nocollect`)", c.probe ? "yes" : "no");
 }
 
 // --- bamboo repeat (dev) ----------------------------------------------------------------------------

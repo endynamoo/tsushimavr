@@ -6,6 +6,12 @@ has releases.
 
 ## [Unreleased]
 
+### v0.3.5: Stairway to Beta, Day 3 (2026-12-16)
+
+A QA and polish day: the crash after a save or load fixed, the ground whole again, weather that holds through menus,
+a health-only HUD with peripheral cues, ink banners and menus, magnetic blocking, three kunai at once, multi-nock,
+Kanashibari's frozen realm, and the body's gear where you reach for it. Release notes: [docs/release-notes/v0.3.5.md](docs/release-notes/v0.3.5.md).
+
 ### v0.3.4: Stairway to Beta, Day 2 (2026-12-15)
 
 Controls straight from OpenXR (no gamepad driver), the game's own frame generation per eye at 90 Hz, natural enemy guards,

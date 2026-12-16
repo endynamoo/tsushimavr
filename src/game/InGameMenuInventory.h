@@ -14,18 +14,19 @@
 //                   enemy weapon slung or on the forearm (read only)
 //   Weapons         kept enemy weapons and katanas in the satchel; your own katana, tanto and bow
 //                   (the game's, read only)
-//   Gadgets & ammo  kunai and smoke-bomb pouches in the satchel; the game's ammo and gadget
+//   Gadgets         kunai and smoke-bomb pouches in the satchel; the game's ammo and gadget
 //                   counts (read only)
 //   Satchel         the rest of the satchel: armour and charms
 //   Materials       the game's materials, supplies and flowers (read only)
 // Each piece opens its own view (Inspect: perk, what it does, what it replaces) with its actions:
 // Equip, Unequip (stash it in the satchel), Drop (it lies in front of you). The actions go
 // through GearGame's request queue, as the Equipment page's; nothing of the game's is written.
+// Every button is one word (InGameMenu.h OneWord): a full satchel greys Unequip, and says so.
 //
 // Views (the side layout, InGameMenu.h PageContent::side: text left, rows right):
 //   Top    the totals and the five groups (a row each, with its count), Sort, Equipment
 //   Group  six entries a part (pieces numbered, read-only lines as they are); Inspect n, Next, Back
-//   Item   one piece (the Equipment page's item text); Equip or Unequip, Drop it, Back
+//   Item   one piece (the Equipment page's item text); Equip or Unequip, Drop, Back
 //
 // Player-facing text is gender-neutral. Pure: in_game_menu_selftest.
 
@@ -36,7 +37,7 @@
 
 namespace tsv::ingamemenu::invpage {
 
-inline constexpr const char* kPageName = "Inventory";
+inline constexpr const char* kPageName = kPageInventory;
 
 enum class Group : uint8_t { Worn, Weapons, Gadgets, Satchel, Materials, Count };
 inline constexpr int kGroups = static_cast<int>(Group::Count);
@@ -45,7 +46,7 @@ inline const char* GroupName(Group g) {
     switch (g) {
         case Group::Worn: return "Worn";
         case Group::Weapons: return "Weapons";
-        case Group::Gadgets: return "Gadgets & ammo";
+        case Group::Gadgets: return "Gadgets";
         case Group::Satchel: return "Satchel";
         case Group::Materials: return "Materials";
         default: return "?";
@@ -429,7 +430,7 @@ inline PageContent Build(const State& st, const In& in) {
             const bool worn = slot != gear::Slot::Count;
             const std::string id = std::to_string(item.id);
             if (worn) {
-                detail::Row(&p, "stash:" + id, room ? "Unequip (to the satchel)" : "Unequip (satchel full)", acts && room);
+                detail::Row(&p, "stash:" + id, "Unequip", acts && room);  // to the satchel; full: greyed
             } else {
                 const gear::Slot to = gear::SlotFor(inv, item);
                 const char* refused = item.kind == gear::Kind::Taken
@@ -437,7 +438,7 @@ inline PageContent Build(const State& st, const In& in) {
                                           : nullptr;
                 detail::Row(&p, "wear:" + id, "Equip", acts && to != gear::Slot::Count && !refused);
             }
-            detail::Row(&p, "drop:" + id, "Drop it", acts);
+            detail::Row(&p, "drop:" + id, "Drop", acts);
             detail::Row(&p, "back", "Back");
             if (!acts) readOnly(&p);
             break;

@@ -28,6 +28,10 @@
 //                          owner: Kage-Kubi failed while running and every tap crouched): the
 //                          tap was meant for him, so the haptic and "Kage-Kubi: no target in
 //                          front", never a crouch toggle;
+//   5c. as 5 and 5b       enemies in front within range, but every one aware of Jin (in a
+//                          fight) and none in Kage-Kubi's live smoke (2026-12-16, the owner:
+//                          "Kage-Kubi can be done whenever"; KageKubi.h Eligible): the crouch
+//                          with the tanto at the hip; with it in the hand refused ("seen");
 //   6. Kage-Kubi, refused  an enemy is targeted but it waits (cooling down, a game move has Jin,
 //                          not enough Resolve): a light buzz, no crouch (the tap was meant for
 //                          him, and a crouch in front of an enemy is never what was meant);
@@ -62,6 +66,7 @@ enum class Why : uint8_t {
     Ask,          // the pose job decides
     Situation,    // a state where Kage-Kubi never goes (the refusal says which)
     NoTarget,     // no enemy in front within range
+    Seen,         // enemies in front, but all aware of Jin and out of the smoke
     Waits,        // targeted, but it waits (the refusal says why)
     Target,       // targeted: Kage-Kubi
 };
@@ -74,6 +79,7 @@ inline const char* WhyText(Why w) {
         case Why::Ask: return "Kage-Kubi may take it: its target is looked for";
         case Why::Situation: return "Kage-Kubi cannot go now";
         case Why::NoTarget: return "no enemy in front within range";
+        case Why::Seen: return "every enemy in front is aware of Jin (in a fight), none in the smoke";
         case Why::Waits: return "an enemy is targeted, but Kage-Kubi waits";
         case Why::Target: return "an enemy is targeted";
     }
@@ -113,14 +119,14 @@ inline bool Waits(kagekubi::Refuse r) {
 // enemy in front within range, `tantoInHand` the tanto in the right hand now (not at the hip).
 inline Owner AtJob(kagekubi::Refuse refused, bool targeted, Why* why, bool tantoInHand = false) {
     if (refused != kagekubi::Refuse::None && refused != kagekubi::Refuse::NoEnemy &&
-        !Waits(refused)) {
+        refused != kagekubi::Refuse::Seen && !Waits(refused)) {
         *why = refused == kagekubi::Refuse::Off ? Why::KageOff
                : refused == kagekubi::Refuse::NoTanto ? Why::NoTanto
                                                       : Why::Situation;
         return Owner::Crouch;
     }
     if (!targeted) {
-        *why = Why::NoTarget;
+        *why = refused == kagekubi::Refuse::Seen ? Why::Seen : Why::NoTarget;
         return tantoInHand ? Owner::KageRefused : Owner::Crouch;
     }
     if (Waits(refused)) {

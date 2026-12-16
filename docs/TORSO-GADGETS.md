@@ -539,19 +539,100 @@ CameraProbe.cpp (`ThrowReleasedGadgets`, `KunaiTick`).
 - **Log**: `kunai: thrown ... released YES/NO ... target ... arc ...`, `kunai: let go WITHOUT a
   throw ... DROPPED`, `kunai: flight ... ended ... HIT/MISSED`, `kunai: recovered one ...`.
 
+### 13b. Arrows on the kunai's arc (2026-12-16)
+
+The owner, in the headset: "Arrows should get the same kunai treatment so it has that same auto aim
+magic." Pure logic in `src/game/ArrowAim.h` (tests/arrow_aim_selftest.cpp); the arc and steer are
+KunaiArc.h's own (`MakeArc`, `Steer`), now carrying each projectile's gravity and most speed. The
+game side is CameraProbe.cpp: `OnArrowLaunch` and `MakeMultiNock` queue each arrow Jin looses,
+`ArrowAimTick` (after `KunaiTick`) aims and steers it.
+
+- **Target**, on the arrow's first update on its line: of the living hostiles within
+  `arrow_aim_range` (40 m) whose head (or chest) lies within `arrow_aim_cone` (8 deg) of its line,
+  the one the player looks at (within 10 deg of the view's middle), else the nearest. Each arrow of
+  a multi-nock fan looks within `arrow_aim_fan_cone` (12 deg) of its own line and takes an enemy no
+  earlier arrow of the fan took (all taken: it shares the nearest). Point blank (under 1.5 m) and
+  out of reach of its speed: not taken.
+- **Arc**: from where the arrow is, along its line, into his head joint (`arrow_aim_target head`)
+  or his chest's middle (`chest`), followed each update. Its speed and gravity are the arrow's own
+  (the draw sets its speed): it bows over the line by its own drop, a weaker draw lobs higher, and
+  the steer never drives it past 1.25 times its speed or turns it back.
+- **Let go** (it flies on by itself) when he is down or gone, more than 12 deg past the cone, or it
+  passed him. The launch nudge (ArrowAssist.h) is not used while the aim is on.
+- **Words** in `vr_bow.txt`, after its numbers: `arrow_aim on|off`, `arrow_aim_cone <deg>`,
+  `arrow_aim_fan_cone <deg>`, `arrow_aim_target head|chest`, `arrow_aim_range <m>`.
+- **Log**: `bow: arrow aim ON ...` (the settings), `bow: arrow aim: ARROW ... TAKES ...` or `... NO
+  target ...`, `... let go after ...`, `... ended after ... HIT/MISSED ...` (judged from the game's
+  hit place), and every 10 s while arrows flew, `bow: arrow aim: the last 10 s: ...`.
+
+## Worn on a forearm: it rides the sleeve (fix/forearm-kunai-twist, 2026-12-16)
+
+The owner (headset): "When I mentioned the kunai math I meant for when it rotates around my wrist
+BEFORE I pick it up - I have to guess where it's going to go." The wrist anchor (the kunai and the
+darts on the left forearm, the map scroll on the right, a shield slung on the left forearm) took
+its roll from the back of the hand, the controller's whole roll. The skin and the sleeve follow
+the forearm's skinned joints (505, 508, 509, 510; `ForearmTwist.h`), which turn by only their
+share of it (10% at the elbow, then 25/50/75% of the rest), so at the kunai's middle the arm
+turned by about two thirds of the hand's roll and the kunai slid round it by the other third
+(bout 360: a left twist of -79 deg as the right hand took it; -179 for minutes in bout 362: 25
+to 60 deg, 3 to 7 cm, off the skin).
+
+Now the anchor's up is the forearm's own top from the posed skeleton: the back (left -Y, right
++Y) of the two skinned joints around the worn things' middle, 9 cm up from the wrist, blended by
+place (`forearmtwist::WornBack`), kept with the posed elbow each image (`PosedArm`). The reach,
+the grab's segment, the multi-hold's source and the meshes all use that frame; the throw is the
+hand's, as before. Without a posed arm it falls back to the back of the hand.
+
+**Always in view** (bout 363, the owner: "Always stays behind the forearm"). With the left hand
+turned palm up (the log's twist -98 as the right hand hovered it) the skin's top, and the kunai
+with it, faced down and away; the frames show the fan of kunai sticking out from under both edges
+of the arm, and the game's depth rightly hid the rest behind it. So the kunai rides the skin only
+within 45 deg of the eye's side of the forearm (round its line); past that it slides along the
+skin to stay at that edge (`torsogadgets::FaceTheEye`, the gadgets' own body only: the eye from
+the view in his model space). It is never behind its own arm, so the game's depth test is left as
+it is: the other hand, its fingers and the world in front still hide it.
+
+- **Log**, once a second while the kunai is worn: `kunai roll: worn on the left forearm at A deg
+  round from the elbow's joint, the skin under it ... S, the hand H (the twist's total T); the
+  kunai D deg off the skin ... (it rides the skin); slid X deg to stay on the eye's side`. D stays
+  about 0; H moves by the whole roll; `SLID` when it was kept in view.
+- **Tests**: `forearm_twist_selftest` section 5 (the hand rolled -90..+90: the kunai within 1
+  deg of its spot on the skin, turning the twist joints' way by less than the hand; the old
+  anchor drifted over 20 deg), section 7 (the forearm's top all the way round: the kunai within
+  45 deg of the eye's side, unmoved inside it, as far up the arm and 6.5 cm from its line),
+  `map_scroll_selftest` (the scroll rides the sleeve).
+
 ## The map scroll (`map_scroll.txt`, 2026-12-09)
 
 The owner: "When we grab that scroll, the map opens up." Off with no file (the launcher's
 Hands tab, "Map scroll"); `game/MapScroll.h`, `tests/map_scroll_selftest.cpp`.
 
 - **`forearm`** (or an empty file): a rolled scroll lies on Jin's **right** forearm, the kunai's
-  place on the left forearm mirrored (6.5 cm from the forearm's line, rolling with the back of
-  the right hand), 5 cm further up the arm so its 14 cm lie along it. The **left** grip closed
+  place on the left forearm mirrored (6.5 cm from the forearm's line, rolling with the sleeve: see
+  "Worn on a forearm" below), 5 cm further up the arm so its 14 cm lie along it. The **left** grip closed
   on it (within 10 cm of it anywhere along it, nearer it than any gadget, the left hand not
-  holding the scabbard, the bow or a gadget) takes it: a firm pulse and the pad's BACK (the
-  game's map, `input::PressBack`), unless a game screen is up already. While held it is drawn in
-  the left fist and that grip is not LB. Letting go puts it back and presses B while a game
-  screen is still up (none when the player closed the map already).
+  holding the scabbard, the bow or a gadget) takes it: a firm pulse and the game's map, unless a
+  game screen is up already. While held it is drawn in the left fist and that grip is not LB (nor
+  in the game menu). Letting go puts it back and presses B while a game screen is still up (none
+  when the player closed the map already); let go before the menu came, B waits for it (1.5 s).
+- **The way to the map** (2026-12-16, `MapScroll.h` MapOpener; the VR menu's Map row asks the
+  same): START (the game menu), then LB every 0.35 s until the map's own screen (36 WorldMap) is
+  up, 8 at most (Map is the first tab, so LB reaches it from any tab). The pad's BACK was sent
+  before: the owner, 14:40 in the headset, "The map scroll on the right arm is actually focus
+  mode". The game's btnk table (`+0x1130200`, build v1053.9.1110.1020) has the pad's BACK, raw
+  bit 18 (the touch pad's press, the Xbox View), as btnk 21 `Focus` (the focused hearing) and btnk
+  88 `OpenPaintingMap` (keyboard only); in play the Focus takes it. While the tabs are walked the
+  VR inventory leaves the Gear tab alone. Log: `map:` lines (each step, with the time since START).
+- **The focus grip** (2026-12-16, `game/FocusGrip.h`; the owner: "a grip at either side of the
+  headset"): a free hand closing its grip at either ear (within 13 cm of it in the headset's own
+  frame; not on the face's middle line, not more than 4 cm behind the ear, not 10 cm under it or
+  9 over it) taps BACK, the game's focused hearing, with a soft tick; letting go taps it again
+  (`focus_end tap`; `focus_end release` only lets go). Not with that hand holding anything, not a
+  left grip with the sword out (its guard), not in a menu or a scene; a left grip the bow took (its
+  spot is at the left side of the head) is the bow's; the back slot leaves a grip the focus took.
+  The grip is kept from the game's LB and RB and from the gadgets while held. On with no file;
+  `focus_grip off` in `map_scroll.txt` turns it off. Log: `focus grip:` lines (each start, end,
+  refusal with its reason, every 10 s while held).
 - **`quiver`**: no scroll. The right hand at the quiver (the bow grips' quiver reach, behind the
   hip) with **only** the right thumb on its thumb rest for 0.3 s opens the map (again: B closes
   it). Any trigger, grip, A, B or stick click cancels the count and blocks it until the thumb is
@@ -562,4 +643,4 @@ Hands tab, "Map scroll"); `game/MapScroll.h`, `tests/map_scroll_selftest.cpp`.
 - **Needs** `torso_gadgets.txt` (the scroll is placed by the gadgets' pose step) and, for
   `quiver`, `vr_bow.txt` with its grips.
 - **Log:** `map scroll:` lines (the mode, the scroll's place once, each take, let-go and press,
-  and the game's screens up).
+  and the game's screens up), `map:` lines for the way to the map.

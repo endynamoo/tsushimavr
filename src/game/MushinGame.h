@@ -171,6 +171,18 @@ void SkillGust(float strength);
 bool ReadJinResolve(uintptr_t base, float* value);
 bool SpendJinResolve(uintptr_t base, float amount);
 
+// The game's time dilation per character (the one Jin's real speed in the focus uses), for any
+// person: Kanashibari holds the bound still in time (KanashibariGame.cpp). The game's thread.
+// Whether the game's code is the one known (checked once).
+bool TimeDilationReady();
+// Puts `factor` on `person`'s own time for `holdS` real s (it lapses by itself unless held again);
+// the dilation's id, or -1.
+int HoldTime(uintptr_t person, float factor, float holdS);
+// Whether `id` is still on `person` (the game clears them all on a load).
+bool TimeHeld(uintptr_t person, int id);
+// Takes it away (an unknown id: nothing).
+void ReleaseTime(int id);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P4): the
 // blend's wind and storm.
 feature::Feature& TableRow();

@@ -42,7 +42,15 @@ void Words() {
     Check("words: no file, not active", !vrui::Active(s));
     s = vrui::Parse(true, "");
     Check("words: an empty file is on, body-locked, shared look", vrui::Active(s) && s.body && s.sharedStyle && s.understood);
-    Check("words: the defaults", Near(s.hudTurn, 45.0f) && Near(s.hudSettle, 6.0f) && Near(s.hudFightTurn, 70.0f) &&
+    Check("words: the ink look by default", s.inkStyle);
+    {
+        const vrui::Settings ink = vrui::Parse(true, "style ink"), shared = vrui::Parse(true, "style shared"),
+                             old = vrui::Parse(true, "style old"), bad = vrui::Parse(true, "style paper");
+        Check("words: style ink|shared|old", ink.inkStyle && ink.sharedStyle && ink.understood && !shared.inkStyle &&
+                                                 shared.sharedStyle && shared.understood && !old.inkStyle &&
+                                                 !old.sharedStyle && old.understood && !bad.understood && bad.inkStyle);
+    }
+    Check("words: the defaults", Near(s.hudTurn, 20.0f) && Near(s.hudSettle, 1.5f) && Near(s.hudFightTurn, 70.0f) &&
                                      Near(s.hudSize, 52.0f) && Near(s.hudUp, 6.0f) && Near(s.bannerDistance, 1.1f) &&
                                      Near(s.bannerScale, 1.0f) && Near(s.bannerTurn, 25.0f));
     s = vrui::Parse(true, vrui::kShippedText);
@@ -71,7 +79,7 @@ void HudBase() {
                                                      Near(plain.upMax, 90.0f));
     const hud::Settings base = vrui::HudBase(vrui::Parse(true, ""));
     Check("hud: body-locked: yaw only, 45 deg, 6 s, 70 in a fight, 52 deg, 6 up",
-          !base.followPitch && Near(base.threshold, 45.0f) && Near(base.reanchor, 6.0f) && Near(base.fightTurn, 70.0f) &&
+          !base.followPitch && Near(base.threshold, 20.0f) && Near(base.reanchor, 1.5f) && Near(base.fightTurn, 70.0f) &&
               Near(base.size, 52.0f) && Near(base.upMax, 6.0f));
     const hud::Settings head = vrui::HudBase(vrui::Parse(true, "follow head"));
     Check("hud: follow head keeps the old follow, still the size", head.followPitch && Near(head.threshold, d.threshold) &&
@@ -94,14 +102,15 @@ void Anchor() {
     bool glided = false;
     for (int i = 0; i < 1000; ++i) glided |= a.Update(s, 0.0f, (i % 2 ? -60.0f : 40.0f) * kDeg, 0.011f);
     Check("anchor: pitch alone never moves it", !glided && Near(a.pitch, 0.0f) && Near(a.yaw, 0.0f));
-    // A look 30 deg aside for 3 s: stays (the old one glided past 30 deg or after 3 s).
+    // A look 15 deg aside for 1 s: stays (inside the 20 deg dead zone, under the 1.5 s settle; the
+    // owner, 2026-12-16: "follow a little faster": they were 45 deg and 6 s).
     glided = false;
-    for (int i = 0; i < 270; ++i) glided |= a.Update(s, 30.0f * kDeg, 0.0f, 0.011f);
-    Check("anchor: 30 deg for 3 s, still", !glided && Near(a.yaw, 0.0f));
-    // ... but 6 s brings it round.
-    for (int i = 0; i < 700; ++i) glided |= a.Update(s, 30.0f * kDeg, 0.0f, 0.011f);
-    Check("anchor: 30 deg for 6 s, it comes round", glided && std::fabs(a.yaw - 30.0f * kDeg) < 2.0f * kDeg);
-    // A turn past 45: at once.
+    for (int i = 0; i < 90; ++i) glided |= a.Update(s, 15.0f * kDeg, 0.0f, 0.011f);
+    Check("anchor: 15 deg for 1 s, still", !glided && Near(a.yaw, 0.0f));
+    // ... but 1.5 s brings it round.
+    for (int i = 0; i < 300; ++i) glided |= a.Update(s, 15.0f * kDeg, 0.0f, 0.011f);
+    Check("anchor: 15 deg for 3 s, it comes round", glided && std::fabs(a.yaw - 15.0f * kDeg) < 2.0f * kDeg);
+    // A turn past 20: at once.
     hud::Anchor b;
     b.Update(s, 0.0f, 0.0f, 0.01f);
     Check("anchor: a 50 deg turn, a glide", b.Update(s, 50.0f * kDeg, 0.0f, 0.011f));
@@ -268,8 +277,12 @@ void WordsPart2() {
     vrui::Settings s = vrui::Parse(true, "");
     Check("words 2: the defaults", s.sharpHud && Near(s.guideDistance, 1.1f) && Near(s.menuGlide, 0.25f) &&
                                        s.subtitlesOwn && Near(s.subtitlePitch, -15.0f) &&
-                                       Near(s.subtitleTurn, 20.0f) && s.vrPrompts && s.understood && !s.droppedWrist);
-    Check("words 2: all on with the file", vrui::SharpHud(s) && vrui::SubtitlesOwn(s) && vrui::VrPrompts(s) &&
+                                       Near(s.subtitleTurn, 20.0f) && !s.vrPrompts && s.understood && !s.droppedWrist);
+    // R11's prompts: the game's own by default since the owner, 2026-12-16 ("drive everything back
+    // through the new VR UI"); `prompts vr` brings the mod's words back.
+    Check("words 2: prompts vr", vrui::VrPrompts(vrui::Parse(true, "prompts vr")) &&
+                                     vrui::Parse(true, "prompts vr").understood);
+    Check("words 2: all on with the file", vrui::SharpHud(s) && vrui::SubtitlesOwn(s) && !vrui::VrPrompts(s) &&
                                                Near(vrui::GuideDistance(s), 1.1f) && Near(vrui::MenuGlide(s), 0.25f));
     for (const char* text : {"off", "off\nsubtitles own"}) {
         const vrui::Settings o = vrui::Parse(true, text);
