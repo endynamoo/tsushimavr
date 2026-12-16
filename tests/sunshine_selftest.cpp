@@ -225,6 +225,13 @@ void TestSun() {
         Check("gate: given back for a cutscene/title", !KeepSunThroughGate(true, false, false));
         Check("gate: open: SunTick's own way", !KeepSunThroughGate(true, true, false));
         Check("gate: not wanted: nothing kept", !KeepSunThroughGate(false, false, true));
+        // fix/weather-through-menus: the weather request too, through a menu or fast travel only.
+        Check("weather gate: kept through a menu", KeepWeatherThroughGate(true, false, true));
+        Check("weather gate: given back for a cutscene/title", !KeepWeatherThroughGate(true, false, false));
+        Check("weather gate: open: the usual way", !KeepWeatherThroughGate(true, true, true));
+        Check("weather gate: no weather word: nothing kept", !KeepWeatherThroughGate(false, false, true));
+        // Kept, the step leaves our listed request alone (no Remove, no Add).
+        Check("weather gate: the held request stays", WeatherStep(true, 1, true, 1, true, true, true, false) == Ask::None);
     }
 }
 

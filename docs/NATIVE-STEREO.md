@@ -2894,6 +2894,22 @@ brings the old saw back for an A/B. Log: `sunshine: sunshine.txt ON: the world's
   `ClosedForLoad`): no more sun snaps from the held hour to the world's clock and back at each menu
   (16:20-16:23: 12:00 -> 13:30, 13:54, 14:00, 14:05). A cutscene, the title or the prologue still
   give it back. Log: `held back: ... (a load); the sun's override kept at the held hour`.
+- **The weather request is kept through a load or a menu too** (fix/weather-through-menus,
+  2026-12-16, `KeepWeatherThroughGate`). The owner, 12:20 and 13:00 (FG on): "road textures break",
+  "the road and sky change". The 12:48 session's recording (bout359, t = 290 s, 12:52:55) shows the
+  path near him glossy and wet, with puddles, under a clear sky, the same in both eyes: in the real
+  images, so not frame generation (the made frames never reach the window). The log before it:
+  `world look: CLOSED (a load)` at 12:48:40, 12:51:14, 12:51:26, 12:51:35, 12:52:50, 12:53:09 (the
+  map and menus: neither play nor the menu camera is a "load"), each followed by `sunshine: weather:
+  our Clear request N taken away: the game's weather picks its own again`, and the request asked
+  again, blended, when play resumed. The game's own weather there was rain (the title's probe:
+  `1 request(s) [prio 1 id 0 Thunder ...]`): every map or menu let it rain for its length, the
+  wetness (the rain's puddles on the paths, `WETNESS_PUDDLE`) built up and dried only slowly after,
+  and the sky changed with it. Now our request stays through a load or a menu, as the sun's
+  override does; a cutscene, the title or the prologue still get the game's own weather. Log: `held
+  back: ... (a load); the sun's override kept at the held hour (no sun snap); our weather request
+  kept (no rain or wet roads from the game's own weather)`, and no `taken away` line at a menu.
+  Mushin's storm still asks for Thunder at priority 100 (its rain and wet roads are its own).
 - Note: sunshine.txt with no `hour` line is still `hour 12` (the default), so "no hour line" never
   meant a moving sun: the log says `the world's clock held at 12:00`. `hour off` lets it move.
 
