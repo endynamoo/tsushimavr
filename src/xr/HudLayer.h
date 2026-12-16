@@ -61,6 +61,12 @@ void SetGameSize(uint32_t width, uint32_t height);
 // fight turn (hud::Settings::fightTurn) the HUD's anchor holds still then. Any thread.
 void SetFight(bool fight);
 
+// The headset for the single flat quad (xr/HudSingle.h): the runtime's recommended eye size, the
+// eye image's size and each view's fov angles {left, right, up, down} (radians, XrFovf). Called each
+// located frame from the XR thread; taken (and logged) once a session, the first time it is usable.
+void SetHeadset(uint32_t recommendedWidth, uint32_t recommendedHeight, uint32_t eyeWidth, uint32_t eyeHeight,
+                const float fov0[4], const float fov1[4]);
+
 // game_hud.txt (xr/GameHud.h): on, minimal or off; looked at once a second and logged when it
 // changes. Layers leaves out the quads the mode drops; the eyes' pass asks EyesShown.
 gamehud::Mode GameHudMode();

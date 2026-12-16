@@ -252,6 +252,7 @@ struct StageClock {
 // the headset showed layer 0 as black, although its contents were correct.
 XrSwapchain g_eyeSwapchain[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 uint32_t g_swapchainWidth = 0;
+uint32_t g_recommendedWidth = 0, g_recommendedHeight = 0;  // the runtime's, for the HUD's log
 char g_xrSystemName[XR_MAX_SYSTEM_NAME_SIZE] = {};       // for resolution.txt's record
 char g_xrRuntimeName[XR_MAX_RUNTIME_NAME_SIZE] = {};
 uint32_t g_swapchainHeight = 0;
@@ -9024,6 +9025,10 @@ bool CreateSwapchain() {
     }
     g_swapchainWidth = configs[0].recommendedImageRectWidth;
     g_swapchainHeight = configs[0].recommendedImageRectHeight;
+    g_recommendedWidth = configs[0].recommendedImageRectWidth;
+    g_recommendedHeight = configs[0].recommendedImageRectHeight;
+    Log("xr: the runtime's recommended eye %ux%u (most %ux%u)", configs[0].recommendedImageRectWidth,
+        configs[0].recommendedImageRectHeight, configs[0].maxImageRectWidth, configs[0].maxImageRectHeight);
     // resolution.txt's record of the headset (docs/HEADSET-RESOLUTION.md).
     headsetres::SetEyeSize(g_swapchainWidth, g_swapchainHeight, g_xrSystemName, g_xrRuntimeName);
 
@@ -10435,6 +10440,15 @@ void ThreadMain() {
                                               &viewCount, views);
         if (XR_SUCCEEDED(locate) && viewCount > 0 &&
             (viewState.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
+            // The single flat HUD quad is sized from the headset first (xr/HudSingle.h): taken once.
+            if (viewCount >= 2) {
+                const float fov0[4] = {views[0].fov.angleLeft, views[0].fov.angleRight, views[0].fov.angleUp,
+                                       views[0].fov.angleDown};
+                const float fov1[4] = {views[1].fov.angleLeft, views[1].fov.angleRight, views[1].fov.angleUp,
+                                       views[1].fov.angleDown};
+                hudlayer::SetHeadset(g_recommendedWidth, g_recommendedHeight, g_swapchainWidth, g_swapchainHeight,
+                                     fov0, fov1);
+            }
             static bool dumpedViews = false;
             if (!dumpedViews) {
                 dumpedViews = true;

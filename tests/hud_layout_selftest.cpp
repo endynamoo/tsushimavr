@@ -166,7 +166,10 @@ void TestBand() {
 void TestLayoutParse() {
     Check("layout: the parts by default", Parse("").layout == 1);
     Check("layout: 0 is the band", Parse("layout = 0").layout == 0);
-    Check("layout: anything else is the parts", Parse("layout = 7").layout == 1);
+    Check("layout: 1 is the parts", Parse("layout = 1").layout == 1);
+    Check("layout: 2 is the single quad", Parse("layout = 2").layout == kLayoutSingle);
+    Check("layout: anything past 2 is the single quad", Parse("layout = 7").layout == kLayoutSingle);
+    Check("layout: anything else is the parts", Parse("layout = 0.5").layout == 1);
     Near("spread: default", Parse("").spread, 1.0f);
     Near("spread: read", Parse("spread=1.5").spread, 1.5f);
     Near("spread: clamped", Parse("spread=9").spread, 2.0f);
