@@ -7,10 +7,10 @@
 //
 // In play, the left controller's menu button opens the mod's own panel (the VR main menu's
 // panel and lasers, with an in-game page set) and never sends START to the game. Pressing it
-// again, or B on the first page, closes it. Its pages: Resume; Game menu (the game's own pause
+// again, or B on the first page, closes it. Its pages: Resume; Game (the game's own pause
 // menu, by one START: the way to skills, the map's options and the game's settings until ours
 // replace them); Map (the game's map button, the pad's touch pad); the pages the mod's parts
-// add (AddPage: Equipment, Settings); Quit game (with a confirm).
+// add (AddPage: Equipment, Settings); Quit (with a confirm).
 //
 // menu_button.txt: `vr` (the default, also with no file) or `game` (the old way: the button is
 // the game's START); `pause on|off` (on with no line): the game's time stopped while the panel
@@ -21,6 +21,8 @@
 // The pure part, tested offline by in_game_menu_selftest: the switch, the button's routing,
 // the let-go after closing, and the menu's pages and state machine. No game, Windows or OpenXR
 // code: the game side is InGameMenuGame.cpp, the picture InGameMenuPanel.h.
+//
+// One word per button: every page name and button the mod's menus offer is one word (OneWord).
 
 #include <cstdint>
 #include <string>
@@ -96,7 +98,7 @@ struct RouteOut {
 
 // Where each press of the menu button goes. `game`: always the game's START. `vr`: a press
 // opens or closes our panel and never reaches the game, but when the game's own menu is up (one
-// the Game menu row opened, the map, the title) the press is the game's, held as long as the
+// the Game row opened, the map, the title) the press is the game's, held as long as the
 // button is: START closes the game's menus.
 class Router {
 public:
@@ -182,6 +184,88 @@ private:
     Buttons held_;
 };
 
+// --- One word per button ------------------------------------------------------------------------
+// The owner, 2026-12-16: "Instead of saying 'Make your samurai', it should say 'Samurai'. That way
+// it fits cleanly with the rest of the options in the menu. We should make a rule that it's only
+// one word per button that we're offering." Every button the mod's menus offer (this menu's first
+// page and the pages' names, the pages' links and actions, the VR main menu's buttons) is ONE
+// word. A value after the word is not a word: a setting's ": value" ("Hair: 3", "Sort: newest"), a
+// count ("Worn (3)", "Next (1 of 2)", "Tales (2 open)", "Inspect 2", "Inventory 3/24") and a
+// "(new)" mark. A button not ready yet is its word greyed, never "Jutsu (soon)". Rows that name
+// the player's own things (a save, a tale, a jutsu, a worn piece, a loadout) show those names.
+// Checked by in_game_menu_selftest (the tables here and in VrMainMenuPanel.h, the pages' rows,
+// and every literal label in src/); AddPage logs a name that breaks it.
+
+namespace detail {
+inline bool Digit(char c) { return c >= '0' && c <= '9'; }
+}  // namespace detail
+
+// A button's word: its label up to the value after it (above), without spaces round it.
+inline std::string ButtonWord(const std::string& label) {
+    size_t end = label.size();
+    const size_t colon = label.find(':');
+    if (colon != std::string::npos) end = colon;
+    for (size_t i = 0; i + 1 < end; ++i) {
+        if (label[i] != ' ') continue;
+        const char next = label[i + 1];
+        // A count: a number, or brackets with one (or "(new)"); a label's start that a count is
+        // added to ("Next (" + ...) ends with its bracket.
+        const bool count = detail::Digit(next) ||
+                           (next == '(' && (i + 2 == label.size() || detail::Digit(label[i + 2]) ||
+                                            label.compare(i + 1, 5, "(new)") == 0));
+        if (count) {
+            end = i;
+            break;
+        }
+    }
+    size_t from = 0;
+    while (from < end && label[from] == ' ') ++from;
+    while (end > from && label[end - 1] == ' ') --end;
+    return label.substr(from, end - from);
+}
+
+// The rule: the button's word is there and is one word (no space in it).
+inline bool OneWord(const std::string& label) {
+    const std::string word = ButtonWord(label);
+    return !word.empty() && word.find(' ') == std::string::npos;
+}
+
+// The pages the mod's parts add (AddPage), by name: the first page's right column, in its order.
+inline constexpr const char* kPageInventory = "Inventory";  // InGameMenuInventory.h
+inline constexpr const char* kPageWar = "War";              // the war table, WarTable.h
+inline constexpr const char* kPageEquipment = "Equipment";  // InGameMenuEquipment.h
+inline constexpr const char* kPageSamurai = "Samurai";      // the samurai creator, SamuraiCreator.h
+inline constexpr const char* kPageSettings = "Settings";    // xr/HeadTracking.cpp
+inline constexpr const char* kPageJutsu = "Jutsu";          // the jutsu loadout, JutsuLoadout.h
+inline constexpr const char* kPageTraining = "Training";    // the training yard, TrainingYard.h
+inline constexpr const char* kPageNames[] = {kPageInventory, kPageWar,   kPageEquipment, kPageSamurai,
+                                             kPageSettings,  kPageJutsu, kPageTraining};
+
+// The Settings page's rows (xr/HeadTracking.cpp; the controls card's are ControlsCard.h's).
+inline constexpr const char* kSettingsControls = "Controls";  // the controls guide (VrMenu.h)
+inline constexpr const char* kSettingsDebug = "Debug";        // the debug panel, shown or hidden
+
+// The pages' names before the rule (2026-12-16), each with its name now: a page asked for by its
+// old name (AddPage, HasPage, OpenPage, PageShown) is the new one, so a link or a part that still
+// says it opens the page.
+struct OldPageName {
+    const char* old;
+    const char* now;
+};
+inline constexpr OldPageName kOldPageNames[] = {
+    {"War table", kPageWar},
+    {"Training yard", kPageTraining},
+    {"Make your samurai", kPageSamurai},
+    {"Jutsu loadout", kPageJutsu},
+};
+
+inline std::string PageNameNow(const std::string& name) {
+    for (const OldPageName& o : kOldPageNames) {
+        if (name == o.old) return o.now;
+    }
+    return name;
+}
+
 // --- The pages the mod's parts add (AddPage) --------------------------------------------------
 
 struct PageRow {
@@ -229,8 +313,8 @@ inline constexpr int kSideTop = 96, kSideStep = 56, kSideH = 48;
 using vrmainmenu::kHeight;
 using vrmainmenu::kWidth;
 
-// The first page's right column: 7 pages (Inventory first, then War table, Equipment, the samurai
-// creator, Settings, the jutsu loadout and the training yard). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
+// The first page's right column: 7 pages (kPageNames: Inventory first, then War, Equipment,
+// Samurai, Settings, Jutsu and Training). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
 // the seventh still ends above Quit (540).
 inline constexpr int kMaxPages = 7;
 inline constexpr int kRoomyPages = 5;

@@ -138,8 +138,8 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 |---|---|---|---|---|---|---|
 | Motion guide | Opens once, B closes (since the hand signs, 2026-12-07, the full prayer clap is the seal stance; a quick clap let go within 1 s, `hand_signs.txt` `menutap 1`, opens it; `docs/VR-MENU.md`) | None | Right, B | `no_vr_menu.txt` | On | Changing |
 | Skip cutscene | Hold A button for 2 s ([CUTSCENE-SKIP.md](CUTSCENE-SKIP.md)) | None | Right, A | - | On | New |
-| VR menu, pause | Left menu button: the mod's VR menu (Resume, Game menu, Map, Equipment, Settings, Training yard, Quit game; [VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6) | Start | Left, Menu | `menu_button.txt` (`game`: the game's START as before) | On | New |
-| Training yard | Left menu button, Training yard, Start the yard here: three dummies 5 m ahead (and one 15 m off for the bow), a lesson strip low in your view for 12 lessons, you cannot die, ammo is not used up; Leave the yard, Reset dummies, Sparring partner, Next lesson on the same page ([TRAINING-YARD-RESEARCH.md](TRAINING-YARD-RESEARCH.md)) | None | Left, Menu | `main_menu.txt` (`yard off` hides it) | On | New |
+| VR menu, pause | Left menu button: the mod's VR menu (Resume, Game, Map, Inventory, War, Equipment, Samurai, Settings, Jutsu, Training, Quit; one word a button; [VR-MAIN-MENU.md](VR-MAIN-MENU.md) 4.6, 4.7) | Start | Left, Menu | `menu_button.txt` (`game`: the game's START as before) | On | New |
+| Training yard | Left menu button, Training, Start: three dummies 5 m ahead (and one 15 m off for the bow), a lesson strip low in your view for 12 lessons, you cannot die, ammo is not used up; Leave, Reset (the dummies), Sparring, Next (the next lesson) on the same page ([TRAINING-YARD-RESEARCH.md](TRAINING-YARD-RESEARCH.md)) | None | Left, Menu | `main_menu.txt` (`yard off` hides it) | On | New |
 | Choose | A button | A | Right, A | - | On | Tested |
 | Back | B button | B | Right, B | - | On | Tested |
 | X, Y | X and Y buttons | X, Y | Left, XY | - | On | Tested |

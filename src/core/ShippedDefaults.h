@@ -315,7 +315,7 @@ inline const std::vector<Default>& All() {
         // Equipment page shows the game's counts and slots, wears, stashes and drops the mod's gear,
         // and the game's Gear tab is sent to it. It never writes the game's inventory or save.
         {L"inventory.txt", "on\n"},
-        // "Make your samurai" (SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md; the owner,
+        // The samurai creator, its page "Samurai" (SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md; the owner,
         // 2026-12-14: "make a samurai character creator ... in the VR menu"): its page in that
         // menu (hair, beard, class look, mask, helmet, class sounds), the view out of the body
         // while it is shown, the look kept per save slot in tsushimavr_look.json. Never the

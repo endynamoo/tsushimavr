@@ -119,13 +119,12 @@ ingamemenu::PageContent Page() {
         c.lines.push_back(prompt.empty() ? std::string() : prompt[0] + (prompt.size() > 1 ? " ..." : ""));
         c.lines.push_back(g_coach.DoneLine());
         const int n = (g_coach.current() + 1) % kLessonCount;
-        next = "Next lesson: " + std::to_string(n + 1) + " " + kLessons[n].name;
+        next = std::string(kRowNext) + ": " + std::to_string(n + 1) + " " + kLessons[n].name;  // the next lesson
         nextDone = g_coach.done(n);
     }
-    c.rows.push_back({running || active ? "leave" : "start", running || active ? "Leave the yard" : "Start the yard here",
-                      true, false, false});
-    c.rows.push_back({"reset", "Reset dummies", running, false, false});
-    c.rows.push_back({"spar", "Sparring partner", true, true, practiceyard::Sparring()});
+    c.rows.push_back({running || active ? "leave" : "start", running || active ? kRowLeave : kRowStart, true, false, false});
+    c.rows.push_back({"reset", kRowReset, running, false, false});  // the dummies
+    c.rows.push_back({"spar", kRowSparring, true, true, practiceyard::Sparring()});
     c.rows.push_back({"next", next, true, true, nextDone});
     return c;
 }
@@ -263,7 +262,7 @@ void Hint(uint64_t now, bool playing, bool running) {
     if (!(spirit ? g_playMs >= kHintAfterSpiritMs : g_playMs >= kHintAfterPlayMs)) return;
     xr::debugpanellayer::ShowAlert(
         "TRAINING YARD",
-        "New to fighting with your hands? Press the left menu button and pick Training yard. It comes to you, "
+        "New to fighting with your hands? Press the left menu button and pick Training. It comes to you, "
         "with dummies and a lesson for every move.",
         kHintShownMs);
     Log("%s: the first-run hint SHOWN after %.0f s of play%s", kName, g_playMs / 1000.0,
@@ -299,7 +298,7 @@ void GameTick(bool running, bool playing) {
     const bool on = vrmainmenu::YardSwitch();
     if (on && !g_pageAdded) {
         g_pageAdded = true;
-        ingamemenu::AddPage("Training yard", &Page, &Row);
+        ingamemenu::AddPage(ingamemenu::kPageTraining, &Page, &Row);  // "Training" (one word a button)
     }
     if (on) Hint(now, playing, running);
     if (g_running.exchange(running, std::memory_order_relaxed) != running && !running) {

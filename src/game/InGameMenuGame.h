@@ -82,7 +82,7 @@ struct XrOut {
     bool holdPad = false;      // closed, a button from then not let go yet (held, below)
     Buttons held;              // those buttons: kept from the game each until its own release;
                                // the sticks and the rest of the pad are the game's at once
-    bool pressedStart = false; // Game menu sent the game's START (for the log's fast-travel hint)
+    bool pressedStart = false; // Game sent the game's START (for the log's fast-travel hint)
     // A game menu screen is up (menu_button.txt `screen`): the player's own buttons and sticks
     // go straight to the game, past the mod's blocks, so its menus can always be left.
     bool gameMenuScreen = false;

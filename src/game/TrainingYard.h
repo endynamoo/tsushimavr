@@ -34,6 +34,15 @@ inline constexpr int kRows = 2;   // rows a card (kTwoRowBanner.rows)
 inline constexpr uint64_t kCardMs = 2600;  // each card this long on the strip
 inline constexpr uint64_t kDoneMs = 3000;  // "Done" this long
 
+// The in-game VR menu's Training page (InGameMenu.h kPageTraining, TrainingYardGame.cpp): its
+// buttons, one word each (InGameMenu.h OneWord). Start (the yard where you stand) or Leave, Reset
+// (the dummies), Sparring (the middle dummy fights you; ticked), Next (": " the next lesson after it).
+inline constexpr const char* kRowStart = "Start";
+inline constexpr const char* kRowLeave = "Leave";
+inline constexpr const char* kRowReset = "Reset";
+inline constexpr const char* kRowSparring = "Sparring";
+inline constexpr const char* kRowNext = "Next";
+
 enum class Skill : uint8_t {
     None,
     Draw,        // the katana drawn into the hand

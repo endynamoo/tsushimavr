@@ -9,6 +9,8 @@
 // Switch: main_menu.txt's `vr on|off` (on with no such line, and with no file; the owner ships
 // everything on). `vr off`: the seamless boot as before (black, its own seamless_boot.txt).
 //
+// One word per button: every button the menu offers is one word (InGameMenu.h OneWord).
+//
 // The pure part, tested offline by vr_main_menu_selftest: the switch, menu_auto_load= in
 // tsushimavr_state.txt, the boot's decision, the save list, the panel's buttons, and the menu's
 // state machine (pointer and stick input to an action). No game, Windows or OpenXR code here:
@@ -62,7 +64,7 @@ inline bool VrFromText(const std::string& text) {
 
 // main_menu.txt's `yard on|off` (the training yard, PracticeYard.h, TrainingYard.h): ON unless a
 // `yard off` line (the last `yard` line wins). A beta gate (the owner, 2026-12-14: "We need the
-// training yard in the beta"): shipped on, as the in-game menu's Training yard page.
+// training yard in the beta"): shipped on, as the in-game menu's Training page.
 inline bool YardFromText(const std::string& text) {
     bool on = true;
     size_t from = 0;
@@ -523,7 +525,7 @@ struct View {
     bool hasSave = false;     // Continue and Load lit
     size_t saves = 0;         // the Load page's rows (kMaxSaveRows at most are shown)
     bool startFresh = true;   // Start fresh lit (only with the mod's own save in use)
-    bool yard = false;        // Training yard lit (main_menu.txt `yard`, on by default, and a save to load)
+    bool yard = false;        // Training lit (main_menu.txt `yard`, on by default, and a save to load)
     bool autoRun = false;     // the auto load runs: only the Auto load box is lit
 };
 
@@ -635,7 +637,7 @@ class Machine {
 public:
     // Opened (at the boot, or by holding B): the main page; the triggers must be let go first.
     // `startFresh`: Start fresh is offered (the mod's own save is in use this launch).
-    // `yard`: Training yard is offered (main_menu.txt `yard`, on by default; lit only with a save).
+    // `yard`: Training is offered (main_menu.txt `yard`, on by default; lit only with a save).
     void Open(bool hasSave, bool autoLoad, const std::vector<SaveEntry>& saves, bool startFresh = true,
               bool yard = false) {
         page_ = Page::Main;

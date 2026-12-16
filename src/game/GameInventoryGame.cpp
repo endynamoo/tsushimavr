@@ -30,7 +30,7 @@ namespace ip = tsv::ingamemenu::invpage;
 constexpr uintptr_t kGearKindNames = 0x17C07F0;
 constexpr uint64_t kEveryMs = 1000;     // the snapshot while the VR menu is up
 constexpr uint64_t kStaleMs = 2500;     // the page reads it itself when older (the game's thread asleep)
-constexpr const char* kPage = "Equipment";
+constexpr const char* kPage = ingamemenu::kPageEquipment;
 
 uintptr_t g_base = 0;
 Layout g_layout;                    // set once at install
@@ -263,8 +263,9 @@ eq::In PageIn(gear::Inventory* inv_, Snapshot* snap_) {
     } else {
         in.gameWhy = "inventory.txt off";
     }
-    in.jutsuPage = FirstPage({"Jutsu", "Jutsu loadout"});
-    in.loadoutPage = FirstPage({"Loadout", "War table"});
+    // The links' pages by name (InGameMenu.h kPageNames), the old names after (HasPage knows them too).
+    in.jutsuPage = FirstPage({ingamemenu::kPageJutsu, "Jutsu loadout"});
+    in.loadoutPage = FirstPage({"Loadout", ingamemenu::kPageWar, "War table"});
     in.last = gear::LastMenuResult();
     gear::MenuOnYou(&in.present, &in.onBack);  // equip-loot
     return in;

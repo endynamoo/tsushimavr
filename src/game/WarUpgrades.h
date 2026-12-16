@@ -215,7 +215,7 @@ inline jinbuffs::Settings BuffsFor(const Upgrades& u, Class c, bool upgrades) {
 }
 
 // --- The switch: wartable.txt -----------------------------------------------------------------
-// `on` (or an empty file): the War table page, upgrades and loadouts. `off`: nothing. Words:
+// `on` (or an empty file): the War page, upgrades and loadouts. `off`: nothing. Words:
 // `no_buffs` (the page only: nothing reaches Jin), `no_upgrades`, `unlock_all` (every class
 // open, for testing), `loadout <class>` (worn whatever the save says, for testing flat).
 

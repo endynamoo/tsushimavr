@@ -111,7 +111,7 @@ void TestTable() {
         }
     }
     // The five tabs.
-    Check("contexts: names", std::wcscmp(ContextName(Context::OnFoot), L"On foot") == 0 &&
+    Check("contexts: names", std::wcscmp(ContextName(Context::OnFoot), L"Movement") == 0 &&
                                  std::wcscmp(ContextName(Context::Riding), L"Riding") == 0 &&
                                  ContextName(Context::Count)[0] == L'\0');
     Check("contexts: horse is riding", ContextOf(Group::Horse) == Context::Riding);

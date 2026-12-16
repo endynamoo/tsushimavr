@@ -6,7 +6,7 @@ namespace tsv::feature {
 class Feature;
 }  // namespace tsv::feature
 
-// "Make your samurai" (game/SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md): the game's side.
+// "Samurai" (game/SamuraiCreator.h, docs/SAMURAI-CREATOR-RESEARCH.md): the game's side.
 // creator.txt is read on the control thread (the page added to the in-game VR menu, the look's
 // save tsushimavr_look.json read, kept per save slot as the game saves and loads); each image the
 // game's thread puts the look's groups on the hero (AddGroup +0x587700 / RemoveGroup +0x58F150 by

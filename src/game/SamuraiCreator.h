@@ -1,12 +1,12 @@
 #pragma once
 
-// "Make your samurai", the samurai creator v1 (docs/SAMURAI-CREATOR-RESEARCH.md section 6; the
+// "Samurai", the samurai creator v1 (docs/SAMURAI-CREATOR-RESEARCH.md section 6; the
 // owner, 2026-12-14: "make a samurai character creator ... in the VR menu, where we would render
 // the model there ... a lot of different options, and even maybe choosing the Legends attack
 // sounds"). Pure: no game, Windows or OpenXR code, tested by samurai_creator_selftest; the game's
 // side is SamuraiCreatorGame.cpp.
 //
-// A page of the in-game VR menu ("Make your samurai") with six rows: hair (20 choices), beard,
+// A page of the in-game VR menu ("Samurai") with six rows: hair (20 choices), beard,
 // class look (the Legends classes' armour on the hero's own model, or your own armour), mask,
 // helmet, and class sounds. The look is the hero model's own mesh groups (`<mesh>_grp`, the
 // game's AddGroup +0x587700 / RemoveGroup +0x58F150 by name hash), put back whenever the game's
@@ -52,7 +52,7 @@ namespace tsv::creator {
 
 inline constexpr const wchar_t* kSwitchFile = L"creator.txt";
 inline constexpr const char* kSaveName = "tsushimavr_look.json";
-inline constexpr const char* kPageName = "Make your samurai";
+inline constexpr const char* kPageName = ingamemenu::kPageSamurai;  // "Samurai" (one word a button)
 inline constexpr int kVersion = 1;
 inline constexpr size_t kMostSlots = 64;  // slot records kept (the oldest goes first)
 
@@ -657,7 +657,7 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
     }
     ingamemenu::PageRow reset;
     reset.id = kResetRow;
-    reset.label = "Game's own look";
+    reset.label = "Reset";  // every row back to the game's own look
     reset.enabled = !l.Game();
     p.rows.push_back(reset);
     return p;

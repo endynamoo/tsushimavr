@@ -15,7 +15,7 @@ class Feature;
 // the control thread.
 namespace tsv::spawnzones {
 
-// The war table's "Mark a zone here" row (WarTableGame.cpp): a zone at the onryō's place and
+// The war table's "Mark" row (WarTableGame.cpp): a zone at the onryō's place and
 // facing is added to zones.txt at the next image, as Ctrl+F7 does. Any thread.
 void AskMark();
 

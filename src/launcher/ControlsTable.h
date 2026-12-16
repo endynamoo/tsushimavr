@@ -35,7 +35,9 @@ inline const wchar_t* GroupName(Group g) {
 }
 
 // The launcher's Controls page shows the groups in five contexts, one tab each: where the
-// player is, not what the code calls it.
+// player is, not what the code calls it. One word a tab (the in-headset guide has them too; the
+// owner, 2026-12-16: one word per button, game/InGameMenu.h OneWord): Movement is on foot, Gear
+// the bow and the gadgets.
 enum class Context : uint8_t { OnFoot, Sword, Riding, BowGadgets, Menus, Count };
 
 inline Context ContextOf(Group g) {
@@ -55,10 +57,10 @@ inline Context ContextOf(Group g) {
 
 inline const wchar_t* ContextName(Context c) {
     switch (c) {
-        case Context::OnFoot: return L"On foot";
+        case Context::OnFoot: return L"Movement";  // on foot
         case Context::Sword: return L"Sword";
         case Context::Riding: return L"Riding";
-        case Context::BowGadgets: return L"Bow, gadgets";
+        case Context::BowGadgets: return L"Gear";  // the bow and the gadgets
         case Context::Menus: return L"Menus";
         default: return L"";
     }
@@ -288,13 +290,13 @@ inline constexpr Control kControls[] = {
     {Group::Menus, L"Skip cutscene", L"Hold A button for 2 s", L"None",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::New, Default::Option, L"skip-cutscene.gif"},
     // The menu button opens the mod's VR menu in play, never the game's START (2026-12-09,
-    // menu_button.txt, a file the launcher has no control for yet; its Game menu row opens the
+    // menu_button.txt, a file the launcher has no control for yet; its Game row opens the
     // game's own pause menu, Map its map).
     {Group::Menus, L"VR menu, pause", L"Left menu button", L"Start",
      Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     // The training yard (2026-12-14, a beta gate; PracticeYard.h, TrainingYard.h): its page in the VR
     // menu starts it where you stand, with dummies and a lesson strip.
-    {Group::Menus, L"Training yard", L"Menu button, Training yard", L"None",
+    {Group::Menus, L"Training yard", L"Menu button, Training", L"None",
      Hand::Left, Part::Menu, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     {Group::Menus, L"Choose", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, nullptr},

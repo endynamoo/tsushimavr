@@ -6,11 +6,11 @@
 // the coach are TrainingYardGame.h).
 namespace tsv::practiceyard {
 
-// The VR main menu's "Training yard" (main_menu.txt `yard`), when its load is queued: the next
+// The VR main menu's "Training" (main_menu.txt `yard`), when its load is queued: the next
 // time Jin settles in the world, the yard starts. Any thread.
 void Arm();
 
-// The in-game VR menu's Training yard page. Any thread; done on the game's next tick.
+// The in-game VR menu's Training page. Any thread; done on the game's next tick.
 void StartHere();       // Start: the yard where you stand (no load)
 void Leave();           // Leave the yard: ended, the dummies let go
 void ResetDummies();    // every dummy let go and made again

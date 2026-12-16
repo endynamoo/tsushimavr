@@ -167,9 +167,9 @@ void TestCard() {
     }
     bool yard = false, recenter = false, guide = false, stick = false;
     for (const auto& l : controlscard::Lines(true)) {
-        yard = yard || l.find("Training yard") != std::string::npos;
+        yard = yard || l.find("Menu > Training:") != std::string::npos;
         recenter = recenter || l.find("Recenter") != std::string::npos;
-        guide = guide || l.find("Controls guide") != std::string::npos;
+        guide = guide || l.find("Settings > Controls.") != std::string::npos;
         stick = stick || l.find("thumb on the stick") != std::string::npos;
     }
     Check("card: the yard, the guide, recenter and the thumb on the stick", yard && recenter && guide && stick);

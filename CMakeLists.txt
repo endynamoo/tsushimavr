@@ -768,11 +768,14 @@ set_target_properties(vr_main_menu_selftest PROPERTIES
 
 # Offline checks for the in-game VR menu on the menu button (src/game/InGameMenu.h,
 # InGameMenuPanel.h, InGameMenuEquipment.h, header only): menu_button.txt, the button's routing,
-# the let-go, the game menu watch, the pages and the state machine. Run:
-#   build\bin\in_game_menu_selftest.exe
+# the let-go, the game menu watch, the pages and the state machine, and the one-word rule (it
+# reads src/game and src/xr for every literal page name and row label). Run:
+#   build\bin\in_game_menu_selftest.exe [repo root]
 add_executable(in_game_menu_selftest tests/in_game_menu_selftest.cpp)
 target_include_directories(in_game_menu_selftest PRIVATE src)
 target_compile_options(in_game_menu_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(in_game_menu_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
+    TSUSHIMAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 set_target_properties(in_game_menu_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"

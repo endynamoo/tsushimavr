@@ -239,20 +239,22 @@ inline void Spinner(dp::Canvas* c, int cx, int cy, int r, int spin, uint32_t bri
     }
 }
 
-// The text a button shows (Continue's second line apart).
+// The text a button shows (Continue's second line apart): one word each (the owner, 2026-12-16;
+// InGameMenu.h OneWord, in_game_menu_selftest). A greyed one is its word greyed: Training needs a
+// save (Continue's "No save yet" says so). The Auto load box is a setting (a box and its words).
 inline std::string Label(const Button& b, const Machine& m) {
     switch (b.item) {
         case Item::Continue: return "Continue";
         case Item::Load: return "Load";
-        case Item::NewGame: return "New game";
-        case Item::StartFresh: return "Start fresh";
-        case Item::PracticeYard: return b.enabled ? "Training yard" : "Training yard (needs a save)";
+        case Item::NewGame: return "New";      // a new game (the story from the beginning)
+        case Item::StartFresh: return "Fresh";  // a new save of the mod's own
+        case Item::PracticeYard: return "Training";
         case Item::Settings: return "Settings";
         case Item::Quit: return "Quit";
         case Item::Recalibrate: return "Recalibrate";
         case Item::AutoLoad: return "Auto load";
         case Item::Back: return "Back";
-        case Item::Yes: return "Yes, new game";
+        case Item::Yes: return "Yes";
         case Item::No: return "No";
         case Item::Save: {
             const auto& saves = m.saves();

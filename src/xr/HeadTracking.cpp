@@ -4776,7 +4776,7 @@ vrmenu::Ray PointerRay(int hand, XrTime time) {
 bool g_guideAsk = false;  // the hand signs' "guide" spell: open the guide next frame
 
 // The first-run controls card (game/ControlsCard.h): shown on the Settings page while
-// g_cardShowing, by itself once or by the page's "First steps card" row.
+// g_cardShowing, by itself once or by the page's Tips row (controlscard::kRowShow).
 std::atomic<bool> g_cardShowing{false};
 std::atomic<bool> g_cardAsked{false};  // asked to open; not yet seen up
 
@@ -4800,13 +4800,15 @@ ingamemenu::PageContent InGameSettingsPage() {
         page.rows.push_back({"card_done", controlscard::kRowDone, true, false, false});
         return page;
     }
-    page.title = "Settings";
-    page.lines.push_back("More settings: the launcher's Settings, and the Game menu's Options.");
+    page.title = ingamemenu::kPageSettings;
+    page.lines.push_back("More settings: the launcher's Settings, and Game > Options.");
     page.lines.push_back(ingamemenu::Current().mode == ingamemenu::ButtonMode::Vr
                              ? "Menu button: this menu (menu_button.txt vr; game for the game's START)."
                              : "Menu button: the game's START (menu_button.txt game).");
-    page.rows.push_back({"guide", "Controls guide", true, false, false});
-    page.rows.push_back({"debug", "Debug panel: show or hide", true, false, false});
+    // One word a button (InGameMenu.h OneWord): Controls (the controls guide), Debug (the debug
+    // panel shown or hidden), Tips (the first-run card again).
+    page.rows.push_back({"guide", ingamemenu::kSettingsControls, true, false, false});
+    page.rows.push_back({"debug", ingamemenu::kSettingsDebug, true, false, false});
     page.rows.push_back({"card", controlscard::kRowShow, true, false, false});
     return page;
 }
@@ -4819,12 +4821,12 @@ bool InGameSettingsRow(const std::string& id, std::string* status) {
     }
     if (id == "card") {
         g_cardShowing.store(true, std::memory_order_relaxed);
-        Log("controls card: shown again (Settings, First steps card)");
+        Log("controls card: shown again (Settings, Tips)");
         return true;
     }
     if (id == "card_done") {
         g_cardShowing.store(false, std::memory_order_relaxed);
-        Log("controls card: Got it (back to Settings)");
+        Log("controls card: Done (back to Settings)");
         return true;
     }
     if (id == "debug") {
@@ -4872,7 +4874,7 @@ void UpdateControlsCard(vrmenu::Input& in, bool all, float dt) {
     if (first.Update(seen, gameplay, free, dt)) {
         g_cardShowing.store(true, std::memory_order_relaxed);
         g_cardAsked.store(true, std::memory_order_relaxed);
-        ingamemenu::OpenPage("Settings", "the first-run controls card");
+        ingamemenu::OpenPage(ingamemenu::kPageSettings, "the first-run controls card");
         Log("controls card: OPENED by itself after %.0f s of play (the in-game menu's Settings page; "
             "the controllers %s Sense)",
             first.played(), g_senseFixes.load(std::memory_order_relaxed) ? "are taken as" : "are not");
@@ -9260,7 +9262,7 @@ bool CreateSwapchain() {
     // The in-game VR menu on the menu button (game/InGameMenu.h, menu_button.txt), and its
     // Settings page: the mod's in-VR switches.
     ingamemenu::Setup(g_exeDir);
-    ingamemenu::AddPage("Settings", InGameSettingsPage, InGameSettingsRow);
+    ingamemenu::AddPage(ingamemenu::kPageSettings, InGameSettingsPage, InGameSettingsRow);
     return true;
 }
 
