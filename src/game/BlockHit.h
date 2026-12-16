@@ -109,6 +109,7 @@ struct Met {
     // The forearm that met it (hand_to_hand.txt): 0 the left, 1 the right; -1 a blade or a held
     // guard. No blade is pushed back for an arm's guard.
     int arm = -1;
+    uintptr_t owner = 0;  // the attacker (MetBy), 0 when not known
 };
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);
@@ -138,6 +139,19 @@ bool RecoilOn(float* strength = nullptr, float* settle = nullptr);  // false whe
 // Any thread (the game's damage function): a hit on Jin by `attacker` that the game
 // blocked. For recoil.txt, picked up by the camera update.
 void BlockedOnJin(uintptr_t attacker);
+
+// The attack cooldown after a block (BlockCooldown.h, real_hits.txt block_cooldown). Any thread:
+// a guard of the player's stopped an enemy's attack now: the mod met it (a blade, a held guard,
+// a forearm, a shield: Show with Source::Met), the game's guard landed (Source::GameParry), the
+// game blocked a hit on Jin (HitLog.cpp), or the game's perfect parry opened its slow motion.
+// `what`: a literal, for the log; `attacker` 0 when not known.
+void NoteAttackStopped(const char* what, uintptr_t attacker);
+struct Stopped {
+    uint64_t tick = 0;       // GetTickCount64, 0: none yet
+    const char* what = "";   // a literal
+    uintptr_t attacker = 0;  // 0 when not known
+};
+Stopped LastStopped();
 
 // The camera update only: the blade is meeting this person's attack, or just did, so it
 // does not hit them.

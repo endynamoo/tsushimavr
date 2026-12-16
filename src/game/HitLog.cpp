@@ -298,6 +298,10 @@ void OnDamage(safetyhook::Context& ctx) {
         if (Read(hit + 0x90, &flags, 4) && Read(hit + 0x94, amounts, sizeof(amounts))) {
             if (flags == kBlockedFlags && amounts[0] == 0.0f) {
                 xr::NoteBlockDamage(amounts[1]);
+                // The attack cooldown after a block (BlockCooldown.h): the game's guard stopped it.
+                uintptr_t by = 0;
+                Read(hit + 0x48, &by, 8);
+                blockhit::NoteAttackStopped("the game's block of a hit on Jin", by);
             } else if (amounts[0] > 0.0f) {
                 float most = 0.0f;
                 Read(target + 0x1970, &most, 4);

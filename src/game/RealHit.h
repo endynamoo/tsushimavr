@@ -31,6 +31,11 @@ namespace tsv::realhit {
 void Install(uintptr_t base);
 void Remove();
 void SetOn(bool on);
+// real_hits.txt's word block_cooldown (BlockCooldown.h): for `ms` after a guard of the player's
+// stops an enemy's attack (blockhit::NoteAttackStopped), the player's weapons hit nobody: the
+// stroke that touches someone then is held ("hit held:"), and the held hits are counted every
+// 10 s ("block cooldown:"). 0 for none. Logs a change.
+void SetBlockCooldown(uint32_t ms);
 // Shields and enemies' drawn weapons stop the blade (EnemyGuard.h); `text` enemy_guards.txt's
 // (`cut <power>`: the swing that cuts through a guard, EnemyGuard.h Parse).
 void SetGuards(bool on, const std::string& text);
