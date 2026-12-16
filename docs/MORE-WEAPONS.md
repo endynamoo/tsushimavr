@@ -436,15 +436,18 @@ shield and weapons."
   it parries; logged `shield: ... BLOCKED/PARRIED`. Not done: arrows, block wear, a shield bash,
   and one foreign item at a time (a shield and the katana, not a shield and an enemy's sword).
 - **Switch words:** `take` takes them; `noheavy` and `noshields` keep them out.
-- **Shield roll (2026-12-15, the owner: "Shields need to be rotated 90 degrees clockwise when
-  gripped"):** a taken shield is turned `shield_roll 90` degrees round the holding forearm,
-  clockwise as you look down that forearm from the elbow (each hand by its own forearm;
-  `shield_roll_left` sets the left alone). Its face and guard are in its own frame, so they turn
-  with it. Then (16:05, "The shield needs to rotate 90 degrees forwards if I hold it with the
-  controller pointing up") it is tipped `shield_pitch 90` degrees forward round the hand's
-  left-right axis (the thumb's way goes to the forearm's: with the controller up, its face looks
-  ahead); `shield_pitch_left` sets the left alone. Logged once per take: `shield hold (... hand):
-  rolled 90 deg clockwise round the forearm, then tipped 90 deg forward`.
+- **Shield hold (2026-12-15, solved 2026-12-16):** after a roll and a tip by guess (the owner:
+  "rotated 90 degrees clockwise when gripped", "rotate 90 degrees forwards if I hold it with the
+  controller pointing up"), the owner's L3 marks on a tall and a round shield (bout 348, marks 5
+  to 8: the controller upright, "how I want it to be when I hold it straight up") gave the hold:
+  its long axis along the controller's handle (the thumb's line: upright with the controller), its
+  outer face ahead (the fingers' way), its inner side (+Y: the handle, rings and straps, seen at
+  every mark) toward the player, the handle in the fist. Solved from each hand's own thumb and
+  fingers (`ForeignWeapon.h HoldShield`), so mirrored by the hands. Face and guard are in its own
+  frame, so they turn with it. Live trims in `enemy_weapons.txt`, 0 by default: `shield_roll`
+  (round the fingers' way, clockwise as you look along it) and `shield_pitch` (tipped forward;
+  `shield_pitch 90` is the strapped hold for a forearm raised upright), each with a `_left` word.
+  Logged once per take: `shield hold (... hand): the solved hold ...`.
 - **Dropped gear stays (`keep 120`, s; `keep 0` is the game's own time) [static]:** the game's
   cleanup object at `+0x14AFE10` keeps two lists of 16-byte entries {thing, deadline int32 +8,
   distance float +0xC}. DROP_GADGET (`+0xB0C490`) adds a dropped weapon through `+0x70F380`

@@ -482,14 +482,16 @@ void TestRegistryPair() {
 
 }  // namespace
 
-// 2026-12-15: a shield rolled round the forearm (ForeignWeapon.h RollShield, the owner: "rotated 90
-// degrees clockwise when gripped"): its face and guard are in its own frame, so the stop and the
-// guard turn with what is drawn. And tipped forward (shield_pitch, the owner at 16:05). Built from the rolled frame of each hand, the face's strips run
-// along that frame's Z and lie across its X; the guard's segment along its Z.
+// 2026-12-15/16: a shield in its solved hold (ForeignWeapon.h HoldShield: its long axis along the
+// controller's handle, its outer face ahead): its face and guard are in its own frame, so the stop
+// and the guard turn with what is drawn. Built from the held frame of each hand, the face's strips
+// run along that frame's Z and lie across its X; the guard's segment along its Z. With the
+// controller upright (a raised fist), the strips and the guard stand up and the face spreads
+// across, ahead of the fist.
 void TestShieldRollFollows() {
     fw::Foreign made = fw::Make(18, -41.0f, 42.0f);
     fw::Foreign f = made;
-    fw::RollShield(f, fw::kShieldRoll, fw::kShieldRoll, fw::kShieldPitch, fw::kShieldPitch);  // and tipped forward
+    fw::HoldShield(f, fw::kShieldRoll, fw::kShieldRoll, fw::kShieldPitch, fw::kShieldPitch);  // the solved hold
     const cl::Collider c = cl::ColliderOf(made.def), cr = cl::ColliderOf(f.def);
     Check("shield roll: the same collider (its own frame)", c.Face() && cr.Face() && c.halfWidth == cr.halfWidth &&
                                                                  c.spec.pommel == cr.spec.pommel && c.spec.tip == cr.spec.tip);
@@ -540,6 +542,44 @@ void TestShieldRollFollows() {
         gl = std::sqrt(gl);
         for (int k = 0; k < 3; ++k) gz += g[k] / gl * frame[8 + k];
         Check("shield roll: the guard along the rolled long axis", gz > 0.999f);
+        // A raised fist: the fingers level ahead, the thumb up.
+        nativearms::HandTarget t{};
+        const float ahead[3] = {0.0f, 0.0f, -1.0f}, up[3] = {0.0f, 1.0f, 0.0f};
+        for (int k = 0; k < 3; ++k) {
+            t.wrist[k] = 0.0f;
+            t.fingers[k] = ahead[k];
+            t.thumb[k] = up[k];
+        }
+        float joint[16], raised[16];
+        Check("shield hold: framed from a raised fist", dualwield::HandJoint(side, t, joint) &&
+                                                            weapon::FrameFromHand(held.def, side, weapon::Grip::Forward,
+                                                                                  0.0f, joint, raised));
+        sb::Capsule up3[4];
+        const int m = cl::LyingCapsules(cr, raised, up3, 4);
+        float stand = 1.0f, spread[3], depth = 0.0f, wide = 0.0f;
+        for (int i = 0; i < m; ++i) {
+            float dv[3], len = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                dv[k] = up3[i].b[k] - up3[i].a[k];
+                len += dv[k] * dv[k];
+            }
+            stand = std::fmin(stand, std::fabs(dv[1]) / std::sqrt(len));
+        }
+        for (int k = 0; k < 3; ++k) spread[k] = up3[m - 1].a[k] - up3[0].a[k];
+        depth = std::fabs(spread[2]);
+        wide = std::fabs(spread[0]);
+        Check("shield hold: a raised fist's face strips stand up", m == 3 && stand > 0.999f);
+        Check("shield hold: a raised fist's face spreads across, not ahead", wide > 20.0f && depth < 1e-2f);
+        float ra[3], rb[3], wa2[3], wb2[3], rr = 0.0f;
+        cl::GuardSegment(cr, ra, rb, &rr);
+        bt::ToWorld(ra, raised, wa2);
+        bt::ToWorld(rb, raised, wb2);
+        float gv[3], gn = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            gv[k] = wb2[k] - wa2[k];
+            gn += gv[k] * gv[k];
+        }
+        Check("shield hold: a raised fist's guard stands up", std::fabs(gv[1]) / std::sqrt(gn) > 0.999f);
     }
 }
 

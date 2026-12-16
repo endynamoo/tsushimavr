@@ -10363,30 +10363,30 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
     const bool known = PlayerHandJoint(side, hand) &&
                        (now.handLocal ? (nativedraw::Compose(now.local, hand, model), nativesword::Rigid(model))
                                       : weapon::FrameFromHand(def, side, now.grip, 0.0f, hand, model));
-    // 2026-12-15: a shield's held frame (rolled round the forearm, ForeignWeapon.h RollShield) as
-    // it is first held, once per take: its long axis, its face and the forearm, in Jin's space.
+    // 2026-12-16: a shield's held frame (ForeignWeapon.h HoldShield: its long axis along the
+    // controller's handle, its outer face ahead) as it is first held, once per take: its long axis,
+    // its outer face and the hand's fingers' way and thumb, in Jin's space.
     if (known && now.foreign.shield && now.phase == foreignweapon::Phase::Held) {
         static uint32_t shieldSaid = 0;
         if (shieldSaid != now.take) {
             shieldSaid = now.take;
-            float forearm[3] = {NAN, NAN, NAN};
+            float fingers[3], thumb[3], outer[3];
             const float sign = side == 0 ? 1.0f : -1.0f;  // the joint's X along the fingers, or back
-            float thumb[3];  // the right joint's +Z, the left's -Z
             for (int k = 0; k < 3; ++k) {
-                forearm[k] = sign * hand[k];
-                thumb[k] = -sign * hand[8 + k];
+                fingers[k] = sign * hand[k];
+                thumb[k] = -sign * hand[8 + k];  // the right joint's +Z, the left's -Z
+                outer[k] = -model[4 + k];        // its outer face: its -Y (its +Y the handle's side)
             }
-            Log("shield hold: %s in the %s hand, rolled %.0f deg, tipped %.0f deg forward: its long axis (%.2f %.2f "
-                "%.2f), its face (%.2f %.2f %.2f), the forearm (%.2f %.2f %.2f) in Jin's space; the long axis along "
-                "the forearm %.2f and the thumb %.2f, the face along the forearm %.2f and the thumb %.2f",
+            const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+            Log("shield hold: %s in the %s hand, trims %.0f deg round the fingers' way and %.0f deg forward: its "
+                "long axis (%.2f %.2f %.2f), its outer face (%.2f %.2f %.2f), the fingers' way (%.2f %.2f %.2f), "
+                "the thumb (%.2f %.2f %.2f) in Jin's space; the long axis along the thumb %.2f and the fingers "
+                "%.2f, the outer face along the fingers %.2f",
                 now.foreign.def.name, dualwield::SideName(side),
                 static_cast<double>(now.foreign.rolled ? now.foreign.rollDeg[side == 0 ? 0 : 1] : 0.0f),
                 static_cast<double>(now.foreign.rolled ? now.foreign.pitchDeg[side == 0 ? 0 : 1] : 0.0f), model[8],
-                model[9], model[10], model[4], model[5], model[6], forearm[0], forearm[1], forearm[2],
-                model[8] * forearm[0] + model[9] * forearm[1] + model[10] * forearm[2],
-                model[8] * thumb[0] + model[9] * thumb[1] + model[10] * thumb[2],
-                model[4] * forearm[0] + model[5] * forearm[1] + model[6] * forearm[2],
-                model[4] * thumb[0] + model[5] * thumb[1] + model[6] * thumb[2]);
+                model[9], model[10], outer[0], outer[1], outer[2], fingers[0], fingers[1], fingers[2], thumb[0],
+                thumb[1], thumb[2], dot(model + 8, thumb), dot(model + 8, fingers), dot(outer, fingers));
         }
     }
     // A pole (docs/MORE-WEAPONS.md P1): the other hand on its haft steers it too (PoleTwoHand).

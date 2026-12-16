@@ -33,14 +33,12 @@
 // "pole_head high" (P1b: which end of a pole's box its head is at; `low` turns every pole round,
 // should the headset show the haft's butt ahead of the hand), "noheavy" (2026-12-12: `take` takes the
 // brutes' maces and heavy axes too; this keeps them out), "noshields" (likewise the shields),
-// "shield_roll 90" (2026-12-15, degrees, -180 to 180: a taken shield turned round the forearm of
-// the hand holding it, clockwise as the player looks down that forearm from the elbow; the owner:
-// "Shields need to be rotated 90 degrees clockwise when gripped"; ForeignWeapon.h RollShield),
-// "shield_roll_left 90" (the left hand's alone; by default as shield_roll), "shield_pitch 90"
-// (2026-12-15, degrees, -180 to 180: then tipped forward, away from the player, round the hand's
-// left-right axis, so with the controller held pointing up its face looks ahead and its long axis
-// stands up; the owner: "The shield needs to rotate 90 degrees forwards if I hold it with the
-// controller pointing up"), "shield_pitch_left 90" (the left hand's alone; else shield_pitch).
+// "shield_roll 0" and "shield_pitch 0" (2026-12-16, degrees, -180 to 180: live trims round a
+// taken shield's solved hold, ForeignWeapon.h HoldShield, where its long axis runs along the
+// controller's handle and its outer face looks ahead: `shield_roll` turns it round the fingers'
+// way, clockwise as the player looks along it; `shield_pitch` then tips it forward round the
+// hand's left-right axis; `shield_pitch 90` is the strapped hold for a forearm raised upright),
+// "shield_roll_left" and "shield_pitch_left" (the left hand's alone; else as the right's).
 //
 // Bout 308 (2026-12-12): an enemy killed by the game's own finisher or backstab has his drawn
 // weapon and his shield gone from his list by the time he dies (the two Heavy Shieldmen: "died
@@ -105,8 +103,9 @@ inline const char* GripDefaultName(GripDefault g) {
     return g == GripDefault::Reverse ? "reverse" : g == GripDefault::Auto ? "auto" : "forward";
 }
 
-inline constexpr float kShieldRollDefault = 90.0f;   // shield_roll, degrees (ForeignWeapon.h RollShield)
-inline constexpr float kShieldPitchDefault = 90.0f;  // shield_pitch, degrees (ForeignWeapon.h RollShield)
+// 2026-12-16: trims round the solved hold (ForeignWeapon.h HoldShield); it needs none.
+inline constexpr float kShieldRollDefault = 0.0f;   // shield_roll, degrees
+inline constexpr float kShieldPitchDefault = 0.0f;  // shield_pitch, degrees
 
 struct Switch {
     bool on = false;
@@ -126,7 +125,7 @@ struct Switch {
     float slide = 0.0f;     // cm along its Z: the hand's place on its handle
     float damage = 0.0f;    // of the katana's hit; 0: the class's own
     GripDefault grip = GripDefault::Forward;
-    float shieldRoll = kShieldRollDefault;      // 2026-12-15: a shield round the right forearm
+    float shieldRoll = kShieldRollDefault;      // 2026-12-16: a trim round the right hand's fingers' way
     float shieldRollLeft = kShieldRollDefault;  // and the left (shield_roll_left; else shield_roll)
     float shieldPitch = kShieldPitchDefault;      // then tipped forward in the right hand
     float shieldPitchLeft = kShieldPitchDefault;  // and the left (shield_pitch_left; else shield_pitch)
@@ -223,8 +222,9 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                              "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
                              "damage %s%.2f)%s%s; a dropped one kept %.0f s after the death (keep; 0: the "
                              "game's own time); grip %s (unless the hand meets the handle clearly the other way); "
-                             "a shield rolled %.0f deg (right) and %.0f deg (left) clockwise round the forearm, "
-                             "then tipped %.0f deg (right) and %.0f deg (left) forward",
+                             "a shield in the solved hold (its long axis along the controller's handle, its face ahead), "
+                             "trimmed %.0f deg (right) and %.0f deg (left) round the fingers' way, then "
+                             "%.0f deg (right) and %.0f deg (left) forward",
                              s.range / 100.0f, s.watch, s.every, s.most,
                              !s.poles ? " (nopoles: no poles)"
                              : s.poleHeadLow ? " or spearman's pole (both hands steer it; pole_head low: its head at its box's low end)"
