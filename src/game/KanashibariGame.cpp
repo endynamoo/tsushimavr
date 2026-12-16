@@ -770,6 +770,17 @@ void NoteAttacker(uintptr_t attacker) {
     g_attackerAt.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
+float RealmWeight(uint64_t now) {
+    const uint64_t openAt = g_realmOpenAt.load(std::memory_order_acquire);
+    if (!openAt) return 0.0f;
+    {
+        std::lock_guard lock(g_settingsLock);
+        if (!g_settings.realm || !g_settings.on) return 0.0f;
+    }
+    return realm::Weight(openAt, g_realmCloseAt.load(std::memory_order_acquire),
+                         g_realmCut.load(std::memory_order_relaxed), now);
+}
+
 bool RealmScene(uint64_t now, realm::Scene* out) {
     out->strength = 0.0f;
     out->capCount = 0;

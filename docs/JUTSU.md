@@ -539,6 +539,20 @@ game's own effect ids (a crow flock, falling leaves, a smoke column) has not run
 they can be spawned and tinted by the realm's pass instead (`RealmMath.h` Kind is the hook; a low
 drone for the realm's sound is the next hook, not made).
 
+**The jutsu's sounds (2026-12-16).** The owner: "Synthesize a jutsu noise so there is audio feedback for
+the player." Every jutsu's signs now sound, synthesized at start from sines, noise, filters and envelopes
+(`game/JutsuSynth.h`; no recorded audio, nothing of another game's or mod's) and played through XAudio2
+inside the game's process (`game/JutsuSound.cpp`), so the game-only recording has them:
+- each sign made: a small woodblock tick, a major third higher each sign (sign 1 < 2 < 3), panned lightly
+  toward the hand that made it;
+- the cast: a breath's whoosh, a low taiko thump and a shimmering bell tail (1 s);
+- a broken or wrong chain (the fizzle): a dull, muted click;
+- Kanashibari's realm: a sub-bass drone (55 Hz beating against 55.75 Hz) that swells in with the realm
+  and fades with it.
+Nothing starts while the game is paused, in a menu or a cutscene (the drone goes quiet). The game's own
+volume is not read (no field known): `hand_signs.txt` `jutsu_volume <0..1>` (0.6), `jutsu_sounds off`.
+Hear them without the headset: `docs/jutsu-sounds/` (written by `jutsu_synth_selftest --write-wavs`).
+
 **Fixes of 2026-12-15 (before its first headset test).**
 - *It could not be cast on a tuned install.* `hand_signs.txt` was migrated to the new table only when it
   matched an older shipped table exactly; the owner's had `menutap 0.2`, so it kept seven spells and the

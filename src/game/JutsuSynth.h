@@ -1,0 +1,281 @@
+#pragma once
+
+// The jutsu's sounds, synthesized (the owner, 2026-12-16: "Synthesize a jutsu noise so there is
+// audio feedback for the player"). No recorded audio and nothing of another game or mod: each sound
+// is made at start from sines, noise, filters and envelopes into a buffer (game/JutsuSound.cpp plays
+// them through XAudio2 inside the game's process, so the game-only recording has them).
+//   Tick1..3  a sign of the chain made: a small woodblock, a third higher each sign (1 < 2 < 3)
+//   Cast      the release: a breath's whoosh, a low taiko thump and a shimmering bell tail (1 s)
+//   Fizzle    a broken or wrong chain: a dull, muted click
+//   Drone     Kanashibari's realm: a sub-bass hum beating slowly (a 4 s loop, seamless)
+// Every buffer is mono float at kRate, its peak under kMostPeak (no clipping), its end silent.
+//
+// Pure: no Windows code (tests/jutsu_synth_selftest.cpp; it also writes each as a WAV:
+// docs/jutsu-sounds/).
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace tsv::jutsusynth {
+
+inline constexpr int kRate = 48000;
+inline constexpr float kMostPeak = 0.9f;
+inline constexpr double kTwoPi = 6.283185307179586;
+
+enum class Sound : int { Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Count };
+inline constexpr int kSounds = static_cast<int>(Sound::Count);
+
+inline const char* Name(Sound s) {
+    switch (s) {
+        case Sound::Tick1: return "tick1";
+        case Sound::Tick2: return "tick2";
+        case Sound::Tick3: return "tick3";
+        case Sound::Cast: return "cast";
+        case Sound::Fizzle: return "fizzle";
+        case Sound::Drone: return "drone";
+        default: return "?";
+    }
+}
+
+// Lengths (s).
+inline constexpr float kTickS = 0.18f;
+inline constexpr float kCastS = 1.0f;
+inline constexpr float kFizzleS = 0.1f;
+inline constexpr float kDroneS = 4.0f;  // every partial whole cycles in it: the loop is seamless
+
+// The ticks' pitch: the first sign's, then a major third up each sign.
+inline float TickHz(int sign) {
+    if (sign < 1) sign = 1;
+    return 880.0f * static_cast<float>(std::pow(2.0, (sign - 1) * 4.0 / 12.0));
+}
+
+// A small noise, the same on every machine.
+struct Noise {
+    uint32_t s = 0x1234567u;
+    float Next() {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        return static_cast<float>(s) / 2147483648.0f - 1.0f;  // -1 .. 1
+    }
+};
+
+// A one-pole low pass at `hz`.
+struct LowPass {
+    float y = 0.0f;
+    float Step(float x, float hz) {
+        const float a = 1.0f - static_cast<float>(std::exp(-kTwoPi * hz / kRate));
+        y += a * (x - y);
+        return y;
+    }
+};
+
+// A state-variable filter's band pass at `hz`, damping `q` (lower: narrower).
+struct BandPass {
+    float low = 0.0f, band = 0.0f;
+    float Step(float x, float hz, float damping) {
+        const float f = 2.0f * static_cast<float>(std::sin(kTwoPi * 0.5 * hz / kRate));
+        const float high = x - low - damping * band;
+        band += f * high;
+        low += f * band;
+        return band;
+    }
+};
+
+inline int Samples(float seconds) { return static_cast<int>(std::lround(seconds * kRate)); }
+
+inline float Peak(const std::vector<float>& b) {
+    float p = 0.0f;
+    for (float v : b) p = std::fmax(p, std::fabs(v));
+    return p;
+}
+
+// To `peak`, then the last `fadeS` faded to silence (the end is 0).
+inline void Finish(std::vector<float>* b, float peak, float fadeS) {
+    const float p = Peak(*b);
+    if (p > 0.0f) {
+        for (float& v : *b) v *= peak / p;
+    }
+    const int n = static_cast<int>(b->size());
+    const int fade = std::min(n, Samples(fadeS));
+    for (int i = 0; i < fade; ++i) {
+        const float k = static_cast<float>(i) / static_cast<float>(fade > 1 ? fade - 1 : 1);
+        (*b)[static_cast<size_t>(n - 1 - i)] *= k;
+    }
+}
+
+// A sign made: a woodblock, its body at TickHz(sign), a brighter partial and a click.
+inline std::vector<float> Tick(int sign) {
+    std::vector<float> b(static_cast<size_t>(Samples(kTickS)));
+    const double f = TickHz(sign);
+    Noise noise;
+    float last = 0.0f;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float attack = static_cast<float>(std::fmin(1.0, t / 0.0015));
+        const float body = static_cast<float>(std::sin(kTwoPi * f * t) * std::exp(-t / 0.035));
+        const float bright = 0.4f * static_cast<float>(std::sin(kTwoPi * f * 2.4 * t) * std::exp(-t / 0.015));
+        const float n = noise.Next();
+        const float click = 0.3f * (n - last) * static_cast<float>(std::exp(-t / 0.0015));
+        last = n;
+        b[i] = attack * (body + bright) + click;
+    }
+    Finish(&b, 0.5f, 0.01f);
+    return b;
+}
+
+// A broken chain: low-passed noise and a low knock, short and soft.
+inline std::vector<float> Fizzle() {
+    std::vector<float> b(static_cast<size_t>(Samples(kFizzleS)));
+    Noise noise;
+    noise.s = 0xBADC0DEu;
+    LowPass lp;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float attack = static_cast<float>(std::fmin(1.0, t / 0.002));
+        const float thud = lp.Step(noise.Next(), 600.0f) * static_cast<float>(std::exp(-t / 0.012)) * 2.5f;
+        const float knock = 0.6f * static_cast<float>(std::sin(kTwoPi * 170.0 * t) * std::exp(-t / 0.03));
+        b[i] = attack * (thud + knock);
+    }
+    Finish(&b, 0.35f, 0.02f);
+    return b;
+}
+
+// The release: a breath's whoosh (band-passed noise sweeping up and back), a taiko's thump (a
+// sine falling 120 -> 50 Hz with a low thud) at 0.17 s as the breath peaks, and a bell's tail
+// (inharmonic partials, each a detuned pair that beats: the shimmer) from 0.19 s.
+inline std::vector<float> Cast() {
+    std::vector<float> b(static_cast<size_t>(Samples(kCastS)));
+    Noise noise;
+    noise.s = 0xC0FFEEu;
+    Noise thudNoise;
+    thudNoise.s = 0x51DE5u;
+    BandPass whoosh;
+    LowPass thudLow;
+    double thumpPhase = 0.0;
+    constexpr double kBell = 523.25;  // C5
+    const double ratio[4] = {1.0, 2.0, 2.76, 5.40};
+    const double amp[4] = {1.0, 0.5, 0.45, 0.25};
+    const double decay[4] = {0.9, 0.6, 0.45, 0.25};
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        // The whoosh: its band up to 2.2 kHz by 0.35 s, down to 800 Hz by 0.7 s.
+        const double sweep = t < 0.35 ? 300.0 * std::pow(2200.0 / 300.0, t / 0.35)
+                                      : 2200.0 * std::pow(800.0 / 2200.0, std::fmin(1.0, (t - 0.35) / 0.35));
+        const double breathEnv = t < 0.16 ? (t / 0.16) * (t / 0.16) : std::exp(-(t - 0.16) / 0.2);
+        const float breath = 3.0f * whoosh.Step(noise.Next(), static_cast<float>(sweep), 1.2f) *
+                             static_cast<float>(breathEnv);
+        // The thump.
+        float thump = 0.0f;
+        if (t >= 0.17) {
+            const double u = t - 0.17;
+            const double hz = 50.0 + 70.0 * std::exp(-u / 0.04);
+            thumpPhase += kTwoPi * hz / kRate;
+            const double env = std::fmin(1.0, u / 0.003) * std::exp(-u / 0.22);
+            const float thud = thudLow.Step(thudNoise.Next(), 200.0f) * static_cast<float>(std::exp(-u / 0.02)) * 3.0f;
+            thump = static_cast<float>(0.9 * std::sin(thumpPhase) * env) + thud;
+        }
+        // The bell.
+        float bell = 0.0f;
+        if (t >= 0.19) {
+            const double u = t - 0.19;
+            const double attack = std::fmin(1.0, u / 0.005);
+            double sum = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                const double hz = kBell * ratio[k];
+                sum += amp[k] * std::exp(-u / decay[k]) *
+                       0.5 * (std::sin(kTwoPi * hz * u) + std::sin(kTwoPi * (hz + 1.5 + 0.7 * k) * u));
+            }
+            bell = static_cast<float>(0.35 * attack * sum);
+        }
+        b[i] = breath + thump + bell;
+    }
+    Finish(&b, 0.85f, 0.03f);
+    return b;
+}
+
+// The realm's drone: 55 Hz and 55.75 Hz beating (0.75 Hz), their octave and fifth above, swelling
+// at 0.25 Hz. Every frequency makes whole cycles in kDroneS: played as a loop it never clicks.
+inline constexpr double kDroneHz[4] = {55.0, 55.75, 110.5, 165.25};
+inline double DroneAt(double t) {
+    const double tone = 0.5 * std::sin(kTwoPi * kDroneHz[0] * t) + 0.5 * std::sin(kTwoPi * kDroneHz[1] * t) +
+                        0.25 * std::sin(kTwoPi * kDroneHz[2] * t) + 0.08 * std::sin(kTwoPi * kDroneHz[3] * t);
+    return tone * (1.0 + 0.15 * std::sin(kTwoPi * 0.25 * t));
+}
+inline constexpr double kDroneScale = 0.6 / 1.53;  // its peak (1.33 * 1.15) to about 0.6
+
+inline std::vector<float> Drone() {
+    std::vector<float> b(static_cast<size_t>(Samples(kDroneS)));
+    for (size_t i = 0; i < b.size(); ++i) b[i] = static_cast<float>(DroneAt(static_cast<double>(i) / kRate) * kDroneScale);
+    return b;
+}
+
+inline std::vector<float> Render(Sound s) {
+    switch (s) {
+        case Sound::Tick1: return Tick(1);
+        case Sound::Tick2: return Tick(2);
+        case Sound::Tick3: return Tick(3);
+        case Sound::Cast: return Cast();
+        case Sound::Fizzle: return Fizzle();
+        case Sound::Drone: return Drone();
+        default: return {};
+    }
+}
+
+// The sign's tick: 1, 2, 3 and on (the fourth and later sound as the third).
+inline Sound TickFor(int sign) { return sign <= 1 ? Sound::Tick1 : sign == 2 ? Sound::Tick2 : Sound::Tick3; }
+
+// Equal-power gains for `pan` (-1 the left, 0 the middle, +1 the right).
+inline void PanGains(float pan, float* left, float* right) {
+    pan = pan < -1.0f ? -1.0f : pan > 1.0f ? 1.0f : pan;
+    const double a = (pan + 1.0) * 0.25 * 3.141592653589793;
+    *left = static_cast<float>(std::cos(a));
+    *right = static_cast<float>(std::sin(a));
+}
+
+// The pan toward the hand that made it: 0 the left hand, 1 the right, else the middle. Light: the
+// sound stays round the head.
+inline constexpr float kHandPan = 0.3f;
+inline float PanFor(int hand) { return hand == 0 ? -kHandPan : hand == 1 ? kHandPan : 0.0f; }
+
+// The drone's level, eased toward `target` (rising over `riseS`, falling over `fallS`).
+inline float Slew(float level, float target, float dtS, float riseS, float fallS) {
+    if (!(dtS > 0.0f)) return level;
+    if (target > level) return std::fmin(target, level + dtS / (riseS > 0.0f ? riseS : 1e-3f));
+    return std::fmax(target, level - dtS / (fallS > 0.0f ? fallS : 1e-3f));
+}
+
+// A 16-bit PCM WAV of `b` (mono, kRate).
+inline std::string Wav(const std::vector<float>& b) {
+    std::string w;
+    const auto u32 = [&w](uint32_t v) {
+        for (int i = 0; i < 4; ++i) w.push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
+    };
+    const auto u16 = [&w](uint16_t v) {
+        w.push_back(static_cast<char>(v & 0xFF));
+        w.push_back(static_cast<char>(v >> 8));
+    };
+    const uint32_t data = static_cast<uint32_t>(b.size() * 2);
+    w += "RIFF";
+    u32(36 + data);
+    w += "WAVEfmt ";
+    u32(16);
+    u16(1);  // PCM
+    u16(1);  // mono
+    u32(kRate);
+    u32(kRate * 2);
+    u16(2);
+    u16(16);
+    w += "data";
+    u32(data);
+    for (float v : b) {
+        const float c = v < -1.0f ? -1.0f : v > 1.0f ? 1.0f : v;
+        u16(static_cast<uint16_t>(static_cast<int16_t>(std::lround(c * 32767.0f))));
+    }
+    return w;
+}
+
+}  // namespace tsv::jutsusynth

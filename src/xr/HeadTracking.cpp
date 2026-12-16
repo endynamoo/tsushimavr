@@ -147,6 +147,7 @@
 #include "render/ShaderSet.h"
 #include "render/Flame.h"
 #include "render/Realm.h"
+#include "game/JutsuSound.h"
 #include "render/Sparks.h"
 #include "render/TitleGrade.h"
 #include "render/UpscaleGame.h"
@@ -5230,6 +5231,7 @@ void ReadHandSigns() {
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
     jutsu::loadout::SetHandSigns(config);  // the VR menu's Jutsu page shows the signs
+    jutsusound::Configure(config.on && config.sounds, config.volume);  // the jutsu's synthesized sounds
     if (!config.on) {
         if (was) g_handSigns.Reset();
         Log("hand signs: OFF (%s)", exists ? "\"off\" in hand_signs.txt" : "no hand_signs.txt");
@@ -5316,6 +5318,9 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     last = time;
     const uint64_t now = GetTickCount64();
     PlaySignTicks(now);
+    // The jutsu's sounds (JutsuSound.h): the realm's drone, and quiet while the game is paused.
+    jutsusound::Tick(now, kanashibari::RealmWeight(now),
+                     !ShowingGameplay() || clockslot::MenuNow(now) || CutsceneDetected() || clockslot::CutsceneNow(now));
     const handsigns::Config& config = g_handSigns.config();
     if (!config.on) {
         g_signsMute.store(false, std::memory_order_relaxed);
@@ -5402,10 +5407,12 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         PulseHand(1, 0.15f, 10000000, haptics::Category::Interaction);
         QueueSignTick(now + 70, 0, 0.15f, 10000000);
         QueueSignTick(now + 70, 1, 0.15f, 10000000);
+        jutsusound::Fizzle();
         Log("hand signs: fizzle (%s)", handsigns::FizzleName(out.fizzled));
     }
     if (out.accepted > 0) {
         const int hand = out.acceptHand;
+        if (out.cast < 0) jutsusound::Sign(out.accepted, hand);  // a cast has its own release
         for (int side = 0; side < 2; ++side) {
             if (hand != 2 && hand != side) continue;
             PulseHand(side, 0.35f, 25000000, haptics::Category::Interaction);
@@ -5463,6 +5470,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "");
+        jutsusound::Cast(2);
         CastSpell(spell.effect, now, true);  // the clap: both hands, empowered
     }
     {
@@ -5629,12 +5637,14 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
     }
     if (out.accepted != onehandseal::Tip::None) {
         PulseHand(out.side, 0.35f, 25000000, haptics::Category::Interaction);
+        if (!out.cast) jutsusound::Sign(out.chain > 0 ? out.chain : 1, out.side);
         Log("one-hand seal: tip %d %s (forward %.0f deg, side %.0f deg); the chain: %s", out.chain > 0 ? out.chain : 1,
             onehandseal::TipName(out.accepted), out.fwd, out.sideDeg,
             onehandseal::ChainText(g_oneHand.chain()).c_str());
     }
     if (out.fizzled) {
         PulseHand(out.side >= 0 ? out.side : 0, 0.15f, 10000000, haptics::Category::Interaction);
+        jutsusound::Fizzle();
         Log("one-hand seal: fizzle (no second tip in time, or no spell is these tips)");
     }
     if (out.cast) {
@@ -5642,6 +5652,7 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
         if (out.fist) PulseHand(0, 0.9f, 120000000, haptics::Category::Interaction);
         Log("%s: CAST %s%s", out.fist ? "fist seal" : "one-hand seal", out.cast,
             out.empowered ? " (EMPOWERED: two hands)" : "");
+        jutsusound::Cast(out.fist || out.empowered ? 2 : out.side);
         CastSpell(out.cast, now, out.empowered);
     }
     if (out.cancelled != onehandseal::Cancel::None) {

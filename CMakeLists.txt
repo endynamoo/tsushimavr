@@ -210,6 +210,7 @@ add_library(tsushimavr SHARED
     src/render/Sparks.cpp
     src/render/Flame.cpp
     src/render/Realm.cpp
+    src/game/JutsuSound.cpp
     src/render/Vignette.cpp
     src/render/TitleGrade.cpp
     src/render/ControllerPainter.cpp
@@ -3877,6 +3878,12 @@ tsv_selftest(genjutsu_selftest)
 # capsules, the crows, leaves and smoke, the projection and the made frame's hold.
 #   build\bin\kanashibari_selftest.exe
 tsv_selftest(kanashibari_selftest)
+
+# The jutsu's synthesized sounds (src/game/JutsuSynth.h): lengths, peaks, silent ends, the ticks'
+# rising pitch, the drone's seamless loop, the pan and the WAV. `--write-wavs <dir>` writes each
+# (docs/jutsu-sounds/).
+#   build\bin\jutsu_synth_selftest.exe
+tsv_selftest(jutsu_synth_selftest)
 
 # The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
 # up to today's, tuned values kept with today's new words added, the player's own and .off left.
