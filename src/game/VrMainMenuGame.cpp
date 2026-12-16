@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "debug/WideGlyphs.h"
 #include "game/AutoCalibration.h"
 #include "game/MainMenuGame.h"
 #include "game/PracticeYardGame.h"
@@ -21,6 +22,7 @@
 #include "game/VrMainMenu.h"
 #include "game/VrMainMenuPanel.h"
 #include "platform/CrashGuard.h"
+#include "xr/VrUiFile.h"
 
 namespace tsv::vrmainmenu {
 namespace {
@@ -231,6 +233,10 @@ void Setup(const std::wstring& dir) {
     if (done) return;
     done = true;
     g_dir = dir;
+    // The ink look's letters (game/MenuInk.h: the serif, Segoe UI, the seals' kanji), the common
+    // ones drawn ahead on a thread of their own.
+    debugpanel::wideglyphs::Install();
+    debugpanel::wideglyphs::WarmBannerLetters();
     bool menuThere = false;
     const std::string menuText = ReadAll(dir + L"main_menu.txt", &menuThere);
     const bool vr = VrFromText(menuText);
@@ -431,7 +437,18 @@ XrOut UpdateLocked(const XrIn& in, Output* picked) {
         g_canvas = dp::Canvas(kWidth, kHeight, g_bgra);
         g_dirty = true;
     }
-    if (g_dirty) Draw(&g_canvas, g_machine, g_hands);
+    if (g_dirty) {
+        // vr_ui.txt `style ink` (the default): the ink look, its picture kept per state (only the
+        // lasers' dots drawn when nothing else changed); `style shared|old`: as before.
+        static menuink::Painter painter;
+        static int lastInk = -1;
+        const bool ink = menuink::InkMenus(vrui::Current(g_dir));
+        if (static_cast<int>(ink) != lastInk) {
+            lastInk = ink;
+            Log("vr main menu: drawn in the %s look (vr_ui.txt style)", ink ? "ink" : "old panel");
+        }
+        Draw(&g_canvas, g_machine, g_hands, &painter, ink);
+    }
     return out;
 }
 

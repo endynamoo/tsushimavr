@@ -1,7 +1,10 @@
 // The VR menu's panel (render/VrMenuPanel.cpp, game/VrMenu.h, docs/VR-MENU.md): a
-// world-fixed quad drawn over each eye's image. White text from a coverage mask
-// (render/VrMenuImage.h: 1024 wide, one page under the other, bytes in a raw buffer) on a dark
-// panel, and the chosen tab filled with an amber accent. The pointers (either hand, game/VrMenu.h
+// world-fixed quad drawn over each eye's image. Paper-white text from a coverage mask
+// (render/VrMenuImage.h: 1024 wide, one page under the other, bytes in a raw buffer) on an ink
+// panel with soft brushed edges, the chosen tab filled vermilion, the page's seal (its box filled
+// vermilion under the kanji the mask holds) and the rule under the tabs in gold: the mod's other
+// menus' ink look (game/MenuInk.h; the owner, 2026-12-16: "The entire VR menu needs the same
+// makeover as our banners"). The pointers (either hand, game/VrMenu.h
 // Aim): a dot where each ray meets the panel and the tab or button under it lit; and, drawn as
 // a second quad with info.w = 1, a ray: a thin see-through strip from the fingertip to the dot.
 //
@@ -56,6 +59,19 @@ float InBox(float2 uv, float4 box, float rows) {
     return inX * inY * step(3.0, cornerX + cornerY);
 }
 
+// Smooth value noise in 0..1 along t (no loops: two hashes and a blend).
+float Hash1(float i) { return frac(sin(i * 12.9898 + 78.233) * 43758.5453); }
+float Noise1(float t) {
+    float i = floor(t);
+    float f = t - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(Hash1(i), Hash1(i + 1.0), f);
+}
+
+// The seal's box (px of a page; tools/vr_menu_image.py SEAL_*) and the rule's rows (RULE_Y).
+static const float4 kSeal = float4(40.0, 92.0, 22.0, 74.0);
+static const float2 kRule = float2(150.0, 163.0);
+
 // A pointer's dot: a white disc with a dark rim, about 7 px across (5 mm on the panel).
 float2 Dot(float2 uv, float2 at, float rows) {
     float2 d = float2((uv.x - at.x) * 1024.0, (uv.y - at.y) * rows);
@@ -82,21 +98,31 @@ float4 PSMain(VSOut input) : SV_Target {
     float bottom = lerp(Texel(x0, y1), Texel(x1, y1), f.x);
     float text = lerp(top, bottom, f.y);
 
-    // The panel: dark, with a soft rim.
-    float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    float panel = smoothstep(0.0, 0.010, edge);
+    // The panel: ink with soft brushed edges (each edge's line wanders a few pixels), faint fibres.
+    float px = uv.x * 1024.0;
+    float py = uv.y * rows;
+    float ex = min(px, 1024.0 - px) - 5.0 * Noise1(py / 22.0);
+    float ey = min(py, rows - py) - 5.0 * Noise1(px / 24.0 + 7.0);
+    float panel = smoothstep(1.0, 17.0, min(ex, ey)) * (0.92 + 0.08 * Noise1(py / 1.6 + 3.0));
+    // The page's seal and the gold rule (full pages only: not the first opening's strip).
+    float page = step(400.0, rows);
+    float seal = page * step(kSeal.x, px) * step(px, kSeal.y) * step(kSeal.z, py) * step(py, kSeal.w);
+    float rule = page * step(kRule.x, py) * step(py, kRule.y);
 
     // The chosen tab, with rounded-off corners (a little inset at each corner).
     float chosen = InBox(uv, tab, rows);
     // What a pointer is on: lit (grey on a dim tab or Close, brighter amber on the chosen one).
     float lit = max(InBox(uv, lit0, rows), InBox(uv, lit1, rows));
 
-    float3 color = float3(0.05, 0.06, 0.08);
-    color = lerp(color, float3(0.78, 0.47, 0.12), chosen);  // amber, as the launcher's marks
-    color = lerp(color, float3(0.30, 0.32, 0.36), lit * (1.0 - chosen));
-    color = lerp(color, float3(0.95, 0.62, 0.22), lit * chosen);
-    color = lerp(color, float3(1.0, 1.0, 1.0), text);
-    float alpha = lerp(0.90, 1.0, max(text, max(chosen, lit))) * panel;
+    // Ink, warmer toward the top left.
+    float3 color = lerp(float3(0.105, 0.067, 0.055), float3(0.047, 0.031, 0.027), saturate(0.55 * uv.y + 0.45 * uv.x));
+    color = lerp(color, float3(0.72, 0.20, 0.14), chosen);  // vermilion, as the menus' lit rows
+    color = lerp(color, float3(0.33, 0.12, 0.09), lit * (1.0 - chosen));
+    color = lerp(color, float3(0.86, 0.30, 0.20), lit * chosen);
+    color = lerp(color, float3(0.70, 0.19, 0.13), seal);
+    float3 ink = lerp(float3(0.96, 0.93, 0.86), float3(0.87, 0.68, 0.33), rule);  // paper; the rule gold
+    color = lerp(color, ink, text);
+    float alpha = lerp(0.93, 1.0, max(text, max(chosen, max(lit, seal)))) * panel;
 
     // The dots, over everything.
     float2 dot0 = Dot(uv, dots.xy, rows);
