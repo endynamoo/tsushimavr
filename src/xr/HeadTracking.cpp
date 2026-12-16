@@ -19,6 +19,7 @@
 #include "xr/DebugPanelLayer.h"
 #include "xr/FadeSpinnerLayer.h"
 #include "xr/HudLayer.h"
+#include "xr/HudSnapshot.h"
 #include "xr/VrUiFile.h"
 #include "xr/UiWindowLayer.h"  // vr-ui-layer
 // vr-ui-layer: the UI capture's hand-over (feat/vr-ui-capture), built in once it is in the tree.
@@ -9768,6 +9769,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
     }
 
     RecordHud(haveGame);  // the HUD in VR
+    // hud.txt snapshot (xr/HudSnapshot.h): the UI image and the HUD's image, read back when due.
+    hudsnap::Record(g_list, g_exeDir, haveGame ? capture::SlotUiAfter(g_frames[1].slot) : nullptr,
+                    hudlayer::DrawnImage());
     RecordUiWindow();     // vr-ui-layer: the VR UI window
     LogHighlight();
 
@@ -10905,6 +10909,9 @@ void ThreadMain() {
             if (banner) layerSet.Add(layerstall::Kind::Banner);
             layerSet.Add(layerstall::Kind::InGame, inGameCount);
         }
+        // hud.txt snapshot: this frame's views and layers, for a snapshot recorded above.
+        hudsnap::Layers(g_queue, g_space, views, XR_SUCCEEDED(locate) ? viewCount : 0u, endInfo.layers,
+                        endInfo.layerCount, hudlayer::Chain());
         const uint64_t endStartUs = NowUs();
         const XrResult endResult = xrEndFrame(g_session, &endInfo);
         clock.Lap(looptiming::Stage::End);

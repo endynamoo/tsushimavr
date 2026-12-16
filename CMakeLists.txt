@@ -171,6 +171,7 @@ add_library(tsushimavr SHARED
     src/xr/FadeSpinnerLayer.cpp
     src/xr/UiWindowLayer.cpp
     src/xr/HudLayer.cpp
+    src/xr/HudSnapshot.cpp
     src/xr/DebugPanelLayer.cpp
     src/xr/VrUiFile.cpp
     src/xr/IntentLayer.cpp
@@ -931,6 +932,18 @@ add_executable(game_sound_selftest tests/game_sound_selftest.cpp)
 target_include_directories(game_sound_selftest PRIVATE src)
 target_compile_options(game_sound_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(game_sound_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for hud.txt snapshot (src/xr/HudSnapMath.h, src/render/PngWrite.h). Run:
+#   build\bin\hud_snapshot_selftest.exe
+add_executable(hud_snapshot_selftest tests/hud_snapshot_selftest.cpp)
+target_include_directories(hud_snapshot_selftest PRIVATE src)
+target_compile_options(hud_snapshot_selftest PRIVATE /permissive- /utf-8 /W3)
+target_compile_definitions(hud_snapshot_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+set_target_properties(hud_snapshot_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

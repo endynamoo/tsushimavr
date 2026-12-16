@@ -131,6 +131,9 @@ bool Acquire(ID3D12Device* device, ID3D12DescriptorHeap* heap, uint32_t descript
 // The image in a slot Acquire returned (held until its next call), or null: shader-readable,
 // for the gadget meshes' light (gadgetmesh::Draw).
 ID3D12Resource* SlotTexture(int slot);
+// The game's UI target from just after its UI pass (render/HudSplit.h) of the image in that slot,
+// in COMMON (read by implicit promotion), or null when the image has no pair (hud.txt snapshot).
+ID3D12Resource* SlotUiAfter(int slot);
 // The game's main depth of the image in that slot (R32_TYPELESS, read as R32_FLOAT, in
 // PIXEL_SHADER_RESOURCE), copied at the same present as its colour when native_stereo.txt asks for
 // it (render/MainDepth.h, docs/NATIVE-STEREO.md); null if the slot's frame has none.

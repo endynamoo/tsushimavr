@@ -1180,6 +1180,16 @@ ID3D12Resource* SlotTexture(int slot) {
     return s.slots[slot].texture.Get();
 }
 
+ID3D12Resource* SlotUiAfter(int slot) {
+    if (slot < 0 || slot >= kSlots) {
+        return nullptr;
+    }
+    State& s = GetState();
+    std::lock_guard lock(s.mutex);
+    const Slot& held = s.slots[slot];
+    return held.frame.beforeUi && held.beforeUi && held.afterUi ? held.afterUi.Get() : nullptr;
+}
+
 ID3D12Resource* SlotDepth(int slot) {
     if (slot < 0 || slot >= kSlots) {
         return nullptr;

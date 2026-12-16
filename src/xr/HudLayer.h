@@ -50,6 +50,12 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             bool neutralUi = false);
 void Release();
 
+// hud.txt snapshot (xr/HudSnapshot.h): the runtime's image Record drew this frame (in
+// RENDER_TARGET, until Release), or null when nothing was drawn; `chain` (optional) gets the
+// HUD's swapchain either way. Chain: the HUD's swapchain (XR_NULL_HANDLE without one).
+ID3D12Resource* DrawnImage(XrSwapchain* chain = nullptr);
+XrSwapchain Chain();
+
 // hud.txt's numbers as last read (the defaults without it).
 const hud::Settings& CurrentSettings();
 
