@@ -234,7 +234,33 @@ Input polish (2026-12-15, the owner's headset result at 11:25):
   skipped it, so small pushes walked. `PadInject.h XInputStick` now gives the same; `raw_sticks`
   sends them as read.
 - `focus_on_input`: a real controller edge while another window has the focus brings the game's
-  window to the front (AttachThreadInput, at most once per 2 s), one `focus:` line each time. Not yet: the features still build a `GamepadState` (the filters act on buttons,
+  window to the front (AttachThreadInput, at most once per 2 s), one `focus:` line each time.
+
+Long menu press (2026-12-16, the owner at 12:25: "performance is dropping on a hard menu hold"):
+- Virtual Desktop takes a long press of the left menu button for its own menu
+  ([Steam thread, the developer on "the long press time"](https://steamcommunity.com/app/382110/discussions/0/2439210120845317019)).
+  In the log the press always reads as let go at 1203-1235 ms, often with another input let go in
+  the same poll; the XR session stays FOCUSED. 1.5-3.3 s later the desktop's foreground left the
+  game (WindowsTerminal.exe), and the game opened its own pause with its map (GameMenu, PauseMenu,
+  WorldMap). The mod sent no START.
+- Why the game paused: its window object is focused only with WM_ACTIVATE active (+0x18),
+  WM_NCACTIVATE active (+0x19), not minimised (+0x1A), not sizing (+0x1B) (IsFocused +0x4461B0; the
+  window procedure +0x4465D0 queues WM_ACTIVATE and WM_NCACTIVATE, +0x445770 reads them, a change
+  runs +0x4461F0). The focus guard kept WM_ACTIVATE(WA_INACTIVE) but let WM_NCACTIVATE(FALSE) through.
+  Now kept too (src/platform/FocusKeep.h); the user32 query hooks (FocusGuard Start) stay unused.
+- Why it got slow: paused, silent and covered by another window, Windows 11 gives the game Low QoS
+  and ignores its 1 ms timer request
+  ([Quality of Service](https://learn.microsoft.com/en-us/windows/win32/procthread/quality-of-service),
+  [SetProcessInformation](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-setprocessinformation),
+  [timeBeginPeriod](https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timebeginperiod)):
+  its frames fell from 45-90/s to 0.4-6/s and the XR loop (the runtime's xrWaitFrame/xrEndFrame
+  run in this process) from 88-90/s to 57-83/s (`xr refresh` 69.6-78/s). Same press at 12:16:55
+  with the game not paused: the foreground away 47 s, the loop 89.8-90.0/s, the game 62/s. The
+  game's process now opts out (EXECUTION_SPEED and IGNORE_TIMER_RESOLUTION off).
+- A runtime's own menu with the session VISIBLE keeps the head's view (it switched to the game's
+  camera on the floating screen until now). Each long press writes one `menu hold:` line.
+
+Not yet: the features still build a `GamepadState` (the filters act on buttons,
 not intents); the gesture intents (gourd, whistle) keep their own asks; more interaction profiles.
 crouch_direct's answer and lapse are now also checked on the XR thread (PadInjectGame.cpp
 CheckCrouchAsk), so its fallback press is never lost when no pad steps.
