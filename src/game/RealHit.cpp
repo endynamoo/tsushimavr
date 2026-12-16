@@ -3161,11 +3161,30 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
     } else {
         own.amount = backstab::KillAmount(hit->amount, before);
     }
-    // The game's assassination, asked (the trigger held).
+    // The game's assassination, asked (the trigger held), only if its pair can hold him: an enemy
+    // in an attack of his own is not locked by it (Backstab.h PairRefusal, 12:16:29).
     bool asked = false;
     uint64_t yesKey = 0;
     const char* askWhy = nullptr;
-    if (act == backstab::Act::AskGame && !g_moving.load(std::memory_order_relaxed)) {
+    int victimMove = backstab::kStateUnread, victimPair = backstab::kStateUnread;
+    {
+        uintptr_t comp = 0;
+        if (ReadValue(target + kHolder, &comp) && comp >= 0x10000) {
+            int32_t value = 0;
+            if (ReadValue(comp + gamemove::kMoveStateOffset, &value)) victimMove = value;
+            if (ReadValue(comp + 0x10B0, &value)) victimPair = value;
+        }
+    }
+    const char* holdWhy = act == backstab::Act::AskGame
+                              ? backstab::PairRefusal(victimMove, victimPair)
+                              : nullptr;
+    if (holdWhy) {
+        Log("lethal tanto: %llX: the game's assassination NOT asked: %s (his move state %d, pair "
+            "state %d): its pair would not hold him (he fights on through Jin's half, and dies "
+            "away from it); the mod's killing hit instead",
+            static_cast<unsigned long long>(target), holdWhy, victimMove, victimPair);
+    }
+    if (act == backstab::Act::AskGame && !holdWhy && !g_moving.load(std::memory_order_relaxed)) {
         uintptr_t holder = 0;
         int32_t moveBefore = gamemove::kMoveStateUnknown;
         if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
@@ -3228,11 +3247,12 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
                 stabanim::ReasonName(reason), static_cast<unsigned long long>(yesKey));
             Log("lethal tanto: %llX: the game said YES to its assassination %016llX (the stealth "
                 "check ran %u time(s) for him, %u yes%s); %s; the weapons before: %s (kept in the "
-                "hands through it); if it never lands, the mod's killing hit",
+                "hands through it); if it never lands, the mod's killing hit; his move state %d, "
+                "pair state %d at the ask",
                 static_cast<unsigned long long>(target), static_cast<unsigned long long>(yesKey),
                 checks.asked, checks.yes, checks.hooked ? "" : ", its hook NOT in",
                 started ? "Jin's move STARTED in the ask" : "nothing started in the ask yet (300 ms)",
-                holdText);
+                holdText, victimMove, victimPair);
             *hit = own;
             return BackstabResult::GameMove;
         }
