@@ -109,6 +109,7 @@ Start here: the [README](../README.md), [STATUS.md](STATUS.md), [INSTALL.md](INS
 - [CHI-HOMURA.md](CHI-HOMURA.md): Chi-Homura, the blood blaze.
 - [KAGE-KUBI.md](KAGE-KUBI.md): Kage-Kubi, the tanto's blink and cut.
 - [JUTSU.md](JUTSU.md): hand-sign spells.
+- [JUTSU-TREE.md](JUTSU-TREE.md): the onryō's own arts replacing the Legends copies, stealth skills, and the skill tree (research).
 
 ## World, enemies and spawns
 
