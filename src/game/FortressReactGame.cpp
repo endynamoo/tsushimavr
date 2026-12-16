@@ -18,6 +18,7 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
+#include "game/ChallengeOverhaul.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/Fortress.h"
 #include "game/FortressGame.h"
@@ -202,6 +203,32 @@ struct Win {
 };
 Win g_win;
 bool g_quietBanner = false;  // a test's own moves: one banner, its own
+
+// The challenge's Oni wave (CallOniWave, ChallengeOverhaul.h item 5): one at a time.
+struct Wave {
+    bool active = false;
+    uint64_t id = 0;          // the place
+    std::string name;
+    int level = 0;
+    int want = 0;             // members to make, the leader counted
+    int made = 0, oniMade = 0;
+    bool leader = false;      // a leader is wanted
+    bool leaderMade = false;  // the leader was made (its own kind, or an Oni in its place)
+    int leaderKind = 0;       // the next leader kind to try (kLeaderKinds)
+    uint32_t group = 0;       // the spawn system's tag for its members (even: never a garrison's)
+    uint64_t startAt = 0;
+    bool seen = false;        // a member stood alive
+    bool died = false;        // the onryō died since it was called
+    bool saidWait = false;
+    int living = 0;
+};
+Wave g_wave;
+std::atomic<int> g_waveBeaten{0};  // beaten waves not yet taken (TakeOniWaveBeaten)
+std::mutex g_waveNameLock;
+std::string g_waveBeatenName;     // g_waveNameLock
+// The leader's kinds, tried in turn (the Legends Oni Lord first); none taken: an Oni in its place.
+constexpr const char* kLeaderKinds[] = {"oni_lord", "oni_lord_elite", "oni_brute_elite"};
+constexpr int kLeaderKindCount = static_cast<int>(sizeof(kLeaderKinds) / sizeof(kLeaderKinds[0]));
 
 // The in-headset banner of a level change (LevelBanner), and its log line.
 void Banner(uint64_t id, int level, float distM) {
@@ -646,7 +673,7 @@ void StartJob(const Place& p, RStep step, const std::vector<occupation::Location
         if (!started && job.testWin) {
             const bool complete = l->task[occupation::kOccupied].state == lib::kMissionComplete;
             const bool moved = complete && tt::Global().Move(p.id, State::Freed, testWin, GetTickCount64());
-            Sayf("%s: TEST won: %s: %s", kTag, name.c_str(),
+            Sayf("%s: won: %s: %s", kTag, name.c_str(),
                  moved ? "its liberation is Complete already: freed in the book"
                        : "NOT won: its liberation was not asked (the line above says why): the book left as it was");
             return;
@@ -693,10 +720,10 @@ void CheckJob(uint64_t now) {
         // The book follows the game: freed only once the game completed its liberation.
         if (took == static_cast<int>(g_job.asks.size())) {
             const bool moved = tt::Global().Move(g_job.place, State::Freed, g_job.why, GetTickCount64());
-            Sayf("%s: TEST won: %s: the game took it (%s; %d open task(s) asked first): %s", kTag, name.c_str(),
+            Sayf("%s: won: %s: the game took it (%s; %d open task(s) asked first): %s", kTag, name.c_str(),
                  states.c_str(), g_job.rows, moved ? "freed in the book" : "the book refused the move (freed already?)");
         } else {
-            Sayf("%s: TEST won: %s: NOT won: the game kept it (%s; %d open task(s) asked first): the book left %s", kTag,
+            Sayf("%s: won: %s: NOT won: the game kept it (%s; %d open task(s) asked first): the book left %s", kTag,
                  name.c_str(), states.c_str(), g_job.rows, tt::StateName(p.state));
         }
         g_job = Job{};
@@ -841,6 +868,7 @@ void TakeMoves() {
 
 // The onryō died (spirit::OnDeath, the game's thread).
 void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
+    if (e == spirit::DeathEvent::Died && g_wave.active) g_wave.died = true;  // the Oni wave is lost
     if (e != spirit::DeathEvent::Died || !g_on.load(std::memory_order_relaxed)) return;
     if (!g_now.death || !g_now.fortify || !tt::On()) return;
     float jin[3] = {};
@@ -1144,7 +1172,7 @@ void TryWin(uint64_t now) {
     if (!g_win.id) return;
     const std::string name = NameOf(g_win.id);
     if (now > g_win.until) {
-        Sayf("%s: TEST won: %s: NOT asked within 15 s (the save's backup, the task graph's gate, a scene, or "
+        Sayf("%s: won: %s: NOT asked within 15 s (the save's backup, the task graph's gate, a scene, or "
              "another restore under way): the book left as it was", kTag, name.c_str());
         g_win = Win{};
         return;
@@ -1197,6 +1225,170 @@ void RunTests(const float jin[3]) {
     if (left == 0) g_testsDone = true;
 }
 
+// --- The challenge's Oni wave (ChallengeOverhaul.h item 5) -------------------------------------------
+
+// A place won: the same path as the war table's "won" (RunTest): a camp asks the game to complete
+// its liberation first and the book follows only if the game takes it (TryWin, CheckJob); any
+// other place is freed in the book. The game's thread.
+void AskWon(uint64_t id, const std::string& why) {
+    Place p;
+    if (!tt::Global().Get(id, &p)) return;
+    const std::string name = NameOf(id);
+    if (!MongolHeld(p.state)) {
+        Sayf("%s: won: %s: %s, but it is not the Mongols' now (%s): nothing to free", kTag, name.c_str(), why.c_str(),
+             tt::StateName(p.state));
+    } else if (p.kind == Kind::Camp && TownOf(id) < 0) {
+        g_win = Win{id, why, GetTickCount64() + 15000};
+        Sayf("%s: won: %s: %s: the game is asked to complete its liberation first; the book frees it only if it "
+             "takes", kTag, name.c_str(), why.c_str());
+    } else {
+        const bool ok = tt::Global().Move(id, State::Freed, why, GetTickCount64());
+        Sayf("%s: won: %s: %s: %s", kTag, name.c_str(), why.c_str(),
+             ok ? "freed in the book (its level to 0 and the restore follow)"
+                : "NOT freed (the book refused the move: freed already, or under raid)");
+    }
+}
+
+// One member of the wave into one of the place's rosters: the leader's kinds first, then the Oni
+// kinds in turn (as MakeOne). The game's thread.
+Made MakeWaveOne(const Host& h, bool* leaderOut, const char** why) {
+    *leaderOut = false;
+    *why = "";
+    const uintptr_t entry = spawnsys::EntryOf(h.roster, h.member);
+    if (!entry) {
+        *why = "its roster's entry is gone";
+        return Made::No;
+    }
+    spawnsys::Request r;
+    r.caller = spawnsys::Caller::Fortress;
+    r.roster = h.roster;
+    r.entry = entry;
+    r.group = g_wave.group;
+    r.faction = spawnsys::Faction::Oni;
+    const bool leaderTry = g_wave.leader && !g_wave.leaderMade && g_wave.leaderKind < kLeaderKindCount;
+    if (leaderTry) {
+        r.kind = legends::NameHash(kLeaderKinds[g_wave.leaderKind]);
+    } else {
+        r.kind = 0;
+        for (int k = 0; k < onigroups::kDefaultKindCount; ++k) {
+            const int which = (g_nextOni + k) % onigroups::kDefaultKindCount;
+            if (g_oniRefused & (1u << which)) continue;
+            r.kind = g_oniKinds[which];
+            g_nextOni = which + 1;
+            break;
+        }
+        if (!r.kind) {
+            *why = "every Oni kind was refused by the spawn manager this load";
+            return Made::No;
+        }
+    }
+    spawnsys::Refusal no = spawnsys::Refusal::None;
+    if (spawnsys::Spawn(r, why, &no)) {
+        *leaderOut = leaderTry;
+        return Made::Yes;
+    }
+    if (no == spawnsys::Refusal::MayNot || no == spawnsys::Refusal::ForeignKind) {
+        if (leaderTry) {
+            Sayf("%s: the Oni wave: the leader kind %s refused by the spawn manager (%s): the next one tried", kTag,
+                 kLeaderKinds[g_wave.leaderKind], *why);
+            ++g_wave.leaderKind;
+            if (g_wave.leaderKind >= kLeaderKindCount) {
+                Sayf("%s: the Oni wave: no leader kind taken: an Oni stands in for the leader", kTag);
+            }
+        } else {
+            for (int k = 0; k < onigroups::kDefaultKindCount; ++k) {
+                if (g_oniKinds[k] == r.kind) g_oniRefused |= 1u << k;
+            }
+        }
+        return Made::Wait;
+    }
+    return spawnsys::Limit(no) ? Made::Wait : Made::No;
+}
+
+// Four times a second at most (the image's 1 s look here): the wave's members, then its state.
+void StepWave(const float jin[3], uint64_t now) {
+    if (!g_wave.active) return;
+    Place p;
+    if (!tt::Global().Get(g_wave.id, &p)) {
+        Sayf("%s: the Oni wave: %s left the book: dropped", kTag, g_wave.name.c_str());
+        g_wave = Wave{};
+        return;
+    }
+    const lib::Settings ls = tt::Current();
+    const float at[3] = {p.x, p.y, p.z};
+    const float d = FlatM(jin, at);
+    if (g_wave.made < g_wave.want && now - g_wave.startAt < challenge::kWaveFillMs && spawnsys::Ready()) {
+        Host hosts[8];
+        const int n = HostsOf(p, ls.campM, hosts, 8);
+        if (!n) {
+            if (!g_wave.saidWait) {
+                g_wave.saidWait = true;
+                Sayf("%s: the Oni wave: %s: waits: no Mongol roster of the game's within %.0f m of it", kTag,
+                     g_wave.name.c_str(), kDonorM);
+            }
+        } else {
+            int asked = 0;
+            while (g_wave.made < g_wave.want && asked < kMakePerLook) {
+                const Host& h = hosts[(g_wave.made + asked) % n];
+                bool leader = false;
+                const char* why = "";
+                const Made m = MakeWaveOne(h, &leader, &why);
+                ++asked;
+                if (m == Made::Wait) {
+                    if (g_wave.leader && !g_wave.leaderMade && g_wave.leaderKind >= kLeaderKindCount) {
+                        g_wave.leaderMade = true;  // the stand-in is the next Oni
+                    }
+                    break;
+                }
+                if (m == Made::No) {
+                    Sayf("%s: the Oni wave: %s: a member not made (%s)", kTag, g_wave.name.c_str(), why);
+                    --g_wave.want;
+                    continue;
+                }
+                ++g_wave.made;
+                if (leader) {
+                    g_wave.leaderMade = true;
+                    Sayf("%s: the Oni wave: %s: its LEADER made (%s)", kTag, g_wave.name.c_str(),
+                         kLeaderKinds[g_wave.leaderKind]);
+                } else {
+                    ++g_wave.oniMade;
+                }
+            }
+            if (g_wave.made >= g_wave.want) {
+                const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, ls.campM * 100.0f, 3);
+                Sayf("%s: the Oni wave: %s: %d of it made (%d Oni%s) in %d roster(s); the alarm critical (%d "
+                     "encounter(s) raised, %d already)%s",
+                     kTag, g_wave.name.c_str(), g_wave.made, g_wave.oniMade,
+                     g_wave.leader ? (g_wave.made > g_wave.oniMade ? " and its leader" : ", the leader's place an Oni's")
+                                   : "",
+                     n, r.raised, r.already, r.ready ? "" : r.why);
+            }
+        }
+    }
+    const spawnsys::Filter f = spawnsys::ByGroup(spawnsys::Caller::Fortress, g_wave.group);
+    g_wave.living = spawnsys::Count(f);
+    if (spawnsys::AliveCount(f) > 0 && !g_wave.seen) {
+        g_wave.seen = true;
+        Sayf("%s: the Oni wave: %s: it stands (%d alive): beat it to free the place", kTag, g_wave.name.c_str(),
+             spawnsys::AliveCount(f));
+    }
+    const challenge::WaveState st = challenge::WaveStep(g_wave.want, g_wave.made, g_wave.living, g_wave.seen,
+                                                        g_wave.died, d, now - g_wave.startAt);
+    if (st == challenge::WaveState::Filling || st == challenge::WaveState::Fighting) return;
+    Sayf("%s: the Oni wave: %s: %s after %.0f s (%d made, %d left; the onryō %.0f m away%s)", kTag, g_wave.name.c_str(),
+         challenge::WaveStateName(st), (now - g_wave.startAt) / 1000.0, g_wave.made, g_wave.living, d,
+         g_wave.died ? ", died" : "");
+    if (st == challenge::WaveState::Beaten) {
+        {
+            std::lock_guard lock(g_waveNameLock);
+            g_waveBeatenName = g_wave.name;
+        }
+        g_waveBeaten.fetch_add(1, std::memory_order_relaxed);
+        AskWon(g_wave.id, "the challenge's Oni wave beaten");
+    }
+    g_wave = Wave{};
+}
+
 void Status(const std::vector<Place>& book, uint64_t now) {
     if (now < g_nextStatus) return;
     g_nextStatus = now + kStatusMs;
@@ -1239,6 +1431,8 @@ void NoteImage(bool gameplay, bool menu) {
         g_raised.clear();  // a new world's pools
         g_oniRefused = 0;
         g_keepDue = jin != 0;
+        if (g_wave.active) Sayf("%s: the Oni wave at %s: dropped (a load)", kTag, g_wave.name.c_str());
+        g_wave = Wave{};
     }
     TakeMoves();
     if (!gameplay || menu || !jin) return;
@@ -1274,6 +1468,7 @@ void NoteImage(bool gameplay, bool menu) {
     TakeMoves();
     const std::vector<Place> book = tt::Global().Snapshot();
     LookLadder(book, at, now);
+    StepWave(at, now);
     LookRestore(book, at, now);
     Status(book, now);
 }
@@ -1398,6 +1593,86 @@ void AskTest(bool won) {
     t.word = won ? "test_won nearest" : "test_level nearest +1";
     std::lock_guard lock(g_mutex);
     if (g_asked.size() < 16) g_asked.push_back(t);
+}
+
+OniCall CallOniWave(int perLevel, bool leader) {
+    OniCall c;
+    if (!g_on.load(std::memory_order_relaxed)) {
+        c.why = "fortress_react.txt is off";
+        return c;
+    }
+    if (!g_now.Real()) {
+        c.why = "fortress_react.txt probes only";
+        return c;
+    }
+    if (!tt::On()) {
+        c.why = "the territory book is off (liberation.txt)";
+        return c;
+    }
+    float jin[3] = {};
+    if (!tt::JinPlace(jin)) {
+        c.why = "the onryō's place is not known";
+        return c;
+    }
+    const lib::Settings ls = tt::Current();
+    const Place* best = nullptr;
+    float bestM = 1.0e9f;
+    const std::vector<Place> book = tt::Global().Snapshot();
+    for (const Place& p : book) {
+        const float at[3] = {p.x, p.y, p.z};
+        const float d = FlatM(jin, at);
+        if (d <= ls.clearM && d < bestM) {
+            bestM = d;
+            best = &p;
+        }
+    }
+    if (!best) {
+        c.why = "no place of the book within its clear range";
+        return c;
+    }
+    c.place = NameOf(best->id);
+    c.level = best->fort;
+    if (!MongolHeld(best->state)) {
+        c.why = "the nearest place is not the Mongols'";
+        return c;
+    }
+    if (best->fort < 1) {
+        c.why = "the nearest place is not fortified (level 0)";
+        return c;
+    }
+    if (g_wave.active) {
+        c.why = g_wave.id == best->id ? "its Oni wave is already called" : "another place's Oni wave is under way";
+        return c;
+    }
+    static uint32_t waves = 0;
+    g_wave = Wave{};
+    g_wave.active = true;
+    g_wave.id = best->id;
+    g_wave.name = c.place;
+    g_wave.level = best->fort;
+    g_wave.leader = leader;
+    g_wave.want = challenge::OniWaveSize(best->fort, perLevel, leader) + (leader ? 1 : 0);
+    g_wave.group = 0x7E000000u + 2u * (++waves & 0xFFFFFu);
+    g_wave.startAt = GetTickCount64();
+    c.called = true;
+    c.oni = g_wave.want - (leader ? 1 : 0);
+    c.leader = leader;
+    Sayf("%s: the Oni wave CALLED at %s (level %d, %.0f m away): %d Oni%s, made in its own rosters as the "
+         "spawn system allows (not oni.txt's pacing); beat them all to free it",
+         kTag, c.place.c_str(), c.level, bestM, c.oni, leader ? " and their leader" : "");
+    return c;
+}
+
+bool TakeOniWaveBeaten(std::string* place) {
+    int n = g_waveBeaten.load(std::memory_order_relaxed);
+    while (n > 0 && !g_waveBeaten.compare_exchange_weak(n, n - 1, std::memory_order_relaxed)) {
+    }
+    if (n <= 0) return false;
+    if (place) {
+        std::lock_guard lock(g_waveNameLock);
+        *place = g_waveBeatenName;
+    }
+    return true;
 }
 
 feature::Feature& TableRow() { return g_tableRow; }

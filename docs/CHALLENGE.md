@@ -154,3 +154,84 @@ standoff), and its kills play the game's slowed animations. Mushin's own dash is
 looked at within 90 degrees (not merely the nearest), one within 20 m before one beyond it, and
 dashes to anyone past 2 m up to 20 m (`Challenge.h` `PickFirstLooked`, `kFirstDashCm`). The rest
 (any way when nobody is in front, never a plain draw) is unchanged.
+
+## The challenge overhaul (2026-12-16, feat/challenge-overhaul, UNTESTED IN GAME)
+
+Items 1, 5 and 6 of the owner's list (BETA-WEEK-PLAN.md). The rules are in
+`src/game/ChallengeOverhaul.h` (tested in `challenge_selftest`). Each part has its own word in
+`challenge.txt`, and all three are on with an empty file.
+
+### The war horn (`horn`)
+
+Raise the scabbard or the sword over your head for a quarter of a second, or rest your thumb on
+the thumb rest (the challenge's own gesture), then clap within 4 s: the two controllers meet
+(within 18 cm), closing at 120 cm/s or more, after they were at least 30 cm apart. No microphone
+is used. A clap with both triggers held is the VR menu's, never the horn's. Every enemy within 200 m
+hears it: the game's own alarm setter raises every encounter with a member there to critical (3),
+and the game's spotting is forced for 20 s (sneak.txt's forced notice), so the camps near come at
+you. One horn every 30 s at most.
+
+The mod has no "go to this place" order for a roster. The game's alarm is what sends them. Whether
+critical sends a far camp across 200 m or only puts it on guard is the headset test.
+
+Words: `horn off`, `horn 150` (m, 50 to 300), `horn_every 30` (s).
+
+### The challenge calls the Oni (`oni`)
+
+When a challenge starts inside a fortified place (the Mongols', fortress_react level 1 or more,
+within liberation.txt's clear range of 120 m), its Oni garrison and its leader come as a boss wave:
+level x `oni_per_level` Oni, and one leader (the Legends `oni_lord`, else `oni_lord_elite`, else
+`oni_brute_elite`, else an Oni in its place). They are made through the one spawn system
+(caller Fortress) in the place's own rosters, as fortress_react's garrison growth is, NOT through
+oni.txt's groups, so oni.txt's pacing (one group every 900 s) never holds them back. Their encounters
+go critical once the wave is made. When every member is down, the place is won through the same path
+the war table's "won" takes: a camp asks the game to complete its liberation (open tasks first)
+and the book frees it only if the game takes it (`fortress_react: won: ...`); any other place is
+freed in the book. A death, riding 400 m away, a load, or 15 minutes drops the wave. It needs
+fortress_react.txt on (and not `probe`), and liberation.txt.
+
+Words: `oni off`, `oni_per_level 1` (1 to 3), `leader off`.
+
+### Terror (`terror`)
+
+A challenge is won when every cut of its chain lands (`max`), when its Oni wave is beaten, or when
+it ends (not by a death, a scene or a menu) with 3 cuts or more landed. Then:
+
+- The enemies left within 15 m stagger away from you: the game's own Stumble (the head punch's
+  `knockdown::RequestStumble`). The share that stagger is 40% at the slowest win and everyone at the
+  fastest.
+- For 20 s the game's own terrify on kills is raised: the hero's stats `KillTerrifyChance` (0x68),
+  `ShowdownTerrifyChance` (0xAB) and `StandoffFearChance` (0xB1) read as the terror's strength,
+  through Jin's buffs' stat getter hook (`jinbuffs::SetExtra`, "the challenge's terror"). The game's
+  own scripts then roll the fear on each kill: enemies run, cower or drop their weapons as the game
+  plays it.
+
+The strength comes from the pace: 2 s a cut or faster is the most (1.0), 8 s a cut or slower the
+least (0.25).
+
+Words: `terror off`, `terror 15` (m, 3 to 60), `terror_time 20` (s, 3 to 120).
+
+### What was found about the game's fear (static, build v1053.9.1110.1020)
+
+- The fear is the scripts'. Its names: the script events `FearEvent` and `Flee` (the event-name
+  table at .data `+0x17BAD88`), the AI's `CFleeBehaviorNode` / `FLEE_BEHAVIOR` and `CFearHelper` /
+  `FEAR_HELPER`, the script property `TRIGGER_FEAR_EVENT` (a property at offset 0xF0, registered at
+  `+0x108BC9`, not a native function), and `FEAR_NORMAL` / `FEAR_LEADER` / `LAST_FEAR_TIME`.
+- The hero's terrify stats (the names at `+0x17C57A0`): `KillTerrifyChance` 0x68,
+  `ShowdownTerrifyChance` 0xAB, `StandoffFearChance` 0xB1, `TerrifyScale` 0xC5, `HeadshotFearChance`
+  0x5B, `DismemberFearChance` 0x27, and others. No native code reads `KillTerrifyChance` by a fixed
+  offset, so the scripts read it through the stat getter (`STAT_VALUE`), which is why the stat
+  getter hook is the lever. Whether they do is the headset test.
+- The hit-reaction name `FleeInFear` (0x100, named by `+0x82B3A0`) belongs to the hero's perk flags
+  (`+0x8647E0`), not to a hit record's stun flags, so a hit cannot ask for a flight.
+- Dropping a living enemy's weapon on purpose is not built: `DROP_GADGET` (`+0xB0C490`, the
+  holder at person `+0x9C8`) is the lead, but the weapon's gadget kind is not known yet.
+
+### Its log
+
+`challenge: the war horn ARMED by ...`, `the WAR HORN blown ...`, `the war horn HEARD: the game's
+alarm critical on N encounter(s) ...`; `the challenge CALLS THE ONI at <place> (level n) ...` or
+`no Oni wave: <why>`; `fortress_react: the Oni wave CALLED ...`, `... its LEADER made ...`,
+`... N of it made ...`, `... it stands ...`, `... BEATEN after ...`, then `fortress_react: won:
+...`; `challenge: a WIN (...) ...: TERROR 0.xx: N of M foe(s) ... stagger away`, `the terror: the
+game's Stumble asked on N foe(s), N taken`, `the terror is over ...`.

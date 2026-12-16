@@ -885,6 +885,182 @@ void TestChainSlashEnds() {
     }
 }
 
+
+// --- The challenge overhaul (ChallengeOverhaul.h) ----------------------------------------------
+
+void TestOverhaulWords() {
+    const Settings d = Parse(false, "");
+    Check("overhaul: on by default", d.horn && d.oni && d.leader && d.terror);
+    Check("overhaul: the horn reaches 200 m", Near(d.hornM, 200.0f) && d.hornEveryMs == 30000);
+    Check("overhaul: the terror reaches 15 m for 20 s", Near(d.terrorCm, 1500.0f) && d.terrorMs == 20000);
+    const Settings a = Parse(true, "horn off oni off leader off terror off");
+    Check("overhaul: each part off", !a.horn && !a.oni && !a.leader && !a.terror && a.on);
+    const Settings b = Parse(true, "horn 150\nhorn_every 10\noni_per_level 2\nterror 20\nterror_time 5");
+    Check("overhaul: numbers", Near(b.hornM, 150.0f) && b.hornEveryMs == 10000 && b.oniPerLevel == 2 &&
+                                   Near(b.terrorCm, 2000.0f) && b.terrorMs == 5000);
+    const Settings c = Parse(true, "horn 999 terror 1");
+    Check("overhaul: out of range keeps the default", Near(c.hornM, 200.0f) && Near(c.terrorCm, 1500.0f));
+    Check("overhaul: `horn off` is not the challenge's off", Parse(true, "horn off").on);
+    Check("overhaul: settings compare", !(a == d) && Parse(true, "horn off") == Parse(true, "horn off"));
+}
+
+HornInput Hands(uint64_t now, float apart) {
+    HornInput in;
+    in.now = now;
+    in.handsKnown = true;
+    in.apartCm = apart;
+    return in;
+}
+
+void TestWarHorn() {
+    {
+        WarHorn h;
+        HornInput in = Hands(1000, 60.0f);
+        in.thumbRest = true;
+        Check("horn: the thumb rest arms it", h.Update(in).event == HornEvent::Armed);
+        h.Update(Hands(1050, 50.0f));
+        h.Update(Hands(1100, 35.0f));
+        const HornOutput out = h.Update(Hands(1150, 12.0f));
+        Check("horn: a fast clap blows it", out.event == HornEvent::Blown && out.by == Armed::ThumbRest);
+        Check("horn: the clap's speed told", out.closing >= kClapSpeed);
+    }
+    {
+        WarHorn h;
+        h.Update(Hands(1000, 60.0f));
+        h.Update(Hands(1100, 40.0f));
+        Check("horn: a clap with nothing armed does nothing", h.Update(Hands(1150, 10.0f)).event == HornEvent::None);
+    }
+    {
+        WarHorn h;
+        HornInput in = Hands(1000, 60.0f);
+        in.raised = true;
+        Check("horn: a raise must be held a beat", h.Update(in).event == HornEvent::None);
+        in.now = 1000 + kRaiseHoldMs;
+        Check("horn: a held raise arms it", h.Update(in).event == HornEvent::Armed && h.armed() == Armed::Raise);
+        // Slow hands coming together: no clap.
+        uint64_t t = in.now;
+        float d = 60.0f;
+        HornOutput out;
+        while (d > 10.0f) {
+            t += 100;
+            d -= 5.0f;  // 50 cm/s
+            out = h.Update(Hands(t, d));
+            if (out.event != HornEvent::None) break;
+        }
+        Check("horn: hands put together slowly are no clap", out.event == HornEvent::None);
+        out = h.Update(Hands(t + kArmMs + 1, 50.0f));
+        Check("horn: no clap in time lapses", out.event == HornEvent::Lapsed);
+    }
+    {
+        WarHorn h;
+        HornInput in = Hands(1000, 60.0f);
+        in.thumbRest = true;
+        h.Update(in);
+        h.Update(Hands(1050, 40.0f));
+        HornInput clap = Hands(1100, 10.0f);
+        clap.bothTriggers = true;
+        Check("horn: the VR menu's clap (both triggers) is not the horn", h.Update(clap).event == HornEvent::None);
+    }
+    {
+        WarHorn h;
+        const auto blow = [&](uint64_t t) {
+            HornInput in = Hands(t, 60.0f);
+            in.thumbRest = true;
+            h.Update(in);
+            h.Update(Hands(t + 50, 40.0f));
+            return h.Update(Hands(t + 100, 10.0f));
+        };
+        Check("horn: the first blows", blow(1000).event == HornEvent::Blown);
+        const HornOutput again = blow(5000);
+        Check("horn: again within `horn_every` is too soon", again.event == HornEvent::TooSoon && again.waitMs > 0);
+        Check("horn: after `horn_every` it blows", blow(40000).event == HornEvent::Blown);
+    }
+    {
+        WarHorn h;
+        HornInput in = Hands(1000, 60.0f);
+        in.thumbRest = true;
+        in.on = false;
+        Check("horn: `horn off` arms nothing", h.Update(in).event == HornEvent::None && h.armed() == Armed::None);
+    }
+    const float head[3] = {0.0f, 1.7f, 0.0f};
+    const float up[3] = {0.1f, 1.8f, 0.0f};
+    const float chest[3] = {0.1f, 1.3f, 0.0f};
+    Check("horn: over the head", RaisedOverHead(up, head) && !RaisedOverHead(chest, head));
+}
+
+void TestOniWave() {
+    Check("oni wave: none at level 0", OniWaveSize(0, 1, true) == 0);
+    Check("oni wave: the level's Oni", OniWaveSize(1, 1, true) == 1 && OniWaveSize(3, 1, true) == 3);
+    Check("oni wave: per level", OniWaveSize(2, 2, false) == 4);
+    Check("oni wave: never past a group's most", OniWaveSize(3, 3, true) == kOniWaveMost - 1 &&
+                                                     OniWaveSize(3, 3, false) == kOniWaveMost);
+    Check("oni wave: filling", WaveStep(3, 1, 1, false, false, 10.0f, 1000) == WaveState::Filling);
+    Check("oni wave: fighting", WaveStep(3, 3, 3, true, false, 10.0f, 5000) == WaveState::Fighting);
+    Check("oni wave: beaten", WaveStep(3, 3, 0, true, false, 10.0f, 60000) == WaveState::Beaten);
+    Check("oni wave: never came", WaveStep(3, 3, 0, false, false, 10.0f, 60000) == WaveState::NeverCame);
+    Check("oni wave: nobody could be made", WaveStep(3, 0, 0, false, false, 10.0f, kWaveFillMs) == WaveState::NeverCame);
+    Check("oni wave: a death abandons it", WaveStep(3, 3, 2, true, true, 10.0f, 5000) == WaveState::Abandoned);
+    Check("oni wave: riding off abandons it", WaveStep(3, 3, 2, true, false, kWaveLeaveM + 1.0f, 5000) == WaveState::Abandoned);
+    Check("oni wave: a half-made wave all down while filling waits",
+          WaveStep(3, 1, 0, true, false, 10.0f, 2000) == WaveState::Filling);
+}
+
+void TestTerror() {
+    Check("terror: none without a cut", TerrorStrength(5000, 0) == 0.0f);
+    Check("terror: fast is the most", Near(TerrorStrength(5000, 5), 1.0f));
+    Check("terror: slow is the floor", Near(TerrorStrength(60000, 2), kTerrorFloor));
+    const float mid = TerrorStrength(25000, 5);  // 5 s a cut
+    Check("terror: between", mid > kTerrorFloor && mid < 1.0f);
+    Check("terror: rolls are stable", TerrorRoll(0x1234, 99) == TerrorRoll(0x1234, 99));
+    int n = 0, staggered = 0;
+    for (uintptr_t who = 0x10000; who < 0x10000 + 0x400 * 64; who += 0x400, ++n) {
+        const float r = TerrorRoll(who, 777);
+        if (r < 0.0f || r >= 1.0f) staggered = -100000;
+        staggered += Staggers(who, 777, 1.0f) ? 1 : 0;
+    }
+    Check("terror: rolls in 0..1 and the most terror staggers everyone", staggered == n);
+    float way[2];
+    Check("terror: away from the onryō", AwayWay(300.0f, 400.0f, way) && Near(way[0], 0.6f) && Near(way[1], 0.8f));
+    Check("terror: no way on the onryō", !AwayWay(0.0f, 0.0f, way));
+}
+
+void TestWin() {
+    const Settings s = Parse(true, "max 2");
+    {
+        Run run;
+        Start(run, s, 1000);
+        run.Update(Draw(1100, Source::Katana, kFoeA), s);
+        Output out = run.Update(Answer(1200, true), s);
+        Check("win: not yet", out.won == Win::None);
+        run.Update(Draw(2000, Source::Katana, kFoeB), s);
+        out = run.Update(Answer(2100, true), s);
+        Check("win: the chain full is a win", out.won == Win::ChainFull && out.fightMs == 1100);
+    }
+    {
+        const Settings t = Parse(true, "max 5");
+        Run run;
+        Start(run, t, 1000);
+        for (int i = 0; i < kWinCuts; ++i) {
+            run.Update(Draw(2000 + 1000 * i, Source::Katana, 0x100 + i), t);
+            run.Update(Answer(2100 + 1000 * i, true), t);
+        }
+        // Everyone gone: the fight is over.
+        Output out;
+        for (uint64_t now = 6000; now < 20000 && out.won == Win::None; now += 500) out = run.Update(At(now, 0), t);
+        Check("win: ending with enough cuts is a win", out.won == Win::EndedWithCuts);
+    }
+    {
+        const Settings t = Parse(true, "max 5");
+        Run run;
+        Start(run, t, 1000);
+        run.Update(Draw(1100, Source::Katana, kFoeA), t);
+        run.Update(Answer(1200, true), t);
+        Input in = At(1500);
+        in.abort = true;
+        Check("win: an abort is no win", run.Update(in, t).won == Win::None);
+    }
+}
+
 int main() {
     TestFirstFlash();
     TestSettings();
@@ -902,6 +1078,11 @@ int main() {
     TestChainTarget();
     TestChainSlash();
     TestChainSlashEnds();
+    TestOverhaulWords();
+    TestWarHorn();
+    TestOniWave();
+    TestTerror();
+    TestWin();
     std::printf("challenge_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
