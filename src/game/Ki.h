@@ -56,7 +56,8 @@ enum class Source : uint8_t {
 inline constexpr int kSources = static_cast<int>(Source::Count);
 
 // NoTarget: an ability that needs a target found none (Kage-Kubi with the tanto in the hand).
-enum class Refusal : uint8_t { None, NotEnough, Cooldown, Off, NoTarget };
+// Seen: Kage-Kubi's targets in front are all aware of the player and out of its smoke.
+enum class Refusal : uint8_t { None, NotEnough, Cooldown, Off, NoTarget, Seen };
 
 inline const char* AbilityId(Ability a) {
     switch (a) {
@@ -131,6 +132,7 @@ inline const char* RefusalName(Refusal r) {
         case Refusal::Cooldown: return "cooldown";
         case Refusal::Off: return "off";
         case Refusal::NoTarget: return "no target in front";
+        case Refusal::Seen: return "the enemies in front are aware";
     }
     return "?";
 }
@@ -556,6 +558,7 @@ inline int RefuseText(const char* name, const Ask& ask, char* out, size_t size) 
     }
     if (ask.why == Refusal::Off) return std::snprintf(out, size, "%s: off", name);
     if (ask.why == Refusal::NoTarget) return std::snprintf(out, size, "%s: no target in front", name);
+    if (ask.why == Refusal::Seen) return std::snprintf(out, size, "%s: they see you", name);
     char need[24];
     KeysText(ask.need, need, sizeof(need));
     const int keys = KeysOf(ask.have);

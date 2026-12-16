@@ -1,11 +1,43 @@
 # Kage-Kubi (影首, "Shadow Head"): the tanto's blink and cut
 
 > **Status (2026-12-10):** 🟡 built and on (`kage_kubi.txt`), not confirmed in the headset (README).
+> 2026-12-16: gated to unaware targets or its own smoke ("The proper conditions").
 
 2026-12-06, branch `feat/kage-kubi` (from `main` 9e66912); reworked after bout 213 on
 `fix/kage-kubi-2` (from `test/rolling-3`): the cut is now the tanto's own stab, never a game
 move (below, "Bout 213 and the rework"). The rework is **UNTESTED IN GAME**, built and checked
 offline (`kage_kubi_selftest`, 140 checks).
+
+## The proper conditions (2026-12-16, `fix/kage-kubi-gate`)
+
+The owner, 2026-12-14: "Kage-Kubi can be done whenever. It should be gated to its proper
+conditions." **UNTESTED IN THE HEADSET.**
+
+Why it went whenever: the target was any living enemy in front within `range`, **aware of Jin or
+not**, the cooldown has been 0 since 2026-12-11 (Ki the only limiter), and Ki fills from kills and
+parries, so in the middle of an open fight every tap blinked. The logs on the game folder
+(2026-12-15) hold no BEGINS line, only refusals with no target, so the states it fired in come
+from the code.
+
+Kage-Kubi is a shadow kill: the tanto's assassination with a blink, whose smoke "starts an
+assassination chain" (the owner's design). The game's own rule for an assassination is its
+stealth check (`+0x8E8E90`, below "The aware enemies in the smoke"): the target unaware of Jin,
+or Jin vanished in smoke. So the target must now be (`KageKubi.h Eligible`):
+
+- **unaware of Jin**: no list of the mod has him in a fight with Jin (the census's people, or
+  `debugtools::InFight`: the tanto's assassination's own rule, Tanto.h), **or**
+- **in Kage-Kubi's own live smoke** (`InSmoke`, `smoke time` and `smoke radius`): blinded, so the
+  chain still goes (blink, cut, smoke, blink again at the aware ones in it);
+- the practice yard's dummies always count (its lesson "Kage-Kubi a dummy").
+
+The pick takes the nearest **eligible** enemy in front; an aware one nearer is passed over (`aware
+of Jin, not in the smoke` in the tap's list). With enemies in front but every one aware and out of
+the smoke the refusal is `every enemy in front is aware of Jin (in a fight), none in the smoke`:
+with the tanto in the hand a weak tick and the banner "Kage-Kubi: they see you" (`ki: Kage-Kubi
+REFUSED: the enemies in front are aware ...`), no crouch; with the tanto at the hip the tap is the
+crouch's (`r3: crouch (the tanto at the hip; Kage-Kubi: every enemy ...)`). Also **busy** now
+covers the tanto's own assassination and impale (Jin's body is the game's then).
+`aware 1` in `kage_kubi.txt` takes the aware ones too (the gate before).
 
 ## Bout 213 and the rework (2026-12-06)
 
@@ -68,8 +100,9 @@ tanto smacked into holster". The log, both times:
    tanto no longer in the hand, Jin dead, Jin downed (his life state 2, or no health), a
    cutscene, a menu, on the horse (or his mount not readable), a standoff or its dash chain or
    the ghost standoff or Mushin's focus, a game move already holding Jin (a finisher, an
-   assassination, a Kage-Kubi), the cooldown, not enough Resolve (only when Resolve can be read),
-   and no enemy.
+   assassination, a Kage-Kubi, the tanto's assassination or impale), the cooldown, not enough
+   Resolve (only when Resolve can be read), no enemy, and (2026-12-16) every enemy in front aware
+   of Jin and out of the smoke ("The proper conditions" above).
 3. **The target.** The nearest living hostile person within `range` (8 m) and 45 degrees of the
    head's heading, on the flat (not a tower's archer): Mushin's pick (`mushin::PickDashTarget`)
    over every enemy near, aware or not (`debugtools::AllFoesNear`, the census and the world's
@@ -291,6 +324,7 @@ turns it on. Words on any line; a number out of range keeps the default.
 |---|---|---|
 | `off` (or `on`) | on while the file is there; off without it | |
 | `range <m>` (the target's distance) | 8 | 2 to 15 |
+| `aware 0` / `aware 1` (1: enemies aware of Jin may be the target outside the smoke too) | 0 | |
 | `cooldown <s>` | 0 (none, 2026-12-11) | 0 to 120 |
 | `cost <n>` (Resolve, when it can be read) | 1 | 0 to 10 |
 | `fade <s>` (the black-out's hold, 0: none) | 0.15 | 0 to 1.5 |

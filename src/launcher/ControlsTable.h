@@ -189,7 +189,7 @@ inline constexpr Control kControls[] = {
     {Group::Sword, L"Draw tanto", L"Crouch, grip at waist, pull", L"None",
      Hand::Right, Part::Grip, Spot::Waist, Motion::Pull, L"tanto.txt", Status::New, Default::On, L"draw-tanto.gif"},
     // kage_kubi.txt is a development switch (on with no file), not one the launcher writes.
-    {Group::Sword, L"Kage-Kubi", L"Tanto in hand, tap stick in", L"None",
+    {Group::Sword, L"Kage-Kubi", L"Unseen, tanto, tap stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::New, Default::On, nullptr},
     // chi_homura.txt is a development switch (on with no file), not one the launcher writes.
     {Group::Sword, L"Chi-Homura", L"Sword in hand, hold trigger", L"None",

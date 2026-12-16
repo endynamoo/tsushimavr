@@ -166,6 +166,9 @@ struct Settings {
     float blinkSpeed = kBlinkSpeedDefault;
     float slow = kSlowDefault;            // the world's scale in the slowdown (1: none)
     uint64_t slowMs = kSlowTimeDefaultMs;  // how long, from the tap
+    // `aware 1`: any enemy in front may be the target, aware of Jin or not (the gate before
+    // 2026-12-16). By default only an unaware one, or one in Kage-Kubi's own live smoke (Eligible).
+    bool awareOk = false;
 };
 
 // Whether the tap slows the world.
@@ -203,7 +206,8 @@ inline int PickHeadRow(const uint64_t* keys, int n, const Settings& s) {
 // "smoke radius 4" (m), "chain 1.5" (s), "head key <hex>", "head row <n>", "head off",
 // "autodraw 0|1", "smoke kill neck|back|both|off", "smoke katana 0|1", "smoke neck 30" (cm),
 // "smoke cone 80" (deg), "blink speed 80" (m/s), "slow 0.1" (the world's scale, 1 none),
-// "slow_time 3" (s, 0 none). A number out of range leaves the default.
+// "slow_time 3" (s, 0 none), "aware 0|1" (1: aware targets too). A number out of range leaves
+// the default.
 inline Settings Parse(bool exists, const std::string& text) {
     Settings s;
     if (!exists) {
@@ -296,6 +300,9 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if ((w == "slow_time" || w == "slowtime") && next && mushin::Number(words[i + 1], &v)) {
             ++i;
             if (v >= 0.0 && v * 1000.0 <= kSlowTimeMostMs) s.slowMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
+        } else if (w == "aware" && next && (words[i + 1] == "0" || words[i + 1] == "1")) {
+            s.awareOk = words[i + 1] == "1";
+            ++i;
         } else if (w == "autodraw" && next && (words[i + 1] == "0" || words[i + 1] == "1")) {
             s.autoDraw = words[i + 1] == "1";
             ++i;
@@ -353,6 +360,8 @@ enum class Refuse : uint8_t {
     Cooldown,
     Resolve,
     NoEnemy,
+    Seen,      // enemies in front within range, but every one is aware of Jin (in a fight with
+               // him) and none is in Kage-Kubi's live smoke (Eligible)
 };
 
 inline const char* RefuseName(Refuse r) {
@@ -371,6 +380,7 @@ inline const char* RefuseName(Refuse r) {
         case Refuse::Cooldown: return "still cooling down";
         case Refuse::Resolve: return "not enough Resolve";
         case Refuse::NoEnemy: return "no enemy in front within range";
+        case Refuse::Seen: return "every enemy in front is aware of Jin (in a fight), none in the smoke";
     }
     return "?";
 }
@@ -421,6 +431,24 @@ inline uint64_t CooldownMs(const Smoke& smoke, uint64_t now, const Settings& s) 
         return s.chainMs < s.cooldownMs ? s.chainMs : s.cooldownMs;
     }
     return s.cooldownMs;
+}
+
+// --- The proper conditions (2026-12-16) -------------------------------------------------------
+//
+// The owner, 2026-12-14: "Kage-Kubi can be done whenever. It should be gated to its proper
+// conditions." Kage-Kubi is a shadow kill: the tanto's assassination with a blink. The design
+// (2026-12-06): it "starts an assassination chain" with its smoke, and the game's own rule for an
+// assassination is the stealth check (+0x8E8E90, docs/KAGE-KUBI.md "The aware enemies in the
+// smoke"): the target unaware of Jin, or Jin vanished in smoke. Until then any enemy in front
+// within range was taken, in the middle of an open fight too, so with Ki full it went whenever.
+// Now the target must be:
+//   - unaware of Jin: no list of the mod has him in a fight with Jin (debugtools::InFight, the
+//     tanto's assassination's own rule, Tanto.h), or
+//   - inside Kage-Kubi's own live smoke (InSmoke): blinded, as the game's smoke takes the aware
+//     (the chain: blink, cut, smoke, blink again, the owner's "assassination chain").
+// `aware 1` in kage_kubi.txt takes the aware ones too (the gate before).
+inline bool Eligible(bool aware, bool inSmoke, const Settings& s) {
+    return s.awareOk || !aware || inSmoke;
 }
 
 // The gate: the click's refusal, in order (the first that applies), or None.
@@ -515,7 +543,7 @@ inline float HeightAllowed(float flat) {
 }
 
 // Each listed enemy's verdict, for the pick and for the log.
-enum class Miss : uint8_t { Target, Far, Height, Behind, Unread };
+enum class Miss : uint8_t { Target, Far, Height, Behind, Unread, Aware };
 
 inline const char* MissName(Miss m) {
     switch (m) {
@@ -524,6 +552,7 @@ inline const char* MissName(Miss m) {
         case Miss::Height: return "too high or low";
         case Miss::Behind: return "off the gaze";
         case Miss::Unread: return "his place not read";
+        case Miss::Aware: return "aware of Jin, not in the smoke";
     }
     return "?";
 }
@@ -554,13 +583,16 @@ inline Miss Judge(const Seen& e, bool headingKnown, float heading, float reach, 
 }
 
 // The nearest Target of `n`, or -1; `why` (optional, n long) gets each one's verdict.
+// `barred` (optional, n long): those not Eligible (aware, not in the smoke): in front and in
+// reach they are Miss::Aware, never the target; the nearest eligible one is taken instead.
 inline int Pick(const Seen* seen, int n, bool headingKnown, float heading, float reach,
-                Miss* why = nullptr, float* apart = nullptr) {
+                Miss* why = nullptr, float* apart = nullptr, const bool* barred = nullptr) {
     int best = -1;
     float bestCm = 0.0f;
     for (int i = 0; i < n; ++i) {
         float cm = 0.0f;
-        const Miss m = Judge(seen[i], headingKnown, heading, reach, &cm);
+        Miss m = Judge(seen[i], headingKnown, heading, reach, &cm);
+        if (m == Miss::Target && barred && barred[i]) m = Miss::Aware;
         if (why) why[i] = m;
         if (m == Miss::Target && (best < 0 || cm < bestCm)) {
             best = i;
@@ -569,6 +601,14 @@ inline int Pick(const Seen* seen, int n, bool headingKnown, float heading, float
     }
     if (apart && best >= 0) *apart = bestCm;
     return best;
+}
+
+// Whether any of `n` verdicts is Miss::Aware (the refusal is Refuse::Seen, not NoEnemy).
+inline bool AnyAware(const Miss* why, int n) {
+    for (int i = 0; i < n; ++i) {
+        if (why[i] == Miss::Aware) return true;
+    }
+    return false;
 }
 
 // One enemy for the log: "A27000 9.6 m, 12 deg off, +0.3 m: too far".

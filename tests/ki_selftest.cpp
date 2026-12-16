@@ -218,6 +218,10 @@ void TestTexts() {
     RefuseText("Kage-Kubi", ask, text, sizeof(text));
     Check("refuse: no target", std::strcmp(text, "Kage-Kubi: no target in front") == 0 &&
                                    std::strcmp(RefusalName(Refusal::NoTarget), "no target in front") == 0);
+    ask.why = Refusal::Seen;  // Kage-Kubi's enemies all aware, none in its smoke (2026-12-16)
+    RefuseText("Kage-Kubi", ask, text, sizeof(text));
+    Check("refuse: seen", std::strcmp(text, "Kage-Kubi: they see you") == 0 &&
+                              std::strcmp(RefusalName(Refusal::Seen), "the enemies in front are aware") == 0);
     ask.why = Refusal::NotEnough;
     ask.have = 0.9f;
     ask.need = 1.0f;
