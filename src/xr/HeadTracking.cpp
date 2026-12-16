@@ -78,7 +78,9 @@
 #include "game/StereoHistoryGame.h"
 #include "game/SyncStereoGame.h"
 #include "game/StereoGeometryGame.h"
+#include "render/FgOverlayHold.h"
 #include "render/FsrFrameGenGame.h"
+#include "render/GameFrameGenGame.h"
 #include "game/CutscenePov.h"
 #include "game/CutsceneSkip.h"
 #include "game/CutsceneSkipGame.h"
@@ -7820,6 +7822,75 @@ void LogHighlight() {
     seen.since = now;
 }
 
+// fix/fg-pingpong-all (render/FgOverlayHold.h, game_fg.txt overlay_hold=): each eye's overlays for
+// the made frame it shows (held halfway between its two real images), and the 10 s line.
+capture::RenderedView g_madeView[2];
+struct FgOverlaySeen {
+    uint64_t since = 0;
+    uint32_t made[2] = {0, 0};     // made frames shown with the overlays held
+    uint32_t notHeld = 0;          // made frames shown with overlay_hold=0
+    uint32_t noBefore = 0;         // made frames shown without the earlier image's view
+    fgoverlay::ViewCounts kinds;
+    uint32_t prompts = 0;          // made frames whose world prompts were moved
+    double turnPx = 0.0, turnMost = 0.0;
+    uint32_t turns = 0;
+};
+FgOverlaySeen g_fgOverlaySeen;
+
+// The view whose overlays go over this eye's image: the made frame's held one, or the image's own.
+const capture::RenderedView& OverlayView(uint32_t eye, bool madeShown, const capture::RenderedView& own,
+                                         fgoverlay::Shift* shift) {
+    *shift = fgoverlay::Shift();
+    if (!madeShown || eye > 1 || !own.vr) return own;
+    FgOverlaySeen& seen = g_fgOverlaySeen;
+    if (!gamefg::OverlayHold()) {
+        ++seen.notHeld;
+        return own;
+    }
+    float t = 0.5f;
+    const capture::RenderedView* before = fsrfg::MadeBefore(static_cast<int>(eye), &t);
+    if (!before || !before->vr) {
+        ++seen.noBefore;
+        return own;
+    }
+    *shift = fgoverlay::HoldView(*before, own, t, &g_madeView[eye], &seen.kinds);
+    ++seen.made[eye];
+    if (shift->ok) {
+        float dx = 0.0f, dy = 0.0f;
+        fgoverlay::ShiftPixels(*shift, static_cast<float>(g_swapchainWidth), static_cast<float>(g_swapchainHeight),
+                               &dx, &dy);
+        const double px = std::sqrt(static_cast<double>(dx) * dx + static_cast<double>(dy) * dy);
+        seen.turnPx += px;
+        if (px > seen.turnMost) seen.turnMost = px;
+        ++seen.turns;
+    }
+    return g_madeView[eye];
+}
+
+void LogFgOverlays() {
+    FgOverlaySeen& seen = g_fgOverlaySeen;
+    const uint64_t now = GetTickCount64();
+    if (seen.since == 0) seen.since = now;
+    if (now - seen.since < 10000) return;
+    uint32_t later = 0, lost = 0;
+    fsrfg::TakeGapCounts(&later, &lost);
+    if (seen.made[0] || seen.made[1] || seen.notHeld || seen.noBefore) {
+        const fgoverlay::ViewCounts& k = seen.kinds;
+        Log("fg overlays 10 s: overlay_hold=%d: made frames with the overlays held halfway left %u right %u, as "
+            "the newer image has them %u (overlay_hold=0), without the earlier image %u; held / moved by the "
+            "camera's turn only: highlights and markers %u/%u, sparks %u/%u, fire %u/%u, gadget meshes %u/%u; the "
+            "game's world prompts moved on %u made frames; the camera's turn on a made frame %.1f px on average "
+            "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
+            "later than halfway %u, not held %u",
+            gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
+            k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
+            k.meshes.held, k.meshes.shifted, seen.prompts, seen.turns ? seen.turnPx / seen.turns : 0.0,
+            seen.turnMost, seen.turns, later, lost);
+    }
+    seen = FgOverlaySeen();
+    seen.since = now;
+}
+
 void RenderPanel(const XrView& view, D3D12_CPU_DESCRIPTOR_HANDLE rtv,
                  D3D12_GPU_DESCRIPTOR_HANDLE srv) {
     // Made the first time it is drawn (MakePipelines).
@@ -9593,12 +9664,14 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             const XrView& overlayView = views[perEye ? eye : 1];
             // fsr_framegen.txt: this frame shows the eye's made frame (its own heap and view).
             ID3D12DescriptorHeap* blitHeap = g_srvHeap;
+            bool madeShown = false;  // this eye shows its made frame (fix/fg-pingpong-all: its overlays held)
             if (!reproject && stereo && !g_screenFromHead) {
                 ID3D12DescriptorHeap* madeHeap = nullptr;
                 D3D12_GPU_DESCRIPTOR_HANDLE madeSrv{};
                 if (fsrfg::Shown(static_cast<int>(eye), &madeHeap, &madeSrv)) {
                     blitHeap = madeHeap;
                     srv = madeSrv;
+                    madeShown = true;
                 }
             }
             if (reproject) {
@@ -9667,8 +9740,12 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                                   std::tan(overlayView.fov.angleUp), g_swapchainWidth,
                                   g_swapchainHeight, haveAnchor ? bodyAnchor : nullptr);
             }
-            // Last, over everything. It belongs to the image that is shown in this eye.
-            const capture::RenderedView& shown = g_frames[stereo ? eye : 1].view;
+            // Last, over everything. It belongs to the image that is shown in this eye: over a made
+            // frame, halfway between the eye's two real images, as the made frame's world
+            // (render/FgOverlayHold.h; before, the newer image's: half a step ahead, back and forth).
+            fgoverlay::Shift madeShift;
+            const capture::RenderedView& shown =
+                OverlayView(eye, madeShown, g_frames[stereo ? eye : 1].view, &madeShift);
             // Not on the floating screen (flat_ui.txt, a game menu screen in play): the head's
             // overlays belong to Jin's eyes, and the image already has the game's UI.
             if (shown.vr && !g_screenFromHead) {
@@ -9750,9 +9827,21 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                             static_cast<float>(g_swapchainWidth));
                         g_list->RSSetViewports(1, &moved);
                     }
+                    // Over a made frame: the UI pass's pixels moved by the camera's turn to the
+                    // made frame (fix/fg-pingpong-all; they are the newer image's).
+                    if (madeShift.ok && !reproject) {
+                        D3D12_VIEWPORT moved = viewport;
+                        float dx = 0.0f, dy = 0.0f;
+                        fgoverlay::ShiftPixels(madeShift, static_cast<float>(g_swapchainWidth),
+                                               static_cast<float>(g_swapchainHeight), &dx, &dy);
+                        moved.TopLeftX += dx;
+                        moved.TopLeftY += dy;
+                        g_list->RSSetViewports(1, &moved);
+                        ++g_fgOverlaySeen.prompts;
+                    }
                     hudlayer::RecordEyes(g_list, g_srvHeap, after, before, uiShare,
                                          worldui::EyesMode(hudlayer::Wanted()));
-                    if (reproject) {
+                    if (reproject || madeShift.ok) {
                         g_list->RSSetViewports(1, &viewport);
                     }
                 }
@@ -9779,6 +9868,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                     hudlayer::DrawnImage());
     RecordUiWindow();     // vr-ui-layer: the VR UI window
     LogHighlight();
+    LogFgOverlays();      // fix/fg-pingpong-all
 
     const bool capture = g_readback[0] && ((g_frameCounter++ % 45) == 0);
     if (capture) {

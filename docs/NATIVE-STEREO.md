@@ -3080,8 +3080,8 @@ it differently (one pass has the detailed mesh, the other the proxy or nothing),
 flicker at the boundary. If the order changes from frame to frame, it comes and goes [guess: the
 probe below says whether it happens].
 
-**`lod_at=write`** (native_stereo.txt, live; `lod_at=occlusion` is the default and today's
-behaviour). It applies lod_scale= at the callback's single exit, `+0x808DCC` (`movaps xmm6,
+**`lod_at=write`** (native_stereo.txt, live; the default since 2026-12-16, see "Pop-in at every
+distance"; `lod_at=occlusion` the old behaviour). It applies lod_scale= at the callback's single exit, `+0x808DCC` (`movaps xmm6,
 [rsp+0x30]`, after the three stores and their 0.05 clamps; rbx is the camera, the main camera only).
 From then on every reader in the render sees our value. The occlusion's hook then finds its own
 value and writes nothing. The callback's own `+0x690 = f() * +0x688 * g` still uses the game's
@@ -3212,6 +3212,62 @@ within a second).
 6. **FG (optional):** turn frame generation on in the game's graphics menu. Then add
    `real_only=1` to game_fg.txt and remove it again. If the flicker is there only without
    `real_only=1`, the made frames cause it. Log: `made pairs shown` vs `held back`.
+
+## Pop-in at every distance, 2026-12-16 (`lod_steady=`, `lod_at=write` the default, both eyes' scales pinned; branch fix/fg-pingpong-all)
+
+The owner, 2026-12-16 08:40 and 08:55 (FG per eye): "pop-in of far (~100 m) buildings and their
+soft shadows, and pop-in at medium (~50 m)", then "also close, at about 10 m, and extremely far, at
+about 500 to 1,000 m".
+
+**What the log shows (08:28-08:32 and 08:37-08:40, lod 4).** The game's own LOD scale moves while
+pairs run: `B12-F 10 s: ... +0x688 1.055 -> 4.219` at 08:38:03, `1.572 -> 6.289` at 08:38:13, then
+`1.582`; 08:29-08:30: 1.055, 1.115, 1.079, 1.580, 1.566. The foliage probe in between reads LOD
+scales 4.22, 4.27, 4.30, 5.60, 6.32, 6.16, 5.42: a blend, not a step. That value is the FOV term
+(0.469 in the headset) times the world volumes' LOD_ADJUST (2.25 in the open, 3.37 here; FoliageLayers.h),
+blended as Jin walks. Every LOD distance (meshes, proxies, the far proxies and the passes'
+distances) grows and shrinks with it, so while it blends down every band moves in at once by up to
+a third: a switch to lower detail at 10 m and at 1000 m alike, the buildings' shadows switching
+with them [guess: their shadow-casting LOD follows the same scale]. On every range reader the probe counted, the scale was
+ours (`range reads (+0x688) ours 1.3-1.9 million, the game's 0`), and `lod_eye=right` gave both
+renders one occlusion verdict (`left 379 right 379 ..., 0 pair renders without it`).
+
+**Per band, against the three readings asked:**
+
+| Band | (a) a real LOD switch the game makes too | (b) the eyes disagree | (c) our scale applied late |
+|---|---|---|---|
+| ~10 m (props, small meshes; grass morph, flower range) | yes: mesh LODs follow the moving scale; the grass ring and far end too (they read +0x688); the flower range does not (the shader's own distance) | the scale could differ between the left and right render of a tick (each render rewrites it); now pinned. Occlusion: one verdict (`lod_eye=right`) | not seen on the counted readers; `lod_at=write` closes the rest |
+| ~50 m, ~100 m (buildings and their shadows) | yes, the same scale | as above | as above |
+| 500-1000 m (far proxies, distant tiles) | yes, the same scale (the far proxies' range reads are the counted `+0x809FEF/+0x80A02F`) | as above | as above |
+
+FG does not make a pop: each eye's made frame interpolates between that eye's own two real images,
+so a switch between two ticks becomes a one-frame cross-fade (softer, not new). The pops also
+happen while FG is held off (the `far flicker 10 s:` lines alternate "runs per eye" and "held off").
+
+**The fixes (all on by default, live in native_stereo.txt):**
+- **`lod_steady=1`**: while pairs run, the game's own scale is held at the highest it wrote since
+  they began (never above the flat game's 2.25, so the cost stays bounded), and our `lod` multiplies
+  that. The distances only ever move out while playing; a pause, menu or cutscene starts it over.
+  `lod_steady=0` gives the game's moving value. The 10 s line says how many renders were held up.
+- **`lod_at=write`** is now the default: the scale is applied where the game writes it, so every
+  reader in a render sees one value, also any reader before the occlusion. It costs one hook per
+  render that was already installed for the probe. `lod_at=occlusion` is the old way.
+- **Both eyes alike**: the right render of a pair tick gets the scales the left render of the same
+  tick got (`PinToLeft`), so the two eyes choose every LOD the same, with `lod_at` either way.
+
+**Values to try (not changed in the shipped files).** `lod 4` (the owner's file) is 1.9x the flat
+game's distances with the base at 1.055, and with `lod_steady=1` up to 2.8x where the base reached
+1.58. If pops remain at a band after this: `lod 5`, then `lod 6`, watching `second render 10 s:`
+pairs/s (30/s per eye at 08:29-08:30). `far` is the grass's far end only (315 m at 1.5), not the
+buildings: leave it. A pop only when turning the head past a wall or a corner, at any distance, is
+the occlusion's one-tick-old depth (both eyes test the last right render's depth): A/B with
+`occlusion_off=1` (more GPU), which this change does not touch.
+
+**Logs.** At each change: `sync stereo: LOD words: lod_steady=1 (...)` and `sync stereo: far
+flicker words: lod_at=write (...)`. Every 10 s, in `sync stereo: far flicker 10 s:`: `+0x688 a
+(lod_steady=1: scaled from b, the game's own held up in N renders) -> c; right renders given the
+left render's scales P (their own differed in D: the eyes' LOD would have been apart)`.
+`stereo_geometry_selftest` covers the words (lod_at write by default, lod_steady), Steady (taken,
+held up, started over, the 2.25 cap, off), NextScale and AtWrite with it, and PinToLeft.
 
 ## Sources
 

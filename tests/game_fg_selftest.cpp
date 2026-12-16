@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "render/FgOverlayHold.h"
 #include "render/GameFrameGen.h"
 #include "render/Upscale.h"
 
@@ -446,6 +447,17 @@ void TestShadowHold() {
     Check("shadow_hold: a comment or another word does nothing",
           Parse(true, "# shadow_hold=0\nshadow_holdx=0\n").shadowHold);
     Check("shadow_hold: an unknown value leaves it", Parse(true, "shadow_hold=maybe").shadowHold);
+    // fix/fg-pingpong-all: in the saddle too, unless shadow_hold=foot.
+    Check("shadow_hold: riding by default", Parse(true, "").shadowRide && Parse(false, "").shadowRide &&
+                                                Parse(true, "shadow_hold=1").shadowRide);
+    Check("shadow_hold=foot: on foot only", Parse(true, "shadow_hold=foot").shadowHold &&
+                                                !Parse(true, "Shadow_Hold FOOT").shadowRide);
+    Check("shadow_hold=0: neither", !Parse(true, "shadow_hold=0").shadowHold && !Parse(true, "shadow_hold=0").shadowRide);
+    Check("overlay_hold: on by default", Parse(true, "").overlayHold && Parse(false, "overlay_hold=0").overlayHold);
+    Check("overlay_hold=0", !Parse(true, "overlay_hold=0").overlayHold && !Parse(true, "OVERLAY_HOLD off # A/B").overlayHold &&
+                                Parse(true, "overlay_hold=0\noverlay_hold=1").overlayHold);
+    Check("overlay_hold: a comment or another word does nothing",
+          Parse(true, "# overlay_hold=0\noverlay_holdx=0").overlayHold);
 
     using namespace fgshadow;
     Caster c;
@@ -527,7 +539,8 @@ void TestShadowHold() {
     // Turned only (no move between the cameras' rotation part): the read lands within a pixel's
     // reach of where the newer image has that ground, give or take the half step moved.
     // The half step moved (15 cm at about 2.5 m) is not turned out: within 0.03 of the image.
-    Check("patch: read from the newer image near the same ground", std::fabs(su - nu) < 0.03f && std::fabs(sv - nv) < 0.01f);
+    // fix/fg-pingpong-all: the camera's move is turned out too: the ground reads exactly.
+    Check("patch: read from the newer image at the same ground", std::fabs(su - nu) < 2e-3f && std::fabs(sv - nv) < 2e-3f);
     // Turned only (both images from one place): the read lands exactly where the newer image has it.
     const Camera turned = LookDown(1000.0f, 2150.0f, 665.0f, -1.5707963f + 0.1f);
     Check("constants: turned only", Build(f, cam, f, turned, tanH, tanV, 1.0f, &k));
@@ -536,6 +549,163 @@ void TestShadowHold() {
                                                           Weight(k, u, v, &su, &sv) > 0.99f &&
                                                           ToImage(turned, mid, tanH, tanV, &nu, &nv) &&
                                                           std::fabs(su - nu) < 1e-3f && std::fabs(sv - nv) < 1e-3f);
+    // Moved only (a gallop's half step, 15 cm sideways, no turn): the same ground still.
+    const Camera slid = LookDown(1015.0f, 2150.0f, 665.0f, -1.5707963f);
+    Check("constants: moved only", Build(f, cam, f2, slid, tanH, tanV, 1.0f, &k));
+    const Camera madeSlid = Halfway(cam, slid);
+    Check("patch: moved only reads the same ground", ToImage(madeSlid, mid2, tanH, tanV, &u, &v) &&
+                                                         Weight(k, u, v, &su, &sv) > 0.99f &&
+                                                         ToImage(slid, mid2, tanH, tanV, &nu, &nv) &&
+                                                         std::fabs(su - nu) < 2e-3f && std::fabs(sv - nv) < 2e-3f);
+    // In the saddle: the horse's feet on the ground, the rider's head 250 cm up.
+    Caster ride = c;
+    ride.riding = true;
+    ride.head[2] = 800.0f;  // 300 cm: too tall for on foot
+    const Footprint rf = Make(ride);
+    Check("riding: a footprint from the horse's feet", rf.ok && std::fabs(rf.radius - kRideRadius) < 0.01f &&
+                                                           std::fabs(rf.groundZ - 500.0f) < 0.01f);
+    Check("riding: on foot rules refuse that height", [&] {
+        Caster foot = ride;
+        foot.riding = false;
+        return !Make(foot).ok;
+    }());
+    Caster flying = ride;
+    flying.root[2] = 300.0f;  // 500 cm over the horse's feet: in the air
+    Check("riding: the horse in the air gives none", !Make(flying).ok);
+    ride.handKnown[1] = true;
+    ride.hand[1][0] = 1180.0f, ride.hand[1][1] = 2000.0f, ride.hand[1][2] = 650.0f;  // a sword held out
+    Check("riding: wide enough for a held-out hand", Make(ride).radius > kRideRadius && Make(ride).radius <= kRideMost);
+}
+
+// overlay_hold= (render/FgOverlayHold.h): the mod's overlays over a made frame.
+struct FakeView {
+    float tanH = 1.2f, tanV = 1.4f;
+    bool cameraKnown = true;
+    float camera[16] = {};
+    bool vr = true;
+    uint64_t pair = 0;
+    glow::Glow scabbard, gadget, mount;
+    glow::Glow dropped[3], markers[3];
+    gadgetmesh::Shown meshes;
+    sparks::Shown sparks;
+    flame::Shown flame;
+};
+
+void Facing(float yaw, float x, float camera[16]) {
+    // Level, forward toward +X turned by `yaw`; left; up; position.
+    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    const float m[16] = {cy, sy, 0, 0, -sy, cy, 0, 0, 0, 0, 1, 0, x, 0, 0, 1};
+    std::memcpy(camera, m, sizeof(m));
+}
+
+void TestOverlayHold() {
+    using namespace fgoverlay;
+    Check("made at: halfway", MadeAt(10, 11) == 0.5f);
+    Check("made at: a missed pair", std::fabs(MadeAt(10, 12) - 0.75f) < 1e-6f);
+    Check("made at: none", MadeAt(0, 5) < 0.0f && MadeAt(5, 5) < 0.0f && MadeAt(5, 4) < 0.0f && MadeAt(1, 1 + kMostGap + 1) < 0.0f);
+    float a[16], b[16], m[16];
+    Facing(0.0f, 0.0f, a);
+    Facing(0.2f, 10.0f, b);
+    Between(a, b, 0.5f, m);
+    Check("between: halfway turn and place", std::fabs(std::atan2(m[1], m[0]) - 0.1f) < 1e-4f && std::fabs(m[12] - 5.0f) < 1e-4f);
+    const float tanH = 1.2f, tanV = 1.4f;
+    const Shift s = CameraShift(a, b, 0.5f, tanH, tanV);
+    // The newer forward (0.2 rad left of the earlier) is 0.1 rad left of the made frame's.
+    Check("shift: the turn's half", s.ok && std::fabs(s.x - (-std::tan(0.1f) / tanH)) < 1e-4f && std::fabs(s.y) < 1e-5f);
+    Check("shift: none turned", [&] {
+        const Shift z = CameraShift(a, a, 0.5f, tanH, tanV);
+        return z.ok && std::fabs(z.x) < 1e-6f && std::fabs(z.y) < 1e-6f;
+    }());
+    Check("shift: out of range t", !CameraShift(a, b, 1.5f, tanH, tanV).ok && !CameraShift(a, b, -0.1f, tanH, tanV).ok);
+    float dx = 0, dy = 0;
+    ShiftPixels(s, 2000.0f, 1000.0f, &dx, &dy);
+    Check("shift: pixels", std::fabs(dx - s.x * 1000.0f) < 1e-3f && std::fabs(dy) < 1e-3f);
+
+    // A highlight that moved from x 0.1 to x 0.2: halfway at 0.15; one new: moved by the turn.
+    glow::Glow g0, g1, out;
+    g0.strength = g1.strength = 1.0f;
+    g0.point[0][0] = 0.1f, g0.point[0][2] = 0.01f, g0.point[0][3] = 1.0f;
+    g1.point[0][0] = 0.2f, g1.point[0][1] = 0.05f, g1.point[0][2] = 0.02f, g1.point[0][3] = 1.0f;
+    Counts n;
+    HoldGlow(g0, g1, 0.5f, s, tanH, tanV, &out, &n);
+    Check("glow: held halfway", n.held == 1 && std::fabs(out.point[0][0] - 0.15f) < 1e-6f &&
+                                    std::fabs(out.point[0][1] - 0.025f) < 1e-6f && std::fabs(out.point[0][2] - 0.015f) < 1e-6f &&
+                                    out.point[0][3] == 1.0f);
+    HoldGlow(glow::Glow(), g1, 0.5f, s, tanH, tanV, &out, &n);
+    Check("glow: new is moved by the turn", n.shifted == 1 && std::fabs(out.point[0][0] - (0.2f + s.x * tanH / tanV)) < 1e-6f);
+    glow::Glow far0 = g0;
+    far0.point[0][0] = -0.5f;  // another thing in the slot
+    HoldGlow(far0, g1, 0.5f, s, tanH, tanV, &out, &n);
+    Check("glow: too far is another thing", n.shifted == 2 && std::fabs(out.point[0][0] - (0.2f + s.x * tanH / tanV)) < 1e-6f);
+    Counts none;
+    HoldGlow(g0, glow::Glow(), 0.5f, s, tanH, tanV, &out, &none);
+    Check("glow: nothing shown counts nothing", none.held == 0 && none.shifted == 0 && !(out.strength > 0.0f));
+
+    // A gadget mesh: its rows halfway, its light as the newer image's.
+    gadgetmesh::Shown m0, m1, mo;
+    m0.count = m1.count = 1;
+    m0.item[0].shape = m1.item[0].shape = 0;
+    for (int r = 0; r < 4; ++r) {
+        m0.item[0].row[r][3] = r == 0 ? 10.0f : r == 3 ? 100.0f : 0.0f;
+        m1.item[0].row[r][3] = r == 0 ? 20.0f : r == 3 ? 100.0f : 0.0f;
+    }
+    m0.item[0].spot[0] = 0.3f, m1.item[0].spot[0] = 0.6f;
+    Counts mn;
+    HoldMeshes(m0, m1, 0.5f, s, tanH, tanV, &mo, &mn);
+    Check("mesh: rows halfway, light the newer's", mn.held == 1 && std::fabs(mo.item[0].row[0][3] - 15.0f) < 1e-5f &&
+                                                       mo.item[0].spot[0] == 0.6f);
+    m0.item[0].shape = 1;  // another shape in the slot: moved by the turn
+    HoldMeshes(m0, m1, 0.5f, s, tanH, tanV, &mo, &mn);
+    Check("mesh: another shape moved by the turn", mn.shifted == 1 &&
+                                                       std::fabs(mo.item[0].row[0][3] - (20.0f + s.x * 100.0f)) < 1e-4f);
+
+    // Sparks: a spark both images have halfway, a new one moved.
+    sparks::Shown p0, p1, po;
+    p0.strength = p1.strength = 1.0f;
+    p0.look[0][1] = p1.look[0][1] = 1.0f;
+    p0.streak[0][2] = 0.0f, p1.streak[0][2] = 0.1f;
+    p1.look[1][1] = 1.0f;
+    p1.streak[1][2] = 0.3f;
+    Counts sn;
+    HoldSparks(p0, p1, 0.5f, s, tanH, tanV, &po, &sn);
+    Check("sparks: halfway and moved", std::fabs(po.streak[0][2] - 0.05f) < 1e-6f &&
+                                           std::fabs(po.streak[1][2] - (0.3f + s.x * tanH / tanV)) < 1e-6f &&
+                                           sn.held + sn.shifted == 1);
+    // Fire: its tongues halfway.
+    flame::Shown f0, f1, fo;
+    f0.strength = f1.strength = 1.0f;
+    f0.tongue[0][0] = 0.0f, f1.tongue[0][0] = 0.2f;
+    Counts fn;
+    HoldFlame(f0, f1, 0.5f, s, tanH, tanV, &fo, &fn);
+    Check("fire: halfway", std::fabs(fo.tongue[0][0] - 0.1f) < 1e-6f && fn.held == 1);
+
+    // A whole view: two images with other frusta are not mixed (moved by the turn only).
+    FakeView v0, v1, vo;
+    std::memcpy(v0.camera, a, sizeof(a));
+    std::memcpy(v1.camera, b, sizeof(b));
+    v0.dropped[1] = g0;
+    v1.dropped[1] = g1;
+    ViewCounts vc;
+    const Shift vs = HoldView(v0, v1, 0.5f, &vo, &vc);
+    Check("view: a dropped weapon's highlight held", vs.ok && vc.glows.held == 1 && std::fabs(vo.dropped[1].point[0][0] - 0.15f) < 1e-6f);
+    v0.tanH = 1.0f;
+    ViewCounts vc2;
+    HoldView(v0, v1, 0.5f, &vo, &vc2);
+    Check("view: another frustum is not mixed", vc2.glows.held == 0 && vc2.glows.shifted == 1);
+    ViewCounts vc3;
+    Check("view: a bad t holds nothing", !HoldView(v0, v1, -1.0f, &vo, &vc3).ok && vc3.glows.held == 0 &&
+                                             vo.dropped[1].point[0][0] == g1.point[0][0]);
+
+    // The made frame's pose between the heads, at the same t (FsrFrameGen.h Toward).
+    cameramath::HeadSample h0, h1;
+    h0.orientation[3] = 1.0f;
+    h1.orientation[1] = std::sin(0.1f), h1.orientation[3] = std::cos(0.1f);
+    h1.position[0] = 4.0f;
+    const cameramath::HeadSample hm = fsrfg::Toward(h0, h1, 0.75f);
+    Check("toward: the place 3/4 of the way", std::fabs(hm.position[0] - 3.0f) < 1e-5f);
+    const cameramath::HeadSample hh = fsrfg::Toward(h0, h1, 0.5f), mw = fsrfg::Midway(h0, h1);
+    Check("toward: 0.5 is Midway", std::fabs(hh.orientation[1] - mw.orientation[1]) < 1e-6f &&
+                                       std::fabs(hh.orientation[3] - mw.orientation[3]) < 1e-6f);
 }
 
 int main() {
@@ -548,6 +718,7 @@ int main() {
     TestEyeIds();
     TestLifecycle();
     TestShadowHold();
+    TestOverlayHold();
     std::printf("game_fg_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

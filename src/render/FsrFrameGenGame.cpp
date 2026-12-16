@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "render/FgOverlayHold.h"
 #include "render/FsrFrameGen.h"
 #include "render/GameDepthCopy.h"
 #include "render/GameFrameGenGame.h"  // game-fg
@@ -137,6 +138,12 @@ struct EyeFg {
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     cameramath::HeadSample previous, last, middle;
     bool havePrevious = false;
+    // fix/fg-pingpong-all (render/FgOverlayHold.h): the earlier image's view (its overlays and
+    // camera), and where the made frame is between it and the newer one (0.5, or later when the
+    // headset's thread missed a pair: FgOverlayHold.h MadeAt).
+    capture::RenderedView before;
+    bool haveBefore = false;
+    float madeAt = 0.5f;
     bool made = false;  // this pair's made frame was dispatched
     // fix/fsr-framegen-2: what the context was made for (made again when these change).
     ffx::Dimensions2D madeMax{}, madeDisplay{};
@@ -154,6 +161,7 @@ struct Xr {
     uint64_t lastSequence = 0;
     bool pending = false;  // a new pair to generate for in Record
     capture::Frame frames[2];
+    uint32_t gapLater = 0, gapLost = 0;  // pairs the headset's thread missed: made frame later / not held
     bool showing = false;
     // game-fg: the made frames come from the game's own frame generation per eye
     // (render/GameFrameGenGame.h): already made at each eye's capture; this file paces and shows them.
@@ -711,7 +719,18 @@ void Frame(ID3D12Device* device, const std::wstring& dir, GateIn gate, const cap
             EyeFg& f = x.eye[eye];
             f.previous = f.last;
             f.last = frames[eye].view.head;
-            f.middle = f.havePrevious ? Midway(f.previous, f.last) : f.last;
+            // game-fg: the made frame is AMD's halfway between the eye's last two images; when the
+            // headset's thread missed a pair, the one it has is further back (FgOverlayHold.h MadeAt).
+            f.haveBefore = f.havePrevious;
+            if (f.havePrevious) f.before = x.frames[eye].view;
+            const float at = f.havePrevious && x.game ? fgoverlay::MadeAt(f.before.pair, frames[eye].view.pair) : 0.5f;
+            if (f.havePrevious && x.game) {
+                if (at < 0.0f) ++x.gapLost;
+                else if (at > 0.5f) ++x.gapLater;
+            }
+            f.haveBefore = f.haveBefore && at >= 0.0f;
+            f.madeAt = at >= 0.0f ? at : 0.5f;
+            f.middle = f.havePrevious ? Toward(f.previous, f.last, f.madeAt) : f.last;
             f.havePrevious = true;
             f.made = false;
             x.frames[eye] = frames[eye];
@@ -825,6 +844,20 @@ bool Shown(int eye, ID3D12DescriptorHeap** heap, D3D12_GPU_DESCRIPTOR_HANDLE* sr
 bool ShowingMade(int eye) {
     Xr& x = X();
     return x.showing && eye >= 0 && eye <= 1 && x.eye[eye].made;
+}
+
+const capture::RenderedView* MadeBefore(int eye, float* t) {
+    Xr& x = X();
+    if (!ShowingMade(eye) || !x.eye[eye].haveBefore) return nullptr;
+    if (t) *t = x.eye[eye].madeAt;
+    return &x.eye[eye].before;
+}
+
+void TakeGapCounts(uint32_t* later, uint32_t* lost) {
+    Xr& x = X();
+    *later = x.gapLater;
+    *lost = x.gapLost;
+    x.gapLater = x.gapLost = 0;
 }
 
 cameramath::HeadSample ShownHead(int eye, const cameramath::HeadSample& image) {

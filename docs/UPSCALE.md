@@ -566,6 +566,73 @@ cap, not standing, no sun), the shader's weight on the CPU (full over the shadow
 or above the horizon, the earlier place too) and the read from the newer image (exact when the
 cameras only turn).
 
+### Everything that went back and forth in the made frames (`overlay_hold=`, `shadow_hold=`, 2026-12-16; branch fix/fg-pingpong-all)
+
+The owner, 2026-12-16 08:30 (FG per eye at 90 Hz): "Jin's shadow is fixed, but some soft shadows
+and our weapon highlighting UI need the same fix to stop the ping-ponging in FG mode." The audit
+of everything the mod draws or changes per frame, against the image AMD interpolates (each eye's
+`presentColor`: the slot copy of the game's target from before its UI pass, render/HudSplit.h
+CleanWorld, taken at the eye's capture; `hudLessColor` is sent empty, so FG never sees a UI):
+
+| What | Drawn where | In FG's image? | Motion vectors? | Went back and forth? | Now |
+|---|---|---|---|---|---|
+| Weapon/scabbard/pickup highlights, finder markers, the horse's reins, the torso gadget's marker (`highlight::Draw`) | XR thread, over the shown image | no (after FG) | n/a | yes: drawn from the newer real image's projection over a made frame posed halfway | held halfway (`overlay_hold=`) |
+| Gadget meshes (kunai, gourd, bombs, quiver, gear pickups; `gadgetmesh::Draw`) | XR thread | no | n/a | yes, same | rows halfway; light read where the newer image has it |
+| Sparks, Chi-Homura fire (`sparks::Draw`, `flame::Draw`) | XR thread | no | n/a | yes, same (and their own motion) | halfway per spark / tongue; new ones moved by the turn |
+| The game's world prompts out of a fight (UI pass pixels, `hudlayer::RecordEyes`) | XR thread | no | n/a | yes: the newer image's pixels | moved by the camera's turn to the made frame |
+| Comfort vignette, combat sting, snap fades | XR thread, fixed to the view | no | n/a | no: the made frame's pose is as late for its time as the real one's | unchanged |
+| Cutscene skip ring, calibration prompt, the VR menu drawn in the eyes | XR thread, from this frame's layer pose | no | n/a | no: drawn with the pose the layer is submitted with | unchanged |
+| HUD quads, VR UI window, menu realm, debug panel | own OpenXR layers | no (composited by the runtime) | n/a | no | unchanged |
+| Blade blood, gash decals, the realm's red tint, fortress smoke, ghost clones | the game's own draws (the mod only changes the game's state; no mod shader draws them) | yes | the game's own | as the game draws them | unchanged |
+| His shadow on foot | the game | yes | no (the ground's) | yes (fixed 2026-12-15) | `shadow_hold=` |
+| His and his horse's shadow in the saddle | the game | yes | no | yes (left out on 2026-12-15) | `shadow_hold=` now in the saddle too |
+| Soft-shadow noise (`noise_hold`), screen-space shadows (`ss_shadows=0`) | the game | yes | no | the dither turns each tick under FSR per eye (not held then); a made frame blends two | unchanged |
+| Enemies', foliage's shadows | the game | yes | no | half a step of the caster's own move, not a jump | see "Not done" |
+
+**Overlays (`overlay_hold=`, on by default, live).** Nothing the mod draws is in FG's image: all
+of it is drawn on the headset's thread over whichever image the eye shows. But each overlay was
+projected with the NEWER real image's camera, and a made frame shows the world (and is posed)
+halfway between the eye's two real images: every overlay was half a step ahead of the world under
+it on each made frame and back on the next real one. Over a made frame each overlay is now drawn
+halfway between where the eye's earlier real image had it and where the newer one has it
+(render/FgOverlayHold.h), as AMD's interpolation places the world. New ones, or ones that moved
+too far to be the same thing (another weapon in the finder's slot), are moved by the camera's turn
+alone. When the headset's thread missed a pair, the made frame is later than halfway between the
+two it has (`MadeAt`: 1 - 0.5/gap), and the made frame's pose follows the same `t`
+(FsrFrameGen.h `Toward`). `overlay_hold=0` draws them where the newer image has them, as before.
+
+**Shadows (`shadow_hold=`).** The patch now also works in the saddle (a capsule from the horse's
+feet, `kRideRadius` 170 cm, to the rider's head's shadow) and reads the newer real image at the
+ground point the made frame's pixel sees, the camera's MOVE turned out as well as its turn (the
+turn-only read let the ground slide inside the patch at a gallop). `shadow_hold=foot` keeps the
+on-foot-only patch of 2026-12-15; `shadow_hold=0` none.
+
+**Not done: other casters' shadows, and the game's shadow mask.** A generic hold ("take the newer
+image where the shadow changed between the two real images") needs, per eye, either the sun's
+shadow mask (written by `+0x64FB70` into `[+0x338AEF0]+0x48`, docs/NATIVE-STEREO.md B13) or the
+game's motion vectors with both real images, so a change not explained by motion can be told from
+motion. The mask is an engine texture object; the D3D12 resource behind it, its format and the
+point in each eye's render where it is final are not known yet (static RE plus a live capture),
+and a luminance heuristic without motion vectors would also take every moving thing (enemies,
+water, foliage) from the newer image, losing FG's smoothness there. Enemies' and swaying foliage's
+shadows move at their casters' own speed, so on a made frame they lag by half of that step (a few
+cm), not by the camera-locked jump his own shadow made. Next step if the owner still sees one:
+read the 10 s lines for which band it is, then locate the mask resource live.
+
+**Logs.** At each change: `game fg: shadow_hold=1|foot|0 (...)`, `game fg: overlay_hold=1|0
+(...)`. Every 10 s: `game fg: shadow hold 10 s: shadow_hold=...: made frames with his shadow's
+patch left L right R (S of them in the saddle, with the horse's); without it: ... by
+shadow_hold=0, ... in the saddle by shadow_hold=foot, ...` and `fg overlays 10 s: overlay_hold=1:
+made frames with the overlays held halfway left L right R, as the newer image has them N
+(overlay_hold=0), without the earlier image N; held / moved by the camera's turn only: highlights
+and markers a/b, sparks a/b, fire a/b, gadget meshes a/b; the game's world prompts moved on N made
+frames; the camera's turn on a made frame X px on average (most Y, N frames): what the overlays
+were off by before; pairs the headset missed: made frame later than halfway N, not held N`.
+
+`game_fg_selftest` covers the words, the riding capsule, the read with the camera's move turned
+out (moved only and turned only), MadeAt, Between, CameraShift, each overlay kind (held, moved,
+another thing, nothing), a whole view (another frustum not mixed) and Toward.
+
 ### The launcher
 
 The VR profile's Frame gen box is the game's own Frame Generation now: ticked, Play writes the

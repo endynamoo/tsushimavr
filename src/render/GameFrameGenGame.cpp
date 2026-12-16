@@ -111,6 +111,7 @@ struct State {
         // shadow_hold=: made frames patched, and why not; his shadow's far end's move between an
         // eye's real images (what the made frame's motion vectors do not carry).
         uint32_t held[2] = {0, 0}, holdOff = 0, noCaster = 0, noSun = 0, notStanding = 0, noPipeline = 0;
+        uint32_t heldRide = 0, rideOff = 0;  // of them riding (the horse's feet), and riding with shadow_hold=foot
         double movedSum = 0.0, movedMost = 0.0;
         uint32_t movedCount = 0;
     } n;
@@ -140,6 +141,8 @@ double QpcMs() {
 
 // real_only= (far flicker A/B), for the headset's thread (fsrfg).
 std::atomic<int> g_realOnly{0};
+// overlay_hold= (render/FgOverlayHold.h), for the headset's thread.
+std::atomic<bool> g_overlayHold{true};
 
 // Under the lock. game_fg.txt again at most once a second.
 void ReadSwitch(State& s, bool force) {
@@ -157,12 +160,24 @@ void ReadSwitch(State& s, bool force) {
                           : "no game_fg.txt: the game's frame generation is kept in passthrough in VR (no made frames)");
     if (on) Log("game fg: debug=%d debug_view=%d", s.settings.debug ? 1 : 0, s.settings.debugView ? 1 : 0);
     g_realOnly.store(s.settings.realOnly, std::memory_order_relaxed);
+    g_overlayHold.store(s.settings.overlayHold, std::memory_order_relaxed);
     if (on) {
-        Log("game fg: shadow_hold=%d (%s)", s.settings.shadowHold ? 1 : 0,
-            s.settings.shadowHold ? "in each made frame, the patch of ground where his shadow is comes from the newer "
-                                    "real image (his shadow has no motion vectors: AMD's made frame moved it with the "
-                                    "ground, back and forth)"
-                                  : "the made frames as AMD makes them (his shadow may go back and forth)");
+        Log("game fg: shadow_hold=%s (%s)",
+            !s.settings.shadowHold ? "0" : s.settings.shadowRide ? "1" : "foot",
+            !s.settings.shadowHold ? "the made frames as AMD makes them (his shadow may go back and forth)"
+            : s.settings.shadowRide
+                ? "in each made frame, the patch of ground where his shadow is, on foot or with his horse's in the "
+                  "saddle, comes from the newer real image, its camera's turn and move turned out (those shadows "
+                  "have no motion vectors: AMD's made frame moved them with the ground, back and forth)"
+                : "on foot only, as on 2026-12-15: in each made frame the patch where his shadow is comes from the "
+                  "newer real image; in the saddle the made frames as AMD makes them");
+        Log("game fg: overlay_hold=%d (%s)", s.settings.overlayHold ? 1 : 0,
+            s.settings.overlayHold
+                ? "the mod's overlays (highlights, markers, gadget meshes, sparks, fire, the game's world prompts) "
+                  "over a made frame halfway between where the eye's two real images have them, as the made "
+                  "frame's world (`fg overlays 10 s:`)"
+                : "the mod's overlays over a made frame where the newer real image has them (half a step ahead of "
+                  "the made frame's world: back and forth at the headset's rate)");
     }
     if (on) {
         Log("game fg: real_only=%s (%s)", RealOnlyName(s.settings.realOnly),
@@ -239,13 +254,16 @@ void Report(State& s) {
             n.cpuCount ? n.cpuMs / n.cpuCount : 0.0, n.cpuMost, n.configures, n.idSteps[0], n.idSteps[1],
             n.idJumps[0], n.idJumps[1], n.oldEpoch, n.notRun);
     }
-    if (any && (n.held[0] || n.held[1] || n.holdOff || n.noCaster || n.noSun || n.notStanding || n.noPipeline)) {
-        Log("game fg: shadow hold 10 s: shadow_hold=%d: made frames with his shadow's patch left %u right %u; without "
-            "it: %u by shadow_hold=0, %u not on foot or not known, %u no sun, %u not standing on the ground, %u no "
-            "pipeline; his shadow's far end moved %.1f cm on average between an eye's real images (most %.1f, %u "
-            "images): the made frame's motion vectors do not carry that",
-            s.settings.shadowHold ? 1 : 0, n.held[0], n.held[1], n.holdOff, n.noCaster, n.noSun, n.notStanding,
-            n.noPipeline, n.movedCount ? n.movedSum / n.movedCount : 0.0, n.movedMost, n.movedCount);
+    if (any && (n.held[0] || n.held[1] || n.holdOff || n.noCaster || n.noSun || n.notStanding || n.noPipeline ||
+                n.rideOff)) {
+        Log("game fg: shadow hold 10 s: shadow_hold=%s: made frames with his shadow's patch left %u right %u (%u of "
+            "them in the saddle, with the horse's); without it: %u by shadow_hold=0, %u in the saddle by "
+            "shadow_hold=foot, %u not known, %u no sun, %u not on the ground, %u no pipeline; his shadow's far end "
+            "moved %.1f cm on average between an eye's real images (most %.1f, %u images): the made frame's motion "
+            "vectors do not carry that",
+            !s.settings.shadowHold ? "0" : s.settings.shadowRide ? "1" : "foot", n.held[0], n.held[1], n.heldRide,
+            n.holdOff, n.rideOff, n.noCaster, n.noSun, n.notStanding, n.noPipeline,
+            n.movedCount ? n.movedSum / n.movedCount : 0.0, n.movedMost, n.movedCount);
     }
     s.n = State::Counts{};
     s.since = now;
@@ -893,6 +911,8 @@ bool Generate(ffx::Context* context, const ffx::Header* desc, ffx::ReturnCode* o
 
 int RealOnly() { return g_realOnly.load(std::memory_order_relaxed); }
 
+bool OverlayHold() { return g_overlayHold.load(std::memory_order_relaxed); }
+
 Mode CurrentMode() {
     State& s = S();
     std::lock_guard lock(s.lock);
@@ -949,6 +969,8 @@ uint64_t AtCapture(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12
         e.holdOn[k] = false;
         if (!s.settings.shadowHold) {
             ++s.n.holdOff;
+        } else if (image.caster.riding && !s.settings.shadowRide) {
+            ++s.n.rideOff;
         } else if (!image.caster.known || !cameraOk) {
             ++s.n.noCaster;
         } else if (!image.caster.sunKnown) {
@@ -960,6 +982,7 @@ uint64_t AtCapture(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12
         } else {
             e.holdOn[k] = fgshadow::Build(before, cameraBefore, print, camera, image.tanH, image.tanV, 1.0f, &e.hold[k]);
             if (!e.holdOn[k]) ++s.n.notStanding;
+            else if (image.caster.riding) ++s.n.heldRide;
         }
         wantHold = e.holdOn[k];
         format = s.format;

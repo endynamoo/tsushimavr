@@ -94,14 +94,22 @@ void TestWords() {
                                                kLodScaleMax == 8.0f);
     Check("words: lod_scale=6 kept (above the old 4)", ParseWords(true, "lod_scale=6").lodScale == 6.0f);
     // Far flicker (2026-12-15): lod_at=.
-    Check("words: lod_at occlusion by default", ParseWords(true, "on").lodAt == kLodAtOcclusion);
+    Check("words: lod_at write by default (2026-12-16)", ParseWords(true, "on").lodAt == kLodAtWrite);
+    Check("words: lod_at=occlusion", ParseWords(true, "lod_at=occlusion").lodAt == kLodAtOcclusion &&
+                                         ParseWords(true, "lod_at 0").lodAt == kLodAtOcclusion);
     Check("words: lod_at=write", ParseWords(true, "LOD_AT=Write # A/B").lodAt == kLodAtWrite &&
                                      ParseWords(true, "lod_at game").lodAt == kLodAtWrite);
     Check("words: lod_at back to occlusion", ParseWords(true, "lod_at=write\nlod_at=occlusion").lodAt ==
                                                  kLodAtOcclusion);
     Check("words: lod_at unknown leaves it", ParseWords(true, "lod_at=write\nlod_at=maybe").lodAt == kLodAtWrite);
-    Check("words: lod_at alone is a change", !SameWords(ParseWords(true, ""), ParseWords(true, "lod_at=write")));
-    Check("words: lod_at no file", ParseWords(false, "lod_at=write").lodAt == kLodAtOcclusion);
+    Check("words: lod_at alone is a change", !SameWords(ParseWords(true, ""), ParseWords(true, "lod_at=occlusion")));
+    Check("words: lod_at no file", ParseWords(false, "lod_at=occlusion").lodAt == kLodAtWrite);
+    // lod_steady= (2026-12-16).
+    Check("words: lod_steady on by default", ParseWords(true, "on").lodSteady && ParseWords(false, "").lodSteady);
+    Check("words: lod_steady=0", !ParseWords(true, "LOD_STEADY=0 # A/B").lodSteady &&
+                                     ParseWords(true, "lod_steady=0\nlod_steady=1").lodSteady);
+    Check("words: lod_steady unknown leaves it", !ParseWords(true, "lod_steady=0\nlod_steady=maybe").lodSteady);
+    Check("words: lod_steady alone is a change", !SameWords(ParseWords(true, ""), ParseWords(true, "lod_steady=0")));
     Check("words: lod_scale clamped to 0.5", ParseWords(true, "lod_scale=0.1").lodScale == kLodScaleMin);
     Check("words: lod_scale not a number leaves it",
           ParseWords(true, "lod_scale=2\nlod_scale=2x").lodScale == 2.0f &&
@@ -392,6 +400,48 @@ void TestLod() {
     Check("at write: a new game value at the callback", AtWrite(&w, 2.25f, 4.0f) == 9.0f && w.base == 2.25f);
     Check("at write: a live change at the occlusion", NextScale(&w, 9.0f, 2.0f) == 4.5f && w.base == 2.25f);
     Check("at write: scale 1 is the game's", AtWrite(&w, 1.055f, 1.0f) == 1.055f);
+    // lod_steady=: the game's own value held from moving in while pairs run (the 08:38 log: 1.055,
+    // then 1.572, 1.582; between them a blend).
+    SteadyBase sb;
+    Check("steady: the first value", Steady(&sb, 1.055f, true, true) == 1.055f);
+    Check("steady: a higher one is taken", Steady(&sb, 1.582f, true, true) == 1.582f);
+    Check("steady: a lower one is held up", Steady(&sb, 1.2f, true, true) == 1.582f &&
+                                                Steady(&sb, 1.055f, true, true) == 1.582f);
+    Check("steady: not pairs starts it over", Steady(&sb, 2.25f, false, true) == 2.25f && !sb.have &&
+                                                  Steady(&sb, 1.055f, true, true) == 1.055f);
+    Check("steady: never held above the flat game's", Steady(&sb, 3.0f, true, true) == 3.0f &&
+                                                          Steady(&sb, 1.0f, true, true) == kSteadyMost);
+    Check("steady: off is the game's", Steady(&sb, 1.0f, true, false) == 1.0f && !sb.have);
+    Check("steady: a bad value passes through", Steady(&sb, -1.0f, true, true) == -1.0f && !sb.have);
+    SteadyBase sb2;
+    ScaleTrack st;
+    Check("steady: NextScale scales the held base", NextScale(&st, 1.582f, 4.0f, &sb2, true) == 1.582f * 4.0f &&
+                                                        NextScale(&st, 1.055f, 4.0f, &sb2, true) == 1.582f * 4.0f &&
+                                                        st.base == 1.055f);
+    Check("steady: the occlusion leaves its own write", NextScale(&st, 1.582f * 4.0f, 4.0f, &sb2, true) ==
+                                                            1.582f * 4.0f);
+    ScaleTrack aw;
+    SteadyBase sb3;
+    Check("steady: AtWrite too", AtWrite(&aw, 1.582f, 4.0f, &sb3, true) == 1.582f * 4.0f &&
+                                     AtWrite(&aw, 1.055f, 4.0f, &sb3, true) == 1.582f * 4.0f && aw.base == 1.055f);
+    Check("steady: no SteadyBase is as before", AtWrite(&aw, 1.055f, 4.0f) == 1.055f * 4.0f);
+    // Both eyes alike: the right render of a tick gets the left render's scales.
+    PairScales ps;
+    bool pinned = false, differed = false;
+    Check("pin: the left keeps its own", PinToLeft(&ps, 0, false, 100, 4.2f, &pinned, &differed) == 4.2f && !pinned);
+    Check("pin: the right of the tick gets the left's", PinToLeft(&ps, 0, true, 100, 4.3f, &pinned, &differed) == 4.2f &&
+                                                           pinned && differed);
+    Check("pin: alike is not a difference", PinToLeft(&ps, 0, true, 100, 4.2f, &pinned, &differed) == 4.2f &&
+                                                pinned && !differed);
+    Check("pin: another tick's right keeps its own", PinToLeft(&ps, 0, true, 101, 4.4f, &pinned, &differed) == 4.4f &&
+                                                         !pinned);
+    Check("pin: a scale the left did not write", PinToLeft(&ps, 1, true, 100, 1.9f, &pinned, &differed) == 1.9f &&
+                                                     !pinned);
+    PinToLeft(&ps, 2, false, 102, 5.0f, &pinned, &differed);
+    Check("pin: a new left tick forgets the old", PinToLeft(&ps, 0, true, 102, 4.4f, &pinned, &differed) == 4.4f &&
+                                                      !pinned && PinToLeft(&ps, 2, true, 102, 4.0f, &pinned, &differed) ==
+                                                                     5.0f);
+    Check("pin: out of range", PinToLeft(&ps, 3, true, 102, 1.0f, &pinned, &differed) == 1.0f && !pinned);
     // The probe: what a reader saw.
     Check("seen: ours", Seen(4.22f, 1.055f, 4.22f) == ScaleSeen::Ours);
     Check("seen: the game's", Seen(1.055f, 1.055f, 4.22f) == ScaleSeen::Game);
