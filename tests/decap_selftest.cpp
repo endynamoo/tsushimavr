@@ -560,12 +560,138 @@ void TestPalette() {
     Check("part: the skeleton's record flies", PartFlies(f, 655) == PartWhy::Ok);
     f.start = 655;
     f.joints = 40;
-    Check("part: a record past his joints does not", PartFlies(f, 655) == PartWhy::PastHim);
-    Check("part: why named", std::strcmp(PartWhyName(PartWhy::PastHim), "flies") != 0);
+    // 2026-12-16 (fix/decap-masked-heads): a record wholly after his joints is the game's simulated
+    // gear (the Oni masks' groups: "2 with a part that cannot fly: its skin record lies past his
+    // joints"); it flies rigid on the skull.
+    Check("part: a record past his joints is simulated gear", PartFlies(f, 655) == PartWhy::Gear);
+    Check("part: gear flies when rigid", PartCanFly(PartWhy::Gear, true) && !PartCanFly(PartWhy::Gear, false));
+    Check("part: his skeleton's rows fly either way", PartCanFly(PartWhy::Ok, false) && PartCanFly(PartWhy::Ok, true));
+    Check("part: nothing else flies", !PartCanFly(PartWhy::PastHim, true) && !PartCanFly(PartWhy::NotSkinned, true));
+    f.start = 700;
+    Check("part: a later section is gear too", PartFlies(f, 655) == PartWhy::Gear);
+    f.start = 640;
+    Check("part: a record straddling his joints does not fly", PartFlies(f, 655) == PartWhy::PastHim);
+    f.start = 655;
+    f.joints = kMostGearRows + 1;
+    Check("part: too many gear rows does not fly", PartFlies(f, 655) == PartWhy::PastHim);
+    f.joints = 0;
+    Check("part: a record with no rows does not fly", PartFlies(f, 655) == PartWhy::PastHim);
+    Check("part: why named", std::strcmp(PartWhyName(PartWhy::PastHim), "flies") != 0 &&
+                                 std::strcmp(PartWhyName(PartWhy::Gear), "flies") != 0);
     Check("group: flies", GroupFateOf(4, 4, 0) == GroupFate::Flies);
     Check("group: one part cannot: hidden", GroupFateOf(4, 3, 0) == GroupFate::Hidden);
     Check("group: attached things: hidden", GroupFateOf(4, 4, 1) == GroupFate::Hidden);
     Check("group: nothing drawn: empty", GroupFateOf(0, 0, 0) == GroupFate::Empty);
+
+    // The head's groups at the cut, as today's masked Oni had them (bout of 2026-12-16 08:33): his
+    // head on his skeleton's rows, the Oni mask's mask, hair and rope simulated by the game.
+    {
+        GroupParts head, mask, rope, mixed, hung, empty;
+        for (int k = 0; k < 6; ++k) head.Add(PartWhy::Ok, 0);
+        mask.Add(PartWhy::Gear, 48);
+        mask.Add(PartWhy::Gear, 64);
+        mask.Add(PartWhy::NoMesh, 0);
+        rope.Add(PartWhy::Gear, 12);
+        mixed.Add(PartWhy::Ok, 0);
+        mixed.Add(PartWhy::Gear, 30);
+        hung.Add(PartWhy::Ok, 0);
+        hung.children = 1;
+        Check("groups: the head flies", head.Fate(true) == GroupFate::Flies && head.Fate(false) == GroupFate::Flies);
+        Check("groups: the mask flies rigid", mask.Fate(true) == GroupFate::Flies && mask.parts == 2 &&
+                                                  mask.gear == 2 && mask.gearRows == 64);
+        Check("groups: the mask hidden with `head_gear hide`", mask.Fate(false) == GroupFate::Hidden &&
+                                                                   std::strlen(mask.Why(false)) > 0);
+        Check("groups: a rope flies", rope.Fate(true) == GroupFate::Flies && rope.Flying(true) == 1);
+        Check("groups: a group of both flies whole", mixed.Fate(true) == GroupFate::Flies &&
+                                                         mixed.Fate(false) == GroupFate::Hidden);
+        Check("groups: attached things stay hidden", hung.Fate(true) == GroupFate::Hidden &&
+                                                         std::strcmp(hung.Why(true), "attached things") == 0);
+        Check("groups: nothing drawn is empty", empty.Fate(true) == GroupFate::Empty);
+        GroupParts bad;
+        bad.Add(PartWhy::Ok, 0);
+        bad.Add(PartWhy::PastHim, 2000);
+        Check("groups: a part that cannot fly hides the group", bad.Fate(true) == GroupFate::Hidden &&
+                                                                    bad.firstNo == PartWhy::PastHim);
+    }
+
+    // The size with gear rows: B + L + G.
+    Check("size: gear rows after the head's copy", Enlarge(700, 655, 64, &n) && n == 700 + 655 + 64);
+    Check("size: no gear is the old size", Enlarge(700, 655, 0, &n) && n == 1355);
+    Check("size: too many gear rows refused", !Enlarge(700, 655, kMostGearRows + 1, &n) && !Enlarge(700, 655, -1, &n));
+
+    // The skull's bind place from its inverse bind, and the check of his gear's rigid row.
+    {
+        // His skull bound at p = (3, -4, 150) in his model, turned 90 deg about Z: the inverse bind
+        // is x -> R^T (x - p).
+        const float p[3] = {3.0f, -4.0f, 150.0f};
+        const float R[9] = {0, -1, 0, 1, 0, 0, 0, 0, 1};  // rows
+        float ib[12];
+        for (int i = 0; i < 3; ++i) {
+            // Row i of R^T is column i of R.
+            const float r[3] = {R[i], R[3 + i], R[6 + i]};
+            ib[i * 4] = r[0];
+            ib[i * 4 + 1] = r[1];
+            ib[i * 4 + 2] = r[2];
+            ib[i * 4 + 3] = -(r[0] * p[0] + r[1] * p[1] + r[2] * p[2]);
+        }
+        float bind[3];
+        Check("bind: the skull's bind place", BindPlace(ib, bind) && Near(bind[0], 3.0f, 1e-4f) &&
+                                                  Near(bind[1], -4.0f, 1e-4f) && Near(bind[2], 150.0f, 1e-4f));
+        float flat[12] = {};
+        Check("bind: not invertible refused", !BindPlace(flat, bind));
+        // His skull posed at world (500, 200, 160), turned 30 deg about Z from the bind: the skinning
+        // row is pose * inverse bind (absolute). It draws the bind place at the skull.
+        const float c = std::cos(kPi / 6.0f), s = std::sin(kPi / 6.0f);
+        const float P[9] = {c, -s, 0, s, c, 0, 0, 0, 1};  // the joint's world turn, rows
+        const float at[3] = {500.0f, 200.0f, 160.0f};
+        float row[kRowFloats];
+        for (int i = 0; i < 3; ++i) {
+            for (int k = 0; k < 3; ++k) {
+                row[i * 4 + k] = P[i * 3] * ib[k] + P[i * 3 + 1] * ib[4 + k] + P[i * 3 + 2] * ib[8 + k];
+            }
+            row[i * 4 + 3] = P[i * 3] * ib[3] + P[i * 3 + 1] * ib[7] + P[i * 3 + 2] * ib[11] + at[i];
+        }
+        float off = -1.0f;
+        Check("gear: the skull's row checks", GearRowChecks(row, bind, at, &off) && off < 1e-3f);
+        const float elsewhere[3] = {500.0f, 200.0f, 185.0f};
+        Check("gear: a row off his skull refused", !GearRowChecks(row, bind, elsewhere, &off) && Near(off, 25.0f, 1e-3f));
+        // A vertex of the mask 12 cm in front of his face in the bind pose keeps its 12 cm from the
+        // skull on the flying head, wherever the flight takes it.
+        const float vertex[3] = {p[0] + 12.0f, p[1], p[2]};
+        float drawn[3];
+        Apply(row, vertex, drawn);
+        Check("gear: the mask sits on the skull as authored", Near(Apart(drawn, at), 12.0f, 1e-3f));
+        const float cam[3] = {100.0f, 50.0f, 10.0f};
+        const float to[3] = {700.0f, 260.0f, 20.0f};
+        const float axis[3] = {0.0f, 1.0f, 0.0f};
+        const Move m = FlightMove(at, to, axis, 2.0f);
+        float moved[kRowFloats];
+        Check("gear: the row moves with the flight", Moved(row, 1, m, cam, moved));
+        float flown[3], skullFlown[3];
+        Apply(moved, vertex, flown);
+        Apply(moved, bind, skullFlown);
+        for (int k = 0; k < 3; ++k) {
+            flown[k] += cam[k];
+            skullFlown[k] += cam[k];
+        }
+        Check("gear: the skull lands where the head flies", Apart(skullFlown, to) < 1e-2f);
+        Check("gear: the mask stays 12 cm from the flying skull", Near(Apart(flown, skullFlown), 12.0f, 1e-2f));
+    }
+
+    // The word.
+    {
+        Settings g;
+        Check("word: head_gear rigid by default", g.gearRigid);
+        const std::string hide[2] = {"head_gear", "hide"};
+        int at = 0;
+        Check("word: head_gear hide", ParseWord(hide, 2, &at, &g) && !g.gearRigid && at == 1);
+        const std::string rigid[2] = {"head_gear", "rigid"};
+        at = 0;
+        Check("word: head_gear rigid", ParseWord(rigid, 2, &at, &g) && g.gearRigid && at == 1);
+        char text[1200];
+        Describe(Settings{}, text, sizeof(text));
+        Check("word: described", std::strstr(text, "head_gear rigid") != nullptr);
+    }
     PartSet set;
     set.Add(3);
     set.Add(3);
@@ -651,6 +777,20 @@ void TestExe(const char* path) {
     Check("exe: the size is +0x5793B0's", kSizeSite.rva + 5 + rel == 0x5793B0);
     std::memcpy(&rel, draw + 1, 4);
     Check("exe: the binder's start is +0x9D8770's", kDrawSite.rva + 5 + rel == 0x9D8770);
+    // The head's simulated gear (Decap.h, 2026-12-16): what the research read, at its place.
+    const auto at_ = [&](uint32_t rva, const char* pattern) { return PatternAt(fetch(rva, PatternSize(pattern)), pattern); };
+    Check("exe: the size starts the records after his skeleton's rows (word [binding+0x90])",
+          at_(0x5793BF, "44 0F B7 82 90 00 00 00"));
+    Check("exe: a record with [rec+0x18] gets start [rec+0x9C] and [[rec+0x10]] rows",
+          at_(0x5793EB, "4A 83 7C 08 18 00") && at_(0x5793FA, "4A 8B 4C 08 10 41 8B D0 44 03 01 42 89 94 08 9C 00 00 00"));
+    Check("exe: [rec+0x18] and [rec+0x20] are the simulation's two buffers (+0x57A570)",
+          at_(0x57A576, "48 83 79 18 00") && at_(0x57A5C3, "48 89 43 18") && at_(0x57A606, "48 89 7B 20"));
+    Check("exe: the simulation's job writes its record's section (+0x57D2A0: [job+0x100] = the start)",
+          at_(0x57DCF8, "8B 8C 01 9C 00 00 00 41 89 8E 00 01 00 00"));
+    const uint8_t* make = fetch(0x9D71CA, 5);
+    std::memcpy(&rel, make + 1, 4);
+    Check("exe: a shown part's record gets its buffers (+0x9D7070 calls +0x57A570)",
+          make[0] == 0xE8 && 0x9D71CA + 5 + rel == 0x57A570);
 }
 
 int main() {

@@ -57,6 +57,17 @@ inline constexpr uint64_t GroupHash(const char* mesh) {
 
 inline constexpr uint64_t SetGroup(int set, int i) { return GroupHash(kSets[set].groups[i]); }
 
+// The mesh of an Oni mask set's group by the group's hash (the logs: decapitation names the mask
+// that flies with a head), or nullptr.
+inline const char* MaskGroupName(uint64_t hash) {
+    for (int set = 0; set < kSetCount; ++set) {
+        for (int i = 0; i < kSets[set].count; ++i) {
+            if (SetGroup(set, i) == hash) return kSets[set].groups[i];
+        }
+    }
+    return nullptr;
+}
+
 inline bool InSet(int set, uint64_t hash) {
     if (set < 0 || set >= kSetCount) return false;
     for (int i = 0; i < kSets[set].count; ++i) {
