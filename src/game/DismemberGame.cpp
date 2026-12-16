@@ -1,4 +1,5 @@
 #include "game/DismemberGame.h"
+#include "game/OniMasksGame.h"  // Release: a cut head's Oni mask is not put back
 
 #include <windows.h>
 
@@ -1015,6 +1016,52 @@ decap::Cut DecapCut(const Pending& p, const Rows& rows) {
     return dc;
 }
 
+// His head is off (either path): an Oni mask the mod keeps on him is let go, so the mask keeper
+// (OniMasksGame Tick) does not put it back on his stump.
+void LetMaskGo(uintptr_t person) {
+    if (onimasks::Release(person)) {
+        Log("%s: %llX his Oni mask let go with his head (no longer put back on him)", kName,
+            static_cast<unsigned long long>(person));
+    }
+}
+
+// After the game's head row took the head (its piece flies): his own shown head, hair and gear
+// groups hidden and his neck stump shown with the game's group workers, as the mod's own head
+// does (CutOwnHead). `text` gets what was done, for the HEAD off line.
+void OwnHeadAfterRow(uintptr_t person, const Rows& rows, char* text, size_t size) {
+    LetMaskGo(person);
+    if (g_faulted || !g_found.ownHead()) {
+        std::snprintf(text, size, "his own head NOT hidden: %s",
+                      g_faulted ? "the game's code faulted earlier" : "the group workers were not found");
+        return;
+    }
+    const OwnHead own = PlanOwnHead(person, rows);
+    if (!own.read) {
+        std::snprintf(text, size, "his own head NOT hidden: his group hashes are not read");
+        return;
+    }
+    bool fault = false;
+    const int hid = HideShown(person, rows, own.plan, &fault);
+    int stumps = 0;
+    for (int k = 0; k < own.plan.stumpCount && !fault; ++k) {
+        const uintptr_t rec = rows.records + static_cast<uintptr_t>(own.plan.stump[k]) * kGroupSize;
+        fault = !CallGroupWorker(g_found.addGroup, person, rec);
+        stumps += fault ? 0 : 1;
+    }
+    if (fault) {
+        g_faulted = true;
+        Log("%s: the game's group worker FAULTED clearing %llX's own head after the head row (%d hidden, %d stump(s) "
+            "shown before it): no more cuts until the game restarts",
+            kName, static_cast<unsigned long long>(person), hid, stumps);
+    }
+    const OwnHead after = PlanOwnHead(person, rows);
+    std::snprintf(text, size,
+                  "his own head cleared: hid %d of %d head group(s) he still showed (heads %d, hair %d, gear %d), "
+                  "showed %d neck stump(s) of %d, %d head(s) still shown (reads back)",
+                  hid, own.plan.hideCount, own.plan.heads, own.plan.hairs, own.plan.gears, stumps, own.plan.stumpCount,
+                  after.visible);
+}
+
 // The mod's own head (`head_row own`, no game head row): the game's group workers hide every
 // head group he shows and show his neck stump, as DISMEMBER's steps 3 and 4 do; no piece flies
 // (the game has no head piece for him: a row's piece is a model of its own, docs/DISMEMBER.md).
@@ -1044,6 +1091,7 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
         return;
     }
     // Decapitation stage 3 (Decap.h): his head flies, unless it cannot (then it is hidden, stage 1).
+    LetMaskGo(b.target);
     const decap::Cut dc = DecapCut(p, rows);
     char flight[900] = "";
     // flying-head (2026-12-14): `head_fly fragment`, the default: his shown head groups' meshes fly
@@ -1129,11 +1177,13 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
                      : flying ? "the head FLIES (the puppet head)"
                               : "the head HIDDEN, a clean stump (it could not fly)";
     tsv::heapwatch::Event("decap: the mod's own head written (neck kill)");
-    Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the mod's own head (%s; no game "
+    Log("%s: HEAD off %llX (%s) by swing %u%s [path: %s]: a neck kill TAKEN by the mod's own head (%s; no game "
         "head row): %s; showed %d neck stump(s) of %d; joint %d, neck joint %d, %.1f cm from the "
         "neck's line, %s; %s; %s",
         kName, static_cast<unsigned long long>(b.target), b.archetype ? b.archetype : "unknown",
-        b.swing, p.ride ? " in the game's finisher" : "", b.via, head, stumps, own.plan.stumpCount, p.joint,
+        b.swing, p.ride ? " in the game's finisher" : "",
+        fragment ? "the mod's flying copy" : flying ? "the mod's puppet head" : "the mod's clean cut (head hidden)",
+        b.via, head, stumps, own.plan.stumpCount, p.joint,
         p.neckJoint, p.neckDistance, p.by, blood, neckBlood);
 }
 
@@ -1565,18 +1615,26 @@ void CutPart(Pending& p, uint64_t now) {
     RowList(rows, list, sizeof(list));
     if (part == Part::Head) {
         g_lastHeadMs = now;
+        // 2026-12-16 16:04 (the owner: "doesn't leave a stump and doesn't delete the original head,
+        // but does have an extra flying head"): the row's piece is the row's own head model (the
+        // leader's head and helmet), and the row hides the groups it names, not the ones this man
+        // shows. So his own shown head, hair and gear groups (by name, HeadGroups.h) are hidden
+        // here and his neck stump shown, as the mod's own head does: the piece flies, his
+        // shoulders are clean, never both.
+        char own[200];
+        OwnHeadAfterRow(b.target, rows, own, sizeof(own));
         char neckBlood[480];
         decap::Bleed(DecapCut(p, rows), c.fly, false, v.bloodOption, neckBlood, sizeof(neckBlood));
         tsv::heapwatch::Event("decap: the game's head row taken (neck kill)");
-        Log("%s: HEAD off %llX (%s) by swing %u%s: a neck kill TAKEN by the game's head row (%s; "
-            "it flies with his helmet): row %d %016llX, piece kind %d (%s; collider "
-            "entry %d / joint %d, neck joint %d, %.1f cm from the neck's line, %s), slot %d (%s); %s",
+        Log("%s: HEAD off %llX (%s) by swing %u%s [path: the game's head row]: a neck kill TAKEN by the game's "
+            "head row (%s; its piece flies with the row's head and helmet): row %d %016llX, piece kind %d (%s; "
+            "collider entry %d / joint %d, neck joint %d, %.1f cm from the neck's line, %s), slot %d (%s); %s; %s",
             kName, static_cast<unsigned long long>(b.target),
             b.archetype ? b.archetype : "unknown", b.swing,
             p.ride ? " in the game's finisher" : "", b.via, pick.index,
             static_cast<unsigned long long>(row.key), row.pieceKind, HowName(pick.how),
             p.collider, p.joint, p.neckJoint, p.neckDistance, p.by, slot,
-            sp.setup ? "set up by the mod" : "armed by the game", neckBlood);
+            sp.setup ? "set up by the mod" : "armed by the game", own, neckBlood);
     }
     Log("%s: %llX %s cut by swing %u (%s; power %.2f, %s%s%s; struck %s%s %s at %.0f cm): row %d "
         "%016llX, piece kind %d (%s) slot %d, %s; %s; his rows %s. If what fell is not his %s, "

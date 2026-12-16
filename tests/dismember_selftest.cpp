@@ -932,6 +932,31 @@ void TestOwnHead() {
                                                         over.over == 6 &&
                                                         JudgeOwnHead(over, 1) == Why::NoHeadGroups);
     Check("own: no groups at all", PlanHead(nullptr, 0).hideCount == 0);
+    // 2026-12-16 16:04 (bout 366, EliteSwordman2, the game's head row 0F7FD04893972489): the row
+    // hides the groups it names (mongols_06_head, the leader's helmet) and its piece flies with
+    // them, but this man showed his own head (C72640E0008F97BA), hair (8444EAAF36273C50) and a
+    // helmet: they stayed on his shoulders over the stump ("an extra flying head"). After the row,
+    // his own plan (OwnHeadAfterRow) takes every head, hair and gear group he shows, and his stump.
+    {
+        std::vector<uint64_t> elite(145);
+        for (int i = 0; i < 145; ++i) elite[i] = 0x2000 + static_cast<uint64_t>(i);
+        elite[27] = GameHash("mongols_06_head_grp");                // the row's head (hidden by the row)
+        elite[21] = GameHash("mongols_warlord_leader_helmet_grp");  // the row's helmet
+        elite[20] = 0xC72640E0008F97BAULL;                          // his own head (the log's #20 HEAD)
+        elite[42] = 0x8444EAAF36273C50ULL;                          // his hair (the log's #42 hair)
+        elite[66] = GameHash("mongols_neck_stump_grp");             // the row's stump 66
+        const HeadPlan after = PlanHead(elite.data(), 145);
+        bool ownHead = false, ownHair = false, rowHead = false;
+        for (int k = 0; k < after.hideCount; ++k) {
+            ownHead |= after.hide[k] == 20;
+            ownHair |= after.hide[k] == 42;
+            rowHead |= after.hide[k] == 27;
+        }
+        Check("366: his own head and hair are cleared after the head row", ownHead && ownHair);
+        Check("366: the row's own groups too (already hidden: skipped by the worker's test)", rowHead);
+        Check("366: his stump shown", after.stumpCount == 1 && after.stump[0] == 66);
+        Check("366: a head still shown: cut", JudgeOwnHead(after, 1) == Why::Cut);
+    }
     Check("own: the reasons have words", std::strlen(WhyText(Why::NoHeadGroups)) > 20 &&
                                              std::strlen(WhyText(Why::HeadGone)) > 10 &&
                                              std::strlen(WhyText(Why::HeadRowOff)) > 5);
