@@ -269,8 +269,12 @@ void WordsPart2() {
     vrui::Settings s = vrui::Parse(true, "");
     Check("words 2: the defaults", s.sharpHud && Near(s.guideDistance, 1.1f) && Near(s.menuGlide, 0.25f) &&
                                        s.subtitlesOwn && Near(s.subtitlePitch, -15.0f) &&
-                                       Near(s.subtitleTurn, 20.0f) && s.vrPrompts && s.understood && !s.droppedWrist);
-    Check("words 2: all on with the file", vrui::SharpHud(s) && vrui::SubtitlesOwn(s) && vrui::VrPrompts(s) &&
+                                       Near(s.subtitleTurn, 20.0f) && !s.vrPrompts && s.understood && !s.droppedWrist);
+    // R11's prompts: the game's own by default since the owner, 2026-12-16 ("drive everything back
+    // through the new VR UI"); `prompts vr` brings the mod's words back.
+    Check("words 2: prompts vr", vrui::VrPrompts(vrui::Parse(true, "prompts vr")) &&
+                                     vrui::Parse(true, "prompts vr").understood);
+    Check("words 2: all on with the file", vrui::SharpHud(s) && vrui::SubtitlesOwn(s) && !vrui::VrPrompts(s) &&
                                                Near(vrui::GuideDistance(s), 1.1f) && Near(vrui::MenuGlide(s), 0.25f));
     for (const char* text : {"off", "off\nsubtitles own"}) {
         const vrui::Settings o = vrui::Parse(true, text);

@@ -419,6 +419,42 @@ void Presence() {
     Check("presence: linger 0", !q.Reading(1.0f, step, 0.0f).lingerStart && !q.lingering);
 }
 
+void Lead() {
+    const float d = hs::kDeg;
+    // The head 20 deg left of the anchor: a third of it, 7 deg.
+    Check("lead: a share of the turn", Near(hs::LeadTarget(0.0f, 20.0f * d, 0.35f, 25.0f), 7.0f * d, 1e-4f));
+    Check("lead: the other way", Near(hs::LeadTarget(0.0f, -20.0f * d, 0.35f, 25.0f), -7.0f * d, 1e-4f));
+    // Clamped at hud_head_max.
+    Check("lead: at most 25", Near(hs::LeadTarget(0.0f, 170.0f * d, 0.35f, 25.0f), 25.0f * d, 1e-4f));
+    // Across the -180/180 seam: the short way.
+    Check("lead: across the seam", Near(hs::LeadTarget(175.0f * d, -175.0f * d, 0.5f, 25.0f), 5.0f * d, 1e-3f));
+    // 0: the body follow alone.
+    Check("lead: share 0", hs::LeadTarget(0.0f, 30.0f * d, 0.0f, 25.0f) == 0.0f);
+    // Eased: after 0.3 s about 63 %, after 2 s all of it; never past the target.
+    hs::HeadLead lead;
+    float l = 0.0f;
+    for (int i = 0; i < 30; ++i) l = lead.Update(0.0f, 20.0f * d, 0.01f, 0.35f, 25.0f);
+    Check("lead: eased (0.3 s)", Near(l / (7.0f * d), 0.63f, 0.02f));
+    for (int i = 0; i < 200; ++i) l = lead.Update(0.0f, 20.0f * d, 0.01f, 0.35f, 25.0f);
+    Check("lead: settled", Near(l, 7.0f * d, 1e-4f));
+    // In a fight (0.15): smaller; the head back on the anchor: back to 0.
+    for (int i = 0; i < 300; ++i) l = lead.Update(0.0f, 20.0f * d, 0.01f, 0.15f, 25.0f);
+    Check("lead: in a fight", Near(l, 3.0f * d, 1e-4f));
+    for (int i = 0; i < 300; ++i) l = lead.Update(0.0f, 0.0f, 0.01f, 0.35f, 25.0f);
+    Check("lead: back to the anchor", std::fabs(l) < 1e-4f);
+    // A long frame does not overshoot.
+    hs::HeadLead jump;
+    Check("lead: a long frame", jump.Update(0.0f, 20.0f * d, 5.0f, 0.35f, 25.0f) <= 7.0f * d + 1e-5f);
+    // The words.
+    vrui::Settings v = vrui::Parse(true, "on\n");
+    Check("lead: defaults", Near(v.hudHeadFollow, 0.35f, 1e-6f) && Near(v.hudHeadFollowFight, 0.15f, 1e-6f) &&
+                                Near(v.hudHeadMax, 25.0f, 1e-6f));
+    v = vrui::Parse(true, "hud_head_follow 0.5 hud_head_follow_fight 0 hud_head_max 90\n");
+    Check("lead: words", v.understood && Near(v.hudHeadFollow, 0.5f, 1e-6f) && v.hudHeadFollowFight == 0.0f &&
+                             Near(v.hudHeadMax, 60.0f, 1e-6f));
+    Check("lead: prompts game by default", !vrui::VrPrompts(vrui::Parse(true, "on\n")));
+}
+
 }  // namespace
 
 int main() {
@@ -431,6 +467,7 @@ int main() {
     Composite();
     Rows();
     Presence();
+    Lead();
     std::printf("hud_single_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

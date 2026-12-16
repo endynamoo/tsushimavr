@@ -71,6 +71,8 @@ ID3D12PipelineState* g_lingerPso = nullptr;
 bool g_lingerTried = false;
 LARGE_INTEGER g_lastRecord{};
 bool g_comeRound = false;  // place the anchor in front of the head at the next Layers
+hudsingle::HeadLead g_lead;  // the single quad's lean towards the head (vr_ui.txt hud_head_follow)
+float g_leadSinceLog = 0.0f;
 
 std::wstring g_dir;
 XrSwapchain g_swapchain = XR_NULL_HANDLE;
@@ -1242,6 +1244,11 @@ bool ReadVrUi() {
             g_vrUi.body ? "body (yaw only, a dashboard under the horizon)" : "head (as before)",
             base.threshold, base.reanchor, base.fightTurn, base.size, base.upMax,
             g_vrUi.understood ? "" : "; some words not understood (see docs/MOD-SETTINGS.md)");
+        Log("hud: vr_ui.txt the single quad: %s; leans %.2f of the head's turn (%.2f in a fight), at most %.0f deg, "
+            "eased %.1f s, yaw only; linger %.1f s; the game's prompt line %s",
+            g_vrUi.hudSingle ? "on" : "off (hud_layout parts)", g_vrUi.hudHeadFollow, g_vrUi.hudHeadFollowFight,
+            g_vrUi.hudHeadMax, hudsingle::kLeadSmoothS, g_vrUi.hudLinger,
+            g_vrUi.vrPrompts ? "in the mod's VR words on the strip (prompts vr)" : "on the HUD as the game draws it");
     } else {
         Log("hud: vr_ui.txt %s: the HUD as before (hud.txt and its defaults)", there ? "says off" : "not there");
     }
@@ -1699,6 +1706,7 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         Log("hud: the single quad comes round in front of the head (%s)",
             g_comeRound ? "the game's HUD is back" : "the quads were away");
         g_anchor = hud::Anchor{};
+        g_lead = hudsingle::HeadLead{};
         g_presence.emptyT = 0.0f;  // placed now: the HUD's return does not move it again
     }
     g_comeRound = false;
@@ -1737,7 +1745,24 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         if (!gamehud::PieceShown(g_gameHud, gamehud::Piece::Band)) return 0;
         float pitch = g_anchor.pitch + g_settings.tilt * hud::kDeg;
         if (pitch > g_settings.upMax * hud::kDeg) pitch = g_settings.upMax * hud::kDeg;
-        hud::Quad placed = hud::PlaceAt(g_settings.distance, g_anchor.yaw, pitch, head);
+        // The head lead (HudSingle.h HeadLead): with the body follow, a share of the head's yaw off
+        // the anchor, steadier in a fight.
+        float lead = 0.0f;
+        if (vrui::Active(g_vrUi) && g_vrUi.body) {
+            const float share = fight ? g_vrUi.hudHeadFollowFight : g_vrUi.hudHeadFollow;
+            lead = g_lead.Update(g_anchor.yaw, yaw, dt, share, g_vrUi.hudHeadMax);
+            g_leadSinceLog += dt;
+            if (g_leadSinceLog >= 10.0f) {
+                g_leadSinceLog = 0.0f;
+                Log("hud: the single quad at yaw %.0f deg: the anchor %.0f, the head %.0f, the lead %.1f deg (share "
+                    "%.2f%s, at most %.0f)",
+                    (g_anchor.yaw + lead) / hud::kDeg, g_anchor.yaw / hud::kDeg, yaw / hud::kDeg, lead / hud::kDeg,
+                    share, fight ? " in a fight" : "", g_vrUi.hudHeadMax);
+            }
+        } else {
+            g_lead = hudsingle::HeadLead{};
+        }
+        hud::Quad placed = hud::PlaceAt(g_settings.distance, g_anchor.yaw + lead, pitch, head);
         placed.width = 2.0f * g_settings.distance * std::tan(0.5f * g_plan.widthDeg * hud::kDeg);
         placed.height = placed.width * g_plan.aspect;
         fill(&quads[0], placed, 0.0f, 0.0f, 1.0f, 1.0f);

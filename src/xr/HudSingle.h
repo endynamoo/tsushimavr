@@ -400,6 +400,34 @@ struct Presence {
     }
 };
 
+// --- The head lead (the owner, 2026-12-16 09:05: "it wasn't following my head, it looked like it was
+// following my body. That's good, but it can follow the head a little bit so the head always has a
+// good idea of where things are.") -------------------------------------------------------------------
+//
+// The quad's yaw is the body-follow anchor's (hud::Anchor: dead zone, settle, held in a fight) plus
+// a lead: `share` of the head's yaw off the anchor, at most `mostDeg` either way, eased over
+// kLeadSmoothS. Yaw only: never the head's pitch or roll (comfort).
+inline constexpr float kLeadSmoothS = 0.3f;
+
+// The lead's target (radians) for the head `headYaw` and the anchor `anchorYaw` (radians).
+inline float LeadTarget(float anchorYaw, float headYaw, float share, float mostDeg) {
+    const float off = vrui::Wrap(headYaw - anchorYaw);
+    const float most = vrui::Clamp(mostDeg, 0.0f, 90.0f) * kDeg;
+    return vrui::Clamp(vrui::Clamp(share, 0.0f, 1.0f) * off, -most, most);
+}
+
+struct HeadLead {
+    float lead = 0.0f;  // radians, added to the anchor's yaw
+    // One frame (`dt` s); returns the lead.
+    float Update(float anchorYaw, float headYaw, float dt, float share, float mostDeg) {
+        if (!(dt >= 0.0f)) dt = 0.0f;
+        if (dt > 0.5f) dt = 0.5f;
+        const float target = LeadTarget(anchorYaw, headYaw, share, mostDeg);
+        lead += (target - lead) * (1.0f - std::exp(-dt / kLeadSmoothS));
+        return lead;
+    }
+};
+
 struct Input {
     uint32_t gameWidth = 0, gameHeight = 0;  // the game's UI image
     float src[4] = {0.0f, 0.0f, 1.0f, 1.0f};  // u0 v0 u1 v1 of it
