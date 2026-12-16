@@ -319,6 +319,50 @@ is taken for one. The class looks' armour (outfit pieces) is always drawn, as th
 armour is today; a high collar may be seen in first person (watch for it). While the preview is
 on, the body is the game's own pose (not the IK): it comes back the moment the page closes.
 
+### 6.3 First headset run (2026-12-16 09:27, bout 353) and the fixes (`feat/creator-preview`; untested in the headset)
+
+The owner: "it still needs work. It doesn't show the current armor the player has. And when I change
+the sounds, it crashed." and "The mask we add to the player needs to be included in camera culling for
+our camera".
+
+What worked [live]: the near stop (`focus: the game's clock slot 3 0.00 -> 0.01 ... the game's thread was
+quiet`), `creator: preview ON` 25 ms later and `floating ui: ... -> play`; the look put on live (`the look
+on the hero ...: 4 group(s) to show, 201 to hide ...; his rig 655 joints (Jin's own ...)`); the appearance
+probe (`83 of 83 VR-body joints found by name ...: Jin's own`).
+
+1. **"It crashed" was a stopped clock, not a crash.** At 09:28:13.026 Back put the slot `0.01 -> 0.00`
+   (the main page stopped the time again), the camera stopped, and Resume came 0.92 s later. The menu's
+   let-go was put from the XR thread only after a second of the game thread's quiet, and the stopped game
+   thread never looked again, so the time stood at 0 and the headset on the frozen floating screen
+   (`662 of 662 3D ticks had no pair`) until the game's own menu ran its camera 14 s later. Fixed twice:
+   - once a page kept the play view, the rest of that opening keeps the near stop (`InGameMenu.h
+     KeepFor`): Back never drops to 0, and the close lets go from the near stop;
+   - the let-go is put from the XR thread as soon as the game's thread has been quiet 150 ms, checked
+     every XR frame while the slot still holds the menu's stop (`Mushin.h MenuReleaseFromHere`,
+     `clockslot::WantMenuPauseScale`), the same rule as the near stop's.
+   The sound clicks did not stop anything (the camera posed through both).
+2. **Class sounds: SetSwitch was never called.** `gamesound::SetSwitchNow` checked the export's first
+   bytes before calling, but those bytes are our own hook's jump once `ForceSwitch` hooked it (the bout-163
+   PostEvent fault again), so every call returned "did NOT take it" without reaching Wwise. [static] The
+   export (`+0xF262C0`) queues the message and always returns 1 (AK_Success). Now the bytes are checked
+   once before the hook and the call goes through the hook (which leaves our own calls alone). Whether the
+   switch is *audible* (the Legends bank may not be loaded in story, research 3.3) is the next headset
+   question; the game's own sets of `hero_outfit` are forced too (an armour change, a load).
+3. **The current armour.** Option 0 of the Look row (the default) is the armour worn now, now named
+   "Current armour"; with it the plan hides no outfit or body group whatever else is chosen (selftest). The
+   run started on `look samurai_ash` from the earlier test's save, then Ink: a class look hides every
+   outfit piece (201) by design. One click on Look (or "Game's own look") brings the worn armour back.
+4. **The mask in the first-person view.** The view-only head hide skips his draws by their part keys,
+   built from the `hero_*.xmesh` files. The creator now reads, once per model, the keys his model really
+   draws for every hair, beard, mask and head-piece group (each group's parts: `[pawn+0x2E8]` the binding,
+   `[+0x70]` its parts, mesh `+0x50` the key), the GPU-simulated hair and ropes included, and gives them to
+   the head hide (`headwear::SetWornKeys`); a key its table lacked is hidden through the eyes from then on,
+   and shown in the preview and in his shadow. Logged: `creator: head pieces' draw keys given to the head
+   hide: ... N of the keys NOT in its built-in table`, and the head view's 10 s line counts the draws only
+   those keys found. If N is 0 and the mask still shows, the keys were never the problem: the next suspects
+   are the radius (the head is drawn while the eye is over 52 cm from the skull, as some 10 s lines of 12-15
+   show) and the draw lists D and E, which the head hide reads but never skips.
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |

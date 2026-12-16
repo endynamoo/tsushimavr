@@ -33,6 +33,15 @@ void NoteFirstPerson();
 // his head, hair, mask and helmet are drawn in the main view again at once, not 150 ms later.
 // Any thread.
 void LeaveFirstPerson();
+// The part keys his model actually draws for its hair, beard, mask and head-piece groups, read
+// from the model by the samurai creator (each group's parts, mesh +0x50): a key the built-in table
+// (HeadwearKeys.h, from the hero_*.xmesh files) lacks is hidden through the eyes all the same, so
+// every head piece the creator puts on (its GPU-simulated hair and ropes too) leaves the first-
+// person view and stays in his shadow. Replaces the last set. Returns how many of them the
+// built-in table did not have. Any thread.
+int SetWornKeys(const uint64_t* keys, const Part* parts, int count);
+// His draws hidden through the eyes only because of those keys, since the last call (the log's).
+uint32_t TakeWornHits();
 
 // head_view.txt (Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6): his whole head out of the
 // main view only, on by default. From Jin's pose hook: whether the old head-joint collapse

@@ -715,4 +715,20 @@ private:
     uint64_t goneSince_ = 0;
 };
 
+// --- KeepPlayView (InGameMenuGame.h): the menu's pause while a page looks at the world ----------
+// `paused`: the panel is up with the menu's pause on; `pageKeep`: the shown page's near stop (0
+// none); `kept`: the most kept this opening (the caller's, reset at each open and close). Once a
+// page kept the play view, the rest of the opening keeps it too: leaving the page never drops the
+// game's time to 0 under the panel (its camera would stop there and the close would let go from
+// a stopped game), and the close lets go from the near stop. Returns the near stop to ask (0: a
+// full stop, or no pause).
+inline float KeepFor(bool paused, float pageKeep, float* kept) {
+    if (!paused) {
+        *kept = 0.0f;
+        return 0.0f;
+    }
+    if (pageKeep > *kept) *kept = pageKeep;
+    return *kept;
+}
+
 }  // namespace tsv::ingamemenu

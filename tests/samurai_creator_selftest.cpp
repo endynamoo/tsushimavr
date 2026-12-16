@@ -335,6 +335,41 @@ void Previews() {
 }
 
 // The 3/4 view (preview_orbit) and the walk round with a stick.
+// The current armour (the Look row's default): no outfit piece hidden, whatever else is chosen.
+void CurrentArmour() {
+    const Config c;
+    Check("armour: the default look is the current armour", Look{}.at(Row::Look) == 0 &&
+                                                                std::string(kLooks[0].label) == "Current armour" &&
+                                                                std::string(kLooks[0].key) == "own");
+    const Options hair = OptionsOf(Row::Hair), beard = OptionsOf(Row::Beard), mask = OptionsOf(Row::Mask),
+                  helmet = OptionsOf(Row::Helmet);
+    bool none = true;
+    for (int h = 0; h < hair.count; ++h) {
+        for (int b = 0; b < beard.count; ++b) {
+            for (int m = 0; m < mask.count; ++m) {
+                for (int x = 0; x < helmet.count; ++x) {
+                    Look l;
+                    l.pick[static_cast<int>(Row::Hair)] = h;
+                    l.pick[static_cast<int>(Row::Beard)] = b;
+                    l.pick[static_cast<int>(Row::Mask)] = m;
+                    l.pick[static_cast<int>(Row::Helmet)] = x;
+                    for (const GroupWant& g : Plan(l, c)) {
+                        if (PartOf(g.mesh) == Part::Outfit || PartOf(g.mesh) == Part::Body) none = false;
+                    }
+                }
+            }
+        }
+    }
+    Check("armour: with the current armour no outfit or body group is ever in the plan", none);
+    Look classLook;
+    classLook.pick[static_cast<int>(Row::Look)] = OptionIndex(Row::Look, "samurai_ink");
+    int hidden = 0;
+    for (const GroupWant& g : Plan(classLook, c)) {
+        if (PartOf(g.mesh) == Part::Outfit && g.want == Want::Hide) ++hidden;
+    }
+    Check("armour: a class look is what hides the worn armour", hidden > 100);
+}
+
 void Orbits() {
     float view[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 165, 1};
     const float root[3] = {0, 0, 0};
@@ -426,6 +461,21 @@ void Times() {
     Check("menu pause: not without the pause", !mu::MenuScaleFromHere(false, 0.01f, 1.0f, 5000));
     Check("menu pause: not when already there", !mu::MenuScaleFromHere(true, 0.01f, 0.01f, 5000));
     Check("menu pause: back to the full stop from here too", mu::MenuScaleFromHere(true, 0.0f, 0.01f, 5000));
+    // The let-go (09:28:13: Back put 0.00, Resume 0.9 s later, the slot never let go).
+    Check("menu let-go: from here once the game's thread is quiet", mu::MenuReleaseFromHere(false, true, 920));
+    Check("menu let-go: not while the game's thread still looks", !mu::MenuReleaseFromHere(false, true, 40));
+    Check("menu let-go: not while the pause is on", !mu::MenuReleaseFromHere(true, true, 5000));
+    Check("menu let-go: not when the slot is no longer the menu's", !mu::MenuReleaseFromHere(false, false, 5000));
+
+    // KeepPlayView for the rest of an opening: Back from the page never drops to 0.
+    float kept = 0.0f;
+    Check("keep: the main page before the creator's, a full stop", im::KeepFor(true, 0.0f, &kept) == 0.0f);
+    Check("keep: the creator's page, the near stop", Near(im::KeepFor(true, 0.01f, &kept), 0.01f, 1e-6f));
+    Check("keep: back to the main page, still the near stop", Near(im::KeepFor(true, 0.0f, &kept), 0.01f, 1e-6f));
+    Check("keep: closed, none, and forgotten", im::KeepFor(false, 0.0f, &kept) == 0.0f && kept == 0.0f);
+    Check("keep: the next opening's main page, a full stop again", im::KeepFor(true, 0.0f, &kept) == 0.0f);
+    Check("keep: a bigger near stop wins (the step up)", Near(im::KeepFor(true, 0.1f, &kept), 0.1f, 1e-6f) &&
+                                                         Near(im::KeepFor(true, 0.01f, &kept), 0.1f, 1e-6f));
 }
 
 // The VR body with every look: the head hide knows every head piece the creator can show (the
@@ -494,6 +544,7 @@ int main() {
     Pages();
     Saves();
     Previews();
+    CurrentArmour();
     Orbits();
     Times();
     Bodies();
