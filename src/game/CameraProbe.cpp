@@ -23758,18 +23758,27 @@ void PublishArrowChildren(uintptr_t job, uintptr_t joints, uint32_t count) {
         handdepth::HoldIn(&placed[made], handdepth::kPinchCm);
         ++made;
     }
-    // arrow_child_debug: a small gizmo at the game arrow's joint, its along, side and third (short
-    // arrow shafts, 10 cm).
-    if (cfg.debug && frameOk) {
+    // arrow_child_debug 2: a small gizmo at the game arrow's joint, its along (red), side (green)
+    // and third (blue): thin sticks 10 cm out from it (the collar's dark ball, stretched and tinted).
+    // Not arrow shapes: in bout 365 the old gizmo's short shafts, the third one square to the arrow at
+    // its nock, read as "one arrow at the back ... perpendicular, but just the end of it".
+    if (cfg.gizmo && frameOk) {
         const float* axes[3] = {frame.along, frame.side, frame.third};
+        static const float kTint[3][3] = {{4.0f, 0.3f, 0.3f}, {0.3f, 4.0f, 0.3f}, {0.3f, 0.3f, 4.0f}};
         for (int a = 0; a < 3 && made < kMostArrowChildMeshes; ++a) {
             multihold::Pose g;
-            std::memcpy(g.at, frame.at, sizeof(g.at));
-            std::memcpy(g.z, axes[a], sizeof(g.z));
-            std::memcpy(g.x, axes[(a + 1) % 3], sizeof(g.x));
-            multihold::Cross(g.z, g.x, g.y);
-            for (int k = 0; k < 3; ++k) g.z[k] *= 0.4f;
-            placed[made++] = SlotMesh(gadgetmesh::kArrowShaft, g, root);
+            const float* along = axes[a];
+            const float* across = axes[(a + 1) % 3];
+            for (int k = 0; k < 3; ++k) {
+                g.at[k] = frame.at[k] + along[k] * 5.0f;
+                g.z[k] = along[k] * 5.0f;
+                g.x[k] = across[k] * 0.25f;
+            }
+            multihold::Cross(along, across, g.y);
+            for (int k = 0; k < 3; ++k) g.y[k] *= 0.25f;
+            placed[made] = SlotMesh(gadgetmesh::kCollarCap, g, root);
+            std::memcpy(placed[made].tint, kTint[a], sizeof(placed[made].tint));
+            ++made;
         }
     }
     // The frame in the world, for the shot's fan in the drawn plane (MakeMultiNock).
@@ -30116,7 +30125,7 @@ void ControlThread() {
                     "arrow_launch_plane %s, arrow_child_debug %d; offsets 1 %s (%.2f, %.2f, %.2f), 2 %s (%.2f, "
                     "%.2f, %.2f), 3 %s (%.2f, %.2f, %.2f)",
                     multihold::ChildFrameName(children.frame), children.spread, children.angleDeg, children.shift,
-                    children.blendMs, children.launchDrawn ? "drawn" : "level", children.debug ? 1 : 0,
+                    children.blendMs, children.launchDrawn ? "drawn" : "level", children.gizmo ? 2 : children.debug ? 1 : 0,
                     children.custom[0] ? "given" : "default", children.offset[0][0], children.offset[0][1],
                     children.offset[0][2], children.custom[1] ? "given" : "default", children.offset[1][0],
                     children.offset[1][1], children.offset[1][2], children.custom[2] ? "given" : "default",
