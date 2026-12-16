@@ -73,11 +73,11 @@ bool WriteLocked(const std::wstring& stem, const char* why) {
 }
 
 // g_mu held. A record read: true if it was there and whole.
-bool ReadLocked(const std::wstring& stem, Loadout* out, int* bad) {
+bool ReadLocked(const std::wstring& stem, Loadout* out, int* bad, int* old = nullptr) {
     if (g_folder.empty()) return false;
     std::string text;
     if (!equipment::ReadText(std::filesystem::path(g_folder + stem + kExt), &text)) return false;
-    return LoadText(text, out, bad);
+    return LoadText(text, out, bad, old);
 }
 
 // g_mu held: the loadout of a save the game just read.
@@ -85,21 +85,25 @@ void LoadForSlot(const std::string& slot) {
     const std::string stem = liberation::SlotStem(slot);
     Loadout l;
     int bad = 0;
-    if (!stem.empty() && ReadLocked(Wide(stem), &l, &bad)) {
+    int old = 0;
+    if (!stem.empty() && ReadLocked(Wide(stem), &l, &bad, &old)) {
         g_from = "the record of " + slot;
-    } else if (ReadLocked(kCurrent, &l, &bad)) {
+    } else if (ReadLocked(kCurrent, &l, &bad, &old)) {
         g_from = "current.jutsu (" + slot + " has no record of its own yet)";
     } else {
         l = Default(g_settings.slots);
         bad = 0;
-        g_from = "the first-run loadout (every jutsu you have; no record yet)";
+        old = 0;
+        g_from = "the first-run loadout (the six basics; no record yet)";
     }
     const int dropped = Fit(&l, g_settings.slots);
     g_loadout = l;
-    Log("%s: the game read %s: %s: %s%s%s", kName, slot.c_str(), g_from.c_str(), Describe(g_loadout).c_str(),
+    Log("%s: the game read %s: %s: %s%s%s%s", kName, slot.c_str(), g_from.c_str(), Describe(g_loadout).c_str(),
         bad ? (", " + std::to_string(bad) + " line(s) not understood").c_str() : "",
-        dropped ? (", " + std::to_string(dropped) + " taken off to fit jutsu_loadout.txt's slots").c_str() : "");
-    g_dirty = true;  // current.jutsu follows the save in play
+        dropped ? (", " + std::to_string(dropped) + " taken off to fit jutsu_loadout.txt's slots").c_str() : "",
+        old ? (", " + std::to_string(old) + " old id(s) read as the arts that replaced them (written back new)").c_str()
+            : "");
+    g_dirty = true;  // current.jutsu follows the save in play (and an old id is written back new)
 }
 
 // --- The page (ingamemenu::AddPage) -------------------------------------------------------------
@@ -144,8 +148,15 @@ bool Row(const std::string& id, std::string* status) {
     const RowAsk a = ParseRow(id);
     std::lock_guard lock(g_mu);
     switch (a.what) {
-        case RowAsk::What::List:
+        case RowAsk::What::List: {
+            const int first = g_page.first;  // back to the list's page it was on
             g_page = PageState{};
+            g_page.first = first;
+            return true;
+        }
+        case RowAsk::What::More:
+            g_page.view = View::List;
+            g_page.first = NextFirst(g_page.first);
             return true;
         case RowAsk::What::Pick:
             g_page.view = View::Detail;

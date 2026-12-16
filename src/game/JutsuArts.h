@@ -31,8 +31,10 @@
 #include <cstdint>
 #include <string>
 
+#include "game/HandSigns.h"
 #include "game/Jutsu.h"
 #include "game/JutsuSynth.h"
+#include "game/OneHandSeal.h"
 
 namespace tsv::jutsu {
 
@@ -184,6 +186,53 @@ inline Spell FirstWithoutSound(const Registry& r) {
         if (!jutsusynth::CastLike(r.SoundFor(s))) return s;
     }
     return Spell::Count;
+}
+
+// --- The sign tables against the spell table --------------------------------------------------
+
+// The two-hand chain a hand-sign table gives `s` ("R-90 L+90"; the first spell line whose effect
+// is it, an old id included), "" none.
+inline std::string ChainOf(const handsigns::Config& c, Spell s) {
+    for (const handsigns::Spell& spell : c.spells) {
+        Spell of = Spell::Count;
+        if (!SpellOfId(spell.effect, &of) || of != s) continue;
+        std::string out;
+        for (const handsigns::Sign& sign : spell.signs) out += (out.empty() ? "" : " ") + handsigns::SignText(sign, c.step);
+        return out;
+    }
+    return "";
+}
+
+// What a hand-sign table (hand_signs.txt, read) says about the arts, for the log at load: its old
+// ids ("chi_homura as urami"), the effects no art has, and the arts it gives no sign (the secret
+// is never named: it is found).
+struct TableCheck {
+    std::string old;       // "chi_homura as urami, kemuri as sumigakure"
+    std::string unknown;   // "foo, bar"
+    std::string missing;   // "gofu, hitodama"
+    int missingCount = 0;
+};
+
+inline TableCheck CheckTable(const handsigns::Config& c) {
+    TableCheck t;
+    bool given[kSpells] = {};
+    for (const handsigns::Spell& spell : c.spells) {
+        Spell s = Spell::Count;
+        bool old = false;
+        if (!SpellOfId(spell.effect, &s, &old)) {
+            t.unknown += (t.unknown.empty() ? "" : ", ") + spell.effect;
+            continue;
+        }
+        given[static_cast<int>(s)] = true;
+        if (old) t.old += (t.old.empty() ? "" : ", ") + spell.effect + " as " + SpellId(s);
+    }
+    for (int i = 0; i < kSpells; ++i) {
+        const SpellInfo& row = kSpellTable[i];
+        if (given[i] || row.secret) continue;
+        t.missing += (t.missing.empty() ? "" : ", ") + std::string(row.id);
+        ++t.missingCount;
+    }
+    return t;
 }
 
 }  // namespace tsv::jutsu

@@ -83,19 +83,24 @@ inline const std::vector<Default>& All() {
         {L"quiver_mesh.txt", ""},
         {L"prayer_pose.txt", "apart 0 tilt 0\n"},
         {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
-        // The beta's spells (docs/JUTSU.md; HandSigns.h kBetaTable, the same text): x-axis signs,
-        // hold 0.2 s, the quick clap opens the menu.
+        // The beta's spells (docs/JUTSU.md, docs/JUTSU-TREE.md 2.1: the onryō's arts, 2026-12-16;
+        // HandSigns.h kBetaTable, the same text): x-axis signs, hold 0.15 s, the quick clap opens
+        // the menu, the school's sign, the clasp (settle 0.1 s), the art's sign.
         {L"hand_signs.txt",
-         "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nspell ghost_host R+90\n"
-         "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
-         "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
-         "spell kanashibari L+90R-90 out in\n"},
+         "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nsettle 0.1\n"
+         "spell ghost_host R+90\nspell guide L-90\nspell genjutsu L+90R+90\n"
+         "spell kanashibari L+90R-90 out in\n"
+         "spell onibi L+90 R+90\nspell ikazuchi L+90 L+90\n"
+         "spell tsukumo R-90 R+90\nspell hitodama R-90 L-90\nspell gofu R-90 L+90\n"
+         "spell urami L-90R-90 L+90R+90\n"
+         "spell sumigakure L-90R+90 R-90\nspell kagefumi L-90R+90 R+90\nspell reigan L-90R+90 L+90\n"
+         "spell nukegara L-90R+90 L-90\nspell shijima L-90R+90 L-90R+90\n"},
         // The secret jutsu Shuradō: Kanashibari (Kanashibari.h, 2026-12-14): its own file, empty
         // for the defaults (the realm's reach, ring, Ki per kill, the red sky).
         {L"kanashibari.txt", ""},
         {L"ghost_host.txt", "visible\n"},
         // The jutsu loadout (JutsuLoadout.h, 2026-12-14): only the jutsu equipped on the VR menu's
-        // Jutsu page cast; 6 slots, every jutsu equipped on the first run.
+        // Jutsu page cast; 6 slots, the six basics equipped on the first run.
         {L"jutsu_loadout.txt", "on\n"},
         // Ki, the mod's abilities' keys (Ki.h, the owner 2026-12-11: "a new like key system,
         // like KI key"): empty is the defaults (on); the file is there to be tuned.

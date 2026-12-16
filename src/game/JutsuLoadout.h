@@ -9,9 +9,13 @@
 // equipped does nothing (the soft refusal buzz, and a log line). The guide's sign (the VR menu) is
 // not a jutsu to equip: it always works.
 //
-// Why 6 slots: the six jutsu every player has today (Ghost Host, Chi-Homura, Kemuri, Hachiman's
-// Fury, the Spirit Dog, Genjutsu) all fit, so the update takes no spell away (the first-run
-// loadout equips them all). A secret jutsu (Jutsu.h SpellInfo::secret, Shurado: Kanashibari) is
+// Why 6 slots: the six jutsu every player had (Ghost Host, Chi-Homura, Kemuri, Hachiman's Fury, the
+// Spirit Dog, Genjutsu) all fit, so the update took no spell away. Since the onryō's arts
+// (2026-12-16, docs/JUTSU-TREE.md) the first-run loadout is the six basics (Gofu, Hitodama, Urami,
+// Onibi, Ikazuchi, Tsukumo: the table's first six that are learned from the start and not secret),
+// and an old record keeps its six through the old ids (chi_homura is read as urami, kemuri as
+// sumigakure, hachiman as ikazuchi, spirit_dog as tsukumo; the record is written back with the new
+// ids). A secret jutsu (Jutsu.h SpellInfo::secret, Shurado: Kanashibari) is
 // shown as "??? - a secret sign. Find it" until it has been cast once; its first cast always goes
 // (that is how it is found), and it then takes a free slot when there is one, else waits on the
 // page for one. From then on it follows the loadout like the rest. `slots <n>` in
@@ -124,12 +128,15 @@ inline int SlotOf(const Loadout& l, Spell s) {
     return -1;
 }
 
-// The first-run loadout: every jutsu that is not secret, in the table's order, up to `slots`.
+// The first-run loadout: every jutsu learned from the start (tier 0) that is not secret, in the
+// table's order, up to `slots` (the six basics first).
 inline Loadout Default(int slots = kDefaultSlots) {
     Loadout l;
     for (int i = 0; i < kSpellTableCount; ++i) {
         const Spell s = kSpellTable[i].spell;
-        if (Equippable(s) && !Secret(s) && static_cast<int>(l.equipped.size()) < slots) l.equipped.push_back(s);
+        if (Equippable(s) && !Secret(s) && kSpellTable[i].tier == 0 && static_cast<int>(l.equipped.size()) < slots) {
+            l.equipped.push_back(s);
+        }
     }
     return l;
 }
@@ -219,9 +226,11 @@ inline std::string SaveText(const Loadout& l) {
 }
 
 // A record read back. False: not one (no header). `bad`: lines not understood (a spell this
-// build does not know, an equip twice, a secret equipped before it was found).
-inline bool LoadText(const std::string& text, Loadout* out, int* bad = nullptr) {
+// build does not know, an equip twice, a secret equipped before it was found). `old`: lines with
+// an old id, read as the art that replaced it (Jutsu.h SpellOfId), in the same slot.
+inline bool LoadText(const std::string& text, Loadout* out, int* bad = nullptr, int* old = nullptr) {
     int badLines = 0;
+    int oldIds = 0;
     std::vector<std::vector<std::string>> lines;
     size_t at = 0;
     bool header = false;
@@ -255,14 +264,18 @@ inline bool LoadText(const std::string& text, Loadout* out, int* bad = nullptr) 
     }
     for (const auto& w : lines) {
         Spell s = Spell::Count;
+        bool wasOld = false;
         if (w.size() == 2 && w[0] == "found" && SpellOfId(w[1], &s) && Secret(s)) continue;
-        if (w.size() == 2 && w[0] == "equip" && SpellOfId(w[1], &s) && Equip(&l, s, kMostSlots) == Change::Equipped) {
+        if (w.size() == 2 && w[0] == "equip" && SpellOfId(w[1], &s, &wasOld) &&
+            Equip(&l, s, kMostSlots) == Change::Equipped) {
+            if (wasOld) ++oldIds;
             continue;
         }
         ++badLines;
     }
     *out = l;
     if (bad) *bad = badLines;
+    if (old) *old = oldIds;
     return true;
 }
 
@@ -341,17 +354,41 @@ enum class View : uint8_t { List, Detail };
 struct PageState {
     View view = View::List;
     Spell spell = Spell::Count;
+    int first = 0;  // the list's first jutsu shown (kPerPage a page, More for the next)
 };
 
+// The list's jutsu a page: the side column's rows less one for More (InGameMenu.h kSideRows), when
+// there are more jutsu than rows (14 since the onryō's arts).
+inline constexpr int kPerPage = ingamemenu::kSideRows - 1;
+
 struct RowAsk {
-    enum class What : uint8_t { None, Pick, Equip, TakeOff, List } what = What::None;
+    enum class What : uint8_t { None, Pick, Equip, TakeOff, List, More } what = What::None;
     Spell spell = Spell::Count;
 };
+
+// The jutsu the list shows, in the table's order (everything but the guide).
+inline int ListCount() {
+    int n = 0;
+    for (const SpellInfo& row : kSpellTable) n += Equippable(row.spell) ? 1 : 0;
+    return n;
+}
+
+// The next page's first jutsu (back to the first after the last).
+inline int NextFirst(int first) {
+    const int n = ListCount();
+    if (n <= ingamemenu::kSideRows) return 0;
+    const int next = (first < 0 ? 0 : first) + kPerPage;
+    return next >= n ? 0 : next;
+}
 
 inline RowAsk ParseRow(const std::string& id) {
     RowAsk a;
     if (id == "list") {
         a.what = RowAsk::What::List;
+        return a;
+    }
+    if (id == "more") {
+        a.what = RowAsk::What::More;
         return a;
     }
     const size_t colon = id.find(':');
@@ -438,9 +475,16 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             std::snprintf(head, sizeof(head), "The loadout is off: every jutsu casts.");
         }
         add(head);
+        // A page of them (kPerPage, then More) when they are more than the side column holds.
+        const int count = ListCount();
+        const bool paged = count > ingamemenu::kSideRows;
+        const int first = paged && st.first > 0 && st.first < count ? st.first : 0;
+        int index = -1;
         for (int i = 0; i < kSpellTableCount; ++i) {
             const SpellInfo& row = kSpellTable[i];
             if (!Equippable(row.spell)) continue;
+            ++index;
+            if (paged && (index < first || index >= first + kPerPage)) continue;
             const bool known = Known(l, row.spell);
             const int slot = SlotOf(l, row.spell);
             char mark[8];
@@ -457,12 +501,23 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             }
             PageRow r;
             r.id = std::string("pick:") + row.id;
-            r.label = known ? row.name : "???";
+            r.label = known ? (row.button && *row.button ? row.button : row.name) : "???";
             r.toggle = true;
             r.ticked = slot >= 0;
             p.rows.push_back(r);
         }
-        if (p.lines.size() < static_cast<size_t>(ingamemenu::kMaxLines)) add("Pick one: its signs, Equip or Unequip.");
+        if (paged) {
+            PageRow more;
+            more.id = "more";
+            const int shown = first + kPerPage < count ? first + kPerPage : count;
+            char label[48];
+            std::snprintf(label, sizeof(label), "More (%d-%d of %d)", first + 1, shown, count);
+            more.label = label;  // one word and its count (InGameMenu.h OneWord)
+            p.rows.push_back(more);
+        }
+        if (p.lines.size() < static_cast<size_t>(ingamemenu::kMaxLines)) {
+            add(paged ? "Pick one: its signs, Equip or Unequip. More: the rest." : "Pick one: its signs, Equip or Unequip.");
+        }
         return p;
     }
 
@@ -478,6 +533,10 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
         const SpellNow& now = in.spells[static_cast<int>(s)];
         add(FullName(*info));
         for (const std::string& line : Wrap(info->says ? info->says : "", kLineChars)) add(line);
+        if (info->school != School::None) {
+            const SchoolInfo& school = SchoolOf(info->school);
+            add(std::string("School: ") + school.name + " " + school.kanji + (info->tier > 0 ? ", earned" : ""));
+        }
         add("Cost: " + CostWords(now, in.unit, false) + (info->twoHandsOnly ? "" : ", x1.25 with two hands"));
         if (info->secret) {
             // A secret's sign is never shown (Jutsu.h SpellInfo), even once found.
