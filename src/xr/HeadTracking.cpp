@@ -5799,6 +5799,33 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     // Knuckle to knuckle is the fist seal's (OneHandSeal.h), never the clap.
     in.fistShape = onehandseal::Knuckles(hands, in.turn) || g_oneHand.fist();
 
+    // The jutsu clap's sound when the palms actually meet (the owner, 2026-12-16 ~14:50: "the jutsu
+    // clap should play when you put your hands together in seal stance"): the hands closing fast
+    // (over 0.6 m/s) across 10 cm apart, empty-handed and in play, once per meeting (they must part
+    // past 16 cm before the next). The grips-and-triggers moment below no longer plays it if this did.
+    static float lastGap = -1.0f;
+    static bool apart = true;
+    static uint64_t lastClapTick = 0;
+    if (hands.valid[0] && hands.valid[1] && in.inPlay && !in.fistShape) {
+        float d2 = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            const float d = hands.at[0][i] - hands.at[1][i];
+            d2 += d * d;
+        }
+        const float gap = std::sqrt(d2);
+        if (gap > 0.16f) apart = true;
+        const float closing = lastGap >= 0.0f && dt > 0.0f ? (lastGap - gap) / dt : 0.0f;
+        if (apart && gap < 0.10f && lastGap >= 0.10f && closing > 0.6f && !in.busy.weapon && !in.busy.menu && !in.busy.down && !in.busy.cutscene) {
+            apart = false;
+            lastClapTick = now;
+            jutsusound::Clap();
+            Log("hand signs: the palms met (%.0f cm apart, closing %.1f m/s): the clap's sound", gap * 100.0f, closing);
+        }
+        lastGap = gap;
+    } else {
+        lastGap = -1.0f;
+    }
+
     const handsigns::State before = g_handSigns.state();
     const handsigns::Output out = g_handSigns.Update(in);
     g_signsMute.store(out.muteFists, std::memory_order_relaxed);
@@ -5809,7 +5836,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     // Forming: said once per squeeze, for the headset test.
     if (before == handsigns::State::Idle && g_handSigns.state() == handsigns::State::Building) {
         Log("hand signs: the clap forms at the chest: the grips and triggers kept from the game");
-        jutsusound::Clap();  // the palms meet (owner 2026-12-16: "synthesize a jutsu clap noise")
+        if (now - lastClapTick > 800) jutsusound::Clap();  // not heard as the palms met: heard now
     }
     if (out.entered) {
         PulseHand(0, 0.5f, 40000000, haptics::Category::Interaction);
