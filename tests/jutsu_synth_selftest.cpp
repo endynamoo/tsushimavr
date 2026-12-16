@@ -53,13 +53,12 @@ double Rms(const std::vector<float>& b, double from, double to) {
 }
 
 void TestEach() {
-    const float lengths[js::kSounds] = {js::kTickS, js::kTickS, js::kTickS, js::kCastS, js::kFizzleS, js::kDroneS};
     for (int s = 0; s < js::kSounds; ++s) {
         const js::Sound sound = static_cast<js::Sound>(s);
         const std::vector<float> b = js::Render(sound);
         char label[96];
         std::snprintf(label, sizeof(label), "%s: its length", js::Name(sound));
-        Check(label, static_cast<int>(b.size()) == js::Samples(lengths[s]));
+        Check(label, js::LengthS(sound) > 0.0f && static_cast<int>(b.size()) == js::Samples(js::LengthS(sound)));
         const float peak = js::Peak(b);
         std::snprintf(label, sizeof(label), "%s: heard, never clipping (peak %.2f)", js::Name(sound), peak);
         Check(label, peak > 0.2f && peak <= js::kMostPeak);
@@ -67,7 +66,7 @@ void TestEach() {
         for (float v : b) finite = finite && std::isfinite(v);
         std::snprintf(label, sizeof(label), "%s: finite", js::Name(sound));
         Check(label, finite);
-        if (sound != js::Sound::Drone) {
+        if (!js::IsLoop(sound)) {
             std::snprintf(label, sizeof(label), "%s: ends in silence", js::Name(sound));
             Check(label, std::fabs(b.back()) < 1e-4f && std::fabs(b.front()) < 0.05f);
         }

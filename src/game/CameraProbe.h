@@ -160,6 +160,13 @@ void ReleaseGadget(const GadgetRelease& release);
 // The input thread: a let-go the game made nothing for, to throw the old way; false: none.
 bool TakeGadgetFallback(GadgetRelease* out);
 
+// The onryō's arts (game/OnibiGame.h, TsukumoGame.h): hand `side`'s grip in the world as last
+// placed (cm, the game's space; MeasureGadgets, the place a thrown gadget is made at), and the
+// room's turn into the game's space (radians about +Z, as TorsoGadgets.h RoomToGame takes it).
+// False when older than `freshMs`. Any thread.
+bool HandGripWorld(int side, float at[3], uint64_t freshMs = 200);
+bool RoomTurn(float* turn, uint64_t freshMs = 500);
+
 // multi_hold.txt (game/MultiHold.h): its settings, read live by the settings loop. Any thread.
 multihold::Config MultiHoldConfig();
 // How many of `kind` the player has to hold (the kunai's count, or the arrows of the kind the

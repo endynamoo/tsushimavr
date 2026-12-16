@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "game/JutsuSynth.h"
+
 // The jutsu's synthesized sounds (game/JutsuSynth.h makes them), played through XAudio2 inside the
 // game's process, so the game-only recording (process loopback) has them. hand_signs.txt:
 //   jutsu_sounds on|off   the sounds (on when not named)
@@ -21,6 +23,14 @@ void Sign(int sign, int hand);
 void Cast(int hand);
 // A chain broken or wrong.
 void Fizzle();
+
+// The arts' sounds (Onibi, Tsukumo: OnibiGame.cpp, TsukumoGame.cpp), from any thread: a one-shot
+// queued for the XR thread's next Tick (at most 16 waiting; `what` a string literal for its log
+// line, or null), at `pan` (-1 the left .. +1 the right) and `gain` (0 .. 1, of the volume).
+void Queue(jutsusynth::Sound sound, float pan, float gain, const char* what);
+// A loop's level (0 .. 1, eased in Tick; 0 lets it go quiet and stop) and its pan, from any thread:
+// Sound::OnibiCrackle (the fire in the hand), Sound::TsukumoHum (the ring).
+void SetLoop(jutsusynth::Sound loop, float level, float pan);
 
 // Each XR frame: Kanashibari's realm's weight now (0 .. 1: its drone), and whether the game is
 // paused (a menu, a cutscene, not in play): the drone goes quiet and no new sound starts.

@@ -340,7 +340,8 @@ struct ViewCounts {
 };
 
 // `View` has the fields of capture::RenderedView (render/FrameCapture.h) these read: tanH, tanV,
-// cameraKnown, camera, scabbard, gadget, dropped[], markers[], mount, meshes, sparks, flame, realm.
+// cameraKnown, camera, scabbard, gadget, dropped[], markers[], mount, meshes, sparks, flame, realm,
+// jutsuFire, jutsuSpirit (the onryō's arts' fire, held as Chi-Homura's).
 // `out` starts as `now` and gets the overlays held at `t`; the shift (also for the world prompts)
 // is returned.
 template <class View>
@@ -358,6 +359,8 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
         none.meshes.count = 0;
         none.sparks.strength = 0.0f;
         none.flame.strength = 0.0f;
+        none.jutsuFire.strength = 0.0f;
+        none.jutsuSpirit.strength = 0.0f;
         none.realm.strength = 0.0f;
         return HoldView(none, now, t, out, n);
     }
@@ -371,6 +374,8 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
     for (int i = 0; i < kMarkers; ++i) HoldGlow(before.markers[i], now.markers[i], t, s, h, v, &out->markers[i], &n->glows);
     HoldSparks(before.sparks, now.sparks, t, s, h, v, &out->sparks, &n->sparks);
     HoldFlame(before.flame, now.flame, t, s, h, v, &out->flame, &n->flame);
+    HoldFlame(before.jutsuFire, now.jutsuFire, t, s, h, v, &out->jutsuFire, &n->flame);
+    HoldFlame(before.jutsuSpirit, now.jutsuSpirit, t, s, h, v, &out->jutsuSpirit, &n->flame);
     HoldRealm(before.realm, now.realm, t, s, h, v, &out->realm, &n->realm);
     HoldMeshes(before.meshes, now.meshes, t, s, h, v, &out->meshes, &n->meshes);
     return s;

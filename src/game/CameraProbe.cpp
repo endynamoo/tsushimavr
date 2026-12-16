@@ -29512,6 +29512,23 @@ uint64_t GadgetLaunchFound() {
 
 bool DirectThrowReady() { return smokeatpoint::ThrowReady(); }
 
+bool HandGripWorld(int side, float at[3], uint64_t freshMs) {
+    if (side < 0 || side > 1 || !at) return false;
+    std::lock_guard lock(g_releaseMutex);
+    const HeldWorld& h = g_handWorld[side];
+    if (h.tick == 0 || GetTickCount64() - h.tick > freshMs) return false;
+    std::memcpy(at, h.at, sizeof(h.at));
+    return true;
+}
+
+bool RoomTurn(float* turn, uint64_t freshMs) {
+    if (!turn) return false;
+    std::lock_guard lock(g_handMutex);
+    if (g_handFrame.tick == 0 || GetTickCount64() - g_handFrame.tick > freshMs) return false;
+    *turn = g_handFrame.turn;
+    return true;
+}
+
 void ReleaseGadget(const GadgetRelease& release) {
     std::lock_guard lock(g_releaseMutex);
     if (g_releaseCount < kMostReleases) {

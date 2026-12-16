@@ -10307,6 +10307,9 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                                  lightFromLeft);
                 sparks::Draw(g_list, shown.sparks);
                 flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
+                // The onryō's arts (OnibiGame.h, TsukumoGame.h): Onibi's ghost fire, Tsukumo's spirit light.
+                flame::Draw(g_list, shown.jutsuFire);
+                flame::Draw(g_list, shown.jutsuSpirit);
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.

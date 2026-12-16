@@ -660,6 +660,7 @@ struct FakeView {
     gadgetmesh::Shown meshes;
     sparks::Shown sparks;
     flame::Shown flame;
+    flame::Shown jutsuFire, jutsuSpirit;  // the onryō's arts (Onibi, Tsukumo)
     realm::Shown realm;
 };
 
@@ -760,6 +761,17 @@ void TestOverlayHold() {
     ViewCounts vc;
     const Shift vs = HoldView(v0, v1, 0.5f, &vo, &vc);
     Check("view: a dropped weapon's highlight held", vs.ok && vc.glows.held == 1 && std::fabs(vo.dropped[1].point[0][0] - 0.15f) < 1e-6f);
+    // The arts' fire (Onibi's ball, Tsukumo's wisps) is held as Chi-Homura's.
+    {
+        FakeView a0 = v0, a1 = v1, ao;
+        a0.jutsuFire = f0, a1.jutsuFire = f1;
+        a0.jutsuSpirit = f0, a1.jutsuSpirit = f1;
+        ViewCounts ac;
+        HoldView(a0, a1, 0.5f, &ao, &ac);
+        Check("view: the arts' fire and spirit light held halfway",
+              std::fabs(ao.jutsuFire.tongue[0][0] - 0.1f) < 1e-6f && std::fabs(ao.jutsuSpirit.tongue[0][0] - 0.1f) < 1e-6f &&
+                  ac.flame.held == 2);
+    }
     v0.tanH = 1.0f;
     ViewCounts vc2;
     HoldView(v0, v1, 0.5f, &vo, &vc2);
