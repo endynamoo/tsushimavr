@@ -236,7 +236,8 @@ bool SameSettings(const nativestereo::Settings& a, const nativestereo::Settings&
 bool SameDepth(const gamedepth::FileSettings& a, const gamedepth::FileSettings& b) {
     return a.depth.on == b.depth.on && a.depth.biasCm == b.depth.biasCm &&
            a.scaled == b.scaled && a.keepOccluders == b.keepOccluders &&
-           a.gameLight == b.gameLight &&
+           a.gameLight == b.gameLight && a.softEdge == b.softEdge && a.fadeCm == b.fadeCm &&
+           a.stereoLightLeft == b.stereoLightLeft &&
            a.depth.nearCm == b.depth.nearCm && a.depth.farCm == b.depth.farCm &&
            a.state == b.state && a.byBuffer == b.byBuffer;
 }
@@ -249,7 +250,7 @@ void ApplyDepth(const gamedepth::FileSettings& d, bool log) {
     g_depthWanted.store(g_hooks && d.depth.on, std::memory_order_release);
     if (log) {
         Log("game depth: %s; depth_state=0x%X%s bias %.1f cm, near %.1f, far %.0f, copy=%s, "
-            "scaled=%d occluders=%s light=%s%s",
+            "scaled=%d occluders=%s light=%s edge=%s fade=%.1f cm stereo_light=%s%s",
             d.depth.on ? "game_depth.txt is there: the gadget meshes hide behind the game's "
                          "surfaces"
                        : "off (no game_depth.txt)",
@@ -257,6 +258,10 @@ void ApplyDepth(const gamedepth::FileSettings& d, bool log) {
             d.depth.biasCm, d.depth.nearCm, d.depth.farCm, d.byBuffer ? "buffer" : "direct",
             d.scaled ? 1 : 0, d.keepOccluders ? "keep" : "auto (left out where the game's depth is)",
             d.gameLight ? "game (its sun or moon)" : "above",
+            d.softEdge ? "soft (faded around the bias, 2 x 2 texels)" : "hard (the nearest texel)",
+            d.fadeCm,
+            d.stereoLightLeft ? "left (native stereo: both eyes lit from the left image)"
+                              : "own (each eye from its own image)",
             d.depth.on && !g_hooks ? ": it was not there at start, so its hooks are not "
                                      "installed (restart the game)"
                                    : "");

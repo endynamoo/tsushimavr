@@ -943,6 +943,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             windowDepthInput.texture = slot.depth.Texture();
             windowDepthInput.params = gamedepth::ParamsFor(windowDepth.depth);
             windowDepthInput.dropOccluders = !windowDepth.keepOccluders;
+            windowDepthInput.softEdge = windowDepth.softEdge;
+            windowDepthInput.fadeCm = windowDepth.fadeCm;
             const bool windowUsesDepth = depthCopied && windowDepth.depth.on && windowDepthInput.texture;
             s.meshes.Draw(slot.list.Get(), view.meshes, rtv, static_cast<uint32_t>(shown.Width),
                           static_cast<uint32_t>(shown.Height), slot.texture.Get(),

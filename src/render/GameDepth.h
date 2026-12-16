@@ -80,6 +80,34 @@ inline float Keep(float meshCm, float depth, const Params& p) {
     return Step(meshCm, ShaderCm(depth, p) + p.w);
 }
 
+// The soft test (game_depth.txt edge=soft, docs/GADGET-RENDER-PLAN.md section 7): instead of 1 or
+// 0 at the bias, a share that falls from 1 to 0 over `fadeCm` centred on it, so a surface of a
+// gadget that lies about the bias behind the game's (a kunai flat on the bracer, the gourd
+// against the belt) fades evenly instead of flickering in and out with the game's jitter.
+inline float Saturate(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
+
+inline float KeepFade(float meshCm, float depth, const Params& p, float fadeCm) {
+    const float fade = fadeCm > 0.01f ? fadeCm : 0.01f;
+    return Saturate((ShaderCm(depth, p) + p.w - meshCm) / fade + 0.5f);
+}
+
+// The soft test over the 2 x 2 texels around a pixel's place in the depth texture, mixed by how
+// near it is to each (`fx`, `fy` in 0..1 from the first): a silhouette of the game's (his arm's
+// edge over a gadget) is an even edge at the depth's own size, not a stair that moves with each
+// frame's jitter. d00, d10 (to the right), d01 (down), d11.
+inline float SoftKeep(float meshCm, float d00, float d10, float d01, float d11, float fx,
+                      float fy, const Params& p, float fadeCm) {
+    const float k00 = KeepFade(meshCm, d00, p, fadeCm);
+    const float k10 = KeepFade(meshCm, d10, p, fadeCm);
+    const float k01 = KeepFade(meshCm, d01, p, fadeCm);
+    const float k11 = KeepFade(meshCm, d11, p, fadeCm);
+    const float top = k00 + (k10 - k00) * fx;
+    const float bottom = k01 + (k11 - k01) * fx;
+    return top + (bottom - top) * fy;
+}
+
+inline constexpr float kDefaultFadeCm = 2.0f;
+
 // The texel of a depth texture `width` x `height` under the target's pixel (px, py), with
 // `invW`, `invH` 1 / the target's size: the same place in the image (the blit stretches the
 // game's image over the eye's target).
@@ -180,6 +208,15 @@ inline constexpr uint32_t kMeasuredState = 0x40;
 //                has the game's depth (it has the real arms and armour); `keep` draws them too.
 //   light=game   the gadgets' light comes from the game's own sun or moon (the time of day's
 //                directional light); `above`: the fixed light from above, as before.
+// The words of feat/gadget-shading (section 7), each with its default:
+//   edge=soft    the depth test fades over `fade` cm around the bias and is mixed over the 2 x 2
+//                depth texels around each pixel (SoftKeep): no flicker where a gadget lies on
+//                his armour, an even edge where his arm crosses it. `hard`: 1 or 0 at the bias,
+//                at the nearest texel (the test before).
+//   fade=2       how many cm the soft test fades over (0.1 to 20).
+//   stereo_light=left  under native stereo's two renders the right eye's gadgets read their
+//                light from the left eye's image, at the place the left eye's gadgets read it:
+//                both eyes lit the same. `own`: each eye from its own image.
 struct FileSettings {
     Settings depth;
     uint32_t state = kMeasuredState;
@@ -187,6 +224,9 @@ struct FileSettings {
     bool scaled = true;
     bool keepOccluders = false;
     bool gameLight = true;
+    bool softEdge = true;
+    float fadeCm = kDefaultFadeCm;
+    bool stereoLightLeft = true;
 };
 
 // "1", "on", "yes", "true", "game", "auto" (and anything else) read as true; "0", "off", "no",
@@ -255,6 +295,18 @@ inline FileSettings ParseFile(bool there, const std::string& text) {
         } else if (key == "light") {
             f.gameLight = !(value.rfind("above", 0) == 0 || value.rfind("ABOVE", 0) == 0 ||
                             !WordTrue(value));
+        } else if (key == "edge") {
+            f.softEdge = !(value.rfind("hard", 0) == 0 || value.rfind("HARD", 0) == 0 ||
+                           !WordTrue(value));
+        } else if (key == "fade") {
+            char* stop = nullptr;
+            const float v = std::strtof(value.c_str(), &stop);
+            if (stop != value.c_str() && std::isfinite(v) && v >= 0.1f && v <= 20.0f) {
+                f.fadeCm = v;
+            }
+        } else if (key == "stereo_light") {
+            f.stereoLightLeft = !(value.rfind("own", 0) == 0 || value.rfind("OWN", 0) == 0 ||
+                                  !WordTrue(value));
         }
     }
     f.depth = ParseSettings(there, numbers);

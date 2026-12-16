@@ -222,3 +222,78 @@ image on the CPU.
 The gadgets do not cast or receive the game's shadows: a gadget in a shadowed spot gets the
 darker image around it, but no shadow edge across it. That needs the sun's cascades (shared with
 native stereo's shadow work) or the G-buffer: beta+.
+
+## 7. 2026-12-16: both eyes under native stereo (`feat/gadget-shading`)
+
+The owner (queued 2026-12-14): "Gadget shading and depth: finish the shading on the body gadgets
+(kunai, gourd, bombs, quiver) and fix their depth against the world and the body. Research first,
+so the fix goes in at the root."
+
+### 7.1 What the logs show [live, tsushimavr.log 2026-12-15 15:43-16:05]
+
+- The game's depth is copied and read at every present since section 6: `game depth: the main
+  depth 1792x1920 for the 2688x2880 image: the game's render size under its upscaler, copied and
+  read stretched (scaled=1)`, then `copies=81127 misses=188` at 16:05 (the misses are loading
+  screens). The light is the game's: `gadget light: the game's light raw (-0.050, -0.636, 0.770)`.
+- Native stereo runs whole pairs per tick: `sync stereo: native_stereo.txt is there: on (...
+  eyes=1 ...): BOTH EYES rendered in each tick (the left by the first render, the right by the
+  second)`.
+
+### 7.2 The root cause: the right eye drew the left eye's overlays [static]
+
+With `eyes=1` (`syncstereo::PairsPerTick`) the camera hook (`OnSetPose`) runs once per tick, for
+the left eye. The right eye's view was made from it (`g_secondEye = rendered`, then
+`RecordSecondEye`): its camera and head were moved to the right eye, **but its overlays were the
+left eye's, copied** (the comment there, "the right eye's image has the left one's pose", was
+from the alternating eyes, where it was true). So in the right eye:
+
+1. **Depth against the world and the body was wrong.** The gadgets were drawn at the left eye's
+   pixels over the right eye's image, and tested against the right render's own depth at those
+   pixels: a kunai on the forearm was compared with whatever the right eye sees 3.2 cm x (1 / its
+   distance) of the image to the side, so it was cut where it should show and showed through the
+   arm or belt where it should be hidden. With no disparity between the eyes its place in depth
+   was also wrong (the two images agree only at infinity).
+2. **The light differed between the eyes.** Each eye read the light from its own image at each
+   pixel: what lies behind a held gadget differs between the eyes (parallax), and per pixel it
+   showed through the gadget as light and shade.
+3. The same held for the scabbard's highlight, the markers, the sparks and Chi-Homura's fire.
+
+### 7.3 The fix
+
+- **Each eye its own overlays** (`ProjectOverlays` in `game/CameraProbe.cpp`): the right eye's
+  view projects all of them again with its own camera (`cameramath::EyeView(pairCentre, 1, ...)`),
+  the same placed shapes, light and tick; the sparks and the fire keep one burst and one scene per
+  pair (`ForPair`). Log: `gadget meshes: from now on native stereo's right eye projects its own
+  overlays from its own camera (N pairs): meshes left L right R, the first one D px apart (of
+  2000)`, again every 10 s.
+- **One place for a shape's light** (`Instance::spot`, `gadgetmesh::ImageSpot`,
+  `gadget_mesh.hlsl`): the light around a shape is read at its origin (ten reads, 3% and 6% of the
+  image's height around it), not under each pixel, so what is behind it no longer shows through
+  it. The sun or moon's direction (section 6) shades it on top.
+- **Both eyes lit the same** (`game_depth.txt stereo_light=left`, default): the right eye's
+  shapes read that light from the left eye's image of the same pair, at the place the left eye's
+  read it (the right instance's `spot` zw is projected with the left camera). Only when both
+  images of one pair are there; else each its own. Log once: `gadget light: the right eye's
+  gadgets read their light from the LEFT eye's image of the same pair ...`.
+- **No flicker on the armour, an even edge at the arm** (`edge=soft`, `fade=2`, defaults;
+  `gamedepth::SoftKeep`): the depth test fades over 2 cm around the bias instead of a step, so a
+  kunai flat on the bracer or the gourd against the belt does not flicker in and out with the
+  game's jitter, and it is mixed over the 2 x 2 depth texels around each pixel, so the edge where
+  his arm crosses a gadget is smooth at the game's render size (1792x1920 under 2688x2880), not a
+  stair that moves each frame. `edge=hard` is the test before.
+
+Cost: the right eye's overlays projected on the CPU once more per pair (42 shapes at most); ten
+reads of the image per pixel instead of five, four of the depth instead of one. No new copies.
+
+### 7.4 Still approximate
+
+No shadow edge across a gadget (section 6.5). The game's frame generation (`game_fg.txt`) shows
+made frames between the rendered ones; the overlays are of the rendered frame.
+
+### 7.5 Headset check
+
+Native stereo on, outdoors in the sun. Close one eye, then the other: the kunai on the left
+forearm and the gourd on the belt sit in the same place on the armour in both, with the same
+light and colour. Cross the right arm over the left forearm: the kunai hides behind it in both
+eyes with a clean edge. Hold the gourd in front of a tree, then the sky: its light changes as a
+whole, not in patches. The log has the two lines above.
