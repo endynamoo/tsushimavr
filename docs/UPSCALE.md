@@ -31,6 +31,7 @@ is `docs/FSR4.md` on the unmerged branch `feat/fsr4` (2026-12-03).
 | `sharpen <0..1>` (`sharpen` alone is 0.5) | each eye's image through RCAS (AMD's contrast-adaptive sharpening from FSR 1, MIT) as it is drawn into the headset (`shaders/xr_blit_sharp.hlsl`). Spatial only: no history, so it is right with alternating eyes and in mono. Not under native stereo's warp (it draws the eyes itself) or with the debug lines. |
 | `fsr per_eye [sharpen <0..1>]` | as `fsr`, and under native stereo the right eye gets its own FSR context (below, "FSR 4 per eye"). Read at start. |
 | `fsr per_eye [sharpen <0..1>] game_sharpen <0..1 \| game>` (2026-12-15) | FSR's own sharpening in each eye's dispatch under native stereo (the game asks on 0.60; RCAS inside FSR, before the mod's `sharpen`): `0` turns it off, a number sets it, `game` (or no word) leaves the game's. Live (read about once a second). Shown in `masks 10 s:` as `FSR's sharpening off 0.00 (upscale.txt game_sharpen)`. |
+| `xess per_eye [sharpen <0..1>]`, `dlss per_eye [sharpen <0..1>]` (2026-12-16, 🧪) | the same for the game's XeSS (a second XeSS context for the right eye) and DLSS (Streamline viewport 1 for the right eye); below, "XeSS and DLSS per eye". `xess` / `dlss` alone: watched in the log only. Read at start. |
 | `fsr` / `fsr sharpen <0..1>` | read at the game's start: the mod watches the game's FidelityFX calls through its import table (`render/UpscaleGame.cpp`) and logs which upscaler really runs (`upscale: fsr: the game's upscaler is 4.x ...: FSR 4 from the driver`, or not), its sizes and the jitter every 5 s. **Nothing in the calls is changed**, and AMD's signed DLL is not touched, so the driver's upgrade still applies. Optional sharpening as above. |
 
 The launcher: Picture page, "Sharpness" (Off, light 0.3, medium 0.6, strong 1, the game's FSR
@@ -63,8 +64,8 @@ The owner: "Cut FSR 1, we'll use FSR 4", and "add DLSS and XeSS". **In stereo** 
 `native_stereo.txt` `on`, or alternating eyes, `stereo_on.txt`) the launcher writes SMAA and no
 upscaler: the game keeps one temporal history for both eyes, so a temporal AA blends each eye
 with the other's last image (bout 244, 2026-12-09: FSR native AA under native stereo doubled the
-picture; docs/NATIVE-STEREO.md B6). When each eye has its own history (`kPerEyeHistory` in
-LauncherCore.h), native stereo gets the GPU's own upscaler again: FSR at Quality on AMD (FSR 4
+picture; docs/NATIVE-STEREO.md B6). Since 2026-12-16 each eye has its own history by the card
+(below, "XeSS and DLSS per eye"); the 2026-12-09 plan was: native stereo gets the GPU's own upscaler again: FSR at Quality on AMD (FSR 4
 from the driver on an RX 9000) and any other card, DLSS at Quality on NVIDIA RTX (DLAA when
 `resolution.txt` is `eye` or the profile is 2160 lines), XeSS at Quality on Intel Arc. In mono the profile's own is kept. The
 developers' override is `vr_aa.txt` (Mod, Picture). Table, game values and checks:
@@ -308,6 +309,46 @@ The log lines to send (`tsushimavr.log`):
 Back to the stopgap: Sharpness "Sharpen, medium" and `vr_aa.txt` `smaa`. Done 2026-12-14: the
 owner found it right in the headset, so `fsr per_eye` is the default under native stereo
 (`ChooseVrAa`, `NativeUpscaleText`; "The launcher's automatic choice" above).
+
+### XeSS and DLSS per eye (built 2026-12-16, 🧪 not run on an Intel or NVIDIA card)
+
+`render/PerEyeUpscale.h` (pure, `pereye_upscale_selftest`) and `render/PerEyeUpscaleGame.cpp`,
+from the research below (docs/XESS-DLSS-RESEARCH.md). Only the game's import-table entries are
+changed; Intel's and NVIDIA's signed DLLs are not touched, shipped or replaced.
+
+- **XeSS** (`upscale.txt` `xess per_eye ...`, native stereo `on`): when the game makes its XeSS
+  context, a twin on the same device; each `xessD3D12Init` goes to the twin too (without the
+  game's temp heaps, so the two never share memory), `xessSetVelocityScale` is mirrored, and each
+  `xessD3D12Execute` is routed by `EyeRouter` (right eye to the twin, the router's reset in a copy
+  of the execute parameters). Ends with the game's. The game has no vendor check for XeSS, so it
+  runs on any card with DP4a (the owner's RX 9070 XT included): XeSS per eye can be checked here.
+- **DLSS** (`dlss per_eye ...`, native stereo `on`): the game's `slDLSSSetOptions` (fetched
+  through `slGetFeatureFunction`) also goes to viewport 1; each `slSetConstants` is routed by a
+  router (right render: viewport 1, a copy of the constants with that eye's reset, versions 1 and
+  2 only); each DLSS `slEvaluateFeature` by a second router, the right eye's inputs a copy with the
+  viewport handle (found by its GUID) pointing at viewport 1; `slFreeResources` frees viewport 1
+  too. Nothing is routed until viewport 1 took the game's options. The constants' eye is checked
+  against the evaluate's every call (`MISMATCHED` in the 10 s line).
+- **DLSS frame generation** (always in VR): the game's `slDLSSGSetOptions` goes through the mod;
+  asking for it on sends options with the mode off (`framegen: the game asked for DLSS frame
+  generation ...: in VR the mod sends it OFF`), and a call that does not read as DLSSGOptions is
+  not sent on. The debug panel shows `Frame gen: DLSS FG ON, held off in VR` in yellow.
+- **Giving up:** 10 failed right-eye calls in a row (or the twin or viewport 1 never made) put the
+  right eye back on the game's history and log `upscale: PER-EYE FAILED: xess|dlss ...`. The
+  launcher reads that line from the last log and its Automatic uses FSR per eye at the next start.
+- **The launcher by the card** (`ChooseVrAa`, `kAutoDlssPerEye`, `kAutoXessPerEye`): with native
+  stereo, AMD and any other card FSR native AA with `fsr per_eye`; an NVIDIA RTX card DLAA with
+  `dlss per_eye`; an Intel Arc card XeAA (`vr_aa.txt` `xess_native`) with `xess per_eye`. The VR
+  upscaling pick (`vr_aa.txt`) is the manual override, and upscale.txt follows it.
+- **A swapper** (OptiScaler) is a local test tool only, never shipped; when its module or settings
+  file is there the log says `a third-party upscaler swapper is loaded ... a routing check only`.
+
+Logs: `upscale: xess: watching the game's XeSS calls ...`, `xess per eye: the right eye's context
+made`, `... took the game's init (0; ...)`, `xess per eye: 10 s: ... left N, right N ...`;
+`upscale: dlss: watching the game's Streamline calls ...`, `upscale: dlss: the game fetched
+slDLSSSetOptions`, `dlss per eye: viewport 1 options set`, `dlss per eye: 10 s: constants ...
+routed left N right N; evaluates ...; N matched, 0 MISMATCHED ...`. Without `per_eye` the same
+watch writes `upscale: xess: 10 s:` / `upscale: dlss: 10 s:` lines (one history), the control.
 
 ### DLSS and XeSS per eye (feasibility only, 2026-12-14)
 

@@ -656,13 +656,42 @@ bool DevLauncher() {
 
 extern installer::FileLog* g_log;  // below
 
-// upscale.txt for native stereo (LauncherCore.h NativeUpscaleText): FSR per eye with it and an
-// FSR in the game, back to the shipped sharpening without it. One line in the launcher's log.
-void SyncNativeUpscale(const std::wstring& game, bool native, bool fsr) {
+// The per-eye upscalers the last game run said failed (LauncherCore.h PerEyeFailedInLog), read
+// from tsushimavr.log once each time it changes (it can be tens of MB).
+PerEyeFailures LastRunFailures(const std::wstring& game) {
+    static std::wstring cachedFor;
+    static FILETIME cachedStamp{};
+    static PerEyeFailures cached;
+    if (game.empty()) return {};
+    const std::wstring path = game + L"tsushimavr.log";
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return {};
+    if (cachedFor == path && CompareFileTime(&cachedStamp, &data.ftLastWriteTime) == 0) return cached;
+    cachedFor = path;
+    cachedStamp = data.ftLastWriteTime;
+    cached = PerEyeFailedInLog(ReadText(path));
+    if (g_log && (cached.xess || cached.dlss)) {
+        g_log->Line(std::string("vr upscaling: the last run's log says per eye failed for") + (cached.xess ? " XeSS" : "") +
+                    (cached.dlss ? " DLSS" : "") + ": Automatic uses FSR per eye for it");
+    }
+    return cached;
+}
+
+// The automatic VR anti-aliasing's per-eye upscaler for the VR upscaling pick `forced` (Automatic:
+// by the card, ChooseVrAa), for upscale.txt (NativeUpscaleText).
+PerEyeKind PerEyeKindFor(VrAa forced, const std::wstring& game) {
+    if (forced != VrAa::Keep) return PerEyeKindOf(forced);
+    return PerEyeKindOf(ChooseVrAa(true, false, g_system.Kind(), false, VrAa::Keep, false, LastRunFailures(game)).aa);
+}
+
+// upscale.txt for native stereo (LauncherCore.h NativeUpscaleText): the chosen upscaler per eye
+// (FSR, XeSS or DLSS) with it, back to the shipped sharpening without it. One line in the
+// launcher's log.
+void SyncNativeUpscale(const std::wstring& game, bool native, PerEyeKind kind) {
     if (game.empty()) return;
     const std::wstring path = game + L"upscale.txt";
     const std::string current = Exists(path) ? ReadText(path) : std::string();
-    const std::string text = NativeUpscaleText(native, fsr, current);
+    const std::string text = NativeUpscaleText(native, kind, current);
     if (text.empty()) return;
     const bool ok = WriteText(path, text);
     if (g_log) {
@@ -708,9 +737,9 @@ bool ApplyGraphics(State* s, bool flat, bool nvidia, std::wstring* error, bool f
              : ChooseVrAa(nativeOn, Exists(s->game + L"stereo_on.txt"), g_system.Kind(),
                           HighPixels(ReadText(s->game + L"resolution.txt"), profile.height),
                           ParseVrAa(ReadText(s->game + L"vr_aa.txt")),
-                          UpscalePerEye(ReadText(s->game + L"upscale.txt")))
+                          UpscalePerEye(ReadText(s->game + L"upscale.txt")), LastRunFailures(s->game))
                    .aa;
-    if (nativeOn) SyncNativeUpscale(s->game, true, vrAa == VrAa::Fsr || vrAa == VrAa::FsrNative);
+    if (nativeOn) SyncNativeUpscale(s->game, true, PerEyeKindOf(vrAa));
     // game-fg: the game's frame generation in VR only where the mod runs it per eye.
     // Not offered for v0.3.3 (owner, 2026-12-14: "don't offer Frame Gen"; the made frames don't reach
     // the headset above its rate yet): the game's FrameGen stays off in VR.
@@ -2281,8 +2310,9 @@ void ShowHeadset() {
     const bool perEyeFsr = UpscalePerEye(SettingText(L"upscale.txt"));
     const VrAaPick vrAa = ChooseVrAa(native, pairs, g_system.Kind(),
                                      HighPixels(SettingText(kResolutionFile), vr.height),
-                                     ParseVrAa(SettingText(L"vr_aa.txt")), perEyeFsr);
-    SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind(), perEyeFsr), color::kNote);
+                                     ParseVrAa(SettingText(L"vr_aa.txt")), perEyeFsr, LastRunFailures(g_state.game));
+    SetText(g_guardNote, VrAaNote(vrAa, native, pairs, g_system.Kind(), perEyeFsr, LastRunFailures(g_state.game)),
+            color::kNote);
     // The VR upscaling pick (vr_aa.txt) as the file is, and the VR Frame generation box (game-fg: the
     // VR profile's game Frame Generation), only with native stereo and an FSR (FsrFrameGenAvailable).
     if (g_vrAa) {
@@ -2337,8 +2367,7 @@ void ApplyNativeStereo() {
     // an FSR (Automatic, or an FSR pick), the shipped sharpening without it.
     if (ok) {
         const VrAa forced = ParseVrAa(SettingText(L"vr_aa.txt"));
-        const bool fsr = forced == VrAa::Keep || forced == VrAa::Fsr || forced == VrAa::FsrNative;
-        SyncNativeUpscale(g_state.game, text != nullptr && NativeStereoOn(text), fsr);
+        SyncNativeUpscale(g_state.game, text != nullptr && NativeStereoOn(text), PerEyeKindFor(forced, g_state.game));
     }
     ShowHeadset();
 }
@@ -2362,8 +2391,8 @@ void ApplyVrUpscalingPick() {
     if (!ok) Message(L"Could not write vr_aa.txt in the game folder.", MB_ICONERROR);
     if (ok) {
         const VrAa forced = ParseVrAa(text ? text : "");
-        const bool fsr = forced == VrAa::Keep || forced == VrAa::Fsr || forced == VrAa::FsrNative;
-        SyncNativeUpscale(g_state.game, NativeStereoOn(SettingText(L"native_stereo.txt")), fsr);
+        SyncNativeUpscale(g_state.game, NativeStereoOn(SettingText(L"native_stereo.txt")),
+                          PerEyeKindFor(forced, g_state.game));
     }
     ShowHeadset();
 }
@@ -2486,8 +2515,9 @@ void BuildGraphicsPage(HWND page) {
     for (const Choice& c : VrAaChoices()) SendMessageW(g_vrAa, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
     Tip(g_vrAa, L"The game's anti-aliasing and upscaler in VR (vr_aa.txt). Automatic is recommended: with native "
                 L"stereo, the game's FSR native AA with each eye its own FSR history (FSR 4 on a Radeon RX 9000, "
-                L"tested). FSR Quality upscaling gives the most frame rate. DLSS, DLAA and XeSS keep one history "
-                L"for both eyes for now: per eye is being worked on.");
+                L"tested). On an NVIDIA RTX card Automatic is DLAA with DLSS per eye, on an Intel Arc card XeAA with "
+                L"XeSS per eye (both \U0001F9EA untested; if the log says one failed, the next start uses FSR per eye). "
+                L"FSR Quality upscaling gives the most frame rate.");
     y += 34;
     g_aaLabel = label(32, L"Anti-aliasing");
     g_aa = Combo(page, kIdAa, 160, y, 220,
@@ -2576,7 +2606,8 @@ std::vector<preflight::Item> Preflight() {
         const bool native = NativeStereoOn(SettingText(L"native_stereo.txt"));
         const VrAa vrAa = ChooseVrAa(native, !SettingText(L"stereo_on.txt").empty(), g_system.Kind(),
                                      HighPixels(SettingText(kResolutionFile), g_state.vr.height),
-                                     ParseVrAa(SettingText(L"vr_aa.txt")), UpscalePerEye(SettingText(L"upscale.txt")))
+                                     ParseVrAa(SettingText(L"vr_aa.txt")), UpscalePerEye(SettingText(L"upscale.txt")),
+                                     LastRunFailures(game))
                               .aa;
         in.gameFgPerEye = dlssg == 0 && FsrFrameGenAvailable(native, vrAa);
     }

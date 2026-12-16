@@ -200,6 +200,7 @@ add_library(tsushimavr SHARED
     src/render/GameDepthCopy.cpp
     src/render/MainDepth.cpp
     src/render/UpscaleGame.cpp
+    src/render/PerEyeUpscaleGame.cpp
     src/render/FsrFrameGenGame.cpp
     src/render/GameFrameGenGame.cpp
     src/render/HeadsetResolutionGame.cpp
@@ -2661,6 +2662,17 @@ target_compile_definitions(upscale_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
 target_compile_options(upscale_selftest PRIVATE /permissive- /utf-8 /W3)
 target_link_libraries(upscale_selftest PRIVATE d3d12 d3dcompiler dxgi)
 set_target_properties(upscale_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# XeSS and DLSS per eye: the pure parts (src/render/PerEyeUpscale.h; docs/XESS-DLSS-RESEARCH.md):
+#   build\bin\pereye_upscale_selftest.exe
+add_executable(pereye_upscale_selftest tests/pereye_upscale_selftest.cpp)
+target_include_directories(pereye_upscale_selftest PRIVATE src)
+target_compile_options(pereye_upscale_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(pereye_upscale_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

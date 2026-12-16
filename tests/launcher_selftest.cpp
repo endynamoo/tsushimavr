@@ -1107,7 +1107,8 @@ void TestNoModWrites(const char* root) {
     Check("graphics: the Headset and Scale intro", std::wstring(kHeadsetScaleIntro).find(L"how many pixels each eye renders") != std::wstring::npos &&
                                                        std::wstring(kHeadsetScaleIntro).find(L"100%") != std::wstring::npos);
     Check("graphics: FSR 4 recommended", std::wstring(kUpscaleRecommendation).rfind(L"Recommended: FSR 4 (tested).", 0) == 0 &&
-                                             std::wstring(kUpscaleRecommendation).find(L"DLSS and XeSS per eye") != std::wstring::npos);
+                                             std::wstring(kUpscaleRecommendation).find(L"DLSS and XeSS per eye") != std::wstring::npos &&
+                                             std::wstring(kUpscaleRecommendation).find(L"\U0001F9EA") != std::wstring::npos);
     Check("vr upscaling: no file is Automatic", VrAaIndex(false, "dlss\n") == 0);
     for (size_t i = 0; i < VrAaChoices().size(); ++i) {
         const char* text = VrAaChoices()[i].text;
@@ -1119,8 +1120,11 @@ void TestNoModWrites(const char* root) {
                                                                     label(VrAa::Fsr).find(L"tested") != std::wstring::npos &&
                                                                     label(VrAa::FsrNative).find(L"tested") != std::wstring::npos);
         bool marked = true;
-        for (VrAa aa : {VrAa::Dlss, VrAa::Dlaa, VrAa::Xess}) marked = marked && label(aa).find(L"not per eye yet") != std::wstring::npos;
-        Check("vr upscaling: other vendors marked not per eye yet", marked);
+        for (VrAa aa : {VrAa::Dlss, VrAa::Dlaa, VrAa::Xess, VrAa::XessNative}) {
+            marked = marked && label(aa).find(L"per eye") != std::wstring::npos &&
+                     label(aa).find(L"\U0001F9EA") == 0 && label(aa).find(L"untested") != std::wstring::npos;
+        }
+        Check("vr upscaling: other vendors per eye, marked untested", marked);
     }
     Check("vr frame gen: native stereo and an FSR", FsrFrameGenAvailable(true, VrAa::FsrNative) &&
                                                         FsrFrameGenAvailable(true, VrAa::Fsr) &&
@@ -1128,7 +1132,7 @@ void TestNoModWrites(const char* root) {
                                                         !FsrFrameGenAvailable(true, VrAa::Smaa) &&
                                                         !FsrFrameGenAvailable(true, VrAa::Dlss));
     Check("vr frame gen: the automatic choice with native stereo allows it",
-          FsrFrameGenAvailable(true, ChooseVrAa(true, true, GpuKind::NvidiaRtx, false).aa));
+          FsrFrameGenAvailable(true, ChooseVrAa(true, true, GpuKind::Amd, false).aa));
     Check("vr frame gen: the test tube, the game's per eye", std::wstring(kFrameGenVrLabel).find(L"\U0001F9EA") == 0 &&
                                                                  std::wstring(kFrameGenVrLabel).find(L"the game's, per eye") != std::wstring::npos &&
                                                                  std::wstring(kFrameGenVrTip).find(L"never lowered") != std::wstring::npos);
@@ -1650,9 +1654,71 @@ void TestGuardAndHeadset() {
     const auto pick = [](bool native, bool pairs, GpuKind gpu, bool high = false) {
         return ChooseVrAa(native, pairs, gpu, high).aa;
     };
-    Check("vr aa: no per-eye history yet", !kPerEyeHistory);
-    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::NvidiaOther, GpuKind::IntelArc,
-                        GpuKind::IntelOther, GpuKind::Other}) {
+    // By the card (2026-12-16): RTX DLAA with DLSS per eye, Arc XeAA with XeSS per eye (both 🧪),
+    // the rest FSR per eye; a per-eye path the last run said failed falls back to FSR per eye.
+    Check("vr aa: by the card is on", kAutoDlssPerEye && kAutoXessPerEye);
+    Check("vr aa: NVIDIA RTX is DLAA per eye", pick(true, false, GpuKind::NvidiaRtx) == VrAa::Dlaa &&
+                                                   pick(true, true, GpuKind::NvidiaRtx, true) == VrAa::Dlaa);
+    Check("vr aa: Intel Arc is XeAA per eye", pick(true, false, GpuKind::IntelArc) == VrAa::XessNative &&
+                                                  pick(true, true, GpuKind::IntelArc, true) == VrAa::XessNative);
+    PerEyeFailures failed;
+    failed.dlss = true;
+    Check("vr aa: DLSS per eye failed: FSR per eye on RTX, Arc unchanged",
+          ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Keep, false, failed).aa == VrAa::FsrNative &&
+              ChooseVrAa(true, false, GpuKind::IntelArc, false, VrAa::Keep, false, failed).aa == VrAa::XessNative);
+    failed = PerEyeFailures{};
+    failed.xess = true;
+    Check("vr aa: XeSS per eye failed: FSR per eye on Arc",
+          ChooseVrAa(true, false, GpuKind::IntelArc, false, VrAa::Keep, false, failed).aa == VrAa::FsrNative &&
+              ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Keep, false, failed).aa == VrAa::Dlaa);
+    Check("vr aa: a manual pick is over a failure",
+          ChooseVrAa(true, false, GpuKind::IntelArc, false, VrAa::Xess, false, failed).aa == VrAa::Xess);
+    {
+        const PerEyeFailures none = PerEyeFailedInLog("upscale: xess: 10 s: ...\n");
+        const PerEyeFailures both = PerEyeFailedInLog("x\nupscale: PER-EYE FAILED: xess (y)\nupscale: PER-EYE FAILED: dlss (z)\n");
+        Check("vr aa: failures read from the log", !none.xess && !none.dlss && both.xess && both.dlss);
+    }
+    Check("vr aa: per-eye kinds", PerEyeKindOf(VrAa::Dlaa) == PerEyeKind::Dlss && PerEyeKindOf(VrAa::Dlss) == PerEyeKind::Dlss &&
+                                      PerEyeKindOf(VrAa::XessNative) == PerEyeKind::Xess &&
+                                      PerEyeKindOf(VrAa::Xess) == PerEyeKind::Xess &&
+                                      PerEyeKindOf(VrAa::FsrNative) == PerEyeKind::Fsr &&
+                                      PerEyeKindOf(VrAa::Smaa) == PerEyeKind::None);
+    Check("vr aa: xess_native and xeaa", ParseVrAa("xess_native\n") == VrAa::XessNative && ParseVrAa("XeAA") == VrAa::XessNative);
+    {
+        Values v = {{L"AA", 1}, {L"UpscaleMethod", 2}};
+        ApplyVrAa(VrAa::XessNative, &v);
+        Check("vr aa: XeAA alone", ValueOf(v, L"AA") == 6 && ValueOf(v, L"UpscaleMethod") == 0);
+    }
+    // upscale.txt follows the card's per-eye upscaler.
+    Check("upscale: native stereo writes the card's per eye",
+          NativeUpscaleText(true, PerEyeKind::Dlss, "sharpen 0.6\n") == "dlss per_eye sharpen 0.3\n" &&
+              NativeUpscaleText(true, PerEyeKind::Xess, "fsr per_eye sharpen 0.5\n") == "xess per_eye sharpen 0.5\n" &&
+              NativeUpscaleText(true, PerEyeKind::Fsr, "dlss per_eye sharpen 0.4\n") == "fsr per_eye sharpen 0.4\n" &&
+              NativeUpscaleText(true, PerEyeKind::Dlss, "dlss per_eye sharpen 0.4\n").empty() &&
+              NativeUpscaleText(true, PerEyeKind::None, "dlss per_eye sharpen 0.4\n").empty() &&
+              NativeUpscaleText(false, PerEyeKind::None, "xess per_eye sharpen 0.3\n") == "sharpen 0.6\n" &&
+              NativeUpscaleText(true, PerEyeKind::Xess, "fsr per_eye sharpen 0.8 game_sharpen 0\n") ==
+                  "xess per_eye sharpen 0.8\n");
+    Check("upscale: per-eye kind of the file", UpscalePerEyeKind("xess per_eye\n") == PerEyeKind::Xess &&
+                                                   UpscalePerEyeKind("dlss per_eye sharpen 0.3") == PerEyeKind::Dlss &&
+                                                   UpscalePerEyeKind("dlss sharpen 0.3") == PerEyeKind::None &&
+                                                   !UpscalePerEye("dlss per_eye"));
+    {
+        const std::wstring rtx = VrAaNote(ChooseVrAa(true, false, GpuKind::NvidiaRtx, false), true, false, GpuKind::NvidiaRtx);
+        Check("vr aa: the note for DLSS per eye", rtx.find(L"DLAA") != std::wstring::npos &&
+                                                      rtx.find(L"viewport 1") != std::wstring::npos &&
+                                                      rtx.find(L"\U0001F9EA") != std::wstring::npos);
+        const std::wstring arc = VrAaNote(ChooseVrAa(true, false, GpuKind::IntelArc, false), true, false, GpuKind::IntelArc);
+        Check("vr aa: the note for XeSS per eye", arc.find(L"XeAA") != std::wstring::npos &&
+                                                      arc.find(L"own XeSS history") != std::wstring::npos);
+        PerEyeFailures f;
+        f.dlss = true;
+        const std::wstring back = VrAaNote(ChooseVrAa(true, false, GpuKind::NvidiaRtx, false, VrAa::Keep, false, f), true,
+                                           false, GpuKind::NvidiaRtx, false, f);
+        Check("vr aa: the note says DLSS per eye failed", back.find(L"FSR native AA") != std::wstring::npos &&
+                                                              back.find(L"DLSS per eye failed") != std::wstring::npos);
+    }
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaOther, GpuKind::IntelOther, GpuKind::Other}) {
         Check("vr aa: native stereo is FSR (per eye) on any GPU", pick(true, false, gpu) == VrAa::FsrNative &&
                                                                      pick(true, true, gpu) == VrAa::FsrNative &&
                                                                      pick(true, false, gpu, true) == VrAa::FsrNative &&
@@ -1674,7 +1740,7 @@ void TestGuardAndHeadset() {
     Check("vr aa: upscale.txt per eye", UpscalePerEye("fsr per_eye sharpen 0.3\n") && UpscalePerEye("fsr per_eye") &&
                                             !UpscalePerEye("fsr sharpen 0.3\n") && !UpscalePerEye("") &&
                                             !UpscalePerEye("sharpen 0.6\n") && !UpscalePerEye("per_eye"));
-    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaRtx, GpuKind::IntelArc, GpuKind::Other}) {
+    for (GpuKind gpu : {GpuKind::Amd, GpuKind::NvidiaOther, GpuKind::IntelOther, GpuKind::Other}) {
         Check("vr aa: native stereo with FSR per eye is FSR",
               ChooseVrAa(true, false, gpu, false, VrAa::Keep, true).aa == VrAa::FsrNative &&
                   ChooseVrAa(true, true, gpu, true, VrAa::Keep, true).aa == VrAa::FsrNative);

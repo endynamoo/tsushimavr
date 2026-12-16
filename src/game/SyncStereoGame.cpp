@@ -2264,8 +2264,8 @@ void HangBailOut(uint64_t ms, const char* step) {
 void SetPerEyeUpscale(bool on) {
     artifacts::SetPerEyeTemporal(on);  // fix/ns-soft-shadows: noise_hold= only without it
     if (g_perEyeUpscale.exchange(on, std::memory_order_relaxed) == on) return;
-    Log("sync stereo: FSR per eye %s: each eye's previous camera is %s", on ? "on" : "off",
-        on ? "banked (its own last camera), as each eye's FSR keeps its own history"
+    Log("sync stereo: upscaler per eye (FSR, XeSS or DLSS) %s: each eye's previous camera is %s", on ? "on" : "off",
+        on ? "banked (its own last camera), as each eye's upscaler keeps its own history"
            : "as eye_history= and the game's AA say");
 }
 
