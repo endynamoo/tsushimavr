@@ -59,6 +59,9 @@
 //   poses on|off                     Jin's hands clasp in the stance and take each sign's
 //                                    shape, the palms snapped to the steps (SignPose.h);
 //                                    on when not named
+//   jutsu_sounds on|off              the jutsu's synthesized sounds (JutsuSound.h): a tick for
+//                                    each sign, the cast's release, the fizzle, the realm's drone
+//   jutsu_volume <0..1>              their volume (0.6)
 //   off                              the same as no file
 // With no valid spell line the built-in table is used: ghost_host = R+90.
 //
@@ -390,6 +393,8 @@ struct Config {
     float step = kStep;       // degrees between bins (15, 30, 45, 90)
     bool axes = false;        // some spell names y or z: the rotation-vector recognizer
     bool poses = true;        // Jin's hands take the signs' shapes (SignPose.h); `poses` word
+    bool sounds = true;       // jutsu_sounds (JutsuSound.h)
+    float volume = 0.6f;      // jutsu_volume
     int badLines = 0;         // lines not understood (the log says the first)
     std::string firstBad;
 };
@@ -478,6 +483,12 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     if (key == "purity") return Number(w[1], 5.0f, 90.0f, &config->purity);
     if (key == "idle") return Number(w[1], 1.0f, 60.0f, &config->idle);
     if (key == "menutap") return Number(w[1], 0.2f, 3.0f, &config->menuTap);
+    if (key == "jutsu_volume") return Number(w[1], 0.0f, 1.0f, &config->volume);
+    if (key == "jutsu_sounds") {
+        if (w[1] != "on" && w[1] != "off") return false;
+        config->sounds = w[1] == "on";
+        return true;
+    }
     if (key == "poses") {
         if (w[1] != "on" && w[1] != "off") return false;
         config->poses = w[1] == "on";

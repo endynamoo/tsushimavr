@@ -149,6 +149,8 @@
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
 #include "render/Flame.h"
+#include "render/Realm.h"
+#include "game/JutsuSound.h"
 #include "render/Sparks.h"
 #include "render/TitleGrade.h"
 #include "render/UpscaleGame.h"
@@ -5447,6 +5449,7 @@ void ReadHandSigns() {
     const bool was = g_handSigns.config().on;
     g_handSigns.SetConfig(config);
     jutsu::loadout::SetHandSigns(config);  // the VR menu's Jutsu page shows the signs
+    jutsusound::Configure(config.on && config.sounds, config.volume);  // the jutsu's synthesized sounds
     if (!config.on) {
         if (was) g_handSigns.Reset();
         Log("hand signs: OFF (%s)", exists ? "\"off\" in hand_signs.txt" : "no hand_signs.txt");
@@ -5533,6 +5536,9 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     last = time;
     const uint64_t now = GetTickCount64();
     PlaySignTicks(now);
+    // The jutsu's sounds (JutsuSound.h): the realm's drone, and quiet while the game is paused.
+    jutsusound::Tick(now, kanashibari::RealmWeight(now),
+                     !ShowingGameplay() || clockslot::MenuNow(now) || CutsceneDetected() || clockslot::CutsceneNow(now));
     const handsigns::Config& config = g_handSigns.config();
     if (!config.on) {
         g_signsMute.store(false, std::memory_order_relaxed);
@@ -5619,10 +5625,12 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         PulseHand(1, 0.15f, 10000000, haptics::Category::Interaction);
         QueueSignTick(now + 70, 0, 0.15f, 10000000);
         QueueSignTick(now + 70, 1, 0.15f, 10000000);
+        jutsusound::Fizzle();
         Log("hand signs: fizzle (%s)", handsigns::FizzleName(out.fizzled));
     }
     if (out.accepted > 0) {
         const int hand = out.acceptHand;
+        if (out.cast < 0) jutsusound::Sign(out.accepted, hand);  // a cast has its own release
         for (int side = 0; side < 2; ++side) {
             if (hand != 2 && hand != side) continue;
             PulseHand(side, 0.35f, 25000000, haptics::Category::Interaction);
@@ -5680,6 +5688,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "");
+        jutsusound::Cast(2);
         CastSpell(spell.effect, now, true);  // the clap: both hands, empowered
     }
     {
@@ -5846,12 +5855,14 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
     }
     if (out.accepted != onehandseal::Tip::None) {
         PulseHand(out.side, 0.35f, 25000000, haptics::Category::Interaction);
+        if (!out.cast) jutsusound::Sign(out.chain > 0 ? out.chain : 1, out.side);
         Log("one-hand seal: tip %d %s (forward %.0f deg, side %.0f deg); the chain: %s", out.chain > 0 ? out.chain : 1,
             onehandseal::TipName(out.accepted), out.fwd, out.sideDeg,
             onehandseal::ChainText(g_oneHand.chain()).c_str());
     }
     if (out.fizzled) {
         PulseHand(out.side >= 0 ? out.side : 0, 0.15f, 10000000, haptics::Category::Interaction);
+        jutsusound::Fizzle();
         Log("one-hand seal: fizzle (no second tip in time, or no spell is these tips)");
     }
     if (out.cast) {
@@ -5859,6 +5870,7 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
         if (out.fist) PulseHand(0, 0.9f, 120000000, haptics::Category::Interaction);
         Log("%s: CAST %s%s", out.fist ? "fist seal" : "one-hand seal", out.cast,
             out.empowered ? " (EMPOWERED: two hands)" : "");
+        jutsusound::Cast(out.fist || out.empowered ? 2 : out.side);
         CastSpell(out.cast, now, out.empowered);
     }
     if (out.cancelled != onehandseal::Cancel::None) {
@@ -7651,6 +7663,17 @@ bool MakeFlame() {
     return false;
 }
 
+bool MakeRealm() {
+    realm::Error error;  // Kanashibari's Shura realm (render/RealmMath.h): only the open realm needs it
+    if (realm::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("realm: ready (Kanashibari's Shura realm: the ink, the red, the crows, leaves and smoke)");
+        return true;
+    }
+    Log("realm: NOT available, %s failed (0x%08X): Kanashibari's realm is not drawn (the bind still works)",
+        error.step, static_cast<unsigned>(error.result));
+    return false;
+}
+
 bool MakeGadgetMeshes() {
     gadgetmesh::Error error;  // the torso gadgets' meshes (torso_gadgets.txt)
     int fromGame = 0;
@@ -7750,6 +7773,7 @@ constexpr Overlay kOverlays[] = {
     {"highlight", MakeHighlight},
     {"sparks", MakeSparks},
     {"flame", MakeFlame},
+    {"realm", MakeRealm},
     {"gadget_meshes", MakeGadgetMeshes},
     {"hud", MakeHud},
     {"skip_ring", MakeSkipRing},
@@ -8087,6 +8111,44 @@ const capture::RenderedView& OverlayView(uint32_t eye, bool madeShown, const cap
     return g_madeView[eye];
 }
 
+// Kanashibari's realm in the eyes (render/Realm.h): the 10 s line while it is drawn.
+struct RealmSeen {
+    uint64_t since = 0;
+    uint32_t images = 0, made = 0, withDepth = 0;
+    uint32_t bodies = 0, marks = 0, sprites = 0, dims = 0;
+};
+RealmSeen g_realmSeen;
+uint64_t g_realmLastDrawn = 0;  // the first image of each opening is logged
+
+void NoteRealm(const realm::Drawn& d, bool made) {
+    RealmSeen& r = g_realmSeen;
+    const uint64_t now = GetTickCount64();
+    if (d.marks > 0 || d.sprites > 0 || d.bodies > 0) {
+        if (now - g_realmLastDrawn > 2000) {
+            Log("realm: drawn in the eyes (%d enemies red, %d capsules, %d sprites, the game's depth %s)", d.bodies,
+                d.marks, d.sprites, d.depth ? "cuts the marks" : "NOT there: the whole marks are red");
+        }
+        g_realmLastDrawn = now;
+        ++r.images;
+        r.made += made ? 1u : 0u;
+        r.withDepth += d.depth ? 1u : 0u;
+        r.bodies += static_cast<uint32_t>(d.bodies);
+        r.marks += static_cast<uint32_t>(d.marks);
+        r.sprites += static_cast<uint32_t>(d.sprites);
+        r.dims += static_cast<uint32_t>(d.dims);
+    }
+    if (r.since == 0) r.since = now;
+    if (now - r.since < 10000) return;
+    if (r.images > 0) {
+        Log("realm 10 s: drawn on %u eye images (%u of them made frames, held), the game's depth on %u; on average "
+            "%.1f enemies red, %.1f capsules, %.1f sprites; the onryo's own dimmed on %u",
+            r.images, r.made, r.withDepth, static_cast<double>(r.bodies) / r.images,
+            static_cast<double>(r.marks) / r.images, static_cast<double>(r.sprites) / r.images, r.dims);
+    }
+    r = RealmSeen();
+    r.since = now;
+}
+
 void LogFgOverlays() {
     FgOverlaySeen& seen = g_fgOverlaySeen;
     const uint64_t now = GetTickCount64();
@@ -8098,13 +8160,14 @@ void LogFgOverlays() {
         const fgoverlay::ViewCounts& k = seen.kinds;
         Log("fg overlays 10 s: overlay_hold=%d: made frames with the overlays held halfway left %u right %u, as "
             "the newer image has them %u (overlay_hold=0), without the earlier image %u; held / moved by the "
-            "camera's turn only: highlights and markers %u/%u, sparks %u/%u, fire %u/%u, gadget meshes %u/%u; the "
+            "camera's turn only: highlights and markers %u/%u, sparks %u/%u, fire %u/%u, gadget meshes %u/%u, "
+            "Kanashibari's realm %u/%u; the "
             "game's world prompts moved on %u made frames; the camera's turn on a made frame %.1f px on average "
             "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
             "later than halfway %u, not held %u",
             gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
             k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
-            k.meshes.held, k.meshes.shifted, seen.prompts, seen.turns ? seen.turnPx / seen.turns : 0.0,
+            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, seen.prompts, seen.turns ? seen.turnPx / seen.turns : 0.0,
             seen.turnMost, seen.turns, later, lost);
     }
     seen = FgOverlaySeen();
@@ -9969,6 +10032,27 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
             // Not on the floating screen (flat_ui.txt, a game menu screen in play): the head's
             // overlays belong to Jin's eyes, and the image already has the game's UI.
             if (shown.vr && !g_screenFromHead) {
+                // Kanashibari's Shura realm first (render/RealmMath.h): the world in ink and the bound
+                // red under every other overlay, so the highlights, gadgets, sparks and fire stay
+                // bright over it. The marks are cut with this eye's game depth where it is copied
+                // (game_depth.txt), as the gadget meshes are.
+                if (shown.realm.strength > 0.0f && realm::Ready()) {
+                    const capture::Frame& realmFrame = g_frames[stereo ? eye : 1];
+                    const gamedepth::FileSettings realmDepth = maindepth::GameDepth();
+                    realm::DepthInput realmDepthInput;
+                    realmDepthInput.texture = realmDepth.depth.on && realmFrame.depth && !g_reproject
+                                                  ? capture::SlotDepth(realmFrame.slot)
+                                                  : nullptr;
+                    const gamedepth::Params realmParams = gamedepth::ParamsFor(realmDepth.depth);
+                    realmDepthInput.params[0] = realmParams.x;
+                    realmDepthInput.params[1] = realmParams.y;
+                    realmDepthInput.params[2] = realmParams.z;
+                    realmDepthInput.params[3] = realmParams.w;
+                    const realm::Drawn realmDrawn =
+                        realm::Draw(g_list, shown.realm, rtv, g_swapchainWidth, g_swapchainHeight,
+                                    realmDepthInput.texture ? &realmDepthInput : nullptr);
+                    NoteRealm(realmDrawn, madeShown);
+                }
                 NoteHighlight(shown.scabbard);
                 highlight::Draw(g_list, shown.scabbard);
                 highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker

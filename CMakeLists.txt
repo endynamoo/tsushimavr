@@ -212,6 +212,8 @@ add_library(tsushimavr SHARED
     src/render/StereoReproject.cpp
     src/render/Sparks.cpp
     src/render/Flame.cpp
+    src/render/Realm.cpp
+    src/game/JutsuSound.cpp
     src/render/Vignette.cpp
     src/render/TitleGrade.cpp
     src/render/ControllerPainter.cpp
@@ -237,7 +239,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window fg_shadow_hold)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame realm gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window fg_shadow_hold)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -2099,6 +2101,21 @@ set_target_properties(flame_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks that Kanashibari's Shura realm draws (src/render/Realm.cpp, shaders/realm.hlsl) on
+# the software device: the ink, the red, the dimmed forearm, a crow, the depth's cut. Run:
+#   build\bin\realm_selftest.exe
+add_executable(realm_selftest tests/realm_selftest.cpp src/render/Realm.cpp src/render/ShaderSet.cpp)
+target_include_directories(realm_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(realm_selftest tsv_shaders)
+target_compile_definitions(realm_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(realm_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(realm_selftest PRIVATE d3d12 d3dcompiler dxgi)
+set_target_properties(realm_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the comfort options (src/xr/Comfort.h: turn_mode.txt's snap turn and
 # comfort_vignette.txt's vignette), and the vignette drawn on the software device. Run:
 #   build\bin\comfort_selftest.exe
@@ -3904,9 +3921,17 @@ tsv_selftest(ki_selftest)
 tsv_selftest(genjutsu_selftest)
 
 # Shuradō: Kanashibari, the secret jutsu (src/game/Kanashibari.h): kanashibari.txt, the ring, the
-# slide, the frontal parry, Ki per kill, why it closes, the Shura look, the sign and the spell row.
+# slide, the frontal parry, Ki per kill, why it closes, the Shura look, the sign and the spell row;
+# who it takes (kana_targets) and the realm's look (src/render/RealmMath.h): its fade, the bodies'
+# capsules, the crows, leaves and smoke, the projection and the made frame's hold.
 #   build\bin\kanashibari_selftest.exe
 tsv_selftest(kanashibari_selftest)
+
+# The jutsu's synthesized sounds (src/game/JutsuSynth.h): lengths, peaks, silent ends, the ticks'
+# rising pitch, the drone's seamless loop, the pan and the WAV. `--write-wavs <dir>` writes each
+# (docs/jutsu-sounds/).
+#   build\bin\jutsu_synth_selftest.exe
+tsv_selftest(jutsu_synth_selftest)
 
 # The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
 # up to today's, tuned values kept with today's new words added, the player's own and .off left.

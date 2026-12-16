@@ -520,16 +520,40 @@ selftested on the shipped table).
 | | |
 |---|---|
 | Cost | A toggle: nothing is spent to open it (the gate asks for one kill's Ki); the sign again closes it |
-| The pull | Every living enemy within 15 m (the nearest 8) slides over 1 s to a ring 3 m round the spot of the cast, each keeping its side, spread at least 40° apart, facing the middle (the game's own warp, `PlaceJinGame.h` PlaceNow, the one Genjutsu's swap uses) |
+| The pull | (2026-12-16) Every enemy in the fight with the onryō within 40 m, seen or not (archers of the fight too; the unaware are left), up to 16, nearest first (`kana_targets near`: every living enemy within `reach`, 15 m), slides over 1 s to a ring 3 m round the spot of the cast, each keeping its side, spread at least 40° apart, facing the middle (the game's own warp, `PlaceJinGame.h` PlaceNow, the one Genjutsu's swap uses) |
 | Bound | Each plays the game's own Blocked reaction (the parry pose); 0.35 s later the mod takes his whole pose and writes it back every pose job (a statue), and pins him to his spot every camera update. His hits on the onryō do nothing (the damage step's harm guard, `JinBuffsGame.h` SetHarmGuard). The game's head turn comes after the mod's write, so his head and eyes should still follow (to check) |
 | The parry | A blade from within 80° of a bound enemy's front is parried: sparks and recoil, no damage, never cut through (Mushin's guard cut and `no_guard_cut.txt` do not apply), no wear. Circle behind to kill |
 | Ki per kill | Each bound enemy killed costs 1 Ki (`ki.txt` `cost kanashibari`). When Ki reaches 0 the realm closes (5 kills from a full bar, more with the kills' own Ki), and the living are let go with the game's Stun reaction |
 | Ibuki | Fills Ki inside the realm: it stays open longer |
 | It closes | The sign again, Ki at 0, every bound enemy dead or gone, the onryō down, a cutscene, a menu, a load, or the onryō 30 m from the middle |
 | The look | The blended environment (as `legends_world.txt`'s red, after Genjutsu's black sky): a dark red sky and sun, red haze thickened (the wall of fog), colours drained, weather particles ash grey. In over 1 s, out over 1.5 s, at once for a cutscene, a menu or a load |
+| The realm (2026-12-16) | Over that, in each eye after frame generation (`render/RealmMath.h`, `render/Realm.cpp`, `shaders/realm.hlsl`): the whole world goes to black ink (92%, darker where it bleeds in at the edges) and only the bound enemies stay, pushed to glowing red (each marked by capsules round his joints, cut to his own pixels by the game's depth); the onryō's own hands and blade are dimmed, not inked; red crows circle 5 to 15 m out, red leaves fall through the ring, red smoke drifts at the bound's feet and the edges. In over 200 ms, out over 400 ms (the crows scatter), at once for a load; a killed enemy's red fades over 0.7 s. Held over made frames as the other overlays; also in the window for recordings (`window_sparks.txt`) |
 
-`kanashibari.txt` (shipped empty, the defaults): `reach <m>`, `ring <m>`, `pull <s>`, `most <n>`,
-`leave <m>`, `pose <s>`, `freeze no`, `parry no`, `sky none`, `sky strength <0..1>`, `off`.
+`kanashibari.txt` (shipped empty, the defaults): `reach <m>`, `ring <m>`, `pull <s>`, `most <n>` (16),
+`leave <m>`, `pose <s>`, `freeze no`, `parry no`, `sky none`, `sky strength <0..1>`, `off`; and (2026-12-16)
+`kana_targets engaged|near`, `kana_radius <m>` (40), `kana_realm on|off`, `kana_realm_dark <0.5..1>` (0.92),
+`kana_enemy_red <r> <g> <b>` (1 0.08 0.05), `kana_crows <n>` (24), `kana_leaves <n>` (48), `kana_smoke on|off`.
+
+The crows, leaves and smoke are the mod's own sprites, not the game's effects: the probe for the
+game's own effect ids (a crow flock, falling leaves, a smoke column) has not run yet. When it has,
+they can be spawned and tinted by the realm's pass instead (`RealmMath.h` Kind is the hook; a low
+drone for the realm's sound is the next hook, not made).
+
+**The jutsu's sounds (2026-12-16).** The owner: "Synthesize a jutsu noise so there is audio feedback for
+the player." Every jutsu's signs now sound, synthesized at start from sines, noise, filters and envelopes
+(`game/JutsuSynth.h`; no recorded audio, nothing of another game's or mod's) and played through XAudio2
+inside the game's process (`game/JutsuSound.cpp`), so the game-only recording has them:
+- each sign made: a crystal chime (a struck glass's partials, 1, 2.76, 5.40 and 8.93 times the note, the
+  high ones dying first, each with a softer twin beating against it; rings out over about 0.8 s), E6, G#6
+  and C7 for signs 1, 2 and 3 (a major third up each, the last in the cast bell's key), panned lightly
+  toward the hand that made it (the owner, 11:35: "more of a crystal chime"; it was a woodblock);
+- the cast: a breath's whoosh, a low taiko thump and a shimmering bell tail (1 s);
+- a broken or wrong chain (the fizzle): a dull, muted click;
+- Kanashibari's realm: a sub-bass drone (55 Hz beating against 55.75 Hz) that swells in with the realm
+  and fades with it.
+Nothing starts while the game is paused, in a menu or a cutscene (the drone goes quiet). The game's own
+volume is not read (no field known): `hand_signs.txt` `jutsu_volume <0..1>` (0.6), `jutsu_sounds off`.
+Hear them without the headset: `docs/jutsu-sounds/` (written by `jutsu_synth_selftest --write-wavs`).
 
 **Fixes of 2026-12-15 (before its first headset test).**
 - *It could not be cast on a tuned install.* `hand_signs.txt` was migrated to the new table only when it

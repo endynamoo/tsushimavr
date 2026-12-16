@@ -16,7 +16,8 @@
 // How it plays:
 // - A toggle: nothing is spent to open it (the jutsu gate asks for one kill's Ki: Jutsu.h); the
 //   sign again closes it.
-// - The pull: every living enemy within `reach` (15 m) of the onryō, the nearest `most` (8),
+// - The pull (2026-12-16): every enemy in the fight with the onryō within kana_radius (40 m), the
+//   nearest `most` (16) (kana_targets near: every living enemy within `reach`, 15 m),
 //   slides over `pull` (1 s) to a ring `ring` (3 m) round the spot where the sign was made, each
 //   keeping its side (PlanRing spreads them out), facing the middle.
 // - Bound: each plays the game's own Blocked reaction (the parry pose), and `pose` ms (350) later
@@ -38,16 +39,31 @@
 //   legends_world's red is, after it and after Genjutsu's black sky).
 //
 // kanashibari.txt (shipped empty: the defaults; no file: the jutsu does nothing):
-//   reach <m>            3 to 40 (15): how far the pull reaches
+//   reach <m>            3 to 40 (15): how far the pull reaches with kana_targets near
 //   ring <m>             1.5 to 10 (3): the ring's radius
 //   pull <s>             0 to 5 (1): the slide's time
-//   most <n>             1 to 12 (8): enemies bound at most
+//   most <n>             1 to 16 (16): enemies bound at most
 //   leave <m>            5 to 100 (30): the realm closes this far from its middle
 //   pose <s>             0 to 2 (0.35): the parry pose is taken this long after the bind
 //   freeze no            no statue: pinned and harmless, but the game animates them
 //   parry no             no frontal parry
 //   sky none             no red sky; sky strength <0..1> (1)
 //   off                  the jutsu does nothing (its sign fizzles with a refusal)
+//
+// Who it takes and the realm's look (the owner, 2026-12-16, headset: "the range should encompass
+// ALL enemies attacking you, to balance the risk and reward, and the entire world should go BLACK
+// except the enemies stay RED"; then red crows, red leaves and red smoke):
+//   kana_targets engaged|near   engaged (the default): every enemy in the fight with the onryō
+//                        (the census: the wave directors' members, the ring of incoming attacks,
+//                        the target and partner; archers of a wave too) within kana_radius, seen
+//                        or not; the unaware are left. near: every living enemy within `reach`.
+//   kana_radius <m>      5 to 60 (40): how far `engaged` reaches
+//   kana_realm on|off    the realm's look: the world in black ink, the bound in red (render/RealmMath.h)
+//   kana_realm_dark <0.5..1>   how black the world goes (0.92)
+//   kana_enemy_red <r> <g> <b> the bound enemies' red, 0..1 each (1 0.08 0.05)
+//   kana_crows <n>       0 to 32 (24): red crows circling 5 to 15 m out
+//   kana_leaves <n>      0 to 64 (48): red leaves falling round the ring
+//   kana_smoke on|off    red smoke at the bound enemies' feet and the realm's edges
 //
 // Pure: no game or Windows code (tests/kanashibari_selftest.cpp).
 
@@ -64,7 +80,7 @@ namespace tsv::kanashibari {
 
 inline constexpr const char* kName = "kanashibari";
 inline constexpr float kPi = 3.14159265f;
-inline constexpr int kMostBound = 12;
+inline constexpr int kMostBound = 16;  // realm::kMostBodies
 inline constexpr float kParryHalfDeg = 80.0f;  // a blade within this of his front is parried
 inline constexpr float kMinGapDeg = 40.0f;     // the ring's spacing, when there is room
 inline constexpr float kSlack = 1e-3f;
@@ -78,7 +94,7 @@ struct Settings {
     float reachCm = 1500.0f;
     float ringCm = 300.0f;
     uint32_t pullMs = 1000;
-    int most = 8;
+    int most = kMostBound;    // all of them (2026-12-16: was 8)
     float leaveCm = 3000.0f;
     uint32_t poseMs = 350;
     bool freeze = true;
@@ -87,6 +103,14 @@ struct Settings {
     float skyStrength = 1.0f;
     uint32_t easeMs = 1000;   // the red in
     uint32_t backMs = 1500;   // and out
+    bool engaged = true;      // kana_targets: engaged (true) or near
+    float radiusCm = 4000.0f; // kana_radius: engaged's reach
+    bool realm = true;        // kana_realm
+    float realmDark = 0.92f;  // kana_realm_dark
+    float enemyRed[3] = {1.0f, 0.08f, 0.05f};  // kana_enemy_red
+    int crows = 24;           // kana_crows
+    int leaves = 48;          // kana_leaves
+    bool smoke = true;        // kana_smoke
     int badLines = 0;
     std::string firstBad;
 };
@@ -160,10 +184,99 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w.size() == 3 && w[0] == "sky" && w[1] == "strength" && Number(w[2], 0.0f, 1.0f, &v)) {
             s.skyStrength = v;
             ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_targets" && (w[1] == "engaged" || w[1] == "near")) {
+            s.engaged = w[1] == "engaged";
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_radius" && Number(w[1], 5.0f, 60.0f, &v)) {
+            s.radiusCm = v * 100.0f;
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_realm" && (w[1] == "on" || w[1] == "off")) {
+            s.realm = w[1] == "on";
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_realm_dark" && Number(w[1], 0.5f, 1.0f, &v)) {
+            s.realmDark = v;
+            ok = true;
+        } else if (w.size() == 4 && w[0] == "kana_enemy_red") {
+            float rgb[3];
+            ok = Number(w[1], 0.0f, 1.0f, &rgb[0]) && Number(w[2], 0.0f, 1.0f, &rgb[1]) &&
+                 Number(w[3], 0.0f, 1.0f, &rgb[2]);
+            if (ok) std::copy(rgb, rgb + 3, s.enemyRed);
+        } else if (w.size() == 2 && w[0] == "kana_crows" && Number(w[1], 0.0f, 32.0f, &v) && v == std::floor(v)) {
+            s.crows = static_cast<int>(v);
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_leaves" && Number(w[1], 0.0f, 64.0f, &v) && v == std::floor(v)) {
+            s.leaves = static_cast<int>(v);
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_smoke" && (w[1] == "on" || w[1] == "off")) {
+            s.smoke = w[1] == "on";
+            ok = true;
         }
         if (!ok && s.badLines++ == 0) s.firstBad = line;
     }
     return s;
+}
+
+// --- Who it takes (2026-12-16) -----------------------------------------------------------------
+//
+// The candidates are the world's list of hostile people round the onryō (debugtools AllFoesNear:
+// the census's first, `aware`: in the fight with the onryō; then the others the game has in its
+// world). Nearest first, each is taken or left for one reason, logged.
+
+enum class Skip : uint8_t { Taken, NotRead, Down, TooFar, NotEngaged, OverCap, Count };
+
+inline const char* SkipName(Skip s) {
+    switch (s) {
+        case Skip::Taken: return "taken";
+        case Skip::NotRead: return "not read (gone)";
+        case Skip::Down: return "down or dead";
+        case Skip::TooFar: return "too far";
+        case Skip::NotEngaged: return "not in the fight (unaware)";
+        case Skip::OverCap: return "over the cap (most)";
+        default: return "?";
+    }
+}
+
+struct Candidate {
+    uintptr_t who = 0;
+    float flatCm = 0.0f;  // from the onryō on the flat
+    bool aware = false;   // in the fight (the census)
+    bool alive = false;
+    bool read = false;
+};
+
+// The reach for `s`: kana_radius when engaged, `reach` when near.
+inline float TargetReachCm(const Settings& s) { return s.engaged ? s.radiusCm : s.reachCm; }
+
+// Each candidate's fate into `why` (n of them), and the taken ones' indices into `taken`, nearest
+// first; how many were taken (at most `most`).
+inline int SelectTargets(const Candidate* c, int n, bool engaged, float reachCm, int most, Skip* why, int* taken) {
+    if (n <= 0) return 0;
+    std::vector<int> order(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) order[static_cast<size_t>(i)] = i;
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+        const float da = std::isfinite(c[a].flatCm) ? c[a].flatCm : 1.0e9f;
+        const float db = std::isfinite(c[b].flatCm) ? c[b].flatCm : 1.0e9f;
+        return da < db;
+    });
+    int count = 0;
+    for (const int i : order) {
+        const Candidate& k = c[i];
+        Skip s = Skip::Taken;
+        if (!k.who || !k.read) {
+            s = Skip::NotRead;
+        } else if (!k.alive) {
+            s = Skip::Down;
+        } else if (!(k.flatCm <= reachCm)) {
+            s = Skip::TooFar;
+        } else if (engaged && !k.aware) {
+            s = Skip::NotEngaged;
+        } else if (count >= most) {
+            s = Skip::OverCap;
+        }
+        why[i] = s;
+        if (s == Skip::Taken) taken[count++] = i;
+    }
+    return count;
 }
 
 // --- The ring ---------------------------------------------------------------------------------

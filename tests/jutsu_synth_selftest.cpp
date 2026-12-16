@@ -1,0 +1,208 @@
+// Offline checks for the jutsu's synthesized sounds (src/game/JutsuSynth.h): each one's length,
+// its peak under the limit (no clipping), its silent end, the ticks' rising pitch, the cast's thump
+// and bell tail, the drone's seamless loop, the pan, the drone's ease and the WAV.
+//
+//   build\bin\jutsu_synth_selftest.exe [--write-wavs <dir>]   (writes <dir>\jutsu_<name>.wav)
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "game/HandSigns.h"
+#include "game/JutsuSynth.h"
+
+namespace js = tsv::jutsusynth;
+
+namespace {
+
+int g_checks = 0;
+int g_failures = 0;
+
+void Check(const char* name, bool ok) {
+    ++g_checks;
+    if (!ok) {
+        ++g_failures;
+        std::printf("FAIL %s\n", name);
+    }
+}
+
+bool Near(double a, double b, double within) { return std::fabs(a - b) <= within; }
+
+// The strongest frequency of `b` over [from, to) s among `hz` (a plain DFT bin each).
+double Energy(const std::vector<float>& b, double from, double to, double hz) {
+    double re = 0.0, im = 0.0;
+    const size_t a = static_cast<size_t>(from * js::kRate), e = static_cast<size_t>(to * js::kRate);
+    for (size_t i = a; i < e && i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / js::kRate;
+        re += b[i] * std::cos(js::kTwoPi * hz * t);
+        im += b[i] * std::sin(js::kTwoPi * hz * t);
+    }
+    return std::sqrt(re * re + im * im) / static_cast<double>(e > a ? e - a : 1);
+}
+
+double Rms(const std::vector<float>& b, double from, double to) {
+    double sum = 0.0;
+    size_t n = 0;
+    for (size_t i = static_cast<size_t>(from * js::kRate); i < static_cast<size_t>(to * js::kRate) && i < b.size(); ++i) {
+        sum += static_cast<double>(b[i]) * b[i];
+        ++n;
+    }
+    return n ? std::sqrt(sum / static_cast<double>(n)) : 0.0;
+}
+
+void TestEach() {
+    const float lengths[js::kSounds] = {js::kTickS, js::kTickS, js::kTickS, js::kCastS, js::kFizzleS, js::kDroneS};
+    for (int s = 0; s < js::kSounds; ++s) {
+        const js::Sound sound = static_cast<js::Sound>(s);
+        const std::vector<float> b = js::Render(sound);
+        char label[96];
+        std::snprintf(label, sizeof(label), "%s: its length", js::Name(sound));
+        Check(label, static_cast<int>(b.size()) == js::Samples(lengths[s]));
+        const float peak = js::Peak(b);
+        std::snprintf(label, sizeof(label), "%s: heard, never clipping (peak %.2f)", js::Name(sound), peak);
+        Check(label, peak > 0.2f && peak <= js::kMostPeak);
+        bool finite = true;
+        for (float v : b) finite = finite && std::isfinite(v);
+        std::snprintf(label, sizeof(label), "%s: finite", js::Name(sound));
+        Check(label, finite);
+        if (sound != js::Sound::Drone) {
+            std::snprintf(label, sizeof(label), "%s: ends in silence", js::Name(sound));
+            Check(label, std::fabs(b.back()) < 1e-4f && std::fabs(b.front()) < 0.05f);
+        }
+        std::snprintf(label, sizeof(label), "%s: the same each time", js::Name(sound));
+        Check(label, js::Render(sound) == b);
+    }
+    Check("rate: 48 kHz", js::kRate == 48000);
+}
+
+void TestTicks() {
+    Check("chimes: rising, a third a sign, high (1.2 to 2.5 kHz)",
+          js::TickHz(1) < js::TickHz(2) && js::TickHz(2) < js::TickHz(3) && js::TickHz(1) >= 1200.0f &&
+              js::TickHz(3) <= 2500.0f && Near(js::TickHz(1), 1318.51, 0.01) &&
+                                               Near(js::TickHz(2) / js::TickHz(1), std::pow(2.0, 4.0 / 12.0), 1e-4));
+    Check("chimes: the sound of each sign", js::TickFor(1) == js::Sound::Tick1 && js::TickFor(2) == js::Sound::Tick2 &&
+                                               js::TickFor(3) == js::Sound::Tick3 && js::TickFor(5) == js::Sound::Tick3 &&
+                                               js::TickFor(0) == js::Sound::Tick1);
+    // Each tick's strongest pitch is its own.
+    for (int n = 1; n <= 3; ++n) {
+        const std::vector<float> b = js::Tick(n);
+        const double own = Energy(b, 0.0, 0.06, js::TickHz(n));
+        const double other = Energy(b, 0.0, 0.06, js::TickHz(n == 3 ? 1 : n + 1));
+        char label[64];
+        std::snprintf(label, sizeof(label), "chimes: sign %d sounds at its pitch", n);
+        Check(label, own > 3.0 * other);
+    }
+    // It rings out over about 0.8 s, the higher partials dying first.
+    const std::vector<float> t = js::Tick(1);
+    Check("chimes: struck at once", Rms(t, 0.0, 0.005) > 0.05);
+    Check("chimes: still ringing at 0.3 s", Rms(t, 0.3, 0.4) > 0.08 * Rms(t, 0.0, 0.1));
+    Check("chimes: gone by 0.9 s", Rms(t, 0.8, 0.9) < 0.05 * Rms(t, 0.0, 0.1));
+    const double f = js::TickHz(1);
+    const double highEarly = Energy(t, 0.0, 0.05, f * 5.40) / Energy(t, 0.0, 0.05, f);
+    const double highLate = Energy(t, 0.2, 0.3, f * 5.40) / Energy(t, 0.2, 0.3, f);
+    std::printf("  chime: the 5.40 partial against the fundamental %.3f early, %.3f at 0.2 s\n", highEarly, highLate);
+    Check("chimes: the high partials die first", highLate < 0.5 * highEarly);
+    Check("chimes: its partials (2.76 and 5.40 times)", Energy(t, 0.0, 0.05, f * 2.76) > 0.02 &&
+                                                            Energy(t, 0.0, 0.05, f * 5.40) > 0.01);
+}
+
+void TestCast() {
+    const std::vector<float> b = js::Cast();
+    std::printf("  cast: loudness by 0.1 s:");
+    for (double t = 0.0; t < 0.99; t += 0.1) std::printf(" %.3f", Rms(b, t, t + 0.1));
+    std::printf("\n");
+    // The thump: low (50 to 120 Hz) just after 0.1 s; the bell's tail at 523 Hz long after.
+    Check("cast: the thump", Energy(b, 0.17, 0.37, 60.0) > Energy(b, 0.0, 0.16, 60.0) * 3.0);
+    Check("cast: the bell's tail rings on", Energy(b, 0.5, 0.9, 523.25) > 0.004);
+    Check("cast: the whoosh before the thump", Rms(b, 0.08, 0.16) > 0.03);
+    Check("cast: about a second", Near(b.size() / static_cast<double>(js::kRate), 1.0, 0.01));
+    Check("cast: dies away", Rms(b, 0.9, 1.0) < 0.5 * Rms(b, 0.17, 0.37));
+}
+
+void TestFizzleAndDrone() {
+    const std::vector<float> f = js::Fizzle();
+    Check("fizzle: dull (little over 2 kHz)", Energy(f, 0.0, 0.05, 3000.0) < Energy(f, 0.0, 0.05, 170.0));
+    Check("fizzle: softer than the cast", js::Peak(f) < js::Peak(js::Cast()));
+    const std::vector<float> d = js::Drone();
+    // Seamless: the sample after the last is the first again.
+    const double next = js::DroneAt(js::kDroneS) * js::kDroneScale;
+    Check("drone: loops without a click", Near(next, d.front(), 1e-3) &&
+                                              std::fabs(d.back() - d.front()) < 0.02f);
+    Check("drone: whole cycles in its loop", [] {
+        for (double hz : js::kDroneHz) {
+            const double cycles = hz * js::kDroneS;
+            if (!Near(cycles, std::round(cycles), 1e-6)) return false;
+        }
+        return true;
+    }());
+    Check("drone: the sub-bass hum", Energy(d, 0.0, 4.0, 55.0) > 0.07 && Energy(d, 0.0, 4.0, 55.75) > 0.07);
+    // It beats slowly: louder and softer over the 4 s.
+    double most = 0.0, least = 1.0;
+    for (double t = 0.0; t + 0.2 <= js::kDroneS; t += 0.2) {
+        const double r = Rms(d, t, t + 0.2);
+        most = std::fmax(most, r);
+        least = std::fmin(least, r);
+    }
+    Check("drone: beats slowly", most > 2.0 * least);
+}
+
+void TestPanEaseWav() {
+    float l = 0, r = 0;
+    js::PanGains(0.0f, &l, &r);
+    Check("pan: the middle even", Near(l, r, 1e-5) && Near(l * l + r * r, 1.0, 1e-5));
+    js::PanGains(js::PanFor(0), &l, &r);
+    Check("pan: toward the left hand, lightly", l > r && r > 0.6f * l);
+    js::PanGains(js::PanFor(1), &l, &r);
+    Check("pan: toward the right hand", r > l && Near(l * l + r * r, 1.0, 1e-5));
+    Check("pan: both hands the middle", js::PanFor(2) == 0.0f);
+    float level = 0.0f;
+    for (int i = 0; i < 30; ++i) level = js::Slew(level, 1.0f, 0.016f, 0.6f, 0.8f);
+    Check("drone ease: in over 0.6 s", level > 0.75f && level < 0.85f);
+    for (int i = 0; i < 100; ++i) level = js::Slew(level, 0.0f, 0.016f, 0.6f, 0.8f);
+    Check("drone ease: out to nothing", level == 0.0f);
+    const std::vector<float> b = js::Tick(1);
+    const std::string w = js::Wav(b);
+    Check("wav: header and size", w.size() == 44 + b.size() * 2 && w.compare(0, 4, "RIFF") == 0 &&
+                                      w.compare(8, 8, "WAVEfmt ") == 0 && w.compare(36, 4, "data") == 0);
+}
+
+void TestWords() {
+    namespace hs = tsv::handsigns;
+    const hs::Config d = hs::Parse(true, "spell kanashibari L+90R-90 out in\n");
+    Check("words: sounds on at 0.6 by default", d.sounds && Near(d.volume, 0.6, 1e-6) && d.badLines == 0);
+    const hs::Config s = hs::Parse(true, "jutsu_sounds off\njutsu_volume 0.3\nspell kanashibari L+90R-90 out in\n");
+    Check("words: jutsu_sounds and jutsu_volume", !s.sounds && Near(s.volume, 0.3, 1e-6) && s.badLines == 0);
+    const hs::Config bad = hs::Parse(true, "jutsu_sounds loud\njutsu_volume 2\n");
+    Check("words: bad ones kept out", bad.badLines == 2 && bad.sounds && Near(bad.volume, 0.6, 1e-6));
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    TestEach();
+    TestTicks();
+    TestCast();
+    TestFizzleAndDrone();
+    TestPanEaseWav();
+    TestWords();
+    if (argc == 3 && std::strcmp(argv[1], "--write-wavs") == 0) {
+        for (int s = 0; s < js::kSounds; ++s) {
+            const js::Sound sound = static_cast<js::Sound>(s);
+            const std::string path = std::string(argv[2]) + "/jutsu_" + js::Name(sound) + ".wav";
+            const std::string wav = js::Wav(js::Render(sound));
+            FILE* f = nullptr;
+            if (fopen_s(&f, path.c_str(), "wb") == 0 && f) {
+                std::fwrite(wav.data(), 1, wav.size(), f);
+                std::fclose(f);
+                std::printf("wrote %s\n", path.c_str());
+            } else {
+                std::printf("FAIL could not write %s\n", path.c_str());
+                ++g_failures;
+            }
+        }
+    }
+    std::printf("jutsu_synth_selftest: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}
