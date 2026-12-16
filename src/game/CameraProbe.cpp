@@ -22998,6 +22998,17 @@ void OnSetPose(SafetyHookContext& ctx) {
         image.menu = image.view == feature::View::Menu;
         image.cutscene = image.view == feature::View::Scripted;
         image.nowMs = GetTickCount64();
+        // The main view's pawn when it is the hero (as ReadHero checks it). Until 2026-12-16 this
+        // was never filled, so every row that needs Jin here saw 0: the samurai creator never put
+        // its look on him and appearance.txt's probe never ran (no "creator: the look on the hero"
+        // or "appearance: probe:" line in any log of 12-14 to 12-16).
+        {
+            uintptr_t pawn = 0, vtable = 0;
+            if (ReadPointer(view + kViewPawn, &pawn) && pawn && ReadPointer(pawn, &vtable) &&
+                vtable == g_mainImageBase + kHeroVtable) {
+                image.jin = pawn;
+            }
+        }
         feature::Table().Image(image);
     }
     g_lastView.store(view, std::memory_order_relaxed);

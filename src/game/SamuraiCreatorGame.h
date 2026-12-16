@@ -13,14 +13,21 @@ class Feature;
 // name hash, byte-checked) whenever the game's own refresh changed them, and forces the class
 // sounds on the game's `hero_outfit` switch (gamesound::ForceSwitch). The camera hook asks
 // PreviewView each image of play in VR: while the page is shown the view stands out of the body.
+// The VR menu's pause would stop the game's camera (and with it the preview and the look's
+// groups, both on the camera hook's images), so the page asks the menu for a near stop instead
+// (ingamemenu::KeepPlayView, creator.txt preview_time; stepped up to 0.1 once if the camera still
+// does not pose).
 namespace tsv::creator {
 
 // The camera hook (CameraProbe.cpp), each image of play through the VR view, last thing before
 // the pose goes to the game: while the creator's page is shown in the in-game VR menu (and
 // creator.txt's preview is on), moves `pose` (the view as it will be drawn, one eye or the
-// middle) out of the body: `distance` in front of `jin`'s root, turned to look at him (Latch).
-// `centre`: the composed middle view (the latch's), `root`: his root (cm), `front`: the way he
-// faces (radians). True when it moved the pose. Every other case (the page closed, the menu
+// middle) out of the body: `distance` from `jin`'s root, creator.txt's `orbit` round from the
+// way the body faces (a 3/4 view), turned to look at it (Latch); a sideways push of a stick
+// (ingamemenu::Stick) walks it round by 45 degrees. Each step out, round and back has the quick
+// fade (xr::NoteViewSnap), and his head is drawn at once (headwear::LeaveFirstPerson).
+// `centre`: the composed middle view (the latch's), `root`: the root (cm), `front`: the way the
+// body faces (radians). True when it moved the pose. Every other case (the page closed, the menu
 // closed, Jin not known) leaves the pose alone and ends the preview at once.
 bool PreviewView(uintptr_t jin, const float root[3], float front, const float centre[16], float pose[16],
                  uint64_t now);

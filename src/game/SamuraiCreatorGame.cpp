@@ -15,11 +15,14 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
+#include "game/CutsceneSkipGame.h"
 #include "game/EquipmentGame.h"
 #include "game/GameSound.h"
 #include "game/Gear.h"
+#include "game/HeadwearGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/SamuraiCreator.h"
+#include "xr/HeadTracking.h"
 
 namespace tsv::creator {
 namespace {
@@ -42,7 +45,14 @@ bool g_savePending = false;  // g_mu
 std::string g_saveText, g_saveWhy;  // g_mu
 // creator.txt's preview, for the camera hook without g_mu.
 std::atomic<bool> g_previewEnabled{false};
-std::atomic<float> g_previewDistance{220.0f}, g_previewSide{40.0f};
+std::atomic<float> g_previewDistance{220.0f}, g_previewSide{40.0f}, g_previewOrbit{35.0f};
+// The VR menu's near stop (PreviewTime): stepped up to Mushin's 0.1 once, if the game's camera
+// did not pose at the near stop (the control thread's).
+bool g_timeStepped = false;
+float g_keepAsked = -1.0f;        // the last KeepPlayView asked (the control thread's)
+uint64_t g_pageShownSince = 0;    // the control thread's: the page seen shown since (0: not)
+std::atomic<uint64_t> g_cameraCall{0};  // PreviewView's last call (the camera posed in VR play)
+std::atomic<bool> g_flickReset{false};  // the page opened: a stick already pushed is not a step
 uint32_t g_reads = 0, g_writes = 0;  // the slot feed's counts handled
 bool g_feedSeen = false;
 
@@ -180,6 +190,9 @@ ingamemenu::PageContent Content() {
     if (ingamemenu::CurrentAsk() == ingamemenu::Ask::Open) {
         Log("%s: page opened (%s)%s", kName, Describe(g_saved.current).c_str(),
             g_config.preview ? "; the view steps out of the body while it is shown" : "; preview off (creator.txt)");
+        // The quick fade of the steps out and back (Comfort.h SnapFade): its pipeline made now.
+        if (g_config.preview) xr::WantViewSnapFade();
+        g_flickReset.store(true, std::memory_order_relaxed);
     }
     return Page(g_saved.current, g_config, s);
 }
@@ -216,6 +229,8 @@ constexpr uint8_t kRemoveCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8
 // bit u16 at +0xC in the removed bits [pawn+0x4F0]; another model at [pawn+0x580] (not touched).
 constexpr uintptr_t kDefAt = 0x28, kGroups = 0x90, kGroupCount = 0x98, kGroupSize = 0x40, kOtherModel = 0x580,
                     kRemovedBits = 0x4F0, kGroupBit = 0xC;
+// The model's rig (AppearanceGame.cpp kSkeletonAt): [def+0x190] -> [+0x18], its joint count +0x18.
+constexpr uintptr_t kSkeletonAt = 0x190;
 constexpr int32_t kMostGroups = 8192;
 
 // No C++ objects in the SEH functions.
@@ -396,9 +411,15 @@ void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
     g_shown.store(shown);
     g_hidden.store(hidden);
     g_missing.store(missing);
-    Log("%s: the look on the hero %llX: %d group(s) to show, %d to hide, %d of the plan not on this model%s%s", kName,
-        static_cast<unsigned long long>(pawn), shown, hidden, missing, missed.empty() ? "" : "; shown ones missing: ",
-        missed.c_str());
+    // The look changes only the model's groups: its rig, which the VR body (IK, legs, head hide)
+    // works on, is the same. Said with each new look, so a headset test can see it.
+    const uintptr_t skeleton = Get<uintptr_t>(def + kSkeletonAt, 0);
+    const uintptr_t rig = skeleton ? Get<uintptr_t>(skeleton + 0x18, 0) : 0;
+    const int joints = rig ? Get<int32_t>(rig + 0x18, -1) : -1;
+    Log("%s: the look on the hero %llX: %d group(s) to show, %d to hide, %d of the plan not on this model%s%s; his rig "
+        "%d joints (%s)",
+        kName, static_cast<unsigned long long>(pawn), shown, hidden, missing, missed.empty() ? "" : "; shown ones missing: ",
+        missed.c_str(), joints, RigVerdict(joints));
 }
 
 void ApplySound() {
@@ -459,14 +480,53 @@ uintptr_t g_previewJin = 0;
 uint64_t g_previewLast = 0;   // the last image it moved
 bool g_previewHeld = false;
 uint64_t g_previewSince = 0;
+float g_orbit = 35.0f;        // the camera hook's: where the view stands round the body now
+Flick g_flick;                // the camera hook's: the sideways push that walks it round
+int g_steps = 0;              // walks round this preview (the log)
 
 void EndPreview(const char* why, uint64_t now) {
     if (!g_previewHeld) return;
     g_previewHeld = false;
     g_previewOn.store(false);
     g_previewTick.store(0);
-    Log("%s: preview ENDED after %.1f s (%s): the view is back in the body", kName,
-        static_cast<double>(now - g_previewSince) / 1000.0, why);
+    xr::NoteViewSnap();  // the quick fade hides the step back into the body
+    Log("%s: preview ENDED after %.1f s (%s): the view is back in the body (the quick fade), the head hidden "
+        "again through the eyes; walked round %d time(s)",
+        kName, static_cast<double>(now - g_previewSince) / 1000.0, why, g_steps);
+}
+
+// The control thread (ReadSwitch, every half second): the VR menu's near stop for the page, and
+// its one step up when the game's camera did not pose at it.
+void KeepTime(uint64_t now) {
+    Config c;
+    {
+        std::lock_guard lock(g_mu);
+        c = g_config;
+    }
+    const bool shown = ingamemenu::PageShown(kPageName);
+    if (!shown) {
+        g_pageShownSince = 0;
+    } else if (!g_pageShownSince) {
+        g_pageShownSince = now;
+    }
+    float keep = PreviewTime(c, g_timeStepped);
+    // Only while the slot already holds the near stop asked (so the menu's pause is on and put)
+    // and no cutscene has the camera: then a camera that does not pose is waiting for more time.
+    const uint64_t call = g_cameraCall.load(std::memory_order_relaxed);
+    const uint64_t sinceCall = call && now >= call ? now - call : UINT64_MAX;
+    if (shown && keep > 0.0f && std::fabs(clockslot::FocusScale() - keep) < 1.0e-4f && !clockslot::CutsceneNow(now) &&
+        StepUp(c, g_timeStepped, now - g_pageShownSince, sinceCall)) {
+        g_timeStepped = true;
+        keep = PreviewTime(c, true);
+        Log("%s: the game did not pose its camera in %.1f s at the VR menu's x%.3f: x%.2f (Mushin's, known to keep "
+            "it posing) while the page is shown, from now on this start (creator.txt preview_time)",
+            kName, static_cast<double>(now - g_pageShownSince) / 1000.0, c.timeScale, keep);
+        g_pageShownSince = now;
+    }
+    if (keep != g_keepAsked) {
+        g_keepAsked = keep;
+        ingamemenu::KeepPlayView(kPageName, keep);
+    }
 }
 
 // creator.txt (the control thread): the config, the page, the save, the slots, the sound hook.
@@ -482,12 +542,13 @@ void ReadSwitch(const std::wstring& dir) {
             g_read = true;
             g_configText = key;
             g_config = ParseConfig(text, present);
-            Log("%s: creator.txt %s: %s; preview %s (%.0f cm out, the body %.0f deg %s of the view); class "
-                "sounds %s; %zu mesh set(s) from the file%s",
+            Log("%s: creator.txt %s: %s; preview %s (%.0f cm out, %.0f deg round from the front, the body %.0f "
+                "deg %s of the view; the VR menu's pause x%.3f while the page is shown); class sounds %s; %zu mesh "
+                "set(s) from the file%s",
                 kName, present ? "read" : "not there (the defaults)", g_config.on ? "ON" : "off",
-                g_config.preview ? "on" : "off", g_config.distanceCm, std::fabs(g_config.sideDeg),
-                g_config.sideDeg >= 0.0f ? "left" : "right", g_config.sounds ? "on" : "off", g_config.sets.size(),
-                g_config.unknown ? "; some lines not understood" : "");
+                g_config.preview ? "on" : "off", g_config.distanceCm, g_config.orbitDeg, std::fabs(g_config.sideDeg),
+                g_config.sideDeg >= 0.0f ? "left" : "right", g_config.timeScale, g_config.sounds ? "on" : "off",
+                g_config.sets.size(), g_config.unknown ? "; some lines not understood" : "");
             LoadLocked();
             Replan();
         }
@@ -500,7 +561,9 @@ void ReadSwitch(const std::wstring& dir) {
         g_previewEnabled.store(g_config.on && g_config.preview);
         g_previewDistance.store(g_config.distanceCm);
         g_previewSide.store(g_config.sideDeg);
+        g_previewOrbit.store(g_config.orbitDeg);
     }
+    KeepTime(GetTickCount64());
     FlushSave();
     if (hook) {
         // Watch hero_outfit from now on (the hero's sound object is learned at the game's next
@@ -528,6 +591,7 @@ TableRowFeature g_tableRow;
 
 bool PreviewView(uintptr_t jin, const float root[3], float front, const float centre[16], float pose[16],
                  uint64_t now) {
+    g_cameraCall.store(now, std::memory_order_relaxed);
     const bool enabled = g_previewEnabled.load(std::memory_order_relaxed);
     const float distance = g_previewDistance.load(std::memory_order_relaxed);
     const float side = g_previewSide.load(std::memory_order_relaxed);
@@ -543,22 +607,42 @@ bool PreviewView(uintptr_t jin, const float root[3], float front, const float ce
         EndPreview("the hero is not known", now);
         return false;
     }
-    if (!g_previewHeld || jin != g_previewJin) {
+    if (g_flickReset.exchange(false, std::memory_order_relaxed)) g_flick.Reset();
+    float stickX = 0.0f, stickY = 0.0f;
+    const int step = ingamemenu::Stick(&stickX, &stickY) ? g_flick.Update(stickX, stickY) : 0;
+    const bool fresh = !g_previewHeld || jin != g_previewJin;
+    if (fresh || step != 0) {
+        const float orbit = fresh ? g_previewOrbit.load(std::memory_order_relaxed) : OrbitAfter(g_orbit, step);
         Preview p;
-        if (!Latch(centre, root, front, distance, side, &p)) {
+        if (!Latch(centre, root, front, distance, side, orbit, &p)) {
             EndPreview("the hero's place or facing could not be read", now);
             return false;
         }
+        // A walk round latches again from the head as it is now (`centre`, before the preview's
+        // move): the body is `side` left of where the player looks at that moment.
         g_preview = p;
-        g_previewJin = jin;
-        g_previewHeld = true;
-        g_previewSince = now;
-        g_previewOn.store(true);
-        Log("%s: preview ON: the view %.0f cm in front of the hero, the body %.0f deg %s of where you look "
-            "(turned %.0f deg); the head shown, nothing of the first-person body edits",
-            kName, distance, std::fabs(side), side >= 0.0f ? "left" : "right", g_preview.turn * 57.2957795f);
+        g_orbit = orbit;
+        xr::NoteViewSnap();  // the quick fade: dark before the new place reaches the headset
+        if (fresh) {
+            g_previewJin = jin;
+            g_previewHeld = true;
+            g_previewSince = now;
+            g_steps = 0;
+            g_previewOn.store(true);
+            Log("%s: preview ON (the quick fade): the view %.0f cm from the hero, %.0f deg round from the hero's "
+                "front (%s), at the eyes' own height, the body %.0f deg %s of where you look (turned %.0f deg); the head, "
+                "mask and helmet shown, nothing of the first-person body edits (the game's own pose); a stick "
+                "pushed sideways walks round %.0f deg",
+                kName, distance, std::fabs(orbit), orbit > 0.5f ? "its left" : orbit < -0.5f ? "its right" : "in front",
+                std::fabs(side), side >= 0.0f ? "left" : "right", g_preview.turn * 57.2957795f, kOrbitStepDeg);
+        } else {
+            ++g_steps;
+            Log("%s: preview: walked round to the %s (the quick fade): now %.0f deg round from the hero's front",
+                kName, step > 0 ? "right" : "left", orbit);
+        }
     }
     ApplyPreview(g_preview, pose);
+    headwear::LeaveFirstPerson();  // his head drawn in the view at once (not 150 ms later)
     g_previewLast = now;
     g_previewTick.store(now);
     return true;

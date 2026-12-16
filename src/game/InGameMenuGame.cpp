@@ -69,6 +69,13 @@ std::atomic<bool> g_menuScreen{false};
 std::atomic<uint64_t> g_shownPage{0};  // NameKey of the added page shown, 0 none (PageShown)
 std::atomic<uint64_t> g_shownPageTick{0};  // when the XR thread last said it (a stale one is none)
 constexpr uint64_t kShownPageFreshMs = 250;
+// KeepPlayView's pages (g_mutex): name and the near stop asked while it is shown.
+struct Keep {
+    std::string name;
+    float scale = 0.0f;
+};
+std::vector<Keep> g_keeps;
+std::atomic<float> g_stickX{0.0f}, g_stickY{0.0f};  // Stick: the last XR frame's, while shown
 PageAsk g_ask;              // OpenPage's (g_mutex)
 std::string g_askWhy;       // g_mutex
 uint64_t g_contentAt = 0;   // when the shown page's content was last asked (g_mutex)
@@ -288,6 +295,33 @@ void Close(const char* why) {
 }
 
 bool Shown() { return g_shown.load(std::memory_order_relaxed); }
+
+void KeepPlayView(const std::string& name, float timeScale) {
+    if (name.empty()) return;
+    std::lock_guard lock(g_mutex);
+    for (Keep& k : g_keeps) {
+        if (k.name != name) continue;
+        if (k.scale != timeScale) {
+            Log("vr menu (in game): page \"%s\" %s", name.c_str(),
+                timeScale > 0.0f ? "keeps the play view while shown (the pause a near stop, not 0)"
+                                 : "stops the game's time while shown, as the others");
+        }
+        k.scale = timeScale;
+        return;
+    }
+    g_keeps.push_back(Keep{name, timeScale});
+    if (timeScale > 0.0f) {
+        Log("vr menu (in game): page \"%s\" keeps the play view while shown (the pause x%.3f, not 0)",
+            name.c_str(), timeScale);
+    }
+}
+
+bool Stick(float* x, float* y) {
+    if (!g_shown.load(std::memory_order_relaxed)) return false;
+    if (x) *x = g_stickX.load(std::memory_order_relaxed);
+    if (y) *y = g_stickY.load(std::memory_order_relaxed);
+    return true;
+}
 
 bool PageShown(const std::string& name) {
     // The XR thread's word, if it still speaks: a stopped XR loop never leaves a page "shown".
@@ -563,6 +597,18 @@ XrOut XrUpdate(const XrIn& in) {
                               : 0,
                           std::memory_order_relaxed);
         g_shownPageTick.store(GetTickCount64(), std::memory_order_relaxed);
+        g_stickX.store(g_open ? in.stickX : 0.0f, std::memory_order_relaxed);
+        g_stickY.store(g_open ? in.stickY : 0.0f, std::memory_order_relaxed);
+        // KeepPlayView: the shown page's near stop while the pause is on (0 otherwise), each frame,
+        // so the slot follows a page change, a close and a camera that already stopped.
+        float keep = 0.0f;
+        if (g_open && g_paused && shownPage >= 0 && shownPage < static_cast<int>(g_openPages.size())) {
+            const std::string& name = g_openPages[static_cast<size_t>(shownPage)].name;
+            for (const Keep& k : g_keeps) {
+                if (k.name == name) keep = k.scale;
+            }
+        }
+        clockslot::WantMenuPauseScale(keep);  // logs each change ("focus: the VR menu's pause at x...")
     }
     return out;
 }

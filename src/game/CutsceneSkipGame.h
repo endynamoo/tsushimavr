@@ -91,6 +91,15 @@ void WantKage(float scale);
 // and Mushin's wants; off, theirs again. If the game's thread is quiet for a second, the 1 is
 // put back from here. Any thread.
 void WantMenuPause(bool on);
+// While the VR menu's pause is on: the scale the focus slot holds instead of 0, for a page that
+// keeps the play view (the samurai creator's preview, InGameMenuGame.h KeepPlayView). At 0 the
+// game stops posing its gameplay camera (its camera runs on the clock's +0x18 channel, slots up
+// to 9; the floating screen comes up after 30 images), so a page that looks at the world asks for
+// a near stop (0.01: a second of the game's time in 100 s) and the camera keeps posing. 0: the
+// full stop. The XR thread, each frame: while the game's thread has not looked at the slot for
+// kMenuQuietMs (its camera already stopped), the scale is put there from here; else the game's
+// thread puts it at its next image.
+void WantMenuPauseScale(float scale);
 // What the focus slot holds now (1: no focus). The game's time scale (+0x149EE00) is the least
 // of its slots under 1, so the game's own slow motion is a scale under this (Mushin.h
 // GameOwnScale, BlockHit).

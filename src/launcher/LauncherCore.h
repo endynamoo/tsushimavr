@@ -785,7 +785,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // "Make your samurai" (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
         // menu's page (hair, beard, class look, mask, helmet, class sounds), the view out of the
         // body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,
-        // preview on|off, preview_distance, preview_side, sounds on|off, set <row> <key> <meshes>.
+        // preview on|off, preview_distance, preview_side, preview_orbit, preview_time, sounds
+        // on|off, set <row> <key> <meshes>.
         // The mod ships it on; it never writes the game's save.
         L"creator.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
