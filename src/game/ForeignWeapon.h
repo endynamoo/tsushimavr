@@ -352,9 +352,9 @@ struct Foreign {
     bool blunt = false;
     bool shield = false;
     float radius = 0.0f;
-    // 2026-12-15, a shield's roll in the hand (RollShield): its grip pose in each hand (0 the
-    // left, 1 the right), turned round that hand's forearm; ForSide puts the holding hand's into
-    // the def. `rolled` false: the def's own pose in either hand.
+    // 2026-12-15/16, a shield's hold in the hand (HoldShield): its grip pose in each hand (0 the
+    // left, 1 the right), the solved hold with the live trims; ForSide puts the holding hand's
+    // into the def. `rolled` false: the def's own pose in either hand.
     bool rolled = false;
     float rollDeg[2] = {0.0f, 0.0f};
     float pitchDeg[2] = {0.0f, 0.0f};  // then tipped forward round the hand's left-right axis
@@ -523,25 +523,38 @@ inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
     return f;
 }
 
-// --- A shield's roll round the forearm (2026-12-15) --------------------------------------------
-// The owner (headset, 13:48): "Shields need to be rotated 90 degrees clockwise when gripped to
-// feel natural in either hand." The forearm in a hand's grip frame (Weapon.h Calibration: the
-// frame FrameFromHand holds every weapon in) is the hand's own long axis, from the wrist to the
-// fingers: the hand joint's -X for the right (hilt::HandJoint: X back along the fingers), +X for
-// the left (joint 513: X along the fingers). The shield's grip pose is turned `deg` round that
-// axis through the fingers' middle (where its origin, its handle, is): positive is CLOCKWISE as
-// the player sees it looking down that forearm from the elbow to the hand (the right-hand rule
-// with the axis pointing away). Each hand by its own forearm, so "clockwise" is the player's in
-// either hand. Its collision layer (CollisionLayer.h: the face across its X along its Z) and its
-// guard (ShieldGuard.h) are in its own frame, so they turn with what is drawn.
-inline constexpr float kShieldRoll = enemyweapons::kShieldRollDefault;  // enemy_weapons.txt shield_roll
+// --- A shield's hold in the hand (2026-12-15, solved 2026-12-16) -------------------------------
+// The owner (headset): "Shields need to be rotated 90 degrees clockwise when gripped to feel
+// natural in either hand", then "The shield needs to rotate 90 degrees forwards if I hold it with
+// the controller pointing up", then (2026-12-16, L3 marks 5 to 8 on a tall and a round shield in
+// the left hand) "how the shield is and how I want it to be when I hold it straight up". At those
+// marks the controller was UPRIGHT (its little-finger-to-thumb line, NativeArms.h TargetFromGrip's
+// thumb, 0.96 to 0.99 up) and the fingers' way level ahead; the roll and the tip (90 and 90) had
+// left the tall shield's long axis across the view or on a slant, and the round one's face tilted
+// up. In the desktop recording the side facing the eye at every mark was the one with the
+// handle, the rings and the straps, and it was the shield's +Y each time: its +Y is its INNER
+// side (its handle is on it, as the enemy held it: his hand joint at its origin, bout 308).
 //
-// Then the pitch (the owner, 16:05, after the roll: "The shield needs to rotate 90 degrees
-// forwards if I hold it with the controller pointing up"): turned `pitch` round the hand's
-// left-right axis, FORWARD: what was toward the thumb (up, with the controller pointing up) goes
-// toward the fingers (ahead, away from the player). The axis is the thumb crossed with the
-// forearm, from each hand's own thumb and forearm (the right joint's +Z and -X, the left's -Z
-// and +X), so it is the same forward tip in either hand, mirrored by the hands themselves.
+// The hold, solved from each hand's own thumb and fingers (the hand joint: the right one's X back
+// along the fingers and Z the thumb, the left one's X along the fingers and Z away from the
+// thumb; HiltAnchor.h HandJoint, DualWield.h HandJoint):
+//   its long axis (Z)  along the controller's handle, the thumb's line: -thumb (its +Z toward
+//                      the little finger, as the enemy held it: his thumb's line, its +Z away
+//                      from his thumb), so with the controller upright the long axis stands up;
+//   its inner side (+Y) toward the player, back along the fingers: -fingers, so its outer face
+//                      looks ahead, the way the fingers point;
+//   its width (X)      across: fingers x thumb (the palm's normal in the left hand, the back of
+//                      the hand in the right), so the frame stays right-handed in either hand.
+// Its origin (its handle) stays at the fingers' middle (the grip pose's place): the handle in the
+// fist, its board ahead of the knuckles. Each hand by its own thumb and fingers, so the hold is
+// mirrored by the hands themselves. Its collision layer (CollisionLayer.h: the face across its X
+// along its Z) and its guard (ShieldGuard.h) are in its own frame, so they turn with what is drawn.
+//
+// Live trims round that hold (enemy_weapons.txt, 0 by default): `shield_roll` turns it round the
+// fingers' way (clockwise as the player looks along it), then `shield_pitch` tips it forward
+// round the hand's left-right axis (the thumb's way to the fingers'). `shield_pitch 90` is the
+// strapped hold for a forearm raised upright: the long axis along the forearm, the face ahead.
+inline constexpr float kShieldRoll = enemyweapons::kShieldRollDefault;    // enemy_weapons.txt shield_roll
 inline constexpr float kShieldPitch = enemyweapons::kShieldPitchDefault;  // enemy_weapons.txt shield_pitch
 
 // A direction given in the hand joint's space of `side`, in that hand's grip frame (unit).
@@ -565,17 +578,34 @@ inline bool JointToGrip(int side, const float joint[3], float out[3]) {
     return true;
 }
 
-// The forearm (elbow to hand, unit) in the grip frame of the hand `side`.
+// The hand's fingers' way and thumb in its joint's space (the controller's -Y and -Z,
+// NativeArms.h TargetFromGrip).
+inline void HandAxesInJoint(int side, float fingers[3], float thumb[3]) {
+    fingers[0] = side == 0 ? 1.0f : -1.0f;
+    fingers[1] = fingers[2] = 0.0f;
+    thumb[0] = thumb[1] = 0.0f;
+    thumb[2] = side == 0 ? -1.0f : 1.0f;
+}
+
+// The fingers' way (the forearm's, elbow to hand, unit) in the grip frame of the hand `side`.
 inline bool ForearmInGrip(int side, float out[3]) {
-    const float fingers[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};  // in the joint's space
+    float fingers[3], thumb[3];
+    HandAxesInJoint(side, fingers, thumb);
     return JointToGrip(side, fingers, out);
 }
 
-// The hand's left-right axis for the forward tip (the thumb crossed with the forearm), unit, in
-// the grip frame of the hand `side`: a turn round it takes the thumb's way to the forearm's.
+// The thumb's way (the controller's handle, little finger to thumb) in the grip frame of `side`.
+inline bool ThumbInGrip(int side, float out[3]) {
+    float fingers[3], thumb[3];
+    HandAxesInJoint(side, fingers, thumb);
+    return JointToGrip(side, thumb, out);
+}
+
+// The hand's left-right axis for the forward tip (the thumb crossed with the fingers), unit, in
+// the grip frame of the hand `side`: a turn round it takes the thumb's way to the fingers'.
 inline bool TipAxisInGrip(int side, float out[3]) {
-    const float fingers[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};
-    const float thumb[3] = {0.0f, 0.0f, side == 0 ? -1.0f : 1.0f};
+    float fingers[3], thumb[3];
+    HandAxesInJoint(side, fingers, thumb);
     const float axis[3] = {thumb[1] * fingers[2] - thumb[2] * fingers[1], thumb[2] * fingers[0] - thumb[0] * fingers[2],
                            thumb[0] * fingers[1] - thumb[1] * fingers[0]};
     return JointToGrip(side, axis, out);
@@ -600,10 +630,22 @@ inline void TurnAbout(const float axis[3], float deg, const float in[16], float 
     }
 }
 
-// Each hand's grip pose of a shield, rolled `rightDeg` / `leftDeg` round that hand's forearm,
-// then tipped forward `rightPitch` / `leftPitch` round its left-right axis. Nothing for a weapon
-// that is not a shield; the def's own pose kept for a hand whose axes are not known.
-inline void RollShield(Foreign& f, float rightDeg, float leftDeg, float rightPitch = 0.0f, float leftPitch = 0.0f) {
+// The solved hold (above) in the grip frame of the hand `side`: its axes from that hand's thumb
+// and fingers, its place `made`'s (the grip pose's: the handle at the fingers' middle).
+inline bool ShieldHoldInGrip(int side, const float made[16], float out[16]) {
+    float fingers[3], thumb[3];
+    HandAxesInJoint(side, fingers, thumb);
+    const float z[3] = {-thumb[0], -thumb[1], -thumb[2]};        // the long axis: the thumb's line
+    const float y[3] = {-fingers[0], -fingers[1], -fingers[2]};  // the inner side: toward the player
+    const float x[3] = {y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]};
+    std::memcpy(out, made, 16 * sizeof(float));
+    return JointToGrip(side, x, out) && JointToGrip(side, y, out + 4) && JointToGrip(side, z, out + 8);
+}
+
+// Each hand's grip pose of a shield: the solved hold, rolled `rightDeg` / `leftDeg` round that
+// hand's fingers' way, then tipped forward `rightPitch` / `leftPitch` (the live trims). Nothing
+// for a weapon that is not a shield; the def's own pose kept for a hand whose axes are not known.
+inline void HoldShield(Foreign& f, float rightDeg, float leftDeg, float rightPitch = 0.0f, float leftPitch = 0.0f) {
     if (!f.ok || !f.shield) {
         return;
     }
@@ -611,20 +653,21 @@ inline void RollShield(Foreign& f, float rightDeg, float leftDeg, float rightPit
     for (int side = 0; side < 2; ++side) {
         const float deg = side == 0 ? leftDeg : rightDeg;
         const float pitch = side == 0 ? leftPitch : rightPitch;
-        float forearm[3], tip[3], rolled[16];
+        float forearm[3], tip[3], base[16], rolled[16];
         f.rollDeg[side] = deg;
         f.pitchDeg[side] = pitch;
-        if (!ForearmInGrip(side, forearm) || !TipAxisInGrip(side, tip)) {
+        if (!ForearmInGrip(side, forearm) || !TipAxisInGrip(side, tip) ||
+            !ShieldHoldInGrip(side, f.def.grips[0].pose, base)) {
             f.rollDeg[side] = f.pitchDeg[side] = 0.0f;
             std::memcpy(f.sidePose[side], f.def.grips[0].pose, sizeof(f.sidePose[side]));
             continue;
         }
-        TurnAbout(forearm, deg, f.def.grips[0].pose, rolled);
+        TurnAbout(forearm, deg, base, rolled);
         TurnAbout(tip, pitch, rolled, f.sidePose[side]);
     }
 }
 
-// The def as held in the hand `side`: a rolled shield gets that hand's pose (both grips: one is
+// The def as held in the hand `side`: a held shield gets that hand's pose (both grips: one is
 // allowed). Everything else as it was made.
 inline void ForSide(Foreign& f, int side) {
     if (!f.rolled) {
@@ -635,25 +678,25 @@ inline void ForSide(Foreign& f, int side) {
     std::memcpy(f.def.grips[1].pose, pose, 16 * sizeof(float));
 }
 
-// The shield's held frame in the hand `side`, for the take's log line: its long axis (Z) and its
-// face (Y, the thin axis) against that hand's forearm, thumb side and palm (the grip frame's
-// own axes as the hand closes: the forearm, and the two across it).
+// The shield's held frame in the hand `side`, for the take's log line: its long axis (Z) against
+// the thumb's line (the controller's handle; 1 or -1: along it) and the fingers' way, and its
+// outer face (-Y) against the fingers' way (1: it looks ahead).
 inline int DescribeShieldHold(const Foreign& f, int side, char* out, size_t size) {
-    float forearm[3] = {NAN, NAN, NAN};
-    const bool known = ForearmInGrip(side, forearm);
+    float forearm[3] = {NAN, NAN, NAN}, thumb[3] = {NAN, NAN, NAN};
+    const bool known = ForearmInGrip(side, forearm) && ThumbInGrip(side, thumb);
     const int h = side == 0 ? 0 : 1;
-    const float* p = f.rolled ? f.sidePose[side == 0 ? 0 : 1] : f.def.grips[0].pose;
+    const float* p = f.rolled ? f.sidePose[h] : f.def.grips[0].pose;
     const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
     return std::snprintf(out, size,
-                         "shield hold (%s hand): rolled %.0f deg clockwise round the forearm, then tipped "
-                         "%.0f deg forward; in the grip "
-                         "frame its long axis Z (%.2f %.2f %.2f), its face Y (%.2f %.2f %.2f), the forearm "
-                         "(%.2f %.2f %.2f)%s; the long axis along the forearm %.2f, the face along the forearm %.2f",
+                         "shield hold (%s hand): the solved hold (long axis along the controller's handle, "
+                         "the outer face ahead), trims: rolled %.0f deg round the fingers' way, tipped %.0f "
+                         "deg forward; in the grip frame its long axis Z (%.2f %.2f %.2f), its inner side Y "
+                         "(%.2f %.2f %.2f)%s; the long axis along the thumb %.2f and the fingers %.2f, the "
+                         "outer face along the fingers %.2f",
                          side == 0 ? "left" : "right", static_cast<double>(f.rolled ? f.rollDeg[h] : 0.0f),
-                         static_cast<double>(f.rolled ? f.pitchDeg[h] : 0.0f),
-                         p[8], p[9], p[10], p[4], p[5], p[6], forearm[0], forearm[1], forearm[2],
-                         known ? "" : " (not known)", known ? dot(p + 8, forearm) : NAN,
-                         known ? dot(p + 4, forearm) : NAN);
+                         static_cast<double>(f.rolled ? f.pitchDeg[h] : 0.0f), p[8], p[9], p[10], p[4], p[5],
+                         p[6], known ? "" : " (the hand's axes not known)", known ? dot(p + 8, thumb) : NAN,
+                         known ? dot(p + 8, forearm) : NAN, known ? -dot(p + 4, forearm) : NAN);
 }
 
 // The def from the game's type and box (`low`, `high` along its Z), and enemy_weapons.txt's

@@ -174,7 +174,7 @@ bool TransformSetter(uintptr_t w, uintptr_t* fn) {
 
 const char* SideName(int side) { return side == 0 ? "left" : "right"; }
 
-// 2026-12-15: a shield's held frame in the hand that holds it, once per take (RollShield).
+// 2026-12-15: a shield's held frame in the hand that holds it, once per take (HoldShield).
 void LogShieldHold(const Foreign& f, int side) {
     char text[512];
     DescribeShieldHold(f, side, text, sizeof(text));
@@ -473,9 +473,9 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
             static_cast<unsigned long long>(l.weapon), l.type, enemyweapons::TypeName(l.type), l.low, l.high, f.why);
         return false;
     }
-    // 2026-12-15: a shield rolled round the holding forearm, then tipped forward
-    // (enemy_weapons.txt shield_roll, shield_pitch).
-    RollShield(f, sw.shieldRoll, sw.shieldRollLeft, sw.shieldPitch, sw.shieldPitchLeft);
+    // 2026-12-16: a shield in the solved hold (its long axis along the controller's handle, its
+    // outer face ahead), with the live trims (enemy_weapons.txt shield_roll, shield_pitch).
+    HoldShield(f, sw.shieldRoll, sw.shieldRollLeft, sw.shieldPitch, sw.shieldPitchLeft);
     // equip-loot (docs/EQUIPMENT-LOOT.md 1): your gear's kept weapon of this type and charms scale
     // its hit share and its weight.
     float hit = 1.0f, mass = 1.0f;
@@ -536,7 +536,7 @@ bool NowTaken(Now* out) {
     if (out->handLocal) std::memcpy(out->local, g_handLocal, sizeof(out->local));
     if (out->phase == Phase::Idle) return false;
     out->foreign = g_foreign;
-    ForSide(out->foreign, out->side);  // a shield: the holding hand's roll (RollShield)
+    ForSide(out->foreign, out->side);  // a shield: the holding hand's hold (HoldShield)
     FlipFrame(g_foreign.flipped, g_from, out->from);  // the def's frame (P1b `pole_head low`)
     return true;
 }
