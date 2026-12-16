@@ -491,32 +491,41 @@ void TestFocusGrip() {
     fg::Grip g;
     fg::Input in;
     in.inPlay = true;
-    in.zone[0] = At(-13.0f, -3.0f, 7.0f);
-    in.zone[1] = At(35.0f, -40.0f, -10.0f);  // the right hand down at the side
+    in.zone[1] = At(13.0f, -3.0f, 8.0f);     // the right hand cupped at the right ear
+    in.zone[0] = At(-35.0f, -40.0f, -10.0f);  // the left hand down at the side
     in.now = 1000;
     fg::Output o = g.Update(in);
     Check("focus grip: open hands: nothing", o.start < 0 && o.hand < 0);
-    in.grip[0] = true;
+    in.grip[1] = true;
     in.now = 1010;
     o = g.Update(in);
-    Check("focus grip: the left grip closes at the left ear: start", o.start == 0 && o.hand == 0 && o.keep[0]);
+    Check("focus grip: the right grip closes at the right ear: start", o.start == 1 && o.hand == 1 && o.keep[1]);
     in.now = 1500;
     o = g.Update(in);
-    Check("focus grip: held: no second start, kept", o.start < 0 && o.hand == 0 && o.keep[0] && !o.keep[1]);
-    // The right hand closing at its ear meanwhile: one focus only.
-    in.zone[1] = At(13.0f, -3.0f, 8.0f);
-    in.grip[1] = true;
+    Check("focus grip: held: no second start, kept", o.start < 0 && o.hand == 1 && o.keep[1] && !o.keep[0]);
+    // The left hand closing at its ear meanwhile: one focus only.
+    in.zone[0] = At(-13.0f, -3.0f, 7.0f);
+    in.grip[0] = true;
     in.now = 1600;
     o = g.Update(in);
-    Check("focus grip: one focus at a time", o.start < 0 && o.hand == 0 && !o.keep[1]);
-    in.grip[0] = false;
+    Check("focus grip: one focus at a time", o.start < 0 && o.hand == 1 && !o.keep[0]);
+    in.grip[1] = false;
     in.now = 3010;
     o = g.Update(in);
-    Check("focus grip: let go: the end, after 2 s", o.end == 0 && o.heldMs == 2000 && o.hand < 0 && !o.keep[0]);
+    Check("focus grip: let go: the end, after 2 s", o.end == 1 && o.heldMs == 2000 && o.hand < 0 && !o.keep[1]);
     in.now = 3020;
     o = g.Update(in);
-    Check("focus grip: the right grip already closed starts nothing", o.start < 0 && o.hand < 0);
-    in.grip[1] = false;
+    Check("focus grip: the left grip already closed starts nothing", o.start < 0 && o.hand < 0);
+    in.grip[0] = false;
+    g.Update(in);
+    // The owner, 2026-12-16 ~15:45: the right ear only, for now: the left ear refuses.
+    in.grip[0] = true;
+    in.now = 3500;
+    o = g.Update(in);
+    Check("focus grip: the left ear: refused, the right ear only", fg::kRightEarOnly ? (o.start < 0 && o.refused == 0 &&
+                                                                                       o.why == fg::Refusal::LeftEar)
+                                                                                    : o.start == 0);
+    in.grip[0] = false;
     g.Update(in);
 
     // A grip closed elsewhere and brought to the ear: nothing.

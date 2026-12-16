@@ -2577,6 +2577,7 @@ void PlayFocusGrip(input::GamepadState* pad, const bool grips[2], const SwordSta
         where(out.refused, text, sizeof(text));
         Log("focus grip: the %s grip closed at %s: no focus (%s)", kHand[out.refused], text,
             out.why == fg::Refusal::NotInPlay ? "not in play: a menu, a scene, or the hands not known"
+            : out.why == fg::Refusal::LeftEar ? "the right ear only, for now (the owner, 2026-12-16)"
             : busyWhy[out.refused]            ? busyWhy[out.refused]
                                               : "the hand is busy");
     }

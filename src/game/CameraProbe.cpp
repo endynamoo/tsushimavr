@@ -22129,7 +22129,10 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     tg::Body body = BodyAnchors(joints, torso, leftHand, leftTracked, elbow, forearmTop);
     // fix/forearm-kunai-twist (bout 363, "always stays behind the forearm"): the kunai on the left
     // forearm stays on the side of it the eye sees (TorsoGadgets.h FaceTheEye).
-    if (eye && std::isfinite(eye[0]) && std::isfinite(eye[1]) && std::isfinite(eye[2])) {
+    // The owner, 2026-12-16 ~15:45: "the kunai need to twist with the forearm, but it's in a good
+    // spot": no slide toward the eye any more; it rides the skin all the way round (kSlideToEye).
+    constexpr bool kSlideToEye = false;
+    if (kSlideToEye && eye && std::isfinite(eye[0]) && std::isfinite(eye[1]) && std::isfinite(eye[2])) {
         body.eyeKnown = true;
         std::memcpy(body.eye, eye, sizeof(body.eye));
     }

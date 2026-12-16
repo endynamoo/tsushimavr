@@ -35,6 +35,9 @@
 
 namespace tsv::focusgrip {
 
+// The owner, 2026-12-16 ~15:45: "let's make it so you have to use the R ear for now" (the left ear
+// shares its place with the bow over the left shoulder): only the right ear starts the focus.
+inline constexpr bool kRightEarOnly = true;
 inline constexpr float kEarSideCm = 7.5f;    // from the head's middle line to each ear
 inline constexpr float kEarDownCm = 4.0f;    // the ears under the eyes
 inline constexpr float kEarBackCm = 9.0f;    // and behind them
@@ -122,7 +125,7 @@ inline Zone Measure(const float head[3], const float q[4], const float grip[3]) 
 }
 
 // Why a grip closed at an ear did not start the focus.
-enum class Refusal : uint8_t { None, NotInPlay, Busy };
+enum class Refusal : uint8_t { None, NotInPlay, Busy, LeftEar };
 
 struct Input {
     uint64_t now = 0;
@@ -164,6 +167,11 @@ public:
         if (hand_ < 0 && out.end < 0 && in.on) {
             for (int side = 0; side < 2; ++side) {
                 if (!closed[side] || !in.zone[side].in()) continue;
+                if (kRightEarOnly && in.zone[side].ear == 0) {  // the right ear only, for now
+                    out.refused = side;
+                    out.why = Refusal::LeftEar;
+                    continue;
+                }
                 if (!in.inPlay) {
                     out.refused = side;
                     out.why = Refusal::NotInPlay;
