@@ -3,10 +3,11 @@
 // "The flying head's own palette" has the research.
 //
 // Four mid hooks, made once at the start when each site's bytes are where they should be (else none):
-//   size  (+0x59F93B)  a flying head's palette is made B + L matrices big (B the game's size);
+//   size  (+0x59F93B)  a flying head's palette is made B + L + G matrices big (B the game's size);
 //   fill  (+0x59EFC8, +0x59F352)  the head's copy at [B, B + L): his rows as at the cut, moved by
-//         the flight, relative to this frame's camera; the GPU copy raised to cover it;
-//   draw  (+0xAADA10)  a part of his head takes its start + B.
+//         the flight, relative to this frame's camera; then G copies of the skull's moved row for
+//         his simulated gear (Decap.h "The head's simulated gear"); the GPU copy raised to cover it;
+//   draw  (+0xAADA10)  a part of his head takes its start + B; a part of his gear takes B + L.
 // Each hook costs one atomic load unless a head flies. The camera update checks that each head is
 // drawn from its copy (else it is hidden on his body, as `clean`), logs its landing and rest, and
 // frees its slot when he is gone.
@@ -25,7 +26,8 @@
 #include "core/SigScan.h"
 #include "game/BlockHit.h"     // GameTimeScale
 #include "game/DeathProbe.h"   // the person's offsets
-#include "game/Dismember.h"    // kHeadJoint
+#include "game/Dismember.h"    // kHeadJoint, HeadKindOf
+#include "game/OniMasks.h"     // MaskGroupName (the log)
 #include "game/RagdollDrive.h" // Clock
 #include "safetyhook.hpp"
 
@@ -36,6 +38,10 @@ using deathprobe::kPalette;  // [person+0x278]: his world matrices, joint i at e
 
 constexpr uintptr_t kJointCount = 0x280;   // [person+0x280]: his joints with the root (the workers')
 constexpr uintptr_t kModel = 0x2E8;        // [person+0x2E8]: his render model, the draws' binding
+constexpr uintptr_t kDef = 0x2F8;          // [person+0x2F8]: his model's definition
+constexpr uintptr_t kDefSkin = 0x660;      // [[def+0x660]+0xA8]: his joints' inverse binds, 0x30 each
+constexpr uintptr_t kInverseBinds = 0xA8;
+constexpr uintptr_t kInverseBindSize = 0x30;
 constexpr uintptr_t kOwner = 0x68;         // [binding+0x68]: the person
 constexpr uintptr_t kPalettes = 0x8;       // [binding+8]: this frame's palette ([it] the rows)
 constexpr uintptr_t kFrame = 0x18;         // [binding+0x18]: the frame its palette was made for (+0x59F8FE)
@@ -50,6 +56,10 @@ constexpr uintptr_t kRecordSkinned = 0x18;
 constexpr uintptr_t kRecordStart = 0x9C;
 
 constexpr int kSlots = 8;
+constexpr int kMostGearGroups = 16;     // a head's groups with simulated gear, kept for a hide after all
+// His gear's state (the slot's `gearState`): none, waiting for the check at the first copy, drawn
+// rigid on the flying skull, or refused (hidden on his body after all).
+constexpr int kGearNone = 0, kGearPending = 1, kGearRigid = 2, kGearRefused = 3;
 constexpr float kStall = 0.25f;         // s of wall time with no frame: the clock stands (a pause)
 constexpr uint64_t kFirstFillMs = 500;  // no copy written this soon after the cut: hidden instead
 constexpr uint64_t kFirstDrawMs = 500;  // no part drawn from it this soon after the first copy: hidden
@@ -109,19 +119,26 @@ struct alignas(64) Slot {
     // The hooks' keys, set at the take before `binding` is published, cleared first at the free.
     std::atomic<uintptr_t> binding{0};
     uintptr_t person = 0;
-    int32_t joints = 0;  // L: his joints less the root
-    PartSet parts;
+    int32_t joints = 0;    // L: his joints less the root
+    int32_t gearRows = 0;  // G: the rigid rows of his simulated gear, after the head's copy
+    PartSet parts;         // every part that flies (his skeleton's and his gear's)
+    PartSet gear;          // of those, his gear's (drawn from the rigid rows)
+    float skullBind[3] = {};  // his skull's bind place (his model space), from its inverse bind
+    bool bindKnown = false;
     // The hooks' own, published to the camera.
     std::atomic<int32_t> base{-1};       // B, from the size hook
     std::atomic<uint32_t> sizedFrame{0xFFFFFFFFu};  // the frame whose palette it made bigger
     std::atomic<uintptr_t> written{0};   // the frame's rows the head's copy went into
     std::atomic<uint32_t> sized{0}, fills{0}, draws{0}, refused{0}, standIns{0};
+    std::atomic<uint32_t> gearDraws{0}, gearStandIns{0};
+    std::atomic<int> gearState{kGearNone};
     std::atomic<uint64_t> firstFillTick{0};
     std::mutex lock;  // the flight, below
     bool kept = false;
     float from[3] = {};      // his skull when his rows were kept (world)
     float launchAt[3] = {};  // his skull at the take
     float shift[3] = {};
+    float gearOff = -1.0f;   // the check: the skull's row drew its bind place this far from his skull
     Flight flight;
     ragdoll::Clock clock;
     float age = 0.0f;
@@ -129,11 +146,37 @@ struct alignas(64) Slot {
     char why[128] = "";
     // The camera's own.
     uint64_t takeTick = 0;
-    bool workSaid = false, landSaid = false, restSaid = false;
+    bool workSaid = false, landSaid = false, restSaid = false, gearSaid = false;
+    uint16_t gearGroups[kMostGearGroups] = {};
+    int gearGroupCount = 0;
 };
 Slot g_slots[kSlots];
 float g_kept[kSlots][kMostPaletteJoints * kRowFloats];
 float g_moved[kSlots][kMostPaletteJoints * kRowFloats];
+float g_gear[kSlots][kMostGearRows * kRowFloats];  // G copies of the skull's moved row
+
+// Groups to hide on a body after all (his gear when it cannot be drawn rigid): the camera's own
+// (Step queues, NextGroupHide hands them to dismember on the same update).
+struct GroupHide {
+    uintptr_t person = 0;
+    uint16_t groups[kMostGearGroups] = {};
+    int count = 0;
+    char why[160] = "";
+};
+GroupHide g_groupHides[kSlots];
+int g_groupHideCount = 0;
+std::mutex g_groupHideLock;
+
+void QueueGroupHide(const Slot& s, const char* why) {
+    if (s.gearGroupCount <= 0) return;
+    std::lock_guard guard(g_groupHideLock);
+    if (g_groupHideCount >= kSlots) return;
+    GroupHide& h = g_groupHides[g_groupHideCount++];
+    h.person = s.person;
+    h.count = s.gearGroupCount;
+    std::memcpy(h.groups, s.gearGroups, sizeof(h.groups));
+    std::snprintf(h.why, sizeof(h.why), "%s", why);
+}
 
 int SlotOf(uintptr_t binding) {
     for (int i = 0; i < kSlots; ++i) {
@@ -161,7 +204,7 @@ void OnSize(SafetyHookContext& ctx) {
     if (ctx.rsi != s.person) return;
     const int32_t total = static_cast<int32_t>(ctx.rax);
     int32_t bigger = 0;
-    if (!Enlarge(total, s.joints, &bigger)) {
+    if (!Enlarge(total, s.joints, s.gearRows, &bigger)) {
         s.refused.fetch_add(1, std::memory_order_relaxed);
         return;
     }
@@ -206,6 +249,16 @@ bool Fill(uintptr_t binding, uintptr_t rows, int32_t workerJoints, const float c
         s.age = 0.0f;
         s.clock = ragdoll::Clock{};
         s.clock.Next(Seconds(), blockhit::GameTimeScale(), kStall);
+        // His gear (Decap.h "The head's simulated gear"): drawn rigid on the skull only when the
+        // skull's kept row draws its bind place where the game has his skull.
+        if (s.gearRows > 0) {
+            float off = -1.0f;
+            const bool ok = s.bindKnown && s.skull >= 0 && s.skull < s.joints &&
+                            GearRowChecks(g_kept[i] + static_cast<size_t>(s.skull) * kRowFloats, s.skullBind,
+                                          s.from, &off);
+            s.gearOff = off;
+            s.gearState.store(ok ? kGearRigid : kGearRefused, std::memory_order_release);
+        }
     } else {
         s.age += s.clock.Next(Seconds(), blockhit::GameTimeScale(), kStall);
     }
@@ -222,6 +275,20 @@ bool Fill(uintptr_t binding, uintptr_t rows, int32_t workerJoints, const float c
         s.refused.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
+    // The gear's rows: G copies of the skull's moved row, after the head's copy (written whatever the
+    // check said: rows no draw takes are harmless, and the upload covers what the size made).
+    if (s.gearRows > 0 && s.skull >= 0 && s.skull < s.joints) {
+        const float* skullRow = g_moved[i] + static_cast<size_t>(s.skull) * kRowFloats;
+        for (int32_t k = 0; k < s.gearRows; ++k) {
+            std::memcpy(g_gear[i] + static_cast<size_t>(k) * kRowFloats, skullRow, kRowBytes);
+        }
+        if (!Write(rows + static_cast<uintptr_t>(base + s.joints) * kRowBytes, g_gear[i],
+                   static_cast<size_t>(s.gearRows) * kRowBytes)) {
+            g_faulted.store(true, std::memory_order_relaxed);
+            s.refused.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        }
+    }
     s.written.store(rows, std::memory_order_release);
     uint64_t none = 0;
     s.firstFillTick.compare_exchange_strong(none, GetTickCount64(), std::memory_order_relaxed);
@@ -237,7 +304,10 @@ void OnFillA(SafetyHookContext& ctx) {
     const float cam[3] = {ctx.xmm6.f32[0], ctx.xmm6.f32[1], ctx.xmm6.f32[2]};
     if (!Fill(ctx.rbx, ctx.r10, joints, cam)) return;
     const int i = SlotOf(ctx.rbx);
-    if (i >= 0) ctx.rdx = static_cast<uint32_t>(g_slots[i].base.load(std::memory_order_relaxed) + joints + 1);
+    if (i >= 0) {
+        ctx.rdx = static_cast<uint32_t>(g_slots[i].base.load(std::memory_order_relaxed) + joints +
+                                        g_slots[i].gearRows + 1);
+    }
 }
 
 // 2b. The second worker: r9 the rows to copy, r11 the rows, rbx the binding, xmm14 the camera.
@@ -247,7 +317,10 @@ void OnFillB(SafetyHookContext& ctx) {
     const float cam[3] = {ctx.xmm14.f32[0], ctx.xmm14.f32[1], ctx.xmm14.f32[2]};
     if (!Fill(ctx.rbx, ctx.r11, joints, cam)) return;
     const int i = SlotOf(ctx.rbx);
-    if (i >= 0) ctx.r9 = static_cast<uint32_t>(g_slots[i].base.load(std::memory_order_relaxed) + joints);
+    if (i >= 0) {
+        ctx.r9 = static_cast<uint32_t>(g_slots[i].base.load(std::memory_order_relaxed) + joints +
+                                       g_slots[i].gearRows);
+    }
 }
 
 // 3. The binder: rax the part's start, rdi the binding, r15 the part, bl bit 0 the binding's own
@@ -261,17 +334,27 @@ void OnDraw(SafetyHookContext& ctx) {
     if (!ReadValue(ctx.rdi + kParts, &parts) || ctx.r15 < parts || (ctx.r15 - parts) % kPartSize != 0) return;
     const uintptr_t index = (ctx.r15 - parts) / kPartSize;
     if (index >= static_cast<uintptr_t>(kMostParts) || !s.parts.Has(static_cast<int>(index))) return;
+    const bool gear = s.gear.Has(static_cast<int>(index));
     // A draw of his head with no palette of his (not moving, or pre-skinned: the binder's own test)
-    // would draw it where his body has it: counted, and the camera hides the head then.
+    // would draw it where his body has it: counted, and the camera hides the head then (his gear's
+    // groups only, for a part of his gear).
     if (!(ctx.rbx & 1)) {
-        s.standIns.fetch_add(1, std::memory_order_relaxed);
+        (gear ? s.gearStandIns : s.standIns).fetch_add(1, std::memory_order_relaxed);
         return;
     }
     const uintptr_t written = s.written.load(std::memory_order_acquire);
     if (!written || !ReadValue(ctx.rdi + kPalettes, &palette) || !ReadValue(palette, &rows) || rows != written) return;
     const uint32_t start = static_cast<uint32_t>(ctx.rax);
     const int32_t base = s.base.load(std::memory_order_acquire);
-    if (base < s.joints || start >= static_cast<uint32_t>(s.joints)) return;
+    if (base < s.joints) return;
+    if (gear) {
+        // His gear: the skull's moved rows at [B + L, B + L + G), once the check passed.
+        if (s.gearState.load(std::memory_order_acquire) != kGearRigid) return;
+        ctx.rax = static_cast<uint32_t>(base + s.joints);
+        s.gearDraws.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (start >= static_cast<uint32_t>(s.joints)) return;
     ctx.rax = start + static_cast<uint32_t>(base);
     s.draws.fetch_add(1, std::memory_order_relaxed);
 }
@@ -377,14 +460,40 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
     for (int i = 0; i < kSlots; ++i) {
         if (g_slots[i].binding.load(std::memory_order_acquire) == binding) return refuse("his head flies already");
     }
-    // His head's parts, by group: each part as the binder will see it.
-    static PartSet set;
+    const int skull = cut.skull >= 0 ? cut.skull : -1;
+    if (skull < 0) return refuse("his skull (c_head) is not known");
+    // His skull's bind place (its inverse bind), for the check of his gear's rigid rows.
+    float skullBind[3] = {};
+    bool bindKnown = false;
+    {
+        uintptr_t def = 0, skin = 0, binds = 0;
+        float ib[12];
+        bindKnown = skull < joints && ReadValue(person + kDef, &def) && def >= 0x10000 &&
+                    ReadValue(def + kDefSkin, &skin) && skin >= 0x10000 && ReadValue(skin + kInverseBinds, &binds) &&
+                    binds >= 0x10000 &&
+                    Read(binds + static_cast<uintptr_t>(skull) * kInverseBindSize, ib, sizeof(ib)) &&
+                    BindPlace(ib, skullBind);
+    }
+    // His gear can fly rigid when `head_gear rigid` and its skull row is there to carry it.
+    const bool gearRigid = s.gearRigid && skull < joints;
+    // His head's parts, by group: each part as the binder will see it. Each group logged (the owner:
+    // "whatever they wore on the head before the cut is what flies").
+    static PartSet set, gearSet;
+    static PartWhy whyOf[kMostParts];
     set = PartSet{};
+    gearSet = PartSet{};
     int flying = 0, emptyGroups = 0, partsFly = 0, withChildren = 0, notDrawn = 0;
+    int gearGroups = 0, gearParts = 0, gearRows = 0;
+    uint16_t gearIndex[kMostGearGroups] = {};
+    int gearIndexCount = 0;
     PartWhy firstWhy = PartWhy::Ok;
+    char each[1400];
+    int used = 0;
+    each[0] = '\0';
     for (int g = 0; g < count; ++g) {
         const Group& grp = groups[g];
-        int n = 0, ok = 0;
+        GroupParts gp;
+        gp.children = grp.children;
         for (int p = grp.mesh[0]; p < grp.mesh[1] && p < partCount; ++p) {
             const uintptr_t entry = parts + static_cast<uintptr_t>(p) * kPartSize;
             PartFacts f;
@@ -398,27 +507,59 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
                 ReadValue(rec + kRecordStart, &f.start);
                 if (ReadValue(rec + kRecordJoints, &jointsAt)) ReadValue(jointsAt, &f.joints);
             }
-            const PartWhy why = PartFlies(f, joints);
-            if (why == PartWhy::NoMesh) continue;  // nothing drawn: neither here nor there
-            ++n;
-            if (why == PartWhy::Ok) ++ok;
-            else if (firstWhy == PartWhy::Ok) firstWhy = why;
+            whyOf[p] = PartFlies(f, joints);
+            gp.Add(whyOf[p], f.joints);
         }
-        const GroupFate fate = GroupFateOf(n, ok, grp.children);
+        const GroupFate fate = gp.Fate(gearRigid);
         if (fate == GroupFate::Flies) {
             ++flying;
-            partsFly += n;
-            for (int p = grp.mesh[0]; p < grp.mesh[1] && p < partCount; ++p) set.Add(p);
+            partsFly += gp.parts;
+            for (int p = grp.mesh[0]; p < grp.mesh[1] && p < partCount; ++p) {
+                set.Add(p);
+                if (whyOf[p] == PartWhy::Gear) gearSet.Add(p);
+            }
+            if (gp.gear > 0) {
+                ++gearGroups;
+                gearParts += gp.gear;
+                if (gp.gearRows > gearRows) gearRows = gp.gearRows;
+                if (gearIndexCount < kMostGearGroups) gearIndex[gearIndexCount++] = grp.index;
+            }
         } else if (fate == GroupFate::Empty) {
             ++emptyGroups;
         } else {
             if (grp.children > 0) ++withChildren;
             else ++notDrawn;
+            if (firstWhy == PartWhy::Ok && gp.firstNo != PartWhy::Ok) firstWhy = gp.firstNo;
             hide[(*hideCount)++] = grp.index;
         }
+        // The group, for the log: its name (an Oni mask's mesh) or kind and hash, its parts, its fate.
+        const char* mask = onimasks::MaskGroupName(grp.hash);
+        const dismember::HeadKind kind = dismember::HeadKindOf(grp.hash);
+        char fateText[200];
+        if (fate == GroupFate::Flies && gp.gear > 0) {
+            std::snprintf(fateText, sizeof(fateText),
+                          "FLIES (%d on his skeleton's rows, %d the game simulates: rigid on the skull, %d row(s))",
+                          gp.skeleton, gp.gear, gp.gearRows);
+        } else if (fate == GroupFate::Flies) {
+            std::snprintf(fateText, sizeof(fateText), "FLIES (%d on his skeleton's rows)", gp.skeleton);
+        } else if (fate == GroupFate::Empty) {
+            std::snprintf(fateText, sizeof(fateText), "empty (nothing drawn)");
+        } else {
+            std::snprintf(fateText, sizeof(fateText), "HIDDEN on his body (%s)", gp.Why(gearRigid));
+        }
+        if (used < static_cast<int>(sizeof(each)) - 1) {
+            const int wrote = std::snprintf(each + used, sizeof(each) - static_cast<size_t>(used),
+                                            "%s#%u %s%s%s %016llX, %d part(s): %s", g ? "; " : "", static_cast<unsigned>(grp.index),
+                                            mask ? "the Oni mask " : "", mask ? mask : dismember::HeadKindName(kind),
+                                            mask ? "" : (kind == dismember::HeadKind::None ? "?" : ""),
+                                            static_cast<unsigned long long>(grp.hash), gp.parts, fateText);
+            if (wrote > 0) used += wrote;
+        }
     }
+    Log("%s: %llX the head's groups at the cut (%d shown, by name): %s", kName, static_cast<unsigned long long>(person),
+        count, each);
     if (flying == 0) {
-        char why[160];
+        char why[200];
         std::snprintf(why, sizeof(why),
                       "none of his %d shown head group(s) can be drawn from a palette of its own (%d with attached "
                       "things, %d with a part that cannot: %s, %d empty)",
@@ -426,8 +567,6 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
         return refuse(why);
     }
     // The flight, as the puppet's.
-    const int skull = cut.skull >= 0 ? cut.skull : -1;
-    if (skull < 0) return refuse("his skull (c_head) is not known");
     Launch l;
     Flight f;
     float speed = 0.0f;
@@ -456,6 +595,17 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
         slot.person = person;
         slot.joints = joints;
         slot.parts = set;
+        slot.gear = gearSet;
+        slot.gearRows = gearParts > 0 ? gearRows : 0;
+        std::memcpy(slot.skullBind, skullBind, sizeof(skullBind));
+        slot.bindKnown = bindKnown;
+        std::memcpy(slot.gearGroups, gearIndex, sizeof(gearIndex));
+        slot.gearGroupCount = gearIndexCount;
+        slot.gearState.store(gearParts > 0 ? kGearPending : kGearNone, std::memory_order_relaxed);
+        slot.gearDraws.store(0, std::memory_order_relaxed);
+        slot.gearStandIns.store(0, std::memory_order_relaxed);
+        slot.gearOff = -1.0f;
+        slot.gearSaid = false;
         slot.base.store(-1, std::memory_order_relaxed);
         slot.sizedFrame.store(0xFFFFFFFFu, std::memory_order_relaxed);
         slot.written.store(0, std::memory_order_relaxed);
@@ -476,13 +626,22 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
     }
     slot.binding.store(binding, std::memory_order_release);
     g_active.fetch_add(1, std::memory_order_relaxed);
+    char gearText[200];
+    if (gearParts > 0) {
+        std::snprintf(gearText, sizeof(gearText),
+                      "; %d of them with gear the game simulates (%d part(s) rigid on the skull, %d row(s); the "
+                      "skull's bind place %s)",
+                      gearGroups, gearParts, gearRows, bindKnown ? "read" : "NOT read: the gear will be hidden");
+    } else {
+        gearText[0] = '\0';
+    }
     std::snprintf(text, size,
-                  "slot %d; %d of %d head group(s) fly (%d part(s) drawn from a palette of their own, %d joints), %d "
-                  "hidden (%d with attached things, %d with a part that cannot fly%s%s), %d empty; pops %.0f cm in %d "
-                  "ms, launched %.0f cm/s (%.0f %.0f %.0f), tumble %.0f deg/s; plans to land %.0f cm out after %.0f "
-                  "ms, %d bounce(s), rest %.0f cm from the neck after %.0f ms (across the ground x%.2f for "
+                  "slot %d; %d of %d head group(s) fly (%d part(s) drawn from a palette of their own, %d joints%s), "
+                  "%d hidden (%d with attached things, %d with a part that cannot fly%s%s), %d empty; pops %.0f cm in "
+                  "%d ms, launched %.0f cm/s (%.0f %.0f %.0f), tumble %.0f deg/s; plans to land %.0f cm out after "
+                  "%.0f ms, %d bounce(s), rest %.0f cm from the neck after %.0f ms (across the ground x%.2f for "
                   "`fly_most` %.0f); ground %s",
-                  si + 1, flying, count, partsFly, joints, *hideCount, withChildren, notDrawn,
+                  si + 1, flying, count, partsFly, joints, gearText, *hideCount, withChildren, notDrawn,
                   notDrawn ? ": " : "", notDrawn ? PartWhyName(firstWhy) : "", emptyGroups, s.pop, s.popMs, speed,
                   l.vel[0], l.vel[1], l.vel[2], l.spin / kDegree,
                   f.landAt >= 0.0f ? std::hypot(f.landed[0] - l.at[0], f.landed[1] - l.at[1]) : 0.0f,
@@ -506,11 +665,14 @@ void Step(uint64_t now) {
         const uint32_t draws = s.draws.load(std::memory_order_relaxed);
         const uint32_t refused = s.refused.load(std::memory_order_relaxed);
         const uint32_t standIns = s.standIns.load(std::memory_order_relaxed);
+        const uint32_t gearDraws = s.gearDraws.load(std::memory_order_relaxed);
+        const uint32_t gearStandIns = s.gearStandIns.load(std::memory_order_relaxed);
         const uint64_t firstFill = s.firstFillTick.load(std::memory_order_relaxed);
-        float age = 0.0f;
+        float age = 0.0f, gearOff = -1.0f;
         {
             std::lock_guard guard(s.lock);
             age = s.age;
+            gearOff = s.gearOff;
         }
         const Flight& f = s.flight;
         const auto stop = [&](const char* reason) {
@@ -541,7 +703,7 @@ void Step(uint64_t now) {
                        : "his palette was not made in 500 ms (not drawn, or the size hook never saw him)");
             continue;
         }
-        if (fills > 0 && draws == 0 && firstFill && now - firstFill > kFirstDrawMs) {
+        if (fills > 0 && draws + gearDraws == 0 && firstFill && now - firstFill > kFirstDrawMs) {
             stop("the head's copy was written but none of his head's parts was drawn from it in 500 ms");
             continue;
         }
@@ -551,19 +713,64 @@ void Step(uint64_t now) {
                 "refused): the stump stays on his body",
                 kName, who, sized, fills, draws, refused);
         }
+        // His gear (Decap.h "The head's simulated gear"): rigid on the flying skull, or hidden on his
+        // body after all (the check at the first copy failed, or a draw of it used no palette of his).
+        const int gear = s.gearState.load(std::memory_order_acquire);
+        if (gear == kGearRigid && gearStandIns > 0) {
+            s.gearState.store(kGearRefused, std::memory_order_release);
+            s.gearSaid = true;
+            Log("%s: %llX the head's simulated gear HIDDEN on his body after all: a draw of it used no palette of "
+                "his (%u), so it would show on his body too (%u gear part draws from the skull's rows before); the "
+                "rest of the head flies",
+                kName, who, gearStandIns, gearDraws);
+            QueueGroupHide(s, "a draw of the head's simulated gear used no palette of his");
+        } else if (!s.gearSaid && gear == kGearRefused) {
+            s.gearSaid = true;
+            Log("%s: %llX the head's simulated gear NOT drawn rigid on the flying skull: %s (%.1f cm, at most %.0f); "
+                "%d group(s) hidden on his body instead, the rest of the head flies",
+                kName, who,
+                s.bindKnown ? "the skull's row does not draw its bind place where the game has his skull"
+                            : "the skull's bind place (its inverse bind) was not read",
+                gearOff, kGearCheckCm, s.gearGroupCount);
+            QueueGroupHide(s, "the head's simulated gear cannot be drawn rigid on the flying skull");
+        } else if (!s.gearSaid && gear == kGearRigid && gearDraws > 0) {
+            s.gearSaid = true;
+            Log("%s: %llX the head's simulated gear (masks, their hair and ropes) drawn RIGID on the flying skull: "
+                "%d group(s), %d row(s), %u part draws so far; the skull's row checked %.1f cm from his skull (at "
+                "most %.0f)",
+                kName, who, s.gearGroupCount, s.gearRows, gearDraws, gearOff, kGearCheckCm);
+        }
         if (!s.landSaid && f.landAt >= 0.0f && age >= f.landAt) {
             s.landSaid = true;
-            Log("%s: %llX head lands %.0f cm from the neck after %.0f ms (%u copies, %u parts drawn)", kName, who,
-                std::hypot(f.landed[0] - s.launchAt[0], f.landed[1] - s.launchAt[1]), f.landAt * 1000.0f, fills,
-                draws);
+            Log("%s: %llX head lands %.0f cm from the neck after %.0f ms (%u copies, %u parts drawn, %u of its "
+                "simulated gear)",
+                kName, who, std::hypot(f.landed[0] - s.launchAt[0], f.landed[1] - s.launchAt[1]), f.landAt * 1000.0f,
+                fills, draws, gearDraws);
         }
         if (!s.restSaid && age >= f.restAt) {
             s.restSaid = true;
             Log("%s: %llX head rests %.0f cm from the neck after %.0f ms, %d bounce(s) (%u copies, %u parts drawn, "
-                "%u refused); it stays until his body is gone",
-                kName, who, f.reach, f.restAt * 1000.0f, f.bounces, fills, draws, refused);
+                "%u of its simulated gear, %u refused); it stays until his body is gone",
+                kName, who, f.reach, f.restAt * 1000.0f, f.bounces, fills, draws, gearDraws, refused);
         }
     }
 }
 
 }  // namespace tsv::decap::fragment
+
+namespace tsv::decap {
+
+bool NextGroupHide(uintptr_t* person, uint16_t* groups, int* count, int most, char* why, size_t size) {
+    std::lock_guard guard(fragment::g_groupHideLock);
+    if (fragment::g_groupHideCount <= 0) return false;
+    const fragment::GroupHide h = fragment::g_groupHides[0];
+    for (int i = 1; i < fragment::g_groupHideCount; ++i) fragment::g_groupHides[i - 1] = fragment::g_groupHides[i];
+    --fragment::g_groupHideCount;
+    *person = h.person;
+    *count = h.count < most ? h.count : most;
+    std::memcpy(groups, h.groups, static_cast<size_t>(*count) * sizeof(uint16_t));
+    std::snprintf(why, size, "%s", h.why);
+    return true;
+}
+
+}  // namespace tsv::decap

@@ -45,6 +45,10 @@
 //                          (the default), or the skull (c_head)
 //   head_bleed on|off      the blood at the neck (on)
 //   bleed_ms <ms>          how long the stump bleeds (1500)
+//   head_gear rigid|hide   the head's gear that the game simulates (the Oni masks, their hair and
+//                          ropes, hanging hair and helmet cloth): rigid on the flying head as
+//                          authored (the default, 2026-12-16), or hidden with the cut (`hide`, the
+//                          old look: a masked head flew bare). See "The head's simulated gear".
 
 #include <cmath>
 #include <cstdint>
@@ -123,6 +127,9 @@ struct Settings {
     bool spray = true;
     int sprayKind = -1;  // the table's entry (0 to 8); -1: the first one set
     bool trail = true;   // a spray on the flying head too, for the first pulses
+    // `head_gear rigid` (2026-12-16; the owner: "when they're wearing a mask it stops it from
+    // working"): the head's gear the game simulates flies rigid on the skull (PartWhy::Gear).
+    bool gearRigid = true;
     bool operator==(const Settings&) const = default;
 };
 
@@ -182,6 +189,11 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
         else if (next == "off") s->bleed = false, ++*i;
         return true;
     }
+    if (w == "head_gear") {
+        if (next == "rigid" || next == "on") s->gearRigid = true, ++*i;
+        else if (next == "hide" || next == "off") s->gearRigid = false, ++*i;
+        return true;
+    }
     if (w == "bleed_ms") {
         float v = static_cast<float>(s->bleedMs);
         number(0.0f, 10000.0f, &v);
@@ -197,9 +209,13 @@ inline int Describe(const Settings& s, char* out, size_t size) {
                              "head_fly fragment (the clean stump and a flying head: his head, hair, helmet and mask "
                              "meshes drawn with a palette of their own, his skeleton untouched; it pops %.0f cm up in "
                              "%d ms, then flies (%.2f of the blade's speed, at most %.0f cm/s, %.0f cm/s up, %.0f "
-                             "deg/s tumble), bounces, rolls and rests within %.0f cm; anything it cannot do: `clean`); "
-                             "the neck %s%s",
+                             "deg/s tumble), bounces, rolls and rests within %.0f cm; anything it cannot do: `clean`; "
+                             "%s); the neck %s%s",
                              s.pop, s.popMs, s.push, s.pushMost, s.lift, s.spin, s.flyMost,
+                             s.gearRigid ? "the gear the game simulates (masks, their hair and ropes) rigid on the "
+                                           "flying head (`head_gear rigid`)"
+                                         : "the gear the game simulates (masks, their hair and ropes) HIDDEN with the "
+                                           "cut (`head_gear hide`)",
                              s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)",
                              s.bleed && s.spray ? ", the spray at the stump" : "");
     }
@@ -877,13 +893,17 @@ inline void Apply(const float* row, const float v[3], float out[3]) {
     for (int i = 0; i < 3; ++i) out[i] = row[i * 4] * v[0] + row[i * 4 + 1] * v[1] + row[i * 4 + 2] * v[2] + row[i * 4 + 3];
 }
 
-// Step 1: the palette's new size. `total` the game's (B), `joints` the head's copy (L). False (the
-// game's size kept) when the game's palette is smaller than his joints (a layout not understood).
-inline bool Enlarge(int32_t total, int32_t joints, int32_t* out) {
+// Step 1: the palette's new size. `total` the game's (B), `joints` the head's copy (L), `gearRows`
+// (G) the rows for his simulated gear, rigid on the skull (below). False (the game's size kept) when
+// the game's palette is smaller than his joints (a layout not understood) or G is out of bounds.
+inline constexpr int kMostGearRows = 512;  // one simulated piece's rows at most (its particles)
+inline bool Enlarge(int32_t total, int32_t joints, int32_t gearRows, int32_t* out) {
     if (joints <= 0 || joints > kMostPaletteJoints || total < joints || total > (1 << 20)) return false;
-    *out = total + joints;
+    if (gearRows < 0 || gearRows > kMostGearRows) return false;
+    *out = total + joints + gearRows;
     return true;
 }
+inline bool Enlarge(int32_t total, int32_t joints, int32_t* out) { return Enlarge(total, joints, 0, out); }
 
 // The head's parts, a bit each.
 struct PartSet {
@@ -906,7 +926,7 @@ struct PartFacts {
     int32_t joints = 0;     // [[record+0x10]]
 };
 
-enum class PartWhy : uint8_t { Ok, NoMesh, NoRecord, NotSkinned, NoStart, PastHim };
+enum class PartWhy : uint8_t { Ok, NoMesh, NoRecord, NotSkinned, NoStart, PastHim, Gear };
 
 inline const char* PartWhyName(PartWhy w) {
     switch (w) {
@@ -916,6 +936,7 @@ inline const char* PartWhyName(PartWhy w) {
         case PartWhy::NotSkinned: return "its skin record has no palette";
         case PartWhy::NoStart: return "its skin record has no start";
         case PartWhy::PastHim: return "its skin record lies past his joints (not the worker's)";
+        case PartWhy::Gear: return "the game simulates it (its rows are the GPU's, after his joints)";
     }
     return "?";
 }
@@ -930,13 +951,83 @@ inline const char* PartWhyName(PartWhy w) {
 // (2026-12-15: every mod-own head that day was refused as "no skin record", 6 of 6: the head was
 // hidden and only the stump seen.) The draw hook's own tests (the binding's palette, a part drawn
 // within 500 ms) still hide the head if such a part is not drawn from the palette after all.
+//
+// A part whose record's rows lie wholly after his joints (start >= L) is one the game SIMULATES:
+// PartWhy::Gear (below, "The head's simulated gear").
 inline PartWhy PartFlies(const PartFacts& p, int32_t joints) {
     if (!p.mesh) return PartWhy::NoMesh;
     if (p.record < 0) return joints > 0 ? PartWhy::Ok : PartWhy::PastHim;
     if (!p.skinned) return PartWhy::NotSkinned;
     if (p.start < 0) return PartWhy::NoStart;
-    if (p.joints <= 0 || static_cast<int64_t>(p.start) + p.joints > joints) return PartWhy::PastHim;
-    return PartWhy::Ok;
+    if (p.joints <= 0) return PartWhy::PastHim;
+    if (static_cast<int64_t>(p.start) + p.joints <= joints) return PartWhy::Ok;
+    if (joints > 0 && p.start >= joints && p.joints <= kMostGearRows) return PartWhy::Gear;
+    return PartWhy::PastHim;  // straddles his joints, or too many rows
+}
+
+// --- The head's simulated gear (2026-12-16, fix/decap-masked-heads) --------------------------------
+//
+// The owner (headset, 2026-12-16): "When I dismember enemies I don't see their head pops, and it
+// looks like when they're wearing a mask it stops it from working ... whatever they wear on the head
+// before the cut is what flies." Today's log: every head cut was a masked Oni, and every one hid
+// the mask: "2 of 4 head group(s) fly ..., 2 hidden (0 with attached things, 2 with a part that
+// cannot fly: its skin record lies past his joints)". The masks are model GROUPS (OniMasks.h), found
+// by name as the head's (HeadGroups.h), but their parts are skinned by skin records of their own.
+//
+// What those records are [static, v1053.9.1110.1020, read 2026-12-16]:
+//   - +0x5793B0 (the palette's size) gives each record with [rec+0x18] set a section of its own
+//     after his skeleton's rows (the u16 at [binding+0x90]): start [rec+0x9C], [[rec+0x10]] rows.
+//   - [rec+0x18] and [rec+0x20] are two GPU buffers of [[rec+0x10]] float3s (+0x57A570), made for
+//     every record a SHOWN part uses and dropped for the rest (+0x9D7070, called by the group
+//     workers): a particle simulation's positions, now and before.
+//   - +0x57D2A0 builds that record's simulation job each frame: its time step, damping and gravity
+//     from the record's data ([rec+0x10]+0x20..+0x28), the camera it last ran for (+0x50/+0x60),
+//     and the palette section it writes, [job+0x100] = the start of its record ([rec+8]+0xC).
+//   - Neither CPU worker (+0x59EC90, +0x59F050) writes past his joints: they fill and upload his
+//     skeleton's L rows. The simulated rows are written on the GPU.
+// So the masks (and their hair and ropes, the heavy's hair, any hanging helmet cloth) are the
+// game's simulated gear. The head's copy (his skeleton's rows moved by the flight) cannot carry
+// rows the GPU writes, so such a part was hidden with the cut and the head flew bare.
+//
+// The fix: the gear flies RIGID on the skull. Its vertices are in his model's bind space (a skinned
+// vertex weighted to several particles needs one space; the mask sits on the head as authored), so
+// the skull's own skinning row (his skeleton's, kept at the cut and moved by the flight) draws it
+// where it sits on the skull in his bind pose, moved as one with the head. The palette gets G more
+// rows after the head's copy ([B + L, B + L + G), G the most rows of any flying piece of gear), each
+// the skull's moved row; a gear part's draw takes start B + L. The gear keeps its authored shape
+// (no swing) on the flying head; on his body it is drawn nowhere (each of its draws is the head's).
+//
+// A check at the cut: the skull's kept row applied to the skull's bind place (its inverse bind,
+// BindPlace) must land within kGearCheckCm of where the game has his skull; else the gear is not
+// drawn rigid and is hidden on his body instead (dismember's group hide), as a gear draw with no
+// palette of his is. `head_gear hide` hides it with the cut, as before.
+inline constexpr float kGearCheckCm = 15.0f;  // a frame of his motion at most; a wrong layout is metres off
+
+// Whether a part of that kind is drawn from the head's own rows.
+inline bool PartCanFly(PartWhy w, bool gearRigid) { return w == PartWhy::Ok || (w == PartWhy::Gear && gearRigid); }
+
+// A joint's bind place (his model space) from its inverse bind: three rows of four floats, local_i
+// = row_i.xyz . x + row_i.w (as the workers read it: [[[person+0x2F8]+0x660]+0xA8] + j * 0x30).
+// The place maps to the joint's own origin: M p + t = 0. False when M is not invertible.
+inline bool BindPlace(const float ib[12], float out[3]) {
+    const float a = ib[0], b = ib[1], c = ib[2], d = ib[4], e = ib[5], f = ib[6], g = ib[8], h = ib[9], k = ib[10];
+    const float det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g);
+    if (!std::isfinite(det) || std::fabs(det) < 1e-6f) return false;
+    const float inv[9] = {(e * k - f * h) / det, (c * h - b * k) / det, (b * f - c * e) / det,
+                          (f * g - d * k) / det, (a * k - c * g) / det, (c * d - a * f) / det,
+                          (d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det};
+    const float t[3] = {ib[3], ib[7], ib[11]};
+    for (int i = 0; i < 3; ++i) out[i] = -(inv[i * 3] * t[0] + inv[i * 3 + 1] * t[1] + inv[i * 3 + 2] * t[2]);
+    return std::isfinite(out[0] + out[1] + out[2]);
+}
+
+// The check at the cut: the skull's kept (absolute) row draws its bind place `bind` at `skull`
+// (where the game has it). `off` gets the distance.
+inline bool GearRowChecks(const float* skullRow, const float bind[3], const float skull[3], float* off) {
+    float at[3];
+    Apply(skullRow, bind, at);
+    *off = Apart(at, skull);
+    return std::isfinite(*off) && *off <= kGearCheckCm;
 }
 
 // What a head group does: its parts fly; a group with a part that cannot fly, or with attached
@@ -948,6 +1039,37 @@ inline GroupFate GroupFateOf(int parts, int flying, int children) {
     if (parts <= 0) return GroupFate::Empty;
     return flying == parts ? GroupFate::Flies : GroupFate::Hidden;
 }
+
+// One head group's parts, counted at the cut (the pure plan of Take).
+struct GroupParts {
+    int parts = 0;     // drawn parts (a mesh)
+    int skeleton = 0;  // drawn from his skeleton's rows (PartWhy::Ok)
+    int gear = 0;      // the game's simulated gear (PartWhy::Gear)
+    int gearRows = 0;  // the most rows of one of its gear parts
+    int children = 0;
+    PartWhy firstNo = PartWhy::Ok;  // the first part that cannot fly, if any
+    void Add(PartWhy w, int32_t rows) {
+        if (w == PartWhy::NoMesh) return;
+        ++parts;
+        if (w == PartWhy::Ok) {
+            ++skeleton;
+        } else if (w == PartWhy::Gear) {
+            ++gear;
+            if (rows > gearRows) gearRows = rows;
+        } else if (firstNo == PartWhy::Ok) {
+            firstNo = w;
+        }
+    }
+    int Flying(bool gearRigid) const { return skeleton + (gearRigid ? gear : 0); }
+    GroupFate Fate(bool gearRigid) const { return GroupFateOf(parts, Flying(gearRigid), children); }
+    // Why it does not fly (for the log), when it does not.
+    const char* Why(bool gearRigid) const {
+        if (children > 0) return "attached things";
+        if (firstNo != PartWhy::Ok) return PartWhyName(firstNo);
+        if (gear > 0 && !gearRigid) return "the game simulates it (`head_gear hide`)";
+        return "";
+    }
+};
 
 // The four sites (build v1053.9.1110.1020), each found at its place by its bytes, else by its
 // pattern once in .text. `hook` from the pattern's start to the hooked instruction.
