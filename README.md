@@ -622,10 +622,6 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 *Three kunai at once: hold them fanned between the fingers and throw, and they spread to the enemies in front; two go down from one volley (2026-12-16, bout 358).*
 
-![In Mushin's night storm the onryō dashes into a charging Mongol and cuts; when the lightning flashes, his headless body is still standing in the grass](assets/mushin-decap.gif)
-
-*Dismemberment: Mushin's dash takes the head clean off, and the lightning shows the body still standing without it (2026-12-16, bout 356, native stereo).*
-
 ![Under a blood-red sun, a masked Oni band closes in: the onryō is cut down in the grass while an Oni berserker stands over it and an Oni archer looses arrows from further back](assets/oni-archer-kills-you.gif)
 
 *Legends Oni in single player, with their masks: a band of six (berserkers, a shieldman and an archer) cuts the onryō down, and the sun turns red while they're near (2026-12-15, bout 336, native stereo with frame generation).*
