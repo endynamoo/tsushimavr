@@ -24,6 +24,8 @@ add_library(tsushimavr SHARED
     src/game/CutsceneSkipGame.cpp
     src/game/PromptStopGame.cpp
     src/game/GameMenuGame.cpp
+    src/game/HudHideGame.cpp
+    src/game/HudStyleGame.cpp
     src/game/ProgressionXpGame.cpp
     src/game/FlatFastForwardGame.cpp
     src/game/SkipSeekProbe.cpp
@@ -3823,6 +3825,15 @@ tsv_selftest(vr_ui_selftest)
 # the comfort limit, the quad's size and the texture's, for Quest 3, 16:9 and 0.93:1 sources, other FOVs.
 #   build\bin\hud_single_selftest.exe
 tsv_selftest(hud_single_selftest)
+# game_hud.txt health (src/xr/HudHealth.h): the keep and drop rectangles on 0.93:1 and 16:9 images, the
+# composite's rows, the map's kept shares, the plan keeping its bottom edge (HudSingle.h keepBottom), and
+# shaders/hud.hlsl's numbers against the header's.
+#   build\bin\hud_health_selftest.exe
+tsv_selftest(hud_health_selftest SOURCE_DIR)
+# hud_hide.txt and hud_style.txt (src/game/HudHide.h, src/game/HudStyle.h): the words, the defaults, the
+# limits on the mod's held RT and RB (the wheels' root), the screens' openings, the getters' answers.
+#   build\bin\hud_hide_selftest.exe
+tsv_selftest(hud_hide_selftest)
 # The mod's own text in the headset (src/xr/BannerLayout.h): a banner's text fitted to its rows, the
 # queue (one-shots wait, a prompt holds the strip, readouts take it free), the bands clear of the HUD,
 # the subtitles and the debug panel, the letters' sizes.

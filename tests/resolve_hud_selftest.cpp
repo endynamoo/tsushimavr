@@ -132,6 +132,71 @@ void TestReadout() {
     Check("readout: Resolve not known: hidden", !o.show);
 }
 
+// 2026-12-16 (game_hud.txt health drops the game's own pips): every change, a refused heal, the
+// whole pips' ticks, and waiting for Ki's readout.
+void TestEveryChange() {
+    Check("pips: one gained", WholePips(2.0f, 3.0f) == 1);
+    Check("pips: one spent (a heal)", WholePips(3.0f, 2.0f) == -1);
+    Check("pips: a share of one: none", WholePips(2.1f, 2.6f) == 0);
+    Check("pips: crossing a whole one counts", WholePips(2.9f, 3.1f) == 1);
+    Check("pips: a hair under counts as whole", WholePips(2.998f, 4.0f) == 1);
+    Check("pips: two at once", WholePips(0.5f, 2.5f) == 2);
+    Check("pips: not a Resolve", WholePips(-1.0f, 3.0f) == 0 && WholePips(1.0f, 1.0e9f) == 0);
+
+    Readout r;
+    char t[64];
+    ReadoutIn in;
+    in.known = true;
+    in.most = 4.0f;
+    in.resolve = 2.0f;
+    in.now = 1000;
+    ReadoutOut o = r.Update(in, t, sizeof(t));
+    Check("every change: nothing yet: hidden", !o.show);
+    in.gameChange = true;  // a kill gave one
+    in.resolve = 3.0f;
+    in.now = 1100;
+    o = r.Update(in, t, sizeof(t));
+    Check("every change: the game's own change shows it", o.show && o.began &&
+                                                             std::strcmp(t, "Resolve [###-] 3.0") == 0);
+    in.gameChange = false;
+    in.now = 1100 + kLingerMs;
+    o = r.Update(in, t, sizeof(t));
+    Check("every change: down after the linger", !o.show && o.ended);
+    // A heal refused for lack of Resolve.
+    in.resolve = 0.4f;
+    in.refused = true;
+    in.now = 5000;
+    o = r.Update(in, t, sizeof(t));
+    Check("refused: shown, and why", o.show && std::strcmp(t, "Resolve [----] 0.4: not enough to heal") == 0);
+    in.refused = false;
+    in.now = 5000 + kLingerMs - 1;
+    o = r.Update(in, t, sizeof(t));
+    Check("refused: the reason stays with it", o.show && std::strstr(t, "not enough") != nullptr);
+    in.now = 5000 + kLingerMs;
+    o = r.Update(in, t, sizeof(t));
+    Check("refused: then down", !o.show);
+    // Ki's readout has the strip: the change waits, its time held.
+    in.gameChange = true;
+    in.resolve = 1.0f;
+    in.yield = true;
+    in.now = 9000;
+    o = r.Update(in, t, sizeof(t));
+    Check("yield: not shown while Ki's readout is up", !o.show);
+    in.gameChange = false;
+    in.now = 9000 + 3 * kLingerMs;  // Ki's readout stays a long time
+    o = r.Update(in, t, sizeof(t));
+    Check("yield: still waiting", !o.show);
+    in.yield = false;
+    in.now += 16;
+    o = r.Update(in, t, sizeof(t));
+    Check("yield: shown once the strip is free", o.show && o.began);
+    in.now += kLingerMs;
+    o = r.Update(in, t, sizeof(t));
+    Check("yield: for its own time, then down", !o.show);
+    Check("text: the refusal fits the readout's buffer",
+          std::strlen("Resolve [##########] 10.0: not enough to heal") < 64);
+}
+
 }  // namespace
 
 int main() {
@@ -139,6 +204,7 @@ int main() {
     TestSync();
     TestText();
     TestReadout();
+    TestEveryChange();
     std::printf("resolve_hud_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -50,6 +50,10 @@ void HitLanded(float share, bool kill);
 // category is never felt.
 void CuePulse(float strength, unsigned ms,
               haptics::Category category = haptics::Category::Interaction);
+// A soft tick in the off (left) hand, 0 to 1, for `ms`: a whole pip of Resolve gained or spent
+// (game/ResolveHud.h; the game's own pips are off the HUD with game_hud.txt health). Any thread.
+// Interaction.
+void OffHandTick(float strength, unsigned ms);
 // A short tick for the right hand, 0 to 1: a tanto's take (Interaction), or the blade meeting
 // something solid (sparks.txt; Contact).
 void TickPulse(float strength, haptics::Category category = haptics::Category::Interaction);

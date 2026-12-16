@@ -14,6 +14,7 @@
 #include "game/ItemBannerGame.h"
 #include "render/ShaderSet.h"
 #include "xr/GameHud.h"
+#include "xr/HudHealth.h"
 #include "xr/HudLayout.h"
 #include "xr/HudSingle.h"
 #include "xr/BodyFollow.h"
@@ -24,12 +25,13 @@ namespace tsv::xr::hudlayer {
 namespace {
 
 // shaders/hud.hlsl's cbuffer: info, mask, extra, tint, fit, src, compose, cutAt and cutAdd (the
-// single quad's rectangle and composite).
-constexpr UINT kConstants = 36;
+// single quad's rectangle and composite), health (game_hud.txt health: xr/HudHealth.h).
+constexpr UINT kConstants = 40;
 constexpr int kSrc = 20;      // src's first number
 constexpr int kCompose = 24;  // compose's (x: the composite's height)
 constexpr int kCutAt = 28;
 constexpr int kCutAdd = 32;
+constexpr int kHealth = 36;   // x: 1 with game_hud.txt health; y: the game's image's width over its height
 // The single quad's rectangle and composite (`plan`), or the whole image as it is (null: every
 // pass but the single quad's).
 void SetSource(float* constants, const hudsingle::Plan* plan) {
@@ -178,7 +180,19 @@ bool g_fileThere = false;  // hud.txt
 
 // game_hud.txt (xr/GameHud.h): which of the game's HUD the headset shows. Read on the render
 // thread (Wanted, GameHudMode), looked at once a second, logged at load and on each change.
-gamehud::Mode g_gameHud = gamehud::Mode::On;
+gamehud::Mode g_gameHud = gamehud::Mode::Health;
+bool HealthOnly() { return g_gameHud == gamehud::Mode::Health; }
+float ImageWidthOverHeight() {
+    return hudhealth::WidthOverHeight(g_gameWidth.load(std::memory_order_relaxed),
+                                      g_gameHeight.load(std::memory_order_relaxed));
+}
+// shaders/hud.hlsl `health`, for every pass (the quads' and the eyes').
+void SetHealth(float* constants) {
+    constants[kHealth] = HealthOnly() ? 1.0f : 0.0f;
+    constants[kHealth + 1] = ImageWidthOverHeight();
+    constants[kHealth + 2] = 0.0f;
+    constants[kHealth + 3] = 0.0f;
+}
 
 void PollGameHud() {
     static uint64_t lastCheck = 0;
@@ -690,9 +704,18 @@ void KeepChain() {
         // hud_compose auto without hud_gaps: the rows the session never had UI in (of the whole
         // image: only with the whole image as the source).
         const bool wholeSource = in.src[0] == 0.0f && in.src[1] == 0.0f && in.src[2] == 1.0f && in.src[3] == 1.0f;
+        // game_hud.txt health (xr/HudHealth.h): the rows of its keep rectangles only, from the first
+        // frame; the bottom edge (the health bar) stays where the whole image's was.
+        const bool health = HealthOnly();
+        in.keepBottom = health;
         if (g_vrUi.hudComposeAuto && in.runCount == 0 && wholeSource) {
-            for (int i = 0; i < g_runCount; ++i) in.runs[i] = g_runs[i];
-            in.runCount = g_runCount;
+            if (health) {
+                in.runCount = hudhealth::Runs(hudhealth::WidthOverHeight(in.gameWidth, in.gameHeight), in.runs,
+                                              hudsingle::kMostCuts);
+            } else {
+                for (int i = 0; i < g_runCount; ++i) in.runs[i] = g_runs[i];
+                in.runCount = g_runCount;
+            }
         }
         const hudsingle::Plan plan = hudsingle::Make(in);
         if (!plan.ok) return;
@@ -702,7 +725,10 @@ void KeepChain() {
             char compose[256];
             if (plan.compose.on) {
                 int n = std::snprintf(compose, sizeof(compose), "a composite %.3f of the source's height, 1:1, "
-                                      "leaving out the rows never with UI:", plan.compose.height);
+                                      "leaving out %s:", plan.compose.height,
+                                      health ? "the rows of no health-only rectangle (game_hud.txt health; "
+                                               "its bottom edge kept)"
+                                             : "the rows never with UI");
                 for (int i = 0; i < plan.compose.cuts && n > 0 && n < static_cast<int>(sizeof(compose)); ++i) {
                     n += std::snprintf(compose + n, sizeof(compose) - n, " v %.3f-%.3f", plan.compose.left[i].v0,
                                        plan.compose.left[i].v1);
@@ -710,6 +736,7 @@ void KeepChain() {
             } else {
                 std::snprintf(compose, sizeof(compose), "the source whole, undistorted (%s)",
                               !g_vrUi.hudComposeAuto ? "hud_compose whole"
+                              : health && in.runCount == 0 ? "no rows to leave out on this image's shape"
                               : in.runCount == 0      ? "no rows to leave out yet: the UI's map needs 30 s of HUD"
                                                       : "the rows to leave out are too few");
             }
@@ -862,8 +889,32 @@ bool CreateMap() {
 void ReadSingle(const float* cells, int stride) {
     int lit = 0;
     bool wash = false;
-    const float intensity = hudsingle::Intensity(cells, stride, &lit, &wash);
-    if (g_rows.Add(cells, stride) || (g_rows.readings == hudsingle::kLeastReadings && !wash)) {
+    float intensity = hudsingle::Intensity(cells, stride, &lit, &wash);  // the wash: the whole image's
+    // game_hud.txt health (xr/HudHealth.h): the HUD is what the quad keeps. Only the kept share of
+    // each cell counts for its presence (the linger, the come-round); its composite is its own
+    // rectangles' rows (KeepChain), so the session's rows are not gathered.
+    static float weights[hud::kMapRows * hud::kMapCols];
+    static float weightsFor = -1.0f;
+    static float kept[hud::kMapRows * hud::kMapCols];
+    if (HealthOnly() && cells && stride >= hud::kMapCols) {
+        const float wh = ImageWidthOverHeight();
+        if (wh != weightsFor) {
+            weightsFor = wh;
+            for (int r = 0; r < hud::kMapRows; ++r) {
+                for (int c = 0; c < hud::kMapCols; ++c) weights[r * hud::kMapCols + c] = hudhealth::CellKeep(r, c, wh);
+            }
+        }
+        for (int r = 0; r < hud::kMapRows; ++r) {
+            for (int c = 0; c < hud::kMapCols; ++c) {
+                kept[r * hud::kMapCols + c] = cells[r * stride + c] * weights[r * hud::kMapCols + c];
+            }
+        }
+        cells = kept;
+        stride = hud::kMapCols;
+        intensity = hudsingle::Intensity(cells, stride, nullptr, nullptr);
+    }
+    if (!HealthOnly() &&
+        (g_rows.Add(cells, stride) || (g_rows.readings == hudsingle::kLeastReadings && !wash))) {
         hudsingle::Run runs[hudsingle::kMostCuts];
         const int n = hudsingle::EmptyRuns(g_rows, runs, hudsingle::kMostCuts);
         bool same = n == g_runCount;
@@ -983,6 +1034,17 @@ void MapUi(ID3D12GraphicsCommandList* list, const float constants[kConstants]) {
                 p.name, p.u0, p.u1, p.v0, p.v1, cut.edge, 100.0f * cut.share);
         }
         if (!cuts) Log("hud: the UI's map: no part cuts UI in two");
+        // game_hud.txt health (xr/HudHealth.h): the map's rows that meet its rectangles, the rectangles
+        // drawn in, so a run shows whether each element falls inside its own.
+        if (HealthOnly()) {
+            char rects[hud::kMapRows * (hud::kMapCols + 1) + 1];
+            int first = -1, last = -1;
+            hudhealth::MapRectsText(g_map, ImageWidthOverHeight(), rects, sizeof(rects), &first, &last);
+            Log("hud: game_hud.txt health's rectangles on the UI's map (rows %d-%d of %d, one character a cell, "
+                "rows split by '|'; kept: '#' UI often, '+' at times, 'k' none; dropped: 'X' UI, 'd' none; the "
+                "eyes out of a fight: ':' UI, '.' none): %s",
+                first, last, hud::kMapRows, rects);
+        }
         // The single quad (HudSingle.h): the session's rows with UI and the runs left out.
         if (Single()) {
             int uiRows = 0;
@@ -1436,6 +1498,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     // The single quad: its source rectangle over the whole target (the probe and the map put
     // 0 0 1 1 back for theirs).
     if (Single()) SetSource(constants, &g_plan);
+    SetHealth(constants);  // game_hud.txt health (xr/HudHealth.h)
     // The single quad's linger clock (HudSingle.h Presence): a gap in the drawing (a menu, a
     // cutscene) ends any linger and counts as the quad empty.
     {
@@ -1657,7 +1720,7 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     // out), tint (no guard: the eyes keep what the game shows), fit (none: the eyes show the
     // world under the UI anyway).
     const float share = weight > 1.0f ? 1.0f : weight;
-    const float constants[kConstants] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
+    float constants[kConstants] = {g_settings.band, share, 0.0f, static_cast<float>(g_settings.layout),
                                  1.0f, g_settings.mask, g_settings.fullLayer ? 1.0f : 0.0f, mode,
                                  0.0f, BannerWanted(true) ? 1.0f : 0.0f,
                                  PopupWanted(true) ? 1.0f : 0.0f,
@@ -1666,6 +1729,7 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
                                  0.0f, 0.0f, 0.0f, 0.0f,
                                  0.0f, 0.0f, 1.0f, 1.0f,
                                  1.0f, 1.0f, 1.0f, 0.0f};
+    SetHealth(constants);  // the dropped rectangles stay out of the eyes too (xr/HudHealth.h)
     list->SetGraphicsRoot32BitConstants(1, kConstants, constants, 0);
     list->SetPipelineState(g_eyePso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1743,7 +1807,8 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
     // eyes, the plan's size.
     if (Single() && g_plan.ok) {
         if (!gamehud::PieceShown(g_gameHud, gamehud::Piece::Band)) return 0;
-        float pitch = g_anchor.pitch + g_settings.tilt * hud::kDeg;
+        // The plan's tilt: hud.txt's, or with game_hud.txt health the one that keeps its bottom edge.
+        float pitch = g_anchor.pitch + g_plan.tiltDeg * hud::kDeg;
         if (pitch > g_settings.upMax * hud::kDeg) pitch = g_settings.upMax * hud::kDeg;
         // The head lead (HudSingle.h HeadLead): with the body follow, a share of the head's yaw off
         // the anchor, steadier in a fight.

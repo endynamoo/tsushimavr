@@ -105,6 +105,7 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/InfiniteResolveGame.h"
 #include "game/AutoTraverse.h"
 #include "game/HandInteract.h"
 #include "game/WalkupGame.h"
@@ -645,6 +646,8 @@ std::atomic<float> g_punchPulse[2] = {0.0f, 0.0f};  // PunchPulse, each hand
 std::atomic<float> g_tickPulse{0.0f};    // Interaction
 std::atomic<float> g_contactTick{0.0f};  // Contact
 std::atomic<float> g_cuePulse{0.0f};  // both hands (CuePulse), with its length
+std::atomic<float> g_offTick{0.0f};   // the left hand (OffHandTick), with its length
+std::atomic<unsigned> g_offTickMs{0};
 std::atomic<unsigned> g_cueMs{0};
 std::atomic<int> g_cueCategory{static_cast<int>(haptics::Category::Interaction)};
 std::atomic<float> g_damageAmount{0.0f};  // DamageTaken, summed until the hands buzz
@@ -745,6 +748,11 @@ void BuzzHands() {
             static_cast<haptics::Category>(g_cueCategory.load(std::memory_order_relaxed));
         PulseHand(0, std::min(1.0f, standoffCue), ns, category);
         PulseHand(1, std::min(1.0f, standoffCue), ns, category);
+    }
+    const float offTick = g_offTick.exchange(0.0f, std::memory_order_relaxed);
+    if (offTick > 0.0f) {
+        const uint64_t ns = static_cast<uint64_t>(g_offTickMs.load(std::memory_order_relaxed)) * 1000000u;
+        PulseHand(0, std::min(1.0f, offTick), ns, haptics::Category::Interaction);
     }
     const float tick = g_tickPulse.exchange(0.0f, std::memory_order_relaxed);
     if (tick > 0.0f && !(hit > 0.0f)) {
@@ -2526,6 +2534,11 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     }
     if (out.rb) {
         pad->rightShoulder = true;
+    }
+    // The gourd pressed at the mouth: with under one Resolve the readout says the heal is refused
+    // (game/ResolveHud.h; the game's own pips are off the HUD with game_hud.txt health).
+    for (int side = 0; side < 2; ++side) {
+        if (out.hand[side].event == tg::Event::Drank && out.hand[side].pressed) infiniteresolve::NoteHealAsked();
     }
     // vr_input.txt `heal_direct` (on by default, DirectAsk.h): the heal asked of the game by key
     // as the gourd is pressed at the mouth; its D-pad button only if the game says no.
@@ -11405,6 +11418,11 @@ void HitLanded(float share, bool kill) {
     const haptics::HitFeel feel = haptics::Landed(share, kill);
     g_hitTail.store(feel.tail.amplitude, std::memory_order_relaxed);
     g_hitPulse.store(feel.hit.amplitude, std::memory_order_relaxed);
+}
+
+void OffHandTick(float strength, unsigned ms) {
+    g_offTickMs.store(ms, std::memory_order_relaxed);
+    g_offTick.store(strength, std::memory_order_relaxed);
 }
 
 void CuePulse(float strength, unsigned ms, haptics::Category category) {

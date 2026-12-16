@@ -305,13 +305,40 @@ inline const std::vector<Choice>& AutoMountChoices() {
 // tick. Off with no file. When it cannot run, the game says why and closes (the owner,
 // 2026-12-09: no silent fall-back), or with `on fallback` the eyes alternate for that run.
 // game_hud.txt (xr/GameHud.h; the owner, 2026-12-11: "disable the UI ... build our own new UI
-// on top"): which of the game's own HUD the headset shows. Menus, map, cutscenes and the mod's
-// own banners are never touched; the flat window keeps the game's HUD. Not headset-tested yet.
+// on top"; 2026-12-16: "just leave the health and our banners and stuff"): which of the game's own
+// HUD the headset shows. Menus, map, cutscenes and the mod's own banners are never touched; the
+// flat window keeps the game's HUD. Health only (no file) is the default since 2026-12-16, not
+// headset-tested yet.
 inline const std::vector<Choice>& GameHudChoices() {
     static const std::vector<Choice> all = {
-        {L"On: the game's HUD in front of you, as before", nullptr},
+        {L"Health only: the health bar, the heal/revive and standoff prompts and subtitles in front of you; no Resolve pips or stance corner; markers in the world", nullptr},
+        {L"On: the game's whole HUD in front of you, as before", "on\n"},
         {L"Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world", "minimal\n"},
         {L"Off: none of the game's HUD (no subtitles, prompts or markers either)", "off\n"},
+    };
+    return all;
+}
+
+// hud_hide.txt (game/HudHide.h, docs/HUD-PERIPHERAL-CUES.md 3; the owner, 2026-12-16: "Remove the
+// gadget selection and the weapon style selection from the UI so it doesn't pop up anymore ... Same
+// with the hit indicator"): the game's own pop-ups and corner icons hidden at their source (the
+// flat window too), and the mod's held RT and RB kept short so the wheels never open. Hidden with
+// no file. Not headset-tested yet.
+inline const std::vector<Choice>& HudHideChoices() {
+    static const std::vector<Choice> all = {
+        {L"Hidden: the stance and tool wheels, the stance symbol, the tool icons and the hit marker never pop up", nullptr},
+        {L"Shown: the game's own pop-ups and corner icons, as before", "off\n"},
+    };
+    return all;
+}
+
+// hud_style.txt (game/HudStyle.h, docs/HUD-PERIPHERAL-CUES.md 2): the game's HUD options as its
+// scripts see them, the save untouched. The game's own with no file. Not headset-tested yet.
+inline const std::vector<Choice>& HudStyleChoices() {
+    static const std::vector<Choice> all = {
+        {L"The game's own HUD Style and arrow warnings (its Options)", nullptr},
+        {L"No arrow warnings (the game's Projectile Indicator), for the mod's own edge cues", "arrow_indicator 0\n"},
+        {L"Minimal: the game's Expert HUD (no detection meters, and no text on button prompts)", "minimal\n"},
     };
     return all;
 }
@@ -1087,6 +1114,8 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
         {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
+        {Tab::Picture, L"hud_hide.txt", Kind::Choice, L"The game's pop-ups: the stance and tool wheels, the stance symbol, the tool icons and the hit marker (words: screen names, none, hold_rt, hold_rb)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HudHideChoices()},
+        {Tab::Picture, L"hud_style.txt", Kind::Choice, L"The game's HUD Style and arrow warnings as its scripts see them (your save is not changed; a change may wait for a load)", 0, {}, {}, {}, Rule::None, true, false, nullptr, false, &HudStyleChoices()},
         {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},
         // vr_ui.txt (xr/VrUi.h, docs/VR-UI-REWORK.md; the owner, 2026-12-15: "UI rework to make it
         // good in VR"): shipped present (core/ShippedDefaults.h).

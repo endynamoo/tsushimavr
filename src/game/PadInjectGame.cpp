@@ -18,6 +18,9 @@
 #include "common/Log.h"
 #include "platform/ExitGuard.h"
 #include "core/Signatures.h"
+#include "game/GameMenuGame.h"
+#include "game/HudHide.h"
+#include "game/HudHideGame.h"
 #include "xr/IntentLayer.h"
 
 namespace tsv::padinject {
@@ -899,12 +902,34 @@ void Submit(const input::GamepadState& pad) {
     if (!g_full.load(std::memory_order_relaxed)) return;
     static TriggerBits triggers;
     static uint64_t previous = 0;
-    const uint64_t bits = ButtonBits(pad) | triggers.Update(pad.leftTrigger, pad.rightTrigger);
+    uint64_t bits = ButtonBits(pad) | triggers.Update(pad.leftTrigger, pad.rightTrigger);
+    float rightTrigger = pad.rightTrigger;
+    {
+        // hud_hide.txt (game/HudHide.h HoldGuard): the game's stance wheel opens on a held RT and
+        // its tool wheel on a held RB. The mod's RT (the mount's press, the player's own trigger
+        // with a sword) and RB (a gadget's throw) reach the game as presses, never held past
+        // hold_rt / hold_rb ms; RT is not limited while LT aims (the bow) or a game menu is up.
+        static hudhide::HoldGuard guard;
+        const uint64_t now = GetTickCount64();
+        int menus = 0;
+        gamemenu::MenuScreens(&menus, nullptr);
+        const bool lt = (bits & Mask(kLT)) != 0;
+        const hudhide::HoldGuard::Out held =
+            guard.Step((bits & Mask(kRT)) != 0, (bits & Mask(kRB)) != 0, lt, menus > 0, now,
+                       hudhide::HoldRtMs(), hudhide::HoldRbMs());
+        if (guard.RtCut()) {
+            bits &= ~Mask(kRT);
+            rightTrigger = 0.0f;  // the game's own threshold must not see it either
+        }
+        if (!held.rb) bits &= ~Mask(kRB);
+        hudhide::NotePad(now, guard.RtSince(), guard.RtCut(), guard.RbSince(), guard.RbCut(), lt,
+                         held.rtCutNow, held.rbCutNow);
+    }
     const uint64_t rises = bits & ~previous;
     previous = bits;
     g_level.store(bits, std::memory_order_relaxed);
     if (rises) g_rises.fetch_or(rises, std::memory_order_relaxed);
-    g_triggers.store(PackTriggers(pad.leftTrigger, pad.rightTrigger), std::memory_order_relaxed);
+    g_triggers.store(PackTriggers(pad.leftTrigger, rightTrigger), std::memory_order_relaxed);
     // The sticks shaped as the game's XInput pad shapes them (PadInject.h XInputStick): walk and
     // run as on the virtual pad. vr_input.txt `raw_sticks`: as read.
     StickAxes left{pad.leftStickX, pad.leftStickY}, right{pad.rightStickX, pad.rightStickY};

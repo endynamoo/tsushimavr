@@ -59,6 +59,10 @@ void Announce(const char* text);
 // ki.txt read (the XR thread, when it changed).
 void SetSettings(bool exists, const std::string& text);
 
+// Ki's readout has the banner strip now (Tick's last): the Resolve readout waits while it does
+// (ResolveHud.h, InfiniteResolveGame.cpp SyncHud). Any thread.
+bool ReadoutUp();
+
 // Once an input frame (the XR thread): the defense bus's parries and dodges, the regen out of
 // combat, the floor after a load or a respawn, the second pulse of a refusal and the readout.
 // base: the game's image (0 before it is known).

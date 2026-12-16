@@ -27,7 +27,9 @@ void Check(const char* name, bool ok) {
 
 void TestParse() {
     using gamehud::Mode;
-    Check("parse: no text is on", gamehud::Parse("").mode == Mode::On);
+    Check("parse: no text is health (the default, 2026-12-16)", gamehud::Parse("").mode == Mode::Health);
+    Check("parse: health", gamehud::Parse("health\n").mode == Mode::Health);
+    Check("parse: health_only", gamehud::Parse("HEALTH_ONLY").mode == Mode::Health);
     Check("parse: on", gamehud::Parse("on\n").mode == Mode::On);
     Check("parse: minimal", gamehud::Parse("minimal\n").mode == Mode::Minimal);
     Check("parse: off", gamehud::Parse("off\r\n").mode == Mode::Off);
@@ -36,7 +38,7 @@ void TestParse() {
     Check("parse: the last word wins", gamehud::Parse("off\non\n").mode == Mode::On);
     const gamehud::Config odd = gamehud::Parse("maybe\n");
     Check("parse: an unknown word is flagged", odd.unknown);
-    Check("parse: and leaves it on", odd.mode == Mode::On);
+    Check("parse: and leaves it health", odd.mode == Mode::Health);
     Check("parse: known words are not flagged", !gamehud::Parse("minimal\n").unknown);
 }
 
@@ -56,6 +58,14 @@ void TestPieces() {
         Check("minimal: corners, banner and pop-ups dropped", !gamehud::PieceShown(Mode::Minimal, p));
     }
     Check("eyes: on", gamehud::EyesShown(Mode::On));
+    Check("eyes: health (the world's prompts out of a fight)", gamehud::EyesShown(Mode::Health));
+    for (int i = 0; i < gamehud::kPieces; ++i) {
+        Check("health: every piece (the shader keeps its rectangles)",
+              gamehud::PieceShown(Mode::Health, static_cast<Piece>(i)));
+    }
+    Check("health: its name parses back", gamehud::Parse(gamehud::Name(Mode::Health)).mode == Mode::Health &&
+                                               std::strcmp(gamehud::Name(Mode::Health), "health") == 0);
+    Check("health: said", std::strstr(gamehud::Describe(Mode::Health), "health bar") != nullptr);
     Check("eyes: minimal", gamehud::EyesShown(Mode::Minimal));
     Check("eyes: not off", !gamehud::EyesShown(Mode::Off));
     Check("names", std::strcmp(gamehud::Name(Mode::On), "on") == 0 &&

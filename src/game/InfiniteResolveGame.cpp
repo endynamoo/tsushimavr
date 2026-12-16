@@ -20,6 +20,7 @@
 #include "game/MushinGame.h"
 #include "game/ResolveHud.h"
 #include "xr/DebugPanelLayer.h"
+#include "xr/HeadTracking.h"
 
 namespace tsv::infiniteresolve {
 namespace {
@@ -48,6 +49,10 @@ std::atomic<uint32_t> g_storedBits{0};
 std::atomic<uintptr_t> g_storedJin{0};     // the hero the stored value is of (0: none yet)
 std::atomic<uint8_t> g_hudMode{static_cast<uint8_t>(resolvehud::Mode::Both)};
 bool g_replaying = false;                  // the game's thread: our own setter call runs
+std::atomic<bool> g_healAsked{false};      // NoteHealAsked: the gourd pressed at the mouth
+// A whole pip gained or spent: a soft tick in the off hand (ResolveHud.h WholePips).
+constexpr float kPipTick = 0.35f;
+constexpr unsigned kPipTickMs = 25;
 
 template <typename T>
 bool ReadValue(uintptr_t address, T* out) {
@@ -298,17 +303,53 @@ void SyncHud(uintptr_t jin) {
             }
         }
     }
-    // The mod's own pips. Not while Ki is on (KiGame.cpp shows the keys on the same strip, and
-    // the mod no longer spends Resolve).
-    if (!resolvehud::PipsOn(mode) || ki::On()) return;
+    // Every change of Resolve, the game's own too (a kill, a parry, a heal): the game's pips are
+    // off the HUD with game_hud.txt health (docs/HUD-PERIPHERAL-CUES.md 5), so the mod's readout
+    // and a tick in the off hand say it.
+    static float lastSeen = -1.0f;
+    static uintptr_t lastJin = 0;
+    if (jin != lastJin) {
+        lastJin = jin;
+        lastSeen = -1.0f;  // a load or another hero: no change counted
+    }
+    const bool changed = known && lastSeen >= 0.0f && std::fabs(current - lastSeen) > resolvehud::kSame;
+    const int pips = changed ? resolvehud::WholePips(lastSeen, current) : 0;
+    const float before = lastSeen;
+    if (known) lastSeen = current;
+    // The gourd at the mouth with under one Resolve: the heal is refused (the game's own rule).
+    static uint64_t secondTickAt = 0;
+    const bool asked = g_healAsked.exchange(false, std::memory_order_relaxed);
+    const bool refused = asked && known && current < 1.0f - resolvehud::kSame && !On();
+    if (secondTickAt && now >= secondTickAt) {
+        secondTickAt = 0;
+        xr::CuePulse(0.3f, 40);  // the dry double tick's second (ki::Refuse's feel)
+    }
+    if (!resolvehud::PipsOn(mode)) return;
+    if (pips != 0) {
+        xr::OffHandTick(kPipTick, kPipTickMs);
+        Log("%s: Resolve %.2f -> %.2f (%+d whole pip(s), %s): a soft tick in the left hand", resolvehud::kName,
+            before, current, pips, modChange ? "the mod's" : "the game's");
+    }
+    if (refused) {
+        xr::CuePulse(0.3f, 40);
+        secondTickAt = now + 80;
+        Log("%s: a heal asked with Resolve %.2f (under one): refused by the game; the readout says so, with "
+            "the dry double tick", resolvehud::kName, current);
+    }
+    // The mod's own pips. With Ki on (KiGame.cpp shows the keys on the same strip, and the mod's
+    // abilities spend Ki), they wait while Ki's readout is up, and Mushin or Chi-Homura running
+    // does not show them.
     resolvehud::ReadoutIn in;
     in.now = now;
-    in.running = mushin::Active() || chihomura::Active();
+    in.running = !ki::On() && (mushin::Active() || chihomura::Active());
     in.modChange = modChange;
+    in.gameChange = changed;
+    in.refused = refused;
+    in.yield = ki::On() && ki::ReadoutUp();
     in.known = known;
     in.resolve = current;
     in.most = MaxOf(jin);
-    char text[48];
+    char text[64];
     const resolvehud::ReadoutOut out = readout.Update(in, text, sizeof(text));
     if (out.show && out.redraw) {
         xr::debugpanellayer::UpdateBanner(text, resolvehud::kBannerMs, resolvehud::kYawDeg,
@@ -316,11 +357,17 @@ void SyncHud(uintptr_t jin) {
     }
     if (out.began) {
         Log("%s: the pips up (%s): %s", resolvehud::kName,
-            in.running ? "Mushin or Chi-Homura runs" : "the mod changed Resolve", text);
+            in.running ? "Mushin or Chi-Homura runs"
+            : refused  ? "a heal refused"
+            : changed  ? "Resolve changed"
+                       : "the mod changed Resolve",
+            text);
     } else if (out.ended) {
         Log("%s: the pips down", resolvehud::kName);
     }
 }
+
+void NoteHealAsked() { g_healAsked.store(true, std::memory_order_relaxed); }
 
 bool PlaceKnown() { return g_known.load(std::memory_order_relaxed); }
 

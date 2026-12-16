@@ -21,6 +21,8 @@
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/GameMenuGame.h"
+#include "game/HudHideGame.h"
+#include "game/HudStyleGame.h"
 #include "game/PromptStopGame.h"
 #include "game/SkipProbeGame.h"
 #include "game/SkipSeekProbe.h"
@@ -361,6 +363,7 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
     const bool flat = g_flatOnly.load(std::memory_order_relaxed);
     if (!flat) skipprobe::NoteImage(scripted, gameplay, menu);  // skip_probe.txt (dev): its windows
     gamemenu::OnGameThread(now);  // game_menu.txt `probe` (dev, read only): the game's menus
+    if (!flat) hudhide::OnGameThread(now);  // hud_hide.txt: the game's HUD pop-ups hidden at their source
     // The slot, on the game's thread. Also put back if the game reset it (an area load).
     const float want = g_wantScale.load(std::memory_order_relaxed);
     g_lastGameApply.store(now, std::memory_order_relaxed);
@@ -549,6 +552,8 @@ void ReadSettings(const std::wstring& dir) {
                                std::memory_order_relaxed);
     promptstop::ReadSettings(dir);
     gamemenu::ReadSettings(dir);
+    hudhide::ReadSettings(dir);   // hud_hide.txt (game/HudHide.h)
+    hudstyle::ReadSettings(dir);  // hud_style.txt (game/HudStyle.h)
     static std::string lastText = "?";
     const bool candidate =
         switches::SwitchOn(dir, L"skip_candidate.txt");
