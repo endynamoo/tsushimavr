@@ -32,6 +32,7 @@
 #include "render/FlameMath.h"
 #include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
+#include "render/RealmMath.h"
 #include "render/SparkMath.h"
 
 namespace tsv::fgoverlay {
@@ -231,6 +232,65 @@ inline void HoldFlame(const flame::Shown& before, const flame::Shown& now, float
     ++(held >= shifted ? n->held : n->shifted);
 }
 
+// --- Kanashibari's realm (RealmMath.h: X in Y's units) -------------------------------------------
+// Its marks and sprites by index: the same scene (one a pair) gives the same order in both images
+// while the bound are the same; a capsule of another body, or one moved too far, is shifted.
+
+inline void HoldRealm(const realm::Shown& before, const realm::Shown& now, float t, const Shift& s, float tanH,
+                      float tanV, realm::Shown* out, Counts* n) {
+    *out = now;
+    if (!(now.strength > 0.0f)) return;
+    const bool was = before.strength > 0.0f;
+    const float dx = s.ok ? s.x * tanH / tanV : 0.0f;
+    const float dy = s.ok ? s.y : 0.0f;
+    uint32_t held = 0, shifted = 0;
+    const int caps = now.capCount < 0 ? 0 : now.capCount > realm::kMostCaps ? realm::kMostCaps : now.capCount;
+    const int hadCaps = before.capCount < 0 ? 0 : before.capCount > realm::kMostCaps ? realm::kMostCaps : before.capCount;
+    for (int i = 0; i < caps; ++i) {
+        if (!(now.capLook[i][0] > 0.0f)) continue;
+        const float* b = before.cap[i];
+        const float* w = now.cap[i];
+        float* o = out->cap[i];
+        if (was && i < hadCaps && before.capLook[i][0] > 0.0f && before.capLook[i][1] == now.capLook[i][1] &&
+            Near(b[0], b[1], w[0], w[1]) && Near(b[2], b[3], w[2], w[3])) {
+            for (int k = 0; k < 4; ++k) o[k] = Mix(b[k], w[k], t);
+            out->capLook[i][0] = Mix(before.capLook[i][0], now.capLook[i][0], t);
+            ++held;
+        } else {
+            o[0] += dx, o[1] += dy, o[2] += dx, o[3] += dy;
+            ++shifted;
+        }
+    }
+    const int sprites = now.particleCount < 0 ? 0
+                        : now.particleCount > realm::kMostParticles ? realm::kMostParticles
+                                                                    : now.particleCount;
+    const int had = before.particleCount < 0 ? 0
+                    : before.particleCount > realm::kMostParticles ? realm::kMostParticles
+                                                                   : before.particleCount;
+    for (int i = 0; i < sprites; ++i) {
+        if (!(now.particleLook[i][2] > 0.0f)) continue;
+        const float* b = before.particle[i];
+        const float* w = now.particle[i];
+        float* o = out->particle[i];
+        if (was && i < had && before.particleLook[i][2] > 0.0f && before.particleLook[i][0] == now.particleLook[i][0] &&
+            Near(b[0], b[1], w[0], w[1])) {
+            o[0] = Mix(b[0], w[0], t);
+            o[1] = Mix(b[1], w[1], t);
+            o[2] = Mix(b[2], w[2], t);
+            // The turn the short way round.
+            float turn = w[3] - b[3];
+            if (turn > realm::kPi) turn -= 2.0f * realm::kPi;
+            if (turn < -realm::kPi) turn += 2.0f * realm::kPi;
+            o[3] = b[3] + turn * t;
+            ++held;
+        } else {
+            o[0] += dx, o[1] += dy;
+            ++shifted;
+        }
+    }
+    ++(held >= shifted ? n->held : n->shifted);
+}
+
 // --- The gadget meshes (GadgetMeshData.h: clip = row . (p, 1), w = row 3) -------------------------
 
 // Where a shape's origin is in its image (x over tanH, y over tanV), false when behind the eye.
@@ -276,11 +336,11 @@ inline void HoldMeshes(const gadgetmesh::Shown& before, const gadgetmesh::Shown&
 
 // What a made frame's overlays got, by kind (the 10 s line).
 struct ViewCounts {
-    Counts glows, sparks, flame, meshes;
+    Counts glows, sparks, flame, meshes, realm;
 };
 
 // `View` has the fields of capture::RenderedView (render/FrameCapture.h) these read: tanH, tanV,
-// cameraKnown, camera, scabbard, gadget, dropped[], markers[], mount, meshes, sparks, flame.
+// cameraKnown, camera, scabbard, gadget, dropped[], markers[], mount, meshes, sparks, flame, realm.
 // `out` starts as `now` and gets the overlays held at `t`; the shift (also for the world prompts)
 // is returned.
 template <class View>
@@ -298,6 +358,7 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
         none.meshes.count = 0;
         none.sparks.strength = 0.0f;
         none.flame.strength = 0.0f;
+        none.realm.strength = 0.0f;
         return HoldView(none, now, t, out, n);
     }
     const float h = now.tanH, v = now.tanV;
@@ -310,6 +371,7 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
     for (int i = 0; i < kMarkers; ++i) HoldGlow(before.markers[i], now.markers[i], t, s, h, v, &out->markers[i], &n->glows);
     HoldSparks(before.sparks, now.sparks, t, s, h, v, &out->sparks, &n->sparks);
     HoldFlame(before.flame, now.flame, t, s, h, v, &out->flame, &n->flame);
+    HoldRealm(before.realm, now.realm, t, s, h, v, &out->realm, &n->realm);
     HoldMeshes(before.meshes, now.meshes, t, s, h, v, &out->meshes, &n->meshes);
     return s;
 }

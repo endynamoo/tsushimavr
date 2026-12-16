@@ -589,6 +589,7 @@ struct FakeView {
     gadgetmesh::Shown meshes;
     sparks::Shown sparks;
     flame::Shown flame;
+    realm::Shown realm;
 };
 
 void Facing(float yaw, float x, float camera[16]) {

@@ -22938,6 +22938,18 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
                        tangents[1], &rendered.flame);
     }
+    // Kanashibari's Shura realm (render/RealmMath.h, KanashibariGame.h RealmScene): one scene (the
+    // bound's joints, the crows, leaves and smoke) for both images of a pair, each projected with
+    // its own camera.
+    {
+        static std::mutex realmMutex;
+        static realm::ForPair realmPair;
+        std::lock_guard realmLock(realmMutex);
+        if (realmPair.Need(rendered.pair)) {
+            kanashibari::RealmScene(GetTickCount64(), &realmPair.Fill(rendered.pair));
+        }
+        realm::Project(realmPair.scene(), t_pose, tangents[0], tangents[1], &rendered.realm);
+    }
 }
 
 void OnSetPose(SafetyHookContext& ctx) {

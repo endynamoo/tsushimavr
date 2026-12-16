@@ -4,6 +4,7 @@
 #include <string>
 
 #include "game/Kanashibari.h"
+#include "render/RealmMath.h"
 
 // Shuradō: Kanashibari, the game's side (Kanashibari.h has the rules and the design). The cast
 // (the jutsu's Ask, the XR thread) asks the realm open or closed; the camera update (jutsu::
@@ -43,5 +44,11 @@ bool Parries(uintptr_t target, const float from[3]);
 bool IsBound(uintptr_t person);
 // Any thread (RealHit's NoteAttackerOfJin): `attacker`'s hit is on the onryō now.
 void NoteAttacker(uintptr_t attacker);
+
+// The realm's look (render/RealmMath.h), once a stereo pair from the overlays' projection
+// (CameraProbe.cpp ProjectOverlays, the render thread): the bound enemies' capsules from their
+// joints, the onryō's own forearms and blade (the dims), the crows, leaves and smoke, and the
+// fade. False (and `out` empty) when nothing is to be drawn: closed and faded, or kana_realm off.
+bool RealmScene(uint64_t now, realm::Scene* out);
 
 }  // namespace tsv::kanashibari

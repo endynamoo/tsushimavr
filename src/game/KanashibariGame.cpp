@@ -10,8 +10,10 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "game/AnimalKind.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DeathProbe.h"
+#include "game/Dismember.h"
 #include "game/EnemyReaction.h"
 #include "game/EnemyReactionGame.h"
 #include "game/GameMove.h"
@@ -20,9 +22,11 @@
 #include "game/JutsuGame.h"
 #include "game/KiGame.h"
 #include "game/PlaceJinGame.h"
+#include "game/RealHit.h"
 #include "game/SteadyRender.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
+#include "render/RealmMath.h"
 
 namespace tsv::kanashibari {
 namespace {
@@ -84,6 +88,20 @@ std::atomic<int> g_posing{0};  // slots in use (the pose hook's quick look)
 std::atomic<uintptr_t> g_attacker{0};
 std::atomic<uint64_t> g_attackerAt{0};
 std::atomic<uint32_t> g_spared{0};
+
+// The realm's look (render/RealmMath.h): its fade's times (the camera update writes, the render
+// thread's RealmScene reads), the killed whose red fades (g_lock), and the 10 s line's counts.
+std::atomic<uint64_t> g_realmOpenAt{0};
+std::atomic<uint64_t> g_realmCloseAt{0};
+std::atomic<bool> g_realmCut{false};
+struct Dying {
+    uintptr_t person = 0;
+    uint64_t at = 0;
+};
+Dying g_dying[kMostBound];
+std::atomic<uint32_t> g_realmScenes{0};
+std::atomic<int> g_realmBodies{0}, g_realmLimbless{0}, g_realmCaps{0}, g_realmSprites{0}, g_realmDims{0};
+std::atomic<bool> g_realmSaid{false};  // the first scene's line, once an opening
 
 // The look (the blend's own, the game's thread).
 Ease g_ease;
@@ -186,6 +204,22 @@ void Drop(int i) {
     g_count = last;
 }
 
+// `person`'s red fades over realm::kDyingMs (RealmScene) from `now`: killed in the realm, or let go
+// as it closes (the realm's own fade is shorter), not cut at once. The oldest slot is taken.
+void Fade(uintptr_t person, uint64_t now) {
+    std::lock_guard lock(g_lock);
+    Dying* slot = &g_dying[0];
+    for (Dying& d : g_dying) {
+        if (!d.person) {
+            slot = &d;
+            break;
+        }
+        if (d.at < slot->at) slot = &d;
+    }
+    slot->person = person;
+    slot->at = now ? now : 1;
+}
+
 void CloseRealm(uintptr_t jin, Close why, uint64_t now) {
     if (!g_realm) return;
     int released = 0, staggered = 0;
@@ -196,11 +230,14 @@ void CloseRealm(uintptr_t jin, Close why, uint64_t now) {
             ++released;
             if (enemyreaction::OnKicked(person, jin, kStun)) ++staggered;
         }
+        if (read && !HardClose(why)) Fade(person, now);
         Drop(g_count - 1);
     }
     g_realm = false;
     g_open.store(false, std::memory_order_relaxed);
     if (HardClose(why)) g_cut.store(true, std::memory_order_relaxed);
+    g_realmCut.store(HardClose(why), std::memory_order_relaxed);
+    g_realmCloseAt.store(now ? now : 1, std::memory_order_release);
     float have = 0.0f;
     const bool known = ki::Read(jutsu::Base(), &have);
     xr::CuePulse(0.5f, 250);
@@ -219,37 +256,50 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     } else if (!ReadValue(jin + kPlace, &me) || !std::isfinite(me[0] + me[1] + me[2])) {
         refuse = "the onryo's place is not read";
     }
-    debugtools::NearFoe foes[32];
+    // Who it takes (Kanashibari.h SelectTargets): looked for a little past the reach, so the ones
+    // just out of it are named in the log too.
+    constexpr int kLooked = 48;
+    debugtools::NearFoe foes[kLooked];
     debugtools::FoeCount count;
+    Candidate cands[kLooked];
+    Skip why[kLooked];
+    int picked[kLooked] = {};
     int n = 0;
+    const float reach = TargetReachCm(g_now);
     if (!refuse) {
-        n = debugtools::AllFoesNear(foes, 32, g_now.reachCm, &count);
-        // Nearest first.
-        for (int a = 1; a < n; ++a) {
-            for (int b = a; b > 0; --b) {
-                const float da = foes[b].dx * foes[b].dx + foes[b].dy * foes[b].dy;
-                const float db = foes[b - 1].dx * foes[b - 1].dx + foes[b - 1].dy * foes[b - 1].dy;
-                if (da >= db) break;
-                std::swap(foes[b], foes[b - 1]);
-            }
+        n = debugtools::AllFoesNear(foes, kLooked, std::fmin(reach * 1.5f, 6000.0f), &count);
+        for (int i = 0; i < n; ++i) {
+            Candidate& c = cands[i];
+            c.who = foes[i].who;
+            c.flatCm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
+            c.aware = foes[i].aware;
+            c.alive = c.who && Alive(c.who, &c.read);
         }
     }
+    const int chosen = SelectTargets(cands, n, g_now.engaged, reach, g_now.most, why, picked);
     uintptr_t who[kMostBound] = {};
     float places[kMostBound][3] = {};
     int take = 0, skipped = 0;
-    for (int i = 0; i < n && take < g_now.most; ++i) {
-        bool read = false;
-        if (!foes[i].who || !Alive(foes[i].who, &read) || !ReadValue(foes[i].who + kPlace, &places[take])) {
+    int skips[static_cast<int>(Skip::Count)] = {};
+    for (int k = 0; k < chosen && take < kMostBound; ++k) {
+        const int i = picked[k];
+        if (!ReadValue(cands[i].who + kPlace, &places[take])) {
+            why[i] = Skip::NotRead;
             ++skipped;
             continue;
         }
-        who[take++] = foes[i].who;
+        who[take++] = cands[i].who;
     }
-    if (!refuse && take == 0) refuse = "no living enemy within reach";
+    for (int i = 0; i < n; ++i) ++skips[static_cast<int>(why[i])];
+    if (!refuse && take == 0) {
+        refuse = g_now.engaged ? "no enemy in the fight within reach" : "no living enemy within reach";
+    }
     if (refuse) {
         g_open.store(false, std::memory_order_relaxed);
-        Log("%s: NOT opened: %s (%.0f m; %d listed, %d passed over)", kName, refuse, g_now.reachCm / 100.0f, n,
-            skipped);
+        Log("%s: NOT opened: %s (%s within %.0f m; %d listed: %d unaware, %d too far, %d down, %d not read)", kName,
+            refuse, g_now.engaged ? "engaged" : "near", reach / 100.0f, n, skips[static_cast<int>(Skip::NotEngaged)],
+            skips[static_cast<int>(Skip::TooFar)], skips[static_cast<int>(Skip::Down)],
+            skips[static_cast<int>(Skip::NotRead)] + skipped);
         jutsu::Refund(jutsu::Spell::Kanashibari, refuse);
         xr::CuePulse(0.2f, 40);
         Banner("Shurado: no enemy to take");
@@ -284,20 +334,40 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     g_kills = 0;
     g_kiPaid = 0.0f;
     g_cut.store(false, std::memory_order_relaxed);
+    g_realmCut.store(false, std::memory_order_relaxed);
+    g_realmCloseAt.store(0, std::memory_order_relaxed);
+    g_realmOpenAt.store(now ? now : 1, std::memory_order_release);
+    g_realmSaid.store(false, std::memory_order_relaxed);
+    {
+        std::lock_guard lock(g_lock);
+        for (Dying& d : g_dying) d = Dying();
+    }
     xr::CuePulse(1.0f, 400);
     Banner("Shurado: the Shura kekkai opens");
     float have = 0.0f;
     const bool known = ki::Read(jutsu::Base(), &have);
-    Log("%s: OPENED: the Shura kekkai at (%.0f, %.0f, %.0f): %d enemy(ies) within %.0f m bound (%d listed, %d "
-        "passed over, at most %d), pulled to a %.1f m ring over %.2f s; %d play the parry pose; %s; %.2f %s, %.1f a "
-        "kill",
-        kName, me[0], me[1], me[2], take, g_now.reachCm / 100.0f, n, skipped, g_now.most, g_now.ringCm / 100.0f,
-        g_now.pullMs / 1000.0, parried, g_now.freeze ? "frozen as statues" : "not frozen (freeze no)",
-        known ? have : -1.0f, ki::Unit(), ki::Cost(ki::Ability::Kanashibari, 1.0f));
+    Log("%s: OPENED: the Shura kekkai at (%.0f, %.0f, %.0f): %d enemy(ies) bound (%s within %.0f m; %d listed: "
+        "%d in the fight, %d unaware; left: %d unaware, %d too far, %d over the cap of %d, %d down, %d not read), "
+        "pulled to a %.1f m ring over %.2f s; %d play the parry pose; %s; %.2f %s, %.1f a kill; the realm's look %s",
+        kName, me[0], me[1], me[2], take, g_now.engaged ? "engaged" : "near", reach / 100.0f, n, count.aware,
+        count.unaware, skips[static_cast<int>(Skip::NotEngaged)], skips[static_cast<int>(Skip::TooFar)],
+        skips[static_cast<int>(Skip::OverCap)], g_now.most, skips[static_cast<int>(Skip::Down)],
+        skips[static_cast<int>(Skip::NotRead)], g_now.ringCm / 100.0f, g_now.pullMs / 1000.0, parried,
+        g_now.freeze ? "frozen as statues" : "not frozen (freeze no)", known ? have : -1.0f, ki::Unit(),
+        ki::Cost(ki::Ability::Kanashibari, 1.0f), g_now.realm ? "drawn (kana_realm on)" : "not drawn (kana_realm off)");
     for (int i = 0; i < take; ++i) {
-        Log("%s: bound %llX: from (%.0f, %.0f) to (%.0f, %.0f), facing %.0f deg", kName,
-            static_cast<unsigned long long>(who[i]), places[i][0], places[i][1], spots[i].at[0], spots[i].at[1],
-            spots[i].yaw);
+        int32_t archetype = -1;
+        ReadValue(who[i] + animal::kArchetype, &archetype);
+        Log("%s: bound %llX (%s): from (%.0f, %.0f) to (%.0f, %.0f), facing %.0f deg", kName,
+            static_cast<unsigned long long>(who[i]), animal::Name(archetype), places[i][0], places[i][1],
+            spots[i].at[0], spots[i].at[1], spots[i].yaw);
+    }
+    // Who was left, and why (at most 16 lines).
+    for (int i = 0, said = 0; i < n && said < 16; ++i) {
+        if (why[i] == Skip::Taken) continue;
+        ++said;
+        Log("%s: left %llX (%s) at %.1f m: %s", kName, static_cast<unsigned long long>(cands[i].who),
+            animal::Name(foes[i].archetype), cands[i].flatCm / 100.0f, SkipName(why[i]));
     }
 }
 
@@ -324,6 +394,7 @@ bool StepBound(int i, uintptr_t jin, uint64_t now, Close* why) {
             k.pay > 0.0f ? (paid ? "paid" : "NOT paid (the spend failed)") : "(free)", known ? have : -1.0f,
             k.close ? ": Ki is out" : "");
         xr::CuePulse(0.6f, 120);
+        Fade(b.person, now);  // his red fades, not cut at once
         Drop(i);
         if (k.close) *why = Close::KiOut;
         return true;
@@ -362,6 +433,11 @@ void Status(uint64_t now) {
         "%u hit(s) of the bound on the onryo spared",
         kName, (now - g_openedAt) / 1000.0, g_count, frozen, joints, writes, g_kills, known ? have : -1.0f, ki::Unit(),
         known ? "" : " (not known)", g_spared.exchange(0, std::memory_order_relaxed));
+    Log("%s: realm: %u scene(s) in 10 s; %d bodies drawn (%d by their feet and hips only), %d capsules, %d of the "
+        "onryo's own dimmed, %d sprites",
+        kName, g_realmScenes.exchange(0, std::memory_order_relaxed), g_realmBodies.load(std::memory_order_relaxed),
+        g_realmLimbless.load(std::memory_order_relaxed), g_realmCaps.load(std::memory_order_relaxed),
+        g_realmDims.load(std::memory_order_relaxed), g_realmSprites.load(std::memory_order_relaxed));
 }
 
 // The damage step (JinBuffsGame.h SetHarmGuard, the game's thread): a hit of a bound enemy does
@@ -400,6 +476,98 @@ bool NamesMatch() {
     }
 }
 
+// --- The realm's look: the bodies' joints (render/RealmMath.h) --------------------------------------
+//
+// Each body's joints are found by the names of Jin's own (realm::kJinJoint; BodyViewGame.cpp's way:
+// a rig's joint names are hashes, [[[def+0x190]+0x18]+0x20], `count` at +0x18) and read from his
+// world palette ([person+0x278], joint i at entry i + 1, its place at +0x30). Once per rig.
+
+struct RigRoles {
+    uintptr_t def = 0;
+    int32_t count = 0;
+    int joint[realm::kJoints];
+};
+RigRoles g_rigs[24];
+int g_rigNext = 0;
+uintptr_t g_namesOf = 0;                  // the Jin whose names these are
+uint64_t g_roleNames[realm::kJoints] = {};    // Jin's joints' name hashes, by role
+std::mutex g_rigLock;                     // the render thread's (RealmScene), one pair at a time
+
+bool RigOf(uintptr_t def, int32_t* count, uintptr_t* hashes) {
+    uintptr_t skeleton = 0, rig = 0;
+    return def >= 0x10000 && ReadValue(def + dismember::kSkeletonAt, &skeleton) && skeleton >= 0x10000 &&
+           ReadValue(skeleton + 0x18, &rig) && rig >= 0x10000 && ReadValue(rig + 0x18, count) && *count > 0 &&
+           *count <= dismember::kMostJoints && ReadValue(rig + 0x20, hashes) && *hashes >= 0x10000;
+}
+
+// Jin's names by role, once per Jin.
+bool JinNames(uintptr_t jin) {
+    if (jin && jin == g_namesOf) return true;
+    g_namesOf = 0;
+    for (RigRoles& r : g_rigs) r = RigRoles();
+    uintptr_t def = 0, hashes = 0;
+    int32_t count = 0;
+    if (!jin || !ReadValue(jin + dismember::kDefAt, &def) || !RigOf(def, &count, &hashes)) return false;
+    for (int r = 0; r < realm::kJoints; ++r) {
+        g_roleNames[r] = 0;
+        if (realm::kJinJoint[r] < count) ReadValue(hashes + static_cast<uintptr_t>(realm::kJinJoint[r]) * 8, &g_roleNames[r]);
+    }
+    if (!g_roleNames[realm::Hips] || !g_roleNames[realm::Neck]) return false;
+    g_namesOf = jin;
+    return true;
+}
+
+// A rig's joints by role (-1: not in it), once per definition.
+const RigRoles* RolesOf(uintptr_t def) {
+    for (const RigRoles& r : g_rigs) {
+        if (r.def == def) return &r;
+    }
+    RigRoles r;
+    r.def = def;
+    for (int& j : r.joint) j = -1;
+    uintptr_t hashes = 0;
+    if (RigOf(def, &r.count, &hashes)) {
+        int found = 0;
+        for (int j = 0; j < r.count && found < realm::kJoints; ++j) {
+            uint64_t h = 0;
+            if (!ReadValue(hashes + static_cast<uintptr_t>(j) * 8, &h) || !h) break;
+            for (int k = 0; k < realm::kJoints; ++k) {
+                if (r.joint[k] < 0 && h == g_roleNames[k]) {
+                    r.joint[k] = j;
+                    ++found;
+                }
+            }
+        }
+    }
+    g_rigs[g_rigNext] = r;
+    const RigRoles* out = &g_rigs[g_rigNext];
+    g_rigNext = (g_rigNext + 1) % static_cast<int>(sizeof(g_rigs) / sizeof(g_rigs[0]));
+    return out;
+}
+
+// `who`'s joints into `body` (false: no hips and neck read: not drawn).
+bool BodyOf(uintptr_t who, realm::Body* body) {
+    *body = realm::Body();
+    body->feetKnown = ReadValue(who + kPlace, &body->feet) && realm::Finite3(body->feet);
+    uintptr_t def = 0, palette = 0;
+    if (!ReadValue(who + dismember::kDefAt, &def) || def < 0x10000) return false;
+    const RigRoles* roles = RolesOf(def);
+    if (!roles || !ReadValue(who + dismember::kJointsAt, &palette) || palette < 0x10000) return false;
+    for (int k = 0; k < realm::kJoints; ++k) {
+        const int j = roles->joint[k];
+        body->known[k] = j >= 0 && j < roles->count &&
+                         CopyIn(body->joint[k], palette + static_cast<uintptr_t>(j + 1) * 0x40 + 0x30, 12) &&
+                         realm::Finite3(body->joint[k]);
+    }
+    if (!body->known[realm::Hips] || !body->known[realm::Neck]) return false;
+    // A torn or unposed palette (the joints at one place, or far apart) is not a body.
+    const float* h = body->joint[realm::Hips];
+    const float* n = body->joint[realm::Neck];
+    const float len = std::sqrt((n[0] - h[0]) * (n[0] - h[0]) + (n[1] - h[1]) * (n[1] - h[1]) +
+                                (n[2] - h[2]) * (n[2] - h[2]));
+    return len > 10.0f && len < 120.0f;
+}
+
 }  // namespace
 
 void SetSettings(bool exists, const std::string& text) {
@@ -415,10 +583,12 @@ void SetSettings(bool exists, const std::string& text) {
         if (g_open.load(std::memory_order_relaxed)) g_askClose.store(true, std::memory_order_relaxed);
     } else {
         Log("%s: kanashibari.txt: reach %.0f m, ring %.1f m, pull %.2f s, at most %d, leave %.0f m, pose after %.2f s, "
-            "freeze %s, frontal parry %s, sky %s (strength %.2f)",
+            "freeze %s, frontal parry %s, sky %s (strength %.2f); kana_targets %s, kana_radius %.0f m; kana_realm %s "
+            "(dark %.2f, red %.2f %.2f %.2f, %d crows, %d leaves, smoke %s)",
             kName, s.reachCm / 100.0f, s.ringCm / 100.0f, s.pullMs / 1000.0, s.most, s.leaveCm / 100.0f,
             s.poseMs / 1000.0, s.freeze ? "yes" : "no", s.parry ? "yes" : "no", s.sky ? "red" : "none",
-            s.skyStrength);
+            s.skyStrength, s.engaged ? "engaged" : "near", s.radiusCm / 100.0f, s.realm ? "on" : "off", s.realmDark,
+            s.enemyRed[0], s.enemyRed[1], s.enemyRed[2], s.crows, s.leaves, s.smoke ? "on" : "off");
     }
     if (s.badLines > 0) {
         Log("%s: %d line(s) of kanashibari.txt not understood, the first: \"%s\"", kName, s.badLines,
@@ -598,6 +768,115 @@ void NoteAttacker(uintptr_t attacker) {
     if (!attacker) return;
     g_attacker.store(attacker, std::memory_order_relaxed);
     g_attackerAt.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+bool RealmScene(uint64_t now, realm::Scene* out) {
+    out->strength = 0.0f;
+    out->capCount = 0;
+    out->particleCount = 0;
+    const uint64_t openAt = g_realmOpenAt.load(std::memory_order_acquire);
+    if (!openAt) return false;
+    const uint64_t closeAt = g_realmCloseAt.load(std::memory_order_acquire);
+    const float weight = realm::Weight(openAt, closeAt, g_realmCut.load(std::memory_order_relaxed), now);
+    if (!(weight > 0.0f)) return false;
+    Settings s;
+    {
+        std::lock_guard lock(g_settingsLock);
+        s = g_settings;
+    }
+    if (!s.realm || !s.on) return false;
+    // Who is bound, the killed whose red fades, the middle and the onryo (g_lock).
+    uintptr_t bound[kMostBound] = {};
+    int count = 0;
+    Dying dying[kMostBound];
+    float center[3] = {};
+    uintptr_t jin = 0;
+    {
+        std::lock_guard lock(g_lock);
+        count = g_count < kMostBound ? g_count : kMostBound;
+        for (int i = 0; i < count; ++i) bound[i] = g_bound[i].person;
+        std::memcpy(dying, g_dying, sizeof(dying));
+        std::memcpy(center, g_center, sizeof(center));
+        jin = g_jinAt;
+    }
+    std::lock_guard rigs(g_rigLock);
+    realm::Scene& sc = *out;
+    sc.strength = weight;
+    sc.time = realm::ShaderTime(now);
+    sc.look.dark = s.realmDark;
+    std::memcpy(sc.look.red, s.enemyRed, sizeof(sc.look.red));
+    sc.look.crows = s.crows;
+    sc.look.leaves = s.leaves;
+    sc.look.smoke = s.smoke;
+    for (float& w : sc.bodyWeight) w = 0.0f;
+    const bool names = JinNames(jin);
+    int bodies = 0, limbless = 0;
+    float feet[kMostBound][3] = {};
+    int feetCount = 0;
+    const auto add = [&](uintptr_t who, float w) {
+        if (bodies >= realm::kMostBodies || !(w > 0.0f)) return;
+        realm::Body body;
+        if (!names || !BodyOf(who, &body)) return;
+        const int made = realm::BodyCaps(body, bodies, sc.cap + sc.capCount);
+        if (made <= 0) return;
+        if (made <= 2) ++limbless;
+        sc.capCount += made;
+        sc.bodyWeight[bodies] = w;
+        if (body.feetKnown && feetCount < kMostBound) std::memcpy(feet[feetCount++], body.feet, sizeof(body.feet));
+        ++bodies;
+    };
+    for (int i = 0; i < count; ++i) add(bound[i], 1.0f);
+    for (const Dying& d : dying) {
+        if (d.person && now >= d.at) add(d.person, realm::DyingWeight(now - d.at));
+    }
+    // The onryo's own forearms and hands (Jin's joints by index) and the blade in the hand: dimmed,
+    // not inked.
+    int dims = 0;
+    const auto dim = [&](const float a[3], const float b[3], float r) {
+        if (dims >= realm::kMostDims || sc.capCount >= realm::kMostCaps) return;
+        if (!realm::Finite3(a) || !realm::Finite3(b)) return;
+        realm::Cap& c = sc.cap[sc.capCount++];
+        std::memcpy(c.a, a, sizeof(c.a));
+        std::memcpy(c.b, b, sizeof(c.b));
+        c.r = r;
+        c.body = realm::kDimBody;
+        ++dims;
+    };
+    uintptr_t palette = 0;
+    if (jin && ReadValue(jin + dismember::kJointsAt, &palette) && palette >= 0x10000) {
+        const int arms[2][2] = {{505, 513}, {553, 561}};
+        for (const auto& arm : arms) {
+            float elbow[3], wrist[3];
+            if (CopyIn(elbow, palette + static_cast<uintptr_t>(arm[0] + 1) * 0x40 + 0x30, 12) &&
+                CopyIn(wrist, palette + static_cast<uintptr_t>(arm[1] + 1) * 0x40 + 0x30, 12)) {
+                float hand[3];
+                realm::Along(elbow, wrist, 1.6f, hand);  // past the wrist: the hand and its fingers
+                dim(elbow, hand, 9.0f);
+            }
+        }
+    }
+    float guard[3], tip[3];
+    if (realhit::HeldBladeEnds(false, guard, tip)) dim(guard, tip, 4.0f);
+    if (realhit::HeldBladeEnds(true, guard, tip)) dim(guard, tip, 4.0f);
+    sc.bodyWeight[realm::kDimBody] = dims > 0 ? 1.0f : 0.0f;
+    // The crows, leaves and smoke: the realm's own time from its opening; the crows scatter as it
+    // fades out.
+    const float t = static_cast<float>(now - openAt) / 1000.0f;
+    const float scatter = closeAt ? 1.0f - weight : 0.0f;
+    sc.particleCount = realm::Spawn(sc.look, center, feet, feetCount, t, scatter, sc.particle);
+    g_realmScenes.fetch_add(1, std::memory_order_relaxed);
+    g_realmBodies.store(bodies, std::memory_order_relaxed);
+    g_realmLimbless.store(limbless, std::memory_order_relaxed);
+    g_realmCaps.store(sc.capCount, std::memory_order_relaxed);
+    g_realmDims.store(dims, std::memory_order_relaxed);
+    g_realmSprites.store(sc.particleCount, std::memory_order_relaxed);
+    if (!closeAt && !g_realmSaid.exchange(true, std::memory_order_relaxed)) {
+        Log("%s: realm: the world in ink (dark %.2f), %d of %d bound drawn red (%d capsules; %s), %d of the onryo's "
+            "own dimmed; %d crows, %d leaves, smoke %s; in over %u ms, out over %u ms",
+            kName, s.realmDark, bodies, count, sc.capCount, names ? "joints by Jin's names" : "Jin's names NOT read",
+            dims, s.crows, s.leaves, s.smoke ? "on" : "off", realm::kInMs, realm::kOutMs);
+    }
+    return true;
 }
 
 }  // namespace tsv::kanashibari
