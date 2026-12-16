@@ -28,15 +28,19 @@
 //      source's size with mips and filtered down to it (vrui::HudImage), so it is never
 //      undersampled either.
 //
-// The composite (docs/VR-UI-SINGLE-QUAD.md section 4): the game lays its UI out to the image's
-// WIDTH at the size it has at 16:9, so in the tall image (2688 x 2880) the HUD's corners sit at the
-// top and bottom edges with a hollow middle. The whole tall image on one quad within the corner
-// limit is small (43.6 deg wide); so once the UI's map (xr/HudLayer.cpp MapUi) has found the hollow
-// rows, the quad shows a composite as tall as the width's 16:9 box (2688 x 1512): the rows above the
-// hollow 1:1 at its top, the rows below it 1:1 at its bottom, and the spare height filled 1:1 with
-// the image's middle rows around v 0.5 (pop-ups, cards), the seams in rows with no UI. Nothing is
-// squeezed: each piece keeps its pixels. Until the map has found a hollow (or with `hud_compose
-// whole`), the whole image, undistorted. `hud_gaps <top> <bottom>` sets the hollow by hand.
+// The composite: the tall image (2688 x 2880, native stereo) has whole bands of rows where the game
+// never draws UI. The first headset run (2026-12-16 08:22 and 08:28, tsushimavr.1.log and .log) had
+// UI only in v 0.36..1.00 (the top third empty), with small gaps in it; the research's model (the
+// corners at the top AND bottom edges, a hollow middle) did not hold, and the first rule (a hollow
+// with UI above and below it) found nothing, or a sliver (v 0.58-0.64, 08:29:40). So the composite
+// is made from what the session has shown: every map row that had UI in any reading (a reading with
+// UI over half its cells is a menu, a fade or a wash, and is skipped: RowsSeen), with a row of
+// margin each side, is kept; runs of rows that never had UI, at least kLeastGap tall, are left out
+// (at most kMostCuts of them, the tallest). The kept rows are stacked 1:1, never squeezed; the
+// composite only ever grows (a row once seen stays), so nothing seen is ever cut off again, and it
+// waits for kLeastReadings readings so the first seconds do not make a sliver. Until then (or with
+// `hud_compose whole`), the whole image, undistorted. `hud_gaps <top> <bottom>` leaves out one run
+// by hand.
 //
 // Pure (no Windows, D3D, OpenXR or game code): hud_single_selftest.
 
@@ -128,99 +132,273 @@ inline float EdgeLimitDeg(const Headset& h) {
 
 // --- The composite ---------------------------------------------------------------------------
 
-// The shader's numbers (shaders/hud.hlsl `compose`), in units of the source's height: `height` the
-// composite's height; a composite row s (0..height) shows source row s below `top`, s + `bottomAdd`
-// from `bottom` on, and s + `middleAdd` between. Identity: {1, 1, 1, 0, 0}.
-struct Compose {
-    bool on = false;
-    float height = 1.0f, top = 1.0f, bottom = 1.0f, middleAdd = 0.0f;
-    float gapTop = 0.0f, gapBottom = 0.0f;  // the hollow it was made for
-    float bottomAdd() const { return 1.0f - height; }
+inline constexpr int kMostCuts = 4;          // runs left out at most (shaders/hud.hlsl: one float4 each way)
+inline constexpr float kLeastGap = 0.10f;    // a run under 10 % of the height stays (not worth a seam)
+inline constexpr float kWashShare = 0.5f;    // a reading with UI in over half its cells: skipped
+inline constexpr int kRowMargin = 1;         // map rows kept above and below a row with UI
+inline constexpr int kLeastReadings = 120;   // readings (four a second: kMapEverSingleS) before the composite: 30 s
+
+// A run of source rows (v, 0..1).
+struct Run {
+    float v0 = 0.0f, v1 = 0.0f;
 };
 
-inline constexpr float kLeastGap = 0.05f;  // a hollow under 5 % of the height is none
+// The shader's numbers (shaders/hud.hlsl `compose`, `cutAt`, `cutAdd`): a composite row s (0..height,
+// in source heights) shows source row s + the sum of cutAdd[i] over the cuts with cutAt[i] <= s.
+// Identity: height 1, no cuts.
+struct Compose {
+    bool on = false;
+    float height = 1.0f;
+    int cuts = 0;
+    float cutAt[kMostCuts] = {2.0f, 2.0f, 2.0f, 2.0f};
+    float cutAdd[kMostCuts] = {0.0f, 0.0f, 0.0f, 0.0f};
+    Run left[kMostCuts];  // the runs left out, in source rows, top to bottom
+};
 
-// For a source `srcW` x `srcH` px whose hollow rows are gapTop..gapBottom (0..1; none: whole).
-inline Compose MakeCompose(float srcW, float srcH, float gapTop, float gapBottom) {
+// The composite leaving out `runs` (any order, may overlap; those under kLeastGap stay; at most
+// kMostCuts, the tallest).
+inline Compose MakeCompose(const Run* runs, int count) {
     Compose c;
-    if (!(srcW > 0.0f) || !(srcH > 0.0f)) return c;
-    if (!(gapTop >= 0.0f) || !(gapBottom <= 1.0f) || !(gapBottom - gapTop >= kLeastGap)) return c;
-    const float box = srcW * 9.0f / 16.0f / srcH;  // the width's 16:9 box, in source heights
-    if (box >= 1.0f) return c;                     // not taller than it: the image itself
-    const float bands = gapTop + (1.0f - gapBottom);
-    float middle = box - bands;                    // the spare height, for the middle rows
-    if (middle < 0.0f) middle = 0.0f;              // the bands alone are taller: no middle, no squeeze
-    if (middle >= gapBottom - gapTop) return c;    // the hollow fits whole: the image itself
-    // The middle rows around v 0.5, inside the hollow.
-    float m0 = 0.5f - 0.5f * middle;
-    if (m0 < gapTop) m0 = gapTop;
-    if (m0 + middle > gapBottom) m0 = gapBottom - middle;
-    c.on = true;
-    c.height = bands + middle;
-    c.top = gapTop;
-    c.bottom = gapTop + middle;
-    c.middleAdd = m0 - gapTop;
-    c.gapTop = gapTop;
-    c.gapBottom = gapBottom;
+    Run use[kMostCuts];
+    int n = 0;
+    for (int i = 0; runs && i < count; ++i) {
+        Run r = runs[i];
+        r.v0 = vrui::Clamp(r.v0, 0.0f, 1.0f);
+        r.v1 = vrui::Clamp(r.v1, 0.0f, 1.0f);
+        if (!(r.v1 - r.v0 >= kLeastGap - 1e-5f)) continue;
+        bool overlaps = false;
+        for (int j = 0; j < n; ++j) overlaps = overlaps || (r.v0 < use[j].v1 && use[j].v0 < r.v1);
+        if (overlaps) continue;
+        if (n < kMostCuts) {
+            use[n++] = r;
+            continue;
+        }
+        int shortest = 0;  // full: replace the shortest if this one is taller
+        for (int j = 1; j < n; ++j) {
+            if (use[j].v1 - use[j].v0 < use[shortest].v1 - use[shortest].v0) shortest = j;
+        }
+        if (r.v1 - r.v0 > use[shortest].v1 - use[shortest].v0) use[shortest] = r;
+    }
+    if (!n) return c;
+    for (int i = 1; i < n; ++i) {  // top to bottom
+        for (int j = i; j > 0 && use[j].v0 < use[j - 1].v0; --j) {
+            const Run t = use[j];
+            use[j] = use[j - 1];
+            use[j - 1] = t;
+        }
+    }
+    float at = 0.0f, from = 0.0f;  // the composite's row, the source's
+    for (int i = 0; i < n; ++i) {
+        at += use[i].v0 - from;
+        c.cutAt[i] = at;
+        c.cutAdd[i] = use[i].v1 - use[i].v0;
+        c.left[i] = use[i];
+        from = use[i].v1;
+    }
+    c.cuts = n;
+    c.height = at + (1.0f - from);
+    c.on = c.height < 1.0f;
     return c;
 }
 
 // The source row (0..1) a composite row v' (0..1) shows, as the shader does it.
 inline float ComposeV(const Compose& c, float v) {
     const float s = v * c.height;
-    if (s < c.top) return s;
-    if (s >= c.bottom) return s + c.bottomAdd();
-    return s + c.middleAdd;
-}
-
-// From the UI's map (hud::UiMap): the box of every cell with UI at least `least` of the time, and the
-// longest run of rows with none (the hollow; -1 with none). For the log and the composite.
-inline constexpr float kMapLeast = 0.02f;  // a notice seen now and then counts: never cut one off
-struct MapRead {
-    float u0 = -1, v0 = -1, u1 = -1, v1 = -1;  // the box
-    float gapTop = -1, gapBottom = -1;         // the hollow
-};
-inline MapRead ReadMap(const hud::UiMap& m, float least = kMapLeast) {
-    MapRead r;
-    if (m.readings <= 0) return r;
-    int c0 = hud::kMapCols, c1 = -1, r0 = hud::kMapRows, r1 = -1;
-    int runStart = -1, bestStart = -1, bestLength = 0;
-    for (int row = 0; row <= hud::kMapRows; ++row) {
-        bool any = false;
-        for (int col = 0; row < hud::kMapRows && col < hud::kMapCols; ++col) {
-            if (m.Share(row, col) < least) continue;
-            any = true;
-            c0 = col < c0 ? col : c0;
-            c1 = col > c1 ? col : c1;
-        }
-        if (any) {
-            r0 = row < r0 ? row : r0;
-            r1 = row > r1 ? row : r1;
-        }
-        if (row < hud::kMapRows && !any) {
-            if (runStart < 0) runStart = row;
-        } else if (runStart >= 0) {
-            // A run inside the image (UI above and below it) is a hollow; one at an edge is not.
-            const bool inside = runStart > 0 && row < hud::kMapRows;
-            if (inside && row - runStart > bestLength) {
-                bestLength = row - runStart;
-                bestStart = runStart;
-            }
-            runStart = -1;
-        }
-    }
-    if (c1 >= 0) {
-        r.u0 = static_cast<float>(c0) / hud::kMapCols;
-        r.u1 = static_cast<float>(c1 + 1) / hud::kMapCols;
-        r.v0 = static_cast<float>(r0) / hud::kMapRows;
-        r.v1 = static_cast<float>(r1 + 1) / hud::kMapRows;
-    }
-    if (bestLength > 0) {
-        r.gapTop = static_cast<float>(bestStart) / hud::kMapRows;
-        r.gapBottom = static_cast<float>(bestStart + bestLength) / hud::kMapRows;
-    }
+    float r = s;
+    for (int i = 0; i < kMostCuts; ++i) r += s >= c.cutAt[i] ? c.cutAdd[i] : 0.0f;
     return r;
 }
+
+// The session's rows with UI, from the UI's map's readings (the same cells as hud::UiMap::Add):
+// never reset in a session, so a row once seen stays kept.
+struct RowsSeen {
+    bool ui[hud::kMapRows] = {};
+    int readings = 0;  // used
+    int skipped = 0;   // a menu, a fade or a wash
+    // One reading; true when it added rows with UI.
+    bool Add(const float* cells, int stride) {
+        if (!cells || stride < hud::kMapCols) return false;
+        int lit = 0;
+        bool row[hud::kMapRows] = {};
+        for (int r = 0; r < hud::kMapRows; ++r) {
+            for (int c = 0; c < hud::kMapCols; ++c) {
+                const float v = cells[r * stride + c];
+                if (v == v && v > hud::kMapLit) {
+                    ++lit;
+                    row[r] = true;
+                }
+            }
+        }
+        if (lit > kWashShare * hud::kMapRows * hud::kMapCols) {
+            ++skipped;
+            return false;
+        }
+        ++readings;
+        bool added = false;
+        for (int r = 0; r < hud::kMapRows; ++r) {
+            if (row[r] && !ui[r]) {
+                ui[r] = true;
+                added = true;
+            }
+        }
+        return added;
+    }
+    bool Any() const {
+        for (bool b : ui) {
+            if (b) return true;
+        }
+        return false;
+    }
+};
+
+// The runs of rows to leave out: rows that never had UI, kRowMargin rows away from any that did,
+// at least kLeastGap tall. Fills up to `most`; returns how many. None before kLeastReadings readings
+// or with no UI seen.
+inline int EmptyRuns(const RowsSeen& seen, Run* out, int most) {
+    if (!out || most <= 0 || seen.readings < kLeastReadings || !seen.Any()) return 0;
+    bool keep[hud::kMapRows] = {};
+    for (int r = 0; r < hud::kMapRows; ++r) {
+        if (!seen.ui[r]) continue;
+        for (int k = r - kRowMargin; k <= r + kRowMargin; ++k) {
+            if (k >= 0 && k < hud::kMapRows) keep[k] = true;
+        }
+    }
+    int n = 0, start = -1;
+    for (int r = 0; r <= hud::kMapRows; ++r) {
+        const bool empty = r < hud::kMapRows && !keep[r];
+        if (empty && start < 0) start = r;
+        if (!empty && start >= 0) {
+            const Run run{static_cast<float>(start) / hud::kMapRows, static_cast<float>(r) / hud::kMapRows};
+            if (run.v1 - run.v0 >= kLeastGap - 1e-5f && n < most) out[n++] = run;
+            start = -1;
+        }
+    }
+    return n;
+}
+
+// --- The game's HUD coming and going (the owner, 2026-12-16 08:40: "Put the HUD in front of me ...
+// Sometimes it does pop up and it looks good. It just needs to follow a little faster and for a
+// little bit longer.") --------------------------------------------------------------------------
+//
+// The UI's map is read four times a second with the single quad (kMapEverSingleS). Each reading's
+// intensity (the summed change of its cells with UI: Intensity) says whether the game's HUD is up:
+//   - linger (vr_ui.txt hud_linger, 2.5 s): a reading at kFullShare of the recent peak marks its
+//     image whole, and the HUD layer keeps a copy of it; when the intensity falls under kFadingShare
+//     of the peak (the game fading its HUD out after its own timeout), that copy is shown under the
+//     live image for hud_linger s, the last kLingerFadeS fading, and ends at once when the HUD is
+//     back (kBackShare) or the HUD is not drawn at all (a menu, a cutscene);
+//   - come round: when the HUD comes back after the quad showed nothing for kAbsentS, the anchor is
+//     placed again in front of the head (where the player looks now, not where it was).
+inline constexpr float kMapEverSingleS = 0.25f;  // s between the map's readings with the single quad
+inline constexpr float kPeakHalfS = 3.0f;        // the peak's half-life
+inline constexpr float kPresentLeast = 0.2f;     // intensity under this: no UI
+inline constexpr float kFullShare = 0.8f;        // at least this share of the peak: a whole image
+inline constexpr float kFadingShare = 0.5f;      // under this share: the game's HUD is going
+inline constexpr float kBackShare = 0.7f;        // back at this share: live again
+inline constexpr float kAbsentS = 1.0f;          // the quad empty this long, then UI: come round
+inline constexpr float kLingerFadeS = 0.6f;      // the linger's last fade
+
+// One reading's intensity: the summed value of its cells with UI (`lit`: how many), the cells as
+// hud::UiMap::Add takes them. A reading with UI in over kWashShare of its cells is a menu, a fade or
+// a wash: *wash true (no information).
+inline float Intensity(const float* cells, int stride, int* lit, bool* wash) {
+    float sum = 0.0f;
+    int n = 0;
+    if (cells && stride >= hud::kMapCols) {
+        for (int r = 0; r < hud::kMapRows; ++r) {
+            for (int c = 0; c < hud::kMapCols; ++c) {
+                const float v = cells[r * stride + c];
+                if (v == v && v > hud::kMapLit) {
+                    sum += v;
+                    ++n;
+                }
+            }
+        }
+    }
+    if (lit) *lit = n;
+    if (wash) *wash = n > kWashShare * hud::kMapRows * hud::kMapCols;
+    return sum;
+}
+
+struct Presence {
+    float peak = 0.0f;
+    bool present = false;
+    bool armed = false;      // a whole image is held: a fade can linger
+    bool lingering = false;
+    float lingerT = 0.0f;    // s into the linger
+    float emptyT = 0.0f;     // s the quad has shown nothing (no UI, no linger)
+    int lingers = 0, rounds = 0;  // for the log
+
+    struct Step {
+        bool hold = false;         // the image read is whole: keep its copy
+        bool lingerStart = false;
+        bool lingerBack = false;   // ended: the HUD is back
+        bool comeRound = false;    // place the anchor in front of the head again
+    };
+
+    // One reading (`dt` s after the last), `lingerS` (0: no linger).
+    Step Reading(float intensity, float dt, float lingerS) {
+        Step st;
+        if (!(dt >= 0.0f)) dt = 0.0f;
+        const float before = peak;
+        peak = intensity > peak * std::exp2(-dt / kPeakHalfS) ? intensity : peak * std::exp2(-dt / kPeakHalfS);
+        const bool now = intensity > kPresentLeast;
+        if (now && !present && emptyT >= kAbsentS) {
+            st.comeRound = true;
+            ++rounds;
+        }
+        if (now) emptyT = 0.0f;
+        present = now;
+        if (now && intensity >= kFullShare * peak) {
+            st.hold = true;
+            armed = lingerS > 0.0f;
+        }
+        if (lingering) {
+            if (now && intensity >= kBackShare * peak) {
+                lingering = false;
+                st.lingerBack = true;
+            }
+        } else if (armed && intensity < kFadingShare * before) {
+            lingering = true;
+            lingerT = 0.0f;
+            armed = false;
+            st.lingerStart = true;
+            ++lingers;
+        }
+        return st;
+    }
+
+    // Each frame: the linger's clock and the quad's empty time. True when the linger just ran out.
+    bool Advance(float dt, float lingerS) {
+        if (!(dt >= 0.0f)) dt = 0.0f;
+        bool over = false;
+        if (lingering) {
+            lingerT += dt;
+            if (lingerT >= lingerS) {
+                lingering = false;
+                over = true;
+            }
+        }
+        if (!present && !lingering) emptyT += dt;
+        return over;
+    }
+
+    // The held image's share while lingering: whole, then the last kLingerFadeS fading.
+    float Fade(float lingerS) const {
+        if (!lingering || !(lingerS > 0.0f)) return 0.0f;
+        const float fadeS = lingerS < kLingerFadeS ? lingerS : kLingerFadeS;
+        const float left = lingerS - lingerT;
+        return left >= fadeS ? 1.0f : (left > 0.0f ? left / fadeS : 0.0f);
+    }
+
+    // The HUD was not drawn (a menu, a cutscene): no linger, nothing held; the quad was empty.
+    void Away(float dt) {
+        lingering = false;
+        armed = false;
+        present = false;
+        emptyT += dt > 0.0f ? dt : 0.0f;
+    }
+};
 
 struct Input {
     uint32_t gameWidth = 0, gameHeight = 0;  // the game's UI image
@@ -231,9 +409,10 @@ struct Input {
     float heightDeg = 0.0f;  // 0: auto (the width wins)
     float tiltDeg = -3.0f;   // the quad's middle from the horizon
     bool sharp = false;      // vr_ui.txt hud_texture sharp
-    // The hollow rows for the composite (of the source rectangle, 0..1): -1 for none (the whole
-    // source, undistorted). vr_ui.txt hud_gaps, else the map's (hud_compose auto), else none.
-    float gapTop = -1.0f, gapBottom = -1.0f;
+    // The runs of rows the composite leaves out (of the source rectangle, 0..1); none: the whole
+    // source, undistorted. vr_ui.txt hud_gaps, else the session's empty rows (hud_compose auto).
+    Run runs[kMostCuts];
+    int runCount = 0;
 };
 
 struct Plan {
@@ -359,7 +538,7 @@ inline Plan Make(const Input& in) {
     for (int i = 0; i < 4; ++i) p.src[i] = r[i];
     p.srcWidthPx = (r[2] - r[0]) * static_cast<float>(in.gameWidth);
     p.srcHeightPx = (r[3] - r[1]) * static_cast<float>(in.gameHeight);
-    p.compose = MakeCompose(p.srcWidthPx, p.srcHeightPx, in.gapTop, in.gapBottom);
+    p.compose = MakeCompose(in.runs, in.runCount);
     p.srcHeightPx *= p.compose.height;  // the composite's own pixels (1:1 with the source's)
     p.aspect = p.srcHeightPx / p.srcWidthPx;
     p.distance = vrui::Clamp(in.distance, 0.5f, 5.0f);
@@ -406,8 +585,8 @@ inline Input FromSettings(const vrui::Settings& v, uint32_t gameWidth, uint32_t 
     in.tiltDeg = v.hudTilt;
     in.sharp = vrui::SharpHud(v);
     if (v.hudComposeAuto && v.hudGaps[1] > v.hudGaps[0]) {  // hud_gaps by hand (hud_compose whole: none)
-        in.gapTop = v.hudGaps[0];
-        in.gapBottom = v.hudGaps[1];
+        in.runs[0] = Run{v.hudGaps[0], v.hudGaps[1]};
+        in.runCount = 1;
     }
     return in;
 }
@@ -425,8 +604,7 @@ inline bool SamePlan(const Plan& a, const Plan& b) {
            alike(a.distance * 10.0f, b.distance * 10.0f) && alike(a.tiltDeg, b.tiltDeg) &&
            alike(a.src[0] * 100.0f, b.src[0] * 100.0f) && alike(a.src[1] * 100.0f, b.src[1] * 100.0f) &&
            alike(a.src[2] * 100.0f, b.src[2] * 100.0f) && alike(a.src[3] * 100.0f, b.src[3] * 100.0f) &&
-           a.compose.on == b.compose.on && alike(a.compose.gapTop * 100.0f, b.compose.gapTop * 100.0f) &&
-           alike(a.compose.gapBottom * 100.0f, b.compose.gapBottom * 100.0f);
+           a.compose.on == b.compose.on && a.compose.cuts == b.compose.cuts && alike(a.compose.height * 100.0f, b.compose.height * 100.0f);
 }
 
 }  // namespace tsv::hudsingle

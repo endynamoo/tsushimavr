@@ -22,8 +22,10 @@
 // Words, in any order, '#' starts a comment:
 //   on | off                     the rework (an empty file is on)
 //   follow body | head           body: yaw only, a dead zone (the default); head: as before
-//   hud_turn <deg>               5..120, the turn before the HUD comes round (45)
-//   hud_settle <s>               0..60, looked away this long, it comes round (0: by angle only) (6)
+//   hud_turn <deg>               5..120, the turn before the HUD comes round (20; it was 45 until
+//                                the owner, 2026-12-16: "follow a little faster")
+//   hud_settle <s>               0..60, looked away this long, it comes round (0: by angle only)
+//                                (1.5; it was 6)
 //   hud_fight_turn <deg>         in a fight only past this turn (0: the same as hud_turn) (70)
 //   hud_size <deg>               30..80, the game's image width as seen (52; hud.txt's was 46)
 //   hud_up <deg>                 -10..30, the highest a HUD quad's middle above the horizon (6)
@@ -57,10 +59,12 @@
 //   hud_height_deg <deg>         0 or 20..110, its height instead (hud_width_deg wins when both)
 //   hud_tilt <deg>               -45..20, the single quad's middle under (-) the horizon (-3;
 //                                docs/VR-UI-SINGLE-QUAD.md: on the horizon, at most -5)
-//   hud_compose auto | whole     a tall UI image (native stereo): a 16:9 composite with the hollow
-//                                middle rows left out once the UI's map found them (auto), or the
-//                                whole image undistorted (whole); xr/HudSingle.h
-//   hud_gaps <top> <bottom>      0..1, the hollow rows by hand (the composite without the map)
+//   hud_linger <s>               0..10, the single quad keeps the game's HUD this long after the game
+//                                fades it out, the last 0.6 s fading (2.5; 0: as the game does)
+//   hud_compose auto | whole     the single quad leaves out the rows where the game never drew UI
+//                                this session (auto: the UI's map, after 30 s; rows seen once stay
+//                                kept), or shows the whole image undistorted (whole); xr/HudSingle.h
+//   hud_gaps <top> <bottom>      0..1, one run of rows left out by hand (instead of the map's)
 //   hud_src <u0> <v0> <u1> <v1>  0..1, the part of the game's UI image the single quad shows
 //                                (0 0 1 1: all of it; a band, e.g. 0 0.5 1 1, if the HUD only uses
 //                                part of a tall image)
@@ -85,8 +89,8 @@ struct Settings {
     bool there = false;
     bool on = false;
     bool body = true;            // follow body (yaw only, dead zone) or head (as before)
-    float hudTurn = 45.0f;       // degrees
-    float hudSettle = 6.0f;      // s
+    float hudTurn = 20.0f;       // degrees
+    float hudSettle = 1.5f;      // s
     float hudFightTurn = 70.0f;  // degrees (0: hudTurn)
     float hudSize = 52.0f;       // degrees for the game's whole image
     float hudUp = 6.0f;          // degrees above the horizon, at most
@@ -108,6 +112,7 @@ struct Settings {
     float hudHeightDeg = 0.0f;     // 0: auto (the width wins)
     float hudTilt = -3.0f;         // degrees, the quad's middle from the horizon
     bool hudComposeAuto = true;    // hud_compose auto | whole
+    float hudLinger = 2.5f;        // s, hud_linger
     float hudGaps[2] = {0.0f, 0.0f};  // hud_gaps (top < bottom when set)
     float hudSrc[4] = {0.0f, 0.0f, 1.0f, 1.0f};  // u0 v0 u1 v1 of the game's UI image
     bool droppedWrist = false;     // R7's words were there (dropped; ignored)
@@ -196,6 +201,8 @@ inline Settings Parse(bool there, const std::string& text) {
             s.understood &= choice("vr", "game", &s.vrPrompts);
         } else if (word == "hud_layout") {
             s.understood &= choice("single", "parts", &s.hudSingle);
+        } else if (word == "hud_linger") {
+            s.understood &= number(0.0f, 10.0f, &s.hudLinger);
         } else if (word == "hud_compose") {
             s.understood &= choice("auto", "whole", &s.hudComposeAuto);
         } else if (word == "hud_gaps") {

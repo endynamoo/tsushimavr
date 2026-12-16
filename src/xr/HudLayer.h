@@ -30,6 +30,10 @@ bool Create(ID3D12Device* device, XrSession session, DXGI_FORMAT format, uint32_
 // Whether the floating UI is on (the XR thread says so when no_floating_ui.txt changes).
 void SetFloating(bool on);
 
+// vr_ui.txt, hud.txt and game_hud.txt looked at (once a second) and read again when they change,
+// whether or not the HUD is drawn: call every frame from the XR thread.
+void Poll();
+
 // Whether the HUD is shown: the floating UI is on, or hud.txt is there (looked at once a
 // second; the numbers are read again when it changes).
 bool Wanted();

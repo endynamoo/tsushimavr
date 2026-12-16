@@ -454,10 +454,10 @@ void TestShader() {
               text.find("maskAlpha = lerp(maskAlpha, nLeast, nWeight);") != std::string::npos);
     Check("shader: no branches", text.find("if (") == std::string::npos);
     const std::string layer = ReadAll(std::string(TSUSHIMAVR_SOURCE_DIR) + "/src/xr/HudLayer.cpp");
-    // 28 since the single quad's source rectangle and composite (src, compose; xr/HudSingle.h).
-    Check("pipeline: 28 numbers for b0", layer.find("constexpr UINT kConstants = 28;") != std::string::npos &&
+    // 36 since the single quad's source rectangle and composite (src, compose, cutAt, cutAdd).
+    Check("pipeline: 36 numbers for b0", layer.find("constexpr UINT kConstants = 36;") != std::string::npos &&
                                              layer.find("Num32BitValues = kConstants;") != std::string::npos);
-    Check("pipeline: every draw gives 28", layer.find("SetGraphicsRoot32BitConstants(1, 12") == std::string::npos &&
+    Check("pipeline: every draw gives 36", layer.find("SetGraphicsRoot32BitConstants(1, 12") == std::string::npos &&
                                                layer.find("SetGraphicsRoot32BitConstants(1, 16") == std::string::npos &&
                                                layer.find("SetGraphicsRoot32BitConstants(1, 20") == std::string::npos &&
                                                layer.find("SetGraphicsRoot32BitConstants(1, kConstants") != std::string::npos);

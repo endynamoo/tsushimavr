@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <utility>
 #include <vector>
 
 #include "common/Log.h"
@@ -22,22 +23,27 @@
 namespace tsv::xr::hudlayer {
 namespace {
 
-// shaders/hud.hlsl's cbuffer: info, mask, extra, tint, fit, src and compose (the single quad's
-// rectangle and composite).
-constexpr UINT kConstants = 28;
+// shaders/hud.hlsl's cbuffer: info, mask, extra, tint, fit, src, compose, cutAt and cutAdd (the
+// single quad's rectangle and composite).
+constexpr UINT kConstants = 36;
 constexpr int kSrc = 20;      // src's first number
-constexpr int kCompose = 24;  // compose's
-// The whole image as it is: every pass but the single quad's.
-void FullSource(float* constants) {
-    constants[kSrc + 0] = 0.0f;
-    constants[kSrc + 1] = 0.0f;
-    constants[kSrc + 2] = 1.0f;
-    constants[kSrc + 3] = 1.0f;
-    constants[kCompose + 0] = 1.0f;
-    constants[kCompose + 1] = 1.0f;
-    constants[kCompose + 2] = 1.0f;
-    constants[kCompose + 3] = 0.0f;
+constexpr int kCompose = 24;  // compose's (x: the composite's height)
+constexpr int kCutAt = 28;
+constexpr int kCutAdd = 32;
+// The single quad's rectangle and composite (`plan`), or the whole image as it is (null: every
+// pass but the single quad's).
+void SetSource(float* constants, const hudsingle::Plan* plan) {
+    const float whole[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    const hudsingle::Compose identity;
+    const hudsingle::Compose& c = plan ? plan->compose : identity;
+    for (int i = 0; i < 4; ++i) {
+        constants[kSrc + i] = plan ? plan->src[i] : whole[i];
+        constants[kCompose + i] = i == 0 ? c.height : 0.0f;
+        constants[kCutAt + i] = c.cutAt[i];
+        constants[kCutAdd + i] = c.cutAdd[i];
+    }
 }
+void FullSource(float* constants) { SetSource(constants, nullptr); }
 
 // The single flat quad (xr/HudSingle.h, vr_ui.txt hud_layout single): the headset (SetHeadset,
 // once the views are located), the plan the HUD's image was made for, and the last one logged.
@@ -45,8 +51,26 @@ hudsingle::Headset g_headset;
 bool g_headsetKnown = false;
 hudsingle::Plan g_plan;
 hudsingle::Plan g_planLogged;
-// The hollow rows the UI's map found (hud_compose auto), of the whole image; -1: none yet.
-float g_mapGapTop = -1.0f, g_mapGapBottom = -1.0f;
+// The session's rows with UI (hud_compose auto: the composite leaves out the rest), from the UI's
+// map; the runs left out now (EmptyRuns), logged when they change.
+hudsingle::RowsSeen g_rows;
+hudsingle::Run g_runs[hudsingle::kMostCuts];
+int g_runCount = 0;
+float g_rowsSinceLog = 0.0f;
+// The game's HUD coming and going (HudSingle.h Presence): the linger's held copies of the runtime's
+// image (a ring of kHeldSlots at its size: one written, one waiting for its reading, one held), an
+// SRV each in a heap of their own, and the pipeline that draws one under the live image.
+hudsingle::Presence g_presence;
+constexpr int kHeldSlots = 3;
+ID3D12Resource* g_held[kHeldSlots] = {};
+ID3D12DescriptorHeap* g_heldSrvHeap = nullptr;
+int g_heldSlot = -1;     // the whole image held (-1: none)
+int g_pendingSlot = -1;  // copied at the last map drawing, waiting for its reading
+int g_copySlot = -1;     // to copy this frame (after the runtime's image is drawn)
+ID3D12PipelineState* g_lingerPso = nullptr;
+bool g_lingerTried = false;
+LARGE_INTEGER g_lastRecord{};
+bool g_comeRound = false;  // place the anchor in front of the head at the next Layers
 
 std::wstring g_dir;
 XrSwapchain g_swapchain = XR_NULL_HANDLE;
@@ -308,7 +332,7 @@ bool CreateMipPipeline() {
     parameters[0].DescriptorTable.pDescriptorRanges = &range;
     parameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    parameters[1].Constants = {0, 0, 1};  // b0: the level to sample (lod)
+    parameters[1].Constants = {0, 0, 2};  // b0: the level to sample (lod), and the share (fade)
     parameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
     D3D12_STATIC_SAMPLER_DESC sampler{};
     sampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
@@ -361,8 +385,107 @@ bool CreateMipPipeline() {
     return true;
 }
 
+// The linger's pipeline (HudSingle.h Presence): hud_mip.hlsl on the mip chain's root, blending a held
+// copy UNDER the live image (premultiplied: dst + src * (1 - dst.a)), so whatever the game still
+// draws stays on top. Made the first time it is needed; a failure leaves the HUD without a linger.
+bool CreateLingerPipeline() {
+    if (!g_mipRoot) return false;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+    pso.pRootSignature = g_mipRoot;
+    D3D12_RENDER_TARGET_BLEND_DESC& blend = pso.BlendState.RenderTarget[0];
+    blend.BlendEnable = TRUE;
+    blend.SrcBlend = D3D12_BLEND_INV_DEST_ALPHA;
+    blend.DestBlend = D3D12_BLEND_ONE;
+    blend.BlendOp = D3D12_BLEND_OP_ADD;
+    blend.SrcBlendAlpha = D3D12_BLEND_INV_DEST_ALPHA;
+    blend.DestBlendAlpha = D3D12_BLEND_ONE;
+    blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    blend.LogicOp = D3D12_LOGIC_OP_NOOP;
+    blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    pso.SampleMask = UINT_MAX;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    pso.RasterizerState.DepthClipEnable = TRUE;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = g_format;
+    pso.SampleDesc = {1, 0};
+    shaders::Kind kind = shaders::Kind::Dxil;
+    const char* step = "pipeline";
+    const HRESULT hr = shaders::CreatePipeline(g_device, pso, "hud_mip", &g_lingerPso, &kind, &step);
+    if (FAILED(hr)) {
+        Log("hud: the linger's %s failed (0x%08X): the HUD goes when the game fades it", step,
+            static_cast<unsigned>(hr));
+        g_lingerPso = nullptr;
+        return false;
+    }
+    Log("hud: the linger's pipeline ready (shaders %s)", shaders::KindName(kind));
+    return true;
+}
+
+void DestroyHeld() {
+    for (ID3D12Resource*& r : g_held) {
+        if (r) r->Release();
+        r = nullptr;
+    }
+    if (g_heldSrvHeap) g_heldSrvHeap->Release();
+    g_heldSrvHeap = nullptr;
+    g_heldSlot = g_pendingSlot = g_copySlot = -1;
+    g_presence.lingering = false;
+    g_presence.armed = false;
+}
+
+// The linger's copies at the runtime image's size and format (the swapchain's own texture format,
+// typeless or not: CopyResource needs it; the SRVs read it as g_format). False (none kept) on failure.
+bool MakeHeld() {
+    DestroyHeld();
+    if (g_images.empty() || !g_images[0].texture) return false;
+    D3D12_RESOURCE_DESC desc = g_images[0].texture->GetDesc();
+    desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+    desc.MipLevels = 1;
+    desc.DepthOrArraySize = 1;
+    desc.SampleDesc = {1, 0};
+    desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    desc.Alignment = 0;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    for (ID3D12Resource*& r : g_held) {
+        if (FAILED(g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                     D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                                                     IID_PPV_ARGS(&r)))) {
+            r = nullptr;
+            Log("hud: the linger's copies (%ux%u) failed: the HUD goes when the game fades it", g_width, g_height);
+            DestroyHeld();
+            return false;
+        }
+    }
+    D3D12_DESCRIPTOR_HEAP_DESC srvDesc{};
+    srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    srvDesc.NumDescriptors = kHeldSlots;
+    srvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    if (FAILED(g_device->CreateDescriptorHeap(&srvDesc, IID_PPV_ARGS(&g_heldSrvHeap)))) {
+        g_heldSrvHeap = nullptr;
+        Log("hud: the linger's SRV heap failed: the HUD goes when the game fades it");
+        DestroyHeld();
+        return false;
+    }
+    g_srvSize = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    D3D12_CPU_DESCRIPTOR_HANDLE srv = g_heldSrvHeap->GetCPUDescriptorHandleForHeapStart();
+    for (ID3D12Resource* r : g_held) {
+        D3D12_SHADER_RESOURCE_VIEW_DESC view{};
+        view.Format = g_format;
+        view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        view.Texture2D.MipLevels = 1;
+        g_device->CreateShaderResourceView(r, &view, srv);
+        srv.ptr += g_srvSize;
+    }
+    return true;
+}
+
 // The swapchain and its views; the pipelines stay.
 void DestroyChain() {
+    DestroyHeld();
     if (g_swapchain != XR_NULL_HANDLE) {
         xrDestroySwapchain(g_swapchain);
         layerstall::Chains().Destroy(layerstall::Chain::Hud);
@@ -469,7 +592,7 @@ bool MakeInner(const vrui::HudImage& image) {
 bool MakeChain(const vrui::HudImage& image, bool sharp) {
     DestroyChain();
     if (!image.swapWidth || !image.swapHeight) return false;
-    if (sharp && !g_mipTried) {
+    if ((sharp || Single()) && !g_mipTried) {  // the single quad's linger uses it too
         g_mipTried = true;
         CreateMipPipeline();
     }
@@ -523,6 +646,16 @@ bool MakeChain(const vrui::HudImage& image, bool sharp) {
     g_height = image.swapHeight;
     g_chainSharp = sharp;
     g_ready = true;
+    if (Single() && g_vrUi.hudLinger > 0.0f && g_mipRoot) {
+        if (!g_lingerTried) {
+            g_lingerTried = true;
+            CreateLingerPipeline();
+        }
+        if (g_lingerPso && MakeHeld()) {
+            Log("hud: the linger ready: %d copies of %ux%u (vr_ui.txt hud_linger %.1f s)", kHeldSlots, g_width,
+                g_height, g_vrUi.hudLinger);
+        }
+    }
     if (inner) {
         Log("hud: layer ready %ux%u format=%d images=%u, one level (vr_ui.txt hud_texture sharp: drawn at the "
             "game's %ux%u with %u levels of the mod's own, sampled at level %.2f into the runtime's image)",
@@ -552,31 +685,31 @@ void KeepChain() {
                                                       g_gameHeight.load(std::memory_order_relaxed), g_headset);
         in.distance = g_settings.distance;  // hud.txt has the last word on these two
         in.tiltDeg = g_settings.tilt;
-        // hud_compose auto without hud_gaps: the map's hollow, once found (of the whole image: only
-        // with the whole image as the source).
+        // hud_compose auto without hud_gaps: the rows the session never had UI in (of the whole
+        // image: only with the whole image as the source).
         const bool wholeSource = in.src[0] == 0.0f && in.src[1] == 0.0f && in.src[2] == 1.0f && in.src[3] == 1.0f;
-        if (g_vrUi.hudComposeAuto && in.gapTop < 0.0f && wholeSource && g_mapGapTop >= 0.0f) {
-            in.gapTop = g_mapGapTop;
-            in.gapBottom = g_mapGapBottom;
+        if (g_vrUi.hudComposeAuto && in.runCount == 0 && wholeSource) {
+            for (int i = 0; i < g_runCount; ++i) in.runs[i] = g_runs[i];
+            in.runCount = g_runCount;
         }
         const hudsingle::Plan plan = hudsingle::Make(in);
         if (!plan.ok) return;
         g_plan = plan;
         if (!hudsingle::SamePlan(plan, g_planLogged)) {
             g_planLogged = plan;
-            char compose[200];
+            char compose[256];
             if (plan.compose.on) {
-                std::snprintf(compose, sizeof(compose),
-                              "a composite: rows 0-%.3f and %.3f-1 at its edges 1:1, the hollow %.3f-%.3f left out "
-                              "but for rows %.3f-%.3f in its middle",
-                              plan.compose.gapTop, plan.compose.gapBottom, plan.compose.gapTop,
-                              plan.compose.gapBottom, plan.compose.top + plan.compose.middleAdd,
-                              plan.compose.bottom + plan.compose.middleAdd);
+                int n = std::snprintf(compose, sizeof(compose), "a composite %.3f of the source's height, 1:1, "
+                                      "leaving out the rows never with UI:", plan.compose.height);
+                for (int i = 0; i < plan.compose.cuts && n > 0 && n < static_cast<int>(sizeof(compose)); ++i) {
+                    n += std::snprintf(compose + n, sizeof(compose) - n, " v %.3f-%.3f", plan.compose.left[i].v0,
+                                       plan.compose.left[i].v1);
+                }
             } else {
                 std::snprintf(compose, sizeof(compose), "the source whole, undistorted (%s)",
                               !g_vrUi.hudComposeAuto ? "hud_compose whole"
-                              : in.gapTop < 0.0f      ? "no hollow rows found yet"
-                                                      : "the hollow fits, or the image is not taller than 16:9");
+                              : in.runCount == 0      ? "no rows to leave out yet: the UI's map needs 30 s of HUD"
+                                                      : "the rows to leave out are too few");
             }
             Log("hud: one flat quad (vr_ui.txt hud_layout single): source u %.3f-%.3f v %.3f-%.3f of the game's "
                 "%ux%u (%.0fx%.0f px, %.3f:1), %.1f x %.1f deg (%s) at %.2f m (%.2f x %.2f m), tilt %.0f deg; "
@@ -721,6 +854,53 @@ bool CreateMap() {
 // The UI's map for this frame, once a second: the last drawing read (a second old, done on the
 // GPU), then a new one drawn and copied. Every kMapLogS s the map and the parts' cut edges are
 // logged. The root signature, heaps and tables are set; the caller sets its own target after.
+// One reading of the UI's map for the single quad: the session's rows (the composite), and the
+// HUD coming and going (the linger, the come-round). The image copied with this reading
+// (g_pendingSlot) is held when the reading says it was whole.
+void ReadSingle(const float* cells, int stride) {
+    int lit = 0;
+    bool wash = false;
+    const float intensity = hudsingle::Intensity(cells, stride, &lit, &wash);
+    if (g_rows.Add(cells, stride) || (g_rows.readings == hudsingle::kLeastReadings && !wash)) {
+        hudsingle::Run runs[hudsingle::kMostCuts];
+        const int n = hudsingle::EmptyRuns(g_rows, runs, hudsingle::kMostCuts);
+        bool same = n == g_runCount;
+        for (int i = 0; same && i < n; ++i) same = runs[i].v0 == g_runs[i].v0 && runs[i].v1 == g_runs[i].v1;
+        if (!same) {
+            char text[160];
+            int k = 0;
+            text[0] = '\0';
+            for (int i = 0; i < n && k >= 0 && k < static_cast<int>(sizeof(text)); ++i) {
+                k += std::snprintf(text + k, sizeof(text) - k, " v %.2f-%.2f", runs[i].v0, runs[i].v1);
+            }
+            Log("hud: the single quad's composite leaves out%s%s (rows never with UI in %d readings; a row once "
+                "seen stays; vr_ui.txt hud_compose whole keeps the whole image)",
+                n ? text : " nothing", n ? "" : " (UI in every part of the image)", g_rows.readings);
+            for (int i = 0; i < n; ++i) g_runs[i] = runs[i];
+            g_runCount = n;
+        }
+    }
+    if (wash) {
+        g_pendingSlot = -1;  // its copy is a menu, a fade or a wash: never held
+        return;
+    }
+    const hudsingle::Presence::Step step =
+        g_presence.Reading(intensity, hudsingle::kMapEverSingleS, g_vrUi.hudLinger);
+    if (step.hold && g_pendingSlot >= 0) g_heldSlot = g_pendingSlot;
+    if (step.lingerStart) {
+        Log("hud: the game fades its HUD (intensity %.1f of a peak %.1f): the last whole image held %.1f s "
+            "(vr_ui.txt hud_linger; linger %d)",
+            intensity, g_presence.peak, g_vrUi.hudLinger, g_presence.lingers);
+    }
+    if (step.lingerBack) Log("hud: the game's HUD is back (intensity %.1f): the held image let go", intensity);
+    if (step.comeRound) {
+        g_comeRound = true;
+        Log("hud: the game's HUD is back after %.1f s with nothing on the quad: it comes round in front of the "
+            "head (%d)",
+            hudsingle::kAbsentS, g_presence.rounds);
+    }
+}
+
 void MapUi(ID3D12GraphicsCommandList* list, const float constants[kConstants]) {
     if (!g_settings.uiMap) return;
     if (!g_mapTried) {
@@ -734,15 +914,29 @@ void MapUi(ID3D12GraphicsCommandList* list, const float constants[kConstants]) {
     if (g_mapLast.QuadPart != 0) {
         const float dt = static_cast<float>(static_cast<double>(now.QuadPart - g_mapLast.QuadPart) /
                                             static_cast<double>(frequency.QuadPart));
-        if (dt < hud::kMapEverS) return;
+        if (dt < (Single() ? hudsingle::kMapEverSingleS : hud::kMapEverS)) return;
         g_mapSinceLog += dt < 5.0f ? dt : 5.0f;
     }
     g_mapLast = now;
     const int slot = static_cast<int>(g_mapDraws % 2);
     if (g_mapDraws >= 1) {
         const int last = 1 - slot;
-        g_map.Add(reinterpret_cast<const float*>(g_mapMapped + last * kMapSlotBytes),
-                  static_cast<int>(kMapRowPitch / sizeof(float)));
+        const float* cells = reinterpret_cast<const float*>(g_mapMapped + last * kMapSlotBytes);
+        const int stride = static_cast<int>(kMapRowPitch / sizeof(float));
+        g_map.Add(cells, stride);
+        if (Single()) ReadSingle(cells, stride);
+    }
+    // The single quad's linger: this frame's runtime image is copied (end of Record) for the
+    // reading drawn now, into a slot that is neither held nor waiting.
+    g_copySlot = -1;
+    if (Single() && g_heldSrvHeap && g_lingerPso) {
+        for (int i = 0; i < kHeldSlots; ++i) {
+            if (i != g_heldSlot && i != g_pendingSlot) {
+                g_copySlot = i;
+                break;
+            }
+        }
+        g_pendingSlot = g_copySlot;
     }
     if (g_mapSinceLog >= hud::kMapLogS && g_map.readings > 0) {
         g_mapSinceLog = 0.0f;
@@ -787,34 +981,14 @@ void MapUi(ID3D12GraphicsCommandList* list, const float constants[kConstants]) {
                 p.name, p.u0, p.u1, p.v0, p.v1, cut.edge, 100.0f * cut.share);
         }
         if (!cuts) Log("hud: the UI's map: no part cuts UI in two");
-        // The single quad (HudSingle.h): the UI's box and its hollow rows, and with hud_compose
-        // auto the hollow for the composite (kept until a new reading finds another).
-        const hudsingle::MapRead read = hudsingle::ReadMap(g_map);
-        if (read.u1 > 0.0f) {
-            const bool outside = Single() && (read.u0 < g_plan.src[0] || read.v0 < g_plan.src[1] ||
-                                              read.u1 > g_plan.src[2] || read.v1 > g_plan.src[3]);
-            Log("hud: the UI's box (UI at least %.0f%% of the time): u %.2f-%.2f v %.2f-%.2f, its empty rows v "
-                "%.2f-%.2f (-1: none); the single quad's source u %.2f-%.2f v %.2f-%.2f%s",
-                100.0f * hudsingle::kMapLeast, read.u0, read.u1, read.v0, read.v1, read.gapTop, read.gapBottom,
-                g_plan.src[0], g_plan.src[2], g_plan.src[1], g_plan.src[3],
-                outside ? ": UI OUTSIDE the quad's source" : "");
-        } else {
-            Log("hud: the UI's box: no UI in the map");
-        }
-        if (read.gapTop >= 0.0f && (std::fabs(read.gapTop - g_mapGapTop) > 0.02f ||
-                                    std::fabs(read.gapBottom - g_mapGapBottom) > 0.02f)) {
-            // Only ever narrower than a hollow already used: UI seen in it closes that part.
-            const bool first = g_mapGapTop < 0.0f;
-            const float top = first ? read.gapTop : (read.gapTop > g_mapGapTop ? read.gapTop : g_mapGapTop);
-            const float bottom =
-                first ? read.gapBottom : (read.gapBottom < g_mapGapBottom ? read.gapBottom : g_mapGapBottom);
-            if (bottom - top >= hudsingle::kLeastGap && (top != g_mapGapTop || bottom != g_mapGapBottom)) {
-                Log("hud: the hollow rows for the single quad's composite: v %.2f-%.2f (%s; vr_ui.txt hud_compose "
-                    "whole keeps the whole image, hud_gaps sets it by hand)",
-                    top, bottom, first ? "the map's first" : "narrowed: UI seen in it");
-                g_mapGapTop = top;
-                g_mapGapBottom = bottom;
-            }
+        // The single quad (HudSingle.h): the session's rows with UI and the runs left out.
+        if (Single()) {
+            int uiRows = 0;
+            for (bool b : g_rows.ui) uiRows += b ? 1 : 0;
+            Log("hud: the single quad's rows: %d readings (%d a menu, a fade or a wash, skipped), %d of %d map rows "
+                "with UI this session, %d run(s) left out; the HUD %s (%d lingers, %d times come round)",
+                g_rows.readings, g_rows.skipped, uiRows, hud::kMapRows, g_runCount, g_presence.present ? "up" : "not drawn by the game", g_presence.lingers,
+                g_presence.rounds);
         }
         g_map.Reset();
     }
@@ -1139,8 +1313,10 @@ void SetFloating(bool on) {
     }
 }
 
-bool Wanted() {
-    PollGameHud();
+// vr_ui.txt and hud.txt, looked at once a second, read again and logged when they change. From
+// Wanted, and from Poll every frame, so a change applies (and its settings line is logged) while
+// the HUD is not drawn too (2026-12-16 08:32: the owner's change waited 67 s for the HUD).
+static void PollSettings() {
     static uint64_t lastCheck = 0;
     static FILETIME lastWrite{};
     static bool read = false;
@@ -1170,6 +1346,17 @@ bool Wanted() {
         }
         read = true;
     }
+}
+
+void Poll() {
+    if (!g_root) return;
+    PollGameHud();
+    PollSettings();
+}
+
+bool Wanted() {
+    PollGameHud();
+    PollSettings();
     KeepChain();  // R6: the image vr_ui.txt asks for (nothing to do when it is there)
     return (g_floating || g_fileThere) && g_ready;
 }
@@ -1241,12 +1428,25 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
                                  0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f};
     // The single quad: its source rectangle over the whole target (the probe and the map put
     // 0 0 1 1 back for theirs).
-    if (Single()) {
-        for (int i = 0; i < 4; ++i) constants[kSrc + i] = g_plan.src[i];
-        constants[kCompose + 0] = g_plan.compose.height;
-        constants[kCompose + 1] = g_plan.compose.top;
-        constants[kCompose + 2] = g_plan.compose.bottom;
-        constants[kCompose + 3] = g_plan.compose.middleAdd;
+    if (Single()) SetSource(constants, &g_plan);
+    // The single quad's linger clock (HudSingle.h Presence): a gap in the drawing (a menu, a
+    // cutscene) ends any linger and counts as the quad empty.
+    {
+        LARGE_INTEGER frequency{}, now{};
+        QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&now);
+        float dt = g_lastRecord.QuadPart
+                       ? static_cast<float>(static_cast<double>(now.QuadPart - g_lastRecord.QuadPart) /
+                                            static_cast<double>(frequency.QuadPart))
+                       : 0.0f;
+        g_lastRecord = now;
+        if (dt > 0.5f) {
+            if (g_presence.lingering) Log("hud: the linger ends: the HUD was not drawn for %.1f s", dt);
+            g_presence.Away(dt);
+            g_heldSlot = g_pendingSlot = -1;
+        } else if (g_presence.Advance(dt, g_vrUi.hudLinger)) {
+            Log("hud: the linger ran out (%.1f s): the quad as the game draws it", g_vrUi.hudLinger);
+        }
     }
     // The regions held (hud::CrossHold): only with the parts and the split's pair.
     g_heldBits = g_settings.layout == 1 && haveBeforeUi ? Probe(list, constants) : 0;
@@ -1285,8 +1485,8 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         D3D12_GPU_DESCRIPTOR_HANDLE srv = g_mipSrvHeap->GetGPUDescriptorHandleForHeapStart();
-        const float zero = 0.0f;
-        list->SetGraphicsRoot32BitConstants(1, 1, &zero, 0);
+        const float levelZero[2] = {0.0f, 1.0f};  // lod 0, all of it
+        list->SetGraphicsRoot32BitConstants(1, 2, levelZero, 0);
         for (uint32_t m = 1; m < g_mips; ++m) {
             barrier.Transition.Subresource = m - 1;
             list->ResourceBarrier(1, &barrier);
@@ -1313,13 +1513,56 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
         list->RSSetViewports(1, &vp);
         list->RSSetScissorRects(1, &rect);
         list->SetGraphicsRootDescriptorTable(0, whole);
-        list->SetGraphicsRoot32BitConstants(1, 1, &g_lod, 0);
+        const float last[2] = {g_lod, 1.0f};
+        list->SetGraphicsRoot32BitConstants(1, 2, last, 0);
         list->DrawInstanced(3, 1, 0, 0);
         barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
         list->ResourceBarrier(1, &barrier);
         list->SetDescriptorHeaps(1, heaps);  // the caller's heap again
+    }
+    // The single quad's linger: this frame's runtime image copied for the map's reading drawn now
+    // (MapUi), and while the game fades its HUD the held copy drawn under the live image.
+    if (Single() && g_heldSrvHeap && g_lingerPso && index < g_images.size()) {
+        ID3D12Resource* image = g_images[index].texture;
+        if (g_copySlot >= 0 && g_held[g_copySlot]) {
+            D3D12_RESOURCE_BARRIER b[2]{};
+            b[0].Type = b[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b[0].Transition.pResource = image;
+            b[0].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            b[0].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            b[1].Transition.pResource = g_held[g_copySlot];
+            b[1].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            b[1].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+            list->ResourceBarrier(2, b);
+            list->CopyResource(g_held[g_copySlot], image);
+            for (D3D12_RESOURCE_BARRIER& x : b) std::swap(x.Transition.StateBefore, x.Transition.StateAfter);
+            list->ResourceBarrier(2, b);
+            g_copySlot = -1;
+        }
+        const float fade = g_presence.Fade(g_vrUi.hudLinger);
+        if (fade > 0.0f && g_heldSlot >= 0 && g_held[g_heldSlot]) {
+            list->SetGraphicsRootSignature(g_mipRoot);
+            ID3D12DescriptorHeap* lingerHeaps[] = {g_heldSrvHeap};
+            list->SetDescriptorHeaps(1, lingerHeaps);
+            list->SetPipelineState(g_lingerPso);
+            list->OMSetRenderTargets(1, &swapRtv, FALSE, nullptr);
+            const D3D12_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(g_width), static_cast<float>(g_height), 0.0f, 1.0f};
+            const D3D12_RECT rect{0, 0, static_cast<LONG>(g_width), static_cast<LONG>(g_height)};
+            list->RSSetViewports(1, &vp);
+            list->RSSetScissorRects(1, &rect);
+            D3D12_GPU_DESCRIPTOR_HANDLE srv = g_heldSrvHeap->GetGPUDescriptorHandleForHeapStart();
+            srv.ptr += static_cast<UINT64>(g_heldSlot) * g_srvSize;
+            list->SetGraphicsRootDescriptorTable(0, srv);
+            const float held[2] = {0.0f, fade};
+            list->SetGraphicsRoot32BitConstants(1, 2, held, 0);
+            list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            list->DrawInstanced(3, 1, 0, 0);
+            list->SetDescriptorHeaps(1, heaps);  // the caller's heap again
+        }
     }
     g_drawn = true;
     g_promptShare = prompt;
@@ -1449,6 +1692,16 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
                                 static_cast<double>(frequency.QuadPart));
     }
     g_lastLayer = now;
+    // The single quad comes round in front of the head when it shows again: after a gap in the
+    // quads (a menu, a cutscene: 0.5 s or more), or when the game's HUD comes back after the quad
+    // showed nothing (HudSingle.h Presence). The owner, 2026-12-16: "Put the HUD in front of me."
+    if (Single() && (dt > 0.5f || g_comeRound) && g_anchor.placed) {
+        Log("hud: the single quad comes round in front of the head (%s)",
+            g_comeRound ? "the game's HUD is back" : "the quads were away");
+        g_anchor = hud::Anchor{};
+        g_presence.emptyT = 0.0f;  // placed now: the HUD's return does not move it again
+    }
+    g_comeRound = false;
     float yaw = 0.0f;
     float pitch = 0.0f;
     hud::YawPitch(headOrientation, &yaw, &pitch);
@@ -1603,7 +1856,12 @@ void Destroy() {
     g_plan = hudsingle::Plan{};
     g_planLogged = hudsingle::Plan{};
     g_headsetKnown = false;
-    g_mapGapTop = g_mapGapBottom = -1.0f;
+    g_rows = hudsingle::RowsSeen{};
+    g_runCount = 0;
+    g_presence = hudsingle::Presence{};
+    if (g_lingerPso) g_lingerPso->Release();
+    g_lingerPso = nullptr;
+    g_lingerTried = false;
     if (g_pso) {
         g_pso->Release();
         g_pso = nullptr;

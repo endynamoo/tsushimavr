@@ -4,12 +4,15 @@
 // so the mean keeps its edges clean. Straight code, as the other shaders (render/ShaderSet.h).
 // The same shader then fills the runtime's one-level image from the whole chain: `lod` is 0 for
 // the levels (each SRV holds one level), and xr/VrUi.h SharpHudImage's lod for that last pass
-// (a trilinear sample between the two levels nearest the runtime's size).
+// (a trilinear sample between the two levels nearest the runtime's size). The single quad's
+// linger draws a held copy of the runtime's image with it too, at `fade`, under the live one.
 Texture2D<float4> source : register(t0);
 SamplerState linearSampler : register(s0);
 
 cbuffer Level : register(b0) {
     float lod;
+    float fade;  // 1 for the chain and the runtime's image; the single quad's linger (xr/HudSingle.h
+                 // Presence::Fade) draws its held image under the live one at this share
 };
 
 struct VSOut {
@@ -26,5 +29,5 @@ VSOut VSMain(uint id : SV_VertexID) {
 }
 
 float4 PSMain(VSOut input) : SV_Target {
-    return source.SampleLevel(linearSampler, input.uv, lod);
+    return source.SampleLevel(linearSampler, input.uv, lod) * fade;  // premultiplied: all four
 }

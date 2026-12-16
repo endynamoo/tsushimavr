@@ -36,8 +36,10 @@ cbuffer Hud : register(b0) {
                    // map's cell size (mask.w 4; else 0); w: 0
     float4 src;    // the rectangle (u0, v0, u1, v1) of the game's image drawn over the target:
                    // vr_ui.txt hud_src with the single quad, else 0 0 1 1
-    float4 compose;  // the single quad's composite (xr/HudSingle.h Compose, ComposeV): its height,
-                     // top, bottom and middle's shift, in source heights; else 1 1 1 0 (as it is)
+    float4 compose;  // x: the single quad's composite's height in source heights (xr/HudSingle.h
+                     // Compose, ComposeV); else 1 (as it is); yzw: 0
+    float4 cutAt;    // the composite's rows where a left-out run starts (unused: 2)
+    float4 cutAdd;   // each run's height (unused: 0)
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -402,11 +404,11 @@ void Weigh(float2 uv, float2 at, float a, inout float2 sum) {
 }
 
 float4 PSMain(VSOut input) : SV_Target {
-    // The target's point to the game's image: the composite's rows (HudSingle.h ComposeV: s under
-    // top as it is, from bottom on shifted by 1 - height, between by the middle's shift), then the
-    // source rectangle. Identity for every pass but the single quad's.
+    // The target's point to the game's image: the composite's rows (HudSingle.h ComposeV: each
+    // left-out run at or above the row shifts it down by its height), then the source rectangle.
+    // Identity for every pass but the single quad's.
     float rows = input.uv.y * compose.x;
-    rows += step(compose.y, rows) * lerp(compose.w, 1.0 - compose.x, step(compose.z, rows));
+    rows += dot(step(cutAt, float4(rows, rows, rows, rows)), cutAdd);
     float2 uv = src.xy + float2(input.uv.x, rows) * (src.zw - src.xy);
     float band = info.x;
     float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));

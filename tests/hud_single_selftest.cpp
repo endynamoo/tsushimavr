@@ -249,98 +249,174 @@ void Words() {
     // hud_gaps, hud_compose, and FromSettings carrying the words.
     s = vrui::Parse(true, "hud_gaps 0.15 0.8\n");
     Check("gaps word", s.understood && s.hudGaps[0] == 0.15f && s.hudGaps[1] == 0.8f);
-    Check("gaps carried", hs::FromSettings(s, 2688, 2880, Quest3()).gapTop == 0.15f);
+    {
+        const hs::Input g = hs::FromSettings(s, 2688, 2880, Quest3());
+        Check("gaps carried", g.runCount == 1 && g.runs[0].v0 == 0.15f && g.runs[0].v1 == 0.8f);
+    }
     s = vrui::Parse(true, "hud_gaps 0.15 0.8 hud_compose whole\n");
-    Check("whole drops gaps", !s.hudComposeAuto && hs::FromSettings(s, 2688, 2880, Quest3()).gapTop < 0.0f);
+    Check("whole drops gaps", !s.hudComposeAuto && hs::FromSettings(s, 2688, 2880, Quest3()).runCount == 0);
+    Check("linger default", Near(vrui::Parse(true, "on\n").hudLinger, 2.5f, 1e-6f));
+    Check("linger word", Near(vrui::Parse(true, "hud_linger 4\n").hudLinger, 4.0f, 1e-6f) &&
+                             Near(vrui::Parse(true, "hud_linger 40\n").hudLinger, 10.0f, 1e-6f));
+    Check("follow defaults (the owner, 08:40)", Near(s.hudTurn, 20.0f, 1e-6f) && Near(s.hudSettle, 1.5f, 1e-6f));
     Check("bad gaps", !vrui::Parse(true, "hud_gaps 0.8 0.15\n").understood);
     s = vrui::Parse(true, "hud_width_deg 50 hud_src 0.1 0.2 0.9 0.8\n");
     const hs::Input in = hs::FromSettings(s, 2688, 2880, Quest3());
     Check("from settings", in.widthDeg == 50.0f && in.src[0] == 0.1f && in.src[3] == 0.8f && in.sharp);  // sharp: vr_ui.txt's default
 }
 
+// A reading of the UI's map with UI in `rows` [r0, r1) at the right side (the meter), the rest empty.
+struct Cells {
+    float v[hud::kMapRows * hud::kMapCols] = {};
+    void Rows(int r0, int r1, float value = 0.5f) {
+        for (int r = r0; r < r1; ++r)
+            for (int c = 24; c < 30; ++c) v[r * hud::kMapCols + c] = value;
+    }
+};
+
 void Composite() {
-    // The tall image (2688 x 2880) with the hollow rows 0.15..0.80 (the game's fit-width HUD: the
-    // corners at the top and bottom edges): a 16:9 composite, 2688 x 1512, nothing squeezed.
-    const hs::Compose c = hs::MakeCompose(2688.0f, 2880.0f, 0.15f, 0.80f);
-    Check("compose on", c.on);
-    Check("compose 16:9", Near(c.height * 2880.0f, 1512.0f, 0.5f));
-    // 1:1: one composite row a source row, each piece.
-    const float d = 1.0f / 1512.0f;
-    Check("compose top 1:1", Near(hs::ComposeV(c, 0.0f), 0.0f, 1e-6f) &&
-                                 Near((hs::ComposeV(c, 0.05f + d) - hs::ComposeV(c, 0.05f)) * 2880.0f, 1.0f, 0.01f));
-    Check("compose bottom 1:1", Near(hs::ComposeV(c, 1.0f), 1.0f, 1e-5f) &&
-                                    Near((hs::ComposeV(c, 0.95f + d) - hs::ComposeV(c, 0.95f)) * 2880.0f, 1.0f, 0.01f));
-    // The top band ends at the hollow's top, the bottom band starts at its bottom.
-    Check("compose top band", Near(hs::ComposeV(c, (0.15f - 1e-4f) / c.height), 0.15f, 1e-3f));
-    Check("compose bottom band", Near(hs::ComposeV(c, (c.bottom + 1e-4f) / c.height), 0.80f, 1e-3f));
-    // The middle: rows around 0.5, inside the hollow, 1:1.
-    const float mid = hs::ComposeV(c, (0.5f * (c.top + c.bottom)) / c.height);
-    Check("compose middle around 0.5", Near(mid, 0.5f, 0.002f));
-    Check("compose middle in the hollow", c.top + c.middleAdd >= 0.15f - 1e-5f && c.bottom + c.middleAdd <= 0.80f + 1e-5f);
-    // Monotonic (no swap): each piece's rows in order.
+    // Two runs left out of the tall image: the top third (the 08:22 run had no UI above v 0.36)
+    // and a band in the middle.
+    const hs::Run runs[] = {{0.0f, 0.36f}, {0.50f, 0.64f}};
+    const hs::Compose c = hs::MakeCompose(runs, 2);
+    Check("compose on", c.on && c.cuts == 2);
+    Check("compose height", Near(c.height, 1.0f - 0.36f - 0.14f, 1e-5f));
+    // The first kept row is the run's end; 1:1 inside each piece; the last is 1.
+    Check("compose starts after the top run", Near(hs::ComposeV(c, 0.0f), 0.36f, 1e-5f));
+    Check("compose ends at 1", Near(hs::ComposeV(c, 1.0f), 1.0f, 1e-5f));
+    const float d = 1e-3f;
+    Check("compose 1:1", Near((hs::ComposeV(c, 0.1f + d) - hs::ComposeV(c, 0.1f)) / (d * c.height), 1.0f, 1e-3f) &&
+                             Near((hs::ComposeV(c, 0.9f + d) - hs::ComposeV(c, 0.9f)) / (d * c.height), 1.0f, 1e-3f));
+    // Just under and at the middle cut: 0.50 then 0.64.
+    const float cut = c.cutAt[1] / c.height;
+    Check("compose middle seam", Near(hs::ComposeV(c, cut - 1e-4f), 0.50f, 1e-3f) &&
+                                     Near(hs::ComposeV(c, cut), 0.64f, 1e-4f));
+    // Never a left-out row; never back up (no swap).
     float last = -1.0f;
-    bool ordered = true;
-    for (int i = 0; i <= 1000; ++i) {
-        const float v = hs::ComposeV(c, i / 1000.0f);
+    bool ordered = true, inside = true;
+    for (int i = 0; i <= 2000; ++i) {
+        const float v = hs::ComposeV(c, i / 2000.0f);
         ordered = ordered && v >= last;
+        inside = inside && !(v > 0.0f + 1e-4f && v < 0.36f - 1e-4f) && !(v > 0.50f + 1e-4f && v < 0.64f - 1e-4f);
         last = v;
     }
     Check("compose never swaps", ordered);
-    // None: a 16:9 image, a tiny hollow, a hollow that fits whole.
-    Check("16:9: no compose", !hs::MakeCompose(2560.0f, 1440.0f, 0.3f, 0.6f).on);
-    Check("tiny hollow: no compose", !hs::MakeCompose(2688.0f, 2880.0f, 0.5f, 0.52f).on);
-    Check("no hollow: no compose", !hs::MakeCompose(2688.0f, 2880.0f, -1.0f, -1.0f).on);
-    // Bands taller than the box: no middle, taller than 16:9, still 1:1.
-    const hs::Compose tall = hs::MakeCompose(2688.0f, 2880.0f, 0.40f, 0.55f);
-    Check("tall bands: no middle", tall.on && Near(tall.top, tall.bottom, 1e-6f) && Near(tall.height, 0.85f, 1e-5f));
-    // Identity numbers when off.
+    Check("compose never shows a left-out row", inside);
+    // Small runs stay; overlaps are one; at most kMostCuts, the tallest.
+    const hs::Run small[] = {{0.40f, 0.45f}};
+    Check("small run stays", !hs::MakeCompose(small, 1).on);
+    const hs::Run many[] = {{0.0f, 0.1f}, {0.2f, 0.32f}, {0.4f, 0.55f}, {0.6f, 0.72f}, {0.8f, 0.95f}, {0.2f, 0.3f}};
+    const hs::Compose m = hs::MakeCompose(many, 6);
+    Check("at most four cuts", m.cuts == hs::kMostCuts);
+    Check("the shortest dropped", m.left[0].v0 > 0.1f && Near(m.left[0].v0, 0.2f, 1e-6f));
+    Check("cuts top to bottom", m.left[0].v0 < m.left[1].v0 && m.left[1].v0 < m.left[2].v0 && m.left[2].v0 < m.left[3].v0);
+    // Identity when off.
     const hs::Compose off;
-    Check("off identity", Near(hs::ComposeV(off, 0.37f), 0.37f, 1e-6f));
-    // The plan with the hollow: the quad 16:9, wider than the whole tall image, text bigger.
+    Check("off identity", !off.on && Near(hs::ComposeV(off, 0.37f), 0.37f, 1e-6f));
+    // A run at the bottom edge.
+    const hs::Run bottom[] = {{0.8f, 1.0f}};
+    const hs::Compose cb = hs::MakeCompose(bottom, 1);
+    Check("bottom run", cb.on && Near(cb.height, 0.8f, 1e-6f) && Near(hs::ComposeV(cb, 1.0f), 1.0f, 1e-5f) &&
+                            Near(hs::ComposeV(cb, 0.999f), 0.7992f, 1e-3f));
+    // The plan with the top third left out: wider than the whole tall image, and 1:1 (the shape).
     hs::Input in;
     in.gameWidth = 2688;
     in.gameHeight = 2880;
     in.headset = Quest3();
     in.sharp = true;
     const hs::Plan whole = hs::Make(in);
-    in.gapTop = 0.15f;
-    in.gapBottom = 0.80f;
+    in.runs[0] = {0.0f, 0.36f};
+    in.runCount = 1;
     const hs::Plan p = hs::Make(in);
-    Print("quest3 composite", p);
+    Print("quest3 top third out", p);
     Sound("composite", p, in);
-    Check("composite 16:9", p.compose.on && Near(p.aspect, 0.5625f, 0.001f));
-    Check("composite ~60 deg", p.widthDeg > 57.0f && p.widthDeg < 63.0f);
-    Check("composite wider", p.widthDeg > whole.widthDeg + 10.0f);
-    Check("composite drawn 2688x1512", p.image.width == 2688 && p.image.height == 1512);
+    Check("composite height px", Near(p.srcHeightPx, 2880.0f * 0.64f, 0.5f));
+    Check("composite wider", p.widthDeg > whole.widthDeg + 3.0f);
+    Check("composite drawn 1:1", p.image.width == 2688 && p.image.height == static_cast<uint32_t>(2880 * 0.64f + 0.5f));
 }
 
-void Map() {
-    hud::UiMap m;
-    float cells[hud::kMapRows * hud::kMapCols] = {};
-    // UI in the top 5 rows and the bottom 7 (a fit-width HUD), at both sides.
-    for (int r = 0; r < hud::kMapRows; ++r) {
-        for (int c = 0; c < hud::kMapCols; ++c) {
-            const bool ui = (r < 5 || r >= hud::kMapRows - 7) && (c < 8 || c >= 24);
-            cells[r * hud::kMapCols + c] = ui ? 0.5f : 0.0f;
-        }
-    }
-    m.Add(cells, hud::kMapCols);
-    hs::MapRead r = hs::ReadMap(m);
-    Check("map box", Near(r.u0, 0.0f, 1e-6f) && Near(r.u1, 1.0f, 1e-6f) && Near(r.v0, 0.0f, 1e-6f) && Near(r.v1, 1.0f, 1e-6f));
-    Check("map hollow", Near(r.gapTop, 5.0f / hud::kMapRows, 1e-5f) && Near(r.gapBottom, 29.0f / hud::kMapRows, 1e-5f));
-    // A pop-up in the middle splits the hollow: the longer run is kept.
-    for (int c = 12; c < 20; ++c) cells[12 * hud::kMapCols + c] = 0.5f;
-    m.Reset();
-    m.Add(cells, hud::kMapCols);
-    r = hs::ReadMap(m);
-    Check("map hollow split", Near(r.gapTop, 13.0f / hud::kMapRows, 1e-5f) && Near(r.gapBottom, 29.0f / hud::kMapRows, 1e-5f));
-    // Empty rows only at an edge: no hollow. No readings: nothing.
-    hud::UiMap edge;
-    float top[hud::kMapRows * hud::kMapCols] = {};
-    for (int c = 0; c < hud::kMapCols; ++c) top[c] = 0.5f;
-    edge.Add(top, hud::kMapCols);
-    Check("edge run: no hollow", hs::ReadMap(edge).gapTop < 0.0f);
-    Check("no readings", hs::ReadMap(hud::UiMap{}).u1 < 0.0f);
+void Rows() {
+    // The 08:22 run: UI at the bottom (rows 30-36: the meter) and a prompt (row 27); never above.
+    hs::RowsSeen seen;
+    Cells meter;
+    meter.Rows(30, 36);
+    meter.Rows(27, 28);
+    hs::Run runs[hs::kMostCuts];
+    for (int i = 0; i < hs::kLeastReadings - 1; ++i) seen.Add(meter.v, hud::kMapCols);
+    Check("rows: none before enough readings", hs::EmptyRuns(seen, runs, hs::kMostCuts) == 0);
+    seen.Add(meter.v, hud::kMapCols);
+    int n = hs::EmptyRuns(seen, runs, hs::kMostCuts);
+    // Kept: 26-28 and 29-36 with the margin (26..36): left out 0..26.
+    Check("rows: the top left out", n == 1 && Near(runs[0].v0, 0.0f, 1e-6f) && Near(runs[0].v1, 26.0f / hud::kMapRows, 1e-5f));
+    // A wash (a menu: UI everywhere) is skipped and keeps nothing.
+    Cells wash;
+    wash.Rows(0, 36);
+    for (int r = 0; r < hud::kMapRows; ++r)
+        for (int c = 0; c < hud::kMapCols; ++c) wash.v[r * hud::kMapCols + c] = 0.5f;
+    Check("rows: a wash adds nothing", !seen.Add(wash.v, hud::kMapCols) && seen.skipped == 1);
+    Check("rows: a wash changes nothing", hs::EmptyRuns(seen, runs, hs::kMostCuts) == 1);
+    // The objective at the top (rows 1-3) once: kept from then on; the run left out shrinks to 5..26.
+    Cells top;
+    top.Rows(1, 4);
+    Check("rows: new UI added", seen.Add(top.v, hud::kMapCols));
+    n = hs::EmptyRuns(seen, runs, hs::kMostCuts);
+    Check("rows: the top kept once seen", n == 1 && Near(runs[0].v0, 5.0f / hud::kMapRows, 1e-5f) &&
+                                              Near(runs[0].v1, 26.0f / hud::kMapRows, 1e-5f));
+    // Gone again: still kept (a row once seen stays).
+    seen.Add(meter.v, hud::kMapCols);
+    Check("rows: stays kept", hs::EmptyRuns(seen, runs, hs::kMostCuts) == 1 && Near(runs[0].v0, 5.0f / hud::kMapRows, 1e-5f));
+    // No UI at all: nothing left out.
+    hs::RowsSeen none;
+    Cells empty;
+    for (int i = 0; i < hs::kLeastReadings; ++i) none.Add(empty.v, hud::kMapCols);
+    Check("rows: no UI, nothing left out", hs::EmptyRuns(none, runs, hs::kMostCuts) == 0);
+    // The intensity and the wash.
+    int lit = 0;
+    bool isWash = false;
+    const float sum = hs::Intensity(meter.v, hud::kMapCols, &lit, &isWash);
+    Check("intensity", lit == 7 * 6 && Near(sum, 0.5f * 7 * 6, 1e-4f) && !isWash);
+    hs::Intensity(wash.v, hud::kMapCols, &lit, &isWash);
+    Check("intensity: wash", isWash);
+}
+
+void Presence() {
+    const float step = hs::kMapEverSingleS, linger = 2.5f;
+    hs::Presence p;
+    // The HUD up for 2 s: whole images held.
+    bool held = false;
+    for (int i = 0; i < 8; ++i) held = p.Reading(20.0f, step, linger).hold || held;
+    Check("presence: held while up", held && p.present && p.armed && !p.lingering);
+    // The game fades it: under half the peak, the linger starts.
+    hs::Presence::Step st = p.Reading(14.0f, step, linger);
+    Check("presence: a small dip is no fade", !st.lingerStart && !p.lingering);
+    st = p.Reading(8.0f, step, linger);
+    Check("presence: the fade lingers", st.lingerStart && p.lingering && Near(p.Fade(linger), 1.0f, 1e-6f));
+    // The clock: whole until 1.9 s, then fading, out at 2.5 s.
+    p.Reading(0.0f, step, linger);
+    p.Advance(1.0f, linger);
+    Check("presence: whole at 1 s", Near(p.Fade(linger), 1.0f, 1e-6f));
+    p.Advance(1.2f, linger);
+    Check("presence: fading at 2.2 s", p.Fade(linger) > 0.0f && p.Fade(linger) < 1.0f);
+    Check("presence: over at 2.5 s", p.Advance(0.4f, linger) && !p.lingering && p.Fade(linger) == 0.0f);
+    // Nothing on the quad for 1 s, then the HUD back: it comes round.
+    p.Advance(1.2f, linger);
+    st = p.Reading(20.0f, step, linger);
+    Check("presence: comes round", st.comeRound && p.rounds == 1);
+    // Back during a linger: the linger ends at once, no come round (the quad was showing).
+    for (int i = 0; i < 8; ++i) p.Reading(20.0f, step, linger);
+    p.Reading(5.0f, step, linger);
+    Check("presence: lingering again", p.lingering);
+    p.Advance(0.5f, linger);
+    st = p.Reading(19.0f, step, linger);
+    Check("presence: back ends the linger", st.lingerBack && !p.lingering && !st.comeRound);
+    // A menu (the HUD not drawn): no linger.
+    p.Reading(4.0f, step, linger);
+    p.Away(0.6f);
+    Check("presence: away ends it", !p.lingering && !p.armed);
+    // hud_linger 0: never lingers.
+    hs::Presence q;
+    for (int i = 0; i < 8; ++i) q.Reading(20.0f, step, 0.0f);
+    Check("presence: linger 0", !q.Reading(1.0f, step, 0.0f).lingerStart && !q.lingering);
 }
 
 }  // namespace
@@ -353,7 +429,8 @@ int main() {
     OtherFovs();
     Words();
     Composite();
-    Map();
+    Rows();
+    Presence();
     std::printf("hud_single_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

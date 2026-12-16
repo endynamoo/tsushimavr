@@ -10499,6 +10499,7 @@ void ThreadMain() {
                 hudlayer::SetHeadset(g_recommendedWidth, g_recommendedHeight, g_swapchainWidth, g_swapchainHeight,
                                      fov0, fov1);
             }
+            hudlayer::Poll();  // the HUD's words apply (and log) while it is not drawn too
             static bool dumpedViews = false;
             if (!dumpedViews) {
                 dumpedViews = true;
