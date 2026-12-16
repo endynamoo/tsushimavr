@@ -32,6 +32,7 @@ struct Drawn {
     int dims = 0;     // the onryō's own, dimmed (0 or 1)
     int sprites = 0;
     bool depth = false;  // the game's depth cut the marks
+    bool sun = false;    // the black sun drawn (ahead of the eye)
 };
 
 // For one device, format and thread. Two of them do not share anything.

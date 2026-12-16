@@ -8322,8 +8322,10 @@ void NoteRealm(const realm::Drawn& d, bool made) {
     const uint64_t now = GetTickCount64();
     if (d.marks > 0 || d.sprites > 0 || d.bodies > 0) {
         if (now - g_realmLastDrawn > 2000) {
-            Log("realm: drawn in the eyes (%d enemies red, %d capsules, %d sprites, the game's depth %s)", d.bodies,
-                d.marks, d.sprites, d.depth ? "cuts the marks" : "NOT there: the whole marks are red");
+            Log("realm: drawn in the eyes (%d enemies red, %d capsules, %d sprites, the game's depth %s; the black "
+                "sun %s)",
+                d.bodies, d.marks, d.sprites, d.depth ? "cuts the marks" : "NOT there: the whole marks are red",
+                d.sun ? "in view" : "not in view (or the sun not read)");
         }
         g_realmLastDrawn = now;
         ++r.images;

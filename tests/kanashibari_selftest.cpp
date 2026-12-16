@@ -305,7 +305,7 @@ void TestSpellAndSign() {
 
 void TestRealmWords() {
     const kb::Settings d = kb::Parse(true, "");
-    Check("realm words: the defaults", d.engaged && Near(d.radiusCm, 4000.0f) && d.realm && Near(d.realmDark, 0.92f) &&
+    Check("realm words: the defaults", d.engaged && Near(d.radiusCm, 4000.0f) && d.realm && Near(d.realmDark, 0.55f) &&
                                            Near(d.enemyRed[0], 1.0f) && Near(d.enemyRed[1], 0.08f) &&
                                            Near(d.enemyRed[2], 0.05f) && d.crows == 24 && d.leaves == 48 && d.smoke &&
                                            d.most == 16);
@@ -320,7 +320,7 @@ void TestRealmWords() {
                                        "kana_targets all\nkana_radius 99\nkana_realm_dark 0.2\nkana_enemy_red 1 0\n"
                                        "kana_crows 33\nkana_leaves 2.5\nkana_smoke maybe\n");
     Check("realm words: bad ones kept out", bad.badLines == 7 && bad.engaged && Near(bad.radiusCm, 4000.0f) &&
-                                                Near(bad.realmDark, 0.92f) && bad.crows == 24 && bad.leaves == 48 &&
+                                                Near(bad.realmDark, 0.55f) && bad.crows == 24 && bad.leaves == 48 &&
                                                 bad.smoke && Near(bad.enemyRed[1], 0.08f));
     Check("realm words: the reach by mode", Near(kb::TargetReachCm(d), 4000.0f) && Near(kb::TargetReachCm(s), 1500.0f));
 }
@@ -543,6 +543,19 @@ void TestProject() {
     rm::Scene closed = sc;
     closed.strength = 0.0f;
     Check("project: nothing when faded", !rm::Project(closed, kCam, 1.0f, 1.0f, &shown) && shown.strength == 0.0f);
+    // The black sun: toward +X, up 0.2: in the middle, 0.2 up (tanV 1), 3 degrees across.
+    rm::Scene withSun = sc;
+    const float len = std::sqrt(1.0f + 0.04f);
+    withSun.sun[0] = 1.0f / len;
+    withSun.sun[2] = 0.2f / len;
+    withSun.sunKnown = true;
+    rm::Project(withSun, kCam, 1.0f, 1.0f, &shown);
+    Check("project: the black sun where the sun is", shown.sun[3] == 1.0f && Near(shown.sun[0], 0.0f, 1e-4f) &&
+                                                         Near(shown.sun[1], 0.2f, 1e-4f) &&
+                                                         Near(shown.sun[2], std::tan(rm::kSunDeg * rm::kPi / 180.0f), 1e-4f));
+    withSun.sun[0] = -withSun.sun[0];
+    rm::Project(withSun, kCam, 1.0f, 1.0f, &shown);
+    Check("project: no sun behind the eye", shown.sun[3] == 0.0f);
     Check("project: the target's light", Near(rm::ToTarget(0.5f, true), 0.2176f, 1e-3f) &&
                                              rm::ToTarget(0.5f, false) == 0.5f);
 }

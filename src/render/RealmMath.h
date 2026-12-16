@@ -13,8 +13,12 @@
 //   1. Each bound enemy is marked in a stencil of the eye's size by capsules round his limbs (his
 //      joints, found by the names of Jin's own: BodyCaps), each enemy his own number; the
 //      onryō's own forearms and blade are marked too (the dims).
-//   2. The rest (stencil 0) is inked: the image times (1 - dark), darker still at the edges where
-//      the ink bleeds in (`edge`), drifting slowly.
+//   2. The rest (stencil 0) is graded toward a deep red-black: the image times (1 - dark) and a
+//      red-grey tint (`grade`), darker at the edges where the ink bleeds in (`edge`), drifting
+//      slowly. The owner, 2026-12-16 11:45: "The world is too black - maybe just make the SUN black
+//      instead": dark 0.55 (was 0.92), and the sun an eclipse (6).
+//   6. The sun (or the moon, at night) a black disc with a thin red corona, where the game's sun is
+//      (its direction, CameraProbe.cpp SunToward), only over the sky when the game's depth is known.
 //   3. Each enemy's mark: where the game's depth there is the enemy's own (within his capsules'
 //      depth), the image is pushed to red and a little red light added; elsewhere in the mark
 //      (the ground seen past his arm) inked as the rest. Without the game's depth the whole mark
@@ -59,6 +63,8 @@ inline constexpr uint32_t kDyingMs = 700; // a killed enemy's red fades over thi
 inline constexpr float kDepthSlackCm = 45.0f;  // an enemy's own depth: his capsules' +- this
 inline constexpr float kDimFarCm = 160.0f;     // the onryō's own: nearer than this
 inline constexpr float kTimeWrap = 600.0f;     // s: the shader's time wraps (its sines' precision)
+inline constexpr float kSunDeg = 3.0f;         // the black sun's radius (the real one's is 0.27 deg)
+inline constexpr float kSunQuad = 2.6f;        // its sprite's half size, in its radii (the corona)
 
 // --- The fade -----------------------------------------------------------------------------------
 
@@ -286,10 +292,11 @@ inline void Smoke(int i, const float center[3], const float (*feet)[3], int feet
 // --- The scene (the world, once a stereo pair) --------------------------------------------------
 
 struct Look {
-    float dark = 0.92f;                       // kana_realm_dark: how far the world goes to black
+    float dark = 0.55f;                       // kana_realm_dark: how far the world goes to black
+    float grade[3] = {1.0f, 0.7f, 0.68f};     // and toward red: the ink's tint
     float red[3] = {1.0f, 0.08f, 0.05f};      // kana_enemy_red
-    float edge = 1.0f;                        // the ink bleed at the edges (0 none)
-    float dim = 0.45f;                        // the onryō's own hands and blade: kept at this
+    float edge = 0.6f;                        // the ink bleed at the edges (0 none; 11:45: lighter)
+    float dim = 0.8f;                         // the onryō's own hands and blade: kept at this
     int crows = 24;                           // kana_crows
     int leaves = 48;                          // kana_leaves
     bool smoke = true;                        // kana_smoke
@@ -304,6 +311,8 @@ struct Scene {
     float bodyWeight[kMostBodies + 1] = {};
     int particleCount = 0;
     Particle particle[kMostParticles];
+    float sun[3] = {};      // toward the sun (or the moon), unit (SceneLight.h Toward)
+    bool sunKnown = false;
 };
 
 // The sprites for `scene` round `center` at `t` s (the realm's own time) into scene->particle:
@@ -328,8 +337,10 @@ struct Shown {
     float strength = 0.0f;  // 0: nothing to draw
     float aspect = 1.0f;
     float time = 0.0f;
-    float dark = 0.92f, edge = 1.0f, dim = 0.45f;
+    float dark = 0.55f, edge = 0.6f, dim = 0.8f;
+    float grade[3] = {1.0f, 0.7f, 0.68f};
     float red[3] = {1.0f, 0.08f, 0.05f};
+    float sun[4] = {};  // the black sun: X, Y, radius (image units), 1 shown (0 not)
     int capCount = 0;
     float cap[kMostCaps][4] = {};      // from X, Y, to X, Y
     float capLook[kMostCaps][4] = {};  // radius (image units; 0: not shown), body, 0, 0
@@ -349,6 +360,21 @@ inline bool ToImage(const float world[3], const float camera[16], float tanV, fl
     return std::isfinite(*aheadCm);
 }
 
+// The black sun in the image with `camera`: X, Y, its radius, and 1 when it is ahead of the eye.
+inline void SunAt(const Scene& scene, const float camera[16], float tanV, float out[4]) {
+    out[0] = out[1] = out[2] = out[3] = 0.0f;
+    if (!scene.sunKnown || !Finite3(scene.sun) || !(tanV > 0.01f)) return;
+    float along[3] = {};
+    for (int row = 0; row < 3; ++row) {
+        for (int k = 0; k < 3; ++k) along[row] += scene.sun[k] * camera[row * 4 + k];
+    }
+    if (!(along[0] > 0.05f)) return;  // behind, or too far to the side
+    out[0] = -along[1] / (along[0] * tanV);
+    out[1] = along[2] / (along[0] * tanV);
+    out[2] = std::tan(kSunDeg * kPi / 180.0f) / tanV;
+    out[3] = std::isfinite(out[0] + out[1]) ? 1.0f : 0.0f;
+}
+
 // False when there is nothing to show.
 inline bool Project(const Scene& scene, const float camera[16], float tanH, float tanV, Shown* out) {
     *out = Shown();
@@ -361,6 +387,8 @@ inline bool Project(const Scene& scene, const float camera[16], float tanH, floa
     out->edge = Clamp01(scene.look.edge);
     out->dim = Clamp01(scene.look.dim);
     for (int k = 0; k < 3; ++k) out->red[k] = Clamp01(scene.look.red[k]);
+    for (int k = 0; k < 3; ++k) out->grade[k] = Clamp01(scene.look.grade[k]);
+    SunAt(scene, camera, tanV, out->sun);
     for (int b = 0; b <= kMostBodies; ++b) {
         out->bodyRange[b][0] = 1.0e9f;
         out->bodyRange[b][1] = 0.0f;

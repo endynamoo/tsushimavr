@@ -23673,7 +23673,9 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         static realm::ForPair realmPair;
         std::lock_guard realmLock(realmMutex);
         if (realmPair.Need(rendered.pair)) {
-            kanashibari::RealmScene(GetTickCount64(), &realmPair.Fill(rendered.pair));
+            realm::Scene& realmScene = realmPair.Fill(rendered.pair);
+            // The black sun where the game's sun (or moon) is (the shadow hold's own read).
+            if (kanashibari::RealmScene(GetTickCount64(), &realmScene)) realmScene.sunKnown = SunToward(realmScene.sun);
         }
         realm::Project(realmPair.scene(), t_pose, tangents[0], tangents[1], &rendered.realm);
     }

@@ -59,7 +59,8 @@
 //                        or not; the unaware are left. near: every living enemy within `reach`.
 //   kana_radius <m>      5 to 60 (40): how far `engaged` reaches
 //   kana_realm on|off    the realm's look: the world in black ink, the bound in red (render/RealmMath.h)
-//   kana_realm_dark <0.5..1>   how black the world goes (0.92)
+//   kana_realm_dark <0.3..1>   how dark the world goes toward red-black (0.55; 11:45 the owner:
+//                        "too black", was 0.92); the sun goes black instead (an eclipse)
 //   kana_enemy_red <r> <g> <b> the bound enemies' red, 0..1 each (1 0.08 0.05)
 //   kana_crows <n>       0 to 32 (24): red crows circling 5 to 15 m out
 //   kana_leaves <n>      0 to 64 (48): red leaves falling round the ring
@@ -106,7 +107,7 @@ struct Settings {
     bool engaged = true;      // kana_targets: engaged (true) or near
     float radiusCm = 4000.0f; // kana_radius: engaged's reach
     bool realm = true;        // kana_realm
-    float realmDark = 0.92f;  // kana_realm_dark
+    float realmDark = 0.55f;  // kana_realm_dark
     float enemyRed[3] = {1.0f, 0.08f, 0.05f};  // kana_enemy_red
     int crows = 24;           // kana_crows
     int leaves = 48;          // kana_leaves
@@ -193,7 +194,7 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w.size() == 2 && w[0] == "kana_realm" && (w[1] == "on" || w[1] == "off")) {
             s.realm = w[1] == "on";
             ok = true;
-        } else if (w.size() == 2 && w[0] == "kana_realm_dark" && Number(w[1], 0.5f, 1.0f, &v)) {
+        } else if (w.size() == 2 && w[0] == "kana_realm_dark" && Number(w[1], 0.3f, 1.0f, &v)) {
             s.realmDark = v;
             ok = true;
         } else if (w.size() == 4 && w[0] == "kana_enemy_red") {

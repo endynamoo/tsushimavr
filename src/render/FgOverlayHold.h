@@ -261,6 +261,15 @@ inline void HoldRealm(const realm::Shown& before, const realm::Shown& now, float
             ++shifted;
         }
     }
+    if (now.sun[3] > 0.0f) {
+        if (was && before.sun[3] > 0.0f && Near(before.sun[0], before.sun[1], now.sun[0], now.sun[1])) {
+            out->sun[0] = Mix(before.sun[0], now.sun[0], t);
+            out->sun[1] = Mix(before.sun[1], now.sun[1], t);
+        } else {
+            out->sun[0] += dx;
+            out->sun[1] += dy;
+        }
+    }
     const int sprites = now.particleCount < 0 ? 0
                         : now.particleCount > realm::kMostParticles ? realm::kMostParticles
                                                                     : now.particleCount;
