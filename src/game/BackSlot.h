@@ -14,7 +14,9 @@
 // the presses, the place).
 //
 // back_slot.txt: on with no file. Words: "off"; "reach <cm>" (the zone round the spot, 8 to 40);
-// "slow <cm/s>" (a let-go faster than this is a throw, not a sling; 50 to 1000).
+// "slow <cm/s>" (a let-go faster than this is a throw, not a sling; 50 to 1000). The same file's
+// quiver_* lines (quiver_lower_back, quiver_joint, quiver_offset, quiver_turn) place the game's
+// quiver across the lower back (QuiverPlace.h); this parser passes over them.
 
 #include <cmath>
 #include <cstdint>
@@ -113,22 +115,33 @@ struct Rival {
 inline constexpr int kMostRivals = 2;
 
 // The bow and the quiver (bow_grips.txt's choice, its reaches) as rivals of a grip at `grip`
-// (Jin's model space). Returns how many were filled in `out`.
+// (Jin's model space). `quiverAt`: where the quiver's handle is measured now (its mouth across the
+// lower back, QuiverPlace.h; Jin's model space), or null for bow_grips.txt's spot. Returns how many
+// were filled in `out`.
 inline int Rivals(const torsogadgets::Body& body, const float grip[3], bowgrips::Quiver quiver, float bowReach,
-                  float quiverReach, Rival out[kMostRivals]) {
+                  float quiverReach, Rival out[kMostRivals], const float* quiverAt = nullptr) {
     int n = 0;
     if (!grip || !std::isfinite(grip[0] + grip[1] + grip[2])) return 0;
-    auto add = [&](const char* name, const bowgrips::Spot& spot, float reach) {
-        float at[3];
-        if (n >= kMostRivals || !bowgrips::SpotPoint(body, spot, at)) return;
+    auto addAt = [&](const char* name, const float at[3], float reach) {
+        if (n >= kMostRivals) return;
         const float d[3] = {grip[0] - at[0], grip[1] - at[1], grip[2] - at[2]};
         out[n].name = name;
         out[n].cm = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         out[n].reach = reach;
         ++n;
     };
+    auto add = [&](const char* name, const bowgrips::Spot& spot, float reach) {
+        float at[3];
+        if (bowgrips::SpotPoint(body, spot, at)) addAt(name, at, reach);
+    };
     add("bow", bowgrips::kBowSpot, bowReach);
-    if (quiver != bowgrips::Quiver::None) add("quiver", bowgrips::QuiverSpot(quiver), quiverReach);
+    if (quiver != bowgrips::Quiver::None) {
+        if (quiverAt && std::isfinite(quiverAt[0] + quiverAt[1] + quiverAt[2])) {
+            addAt("quiver", quiverAt, quiverReach);
+        } else {
+            add("quiver", bowgrips::QuiverSpot(quiver), quiverReach);
+        }
+    }
     return n;
 }
 

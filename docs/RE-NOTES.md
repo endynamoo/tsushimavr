@@ -1676,6 +1676,49 @@ and 200 to 203. Used by `quiver_mesh.txt` (`src/game/QuiverMesh.h`, `CameraProbe
   were the first usable entries. It is not the bow's arrow kind.
 - **The "Hide bow and quiver" option** is the byte `+0x1CF5301` (`hide_bow_quiver`, saved at
   `+0x5548C6`) [static]; the mod only logs it.
+
+## The quiver across the lower back (2026-12-16)
+
+The owner (headset, 09:40): "When riding the horse the quiver on the back clips through ... attach
+it to the lower back instead so it can be seen". Used by `src/game/QuiverPlace.h` (back_slot.txt's
+`quiver_*` words) and `CameraProbe.cpp` `MoveQuiver`.
+
+- **Why it clipped** [live, the 08:37 to 08:39 ride in that morning's log]: the mod moved the game's
+  quiver every image so its mouth sat on the hip quiver's grab spot, a child of the *belt* anchor
+  (joint 3's place, turned by the *chest's* heading made level). In the saddle that heading swings
+  with the chest: `quiver: the game's quiver MOVED: its mouth ... on the grab spot (-14, 30, 98 in
+  Jin)` and `(-10, -27, 98)`, 30 cm to his left and 27 to his right, with `NOT moved: ... more than
+  40 cm from the game's own` between. The quiver kept the game's own turn (hanging down from the
+  mouth, its body past the hip joint toward the thigh), so it went through the saddle and the
+  horse. The game's own place hangs the same way (its origin about 24 cm behind the hip joint and
+  4 below it, `bow: reach` lines). Each put-back also logged the "own local place" line again every
+  image (09:27:27); now it is said once per quiver and place.
+- **The fix**: a frame rigid on one of Jin's joints (joint 3 by default, the hips: the mod's spine
+  follow never turns it, and it sits in the saddle). Its own axes are matched once to the chest's
+  forward, left and up (joint 10: +X up the spine, +Y his right, +Z forward) as the nearest signed
+  axes within 37 deg, a turn and not a mirror; then the place is given in his body's terms. The
+  quiver's mouth goes 21 cm behind, 24 to the right of and 14 above joint 3 (about the belt line),
+  its length level and out to his right, its face (X, Y about its length) the game's own turned the
+  short way. Written as the game hangs it: `+0x120` (place) and `+0x110` (turn) in the game's own
+  joint 5, each image, nothing called.
+- **`+0x110`'s way** [live for weapons, not yet for the quiver]: foreign weapons' `+0x110` read as
+  `nativedraw::ToQuaternion` of their rows in 10 takes of 10 ("local turn as read"). For the quiver
+  it is checked against its drawn rows (`+0x150` in joint 5's axes) when first seen, and then
+  watched: drawn within 12 deg of what was written for 10 images says so; 30 deg or more off for 60
+  images while its place followed writes the conjugate once, and after that keeps the game's own
+  turn (only the place written). That `+0x120` writes are drawn each image is known from the
+  12-16 log (the quiver's origin 17 to 18.5 cm from the moved spot after each move).
+- **Not known**: the quiver mesh's length and girth (no box at data `+0x290`). The log's "lowest
+  point" and the selftest's saddle take 28 cm below the origin and 5.5 cm round; the saddle in the
+  selftest is a model (a 14 cm rear arch over the seat, 11 cm under the hip joint), not measured.
+- **What follows the mouth**: the bow grips' reach (`MeasureBowReach`, the drawn mouth rather than
+  the origin), the grab system's quiver handle (`g_grabPlaces.quiverAt` / `quiverAxis`,
+  `QuiverHandle`), the back slot's neighbours, the drawn arrows (`quiver_mesh.txt`) and the arrow
+  that waits in the quiver (joint 637, now laid down the quiver, its nock 4 cm out of the mouth).
+- **Nothing else fights it**: the view-only head hide skips only the head, hair, mask and helmet
+  draws by key (`Headwear.h`); the quiver is a carried thing of its own. The gadget meshes' body
+  occluder is a tube hips to chest of 11 cm; the quiver and its arrows stay outside it
+  (quiver_place_selftest).
 ## Jin's Resolve (2026-12-06, static)
 
 All [static], from build v1053.9.1110.1020 (capstone on a copy of the exe); not seen in the game

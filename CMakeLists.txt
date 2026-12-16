@@ -2839,6 +2839,11 @@ set_target_properties(quiver_mesh_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
+# The game's quiver across the lower back (QuiverPlace.h, back_slot.txt's quiver_* words): the
+# words, the joint's axes, the place rigid on the hips, the local place and turn in the game's
+# joint, +0x110's ways, the turn's watch, the waiting arrow, and a modeled saddle (header only).
+# Run: build\bin\quiver_place_selftest.exe
+tsv_selftest(quiver_place_selftest)
 
 # Offline checks for map_scroll.txt: the scroll's place on the right forearm (the kunai's
 # mirrored), the left grip's take and let-go and the map's presses, the thumb rest at the quiver,

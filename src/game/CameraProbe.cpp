@@ -177,6 +177,7 @@
 #include "game/GadgetCounts.h"
 #include "game/InfiniteArrows.h"
 #include "game/QuiverMesh.h"
+#include "game/QuiverPlace.h"
 #include "game/MapScroll.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/NoGlintsGame.h"
@@ -1053,9 +1054,28 @@ struct GrabPlacesSeen {
     bool gadget[torsogadgets::kItems] = {};
     float from[torsogadgets::kItems][3] = {}, to[torsogadgets::kItems][3] = {};
     bool bow = false, quiver = false;
-    float bowAt[3] = {}, quiverAt[3] = {};
+    // The quiver's grab handle (MeasureBowReach; QuiverHandle): its mouth, where the hand takes
+    // arrows, and the way the arrows stand out of it (unit), in his model space. Since
+    // 2026-12-16 the mouth as the game draws it (across the lower back, QuiverPlace.h), not the
+    // quiver's origin.
+    bool quiverKnown = false;  // the mouth is there even with none left (quiver is then false)
+    float bowAt[3] = {}, quiverAt[3] = {}, quiverAxis[3] = {0.0f, 0.0f, 1.0f};
 };
 GrabPlacesSeen g_grabPlaces;
+
+// The quiver's grab handle: its mouth and the arrows' way out of it (his model space), as
+// MeasureBowReach measured it within the last 200 ms. For the bow's arrow, the waiting arrow, the
+// back slot's neighbours and the multi-arrow hold: the one place the quiver's spot is read from.
+bool QuiverHandle(float at[3], float axis[3]) {
+    std::lock_guard lock(g_grabSysMutex);
+    const GrabPlacesSeen& g = g_grabPlaces;
+    if (!g.quiverKnown || g.bowTick == 0 || GetTickCount64() - g.bowTick > 200) {
+        return false;
+    }
+    std::memcpy(at, g.quiverAt, 3 * sizeof(float));
+    if (axis) std::memcpy(axis, g.quiverAxis, 3 * sizeof(float));
+    return true;
+}
 
 // Phase 3 (grab_system.txt there): the selection goes through the core while its hover is fresh
 // (GrabShadow wrote it within 200 ms); else the old choosers decide, as before.
@@ -11915,7 +11935,10 @@ void DriveBackSlot(const torsogadgets::Body& body, const float grips[2][3], cons
             // Nearest wins: a press nearer the bow or the quiver (within their reach) is theirs.
             const bowgrips::Config bg = xr::BowGripConfig();
             backslot::Rival rivals[backslot::kMostRivals];
-            const int n = backslot::Rivals(body, grips[side], bg.quiver, bg.bowReach, bg.quiverReach, rivals);
+            float quiverAt[3];  // the quiver's handle as measured (its mouth across the lower back)
+            const bool quiverSeen = QuiverHandle(quiverAt, nullptr);
+            const int n = backslot::Rivals(body, grips[side], bg.quiver, bg.bowReach, bg.quiverReach, rivals,
+                                           quiverSeen ? quiverAt : nullptr);
             if (const backslot::Rival* y = backslot::Yields(seen.cm[side], rivals, n)) {
                 Log("back slot: the %s grip pressed at the slot (%.0f cm) but nearer the %s (%.0f cm, its reach %.0f): "
                     "left to it, %s stays",
@@ -17646,7 +17669,18 @@ quivermesh::Settings QuiverSettings() {
 
 int QuiverArrows(int* kind);  // with Jin's gadget counts, below
 
-// A carried thing's local position: +0x120 (QuiverMesh.h), the w after it left alone.
+// back_slot.txt's quiver_* words (QuiverPlace.h): the game's quiver across the lower back. The
+// control thread's reading; g_quiverMutex.
+quiverplace::Settings g_quiverPlace;
+
+quiverplace::Settings QuiverPlaceSettings() {
+    std::lock_guard lock(g_quiverMutex);
+    return g_quiverPlace;
+}
+
+// A carried thing's local place: +0x100 scale, +0x110 turn (a quaternion, x y z w), +0x120
+// position (QuiverMesh.h, QuiverPlace.h), the w after it left alone.
+constexpr uintptr_t kThingTurn = 0x110;
 constexpr uintptr_t kThingLocal = 0x120;
 constexpr uintptr_t kThingParent = 0x38;    // the entity it hangs on
 constexpr uintptr_t kThingAttached = 0xF4;  // a byte: on its parent's joint
@@ -17659,96 +17693,345 @@ bool WriteLocal(uintptr_t item, const float local[3]) {
            WriteFloat(item + kThingLocal + 8, local[2]);
 }
 
-// Puts the game's quiver (`item`, on `joint`) where its mouth is on the grab spot (`spot`, in
-// his model space; `root` his world matrix), or back where the game had it when `want` is
-// false. `axis` (his model space): the quiver's up, when it could be read.
-void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16], const float spot[3],
-                bool want, const quivermesh::Settings& settings, float axis[3], bool* axisKnown) {
+bool WriteTurn(uintptr_t item, const float q[4]) {
+    return WriteFloat(item + kThingTurn, q[0]) && WriteFloat(item + kThingTurn + 4, q[1]) &&
+           WriteFloat(item + kThingTurn + 8, q[2]) && WriteFloat(item + kThingTurn + 12, q[3]);
+}
+
+// Directions and points between his model space and the world (`root` his world matrix: rows
+// forward, left, up and his place).
+void RootDirToWorld(const float root[16], const float v[3], float out[3]) {
+    for (int k = 0; k < 3; ++k) {
+        out[k] = v[0] * root[k] + v[1] * root[4 + k] + v[2] * root[8 + k];
+    }
+}
+void WorldDirToRoot(const float root[16], const float v[3], float out[3]) {
+    for (int k = 0; k < 3; ++k) {
+        out[k] = v[0] * root[k * 4] + v[1] * root[k * 4 + 1] + v[2] * root[k * 4 + 2];
+    }
+}
+void RootPointToWorld(const float root[16], const float p[3], float out[3]) {
+    RootDirToWorld(root, p, out);
+    for (int k = 0; k < 3; ++k) {
+        out[k] += root[12 + k];
+    }
+}
+
+// What MoveQuiver measured, in his model space: the quiver's mouth (where the hand takes arrows)
+// and its length's way out of the mouth, as the game draws it (+0x150) and as planned (the lower
+// back, this image).
+struct QuiverSeen {
+    bool drawn = false;
+    float mouth[3] = {};
+    float axis[3] = {0.0f, 0.0f, 1.0f};
+    bool planned = false;
+    float plan[3] = {};
+    float planAxis[3] = {0.0f, 0.0f, 1.0f};
+};
+
+// Puts the game's quiver (`item`, on `joint`, 5): across the lower back (`lowerBack`:
+// back_slot.txt's quiver_* words, QuiverPlace.h), or with its mouth on the belt's grab spot and
+// the game's own turn (`toSpot`, `spot` in his model space: quiver_lower_back 0, the way before
+// 2026-12-16), or back where the game hangs it when neither. `root` his world matrix; `body`
+// his anchors (the chest's axes, to match the chosen joint's own). `settings.mouth`: cm from its
+// origin up its Z to its mouth. `seen`: where its mouth is.
+void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
+                const torsogadgets::Body& body, const float spot[3], bool toSpot, bool lowerBack,
+                const quivermesh::Settings& settings, const quiverplace::Settings& place,
+                QuiverSeen* seen) {
+    namespace qp = quiverplace;
     static quivermesh::Keeper keeper;
     static uint64_t logged = 0;
     static int lastWhy = -1;
-    *axisKnown = false;
+    static int mode = 0;           // written last: 0 nothing, 1 the belt's spot, 2 the lower back
+    static uintptr_t ownSaid = 0;  // the own line was said for this quiver at this place
+    static float ownSaidAt[3] = {};
+    static qp::Axes axes;          // the chosen joint's axes against his chest (the skeleton's)
+    static int axesJoint = -1;
+    static qp::Own own;            // the game's own face, in his body's terms
+    static uintptr_t ownItem = 0;
+    static int way = 1;            // how +0x110 reads: +1 as read, -1 its conjugate
+    static int ownImages = 0;      // images in a row with the game's own drawn (nothing written)
+    static qp::TurnWatch watch;
+    static float wanted[16] = {};  // the frame written last image (world)
+    static bool wantedKnown = false;
+    static bool turnWritten = false;  // the turn was written last image (whatever is read back)
+    *seen = QuiverSeen();
     uintptr_t parent = 0, joints = 0;
     uint8_t attached = 0;
-    float local[3]{}, thing[16]{}, jointAt[16]{};
+    float local[3]{}, turn[4]{}, thing[16]{}, jointAt[16]{};
     const bool readable =
         item && joint == kBack && ReadPointer(item + kThingParent, &parent) && parent &&
         ReadBytes(item + kThingAttached, &attached, 1) && attached &&
-        ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + 0x150, thing, 16) &&
-        nativesword::Rigid(thing) && ReadPointer(parent + kParentJoints, &joints) && joints &&
+        ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + kThingTurn, turn, 4) &&
+        ReadFloats(item + 0x150, thing, 16) && nativesword::Rigid(thing) &&
+        ReadPointer(parent + kParentJoints, &joints) && joints &&
         ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
-    if (readable) {
-        // The quiver's up (its Z), turned into his model space.
-        for (int k = 0; k < 3; ++k) {
-            axis[k] = thing[8] * root[k * 4] + thing[9] * root[k * 4 + 1] +
-                      thing[10] * root[k * 4 + 2];
-        }
-        *axisKnown = std::isfinite(axis[0]) && std::isfinite(axis[1]) && std::isfinite(axis[2]);
+    // Where the game draws its mouth now (for the reach, the arrows and the watch).
+    float drawnMouth[3] = {}, drawnZ[3] = {0.0f, 0.0f, 1.0f};
+    if (readable && qp::DrawnMouth(thing, settings.mouth, drawnMouth, drawnZ) &&
+        nativedraw::ToLocal(drawnMouth, root, seen->mouth)) {
+        WorldDirToRoot(root, drawnZ, seen->axis);
+        seen->drawn = qp::Finite3(seen->axis);
     }
+    const int want = lowerBack ? 2 : toSpot ? 1 : 0;
     const auto putBack = [&](const char* why) {
-        if (keeper.wrote() && keeper.item() == item && item) {
+        if (keeper.item() == item && item && (keeper.wrote() || keeper.wroteTurn())) {
             WriteLocal(item, keeper.own());
+            if (keeper.wroteTurn() && keeper.turnKnown()) {
+                WriteTurn(item, keeper.ownTurn());
+            }
             Log("quiver: the game's quiver put back where the game hangs it (%s)", why);
         }
         keeper.Forget();
+        mode = 0;
+        wantedKnown = false;
+        turnWritten = false;
+        ownImages = 0;
     };
-    if (!want || !readable) {
-        putBack(!want ? "quiver_mesh.txt off, move 0, or not the hip quiver"
-                      : "it cannot be read now");
-        if (want && lastWhy != 1) {
+    if (!readable || want == 0) {
+        putBack(want == 0 ? "quiver_mesh.txt off, move 0, or not the hip quiver"
+                          : "it cannot be read now");
+        if (want != 0 && lastWhy != 1) {
             lastWhy = 1;
             Log("quiver: the game's quiver (type 13) cannot be read: item %llX, joint %u, "
                 "attached %u; it is not moved",
                 static_cast<unsigned long long>(item), joint, attached);
-        } else if (!want) {
+        } else if (want == 0) {
             lastWhy = -1;
         }
         return;
     }
-    if (keeper.Seen(item, local)) {
-        uint8_t hidden = 0;
-        const bool hideRead = ReadBytes(g_mainImageBase + kHidesBowAndQuiver, &hidden, 1);
-        Log("quiver: the game's quiver %llX on joint %u, its own local place (%.1f, %.1f, %.1f) "
-            "cm; the game's 'Hide bow and quiver' option (+0x%X) %s",
-            static_cast<unsigned long long>(item), joint, local[0], local[1], local[2],
-            kHidesBowAndQuiver,
-            !hideRead ? "cannot be read"
-            : hidden  ? "is ON: the game does not draw it (the mod's arrows still show)"
-                      : "is off");
-    }
-    float spotWorld[3], origin[3], next[3];
-    for (int k = 0; k < 3; ++k) {
-        spotWorld[k] = root[12 + k] + spot[0] * root[k] + spot[1] * root[4 + k] +
-                       spot[2] * root[8 + k];
-    }
-    const float up[3] = {thing[8], thing[9], thing[10]};
-    if (!quivermesh::Origin(spotWorld, up, settings.mouth, origin) ||
-        !quivermesh::LocalFor(jointAt, origin, next)) {
+    if (mode != 0 && mode != want) {
+        // From one way to the other: the game's own first, the other way from the next image.
+        putBack(want == 2 ? "to lay it across the lower back"
+                          : "quiver_lower_back 0: its mouth to the belt's spot");
         return;
     }
-    if (!quivermesh::MoveOk(keeper.own(), next)) {
-        putBack("the move would be too far");
-        if (lastWhy != 2) {
-            lastWhy = 2;
-            Log("quiver: NOT moved: (%.1f, %.1f, %.1f) is more than %.0f cm from the game's own "
-                "(%.1f, %.1f, %.1f)",
-                next[0], next[1], next[2], quivermesh::kMostMove, keeper.own()[0],
-                keeper.own()[1], keeper.own()[2]);
+    if (keeper.Seen(item, local, turn)) {
+        // Said once for each quiver and each own place the game gives it (not again after each
+        // put-back: the 09:27 lines of 2026-12-16 said it every image).
+        const float* o = keeper.own();
+        if (item != ownSaid || std::fabs(o[0] - ownSaidAt[0]) > 0.01f ||
+            std::fabs(o[1] - ownSaidAt[1]) > 0.01f || std::fabs(o[2] - ownSaidAt[2]) > 0.01f) {
+            ownSaid = item;
+            std::memcpy(ownSaidAt, o, sizeof(ownSaidAt));
+            uint8_t hidden = 0;
+            const bool hideRead = ReadBytes(g_mainImageBase + kHidesBowAndQuiver, &hidden, 1);
+            Log("quiver: the game's quiver %llX on joint %u, its own local place (%.1f, %.1f, "
+                "%.1f) cm and turn (%.3f, %.3f, %.3f, %.3f); the game's 'Hide bow and quiver' "
+                "option (+0x%X) %s",
+                static_cast<unsigned long long>(item), joint, o[0], o[1], o[2],
+                keeper.ownTurn()[0], keeper.ownTurn()[1], keeper.ownTurn()[2],
+                keeper.ownTurn()[3], kHidesBowAndQuiver,
+                !hideRead ? "cannot be read"
+                : hidden  ? "is ON: the game does not draw it (the mod's arrows still show)"
+                          : "is off");
+        }
+    }
+    const uint64_t now = GetTickCount64();
+
+    if (want == 1) {
+        // quiver_lower_back 0: its mouth on the belt's spot, the game's own turn (as before).
+        float spotWorld[3], origin[3], next[3];
+        RootPointToWorld(root, spot, spotWorld);
+        const float up[3] = {thing[8], thing[9], thing[10]};
+        if (!quivermesh::Origin(spotWorld, up, settings.mouth, origin) ||
+            !quivermesh::LocalFor(jointAt, origin, next)) {
+            return;
+        }
+        if (!quivermesh::MoveOk(keeper.own(), next)) {
+            putBack("the move would be too far");
+            if (lastWhy != 2) {
+                lastWhy = 2;
+                Log("quiver: NOT moved: (%.1f, %.1f, %.1f) is more than %.0f cm from the game's "
+                    "own (%.1f, %.1f, %.1f)",
+                    next[0], next[1], next[2], quivermesh::kMostMove, keeper.own()[0],
+                    keeper.own()[1], keeper.own()[2]);
+            }
+            return;
+        }
+        if (WriteLocal(item, next)) {
+            keeper.Wrote(next);
+            mode = 1;
+        }
+        if (lastWhy != 0 || now - logged >= 10000) {
+            const float d[3] = {next[0] - keeper.own()[0], next[1] - keeper.own()[1],
+                                next[2] - keeper.own()[2]};
+            Log("quiver: %s: its mouth (%.0f cm up its Z) on the grab spot (%.0f, %.0f, %.0f in "
+                "Jin), its local place (%.1f, %.1f, %.1f), %.1f cm from the game's own",
+                lastWhy != 0 ? "the game's quiver MOVED" : "moved", settings.mouth, spot[0],
+                spot[1], spot[2], next[0], next[1], next[2], quivermesh::Length(d));
+            lastWhy = 0;
+            logged = now;
         }
         return;
     }
-    if (WriteLocal(item, next)) {
-        keeper.Wrote(next);
+
+    // Across the lower back (QuiverPlace.h). 1: the chosen joint, as posed.
+    const int j = place.joint;
+    float anchor[16];
+    if (!ReadFloats(joints + (static_cast<uintptr_t>(j) + 1) * 0x40, anchor, 16) ||
+        !qp::JointLike(anchor)) {
+        putBack("its joint cannot be read");
+        if (lastWhy != 3) {
+            lastWhy = 3;
+            Log("quiver: joint %d (back_slot.txt's quiver_joint) cannot be read as a joint: the "
+                "game's quiver stays where the game hangs it",
+                j);
+        }
+        return;
     }
-    const uint64_t now = GetTickCount64();
-    if (lastWhy != 0 || now - logged >= 10000) {
-        const float d[3] = {next[0] - keeper.own()[0], next[1] - keeper.own()[1],
-                            next[2] - keeper.own()[2]};
-        Log("quiver: %s: its mouth (%.0f cm up its Z) on the grab spot (%.0f, %.0f, %.0f in "
-            "Jin), its local place (%.1f, %.1f, %.1f), %.1f cm from the game's own",
-            lastWhy != 0 ? "the game's quiver MOVED" : "moved", settings.mouth, spot[0],
-            spot[1], spot[2], next[0], next[1], next[2], quivermesh::Length(d));
-        lastWhy = 0;
+    // 2. Its axes against his chest, once (they are the skeleton's).
+    if (axesJoint != j) {
+        axes = qp::Axes();  // the game's own face (in his body's terms) and +0x110's way stay
+        axesJoint = j;
+    }
+    if (!axes.known) {
+        float f[3], l[3], u[3];
+        RootDirToWorld(root, body.forward, f);
+        RootDirToWorld(root, body.left, l);
+        RootDirToWorld(root, body.up, u);
+        if (qp::SnapAxes(anchor, f, l, u, qp::kSnapLeast, &axes)) {
+            char nf[3], nl[3], nu[3];
+            qp::AxisName(axes, 0, nf);
+            qp::AxisName(axes, 1, nl);
+            qp::AxisName(axes, 2, nu);
+            Log("quiver: joint %d's axes against his chest: forward %s, left %s, up %s (each "
+                "within %.0f deg)",
+                j, nf, nl, nu, std::acos(std::fmin(1.0f, axes.least)) * 57.2958f);
+        } else {
+            putBack("its joint is not matched to his body yet");
+            if (lastWhy != 4) {
+                lastWhy = 4;
+                Log("quiver: joint %d does not line up with his chest yet (turned more than %.0f "
+                    "deg from it, or not one of his body's joints): waiting; the game's quiver "
+                    "where the game hangs it",
+                    j, std::acos(qp::kSnapLeast) * 57.2958f);
+            }
+            return;
+        }
+    }
+    qp::Frame frame;
+    if (!qp::JointFrame(anchor, axes, &frame)) {
+        putBack("its joint has no frame now");
+        return;
+    }
+    // 3. The game's own face and how +0x110 reads, from the game's own as drawn (two images in a
+    // row with nothing of the mod's written, so +0x150 is surely the game's own).
+    ownImages = keeper.wrote() || keeper.wroteTurn() ? 0 : ownImages + 1;
+    if (ownItem != item) {
+        if (ownImages < 2) {
+            return;
+        }
+        ownItem = item;
+        const bool faced = qp::OwnInBody(frame, thing, &own);
+        float lp[3], lr[16];
+        const int told = qp::LocalIn(jointAt, thing, lp, lr) ? qp::TurnWay(turn, lr, qp::kWayLeast) : 0;
+        // Not told: as the game's weapons read theirs (10 takes of 10, ForeignWeaponGame.cpp).
+        way = told != 0 ? told : 1;
+        watch.Reset();
+        Log("quiver: the game's own in his body's terms: its length (%.2f, %.2f, %.2f), its X "
+            "(%.2f, %.2f, %.2f) forward, left, up%s; +0x110 %s",
+            own.z[0], own.z[1], own.z[2], own.x[0], own.x[1], own.x[2],
+            faced ? ": its face kept" : " (not read: its X to his back)",
+            told > 0   ? "matches its drawn rows as read"
+            : told < 0 ? "matches its drawn rows as the conjugate (written the other way round)"
+                       : "not told from its drawn rows: written as read, as the weapons'");
+        if (!faced) {
+            own = qp::Own();
+        }
+    }
+    // 4. The plan, into the game's joint.
+    qp::Place plan;
+    float next[3]{}, nextRows[16]{};
+    bool ok = qp::Plan(frame, place, settings.mouth, own, &plan);
+    if (ok && watch.kept()) {
+        // The game keeps its own turn: only the place, its mouth on the plan along its own Z.
+        for (int k = 0; k < 3; ++k) {
+            plan.rows[12 + k] = plan.mouth[k] - settings.mouth * drawnZ[k];
+        }
+    }
+    ok = ok && qp::LocalIn(jointAt, plan.rows, next, nextRows) && qp::LocalOk(next);
+    if (!ok) {
+        putBack("its place cannot be solved");
+        if (lastWhy != 6) {
+            lastWhy = 6;
+            Log("quiver: NOT laid across the lower back: its place (%.1f, %.1f, %.1f) on joint %u "
+                "cannot be solved or is more than %.0f cm from it (joint %d read wrong?)",
+                next[0], next[1], next[2], joint, qp::kMostLocal, j);
+        }
+        return;
+    }
+    // 5. The watch: did the game draw the turn written last image? (Also when the game set its
+    // own turn again since: then it does not.)
+    if (wantedKnown && turnWritten) {
+        const float deg = qp::AngleDeg(drawnZ, wanted + 8);
+        const float d[3] = {thing[12] - wanted[12], thing[13] - wanted[13], thing[14] - wanted[14]};
+        const float cm = quivermesh::Length(d);
+        switch (watch.Add(deg, cm)) {
+            case qp::TurnWatch::Say::Took:
+                Log("quiver: the game draws the turn written at +0x110 (%s): its length %.0f deg "
+                    "from the one written, its origin %.1f cm",
+                    way > 0 ? "as read" : "the conjugate", deg, cm);
+                break;
+            case qp::TurnWatch::Say::Flip:
+                way = -way;
+                Log("quiver: the game's quiver did NOT turn as written (its length %.0f deg off for "
+                    "half a second, its origin %.1f cm): +0x110 written %s from now",
+                    deg, cm, way > 0 ? "as read" : "as the conjugate");
+                break;
+            case qp::TurnWatch::Say::Kept:
+                Log("quiver: the game keeps its own turn (+0x110 written both ways, its length "
+                    "still %.0f deg off): only its place is written, its mouth on the spot along "
+                    "the game's own length",
+                    deg);
+                break;
+            default:
+                break;
+        }
+    }
+    // 6. Written as the game hangs it: the place, and the turn unless the game keeps its own.
+    const bool withTurn = !watch.kept();
+    float q[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    bool wroteOk = WriteLocal(item, next);
+    if (withTurn) {
+        qp::QuatFromRows(way, nextRows, q);
+        wroteOk = WriteTurn(item, q) && wroteOk;
+    } else {
+        std::memcpy(q, keeper.ownTurn(), sizeof(q));
+        if (keeper.wroteTurn()) {
+            WriteTurn(item, q);  // the game's own again
+        }
+    }
+    if (wroteOk) {
+        keeper.Wrote(next, withTurn ? q : nullptr);
+    }
+    turnWritten = wroteOk && withTurn;
+    mode = 2;
+    std::memcpy(wanted, plan.rows, sizeof(wanted));
+    wantedKnown = true;
+    seen->planned = nativedraw::ToLocal(plan.mouth, root, seen->plan);
+    WorldDirToRoot(root, plan.rows + 8, seen->planAxis);
+    // Said as it starts and every 10 s.
+    if (lastWhy != 5 || now - logged >= 10000) {
+        float zb[3];
+        qp::ToBody(frame, plan.rows + 8, zb);
+        const float apart[3] = {drawnMouth[0] - plan.mouth[0], drawnMouth[1] - plan.mouth[1],
+                                drawnMouth[2] - plan.mouth[2]};
+        Log("quiver: %s across the lower back: its mouth at (%.0f, %.0f, %.0f) in Jin, %.0f %.0f "
+            "%.0f cm forward, left, up of joint %d, its length (%.2f, %.2f, %.2f) forward, left, "
+            "up; on joint %u its local place (%.1f, %.1f, %.1f), turn (%.3f, %.3f, %.3f, %.3f) "
+            "%s; drawn %.1f cm and %.0f deg from the plan; its lowest point %.0f cm over joint "
+            "%d%s",
+            lastWhy != 5 ? "the game's quiver LAID" : "laid", seen->plan[0], seen->plan[1],
+            seen->plan[2], place.offset[0], place.offset[1], place.offset[2], j, zb[0], zb[1],
+            zb[2], joint, next[0], next[1], next[2], q[0], q[1], q[2], q[3],
+            !withTurn ? "(the game's own)" : way > 0 ? "(as read)" : "(the conjugate)",
+            quivermesh::Length(apart), qp::AngleDeg(drawnZ, plan.rows + 8),
+            qp::LowestOver(plan, frame.up, frame.at), j,
+            HeroRiding() == 1 ? ", in the saddle" : "");
+        lastWhy = 5;
         logged = now;
     }
 }
@@ -17810,15 +18093,24 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     if (!config.on || !config.grips) {
         spotsLogged.store(false, std::memory_order_relaxed);
         {
-            // No grips, no grab spot: the game's quiver goes back where the game hangs it.
+            // No grips, no grab spot: the game's quiver goes back where the game hangs it, or,
+            // with quiver_mesh.txt and the hip quiver, still across the lower back (it clipped
+            // the saddle where the game hangs it, whatever takes the arrows; QuiverPlace.h).
             uint32_t joint = 0;
-            float axis[3]{};
             const float none[3]{};
-            bool axisKnown = false;
-            MoveQuiver(FindThing(kQuiverType, &joint), joint, root, none, false,
-                       QuiverSettings(), axis, &axisKnown);
-            std::lock_guard quiverLock(g_quiverMutex);
-            g_quiverDraw = QuiverDraw();
+            const quivermesh::Settings mesh = QuiverSettings();
+            const quiverplace::Settings place = QuiverPlaceSettings();
+            const bool lowerBack = mesh.on && mesh.move && place.lowerBack &&
+                                   xr::BowGripConfig().quiver == bowgrips::Quiver::Hip;
+            QuiverSeen unused;
+            MoveQuiver(FindThing(kQuiverType, &joint), joint, root, body, none, false, lowerBack,
+                       mesh, place, &unused);
+            {
+                std::lock_guard quiverLock(g_quiverMutex);
+                g_quiverDraw = QuiverDraw();
+            }
+            std::lock_guard grabLock(g_grabSysMutex);
+            g_grabPlaces.quiverKnown = false;
         }
         std::lock_guard lock(g_bowMarksMutex);
         g_bowMarks = BowMarks();
@@ -17836,7 +18128,7 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     float bowSpot[3]{}, quiverSpot[3]{};
     const bool hasQuiver = grips.quiver != bowgrips::Quiver::None;
     const bool bowSpotKnown = bowgrips::SpotPoint(body, bowgrips::kBowSpot, bowSpot);
-    const bool quiverSpotKnown =
+    bool quiverSpotKnown =
         hasQuiver && bowgrips::SpotPoint(body, bowgrips::QuiverSpot(grips.quiver), quiverSpot);
     if (!spotsLogged.exchange(true, std::memory_order_relaxed)) {
         Log("bow: spots in Jin's model space: the bow's at (%.0f, %.0f, %.0f) on the chest, the "
@@ -17864,15 +18156,22 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     }
     const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
     const bool hip = grips.quiver == bowgrips::Quiver::Hip;
-    // quiver_mesh.txt (QuiverMesh.h): the game's quiver to the grab spot, its arrows as many
-    // as Jin has of the half bow's kind, and none left gives nothing.
+    // quiver_mesh.txt (QuiverMesh.h): the game's quiver across the lower back (back_slot.txt's
+    // quiver_* words, QuiverPlace.h) or to the belt's grab spot (quiver_lower_back 0), its arrows
+    // as many as Jin has of the half bow's kind, and none left gives nothing. Where the hand
+    // takes arrows follows its mouth: as the game draws it, else as planned.
+    QuiverSeen seenQuiver;
     {
         const quivermesh::Settings quiverMesh = QuiverSettings();
-        float quiverAxis[3] = {0.0f, 0.0f, 1.0f};
-        bool quiverAxisKnown = false;
-        MoveQuiver(quiverItem, quiverJoint, root, quiverSpot,
-                   quiverMesh.on && quiverMesh.move && hip && quiverSpotKnown, quiverMesh,
-                   quiverAxis, &quiverAxisKnown);
+        const quiverplace::Settings quiverPlace = QuiverPlaceSettings();
+        const bool moves = quiverMesh.on && quiverMesh.move && hip;
+        MoveQuiver(quiverItem, quiverJoint, root, body, quiverSpot,
+                   moves && !quiverPlace.lowerBack && quiverSpotKnown,
+                   moves && quiverPlace.lowerBack, quiverMesh, quiverPlace, &seenQuiver);
+        if (hip && seenQuiver.planned) {
+            std::memcpy(quiverSpot, seenQuiver.plan, sizeof(quiverSpot));
+            quiverSpotKnown = true;
+        }
         int arrowKind = -1;
         const int arrowsLeft = quiverMesh.on && hasQuiver ? QuiverArrows(&arrowKind) : -1;
         reach.quiverEmpty = quivermesh::Empty(quiverMesh.on && hasQuiver, arrowsLeft);
@@ -17889,20 +18188,32 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
             loggedKind = loggedLeft = -2;
         }
         QuiverDraw shaft;
-        shaft.known = quiverMesh.on && hasQuiver && quiverSpotKnown;
-        std::memcpy(shaft.spot, quiverSpot, sizeof(shaft.spot));
-        if (quiverAxisKnown && hip) {
-            std::memcpy(shaft.axis, quiverAxis, sizeof(shaft.axis));
+        const bool drawnHere = hip && seenQuiver.drawn;
+        shaft.known = quiverMesh.on && hasQuiver && (drawnHere || quiverSpotKnown);
+        std::memcpy(shaft.spot, drawnHere ? seenQuiver.mouth : quiverSpot, sizeof(shaft.spot));
+        if (drawnHere) {
+            std::memcpy(shaft.axis, seenQuiver.axis, sizeof(shaft.axis));
+        } else if (hip && seenQuiver.planned) {
+            std::memcpy(shaft.axis, seenQuiver.planAxis, sizeof(shaft.axis));
         } else {
             std::memcpy(shaft.axis, body.up, sizeof(shaft.axis));
         }
-        std::memcpy(shaft.side, body.forward, sizeof(shaft.side));
+        // The arrows' circle about its length: his forward, or his up when it lies forward.
+        const float along = quiverplace::Dot(shaft.axis, body.forward) /
+                            std::fmax(1.0e-4f, quivermesh::Length(shaft.axis));
+        std::memcpy(shaft.side, std::fabs(along) < 0.9f ? body.forward : body.up,
+                    sizeof(shaft.side));
         shaft.arrows = quivermesh::Shown(arrowsLeft, quiverMesh.arrows);
         shaft.lift = quiverMesh.lift;
         std::lock_guard quiverLock(g_quiverMutex);
         g_quiverDraw = shaft;
     }
-    const bool quiverKnown = hip && ThingInModel(quiverItem, root, quiver);
+    // The game's quiver where it can be read: its mouth as drawn (until 2026-12-16 its origin,
+    // 17 cm down its length from where the hand closes).
+    const bool quiverKnown = hip && seenQuiver.drawn;
+    if (quiverKnown) {
+        std::memcpy(quiver, seenQuiver.mouth, sizeof(quiver));
+    }
     if (valid[1] && hasQuiver) {
         reach.quiver = bowgrips::Measure(wrists[1], quiverKnown, quiver, quiverSpotKnown,
                                          quiverSpot, grips.quiverReach);
@@ -17929,8 +18240,13 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
         g.bowTick = GetTickCount64();
         g.bow = bowKnown || bowSpotKnown;
         std::memcpy(g.bowAt, bowKnown ? bow : bowSpot, sizeof(g.bowAt));
-        g.quiver = hasQuiver && !reach.quiverEmpty && (quiverKnown || quiverSpotKnown);
+        g.quiverKnown = hasQuiver && (quiverKnown || quiverSpotKnown);
+        g.quiver = g.quiverKnown && !reach.quiverEmpty;
         std::memcpy(g.quiverAt, quiverKnown ? quiver : quiverSpot, sizeof(g.quiverAt));
+        const float* way = quiverKnown            ? seenQuiver.axis
+                           : hip && seenQuiver.planned ? seenQuiver.planAxis
+                                                       : body.up;
+        std::memcpy(g.quiverAxis, way, sizeof(g.quiverAxis));
     }
     if (GrabSelects()) {
         // grab_system.txt (phase 3): a grip at the bow or the quiver takes it only when the core
@@ -17989,8 +18305,9 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
         const bool fresh = drawTick != 0 && now - drawTick <= 200;
         Log("bow: reach: left wrist %.0f cm from the bow on his back (joint %u, at %.0f %.0f "
             "%.0f) and %.0f from the shoulder spot (at %.0f %.0f %.0f)%s%s; right wrist %.0f "
-            "cm from the quiver (type 13, joint %u, at %.0f %.0f %.0f) and %.0f from its spot "
-            "(at %.0f %.0f %.0f)%s; eye at %.0f %.0f %.0f; the sword %s (%s)%s; the bow %s, %s",
+            "cm from the quiver's mouth (type 13, joint %u, at %.0f %.0f %.0f) and %.0f from "
+            "its spot (at %.0f %.0f %.0f)%s; eye at %.0f %.0f %.0f; the sword %s (%s)%s; the bow "
+            "%s, %s",
             reach.bow.object, bowJoint, bow[0], bow[1], bow[2], reach.bow.spot, bowSpot[0],
             bowSpot[1], bowSpot[2], reach.bow.in ? " IN REACH" : "",
             reach.scabbardFirst ? " (the scabbard goes first: it is nearer)" : "",
@@ -21157,14 +21474,18 @@ void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut) {
     static bool waiting = false;
     bool wait = false;
     if (config.grips && grips.arrowInQuiver && tick != 0 && now - tick <= 200 && !draw.arrow) {
-        uint32_t arrowJoint = 0, swordJoint = 0, quiverJoint = 0;
+        uint32_t arrowJoint = 0, swordJoint = 0;
         const bool arrow = FindThing(kArrowType, &arrowJoint) && arrowJoint == nativesword::kProps[0];
         const bool sword = FindThing(kSwordType, &swordJoint) && swordJoint == nativesword::kProps[0];
         float quiver[3]{}, arrowAt[16]{};
-        const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
         if (arrow && !sword &&
             ReadFloats(joints + nativesword::kProps[0] * 0x40, arrowAt, 16)) {
-            if (grips.quiver == bowgrips::Quiver::Hip && ThingInModel(quiverItem, root, quiver)) {
+            float quiverAxis[3], laid[16];
+            if (grips.quiver == bowgrips::Quiver::Hip && QuiverHandle(quiver, quiverAxis) &&
+                quiverplace::WaitingArrow(arrowAt, quiver, quiverAxis, laid)) {
+                // Laid down the quiver from its mouth (the quiver's handle, MeasureBowReach),
+                // not standing out of its origin the way the hand points (QuiverPlace.h).
+                std::memcpy(arrowAt, laid, sizeof(arrowAt));
                 wait = true;
             } else if (grips.quiver != bowgrips::Quiver::None) {
                 // The spot, a child of his chest or belt as posed: where the grips take it
@@ -21175,11 +21496,11 @@ void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut) {
                     nativespine::ReadTorso(body, nativespine::kChest + 1, &torso) &&
                     bowgrips::SpotPoint(BodyAnchors(body, torso, nullptr, false),
                                         bowgrips::QuiverSpot(grips.quiver), quiver)) {
+                    std::memcpy(arrowAt + 12, quiver, sizeof(quiver));
                     wait = true;
                 }
             }
             if (wait) {
-                std::memcpy(arrowAt + 12, quiver, sizeof(quiver));
                 WriteJoint(joints, nativesword::kProps[0], arrowAt);
             }
         }
@@ -26498,6 +26819,31 @@ void ControlThread() {
                 Log("back slot: %s (an enemy weapon let go behind the right shoulder within %.0f cm, slower than "
                     "%.0f cm/s, is slung; a shield goes onto the left forearm; back_slot.txt)",
                     settings.on ? "ON" : "OFF (a let-go drops it, as before)", settings.reach, settings.slow);
+            }
+            // Its quiver_* words (QuiverPlace.h): the game's quiver across the lower back. The
+            // back slot's own words above leave them alone, and these leave the back slot alone.
+            const quiverplace::Settings place = quiverplace::Parse(text);
+            static bool placeSaid = false;
+            bool placeChanged = false;
+            {
+                std::lock_guard lock(g_quiverMutex);
+                placeChanged = !placeSaid || !quiverplace::Same(g_quiverPlace, place);
+                g_quiverPlace = place;
+                placeSaid = true;
+            }
+            if (placeChanged) {
+                if (place.lowerBack) {
+                    Log("quiver: across the lower back (back_slot.txt%s): its mouth %.0f cm forward, %.0f "
+                        "left and %.0f up of joint %d in his body's terms, its length to his right risen "
+                        "%.0f deg, swept %.0f deg back, rolled %.0f deg; rigid on that joint, written as "
+                        "the game hangs it (+0x120, +0x110) with quiver_mesh.txt",
+                        text.find("quiver_") == std::string::npos ? ": the defaults" : "", place.offset[0],
+                        place.offset[1], place.offset[2], place.joint, place.turn[0], place.turn[1],
+                        place.turn[2]);
+                } else {
+                    Log("quiver: quiver_lower_back 0 (back_slot.txt): its mouth on the belt's hip spot with "
+                        "the game's own turn, as before 2026-12-16");
+                }
             }
         }
         // collar.txt: the cap over Jin's neck opening while his head is hidden
