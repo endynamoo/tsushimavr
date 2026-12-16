@@ -1485,6 +1485,14 @@ All [static], from the pinned exe; nothing here has been seen in the game yet. U
 - **What it hit.** The hit `+0xBAD500` (from vtable `+0x210`: `+0xBACAB0`, `+0xBB2060`)
   stores what it stuck in at `+0x5A0` (`+0xBAB230`). Arrows on Jin are its third way to
   hit, with no id (see "There are two ways to hit").
+- **After a hit** (2026-12-16, [static], for `StuckFollow.h`). Unless it glances off (`+0x6F8`),
+  the hit copies the hit record's place (`+0xA0`) to `+0x5F0`, its normal (`+0xB0`) to `+0x600`,
+  a 12-bit index from the struck collider's `+0xA4` to `+0x610` and the entity it struck to
+  `+0x5E0` (cleared again after the script's hit event, vtable `+0x0`, event `0xED`). With the
+  record's byte `+0xE1` it then retires the ammo (`+0x848240`: `+0xE2` bit 1, vtable `+0x48`)
+  and hands it to a list that deletes it later (`+0x70F380`, event `0x95`). So a kunai leaves
+  the world at its hit [live: "it left the game's update list (it hit something)", 2026-12-16]:
+  the kunai seen in a body is the mod's own model, fastened to his bone since 2026-12-16.
 - **Finding them.** The game's update lists at `+0x1EF27C8`, `{entries, count}` every
   0x18 bytes. Every ammo adds its entry `+0x590` to list `[+0x59C]` (0, set by the
   constructor) at slot `[+0x598]` when it spawns (vtable `+0x120`, `+0xBAB170`), and clears

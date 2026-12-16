@@ -93,6 +93,17 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
 // The camera update: the checks (each head drawn from its palette, else hidden), the landings.
 void Step(uint64_t now);
 
+// What is stuck in a flying head (StuckFollow.h FollowHead): its skull joint, the skull's world
+// matrix in his palette (16 floats by rows) when the head's rows were kept at the cut, and the
+// flight's move since then (x -> R x + t). False when `person` has no head flying from its own
+// palette now (not taken, its rows not kept yet, or given back). Any thread.
+struct HeadNow {
+    int skull = -1;
+    float skullKept[16] = {};
+    Move move;
+};
+bool HeadNowOf(uintptr_t person, HeadNow* out);
+
 }  // namespace fragment
 
 }  // namespace tsv::decap

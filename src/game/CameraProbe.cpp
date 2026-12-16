@@ -18996,6 +18996,7 @@ struct KunaiFlight {
     int64_t qpc = 0;            // its launch
     float closest = 1.0e9f;     // cm, the nearest it came to his chest
     float last[3] = {};         // its place, last read
+    float lastV[3] = {};        // its velocity, last read (cm/s): the way it went into him
     float lastSpeed = 0.0f;
     int steered = 0;            // frames its velocity was given
     int refused = 0;            // frames the setter refused it
@@ -19429,6 +19430,259 @@ bool GiveKunai(uintptr_t jin, int delta, int* before, int* after) {
     return *after == *before + delta;
 }
 
+// --- Kunai stuck in a body follow his bones (StuckFollow.h; the owner, 2026-12-16) -----------------
+// The ammo's hit (+0xBAD500) copies the hit record's place (+0xA0) to +0x5F0 and a 12-bit index of
+// the collider it struck to +0x610 [static]: read once its flight left the update list.
+constexpr uint32_t kAmmoHitAt = 0x5F0;
+constexpr uint32_t kAmmoHitPart = 0x610;
+constexpr uintptr_t kPersonJoints = 0x280;  // int: his joints with the root (DecapFragmentGame.cpp)
+constexpr uint32_t kThingMatrix = 0x150;    // an entity's world matrix, 16 floats by rows (PlaceJin.h)
+constexpr uint64_t kStuckPieceMs = 1000;    // a cut-off part is fastened to within this of its cut
+
+// The images' count for the 10 s line (MeasureGadgets adds, KunaiTick says and clears).
+std::atomic<uint32_t> g_stuckImages[5] = {};
+
+// `person`'s joint `joint` in his palette ([person+0x278], entry joint + 1), made affine; false when
+// it is not read or not sane. Any thread.
+bool StuckJoint(uintptr_t person, int joint, float out[16]) {
+    uintptr_t palette = 0;
+    if (!person || joint < 0 || joint >= decap::kMostPaletteJoints ||
+        !ReadPointer(person + deathprobe::kPalette, &palette) || palette < 0x10000 ||
+        !ReadFloats(palette + static_cast<uintptr_t>(joint + 1) * 0x40, out, 16)) {
+        return false;
+    }
+    stuck::Affine(out);
+    return stuck::Sane(out);
+}
+
+// A cut-off part's world matrix while it is still the thing it was (its vtable). Any thread.
+bool StuckPiece(uintptr_t piece, uintptr_t vtable, float out[16]) {
+    uintptr_t vt = 0;
+    if (!piece || !ReadPointer(piece, &vt) || vt != vtable || !ReadFloats(piece + kThingMatrix, out, 16)) {
+        return false;
+    }
+    stuck::Affine(out);
+    return stuck::Sane(out);
+}
+
+// At a kunai's hit (KunaiTick): fastened to the bone it went into (StuckFollow.h). `alive`: still on
+// the game's update list (else its hit ran and wrote its impact point). `place` his feet. `text`
+// gets the log's words. False (the kunai drawn the old way, at his feet) when his bones are not read.
+bool FastenKunai(const KunaiFlight& f, bool alive, uintptr_t jin, const float place[3], stuck::Hold* hold,
+                 char* text, size_t size) {
+    *hold = stuck::Hold{};
+    int16_t roles[ragdoll::kRoles];
+    uint32_t joints = 0;
+    const bool mapped = ragdoll::RoleJoints(f.who, jin, roles, &joints);
+    stuck::Bones bones;
+    if (mapped) {
+        for (int r = 0; r < ragdoll::kRoles; ++r) {
+            float m[16];
+            if (roles[r] >= 0 && static_cast<uint32_t>(roles[r]) < joints && StuckJoint(f.who, roles[r], m)) {
+                bones.Set(r, m + 12);
+            }
+        }
+    }
+    // Its way in: its last velocity, else from its last place to his chest.
+    float chest[3] = {place[0], place[1], place[2] + kunai::kChestCm};
+    if (bones.Has(ragdoll::kChest)) std::memcpy(chest, bones.at[ragdoll::kChest], sizeof(chest));
+    float dir[3] = {f.lastV[0], f.lastV[1], f.lastV[2]};
+    if (!stuck::Normalize(dir)) {
+        for (int i = 0; i < 3; ++i) dir[i] = chest[i] - f.last[i];
+        if (!stuck::Normalize(dir)) {
+            dir[0] = 1.0f;
+            dir[1] = dir[2] = 0.0f;
+        }
+    }
+    // The game's impact point, once its hit ran.
+    float impact[3] = {};
+    int32_t part = -1;
+    const bool impactRead = !alive && ReadFloats(f.object + kAmmoHitAt, impact, 3) &&
+                            std::isfinite(impact[0] + impact[1] + impact[2]) && stuck::Apart(impact, f.last) <= 300.0f;
+    if (!alive) {
+        ReadBytes(f.object + kAmmoHitPart, &part, 4);
+    }
+    float tip[3] = {};
+    int joint = -1, role = -1;
+    stuck::Pick pick;
+    stuck::TipFrom how = stuck::TipFrom::Chest;
+    if (bones.valid && stuck::TipFor(bones, impactRead ? impact : nullptr, f.last, dir, chest, tip, &pick, &how) &&
+        pick.role >= 0 && roles[pick.role] >= 0) {
+        role = pick.role;
+        joint = roles[pick.role];
+    } else {
+        // No map of his rig: his joint nearest where it went in (the impact, else his chest).
+        int32_t withRoot = 0;
+        uintptr_t palette = 0;
+        static float rows[decap::kMostPaletteJoints * 16];
+        const float* target = impactRead ? impact : chest;
+        if (ReadBytes(f.who + kPersonJoints, &withRoot, 4) && withRoot >= 2 &&
+            withRoot - 1 <= decap::kMostPaletteJoints && ReadPointer(f.who + deathprobe::kPalette, &palette) &&
+            palette >= 0x10000 &&
+            ReadFloats(palette + 0x40, rows, static_cast<size_t>(withRoot - 1) * 16)) {
+            float best = 1.0e9f;
+            for (int j = 0; j < withRoot - 1; ++j) {
+                const float d = stuck::Apart(rows + static_cast<size_t>(j) * 16 + 12, target);
+                if (d < best) {
+                    best = d;
+                    joint = j;
+                }
+            }
+            pick.distance = best;
+        }
+        how = impactRead ? stuck::TipFrom::Impact : stuck::TipFrom::Chest;
+        for (int i = 0; i < 3; ++i) {
+            tip[i] = impactRead ? impact[i] + dir[i] * stuck::kBuryCm : chest[i] - dir[i] * stuck::kAxisBackCm;
+        }
+    }
+    float m[16], kunaiAt[16];
+    const float turn = static_cast<float>((f.object >> 6) & 0xFF) * 2.39996f;
+    if (joint < 0 || !StuckJoint(f.who, joint, m) || !stuck::StickMatrix(tip, dir, turn, kunaiAt) ||
+        !stuck::Fasten(kunaiAt, m, hold->local)) {
+        *hold = stuck::Hold{};
+        std::snprintf(text, size,
+                      "(NOT fastened to a bone: %s): drawn upright at his feet + 100 cm as before",
+                      joint < 0 ? (mapped ? "no bone near its line" : "his rig is not mapped and his palette not read")
+                                : "his joint's matrix is not read");
+        return false;
+    }
+    hold->ok = true;
+    hold->joint = joint;
+    hold->role = static_cast<int8_t>(role);
+    hold->tick = GetTickCount64();
+    std::memcpy(hold->last, kunaiAt, sizeof(hold->last));
+    hold->lastOk = true;
+    std::snprintf(text, size,
+                  "on his %s (joint %d), from %s, %.0f cm from the bone%s; the game's hit part %d: it follows that "
+                  "bone (his fall, the ragdoll, a cut-off part)",
+                  role >= 0 ? ragdoll::kRoleNames[role] : "nearest joint", joint, stuck::TipFromName(how), pick.distance,
+                  mapped ? "" : " (his rig not mapped: his nearest joint)", part);
+    return true;
+}
+
+// The camera update, each stuck kunai: his head's cut (dismember's HeadOf) and a part cut off him
+// that took its bone (fastened to the part once). True when the part it rode is gone: it then lies
+// on the ground where it was last drawn (taken back as a ground kunai). Under g_kunaiMutex.
+bool KeepStuck(kunai::Lying& k, uintptr_t jin, uint64_t now) {
+    stuck::Hold& h = k.hold;
+    if (!h.ok) return false;
+    if (h.piece) {
+        float piece[16];
+        uintptr_t vt = 0;
+        if (StuckPiece(h.piece, h.pieceVtable, piece) || (ReadPointer(h.piece, &vt) && vt == h.pieceVtable)) {
+            return false;
+        }
+        float at[3] = {k.at[0], k.at[1], k.at[2]};
+        if (h.lastOk) std::memcpy(at, h.last + 12, sizeof(at));
+        Log("kunai: the cut-off part %llX of %llX carrying a kunai is gone: it lies on the ground at (%.0f, %.0f, "
+            "%.0f), to take back",
+            static_cast<unsigned long long>(h.piece), static_cast<unsigned long long>(k.who), at[0], at[1], at[2]);
+        std::memcpy(k.at, at, sizeof(at));
+        k.onBody = false;
+        k.who = 0;
+        k.armed = true;
+        k.hold = stuck::Hold{};
+        return true;
+    }
+    if (h.role == ragdoll::kHead) {
+        h.head = static_cast<uint8_t>(dismember::HeadOf(k.who));
+    }
+    if (h.pieceTried || h.role < 0) return false;
+    dismember::CutOff parts[4];
+    const int n = dismember::PiecesOf(k.who, parts, 4);
+    if (n <= 0) return false;
+    int16_t roles[ragdoll::kRoles];
+    uint32_t joints = 0;
+    if (!ragdoll::RoleJoints(k.who, jin, roles, &joints)) return false;
+    for (int i = 0; i < n; ++i) {
+        const dismember::CutOff& c = parts[i];
+        if (c.tick < h.tick) continue;  // cut before it stuck: not the part it went into
+        int cut = stuck::RoleOfJoint(roles, c.joint);
+        if (cut < 0) {
+            // The joint it was cut at is not a role's: the role whose joint is nearest it (15 cm).
+            float at[16], m[16];
+            float best = 15.0f;
+            if (StuckJoint(k.who, c.joint, at)) {
+                for (int r = ragdoll::kAbdomen; r < ragdoll::kRoles; ++r) {
+                    if (roles[r] >= 0 && StuckJoint(k.who, roles[r], m) && stuck::Apart(m + 12, at + 12) < best) {
+                        best = stuck::Apart(m + 12, at + 12);
+                        cut = r;
+                    }
+                }
+            }
+        }
+        if (!stuck::PieceTakes(cut, h.role)) continue;
+        float joint[16], kunaiNow[16], piece[16];
+        uintptr_t vt = 0;
+        const bool ok = StuckJoint(k.who, h.joint, joint) && stuck::Follow(h.local, joint, kunaiNow) &&
+                        ReadPointer(c.piece, &vt) && StuckPiece(c.piece, vt, piece) &&
+                        stuck::FastenToPiece(kunaiNow, piece, h.inPiece);
+        if (ok) {
+            h.piece = c.piece;
+            h.pieceVtable = vt;
+            Log("kunai: one in %llX's %s now rides the part cut off at his %s (%llX, joint %d), %.0f cm from its "
+                "place",
+                static_cast<unsigned long long>(k.who), ragdoll::kRoleNames[h.role], ragdoll::kRoleNames[cut],
+                static_cast<unsigned long long>(c.piece), c.joint, stuck::Apart(kunaiNow + 12, piece + 12));
+            return false;
+        }
+        if (now - c.tick > kStuckPieceMs) {
+            h.pieceTried = true;
+            Log("kunai: one in %llX's %s NOT fastened to the part cut off at his %s (%llX, joint %d): %s; it stays "
+                "on his body",
+                static_cast<unsigned long long>(k.who), ragdoll::kRoleNames[h.role], ragdoll::kRoleNames[cut],
+                static_cast<unsigned long long>(c.piece), c.joint,
+                !vt ? "the part is not read" : "the part's matrix is not sane or not near the kunai");
+        }
+        return false;
+    }
+    return false;
+}
+
+// Where a kunai stuck in a body is drawn this image (StuckFollow.h): its world matrix in `out` and
+// what it held on to in `on`. 0 drawn, 1 hidden (in a head hidden on his body), 2 not fastened (drawn
+// the old way). Any thread (MeasureGadgets).
+int StuckNow(const kunai::Lying& k, float out[16], stuck::On* on) {
+    const stuck::Hold& h = k.hold;
+    if (!h.ok) return 2;
+    const float* last = h.lastOk ? h.last : nullptr;
+    float pose[16], joint[16];
+    bool done = false;
+    if (h.piece) {
+        // A part is an entity of its own that the game frees: a matrix read from its memory taken by
+        // another is not believed (KeepStuck drops the kunai once its vtable is not the part's).
+        float piece[16];
+        done = StuckPiece(h.piece, h.pieceVtable, piece) && stuck::FollowPiece(h.inPiece, piece, pose) &&
+               stuck::Believable(pose, last);
+        *on = stuck::On::Piece;
+    } else if (h.role == ragdoll::kHead && h.head == 2) {
+        return 1;  // his head is hidden (`head_fly clean`, or a flight given back): with it
+    } else {
+        decap::fragment::HeadNow head;
+        float skull[16], move[16];
+        if (h.role == ragdoll::kHead && h.head == 1 && decap::fragment::HeadNowOf(k.who, &head) &&
+            StuckJoint(k.who, h.joint, joint) && StuckJoint(k.who, head.skull, skull)) {
+            stuck::Affine(head.skullKept);
+            stuck::MoveMatrix(head.move.R, head.move.t, move);
+            done = stuck::FollowHead(h.local, joint, skull, head.skullKept, move, pose);
+            *on = stuck::On::Head;
+        } else {
+            done = StuckJoint(k.who, h.joint, joint) && stuck::Follow(h.local, joint, pose);
+            *on = stuck::On::Bone;
+        }
+    }
+    if (!done) {
+        if (!last) {
+            *on = stuck::On::Feet;
+            return 2;
+        }
+        std::memcpy(pose, last, sizeof(pose));
+        *on = stuck::On::Last;
+    }
+    std::memcpy(out, pose, sizeof(pose));
+    return 0;
+}
+
 // Each camera update (the game's thread; KunaiArc.h): the kunai in flight steered along their
 // arcs into their enemies, and where each one ended (in his body, or on the ground); the kunai
 // lying in the world taken back (a grip near one, or walking over it; a downed body's by walking
@@ -19476,6 +19730,7 @@ void KunaiTick(uintptr_t jin) {
             std::memcpy(f.last, at, sizeof(f.last));
             ReadFloats(f.object + kAmmoVelocity, v, 3);
             f.lastSpeed = kunai::Len(v);
+            if (std::isfinite(v[0] + v[1] + v[2]) && f.lastSpeed > 50.0f) std::memcpy(f.lastV, v, sizeof(f.lastV));
             float d = -1.0f;
             if (enemy) {
                 d = kunai::Dist(at, chest);
@@ -19507,13 +19762,23 @@ void KunaiTick(uintptr_t jin) {
         float bodyAt[3] = {};
         bool bodyDown = false;
         const bool bodyKnown = hit && debugtools::PersonNow(f.who, bodyAt, &bodyDown);
+        // In his body: fastened to the bone it went into (StuckFollow.h), so it rides his fall.
+        stuck::Hold hold;
+        char fastened[240] = "";
+        if (bodyKnown) {
+            FastenKunai(f, alive, jin, bodyAt, &hold, fastened, sizeof(fastened));
+        }
         {
             std::lock_guard lock(g_kunaiMutex);
             if (bodyKnown) {
-                g_kunaiField.AddOnBody(f.who, bodyAt);
+                g_kunaiField.AddOnBody(f.who, bodyAt, hold);
             } else {
                 g_kunaiField.AddGround(place);
             }
+        }
+        if (bodyKnown) {
+            Log("kunai: %llX stuck in %llX %s", static_cast<unsigned long long>(f.object),
+                static_cast<unsigned long long>(f.who), fastened);
         }
         Log("kunai: flight %llX ended after %.2f s (%s): %s; steered %d frames (%d refused), it came "
             "%.0f cm from its enemy's chest at the nearest; it lies %s at (%.0f, %.0f, %.0f) to take "
@@ -19562,6 +19827,9 @@ void KunaiTick(uintptr_t jin) {
             kunai::Lying& k = g_kunaiField.at(i);
             if (!k.used) continue;
             bool down = false;
+            if (k.onBody && KeepStuck(k, jin, now)) {
+                continue;  // its cut-off part went: it lies on the ground now (KeepStuck)
+            }
             if (k.onBody) {
                 float at[3];
                 if (!debugtools::PersonNow(k.who, at, &down)) {
@@ -19613,6 +19881,40 @@ void KunaiTick(uintptr_t jin) {
         const bool kept = GiveKunai(jin, kc.most - count, &before, &after);
         Log("kunai: Jin had %d, over the most (%d): kept at %d%s", before, kc.most, after,
             kept ? "" : " (NOT kept)");
+    }
+
+    // 4. Every 10 s while any is stuck in a body: what they followed, image by image (StuckFollow.h).
+    static uint64_t stuckSaid = 0;
+    if (now - stuckSaid >= 10000) {
+        stuckSaid = now;
+        stuck::Tally t;
+        t.bone = g_stuckImages[0].exchange(0, std::memory_order_relaxed);
+        t.head = g_stuckImages[1].exchange(0, std::memory_order_relaxed);
+        t.piece = g_stuckImages[2].exchange(0, std::memory_order_relaxed);
+        t.last = g_stuckImages[3].exchange(0, std::memory_order_relaxed);
+        t.feet = g_stuckImages[4].exchange(0, std::memory_order_relaxed);
+        int inBodies = 0, fastened = 0, onParts = 0, bodies = 0;
+        {
+            std::lock_guard lock(g_kunaiMutex);
+            uintptr_t seen[kunai::Field::kMost] = {};
+            for (int i = 0; i < kunai::Field::kMost; ++i) {
+                const kunai::Lying& k = g_kunaiField.at(i);
+                if (!k.used || !k.onBody) continue;
+                ++inBodies;
+                fastened += k.hold.ok ? 1 : 0;
+                onParts += k.hold.piece ? 1 : 0;
+                bool known = false;
+                for (int j = 0; j < bodies; ++j) known = known || seen[j] == k.who;
+                if (!known) seen[bodies++] = k.who;
+            }
+        }
+        if (inBodies > 0 || t.Images() > 0) {
+            Log("kunai: %d stuck in %d bod%s (%d fastened to a bone, %d of them on a cut-off part); the last 10 s "
+                "of images drew them on his bone %u, on his flying head %u, on a cut-off part %u, at their last "
+                "place %u (a joint not read right), at his feet %u (not fastened)",
+                inBodies, bodies, bodies == 1 ? "y" : "ies", fastened, onParts, t.bone, t.head, t.piece, t.last,
+                t.feet);
+        }
     }
 }
 
@@ -21547,13 +21849,20 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
         }
         // The kunai lying in the world (KunaiArc.h): dropped or missed ones flat on the ground,
-        // one in a body standing up out of it at his chest; already in the world's space.
+        // one in a body on the bone it went into (StuckFollow.h: his palette's joint this image, so
+        // it rides his fall, the ragdoll and a cut-off part); already in the world's space.
         if (meshes) {
             kunai::Lying lying[kunai::Field::kMost];
             {
                 std::lock_guard kunaiLock(g_kunaiMutex);
                 for (int i = 0; i < kunai::Field::kMost; ++i) lying[i] = g_kunaiField.at(i);
             }
+            struct Drawn {
+                uint32_t id;
+                float pose[16];
+            };
+            Drawn drawn[kunai::Field::kMost];
+            int drawnCount = 0;
             for (int i = 0; i < kunai::Field::kMost && count < gadgetmesh::kMostShown; ++i) {
                 const kunai::Lying& k = lying[i];
                 if (!k.used) continue;
@@ -21562,7 +21871,25 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 // Its turn from its id, so two side by side are not alike.
                 const float a = static_cast<float>(k.id) * 2.39996f;
                 const float c = std::cos(a), sn = std::sin(a);
+                float pose[16];
+                stuck::On on = stuck::On::Feet;
+                const int stuckNow = k.onBody ? StuckNow(k, pose, &on) : 2;
+                if (k.onBody && stuckNow == 1) {
+                    continue;  // in a head hidden on his body: hidden with it
+                }
                 if (k.onBody) {
+                    g_stuckImages[static_cast<int>(on)].fetch_add(1, std::memory_order_relaxed);
+                }
+                if (k.onBody && stuckNow == 0) {
+                    for (int j = 0; j < 3; ++j) {
+                        one.origin[j] = pose[12 + j];
+                        one.x[j] = pose[j];
+                        one.z[j] = pose[8 + j];
+                    }
+                    drawn[drawnCount].id = k.id;
+                    std::memcpy(drawn[drawnCount].pose, pose, sizeof(pose));
+                    ++drawnCount;
+                } else if (k.onBody) {
                     one.origin[0] = k.at[0];
                     one.origin[1] = k.at[1];
                     one.origin[2] = k.at[2] + 100.0f;
@@ -21588,6 +21915,16 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 one.y[1] = one.z[2] * one.x[0] - one.z[0] * one.x[2];
                 one.y[2] = one.z[0] * one.x[1] - one.z[1] * one.x[0];
                 shown[count++] = one;
+            }
+            // Where each stuck one was drawn: kept for an image whose joint reads wrong.
+            if (drawnCount > 0) {
+                std::lock_guard kunaiLock(g_kunaiMutex);
+                for (int i = 0; i < drawnCount; ++i) {
+                    if (kunai::Lying* k = g_kunaiField.Find(drawn[i].id); k && k->onBody && k->hold.ok) {
+                        std::memcpy(k->hold.last, drawn[i].pose, sizeof(k->hold.last));
+                        k->hold.lastOk = true;
+                    }
+                }
             }
         }
         // The map scroll (map_scroll.txt `forearm`): in the left hand while it holds it, else on
