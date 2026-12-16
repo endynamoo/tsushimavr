@@ -14,6 +14,7 @@
 #include <string>
 
 #include "game/Scabbard.h"
+#include "game/ShieldBash.h"
 #include "game/Swing.h"
 #include "game/Tanto.h"
 #include "game/Unarmed.h"
@@ -233,12 +234,24 @@ void SetScabbard(const ScabbardFeed& feed);
 // the pose, in each image it is held: the hand that holds it, its guard's segment along its long
 // axis in the world (cm) and its radius, and its name for the log. It guards that side in place of
 // that forearm (blockhit::ArmGuards `shield`): a block held still, a parry swung into the attack.
+//
+// 2026-12-16, the shield bash (ShieldBash.h): a shield in a HAND (`held`; one worn on the forearm
+// only guards) also bashes with its face and counters with its parry. For that: its frame in the
+// world (rows X across its face, Y its inner side, Z its long axis, then its handle), its face in
+// its own frame (CollisionLayer.h ShieldFace), Jin's root in the world (the bash's speed is against
+// it), its mass (ForeignWeapon.h) and enemy_weapons.txt's words.
 struct ShieldFeed {
     int side = -1;
     float from[3] = {};
     float to[3] = {};
     float radius = 0.0f;
     const char* name = "";  // a literal
+    bool held = false;
+    float frame[16] = {};
+    shieldbash::Face face;
+    float root[3] = {};
+    float mass = 0.0f;
+    shieldbash::Config bash;
 };
 void SetShield(const ShieldFeed& feed);
 // The bare hands (Unarmed.h, hand_to_hand.txt, hand-to-hand H1 and H2): from the pose, in each

@@ -2169,6 +2169,11 @@ tsv_selftest(block_selftest)
 # block_cooldown). Run: build\bin\block_cooldown_selftest.exe
 tsv_selftest(block_cooldown_selftest)
 
+# Offline checks for the shield bash (src/game/ShieldBash.h, enemy_weapons.txt shield_bash_*): the
+# grade by speed, the face-toward-target test, the stroke, the launch, the counter and the block
+# cooldown. Run: build\bin\shield_bash_selftest.exe
+tsv_selftest(shield_bash_selftest)
+
 # Offline checks for the perfect dodge's window, widened (src/game/DodgeWindow.h,
 # docs/DODGE-WINDOW.md). Run: build\bin\dodge_window_selftest.exe
 tsv_selftest(dodge_window_selftest)

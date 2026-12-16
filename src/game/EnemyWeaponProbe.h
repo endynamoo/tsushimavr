@@ -39,6 +39,10 @@
 // way, clockwise as the player looks along it; `shield_pitch` then tips it forward round the
 // hand's left-right axis; `shield_pitch 90` is the strapped hold for a forearm raised upright),
 // "shield_roll_left" and "shield_pitch_left" (the left hand's alone; else as the right's).
+// The shield bash (2026-12-16, ShieldBash.h): "shield_bash_hit 150" (cm/s: a held shield's face
+// driven into an enemy this fast bumps him), "shield_bash_launch 450" (cm/s: this fast it sends him
+// flying), "shield_bash_force 1" (how hard), "shield_bash_damage 0.1" (of the katana's hit), and
+// "noshield_bash" (the shield guards only: no recoil after its parry, no bash).
 //
 // Bout 308 (2026-12-12): an enemy killed by the game's own finisher or backstab has his drawn
 // weapon and his shield gone from his list by the time he dies (the two Heavy Shieldmen: "died
@@ -62,6 +66,7 @@
 #include "game/EnemyGuard.h"  // IsWeapon, IsShield
 #include "game/ForcePull.h"
 #include "game/Recoil.h"      // ClassOf
+#include "game/ShieldBash.h"  // Config
 #include "game/WeaponTypes.h"
 
 namespace tsv::enemyweapons {
@@ -129,6 +134,7 @@ struct Switch {
     float shieldRollLeft = kShieldRollDefault;  // and the left (shield_roll_left; else shield_roll)
     float shieldPitch = kShieldPitchDefault;      // then tipped forward in the right hand
     float shieldPitchLeft = kShieldPitchDefault;  // and the left (shield_pitch_left; else shield_pitch)
+    shieldbash::Config bash;  // 2026-12-16: the shield bash's words (ShieldBash.h)
     bool operator==(const Switch&) const = default;
 };
 inline constexpr int kMostFollowed = 16;
@@ -194,6 +200,11 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
             s.shieldPitchLeft = v;
             leftPitch = true;
         }
+        else if (word == "noshield_bash") s.bash.on = false;
+        else if (word == "shield_bash_hit" && number(shieldbash::kSlowest, shieldbash::kMostHit)) s.bash.hit = v;
+        else if (word == "shield_bash_launch" && number(shieldbash::kSlowest, shieldbash::kMostLaunch)) s.bash.launch = v;
+        else if (word == "shield_bash_force" && number(0.0f, shieldbash::kMostForce)) s.bash.force = v;
+        else if (word == "shield_bash_damage" && number(0.0f, shieldbash::kMostDamage)) s.bash.damage = v;
     }
     if (!leftRoll) s.shieldRollLeft = s.shieldRoll;
     if (!leftPitch) s.shieldPitchLeft = s.shieldPitch;
@@ -216,7 +227,7 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
         size -= static_cast<size_t>(n);
     }
     if (s.take) {
-        return n + std::snprintf(out, size,
+        const int m = std::snprintf(out, size,
                              "ON, TAKE: the weapons of enemies dying within %.0f m, followed (lines for "
                              "%.0f s, every %.1f s), at most %d; a grip at a dead swordsman's sword%s or a "
                              "force pull at it TAKES it into the hand (turn %.0f deg, slide %.1f cm, "
@@ -236,6 +247,13 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                                        : "; noshields: no shields",
                              s.keep, GripDefaultName(s.grip), s.shieldRoll, s.shieldRollLeft, s.shieldPitch,
                              s.shieldPitchLeft);
+        if (m < 0 || static_cast<size_t>(m) >= size || !s.shields) return n + m;
+        // The shield bash (ShieldBash.h), after the shield's words.
+        out += m;
+        size -= static_cast<size_t>(m);
+        const int b = std::snprintf(out, size, "; ");
+        if (b < 0 || static_cast<size_t>(b) >= size) return n + m + b;
+        return n + m + b + shieldbash::Describe(s.bash, out + b, size - static_cast<size_t>(b));
     }
     return n + std::snprintf(out, size,
                          "ON (read only): the weapons of enemies dying within %.0f m, followed for "

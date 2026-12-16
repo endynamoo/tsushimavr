@@ -433,8 +433,8 @@ shield and weapons."
   sits at the shield's origin with its axes). No real hits. Its guard (`ShieldGuard.h`) is a
   capsule along its long axis, half its width round, and replaces that hand's forearm guard in
   `BlockHit.cpp MeetArms`: held still it blocks (even under parries only), swung into the attack
-  it parries; logged `shield: ... BLOCKED/PARRIED`. Not done: arrows, block wear, a shield bash,
-  and one foreign item at a time (a shield and the katana, not a shield and an enemy's sword).
+  it parries; logged `shield: ... BLOCKED/PARRIED`. Not done: arrows, block wear (the shield bash
+  came 2026-12-16, below), and one foreign item at a time (a shield and the katana, not a shield and an enemy's sword).
 - **Switch words:** `take` takes them; `noheavy` and `noshields` keep them out.
 - **Shield hold (2026-12-15, solved 2026-12-16):** after a roll and a tip by guess (the owner:
   "rotated 90 degrees clockwise when gripped", "rotate 90 degrees forwards if I hold it with the
@@ -448,6 +448,23 @@ shield and weapons."
   (round the fingers' way, clockwise as you look along it) and `shield_pitch` (tipped forward;
   `shield_pitch 90` is the strapped hold for a forearm raised upright), each with a `_left` word.
   Logged once per take: `shield hold (... hand): the solved hold ...`.
+- **Shield bash (2026-12-16, `ShieldBash.h`, untested in the headset):** the owner: "swing into
+  sword strikes to counter them, [...] swing into the enemy to bump them [...] If you swing super
+  hard, it hits them and sends them flying." A shield in a hand is a weapon three ways. COUNTER:
+  its parry (swung into the strike, the forearm's grade as above) now makes the attacker recoil
+  (`RealHit.cpp ShieldCounter`: the game's Stumble away from the player, a boss a blocked-tag
+  stagger); held still it blocks as before. BUMP: its face driven into an enemy's body (five
+  points on its face and two lines across it, their rays as the scabbard's blunt hits) at
+  `shield_bash_hit` (150 cm/s) or more along its own outer face, against the player's root: a hit
+  of `shield_bash_damage` (0.1) of the katana's, a quarter of his guard worn, the game's Stumble
+  along the push. LAUNCH: at `shield_bash_launch` (450): through his guard, by his rank as the
+  parry kick (a normal enemy the game's knock-down Throw and the mod's launch along the shield's
+  motion; an elite his guard broken and half; a boss a stagger), how far by the push times the
+  shield's mass against the tall shield's (`shield_bash_force` scales it), with ragdoll.txt
+  `live`. Only the face counts (motion within 60 degrees of it, the point met not behind it); a
+  bash just after a block is held (`block_cooldown`), the counter never is. `noshield_bash` keeps
+  it a guard only. Logs: `shield counter: ...`, `shield bash: ... BUMPS / SENDS ... FLYING /
+  NO bash: ...`, and `shield bash: in the last 10 s: ...`.
 - **Dropped gear stays (`keep 120`, s; `keep 0` is the game's own time) [static]:** the game's
   cleanup object at `+0x14AFE10` keeps two lists of 16-byte entries {thing, deadline int32 +8,
   distance float +0xC}. DROP_GADGET (`+0xB0C490`) adds a dropped weapon through `+0x70F380`

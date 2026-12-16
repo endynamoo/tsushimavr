@@ -507,7 +507,7 @@ void SetFile(bool exists, const std::string& text) {
     if (g_said && next == g_switch) return;
     g_said = true;
     g_switch = next;
-    char words[1024];
+    char words[1600];  // 2026-12-16: the shield bash's words too
     DescribeSwitch(next, words, sizeof(words));
     Log("%s: %s%s", kName, words, exists ? " (enemy_weapons.txt)" : " (no enemy_weapons.txt)");
 }
