@@ -957,8 +957,25 @@ struct BannerStyle {
 inline constexpr int kBannerRowGap = 6;  // pixels between two rows
 inline constexpr BannerStyle kItemBanner{1, kBannerTextScale, kBannerWidthM, kWidth, kBannerH};
 inline constexpr BannerStyle kTwoRowBanner{2, 2, 0.44f, 600, 2 * kGlyphH * 2 + kBannerRowGap + 2 * 7};  // 52 pixels
-inline constexpr int kBannerMaxW = kTwoRowBanner.widthPx > kWidth ? kTwoRowBanner.widthPx : kWidth;
-inline constexpr int kBannerMaxH = kTwoRowBanner.heightPx > kBannerH ? kTwoRowBanner.heightPx : kBannerH;
+// The wrapped banner (the VR UI swarm, 2026-12-15: "Town: stronghold (level 3): +6 Mongols, 2 Oni,
+// a counter wave, the fallen around it" was cut at the item strip's 27 letters): up to three rows
+// of 36 letters at the two rows' letter size (the same millimetres a column), its height by the
+// rows it holds (xr/BannerLayout.h Fit: a short title, then the detail). One width for every
+// banner of the left band, so a Ki line that grows by "+1 Ki" does not jump.
+inline constexpr int kWrapRows = 3;
+inline constexpr int kWrapWidthPx = 456;
+inline constexpr float kWrapWidthM = kTwoRowBanner.widthM * kWrapWidthPx / kTwoRowBanner.widthPx;  // 0.3344
+inline constexpr int WrapHeightPx(int rows) {
+    return rows * kGlyphH * 2 + (rows > 1 ? (rows - 1) * kBannerRowGap : 0) + 2 * 7;
+}
+inline constexpr BannerStyle WrapStyle(int rows) {
+    return BannerStyle{rows < 1 ? 1 : (rows > kWrapRows ? kWrapRows : rows), 2, kWrapWidthM, kWrapWidthPx,
+                       WrapHeightPx(rows < 1 ? 1 : (rows > kWrapRows ? kWrapRows : rows))};
+}
+inline constexpr BannerStyle kWrapBanner = WrapStyle(kWrapRows);  // 74 pixels tall
+inline constexpr int kMaxOf(int a, int b) { return a > b ? a : b; }
+inline constexpr int kBannerMaxW = kMaxOf(kMaxOf(kTwoRowBanner.widthPx, kWidth), kWrapBanner.widthPx);
+inline constexpr int kBannerMaxH = kMaxOf(kMaxOf(kTwoRowBanner.heightPx, kBannerH), kWrapBanner.heightPx);
 inline constexpr int BannerColumns(const BannerStyle& style) {
     return (style.widthPx - 2 * kMargin - 8) / (kCellW * style.textScale);  // the item's 27, two rows' 48
 }

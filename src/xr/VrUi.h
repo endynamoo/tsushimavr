@@ -348,8 +348,9 @@ inline hud::Quad PlaceSubtitles(const hud::Settings& s, float yaw, float basePit
 inline bool VrPrompts(const Settings& v) { return Active(v) && v.vrPrompts; }
 
 // The game's "LOW HEALTH! PRESS (+) TO HEAL." and "PRESS (+) TO SPEND 3 RESOLVE TO REVIVE."
-// with the VR way to do it (docs/CONTROLS.md: Heal, the gourd at the mouth and the trigger), two
-// rows of at most 48 letters (debug/DebugPanel.h kTwoRowBanner). Gender-neutral.
+// with the VR way to do it (docs/CONTROLS.md: Heal, the gourd at the mouth and the trigger), a
+// title row and the action, fitted to the wrapped strip's rows (xr/BannerLayout.h FitText: at
+// most 3 rows of 36). Gender-neutral.
 inline const char* PromptText(bool downed) {
     return downed ? "DOWNED\nGourd to your mouth, trigger: get up (Resolve)"
                   : "LOW HEALTH\nGourd to your mouth, trigger: heal";
