@@ -794,3 +794,33 @@ X hidden after all`. `head lands` and `head rests` give the main view's draws as
 
 **Selftest:** `decap_selftest` "357" covers the clock read before the take, the main-view judgement, the hair
 hidden by default, and the job's bytes on the pinned exe.
+
+
+## Bout 359: the skinning job never saw them; the main view told apart by the draw sites (2026-12-16 12:48)
+
+The owner: "Still on body." Every one of the 6 cuts logged `THE MAIN VIEW 0 part draw(s) from the copy (its
+skinning job, 0 call(s) for him), the other passes 50-82`.
+- The job `+0x778B70` never handled these men (C = 0). So the bout 357 rule (`MainViewMissed` only when the job
+  had seen him) never tripped, and the head stayed on the shoulders.
+- The binder's draws were moved, yet the view kept the head on the body.
+- What the log cannot say: which of the binder's draws are the main view's, and whether the main view's draws
+  of his head reach the binder through his render model (`[person+0x2E8]`) at all.
+
+**The pass of each binder call.** Headwear's two skinned draw sites (A `+0x647341`, B `+0xAAFC74`, the loops
+that call the binder for each record) already tell the main view from the shadows, by the draw list's camera
+against the main camera. While a head flies (`headwear::WatchDraws`), each site notes the record's binding, its
+part and its pass on its own thread, and the binder (called right after for that record) reads them
+(`headwear::SitePass`). Per cut, the log now gives:
+- the main view's draws of his head that took the copy;
+- the main view's draws of his head left on his rows (the frame not made bigger, or a part past his joints);
+- the main view's draws of **another model of his** (a binding whose owner is him but is not `[person+0x2E8]`).
+  Those are never moved, and would be the main view's real path if that count is above 0;
+- the shadows, other cameras, and draws whose pass could not be told;
+- the skinning job's moves and calls.
+
+**Never on his shoulders.** If none of his head's main-view draws took the copy 300 ms after the first copy, the
+head is hidden on his body and the stump shown (`clean`). This holds whoever skins him, and also when the passes
+cannot be told apart (`MainViewMissed(mainMoved, ms, 300)`):
+`decap: X the flying head NOT drawn from its own palette: the main view drew none of his head's parts from the
+copy in 300 ms (THE MAIN VIEW 0 ..., N of another model of his; shadows S ...)`, then `HEAD of X hidden after all`.
+When it works: `decap: X the flying head is drawn from its own palette IN THE MAIN VIEW (...)`.

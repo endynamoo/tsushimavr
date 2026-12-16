@@ -338,8 +338,29 @@ uintptr_t MainCameraAt() {
     return g_found.mainView ? g_base + g_found.mainView : 0;
 }
 
+// The flying head's pass test (HeadwearGame.h WatchDraws, SitePass): this thread's last record.
+std::atomic<bool> g_watchDraws{false};
+thread_local uintptr_t t_siteBinding = 0, t_sitePart = 0;
+thread_local int t_sitePass = 0;
+void NoteSite(uintptr_t record, uintptr_t listSlot) {
+    uintptr_t binding = 0, part = 0, list = 0;
+    uint64_t view = 0, mainCamera = 0;
+    int32_t kind = 0;
+    if (!ReadValue(record + kRecordBinding, &binding) || !ReadValue(record + kRecordPart, &part)) {
+        t_siteBinding = 0;
+        return;
+    }
+    if (ReadValue(listSlot, &list) && list && ReadValue(list, &view) && view) ReadValue(view + kCameraKind, &kind);
+    if (g_found.mainView) ReadValue(g_base + g_found.mainView, &mainCamera);
+    const Pass pass = PassOf(view, mainCamera, kind, HookConfig().kind);
+    t_siteBinding = binding;
+    t_sitePart = part;
+    t_sitePass = pass == Pass::Main ? 1 : pass == Pass::Shadow ? 2 : 3;
+}
+
 // A: the record rdi (binding rcx, part r15, mesh r13 loaded from it), the list at [rsp+0x78].
 void OnSiteA(SafetyHookContext& ctx) {
+    if (g_watchDraws.load(std::memory_order_relaxed)) NoteSite(ctx.rdi, Slot(ctx, kListA));
     if (sliceprobe::Probing()) sliceprobe::OnSite(0, ctx.rdi, Slot(ctx, kListA), MainCameraAt());
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsA.fetch_add(1, std::memory_order_relaxed);
@@ -348,6 +369,7 @@ void OnSiteA(SafetyHookContext& ctx) {
 
 // B: the record r15 (binding r13, part rdi, mesh rax), the list at [rbp-0x80].
 void OnSiteB(SafetyHookContext& ctx) {
+    if (g_watchDraws.load(std::memory_order_relaxed)) NoteSite(ctx.r15, Slot(ctx, kListB));
     if (sliceprobe::Probing()) sliceprobe::OnSite(1, ctx.r15, Slot(ctx, kListB), MainCameraAt());
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsB.fetch_add(1, std::memory_order_relaxed);
@@ -642,6 +664,14 @@ void NoteEyeToHead(float cm, EyeAt at, float placedCm) {
     g_placedCm.store(placedCm, std::memory_order_relaxed);
     g_eyeToHeadTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
+
+void WatchDraws(bool on) { g_watchDraws.store(on, std::memory_order_relaxed); }
+
+int SitePass(uintptr_t binding, uintptr_t part) {
+    return binding && t_siteBinding == binding && t_sitePart == part ? t_sitePass : 0;
+}
+
+bool SitesWatchable() { return g_skipsReady.load(std::memory_order_acquire) && g_found.mainView != 0; }
 
 void Install(uintptr_t base) {
     g_base = base;

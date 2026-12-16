@@ -898,10 +898,13 @@ void TestSession357() {
     // The main view: his skinning job moved none of his head's parts (the head stayed on his body
     // in the view while the shadows flew): hidden instead after 500 ms; a person the job never
     // skins is judged by the other passes only.
-    Check("357: the job skins him and never moved his head: hidden", MainViewMissed(0, 120, 600, 500));
-    Check("357: not before 500 ms", !MainViewMissed(0, 120, 400, 500));
-    Check("357: the job moved his head: it flies", !MainViewMissed(40, 120, 600, 500));
-    Check("357: the job never saw him: not judged here", !MainViewMissed(0, 0, 600, 500));
+    // Bout 359 (12:48, "Still on body"): every cut said "THE MAIN VIEW 0 part draw(s) from the copy
+    // (its skinning job, 0 call(s) for him)" and the old rule (the job's calls > 0) never tripped.
+    // Now no main-view draw from the copy 300 ms after the first copy hides the head, whoever skins.
+    Check("359: no main-view draw of the copy in 300 ms: hidden", MainViewMissed(0, 301, 300));
+    Check("359: not before 300 ms", !MainViewMissed(0, 299, 300));
+    Check("359: the main view drew the copy: it flies", !MainViewMissed(40, 600, 300));
+    Check("359: the session's case: the job never saw him, the main view 0: hidden", MainViewMissed(0, 1500, 300));
     // The hair: the unmasked Mongols' hair group (10 parts on his skeleton, 18 simulated) is hidden
     // with the cut by default now; the rest of the head flies.
     GroupParts hair;
