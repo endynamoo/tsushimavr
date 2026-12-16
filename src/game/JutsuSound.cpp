@@ -48,6 +48,9 @@ uint32_t g_skipped = 0;
 float g_droneMost = 0.0f;
 uint64_t g_lastLog = 0;
 
+// Post (any thread): each sound's loudest gain asked since the last Tick (0: none).
+std::atomic<float> g_posted[jutsusynth::kSounds] = {};
+
 WAVEFORMATEX Format() {
     WAVEFORMATEX f{};
     f.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
@@ -99,7 +102,7 @@ void Start() {
         g_drone->SetVolume(0.0f);
     }
     Log("jutsu sounds: ready: %d sounds synthesized in %llu ms (ticks, the cast's release, the fizzle, the realm's "
-        "drone), XAudio2 2.9 with %d voices and the drone, %u output channels",
+        "drone, the arts' own), XAudio2 2.9 with %d voices and the drone, %u output channels",
         jutsusynth::kSounds, static_cast<unsigned long long>(made - began), voices, g_channels);
     g_state.store(2, std::memory_order_release);
 }
@@ -121,7 +124,7 @@ void Pan(IXAudio2Voice* v, float pan) {
 
 bool Ready() { return g_on.load(std::memory_order_relaxed) && g_state.load(std::memory_order_acquire) == 2; }
 
-void Play(Sound s, float pan, const char* what) {
+void Play(Sound s, float pan, const char* what, float gain = 1.0f) {
     if (!Ready()) return;
     if (g_paused) {
         ++g_skipped;
@@ -150,7 +153,7 @@ void Play(Sound s, float pan, const char* what) {
         v->FlushSourceBuffers();
     }
     Pan(v, pan);
-    v->SetVolume(g_volume.load(std::memory_order_relaxed));
+    v->SetVolume(g_volume.load(std::memory_order_relaxed) * (gain < 0.0f ? 0.0f : gain > 1.0f ? 1.0f : gain));
     XAUDIO2_BUFFER b{};
     b.Flags = XAUDIO2_END_OF_STREAM;
     b.AudioBytes = static_cast<UINT32>(buf.size() * sizeof(float));
@@ -186,10 +189,29 @@ void Cast(int hand) { Play(Sound::Cast, jutsusynth::PanFor(hand), "the cast's re
 
 void Fizzle() { Play(Sound::Fizzle, 0.0f, "the fizzle"); }
 
+void Art(Sound s, float pan, float gain) {
+    if (static_cast<int>(s) < 0 || static_cast<int>(s) >= jutsusynth::kSounds) return;
+    Play(s, pan, jutsusynth::Name(s), gain);
+}
+
+void Post(Sound s, float gain) {
+    const int i = static_cast<int>(s);
+    if (i < 0 || i >= jutsusynth::kSounds || !(gain > 0.0f)) return;
+    float was = g_posted[i].load(std::memory_order_relaxed);
+    while (gain > was && !g_posted[i].compare_exchange_weak(was, gain, std::memory_order_relaxed)) {
+    }
+}
+
 void Tick(uint64_t now, float realmWeight, bool paused) {
     if (paused != g_paused) {
         g_paused = paused;
         if (Ready()) Log("jutsu sounds: %s", paused ? "the game paused: quiet" : "the game in play again");
+    }
+    // What other threads posted (an art's absorb, break, ...): played here, on the XR thread.
+    for (int i = 0; i < jutsusynth::kSounds; ++i) {
+        if (g_posted[i].load(std::memory_order_relaxed) <= 0.0f) continue;
+        const float gain = g_posted[i].exchange(0.0f, std::memory_order_relaxed);
+        if (gain > 0.0f) Play(static_cast<Sound>(i), 0.0f, jutsusynth::Name(static_cast<Sound>(i)), gain);
     }
     const float dt = g_lastTick && now > g_lastTick ? static_cast<float>(now - g_lastTick) / 1000.0f : 0.0f;
     g_lastTick = now;
@@ -227,10 +249,12 @@ void Tick(uint64_t now, float realmWeight, bool paused) {
         uint32_t any = g_skipped;
         for (uint32_t n : g_played) any += n;
         if (any > 0 || g_droneMost > 0.0f) {
-            Log("jutsu sounds 10 s: %u sign ticks, %u casts, %u fizzles, %u not played (paused); the drone at most "
-                "%.2f",
+            uint32_t arts = 0;
+            for (int i = static_cast<int>(Sound::Drone) + 1; i < jutsusynth::kSounds; ++i) arts += g_played[i];
+            Log("jutsu sounds 10 s: %u sign ticks, %u casts, %u fizzles, %u of the arts' own, %u not played (paused); "
+                "the drone at most %.2f",
                 g_played[0] + g_played[1] + g_played[2], g_played[static_cast<int>(Sound::Cast)],
-                g_played[static_cast<int>(Sound::Fizzle)], g_skipped, g_droneMost);
+                g_played[static_cast<int>(Sound::Fizzle)], arts, g_skipped, g_droneMost);
         }
         for (uint32_t& n : g_played) n = 0;
         g_skipped = 0;

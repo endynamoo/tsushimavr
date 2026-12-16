@@ -155,6 +155,9 @@ add_library(tsushimavr SHARED
     src/game/JutsuLoadoutGame.cpp
     src/game/GenjutsuGame.cpp
     src/game/KanashibariGame.cpp
+    src/game/jutsu/ArtStub.cpp
+    src/game/jutsu/GofuGame.cpp
+    src/game/jutsu/HitodamaGame.cpp
     src/game/KiGame.cpp
     src/game/SneakNotice.cpp
     src/game/ThreatCues.cpp
@@ -3941,6 +3944,18 @@ tsv_selftest(kanashibari_selftest)
 # (docs/jutsu-sounds/).
 #   build\bin\jutsu_synth_selftest.exe
 tsv_selftest(jutsu_synth_selftest)
+
+# Gofu, the ward (src/game/jutsu/Gofu.h, docs/JUTSU-TREE.md 2.3): gofu.txt, the talismans a cast
+# raises, one hit's many damage steps taken as one, the heavy hit, the break, the fade, the drop,
+# Kaeshi's stagger and Kekkai's stub, the talismans' look and their burst, its sounds, and the new
+# arts' registration stub (src/game/jutsu/ArtStub.h).
+#   build\bin\gofu_selftest.exe
+tsv_selftest(gofu_selftest)
+# Hitodama, the soul flame (src/game/jutsu/Hitodama.h, docs/JUTSU-TREE.md 2.3): hitodama.txt, full
+# health refused, the heal over its time (never past the most, a hit taken not undone), II's slain
+# near, III's slow mend, the soul flames' paths and their look, and its sound.
+#   build\bin\hitodama_selftest.exe
+tsv_selftest(hitodama_selftest)
 
 # The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
 # up to today's, tuned values kept with today's new words added, the player's own and .off left.

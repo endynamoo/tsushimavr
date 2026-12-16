@@ -100,6 +100,7 @@
 #include "game/Lunge.h"
 #include "game/LungeGame.h"
 #include "game/SwingGate.h"
+#include "game/jutsu/HitodamaGame.h"
 #include "xr/InputPath.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/DebugPanelLayer.h"
@@ -630,6 +631,7 @@ void KiKill(uintptr_t target, const char* how) {
         seen[next] = target;
         next = (next + 1) % 16;
     }
+    hitodama::NoteSlain(target);  // Hitodama II: the souls of the slain near the onryō
     char what[96];
     std::snprintf(what, sizeof(what), "%llX, %s", static_cast<unsigned long long>(target), how);
     ki::Earn(ki::Source::Kill, what);

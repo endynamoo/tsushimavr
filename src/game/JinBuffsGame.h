@@ -36,8 +36,10 @@ void SetExtra(const Settings& extra, const std::string& who);
 // damage the one before left, and returns the damage to do instead (the same: unchanged). Puts
 // the damage hook in if it is not (never in safe mode); false if it is not in (the code not
 // found) or the chain is full. nullptr: every guard taken out. Any thread.
+// `order`: lower first (JinBuffs.h GuardOrder; a tie in the order set): Gofu's ward (-100, the
+// jutsu's shield: a blow it takes does nothing) before Genjutsu's death swap and the yard's (0).
 using LethalGuard = float (*)(uintptr_t jin, float damage);
-bool SetLethalGuard(LethalGuard guard);
+bool SetLethalGuard(LethalGuard guard, int order = 0);
 // Shuradō: Kanashibari (Kanashibari.h): any hit on Jin may be changed (a bound enemy's does
 // nothing). Called in the same join before the lethal guard, with the same rules; its own slot,
 // so Genjutsu's is kept. nullptr: none. Any thread.

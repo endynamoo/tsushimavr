@@ -26,6 +26,7 @@
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
 #include "game/RealHit.h"
+#include "game/jutsu/GofuGame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::hitlog {
@@ -306,11 +307,14 @@ void OnDamage(safetyhook::Context& ctx) {
             } else if (amounts[0] > 0.0f) {
                 float most = 0.0f;
                 Read(target + 0x1970, &most, 4);
-                xr::DamageTaken(amounts[0], most);
+                // Gofu's ward (game/jutsu/GofuGame.h) takes this hit at the damage step: its own
+                // knock in the hands, not the damage's thud.
+                if (!gofu::Absorbing()) xr::DamageTaken(amounts[0], most);
                 // The peripheral cues' blood: the attacker's side (the health's drop starts it).
                 uintptr_t by = 0;
                 Read(hit + 0x48, &by, 8);
                 threatcues::NoteHitOnJin(by);
+                gofu::NoteAttacker(by);  // the ward's II Kaeshi: the striker of a blow it takes
             }
         }
     }

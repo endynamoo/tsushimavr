@@ -660,6 +660,7 @@ struct FakeView {
     gadgetmesh::Shown meshes;
     sparks::Shown sparks;
     flame::Shown flame;
+    flame::Shown spirit[2];
     realm::Shown realm;
 };
 
@@ -757,9 +758,14 @@ void TestOverlayHold() {
     std::memcpy(v1.camera, b, sizeof(b));
     v0.dropped[1] = g0;
     v1.dropped[1] = g1;
+    // The Spirit school's lights (the jutsu's talismans, soul flames): held as the fire is.
+    v0.spirit[1] = f0;
+    v1.spirit[1] = f1;
     ViewCounts vc;
     const Shift vs = HoldView(v0, v1, 0.5f, &vo, &vc);
     Check("view: a dropped weapon's highlight held", vs.ok && vc.glows.held == 1 && std::fabs(vo.dropped[1].point[0][0] - 0.15f) < 1e-6f);
+    Check("view: the jutsu's lights held halfway", vc.flame.held == 1 && std::fabs(vo.spirit[1].tongue[0][0] - 0.1f) < 1e-6f &&
+                                                       vo.spirit[0].strength == 0.0f);
     v0.tanH = 1.0f;
     ViewCounts vc2;
     HoldView(v0, v1, 0.5f, &vo, &vc2);

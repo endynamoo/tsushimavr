@@ -1020,8 +1020,10 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                           windowRealmDepth.texture ? &windowRealmDepth : nullptr);
         }
     }
-    // Chi-Homura's own fire, where the 3D view is (recordings: window_sparks.txt).
-    if (g_windowSparks.load(std::memory_order_relaxed) && view.vr && view.flame.strength > 0.0f &&
+    // Chi-Homura's own fire, where the 3D view is (recordings: window_sparks.txt), and the Spirit
+    // school's lights (the jutsu's talismans and soul flames) with the same painter.
+    if (g_windowSparks.load(std::memory_order_relaxed) && view.vr &&
+        (view.flame.strength > 0.0f || view.spirit[0].strength > 0.0f || view.spirit[1].strength > 0.0f) &&
         source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
         const float width = static_cast<float>(shown.Width);
         const float height = static_cast<float>(shown.Height);
@@ -1048,6 +1050,7 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             slot.list->RSSetScissorRects(1, &scissor);
             slot.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
             s.flames.Draw(slot.list.Get(), view.flame);
+            for (const flame::Shown& lights : view.spirit) s.flames.Draw(slot.list.Get(), lights);
         }
     }
     // controller_overlay.txt: the Touch controllers in the lower corners, the same on every

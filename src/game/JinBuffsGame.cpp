@@ -78,6 +78,7 @@ bool Say(std::atomic<int>& firstLines, const Settings& s) {
 // they were set; each gets the damage the one before it left. Empty slots are nullptr.
 constexpr int kMostGuards = 4;
 std::atomic<LethalGuard> g_guards[kMostGuards] = {};
+std::atomic<int> g_guardOrder[kMostGuards] = {};  // SetLethalGuard's `order` (JinBuffs.h GuardOrder)
 std::atomic<bool> g_anyGuard{false};
 std::atomic<LethalGuard> g_harm{nullptr};   // Kanashibari's (SetHarmGuard)
 
@@ -113,11 +114,20 @@ void OnDamage(safetyhook::Context& ctx) {
         if (now != hp && std::isfinite(now)) ctx.xmm7.f32[0] = now;
     }
     if (guarded) {
-        for (const auto& slot : g_guards) {
-            const LethalGuard guard = slot.load(std::memory_order_acquire);
-            if (!guard) continue;
+        // Lower order first (Gofu's ward before Genjutsu's swap); each gets what the one before left.
+        LethalGuard guards[kMostGuards] = {};
+        bool used[kMostGuards] = {};
+        int order[kMostGuards] = {};
+        for (int i = 0; i < kMostGuards; ++i) {
+            guards[i] = g_guards[i].load(std::memory_order_acquire);
+            used[i] = guards[i] != nullptr;
+            order[i] = g_guardOrder[i].load(std::memory_order_relaxed);
+        }
+        int calls[kMostGuards] = {};
+        const int n = GuardOrder(used, order, kMostGuards, calls);
+        for (int k = 0; k < n; ++k) {
             const float hp = ctx.xmm7.f32[0];
-            const float spared = guard(jin, hp);
+            const float spared = guards[calls[k]](jin, hp);
             if (spared != hp && std::isfinite(spared)) ctx.xmm7.f32[0] = spared;
         }
     }
@@ -354,7 +364,7 @@ bool SetHarmGuard(LethalGuard guard) {
     return true;
 }
 
-bool SetLethalGuard(LethalGuard guard) {
+bool SetLethalGuard(LethalGuard guard, int order) {
     if (!guard) {
         ClearGuards();
         return true;
@@ -384,9 +394,11 @@ bool SetLethalGuard(LethalGuard guard) {
             Log("%s: the lethal guard chain is full (%d): NOT added", kTag, kMostGuards);
             return false;
         }
+        g_guardOrder[free].store(order, std::memory_order_relaxed);
         g_guards[free].store(guard, std::memory_order_release);
         g_anyGuard.store(true, std::memory_order_release);
-        Log("%s: a lethal guard added to the chain (slot %d of %d)", kTag, free + 1, kMostGuards);
+        Log("%s: a lethal guard added to the chain (slot %d of %d, order %d: lower first)", kTag, free + 1, kMostGuards,
+            order);
     }
     return true;
 }

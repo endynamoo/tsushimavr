@@ -2,7 +2,9 @@
 
 #include <cstdint>
 
-// The jutsu's synthesized sounds (game/JutsuSynth.h makes them), played through XAudio2 inside the
+#include "game/JutsuSynth.h"
+
+// The jutsu's synthesized sounds (game/JutsuSynth.h makes them, the arts' own too), played through XAudio2 inside the
 // game's process, so the game-only recording (process loopback) has them. hand_signs.txt:
 //   jutsu_sounds on|off   the sounds (on when not named)
 //   jutsu_volume <0..1>   their volume (0.6); the game's own volume is not read [no field known]
@@ -21,6 +23,13 @@ void Sign(int sign, int hand);
 void Cast(int hand);
 // A chain broken or wrong.
 void Fizzle();
+
+// An art's own sound (JutsuSynth.h's GofuCast ...), `pan` -1 the left .. +1 the right, `gain` 0..1 of
+// the volume. The XR thread (a cast).
+void Art(jutsusynth::Sound s, float pan = 0.0f, float gain = 1.0f);
+// The same from any thread (the game's damage step, its camera update): played at the next Tick
+// (one play however many times it was posted before then; the loudest gain).
+void Post(jutsusynth::Sound s, float gain = 1.0f);
 
 // Each XR frame: Kanashibari's realm's weight now (0 .. 1: its drone), and whether the game is
 // paused (a menu, a cutscene, not in play): the drone goes quiet and no new sound starts.

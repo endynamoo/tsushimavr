@@ -44,6 +44,9 @@ struct RenderedView {
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
     flame::Shown flame;    // Chi-Homura's own fire (render/FlameMath.h), in this image
+    // The Spirit school's lights with the flame's painter (game/jutsu): 0 Gofu's talismans
+    // (GofuGame.h WardScene), 1 Hitodama's soul flames (HitodamaGame.h SoulScene).
+    flame::Shown spirit[2];
     realm::Shown realm;    // Kanashibari's Shura realm (render/RealmMath.h): the ink, the red, the crows
     // fsr_framegen.txt (render/FsrFrameGen.h): the game camera this image was drawn with (the
     // pose's rows: forward, left, up, position in cm) and when it was posed (QueryPerformanceCounter).

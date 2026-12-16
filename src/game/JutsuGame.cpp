@@ -25,6 +25,7 @@
 #include "game/SmokeAtPointGame.h"
 #include "game/SpawnSystem.h"
 #include "game/SpiritDog.h"
+#include "game/jutsu/ArtStub.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::jutsu {
@@ -311,6 +312,11 @@ Config CostsLocked() {
 bool Ask(const std::string& effect, bool empowered) {
     Spell spell = Spell::Count;
     if (!SpellOfId(effect, &spell)) {
+        // The new arts not in the Spell table yet (game/jutsu/ArtStub.h: Gofu, Hitodama, until the
+        // signs' table registers them).
+        bool known = false;
+        const bool cast = artstub::Ask(effect, empowered, &known);
+        if (known) return cast;
         Log("%s: %s is no spell the mod knows: nothing happens (refused)", kName, effect.c_str());
         return false;
     }
@@ -422,6 +428,7 @@ void Refund(Spell spell, const char* why) {
 void GameStep(uintptr_t jin, bool dead, uint64_t now) {
     genjutsu::GameStep(jin, dead, now);
     kanashibari::GameStep(jin, dead, now);
+    artstub::GameStep(jin, dead, now);  // the new arts' running parts (Gofu's ward, Hitodama's heal)
     DogStep(jin, dead, now);
     const uint64_t ask = g_kemuriAsk.exchange(0, std::memory_order_relaxed);
     if (!ask) return;

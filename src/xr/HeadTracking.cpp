@@ -136,6 +136,8 @@
 #include "game/JutsuGame.h"
 #include "game/KanashibariGame.h"
 #include "game/JutsuLoadoutGame.h"
+#include "game/jutsu/ArtStub.h"
+#include "game/jutsu/GofuGame.h"
 #include "game/KiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
@@ -4812,6 +4814,37 @@ void UpdatePeripheralCues(bool gameplay) {
             }
         }
     }
+    // Warded: a hit Gofu's ward took (game/jutsu/GofuGame.h): no blood, a white flash from the side of
+    // its attacker (the hit on the onryō noted by the hit path, as the blood's).
+    static uint32_t wardSeen = 0;
+    static uint64_t wardNo = 0, wardAt = 0;
+    static bool wardKnown = false;
+    static float wardPlace[3] = {};
+    const uint32_t warded = gofu::WardedCount();
+    if (warded != wardSeen) {
+        const bool fresh = wardSeen != 0 || warded == 1;
+        wardSeen = warded;
+        if (fresh) {
+            ++wardNo;
+            wardAt = now;
+            wardKnown = snap.hitByRead && snap.hitTick != 0 && now - snap.hitTick <= 1000;
+            if (wardKnown) std::memcpy(wardPlace, snap.hitByAt, sizeof(wardPlace));
+        }
+    }
+    if (wardNo != 0 && now - wardAt < static_cast<uint64_t>(cues::kWardedEndMs)) {
+        cues::Observation o;
+        o.kind = cues::Kind::Warded;
+        o.key = wardNo;
+        o.known = wardKnown;
+        o.edge = now == wardAt;
+        if (wardKnown) fromHead(wardPlace, 120.0f, &o);
+        engine.Observe(o, now, &started);
+        if (started && say(cues::Kind::Warded)) {
+            bearing(o, &right, &up, &metres);
+            Log("cues: WARDED (Gofu took a hit)%s%.0f deg %s", wardKnown ? " from " : ", no attacker read: both sides",
+                wardKnown ? std::fabs(right) : 0.0f, wardKnown ? (right >= 0.0f ? "right" : "left") : "");
+        }
+    }
     cues::Lobe lobes[64];
     const int n = engine.Lobes(now, g_cues, lobes, 64);
     g_cueLobes = cues::Resolve(lobes, n);
@@ -4830,10 +4863,10 @@ void UpdatePeripheralCues(bool gameplay) {
         int total = 0;
         for (int k = 0; k < cues::kKinds; ++k) total += st.started[k];
         if (total > 0 || lowSeen) {
-            Log("cues: the last 10 s: seen %d, spotted %d, targeted %d, arrows %d, hits %d; at "
+            Log("cues: the last 10 s: seen %d, spotted %d, targeted %d, arrows %d, hits %d, warded %d; at "
                 "most %d lobes at once, %d merged, %d left out; low health %s; %d start lines "
                 "not logged%s",
-                st.started[0], st.started[1], st.started[2], st.started[3], st.started[4],
+                st.started[0], st.started[1], st.started[2], st.started[3], st.started[4], st.started[5],
                 st.mostLobes, st.merged, st.dropped, lowSeen ? "beat" : "not reached", unsaid,
                 g_cues.probe ? " (probe: nothing drawn)" : "");
         }
@@ -5522,6 +5555,7 @@ void CastSpell(const std::string& id, uint64_t now, bool empowered) {
 // jutsu.txt (game/Jutsu.h): the spells' costs and cooldowns, read again when it changes.
 void ReadJutsu() {
     jutsu::loadout::Tick(g_exeDir);  // the jutsu loadout (JutsuLoadout.h): its own once-a-second pace
+    jutsu::artstub::ReadSwitches(g_exeDir);  // the new arts' files (game/jutsu/ArtStub.h: gofu.txt, hitodama.txt)
     static uint64_t last = 0;
     static bool first = true;
     static std::string seen;
@@ -10307,6 +10341,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                                  lightFromLeft);
                 sparks::Draw(g_list, shown.sparks);
                 flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
+                // The Spirit school's lights (game/jutsu: Gofu's talismans, Hitodama's soul flames), the
+                // same painter in their own colours.
+                for (const flame::Shown& lights : shown.spirit) {
+                    flame::Draw(g_list, lights);
+                }
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.

@@ -297,4 +297,23 @@ static_assert(0x8EB220 + kStatHookFrom == 0x8EB23E);
 static_assert(0x8E28E0 + kResolveJoinFrom == 0x8E2A41);
 static_assert(0x850D20 + kDamageTargetFrom == 0x854533);
 
+// The lethal guards' order (JinBuffsGame.h SetLethalGuard): the slots in use (`used`), each with its
+// `order`, into `out` (the slot numbers to call, lower order first; a tie keeps the order they were
+// set, the lower slot first). Gofu's ward (-100) before Genjutsu's death swap and the training
+// yard's (0). Returns how many.
+inline int GuardOrder(const bool* used, const int* order, int n, int* out) {
+    int m = 0;
+    for (int i = 0; i < n; ++i) {
+        if (!used[i]) continue;
+        int at = m;
+        while (at > 0 && order[out[at - 1]] > order[i]) {
+            out[at] = out[at - 1];
+            --at;
+        }
+        out[at] = i;
+        ++m;
+    }
+    return m;
+}
+
 }  // namespace tsv::jinbuffs

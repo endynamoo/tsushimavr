@@ -165,6 +165,8 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/jutsu/GofuGame.h"
+#include "game/jutsu/HitodamaGame.h"
 #include "game/GrassTouchGame.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniGroupsGame.h"
@@ -23639,13 +23641,15 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
                                                          : 0.6f;
         burst.seed = met.number;
     }
-    // sparks.txt: and where the blade met something solid. The newest two at once.
-    sparks::Burst all[3], two[2];
-    float ages[3], twoAges[2];
+    // sparks.txt: and where the blade met something solid. The newest two at once. And a talisman of
+    // Gofu's ward burning (game/jutsu/GofuGame.h WardBurst).
+    sparks::Burst all[4], two[2];
+    float ages[4], twoAges[2];
     all[0] = burst;
     ages[0] = burst.power > 0.0f ? age : -1.0f;
     blockhit::ContactBursts(all + 1, ages + 1);
-    sparks::Newest(all, ages, 3, two, twoAges);
+    gofu::WardBurst(GetTickCount64(), t_pose, &all[3], &ages[3]);
+    sparks::Newest(all, ages, 4, two, twoAges);
     static std::mutex sparksMutex;
     static sparks::ForPair forPair;
     std::lock_guard sparksLock(sparksMutex);
@@ -23665,6 +23669,22 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         flamePair.Update(rendered.pair, flameScene, flame::ShaderTime(flameNow));
         flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
                        tangents[1], &rendered.flame);
+    }
+    // The Spirit school's lights (game/jutsu): Gofu's talismans round the chest and Hitodama's soul
+    // flames flying in, each one scene and one time for both images of a pair, drawn with the flame's
+    // painter in their own colours.
+    {
+        const uint64_t spiritNow = GetTickCount64();
+        flame::Scene wardScene, soulScene;
+        gofu::WardScene(spiritNow, t_pose, &wardScene);
+        hitodama::SoulScene(spiritNow, t_pose, &soulScene);
+        static std::mutex spiritMutex;
+        static flame::ForPair wardPair, soulPair;
+        std::lock_guard spiritLock(spiritMutex);
+        wardPair.Update(rendered.pair, wardScene, flame::ShaderTime(spiritNow));
+        soulPair.Update(rendered.pair, soulScene, flame::ShaderTime(spiritNow));
+        flame::Project(wardPair.scene(), wardPair.time(), t_pose, tangents[0], tangents[1], &rendered.spirit[0]);
+        flame::Project(soulPair.scene(), soulPair.time(), t_pose, tangents[0], tangents[1], &rendered.spirit[1]);
     }
     // Kanashibari's Shura realm (render/RealmMath.h, KanashibariGame.h RealmScene): one scene (the
     // bound's joints, the crows, leaves and smoke) for both images of a pair, each projected with
