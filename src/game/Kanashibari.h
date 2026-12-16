@@ -45,7 +45,10 @@
 //   most <n>             1 to 16 (16): enemies bound at most
 //   leave <m>            5 to 100 (30): the realm closes this far from its middle
 //   pose <s>             0 to 2 (0.35): the parry pose is taken this long after the bind
-//   freeze no            no statue: pinned and harmless, but the game animates them
+//   freeze no            no statue: pinned and harmless, but the game animates them (and no
+//                        frozen time)
+//   kana_frozen_time <x> 0.001 to 1 (0.01): the bound's own time once the parry pose is taken
+//                        (the game's time dilation per character; 1: not slowed)
 //   parry yes            the old frontal parry (2026-12-16 12:20: none by default; the owner:
 //                        "don't let enemies block it ... just make it a one-hit kill")
 //   sky none             no red sky; sky strength <0..1> (1)
@@ -113,6 +116,7 @@ struct Settings {
     int crows = 24;           // kana_crows
     int leaves = 48;          // kana_leaves
     bool smoke = true;        // kana_smoke
+    float frozenTime = 0.01f; // kana_frozen_time: the bound's own time (12:48: "not frozen in time")
     int badLines = 0;
     std::string firstBad;
 };
@@ -208,6 +212,9 @@ inline Settings Parse(bool exists, const std::string& text) {
             ok = true;
         } else if (w.size() == 2 && w[0] == "kana_leaves" && Number(w[1], 0.0f, 64.0f, &v) && v == std::floor(v)) {
             s.leaves = static_cast<int>(v);
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "kana_frozen_time" && Number(w[1], 0.001f, 1.0f, &v)) {
+            s.frozenTime = v;
             ok = true;
         } else if (w.size() == 2 && w[0] == "kana_smoke" && (w[1] == "on" || w[1] == "off")) {
             s.smoke = w[1] == "on";
@@ -312,6 +319,44 @@ inline bool NearLaunch(const float at[3], const float (*launches)[3], int n, flo
         if (dx * dx + dy * dy <= withinCm * withinCm) return true;
     }
     return false;
+}
+
+// --- Frozen in time (2026-12-16 12:48) -------------------------------------------------------------
+//
+// The owner: "archers can still attack - they're not frozen in time." The statue's pose write keeps
+// how a bound enemy looks, not what he does: his own clock still ran (an archer drew and loosed). So
+// once the parry pose is taken (`pose` s after the bind: his Blocked reaction has cut whatever attack
+// he was in, an archer's draw too) the game's own time dilation per character (the one its hit-stop
+// uses, MushinGame.h HoldTime) puts his own time at kana_frozen_time (0.01: a second of his is 100 of
+// ours): his animation, his moves and his attacks all but stop. Each dilation lapses by itself after
+// kTimeHoldS, so it is held again every kTimeRenewMs (the new one first, then the old taken away);
+// it is taken away when he is let go or killed (his death plays at his own speed).
+
+inline constexpr float kTimeHoldS = 2.0f;
+inline constexpr uint64_t kTimeRenewMs = 1000;
+
+struct TimePlan {
+    bool hold = false;     // put a new one on him
+    bool release = false;  // take the old one away (after the new one is on)
+};
+
+// `want`: he should be frozen now; `id` his dilation (-1 none), `present` still on him, `heldAt` when.
+inline TimePlan PlanTime(bool want, int id, bool present, uint64_t heldAt, uint64_t now) {
+    TimePlan p;
+    if (!want) {
+        p.release = id >= 0;
+        return p;
+    }
+    if (id < 0 || !present) {
+        p.hold = true;
+        p.release = id >= 0;
+        return p;
+    }
+    if (now >= heldAt + kTimeRenewMs) {
+        p.hold = true;
+        p.release = true;
+    }
+    return p;
 }
 
 // --- The ring ---------------------------------------------------------------------------------

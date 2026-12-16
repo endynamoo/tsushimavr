@@ -380,6 +380,25 @@ void TestStrike() {
     Check("parry: none by default, `parry yes` brings it back", yes.parry && yes.badLines == 0);
 }
 
+void TestFrozenTime() {
+    Check("frozen time: x0.01 by default", Near(kb::Parse(true, "").frozenTime, 0.01f, 1e-6f));
+    const kb::Settings s = kb::Parse(true, "kana_frozen_time 0.2\nkana_frozen_time 0\n");
+    Check("frozen time: the word, 0 refused", Near(s.frozenTime, 0.2f, 1e-6f) && s.badLines == 1);
+    kb::TimePlan p = kb::PlanTime(true, -1, false, 0, 1000);
+    Check("frozen time: put on", p.hold && !p.release);
+    p = kb::PlanTime(true, 7, true, 1000, 1500);
+    Check("frozen time: kept between renewals", !p.hold && !p.release);
+    p = kb::PlanTime(true, 7, true, 1000, 1000 + kb::kTimeRenewMs);
+    Check("frozen time: renewed before it lapses (the new one, then the old away)", p.hold && p.release &&
+                                                                                       kb::kTimeRenewMs < kb::kTimeHoldS * 1000.0f);
+    p = kb::PlanTime(true, 7, false, 1000, 1200);
+    Check("frozen time: put on again when the game cleared it (a load)", p.hold && p.release);
+    p = kb::PlanTime(false, 7, true, 1000, 1200);
+    Check("frozen time: taken away when let go", !p.hold && p.release);
+    p = kb::PlanTime(false, -1, false, 0, 1200);
+    Check("frozen time: nothing to do", !p.hold && !p.release);
+}
+
 void TestFade() {
     Check("fade: never opened", rm::Weight(0, 0, false, 5000) == 0.0f);
     Check("fade: at the cast", Near(rm::Weight(1000, 0, false, 1000), 0.0f, 1e-4f));
@@ -623,6 +642,7 @@ int main() {
     TestRealmWords();
     TestTargets();
     TestStrike();
+    TestFrozenTime();
     TestFade();
     TestBodies();
     TestSprites();
