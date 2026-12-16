@@ -134,6 +134,7 @@ struct State {
         // no depth of the newer image, not known (camera), no pipeline; with no earlier depth (newer only).
         uint32_t body[2] = {0, 0}, bodyRide = 0, bodyOff = 0, bodyNoDepth = 0, bodyNoCamera = 0, bodyNoPipeline = 0;
         uint32_t bodyNoEarlier = 0, bodyNoPlane = 0, depthCopies = 0, depthFailed = 0;
+        uint32_t farPart = 0;  // far_hold=: made frames whose far part comes from the newer image
         double movedSum = 0.0, movedMost = 0.0;
         uint32_t movedCount = 0;
     } n;
@@ -200,6 +201,12 @@ void ReadSwitch(State& s, bool force) {
                   "the horse, what he holds, the creator's look) comes from the newer real image, turned to the "
                   "made frame's camera (`game fg: body hold 10 s:`)"
                 : "his body and the horse in the made frames as AMD makes them (they doubled and warped riding)");
+        Log("game fg: far_hold=%d (%s)", s.settings.farHold ? 1 : 0,
+            s.settings.farHold
+                ? "in each made frame what is 50 m or more away in both real images comes from the newer real image, "
+                  "turned to the made frame's camera (far off the turn is the whole motion: no interpolation left "
+                  "to warp a distant soft shadow, ridge or the sky)"
+                : "the far part of the made frames as AMD makes it");
         Log("game fg: overlay_hold=%d (%s)", s.settings.overlayHold ? 1 : 0,
             s.settings.overlayHold
                 ? "the mod's overlays (highlights, markers, gadget meshes, sparks, fire, the game's world prompts) "
@@ -297,13 +304,14 @@ void Report(State& s) {
             n.movedCount ? n.movedSum / n.movedCount : 0.0, n.movedMost, n.movedCount);
     }
     if (any && (n.body[0] || n.body[1] || n.bodyOff || n.bodyNoDepth || n.bodyNoCamera || n.bodyNoPipeline)) {
-        Log("game fg: body hold 10 s: body_hold=%d: made frames with his body's patch (what is near in either real "
-            "image and not the ground, from the newer one) left %u right %u (%u in the saddle, %u with the newer "
-            "image's depth only, %u without the ground plane); without it: %u by body_hold=0, %u no depth of the "
-            "image (game_depth.txt or native stereo's copy), %u no camera, %u no pipeline; depths copied %u, "
-            "failed %u",
-            s.settings.bodyHold ? 1 : 0, n.body[0], n.body[1], n.bodyRide, n.bodyNoEarlier, n.bodyNoPlane, n.bodyOff,
-            n.bodyNoDepth, n.bodyNoCamera, n.bodyNoPipeline, n.depthCopies, n.depthFailed);
+        Log("game fg: body hold 10 s: body_hold=%d far_hold=%d: made frames with the patch (what is near in either "
+            "real image and not the ground, and what is far in both, from the newer one) left %u right %u (%u with "
+            "the far part, %u in the saddle, %u with the newer image's depth only, %u without the ground plane); "
+            "without it: %u by body_hold=0 and far_hold=0, %u no depth of the image (game_depth.txt or native "
+            "stereo's copy), %u no camera, %u no pipeline; depths copied %u, failed %u",
+            s.settings.bodyHold ? 1 : 0, s.settings.farHold ? 1 : 0, n.body[0], n.body[1], n.farPart, n.bodyRide,
+            n.bodyNoEarlier, n.bodyNoPlane, n.bodyOff, n.bodyNoDepth, n.bodyNoCamera, n.bodyNoPipeline, n.depthCopies,
+            n.depthFailed);
     }
     s.n = State::Counts{};
     s.since = now;
@@ -1116,8 +1124,9 @@ uint64_t AtCapture(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12
             if (!e.holdOn[k]) ++s.n.notStanding;
             else if (image.caster.riding) ++s.n.heldRide;
         }
-        // body_hold= (render/FgBodyHold.h): what is near and not the ground, from the newer image.
-        if (!s.settings.bodyHold) {
+        // body_hold= and far_hold= (render/FgBodyHold.h): what is near and not the ground, and what is
+        // far in both images, from the newer image.
+        if (!s.settings.bodyHold && !s.settings.farHold) {
             ++s.n.bodyOff;
         } else if (!depthNow) {
             ++s.n.bodyNoDepth;
@@ -1130,7 +1139,9 @@ uint64_t AtCapture(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12
             gate.on = true;
             const bool plane = image.caster.known;
             e.bodyOn[k] = fgbody::Build(cameraBefore, camera, image.tanH, image.tanV, 1.0f, image.caster.riding, plane,
-                                        image.caster.root[2], depthBefore != nullptr, gate, &e.body[k]);
+                                        image.caster.root[2], depthBefore != nullptr, gate, &e.body[k],
+                                        s.settings.bodyHold, s.settings.farHold);
+            if (e.bodyOn[k] && s.settings.farHold) ++s.n.farPart;
             if (e.bodyOn[k]) {
                 if (image.caster.riding) ++s.n.bodyRide;
                 if (!depthBefore) ++s.n.bodyNoEarlier;

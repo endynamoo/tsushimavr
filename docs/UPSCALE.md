@@ -651,6 +651,48 @@ newer image's depth only, N without the ground plane); without it: ... by body_h
 of the image, ... no camera, ... no pipeline; depths copied C, failed F`. It needs the game's depth
 of each image (game_depth.txt, shipped, or native stereo's copy).
 
+**Distant soft shadows warping as the head turns (`far_hold=`, fix/fg-distant-shadows, 2026-12-16).**
+The owner, 11:45 (FG on, the session from 11:31 with the shipped profile `near 1`: splits 9.1 m and
+30 m, `lod 6`): "Turning my head is warping soft shadows that are DISTANT." What the log and the exe
+say about the four readings:
+- **(b) the cascades' fit under a turn: not for the distant ones [static].** The sun view's fit
+  `+0x653E50` calls `+0x64AFB0` -> `+0x648B00` once per cascade with r9 = a local box for cascade 0
+  only (`+0x65460B: cmovne r9, r15`, r15 = 0, on the cascade index r14d). With r9 set (cascade 0, the
+  nearest) the map's size is the light-space box of the frustum slice (`+0x6490E9..+0x649117`: the
+  larger of its width and height), which changes as the view turns; without it (cascades 1 and on:
+  30 m and beyond under `near 1`) the size comes from the camera's FOV `[camera+0x678]` alone
+  (`+0x649120..`), the same for every heading, and the centre is snapped to the map's texels
+  (`+0x649559..+0x6495FF`). So the distant cascades are the stable kind by design; a turn moves
+  their centre a whole texel at a time. The two eyes' shadow and light matrices are the same in 81
+  of the session's 94 lines (`ns-right-radius 10 s: ... 0 with matrices that differ`); in the other 13
+  ONE matrix of the upload differs in some ticks (`up to 1`, a different index each time: #2, #4, #63,
+  #94, #96, #106, #132, #246), not the sun's cascades as a set (`cascades=left`).
+- **(c) the body or shadow patch: not by design** (the body patch takes what is within 2-3.2 m, the
+  shadow patch a capsule round his feet, both by the game's depth), and an A/B: `body_hold=0`,
+  `shadow_hold=0`.
+- **(d) the screen-space shadows: off** (`ns-soft-shadows 10 s: ss_shadows=0: the screen-space shadows
+  dropped in 486 renders, drawn in 0`).
+- **(a) the made frames: the one left that a turn drives.** Far off, a made frame is AMD's
+  interpolation of soft, low-contrast penumbrae and dither between two real images under the turn's
+  motion vectors plus its optical flow; a soft edge is the kind of feature optical flow tracks worst.
+So, `far_hold=` (on by default, live): in each made frame what is 50 m or more away in BOTH real
+images (by the game's depth of each, the body patch's copies) comes from the newer real image turned
+to the made frame's camera. Far off the turn is the whole of the camera's motion (a gallop's half
+step is 0.2 degrees at 50 m), so this is what the made frame should show there, with no
+interpolation left to warp it; a nearer thing's edge in front of it (a tree, a roof) stays AMD's
+in either of its places. It is drawn in the body patch's pass (shaders/fg_body_hold.hlsl), so it
+costs nothing more. `far_hold=0` leaves the far part as AMD makes it. The 10 s line: `game fg: body
+hold 10 s: body_hold=1 far_hold=1: made frames with the patch ... left L right R (F with the far
+part, ...)`. If the warping stays with it, it is in the real images too: then `real_only=1` (the
+made frames hidden) should show it as well, and the next suspects are the soft shadows' per-frame
+dither under FSR per eye at about 24 images a second per eye (`noise_hold=always` holds it: A/B)
+and `near 3` against `near 1` (`stereo_profile.txt`).
+
+The mask probe's walk (`mask_probe=1`) also follows the lookup's other branch now: in the 11:31
+session every mask pass ended in `failed: no index` because the mask's record has no table index
+and its entry is `[record+0x20]` itself (`+0x50183F`). All passes counted as the left eye's: the
+right render's mask passes were not seen with the second render's flag set (open).
+
 **Not done: other casters' shadows, and the game's shadow mask.** A generic hold ("take the newer
 image where the shadow changed between the two real images") needs, per eye, either the sun's
 shadow mask (written by `+0x64FB70` into `[+0x338AEF0]+0x48`, docs/NATIVE-STEREO.md B13) or the

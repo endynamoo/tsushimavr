@@ -21,6 +21,14 @@
 // old place of an arm), the newer image's background is taken: no ghost. The ground near his feet is
 // left to AMD (it has its motion vectors; the plane test keeps it out).
 //
+// fix/fg-distant-shadows (2026-12-16 11:45, the owner, FG on: "Turning my head is warping soft
+// shadows that are DISTANT"): what is FAR in both real images (kFarCm on) comes from the newer real
+// image turned to the made frame's camera too (`far_hold=`). Far off, the turn alone is the whole of
+// the camera's motion (a gallop's half step is 0.2 degrees at 50 m), so the newer image turned is what
+// the made frame should show there, with nothing of AMD's interpolation left to warp a soft shadow,
+// a distant ridge or the sky. Both images must say far, so a nearer thing's edge in front of it (a
+// tree, a roof) stays AMD's in either of its places.
+//
 // No Windows or D3D12 code here: tests/game_fg_selftest.cpp checks it.
 
 #include <cmath>
@@ -33,6 +41,8 @@ inline constexpr float kNearCm = 200.0f;      // on foot: his feet seen from his
 inline constexpr float kRideNearCm = 320.0f;  // in the saddle: the horse's head and neck too
 inline constexpr float kFadeShare = 0.25f;    // the edge: from near to near * (1 + this)
 inline constexpr float kPlaneSlackCm = 25.0f; // the ground plane's slack (and FgShadowHold.h kDepthShare)
+inline constexpr float kFarCm = 5000.0f;      // far_hold=: this far in both images is the newer one's, turned
+inline constexpr float kNoNearCm = 0.01f;     // body_hold=0 with far_hold=1: nothing is near
 
 inline constexpr unsigned kConstants = 52;  // thirteen float4
 
@@ -44,7 +54,7 @@ inline constexpr unsigned kConstants = 52;  // thirteen float4
 // c7: the newer camera from the made one on the newer's own axes (cm), the plane's slack (cm)
 // c8-c10: the earlier image's axes on the made camera's
 // c11: the earlier camera from the made one on its own axes (cm), 1 when the earlier depth is there
-// c12: the depth to cm (render/GameDepth.h Params x, y, z), 0
+// c12: the depth to cm (render/GameDepth.h Params x, y, z), far (cm; 0: no far hold)
 struct Constants {
     float v[kConstants] = {};
 };
@@ -75,14 +85,16 @@ inline void Axes(const fgshadow::Camera& made, const fgshadow::Camera& real, flo
 
 // The made frame between `before` (the earlier real image's camera) and `now` (the newer's). `ground`:
 // the plane's height (game world z, cm) when known. `earlierDepth`: the earlier image's depth is there.
+// `body`: the near hold (body_hold=); `distant`: the far hold (far_hold=). At least one.
 inline bool Build(const fgshadow::Camera& before, const fgshadow::Camera& now, float tanH, float tanV, float strength,
                   bool riding, bool groundKnown, float groundZ, bool earlierDepth, const fgshadow::DepthGate& depth,
-                  Constants* out) {
+                  Constants* out, bool body = true, bool distant = false) {
     *out = Constants();
-    if (!(tanH > 0.01f) || !(tanV > 0.01f) || !(strength > 0.0f) || !depth.on) return false;
+    if (!(tanH > 0.01f) || !(tanV > 0.01f) || !(strength > 0.0f) || !depth.on || !(body || distant)) return false;
     const fgshadow::Camera made = fgshadow::Halfway(before, now);
     float* c = out->v;
-    c[0] = tanH, c[1] = tanV, c[2] = strength > 1.0f ? 1.0f : strength, c[3] = riding ? kRideNearCm : kNearCm;
+    c[0] = tanH, c[1] = tanV, c[2] = strength > 1.0f ? 1.0f : strength;
+    c[3] = !body ? kNoNearCm : riding ? kRideNearCm : kNearCm;
     const float* f = made.m;
     const float* l = made.m + 4;
     const float* u = made.m + 8;
@@ -93,7 +105,7 @@ inline bool Build(const fgshadow::Camera& before, const fgshadow::Camera& now, f
     c[31] = kPlaneSlackCm;
     Axes(made, before, c, 32, 44);
     c[47] = earlierDepth ? 1.0f : 0.0f;
-    c[48] = depth.x, c[49] = depth.y, c[50] = depth.z, c[51] = 0.0f;
+    c[48] = depth.x, c[49] = depth.y, c[50] = depth.z, c[51] = distant ? kFarCm : 0.0f;
     for (float v : out->v) {
         if (!std::isfinite(v)) {
             *out = Constants();
@@ -144,6 +156,16 @@ inline bool PlaneAhead(const Constants& k, int at, int move, float u, float v, f
     if (!(t > 0.0f)) return false;
     *aheadCm = t * (c[at] + tx * c[at + 1] + ty * c[at + 2]) - c[move];
     return true;
+}
+
+// How much of a pixel is far in both images (`cmNow`, `cmBefore` along each one's forward; without
+// the earlier depth, the newer's alone): 0 with no far hold.
+inline float Far(const Constants& k, float cmNow, float cmBefore, bool haveBefore) {
+    const float edge = k.v[51];
+    if (!(edge > 0.0f)) return 0.0f;
+    const float now = fgshadow::Smooth(edge, edge * (1.0f + kFadeShare), cmNow);
+    const float before = haveBefore ? fgshadow::Smooth(edge, edge * (1.0f + kFadeShare), cmBefore) : 1.0f;
+    return now * before;
 }
 
 // The depth to cm (render/GameDepth.h).

@@ -88,6 +88,10 @@ struct Settings {
     // the creator's look) comes from the newer real image, turned to the made frame's camera;
     // body_hold=0 leaves them as AMD makes them (they doubled and warped while riding).
     bool bodyHold = true;
+    // far_hold= (fix/fg-distant-shadows, 2026-12-16, live; render/FgBodyHold.h Far): what is far in both
+    // real images (50 m on) comes from the newer real image turned to the made frame's camera;
+    // far_hold=0 leaves it as AMD makes it.
+    bool farHold = true;
 };
 
 inline constexpr int kRealOnlyLeft = 1;
@@ -192,6 +196,7 @@ inline Settings Parse(bool there, const std::string& text) {
     s.shadowRide = there ? ParseShadowRide(text) : true;
     s.overlayHold = there ? YesNo(WordValue(text, "overlay_hold"), true) : true;
     s.bodyHold = there ? YesNo(WordValue(text, "body_hold"), true) : true;
+    s.farHold = there ? YesNo(WordValue(text, "far_hold"), true) : true;
     return s;
 }
 
