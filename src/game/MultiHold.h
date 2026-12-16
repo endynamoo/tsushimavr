@@ -539,8 +539,11 @@ struct ArrowChildren {
     float angleDeg = 0.0f;  // arrow_child_angle -20..20 deg a step (0: parallel)
     float shift = 6.0f;     // arrow_child_shift -80..80 cm along the arrow from its joint
     float blendMs = 100.0f; // arrow_nock_blend 0..1000 ms, the finger gaps to the children
-    bool debug = false;     // arrow_child_debug 1: the frame and each child logged once a second,
-                            // and a small axis gizmo drawn at the game arrow's joint
+    bool debug = false;     // arrow_child_debug 1: the frame and each child logged once a second
+    bool gizmo = false;     // arrow_child_debug 2: and a small axis gizmo at the game arrow's joint:
+                            // thin tinted sticks (along red, side green, third blue), never an arrow
+                            // shape (bout 365: the old gizmo, short arrow shafts, read as "one arrow
+                            // at the back ... perpendicular, but just the end of it")
     bool launchDrawn = false;  // arrow_launch_plane drawn: the shot's fan in the drawn children's
                                // plane (about `third`, step x fan_deg, the game's own on the aim);
                                // level (the default): a level fan centred on the aim, as verified
@@ -580,7 +583,10 @@ inline ArrowChildren ParseChildren(const char* text) {
     if (kunai::WordValue(text, "arrow_child_angle", &v) && v >= -20.0f && v <= 20.0f) c.angleDeg = v;
     if (kunai::WordValue(text, "arrow_child_shift", &v) && v >= -80.0f && v <= 80.0f) c.shift = v;
     if (kunai::WordValue(text, "arrow_nock_blend", &v) && v >= 0.0f && v <= 1000.0f) c.blendMs = v;
-    if (kunai::WordValue(text, "arrow_child_debug", &v)) c.debug = v != 0.0f;
+    if (kunai::WordValue(text, "arrow_child_debug", &v)) {
+        c.debug = v >= 1.0f;
+        c.gizmo = v >= 2.0f;
+    }
     {
         const char* at = std::strstr(text ? text : "", "arrow_launch_plane");
         if (at) {
@@ -628,7 +634,7 @@ inline ArrowChildren ParseChildren(const char* text) {
 
 inline bool operator==(const ArrowChildren& a, const ArrowChildren& b) {
     if (a.frame != b.frame || a.spread != b.spread || a.angleDeg != b.angleDeg || a.shift != b.shift ||
-        a.blendMs != b.blendMs || a.debug != b.debug || a.launchDrawn != b.launchDrawn)
+        a.blendMs != b.blendMs || a.debug != b.debug || a.gizmo != b.gizmo || a.launchDrawn != b.launchDrawn)
         return false;
     for (int i = 0; i < 3; ++i) {
         if (a.custom[i] != b.custom[i]) return false;

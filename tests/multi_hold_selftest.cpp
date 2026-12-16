@@ -387,6 +387,9 @@ void TestChildren() {
     Check("children: offsets by index", !c.custom[0] && c.custom[1] && c.offset[1][0] == 1.0f &&
                                             c.offset[1][1] == -2.0f && c.offset[1][2] == 0.5f && c.custom[2] &&
                                             c.offset[2][2] == 6.0f);
+    Check("children: debug 1 logs only, no gizmo", c.debug && !c.gizmo);
+    const mh::ArrowChildren g2 = mh::ParseChildren("arrow_child_debug 2");
+    Check("children: debug 2 adds the gizmo", g2.debug && g2.gizmo && g2 != c);
     Check("children: frame hand", mh::ParseChildren("arrow_child_frame hand").frame == mh::ChildFrame::Hand);
     Check("children: out of range kept", mh::ParseChildren("arrow_child_spread 50").spread == 1.6f);
     Check("children: changed", c != d && d == mh::ParseChildren("nothing here"));
