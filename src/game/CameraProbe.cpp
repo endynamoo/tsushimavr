@@ -15503,6 +15503,8 @@ void WatchBowJob(uintptr_t job, uintptr_t joints);
 void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut);
 void PublishKnuckles(uintptr_t job, uintptr_t joints);
 void PublishHandSlots(uintptr_t joints, uint32_t count);
+void PublishArrowChildren(uintptr_t job, uintptr_t joints, uint32_t count);
+bool ArrowLaunchPlane(float side[3], float third[3]);
 void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& before, bool bowOut);
 
 // One arm, with nothing kept for play (PoseArmSafely keeps the elbow for the gadgets).
@@ -16049,6 +16051,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     PublishKnuckles(job, joints);  // vr_bow.txt: the arrow's line, from his drawn hands
     PublishHandSlots(joints, count);  // multi_hold.txt: the knuckles, for the slots between the fingers
     NockArrow(job, joints, props, bowOut);  // the 7th number 3: the arrow between the fingers
+    PublishArrowChildren(job, joints, count);  // multi_hold.txt: the extra arrows follow the game's
     {
         TSV_PERF("pose: near-eye cull");  // perf/game-thread
         CullNearEye(job, joints, count, frame);
@@ -19284,6 +19287,20 @@ KunaiFlight g_kunaiFlights[kMostFlights];
 // fingers (MeasureGadgets).
 std::mutex g_multiHoldMutex;
 multihold::Config g_multiHold;
+multihold::ArrowChildren g_arrowChildren;  // the extra arrows as the game arrow's children
+// The extra arrows placed as children of the game's own arrow (PublishArrowChildren, the pose
+// thread after NockArrow): their meshes in the world, the game arrow's frame in the world (for the
+// shot's fan in the drawn plane), and the arrow's length axis in its joint (NockArrow learns it).
+std::mutex g_arrowChildMutex;
+constexpr int kMostArrowChildMeshes = 6;  // 3 children and the debug gizmo's 3 axes
+gadgetmesh::Placed g_arrowChildPlaced[kMostArrowChildMeshes];
+int g_arrowChildCount = 0;
+uint64_t g_arrowChildTick = 0;
+bool g_arrowFrameKnown = false;
+uint64_t g_arrowFrameTick = 0;       // when it was last read (kept after the hold ends, for the shot)
+float g_arrowFrameWorld[3][3] = {};  // along, side, third (unit, the world)
+float g_arrowFrameShare = 0.0f;      // the children's blend when the frame was last placed
+float g_arrowAxisLocal[3] = {1.0f, 0.0f, 0.0f};
 struct MultiNock {
     uint64_t asked = 0;      // GetTickCount64 of the loose, 0 none waiting
     int count = 0;           // arrows held, the game's own included
@@ -20839,6 +20856,25 @@ void ThrowReleasedGadgets(uintptr_t jin) {
 // its own arrow of a multi-nock: the rest made through the mod's projectile spawn (SmokeAtPointGame.h
 // Throw), each along the aim fanned `fanDeg` apart, at the game's arrow's speed, its hit the
 // game's own arrow's (when its template sets none); one arrow of the bow's kind spent for each made.
+// arrow_launch_plane drawn (MultiHold.h FanLine): the children's frame in the world, as it was last
+// read with them on the string (at most 1.5 s ago, blended in at least half way). False: the level fan.
+bool ArrowLaunchPlane(float side[3], float third[3]) {
+    bool drawn = false;
+    {
+        std::lock_guard lock(g_multiHoldMutex);
+        drawn = g_arrowChildren.launchDrawn;
+    }
+    std::lock_guard lock(g_arrowChildMutex);
+    const uint64_t now = GetTickCount64();
+    if (!drawn || !g_arrowFrameKnown || g_arrowFrameTick == 0 || now - g_arrowFrameTick > 1500 ||
+        g_arrowFrameShare < 0.5f) {
+        return false;
+    }
+    std::memcpy(side, g_arrowFrameWorld[1], sizeof(float) * 3);
+    std::memcpy(third, g_arrowFrameWorld[2], sizeof(float) * 3);
+    return true;
+}
+
 void MakeMultiNock(uintptr_t jin) {
     MultiNock m;
     {
@@ -20862,6 +20898,15 @@ void MakeMultiNock(uintptr_t jin) {
     const int center = multihold::CenterIndex(m.count);
     const float up[3] = {0.0f, 0.0f, 1.0f};
     const float speed = multihold::Len(m.velocity);
+    // arrow_launch_plane drawn: the fan in the plane the children were drawn in at the loose (their
+    // side and third in the world), each leaving from its drawn place across.
+    float side[3]{}, third[3]{};
+    const bool drawnPlane = ArrowLaunchPlane(side, third);
+    float spread = 0.0f;
+    {
+        std::lock_guard lock(g_multiHoldMutex);
+        spread = g_arrowChildren.spread;
+    }
     int made = 0, spent = 0;
     const char* fail = "";
     for (int i = 0; i < m.count && jin; ++i) {
@@ -20872,8 +20917,12 @@ void MakeMultiNock(uintptr_t jin) {
         ask.ammo = ammo;
         // A little apart, so two are never inside each other at the start.
         std::memcpy(ask.place, m.start, sizeof(ask.place));
-        ask.place[2] += 1.5f * static_cast<float>(i - center);
-        multihold::FanDir(m.velocity, up, multihold::FanOffset(i, m.count, m.fanDeg), ask.line);
+        if (drawnPlane) {
+            for (int k = 0; k < 3; ++k) ask.place[k] += side[k] * spread * static_cast<float>(i - center);
+        } else {
+            ask.place[2] += 1.5f * static_cast<float>(i - center);
+        }
+        multihold::FanLine(m.velocity, i, m.count, m.fanDeg, up, drawnPlane ? third : nullptr, ask.line);
         ask.exactSpeed = speed;
         ask.least = speed;
         ask.groundZ = jinPlaced ? feet[2] : m.start[2] - 150.0f;
@@ -22802,9 +22851,14 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         }
         // multi_hold.txt: the extra arrows held between the fingers (the game draws its own, in
         // the pinch), one in each finger gap, nocks toward the wrist.
+        bool childrenPlaced = false;
+        {
+            std::lock_guard lock(g_arrowChildMutex);
+            childrenPlaced = g_arrowChildTick != 0 && meshTick - g_arrowChildTick <= 150;
+        }
         for (int side = 0; meshes && side < 2; ++side) {
-            if (multiKind[side] != multihold::Kind::Arrow || multi[side] < 2) {
-                continue;
+            if (multiKind[side] != multihold::Kind::Arrow || multi[side] < 2 || (side == 1 && childrenPlaced)) {
+                continue;  // the right hand's follow the game's arrow (PublishArrowChildren)
             }
             multihold::Hand hand;
             int drawn = 0;
@@ -23164,6 +23218,10 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
                        arrownock::Pivot(rest, nock, forwardKnown ? forward : nullptr, limit, &line);
     float axis[3]{};
     const bool axisLearned = arrownock::AxisOr(arrowAxis, arrownock::kArrowAxis, axis);
+    {
+        std::lock_guard child(g_arrowChildMutex);  // multi_hold.txt: the children's frame
+        std::memcpy(g_arrowAxisLocal, axis, sizeof(g_arrowAxisLocal));
+    }
     const float arrowReach = arrownock::ReachOr(reach);
     bool laid = false;
     float held[16]{}, onLine[16]{}, shown[16]{}, slid = 0.0f;
@@ -23290,6 +23348,164 @@ void NockArrow(uintptr_t job, uintptr_t joints, const nativesword::Before& befor
     }
     wasNocked = nocked;
     wasLocked = nocked && lock.on();
+}
+
+// multi_hold.txt (MultiHold.h, a prototype tuned live): the extra arrows of a multi-hold, each
+// image after the game's own arrow is posed (NockArrow): held at the quiver, in the draw hand's
+// finger gaps (from its knuckles as posed now); nocked, blended over arrow_nock_blend into fixed
+// places in the game arrow's own frame (ChildPose), so they follow every image of its animation as
+// its children. A joint that cannot be read places nothing from it: the finger gaps, or nothing.
+void PublishArrowChildren(uintptr_t job, uintptr_t joints, uint32_t count) {
+    static float share = 0.0f;
+    static LARGE_INTEGER last{};
+    static uint64_t debugTick = 0;
+    static int saidMode = -1;
+    LARGE_INTEGER time{}, frequency{};
+    QueryPerformanceCounter(&time);
+    QueryPerformanceFrequency(&frequency);
+    float dt = last.QuadPart ? static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                                  static_cast<double>(frequency.QuadPart))
+                             : 0.0f;
+    last = time;
+    if (!(dt >= 0.0f) || dt > 0.25f) dt = 0.0f;
+    const uint64_t now = GetTickCount64();
+    multihold::Config multi;
+    multihold::ArrowChildren cfg;
+    {
+        std::lock_guard lock(g_multiHoldMutex);
+        multi = g_multiHold;
+        cfg = g_arrowChildren;
+    }
+    multihold::Kind kind = multihold::Kind::None;
+    const int held = xr::MultiHeld(1, &kind);
+    float root[16]{};
+    const bool ready = multi.on && kind == multihold::Kind::Arrow && held >= 2 &&
+                       count > fingers::kHands[1] + 25 && ReadFloats(job, root, 16) && nativesword::Rigid(root);
+    if (!ready) {
+        share = 0.0f;
+        std::lock_guard lock(g_arrowChildMutex);
+        g_arrowChildCount = 0;
+        g_arrowChildTick = 0;  // the frame is kept: the shot's fan may still want it
+        saidMode = -1;
+        return;
+    }
+    // The draw hand as posed now: its wrist and knuckles.
+    multihold::Hand hand;
+    hand.side = 1;
+    constexpr uint32_t kRight = fingers::kHands[1];
+    bool handRead = ReadFloats(joints + kRight * 0x40 + 0x30, hand.wrist, 3);
+    for (int f = 0; handRead && f < 4; ++f) {
+        handRead = ReadFloats(joints + (kRight + fingers::kChain[f][1]) * 0x40 + 0x30, hand.knuckle[f], 3);
+    }
+    float handF[3]{}, handA[3]{}, handB[3]{};
+    const bool handOk = handRead && multihold::HandAxes(hand, handF, handA, handB);
+    // The game's own arrow, while it is the right hand's (joint 637), and its length's axis.
+    uint64_t drawTick = 0;
+    const vrbow::DrawOutput draw = xr::BowDraw(&drawTick);
+    const bool fresh = drawTick != 0 && now - drawTick <= 200;
+    const bool nocked = fresh && draw.arrow &&
+                        (draw.stage == vrbow::Stage::Nocked || draw.stage == vrbow::Stage::Drawing ||
+                         draw.stage == vrbow::Stage::Full);
+    uint32_t arrowJoint = 0;
+    const bool arrowOnHand = FindThing(kArrowType, &arrowJoint) && arrowJoint == nativesword::kProps[0];
+    float joint[16]{}, axis[3] = {1.0f, 0.0f, 0.0f};
+    {
+        std::lock_guard lock(g_arrowChildMutex);
+        std::memcpy(axis, g_arrowAxisLocal, sizeof(axis));
+    }
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    multihold::ArrowFrame frame;
+    const bool frameOk = arrowOnHand && ReadFloats(joints + nativesword::kProps[0] * 0x40, joint, 16) &&
+                         nativesword::Rigid(joint) &&
+                         multihold::ArrowFrameOf(joint, axis, cfg.frame, up, handOk ? handA : nullptr, &frame);
+    share = multihold::BlendStep(share, nocked && frameOk, dt, cfg.blendMs);
+    const float t = frameOk ? multihold::Ease(share) : 0.0f;
+    gadgetmesh::Placed placed[kMostArrowChildMeshes];
+    multihold::Pose poses[3];
+    int made = 0, posesMade = 0;
+    for (int k = 0; k < held - 1 && k < 3; ++k) {
+        multihold::Pose inHand, child, pose;
+        const bool h = handOk && multihold::ArrowPose(hand, k, &inHand);
+        const bool c = frameOk && multihold::ChildPose(frame, cfg, k, held, &child);
+        if (h && c) {
+            multihold::BlendPose(inHand, child, t, &pose);
+        } else if (c && t > 0.5f) {
+            pose = child;
+        } else if (h) {
+            pose = inHand;
+        } else {
+            continue;
+        }
+        poses[posesMade++] = pose;
+        placed[made] = SlotMesh(gadgetmesh::kArrowHeld, pose, root);
+        handdepth::HoldIn(&placed[made], handdepth::kPinchCm);
+        ++made;
+    }
+    // arrow_child_debug: a small gizmo at the game arrow's joint, its along, side and third (short
+    // arrow shafts, 10 cm).
+    if (cfg.debug && frameOk) {
+        const float* axes[3] = {frame.along, frame.side, frame.third};
+        for (int a = 0; a < 3 && made < kMostArrowChildMeshes; ++a) {
+            multihold::Pose g;
+            std::memcpy(g.at, frame.at, sizeof(g.at));
+            std::memcpy(g.z, axes[a], sizeof(g.z));
+            std::memcpy(g.x, axes[(a + 1) % 3], sizeof(g.x));
+            multihold::Cross(g.z, g.x, g.y);
+            for (int k = 0; k < 3; ++k) g.z[k] *= 0.4f;
+            placed[made++] = SlotMesh(gadgetmesh::kArrowShaft, g, root);
+        }
+    }
+    // The frame in the world, for the shot's fan in the drawn plane (MakeMultiNock).
+    float worldAxes[3][3]{};
+    if (frameOk) {
+        const float* axes[3] = {frame.along, frame.side, frame.third};
+        for (int a = 0; a < 3; ++a) {
+            for (int k = 0; k < 3; ++k) {
+                worldAxes[a][k] = axes[a][0] * root[k] + axes[a][1] * root[4 + k] + axes[a][2] * root[8 + k];
+            }
+        }
+    }
+    {
+        std::lock_guard lock(g_arrowChildMutex);
+        for (int i = 0; i < made; ++i) g_arrowChildPlaced[i] = placed[i];
+        g_arrowChildCount = made;
+        g_arrowChildTick = now;
+        if (frameOk) {
+            g_arrowFrameKnown = true;
+            g_arrowFrameTick = now;
+            std::memcpy(g_arrowFrameWorld, worldAxes, sizeof(worldAxes));
+            g_arrowFrameShare = t;
+        }
+    }
+    const int mode = !frameOk ? (handOk ? 0 : 3) : t >= 1.0f ? 2 : t > 0.0f ? 1 : 0;
+    if (mode != saidMode) {
+        saidMode = mode;
+        Log("multi-hold: %d extra arrows %s (the game's arrow %s; frame %s)", held - 1,
+            mode == 0   ? "in the draw hand's finger gaps"
+            : mode == 1 ? "blending from the finger gaps to the game arrow's children"
+            : mode == 2 ? "following the game's arrow as its children"
+                        : "NOT placed (neither the hand nor the game's arrow could be read)",
+            !arrowOnHand ? "not in the right hand" : frameOk ? "read" : "NOT readable",
+            multihold::ChildFrameName(cfg.frame));
+    }
+    if (cfg.debug && now - debugTick >= 1000) {
+        debugTick = now;
+        Log("multi-hold debug: the game arrow %s at (%.1f, %.1f, %.1f) model, along (%.2f, %.2f, %.2f) side "
+            "(%.2f, %.2f, %.2f) third (%.2f, %.2f, %.2f); its axis in joint 637 (%.2f, %.2f, %.2f); nocked %d, "
+            "blend %.2f",
+            frameOk ? "read" : "NOT read", frame.at[0], frame.at[1], frame.at[2], frame.along[0], frame.along[1],
+            frame.along[2], frame.side[0], frame.side[1], frame.side[2], frame.third[0], frame.third[1],
+            frame.third[2], axis[0], axis[1], axis[2], nocked ? 1 : 0, t);
+        for (int i = 0; i < posesMade; ++i) {
+            const float d[3] = {poses[i].at[0] - frame.at[0], poses[i].at[1] - frame.at[1],
+                                poses[i].at[2] - frame.at[2]};
+            Log("multi-hold debug: extra %d (step %d) at (%.1f, %.1f, %.1f) model, in the arrow's frame (%.2f "
+                "along, %.2f side, %.2f third); its nock way (%.2f, %.2f, %.2f)",
+                i + 1, multihold::ChildStep(i, held), poses[i].at[0], poses[i].at[1], poses[i].at[2],
+                multihold::Dot(d, frame.along), multihold::Dot(d, frame.side), multihold::Dot(d, frame.third),
+                poses[i].z[0], poses[i].z[1], poses[i].z[2]);
+        }
+    }
 }
 
 // vr_bow.txt's 7th number 3: the bow's own skeleton posed by the hand (arrownock::BowBend), so
@@ -24128,8 +24344,10 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
         if (m.asked != 0 && nockNow - m.asked <= 1500 && m.count >= 2) {
             std::memcpy(m.velocity, mine, sizeof(m.velocity));
             const float up[3] = {0.0f, 0.0f, 1.0f};
-            float turned[3];
-            if (multihold::FanDir(mine, up, multihold::FanOffset(multihold::CenterIndex(m.count), m.count, m.fanDeg),
+            float turned[3], planeSide[3], planeThird[3];
+            // arrow_launch_plane drawn: the game's own stays on the aim (step 0 of the drawn fan).
+            if (!ArrowLaunchPlane(planeSide, planeThird) &&
+                multihold::FanDir(mine, up, multihold::FanOffset(multihold::CenterIndex(m.count), m.count, m.fanDeg),
                                   turned)) {
                 std::memcpy(mine, turned, sizeof(turned));
             }
@@ -24742,6 +24960,25 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
                                     &rendered.meshes.item[rendered.meshes.count],
                                     gameLight, lightCamera, sunUsed)) {
                 ++rendered.meshes.count;
+            }
+        }
+        // multi_hold.txt: the extra arrows following the game's own (PublishArrowChildren).
+        {
+            gadgetmesh::Placed children[kMostArrowChildMeshes];
+            int childCount = 0;
+            {
+                std::lock_guard lock(g_arrowChildMutex);
+                if (g_arrowChildTick != 0 && PoseFresh(g_arrowChildTick, now)) {
+                    childCount = g_arrowChildCount;
+                    for (int i = 0; i < childCount; ++i) children[i] = g_arrowChildPlaced[i];
+                }
+            }
+            for (int i = 0; i < childCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
+                if (gadgetmesh::Project(children[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                        &rendered.meshes.item[rendered.meshes.count], gameLight, lightCamera,
+                                        sunUsed)) {
+                    ++rendered.meshes.count;
+                }
             }
         }
         // gear.txt's pickups and the gear in the hands (GearGame.h), after them.
@@ -29518,6 +29755,28 @@ void ControlThread() {
                     Log("multi-hold: multi_hold.txt %s: one kunai or arrow a grip, as before",
                         exists ? "says off" : "not there");
                 }
+            }
+            // The extra arrows as the game arrow's children (a prototype tuned live).
+            const multihold::ArrowChildren children = multihold::ParseChildren(text.c_str());
+            multihold::ArrowChildren childrenWas;
+            {
+                std::lock_guard lock(g_multiHoldMutex);
+                childrenWas = g_arrowChildren;
+                g_arrowChildren = children;
+            }
+            static bool childrenSaid = false;
+            if (!childrenSaid || children != childrenWas) {
+                childrenSaid = true;
+                Log("multi-hold: arrow children: arrow_child_frame %s, arrow_child_spread %.2f cm, "
+                    "arrow_child_angle %.2f deg, arrow_child_shift %.2f cm, arrow_nock_blend %.0f ms, "
+                    "arrow_launch_plane %s, arrow_child_debug %d; offsets 1 %s (%.2f, %.2f, %.2f), 2 %s (%.2f, "
+                    "%.2f, %.2f), 3 %s (%.2f, %.2f, %.2f)",
+                    multihold::ChildFrameName(children.frame), children.spread, children.angleDeg, children.shift,
+                    children.blendMs, children.launchDrawn ? "drawn" : "level", children.debug ? 1 : 0,
+                    children.custom[0] ? "given" : "default", children.offset[0][0], children.offset[0][1],
+                    children.offset[0][2], children.custom[1] ? "given" : "default", children.offset[1][0],
+                    children.offset[1][1], children.offset[1][2], children.custom[2] ? "given" : "default",
+                    children.offset[2][0], children.offset[2][1], children.offset[2][2]);
             }
         }
         // gadget_probe.txt: logs only. Jin's quick-fire tool and saved choice when they
