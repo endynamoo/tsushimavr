@@ -646,6 +646,20 @@ void TestBodyHold() {
     Check("body: soft at the edge", fgbody::Body(k, fgbody::kNearCm * 1.125f, 0.0f, false) > 0.05f &&
                                         fgbody::Body(k, fgbody::kNearCm * 1.125f, 0.0f, false) < 0.95f);
     Check("body: in the saddle the horse's neck at 2.5 m is it", fgbody::Body(kr, 250.0f, 420.0f, true) > 0.999f);
+    // far_hold= (fix/fg-distant-shadows): far in both images is the newer one's; not with the word off.
+    Check("far_hold: on by default", gamefg::Parse(true, "").farHold && !gamefg::Parse(true, "far_hold=0").farHold);
+    Check("far: off without the word", fgbody::Far(k, 1.0e5f, 1.0e5f, true) == 0.0f && k.v[51] == 0.0f);
+    fgbody::Constants kf;
+    Check("far: built with it", fgbody::Build(a, b, tanH, tanV, 1.0f, false, true, 500.0f, true, gate, &kf, true, true) &&
+                                    kf.v[51] == fgbody::kFarCm);
+    Check("far: far in both", fgbody::Far(kf, 20000.0f, 30000.0f, true) > 0.999f);
+    Check("far: near in one is left", fgbody::Far(kf, 20000.0f, 900.0f, true) < 1e-3f &&
+                                         fgbody::Far(kf, 900.0f, 20000.0f, true) < 1e-3f);
+    Check("far: the newer alone without the earlier depth", fgbody::Far(kf, 20000.0f, 0.0f, false) > 0.999f);
+    fgbody::Constants kn;
+    Check("far only: nothing near", fgbody::Build(a, b, tanH, tanV, 1.0f, false, true, 500.0f, true, gate, &kn, false, true) &&
+                                        fgbody::Body(kn, 60.0f, 0.0f, false) < 1e-3f);
+    Check("neither builds none", !fgbody::Build(a, b, tanH, tanV, 1.0f, false, true, 500.0f, true, gate, &kn, false, false));
 }
 
 // overlay_hold= (render/FgOverlayHold.h): the mod's overlays over a made frame.

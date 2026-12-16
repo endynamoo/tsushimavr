@@ -91,7 +91,13 @@ void TestWalk() {
     Check("walk: no record", Walk(base, kMade, 0, read).step == Step::NoRecord &&
                                  Walk(base, kMade, record + 3, read).step == Step::NoRecord);
     m.Put32(record + kIndex, static_cast<uint32_t>(-1));
-    Check("walk: a negative index", Walk(base, kMade, record, read).step == Step::NoIndex);
+    Check("walk: a negative index without its own entry", Walk(base, kMade, record, read).step == Step::NoEntry);
+    m.Put64(record + kDirect, 0x24000000ull);  // +0x50183F: the record's own entry
+    m.Put64(0x24000000ull + 8, 0x31000000ull);
+    f = Walk(base, kMade, record, read);
+    Check("walk: a negative index takes the record's own entry", f.step == Step::Ok && f.resource == 0x31000000ull &&
+                                                                    f.format == 61);
+    Check("walk: no index read", Walk(base, kMade, record + 0x1000, read).step == Step::NoIndex);
     m.Put32(record + kIndex, 5);
     m.Put32(base + kSubFlag, 1);
     m.Put32(record + kSub, 9);
@@ -147,7 +153,7 @@ void TestStats() {
 
 void TestPlacesMade() {
     Check("places: the hook right after the call", kSite == kUavCall + 5 && kUavCall - kCopy == 0x28);
-    Check("places: patterns parse", PatternSize(kCopyPattern) == 53 && PatternSize(kLookupPattern) == 47);
+    Check("places: patterns parse", PatternSize(kCopyPattern) == 53 && PatternSize(kLookupPattern) == 52);
 }
 
 void TestGame(const std::string& path) {
