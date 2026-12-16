@@ -1,4 +1,4 @@
-// Offline checks for "Make your samurai" (src/game/SamuraiCreator.h): the hero meshes' parts,
+// Offline checks for the samurai creator, its page "Samurai" (src/game/SamuraiCreator.h): the hero meshes' parts,
 // the rows and their options, creator.txt, the plan of groups, the class sounds' Wwise ids, the
 // page, the save per slot, the preview's view out of the body (its 3/4 orbit, the walk round, the
 // VR menu's near stop), and the VR body with every look (the head hide's parts, the rig).

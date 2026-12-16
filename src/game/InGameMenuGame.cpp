@@ -243,10 +243,10 @@ void Setup(const std::wstring& dir) {
     g_settingsRead = GetTickCount64();
     // The read-only Equipment page only as a place holder: the VR inventory's own page, when it
     // was added first, stays (it was replaced by this one before 2026-12-15).
-    if (HasLocked("Equipment")) {
+    if (HasLocked(kPageEquipment)) {
         Log("vr menu (in game): the Equipment page is the VR inventory's (kept; the read-only one not put over it)");
     } else {
-        AddLocked("Equipment", EquipmentContent, nullptr);
+        AddLocked(kPageEquipment, EquipmentContent, nullptr);
     }
     Log("vr menu (in game): menu_button.txt %s: the menu button %s; pause %s; game menu screen %s",
         there ? "read" : "not there", g_settings.mode == ButtonMode::Game ? "is the game's START (game)"
@@ -259,27 +259,34 @@ Settings Current() {
     return g_settings;
 }
 
-void AddPage(const std::string& name, PageFn content, RowFn row, uint64_t refreshMs, int at) {
-    if (name.empty() || !content) return;
+void AddPage(const std::string& asked, PageFn content, RowFn row, uint64_t refreshMs, int at) {
+    if (asked.empty() || !content) return;
+    const std::string name = PageNameNow(asked);  // an old name (before the one-word rule): the new
     std::lock_guard lock(g_mutex);
     AddLocked(name, content, row, refreshMs, at);
     int place = 0;
     for (size_t i = 0; i < g_pages.size(); ++i) {
         if (g_pages[i].name == name) place = static_cast<int>(i);
     }
-    Log("vr menu (in game): page \"%s\" added%s, place %d of the first page's column", name.c_str(),
-        refreshMs ? " (its numbers asked again while shown)" : "", place + 1);
+    Log("vr menu (in game): page \"%s\" added%s, place %d of the first page's column%s%s%s", name.c_str(),
+        refreshMs ? " (its numbers asked again while shown)" : "", place + 1, name != asked ? " (asked as \"" : "",
+        name != asked ? asked.c_str() : "", name != asked ? "\", its old name)" : "");
+    if (!OneWord(name)) {
+        Log("vr menu (in game): page \"%s\" BREAKS the one-word rule (InGameMenu.h OneWord): its button shows it "
+            "anyway; give it one word",
+            name.c_str());
+    }
 }
 
 bool HasPage(const std::string& name) {
     std::lock_guard lock(g_mutex);
-    return HasLocked(name);
+    return HasLocked(PageNameNow(name));
 }
 
 void OpenPage(const std::string& name, const char* why) {
     if (name.empty()) return;
     std::lock_guard lock(g_mutex);
-    g_ask.Ask(name, GetTickCount64());
+    g_ask.Ask(PageNameNow(name), GetTickCount64());
     g_askWhy = why && *why ? why : "?";
     Log("vr menu (in game): page \"%s\" asked for (%s)%s", name.c_str(), g_askWhy.c_str(),
         g_open ? "" : ": the panel opens on it once no game menu screen is up");
@@ -296,8 +303,9 @@ void Close(const char* why) {
 
 bool Shown() { return g_shown.load(std::memory_order_relaxed); }
 
-void KeepPlayView(const std::string& name, float timeScale) {
-    if (name.empty()) return;
+void KeepPlayView(const std::string& asked, float timeScale) {
+    if (asked.empty()) return;
+    const std::string name = PageNameNow(asked);  // an old name (before the one-word rule): the new
     std::lock_guard lock(g_mutex);
     for (Keep& k : g_keeps) {
         if (k.name != name) continue;
@@ -328,7 +336,7 @@ bool PageShown(const std::string& name) {
     const uint64_t shown = g_shownPage.load(std::memory_order_relaxed);
     const uint64_t tick = g_shownPageTick.load(std::memory_order_relaxed);
     const uint64_t now = GetTickCount64();
-    return shown != 0 && now >= tick && now - tick <= kShownPageFreshMs && shown == NameKey(name);
+    return shown != 0 && now >= tick && now - tick <= kShownPageFreshMs && shown == NameKey(PageNameNow(name));
 }
 
 bool GameMenuScreen() { return g_menuScreen.load(std::memory_order_relaxed); }
@@ -530,7 +538,7 @@ XrOut XrUpdate(const XrIn& in) {
             Log("vr menu (in game): Quit game: %s", sent ? "WM_CLOSE sent to the game's window"
                                                         : "the game's window was NOT found");
             std::lock_guard lock(g_mutex);
-            if (!sent) g_machine.SetStatus("The game's window was not found: quit from the Game menu.");
+            if (!sent) g_machine.SetStatus("The game's window was not found: quit from the game's own menu (Game).");
             g_dirty = true;
             break;
         }

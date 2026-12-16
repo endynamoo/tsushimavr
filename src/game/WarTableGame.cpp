@@ -171,7 +171,7 @@ bool Row(const std::string& id, std::string* status) {
         }
         case war::RowAsk::What::MarkZone:
             spawnzones::AskMark();
-            Log("wartable: \"Mark a zone here\" (zones.txt)");
+            Log("wartable: \"Mark\" (a zone here, zones.txt)");
             if (status) *status = "A zone is marked here (zones.txt).";
             return true;
         case war::RowAsk::What::FortLevel:
@@ -184,7 +184,7 @@ bool Row(const std::string& id, std::string* status) {
             fortressreact::AskTest(won);
             Log("wartable: \"%s\" asked (fortress_react.txt dev): it runs when the menu closes; look for "
                 "\"fortress_react: TEST\"",
-                won ? "Test: nearest place won" : "Test: nearest place level +1");
+                won ? "Win (the nearest place won)" : "Fortify (the nearest place's level +1)");
             if (status) {
                 *status = won ? "Asked: the nearest place is won when the menu closes."
                               : "Asked: the nearest place's level goes up one when the menu closes.";
@@ -239,7 +239,7 @@ void ReadSwitch(const std::wstring& dir) {
     if (!sw.on && !g_pageAdded) return;
     if (!g_pageAdded) {
         g_pageAdded = true;
-        ingamemenu::AddPage("War table", Content, Row);
+        ingamemenu::AddPage(ingamemenu::kPageWar, Content, Row);  // "War" (one word a button)
     }
     if (!g_listening) {
         g_listening = true;

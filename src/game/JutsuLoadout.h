@@ -47,7 +47,7 @@
 namespace tsv::jutsu::loadout {
 
 inline constexpr const wchar_t* kSwitchFile = L"jutsu_loadout.txt";
-inline constexpr const char* kPage = "Jutsu";  // the Equipment page's link looks for this name
+inline constexpr const char* kPage = ingamemenu::kPageJutsu;  // the Equipment page's link looks for this name
 inline constexpr int kDefaultSlots = 6;
 inline constexpr int kMostSlots = kSpells;
 inline constexpr const char* kHeader = "tsushimavr-jutsu 1";
@@ -462,11 +462,12 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             r.ticked = slot >= 0;
             p.rows.push_back(r);
         }
-        if (p.lines.size() < static_cast<size_t>(ingamemenu::kMaxLines)) add("Pick one: its signs, Equip or Take off.");
+        if (p.lines.size() < static_cast<size_t>(ingamemenu::kMaxLines)) add("Pick one: its signs, Equip or Unequip.");
         return p;
     }
 
-    // One jutsu: its name, what it does, its cost and signs, and Equip or Take off.
+    // One jutsu: its name, what it does, its cost and signs, and Equip or Unequip (one word a button,
+    // InGameMenu.h OneWord: every slot full greys Equip, and a line says why).
     const Spell s = st.spell;
     const bool known = Known(l, s);
     const int slot = SlotOf(l, s);
@@ -494,6 +495,8 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
         char b[96];
         if (slot >= 0) {
             std::snprintf(b, sizeof(b), "Equipped, slot %d of %d.", slot + 1, slots);
+        } else if (in.settings.on && static_cast<int>(l.equipped.size()) >= slots) {
+            std::snprintf(b, sizeof(b), "Not equipped: every slot is full.");
         } else if (in.settings.on) {
             std::snprintf(b, sizeof(b), "Not equipped: its sign does nothing.");
         } else {
@@ -505,10 +508,10 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
         PageRow r;
         if (slot >= 0) {
             r.id = std::string("takeoff:") + info->id;
-            r.label = "Take off";
+            r.label = "Unequip";
         } else if (static_cast<int>(l.equipped.size()) >= slots) {
             r.id = std::string("equip:") + info->id;
-            r.label = "Slots full";
+            r.label = "Equip";  // greyed: every slot full (the line above says so)
             r.enabled = false;
         } else {
             r.id = std::string("equip:") + info->id;
@@ -518,7 +521,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
     }
     PageRow back;
     back.id = "list";
-    back.label = "All jutsu";
+    back.label = "Back";  // to the list of every jutsu
     p.rows.push_back(back);
     return p;
 }

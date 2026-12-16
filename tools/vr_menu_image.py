@@ -6,9 +6,10 @@ Reads src/launcher/ControlsTable.h (the launcher's Controls page: the same rows,
 tabs) and writes src/render/VrMenuImage.h: one coverage mask (0 to 255) per page, 1024 x 896,
 all pages one under the other, run-length coded. The headset's menu (render/VrMenuPanel.cpp,
 shaders/vr_menu.hlsl) draws it white on a dark panel and lights the chosen tab from
-kTabLeft/kTabRight. Pages: one per context of the table (On foot, Sword, Riding, Bow, gadgets,
-Menus), then "Settings (coming)"; under the pages, the first opening's strip (kBannerTop): the
-line on where the guide is any time and a "Don't show again" button, drawn over the panel the first time the
+kTabLeft/kTabRight. Pages: one per context of the table (Movement, Sword, Riding, Gear, Menus),
+then "Settings (coming)"; under the pages, the first opening's strip (kBannerTop): the
+line on where the guide is any time and an "Understood" button (don't show it again; one word a
+button, game/InGameMenu.h OneWord), drawn over the panel the first time the
 guide opens by itself (game/VrMenu.h FirstOpen). Each guide page: the name of a control in bold and how, dim,
 under it, in two columns, a thin heading per group; a dot marks "not tested in the headset
 yet", a ring "changing soon", "Off" an option that is off by default. Before each row's words,
@@ -58,6 +59,8 @@ WHITE, HOW, DIM, LINE = 255, 178, 140, 70
 # The first opening's strip (game/VrMenu.h kBannerRows): 96 rows under the pages, so its top
 # is a whole number of strips down (the shader finds it as page kBannerTop / kBannerHeight).
 BANNER = 96
+# The strip's button: the guide never opens by itself again (one word a button).
+DONT_SHOW = 'Understood'
 BANNER_LINES = ['This guide opens by itself once.', "The launcher's Controls page has it any time."]
 DONT_LEFT, DONT_RIGHT, DONT_TOP, DONT_BOTTOM = 704, 984, 22, 74
 
@@ -318,8 +321,8 @@ def banner_strip(draw):
             sys.exit('the strip\'s line runs off its bottom')
     draw.rounded_rectangle((DONT_LEFT, DONT_TOP, DONT_RIGHT, DONT_BOTTOM), radius=10,
                            outline=LINE + 40, width=2)
-    button = fit(draw, "Don't show again", SEMI, 26, DONT_RIGHT - DONT_LEFT - 24)
-    draw.text(((DONT_LEFT + DONT_RIGHT) / 2, (DONT_TOP + DONT_BOTTOM) / 2), "Don't show again",
+    button = fit(draw, DONT_SHOW, SEMI, 26, DONT_RIGHT - DONT_LEFT - 24)
+    draw.text(((DONT_LEFT + DONT_RIGHT) / 2, (DONT_TOP + DONT_BOTTOM) / 2), DONT_SHOW,
               font=button, fill=WHITE, anchor='mm')
 
 

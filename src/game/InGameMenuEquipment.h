@@ -13,12 +13,13 @@
 //
 // Views (the side layout, InGameMenu.h PageContent::side: text left, rows right):
 //   Worn       the paper doll (katana, back, head, armour, belt, charms, tanto and bow) and the
-//              summed stats left; Inventory, Worn list, the game's views and the links right
+//              summed stats left; Inventory, Worn, Gadgets, Materials, Gear (the game's views) and
+//              the links (Jutsu, Loadout) right
 //   Inventory  five pieces a part, sorted (newest, slot, rarity), "NEW" marked; Sort, Next
-//   Item       one piece: its perk, what it does, what is worn there; Wear it / To the
-//              inventory, Drop it
+//   Item       one piece: its perk, what it does, what is worn there; Equip or Unequip, Drop
 //   Take off   the worn pieces, a row each
 //   Gadgets & ammo, Materials, The game's gear: lines only, Next for more
+// Every button is one word (InGameMenu.h OneWord).
 //
 // Player-facing text is gender-neutral ("your own katana"). Pure: in_game_menu_selftest.
 
@@ -358,10 +359,10 @@ inline PageContent Build(const State& st, const In& in) {
                             (fresh ? " (" + std::to_string(fresh) + " new)" : ""));
             detail::Row(&p, ViewId(View::TakeOff), "Worn (" + std::to_string(detail::Worn(inv)) + ")",
                         detail::Worn(inv) > 0);
-            detail::Row(&p, ViewId(View::Ammo), "Gadgets & ammo", g != nullptr);
+            detail::Row(&p, ViewId(View::Ammo), "Gadgets", g != nullptr);
             detail::Row(&p, ViewId(View::Materials), "Materials", g != nullptr);
-            detail::Row(&p, ViewId(View::Game), "The game's gear", g != nullptr);
-            detail::Row(&p, "link:" + in.jutsuPage, in.jutsuPage.empty() ? "Jutsu (soon)" : "Jutsu", !in.jutsuPage.empty());
+            detail::Row(&p, ViewId(View::Game), "Gear", g != nullptr);  // the game's own gear
+            detail::Row(&p, "link:" + in.jutsuPage, "Jutsu", !in.jutsuPage.empty());  // greyed: no page yet
             detail::Row(&p, "link:" + in.loadoutPage, "Loadout", !in.loadoutPage.empty());
             break;
         }
@@ -414,6 +415,7 @@ inline PageContent Build(const State& st, const In& in) {
             }
             if (worn) {
                 p.lines.push_back("Worn as your " + std::string(SlotTitle(slot)) + ".");
+                if (!room) p.lines.push_back("The satchel is full: drop a piece to unequip this.");
             } else if (to == gear::Slot::Count) {
                 p.lines.push_back("Not a piece you can wear.");
             } else {
@@ -428,11 +430,11 @@ inline PageContent Build(const State& st, const In& in) {
             if (p.lines.size() > static_cast<size_t>(kMaxLines)) p.lines.resize(kMaxLines);
             const std::string id = std::to_string(item.id);
             if (worn) {
-                detail::Row(&p, "stash:" + id, "To the inventory", acts && room);
+                detail::Row(&p, "stash:" + id, "Unequip", acts && room);  // into the inventory
             } else {
-                detail::Row(&p, "wear:" + id, "Wear it", acts && to != gear::Slot::Count && !refused);
+                detail::Row(&p, "wear:" + id, "Equip", acts && to != gear::Slot::Count && !refused);
             }
-            detail::Row(&p, "drop:" + id, "Drop it", acts);
+            detail::Row(&p, "drop:" + id, "Drop", acts);
             detail::Row(&p, worn ? ViewId(View::TakeOff) : ViewId(View::Inventory), "Back");
             break;
         }

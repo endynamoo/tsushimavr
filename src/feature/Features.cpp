@@ -278,7 +278,7 @@ void Build(Registry& r) {
     r.Add(&attacklunge::TableRow());
     // Jin's appearance (Appearance.h, docs/JIN-APPEARANCE.md): appearance.txt's read-only probe.
     r.Add(&appearance::TableRow());
-    // "Make your samurai" (creator.txt, SamuraiCreator.h): its page in the in-game VR menu, the
+    // The samurai creator, its page "Samurai" (creator.txt, SamuraiCreator.h): its page in the in-game VR menu, the
     // look's groups on the hero each image, the class sounds; the preview is asked by the camera.
     r.Add(&creator::TableRow());
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's

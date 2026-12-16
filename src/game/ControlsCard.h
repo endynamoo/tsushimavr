@@ -3,14 +3,14 @@
 // The first-run controls card (2026-12-14, PSVR2-TESTER-ISSUES-2026-12-12.md item 4: "I have no
 // idea how to do anything", 13:55; the clap and the guide found by accident at 32:31). A short
 // card in the headset, on the in-game VR menu's Settings page (its own page would be an eighth:
-// InGameMenu.h kMaxPages): where the menu is, the Training yard, the controls guide, recenter,
+// InGameMenu.h kMaxPages): where the menu is, Training (the yard), the controls guide, recenter,
 // crouch and the D-pad. EXPERIMENTAL, as the PSVR2 work it came with (docs/PSVR2.md).
 //
 // Once: on a game start whose tsushimavr_state.txt has no controls_card_seen=1, after kWaitS of
 // continuous play (Jin's eyes, no cutscene, standoff or skip ring) with the hands free, the
-// in-game menu opens on it, and controls_card_seen=1 is saved at once. Settings has a "First
-// steps card" row that shows it again. no_controls_card.txt stops the first opening (the row
-// stays).
+// in-game menu opens on it, and controls_card_seen=1 is saved at once. Settings has a "Tips"
+// row that shows it again. no_controls_card.txt stops the first opening (the row stays). Its
+// rows are one word each (InGameMenu.h OneWord): Tips on Settings, Done on the card.
 //
 // Pure: the lines and the timer. xr/HeadTracking.cpp shows it (tests/psvr2_selftest.cpp).
 
@@ -24,8 +24,8 @@ inline constexpr const char* kSeenKey = "controls_card_seen";
 inline constexpr const wchar_t* kSwitchFile = L"no_controls_card.txt";
 inline constexpr float kWaitS = 20.0f;
 inline constexpr const char* kTitle = "First steps";
-inline constexpr const char* kRowShow = "First steps card";
-inline constexpr const char* kRowDone = "Got it";
+inline constexpr const char* kRowShow = "Tips";  // Settings' row: the card again
+inline constexpr const char* kRowDone = "Done";  // the card's row: back to Settings
 // The panel's lines: 10 at most (InGameMenu.h kMaxLines), about 73 letters across.
 inline constexpr size_t kMaxLetters = 72;
 
@@ -33,8 +33,8 @@ inline constexpr size_t kMaxLetters = 72;
 inline std::vector<std::string> Lines(bool sense) {
     std::vector<std::string> lines = {
         "Menu: the left menu button, or a quick clap of both grips and triggers.",
-        "New to fighting? Menu > Training yard: dummies and a lesson per move.",
-        "Every control: Menu > Settings > Controls guide.",
+        "New to fighting? Menu > Training: dummies and a lesson per move.",
+        "Every control: Menu > Settings > Controls.",
         "Recenter: hold the right stick in for a second (it buzzes).",
         "Crouch: crouch for real, or tap the right stick in.",
         "D-pad: hold the right stick in, then push the left stick that way.",
@@ -46,7 +46,7 @@ inline std::vector<std::string> Lines(bool sense) {
     } else {
         lines.push_back("Horse: hand at your mouth, thumb on its rest (or on the stick).");
     }
-    lines.push_back("Settings > First steps card shows this again.");
+    lines.push_back("Settings > Tips shows this again.");
     return lines;
 }
 

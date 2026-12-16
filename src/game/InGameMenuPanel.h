@@ -89,11 +89,11 @@ inline std::string FitText(const std::string& text, int scale, int width) {
 inline std::string Label(const Button& b, const Machine& m) {
     switch (b.item) {
         case Item::Resume: return "Resume";
-        case Item::GameMenu: return "Game menu";
+        case Item::GameMenu: return "Game";
         case Item::Map: return "Map";
-        case Item::Quit: return "Quit game";
+        case Item::Quit: return "Quit";
         case Item::Back: return "Back";
-        case Item::Yes: return "Yes, quit";
+        case Item::Yes: return "Yes";
         case Item::No: return "No";
         case Item::OpenPage:
             return b.index >= 0 && b.index < static_cast<int>(m.pages().size()) ? m.pages()[static_cast<size_t>(b.index)]
@@ -159,7 +159,7 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
         c->Text(x, b.y0 + (b.y1 - b.y0 - h) / 2, FitText(label, scale, b.x1 - 10 - x), text, scale, b.x1 - 10);
     }
     if (page == Page::Main) {
-        c->Text(40, 372, "Game menu: the game's own pause menu (skills, map,", c->Pack(vm::kDim), 2, 600);
+        c->Text(40, 372, "Game: the game's own pause menu (skills, map,", c->Pack(vm::kDim), 2, 600);
         c->Text(40, 398, "options); the menu button closes it again.", c->Pack(vm::kDim), 2, 600);
         c->Text(40, 572, "Menu button or B: back to the game", c->Pack(vm::kDim), 2, 600);
     }

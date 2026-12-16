@@ -1,11 +1,16 @@
 // Offline checks for the in-game VR menu on the menu button (docs/VR-MAIN-MENU.md section 4.6):
 // menu_button.txt, where each press of the button goes, the let-go after closing, the game menu
 // watch (bout 251), the pages and the state machine (game/InGameMenu.h), the Equipment page
-// (InGameMenuEquipment.h: the VR inventory's views) and the picture (InGameMenuPanel.h).
+// (InGameMenuEquipment.h: the VR inventory's views), the picture (InGameMenuPanel.h), and the
+// one-word rule (every page name and button of the mod's menus, and every literal label in src/).
 //
-//   build/bin/in_game_menu_selftest.exe
+//   build/bin/in_game_menu_selftest.exe [repo root]
 
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -241,7 +246,7 @@ void TestMachine() {
         ig::PageContent c;
         c.title = "Settings";
         c.lines = {"line"};
-        c.rows.push_back({"guide", "Controls guide", true, false, false});
+        c.rows.push_back({"guide", ig::kSettingsControls, true, false, false});
         c.rows.push_back({"off", "Greyed", false, false, false});
         m.SetContent(c);
         Check("its rows and Back", m.Buttons().size() == 3);
@@ -310,7 +315,7 @@ void TestMachine() {
     // The map page's case (9 lines, kMapY1 at 356): four rows (the dev test rows, Tales, Loadouts).
     {
         ig::Machine m;
-        m.Open({"War table"});
+        m.Open({ig::kPageWar});
         LaserClick(m, ig::Item::OpenPage);
         ig::PageContent c;
         c.lines.assign(9, "line");
@@ -553,7 +558,7 @@ void TestInventoryPage() {
     Check("inv top: the five groups with counts",
           RowNamed(p, "group:worn") && RowNamed(p, "group:worn")->label == "Worn (2)" &&
               RowNamed(p, "group:weapons")->label == "Weapons (2)" &&
-              RowNamed(p, "group:gadgets")->label == "Gadgets & ammo (2)" &&
+              RowNamed(p, "group:gadgets")->label == "Gadgets (2)" &&
               RowNamed(p, "group:satchel")->label == "Satchel (3)" && RowNamed(p, "group:materials")->label == "Materials (3)");
     Check("inv top: sort and the Equipment link", RowNamed(p, "sort") && RowNamed(p, "link:Equipment"));
     Fits(p, "inv top: fits");
@@ -674,7 +679,7 @@ void TestInventoryPage() {
     Check("inv bare: empty groups greyed", RowNamed(p, "group:satchel") && !RowNamed(p, "group:satchel")->enabled);
     // The first page: the Inventory page first, all seven fit.
     ig::Machine m;
-    m.Open({"Inventory", "War table", "Equipment", "Make your samurai", "Settings", "Jutsu", "Training yard"});
+    m.Open(std::vector<std::string>(std::begin(ig::kPageNames), std::end(ig::kPageNames)));
     Check("inv menu: seven pages fit", m.pages().size() == 7 && m.pages()[0] == "Inventory");
 }
 
@@ -739,7 +744,7 @@ void TestEquipment() {
     in.gearOn = true;
     in.game = &snap;
     in.mode = gi::Mode::On;
-    in.loadoutPage = "War table";
+    in.loadoutPage = ig::kPageWar;
     eq::State st;
     p = eq::Build(st, in);
     Check("worn: the side layout", p.side && p.title == "Equipment");
@@ -757,7 +762,10 @@ void TestEquipment() {
     Check("worn: gadgets, materials, the game's gear", RowNamed(p, "view:gadgets & ammo") && RowNamed(p, "view:materials") &&
                                                          RowNamed(p, "view:the game's gear"));
     Check("worn: no jutsu page yet: greyed", RowNamed(p, "link:") && !RowNamed(p, "link:")->enabled);
-    Check("worn: the loadout link", RowNamed(p, "link:War table") && RowNamed(p, "link:War table")->enabled);
+    Check("worn: the loadout link", RowNamed(p, "link:War") && RowNamed(p, "link:War")->enabled);
+    Check("worn: no jutsu page yet: the word greyed, no (soon)", RowNamed(p, "link:")->label == "Jutsu");
+    Check("worn: the game's gear and gadgets, one word", RowNamed(p, "view:the game's gear")->label == "Gear" &&
+                                                          RowNamed(p, "view:gadgets & ammo")->label == "Gadgets");
     Fits(p, "worn: fits");
     NoJin(p, "worn: gender-neutral");
     in.jutsuPage = "Jutsu";
@@ -841,7 +849,7 @@ void TestEquipment() {
 void TestPagesAndAsks() {
     // Seven pages: none overlaps another or Quit.
     ig::Machine m;
-    m.Open({"Equipment", "War table", "Settings", "Jutsu", "Creator", "f", "g", "h"});
+    m.Open({"Equipment", "War", "Settings", "Jutsu", "Creator", "f", "g", "h"});
     Check("seven pages", m.pages().size() == 7);
     const auto b = m.Buttons();
     bool overlap = false;
@@ -916,9 +924,256 @@ void TestDraw() {
     ig::Draw(&c, m, hands, false);
 }
 
+// --- One word per button (the owner, 2026-12-16; InGameMenu.h OneWord) ------------------------
+// Every page name and button the mod's menus offer is one word: the word check, the page names,
+// the in-game menu's and the VR main menu's own buttons, the Equipment and Inventory pages' rows
+// in every view, the old names' fallbacks, and every literal page name and row label in src/.
+
+// The rows that name the player's own things (a piece of gear): their names, not buttons.
+bool OwnThing(const ig::PageRow& r) { return r.id.rfind("open:", 0) == 0; }
+
+void OneWordRows(const char* where, const ig::PageContent& p) {
+    for (const ig::PageRow& r : p.rows) {
+        if (OwnThing(r) || ig::OneWord(r.label)) continue;
+        std::printf("  %s: row \"%s\" (%s) is not one word\n", where, r.label.c_str(), r.id.c_str());
+        Check("one word: a page's row", false);
+    }
+}
+
+// Every literal page name and row label in the source (src/game, src/xr): a page or button added
+// later follows the rule too. Line by line, after a cheap look for the call.
+void OneWordInSource(const std::string& root) {
+    namespace fs = std::filesystem;
+    struct Pattern {
+        const char* hint;
+        std::regex re;
+        bool page;  // a page's name: an old one (before the rule) is the new one (PageNameNow)
+    };
+    const Pattern patterns[] = {
+        {"AddPage(", std::regex(R"re(AddPage\(\s*"([^"]*)")re"), true},
+        {"OpenPage(", std::regex(R"re(OpenPage\(\s*"([^"]*)")re"), true},
+        {"kPage", std::regex(R"re(\bkPage\w*\s*=\s*"([^"]*)")re"), true},
+        {"rows.push_back({", std::regex(R"re(rows\.push_back\(\{\s*[^,{}]+,\s*"([^"]*)")re"), false},
+        {"Row(&p,", std::regex(R"re(Row\(&p,\s*[^,]+,\s*"([^"]*)")re"), false},
+        {".label", std::regex(R"re(\.label\s*=\s*"([^"]*)")re"), false},
+    };
+    int files = 0, found = 0;
+    for (const char* sub : {"src/game", "src/xr"}) {
+        const fs::path dir = fs::path(root) / sub;
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) {
+            std::printf("  the source is not at %s (pass the repo's root as the first argument)\n", dir.string().c_str());
+            Check("one word: the source found", false);
+            return;
+        }
+        for (const auto& entry : fs::directory_iterator(dir, ec)) {
+            const std::string ext = entry.path().extension().string();
+            if (ext != ".h" && ext != ".cpp") continue;
+            std::ifstream file(entry.path());
+            ++files;
+            std::string line;
+            int at = 0;
+            while (std::getline(file, line)) {
+                ++at;
+                for (const Pattern& p : patterns) {
+                    if (line.find(p.hint) == std::string::npos) continue;
+                    std::smatch m;
+                    if (!std::regex_search(line, m, p.re)) continue;
+                    ++found;
+                    const std::string label = p.page ? ig::PageNameNow(m[1].str()) : m[1].str();
+                    if (ig::OneWord(label)) continue;
+                    std::printf("  %s:%d: \"%s\" is not one word\n", entry.path().filename().string().c_str(), at,
+                                m[1].str().c_str());
+                    Check("one word: a label in the source", false);
+                }
+            }
+        }
+    }
+    Check("one word: the source read", files > 100 && found >= 20);
+    std::printf("  one word: %d literal page names and labels in %d files\n", found, files);
+}
+
+void TestOneWord(const std::string& root) {
+    // The word: a value after it is not a word.
+    Check("word: one", ig::OneWord("Samurai") && ig::ButtonWord("Samurai") == "Samurai");
+    Check("word: a setting's value", ig::OneWord("Hair: 3") && ig::OneWord("Sort: newest") && ig::OneWord("Next: 3 Parry"));
+    Check("word: counts", ig::OneWord("Worn (3)") && ig::OneWord("Next (1 of 2)") && ig::OneWord("Tales (2 open)") &&
+                              ig::OneWord("Inspect 2") && ig::OneWord("Inspect 2 (new)") && ig::OneWord("Inventory 3/24 (2 new)"));
+    Check("word: two words", !ig::OneWord("Make your samurai") && !ig::OneWord("War table") &&
+                                 !ig::OneWord("Training yard") && !ig::OneWord("Quit game"));
+    Check("word: words in brackets are words", !ig::OneWord("Jutsu (soon)") && !ig::OneWord("Unequip (satchel full)") &&
+                                                   !ig::OneWord("Training yard (needs a save)"));
+    Check("word: two before the colon", !ig::OneWord("Next lesson: 3 Parry") && !ig::OneWord("Debug panel: show or hide"));
+    Check("word: nothing is no word", !ig::OneWord("") && !ig::OneWord("  ") && !ig::OneWord(": 3"));
+    Check("word: spaces round it", ig::ButtonWord("  Back ") == "Back");
+
+    // The pages' names, and the old names' fallbacks.
+    for (const char* name : ig::kPageNames) {
+        if (!ig::OneWord(name)) std::printf("  page \"%s\" is not one word\n", name);
+        Check("one word: a page's name", ig::OneWord(name));
+    }
+    Check("pages: seven, as the first page holds", std::size(ig::kPageNames) == static_cast<size_t>(ig::kMaxPages));
+    Check("pages: the samurai creator is Samurai", std::string(ig::kPageSamurai) == "Samurai");
+    Check("pages: the inventory's own name", std::string(ig::invpage::kPageName) == ig::kPageInventory);
+    for (const ig::OldPageName& o : ig::kOldPageNames) {
+        Check("old names: two words then", !ig::OneWord(o.old));
+        Check("old names: one now", ig::OneWord(o.now) && ig::PageNameNow(o.old) == o.now);
+    }
+    Check("old names: War table is War", ig::PageNameNow("War table") == "War");
+    Check("old names: Make your samurai is Samurai", ig::PageNameNow("Make your samurai") == "Samurai");
+    Check("old names: Training yard is Training", ig::PageNameNow("Training yard") == "Training");
+    Check("old names: a name now stays", ig::PageNameNow("Equipment") == "Equipment" && ig::PageNameNow("x y") == "x y");
+    Check("one word: the Settings page's rows", ig::OneWord(ig::kSettingsControls) && ig::OneWord(ig::kSettingsDebug));
+
+    // The in-game menu's own buttons: the first page, the quit's confirm, an added page's Back.
+    {
+        ig::Machine m;
+        m.Open(std::vector<std::string>(std::begin(ig::kPageNames), std::end(ig::kPageNames)));
+        const auto first = m.Buttons();
+        for (const ig::Button& b : first) {
+            const std::string label = ig::Label(b, m);
+            if (!ig::OneWord(label)) std::printf("  first page: \"%s\" is not one word\n", label.c_str());
+            Check("one word: the first page", ig::OneWord(label));
+        }
+        Check("first page: Game, Quit", ig::Label(first[static_cast<size_t>(FindButton(m, ig::Item::GameMenu))], m) == "Game" &&
+                                            ig::Label(first[static_cast<size_t>(FindButton(m, ig::Item::Quit))], m) == "Quit");
+        Check("first page: Samurai in the column", ig::Label(first[static_cast<size_t>(FindButton(m, ig::Item::OpenPage, 3))], m) ==
+                                                       "Samurai");
+        LaserClick(m, ig::Item::Quit);
+        for (const ig::Button& b : m.Buttons()) Check("one word: the quit's confirm", ig::OneWord(ig::Label(b, m)));
+        Check("quit: Yes", ig::Label(m.Buttons()[static_cast<size_t>(FindButton(m, ig::Item::Yes))], m) == "Yes");
+        LaserClick(m, ig::Item::No);
+        LaserClick(m, ig::Item::OpenPage, 0);
+        Check("one word: Back", ig::Label(m.Buttons()[static_cast<size_t>(FindButton(m, ig::Item::Back))], m) == "Back");
+    }
+
+    // The VR main menu's buttons (VrMainMenuPanel.h Label), lit and greyed. Its saves are the
+    // player's own (their names), its Auto load box a setting.
+    {
+        namespace vm = tsv::vrmainmenu;
+        vm::Machine m;
+        for (const vm::Page page : {vm::Page::Main, vm::Page::Load, vm::Page::ConfirmNew}) {
+            for (const bool lit : {true, false}) {
+                vm::View v;
+                v.page = page;
+                v.hasSave = lit;
+                v.saves = 2;
+                v.startFresh = lit;
+                v.yard = lit;
+                for (const vm::Button& b : vm::Buttons(v)) {
+                    if (b.item == vm::Item::Save || b.item == vm::Item::AutoLoad) continue;
+                    const std::string label = vm::Label(b, m);
+                    if (!vm::Label(b, m).empty() && !ig::OneWord(label)) {
+                        std::printf("  VR main menu: \"%s\" is not one word\n", label.c_str());
+                    }
+                    Check("one word: the VR main menu", ig::OneWord(label));
+                }
+            }
+        }
+        vm::View v;
+        v.hasSave = false;
+        for (const vm::Button& b : vm::Buttons(v)) {
+            if (b.item == vm::Item::PracticeYard) Check("VR main menu: Training greyed, no (needs a save)", !b.enabled && vm::Label(b, m) == "Training");
+            if (b.item == vm::Item::NewGame) Check("VR main menu: New", vm::Label(b, m) == "New");
+            if (b.item == vm::Item::StartFresh) Check("VR main menu: Fresh", vm::Label(b, m) == "Fresh");
+        }
+    }
+
+    // The Equipment and Inventory pages' rows, every view (the pieces' own rows apart).
+    {
+        namespace eq = ig::equip;
+        namespace ip = ig::invpage;
+        namespace gr = tsv::gear;
+        namespace gi = tsv::gameinv;
+        gr::Inventory inv;
+        gr::Item helm;
+        helm.id = inv.NewId();
+        helm.kind = gr::Kind::Armour;
+        helm.gearKind = 3;
+        helm.name = "Helmet";
+        inv.equipped[static_cast<int>(gr::Slot::Head)] = helm;
+        while (inv.satchel.size() < static_cast<size_t>(gr::kSatchelSize)) {
+            gr::Item c;
+            c.id = inv.NewId();
+            c.kind = gr::Kind::Charm;
+            c.stat = gr::Stat::Defence;
+            c.value = 0.01f;
+            c.name = "Iron charm";
+            c.fresh = inv.satchel.size() < 2;
+            inv.satchel.push_back(c);
+        }
+        gi::Snapshot snap;
+        snap.read = true;
+        snap.countsRead = true;
+        for (int a = 0; a <= 18; ++a) {
+            snap.count[a] = a;
+            snap.most[a] = 20;
+        }
+        eq::In in;
+        in.inv = &inv;
+        in.gearOn = true;
+        in.game = &snap;
+        in.mode = gi::Mode::On;
+        for (const bool links : {false, true}) {
+            in.jutsuPage = links ? ig::kPageJutsu : "";
+            in.loadoutPage = links ? ig::kPageWar : "";
+            for (int v = 0; v <= static_cast<int>(eq::View::Game); ++v) {
+                eq::State st;
+                st.view = static_cast<eq::View>(v);
+                st.id = st.view == eq::View::Item ? helm.id : 0;
+                OneWordRows("Equipment", eq::Build(st, in));
+                st.id = inv.satchel[0].id;
+                if (st.view == eq::View::Item) OneWordRows("Equipment, a satchel piece", eq::Build(st, in));
+            }
+        }
+        // A worn piece with the satchel full: Unequip greyed, and a line says why.
+        eq::State worn;
+        worn.view = eq::View::Item;
+        worn.id = helm.id;
+        ig::PageContent p = eq::Build(worn, in);
+        Check("equipment: full: Unequip greyed", RowNamed(p, "stash:" + std::to_string(helm.id)) &&
+                                                     RowNamed(p, "stash:" + std::to_string(helm.id))->label == "Unequip" &&
+                                                     !RowNamed(p, "stash:" + std::to_string(helm.id))->enabled);
+        Check("equipment: full: said", Has(p, "The satchel is full"));
+        Check("equipment: Equip and Drop", RowNamed(p, "drop:" + std::to_string(helm.id))->label == "Drop");
+        ip::State is;
+        OneWordRows("Inventory, top", ip::Build(is, in));
+        for (int g = 0; g < ip::kGroups; ++g) {
+            ip::State gs;
+            ip::Navigate(&gs, ip::ParseRow(ip::GroupId(static_cast<ip::Group>(g))));
+            OneWordRows("Inventory, a group", ip::Build(gs, in));
+            ip::Navigate(&gs, ip::ParseRow("next"));
+            OneWordRows("Inventory, a group's next part", ip::Build(gs, in));
+        }
+        ip::State item;
+        item.view = ip::View::Item;
+        item.id = helm.id;
+        p = ip::Build(item, in);
+        OneWordRows("Inventory, a worn piece", p);
+        Check("inventory: full: Unequip greyed, said", RowNamed(p, "stash:" + std::to_string(helm.id)) &&
+                                                          RowNamed(p, "stash:" + std::to_string(helm.id))->label == "Unequip" &&
+                                                          !RowNamed(p, "stash:" + std::to_string(helm.id))->enabled &&
+                                                          Has(p, "The satchel is full"));
+        item.id = inv.satchel[0].id;
+        p = ip::Build(item, in);
+        OneWordRows("Inventory, a satchel piece", p);
+        Check("inventory: Equip, Drop", RowNamed(p, "wear:" + std::to_string(item.id))->label == "Equip" &&
+                                            RowNamed(p, "drop:" + std::to_string(item.id))->label == "Drop");
+        // The read-only page (inventory.txt off).
+        OneWordRows("Equipment, read only", ig::EquipmentPage(inv, true, ""));
+    }
+
+    OneWordInSource(root);
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+#ifdef TSUSHIMAVR_SOURCE_DIR
+    const std::string root = argc > 1 ? argv[1] : TSUSHIMAVR_SOURCE_DIR;
+#else
+    const std::string root = argc > 1 ? argv[1] : ".";
+#endif
     TestSwitch();
     TestRouting();
     TestLetGo();
@@ -928,6 +1183,7 @@ int main() {
     TestInventoryPage();
     TestPagesAndAsks();
     TestDraw();
+    TestOneWord(root);
     std::printf("in_game_menu_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

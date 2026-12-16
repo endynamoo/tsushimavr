@@ -4,14 +4,17 @@
 // panel, before the physical table in the hub. Two views on one page (InGameMenu.h AddPage):
 //   - the map: the counts, the upgrades, the class worn, the places under raid, lost and held,
 //     and a little top-down map of every known place coloured by its state (north up, east
-//     right, the player a white ring), its legend the last line; rows Loadouts, Mark a zone here
-//     (with fortress_react.txt `dev`: a "Test:" line and two test rows before them).
+//     right, the player a white ring), its legend the last line; rows Loadouts, Mark (a zone
+//     here) (with fortress_react.txt `dev`: a "Test:" line and two test rows, Fortify and Win,
+//     before them).
 //   - the loadouts: the four classes (locked ones greyed with what unlocks them, the worn one
-//     ticked; picking it again takes it off) and a row back to the map.
+//     ticked; picking it again takes it off) and Back (to the map).
 //   - the tales (quests.txt journal, QuestBook.h): the war phase, then the quests as rows (open
 //     ones first, nearest first, with distance and direction; ended ones greyed), the tracked one
-//     ticked (picking it tracks it), then Mark a zone here and a row back. With the journal on,
-//     the map view's two rows are Tales and Loadouts (Mark a zone here moves to the tales).
+//     ticked (picking it tracks it), then Mark and Back. With the journal on, the map view's two
+//     rows are Tales and Loadouts (Mark moves to the tales).
+// Its page is "War" (InGameMenu.h kPageWar): one word a button (OneWord), the tales' and the
+// loadouts' own names apart.
 // Pure: tested by war_table_selftest. Lines on the map view stay left of the map's box and
 // short (about 48 characters at the panel's scale 2).
 
@@ -193,14 +196,14 @@ inline im::PageContent MapPage(const TableIn& in) {
     // size; with the test rows there are four, laid out tight in two columns (InGameMenu.h
     // RowsLayout), so Tales and Loadouts stay in reach.
     if (in.fortDev) {
-        page.rows.push_back({"fort:level", "Test: nearest place level +1", true, false, false});
-        page.rows.push_back({"fort:won", "Test: nearest place won", true, false, false});
+        page.rows.push_back({"fort:level", "Fortify", true, false, false});  // the nearest place's level +1
+        page.rows.push_back({"fort:won", "Win", true, false, false});          // the nearest place won
     }
-    // quests.txt journal: the tales first (Mark a zone here is on the tales' view then).
+    // quests.txt journal: the tales first (Mark is on the tales' view then).
     if (in.journal.on) page.rows.push_back({"view:tales", TalesRowLabel(in.journal), true, false, false});
     page.rows.push_back({"view:loadouts", "Loadouts", true, false, false});
     // zones.txt (SpawnZones.h): a zone where the onryō stands, as Ctrl+F7.
-    if (!in.journal.on) page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
+    if (!in.journal.on) page.rows.push_back({"zone:mark", "Mark", true, false, false});  // a zone here
     page.dots = Dots(in.places, in.you);
     if (page.dots.empty()) page.dots.push_back({0.5f, 0.5f, 0, false});  // the empty box still drawn
     return page;
@@ -232,12 +235,12 @@ inline im::PageContent LoadoutPage(const TableIn& in) {
         if (label.size() > kMostRowChars) label.resize(kMostRowChars);
         page.rows.push_back({RowId(c), label, open, true, in.worn == c});
     }
-    page.rows.push_back({"view:map", "Back to the map", true, false, false});
+    page.rows.push_back({"view:map", "Back", true, false, false});  // to the map
     return page;
 }
 
 // The tales' view: quests as rows at most (with one line above them, five rows fit: the quests,
-// Mark a zone here and Back to the map).
+// Mark and Back).
 inline constexpr size_t kTaleRows = 3;
 
 inline std::string TaleRowId(const quests::Quest& q) {
@@ -262,8 +265,8 @@ inline im::PageContent TalesPage(const TableIn& in) {
         page.rows.push_back({TaleRowId(q), quests::JournalLabel(q, in.you.known, in.you.x, in.you.y, kMostRowChars),
                              open, true, open && quests::Book::Id(q) == j.tracked});
     }
-    page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
-    page.rows.push_back({"view:map", "Back to the map", true, false, false});
+    page.rows.push_back({"zone:mark", "Mark", true, false, false});  // a zone here
+    page.rows.push_back({"view:map", "Back", true, false, false});    // to the map
     return page;
 }
 

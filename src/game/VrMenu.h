@@ -27,11 +27,11 @@
 // no_vr_menu.txt turns it off (the launcher's "Motion controls guide in game").
 //
 // The first opening (docs/FIRST-RUN-PLAN.md step 2): on a game start whose
-// tsushimavr_state.txt has no guide_seen=1, the guide opens by itself on the On foot tab once
+// tsushimavr_state.txt has no guide_seen=1, the guide opens by itself on the Movement tab once
 // the prologue is behind the player (20 minutes of play in all, kept across starts: FirstOpen)
 // and after 5 s of continuous play in this start, with a strip over the panel: "This guide opens
-// by itself once. The launcher's Controls page has it any time." and a "Don't show again"
-// button. Closed without it, it opens again at the next game start; clicked, guide_seen=1 is
+// by itself once. The launcher's Controls page has it any time." and an "Understood" button
+// (don't show it again; one word a button, InGameMenu.h OneWord). Closed without it, it opens again at the next game start; clicked, guide_seen=1 is
 // saved and it never opens by itself again. A sign (hand_signs.txt's "guide" spell) can open it
 // on the player's ask (Input::openAsk).
 //
@@ -507,7 +507,7 @@ public:
                 out.event = Event::Opened;
             } else if (in.openGuide && allowed) {
                 Open(in);
-                tab_ = 0;  // On foot
+                tab_ = 0;  // Movement (on foot)
                 first_ = true;
                 out.event = Event::Opened;
             } else if (in.openAsk && allowed) {
@@ -560,7 +560,7 @@ public:
     const Clap& clap() const { return clap_; }
     // What each hand points at (nothing while closed).
     const Aim& aim(int hand) const { return aim_[hand & 1]; }
-    // The first opening (by itself): its strip is drawn over the panel, with Don't show again.
+    // The first opening (by itself): its strip is drawn over the panel, with Understood (don't show again).
     // It stays set while the panel fades out, until the next opening.
     bool first() const { return first_; }
     // The tabs' and Close's boxes (render/VrMenuImage.h); until set, nothing can be clicked.

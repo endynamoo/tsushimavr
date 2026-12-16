@@ -34,7 +34,7 @@ enum class Who : uint8_t {
     BladeWipe,     // the put-away after a fight: D-pad right (CameraProbe.cpp)
     Sneak,         // the crouch keeper: B (CameraProbe.cpp)
     CutsceneSkip,  // skip_candidate: START (CutsceneSkipGame.cpp)
-    InGameMenu,    // the in-game VR menu's Game menu and Map: START, BACK (InGameMenuGame.cpp)
+    InGameMenu,    // the in-game VR menu's Game and Map: START, BACK (InGameMenuGame.cpp)
     GameMenu,      // progression's screens: A (GameMenuGame.cpp)
     PromptStop,    // the prompt card's confirm: A (PromptStopGame.cpp)
     MainMenu,      // the title menu: A, B, START, D-pad (MainMenuGame.cpp)

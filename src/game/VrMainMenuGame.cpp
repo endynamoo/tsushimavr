@@ -238,7 +238,7 @@ void Setup(const std::wstring& dir) {
     g_yard.store(vr && yard, std::memory_order_relaxed);
     g_yardSwitch.store(yard, std::memory_order_relaxed);
     Log("training yard: main_menu.txt %s: the training yard %s", menuThere ? "read" : "not there",
-        yard ? "ON (the in-game menu's Training yard page)" : "OFF (`yard off`)");
+        yard ? "ON (the in-game menu's Training page)" : "OFF (`yard off`)");
     bool stateThere = false;
     const std::string stateText = ReadAll(dir + kStateFile, &stateThere);
     const AutoLoad autoLoad = AutoLoadFromText(stateText);
@@ -467,9 +467,9 @@ void PickNow(const Output& o) {
             if (fresh) {
                 const bool ok = fresh(&message);
                 Log("vr main menu: Start fresh: %s (%s)", ok ? "done" : "NOT done", message.c_str());
-                if (message.empty()) message = ok ? "Start fresh: done." : "Start fresh could not be done.";
+                if (message.empty()) message = ok ? "Fresh: done." : "Fresh could not be done.";
             } else {
-                message = "Start fresh is coming: a new save of the mod's own.";
+                message = "Fresh is coming: a new save of the mod's own.";
                 Log("vr main menu: Start fresh: coming (the mod's save is not in this build)");
             }
             std::lock_guard lock(g_mutex);

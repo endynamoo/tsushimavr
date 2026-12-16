@@ -215,7 +215,9 @@ void TestPage() {
         Fits("the secret found", d);
         Check("the secret found: its name", Has(d.lines, js::SpellName(secret)) && Has(d.lines, "two hands only"));
         Check("the secret found: its sign still not shown", Has(d.lines, "the secret sign you found"));
-        Check("the secret found: slots full", d.rows[0].label == "Slots full" && !d.rows[0].enabled);
+        Check("the secret found: slots full: Equip greyed (one word a button)", d.rows[0].label == "Equip" && !d.rows[0].enabled);
+        Check("the secret found: slots full: said", Has(d.lines, "Not equipped: every slot is full."));
+        Check("the secret found: Back to the list", d.rows.back().id == "list" && d.rows.back().label == "Back");
     }
     lo::PageState st{lo::View::Detail, js::Spell::SpiritDog};
     im::PageContent d = lo::Build(st, in);
@@ -226,6 +228,8 @@ void TestPage() {
     Check("Spirit Dog: fists", Has(d.lines, "Fists: both, tip out, then in"));
     Check("Spirit Dog: equipped", Has(d.lines, "Equipped, slot 5 of 6."));
     Check("Spirit Dog: take off", d.rows[0].id == "takeoff:spirit_dog" && d.rows[1].id == "list");
+    Check("Spirit Dog: Unequip, Back (one word a button)", d.rows[0].label == "Unequip" && d.rows[1].label == "Back" &&
+                                                            im::OneWord(d.rows[0].label));
     lo::TakeOff(&l, js::Spell::SpiritDog);
     d = lo::Build(st, in);
     Check("Spirit Dog: not equipped", Has(d.lines, "Not equipped: its sign does nothing.") &&

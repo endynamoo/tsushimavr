@@ -96,7 +96,7 @@ stereo with FSR, is done. ✅ is verified in the headset; 🧪 is new and not ve
   levels. Only the mod's own save is touched, backed up first.
 - 🧪 👹 **Legends Oni with their Oni masks** and their class rules.
 - 🧪 ⛩ **Shuradō: Kanashibari** (preview): a secret jutsu. Find the sign.
-- 🧪 **The VR menu:** the jutsu loadout (6 slots), **Make your samurai** v1 (hair, beard, class look, mask, helmet,
+- 🧪 **The VR menu:** the jutsu loadout (6 slots), the samurai creator (**Samurai**) v1 (hair, beard, class look, mask, helmet,
   class sounds, with an out-of-body preview), the VR inventory v1 (wear, stash, drop; the game's Gear tab sends you
   here), and the War table map, north up with "you are here".
 - 🧪 **Spawn zones:** about 300 automatic zones plus your own marks (Ctrl+F7 or the War table), all 5 groups of the
@@ -152,9 +152,9 @@ version you're on is shown under the launcher's name.
 1. **Start a New game in VR.** The intro ride plays in the headset. When the horse goes down (or when you get off
    it during the beach charge) the screen fades, and you wake on the shore as the onryō, alone, with your katana,
    tanto and armour. If you can't move on the shore, restart the game.
-2. **Learn the moves in the training yard:** the menu button opens the mod's VR menu; pick **Training yard**.
+2. **Learn the moves in the training yard:** the menu button opens the mod's VR menu; pick **Training**.
 3. **Play the open world:** fight, explore, ride, and free (or lose) the fortresses. The game's own menus are under
-   **Game menu** in the VR menu, on a floating screen. Sometimes you have to hold A or press B to leave them.
+   **Game** in the VR menu, on a floating screen. Sometimes you have to hold A or press B to leave them.
 4. **Tell us what breaks.** Please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with the
    launcher's report, where you were and what happened. Check [Known issues](#known-issues) first. Most features
    have an off switch if something feels wrong ([mod settings](docs/MOD-SETTINGS.md)).
@@ -199,8 +199,8 @@ may change.
 | Hold the right stick click, then push the left stick | D-pad, on every controller (PSVR2 Sense too; start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the left grip on the scabbard and the sword in it: Mushin on and off |
 | Both stick clicks (L3 + R3) | Hide or show the frame-rate panel |
-| Left menu button | The mod's VR menu: Resume, Game menu, Map, Equipment, Jutsu, Make your samurai, War table, Training yard, Settings, Quit. Press again or B to close |
-| Left menu button, Training yard | Start the yard where you stand: three dummies ahead (one further off for the bow), a lesson strip for 12 lessons, a sparring partner and Reset dummies on the same page. You can't die there |
+| Left menu button | The mod's VR menu, one word a button: Resume, Game, Map, Inventory, War, Equipment, Samurai, Settings, Jutsu, Training, Quit. Press again or B to close |
+| Left menu button, Training | Start: the yard where you stand, three dummies ahead (one further off for the bow), a lesson strip for 12 lessons, Sparring (a sparring partner) and Reset (the dummies) on the same page. You can't die there |
 | A quick clap (both grips and triggers, palms together at your chest, let go at once) | Also opens the VR menu |
 | A / B (right), X / Y (left) | A / B, X / Y (A jumps; A again in the air is Onryō's second leap) |
 | Triggers | LT, RT |
@@ -211,7 +211,7 @@ may change.
 | Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
 | D-pad left, or a thumb on the thumb rest (Thumb rest: No, resting on the stick) with the hand at your mouth | Call the horse |
 | Left grip on the scroll on the right forearm (with `map_scroll.txt`) | Open the map; let go to close it |
-| Ctrl+F7 on the keyboard, or the War table's "Mark a zone here" | 🧪 Mark a spawn zone where you stand |
+| Ctrl+F7 on the keyboard, or the War page's "Mark" | 🧪 Mark a spawn zone where you stand |
 
 ### Weapons, fists and gadgets
 
@@ -561,7 +561,7 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **Flower-field pop-in on AMD (Radeon RX 9000 series)** looks like a driver issue on the 9000 series. If it's really
   bad for you, [open an issue](https://github.com/endynamoo/tsushimavr/issues/new) with your graphics card.
 - **Story missions are being stamped out.** The game's own story and its people may still show up in places.
-- **The game's menus** (map, gear, skills, options) open from the VR menu's **Game menu** on a floating screen,
+- **The game's menus** (map, gear, skills, options) open from the VR menu's **Game** on a floating screen,
   driven with the controller's buttons. Sometimes you have to hold A or press B to leave them.
 - **Stuck on the shore** (no walking, no sword): restart the game.
 - **Finishers** can cause a slight stutter, and **closing the game** could crash it (the AMD crash popup).

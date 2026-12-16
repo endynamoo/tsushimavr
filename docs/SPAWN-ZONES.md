@@ -376,7 +376,7 @@ you saw spawn (the light log's `systemic: SPAWN` line gives its distance) until 
   out; a Mongol-held place with fortify level L (fortress_react, read from the book) gets L
   patrols 150..250 m out, the first Oni from level 2 (`onigroups::ZoneWants`: the first roster of
   that spawn is adopted as an Oni group). Its garrison growth stays fortress_react's.
-- **Marking:** Ctrl+F7, or the war table's map page row "Mark a zone here": a line
+- **Marking:** Ctrl+F7, or the war table's map page row "Mark" (a zone here): a line
   `zone mark_<n> x y z 30 patrol 1 20 <head yaw>` appended to `zones.txt`; a second press
   within 3 s cycles the kind. A new zone wakes once you are 60..150 m from it, looking away.
 - **Budget:** `live 3`, fixed; one zone waits at a time; nothing wakes in view or outside the ring.

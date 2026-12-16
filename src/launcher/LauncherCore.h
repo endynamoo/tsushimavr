@@ -773,7 +773,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // The big jump (BigJump.h): on (shipped) or off; height <x>, double on|off,
         // double_height <x>, fall_damage on|off.
         L"jump.txt",
-        // The war table (Big Crunch 0.2d, docs/WAR-TABLE.md): the in-game VR menu's War table page,
+        // The war table (Big Crunch 0.2d, docs/WAR-TABLE.md): the in-game VR menu's War page,
         // upgrades from freed villages, loadouts; words off, no_buffs, no_upgrades, unlock_all,
         // loadout <class>. The mod ships it on.
         L"wartable.txt",
@@ -782,8 +782,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // the game's Gear tab sent to it. `game` leaves the Gear tab alone, `probe` logs only,
         // `off` reads nothing. The mod ships it on; it never writes the game's save.
         L"inventory.txt",
-        // "Make your samurai" (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
-        // menu's page (hair, beard, class look, mask, helmet, class sounds), the view out of the
+        // The samurai creator (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
+        // menu's Samurai page (hair, beard, class look, mask, helmet, class sounds), the view out of the
         // body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,
         // preview on|off, preview_distance, preview_side, preview_orbit, preview_time, sounds
         // on|off, set <row> <key> <meshes>.

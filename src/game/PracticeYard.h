@@ -32,8 +32,8 @@
 // waits and says so in the log.
 //
 // The training yard (docs/TRAINING-YARD-RESEARCH.md, the beta gate, 2026-12-14) builds on it:
-//   - the yard comes to you: the in-game VR menu's "Training yard" page starts it where you stand
-//     (StartHere: no load, a short settle), Leave ends it (Stop), Reset dummies makes them again;
+//   - the yard comes to you: the in-game VR menu's "Training" page starts it where you stand
+//     (StartHere: no load, a short settle), Leave ends it (Stop), Reset makes the dummies again;
 //   - a fourth, far post 15 m straight ahead for the bow lesson (made only while it is wanted);
 //   - the sparring partner: the middle post's dummy is not held while sparring is on;
 //   - while it runs EVERY melee attacker is held (HoldThis), not only the dummies, so the real
@@ -178,7 +178,7 @@ struct Out {
 
 class Yard {
 public:
-    // The VR main menu's Training yard: the next time Jin settles in the world, the yard starts.
+    // The VR main menu's Training: the next time Jin settles in the world, the yard starts.
     void Arm(uint64_t now) {
         *this = Yard();
         phase_ = Phase::Armed;
