@@ -618,6 +618,10 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![In a sunny camp, one hand holds three kunai fanned between the fingers and throws them together; the three blades streak to the Mongols by the hut and two go down, then the hand fans out three more](assets/kunai-volley.gif)
+
+*Three kunai at once: hold them fanned between the fingers and throw, and they spread to the enemies in front; two go down from one volley (2026-12-16, bout 358).*
+
 ![Under a blood-red sun, a masked Oni band closes in: the onryō is cut down in the grass while an Oni berserker stands over it and an Oni archer looses arrows from further back](assets/oni-archer-kills-you.gif)
 
 *Legends Oni in single player, with their masks: a band of six (berserkers, a shieldman and an archer) cuts the onryō down, and the sun turns red while they're near (2026-12-15, bout 336, native stereo with frame generation).*
