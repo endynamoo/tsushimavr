@@ -1,0 +1,58 @@
+// game-fg's shadow hold (render/FgShadowHold.h, game_fg.txt shadow_hold=): over an eye's made frame,
+// the patch of ground where his shadow is comes from the newer real image, turned to the made
+// frame's camera, with a soft edge (blended by the alpha: render/GameFrameGenGame.cpp).
+//
+// Straight code, as every one of the mod's shaders (render/ShaderSet.h): no loops, no indexing
+// of constants, no branches and no discard. FgShadowHold.h Weight is the same on the CPU (tested).
+cbuffer Constants : register(b0) {
+    float4 c0;  // tanH, tanV, strength, feather (cm)
+    float4 c1;  // the made camera's forward, the ground's height from it (cm)
+    float4 c2;  // its right
+    float4 c3;  // its up
+    float4 c4;  // the real image's forward on the made camera's (forward, right, up)
+    float4 c5;  // its right
+    float4 c6;  // its up
+    float4 c7;  // the newer capsule: feet.xy, head's shadow.xy (cm from the made camera)
+    float4 c8;  // the earlier capsule
+    float4 c9;  // the newer radius, the earlier radius, the farthest (cm), 0
+};
+Texture2D<float4> realImage : register(t0);
+SamplerState linearClamp : register(s0);
+
+struct VSOut {
+    float4 position : SV_POSITION;
+    float2 uv : TEXCOORD0;
+};
+VSOut VSMain(uint id : SV_VertexID) {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    VSOut o;
+    o.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    o.uv = uv;
+    return o;
+}
+float Capsule(float2 p, float2 a, float2 b) {
+    float2 ab = b - a;
+    float2 ap = p - a;
+    float t = saturate(dot(ap, ab) / max(dot(ab, ab), 1e-6));
+    return length(ap - ab * t);
+}
+float4 PSMain(VSOut i) : SV_TARGET {
+    float tx = (i.uv.x * 2.0 - 1.0) * c0.x;
+    float ty = (1.0 - i.uv.y * 2.0) * c0.y;
+    float3 d = c1.xyz + tx * c2.xyz + ty * c3.xyz;
+    float down = step(d.z, -1e-4);
+    float t = c1.w / min(d.z, -1e-4);
+    float inReach = step(0.0, t) * step(t, c9.z);
+    float2 p = d.xy * t;
+    float m0 = 1.0 - smoothstep(c9.x - c0.w, c9.x, Capsule(p, c7.xy, c7.zw));
+    float m1 = 1.0 - smoothstep(c9.y - c0.w, c9.y, Capsule(p, c8.xy, c8.zw));
+    float w = max(m0, m1) * down * inReach * c0.z;
+    float3 m = float3(1.0, tx, ty);
+    float ra = dot(c4.xyz, m);
+    float rb = dot(c5.xyz, m);
+    float rc = dot(c6.xyz, m);
+    float ia = 1.0 / max(ra, 1e-4);
+    float2 uv = float2(0.5 + 0.5 * rb * ia / c0.x, 0.5 - 0.5 * rc * ia / c0.y);
+    float4 colour = realImage.SampleLevel(linearClamp, uv, 0);
+    return float4(colour.rgb, w);
+}

@@ -5,6 +5,7 @@
 // every prepare and generation lands on its own eye's context.
 //   build\bin\game_fg_selftest.exe
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -407,6 +408,136 @@ void TestLifecycle() {
 
 }  // namespace
 
+// shadow_hold= (render/FgShadowHold.h): his shadow's patch in the made frames.
+fgshadow::Camera LookDown(float x, float y, float z, float yaw) {
+    // Forward 45 degrees down toward +X turned by `yaw`; left; up; position.
+    fgshadow::Camera c;
+    const float s = std::sqrt(0.5f), cy = std::cos(yaw), sy = std::sin(yaw);
+    const float f[3] = {s * cy, s * sy, -s};
+    const float l[3] = {-sy, cy, 0.0f};
+    const float u[3] = {f[1] * l[2] - f[2] * l[1], f[2] * l[0] - f[0] * l[2], f[0] * l[1] - f[1] * l[0]};
+    for (int i = 0; i < 3; ++i) {
+        c.m[i] = f[i];
+        c.m[4 + i] = l[i];
+        c.m[8 + i] = u[i];
+    }
+    c.m[12] = x, c.m[13] = y, c.m[14] = z, c.m[15] = 1.0f;
+    return c;
+}
+
+// Where a world point lands in a camera's image (u, v in 0..1), as glow::Project.
+bool ToImage(const fgshadow::Camera& c, const float p[3], float tanH, float tanV, float* u, float* v) {
+    float a[3] = {};
+    for (int row = 0; row < 3; ++row) {
+        for (int k = 0; k < 3; ++k) a[row] += (p[k] - c.m[12 + k]) * c.m[row * 4 + k];
+    }
+    if (a[0] < 1.0f) return false;
+    *u = 0.5f + 0.5f * (-a[1] / a[0]) / tanH;
+    *v = 0.5f - 0.5f * (a[2] / a[0]) / tanV;
+    return true;
+}
+
+void TestShadowHold() {
+    using namespace gamefg;
+    Check("shadow_hold: on by default", Parse(true, "").shadowHold && Parse(true, "debug=1").shadowHold);
+    Check("shadow_hold=0 turns it away", !Parse(true, "shadow_hold=0\n").shadowHold &&
+                                             !Parse(true, "SHADOW_HOLD off").shadowHold);
+    Check("shadow_hold: the last wins", Parse(true, "shadow_hold=0\nshadow_hold=1").shadowHold);
+    Check("shadow_hold: a comment or another word does nothing",
+          Parse(true, "# shadow_hold=0\nshadow_holdx=0\n").shadowHold);
+    Check("shadow_hold: an unknown value leaves it", Parse(true, "shadow_hold=maybe").shadowHold);
+
+    using namespace fgshadow;
+    Caster c;
+    c.known = true;
+    c.sunKnown = true;
+    const float root[3] = {1000.0f, 2000.0f, 500.0f};
+    for (int i = 0; i < 3; ++i) c.root[i] = root[i];
+    c.head[0] = 1000.0f, c.head[1] = 2000.0f, c.head[2] = 665.0f;
+    // The sun 45 degrees up from +Y: the head's shadow 165 cm toward -Y.
+    c.sun[0] = 0.0f, c.sun[1] = std::sqrt(0.5f), c.sun[2] = std::sqrt(0.5f);
+    Footprint f = Make(c);
+    Check("footprint: from his feet", f.ok && std::fabs(f.a[0] - 1000.0f) < 0.01f && std::fabs(f.a[1] - 2000.0f) < 0.01f);
+    Check("footprint: his head's shadow away from the sun",
+          std::fabs(f.b[0] - 1000.0f) < 0.1f && std::fabs(f.b[1] - (2000.0f - 165.0f)) < 0.5f);
+    Check("footprint: the body's radius without hands", std::fabs(f.radius - kBodyRadius) < 0.01f);
+    c.handKnown[0] = true;
+    c.hand[0][0] = 1080.0f, c.hand[0][1] = 2000.0f, c.hand[0][2] = 600.0f;  // 80 cm to the side
+    f = Make(c);
+    Check("footprint: wide enough for a hand's shadow", f.ok && std::fabs(f.radius - (80.0f + kHandMargin)) < 0.5f);
+    c.hand[0][0] = 1900.0f;  // not his (a bad read): ignored
+    Check("footprint: a hand far off is not his", std::fabs(Make(c).radius - kBodyRadius) < 0.01f);
+    c.handKnown[0] = false;
+    // A low sun: the shadow as long as kLowestSun's, not longer.
+    Caster low = c;
+    low.sun[0] = 0.0f, low.sun[1] = 0.995f, low.sun[2] = 0.0998f;
+    const Footprint lf = Make(low);
+    const float longest = 165.0f * std::sqrt(1.0f - kLowestSun * kLowestSun) / kLowestSun;
+    Check("footprint: a low sun's shadow capped", lf.ok && std::fabs((2000.0f - lf.b[1]) - longest) < 1.0f);
+    Caster air = c;
+    air.root[2] = 200.0f;  // the head 465 cm over his feet: not standing (the saddle, a jump)
+    Check("footprint: not standing gives none", !Make(air).ok);
+    Caster dark = c;
+    dark.sunKnown = false;
+    Check("footprint: no sun gives none", !Make(dark).ok);
+    Check("footprint: not known gives none", !Make(Caster()).ok);
+    Caster moved = c;
+    moved.head[0] += 6.0f;
+    Check("footprint: the shadow's move", std::fabs(Moved(f, Make(moved)) - 6.0f) < 0.05f && Moved(Footprint(), f) == 0.0f);
+
+    // A camera 2 m behind him, 165 cm up, looking down toward his shadow: the patch is there.
+    const float tanH = 1.2f, tanV = 1.2f;
+    const Camera cam = LookDown(1000.0f, 2150.0f, 665.0f, -1.5707963f);  // facing -Y
+    Constants k;
+    Check("constants: built", Build(Footprint(), cam, f, cam, tanH, tanV, 1.0f, &k));
+    const float mid[3] = {(f.a[0] + f.b[0]) * 0.5f, (f.a[1] + f.b[1]) * 0.5f, 500.0f};
+    float u = 0, v = 0, su = 0, sv = 0;
+    Check("patch: his shadow is in the image", ToImage(cam, mid, tanH, tanV, &u, &v) && u > 0 && u < 1 && v > 0 && v < 1);
+    Check("patch: full over his shadow", Weight(k, u, v, &su, &sv) > 0.99f);
+    Check("patch: the same camera reads the same pixel", std::fabs(su - u) < 1e-3f && std::fabs(sv - v) < 1e-3f);
+    const float away[3] = {mid[0] + 150.0f, mid[1], 500.0f};
+    Check("patch: none 1.5 m beside it", ToImage(cam, away, tanH, tanV, &u, &v) && Weight(k, u, v, &su, &sv) == 0.0f);
+    Check("patch: none above the horizon", Weight(k, 0.5f, 0.02f, &su, &sv) == 0.0f);
+    Constants off;
+    Check("constants: strength 0 builds none", !Build(Footprint(), cam, f, cam, tanH, tanV, 0.0f, &off));
+    Check("constants: no footprint builds none", !Build(f, cam, Footprint(), cam, tanH, tanV, 1.0f, &off));
+
+    // The made frame between two images: the earlier shadow's place is in the patch too, and a
+    // pixel is read from the newer image where the same ground is.
+    Caster later = c;
+    later.root[0] += 30.0f;
+    later.head[0] += 30.0f;
+    const Footprint f2 = Make(later);
+    const Camera cam2 = LookDown(1030.0f, 2150.0f, 665.0f, -1.5707963f + 0.05f);
+    Check("constants: two images", Build(f, cam, f2, cam2, tanH, tanV, 1.0f, &k));
+    const Camera made = Halfway(cam, cam2);
+    Check("halfway: position", std::fabs(made.m[12] - 1015.0f) < 0.01f && std::fabs(made.m[14] - 665.0f) < 0.01f);
+    float dotFL = 0, upZ = 0, n = 0;
+    for (int i = 0; i < 3; ++i) {
+        dotFL += made.m[i] * made.m[4 + i];
+        n += made.m[8 + i] * made.m[8 + i];
+    }
+    upZ = made.m[10];
+    Check("halfway: square, up stays up", std::fabs(dotFL) < 1e-4f && std::fabs(n - 1.0f) < 1e-4f && upZ > 0.0f);
+    Check("patch: the earlier shadow too", ToImage(made, mid, tanH, tanV, &u, &v) && Weight(k, u, v, &su, &sv) > 0.99f);
+    const float mid2[3] = {(f2.a[0] + f2.b[0]) * 0.5f, (f2.a[1] + f2.b[1]) * 0.5f, 500.0f};
+    float nu = 0, nv = 0;
+    Check("patch: the newer shadow", ToImage(made, mid2, tanH, tanV, &u, &v) && Weight(k, u, v, &su, &sv) > 0.99f &&
+                                         ToImage(cam2, mid2, tanH, tanV, &nu, &nv));
+    // Turned only (no move between the cameras' rotation part): the read lands within a pixel's
+    // reach of where the newer image has that ground, give or take the half step moved.
+    // The half step moved (15 cm at about 2.5 m) is not turned out: within 0.03 of the image.
+    Check("patch: read from the newer image near the same ground", std::fabs(su - nu) < 0.03f && std::fabs(sv - nv) < 0.01f);
+    // Turned only (both images from one place): the read lands exactly where the newer image has it.
+    const Camera turned = LookDown(1000.0f, 2150.0f, 665.0f, -1.5707963f + 0.1f);
+    Check("constants: turned only", Build(f, cam, f, turned, tanH, tanV, 1.0f, &k));
+    const Camera madeTurn = Halfway(cam, turned);
+    Check("patch: turned only reads the same ground", ToImage(madeTurn, mid, tanH, tanV, &u, &v) &&
+                                                          Weight(k, u, v, &su, &sv) > 0.99f &&
+                                                          ToImage(turned, mid, tanH, tanV, &nu, &nv) &&
+                                                          std::fabs(su - nu) < 1e-3f && std::fabs(sv - nv) < 1e-3f);
+}
+
 int main() {
     TestWords();
     TestMode();
@@ -416,6 +547,7 @@ int main() {
     TestSession();
     TestEyeIds();
     TestLifecycle();
+    TestShadowHold();
     std::printf("game_fg_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

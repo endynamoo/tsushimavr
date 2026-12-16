@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 #include <string>
 
@@ -1026,8 +1027,15 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
     }
     // game-fg: this eye's generation from the game's own frame generation takes this image (copied
     // into its own presentColor on this list; its recorded generation runs right after the list).
+    gamefg::Image fgImage;
+    fgImage.cameraKnown = view.cameraKnown;
+    std::memcpy(fgImage.camera, view.camera, sizeof(fgImage.camera));
+    // The image's own tangents (the view's region in the window, as the headset is given them).
+    cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, static_cast<float>(shown.Width),
+                              static_cast<float>(shown.Height), &fgImage.tanH, &fgImage.tanV);
+    fgImage.caster = view.caster;
     const uint64_t fgGame = gamefg::AtCapture(device.Get(), slot.list.Get(), slot.texture.Get(), &slotState,
-                                              view.pair != 0 ? static_cast<int>(view.eye) : -1);
+                                              view.pair != 0 ? static_cast<int>(view.eye) : -1, fgImage);
     D3D12_RESOURCE_BARRIER end[2] = {
         Transition(backbuffer, last, D3D12_RESOURCE_STATE_PRESENT),
         Transition(slot.texture.Get(), slotState, D3D12_RESOURCE_STATE_COMMON)};

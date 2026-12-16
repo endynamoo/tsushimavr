@@ -470,7 +470,60 @@ interpolates between a left and a right image.
 ### `game_fg.txt`
 
 The file being there is the switch (shipped present). Words: `debug=1` (AMD's tear lines and reset
-marks on the made frames), `debug_view=1` (AMD's debug view).
+marks on the made frames), `debug_view=1` (AMD's debug view), `real_only=` (far flicker A/B),
+`shadow_hold=0` (his shadow's patch off: the A/B for the section below; live within a second).
+
+### His shadow in the made frames (`shadow_hold=`, 2026-12-15, on by default; branch fix/fg-shadow-pingpong)
+
+The owner, in the headset with FG per eye: "FG makes Jin's shadow ping-pong, like it has different
+shadow maps."
+
+**Cause.** Each eye's made frame is AMD's interpolation between that eye's last two real images,
+from the game's motion vectors and AMD's own optical flow (AMD, frame interpolation, in Sources).
+A shadow has no motion vectors of its own: its pixels carry the ground's, which only the camera
+moves. His shadow is the one shadow that moves every frame (his body follows the headset, so the
+head's sway moves it), so in the made frame it is left where the ground takes it, or doubled
+(the earlier and newer place blended), while the real images on either side have it where it is.
+Real, made, real, made at the headset's rate: it goes back and forth, and looks like two shadow
+maps. **Not the shadow maps themselves** [log, 15:40-15:44 sessions]: `ns-right-radius 10 s:
+shadow_probe=1: ... shadow/light matrices: 312 uploads compared, ... 0 with matrices that differ`,
+casters per cascade equal left/right (`0.1 184/184 0, 0.2 171/171 0, 0.3 1248/1248 0`), `sun
+cascades left: ... 0 with a fit that differed`, and `shadow frame left (N kept the left eye's)`:
+both renders of a pair draw his shadow from the same maps and frame, and each eye's real images
+show it alike. The made frames are what differs (`real_only=1` shows the real images only and is
+the other A/B).
+
+**Fix (render/FgShadowHold.h, shaders/fg_shadow_hold.hlsl).** After AMD's generation for an eye,
+the mod draws a patch over the made frame: where his shadow is, in the earlier real image or the
+newer one, the made frame takes the newer real image's pixels, turned from that image's camera
+to the made frame's (the cameras' halfway, as the headset is given it: FsrFrameGen.h Midway),
+with a 25 cm soft edge. The place comes from the capture of each image (CameraProbe.cpp
+FgShadowCaster): his feet (the pose's root), head (the eye) and hands, and the direction toward
+the game's sun or moon (render/SceneLight.h), laid on a flat ground at his feet: one capsule per
+image from his feet to his head's shadow, 40 cm wide, wider to reach his hands' shadows (up to
+1.6 m), the sun taken at least 0.25 up (a shadow at most ~4x his height). Anything else inside the
+patch (his legs, a step) also comes from the newer real image, a little less smooth there. Not on
+foot (the saddle, a jump: the head more than 2.6 m over his feet), no sun found, or a camera not
+known: no patch. Riding is as before (the horse's shadow is not in it). The patch runs on its own
+list right after AMD's, on the present queue, at the eye's capture; the headset's rate is not
+touched. The shadow under a fast head turn: the patch's ground is the newer image's, half a real
+frame of movement off at the patch's edge; the soft edge hides most of it.
+
+**A/B:** `shadow_hold=0` in game_fg.txt (live): the made frames as AMD makes them.
+
+**Logs.** At each read of game_fg.txt `game fg: shadow_hold=1 (...)`; once `game fg: shadow hold:
+the game's sun (+0x14AD970 +0x90) found ...`, `game fg: shadow hold: the patch's pipeline made
+(DXIL (SM 6.0), format N)` and `game fg: shadow hold: the first made frame with his shadow's patch
+(the left eye)`. Every 10 s with the FG line: `game fg: shadow hold 10 s: shadow_hold=1: made
+frames with his shadow's patch left L right R; without it: ... by shadow_hold=0, ... not on foot
+or not known, ... no sun, ... not standing on the ground, ... no pipeline; his shadow's far end
+moved X cm on average between an eye's real images (most Y, N images)`. X is what the made frames'
+motion vectors miss: a few cm standing, more walking.
+
+`game_fg_selftest` covers the word, the capsule (feet, the head's shadow, hands, the low sun's
+cap, not standing, no sun), the shader's weight on the CPU (full over the shadow, none beside it
+or above the horizon, the earlier place too) and the read from the newer image (exact when the
+cameras only turn).
 
 ### The launcher
 
@@ -518,6 +571,8 @@ AMD FidelityFX SDK v1.1.4, MIT (https://github.com/GPUOpen-LibrariesAndSDKs/Fide
 0x30002-0x30007), `ffx-api/src/ffx_provider_framegeneration.cpp` (configure with no swapchain
 notify, the prepare's toggle, the dispatch), `samples/fsrapi` (the use without the callback). The
 game's calls: a read-only copy of the game's exe, addresses only. No other mod's code.
+AMD GPUOpen, FidelityFX frame interpolation (FSR 3.1 frame generation: game motion vectors plus
+optical flow): https://gpuopen.com/manuals/fidelityfx_sdk/techniques/frame-interpolation/
 
 ## FSR frame generation per eye (`fsr_framegen.txt`, 2026-12-14, 🧪 experimental, opt-in, not headset-tested)
 
