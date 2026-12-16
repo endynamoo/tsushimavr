@@ -1,15 +1,19 @@
 // Offline checks for the walk-up interactions (src/game/Walkup.h): the btnk natives' byte check,
 // the answers to the game's reads, the strike the script reads alone, the cut's direction, the
-// text-id table, walkup.txt's words, bamboo repeat's pick, gate and reward guard; and the
-// interaction system's activity kind (Interaction.h PromptKind with the table).
+// text-id table, walkup.txt's words, bamboo repeat's pick, gate and reward guard; the interaction
+// system's activity kind (Interaction.h PromptKind with the table); and the game's Collect prompt
+// (its id in the table, `nocollect`, the shipped walkup.txt and its migration).
 //
 //   build\bin\walkup_selftest.exe
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <string>
 
+#include "core/ShippedDefaults.h"
+#include "core/SwitchMigrate.h"
 #include "game/Interaction.h"
 #include "game/Walkup.h"
 
@@ -221,7 +225,7 @@ void TestConfig() {
     }
     Check("table: the activities start", start);
     bool take = true;
-    for (const char* k : {"chest", "body", "supplies", "record", "artifact", "banner", "cricket"}) {
+    for (const char* k : {"collect", "chest", "body", "supplies", "record", "artifact", "banner", "cricket"}) {
         take = take && kRows[RowByKey(k)].act == Act::Take;
     }
     Check("table: loot and collectibles are taken", take);
@@ -252,6 +256,85 @@ void TestPromptKind() {
               r.radius <= 200.0f);
     ia::Kind k;
     Check("kind: `activity` in auto_interact.txt", ia::KindByKey("activity", &k) && k == ia::Kind::Activity);
+}
+
+// The game's "Collect" prompt (2026-12-16, the owner at a reward in the headset: "it says 'Collect'
+// -- this should be an auto-walk interaction"). Its id is the one he stood at, 14:34:50 to
+// 14:36:06 (tsushimavr.1.log): known in the table itself, so every walkup.txt has it.
+void TestCollect() {
+    namespace ia = tsv::interaction;
+    namespace mg = tsv::migrate;
+    const int row = RowByKey("collect");
+    Check("collect: a row of the table, taken by walking up",
+          row >= 0 && kRows[row].act == Act::Take && kRows[row].text == kCollectText &&
+              kCollectText == 0x988D64CD572740B8ull);
+    int known = 0;
+    for (const Row& r : kRows) known += r.text != 0 ? 1 : 0;
+    Check("collect: the one known row", known == 1);
+    const Config none = Parse(false, "");
+    Check("collect: known with no walkup.txt", RowOf(none, kCollectText) == row);
+    const Config owner = Parse(true, "probe\ntext haiku 211376D1A70D0282\nbamboo repeat\n");
+    Check("collect: known with the owner's own walkup.txt (no collect line in it)",
+          RowOf(owner, kCollectText) == row && RowOf(owner, 0x211376D1A70D0282ull) == RowByKey("haiku"));
+    Check("collect: the hands' gesture is a grab", GesturesFor(none, kCollectText) == kGrab);
+    Check("collect: notable or off: no row (the game's prompt, by the trigger)",
+          RowOf(Parse(true, "notable"), kCollectText) == -1 &&
+              RowOf(Parse(true, "off"), kCollectText) == -1);
+    Check("collect: the file's own row for the id comes first",
+          RowOf(Parse(true, "text chest 988D64CD572740B8"), kCollectText) == RowByKey("chest"));
+    Check("collect: the ids no bout named stay the game's prompt",
+          RowOf(none, 0x11B9A577026F1446ull) == -1 && RowOf(none, 0xBA786A1BEF97A24Aull) == -1 &&
+              RowOf(none, 0x1712299B53680FFAull) == -1);
+
+    // walkup.txt `nocollect` / `collect`.
+    Check("collect: on with no file and with the old default", none.collect && Parse(true, "probe\n").collect);
+    const Config no = Parse(true, "probe nocollect");
+    Check("collect: nocollect", !no.collect && no != none && Parse(true, "nocollect collect").collect);
+    const Config line = Parse(true, "nocollect\ntext collect 1234\n");
+    Check("collect: `text collect <id>` is an id line, not the word",
+          !line.collect && line.ids == 1 && line.id[0] == 0x1234ull && line.idRow[0] == row);
+    char text[900];
+    Describe(no, text, sizeof(text));
+    Check("collect: described when not walked up", std::strstr(text, "loot by walking up no (`nocollect`)") != nullptr);
+    Describe(none, text, sizeof(text));
+    Check("collect: described: 1 row known, walked up",
+          std::strstr(text, "1 row(s) known") != nullptr &&
+              std::strstr(text, "loot by walking up yes") != nullptr);
+
+    // A Collect prompt as every live one reads (container 0, icon -1, the class unread) is loot.
+    const tsv::autotraverse::Config words;
+    const ia::Config ic;
+    tsv::autotraverse::Facts f;
+    f.text = kCollectText;
+    Check("collect: the prompt is loot (pick up)", ia::PromptKind(words, f, ic, &none) == ia::Kind::Loot);
+    Check("collect: with the owner's file too", ia::PromptKind(words, f, ic, &owner) == ia::Kind::Loot);
+    Check("collect: without the table: the game's prompt (trigger only)",
+          ia::PromptKind(words, f, ic) == ia::Kind::Prompt);
+    Check("collect: loot walks up (and the trigger still takes it)",
+          ic[ia::Kind::Loot].autoOn && ic[ia::Kind::Loot].trigger && !ic[ia::Kind::Prompt].autoOn);
+
+    // The shipped walkup.txt, and a player's old default brought up to it.
+    std::string shippedText;
+    bool shipped = false;
+    for (const tsv::shipped::Default& d : tsv::shipped::All()) {
+        if (std::wcscmp(d.file, L"walkup.txt") == 0) {
+            shipped = true;
+            shippedText = d.text;
+        }
+    }
+    const Config s = Parse(true, shippedText);
+    Check("collect: shipped walkup.txt: the probe and the Collect id",
+          shipped && s.on && s.probe && s.collect && s.ids == 1 && s.id[0] == kCollectText &&
+              s.idRow[0] == row && !s.repeat && s.table && s.activities);
+    const std::vector<std::string> past = mg::PastTexts("walkup.txt");
+    const mg::Result old = mg::Decide("probe\n", shippedText, past);
+    Check("collect: a player's old default walkup.txt is replaced by today's",
+          old.outcome == mg::Outcome::Replaced && old.text == shippedText);
+    Check("collect: today's walkup.txt is in the history (current)",
+          mg::Decide(shippedText, shippedText, past).outcome == mg::Outcome::Current);
+    Check("collect: the owner's own walkup.txt is left alone",
+          mg::Decide("probe\ntext haiku 211376D1A70D0282\nbamboo repeat\n", shippedText, past).outcome ==
+              mg::Outcome::Custom);
 }
 
 void TestRepeat() {
@@ -431,6 +514,7 @@ int main() {
     TestCuts();
     TestConfig();
     TestPromptKind();
+    TestCollect();
     TestRepeat();
     TestRealCut();
     std::printf("walkup_selftest: %d checks, %d failures\n", g_checks, g_failures);

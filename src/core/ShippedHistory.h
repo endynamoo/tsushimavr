@@ -167,6 +167,7 @@ inline constexpr Past kPast[] = {
     {L"vr_ui.txt", "on\n"},
     {L"vr_ui.txt", "on\nhud_texture old\n"},
     {L"walkup.txt", "probe\n"},
+    {L"walkup.txt", "probe\ntext collect 988D64CD572740B8\n"},
     {L"wartable.txt", "on\n"},
     {L"zones.txt", "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\nauto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},
 };

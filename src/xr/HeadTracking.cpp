@@ -3176,8 +3176,11 @@ void ReadAutoInteract(ai::Config* config, autotraverse::Config* words) {
     autotraverse::Config traverse = autotraverse::Parse(traverseFile, traverseText);
     ai::ApplyTraverse(traverse, &next);
     if (interactFile) next = ai::Parse(interact, next);
-    // walkup.txt `noactivities`: the table's activities on the trigger only.
-    if (!walkup::Current().activities) next[ai::Kind::Activity].autoOn = false;
+    // walkup.txt `noactivities`: the table's activities on the trigger only; `nocollect`: the
+    // Collect prompts and loot on the trigger only.
+    const walkup::Config walkupWords = walkup::Current();
+    if (!walkupWords.activities) next[ai::Kind::Activity].autoOn = false;
+    if (!walkupWords.collect) next[ai::Kind::Loot].autoOn = false;
     // The prompts' detector (HandInteractGame.cpp) runs while any prompt kind is on.
     traverse.on = traverse.probe = false;
     for (const ai::KindInfo& info : ai::kKinds) {
@@ -3483,6 +3486,7 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
         p.approach = scene.jinKnown ? scene.velocity[0] * scene.facing[0] +
                                           scene.velocity[1] * scene.facing[1]
                                     : 0.0f;
+        p.speed = scene.jinKnown ? std::hypot(scene.velocity[0], scene.velocity[1]) : NAN;
         p.stick = stick;
         p.facingCos = placed && scene.jinKnown ? scene.facing[0] * target->toward[0] +
                                                      scene.facing[1] * target->toward[1]
@@ -3596,6 +3600,21 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
                         ai::GateName(o.gate.state), where);
                 }
                 if (!horse) handinteract::NoteTaken(o.target);
+                // walkup.txt's Collect prompts and loot taken by walking up: one line each.
+                if (kind == ai::Kind::Loot && !o.byTrigger) {
+                    static uint32_t collects = 0;
+                    const bool same = target && target->id == o.target;
+                    const int row = same ? walkup::RowOf(walkupTable, target->facts.text) : -1;
+                    ++collects;
+                    Log("%s: AUTO-COLLECT #%u (%s, try %d): %s, text %016llX, interact %llX, %.0f "
+                        "cm from Jin, %.0f cm/s (%.0f along his facing): %s",
+                        walkup::kName, collects, o.event == ai::Event::Act ? "walked up" : "again",
+                        o.tries, row >= 0 ? walkup::kRows[row].name : "loot (no row: a container)",
+                        static_cast<unsigned long long>(same ? target->facts.text : 0),
+                        static_cast<unsigned long long>(o.target), same ? target->jin : -1.0f,
+                        std::isfinite(s.speed) ? s.speed : -1.0f, s.approach,
+                        o.call ? "the game's call" : ai::ButtonName(r.button));
+                }
                 if (o.event == ai::Event::Act) {
                     PulseHand(0, 0.3f, 25000000);
                     PulseHand(1, 0.3f, 25000000);
