@@ -134,6 +134,19 @@ bool JointWorld(uintptr_t person, int joint, float out[3]) {
            std::isfinite(out[0] + out[1] + out[2]);
 }
 
+// The joint's whole world matrix (16 floats by rows) in his palette.
+bool JointMatrix(uintptr_t person, int joint, float out[16]) {
+    uintptr_t palette = 0;
+    if (joint < 0 || !ReadValue(person + kPalette, &palette) ||
+        !Read(palette + static_cast<uintptr_t>(joint + 1) * 0x40, out, 64)) {
+        return false;
+    }
+    for (int k = 0; k < 16; ++k) {
+        if (!std::isfinite(out[k])) return false;
+    }
+    return true;
+}
+
 // --- The slots ------------------------------------------------------------------------------------
 
 struct alignas(64) Slot {
@@ -166,6 +179,9 @@ struct alignas(64) Slot {
     float launchAt[3] = {};  // his skull at the take
     float shift[3] = {};
     float gearOff = -1.0f;   // the check: the skull's row drew its bind place this far from his skull
+    // His skull's world matrix when his rows were kept (HeadNowOf: what is stuck in the head).
+    float skullKept[16] = {};
+    bool skullKeptOk = false;
     Flight flight;
     ragdoll::Clock clock;
     float age = 0.0f;
@@ -218,6 +234,7 @@ void Free(int i) {
     std::lock_guard guard(s.lock);
     s.person = 0;
     s.kept = false;
+    s.skullKeptOk = false;
 }
 
 // --- The hooks (the game's render and worker threads) ---------------------------------------------
@@ -275,6 +292,7 @@ void Fill(uintptr_t binding, uintptr_t rows, int32_t workerJoints, const float c
         // skull then: from here on the head is these rows, moved by the flight.
         ok = Read(rows, g_moved[i], bytes) && JointWorld(s.person, s.skull, s.from);
         if (ok) {
+            s.skullKeptOk = JointMatrix(s.person, s.skull, s.skullKept);
             Absolute(g_moved[i], s.joints, cam, g_kept[i]);
             for (int k = 0; k < 3; ++k) s.shift[k] = s.from[k] - s.launchAt[k];
             s.kept = true;
@@ -743,6 +761,7 @@ bool Take(const Cut& cut, const Settings& s, uintptr_t ignore, const Group* grou
         slot.standIns.store(0, std::memory_order_relaxed);
         slot.firstFillTick.store(0, std::memory_order_relaxed);
         slot.kept = false;
+        slot.skullKeptOk = false;
         std::memcpy(slot.launchAt, l.at, sizeof(l.at));
         slot.flight = f;
         slot.age = 0.0f;
@@ -913,6 +932,24 @@ void Step(uint64_t now) {
                 kName, who, f.reach, f.restAt * 1000.0f, f.bounces, fills, passes, gearDraws, early, refused, stayed);
         }
     }
+}
+
+bool HeadNowOf(uintptr_t person, HeadNow* out) {
+    if (!person || !out || g_active.load(std::memory_order_relaxed) == 0) return false;
+    for (int i = 0; i < kSlots; ++i) {
+        Slot& s = g_slots[i];
+        if (!s.binding.load(std::memory_order_acquire)) continue;
+        std::lock_guard guard(s.lock);
+        if (s.person != person || !s.kept || !s.skullKeptOk) continue;
+        float pos[3], angle = 0.0f;
+        At(s.flight, s.age, pos, &angle);
+        for (int k = 0; k < 3; ++k) pos[k] += s.shift[k];
+        out->skull = s.skull;
+        std::memcpy(out->skullKept, s.skullKept, sizeof(out->skullKept));
+        out->move = FlightMove(s.from, pos, s.flight.axis, angle);
+        return true;
+    }
+    return false;
 }
 
 }  // namespace tsv::decap::fragment

@@ -17952,54 +17952,72 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
         return;
     }
 
-    // Across the lower back (QuiverPlace.h). 1: the chosen joint, as posed.
+    // The mod's own places (QuiverPlace.h). 1: the frame. On foot his hips along his chest's level
+    // heading (the belt's gadgets' frame: where the player faces); in the saddle rigid on the
+    // chosen joint, as posed (it sits in the saddle, whatever the chest does).
+    const bool saddle = HeroRiding() == 1;
+    static int saidSaddle = -1;
     const int j = place.joint;
-    float anchor[16];
-    if (!ReadFloats(joints + (static_cast<uintptr_t>(j) + 1) * 0x40, anchor, 16) ||
-        !qp::JointLike(anchor)) {
-        putBack("its joint cannot be read");
-        if (lastWhy != 3) {
-            lastWhy = 3;
-            Log("quiver: joint %d (back_slot.txt's quiver_joint) cannot be read as a joint: the "
-                "game's quiver stays where the game hangs it",
-                j);
+    qp::Frame frame;
+    if (!saddle) {
+        if (!qp::BeltFrameWorld(body, root, &frame)) {
+            putBack("his hips and chest are not known now");
+            return;
         }
-        return;
-    }
-    // 2. Its axes against his chest, once (they are the skeleton's).
-    if (axesJoint != j) {
-        axes = qp::Axes();  // the game's own face (in his body's terms) and +0x110's way stay
-        axesJoint = j;
-    }
-    if (!axes.known) {
-        float f[3], l[3], u[3];
-        RootDirToWorld(root, body.forward, f);
-        RootDirToWorld(root, body.left, l);
-        RootDirToWorld(root, body.up, u);
-        if (qp::SnapAxes(anchor, f, l, u, qp::kSnapLeast, &axes)) {
-            char nf[3], nl[3], nu[3];
-            qp::AxisName(axes, 0, nf);
-            qp::AxisName(axes, 1, nl);
-            qp::AxisName(axes, 2, nu);
-            Log("quiver: joint %d's axes against his chest: forward %s, left %s, up %s (each "
-                "within %.0f deg)",
-                j, nf, nl, nu, std::acos(std::fmin(1.0f, axes.least)) * 57.2958f);
-        } else {
-            putBack("its joint is not matched to his body yet");
-            if (lastWhy != 4) {
-                lastWhy = 4;
-                Log("quiver: joint %d does not line up with his chest yet (turned more than %.0f "
-                    "deg from it, or not one of his body's joints): waiting; the game's quiver "
-                    "where the game hangs it",
-                    j, std::acos(qp::kSnapLeast) * 57.2958f);
+    } else {
+        float anchor[16];
+        if (!ReadFloats(joints + (static_cast<uintptr_t>(j) + 1) * 0x40, anchor, 16) ||
+            !qp::JointLike(anchor)) {
+            putBack("its joint cannot be read");
+            if (lastWhy != 3) {
+                lastWhy = 3;
+                Log("quiver: joint %d (back_slot.txt's quiver_joint) cannot be read as a joint: "
+                    "the game's quiver stays where the game hangs it in the saddle",
+                    j);
             }
             return;
         }
+        // 2. Its axes against his chest, once (they are the skeleton's).
+        if (axesJoint != j) {
+            axes = qp::Axes();  // the game's own face (in his body's terms) and +0x110's way stay
+            axesJoint = j;
+        }
+        if (!axes.known) {
+            float f[3], l[3], u[3];
+            RootDirToWorld(root, body.forward, f);
+            RootDirToWorld(root, body.left, l);
+            RootDirToWorld(root, body.up, u);
+            if (qp::SnapAxes(anchor, f, l, u, qp::kSnapLeast, &axes)) {
+                char nf[3], nl[3], nu[3];
+                qp::AxisName(axes, 0, nf);
+                qp::AxisName(axes, 1, nl);
+                qp::AxisName(axes, 2, nu);
+                Log("quiver: joint %d's axes against his chest: forward %s, left %s, up %s (each "
+                    "within %.0f deg)",
+                    j, nf, nl, nu, std::acos(std::fmin(1.0f, axes.least)) * 57.2958f);
+            } else {
+                putBack("its joint is not matched to his body yet");
+                if (lastWhy != 4) {
+                    lastWhy = 4;
+                    Log("quiver: joint %d does not line up with his chest yet (turned more than "
+                        "%.0f deg from it, or not one of his body's joints): waiting; the game's "
+                        "quiver where the game hangs it in the saddle",
+                        j, std::acos(qp::kSnapLeast) * 57.2958f);
+                }
+                return;
+            }
+        }
+        if (!qp::JointFrame(anchor, axes, &frame)) {
+            putBack("its joint has no frame now");
+            return;
+        }
     }
-    qp::Frame frame;
-    if (!qp::JointFrame(anchor, axes, &frame)) {
-        putBack("its joint has no frame now");
-        return;
+    if (saidSaddle != (saddle ? 1 : 0)) {
+        saidSaddle = saddle ? 1 : 0;
+        Log("quiver: %s", saddle ? "in the saddle: level across the lower back, rigid on his hips "
+                                   "(quiver_saddle_offset, quiver_saddle_turn)"
+                                 : "on foot: at the right hip, behind it, mouth up, along his "
+                                   "chest's heading (quiver_offset, quiver_turn)");
     }
     // 3. The game's own face and how +0x110 reads, from the game's own as drawn (two images in a
     // row with nothing of the mod's written, so +0x150 is surely the game's own).
@@ -18029,7 +18047,7 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
     // 4. The plan, into the game's joint.
     qp::Place plan;
     float next[3]{}, nextRows[16]{};
-    bool ok = qp::Plan(frame, place, settings.mouth, own, &plan);
+    bool ok = qp::Plan(frame, qp::Worn(place, saddle), settings.mouth, own, &plan);
     if (ok && watch.kept()) {
         // The game keeps its own turn: only the place, its mouth on the plan along its own Z.
         for (int k = 0; k < 3; ++k) {
@@ -18103,18 +18121,32 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
         qp::ToBody(frame, plan.rows + 8, zb);
         const float apart[3] = {drawnMouth[0] - plan.mouth[0], drawnMouth[1] - plan.mouth[1],
                                 drawnMouth[2] - plan.mouth[2]};
-        Log("quiver: %s across the lower back: its mouth at (%.0f, %.0f, %.0f) in Jin, %.0f %.0f "
-            "%.0f cm forward, left, up of joint %d, its length (%.2f, %.2f, %.2f) forward, left, "
-            "up; on joint %u its local place (%.1f, %.1f, %.1f), turn (%.3f, %.3f, %.3f, %.3f) "
-            "%s; drawn %.1f cm and %.0f deg from the plan; its lowest point %.0f cm over joint "
-            "%d%s",
-            lastWhy != 5 ? "the game's quiver LAID" : "laid", seen->plan[0], seen->plan[1],
-            seen->plan[2], place.offset[0], place.offset[1], place.offset[2], j, zb[0], zb[1],
-            zb[2], joint, next[0], next[1], next[2], q[0], q[1], q[2], q[3],
+        // Checked against his chest too (the belt anchor: his hips along his chest's level
+        // heading): his model space turns with his root, not his body.
+        float vsChest[3] = {};
+        torsogadgets::Frame belt;
+        if (seen->planned && torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Belt, &belt)) {
+            const float d[3] = {seen->plan[0] - belt.at[0], seen->plan[1] - belt.at[1],
+                                seen->plan[2] - belt.at[2]};
+            vsChest[0] = qp::Dot(d, belt.forward);
+            vsChest[1] = qp::Dot(d, belt.left);
+            vsChest[2] = qp::Dot(d, belt.up);
+        }
+        const qp::Wear wear = qp::Worn(place, saddle);
+        Log("quiver: %s %s: its mouth at (%.0f, %.0f, %.0f) in Jin's root space, %.0f %.0f %.0f cm "
+            "forward, left, up of %s (%.0f %.0f %.0f of his hips along his chest), its length "
+            "(%.2f, %.2f, %.2f) forward, left, up; on joint %u its local place (%.1f, %.1f, "
+            "%.1f), turn (%.3f, %.3f, %.3f, %.3f) %s; drawn %.1f cm and %.0f deg from the plan; "
+            "its lowest point %.0f cm over his hip joint",
+            lastWhy != 5 ? "the game's quiver LAID" : "laid",
+            saddle ? "across the lower back (in the saddle)" : "at the right hip (on foot)",
+            seen->plan[0], seen->plan[1], seen->plan[2], wear.offset[0], wear.offset[1],
+            wear.offset[2], saddle ? "the saddle's joint" : "his hip joint along his chest",
+            vsChest[0], vsChest[1], vsChest[2], zb[0], zb[1], zb[2], joint, next[0], next[1],
+            next[2], q[0], q[1], q[2], q[3],
             !withTurn ? "(the game's own)" : way > 0 ? "(as read)" : "(the conjugate)",
             quivermesh::Length(apart), qp::AngleDeg(drawnZ, plan.rows + 8),
-            qp::LowestOver(plan, frame.up, frame.at), j,
-            HeroRiding() == 1 ? ", in the saddle" : "");
+            qp::LowestOver(plan, frame.up, frame.at));
         lastWhy = 5;
         logged = now;
     }
@@ -18225,8 +18257,10 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     const uintptr_t bowItem = FindThing(kBowType, &bowJoint);
     const bool bowKnown = bowJoint == kBack && ThingInModel(bowItem, root, bow);
     if (valid[0]) {
-        reach.bow =
-            bowgrips::Measure(wrists[0], bowKnown, bow, bowSpotKnown, bowSpot, grips.bowReach);
+        // Over the left shoulder only (BowGrips.h kBowSpot, the owner 12-16: "a TOP-LEFT grab
+        // anchor"): the bow's object on his back is the middle of his back.
+        reach.bow = bowgrips::Measure(wrists[0], bowSpotKnown, bowSpot, bowSpotKnown, bowSpot,
+                                      grips.bowReach);
     }
     {
         // Bout 71: "the scabbard goes first" refused the bow to a hand 33 to 48 cm from it.
@@ -18322,8 +18356,9 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
         std::lock_guard grabLock(g_grabSysMutex);
         GrabPlacesSeen& g = g_grabPlaces;
         g.bowTick = GetTickCount64();
+        // The bow's handle over the left shoulder (kBowSpot), its object only without the spot.
         g.bow = bowKnown || bowSpotKnown;
-        std::memcpy(g.bowAt, bowKnown ? bow : bowSpot, sizeof(g.bowAt));
+        std::memcpy(g.bowAt, bowSpotKnown ? bowSpot : bow, sizeof(g.bowAt));
         g.quiverKnown = hasQuiver && (quiverKnown || quiverSpotKnown);
         g.quiver = g.quiverKnown && !reach.quiverEmpty;
         std::memcpy(g.quiverAt, quiverKnown ? quiver : quiverSpot, sizeof(g.quiverAt));
@@ -18343,7 +18378,9 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
             reach.bowInFront = false;
         }
         if (!GrabAllows(1, grabsys::kQuiver)) {
-            reach.quiverInFront = true;
+            // Its own refusal (BowGrips.h NotHovered), not "in front": with the bow held, a grip
+            // closed before the hover came takes the arrow once it does (2026-12-16 12:19).
+            reach.quiverNotHovered = true;
         } else if (GrabHover(1) == grabsys::kQuiver) {
             reach.hiltFirst = false;
             reach.quiverInFront = false;
@@ -18363,7 +18400,7 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
                                     ? r.object
                                     : r.spot;
         }
-        std::memcpy(marks.point[0], bowKnown ? bow : bowSpot, sizeof(bow));
+        std::memcpy(marks.point[0], bowSpotKnown ? bowSpot : bow, sizeof(bow));
         marks.known[1] = valid[1] && hasQuiver;
         marks.in[1] = reach.quiver.in;
         std::memcpy(marks.point[1], quiverKnown ? quiver : quiverSpot, sizeof(quiver));
@@ -18387,17 +18424,46 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
         uint64_t drawTick = 0;
         const vrbow::DrawOutput bowDraw = xr::BowDraw(&drawTick);
         const bool fresh = drawTick != 0 && now - drawTick <= 200;
-        Log("bow: reach: left wrist %.0f cm from the bow on his back (joint %u, at %.0f %.0f "
-            "%.0f) and %.0f from the shoulder spot (at %.0f %.0f %.0f)%s%s; right wrist %.0f "
-            "cm from the quiver's mouth (type 13, joint %u, at %.0f %.0f %.0f) and %.0f from "
-            "its spot (at %.0f %.0f %.0f)%s; eye at %.0f %.0f %.0f; the sword %s (%s)%s; the bow "
-            "%s, %s",
-            reach.bow.object, bowJoint, bow[0], bow[1], bow[2], reach.bow.spot, bowSpot[0],
-            bowSpot[1], bowSpot[2], reach.bow.in ? " IN REACH" : "",
+        // The bow on his back only while it is there (joint 5): in his hand (639) it has no
+        // back place, and "-1 cm ... (joint 639, at 0 0 0)" read as a failed read (12-16 12:19).
+        char bowText[112];
+        if (bowKnown && valid[0]) {
+            const float d[3] = {wrists[0][0] - bow[0], wrists[0][1] - bow[1], wrists[0][2] - bow[2]};
+            std::snprintf(bowText, sizeof(bowText),
+                          "%.0f cm from the bow on his back (joint %u, at %.0f %.0f %.0f)",
+                          quivermesh::Length(d), bowJoint, bow[0], bow[1], bow[2]);
+        } else {
+            std::snprintf(bowText, sizeof(bowText), "the bow not on his back (joint %u%s)",
+                          bowJoint, bowJoint == kBack ? ", not read" : ": in his hand");
+        }
+        // The quiver's mouth from his hips along his chest's level heading (forward, left, up):
+        // his model space turns with his root, not his body, so its numbers alone do not say
+        // behind or right (12-16 12:12: "(-47, 4, 103) in Jin").
+        const float* mouthAt = quiverKnown ? quiver : quiverSpot;
+        float mouthBody[3] = {};
+        {
+            torsogadgets::Frame belt;
+            if (torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Belt, &belt)) {
+                const float d[3] = {mouthAt[0] - belt.at[0], mouthAt[1] - belt.at[1],
+                                    mouthAt[2] - belt.at[2]};
+                mouthBody[0] = quiverplace::Dot(d, belt.forward);
+                mouthBody[1] = quiverplace::Dot(d, belt.left);
+                mouthBody[2] = quiverplace::Dot(d, belt.up);
+            }
+        }
+        Log("bow: reach: left wrist %s and %.0f from the spot over the left shoulder (at %.0f %.0f "
+            "%.0f, where it is taken)%s%s; "
+            "right wrist %.0f cm from the quiver's mouth (type 13, joint %u, at %.0f %.0f %.0f; "
+            "%.0f %.0f %.0f forward, left, up of his hips) and %.0f from its spot (at %.0f %.0f "
+            "%.0f)%s%s; eye at %.0f %.0f %.0f; the sword %s (%s)%s; the bow %s, %s",
+            bowText, reach.bow.spot, bowSpot[0], bowSpot[1], bowSpot[2],
+            reach.bow.in ? " IN REACH" : "",
             reach.scabbardFirst ? " (the scabbard goes first: it is nearer)" : "",
-            reach.quiver.object, quiverJoint, quiver[0], quiver[1], quiver[2],
-            reach.quiver.spot, quiverSpot[0], quiverSpot[1], quiverSpot[2],
-            reach.quiver.in ? " IN REACH" : "", eye[0], eye[1], eye[2],
+            reach.quiver.object, quiverJoint, quiver[0], quiver[1], quiver[2], mouthBody[0],
+            mouthBody[1], mouthBody[2], reach.quiver.spot, quiverSpot[0], quiverSpot[1],
+            quiverSpot[2], reach.quiver.in ? " IN REACH" : "",
+            reach.quiverNotHovered ? " (not hovered by the grab system)" : "", eye[0], eye[1],
+            eye[2],
             reach.swordOut ? "OUT" : "away", state >= 0 && state < 7 ? kStates[state] : "?",
             reach.swordOut && !grips.withSword ? ", the grips take nothing" : "",
             fresh && bowDraw.bow ? "HELD" : "not held",
@@ -19039,6 +19105,7 @@ struct KunaiFlight {
     int64_t qpc = 0;            // its launch
     float closest = 1.0e9f;     // cm, the nearest it came to his chest
     float last[3] = {};         // its place, last read
+    float lastV[3] = {};        // its velocity, last read (cm/s): the way it went into him
     float lastSpeed = 0.0f;
     int steered = 0;            // frames its velocity was given
     int refused = 0;            // frames the setter refused it
@@ -19472,6 +19539,259 @@ bool GiveKunai(uintptr_t jin, int delta, int* before, int* after) {
     return *after == *before + delta;
 }
 
+// --- Kunai stuck in a body follow his bones (StuckFollow.h; the owner, 2026-12-16) -----------------
+// The ammo's hit (+0xBAD500) copies the hit record's place (+0xA0) to +0x5F0 and a 12-bit index of
+// the collider it struck to +0x610 [static]: read once its flight left the update list.
+constexpr uint32_t kAmmoHitAt = 0x5F0;
+constexpr uint32_t kAmmoHitPart = 0x610;
+constexpr uintptr_t kPersonJoints = 0x280;  // int: his joints with the root (DecapFragmentGame.cpp)
+constexpr uint32_t kThingMatrix = 0x150;    // an entity's world matrix, 16 floats by rows (PlaceJin.h)
+constexpr uint64_t kStuckPieceMs = 1000;    // a cut-off part is fastened to within this of its cut
+
+// The images' count for the 10 s line (MeasureGadgets adds, KunaiTick says and clears).
+std::atomic<uint32_t> g_stuckImages[5] = {};
+
+// `person`'s joint `joint` in his palette ([person+0x278], entry joint + 1), made affine; false when
+// it is not read or not sane. Any thread.
+bool StuckJoint(uintptr_t person, int joint, float out[16]) {
+    uintptr_t palette = 0;
+    if (!person || joint < 0 || joint >= decap::kMostPaletteJoints ||
+        !ReadPointer(person + deathprobe::kPalette, &palette) || palette < 0x10000 ||
+        !ReadFloats(palette + static_cast<uintptr_t>(joint + 1) * 0x40, out, 16)) {
+        return false;
+    }
+    stuck::Affine(out);
+    return stuck::Sane(out);
+}
+
+// A cut-off part's world matrix while it is still the thing it was (its vtable). Any thread.
+bool StuckPiece(uintptr_t piece, uintptr_t vtable, float out[16]) {
+    uintptr_t vt = 0;
+    if (!piece || !ReadPointer(piece, &vt) || vt != vtable || !ReadFloats(piece + kThingMatrix, out, 16)) {
+        return false;
+    }
+    stuck::Affine(out);
+    return stuck::Sane(out);
+}
+
+// At a kunai's hit (KunaiTick): fastened to the bone it went into (StuckFollow.h). `alive`: still on
+// the game's update list (else its hit ran and wrote its impact point). `place` his feet. `text`
+// gets the log's words. False (the kunai drawn the old way, at his feet) when his bones are not read.
+bool FastenKunai(const KunaiFlight& f, bool alive, uintptr_t jin, const float place[3], stuck::Hold* hold,
+                 char* text, size_t size) {
+    *hold = stuck::Hold{};
+    int16_t roles[ragdoll::kRoles];
+    uint32_t joints = 0;
+    const bool mapped = ragdoll::RoleJoints(f.who, jin, roles, &joints);
+    stuck::Bones bones;
+    if (mapped) {
+        for (int r = 0; r < ragdoll::kRoles; ++r) {
+            float m[16];
+            if (roles[r] >= 0 && static_cast<uint32_t>(roles[r]) < joints && StuckJoint(f.who, roles[r], m)) {
+                bones.Set(r, m + 12);
+            }
+        }
+    }
+    // Its way in: its last velocity, else from its last place to his chest.
+    float chest[3] = {place[0], place[1], place[2] + kunai::kChestCm};
+    if (bones.Has(ragdoll::kChest)) std::memcpy(chest, bones.at[ragdoll::kChest], sizeof(chest));
+    float dir[3] = {f.lastV[0], f.lastV[1], f.lastV[2]};
+    if (!stuck::Normalize(dir)) {
+        for (int i = 0; i < 3; ++i) dir[i] = chest[i] - f.last[i];
+        if (!stuck::Normalize(dir)) {
+            dir[0] = 1.0f;
+            dir[1] = dir[2] = 0.0f;
+        }
+    }
+    // The game's impact point, once its hit ran.
+    float impact[3] = {};
+    int32_t part = -1;
+    const bool impactRead = !alive && ReadFloats(f.object + kAmmoHitAt, impact, 3) &&
+                            std::isfinite(impact[0] + impact[1] + impact[2]) && stuck::Apart(impact, f.last) <= 300.0f;
+    if (!alive) {
+        ReadBytes(f.object + kAmmoHitPart, &part, 4);
+    }
+    float tip[3] = {};
+    int joint = -1, role = -1;
+    stuck::Pick pick;
+    stuck::TipFrom how = stuck::TipFrom::Chest;
+    if (bones.valid && stuck::TipFor(bones, impactRead ? impact : nullptr, f.last, dir, chest, tip, &pick, &how) &&
+        pick.role >= 0 && roles[pick.role] >= 0) {
+        role = pick.role;
+        joint = roles[pick.role];
+    } else {
+        // No map of his rig: his joint nearest where it went in (the impact, else his chest).
+        int32_t withRoot = 0;
+        uintptr_t palette = 0;
+        static float rows[decap::kMostPaletteJoints * 16];
+        const float* target = impactRead ? impact : chest;
+        if (ReadBytes(f.who + kPersonJoints, &withRoot, 4) && withRoot >= 2 &&
+            withRoot - 1 <= decap::kMostPaletteJoints && ReadPointer(f.who + deathprobe::kPalette, &palette) &&
+            palette >= 0x10000 &&
+            ReadFloats(palette + 0x40, rows, static_cast<size_t>(withRoot - 1) * 16)) {
+            float best = 1.0e9f;
+            for (int j = 0; j < withRoot - 1; ++j) {
+                const float d = stuck::Apart(rows + static_cast<size_t>(j) * 16 + 12, target);
+                if (d < best) {
+                    best = d;
+                    joint = j;
+                }
+            }
+            pick.distance = best;
+        }
+        how = impactRead ? stuck::TipFrom::Impact : stuck::TipFrom::Chest;
+        for (int i = 0; i < 3; ++i) {
+            tip[i] = impactRead ? impact[i] + dir[i] * stuck::kBuryCm : chest[i] - dir[i] * stuck::kAxisBackCm;
+        }
+    }
+    float m[16], kunaiAt[16];
+    const float turn = static_cast<float>((f.object >> 6) & 0xFF) * 2.39996f;
+    if (joint < 0 || !StuckJoint(f.who, joint, m) || !stuck::StickMatrix(tip, dir, turn, kunaiAt) ||
+        !stuck::Fasten(kunaiAt, m, hold->local)) {
+        *hold = stuck::Hold{};
+        std::snprintf(text, size,
+                      "(NOT fastened to a bone: %s): drawn upright at his feet + 100 cm as before",
+                      joint < 0 ? (mapped ? "no bone near its line" : "his rig is not mapped and his palette not read")
+                                : "his joint's matrix is not read");
+        return false;
+    }
+    hold->ok = true;
+    hold->joint = joint;
+    hold->role = static_cast<int8_t>(role);
+    hold->tick = GetTickCount64();
+    std::memcpy(hold->last, kunaiAt, sizeof(hold->last));
+    hold->lastOk = true;
+    std::snprintf(text, size,
+                  "on his %s (joint %d), from %s, %.0f cm from the bone%s; the game's hit part %d: it follows that "
+                  "bone (his fall, the ragdoll, a cut-off part)",
+                  role >= 0 ? ragdoll::kRoleNames[role] : "nearest joint", joint, stuck::TipFromName(how), pick.distance,
+                  mapped ? "" : " (his rig not mapped: his nearest joint)", part);
+    return true;
+}
+
+// The camera update, each stuck kunai: his head's cut (dismember's HeadOf) and a part cut off him
+// that took its bone (fastened to the part once). True when the part it rode is gone: it then lies
+// on the ground where it was last drawn (taken back as a ground kunai). Under g_kunaiMutex.
+bool KeepStuck(kunai::Lying& k, uintptr_t jin, uint64_t now) {
+    stuck::Hold& h = k.hold;
+    if (!h.ok) return false;
+    if (h.piece) {
+        float piece[16];
+        uintptr_t vt = 0;
+        if (StuckPiece(h.piece, h.pieceVtable, piece) || (ReadPointer(h.piece, &vt) && vt == h.pieceVtable)) {
+            return false;
+        }
+        float at[3] = {k.at[0], k.at[1], k.at[2]};
+        if (h.lastOk) std::memcpy(at, h.last + 12, sizeof(at));
+        Log("kunai: the cut-off part %llX of %llX carrying a kunai is gone: it lies on the ground at (%.0f, %.0f, "
+            "%.0f), to take back",
+            static_cast<unsigned long long>(h.piece), static_cast<unsigned long long>(k.who), at[0], at[1], at[2]);
+        std::memcpy(k.at, at, sizeof(at));
+        k.onBody = false;
+        k.who = 0;
+        k.armed = true;
+        k.hold = stuck::Hold{};
+        return true;
+    }
+    if (h.role == ragdoll::kHead) {
+        h.head = static_cast<uint8_t>(dismember::HeadOf(k.who));
+    }
+    if (h.pieceTried || h.role < 0) return false;
+    dismember::CutOff parts[4];
+    const int n = dismember::PiecesOf(k.who, parts, 4);
+    if (n <= 0) return false;
+    int16_t roles[ragdoll::kRoles];
+    uint32_t joints = 0;
+    if (!ragdoll::RoleJoints(k.who, jin, roles, &joints)) return false;
+    for (int i = 0; i < n; ++i) {
+        const dismember::CutOff& c = parts[i];
+        if (c.tick < h.tick) continue;  // cut before it stuck: not the part it went into
+        int cut = stuck::RoleOfJoint(roles, c.joint);
+        if (cut < 0) {
+            // The joint it was cut at is not a role's: the role whose joint is nearest it (15 cm).
+            float at[16], m[16];
+            float best = 15.0f;
+            if (StuckJoint(k.who, c.joint, at)) {
+                for (int r = ragdoll::kAbdomen; r < ragdoll::kRoles; ++r) {
+                    if (roles[r] >= 0 && StuckJoint(k.who, roles[r], m) && stuck::Apart(m + 12, at + 12) < best) {
+                        best = stuck::Apart(m + 12, at + 12);
+                        cut = r;
+                    }
+                }
+            }
+        }
+        if (!stuck::PieceTakes(cut, h.role)) continue;
+        float joint[16], kunaiNow[16], piece[16];
+        uintptr_t vt = 0;
+        const bool ok = StuckJoint(k.who, h.joint, joint) && stuck::Follow(h.local, joint, kunaiNow) &&
+                        ReadPointer(c.piece, &vt) && StuckPiece(c.piece, vt, piece) &&
+                        stuck::FastenToPiece(kunaiNow, piece, h.inPiece);
+        if (ok) {
+            h.piece = c.piece;
+            h.pieceVtable = vt;
+            Log("kunai: one in %llX's %s now rides the part cut off at his %s (%llX, joint %d), %.0f cm from its "
+                "place",
+                static_cast<unsigned long long>(k.who), ragdoll::kRoleNames[h.role], ragdoll::kRoleNames[cut],
+                static_cast<unsigned long long>(c.piece), c.joint, stuck::Apart(kunaiNow + 12, piece + 12));
+            return false;
+        }
+        if (now - c.tick > kStuckPieceMs) {
+            h.pieceTried = true;
+            Log("kunai: one in %llX's %s NOT fastened to the part cut off at his %s (%llX, joint %d): %s; it stays "
+                "on his body",
+                static_cast<unsigned long long>(k.who), ragdoll::kRoleNames[h.role], ragdoll::kRoleNames[cut],
+                static_cast<unsigned long long>(c.piece), c.joint,
+                !vt ? "the part is not read" : "the part's matrix is not sane or not near the kunai");
+        }
+        return false;
+    }
+    return false;
+}
+
+// Where a kunai stuck in a body is drawn this image (StuckFollow.h): its world matrix in `out` and
+// what it held on to in `on`. 0 drawn, 1 hidden (in a head hidden on his body), 2 not fastened (drawn
+// the old way). Any thread (MeasureGadgets).
+int StuckNow(const kunai::Lying& k, float out[16], stuck::On* on) {
+    const stuck::Hold& h = k.hold;
+    if (!h.ok) return 2;
+    const float* last = h.lastOk ? h.last : nullptr;
+    float pose[16], joint[16];
+    bool done = false;
+    if (h.piece) {
+        // A part is an entity of its own that the game frees: a matrix read from its memory taken by
+        // another is not believed (KeepStuck drops the kunai once its vtable is not the part's).
+        float piece[16];
+        done = StuckPiece(h.piece, h.pieceVtable, piece) && stuck::FollowPiece(h.inPiece, piece, pose) &&
+               stuck::Believable(pose, last);
+        *on = stuck::On::Piece;
+    } else if (h.role == ragdoll::kHead && h.head == 2) {
+        return 1;  // his head is hidden (`head_fly clean`, or a flight given back): with it
+    } else {
+        decap::fragment::HeadNow head;
+        float skull[16], move[16];
+        if (h.role == ragdoll::kHead && h.head == 1 && decap::fragment::HeadNowOf(k.who, &head) &&
+            StuckJoint(k.who, h.joint, joint) && StuckJoint(k.who, head.skull, skull)) {
+            stuck::Affine(head.skullKept);
+            stuck::MoveMatrix(head.move.R, head.move.t, move);
+            done = stuck::FollowHead(h.local, joint, skull, head.skullKept, move, pose);
+            *on = stuck::On::Head;
+        } else {
+            done = StuckJoint(k.who, h.joint, joint) && stuck::Follow(h.local, joint, pose);
+            *on = stuck::On::Bone;
+        }
+    }
+    if (!done) {
+        if (!last) {
+            *on = stuck::On::Feet;
+            return 2;
+        }
+        std::memcpy(pose, last, sizeof(pose));
+        *on = stuck::On::Last;
+    }
+    std::memcpy(out, pose, sizeof(pose));
+    return 0;
+}
+
 // Each camera update (the game's thread; KunaiArc.h): the kunai in flight steered along their
 // arcs into their enemies, and where each one ended (in his body, or on the ground); the kunai
 // lying in the world taken back (a grip near one, or walking over it; a downed body's by walking
@@ -19519,6 +19839,7 @@ void KunaiTick(uintptr_t jin) {
             std::memcpy(f.last, at, sizeof(f.last));
             ReadFloats(f.object + kAmmoVelocity, v, 3);
             f.lastSpeed = kunai::Len(v);
+            if (std::isfinite(v[0] + v[1] + v[2]) && f.lastSpeed > 50.0f) std::memcpy(f.lastV, v, sizeof(f.lastV));
             float d = -1.0f;
             if (enemy) {
                 d = kunai::Dist(at, chest);
@@ -19550,13 +19871,23 @@ void KunaiTick(uintptr_t jin) {
         float bodyAt[3] = {};
         bool bodyDown = false;
         const bool bodyKnown = hit && debugtools::PersonNow(f.who, bodyAt, &bodyDown);
+        // In his body: fastened to the bone it went into (StuckFollow.h), so it rides his fall.
+        stuck::Hold hold;
+        char fastened[240] = "";
+        if (bodyKnown) {
+            FastenKunai(f, alive, jin, bodyAt, &hold, fastened, sizeof(fastened));
+        }
         {
             std::lock_guard lock(g_kunaiMutex);
             if (bodyKnown) {
-                g_kunaiField.AddOnBody(f.who, bodyAt);
+                g_kunaiField.AddOnBody(f.who, bodyAt, hold);
             } else {
                 g_kunaiField.AddGround(place);
             }
+        }
+        if (bodyKnown) {
+            Log("kunai: %llX stuck in %llX %s", static_cast<unsigned long long>(f.object),
+                static_cast<unsigned long long>(f.who), fastened);
         }
         Log("kunai: flight %llX ended after %.2f s (%s): %s; steered %d frames (%d refused), it came "
             "%.0f cm from its enemy's chest at the nearest; it lies %s at (%.0f, %.0f, %.0f) to take "
@@ -19605,6 +19936,9 @@ void KunaiTick(uintptr_t jin) {
             kunai::Lying& k = g_kunaiField.at(i);
             if (!k.used) continue;
             bool down = false;
+            if (k.onBody && KeepStuck(k, jin, now)) {
+                continue;  // its cut-off part went: it lies on the ground now (KeepStuck)
+            }
             if (k.onBody) {
                 float at[3];
                 if (!debugtools::PersonNow(k.who, at, &down)) {
@@ -19656,6 +19990,40 @@ void KunaiTick(uintptr_t jin) {
         const bool kept = GiveKunai(jin, kc.most - count, &before, &after);
         Log("kunai: Jin had %d, over the most (%d): kept at %d%s", before, kc.most, after,
             kept ? "" : " (NOT kept)");
+    }
+
+    // 4. Every 10 s while any is stuck in a body: what they followed, image by image (StuckFollow.h).
+    static uint64_t stuckSaid = 0;
+    if (now - stuckSaid >= 10000) {
+        stuckSaid = now;
+        stuck::Tally t;
+        t.bone = g_stuckImages[0].exchange(0, std::memory_order_relaxed);
+        t.head = g_stuckImages[1].exchange(0, std::memory_order_relaxed);
+        t.piece = g_stuckImages[2].exchange(0, std::memory_order_relaxed);
+        t.last = g_stuckImages[3].exchange(0, std::memory_order_relaxed);
+        t.feet = g_stuckImages[4].exchange(0, std::memory_order_relaxed);
+        int inBodies = 0, fastened = 0, onParts = 0, bodies = 0;
+        {
+            std::lock_guard lock(g_kunaiMutex);
+            uintptr_t seen[kunai::Field::kMost] = {};
+            for (int i = 0; i < kunai::Field::kMost; ++i) {
+                const kunai::Lying& k = g_kunaiField.at(i);
+                if (!k.used || !k.onBody) continue;
+                ++inBodies;
+                fastened += k.hold.ok ? 1 : 0;
+                onParts += k.hold.piece ? 1 : 0;
+                bool known = false;
+                for (int j = 0; j < bodies; ++j) known = known || seen[j] == k.who;
+                if (!known) seen[bodies++] = k.who;
+            }
+        }
+        if (inBodies > 0 || t.Images() > 0) {
+            Log("kunai: %d stuck in %d bod%s (%d fastened to a bone, %d of them on a cut-off part); the last 10 s "
+                "of images drew them on his bone %u, on his flying head %u, on a cut-off part %u, at their last "
+                "place %u (a joint not read right), at his feet %u (not fastened)",
+                inBodies, bodies, bodies == 1 ? "y" : "ies", fastened, onParts, t.bone, t.head, t.piece, t.last,
+                t.feet);
+        }
     }
 }
 
@@ -21590,13 +21958,20 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
         }
         // The kunai lying in the world (KunaiArc.h): dropped or missed ones flat on the ground,
-        // one in a body standing up out of it at his chest; already in the world's space.
+        // one in a body on the bone it went into (StuckFollow.h: his palette's joint this image, so
+        // it rides his fall, the ragdoll and a cut-off part); already in the world's space.
         if (meshes) {
             kunai::Lying lying[kunai::Field::kMost];
             {
                 std::lock_guard kunaiLock(g_kunaiMutex);
                 for (int i = 0; i < kunai::Field::kMost; ++i) lying[i] = g_kunaiField.at(i);
             }
+            struct Drawn {
+                uint32_t id;
+                float pose[16];
+            };
+            Drawn drawn[kunai::Field::kMost];
+            int drawnCount = 0;
             for (int i = 0; i < kunai::Field::kMost && count < gadgetmesh::kMostShown; ++i) {
                 const kunai::Lying& k = lying[i];
                 if (!k.used) continue;
@@ -21605,7 +21980,25 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 // Its turn from its id, so two side by side are not alike.
                 const float a = static_cast<float>(k.id) * 2.39996f;
                 const float c = std::cos(a), sn = std::sin(a);
+                float pose[16];
+                stuck::On on = stuck::On::Feet;
+                const int stuckNow = k.onBody ? StuckNow(k, pose, &on) : 2;
+                if (k.onBody && stuckNow == 1) {
+                    continue;  // in a head hidden on his body: hidden with it
+                }
                 if (k.onBody) {
+                    g_stuckImages[static_cast<int>(on)].fetch_add(1, std::memory_order_relaxed);
+                }
+                if (k.onBody && stuckNow == 0) {
+                    for (int j = 0; j < 3; ++j) {
+                        one.origin[j] = pose[12 + j];
+                        one.x[j] = pose[j];
+                        one.z[j] = pose[8 + j];
+                    }
+                    drawn[drawnCount].id = k.id;
+                    std::memcpy(drawn[drawnCount].pose, pose, sizeof(pose));
+                    ++drawnCount;
+                } else if (k.onBody) {
                     one.origin[0] = k.at[0];
                     one.origin[1] = k.at[1];
                     one.origin[2] = k.at[2] + 100.0f;
@@ -21631,6 +22024,16 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 one.y[1] = one.z[2] * one.x[0] - one.z[0] * one.x[2];
                 one.y[2] = one.z[0] * one.x[1] - one.z[1] * one.x[0];
                 shown[count++] = one;
+            }
+            // Where each stuck one was drawn: kept for an image whose joint reads wrong.
+            if (drawnCount > 0) {
+                std::lock_guard kunaiLock(g_kunaiMutex);
+                for (int i = 0; i < drawnCount; ++i) {
+                    if (kunai::Lying* k = g_kunaiField.Find(drawn[i].id); k && k->onBody && k->hold.ok) {
+                        std::memcpy(k->hold.last, drawn[i].pose, sizeof(k->hold.last));
+                        k->hold.lastOk = true;
+                    }
+                }
             }
         }
         // The map scroll (map_scroll.txt `forearm`): in the left hand while it holds it, else on
@@ -21865,9 +22268,12 @@ void HoldBowThings(uintptr_t job, uintptr_t joints, bool bowOut) {
             ReadFloats(joints + nativesword::kProps[0] * 0x40, arrowAt, 16)) {
             float quiverAxis[3], laid[16];
             if (grips.quiver == bowgrips::Quiver::Hip && QuiverHandle(quiver, quiverAxis) &&
-                quiverplace::WaitingArrow(arrowAt, quiver, quiverAxis, laid)) {
-                // Laid down the quiver from its mouth (the quiver's handle, MeasureBowReach),
-                // not standing out of its origin the way the hand points (QuiverPlace.h).
+                quiverplace::WaitingArrow(
+                    arrowAt, quiver, quiverAxis,
+                    quiverplace::WaitingOut(arrownock::kArrowReach, QuiverSettings().mouth), laid)) {
+                // Laid down the quiver from its mouth (the quiver's handle, MeasureBowReach), its
+                // front at the closed end, not standing out of its origin the way the hand
+                // points (QuiverPlace.h).
                 std::memcpy(arrowAt, laid, sizeof(arrowAt));
                 wait = true;
             } else if (grips.quiver != bowgrips::Quiver::None) {
@@ -23871,6 +24277,9 @@ void OnSetPose(SafetyHookContext& ctx) {
     static movefollow::Follower moveFollow;
     static movefollow::HeadLead moveLead;  // the eye takes his head's motion in the move
     static bool moveLeadOn = false;        // this image's: the move holds and move_follow_head
+    static bool moveViewOn = false;        // this image's: the move holds (MoveFollow.h MoveView)
+    static movefollow::Settings moveViewSet;  // its words this image
+    static movefollow::MoveViewEase moveViewEase;
     static gamemove::Kind moveFollowKind = gamemove::Kind::Finisher;
     static LARGE_INTEGER moveFollowTime{};
     static float lastEye[3]{};
@@ -24119,6 +24528,8 @@ void OnSetPose(SafetyHookContext& ctx) {
                 const movefollow::Step step = moveFollow.Update(
                     killMove, onHero ? front : NAN, followDt, now, follow, gaze);
                 moveLeadOn = killMove && follow.on && follow.head;
+                moveViewOn = killMove && follow.on;
+                moveViewSet = follow;
                 if (step.started) {
                     moveFollowKind = kind;
                     if (follow.fade) {
@@ -24309,6 +24720,44 @@ void OnSetPose(SafetyHookContext& ctx) {
             moveFollow.NoteEye(std::sqrt((centre[12] - moveHead[0]) * (centre[12] - moveHead[0]) +
                                          (centre[13] - moveHead[1]) * (centre[13] - moveHead[1]) +
                                          (centre[14] - moveHead[2]) * (centre[14] - moveHead[2])));
+        }
+        // The move's view (MoveFollow.h MoveView): in a kill move the eye backs up and rises
+        // over him and the room pitches down, eased within the quick fade, gone at the end.
+        {
+            static LARGE_INTEGER viewTime{};
+            LARGE_INTEGER time{}, frequency{};
+            QueryPerformanceCounter(&time);
+            QueryPerformanceFrequency(&frequency);
+            const float viewDt =
+                viewTime.QuadPart == 0
+                    ? 0.0f
+                    : static_cast<float>(static_cast<double>(time.QuadPart - viewTime.QuadPart) /
+                                         static_cast<double>(frequency.QuadPart));
+            viewTime = time;
+            std::lock_guard lock(recenterMutex);
+            const movefollow::Settings& vs = moveViewSet;
+            const bool any = vs.viewBackCm != 0.0f || vs.viewUpCm != 0.0f || vs.viewTiltDeg != 0.0f;
+            bool changed = false;
+            const float w = moveViewEase.Update(bodyHero && moveViewOn && any, viewDt, &changed);
+            if (changed && vs.fade) {
+                xr::NoteViewSnap();  // the quick fade covers the ease (black 40..120 ms)
+            }
+            if (changed) {
+                Log("move view: %s: %.0f cm back along his heading, %.0f cm up, the room %.0f deg "
+                    "down, eased within the quick fade%s",
+                    moveViewEase.weight() < 0.5f && bodyHero && moveViewOn ? "IN" : "OUT",
+                    vs.viewBackCm, vs.viewUpCm, vs.viewTiltDeg, vs.fade ? "" : " (no fade)");
+            }
+            if (w > 0.0f) {
+                const float along = std::isfinite(jinFront) ? jinFront : facing;
+                const float tilt = vs.viewTiltDeg * w / 57.2957795f;
+                movefollow::ApplyMoveView(centre, along, vs.viewBackCm * w, vs.viewUpCm * w, tilt);
+                movefollow::ApplyMoveView(restView, along, vs.viewBackCm * w, vs.viewUpCm * w,
+                                          tilt);
+                eye[12] -= std::cos(along) * vs.viewBackCm * w;  // the eye's own place with it
+                eye[13] -= std::sin(along) * vs.viewBackCm * w;
+                eye[14] += vs.viewUpCm * w;
+            }
         }
         nativespine::NeckLean(centre, restView, lean,
                               g_neckBack.load(std::memory_order_relaxed),
@@ -27331,13 +27780,15 @@ void ControlThread() {
             }
             if (placeChanged) {
                 if (place.lowerBack) {
-                    Log("quiver: across the lower back (back_slot.txt%s): its mouth %.0f cm forward, %.0f "
-                        "left and %.0f up of joint %d in his body's terms, its length to his right risen "
-                        "%.0f deg, swept %.0f deg back, rolled %.0f deg; rigid on that joint, written as "
-                        "the game hangs it (+0x120, +0x110) with quiver_mesh.txt",
+                    Log("quiver: the mod's own places (back_slot.txt%s): on foot its mouth %.0f %.0f %.0f "
+                        "cm forward, left, up of his hip joint along his chest, risen %.0f deg, swept "
+                        "%.0f back, rolled %.0f; in the saddle %.0f %.0f %.0f cm of joint %d in his body's "
+                        "terms, risen %.0f, swept %.0f, rolled %.0f, rigid on it; written as the game "
+                        "hangs it (+0x120, +0x110) with quiver_mesh.txt",
                         text.find("quiver_") == std::string::npos ? ": the defaults" : "", place.offset[0],
-                        place.offset[1], place.offset[2], place.joint, place.turn[0], place.turn[1],
-                        place.turn[2]);
+                        place.offset[1], place.offset[2], place.turn[0], place.turn[1], place.turn[2],
+                        place.saddleOffset[0], place.saddleOffset[1], place.saddleOffset[2], place.joint,
+                        place.saddleTurn[0], place.saddleTurn[1], place.saddleTurn[2]);
                 } else {
                     Log("quiver: quiver_lower_back 0 (back_slot.txt): its mouth on the belt's hip spot with "
                         "the game's own turn, as before 2026-12-16");

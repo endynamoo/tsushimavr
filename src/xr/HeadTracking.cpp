@@ -37,6 +37,7 @@
 #include "xr/StickShift.h"
 #include "xr/IntentLayer.h"
 #include "xr/Intents.h"
+#include "xr/MenuHold.h"
 #include "game/R3Tap.h"
 #include "game/IbukiGame.h"
 #include "game/RaikenGame.h"
@@ -458,7 +459,12 @@ bool SlotDepthIsImageSize(const capture::Frame& frame) {
 std::atomic<uint64_t> g_shownVr{0};
 std::atomic<uint64_t> g_shownPairs{0};
 std::atomic<bool> g_sessionFocused{false};
+// VISIBLE or FOCUSED: our frames are in the headset (a runtime's own menu may be over them and
+// have the controllers); the head keeps the view (immersive) in both.
+std::atomic<bool> g_sessionVisible{false};
 std::atomic<uint64_t> g_sessionEpoch{0};
+// A long press of the menu button and what follows it, one line (xr/MenuHold.h). The XR thread's.
+menuhold::Watch g_menuHold;
 std::atomic<uint64_t> g_headPoseTick{0};           // GetTickCount64 at the last valid view
 std::atomic<uint64_t> g_recenterCount{0};
 std::atomic<bool> g_letterbox{false};
@@ -1364,6 +1370,8 @@ bool g_rawRose[kRawSlots] = {};  // went down this poll
 // Each poll after xrSyncActions: every raw boolean, its edges logged (vr_input.txt input_edges).
 void ReadRawEdges(uint64_t now) {
     const bool logEdges = intentlayer::Current().edges;
+    int ups = 0;          // inputs let go in this poll
+    uint64_t menuHeld = 0;  // the menu button's hold, let go in this poll
     for (int k = 0; k < kRawSlots; ++k) {
         const RawSlot& slot = kRawSlots_[k];
         XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
@@ -1376,6 +1384,10 @@ void ReadRawEdges(uint64_t now) {
         const intents::RawEdges::Out out = g_rawEdges.Update(k, active, down, now);
         g_rawRose[k] = out.edge == intents::RawEdges::Edge::Down;
         g_rawDown[k] = down;
+        if (out.edge == intents::RawEdges::Edge::Up) {
+            ++ups;
+            if (k == kRawMenu) menuHeld = out.heldMs > 0 ? out.heldMs : 1;
+        }
         if (out.activeChanged) {
             Log("xr input: %s (%s) is %s", slot.name, slot.path,
                 active ? "ACTIVE: the runtime reads it"
@@ -1388,6 +1400,13 @@ void ReadRawEdges(uint64_t now) {
             Log("xr input: %s up after %llu ms", slot.name,
                 static_cast<unsigned long long>(out.heldMs));
         }
+    }
+    // A long press (Virtual Desktop takes one of about 1.2 s for its own menu): watched for what
+    // follows, one line (xr/MenuHold.h).
+    if (menuHeld > 0) {
+        const focus::Foreground foreground = focus::CurrentForeground();
+        g_menuHold.Released(now, static_cast<uint32_t>(menuHeld), ups - 1, foreground.game,
+                            foreground.exe);
     }
 }
 
@@ -1790,14 +1809,14 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
     }
     switch (out.event) {
         case bowgrips::Event::TookBow:
-            Log("bow: LG took the bow (%.0f cm from the bow on his back, %.0f from the spot "
-                "behind the left shoulder; -1 is not known): LT held for the game%s",
-                r.bow.object, r.bow.spot,
+            Log("bow: LG took the bow (%.0f cm from its spot over the left shoulder, where it is "
+                "taken; -1 is not known): LT held for the game%s",
+                r.bow.spot,
                 out.swordOut ? "; the sword is out: LT waits until RG lets go of it (it drops)" : "");
             PulseHand(0, 0.6f, 40000000);
             break;
         case bowgrips::Event::BowMissed:
-            refused(0, "LG", "the bow on his back", r.bow, gripConfig.bowReach);
+            refused(0, "LG", "the bow's spot over the left shoulder", r.bow, gripConfig.bowReach);
             break;
         case bowgrips::Event::PutAway:
             Log("bow: LG let go: the bow put away (LT up)%s",
@@ -8367,11 +8386,11 @@ void LogFgOverlays() {
             "Kanashibari's realm %u/%u; the "
             "game's world prompts moved on %u made frames; the camera's turn on a made frame %.1f px on average "
             "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
-            "later than halfway %u, not held %u",
+            "later than halfway %u, not held %u; across a cut (as the newer image has them) %u",
             gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
             k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
             k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, seen.prompts, seen.turns ? seen.turnPx / seen.turns : 0.0,
-            seen.turnMost, seen.turns, later, lost);
+            seen.turnMost, seen.turns, later, lost, k.cuts);
     }
     seen = FgOverlaySeen();
     seen.since = now;
@@ -10834,6 +10853,48 @@ bool CreateSession() {
     return false;
 }
 
+// Each XR loop: what the watch of a long menu press needs (xr/MenuHold.h): the desktop's
+// foreground and the game's window activations kept from it (platform/FocusGuard.h), the game's
+// own menu, the loop itself; its one line once the watch is over.
+void MenuHoldTick() {
+    const uint64_t now = GetTickCount64();
+    static uint32_t lastChanges = 0;
+    static uint32_t lastKept = 0;
+    static bool lastMenu = false;
+    static bool seeded = false;
+    static bool watching = false;
+    const focus::Foreground foreground = focus::CurrentForeground();
+    const uint32_t kept = focus::DeactivationsKept();
+    if (!seeded) {
+        seeded = true;
+        lastChanges = foreground.changes;
+        lastKept = kept;
+    }
+    // The game's menus read only while a watch is open (88 screens a read).
+    int screen = -1;
+    const bool active = g_menuHold.Active();
+    const bool menu = active ? mainmenu::GameMenuUp(nullptr, &screen) : false;
+    if (active && !watching) lastMenu = menu;  // a menu already up at the let-go is not news
+    watching = active;
+    if (foreground.changes != lastChanges) {
+        lastChanges = foreground.changes;
+        g_menuHold.Foreground(now, foreground.game, foreground.exe);
+    }
+    if (kept != lastKept) {
+        g_menuHold.Kept(now, kept - lastKept);
+        lastKept = kept;
+    }
+    if (active && menu != lastMenu) {
+        lastMenu = menu;
+        g_menuHold.GameMenu(now, menu, screen >= 0 ? gamemenu::ScreenName(screen) : "");
+    }
+    g_menuHold.Loop(now);
+    std::string line;
+    if (g_menuHold.Due(now, g_refresh.Hz(), &line)) {
+        Log("%s", line.c_str());
+    }
+}
+
 void PumpEvents(bool& running, bool& beginSession) {
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
     while (xrPollEvent(g_instance, &event) == XR_SUCCESS) {
@@ -10848,9 +10909,15 @@ void PumpEvents(bool& running, bool& beginSession) {
                 const int state = static_cast<int>(changed->state);
                 Log("xr: the session is now %s%s", state >= 0 && state <= 8 ? kStates[state] : "?",
                     changed->state == XR_SESSION_STATE_VISIBLE
-                        ? " (the runtime's own menu or overlay has the controllers)"
+                        ? " (the runtime's own menu or overlay has the controllers; the head keeps "
+                          "the view)"
                         : "");
+                g_menuHold.Session(GetTickCount64(), changed->state == XR_SESSION_STATE_FOCUSED,
+                                   state >= 0 && state <= 8 ? kStates[state] : "?");
             }
+            g_sessionVisible.store(changed->state == XR_SESSION_STATE_VISIBLE ||
+                                       changed->state == XR_SESSION_STATE_FOCUSED,
+                                   std::memory_order_relaxed);
             switch (changed->state) {
                 case XR_SESSION_STATE_READY:
                     beginSession = true;
@@ -11203,9 +11270,18 @@ void ThreadMain() {
 
         // Whether the camera hook may use the head at all. Menu, cutscene and
         // gameplay are told apart by the camera's owner (CameraProbe), per image.
-        const bool wantImmersive = g_sessionFocused.load(std::memory_order_relaxed);
+        // A runtime's own menu over the game (the session VISIBLE, not FOCUSED) takes only the
+        // controllers: our frames are still the headset's picture, so the head keeps the view and
+        // the pairs keep coming (OpenXR: VISIBLE, the frames shown, no input). Until 2026-12-16
+        // the view fell back to the game's own camera on the floating screen there, and back again.
+        const bool focused = g_sessionFocused.load(std::memory_order_relaxed);
+        const bool wantImmersive = focused || g_sessionVisible.load(std::memory_order_relaxed);
         if (g_immersive.exchange(wantImmersive, std::memory_order_relaxed) != wantImmersive) {
-            Log("xr: immersive rendering %s", wantImmersive ? "ON" : "OFF");
+            Log("xr: immersive rendering %s%s", wantImmersive ? "ON" : "OFF",
+                wantImmersive && !focused
+                    ? " (the session visible: a runtime's own menu over the game; the head keeps "
+                      "the view, the controllers are the runtime's)"
+                    : "");
         }
 
         clock.Lap(looptiming::Stage::Locate);
@@ -11604,6 +11680,7 @@ void ThreadMain() {
                 90000.0 / elapsedMs);
             lastCounter = now;
         }
+        MenuHoldTick();
     }
 
     g_active.store(false, std::memory_order_relaxed);

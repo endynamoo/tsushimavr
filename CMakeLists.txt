@@ -1475,6 +1475,18 @@ set_target_properties(sunshine_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for a long menu press (MenuHold.h: its watch and one line) and the focus guard's
+# window messages (FocusKeep.h: what the game never reads in VR) (header only). Run:
+#   build/bin/menu_hold_selftest.exe
+add_executable(menu_hold_selftest tests/menu_hold_selftest.cpp)
+target_include_directories(menu_hold_selftest PRIVATE src)
+target_compile_options(menu_hold_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(menu_hold_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the practice yard (PracticeYard.h: the posts, the hold, who may be a dummy,
 # the yard's state machine) (header only). Run:
 #   build/bin/practice_yard_selftest.exe
@@ -3574,6 +3586,10 @@ set_target_properties(kunai_arc_selftest PROPERTIES
 # Multi-hold: more kunai or arrows in one hand with the trigger, between the fingers, thrown or
 # shot in a fan (MultiHold.h, multi_hold.txt). Run: build/bin/multi_hold_selftest.exe
 tsv_selftest(multi_hold_selftest)
+
+# What the player stuck in a body follows the bone it went into: through the ragdoll, a flying head,
+# a cut-off part (StuckFollow.h). Run: build/bin/stuck_follow_selftest.exe
+tsv_selftest(stuck_follow_selftest)
 
 # Weapon system: a release from the real hand motion (ThrowRelease.h; docs/WEAPON-SYSTEM.md). Run:
 #   build/bin/throw_release_selftest.exe

@@ -12,6 +12,7 @@
 
 #include "game/BackSlot.h"
 #include "game/BowGrips.h"
+#include "game/Grab.h"
 #include "game/NativeDraw.h"
 #include "game/QuiverMesh.h"
 #include "game/QuiverPlace.h"
@@ -84,9 +85,21 @@ void TestParse() {
     const qp::Settings d = qp::Parse("");
     Check("parse: no words: the lower back", d.lowerBack);
     Check("parse: no words: joint 3 (the hips)", d.joint == 3);
-    Check("parse: no words: the mouth 21 back, 24 right, 14 up",
-          d.offset[0] == -21.0f && d.offset[1] == -24.0f && d.offset[2] == 14.0f);
-    Check("parse: no words: level, straight across", d.turn[0] == 0.0f && d.turn[1] == 0.0f && d.turn[2] == 0.0f);
+    Check("parse: no words: on foot the mouth 20 back, 30 right, 28 up of the hip joint",
+          d.offset[0] == -20.0f && d.offset[1] == -30.0f && d.offset[2] == 28.0f);
+    Check("parse: no words: on foot up, leaning back", d.turn[0] == 75.0f && d.turn[1] == 90.0f && d.turn[2] == 0.0f);
+    Check("parse: no words: in the saddle the mouth 21 back, 24 right, 14 up",
+          d.saddleOffset[0] == -21.0f && d.saddleOffset[1] == -24.0f && d.saddleOffset[2] == 14.0f);
+    Check("parse: no words: in the saddle level, straight across",
+          d.saddleTurn[0] == 0.0f && d.saddleTurn[1] == 0.0f && d.saddleTurn[2] == 0.0f);
+    const qp::Settings sad = qp::Parse("quiver_saddle_offset -25 -20 16\nquiver_saddle_turn 5 -10 20\n");
+    Check("parse: quiver_saddle_offset and quiver_saddle_turn",
+          sad.saddleOffset[0] == -25.0f && sad.saddleOffset[1] == -20.0f && sad.saddleOffset[2] == 16.0f &&
+              sad.saddleTurn[0] == 5.0f && sad.saddleTurn[1] == -10.0f && sad.saddleTurn[2] == 20.0f &&
+              sad.offset[0] == -20.0f && sad.turn[0] == 75.0f);
+    Check("parse: the saddle's words leave the foot's", qp::Parse("quiver_turn 60\n").saddleTurn[0] == 0.0f &&
+                                                            qp::Parse("quiver_turn 60\n").turn[0] == 60.0f);
+    Check("parse: Worn picks the way", qp::Worn(d, true).offset == d.saddleOffset && qp::Worn(d, false).turn == d.turn);
 
     const qp::Settings s = qp::Parse("quiver_joint 5\nquiver_offset -18 -20 10\nquiver_turn 15 10 -30\n");
     Check("parse: quiver_joint", s.joint == 5);
@@ -96,11 +109,11 @@ void TestParse() {
     Check("parse: quiver_turn, one (any case, a comment after)", one.turn[0] == 20.0f && one.turn[1] == 0.0f && one.turn[2] == 0.0f);
     Check("parse: quiver_lower_back 0", !qp::Parse("quiver_lower_back 0\n").lowerBack);
     Check("parse: quiver_lower_back 1", qp::Parse("quiver_lower_back 1\n").lowerBack);
-    Check("parse: two numbers for the offset: left", qp::Parse("quiver_offset 1 2\n").offset[0] == -21.0f);
-    Check("parse: an offset past 60 cm: left", qp::Parse("quiver_offset 100 0 0\n").offset[0] == -21.0f);
+    Check("parse: two numbers for the offset: left", qp::Parse("quiver_offset 1 2\n").offset[0] == -20.0f);
+    Check("parse: an offset past 60 cm: left", qp::Parse("quiver_offset 100 0 0\n").offset[0] == -20.0f);
     Check("parse: a joint not whole: left", qp::Parse("quiver_joint 3.5\n").joint == 3);
     Check("parse: a joint below 0: left", qp::Parse("quiver_joint -1\n").joint == 3);
-    Check("parse: a rise past 90: left", qp::Parse("quiver_turn 120\n").turn[0] == 0.0f);
+    Check("parse: a rise past 90: left", qp::Parse("quiver_turn 120\n").turn[0] == 75.0f);
     Check("parse: a commented word: left", qp::Parse("# quiver_joint 9\n").joint == 3);
     Check("parse: a word with no number: left", qp::Parse("quiver_joint\n").joint == 3);
     Check("parse: Same", qp::Same(qp::Parse(""), qp::Settings()) && !qp::Same(s, qp::Settings()));
@@ -173,7 +186,7 @@ qp::Place RestPlace(const qp::Settings& s, const qp::Own& own, float hipsAt[3] =
     qp::Frame f;
     qp::JointFrame(j, a, &f);
     qp::Place p;
-    qp::Plan(f, s, 17.0f, own, &p);
+    qp::Plan(f, qp::Worn(s, true), 17.0f, own, &p);  // the saddle's way, rigid on joint 3
     if (hipsAt) std::memcpy(hipsAt, hips, sizeof(hips));
     return p;
 }
@@ -222,16 +235,16 @@ void TestPlan() {
 
     // quiver_turn: the rise, the sweep, the roll.
     qp::Settings t;
-    t.turn[0] = 30.0f;
+    t.saddleTurn[0] = 30.0f;
     const qp::Place r = RestPlace(t, none);
     const float risen[3] = {0, -std::cos(0.5235988f), std::sin(0.5235988f)};
     Check("turn: a 30 deg rise", Near3(r.rows + 8, risen, 1e-4f) && Near3(r.mouth, mouth));
-    t.turn[0] = 0.0f;
-    t.turn[1] = 20.0f;
+    t.saddleTurn[0] = 0.0f;
+    t.saddleTurn[1] = 20.0f;
     const qp::Place sw = RestPlace(t, none);
     Check("turn: a 20 deg sweep points the mouth back", sw.rows[8] < -0.3f && sw.rows[9] < -0.9f && Near(sw.rows[10], 0.0f, 1e-4f));
-    t.turn[1] = 0.0f;
-    t.turn[2] = 90.0f;
+    t.saddleTurn[1] = 0.0f;
+    t.saddleTurn[2] = 90.0f;
     const qp::Place rl = RestPlace(t, none);
     Check("turn: a 90 deg roll turns its face, not its length",
           Near3(rl.rows + 8, right, 1e-4f) && Near(qp::AngleDeg(rl.rows, back), 90.0f, 0.1f) && Orthonormal(rl.rows));
@@ -383,7 +396,7 @@ void TestWaitingArrow() {
     const float hx[3] = {0, 0, -1}, hy[3] = {1, 0, 0}, hz[3] = {0, -1, 0}, hat[3] = {30, -20, 120};
     Joint(hx, hy, hz, hat, held);
     float arrow[16];
-    Check("waiting arrow: laid in the quiver", qp::WaitingArrow(held, p.mouth, p.rows + 8, arrow));
+    Check("waiting arrow: laid in the quiver", qp::WaitingArrow(held, p.mouth, p.rows + 8, qp::kNockOut, arrow));
     const float into[3] = {-p.rows[8], -p.rows[9], -p.rows[10]};
     Check("waiting arrow: its tip down the quiver", Near3(arrow, into, 1e-4f));
     Check("waiting arrow: a turn", Orthonormal(arrow));
@@ -393,9 +406,26 @@ void TestWaitingArrow() {
     const float ax[3] = {1, 0, 0}, ay[3] = {0, -1, 0}, az[3] = {0, 0, -1};
     Joint(ax, ay, az, hat, held);
     Check("waiting arrow: a hand along the quiver still gives a turn",
-          qp::WaitingArrow(held, p.mouth, p.rows + 8, arrow) && Orthonormal(arrow));
+          qp::WaitingArrow(held, p.mouth, p.rows + 8, qp::kNockOut, arrow) && Orthonormal(arrow));
     const float none[3] = {0, 0, 0};
-    Check("waiting arrow: no way, no place", !qp::WaitingArrow(held, p.mouth, none, arrow));
+    Check("waiting arrow: no way, no place", !qp::WaitingArrow(held, p.mouth, none, qp::kNockOut, arrow));
+    // 12:19 of 2026-12-16: its joint 4 cm out of the mouth put its front (72 cm ahead) out of the
+    // closed end, by the left hip and the bow hand. Now its front stops at the closed end.
+    const float front = 72.0f;  // ArrowNock.h kArrowReach
+    const float out = qp::WaitingOut(front, 17.0f);
+    Check("waiting arrow: its joint 27 cm out of the mouth", Near(out, 72.0f - 17.0f - qp::kBodyBelowOrigin, 1e-3f));
+    Check("waiting arrow: never less than the least", Near(qp::WaitingOut(30.0f, 17.0f), qp::kNockOut) &&
+                                                          Near(qp::WaitingOut(NAN, 17.0f), qp::kNockOut));
+    qp::WaitingArrow(held, p.mouth, p.rows + 8, out, arrow);
+    float tip[3], closed[3];
+    for (int k = 0; k < 3; ++k) tip[k] = arrow[12 + k] + front * arrow[k];
+    qp::ClosedEnd(p, qp::kBodyBelowOrigin, closed);
+    Check("waiting arrow: its front at the closed end, not past it", Dist(tip, closed) < 0.01f);
+    float oldTip[3];
+    qp::WaitingArrow(held, p.mouth, p.rows + 8, qp::kNockOut, arrow);
+    for (int k = 0; k < 3; ++k) oldTip[k] = arrow[12 + k] + front * arrow[k];
+    Check("waiting arrow: at 4 cm out its front was 23 cm past the closed end, on his left",
+          Near(Dist(oldTip, closed), 23.0f, 0.01f) && oldTip[1] > 40.0f);
 }
 
 // --- Against his body, the grips and the gadgets, at rest -------------------------------------
@@ -408,9 +438,81 @@ float SegmentDistance(const float p[3], const float a[3], const float b[3]) {
     return Dist(p, c);
 }
 
+// On foot: his hips along his chest's level heading (the belt's gadgets' frame), his root the
+// world's (so model space is the world).
+const float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+qp::Place FootPlace(const tg::Body& body, const qp::Settings& s = qp::Settings()) {
+    qp::Frame f;
+    qp::Place p;
+    if (!qp::BeltFrameWorld(body, kIdentity, &f) || !qp::Plan(f, qp::Worn(s, false), 17.0f, qp::Own(), &p)) {
+        Check("foot: planned", false);
+    }
+    return p;
+}
+
+void TestOnFoot() {
+    // The owner, 12:35 of 2026-12-16: "the quiver needs to be BOTTOM-RIGHT — right now it feels
+    // like bottom-left/centre" (laid across the back on his pelvis, which the bow's stance turns).
+    const tg::Body rest = tg::RestBody();
+    const qp::Place p = FootPlace(rest);
+    const float mouth[3] = {7.0f - 20.0f, -30.0f, 98.0f + 28.0f};
+    Check("foot: the mouth 20 behind, 30 right of, 28 over the hip joint", Near3(p.mouth, mouth));
+    float closed[3];
+    qp::ClosedEnd(p, qp::kBodyBelowOrigin, closed);
+    bool right = true;
+    for (int i = 0; i <= 10; ++i) {
+        const float t = i / 10.0f;
+        right = right && closed[1] + (p.mouth[1] - closed[1]) * t <= -24.0f;
+    }
+    Check("foot: all of it right of his middle, past his hip (24 cm)", right);
+    Check("foot: all of it behind his hip joint", p.mouth[0] < rest.hips[0] - 15.0f && closed[0] < rest.hips[0] - 5.0f);
+    Check("foot: bottom: the mouth under his chest joint, the closed end under his hip joint",
+          p.mouth[2] < rest.chest[2] && closed[2] < rest.hips[2]);
+    Check("foot: its mouth up, leaning back 15 deg", p.rows[10] > 0.95f && p.rows[8] < -0.2f);
+    // Top-left against bottom-right: the bow's spot over the left shoulder.
+    float bow[3];
+    grips::SpotPoint(rest, grips::kBowSpot, bow);
+    Check("foot: the bow's spot top-left, the quiver's mouth bottom-right",
+          bow[1] > 10.0f && p.mouth[1] < -20.0f && bow[2] - p.mouth[2] > 20.0f);
+    Check("bow: over the left shoulder: behind the chest joint, left of it, above it",
+          bow[0] < rest.chest[0] - 10.0f && bow[1] > 15.0f && bow[2] > rest.chest[2] + 20.0f);
+    // It turns with his chest's heading (not his pelvis): turned to his left, still on his right.
+    tg::Body turned = rest;
+    turned.forward[0] = 0.0f;
+    turned.forward[1] = 1.0f;
+    turned.left[0] = -1.0f;
+    turned.left[1] = 0.0f;
+    const qp::Place q = FootPlace(turned);
+    Check("foot: turned 90 deg left, the mouth on his right (+X) and behind (-Y)",
+          Near(q.mouth[0], 7.0f + 30.0f, 0.01f) && Near(q.mouth[1], -20.0f, 0.01f));
+    // Leaning forward 30 deg: the belt frame stays level (as the gadgets on the belt).
+    tg::Body lean = rest;
+    const float s30 = std::sin(0.5236f), c30 = std::cos(0.5236f);
+    lean.forward[0] = c30;
+    lean.forward[2] = -s30;
+    lean.up[0] = s30;
+    lean.up[2] = c30;
+    Check("foot: leaning, it stays level", Near3(FootPlace(lean).mouth, p.mouth, 0.01f));
+    // A world root moved and turned: the frame follows it.
+    float root[16];
+    std::memcpy(root, kIdentity, sizeof(root));
+    root[0] = 0.0f;  // forward along world +Y, left along world -X
+    root[1] = 1.0f;
+    root[4] = -1.0f;
+    root[5] = 0.0f;
+    root[12] = 1000.0f;
+    root[13] = -500.0f;
+    root[14] = 20.0f;
+    qp::Frame wf;
+    qp::Place w;
+    Check("foot: through his root", qp::BeltFrameWorld(rest, root, &wf) && qp::Plan(wf, qp::Worn(qp::Settings(), false), 17.0f, qp::Own(), &w));
+    const float worldMouth[3] = {1000.0f - mouth[1], -500.0f + mouth[0], 20.0f + mouth[2]};
+    Check("foot: in the world where his model space puts it", Near3(w.mouth, worldMouth, 0.01f));
+}
+
 void TestOnHim() {
     const tg::Body rest = tg::RestBody();
-    const qp::Place p = RestPlace(qp::Settings(), qp::Own());
+    const qp::Place p = FootPlace(rest);
     float closed[3];
     qp::ClosedEnd(p, qp::kBodyBelowOrigin, closed);
     // (b) Seen: past his right hip's outline (18 cm), behind him, outside the body's occluder.
@@ -478,6 +580,29 @@ void TestOnHim() {
     Check("back slot: a handle not finite is the hip spot", k == 2 && Near(rivals[1].cm, Dist(oldSpot, p.mouth), 1e-3f));
     Check("back slot: no quiver, no neighbour there",
           tsv::backslot::Rivals(rest, p.mouth, grips::Quiver::None, bg.bowReach, bg.quiverReach, rivals, p.mouth) == 1);
+}
+
+void TestGrabHandle() {
+    // The grab system's quiver handle takes either facing (reached behind the hip any way round:
+    // 12:19 of 2026-12-16, facing -0.71 to -0.98); the bow's grip keeps its one way.
+    float at[16];
+    const float x[3] = {1, 0, 0}, y[3] = {0, 1, 0}, z[3] = {0, 0, 1}, place[3] = {-14, -24, 112};
+    Joint(x, y, z, place, at);
+    const tsv::grabsys::Item quiver = tsv::grabsys::AtPlace(tsv::grabsys::kQuiver, at, tsv::grabsys::State::InSlot,
+                                                            tsv::grabsys::Body::Hips, 26.0f, 0.0f);
+    const tsv::grabsys::Item bow = tsv::grabsys::AtPlace(tsv::grabsys::kBow, at, tsv::grabsys::State::InSlot,
+                                                         tsv::grabsys::Body::Back, 35.0f, 0.3f, tsv::grabsys::kLeftHand);
+    Check("grab: the quiver's arrows take either facing", quiver.handles[0].anyFacing);
+    Check("grab: the bow's grip does not", !bow.handles[0].anyFacing);
+    tsv::grabsys::Measure m;
+    m.ok = true;
+    m.distance = 8.0f;
+    m.facing = -0.9f;
+    const tsv::grabsys::Weights w;
+    tsv::grabsys::Measure faced = m;
+    faced.facing = 0.9f;
+    Check("grab: a palm turned away scores as one facing it", Near(tsv::grabsys::Score(m, quiver.handles[0], w),
+                                                                   tsv::grabsys::Score(faced, quiver.handles[0], w), 1e-5f));
 }
 
 void TestJointLike() {
@@ -550,7 +675,7 @@ float RoomInSaddle(const qp::Settings& s, float lean, float twist = 0.0f) {
     qp::Frame f;
     qp::JointFrame(j, a, &f);
     qp::Place p;
-    qp::Plan(f, s, 17.0f, qp::Own(), &p);
+    qp::Plan(f, qp::Worn(s, true), 17.0f, qp::Own(), &p);
     float closed[3], tips[3];
     qp::ClosedEnd(p, qp::kBodyBelowOrigin, closed);
     for (int k = 0; k < 3; ++k) tips[k] = p.mouth[k] + 10.0f * p.rows[8 + k];  // the fletchings out of it
@@ -577,7 +702,7 @@ void TestSaddle() {
         qp::Frame f;
         qp::JointFrame(j, a, &f);
         qp::Place p;
-        qp::Plan(f, s, 17.0f, qp::Own(), &p);
+        qp::Plan(f, qp::Worn(s, true), 17.0f, qp::Own(), &p);
         Check("saddle: its lowest point 8.5 cm over the hip joint", Near(qp::LowestOver(p, kUp, hips), 14.0f - qp::kRadius, 0.01f));
         const float none[3] = {0, 0, 0};
         Check("saddle: no up, no height", std::isnan(qp::LowestOver(p, none, hips)));
@@ -601,7 +726,7 @@ void TestSaddle() {
     }
     // A 30 deg rise drops its closed end into the rear arch: the default is level for that.
     qp::Settings steep;
-    steep.turn[0] = 30.0f;
+    steep.saddleTurn[0] = 30.0f;
     Check("saddle: a 30 deg rise would reach the rear arch", RoomInSaddle(steep, -10.0f) < 0.0f);
 }
 
@@ -615,8 +740,10 @@ int main() {
     TestQuaternion();
     TestWatch();
     TestWaitingArrow();
+    TestOnFoot();
     TestOnHim();
     TestJointLike();
+    TestGrabHandle();
     TestSaddle();
     std::printf("quiver_place_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures == 0 ? 0 : 1;

@@ -8,7 +8,7 @@
 cbuffer Constants : register(b0) {
     float4 c0;   // tanH, tanV, strength, near (cm)
     float4 c1;   // the made camera's forward (world), the ground's height from it (cm)
-    float4 c2;   // its right
+    float4 c2;   // its right, 1 at a cut
     float4 c3;   // its up, 1: the plane known
     float4 c4;   // the newer image's forward on the made camera's (forward, right, up)
     float4 c5;   // its right
@@ -83,7 +83,8 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float farNow = smoothstep(c12.w, c12.w * 1.25, cmNow);
     float farBefore = lerp(1.0, smoothstep(c12.w, c12.w * 1.25, cmBefore), c11.w);
     float farW = farOn * farNow * farBefore;
-    float w = max(max(bodyNow, bodyBefore), farW) * c0.z * Inside(nuv);
+    // A cut (FgShadowHold.h IsCut): the whole made frame is the newer image, turned.
+    float w = max(max(max(bodyNow, bodyBefore), farW), c2.w) * c0.z * Inside(nuv);
     float4 colour = realImage.SampleLevel(linearClamp, nuv, 0);
     return float4(colour.rgb, w);
 }

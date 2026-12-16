@@ -759,6 +759,41 @@ int PiecesAlive(uint64_t now) {
     return n;
 }
 
+// What was cut off each body lately, for what the player stuck in him (StuckFollow.h, PiecesOf and
+// HeadOf): the game's pieces (an arm, the game's own head piece) with the joint of his they were
+// cut at, and his head as the mod cut it (1 flying, 2 hidden on his body). The camera update's own.
+struct CutRecord {
+    uintptr_t person = 0;
+    uintptr_t piece = 0;
+    int32_t joint = -1;
+    int head = 0;
+    uint64_t tick = 0;
+};
+constexpr int kCutRecords = 32;
+CutRecord g_cutRecords[kCutRecords];
+int g_cutRecordNext = 0;
+
+void KeepPiece(uintptr_t person, uintptr_t piece, int32_t joint, uint64_t now) {
+    if (!person || !piece) return;
+    CutRecord& r = g_cutRecords[g_cutRecordNext];
+    g_cutRecordNext = (g_cutRecordNext + 1) % kCutRecords;
+    r = CutRecord{person, piece, joint, 0, now};
+}
+
+void KeepHead(uintptr_t person, int head, uint64_t now) {
+    if (!person) return;
+    for (CutRecord& r : g_cutRecords) {
+        if (r.person == person && !r.piece && r.head) {
+            r.head = head;
+            r.tick = now;
+            return;
+        }
+    }
+    CutRecord& r = g_cutRecords[g_cutRecordNext];
+    g_cutRecordNext = (g_cutRecordNext + 1) % kCutRecords;
+    r = CutRecord{person, 0, -1, head, now};
+}
+
 int BloodOption() {
     uint8_t v = 0;
     if (!g_found.bloodOption || !ReadValue(g_base + g_found.bloodOption, &v)) return -1;
@@ -1061,6 +1096,7 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     }
     g_cut[g_cutNext] = b.target;
     g_cutNext = (g_cutNext + 1) % 32;
+    KeepHead(b.target, flying ? 1 : 2, now);  // what is stuck in his head follows it (StuckFollow.h)
     const OwnHead after = PlanOwnHead(b.target, rows);
     char blood[160];
     Bleed(p, rows, c, v.bloodOption, blood, sizeof(blood));
@@ -1130,6 +1166,7 @@ void HideAfterAll(uintptr_t person, const char* why) {
             kName, static_cast<unsigned long long>(person), hid);
         return;
     }
+    KeepHead(person, 2, GetTickCount64());  // what is stuck in his head goes with it (StuckFollow.h)
     const OwnHead after = PlanOwnHead(person, rows);
     Log("%s: HEAD of %llX hidden after all (%s): hid %d of %d head group(s), %d head(s) still shown (reads back)",
         kName, static_cast<unsigned long long>(person), why, hid, own.plan.hideCount, after.visible);
@@ -1291,6 +1328,18 @@ void StepGamePieces(uint64_t now) {
             Read(free->note.person + kSlotsAt, slots, sizeof(slots));
             for (int k = 0; k < kSlots; ++k) {
                 if (slots[k] == free->note.data) slot = k;
+            }
+            // What is stuck in the part follows it (StuckFollow.h): the joint it was cut at is its row's
+            // piece joint, else the joint it hangs on.
+            {
+                int32_t cutAt = free->joint;
+                Rows rows;
+                if (ReadRows(free->note.person, &rows)) {
+                    for (int k = 0; k < rows.count; ++k) {
+                        if (rows.row[k].data == free->note.data) cutAt = rows.row[k].pieceKind;
+                    }
+                }
+                KeepPiece(free->note.person, free->note.piece, cutAt, free->note.tick);
             }
             const bool flung = free->note.joint == ~0ULL;
             char joint[96];
@@ -1470,6 +1519,7 @@ void CutPart(Pending& p, uint64_t now) {
     g_cutNext = (g_cutNext + 1) % 32;
     g_pieces[g_piecesNext] = now;
     g_piecesNext = (g_piecesNext + 1) % 32;
+    KeepPiece(b.target, piece, row.pieceKind, now);  // what is stuck in it follows it (StuckFollow.h)
     // The push: along the blade.
     char pushed[200];
     alignas(16) float velocity[4] = {};
@@ -1979,6 +2029,29 @@ void KageKubiCut(const Blow& blow) {
         }
     }
     Cut(p, GetTickCount64());
+}
+
+int PiecesOf(uintptr_t person, CutOff* out, int most) {
+    if (!person || !out || most <= 0) return 0;
+    const uint64_t now = GetTickCount64();
+    int n = 0;
+    for (int k = 1; k <= kCutRecords && n < most; ++k) {
+        const CutRecord& r = g_cutRecords[(g_cutRecordNext - k + kCutRecords) % kCutRecords];
+        if (r.person != person || !r.piece || now - r.tick > kPieceLifeMs) continue;
+        out[n].piece = r.piece;
+        out[n].joint = r.joint;
+        out[n].tick = r.tick;
+        ++n;
+    }
+    return n;
+}
+
+int HeadOf(uintptr_t person) {
+    if (!person) return 0;
+    for (const CutRecord& r : g_cutRecords) {
+        if (r.person == person && !r.piece && r.head) return r.head;
+    }
+    return 0;
 }
 
 void Step(uint64_t now) {

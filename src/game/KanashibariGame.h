@@ -42,6 +42,11 @@ void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
 bool Parries(uintptr_t target, const float from[3]);
 // Any thread: `person` is bound in the realm now.
 bool IsBound(uintptr_t person);
+// The game's damage function (HitLog.cpp OnDamage, the game's thread), first: a damaging hit on a
+// bound enemy not by another enemy (`byEnemy`) kills him (a boss in two: Kanashibari.h
+// StrikeAmount); a hit on the onryō (`onJin`) by a bound enemy, or an arrow loosed where a bound
+// enemy stood, does nothing. Writes the hit's amount. One atomic load while the realm is closed.
+void OnDamage(uintptr_t target, uintptr_t hit, bool byEnemy, bool onJin);
 // Any thread (RealHit's NoteAttackerOfJin): `attacker`'s hit is on the onryō now.
 void NoteAttacker(uintptr_t attacker);
 

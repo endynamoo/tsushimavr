@@ -32,7 +32,7 @@ item are in [CHANGELOG.md](../CHANGELOG.md) under [Unreleased].
 | The title menu, passes 3 to 5: rows taken out, the cursor skip, Options in the corner, silent presses (PR #49) | Verified (bout 195) | [MAIN-MENU.md](MAIN-MENU.md) |
 | Bow aim help 43% more: cone 8.6 deg, turn up to 5.7 deg (PR #49) | Verified | CHANGELOG |
 | The quiver mesh on the grab spot, its arrows the count (`quiver_mesh.txt`) | Built | [RE-NOTES.md](RE-NOTES.md) "The quiver on Jin" |
-| The quiver across the lower back, rigid on the hips, clear of the saddle (back_slot.txt `quiver_*`) | Built, not headset-tested | [RE-NOTES.md](RE-NOTES.md) "The quiver across the lower back" |
+| The quiver at the right hip on foot, across the lower back in the saddle (clear of it); the bow taken over the left shoulder (back_slot.txt `quiver_*`) | Built; the saddle way headset-seen, the rest not tested | [RE-NOTES.md](RE-NOTES.md) "The quiver across the lower back" |
 | Downed is not dead (the game's life state); downed, no swings and the game has his body; on death the sword flies out | Built | CHANGELOG |
 | The HUD: no red cards from the hit flash, the bow's banners whole, the low-health and revive prompt line in a fight | Built | [FLOATING-UI.md](FLOATING-UI.md) |
 | Enemy defend: real hits count toward guarding (`enemy_defend.txt`) | First fix inert (bout 206); the second (the tag, the context-0 raise, the react-mode fallback) built | [ENEMY-DEFEND.md](ENEMY-DEFEND.md) |
@@ -312,7 +312,7 @@ second, with no restart. Delete a file to return to the default.
 | `vr_bow.txt` | Unfinished: the bow with the hands |
 | `infinite_arrows.txt` | Arrows are not used up; `all`: no ammunition is |
 | `infinite_resolve.txt` | Development: Jin's Resolve stays full (heal, revive, Ghost weapons, Mushin, Kage-Kubi); on in bout 213, not confirmed yet |
-| `quiver_mesh.txt` | On without the file: Jin's quiver across the lower back (its place: back_slot.txt's `quiver_joint`, `quiver_offset`, `quiver_turn`, `quiver_lower_back 0` for the old hip spot), its arrows as many as he has; `off 1` turns it off ([LAUNCHER-SETTINGS.md](LAUNCHER-SETTINGS.md)) |
+| `quiver_mesh.txt` | On without the file: Jin's quiver at the right hip on foot and across the lower back in the saddle (its places: back_slot.txt's `quiver_offset`, `quiver_turn`, `quiver_joint`, `quiver_saddle_offset`, `quiver_saddle_turn`, `quiver_lower_back 0` for the old hip spot), its arrows as many as he has; `off 1` turns it off ([LAUNCHER-SETTINGS.md](LAUNCHER-SETTINGS.md)) |
 | `enemy_defend.txt` | On without the file: real hits count toward enemies guarding; `off`, `game`, or 1 to 9 ([ENEMY-DEFEND.md](ENEMY-DEFEND.md)) |
 | `torso_gadgets.txt` | Unfinished: the gourd and kunai from Jin's body |
 | `dismount_draw.txt` | A draw in the air or right after the horse works as on foot: the scabbard's place in the saddle is kept apart from its place on foot; in the air the draw starts as the hand takes the handle and presses `X`, then `LB` every 150 ms until the game draws it (it ignored `LB` in the air in bout 65); for 3 s after landing `LB` is pressed every 150 ms. The file may name the buttons for the air (`X LB` by default) |

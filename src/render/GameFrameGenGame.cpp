@@ -135,6 +135,9 @@ struct State {
         uint32_t body[2] = {0, 0}, bodyRide = 0, bodyOff = 0, bodyNoDepth = 0, bodyNoCamera = 0, bodyNoPipeline = 0;
         uint32_t bodyNoEarlier = 0, bodyNoPlane = 0, depthCopies = 0, depthFailed = 0;
         uint32_t farPart = 0;  // far_hold=: made frames whose far part comes from the newer image
+        // fix/fg-holds-cuts: cuts between an eye's two images; made frames that were the newer image
+        // whole at one; shadow patches left out at one.
+        uint32_t cuts = 0, cutWhole = 0, holdCut = 0;
         double movedSum = 0.0, movedMost = 0.0;
         uint32_t movedCount = 0;
     } n;
@@ -303,15 +306,18 @@ void Report(State& s) {
             n.gated, n.holdOff, n.rideOff, n.rideNoDepth, n.noCaster, n.noSun, n.notStanding, n.noPipeline,
             n.movedCount ? n.movedSum / n.movedCount : 0.0, n.movedMost, n.movedCount);
     }
-    if (any && (n.body[0] || n.body[1] || n.bodyOff || n.bodyNoDepth || n.bodyNoCamera || n.bodyNoPipeline)) {
+    if (any && (n.body[0] || n.body[1] || n.bodyOff || n.bodyNoDepth || n.bodyNoCamera || n.bodyNoPipeline ||
+                n.cuts)) {
         Log("game fg: body hold 10 s: body_hold=%d far_hold=%d: made frames with the patch (what is near in either "
             "real image and not the ground, and what is far in both, from the newer one) left %u right %u (%u with "
             "the far part, %u in the saddle, %u with the newer image's depth only, %u without the ground plane); "
             "without it: %u by body_hold=0 and far_hold=0, %u no depth of the image (game_depth.txt or native "
-            "stereo's copy), %u no camera, %u no pipeline; depths copied %u, failed %u",
+            "stereo's copy), %u no camera, %u no pipeline; depths copied %u, failed %u; cuts between an eye's "
+            "images (moved over 120 cm or turned over 25 deg: Genjutsu's swap, a blink, a teleport) %u, made "
+            "frames that were the newer image whole there %u, shadow patches left out there %u",
             s.settings.bodyHold ? 1 : 0, s.settings.farHold ? 1 : 0, n.body[0], n.body[1], n.farPart, n.bodyRide,
             n.bodyNoEarlier, n.bodyNoPlane, n.bodyOff, n.bodyNoDepth, n.bodyNoCamera, n.bodyNoPipeline, n.depthCopies,
-            n.depthFailed);
+            n.depthFailed, n.cuts, n.cutWhole, n.holdCut);
     }
     s.n = State::Counts{};
     s.since = now;
@@ -1101,8 +1107,13 @@ uint64_t AtCapture(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12
         e.bodyOn[k] = false;
         e.depthNew[k] = depthNow;
         e.depthOld[k] = depthBefore;
+        // fix/fg-holds-cuts: a cut between the eye's two real images (FgShadowHold.h IsCut).
+        const bool cut = cameraOk && haveBefore && fgshadow::IsCut(cameraBefore.m, camera.m);
+        if (cut) ++s.n.cuts;
         if (!s.settings.shadowHold) {
             ++s.n.holdOff;
+        } else if (cut) {
+            ++s.n.holdCut;  // the capsule's two places are not one shadow's
         } else if (image.caster.riding && !s.settings.shadowRide) {
             ++s.n.rideOff;
         } else if (!MayHold(image.caster.riding, depthNow != nullptr)) {
@@ -1128,7 +1139,7 @@ uint64_t AtCapture(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12
         // far in both images, from the newer image.
         if (!s.settings.bodyHold && !s.settings.farHold) {
             ++s.n.bodyOff;
-        } else if (!depthNow) {
+        } else if (!depthNow && !cut) {
             ++s.n.bodyNoDepth;
         } else if (!cameraOk || !haveBefore) {
             ++s.n.bodyNoCamera;
@@ -1136,12 +1147,14 @@ uint64_t AtCapture(ID3D12Device* device, ID3D12GraphicsCommandList* list, ID3D12
             ++s.n.bodyNoPipeline;
         } else {
             fgshadow::DepthGate gate = image.depthGate;
-            gate.on = true;
+            gate.on = depthNow != nullptr;
             const bool plane = image.caster.known;
+            // At a cut the whole made frame is the newer image, turned (no depth needed).
             e.bodyOn[k] = fgbody::Build(cameraBefore, camera, image.tanH, image.tanV, 1.0f, image.caster.riding, plane,
-                                        image.caster.root[2], depthBefore != nullptr, gate, &e.body[k],
-                                        s.settings.bodyHold, s.settings.farHold);
-            if (e.bodyOn[k] && s.settings.farHold) ++s.n.farPart;
+                                        image.caster.root[2], depthBefore != nullptr && !cut, gate, &e.body[k],
+                                        s.settings.bodyHold, s.settings.farHold, cut);
+            if (e.bodyOn[k] && s.settings.farHold && !cut) ++s.n.farPart;
+            if (e.bodyOn[k] && cut) ++s.n.cutWhole;
             if (e.bodyOn[k]) {
                 if (image.caster.riding) ++s.n.bodyRide;
                 if (!depthBefore) ++s.n.bodyNoEarlier;
@@ -1272,7 +1285,7 @@ void AfterCapture(ID3D12CommandQueue* queue) {
         ++s.inSubmit;  // the end of the contexts waits for it (Drain)
         const bool ready = s.holdPso && s.holdRoot && s.holdSrv && s.holdRtv && e.holdList[k];
         shadowOn = ready && e.holdOn[k];
-        bodyOn = ready && e.bodyOn[k] && s.bodyPso && e.depthNew[k];
+        bodyOn = ready && e.bodyOn[k] && s.bodyPso;  // at a cut without a depth: null views
         hold = shadowOn || bodyOn;
         e.holdOn[k] = false;
         e.bodyOn[k] = false;

@@ -194,6 +194,26 @@ inline Camera Halfway(const Camera& a, const Camera& b) {
     return h;
 }
 
+// --- A cut between an eye's two real images (fix/fg-holds-cuts) ----------------------------
+//
+// The owner, 2026-12-16 12:20 (FG on): "now close rendering is broken — Genjutsu changes road and
+// sky". Genjutsu's swap (12:11:56: `THE SWAP ... 1.8 m apart`), Kage-Kubi's blink, a teleport or a
+// recentre put the eye's two real images in different places: no made frame between them is right,
+// and the patches (the turn only, a plane, a capsule) would lay the newer image's pixels where they
+// do not belong. A camera that moved farther than kCutCm, or turned more than kCutCos allows,
+// between two real images is a cut: the made frame is the newer image itself, turned, and nothing is
+// held halfway. A gallop moves about 60 cm between two of an eye's images at 24 a second.
+inline constexpr float kCutCm = 120.0f;
+inline constexpr float kCutCos = 0.9063078f;  // cos 25 degrees: a turn faster than 600 degrees a second
+
+// `a`, `b`: cameras (rows forward, left, up, position; cm).
+inline bool IsCut(const float a[16], const float b[16]) {
+    const float d0 = b[12] - a[12], d1 = b[13] - a[13], d2 = b[14] - a[14];
+    const float move = std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);
+    const float turn = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    return !std::isfinite(move) || move > kCutCm || !(turn >= kCutCos);
+}
+
 // --- The shader's constants (shaders/fg_shadow_hold.hlsl) ----------------------------------
 
 inline constexpr unsigned kConstants = 48;  // twelve float4
