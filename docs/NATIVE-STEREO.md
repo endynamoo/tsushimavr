@@ -3443,3 +3443,26 @@ tested setup is now what the launcher and the shipped defaults give:
   `fsr per_eye sharpen 0.3` (docs/UPSCALE.md "The launcher's automatic choice"). SMAA stays
   selectable (`vr_aa.txt`, which stays over all). Alternate eyes are unchanged (SMAA,
   `sharpen 0.6`).
+
+## The floor's holes at lod 6 (2026-12-16, the owner's live A/B; `lod_only=`)
+
+The owner, in the headset: whole patches of the ground missing past about 15 m, moving with the
+player, worse on head turns, in both eyes and in the real images (`real_only=1` and `far_hold=0`
+changed nothing; `occlusion_off=1` made it worse). Live, one word at a time (13:33-13:42):
+
+| Setting | Floor | Pop-in |
+|---|---|---|
+| lod 6 (all three scales) | patches missing | good |
+| lod 6 on +0x688 only (`lod_only=688`) | patches missing | worse |
+| lod 6 with grass 1, flowers 1, far 1 | patches missing | - |
+| lod 1 (the game's own) | whole | bad |
+| lod 2 | whole | bad |
+| **lod 4** | **whole** | **acceptable** |
+
+So the mesh-detail scale +0x688 past about x4 drops whole ground patches. Its readers (the
+proxy walk's 1/s, +0x784B00, +0x58C8AE, +0x9DA283, the occlusion job +0x9E6432, and +0x806160's
++0x625154, +0x627860, +0x6289FD, +0x633B30) were not narrowed down further [the A/B only]; the
+leading reading is that the detail asked for at x6 reaches past what the game streams or budgets
+for the ground. The shipped `stereo_profile.txt` is now `grass 1, flowers 1, far 1, bushes 1.5,
+shadows 1, near 1, lod 4`. `lod_only=688+68c+690` (or any of them; `all` by default) in
+native_stereo.txt picks which of the three scales take `lod_scale=`, for the next A/B.
