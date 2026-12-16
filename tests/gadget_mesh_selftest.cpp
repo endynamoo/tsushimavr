@@ -1142,9 +1142,51 @@ void TestShade() {
     Check("shade: ring weights favour the side faced",
           NearF(gs::RingWeight(1.0f, 0.0f, 0.0f, 0.0f), 1.0f, 1e-6f) &&
               gs::RingWeight(0.0f, -1.0f, 0.0f, -1.0f) > 1.9f && gs::RingWeight(0.0f, 1.0f, 0.0f, -1.0f) < 0.2f);
-    Check("shade: steel is sharper than wood", gs::Shininess(gs::Roughness(1.0f)) > 150.0f &&
-                                                    gs::Shininess(gs::Roughness(0.0f)) < 15.0f &&
-                                                    gs::Shininess(gs::Roughness(0.0f)) > 5.0f);
+    Check("shade: steel is sharper than wood, but no mirror", gs::Shininess(gs::Roughness(1.0f)) > 30.0f &&
+                                                                   gs::Shininess(gs::Roughness(1.0f)) < 150.0f &&
+                                                                   gs::Shininess(gs::Roughness(0.0f)) < 15.0f &&
+                                                                   gs::Shininess(gs::Roughness(0.0f)) > 5.0f);
+    // Forged steel (the owner on 9217b007e: "metal too smooth, needs roughness").
+    float least = 1.0f, most = 0.0f, sum = 0.0f, hashLeast = 1.0f, hashMost = 0.0f;
+    int n = 0;
+    double acrossStep = 0.0, alongStep = 0.0;
+    for (int ix = 0; ix < 40; ++ix) {
+        for (int iz = 0; iz < 80; ++iz) {
+            const float x = -1.5f + 0.075f * ix, z = 4.0f + 0.15f * iz;
+            const float r = gs::SteelRoughness(gs::Streaks(x, z), gs::Blotches(x, z));
+            least = std::fmin(least, r);
+            most = std::fmax(most, r);
+            sum += r;
+            ++n;
+            acrossStep += std::fabs(gs::Streaks(x + 0.2f, z) - gs::Streaks(x, z));
+            alongStep += std::fabs(gs::Streaks(x, z + 0.2f) - gs::Streaks(x, z));
+            const float h = gs::Hash01(ix - 20, iz * 7 - 300);
+            hashLeast = std::fmin(hashLeast, h);
+            hashMost = std::fmax(hashMost, h);
+        }
+    }
+    std::printf("  steel: roughness %.3f to %.3f, mean %.3f; streak change across %.3f, along %.3f\n", least, most,
+                sum / n, acrossStep / n, alongStep / n);
+    Check("steel: rough, within forged steel's 0.35..0.58", least >= 0.35f && most <= 0.58f);
+    Check("steel: it varies over the blade", least < 0.41f && most > 0.49f);
+    Check("steel: about 0.45 on average", NearF(sum / n, 0.45f, 0.03f));
+    Check("steel: streaks change across the blade, hardly along it", acrossStep > 6.0 * alongStep);
+    Check("steel: the hash within 0..1", hashLeast >= 0.0f && hashMost < 1.0f && hashMost - hashLeast > 0.9f);
+    Check("steel: the same hash each time", gs::Hash01(3, -7) == gs::Hash01(3, -7) && gs::Hash01(3, -7) != gs::Hash01(-7, 3));
+    Check("steel: forge scale and edges darken it", gs::SteelShade(0.0f, 1.0f) < gs::SteelShade(1.0f, 1.0f) &&
+                                                       gs::SteelShade(1.0f, 0.0f) < gs::SteelShade(1.0f, 1.0f) &&
+                                                       gs::SteelShade(0.0f, 0.0f) >= 0.5f && gs::SteelShade(1.0f, 1.0f) <= 1.051f);
+    const float old = gs::Shininess(0.32f), now = gs::Shininess(gs::kRoughMetal);
+    Check("steel: a dimmer highlight than the mirror's", gs::Highlight(1.0f, now) < 0.5f * gs::Highlight(1.0f, old));
+    Check("steel: and a wider one", gs::Highlight(0.97f, now) > 2.0f * gs::Highlight(0.97f, old));
+    Check("steel: brushed: drawn out across the grooves",
+          gs::BrushedHighlight(0.97f, 0.0f, 0.2431f, now) > 4.0f * gs::BrushedHighlight(0.97f, 0.2431f, 0.0f, now));
+    Check("steel: brushed: its peak where N meets H", gs::BrushedHighlight(1.0f, 0.0f, 0.0f, now) > 1.0f);
+    Check("steel: a rough reflection is dimmer at grazing", NearF(gs::FresnelRough(0.04f, 0.0f, 0.45f), 0.55f, 1e-5f) &&
+                                                               NearF(gs::FresnelRough(0.6f, 0.0f, 0.45f), 0.6f, 1e-5f) &&
+                                                               NearF(gs::FresnelRough(0.3f, 1.0f, 0.45f), 0.3f, 1e-6f));
+    Check("steel: its mirror blurred", gs::MirrorSharpness(gs::kRoughMetal) < 4.5f && gs::MirrorSharpness(0.2f) == 6.0f &&
+                                          gs::MirrorBlur(gs::kRoughMetal) > 0.5f);
     Check("shade: Fresnel at normal incidence is F0", NearF(gs::Fresnel(0.04f, 1.0f), 0.04f, 1e-6f));
     Check("shade: Fresnel at grazing is all", NearF(gs::Fresnel(0.04f, 0.0f), 1.0f, 1e-6f));
     Check("shade: a dark blade still shines as steel", gs::F0(0.02f, 1.0f) > 0.25f && NearF(gs::F0(0.5f, 0.0f), 0.04f, 1e-6f));
