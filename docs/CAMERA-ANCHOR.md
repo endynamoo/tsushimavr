@@ -245,6 +245,15 @@ not read. In play the share stays 1 and nothing eases the anchor.
   the head lead (`move_follow_head`): the eye also takes his head's own motion from his neck
   base since the start (a bend, a lunge; his level frame, at most 40 cm, eased in 0.15 s and
   out 0.35 s), since the eye sat up to 36 cm from his head joint and once went into the victim.
+  2026-12-16 ("assassinations point me backwards"): the follow's sums were right, but nothing
+  checked where the player LOOKS. Genjutsu's swap set the room's heading to his facing, leaving
+  the gaze 91 deg off (the headset's own turn in the room; tsushimavr.2.log 09:43:07), and the
+  hand-back left a gaze 151 deg behind him (tsushimavr.9.log 14:46:07), so the body then spun
+  round to it. Now the swap and a view reset by a jump turn the GAZE onto him; in the move a gaze
+  90 deg or more from his heading (`move_follow_back`) is aligned at once (rebasing the follow, so
+  no turn counts twice), and the hand-back aligns it the same way; the 0.4 s tail holds his
+  heading at the let-go (it was the body turning to the view). Log: `move follow: HEADINGS` (his
+  heading and the gaze at the start, each snap S/T/B/E with its ms, and at the end).
 - **The flashback's young Jin: not used** (his rig is not the grown one).
 - **The game's crouch:** his neck goes down with him at once (no spring, no crouch mode). A real
   crouch drops his legs as before (`DropGoal`); the neck as drawn includes that drop, so the view
