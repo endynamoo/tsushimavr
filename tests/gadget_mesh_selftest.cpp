@@ -22,6 +22,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -288,7 +289,7 @@ void TestModelsV2() {
     Check("compose: ours after", all.ranges[gadgetmesh::kSticky].first == 12 &&
                                      all.ranges[gadgetmesh::kSticky].count ==
                                          r[gadgetmesh::kSticky].count &&
-                                     all.parts.size() == 2 + 1 + 3 + 1 + 2 + 1 + 1 + 1 + 1);  // the scroll, the two occluders, the collar's cap, the arrow, the held arrow, the finger bone
+                                     all.parts.size() == 2 + 1 + 3 + 1 + 2 + 1 + 1 + 1 + 1 + 1);  // the scroll, the two occluders, the collar's cap, the arrow, the held arrow, the finger bone, our own kunai
     bool covered = true;
     for (int s = 0; s < gadgetmesh::kShapes; ++s) {
         uint32_t sum = 0;
@@ -984,7 +985,11 @@ struct Scene {
     }
     // Clears it (sky, trees, field) and copies it under the target, then leaves it for the
     // painter to read.
-    void Paint(Bench& bench, ID3D12GraphicsCommandList* list) {
+    // `gamePainter`, `game` (may be null): a shape the game draws, drawn into the scene itself
+    // (the way the painter draws without a scene's light), as the game's nocked arrow beside the
+    // extra ones.
+    void Paint(Bench& bench, ID3D12GraphicsCommandList* list, gadgetmesh::Painter* gamePainter = nullptr,
+               const gadgetmesh::Shown* game = nullptr) {
         const D3D12_CPU_DESCRIPTOR_HANDLE rtv = heap->GetCPUDescriptorHandleForHeapStart();
         bench.device->CreateRenderTargetView(image, nullptr, rtv);
         const LONG w = LONG(bench.width), h = LONG(bench.height);
@@ -995,6 +1000,9 @@ struct Scene {
         list->ClearRenderTargetView(rtv, sky, 1, &top);
         list->ClearRenderTargetView(rtv, trees, 1, &band);
         list->ClearRenderTargetView(rtv, field, 1, &bottom);
+        if (gamePainter && game && game->count > 0) {
+            gamePainter->Draw(list, *game, rtv, bench.width, bench.height);
+        }
         D3D12_RESOURCE_BARRIER b[2] = {};
         for (D3D12_RESOURCE_BARRIER& x : b) x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
         b[0].Transition.pResource = image;
@@ -1032,7 +1040,13 @@ struct Scene {
 struct LitCell {
     int shape;
     float distance, turn, lean, middle, tangent, fist;
+    // The game's own shape beside it, `twin` cm above it (0: none), drawn into the scene as the
+    // game would (darker and warmer than ours, by kTwinTint); with `copyShare`, the shape copies
+    // its look (Placed::copy).
+    float twin = 0.0f;
+    float copyShare = 0.0f;
 };
+const float kTwinTint[3] = {0.60f, 0.57f, 0.53f};
 
 bool LitView(Bench& bench, gadgetmesh::Painter& painter, Scene& scene, const LitCell& cell,
              std::vector<uint8_t>* image) {
@@ -1061,9 +1075,29 @@ bool LitView(Bench& bench, gadgetmesh::Painter& painter, Scene& scene, const Lit
         gadgetmesh::Project(placed, kCamera, cell.tangent, cell.tangent, 0.9f, &shown.item[0], toward);
 #endif
     shown.count = projected ? 1 : 0;
+    // The game's twin: the same shape `twin` cm above it (+Z), in the scene.
+    gadgetmesh::Shown game;
+    if (cell.twin > 0.0f && projected) {
+        gadgetmesh::Placed twin = placed;
+        twin.origin[2] += cell.twin;
+        for (int k = 0; k < 3; ++k) twin.tint[k] = kTwinTint[k];
+        twin.fist[3] = 0.0f;
+        game.count = gadgetmesh::Project(twin, kCamera, cell.tangent, cell.tangent, 1.0f, &game.item[0], toward) ? 1 : 0;
+#ifdef TSV_GADGET_COPY
+        // The step from the twin to this one, in this one's own space (its axes are unit).
+        const float step[3] = {0.0f, 0.0f, -cell.twin};
+        placed.copy[0] = step[0] * placed.x[0] + step[1] * placed.x[1] + step[2] * placed.x[2];
+        placed.copy[1] = step[0] * placed.y[0] + step[1] * placed.y[1] + step[2] * placed.y[2];
+        placed.copy[2] = step[0] * placed.z[0] + step[1] * placed.z[1] + step[2] * placed.z[2];
+        placed.copy[3] = cell.copyShare;
+        gadgetmesh::Project(placed, kCamera, cell.tangent, cell.tangent, 0.9f, &shown.item[0], toward, nullptr, &sun);
+        // The trims as the game draws them (arrow_brightness 1): the projection's 0.9 undone.
+        for (int k = 0; k < 3; ++k) shown.item[0].tint[k] = 1.0f;
+#endif
+    }
     const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     return bench.Run(black, [&](ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
-        scene.Paint(bench, list);
+        scene.Paint(bench, list, &painter, &game);
         painter.Draw(list, shown, rtv, bench.width, bench.height, scene.image);
         scene.Done(list);
     }, image);
@@ -1073,7 +1107,7 @@ const LitCell kLitCells[6] = {
     {gadgetmesh::kKunai, 30.0f, 60.0f, -25.0f, 5.5f, 0.42f, 4.0f},
     {gadgetmesh::kKunai, 30.0f, 200.0f, 35.0f, 6.0f, 0.42f, 0.0f},
     {gadgetmesh::kGourd, 38.0f, 30.0f, 0.0f, 0.0f, 0.42f, 0.0f},
-    {gadgetmesh::kArrowHeld, 30.0f, 70.0f, 70.0f, -2.0f, 0.42f, 3.0f},
+    {gadgetmesh::kArrowHeld, 60.0f, 75.0f, 80.0f, -30.0f, 0.7f, 3.0f, 6.0f, 0.9f},
     {gadgetmesh::kArrowShaft, 26.0f, 40.0f, 15.0f, 20.0f, 0.42f, 0.0f},
     {gadgetmesh::kSmoke, 22.0f, 30.0f, 10.0f, 0.0f, 0.42f, 0.0f},
 };
@@ -1340,6 +1374,163 @@ void TestPolishShapes() {
     Check("sun: its colour and share passed, the share at most 1", NearF(in.sun[0], 1.2f, 1e-6f) && in.sun[3] == 1.0f);
 }
 
+#ifdef TSV_GADGET_COPY
+// The look copied from the game's twin (multi_hold.txt arrow_match), and our own kunai.
+void TestCopy() {
+    namespace gs = gadgetshade;
+    Check("copy: alike is copied", NearF(gs::CopyTrust(0.10f, 0.12f, 0.02f), 1.0f, 1e-6f));
+    Check("copy: 16 times as bright or dark still is", NearF(gs::CopyTrust(1.6f, 0.10f, 0.0f), 1.0f, 0.01f) &&
+                                                          NearF(gs::CopyTrust(0.00625f, 0.10f, 0.0f), 1.0f, 0.05f));
+    Check("copy: 64 times is not", gs::CopyTrust(6.4f, 0.10f, 0.0f) < 0.01f);
+    Check("copy: another hue is not", gs::CopyTrust(0.10f, 0.10f, 0.21f) < 0.01f);
+    Check("copy: a near-black one whatever its hue", gs::CopyTrust(0.0015f, 0.02f, 0.3f) > 0.99f);
+    const float grey[3] = {0.2f, 0.2f, 0.2f}, sky[3] = {0.38f, 0.55f, 0.81f};
+    const float dim[3] = {0.002f, 0.002f, 0.002f};
+    Check("copy: a hue whatever its brightness", gs::HueApart(grey, dim) < 0.02f);
+    Check("copy: hues", gs::HueApart(grey, grey) < 1e-6f && gs::HueApart(grey, sky) > 0.16f);
+    // Our own kunai in a kunai's place.
+    Check("own kunai: in a kunai's place", gadgetmesh::KunaiShape(gadgetmesh::kKunai, true) == gadgetmesh::kKunaiOwn &&
+                                               gadgetmesh::KunaiShape(gadgetmesh::kKunaiWorn, true) == gadgetmesh::kKunaiOwn &&
+                                               gadgetmesh::KunaiShape(gadgetmesh::kKunai, false) == gadgetmesh::kKunai &&
+                                               gadgetmesh::KunaiShape(gadgetmesh::kGourd, true) == gadgetmesh::kGourd);
+    std::vector<gadgetmesh::Vertex> v;
+    gadgetmesh::Range r[gadgetmesh::kShapes];
+    gadgetmesh::Build(&v, r);
+    bool same = r[gadgetmesh::kKunaiOwn].count == r[gadgetmesh::kKunai].count;
+    for (uint32_t i = 0; same && i < r[gadgetmesh::kKunai].count; ++i) {
+        const gadgetmesh::Vertex& a = v[r[gadgetmesh::kKunai].first + i];
+        const gadgetmesh::Vertex& b = v[r[gadgetmesh::kKunaiOwn].first + i];
+        same = std::memcmp(&a, &b, sizeof(a)) == 0;
+    }
+    Check("own kunai: ours, steel and all", same);
+    Check("own kunai: never a file's", gadgetmesh::kKunaiOwn > gadgetmesh::kFirstOccluder &&
+                                           !gadgetmesh::IsOccluder(gadgetmesh::kKunaiOwn));
+
+    Bench bench;
+    if (!bench.Setup(kWidth, kHeight, kBlue)) {
+        Check("copy: a software device", false);
+        return;
+    }
+    // A file whose kunai is a red square: drawn with ours by default, with the file's for `game`.
+    gadgetmesh::Models m;
+    m.version = 2;
+    const float red[3] = {1.0f, 0.0f, 0.0f};
+    std::vector<gadgetmesh::Vertex> square;
+    Square(0.0f, 0.0f, 6.0f, 1.0f, red, &square);
+    AddPart(&m, gadgetmesh::kKunai, gadgetmesh::kNoTexture, square);
+    gadgetmesh::Painter painter;
+    gadgetmesh::Error error;
+    if (!painter.InitializeWith(bench.device, Bench::kFormat, &m, &error)) {
+        Check("own kunai: painter", false);
+        return;
+    }
+    gadgetmesh::Shown shown;
+    gadgetmesh::Placed kunai;
+    kunai.shape = gadgetmesh::kKunai;
+    kunai.origin[0] = 40.0f;
+    gadgetmesh::Project(kunai, kCamera, 1.0f, 1.0f, 1.0f, &shown.item[shown.count++]);
+    int reds[2] = {};
+    for (int game = 0; game < 2; ++game) {
+        gadgetmesh::UseOwnKunai(game == 0);
+        std::vector<uint8_t> image;
+        bench.Run(kBlue, [&](ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+            painter.Draw(list, shown, rtv, kWidth, kHeight);
+        }, &image);
+        for (size_t i = 0; i < image.size(); i += 4) reds[game] += Red(&image[i]);
+    }
+    gadgetmesh::UseOwnKunai(true);
+    painter.Stop();
+    std::printf("  own kunai: %d red pixels with ours, %d with the file's\n", reds[0], reds[1]);
+    Check("own kunai: ours by default", reds[0] == 0);
+    Check("own kunai: the file's with kunai_model game", reds[1] > 300);
+
+    // A shape beside the game's own (drawn into the scene darker and warmer): copied, it looks
+    // like the game's; not copied, like our own. A ball, so every one of its pixels has its twin
+    // in sight (an arrow's shaft is a pixel or two wide here; ChildToGame's steps are checked in
+    // multi_hold_selftest).
+    Scene scene;
+    const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    Bench lit;
+    if (!lit.Setup(kWidth, kHeight, black) || !scene.Make(lit)) {
+        Check("copy: a scene", false);
+        return;
+    }
+    gadgetmesh::Painter arrows;
+    if (!arrows.InitializeWith(lit.device, Bench::kFormat, nullptr, &error)) {
+        Check("copy: painter", false);
+        return;
+    }
+    // The smoke bomb, the game's 8 cm above it.
+    LitCell cell = {gadgetmesh::kSmoke, 30.0f, 30.0f, 10.0f, 4.0f, 0.42f, 0.0f, 8.0f, 0.0f};
+    LitCell bare = cell;
+    bare.shape = -1;
+    std::vector<uint8_t> plain, withGame, ours, copied;
+    // The scene and its game arrow alone: the arrow cell with nothing of ours (none placed).
+    LitView(lit, arrows, scene, bare, &plain);
+    LitCell gameOnly = cell;
+    LitView(lit, arrows, scene, gameOnly, &ours);
+    cell.copyShare = 1.0f;
+    LitView(lit, arrows, scene, cell, &copied);
+    // The game's arrow alone: drawn by a cell whose own shape is not projected (none of ours).
+    {
+        gadgetmesh::Shown game;
+        gadgetmesh::Placed twin;
+        twin.shape = cell.shape;
+        Turn(cell.turn, cell.lean, &twin);
+        twin.origin[0] = cell.distance - twin.z[0] * cell.middle;
+        twin.origin[1] = -twin.z[1] * cell.middle;
+        twin.origin[2] = -twin.z[2] * cell.middle + cell.twin;
+        for (int k = 0; k < 3; ++k) twin.tint[k] = kTwinTint[k];
+        float toward[3] = {-0.35f, 0.55f, 0.76f};
+        const float l = std::sqrt(toward[0] * toward[0] + toward[1] * toward[1] + toward[2] * toward[2]);
+        for (float& x : toward) x /= l;
+        game.count = gadgetmesh::Project(twin, kCamera, cell.tangent, cell.tangent, 1.0f, &game.item[0], toward) ? 1 : 0;
+        gadgetmesh::Shown none;
+        lit.Run(black, [&](ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+            scene.Paint(lit, list, &arrows, &game);
+            arrows.Draw(list, none, rtv, lit.width, lit.height, scene.image);
+            scene.Done(list);
+        }, &withGame);
+    }
+    arrows.Stop();
+    if (const char* dump = std::getenv("TSV_COPY_DUMP")) {
+        std::string base(dump);
+        WritePng((base + "_game.png").c_str(), kWidth, kHeight, withGame);
+        WritePng((base + "_ours.png").c_str(), kWidth, kHeight, ours);
+        WritePng((base + "_copied.png").c_str(), kWidth, kHeight, copied);
+    }
+    // Mean luminance (0..255 sRGB as stored) of the game arrow's pixels and of ours, each where its
+    // image differs from the one without it.
+    const auto luma = [](const uint8_t* p) { return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]; };
+    double gameSum = 0, oursSum = 0, copiedSum = 0;
+    int gameN = 0, oursN = 0, copiedN = 0;
+    for (size_t i = 0; i < plain.size(); i += 4) {
+        const bool g = std::memcmp(&withGame[i], &plain[i], 3) != 0;
+        if (g) {
+            gameSum += luma(&withGame[i]);
+            ++gameN;
+        }
+        if (std::memcmp(&ours[i], &withGame[i], 3) != 0) {
+            oursSum += luma(&ours[i]);
+            ++oursN;
+        }
+        if (std::memcmp(&copied[i], &withGame[i], 3) != 0) {
+            copiedSum += luma(&copied[i]);
+            ++copiedN;
+        }
+    }
+    const double gameMean = gameN ? gameSum / gameN : 0, oursMean = oursN ? oursSum / oursN : 0,
+                 copiedMean = copiedN ? copiedSum / copiedN : 0;
+    std::printf("  copy: the game's %.1f (%d px), ours %.1f (%d px), ours copied %.1f (%d px)\n", gameMean,
+                gameN, oursMean, oursN, copiedMean, copiedN);
+    Check("copy: the arrows drawn", gameN > 500 && oursN > 500 && copiedN > 500);
+    Check("copy: copied, ours is as bright as the game's",
+          std::fabs(copiedMean - gameMean) < 0.5 * std::fabs(oursMean - gameMean) &&
+              std::fabs(copiedMean - gameMean) < 0.12 * gameMean);
+}
+
+#endif
+
 // Drawn lit over a scene: steel shines, a fist shades the handle, DXIL and DXBC alike.
 void TestLitDraw() {
     Bench bench;
@@ -1436,6 +1627,9 @@ int main(int argc, char** argv) {
     TestShade();
     TestPolishShapes();
     TestLitDraw();
+#ifdef TSV_GADGET_COPY
+    TestCopy();
+#endif
 #endif
     std::printf("gadget_mesh_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

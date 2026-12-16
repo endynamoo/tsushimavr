@@ -5,6 +5,7 @@
 //   build\bin\multi_hold_selftest.exe
 
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 
 #include "game/MultiHold.h"
@@ -501,7 +502,53 @@ void TestChildren() {
     Check("blend: 0 is the first", Near3(m.at, a.at, 1e-5f) && Near3(m.z, a.z, 1e-5f));
 }
 
+// The extra arrows' look (the owner, 2026-12-16 ~15:10: "the shading should match more").
+void TestArrowLook() {
+    const mh::ArrowLookTrim d = mh::ParseArrowLook("on");
+    Check("look: defaults", d.match == 0.9f && d.brightness == 1.0f && d.tint[0] == 1.0f && d.tint[1] == 1.0f &&
+                                d.tint[2] == 1.0f);
+    const mh::ArrowLookTrim t = mh::ParseArrowLook("arrow_match 0.5\narrow_tint 1.1 0.9 0.8\narrow_brightness 0.7");
+    Check("look: words", t.match == 0.5f && t.brightness == 0.7f && Near(t.tint[0], 1.1f, 1e-6f) &&
+                             Near(t.tint[1], 0.9f, 1e-6f) && Near(t.tint[2], 0.8f, 1e-6f));
+    const mh::ArrowLookTrim bad = mh::ParseArrowLook("arrow_match 2 arrow_tint 1 9 1 arrow_brightness 0.01");
+    Check("look: out of range keeps the default", bad.match == 0.9f && bad.tint[1] == 1.0f && bad.brightness == 1.0f);
+    Check("look: a tint of two numbers is none", mh::ParseArrowLook("arrow_tint 1.2 1.2").tint[0] == 1.0f);
+    Check("look: changes compare", t != d && d == mh::ParseArrowLook(""));
+    // The step from the game's arrow to each extra: its points less it are the game's.
+    mh::ArrowFrame f;
+    f.at[0] = 10.0f;
+    f.at[1] = -4.0f;
+    f.at[2] = 120.0f;
+    const float s = std::sqrt(0.5f);
+    const float along[3] = {s, s, 0.0f}, side[3] = {-s, s, 0.0f}, third[3] = {0.0f, 0.0f, 1.0f};
+    std::memcpy(f.along, along, sizeof(along));
+    std::memcpy(f.side, side, sizeof(side));
+    std::memcpy(f.third, third, sizeof(third));
+    mh::ArrowChildren c;
+    bool all = true;
+    for (int k = 0; k < 3; ++k) {
+        mh::Pose p;
+        float step[3];
+        all = all && mh::ChildPose(f, c, k, 4, &p) && mh::ChildToGame(f, c, k, 4, p, step);
+        // A point of the extra (its nock, +Z 6) less the step, in the world: on the game's arrow.
+        float point[3], game[3];
+        for (int i = 0; i < 3; ++i) {
+            point[i] = p.at[i] + p.z[i] * 6.0f;
+            game[i] = point[i] - (p.x[i] * step[0] + p.y[i] * step[1] + p.z[i] * step[2]);
+        }
+        const float d0[3] = {game[0] - f.at[0], game[1] - f.at[1], game[2] - f.at[2]};
+        const float alongCm = mh::Dot(d0, f.along);
+        const float off[3] = {d0[0] - f.along[0] * alongCm, d0[1] - f.along[1] * alongCm, d0[2] - f.along[2] * alongCm};
+        all = all && mh::Len(off) < 1e-3f && mh::Len(step) > 1.0f;
+    }
+    Check("look: each extra less its step lies on the game's arrow", all);
+    mh::Pose p;
+    float step[3];
+    Check("look: no step for an extra not held", !mh::ChildToGame(f, c, 2, 3, p, step));
+}
+
 int main() {
+    TestArrowLook();
     TestParse();
     TestLimit();
     TestCounter();

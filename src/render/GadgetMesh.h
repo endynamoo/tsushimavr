@@ -139,6 +139,10 @@ private:
     bool onlyOne_ = false;
 };
 
+// torso_gadgets.txt `kunai_model own|game` (GadgetMeshData.h UseOwnKunai): every kunai drawn
+// (kKunai, kKunaiWorn) with the mod's own kunai (kKunaiOwn; own, the default) or the models file's,
+// for every painter at its next draw.
+
 // The headset's painter.
 bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error,
                 const wchar_t* directory = nullptr, int* fromGame = nullptr);

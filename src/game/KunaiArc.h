@@ -44,7 +44,9 @@
 //
 // torso_gadgets.txt's words (after its numbers): "kunai_assist <0..1>", "kunai_most <1..5>",
 // "kunai_speed <m/s, 0 the arrow's>", "kunai_range <m>", "kunai_cone <deg>",
-// "kunai_recover <m>", "kunai_hand <cm>".
+// "kunai_recover <m>", "kunai_hand <cm>", "kunai_model own|game" (the owner, 2026-12-16 ~15:35:
+// "Give kunai your darker model with rough metal": every kunai the mod draws is its own model,
+// render/GadgetMeshData.h kKunaiOwn; `game` the models file's, where it has one).
 //
 // The pick (PickTarget, Toward), the arc (MakeArc, Lift, OverTheTop) and the steer (Steer) are
 // shared with the bow's arrows (ArrowAim.h, the owner 2026-12-16: "Arrows should get the same
@@ -81,7 +83,27 @@ struct Config {
     float coneDeg = 90.0f;    // from the throw's line to the enemy's chest
     float recoverCm = 150.0f; // walked this near a downed body (or a ground kunai), it is taken
     float handCm = 25.0f;     // a grip this near a ground kunai takes it
+    bool ownModel = true;     // kunai_model own (the mod's model) | game (the models file's)
 };
+
+// "<word> <text>": true when `word` stands alone in `text` followed by `value` (after a space,
+// '=' or ':').
+inline bool WordIs(const char* text, const char* word, const char* value) {
+    if (!text || !word || !word[0] || !value) return false;
+    for (const char* p = text; *p; ++p) {
+        int n = 0;
+        while (word[n] && p[n] == word[n]) ++n;
+        if (word[n]) continue;
+        if (p > text && (std::isalnum(static_cast<unsigned char>(p[-1])) || p[-1] == '_')) continue;
+        const char* q = p + n;
+        if (*q != ' ' && *q != '\t' && *q != '=' && *q != ':') continue;
+        while (*q == ' ' || *q == '\t' || *q == '=' || *q == ':') ++q;
+        int m = 0;
+        while (value[m] && q[m] == value[m]) ++m;
+        return !value[m] && !(std::isalnum(static_cast<unsigned char>(q[m])) || q[m] == '_');
+    }
+    return false;
+}
 
 // Where the value of "<word> <value>" starts in `text` (the word on its own, followed by a space,
 // '=' or ':'), or null when the word is not there. WordValue's, and ArrowAim.h's words.
@@ -126,6 +148,7 @@ inline Config Parse(const char* text) {
     if (WordValue(text, "kunai_cone", &v) && v >= 5.0f && v <= 180.0f) c.coneDeg = v;
     if (WordValue(text, "kunai_recover", &v) && v >= 0.5f && v <= 5.0f) c.recoverCm = v * 100.0f;
     if (WordValue(text, "kunai_hand", &v) && v >= 5.0f && v <= 60.0f) c.handCm = v;
+    if (WordIs(text, "kunai_model", "game")) c.ownModel = false;
     return c;
 }
 

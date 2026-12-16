@@ -200,6 +200,35 @@ inline float FresnelRough(float f0, float cosine, float roughness) {
 inline float MirrorSharpness(float roughness) { return 6.0f - 4.5f * Saturate((roughness - 0.2f) / 0.5f); }
 inline float MirrorBlur(float roughness) { return Saturate(roughness * 1.2f); }
 
+// --- The extra arrows beside the game's (multi_hold.txt arrow_match) -----------------------------
+//
+// The owner, 2026-12-16 ~15:10: "the shading should match more" (the extra arrows beside the
+// game's nocked one). Each extra arrow is the game's moved sideways (MultiHold.h ChildPose), so
+// each of its points has the same point of the game's arrow a fixed step away; the shader reads
+// the image there (the game's arrow as the game lit it: its sun, its sky, its exposure, its
+// material) and takes that look where it is alike: CopyTrust, from their hues (each colour over
+// its sum: within 0.08 full, past 0.2 none; a dark colour's hue says little, so below a linear
+// luminance of 0.02 it counts less, below 0.002 not at all) and the luminance of the read against
+// ours (within 16 times full, past 64 times none: the game's may be far brighter or darker than
+// ours, which is what the copy mends; the hue tells the game's arrow from the sky and the grass). A read that misses the game's arrow (the sky past its edge, the
+// grass) is not alike and keeps our own shading.
+inline float CopyTrust(float twinLuma, float oursLuma, float hueApart) {
+    const float apart = std::fabs(std::log2((twinLuma + 0.003f) / (oursLuma + 0.003f)));
+    const float hueMatters = SmoothStep(0.002f, 0.02f, std::fmin(twinLuma, oursLuma));
+    return (1.0f - SmoothStep(4.0f, 6.0f, apart)) * (1.0f - hueMatters * SmoothStep(0.08f, 0.2f, hueApart));
+}
+
+// How far apart two colours' hues are: each over its sum, the distance between them.
+inline float HueApart(const float a[3], const float b[3]) {
+    const float sa = a[0] + a[1] + a[2] + 1.0e-4f, sb = b[0] + b[1] + b[2] + 1.0e-4f;
+    float d2 = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float d = a[k] / sa - b[k] / sb;
+        d2 += d * d;
+    }
+    return std::sqrt(d2);
+}
+
 // The sun's highlight, per unit of its light on the surface: (n + 8) / 8 N.H^n, the normalised
 // Blinn-Phong lobe times pi (the shader's light is the image's, a diffuse surface's being
 // albedo times it).

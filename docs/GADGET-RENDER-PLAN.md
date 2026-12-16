@@ -356,7 +356,21 @@ what it mirrors is blurred by the roughness, and a rough surface mirrors at most
 a grazing view (Lagarde's Fresnel). Its colour darkens in the forge scale and toward its edges as
 seen. Wood, cloth, the gourd and the feathers keep 0.62. Placement and depth are untouched.
 
-### 8.4 Still approximate
+### 8.4 The mod's own kunai, and extra arrows that copy the game's (~15:10 to 15:35)
+
+- "Give kunai your darker model with rough metal": every kunai the mod draws (worn, held, the
+  multi-hold fan, lying) is now its own model in forged steel (`kKunaiOwn`, kept beside the models
+  file's kunai). `kunai_model game` in torso_gadgets.txt draws the file's again (`own`, the default).
+- "The shading should match more" (the extra arrows beside the game's nocked one): each extra
+  arrow is the game's moved sideways (`MultiHold.h ChildToGame`), so each of its pixels reads the
+  same point of the game's arrow in the eye's image (the shader projects the point less that step
+  with the same rows) and takes the game's own lit colour there where it is alike
+  (`GadgetShade.h CopyTrust`: about the same hue, a near-black one whatever its hue, within 16
+  times as bright or dark). A read that misses (the sky past the arrow's edge, the grass) keeps
+  the mod's own shading. Live words in multi_hold.txt: `arrow_match <0..1>` (0.9; 0 the mod's own
+  shading), `arrow_tint <r> <g> <b>` and `arrow_brightness <x>` (each 0.2 to 3) over it.
+
+### 8.5 Still approximate
 
 - The light is read around the shape's origin in the image; an object half in a shadow's edge is
   lit as one. No shadow from the world on the shapes (the game's shadow maps are not read).
