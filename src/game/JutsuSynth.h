@@ -46,7 +46,7 @@ inline const char* Name(Sound s) {
 inline constexpr float kCastS = 1.0f;
 inline constexpr float kFizzleS = 0.1f;
 inline constexpr float kDroneS = 4.0f;  // every partial whole cycles in it: the loop is seamless
-inline constexpr float kClapS = 0.22f;  // the seal's clap (owner 2026-12-16: "synthesize a jutsu clap noise")
+inline constexpr float kClapS = 0.12f;  // the seal's clap (owner 2026-12-16: "synthesize a jutsu clap noise")
 
 // The air slices: each sign its own length, its own sweep's top and its own noise, so a chain of
 // them sounds like quick hand motions, each a little higher and longer than the last.
@@ -229,31 +229,33 @@ inline std::vector<float> Drone() {
 }
 
 // The seal's clap, the palms meeting as the seal stance forms (owner 2026-12-16: "We need to
-// synthesize a jutsu clap noise"): a few close bursts of band-passed noise (a real clap's air
-// pockets and the slap of the palms, 7 ms apart and fading), a short low body under them, and a
-// faint room tail. No asset: made here, the same on every machine.
+// synthesize a jutsu clap noise"; then "more like a clap and less like a snare drum"): no tonal
+// body and no rattle tail (those made it a snare). A hand clap is the air trapped between cupped
+// palms bursting out: three or four very short noise bursts a few ms apart, each through a
+// resonant band around 1.1 kHz (the cupped hands' pocket) with a little air above it, gone within
+// about 60 ms. No asset: made here, the same on every machine.
 inline std::vector<float> Clap() {
     std::vector<float> b(static_cast<size_t>(Samples(kClapS)));
     Noise noise;
     noise.s = 0xC1A9u;
-    LowPass low, high;
-    const double bursts[4] = {0.0, 0.007, 0.0135, 0.021};
-    const double weights[4] = {1.0, 0.75, 0.5, 0.3};
+    BandPass pocket, air;
+    const double bursts[4] = {0.0, 0.0045, 0.0105, 0.0175};
+    const double weights[4] = {0.85, 1.0, 0.6, 0.35};
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
         const float n = noise.Next();
-        const float band = high.Step(n - low.Step(n, 700.0f), 2600.0f);  // about 0.7 to 2.6 kHz
+        const float body = pocket.Step(n, 1100.0f, 0.55f);  // the palms' pocket: the clap's colour
+        const float hiss = air.Step(n, 2600.0f, 1.2f);      // the air rushing out, a little above
         double env = 0.0;
         for (int k = 0; k < 4; ++k) {
             const double d = t - bursts[k];
-            if (d >= 0.0) env += weights[k] * std::exp(-d / 0.011);
+            if (d >= 0.0) env += weights[k] * std::exp(-d / 0.0045);  // each burst ~5 ms
         }
-        env += 0.25 * std::exp(-t / 0.06);  // the room
-        const float body = 0.35f * static_cast<float>(std::sin(kTwoPi * 230.0 * t) * std::exp(-t / 0.018));
-        const float attack = static_cast<float>(std::fmin(1.0, t / 0.0008));  // no click at the start
-        b[i] = attack * (band * static_cast<float>(env) * 1.6f + body);
+        env += 0.12 * std::exp(-t / 0.018);  // the short smear after them
+        const float attack = static_cast<float>(std::fmin(1.0, t / 0.0004));  // no click at the start
+        b[i] = attack * static_cast<float>(env) * (body * 1.0f + hiss * 0.35f);
     }
-    Finish(&b, 0.6f, 0.03f);
+    Finish(&b, 0.6f, 0.02f);
     return b;
 }
 
