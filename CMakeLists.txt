@@ -3894,6 +3894,12 @@ tsv_selftest(banner_layout_selftest)
 #   build\bin\banner_art_selftest.exe
 tsv_selftest(banner_art_selftest SOURCES src/debug/WideGlyphs.cpp)
 target_compile_definitions(banner_art_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+# The VR menus in the ink look (src/game/MenuInk.h; the in-game menu and the VR main menu): the
+# pages' seals, the rows' states, the soft panel, the kept picture, every button drawn, the sizes.
+# `--preview <dir>` writes the pages for tools/menu_ink_image.py (docs/menus/).
+#   build\bin\menu_ink_selftest.exe
+tsv_selftest(menu_ink_selftest SOURCES src/debug/WideGlyphs.cpp)
+target_compile_definitions(menu_ink_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 # Fortress reactions (src/game/FortressReact.h): words, the death verdict, the ladder, the restore order.
 #   build\bin\fortress_react_selftest.exe
 tsv_selftest(fortress_react_selftest)
