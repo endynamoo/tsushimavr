@@ -448,6 +448,14 @@ shield and weapons."
   (round the fingers' way, clockwise as you look along it) and `shield_pitch` (tipped forward;
   `shield_pitch 90` is the strapped hold for a forearm raised upright), each with a `_left` word.
   Logged once per take: `shield hold (... hand): the solved hold ...`.
+  The round shield's cutout (2026-12-16, headset QA: "L hand round needs a symmetrical flip. R hand
+  round needs to keep its position and rotate around the model's center 90 degrees either way so
+  the sword cutout works correctly"): unspun, the Mongol round shield's rim cutout sat at the
+  player's left in either hand (toward the other hand in the right, away from it in the left), so
+  the hands were not mirrors. The round shield alone is spun round its own face, its centre kept:
+  `shield_spin 90` (clockwise as you see it from behind; the cutout to the top), and
+  `shield_spin_left` defaults to the mirror of the right's (180 less it: 90). The tall shield and
+  the buckler are not spun.
 - **Dropped gear stays (`keep 120`, s; `keep 0` is the game's own time) [static]:** the game's
   cleanup object at `+0x14AFE10` keeps two lists of 16-byte entries {thing, deadline int32 +8,
   distance float +0xC}. DROP_GADGET (`+0xB0C490`) adds a dropped weapon through `+0x70F380`

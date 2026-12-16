@@ -38,7 +38,13 @@
 // controller's handle and its outer face looks ahead: `shield_roll` turns it round the fingers'
 // way, clockwise as the player looks along it; `shield_pitch` then tips it forward round the
 // hand's left-right axis; `shield_pitch 90` is the strapped hold for a forearm raised upright),
-// "shield_roll_left" and "shield_pitch_left" (the left hand's alone; else as the right's).
+// "shield_roll_left" and "shield_pitch_left" (the left hand's alone; else as the right's),
+// "shield_spin 90" (2026-12-16, degrees, -180 to 180: the ROUND shield turned round its own centre,
+// round its face, clockwise as the player sees it from behind; the owner: "R hand round needs to
+// keep its position and rotate around the model's center 90 degrees either way so the sword cutout
+// works correctly"; the tall shield and the buckler are not turned), "shield_spin_left" (the left
+// hand's; by default the mirror of the right's, 180 less shield_spin: "L hand round needs a
+// symmetrical flip").
 //
 // Bout 308 (2026-12-12): an enemy killed by the game's own finisher or backstab has his drawn
 // weapon and his shield gone from his list by the time he dies (the two Heavy Shieldmen: "died
@@ -106,6 +112,15 @@ inline const char* GripDefaultName(GripDefault g) {
 // 2026-12-16: trims round the solved hold (ForeignWeapon.h HoldShield); it needs none.
 inline constexpr float kShieldRollDefault = 0.0f;   // shield_roll, degrees
 inline constexpr float kShieldPitchDefault = 0.0f;  // shield_pitch, degrees
+inline constexpr float kShieldSpinDefault = 90.0f;  // shield_spin, degrees (the round shield only)
+// The left hand's spin that mirrors the right hand's `right` (ForeignWeapon.h HoldShield): 180
+// less it, in -180..180.
+inline float MirroredSpin(float right) {
+    float v = 180.0f - right;
+    while (v > 180.0f) v -= 360.0f;
+    while (v <= -180.0f) v += 360.0f;
+    return v;
+}
 
 struct Switch {
     bool on = false;
@@ -129,6 +144,8 @@ struct Switch {
     float shieldRollLeft = kShieldRollDefault;  // and the left (shield_roll_left; else shield_roll)
     float shieldPitch = kShieldPitchDefault;      // then tipped forward in the right hand
     float shieldPitchLeft = kShieldPitchDefault;  // and the left (shield_pitch_left; else shield_pitch)
+    float shieldSpin = kShieldSpinDefault;        // 2026-12-16: the round shield round its face, right hand
+    float shieldSpinLeft = MirroredSpin(kShieldSpinDefault);  // the left (shield_spin_left; else the mirror)
     bool operator==(const Switch&) const = default;
 };
 inline constexpr int kMostFollowed = 16;
@@ -136,7 +153,7 @@ inline constexpr int kMostFollowed = 16;
 inline Switch ParseSwitch(bool exists, const std::string& text) {
     Switch s;
     s.on = exists;
-    bool noPoles = false, noHeavy = false, noShields = false, leftRoll = false, leftPitch = false;
+    bool noPoles = false, noHeavy = false, noShields = false, leftRoll = false, leftPitch = false, leftSpin = false;
     size_t at = 0;
     std::string word, value;
     while (deathprobe::NextWord(text, &at, &word)) {
@@ -194,9 +211,15 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
             s.shieldPitchLeft = v;
             leftPitch = true;
         }
+        else if (word == "shield_spin" && number(-180.0f, 180.0f)) s.shieldSpin = v;
+        else if (word == "shield_spin_left" && number(-180.0f, 180.0f)) {
+            s.shieldSpinLeft = v;
+            leftSpin = true;
+        }
     }
     if (!leftRoll) s.shieldRollLeft = s.shieldRoll;
     if (!leftPitch) s.shieldPitchLeft = s.shieldPitch;
+    if (!leftSpin) s.shieldSpinLeft = MirroredSpin(s.shieldSpin);
     s.poles = s.take && !noPoles;
     s.heavy = s.take && !noHeavy;
     s.shields = s.take && !noShields;
@@ -224,7 +247,8 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                              "game's own time); grip %s (unless the hand meets the handle clearly the other way); "
                              "a shield in the solved hold (its long axis along the controller's handle, its face ahead), "
                              "trimmed %.0f deg (right) and %.0f deg (left) round the fingers' way, then "
-                             "%.0f deg (right) and %.0f deg (left) forward",
+                             "%.0f deg (right) and %.0f deg (left) forward; the round shield spun %.0f deg (right) and %.0f "
+                             "deg (left) round its face",
                              s.range / 100.0f, s.watch, s.every, s.most,
                              !s.poles ? " (nopoles: no poles)"
                              : s.poleHeadLow ? " or spearman's pole (both hands steer it; pole_head low: its head at its box's low end)"
@@ -235,7 +259,7 @@ inline int DescribeSwitch(const Switch& s, char* out, size_t size) {
                              s.shields ? "; a shield too, held in a hand to guard that side"
                                        : "; noshields: no shields",
                              s.keep, GripDefaultName(s.grip), s.shieldRoll, s.shieldRollLeft, s.shieldPitch,
-                             s.shieldPitchLeft);
+                             s.shieldPitchLeft, s.shieldSpin, s.shieldSpinLeft);
     }
     return n + std::snprintf(out, size,
                          "ON (read only): the weapons of enemies dying within %.0f m, followed for "

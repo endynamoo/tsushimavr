@@ -993,7 +993,7 @@ void TestShieldRoll() {
     const auto p2 = ParseSwitch(true, "shield_pitch_left 0 take shield_pitch 60");
     Check("shield pitch: shield_pitch_left the left alone", p2.shieldPitch == 60.0f && p2.shieldPitchLeft == 0.0f);
     Check("shield pitch: out of range ignored", ParseSwitch(true, "take shield_pitch -200").shieldPitch == 0.0f);
-    char text[1024];
+    char text[1536];
     Check("shield trims: described", tsv::enemyweapons::DescribeSwitch(two, text, sizeof(text)) > 0 &&
                                          std::strstr(text, "solved hold") != nullptr &&
                                          std::strstr(text, "trimmed 30 deg (right) and -60 deg (left)") != nullptr);
@@ -1114,7 +1114,84 @@ void TestShieldRoll() {
     }
 }
 
+// 2026-12-16, headset QA: "L hand round needs a symmetrical flip. R hand round needs to keep its
+// position and rotate around the model's center 90 degrees either way so the sword cutout works
+// correctly." The round shield is spun round its own face (shield_spin, clockwise as the player
+// sees it); the left hand's default mirrors the right's.
+void TestShieldSpin() {
+    using tsv::enemyweapons::ParseSwitch;
+    using tsv::enemyweapons::MirroredSpin;
+    const auto d = ParseSwitch(true, "take");
+    Check("shield spin: 90 in the right hand, its mirror (90) in the left",
+          d.shieldSpin == 90.0f && d.shieldSpinLeft == 90.0f && kShieldSpin == 90.0f);
+    Check("shield spin: the left follows the right's mirror", ParseSwitch(true, "take shield_spin -90").shieldSpinLeft == -90.0f &&
+                                                                  ParseSwitch(true, "take shield_spin 0").shieldSpinLeft == 180.0f &&
+                                                                  ParseSwitch(true, "take shield_spin 30").shieldSpinLeft == 150.0f);
+    const auto own = ParseSwitch(true, "shield_spin_left 10 take shield_spin 30");
+    Check("shield spin: shield_spin_left the left alone", own.shieldSpin == 30.0f && own.shieldSpinLeft == 10.0f);
+    Check("shield spin: out of range ignored", ParseSwitch(true, "take shield_spin 999").shieldSpin == 90.0f);
+    Check("shield spin: the mirror wraps", MirroredSpin(-170.0f) == -10.0f && MirroredSpin(-180.0f) == 0.0f &&
+                                               MirroredSpin(180.0f) == 0.0f);
+    char text[1536];
+    Check("shield spin: described", tsv::enemyweapons::DescribeSwitch(d, text, sizeof(text)) > 0 &&
+                                        std::strstr(text, "round shield spun 90 deg (right) and 90 deg (left)") != nullptr);
+
+    const float up[3] = {0.0f, 1.0f, 0.0f}, ahead[3] = {0.0f, 0.0f, -1.0f};
+    // Only the round shield spins: the tall shield and the buckler are as they were.
+    for (const int type : {18, 56}) {
+        const Foreign made = Make(type, type == 18 ? -41.0f : -17.0f, type == 18 ? 42.0f : 17.0f);
+        Foreign plain = made, spun = made;
+        HoldShield(plain, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        HoldShield(spun, kShieldRoll, kShieldRoll, kShieldPitch, kShieldPitch, kShieldSpin, MirroredSpin(kShieldSpin));
+        Check("shield spin: the tall shield and the buckler are not spun",
+              spun.spinDeg[0] == 0.0f && spun.spinDeg[1] == 0.0f &&
+                  std::memcmp(plain.sidePose, spun.sidePose, sizeof(plain.sidePose)) == 0);
+    }
+    const Foreign round = Make(17, -34.0f, 34.0f);
+    Foreign none = round, held = round;
+    HoldShield(none, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    HoldShield(held, kShieldRoll, kShieldRoll, kShieldPitch, kShieldPitch, kShieldSpin, MirroredSpin(kShieldSpin));
+    Check("shield spin: the round shield spun in both hands", held.spinDeg[0] == 90.0f && held.spinDeg[1] == 90.0f);
+    for (int side = 0; side < 2; ++side) {
+        float was[16], now[16];
+        Check("shield spin: framed from a raised fist",
+              HeldFrame(none, side, ahead, up, was) && HeldFrame(held, side, ahead, up, now));
+        const float cutWas[3] = {-was[0], -was[1], -was[2]}, cutNow[3] = {-now[0], -now[1], -now[2]};
+        float left[3];
+        Cross3(up, ahead, left);  // the player's left
+        Check("shield spin: unspun, the cutout (its -X) at the player's left in either hand",
+              Dot3(cutWas, left) > 0.999f);
+        Check("shield spin: 90 clockwise puts it at the top, either hand", Dot3(cutNow, up) > 0.999f);
+        Check("shield spin: clockwise as the player sees it from behind",
+              Near(TurnAlong(cutWas, cutNow, ahead), 1.0f, 1e-3f));
+        Check("shield spin: its face still ahead, its centre where it was",
+              -Dot3(now + 4, ahead) > 0.999f && Near(now[12], was[12], 1e-4f) && Near(now[13], was[13], 1e-4f) &&
+                  Near(now[14], was[14], 1e-4f));
+    }
+    // Any right-hand spin with the left's default: the left's cutout is the mirror of the right's,
+    // for any wrist.
+    float fl[3] = {0.3f, 0.4f, -0.8f}, tl[3];
+    Unit3(fl);
+    const float lean[3] = {0.8f, 0.6f, 0.0f};
+    Across(lean, fl, tl);
+    Unit3(tl);
+    float fr[3], tr[3];
+    Mirror(fl, ahead, fr);
+    Mirror(tl, ahead, tr);
+    for (const float spin : {90.0f, -90.0f, 30.0f, 0.0f, 175.0f}) {
+        Foreign f = round;
+        HoldShield(f, 0.0f, 0.0f, 0.0f, 0.0f, spin, MirroredSpin(spin));
+        float l[16], r[16];
+        Check("shield spin: framed in both hands", HeldFrame(f, 0, fl, tl, l) && HeldFrame(f, 1, fr, tr, r));
+        const float cutL[3] = {-l[0], -l[1], -l[2]}, cutR[3] = {-r[0], -r[1], -r[2]};
+        float mirrored[3];
+        Mirror(cutR, ahead, mirrored);
+        Check("shield spin: the left's cutout the mirror of the right's", Dot3(mirrored, cutL) > 0.999f);
+    }
+}
+
 int main() {
+    TestShieldSpin();
     TestShieldRoll();
     TestRemainingRows();
     TestTraitsAndGrip();

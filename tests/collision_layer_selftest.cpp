@@ -583,6 +583,50 @@ void TestShieldRollFollows() {
     }
 }
 
+// 2026-12-16: the round shield spun round its face (ForeignWeapon.h HoldShield shield_spin, for its
+// cutout): the face's strips and the guard follow the spun frame, so the stop matches what is drawn.
+void TestShieldSpinFollows() {
+    const fw::Foreign made = fw::Make(17, -34.0f, 34.0f);
+    fw::Foreign f = made;
+    fw::HoldShield(f, fw::kShieldRoll, fw::kShieldRoll, fw::kShieldPitch, fw::kShieldPitch, fw::kShieldSpin,
+                   enemyweapons::MirroredSpin(fw::kShieldSpin));
+    const cl::Collider c = cl::ColliderOf(f.def);
+    for (int side = 0; side < 2; ++side) {
+        fw::Foreign held = f;
+        fw::ForSide(held, side);
+        nativearms::HandTarget t{};
+        const float ahead[3] = {0.0f, 0.0f, -1.0f}, up[3] = {0.0f, 1.0f, 0.0f};
+        for (int k = 0; k < 3; ++k) {
+            t.wrist[k] = 0.0f;
+            t.fingers[k] = ahead[k];
+            t.thumb[k] = up[k];
+        }
+        float joint[16], frame[16];
+        Check("shield spin: framed from a raised fist",
+              dualwield::HandJoint(side, t, joint) &&
+                  weapon::FrameFromHand(held.def, side, weapon::Grip::Forward, 0.0f, joint, frame));
+        Check("shield spin: its cutout (-X) at the top", -frame[1] > 0.999f);
+        sb::Capsule caps[4];
+        const int n = cl::LyingCapsules(c, frame, caps, 4);
+        bool along = n == 3;
+        for (int i = 0; i < n; ++i) {
+            float d[3], len = 0.0f, dz = 0.0f;
+            for (int k = 0; k < 3; ++k) {
+                d[k] = caps[i].b[k] - caps[i].a[k];
+                len += d[k] * d[k];
+            }
+            for (int k = 0; k < 3; ++k) dz += d[k] / std::sqrt(len) * frame[8 + k];
+            along = along && dz > 0.999f && std::fabs(d[1]) < 1e-3f;  // spun: its Z lies across, level
+        }
+        Check("shield spin: the face's strips along the spun Z", along);
+        float ga[3], gb[3], r = 0.0f, wa[3], wb[3];
+        cl::GuardSegment(c, ga, gb, &r);
+        bt::ToWorld(ga, frame, wa);
+        bt::ToWorld(gb, frame, wb);
+        Check("shield spin: the guard along the spun Z, level", std::fabs(wb[1] - wa[1]) < 1e-3f && r == made.radius);
+    }
+}
+
 int main() {
     TestGoldenKatana();
     TestGoldenTanto();
@@ -594,6 +638,7 @@ int main() {
     TestShapes();
     TestLyingStops();
     TestShieldRollFollows();
+    TestShieldSpinFollows();
     std::printf("collision_layer_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

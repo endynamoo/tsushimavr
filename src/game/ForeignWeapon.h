@@ -358,6 +358,7 @@ struct Foreign {
     bool rolled = false;
     float rollDeg[2] = {0.0f, 0.0f};
     float pitchDeg[2] = {0.0f, 0.0f};  // then tipped forward round the hand's left-right axis
+    float spinDeg[2] = {0.0f, 0.0f};   // the round shield first spun round its face (its cutout)
     float sidePose[2][16] = {};
     weapon::WeaponDef def;
     const char* why = "";           // when not ok
@@ -554,6 +555,21 @@ inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
 // fingers' way (clockwise as the player looks along it), then `shield_pitch` tips it forward
 // round the hand's left-right axis (the thumb's way to the fingers'). `shield_pitch 90` is the
 // strapped hold for a forearm raised upright: the long axis along the forearm, the face ahead.
+//
+// The round shield's spin (2026-12-16, headset QA on the solved hold; the owner: "L hand round
+// needs a symmetrical flip. R hand round needs to keep its position and rotate around the model's
+// center 90 degrees either way so the sword cutout works correctly"): the Mongol round shield
+// (type 17) has a cutout in its rim. In bout 355 (10:32 to 10:33) the cutout sat on the player's
+// LEFT in either hand, round its local -X (the solved hold's +X is the player's right in both
+// hands: fingers x thumb): toward the other hand in the right hand, away from it in the left; so
+// the two were not mirrors. The round shield is spun round its own face (its centre kept, the
+// handle in the fist) by `shield_spin`, CLOCKWISE as the player sees it from behind, before the
+// trims. The left hand's default is the mirror of the right's (180 less it, EnemyWeaponProbe.h
+// MirroredSpin): a cutout at the player's left turned clockwise 90 degrees (the default) stands
+// at the top in the right hand, and the left hand's 90 puts it at the top there too. The tall
+// shield and the buckler are not spun.
+inline constexpr float kShieldSpin = enemyweapons::kShieldSpinDefault;  // enemy_weapons.txt shield_spin
+inline bool SpinsRound(int32_t type) { return type == 17; }  // the Mongol round shield, with its cutout
 inline constexpr float kShieldRoll = enemyweapons::kShieldRollDefault;    // enemy_weapons.txt shield_roll
 inline constexpr float kShieldPitch = enemyweapons::kShieldPitchDefault;  // enemy_weapons.txt shield_pitch
 
@@ -645,7 +661,8 @@ inline bool ShieldHoldInGrip(int side, const float made[16], float out[16]) {
 // Each hand's grip pose of a shield: the solved hold, rolled `rightDeg` / `leftDeg` round that
 // hand's fingers' way, then tipped forward `rightPitch` / `leftPitch` (the live trims). Nothing
 // for a weapon that is not a shield; the def's own pose kept for a hand whose axes are not known.
-inline void HoldShield(Foreign& f, float rightDeg, float leftDeg, float rightPitch = 0.0f, float leftPitch = 0.0f) {
+inline void HoldShield(Foreign& f, float rightDeg, float leftDeg, float rightPitch = 0.0f, float leftPitch = 0.0f,
+                       float rightSpin = 0.0f, float leftSpin = 0.0f) {
     if (!f.ok || !f.shield) {
         return;
     }
@@ -653,16 +670,21 @@ inline void HoldShield(Foreign& f, float rightDeg, float leftDeg, float rightPit
     for (int side = 0; side < 2; ++side) {
         const float deg = side == 0 ? leftDeg : rightDeg;
         const float pitch = side == 0 ? leftPitch : rightPitch;
-        float forearm[3], tip[3], base[16], rolled[16];
+        const float spin = SpinsRound(f.type) ? (side == 0 ? leftSpin : rightSpin) : 0.0f;
+        float forearm[3], tip[3], base[16], spun[16], rolled[16];
         f.rollDeg[side] = deg;
         f.pitchDeg[side] = pitch;
+        f.spinDeg[side] = spin;
         if (!ForearmInGrip(side, forearm) || !TipAxisInGrip(side, tip) ||
             !ShieldHoldInGrip(side, f.def.grips[0].pose, base)) {
-            f.rollDeg[side] = f.pitchDeg[side] = 0.0f;
+            f.rollDeg[side] = f.pitchDeg[side] = f.spinDeg[side] = 0.0f;
             std::memcpy(f.sidePose[side], f.def.grips[0].pose, sizeof(f.sidePose[side]));
             continue;
         }
-        TurnAbout(forearm, deg, base, rolled);
+        // The spin: round its outer face's way (its -Y, ahead), clockwise as the player sees it.
+        const float ahead[3] = {-base[4], -base[5], -base[6]};
+        TurnAbout(ahead, spin, base, spun);
+        TurnAbout(forearm, deg, spun, rolled);
         TurnAbout(tip, pitch, rolled, f.sidePose[side]);
     }
 }
@@ -689,11 +711,13 @@ inline int DescribeShieldHold(const Foreign& f, int side, char* out, size_t size
     const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
     return std::snprintf(out, size,
                          "shield hold (%s hand): the solved hold (long axis along the controller's handle, "
-                         "the outer face ahead), trims: rolled %.0f deg round the fingers' way, tipped %.0f "
+                         "the outer face ahead), spun %.0f deg round its face (clockwise; the round shield's "
+                         "cutout), trims: rolled %.0f deg round the fingers' way, tipped %.0f "
                          "deg forward; in the grip frame its long axis Z (%.2f %.2f %.2f), its inner side Y "
                          "(%.2f %.2f %.2f)%s; the long axis along the thumb %.2f and the fingers %.2f, the "
                          "outer face along the fingers %.2f",
-                         side == 0 ? "left" : "right", static_cast<double>(f.rolled ? f.rollDeg[h] : 0.0f),
+                         side == 0 ? "left" : "right", static_cast<double>(f.rolled ? f.spinDeg[h] : 0.0f),
+                         static_cast<double>(f.rolled ? f.rollDeg[h] : 0.0f),
                          static_cast<double>(f.rolled ? f.pitchDeg[h] : 0.0f), p[8], p[9], p[10], p[4], p[5],
                          p[6], known ? "" : " (the hand's axes not known)", known ? dot(p + 8, thumb) : NAN,
                          known ? dot(p + 8, forearm) : NAN, known ? -dot(p + 4, forearm) : NAN);
