@@ -86,6 +86,23 @@ ID3D12PipelineState* g_probePso = nullptr;
 bool g_probeTried = false;
 uint64_t g_probeFrames = 0;
 hud::CrossHold g_hold;
+// The UI's map (HudLayout.h UiMap; hud.txt ui_map): a kMapCols x kMapRows float target drawn once a
+// second, copied to one of two readback slots and read at the next drawing (a second later).
+constexpr UINT64 kMapRowPitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;  // 256 bytes a row
+constexpr UINT64 kMapSlotBytes =
+    ((kMapRowPitch * hud::kMapRows + D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1) /
+     D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT) * D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT;
+static_assert(hud::kMapCols * sizeof(float) <= kMapRowPitch, "a map row fits its pitch");
+ID3D12Resource* g_mapTarget = nullptr;
+ID3D12Resource* g_mapReadback = nullptr;
+const unsigned char* g_mapMapped = nullptr;
+ID3D12DescriptorHeap* g_mapRtvHeap = nullptr;
+ID3D12PipelineState* g_mapPso = nullptr;
+bool g_mapTried = false;
+uint64_t g_mapDraws = 0;
+LARGE_INTEGER g_mapLast{};
+float g_mapSinceLog = 0.0f;
+hud::UiMap g_map;
 hud::NoticeHold g_notice;  // a notice that never goes (the probe's banner region)
 int g_heldBits = 0;  // what Record gave the shader (extra.w), for the eyes too
 LARGE_INTEGER g_lastProbe{};
@@ -533,6 +550,191 @@ void DestroyProbe() {
     g_lastProbe.QuadPart = 0;
 }
 
+void DestroyMap() {
+    if (g_mapReadback && g_mapMapped) g_mapReadback->Unmap(0, nullptr);
+    g_mapMapped = nullptr;
+    if (g_mapReadback) g_mapReadback->Release();
+    g_mapReadback = nullptr;
+    if (g_mapTarget) g_mapTarget->Release();
+    g_mapTarget = nullptr;
+    if (g_mapRtvHeap) g_mapRtvHeap->Release();
+    g_mapRtvHeap = nullptr;
+    if (g_mapPso) g_mapPso->Release();
+    g_mapPso = nullptr;
+    g_mapDraws = 0;
+    g_mapLast.QuadPart = 0;
+    g_mapSinceLog = 0.0f;
+    g_map.Reset();
+}
+
+bool CreateMap() {
+    const DXGI_FORMAT format = DXGI_FORMAT_R32_FLOAT;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = hud::kMapCols;
+    desc.Height = hud::kMapRows;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = format;
+    desc.SampleDesc = {1, 0};
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    HRESULT hr = g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                   D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+                                                   IID_PPV_ARGS(&g_mapTarget));
+    if (SUCCEEDED(hr)) {
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC buffer{};
+        buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        buffer.Width = kMapSlotBytes * 2;
+        buffer.Height = 1;
+        buffer.DepthOrArraySize = 1;
+        buffer.MipLevels = 1;
+        buffer.SampleDesc = {1, 0};
+        buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        hr = g_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer,
+                                               D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                               IID_PPV_ARGS(&g_mapReadback));
+    }
+    void* mapped = nullptr;
+    if (SUCCEEDED(hr)) hr = g_mapReadback->Map(0, nullptr, &mapped);
+    if (SUCCEEDED(hr)) {
+        g_mapMapped = static_cast<const unsigned char*>(mapped);
+        D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
+        heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        heapDesc.NumDescriptors = 1;
+        hr = g_device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&g_mapRtvHeap));
+    }
+    if (SUCCEEDED(hr)) {
+        g_device->CreateRenderTargetView(g_mapTarget, nullptr, g_mapRtvHeap->GetCPUDescriptorHandleForHeapStart());
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
+        pso.pRootSignature = g_root;
+        pso.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        pso.SampleMask = UINT_MAX;
+        pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+        pso.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        pso.RasterizerState.DepthClipEnable = TRUE;
+        pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        pso.NumRenderTargets = 1;
+        pso.RTVFormats[0] = format;
+        pso.SampleDesc = {1, 0};
+        shaders::Kind kind = shaders::Kind::Dxil;
+        const char* step = "pipeline";
+        hr = shaders::CreatePipeline(g_device, pso, "hud", &g_mapPso, &kind, &step);
+        if (FAILED(hr)) g_mapPso = nullptr;
+    }
+    if (FAILED(hr)) {
+        Log("hud: the UI's map failed (0x%08X): no map in the log", static_cast<unsigned>(hr));
+        DestroyMap();
+        return false;
+    }
+    Log("hud: the UI's map ready (%dx%d cells, read once a second, logged every %.0f s; ui_map = 0 in hud.txt "
+        "leaves it out)",
+        hud::kMapCols, hud::kMapRows, hud::kMapLogS);
+    return true;
+}
+
+// The UI's map for this frame, once a second: the last drawing read (a second old, done on the
+// GPU), then a new one drawn and copied. Every kMapLogS s the map and the parts' cut edges are
+// logged. The root signature, heaps and tables are set; the caller sets its own target after.
+void MapUi(ID3D12GraphicsCommandList* list, const float constants[20]) {
+    if (!g_settings.uiMap) return;
+    if (!g_mapTried) {
+        g_mapTried = true;
+        CreateMap();
+    }
+    if (!g_mapPso) return;
+    LARGE_INTEGER frequency{}, now{};
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&now);
+    if (g_mapLast.QuadPart != 0) {
+        const float dt = static_cast<float>(static_cast<double>(now.QuadPart - g_mapLast.QuadPart) /
+                                            static_cast<double>(frequency.QuadPart));
+        if (dt < hud::kMapEverS) return;
+        g_mapSinceLog += dt < 5.0f ? dt : 5.0f;
+    }
+    g_mapLast = now;
+    const int slot = static_cast<int>(g_mapDraws % 2);
+    if (g_mapDraws >= 1) {
+        const int last = 1 - slot;
+        g_map.Add(reinterpret_cast<const float*>(g_mapMapped + last * kMapSlotBytes),
+                  static_cast<int>(kMapRowPitch / sizeof(float)));
+    }
+    if (g_mapSinceLog >= hud::kMapLogS && g_map.readings > 0) {
+        g_mapSinceLog = 0.0f;
+        char text[hud::kMapCols * hud::kMapRows / 4 + hud::kMapRows];
+        hud::MapText(g_map, text, sizeof(text));
+        Log("hud: the UI's map (%ux%u image, %d readings; '#' UI most of the time, ':' often, '.' at times; rows "
+            "top to bottom): %s",
+            g_gameWidth.load(std::memory_order_relaxed), g_gameHeight.load(std::memory_order_relaxed),
+            g_map.readings, text);
+        float l0 = 0, l1 = 0, r0 = 0, r1 = 0, m0 = 0, m1 = 0;
+        hud::MapRowsWithUi(g_map, 0.0f, 0.32f, hud::kMapCutLeast, &l0, &l1);
+        hud::MapRowsWithUi(g_map, 0.68f, 1.0f, hud::kMapCutLeast, &r0, &r1);
+        hud::MapRowsWithUi(g_map, 0.32f, 0.68f, hud::kMapCutLeast, &m0, &m1);
+        Log("hud: the UI's rows (v, UI at least %.0f%% of the time): left band %.2f-%.2f, middle %.2f-%.2f, right "
+            "band %.2f-%.2f (-1: none)",
+            100.0f * hud::kMapCutLeast, l0, l1, m0, m1, r0, r1);
+        const hud::Part* parts = hud::Parts();
+        const hud::Part* more[] = {&hud::PromptPart(), &hud::BannerPart(), &hud::PopupPart()};
+        int cuts = 0;
+        for (int i = 0; i < hud::kParts + 3; ++i) {
+            const hud::Part& p = i < hud::kParts ? parts[i] : *more[i - hud::kParts];
+            const hud::Cut cut = hud::MapCut(g_map, p);
+            if (cut.share < 0.25f) continue;
+            ++cuts;
+            Log("hud: the UI's map: the %s part (u %.2f-%.2f v %.2f-%.2f) cuts UI in two along its %s edge "
+                "(%.0f%% of it)",
+                p.name, p.u0, p.u1, p.v0, p.v1, cut.edge, 100.0f * cut.share);
+        }
+        if (!cuts) Log("hud: the UI's map: no part cuts UI in two");
+        g_map.Reset();
+    }
+    ++g_mapDraws;
+    float map[20];
+    std::memcpy(map, constants, sizeof(map));
+    map[7] = 4.0f;   // mask.w: the map
+    map[11] = 0.0f;  // extra.w: nothing held
+    map[17] = 1.0f / hud::kMapCols;
+    map[18] = 1.0f / hud::kMapRows;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = g_mapRtvHeap->GetCPUDescriptorHandleForHeapStart();
+    list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    D3D12_VIEWPORT viewport{0.0f, 0.0f, static_cast<float>(hud::kMapCols), static_cast<float>(hud::kMapRows), 0.0f,
+                            1.0f};
+    D3D12_RECT scissor{0, 0, hud::kMapCols, hud::kMapRows};
+    list->RSSetViewports(1, &viewport);
+    list->RSSetScissorRects(1, &scissor);
+    list->SetGraphicsRoot32BitConstants(1, 20, map, 0);
+    list->SetPipelineState(g_mapPso);
+    list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    list->DrawInstanced(3, 1, 0, 0);
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = g_mapTarget;
+    barrier.Transition.Subresource = 0;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    list->ResourceBarrier(1, &barrier);
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    dst.pResource = g_mapReadback;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint.Offset = static_cast<UINT64>(slot) * kMapSlotBytes;
+    dst.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R32_FLOAT;
+    dst.PlacedFootprint.Footprint.Width = hud::kMapCols;
+    dst.PlacedFootprint.Footprint.Height = hud::kMapRows;
+    dst.PlacedFootprint.Footprint.Depth = 1;
+    dst.PlacedFootprint.Footprint.RowPitch = static_cast<UINT>(kMapRowPitch);
+    D3D12_TEXTURE_COPY_LOCATION src{};
+    src.pResource = g_mapTarget;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    src.SubresourceIndex = 0;
+    list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    list->ResourceBarrier(1, &barrier);
+}
+
 bool CreateProbe() {
     const DXGI_FORMAT format = DXGI_FORMAT_R32G32B32A32_FLOAT;
     D3D12_HEAP_PROPERTIES heap{};
@@ -753,7 +955,7 @@ void ReadSettings() {
         "layout=%s spread=%.2f bottom=%.0f deg top=%.0f deg mask=%.3f full_layer=%d "
         "prompts=%d fight_clean=%d fight_radius=%.0f m prompts_ease=%.2f s card_scale=%.2f "
         "card_hold=%.2f s card_frames=%d stall_guard=%d notice_max=%.0f s fight_turn=%.0f deg "
-        "up_max=%.0f deg",
+        "up_max=%.0f deg ui_map=%d",
         g_settings.distance, g_settings.size, g_settings.band, g_settings.opacity,
         g_settings.key, g_settings.reanchor, g_settings.threshold, g_settings.smooth,
         g_settings.tilt, g_settings.followPitch ? 1 : 0,
@@ -762,7 +964,7 @@ void ReadSettings() {
         g_settings.prompts ? 1 : 0, g_settings.fightClean ? 1 : 0, g_settings.fightRadius,
         g_settings.promptsEase, g_settings.cardScale, g_settings.cardHold,
         g_settings.cardFrames, g_settings.stallGuard ? 1 : 0, g_settings.noticeMax,
-        g_settings.fightTurn, g_settings.upMax);
+        g_settings.fightTurn, g_settings.upMax, g_settings.uiMap ? 1 : 0);
 }
 
 }  // namespace
@@ -902,6 +1104,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
                                  haveBeforeUi && neutralUi ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
     // The regions held (hud::CrossHold): only with the parts and the split's pair.
     g_heldBits = g_settings.layout == 1 && haveBeforeUi ? Probe(list, constants) : 0;
+    if (haveBeforeUi) MapUi(list, constants);  // the UI's map, once a second (hud.txt ui_map)
     constants[11] = static_cast<float>(g_heldBits);
     const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     list->ClearRenderTargetView(rtv, clear, 0, nullptr);
@@ -1086,12 +1289,11 @@ int Layers(XrSpace space, const float head[3], const float headOrientation[4],
         quad->space = space;
         quad->eyeVisibility = XR_EYE_VISIBILITY_BOTH;
         quad->subImage.swapchain = g_swapchain;
-        const int32_t x0 = static_cast<int32_t>(u0 * g_width + 0.5f);
-        const int32_t y0 = static_cast<int32_t>(v0 * g_height + 0.5f);
-        const int32_t x1 = static_cast<int32_t>(u1 * g_width + 0.5f);
-        const int32_t y1 = static_cast<int32_t>(v1 * g_height + 0.5f);
-        quad->subImage.imageRect.offset = {x0, y0};
-        quad->subImage.imageRect.extent = {x1 > x0 ? x1 - x0 : 1, y1 > y0 ? y1 - y0 : 1};
+        // The same fraction of the image at any size (HudLayout.h SourceRect: 2688 x 2880 or
+        // 1600 x 1714), row 0 at the top as the shader draws it.
+        const hud::PixelRect r = hud::SourceRect(u0, v0, u1, v1, g_width, g_height);
+        quad->subImage.imageRect.offset = {r.x, r.y};
+        quad->subImage.imageRect.extent = {r.w, r.h};
         quad->subImage.imageArrayIndex = 0;
         quad->pose.position = {placed.position[0], placed.position[1], placed.position[2]};
         quad->pose.orientation = {placed.orientation[0], placed.orientation[1],
@@ -1228,6 +1430,8 @@ void Destroy() {
     g_mipTried = false;
     DestroyProbe();
     g_probeTried = false;
+    DestroyMap();
+    g_mapTried = false;
     if (g_root) {
         g_root->Release();
         g_root = nullptr;

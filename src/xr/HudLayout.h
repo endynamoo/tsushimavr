@@ -25,6 +25,7 @@
 // square to them, and the middle of the view has nothing in it. layout = 0 is the band above.
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -105,6 +106,10 @@ struct Settings {
     // pop-ups sat 12 degrees up).
     float fightTurn = 0.0f;
     float upMax = 90.0f;
+    // The UI's map (UiMap below, the VR UI swarm, 2026-12-15): once a second the probe measures
+    // where in the image the game's UI drew, and every kMapLogS s the log has the map and the
+    // parts whose edges cut UI in two. `ui_map = 0` leaves it out.
+    bool uiMap = true;
 };
 
 inline float Clamp(float v, float lo, float hi) {
@@ -197,6 +202,7 @@ inline Settings Parse(const std::string& text, const Settings& base = Settings{}
         else if (!std::strcmp(name, "notice_max")) s.noticeMax = value;
         else if (!std::strcmp(name, "fight_turn")) s.fightTurn = value;
         else if (!std::strcmp(name, "up_max")) s.upMax = value;
+        else if (!std::strcmp(name, "ui_map")) s.uiMap = value != 0.0f;
     }
     return Valid(s);
 }
@@ -508,6 +514,161 @@ inline Quad PlacePopup(const Settings& s, const Anchor& a, const float head[3], 
     quad.width = 2.0f * s.distance * std::tan(0.5f * du * degrees * kDeg);
     quad.height = du > 0.0f ? quad.width * dv / du * aspect : 0.0f;
     return quad;
+}
+
+// --- A part's rectangle in the HUD's image (the quads' subImage.imageRect) -------------------
+//
+// The VR UI swarm (the owner, 2026-12-15: "shows up split in half and flipped" with `hud_texture
+// sharp`): the HUD's image is drawn with the game's image mapped onto it whole (shaders/hud.hlsl:
+// one full-screen triangle, u to x and v to y, row 0 at the top in both, no flip), so a part's
+// rectangle is the same fraction of either image: 2688 x 2880 (native stereo's eye-size UI
+// target, sharp) or 1600 x 1714 (old). Both are the eye's shape, so a part's pixel rectangle keeps
+// its shape too. A rectangle is never empty and never past the image's edge.
+struct PixelRect {
+    int32_t x = 0, y = 0, w = 1, h = 1;
+};
+
+inline PixelRect SourceRect(float u0, float v0, float u1, float v1, uint32_t width, uint32_t height) {
+    PixelRect r;
+    const auto px = [](float f, uint32_t size) {
+        const float c = Clamp(f, 0.0f, 1.0f);
+        return static_cast<int32_t>(c * static_cast<float>(size) + 0.5f);
+    };
+    const int32_t x0 = px(u0, width), y0 = px(v0, height);
+    const int32_t x1 = px(u1, width), y1 = px(v1, height);
+    r.x = x0;
+    r.y = y0;
+    r.w = x1 > x0 ? x1 - x0 : 1;
+    r.h = y1 > y0 ? y1 - y0 : 1;
+    if (width && r.x + r.w > static_cast<int32_t>(width)) r.x = static_cast<int32_t>(width) - r.w;
+    if (height && r.y + r.h > static_cast<int32_t>(height)) r.y = static_cast<int32_t>(height) - r.h;
+    if (r.x < 0) r.x = 0;
+    if (r.y < 0) r.y = 0;
+    return r;
+}
+inline PixelRect SourceRect(const Part& p, uint32_t width, uint32_t height) {
+    return SourceRect(p.u0, p.v0, p.u1, p.v1, width, height);
+}
+
+// --- The UI's map: where the game's UI is in its image (the VR UI swarm, 2026-12-15) ---------
+//
+// The parts' rectangles were measured on 16:9 images (bouts 202 and 257, 2560 x 1440). Native
+// stereo's UI target is the eye's shape (2688 x 2880, 0.93:1: docs/VR-UI-WINDOW.md 1.2), and how
+// the game lays its HUD out on it (corners kept at the edges, or a 16:9 box in the middle) was
+// never measured. A rectangle that cuts an element shows half of it on a quad and half in the eyes
+// (or nowhere): "split in half". So once a second the probe (xr/HudLayer.cpp, shaders/hud.hlsl
+// mask.w 4) draws a kMapCols x kMapRows map, each cell the mean UI change at kMapSub x kMapSub
+// points in it (the shader's ChangedAny, the wash taken out), and UiMap counts how often each cell
+// had UI. Every kMapLogS s the log has the map as text (MapText) and each part whose edge has UI
+// on both sides (MapCut): the evidence to set the rectangles for the eye's shape.
+inline constexpr int kMapCols = 32;
+inline constexpr int kMapRows = 36;
+inline constexpr int kMapSub = 4;          // points a side in a cell (the shader's 16 samples)
+inline constexpr float kMapLit = 0.05f;    // a cell's mean change past this: UI in it
+inline constexpr float kMapLogS = 30.0f;   // s between the map's log lines
+inline constexpr float kMapEverS = 1.0f;   // s between readings
+inline constexpr float kMapCutLeast = 0.2f;  // share of readings both sides lit: a cut
+
+struct UiMap {
+    float lit[kMapRows][kMapCols] = {};  // readings each cell had UI
+    int readings = 0;
+
+    // One reading: rows of kMapCols floats, `stride` floats from one row to the next.
+    void Add(const float* cells, int stride) {
+        if (!cells || stride < kMapCols) return;
+        for (int r = 0; r < kMapRows; ++r) {
+            for (int c = 0; c < kMapCols; ++c) {
+                const float v = cells[r * stride + c];
+                if (v == v && v > kMapLit) lit[r][c] += 1.0f;
+            }
+        }
+        ++readings;
+    }
+    float Share(int r, int c) const {
+        if (readings <= 0 || r < 0 || c < 0 || r >= kMapRows || c >= kMapCols) return 0.0f;
+        return lit[r][c] / static_cast<float>(readings);
+    }
+    void Reset() { *this = UiMap{}; }
+};
+
+// The cell (column, row) that holds (u, v).
+inline int MapCol(float u) {
+    const int c = static_cast<int>(std::floor(Clamp(u, 0.0f, 0.99999f) * kMapCols));
+    return c < 0 ? 0 : (c >= kMapCols ? kMapCols - 1 : c);
+}
+inline int MapRow(float v) {
+    const int r = static_cast<int>(std::floor(Clamp(v, 0.0f, 0.99999f) * kMapRows));
+    return r < 0 ? 0 : (r >= kMapRows ? kMapRows - 1 : r);
+}
+
+// The map as text, two cells a character each way (16 x 18), rows split by '|': ' ' no UI,
+// '.' under a quarter of the time, ':' under 0.6, '#' more. `out` needs 16 * 18 + 18 bytes.
+inline void MapText(const UiMap& m, char* out, size_t size) {
+    if (!out || size == 0) return;
+    size_t n = 0;
+    for (int r = 0; r < kMapRows; r += 2) {
+        for (int c = 0; c < kMapCols; c += 2) {
+            float s = std::fmax(std::fmax(m.Share(r, c), m.Share(r, c + 1)),
+                                std::fmax(m.Share(r + 1, c), m.Share(r + 1, c + 1)));
+            const char ch = s <= 0.0f ? ' ' : (s < 0.25f ? '.' : (s < 0.6f ? ':' : '#'));
+            if (n + 1 < size) out[n++] = ch;
+        }
+        if (r + 2 < kMapRows && n + 1 < size) out[n++] = '|';
+    }
+    out[n] = '\0';
+}
+
+// A part's edges with UI on both sides: for each edge inside the image, the share of the edge's
+// cells where the cell just inside and the one just outside both had UI at least `least` of the
+// time. The worst edge: its name ("top", "bottom", "left", "right"; "" for none) and share.
+struct Cut {
+    const char* edge = "";
+    float share = 0.0f;
+};
+inline Cut MapCut(const UiMap& m, const Part& p, float least = kMapCutLeast) {
+    Cut worst;
+    const float du = 1.0f / kMapCols, dv = 1.0f / kMapRows;
+    const auto edge = [&](const char* name, bool vertical, float at, float from, float to, float inward) {
+        if (at <= 0.001f || at >= 0.999f) return;  // the image's own edge cuts nothing
+        int count = 0, both = 0;
+        const float step = vertical ? dv : du;
+        for (float x = from + 0.5f * step; x < to; x += step) {
+            float ui = 0.0f, uo = 0.0f, vi = 0.0f, vo = 0.0f;
+            if (vertical) {
+                ui = at + inward * 0.5f * du; uo = at - inward * 0.5f * du; vi = vo = x;
+            } else {
+                vi = at + inward * 0.5f * dv; vo = at - inward * 0.5f * dv; ui = uo = x;
+            }
+            const bool in = m.Share(MapRow(vi), MapCol(ui)) >= least;
+            const bool out = m.Share(MapRow(vo), MapCol(uo)) >= least;
+            ++count;
+            if (in && out) ++both;
+        }
+        const float share = count ? static_cast<float>(both) / static_cast<float>(count) : 0.0f;
+        if (share > worst.share) {
+            worst.edge = name;
+            worst.share = share;
+        }
+    };
+    edge("top", false, p.v0, p.u0, p.u1, 1.0f);
+    edge("bottom", false, p.v1, p.u0, p.u1, -1.0f);
+    edge("left", true, p.u0, p.v0, p.v1, 1.0f);
+    edge("right", true, p.u1, p.v0, p.v1, -1.0f);
+    return worst;
+}
+
+// The rows (v) with UI in a column band u0..u1 at least `least` of the time: the first and the
+// last (both -1 with none), for the log ("the left band's UI from v 0.82 to 0.98").
+inline void MapRowsWithUi(const UiMap& m, float u0, float u1, float least, float* v0, float* v1) {
+    *v0 = -1.0f;
+    *v1 = -1.0f;
+    for (int r = 0; r < kMapRows; ++r) {
+        bool any = false;
+        for (int c = MapCol(u0); c <= MapCol(u1 - 0.0001f); ++c) any = any || m.Share(r, c) >= least;
+        if (!any) continue;
+        if (*v0 < 0.0f) *v0 = static_cast<float>(r) / kMapRows;
+        *v1 = static_cast<float>(r + 1) / kMapRows;
+    }
 }
 
 // --- Whole or not at all (bout 258) ----------------------------------------------------------

@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <initializer_list>
@@ -1101,6 +1102,149 @@ void TestNoticeLive() {
     }
 }
 
+
+// Every part's rectangle in the HUD's image (the quads' subImage), at native stereo's eye-size UI
+// target (2688 x 2880, hud_texture sharp) and at the old image (1600 x 1714): the same fraction of
+// either, inside it, never empty, row 0 at the top (y0 < y1: no flip), its shape kept.
+void TestSourceRects() {
+    struct Size {
+        uint32_t w, h;
+    };
+    const Size sizes[] = {{2688, 2880}, {1600, 1714}};
+    std::vector<const Part*> all;
+    for (int i = 0; i < kParts; ++i) all.push_back(&Parts()[i]);
+    for (const Part* p : {&PromptPart(), &BannerPart(), &PopupPart(), &CardPart(), &CardFoot(), &CardBox(),
+                          &NoticeCardPart()}) {
+        all.push_back(p);
+    }
+    for (const Part* p : all) {
+        float shapes[2] = {};
+        for (int k = 0; k < 2; ++k) {
+            const Size& z = sizes[k];
+            const PixelRect r = SourceRect(*p, z.w, z.h);
+            char label[160];
+            std::snprintf(label, sizeof(label), "source rect %s at %ux%u: inside, not empty", p->name, z.w, z.h);
+            Check(label, r.x >= 0 && r.y >= 0 && r.w >= 1 && r.h >= 1 && r.x + r.w <= static_cast<int32_t>(z.w) &&
+                             r.y + r.h <= static_cast<int32_t>(z.h));
+            std::snprintf(label, sizeof(label), "source rect %s at %ux%u: u0 v0 at its top left", p->name, z.w, z.h);
+            Near(label, static_cast<float>(r.x) / z.w, p->u0, 1.0f / z.w);
+            Near(label, static_cast<float>(r.y) / z.h, p->v0, 1.0f / z.h);
+            std::snprintf(label, sizeof(label), "source rect %s at %ux%u: u1 v1 at its bottom right", p->name, z.w,
+                          z.h);
+            Near(label, static_cast<float>(r.x + r.w) / z.w, p->u1, 1.0f / z.w);
+            Near(label, static_cast<float>(r.y + r.h) / z.h, p->v1, 1.0f / z.h);
+            shapes[k] = static_cast<float>(r.h) / static_cast<float>(r.w) * z.w / z.h;
+        }
+        char label[128];
+        std::snprintf(label, sizeof(label), "source rect %s: the same shape in both images", p->name);
+        Near(label, shapes[0], shapes[1], 0.01f * shapes[0]);
+    }
+    // The bottom row is below the top row in the image (v down) in both sizes: health and Resolve
+    // (bottom left) start lower than the objective (top left) ends.
+    for (const Size& z : sizes) {
+        const PixelRect bl = SourceRect(Parts()[0], z.w, z.h);
+        const PixelRect tl = SourceRect(Parts()[2], z.w, z.h);
+        Check("source rect: bottom left under top left (no flip)", bl.y > tl.y + tl.h);
+        const PixelRect br = SourceRect(Parts()[1], z.w, z.h);
+        Check("source rect: bottom right right of bottom left (no mirror)", br.x > bl.x + bl.w);
+    }
+    // Out of range and empty input: clamped, never past the image.
+    const PixelRect clamp = SourceRect(-0.2f, 0.9f, 1.4f, 0.9f, 1600, 1714);
+    Check("source rect: clamped", clamp.x == 0 && clamp.w == 1600 && clamp.h == 1 && clamp.y + clamp.h <= 1714);
+    const PixelRect edge = SourceRect(1.0f, 1.0f, 1.0f, 1.0f, 2688, 2880);
+    Check("source rect: an empty one at the far edge stays inside", edge.x == 2687 && edge.y == 2879);
+}
+
+// Each part's place in the headset, with native stereo's eye-shaped image (tan 1.376 x 1.428) and
+// the shipped vr_ui.txt numbers (52 deg, bottom -27, top 2, up_max 6): within comfortable angles
+// of the anchor (35 deg off it at most, UI-AUDIT 3.4 + the bottom row's 27), nothing above 15 up.
+void TestPartPlaces() {
+    Settings s;
+    s.size = 52.0f;
+    s.upMax = 6.0f;
+    s.followPitch = false;
+    s.threshold = 45.0f;
+    Anchor a;
+    const float head[3] = {0.0f, 1.6f, 0.0f};
+    a.Update(s, 0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < kParts; ++i) {
+        const Part& p = Parts()[i];
+        const Quad q = PlacePart(s, a, head, 1.376f, 1.428f, p);
+        const float dx = q.position[0] - head[0], dy = q.position[1] - head[1], dz = q.position[2] - head[2];
+        const float pitch = std::atan2(dy, std::sqrt(dx * dx + dz * dz)) / kDeg;
+        const float yaw = std::atan2(-dx, -dz) / kDeg;
+        const float halfH = std::atan(0.5f * q.height / s.distance) / kDeg;
+        const float halfW = std::atan(0.5f * q.width / s.distance) / kDeg;
+        char label[128];
+        std::snprintf(label, sizeof(label), "place %s: its far edge within 40 deg down, 15 up", p.name);
+        Check(label, pitch - halfH >= -40.0f && pitch + halfH <= 15.0f);
+        std::snprintf(label, sizeof(label), "place %s: within 35 deg left or right", p.name);
+        Check(label, std::fabs(yaw) + halfW <= 35.0f);
+        std::snprintf(label, sizeof(label), "place %s: the bottom row below, the top above", p.name);
+        Check(label, p.below ? pitch < -10.0f : pitch > -5.0f);
+        std::snprintf(label, sizeof(label), "place %s: not upside down (orientation w > 0)", p.name);
+        Check(label, q.orientation[3] > 0.0f);
+    }
+}
+
+// The UI's map: counting, the text, a part's cut edges, the rows with UI.
+void TestUiMap() {
+    UiMap m;
+    std::vector<float> cells(kMapRows * 40, 0.0f);  // a stride wider than the map, as the readback's
+    const auto lightRect = [&](float u0, float v0, float u1, float v1) {
+        for (int r = 0; r < kMapRows; ++r)
+            for (int c = 0; c < kMapCols; ++c) {
+                const float u = (c + 0.5f) / kMapCols, v = (r + 0.5f) / kMapRows;
+                if (u >= u0 && u < u1 && v >= v0 && v < v1) cells[r * 40 + c] = 0.5f;
+            }
+    };
+    // An area name across the pop-ups' top edge (v 0.14), as a top-anchored one on the eye's shape.
+    lightRect(0.40f, 0.10f, 0.60f, 0.18f);
+    // Health at the very bottom left.
+    lightRect(0.03f, 0.90f, 0.25f, 0.97f);
+    m.Add(cells.data(), 40);
+    m.Add(cells.data(), 40);
+    Check("map: two readings", m.readings == 2);
+    Near("map: a lit cell's share", m.Share(MapRow(0.15f), MapCol(0.5f)), 1.0f);
+    Near("map: a dark cell's share", m.Share(MapRow(0.5f), MapCol(0.5f)), 0.0f);
+    Near("map: out of range is 0", m.Share(-1, 3), 0.0f);
+    m.Add(nullptr, 40);
+    m.Add(cells.data(), 3);
+    Check("map: bad readings left out", m.readings == 2);
+    const Cut popup = MapCut(m, PopupPart());
+    Check("map: the pop-ups' top edge cuts the area name", std::string(popup.edge) == "top" && popup.share > 0.4f);
+    const Cut bottomLeft = MapCut(m, Parts()[0]);
+    Check("map: health inside the bottom left: no cut", bottomLeft.share == 0.0f);
+    char text[16 * 18 + 18];
+    MapText(m, text, sizeof(text));
+    Check("map: text is 18 rows of 16", std::strlen(text) == 16 * 18 + 17);
+    Check("map: text has UI", std::strchr(text, '#') != nullptr);
+    Check("map: first row empty", std::string(text, 16) == std::string(16, ' '));
+    float v0 = 0, v1 = 0;
+    MapRowsWithUi(m, 0.0f, 0.32f, kMapCutLeast, &v0, &v1);
+    Check("map: the left band's UI at the bottom", v0 > 0.85f && v1 > 0.95f);
+    MapRowsWithUi(m, 0.68f, 1.0f, kMapCutLeast, &v0, &v1);
+    Check("map: the right band has none", v0 < 0.0f && v1 < 0.0f);
+    // Under kMapLit is no UI; a NaN is none.
+    UiMap dim;
+    std::vector<float> faint(kMapRows * kMapCols, kMapLit * 0.5f);
+    faint[5] = std::nanf("");
+    dim.Add(faint.data(), kMapCols);
+    Near("map: faint is none", dim.Share(0, 0), 0.0f);
+    Near("map: NaN is none", dim.Share(0, 5), 0.0f);
+    m.Reset();
+    Check("map: reset", m.readings == 0 && m.Share(MapRow(0.15f), MapCol(0.5f)) == 0.0f);
+    // The settings word.
+    Check("map: on by default", Parse("").uiMap);
+    Check("map: ui_map = 0", !Parse("ui_map = 0").uiMap);
+    // The shader draws it (mask.w 4) with the same cell size and samples.
+    std::ifstream file(std::string(TSUSHIMAVR_SOURCE_DIR) + "/shaders/hud.hlsl", std::ios::binary);
+    const std::string hlsl((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    Check("map: the shader's mode", hlsl.find("float map = step(3.5, mask.w);") != std::string::npos);
+    Check("map: the shader's 16 samples", hlsl.find("lit / 16.0") != std::string::npos && kMapSub * kMapSub == 16);
+    Check("map: the shader's last sample",
+          hlsl.find("ChangedAny(corner + float2(0.875, 0.875) * cell") != std::string::npos);
+}
 }  // namespace
 
 int main() {
@@ -1118,6 +1262,9 @@ int main() {
     TestWhole();
     TestHold();
     TestNotice();
+    TestSourceRects();
+    TestPartPlaces();
+    TestUiMap();
     std::printf("hud_layout_selftest: %d/%d passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;
 }
