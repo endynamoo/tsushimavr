@@ -307,7 +307,7 @@ void TestRealmWords() {
     const kb::Settings d = kb::Parse(true, "");
     Check("realm words: the defaults", d.engaged && Near(d.radiusCm, 4000.0f) && d.realm && Near(d.realmDark, 0.55f) &&
                                            Near(d.enemyRed[0], 1.0f) && Near(d.enemyRed[1], 0.08f) &&
-                                           Near(d.enemyRed[2], 0.05f) && d.crows == 24 && d.leaves == 48 && d.smoke &&
+                                           Near(d.enemyRed[2], 0.05f) && d.crows == 24 && d.leaves == 64 && d.smoke &&
                                            d.most == 16);
     const kb::Settings s = kb::Parse(true,
                                      "kana_targets near\nkana_radius 25\nkana_realm off\nkana_realm_dark 0.8\n"
@@ -320,7 +320,7 @@ void TestRealmWords() {
                                        "kana_targets all\nkana_radius 99\nkana_realm_dark 0.2\nkana_enemy_red 1 0\n"
                                        "kana_crows 33\nkana_leaves 2.5\nkana_smoke maybe\n");
     Check("realm words: bad ones kept out", bad.badLines == 7 && bad.engaged && Near(bad.radiusCm, 4000.0f) &&
-                                                Near(bad.realmDark, 0.55f) && bad.crows == 24 && bad.leaves == 48 &&
+                                                Near(bad.realmDark, 0.55f) && bad.crows == 24 && bad.leaves == 64 &&
                                                 bad.smoke && Near(bad.enemyRed[1], 0.08f));
     Check("realm words: the reach by mode", Near(kb::TargetReachCm(d), 4000.0f) && Near(kb::TargetReachCm(s), 1500.0f));
 }
@@ -475,57 +475,100 @@ void TestSprites() {
     const float feet[2][3] = {{1300.0f, -500.0f, 200.0f}, {700.0f, -500.0f, 200.0f}};
     rm::Look look;
     static rm::Particle p[rm::kMostParticles];
-    Check("sprites: the default counts", rm::Spawn(look, center, feet, 2, 3.0f, 0.0f, p) == 24 + 48 + rm::kSmokePuffs);
+    Check("sprites: the default counts", rm::Spawn(look, center, feet, 2, 3.0f, 0.0f, p) == 24 + 64 + rm::kSmokePuffs);
     look.smoke = false;
-    Check("sprites: kana_smoke off", rm::Spawn(look, center, feet, 2, 3.0f, 0.0f, p) == 24 + 48);
+    Check("sprites: kana_smoke off", rm::Spawn(look, center, feet, 2, 3.0f, 0.0f, p) == 24 + 64);
     look.crows = 99;
     look.leaves = -3;
     Check("sprites: counts clamped", rm::Spawn(look, center, feet, 2, 3.0f, 0.0f, p) == rm::kMostCrows);
     look = rm::Look();
     const float bad[3] = {NAN, 0.0f, 0.0f};
     Check("sprites: no middle, none", rm::Spawn(look, bad, feet, 2, 3.0f, 0.0f, p) == 0);
-    // Over 20 s: the crows in their ring and up, the leaves in their disc, the smoke faint.
-    bool ring = true, up = true, leaves = true, smoke = true, kinds = true, moving = true;
-    for (float t = 0.0f; t < 20.0f; t += 0.37f) {
-        const int n = rm::Spawn(look, center, feet, 2, t, 0.0f, p);
-        static rm::Particle later[rm::kMostParticles];
-        rm::Spawn(look, center, feet, 2, t + 0.1f, 0.0f, later);
-        for (int i = 0; i < n; ++i) {
-            const float dx = p[i].at[0] - center[0], dy = p[i].at[1] - center[1];
-            const float flat = std::sqrt(dx * dx + dy * dy);
-            const float h = p[i].at[2] - center[2];
-            if (p[i].kind == rm::Kind::Crow) {
-                ring = ring && flat >= rm::kCrowNearCm * 0.87f && flat <= rm::kCrowFarCm * 1.13f;
-                up = up && h > 150.0f && h < 950.0f;
-                const float mx = later[i].at[0] - p[i].at[0], my = later[i].at[1] - p[i].at[1];
-                moving = moving && std::sqrt(mx * mx + my * my) > 40.0f;  // 6.5 m/s and more
-            } else if (p[i].kind == rm::Kind::Leaf) {
-                leaves = leaves && flat <= rm::kLeafDiscCm + 110.0f && h >= 15.0f && h <= rm::kLeafFallCm + 25.0f &&
-                         p[i].alpha >= 0.0f && p[i].alpha <= 1.0f;
-            } else {
-                smoke = smoke && p[i].alpha >= 0.0f && p[i].alpha <= 0.4f + 1e-4f && h < 200.0f;
+    // 16:00 (the owner: "in the sky ... 10 times bigger"): over 40 s, the defaults (x10, crows round
+    // 40 m up, leaves from 30 m) and a small realm (x1, the first one's).
+    for (const float scale : {10.0f, 1.0f}) {
+        look = rm::Look();
+        look.sky.scale = scale;
+        const float sky = look.sky.skyCm, crow = look.sky.crowCm;
+        bool ring = true, up = true, leaves = true, low = true, high = true, kinds = true, moving = true;
+        int highSmoke = 0, lowSmoke = 0;
+        for (float t = 0.0f; t < 40.0f; t += 0.37f) {
+            const int n = rm::Spawn(look, center, feet, 2, t, 0.0f, p);
+            static rm::Particle later[rm::kMostParticles];
+            rm::Spawn(look, center, feet, 2, t + 0.1f, 0.0f, later);
+            for (int i = 0; i < n; ++i) {
+                const float dx = p[i].at[0] - center[0], dy = p[i].at[1] - center[1];
+                const float flat = std::sqrt(dx * dx + dy * dy);
+                const float h = p[i].at[2] - center[2];
+                if (p[i].kind == rm::Kind::Crow) {
+                    ring = ring && flat >= rm::kCrowNearCm * scale * 0.87f && flat <= rm::kCrowFarCm * scale * 1.13f;
+                    up = up && h > crow * 0.55f && h < crow * 1.6f;
+                    const float mx = later[i].at[0] - p[i].at[0], my = later[i].at[1] - p[i].at[1];
+                    moving = moving && std::sqrt(mx * mx + my * my) > 40.0f;  // 6.5 m/s and more
+                } else if (p[i].kind == rm::Kind::Leaf) {
+                    leaves = leaves && flat <= rm::kLeafDiscCm * scale + 110.0f * std::sqrt(scale) && h >= 15.0f &&
+                             h <= sky + 25.0f && p[i].alpha >= 0.0f && p[i].alpha <= 1.0f;
+                } else if (h < 300.0f) {
+                    ++lowSmoke;
+                    low = low && p[i].alpha >= 0.0f && p[i].alpha <= 0.3f + 1e-4f;
+                } else {
+                    ++highSmoke;
+                    high = high && p[i].alpha >= 0.0f && p[i].alpha <= 0.35f + 1e-4f && h >= sky * 0.65f &&
+                           h <= sky * 1.3f + 20.0f * scale + 1.0f && flat <= rm::kSmokeRingFarCm * scale * 1.5f;
+                }
+                kinds = kinds && p[i].size > 0.0f;
             }
-            kinds = kinds && p[i].size > 0.0f;
         }
+        char label[128];
+        std::snprintf(label, sizeof(label), "sprites x%.0f: the crows circle 5 to 15 m times the scale out", scale);
+        Check(label, ring);
+        std::snprintf(label, sizeof(label), "sprites x%.0f: the crows fly round their height up", scale);
+        Check(label, up);
+        std::snprintf(label, sizeof(label), "sprites x%.0f: the crows fly on", scale);
+        Check(label, moving);
+        std::snprintf(label, sizeof(label), "sprites x%.0f: the leaves fall from the sky height in their disc", scale);
+        Check(label, leaves);
+        std::snprintf(label, sizeof(label), "sprites x%.0f: smoke low at the bound's feet and high in the sky", scale);
+        Check(label, low && high && lowSmoke > 0 && highSmoke > 0);
+        std::snprintf(label, sizeof(label), "sprites x%.0f: every one has a size", scale);
+        Check(label, kinds);
     }
-    Check("sprites: the crows circle 5 to 15 m out", ring);
-    Check("sprites: the crows fly 2.5 to 8.5 m up", up);
-    Check("sprites: the crows fly on", moving);
-    Check("sprites: the leaves fall in their disc", leaves);
-    Check("sprites: the smoke stays faint and low", smoke);
-    Check("sprites: every one has a size", kinds);
-    // As it closes the crows fly off.
+    // Far ones drawn larger: a crow of the x10 realm is scale^0.6 the size of the x1 realm's.
+    look = rm::Look();
     rm::Spawn(look, center, feet, 2, 5.0f, 0.0f, p);
+    const int firstCrow = rm::kSmokePuffs + look.leaves;
+    static rm::Particle small[rm::kMostParticles];
+    rm::Look one;
+    one.sky.scale = 1.0f;
+    rm::Spawn(one, center, feet, 2, 5.0f, 0.0f, small);
+    Check("sprites: far crows drawn larger", Near(p[firstCrow].size / small[firstCrow].size, std::pow(10.0f, 0.6f), 0.01f));
+    // As it closes the crows fly off.
     static rm::Particle off[rm::kMostParticles];
     rm::Spawn(look, center, feet, 2, 5.0f, 1.0f, off);
-    const int firstCrow = rm::kSmokePuffs + look.leaves;
     const float before = std::hypot(p[firstCrow].at[0] - center[0], p[firstCrow].at[1] - center[1]);
     const float after = std::hypot(off[firstCrow].at[0] - center[0], off[firstCrow].at[1] - center[1]);
-    Check("sprites: the crows scatter as it closes", after > before + 1500.0f);
+    Check("sprites: the crows scatter as it closes", after > before + 1500.0f * look.sky.scale);
     // The same on every call: both eyes, both images of a pair.
     static rm::Particle again[rm::kMostParticles];
     rm::Spawn(look, center, feet, 2, 5.0f, 0.0f, again);
     Check("sprites: the same each time", std::memcmp(p, again, sizeof(rm::Particle) * 50) == 0);
+}
+
+void TestSkyWords() {
+    const kb::Settings d = kb::Parse(true, "");
+    Check("sky words: the defaults", Near(d.radiusScale, 10.0f) && Near(d.skyCm, 3000.0f) && Near(d.crowCm, 4000.0f));
+    const kb::Settings s = kb::Parse(true, "kana_radius_scale 4\nkana_sky_height 60\nkana_crow_height 25\n");
+    Check("sky words: each", Near(s.radiusScale, 4.0f) && Near(s.skyCm, 6000.0f) && Near(s.crowCm, 2500.0f) &&
+                                 s.badLines == 0);
+    const kb::Settings bad = kb::Parse(true, "kana_radius_scale 0.5\nkana_sky_height 300\nkana_crow_height x\n");
+    Check("sky words: out of range kept out", bad.badLines == 3 && Near(bad.radiusScale, 10.0f));
+    // The fog wall thinned as many times as the realm is wider.
+    const tsv::legendsworld::Red* wall = nullptr;
+    for (const auto& r : kb::kShuraLook) {
+        if (r.id == kb::kFogWallId) wall = &r;
+    }
+    Check("sky words: the fog wall thinned by the scale", wall && Near(kb::Scaled(*wall, 10.0f).v[0], wall->v[0] / 10.0f) &&
+                                                             Near(kb::Scaled(*wall, 1.0f).v[0], wall->v[0]));
 }
 
 // A camera at the origin looking along +X, +Y on its left, +Z up.
@@ -646,6 +689,7 @@ int main() {
     TestFade();
     TestBodies();
     TestSprites();
+    TestSkyWords();
     TestProject();
     TestPairAndHold();
     std::printf("kanashibari_selftest: %d checks, %d failures\n", g_checks, g_failures);

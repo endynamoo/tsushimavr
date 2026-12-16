@@ -770,7 +770,7 @@ void OnBlend(uint8_t* set, bool cutscene) {
     }
     if (g_names == 0) g_names = NamesMatch() ? 1 : -1;
     if (g_names < 0 || !steady::LooksLikeSet(set)) return;
-    const int wrote = ApplyLook(set, w);
+    const int wrote = ApplyLook(set, w, s.radiusScale);
     if (!g_writing) {
         g_writing = true;
         Log("%s: sky: the Shura realm's red, %d of %d parameters of the blended set", kName, wrote, kShuraLookCount);
@@ -953,6 +953,9 @@ bool RealmScene(uint64_t now, realm::Scene* out) {
     sc.look.crows = s.crows;
     sc.look.leaves = s.leaves;
     sc.look.smoke = s.smoke;
+    sc.look.sky.scale = s.radiusScale;
+    sc.look.sky.skyCm = s.skyCm;
+    sc.look.sky.crowCm = s.crowCm;
     for (float& w : sc.bodyWeight) w = 0.0f;
     const bool names = JinNames(jin);
     int bodies = 0, limbless = 0;
@@ -1017,9 +1020,12 @@ bool RealmScene(uint64_t now, realm::Scene* out) {
     g_realmSprites.store(sc.particleCount, std::memory_order_relaxed);
     if (!closeAt && !g_realmSaid.exchange(true, std::memory_order_relaxed)) {
         Log("%s: realm: the world in ink (dark %.2f), %d of %d bound drawn red (%d capsules; %s), %d of the onryo's "
-            "own dimmed; %d crows, %d leaves, smoke %s; in over %u ms, out over %u ms",
+            "own dimmed; %d crows round %.0f m up, %d leaves from %.0f m, smoke %s, the realm x%.1f (crows %.0f to "
+            "%.0f m out, the fog wall's add / %.1f); in over %u ms, out over %u ms",
             kName, s.realmDark, bodies, count, sc.capCount, names ? "joints by Jin's names" : "Jin's names NOT read",
-            dims, s.crows, s.leaves, s.smoke ? "on" : "off", realm::kInMs, realm::kOutMs);
+            dims, s.crows, s.crowCm / 100.0f, s.leaves, s.skyCm / 100.0f, s.smoke ? "on" : "off", s.radiusScale,
+            realm::kCrowNearCm * s.radiusScale / 100.0f, realm::kCrowFarCm * s.radiusScale / 100.0f, s.radiusScale,
+            realm::kInMs, realm::kOutMs);
     }
     return true;
 }
