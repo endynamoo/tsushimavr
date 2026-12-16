@@ -53,13 +53,14 @@ double Rms(const std::vector<float>& b, double from, double to) {
 }
 
 void TestEach() {
-    const float lengths[js::kSounds] = {js::kTickS, js::kTickS, js::kTickS, js::kCastS, js::kFizzleS, js::kDroneS};
     for (int s = 0; s < js::kSounds; ++s) {
         const js::Sound sound = static_cast<js::Sound>(s);
         const std::vector<float> b = js::Render(sound);
         char label[96];
         std::snprintf(label, sizeof(label), "%s: its length", js::Name(sound));
-        Check(label, static_cast<int>(b.size()) == js::Samples(lengths[s]));
+        Check(label, js::LengthS(sound) > 0.0f && static_cast<int>(b.size()) == js::Samples(js::LengthS(sound)));
+        std::snprintf(label, sizeof(label), "%s: a name of its own", js::Name(sound));
+        Check(label, std::strcmp(js::Name(sound), "?") != 0);
         const float peak = js::Peak(b);
         std::snprintf(label, sizeof(label), "%s: heard, never clipping (peak %.2f)", js::Name(sound), peak);
         Check(label, peak > 0.2f && peak <= js::kMostPeak);
@@ -67,7 +68,7 @@ void TestEach() {
         for (float v : b) finite = finite && std::isfinite(v);
         std::snprintf(label, sizeof(label), "%s: finite", js::Name(sound));
         Check(label, finite);
-        if (sound != js::Sound::Drone) {
+        if (!js::Loops(sound)) {
             std::snprintf(label, sizeof(label), "%s: ends in silence", js::Name(sound));
             Check(label, std::fabs(b.back()) < 1e-4f && std::fabs(b.front()) < 0.05f);
         }
@@ -148,6 +149,73 @@ void TestFizzleAndDrone() {
     Check("drone: beats slowly", most > 2.0 * least);
 }
 
+// Whole cycles of `hz` in `seconds`.
+bool Whole(double hz, double seconds) {
+    const double cycles = hz * seconds;
+    return Near(cycles, std::round(cycles), 1e-6);
+}
+
+// Urami's (wave A5, docs/JUTSU-TREE.md 2.3): the lighting, the blade's loops, the mark, the burst.
+void TestUrami() {
+    Check("urami: the three loops", js::Loops(js::Sound::Drone) && js::Loops(js::Sound::UramiHum) &&
+                                        js::Loops(js::Sound::UramiWhine) && !js::Loops(js::Sound::UramiMark) &&
+                                        !js::Loops(js::Sound::SumiIn));
+    const std::vector<float> light = js::UramiLight();
+    Check("urami light: a low growl (55 Hz over 2 kHz)",
+          Energy(light, 0.1, 0.5, 55.0) > 4.0 * Energy(light, 0.1, 0.5, 2000.0));
+    Check("urami light: the whine glides up (1320 Hz late, 660 Hz early)",
+          Energy(light, 0.8, 0.95, 1320.0) > Energy(light, 0.0, 0.15, 1320.0) &&
+              Energy(light, 0.05, 0.2, 700.0) > Energy(light, 0.05, 0.2, 1320.0));
+    Check("urami light: opens, then settles toward a bed",
+          Rms(light, 0.2, 0.4) > Rms(light, 0.0, 0.05) && Rms(light, 0.9, 1.1) < Rms(light, 0.2, 0.4));
+    // The loops: every partial whole cycles in 2 s, so the sample after the last is the first.
+    Check("urami hum: whole cycles", Whole(js::kHumHz, js::kUramiLoopS) && Whole(js::kHumPairHz, js::kUramiLoopS) &&
+                                         Whole(js::kHumHz * js::kHumPartials, js::kUramiLoopS) &&
+                                         Whole(0.5, js::kUramiLoopS));
+    Check("urami hum: loops without a click", Near(js::HumAt(js::kUramiLoopS), js::HumAt(0.0), 1e-6));
+    const std::vector<float> hum = js::UramiHum();
+    Check("urami hum: low (82.5 Hz)", Energy(hum, 0.0, 2.0, 82.5) > 0.05 && Energy(hum, 0.0, 2.0, 1320.0) < 0.01);
+    Check("urami hum: the last sample runs into the first", std::fabs(hum.back() - hum.front()) < 0.02f);
+    bool whineWhole = Whole(1.5, js::kUramiLoopS);
+    for (double hz : js::kWhineHz) whineWhole = whineWhole && Whole(hz, js::kUramiLoopS);
+    Check("urami whine: whole cycles", whineWhole);
+    Check("urami whine: loops without a click", Near(js::WhineAt(js::kUramiLoopS), js::WhineAt(0.0), 1e-6));
+    const std::vector<float> whine = js::UramiWhine();
+    Check("urami whine: thin and high (1320 Hz, nothing low)",
+          Energy(whine, 0.0, 2.0, 1320.0) > 0.05 && Energy(whine, 0.0, 2.0, 82.5) < 0.005);
+    Check("urami whine: under the hum", js::Peak(whine) < js::Peak(hum));
+    const std::vector<float> mark = js::UramiMark();
+    Check("urami mark: heavier than the fizzle", js::Peak(mark) > 1.5f * js::Peak(js::Fizzle()));
+    Check("urami mark: low and dry (the thump over 3 kHz, gone by 0.3 s)",
+          Energy(mark, 0.0, 0.15, 60.0) > Energy(mark, 0.0, 0.15, 3000.0) &&
+              Rms(mark, 0.3, 0.35) < 0.05 * Rms(mark, 0.0, 0.1));
+    const std::vector<float> burst = js::UramiBurst();
+    std::printf("  urami burst: loudness by 0.1 s:");
+    for (double t = 0.0; t < 0.99; t += 0.1) std::printf(" %.3f", Rms(burst, t, t + 0.1));
+    std::printf("\n");
+    Check("urami burst: the swell rises into the hit", Rms(burst, 0.2, 0.3) > 3.0 * Rms(burst, 0.0, 0.1));
+    Check("urami burst: the thump after the swell", Energy(burst, js::kBurstHitS, 0.6, 55.0) > 2.0 * Energy(burst, 0.0, 0.3, 55.0));
+    Check("urami burst: the dark ring on", Energy(burst, 0.5, 0.9, 110.0) > 0.003);
+    Check("urami burst: louder than the mark", js::Peak(burst) > js::Peak(mark));
+}
+
+// Sumigakure's: the ink swirling in, the exhale as it lifts.
+void TestSumigakure() {
+    const std::vector<float> in = js::SumiIn();
+    Check("sumi in: the drop first (600 Hz in the first 80 ms over 2 kHz)",
+          Energy(in, 0.0, 0.08, 550.0) > 2.0 * Energy(in, 0.0, 0.08, 2000.0));
+    Check("sumi in: the swirl sinks (its band high early, low late)",
+          Energy(in, 0.25, 0.45, 1400.0) / Energy(in, 0.25, 0.45, 450.0) >
+              Energy(in, 0.8, 1.0, 1400.0) / Energy(in, 0.8, 1.0, 450.0));
+    Check("sumi in: swells to the middle", Rms(in, 0.35, 0.55) > Rms(in, 0.1, 0.2) && Rms(in, 1.0, 1.2) < Rms(in, 0.35, 0.55));
+    const std::vector<float> out = js::SumiOut();
+    Check("sumi out: soft (under the cast and the swirl)", js::Peak(out) < js::Peak(js::Cast()) && js::Peak(out) < js::Peak(in));
+    Check("sumi out: in gently (a breath, no click)", Rms(out, 0.0, 0.02) < 0.3 * Rms(out, 0.12, 0.2));
+    Check("sumi out: darkens as it goes (2 kHz over 300 Hz, early more than late)",
+          Energy(out, 0.1, 0.3, 2000.0) / Energy(out, 0.1, 0.3, 300.0) >
+              Energy(out, 0.6, 0.9, 2000.0) / Energy(out, 0.6, 0.9, 300.0));
+}
+
 void TestPanEaseWav() {
     float l = 0, r = 0;
     js::PanGains(0.0f, &l, &r);
@@ -185,6 +253,8 @@ int main(int argc, char** argv) {
     TestTicks();
     TestCast();
     TestFizzleAndDrone();
+    TestUrami();
+    TestSumigakure();
     TestPanEaseWav();
     TestWords();
     if (argc == 3 && std::strcmp(argv[1], "--write-wavs") == 0) {

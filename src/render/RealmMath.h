@@ -33,6 +33,10 @@
 // sprite kind is a new case in realm.hlsl's Shape and a spawner here), Scene::edge (the ink bleed),
 // and the realm's sound (a low drone: not made yet).
 //
+// Sumigakure's ink cloak (game/Sumigakure.h, 2026-12-16) draws with this painter too: only the
+// onryō's own (step 4), no world ink (`dark` and `edge` 0: Realm.cpp then skips step 2), with
+// Look::inkEdge's black rim and mottle on them.
+//
 // Pure: no Windows or D3D12 code (tests/kanashibari_selftest.cpp).
 
 #include <cmath>
@@ -290,6 +294,9 @@ struct Look {
     float red[3] = {1.0f, 0.08f, 0.05f};      // kana_enemy_red
     float edge = 1.0f;                        // the ink bleed at the edges (0 none)
     float dim = 0.45f;                        // the onryō's own hands and blade: kept at this
+    // The onryō's own as ink (Sumigakure's cloak, game/Sumigakure.h; 0 for the realm): their rim
+    // goes to black where the game's depth leaves them, and they are mottled like wet ink.
+    float inkEdge = 0.0f;
     int crows = 24;                           // kana_crows
     int leaves = 48;                          // kana_leaves
     bool smoke = true;                        // kana_smoke
@@ -329,6 +336,7 @@ struct Shown {
     float aspect = 1.0f;
     float time = 0.0f;
     float dark = 0.92f, edge = 1.0f, dim = 0.45f;
+    float inkEdge = 0.0f;  // Look::inkEdge
     float red[3] = {1.0f, 0.08f, 0.05f};
     int capCount = 0;
     float cap[kMostCaps][4] = {};      // from X, Y, to X, Y
@@ -360,6 +368,7 @@ inline bool Project(const Scene& scene, const float camera[16], float tanH, floa
     out->dark = Clamp01(scene.look.dark);
     out->edge = Clamp01(scene.look.edge);
     out->dim = Clamp01(scene.look.dim);
+    out->inkEdge = Clamp01(scene.look.inkEdge);
     for (int k = 0; k < 3; ++k) out->red[k] = Clamp01(scene.look.red[k]);
     for (int b = 0; b <= kMostBodies; ++b) {
         out->bodyRange[b][0] = 1.0e9f;
