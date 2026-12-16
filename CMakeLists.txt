@@ -2814,6 +2814,18 @@ set_target_properties(rescue_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the lock break: a strike on the samurai in a kill move breaks it (header
+# only, LockBreak.h). Run:
+#   build\bin\lock_break_selftest.exe
+add_executable(lock_break_selftest tests/lock_break_selftest.cpp)
+target_include_directories(lock_break_selftest PRIVATE src)
+target_compile_options(lock_break_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(lock_break_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for more enemies in story battles, intro_horde.txt (header only). Run:
 #   build\bin\intro_horde_selftest.exe
 add_executable(intro_horde_selftest tests/intro_horde_selftest.cpp)

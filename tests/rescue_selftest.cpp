@@ -83,22 +83,7 @@ int main() {
         Check("attackers ignore rescue_interrupt", a.melee == 8.0f && a.often == 4.0f);
     }
 
-    // --- The interrupt ---
-    {
-        Settings s;
-        Check("a rescuer began 300 ms before, in the move: interrupt",
-              rescue::ShouldInterrupt(s, true, 10300, 10000));
-        Check("no rescuer began: not (the victim's own swing)", !rescue::ShouldInterrupt(s, true, 10300, 0));
-        Check("too long ago", !rescue::ShouldInterrupt(s, true, 10000 + rescue::kHitAfterStartMs + 1, 10000));
-        Check("just within", rescue::ShouldInterrupt(s, true, 10000 + rescue::kHitAfterStartMs, 10000));
-        Check("not in the tail (the move is over)", !rescue::ShouldInterrupt(s, false, 10300, 10000));
-        Check("a start after the hit's reading is not it", !rescue::ShouldInterrupt(s, true, 9000, 10000));
-        s.interrupt = false;
-        Check("rescue_interrupt off", !rescue::ShouldInterrupt(s, true, 10300, 10000));
-        s.interrupt = true;
-        s.on = false;
-        Check("rescue off", !rescue::ShouldInterrupt(s, true, 10300, 10000));
-    }
+    // The interrupt itself is the lock break's now (LockBreak.h, lock_break_selftest).
     {
         const std::string began = rescue::GateText(5, 5, 1);
         const std::string never = rescue::GateText(0, 0, 0);

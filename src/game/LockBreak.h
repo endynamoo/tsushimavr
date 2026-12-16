@@ -18,7 +18,10 @@
 // the game's own stumble staggers the samurai out of it; the victim is killed if the move had
 // landed, else freed (his half of the pair let go) and staggered. That strike, and every strike
 // after it until the samurai can act again and kResumeMs more, does a tenth of its damage and
-// never the lethal blow. Pure logic, no game or Windows code (lock_break_selftest).
+// never the lethal blow. Only a REAL kill move (Confirmed): a hit before that means the move did
+// not start at all (HitBeforeStart), and the mod lets go of it at once. Owner 2026-12-16 ~15:25:
+// "Fix detection + break lock", any enemy's strike, the victim's own included. Pure logic, no
+// game or Windows code (lock_break_selftest).
 
 #include <cmath>
 #include <cstdint>
@@ -48,6 +51,19 @@ inline bool IsKillMove(gamemove::Kind kind) {
         default:
             return false;
     }
+}
+
+// The root of 14:48:25: a kill move counts as started only when the game's move really has the
+// two of them: its blow landed, or its enemy is in a pair with the samurai. Until then the mod's
+// X is only asked for, and Jin's action changing may be his hit reaction, not the move.
+inline bool Confirmed(bool landed, bool victimPaired) { return landed || victimPaired; }
+
+// A hit on the samurai (his health fell from `healthAtX`, as the move's X went in, to `healthNow`)
+// before the move was confirmed: the move did NOT start. The mod hands back at once: his guard,
+// blade and view stay his, no rescue wave, and the hit is the game's in full.
+inline bool HitBeforeStart(bool waiting, bool confirmed, float healthAtX, float healthNow) {
+    return waiting && !confirmed && std::isfinite(healthAtX) && std::isfinite(healthNow) &&
+           healthAtX > 0.0f && healthNow < healthAtX - 0.01f;
 }
 
 // The damage of a shielded strike: `damage` times `scale`, and never so much that `health` falls

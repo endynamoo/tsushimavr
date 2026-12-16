@@ -26,4 +26,8 @@ void SetSettings(bool fileOn, const Settings& settings);
 // the log.
 void OnImage(const feature::ImageCtx& ctx);
 
+// Any thread (RealHit's NoteAttackerOfJin): `attacker`'s hit is on Jin now. For the lock break's
+// lines (LockBreak.h): who struck the samurai in a kill move.
+void NoteAttacker(uintptr_t attacker);
+
 }  // namespace tsv::rescue

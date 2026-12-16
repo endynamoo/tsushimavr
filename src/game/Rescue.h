@@ -32,11 +32,11 @@ struct Settings {
     int count = kDefaultCount;
     float rangeM = kDefaultRangeM;
     bool alarm = true;      // alarm their encounters when Jin is in a fight
-    bool interrupt = true;  // a rescuer's hit that lands breaks Jin's kill
+    bool interrupt = true;  // the lock break (LockBreak.h): any enemy's strike breaks Jin's kill
     bool lift = true;       // a rescuer's own start checks (cooldown, incoming) are skipped
 };
 
-// A hit counts as a rescuer's when one of them began an attack this long before it landed.
+// A hit is said to be a rescuer's when one of them began an attack this long before it landed.
 inline constexpr uint64_t kHitAfterStartMs = 2000;
 
 // The kills the rescue answers, and their names for the log. Null: not one (a counter, a dash
@@ -185,15 +185,6 @@ inline bool SetsWave(Wave wave, int added) {
 // is not 5 (an archer's shot, as the game leaves it). The others go on as the game has it.
 inline bool TellNow(bool rescuer, int32_t instruction, int32_t ready) {
     return rescuer && instruction != 5 && ready != INT32_MAX;
-}
-
-// Whether a hit on Jin breaks his kill: the interrupt is on, the game's move still has his body,
-// and a rescuer began an attack shortly before (`lastStartMs`, 0: none), so the hit is likely his
-// and not the victim's own (bout of 2026-12-10 16:51: the victim's swing landed 38 ms into the
-// backstab).
-inline bool ShouldInterrupt(const Settings& s, bool inMove, uint64_t now, uint64_t lastStartMs) {
-    return s.on && s.interrupt && inMove && lastStartMs != 0 && now >= lastStartMs &&
-           now - lastStartMs <= kHitAfterStartMs;
 }
 
 // Where a rescuer's attack stopped, from the brain hooks' counts this kill (RescueGame.cpp):
