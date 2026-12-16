@@ -507,6 +507,12 @@ private:
     float t_ = 0.0f;
 };
 
+// Whether his head (hair, mask, helmet, the creator's pieces) is drawn in the view: while the
+// move's view is moved at all (owner ~13:00: "show the HEAD when the camera is controlled, and
+// hide it when done"). The weight leaves 0 only in the fade's black (kViewDelayS) and is back to
+// exactly 0 inside it, so the head never pops in sight.
+inline bool MoveViewShowsHead(float weight) { return weight > 0.0f; }
+
 // A view (row-vector 4x4, rows forward, left, up, position; game cm, Z up) moved `back` cm back
 // along `heading` (radians) and `up` cm up, and turned `tilt` radians down about the level axis
 // across `heading` (the room pitched: forward goes down, the eye stays where it is).

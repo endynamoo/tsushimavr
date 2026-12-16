@@ -86,6 +86,17 @@ void TestPlace() {
     Check("place: rolls with the arm",
           ms::WornPose(ms::RightForearm(rWrist, rElbow, true, fingers, up), &turned) &&
               turned.at[2] < rWrist[2]);
+    // fix/forearm-kunai-twist: with the forearm's own top as posed, the scroll rides the sleeve,
+    // not the hand: the hand turned palm up, the sleeve's top still up, the scroll stays on top.
+    const float sleeveTop[3] = {0.0f, 0.0f, 1.0f};
+    const tg::Body sleeve = ms::RightForearm(rWrist, rElbow, true, fingers, up, sleeveTop);
+    tg::Pose onSleeve;
+    Check("place: the sleeve's top known", sleeve.forearmTopKnown);
+    Check("place: rides the sleeve, not the hand",
+          ms::WornPose(sleeve, &onSleeve) && Near(onSleeve.at[0], pose.at[0]) &&
+              Near(onSleeve.at[1], pose.at[1]) && Near(onSleeve.at[2], pose.at[2]));
+    Check("place: no elbow, no sleeve's top",
+          !ms::RightForearm(rWrist, rElbow, false, fingers, up, sleeveTop).forearmTopKnown);
     // Unknown wrist: nothing.
     const float nan[3] = {NAN, 0.0f, 0.0f};
     tg::Pose none;

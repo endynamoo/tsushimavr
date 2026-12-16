@@ -76,7 +76,7 @@ inline constexpr float kSpot[3] = {-12.0f, -15.0f, 28.0f};
 inline constexpr float kBehind = 2.0f;
 // And right of this (cm along the chest's left; the spine is 0): the zone is behind the RIGHT
 // shoulder, so however wide the reach, a hand behind the left shoulder (the bow's, BowGrips.h
-// kBowSpot, 32 cm from kSpot) is never in it.
+// kBowSpot, 37 cm from kSpot) is never in it.
 inline constexpr float kRightOf = 2.0f;
 
 // How far the grip at `grip` (Jin's model space) is from the spot (cm), or -1 when it cannot be

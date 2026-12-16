@@ -531,6 +531,25 @@ int main() {
         Check("ease: turned again mid-way, no jump", mid > 0.0f && mid < 1.0f && Close(back, mid, 1e-6f));
     }
 
+    // 20. His head in the view (owner ~13:00): shown only while the view is moved, from inside the
+    //     fade's black (not before 40 ms) until it is back (hidden again by 120 ms of the out-fade).
+    {
+        MoveViewEase e;
+        bool shownEarly = false;
+        int ms = 0;
+        for (; ms <= 33; ms += 11) shownEarly |= MoveViewShowsHead(e.Update(true, ms ? 0.011f : 0.0f));
+        Check("head: not shown before the fade is black", !shownEarly);
+        for (; ms <= 132; ms += 11) e.Update(true, 0.011f);
+        Check("head: shown while the view is backed up", MoveViewShowsHead(e.weight()));
+        bool hiddenEarly = false;
+        e.Update(false, 0.011f);
+        for (int t = 11; t <= 33; t += 11) hiddenEarly |= !MoveViewShowsHead(e.Update(false, 0.011f));
+        Check("head: still shown while the view is still out (fade going black)", !hiddenEarly);
+        for (int t = 44; t <= 132; t += 11) e.Update(false, 0.011f);
+        Check("head: hidden again once the view is back, inside the fade",
+              !MoveViewShowsHead(e.weight()) && e.weight() == 0.0f);
+    }
+
     std::printf("move_follow_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

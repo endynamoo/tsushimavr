@@ -74,8 +74,12 @@ inline constexpr float kReachCm = 10.0f;    // the left grip to the scroll's lin
 
 // The right forearm as an anchor: its wrist and elbow as posed, and the back of the right hand
 // (its fingers x its thumb: palm down, fingers forward and thumb to his left, that is up).
+// `forearmTop`, when given: the forearm's own top as posed (ForearmTwist.h WornBack), its up
+// instead of the back of the hand, so the scroll stays on the sleeve as the wrist turns
+// (fix/forearm-kunai-twist, as the kunai on the left).
 inline torsogadgets::Body RightForearm(const float wrist[3], const float elbow[3], bool elbowKnown,
-                                       const float fingers[3], const float thumb[3]) {
+                                       const float fingers[3], const float thumb[3],
+                                       const float* forearmTop = nullptr) {
     torsogadgets::Body body;
     for (int i = 0; i < 3; ++i) {
         body.wrist[i] = wrist[i];
@@ -89,6 +93,11 @@ inline torsogadgets::Body RightForearm(const float wrist[3], const float elbow[3
     if (torsogadgets::Unit(back)) {
         body.wristUpKnown = true;
         for (int i = 0; i < 3; ++i) body.wristUp[i] = back[i];
+    }
+    if (forearmTop && elbowKnown && std::isfinite(forearmTop[0]) && std::isfinite(forearmTop[1]) &&
+        std::isfinite(forearmTop[2])) {
+        body.forearmTopKnown = true;
+        for (int i = 0; i < 3; ++i) body.forearmTop[i] = forearmTop[i];
     }
     return body;
 }

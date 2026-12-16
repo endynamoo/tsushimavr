@@ -28,6 +28,7 @@
 //                  so its world volumes' LOD changes no longer switch things at every distance as
 //                  you walk (the default, 2026-12-16); lod_steady=0: the game's value as it comes
 
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -51,6 +52,9 @@ struct Words {
     bool lodScaleGiven = false; // B13-profile: lod_scale= is in the file (else stereo_profile.txt's lod)
     int lodAt = 1;              // lod_at= (far flicker): kLodAtWrite (default since 2026-12-16), kLodAtOcclusion
     bool lodSteady = true;      // lod_steady= (2026-12-16): the game's own scale held from moving in while pairs run
+    // lod_only= (2026-12-16, the owner's floor holes): which of the three scales (+0x688, +0x68C,
+    // +0x690: bits 1, 2, 4) take lod_scale=; the others keep the game's own. 7 = all three.
+    int lodOnly = 7;
 };
 
 inline constexpr int kLodEyeOff = 0;
@@ -97,11 +101,32 @@ inline void LodEyeValue(const std::string& value, int* mode) {
     else if (value == "off" || value == "0" || value == "no") *mode = kLodEyeOff;
 }
 
+// lod_only=: "all", or any of 688, 68c, 690 joined by + or , (e.g. 688+690). Unknown: left as is.
+inline void LodOnlyValue(const std::string& value, int* out) {
+    if (value == "all") { *out = 7; return; }
+    int mask = 0;
+    size_t at = 0;
+    while (at <= value.size()) {
+        size_t end = value.find_first_of("+,", at);
+        if (end == std::string::npos) end = value.size();
+        std::string part = value.substr(at, end - at);
+        for (char& c : part) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (part == "688" || part == "0x688") mask |= 1;
+        else if (part == "68c" || part == "0x68c") mask |= 2;
+        else if (part == "690" || part == "0x690") mask |= 4;
+        else if (part == "none") mask |= 0;
+        else return;  // not understood: keep what was there
+        at = end + 1;
+    }
+    *out = mask;
+}
+
 inline bool SameWords(const Words& a, const Words& b) {
     return a.skyQuery == b.skyQuery && a.eyeFrustum == b.eyeFrustum &&
            a.occlusionOwn == b.occlusionOwn && a.fadeKeep == b.fadeKeep &&
            a.occlusionOff == b.occlusionOff && a.lodEye == b.lodEye && a.lodScale == b.lodScale &&
-           a.lodScaleGiven == b.lodScaleGiven && a.lodAt == b.lodAt && a.lodSteady == b.lodSteady;
+           a.lodScaleGiven == b.lodScaleGiven && a.lodAt == b.lodAt && a.lodSteady == b.lodSteady &&
+           a.lodOnly == b.lodOnly;
 }
 
 // "1", "on", "yes" turn a word on; "0", "off", "no" off; anything else leaves it as it was.
@@ -140,6 +165,7 @@ inline Words ParseWords(bool there, const std::string& text) {
                 else if (key == "lod_eye") LodEyeValue(value, &w.lodEye);
                 else if (key == "lod_at") LodAtValue(value, &w.lodAt);
                 else if (key == "lod_steady") WordValue(value, &w.lodSteady);
+                else if (key == "lod_only") LodOnlyValue(value, &w.lodOnly);
                 else if (key == "lod_scale") {
                     ScaleValue(value, &w.lodScale);
                     w.lodScaleGiven = true;  // B13-profile

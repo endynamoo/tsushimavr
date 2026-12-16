@@ -300,12 +300,14 @@ inline const std::vector<Default>& All() {
         // Native stereo's own profile (StereoProfile.h, docs/NATIVE-STEREO.md B13-profile): used
         // only while native stereo's pairs run; alternate eyes keep foliage.txt's and
         // shadow_distance.txt's. The values are the defaults, written out to be edited live: one
-        // set of distances (2026-12-16, docs/NATIVE-STEREO.md "One set of radii"): the grass's
-        // ring and flowers at 67.5 m and its far end at 420 m (the owner's tested 2026-12-14
-        // distances, in the words' new meaning), the flat game's sun cascades (near 1), lod 6
-        // (the owner's), shadows 1 (2x made the tree-top shadow shapes flicker, 2026-12-14).
+        // set of distances (2026-12-16, docs/NATIVE-STEREO.md "One set of radii" and "The floor's
+        // holes at lod 6"): the owner's live A/B at 13:35-13:42 found whole patches of ground
+        // missing past ~15 m (worse on head turns, both eyes, real images too) at lod 6 and at
+        // lod 6 on +0x688 alone, gone at lod 1, 2 and 4 at first, but lod 4 lost it again after a while (13:49); lod 1, the game's own,
+        // stays whole and "looks the best" (the owner); grass 1 (the owner: "make grass 1"), the flat game's sun
+        // cascades (near 1), shadows 1 (2x made the tree-top shadow shapes flicker, 2026-12-14).
         {L"stereo_profile.txt",
-         "grass 2.7\nflowers 1.35\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 6\n"},
+         "grass 1\nflowers 1\nfar 1\nbushes 1.5\nshadows 1\nnear 1\nlod 1\n"},
         {L"sunshine.txt", "hour 12\nweather clear\nprobe\n"},
         // The Legends red where live Oni are (LegendsWorld.h; 2026-12-09, the owner: "I like the
         // red effect ... place it when we run into Oni enemies", "lighten the red by 30%"); 2026-12-15:

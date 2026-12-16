@@ -26,7 +26,7 @@ inline constexpr int kRate = 48000;
 inline constexpr float kMostPeak = 0.9f;
 inline constexpr double kTwoPi = 6.283185307179586;
 
-enum class Sound : int { Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Count };
+enum class Sound : int { Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Clap, Count };
 inline constexpr int kSounds = static_cast<int>(Sound::Count);
 
 inline const char* Name(Sound s) {
@@ -37,6 +37,7 @@ inline const char* Name(Sound s) {
         case Sound::Cast: return "cast";
         case Sound::Fizzle: return "fizzle";
         case Sound::Drone: return "drone";
+        case Sound::Clap: return "clap";
         default: return "?";
     }
 }
@@ -45,6 +46,7 @@ inline const char* Name(Sound s) {
 inline constexpr float kCastS = 1.0f;
 inline constexpr float kFizzleS = 0.1f;
 inline constexpr float kDroneS = 4.0f;  // every partial whole cycles in it: the loop is seamless
+inline constexpr float kClapS = 0.45f;  // the seal's clap (owner 2026-12-16: "synthesize a jutsu clap noise")
 
 // The air slices: each sign its own length, its own sweep's top and its own noise, so a chain of
 // them sounds like quick hand motions, each a little higher and longer than the last.
@@ -226,6 +228,64 @@ inline std::vector<float> Drone() {
     return b;
 }
 
+// The seal's clap, the palms meeting as the seal stance forms (owner 2026-12-16: "We need to
+// synthesize a jutsu clap noise"; then "more like a clap and less like a snare drum"): no tonal
+// body and no rattle tail (those made it a snare). A hand clap is the air trapped between cupped
+// palms bursting out: three or four very short noise bursts a few ms apart, each through a
+// resonant band around 1.1 kHz (the cupped hands' pocket) with a little air above it, gone within
+// about 60 ms. No asset: made here, the same on every machine.
+inline std::vector<float> Clap() {
+    std::vector<float> b(static_cast<size_t>(Samples(kClapS)));
+    Noise noise;
+    noise.s = 0xC1A9u;
+    BandPass pocket, air;
+    const double bursts[4] = {0.0, 0.0045, 0.0105, 0.0175};
+    const double weights[4] = {0.85, 1.0, 0.6, 0.35};
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float n = noise.Next();
+        const float body = pocket.Step(n, 1100.0f, 0.55f);  // the palms' pocket: the clap's colour
+        const float hiss = air.Step(n, 2600.0f, 1.2f);      // the air rushing out, a little above
+        double env = 0.0;
+        for (int k = 0; k < 4; ++k) {
+            const double d = t - bursts[k];
+            if (d >= 0.0) env += weights[k] * std::exp(-d / 0.0045);  // each burst ~5 ms
+        }
+        env += 0.12 * std::exp(-t / 0.018);  // the short smear after them
+        const float attack = static_cast<float>(std::fmin(1.0, t / 0.0004));  // no click at the start
+        b[i] = attack * static_cast<float>(env) * (body * 1.0f + hiss * 0.35f);
+    }
+    // A little reverb (the owner: "add a little bit of reverb to it"): three damped feedback
+    // combs (a small wooden room's 23, 31 and 41 ms) and an all-pass to smear them, mixed in at
+    // a quarter, so the clap rings briefly in the space around the onryō.
+    const int dl[3] = {Samples(0.023f), Samples(0.031f), Samples(0.041f)};
+    const float fb[3] = {0.52f, 0.48f, 0.44f};
+    std::vector<float> comb[3];
+    for (int c = 0; c < 3; ++c) comb[c].assign(static_cast<size_t>(dl[c]), 0.0f);
+    float damp[3] = {0.0f, 0.0f, 0.0f};
+    const int ap = Samples(0.0067f);
+    std::vector<float> apBuf(static_cast<size_t>(ap), 0.0f);
+    size_t pos[3] = {0, 0, 0}, apPos = 0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        float wet = 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            const float out = comb[c][pos[c]];
+            damp[c] += 0.35f * (out - damp[c]);  // the walls soak up the highs
+            comb[c][pos[c]] = b[i] + fb[c] * damp[c];
+            pos[c] = (pos[c] + 1) % comb[c].size();
+            wet += out;
+        }
+        wet /= 3.0f;
+        const float delayed = apBuf[apPos];
+        const float apOut = -0.5f * wet + delayed;
+        apBuf[apPos] = wet + 0.5f * apOut;
+        apPos = (apPos + 1) % apBuf.size();
+        b[i] += 0.25f * apOut;
+    }
+    Finish(&b, 0.6f, 0.06f);
+    return b;
+}
+
 inline std::vector<float> Render(Sound s) {
     switch (s) {
         case Sound::Tick1: return Tick(1);
@@ -234,6 +294,7 @@ inline std::vector<float> Render(Sound s) {
         case Sound::Cast: return Cast();
         case Sound::Fizzle: return Fizzle();
         case Sound::Drone: return Drone();
+        case Sound::Clap: return Clap();
         default: return {};
     }
 }

@@ -4,6 +4,10 @@
 //   build\bin\gadget_mesh_selftest.exe
 // And to look at a models file without the game (six views, to a PNG):
 //   build\bin\gadget_mesh_selftest.exe --render <gadget_models.bin> <out.png>
+// And lit as in the game, over a sky and ground the light is read from, by a low sun from the
+// upper left (six views: a held kunai, a loose one, the gourd, a held arrow, a quiver's arrow,
+// the smoke bomb); `-` for the mod's own shapes:
+//   build\bin\gadget_mesh_selftest.exe --render-lit <gadget_models.bin or -> <out.png>
 
 #include <d3d12.h>
 #include <d3d12sdklayers.h>
@@ -24,6 +28,10 @@
 #include "render/GadgetMesh.h"
 #include "render/GadgetMeshData.h"
 #include "render/ShaderSet.h"
+#ifdef TSV_GADGET_SHADE
+#include "game/HandDepth.h"
+#include "render/GadgetShade.h"
+#endif
 
 using namespace tsv;
 
@@ -280,7 +288,7 @@ void TestModelsV2() {
     Check("compose: ours after", all.ranges[gadgetmesh::kSticky].first == 12 &&
                                      all.ranges[gadgetmesh::kSticky].count ==
                                          r[gadgetmesh::kSticky].count &&
-                                     all.parts.size() == 2 + 1 + 3 + 1 + 2 + 1 + 1 + 1);  // the scroll, the two occluders, the collar's cap, the arrow, the held arrow
+                                     all.parts.size() == 2 + 1 + 3 + 1 + 2 + 1 + 1 + 1 + 1);  // the scroll, the two occluders, the collar's cap, the arrow, the held arrow, the finger bone
     bool covered = true;
     for (int s = 0; s < gadgetmesh::kShapes; ++s) {
         uint32_t sum = 0;
@@ -950,12 +958,472 @@ int RenderFile(const char* bin, const char* png) {
     return 0;
 }
 
+// --- Lit, as in the game (fix/gadget-polish) ----------------------------------------------------
+
+// A scene image the light is read from: a sky over the upper part, a sunlit field below, and a
+// dark band (a tree line) between, cleared into a render target the painter reads.
+struct Scene {
+    ID3D12Resource* image = nullptr;
+    ID3D12DescriptorHeap* heap = nullptr;
+    bool Make(Bench& bench) {
+        D3D12_HEAP_PROPERTIES own{D3D12_HEAP_TYPE_DEFAULT};
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = bench.width;
+        desc.Height = bench.height;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = Bench::kFormat;
+        desc.SampleDesc = {1, 0};
+        desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        D3D12_DESCRIPTOR_HEAP_DESC heapDesc{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1};
+        return SUCCEEDED(bench.device->CreateCommittedResource(&own, D3D12_HEAP_FLAG_NONE, &desc,
+                                                               D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr,
+                                                               IID_PPV_ARGS(&image))) &&
+               SUCCEEDED(bench.device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&heap)));
+    }
+    // Clears it (sky, trees, field) and copies it under the target, then leaves it for the
+    // painter to read.
+    void Paint(Bench& bench, ID3D12GraphicsCommandList* list) {
+        const D3D12_CPU_DESCRIPTOR_HANDLE rtv = heap->GetCPUDescriptorHandleForHeapStart();
+        bench.device->CreateRenderTargetView(image, nullptr, rtv);
+        const LONG w = LONG(bench.width), h = LONG(bench.height);
+        const float sky[4] = {0.62f, 0.74f, 0.90f, 1.0f}, trees[4] = {0.16f, 0.22f, 0.12f, 1.0f},
+                    field[4] = {0.42f, 0.46f, 0.26f, 1.0f};
+        const D3D12_RECT top{0, 0, w, h * 45 / 100}, band{0, h * 45 / 100, w, h * 55 / 100},
+            bottom{0, h * 55 / 100, w, h};
+        list->ClearRenderTargetView(rtv, sky, 1, &top);
+        list->ClearRenderTargetView(rtv, trees, 1, &band);
+        list->ClearRenderTargetView(rtv, field, 1, &bottom);
+        D3D12_RESOURCE_BARRIER b[2] = {};
+        for (D3D12_RESOURCE_BARRIER& x : b) x.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b[0].Transition.pResource = image;
+        b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        b[0].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        b[1].Transition.pResource = bench.target;
+        b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        b[1].Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
+        list->ResourceBarrier(2, b);
+        list->CopyResource(bench.target, image);
+        b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        b[0].Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        b[1].Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        list->ResourceBarrier(2, b);
+    }
+    // Back to a render target, for the next Paint.
+    void Done(ID3D12GraphicsCommandList* list) {
+        D3D12_RESOURCE_BARRIER b{};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = image;
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        list->ResourceBarrier(1, &b);
+    }
+    ~Scene() {
+        if (image) image->Release();
+        if (heap) heap->Release();
+    }
+};
+
+// One view: `shape` `distance` cm ahead, turned and leant (Turn), the cell's middle `middle` cm
+// up its Z; held in a fist of `fist` cm (0 none). The sun from the upper left and a little
+// toward the eye, warm, 60% of the light.
+struct LitCell {
+    int shape;
+    float distance, turn, lean, middle, tangent, fist;
+};
+
+bool LitView(Bench& bench, gadgetmesh::Painter& painter, Scene& scene, const LitCell& cell,
+             std::vector<uint8_t>* image) {
+    gadgetmesh::Placed placed;
+    placed.shape = cell.shape;
+    Turn(cell.turn, cell.lean, &placed);
+    placed.origin[0] = cell.distance - placed.z[0] * cell.middle;
+    placed.origin[1] = -placed.z[1] * cell.middle;
+    placed.origin[2] = -placed.z[2] * cell.middle;
+    float toward[3] = {-0.35f, 0.55f, 0.76f};
+    const float l = std::sqrt(toward[0] * toward[0] + toward[1] * toward[1] + toward[2] * toward[2]);
+    for (float& v : toward) v /= l;
+    gadgetmesh::Shown shown;
+#ifdef TSV_GADGET_SHADE
+    if (cell.fist > 0.0f) handdepth::HoldIn(&placed, cell.fist);
+    gadgetmesh::SunLight sun;
+    std::memcpy(sun.toward, toward, sizeof(toward));
+    sun.colour[0] = 1.06f;
+    sun.colour[1] = 1.0f;
+    sun.colour[2] = 0.90f;
+    sun.share = 0.6f;
+    const bool projected =
+        gadgetmesh::Project(placed, kCamera, cell.tangent, cell.tangent, 0.9f, &shown.item[0], toward, nullptr, &sun);
+#else
+    const bool projected =
+        gadgetmesh::Project(placed, kCamera, cell.tangent, cell.tangent, 0.9f, &shown.item[0], toward);
+#endif
+    shown.count = projected ? 1 : 0;
+    const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    return bench.Run(black, [&](ID3D12GraphicsCommandList* list, D3D12_CPU_DESCRIPTOR_HANDLE rtv) {
+        scene.Paint(bench, list);
+        painter.Draw(list, shown, rtv, bench.width, bench.height, scene.image);
+        scene.Done(list);
+    }, image);
+}
+
+const LitCell kLitCells[6] = {
+    {gadgetmesh::kKunai, 30.0f, 60.0f, -25.0f, 5.5f, 0.42f, 4.0f},
+    {gadgetmesh::kKunai, 30.0f, 200.0f, 35.0f, 6.0f, 0.42f, 0.0f},
+    {gadgetmesh::kGourd, 38.0f, 30.0f, 0.0f, 0.0f, 0.42f, 0.0f},
+    {gadgetmesh::kArrowHeld, 30.0f, 70.0f, 70.0f, -2.0f, 0.42f, 3.0f},
+    {gadgetmesh::kArrowShaft, 26.0f, 40.0f, 15.0f, 20.0f, 0.42f, 0.0f},
+    {gadgetmesh::kSmoke, 22.0f, 30.0f, 10.0f, 0.0f, 0.42f, 0.0f},
+};
+
+int RenderLit(const char* bin, const char* png) {
+    gadgetmesh::Models models;
+    bool have = false;
+    if (bin && std::strcmp(bin, "-") != 0) {
+        std::ifstream file(bin, std::ios::binary);
+        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        have = gadgetmesh::ParseModels(bytes.data(), bytes.size(), &models);
+        std::printf("%s: %s\n", bin, have ? "the game's models" : "not a models file (our own shapes)");
+    }
+    constexpr UINT kCell = 512, kColumns = 3, kRows = 2;
+    const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    Bench bench;
+    Scene scene;
+    if (!bench.Setup(kCell, kCell, black) || !scene.Make(bench)) {
+        return 1;
+    }
+    gadgetmesh::Painter painter;
+    gadgetmesh::Error error;
+    if (!painter.InitializeWith(bench.device, Bench::kFormat, have ? &models : nullptr, &error)) {
+        std::printf("painter: %s failed (0x%08X)\n", error.step, static_cast<unsigned>(error.result));
+        return 1;
+    }
+    painter.TexturesReady(10000);
+    std::vector<uint8_t> sheet(static_cast<size_t>(kCell) * kColumns * kCell * kRows * 4);
+    for (UINT i = 0; i < kColumns * kRows; ++i) {
+        std::vector<uint8_t> image;
+        if (!LitView(bench, painter, scene, kLitCells[i], &image)) {
+            std::printf("view %u: not drawn\n", i);
+            return 1;
+        }
+        const UINT left = (i % kColumns) * kCell, top = (i / kColumns) * kCell;
+        for (UINT y = 0; y < kCell; ++y) {
+            std::memcpy(&sheet[((static_cast<size_t>(top) + y) * kCell * kColumns + left) * 4],
+                        &image[static_cast<size_t>(y) * kCell * 4], static_cast<size_t>(kCell) * 4);
+        }
+    }
+    painter.Stop();
+    if (!WritePng(png, kCell * kColumns, kCell * kRows, sheet)) {
+        std::printf("could not write %s\n", png);
+        return 1;
+    }
+    std::printf("wrote %s\n", png);
+    return 0;
+}
+
+#ifdef TSV_GADGET_SHADE
+bool NearF(float a, float b, float tolerance) { return std::fabs(a - b) <= tolerance; }
+
+// The shading's pure parts (render/GadgetShade.h): what the shader does, step for step.
+void TestShade() {
+    namespace gs = gadgetshade;
+    Check("shade: E is the grey card's", NearF(gs::SceneLight(0.18f), 1.0f, 1e-5f) &&
+                                              NearF(gs::SceneLight(0.9f), gs::kMostLight, 1e-5f));
+    const float grass[3] = {0.18f, 0.21f, 0.07f};
+    float lit[3];
+    gs::LightOf(grass, lit);
+    Check("shade: grass lights with its brightness, not its green",
+          NearF(gs::Luma(lit), gs::Luma(grass), 1e-4f) && lit[1] - lit[2] < 0.5f * (grass[1] - grass[2]));
+    Check("shade: a reflection up sees the sky, down the ground",
+          NearF(gs::MirrorBehind(0.1f, 0.9f, 1.0f), 0.9f, 1e-6f) && NearF(gs::MirrorBehind(0.1f, 0.9f, -1.0f), 0.1f, 1e-6f) &&
+              NearF(gs::MirrorBehind(0.1f, 0.9f, 0.0f), 0.5f, 1e-6f));
+    Check("shade: ring weights favour the side faced",
+          NearF(gs::RingWeight(1.0f, 0.0f, 0.0f, 0.0f), 1.0f, 1e-6f) &&
+              gs::RingWeight(0.0f, -1.0f, 0.0f, -1.0f) > 1.9f && gs::RingWeight(0.0f, 1.0f, 0.0f, -1.0f) < 0.2f);
+    Check("shade: steel is sharper than wood, but no mirror", gs::Shininess(gs::Roughness(1.0f)) > 30.0f &&
+                                                                   gs::Shininess(gs::Roughness(1.0f)) < 150.0f &&
+                                                                   gs::Shininess(gs::Roughness(0.0f)) < 15.0f &&
+                                                                   gs::Shininess(gs::Roughness(0.0f)) > 5.0f);
+    // Forged steel (the owner on 9217b007e: "metal too smooth, needs roughness").
+    float least = 1.0f, most = 0.0f, sum = 0.0f, hashLeast = 1.0f, hashMost = 0.0f;
+    int n = 0;
+    double acrossStep = 0.0, alongStep = 0.0;
+    for (int ix = 0; ix < 40; ++ix) {
+        for (int iz = 0; iz < 80; ++iz) {
+            const float x = -1.5f + 0.075f * ix, z = 4.0f + 0.15f * iz;
+            const float r = gs::SteelRoughness(gs::Streaks(x, z), gs::Blotches(x, z));
+            least = std::fmin(least, r);
+            most = std::fmax(most, r);
+            sum += r;
+            ++n;
+            acrossStep += std::fabs(gs::Streaks(x + 0.2f, z) - gs::Streaks(x, z));
+            alongStep += std::fabs(gs::Streaks(x, z + 0.2f) - gs::Streaks(x, z));
+            const float h = gs::Hash01(ix - 20, iz * 7 - 300);
+            hashLeast = std::fmin(hashLeast, h);
+            hashMost = std::fmax(hashMost, h);
+        }
+    }
+    std::printf("  steel: roughness %.3f to %.3f, mean %.3f; streak change across %.3f, along %.3f\n", least, most,
+                sum / n, acrossStep / n, alongStep / n);
+    Check("steel: rough, within forged steel's 0.35..0.58", least >= 0.35f && most <= 0.58f);
+    Check("steel: it varies over the blade", least < 0.41f && most > 0.49f);
+    Check("steel: about 0.45 on average", NearF(sum / n, 0.45f, 0.03f));
+    Check("steel: streaks change across the blade, hardly along it", acrossStep > 6.0 * alongStep);
+    Check("steel: the hash within 0..1", hashLeast >= 0.0f && hashMost < 1.0f && hashMost - hashLeast > 0.9f);
+    Check("steel: the same hash each time", gs::Hash01(3, -7) == gs::Hash01(3, -7) && gs::Hash01(3, -7) != gs::Hash01(-7, 3));
+    Check("steel: forge scale and edges darken it", gs::SteelShade(0.0f, 1.0f) < gs::SteelShade(1.0f, 1.0f) &&
+                                                       gs::SteelShade(1.0f, 0.0f) < gs::SteelShade(1.0f, 1.0f) &&
+                                                       gs::SteelShade(0.0f, 0.0f) >= 0.5f && gs::SteelShade(1.0f, 1.0f) <= 1.051f);
+    const float old = gs::Shininess(0.32f), now = gs::Shininess(gs::kRoughMetal);
+    Check("steel: a dimmer highlight than the mirror's", gs::Highlight(1.0f, now) < 0.5f * gs::Highlight(1.0f, old));
+    Check("steel: and a wider one", gs::Highlight(0.97f, now) > 2.0f * gs::Highlight(0.97f, old));
+    Check("steel: brushed: drawn out across the grooves",
+          gs::BrushedHighlight(0.97f, 0.0f, 0.2431f, now) > 4.0f * gs::BrushedHighlight(0.97f, 0.2431f, 0.0f, now));
+    Check("steel: brushed: its peak where N meets H", gs::BrushedHighlight(1.0f, 0.0f, 0.0f, now) > 1.0f);
+    Check("steel: a rough reflection is dimmer at grazing", NearF(gs::FresnelRough(0.04f, 0.0f, 0.45f), 0.55f, 1e-5f) &&
+                                                               NearF(gs::FresnelRough(0.6f, 0.0f, 0.45f), 0.6f, 1e-5f) &&
+                                                               NearF(gs::FresnelRough(0.3f, 1.0f, 0.45f), 0.3f, 1e-6f));
+    Check("steel: its mirror blurred", gs::MirrorSharpness(gs::kRoughMetal) < 4.5f && gs::MirrorSharpness(0.2f) == 6.0f &&
+                                          gs::MirrorBlur(gs::kRoughMetal) > 0.5f);
+    Check("shade: Fresnel at normal incidence is F0", NearF(gs::Fresnel(0.04f, 1.0f), 0.04f, 1e-6f));
+    Check("shade: Fresnel at grazing is all", NearF(gs::Fresnel(0.04f, 0.0f), 1.0f, 1e-6f));
+    Check("shade: a dark blade still shines as steel", gs::F0(0.02f, 1.0f) > 0.25f && NearF(gs::F0(0.5f, 0.0f), 0.04f, 1e-6f));
+    Check("shade: the highlight peaks where N meets H", gs::Highlight(1.0f, 188.0f) > 20.0f &&
+                                                             gs::Highlight(0.9f, 188.0f) < 0.01f);
+    // The fist: a ball of 4 cm at the origin.
+    const float fist[3] = {0.0f, 0.0f, 0.0f};
+    const float close[3] = {0.0f, 0.0f, 5.0f}, down[3] = {0.0f, 0.0f, -1.0f}, up[3] = {0.0f, 0.0f, 1.0f};
+    const float distant[3] = {0.0f, 0.0f, 40.0f};
+    Check("fist: a face toward it near it is shaded", gs::FistOcclusion(close, down, fist, 4.0f) < 0.5f);
+    Check("fist: a face away from it is not", NearF(gs::FistOcclusion(close, up, fist, 4.0f), 1.0f, 1e-6f));
+    Check("fist: far from it, hardly", gs::FistOcclusion(distant, down, fist, 4.0f) > 0.98f);
+    Check("fist: none, none", NearF(gs::FistOcclusion(close, down, fist, 0.0f), 1.0f, 1e-6f));
+    const float below[3] = {0.0f, 0.0f, -8.0f}, beside[3] = {10.0f, 0.0f, -8.0f};
+    Check("fist: its shadow below it under a high sun", gs::FistShadow(below, up, fist, 4.0f) < 0.01f);
+    Check("fist: none beside its shadow", gs::FistShadow(beside, up, fist, 4.0f) > 0.99f);
+    Check("fist: none above it", gs::FistShadow(close, up, fist, 4.0f) > 0.99f);
+    // The game's light.
+    const float sunC[3] = {3.0f, 2.6f, 2.0f}, moonC[3] = {0.02f, 0.03f, 0.05f};
+    float colour[3];
+    bool moon = true;
+    Check("light: the sun's when it is brighter", gs::LightColour(sunC, moonC, colour, &moon) && !moon &&
+                                                       colour[0] > colour[2] &&
+                                                       NearF(0.2126f * colour[0] + 0.7152f * colour[1] +
+                                                                 0.0722f * colour[2], 1.0f, 0.05f));
+    const float dark[3] = {0.0f, 0.0f, 0.0f};
+    Check("light: the moon's at night", gs::LightColour(dark, moonC, colour, &moon) && moon && colour[2] > colour[0]);
+    const float bad[3] = {NAN, 1.0f, 1.0f};
+    Check("light: white when neither reads", !gs::LightColour(bad, nullptr, colour, &moon) && colour[0] == 1.0f &&
+                                                 colour[1] == 1.0f && colour[2] == 1.0f);
+    const float red[3] = {5.0f, 0.0f, 0.0f};
+    gs::LightColour(red, nullptr, colour, &moon);
+    Check("light: its hue kept within bounds", colour[1] >= 0.4f && colour[0] <= 1.8f);
+    Check("light: its share by height", gs::DirectShare(0.9f, false) > gs::DirectShare(0.1f, false) &&
+                                            gs::DirectShare(0.9f, true) < gs::DirectShare(0.9f, false) &&
+                                            NearF(gs::DirectShare(0.9f, false), 0.6f, 1e-4f));
+}
+
+// The vertices' metal, the new arrows, the finger bones and the fist in the shape's space.
+void TestPolishShapes() {
+    std::vector<gadgetmesh::Vertex> v;
+    gadgetmesh::Range r[gadgetmesh::kShapes];
+    gadgetmesh::Build(&v, r);
+    int bladeMetal = 0, blade = 0, wrapMetal = 0;
+    for (uint32_t i = r[gadgetmesh::kKunai].first; i < r[gadgetmesh::kKunai].first + r[gadgetmesh::kKunai].count; ++i) {
+        if (v[i].p[2] > 5.0f) {
+            ++blade;
+            bladeMetal += v[i].m == 1.0f;
+        }
+        if (std::fabs(v[i].p[2]) < 4.0f && std::hypot(v[i].p[0], v[i].p[1]) < 0.9f) wrapMetal += v[i].m > 0.0f;
+    }
+    Check("metal: the kunai's blade is steel", blade > 0 && bladeMetal == blade);
+    Check("metal: its cord wrap is not", wrapMetal == 0);
+    int gourdMetal = 0;
+    for (uint32_t i = r[gadgetmesh::kGourd].first; i < r[gadgetmesh::kGourd].first + r[gadgetmesh::kGourd].count; ++i) {
+        gourdMetal += v[i].m > 0.0f;
+    }
+    Check("metal: the gourd has none", gourdMetal == 0);
+    const float steel[3] = {0.58f, 0.60f, 0.64f}, wrap[3] = {0.14f, 0.12f, 0.11f}, body[3] = {0.50f, 0.33f, 0.15f};
+    Check("metal: a file's grey steel", gadgetmesh::MetalFromColour(steel) > 0.9f);
+    Check("metal: a file's dark wrap and tan gourd are not", gadgetmesh::MetalFromColour(wrap) < 0.01f &&
+                                                                gadgetmesh::MetalFromColour(body) < 0.01f);
+    gadgetmesh::Vertex darkBlade{};
+    darkBlade.p[2] = 9.0f;
+    std::memcpy(darkBlade.c, wrap, sizeof(wrap));
+    Check("metal: a file kunai's blade is steel whatever its colour",
+          gadgetmesh::FileMetal(gadgetmesh::kKunai, darkBlade) == 1.0f &&
+              gadgetmesh::FileMetal(gadgetmesh::kGourd, darkBlade) == 0.0f);
+    // The held arrow looks like the game's (and the quiver's like it): lacquer, gold, rust, the
+    // barred feathers seen from both sides, and a steel head.
+    const gadgetmesh::detail::ArrowLook look;
+    const auto has = [&](int shape, const float c[3]) {
+        for (uint32_t i = r[shape].first; i < r[shape].first + r[shape].count; ++i) {
+            if (v[i].c[0] == c[0] && v[i].c[1] == c[1] && v[i].c[2] == c[2]) return true;
+        }
+        return false;
+    };
+    for (int shape : {static_cast<int>(gadgetmesh::kArrowHeld), static_cast<int>(gadgetmesh::kArrowShaft)}) {
+        Check("arrow: the game's look", has(shape, look.lacquer) && has(shape, look.gold) && has(shape, look.rust) &&
+                                            has(shape, look.white) && has(shape, look.bar) && has(shape, look.nock));
+    }
+    int front = 0, back = 0, headMetal = 0, head = 0;
+    for (uint32_t i = r[gadgetmesh::kArrowHeld].first; i < r[gadgetmesh::kArrowHeld].first + r[gadgetmesh::kArrowHeld].count; ++i) {
+        const gadgetmesh::Vertex& x = v[i];
+        const bool feather = (x.c[0] == look.white[0] || x.c[0] == look.bar[0]) && x.n[2] == 0.0f;
+        if (feather) {
+            // The vanes' normals are square to their radial line: count both turns.
+            const float side = x.p[0] * x.n[1] - x.p[1] * x.n[0];
+            front += side > 0.0f;
+            back += side < 0.0f;
+        }
+        if (x.p[2] < -66.5f) {
+            ++head;
+            headMetal += x.m == 1.0f;
+        }
+    }
+    Check("arrow: its feathers seen from both sides", front > 0 && front == back);
+    Check("arrow: its head is steel", head > 0 && headMetal == head);
+    // The finger bones: depth only, and kept with the game's depth (not a stand-in).
+    Check("fingers: depth only", gadgetmesh::IsOccluder(gadgetmesh::kOccluderFinger) &&
+                                     !gadgetmesh::IsStandIn(gadgetmesh::kOccluderFinger) &&
+                                     gadgetmesh::IsStandIn(gadgetmesh::kOccluderBall) &&
+                                     gadgetmesh::IsStandIn(gadgetmesh::kOccluderTube));
+    const float a[3] = {0.0f, 0.0f, 0.0f}, b[3] = {3.0f, 0.0f, 0.0f};
+    handdepth::Bone bone;
+    Check("fingers: a bone", handdepth::BoneFrom(a, b, 1.0f, &bone));
+    Check("fingers: ... runs on past both joints", NearF(bone.origin[0], -0.5f, 1e-5f) && NearF(bone.z[0], 4.0f, 1e-5f));
+    Check("fingers: ... its thickness", NearF(std::hypot(bone.x[0], bone.x[1], bone.x[2]), 1.0f, 1e-5f) &&
+                                             NearF(std::hypot(bone.y[0], bone.y[1], bone.y[2]), 1.0f, 1e-5f) &&
+                                             NearF(bone.x[0] * bone.z[0] + bone.x[1] * bone.z[1] + bone.x[2] * bone.z[2], 0.0f, 1e-4f));
+    Check("fingers: none of no length", !handdepth::BoneFrom(a, a, 1.0f, &bone));
+    float chains[handdepth::kFingers][handdepth::kPoints][3] = {};
+    for (int f = 0; f < handdepth::kFingers; ++f) {
+        for (int j = 0; j < handdepth::kPoints; ++j) {
+            chains[f][j][0] = 8.0f + 2.5f * j;
+            chains[f][j][1] = 2.0f - f;
+        }
+    }
+    Check("fingers: a hand's fingers", handdepth::ChainsSane(chains));
+    chains[2][3][0] = 60.0f;
+    Check("fingers: one far off is not", !handdepth::ChainsSane(chains));
+    chains[2][3][0] = NAN;
+    Check("fingers: one not a number is not", !handdepth::ChainsSane(chains));
+    // The fist in the shape's space: held at its 0; a half-size shape's fist twice as big.
+    gadgetmesh::Placed held;
+    held.shape = gadgetmesh::kKunai;
+    held.origin[0] = 40.0f;
+    handdepth::HoldIn(&held, 4.0f);
+    gadgetmesh::Instance in;
+    Check("fist: placed", gadgetmesh::Project(held, kCamera, 1.0f, 1.0f, 1.0f, &in));
+    Check("fist: at the shape's 0", NearF(in.fist[0], 0.0f, 1e-4f) && NearF(in.fist[1], 0.0f, 1e-4f) &&
+                                        NearF(in.fist[2], 0.0f, 1e-4f) && NearF(in.fist[3], 4.0f, 1e-4f));
+    gadgetmesh::Placed half = held;
+    for (int k = 0; k < 3; ++k) {
+        half.x[k] *= 0.5f;
+        half.y[k] *= 0.5f;
+        half.z[k] *= 0.5f;
+    }
+    half.fist[2] = 2.0f;  // 2 cm up its Z: 4 of its own units
+    Check("fist: a half-size shape", gadgetmesh::Project(half, kCamera, 1.0f, 1.0f, 1.0f, &in) &&
+                                         NearF(in.fist[3], 8.0f, 1e-3f) && NearF(in.fist[2], 4.0f, 1e-3f));
+    Check("eye: a half-size shape's eye in its own units", NearF(in.eye[0], -80.0f, 1e-3f));
+    gadgetmesh::Placed loose = held;
+    loose.fist[3] = 0.0f;
+    gadgetmesh::Project(loose, kCamera, 1.0f, 1.0f, 1.0f, &in);
+    Check("fist: none when not held", in.fist[3] == 0.0f);
+    gadgetmesh::SunLight sun;
+    sun.colour[0] = 1.2f;
+    sun.share = 2.0f;
+    gadgetmesh::Project(loose, kCamera, 1.0f, 1.0f, 1.0f, &in, sun.toward, nullptr, &sun);
+    Check("sun: its colour and share passed, the share at most 1", NearF(in.sun[0], 1.2f, 1e-6f) && in.sun[3] == 1.0f);
+}
+
+// Drawn lit over a scene: steel shines, a fist shades the handle, DXIL and DXBC alike.
+void TestLitDraw() {
+    Bench bench;
+    Scene scene;
+    const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    if (!bench.Setup(kWidth, kHeight, black) || !scene.Make(bench)) {
+        Check("lit: a software device", false);
+        return;
+    }
+    std::vector<uint8_t> images[2];
+    const shaders::Kind kinds[2] = {shaders::Kind::Dxil, shaders::Kind::Dxbc};
+    LitCell cell = {gadgetmesh::kKunai, 30.0f, 60.0f, -25.0f, 5.5f, 0.42f, 0.0f};
+    for (int k = 0; k < 2; ++k) {
+        gadgetmesh::Painter painter;
+        painter.OnlyShaders(kinds[k]);
+        gadgetmesh::Error error;
+        if (!painter.InitializeWith(bench.device, Bench::kFormat, nullptr, &error) ||
+            !LitView(bench, painter, scene, cell, &images[k])) {
+            Check("lit: drawn", false);
+            return;
+        }
+        painter.Stop();
+    }
+    // The scene alone (no shape), to tell the kunai's pixels.
+    std::vector<uint8_t> background;
+    {
+        gadgetmesh::Painter painter;
+        gadgetmesh::Error error;
+        LitCell none = cell;
+        none.shape = -1;
+        if (!painter.InitializeWith(bench.device, Bench::kFormat, nullptr, &error) ||
+            !LitView(bench, painter, scene, none, &background)) {
+            Check("lit: the scene alone", false);
+            return;
+        }
+        painter.Stop();
+    }
+    int apart = 0, drawn = 0, bright = 0;
+    for (size_t i = 0; i < images[0].size(); i += 4) {
+        for (int c = 0; c < 3; ++c) {
+            apart = std::max(apart, std::abs(int(images[0][i + c]) - int(images[1][i + c])));
+        }
+        const uint8_t* p = &images[0][i];
+        const bool kunai = p[0] != background[i] || p[1] != background[i + 1] || p[2] != background[i + 2];
+        drawn += kunai;
+        bright += kunai && p[0] > 235 && p[1] > 235 && p[2] > 225;
+    }
+    std::printf("  lit: DXIL and DXBC differ by %d at most; %d pixels drawn, %d of them a highlight\n", apart, drawn,
+                bright);
+    Check("lit: DXIL and DXBC draw the same", apart <= 3);
+    Check("lit: the kunai is drawn", drawn > 800);
+    // Held: its handle is darker in the fist's shade than loose.
+    std::vector<uint8_t> loose, held;
+    gadgetmesh::Painter painter;
+    gadgetmesh::Error error;
+    if (!painter.InitializeWith(bench.device, Bench::kFormat, nullptr, &error)) {
+        Check("lit: painter", false);
+        return;
+    }
+    LitView(bench, painter, scene, cell, &loose);
+    cell.fist = 4.0f;
+    LitView(bench, painter, scene, cell, &held);
+    painter.Stop();
+    long sumLoose = 0, sumHeld = 0;
+    for (size_t i = 0; i < loose.size(); i += 4) {
+        if (std::abs(int(loose[i]) - int(held[i])) + std::abs(int(loose[i + 1]) - int(held[i + 1])) > 0) {
+            sumLoose += loose[i] + loose[i + 1] + loose[i + 2];
+            sumHeld += held[i] + held[i + 1] + held[i + 2];
+        }
+    }
+    std::printf("  lit: where the fist shades it, %ld loose against %ld held\n", sumLoose, sumHeld);
+    Check("lit: the fist shades what it holds", sumHeld < sumLoose);
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv) {
     EnableDebugLayer();  // before any device: they are made with it or without it
     if (argc == 4 && std::strcmp(argv[1], "--render") == 0) {
         return RenderFile(argv[2], argv[3]);
+    }
+    if (argc == 4 && std::strcmp(argv[1], "--render-lit") == 0) {
+        return RenderLit(argv[2], argv[3]);
     }
     TestShapes();
     TestModels();
@@ -964,6 +1432,11 @@ int main(int argc, char** argv) {
     TestDraw();
     TestDepth();
     TestTexturedDraw();
+#ifdef TSV_GADGET_SHADE
+    TestShade();
+    TestPolishShapes();
+    TestLitDraw();
+#endif
     std::printf("gadget_mesh_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

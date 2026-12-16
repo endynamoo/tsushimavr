@@ -21,6 +21,8 @@ void Sign(int sign, int hand);
 void Cast(int hand);
 // A chain broken or wrong.
 void Fizzle();
+// The seal's clap: the palms meet as the seal stance forms.
+void Clap();
 
 // Each XR frame: Kanashibari's realm's weight now (0 .. 1: its drone), and whether the game is
 // paused (a menu, a cutscene, not in play): the drone goes quiet and no new sound starts.

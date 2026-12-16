@@ -72,6 +72,7 @@
 #include "game/RideFoliage.h"
 #include "debug/DebugTools.h"
 #include "game/ArrowAssist.h"
+#include "game/ArrowAim.h"
 #include "game/AutoCalibrate.h"
 #include "game/AutoCalibration.h"
 #include "game/ArrowHand.h"
@@ -170,7 +171,9 @@
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniGroupsGame.h"
 #include "game/SmokeAtPoint.h"
+#include "game/HandDepth.h"
 #include "game/KunaiArc.h"
+#include "render/GadgetShade.h"
 #include "game/MultiHold.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritGame.h"
@@ -713,6 +716,12 @@ std::atomic<bool> g_hideHead{true};  // his head out of the view (no show_head.t
 // This pose's head joints were collapsed: the old way, only while head_view.txt's view hide is
 // not working (HeadwearGame.h CollapseHead; docs/HEAD-SHADOW-PLAN.md 6).
 std::atomic<bool> g_headCollapsing{true};
+// The move's view (MoveFollow.h MoveView) is backed up over him: his head, hair, mask, helmet and
+// the creator's worn pieces are drawn in the view (owner 2026-12-16 ~13:00: "it needs to show the
+// HEAD when the camera is controlled, and hide it when done"), as the creator's preview does
+// (headwear::LeaveFirstPerson), from the moment the view starts moving inside the quick fade's
+// black until it is back.
+std::atomic<bool> g_moveViewHead{false};
 std::atomic<bool> g_pairStereo{false};  // stereo_on.txt
 std::atomic<bool> g_jinArms{true};      // no_jin_arms.txt turns them off
 std::atomic<bool> g_bodyFollow{true};   // no_body_follow.txt turns it off
@@ -1640,6 +1649,11 @@ void KeepLeftElbow(const float elbow[3]) {
 // for the occluders that hide a gadget mesh behind his arm (gadgetmesh::kOccluderTube).
 struct PosedArm {
     float shoulder[3] = {}, elbow[3] = {}, wrist[3] = {}, fingers[3] = {1.0f, 0.0f, 0.0f};
+    // fix/forearm-kunai-twist: the forearm's own top where things are worn on it (ForearmTwist.h
+    // WornBack), and for the log the back of the hand and of the elbow's joint (505/553), all as
+    // posed. `top` only when topKnown.
+    bool topKnown = false;
+    float top[3] = {0.0f, 0.0f, 1.0f}, handBack[3] = {}, elbowBack[3] = {};
     uint64_t tick = 0;
 };
 PosedArm g_posedArm[2];  // under g_leftElbowMutex
@@ -1651,13 +1665,18 @@ autocal::Chase g_chase;
 uint64_t g_chaseTick = 0;
 
 void KeepArm(int side, const float shoulder[3], const float elbow[3], const float wrist[3],
-             const float fingers[3]) {
+             const float fingers[3], bool topKnown, const float top[3], const float handBack[3],
+             const float elbowBack[3]) {
     std::lock_guard lock(g_leftElbowMutex);
     PosedArm& a = g_posedArm[side];
     std::memcpy(a.shoulder, shoulder, sizeof(a.shoulder));
     std::memcpy(a.elbow, elbow, sizeof(a.elbow));
     std::memcpy(a.wrist, wrist, sizeof(a.wrist));
     std::memcpy(a.fingers, fingers, sizeof(a.fingers));
+    a.topKnown = topKnown;
+    std::memcpy(a.top, top, sizeof(a.top));
+    std::memcpy(a.handBack, handBack, sizeof(a.handBack));
+    std::memcpy(a.elbowBack, elbowBack, sizeof(a.elbowBack));
     a.tick = GetTickCount64();
 }
 
@@ -1665,6 +1684,8 @@ bool PoseArmSafely(float* joints, uint32_t count, int side,
                    const nativearms::HandTarget& target,
                    const nativearms::ElbowGuide& guide, float wrist[3], float* lift) {
     float elbow[3], shoulder[3];
+    float top[3] = {0.0f, 0.0f, 1.0f}, handBack[3] = {}, elbowBack[3] = {};
+    bool topKnown = false;
     __try {
         if (!nativearms::PoseArm(joints, count, side, target, guide, lift)) {
             return false;
@@ -1693,13 +1714,18 @@ bool PoseArmSafely(float* joints, uint32_t count, int side,
             elbow[i] = fore[12 + i];
             shoulder[i] = upper[12 + i];
         }
+        // fix/forearm-kunai-twist: the skin's top where things are worn on this forearm, as the
+        // twist (or the game's animation) left its joints: their anchor (torsogadgets::Body).
+        topKnown = forearmtwist::WornBack(joints, count, side, forearmtwist::kWornFromWristCm, top);
+        forearmtwist::BackOf(hand, side, handBack);
+        forearmtwist::BackOf(fore, side, elbowBack);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
     if (side == 0) {
         KeepLeftElbow(elbow);
     }
-    KeepArm(side, shoulder, elbow, wrist, target.fingers);
+    KeepArm(side, shoulder, elbow, wrist, target.fingers, topKnown, top, handBack, elbowBack);
     return true;
 }
 
@@ -5480,7 +5506,7 @@ struct LateArm {
 
 torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
                                const float* leftHand, bool leftTracked,
-                               const float* elbow = nullptr);
+                               const float* elbow = nullptr, const float* forearmTop = nullptr);
 void MeasureBowReach(const float root[16], const float wrists[2][3],
                      const float gripsAt[2][3], const bool valid[2],
                      const torsogadgets::Body& body, const float eye[3],
@@ -5490,11 +5516,14 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
                     const nativearms::HandTarget hands[2], const bool handsTracked[2],
-                    const float* elbow, const float* neck);
+                    const float* elbow, const float* neck,
+                    const float* forearmTop = nullptr);
 // gear.txt (GearGame.h): Legends gear's drops, pickups, body slots and satchel, each image.
+// `eye`, `look`, `lookUp`: the player's eye and the view's forward and up, his model space (a
+// piece dropped from the VR menu appears in front of the view, GearDrop.h); null: not known.
 void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bool valid[2],
                const float world[16], const nativedraw::SwordDraw::Output& draw,
-               const float scabbard[16]);
+               const float scabbard[16], const float* eye, const float* look, const float* lookUp);
 
 // Where the controllers' grips are on the horse, for the reins (reins.txt, Reins.h): in the
 // horse's frame (Jin's model space turned by his heading minus the horse's), from his root,
@@ -12219,15 +12248,23 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         // are posed after this), so the forearm's things lie along it.
         float elbowAt[3];
         bool elbowRead = false;
+        // fix/forearm-kunai-twist: and the left forearm's own top as posed with it (PosedArm).
+        float topAt[3] = {0.0f, 0.0f, 1.0f};
+        bool topRead = false;
         {
             std::lock_guard lock(g_leftElbowMutex);
             elbowRead = g_leftElbowTick != 0 && GetTickCount64() - g_leftElbowTick < 200;
             std::memcpy(elbowAt, g_leftElbow, sizeof(elbowAt));
+            const PosedArm& left = g_posedArm[0];
+            topRead = left.topKnown && left.tick != 0 && GetTickCount64() - left.tick < 200;
+            std::memcpy(topAt, left.top, sizeof(topAt));
         }
         elbowRead = elbowRead && std::isfinite(elbowAt[0]) && std::isfinite(elbowAt[1]) &&
                     std::isfinite(elbowAt[2]);
         const float* elbow = elbowRead ? elbowAt : nullptr;
-        const torsogadgets::Body body = BodyAnchors(chest, torso, leftHand, tracked[0], elbow);
+        const float* forearmTop = elbowRead && topRead ? topAt : nullptr;
+        const torsogadgets::Body body =
+            BodyAnchors(chest, torso, leftHand, tracked[0], elbow, forearmTop);
         MeasureBowReach(world, wrists, gripsAt, frame.valid, body, eye, draw);  // vr_bow.txt, the grips
         // His neck base (joint 12) for the collar's cap (collar.txt, CollarCap.h).
         float neckJoint[16]{};
@@ -12239,8 +12276,14 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         MeasureBeltBody(joints, chest, torso);  // back-slot: the belt's gadgets on the armour
         MeasureGadgets(chest, torso, gripsAt, frame.valid, leftHand, tracked[0], eye, draw,
                        world, targets, tracked, elbow,
-                       neckRead ? neckJoint + 12 : nullptr);  // torso_gadgets.txt
-        DriveGear(body, gripsAt, frame.valid, world, draw, scabbard);  // gear.txt
+                       neckRead ? neckJoint + 12 : nullptr, forearmTop);  // torso_gadgets.txt
+        {
+            // The view's forward and up, his model space: a VR menu drop appears in front of it.
+            float look[3], lookUp[3];
+            toModel(frame.viewForward, look);
+            toModel(frame.viewUp, lookUp);
+            DriveGear(body, gripsAt, frame.valid, world, draw, scabbard, eye, look, lookUp);  // gear.txt
+        }
         DriveBackSlot(body, gripsAt, frame.valid, world, draw);  // back-slot: back_slot.txt (BackSlot.h)
         MeasureReins(world, chest, gripsAt, frame.valid);  // reins.txt
         handinteract::Measure(world, gripsAt, frame.valid);  // hand_interact.txt
@@ -15734,6 +15777,15 @@ bool CollapseHeadNow() {
     return collapse;
 }
 
+// The same through his eyes in play, but never while the move's view shows his head.
+bool CollapseHeadInPlay() {
+    if (g_moveViewHead.load(std::memory_order_relaxed)) {
+        g_headCollapsing.store(false, std::memory_order_relaxed);
+        return false;
+    }
+    return CollapseHeadNow();
+}
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     TSV_PERF("pose: a pose job (OnModelPoseDone)");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
@@ -15817,7 +15869,13 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
         return;
     }
-    headwear::NoteFirstPerson();  // head_view.txt, hide_hair.txt and the rest: through his eyes
+    if (g_moveViewHead.load(std::memory_order_relaxed)) {
+        // The move's view is behind and over him: his head is drawn in the view, as in the
+        // creator's preview (and hidden again as soon as this stops: the next pose notes it).
+        headwear::LeaveFirstPerson();
+    } else {
+        headwear::NoteFirstPerson();  // head_view.txt, hide_hair.txt and the rest: through his eyes
+    }
     NoteEyeToSkull(job, joints, false);
     if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
         return;  // already has every edit, including the hidden head
@@ -15981,7 +16039,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
                             g_sphereHide.load(std::memory_order_relaxed);
     // head_view.txt working: his head is left out of the view draw by draw and his pose keeps it
     // (his shadow too); else the old ways below (CollapseHeadNow).
-    if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadNow() &&
+    if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadInPlay() &&
         (ConeCull(job, joints, count, frame) ||  // body_cull.txt: the cone, or else
          (sphereHide ? HideInSphere(job, joints, count, frame) : CollapseHead(joints, count))) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -18157,11 +18215,19 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
 // (`leftHand` like joint 513, or null: no wrist anchor). The gadgets, the bow's spot and the
 // quivers' spots all use it, so they follow his body together.
 torsogadgets::Body BodyAnchors(const float* joints, const nativespine::Torso& torso,
-                               const float* leftHand, bool leftTracked, const float* elbow) {
+                               const float* leftHand, bool leftTracked, const float* elbow,
+                               const float* forearmTop) {
     torsogadgets::Body body;
     if (elbow && leftHand && leftTracked) {
         body.elbowKnown = true;
         std::memcpy(body.elbow, elbow, sizeof(body.elbow));
+        // fix/forearm-kunai-twist: the left forearm's own top as posed with that elbow (PosedArm
+        // top): the wrist anchor rolls with the skin, not with the whole hand.
+        if (forearmTop && std::isfinite(forearmTop[0]) && std::isfinite(forearmTop[1]) &&
+            std::isfinite(forearmTop[2])) {
+            body.forearmTopKnown = true;
+            std::memcpy(body.forearmTop, forearmTop, sizeof(body.forearmTop));
+        }
     }
     for (int i = 0; i < 3; ++i) {
         body.chest[i] = joints[nativespine::kChest * 16 + 12 + i];
@@ -18256,6 +18322,51 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
     }
     const uintptr_t bowItem = FindThing(kBowType, &bowJoint);
     const bool bowKnown = bowJoint == kBack && ThingInModel(bowItem, root, bow);
+    {
+        // Where the game hangs the bow on his back, in his chest's frame (once for each bow):
+        // for the owner's 13:20 "make it sit over the left shoulder" (its own place is not known
+        // yet; its box is 164 cm along its Z, its string 22 cm behind its grip along -X).
+        static uintptr_t bowSaid = 0;
+        float drawn[16];
+        torsogadgets::Frame chest;
+        if (bowKnown && bowItem != bowSaid && ReadFloats(bowItem + 0x150, drawn, 16) &&
+            nativesword::Rigid(drawn) &&
+            torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Chest, &chest)) {
+            bowSaid = bowItem;
+            float z[3], x[3], ends[2][3];
+            WorldDirToRoot(root, drawn + 8, z);
+            WorldDirToRoot(root, drawn, x);
+            const auto inChest = [&](const float p[3], float out[3]) {
+                const float d[3] = {p[0] - chest.at[0], p[1] - chest.at[1], p[2] - chest.at[2]};
+                out[0] = quiverplace::Dot(d, chest.forward);
+                out[1] = quiverplace::Dot(d, chest.left);
+                out[2] = quiverplace::Dot(d, chest.up);
+            };
+            const auto dirInChest = [&](const float v[3], float out[3]) {
+                out[0] = quiverplace::Dot(v, chest.forward);
+                out[1] = quiverplace::Dot(v, chest.left);
+                out[2] = quiverplace::Dot(v, chest.up);
+            };
+            float grip[3], zc[3], xc[3];
+            inChest(bow, grip);
+            dirInChest(z, zc);
+            dirInChest(x, xc);
+            for (int e = 0; e < 2; ++e) {
+                float at[3];
+                const float along = e == 0 ? 80.0f : -80.0f;
+                for (int k = 0; k < 3; ++k) at[k] = bow[k] + along * z[k] - 22.0f * x[k];
+                inChest(at, ends[e]);
+            }
+            float spot[3];
+            inChest(bowSpot, spot);
+            Log("bow: on his back as the game hangs it (joint 5), in his chest's frame (forward, left, "
+                "up cm of joint 10): its grip at %.0f %.0f %.0f, its length +Z (%.2f, %.2f, %.2f), its "
+                "string side -X (%.2f, %.2f, %.2f), its ends about %.0f %.0f %.0f and %.0f %.0f %.0f; "
+                "it is taken at %.0f %.0f %.0f (kBowSpot)",
+                grip[0], grip[1], grip[2], zc[0], zc[1], zc[2], -xc[0], -xc[1], -xc[2], ends[0][0],
+                ends[0][1], ends[0][2], ends[1][0], ends[1][1], ends[1][2], spot[0], spot[1], spot[2]);
+        }
+    }
     if (valid[0]) {
         // Over the left shoulder only (BowGrips.h kBowSpot, the owner 12-16: "a TOP-LEFT grab
         // anchor"): the bow's object on his back is the middle of his back.
@@ -18347,6 +18458,9 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
                                               draw.reach[1], quiverCm);
         reach.bowInFront =
             valid[0] && bowgrips::InFront(body, bowgrips::kBowSpot, gripsAt[0], true);
+        // Over the left shoulder only (BowGrips.h kBowAbove): 13:14 to 13:18 of 2026-12-16 the
+        // bow was taken at 4 to 7 cm over the chest joint, "bottom-left".
+        reach.bowBelow = valid[0] && bowgrips::BelowShoulder(body, gripsAt[0]);
         reach.quiverInFront =
             valid[1] && hasQuiver &&
             bowgrips::InFront(body, bowgrips::QuiverSpot(grips.quiver), gripsAt[1], false);
@@ -18541,35 +18655,85 @@ struct HandSlots {
     nativearms::HandTarget target{};
     uint64_t tick = 0;        // the knuckles, after the fingers were posed to that target
     float local[4][3] = {};
+    // The depth's hand (the owner, 2026-12-16: "Kunai Z depth buffer needs to be implemented"):
+    // while the hand holds something the meshes draw (MeasureGadgets sets `holding`), its five
+    // fingers' joints and tips as posed, in the same frame (fingersTick when read).
+    uint64_t holding = 0;
+    uint64_t fingersTick = 0;
+    float fingers[fingers::kFingers][handdepth::kPoints][3] = {};
 };
 std::mutex g_handSlotsMutex;
 HandSlots g_handSlots[2];
 
 // multi_hold.txt (MultiHold.h): each hand's four knuckles once its fingers are posed, kept in the
 // frame of the target the hand was posed to (MeasureGadgets keeps it), so the next image's slots
-// between the fingers follow its target. Only while that hand holds more than one.
+// between the fingers follow its target. Only while that hand holds more than one. And for the
+// meshes' depth (render/GadgetMeshData.h kOccluderFinger, game/HandDepth.h): while the hand holds
+// a gadget, a kunai or arrows, its fingers' joints and tips the same way.
 void PublishHandSlots(uintptr_t joints, uint32_t count) {
-    if (!MultiHoldConfig().on || count <= fingers::kHands[1] + 25) {
+    if (count <= fingers::kHands[1] + 25) {
         return;
     }
+    const bool multiOn = MultiHoldConfig().on;
     const uint64_t now = GetTickCount64();
     for (int side = 0; side < 2; ++side) {
         multihold::Kind kind = multihold::Kind::None;
-        if (xr::MultiHeld(side, &kind) < 2) {
-            continue;
-        }
+        const bool wantKnuckles = multiOn && xr::MultiHeld(side, &kind) >= 2;
         nativearms::HandTarget target{};
+        bool wantFingers = false;
         {
             std::lock_guard lock(g_handSlotsMutex);
-            if (g_handSlots[side].targetTick == 0 || !PoseFresh(g_handSlots[side].targetTick, now)) {
+            wantFingers = g_handSlots[side].holding != 0 && now - g_handSlots[side].holding <= 300;
+            if ((!wantKnuckles && !wantFingers) || g_handSlots[side].targetTick == 0 ||
+                !PoseFresh(g_handSlots[side].targetTick, now)) {
                 continue;
             }
             target = g_handSlots[side].target;
         }
         multihold::Basis basis;
-        float wrist[3]{}, knuckles[4][3]{}, local[4][3]{};
-        bool read = ReadFloats(joints + fingers::kHands[side] * 0x40 + 0x30, wrist, 3) &&
-                    multihold::TargetBasis(wrist, target.fingers, target.thumb, &basis);
+        float wrist[3]{};
+        if (!ReadFloats(joints + fingers::kHands[side] * 0x40 + 0x30, wrist, 3) ||
+            !multihold::TargetBasis(wrist, target.fingers, target.thumb, &basis)) {
+            continue;
+        }
+        if (wantFingers) {
+            float chains[fingers::kFingers][handdepth::kPoints][3]{};
+            bool read = true;
+            for (int f = 0; read && f < fingers::kFingers; ++f) {
+                float m[16]{};
+                for (int j = 0; read && j < 3; ++j) {
+                    read = ReadFloats(joints + (fingers::kHands[side] + fingers::kChain[f][j + 1]) * 0x40, m, 16);
+                    float world[3] = {m[12], m[13], m[14]};
+                    multihold::ToLocal(basis, world, chains[f][j]);
+                }
+                // The tip: past the last joint along its own X (away from the hand on the left
+                // hand, toward it on the right: FingerPose.h Read).
+                float tip[3];
+                handdepth::Tip(m + 12, m, side, tip);
+                multihold::ToLocal(basis, tip, chains[f][3]);
+            }
+            static bool saidFingers[2] = {};
+            if (read && handdepth::ChainsSane(chains)) {
+                std::lock_guard lock(g_handSlotsMutex);
+                g_handSlots[side].fingersTick = now;
+                std::memcpy(g_handSlots[side].fingers, chains, sizeof(chains));
+                if (!saidFingers[side]) {
+                    saidFingers[side] = true;
+                    Log("gadget depth: the %s hand's five fingers read for the meshes' depth (the index's tip %.1f cm "
+                        "from the wrist): a held kunai or arrow is hidden where a finger is in front of it",
+                        side == 0 ? "left" : "right", multihold::Len(chains[0][3]));
+                }
+            } else if (read && !saidFingers[side]) {
+                saidFingers[side] = true;
+                Log("gadget depth: the %s hand's fingers lie far from its wrist: no finger depth for its meshes",
+                    side == 0 ? "left" : "right");
+            }
+        }
+        if (!wantKnuckles) {
+            continue;
+        }
+        float knuckles[4][3]{}, local[4][3]{};
+        bool read = true;
         for (int f = 0; read && f < 4; ++f) {
             read = ReadFloats(joints + (fingers::kHands[side] + fingers::kChain[f][1]) * 0x40 + 0x30,
                               knuckles[f], 3);
@@ -19130,9 +19294,51 @@ struct MultiNock {
     float start[3] = {};     // where it left (cm, the world)
     float velocity[3] = {};  // the aim's (cm/s), before the game's own was turned into the fan
     float damage = -1.0f;    // the game's own arrow's hit, -1 not read
+    uint32_t volley = 0;     // its arrows' volley for the in-flight aim (ArrowAim.h), 0 none
+    float tension = -1.0f;   // the draw's at the loose
 };
 std::mutex g_multiNockMutex;
 MultiNock g_multiNock;
+
+// The arrows' in-flight aim (ArrowAim.h, vr_bow.txt's words, the owner 2026-12-16): its settings (the
+// settings loop), and each arrow Jin looses, queued at its launch (OnArrowLaunch, MakeMultiNock:
+// QueueArrowFlight) for ArrowAimTick, which takes it on its own thread (the camera update) and
+// steers it there. Under g_arrowAimMutex.
+std::mutex g_arrowAimMutex;
+arrowaim::Config g_arrowAim;
+std::atomic<bool> g_arrowAimOn{true};
+std::atomic<uint32_t> g_arrowVolley{0};
+struct ArrowQueued {
+    uintptr_t object = 0;
+    uint32_t volley = 0;
+    int index = 0;           // in its multi-nock fan
+    int count = 1;           // arrows loosed together (1: a single shot)
+    bool center = true;      // the game's own arrow (else one the mod made beside it)
+    float tension = -1.0f;   // the draw's at the loose, -1 not known
+    uint64_t tick = 0;       // its launch, ms
+};
+constexpr int kMostArrowQueue = 8;
+ArrowQueued g_arrowQueue[kMostArrowQueue];
+int g_arrowQueueCount = 0;
+
+// An arrow loosed by Jin, for the in-flight aim (ArrowAim.h). Any thread.
+void QueueArrowFlight(uintptr_t object, uint32_t volley, int index, int count, bool center, float tension) {
+    if (!object || !g_arrowAimOn.load(std::memory_order_relaxed)) return;
+    std::lock_guard lock(g_arrowAimMutex);
+    if (g_arrowQueueCount >= kMostArrowQueue) {
+        std::memmove(g_arrowQueue, g_arrowQueue + 1, sizeof(g_arrowQueue) - sizeof(g_arrowQueue[0]));
+        --g_arrowQueueCount;
+    }
+    ArrowQueued& q = g_arrowQueue[g_arrowQueueCount++];
+    q = ArrowQueued{};
+    q.object = object;
+    q.volley = volley;
+    q.index = index;
+    q.count = count < 1 ? 1 : count;
+    q.center = center;
+    q.tension = tension;
+    q.tick = GetTickCount64();
+}
 std::atomic<float> g_kunaiSourceCm[2] = {-1.0f, -1.0f};  // cm from each grip to the forearm's kunai
 std::atomic<uint64_t> g_kunaiSourceTick{0};
 
@@ -20027,6 +20233,351 @@ void KunaiTick(uintptr_t jin) {
     }
 }
 
+// --- The arrows' in-flight aim (ArrowAim.h; the owner 2026-12-16: "the same kunai treatment") -------
+bool ArrowWatchWaiting(uintptr_t arrow);  // FollowArrow has not put the game's own on its line yet
+
+// `who`'s aim point now (ArrowAim.h AimPoint): false when he is no longer a person. `feet` his feet,
+// `down` whether he is down or dead, `bone` whether his bones gave it. The game's thread.
+bool ArrowAimPoint(uintptr_t who, uintptr_t jin, arrowaim::Target target, float out[3], float feet[3], bool* down,
+                   bool* bone) {
+    if (!debugtools::PersonNow(who, feet, down)) return false;
+    int16_t roles[ragdoll::kRoles];
+    uint32_t joints = 0;
+    float head[16], neck[16], chest[16];
+    const float* h = nullptr;
+    const float* n = nullptr;
+    const float* c = nullptr;
+    if (ragdoll::RoleJoints(who, jin, roles, &joints)) {
+        auto read = [&](int role, float m[16]) -> const float* {
+            return roles[role] >= 0 && static_cast<uint32_t>(roles[role]) < joints && StuckJoint(who, roles[role], m)
+                       ? m + 12
+                       : nullptr;
+        };
+        if (target == arrowaim::Target::Head) {
+            h = read(ragdoll::kHead, head);
+        } else {
+            c = read(ragdoll::kChest, chest);
+            n = c ? read(ragdoll::kNeck, neck) : nullptr;
+        }
+    }
+    *bone = arrowaim::AimPoint(target, h, n, c, feet, out);
+    return true;
+}
+
+// Each camera update (the game's thread, after KunaiTick): the arrows Jin loosed since the last one
+// taken from the queue; each, once on its line (the game's own after FollowArrow's first image),
+// given its target (in its cone the one looked at, else the nearest; a multi-nock's arrows each their
+// own) and the kunai's arc into him, then steered along it each update until it ends. A line at each
+// arrow's aim, let-go and end; every 10 s while arrows flew, the tally.
+void ArrowAimTick(uintptr_t jin) {
+    struct Flight {
+        bool used = false;
+        bool armed = false;     // its target and arc made
+        bool steering = false;  // steered now (false once let go)
+        bool refusedSaid = false;
+        ArrowQueued q;
+        uintptr_t vtable = 0;
+        uintptr_t who = 0;
+        kunai::Arc arc;
+        int64_t qpc = 0;        // the arc's start
+        float cone = 8.0f;
+        float closest = 1.0e9f; // cm, the nearest its sweep came to his aim point
+        float last[3] = {};
+        bool lastKnown = false;
+        int steered = 0, refused = 0;
+        arrowaim::Quit quit = arrowaim::Quit::None;
+        float quitT = 0.0f;
+    };
+    static Flight flights[kMostArrowQueue];
+    static arrowaim::Tally tally;
+    static uint64_t tallySaid = 0;
+    static uint32_t volleySeen = 0;
+    static uintptr_t volleyTaken[multihold::kMostArrows] = {};
+    static int volleyTakenCount = 0;
+    static int64_t lastQpc = 0;
+
+    float feet[3] = {};
+    if (!jin || !ReadFloats(jin + kPawnPosition, feet, 3)) {
+        return;  // the queue waits (its oldest go when full)
+    }
+    arrowaim::Config ac;
+    ArrowQueued queued[kMostArrowQueue];
+    int queuedCount = 0;
+    {
+        std::lock_guard lock(g_arrowAimMutex);
+        ac = g_arrowAim;
+        queuedCount = g_arrowQueueCount;
+        std::copy(g_arrowQueue, g_arrowQueue + queuedCount, queued);
+        g_arrowQueueCount = 0;
+    }
+    const uint64_t now = GetTickCount64();
+    for (int i = 0; i < queuedCount; ++i) {
+        int slot = -1;
+        for (int k = 0; k < kMostArrowQueue && slot < 0; ++k) {
+            if (!flights[k].used) slot = k;
+        }
+        if (slot < 0) {  // full: the oldest goes
+            slot = 0;
+            for (int k = 1; k < kMostArrowQueue; ++k) {
+                if (flights[k].q.tick < flights[slot].q.tick) slot = k;
+            }
+        }
+        flights[slot] = Flight{};
+        flights[slot].used = true;
+        flights[slot].q = queued[i];
+        ++tally.loosed;
+    }
+    LARGE_INTEGER qpc{}, frequency{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&frequency);
+    float dt = lastQpc ? static_cast<float>(smokeatpoint::MsBetween(lastQpc, qpc.QuadPart, frequency.QuadPart) / 1000.0)
+                       : 1.0f / 90.0f;
+    if (!(dt > 1.0e-4f) || dt > 0.1f) dt = 1.0f / 90.0f;
+    lastQpc = qpc.QuadPart;
+
+    // 1. Each new arrow on its line: its target and arc. The game's own first, then the ones made beside it.
+    arrowaim::Look look;
+    bool lookKnown = false;
+    {
+        std::lock_guard lock(g_handMutex);
+        if (g_handFrame.tick != 0 && now - g_handFrame.tick <= 500) {
+            for (int k = 0; k < 3; ++k) {
+                look.eye[k] = g_handFrame.root[k] + g_handFrame.viewFromRoot[k];
+                look.dir[k] = g_handFrame.viewForward[k];
+            }
+            lookKnown = true;
+        }
+    }
+    debugtools::NearFoe foesNear[32];
+    float points[32][3];
+    int foes = -1;  // read once, when an arrow needs them
+    for (int pass = 0; pass < 2; ++pass) {
+        for (Flight& f : flights) {
+            if (!f.used || f.armed || f.q.center != (pass == 0)) continue;
+            const uint64_t waited = now - f.q.tick;
+            if (f.q.center && waited < 150 && ArrowWatchWaiting(f.q.object)) {
+                continue;  // FollowArrow puts it on its line on this image
+            }
+            if (!f.q.center && waited < 150) {
+                bool ownWaits = false;
+                for (const Flight& g : flights) {
+                    ownWaits = ownWaits || (g.used && !g.armed && g.q.center && g.q.volley == f.q.volley);
+                }
+                if (ownWaits) continue;  // its volley's own arrow picks first
+            }
+            char kind[96];
+            if (f.q.count > 1) {
+                std::snprintf(kind, sizeof(kind), "multi-nock arrow %d of %d, %s", f.q.index + 1, f.q.count,
+                              f.q.center ? "the game's own" : "made beside it");
+            } else {
+                std::snprintf(kind, sizeof(kind), "a single shot");
+            }
+            uintptr_t vtable = 0;
+            int32_t slot = -1;
+            float at[3] = {}, v[3] = {}, g[3] = {0.0f, 0.0f, -kunai::kGravityCm};
+            const uintptr_t object = f.q.object;
+            const bool alive = ReadPointer(object, &vtable) && ReadBytes(object + smokeatpoint::kListSlotAt, &slot, 4) &&
+                               slot != -1 && ReadFloats(object + smokeatpoint::kPlaceAt, at, 3) &&
+                               ReadFloats(object + kAmmoVelocity, v, 3) && std::isfinite(at[0] + at[1] + at[2]) &&
+                               std::isfinite(v[0] + v[1] + v[2]);
+            ReadFloats(object + kAmmoGravity, g, 3);
+            const float speed = kunai::Len(v);
+            const float gravity = std::isfinite(g[2]) ? (g[2] < 0.0f ? -g[2] : 0.0f) : kunai::kGravityCm;
+            const char* className = AmmoClassName(vtable);
+            if (!alive || !(speed > 500.0f)) {
+                ++tally.none;
+                Log("bow: arrow aim: ARROW %llX (%s) NOT aimed: %s", static_cast<unsigned long long>(object), kind,
+                    !alive ? "gone from the game's update list before its first update (it hit something at once)"
+                           : "it flies under 5 m/s");
+                f = Flight{};
+                continue;
+            }
+            f.cone = arrowaim::ConeFor(ac, f.q.count);
+            if (foes < 0) {
+                debugtools::FoeCount census;
+                foes = debugtools::AllFoesNear(foesNear, 32, ac.rangeCm + 300.0f, &census);
+                const float height = ac.target == arrowaim::Target::Head ? arrowaim::kHeadCm : arrowaim::kChestCm;
+                for (int i = 0; i < foes; ++i) {
+                    points[i][0] = feet[0] + foesNear[i].dx;
+                    points[i][1] = feet[1] + foesNear[i].dy;
+                    points[i][2] = feet[2] + foesNear[i].dz + height;
+                }
+            }
+            // A multi-nock's arrows each take their own where there are enough (as the kunai's volley).
+            if (f.q.volley != volleySeen) {
+                volleySeen = f.q.volley;
+                volleyTakenCount = 0;
+            }
+            bool taken[32] = {};
+            for (int i = 0; i < foes; ++i) {
+                for (int t = 0; t < volleyTakenCount; ++t) taken[i] = taken[i] || foesNear[i].who == volleyTaken[t];
+            }
+            const arrowaim::Choice choice =
+                arrowaim::PickTarget(at, v, points, foes, ac.rangeCm, f.cone, lookKnown ? &look : nullptr,
+                                     f.q.count > 1 ? taken : nullptr, speed, gravity);
+            float aim[3] = {}, hisFeet[3] = {};
+            bool down = false, bone = false;
+            const uintptr_t who = choice.pick.index >= 0 ? foesNear[choice.pick.index].who : 0;
+            const bool known = who && ArrowAimPoint(who, jin, ac.target, aim, hisFeet, &down, &bone);
+            if (who && !known) std::memcpy(aim, points[choice.pick.index], sizeof(aim));
+            kunai::Arc arc;
+            const bool arcMade = who && arrowaim::MakeArc(at, v, aim, speed, gravity, &arc);
+            if (!arcMade) {
+                ++tally.none;
+                Log("bow: arrow aim: ARROW %llX (%s): NO target in the %.0f deg cone (%d hostile within %.0f m, %d in "
+                    "range, %d in the cone, %d of them point blank, %d beyond the reach of its %.0f cm/s)%s: its own "
+                    "flight",
+                    static_cast<unsigned long long>(object), kind, f.cone, foes, (ac.rangeCm + 300.0f) / 100.0f,
+                    choice.pick.inRange, choice.pick.inCone, choice.tooNear, choice.beyondReach, speed,
+                    who ? " (his arc NOT made)" : "");
+                f = Flight{};
+                continue;
+            }
+            if (f.q.count > 1 && volleyTakenCount < multihold::kMostArrows) {
+                volleyTaken[volleyTakenCount++] = who;
+            }
+            f.armed = true;
+            f.steering = true;
+            f.vtable = vtable;
+            f.who = who;
+            f.arc = arc;
+            f.qpc = qpc.QuadPart;
+            std::memcpy(f.last, at, sizeof(f.last));
+            f.lastKnown = true;
+            f.closest = kunai::Dist(at, aim);
+            ++tally.aimed;
+            char why[96];
+            if (choice.looked) {
+                std::snprintf(why, sizeof(why), "the one looked at, %.1f deg off the gaze", choice.lookDeg);
+            } else {
+                std::snprintf(why, sizeof(why), "%s", choice.shared ? "the nearest; all in its cone were taken by "
+                                                                      "its volley, so shared"
+                                                                    : "the nearest");
+            }
+            float end[3];
+            kunai::EndOf(arc, aim, end);
+            Log("bow: arrow aim: ARROW %llX (%s, %s) TAKES %llX at %.1f m, %.1f deg off its line (the %.0f deg cone; "
+                "%s), at his %s (%s); %d hostile within %.0f m, %d in range, %d in the cone; its own %.0f cm/s and "
+                "gravity %.0f (draw %.2f): the arc bows %.0f cm over %.2f s",
+                static_cast<unsigned long long>(object), kind, className ? className : "not a known ammo class",
+                static_cast<unsigned long long>(who), choice.pick.cm / 100.0f, choice.pick.offDeg, f.cone, why,
+                arrowaim::TargetName(ac.target),
+                bone ? "his joint" : (known ? "a height over his feet, his bones not read" : "a height over his feet"),
+                foes, (ac.rangeCm + 300.0f) / 100.0f, choice.pick.inRange, choice.pick.inCone, speed, gravity,
+                f.q.tension, kunai::Bow(arc, end), arc.seconds);
+        }
+    }
+
+    // 2. The arrows aimed: steered along their arcs, let go, ended.
+    for (Flight& f : flights) {
+        if (!f.used || !f.armed) continue;
+        const float t = static_cast<float>(smokeatpoint::MsBetween(f.qpc, qpc.QuadPart, frequency.QuadPart) / 1000.0);
+        uintptr_t vtable = 0;
+        int32_t slot = -1;
+        float at[3] = {}, v[3] = {};
+        const bool alive = ReadPointer(f.q.object, &vtable) && vtable == f.vtable &&
+                           ReadBytes(f.q.object + smokeatpoint::kListSlotAt, &slot, 4) && slot != -1 &&
+                           ReadFloats(f.q.object + smokeatpoint::kPlaceAt, at, 3) &&
+                           std::isfinite(at[0] + at[1] + at[2]);
+        float aim[3] = {}, hisFeet[3] = {};
+        bool down = false, bone = false;
+        const bool known = ArrowAimPoint(f.who, jin, ac.target, aim, hisFeet, &down, &bone);
+        if (alive) {
+            if (known) {
+                const float d = f.lastKnown ? arrowaim::SweptDistance(f.last, at, aim) : kunai::Dist(at, aim);
+                if (d < f.closest) f.closest = d;
+            }
+            std::memcpy(f.last, at, sizeof(f.last));
+            f.lastKnown = true;
+            ReadFloats(f.q.object + kAmmoVelocity, v, 3);
+        }
+        const char* end = nullptr;
+        if (!alive) {
+            end = "it left the game's update list (it hit something)";
+        } else if (t > kunai::kFlightMostS) {
+            end = "followed for its most time";
+        } else if (t > 0.1f && kunai::Len(v) < 50.0f) {
+            end = "it stopped (stuck)";
+        } else if (f.steering) {
+            arrowaim::State s;
+            s.known = known;
+            s.down = down;
+            s.d = known ? kunai::Dist(at, aim) : -1.0f;
+            s.closest = f.closest;
+            float cm = 0.0f, c = 1.0f;
+            if (known && kunai::Toward(f.arc.p0, f.arc.dir, aim, &cm, &c)) s.offDeg = kunai::DegreesOf(c);
+            const arrowaim::Quit quit = arrowaim::GiveUp(s, f.cone);
+            if (quit != arrowaim::Quit::None) {
+                f.steering = false;
+                f.quit = quit;
+                f.quitT = t;
+                ++tally.gaveUp;
+                Log("bow: arrow aim: ARROW %llX let go after %.2f s (%s; %.1f deg off its first line, the most %.0f): "
+                    "it flies on by itself",
+                    static_cast<unsigned long long>(f.q.object), t, arrowaim::QuitName(quit), s.offDeg,
+                    f.cone + arrowaim::kLeaveDeg);
+            } else {
+                float want[3];
+                kunai::Steer(f.arc, aim, t, dt, at, want);
+                if (SetAmmoVelocity(f.q.object, f.vtable, want)) {
+                    ++f.steered;
+                } else {
+                    ++f.refused;
+                    ++tally.refused;
+                    if (!f.refusedSaid) {
+                        f.refusedSaid = true;
+                        Log("bow: arrow aim: ARROW %llX: the game REFUSED its velocity (%s: its setter, vtable "
+                            "+0x178, is not the ammo's): not steered this update",
+                            static_cast<unsigned long long>(f.q.object),
+                            AmmoClassName(f.vtable) ? AmmoClassName(f.vtable) : "not a known ammo class");
+                    }
+                }
+            }
+        }
+        if (!end) continue;
+        // Where it ended: the game's hit place once its hit ran (on him, or not), else its sweep's nearest.
+        float impact[3] = {}, over = 0.0f;
+        const bool impactRead = !alive && ReadFloats(f.q.object + kAmmoHitAt, impact, 3) &&
+                                std::isfinite(impact[0] + impact[1] + impact[2]) &&
+                                kunai::Dist(impact, f.last) <= 300.0f;
+        bool hit = false;
+        char result[160];
+        if (impactRead && known) {
+            hit = arrowaim::OnHim(impact, hisFeet, &over);
+            std::snprintf(result, sizeof(result), "the game's hit %.0f cm from his upright line, %.0f cm over his feet",
+                          kunai::Flat(impact, hisFeet), over);
+        } else {
+            hit = f.closest <= arrowaim::kHitCm;
+            std::snprintf(result, sizeof(result), "no hit place read: its sweep %s", hit ? "reached him" : "did not");
+        }
+        ++(hit ? tally.hit : tally.missed);
+        char quitText[120] = "";
+        if (f.quit != arrowaim::Quit::None) {
+            std::snprintf(quitText, sizeof(quitText), "; let go after %.2f s (%s)", f.quitT, arrowaim::QuitName(f.quit));
+        }
+        Log("bow: arrow aim: ARROW %llX ended after %.2f s (%s): it %s its target %llX (%s); steered %d updates (%d "
+            "refused)%s; its sweep came %.0f cm from his %s at the nearest",
+            static_cast<unsigned long long>(f.q.object), t, end, hit ? "HIT" : "MISSED",
+            static_cast<unsigned long long>(f.who), result, f.steered, f.refused, quitText, f.closest,
+            arrowaim::TargetName(ac.target));
+        f = Flight{};
+    }
+
+    // 3. Every 10 s while arrows flew: the tally.
+    if (now - tallySaid >= 10000) {
+        tallySaid = now;
+        if (tally.Any()) {
+            Log("bow: arrow aim: the last 10 s: %d arrows loosed, %d aimed in flight, %d with no target, %d HIT, %d "
+                "missed, %d let go on the way, %d updates refused (arrow_aim %s, the cone %.0f deg, %.0f for a "
+                "multi-nock, at the %s, %.0f m)",
+                tally.loosed, tally.aimed, tally.none, tally.hit, tally.missed, tally.gaveUp, tally.refused,
+                ac.on ? "on" : "off", ac.coneDeg, ac.fanConeDeg, arrowaim::TargetName(ac.target),
+                ac.rangeCm / 100.0f);
+            tally = arrowaim::Tally{};
+        }
+    }
+}
+
 // The camera update (the game's thread): each gadget let go since the last one, made at the
 // hand and launched along it, its count spent; one the game made nothing for goes back to the
 // input thread, which throws it the old way.
@@ -20335,6 +20886,8 @@ void MakeMultiNock(uintptr_t jin) {
             continue;
         }
         ++made;
+        // The in-flight aim (ArrowAim.h): each arrow of the fan takes its own target.
+        QueueArrowFlight(t.object, m.volley, i, m.count, false, m.tension);
         if (infinite || kind < 0) {
             continue;
         }
@@ -20525,6 +21078,35 @@ bool GameLightToward(float toward[3]) {
             got ? toward[2] : 0.0f, static_cast<unsigned long long>(misses));
     }
     return got;
+}
+
+// The game's light for the gadget meshes' shading (render/GadgetShade.h): toward it
+// (GameLightToward), its colour from the sun's and the moon's in the same time-of-day state
+// (SceneLight.h kSunColourAt, kMoonColourAt; white when they cannot be read) and its share of the
+// light by how high it stands. False (and the fixed light from above) as GameLightToward. Logs
+// the colour and share with GameLightToward's 10 s line.
+bool GameSun(gadgetmesh::SunLight* out) {
+    *out = gadgetmesh::SunLight();
+    if (!GameLightToward(out->toward)) return false;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    float sunColour[3] = {}, moonColour[3] = {};
+    const bool sunRead = SceneLightRaw(base + scenelight::kState + scenelight::kSunColourAt, sunColour);
+    const bool moonRead = SceneLightRaw(base + scenelight::kState + scenelight::kMoonColourAt, moonColour);
+    bool moon = false;
+    const bool coloured = gadgetshade::LightColour(sunRead ? sunColour : nullptr, moonRead ? moonColour : nullptr,
+                                                   out->colour, &moon);
+    out->share = gadgetshade::DirectShare(out->toward[2], moon);
+    static uint64_t lastLog = 0;
+    const uint64_t now = GetTickCount64();
+    if (now - lastLog >= 10000) {
+        lastLog = now;
+        Log("gadget light: its colour %s (%.2f, %.2f, %.2f; the sun's (%.2f, %.2f, %.2f), the moon's (%.2f, %.2f, "
+            "%.2f)), %.0f%% of the light from it (%.0f deg up), the rest from the sides; per pixel, steel shines",
+            !coloured ? "NOT read (white)" : moon ? "the moon's" : "the sun's", out->colour[0], out->colour[1],
+            out->colour[2], sunColour[0], sunColour[1], sunColour[2], moonColour[0], moonColour[1], moonColour[2],
+            out->share * 100.0f, std::asin(std::fmax(-1.0f, std::fmin(1.0f, out->toward[2]))) * 57.2958f);
+    }
+    return true;
 }
 
 // game_fg.txt shadow_hold= (render/FgShadowHold.h): the direction toward the game's sun or moon,
@@ -21045,7 +21627,7 @@ constexpr float kGearHead[3] = {6.0f, 0.0f, 36.0f};
 
 void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bool valid[2],
                const float world[16], const nativedraw::SwordDraw::Output& draw,
-               const float scabbard[16]) {
+               const float scabbard[16], const float* eye, const float* look, const float* lookUp) {
     namespace tg = torsogadgets;
     static bool accessSet = false;
     if (!accessSet) {
@@ -21056,6 +21638,16 @@ void DriveGear(const torsogadgets::Body& body, const float grips[2][3], const bo
     f.jin = g_heroPawn.load(std::memory_order_acquire);
     f.dead = realhit::JinIsDead();
     std::memcpy(f.world, world, sizeof(f.world));
+    const auto finite3 = [](const float* v) {
+        return v && std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
+    };
+    f.viewKnown = finite3(eye) && finite3(look) && finite3(lookUp);
+    if (f.viewKnown) {
+        std::memcpy(f.eye, eye, sizeof(f.eye));
+        std::memcpy(f.look, look, sizeof(f.look));
+        std::memcpy(f.lookUp, lookUp, sizeof(f.lookUp));
+    }
+    f.groundRays = g_groundRays.load(std::memory_order_relaxed);
     const int katanaSide = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
     const int tantoSide = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
     const bool tantoOut = realhit::TantoInHand();
@@ -21144,7 +21736,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     bool leftTracked, const float eye[3],
                     const nativedraw::SwordDraw::Output& draw, const float world[16],
                     const nativearms::HandTarget hands[2], const bool handsTracked[2],
-                    const float* elbow, const float* neck) {
+                    const float* elbow, const float* neck, const float* forearmTop) {
     namespace tg = torsogadgets;
     LightDropped(grips, valid, world);
     const tg::Config config = xr::GadgetConfig();
@@ -21161,7 +21753,13 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         g_gadgetPlacedCount = 0;
         return;
     }
-    const tg::Body body = BodyAnchors(joints, torso, leftHand, leftTracked, elbow);
+    tg::Body body = BodyAnchors(joints, torso, leftHand, leftTracked, elbow, forearmTop);
+    // fix/forearm-kunai-twist (bout 363, "always stays behind the forearm"): the kunai on the left
+    // forearm stays on the side of it the eye sees (TorsoGadgets.h FaceTheEye).
+    if (eye && std::isfinite(eye[0]) && std::isfinite(eye[1]) && std::isfinite(eye[2])) {
+        body.eyeKnown = true;
+        std::memcpy(body.eye, eye, sizeof(body.eye));
+    }
     // Bout 110 (the owner: "record where I want to grab it"): where each RG press is, around
     // the left forearm, to put the kunai there. Along it from the wrist to the elbow, how far
     // off its line, and how far round it: from its top (his up) and from the back of the hand.
@@ -21414,6 +22012,56 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
         }
     }
+    // fix/forearm-kunai-twist: once a second while the kunai is worn on the left forearm, its roll
+    // round the forearm against the hand's and the skin's (the forearm joints' at its place), all
+    // from the elbow's joint (505) as posed, + by the right hand about the elbow-to-wrist line.
+    // The kunai's should be the skin's (it rides the sleeve), not the hand's.
+    {
+        static uint64_t rollSaid = 0;
+        const uint64_t now = GetTickCount64();
+        int k = -1;
+        for (int i = 0; i < tg::kItems; ++i) {
+            if (tg::kPlaces[i].item == tg::Item::Kunai) k = i;
+        }
+        tg::Frame wristFrame;  // as on the skin, before FaceTheEye
+        tg::Body onSkin = body;
+        onSkin.eyeKnown = false;
+        if (k >= 0 && placed[k] && xr::GadgetHeld(1) != tg::Item::Kunai && now - rollSaid >= 1000 &&
+            body.elbowKnown && tg::AnchorFrame(onSkin, tg::Anchor::Wrist, &wristFrame)) {
+            PosedArm left;
+            {
+                std::lock_guard lock(g_leftElbowMutex);
+                left = g_posedArm[0];
+            }
+            if (left.tick != 0 && now - left.tick < 200) {
+                rollSaid = now;
+                constexpr float kToDeg = 57.2957795f;
+                const float hand = forearmtwist::RollBetween(left.elbowBack, left.handBack,
+                                                             wristFrame.forward) * kToDeg;
+                const float skin = left.topKnown ? forearmtwist::RollBetween(
+                                                       left.elbowBack, left.top, wristFrame.forward) *
+                                                       kToDeg
+                                                 : NAN;
+                const float kunai = forearmtwist::RollBetween(left.elbowBack, wristFrame.up,
+                                                              wristFrame.forward) *
+                                    kToDeg;
+                const float off = std::isfinite(skin) ? std::remainder(kunai - skin, 360.0f) : NAN;
+                tg::Frame seen = wristFrame;
+                const float slid =
+                    body.eyeKnown ? tg::FaceTheEye(body.eye, &seen) * kToDeg : 0.0f;
+                Log("kunai roll: worn on the left forearm at %.0f deg round from the elbow's joint, "
+                    "the skin under it (the forearm joints %.0f cm up from the wrist) %.0f, the hand "
+                    "%.0f (the twist's total %.0f); the kunai %.0f deg off the skin, %.1f cm round "
+                    "its 6.5 cm (%s); %s %.0f deg to stay on the eye's side",
+                    kunai, forearmtwist::kWornFromWristCm, skin, hand,
+                    g_twistSplit[0][0].load(std::memory_order_relaxed), off,
+                    std::isfinite(off) ? std::fabs(off) * 0.0174532925f * 6.5f : NAN,
+                    body.forearmTopKnown ? "it rides the skin"
+                                         : "the skin not known: on the back of the hand",
+                    slid != 0.0f ? "SLID" : "slid", slid);
+            }
+        }
+    }
     for (int side = 0; side < 2; ++side) {
         // Bout 24: "in the sword's reach" (the hilt, the scabbard) refused every take of the
         // gourd. Only a hand that holds the scabbard or the handle is the sword's now; within
@@ -21589,7 +22237,8 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         const uint64_t tick = GetTickCount64();
         if (handsTracked[1] && arm.tick != 0 && tick - arm.tick <= 200) {
             const tg::Body right = mapscroll::RightForearm(arm.wrist, arm.elbow, true,
-                                                           hands[1].fingers, hands[1].thumb);
+                                                           hands[1].fingers, hands[1].thumb,
+                                                           arm.topKnown ? arm.top : nullptr);
             scrollPlaced = mapscroll::WornPose(right, &scrollPose);
         }
         float gadgetCm = -1.0f;
@@ -21704,6 +22353,11 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         multihold::Kind multiKind[2] = {multihold::Kind::None, multihold::Kind::None};
         const int multi[2] = {xr::MultiHeld(0, &multiKind[0]), xr::MultiHeld(1, &multiKind[1])};
         bool slotsPosed[2] = {};
+        // The depth's hands: a hand holding what the meshes draw gets its fingers as occluders
+        // (kOccluderFinger), from its fingers as last posed in its target's frame.
+        bool holding[2] = {};
+        bool fingersPosed[2] = {};
+        float fingerChains[2][fingers::kFingers][handdepth::kPoints][3] = {};
         {
             std::lock_guard slots(g_handSlotsMutex);
             for (int side = 0; side < 2; ++side) {
@@ -21712,6 +22366,15 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     g_handSlots[side].targetTick = meshTick;
                 }
                 slotsPosed[side] = g_handSlots[side].tick != 0 && meshTick - g_handSlots[side].tick <= 300;
+                holding[side] = held[side] != tg::Item::None || multi[side] >= 2;
+                if (holding[side]) {
+                    g_handSlots[side].holding = meshTick;
+                }
+                fingersPosed[side] = g_handSlots[side].fingersTick != 0 &&
+                                     meshTick - g_handSlots[side].fingersTick <= 300;
+                if (fingersPosed[side]) {
+                    std::memcpy(fingerChains[side], g_handSlots[side].fingers, sizeof(fingerChains[side]));
+                }
             }
         }
         static int saidMulti[2] = {-1, -1};
@@ -21814,6 +22477,48 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 }
             }
             tube(body.hips, body.chest, 11.0f);
+            // The fingers of a hand that holds something (HandDepth.h): each bone a tube a little
+            // past its joints, kept with the game's depth too (kOccluderFinger).
+            static int saidFingerDepth[2] = {-1, -1};
+            for (int side = 0; side < 2; ++side) {
+                int bones = 0;
+                multihold::Basis basis;
+                if (holding[side] && fingersPosed[side] && handsTracked[side] &&
+                    multihold::TargetBasis(hands[side].wrist, hands[side].fingers, hands[side].thumb, &basis)) {
+                    for (int f = 0; f < fingers::kFingers; ++f) {
+                        float points[handdepth::kPoints][3];
+                        for (int j = 0; j < handdepth::kPoints; ++j) {
+                            multihold::FromLocal(basis, fingerChains[side][f][j], points[j]);
+                        }
+                        for (int j = 0; j + 1 < handdepth::kPoints && count < gadgetmesh::kMostShown; ++j) {
+                            handdepth::Bone bone;
+                            if (!handdepth::BoneFrom(points[j], points[j + 1], handdepth::Radius(f), &bone)) {
+                                continue;
+                            }
+                            gadgetmesh::Placed p;
+                            p.shape = gadgetmesh::kOccluderFinger;
+                            std::memcpy(p.origin, bone.origin, sizeof(p.origin));
+                            std::memcpy(p.x, bone.x, sizeof(p.x));
+                            std::memcpy(p.y, bone.y, sizeof(p.y));
+                            std::memcpy(p.z, bone.z, sizeof(p.z));
+                            PlacedToWorld(world, &p);
+                            shown[count++] = p;
+                            ++bones;
+                        }
+                    }
+                }
+                const int said = holding[side] ? bones : -1;
+                if (said != saidFingerDepth[side]) {
+                    saidFingerDepth[side] = said;
+                    if (holding[side]) {
+                        Log("gadget depth: the %s hand holds a mesh: %d finger bones in the meshes' depth%s",
+                            side == 0 ? "left" : "right", bones,
+                            bones > 0              ? " (a kunai or arrow behind a finger is hidden there)"
+                            : !fingersPosed[side] ? " (NONE: its fingers not read since it took hold)"
+                                                   : " (NONE: the hand not tracked)");
+                    }
+                }
+            }
         }
         const int occluders = count;
         // The collar's cap (collar.txt, CollarCap.h): after the occluders, so his arms and
@@ -21877,7 +22582,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                     for (int k = 0; k < multi[inHand] && k < 3 && count < gadgetmesh::kMostShown; ++k) {
                         multihold::Pose pose;
                         if (multihold::KunaiPose(hand, k, multi[inHand], &pose)) {
-                            shown[count++] = SlotMesh(gadgetmesh::kKunai, pose, world);
+                            shown[count] = SlotMesh(gadgetmesh::kKunai, pose, world);
+                            handdepth::HoldIn(&shown[count], handdepth::kFistCm);
+                            ++count;
                             ++drawn;
                         }
                     }
@@ -21954,6 +22661,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             }
             if (ok) {
                 PlacedToWorld(world, &mesh);
+                if (inHand >= 0) {
+                    handdepth::HoldIn(&mesh, handdepth::kFistCm);  // its fist's shade (GadgetShade.h)
+                }
                 shown[count++] = mesh;
             }
         }
@@ -22102,7 +22812,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 for (int k = 0; k < multi[side] - 1 && k < 3 && count < gadgetmesh::kMostShown; ++k) {
                     multihold::Pose pose;
                     if (multihold::ArrowPose(hand, k, &pose)) {
-                        shown[count++] = SlotMesh(gadgetmesh::kArrowHeld, pose, world);
+                        shown[count] = SlotMesh(gadgetmesh::kArrowHeld, pose, world);
+                        handdepth::HoldIn(&shown[count], handdepth::kPinchCm);
+                        ++count;
                         ++drawn;
                     }
                 }
@@ -22913,6 +23625,13 @@ struct ArrowWatch {
 std::mutex g_arrowWatchMutex;
 ArrowWatch g_arrowWatch;
 
+// The in-flight aim (ArrowAimTick) waits for FollowArrow's first image of the game's own arrow,
+// which may move it onto the arrow's line.
+bool ArrowWatchWaiting(uintptr_t arrow) {
+    std::lock_guard lock(g_arrowWatchMutex);
+    return g_arrowWatch.arrow == arrow && g_arrowWatch.step == 0;
+}
+
 // The game's HUD maps (its "UI maps"): an array of 0x58 pointers, one for each map in the
 // list that +0x832530 names (from "OverlayTitleE3" at .data +0x17BB800). 16 is "Reticle"
 // and 17 "ReticleBow". A map is shown by +0x6F7D80 (and two others), which set its byte
@@ -23379,8 +24098,12 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     float game[4]{}, mine[3]{}, at[3]{}, point[3]{};
     int32_t target = 0, kind = -2;
     ReadFloats(arrow + 0x640, at, 3);  // where it was launched from
-    // A little help toward the enemy nearest its line (ArrowAssist.h, no_arrow_assist.txt).
-    if (g_arrowAssist.load(std::memory_order_relaxed)) {
+    // A little help toward the enemy nearest its line (ArrowAssist.h, no_arrow_assist.txt); not
+    // while the in-flight aim is on (ArrowAim.h): the arrow leaves along the bow and bends in flight.
+    const bool aimInFlight = g_arrowAimOn.load(std::memory_order_relaxed);
+    const uint32_t volley = g_arrowVolley.fetch_add(1, std::memory_order_relaxed) + 1;
+    int nockCount = 1, nockIndex = 0;
+    if (g_arrowAssist.load(std::memory_order_relaxed) && !aimInFlight) {
         static float places[32][3];
         const float* start = shot.moveStart ? shot.rest : at;
         const int count = debugtools::EnemyPlaces(places, 32);
@@ -23424,6 +24147,10 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
             m.launched = nockNow;
             m.asked = 0;
             m.ready = true;
+            m.volley = volley;
+            m.tension = shot.tension;
+            nockCount = m.count;
+            nockIndex = multihold::CenterIndex(m.count);
         } else if (m.asked != 0 && nockNow - m.asked > 1500) {
             Log("bow: multi-nock: %d arrows were loosed but the game's launch came %llu ms later (1500 at "
                 "most): the extra arrows are not made, none spent",
@@ -23495,12 +24222,19 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
         shot.knuckleValid ? vrbow::AngleBetween(shot.controllers, shot.knuckles) / vrbow::kDegree
                           : -1.0f,
         shot.knuckleValid ? vrbow::FromLine(at, shot.rest, shot.knuckles, nullptr) : -1.0f);
-    std::lock_guard watch(g_arrowWatchMutex);
-    g_arrowWatch = ArrowWatch();
-    g_arrowWatch.arrow = arrow;
-    ReadPointer(arrow, &g_arrowWatch.vtable);
-    g_arrowWatch.tick = now;
-    g_arrowWatch.shot = shot;
+    {
+        std::lock_guard watch(g_arrowWatchMutex);
+        g_arrowWatch = ArrowWatch();
+        g_arrowWatch.arrow = arrow;
+        ReadPointer(arrow, &g_arrowWatch.vtable);
+        g_arrowWatch.tick = now;
+        g_arrowWatch.shot = shot;
+    }
+    // The in-flight aim (ArrowAim.h): an arrow the game no longer steers, taken by ArrowAimTick once
+    // FollowArrow has put it on its line.
+    if (aimInFlight && freed) {
+        QueueArrowFlight(arrow, volley, nockIndex, nockCount, true, shot.tension);
+    }
 }
 
 // infinite_arrows.txt (InfiniteArrows.h): the inventory's two count setters, +0x52C970
@@ -23997,14 +24731,16 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
             }
         }
         rendered.meshes.count = 0;
-        // Lit from the game's own sun or moon (SceneLight.h), else from above.
-        float towardLight[3] = {0.0f, 0.0f, 1.0f};
-        const float* gameLight =
-            GameLightToward(towardLight) ? towardLight : nullptr;
+        // Lit from the game's own sun or moon (SceneLight.h): its direction, colour and share
+        // (render/GadgetShade.h), else from above.
+        gadgetmesh::SunLight sunLight;
+        const bool sunKnown = GameSun(&sunLight);
+        const float* gameLight = sunKnown ? sunLight.toward : nullptr;
+        const gadgetmesh::SunLight* sunUsed = sunKnown ? &sunLight : nullptr;
         for (int i = 0; i < count; ++i) {
             if (gadgetmesh::Project(placed[i], t_pose, tangents[0], tangents[1], 0.9f,
                                     &rendered.meshes.item[rendered.meshes.count],
-                                    gameLight, lightCamera)) {
+                                    gameLight, lightCamera, sunUsed)) {
                 ++rendered.meshes.count;
             }
         }
@@ -24023,7 +24759,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         for (int i = 0; i < gearCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
             if (gadgetmesh::Project(gearPlaced[i], t_pose, tangents[0], tangents[1], 0.9f,
                                     &rendered.meshes.item[rendered.meshes.count],
-                                    gameLight, lightCamera)) {
+                                    gameLight, lightCamera, sunUsed)) {
                 ++rendered.meshes.count;
             }
         }
@@ -24739,6 +25475,12 @@ void OnSetPose(SafetyHookContext& ctx) {
             const bool any = vs.viewBackCm != 0.0f || vs.viewUpCm != 0.0f || vs.viewTiltDeg != 0.0f;
             bool changed = false;
             const float w = moveViewEase.Update(bodyHero && moveViewOn && any, viewDt, &changed);
+            const bool showHead = movefollow::MoveViewShowsHead(w);  // in the fade's black
+            if (g_moveViewHead.exchange(showHead, std::memory_order_relaxed) != showHead) {
+                Log("move view: his head %s in the view (%s)",
+                    showHead ? "SHOWN" : "hidden again",
+                    showHead ? "the view backed up over him" : "the view is back on his eyes");
+            }
             if (changed && vs.fade) {
                 xr::NoteViewSnap();  // the quick fade covers the ease (black 40..120 ms)
             }
@@ -24800,12 +25542,14 @@ void OnSetPose(SafetyHookContext& ctx) {
                         g_twoHandShare[1].load(std::memory_order_relaxed) >= 1.0f;
         feature::Table().Body(body, feature::BodyPoint::AfterDash);
         // The torso gadgets let go since the last frame, made at the hand now; the kunai in
-        // flight steered and the kunai in the world taken back (KunaiArc.h).
+        // flight steered and the kunai in the world taken back (KunaiArc.h); the arrows loosed
+        // steered in flight the same way (ArrowAim.h).
         {
             TSV_PERF("hub: thrown gadgets");  // perf/game-thread
             ThrowReleasedGadgets(jinKnown ? jin : 0);
             MakeMultiNock(jinKnown ? jin : 0);  // multi_hold.txt: the extra arrows of a multi-nock
             KunaiTick(jinKnown ? jin : 0);
+            ArrowAimTick(jinKnown ? jin : 0);   // vr_bow.txt's arrow_aim: the arrows steered in flight
         }
         // dismember.txt, blade_wipe.txt, death_probe.txt, ragdoll.txt, enemy_weapons.txt (and
         // its `take`), and the sparks' log line.
@@ -28427,15 +29171,49 @@ void ControlThread() {
         }
         // vr_bow.txt: VR archery (VrBow.h). "<mode 0-3> <aim distance m> <full stick
         // degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3>
-        // <reticle 0-2>", all optional.
+        // <reticle 0-2>", all optional; then the in-flight aim's words (ArrowAim.h): "arrow_aim
+        // on|off", "arrow_aim_cone <deg>", "arrow_aim_fan_cone <deg>", "arrow_aim_target
+        // head|chest", "arrow_aim_range <m>".
         {
             const bool exists = switches::SwitchOn(g_dir, L"vr_bow.txt");
             float numbers[8] = {};
             int count = 0;
+            std::string text;
             if (exists) {
                 switches::Stream file(g_dir, L"vr_bow.txt");
-                while (count < 8 && file >> numbers[count]) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) text.resize(4096);
+                std::istringstream in(text);
+                while (count < 8 && in >> numbers[count]) {
                     ++count;
+                }
+            }
+            {
+                const arrowaim::Config aim = arrowaim::Parse(text.c_str());
+                arrowaim::Config was;
+                {
+                    std::lock_guard lock(g_arrowAimMutex);
+                    was = g_arrowAim;
+                    g_arrowAim = aim;
+                }
+                g_arrowAimOn.store(aim.on, std::memory_order_relaxed);
+                static bool aimSaid = false;
+                if (!aimSaid || aim != was) {
+                    aimSaid = true;
+                    if (aim.on) {
+                        Log("bow: arrow aim ON (vr_bow.txt's words, ArrowAim.h): each arrow loosed takes the enemy it "
+                            "is aimed at, the living one within %.0f m and %.0f deg of its line (%.0f deg around each "
+                            "arrow of a multi-nock fan, each taking its own), the one looked at (within %.0f deg of "
+                            "the view's middle) first, else the nearest; it is steered in flight on the kunai's arc "
+                            "into his %s at its own speed and gravity (the draw's), at most %.2f times its speed, "
+                            "never turning back; let go when he is down or gone, or %.0f deg past the cone; the "
+                            "launch nudge (ArrowAssist.h) is not used",
+                            aim.rangeCm / 100.0f, aim.coneDeg, aim.fanConeDeg, arrowaim::kLookDeg,
+                            arrowaim::TargetName(aim.target), arrowaim::kMostSpeed, arrowaim::kLeaveDeg);
+                    } else {
+                        Log("bow: arrow aim off (vr_bow.txt's arrow_aim off): arrows fly by themselves, with the "
+                            "launch nudge (ArrowAssist.h) unless no_arrow_assist.txt");
+                    }
                 }
             }
             vrbow::Config bow = vrbow::Parse(exists, numbers, count);
