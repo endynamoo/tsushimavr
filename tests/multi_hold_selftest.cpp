@@ -38,7 +38,9 @@ void TestParse() {
                                  d.kunaiFanDeg == 8.0f && d.volley && d.gapMs == 120 &&
                                  d.sourceShare == 2.0f);
     const mh::Config c = mh::Parse(true, "kunai_max 2\narrows_max 3\nfan_deg 6\nkunai_fan_deg 15\n"
-                                         "kunai_volley 0\nkunai_gap_ms 200\nsource_share 1.5\n");
+                                         "kunai_volley 0\nkunai_gap_ms 200\nsource_share 1.5\nkunai_hold_shift 2\n");
+    Check("parse: kunai_hold_shift", c.kunaiShift == 2.0f && d.kunaiShift == mh::kKunaiRing &&
+                                         mh::Parse(true, "kunai_hold_shift 40").kunaiShift == mh::kKunaiRing);
     Check("parse: words", c.kunaiMax == 2 && c.arrowsMax == 3 && c.fanDeg == 6.0f &&
                               c.kunaiFanDeg == 15.0f && !c.volley && c.gapMs == 200 &&
                               c.sourceShare == 1.5f);
@@ -275,8 +277,31 @@ void TestSlots() {
     const float out0 = std::atan2(k[0].z[1], k[0].z[0]) / mh::kDegree - ahead;
     const float out2 = std::atan2(k[2].z[1], k[2].z[0]) / mh::kDegree - ahead;
     Check("kunai: fanned out toward each side", Near(out0, mh::kClawDeg, 0.01f) && Near(out2, -mh::kClawDeg, 0.01f));
-    Check("kunai: handles behind the knuckles", k[1].at[0] < h.knuckle[1][0] - 2.0f);
-    Check("kunai: blades past the knuckles", k[1].at[0] + 4.5f > h.knuckle[1][0]);
+    // Bout 366: held by the rings at the gaps, the handles and blades out past the knuckles. The ring
+    // (about -4 along the game's model, -6.3 along ours) lies at its gap, within 2.5 cm.
+    mh::Pose gap1;
+    mh::SlotAt(h, 1, &gap1);
+    float ring[3];
+    for (int q = 0; q < 3; ++q) ring[q] = k[1].at[q] - k[1].z[q] * 4.0f;
+    const float off[3] = {ring[0] - gap1.at[0], ring[1] - gap1.at[1], ring[2] - gap1.at[2]};
+    Check("kunai: the ring at its gap", mh::Len(off) < 2.5f);
+    Check("kunai: the handle's middle out past the knuckles", k[1].at[0] > h.knuckle[1][0] + 2.0f);
+    Check("kunai: the blade's start out past the knuckles", k[1].at[0] + 4.5f > h.knuckle[1][0] + 6.0f);
+    // The fanned ones too: each ring at its own gap.
+    bool rings = true;
+    for (int q = 0; q < 3; ++q) {
+        mh::Pose g;
+        mh::SlotAt(h, q, &g);
+        float r[3];
+        for (int c = 0; c < 3; ++c) r[c] = k[q].at[c] - k[q].z[c] * mh::kKunaiRing - g.at[c];
+        rings = rings && mh::Len(r) < 1e-3f;
+    }
+    Check("kunai: each ring at its gap (the shift along its own line)", rings);
+    // kunai_hold_shift moves them along their own line.
+    mh::Pose moved;
+    mh::KunaiPose(h, 1, 3, &moved, 0.0f);
+    Check("kunai: shift 0 puts the handle's middle at the gap", mh::Len(moved.at) > 0.0f &&
+                                                                    std::fabs(moved.at[0] - gap1.at[0]) < 1e-4f);
     mh::Pose two[2];
     mh::KunaiPose(h, 0, 2, &two[0]);
     mh::KunaiPose(h, 1, 2, &two[1]);

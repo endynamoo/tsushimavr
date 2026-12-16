@@ -71,6 +71,8 @@ struct Config {
     uint32_t gapMs = 120;         // kunai_gap_ms 40..600: between two, with kunai_volley 0
     float sourceShare = 2.0f;     // source_share 1..4: "at the source" is within this many times
                                   // the take's own reach
+    float kunaiShift = 4.5f;      // kunai_hold_shift -10..15 cm: a held kunai's handle middle out
+                                  // from its finger gap along it (kKunaiRing: its ring at the gap)
 };
 
 inline bool HasWord(const char* text, const char* word) {
@@ -104,13 +106,14 @@ inline Config Parse(bool exists, const char* text) {
         c.gapMs = static_cast<uint32_t>(v);
     }
     if (kunai::WordValue(text, "source_share", &v) && v >= 1.0f && v <= 4.0f) c.sourceShare = v;
+    if (kunai::WordValue(text, "kunai_hold_shift", &v) && v >= -10.0f && v <= 15.0f) c.kunaiShift = v;
     return c;
 }
 
 inline bool operator==(const Config& a, const Config& b) {
     return a.on == b.on && a.kunaiMax == b.kunaiMax && a.arrowsMax == b.arrowsMax &&
            a.fanDeg == b.fanDeg && a.kunaiFanDeg == b.kunaiFanDeg && a.volley == b.volley &&
-           a.gapMs == b.gapMs && a.sourceShare == b.sourceShare;
+           a.gapMs == b.gapMs && a.sourceShare == b.sourceShare && a.kunaiShift == b.kunaiShift;
 }
 inline bool operator!=(const Config& a, const Config& b) { return !(a == b); }
 
@@ -365,7 +368,13 @@ inline bool HandAxes(const Hand& h, float forward[3], float across[3], float bac
 inline constexpr float kGapPalm = 1.5f;    // cm a gap's slot lies toward the palm from the knuckles
 inline constexpr float kThumbBack = 1.2f;  // cm the thumb's slot lies over the index knuckle
 inline constexpr float kThumbOut = 0.5f;   // of the index-middle spacing, out past the index
-inline constexpr float kKunaiBack = 3.0f;  // cm the kunai's handle middle lies behind its gap
+// cm from a held kunai's handle middle (the shape's 0) out along it to where its gap holds it: its
+// ring sits there (the ring at about -4 in the game's model, -6.3 in ours), so the fingers hold the
+// rings and the handles and blades stand out (the owner, bout 366: "the kunai in the hands also need
+// the handles where the blades are so the three circle hilts look held by the fingers"). Before, the
+// handle's middle sat 3 cm behind the gap, its ring hidden in the palm. multi_hold.txt
+// `kunai_hold_shift` tunes it live.
+inline constexpr float kKunaiRing = 4.5f;
 inline constexpr float kClawDeg = 12.0f;   // degrees between two kunai blades fanned out
 
 // A slot's place and turn (model space): `z` along the hand (forward), `x` across it toward the
@@ -396,10 +405,11 @@ inline bool SlotAt(const Hand& h, int slot, Pose* out) {
     return true;
 }
 
-// The i-th of n kunai held as claws: in gap i, its handle (the shape's 0) kKunaiBack behind the
-// knuckles in the fist and its blade (the shape's +Z) out between them, fanned kClawDeg apart
-// across the hand about its back (the middle one straight on).
-inline bool KunaiPose(const Hand& h, int i, int n, Pose* out) {
+// The i-th of n kunai held as claws: in gap i, held by its ring there (its handle middle, the
+// shape's 0, `shift` cm out along it, kKunaiRing by default), its handle and blade (the shape's +Z)
+// out between the knuckles, fanned kClawDeg apart across the hand about its back (the middle one
+// straight on).
+inline bool KunaiPose(const Hand& h, int i, int n, Pose* out, float shift = kKunaiRing) {
     if (i < 0 || i >= 3 || n < 1) return false;
     Pose slot;
     float f[3], a[3], b[3];
@@ -410,7 +420,7 @@ inline bool KunaiPose(const Hand& h, int i, int n, Pose* out) {
     Turn(f, b, h.side == 1 ? rad : -rad, z);
     Turn(a, b, h.side == 1 ? rad : -rad, x);
     for (int k = 0; k < 3; ++k) {
-        out->at[k] = slot.at[k] - f[k] * kKunaiBack;
+        out->at[k] = slot.at[k] + z[k] * shift;
         out->z[k] = z[k];
         out->x[k] = x[k];
     }
