@@ -48,6 +48,11 @@ void OpenPage(const std::string& name, const char* why);
 // Inside a PageFn: why its content is asked (Open, Row, Refresh). Open otherwise.
 Ask CurrentAsk();
 
+// Inside a RowFn that returns true: the pick is confirmed with `text` ("Tracking: Town"), shown in
+// the banners' ink look at the panel's foot for kToastMs (InGameMenuPanel.h ToastArt) and felt as a
+// light second tick in the hand that clicked, just after the click's. Ignored elsewhere.
+void Confirm(const std::string& text);
+
 // Closes the panel (a row's handler that leads elsewhere: the controls guide). Any thread but
 // inside XrUpdate's lock (the row handlers are called outside it).
 void Close(const char* why);

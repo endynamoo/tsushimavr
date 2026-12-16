@@ -230,7 +230,8 @@ inline im::PageContent LoadoutPage(const TableIn& in) {
             label += ": free " + std::to_string(UnlockAt(c)) + " villages";
         }
         if (label.size() > kMostRowChars) label.resize(kMostRowChars);
-        page.rows.push_back({RowId(c), label, open, true, in.worn == c});
+        const bool worn = in.worn == c;
+        page.rows.push_back({RowId(c), label, open, true, worn, worn && open, worn && open ? "Worn" : ""});
     }
     page.rows.push_back({"view:map", "Back to the map", true, false, false});
     return page;
@@ -244,23 +245,34 @@ inline std::string TaleRowId(const quests::Quest& q) {
     return "tale:" + std::to_string(quests::Book::Id(q));
 }
 
+// The tracked tale's row: ticked, drawn chosen (InGameMenuPanel.h: a gold bar, a brush check, a
+// warmer red) with this tag at its right (the owner, 2026-12-16: "I didn't see a real good visual
+// feedback that a Tale was selected").
+inline constexpr const char* kTrackedTag = "Tracked";
+
 inline im::PageContent TalesPage(const TableIn& in) {
     im::PageContent page;
     page.title = "War table: tales";
     const quests::Journal& j = in.journal;
     int open = 0;
-    for (const quests::Quest& q : j.quests) open += quests::Open(q.state);
-    char b[160];
+    const quests::Quest* tracked = nullptr;
+    for (const quests::Quest& q : j.quests) {
+        open += quests::Open(q.state);
+        if (quests::Open(q.state) && j.tracked && quests::Book::Id(q) == j.tracked) tracked = &q;
+    }
+    const std::string more = " +" + std::to_string(j.quests.size() > kTaleRows ? j.quests.size() - kTaleRows : 0) + " more.";
+    const std::string pick = tracked ? " Tracking: " + tracked->place.substr(0, 20) + "." : std::string(" Pick one to track.");
+    char b[192];
     std::snprintf(b, sizeof(b), "War phase %d: %s. %d open.%s", j.phase, quests::PhaseName(j.phase), open,
-                  j.quests.size() > kTaleRows ? (" +" + std::to_string(j.quests.size() - kTaleRows) + " more.").c_str()
-                                              : " Pick one to track.");
+                  j.quests.size() > kTaleRows ? more.c_str() : pick.c_str());
     page.lines.push_back(b);
     if (j.quests.empty()) page.lines.push_back("No tales yet: raids and dug-in camps come here.");
     for (size_t i = 0; i < j.quests.size() && i < kTaleRows; ++i) {
         const quests::Quest& q = j.quests[i];
         const bool open = quests::Open(q.state);
+        const bool picked = open && quests::Book::Id(q) == j.tracked;
         page.rows.push_back({TaleRowId(q), quests::JournalLabel(q, in.you.known, in.you.x, in.you.y, kMostRowChars),
-                             open, true, open && quests::Book::Id(q) == j.tracked});
+                             open, true, picked, picked, picked ? kTrackedTag : ""});
     }
     page.rows.push_back({"zone:mark", "Mark a zone here", true, false, false});
     page.rows.push_back({"view:map", "Back to the map", true, false, false});

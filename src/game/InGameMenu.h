@@ -190,6 +190,11 @@ struct PageRow {
     bool enabled = true;
     bool toggle = false;  // drawn with a box
     bool ticked = false;
+    // The one picked of a list (the war table's tracked tale; the owner, 2026-12-16: "I didn't see a
+    // real good visual feedback that a Tale was selected"): drawn chosen (a filled gold bar at its
+    // left, a brush check in its box, the row a warmer red) with `tag` at its right ("Tracked").
+    bool chosen = false;
+    std::string tag;
 };
 
 // A dot on a page's little map (the war table, WarTable.h): u, v in 0..1 across the map's box
@@ -402,6 +407,7 @@ public:
         hover_[0] = hover_[1] = -1;
         focus_ = FirstLit();
         status_.clear();
+        toast_.clear();
     }
 
     // Opened straight on added page `index` (ingamemenu::OpenPage: the game's Gear tab sent to the
@@ -419,6 +425,19 @@ public:
         if (focus_ >= static_cast<int>(Buttons().size())) focus_ = FirstLit();
     }
     void SetStatus(const std::string& s) { status_ = s; }
+    // A pick confirmed (ingamemenu::Confirm from a row's handler: "Tracking: Town"): shown in the
+    // banners' ink look at the panel's foot until `untilMs`, in place of the status line.
+    void SetToast(const std::string& text, uint64_t untilMs) {
+        toast_ = text;
+        toastUntil_ = untilMs;
+    }
+    // The toast's time over at `nowMs`: taken down. True when that changed the picture.
+    bool ExpireToast(uint64_t nowMs) {
+        if (toast_.empty() || nowMs < toastUntil_) return false;
+        toast_.clear();
+        return true;
+    }
+    const std::string& toast() const { return toast_; }
 
     std::vector<Button> Buttons() const {
         std::vector<Button> out;
@@ -580,6 +599,7 @@ private:
         hover_[0] = hover_[1] = -1;
         focus_ = FirstLit();
         status_.clear();
+        toast_.clear();
     }
 
     void Press(const Button& b, Output* out) {
@@ -630,6 +650,8 @@ private:
     int hover_[2] = {-1, -1};
     int focus_ = -1;
     std::string status_;
+    std::string toast_;
+    uint64_t toastUntil_ = 0;
 };
 
 // --- A page asked for from outside (ingamemenu::OpenPage) ------------------------------------

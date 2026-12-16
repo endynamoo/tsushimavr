@@ -70,7 +70,7 @@ One switch file, `vr_ui.txt` (`src/xr/VrUi.h`). With no file, or with `off`, eve
 - **One panel look.** `debugpanel::style`: the colours and the text scales. `vrmainmenu::kBack`
   and the rest now alias it, with the same values.
 - **Words:** `on|off`, `follow body|head`, `hud_turn`, `hud_settle`, `hud_fight_turn`, `hud_size`,
-  `hud_up`, `banner_distance`, `banner_scale`, `banner_turn`, `style shared|old`
+  `hud_up`, `banner_distance`, `banner_scale`, `banner_turn`, `style ink|shared|old` (ink: section 3d)
   (see `docs/MOD-SETTINGS.md`).
 - **Log lines:** `hud: vr_ui.txt ON: the HUD follows the body ...`; `hud: settings ... fight_turn=70 deg up_max=6 deg`;
   `hud: anchor gliding (N) ... (in a fight: past the fight turn)`; `debug panel: vr_ui.txt ON: the banners body-locked ...`.
@@ -168,6 +168,46 @@ Log lines: `debug panel: the banners' left band: 20.5 deg left, from 20.1 to ...
 banner queued`, `debug panel: the next waiting banner is up`, `debug panel: a prompt took the
 strip`, `debug panel: at 35 deg left, 9.6 deg down (debug_panel.txt's default place, ...)`.
 Self-test: `banner_layout_selftest`.
+
+### 3d. The banners' ink look and the picked tale (`feat/banner-design`, 2026-12-16)
+
+The owner, in the headset: "We need prettier banners. We need a better design for them, but it's
+working", and "I didn't see a real good visual feedback that a Tale was selected". Pictures:
+`docs/banners/` (`python tools/banner_image.py` makes them from the mod's own drawing code).
+
+- **The look (`vr_ui.txt style ink`, the default; `xr/BannerArt.h`).** Every banner of the left band
+  is a dark ink-wash stroke with soft, brushed edges and a frayed right end (no rectangle), a
+  vermilion seal with the kind's kanji (砦 fortress or camp, 襲 raid, 任 tale, 気 Ki, 決 Resolve,
+  技 technique, 品 item, 危 warning, 報 anything else), the title in tracked serif capitals over a
+  thin gold brush rule (vermilion for raids and warnings), the detail under it (up to three rows,
+  wrapped by the letters' real widths). Ki's and Resolve's `[###--]` become gold diamonds with the
+  numbers on the same line. The kind comes from the words (`Classify`) unless the caller names it.
+- **Sizes (angles, any `banner_distance`).** 23 degrees wide at 32 pixels a degree; the title's
+  capitals 1.22 degrees (capitals only, so that is its x-height), a long title shrinks to 1.0; the
+  detail's capitals 0.86 (x-height about 0.61, over the 0.6 comfort line). The strip grows up from
+  the same bottom edge as before, 21.5 degrees left (10 to 33), clear of the HUD's corners and the
+  subtitles at every height (`banner_art_selftest`).
+- **Letters.** From the system's fonts through GDI (`debug/WideGlyphs.cpp`): Palatino Linotype
+  bold (else Georgia, Constantia, ...) for the title, Segoe UI Semibold for the detail, Yu Mincho
+  or Yu Gothic bold for the seal. No font is shipped; with none, the panels' 5x8 font.
+- **Motion.** It slides in 1.4 degrees from the outside and fades in over 250 ms, and fades out
+  (drifting 0.7 degrees out) over its last 220 ms. The strip is drawn once at full strength and
+  sent again at 12 steps of its fade; a readout refreshed with the same words is not drawn again.
+  A readout refreshed every 300 ms of its 600 never reaches its fade-out (no flicker).
+- **Under the in-game menu.** Banners are not shown while the in-game VR menu is up (it covers
+  the left band); one asked from the menu starts its time when the menu closes.
+- **The picked tale (war table, Tales).** The tracked tale's row is drawn chosen: a gold bar at its
+  left, a brush check in its box, a warmer red and a gold edge, and a "TRACKED" tag at its right;
+  the line above says "Tracking: <tale>". A pick is confirmed at the panel's foot in the banners'
+  look for 3 s ("TRACKING / <tale>", `ingamemenu::Confirm`), with a light second haptic tick
+  110 ms after the click's; the pin's order follows at once (`quests: pin: follow ...`), and the
+  left band shows "Tracking: <tale>" when the menu closes. The loadouts page marks the worn class
+  the same way ("WORN").
+
+Log lines: `banner letters: title Palatino Linotype ..., detail Segoe UI Semibold ..., seal ...`,
+`debug panel: vr_ui.txt ON: ... the ink-wash (...) look`, `debug panel: the banner is in the layer:
+(tale, 1 row(s), title 40 px) Tracking: Town`, `vr menu (in game): confirmed: "Tracking: Town"`,
+`quests: journal: fortress Town picked: tracked`, `quests: pin: follow ...`.
 
 ### R11 research: can the game's own glyphs be swapped?
 

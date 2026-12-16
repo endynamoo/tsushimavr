@@ -108,6 +108,7 @@ constexpr int kMostDumps = 4;
 constexpr float kBannerYawDeg = 20.0f;
 constexpr float kBannerPitchDeg = -26.0f;
 constexpr uint64_t kBannerMs = 5000;
+constexpr uint64_t kTrackBannerMs = 3500;  // "Tracking: <tale>" after a pick on the war table
 constexpr uint64_t kSameTextMs = 2000;
 constexpr uint64_t kEveryMs = 10000;
 
@@ -1251,7 +1252,14 @@ bool Track(uint64_t id, std::string* status) {
         SaveLocked();
         Log("%s: journal: %s %s %s", kTag, KindName(q.kind), q.place.c_str(),
             clear ? "no longer picked (the nearest raid is tracked)" : "picked: tracked");
-        if (status) *status = clear ? "Tracking the nearest tale." : "Tracking: " + q.place;
+        const std::string said = clear ? "Tracking the nearest tale." : "Tracking: " + q.place;
+        if (status) *status = said;
+        // The pin follows the pick now (not at the next switch read): its order and its log line
+        // ("pin: follow ..."); the game's waypoint moves when play goes on (the menu pauses it).
+        PinLocked(g_settings);
+        // The same words on the banners' strip in the ink look (xr/BannerArt.h: the tale's seal);
+        // asked from the war table, it waits for the menu to close (xr/DebugPanelLayer.cpp BannerLayer).
+        xr::debugpanellayer::ShowBanner(said, kTrackBannerMs, kBannerYawDeg, kBannerPitchDeg, bannerart::Kind::Tale);
         return true;
     }
     if (status) *status = "That tale is gone.";
