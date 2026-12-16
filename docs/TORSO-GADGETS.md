@@ -539,6 +539,32 @@ CameraProbe.cpp (`ThrowReleasedGadgets`, `KunaiTick`).
 - **Log**: `kunai: thrown ... released YES/NO ... target ... arc ...`, `kunai: let go WITHOUT a
   throw ... DROPPED`, `kunai: flight ... ended ... HIT/MISSED`, `kunai: recovered one ...`.
 
+### 13b. Arrows on the kunai's arc (2026-12-16)
+
+The owner, in the headset: "Arrows should get the same kunai treatment so it has that same auto aim
+magic." Pure logic in `src/game/ArrowAim.h` (tests/arrow_aim_selftest.cpp); the arc and steer are
+KunaiArc.h's own (`MakeArc`, `Steer`), now carrying each projectile's gravity and most speed. The
+game side is CameraProbe.cpp: `OnArrowLaunch` and `MakeMultiNock` queue each arrow Jin looses,
+`ArrowAimTick` (after `KunaiTick`) aims and steers it.
+
+- **Target**, on the arrow's first update on its line: of the living hostiles within
+  `arrow_aim_range` (40 m) whose head (or chest) lies within `arrow_aim_cone` (8 deg) of its line,
+  the one the player looks at (within 10 deg of the view's middle), else the nearest. Each arrow of
+  a multi-nock fan looks within `arrow_aim_fan_cone` (12 deg) of its own line and takes an enemy no
+  earlier arrow of the fan took (all taken: it shares the nearest). Point blank (under 1.5 m) and
+  out of reach of its speed: not taken.
+- **Arc**: from where the arrow is, along its line, into his head joint (`arrow_aim_target head`)
+  or his chest's middle (`chest`), followed each update. Its speed and gravity are the arrow's own
+  (the draw sets its speed): it bows over the line by its own drop, a weaker draw lobs higher, and
+  the steer never drives it past 1.25 times its speed or turns it back.
+- **Let go** (it flies on by itself) when he is down or gone, more than 12 deg past the cone, or it
+  passed him. The launch nudge (ArrowAssist.h) is not used while the aim is on.
+- **Words** in `vr_bow.txt`, after its numbers: `arrow_aim on|off`, `arrow_aim_cone <deg>`,
+  `arrow_aim_fan_cone <deg>`, `arrow_aim_target head|chest`, `arrow_aim_range <m>`.
+- **Log**: `bow: arrow aim ON ...` (the settings), `bow: arrow aim: ARROW ... TAKES ...` or `... NO
+  target ...`, `... let go after ...`, `... ended after ... HIT/MISSED ...` (judged from the game's
+  hit place), and every 10 s while arrows flew, `bow: arrow aim: the last 10 s: ...`.
+
 ## The map scroll (`map_scroll.txt`, 2026-12-09)
 
 The owner: "When we grab that scroll, the map opens up." Off with no file (the launcher's

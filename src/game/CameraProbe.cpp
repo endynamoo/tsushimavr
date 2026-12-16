@@ -72,6 +72,7 @@
 #include "game/RideFoliage.h"
 #include "debug/DebugTools.h"
 #include "game/ArrowAssist.h"
+#include "game/ArrowAim.h"
 #include "game/AutoCalibrate.h"
 #include "game/AutoCalibration.h"
 #include "game/ArrowHand.h"
@@ -19259,9 +19260,51 @@ struct MultiNock {
     float start[3] = {};     // where it left (cm, the world)
     float velocity[3] = {};  // the aim's (cm/s), before the game's own was turned into the fan
     float damage = -1.0f;    // the game's own arrow's hit, -1 not read
+    uint32_t volley = 0;     // its arrows' volley for the in-flight aim (ArrowAim.h), 0 none
+    float tension = -1.0f;   // the draw's at the loose
 };
 std::mutex g_multiNockMutex;
 MultiNock g_multiNock;
+
+// The arrows' in-flight aim (ArrowAim.h, vr_bow.txt's words, the owner 2026-12-16): its settings (the
+// settings loop), and each arrow Jin looses, queued at its launch (OnArrowLaunch, MakeMultiNock:
+// QueueArrowFlight) for ArrowAimTick, which takes it on its own thread (the camera update) and
+// steers it there. Under g_arrowAimMutex.
+std::mutex g_arrowAimMutex;
+arrowaim::Config g_arrowAim;
+std::atomic<bool> g_arrowAimOn{true};
+std::atomic<uint32_t> g_arrowVolley{0};
+struct ArrowQueued {
+    uintptr_t object = 0;
+    uint32_t volley = 0;
+    int index = 0;           // in its multi-nock fan
+    int count = 1;           // arrows loosed together (1: a single shot)
+    bool center = true;      // the game's own arrow (else one the mod made beside it)
+    float tension = -1.0f;   // the draw's at the loose, -1 not known
+    uint64_t tick = 0;       // its launch, ms
+};
+constexpr int kMostArrowQueue = 8;
+ArrowQueued g_arrowQueue[kMostArrowQueue];
+int g_arrowQueueCount = 0;
+
+// An arrow loosed by Jin, for the in-flight aim (ArrowAim.h). Any thread.
+void QueueArrowFlight(uintptr_t object, uint32_t volley, int index, int count, bool center, float tension) {
+    if (!object || !g_arrowAimOn.load(std::memory_order_relaxed)) return;
+    std::lock_guard lock(g_arrowAimMutex);
+    if (g_arrowQueueCount >= kMostArrowQueue) {
+        std::memmove(g_arrowQueue, g_arrowQueue + 1, sizeof(g_arrowQueue) - sizeof(g_arrowQueue[0]));
+        --g_arrowQueueCount;
+    }
+    ArrowQueued& q = g_arrowQueue[g_arrowQueueCount++];
+    q = ArrowQueued{};
+    q.object = object;
+    q.volley = volley;
+    q.index = index;
+    q.count = count < 1 ? 1 : count;
+    q.center = center;
+    q.tension = tension;
+    q.tick = GetTickCount64();
+}
 std::atomic<float> g_kunaiSourceCm[2] = {-1.0f, -1.0f};  // cm from each grip to the forearm's kunai
 std::atomic<uint64_t> g_kunaiSourceTick{0};
 
@@ -20156,6 +20199,351 @@ void KunaiTick(uintptr_t jin) {
     }
 }
 
+// --- The arrows' in-flight aim (ArrowAim.h; the owner 2026-12-16: "the same kunai treatment") -------
+bool ArrowWatchWaiting(uintptr_t arrow);  // FollowArrow has not put the game's own on its line yet
+
+// `who`'s aim point now (ArrowAim.h AimPoint): false when he is no longer a person. `feet` his feet,
+// `down` whether he is down or dead, `bone` whether his bones gave it. The game's thread.
+bool ArrowAimPoint(uintptr_t who, uintptr_t jin, arrowaim::Target target, float out[3], float feet[3], bool* down,
+                   bool* bone) {
+    if (!debugtools::PersonNow(who, feet, down)) return false;
+    int16_t roles[ragdoll::kRoles];
+    uint32_t joints = 0;
+    float head[16], neck[16], chest[16];
+    const float* h = nullptr;
+    const float* n = nullptr;
+    const float* c = nullptr;
+    if (ragdoll::RoleJoints(who, jin, roles, &joints)) {
+        auto read = [&](int role, float m[16]) -> const float* {
+            return roles[role] >= 0 && static_cast<uint32_t>(roles[role]) < joints && StuckJoint(who, roles[role], m)
+                       ? m + 12
+                       : nullptr;
+        };
+        if (target == arrowaim::Target::Head) {
+            h = read(ragdoll::kHead, head);
+        } else {
+            c = read(ragdoll::kChest, chest);
+            n = c ? read(ragdoll::kNeck, neck) : nullptr;
+        }
+    }
+    *bone = arrowaim::AimPoint(target, h, n, c, feet, out);
+    return true;
+}
+
+// Each camera update (the game's thread, after KunaiTick): the arrows Jin loosed since the last one
+// taken from the queue; each, once on its line (the game's own after FollowArrow's first image),
+// given its target (in its cone the one looked at, else the nearest; a multi-nock's arrows each their
+// own) and the kunai's arc into him, then steered along it each update until it ends. A line at each
+// arrow's aim, let-go and end; every 10 s while arrows flew, the tally.
+void ArrowAimTick(uintptr_t jin) {
+    struct Flight {
+        bool used = false;
+        bool armed = false;     // its target and arc made
+        bool steering = false;  // steered now (false once let go)
+        bool refusedSaid = false;
+        ArrowQueued q;
+        uintptr_t vtable = 0;
+        uintptr_t who = 0;
+        kunai::Arc arc;
+        int64_t qpc = 0;        // the arc's start
+        float cone = 8.0f;
+        float closest = 1.0e9f; // cm, the nearest its sweep came to his aim point
+        float last[3] = {};
+        bool lastKnown = false;
+        int steered = 0, refused = 0;
+        arrowaim::Quit quit = arrowaim::Quit::None;
+        float quitT = 0.0f;
+    };
+    static Flight flights[kMostArrowQueue];
+    static arrowaim::Tally tally;
+    static uint64_t tallySaid = 0;
+    static uint32_t volleySeen = 0;
+    static uintptr_t volleyTaken[multihold::kMostArrows] = {};
+    static int volleyTakenCount = 0;
+    static int64_t lastQpc = 0;
+
+    float feet[3] = {};
+    if (!jin || !ReadFloats(jin + kPawnPosition, feet, 3)) {
+        return;  // the queue waits (its oldest go when full)
+    }
+    arrowaim::Config ac;
+    ArrowQueued queued[kMostArrowQueue];
+    int queuedCount = 0;
+    {
+        std::lock_guard lock(g_arrowAimMutex);
+        ac = g_arrowAim;
+        queuedCount = g_arrowQueueCount;
+        std::copy(g_arrowQueue, g_arrowQueue + queuedCount, queued);
+        g_arrowQueueCount = 0;
+    }
+    const uint64_t now = GetTickCount64();
+    for (int i = 0; i < queuedCount; ++i) {
+        int slot = -1;
+        for (int k = 0; k < kMostArrowQueue && slot < 0; ++k) {
+            if (!flights[k].used) slot = k;
+        }
+        if (slot < 0) {  // full: the oldest goes
+            slot = 0;
+            for (int k = 1; k < kMostArrowQueue; ++k) {
+                if (flights[k].q.tick < flights[slot].q.tick) slot = k;
+            }
+        }
+        flights[slot] = Flight{};
+        flights[slot].used = true;
+        flights[slot].q = queued[i];
+        ++tally.loosed;
+    }
+    LARGE_INTEGER qpc{}, frequency{};
+    QueryPerformanceCounter(&qpc);
+    QueryPerformanceFrequency(&frequency);
+    float dt = lastQpc ? static_cast<float>(smokeatpoint::MsBetween(lastQpc, qpc.QuadPart, frequency.QuadPart) / 1000.0)
+                       : 1.0f / 90.0f;
+    if (!(dt > 1.0e-4f) || dt > 0.1f) dt = 1.0f / 90.0f;
+    lastQpc = qpc.QuadPart;
+
+    // 1. Each new arrow on its line: its target and arc. The game's own first, then the ones made beside it.
+    arrowaim::Look look;
+    bool lookKnown = false;
+    {
+        std::lock_guard lock(g_handMutex);
+        if (g_handFrame.tick != 0 && now - g_handFrame.tick <= 500) {
+            for (int k = 0; k < 3; ++k) {
+                look.eye[k] = g_handFrame.root[k] + g_handFrame.viewFromRoot[k];
+                look.dir[k] = g_handFrame.viewForward[k];
+            }
+            lookKnown = true;
+        }
+    }
+    debugtools::NearFoe foesNear[32];
+    float points[32][3];
+    int foes = -1;  // read once, when an arrow needs them
+    for (int pass = 0; pass < 2; ++pass) {
+        for (Flight& f : flights) {
+            if (!f.used || f.armed || f.q.center != (pass == 0)) continue;
+            const uint64_t waited = now - f.q.tick;
+            if (f.q.center && waited < 150 && ArrowWatchWaiting(f.q.object)) {
+                continue;  // FollowArrow puts it on its line on this image
+            }
+            if (!f.q.center && waited < 150) {
+                bool ownWaits = false;
+                for (const Flight& g : flights) {
+                    ownWaits = ownWaits || (g.used && !g.armed && g.q.center && g.q.volley == f.q.volley);
+                }
+                if (ownWaits) continue;  // its volley's own arrow picks first
+            }
+            char kind[96];
+            if (f.q.count > 1) {
+                std::snprintf(kind, sizeof(kind), "multi-nock arrow %d of %d, %s", f.q.index + 1, f.q.count,
+                              f.q.center ? "the game's own" : "made beside it");
+            } else {
+                std::snprintf(kind, sizeof(kind), "a single shot");
+            }
+            uintptr_t vtable = 0;
+            int32_t slot = -1;
+            float at[3] = {}, v[3] = {}, g[3] = {0.0f, 0.0f, -kunai::kGravityCm};
+            const uintptr_t object = f.q.object;
+            const bool alive = ReadPointer(object, &vtable) && ReadBytes(object + smokeatpoint::kListSlotAt, &slot, 4) &&
+                               slot != -1 && ReadFloats(object + smokeatpoint::kPlaceAt, at, 3) &&
+                               ReadFloats(object + kAmmoVelocity, v, 3) && std::isfinite(at[0] + at[1] + at[2]) &&
+                               std::isfinite(v[0] + v[1] + v[2]);
+            ReadFloats(object + kAmmoGravity, g, 3);
+            const float speed = kunai::Len(v);
+            const float gravity = std::isfinite(g[2]) ? (g[2] < 0.0f ? -g[2] : 0.0f) : kunai::kGravityCm;
+            const char* className = AmmoClassName(vtable);
+            if (!alive || !(speed > 500.0f)) {
+                ++tally.none;
+                Log("bow: arrow aim: ARROW %llX (%s) NOT aimed: %s", static_cast<unsigned long long>(object), kind,
+                    !alive ? "gone from the game's update list before its first update (it hit something at once)"
+                           : "it flies under 5 m/s");
+                f = Flight{};
+                continue;
+            }
+            f.cone = arrowaim::ConeFor(ac, f.q.count);
+            if (foes < 0) {
+                debugtools::FoeCount census;
+                foes = debugtools::AllFoesNear(foesNear, 32, ac.rangeCm + 300.0f, &census);
+                const float height = ac.target == arrowaim::Target::Head ? arrowaim::kHeadCm : arrowaim::kChestCm;
+                for (int i = 0; i < foes; ++i) {
+                    points[i][0] = feet[0] + foesNear[i].dx;
+                    points[i][1] = feet[1] + foesNear[i].dy;
+                    points[i][2] = feet[2] + foesNear[i].dz + height;
+                }
+            }
+            // A multi-nock's arrows each take their own where there are enough (as the kunai's volley).
+            if (f.q.volley != volleySeen) {
+                volleySeen = f.q.volley;
+                volleyTakenCount = 0;
+            }
+            bool taken[32] = {};
+            for (int i = 0; i < foes; ++i) {
+                for (int t = 0; t < volleyTakenCount; ++t) taken[i] = taken[i] || foesNear[i].who == volleyTaken[t];
+            }
+            const arrowaim::Choice choice =
+                arrowaim::PickTarget(at, v, points, foes, ac.rangeCm, f.cone, lookKnown ? &look : nullptr,
+                                     f.q.count > 1 ? taken : nullptr, speed, gravity);
+            float aim[3] = {}, hisFeet[3] = {};
+            bool down = false, bone = false;
+            const uintptr_t who = choice.pick.index >= 0 ? foesNear[choice.pick.index].who : 0;
+            const bool known = who && ArrowAimPoint(who, jin, ac.target, aim, hisFeet, &down, &bone);
+            if (who && !known) std::memcpy(aim, points[choice.pick.index], sizeof(aim));
+            kunai::Arc arc;
+            const bool arcMade = who && arrowaim::MakeArc(at, v, aim, speed, gravity, &arc);
+            if (!arcMade) {
+                ++tally.none;
+                Log("bow: arrow aim: ARROW %llX (%s): NO target in the %.0f deg cone (%d hostile within %.0f m, %d in "
+                    "range, %d in the cone, %d of them point blank, %d beyond the reach of its %.0f cm/s)%s: its own "
+                    "flight",
+                    static_cast<unsigned long long>(object), kind, f.cone, foes, (ac.rangeCm + 300.0f) / 100.0f,
+                    choice.pick.inRange, choice.pick.inCone, choice.tooNear, choice.beyondReach, speed,
+                    who ? " (his arc NOT made)" : "");
+                f = Flight{};
+                continue;
+            }
+            if (f.q.count > 1 && volleyTakenCount < multihold::kMostArrows) {
+                volleyTaken[volleyTakenCount++] = who;
+            }
+            f.armed = true;
+            f.steering = true;
+            f.vtable = vtable;
+            f.who = who;
+            f.arc = arc;
+            f.qpc = qpc.QuadPart;
+            std::memcpy(f.last, at, sizeof(f.last));
+            f.lastKnown = true;
+            f.closest = kunai::Dist(at, aim);
+            ++tally.aimed;
+            char why[96];
+            if (choice.looked) {
+                std::snprintf(why, sizeof(why), "the one looked at, %.1f deg off the gaze", choice.lookDeg);
+            } else {
+                std::snprintf(why, sizeof(why), "%s", choice.shared ? "the nearest; all in its cone were taken by "
+                                                                      "its volley, so shared"
+                                                                    : "the nearest");
+            }
+            float end[3];
+            kunai::EndOf(arc, aim, end);
+            Log("bow: arrow aim: ARROW %llX (%s, %s) TAKES %llX at %.1f m, %.1f deg off its line (the %.0f deg cone; "
+                "%s), at his %s (%s); %d hostile within %.0f m, %d in range, %d in the cone; its own %.0f cm/s and "
+                "gravity %.0f (draw %.2f): the arc bows %.0f cm over %.2f s",
+                static_cast<unsigned long long>(object), kind, className ? className : "not a known ammo class",
+                static_cast<unsigned long long>(who), choice.pick.cm / 100.0f, choice.pick.offDeg, f.cone, why,
+                arrowaim::TargetName(ac.target),
+                bone ? "his joint" : (known ? "a height over his feet, his bones not read" : "a height over his feet"),
+                foes, (ac.rangeCm + 300.0f) / 100.0f, choice.pick.inRange, choice.pick.inCone, speed, gravity,
+                f.q.tension, kunai::Bow(arc, end), arc.seconds);
+        }
+    }
+
+    // 2. The arrows aimed: steered along their arcs, let go, ended.
+    for (Flight& f : flights) {
+        if (!f.used || !f.armed) continue;
+        const float t = static_cast<float>(smokeatpoint::MsBetween(f.qpc, qpc.QuadPart, frequency.QuadPart) / 1000.0);
+        uintptr_t vtable = 0;
+        int32_t slot = -1;
+        float at[3] = {}, v[3] = {};
+        const bool alive = ReadPointer(f.q.object, &vtable) && vtable == f.vtable &&
+                           ReadBytes(f.q.object + smokeatpoint::kListSlotAt, &slot, 4) && slot != -1 &&
+                           ReadFloats(f.q.object + smokeatpoint::kPlaceAt, at, 3) &&
+                           std::isfinite(at[0] + at[1] + at[2]);
+        float aim[3] = {}, hisFeet[3] = {};
+        bool down = false, bone = false;
+        const bool known = ArrowAimPoint(f.who, jin, ac.target, aim, hisFeet, &down, &bone);
+        if (alive) {
+            if (known) {
+                const float d = f.lastKnown ? arrowaim::SweptDistance(f.last, at, aim) : kunai::Dist(at, aim);
+                if (d < f.closest) f.closest = d;
+            }
+            std::memcpy(f.last, at, sizeof(f.last));
+            f.lastKnown = true;
+            ReadFloats(f.q.object + kAmmoVelocity, v, 3);
+        }
+        const char* end = nullptr;
+        if (!alive) {
+            end = "it left the game's update list (it hit something)";
+        } else if (t > kunai::kFlightMostS) {
+            end = "followed for its most time";
+        } else if (t > 0.1f && kunai::Len(v) < 50.0f) {
+            end = "it stopped (stuck)";
+        } else if (f.steering) {
+            arrowaim::State s;
+            s.known = known;
+            s.down = down;
+            s.d = known ? kunai::Dist(at, aim) : -1.0f;
+            s.closest = f.closest;
+            float cm = 0.0f, c = 1.0f;
+            if (known && kunai::Toward(f.arc.p0, f.arc.dir, aim, &cm, &c)) s.offDeg = kunai::DegreesOf(c);
+            const arrowaim::Quit quit = arrowaim::GiveUp(s, f.cone);
+            if (quit != arrowaim::Quit::None) {
+                f.steering = false;
+                f.quit = quit;
+                f.quitT = t;
+                ++tally.gaveUp;
+                Log("bow: arrow aim: ARROW %llX let go after %.2f s (%s; %.1f deg off its first line, the most %.0f): "
+                    "it flies on by itself",
+                    static_cast<unsigned long long>(f.q.object), t, arrowaim::QuitName(quit), s.offDeg,
+                    f.cone + arrowaim::kLeaveDeg);
+            } else {
+                float want[3];
+                kunai::Steer(f.arc, aim, t, dt, at, want);
+                if (SetAmmoVelocity(f.q.object, f.vtable, want)) {
+                    ++f.steered;
+                } else {
+                    ++f.refused;
+                    ++tally.refused;
+                    if (!f.refusedSaid) {
+                        f.refusedSaid = true;
+                        Log("bow: arrow aim: ARROW %llX: the game REFUSED its velocity (%s: its setter, vtable "
+                            "+0x178, is not the ammo's): not steered this update",
+                            static_cast<unsigned long long>(f.q.object),
+                            AmmoClassName(f.vtable) ? AmmoClassName(f.vtable) : "not a known ammo class");
+                    }
+                }
+            }
+        }
+        if (!end) continue;
+        // Where it ended: the game's hit place once its hit ran (on him, or not), else its sweep's nearest.
+        float impact[3] = {}, over = 0.0f;
+        const bool impactRead = !alive && ReadFloats(f.q.object + kAmmoHitAt, impact, 3) &&
+                                std::isfinite(impact[0] + impact[1] + impact[2]) &&
+                                kunai::Dist(impact, f.last) <= 300.0f;
+        bool hit = false;
+        char result[160];
+        if (impactRead && known) {
+            hit = arrowaim::OnHim(impact, hisFeet, &over);
+            std::snprintf(result, sizeof(result), "the game's hit %.0f cm from his upright line, %.0f cm over his feet",
+                          kunai::Flat(impact, hisFeet), over);
+        } else {
+            hit = f.closest <= arrowaim::kHitCm;
+            std::snprintf(result, sizeof(result), "no hit place read: its sweep %s", hit ? "reached him" : "did not");
+        }
+        ++(hit ? tally.hit : tally.missed);
+        char quitText[120] = "";
+        if (f.quit != arrowaim::Quit::None) {
+            std::snprintf(quitText, sizeof(quitText), "; let go after %.2f s (%s)", f.quitT, arrowaim::QuitName(f.quit));
+        }
+        Log("bow: arrow aim: ARROW %llX ended after %.2f s (%s): it %s its target %llX (%s); steered %d updates (%d "
+            "refused)%s; its sweep came %.0f cm from his %s at the nearest",
+            static_cast<unsigned long long>(f.q.object), t, end, hit ? "HIT" : "MISSED",
+            static_cast<unsigned long long>(f.who), result, f.steered, f.refused, quitText, f.closest,
+            arrowaim::TargetName(ac.target));
+        f = Flight{};
+    }
+
+    // 3. Every 10 s while arrows flew: the tally.
+    if (now - tallySaid >= 10000) {
+        tallySaid = now;
+        if (tally.Any()) {
+            Log("bow: arrow aim: the last 10 s: %d arrows loosed, %d aimed in flight, %d with no target, %d HIT, %d "
+                "missed, %d let go on the way, %d updates refused (arrow_aim %s, the cone %.0f deg, %.0f for a "
+                "multi-nock, at the %s, %.0f m)",
+                tally.loosed, tally.aimed, tally.none, tally.hit, tally.missed, tally.gaveUp, tally.refused,
+                ac.on ? "on" : "off", ac.coneDeg, ac.fanConeDeg, arrowaim::TargetName(ac.target),
+                ac.rangeCm / 100.0f);
+            tally = arrowaim::Tally{};
+        }
+    }
+}
+
 // The camera update (the game's thread): each gadget let go since the last one, made at the
 // hand and launched along it, its count spent; one the game made nothing for goes back to the
 // input thread, which throws it the old way.
@@ -20464,6 +20852,8 @@ void MakeMultiNock(uintptr_t jin) {
             continue;
         }
         ++made;
+        // The in-flight aim (ArrowAim.h): each arrow of the fan takes its own target.
+        QueueArrowFlight(t.object, m.volley, i, m.count, false, m.tension);
         if (infinite || kind < 0) {
             continue;
         }
@@ -23144,6 +23534,13 @@ struct ArrowWatch {
 std::mutex g_arrowWatchMutex;
 ArrowWatch g_arrowWatch;
 
+// The in-flight aim (ArrowAimTick) waits for FollowArrow's first image of the game's own arrow,
+// which may move it onto the arrow's line.
+bool ArrowWatchWaiting(uintptr_t arrow) {
+    std::lock_guard lock(g_arrowWatchMutex);
+    return g_arrowWatch.arrow == arrow && g_arrowWatch.step == 0;
+}
+
 // The game's HUD maps (its "UI maps"): an array of 0x58 pointers, one for each map in the
 // list that +0x832530 names (from "OverlayTitleE3" at .data +0x17BB800). 16 is "Reticle"
 // and 17 "ReticleBow". A map is shown by +0x6F7D80 (and two others), which set its byte
@@ -23610,8 +24007,12 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
     float game[4]{}, mine[3]{}, at[3]{}, point[3]{};
     int32_t target = 0, kind = -2;
     ReadFloats(arrow + 0x640, at, 3);  // where it was launched from
-    // A little help toward the enemy nearest its line (ArrowAssist.h, no_arrow_assist.txt).
-    if (g_arrowAssist.load(std::memory_order_relaxed)) {
+    // A little help toward the enemy nearest its line (ArrowAssist.h, no_arrow_assist.txt); not
+    // while the in-flight aim is on (ArrowAim.h): the arrow leaves along the bow and bends in flight.
+    const bool aimInFlight = g_arrowAimOn.load(std::memory_order_relaxed);
+    const uint32_t volley = g_arrowVolley.fetch_add(1, std::memory_order_relaxed) + 1;
+    int nockCount = 1, nockIndex = 0;
+    if (g_arrowAssist.load(std::memory_order_relaxed) && !aimInFlight) {
         static float places[32][3];
         const float* start = shot.moveStart ? shot.rest : at;
         const int count = debugtools::EnemyPlaces(places, 32);
@@ -23655,6 +24056,10 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
             m.launched = nockNow;
             m.asked = 0;
             m.ready = true;
+            m.volley = volley;
+            m.tension = shot.tension;
+            nockCount = m.count;
+            nockIndex = multihold::CenterIndex(m.count);
         } else if (m.asked != 0 && nockNow - m.asked > 1500) {
             Log("bow: multi-nock: %d arrows were loosed but the game's launch came %llu ms later (1500 at "
                 "most): the extra arrows are not made, none spent",
@@ -23726,12 +24131,19 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
         shot.knuckleValid ? vrbow::AngleBetween(shot.controllers, shot.knuckles) / vrbow::kDegree
                           : -1.0f,
         shot.knuckleValid ? vrbow::FromLine(at, shot.rest, shot.knuckles, nullptr) : -1.0f);
-    std::lock_guard watch(g_arrowWatchMutex);
-    g_arrowWatch = ArrowWatch();
-    g_arrowWatch.arrow = arrow;
-    ReadPointer(arrow, &g_arrowWatch.vtable);
-    g_arrowWatch.tick = now;
-    g_arrowWatch.shot = shot;
+    {
+        std::lock_guard watch(g_arrowWatchMutex);
+        g_arrowWatch = ArrowWatch();
+        g_arrowWatch.arrow = arrow;
+        ReadPointer(arrow, &g_arrowWatch.vtable);
+        g_arrowWatch.tick = now;
+        g_arrowWatch.shot = shot;
+    }
+    // The in-flight aim (ArrowAim.h): an arrow the game no longer steers, taken by ArrowAimTick once
+    // FollowArrow has put it on its line.
+    if (aimInFlight && freed) {
+        QueueArrowFlight(arrow, volley, nockIndex, nockCount, true, shot.tension);
+    }
 }
 
 // infinite_arrows.txt (InfiniteArrows.h): the inventory's two count setters, +0x52C970
@@ -25039,12 +25451,14 @@ void OnSetPose(SafetyHookContext& ctx) {
                         g_twoHandShare[1].load(std::memory_order_relaxed) >= 1.0f;
         feature::Table().Body(body, feature::BodyPoint::AfterDash);
         // The torso gadgets let go since the last frame, made at the hand now; the kunai in
-        // flight steered and the kunai in the world taken back (KunaiArc.h).
+        // flight steered and the kunai in the world taken back (KunaiArc.h); the arrows loosed
+        // steered in flight the same way (ArrowAim.h).
         {
             TSV_PERF("hub: thrown gadgets");  // perf/game-thread
             ThrowReleasedGadgets(jinKnown ? jin : 0);
             MakeMultiNock(jinKnown ? jin : 0);  // multi_hold.txt: the extra arrows of a multi-nock
             KunaiTick(jinKnown ? jin : 0);
+            ArrowAimTick(jinKnown ? jin : 0);   // vr_bow.txt's arrow_aim: the arrows steered in flight
         }
         // dismember.txt, blade_wipe.txt, death_probe.txt, ragdoll.txt, enemy_weapons.txt (and
         // its `take`), and the sparks' log line.
@@ -28666,15 +29080,49 @@ void ControlThread() {
         }
         // vr_bow.txt: VR archery (VrBow.h). "<mode 0-3> <aim distance m> <full stick
         // degrees> <invert pitch 0/1> <bow in hand 0/1> <grips 1 / triggers 0> <line 0-3>
-        // <reticle 0-2>", all optional.
+        // <reticle 0-2>", all optional; then the in-flight aim's words (ArrowAim.h): "arrow_aim
+        // on|off", "arrow_aim_cone <deg>", "arrow_aim_fan_cone <deg>", "arrow_aim_target
+        // head|chest", "arrow_aim_range <m>".
         {
             const bool exists = switches::SwitchOn(g_dir, L"vr_bow.txt");
             float numbers[8] = {};
             int count = 0;
+            std::string text;
             if (exists) {
                 switches::Stream file(g_dir, L"vr_bow.txt");
-                while (count < 8 && file >> numbers[count]) {
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) text.resize(4096);
+                std::istringstream in(text);
+                while (count < 8 && in >> numbers[count]) {
                     ++count;
+                }
+            }
+            {
+                const arrowaim::Config aim = arrowaim::Parse(text.c_str());
+                arrowaim::Config was;
+                {
+                    std::lock_guard lock(g_arrowAimMutex);
+                    was = g_arrowAim;
+                    g_arrowAim = aim;
+                }
+                g_arrowAimOn.store(aim.on, std::memory_order_relaxed);
+                static bool aimSaid = false;
+                if (!aimSaid || aim != was) {
+                    aimSaid = true;
+                    if (aim.on) {
+                        Log("bow: arrow aim ON (vr_bow.txt's words, ArrowAim.h): each arrow loosed takes the enemy it "
+                            "is aimed at, the living one within %.0f m and %.0f deg of its line (%.0f deg around each "
+                            "arrow of a multi-nock fan, each taking its own), the one looked at (within %.0f deg of "
+                            "the view's middle) first, else the nearest; it is steered in flight on the kunai's arc "
+                            "into his %s at its own speed and gravity (the draw's), at most %.2f times its speed, "
+                            "never turning back; let go when he is down or gone, or %.0f deg past the cone; the "
+                            "launch nudge (ArrowAssist.h) is not used",
+                            aim.rangeCm / 100.0f, aim.coneDeg, aim.fanConeDeg, arrowaim::kLookDeg,
+                            arrowaim::TargetName(aim.target), arrowaim::kMostSpeed, arrowaim::kLeaveDeg);
+                    } else {
+                        Log("bow: arrow aim off (vr_bow.txt's arrow_aim off): arrows fly by themselves, with the "
+                            "launch nudge (ArrowAssist.h) unless no_arrow_assist.txt");
+                    }
                 }
             }
             vrbow::Config bow = vrbow::Parse(exists, numbers, count);
