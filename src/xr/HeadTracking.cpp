@@ -10362,6 +10362,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                     before.ptr += static_cast<UINT64>(capture::kSlots + eyeFrame.slot) * g_srvSize;
                     // Native stereo: the UI was drawn once, from the middle; it is moved to this
                     // eye as if 2 m away (NativeStereo.h kUiCm), not left at infinity.
+                    D3D12_VIEWPORT uiViewport = viewport;  // RecordEyes draws its moved rectangles in it
                     if (reproject) {
                         D3D12_VIEWPORT moved = viewport;
                         moved.TopLeftX += nativestereo::FixedDepthShiftPx(
@@ -10369,6 +10370,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                             g_reprojectSettings.ipdScale, eyeFrame.view.tanH,
                             static_cast<float>(g_swapchainWidth));
                         g_list->RSSetViewports(1, &moved);
+                        uiViewport = moved;
                     }
                     // Over a made frame: the UI pass's pixels moved by the camera's turn to the
                     // made frame (fix/fg-pingpong-all; they are the newer image's).
@@ -10380,10 +10382,11 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                         moved.TopLeftX += dx;
                         moved.TopLeftY += dy;
                         g_list->RSSetViewports(1, &moved);
+                        uiViewport = moved;
                         ++g_fgOverlaySeen.prompts;
                     }
                     hudlayer::RecordEyes(g_list, g_srvHeap, after, before, uiShare,
-                                         worldui::EyesMode(hudlayer::Wanted()));
+                                         worldui::EyesMode(hudlayer::Wanted()), uiViewport);
                     if (reproject || madeShift.ok) {
                         g_list->RSSetViewports(1, &viewport);
                     }

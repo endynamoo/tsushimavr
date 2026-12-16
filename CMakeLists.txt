@@ -3878,6 +3878,11 @@ tsv_selftest(hud_single_selftest)
 # shaders/hud.hlsl's numbers against the header's.
 #   build\bin\hud_health_selftest.exe
 tsv_selftest(hud_health_selftest SOURCE_DIR)
+# game_hud.txt top_band_down and top_right_in (src/xr/HudMoves.h): the area's name and the pick-ups drawn
+# lower and further in by the eyes: the rectangles, the moves, the words, the moved draws' viewports, the
+# UI's map over a rectangle, and shaders/hud.hlsl and xr/HudLayer.cpp's constants.
+#   build\bin\hud_moves_selftest.exe
+tsv_selftest(hud_moves_selftest SOURCE_DIR)
 # hud_hide.txt and hud_style.txt (src/game/HudHide.h, src/game/HudStyle.h): the words, the defaults, the
 # limits on the mod's held RT and RB (the wheels' root), the screens' openings, the getters' answers.
 #   build\bin\hud_hide_selftest.exe

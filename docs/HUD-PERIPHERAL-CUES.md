@@ -568,3 +568,50 @@ Earlier research this builds on: `build/housekeeping/captures/UI-DISABLE-RESEARC
   no hook. The native reads of the arrow byte (+0x693698, +0x6A509F) are not changed. Ship
   `arrow_indicator 0` once the edge cues are in.
 
+## 13. The area's name and the pick-ups, lower and further in (fix/territory-banner, 2026-12-16; not headset-tested)
+
+The owner, in the headset: "The UI that shows when you enter enemy territory, that says 'Mongol
+Territory' for example, needs to move down a third of the draw screen - it's too high and cut off"
+(about 13:00), and "The top-right UI is too top-right: it needs to be lowered and moved to the left
+by a factor of three - just that element" (about 14:45).
+
+- **Why they are cut.** Out of a fight the eyes get the game's UI pixels 1:1 where the game drew them
+  (`xr/WorldUi.h`). The 2688 x 2880 image reaches 44 deg up (tan 0.966 of 2.394: the eye line is row
+  v 0.40), and the lenses round its corners off.
+- **Where they are.** The pick-ups ("26x Supplies" and its ring) [snap: six snapshots in a row,
+  14:36:20 to 14:37:10]: the text u 0.74-0.85, the ring u 0.87-0.97, v 0.30-0.40; the UI map at 14:31:16
+  has u 0.69-1.00, v 0.28-0.39. That is 30 to 53 deg right, 6 to 9 deg up for the text. Nothing else of
+  the game's HUD was at the top right in the snapshots kept (14:34 to 15:10, 180 of them). The area's
+  name was not in any of them (they come every 10 s and the name shows for a few). It was measured on 16:9 at u 0.39-0.61, v 0.22-0.27
+  (`HudLayout.h PopupPart`). The game lays its HUD out by the width from the edges, so at 0.93:1 it is
+  about v 0.12-0.14 [calc]: 32 to 35 deg up, at the lenses' top rim.
+- **What was built** (`xr/HudMoves.h`, `shaders/hud.hlsl` moveOut/moveA/moveB, `HudLayer.cpp
+  RecordEyes`). The eyes' own draw leaves each rectangle out where the game drew it. A draw of its own
+  then shows the rectangle again, with the eyes' viewport narrowed to its new place (whole pixels, the
+  same size) and `src` set to the rectangle. So it has the same pixels and the same mask, only placed
+  elsewhere. This runs only where the eyes show them: the single quad in `health` mode, or the eyes
+  with the whole image. It follows native stereo's and frame generation's moved viewport. It adds
+  about 16% to the eyes' UI pass, out of a fight only. Anything else inside a rectangle moves with it,
+  such as a marker in the world passing through. That is why the rectangles stay tight.
+  - The top band: u 0.27-0.73, v 0.00-0.20 (the quest tracker at the top left ends at u 0.26 and
+    stays). `top_band_down` (0.33 with no word) puts it 0.33 of the view lower, at v 0.33-0.53. The name
+    comes to 6 to 9 deg under the eye line, above the prompt line's rectangle (v 0.54).
+  - The pick-ups: u 0.62-1.00, v 0.25-0.43. `top_right_in` (3 with no word) brings the rectangle's
+    middle three times nearer the view's middle: the image's middle column and the eye line's row
+    (from the headset's tangents; Quest 3's v 0.40 until known). It comes down and in together. The
+    ring goes from 46 deg right of the middle to 30. The text goes from 6 to 9 deg over the eye line to
+    0 to 3. **Read differently from the brief:** "three times the distance from the top-right corner"
+    does not fit this element. It is 0.15 widths in from the right edge but 0.35 heights down from
+    the top, so three times that is past the image's bottom. The image's middle (v 0.5) as the target
+    was rejected too: it puts "26x Supplies" on the moved name's rows (both can be up at once). With
+    the eye line they stay apart (hud_moves_selftest).
+  - `top_band_rect u0 v0 u1 v1` and `top_right_rect u0 v0 u1 v1` set the rectangles without a build,
+    for when the log below shows an element outside its own.
+- **The log.** At load and on each change: `game hud: in the eyes out of a fight (game_hud.txt
+  top_band_down 0.33, top_right_in 3.0): the top band (...) 0.33 of the view lower, to v 0.33-0.53; the
+  pick-ups at the right (...) 3.0 times nearer the view's middle (...)`. Once the headset is known:
+  `game hud: the headset's eye line at v 0.403 ...`. Every 10 s while the eyes draw the game's UI: `hud:
+  the eyes' game UI in the last 10 s: N draws, N with the top band moved, N with the pick-ups moved, 0
+  not moved`. Every 30 s, with the UI map: `hud: the moved rectangles on the UI's map: the top band (...)
+  UI in L of C cells (u .. v ..), spill S of R cells round it; ...`. A spill above 0 while the name or a
+  pick-up is up means the element crosses its rectangle's edge, and the rectangle words fix it.
