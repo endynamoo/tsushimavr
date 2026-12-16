@@ -1,6 +1,7 @@
 // Offline checks for "Make your samurai" (src/game/SamuraiCreator.h): the hero meshes' parts,
 // the rows and their options, creator.txt, the plan of groups, the class sounds' Wwise ids, the
-// page, the save per slot, and the preview's view out of the body.
+// page, the save per slot, the preview's view out of the body (its 3/4 orbit, the walk round, the
+// VR menu's near stop), and the VR body with every look (the head hide's parts, the rig).
 //   build\bin\samurai_creator_selftest.exe
 
 #include <cmath>
@@ -10,6 +11,7 @@
 
 #include "game/GameSoundLogic.h"
 #include "game/InGameMenu.h"
+#include "game/Mushin.h"
 #include "game/SamuraiCreator.h"
 
 namespace {
@@ -299,7 +301,7 @@ void Previews() {
     float view[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 165, 1};
     const float root[3] = {0, 0, 0};
     Preview p;
-    Check("preview: latched", Latch(view, root, 0.0f, 220.0f, 40.0f, &p));
+    Check("preview: latched", Latch(view, root, 0.0f, 220.0f, 40.0f, 0.0f, &p));
     float m[16];
     for (int i = 0; i < 16; ++i) m[i] = view[i];
     ApplyPreview(p, m);
@@ -319,7 +321,7 @@ void Previews() {
     // The body turned, the view elsewhere: still in front of it.
     float other[16] = {0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 500, 300, 160, 1};  // looking along -y
     const float there[3] = {500, 300, 0};
-    Check("preview: latched again", Latch(other, there, 1.0f, 250.0f, -30.0f, &p));
+    Check("preview: latched again", Latch(other, there, 1.0f, 250.0f, -30.0f, 0.0f, &p));
     ApplyPreview(p, other);
     Check("preview: 250 cm along the body's front",
           Near(other[12], 500.0f + std::cos(1.0f) * 250.0f) && Near(other[13], 300.0f + std::sin(1.0f) * 250.0f));
@@ -328,7 +330,156 @@ void Previews() {
     Check("preview: the body 30 deg right", Near(std::remainder(b2 - g2, 2.0f * kPi), -30.0f * kPi / 180.0f));
     Check("preview: rows stay unit", Near(other[0] * other[0] + other[1] * other[1] + other[2] * other[2], 1.0f));
     const float nan = std::nanf("");
-    Check("preview: no facing, no latch", !Latch(view, root, nan, 220.0f, 40.0f, &p));
+    Check("preview: no facing, no latch", !Latch(view, root, nan, 220.0f, 40.0f, 0.0f, &p));
+    Check("preview: no orbit, no latch", !Latch(view, root, 0.0f, 220.0f, 40.0f, nan, &p));
+}
+
+// The 3/4 view (preview_orbit) and the walk round with a stick.
+void Orbits() {
+    float view[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 165, 1};
+    const float root[3] = {0, 0, 0};
+    Preview p;
+    Check("orbit: latched at 35 deg", Latch(view, root, 0.0f, 220.0f, 40.0f, 35.0f, &p));
+    float m[16];
+    for (int i = 0; i < 16; ++i) m[i] = view[i];
+    ApplyPreview(p, m);
+    const float at = 35.0f * kPi / 180.0f;
+    Check("orbit: 220 cm out, 35 deg round to the body's left, the eyes' height",
+          Near(m[12], std::cos(at) * 220.0f) && Near(m[13], std::sin(at) * 220.0f) && Near(m[14], 165.0f));
+    const float body = std::atan2(root[1] - m[13], root[0] - m[12]);
+    const float gaze = std::atan2(m[1], m[0]);
+    Check("orbit: the body still 40 deg left of the gaze", Near(std::remainder(body - gaze, 2.0f * kPi), 40.0f * kPi / 180.0f));
+    // Behind the body (180): the view on its back side.
+    Check("orbit: latched behind", Latch(view, root, 0.0f, 200.0f, 0.0f, 180.0f, &p));
+    for (int i = 0; i < 16; ++i) m[i] = view[i];
+    ApplyPreview(p, m);
+    Check("orbit: behind the body, looking at it", Near(m[12], -200.0f) && Near(m[13], 0.0f, 0.05f) && Near(m[0], 1.0f));
+
+    Check("orbit: a push right adds a step", Near(OrbitAfter(35.0f, 1), 80.0f));
+    Check("orbit: a push left takes one away", Near(OrbitAfter(35.0f, -1), -10.0f));
+    Check("orbit: kept in -180..180", Near(OrbitAfter(170.0f, 1), -145.0f) && Near(OrbitAfter(-170.0f, -1), 145.0f));
+    Check("orbit: 180 stays 180", Near(OrbitAfter(135.0f, 1), 180.0f));
+    // Facing the body from the orbit, a push right walks the view to its own right: from 0 (in
+    // front, looking back along -x; game space +y is left) the view's right is +y, where the
+    // orbit grows.
+    float v0[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 165, 1};
+    Preview a, b;
+    Latch(v0, root, 0.0f, 200.0f, 0.0f, 0.0f, &a);
+    Latch(v0, root, 0.0f, 200.0f, 0.0f, OrbitAfter(0.0f, 1), &b);
+    float ma[16], mb[16];
+    for (int i = 0; i < 16; ++i) ma[i] = mb[i] = v0[i];
+    ApplyPreview(a, ma);
+    ApplyPreview(b, mb);
+    // ma looks at the body along -x: its right (game space, y left) is -(left row) = -(ma[4..6]).
+    const float right[2] = {-ma[4], -ma[5]};
+    const float moved[2] = {mb[12] - ma[12], mb[13] - ma[13]};
+    Check("orbit: a push right walks to the view's own right", right[0] * moved[0] + right[1] * moved[1] > 0.0f);
+
+    Flick f;
+    Check("flick: a stick held at the start is not a step", f.Update(0.9f, 0.0f) == 0);
+    Check("flick: armed once back", f.Update(0.1f, 0.0f) == 0);
+    Check("flick: a push right", f.Update(0.8f, 0.1f) == 1);
+    Check("flick: held is one step", f.Update(1.0f, 0.0f) == 0 && f.Update(0.5f, 0.0f) == 0);
+    Check("flick: back, then left", f.Update(0.0f, 0.0f) == 0 && f.Update(-0.75f, 0.2f) == -1);
+    f.Update(0.0f, 0.0f);
+    Check("flick: up and down are the menu's, not a step", f.Update(0.75f, 0.9f) == 0);
+    Check("flick: half a push is none", f.Update(0.5f, 0.0f) == 0);
+    Check("flick: not a number is none", f.Update(std::nanf(""), 0.0f) == 0);
+    f.Reset();
+    Check("flick: after a reset, wait for the stick to come back", f.Update(0.9f, 0.0f) == 0);
+}
+
+// The VR menu's near stop while the page is shown, its step up, and the menu's pause helpers.
+void Times() {
+    Config c = ParseConfig("preview_time 0.02\npreview_orbit -60\n", true);
+    Check("time: read", Near(c.timeScale, 0.02f, 1e-6f) && Near(c.orbitDeg, -60.0f) && c.unknown == 0);
+    c = ParseConfig("preview_time 0\npreview_orbit 400\n", true);
+    Check("time: kept in its range", Near(c.timeScale, kLeastTimeScale, 1e-6f) && Near(c.orbitDeg, kMostOrbitDeg));
+    c = ParseConfig("preview_time 3\npreview_time nan\n", true);
+    Check("time: the most, a word not a number refused", Near(c.timeScale, kMostTimeScale, 1e-6f) && c.unknown == 1);
+    const Config d;
+    Check("time: the defaults (a near stop, a 3/4 view)", Near(d.timeScale, 0.01f, 1e-6f) && Near(d.orbitDeg, 35.0f));
+    Check("time: the near stop", Near(PreviewTime(d, false), 0.01f, 1e-6f));
+    Check("time: stepped up to Mushin's", Near(PreviewTime(d, true), kKnownPosingScale, 1e-6f));
+    Config off = d;
+    off.preview = false;
+    Check("time: no preview, the full stop", PreviewTime(off, false) == 0.0f);
+    off = d;
+    off.on = false;
+    Check("time: creator off, the full stop", PreviewTime(off, true) == 0.0f);
+    Config big = d;
+    big.timeScale = 0.2f;
+    Check("time: a time over Mushin's is kept", Near(PreviewTime(big, true), 0.2f, 1e-6f));
+    Check("time: step up after the wait with no camera", StepUp(d, false, kNoCameraMs, kNoCameraMs));
+    Check("time: not before the wait", !StepUp(d, false, kNoCameraMs - 1, kNoCameraMs));
+    Check("time: not with the camera posing", !StepUp(d, false, 5000, 10));
+    Check("time: once", !StepUp(d, true, 5000, 5000));
+    Check("time: not when already over Mushin's", !StepUp(big, false, 5000, 5000));
+
+    namespace mu = tsv::mushin;
+    Check("menu pause: a near stop kept", Near(mu::MenuPauseScale(0.01f), 0.01f, 1e-6f));
+    Check("menu pause: 0, too small, too big or not a number is the full stop",
+          mu::MenuPauseScale(0.0f) == 0.0f && mu::MenuPauseScale(0.0001f) == 0.0f && mu::MenuPauseScale(0.5f) == 0.0f &&
+              mu::MenuPauseScale(std::nanf("")) == 0.0f);
+    Check("menu pause: from the XR thread once the game's is quiet", mu::MenuScaleFromHere(true, 0.01f, 0.0f, 200));
+    Check("menu pause: not while the game's thread still looks", !mu::MenuScaleFromHere(true, 0.01f, 0.0f, 20));
+    Check("menu pause: not without the pause", !mu::MenuScaleFromHere(false, 0.01f, 1.0f, 5000));
+    Check("menu pause: not when already there", !mu::MenuScaleFromHere(true, 0.01f, 0.01f, 5000));
+    Check("menu pause: back to the full stop from here too", mu::MenuScaleFromHere(true, 0.0f, 0.01f, 5000));
+}
+
+// The VR body with every look: the head hide knows every head piece the creator can show (the
+// rule of tools/headwear_keys.py), and the rig line.
+void Bodies() {
+    int counts[5] = {};
+    int headish = 0, covered = 0;
+    for (int i = 0; i < kHeroMeshCount; ++i) {
+        const std::string_view m = kHeroMeshes[i];
+        const HideAs h = HeadHideOf(m);
+        ++counts[static_cast<int>(h)];
+        const Part part = PartOf(m);
+        const bool head = part == Part::Hair || part == Part::Beard || part == Part::Mask || part == Part::Head;
+        if (head) {
+            ++headish;
+            if (h != HideAs::None) ++covered;
+            else std::printf("  not hidden in first person: %s\n", kHeroMeshes[i]);
+        }
+        if (part == Part::Outfit && h != HideAs::None) std::printf("  an outfit piece hidden as head: %s\n", kHeroMeshes[i]);
+        if (part == Part::Outfit) Check("bodies: no outfit piece is taken for the head", h == HideAs::None);
+    }
+    Check("bodies: every hair, beard, mask and head piece is hidden through the eyes", headish > 0 && covered == headish);
+    // The same file counts as HeadwearKeys.h's header (face 1, hair 16, mask 49, helmet 69).
+    Check("bodies: the head hide's file counts", counts[static_cast<int>(HideAs::Face)] == 1 &&
+                                                     counts[static_cast<int>(HideAs::Hair)] == 16 &&
+                                                     counts[static_cast<int>(HideAs::Mask)] == 49 &&
+                                                     counts[static_cast<int>(HideAs::Helmet)] == 69);
+    for (int r = 0; r < kRows; ++r) {
+        const Row row = static_cast<Row>(r);
+        if (row != Row::Hair && row != Row::Beard && row != Row::Mask) continue;
+        const Options o = OptionsOf(row);
+        for (int i = 0; i < o.count; ++i) {
+            std::string meshes = o.list[i].meshes;
+            size_t from = 0;
+            while (from < meshes.size()) {
+                size_t to = meshes.find(' ', from);
+                if (to == std::string::npos) to = meshes.size();
+                const std::string m = meshes.substr(from, to - from);
+                from = to + 1;
+                if (m.empty()) continue;
+                if (HeadHideOf(m) == HideAs::None) std::printf("  %s option %s: %s not hidden\n", RowKey(row), o.list[i].key, m.c_str());
+                Check("bodies: a hair, beard or mask option's meshes are hidden through the eyes", HeadHideOf(m) != HideAs::None);
+            }
+        }
+    }
+    Check("bodies: the rule's words", HeadHideOf("hero_samurai_ronin_straw_hat1") == HideAs::Helmet &&
+                                          HeadHideOf("hero_mask_kibafudo_hair") == HideAs::Mask &&
+                                          HeadHideOf("hero_hair_cat_mask") == HideAs::Hair &&
+                                          HeadHideOf("hero_ghost_mask_prop") == HideAs::None &&
+                                          HeadHideOf("hero_head") == HideAs::Face &&
+                                          HeadHideOf("hero_samurai_armor_legends_ash") == HideAs::None &&
+                                          HeadHideOf("hero_hathaway") == HideAs::None);
+    Check("bodies: Jin's rig", std::string(RigVerdict(655)).find("Jin's own") == 0);
+    Check("bodies: another rig", std::string(RigVerdict(658)).find("NOT") == 0 && std::string(RigVerdict(-1)) == "not read");
 }
 
 }  // namespace
@@ -343,6 +494,9 @@ int main() {
     Pages();
     Saves();
     Previews();
+    Orbits();
+    Times();
+    Bodies();
     std::printf("samurai_creator_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

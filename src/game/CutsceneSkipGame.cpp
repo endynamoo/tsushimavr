@@ -151,6 +151,7 @@ float MushinSideWant() {
     return k < m ? k : m;
 }
 std::atomic<bool> g_menuPause{false};  // clockslot::WantMenuPause: the focus slot at 0
+std::atomic<float> g_menuPauseScale{0.0f};  // clockslot::WantMenuPauseScale: or at this near stop
 std::atomic<float> g_focusApplied{1.0f};  // FocusScale, for any thread
 int g_standoffSlot = -1;  // the focus slot
 float g_standoffApplied = 1.0f;
@@ -408,10 +409,13 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
                                                      MushinSideWant());
     if (focus.owner != mushin::Owner::None) g_focusOwner = focus.owner;
     const bool menuPause = g_menuPause.load(std::memory_order_relaxed);
-    const float standoff = menuPause ? 0.0f : focus.scale;
+    const float menuScale = g_menuPauseScale.load(std::memory_order_relaxed);
+    const float standoff = menuPause ? menuScale : focus.scale;
     if (standoff != g_standoffApplied ||
         (g_standoffSlot >= 0 && standoff != 1.0f && SlotScales()[g_standoffSlot] != standoff)) {
-        PutStandoff(standoff, menuPause ? "the game's thread, the VR menu's pause" : "the game's thread");
+        PutStandoff(standoff, !menuPause        ? "the game's thread"
+                              : menuScale > 0.0f ? "the game's thread, the VR menu's pause keeping the play view"
+                                                 : "the game's thread, the VR menu's pause");
     }
     // Jin keeps his real speed in Mushin's focus (the game's time dilation on him, the inverse
     // of what the slot holds now), on this thread with the slot; not in the standoff's.
@@ -685,6 +689,30 @@ void WantMenuPause(bool on) {
                                                         MushinSideWant());
         std::lock_guard lock(g_slotMutex);
         if (g_standoffApplied != want.scale) PutStandoff(want.scale, "the VR menu, the game's thread was quiet");
+    }
+}
+
+void WantMenuPauseScale(float scale) {
+    using namespace cutsceneskip;
+    const float keep = mushin::MenuPauseScale(scale);
+    if (g_menuPauseScale.exchange(keep, std::memory_order_relaxed) != keep) {
+        if (keep > 0.0f) {
+            Log("focus: the VR menu's pause at x%.3f, not 0, while a page keeps the play view (the game's "
+                "camera keeps posing; a second of its time in %.0f s)",
+                keep, 1.0 / keep);
+        } else {
+            Log("focus: no page keeps the play view now (the VR menu's pause, while on, is a full stop)");
+        }
+    }
+    const bool pause = g_menuPause.load(std::memory_order_relaxed);
+    const uint64_t now = GetTickCount64();
+    const uint64_t last = g_lastGameApply.load(std::memory_order_relaxed);
+    const uint64_t quiet = now >= last ? now - last : 0;
+    if (!mushin::MenuScaleFromHere(pause, keep, g_focusApplied.load(std::memory_order_relaxed), quiet)) return;
+    std::lock_guard lock(g_slotMutex);
+    if (g_standoffSlot >= 0 && g_standoffApplied != keep) {
+        PutStandoff(keep, keep > 0.0f ? "the VR menu keeps the play view, the game's thread was quiet"
+                                      : "the VR menu, the game's thread was quiet");
     }
 }
 

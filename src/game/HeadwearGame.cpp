@@ -753,6 +753,8 @@ void NoteFirstPerson() {
     if (now - last > kFirstPersonMs) g_firstPersonSince.store(now, std::memory_order_relaxed);
 }
 
+void LeaveFirstPerson() { g_firstPersonTick.store(0, std::memory_order_relaxed); }
+
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
 namespace {
 

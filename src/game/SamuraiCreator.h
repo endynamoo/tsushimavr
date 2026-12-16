@@ -13,7 +13,10 @@
 // own gear refresh (+0x8DC9D0) changes them; the sounds are the game's Wwise switch `hero_outfit`
 // on the hero's sound object (what a Legends session sets for its class, +0x9075F0), forced on
 // the game's own SetSwitch calls. While the page is open the view steps out of the body to look
-// at it (Preview below), and goes back when the page closes.
+// at it (Preview below), and goes back when the page closes. The VR menu's pause would stop the
+// game's camera (2026-12-15 logs: "floating ui: play -> menu, map or loading (camera not posed
+// for a while)" half a second after every opening, and no "creator: preview ON" ever), so the
+// page asks the menu for a near stop instead (preview_time).
 //
 // Player-facing text is gender-neutral ("you", "your samurai"). The body is the hero's model for
 // now; `body` is in the save (always "hero") so a body choice (the Legends heroine, the woman
@@ -25,6 +28,12 @@
 //   preview_distance <cm>     how far in front of the body the view stands (120..400, 220)
 //   preview_side <deg>        where the body is seen, left of where you look (-80..80, 40;
 //                             negative: right), so the menu's panel never covers it
+//   preview_orbit <deg>       where the view stands round the body, from its front (-180..180,
+//                             35: a 3/4 view from its left; 0 straight in front); a sideways
+//                             push of a stick walks it round by kOrbitStepDeg with the quick fade
+//   preview_time <scale>      the game's time while the page is shown (0.001..0.25, 0.01): the VR
+//                             menu's pause is this near stop, not 0, so the game keeps posing its
+//                             camera (at 0 it stops, and the headset shows the floating screen)
 //   sounds on|off             the class sounds row (default on)
 //   set <row> <key> <mesh>... the meshes an option shows instead of its own (row: hair, look,
 //                             mask), for trying the sets in the headset without a build
@@ -402,6 +411,8 @@ struct Config {
     bool preview = true;
     float distanceCm = 220.0f;
     float sideDeg = 40.0f;
+    float orbitDeg = 35.0f;    // preview_orbit: the 3/4 view, round the body from its front
+    float timeScale = 0.01f;   // preview_time: the VR menu's pause while the page is shown
     bool sounds = true;
     std::vector<MeshSet> sets;
     int unknown = 0;  // lines not understood
@@ -409,6 +420,10 @@ struct Config {
 
 inline constexpr float kLeastDistanceCm = 120.0f, kMostDistanceCm = 400.0f;
 inline constexpr float kMostSideDeg = 80.0f;
+inline constexpr float kMostOrbitDeg = 180.0f;
+// preview_time: the game's camera stops posing at 0; Mushin's 0.1 is known to keep it posing
+// (every Mushin of 12-15), so 0.1 is the step up when the near stop does not (PreviewTime).
+inline constexpr float kLeastTimeScale = 0.001f, kMostTimeScale = 0.25f, kKnownPosingScale = 0.1f;
 
 namespace detail {
 inline std::string Lower(std::string s) {
@@ -496,6 +511,12 @@ inline Config ParseConfig(const std::string& text, bool present) {
             ok = true;
         } else if (w.size() == 2 && w[0] == "preview_side" && detail::Number(w[1], &v)) {
             c.sideDeg = v < -kMostSideDeg ? -kMostSideDeg : v > kMostSideDeg ? kMostSideDeg : v;
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "preview_orbit" && detail::Number(w[1], &v)) {
+            c.orbitDeg = v < -kMostOrbitDeg ? -kMostOrbitDeg : v > kMostOrbitDeg ? kMostOrbitDeg : v;
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "preview_time" && detail::Number(w[1], &v)) {
+            c.timeScale = v < kLeastTimeScale ? kLeastTimeScale : v > kMostTimeScale ? kMostTimeScale : v;
             ok = true;
         } else if (w.size() >= 4 && w[0] == "set") {
             MeshSet s;
@@ -619,6 +640,7 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
     if (s.previewOn) {
         p.lines.push_back("Your samurai, seen from outside while this");
         p.lines.push_back("page is open. Click a row to change it.");
+        p.lines.push_back("Push a stick sideways to walk round.");
     } else {
         p.lines.push_back("Your samurai: click a row on the right to");
         p.lines.push_back("change it.");
@@ -801,9 +823,12 @@ inline bool SlotRead(Saved* s, const std::string& slot, bool* found = nullptr) {
 // --- The preview: the view out of the body while the page is open --------------------------------
 // The view (rows forward, left, up, position in cm; game space: x forward, y left, z up at yaw 0)
 // is moved as one rigid piece: every pose V becomes to + Yaw(turn) (V - pivot). At the latch the
-// view stands `distance` in front of the body (from its root, at the eye's height), and the way
-// the player looks then (toward the menu's panel) is turned so that the body is seen `side` to
-// the left of it. The player's own head still moves the view; the mod adds no motion.
+// view stands `distance` from the body's root, `orbit` round from its front (counter-clockwise
+// seen from above: toward its left), at the eye's own height (the ground stays where the
+// player's feet are), and the way the player looks then (toward the menu's panel) is turned so
+// that the body is seen `side` to the left of it. The player's own head still moves the view
+// (world-locked: it looks round the body from there); the mod adds no motion. A walk round (the
+// stick's sideways push) is a new latch with the quick fade, never a glide.
 
 struct Preview {
     float pivot[3] = {};
@@ -816,23 +841,125 @@ inline constexpr float kPi = 3.14159265358979f;
 // `view`: the composed view at the latch; `root`: the body's root (cm); `front`: the way the body
 // faces (radians). False when something is not a number.
 inline bool Latch(const float view[16], const float root[3], float front, float distanceCm, float sideDeg,
-                  Preview* out) {
-    if (!std::isfinite(front) || !std::isfinite(distanceCm) || !std::isfinite(sideDeg)) return false;
+                  float orbitDeg, Preview* out) {
+    if (!std::isfinite(front) || !std::isfinite(distanceCm) || !std::isfinite(sideDeg) ||
+        !std::isfinite(orbitDeg)) {
+        return false;
+    }
     for (int i = 0; i < 3; ++i) {
         if (!std::isfinite(view[12 + i]) || !std::isfinite(root[i])) return false;
     }
     const float gaze = cameramath::Heading(view, view + 8);
     const float side = sideDeg * kPi / 180.0f;
+    const float at = front + orbitDeg * kPi / 180.0f;  // the heading from the body to the view
     Preview p;
     for (int i = 0; i < 3; ++i) p.pivot[i] = view[12 + i];
-    p.to[0] = root[0] + std::cos(front) * distanceCm;
-    p.to[1] = root[1] + std::sin(front) * distanceCm;
+    p.to[0] = root[0] + std::cos(at) * distanceCm;
+    p.to[1] = root[1] + std::sin(at) * distanceCm;
     p.to[2] = view[14];
-    // From `to` the body is at the heading front + pi; the turned gaze is gaze + turn, and the
-    // body should be `side` left of it: front + pi = gaze + turn + side.
-    p.turn = static_cast<float>(std::remainder(front + kPi - side - gaze, 2.0f * kPi));
+    // From `to` the body is at the heading at + pi; the turned gaze is gaze + turn, and the body
+    // should be `side` left of it: at + pi = gaze + turn + side.
+    p.turn = static_cast<float>(std::remainder(at + kPi - side - gaze, 2.0f * kPi));
     *out = p;
     return true;
+}
+
+// The walk round: a sideways push of a stick (past kFlickOn, more sideways than up or down) is
+// one step, the next only after the stick came back under kFlickOff. +1 a push right: the view
+// walks to its own right round the body, -1 left, 0 none.
+inline constexpr float kOrbitStepDeg = 45.0f;
+inline constexpr float kFlickOn = 0.7f, kFlickOff = 0.3f;
+
+class Flick {
+public:
+    int Update(float x, float y) {
+        if (!std::isfinite(x) || !std::isfinite(y)) x = y = 0.0f;
+        const float ax = std::fabs(x);
+        if (!armed_) {
+            if (ax < kFlickOff) armed_ = true;
+            return 0;
+        }
+        if (ax >= kFlickOn && ax > std::fabs(y)) {
+            armed_ = false;
+            return x > 0.0f ? 1 : -1;
+        }
+        return 0;
+    }
+    // A page opened with the stick already pushed: wait for it to come back first.
+    void Reset() { armed_ = false; }
+
+private:
+    bool armed_ = false;
+};
+
+// The orbit after `steps`, kept in -180..180. Facing the body, the view's right is the way the
+// orbit grows (counter-clockwise seen from above), so a push right adds.
+inline float OrbitAfter(float orbitDeg, int steps) {
+    float o = orbitDeg + static_cast<float>(steps) * kOrbitStepDeg;
+    o = static_cast<float>(std::remainder(o, 360.0f));
+    return o <= -180.0f ? o + 360.0f : o;
+}
+
+// The VR menu's pause while the page is shown (preview_time), and its one step up: when the game
+// has not posed its camera for kNoCameraMs since the page came up at the near stop, its camera
+// waits for more than a near stop, so Mushin's 0.1 (known to keep it posing) is used from then on
+// this start. `stepped`: that happened already.
+inline constexpr uint64_t kNoCameraMs = 800;
+inline float PreviewTime(const Config& c, bool stepped) {
+    if (!c.on || !c.preview) return 0.0f;
+    const float t = c.timeScale < kLeastTimeScale ? kLeastTimeScale : c.timeScale > kMostTimeScale ? kMostTimeScale : c.timeScale;
+    return stepped && t < kKnownPosingScale ? kKnownPosingScale : t;
+}
+inline bool StepUp(const Config& c, bool stepped, uint64_t shownForMs, uint64_t sincePreviewMs) {
+    return c.on && c.preview && !stepped && c.timeScale < kKnownPosingScale && shownForMs >= kNoCameraMs &&
+           sincePreviewMs >= kNoCameraMs;
+}
+
+// --- The VR body with every look ----------------------------------------------------------------
+// The looks only show or hide groups of the hero's own model: its skeleton is the same (the VR
+// body's joint numbers, HeroRig.h's 655, and Appearance.h MapRoles stay Jin's), so the IK, the
+// legs and the head hide work as before. What the head hide needs: every hair, beard, mask and
+// head piece the creator can show must be one of HeadwearKeys.h's parts, whose keys come from
+// tools/headwear_keys.py `part_of` by the mesh's name. This is that rule, for the self-test.
+enum class HideAs : uint8_t { None, Face, Hair, Mask, Helmet };
+inline HideAs HeadHideOf(std::string_view name) {
+    std::vector<std::string_view> words;
+    for (size_t from = 0; from <= name.size();) {
+        size_t to = name.find('_', from);
+        if (to == std::string_view::npos) to = name.size();
+        words.push_back(name.substr(from, to - from));
+        from = to + 1;
+    }
+    const auto word = [&](std::string_view w) {
+        for (std::string_view x : words) {
+            if (x == w) return true;
+        }
+        return false;
+    };
+    const auto has = [&](std::string_view s) { return name.find(s) != std::string_view::npos; };
+    if (name == "hero_head") return HideAs::Face;
+    if (word("prop") || has("dagger")) return HideAs::None;
+    if (has("mask") && word("hair") && name.rfind("hero_hair_", 0) != 0) return HideAs::Mask;
+    if (word("hair")) return HideAs::Hair;
+    if (has("mask")) return HideAs::Mask;
+    bool hat = false;
+    for (std::string_view x : words) {
+        if (x == "hat") hat = true;
+        if (x.size() > 3 && x.substr(0, 3) == "hat") {
+            bool digits = true;
+            for (char ch : x.substr(3)) digits = digits && ch >= '0' && ch <= '9';
+            hat = hat || digits;
+        }
+    }
+    if (has("helmet") || has("headband") || word("crest") || word("strawhat") || hat) return HideAs::Helmet;
+    return HideAs::None;
+}
+
+// The rig the look is on, for the log (the joint count of its model data).
+inline const char* RigVerdict(int joints) {
+    if (joints == static_cast<int>(appearance::kJinJoints)) return "Jin's own: the VR body's joints as they are";
+    if (joints <= 0) return "not read";
+    return "NOT Jin's 655: the VR body waits for its own rig check (HeroRig.h)";
 }
 
 inline void ApplyPreview(const Preview& p, float m[16]) {

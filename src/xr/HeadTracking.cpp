@@ -6112,6 +6112,7 @@ void PollActions(XrTime time) {
             const XrVector2f leftStick = VectorState(g_stickAction, g_handPaths[0]);
             const XrVector2f rightStick = VectorState(g_stickAction, g_handPaths[1]);
             ig.stickY = std::fabs(leftStick.y) > std::fabs(rightStick.y) ? leftStick.y : rightStick.y;
+            ig.stickX = std::fabs(leftStick.x) > std::fabs(rightStick.x) ? leftStick.x : rightStick.x;
         }
         ig.a = rawA || rawX;
         ig.b = rawB || rawY;
