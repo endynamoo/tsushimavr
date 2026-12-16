@@ -215,6 +215,60 @@ int main() {
               Near(e.second / e.ring, 2.0f, 0.01f) && Near(e.morph, e.ring, 0.01f));
     }
 
+    // --- the game's clamp of s to 2 (2026-12-16, native stereo's lod_scale= makes s 4..9) ---
+    {
+        Check("base: no raw is the old rule", Near(GrassBase(0.5f, NAN, 1.25f), 0.4f));
+        Check("base: raw under the clamp is the same", Near(GrassBase(0.7f, 0.7f, 1.5f), 0.7f / 1.5f));
+        Check("base: raw over the clamp: the bushes already gone", Near(GrassBase(2.0f, 6.33f, 1.5f), 2.0f));
+        Check("base: raw just over the clamp: raw / bushes", Near(GrassBase(2.0f, 2.4f, 1.5f), 1.6f));
+        Check("base: a raw that does not agree is not used", Near(GrassBase(0.5f, 6.0f, 1.25f), 0.4f));
+        Check("base: a bad bushes is 1", Near(GrassBase(2.0f, 6.0f, NAN), 2.0f));
+        // The 2026-12-16 ride: s 6.33 walking (bushes 1.5) and 9.49 riding (bushes 2.25), grass 4,
+        // far 1.5 -> 2.0. Before: ring 66.7 -> 44.4 m, far end 420 -> 372 m. Now nothing draws in.
+        Latched walk;
+        walk.grass = 2.7f;
+        walk.farScale = 1.0f;
+        walk.bushes = 1.5f;
+        Latched ride = walk;
+        ride.bushes = 2.25f;
+        float lw[4] = {2, 2, 2, 2}, lr[4] = {2, 2, 2, 2};
+        float limW = tsv::grass::kTileLimit, limR = tsv::grass::kTileLimit;
+        TileRules(lw, limW, walk, 6.33f);
+        TileRules(lr, limR, ride, 9.49f);
+        const float ringW = std::sqrt(lw[0] * lw[0] * limW), ringR = std::sqrt(lr[0] * lr[0] * limR);
+        Check("clamp: the ring is 25 m x grass", Near(ringW, 2500.0f * 2.7f, 1.0f));
+        Check("clamp: riding keeps the ring", Near(ringR, ringW, 1.0f));
+        Check("clamp: the far end is 420 m x far", Near(lw[0] * kFarEnd, 42000.0f, 1.0f));
+        Check("clamp: riding keeps the far end", Near(lr[0] * kFarEnd, lw[0] * kFarEnd, 1.0f));
+        float lo[4] = {2, 2, 2, 2};
+        float limO = tsv::grass::kTileLimit;
+        TileRules(lo, limO, ride);  // no raw: the old rule, the ring drawn in by the bushes
+        Check("clamp: without raw the old rule", Near(lo[0], 2.0f / 2.25f, 1e-4f));
+        // The draw pass agrees with the tiles, and Measure (the log) says the same.
+        Latched d = walk;
+        d.flowers = 1.35f;
+        d.align = true;
+        float a = 1000, b = 1250, c = 500, e = 2500;
+        DrawRanges(a, b, c, e, 2.0f, 1.428f, d, 6.33f);
+        const float shader = 1.428f * kShaderK;
+        Check("clamp: the morph ends at the ring", Near(b / shader, ringW, 1.0f));
+        Check("clamp: the flowers end at 50 m x flowers", Near(e / shader, 5000.0f * 1.35f, 1.0f));
+        const Distances m = Measure(6.33f, 1.428f, d);
+        Check("clamp: the log's ring, flowers and far end", Near(m.ring, 67.5f, 0.05f) &&
+                                                            Near(m.second, 67.5f, 0.05f) &&
+                                                            Near(m.morph, 67.5f, 0.05f) &&
+                                                            Near(m.farEnd, 420.0f, 0.5f));
+        // The bug in the log: s over 4 turned the alignment off (16.9 m for 66.7 m).
+        Latched old;
+        old.grass = 4.0f;
+        old.flowers = 2.0f;
+        old.farScale = 1.5f;
+        old.bushes = 1.5f;
+        old.align = true;
+        const Distances o = Measure(6.33f, 1.428f, old);
+        Check("clamp: the log no longer says 16.9 m", o.second > 60.0f);
+    }
+
     // --- both eyes from one place ---
     {
         EyeRecord r[kEyeRecords];
