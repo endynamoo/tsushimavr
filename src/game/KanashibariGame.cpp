@@ -11,6 +11,8 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
+#include "game/ArrowDeflect.h"
+#include "game/HitsToKill.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DeathProbe.h"
 #include "game/Dismember.h"
@@ -102,6 +104,17 @@ Dying g_dying[kMostBound];
 std::atomic<uint32_t> g_realmScenes{0};
 std::atomic<int> g_realmBodies{0}, g_realmLimbless{0}, g_realmCaps{0}, g_realmSprites{0}, g_realmDims{0};
 std::atomic<bool> g_realmSaid{false};  // the first scene's line, once an opening
+
+// One strike (Kanashibari.h StrikeAmount): the bosses' strikes taken in this realm (g_lock).
+struct BossStrikes {
+    uintptr_t person = 0;
+    int strikes = 0;
+};
+BossStrikes g_bossStrikes[kMostBound];
+std::atomic<uint32_t> g_arrowsSpared{0};
+constexpr uint64_t kLaunchMs = 6000;    // an arrow loosed this recently: its archer is in the fight
+constexpr uintptr_t kHitAttacker = 0x48;  // the damage function's hit (HitLog.cpp)
+constexpr uintptr_t kHitAmount = 0x94;  // below 0 is damage
 
 // The look (the blend's own, the game's thread).
 Ease g_ease;
@@ -266,6 +279,11 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     int picked[kLooked] = {};
     int n = 0;
     const float reach = TargetReachCm(g_now);
+    // An archer who shot at the onryo in the last kLaunchMs is in the fight even when the census
+    // does not have him (2026-12-16 12:20: "archers came out of nowhere").
+    float launches[8][3] = {};
+    const int launched = arrows::RecentLaunches(launches, 8, kLaunchMs);
+    int shooters = 0;
     if (!refuse) {
         n = debugtools::AllFoesNear(foes, kLooked, std::fmin(reach * 1.5f, 6000.0f), &count);
         for (int i = 0; i < n; ++i) {
@@ -273,6 +291,11 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
             c.who = foes[i].who;
             c.flatCm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
             c.aware = foes[i].aware;
+            const float at[3] = {me[0] + foes[i].dx, me[1] + foes[i].dy, me[2] + foes[i].dz};
+            if (!c.aware && NearLaunch(at, launches, launched)) {
+                c.aware = true;
+                ++shooters;
+            }
             c.alive = c.who && Alive(c.who, &c.read);
         }
     }
@@ -341,20 +364,24 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     {
         std::lock_guard lock(g_lock);
         for (Dying& d : g_dying) d = Dying();
+        for (BossStrikes& b : g_bossStrikes) b = BossStrikes();
     }
+    g_arrowsSpared.store(0, std::memory_order_relaxed);
     xr::CuePulse(1.0f, 400);
     Banner("Shurado: the Shura kekkai opens");
     float have = 0.0f;
     const bool known = ki::Read(jutsu::Base(), &have);
     Log("%s: OPENED: the Shura kekkai at (%.0f, %.0f, %.0f): %d enemy(ies) bound (%s within %.0f m; %d listed: "
-        "%d in the fight, %d unaware; left: %d unaware, %d too far, %d over the cap of %d, %d down, %d not read), "
-        "pulled to a %.1f m ring over %.2f s; %d play the parry pose; %s; %.2f %s, %.1f a kill; the realm's look %s",
+        "%d in the fight, %d unaware, %d of them shot at the onryo (%d arrows in %llu s); left: %d unaware, %d too "
+        "far, %d over the cap of %d, %d down, %d not read), pulled to a %.1f m ring over %.2f s; %d play the parry "
+        "pose; %s; %.2f %s, %.1f a kill; the realm's look %s; one strike kills (a boss two), no guard or dodge%s",
         kName, me[0], me[1], me[2], take, g_now.engaged ? "engaged" : "near", reach / 100.0f, n, count.aware,
-        count.unaware, skips[static_cast<int>(Skip::NotEngaged)], skips[static_cast<int>(Skip::TooFar)],
+        count.unaware, shooters, launched, static_cast<unsigned long long>(kLaunchMs / 1000), skips[static_cast<int>(Skip::NotEngaged)], skips[static_cast<int>(Skip::TooFar)],
         skips[static_cast<int>(Skip::OverCap)], g_now.most, skips[static_cast<int>(Skip::Down)],
         skips[static_cast<int>(Skip::NotRead)], g_now.ringCm / 100.0f, g_now.pullMs / 1000.0, parried,
         g_now.freeze ? "frozen as statues" : "not frozen (freeze no)", known ? have : -1.0f, ki::Unit(),
-        ki::Cost(ki::Ability::Kanashibari, 1.0f), g_now.realm ? "drawn (kana_realm on)" : "not drawn (kana_realm off)");
+        ki::Cost(ki::Ability::Kanashibari, 1.0f), g_now.realm ? "drawn (kana_realm on)" : "not drawn (kana_realm off)",
+        g_now.parry ? "; the frontal parry (parry yes)" : "");
     for (int i = 0; i < take; ++i) {
         int32_t archetype = -1;
         ReadValue(who[i] + animal::kArchetype, &archetype);
@@ -762,6 +789,73 @@ bool IsBound(uintptr_t person) {
         if (g_bound[i].person == person) return true;
     }
     return false;
+}
+
+void OnDamage(uintptr_t target, uintptr_t hit, bool byEnemy, bool onJin) {
+    if (!g_open.load(std::memory_order_relaxed) || !target || hit < 0x10000) return;
+    uintptr_t attacker = 0;
+    float amount = 0.0f;
+    if (!ReadValue(hit + kHitAttacker, &attacker) || !ReadValue(hit + kHitAmount, &amount)) return;
+    if (!(amount < 0.0f)) return;
+    if (onJin) {
+        // A bound enemy's hit (his arrow too: loosed where he stands or stood) does nothing.
+        bool bound = attacker && IsBound(attacker);
+        const char* how = "his hit";
+        if (!bound) {
+            float launches[4][3] = {};
+            const int n = arrows::RecentLaunches(launches, 4, 1500);
+            std::lock_guard lock(g_lock);
+            for (int i = 0; i < g_count && !bound && n > 0; ++i) {
+                // Anywhere along his slide to the ring (he may shoot while pulled).
+                for (int k = 0; k <= 4 && !bound; ++k) {
+                    float along[3];
+                    Slide(g_bound[i].from, g_bound[i].spot.at, static_cast<float>(k) / 4.0f, along);
+                    bound = NearLaunch(along, launches, n);
+                }
+                if (bound) {
+                    attacker = g_bound[i].person;
+                    how = "his arrow";
+                }
+            }
+        }
+        if (!bound) return;
+        float zero = 0.0f;
+        CopyOut(hit + kHitAmount, &zero, sizeof(zero));
+        const uint32_t k = g_arrowsSpared.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (k <= 6) {
+            Log("%s: %s of %.1f by the bound %llX on the onryo does nothing (the damage function)", kName, how, -amount,
+                static_cast<unsigned long long>(attacker));
+        }
+        return;
+    }
+    if (byEnemy || !IsBound(target)) return;
+    float health = 0.0f;
+    int32_t archetype = -1;
+    if (!ReadValue(target + kHealth, &health) || !(health > 0.0f)) return;
+    ReadValue(target + animal::kArchetype, &archetype);
+    const bool boss = hitskill::KindOf(animal::Flags(archetype), archetype) == hitskill::Kind::Boss;
+    int before = 0;
+    if (boss) {
+        std::lock_guard lock(g_lock);
+        BossStrikes* slot = nullptr;
+        for (BossStrikes& b : g_bossStrikes) {
+            if (b.person == target) {
+                slot = &b;
+                break;
+            }
+            if (!slot && !b.person) slot = &b;
+        }
+        if (slot) {
+            slot->person = target;
+            before = slot->strikes++;
+        }
+    }
+    const float out = StrikeAmount(amount, health, boss, before);
+    if (out == amount) return;
+    CopyOut(hit + kHitAmount, &out, sizeof(out));
+    Log("%s: one strike on the bound %llX (%s%s): %.1f damage made %.1f (health %.1f)%s", kName,
+        static_cast<unsigned long long>(target), animal::Name(archetype), boss ? ", a boss" : "", -amount, -out, health,
+        boss && before + 1 < kBossStrikes ? ": halved, one more kills" : ": a kill");
 }
 
 void NoteAttacker(uintptr_t attacker) {

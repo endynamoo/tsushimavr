@@ -21,6 +21,7 @@
 #include "game/DirectBlock.h"
 #include "game/ChiHomuraGame.h"
 #include "game/HitsToKillGame.h"
+#include "game/KanashibariGame.h"
 #include "game/KnockDownGame.h"
 #include "game/Broken.h"
 #include "game/LegendsEnemiesGame.h"
@@ -244,6 +245,14 @@ void Route(const safetyhook::Context& ctx, char* text, size_t size) {
 void OnDamage(safetyhook::Context& ctx) {
     const uintptr_t target = ctx.rcx;
     const uintptr_t hit = ctx.rdx;
+    // Shuradō: Kanashibari (KanashibariGame.h OnDamage): one strike kills a bound enemy, and a
+    // bound enemy's hit (his arrow too) on the onryō does nothing. First, so the kill is seen by
+    // legends' and the floors after it.
+    {
+        uintptr_t by = 0;
+        Read(hit + 0x48, &by, 8);
+        kanashibari::OnDamage(target, hit, VtableOf(by) == kEnemyVtable, VtableOf(target) == kHeroVtable);
+    }
     // legends_enemies.txt: a killing blow on a swapped enemy gives him his own archetype back
     // first, so the game counts the story's kill (LegendsEnemiesGame.h).
     legends::OnDamage(target, hit);

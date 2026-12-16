@@ -45,7 +45,7 @@ void TestSettings() {
     const kb::Settings d = kb::Parse(true, "");
     Check("settings: the defaults", d.on && Near(d.reachCm, 1500.0f) && Near(d.ringCm, 300.0f) && d.pullMs == 1000 &&
                                         d.most == kb::kMostBound && Near(d.leaveCm, 3000.0f) && d.poseMs == 350 && d.freeze &&
-                                        d.parry && d.sky && Near(d.skyStrength, 1.0f) && d.badLines == 0);
+                                        !d.parry && d.sky && Near(d.skyStrength, 1.0f) && d.badLines == 0);
     const kb::Settings s = kb::Parse(true,
                                      "reach 20\nring 4.5\npull 0.5\nmost 3\nleave 50\npose 0\nfreeze no\nparry no\n"
                                      "sky none\nsky strength 0.5  # half\n");
@@ -362,6 +362,24 @@ void TestTargets() {
     Check("targets: names", std::strcmp(kb::SkipName(kb::Skip::NotEngaged), "not in the fight (unaware)") == 0);
 }
 
+void TestStrike() {
+    Check("strike: one kills", Near(kb::StrikeAmount(-14.1f, 75.0f, false, 0), -(75.0f + kb::kKillMargin)));
+    Check("strike: a light touch kills too", kb::StrikeAmount(-0.5f, 120.0f, false, 0) < -120.0f);
+    Check("strike: a boss takes two", Near(kb::StrikeAmount(-20.0f, 400.0f, true, 0), -200.0f) &&
+                                          kb::StrikeAmount(-20.0f, 200.0f, true, 1) < -200.0f);
+    Check("strike: a boss's first never less than the hit", Near(kb::StrikeAmount(-300.0f, 400.0f, true, 0), -300.0f));
+    Check("strike: no damage, no change", kb::StrikeAmount(0.0f, 75.0f, false, 0) == 0.0f &&
+                                              kb::StrikeAmount(5.0f, 75.0f, false, 0) == 5.0f &&
+                                              kb::StrikeAmount(-5.0f, 0.0f, false, 0) == -5.0f);
+    const float launches[2][3] = {{1000.0f, 0.0f, 0.0f}, {0.0f, 2000.0f, 500.0f}};
+    const float archer[3] = {1200.0f, 100.0f, 0.0f};
+    const float other[3] = {1500.0f, 0.0f, 0.0f};
+    Check("launch: an archer who shot", kb::NearLaunch(archer, launches, 2) && !kb::NearLaunch(other, launches, 2) &&
+                                            !kb::NearLaunch(archer, launches, 0));
+    const kb::Settings yes = kb::Parse(true, "parry yes\n");
+    Check("parry: none by default, `parry yes` brings it back", yes.parry && yes.badLines == 0);
+}
+
 void TestFade() {
     Check("fade: never opened", rm::Weight(0, 0, false, 5000) == 0.0f);
     Check("fade: at the cast", Near(rm::Weight(1000, 0, false, 1000), 0.0f, 1e-4f));
@@ -604,6 +622,7 @@ int main() {
     TestSpellAndSign();
     TestRealmWords();
     TestTargets();
+    TestStrike();
     TestFade();
     TestBodies();
     TestSprites();
