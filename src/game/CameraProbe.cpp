@@ -713,6 +713,12 @@ std::atomic<bool> g_hideHead{true};  // his head out of the view (no show_head.t
 // This pose's head joints were collapsed: the old way, only while head_view.txt's view hide is
 // not working (HeadwearGame.h CollapseHead; docs/HEAD-SHADOW-PLAN.md 6).
 std::atomic<bool> g_headCollapsing{true};
+// The move's view (MoveFollow.h MoveView) is backed up over him: his head, hair, mask, helmet and
+// the creator's worn pieces are drawn in the view (owner 2026-12-16 ~13:00: "it needs to show the
+// HEAD when the camera is controlled, and hide it when done"), as the creator's preview does
+// (headwear::LeaveFirstPerson), from the moment the view starts moving inside the quick fade's
+// black until it is back.
+std::atomic<bool> g_moveViewHead{false};
 std::atomic<bool> g_pairStereo{false};  // stereo_on.txt
 std::atomic<bool> g_jinArms{true};      // no_jin_arms.txt turns them off
 std::atomic<bool> g_bodyFollow{true};   // no_body_follow.txt turns it off
@@ -15742,6 +15748,15 @@ bool CollapseHeadNow() {
     return collapse;
 }
 
+// The same through his eyes in play, but never while the move's view shows his head.
+bool CollapseHeadInPlay() {
+    if (g_moveViewHead.load(std::memory_order_relaxed)) {
+        g_headCollapsing.store(false, std::memory_order_relaxed);
+        return false;
+    }
+    return CollapseHeadNow();
+}
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     TSV_PERF("pose: a pose job (OnModelPoseDone)");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
@@ -15825,7 +15840,13 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
         return;
     }
-    headwear::NoteFirstPerson();  // head_view.txt, hide_hair.txt and the rest: through his eyes
+    if (g_moveViewHead.load(std::memory_order_relaxed)) {
+        // The move's view is behind and over him: his head is drawn in the view, as in the
+        // creator's preview (and hidden again as soon as this stops: the next pose notes it).
+        headwear::LeaveFirstPerson();
+    } else {
+        headwear::NoteFirstPerson();  // head_view.txt, hide_hair.txt and the rest: through his eyes
+    }
     NoteEyeToSkull(job, joints, false);
     if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
         return;  // already has every edit, including the hidden head
@@ -15989,7 +16010,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
                             g_sphereHide.load(std::memory_order_relaxed);
     // head_view.txt working: his head is left out of the view draw by draw and his pose keeps it
     // (his shadow too); else the old ways below (CollapseHeadNow).
-    if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadNow() &&
+    if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadInPlay() &&
         (ConeCull(job, joints, count, frame) ||  // body_cull.txt: the cone, or else
          (sphereHide ? HideInSphere(job, joints, count, frame) : CollapseHead(joints, count))) &&
         g_headHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
@@ -24757,6 +24778,12 @@ void OnSetPose(SafetyHookContext& ctx) {
             const bool any = vs.viewBackCm != 0.0f || vs.viewUpCm != 0.0f || vs.viewTiltDeg != 0.0f;
             bool changed = false;
             const float w = moveViewEase.Update(bodyHero && moveViewOn && any, viewDt, &changed);
+            const bool showHead = movefollow::MoveViewShowsHead(w);  // in the fade's black
+            if (g_moveViewHead.exchange(showHead, std::memory_order_relaxed) != showHead) {
+                Log("move view: his head %s in the view (%s)",
+                    showHead ? "SHOWN" : "hidden again",
+                    showHead ? "the view backed up over him" : "the view is back on his eyes");
+            }
             if (changed && vs.fade) {
                 xr::NoteViewSnap();  // the quick fade covers the ease (black 40..120 ms)
             }
