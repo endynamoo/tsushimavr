@@ -1234,6 +1234,39 @@ void TestUiMap() {
     Near("map: NaN is none", dim.Share(0, 5), 0.0f);
     m.Reset();
     Check("map: reset", m.readings == 0 && m.Share(MapRow(0.15f), MapCol(0.5f)) == 0.0f);
+    // The UI's box and its hollow middle (the single flat quad's research).
+    {
+        UiMap b;
+        std::vector<float> c2(kMapRows * kMapCols, 0.0f);
+        const auto lit = [&](float u0, float v0, float u1, float v1) {
+            for (int r = 0; r < kMapRows; ++r)
+                for (int c = 0; c < kMapCols; ++c) {
+                    const float u = (c + 0.5f) / kMapCols, v = (r + 0.5f) / kMapRows;
+                    if (u >= u0 && u < u1 && v >= v0 && v < v1) c2[r * kMapCols + c] = 0.5f;
+                }
+        };
+        lit(0.05f, 0.05f, 0.30f, 0.20f);  // the objective, top left
+        lit(0.70f, 0.80f, 0.95f, 0.95f);  // the tools, bottom right
+        b.Add(c2.data(), kMapCols);
+        const MapExtent e = MapBox(b, kMapCutLeast);
+        Check("box: around both", e.u0 <= 0.07f && e.u1 >= 0.93f && e.v0 <= 0.06f && e.v1 >= 0.94f);
+        Check("box: the hollow middle", e.gap0 >= 0.19f && e.gap0 <= 0.23f && e.gap1 >= 0.77f && e.gap1 <= 0.81f);
+        const MapExtent none = MapBox(UiMap{}, kMapCutLeast);
+        Check("box: none", none.u0 < 0.0f && none.gap0 < 0.0f);
+        char full[kMapCols * kMapRows + kMapRows];
+        MapTextFull(b, full, sizeof(full));
+        Check("box: the full map's size", std::strlen(full) == static_cast<size_t>(kMapCols * kMapRows + kMapRows - 1));
+        Check("box: the full map has UI", std::strchr(full, '#') != nullptr);
+        Check("box: ui_map_full off by default", !Parse("").uiMapFull);
+        Check("box: ui_map_full = 1", Parse("ui_map_full = 1").uiMapFull);
+    }
+    // A flat quad's corners and its text (Quest 3: 35 deg corners).
+    Near("fit: a 16:9 quad within 35 deg", FlatWidthForCorner(35.0f, 9.0f / 16.0f), 62.8f, 0.3f);
+    Near("fit: and back", FlatCornerDeg(FlatWidthForCorner(35.0f, 9.0f / 16.0f), 9.0f / 16.0f), 35.0f, 0.01f);
+    Near("fit: 22 px text at 63 deg", FlatFeatureDeg(22.0f / 2560.0f, 62.8f), 0.60f, 0.02f);
+    Near("fit: the width for 0.6 deg", FlatWidthForFeature(22.0f / 2560.0f, FlatFeatureDeg(22.0f / 2560.0f, 50.0f)),
+         50.0f, 0.01f);
+    Near("fit: the eye's shape within 35 deg", FlatWidthForCorner(35.0f, 2880.0f / 2688.0f), 51.1f, 0.2f);
     // The settings word.
     Check("map: on by default", Parse("").uiMap);
     Check("map: ui_map = 0", !Parse("ui_map = 0").uiMap);

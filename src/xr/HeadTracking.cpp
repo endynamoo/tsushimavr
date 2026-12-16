@@ -9024,6 +9024,13 @@ bool CreateSwapchain() {
     }
     g_swapchainWidth = configs[0].recommendedImageRectWidth;
     g_swapchainHeight = configs[0].recommendedImageRectHeight;
+    // The single flat HUD quad's research (docs/VR-UI-SINGLE-QUAD.md): the runtime's own sizes.
+    for (uint32_t i = 0; i < viewCount && i < 2; ++i) {
+        Log("xr: view %u: recommended %ux%u (max %ux%u), samples %u (max %u)", i,
+            configs[i].recommendedImageRectWidth, configs[i].recommendedImageRectHeight,
+            configs[i].maxImageRectWidth, configs[i].maxImageRectHeight,
+            configs[i].recommendedSwapchainSampleCount, configs[i].maxSwapchainSampleCount);
+    }
     // resolution.txt's record of the headset (docs/HEADSET-RESOLUTION.md).
     headsetres::SetEyeSize(g_swapchainWidth, g_swapchainHeight, g_xrSystemName, g_xrRuntimeName);
 
