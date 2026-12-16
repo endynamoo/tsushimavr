@@ -3575,6 +3575,10 @@ set_target_properties(kunai_arc_selftest PROPERTIES
 # shot in a fan (MultiHold.h, multi_hold.txt). Run: build/bin/multi_hold_selftest.exe
 tsv_selftest(multi_hold_selftest)
 
+# What the player stuck in a body follows the bone it went into: through the ragdoll, a flying head,
+# a cut-off part (StuckFollow.h). Run: build/bin/stuck_follow_selftest.exe
+tsv_selftest(stuck_follow_selftest)
+
 # Weapon system: a release from the real hand motion (ThrowRelease.h; docs/WEAPON-SYSTEM.md). Run:
 #   build/bin/throw_release_selftest.exe
 add_executable(throw_release_selftest tests/throw_release_selftest.cpp)

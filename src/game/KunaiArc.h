@@ -21,8 +21,9 @@
 //      model per kunai on the forearm (WornShown, WornOffset), less the one in a hand.
 //   5. A kunai let go without a throw drops to the ground below the hand (Field::AddGround): its
 //      model lies there, and a grip within `handCm` of it picks it back up.
-//   6. A kunai that hit an enemy stays with his body (Field::AddOnBody); once he is down it is
-//      taken back by walking within `recoverCm` of him (automatic: the cleaner of the two, no
+//   6. A kunai that hit an enemy stays with his body (Field::AddOnBody), fastened to the bone it
+//      went into (StuckFollow.h: it rides his fall, the ragdoll and a cut-off part); once he is
+//      down it is taken back by walking within `recoverCm` of him (automatic: the cleaner of the two, no
 //      reaching into a body on the ground), or by a grip near him. A body the game removes
 //      leaves its kunai on the ground where it lay. A dropped or missed kunai on the ground is
 //      also taken back by walking over it, once Jin has been `kArmCm` away from it (so a drop at
@@ -36,6 +37,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+
+#include "game/StuckFollow.h"
 
 namespace tsv::kunai {
 
@@ -338,6 +341,7 @@ struct Lying {
     float at[3] = {};       // the ground place, or the body's place (his feet) as last read
     bool armed = false;     // a ground kunai: Jin has been kArmCm away since (walking takes it)
     uint32_t id = 0;
+    stuck::Hold hold;       // with onBody: the bone it is fastened to (StuckFollow.h)
 };
 
 enum class Take { None, Walked, Hand };
@@ -374,8 +378,20 @@ public:
 
     // A kunai on the ground at `at`. Returns its id (the oldest goes when full).
     uint32_t AddGround(const float at[3]) { return Add(false, 0, at); }
-    // A kunai in enemy `who`, whose place is `at`.
+    // A kunai in enemy `who`, whose place is `at`; `hold` the bone it is fastened to (StuckFollow.h).
     uint32_t AddOnBody(uintptr_t who, const float at[3]) { return Add(true, who, at); }
+    uint32_t AddOnBody(uintptr_t who, const float at[3], const stuck::Hold& hold) {
+        const uint32_t id = Add(true, who, at);
+        if (Lying* k = Find(id)) k->hold = hold;
+        return id;
+    }
+    // The kunai of id `id`, or null (taken back, or pushed out by a newer one).
+    Lying* Find(uint32_t id) {
+        for (Lying& k : k_) {
+            if (k.used && k.id == id) return &k;
+        }
+        return nullptr;
+    }
 
     // Each frame: a ground kunai is armed once Jin is kArmCm away.
     void Arm(const float feet[3]) {
