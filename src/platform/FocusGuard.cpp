@@ -5,6 +5,7 @@
 #include "platform/FocusGuard.h"
 
 #include <windows.h>
+#include <cstring>
 #include <optional>
 
 #include "common/Log.h"
@@ -112,7 +113,53 @@ void Stop() {
     g_getFocus.reset();
 }
 
+// Which process has the desktop's foreground, logged when it changes (checked every 250 ms). The
+// game opened its own pause menu 2-5 s after each long (1.2 s) press of the menu button in
+// bout 356 with no START from the mod (no PadInject press, the VR menu's KEPT): this line says
+// whether the game's window lost the foreground then (another app, the streamer's window).
+void WatchForeground() {
+    static ULONGLONG last = 0;
+    static DWORD lastPid = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now - last < 250) {
+        return;
+    }
+    last = now;
+    const HWND foreground = g_getForeground ? g_getForeground->call<HWND>() : GetForegroundWindow();
+    DWORD pid = 0;
+    if (foreground) {
+        GetWindowThreadProcessId(foreground, &pid);
+    }
+    static bool seen = false;
+    if (seen && pid == lastPid) {
+        return;
+    }
+    const bool first = !seen;
+    seen = true;
+    lastPid = pid;
+    if (first && pid == GetCurrentProcessId()) {
+        return;  // the game's own at the start: nothing to say
+    }
+    char exe[MAX_PATH] = "?";
+    if (pid != 0) {
+        if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+            DWORD size = MAX_PATH;
+            char path[MAX_PATH];
+            if (QueryFullProcessImageNameA(process, 0, path, &size)) {
+                const char* name = strrchr(path, '\\');
+                strncpy_s(exe, name ? name + 1 : path, _TRUNCATE);
+            }
+            CloseHandle(process);
+        }
+    }
+    Log("focus: the desktop's foreground is now %s (pid %lu)%s", pid ? exe : "nobody",
+        static_cast<unsigned long>(pid),
+        pid == GetCurrentProcessId() ? ": the game's own window again"
+                                     : ": NOT the game's window (the game may pause itself)");
+}
+
 void Tick() {
+    WatchForeground();
     if (g_gameWindow && IsWindow(g_gameWindow)) {
         return;
     }

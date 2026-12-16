@@ -16,6 +16,7 @@
 // right one can be chosen without guessing.
 
 #include "game/CameraProbe.h"
+#include "game/PoseFresh.h"
 #include "game/TrainingYardGame.h"
 #include "game/PracticeYardGame.h"
 #include "feature/Features.h"
@@ -249,6 +250,9 @@
 
 namespace tsv::camera {
 namespace {
+
+// A sample stamped at one of Jin's poses is this image's (game/PoseFresh.h; defined below).
+bool PoseFresh(uint64_t tick, uint64_t now);
 
 constexpr uintptr_t kBuilderEntry = 0xEF1D90;   // rcx = destination - 0x80
 constexpr uintptr_t kBuilderReturn = 0xB2E6AC;  // after the builder call
@@ -1385,7 +1389,7 @@ PovHands g_povHands;  // under g_povArmsMutex
 
 bool CutscenePovActive() {
     return g_povView.load(std::memory_order_relaxed) &&
-           GetTickCount64() - g_povTick.load(std::memory_order_relaxed) <= 100;
+           PoseFresh(g_povTick.load(std::memory_order_relaxed), GetTickCount64());
 }
 std::atomic<uint64_t> g_cameraCount{0};
 
@@ -1731,7 +1735,7 @@ HandFrame SampleHands() {
     }
     for (int side = 0; side < 2; ++side) {
         const uint64_t tick = xr::HandPoseTickMs(side);
-        held.valid[side] = tick != 0 && now - tick <= 100 &&
+        held.valid[side] = tick != 0 && PoseFresh(tick, now) &&
                            xr::HandPose(side, held.position[side], held.orientation[side]);
     }
     return held;
@@ -1772,6 +1776,44 @@ struct BubbleNeck {
 };
 std::mutex g_bubbleNeckMutex;
 BubbleNeck g_bubbleNeck;
+
+// The game's pose gaps (game/PoseFresh.h): noted at each of Jin's own poses, read by every
+// pose-driven freshness check through PoseFreshMs().
+std::mutex g_poseClockMutex;
+posefresh::Clock g_poseClock;
+std::atomic<uint64_t> g_poseFreshMs{posefresh::kBaseMs};
+
+void NotePoseGap(uint64_t now) {
+    uint64_t window = posefresh::kBaseMs, gap = 0;
+    {
+        std::lock_guard lock(g_poseClockMutex);
+        g_poseClock.Note(now);
+        window = g_poseClock.WindowMs();
+        gap = g_poseClock.GapMs();
+    }
+    const uint64_t was = g_poseFreshMs.exchange(window, std::memory_order_relaxed);
+    // One line when the window leaves or comes back to 100 ms (at most once a second), and every
+    // 10 s while it is longer.
+    static std::atomic<uint64_t> logged{0};
+    const bool crossed = (was > posefresh::kBaseMs) != (window > posefresh::kBaseMs);
+    const uint64_t last = logged.load(std::memory_order_relaxed);
+    if ((crossed && now - last >= 1000) ||
+        (window > posefresh::kBaseMs && now - last >= 10000)) {
+        logged.store(now, std::memory_order_relaxed);
+        Log("pose fresh: a pose of Jin's counts as this image's for %llu ms (the longest gap "
+            "between his poses lately %llu ms; 100 ms at 25 ticks a second and more, %llu at "
+            "most)%s",
+            static_cast<unsigned long long>(window), static_cast<unsigned long long>(gap),
+            static_cast<unsigned long long>(posefresh::kCapMs),
+            window > posefresh::kBaseMs ? ": the game's ticks are slow, the view stays on his neck"
+                                        : "");
+    }
+}
+
+// The shared freshness test for samples stamped at Jin's poses.
+bool PoseFresh(uint64_t tick, uint64_t now) {
+    return posefresh::Fresh(tick, now, g_poseFreshMs.load(std::memory_order_relaxed));
+}
 // 0: today's camera, 1: the bubble (a blend only while it comes or goes). The auto-centre, the
 // near plane and the near hide read it.
 std::atomic<float> g_bubbleWeight{0.0f};
@@ -1941,7 +1983,7 @@ bool PoseJinSpine(uintptr_t job, uintptr_t joints, uint32_t count, const HandFra
                   float turn, float stride, float control, float speed, float* drop, float up[3],
                   float root[3]) {
     float world[16]{};  // Jin's root: rows forward, left, up, position
-    if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+    if (!frame.tick || !PoseFresh(frame.tick, GetTickCount64()) || !ReadFloats(job, world, 16)) {
         return false;
     }
     float lean[3];
@@ -2278,7 +2320,7 @@ void CentreJin(float* joints, uint32_t count, const float world[16], const HandF
 Stance TurnJin(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& frame) {
     Stance stance;
     float world[16]{};  // Jin's root: rows forward, left, up, position
-    if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+    if (!frame.tick || !PoseFresh(frame.tick, GetTickCount64()) || !ReadFloats(job, world, 16)) {
         g_bodyTurn.store(0.0f, std::memory_order_relaxed);
         g_upright.store(0.0f, std::memory_order_relaxed);
         return stance;
@@ -2612,7 +2654,7 @@ void StepJinFeet(uintptr_t joints, uint32_t count, const float up[3], const Stan
                         g_roomSteps.load(std::memory_order_relaxed) && roommove::Ready() &&
                         stance.riding == 0 && stance.feet && !stance.walking &&
                         !xr::PlayerMoving() && stance.control > 0.99f && ok != 0 &&
-                        now - ok <= 100 && !g_bodyTest.load(std::memory_order_relaxed);
+                        PoseFresh(ok, now) && !g_bodyTest.load(std::memory_order_relaxed);
     if (!stepper.Update(home, active, dt, target)) {
         return;
     }
@@ -3253,7 +3295,7 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
     {
         std::lock_guard blade(g_bladeMutex);
         // Not on its way to the hand: let go of then, it falls when it gets there.
-        in.bladeValid = g_blade.tick != 0 && in.now - g_blade.tick <= 100 &&
+        in.bladeValid = g_blade.tick != 0 && PoseFresh(g_blade.tick, in.now) &&
                         !g_forcePull.active();
         std::memcpy(in.blade, g_blade.matrix, sizeof(in.blade));
     }
@@ -4534,7 +4576,7 @@ float StopAtSelf(int side, uintptr_t joints, float control, float anchored,
     {
         std::lock_guard others(g_othersMutex);
         const OtherThings& other = g_others[side];
-        if (other.tick != 0 && GetTickCount64() - other.tick <= 100) {
+        if (other.tick != 0 && PoseFresh(other.tick, GetTickCount64())) {
             for (int i = 0; i < other.count && count < kMostThings; ++i) {
                 things[count++] = other.things[i];
             }
@@ -4652,7 +4694,7 @@ float TouchHand(int side, const float world[16], bool active, nativearms::HandTa
         std::memcpy(g_touchPoints[side], points, sizeof(points));
         g_touchActive[side] = active;
         g_touchTick[side] = now;
-        if (g_contactTick == 0 || now - g_contactTick > 100) {
+        if (g_contactTick == 0 || !PoseFresh(g_contactTick, now)) {
             return 0.0f;
         }
         contact = g_touchContact[side];
@@ -4765,7 +4807,7 @@ float TouchSword(const float world[16], bool held, const char* why, const heldbl
         nativedraw::Compose(model, world, sword);  // in the world
         std::memcpy(g_swordTouchPose[slot], sword, sizeof(sword));
         g_swordTouchShape[slot] = shape;
-        fresh = g_swordContactTick[slot] != 0 && now - g_swordContactTick[slot] <= 100;
+        fresh = g_swordContactTick[slot] != 0 && PoseFresh(g_swordContactTick[slot], now);
         if (fresh) {
             contact = g_swordContact[slot];
         }
@@ -5374,7 +5416,7 @@ void FeelTouch(int side, float self, float surface) {
 bool RecoilShift(float out[3]) {
     std::lock_guard lock(g_recoilMutex);
     std::memcpy(out, g_recoilShift, sizeof(g_recoilShift));
-    return g_recoilTick != 0 && GetTickCount64() - g_recoilTick <= 100;
+    return g_recoilTick != 0 && PoseFresh(g_recoilTick, GetTickCount64());
 }
 
 void SetRecoilShift(const float* shift) {
@@ -6718,7 +6760,7 @@ void ReinRopeHorse(uintptr_t job, uintptr_t joints, uint32_t count, int stage) {
     ModelToWorld(world, head, headAt);
     ModelToWorld(world, saddle, saddleAt);
     std::lock_guard lock(g_ropeMutex);
-    if (g_ropeHorse.job != job || now - g_ropeHorse.tick > 100) {
+    if (g_ropeHorse.job != job || !PoseFresh(g_ropeHorse.tick, now)) {
         return;
     }
     const float* before = g_ropeHorse.joints[reinrope::kHeadJoint];
@@ -7065,7 +7107,7 @@ void RopeFreeImage(uintptr_t job, uintptr_t joints, const float world[16], const
             in.neckCount = 0;
         }
     }
-    const bool palms = inverse && g_ropePalmTick != 0 && now - g_ropePalmTick <= 100;
+    const bool palms = inverse && g_ropePalmTick != 0 && PoseFresh(g_ropePalmTick, now);
     for (int h = 0; h < rope::kHands; ++h) {
         if (palms) {
             rope::Mul(g_ropePalmWorld[h], toModel, in.palm[h]);
@@ -7234,7 +7276,7 @@ void RopeHoldImage(uintptr_t job, uintptr_t joints, const float world[16], const
         }
     }
     float toModel[16];
-    const bool palms = g_ropePalmTick != 0 && now - g_ropePalmTick <= 100 &&
+    const bool palms = g_ropePalmTick != 0 && PoseFresh(g_ropePalmTick, now) &&
                        rope::Inverse(world, toModel);
     for (int h = 0; h < rope::kHands; ++h) {
         if (palms) {
@@ -7529,7 +7571,7 @@ heldblade::Spec TantoSpec(const TantoPose& p) {
 // or the last; false when it is not known.
 bool PlayerHandJoint(int side, float out[16]) {
     std::lock_guard lock(g_handsMutex);
-    if (side < 0 || side > 1 || !g_handJointKnown[side] || GetTickCount64() - g_handJointTick > 100) {
+    if (side < 0 || side > 1 || !g_handJointKnown[side] || !PoseFresh(g_handJointTick, GetTickCount64())) {
         return false;
     }
     std::memcpy(out, g_handJoint[side], sizeof(g_handJoint[side]));
@@ -8187,7 +8229,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         {
             std::lock_guard palm(g_grabMutex);
             const uint64_t tick = GetTickCount64();
-            left.hand.palmKnown = tracked[0] && g_palmTick[0] != 0 && tick - g_palmTick[0] <= 100;
+            left.hand.palmKnown = tracked[0] && g_palmTick[0] != 0 && PoseFresh(g_palmTick[0], tick);
             std::memcpy(left.hand.palm, g_palm[0], sizeof(left.hand.palm));
             left.weights = g_grabWeights;
             left.gadget = xr::GadgetHeld(0) == torsogadgets::Item::None ? g_gadgetNear[0] : -1.0f;
@@ -8435,7 +8477,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     {
         std::lock_guard palm(g_grabMutex);
         const uint64_t tick = GetTickCount64();
-        reach.palmKnown = tracked[1] && g_palmTick[1] != 0 && tick - g_palmTick[1] <= 100;
+        reach.palmKnown = tracked[1] && g_palmTick[1] != 0 && PoseFresh(g_palmTick[1], tick);
         std::memcpy(reach.palm, g_palm[1], sizeof(reach.palm));
         reach.weights = g_grabWeights;
         reach.gadget = xr::GadgetHeld(1) == torsogadgets::Item::None ? g_gadgetNear[1] : -1.0f;
@@ -9252,7 +9294,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             std::lock_guard palm(g_grabMutex);
             const uint64_t tick = GetTickCount64();
             for (int s = 0; s < 2; ++s) {
-                fingersKnown[s] = tracked[s] && g_palmTick[s] != 0 && tick - g_palmTick[s] <= 100;
+                fingersKnown[s] = tracked[s] && g_palmTick[s] != 0 && PoseFresh(g_palmTick[s], tick);
                 std::memcpy(fingers[s], g_fingersWay[s], sizeof(fingers[s]));
             }
         }
@@ -9868,7 +9910,7 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
     }
     // Its sheath in the left hand, or on its way back to the belt (Scabbard.h): its own joint,
     // which carries the sheath (and the tanto, while it is in it).
-    if (p.sheathMoved && p.tick && GetTickCount64() - p.tick <= 100 && p.sheathJoint < count &&
+    if (p.sheathMoved && p.tick && PoseFresh(p.tick, GetTickCount64()) && p.sheathJoint < count &&
         nativesword::Rigid(p.sheathJointPose)) {
         WriteJoint(joints, p.sheathJoint, p.sheathJointPose);
     }
@@ -9880,7 +9922,7 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
     feed.crouched = p.crouched;
     const uint64_t now = GetTickCount64();
     float root[16]{};
-    if (!p.tick || now - p.tick > 100 || p.state == State::Stored || !ReadFloats(job, root, 16) ||
+    if (!p.tick || !PoseFresh(p.tick, now) || p.state == State::Stored || !ReadFloats(job, root, 16) ||
         !nativesword::Rigid(root)) {
         frozenKnown = false;
         realhit::SetTanto(feed);
@@ -10051,7 +10093,7 @@ bool TantoHandle(nativearms::HandTarget* hand, float* share) {
         p = g_tantoPose;
     }
     *share = p.anchor;
-    if (!(p.anchor > 0.0f) || !p.tick || GetTickCount64() - p.tick > 100 ||
+    if (!(p.anchor > 0.0f) || !p.tick || !PoseFresh(p.tick, GetTickCount64()) ||
         !nativesword::Rigid(p.sheath)) {
         return false;
     }
@@ -10076,7 +10118,7 @@ bool TantoHeldNow(heldblade::Spec* spec = nullptr, float* sheath = nullptr,
         std::lock_guard pose(g_tantoPoseMutex);
         p = g_tantoPose;
     }
-    const bool held = p.tick != 0 && GetTickCount64() - p.tick <= 100 &&
+    const bool held = p.tick != 0 && PoseFresh(p.tick, GetTickCount64()) &&
                       p.state == tanto::State::Held && p.turn >= 1.0f;
     if (spec) {
         *spec = TantoSpec(p);
@@ -10295,7 +10337,7 @@ bool BackSlotTakes(const foreignweapon::Now& now, int side, const char* why, con
         cfg = g_backSlotConfig;
         seen = g_backSlotSeen;
     }
-    const bool fresh = seen.tick != 0 && GetTickCount64() - seen.tick <= 100;
+    const bool fresh = seen.tick != 0 && PoseFresh(seen.tick, GetTickCount64());
     const bool gripLet = why && std::strcmp(why, "the grip let go") == 0;
     const float handCm = fresh && side >= 0 && side < 2 ? seen.cm[side] : -1.0f;
     const float speed = fresh && side >= 0 && side < 2 ? seen.speed[side] : NAN;
@@ -10439,7 +10481,7 @@ void PoseForeign(uintptr_t job, bool katanaHeld, float heading) {
             std::memcpy(g_foreignStop.local, local, sizeof(local));
             g_foreignStop.foreign = now.foreign;
             g_foreignStop.localTick = GetTickCount64();
-            deltaFresh = g_foreignStop.deltaKnown && GetTickCount64() - g_foreignStop.deltaTick <= 100;
+            deltaFresh = g_foreignStop.deltaKnown && PoseFresh(g_foreignStop.deltaTick, GetTickCount64());
             std::memcpy(delta, g_foreignStop.delta, sizeof(delta));
         }
         if (deltaFresh && now.phase == foreignweapon::Phase::Held) {
@@ -10702,7 +10744,7 @@ void TantoColliders(SheathColliders* out, bool tantoHeld) {
         std::lock_guard pose(g_tantoPoseMutex);
         p = g_tantoPose;
     }
-    if (p.tick == 0 || GetTickCount64() - p.tick > 100 || !nativesword::Rigid(p.sheath)) {
+    if (p.tick == 0 || !PoseFresh(p.tick, GetTickCount64()) || !nativesword::Rigid(p.sheath)) {
         return;
     }
     std::memcpy(out->tantoPose, p.sheath, sizeof(out->tantoPose));
@@ -10766,7 +10808,7 @@ LyingEnemies FindLyingEnemies(const float world[16]) {
     uint64_t tick = 0;
     int n = enemyweapons::AllLoose(jin, loose, 4, &tick);
     const uint64_t now = GetTickCount64();
-    if (tick == 0 || now - tick > 100) {
+    if (tick == 0 || !PoseFresh(tick, now)) {
         n = 0;
     }
     const bool headLow = enemyweapons::Current().poleHeadLow;
@@ -10934,7 +10976,7 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
         } else if (draw.state == State::Sliding || draw.state == State::Held) {
             katana = grabsys::State::Held;
             std::lock_guard blade(g_bladeMutex);
-            if (draw.state == State::Held && g_blade.tick != 0 && now - g_blade.tick <= 100) {
+            if (draw.state == State::Held && g_blade.tick != 0 && PoseFresh(g_blade.tick, now)) {
                 nativedraw::Compose(g_blade.matrix, scabbard, sword);  // in the hand
             }
         }
@@ -11135,7 +11177,7 @@ void FeedScabbard(const float root[16], const float scabbard[16],
             std::lock_guard pose(g_tantoPoseMutex);
             p = g_tantoPose;
         }
-        if (p.sheathHeld && p.tick && GetTickCount64() - p.tick <= 100 &&
+        if (p.sheathHeld && p.tick && PoseFresh(p.tick, GetTickCount64()) &&
             nativesword::Rigid(p.sheath)) {
             std::memcpy(model, p.sheath, sizeof(model));
             feed.held = true;
@@ -11690,7 +11732,7 @@ bool ForeignEntry(const nativearms::HandTarget players[2], const bool valid[2], 
     const int main = now.side;
     float hand[16];
     if (!(taken && stop.localKnown && stop.take == now.take && stop.side == main && main >= 0 && main < 2 &&
-          valid[main] && GetTickCount64() - stop.localTick <= 100 && dualwield::HandJoint(main, players[main], hand))) {
+          valid[main] && PoseFresh(stop.localTick, GetTickCount64()) && dualwield::HandJoint(main, players[main], hand))) {
         return false;
     }
     out->slot = kForeignSlot;
@@ -11723,7 +11765,7 @@ void StopForeign(uintptr_t joints, const float* chest, const nativespine::Torso&
     const bool taken = foreignweapon::NowTaken(&now) && now.phase == foreignweapon::Phase::Held;
     const int main = now.side;
     const bool fresh = taken && stop.localKnown && stop.take == now.take && stop.side == main && main >= 0 &&
-                       main < 2 && valid[main] && GetTickCount64() - stop.localTick <= 100;
+                       main < 2 && valid[main] && PoseFresh(stop.localTick, GetTickCount64());
     const float ctrl = main == 0 ? leftControl : control;
     const char* why = !fresh                    ? nullptr
                       : realhit::Finishing()   ? "a finisher"
@@ -11976,7 +12018,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                                           const nativesword::Before& before, float scabbard[16],
                                           LateArm* late) {
     float world[16]{};  // Jin's root: rows forward, left, up, position
-    if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+    if (!frame.tick || !PoseFresh(frame.tick, GetTickCount64()) || !ReadFloats(job, world, 16)) {
         return {};
     }
     for (int row = 0; row < 3; ++row) {
@@ -12271,7 +12313,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         if (katanaInHand && nativesword::Rigid(scabbard)) {
             std::lock_guard blade(g_bladeMutex);
             float shown[16];
-            const bool fresh = g_blade.tick != 0 && GetTickCount64() - g_blade.tick <= 100;
+            const bool fresh = g_blade.tick != 0 && PoseFresh(g_blade.tick, GetTickCount64());
             if (fresh) {
                 nativedraw::Compose(g_blade.matrix, scabbard, shown);
             }
@@ -12555,7 +12597,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             if (katana) {
                 std::lock_guard blade(g_bladeMutex);
                 pulled = g_forcePull.active();
-                const bool fresh = g_blade.tick != 0 && GetTickCount64() - g_blade.tick <= 100;
+                const bool fresh = g_blade.tick != 0 && PoseFresh(g_blade.tick, GetTickCount64());
                 if (fresh && nativesword::Rigid(scabbard)) {
                     nativedraw::Compose(g_blade.matrix, scabbard, wipeFrame);
                     wipeFrameKnown = nativesword::Rigid(wipeFrame);
@@ -12585,7 +12627,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         sheathGripAt = g_tantoConfig.sheathGrip;
         spotOn = g_tantoConfig.on && g_tantoConfig.spot;
     }
-    const bool sheathFresh = sheathPose.tick != 0 && GetTickCount64() - sheathPose.tick <= 100 &&
+    const bool sheathFresh = sheathPose.tick != 0 && PoseFresh(sheathPose.tick, GetTickCount64()) &&
                              nativesword::Rigid(sheathPose.sheath);
     const int sheathHolder = !sheathFresh || !sheathPose.sheathHeld ? -1
                              : g_sheathHeld.load(std::memory_order_relaxed)      ? 0
@@ -13028,7 +13070,7 @@ void TraceBodyGap(uintptr_t job, uintptr_t joints, uint32_t count, const HandFra
         return;
     }
     float world[16]{};  // Jin's root: rows forward, left, up, position
-    if (!frame.tick || GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+    if (!frame.tick || !PoseFresh(frame.tick, GetTickCount64()) || !ReadFloats(job, world, 16)) {
         return;
     }
     const auto toModel = [&world](const float v[3], float out[3]) {
@@ -13684,7 +13726,7 @@ void KeepLeftPose(HeldPose& held, uintptr_t job, uintptr_t output, uintptr_t joi
 
 bool InFirstPersonVr() {
     return g_lockedView.load(std::memory_order_relaxed) &&
-           GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) <= 100;
+           PoseFresh(g_lockTick.load(std::memory_order_relaxed), GetTickCount64());
 }
 
 bool TurnHorseSafely(float* joints, uint32_t count, float angle, float neck) {
@@ -15078,7 +15120,7 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
                 p = g_tantoPose;
             }
             const bool pinched = holds[side] && p.pinch && p.side == side && p.tick != 0 &&
-                                 GetTickCount64() - p.tick <= 100;
+                                 PoseFresh(p.tick, GetTickCount64());
             const bool reverse = static_cast<dualwield::Grip>(g_weapons[kTantoSlot].grip.load(
                                      std::memory_order_relaxed)) == dualwield::Grip::Reverse;
             const fingers::PinchPair pair = fingers::PinchPairFor(reverse);
@@ -15198,7 +15240,7 @@ void BendFingers(uintptr_t job, uintptr_t joints, uint32_t count,
     FingerSurface surfaces[2][fingers::kFingers][kFingerRays];
     {
         std::lock_guard shared(g_touchMutex);
-        if (g_fingerSurfaceTick != 0 && now - g_fingerSurfaceTick <= 100) {
+        if (g_fingerSurfaceTick != 0 && PoseFresh(g_fingerSurfaceTick, now)) {
             std::memcpy(surfaces, g_fingerSurface, sizeof(surfaces));
         }
     }
@@ -15432,7 +15474,7 @@ void PoseCutsceneArms(uintptr_t job, uintptr_t joints, uint32_t count) {
     last = time;
     const uint64_t now = GetTickCount64();
     float world[16]{};  // his root: rows forward, left, up, position
-    bool usable = settings.share > 0.0f && hands.tick != 0 && now - hands.tick <= 100 &&
+    bool usable = settings.share > 0.0f && hands.tick != 0 && PoseFresh(hands.tick, now) &&
                   ReadFloats(job, world, 16);
     for (int row = 0; row < 3 && usable; ++row) {
         const float* axis = world + row * 4;
@@ -15463,7 +15505,7 @@ void PoseCutsceneArms(uintptr_t job, uintptr_t joints, uint32_t count) {
         }
         float position[3]{}, orientation[4]{};
         const uint64_t tick = xr::HandPoseTickMs(side);
-        const bool tracked = tick != 0 && now - tick <= 100 &&
+        const bool tracked = tick != 0 && PoseFresh(tick, now) &&
                              xr::HandPose(side, position, orientation);
         const float share = blend[side].Update(wrist, tracked, true, dt, settings);
         most[side] = std::fmax(most[side], share);
@@ -15550,7 +15592,7 @@ void FollowHead(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame
     }
     float root[16]{}, head[16]{}, pivot[3]{};
     float view[9], skull[9];
-    const bool ready = on && count > kLastHeadJoint && frame.tick && now - frame.tick <= 100 &&
+    const bool ready = on && count > kLastHeadJoint && frame.tick && PoseFresh(frame.tick, now) &&
                        ReadFloats(job, root, 16) &&
                        ReadFloats(joints + kHeadJoint * 0x40, head, 16) &&
                        ReadFloats(joints + kSkullJoint * 0x40 + 0x30, pivot, 3);
@@ -15702,6 +15744,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         return;
     }
     NoteHeroRig(count, herorig::Verdict::Grown);
+    NotePoseGap(GetTickCount64());  // the game's pose gaps: how long a pose of his stays fresh
     ReinRopeOrder(reinrope::Who::Hero);  // rein_rope_probe.txt: the pose order
     g_foreignHeadTick.store(0, std::memory_order_relaxed);
     PublishHeadOffset(job, joints);  // before any edit
@@ -15864,7 +15907,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         std::lock_guard pose(g_tantoPoseMutex);
         tantoPose = g_tantoPose;
     }
-    const bool tantoOut = tantoPose.tick != 0 && GetTickCount64() - tantoPose.tick <= 100 &&
+    const bool tantoOut = tantoPose.tick != 0 && PoseFresh(tantoPose.tick, GetTickCount64()) &&
                           tantoPose.state != tanto::State::Stored;
     // The first blade's push (dual_wield.txt FirstBlade): the katana whenever it is in a hand.
     if (!tantoOut || bladeHeld) {
@@ -16007,7 +16050,7 @@ bool HideInSphere(uintptr_t job, uintptr_t joints, uint32_t count, const HandFra
         settings = g_anchorSettings;
     }
     float centre[3];
-    bool known = frame.tick && GetTickCount64() - frame.tick <= 100 && ReadFloats(job, world, 16);
+    bool known = frame.tick && PoseFresh(frame.tick, GetTickCount64()) && ReadFloats(job, world, 16);
     for (int row = 0; row < 3 && known; ++row) {
         centre[row] = nativearms::Dot(frame.viewFromRoot, world + row * 4);
     }
@@ -16057,7 +16100,7 @@ bool ConeCull(uintptr_t job, uintptr_t joints, uint32_t count, const HandFrame& 
     }
     std::lock_guard lock(mutex);
     float world[16]{};
-    const bool known = settings.on && frame.tick && GetTickCount64() - frame.tick <= 100 &&
+    const bool known = settings.on && frame.tick && PoseFresh(frame.tick, GetTickCount64()) &&
                        ReadFloats(job, world, 16);
     float eye[3], forward[3];
     for (int row = 0; row < 3 && known; ++row) {
@@ -16131,7 +16174,7 @@ void CullNearEye(uintptr_t job, uintptr_t joints, uint32_t count, const HandFram
                          : onFootHide ? bubbleHide
                                       : g_cullRadius.load(std::memory_order_relaxed);
     if ((HeroRiding() != 1 && !inMove && !onFootHide) || !(radius > 0.0f) || !frame.tick ||
-        GetTickCount64() - frame.tick > 100 || !ReadFloats(job, world, 16)) {
+        !PoseFresh(frame.tick, GetTickCount64()) || !ReadFloats(job, world, 16)) {
         cull.Clear();
         g_culled.store(0, std::memory_order_relaxed);
         return;
@@ -16390,7 +16433,7 @@ void TouchFingers(uintptr_t ignore, uint64_t now) {
         std::memcpy(points, g_fingerPoints, sizeof(points));
         std::memcpy(palm, g_fingerPalm, sizeof(palm));
         for (int side = 0; side < 2; ++side) {
-            fresh[side] = g_fingerTick[side] != 0 && now - g_fingerTick[side] <= 100;
+            fresh[side] = g_fingerTick[side] != 0 && PoseFresh(g_fingerTick[side], now);
         }
     }
     FingerSurface found[2][fingers::kFingers][kFingerRays];
@@ -16676,7 +16719,7 @@ void TouchHands(uintptr_t view, const float centre[16], uint64_t now) {
         std::memcpy(points, g_touchPoints, sizeof(points));
         for (int side = 0; side < 2; ++side) {
             active[side] = known && g_touchActive[side] && g_touchTick[side] != 0 &&
-                           now - g_touchTick[side] <= 100;
+                           PoseFresh(g_touchTick[side], now);
         }
     }
     handtouch::Contact contact[2];
@@ -16794,7 +16837,7 @@ void TouchSwordWorld(uintptr_t view, const float centre[16], uint64_t now) {
         std::memcpy(pose, g_swordTouchPose[Slot], sizeof(pose));
         shape = g_swordTouchShape[Slot];
         active = known && g_swordTouchActive[Slot] && g_swordTouchTick[Slot] != 0 &&
-                 now - g_swordTouchTick[Slot] <= 100;
+                 PoseFresh(g_swordTouchTick[Slot], now);
     }
     // About the right shoulder: 25 cm below the eyes, and 18 cm to the side.
     float anchor[3];
@@ -17046,7 +17089,7 @@ float PlaceInBubble(bool bodyHero, const float centre[16], const float rest[16],
         neck = g_bubbleNeck;
     }
     const bool riding = HeroRiding() != 0;
-    const bool fresh = neck.tick != 0 && now - neck.tick <= 100 && neck.joint == settings.joint;
+    const bool fresh = neck.tick != 0 && PoseFresh(neck.tick, now) && neck.joint == settings.joint;
     const char* why = !settings.on ? "off (anchor_bubble.txt)"
                       : !bodyHero  ? "Jin's body is not his (or not read)"
                       : riding     ? "riding: the saddle's own camera"
@@ -17172,7 +17215,7 @@ bool GuardEye(bool onHero, const float centre[16], const float root[3], float ey
         neck = g_drawnNeck;
     }
     const bool usable = onHero && settings.on && settings.guard && neck.tick != 0 &&
-                        now - neck.tick <= 100 && HeroRiding() == 0;
+                        PoseFresh(neck.tick, now) && HeroRiding() == 0;
     float goal[3] = {0.0f, 0.0f, 0.0f};
     float size = 0.0f;
     if (usable) {
@@ -17242,7 +17285,7 @@ bool FloorEye(bool onHero, const float centre[16], const float root[3], float ey
         neck = g_drawnNeck;
     }
     const bool usable = onHero && settings.on && settings.eyeFloor > 0.0f && neck.tick != 0 &&
-                        now - neck.tick <= 100 && HeroRiding() == 0;
+                        PoseFresh(neck.tick, now) && HeroRiding() == 0;
     float goal[3] = {0.0f, 0.0f, 0.0f};
     float size = 0.0f, height = NAN;
     if (usable) {
@@ -17312,7 +17355,7 @@ bool RoomStrictActive() {
 bool RoomFollowAllowed(bool onHero, uint64_t now, bool strict) {
     const uint64_t ok = g_roomOkTick.load(std::memory_order_relaxed);
     return g_roomScale.load(std::memory_order_relaxed) && roommove::Ready() && onHero &&
-           ok != 0 && now - ok <= 100 &&
+           ok != 0 && PoseFresh(ok, now) &&
            (strict || (!xr::PlayerMoving() && !xr::PlayerTurning()));
 }
 
@@ -17499,7 +17542,7 @@ void FollowSteps(bool onHero, const float lean[3], const float centre[16],
             }
             const float eye = g_eyeOverNeck.load(std::memory_order_relaxed);
             const uint64_t eyeTick = g_eyeOverNeckTick.load(std::memory_order_relaxed);
-            if (eyeTick != 0 && now - eyeTick <= 100 && std::isfinite(eye)) {
+            if (eyeTick != 0 && PoseFresh(eyeTick, now) && std::isfinite(eye)) {
                 eyeHeight.Add(eye);
                 eyeLowest = std::fmin(eyeLowest, eye);
             } else {
@@ -18416,7 +18459,7 @@ void PublishHandSlots(uintptr_t joints, uint32_t count) {
         nativearms::HandTarget target{};
         {
             std::lock_guard lock(g_handSlotsMutex);
-            if (g_handSlots[side].targetTick == 0 || now - g_handSlots[side].targetTick > 100) {
+            if (g_handSlots[side].targetTick == 0 || !PoseFresh(g_handSlots[side].targetTick, now)) {
                 continue;
             }
             target = g_handSlots[side].target;
@@ -22624,7 +22667,7 @@ void AimBow(const float base[16], const float eye[3], const cameramath::Recenter
     uint64_t tick = 0;
     const vrbow::DrawOutput draw = xr::BowDraw(&tick);
     const vrbow::Stage stage =
-        config.on && tick != 0 && now - tick <= 100 ? draw.stage : vrbow::Stage::Idle;
+        config.on && tick != 0 && PoseFresh(tick, now) ? draw.stage : vrbow::Stage::Idle;
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
     QueryPerformanceFrequency(&frequency);
@@ -22674,7 +22717,7 @@ void AimBow(const float base[16], const float eye[3], const cameramath::Recenter
     for (int side = 0; side < 2; ++side) {
         const uint64_t handTick = xr::HandPoseTickMs(side);
         float onStage[3];
-        if (handTick == 0 || now - handTick > 100 || !xr::HandPose(side, onStage, q)) {
+        if (handTick == 0 || !PoseFresh(handTick, now) || !xr::HandPose(side, onStage, q)) {
             tracked = false;
             continue;
         }
@@ -22694,9 +22737,9 @@ void AimBow(const float base[16], const float eye[3], const cameramath::Recenter
         knuckles = g_knuckles;
     }
     float knuckleDir[3] = {};
-    const bool knucklesFresh = knuckles.tick != 0 && now - knuckles.tick <= 100;
+    const bool knucklesFresh = knuckles.tick != 0 && PoseFresh(knuckles.tick, now);
     const bool arrowFresh = config.line >= 3 && knuckles.arrowTick != 0 &&
-                            now - knuckles.arrowTick <= 100 && knuckles.betweenKnown;
+                            PoseFresh(knuckles.arrowTick, now) && knuckles.betweenKnown;
     arrownock::Line arrow;
     bool knuckleLine = false;
     if (arrowFresh && knucklesFresh) {
@@ -23486,7 +23529,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
     glow::Line line;
     {
         std::lock_guard lock(g_bladeMutex);
-        if (g_glowTick != 0 && now - g_glowTick <= 100) {
+        if (g_glowTick != 0 && PoseFresh(g_glowTick, now)) {
             line = g_glowLine;
         }
     }
@@ -23494,7 +23537,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
     glow::Line gadget;
     {
         std::lock_guard lock(g_gadgetGlowMutex);
-        if (g_gadgetGlowTick != 0 && now - g_gadgetGlowTick <= 100) {
+        if (g_gadgetGlowTick != 0 && PoseFresh(g_gadgetGlowTick, now)) {
             gadget = g_gadgetGlow;
         }
     }
@@ -23504,7 +23547,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         int count = 0;
         {
             std::lock_guard lock(g_gadgetGlowMutex);
-            if (g_gadgetPlacedTick != 0 && now - g_gadgetPlacedTick <= 100) {
+            if (g_gadgetPlacedTick != 0 && PoseFresh(g_gadgetPlacedTick, now)) {
                 count = g_gadgetPlacedCount;
                 for (int i = 0; i < count; ++i) {
                     placed[i] = g_gadgetPlaced[i];
@@ -23528,7 +23571,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         int gearCount = 0;
         {
             std::lock_guard lock(g_gadgetGlowMutex);
-            if (g_gearPlacedTick != 0 && now - g_gearPlacedTick <= 100) {
+            if (g_gearPlacedTick != 0 && PoseFresh(g_gearPlacedTick, now)) {
                 gearCount = g_gearPlacedCount;
                 for (int i = 0; i < gearCount; ++i) {
                     gearPlaced[i] = g_gearPlaced[i];
@@ -23552,7 +23595,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         float markSize = 1.0f;
         {
             std::lock_guard lock(g_droppedGlowMutex);
-            if (g_droppedGlowTick != 0 && now - g_droppedGlowTick <= 100) {
+            if (g_droppedGlowTick != 0 && PoseFresh(g_droppedGlowTick, now)) {
                 for (int i = 0; i < finder::kMost; ++i) {
                     dropped[i] = g_droppedGlow[i];
                     markStrength[i] = g_finderStrength[i];
@@ -23573,7 +23616,7 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
     glow::Line mount;
     {
         std::lock_guard lock(g_mountGlowMutex);
-        if (g_mountGlowTick != 0 && now - g_mountGlowTick <= 100) {
+        if (g_mountGlowTick != 0 && PoseFresh(g_mountGlowTick, now)) {
             mount = g_mountGlow;
         }
     }
@@ -24154,7 +24197,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             float neckOff[3] = {NAN, NAN, NAN};
             {
                 std::lock_guard lock(g_bubbleNeckMutex);
-                if (g_bubbleNeck.tick != 0 && now - g_bubbleNeck.tick <= 100) {
+                if (g_bubbleNeck.tick != 0 && PoseFresh(g_bubbleNeck.tick, now)) {
                     std::memcpy(neckOff, g_bubbleNeck.drawn, sizeof(neckOff));
                 }
             }
@@ -24494,7 +24537,7 @@ bool OwnsView(uintptr_t view) {
         return false;
     }
     if (view == g_lockedView.load(std::memory_order_relaxed) &&
-        GetTickCount64() - g_lockTick.load(std::memory_order_relaxed) <= 100) {
+        PoseFresh(g_lockTick.load(std::memory_order_relaxed), GetTickCount64())) {
         return true;
     }
     return view == g_povView.load(std::memory_order_relaxed) && CutscenePovActive();
@@ -29432,6 +29475,8 @@ bool TakeGadgetFallback(GadgetRelease* out) {
 }
 
 void FoliageMark() { g_foliageMarkWanted.store(true, std::memory_order_relaxed); }
+
+uint64_t PoseFreshMs() { return g_poseFreshMs.load(std::memory_order_relaxed); }
 
 uint32_t HeroJoints(uint64_t* tick) {
     const uint32_t joints = g_heroJoints.load(std::memory_order_relaxed);
