@@ -13,7 +13,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling pre-beta: v0.3.4, Stairway to Beta Day 2** · Total working hours: **161** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling pre-beta: v0.3.5, Stairway to Beta Day 3** · Total working hours: **171** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -67,14 +67,37 @@ Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks wh
     - the VR UI rework;
     - bindings for the Steam Frame, Index, Vive, WMR, Reverb G2 and Pico.
   - [Release notes](docs/release-notes/v0.3.4.md).
-- **Next (Day 3):**
-  - **The VR UI fixes, already built:** the HUD's parts, menus and the floating screen, and banner layout.
-  - **The samurai's shadow with frame generation, and the shield tilt.**
-  - **Walk-up activities** like the horse's (shrines, hot springs, haiku).
-  - **Our tales in the game's own banners:** banners that end on their own.
-  - **The game's own smoke and fire effects.**
-  - **The Legends bridge** (Legends gear and the lobby as the VR main menu).
-  - **A test on the SteamVR runtime.**
+- **Day 3 (Wednesday), shipped as v0.3.5** (a QA and polish day):
+  - ✅ **Verified in the headset:**
+    - the crash after a save or load fixed;
+    - the ground whole (the detail distance back near the game's own);
+    - the weather holding through menus;
+    - the frame generation fixes;
+    - a health-only HUD with peripheral cues;
+    - ink banners and ink menus;
+    - magnetic blocking;
+    - three kunai at once;
+    - multi-nock;
+    - Kanashibari's frozen, one-hit realm under a black sun;
+    - the bow over the left shoulder and the quiver at the right hip;
+    - forearm kunai on top of the arm;
+    - focused hearing by cupping the right ear;
+    - the crouch in tall grass;
+    - the assassination camera;
+    - the samurai creator's camera.
+  - 🧪 **New, still to verify:**
+    - finishers that only lock once they really start;
+    - arrows that curve into your target;
+    - the shield bash;
+    - walking up to Collect rewards;
+    - the area's name and pick-ups moved into view;
+    - grass bending around you.
+  - [Release notes](docs/release-notes/v0.3.5.md), with the known issues.
+- **Next (Day 4):**
+  - **The jutsu skill tree:** original arts (ward, heal, fireball, lightning, ghost kunai, ink cloak) with Tama points and a Skills page.
+  - **The inventory redesign:** real items you can store and drop.
+  - **Severed heads and the forearm kunai row:** fixes ready.
+  - **Moving soft shadows with frame generation.**
 - **Thursday:** 🧪 XeSS and DLSS per eye (Intel and NVIDIA cards), then crashes, smoothness and notes.
 - **Friday, December 18: the beta.**
 
