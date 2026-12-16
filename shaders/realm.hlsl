@@ -8,6 +8,7 @@
 //   3 the onryo's own (its box): dimmed where the depth is near the eye
 //   4 a sprite: a crow, a leaf or a wisp of smoke, where the stencil is 0
 //   5 an enemy's mark again: its red glow added
+// A sprite of kind 3 is the black sun: a black disc with a thin red corona, over the sky only.
 // Modes 1, 3 and 5 blend with two outputs (out = target0 + image * target1), so nothing reads the image.
 //
 // Straight code, as sparks.hlsl, flame.hlsl and highlight.hlsl: no loops, no dynamic indexing, no
@@ -28,6 +29,7 @@ cbuffer Constants : register(b0) {
     float4 ink;    // how dark the world goes, the edges' bleed, the onryo's own kept at, depth known (1)
     float4 depth;  // render/GameDepth.h Params: cm = x / (d * y + z)
     float4 extra;  // the target's power (2.2 sRGB, else 1), the red's push, -, -
+    float4 grade;  // the ink's red-grey tint
 };
 Texture2D<float> gameDepth : register(t0);
 SamplerState pointClamp : register(s0);
@@ -120,6 +122,17 @@ float Leaf(float2 q, float flap, float aa) {
     return saturate(leaf * vein);
 }
 
+// The black sun: its disc (1 inside) and its corona's light, `q` in the sprite's -1 .. 1 (the
+// sprite is kSunQuad (2.6) radii across each way).
+float2 Sun(float2 q, float aa, float time) {
+    float r = length(q) * 2.6;
+    float disc = 1.0 - smoothstep(1.0 - aa * 2.6, 1.0, r);
+    float flicker = 0.85 + 0.15 * sin(time * 1.3 + atan2(q.y, q.x) * 5.0);
+    float ring = exp(-max(r - 1.0, 0.0) * 9.0) * smoothstep(0.92, 1.0, r) * flicker;
+    float glow = exp(-max(r - 1.0, 0.0) * 2.2) * 0.3 * smoothstep(0.95, 1.0, r);
+    return float2(disc, saturate(ring + glow));
+}
+
 // A wisp of smoke: soft, round, broken up by slow noise (`seed` its own).
 float Smoke(float2 q, float seed, float time) {
     float r = length(q);
@@ -148,9 +161,9 @@ PSOut PSMain(VSOut i) {
     // The ink, darker at the edges where it bleeds in (fixed to the view, drifting slowly).
     float2 v = float2(i.place.x / aspect, i.place.y);
     float n = Noise(v * 3.0 + float2(time * 0.07, -time * 0.05));
-    float bleed = smoothstep(0.75, 1.25, length(v) + 0.35 * (n - 0.5)) * saturate(ink.y);
+    float bleed = smoothstep(0.85, 1.4, length(v) + 0.35 * (n - 0.5)) * saturate(ink.y);
     float dark = lerp(saturate(ink.x), 1.0, bleed);
-    float inked = 1.0 - dark * strength;
+    float3 inked = lerp(float3(1.0, 1.0, 1.0), (1.0 - dark) * saturate(grade.rgb), strength);
     // Within the mark's own depth (soft over 10 cm), or the whole mark without the depth.
     float within = saturate((cm - look.x) / 10.0) * saturate((look.y - cm) / 10.0);
     float own = lerp(1.0, within, known);
@@ -160,10 +173,10 @@ PSOut PSMain(VSOut i) {
     float3 redTimes = lerp(float3(1.0, 1.0, 1.0), push, strength);
     float breathe = 1.0 + 0.1 * sin(time * 2.0 * kPi * 0.25);
     float body = own * weight;
-    float3 bodyTimes = lerp(float3(inked, inked, inked), redTimes, body);
+    float3 bodyTimes = lerp(inked, redTimes, body);
     float3 bodyAdd = red.rgb * red.w * strength * breathe * body;
     // 3: the onryo's own, dimmed.
-    float dimTimes = lerp(inked, lerp(1.0, saturate(ink.z), strength), body);
+    float3 dimTimes = lerp(inked, lerp(1.0, saturate(ink.z), strength).xxx, body);
     // 4: the sprite.
     float aa = max(fwidth(i.local.x), 0.02) * 1.5;
     float kind = look.x;
@@ -174,14 +187,22 @@ PSOut PSMain(VSOut i) {
     float3 tint = PICK(kind < 0.5, red.rgb * 0.85, PICK(kind < 1.5, red.rgb * 1.15, red.rgb * 0.6));
     float alpha = saturate(cover * look.z);
     float3 spriteColor = pow(saturate(tint), power) * alpha;
+    // The sun: over the sky only (the game's depth far off), when the depth is known.
+    float2 sun = Sun(i.local, aa, time);
+    float sky = lerp(1.0, step(30000.0, cm), known);
+    float sunAlpha = saturate(max(sun.x, sun.y * 0.9) * sky * strength);
+    float3 sunColor = pow(saturate(red.rgb * 1.2), power) * sun.y * (1.0 - sun.x) * sky * strength;
+    bool isSun = kind > 2.5;
+    spriteColor = PICK(isSun, sunColor, spriteColor);
+    alpha = PICK(isSun, sunAlpha, alpha);
     bool isBody = mode > 1.5 && mode < 2.5;
     bool isDim = mode > 2.5 && mode < 3.5;
     bool isSprite = mode > 3.5 && mode < 4.5;
     bool isGlow = mode > 4.5;
     // The body's gain in the target's light, split in two: at most 1, and the rest (its own blend).
     float3 gain = pow(max(bodyTimes, 0.0), power);
-    float3 times = PICK(isBody, min(gain, 1.0), PICK(isDim, pow(max(dimTimes, 0.0), power).xxx,
-                                                     PICK(isGlow, float3(1.0, 1.0, 1.0), pow(max(inked, 0.0), power).xxx)));
+    float3 times = PICK(isBody, min(gain, 1.0), PICK(isDim, pow(max(dimTimes, 0.0), power),
+                                                     PICK(isGlow, float3(1.0, 1.0, 1.0), pow(max(inked, 0.0), power))));
     float3 first = PICK(isBody, max(gain - 1.0, 0.0), PICK(isGlow, pow(max(bodyAdd, 0.0), power), float3(0.0, 0.0, 0.0)));
     PSOut o;
     o.add = PICK(isSprite, float4(spriteColor, alpha), float4(first, 0.0));

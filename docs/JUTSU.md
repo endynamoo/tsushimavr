@@ -527,11 +527,11 @@ selftested on the shipped table).
 | Ibuki | Fills Ki inside the realm: it stays open longer |
 | It closes | The sign again, Ki at 0, every bound enemy dead or gone, the onryō down, a cutscene, a menu, a load, or the onryō 30 m from the middle |
 | The look | The blended environment (as `legends_world.txt`'s red, after Genjutsu's black sky): a dark red sky and sun, red haze thickened (the wall of fog), colours drained, weather particles ash grey. In over 1 s, out over 1.5 s, at once for a cutscene, a menu or a load |
-| The realm (2026-12-16) | Over that, in each eye after frame generation (`render/RealmMath.h`, `render/Realm.cpp`, `shaders/realm.hlsl`): the whole world goes to black ink (92%, darker where it bleeds in at the edges) and only the bound enemies stay, pushed to glowing red (each marked by capsules round his joints, cut to his own pixels by the game's depth); the onryō's own hands and blade are dimmed, not inked; red crows circle 5 to 15 m out, red leaves fall through the ring, red smoke drifts at the bound's feet and the edges. In over 200 ms, out over 400 ms (the crows scatter), at once for a load; a killed enemy's red fades over 0.7 s. Held over made frames as the other overlays; also in the window for recordings (`window_sparks.txt`) |
+| The realm (2026-12-16) | Over that, in each eye after frame generation (`render/RealmMath.h`, `render/Realm.cpp`, `shaders/realm.hlsl`): the world goes dark toward a red-black (55%, a red-grey grade, darker where the ink bleeds in at the edges; 11:45 the owner: "too black, maybe just make the SUN black instead", it was 92% black), the sun (or the moon) becomes a black disc with a thin red corona (an eclipse, over the sky only), and the bound enemies stay, pushed to glowing red (each marked by capsules round his joints, cut to his own pixels by the game's depth); the onryō's own hands and blade are dimmed, not inked; red crows circle 5 to 15 m out, red leaves fall through the ring, red smoke drifts at the bound's feet and the edges. In over 200 ms, out over 400 ms (the crows scatter), at once for a load; a killed enemy's red fades over 0.7 s. Held over made frames as the other overlays; also in the window for recordings (`window_sparks.txt`) |
 
 `kanashibari.txt` (shipped empty, the defaults): `reach <m>`, `ring <m>`, `pull <s>`, `most <n>` (16),
 `leave <m>`, `pose <s>`, `freeze no`, `parry no`, `sky none`, `sky strength <0..1>`, `off`; and (2026-12-16)
-`kana_targets engaged|near`, `kana_radius <m>` (40), `kana_realm on|off`, `kana_realm_dark <0.5..1>` (0.92),
+`kana_targets engaged|near`, `kana_radius <m>` (40), `kana_realm on|off`, `kana_realm_dark <0.3..1>` (0.55),
 `kana_enemy_red <r> <g> <b>` (1 0.08 0.05), `kana_crows <n>` (24), `kana_leaves <n>` (48), `kana_smoke on|off`.
 
 The crows, leaves and smoke are the mod's own sprites, not the game's effects: the probe for the
@@ -543,10 +543,10 @@ drone for the realm's sound is the next hook, not made).
 the player." Every jutsu's signs now sound, synthesized at start from sines, noise, filters and envelopes
 (`game/JutsuSynth.h`; no recorded audio, nothing of another game's or mod's) and played through XAudio2
 inside the game's process (`game/JutsuSound.cpp`), so the game-only recording has them:
-- each sign made: a crystal chime (a struck glass's partials, 1, 2.76, 5.40 and 8.93 times the note, the
-  high ones dying first, each with a softer twin beating against it; rings out over about 0.8 s), E6, G#6
-  and C7 for signs 1, 2 and 3 (a major third up each, the last in the cast bell's key), panned lightly
-  toward the hand that made it (the owner, 11:35: "more of a crystal chime"; it was a woodblock);
+- each sign made: an air slice, the swish a fast hand makes (band-passed noise sweeping up to 2.6, 3.2
+  and 3.8 kHz and back, 130 to 180 ms, each sign a little higher and longer), panned lightly toward the
+  hand that made it (the owner, 11:45: "they should just sound like AIR SLICES"; it was a woodblock, then a
+  crystal chime);
 - the cast: a breath's whoosh, a low taiko thump and a shimmering bell tail (1 s);
 - a broken or wrong chain (the fizzle): a dull, muted click;
 - Kanashibari's realm: a sub-bass drone (55 Hz beating against 55.75 Hz) that swells in with the realm

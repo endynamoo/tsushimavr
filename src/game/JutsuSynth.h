@@ -4,8 +4,8 @@
 // audio feedback for the player"). No recorded audio and nothing of another game or mod: each sound
 // is made at start from sines, noise, filters and envelopes into a buffer (game/JutsuSound.cpp plays
 // them through XAudio2 inside the game's process, so the game-only recording has them).
-//   Tick1..3  a sign of the chain made: a crystal chime, a major third higher each sign (1 < 2 < 3;
-//             the owner, 2026-12-16 11:35: "more of a crystal chime", was a woodblock)
+//   Tick1..3  a sign of the chain made: an air slice, the swish a fast hand makes (the owner,
+//             2026-12-16 11:45: "they should just sound like AIR SLICES"; a woodblock, then a chime)
 //   Cast      the release: a breath's whoosh, a low taiko thump and a shimmering bell tail (1 s)
 //   Fizzle    a broken or wrong chain: a dull, muted click
 //   Drone     Kanashibari's realm: a sub-bass hum beating slowly (a 4 s loop, seamless)
@@ -42,26 +42,20 @@ inline const char* Name(Sound s) {
 }
 
 // Lengths (s).
-inline constexpr float kTickS = 0.9f;
 inline constexpr float kCastS = 1.0f;
 inline constexpr float kFizzleS = 0.1f;
 inline constexpr float kDroneS = 4.0f;  // every partial whole cycles in it: the loop is seamless
 
-// The chimes' pitch: E6 for the first sign, then a major third up each sign (E6, G#6, C7: the
-// cast's bell is C5, so the last chime is in its key).
-inline constexpr float kChimeHz = 1318.51f;
-inline float TickHz(int sign) {
-    if (sign < 1) sign = 1;
-    return kChimeHz * static_cast<float>(std::pow(2.0, (sign - 1) * 4.0 / 12.0));
+// The air slices: each sign its own length, its own sweep's top and its own noise, so a chain of
+// them sounds like quick hand motions, each a little higher and longer than the last.
+inline float SliceS(int sign) {
+    sign = sign < 1 ? 1 : sign > 3 ? 3 : sign;
+    return 0.13f + 0.025f * static_cast<float>(sign - 1);  // 0.13, 0.155, 0.18 s
 }
-
-// A struck crystal's partials (a free bar's, as a glass bowl's): the fundamental and 2.76, 5.40 and
-// 8.93 times it, the higher ones softer and dying first, each with a softer twin a few Hz apart
-// that beats against it (the shimmer).
-inline constexpr double kChimeRatio[4] = {1.0, 2.76, 5.40, 8.93};
-inline constexpr double kChimeAmp[4] = {1.0, 0.45, 0.25, 0.12};
-inline constexpr double kChimeDecay[4] = {0.3, 0.14, 0.07, 0.035};  // s: e^-1; the whole about 0.8 s
-inline constexpr double kChimeBeat[4] = {2.1, 3.3, 4.7, 6.1};       // Hz between each pair
+inline float SliceTopHz(int sign) {
+    sign = sign < 1 ? 1 : sign > 3 ? 3 : sign;
+    return 2600.0f + 600.0f * static_cast<float>(sign - 1);  // 2.6, 3.2, 3.8 kHz
+}
 
 // A small noise, the same on every machine.
 struct Noise {
@@ -118,24 +112,31 @@ inline void Finish(std::vector<float>* b, float peak, float fadeS) {
     }
 }
 
-// A sign made: a crystal chime at TickHz(sign), struck (a 1 ms attack) and ringing out.
+// A sign made: an air slice. Noise through a band pass that sweeps up from 500 Hz to the slice's
+// top and back as the hand passes (its loudest 40% of the way), with a softer, wider layer under
+// it for the air's rush.
 inline std::vector<float> Tick(int sign) {
-    std::vector<float> b(static_cast<size_t>(Samples(kTickS)));
-    const double f = TickHz(sign);
+    std::vector<float> b(static_cast<size_t>(Samples(SliceS(sign))));
+    Noise noise;
+    noise.s = 0xA1Bu * static_cast<uint32_t>(sign < 1 ? 1 : sign) + 0x9E37u;
+    BandPass narrow, wide;
+    const double length = SliceS(sign);
+    const double top = SliceTopHz(sign);
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
-        const double attack = std::fmin(1.0, t / 0.001);
-        double sum = 0.0;
-        for (int k = 0; k < 4; ++k) {
-            const double hz = f * kChimeRatio[k];
-            if (hz * 2.0 >= kRate * 0.9) continue;  // never near the top of the band
-            // The pair a third as loud: a gentle swell (the shimmer), never a tremolo's full dip.
-            sum += kChimeAmp[k] * std::exp(-t / kChimeDecay[k]) *
-                   (std::sin(kTwoPi * hz * t) + 0.3 * std::sin(kTwoPi * (hz + kChimeBeat[k]) * t + 0.7 * k)) / 1.3;
-        }
-        b[i] = static_cast<float>(attack * sum);
+        const double x = t / length;  // 0 .. 1 along the slice
+        const double peakAt = 0.4;
+        // The sweep: up to the top at the peak, then down a little more slowly.
+        const double rise = x < peakAt ? x / peakAt : 1.0 - (x - peakAt) / (1.0 - peakAt);
+        const double hz = 500.0 * std::pow(top / 500.0, rise);
+        // The swell: in and out, the out longer.
+        const double env = x < peakAt ? std::pow(x / peakAt, 2.0) : std::pow(1.0 - (x - peakAt) / (1.0 - peakAt), 1.6);
+        const float n = noise.Next();
+        const float swish = narrow.Step(n, static_cast<float>(hz), 0.7f);
+        const float rush = 0.35f * wide.Step(n, static_cast<float>(hz * 0.6), 1.6f);
+        b[i] = static_cast<float>(env) * (swish + rush);
     }
-    Finish(&b, 0.5f, 0.05f);
+    Finish(&b, 0.5f, 0.01f);
     return b;
 }
 
