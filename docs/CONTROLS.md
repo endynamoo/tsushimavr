@@ -114,7 +114,7 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
 | Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
-| Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens (the mod presses START, then LB to the Map tab); let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | START, LB | Left, Grip | `map_scroll.txt` | Option | New |
+| Map scroll | Grip the small scroll at the right hip, above the gourd, with the right hand (`map_scroll.txt` `forearm`: on the right forearm, with the left hand): the game's map opens (the mod presses START, then LB to the Map tab); let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | START, LB | Left, Grip | `map_scroll.txt` | Option | New |
 | Sticky bomb | Grip belt front, throw: on the belt at the gourd's height, two places left of the gourd, just right of the middle (moved from the right chest, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Smoke bomb | Grip belt by gourd, throw: on the belt just left of the gourd (moved from over the right shoulder, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |

@@ -78,7 +78,7 @@ void TestParse() {
                            "horse shut 1 ease 0 button y pad\n");
     const Rules& h = c[Kind::Horse];
     Check("horse words", h.radius == 200.0f && h.speed == 0.0f && h.face < 0.0f && h.shut == 1.0f &&
-                             h.ease == 0.0f && h.button == Button::RT && h.via == Via::Pad);
+                             h.ease == 0.0f && h.button == Button::Y && h.via == Via::Pad);
     const Rules& s = c[Kind::Squeeze];
     Check("squeeze words (commas and = are spaces)",
           s.speed == 60.0f && s.dwell == 0.5f && s.facing == 30.0f && s.button == Button::RT &&

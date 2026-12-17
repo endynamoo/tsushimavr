@@ -35,12 +35,12 @@ bool Near(float a, float b, float tolerance = 0.05f) { return std::fabs(a - b) <
 
 void TestParse() {
     Check("parse: no file is off", ms::Parse(false, "forearm").mode == ms::Mode::Off);
-    Check("parse: empty file is the forearm", ms::Parse(true, "").mode == ms::Mode::Forearm);
+    Check("parse: empty file is the hip", ms::Parse(true, "").mode == ms::Mode::Hip);
     Check("parse: forearm", ms::Parse(true, "forearm\n").mode == ms::Mode::Forearm);
     Check("parse: quiver", ms::Parse(true, "  Quiver\r\n").mode == ms::Mode::Quiver);
     Check("parse: off", ms::Parse(true, "off\n").mode == ms::Mode::Off);
-    Check("parse: a comment only", ms::Parse(true, "# note\n").mode == ms::Mode::Forearm);
-    Check("parse: unknown is the forearm", ms::Parse(true, "banana").mode == ms::Mode::Forearm);
+    Check("parse: a comment only", ms::Parse(true, "# note\n").mode == ms::Mode::Hip);
+    Check("parse: unknown is the hip", ms::Parse(true, "banana").mode == ms::Mode::Hip);
     Check("parse: unknown is said", ms::Parse(true, "banana").unknown);
     // The focus grip's words: on with no file, no word, or `on`.
     const ms::Settings none = ms::Parse(false, "");
