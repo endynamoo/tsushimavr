@@ -2453,6 +2453,13 @@ Not yet seen live.
   5. `+0xB5A870` Start(ctrl): `+0x9EF590` on every slot's action, skipping those with flag
      0x10 at action `+0x162`.
   Another step (`+0xA9C9FF`, kind 0x16) does the same with `+0xB5A720` between 2 and 3.
+- **Never hold a request whose third argument is 1** (2026-12-17, the crash of bout 371). Its caller takes
+  slot 0's action right after the call and sets it up as the kind it asked for: `+0xA9A8E2` (state 3 of a
+  posted archer's step: movement kind 0xA, the action into a component of class 0x21B), `+0xA9CA18` (kind
+  0x16) and the dodge step's own `+0xAA0302`. The other 39 callers start it and go on. Held, the archer's
+  step dressed our DODGE's action; 0.8 s later `+0xB5A58B` wrote through a controller whose person was 0x25.
+- **Movies** (static): `+0x7A24B0` makes one, `+0x7A2880` Play(player, movie), name at `[movie+0x48]+4`,
+  `+0xABCD60` "is over" (`[movie+0xC0] != 0` or state `+0x40` >= 8), `+0xABE710` Stop(movie).
 - **The pitfall** (the spec): his AI asks for its next movement (kind 20) about 15 ms later
   through `+0xB5A320` (42 callers), and that replaces the dodge. The mod hooks `+0xB5A320`
   and lets his AI's other requests wait while slot 0 is still the dodge's action, at most

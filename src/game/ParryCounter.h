@@ -124,6 +124,18 @@ private:
     uint32_t count_ = 0;
 };
 
+// The rules as they are for the blade in the main hand: the tanto's own counter (`tanto_counter`)
+// is the dash-kill after both, in the perfect's slow motion only.
+inline dodgecounter::Config ForBlade(dodgecounter::Config c, bool tanto) {
+    if (!tanto) return c;
+    c.parryCounter = c.dodgeDash = c.tantoCounter;
+    return c;
+}
+
+// Whether the dash is not made for an enemy `apart` cm away: the blade lands by itself. Never the
+// tanto: short, and a stab in slow motion read as a poke.
+inline bool BladeLands(float apart, bool tanto) { return !tanto && apart <= kBladeReaches; }
+
 // Whom the counter strikes: the attacker when he can be struck within reach, else the nearest
 // in the view within reach, else nobody. `attackerApart`: cm on the flat, below 0 if he cannot
 // be struck or read.
@@ -137,6 +149,7 @@ inline Target Choose(float attackerApart, float reach, bool nearestFound) {
 // Why a swing in the window starts the dash-kill or not.
 enum class Why : uint8_t { Strike, Slow, TantoInHand, Moving, DashOut };
 
+// `tantoInHand`: the tanto with its own counter not asked for (`tanto_counter game`).
 inline Why Gate(float speed, float needed, bool tantoInHand, bool movingOrDead, bool dashOut) {
     if (tantoInHand) return Why::TantoInHand;  // the tanto impale answers its windows
     if (movingOrDead) return Why::Moving;

@@ -133,6 +133,39 @@ void OnUpdate(SafetyHookContext& ctx) {
                                 : "");
 }
 
+// The movie player (2026-12-17, static): Play(player, movie), +0x7A2880, starts a movie that was
+// made by +0x7A24B0; its name is the string object at movie + 0x48, the text 4 bytes into it.
+// Stop(movie), +0xABE710, is the game's own end of one: it marks it (movie + 0xC0 = 2), and every
+// script and step that waits for it (+0xABCD60 "is over") goes on, as after the last frame.
+constexpr uintptr_t kPlay = 0x7A2880;
+constexpr uint8_t kPlayCode[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24,
+                                 0x18, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x80, 0x3D};
+constexpr uintptr_t kStop = 0xABE710;
+constexpr uint8_t kStopCode[] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x80, 0x3D};
+constexpr uintptr_t kMovieName = 0x48;
+using PlayFn = void (*)(uintptr_t player, uintptr_t movie);
+using StopFn = void (*)(uintptr_t movie);
+safetyhook::InlineHook g_playHook;
+
+void OnPlay(uintptr_t player, uintptr_t movie) {
+    g_playHook.call<void>(player, movie);
+    uintptr_t text = 0;
+    char name[64] = {};
+    if (!movie || !Copy(movie + kMovieName, &text, sizeof(text)) || text < 0x10000 ||
+        !Copy(text + 4, name, sizeof(name) - 1)) {
+        return;
+    }
+    for (char& ch : name) {
+        if (ch != 0 && (ch < 0x20 || ch > 0x7E)) ch = '?';
+    }
+    const bool flashback = IsFlashback(name);
+    if (flashback) {
+        reinterpret_cast<StopFn>(Base() + kStop)(movie);
+    }
+    Log("movie: %s: %s", name, flashback ? "a flashback: stopped at once the game's own way, the game goes on"
+                                         : "plays");
+}
+
 }  // namespace
 
 void Start(const std::wstring& dir, bool safeMode) {
@@ -144,6 +177,17 @@ void Start(const std::wstring& dir, bool safeMode) {
     int bad = 0;
     const Settings settings = Parse(text, &bad);
     const bool on = settings.on && !safeMode;
+
+    if (safeMode || settings.flashbacks) {
+        Log("movie: the short flashbacks play (%s)", safeMode ? "safe mode" : "skip_splash.txt `flashbacks`");
+    } else if (!Same(kPlay, kPlayCode, sizeof(kPlayCode)) || !Same(kStop, kStopCode, sizeof(kStopCode))) {
+        Log("movie: the short flashbacks play: the game's movie code +0x%X, +0x%X is not as expected",
+            static_cast<unsigned>(kPlay), static_cast<unsigned>(kStop));
+    } else {
+        g_playHook = safetyhook::create_inline(reinterpret_cast<void*>(Base() + kPlay), reinterpret_cast<void*>(&OnPlay));
+        Log("movie: the short flashbacks (the first kill from above, the first poison) are skipped: %s",
+            g_playHook ? "ready" : "the hook FAILED, they play");
+    }
 
     const bool setState = Same(kSetState, kSetStateCode, sizeof(kSetStateCode));
     const bool table = Same(kEntryTable, kEntryTableCode, sizeof(kEntryTableCode));

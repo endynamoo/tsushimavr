@@ -479,7 +479,7 @@ void Release(sidestep::Holds::Entry* e, const char* why, uint64_t age) {
 }
 
 // Whether his AI's request waits (EnemySidestep.h, the pitfall).
-bool HoldRequest(uintptr_t ctrl, uintptr_t movement) {
+bool HoldRequest(uintptr_t ctrl, uintptr_t movement, bool dressed) {
     uintptr_t now = 0;
     ReadValue(ctrl + kControllerAction, &now);
     std::lock_guard lock(g_holdLock);
@@ -489,19 +489,22 @@ bool HoldRequest(uintptr_t ctrl, uintptr_t movement) {
     }
     const uint64_t age = GetTickCount64() - e->since;
     const bool ours = movement == e->movement;
-    if (sidestep::Hold(e->action, now, ours, age)) {
+    if (sidestep::Hold(e->action, now, ours, age, dressed)) {
         ++e->held;
         return true;
     }
     if (!ours || now != e->action || age >= sidestep::kHoldMs) {
-        Release(e, now != e->action ? "it ended" : "the time was up", age);
+        Release(e, now != e->action ? "it ended"
+                   : dressed        ? "his next step sets its own action up: never made to wait"
+                                    : "the time was up",
+                age);
     }
     return false;
 }
 
 // The controller's request (+0xB5A320), hooked: his AI's requests wait while his dodge runs.
 uintptr_t OnRequest(uintptr_t ctrl, uintptr_t movement, int dontStart) {
-    if (g_holdCount.load(std::memory_order_relaxed) > 0 && HoldRequest(ctrl, movement)) {
+    if (g_holdCount.load(std::memory_order_relaxed) > 0 && HoldRequest(ctrl, movement, dontStart == 1)) {
         return 0;
     }
     if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == g_base + kDodgeStepRequested) {

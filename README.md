@@ -198,7 +198,6 @@ may change.
 | Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
 | Punch at an enemy a few metres away | 🧪 The punch dash: you dash in and the punch lands; the next punch soon after chains to another enemy |
 | Hold the trigger with the tanto out, then stab the neck or head | The game's own assassination, from either hand |
-| Right trigger held 0.5 s with a sword in the right hand (the katana or a taken sword, not the tanto) | 🧪 Chi-Homura on and off |
 | Draw the katana fast and across, at an enemy in front | Iai Flash |
 | The left grip on the scabbard, the left thumb on the thumb rest (Thumb rest: No, resting on the left stick) | Start a challenge: the enemies within 40 m come at you |
 | Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut them down (up to five) |
@@ -229,7 +228,7 @@ at once. The game's own Resolve (healing, reviving) is separate and untouched. T
 | 🧪 **Ibuki** (息吹) | The same chamber, thumbs off the thumb rests (or off the sticks), while Ki isn't full | free (fills Ki) |
 | 🧪 **Kage-Kubi** (影首) | The tanto in hand, tap the right stick click | 1 |
 | **Iai Flash** (居合) | Draw the katana fast at an enemy | free |
-| 🧪 **Chi-Homura** (血焔) | Right trigger held 0.5 s with a sword in the right hand, or its sign: a toggle | 1 |
+| 🧪 **Chi-Homura** (血焔) | Its hand sign: a toggle | 1 |
 | 🧪 **Jutsu** | Hand signs (below) | 1 to 3 |
 
 ### Jutsu (hand signs)
@@ -252,7 +251,7 @@ There are three ways to cast them:
 |---|---|---|---|---|---|
 | **Ghost Host** | Right hand forward | Forward | A toggle: ghostly echoes fight on your side, striking every few seconds and with each of your swings, until you make the sign again or Ki runs out (each echo hit and each hit you take costs a little Ki) | 2 | 1.5× the ghosts |
 | **Kemuri** (煙) | Right hand back | Back | A smoke bomb at your feet, to vanish | One of your smoke bombs, or 1 without one | Three bombs: a wall of smoke |
-| **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals you by a quarter of its damage. Also the right trigger with a sword | 1 | Twice the heal |
+| **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals you by a quarter of its damage. | 1 | Twice the heal |
 | **Genjutsu** (幻術) | Both hands forward | Out, then forward | The sky turns black. The next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab them in the back. The fight goes on. The sign again ends it | 2 | You're left with half your health, not a quarter |
 | **Hachiman's Fury** | Both hands back, then both forward | Out, then back | A chain of dash-cuts through up to 3 enemies | 3 | Up to 5 enemies |
 | **Spirit Dog** | Left hand back, right hand forward | Out, then in | A dog fights on your side for 20 s | 2 | 30 s |
@@ -412,7 +411,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   - ✅ **Enemy voices slow down with the world** (`voice_slow.txt`)
 - ✅ **Iai Flash:** draw the katana at an enemy within about 4 m for your own cut, or up to 20 m away for a dash and
   cut (`iai.txt`); free
-- ✅ **Chi-Homura**, the blood blaze: hold the right trigger half a second with a sword in the right hand. Every hit
+- ✅ **Chi-Homura**, the blood blaze: cast its hand sign with a sword drawn. Every hit
   heals you by a quarter of its damage, and the blade burns 🧪 black and red
 - 🧪 **Raiken (雷拳)**, the thunder fist ([how it works](docs/RAIKEN.md)): *"Mushin quiets the blade. Raiken lets the
   storm into the hands."* Mushin's slowed world and storm for your fists; every punch at an enemy out of reach dashes

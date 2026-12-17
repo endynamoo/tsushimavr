@@ -279,7 +279,7 @@ tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
 
 | File | List | Default (no file) | What it does | Tested |
 |---|---|---|---|---|
-| `skip_splash.txt` | Dev | **On**: the boot movie is skipped | `off` plays the splash again (safe mode plays it too). Each boot's states are logged with the seconds since the launch ([MAIN-MENU.md](MAIN-MENU.md) "Straight to the title") | Yes (PR #49) |
+| `skip_splash.txt` | Dev | **On**: the boot movie is skipped | `off` plays the splash again (safe mode plays it too). `flashbacks` plays the two short flashback movies again (the first kill from above, the first poison), which are stopped as they start; the log names every movie (`movie:`). Each boot's states are logged with the seconds since the launch ([MAIN-MENU.md](MAIN-MENU.md) "Straight to the title") | Yes (PR #49) |
 | `main_menu.txt` | Dev | Off (shipped `vr on` since 2026-12-09) | The title menu cut down to Start, Load Game and Quit Game, with Options in the corner, and the cursor skip; `probe`, `skip` and rule lines ([MAIN-MENU.md](MAIN-MENU.md)) | Yes (bouts 193 to 198) |
 | `auto_continue.txt` | Dev | Off | Loads the newest save from the title by itself, through the game's own load; `delay`, `presses` | Yes (bout 191) |
 | `title_background.txt` | Dev | Off: the game's own title (the katana in the grass) | `legends` draws the title in the Legends red in the headset; empty or `game` is the game's. With `no_title_grade_pipeline.txt` the grade's pipeline is not made ([MAIN-MENU.md](MAIN-MENU.md) "The Legends background") | Not yet |

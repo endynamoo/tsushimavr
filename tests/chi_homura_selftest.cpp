@@ -619,9 +619,10 @@ void TestSwordTrigger() {
 void TestActivation() {
     // The words (2026-12-11): the sword's trigger hold is the default; the pose, the click, `test`.
     Settings s = Parse(false, "");
-    Check("activation: the sword's trigger by default, no test, 0.5 s",
-          s.gesture == Gesture::Trigger && !s.test && s.holdMs == 500 && TriggerGesture(s) &&
+    Check("activation: its sign alone by default, no test, 0.5 s",
+          s.gesture == Gesture::Sign && !s.test && s.holdMs == 500 && !TriggerGesture(s) &&
               !PoseGesture(s) && !ClickGesture(s));
+    Check("activation: gesture sign", Parse(true, "gesture trigger gesture sign").gesture == Gesture::Sign);
     s = Parse(true, "gesture hold");
     Check("activation: gesture hold (the old default's word) is the sword's trigger", s.gesture == Gesture::Trigger);
     s = Parse(true, "gesture sword");
@@ -642,8 +643,8 @@ void TestActivation() {
     s = Parse(true, "hold 9 hold 0.01");
     Check("activation: a hold out of range keeps 0.5 s", s.holdMs == 500);
     s = Parse(true, "gesture banana time 20");
-    Check("activation: an unknown gesture keeps the sword's trigger, the next word read",
-          s.gesture == Gesture::Trigger && s.timeMs == 20000);
+    Check("activation: an unknown gesture keeps its sign, the next word read",
+          s.gesture == Gesture::Sign && s.timeMs == 20000);
     Check("activation: test", Parse(true, "test").test && Parse(true, "ALWAYS").test);
     Check("activation: names", std::strcmp(GestureName(Gesture::Trigger), "?") != 0 &&
                                    std::strcmp(GestureName(Gesture::PoseHold), "?") != 0 &&

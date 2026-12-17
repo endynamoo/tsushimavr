@@ -32,12 +32,32 @@ namespace pc = tsv::parrycounter;
 namespace defense = tsv::defense;
 namespace pw = tsv::parrywindow;
 
+// The tanto's own counter: the dash-kill after both, at any distance in reach; the katana's rules as they are.
+void TestTanto() {
+    const Config d = Parse("");
+    Check("tanto: the dash-kill by default", d.tantoCounter == ParryCounter::Own && d.tantoSpeed == 450.0f);
+    const Config t = pc::ForBlade(d, true);
+    Check("tanto: after a parry and a dodge", t.parryCounter == ParryCounter::Own && t.dodgeDash == ParryCounter::Own);
+    Check("tanto: the katana's are not touched", pc::ForBlade(d, false) == d);
+    const Config g = pc::ForBlade(Parse("tanto_counter game parry_counter own"), true);
+    Check("tanto: game turns both off", g.parryCounter == ParryCounter::Game && g.dodgeDash == ParryCounter::Game);
+    Check("tanto: the file's speed", Parse("tanto_speed 700").tantoSpeed == 700.0f && !(Parse("tanto_speed 700") == d));
+    pc::Window w;  // no katana's parry armed it: the slow motion alone opens it
+    Check("tanto: the slow motion's window", w.Live(5000, t, true, false, 9) == pc::Source::GameParry &&
+                                                 w.Live(5000, t, true, true, 9) == pc::Source::GameDodge &&
+                                                 w.Live(5000, Parse("parry_counter game"), true, false, 9) == pc::Source::None);
+    Check("tanto: always the dash, the katana's blade lands near", !pc::BladeLands(60.0f, true) &&
+                                                                       pc::BladeLands(60.0f, false) && !pc::BladeLands(200.0f, false));
+}
+
 void TestFile() {
     const Config d = Parse("");
-    Check("file: no dash-kill after a parry by default, one after a dodge",
-          d.parryCounter == ParryCounter::Game && d.dodgeDash == ParryCounter::Own);
+    Check("file: the dash-kill after a parry and after a dodge, a finisher, by default",
+          d.parryCounter == ParryCounter::Own && d.dodgeDash == ParryCounter::Own && d.finisher);
+    Check("file: counter_finisher", !Parse("counter_finisher own").finisher && Parse("counter_finisher game").finisher &&
+                                        !(Parse("counter_finisher own") == d) && Parse("counter_finisher own").on);
     Check("file: parry_counter own", Parse("parry_counter own").parryCounter == ParryCounter::Own);
-    Check("file: defaults", d.counterSpeed == 1500.0f && d.counterRest == 300.0f && d.counterWait == 400 &&
+    Check("file: defaults", d.counterSpeed == 900.0f && d.counterRest == 300.0f && d.counterWait == 300 &&
                                 d.parryCounterReach == 500.0f && d.parryCounterDamage == 4.0f);
     // The slow motion's words.
     Check("slow file: the game's numbers by default", d.slow.on && d.slow.depth == 0.1f &&
@@ -49,12 +69,12 @@ void TestFile() {
                                  s.dodgeLeast == 0.1f);
     Check("slow file: clamped", Parse("slow_depth 0").slow.depth == 0.05f && Parse("slow_time 99").slow.holdMs == 5000 &&
                                     Parse("slow_return 9").slow.returnMs == 2000 && Parse("dodge_least 3").dodgeLeast == 0.5f);
-    Check("slow file: junk keeps it", Parse("slow_time soon").slow.holdMs == 1000 && Parse("counter_wait x").counterWait == 400);
+    Check("slow file: junk keeps it", Parse("slow_time soon").slow.holdMs == 1000 && Parse("counter_wait x").counterWait == 300);
     Check("slow file: changes the config", !(Parse("slow_time 2") == d) && !(Parse("dodge_least 0.2") == d) &&
                                                !(Parse("counter_wait 500") == d));
     // The owner's file of 2026-12-17.
     const Config owner = Parse("parry_window 1.8; dodge_window 1.5; perfect_speed 96");
-    Check("slow file: the owner's keeps the defaults", owner.slow.on && owner.parryCounter == ParryCounter::Game &&
+    Check("slow file: the owner's keeps the defaults", owner.slow.on && owner.parryCounter == ParryCounter::Own &&
                                                            owner.window == 1.5f && owner.dodgeLeast == 0.25f);
     Check("file: parry_counter game", Parse("parry_counter game").parryCounter == ParryCounter::Game);
     Check("file: parry_counter off is game", Parse("parry_counter off").parryCounter == ParryCounter::Game);
@@ -62,7 +82,7 @@ void TestFile() {
                                        Parse("dodge_dash game parry_counter own").parryCounter == ParryCounter::Own);
     Check("file: their word is not the dash strike's", Parse("parry_counter off dodge_dash off").on &&
                                                            !Parse("off parry_counter on").on);
-    Check("file: an unknown word keeps own", Parse("parry_counter maybe").parryCounter == ParryCounter::Game);
+    Check("file: an unknown word keeps own", Parse("parry_counter maybe").parryCounter == ParryCounter::Own);
     Check("file: counter_speed", Parse("counter_speed 500").counterSpeed == 500.0f);
     Check("file: counter_speed clamped", Parse("counter_speed 1").counterSpeed == 100.0f &&
                                              Parse("counter_speed 99999").counterSpeed == 5000.0f);
@@ -306,6 +326,21 @@ void TestCut() {
 }
 
 // The hold helper (ParryWindow.h) kept from the first counter.
+void TestEnd() {
+    namespace ps = tsv::perfectslow;
+    ps::Settings s;
+    ps::Slow w;
+    w.Judge(1000, ps::Kind::Dodge, 0, 100);
+    // The game's own comes and stays at 0.1 while the mod holds the same: one slow motion, not many.
+    Check("end: granted once", w.Update(1050, s, 0.1f, true, true, 900, false) == ps::Event::Granted);
+    for (uint64_t t = 1080; t < 1900; t += 30) {
+        Check("end: it stays open", w.Update(t, s, 0.1f, true, true, 900, false) == ps::Event::None && w.counter());
+    }
+    w.End(1900);
+    Check("end: over at once, its counter used", !w.on() && !w.counter() && w.used() && w.ScaleNow(1900, s) == 1.0f);
+    Check("end: the game's slot still deep opens none", w.Update(1930, s, 0.1f, true, true, 1500, false) == ps::Event::None && !w.on());
+}
+
 void TestHold() {
     pw::Intents in;
     in.Note(0xB00, 1000);
@@ -329,6 +364,8 @@ int main() {
     TestFresh();
     TestTarget();
     TestGate();
+    TestTanto();
+    TestEnd();
     TestAmount();
     TestCut();
     TestHold();

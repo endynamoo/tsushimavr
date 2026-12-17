@@ -50,6 +50,17 @@ void TestFile() {
     Check("file: a bad line beside off", !On("maybe\noff\n", &bad) && bad == 1);
     Check("file: offf is not off", On("offf", &bad) && bad == 1);
     Check("file: no count asked", !Parse("off", nullptr).on);
+    Check("file: the flashbacks are skipped by default", !Settings{}.flashbacks && !Parse("", nullptr).flashbacks &&
+                                                           !Parse("off", nullptr).flashbacks);
+    Check("file: flashbacks plays them, the splash as it was",
+          Parse("flashbacks", nullptr).flashbacks && Parse("flashbacks", nullptr).on &&
+              Parse("off\nflashbacks", nullptr).flashbacks && !Parse("off\nflashbacks", nullptr).on);
+    // The names in movies/cutscene.
+    Check("movies: the two flashbacks", IsFlashback("v_t_dfa_micro_flashback") && IsFlashback("v_t_poison_micro_flashback"));
+    Check("movies: every other plays", !IsFlashback("splash_pc") && !IsFlashback("v_credits") &&
+                                           !IsFlashback("v_t_moonbasic_cutscene") && !IsFlashback("v_gp_ghosts_mask_b10_micro_fb") &&
+                                           !IsFlashback("v_gp_iki_cove_defend_kazumasa_flashback") && !IsFlashback("") &&
+                                           !IsFlashback(nullptr));
 }
 
 void TestStates() {

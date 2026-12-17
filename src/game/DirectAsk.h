@@ -134,7 +134,8 @@ struct XSpec {
 };
 
 inline constexpr XSpec kXSpecs[kXMoves] = {
-    {"finisher_direct", "the finisher", kKatana, {0, 0, 0}, true, "X"},
+    // Its key as learned in bout 370; a newer one learned in the session goes first.
+    {"finisher_direct", "the finisher", kKatana, {0x74BF0C27C640EF4Eull, 0, 0}, true, "X"},
     {"counter_direct", "the parry's counter", kKatana, {0xC35806AF769BB7FFull, 0, 0}, false, "X"},
     {"dodge_counter_direct", "the dodge's dash strike", kKatana, {0xC35806AF2D079700ull, 0, 0},
      false, "X"},

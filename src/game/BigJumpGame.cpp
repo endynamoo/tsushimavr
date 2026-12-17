@@ -205,7 +205,7 @@ void SteerToEnemy(safetyhook::Context& ctx, uint32_t id, uint64_t now) {
     }
 }
 
-// The air dash (AirDash.h): this update of the flight goes straight at the point the camera update
+// The air dash (AirDash.h): this update of the flight is the leap's, to the point the camera update
 // said, in real time whatever the flight's own dt is, and the game's sweep still stops it at a
 // wall. At the hook (static, +0xC21494..+0xC214C1): xmm0 the damping toward the air steer (0 here: the
 // plain ballistic branch), xmm1 the flight's dt, [rsp+0x20] the acceleration. True: it flew.
@@ -219,15 +219,14 @@ bool DashFlight(safetyhook::Context& ctx, uint64_t now) {
                                           static_cast<double>(frequency.QuadPart));
     last = time;
     airdash::Live().flightAt.store(now, std::memory_order_relaxed);
-    float to[3] = {}, speed = 0.0f, at[3] = {}, vel[3] = {}, out[3] = {};
+    float move[3] = {}, at[3] = {}, vel[3] = {}, out[3] = {};
     if (!ReadVec(ctx.r8, at) || !ReadVec(ctx.r9, vel)) return false;
-    const bool flies = airdash::Flying(now, to, &speed) && Free();
+    const bool flies = Free() && airdash::Fly(now, at, real, move);
     if (flies) {
-        float stack[3] = {}, move[3] = {}, accel[3] = {};
+        float stack[3] = {}, accel[3] = {};
         uintptr_t accelAt = 0;
         if (ReadVec(ctx.rsp + 0x20, stack)) std::memcpy(&accelAt, stack, sizeof(accelAt));
         if (!ReadVec(accelAt, accel)) accel[2] = -airassassin::kGravity;
-        airdash::StepTo(at, to, speed, real, move);
         if (!airdash::VelocityFor(move, ctx.xmm1.f32[0], accel[2], out)) return false;
         ctx.xmm0.f32[0] = 0.0f;
         airdash::Live().byFlight.fetch_add(1, std::memory_order_relaxed);

@@ -1789,7 +1789,10 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         // enemy_dodge.txt: the evade class asks the game and, when it says no, may evade anyway
         // (EnemyDodge.h); then the warning is not needed.
         uintptr_t holder = 0;
-        const bool evaded = enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
+        // Nor does the one the air dash flies at (bout 371: the dash's own 16 m/s told him, and he
+        // stepped out of the strike).
+        const bool dashedAt = airdash::Live().target.load(std::memory_order_relaxed) == foe;
+        const bool evaded = !dashedAt && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
                             enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip,
                                                 g_tip.velocity);
         if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
@@ -3255,10 +3258,15 @@ struct CounterCut {
     float move[3] = {};      // the tip's motion, cm/s (NAN: not known)
     float speed = 0.0f;      // its peak, cm/s
     bool thrust = false;
+    bool tanto = false, foreign = false;  // the main hand's blade then (its dash ends between the tracks)
 };
 void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
                     const CounterCut& cc);
 int ReactRank(uintptr_t target);
+dodgecounter::Config DodgeCounterConfig();  // dodge_counter.txt, below
+bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const CounterCut& cc);
+bool AskFromAbove(uintptr_t jin, uintptr_t target, const airassassin::Settings& s, const Hit& own,
+                  bool canHit, uint64_t now, uint64_t* yesKey, const char** why);
 bool PerfectCounter(uintptr_t target, float plain, float health, Hit* hit, const char* what);
 uint32_t g_perfectSwing = 0;  // the swing the last perfect parry was made with (FreshFeed)
 const char* IaiCut(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit, float* plain,
@@ -4646,6 +4654,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (perfectOpen && !suffering && PerfectCounter(target, plain, g_before, &hit, thrust ? "thrust" : "cut")) {
         landed.amount = hit.amount;
         landed.killed = !(g_before > hit.amount);
+        // A kill by the blade itself is a finisher too: real time now, and the swing goes on below as
+        // any killing swing does (its own cut when it takes a part off, else the game's finisher).
+        if (landed.killed && ReactRank(target) <= 0 && DodgeCounterConfig().finisher) {
+            blockhit::EndPerfect("the blade's own killing counter");
+        }
     }
     // Mushin: the first hit in the focus is its strike (when the draw-cut found no enemy in
     // front for the dash, or the blade got there first): the mod's own hit since bout 220 (the
@@ -5201,6 +5214,7 @@ struct OwnDash {
     bool counter = false;      // the perfect parry's or dodge's dash-kill (ParryCounter.h)
     float counterTimes = 4.0f; // ... on an elite or a boss: times the weapon's hit
     CounterCut cut;            // ... the player's swing, for the cut's effects
+    bool finisherAsked = false;  // ... the game's finisher asked once as he arrived
 };
 OwnDash g_ownDash;
 iai::Strike g_iaiDash;  // the Iai Flash whose dash runs (with g_ownDash.iai), camera update only
@@ -5433,6 +5447,16 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
                                         : DashDamage::ChallengeNoKill;
     // The dash-kill: its hit at the dash's time whatever the step, so it never misses.
     const bool force = d.counter && since + 100 >= owndash::kMissMs;
+    // The perfect counter's finisher, as he arrives (dodge_counter.txt `counter_finisher`).
+    if (d.counter && !d.finisherAsked && jin && Strikable(target) &&
+        (force || owndash::HitDue(owndash::StepAt(ApartOnGround(jin, target), since)))) {
+        d.finisherAsked = true;
+        const CounterCut cut = d.cut;
+        if (CounterFinisher(jin, ignore, target, cut)) {
+            EndOwnDash();
+            return;
+        }
+    }
     const DashTry t = TryOwnDash(jin, ignore, target, since, damage, force, d.counterTimes);
     if (t.gone) {
         Log("%s: STRIKE on %llX: he is already dead, gone or an ally %llu ms after the draw-cut "
@@ -6654,16 +6678,16 @@ void OwnDashEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent,
 // The dash-kill's hit (ParryCounter.h) to the cut's effects: the player's swing put on him (its
 // height and side on Jin's body, on his), its blade and motion for dismember.txt's `across` and
 // `head_across`, as a full-power cut. Not known (no image of the swing): the dash's own effects.
-void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
-                    const CounterCut& cc) {
+// The blow of it: false when the swing or the two places are not known. `hit` (the dash's) is put
+// where the swing was.
+bool CounterBlow(uintptr_t jin, uintptr_t target, const CounterCut& cc, bool killed, float health, Hit* placed,
+                 dismember::Blow* out) {
     float jf[3] = {}, hf[3] = {};
-    if (!sent || !cc.known || !jin || !Read(jin + 0x180, jf, sizeof(jf)) ||
-        !Read(target + 0x180, hf, sizeof(hf))) {
-        OwnDashEffects(jin, target, made, sent, health, "the perfect counter", parrycounter::kName);
-        return;
+    if (!cc.known || !jin || !Read(jin + 0x180, jf, sizeof(jf)) || !Read(target + 0x180, hf, sizeof(hf))) {
+        return false;
     }
     const float toward[2] = {hf[0] - jf[0], hf[1] - jf[1]};
-    Hit hit = made;
+    Hit& hit = *placed;
     parrycounter::PlaceOn(cc.cut, hf, toward, hit.at);
     for (int k = 0; k < 3; ++k) hit.speed[k] = cc.move[k];
     // The blade through that place, 70% of the way from the hilt (as the swing's point was).
@@ -6672,7 +6696,6 @@ void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent,
         hilt[k] = hit.at[k] - 0.7f * cc.blade[k];
         tip[k] = hilt[k] + cc.blade[k];
     }
-    const bool killed = sent && !(health > made.amount);
     dismember::Blow b = BlowOf(hit, cc.thrust, cc.speed, killed, health, hilt, tip,
                                "the perfect counter", false, false);
     const dismember::Config dc = dismember::Current();
@@ -6680,6 +6703,19 @@ void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent,
                                  dismember::PowerFor(dc, dismember::Part::Body));
     b.power = parrycounter::FullPower(b.power, need);
     b.mushin = false;  // the angles are the player's: `across` and `head_across` judge them
+    *out = b;
+    return true;
+}
+
+void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
+                    const CounterCut& cc) {
+    const bool killed = sent && !(health > made.amount);
+    Hit hit = made;
+    dismember::Blow b;
+    if (!sent || !CounterBlow(jin, target, cc, killed, health, &hit, &b)) {
+        OwnDashEffects(jin, target, made, sent, health, "the perfect counter", parrycounter::kName);
+        return;
+    }
     const int spots = BlowToDismember(b, hit, std::fmax(cc.speed, TipSpeed()), false, false);
     Log("%s: kill effects: the swing put on him %.0f cm up, %.0f cm to the side (%s), a %s, "
         "power %.2f (full), %s; gash %d spot(s)",
@@ -7295,11 +7331,18 @@ void FreshFeed(uint64_t now) {
         seen = p.number;
         g_perfectSwing = g_swing.number();
     }
-    g_fresh.Feed(now, g_swing.speed(swing::kPoints - 1), DodgeCounterConfig().counterRest * SwingShare());
+    // The tanto's own counter: the rest as it is (a share of it, 135 cm/s, is a hand held still).
+    const dodgecounter::Config c = DodgeCounterConfig();
+    const bool own = g_trackTanto && c.tantoCounter == dodgecounter::ParryCounter::Own;
+    g_fresh.Feed(now, g_swing.speed(swing::kPoints - 1), c.counterRest * (own ? 1.0f : SwingShare()));
+}
+// The tip's speed the counter's fresh swing needs, for the blade in the main hand.
+float CounterSpeed(const dodgecounter::Config& c) {
+    return g_trackTanto && c.tantoCounter == dodgecounter::ParryCounter::Own ? c.tantoSpeed
+                                                                             : c.counterSpeed * SwingShare();
 }
 bool FreshNow(uint64_t now, const dodgecounter::Config& c) {
-    return g_fresh.Ready(now, g_swing.speed(swing::kPoints - 1), c.counterSpeed * SwingShare(),
-                         c.counterWait);
+    return g_fresh.Ready(now, g_swing.speed(swing::kPoints - 1), CounterSpeed(c), c.counterWait);
 }
 uint32_t g_tantoModSwing = 0;       // the camera update's own: the swing it judged last
 
@@ -7553,6 +7596,9 @@ void TantoImpale(uintptr_t jin, uintptr_t ignore) {
     // The dash in at him is asked by a fresh swing only, and after a parry only with its word
     // (dodge_counter.txt parry_counter, dodge_dash; PerfectSlow.h).
     const dodgecounter::Config dc = DodgeCounterConfig();
+    if (dc.tantoCounter == dodgecounter::ParryCounter::Own && g_trackTanto) {
+        return;  // the dash-kill answers its windows (ParryOwnStrike)
+    }
     if ((!g_tantoWindow.dodge() && dc.parryCounter != dodgecounter::ParryCounter::Own) ||
         !FreshNow(now, dc)) {
         return;
@@ -7698,11 +7744,12 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
     if (g_counterSwing == number) {
         return;  // judged already
     }
-    const dodgecounter::Config c = DodgeCounterConfig();
+    const bool tanto = g_trackTanto;
+    const dodgecounter::Config c = parrycounter::ForBlade(DodgeCounterConfig(), tanto);
     const bool gameWindow = blockhit::CounterWindow();
     const parrycounter::Source source =
         g_counterWin.Live(now, c, gameWindow, blockhit::CounterIsDodge(), number);
-    if (source == parrycounter::Source::None) {
+    if (source == parrycounter::Source::None || (tanto && !gameWindow)) {
         return;  // the common case: quiet
     }
     if (!FreshNow(now, c)) {
@@ -7711,7 +7758,8 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
     const float speed = g_swing.peak();
     const bool thrust = g_swing.thrust();
     const parrycounter::Why gate =
-        parrycounter::Gate(speed, c.counterSpeed * SwingShare(), g_trackTanto,
+        parrycounter::Gate(speed, CounterSpeed(c),
+                           tanto && c.tantoCounter != dodgecounter::ParryCounter::Own,
                            g_moving.load(std::memory_order_relaxed) || JinIsDown(),
                            g_ownDash.live);
     if (gate == parrycounter::Why::Slow) {
@@ -7724,8 +7772,11 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
             thrust ? "thrust" : "cut", speed);
         return;
     }
-    const uintptr_t attacker =
-        source == parrycounter::Source::GameDodge ? 0 : g_counterWin.AttackerFor(now);
+    // The window's own attacker is a katana's parry's; the tanto's (and a forearm's, with the tanto
+    // out) is the slow motion's.
+    const uintptr_t attacker = source == parrycounter::Source::GameDodge ? 0
+                               : tanto ? blockhit::Perfect().attacker
+                                       : g_counterWin.AttackerFor(now);
     const float reach = c.parryCounterReach;
     const float attackerApart =
         attacker && StrikableNow(attacker) ? FlatApart(jin, attacker) : -1.0f;
@@ -7753,6 +7804,8 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
     CounterCut cut;
     cut.speed = speed;
     cut.thrust = thrust;
+    cut.tanto = tanto;
+    cut.foreign = g_trackForeign > 0.0f;
     float jf[3] = {}, hf[3] = {};
     if (Read(jin + 0x180, jf, sizeof(jf)) && Read(who + 0x180, hf, sizeof(hf))) {
         const int last = swing::kPoints - 1;
@@ -7767,10 +7820,22 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
         cut.cut = parrycounter::CutOf(point, jf, toward);
         cut.known = std::isfinite(cut.move[0]);
         const char* stays = nullptr;
-        if (std::sqrt(toward[0] * toward[0] + toward[1] * toward[1]) <= parrycounter::kBladeReaches) {
+        if (parrycounter::BladeLands(std::hypot(toward[0], toward[1]), tanto)) {
             stays = "the blade itself reaches him";
         } else if (cut.known && !perfectslow::NotAway(cut.move, toward)) {
-            stays = "the swing goes away from him";
+            // The wind-up (bout 373: 15 counters of 16 were thrown away here, the whole swing judged by
+            // its first fast image): waited out, at most kWindUpMs a perfect, then taken as it is.
+            static uint32_t windUpOf = 0;
+            static uint64_t windUpAt = 0;
+            const uint32_t perfect = blockhit::Perfect().number;
+            if (windUpOf != perfect || now - windUpAt > 1500) {
+                windUpOf = perfect;
+                windUpAt = now;
+            }
+            if (now - windUpAt < perfectslow::kWindUpMs) {
+                g_counterSwing = 0;  // looked at again in the next image
+                return;
+            }
         }
         if (stays) {
             Log("%s: no dash-kill after %s (%s): swing %u, a %s at %.0f cm/s, %llX", parrycounter::kName,
@@ -10242,6 +10307,82 @@ const char* StumbleOrStagger(uintptr_t jin, uintptr_t ignore, uintptr_t target, 
     return text;
 }
 
+// The perfect counter's kill as the game's finisher (dodge_counter.txt `counter_finisher`), as he
+// arrives at a normal enemy: the slow motion over at once, then the katana's finisher (its key, else
+// X) or the tanto's assassination, with the mod's killing hit behind it if it never lands. Not for
+// an elite or a boss, a swing that takes a head or a limb off (that cut is the kill), an enemy's
+// weapon or no katana. False: nothing was started, the dash's own hit follows.
+bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const CounterCut& cc) {
+    const float health = Health(target);
+    const char* no = !DodgeCounterConfig().finisher            ? "`counter_finisher own`"
+                     : ReactRank(target) > 0                   ? "an elite or a boss"
+                     : !(health > 0.0f) || LifeOf(target) != 0 ? "he is down already"
+                     : g_moving.load(std::memory_order_relaxed) || Finishing() ? "a game move is playing"
+                     : cc.foreign                              ? "an enemy's weapon in the hand"
+                     : !g_finishers.load(std::memory_order_relaxed) ? "finishers.txt"
+                     : !cc.tanto && !KatanaOwned()             ? "no katana is owned"
+                     : mushin::Active()                        ? "Mushin keeps the samurai's body free"
+                                                               : nullptr;
+    Hit own;
+    float plain = 0.0f;
+    const char* how = nullptr;
+    if (!no) no = ignore ? IaiCut(jin, ignore, target, &own, &plain, &how) : "the samurai's body is not known";
+    if (!no) {
+        own.amount = health + 1.0f;
+        own.throughGuard = true;
+        Hit placed = own;
+        dismember::Blow b;
+        char cut[640];
+        if (CounterBlow(jin, target, cc, true, health, &placed, &b) && dismember::Qualifies(b, cut, sizeof(cut))) {
+            no = "the swing takes a part off: the player's own kill";
+        }
+    }
+    if (no) {
+        Log("%s: no finisher on %llX (%s): the mod's own hit", parrycounter::kName,
+            static_cast<unsigned long long>(target), no);
+        return false;
+    }
+    blockhit::CounterUsed();
+    blockhit::EndPerfect("its finisher");
+    roommove::SetDash(0);  // the game's move pulls him now
+    const uint64_t now = GetTickCount64();
+    bool started = false;
+    uint64_t yesKey = 0;
+    const char* why = nullptr;
+    if (!cc.tanto) {
+        const bool lbDown = input::LeftShoulderDown();
+        const ULONGLONG lbUp = input::LastLeftShoulderUp();
+        const bool letGo = gamemove::GuardStopsX(gamemove::Kind::Finisher, lbDown, lbDown ? 0 : lbUp ? now - lbUp : ~0ULL);
+        LowerHealth(target, plain * 0.5f);  // so that the game's own attack kills him, with its finisher
+        started = StartMove(gamemove::Kind::Finisher, target, &own, letGo, true);  // by its key alone
+        if (started) {
+            std::lock_guard guard(g_moveLock);
+            g_pendingKills = true;
+        }
+    }
+    const bool byFinisher = started;
+    if (!started) {
+        // The plunge: the kill from above, taken 11 times of 11 by enemies on their feet (bouts 371 to
+        // 373), with either blade. The stealth kills last: from the front they let him live (bout 372).
+        airassassin::Settings keys;
+        keys.keys[0] = airassassin::kDfaLight;
+        keys.keys[1] = airassassin::kDfaHeavy;
+        keys.keys[2] = kBackstabKeys[0];
+        keys.keys[3] = 0;
+        started = AskFromAbove(jin, target, keys, own, true, now, &yesKey, &why);
+    }
+    Log("%s: the FINISHER on %llX %s%s%s%s (key %016llX; %.1f of his health)", parrycounter::kName,
+        static_cast<unsigned long long>(target), started ? "asked: the game's " : "NOT started: ",
+        started ? (byFinisher ? "finisher" : "assassination") : why ? why : "?",
+        started ? ", the mod's killing hit behind it" : "", started ? "" : ": the mod's own hit",
+        static_cast<unsigned long long>(yesKey), health);
+    if (!started) return false;
+    arbiter::NoteHit();
+    xr::HitLanded(1.0f, true);
+    KiKill(target, "a perfect counter's finisher");
+    return true;
+}
+
 // The first clean hit in a perfect's slow motion (PerfectSlow.h): the counter, once. `hit` raised to
 // a kill on a normal enemy, to `parry_counter_damage` times the weapon's `plain` hit on an elite or
 // a boss (a sure kill's cap as the dash-kill's), through his guard. False when there is none.
@@ -10291,10 +10432,12 @@ void PerfectStagger(uintptr_t jin, uintptr_t ignore, bool may) {
         fromJin[1] = feet[1] - mine[1];
     }
     float way[2] = {0.0f, 0.0f};
-    const bool boss = ReactRank(p.attacker) == 2;
+    // With the finisher a stagger, not the game's Stumble (bout 373: "I think he ends up falling down all
+    // weapons": it put him on his hands and knees, where no finisher stands him up again).
+    const bool light = ReactRank(p.attacker) == 2 || DodgeCounterConfig().finisher;
     char text[224];
-    const char* did = knockdown::WayOf(nullptr, fromJin, way) || boss
-                          ? StumbleOrStagger(jin, ignore, p.attacker, way, boss, nullptr, text, sizeof(text))
+    const char* did = knockdown::WayOf(nullptr, fromJin, way) || light
+                          ? StumbleOrStagger(jin, ignore, p.attacker, way, light, nullptr, text, sizeof(text))
                           : "no way from you to him";
     Log("perfect slow: #%u: the attacker %llX REELS: %s", p.number,
         static_cast<unsigned long long>(p.attacker), did);
@@ -11608,6 +11751,7 @@ void GenjutsuStrikeStep(uintptr_t jin, uintptr_t ignore, bool dead) {
 // The game's kill from above asked at `target` as the lethal tanto's is (Kind::Backstab: watched,
 // followed by the view, protected, ended by its own clock; `own` behind it when `canHit`). True:
 // it took it. `*why`: why not.
+namespace {
 bool AskFromAbove(uintptr_t jin, uintptr_t target, const airassassin::Settings& s, const Hit& own,
                   bool canHit, uint64_t now, uint64_t* yesKey, const char** why) {
     *yesKey = 0;
@@ -11682,6 +11826,7 @@ bool AskFromAbove(uintptr_t jin, uintptr_t target, const airassassin::Settings& 
     if (asked) *why = "no to every key";
     return false;
 }
+}  // namespace
 
 void AirAssassinStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, float dt, bool ready) {
     TantoFeed feed;
@@ -11827,6 +11972,51 @@ void AirDashSlow(uint64_t now) {
     was = scale;
 }
 
+// The strike by itself, at the one chosen (AirDash.h `auto`): the player's own path from here
+// (AirDashStrike), as a stab of the tanto or a cut along the dash. Not made (he cannot be read):
+// tried again next image, the player's own blade still counting.
+void AirDashAuto(uintptr_t jin, uintptr_t ignore, uintptr_t target, bool tanto, uint64_t now) {
+    Hit hit;
+    float plain = 0.0f;
+    const char* how = nullptr;
+    const char* fail = ignore ? IaiCut(jin, ignore, target, &hit, &plain, &how) : "the body is not known";
+    float feet[3] = {};
+    if (!fail && !Read(target + 0x180, feet, sizeof(feet))) fail = "the enemy is not read";
+    static uint64_t said = 0;
+    if (fail) {
+        if (now - said > 1000) {
+            said = now;
+            Log("%s: the strike by itself at %llX not made: %s", airdash::kName,
+                static_cast<unsigned long long>(target), fail);
+        }
+        return;
+    }
+    damage::Landed landed;
+    landed.tick = now;
+    landed.target = target;
+    landed.height = hit.at[2] - feet[2];
+    landed.speed = std::fmax(TipSpeed(), 800.0f);
+    landed.amount = plain;
+    landed.thrust = tanto;
+    for (int k = 0; k < 3; ++k) {
+        landed.at[k] = hit.at[k];
+        landed.move[k] = hit.speed[k];
+    }
+    Log("%s: no strike of the player's %.2f s after arriving: it strikes by itself (by %s)", airdash::kName,
+        static_cast<float>(g_airDash.since(now) - g_airDash.arrivedAfter()) / 1000.0f, how ? how : "?");
+    // Between the blades' tracks: the main hand's, as it is in the hand now.
+    const bool tantoWas = g_trackTanto;
+    const float foreignWas = g_trackForeign;
+    g_trackTanto = tanto;
+    {
+        std::lock_guard guard(g_lock);
+        g_trackForeign = g_mainForeign;
+    }
+    AirDashStrike(jin, target, hit, landed, tanto, false, nullptr, nullptr);
+    g_trackTanto = tantoWas;
+    g_trackForeign = foreignWas;
+}
+
 void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool ready) {
     TantoFeed feed;
     uint64_t tick = 0;
@@ -11843,9 +12033,10 @@ void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool 
         told = s;
         Log("%s: %s: with the right trigger held in the air, to the enemy looked at (within %.0f deg) or the "
             "nearest ahead, within %.0f m, at %.0f cm/s; %.0f cm in front of them (the tanto %.0f), %.0f over their "
-            "feet; the world x%.2f for at most %.1f s (tanto.txt `air dash ...`)",
+            "feet; the world x%.2f for at most %.1f s; the strike by itself %.2f s after arriving (4: never; "
+            "tanto.txt `air dash ...`)",
             airdash::kName, s.on && feed.config.on ? "ON" : "off", s.gaze, s.reach / 100.0f, s.speed, s.stand,
-            s.standTanto, s.over, s.slow, s.time);
+            s.standTanto, s.over, s.slow, s.time, s.autoStrike);
     }
     const bool fresh = tick != 0 && PoseFresh(tick, now);
     airdash::Image in;
@@ -11919,7 +12110,7 @@ void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool 
                                    : "the nearest (no gaze known)",
                     c.off, c.apart / 100.0f, in.at[2] - f.feet[2], c.inReach, walls,
                     f.boss ? ", a boss: no instant kill" : "", tanto ? "the tanto" : "the blade");
-                Log("%s: dashing from %s at most %.0f cm/s in real time", airdash::kName,
+                Log("%s: from %s, about %.0f cm/s over the ground in real time", airdash::kName,
                     jump ? "the jump's flight" : "a fall", s.speed);
             } else {
                 static uint64_t saidFor = 0;  // once a flight
@@ -11942,14 +12133,23 @@ void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool 
             live.x.store(step.to[0], std::memory_order_relaxed);
             live.y.store(step.to[1], std::memory_order_relaxed);
             live.z.store(step.to[2], std::memory_order_relaxed);
-            live.speed.store(s.speed, std::memory_order_relaxed);
+            live.gravity.store(s.gravity, std::memory_order_relaxed);
+            if (step.began > 0.0f) live.left.store(step.began, std::memory_order_relaxed);
         }
         live.flyAt.store(step.flies ? now : 0, std::memory_order_release);
         airassassin::Live().killAt.store(now, std::memory_order_relaxed);  // no fall damage (LandsSafe)
+        if (step.began > 0.0f) {
+            Log("%s: a leap of %.2f s to %.0f cm away: at first %.0f cm/s %s, then gravity's (%.0f cm/s2)", airdash::kName,
+                step.began, step.left, std::fabs((step.to[2] - in.at[2]) / step.began + 0.5f * s.gravity * step.began),
+                (step.to[2] - in.at[2]) / step.began + 0.5f * s.gravity * step.began >= 0.0f ? "up" : "down", s.gravity);
+        }
         if (step.arrived) {
             Log("%s: there after %llu ms, %.0f cm from the point%s: the strike is open for %.1f s more",
                 airdash::kName, static_cast<unsigned long long>(g_airDash.since(now)), step.left,
                 in.airborne ? "" : ", on the ground", s.time - static_cast<float>(g_airDash.since(now)) / 1000.0f);
+        }
+        if (g_airDash.AutoDue(now) && !BossForCut(target)) {
+            AirDashAuto(jin, ignore, target, tanto, now);
         }
         if (step.ended != airdash::End::None) {
             Log("%s: missed %llX after %llu ms: %s (%u swings; %s; moved by the jump's flight in %u updates, by the move "
@@ -11960,6 +12160,7 @@ void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool 
                 live.byFlight.load(std::memory_order_relaxed), live.byCommit.load(std::memory_order_relaxed));
         }
     }
+    live.target.store(g_airDash.live() ? g_airDash.target() : 0, std::memory_order_relaxed);
     // The rest of this flight: the gentle rules of a fall do not strike for the player.
     if (g_airDashAir.spent() && in.airborne) g_airFlight.Spend();
     AirDashSlow(now);
@@ -11993,7 +12194,9 @@ bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage
     own.amount = backstab::KillAmount(hit.amount, before);
     own.throughGuard = true;
     const char* why = nullptr;
-    if (g_trackTanto) {
+    // The owner, bout 373: "give the katana the same assassination air dash the tanto has".
+    const bool katana = !g_trackTanto && !g_secondTrack && !(g_trackForeign > 0.0f) && KatanaOwned();
+    if (g_trackTanto || katana) {
         // The assassination: the game's own kill from above, as a landing on him asks it.
         tanto::Config config;
         {
@@ -12009,6 +12212,10 @@ bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage
             KiKill(target, "an assassination from the air");
             return true;
         }
+        if (katana) Log("%s: the kill from above NOT taken (%s): the katana's finisher", airdash::kName, why ? why : "?");
+    }
+    if (g_trackTanto) {
+        // Its killing hit, below.
     } else if (g_secondTrack || g_trackForeign > 0.0f || !KatanaOwned() ||
                !g_finishers.load(std::memory_order_relaxed)) {
         why = "no game finisher with this blade";

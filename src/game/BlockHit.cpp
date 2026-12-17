@@ -2263,15 +2263,17 @@ void JudgePerfect(const Met& met, uint32_t contact) {
 void UpdateSlowMotion() {
     float scale = NAN;
     const bool known = g_base && ReadValue(g_base + slowmotion::kTimeScale, &scale);
+    const float raw = scale;  // the clock's, whoever slows it
     // The focus slot (the standoff's kick, Mushin) slows the game's time too: only a scale
     // under it is the game's own slow motion (Mushin.h GameOwnScale).
     if (known) {
         scale = mushin::GameOwnScale(scale, clockslot::FocusScale());
     }
     const ULONGLONG now = GetTickCount64();
-    const float raw = scale;
     std::lock_guard guard(g_slowLock);
     // The mod's own slow motion is as deep as the game's: the game's is read from its slots then.
+    // (Bout 372: `raw` was taken after the mod's share was left out, always 1 here, so each perfect
+    // dodge's slow motion was granted and over again every 60 ms and its counter never stood open.)
     if (known && g_perfect.on() && scale == 1.0f) {
         const float least = clockslot::GameLeast();
         if (std::isfinite(least) && least < 1.0f && raw <= least + 0.02f) scale = least;
@@ -2394,6 +2396,19 @@ bool SlowMotion() {
 float GameTimeScale() {
     float scale = NAN;
     return g_base && ReadValue(g_base + slowmotion::kTimeScale, &scale) ? scale : NAN;
+}
+
+void EndPerfect(const char* why) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard guard(g_slowLock);
+    if (!g_perfect.on()) return;
+    const bool game = g_perfect.by() == perfectslow::By::Game || g_perfect.joined();
+    g_perfect.End(now);
+    clockslot::WantPerfect(1.0f);
+    gamesound::SlowMix(0u);
+    if (game) clockslot::EndGameSlow();
+    Log("%s: #%u ENDED after %.2f s by the counter: real time (%s)", perfectslow::kName, g_perfect.number(),
+        static_cast<double>(now - g_perfect.openedAt()) / 1000.0, why);
 }
 
 void CounterUsed() {

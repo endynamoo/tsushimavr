@@ -184,6 +184,14 @@ public:
     bool counter() const { return on() && !used_; }
     void Use() { used_ = true; }
     bool used() const { return used_; }
+    // Over now, its counter made: no return, real time at once.
+    void End(uint64_t now) {
+        if (on()) endedAt_ = now;
+        by_ = By::None;
+        pending_ = joined_ = false;
+        used_ = true;
+    }
+    bool joined() const { return joined_; }
     // On, or over for less than `ms`: an attack begun before it may still be on its way.
     bool Lately(uint64_t now, uint64_t ms) const {
         return on() || (endedAt_ && now >= endedAt_ && now - endedAt_ <= ms);
@@ -239,6 +247,9 @@ private:
     uint64_t at_ = 0;
     bool rested_ = false;
 };
+
+// How long a swing that still goes away from him (a wind-up) is waited out.
+inline constexpr uint64_t kWindUpMs = 200;
 
 // The swing goes at him, or across him, not away: `move` the tip's motion, `toward` the way from
 // you to him, both on the ground. A level cut crosses him at about a right angle.

@@ -224,6 +224,9 @@ swing::GuardFor GuardWasFor(uintptr_t target, unsigned long long press,
 // swing then is the game's counter or dash strike (RealHit.h); once.
 bool CounterWindow();
 void CounterUsed();
+// The counter connected: the perfect's slow motion over at once, the game's own too (a finisher
+// plays in real time). The camera update.
+void EndPerfect(const char* why);
 // The game's slow motion, for any reason: enemies do not guard then.
 bool SlowMotion();
 // Any thread: the game's time scale now (SlowMotion.h), read afresh; NAN if it can not be.

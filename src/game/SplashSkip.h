@@ -11,6 +11,7 @@
 // Pure logic, tested offline by splash_skip_selftest: the file's words, the boot states'
 // names and the one redirect.
 
+#include <cstring>
 #include <string>
 
 namespace tsv::splashskip {
@@ -36,9 +37,11 @@ inline const char* StateName(int state) {
     return state >= 0 && state <= kDone ? kNames[state] : "?";
 }
 
-// skip_splash.txt. No file, or an empty one: on. "off" plays the splash again.
+// skip_splash.txt. No file, or an empty one: on. "off" plays the splash again; "flashbacks" plays
+// the two short flashback movies again (below), whatever the splash does.
 struct Settings {
     bool on = true;
+    bool flashbacks = false;
 };
 
 namespace detail {
@@ -79,6 +82,10 @@ inline bool ParseLine(std::string line, Settings* settings) {
         settings->on = true;
         return true;
     }
+    if (detail::SameWord(word, "flashbacks")) {
+        settings->flashbacks = true;
+        return true;
+    }
     return false;
 }
 
@@ -101,6 +108,15 @@ inline Settings Parse(const std::string& text, int* bad) {
 // the skip is on (the movie is never made). Every other state is the game's own.
 inline int Redirect(int to, bool on) {
     return on && to == kSplashMovie ? static_cast<int>(kWaitAllSound) : to;
+}
+
+// The flashback movies that stop the fight the first time a move of the game's is used (the owner,
+// bout 371: "Make it so that cutscene about jin attacking from the shadows doesn't play"):
+// movies/cutscene/v_t_dfa_micro_flashback.webm (13.8 s, "Only cowards strike from the shadows", at
+// the first kill from above, which the air dash asks for) and v_t_poison_micro_flashback.webm
+// (16.4 s). `name` is the movie's own, with no folder and no ending. Every other movie plays.
+inline bool IsFlashback(const char* name) {
+    return name && std::strncmp(name, "v_t_", 4) == 0 && std::strstr(name, "_micro_flashback") != nullptr;
 }
 
 }  // namespace tsv::splashskip

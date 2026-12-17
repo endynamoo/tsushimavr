@@ -324,14 +324,29 @@ parry with sparks, it triggers a magnetic attack and kills the enemies too easil
   swing kills a normal enemy and does `parry_counter_damage` times the weapon's hit to an elite or a boss
   (damage.txt's `special` cap), through his guard; the cut's angle still decides a limb or the head. A
   full fist's punch and a shield bash count. Never the game's X in it.
-- The dash-kill is off after a parry (`parry_counter own` brings it back) and stays after a dodge, only
-  by a fresh swing: the blade under 300 cm/s after the perfect, then 1500 or more from 400 ms after it,
-  not away from him, at an enemy more than 1.7 m away. The tanto's at 45% of those speeds (its row).
+- The dash-kill after a parry and after a dodge, only by a fresh swing: the blade under 300 cm/s after the
+  perfect, then 900 or more from 300 ms after it, not away from him, at an enemy more than 1.7 m away.
+- **The kill is a finisher** (`counter_finisher game`, bout 372: "the perfect counters and dodges should turn
+  into animations/finishers. Then we can tune them to be harder after"): the slow motion ends as he arrives (or
+  as the blade lands by itself) and the game's finisher plays in real time, the tanto's its assassination, with
+  the mod's killing hit behind it. A swing that takes a head or a limb off stays the player's own kill; an elite
+  or a boss takes the heavy hit. `counter_finisher own`: never the game's. Harder: `counter_speed`, `counter_wait`.
+- Asked in order: the game's finisher by its known key (the katana), then the kill from above, which enemies on
+  their feet took 11 times of 11. A wind-up is waited out (200 ms), not judged: bout 373 threw 15 counters of 16
+  away as "the swing goes away from him". The attacker staggers now, no longer the Stumble onto his hands and knees.
+- Until bout 372 a perfect dodge's window never stood open: the game's slow motion was taken for the mod's own
+  every second image (`UpdateSlowMotion` read the clock after the mod's share was out of it).
+- **The tanto** (`tanto_counter own`, bout 371: three perfect parries with it, no counter landed: he reels
+  2 m away and its blade is 35 cm): the dash-kill after a perfect parry AND a perfect dodge, at any distance
+  within 5 m, by a fresh swing of `tanto_speed` 450 cm/s (the blade under 300 first). It kills a normal enemy
+  through his guard, and the swing's own height and angle take the limb or the head. `tanto_counter game`:
+  the blade alone after a parry, the dive after a dodge, as before.
 - The perfect-dodge window is at least `dodge_least` 0.25 s.
 
 **Words** in dodge_counter.txt, live: `perfect_slow own|game`, `slow_depth 0.1`, `slow_time 1`,
 `slow_return 0.45`, `dodge_least 0.25`, `parry_counter own|game`, `dodge_dash own|game`,
-`counter_speed 1500`, `counter_rest 300`, `counter_wait 400`, `parry_counter_damage 4`.
+`counter_speed 900`, `counter_rest 300`, `counter_wait 300`, `counter_finisher game|own`, `parry_counter_damage 4`, `tanto_counter own|game`,
+`tanto_speed 450`.
 
 **Log**: `perfect slow: #N judged`, then `OPENED by the mod (why)` or `GRANTED by the game`, `the attacker
 ... REELS`, `perfect counter: #N ... a kill`, `ENDED after ... the counter: landed`.
