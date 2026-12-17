@@ -199,7 +199,7 @@ may change.
 | Hold the trigger with the tanto out, then stab the neck or head | The game's own assassination, from either hand |
 | Draw the katana fast and across, at an enemy in front | Iai Flash |
 | The left grip on the scabbard, the left thumb on the thumb rest (Thumb rest: No, resting on the left stick) | Start a challenge: the enemies within 40 m come at you. Until the fight ends, any draw or pull is an Iai Flash |
-| Raise the scabbard or the sword over your head (or rest the left thumb as above), then clap your controllers together within 4 s, triggers not held | 🧪 The war horn: it calls every enemy within 200 m. Once every 30 s |
+| Raise the scabbard or the sword over your head (or rest the left thumb as above), then clap your controllers together within 4 s, triggers not held | 🔜 The war horn, to call every enemy within 200 m: not working yet (see [Known issues](#known-issues)) |
 | Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut them down (up to five) |
 | Both fists (grip and trigger), thumbs ON the thumb rests (or on the sticks), chambered at your ribs | 🧪 Raiken on; the same stance held 1 s, or taking a weapon, ends it |
 | Both fists (grip and trigger), thumbs OFF the thumb rests (or off the sticks), still at your ribs, nothing in your hands | 🧪 Ibuki: fills your Ki at once |
@@ -436,7 +436,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   take their head in slowed time, and vanish in smoke, ready to chain
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)): the left grip on the scabbard and the left thumb on the
   thumb rest call the enemies within 40 m. Your first cut kills the nearest; slash again within 2.0 s to dash to the
-  next, up to five in a row. 🧪 The war horn calls everyone within 200 m; at a fortified place
+  next, up to five in a row. 🔜 The war horn; 🧪 at a fortified place
   the challenge can bring an Oni wave, and a win terrifies the ones left
 
 ### Jutsu (hand-sign spells)
@@ -538,6 +538,8 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **New in v0.3.6 and not played much yet:** the two-handed beheading can be hard to trigger (hold the right trigger
   before you swing), and the faster start of the air assassination may show a small jump.
 - **Some kill animations** turn the samurai a long way, so the view can feel off as it comes back.
+- **The war horn** buzzes in your hands but doesn't call anyone yet, and strongholds don't raise their alarm on sight.
+  Both are being fixed next.
 - **Severed heads** need more testing on more kinds of enemies.
 - **Jutsu:** Ghost Host may refuse to be equipped, and the Spirit Dog may not appear. The jutsu skill tree
   (built, waiting for its headset test) reworks both.
