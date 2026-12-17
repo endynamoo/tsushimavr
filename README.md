@@ -871,9 +871,10 @@ sites that want to list the mod are welcome too.
 Feel free to use any GIF or clip from this page or the [assets](assets) folder in your videos and articles. A link
 back to the repo is appreciated. Feedback on your clips is welcome too.
 
-**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/lax977dgt0i2qx08sm2ch/AAohovW8rDmciLlz7dDF3AM?rlkey=b1u7g9phl7t4e9vhw0pxox9e6&dl=0)**: 8 horizontal 1080p action clips from the 0.2 tests, in two zips
-(silent, and with only the game's own audio), plus an optional SEO sheet with titles, a description, tags and
-clip captions.
+**[📦 Press kit (Dropbox)](https://www.dropbox.com/scl/fo/lax977dgt0i2qx08sm2ch/AAohovW8rDmciLlz7dDF3AM?rlkey=b1u7g9phl7t4e9vhw0pxox9e6&dl=0)**: horizontal 1080p action clips, with
+eight new ones from v0.3.5 Togi (three kunai at once, a perfect parry into Kanashibari, the burning blade, Mushin under
+the moon), plus the Shura, Onryō and 0.2 sets. Every set comes silent and with only the game's own audio. There's an
+optional SEO sheet with titles, a description, tags and clip captions.
 
 <!-- CHANGELOG:BEGIN -->
 <!-- CHANGELOG:END -->
