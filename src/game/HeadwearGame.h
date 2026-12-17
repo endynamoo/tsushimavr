@@ -29,6 +29,11 @@ void Poll(const std::wstring& dir);
 // From Jin's pose hook whenever the player sees through his eyes (play or a cutscene from his
 // eyes). Parts are hidden only within 150 ms of it.
 void NoteFirstPerson();
+// Whether the head is left out of the view now (head_view.txt on, through his eyes, the eye near
+// his skull), as a draw of it would be decided; and whether the draw skips are hooked. The bow on
+// the back follows both (BowView.h). Any thread.
+bool HeadLeftOut();
+bool SkipsReady();
 // The view left his eyes this image (the samurai creator's preview looks at him from outside):
 // his head, hair, mask and helmet are drawn in the main view again at once, not 150 ms later.
 // Any thread.
@@ -60,6 +65,17 @@ bool HeadFollow(float* neckLimitDeg);
 // EyeAt). `placedCm`: in a cutscene from his eyes, the eye the mod places from his skull (the
 // log's, -1 unknown).
 void NoteEyeToHead(float cm, EyeAt at = EyeAt::OnFoot, float placedCm = -1.0f);
+
+// The flying head (DecapFragmentGame.cpp, docs/DECAPITATION.md "Bout 359"): while `on`, the two
+// skinned draw sites (A, B) note on their thread each record's binding, part and pass, so the
+// palette binder (called for that record right after, on the same thread) can tell the main view's
+// draws from the shadows'. Any thread.
+void WatchDraws(bool on);
+// The pass of the draw being bound on this thread: 1 the main view, 2 a shadow, 3 another camera,
+// 0 unknown (no site record of this binding and part on this thread, or the sites not hooked).
+int SitePass(uintptr_t binding, uintptr_t part);
+// Whether the draw sites (A, B) and the main camera are there to tell the passes apart.
+bool SitesWatchable();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();

@@ -17,7 +17,9 @@
 #include "game/IkazuchiGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KanashibariGame.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuLoadoutGame.h"
+#include "game/JutsuSound.h"
 #include "game/KiGame.h"
 #include "game/MoreEnemies.h"
 #include "game/MushinGame.h"
@@ -68,20 +70,6 @@ bool ReadValue(uintptr_t address, T* out) {
     }
 }
 
-// The Ki row of a spell (Ki.h), Ability::Count for none (the guide).
-ki::Ability AbilityOf(Spell spell) {
-    switch (spell) {
-        case Spell::GhostHost: return ki::Ability::GhostHost;
-        case Spell::ChiHomura: return ki::Ability::ChiHomura;
-        case Spell::Kemuri: return ki::Ability::Kemuri;
-        case Spell::Hachiman: return ki::Ability::Hachiman;
-        case Spell::SpiritDog: return ki::Ability::SpiritDog;
-        case Spell::Genjutsu: return ki::Ability::Genjutsu;
-        case Spell::Kanashibari: return ki::Ability::Kanashibari;
-        default: return ki::Ability::Count;
-    }
-}
-
 // What a cast may cost, read now (the XR thread): Ki while on (KiGame.h), else Jin's Resolve.
 Situation Read(uint64_t now) {
     Situation in;
@@ -95,52 +83,82 @@ Situation Read(uint64_t now) {
     return in;
 }
 
-// The effect itself. False: it could not start (its own switch off).
-bool Start(Spell spell, const Decision& d, float power) {
-    switch (spell) {
-        case Spell::GhostHost:
-            realhit::CastGhostHost(power);  // the camera update starts it (GhostHost.h, ghost_host.txt)
-            return true;
-        case Spell::ChiHomura:
-            return chihomura::CastFromSign(power);  // the pose job lights it, its own gate decides
-        case Spell::Kemuri:
-            g_kemuriPower.store(power, std::memory_order_relaxed);
-            g_kemuriPay.store(static_cast<uint8_t>(d.pay), std::memory_order_relaxed);
-            g_kemuriResolve.store(d.resolve, std::memory_order_relaxed);
-            g_kemuriAsk.store(GetTickCount64(), std::memory_order_relaxed);
-            return true;
-        case Spell::Guide:
-            return true;  // the caller opens the VR menu
-        case Spell::SpiritDog:
-            g_dogPower.store(power, std::memory_order_relaxed);
-            g_dogSpend.store(d.pay == Pay::Resolve, std::memory_order_relaxed);
-            g_dogResolve.store(d.resolve, std::memory_order_relaxed);
-            g_dogAsk.store(GetTickCount64(), std::memory_order_relaxed);
-            return true;
-        case Spell::Genjutsu:
-            // Armed now; the cost is taken on the camera update (genjutsu::GameStep).
-            return genjutsu::Arm(d.pay == Pay::Resolve, d.resolve, power);
-        case Spell::Kanashibari:
-            // Nothing spent to open: the camera update finds its enemies (or refunds), and each
-            // kill inside pays its own Ki (KanashibariGame.cpp).
-            return kanashibari::AskOpen();
-        case Spell::Hachiman: {
-            // Ikazuchi takes Hachiman's Fury's place (docs/JUTSU-TREE.md 5.1: `hachiman` -> `ikazuchi`;
-            // the old dash-cut chain stays as Ikazuchi III's, RealHit.cpp HachimanStep). The one call
-            // that registers it: feat/jutsu-signs' Spell::Ikazuchi row takes this case. The aim, the
-            // strike and the pay are IkazuchiGame.cpp's (Ki is paid when the bolt strikes).
-            ikazuchi::CastAsk ask;
-            ask.spend = d.pay == Pay::Resolve;
-            ask.resolve = d.resolve;
-            ask.empowered = power > 1.0f;
-            ask.ability = AbilityOf(spell);
-            ask.spell = spell;
-            return ikazuchi::Cast(ask);
-        }
-        default:
-            return false;
-    }
+// --- The arts this file registers (JutsuArts.h) ----------------------------------------------
+//
+// The mod's own arts kept (Ghost Host, Genjutsu, the secret, the guide) start through their own
+// code; the four arts that replaced the Legends copies (docs/JUTSU-TREE.md 5.1) start the old
+// effect as a STAND-IN (interim) until the art's own code registers: Urami lights Chi-Homura's
+// fire blade, Sumigakure sets off Kemuri's smoke, Ikazuchi runs Hachiman's dash-cut chain,
+// Tsukumo calls the Spirit Dog.
+
+bool CastGhostHost(const CastIn& in) {
+    realhit::CastGhostHost(in.power);  // the camera update starts it (GhostHost.h, ghost_host.txt)
+    return true;
 }
+void EndGhostHost(const char*) { realhit::CastGhostHost(); }  // up: its cast turns it off
+
+bool CastGenjutsu(const CastIn& in) {
+    // Armed now; the cost is taken on the camera update (genjutsu::GameStep).
+    return genjutsu::Arm(in.pay == Pay::Resolve, in.ki, in.power);
+}
+void EndGenjutsu(const char* why) { genjutsu::Cancel(why); }
+
+bool CastKanashibari(const CastIn&) {
+    // Nothing spent to open: the camera update finds its enemies (or refunds), and each kill
+    // inside pays its own Ki (KanashibariGame.cpp).
+    return kanashibari::AskOpen();
+}
+void EndKanashibari(const char*) { kanashibari::AskClose(); }
+
+bool CastGuide(const CastIn&) { return true; }  // the caller opens the VR menu
+
+bool CastUramiStandIn(const CastIn& in) {
+    return chihomura::CastFromSign(in.power);  // the pose job lights it, its own gate decides
+}
+void EndUramiStandIn(const char*) { chihomura::CastFromSign(); }  // burning: its cast puts it out
+
+bool CastSumigakureStandIn(const CastIn& in) {
+    g_kemuriPower.store(in.power, std::memory_order_relaxed);
+    g_kemuriPay.store(static_cast<uint8_t>(in.pay), std::memory_order_relaxed);
+    g_kemuriResolve.store(in.ki, std::memory_order_relaxed);
+    g_kemuriAsk.store(GetTickCount64(), std::memory_order_relaxed);
+    return true;
+}
+
+bool CastIkazuchiStandIn(const CastIn& in) {
+    // The camera update plans the chain and pays (RealHit.cpp HachimanStep).
+    realhit::CastHachiman(in.pay == Pay::Resolve, in.ki, in.power);
+    return true;
+}
+
+bool CastTsukumoStandIn(const CastIn& in) {
+    g_dogPower.store(in.power, std::memory_order_relaxed);
+    g_dogSpend.store(in.pay == Pay::Resolve, std::memory_order_relaxed);
+    g_dogResolve.store(in.ki, std::memory_order_relaxed);
+    g_dogAsk.store(GetTickCount64(), std::memory_order_relaxed);
+    return true;
+}
+
+void KemuriStep(uintptr_t jin, bool dead, uint64_t now);
+void DogStep(uintptr_t jin, bool dead, uint64_t now);
+
+// Registered at load (JutsuArts.h: safe from a static initialiser; Install logs them).
+const bool g_registered = [] {
+    Register({.id = "ghost_host", .cast = CastGhostHost, .running = realhit::GhostHostUp, .end = EndGhostHost});
+    Register({.id = "genjutsu", .cast = CastGenjutsu, .running = genjutsu::Armed, .end = EndGenjutsu,
+              .gameStep = genjutsu::GameStep});
+    Register({.id = "kanashibari", .cast = CastKanashibari, .running = kanashibari::Open, .end = EndKanashibari,
+              .gameStep = kanashibari::GameStep});
+    Register({.id = "guide", .cast = CastGuide});
+    Register({.id = "urami", .cast = CastUramiStandIn, .running = chihomura::Active, .end = EndUramiStandIn,
+              .interim = true, .what = "Chi-Homura's fire blade"});
+    Register({.id = "sumigakure", .cast = CastSumigakureStandIn, .gameStep = KemuriStep, .interim = true,
+              .what = "Kemuri's smoke"});
+    Register({.id = "ikazuchi", .cast = CastIkazuchiStandIn, .interim = true, .what = "Hachiman's dash-cut chain"});
+    Register({.id = "tsukumo", .cast = CastTsukumoStandIn, .gameStep = DogStep, .interim = true,
+              .what = "the Spirit Dog"});
+    return true;
+}();
 
 // A cast: the kind, then one member made through the spawn system on Jin's side.
 void MakeDog(uintptr_t jin, bool dead, uint64_t now, uint64_t ask) {
@@ -267,13 +285,105 @@ void DogStep(uintptr_t jin, bool dead, uint64_t now) {
     }
 }
 
+// Sumigakure's stand-in: Kemuri's smoke, asked by a cast (the XR thread), made here (the game's
+// thread).
+void KemuriStep(uintptr_t jin, bool dead, uint64_t now) {
+    const uint64_t ask = g_kemuriAsk.exchange(0, std::memory_order_relaxed);
+    if (!ask) return;
+    const Pay pay = static_cast<Pay>(g_kemuriPay.load(std::memory_order_relaxed));
+    const float resolve = g_kemuriResolve.load(std::memory_order_relaxed);
+    if (now > ask && now - ask > kKemuriFreshMs) {
+        Refund(Spell::Kemuri, "its ask went stale (the camera update did not run)");
+        return;
+    }
+    float feet[3] = {};
+    if (!jin || dead || !ReadValue(jin + kPlace, &feet)) {
+        Refund(Spell::Kemuri, !jin ? "Jin is not found" : dead ? "Jin is dead" : "Jin's place not read");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    bool fused = false;
+    if (!smokeatpoint::Ready(&fused) || !fused) {
+        Refund(Spell::Kemuri, "the game's smoke bomb code was not found (SmokeAtPoint)");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    // The game's own smoke bomb made at his feet and set off at once (Kage-Kubi's way).
+    if (!smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, feet, smokeatpoint::kLiftDefault, 0.0f,
+                             "kemuri at Jin's feet")) {
+        Refund(Spell::Kemuri, "the game made no smoke bomb");
+        xr::CuePulse(0.2f, 40);
+        return;
+    }
+    // Empowered (two hands, Jutsu.h PowerOf): two more, kKemuriSpreadCm to either side (a wall of
+    // smoke, docs/JUTSU-TREE.md: Sumigakure's "three smoke bombs").
+    const int bombs = g_kemuriPower.exchange(1.0f, std::memory_order_relaxed) > 1.0f ? 3 : 1;
+    int more = 0;
+    for (int i = 1; i < bombs; ++i) {
+        float at[3] = {feet[0] + (i == 1 ? kKemuriSpreadCm : -kKemuriSpreadCm), feet[1], feet[2]};
+        if (smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, at, smokeatpoint::kLiftDefault, 0.0f,
+                                "kemuri, empowered, beside Jin")) {
+            ++more;
+        }
+    }
+    if (bombs > 1) {
+        Log("%s: KEMURI EMPOWERED (two hands): %d more smoke bomb(s) of %d, %.0f cm to either side",
+            kName, more, bombs - 1, kKemuriSpreadCm);
+    }
+    char paid[128] = "";
+    if (pay == Pay::SmokeBomb) {
+        int left = -1;
+        const int had = camera::SmokeBombCount();
+        const bool spent = camera::SpendSmokeBomb(&left);
+        std::snprintf(paid, sizeof(paid), "one smoke bomb: %d -> %d%s", had, left,
+                      spent ? "" : " (the spend FAILED: free)");
+    } else if (pay == Pay::Resolve) {
+        const uintptr_t base = g_base.load(std::memory_order_relaxed);
+        float before = 0.0f;
+        const bool known = ki::Read(base, &before);
+        const bool spent = ki::Pay(base, ki::Ability::Kemuri, resolve);
+        std::snprintf(paid, sizeof(paid), "no smoke bomb: %.1f %s%s (%.2f before)", resolve, ki::Unit(),
+                      spent ? " spent" : " NOT spent (the spend failed)", known ? before : -1.0f);
+    } else {
+        std::snprintf(paid, sizeof(paid), "%s", PayName(pay));
+    }
+    xr::CuePulse(0.45f, 350);  // a low long pulse on both hands
+    Log("%s: KEMURI: the game's smoke bomb set off at Jin's feet (%.0f, %.0f, %.0f) %.2f s after "
+        "the sign; the cost: %s",
+        kName, feet[0], feet[1], feet[2], (now > ask ? now - ask : 0) / 1000.0, paid);
+}
+
 }  // namespace
 
 bool IsSpiritDog(uintptr_t person) {
     return person && person == g_dogPerson.load(std::memory_order_relaxed);
 }
 
-void Install(uintptr_t base) { g_base.store(base, std::memory_order_relaxed); }
+void Install(uintptr_t base) {
+    g_base.store(base, std::memory_order_relaxed);
+    // The arts' registration (JutsuArts.h), said once: each one's answer, then the arts with code,
+    // the ones with none yet, and the sound rule.
+    const Registry& arts = Arts();
+    for (int i = 0; i < arts.Notes(); ++i) {
+        const Registry::Note& n = arts.NoteAt(i);
+        if (n.added != Added::New) Log("%s: arts: %s: %s", kName, n.id, AddedName(n.added));
+    }
+    std::string missing;
+    const std::string have = Describe(arts, &missing);
+    Log("%s: arts: %d of %d spells have their code: %s; not built yet (their signs refuse): %s", kName,
+        arts.Count(), kSpells, have.c_str(), missing.empty() ? "none" : missing.c_str());
+    const Spell mute = FirstWithoutSound(arts);
+    if (mute == Spell::Count) {
+        std::string sounds;
+        for (int i = 0; i < kSpells; ++i) {
+            const Spell s = static_cast<Spell>(i);
+            sounds += (i ? ", " : "") + std::string(SpellId(s)) + " " + jutsusynth::Name(arts.SoundFor(s));
+        }
+        Log("%s: arts: every spell has its cast sound (%s)", kName, sounds.c_str());
+    } else {
+        Log("%s: arts: %s has NO cast sound (JutsuSynth.h CastLike): it casts silently", kName, SpellId(mute));
+    }
+}
 
 void SetSettings(bool exists, const std::string& text) {
     const Config c = Parse(exists ? text : std::string());
@@ -318,45 +428,46 @@ Config CostsLocked() {
     return costs;
 }
 
-bool Ask(const std::string& effect, bool empowered) {
+bool Ask(const std::string& effect, bool empowered, int hand) {
     Spell spell = Spell::Count;
-    if (!SpellOfId(effect, &spell)) {
+    bool old = false;
+    if (!SpellOfId(effect, &spell, &old)) {
         Log("%s: %s is no spell the mod knows: nothing happens (refused)", kName, effect.c_str());
+        jutsusound::Fizzle();
         return false;
     }
+    if (old) {
+        Log("%s: %s is an old id: read as %s, the art that took its place (docs/JUTSU-TREE.md 5.2)", kName,
+            effect.c_str(), SpellId(spell));
+    }
     training::Note(training::Skill::Jutsu);  // the sign made (cast, ended or refused for its cost)
-    // Ghost Host is a toggle (the owner, 2026-12-11: "more like a toggle"): its sign while it is
-    // up turns it off, whatever Ki is left (no cost, no refusal).
-    if (spell == Spell::GhostHost && realhit::GhostHostUp()) {
-        realhit::CastGhostHost();
-        Log("%s: %s is up: this sign turns it off", kName, SpellName(spell));
+    const Art* art = Arts().Of(spell);
+    // A toggle or a lasting art that is up (the owner, 2026-12-11: "more like a toggle"; Ghost
+    // Host, Urami, Genjutsu, the secret's realm): its sign while it is up ends it, whatever Ki is
+    // left (no cost, no refusal, nothing given back).
+    if (art && art->running && art->end && art->running()) {
+        art->end("its sign again");
+        jutsusound::Play(jutsusynth::Sound::Tick1, hand, nullptr);
+        Log("%s: %s is up: this sign ends it", kName, SpellName(spell));
         return true;
     }
-    // Chi-Homura too (the owner, 2026-12-11: "Yes and Mushin as well"): its sign while it burns.
-    if (spell == Spell::ChiHomura && chihomura::Active()) {
-        chihomura::CastFromSign();
-        Log("%s: %s burns: this sign turns it off", kName, SpellName(spell));
-        return true;
-    }
-    // Genjutsu too (Genjutsu.h): its sign while it is armed ends it (nothing given back).
-    if (spell == Spell::Genjutsu && genjutsu::Armed()) {
-        genjutsu::Cancel("its sign again");
-        Log("%s: %s is armed: this sign ends it", kName, SpellName(spell));
-        return true;
-    }
-    // Shuradō: Kanashibari (Kanashibari.h) is a toggle too: its sign while the realm is open closes
-    // it (nothing given back: each kill paid its own).
-    if (spell == Spell::Kanashibari && kanashibari::Open()) {
-        kanashibari::AskClose();
-        Log("%s: %s is open: this sign closes it", kName, SpellName(spell));
-        return true;
-    }
-    // It has only the two-hand form: the gate asks its own cost, not x1.25.
+    // The secret has only the two-hand form: the gate asks its own cost, not x1.25. (Shijima, two
+    // hands only too, is always empowered: Ki 1.25, docs/JUTSU-TREE.md.)
     if (spell == Spell::Kanashibari) empowered = false;
     // The jutsu loadout (JutsuLoadout.h): a jutsu not equipped does nothing (the caller buzzes the
     // refusal). After the toggles above, so a running spell taken off can still be ended.
     const loadout::Gate gate = loadout::Ask(spell);
-    if (gate == loadout::Gate::Refused) return false;
+    if (gate == loadout::Gate::Refused) {
+        jutsusound::Fizzle();
+        return false;
+    }
+    // An art with no code yet (docs/JUTSU-TREE.md 6: built in waves): refused, never silent.
+    if (!art) {
+        Log("%s: %s REFUSED: not built yet (no code registered for it; JutsuArts.h): nothing spent", kName,
+            SpellName(spell));
+        jutsusound::Fizzle();
+        return false;
+    }
     const uint64_t now = GetTickCount64();
     const Situation in = Read(now);
     Decision d;
@@ -371,7 +482,7 @@ bool Ask(const std::string& effect, bool empowered) {
                   !in.free ? "" : ki::On() ? ", ki.txt free" : ", infinite_resolve.txt");
     if (d.refusal == Refusal::Cooldown || d.refusal == Refusal::Resolve) {
         // Never silent (Ki.h): two short pulses and the banner for the cost, one long soft one
-        // for a cooldown.
+        // for a cooldown; the fizzle's sound.
         const ki::Ability a = AbilityOf(spell);
         const char* name = a != ki::Ability::Count ? ki::AbilityName(a) : SpellName(spell);
         if (d.refusal == Refusal::Resolve) {
@@ -380,6 +491,7 @@ bool Ask(const std::string& effect, bool empowered) {
             ki::Refuse(name, ki::Refusal::Cooldown, in.resolve, 0.0f,
                        static_cast<uint64_t>(d.leftS * 1000.0f + 0.5f));
         }
+        jutsusound::Fizzle();
     }
     if (d.refusal == Refusal::Cooldown) {
         Log("%s: %s REFUSED: %s (%.1f s left; %s)", kName, SpellName(spell), RefusalName(d.refusal),
@@ -392,18 +504,32 @@ bool Ask(const std::string& effect, bool empowered) {
         return false;
     }
     const float power = PowerOf(spell, empowered);
-    if (!Start(spell, d, power)) {
+    CastIn cast;
+    cast.spell = spell;
+    cast.power = power;
+    cast.empowered = empowered;
+    cast.hand = hand;
+    cast.pay = d.pay;
+    cast.ki = d.resolve;
+    cast.now = now;
+    if (!art->cast(cast)) {
         Refund(spell, RefusalName(Refusal::EffectOff));
+        jutsusound::Fizzle();
         return false;
     }
+    // The cast's own sound (the owner, 2026-12-16: "Jutsus should always get sounds so it's more
+    // immersive"): the art's, else its row's (JutsuArts.h SoundFor).
+    const jutsusynth::Sound sound = Arts().SoundFor(spell);
+    jutsusound::Play(sound, hand, nullptr);
     float cooldown = 0.0f;
     {
         std::lock_guard lock(g_lock);
         cooldown = g_book.LeftS(spell, now);
     }
-    Log("%s: %s CAST %s x%.2f: the cost %s%s%s (%s); again in %.0f s", kName, SpellName(spell),
-        PowerWord(empowered), power, PayName(d.pay), d.pay == Pay::Resolve ? " (spent when it goes)" : "",
-        empowered ? " (x1.25 for two hands)" : "", have, cooldown);
+    Log("%s: %s CAST %s x%.2f%s: the cost %s%s%s (%s); again in %.0f s; sound %s", kName, SpellName(spell),
+        PowerWord(empowered), power, art->interim ? " (a stand-in until its own code)" : "", PayName(d.pay),
+        d.pay == Pay::Resolve ? " (spent when it goes)" : "", empowered ? " (x1.25 for two hands)" : "", have,
+        cooldown, jutsusynth::Name(sound));
     if (gate == loadout::Gate::Discover) loadout::Found(spell);  // a secret's first cast: found
     return true;
 }
@@ -430,71 +556,12 @@ void Refund(Spell spell, const char* why) {
 }
 
 void GameStep(uintptr_t jin, bool dead, uint64_t now) {
-    genjutsu::GameStep(jin, dead, now);
-    kanashibari::GameStep(jin, dead, now);
-    DogStep(jin, dead, now);
-    const uint64_t ask = g_kemuriAsk.exchange(0, std::memory_order_relaxed);
-    if (!ask) return;
-    const Pay pay = static_cast<Pay>(g_kemuriPay.load(std::memory_order_relaxed));
-    const float resolve = g_kemuriResolve.load(std::memory_order_relaxed);
-    if (now > ask && now - ask > kKemuriFreshMs) {
-        Refund(Spell::Kemuri, "its ask went stale (the camera update did not run)");
-        return;
+    // Each registered art that lives on the game's thread (JutsuArts.h Art::gameStep).
+    const Registry& arts = Arts();
+    for (int i = 0; i < kSpells; ++i) {
+        const Art* art = arts.Of(static_cast<Spell>(i));
+        if (art && art->gameStep) art->gameStep(jin, dead, now);
     }
-    float feet[3] = {};
-    if (!jin || dead || !ReadValue(jin + kPlace, &feet)) {
-        Refund(Spell::Kemuri, !jin ? "Jin is not found" : dead ? "Jin is dead" : "Jin's place not read");
-        xr::CuePulse(0.2f, 40);
-        return;
-    }
-    bool fused = false;
-    if (!smokeatpoint::Ready(&fused) || !fused) {
-        Refund(Spell::Kemuri, "the game's smoke bomb code was not found (SmokeAtPoint)");
-        xr::CuePulse(0.2f, 40);
-        return;
-    }
-    // The game's own smoke bomb made at his feet and set off at once (Kage-Kubi's way).
-    if (!smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, feet, smokeatpoint::kLiftDefault, 0.0f,
-                             "kemuri at Jin's feet")) {
-        Refund(Spell::Kemuri, "the game made no smoke bomb");
-        xr::CuePulse(0.2f, 40);
-        return;
-    }
-    // Empowered (two hands, Jutsu.h PowerOf x3): two more, kKemuriSpreadCm to either side.
-    const int bombs = Empowered(1, g_kemuriPower.exchange(1.0f, std::memory_order_relaxed), 3);
-    int more = 0;
-    for (int i = 1; i < bombs; ++i) {
-        float at[3] = {feet[0] + (i == 1 ? kKemuriSpreadCm : -kKemuriSpreadCm), feet[1], feet[2]};
-        if (smokeatpoint::Spawn(smokeatpoint::kAmmoSmoke, at, smokeatpoint::kLiftDefault, 0.0f,
-                                "kemuri, empowered, beside Jin")) {
-            ++more;
-        }
-    }
-    if (bombs > 1) {
-        Log("%s: KEMURI EMPOWERED (two hands): %d more smoke bomb(s) of %d, %.0f cm to either side",
-            kName, more, bombs - 1, kKemuriSpreadCm);
-    }
-    char paid[128] = "";
-    if (pay == Pay::SmokeBomb) {
-        int left = -1;
-        const int had = camera::SmokeBombCount();
-        const bool spent = camera::SpendSmokeBomb(&left);
-        std::snprintf(paid, sizeof(paid), "one smoke bomb: %d -> %d%s", had, left,
-                      spent ? "" : " (the spend FAILED: free)");
-    } else if (pay == Pay::Resolve) {
-        const uintptr_t base = g_base.load(std::memory_order_relaxed);
-        float before = 0.0f;
-        const bool known = ki::Read(base, &before);
-        const bool spent = ki::Pay(base, ki::Ability::Kemuri, resolve);
-        std::snprintf(paid, sizeof(paid), "no smoke bomb: %.1f %s%s (%.2f before)", resolve, ki::Unit(),
-                      spent ? " spent" : " NOT spent (the spend failed)", known ? before : -1.0f);
-    } else {
-        std::snprintf(paid, sizeof(paid), "%s", PayName(pay));
-    }
-    xr::CuePulse(0.45f, 350);  // a low long pulse on both hands
-    Log("%s: KEMURI: the game's smoke bomb set off at Jin's feet (%.0f, %.0f, %.0f) %.2f s after "
-        "the sign; the cost: %s",
-        kName, feet[0], feet[1], feet[2], (now > ask ? now - ask : 0) / 1000.0, paid);
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.

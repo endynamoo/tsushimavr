@@ -17,6 +17,12 @@
 #include <utility>
 #include <vector>
 
+// The shading's and the depth's polish (fix/gadget-polish): the vertices' metal, the light's colour
+// and share, the fist, the finger bones (render/GadgetShade.h, game/HandDepth.h).
+#define TSV_GADGET_SHADE 1
+// The own kunai (kKunaiOwn) and the copied look (Placed::copy).
+#define TSV_GADGET_COPY 1
+
 namespace tsv::gadgetmesh {
 
 // kKunaiWorn: the kunai on his chest strap (the game's bound pair when it is loaded; else the
@@ -37,22 +43,57 @@ namespace tsv::gadgetmesh {
 // so a file's shapes never replace it.
 //
 // kScroll (map_scroll.txt, game/MapScroll.h): a rolled paper scroll on wooden rods, its middle at
-// 0 and the paper from Z -7 to 7, tied with a red cord. The mod's own until the game's scroll is
+// 0 and the paper from Z -4.2 to 4.2, tied with a red cord. The mod's own until the game's scroll is
 // found; a file's shape 5 replaces it.
 //
 // kArrowHeld (multi_hold.txt, game/MultiHold.h): a whole arrow held between the fingers, its 0
 // where the fingers hold it, its nock at +Z 6 (toward the wrist), the fletching from there to
-// -6, the shaft forward to -66 and its steel head to -71. The mod's own shape, built here.
+// -7.5, the shaft forward to -66 and its steel head to -71. The mod's own shape, built here.
+//
+// Both arrows look like the game's own (the owner, 2026-12-16: "Multi arrows need to be the same
+// arrow mesh"; bout 358 at 22:42 shows the game's nocked arrow beside the extra ones): a
+// black-lacquered shaft, a gold band behind the head and another in front of the fletching, a
+// rust-red shaft under the fletching, three white feathers barred in grey (each vane drawn from
+// both sides) and a dark nock (ArrowLook). Not the game's mesh: no game file is needed.
+//
+// kOccluderFinger (game/CameraProbe.cpp, the owner 2026-12-16: "Kunai Z depth buffer needs to be
+// implemented"): a finger bone of a hand that holds something, never seen (the tube's shape). Its
+// depth hides what lies behind the finger, the handle in the fist, the kunai behind the fingers.
+// Unlike the stand-ins of his arms and torso it is drawn with the game's depth too: the game's
+// image of the hand is of the pose it was rendered for and the game's depth test lets a mesh show
+// up to its bias (3 cm) behind it, more than a finger is thick.
+//
+// kKunaiOwn (the owner, 2026-12-16 ~15:35, on the lit renders: "Give kunai your darker model with
+// rough metal"): the mod's own kunai, kept beside the file's (kKunai is the file's when the file
+// has it). Every kunai the mod draws (worn, held, the multi-hold fan, lying) is drawn with it
+// unless torso_gadgets.txt says `kunai_model game` (render/GadgetMesh.h UseOwnKunai).
 enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kScroll, kOccluderBall,
-             kOccluderTube, kCollarCap, kArrowShaft, kArrowHeld, kShapes };
+             kOccluderTube, kCollarCap, kArrowShaft, kArrowHeld, kOccluderFinger, kKunaiOwn, kShapes };
+
+// The shape a kunai is drawn with: the mod's own (`own`), or the file's (kKunai, kKunaiWorn).
+inline int KunaiShape(int shape, bool own) {
+    return own && (shape == kKunai || shape == kKunaiWorn) ? kKunaiOwn : shape;
+}
+
+// torso_gadgets.txt `kunai_model own|game` for every painter (render/GadgetMesh.cpp; declared here,
+// with no D3D12, for the game side that sets it).
+void UseOwnKunai(bool own);
+bool OwnKunai();
 inline constexpr int kFirstOccluder = kOccluderBall;  // a file's shapes from here are skipped
-inline bool IsOccluder(int shape) { return shape == kOccluderBall || shape == kOccluderTube; }
+// Depth only, never seen: drawn with alpha 0 into the meshes' own depth.
+inline bool IsOccluder(int shape) {
+    return shape == kOccluderBall || shape == kOccluderTube || shape == kOccluderFinger;
+}
+// The stand-in shapes of his arms and torso: left out where the game's depth is used
+// (game_depth.txt occluders=auto), which has his real arms and armour.
+inline bool IsStandIn(int shape) { return shape == kOccluderBall || shape == kOccluderTube; }
 
 struct Vertex {
     float p[3];   // cm
     float n[3];   // unit, out of the surface
     float uv[2];  // where its part's texture is sampled (wrapping); 0 on a part with none
     float c[3];   // colour, 0 to 1: its part's colour where the texture is not drawn
+    float m;      // 0 to 1: how much of it is bare metal (the shader's shine; render/GadgetShade.h)
 };
 
 struct Range {
@@ -267,6 +308,71 @@ inline void Blade(const float (*shape)[2], int count, const float c[3], std::vec
     }
 }
 
+// From `from` to the end of `out`: metal `m` (0 to 1).
+inline void SetMetal(std::vector<Vertex>* out, size_t from, float m) {
+    for (size_t i = from; i < out->size(); ++i) {
+        (*out)[i].m = m;
+    }
+}
+
+// A flat quad p0 p1 p2 p3 seen from both sides (the shader shows a face only from the side its
+// normal is on): two triangles each way, the normal `n` and its opposite.
+inline void TwoSided(const float p0[3], const float p1[3], const float p2[3], const float p3[3],
+                     const float n[3], const float c[3], std::vector<Vertex>* out) {
+    const float back[3] = {-n[0], -n[1], -n[2]};
+    Push(out, p0, n, c);
+    Push(out, p1, n, c);
+    Push(out, p2, n, c);
+    Push(out, p0, n, c);
+    Push(out, p2, n, c);
+    Push(out, p3, n, c);
+    Push(out, p0, back, c);
+    Push(out, p2, back, c);
+    Push(out, p1, back, c);
+    Push(out, p0, back, c);
+    Push(out, p3, back, c);
+    Push(out, p2, back, c);
+}
+
+// The game's arrow as it looks (bout 358): its colours, sRGB-encoded as the vertices' are.
+struct ArrowLook {
+    float lacquer[3] = {0.10f, 0.08f, 0.07f};  // the shaft, black lacquer
+    float gold[3] = {0.80f, 0.58f, 0.22f};     // its bands
+    float rust[3] = {0.52f, 0.25f, 0.11f};     // the shaft under the fletching
+    float white[3] = {0.86f, 0.85f, 0.81f};    // the feathers
+    float bar[3] = {0.40f, 0.38f, 0.36f};      // their grey bars
+    float nock[3] = {0.09f, 0.07f, 0.06f};
+    float steel[3] = {0.62f, 0.64f, 0.68f};
+};
+
+// Three barred vanes round the shaft (radius `r`) from `z0` to `z1` along Z, reaching out to
+// `reach` from the axis; `bars` grey bars, each feather drawn from both sides.
+inline void Vanes(float r, float z0, float z1, float reach, int bars, std::vector<Vertex>* out) {
+    const ArrowLook look;
+    const int bands = 2 * bars + 1;  // white, grey, white, ...
+    for (int v = 0; v < 3; ++v) {
+        const float a = 2.0f * kPi * static_cast<float>(v) / 3.0f + kPi / 6.0f;
+        const float d[3] = {std::cos(a), std::sin(a), 0.0f};
+        const float n[3] = {-d[1], d[0], 0.0f};
+        for (int b = 0; b < bands; ++b) {
+            const float u0 = static_cast<float>(b) / bands, u1 = static_cast<float>(b + 1) / bands;
+            const float za = z0 + (z1 - z0) * u0, zb = z0 + (z1 - z0) * u1;
+            // The feather's edge: low at the front (z0), full height toward the back, a little
+            // cut in at the very back.
+            const auto height = [&](float u) {
+                const float rise = u < 0.25f ? u / 0.25f : 1.0f;
+                return r + (reach - r) * (u > 0.92f ? 0.85f : rise * (0.55f + 0.45f * u));
+            };
+            const float ha = height(u0), hb = height(u1);
+            const float p0[3] = {r * d[0], r * d[1], za};
+            const float p1[3] = {r * d[0], r * d[1], zb};
+            const float p2[3] = {hb * d[0], hb * d[1], zb};
+            const float p3[3] = {ha * d[0], ha * d[1], za};
+            TwoSided(p0, p1, p2, p3, n, b % 2 == 1 ? look.bar : look.white, out);
+        }
+    }
+}
+
 }  // namespace detail
 
 // All four shapes, one after another in `out`.
@@ -301,9 +407,11 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         const float wrap[3] = {0.16f, 0.14f, 0.13f};
         const float steel[3] = {0.70f, 0.72f, 0.76f};
         Cylinder(0.85f, -4.5f, 4.5f, 10, wrap, out);
+        const size_t metal = out->size();
         Torus(1.5f, 0.35f, -6.3f, 14, 6, steel, out);
         const float blade[][2] = {{4.5f, 0.9f}, {7.0f, 1.5f}, {10.0f, 1.4f}, {16.5f, 0.0f}};
         Blade(blade, 4, steel, out);
+        SetMetal(out, metal, 1.0f);
         ranges[kKunai].count = static_cast<uint32_t>(out->size()) - ranges[kKunai].first;
     }
     // The sticky bomb: a dark ball with a fuse.
@@ -341,17 +449,18 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         const float edge[3] = {0.62f, 0.50f, 0.34f};
         const float rod[3] = {0.20f, 0.12f, 0.07f};
         const float cord[3] = {0.55f, 0.10f, 0.08f};
+        constexpr float k = 0.6f;  // of the first one, 17 cm (the owner, 2026-12-17: smaller); MapScroll.h kScale
         const Ring rings[] = {
-            {0.0f, -8.4f, {rod[0], rod[1], rod[2]}},    {0.75f, -8.3f, {rod[0], rod[1], rod[2]}},
-            {0.75f, -7.0f, {rod[0], rod[1], rod[2]}},   {1.55f, -7.0f, {edge[0], edge[1], edge[2]}},
-            {1.65f, -6.6f, {paper[0], paper[1], paper[2]}},
-            {1.65f, 6.6f, {paper[0], paper[1], paper[2]}},
-            {1.55f, 7.0f, {edge[0], edge[1], edge[2]}}, {0.75f, 7.0f, {rod[0], rod[1], rod[2]}},
-            {0.75f, 8.3f, {rod[0], rod[1], rod[2]}},    {0.0f, 8.4f, {rod[0], rod[1], rod[2]}},
+            {0.0f * k, -8.4f * k, {rod[0], rod[1], rod[2]}},    {0.75f * k, -8.3f * k, {rod[0], rod[1], rod[2]}},
+            {0.75f * k, -7.0f * k, {rod[0], rod[1], rod[2]}},   {1.55f * k, -7.0f * k, {edge[0], edge[1], edge[2]}},
+            {1.65f * k, -6.6f * k, {paper[0], paper[1], paper[2]}},
+            {1.65f * k, 6.6f * k, {paper[0], paper[1], paper[2]}},
+            {1.55f * k, 7.0f * k, {edge[0], edge[1], edge[2]}}, {0.75f * k, 7.0f * k, {rod[0], rod[1], rod[2]}},
+            {0.75f * k, 8.3f * k, {rod[0], rod[1], rod[2]}},    {0.0f * k, 8.4f * k, {rod[0], rod[1], rod[2]}},
         };
         Lathe(rings, static_cast<int>(sizeof(rings) / sizeof(rings[0])), 16, out);
-        Torus(1.68f, 0.22f, -0.6f, 18, 6, cord, out);
-        Torus(1.68f, 0.22f, 0.6f, 18, 6, cord, out);
+        Torus(1.68f * k, 0.22f * k, -0.6f * k, 18, 6, cord, out);
+        Torus(1.68f * k, 0.22f * k, 0.6f * k, 18, 6, cord, out);
         ranges[kScroll].count = static_cast<uint32_t>(out->size()) - ranges[kScroll].first;
     }
     // The occluders: never seen, only their depth.
@@ -373,64 +482,58 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         Sphere(1.0f, 0.0f, 20, 10, cloth, out);
         ranges[kCollarCap].count = static_cast<uint32_t>(out->size()) - ranges[kCollarCap].first;
     }
-    // An arrow in the quiver: a bamboo shaft, three grey-white vanes and a dark nock.
+    // An arrow in the quiver, as the game's look (ArrowLook): the lacquered shaft from deep in
+    // the quiver, a gold band, the rust-red shaft under three barred feathers, and the nock.
     {
-        const float shaft[3] = {0.62f, 0.52f, 0.34f};
-        const float feather[3] = {0.80f, 0.78f, 0.72f};
-        const float nock[3] = {0.12f, 0.10f, 0.09f};
+        const ArrowLook look;
         ranges[kArrowShaft].first = static_cast<uint32_t>(out->size());
-        Cylinder(0.45f, 0.0f, 24.0f, 8, shaft, out);
-        Cylinder(0.52f, 24.0f, 25.0f, 8, nock, out);
-        // Each vane a flat quad out from the shaft (drawn from both sides: no culling).
-        for (int v = 0; v < 3; ++v) {
-            const float a = 2.0f * kPi * static_cast<float>(v) / 3.0f;
-            const float d[3] = {std::cos(a), std::sin(a), 0.0f};
-            const float n[3] = {-d[1], d[0], 0.0f};
-            const float p0[3] = {0.45f * d[0], 0.45f * d[1], 16.0f};
-            const float p1[3] = {0.45f * d[0], 0.45f * d[1], 23.6f};
-            const float p2[3] = {1.6f * d[0], 1.6f * d[1], 22.8f};
-            const float p3[3] = {1.1f * d[0], 1.1f * d[1], 17.2f};
-            Push(out, p0, n, feather);
-            Push(out, p1, n, feather);
-            Push(out, p2, n, feather);
-            Push(out, p0, n, feather);
-            Push(out, p2, n, feather);
-            Push(out, p3, n, feather);
-        }
+        Cylinder(0.45f, 0.0f, 14.6f, 8, look.lacquer, out);
+        Cylinder(0.50f, 14.6f, 15.6f, 8, look.gold, out);
+        Cylinder(0.45f, 15.6f, 24.0f, 8, look.rust, out);
+        Cylinder(0.52f, 24.0f, 25.0f, 8, look.nock, out);
+        Vanes(0.45f, 16.0f, 23.6f, 1.75f, 3, out);
         ranges[kArrowShaft].count =
             static_cast<uint32_t>(out->size()) - ranges[kArrowShaft].first;
     }
-    // A whole arrow held between the fingers (multi_hold.txt): the shaft, a steel head forward,
-    // the vanes behind the fingers and the nock toward the wrist.
+    // A whole arrow held between the fingers (multi_hold.txt), as the game's look: the steel
+    // head forward, a gold band behind it, the lacquered shaft, a gold band, the rust-red shaft
+    // under the barred feathers behind the fingers, and the nock toward the wrist.
     {
-        const float shaft[3] = {0.62f, 0.52f, 0.34f};
-        const float feather[3] = {0.80f, 0.78f, 0.72f};
-        const float nock[3] = {0.12f, 0.10f, 0.09f};
-        const float steel[3] = {0.55f, 0.56f, 0.60f};
+        const ArrowLook look;
         ranges[kArrowHeld].first = static_cast<uint32_t>(out->size());
-        Cylinder(0.45f, -66.0f, 5.0f, 8, shaft, out);
-        Cylinder(0.52f, 5.0f, 6.0f, 8, nock, out);
-        const Ring head[] = {{0.0f, -71.0f, {steel[0], steel[1], steel[2]}},
-                             {0.95f, -67.5f, {steel[0], steel[1], steel[2]}},
-                             {0.5f, -66.0f, {steel[0], steel[1], steel[2]}},
-                             {0.0f, -65.9f, {steel[0], steel[1], steel[2]}}};
-        Lathe(head, 4, 8, out);
-        for (int v = 0; v < 3; ++v) {
-            const float a = 2.0f * kPi * static_cast<float>(v) / 3.0f;
-            const float d[3] = {std::cos(a), std::sin(a), 0.0f};
-            const float n[3] = {-d[1], d[0], 0.0f};
-            const float p0[3] = {0.45f * d[0], 0.45f * d[1], -6.0f};
-            const float p1[3] = {0.45f * d[0], 0.45f * d[1], 4.6f};
-            const float p2[3] = {1.6f * d[0], 1.6f * d[1], 3.6f};
-            const float p3[3] = {1.1f * d[0], 1.1f * d[1], -4.8f};
-            Push(out, p0, n, feather);
-            Push(out, p1, n, feather);
-            Push(out, p2, n, feather);
-            Push(out, p0, n, feather);
-            Push(out, p2, n, feather);
-            Push(out, p3, n, feather);
-        }
+        Cylinder(0.45f, -64.4f, -9.4f, 8, look.lacquer, out);
+        Cylinder(0.50f, -66.0f, -64.4f, 8, look.gold, out);
+        Cylinder(0.50f, -9.4f, -8.0f, 8, look.gold, out);
+        Cylinder(0.45f, -8.0f, 4.8f, 8, look.rust, out);
+        Cylinder(0.52f, 4.8f, 6.0f, 8, look.nock, out);
+        const size_t metal = out->size();
+        // A slim four-sided point, flattened a little like the game's.
+        const Ring head[] = {{0.0f, -71.0f, {look.steel[0], look.steel[1], look.steel[2]}},
+                             {0.75f, -68.2f, {look.steel[0], look.steel[1], look.steel[2]}},
+                             {0.55f, -66.6f, {look.steel[0], look.steel[1], look.steel[2]}},
+                             {0.42f, -66.0f, {look.steel[0], look.steel[1], look.steel[2]}},
+                             {0.0f, -65.9f, {look.steel[0], look.steel[1], look.steel[2]}}};
+        Lathe(head, 5, 4, out);
+        SetMetal(out, metal, 1.0f);
+        Vanes(0.45f, -7.5f, 3.8f, 2.0f, 4, out);
         ranges[kArrowHeld].count = static_cast<uint32_t>(out->size()) - ranges[kArrowHeld].first;
+    }
+    // A finger bone of a holding hand: depth only, the tube's shape (radius 1, Z 0 to 1).
+    {
+        const float none[3] = {0.0f, 0.0f, 0.0f};
+        ranges[kOccluderFinger].first = static_cast<uint32_t>(out->size());
+        Cylinder(1.0f, 0.0f, 1.0f, 10, none, out);
+        ranges[kOccluderFinger].count =
+            static_cast<uint32_t>(out->size()) - ranges[kOccluderFinger].first;
+    }
+    // The mod's own kunai again, never replaced by a file's (kKunaiOwn).
+    {
+        ranges[kKunaiOwn].first = static_cast<uint32_t>(out->size());
+        const Range kunai = ranges[kKunai];
+        for (uint32_t i = 0; i < kunai.count; ++i) {
+            out->push_back((*out)[kunai.first + i]);
+        }
+        ranges[kKunaiOwn].count = kunai.count;
     }
 }
 
@@ -597,6 +700,31 @@ struct Composed {
     Range partRanges[kShapes];  // first and count in parts
 };
 
+// How much of a file's vertex is bare metal, from its colour (the file says nothing of it; its
+// colours are its texture's, averaged: tools/gadget_models.py): grey (little saturation) and not
+// dark is steel; the kunai's cord wrap and the strap are dark or coloured. Only the kunai have
+// metal; the gourd, its rope and the wood none.
+inline float Smooth(float a, float b, float x) {
+    float t = (x - a) / (b - a);
+    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    return t * t * (3.0f - 2.0f * t);
+}
+inline float MetalFromColour(const float c[3]) {
+    const float most = std::fmax(c[0], std::fmax(c[1], c[2]));
+    const float least = std::fmin(c[0], std::fmin(c[1], c[2]));
+    if (!(most > 1.0e-4f)) return 0.0f;
+    const float saturation = (most - least) / most;
+    const float luma = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+    return Smooth(0.24f, 0.12f, saturation) * Smooth(0.16f, 0.30f, luma);
+}
+// A file's kunai: metal by its colour, and its blade (above the fist's handle, +Z 4.6 cm on)
+// all metal, whatever its colour (a dark blade is still steel).
+inline float FileMetal(int shape, const Vertex& v) {
+    if (shape != kKunai && shape != kKunaiWorn) return 0.0f;
+    const float byColour = MetalFromColour(v.c);
+    return shape == kKunai && v.p[2] > 4.6f ? 1.0f : byColour;
+}
+
 inline void Compose(const std::vector<Vertex>& built, const Range builtRanges[kShapes],
                     const Models& models, Composed* out) {
     out->vertices.clear();
@@ -608,6 +736,9 @@ inline void Compose(const std::vector<Vertex>& built, const Range builtRanges[kS
         if (models.got[s]) {
             out->vertices.insert(out->vertices.end(), models.vertices[s].begin(),
                                  models.vertices[s].end());
+            for (size_t v = base; v < out->vertices.size(); ++v) {
+                out->vertices[v].m = FileMetal(s, out->vertices[v]);
+            }
             for (Part part : models.parts[s]) {
                 part.first += base;
                 out->parts.push_back(part);
@@ -639,6 +770,22 @@ struct Placed {
     float z[3] = {0.0f, 0.0f, 1.0f};
     // Its colour over the shading, 1 none: a gear pickup's rarity (game/Gear.h RarityTint).
     float tint[3] = {1.0f, 1.0f, 1.0f};
+    // The fist that holds it (game world, cm): its middle and radius, 0 when it is not in a hand.
+    // Its shade on the shape (render/GadgetShade.h FistOcclusion, FistShadow).
+    float fist[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // A shape that copies its look from the same shape the game draws beside it (multi_hold.txt's
+    // extra arrows, beside the game's nocked one: arrow_match): xyz the step from the game's shape
+    // to this one (each of its points less this is the same point of the game's; its own space,
+    // cm), w the share copied (0 none).
+    float copy[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+};
+
+// The game's sun or moon for the shading (render/SceneLight.h, render/GadgetShade.h): toward it
+// (game world, unit), its colour (luminance 1) and its share of the light where the shape is.
+struct SunLight {
+    float toward[3] = {0.0f, 0.0f, 1.0f};
+    float colour[3] = {1.0f, 1.0f, 1.0f};
+    float share = 0.55f;
 };
 
 // What the shader gets for one shape in one image.
@@ -653,13 +800,21 @@ struct Instance {
     // `lightCamera`: native stereo's left eye, so both eyes read one place of one image and are
     // lit the same). The same four numbers without a light camera.
     float spot[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+    // The light's colour (luminance 1) and its share of the scene's light (w), SunLight's.
+    float sun[4] = {1.0f, 1.0f, 1.0f, 0.55f};
+    // The fist in the shape's space: its middle and radius (0: not held).
+    float fist[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // Placed::copy as it is (the shape's own space).
+    float copy[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 // Up to 6 gadgets, 14 of his body's occluders, the collar's cap and the quiver's arrows
 // (quiver_mesh.txt: at most 12, game/QuiverMesh.h kMostArrows; 6 by default), then the gear
-// pickups on the ground and in the hands (gear.txt, game/GearGame.h kMostMeshes: 8); and the
-// kunai and arrows held between the fingers (multi_hold.txt: 2 more kunai, 3 arrows).
-inline constexpr int kMostShown = 48;
+// pickups on the ground and in the hands (gear.txt, game/GearGame.h kMostMeshes: 8); the
+// kunai and arrows held between the fingers (multi_hold.txt: 2 more kunai, 3 arrows); the
+// finger bones of a holding hand (kOccluderFinger: 15 a hand); and Tsukumo's spirit kunai
+// (game/Tsukumo.h kMostKunai: 7, in the ring or flying).
+inline constexpr int kMostShown = 72;  // (kKunaiOwn draws in a kunai's place: no more)
 struct Shown {
     int count = 0;
     Instance item[kMostShown];
@@ -704,9 +859,11 @@ inline bool ImageSpot(const float point[3], const float camera[16], float tanH, 
 // `lightCamera` (same tangents): the camera of the image its light is read from (Instance
 // spot zw), when that is another image's (native stereo's right eye reads the left one's);
 // null: this one's.
+// `sun` (null: white, the default share): the game's light's colour and share; its direction
+// is `towardLight`'s.
 inline bool Project(const Placed& placed, const float camera[16], float tanH, float tanV,
                     float brightness, Instance* out, const float* towardLight = nullptr,
-                    const float* lightCamera = nullptr) {
+                    const float* lightCamera = nullptr, const SunLight* sun = nullptr) {
     if (placed.shape < 0 || placed.shape >= kShapes || !(tanH > 0.01f) || !(tanV > 0.01f)) {
         return false;
     }
@@ -735,11 +892,19 @@ inline bool Project(const Placed& placed, const float camera[16], float tanH, fl
             }
         }
     }
-    // The eye in the shape's space, and a light from above and a little from the eye.
+    // The eye in the shape's space (a scaled shape's axes are longer or shorter than 1: a point
+    // is along each by its dot over the axis's length squared), and a light from above and a
+    // little from the eye.
     const float back[3] = {-from[0], -from[1], -from[2]};
-    out->eye[0] = Dot(back, placed.x);
-    out->eye[1] = Dot(back, placed.y);
-    out->eye[2] = Dot(back, placed.z);
+    const float* axes[3] = {placed.x, placed.y, placed.z};
+    float length2[3];
+    for (int a = 0; a < 3; ++a) {
+        length2[a] = Dot(axes[a], axes[a]);
+        if (!(length2[a] > 1.0e-8f) || !std::isfinite(length2[a])) {
+            return false;
+        }
+        out->eye[a] = Dot(back, axes[a]) / length2[a];
+    }
     out->eye[3] = 0.0f;
     float light[3] = {0.0f, 0.0f, 1.0f};
     if (towardLight) {
@@ -752,10 +917,38 @@ inline bool Project(const Placed& placed, const float camera[16], float tanH, fl
         }
     }
     detail::Normalize(light);
-    out->light[0] = Dot(light, placed.x);
-    out->light[1] = Dot(light, placed.y);
-    out->light[2] = Dot(light, placed.z);
+    // A direction: along each axis by its dot over the axis's length (the shader normalises).
+    for (int a = 0; a < 3; ++a) {
+        out->light[a] = Dot(light, axes[a]) / std::sqrt(length2[a]);
+    }
     out->light[3] = 0.45f;
+    // The light's colour and share (render/GadgetShade.h).
+    for (int k = 0; k < 3; ++k) {
+        const float c = sun ? sun->colour[k] : 1.0f;
+        out->sun[k] = std::isfinite(c) && c > 0.0f ? std::fmin(c, 3.0f) : 1.0f;
+    }
+    const float share = sun ? sun->share : 0.55f;
+    out->sun[3] = std::isfinite(share) ? std::fmin(1.0f, std::fmax(0.0f, share)) : 0.55f;
+    // The fist, in the shape's space (its radius over the shape's mean scale).
+    out->fist[0] = out->fist[1] = out->fist[2] = out->fist[3] = 0.0f;
+    if (std::isfinite(placed.fist[3]) && placed.fist[3] > 0.0f) {
+        const float d[3] = {placed.fist[0] - placed.origin[0], placed.fist[1] - placed.origin[1],
+                            placed.fist[2] - placed.origin[2]};
+        const float scale = (std::sqrt(length2[0]) + std::sqrt(length2[1]) + std::sqrt(length2[2])) / 3.0f;
+        for (int a = 0; a < 3; ++a) {
+            out->fist[a] = Dot(d, axes[a]) / length2[a];
+        }
+        out->fist[3] = placed.fist[3] / scale;
+        if (!std::isfinite(out->fist[0] + out->fist[1] + out->fist[2] + out->fist[3])) {
+            out->fist[0] = out->fist[1] = out->fist[2] = out->fist[3] = 0.0f;
+        }
+    }
+    // The copy, as given (a share within 0..1; none when not a number).
+    for (int k = 0; k < 4; ++k) out->copy[k] = placed.copy[k];
+    if (!std::isfinite(out->copy[0] + out->copy[1] + out->copy[2] + out->copy[3])) {
+        out->copy[0] = out->copy[1] = out->copy[2] = out->copy[3] = 0.0f;
+    }
+    out->copy[3] = std::fmin(1.0f, std::fmax(0.0f, out->copy[3]));
     const float bright = std::fmax(0.2f, std::fmin(1.2f, brightness));
     for (int k = 0; k < 3; ++k) {
         const float t = placed.tint[k];

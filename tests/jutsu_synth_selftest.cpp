@@ -66,7 +66,7 @@ void TestEach() {
         for (float v : b) finite = finite && std::isfinite(v);
         std::snprintf(label, sizeof(label), "%s: finite", js::Name(sound));
         Check(label, finite);
-        if (sound != js::Sound::Drone) {
+        if (!js::IsLoop(sound)) {
             std::snprintf(label, sizeof(label), "%s: ends in silence", js::Name(sound));
             Check(label, std::fabs(b.back()) < 1e-4f && std::fabs(b.front()) < 0.05f);
         }
@@ -76,35 +76,39 @@ void TestEach() {
     Check("rate: 48 kHz", js::kRate == 48000);
 }
 
-void TestTicks() {
-    Check("chimes: rising, a third a sign, high (1.2 to 2.5 kHz)",
-          js::TickHz(1) < js::TickHz(2) && js::TickHz(2) < js::TickHz(3) && js::TickHz(1) >= 1200.0f &&
-              js::TickHz(3) <= 2500.0f && Near(js::TickHz(1), 1318.51, 0.01) &&
-                                               Near(js::TickHz(2) / js::TickHz(1), std::pow(2.0, 4.0 / 12.0), 1e-4));
-    Check("chimes: the sound of each sign", js::TickFor(1) == js::Sound::Tick1 && js::TickFor(2) == js::Sound::Tick2 &&
-                                               js::TickFor(3) == js::Sound::Tick3 && js::TickFor(5) == js::Sound::Tick3 &&
-                                               js::TickFor(0) == js::Sound::Tick1);
-    // Each tick's strongest pitch is its own.
-    for (int n = 1; n <= 3; ++n) {
-        const std::vector<float> b = js::Tick(n);
-        const double own = Energy(b, 0.0, 0.06, js::TickHz(n));
-        const double other = Energy(b, 0.0, 0.06, js::TickHz(n == 3 ? 1 : n + 1));
-        char label[64];
-        std::snprintf(label, sizeof(label), "chimes: sign %d sounds at its pitch", n);
-        Check(label, own > 3.0 * other);
+// The air's high band against its low (a one-pole split at `hz`).
+double Above(const std::vector<float>& b, float hz) {
+    js::LowPass lp;
+    double high = 0.0, low = 0.0;
+    for (float v : b) {
+        const float l = lp.Step(v, hz);
+        high += static_cast<double>(v - l) * (v - l);
+        low += static_cast<double>(l) * l;
     }
-    // It rings out over about 0.8 s, the higher partials dying first.
-    const std::vector<float> t = js::Tick(1);
-    Check("chimes: struck at once", Rms(t, 0.0, 0.005) > 0.05);
-    Check("chimes: still ringing at 0.3 s", Rms(t, 0.3, 0.4) > 0.08 * Rms(t, 0.0, 0.1));
-    Check("chimes: gone by 0.9 s", Rms(t, 0.8, 0.9) < 0.05 * Rms(t, 0.0, 0.1));
-    const double f = js::TickHz(1);
-    const double highEarly = Energy(t, 0.0, 0.05, f * 5.40) / Energy(t, 0.0, 0.05, f);
-    const double highLate = Energy(t, 0.2, 0.3, f * 5.40) / Energy(t, 0.2, 0.3, f);
-    std::printf("  chime: the 5.40 partial against the fundamental %.3f early, %.3f at 0.2 s\n", highEarly, highLate);
-    Check("chimes: the high partials die first", highLate < 0.5 * highEarly);
-    Check("chimes: its partials (2.76 and 5.40 times)", Energy(t, 0.0, 0.05, f * 2.76) > 0.02 &&
-                                                            Energy(t, 0.0, 0.05, f * 5.40) > 0.01);
+    return high / (low > 1e-12 ? low : 1e-12);
+}
+
+void TestTicks() {
+    Check("slices: the sound of each sign", js::TickFor(1) == js::Sound::Tick1 && js::TickFor(2) == js::Sound::Tick2 &&
+                                                js::TickFor(3) == js::Sound::Tick3 && js::TickFor(5) == js::Sound::Tick3 &&
+                                                js::TickFor(0) == js::Sound::Tick1);
+    Check("slices: short (120 to 200 ms), each a little longer",
+          js::SliceS(1) >= 0.12f && js::SliceS(3) <= 0.2f && js::SliceS(1) < js::SliceS(2) && js::SliceS(2) < js::SliceS(3));
+    Check("slices: each sweeps a little higher", js::SliceTopHz(1) < js::SliceTopHz(2) && js::SliceTopHz(2) < js::SliceTopHz(3));
+    const std::vector<float> a = js::Tick(1), b = js::Tick(2), c = js::Tick(3);
+    Check("slices: each its own", a != b && b != c && a.size() != c.size());
+    for (int n = 1; n <= 3; ++n) {
+        const std::vector<float> t = js::Tick(n);
+        const double len = js::SliceS(n);
+        char label[96];
+        // Air: noise, mostly above 1 kHz; no tone.
+        std::snprintf(label, sizeof(label), "slices: sign %d is air (more above 1 kHz than under)", n);
+        Check(label, Above(t, 1000.0f) > 1.0);
+        // It swells and passes: quiet at its ends, loudest round 40% of the way.
+        std::snprintf(label, sizeof(label), "slices: sign %d swells and passes", n);
+        Check(label, Rms(t, len * 0.3, len * 0.5) > 3.0 * Rms(t, 0.0, len * 0.08) &&
+                         Rms(t, len * 0.3, len * 0.5) > 3.0 * Rms(t, len * 0.9, len));
+    }
 }
 
 void TestCast() {

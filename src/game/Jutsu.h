@@ -7,82 +7,195 @@
 #include <vector>
 
 #include "game/GenjutsuSky.h"
+#include "game/JutsuSynth.h"
+#include "game/Ki.h"
 
 // Jutsu: the hand-sign spells' shared rules (docs/JUTSU.md 2.4, 2026-12-09). The signs are
 // HandSigns.h's; this says whether a spell cast by them may go now, what it costs, how long
 // until it may be cast again, and why it was refused. It also says when the seal stance's
 // feedback buzzes (the hum while held, the tick half way to a sign).
 //
-// The spells (their effect ids in hand_signs.txt's `as`):
-//   ghost_host  Ghost Host's clones (GhostHost.h). Needs 1 Resolve; ghost_host.txt's own cost
-//               is spent by the spell itself.
-//   chi_homura  Chi-Homura's fire blade from a sign (ChiHomura.h), no pose. Its own cost and
-//               gate (chi_homura.txt).
-//   kemuri      The game's smoke bomb set off at Jin's feet (SmokeAtPoint.h, the Kage-Kubi way).
-//               One of Jin's smoke bombs, or 1 Resolve when he has none.
-//   guide       The VR menu. Free.
-//   hachiman    Hachiman's Fury (Hachiman.h): a chain of Mushin's dash-cuts through up to 3
-//               enemies, or the game's own flurry by its key. 3 Resolve, spent when the chain
-//               begins (refunded with no enemy in reach).
-//   spirit_dog  The Spirit Dog (SpiritDog.h): one dog made on Jin's side for 20 s. 2 Resolve,
-//               spent when it is made.
-//   genjutsu    Genjutsu (Genjutsu.h): armed until a hit would kill Jin, then he and his killer
-//               swap places and Jin stabs him in the back. 2 Resolve, spent when it is armed; the
-//               sign again ends it (a toggle, nothing given back).
-//   kanashibari  Shuradō: Kanashibari (Kanashibari.h), the secret jutsu: a toggle that opens the Shura
-//               kekkai. Nothing is spent to open it (the gate asks for one kill's Ki); each kill
-//               inside costs 1 Ki (Kanashibari.h), and the realm closes when Ki runs out.
+// The onryō's arts (2026-12-16, docs/JUTSU-TREE.md; the owner: "Research more jutsus to add, to
+// replace copies of Legends skills"): 15 spells in four schools, each one row of kSpellTable (its
+// name, school, signs, cost, power, cast sound: the data, in one table), and each art's code in
+// its own files, registered by id (JutsuArts.h Register). The first sign names the school, the
+// second the art (docs/JUTSU-TREE.md 2.1):
+//   Combat 武    L-90R-90 (both back)              one hand: out, back
+//   Elements 天  L+90 (left forward)               one hand: in
+//   Spirit 霊    R-90 (right back)                 one hand: back
+//   Stealth 影   L-90R+90 (left back, right fwd)   one hand: out, in
+// The four Legends copies are gone; their ids are read as the arts that took their place
+// (hand_signs.txt, jutsu.txt, ki.txt, the saved loadouts): chi_homura -> urami, kemuri ->
+// sumigakure, hachiman -> ikazuchi, spirit_dog -> tsukumo (OldId, SpellOfId).
 // No spell has a cooldown by default (2026-12-11): Ki (or Resolve) is the only limiter; a spell
-// that is still running (Ghost Host up, Chi-Homura burning) refuses a recast until it ends.
+// that is still running (Ghost Host up, Urami burning) refuses a recast until it ends: its sign
+// again ends it (JutsuArts.h Art::running, Art::end).
 //
 // jutsu.txt (the game folder; the defaults above without it):
-//   cost <spell> <Resolve>       0 to 10
+//   cost <spell> <Resolve>       0 to 10 (the Resolve path, Ki off; Ki's keys are ki.txt's)
 //   cooldown <spell> <s>         0 to 600 (default 0: none)
-//   key hachiman <hex>           the game's flurry's ability key, asked first when Jin's katana
-//                                has it (Hachiman.h; not known yet: 0, the dash-cut chain)
+//   key ikazuchi <hex>           the game's flurry's ability key (Hachiman's old word, read as
+//                                Ikazuchi's: its III follows the bolt with the dash-cut chain)
 //   off                          no costs and no cooldowns here (each effect's own still apply)
+// An old id (`cost chi_homura 1`) is read as the art that replaced it.
 // infinite_resolve.txt makes every Resolve cost free.
 //
 // Pure: tests/jutsu_selftest.cpp; JutsuGame.cpp asks it.
 namespace tsv::jutsu {
 
+// The order is the first-run loadout's (JutsuLoadout.h Default: the table's first six that are
+// not secret): the six basics the owner asked for first ("shield, health, damage, fireball,
+// lightning, ghost kunai"). The save is by id, so the order may change.
 enum class Spell : uint8_t {
-    GhostHost, ChiHomura, Kemuri, Guide, Hachiman, SpiritDog, Genjutsu, Kanashibari, Count
+    Gofu, Hitodama, Urami, Onibi, Ikazuchi, Tsukumo, Sumigakure, GhostHost, Genjutsu, Kagefumi,
+    Reigan, Nukegara, Shijima, Kanashibari, Guide, Count,
+    // The replaced spells' names, for the code not moved yet (2026-12-16): each is the art that
+    // took its place. New code names the art.
+    ChiHomura = Urami, Kemuri = Sumigakure, Hachiman = Ikazuchi, SpiritDog = Tsukumo,
 };
 inline constexpr int kSpells = static_cast<int>(Spell::Count);
 
-// The jutsu list as data (2026-12-14): one row a spell, in Spell's order, for the log, the guide
-// and the coming jutsu loadout page (docs/VR-INVENTORY-RESEARCH.md). `icon` is shown before the
-// name (empty: none); a `secret` spell's sign is never shown, only `says`. The text is the
-// player's: gender-neutral ("you", "the onryō"), never he or Jin.
-struct SpellInfo {
-    Spell spell;
-    const char* id;     // hand_signs.txt's effect id
-    const char* name;
-    const char* kanji;  // "" none
-    const char* icon;   // UTF-8, "" none
-    bool secret;        // the sign is not shown
-    bool twoHandsOnly;  // no one-hand or fist seal form
-    const char* says;   // one line for the guide
+// --- The schools (docs/JUTSU-TREE.md 2.1) ---------------------------------------------------
+
+enum class School : uint8_t { None, Combat, Elements, Spirit, Stealth, Count };
+inline constexpr int kSchools = static_cast<int>(School::Count);
+
+struct SchoolInfo {
+    School school;
+    const char* name;     // one word (a button)
+    const char* kanji;
+    const char* sign2h;   // the first sign, two hands ("" none)
+    const char* tips1h;   // the first tips, one hand ("" none)
 };
 
+inline constexpr SchoolInfo kSchoolTable[] = {
+    {School::None, "", "", "", ""},
+    {School::Combat, "Combat", "\xE6\xAD\xA6", "L-90R-90", "out back"},
+    {School::Elements, "Elements", "\xE5\xA4\xA9", "L+90", "in"},
+    {School::Spirit, "Spirit", "\xE9\x9C\x8A", "R-90", "back"},
+    {School::Stealth, "Stealth", "\xE5\xBD\xB1", "L-90R+90", "out in"},
+};
+static_assert(sizeof(kSchoolTable) / sizeof(kSchoolTable[0]) == kSchools, "one row a school");
+
+inline const SchoolInfo& SchoolOf(School s) {
+    const int i = static_cast<int>(s);
+    return kSchoolTable[i >= 0 && i < kSchools ? i : 0];
+}
+
+// --- The rules (the Resolve path; Ki's keys are Ki.h's) --------------------------------------
+
+struct Rule {
+    float cost = 0.0f;        // Resolve needed (refused under it when Resolve is known)
+    float cooldownS = 0.0f;   // after a cast, before the next
+    bool smokeFirst = false;  // one of the onryō's smoke bombs pays instead, when it has one
+    bool selfPays = false;    // the effect spends its own Resolve (only checked here)
+};
+
+// --- The spell table (2026-12-14; the onryō's arts 2026-12-16) -------------------------------
+//
+// One row a spell, in Spell's order: the log, the guide, the Jutsu page, the sign tables' checks
+// (HandSigns.h kBetaTable and OneHandSeal.h kTable must give each art its `signs2h` and
+// `signs1h`: tests/jutsu_selftest.cpp), the costs and the cast sound. `icon` is shown before the
+// name (empty: none); a `secret` spell's sign is never shown, only `says`. The text is the
+// player's: gender-neutral ("you", "the onryō"), never he or the hero's name, never the base
+// game's name.
+struct SpellInfo {
+    Spell spell = Spell::Count;
+    const char* id = "";     // hand_signs.txt's effect id
+    const char* name = "";
+    const char* kanji = "";  // "" none
+    const char* icon = "";   // UTF-8, "" none
+    bool secret = false;     // the sign is not shown
+    bool twoHandsOnly = false;  // no one-hand or fist seal form
+    const char* says = "";   // one line for the guide
+    // The art (2026-12-16, docs/JUTSU-TREE.md):
+    const char* button = "";       // one word for any button (InGameMenu.h OneWord)
+    School school = School::None;  // its first sign's
+    int tier = 0;                  // 0: learned from the start; 1 and up: earned (the skill tree)
+    const char* signs2h = "";      // the two-hand chain in hand_signs.txt's words ("R-90 L+90")
+    const char* signs1h = "";      // the one-hand tips ("back in"); "" none
+    ki::Ability ability = ki::Ability::Count;  // its Ki row (Ki.h: the keys it costs); Count none
+    Rule rule = {};                // the Resolve path (Ki off): cost, cooldown, who pays
+    float power = 1.0f;            // what two hands give (PowerOf); 1: nothing more
+    jutsusynth::Sound sound = jutsusynth::Sound::Count;  // its cast sound (JutsuSynth.h)
+    const char* replaces = "";     // the old id it took the place of ("chi_homura"), "" none
+};
+
+using jutsusynth::Sound;
+using ki::Ability;
+
 inline constexpr SpellInfo kSpellTable[] = {
-    {Spell::GhostHost, "ghost_host", "Ghost Host", "", "", false, false,
-     "A toggle: echoes of the onryō fight on your side"},
-    {Spell::ChiHomura, "chi_homura", "Chi-Homura", "\xE8\xA1\x80\xE7\x84\x94", "", false, false,
-     "A toggle: the blade burns, and your hits heal you"},
-    {Spell::Kemuri, "kemuri", "Kemuri", "\xE7\x85\x99", "", false, false, "A smoke bomb at your feet"},
-    {Spell::Guide, "guide", "Guide", "", "", false, false, "Opens the VR menu"},
-    {Spell::Hachiman, "hachiman", "Hachiman's Fury", "", "", false, false,
-     "A chain of dash-cuts through up to 3 enemies"},
-    {Spell::SpiritDog, "spirit_dog", "Spirit Dog", "", "", false, false, "A dog fights on your side"},
-    {Spell::Genjutsu, "genjutsu", "Genjutsu", "\xE5\xB9\xBB\xE8\xA1\x93", "", false, false,
-     "The next blow that would kill you swaps you with your killer"},
-    // 修羅道・金縛り, the torii ⛩ (U+26E9): the way into another realm.
-    {Spell::Kanashibari, "kanashibari", "Shurad\xC5\x8D: Kanashibari",
-     "\xE4\xBF\xAE\xE7\xBE\x85\xE9\x81\x93\xE3\x83\xBB\xE9\x87\x91\xE7\xB8\x9B\xE3\x82\x8A",
-     "\xE2\x9B\xA9", true, true,
-     "A secret jutsu. The onry\xC5\x8D can take its enemies to the realm they sent it to. Find the sign."},
+    // Spirit 霊: right back, then the art.
+    {.spell = Spell::Gofu, .id = "gofu", .name = "Gofu", .kanji = "\xE8\xAD\xB7\xE7\xAC\xA6",
+     .says = "Three talismans circle you. Each one takes a blow meant for you.", .button = "Gofu",
+     .school = School::Spirit, .signs2h = "R-90 L+90", .signs1h = "back in", .ability = Ability::Gofu,
+     .rule = {1.0f}, .power = 5.0f / 3.0f, .sound = Sound::CastSpirit},
+    {.spell = Spell::Hitodama, .id = "hitodama", .name = "Hitodama", .kanji = "\xE4\xBA\xBA\xE9\xAD\x82",
+     .says = "The souls around you come to the onry\xC5\x8D, and its wounds close.", .button = "Hitodama",
+     .school = School::Spirit, .signs2h = "R-90 L-90", .signs1h = "back out", .ability = Ability::Hitodama,
+     .rule = {1.0f}, .power = 1.5f, .sound = Sound::CastSpirit},
+    // Combat 武: both back, then both forward (the old Hachiman chain).
+    {.spell = Spell::Urami, .id = "urami", .name = "Urami", .kanji = "\xE6\x80\xA8",
+     .says = "A toggle: the blade carries the onry\xC5\x8D's grudge. Every cut marks; three marks, and it bursts.",
+     .button = "Urami", .school = School::Combat, .signs2h = "L-90R-90 L+90R+90", .signs1h = "out back forward",
+     .ability = Ability::Urami, .rule = {0.0f, 0.0f, false, true}, .power = 1.5f, .sound = Sound::CastCombat,
+     .replaces = "chi_homura"},
+    // Elements 天: left forward, then the art.
+    {.spell = Spell::Onibi, .id = "onibi", .name = "Onibi", .kanji = "\xE9\xAC\xBC\xE7\x81\xAB",
+     .says = "A ball of ghost fire burns in your hand. Throw it.", .button = "Onibi", .school = School::Elements,
+     .signs2h = "L+90 R+90", .signs1h = "in forward", .ability = Ability::Onibi, .rule = {1.0f}, .power = 1.5f,
+     .sound = Sound::CastElements},
+    {.spell = Spell::Ikazuchi, .id = "ikazuchi", .name = "Ikazuchi", .kanji = "\xE9\x9B\xB7",
+     .says = "Point. The sky answers: a bolt strikes the enemy.", .button = "Ikazuchi", .school = School::Elements,
+     .signs2h = "L+90 L+90", .signs1h = "in in", .ability = Ability::Ikazuchi, .rule = {2.0f}, .power = 2.0f,
+     .sound = Sound::CastElements, .replaces = "hachiman"},
+    {.spell = Spell::Tsukumo, .id = "tsukumo", .name = "Tsukumo", .kanji = "\xE4\xBB\x98\xE5\x96\xAA",
+     .says = "Spectral kunai circle you and strike nearby enemies on their own.", .button = "Tsukumo",
+     .school = School::Spirit, .signs2h = "R-90 R+90", .signs1h = "back forward", .ability = Ability::Tsukumo,
+     .rule = {2.0f}, .power = 5.0f / 3.0f, .sound = Sound::CastSpirit, .replaces = "spirit_dog"},
+    // Stealth 影: left back with right forward, then the art.
+    {.spell = Spell::Sumigakure, .id = "sumigakure", .name = "Sumigakure",
+     .kanji = "\xE5\xA2\xA8\xE9\x9A\xA0\xE3\x82\x8C",
+     .says = "The onry\xC5\x8D dissolves into ink: those who have not seen you will not.", .button = "Sumigakure",
+     .school = School::Stealth, .signs2h = "L-90R+90 R-90", .signs1h = "out in back", .ability = Ability::Sumigakure,
+     .rule = {1.0f, 0.0f, true, false}, .power = 1.5f, .sound = Sound::CastStealth, .replaces = "kemuri"},
+    // The mod's own, kept (docs/JUTSU-TREE.md 0): one sign each.
+    {.spell = Spell::GhostHost, .id = "ghost_host", .name = "Ghost Host",
+     .says = "A toggle: echoes of the onry\xC5\x8D fight on your side", .button = "Host", .school = School::Spirit,
+     .signs2h = "R+90", .signs1h = "forward", .ability = Ability::GhostHost, .rule = {1.0f, 0.0f, false, true},
+     .power = 1.5f, .sound = Sound::CastSpirit},
+    {.spell = Spell::Genjutsu, .id = "genjutsu", .name = "Genjutsu", .kanji = "\xE5\xB9\xBB\xE8\xA1\x93",
+     .says = "The next blow that would kill you swaps you with your killer", .button = "Genjutsu",
+     .school = School::Spirit, .signs2h = "L+90R+90", .signs1h = "out forward", .ability = Ability::Genjutsu,
+     .rule = {2.0f}, .power = 2.0f, .sound = Sound::CastSpirit},
+    // Stealth, earned (tier 1): the skill tree's.
+    {.spell = Spell::Kagefumi, .id = "kagefumi", .name = "Kagefumi", .kanji = "\xE5\xBD\xB1\xE8\xB8\x8F\xE3\x81\xBF",
+     .says = "Point to a shadow. The onry\xC5\x8D is there.", .button = "Kagefumi", .school = School::Stealth,
+     .tier = 1, .signs2h = "L-90R+90 R+90", .signs1h = "out in forward", .ability = Ability::Kagefumi,
+     .rule = {1.0f}, .power = 1.5f, .sound = Sound::CastStealth},
+    {.spell = Spell::Reigan, .id = "reigan", .name = "Reigan", .kanji = "\xE9\x9C\x8A\xE7\x9C\xBC",
+     .says = "For a breath, you see every enemy near, through wood and stone.", .button = "Reigan",
+     .school = School::Stealth, .tier = 1, .signs2h = "L-90R+90 L+90", .signs1h = "out in in",
+     .ability = Ability::Reigan, .rule = {1.0f}, .power = 1.5f, .sound = Sound::CastStealth},
+    {.spell = Spell::Nukegara, .id = "nukegara", .name = "Nukegara", .kanji = "\xE6\x8A\x9C\xE3\x81\x91\xE6\xAE\xBB",
+     .says = "The onry\xC5\x8D steps out of its own shape. They strike the empty shell.", .button = "Nukegara",
+     .school = School::Stealth, .tier = 1, .signs2h = "L-90R+90 L-90", .signs1h = "out in out",
+     .ability = Ability::Nukegara, .rule = {1.0f}, .power = 1.5f, .sound = Sound::CastStealth},
+    {.spell = Spell::Shijima, .id = "shijima", .name = "Shijima", .kanji = "\xE9\x9D\x99\xE5\xAF\x82",
+     .twoHandsOnly = true, .says = "For a while, the onry\xC5\x8D makes no sound the living can hear.",
+     .button = "Shijima", .school = School::Stealth, .tier = 1, .signs2h = "L-90R+90 L-90R+90",
+     .ability = Ability::Shijima, .rule = {1.0f}, .power = 1.0f, .sound = Sound::CastStealth},
+    // 修羅道・金縛り, the torii ⛩ (U+26E9): the way into another realm. The secret: outside the
+    // schools and the tree (found, not learned).
+    {.spell = Spell::Kanashibari, .id = "kanashibari", .name = "Shurad\xC5\x8D: Kanashibari",
+     .kanji = "\xE4\xBF\xAE\xE7\xBE\x85\xE9\x81\x93\xE3\x83\xBB\xE9\x87\x91\xE7\xB8\x9B\xE3\x82\x8A",
+     .icon = "\xE2\x9B\xA9", .secret = true, .twoHandsOnly = true,
+     .says = "A secret jutsu. The onry\xC5\x8D can take its enemies to the realm they sent it to. Find the sign.",
+     .button = "Shura", .signs2h = "L+90R-90 out in", .ability = Ability::Kanashibari,
+     .rule = {1.0f, 0.0f, false, true}, .sound = Sound::Cast},
+    // The VR menu: free, never a slot.
+    {.spell = Spell::Guide, .id = "guide", .name = "Guide", .says = "Opens the VR menu", .button = "Guide",
+     .signs2h = "L-90", .signs1h = "out out", .sound = Sound::Tick3},
 };
 inline constexpr int kSpellTableCount = static_cast<int>(sizeof(kSpellTable) / sizeof(kSpellTable[0]));
 static_assert(kSpellTableCount == kSpells, "one row of kSpellTable a spell");
@@ -103,75 +216,77 @@ inline const char* SpellName(Spell s) {
     return info ? info->name : "?";
 }
 
-// The spell of an effect id; false for one the mod does not know.
-inline bool SpellOfId(const std::string& id, Spell* out) {
+// The spell an old id names (the Legends copies' ids, 2026-12-16): Count for none.
+inline Spell OldId(const std::string& id) {
+    for (const SpellInfo& row : kSpellTable) {
+        if (*row.replaces && id == row.replaces) return row.spell;
+    }
+    return Spell::Count;
+}
+
+// The spell of an effect id, an old id included (`old`: it was one); false for one the mod does
+// not know.
+inline bool SpellOfId(const std::string& id, Spell* out, bool* old = nullptr) {
+    if (old) *old = false;
     for (int i = 0; i < kSpells; ++i) {
         if (id == SpellId(static_cast<Spell>(i))) {
             if (out) *out = static_cast<Spell>(i);
             return true;
         }
     }
-    return false;
+    const Spell was = OldId(id);
+    if (was == Spell::Count) return false;
+    if (out) *out = was;
+    if (old) *old = true;
+    return true;
 }
 
-// --- The rules ------------------------------------------------------------------------------
+// The spell's Ki row (Ki.h), Ability::Count for none (the guide).
+inline ki::Ability AbilityOf(Spell s) {
+    const SpellInfo* info = InfoOf(s);
+    return info ? info->ability : ki::Ability::Count;
+}
 
-struct Rule {
-    float cost = 0.0f;        // Resolve needed (refused under it when Resolve is known)
-    float cooldownS = 0.0f;   // after a cast, before the next
-    bool smokeFirst = false;  // one of Jin's smoke bombs pays instead, when he has one
-    bool selfPays = false;    // the effect spends its own Resolve (only checked here)
-};
+// The spell's cast sound (JutsuSynth.h).
+inline jutsusynth::Sound SoundOf(Spell s) {
+    const SpellInfo* info = InfoOf(s);
+    return info ? info->sound : jutsusynth::Sound::Count;
+}
 
 inline Rule DefaultRule(Spell s) {
-    switch (s) {
-        // No cooldowns (the owner, 2026-12-11: "No more cooldowns. We cool down when we die"):
-        // Ki is the only limiter. jutsu.txt's `cooldown <spell> <s>` still sets one.
-        case Spell::GhostHost: return Rule{1.0f, 0.0f, false, true};
-        case Spell::ChiHomura: return Rule{0.0f, 0.0f, false, true};
-        case Spell::Kemuri: return Rule{1.0f, 0.0f, true, false};
-        case Spell::Hachiman: return Rule{3.0f, 0.0f, false, false};
-        case Spell::SpiritDog: return Rule{2.0f, 0.0f, false, false};
-        case Spell::Genjutsu: return Rule{2.0f, 0.0f, false, false};
-        // A toggle that costs nothing to open: the gate asks for one kill's Ki (Kanashibari.h
-        // spends it per kill), so `selfPays`.
-        case Spell::Kanashibari: return Rule{1.0f, 0.0f, false, true};
-        default: return Rule{};
-    }
+    // No cooldowns (the owner, 2026-12-11: "No more cooldowns. We cool down when we die"): Ki is
+    // the only limiter. jutsu.txt's `cooldown <spell> <s>` still sets one.
+    const SpellInfo* info = InfoOf(s);
+    return info ? info->rule : Rule{};
 }
 
 // --- Empowered casts (2026-12-11) -----------------------------------------------------------
 //
 // The owner: "if you use two hands, you get a more powerful spell". A spell cast with both hands
 // (the clap's seal stance, or the fist seal) is EMPOWERED; the one-hand seal (OneHandSeal.h)
-// casts the plain one. Each spell's power is a multiplier on one thing of its own, logged at the
-// cast and by the spell:
+// casts the plain one. Each spell's power (kSpellTable's `power`) is a multiplier on one thing of
+// its own, logged at the cast and by the spell (docs/JUTSU-TREE.md 2.3, each art's "Two hands"):
+//   gofu        x5/3 talismans (3 -> 5)
+//   hitodama    x1.5 the heal (25% -> 37%)
+//   urami       x1.5: the burst at 2 marks, not 3
+//   onibi       x1.5: a bigger ball, its burst the fire bomb's
+//   ikazuchi    x2 the bolt's damage
+//   tsukumo     x5/3 kunai (3 -> 5), and longer
+//   sumigakure  x1.5 the ink's time (8 -> 12 s), and three smoke bombs (a wall of smoke)
 //   ghost_host  x1.5 ghosts (ghost_host.txt's `most`, 6 -> 9, at most GhostHost.h kMostGhosts)
-//   chi_homura  x2 the heal (chi_homura.txt's `steal`, 25% -> 50% of each hit back to Jin)
-//   kemuri      x3 smoke: three of the game's smoke bombs, at Jin's feet and kKemuriSpreadCm to
-//               either side, a wall of smoke
-//   hachiman    x5/3 cuts: a chain through up to 5 enemies instead of 3
-//   spirit_dog  x1.5 time: out 30 s instead of 20
-//   genjutsu    x2 the health kept: the spared hit leaves Jin half his health, not a quarter
-//   guide       x1 (nothing to empower)
-// The cost: x kEmpoweredCost (a quarter more) of what is spent here (Kemuri's Resolve when Jin
-// has no smoke bomb, Hachiman, the Spirit Dog, Genjutsu) and of the gate's check for Ghost Host
-// and Chi-Homura, whose own files' costs are spent by themselves unchanged. Two hands are slower
-// to free in a fight, so a little more Ki buys a lot more spell.
+//   genjutsu    x2 the health kept: the spared hit leaves half the health, not a quarter
+//   kagefumi    x1.5 the reach (8 -> 12 m); reigan x1.5 its time; nukegara x1.5 the shell's time
+//   shijima, kanashibari, guide  x1 (two hands only, or nothing to empower)
+// The cost: x kEmpoweredCost (a quarter more) of what is spent here and of the gate's check for
+// the arts that spend their own. Two hands are slower to free in a fight, so a little more Ki
+// buys a lot more spell.
 inline constexpr float kEmpoweredCost = 1.25f;
 inline constexpr float kKemuriSpreadCm = 200.0f;
 
 inline float PowerOf(Spell s, bool empowered) {
     if (!empowered) return 1.0f;
-    switch (s) {
-        case Spell::GhostHost: return 1.5f;
-        case Spell::ChiHomura: return 2.0f;
-        case Spell::Kemuri: return 3.0f;
-        case Spell::Hachiman: return 5.0f / 3.0f;
-        case Spell::SpiritDog: return 1.5f;
-        case Spell::Genjutsu: return 2.0f;
-        default: return 1.0f;
-    }
+    const SpellInfo* info = InfoOf(s);
+    return info && info->power > 0.0f ? info->power : 1.0f;
 }
 
 // What the power does to a spell's count `base` (ghosts, cuts, smoke bombs): rounded, 1..most.
@@ -199,7 +314,7 @@ inline constexpr float kMostCooldownS = 600.0f;
 struct Config {
     bool on = true;  // "off": no costs, no cooldowns
     Rule rules[kSpells];
-    uint64_t flurryKey = 0;  // "key hachiman <hex>": the game's flurry's ability key (0: none)
+    uint64_t flurryKey = 0;  // "key ikazuchi <hex>" (or the old "key hachiman"): the game's flurry's key (0: none)
     genjutsu::Sky sky;       // "genjutsu sky ...": Genjutsu's black sky (GenjutsuSky.h)
     int badLines = 0;
     std::string firstBad;
@@ -272,7 +387,7 @@ inline Config Parse(const std::string& text) {
             Rule& r = c.rules[static_cast<int>(s)];
             if (w[0] == "cost") ok = Number(w[2], 0.0f, kMostCost, &r.cost);
             if (w[0] == "cooldown") ok = Number(w[2], 0.0f, kMostCooldownS, &r.cooldownS);
-            if (w[0] == "key" && s == Spell::Hachiman) ok = Hex(w[2], &c.flurryKey);
+            if (w[0] == "key" && s == Spell::Ikazuchi) ok = Hex(w[2], &c.flurryKey);
         }
         if (!ok && c.badLines++ == 0) c.firstBad = line;
     }

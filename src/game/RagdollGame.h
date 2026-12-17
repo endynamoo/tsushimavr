@@ -41,6 +41,11 @@ void OnPoseJob(uintptr_t job, uintptr_t joints, uintptr_t output);
 // Whether a ragdoll (a corpse's or a live one) holds the job with this output now (any thread):
 // hit_react.txt steps aside for it (one writer per pose).
 bool Owns(uintptr_t output);
+// The camera update (the game's thread, as Step): the joint of each role (Ragdoll.h Role, -1 not
+// known) in `person`'s rig, mapped by Jin's joint hashes as a corpse's is (and kept), and the rig's
+// joint count. False when Jin's hashes or his rig are not read, or his rig is not mapped. `jin`
+// lets Jin's hashes be learnt first. For what is stuck in him (StuckFollow.h).
+bool RoleJoints(uintptr_t person, uintptr_t jin, int16_t roles[kRoles], uint32_t* joints);
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();

@@ -24,6 +24,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | D-pad | Hold R stick in, push L stick (the right stick held in, the left stick pushed up, down, left or right; on every controller, PSVR2 Sense too) | D-pad | Both, DPad | - | On | Tested |
 | Raiken | Fists at ribs, thumbs on rests (or, on controllers without one, resting on the sticks) | None | Both, GripTrigger | `raiken.txt` | On | New |
 | Ibuki | Fists at ribs, thumbs up (off the thumb rests, or, on controllers without one, off the sticks) | None | Both, GripTrigger | `ibuki.txt` | On | New |
+| Focused hearing | A free hand's grip cupped at either ear: the game's focus while held, let go to end it (`focus_grip off` in `map_scroll.txt` turns it off; the bow takes a left grip at its spot by the left side of the head first) | View (touch pad press) | Either, Grip | `map_scroll.txt` | On | New |
 
 ## Comfort
 
@@ -55,7 +56,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Force pull | Grip, sword within 2 m | None | Right, Grip | `realistic_grab.txt` | On | Tested |
 | Plant sword | Drop it point first | None | Right, Grip | `no_blade_stick.txt` | On | Tested |
 | Wipe blade | Left trigger on blade, slide | D-pad right + right stick | Left, Trigger | `blade_wipe.txt` | On | New |
-| Draw tanto | Crouch, grip at waist, pull ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` | On | New |
+| Draw tanto | Crouch, grip at waist, pull: the nearest thing under the palm is taken, crouched or not ([TANTO.md](TANTO.md), [GRAB-SYSTEM.md](GRAB-SYSTEM.md)) | None | Right, Grip | `tanto.txt` | On | New |
 | Kage-Kubi | Unseen, tanto, tap stick in: the right stick click, kept from the game; only at an enemy unaware of you, or in Kage-Kubi's own smoke ([KAGE-KUBI.md](KAGE-KUBI.md)) | None | Right, Stick click | `kage_kubi.txt` (a development switch, off without the file; the file turns it on) | On | New |
 | Chi-Homura | Sword in hand, hold trigger: the right trigger held 0.5 s, still, with a sword-class weapon in the right hand (the katana drawn, or a taken enemy sword; not the tanto, not bare hands); no scabbard grip. On cooldown: two short ticks in the right hand and "Chi-Homura: cooling down, N s" on the banner. The old scabbard + hilt pose is `gesture pose`, the R3 tap `gesture click` ([CHI-HOMURA.md](CHI-HOMURA.md)) | None | Right, Trigger | `chi_homura.txt` (a development switch, on without the file; "off" in it turns it off) | On | New |
 
@@ -94,6 +95,9 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Stick back up | Left stick straight back | None | Left, Stick | `no_horse_back.txt` | On | Tested |
 | Saddle draw | Grip the hilt, pull | X | Right, Grip | `horse_sword.txt` | On | Tested |
 | Air draw | Draw while jumping off | X, LB | Right, Grip | `dismount_draw.txt` | On | Tested |
+| Saddle tanto | Grip at waist, pull: as on foot; its tip at the sheath's mouth puts it back, letting go anywhere else sends it back by itself ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` (`saddle`) | On | New |
+| Air assassination | Tanto out, leap onto an enemy (A to leap; a jump or a roof does too): land on them or stab in the air ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` (`air`) | On | New |
+| Air dash | Tanto or katana in the hand, the right trigger held as you leap off the horse or while in the air: a dash in slow motion to the enemy you look at (or the nearest ahead); your stab or cut is the kill ([TANTO.md](TANTO.md)) | None | Right, Trigger | `tanto.txt` (`air dash`) | On | New |
 
 ## Bow
 
@@ -113,13 +117,13 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
 | Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
-| Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens; let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | View | Left, Grip | `map_scroll.txt` | Option | New |
+| Map scroll | Grip the small scroll on your right side, above the smoke bomb, with the right hand (`map_scroll.txt` `forearm`: on the right forearm, with the left hand): the game's map opens (the mod presses START, then LB to the Map tab); let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | START, LB | Left, Grip | `map_scroll.txt` | Option | New |
 | Sticky bomb | Grip belt front, throw: on the belt at the gourd's height, two places left of the gourd, just right of the middle (moved from the right chest, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Smoke bomb | Grip belt by gourd, throw: on the belt just left of the gourd (moved from over the right shoulder, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |
 | Heal | Gourd at mouth, trigger | D-pad down | Right, Trigger | `torso_gadgets.txt` | On | Tested |
-| Sling weapon | Let go behind right shoulder: a taken enemy weapon goes onto your back (a spear across it, a sword hilt up, a mace or an axe head up); a shield goes onto your left forearm and guards there. One at a time: slinging another swaps them, and the one that was there comes into your open hand (grip it to hold it). Kept with the save's equipment record ([game/BackSlot.h](../src/game/BackSlot.h)) | None | Either, Grip | `back_slot.txt` | On | New |
-| Take from back | Grip behind right shoulder with a free hand: the slung weapon (or the forearm's shield) comes into that hand | None | Either, Grip | `back_slot.txt` | On | New |
+| Sling weapon | Let go behind right shoulder: a taken enemy weapon goes onto your back (a spear across it, a sword hilt up, a mace or an axe head up); a shield goes flat across your back, its face out (it does not guard there; let go behind the left shoulder stows it too). The weapon and the shield have two places, each on its own, the weapon over the shield. Slinging another into a full one puts the new one there and drops the old one. Kept with the save's equipment record ([game/BackSlot.h](../src/game/BackSlot.h)) | None | Either, Grip | `back_slot.txt` | On | New |
+| Take from back | Grip behind right shoulder with a free hand, whatever the other hand holds: the slung weapon (or the shield) comes into that hand. With both there, the right hand takes the weapon and the left hand the shield | None | Either, Grip | `back_slot.txt` | On | New |
 | Put back | Let go slowly | None | Right, Grip | `torso_gadgets.txt` | On | Tested |
 
 ## Jutsu
@@ -169,7 +173,7 @@ Not done: the clips themselves (none recorded yet; CONTROL-CLIPS.md lists them),
 
 ## Unclear, for the owner
 
-1. **View/Back** (the game's map, the pad's touch pad) is sent only by the VR menu's Map row (2026-12-09, `input::PressBack`). The map gesture below is still not built.
+1. **View/Back** (the pad's touch pad press) is the game's **Focus**, the focused hearing, not the map (2026-12-16: the game's btnk table, MapScroll.h "The game's map"). The mod sends it only for the focus grip at the ears. The map is the game menu's Map tab: the VR menu's Map row and the map scroll press START, then LB to it.
 2. **Left trigger is kept from the game in play** (bow_grips.txt 7th number 0): LT only reaches the game in menus. Bow only from the back.
 3. **Right trigger passes through**: what it does in the game is not in the code; the guide just says RT. Since 2026-12-16 (`hud_hide.txt`, docs/HUD-PERIPHERAL-CUES.md 12) the game sees it, and the mod's own RT and RB, held 150 ms at most (not while LT aims): a held RT opened the game's stance wheel (a sword's trigger hold, Chi-Homura's), a held RB its tool wheel. R3 no longer reaches the game (2026-12-06): the right stick click's tap is the crouch. In the pad presets R3 was the bow's concentration (btnk 0x0D), a second stealth binding (btnks 7 and 8) and the menus' R3; the mod logs the live list once at start ("crouch: ... is:").
 4. ~~An empty right grip is still RB~~ Decided 2026-12-14 (the owner: "hitting the RG is sending kunai"): the right grip never reaches the game as RB; the "Chosen tool" row is gone. Gadgets come only from the body (the mod presses RB for their throws).

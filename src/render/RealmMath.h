@@ -13,8 +13,12 @@
 //   1. Each bound enemy is marked in a stencil of the eye's size by capsules round his limbs (his
 //      joints, found by the names of Jin's own: BodyCaps), each enemy his own number; the
 //      onryō's own forearms and blade are marked too (the dims).
-//   2. The rest (stencil 0) is inked: the image times (1 - dark), darker still at the edges where
-//      the ink bleeds in (`edge`), drifting slowly.
+//   2. The rest (stencil 0) is graded toward a deep red-black: the image times (1 - dark) and a
+//      red-grey tint (`grade`), darker at the edges where the ink bleeds in (`edge`), drifting
+//      slowly. The owner, 2026-12-16 11:45: "The world is too black - maybe just make the SUN black
+//      instead": dark 0.55 (was 0.92), and the sun an eclipse (6).
+//   6. The sun (or the moon, at night) a black disc with a thin red corona, where the game's sun is
+//      (its direction, CameraProbe.cpp SunToward), only over the sky when the game's depth is known.
 //   3. Each enemy's mark: where the game's depth there is the enemy's own (within his capsules'
 //      depth), the image is pushed to red and a little red light added; elsewhere in the mark
 //      (the ground seen past his arm) inked as the rest. Without the game's depth the whole mark
@@ -50,7 +54,7 @@ inline constexpr int kMostDims = 6;       // the onryō's own: two forearms, two
 inline constexpr int kMostCaps = kMostBodies * kBodyCaps + kMostDims;
 inline constexpr int kDimBody = kMostBodies;  // the dims' body number
 inline constexpr int kMostCrows = 32;
-inline constexpr int kMostLeaves = 64;
+inline constexpr int kMostLeaves = 96;
 inline constexpr int kSmokePuffs = 24;
 inline constexpr int kMostParticles = kMostCrows + kMostLeaves + kSmokePuffs;
 inline constexpr uint32_t kInMs = 200;    // the fade in
@@ -59,6 +63,8 @@ inline constexpr uint32_t kDyingMs = 700; // a killed enemy's red fades over thi
 inline constexpr float kDepthSlackCm = 45.0f;  // an enemy's own depth: his capsules' +- this
 inline constexpr float kDimFarCm = 160.0f;     // the onryō's own: nearer than this
 inline constexpr float kTimeWrap = 600.0f;     // s: the shader's time wraps (its sines' precision)
+inline constexpr float kSunDeg = 3.0f;         // the black sun's radius (the real one's is 0.27 deg)
+inline constexpr float kSunQuad = 2.6f;        // its sprite's half size, in its radii (the corona)
 
 // --- The fade -----------------------------------------------------------------------------------
 
@@ -191,27 +197,42 @@ inline float Hash01(uint32_t i, uint32_t salt) {
     return static_cast<float>(h >> 8) / 16777216.0f;
 }
 
-// The crows: a loose swarm circling 5 to 15 m from the realm's middle, 2.5 to 8.5 m up, most of
-// them one way round, banking in and out and bobbing, each flapping at its own beat. As the realm
-// closes they fly off outwards (`scatter` 0 .. 1).
+// The sky (2026-12-16 16:00, the owner: "Kanashibari effects should be in the sky, and the small dome
+// should be like 10 times bigger"): every distance of the sprites' realm is `scale` (kana_radius_scale,
+// 10) times the first one's, the crows fly round `crowCm` up (kana_crow_height, 40 m), the leaves
+// fall from `skyCm` (kana_sky_height, 30 m) and the smoke drifts up there as long wisps; only the
+// smoke at the bound's feet stays on the ground. Far things are drawn larger (a crow 100 m off at
+// its real size would be a pixel): sizes grow as scale^0.6, a leaf's with its distance out.
+struct Sky {
+    float scale = 10.0f;     // kana_radius_scale
+    float skyCm = 3000.0f;   // kana_sky_height
+    float crowCm = 4000.0f;  // kana_crow_height
+};
+inline float Grow(float scale) { return scale > 1.0f ? std::pow(scale, 0.6f) : 1.0f; }
+
+// The crows: a loose swarm circling 5 to 15 m times `scale` from the realm's middle, round
+// `crowCm` up (0.62 to 1.5 of it), most of them one way round, banking in and out and bobbing,
+// each flapping at its own beat. As the realm closes they fly off outwards (`scatter` 0 .. 1).
 inline constexpr float kCrowNearCm = 500.0f, kCrowFarCm = 1500.0f;
-inline void Crow(int i, const float center[3], float t, float scatter, Particle* p) {
+inline void Crow(int i, const float center[3], float t, float scatter, const Sky& sky, Particle* p) {
     const uint32_t k = static_cast<uint32_t>(i);
-    const float r0 = kCrowNearCm + (kCrowFarCm - kCrowNearCm) * Hash01(k, 1);
-    const float up = 250.0f + 600.0f * Hash01(k, 2);
-    const float speed = 650.0f + 450.0f * Hash01(k, 3);   // cm/s
+    const float scale = sky.scale > 0.1f ? sky.scale : 0.1f;
+    const float r0 = (kCrowNearCm + (kCrowFarCm - kCrowNearCm) * Hash01(k, 1)) * scale;
+    const float up = sky.crowCm * (0.62f + 0.88f * Hash01(k, 2));
+    const float speed = (650.0f + 450.0f * Hash01(k, 3)) * std::pow(scale, 0.4f);  // cm/s
     const float way = Hash01(k, 4) < 0.8f ? 1.0f : -1.0f;
     const float w = way * speed / r0;                      // rad/s
     const float a = 2.0f * kPi * Hash01(k, 5) + w * t;
     const float wobble = 1.0f + 0.12f * std::sin(0.7f * t + 2.0f * kPi * Hash01(k, 6));
-    const float r = r0 * wobble + scatter * scatter * 1800.0f;
+    const float r = r0 * wobble + scatter * scatter * 1800.0f * scale;
     p->at[0] = center[0] + r * std::cos(a);
     p->at[1] = center[1] + r * std::sin(a);
-    p->at[2] = center[2] + up + 80.0f * std::sin(1.3f * t + 2.0f * kPi * Hash01(k, 7)) + scatter * 500.0f;
+    p->at[2] = center[2] + up + 80.0f * Grow(scale) * std::sin(1.3f * t + 2.0f * kPi * Hash01(k, 7)) +
+               scatter * 500.0f * scale;
     p->dir[0] = -std::sin(a) * way + scatter * std::cos(a);
     p->dir[1] = std::cos(a) * way + scatter * std::sin(a);
     p->dir[2] = 0.1f * std::cos(1.3f * t + 2.0f * kPi * Hash01(k, 7));
-    p->size = 40.0f + 20.0f * Hash01(k, 8);
+    p->size = (40.0f + 20.0f * Hash01(k, 8)) * Grow(scale);
     p->kind = Kind::Crow;
     const float beat = 2.6f + 1.4f * Hash01(k, 9);       // wingbeats a second
     const float f = beat * t + Hash01(k, 10);
@@ -219,80 +240,89 @@ inline void Crow(int i, const float center[3], float t, float scatter, Particle*
     p->alpha = 1.0f;
 }
 
-// The leaves: falling and spiralling through a disc 12 m round the middle, from 7 m up, each at its
-// own pace, tumbling as they go; seen fading in high up and out at the ground.
-inline constexpr float kLeafDiscCm = 1200.0f, kLeafFallCm = 700.0f;
-inline void Leaf(int i, const float center[3], float t, Particle* p) {
+// The leaves: falling and spiralling through a disc 12 m times `scale` round the middle, from
+// `skyCm` up, each at its own pace (12 to 24 s down), tumbling as they go; seen fading in high up
+// and out at the ground.
+inline constexpr float kLeafDiscCm = 1200.0f;
+inline void Leaf(int i, const float center[3], float t, const Sky& sky, Particle* p) {
     const uint32_t k = static_cast<uint32_t>(i) + 1000u;
-    const float d = kLeafDiscCm * std::sqrt(Hash01(k, 1));
+    const float scale = sky.scale > 0.1f ? sky.scale : 0.1f;
+    const float disc = kLeafDiscCm * scale;
+    const float top = sky.skyCm > 100.0f ? sky.skyCm : 100.0f;
+    const float out = std::sqrt(Hash01(k, 1));  // 0 .. 1 of the disc
+    const float d = disc * out;
     const float a = 2.0f * kPi * Hash01(k, 2);
-    const float fall = 55.0f + 55.0f * Hash01(k, 3);    // cm/s
-    const float h = std::fmod(t * fall + Hash01(k, 4) * kLeafFallCm, kLeafFallCm);
+    const float fall = top / (12.0f + 12.0f * Hash01(k, 3));  // cm/s
+    const float h = std::fmod(t * fall + Hash01(k, 4) * top, top);
     const float swirl = 2.0f * kPi * Hash01(k, 5);
     const float spin = (1.5f + 2.5f * Hash01(k, 6)) * t + 2.0f * kPi * Hash01(k, 7);
-    p->at[0] = center[0] + d * std::cos(a) + 70.0f * std::sin(0.9f * t + swirl);
-    p->at[1] = center[1] + d * std::sin(a) + 70.0f * std::cos(1.1f * t + swirl);
-    p->at[2] = center[2] + 20.0f + kLeafFallCm - h;
+    const float sway = 70.0f * std::sqrt(scale);
+    p->at[0] = center[0] + d * std::cos(a) + sway * std::sin(0.9f * t + swirl);
+    p->at[1] = center[1] + d * std::sin(a) + sway * std::cos(1.1f * t + swirl);
+    p->at[2] = center[2] + 20.0f + top - h;
     p->dir[0] = std::cos(spin);
     p->dir[1] = std::sin(spin);
     p->dir[2] = 0.35f * std::sin(1.7f * spin);
-    p->size = 9.0f + 6.0f * Hash01(k, 8);
+    p->size = (9.0f + 6.0f * Hash01(k, 8)) * (1.0f + (Grow(scale) - 1.0f) * out);
     p->kind = Kind::Leaf;
     p->flap = 0.5f + 0.5f * std::sin(2.3f * spin);
-    const float life = h / kLeafFallCm;  // 0 at the top, 1 at the ground
+    const float life = h / top;  // 0 at the top, 1 at the ground
     p->alpha = Clamp01(life * 6.0f) * Clamp01((1.0f - life) * 8.0f);
 }
 
-// The smoke: wisps at ground level, half round the bound enemies' feet (`feet`, `feetCount` of
-// them) and half on a ring 9 to 14 m out (the realm's edges), each rising a little and growing as
-// it lives (4 to 6.5 s), then gone; faint (at most 0.4).
-inline constexpr float kSmokeRingNearCm = 900.0f, kSmokeRingFarCm = 1400.0f;
-inline void Smoke(int i, const float center[3], const float (*feet)[3], int feetCount, float t, Particle* p) {
+// The smoke: half (the even ones, when there are bound enemies) low wisps round the bound enemies'
+// feet, rising a little and growing as they live (4 to 6.5 s); the rest wisps in the sky, 0.7 to 1.3
+// of `skyCm` up, 4.2 to 14 m times `scale` from the middle, drifting and swelling over 8 to 12 s.
+// Faint (at most 0.3 low, 0.35 high).
+inline constexpr float kSmokeRingFarCm = 1400.0f;
+inline void Smoke(int i, const float center[3], const float (*feet)[3], int feetCount, float t, const Sky& sky,
+                  Particle* p) {
     const uint32_t k = static_cast<uint32_t>(i) + 2000u;
-    const float life = 4.0f + 2.5f * Hash01(k, 1);
+    const float scale = sky.scale > 0.1f ? sky.scale : 0.1f;
+    const bool atFeet = feetCount > 0 && (i & 1) == 0;
+    const float life = atFeet ? 4.0f + 2.5f * Hash01(k, 1) : 8.0f + 4.0f * Hash01(k, 1);
     const float f = t / life + Hash01(k, 2);
     const float age = f - std::floor(f);
     const uint32_t cycle = static_cast<uint32_t>(std::floor(f));
     // Each cycle a new spot, so the wisps do not stand in one place.
     const float a = 2.0f * kPi * Hash01(k ^ (cycle * 7919u), 3);
-    float base[3];
-    if (feetCount > 0 && (i & 1) == 0) {
-        const float* at = feet[(i / 2) % feetCount];
-        const float d = 40.0f + 90.0f * Hash01(k ^ (cycle * 7919u), 4);
-        base[0] = at[0] + d * std::cos(a);
-        base[1] = at[1] + d * std::sin(a);
-        base[2] = at[2] + 15.0f;
-    } else {
-        const float d = kSmokeRingNearCm + (kSmokeRingFarCm - kSmokeRingNearCm) * Hash01(k ^ (cycle * 7919u), 4);
-        base[0] = center[0] + d * std::cos(a);
-        base[1] = center[1] + d * std::sin(a);
-        base[2] = center[2] + 20.0f;
-    }
     const float drift = 2.0f * kPi * Hash01(k, 5);
-    p->at[0] = base[0] + 60.0f * age * std::cos(drift);
-    p->at[1] = base[1] + 60.0f * age * std::sin(drift);
-    p->at[2] = base[2] + 110.0f * age;
+    p->kind = Kind::Smoke;
+    p->flap = Hash01(k, 7);  // its own noise
     p->dir[0] = std::cos(drift);
     p->dir[1] = std::sin(drift);
     p->dir[2] = 0.0f;
-    // At the feet small and fainter (they are near the eye: the ring is 3 m), at the edges larger.
-    const bool atFeet = feetCount > 0 && (i & 1) == 0;
-    p->size = atFeet ? 35.0f + 60.0f * age + 20.0f * Hash01(k, 6) : 70.0f + 120.0f * age + 40.0f * Hash01(k, 6);
-    p->kind = Kind::Smoke;
-    p->flap = Hash01(k, 7);  // its own noise
-    p->alpha = (atFeet ? 0.3f : 0.4f) * std::sin(kPi * age);
+    if (atFeet) {
+        const float* at = feet[(i / 2) % feetCount];
+        const float d = 40.0f + 90.0f * Hash01(k ^ (cycle * 7919u), 4);
+        p->at[0] = at[0] + d * std::cos(a) + 60.0f * age * std::cos(drift);
+        p->at[1] = at[1] + d * std::sin(a) + 60.0f * age * std::sin(drift);
+        p->at[2] = at[2] + 15.0f + 110.0f * age;
+        p->size = 35.0f + 60.0f * age + 20.0f * Hash01(k, 6);
+        p->alpha = 0.3f * std::sin(kPi * age);
+        return;
+    }
+    const float d = kSmokeRingFarCm * scale * (0.3f + 0.7f * Hash01(k ^ (cycle * 7919u), 4));
+    const float up = (sky.skyCm > 100.0f ? sky.skyCm : 100.0f) * (0.7f + 0.6f * Hash01(k ^ (cycle * 7919u), 8));
+    p->at[0] = center[0] + d * std::cos(a) + 60.0f * scale * age * std::cos(drift);
+    p->at[1] = center[1] + d * std::sin(a) + 60.0f * scale * age * std::sin(drift);
+    p->at[2] = center[2] + up + 20.0f * scale * age;
+    p->size = (70.0f + 120.0f * age + 40.0f * Hash01(k, 6)) * Grow(scale);
+    p->alpha = 0.35f * std::sin(kPi * age);
 }
 
 // --- The scene (the world, once a stereo pair) --------------------------------------------------
 
 struct Look {
-    float dark = 0.92f;                       // kana_realm_dark: how far the world goes to black
+    float dark = 0.55f;                       // kana_realm_dark: how far the world goes to black
+    float grade[3] = {1.0f, 0.7f, 0.68f};     // and toward red: the ink's tint
     float red[3] = {1.0f, 0.08f, 0.05f};      // kana_enemy_red
-    float edge = 1.0f;                        // the ink bleed at the edges (0 none)
-    float dim = 0.45f;                        // the onryō's own hands and blade: kept at this
+    float edge = 0.6f;                        // the ink bleed at the edges (0 none; 11:45: lighter)
+    float dim = 0.8f;                         // the onryō's own hands and blade: kept at this
     int crows = 24;                           // kana_crows
-    int leaves = 48;                          // kana_leaves
+    int leaves = 64;                          // kana_leaves (the disc 10 times wider: more of them)
     bool smoke = true;                        // kana_smoke
+    Sky sky;                                  // kana_radius_scale, kana_sky_height, kana_crow_height
 };
 
 struct Scene {
@@ -304,6 +334,8 @@ struct Scene {
     float bodyWeight[kMostBodies + 1] = {};
     int particleCount = 0;
     Particle particle[kMostParticles];
+    float sun[3] = {};      // toward the sun (or the moon), unit (SceneLight.h Toward)
+    bool sunKnown = false;
 };
 
 // The sprites for `scene` round `center` at `t` s (the realm's own time) into scene->particle:
@@ -315,10 +347,10 @@ inline int Spawn(const Look& look, const float center[3], const float (*feet)[3]
     const int leaves = look.leaves < 0 ? 0 : look.leaves > kMostLeaves ? kMostLeaves : look.leaves;
     if (!Finite3(center) || !std::isfinite(t)) return 0;
     if (look.smoke) {
-        for (int i = 0; i < kSmokePuffs; ++i) Smoke(i, center, feet, feetCount, t, &out[n++]);
+        for (int i = 0; i < kSmokePuffs; ++i) Smoke(i, center, feet, feetCount, t, look.sky, &out[n++]);
     }
-    for (int i = 0; i < leaves; ++i) Leaf(i, center, t, &out[n++]);
-    for (int i = 0; i < crows; ++i) Crow(i, center, t, scatter, &out[n++]);
+    for (int i = 0; i < leaves; ++i) Leaf(i, center, t, look.sky, &out[n++]);
+    for (int i = 0; i < crows; ++i) Crow(i, center, t, scatter, look.sky, &out[n++]);
     return n;
 }
 
@@ -328,8 +360,10 @@ struct Shown {
     float strength = 0.0f;  // 0: nothing to draw
     float aspect = 1.0f;
     float time = 0.0f;
-    float dark = 0.92f, edge = 1.0f, dim = 0.45f;
+    float dark = 0.55f, edge = 0.6f, dim = 0.8f;
+    float grade[3] = {1.0f, 0.7f, 0.68f};
     float red[3] = {1.0f, 0.08f, 0.05f};
+    float sun[4] = {};  // the black sun: X, Y, radius (image units), 1 shown (0 not)
     int capCount = 0;
     float cap[kMostCaps][4] = {};      // from X, Y, to X, Y
     float capLook[kMostCaps][4] = {};  // radius (image units; 0: not shown), body, 0, 0
@@ -349,6 +383,21 @@ inline bool ToImage(const float world[3], const float camera[16], float tanV, fl
     return std::isfinite(*aheadCm);
 }
 
+// The black sun in the image with `camera`: X, Y, its radius, and 1 when it is ahead of the eye.
+inline void SunAt(const Scene& scene, const float camera[16], float tanV, float out[4]) {
+    out[0] = out[1] = out[2] = out[3] = 0.0f;
+    if (!scene.sunKnown || !Finite3(scene.sun) || !(tanV > 0.01f)) return;
+    float along[3] = {};
+    for (int row = 0; row < 3; ++row) {
+        for (int k = 0; k < 3; ++k) along[row] += scene.sun[k] * camera[row * 4 + k];
+    }
+    if (!(along[0] > 0.05f)) return;  // behind, or too far to the side
+    out[0] = -along[1] / (along[0] * tanV);
+    out[1] = along[2] / (along[0] * tanV);
+    out[2] = std::tan(kSunDeg * kPi / 180.0f) / tanV;
+    out[3] = std::isfinite(out[0] + out[1]) ? 1.0f : 0.0f;
+}
+
 // False when there is nothing to show.
 inline bool Project(const Scene& scene, const float camera[16], float tanH, float tanV, Shown* out) {
     *out = Shown();
@@ -361,6 +410,8 @@ inline bool Project(const Scene& scene, const float camera[16], float tanH, floa
     out->edge = Clamp01(scene.look.edge);
     out->dim = Clamp01(scene.look.dim);
     for (int k = 0; k < 3; ++k) out->red[k] = Clamp01(scene.look.red[k]);
+    for (int k = 0; k < 3; ++k) out->grade[k] = Clamp01(scene.look.grade[k]);
+    SunAt(scene, camera, tanV, out->sun);
     for (int b = 0; b <= kMostBodies; ++b) {
         out->bodyRange[b][0] = 1.0e9f;
         out->bodyRange[b][1] = 0.0f;

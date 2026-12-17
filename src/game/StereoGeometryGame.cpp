@@ -58,6 +58,7 @@ ScaleTrack g_scaleTrack[3];
 PairScales g_pairScales;  // fix/fg-pingpong-all: the left render's scales for the right one (PinToLeft)
 SteadyBase g_steady[3];   // lod_steady=: the game's own scales held from moving in while pairs run
 std::atomic<bool> g_lodSteady{true};
+std::atomic<int> g_lodOnly{7};  // lod_only= (2026-12-16): which scales take lod_scale=
 std::atomic<float> g_steadyBase{0.0f};  // +0x688's base as scaled (held or the game's), for the 10 s line
 std::mutex g_scaleLock;  // g_scaleCamera, g_scaleTrack: the occlusion's hook and the callback's
 // Far flicker (2026-12-15): the callback's end (lod_at=write) and two readers (the probe).
@@ -334,9 +335,10 @@ void ApplyScale(uintptr_t camera) {
         if (!ReadBytes(camera + kLodScaleAt[k], &now, sizeof(now)) || !(now > 0.0f)) continue;
         // Far flicker: the game wrote its own value since our last (+0x808C90 ran again).
         if (g_scaleTrack[k].have && now != g_scaleTrack[k].written) game = true;
-        float want = NextScale(&g_scaleTrack[k], now, scale, SteadyFor(k), PairsNow());
+        const float sk = (g_lodOnly.load(std::memory_order_relaxed) & (1 << k)) ? scale : 1.0f;  // lod_only=
+        float want = NextScale(&g_scaleTrack[k], now, sk, SteadyFor(k), PairsNow());
         const bool here = at != kLodAtWrite || !g_farHooked.load();  // the mode in force writes and counts here
-        if (k == 0 && scale > 0.0f && here) NoteSteady(want / scale, g_scaleTrack[0].base);
+        if (k == 0 && sk > 0.0f && here) NoteSteady(want / sk, g_scaleTrack[0].base);
         want = Pin(k, want, here);
         if (want != now && WriteBytes(camera + kLodScaleAt[k], &want, sizeof(want))) {
             g_counts.scaleWrites.fetch_add(1, std::memory_order_relaxed);
@@ -370,8 +372,9 @@ void OnScalesEnd(SafetyHookContext& ctx) {
     for (int k = 0; k < 3; ++k) {
         float raw = 0.0f;
         if (!ReadBytes(camera + kLodScaleAt[k], &raw, sizeof(raw)) || !(raw > 0.0f)) continue;
-        const float want = Pin(k, AtWrite(&g_scaleTrack[k], raw, scale, SteadyFor(k), PairsNow()), true);
-        if (k == 0 && scale > 0.0f) NoteSteady(want / scale, raw);
+        const float sk = (g_lodOnly.load(std::memory_order_relaxed) & (1 << k)) ? scale : 1.0f;  // lod_only=
+        const float want = Pin(k, AtWrite(&g_scaleTrack[k], raw, sk, SteadyFor(k), PairsNow()), true);
+        if (k == 0 && sk > 0.0f) NoteSteady(want / sk, raw);
         if (want != raw) WriteBytes(camera + kLodScaleAt[k], &want, sizeof(want));
         g_scaleBase[k].store(raw, std::memory_order_relaxed);
         g_scaleNow[k].store(want, std::memory_order_relaxed);
@@ -635,6 +638,7 @@ void Apply(bool there, const std::string& text) {
     g_lodScaleGiven.store(w.lodScaleGiven, std::memory_order_relaxed);  // B13-profile
     g_lodAt.store(w.lodAt, std::memory_order_relaxed);                  // far flicker
     g_lodSteady.store(w.lodSteady, std::memory_order_relaxed);          // 2026-12-16
+    g_lodOnly.store(w.lodOnly, std::memory_order_relaxed);              // lod_only= (2026-12-16)
     if (!w.eyeFrustum) {
         for (Latch& l : g_latch) l.valid.store(false, std::memory_order_relaxed);
     }
@@ -671,6 +675,10 @@ void Apply(bool there, const std::string& text) {
                       "you walk; the right render of a pair gets the left render's scales"
                     : "the game's own LOD scale as it comes (its world volumes move every LOD distance); the right "
                       "render of a pair gets the left render's scales");
+    Log("sync stereo: LOD words: lod_only=%s%s%s%s (the scales that take lod_scale=; the others keep the "
+        "game's own)",
+        (w.lodOnly & 1) ? "688 " : "", (w.lodOnly & 2) ? "68c " : "", (w.lodOnly & 4) ? "690" : "",
+        w.lodOnly == 0 ? "none" : "");
     Log("sync stereo: far flicker words: lod_at=%s (%s)", LodAtName(w.lodAt),
         !g_farHooked.load()       ? "its place was NOT found: the scale is applied at the occlusion"
         : w.lodAt == kLodAtWrite  ? "lod_scale= applied where the game writes the scales: every "

@@ -11,6 +11,43 @@ a run), `src/game/Sneak.h` (header only: the crouch from the hips, `sneak.txt`, 
 (the right stick click's tap, the press), `src/xr/ViGEmGamepad.cpp ToggleCrouch`. Tests:
 `build\bin\crouch_selftest.exe`, `build\bin\sneak_selftest.exe`.
 
+## "Crouch is sticky" (2026-12-16, later)
+
+> **Status:** fixed, not yet tested in the headset.
+
+The owner, ~11:40 (the build from 11:18, before the tall-grass fix below): "Crouch is sticky and
+pushes up in grass." The log of 11:18:49:
+
+- **Pushes up in grass:** the tall-grass case below. `11:19:46.686` the set A748B53156AB6F34
+  right after the tap's press; `11:19:49.216` and `11:19:56.750` a crouch-run in it read
+  "standing" by the hips (59 cm at 336 to 338 cm/s), and three put-backs each (the stick let go 250,
+  547, 250 and 250, 531, 250 ms): up, down, up.
+- **Sticky, 1: the want left behind.** `11:19:51.677` and `11:19:59.131` `presses did not take: it
+  waits for a new ask` with the crouch still **wanted** and the samurai standing. At
+  `11:19:53.617` the player's tap flipped that want to "stand up" (nothing to press: he stood) and
+  a second tap was needed (`11:19:55.116`).
+- **Sticky, 2: nothing else could move it.** With the crouch already wanted and the tries spent,
+  the player's head 14 and then 22 cm down (`11:20:03`, `11:20:13`; down at 28 cm, the seated
+  size from a 140 cm top) could change nothing either.
+- **The put-back itself.** Each "the game stood Jin up with no button" put a tap's crouch back,
+  with the move stick let go first at a run: the samurai stopped dead and was toggled against the
+  player.
+
+**Now** (`Crouch.h Decision`, `FastAct`, `Body`):
+- A tap flips what the player sees: the game's crouch as believed once it is settled (`Seen`), so
+  a want left behind never swallows it; the pad's fast tap the same (`FastAct`), and a crouch nobody
+  pressed is stood up by a tap.
+- Presses that do not take leave the game's state: the want follows the game (`FollowGame`).
+- The game's stand-up with no button ends a tap's crouch for good: never put back. Only the
+  player's own body, still down, is put back (`sneak.txt keep`).
+- The player's head rising ends the tap's crouch too: their stand-up always wins.
+- The head's crouch: down at the drop (`downCm`), up again 6 cm less (`kBand`), 0.15 s each way
+  (`kHold`). Was up at 0.6 of the drop after 0.35 s (a 13 cm band for 33 cm).
+
+The log: `crouch: presses did not take: it waits for a new ask (want standing ...)`, `crouch: the
+game stood Jin up with no button (want standing ...)` with no `PRESS to crouch` after it, `crouch:
+the player stands up (... up at 22 cm)`. Tests: crouch_selftest `TestLive1119Sticky`.
+
 ## Tall grass "popped" the crouch (2026-12-16)
 
 > **Status:** fixed, not yet tested in the headset.
@@ -40,9 +77,8 @@ tag are read, not named.
 
 **Now** (`Crouch.h ReadSet`, `ReadStance`, `GameRead`): every crouch set reads as the crouch; an
 unknown set reads the stance field (2 crouched, 0/1/3/4 standing); the hips only when neither is
-known. The grass's bend is unchanged: the game's own displacement, and grass touch's capsules when
-its psys is found (`grass_touch.txt`; every log of 2026-12-15 and 16 says `no displacement psys
-found: nothing fed`, a separate fault). The crouch in tall grass is also **cover** now
+known. The grass's bend is unchanged: the game's own displacement, and what grass touch writes into
+the same map (`grass_touch.txt`, [GRASS-TOUCH.md](GRASS-TOUCH.md)). The crouch in tall grass is also **cover** now
 (`Sneak.h InCover`): stance 1 never showed in tall grass, because the game keeps stance 2 there with
 the grass's set.
 

@@ -326,12 +326,27 @@ inline void Over(dp::Canvas* c, int x, int y, uint32_t src, float cover) {
     d = out;
 }
 
-// A coverage mask over the pixels from (x0, y0), in `v`.
+// A coverage mask over the pixels from (x0, y0), in `v` (premultiplied; integer, the menus draw
+// a few thousand letters a page).
 inline void OverMask(dp::Canvas* c, int x0, int y0, const dp::WideGlyph& g, uint32_t v) {
+    const uint32_t sa = v >> 24;
     for (int gy = 0; gy < g.h; ++gy) {
+        const int y = y0 + gy;
+        if (y < 0 || y >= c->height) continue;
+        const uint8_t* row = &g.alpha[static_cast<size_t>(gy) * static_cast<size_t>(g.w)];
+        uint32_t* d = &c->pixels[static_cast<size_t>(y) * static_cast<size_t>(c->width)];
         for (int gx = 0; gx < g.w; ++gx) {
-            const uint8_t a = g.alpha[static_cast<size_t>(gy) * static_cast<size_t>(g.w) + static_cast<size_t>(gx)];
-            if (a) Over(c, x0 + gx, y0 + gy, v, static_cast<float>(a) / 255.0f);
+            const uint32_t a = row[gx];
+            const int x = x0 + gx;
+            if (!a || x < 0 || x >= c->width) continue;
+            const uint32_t keep = 255u - (sa * a + 127u) / 255u;
+            const uint32_t o = d[x];
+            uint32_t out = 0;
+            for (int k = 0; k < 32; k += 8) {
+                const uint32_t sum = (((v >> k) & 0xFFu) * a + ((o >> k) & 0xFFu) * keep + 127u) / 255u;
+                out |= (sum > 255u ? 255u : sum) << k;
+            }
+            d[x] = out;
         }
     }
 }
@@ -689,8 +704,9 @@ inline void InkWash(dp::Canvas* out, int w, int h, float ppd) {
 }
 
 // The seal: a vermilion square `s` wide at (x, y), rough-edged and a little mottled, a thin paper
-// line inside its edge, the kind's kanji knocked out in paper.
-inline void Seal(dp::Canvas* c, int x, int y, int s, Kind kind) {
+// line inside its edge, the kind's kanji knocked out in paper (or `kanji`, UTF-8: the VR menus'
+// pages, game/MenuInk.h).
+inline void Seal(dp::Canvas* c, int x, int y, int s, Kind kind, const char* kanji = nullptr) {
     if (s < 8) return;
     const float fs = static_cast<float>(s);
     const float rough = std::max(0.8f, fs * 0.025f);
@@ -725,9 +741,9 @@ inline void Seal(dp::Canvas* c, int x, int y, int s, Kind kind) {
         }
     }
     // The kanji: the face's, else the panels' wide glyphs, else the kind's first letter.
-    const std::string kanji = SealOf(kind);
+    const std::string letter = kanji && *kanji ? std::string(kanji) : std::string(SealOf(kind));
     size_t at = 0;
-    const uint32_t cp = dp::NextLetter(kanji, &at);
+    const uint32_t cp = dp::NextLetter(letter, &at);
     const int em = s * 70 / 100;  // WarmSizes draws the seals at this em ahead
     const uint32_t ink = c->Pack(kPaper);
     const FaceGlyphFn fn = FaceSource().load(std::memory_order_acquire);
@@ -740,9 +756,9 @@ inline void Seal(dp::Canvas* c, int x, int y, int s, Kind kind) {
         OverMask(c, x + (s - g->w) / 2, y + (s - g->h) / 2, *g, ink);
         return;
     }
-    const std::string letter(1, DefaultTitle(kind)[0]);
+    const std::string first(1, DefaultTitle(kind)[0]);
     const int sc = std::max(1, (s - 2 * inset - 6) / dp::kGlyphH);
-    c->Text(x + (s - dp::kGlyphW * sc) / 2, y + (s - 7 * sc) / 2, letter, ink, sc, x + s);
+    c->Text(x + (s - dp::kGlyphW * sc) / 2, y + (s - 7 * sc) / 2, first, ink, sc, x + s);
 }
 
 // The brush rule from xa to xb under y: pressed at its start, thinning and fading to its end.

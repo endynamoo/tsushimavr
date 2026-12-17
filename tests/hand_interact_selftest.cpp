@@ -34,7 +34,7 @@ void TestParse() {
     Check("no file: off, no probe", !none.on && !none.probe);
     const Config empty = Parse(true, "");
     Check("an empty file: on and pressing, Y, 35 cm, all three gestures",
-          empty.on && empty.press && !empty.probe && empty.button == Button::Y &&
+          empty.on && empty.press && !empty.probe && empty.button == Button::RT &&
               Near(empty.reach, 35.0f) && empty.grab && empty.push && empty.pray && !empty.pushAll);
     const Config probe = Parse(true, "probe");
     Check("probe alone: logs, presses nothing", probe.on && probe.probe && !probe.press);
@@ -89,7 +89,7 @@ void TestGrab() {
     Check("RG pressed at the current interact: Y down, the grip taken",
           o.press && o.event == Event::Press && o.gesture == Gesture::Grab && o.side == 1 &&
               o.target == 0x1000 && Near(o.distance, 20.0f) && o.takeGrip[1] && !o.takeGrip[0] &&
-              o.button == Button::Y);
+              o.button == Button::RT);
     for (uint64_t t = 1032; t <= 2400; t += 16) {
         in = AtLoot(t, t > 1500 ? 4 : 1);  // the game begins it
         in.grip[1] = true;

@@ -59,6 +59,11 @@ void FoliageMark();
 // flashback has 634, HeroRig.h) and when (GetTickCount64), or 0 when never seen. Any thread.
 uint32_t HeroJoints(uint64_t* tick);
 
+// How old (ms) a sample stamped at one of Jin's poses may be and still be this image's: 100 ms,
+// longer while the game's ticks are slow (game/PoseFresh.h; the camera left his neck at 9 fps
+// after a death, bout 356). Any thread.
+uint64_t PoseFreshMs();
+
 // The eye of the last camera update in matched pairs (stereo_on.txt): 0 left, 1 right, -1 one
 // image (the middle view). For native stereo's probe (game/SyncStereo.h).
 int RenderedEye();
@@ -173,6 +178,13 @@ bool DirectThrowReady();
 void ReleaseGadget(const GadgetRelease& release);
 // The input thread: a let-go the game made nothing for, to throw the old way; false: none.
 bool TakeGadgetFallback(GadgetRelease* out);
+
+// The onryō's arts (game/OnibiGame.h, TsukumoGame.h): hand `side`'s grip in the world as last
+// placed (cm, the game's space; MeasureGadgets, the place a thrown gadget is made at), and the
+// room's turn into the game's space (radians about +Z, as TorsoGadgets.h RoomToGame takes it).
+// False when older than `freshMs`. Any thread.
+bool HandGripWorld(int side, float at[3], uint64_t freshMs = 200);
+bool RoomTurn(float* turn, uint64_t freshMs = 500);
 
 // multi_hold.txt (game/MultiHold.h): its settings, read live by the settings loop. Any thread.
 multihold::Config MultiHoldConfig();

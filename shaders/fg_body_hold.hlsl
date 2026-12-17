@@ -8,7 +8,7 @@
 cbuffer Constants : register(b0) {
     float4 c0;   // tanH, tanV, strength, near (cm)
     float4 c1;   // the made camera's forward (world), the ground's height from it (cm)
-    float4 c2;   // its right
+    float4 c2;   // its right, 1 at a cut
     float4 c3;   // its up, 1: the plane known
     float4 c4;   // the newer image's forward on the made camera's (forward, right, up)
     float4 c5;   // its right
@@ -18,7 +18,7 @@ cbuffer Constants : register(b0) {
     float4 c9;   // its right
     float4 c10;  // its up
     float4 c11;  // the earlier camera from the made one on its own axes (cm), 1: its depth there
-    float4 c12;  // the depth to cm: x / (depth * y + z)
+    float4 c12;  // the depth to cm: x / (depth * y + z); w: far (cm; 0: no far hold)
 };
 Texture2D<float4> realImage : register(t0);
 Texture2D<float> newerDepth : register(t1);
@@ -67,7 +67,8 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float nc = dot(c6.xyz, m);
     float ni = 1.0 / max(na, 1e-4);
     float2 nuv = float2(0.5 + 0.5 * nb * ni / c0.x, 0.5 - 0.5 * nc * ni / c0.y);
-    float bodyNow = Body(DepthCm(newerDepth, nuv), t * na - c7.x, plane) * Inside(nuv) * step(1e-4, na);
+    float cmNow = DepthCm(newerDepth, nuv);
+    float bodyNow = Body(cmNow, t * na - c7.x, plane) * Inside(nuv) * step(1e-4, na);
     // The earlier image, by the turn only: where he was (the old place of an arm) gets the newer
     // image's background.
     float ea = dot(c8.xyz, m);
@@ -75,8 +76,15 @@ float4 PSMain(VSOut i) : SV_TARGET {
     float ec = dot(c10.xyz, m);
     float ei = 1.0 / max(ea, 1e-4);
     float2 euv = float2(0.5 + 0.5 * eb * ei / c0.x, 0.5 - 0.5 * ec * ei / c0.y);
-    float bodyBefore = Body(DepthCm(earlierDepth, euv), t * ea - c11.x, plane) * Inside(euv) * step(1e-4, ea) * c11.w;
-    float w = max(bodyNow, bodyBefore) * c0.z * Inside(nuv);
+    float cmBefore = DepthCm(earlierDepth, euv);
+    float bodyBefore = Body(cmBefore, t * ea - c11.x, plane) * Inside(euv) * step(1e-4, ea) * c11.w;
+    // far_hold= (FgBodyHold.h Far): far in both images (the newer's alone without the earlier depth).
+    float farOn = step(1.0, c12.w);
+    float farNow = smoothstep(c12.w, c12.w * 1.25, cmNow);
+    float farBefore = lerp(1.0, smoothstep(c12.w, c12.w * 1.25, cmBefore), c11.w);
+    float farW = farOn * farNow * farBefore;
+    // A cut (FgShadowHold.h IsCut): the whole made frame is the newer image, turned.
+    float w = max(max(max(bodyNow, bodyBefore), farW), c2.w) * c0.z * Inside(nuv);
     float4 colour = realImage.SampleLevel(linearClamp, nuv, 0);
     return float4(colour.rgb, w);
 }

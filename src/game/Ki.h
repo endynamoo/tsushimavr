@@ -6,8 +6,8 @@
 //
 // One pool the mod owns (a float, never written to the game): each whole unit is a key, at most
 // `most` (5). Abilities cost whole keys by default (Mushin 1 to begin, then its drain; Kage-Kubi 1;
-// Chi-Homura 1; kemuri 1 without a smoke bomb; Ghost Host 2; spirit dog 2; Genjutsu 2;
-// Hachiman 3). Ki fills from skilful acts (a perfect parry 0.5, a perfect dodge 0.4, a parry
+// Ghost Host 2; Genjutsu 2; the onryō's arts 1, Ikazuchi and Tsukumo 2; Sumigakure 1 without a
+// smoke bomb). Ki fills from skilful acts (a perfect parry 0.5, a perfect dodge 0.4, a parry
 // 0.1, a kill 0.25) and, out of combat, slowly back up to 1 key. After a load or a respawn it is
 // at least `floor` keys.
 // The game's own Resolve (the heal, the revive) is not touched.
@@ -21,8 +21,10 @@
 //   floor <keys>             at least this after a load or a respawn (2)
 //   regen <Ki/s>             out of combat only (0.05), up to `regen_to` keys (1)
 //   calm <s>                 out of combat: no aware enemy for this long (10)
-//   cost <ability> <keys>    mushin kage_kubi iai chi_homura ghost_host kemuri hachiman spirit_dog
-//                            genjutsu raiken
+//   cost <ability> <keys>    mushin kage_kubi iai raiken, and the jutsu: gofu hitodama urami onibi
+//                            ikazuchi tsukumo sumigakure ghost_host genjutsu kagefumi reigan
+//                            nukegara shijima kanashibari (the old chi_homura kemuri hachiman
+//                            spirit_dog are read as urami sumigakure ikazuchi tsukumo)
 //   cooldown <ability> <s>   Ki's own cooldown (0: the ability's own only, stage 1)
 //   gain <source> <Ki>       perfect_parry perfect_dodge parry kill clean_kill decapitation
 //                            hand_to_hand standoff_win
@@ -43,9 +45,14 @@ namespace tsv::ki {
 
 inline constexpr const char* kName = "ki";
 
+// The jutsu's rows (2026-12-16, docs/JUTSU-TREE.md): the four Legends copies' rows are the arts
+// that took their place (Urami, Sumigakure, Ikazuchi, Tsukumo; their old ids still read in
+// ki.txt), then the new arts.
 enum class Ability : uint8_t {
-    Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Genjutsu, Raiken,
-    Kanashibari, Count
+    Mushin, KageKubi, Iai, Urami, GhostHost, Sumigakure, Ikazuchi, Tsukumo, Genjutsu, Raiken,
+    Kanashibari, Gofu, Hitodama, Onibi, Kagefumi, Reigan, Nukegara, Shijima, Count,
+    // The replaced rows' names, for the code not moved yet: each is the art that took its place.
+    ChiHomura = Urami, Kemuri = Sumigakure, Hachiman = Ikazuchi, SpiritDog = Tsukumo,
 };
 inline constexpr int kAbilities = static_cast<int>(Ability::Count);
 
@@ -64,14 +71,21 @@ inline const char* AbilityId(Ability a) {
         case Ability::Mushin: return "mushin";
         case Ability::KageKubi: return "kage_kubi";
         case Ability::Iai: return "iai";
-        case Ability::ChiHomura: return "chi_homura";
+        case Ability::Urami: return "urami";
         case Ability::GhostHost: return "ghost_host";
-        case Ability::Kemuri: return "kemuri";
-        case Ability::Hachiman: return "hachiman";
-        case Ability::SpiritDog: return "spirit_dog";
+        case Ability::Sumigakure: return "sumigakure";
+        case Ability::Ikazuchi: return "ikazuchi";
+        case Ability::Tsukumo: return "tsukumo";
         case Ability::Genjutsu: return "genjutsu";
         case Ability::Raiken: return "raiken";
         case Ability::Kanashibari: return "kanashibari";
+        case Ability::Gofu: return "gofu";
+        case Ability::Hitodama: return "hitodama";
+        case Ability::Onibi: return "onibi";
+        case Ability::Kagefumi: return "kagefumi";
+        case Ability::Reigan: return "reigan";
+        case Ability::Nukegara: return "nukegara";
+        case Ability::Shijima: return "shijima";
         default: return "?";
     }
 }
@@ -81,14 +95,21 @@ inline const char* AbilityName(Ability a) {
         case Ability::Mushin: return "Mushin";
         case Ability::KageKubi: return "Kage-Kubi";
         case Ability::Iai: return "Iai";
-        case Ability::ChiHomura: return "Chi-Homura";
+        case Ability::Urami: return "Urami";
         case Ability::GhostHost: return "Ghost Host";
-        case Ability::Kemuri: return "Kemuri";
-        case Ability::Hachiman: return "Hachiman's Fury";
-        case Ability::SpiritDog: return "Spirit Dog";
+        case Ability::Sumigakure: return "Sumigakure";
+        case Ability::Ikazuchi: return "Ikazuchi";
+        case Ability::Tsukumo: return "Tsukumo";
         case Ability::Genjutsu: return "Genjutsu";
         case Ability::Raiken: return "Raiken";
         case Ability::Kanashibari: return "Kanashibari";  // ASCII: the Ki banner's font
+        case Ability::Gofu: return "Gofu";
+        case Ability::Hitodama: return "Hitodama";
+        case Ability::Onibi: return "Onibi";
+        case Ability::Kagefumi: return "Kagefumi";
+        case Ability::Reigan: return "Reigan";
+        case Ability::Nukegara: return "Nukegara";
+        case Ability::Shijima: return "Shijima";
         default: return "?";
     }
 }
@@ -137,6 +158,25 @@ inline const char* RefusalName(Refusal r) {
     return "?";
 }
 
+// The old ids of the replaced rows (2026-12-16): ki.txt's `cost chi_homura 1` is Urami's.
+inline bool OldAbilityId(const std::string& id, Ability* out) {
+    struct Old {
+        const char* id;
+        Ability now;
+    };
+    static constexpr Old kOld[] = {{"chi_homura", Ability::Urami},
+                                   {"kemuri", Ability::Sumigakure},
+                                   {"hachiman", Ability::Ikazuchi},
+                                   {"spirit_dog", Ability::Tsukumo}};
+    for (const Old& o : kOld) {
+        if (id == o.id) {
+            if (out) *out = o.now;
+            return true;
+        }
+    }
+    return false;
+}
+
 inline bool AbilityOfId(const std::string& id, Ability* out) {
     for (int i = 0; i < kAbilities; ++i) {
         if (id == AbilityId(static_cast<Ability>(i))) {
@@ -144,7 +184,7 @@ inline bool AbilityOfId(const std::string& id, Ability* out) {
             return true;
         }
     }
-    return false;
+    return OldAbilityId(id, out);
 }
 
 inline bool SourceOfId(const std::string& id, Source* out) {
@@ -180,15 +220,24 @@ inline Cost DefaultCost(Ability a) {
         case Ability::Mushin: return Cost{1.0f, 0};
         case Ability::KageKubi: return Cost{1.0f, 0};
         case Ability::Iai: return Cost{0.0f, 0};  // not routed in stage 1: iai.txt's own (0)
-        case Ability::ChiHomura: return Cost{1.0f, 0};
         case Ability::GhostHost: return Cost{2.0f, 0};
-        case Ability::Kemuri: return Cost{1.0f, 0};
-        case Ability::Hachiman: return Cost{3.0f, 0};
-        case Ability::SpiritDog: return Cost{2.0f, 0};
         case Ability::Genjutsu: return Cost{2.0f, 0};
         case Ability::Raiken: return Cost{1.0f, 0};  // Raiken.h: 1 once, no drain (as Mushin)
         // Kanashibari.h: nothing to open the realm; this is each kill's inside it.
         case Ability::Kanashibari: return Cost{1.0f, 0};
+        // The onryō's arts (docs/JUTSU-TREE.md 0): Urami 1 to light (then its bursts' own),
+        // Ikazuchi 2 (Hachiman's Fury, whose row it took, was 3), Tsukumo 2 (the Spirit Dog's).
+        case Ability::Urami: return Cost{1.0f, 0};
+        case Ability::Sumigakure: return Cost{1.0f, 0};
+        case Ability::Ikazuchi: return Cost{2.0f, 0};
+        case Ability::Tsukumo: return Cost{2.0f, 0};
+        case Ability::Gofu: return Cost{1.0f, 0};
+        case Ability::Hitodama: return Cost{1.0f, 0};
+        case Ability::Onibi: return Cost{1.0f, 0};
+        case Ability::Kagefumi: return Cost{1.0f, 0};
+        case Ability::Reigan: return Cost{1.0f, 0};
+        case Ability::Nukegara: return Cost{1.0f, 0};
+        case Ability::Shijima: return Cost{1.0f, 0};
         default: return Cost{};
     }
 }

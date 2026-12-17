@@ -1,0 +1,238 @@
+#pragma once
+
+// The arts' registration (2026-12-16, docs/JUTSU-TREE.md; the owner: "Let's start building the
+// jutsu skill tree"). Each art's data is one row of Jutsu.h's kSpellTable (its name, school, signs,
+// Ki row, power, cast sound: one table, so the sign tables and the costs are checked together),
+// and each art's code lives in its own files and registers itself here by id:
+//
+//   // src/game/GofuGame.cpp
+//   namespace {
+//   bool Cast(const tsv::jutsu::CastIn& in) { ... return true; }  // false: it could not start
+//   bool Up() { return g_up; }                                     // optional: running now
+//   void End(const char* why) { ... }                              // optional: the sign again
+//   const bool g_registered = tsv::jutsu::Register({.id = "gofu", .cast = Cast, .running = Up, .end = End});
+//   }  // namespace
+//
+// The jutsu gate (JutsuGame.cpp Ask: the loadout, the cost, the cooldown, the refusals and their
+// sounds) runs first; the art's `cast` gets what it needs (the power, the hand, how it is paid).
+// The cast's sound (the table row's `sound`, or the art's own `sound`) and the refusal's fizzle
+// are played by the gate: an art need not play them (it may play more of its own through
+// JutsuSound.h Play).
+//
+// Registration is safe from a static initialiser (a function-local registry, a fixed table, no
+// log, no allocation): JutsuGame.cpp's Install logs what was registered. One registration a
+// spell: a second for the same id is refused, unless the first was `interim` (a stand-in: the
+// old effect of the Legends copy the art replaced, until the art's own code is registered), which
+// the real one replaces in either order. An id the table does not have, an old id
+// ("chi_homura"), or no `cast` is refused.
+//
+// Pure: tests/jutsu_selftest.cpp.
+
+#include <cstdint>
+#include <string>
+
+#include "game/HandSigns.h"
+#include "game/Jutsu.h"
+#include "game/JutsuSynth.h"
+#include "game/OneHandSeal.h"
+
+namespace tsv::jutsu {
+
+// What a cast hands the art (the XR thread, after the gate).
+struct CastIn {
+    Spell spell = Spell::Count;
+    float power = 1.0f;       // Jutsu.h PowerOf: 1 with one hand, the row's power with two
+    bool empowered = false;   // cast with two hands (the clap, the fist seal)
+    int hand = 2;             // the hand that made the last sign: 0 left, 1 right, 2 both
+    Pay pay = Pay::Nothing;   // how it is paid (Book::Decide)
+    float ki = 0.0f;          // Pay::Resolve: what to spend when it goes (ki::Pay, the row's ability)
+    uint64_t now = 0;         // ms (GetTickCount64)
+};
+
+// An art's code. Only `id` and `cast` are needed.
+struct Art {
+    const char* id = "";                          // kSpellTable's id ("gofu")
+    bool (*cast)(const CastIn&) = nullptr;        // start it; false: it could not (nothing spent)
+    bool (*running)() = nullptr;                  // up now: its sign again ends it (no cost)
+    void (*end)(const char* why) = nullptr;       // end it (with `running`)
+    // The game's thread, each camera update (RealHit's), for an art that lives on it.
+    void (*gameStep)(uintptr_t jin, bool dead, uint64_t now) = nullptr;
+    jutsusynth::Sound sound = jutsusynth::Sound::Count;  // its own cast sound; Count: the row's
+    bool interim = false;                         // a stand-in until the art's own code
+    const char* what = "";                        // a few words for the log ("Chi-Homura's fire")
+};
+
+enum class Added : uint8_t {
+    New,        // registered
+    Replaced,   // it replaced an interim one
+    Kept,       // an interim one, after the art's own: not used
+    Twice,      // a second for the same id: refused, the first kept
+    Unknown,    // no such id in the table (an old id included)
+    NoCast,     // no `cast`
+    BadSound,   // its own sound is no cast sound (JutsuSynth.h CastLike)
+};
+
+inline const char* AddedName(Added a) {
+    switch (a) {
+        case Added::New: return "registered";
+        case Added::Replaced: return "registered, replacing its stand-in";
+        case Added::Kept: return "a stand-in after the art's own: not used";
+        case Added::Twice: return "REFUSED: registered twice (the first kept)";
+        case Added::Unknown: return "REFUSED: no such art in the table";
+        case Added::NoCast: return "REFUSED: no cast";
+        case Added::BadSound: return "REFUSED: its sound is no cast sound";
+    }
+    return "?";
+}
+
+class Registry {
+public:
+    static constexpr int kMostNotes = 48;
+
+    struct Note {
+        const char* id = "";
+        Added added = Added::New;
+    };
+
+    Added Add(const Art& art) {
+        const Added a = Decide(art);
+        if (notes_ < kMostNotes) note_[notes_++] = Note{art.id ? art.id : "", a};
+        return a;
+    }
+
+    // The art registered for `s` (nullptr: none, not built yet).
+    const Art* Of(Spell s) const {
+        const int i = static_cast<int>(s);
+        return i >= 0 && i < kSpells && have_[i] ? &art_[i] : nullptr;
+    }
+
+    // The sound a cast of `s` plays: the art's own, else the table row's.
+    jutsusynth::Sound SoundFor(Spell s) const {
+        const Art* a = Of(s);
+        if (a && a->sound != jutsusynth::Sound::Count) return a->sound;
+        return SoundOf(s);
+    }
+
+    int Count() const {
+        int n = 0;
+        for (bool h : have_) n += h ? 1 : 0;
+        return n;
+    }
+    int Notes() const { return notes_; }
+    const Note& NoteAt(int i) const { return note_[i < 0 ? 0 : i >= notes_ ? notes_ - 1 : i]; }
+    void Clear() { *this = Registry(); }
+
+private:
+    Added Decide(const Art& art) {
+        Spell s = Spell::Count;
+        bool old = false;
+        if (!art.id || !SpellOfId(art.id, &s, &old) || old) return Added::Unknown;
+        if (!art.cast) return Added::NoCast;
+        if (art.sound != jutsusynth::Sound::Count && !jutsusynth::CastLike(art.sound)) return Added::BadSound;
+        const int i = static_cast<int>(s);
+        if (have_[i]) {
+            if (art_[i].interim && !art.interim) {
+                art_[i] = art;
+                return Added::Replaced;
+            }
+            return art.interim ? Added::Kept : Added::Twice;
+        }
+        art_[i] = art;
+        have_[i] = true;
+        return Added::New;
+    }
+
+    Art art_[kSpells] = {};
+    bool have_[kSpells] = {};
+    Note note_[kMostNotes] = {};
+    int notes_ = 0;
+};
+
+// The one registry (any thread after start; from static initialisers at load).
+inline Registry& Arts() {
+    static Registry registry;
+    return registry;
+}
+
+// Registers an art's code (see the top). True if it is now the one used.
+inline bool Register(const Art& art) {
+    const Added a = Arts().Add(art);
+    return a == Added::New || a == Added::Replaced;
+}
+
+// For the log at start: "gofu, hitodama (stand-in: Chi-Homura's fire) ..." and the arts with no
+// code yet.
+inline std::string Describe(const Registry& r, std::string* missing = nullptr) {
+    std::string out, none;
+    for (int i = 0; i < kSpells; ++i) {
+        const Spell s = static_cast<Spell>(i);
+        const Art* a = r.Of(s);
+        if (!a) {
+            none += (none.empty() ? "" : ", ") + std::string(SpellId(s));
+            continue;
+        }
+        out += (out.empty() ? "" : ", ") + std::string(SpellId(s));
+        if (a->interim) out += std::string(" (stand-in: ") + (a->what && *a->what ? a->what : "?") + ")";
+    }
+    if (missing) *missing = none;
+    return out.empty() ? "none" : out;
+}
+
+// Every spell has a cast sound (the owner, 2026-12-16: "Jutsus should always get sounds"): the
+// first spell with none (or one that is no cast sound), else Spell::Count.
+inline Spell FirstWithoutSound(const Registry& r) {
+    for (int i = 0; i < kSpells; ++i) {
+        const Spell s = static_cast<Spell>(i);
+        if (!jutsusynth::CastLike(r.SoundFor(s))) return s;
+    }
+    return Spell::Count;
+}
+
+// --- The sign tables against the spell table --------------------------------------------------
+
+// The two-hand chain a hand-sign table gives `s` ("R-90 L+90"; the first spell line whose effect
+// is it, an old id included), "" none.
+inline std::string ChainOf(const handsigns::Config& c, Spell s) {
+    for (const handsigns::Spell& spell : c.spells) {
+        Spell of = Spell::Count;
+        if (!SpellOfId(spell.effect, &of) || of != s) continue;
+        std::string out;
+        for (const handsigns::Sign& sign : spell.signs) out += (out.empty() ? "" : " ") + handsigns::SignText(sign, c.step);
+        return out;
+    }
+    return "";
+}
+
+// What a hand-sign table (hand_signs.txt, read) says about the arts, for the log at load: its old
+// ids ("chi_homura as urami"), the effects no art has, and the arts it gives no sign (the secret
+// is never named: it is found).
+struct TableCheck {
+    std::string old;       // "chi_homura as urami, kemuri as sumigakure"
+    std::string unknown;   // "foo, bar"
+    std::string missing;   // "gofu, hitodama"
+    int missingCount = 0;
+};
+
+inline TableCheck CheckTable(const handsigns::Config& c) {
+    TableCheck t;
+    bool given[kSpells] = {};
+    for (const handsigns::Spell& spell : c.spells) {
+        Spell s = Spell::Count;
+        bool old = false;
+        if (!SpellOfId(spell.effect, &s, &old)) {
+            t.unknown += (t.unknown.empty() ? "" : ", ") + spell.effect;
+            continue;
+        }
+        given[static_cast<int>(s)] = true;
+        if (old) t.old += (t.old.empty() ? "" : ", ") + spell.effect + " as " + SpellId(s);
+    }
+    for (int i = 0; i < kSpells; ++i) {
+        const SpellInfo& row = kSpellTable[i];
+        if (given[i] || row.secret) continue;
+        t.missing += (t.missing.empty() ? "" : ", ") + std::string(row.id);
+        ++t.missingCount;
+    }
+    return t;
+}
+
+}  // namespace tsv::jutsu

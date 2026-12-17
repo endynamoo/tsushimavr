@@ -284,7 +284,7 @@ std::atomic<uint64_t> g_pressBUntil{0};
 std::atomic<uint64_t> g_standButton{0};  // LastStandButton
 std::atomic<uint64_t> g_crouchButton{0};  // LastCrouchButton
 std::atomic<uint64_t> g_pressStartUntil{0};
-std::atomic<uint64_t> g_pressBackUntil{0};  // the map (PressBack)
+std::atomic<uint64_t> g_pressBackUntil{0};  // the game's Focus (PressBack)
 std::atomic<uint64_t> g_holdLbUntil{0};
 std::atomic<uint64_t> g_pressXUntil{0};
 std::atomic<uint64_t> g_pressXFrom{0};  // X not before this (LB let go first)
@@ -593,7 +593,7 @@ void Update(const GamepadState& state) {
         effective.start = true;  // the pause menu (PressStart, skip_candidate.txt)
     }
     if (GetTickCount64() < g_pressBackUntil.load(std::memory_order_relaxed)) {
-        effective.back = true;  // the map (PressBack, the in-game VR menu)
+        effective.back = true;  // the game's Focus (PressBack, the focus grip)
     }
     // A standoff's Y (HoldY), after SwordButtons, which keeps the player's Y from the game
     // while the sword is put away: the standoff's is meant for the game.
@@ -677,7 +677,7 @@ void Update(const GamepadState& state) {
     if ((standoffProbe || modYWas) && !effective.y && previous.y) Log("input: Y released");
     modYWas = modY;
     if (effective.start && !previous.start) Log("input: START pressed");
-    if (effective.back && !previous.back) Log("input: BACK (the touch pad: the map) pressed");
+    if (effective.back && !previous.back) Log("input: BACK (the touch pad's press: the game's Focus, the focused hearing) pressed");
     if (effective.leftShoulder && !previous.leftShoulder) Log("input: LB pressed");
     if (!effective.leftShoulder && previous.leftShoulder) {
         g_lbUp.store(GetTickCount64(), std::memory_order_relaxed);

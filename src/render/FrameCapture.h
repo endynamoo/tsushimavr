@@ -45,6 +45,11 @@ struct RenderedView {
     gadgetmesh::Shown meshes;  // the torso gadgets' meshes, on the body or in a hand
     sparks::Shown sparks;  // of the last block, where they are in this image
     flame::Shown flame;    // Chi-Homura's own fire (render/FlameMath.h), in this image
+    // The onryō's arts (game/OnibiGame.h, TsukumoGame.h; docs/JUTSU-TREE.md wave A3), each its own
+    // ramp: Onibi's ghost fire (the ball, its trail, its burst) and Tsukumo's spirit light (a wisp at
+    // each spirit kunai, a hit's flash). The spirit kunai themselves are in `meshes`.
+    flame::Shown jutsuFire;
+    flame::Shown jutsuSpirit;
     bolt::Shown bolt;      // Ikazuchi's lightning (render/BoltMath.h), in this image
     realm::Shown realm;    // Kanashibari's Shura realm (render/RealmMath.h): the ink, the red, the crows
     // fsr_framegen.txt (render/FsrFrameGen.h): the game camera this image was drawn with (the

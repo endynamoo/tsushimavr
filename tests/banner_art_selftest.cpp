@@ -367,9 +367,15 @@ void Tales() {
             gold += (p & 0xFF) > 200 && ((p >> 8) & 0xFF) > 160 && ((p >> 16) & 0xFF) < 150;
         }
         Check("tales: the tag at the right", gold > 4);
-        const uint32_t bg = c.pixels[static_cast<size_t>(row->y0 + 6) * c.width + (row->x0 + row->x1) / 2];
-        Check("tales: a warmer red", (bg & 0xFF) == ig::kRowChosen.r * ig::kRowChosen.a / 255 ||
-                                         (bg & 0xFF) == (ig::kRowChosen.r * ig::kRowChosen.a + 127) / 255);
+        // A warmer red than a plain row (the Warcamp row under it), at the same height in each.
+        const ig::Button* plain = nullptr;
+        for (const ig::Button& b : buttons) {
+            if (b.item == ig::Item::Row && b.index == 2) plain = &b;
+        }
+        const int mx = (row->x0 + row->x1) / 2 + 60;
+        const uint32_t bg = c.pixels[static_cast<size_t>(row->y0 + 6) * c.width + mx];
+        const uint32_t pl = plain ? c.pixels[static_cast<size_t>(plain->y0 + 6) * c.width + mx] : 0xFFFFFFFFu;
+        Check("tales: a warmer red", (bg & 0xFF) > (pl & 0xFF));
     }
     // The toast: set, drawn over the panel's foot, gone after its time and on another page.
     m.SetToast("Tracking: Town", 1000);

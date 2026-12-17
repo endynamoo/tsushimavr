@@ -25,6 +25,8 @@ constexpr Code kKnockDown{0x6A37A0, {0x48, 0x89, 0x5C, 0x24, 0x18, 0x57, 0x48, 0
 constexpr Code kHitOn{0x84B800, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}};
 // (hit, way*): Stumble, the flag 0x1000 and the way at +0xD0 (the damage step's).
 constexpr Code kStumble{0x85A6D0, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x8B, 0x41}};
+// (hit, where*, out*): Flinch, the flag 0x800, the place at +0xB0 and the way at +0xC0.
+constexpr Code kFlinch{0x850B10, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48}};
 // (hit): applies a hit at once (the damage function and the stun).
 constexpr Code kApply{0x85A960, {0x40, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x02, 0x00, 0x00, 0x48, 0x8B, 0x05}};
 // (object): drops the last reference (vtable +0x10).
@@ -54,12 +56,15 @@ constexpr uintptr_t kHitTagCount = 0x80;
 using KnockDownFn = void (*)(uintptr_t person, const float* velocity);
 using HitOnFn = uintptr_t (*)(uintptr_t hit, uintptr_t person);
 using StumbleFn = void (*)(uintptr_t hit, const float* way);
+using FlinchFn = void (*)(uintptr_t hit, const float* where, const float* out);
 using ApplyFn = void (*)(uintptr_t hit);
 using ReleaseFn = void (*)(uintptr_t object);
 
 uintptr_t g_base = 0;
 std::atomic<int> g_state{0};  // 0 not checked, 1 ready, -1 not as expected
 std::atomic<bool> g_failed{false};
+std::atomic<bool> g_flinch{false};  // the Flinch's setter is as expected
+std::atomic<bool> g_heroFailed{false};  // the stumble on Jin faulted (RequestHeroStumble)
 
 bool Read(uintptr_t address, void* out, size_t size) {
     __try {
@@ -94,8 +99,19 @@ bool Ready() {
     int s = g_state.load(std::memory_order_acquire);
     if (s == 0) {
         g_base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-        const Code* codes[] = {&kKnockDown, &kHitOn, &kStumble, &kApply, &kRelease};
+        const Code* codes[] = {&kHitOn, &kStumble, &kApply, &kRelease};
         bool all = true;
+        // The knock-down's entry may be a hook of the mod's own (HitLog.cpp); its pool code, in the
+        // same function, is checked below either way.
+        uint8_t entry[sizeof(kKnockDown.bytes)] = {};
+        const Entry how = Read(g_base + kKnockDown.offset, entry, sizeof(entry))
+                              ? EntryOf(entry, kKnockDown.bytes, sizeof(entry))
+                              : Entry::Wrong;
+        if (how == Entry::Wrong) {
+            Log("knockdown: +0x%llX is not as expected", static_cast<unsigned long long>(kKnockDown.offset));
+            all = false;
+        }
+        g_flinch.store(Matches(kFlinch));
         for (const Code* c : codes) {
             if (!Matches(*c)) {
                 Log("knockdown: +0x%llX is not as expected", static_cast<unsigned long long>(c->offset));
@@ -109,20 +125,24 @@ bool Ready() {
         }
         s = all ? 1 : -1;
         g_state.store(s, std::memory_order_release);
-        Log("knockdown: %s", all ? "ready: the head punch asks for the game's own knock-down"
-                                 : "NOT ready: the head punch keeps the Stun and knock-back");
+        Log("knockdown: %s%s%s",
+            all ? "ready: the game's own knock-down and stumble can be asked"
+                : "NOT ready: the head punch keeps the Stun and knock-back",
+            how == Entry::Hooked ? " (its entry carries the mod's own hook)" : "",
+            g_flinch.load() ? "" : "; its Flinch is not as expected");
     }
     return s == 1 && !g_failed.load(std::memory_order_relaxed);
 }
 
-// Why `person` cannot be knocked down now, or nullptr.
-const char* Refuse(uintptr_t person) {
+// Why `person` cannot be knocked down now, or nullptr. `hero`: Jin (the lock break's stagger,
+// LockBreak.h) in place of a person on foot.
+const char* Refuse(uintptr_t person, bool hero = false) {
     if (!Ready()) {
         return g_failed.load() ? "the game's knock-down faulted before (off until a restart)"
                                : "the game's knock-down is not as expected (the log says where)";
     }
-    if (VtableOf(person) != kPersonVtable) {
-        return "not a person on foot";
+    if (VtableOf(person) != (hero ? kHeroVtable : kPersonVtable)) {
+        return hero ? "not Jin" : "not a person on foot";
     }
     int32_t life = 0;
     if (!ReadValue(person + kLifeState, &life) || life >= 2) {
@@ -144,9 +164,9 @@ bool CallKnockDown(uintptr_t person, const float* velocity) {
     }
 }
 
-// +0x6A37A0's own steps with the Stumble setter in place of the Throw's: pop a free hit, set
-// it on him, Stumble, apply, drop the reference.
-bool CallStumble(uintptr_t person, const float* way, const char** why) {
+// +0x6A37A0's own steps with the Stumble setter in place of the Throw's (or the Flinch's, `where`
+// given): pop a free hit, set it on him, Stumble, apply, drop the reference.
+bool CallStumble(uintptr_t person, const float* way, const char** why, const float* where = nullptr) {
     __try {
         auto* headAt = reinterpret_cast<uintptr_t*>(g_base + kPoolHead);
         const uintptr_t hit = *headAt;
@@ -163,7 +183,11 @@ bool CallStumble(uintptr_t person, const float* way, const char** why) {
         }
         auto* refs = reinterpret_cast<int32_t*>(made + kHitRefs);
         ++*refs;
-        Fn<StumbleFn>(kStumble)(made, way);
+        if (where) {
+            Fn<FlinchFn>(kFlinch)(made, where, way);
+        } else {
+            Fn<StumbleFn>(kStumble)(made, way);
+        }
         Fn<ApplyFn>(kApply)(made);
         if (--*refs == 0) {
             Fn<ReleaseFn>(kRelease)(made);
@@ -201,6 +225,44 @@ const char* RequestStumble(uintptr_t person, const float way[4]) {
         Log("knockdown: the game's stumble FAULTED on %llX: off until the game restarts",
             static_cast<unsigned long long>(person));
         return "the game's stumble faulted";
+    }
+    return why;
+}
+
+const char* RequestFlinch(uintptr_t person, const float where[4], const float way[4]) {
+    if (const char* why = Refuse(person)) {
+        return why;
+    }
+    if (!g_flinch.load(std::memory_order_relaxed)) {
+        return "the game's flinch is not as expected";
+    }
+    alignas(16) float at[4] = {where[0], where[1], where[2], 1.0f};
+    alignas(16) float w[4] = {way[0], way[1], way[2], 0.0f};
+    const char* why = nullptr;
+    if (!CallStumble(person, w, &why, at)) {
+        g_failed.store(true);
+        Log("knockdown: the game's flinch FAULTED on %llX: off until the game restarts",
+            static_cast<unsigned long long>(person));
+        return "the game's flinch faulted";
+    }
+    return why;
+}
+
+const char* RequestHeroStumble(uintptr_t jin, const float way[4]) {
+    if (g_heroFailed.load(std::memory_order_relaxed)) {
+        return "the game's stumble on Jin faulted before (off until a restart)";
+    }
+    if (const char* why = Refuse(jin, true)) {
+        return why;
+    }
+    alignas(16) float w[4] = {way[0], way[1], way[2], 0.0f};
+    const char* why = nullptr;
+    if (!CallStumble(jin, w, &why)) {
+        g_heroFailed.store(true);  // the enemies' stumble and knock-down stay
+        Log("knockdown: the game's stumble FAULTED on Jin %llX: Jin's stagger off until the game "
+            "restarts",
+            static_cast<unsigned long long>(jin));
+        return "the game's stumble on Jin faulted";
     }
     return why;
 }

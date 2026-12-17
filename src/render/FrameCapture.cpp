@@ -1050,17 +1050,21 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                           windowRealmDepth.texture ? &windowRealmDepth : nullptr);
         }
     }
-    // Chi-Homura's own fire and Ikazuchi's lightning, where the 3D view is (recordings:
+    // Chi-Homura's own fire and the onryō's arts' (Onibi, Tsukumo, Ikazuchi's lightning),
+    // where the 3D view is (recordings:
     // window_sparks.txt).
     if (g_windowSparks.load(std::memory_order_relaxed) && view.vr &&
-        (view.flame.strength > 0.0f || view.bolt.strength > 0.0f) && source.SampleDesc.Count == 1 &&
-        (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
+        (view.flame.strength > 0.0f || view.jutsuFire.strength > 0.0f || view.jutsuSpirit.strength > 0.0f ||
+         view.bolt.strength > 0.0f) &&
+        source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
         const float width = static_cast<float>(shown.Width);
         const float height = static_cast<float>(shown.Height);
         float tanH = 0.0f, tanV = 0.0f;
         cameramath::ImageTangents(view.tanH, view.tanV, view.aspect, width, height, &tanH, &tanV);
         float place[4];
-        const bool flames = view.flame.strength > 0.0f && PreparePainter(s, device.Get(), source.Format) &&
+        const bool flames = (view.flame.strength > 0.0f || view.jutsuFire.strength > 0.0f ||
+                             view.jutsuSpirit.strength > 0.0f) &&
+                            PreparePainter(s, device.Get(), source.Format) &&
                             PrepareFlames(s, device.Get(), source.Format);
         const bool bolts = view.bolt.strength > 0.0f && PreparePainter(s, device.Get(), source.Format) &&
                            PrepareBolts(s, device.Get(), source.Format);
@@ -1081,7 +1085,11 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             slot.list->RSSetViewports(1, &viewport);
             slot.list->RSSetScissorRects(1, &scissor);
             slot.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-            if (flames) s.flames.Draw(slot.list.Get(), view.flame);
+            if (flames) {
+                s.flames.Draw(slot.list.Get(), view.flame);
+                s.flames.Draw(slot.list.Get(), view.jutsuFire);
+                s.flames.Draw(slot.list.Get(), view.jutsuSpirit);
+            }
             if (bolts) s.bolts.Draw(slot.list.Get(), view.bolt);
         }
     }

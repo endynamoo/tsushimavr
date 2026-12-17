@@ -1,8 +1,10 @@
 // Offline checks for the interaction system (Interaction.h): the kinds, the overtuned tune block,
 // the new words of auto_interact.txt, which kind a prompt is, the right trigger (its press, the
 // kind it goes to, acting at once in range, the blockers, keeping it off the game's pad while
-// taken), the call alternating with the button, and the hold a target asks for. The walking-in
-// machine's older checks are auto_interact_selftest's. Run: build\bin\interaction_selftest.exe
+// taken), the call alternating with the button, the hold a target asks for, and loot (the game's
+// Collect prompts) walked up to: within reach, standing or at a walk, never in a fight or busy.
+// The walking-in machine's older checks are auto_interact_selftest's.
+// Run: build\bin\interaction_selftest.exe
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -46,14 +48,24 @@ void TestTune() {
     Check("tune: horse gate after a dismount 1 s shut, 1.5 s ease", h.shut == 1.0f && h.ease == 1.5f);
     Check("tune: horse: the game's mount asked first, RT 250 ms after",
           h.via == Via::Call && h.button == Button::RT && h.holdMs == 250);
-    for (Kind k : {Kind::Squeeze, Kind::Crawl, Kind::Door, Kind::Loot, Kind::Talk, Kind::Prompt}) {
+    for (Kind k : {Kind::Squeeze, Kind::Crawl, Kind::Door, Kind::Talk, Kind::Prompt}) {
         const Rules& p = c[k];
         Check(k == Kind::Door ? "tune: door: on, 400 cm, 0.1 s, 1.5 s, 2 tries, Y"
                               : "tune: a prompt kind: on, 400 cm, 0.1 s, 1.5 s, 2 tries, Y",
               p.on && p.trigger && p.radius == 400.0f && p.dwell == 0.1f && p.cooldown == 1.5f &&
                   p.rearm == 0.5f && p.tries == 2 && p.speed == 20.0f && p.facing == 90.0f &&
-                  p.button == Button::Y && p.via == Via::Pad);
+                  p.button == Button::RT && p.via == Via::Pad && p.slow == 0.0f && p.face < 0.0f);
     }
+    {
+        const Rules& l = c[Kind::Loot];
+        Check("tune: loot (Collect): within 2 m, standing facing it or walking at it 0.3 s, under "
+              "250 cm/s; 1.5 s, 2 tries, Y",
+              l.on && l.trigger && l.autoOn && l.radius == 200.0f && l.face == 0.3f &&
+                  l.dwell == 0.3f && l.facing == 60.0f && l.slow == 250.0f && l.speed == 20.0f &&
+                  l.cooldown == 1.5f && l.rearm == 0.5f && l.tries == 2 &&
+                  l.button == Button::RT && l.via == Via::Pad);
+    }
+    Check("tune: only loot cares how fast he goes", h.slow == 0.0f && c[Kind::Activity].slow == 0.0f);
     Check("tune: walking in does the horse, squeezes, crawls and loot",
           h.autoOn && c[Kind::Squeeze].autoOn && c[Kind::Crawl].autoOn && c[Kind::Loot].autoOn);
     Check("tune: doors, talk and other prompts: the right trigger only",
@@ -118,6 +130,16 @@ void TestWords() {
     Check("words: no file: the tune", Parse("") == Config());
     Check("words: icon is not a word of other kinds", Parse("loot icon 5\n").talkIcons == 0);
     Check("words: hold out of range kept", Parse("door hold 9\n")[Kind::Door].holdMs == 150);
+    Check("words: loot slow 300", Parse("loot slow 300\n")[Kind::Loot].slow == 300.0f);
+    Check("words: loot slow 0: any speed", Parse("loot slow 0\n")[Kind::Loot].slow == 0.0f);
+    Check("words: slow out of range kept", Parse("loot slow -5\n")[Kind::Loot].slow == 250.0f &&
+                                                 Parse("loot slow 9000\n")[Kind::Loot].slow == 250.0f);
+    Check("words: slow for another kind", Parse("prompt slow 120\n")[Kind::Prompt].slow == 120.0f &&
+                                              Parse("prompt slow 120\n") != Config());
+    char text[520];
+    Describe(Kind::Loot, Config()[Kind::Loot], text, sizeof(text));
+    Check("words: loot described with its speed", std::strstr(text, "only under 250 cm/s") != nullptr &&
+                                                      std::strstr(text, "standing facing it 0.3 s") != nullptr);
 }
 
 void TestPromptKind() {
@@ -254,6 +276,190 @@ void TestMachineTrigger() {
     }
 }
 
+// Loot and the game's "Collect" prompts walked up to (2026-12-16; the owner at a reward, 14:34:50
+// to 14:36:06, tsushimavr.1.log: CURRENT 101 to 112 cm from Jin, walking -42 to 5 cm/s; it took the
+// right trigger). Steps until the first act, or `most` steps; the ms it took (-1: none).
+int64_t UntilAct(Run* r, Kind k, int most, Decision* last = nullptr) {
+    const uint64_t from = r->now;
+    for (int i = 0; i < most; ++i) {
+        const Decision d = r->Step(k);
+        if (last) *last = d;
+        if (d.event == Event::Act || d.event == Event::Retry) return static_cast<int64_t>(r->now - from);
+    }
+    return -1;
+}
+
+void TestLootWalkUp() {
+    const Config c;
+    {
+        Run r;  // the owner's: standing at the reward, facing it
+        r.s.target = 0x53986291C00;
+        r.s.reach = 105.0f / c[Kind::Loot].radius;
+        r.s.approach = 2.0f;
+        r.s.speed = 3.0f;
+        r.s.facingCos = 0.95f;
+        Decision d;
+        const int64_t ms = UntilAct(&r, Kind::Loot, 120, &d);
+        Check("loot: standing at it facing it: taken after 0.3 s", ms >= 300 && ms <= 340);
+        Check("loot: by walking up: Y held 150 ms, not the trigger",
+              d.event == Event::Act && d.hold && d.holdMs == 150 && !d.byTrigger && !d.call &&
+                  d.target == 0x53986291C00);
+    }
+    {
+        Run r;  // standing next to it, looking away
+        r.s.reach = 0.5f;
+        r.s.approach = 0.0f;
+        r.s.speed = 0.0f;
+        r.s.facingCos = 0.2f;
+        Decision d;
+        Check("loot: standing by it facing away: nothing", UntilAct(&r, Kind::Loot, 120, &d) < 0 &&
+                                                              d.why == Why::Still);
+    }
+    {
+        Run r;  // walking at it slowly
+        r.s.reach = 0.9f;
+        r.s.approach = 100.0f;
+        r.s.speed = 100.0f;
+        const int64_t ms = UntilAct(&r, Kind::Loot, 120);
+        Check("loot: walking at it: taken after the 0.3 s dwell", ms >= 300 && ms <= 340);
+    }
+    {
+        Run r;  // a run past it (the 14:31 walk-past: 264 cm/s), facing it or not
+        r.s.reach = 0.9f;
+        r.s.approach = 264.0f;
+        r.s.speed = 264.0f;
+        r.s.facingCos = 0.9f;
+        r.s.stick = 1.0f;
+        Decision d;
+        Check("loot: running past it: nothing", UntilAct(&r, Kind::Loot, 120, &d) < 0 &&
+                                                    d.why == Why::Hurried && !d.hold);
+        r.s.speed = NAN;  // the ground speed not known: along his facing then
+        Check("loot: running past it, the speed from his facing: nothing",
+              UntilAct(&r, Kind::Loot, 60, &d) < 0 && d.why == Why::Hurried);
+        // 14:36:08: in at 385 cm/s, then 116: once at a walk, the dwell starts over.
+        r.s.speed = 116.0f;
+        r.s.approach = 116.0f;
+        const int64_t ms = UntilAct(&r, Kind::Loot, 120);
+        Check("loot: slowed to a walk: taken 0.3 s later", ms >= 300 && ms <= 340);
+    }
+    {
+        Run r;  // strafing past fast with nothing along his facing still counts as fast
+        r.s.reach = 0.9f;
+        r.s.approach = 0.0f;
+        r.s.speed = 400.0f;
+        r.s.facingCos = 0.9f;
+        Decision d;
+        Check("loot: moving fast sideways while facing it: nothing",
+              UntilAct(&r, Kind::Loot, 60, &d) < 0 && d.why == Why::Hurried);
+    }
+    {
+        Run r;  // the prompt CURRENT 286 cm away: past reach
+        r.s.reach = 286.0f / c[Kind::Loot].radius;
+        r.s.approach = 100.0f;
+        r.s.speed = 100.0f;
+        r.s.facingCos = 1.0f;
+        Decision d;
+        Check("loot: 2.9 m away: out of reach", UntilAct(&r, Kind::Loot, 60, &d) < 0 &&
+                                                    d.why == Why::OutOfZone);
+        Check("loot: 2.9 m away: the right trigger is not for it either",
+              !r.Step(Kind::Loot, true).byTrigger);
+        r.s.reach = 0.0f;  // not placed: the game's own zone
+        r.s.facingCos = NAN;
+        Check("loot: not placed, walking at it: taken", UntilAct(&r, Kind::Loot, 60) >= 300);
+    }
+    // Never in a fight, a weapon or gadget in hand, riding, the fist stance or a menu.
+    struct Block {
+        const char* name;
+        Why why;
+        void (*set)(Blockers*);
+    };
+    const Block blocks[] = {
+        {"loot: a fight on: refused", Why::Fight, [](Blockers* b) { b->fight = true; }},
+        {"loot: the sword out, the bow up or a gadget in hand: refused", Why::Busy,
+         [](Blockers* b) { b->busy = true; }},
+        {"loot: riding: refused", Why::Riding, [](Blockers* b) { b->riding = true; }},
+        {"loot: the fist stance: refused", Why::Fist, [](Blockers* b) { b->fist = true; }},
+        {"loot: a menu or a cutscene: refused", Why::NotPlay, [](Blockers* b) { b->notPlay = true; }},
+    };
+    for (const Block& bk : blocks) {
+        Run r;
+        r.s.reach = 0.5f;
+        r.s.approach = 2.0f;
+        r.s.speed = 2.0f;
+        r.s.facingCos = 0.95f;
+        bk.set(&r.b);
+        bool refused = false, acted = false, held = false;
+        for (int i = 0; i < 120; ++i) {
+            const Decision d = r.Step(Kind::Loot);
+            refused = refused || (d.event == Event::Refused && d.why == bk.why);
+            acted = acted || d.event == Event::Act || d.event == Event::Retry;
+            held = held || d.hold;
+        }
+        Check(bk.name, refused && !acted && !held);
+    }
+    {
+        Run r;  // the fight over: taken
+        r.s.reach = 0.5f;
+        r.s.approach = 2.0f;
+        r.s.speed = 2.0f;
+        r.s.facingCos = 0.95f;
+        r.b.fight = true;
+        UntilAct(&r, Kind::Loot, 40);
+        r.b.fight = false;
+        Check("loot: the fight over, still at it: taken", UntilAct(&r, Kind::Loot, 60) >= 0);
+    }
+    {
+        Run r;  // running past it, the player's own trigger: at once
+        r.s.reach = 0.9f;
+        r.s.approach = 385.0f;
+        r.s.speed = 385.0f;
+        const Decision d = r.Step(Kind::Loot, true);
+        Check("loot: the right trigger takes it even at a run", d.event == Event::Act && d.byTrigger);
+    }
+    {
+        Run r;  // the first Y did not take it: one retry after the cooldown, then leave it
+        r.s.reach = 0.5f;
+        r.s.approach = 2.0f;
+        r.s.speed = 2.0f;
+        r.s.facingCos = 0.95f;
+        UntilAct(&r, Kind::Loot, 60);
+        Decision d;
+        const int64_t again = UntilAct(&r, Kind::Loot, 200, &d);
+        Check("loot: still there: again after the 1.5 s cooldown", d.event == Event::Retry &&
+                                                                       again >= 1400 && d.tries == 2);
+        Check("loot: two tries, then it is left", UntilAct(&r, Kind::Loot, 300, &d) < 0 &&
+                                                      d.why == Why::Taken);
+        // He walks off (the prompt goes) and comes back: a new approach.
+        r.s.present = false;
+        for (int i = 0; i < 40; ++i) r.Step(Kind::Loot);
+        r.s.present = true;
+        Check("loot: walked off and back: taken again", UntilAct(&r, Kind::Loot, 60) >= 300);
+    }
+    {
+        Run r;  // the first Y, then he runs off before the retry: no second press
+        r.s.reach = 0.5f;
+        r.s.approach = 2.0f;
+        r.s.speed = 2.0f;
+        r.s.facingCos = 0.95f;
+        UntilAct(&r, Kind::Loot, 60);
+        r.s.speed = 400.0f;
+        r.s.approach = 400.0f;
+        Decision d;
+        Check("loot: running off after the first Y: no retry", UntilAct(&r, Kind::Loot, 200, &d) < 0 &&
+                                                                   d.why == Why::Hurried);
+    }
+    {
+        Run r;  // the horse keeps any speed: `slow` is loot's
+        Rules horse = c[Kind::Horse];
+        horse.via = Via::Pad;
+        r.c[Kind::Horse] = horse;
+        r.s.reach = 0.5f;
+        r.s.approach = 400.0f;
+        r.s.speed = 400.0f;
+        Check("loot: the horse is still mounted at a run", UntilAct(&r, Kind::Horse, 60) >= 0);
+    }
+}
+
 void TestRegistryTrigger() {
     Config c;
     c[Kind::Horse].via = Via::Pad;
@@ -342,6 +548,7 @@ int main() {
     TestPromptKind();
     TestEdge();
     TestMachineTrigger();
+    TestLootWalkUp();
     TestRegistryTrigger();
     std::printf("\ninteraction_selftest: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed == 0 ? 0 : 1;

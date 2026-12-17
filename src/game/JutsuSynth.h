@@ -4,18 +4,36 @@
 // audio feedback for the player"). No recorded audio and nothing of another game or mod: each sound
 // is made at start from sines, noise, filters and envelopes into a buffer (game/JutsuSound.cpp plays
 // them through XAudio2 inside the game's process, so the game-only recording has them).
-//   Tick1..3  a sign of the chain made: a crystal chime, a major third higher each sign (1 < 2 < 3;
-//             the owner, 2026-12-16 11:35: "more of a crystal chime", was a woodblock)
+//   Tick1..3  a sign of the chain made: an air slice, the swish a fast hand makes (the owner,
+//             2026-12-16 11:45: "they should just sound like AIR SLICES"; a woodblock, then a chime)
 //   Cast      the release: a breath's whoosh, a low taiko thump and a shimmering bell tail (1 s)
 //   Fizzle    a broken or wrong chain: a dull, muted click
 //   Drone     Kanashibari's realm: a sub-bass hum beating slowly (a 4 s loop, seamless)
-//   Crackle   Ikazuchi's build-up while the hand aims: sparse electric clicks that come faster and
-//             faster over a rising buzz and hiss (1.6 s)
-//   Crack     Ikazuchi's strike: a sharp white-noise crack (a 0.5 ms attack, most of it in 20 ms)
-//             with a bright snap and a low punch under it
-//   Thunder   after the crack: brown noise through a low pass (120 Hz), a first swell and three
-//             rolls, dying over about 3 s (owner, 2026-12-16: "Jutsus should always get sounds")
-// Every buffer is mono float at kRate, its peak under kMostPeak (no clipping), its end silent.
+// Each school's cast (2026-12-16, the owner: "Jutsus should always get sounds so it's more
+// immersive"; docs/JUTSU-TREE.md 2.3, the arts' sound lines), each about a second:
+//   CastCombat    Urami's grudge: a low growl (two detuned saws through a low pass) under a taiko
+//                 thump, fading to a near-silent bed
+//   CastElements  Onibi and Ikazuchi: a crack (a short burst of white noise), a crackle of fire
+//                 (gated band-passed noise) and a rumble (low-passed brown noise)
+//   CastSpirit    Gofu, Hitodama, Tsukumo, Ghost Host, Genjutsu: a breath in (band-passed noise
+//                 sweeping up) under a rising glide, into a high temple bell's tail
+//   CastStealth   Sumigakure and the stealth arts: an ink drop (a sine falling 900 -> 300 Hz in
+//                 80 ms) and a slow exhale of filtered noise; quiet, no thump
+// Each art names its cast sound in Jutsu.h's kSpellTable (`sound`); an art's own file may name
+// another (JutsuArts.h Art::sound). Every spell has one (tests/jutsu_selftest.cpp).
+// The onryō's arts of wave A3 (docs/JUTSU-TREE.md; the owner, 2026-12-16: "Jutsus should always get
+// sounds so it's more immersive"):
+//   OnibiRoar      Onibi's cast: the fire catching in the hand, a low whump and a roar
+//   OnibiCrackle   while it burns in the hand: a soft bed and crackles (a 2 s loop, seamless)
+//   OnibiWhoosh    its throw: a whoosh falling in pitch
+//   OnibiBurst     its end: a crack, a boom and the fire's rush dying away
+//   TsukumoSummon  Tsukumo's cast: a whisper swelling up into glass
+//   TsukumoHum     while the spirit kunai circle: a whispering hum, two tones beating 1 Hz apart
+//                  (a 4 s loop, seamless)
+//   TsukumoLaunch  a kunai sent: a metallic ping (an FM bell) and a short whisper
+//   TsukumoHit     its hit: a glassy strike
+// Every buffer is mono float at kRate, its peak under kMostPeak (no clipping), its end silent
+// (a loop's end runs on into its start instead: IsLoop).
 //
 // Pure: no Windows code (tests/jutsu_synth_selftest.cpp; it also writes each as a WAV:
 // docs/jutsu-sounds/).
@@ -32,7 +50,12 @@ inline constexpr int kRate = 48000;
 inline constexpr float kMostPeak = 0.9f;
 inline constexpr double kTwoPi = 6.283185307179586;
 
-enum class Sound : int { Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Crackle, Crack, Thunder, Count };
+enum class Sound : int {
+    Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Clap, Bamboo, CastCombat, CastElements, CastSpirit, CastStealth,
+    // The arts' own: Onibi and Tsukumo.
+    OnibiRoar, OnibiCrackle, OnibiWhoosh, OnibiBurst, TsukumoSummon, TsukumoHum, TsukumoLaunch, TsukumoHit,
+    Count
+};
 inline constexpr int kSounds = static_cast<int>(Sound::Count);
 
 inline const char* Name(Sound s) {
@@ -43,53 +66,61 @@ inline const char* Name(Sound s) {
         case Sound::Cast: return "cast";
         case Sound::Fizzle: return "fizzle";
         case Sound::Drone: return "drone";
-        case Sound::Crackle: return "ikazuchi_crackle";
-        case Sound::Crack: return "ikazuchi_crack";
-        case Sound::Thunder: return "ikazuchi_thunder";
+        case Sound::Clap: return "clap";
+        case Sound::Bamboo: return "bamboo";
+        case Sound::CastCombat: return "cast_combat";
+        case Sound::CastElements: return "cast_elements";
+        case Sound::CastSpirit: return "cast_spirit";
+        case Sound::CastStealth: return "cast_stealth";
+        case Sound::OnibiRoar: return "onibi_roar";
+        case Sound::OnibiCrackle: return "onibi_crackle";
+        case Sound::OnibiWhoosh: return "onibi_whoosh";
+        case Sound::OnibiBurst: return "onibi_burst";
+        case Sound::TsukumoSummon: return "tsukumo_summon";
+        case Sound::TsukumoHum: return "tsukumo_hum";
+        case Sound::TsukumoLaunch: return "tsukumo_launch";
+        case Sound::TsukumoHit: return "tsukumo_hit";
         default: return "?";
     }
 }
 
+// A loop: its end runs on into its start.
+inline bool IsLoop(Sound s) { return s == Sound::Drone || s == Sound::OnibiCrackle || s == Sound::TsukumoHum; }
+
+// A sound a cast may play (a spell's cast sound): no loop, not the fizzle.
+inline bool CastLike(Sound s) {
+    return !IsLoop(s) && s != Sound::Fizzle && s != Sound::Count && static_cast<int>(s) >= 0 &&
+           static_cast<int>(s) < static_cast<int>(Sound::Count);
+}
+
 // Lengths (s).
-inline constexpr float kTickS = 0.9f;
 inline constexpr float kCastS = 1.0f;
 inline constexpr float kFizzleS = 0.1f;
 inline constexpr float kDroneS = 4.0f;  // every partial whole cycles in it: the loop is seamless
-inline constexpr float kCrackleS = 1.6f;
-inline constexpr float kCrackS = 0.5f;
-inline constexpr float kThunderS = 3.5f;
+inline constexpr float kClapS = 0.45f;  // the seal's clap (owner 2026-12-16: "synthesize a jutsu clap noise")
+inline constexpr float kSchoolCastS = 1.0f;
 
-// Each sound's length (s).
-inline float LengthS(Sound s) {
-    switch (s) {
-        case Sound::Tick1:
-        case Sound::Tick2:
-        case Sound::Tick3: return kTickS;
-        case Sound::Cast: return kCastS;
-        case Sound::Fizzle: return kFizzleS;
-        case Sound::Drone: return kDroneS;
-        case Sound::Crackle: return kCrackleS;
-        case Sound::Crack: return kCrackS;
-        case Sound::Thunder: return kThunderS;
-        default: return 0.0f;
-    }
+// The arts' own.
+inline constexpr float kOnibiRoarS = 1.1f;
+inline constexpr float kOnibiCrackleS = 2.0f;  // a loop
+inline constexpr float kOnibiWhooshS = 0.6f;
+inline constexpr float kOnibiBurstS = 1.4f;
+inline constexpr float kTsukumoSummonS = 1.2f;
+inline constexpr float kTsukumoHumS = 4.0f;  // a loop: its tones make whole cycles in it
+inline constexpr float kTsukumoLaunchS = 0.4f;
+inline constexpr float kTsukumoHitS = 0.5f;
+inline constexpr float kBambooS = 0.4f;  // a stalk cut through (Walkup.h: the stand cut in normal play)
+
+// The air slices: each sign its own length, its own sweep's top and its own noise, so a chain of
+// them sounds like quick hand motions, each a little higher and longer than the last.
+inline float SliceS(int sign) {
+    sign = sign < 1 ? 1 : sign > 3 ? 3 : sign;
+    return 0.13f + 0.025f * static_cast<float>(sign - 1);  // 0.13, 0.155, 0.18 s
 }
-
-// The chimes' pitch: E6 for the first sign, then a major third up each sign (E6, G#6, C7: the
-// cast's bell is C5, so the last chime is in its key).
-inline constexpr float kChimeHz = 1318.51f;
-inline float TickHz(int sign) {
-    if (sign < 1) sign = 1;
-    return kChimeHz * static_cast<float>(std::pow(2.0, (sign - 1) * 4.0 / 12.0));
+inline float SliceTopHz(int sign) {
+    sign = sign < 1 ? 1 : sign > 3 ? 3 : sign;
+    return 2600.0f + 600.0f * static_cast<float>(sign - 1);  // 2.6, 3.2, 3.8 kHz
 }
-
-// A struck crystal's partials (a free bar's, as a glass bowl's): the fundamental and 2.76, 5.40 and
-// 8.93 times it, the higher ones softer and dying first, each with a softer twin a few Hz apart
-// that beats against it (the shimmer).
-inline constexpr double kChimeRatio[4] = {1.0, 2.76, 5.40, 8.93};
-inline constexpr double kChimeAmp[4] = {1.0, 0.45, 0.25, 0.12};
-inline constexpr double kChimeDecay[4] = {0.3, 0.14, 0.07, 0.035};  // s: e^-1; the whole about 0.8 s
-inline constexpr double kChimeBeat[4] = {2.1, 3.3, 4.7, 6.1};       // Hz between each pair
 
 // A small noise, the same on every machine.
 struct Noise {
@@ -146,24 +177,31 @@ inline void Finish(std::vector<float>* b, float peak, float fadeS) {
     }
 }
 
-// A sign made: a crystal chime at TickHz(sign), struck (a 1 ms attack) and ringing out.
+// A sign made: an air slice. Noise through a band pass that sweeps up from 500 Hz to the slice's
+// top and back as the hand passes (its loudest 40% of the way), with a softer, wider layer under
+// it for the air's rush.
 inline std::vector<float> Tick(int sign) {
-    std::vector<float> b(static_cast<size_t>(Samples(kTickS)));
-    const double f = TickHz(sign);
+    std::vector<float> b(static_cast<size_t>(Samples(SliceS(sign))));
+    Noise noise;
+    noise.s = 0xA1Bu * static_cast<uint32_t>(sign < 1 ? 1 : sign) + 0x9E37u;
+    BandPass narrow, wide;
+    const double length = SliceS(sign);
+    const double top = SliceTopHz(sign);
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
-        const double attack = std::fmin(1.0, t / 0.001);
-        double sum = 0.0;
-        for (int k = 0; k < 4; ++k) {
-            const double hz = f * kChimeRatio[k];
-            if (hz * 2.0 >= kRate * 0.9) continue;  // never near the top of the band
-            // The pair a third as loud: a gentle swell (the shimmer), never a tremolo's full dip.
-            sum += kChimeAmp[k] * std::exp(-t / kChimeDecay[k]) *
-                   (std::sin(kTwoPi * hz * t) + 0.3 * std::sin(kTwoPi * (hz + kChimeBeat[k]) * t + 0.7 * k)) / 1.3;
-        }
-        b[i] = static_cast<float>(attack * sum);
+        const double x = t / length;  // 0 .. 1 along the slice
+        const double peakAt = 0.4;
+        // The sweep: up to the top at the peak, then down a little more slowly.
+        const double rise = x < peakAt ? x / peakAt : 1.0 - (x - peakAt) / (1.0 - peakAt);
+        const double hz = 500.0 * std::pow(top / 500.0, rise);
+        // The swell: in and out, the out longer.
+        const double env = x < peakAt ? std::pow(x / peakAt, 2.0) : std::pow(1.0 - (x - peakAt) / (1.0 - peakAt), 1.6);
+        const float n = noise.Next();
+        const float swish = narrow.Step(n, static_cast<float>(hz), 0.7f);
+        const float rush = 0.35f * wide.Step(n, static_cast<float>(hz * 0.6), 1.6f);
+        b[i] = static_cast<float>(env) * (swish + rush);
     }
-    Finish(&b, 0.5f, 0.05f);
+    Finish(&b, 0.5f, 0.01f);
     return b;
 }
 
@@ -253,115 +291,523 @@ inline std::vector<float> Drone() {
     return b;
 }
 
-// --- Ikazuchi (game/Ikazuchi.h) ------------------------------------------------------------------
-
-// The clicks' rate (a second) at `u` (0 the start .. 1 the end of the build-up): from kCrackleFirst
-// to kCrackleLast, faster and faster.
-inline constexpr double kCrackleFirst = 12.0, kCrackleLast = 140.0;
-inline double CrackleRate(double u) {
-    u = u < 0.0 ? 0.0 : u > 1.0 ? 1.0 : u;
-    return kCrackleFirst + (kCrackleLast - kCrackleFirst) * u * u;
-}
-// The buzz under it glides up an octave (kBuzzFrom to 2 x).
-inline constexpr double kBuzzFrom = 70.0;
-
-// The build-up: each click a 1 to 3 ms burst of noise through a high band (4.5 kHz), at a rising
-// rate; under them a buzz (a square-ish wave's first odd partials, gliding up an octave, low-passed)
-// and a hiss (band-passed noise at 7 kHz), both rising. The last 0.12 s fade out.
-inline std::vector<float> Crackle() {
-    std::vector<float> b(static_cast<size_t>(Samples(kCrackleS)));
+// The seal's clap, the palms meeting as the seal stance forms (owner 2026-12-16: "We need to
+// synthesize a jutsu clap noise"; then "more like a clap and less like a snare drum"): no tonal
+// body and no rattle tail (those made it a snare). A hand clap is the air trapped between cupped
+// palms bursting out: three or four very short noise bursts a few ms apart, each through a
+// resonant band around 1.1 kHz (the cupped hands' pocket) with a little air above it, gone within
+// about 60 ms. No asset: made here, the same on every machine.
+inline std::vector<float> Clap() {
+    std::vector<float> b(static_cast<size_t>(Samples(kClapS)));
     Noise noise;
-    noise.s = 0x1CA2C41u;
-    Noise pick;
-    pick.s = 0x5EED5u;
-    BandPass clickBand, hissBand;
-    LowPass buzzLow;
-    double phase = 0.0;
-    float click = 0.0f;       // the click's envelope now
-    float clickDecay = 0.0f;  // a sample's multiplier
+    noise.s = 0xC1A9u;
+    BandPass pocket, air;
+    const double bursts[4] = {0.0, 0.0045, 0.0105, 0.0175};
+    const double weights[4] = {0.85, 1.0, 0.6, 0.35};
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
-        const double u = t / kCrackleS;
-        const double swell = std::fmin(1.0, t / 0.04) * (0.25 + 0.75 * u * u);
-        // A new click: its chance this sample is the rate's share of a second.
-        const float r = 0.5f * (pick.Next() + 1.0f);
-        if (r < static_cast<float>(CrackleRate(u) / kRate)) {
-            click = 0.35f + 0.65f * 0.5f * (pick.Next() + 1.0f);
-            const float ms = 1.0f + 2.0f * 0.5f * (pick.Next() + 1.0f);
-            clickDecay = static_cast<float>(std::exp(-1.0 / (ms * 0.001 * kRate / 3.0)));
-        }
         const float n = noise.Next();
-        const float clicks = 4.0f * clickBand.Step(n, 4500.0f, 0.9f) * click;
-        click *= clickDecay;
-        // The buzz: 1st, 3rd and 5th partials of a square, gliding up.
-        const double hz = kBuzzFrom * std::pow(2.0, u);
-        phase += kTwoPi * hz / kRate;
-        const double square = std::sin(phase) + std::sin(3.0 * phase) / 3.0 + std::sin(5.0 * phase) / 5.0;
-        const float buzz = buzzLow.Step(static_cast<float>(square), 900.0f) * 0.25f *
-                           static_cast<float>(0.6 + 0.4 * std::sin(kTwoPi * 9.0 * t));
-        const float hiss = 0.8f * hissBand.Step(n, 7000.0f, 1.4f);
-        b[i] = static_cast<float>(swell) * (clicks + buzz + static_cast<float>(0.5 + 0.5 * u) * hiss);
+        const float body = pocket.Step(n, 1100.0f, 0.55f);  // the palms' pocket: the clap's colour
+        const float hiss = air.Step(n, 2600.0f, 1.2f);      // the air rushing out, a little above
+        double env = 0.0;
+        for (int k = 0; k < 4; ++k) {
+            const double d = t - bursts[k];
+            if (d >= 0.0) env += weights[k] * std::exp(-d / 0.0045);  // each burst ~5 ms
+        }
+        env += 0.12 * std::exp(-t / 0.018);  // the short smear after them
+        const float attack = static_cast<float>(std::fmin(1.0, t / 0.0004));  // no click at the start
+        b[i] = attack * static_cast<float>(env) * (body * 1.0f + hiss * 0.35f);
     }
-    Finish(&b, 0.55f, 0.12f);
+    // A little reverb (the owner: "add a little bit of reverb to it"): three damped feedback
+    // combs (a small wooden room's 23, 31 and 41 ms) and an all-pass to smear them, mixed in at
+    // a quarter, so the clap rings briefly in the space around the onryō.
+    const int dl[3] = {Samples(0.023f), Samples(0.031f), Samples(0.041f)};
+    const float fb[3] = {0.52f, 0.48f, 0.44f};
+    std::vector<float> comb[3];
+    for (int c = 0; c < 3; ++c) comb[c].assign(static_cast<size_t>(dl[c]), 0.0f);
+    float damp[3] = {0.0f, 0.0f, 0.0f};
+    const int ap = Samples(0.0067f);
+    std::vector<float> apBuf(static_cast<size_t>(ap), 0.0f);
+    size_t pos[3] = {0, 0, 0}, apPos = 0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        float wet = 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            const float out = comb[c][pos[c]];
+            damp[c] += 0.35f * (out - damp[c]);  // the walls soak up the highs
+            comb[c][pos[c]] = b[i] + fb[c] * damp[c];
+            pos[c] = (pos[c] + 1) % comb[c].size();
+            wet += out;
+        }
+        wet /= 3.0f;
+        const float delayed = apBuf[apPos];
+        const float apOut = -0.5f * wet + delayed;
+        apBuf[apPos] = wet + 0.5f * apOut;
+        apPos = (apPos + 1) % apBuf.size();
+        b[i] += 0.25f * apOut;
+    }
+    Finish(&b, 0.6f, 0.06f);
     return b;
 }
 
-// The strike: a crack of white noise (a 0.5 ms attack; most of it gone in 20 ms, a faint tail of
-// 60 ms), a bright snap (noise band-passed at 2.5 kHz) and a low punch (a 90 Hz sine falling to 55 Hz).
-inline std::vector<float> Crack() {
-    std::vector<float> b(static_cast<size_t>(Samples(kCrackS)));
+// A bamboo stalk cut through: the edge's short hiss, a crack, and the hollow tube's knock (three
+// damped tones, as a struck tube open at one end: odd partials) with the cut piece's second,
+// higher knock a moment later. No asset: made here.
+inline std::vector<float> Bamboo() {
+    std::vector<float> b(static_cast<size_t>(Samples(kBambooS)));
     Noise noise;
-    noise.s = 0xC2AC4u;
-    BandPass snap;
-    double phase = 0.0;
+    noise.s = 0xBA3B00u;
+    BandPass hiss, crack;
+    const auto knock = [](double t, double hz, double decay) {
+        if (t < 0.0) return 0.0;
+        return (std::sin(kTwoPi * hz * t) * std::exp(-t / decay) +
+                0.45 * std::sin(kTwoPi * hz * 2.94 * t) * std::exp(-t / (decay * 0.5)) +
+                0.2 * std::sin(kTwoPi * hz * 4.8 * t) * std::exp(-t / (decay * 0.3)));
+    };
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
-        const double attack = std::fmin(1.0, t / 0.0005);
         const float n = noise.Next();
-        const double burst = std::exp(-t / 0.006) + 0.12 * std::exp(-t / 0.06);
-        const float bright = 2.5f * snap.Step(n, 2500.0f, 1.0f) * static_cast<float>(std::exp(-t / 0.025));
-        const double hz = 55.0 + 35.0 * std::exp(-t / 0.05);
-        phase += kTwoPi * hz / kRate;
-        const double punch = 0.7 * std::sin(phase) * std::exp(-t / 0.04);
-        b[i] = static_cast<float>(attack * (n * burst + punch)) + static_cast<float>(attack) * bright;
+        const double air = hiss.Step(n, 4200.0f, 1.0f) * std::exp(-t / 0.02);
+        const double snap = crack.Step(n, 1900.0f, 0.9f) * (t >= 0.012 ? std::exp(-(t - 0.012) / 0.006) : 0.0);
+        const double attack = std::fmin(1.0, t / 0.0008);
+        b[i] = static_cast<float>(attack * (0.5 * air + 1.2 * snap + 0.8 * knock(t - 0.012, 430.0, 0.045) +
+                                            0.35 * knock(t - 0.11, 610.0, 0.03)));
+    }
+    Finish(&b, 0.6f, 0.08f);
+    return b;
+}
+
+// Urami's grudge: two saws at 80 and 80.6 Hz (a slow beat) through a low pass, swelling in
+// 0.15 s, a taiko thump (a sine falling 110 -> 45 Hz) at 0.12 s, then the growl fading to a
+// near-silent bed.
+inline std::vector<float> CastCombat() {
+    std::vector<float> b(static_cast<size_t>(Samples(kSchoolCastS)));
+    LowPass growlLow, growlLow2;
+    double phaseA = 0.0, phaseB = 0.0, thumpPhase = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        phaseA += 80.0 / kRate;
+        phaseB += 80.6 / kRate;
+        phaseA -= std::floor(phaseA);
+        phaseB -= std::floor(phaseB);
+        const float saws = static_cast<float>((2.0 * phaseA - 1.0) + (2.0 * phaseB - 1.0));
+        const float growl = growlLow2.Step(growlLow.Step(saws, 320.0f), 320.0f);
+        const double env = t < 0.15 ? t / 0.15 : 0.12 + 0.88 * std::exp(-(t - 0.15) / 0.18);
+        float thump = 0.0f;
+        if (t >= 0.12) {
+            const double u = t - 0.12;
+            thumpPhase += kTwoPi * (45.0 + 65.0 * std::exp(-u / 0.05)) / kRate;
+            thump = static_cast<float>(std::sin(thumpPhase) * std::fmin(1.0, u / 0.003) * std::exp(-u / 0.2));
+        }
+        b[i] = static_cast<float>(1.6 * growl * env * std::exp(-t / 0.7)) + 0.8f * thump;
+    }
+    Finish(&b, 0.8f, 0.05f);
+    return b;
+}
+
+// Onibi's and Ikazuchi's: a crack (white noise, 1 ms attack, gone in about 25 ms), a crackle of
+// fire (noise band-passed round 3 kHz, gated at random 6 ms grains) and a rumble (brown noise
+// through a 120 Hz low pass, a 0.45 s decay).
+inline std::vector<float> CastElements() {
+    std::vector<float> b(static_cast<size_t>(Samples(kSchoolCastS)));
+    Noise crackNoise, crackleNoise, gateNoise, rumbleNoise;
+    crackNoise.s = 0xC4AC4u;
+    crackleNoise.s = 0xF14E5u;
+    gateNoise.s = 0x6A7E5u;
+    rumbleNoise.s = 0xB2093u;
+    BandPass crackle;
+    LowPass rumbleLow, brown;
+    float gate = 0.0f;
+    const int grain = Samples(0.006f);
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float crack = crackNoise.Next() * static_cast<float>(std::fmin(1.0, t / 0.001) * std::exp(-t / 0.008));
+        if (i % static_cast<size_t>(grain) == 0) gate = gateNoise.Next() > 0.35f ? 1.0f : 0.0f;
+        const float fire = crackle.Step(crackleNoise.Next(), 3000.0f, 0.6f) * gate *
+                           static_cast<float>(std::fmin(1.0, t / 0.03) * std::exp(-t / 0.35));
+        const float rumble = rumbleLow.Step(brown.Step(rumbleNoise.Next(), 40.0f), 120.0f) *
+                             static_cast<float>(std::fmin(1.0, t / 0.02) * std::exp(-t / 0.45));
+        b[i] = 1.2f * crack + 1.4f * fire + 60.0f * rumble;
     }
     Finish(&b, 0.85f, 0.05f);
     return b;
 }
 
-// The rolls after the first swell: when (s), how big, how long they take to die (s).
-inline constexpr double kRollAt[3] = {0.75, 1.35, 2.1};
-inline constexpr double kRollSize[3] = {0.75, 0.55, 0.35};
-inline constexpr double kRollDie[3] = {0.35, 0.45, 0.55};
+// A temple bell's partials (inharmonic, each a detuned pair that beats), for CastSpirit's tail.
+// (The sign ticks' crystal chime had the same ones until the ticks became air slices, 2026-12-16.)
+inline constexpr double kTempleBellRatio[4] = {1.0, 2.76, 5.40, 8.93};
+inline constexpr double kTempleBellAmp[4] = {1.0, 0.45, 0.25, 0.12};
+inline constexpr double kTempleBellDecay[4] = {0.3, 0.14, 0.07, 0.035};  // s: e^-1 (CastSpirit: twice as long)
+inline constexpr double kTempleBellBeat[4] = {2.1, 3.3, 4.7, 6.1};       // Hz between each pair
 
-// A swell: up over `rise` s from `at`, then dying with `die` (0 before `at`).
-inline double Swell(double t, double at, double rise, double die) {
-    if (t < at) return 0.0;
-    const double u = t - at;
-    return u < rise ? (u / rise) * (u / rise) : std::exp(-(u - rise) / die);
+// Gofu's, Hitodama's, Tsukumo's: a breath in (noise band-passed from 400 Hz up to 2 kHz over
+// 0.3 s) under a glide from E4 up to E5 (330 -> 659 Hz), into a temple bell's tail at E5 (the
+// partials above, slower) from 0.28 s.
+inline std::vector<float> CastSpirit() {
+    std::vector<float> b(static_cast<size_t>(Samples(kSchoolCastS)));
+    Noise noise;
+    noise.s = 0x5B1217u;
+    BandPass breathBand;
+    double glidePhase = 0.0;
+    constexpr double kBellHz = 659.26;  // E5
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double sweep = 400.0 * std::pow(5.0, std::fmin(1.0, t / 0.3));
+        const double breathEnv = t < 0.28 ? (t / 0.28) * (t / 0.28) : std::exp(-(t - 0.28) / 0.08);
+        const float breath = 2.2f * breathBand.Step(noise.Next(), static_cast<float>(sweep), 1.0f) *
+                             static_cast<float>(breathEnv);
+        const double glideHz = 330.0 * std::pow(2.0, std::fmin(1.0, t / 0.28));
+        glidePhase += kTwoPi * glideHz / kRate;
+        const double glideEnv = t < 0.28 ? 0.5 * t / 0.28 : 0.5 * std::exp(-(t - 0.28) / 0.05);
+        float bell = 0.0f;
+        if (t >= 0.28) {
+            const double u = t - 0.28;
+            double sum = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                const double hz = kBellHz * kTempleBellRatio[k];
+                sum += kTempleBellAmp[k] * std::exp(-u / (2.0 * kTempleBellDecay[k])) *
+                       0.5 * (std::sin(kTwoPi * hz * u) + std::sin(kTwoPi * (hz + kTempleBellBeat[k]) * u));
+            }
+            bell = static_cast<float>(std::fmin(1.0, u / 0.004) * sum);
+        }
+        b[i] = breath + static_cast<float>(glideEnv * std::sin(glidePhase)) + 0.9f * bell;
+    }
+    Finish(&b, 0.75f, 0.05f);
+    return b;
 }
 
-// The thunder: brown noise (white noise summed with a slow leak) through two low passes at 120 Hz,
-// a first swell (up by 0.2 s, dying over about 0.6 s) and three rolls; some low-passed noise at
-// 400 Hz in the first swell for its rasp. The last 0.4 s fade out.
-inline std::vector<float> Thunder() {
-    std::vector<float> b(static_cast<size_t>(Samples(kThunderS)));
+// The stealth arts': an ink drop (a sine falling 900 -> 300 Hz in 80 ms) and a slow exhale
+// (noise through a 1.5 kHz low pass, swelling to 0.3 s and fading by 1 s). Quiet: no thump.
+inline std::vector<float> CastStealth() {
+    std::vector<float> b(static_cast<size_t>(Samples(kSchoolCastS)));
     Noise noise;
-    noise.s = 0x7B0DDu;
-    LowPass low1, low2, rasp;
-    float brown = 0.0f;
+    noise.s = 0x1A4D20u;
+    LowPass breathLow, breathLow2;
+    double dropPhase = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double dropHz = 300.0 + 600.0 * std::exp(-t / 0.03);
+        dropPhase += kTwoPi * dropHz / kRate;
+        const double dropEnv = std::fmin(1.0, t / 0.002) * std::exp(-t / 0.07);
+        const double exhaleEnv = t < 0.3 ? t / 0.3 : std::exp(-(t - 0.3) / 0.22);
+        const float exhale = breathLow2.Step(breathLow.Step(noise.Next(), 1500.0f), 1500.0f) *
+                             static_cast<float>(exhaleEnv);
+        b[i] = static_cast<float>(dropEnv * std::sin(dropPhase)) + 2.0f * exhale;
+    }
+    Finish(&b, 0.5f, 0.05f);
+    return b;
+}
+
+// --- The arts of wave A3: Onibi and Tsukumo -----------------------------------------------------
+
+// A one-pole high pass at `hz` (the noise's hiss and the glass's click).
+struct HighPass {
+    LowPass lp;
+    float Step(float x, float hz) { return x - lp.Step(x, hz); }
+};
+
+// To `peak` with no fade (a loop runs on into its start).
+inline void Normalize(std::vector<float>* b, float peak) {
+    const float p = Peak(*b);
+    if (p > 0.0f) {
+        for (float& v : *b) v *= peak / p;
+    }
+}
+
+// A loop's seam: `tail` holds what came after the loop's end (as long as the crossfade); the first
+// samples are faded from it into the loop's own start (equal power: the two are uncorrelated noise),
+// so the last sample runs on into the first as the render ran on.
+inline void Seam(std::vector<float>* loop, const std::vector<float>& tail) {
+    const size_t n = std::min(loop->size(), tail.size());
+    for (size_t i = 0; i < n; ++i) {
+        const double w = static_cast<double>(i) / static_cast<double>(n);
+        (*loop)[i] = static_cast<float>((*loop)[i] * std::sqrt(w) + tail[i] * std::sqrt(1.0 - w));
+    }
+}
+
+// Crackles: short popping sine bursts at random pitches (`fromHz` .. `toHz`), `perS` a second on
+// average while `rate` (0 .. 1) says so, each dying in a few ms. Deterministic from its seed.
+struct Crackles {
+    static constexpr int kMost = 8;
+    Noise pick;
+    struct One {
+        double at = -1.0, hz = 0.0, decay = 0.0, amp = 0.0, phase = 0.0;
+    } one[kMost];
+    float Step(double t, float perS, float rate, float fromHz, float toHz) {
+        const float u = 0.5f * (pick.Next() + 1.0f);
+        if (u < perS * rate / kRate) {
+            int slot = 0;
+            for (int i = 0; i < kMost; ++i) {
+                if (one[i].at < 0.0 || t - one[i].at > 0.05) {
+                    slot = i;
+                    break;
+                }
+                if (one[i].at < one[slot].at) slot = i;
+            }
+            One& o = one[slot];
+            o.at = t;
+            o.hz = fromHz + (toHz - fromHz) * 0.5 * (pick.Next() + 1.0);
+            o.decay = 0.003 + 0.007 * 0.5 * (pick.Next() + 1.0);
+            o.amp = 0.35 + 0.65 * 0.5 * (pick.Next() + 1.0);
+            o.phase = 3.14159 * pick.Next();
+        }
+        double sum = 0.0;
+        for (const One& o : one) {
+            if (o.at < 0.0) continue;
+            const double u2 = t - o.at;
+            if (u2 > 0.06) continue;
+            sum += o.amp * std::exp(-u2 / o.decay) * std::sin(kTwoPi * o.hz * u2 + o.phase);
+        }
+        return static_cast<float>(sum);
+    }
+};
+
+// Onibi's cast: the fire catching in the hand. A low whump (a sine falling 75 -> 40 Hz), a roar (noise
+// through a band sweeping 180 -> 900 Hz in 0.25 s and back down to 300 Hz), its low rumble, and a few
+// crackles as it settles.
+inline std::vector<float> OnibiRoar() {
+    std::vector<float> b(static_cast<size_t>(Samples(kOnibiRoarS)));
+    Noise noise;
+    noise.s = 0x0F1BEu;
+    BandPass roar;
+    LowPass rumble;
+    Crackles crackles;
+    crackles.pick.s = 0xC4AC1Eu;
+    double phase = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double hz = 40.0 + 35.0 * std::exp(-t / 0.12);
+        phase += kTwoPi * hz / kRate;
+        const double whumpEnv = std::fmin(1.0, t / 0.01) * std::exp(-t / 0.35);
+        const float whump = static_cast<float>(0.8 * std::sin(phase) * whumpEnv);
+        const double sweep = t < 0.25 ? 180.0 * std::pow(900.0 / 180.0, t / 0.25)
+                                      : 900.0 * std::pow(300.0 / 900.0, std::fmin(1.0, (t - 0.25) / 0.75));
+        const double roarEnv = (t < 0.06 ? t / 0.06 : 1.0) * (t < 0.25 ? 1.0 : std::exp(-(t - 0.25) / 0.35));
+        const float n = noise.Next();
+        const float body = 2.6f * roar.Step(n, static_cast<float>(sweep), 1.4f) * static_cast<float>(roarEnv);
+        const float low = 1.2f * rumble.Step(n, 150.0f) * static_cast<float>(roarEnv);
+        const float pops = t > 0.2 ? 0.12f * crackles.Step(t, 25.0f, static_cast<float>(std::exp(-(t - 0.2) / 0.4)),
+                                                           1800.0f, 4200.0f)
+                                   : 0.0f;
+        b[i] = whump + body + low + pops;
+    }
+    Finish(&b, 0.85f, 0.05f);
+    return b;
+}
+
+// While Onibi burns in the hand: a soft low bed that flutters and crackles (a 2 s loop).
+inline float OnibiCrackleAt(double t, Noise* noise, LowPass* bed, LowPass* deep, Crackles* crackles) {
+    const float n = noise->Next();
+    const double flutter = 0.65 + 0.35 * std::sin(kTwoPi * 1.5 * t) * std::sin(kTwoPi * 0.5 * t + 0.4);
+    const float low = static_cast<float>((1.1 * bed->Step(n, 420.0f) + 1.6 * deep->Step(n, 110.0f)) * flutter);
+    return low + 0.22f * crackles->Step(t, 16.0f, 1.0f, 1700.0f, 4500.0f);
+}
+
+inline std::vector<float> OnibiCrackle() {
+    const size_t len = static_cast<size_t>(Samples(kOnibiCrackleS));
+    const size_t fade = static_cast<size_t>(Samples(0.12f));
+    std::vector<float> b(len), tail(fade);
+    Noise noise;
+    noise.s = 0xF14EBEDu;
+    LowPass bed, deep;
+    Crackles crackles;
+    crackles.pick.s = 0x9A7C4u;
+    for (size_t i = 0; i < len + fade; ++i) {
+        const float v = OnibiCrackleAt(static_cast<double>(i) / kRate, &noise, &bed, &deep, &crackles);
+        if (i < len) b[i] = v;
+        else tail[i - len] = v;
+    }
+    Seam(&b, tail);
+    Normalize(&b, 0.5f);
+    return b;
+}
+
+// Onibi thrown: a whoosh, its band falling 3.2 kHz -> 500 Hz as it leaves, over a little roar.
+inline std::vector<float> OnibiWhoosh() {
+    std::vector<float> b(static_cast<size_t>(Samples(kOnibiWhooshS)));
+    Noise noise;
+    noise.s = 0x3005Bu;
+    BandPass air;
+    LowPass roar;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double sweep = 3200.0 * std::pow(500.0 / 3200.0, std::fmin(1.0, t / 0.5));
+        const double env = t < 0.06 ? (t / 0.06) * (t / 0.06) : (t < 0.12 ? 1.0 : std::exp(-(t - 0.12) / 0.15));
+        const float n = noise.Next();
+        b[i] = static_cast<float>(env) * (2.4f * air.Step(n, static_cast<float>(sweep), 0.9f) + 0.5f * roar.Step(n, 300.0f));
+    }
+    Finish(&b, 0.7f, 0.04f);
+    return b;
+}
+
+// Onibi's end: a crack (bright noise, 30 ms), a boom (a sine falling 95 -> 38 Hz), and the fire's rush
+// (noise through a band falling 1.2 kHz -> 250 Hz) with crackles, dying away.
+inline std::vector<float> OnibiBurst() {
+    std::vector<float> b(static_cast<size_t>(Samples(kOnibiBurstS)));
+    Noise noise;
+    noise.s = 0xB0057u;
+    HighPass bright;
+    BandPass rush;
+    Crackles crackles;
+    crackles.pick.s = 0x51A2Du;
+    double phase = 0.0;
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
         const float n = noise.Next();
-        brown = 0.997f * brown + 0.05f * n;
-        const float deep = low2.Step(low1.Step(brown, 120.0f), 120.0f);
-        double env = Swell(t, 0.0, 0.2, 0.6);
-        for (int k = 0; k < 3; ++k) env += kRollSize[k] * Swell(t, kRollAt[k], 0.15, kRollDie[k]);
-        const float grit = rasp.Step(n, 400.0f) * static_cast<float>(0.25 * Swell(t, 0.0, 0.1, 0.35));
-        b[i] = static_cast<float>(env) * (18.0f * deep) + grit;
+        const double attack = std::fmin(1.0, t / 0.001);
+        const float crack = static_cast<float>(1.3 * attack * std::exp(-t / 0.03)) * bright.Step(n, 1500.0f);
+        const double hz = 38.0 + 57.0 * std::exp(-t / 0.09);
+        phase += kTwoPi * hz / kRate;
+        const float boom = static_cast<float>(1.0 * std::fmin(1.0, t / 0.003) * std::exp(-t / 0.45) * std::sin(phase));
+        const double sweep = 1200.0 * std::pow(250.0 / 1200.0, std::fmin(1.0, t / 1.0));
+        const double rushEnv = std::fmin(1.0, t / 0.02) * std::exp(-t / 0.5);
+        const float fire = 2.2f * rush.Step(n, static_cast<float>(sweep), 1.1f) * static_cast<float>(rushEnv);
+        const float pops = t > 0.08 ? 0.15f * crackles.Step(t, 30.0f, static_cast<float>(std::exp(-(t - 0.08) / 0.45)),
+                                                            1500.0f, 4000.0f)
+                                    : 0.0f;
+        b[i] = crack + boom + fire + pops;
     }
-    Finish(&b, 0.8f, 0.4f);
+    Finish(&b, 0.9f, 0.05f);
     return b;
+}
+
+// Tsukumo's cast: a whisper swelling (a narrow band of noise rising 900 Hz -> 3 kHz), glass partials
+// coming in over it (C6: 1, 2.76 and 5.40 times), and the hum's two tones beginning.
+inline std::vector<float> TsukumoSummon() {
+    std::vector<float> b(static_cast<size_t>(Samples(kTsukumoSummonS)));
+    Noise noise;
+    noise.s = 0x5011Du;
+    BandPass whisper;
+    constexpr double kGlass = 1046.5;
+    const double ratio[3] = {1.0, 2.76, 5.40};
+    const double amp[3] = {1.0, 0.45, 0.2};
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double sweep = 900.0 * std::pow(3000.0 / 900.0, std::fmin(1.0, t / 1.0));
+        const double rise = t < 0.8 ? (t / 0.8) * (t / 0.8) : std::exp(-(t - 0.8) / 0.15);
+        const float air = 2.2f * whisper.Step(noise.Next(), static_cast<float>(sweep), 0.6f) * static_cast<float>(rise);
+        double glass = 0.0;
+        if (t >= 0.45) {
+            const double u = t - 0.45;
+            for (int k = 0; k < 3; ++k) {
+                glass += amp[k] * std::fmin(1.0, u / 0.15) * std::exp(-u / (0.35 / (1.0 + k))) *
+                         std::sin(kTwoPi * kGlass * ratio[k] * u);
+            }
+        }
+        const double hum = (0.5 * std::sin(kTwoPi * 220.0 * t) + 0.5 * std::sin(kTwoPi * 221.0 * t)) * rise;
+        b[i] = air + static_cast<float>(0.25 * glass + 0.3 * hum);
+    }
+    Finish(&b, 0.7f, 0.06f);
+    return b;
+}
+
+// The spirit kunai's whispering hum: 220 and 221 Hz beating once a second, their octave and a fifth
+// above it, and a breath of whisper (a band of noise at 2.4 kHz swelling at 0.5 Hz). Every tone makes
+// whole cycles in kTsukumoHumS; the whisper's seam is crossfaded: a seamless loop.
+inline constexpr double kHumHz[4] = {220.0, 221.0, 440.0, 660.5};
+inline double HumToneAt(double t) {
+    const double tone = 0.5 * std::sin(kTwoPi * kHumHz[0] * t) + 0.5 * std::sin(kTwoPi * kHumHz[1] * t) +
+                        0.15 * std::sin(kTwoPi * kHumHz[2] * t) + 0.06 * std::sin(kTwoPi * kHumHz[3] * t);
+    return tone * (1.0 + 0.1 * std::sin(kTwoPi * 0.25 * t));
+}
+
+inline std::vector<float> TsukumoHum() {
+    const size_t len = static_cast<size_t>(Samples(kTsukumoHumS));
+    const size_t fade = static_cast<size_t>(Samples(0.2f));
+    std::vector<float> air(len), tail(fade);
+    Noise noise;
+    noise.s = 0x40Bu;
+    BandPass whisper;
+    for (size_t i = 0; i < len + fade; ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double swell = 0.55 + 0.45 * std::sin(kTwoPi * 0.5 * t);
+        const float v = 1.6f * whisper.Step(noise.Next(), 2400.0f, 0.5f) * static_cast<float>(swell);
+        if (i < len) air[i] = v;
+        else tail[i - len] = v;
+    }
+    Seam(&air, tail);
+    std::vector<float> b(len);
+    for (size_t i = 0; i < len; ++i) b[i] = static_cast<float>(HumToneAt(static_cast<double>(i) / kRate) * 0.6) + 0.35f * air[i];
+    Normalize(&b, 0.5f);
+    return b;
+}
+
+// A spirit kunai sent: a metallic ping (an FM bell: 1760 Hz, its modulator 1.4 times it, the
+// brightness dying in 80 ms) and a short whisper rising 1 -> 4 kHz.
+inline constexpr double kPingHz = 1760.0;
+inline std::vector<float> TsukumoLaunch() {
+    std::vector<float> b(static_cast<size_t>(Samples(kTsukumoLaunchS)));
+    Noise noise;
+    noise.s = 0x1A0C4u;
+    BandPass whisper;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double index = 3.0 * std::exp(-t / 0.08);
+        const double bell = std::sin(kTwoPi * kPingHz * t + index * std::sin(kTwoPi * 1.4 * kPingHz * t)) *
+                            std::fmin(1.0, t / 0.001) * std::exp(-t / 0.12);
+        const double sweep = 1000.0 * std::pow(4.0, std::fmin(1.0, t / 0.15));
+        const double airEnv = std::fmin(1.0, t / 0.02) * std::exp(-t / 0.06);
+        const float air = 1.8f * whisper.Step(noise.Next(), static_cast<float>(sweep), 0.8f) * static_cast<float>(airEnv);
+        b[i] = static_cast<float>(0.8 * bell) + air;
+    }
+    Finish(&b, 0.6f, 0.03f);
+    return b;
+}
+
+// A spirit kunai's hit: glass struck (2350 Hz and 2.32, 4.25, 6.63 times it, each with a twin a few
+// Hz off, dying fast), a bright click and a short shatter of high noise.
+inline constexpr double kGlassHz = 2350.0;
+inline std::vector<float> TsukumoHit() {
+    std::vector<float> b(static_cast<size_t>(Samples(kTsukumoHitS)));
+    Noise noise;
+    noise.s = 0x6A55u;
+    HighPass click, shatter;
+    const double ratio[4] = {1.0, 2.32, 4.25, 6.63};
+    const double amp[4] = {1.0, 0.6, 0.4, 0.25};
+    const double decay[4] = {0.12, 0.08, 0.05, 0.03};
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double attack = std::fmin(1.0, t / 0.0005);
+        double glass = 0.0;
+        for (int k = 0; k < 4; ++k) {
+            const double hz = kGlassHz * ratio[k];
+            if (hz * 2.0 >= kRate * 0.9) continue;
+            glass += amp[k] * std::exp(-t / decay[k]) *
+                     (std::sin(kTwoPi * hz * t) + 0.4 * std::sin(kTwoPi * (hz + 3.1 + 1.7 * k) * t + 0.9)) / 1.4;
+        }
+        const float n = noise.Next();
+        const float tick = click.Step(n, 4000.0f) * static_cast<float>(std::exp(-t / 0.004));
+        const float shards = shatter.Step(n, 6000.0f) * static_cast<float>(0.3 * std::exp(-t / 0.05));
+        b[i] = static_cast<float>(attack * (0.7 * glass + tick + shards));
+    }
+    Finish(&b, 0.65f, 0.03f);
+    return b;
+}
+
+// Each sound's length (s).
+inline float LengthS(Sound s) {
+    switch (s) {
+        case Sound::Tick1: return SliceS(1);
+        case Sound::Tick2: return SliceS(2);
+        case Sound::Tick3: return SliceS(3);
+        case Sound::Cast: return kCastS;
+        case Sound::Fizzle: return kFizzleS;
+        case Sound::Drone: return kDroneS;
+        case Sound::Clap: return kClapS;
+        case Sound::Bamboo: return kBambooS;
+        case Sound::CastCombat:
+        case Sound::CastElements:
+        case Sound::CastSpirit:
+        case Sound::CastStealth: return kSchoolCastS;
+        case Sound::OnibiRoar: return kOnibiRoarS;
+        case Sound::OnibiCrackle: return kOnibiCrackleS;
+        case Sound::OnibiWhoosh: return kOnibiWhooshS;
+        case Sound::OnibiBurst: return kOnibiBurstS;
+        case Sound::TsukumoSummon: return kTsukumoSummonS;
+        case Sound::TsukumoHum: return kTsukumoHumS;
+        case Sound::TsukumoLaunch: return kTsukumoLaunchS;
+        case Sound::TsukumoHit: return kTsukumoHitS;
+        default: return 0.0f;
+    }
 }
 
 inline std::vector<float> Render(Sound s) {
@@ -372,9 +818,20 @@ inline std::vector<float> Render(Sound s) {
         case Sound::Cast: return Cast();
         case Sound::Fizzle: return Fizzle();
         case Sound::Drone: return Drone();
-        case Sound::Crackle: return Crackle();
-        case Sound::Crack: return Crack();
-        case Sound::Thunder: return Thunder();
+        case Sound::Clap: return Clap();
+        case Sound::Bamboo: return Bamboo();
+        case Sound::CastCombat: return CastCombat();
+        case Sound::CastElements: return CastElements();
+        case Sound::CastSpirit: return CastSpirit();
+        case Sound::CastStealth: return CastStealth();
+        case Sound::OnibiRoar: return OnibiRoar();
+        case Sound::OnibiCrackle: return OnibiCrackle();
+        case Sound::OnibiWhoosh: return OnibiWhoosh();
+        case Sound::OnibiBurst: return OnibiBurst();
+        case Sound::TsukumoSummon: return TsukumoSummon();
+        case Sound::TsukumoHum: return TsukumoHum();
+        case Sound::TsukumoLaunch: return TsukumoLaunch();
+        case Sound::TsukumoHit: return TsukumoHit();
         default: return {};
     }
 }

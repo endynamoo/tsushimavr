@@ -54,6 +54,7 @@
 #include <string>
 
 #include "game/Dismember.h"
+#include "game/SelfBlood.h"
 
 namespace tsv::blood {
 
@@ -175,6 +176,19 @@ struct Config {
     // `body`). Jin keeps `body` on both, as before.
     float levelOthers = -1.0f;
     float limits = -1.0f;
+    // 2026-12-17, bout 369 (the owner: "I can notice the blood pattern seams on jins arm we need to
+    // blend the edges in a bit better"; SelfBlood.h): the player only. `self_most`: the most his
+    // blood may reach (0 to 1; 1: as before, no cap). `self_amount`: a request's amount (-1:
+    // `body`). `seam`: the share of the blood taken off where the hand's mesh meets the
+    // forearm's (0: none), `seam_reach` cm along the arm each way, `seam_at` cm from the wrist.
+    // `self_test`: sets his blood to this once, each time the file changes (above `self_most`
+    // too, to compare; 0 cleans), for tuning.
+    float selfMost = kSelfMost;
+    float selfAmount = -1.0f;
+    float seam = kSeamShare;
+    float seamReach = kSeamReach;
+    float seamAt = kSeamFromWrist;
+    float selfTest = -1.0f;
     bool probe = false;       // logs each scaled request
     bool operator==(const Config& o) const {
         return on == o.on && factor == o.factor && body == o.body && level == o.level &&
@@ -182,7 +196,9 @@ struct Config {
                blade == o.blade && face == o.face && katana == o.katana &&
                katanaSize == o.katanaSize && katanaNear == o.katanaNear &&
                katanaHand == o.katanaHand &&
-               levelOthers == o.levelOthers && limits == o.limits && probe == o.probe;
+               levelOthers == o.levelOthers && limits == o.limits && probe == o.probe &&
+               selfMost == o.selfMost && selfAmount == o.selfAmount && seam == o.seam &&
+               seamReach == o.seamReach && seamAt == o.seamAt && selfTest == o.selfTest;
     }
 };
 
@@ -193,6 +209,9 @@ struct Factors {
     float katanaHand = 1.0f;   // a body's request passed on to the katana (bout 234)
     float levelOthers = 1.0f;  // SET_BLOOD_LEVEL on anyone but Jin
     float limits = 1.0f;       // a request's limits on anyone but Jin
+    float selfMost = 1.0f;     // the player's own (SelfBlood.h): the cap; 1 none
+    float selfAmount = 1.0f;
+    float seam = 0.0f, seamReach = kSeamReach, seamAt = kSeamFromWrist;  // seam 0: none
 };
 
 inline Factors Resolve(const Config& c) {
@@ -214,6 +233,11 @@ inline Factors Resolve(const Config& c) {
     f.katanaHand = pick(c.katanaHand, kKatanaHand);
     f.levelOthers = pick(c.levelOthers, 1.0f);
     f.limits = pick(c.limits, 1.0f);
+    f.selfMost = c.selfMost;
+    f.selfAmount = pick(c.selfAmount, f.body);
+    f.seam = c.seam;
+    f.seamReach = c.seamReach;
+    f.seamAt = c.seamAt;
     return f;
 }
 
@@ -230,7 +254,8 @@ inline bool AtFace(float above, float face) {
 
 // blood.txt: words on any line, each optional: "off"; "blood <x>" (or the number alone: 0.1
 // to 10, default 2.5); "body <x>", "level <x>", "size <x>", "particles <x>", "shader <x>",
-// "blade <x>" (0 to 10 each); "probe". An empty file is the defaults.
+// "blade <x>" (0 to 10 each); "self_most", "self_amount", "seam", "seam_reach", "seam_at" and
+// "self_test" <x> (the player's own: Config); "probe". An empty file is the defaults.
 inline Config Parse(const std::string& text) {
     Config c;
     size_t at = 0;
@@ -270,7 +295,32 @@ inline Config Parse(const std::string& text) {
                       : w == "katana_hand" ? &c.katanaHand
                       : w == "level_others" ? &c.levelOthers
                       : w == "limits"    ? &c.limits
+                      : w == "self_amount" ? &c.selfAmount
                                          : nullptr;
+        // The player's own (SelfBlood.h), each with its range.
+        struct Own {
+            const char* word;
+            float* to;
+            float lo, hi;
+        };
+        const Own owns[] = {{"self_most", &c.selfMost, 0.0f, 1.0f},
+                            {"self_test", &c.selfTest, 0.0f, 1.0f},
+                            {"seam", &c.seam, 0.0f, 1.0f},
+                            {"seam_reach", &c.seamReach, 1.0f, 20.0f},
+                            {"seam_at", &c.seamAt, 0.0f, 24.0f}};
+        const Own* own = nullptr;
+        for (const Own& o : owns) {
+            if (w == o.word) own = &o;
+        }
+        if (own) {
+            const size_t back = at;
+            if (word(&n) && value(n, &v)) {
+                *own->to = limit(v, own->lo, own->hi);
+            } else {
+                at = back;
+            }
+            continue;
+        }
         if (w == "face" || w == "katana_near") {
             const size_t back = at;
             if (word(&n) && value(n, &v)) {
@@ -327,6 +377,28 @@ inline int Describe(const Config& c, char* out, size_t size) {
                          f.katanaNear, f.katana, f.katanaSize, f.katanaHand,
                          f.face,
                          c.probe ? "; the probe ON" : "");
+}
+
+// The player's own words, in a line of their own.
+inline int DescribeOwn(const Config& c, char* out, size_t size) {
+    const Factors f = Resolve(c);
+    if (!c.on) return std::snprintf(out, size, "your own blood: the game's");
+    char seam[200];
+    if (f.seam > 0.0f) {
+        std::snprintf(seam, sizeof(seam),
+                      "the seam on each forearm, %.1f cm from the wrist, faded: %.0f%% off there, "
+                      "none from %.1f cm along the arm on",
+                      f.seamAt, f.seam * 100.0f, f.seamReach);
+    } else {
+        std::snprintf(seam, sizeof(seam), "the seams on the forearms left as they are (seam 0)");
+    }
+    char test[64] = "";
+    if (c.selfTest >= 0.0f) {
+        std::snprintf(test, sizeof(test), "; self_test: set to %.2f now", c.selfTest);
+    }
+    return std::snprintf(out, size, "your own blood: at most %.2f%s, a request's amount x%.2f; %s%s",
+                         f.selfMost, f.selfMost >= 1.0f ? " (no cap)" : "", f.selfAmount, seam,
+                         test);
 }
 
 // --- The math at each hook ------------------------------------------------------------------------

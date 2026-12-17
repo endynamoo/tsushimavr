@@ -86,6 +86,11 @@ int TemplateLoaded(int ammo);
 // The ammo Throw is launching now (its launch passes the mod's launch hook: leave it), or 0.
 uintptr_t Launching();
 
+// A made ammo steered in flight (the onryō's arts: Onibi's fire, Tsukumo's spirit kunai, each
+// along KunaiArc.h's arc): its velocity (cm/s) given through the game's own setter, only when its
+// vtable holds the one the direct throw found. False when not (or it faulted). The game's thread.
+bool SetVelocity(uintptr_t object, const float velocity[3]);
+
 // Jin's count of craft kind `kind` (15 to 17) lowered by one through the game's own adjust, so
 // the HUD's counter follows (false: the adjust not found, or it faulted). The game's thread.
 bool Spend(uintptr_t jin, int kind);

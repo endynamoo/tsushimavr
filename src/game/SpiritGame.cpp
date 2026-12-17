@@ -21,6 +21,7 @@
 #include "game/IntroHorde.h"
 #include "game/JinState.h"
 #include "game/NativeDrop.h"
+#include "game/ShieldSoundGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritFxGame.h"
@@ -161,6 +162,17 @@ void OnAudioSpawn(SafetyHookContext& ctx) {
     if (ctx.r9 != ~0ull && smokeatpoint::Muted(ctx.rdx)) {
         ctx.r9 = ~0ull;
         return;
+    }
+    // The katana's clash on a strike the held shield met (ShieldSoundGame.h). Here, past the three
+    // pushes and the frame (0x48), the caller's stack arguments are the entity (+0x70) and the
+    // place (+0x80).
+    if (ctx.r9 != ~0ull) {
+        uintptr_t entity = 0, place = 0;
+        if (Read(ctx.rsp + 0x70, &entity, sizeof(entity)) && Read(ctx.rsp + 0x80, &place, sizeof(place)) &&
+            shieldsound::DropCue(ctx.r9, ctx.rdx, entity, place)) {
+            ctx.r9 = ~0ull;
+            return;
+        }
     }
     const uint64_t bomb = g_bomb.load(std::memory_order_relaxed);
     if (!bomb) return;

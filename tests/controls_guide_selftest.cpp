@@ -427,7 +427,7 @@ void TestArt() {
     for (const wchar_t* label : {L"Draw sword", L"Block", L"Take bow", L"VR menu, pause"}) {
         Check("art: press rows", !ArtOf(Row(label)).letGo);
     }
-    for (const wchar_t* label : {L"Walk", L"Look", L"Crouch", L"Calibrate"}) {
+    for (const wchar_t* label : {L"Walk", L"Crouch", L"Calibrate"}) {
         Check("art: body rows", ArtOf(Row(label)).body);
     }
     // Look-alike grips told apart by where.

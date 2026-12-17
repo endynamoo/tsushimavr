@@ -21,6 +21,7 @@
 #include "common/Log.h"
 #include "game/GameSoundLogic.h"
 #include "game/MushinGame.h"
+#include "game/ShieldSoundGame.h"
 #include "game/VoicePitchLogic.h"
 #include "game/VoiceSlowLogic.h"
 #include "safetyhook.hpp"
@@ -343,6 +344,39 @@ void TickFocus(uint64_t now) {
     }
 }
 
+// SlowMix: the game's slow-motion state pushed while it is wanted, popped by its handle. The game's
+// thread. mushin_sound.txt `off` keeps it silent too.
+std::atomic<uint64_t> g_mixUntil{0};
+
+void TickMix(uint64_t now) {
+    static bool on = false;
+    static uint32_t handle = 0;
+    const bool want = now < g_mixUntil.load(std::memory_order_relaxed);
+    if (want == on) return;
+    if (want) {
+        bool enabled = true;
+        {
+            std::lock_guard lock(g_focusMutex);
+            enabled = g_settings.enabled;
+        }
+        if (!enabled || !FocusCode() || !AudioReady()) return;
+    } else if (!AudioReady()) {
+        on = false;
+        return;
+    }
+    void* mgr = reinterpret_cast<void*>(Base() + kAudioManager);
+    t_ours = true;
+    if (want) {
+        handle = reinterpret_cast<PushStateFn>(Base() + kPushState)(mgr, kParryStateGroup, kParryState,
+                                                                    kParryStatePriority);
+    } else {
+        reinterpret_cast<PopStateFn>(Base() + kPopState)(mgr, handle);
+    }
+    t_ours = false;
+    on = want;
+    Log("gamesound: the game's slow-motion mix %s (the mod's slow motion)", want ? "pushed" : "popped");
+}
+
 // --- The block list (sound_block.txt) ---------------------------------------------------------
 //
 // The game's events the mod mutes (GameSoundLogic.h ParseBlockList): the PostEvent hooks drop
@@ -409,6 +443,7 @@ bool DropEvent(uint32_t event, const char* how, uint32_t caller) {
         g_quietDropped.fetch_add(1, std::memory_order_relaxed);
         return true;  // the mod's own menu presses make no sound (the owner, bout 197)
     }
+    if (shieldsound::DropPosted(event)) return true;  // the katana's clash on the held shield's contact
     const BlockList* list = g_block.load(std::memory_order_acquire);
     if (!list || !Blocked(*list, event)) return false;
     bool first = false;
@@ -1637,6 +1672,7 @@ void Tick() {
     if (!g_started.load(std::memory_order_relaxed)) return;
     const uint64_t now = GetTickCount64();
     TickFocus(now);
+    TickMix(now);
     TickProbe(now);
     TickVoiceSlow(now);
     TickBlock(now);
@@ -1659,6 +1695,10 @@ void PlayFocusEnd() {
 }
 
 bool FocusSoundActive() { return g_active.load(std::memory_order_relaxed); }
+
+void SlowMix(unsigned ms) {
+    g_mixUntil.store(ms ? GetTickCount64() + ms : 0, std::memory_order_relaxed);
+}
 
 // The feature table's row (docs/FEATURE-BASE.md P2): the hub's calls, unchanged, from the table.
 namespace {
