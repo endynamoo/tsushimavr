@@ -86,6 +86,13 @@ void WantStandoff(float scale);
 // Kage-Kubi's slowdown (KageKubi.h SlowScale), on Mushin's side of the focus slot (the least of
 // the two), Jin at his real speed in it as in Mushin's. Any thread, each image (1: none).
 void WantKage(float scale);
+// The slow motion after a perfect parry or dodge (PerfectSlow.h, BlockHit.cpp), the same way and
+// beside it: the least of them, never multiplied. The camera update, each image it is on, and 1
+// once as it ends; not said for 400 ms (a menu, a load), it is none.
+void WantPerfect(float scale);
+// The least of the game's OWN clock slots under 1 (the skip's and the focus's left out): its slow
+// motion even while the mod's is as deep. 1: none; NAN if the clock is not this build's.
+float GameLeast();
 // The in-game VR menu's pause (InGameMenuGame.cpp, menu_button.txt `pause`): while on, the focus
 // slot holds 0 (the game's time stopped, as its own pause does with slot 9), over the standoff's
 // and Mushin's wants; off, theirs again. If the game's thread is quiet for a second, the 1 is

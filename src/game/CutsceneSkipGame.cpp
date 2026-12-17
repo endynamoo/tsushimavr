@@ -147,10 +147,21 @@ std::atomic<float> g_mushinWant{1.0f};
 // Kage-Kubi's slowdown (clockslot::WantKage): on Mushin's side of the slot (the least of the two),
 // so Jin keeps his real speed in it as in Mushin's focus; never while Mushin runs (its gate).
 std::atomic<float> g_kageWant{1.0f};
+// The perfect's slow motion (clockslot::WantPerfect), while it is said.
+std::atomic<float> g_perfectWant{1.0f};
+std::atomic<uint64_t> g_perfectAt{0};
+constexpr uint64_t kPerfectFreshMs = 400;
+// The skip's and the focus's slots as picked, for GameLeast (any thread).
+std::atomic<int> g_skipSlotSeen{-1};
+std::atomic<int> g_focusSlotSeen{-1};
 float MushinSideWant() {
     const float m = g_mushinWant.load(std::memory_order_relaxed);
     const float k = g_kageWant.load(std::memory_order_relaxed);
-    return k < m ? k : m;
+    const float p = GetTickCount64() - g_perfectAt.load(std::memory_order_relaxed) <= kPerfectFreshMs
+                        ? g_perfectWant.load(std::memory_order_relaxed)
+                        : 1.0f;
+    const float least = k < m ? k : m;
+    return p < least ? p : least;
 }
 std::atomic<bool> g_menuPause{false};  // clockslot::WantMenuPause: the focus slot at 0
 std::atomic<float> g_menuPauseScale{0.0f};  // clockslot::WantMenuPauseScale: or at this near stop
@@ -194,6 +205,7 @@ bool PickSlot() {
 // scales). Under g_slotMutex. `who` names the thread for the log.
 void PutScale(float scale, const char* who) {
     if (!CheckCode() || !PickSlot()) return;
+    g_skipSlotSeen.store(g_slot, std::memory_order_relaxed);
     float* scales = SlotScales();
     const float before = scales[g_slot];
     if (before == scale && g_applied == scale) return;
@@ -213,6 +225,7 @@ void PutStandoff(float scale, const char* who) {
                   &g_standoffSlot, &g_standoffRefused, "focus")) {
         return;
     }
+    g_focusSlotSeen.store(g_standoffSlot, std::memory_order_relaxed);
     float* scales = SlotScales();
     const float before = scales[g_standoffSlot];
     if (before == scale && g_standoffApplied == scale) return;
@@ -687,6 +700,25 @@ void WantKage(float scale) {
             PutStandoff(1.0f, "the pose job, the game's thread was quiet");
         }
     }
+}
+
+void WantPerfect(float scale) {
+    using namespace cutsceneskip;
+    g_perfectWant.store(scale, std::memory_order_relaxed);
+    g_perfectAt.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+float GameLeast() {
+    using namespace cutsceneskip;
+    if (g_available.load(std::memory_order_relaxed) != 1) return NAN;
+    const int skip = g_skipSlotSeen.load(std::memory_order_relaxed);
+    const int focus = g_focusSlotSeen.load(std::memory_order_relaxed);
+    const float* scales = SlotScales();
+    float least = 1.0f;
+    for (int i = 0; i <= 0x1A; ++i) {  // the slots in the game's scale (+0x10)
+        if (i != skip && i != focus && scales[i] < least) least = scales[i];
+    }
+    return least;
 }
 
 void WantMenuPause(bool on) {
