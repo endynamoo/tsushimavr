@@ -1,16 +1,9 @@
 # Current status
 
-> **Now: the pre-beta, v0.3.x the Shura update (2026-12-11), after v0.2.36 (the Onryō update) and v0.2.0 (the Samurai update,
-> 2026-12-09); much of it is untested.** The pre-beta's [release notes](release-notes/pre-beta-draft.md) list its
-> fixes (the spawner crash, perfect parries counted by the game, the "New Ghost Weapon" card) and its experimental
-> additions (decapitation, hit reactions, weapon types, the slicing probe, the Legends spawn-in effect). The
-> README's "Where it stands" and [CHANGELOG.md](../CHANGELOG.md) are the newest summary. From 0.2
-> a **New game plays in VR**: the intro ride in the headset, then the spirit start puts Jin on the
-> shore with his gear ([STORY-STAMP.md](STORY-STAMP.md)). 0.2 renders with alternate eye
-> rendering (AER); native stereo is next ([NATIVE-STEREO.md](NATIVE-STEREO.md)). The mod writes
-> its own defaults into the game folder once (`src/core/ShippedDefaults.h`); the table below
-> says what each switch does. Report what breaks on GitHub issues. (The open alpha was v0.1.263,
-> released 2026-12-05.)
+> **Now: the pre-beta, v0.3.6 (Stairway to Beta, Day 4, 2026-12-17).** What works, the controls, the known issues and
+> the roadmap are kept up to date in the [README](../README.md), each change in [CHANGELOG.md](../CHANGELOG.md) and the
+> [release notes](release-notes/), and every switch file in [MOD-SETTINGS.md](MOD-SETTINGS.md).
+> **Everything below is a record of early December,** kept for its details.
 
 
 Moved from the README on 2026-12-01, when the README became the clips and a timeline.

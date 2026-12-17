@@ -47,7 +47,7 @@ Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks wh
   Guiding Wind, and more enemy weapons ([release notes](docs/release-notes/v0.3.4.md)).
 - **Day 3 (Wednesday), shipped as v0.3.5 Togi:** a QA and polish day ([release notes](docs/release-notes/v0.3.5.md)).
 - **Day 4 (Thursday), shipped as v0.3.6:** a combat day ([what's in it](#the-latest-release-v036)).
-- **Still to come for the beta:** the jutsu skill tree (Tama points and a Skills page: built, being tested), the inventory
+- **Still to come for the beta:** the jutsu skill tree (Tama points and a Skills page: built, waiting for its headset test), the inventory
   redesign, and moving soft shadows with frame generation.
 - **Friday, December 18: the beta.**
 
@@ -154,19 +154,22 @@ may change.
 |---|---|
 | Left stick | Move where you look |
 | Right stick | Turn |
-| Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes). With the tanto in hand and an enemy in front: Kage-Kubi |
+| Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes). With the tanto in hand and an enemy in front who hasn't noticed you: Kage-Kubi |
 | Hold the right stick click, then push the left stick | D-pad, on every controller (PSVR2 Sense too; start the push within 0.8 s) |
 | Left stick click | L3 (run, gallop). With the left grip on the scabbard and the sword in it: Mushin on and off |
 | Both stick clicks (L3 + R3) | Hide or show the frame-rate panel |
 | Left menu button | The mod's VR menu, one word a button: Resume, Game, Map, Quit, and the pages Inventory, War, Equipment, Samurai, Settings, Jutsu and Training. Press again or B to close |
 | Left menu button, Training | Start: the yard where you stand, three dummies ahead (one further off for the bow), a lesson strip for 12 lessons, Sparring (a sparring partner) and Reset (the dummies) on the same page. You can't die there |
 | A quick clap (both grips and triggers, palms together at your chest, let go at once) | Also opens the VR menu |
-| A / B (right), X / Y (left) | A / B, X / Y (A jumps; A again in the air is Onryō's second leap) |
-| Triggers | LT, RT |
+| A (right) | Jump, and climb; again in the air: Onryō's second leap |
+| B (right) | Dodge and roll |
+| Right trigger | Interact: the game's prompts, talk, pick up |
+| X / Y (left) | X / Y in the game's menus; Y also gets you off the horse |
+| Triggers | LT, RT in the game's menus |
 | Hold A for 2 s in a cutscene | Fast-forward it (B stops); off by default, turn it on with `cutscene_skip.txt` or the launcher |
 | Swing your arms | Walk, run and sprint by how fast you swing; past a sprint, faster arms go up to twice the sprint |
 | Crouch for real, or tap the right stick click | Crouch and sneak: enemies notice you more slowly. Not with the katana drawn |
-| Walk or jump into the saddle, or RT near your horse | Mount |
+| Walk or jump into the saddle, grab the lit reins, or RT near your horse | Mount |
 | Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
 | D-pad left, or a thumb on the thumb rest (Thumb rest: No, resting on the stick) with the hand at your mouth | Call the horse |
 | Either grip cupped at your right ear, held | Focused hearing |
@@ -179,22 +182,30 @@ may change.
 |---|---|
 | Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
+| Right grip at your waist, crouched (or with the palm up) | Draw the tanto. 🧪 It works in the saddle too |
+| Left grip on the hilt too | Hold the katana with both hands |
 | Point at a dead enemy's sword, spear, halberd, pike, glaive or bladed staff and grip | 🧪 Pull it into your hand; a pole is steered with both hands along its haft |
 | Let go of a taken weapon behind your right shoulder | 🧪 The back slot: swords, maces, spears, halberds and glaives sling on your back; a shield lies flat across your back (let it go behind either shoulder), where it does not guard. A weapon and a shield each have their own place; slinging another into a full one drops the old one |
 | Grip behind your right shoulder with a free hand | 🧪 Take the slung weapon (or the shield) back, whatever the other hand holds. With both there, the right hand takes the weapon and the left the shield |
 | Swing into an attack | Parry |
 | Hold the blade in the strike's path | Block: the blades meet, your hand is pushed back, and a little damage comes through |
 | Swing a shield into a strike, or into an enemy | 🧪 The shield bash: counters the strike, or bumps the enemy (a hard swing sends them flying) |
-| After a perfect parry (katana) or a perfect dodge, swing | 🧪 Dash-kill: dash to the attacker and kill (elites and bosses take a heavy hit instead) |
+| After a perfect parry or a perfect dodge, swing while the world is slow | ✅ The counter: you're pulled in and the kill plays, with the katana or the tanto (brutes, elites and bosses take a heavy hit instead) |
+| Both hands on the katana, hold the right trigger, and strike | 🧪 The two-handed finisher: at the neck or head it's the beheading, elsewhere one of many finishers. The enemy's guard has to be down; brutes and elites only when the strike itself kills |
+| In the air, hold the right trigger with a blade in hand | ✅ The air dash: you leap at the enemy you look at (up to 12 m) in slow motion, and it strikes by itself. With the katana or the tanto it's an assassination |
+| During a kill's animation, swing again or push the stick | 🧪 Take control back once the blow has landed and played out |
 | Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
 | Punch at an enemy a few metres away | 🧪 The punch dash: you dash in and the punch lands; the next punch soon after chains to another enemy |
 | Hold the trigger with the tanto out, then stab the neck or head | The game's own assassination, from either hand |
 | Draw the katana fast and across, at an enemy in front | Iai Flash |
-| The left grip on the scabbard, the left thumb on the thumb rest (Thumb rest: No, resting on the left stick) | Start a challenge: the enemies within 40 m come at you |
+| The left grip on the scabbard, the left thumb on the thumb rest (Thumb rest: No, resting on the left stick) | Start a challenge: the enemies within 40 m come at you. Until the fight ends, any draw or pull is an Iai Flash |
+| Raise the scabbard or the sword over your head (or rest the left thumb as above), then clap your controllers together within 4 s, triggers not held | 🧪 The war horn: it calls every enemy within 200 m. Once every 30 s |
 | Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut them down (up to five) |
 | Both fists (grip and trigger), thumbs ON the thumb rests (or on the sticks), chambered at your ribs | 🧪 Raiken on; the same stance held 1 s, or taking a weapon, ends it |
 | Both fists (grip and trigger), thumbs OFF the thumb rests (or off the sticks), still at your ribs, nothing in your hands | 🧪 Ibuki: fills your Ki at once |
 | Left grip over the left shoulder, right grip at the lower back on the right | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot. Each right trigger press adds an arrow, up to four |
+| A fast, clean cut through a bamboo strike's stalks | ✅ Completes the strike, with no button prompts: the stalks fall where you cut them |
+| Left trigger pinched on the blade, slid from guard to tip | 🧪 Wipe the blood off |
 | Right grip at the left forearm | Take a kunai; it's thrown the moment you let go. Each right trigger press adds one, up to five (🧪 it was three), thrown as a fan |
 | Right grip on the belt: low on the right hip, just left of it, or further left near the middle | 🧪 The gadget belt: the healing gourd, a smoke bomb, a sticky bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
 
@@ -218,7 +229,7 @@ ammunition back). The game's own Resolve (reviving) is separate and untouched. T
 | 🧪 **Mushin** (無心) | Left grip on the scabbard (sword sheathed), click the left stick: a toggle; click again or sheathe to end | 1 |
 | 🧪 **Raiken** (雷拳) | The fists chambered at your ribs, thumbs on the thumb rests (or on the sticks): a toggle | 1 |
 | 🧪 **Ibuki** (息吹) | The same chamber, thumbs off the thumb rests (or off the sticks), while Ki isn't full | free (fills Ki) |
-| 🧪 **Kage-Kubi** (影首) | The tanto in hand, tap the right stick click | 1 |
+| 🧪 **Kage-Kubi** (影首) | The tanto in hand, an enemy who hasn't noticed you (or who stands in its smoke), tap the right stick click | 1 |
 | **Iai Flash** (居合) | Draw the katana fast at an enemy | free |
 | 🧪 **Chi-Homura** (血焔) | Its hand sign: a toggle | 1 |
 | 🧪 **Jutsu** | Hand signs (below) | 1 to 3 |
@@ -316,7 +327,7 @@ change (where it's off by default, turn it on with its settings file). **🔜** 
   targeted, and blood from the side you're hit from
 - ✅ Menus, maps and loading on a floating screen
 - ✅ Steadier rendering, longer sun shadows, and detailed grass further away; grass and flowers aligned for VR
-- 🔧 Grass that bends away from your body and hands: not working yet
+- ✅ Grass that bends away from your body and hands
 - ✅ A debug panel low on the left with the frame rate; both stick clicks (L3+R3) hide and show it
 - ✅ Ink banners, the mod's and the game's alerts alike; no tutorial pop-ups
 - ✅ A quick dark-red edge pulse when a fight starts, with the game's fight-start blur held off
@@ -329,6 +340,7 @@ change (where it's off by default, turn it on with its settings file). **🔜** 
 - 🧪 **The forearm twist** spread along the forearm's twist joints, so the wrist no longer twists like a
   lollipop (`forearm_twist.txt`)
 - ✅ **The crouch:** a real crouch or the stick-click tap, sized by your calibration, and tall grass no longer stands you up
+- 🧪 **Sneaking** ([how it works](docs/SNEAK.md)): how low you are and how fast you move decide how soon enemies notice
 - ✅ A small push toward your target with every melee swing or punch, never with the bow (`lunge.txt`)
 - 🧪 **Onryō's Leap:** jump about 2.5 times higher, leap once more in mid-air, and take no fall damage (`jump.txt`);
   in Mushin, jumps run on your own clock
@@ -368,24 +380,30 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   the real blade, with one hand or two
 - ✅ Enemies block, sidestep and parry you, and several attack at once
 - ✅ Sparks where the blade meets steel, trees, walls and rock, and a clash in the controllers
-- ✅ Finishers, executions, and the tanto's perfect parry into the game's own impale
+- ✅ **Perfect parries and perfect dodges slow the world,** you at full speed: your next clean cut pulls you in and
+  becomes the kill, with the katana or the tanto (`dodge_counter.txt`)
+- ✅ Finishers and executions, seen from a camera that steps back to show you both. 🧪 They draw from the game's many
+  kill animations and never repeat the last two, and control comes back when the kill is over
+- 🧪 **The two-handed beheading:** both hands on the katana, the right trigger held, one strike at the neck
+- ✅ **The air dash:** hold the right trigger in the air to leap at an enemy and assassinate them from above
+- ✅ **Solid enemies and shields:** a slash bites and stops, a stab goes in and has to be drawn out, and a shield's wood
+  stops the blade (`blade_body.txt`, `shield_stop.txt`). 🧪 Hitting a shield sounds like one
+- ✅ Brutes press the attack instead of rolling away. 🧪 Solid hits stagger enemies and break their guard
 - ✅ Backstabs: a tanto stab at the neck kills from any side, bosses included; hold the trigger to make it the game's
   assassination
 - ✅ **Magnetic blocking** (`physical_blocks.txt`): your blade is drawn to the strike and pushed back by it. A held guard
   blocks with a little damage through; a swing into the attack parries
 - 🧪 A set number of hits to kill: 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for Oni
   brutes (a head hit counts double)
-- 🧪 Perfect parries and perfect dodges slow the world, you at full speed: your first clean cut in it is the counter
-  (`dodge_counter.txt`)
 - 🧪 Enemies rush in to save their friend during your finishers, and a hit can break your kill
 - 🧪 Spears: a swing into the shaft parries, a small flick into it is a perfect parry
 - 🧪 **Dismemberment** (`dismember.txt`): a hard killing cut across the neck takes the head off (brutes, bosses and
   duelists keep theirs)
-  - 🧪 A flying head above a clean stump (not reliable yet: see [Known issues](#known-issues))
+  - ✅ The head flies, closed at the neck, above a clean stump
   - ✅ Arms cut by the game's finishers drop free and are pushed away from the body
   - 🧪 **Mushin dismembers every kill**: the head, or the arm nearest the cut
 - 🧪 Blood and gashes: a wound where each cut lands, and bloodier blades with every hit
-- 🧪 Hit reactions (`hit_react.txt`, off by default): a punch snaps an enemy's head back
+- 🧪 Hit reactions (`hit_react.txt`): an enemy's body gives where you hit it, and brutes give less
 - 🧪 Swatting arrows away with the blade
 - ✅ Animals can be fought with real cuts and stabs (never your own horse)
 
@@ -405,8 +423,8 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   slows to a tenth while you keep your speed, hard swings dash you into the nearest enemy, and each strike chains to
   the enemy you look at. A storm rolls in, and clears when you sheathe. 🧪 A toggle for 1 Ki
   - ✅ **Enemy voices slow down with the world** (`voice_slow.txt`)
-- ✅ **Iai Flash:** draw the katana at an enemy within about 4 m for your own cut, or up to 20 m away for a dash and
-  cut (`iai.txt`); free
+- ✅ **Iai Flash:** draw the katana at an enemy within about 3 m for your own cut, or up to 8 m away for a dash and
+  cut (`iai.txt`: `reach`, `dash_reach`); free
 - ✅ **Chi-Homura**, the blood blaze: cast its hand sign with a sword drawn. Every hit
   heals you by a quarter of its damage, and the blade burns 🧪 black and red
 - 🧪 **Raiken (雷拳)**, the thunder fist ([how it works](docs/RAIKEN.md)): *"Mushin quiets the blade. Raiken lets the
@@ -414,11 +432,12 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   you in
 - 🧪 **Ibuki (息吹)**, the breath of life ([how it works](docs/IBUKI.md)): *"Breathe in the storm; let it fill you."*
   Fills your Ki at once, with a wind pulse that pushes the grass outward
-- 🧪 **Kage-Kubi** (影首): with the tanto in hand, tap the right stick click to blink to the nearest enemy in front,
+- 🧪 **Kage-Kubi** (影首): with the tanto in hand, tap the right stick click to blink to an enemy who hasn't noticed you,
   take their head in slowed time, and vanish in smoke, ready to chain
 - ✅ **The challenge** ([how it works](docs/CHALLENGE.md)): the left grip on the scabbard and the left thumb on the
   thumb rest call the enemies within 40 m. Your first cut kills the nearest; slash again within 2.0 s to dash to the
-  next, up to five in a row
+  next, up to five in a row. 🧪 The war horn calls everyone within 200 m; at a fortified place
+  the challenge can bring an Oni wave, and a win terrifies the ones left
 
 ### Jutsu (hand-sign spells)
 
@@ -455,7 +474,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 
 - ✅ The VR bow: an arrow from the quiver in an archer's pinch, drawn with two fingers and loosed when you let go
 - ✅ **Multi-nock:** up to four arrows held and loosed together. 🧪 Arrows curve into the enemy you aim at
-- ✅ Gadgets on your body: up to five kunai on the left forearm, thrown the moment you let go, three at once if you like (🧪 now up to five).
+- ✅ Gadgets on your body: kunai on the left forearm, thrown the moment you let go, several at once if you like (🧪 up to five).
   They arc into the nearest enemy and stay in the body
 - 🧪 **The gadget belt:** the healing gourd, the smoke bomb and the sticky bomb side by side on the armour's
   surface at your real belt line; drawn at the game's depth and lit by its sun
@@ -464,6 +483,8 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 - ✅ The mod's VR menu in brushed ink, one word a button, with a pointer from your index finger
 - 🧪 Our own tales on the War table: a war phase, raid and fortress quests, with the Guiding Wind to the one you track
 - 🧪 Walk up to a "Collect" reward to take it
+- ✅ **The bamboo strike by hand:** one fast, clean cut, and the stalks come apart where the blade went through
+- 🧪 **Gadgets cost Ki instead of ammunition** ([Ki](#ki-instead-of-cooldowns)), so there's always one to use
 - ✅ **The Inventory page**, with drop; 🧪 **Equipment:** wear, stash and drop the mod's gear (the game's Gear tab sends
   you here)
 - ✅ **The samurai creator** (Samurai): hair, beard, class look, mask and helmet, shown live with an out-of-body camera.
@@ -478,7 +499,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 - ✅ The left stick steers, and the view turns with your head
 - ✅ Walk or jump into the saddle to mount (RT works too); ✅ the horse comes to a thumb at your mouth again
   (on the thumb rest, or on the stick with Thumb rest: No) or D-pad left
-- ✅ The sword drawn from the saddle, and leaping from it onto an enemy
+- ✅ The sword drawn from the saddle, and leaping from it onto an enemy; 🧪 the tanto too
 - ✅ Room scale in the saddle, with no sliding after you get off
 - 🧪 Free reins: grab either rein anywhere, with either hand; push to go, pull to stop, move them to turn, whip them
   to speed up (whichever hand holds the reins steers)
@@ -507,22 +528,24 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   Sense controllers, clearer D-pad text. No PSVR2 in-house, so it stays 🧪 until testers confirm it
 - ✅ No Visual C++ runtime needed; a crash handler, launch progress and safe mode
 - ✅ The NVIDIA driver fix (thanks to phoenx)
-- ✅ Signatures for 82 of the game's 85 offsets, so a game update can be followed, and 351 self-tests in every
+- ✅ Signatures for 82 of the game's 85 offsets, so a game update can be followed, and 365 self-tests in every
   build
 
 ## Known issues
 
 If you hit something that isn't listed here, please [open an issue](https://github.com/endynamoo/tsushimavr/issues/new).
 
-- **Severed heads:** on some enemies the head stays on or disappears instead of flying, and on helmeted elites a second
-  head can appear. A fix is ready for the next update.
-- **The kunai row on your forearm** empties when you take one, and kunai held in the fingers hide their rings in the
-  palm. A fix is ready for the next update.
+- **New in v0.3.6 and not played much yet:** the two-handed beheading can be hard to trigger (hold the right trigger
+  before you swing), and the faster start of the air assassination may show a small jump.
+- **Some kill animations** turn the samurai a long way, so the view can feel off as it comes back.
+- **Severed heads** need more testing on more kinds of enemies.
+- **Jutsu:** Ghost Host may refuse to be equipped, and the Spirit Dog may not appear. The jutsu skill tree
+  (built, waiting for its headset test) reworks both.
+- **Ki** fills back up only to 1 out of a fight.
 - **Frame generation:** the moving soft shadows of enemies and trees can still lag a little. Leave NVIDIA's DLSS frame
   generation off, and turn AMD's Fluid Motion Frames (AFMF) off for the game in Adrenalin.
 - **Taken shields:** the tower shield's hold is still being tuned.
 - **The samurai creator's "Sounds"** are greyed out for now.
-- **Focused hearing** isn't in the VR controls guide yet: cup your right ear and hold the grip.
 - **Anything marked 🧪 is new.** If a feature misbehaves, switch it off ([mod settings](docs/MOD-SETTINGS.md)) and tell us.
 - **A black screen at boot** can last a while (possibly the game compiling its shaders); the seamless boot can hold it
   after calibration. Some pop-in is still being looked at.
@@ -536,18 +559,16 @@ If you hit something that isn't listed here, please [open an issue](https://gith
 - **Stuck on the shore** (no walking, no sword): restart the game.
 - **Finishers** can cause a slight stutter, and **closing the game** could crash it (the AMD crash popup).
 - **The cutscene skip** is off by default (it broke the new start). The view can jump between a cutscene's shots.
-- **The dive strike after a perfect dodge** is refused by the game for now; a counter plays instead.
 - **Animation locks and crashes** can still happen on enemy moves we haven't found yet.
 - **Hands and surfaces:** big rocks can stop your hands in empty air, metal ornaments don't, and hands sink a little
   into flat things. Doors, loot and prayers still use the game's buttons.
-- **The flashback** has no body for you yet.
 
 If you can see your own head or helmet in the headset, something is wrong: please report it.
 
 ## Roadmap
 
 - **Pre-beta: Friday, December 11, 2026** (released: v0.3.0, the Shura update).
-- **Stairway to Beta, Days 1 to 3: December 14 to 16** (released: v0.3.3 Ryōgan, v0.3.4 and v0.3.5 Togi).
+- **Stairway to Beta, Days 1 to 4: December 14 to 17** (released: v0.3.3 Ryōgan, v0.3.4, v0.3.5 Togi and v0.3.6).
 - **Beta: Friday, December 18, 2026.**
 
 The beta is where Genkō turns into its own game. It's gated on these features:
@@ -566,14 +587,11 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 **Coming next:**
 
-- **XeSS and DLSS per eye**, tested on Intel and NVIDIA cards.
-- **The sneaking rebuild:** detection while crouched, moving quietly, assassinations from
-  cover.
+- **XeSS and DLSS per eye:** they're in; they still need testing on Intel and NVIDIA cards.
 - **Equipment and loot v2** in the VR menu, then armour as loot and enemies in their tribes' costumes.
-- **The jutsu skill tree** (being built), then skill trees for Mushin, Raiken and the rest.
-- **The challenge overhaul:** the war horn, the challenge calling the Oni at a fortified place, terror after a win,
-  slow-mo marks.
-- **Full dismemberment and real mesh slicing:** every limb, then clean cuts, bamboo first.
+- **The jutsu skill tree** (built, waiting for its headset test): original arts, Tama points and a Skills page. Then skill trees for Mushin, Raiken and the rest.
+- **More kill animations of our own,** after the beta.
+- **Full dismemberment and real mesh slicing:** every limb, then clean cuts anywhere (bamboo is done).
 - **Hand-to-hand:** claws and gauntlets with retractable blades, the charged punch and the launching kick.
 - **The game's menus in VR**, a **3D lobby** inside the game's world, and a War table zone list.
 - **Our own story:** the first village after the beach is the first camp to free, with the first samurai to join you.
@@ -605,15 +623,15 @@ Newest first, all recorded from the game window. From 2026-12-03 on they show th
 
 ![The onryō gallops into a sunny village with the tanto drawn, leaps off the horse past a thatched roof, runs along the porch and drives the blade into a Mongol; the view steps back behind the samurai as the kill plays out](assets/horse-leap-assassination.gif)
 
-*The finishers, reworked: the view steps back so you see the whole kill, and you have control back the moment it ends. Here: tanto drawn in the saddle, a leap off the horse, and the assassination (2026-12-17, Day 4, bout 370; in the next update).*
+*The finishers, reworked: the view steps back so you see the whole kill, and you have control back the moment it ends. Here: tanto drawn in the saddle, a leap off the horse, and the assassination (2026-12-17, Day 4, bout 370; in v0.3.6).*
 
 ![Under the Genjutsu's black sky a blade comes down at the onryō; fire bursts, and in the smoke the samurai stands behind the enemy and drives the blade into his back](assets/genjutsu-swap-kill.gif)
 
-*Genjutsu's finisher: the blow that should have killed you lands on nobody. You and your killer swap places in fire and smoke, and you're behind him (2026-12-17, Day 4, bout 370; in the next update).*
+*Genjutsu's finisher: the blow that should have killed you lands on nobody. You and your killer swap places in fire and smoke, and you're behind him (2026-12-17, Day 4, bout 370; in v0.3.6).*
 
 ![On a forest path a wounded Mongol lies on the ground; the onryō kneels over him and ends his suffering, then draws the blade back as he lies still](assets/end-suffering.gif)
 
-*End Suffering: a downed enemy is finished with one quiet stroke, in the reworked view (2026-12-17, Day 4, bout 370; in the next update).*
+*End Suffering: a downed enemy is finished with one quiet stroke, in the reworked view (2026-12-17, Day 4, bout 370; in v0.3.6).*
 
 ![In a sunny camp, one hand holds three kunai fanned between the fingers and throws them together; the three blades streak to the Mongols by the hut and two go down, then the hand fans out three more](assets/kunai-volley.gif)
 
