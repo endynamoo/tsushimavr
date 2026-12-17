@@ -1,133 +1,112 @@
-# Grass touch: Jin's body and hands push the grass aside (`grass_touch.txt`)
+# Grass touch: the body, the hands and the blades push the grass aside (`grass_touch.txt`)
 
-> **Status (2026-12-10):** ✅ confirmed in the headset (README: grass that bends away from Jin's body and hands).
-
-Built 2026-12-08 for the owner: "It looks unnatural that there's no displacement where Jin is
-standing ... one big cylinder for the body and legs, and a few cylinders just for the hands and
-arms", then "We probably just need to wire it". **Not tested in the headset yet.** Research:
-`build/housekeeping/captures/GRASS-DISPLACEMENT-2026-12-08.md` (the displacement map) and
-`EFFECT-CATALOGUE-2026-12-08.md` (the particle systems); the placement below.
+> **Status (2026-12-17):** rebuilt on `fix/grass-touch`. **Not seen in the headset yet.** Until
+> 2026-12-17 this feature never moved a blade of grass: every log says `nothing fed`. It now writes
+> the game's grass map directly. The log can prove the map was written (`PROOF`), not that it looks
+> right: do not call it working before a headset test.
 
 Code: `src/game/GrassTouch.h` (the rules, `tests/grass_touch_selftest.cpp`),
-`src/game/GrassTouchGame.cpp` (the game's side), `src/game/EffectCatalogue.h` (the name hash,
-from `feat/effect-catalogue`), and in `src/game/CameraProbe.cpp` the control thread's
-`grass_touch.txt` block, `Install`/`Remove`, and `GameTick` in the steady blend hook.
+`src/game/GrassTouchGame.cpp` (the game's side), and one call in `src/game/RealHit.cpp` that hands
+over the blades (`NoteBlade`).
 
-## How
+## Why it never worked
 
-The game bends grass with particles: emitters of the `Displacement` draw kind are drawn into a
-displacement map that every grass kind (the short grass, the flowers, the pampas and silver
-grass) reads with its `DISPLACEMENT_BEND_SCALE`, and that meshes with the `InteractiveDeformation`
-material flag (bushes, big plants) read too. Trees and rocks do not read it. There is no list of
-colliders to add to, so the mod feeds the map the same way the game does: it starts the game's
-displacement **particle system (psys)** once per point along each of its shapes, as a child of
-Jin, and puts each instance on one of his joints at its point. The game moves them with the
-joints; the mod draws nothing and patches no shader.
+It looked for a particle system (psys) to start on the player's joints, by name. There is none by
+those names:
 
-The first build spawned through `+0x5B4600`; that is the game's **audio** events
-(EFFECT-CATALOGUE-2026-12-08.md), so it could never have bent grass. This one uses the psys path.
+- `grass_displacement`: its hash is in the game's data four times, all in core_common. Each time it
+  is the name of a part **inside** another particle system's data [data; the record looks like an
+  emitter's, which is inferred]. It is never the name of a system of its own, so neither the prefab
+  tables nor the walk over all 744 loaded systems could find it.
+- `PsysGrassDisplacement`: an entry of a code list, not a name in the data.
+- The other two names were guesses. Neither is anywhere in the game's packages.
 
-- **Body:** one cylinder from 10 to 130 cm above the ground, radius 30 cm, upright in Jin's frame
-  (his own matrix, palette entry 0): points along its axis and a ring of four round each.
-- **Forearms and hands:** elbow (505/553) to wrist (513/561), and wrist to 2 cm past the middle
-  finger's last joint (524/572), radius 6 cm, read from the world palette when started.
-- Points are no further apart than radius / strength (default 45 points, at most 64 instances).
+Finding the code addresses said nothing about that, and the log's `found` lines were read as
+success. What the owner saw on 2026-12-08 and 12-10 was most likely the game's own push away from
+the camera (below), which is weak near the body.
 
-### The psys [static and data, build v1053.9.1110.1020]
+**Ibuki's ring** uses the same four names, so it cannot push grass either, whatever its start line
+says. No log shows it doing so. Its wind gust is separate.
 
-- A psys is a resource of kind 0x3C8, found by the hash of its name (`h*101 + c`, lower case)
-  in an object's prefab table `[[[obj+0x28]+0x30]]` (rows `{hash, resource}` at `+0x30`, count
-  `+0x38`), as TRIGGER_PSYS (`+0xCEFC60` → `+0x58DA70`) does. Started with TriggerPsys
-  `+0x747E30(psys, entity)`, stopped with `+0x74DC30(psys, 0, 0)`.
-- Names tried when the file names none, in order: `grass_displacement` (its hash
-  `0x7A8D3E8B2642E9B8` is in `core_common.sprig`, always loaded, four times, in records of one
-  kind: the only displacement name of ~9000 tried that is in the data), `PsysGrassDisplacement`
-  (the exe's own name: index 3 of a list of code-known prefabs at `+0x17BC610`, beside
-  `BloodTrail`, `PointOfInterestGlint`, `Rope`, `Arrow`, `SmokeBomb`, `GhostParticleSystem`;
-  its hash is not in the data, and the code that reads that list was not found), then
-  `fx_grass_displacement`, `grassdisplacement`.
-- Looked for in Jin's prefab table, then his parents' (up to six), then among Jin's own psys
-  children (a resource's own name hash is at `+0x18`). **Which table holds it is only known in
-  the game**: `probe` lists it.
+## How the game bends grass [static, build v1053.9.1110.1020; shaders read from the game's packages]
 
-### Placing an instance (the answer to "can a psys be put per point") [static, high]
-
-Yes. A psys instance (`+0x821F30` makes 0x1F0 bytes, constructor `+0x73D030`, vtable
-`+0x1148088`) is a transform node (`+0x939080`):
-
-| Field | What |
+| What | Where |
 |---|---|
-| `+0x38` | its parent (TriggerPsys sets the entity) |
-| `+0xF0` | the parent's joint it hangs on; -1 the parent's own matrix |
-| `+0xF4` | attached (1 from the constructor) |
-| `+0x100` | scale (1, 1, 1, 1) |
-| `+0x110` | rotation, a quaternion (0, 0, 0, 1) |
-| `+0x120` | place, in that joint's frame (w not read) |
+| One map, 256x256, R16G16_FLOAT, over 100 m of ground: 39 cm a cell | made at `+0xAB9F50`; two of them, one a tick (`+0xAB9F30`, by the frame counter `+0x1A06750`) |
+| Its centre: 40 m ahead of the camera, moved by whole cells | `+0xABA1E0`, kept at `+0x181AF30 + 0xC80` |
+| Each render clears it to 0, then draws the `Displacement` particles into it | the pass at `+0x60EF20`, first in the passes' table `+0x1222BE0` |
+| The grass reads it at each blade's root | the grass's vertex shaders, through the block of constants at `+0x181BBD0` (bound at `+0x79A9E8`) |
+| So do meshes whose material has the flag (bushes, big plants) | `+0xAB2611`, `+0xAB2685` |
 
-The psys's own data fills them when it is made (`+0x93A310`: joint from the data's int16, then
-scale, rotation, place). The world place is worked out on each read, not stored
-(`+0x93FE50`: `[parent+0x278] + (joint+1)*0x40`, the same palette and numbering the mod uses,
-times the local place), so a placed instance follows its joint every frame. After writing them
-the mod calls the instance's vtable `+0x160` (`+0x93FD30`), which tells a started system its
-place changed (as the game's own re-parenting at `+0x93E8CB` does).
+A cell holds a push: x and y in the world's own directions. The shader smooths it over 4 x 4 cells
+(a cubic B-spline), turns the blade toward it, and leans it by the push's length times the blade's
+height in 1.7 m. How much each grass kind listens is in its data: of 44 kinds, 23 in full, 6 stiff
+ones by 0.3 or less, 15 not at all. Trees and rocks never read it.
 
-So each point: TriggerPsys on Jin, then `+0xF0` = the joint (-1 for the body), `+0xF4` = 1,
-`+0x110` = no turn, `+0x120` = the point, notify. Before writing, the instance's vtable must be
-the psys class; the code that reads these fields and the notify are byte-checked at start.
+**The game's own push in first person.** The same shader adds a push away from the camera (scale 1.7,
+exponent 3, out to 5 m; the first floats of `+0x181AF30`). In VR the camera is the head, so this
+already happens, and neither the hidden body nor the mod's camera turns it off. With the head 1.7 m
+up it is about 0.2 at 50 cm and 0.4 at most, at 1.8 m: a few degrees in knee-high grass, and nothing
+for the hands or the blade.
 
-A counted instance (the psys's kind keeps a count, as the native does) is kept, stopped when the
-switch changes, and started again (0.15 s apart at least) once its system ends (`+0x150` = 0),
-so a one-shot keeps feeding. An instance without a count is the game's: started once, placed,
-left alone.
+## What the mod does
+
+1. **Each tick, on the game's thread,** it works out which cells round the player are pushed and how
+   far: the body (upright, 30 cm), each forearm and hand (elbow to wrist to fingertip, 6 cm) and each
+   blade in a hand (hilt to tip, 3 cm). The push points away from the shape, in full to 10 cm past its
+   radius and gone 50 cm past it. Arms and blades push only where they are below `low`.
+2. **Grass has weight:** a cell goes down in about 0.04 s and comes back up in about 0.3 s, so a quick
+   swing leaves a short wake and nothing snaps.
+3. **In each render,** right after the game clears the map and before it draws its own particles, the
+   mod writes those cells on the same command list. Each is a `ClearRenderTargetView` of one texel:
+   no shader, no pipeline, and no state of the game's is changed.
+
+Cells are fixed in the world, so a push does not shimmer as the map moves. Both eyes' renders of a
+tick are given the same cells. The cost is about 15 to 60 one-texel clears a render and one small
+loop a tick; the log's `perf` lines name it `GrassTouchGame: the map's cells`.
+
+**Limits.** A cell is 39 cm, so a hand parts a patch about a forearm wide, never single blades. The
+map has no height: the grass under a low hand parts down to the root. Where the game draws its own
+displacement particles over the same cells, how the two mix depends on that pass's blend, which was
+not read (adding is expected).
 
 ## `grass_touch.txt`
 
-Words, any order, `#` starts a comment. No file: on, with the defaults.
+Words, any order, `#` starts a comment. No file: on, with the defaults. Read live, every half second.
 
 | Word | Default | Range | What |
 |---|---|---|---|
-| `off` | | | nothing started (`on` turns it back on) |
-| `probe` | | | nothing started; the psys of Jin's (and his parents') prefab tables, Jin's psys children, and whether each displacement name is found are logged once; the shapes every 5 s |
-| `body <cm>` / `body off` | 30 | 5 to 60 | the body cylinder's radius |
+| `off` | | | nothing written |
+| `body <cm>` / `body off` | 30 | 5 to 60 | the body's radius |
 | `hands <cm>` / `hands off` | 6 | 2 to 20 | the forearms' and hands' radius |
-| `strength <x>` | 1 | 0.25 to 4 | points closer together (the map adds them up) |
-| `effect <hex\|name>` | the defaults | up to 4 | the displacement psys, by name hash (hex) or name |
+| `blade <cm>` / `blade off` | 3 | 1 to 20 | the blades' radius |
+| `strength <x>` | 1 | 0.25 to 4 | the push's length: more lean |
+| `low <cm>` / `low off` | 110 | 30 to 200 | arms and blades push only below this height above the ground |
+| `test` | | | all the grass within 3 m is laid the same way, far past normal: is the path working at all? |
+| `probe` | | | the shapes every 5 s, the map read back every 10 s |
+| `effect ...` | | | no longer used |
 
-## Logs
+## Logs, in the order they prove something
 
-- At start: `grass touch: the game's particle systems found: displacement psys can be placed on
-  Jin's joints (trigger ... found, ..., place fields +0x93FEDB found, notify +0x93FD30 found)`.
-- `grass touch: displacement psys 7A8D3E8B2642E9B8 (grass_displacement): found in Jin's prefab
-  table` (or `not found ...`, once; looked for again every 2 s).
-- `grass touch: fed: 5 collider(s) as 45 point(s) ...`, one line per collider, then
-  `grass touch: N displacement psys instance(s) of 1 psys [...] on Jin, placed on their joints:
-  K counted (kept ...), A without a count ...; F not started, U not placed (stopped) ...`.
-- `probe`: `probe: psys <hash> (<name>) in Jin's table ...`, `probe: Jin's table (owner ...): R
-  row(s), P psys`, `probe: psys child ... of Jin: resource ..., its hash ..., joint J, at (...)`.
-- `grass touch: N particle system(s) stopped, M without a count left to the game (why)`.
+1. `the code of the game's displacement map found (...); its pass hooked`. The addresses match.
+   **This proves nothing about the grass.**
+2. `the game's displacement map found, first cells written: 256x256 R16G16_FLOAT, ...`. The texture
+   is the right one, and cells were recorded. Also the game's own scale and camera push.
+3. `PROOF 1: the game's displacement map read back from the GPU: WRITTEN: 24 of 24 cell(s) hold the
+   mod's push ...`. Once, a few seconds in (every 10 s with `probe`). `NOT as written` means the
+   write did not reach the map.
+4. `last 10 s: 720 tick(s), 1440 map pass(es) (2.00 a tick), 1440 written with 22.4 cell(s) ...;
+   pushing: body 100%, ...`. Native stereo must say about `2.00 a tick` with `written` equal to the
+   passes: both eyes. Any `NOT written: N (why)` is a fault.
+5. The eyes, in the headset.
 
 ## Headset steps
 
-1. No `grass_touch.txt`. Load a save with Jin in tall grass (a pampas or silver grass field).
-   The log says whether `grass_displacement` (or another default) was found and how many
-   instances were placed. Stand, sweep each hand low through the grass, walk, crouch: the grass
-   round the legs and the hands should part.
-2. If `not found`: `grass_touch.txt` with `probe`; the log lists every psys Jin's tables hold
-   and the psys children under Jin. Walk from a road into the grass with `probe` on: a psys
-   child that appears is a candidate. Put its hash in as `effect <hex>` (up to four) and repeat 1.
-3. Too weak: `strength 2`, then `body 40` / `hands 10`. Wrong (dust, glow, a sound): that hash
-   is not the displacement; drop it.
-4. `off` for the A/B. Watch for a hang or a crash when it starts or stops (the first live
-   TriggerPsys and the first written placement).
-
-## Known limits
-
-- The psys's name and table are not confirmed in the game (above). `PsysGrassDisplacement`'s
-  own resource comes from a code-known list whose reader was not found; if the game keeps that
-  one outside every prefab table, the way in is the code that reads index 3 of that list.
-- The radius sets the points' spacing, not each particle's size (that is the psys's). The
-  instance's scale (`+0x100`) is left at 1: whether it scales a displacement emitter is untried.
-- The arms' points are placed once (when started) in the forearm's and wrist's own frames; they
-  follow those joints, so the fingers' own bend is not followed.
-- The first frame of each instance is at the psys's own place (TriggerPsys starts it before it
-  is placed); the next read is at the point.
+1. Stand in knee-high and then in tall grass, with no file. Walk, then sweep a low hand, then the
+   blade's tip: the grass should lean away and come back up. Raise the hand above 1.2 m: it stops.
+2. Close one eye, then the other: the same grass leans the same way, with no flicker.
+3. If nothing moves: put `test` in `grass_touch.txt`. All the grass within 3 m should lie one way.
+   - It does: the path works and `strength`, `hands` and `body` need tuning.
+   - It does not, and the log has `PROOF ... WRITTEN`: the grass here does not read the map (try
+     another kind of grass; 15 of 44 kinds never do), or the shader's block is not this map.
+   - `PROOF ... NOT as written` or `NOT written`: the write is at fault; the line says where.

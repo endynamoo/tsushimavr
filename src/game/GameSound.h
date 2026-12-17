@@ -59,6 +59,10 @@ void PlayFocusStart();
 void PlayFocusEnd();
 // Whether the focus sound is on now (the game's thread has started it and not ended it).
 bool FocusSoundActive();
+// The game's slow-motion mix alone (its state 0xEA23CE0F = 0x52379F18, no event) for `ms` more from
+// now, for a slow motion of the mod's that is not Mushin's (PerfectSlow.h); 0 ends it. Said each
+// image; it ends by itself when no longer said. Any thread.
+void SlowMix(unsigned ms);
 
 // A game switch the mod forces (the samurai creator's class sounds, SamuraiCreatorGame.cpp):
 // Wwise's SetSwitch export is hooked (once, byte-checked; shared with sound_probe.txt's hook),

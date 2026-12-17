@@ -11,6 +11,8 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
+#include "game/ArrowDeflect.h"
+#include "game/HitsToKill.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DeathProbe.h"
 #include "game/Dismember.h"
@@ -21,6 +23,7 @@
 #include "game/JinBuffsGame.h"
 #include "game/JutsuGame.h"
 #include "game/KiGame.h"
+#include "game/MushinGame.h"
 #include "game/PlaceJinGame.h"
 #include "game/RealHit.h"
 #include "game/SteadyRender.h"
@@ -58,6 +61,9 @@ struct Bound {
     Spot spot;
     int failures = 0;
     bool placed = false;  // the first pin went
+    int timeId = -1;      // the game's time dilation on him (frozen in time), -1 none
+    uint64_t timeAt = 0;
+    bool timeSaid = false;
 };
 std::mutex g_lock;
 Bound g_bound[kMostBound];
@@ -102,6 +108,17 @@ Dying g_dying[kMostBound];
 std::atomic<uint32_t> g_realmScenes{0};
 std::atomic<int> g_realmBodies{0}, g_realmLimbless{0}, g_realmCaps{0}, g_realmSprites{0}, g_realmDims{0};
 std::atomic<bool> g_realmSaid{false};  // the first scene's line, once an opening
+
+// One strike (Kanashibari.h StrikeAmount): the bosses' strikes taken in this realm (g_lock).
+struct BossStrikes {
+    uintptr_t person = 0;
+    int strikes = 0;
+};
+BossStrikes g_bossStrikes[kMostBound];
+std::atomic<uint32_t> g_arrowsSpared{0};
+constexpr uint64_t kLaunchMs = 6000;    // an arrow loosed this recently: its archer is in the fight
+constexpr uintptr_t kHitAttacker = 0x48;  // the damage function's hit (HitLog.cpp)
+constexpr uintptr_t kHitAmount = 0x94;  // below 0 is damage
 
 // The look (the blend's own, the game's thread).
 Ease g_ease;
@@ -183,6 +200,11 @@ void Unfreeze(int i) {
 void Drop(int i) {
     std::lock_guard lock(g_lock);
     Unfreeze(i);
+    // His own time back (a killed one's death plays at his speed).
+    if (g_bound[i].timeId >= 0) {
+        mushin::ReleaseTime(g_bound[i].timeId);
+        g_bound[i].timeId = -1;
+    }
     const int last = g_count - 1;
     if (i != last) {
         g_bound[i] = g_bound[last];
@@ -266,6 +288,11 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     int picked[kLooked] = {};
     int n = 0;
     const float reach = TargetReachCm(g_now);
+    // An archer who shot at the onryo in the last kLaunchMs is in the fight even when the census
+    // does not have him (2026-12-16 12:20: "archers came out of nowhere").
+    float launches[8][3] = {};
+    const int launched = arrows::RecentLaunches(launches, 8, kLaunchMs);
+    int shooters = 0;
     if (!refuse) {
         n = debugtools::AllFoesNear(foes, kLooked, std::fmin(reach * 1.5f, 6000.0f), &count);
         for (int i = 0; i < n; ++i) {
@@ -273,6 +300,11 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
             c.who = foes[i].who;
             c.flatCm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
             c.aware = foes[i].aware;
+            const float at[3] = {me[0] + foes[i].dx, me[1] + foes[i].dy, me[2] + foes[i].dz};
+            if (!c.aware && NearLaunch(at, launches, launched)) {
+                c.aware = true;
+                ++shooters;
+            }
             c.alive = c.who && Alive(c.who, &c.read);
         }
     }
@@ -308,6 +340,7 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     Spot spots[kMostBound];
     PlanRing(me, places, take, g_now.ringCm, spots);
     int parried = 0;
+    bool played[kMostBound] = {};
     {
         std::lock_guard lock(g_lock);
         g_count = 0;
@@ -322,7 +355,8 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     }
     for (int i = 0; i < take; ++i) {
         // The parry pose: his own Blocked reaction, then his pose taken a moment later.
-        if (enemyreaction::OnKicked(who[i], jin, enemyreaction::kBlocked)) ++parried;
+        played[i] = enemyreaction::OnKicked(who[i], jin, enemyreaction::kBlocked);
+        if (played[i]) ++parried;
         if (g_now.freeze) Freeze(i, who[i], now + g_now.poseMs);
     }
     std::memcpy(g_center, me, sizeof(g_center));
@@ -341,26 +375,34 @@ void OpenRealm(uintptr_t jin, bool dead, uint64_t now) {
     {
         std::lock_guard lock(g_lock);
         for (Dying& d : g_dying) d = Dying();
+        for (BossStrikes& b : g_bossStrikes) b = BossStrikes();
     }
+    g_arrowsSpared.store(0, std::memory_order_relaxed);
     xr::CuePulse(1.0f, 400);
     Banner("Shurado: the Shura kekkai opens");
     float have = 0.0f;
     const bool known = ki::Read(jutsu::Base(), &have);
     Log("%s: OPENED: the Shura kekkai at (%.0f, %.0f, %.0f): %d enemy(ies) bound (%s within %.0f m; %d listed: "
-        "%d in the fight, %d unaware; left: %d unaware, %d too far, %d over the cap of %d, %d down, %d not read), "
-        "pulled to a %.1f m ring over %.2f s; %d play the parry pose; %s; %.2f %s, %.1f a kill; the realm's look %s",
+        "%d in the fight, %d unaware, %d of them shot at the onryo (%d arrows in %llu s); left: %d unaware, %d too "
+        "far, %d over the cap of %d, %d down, %d not read), pulled to a %.1f m ring over %.2f s; %d play the parry "
+        "pose; %s; %.2f %s, %.1f a kill; the realm's look %s; one strike kills (a boss two), no guard or dodge%s",
         kName, me[0], me[1], me[2], take, g_now.engaged ? "engaged" : "near", reach / 100.0f, n, count.aware,
-        count.unaware, skips[static_cast<int>(Skip::NotEngaged)], skips[static_cast<int>(Skip::TooFar)],
+        count.unaware, shooters, launched, static_cast<unsigned long long>(kLaunchMs / 1000), skips[static_cast<int>(Skip::NotEngaged)], skips[static_cast<int>(Skip::TooFar)],
         skips[static_cast<int>(Skip::OverCap)], g_now.most, skips[static_cast<int>(Skip::Down)],
         skips[static_cast<int>(Skip::NotRead)], g_now.ringCm / 100.0f, g_now.pullMs / 1000.0, parried,
         g_now.freeze ? "frozen as statues" : "not frozen (freeze no)", known ? have : -1.0f, ki::Unit(),
-        ki::Cost(ki::Ability::Kanashibari, 1.0f), g_now.realm ? "drawn (kana_realm on)" : "not drawn (kana_realm off)");
+        ki::Cost(ki::Ability::Kanashibari, 1.0f), g_now.realm ? "drawn (kana_realm on)" : "not drawn (kana_realm off)",
+        g_now.parry ? "; the frontal parry (parry yes)" : "");
     for (int i = 0; i < take; ++i) {
         int32_t archetype = -1;
         ReadValue(who[i] + animal::kArchetype, &archetype);
-        Log("%s: bound %llX (%s): from (%.0f, %.0f) to (%.0f, %.0f), facing %.0f deg", kName,
+        Log("%s: bound %llX (%s): from (%.0f, %.0f) to (%.0f, %.0f), facing %.0f deg; his attack %s; %s", kName,
             static_cast<unsigned long long>(who[i]), animal::Name(archetype), places[i][0], places[i][1],
-            spots[i].at[0], spots[i].at[1], spots[i].yaw);
+            spots[i].at[0], spots[i].at[1], spots[i].yaw,
+            played[i] ? "cut by the parry pose (the game's Blocked reaction)" : "NOT cut (the Blocked reaction refused)",
+            !g_now.freeze                  ? "not frozen (freeze no)"
+            : mushin::TimeDilationReady() ? "his own time to be held still after the pose"
+                                          : "NOT frozen in time (the game's time dilation not found in this exe)");
     }
     // Who was left, and why (at most 16 lines).
     for (int i = 0, said = 0; i < n && said < 16; ++i) {
@@ -398,6 +440,31 @@ bool StepBound(int i, uintptr_t jin, uint64_t now, Close* why) {
         Drop(i);
         if (k.close) *why = Close::KiOut;
         return true;
+    }
+    // Frozen in time once the parry pose is taken (Kanashibari.h PlanTime).
+    {
+        const bool want = g_now.freeze && g_now.frozenTime < 1.0f && now >= g_openedAt + g_now.poseMs;
+        const bool present = b.timeId >= 0 && mushin::TimeHeld(b.person, b.timeId);
+        const TimePlan plan = PlanTime(want, b.timeId, present, b.timeAt, now);
+        int id = -1;
+        if (plan.hold) id = mushin::HoldTime(b.person, g_now.frozenTime, kTimeHoldS);
+        if (plan.release && b.timeId >= 0) mushin::ReleaseTime(b.timeId);
+        if (plan.release || plan.hold) b.timeId = id;
+        if (plan.hold && id >= 0) {
+            b.timeAt = now;
+            if (!b.timeSaid) {
+                b.timeSaid = true;
+                Log("%s: %llX frozen in time: the game's time dilation %d holds his own time at x%.3f (his "
+                    "animation, moves and attacks), %.2f s after the bind",
+                    kName, static_cast<unsigned long long>(b.person), id, g_now.frozenTime,
+                    (now - g_openedAt) / 1000.0);
+            }
+        } else if (plan.hold && !b.timeSaid) {
+            b.timeSaid = true;
+            Log("%s: %llX could NOT be frozen in time (the game's time dilation refused): he is pinned and "
+                "harmless, his pose held",
+                kName, static_cast<unsigned long long>(b.person));
+        }
     }
     float at[3];
     Slide(b.from, b.spot.at, PullShare(now - g_openedAt, g_now.pullMs), at);
@@ -584,11 +651,11 @@ void SetSettings(bool exists, const std::string& text) {
     } else {
         Log("%s: kanashibari.txt: reach %.0f m, ring %.1f m, pull %.2f s, at most %d, leave %.0f m, pose after %.2f s, "
             "freeze %s, frontal parry %s, sky %s (strength %.2f); kana_targets %s, kana_radius %.0f m; kana_realm %s "
-            "(dark %.2f, red %.2f %.2f %.2f, %d crows, %d leaves, smoke %s)",
+            "(dark %.2f, red %.2f %.2f %.2f, %d crows, %d leaves, smoke %s); the bound's own time x%.3f",
             kName, s.reachCm / 100.0f, s.ringCm / 100.0f, s.pullMs / 1000.0, s.most, s.leaveCm / 100.0f,
             s.poseMs / 1000.0, s.freeze ? "yes" : "no", s.parry ? "yes" : "no", s.sky ? "red" : "none",
             s.skyStrength, s.engaged ? "engaged" : "near", s.radiusCm / 100.0f, s.realm ? "on" : "off", s.realmDark,
-            s.enemyRed[0], s.enemyRed[1], s.enemyRed[2], s.crows, s.leaves, s.smoke ? "on" : "off");
+            s.enemyRed[0], s.enemyRed[1], s.enemyRed[2], s.crows, s.leaves, s.smoke ? "on" : "off", s.frozenTime);
     }
     if (s.badLines > 0) {
         Log("%s: %d line(s) of kanashibari.txt not understood, the first: \"%s\"", kName, s.badLines,
@@ -703,7 +770,7 @@ void OnBlend(uint8_t* set, bool cutscene) {
     }
     if (g_names == 0) g_names = NamesMatch() ? 1 : -1;
     if (g_names < 0 || !steady::LooksLikeSet(set)) return;
-    const int wrote = ApplyLook(set, w);
+    const int wrote = ApplyLook(set, w, s.radiusScale);
     if (!g_writing) {
         g_writing = true;
         Log("%s: sky: the Shura realm's red, %d of %d parameters of the blended set", kName, wrote, kShuraLookCount);
@@ -764,6 +831,73 @@ bool IsBound(uintptr_t person) {
     return false;
 }
 
+void OnDamage(uintptr_t target, uintptr_t hit, bool byEnemy, bool onJin) {
+    if (!g_open.load(std::memory_order_relaxed) || !target || hit < 0x10000) return;
+    uintptr_t attacker = 0;
+    float amount = 0.0f;
+    if (!ReadValue(hit + kHitAttacker, &attacker) || !ReadValue(hit + kHitAmount, &amount)) return;
+    if (!(amount < 0.0f)) return;
+    if (onJin) {
+        // A bound enemy's hit (his arrow too: loosed where he stands or stood) does nothing.
+        bool bound = attacker && IsBound(attacker);
+        const char* how = "his hit";
+        if (!bound) {
+            float launches[4][3] = {};
+            const int n = arrows::RecentLaunches(launches, 4, 1500);
+            std::lock_guard lock(g_lock);
+            for (int i = 0; i < g_count && !bound && n > 0; ++i) {
+                // Anywhere along his slide to the ring (he may shoot while pulled).
+                for (int k = 0; k <= 4 && !bound; ++k) {
+                    float along[3];
+                    Slide(g_bound[i].from, g_bound[i].spot.at, static_cast<float>(k) / 4.0f, along);
+                    bound = NearLaunch(along, launches, n);
+                }
+                if (bound) {
+                    attacker = g_bound[i].person;
+                    how = "his arrow";
+                }
+            }
+        }
+        if (!bound) return;
+        float zero = 0.0f;
+        CopyOut(hit + kHitAmount, &zero, sizeof(zero));
+        const uint32_t k = g_arrowsSpared.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (k <= 6) {
+            Log("%s: %s of %.1f by the bound %llX on the onryo does nothing (the damage function)", kName, how, -amount,
+                static_cast<unsigned long long>(attacker));
+        }
+        return;
+    }
+    if (byEnemy || !IsBound(target)) return;
+    float health = 0.0f;
+    int32_t archetype = -1;
+    if (!ReadValue(target + kHealth, &health) || !(health > 0.0f)) return;
+    ReadValue(target + animal::kArchetype, &archetype);
+    const bool boss = hitskill::KindOf(animal::Flags(archetype), archetype) == hitskill::Kind::Boss;
+    int before = 0;
+    if (boss) {
+        std::lock_guard lock(g_lock);
+        BossStrikes* slot = nullptr;
+        for (BossStrikes& b : g_bossStrikes) {
+            if (b.person == target) {
+                slot = &b;
+                break;
+            }
+            if (!slot && !b.person) slot = &b;
+        }
+        if (slot) {
+            slot->person = target;
+            before = slot->strikes++;
+        }
+    }
+    const float out = StrikeAmount(amount, health, boss, before);
+    if (out == amount) return;
+    CopyOut(hit + kHitAmount, &out, sizeof(out));
+    Log("%s: one strike on the bound %llX (%s%s): %.1f damage made %.1f (health %.1f)%s", kName,
+        static_cast<unsigned long long>(target), animal::Name(archetype), boss ? ", a boss" : "", -amount, -out, health,
+        boss && before + 1 < kBossStrikes ? ": halved, one more kills" : ": a kill");
+}
+
 void NoteAttacker(uintptr_t attacker) {
     if (!attacker) return;
     g_attacker.store(attacker, std::memory_order_relaxed);
@@ -819,6 +953,9 @@ bool RealmScene(uint64_t now, realm::Scene* out) {
     sc.look.crows = s.crows;
     sc.look.leaves = s.leaves;
     sc.look.smoke = s.smoke;
+    sc.look.sky.scale = s.radiusScale;
+    sc.look.sky.skyCm = s.skyCm;
+    sc.look.sky.crowCm = s.crowCm;
     for (float& w : sc.bodyWeight) w = 0.0f;
     const bool names = JinNames(jin);
     int bodies = 0, limbless = 0;
@@ -883,9 +1020,12 @@ bool RealmScene(uint64_t now, realm::Scene* out) {
     g_realmSprites.store(sc.particleCount, std::memory_order_relaxed);
     if (!closeAt && !g_realmSaid.exchange(true, std::memory_order_relaxed)) {
         Log("%s: realm: the world in ink (dark %.2f), %d of %d bound drawn red (%d capsules; %s), %d of the onryo's "
-            "own dimmed; %d crows, %d leaves, smoke %s; in over %u ms, out over %u ms",
+            "own dimmed; %d crows round %.0f m up, %d leaves from %.0f m, smoke %s, the realm x%.1f (crows %.0f to "
+            "%.0f m out, the fog wall's add / %.1f); in over %u ms, out over %u ms",
             kName, s.realmDark, bodies, count, sc.capCount, names ? "joints by Jin's names" : "Jin's names NOT read",
-            dims, s.crows, s.leaves, s.smoke ? "on" : "off", realm::kInMs, realm::kOutMs);
+            dims, s.crows, s.crowCm / 100.0f, s.leaves, s.skyCm / 100.0f, s.smoke ? "on" : "off", s.radiusScale,
+            realm::kCrowNearCm * s.radiusScale / 100.0f, realm::kCrowFarCm * s.radiusScale / 100.0f, s.radiusScale,
+            realm::kInMs, realm::kOutMs);
     }
     return true;
 }

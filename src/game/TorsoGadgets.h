@@ -277,6 +277,18 @@ struct Body {
     // "lay flat, anchored completely to the arms"); without it his up is the top.
     bool wristUpKnown = false;
     float wristUp[3] = {0.0f, 0.0f, 1.0f};
+    // The forearm's own top where things are worn on it, from the posed skeleton (ForearmTwist.h
+    // WornBack: the skinned forearm joints' back, 9 cm up from the wrist): the skin and the sleeve
+    // roll with it, by only their share of the hand's roll. When known it is the wrist anchor's up
+    // instead of the back of the hand, so a thing on the forearm stays at one spot of the skin
+    // however the wrist turns (fix/forearm-kunai-twist, the owner 2026-12-16: "it rotates around
+    // my wrist BEFORE I pick it up - I have to guess where it's going to go").
+    bool forearmTopKnown = false;
+    float forearmTop[3] = {0.0f, 0.0f, 1.0f};
+    // The view (his model space), when known: what is worn on the forearm stays on the side of it
+    // that faces the eye (FaceTheEye). Only the gadgets' own body sets it (MeasureGadgets).
+    bool eyeKnown = false;
+    float eye[3] = {};
     // cm the belt's gadgets (OnBelt) sit above their kPlaces height over joint 3: the belt line
     // raised from his hip joint to the waist (BeltLift). Only those three: the hip quiver and the
     // rest keep their spots.
@@ -320,6 +332,17 @@ inline constexpr float kSureCm = 6.0f;
 inline constexpr float kKunaiRoundCos = 0.8660254f;
 inline constexpr float kKunaiRoundSin = 0.5f;
 
+// The kunai stays within this much of the eye's side of the forearm, round its line (FaceTheEye).
+// The owner, 2026-12-16 (bout 363): "Always stays behind the forearm." Riding the skin, the kunai
+// goes where the skin goes, and with the left hand turned palm up (the log's twist -98 as the right
+// hand hovered it; the frames: the fan of kunai sticking out from under both edges of the arm) the
+// skin's top faces down and away: it lay under the arm, and the game's depth rightly hid it there.
+// So it rides the skin within 45 deg of the eye's side and, past that, slides along the skin to
+// stay at its edge: always on the forearm, always in view. The whole fan (its kunai spread 5 cm
+// either way) then lies on the half of the arm that the eye sees, clear of its curve.
+inline constexpr float kFaceEyeMostCos = 0.70710678f;  // 45 deg
+inline constexpr float kFaceEyeMostSin = 0.70710678f;
+
 // An elbow this near the wrist, or this far, is not his forearm (its 24 cm, NativeArms.h).
 inline constexpr float kForearmLeast = 12.0f;
 inline constexpr float kForearmMost = 40.0f;
@@ -333,6 +356,56 @@ struct Frame {
     float left[3] = {0.0f, 1.0f, 0.0f};
     float up[3] = {0.0f, 0.0f, 1.0f};
 };
+
+// Turns a wrist anchor's frame round its forward (the forearm's line) as little as it can so that
+// the kunai's way out from the line (kKunaiRound: its up and left) lies within kFaceEyeMost of the
+// way to `eye`. Within it nothing turns, so the kunai rides the skin; the frame stays square.
+// Returns the turn (radians, + right-handed about forward; 0 when none).
+inline float FaceTheEye(const float eye[3], Frame* frame) {
+    float e[3];
+    for (int i = 0; i < 3; ++i) {
+        e[i] = eye[i] - frame->at[i];
+    }
+    const float* f = frame->forward;
+    const float along = e[0] * f[0] + e[1] * f[1] + e[2] * f[2];
+    for (int i = 0; i < 3; ++i) {
+        e[i] -= f[i] * along;
+    }
+    const float el = Length(e);
+    if (!(el > 1.0e-3f) || !std::isfinite(el)) {
+        return 0.0f;
+    }
+    float d[3];
+    for (int i = 0; i < 3; ++i) {
+        e[i] /= el;
+        d[i] = kKunaiRoundCos * frame->up[i] + kKunaiRoundSin * frame->left[i];
+    }
+    // The kunai's angle from the eye's side, + right-handed about forward.
+    float c[3];
+    c[0] = e[1] * d[2] - e[2] * d[1];
+    c[1] = e[2] * d[0] - e[0] * d[2];
+    c[2] = e[0] * d[1] - e[1] * d[0];
+    const float angle = std::atan2(c[0] * f[0] + c[1] * f[1] + c[2] * f[2],
+                                   e[0] * d[0] + e[1] * d[1] + e[2] * d[2]);
+    const float most = std::atan2(kFaceEyeMostSin, kFaceEyeMostCos);
+    if (!(std::fabs(angle) > most)) {
+        return 0.0f;
+    }
+    const float turn = (angle > 0.0f ? most : -most) - angle;
+    const float cs = std::cos(turn), sn = std::sin(turn);
+    // Rodrigues about the unit forward; up and left are across it.
+    float* const axes[2] = {frame->up, frame->left};
+    for (float* v : axes) {
+        float x[3];
+        x[0] = f[1] * v[2] - f[2] * v[1];
+        x[1] = f[2] * v[0] - f[0] * v[2];
+        x[2] = f[0] * v[1] - f[1] * v[0];
+        for (int i = 0; i < 3; ++i) {
+            v[i] = v[i] * cs + x[i] * sn;
+        }
+    }
+    return turn;
+}
 
 inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
     switch (anchor) {
@@ -373,8 +446,9 @@ inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
             if (!body.wristKnown) {
                 return false;
             }
-            // Along the forearm, elbow to wrist (along the fingers without the elbow); its up
-            // the back of the hand (as near his up as can be without it).
+            // Along the forearm, elbow to wrist (along the fingers without the elbow); its up the
+            // forearm's own top as posed (forearmTop), else the back of the hand, else as near his
+            // up as can be.
             float f[3] = {body.wristForward[0], body.wristForward[1], body.wristForward[2]};
             if (body.elbowKnown) {
                 const float arm[3] = {body.wrist[0] - body.elbow[0], body.wrist[1] - body.elbow[1],
@@ -391,7 +465,11 @@ inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
                 return false;
             }
             float u[3] = {0.0f, 0.0f, 1.0f};
-            if (body.wristUpKnown) {
+            if (body.forearmTopKnown) {
+                for (int i = 0; i < 3; ++i) {
+                    u[i] = body.forearmTop[i];
+                }
+            } else if (body.wristUpKnown) {
                 for (int i = 0; i < 3; ++i) {
                     u[i] = body.wristUp[i];
                 }
@@ -420,6 +498,9 @@ inline bool AnchorFrame(const Body& body, Anchor anchor, Frame* out) {
             out->left[0] = u[1] * f[2] - u[2] * f[1];
             out->left[1] = u[2] * f[0] - u[0] * f[2];
             out->left[2] = u[0] * f[1] - u[1] * f[0];
+            if (body.eyeKnown) {
+                FaceTheEye(body.eye, out);
+            }
             return true;
         }
     }

@@ -19,10 +19,25 @@ void Configure(bool on, float volume);
 // A sign of the chain made: `sign` its place in the chain (1, 2, 3 ...), `hand` 0 the left, 1 the
 // right, 2 both.
 void Sign(int sign, int hand);
-// A jutsu cast (`hand` as Sign's).
+// A jutsu cast (`hand` as Sign's): the generic release (Sound::Cast).
 void Cast(int hand);
+// Any of the sounds (an art's cast sound, JutsuArts.h SoundFor; or an art's own), panned toward
+// `hand` (as Sign's). `what`: a few words to log the play with (nullptr: not logged; the 10 s
+// summary counts it).
+void Play(jutsusynth::Sound sound, int hand, const char* what = nullptr);
 // A chain broken or wrong.
 void Fizzle();
+// The seal's clap: the palms meet as the seal stance forms.
+void Clap();
+// A bamboo stalk cut through at a stand (game/Walkup.h), in the right hand.
+void Bamboo();
+
+// A held shield's own sounds (ShieldSynth.h), for shield_sounds.txt (ShieldSoundGame.cpp): its own
+// voices, whatever the hand signs' switch says. EnableShield starts the engine if it is not.
+void EnableShield(bool on);
+// The game's thread only. The thud, or the `deep` one of a bash, its `take` one of three, from the
+// hand `side` (0 the left, 1 the right). False when the engine is not ready or the game is paused.
+bool Shield(bool deep, uint32_t take, int side, float volume);
 
 // An art's own sound (JutsuSynth.h's GofuCast ...), `pan` -1 the left .. +1 the right, `gain` 0..1 of
 // the volume. The XR thread (a cast).

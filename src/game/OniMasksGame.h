@@ -28,4 +28,9 @@ int Carries(uintptr_t person);
 // Whether the person wears a mask the mod put on (and still has it). The game's thread only.
 bool Wearing(uintptr_t person);
 
+// His head was cut off (dismember, any path: the game's head row or the mod's own head): his mask
+// is no longer kept (Tick would put it back on the stump after the cut hid it). True when he was
+// masked. The game's thread only.
+bool Release(uintptr_t person);
+
 }  // namespace tsv::onimasks

@@ -56,6 +56,14 @@
 //   probe                            log both hands' angles while in the stance (P1)
 //   menutap <s>                      the clap let go within <s> s (0.2..3) with no sign made
 //                                    opens the VR menu (the clap's old meaning; off without it)
+//   settle <s>                       the clasp between a school's sign and its art's (0..1, 0.1;
+//                                    0: none): after a sign that only starts spells, the next
+//                                    angle sign counts once both hands have been back near
+//                                    upright (within `tolerance` of 0) this long. The rhythm is
+//                                    "school, clasp, art" (docs/JUTSU-TREE.md 2.1): in a school
+//                                    whose arts use all four one-hand signs, a hand that arrives
+//                                    first on its way to the art would make another art's sign.
+//                                    The tips (out, in) are not held back.
 //   poses on|off                     Jin's hands clasp in the stance and take each sign's
 //                                    shape, the palms snapped to the steps (SignPose.h);
 //                                    on when not named
@@ -120,23 +128,45 @@ inline constexpr float kClapGraceS = 0.15f;
 inline constexpr float kPairEachDeg = 30.0f;
 inline constexpr float kPairTotalDeg = 95.0f;
 inline constexpr float kPairPurity = 80.0f;
+// The same-way pair (2026-12-16, docs/JUTSU-TREE.md 2.1: a left hand that reached -90 first opened
+// the guide on the way to both back): when both hands tip the same way, each at least
+// kSameEachDeg (their whole tips, swing under kPairPurity), and a spell goes on with the pair
+// (L-90R-90, L+90R+90), no one-hand sign is taken for kSameHoldS while it forms. And a one-hand
+// sign taken anyway (the other hand slower still) is replaced by the pair when the other hand
+// joins it the same way within kSameHoldS of its accept, with no neutral between.
+inline constexpr float kSameEachDeg = 30.0f;
+inline constexpr float kSameHoldS = 0.25f;
+inline constexpr float kSettleS = 0.1f;   // `settle`'s default (0: off)
+inline constexpr float kMostSettleS = 1.0f;
 
 // The built-in table, when hand_signs.txt names no spell.
 inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
 
-// The beta's table (2026-12-09, docs/JUTSU.md 2.3), shipped as hand_signs.txt
-// (core/ShippedDefaults.h has the same text): x-axis signs only (the simple recognizer, so a
-// sloppy tip still counts), steps of 90 with the widest tolerance, a 0.2 s hold, the quick clap
-// opens the VR menu, and the spells: Ghost Host the right hand tipped forward, Chi-Homura
-// the left forward, Kemuri the right back, the guide the left back, Hachiman's Fury both
-// hands back, then both forward (two signs), and the Spirit Dog the left back with the right
-// forward, and Genjutsu (Genjutsu.h, 2026-12-11) both hands forward at once (not Hachiman's first
-// sign, so it casts by itself; after both back it is Hachiman's second). And (2026-12-14) the
-// secret jutsu Shuradō: Kanashibari (Kanashibari.h): the left forward with the right back, both
-// hands tipped out, then both tipped in (2026-12-15, the owner: "too hard"; the left back with the
-// right forward, a 180-degree double flip, was dropped). No spell starts with L+90R-90, so the
-// first sign casts nothing and waits for the tips.
+// The beta's table (2026-12-09, docs/JUTSU.md 2.3; the onryō's arts 2026-12-16,
+// docs/JUTSU-TREE.md 2.1), shipped as hand_signs.txt (core/ShippedDefaults.h has the same text):
+// x-axis signs only (the simple recognizer, so a sloppy tip still counts), steps of 90 with the
+// widest tolerance, a 0.15 s hold, the quick clap opens the VR menu, the clasp between the school
+// and the art (`settle`). The spells: the mod's own kept as they were (Ghost Host the right hand
+// forward, the guide the left back, Genjutsu both forward, the secret Shuradō: Kanashibari the
+// left forward with the right back, then both tipped out, then in); then the school's sign
+// (Elements the left forward, Spirit the right back, Combat both back, Stealth the left back with
+// the right forward), a rest at the clasp, and the art's sign, which means the same in every
+// school (the right forward strikes or sends out, the left forward raises, the left back draws in
+// or leaves behind, the right back veils; both forward is the thrust; the school's sign again,
+// Shijima). Jutsu.h's kSpellTable gives each art the same chain (tests/jutsu_selftest.cpp).
 inline constexpr const char* kBetaTable =
+    "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nsettle 0.1\n"
+    "spell ghost_host R+90\nspell guide L-90\nspell genjutsu L+90R+90\n"
+    "spell kanashibari L+90R-90 out in\n"
+    "spell onibi L+90 R+90\nspell ikazuchi L+90 L+90\n"
+    "spell tsukumo R-90 R+90\nspell hitodama R-90 L-90\nspell gofu R-90 L+90\n"
+    "spell urami L-90R-90 L+90R+90\n"
+    "spell sumigakure L-90R+90 R-90\nspell kagefumi L-90R+90 R+90\nspell reigan L-90R+90 L+90\n"
+    "spell nukegara L-90R+90 L-90\nspell shijima L-90R+90 L-90R+90\n";
+// The table of 2026-12-15 afternoon to 2026-12-16 (the Legends copies Chi-Homura, Kemuri,
+// Hachiman's Fury and the Spirit Dog, before the onryō's arts took their places): read as
+// kBetaTable too.
+inline constexpr const char* kBetaLegends =
     "probe\nstep 90\ntolerance 29\nhold 0.15\ntimeout 2.7\npurity 47\nmenutap 1\nspell ghost_host R+90\n"
     "spell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"
     "spell hachiman L-90R-90 L+90R+90\nspell spirit_dog L-90R+90\nspell genjutsu L+90R+90\n"
@@ -220,18 +250,19 @@ inline std::string SpellLines(const std::string& lines, bool spells) {
 // A beta table with its spells as shipped but its settings tuned by the player (hold, menutap,
 // tolerance, probe...; the owner's of 2026-12-11 had menutap 0.2, so it never got the secret
 // jutsu of 2026-12-14) keeps those settings and gets today's spells (2026-12-15).
+// The Legends copies' table (kBetaLegends, 2026-12-16) too: its settings kept, today's spells.
 inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     const std::string lines = Lines(text);
     const bool old = lines == Lines(kShippedBefore) || lines == Lines(kBetaFour) ||
                      lines == Lines(kBetaFive) || lines == Lines(kBetaSix) ||
                      lines == Lines(kBetaSeven) || lines == Lines(kBetaEight) ||
-                     lines == Lines(kBetaNine);
+                     lines == Lines(kBetaNine) || lines == Lines(kBetaLegends);
     if (migrated) *migrated = old;
     if (old) return std::string(kBetaTable);
     const std::string spells = SpellLines(lines, true);
     const std::string now = SpellLines(Lines(kBetaTable), true);
     if (spells.empty() || spells == now) return text;
-    for (const char* before : {kBetaFour, kBetaFive, kBetaSix, kBetaSeven, kBetaNine}) {
+    for (const char* before : {kBetaFour, kBetaFive, kBetaSix, kBetaSeven, kBetaNine, kBetaLegends}) {
         if (spells != SpellLines(Lines(before), true)) continue;
         if (migrated) *migrated = true;
         return SpellLines(lines, false) + now;
@@ -390,6 +421,7 @@ struct Config {
     bool autocast = true;
     bool probe = false;
     float menuTap = 0.0f;     // s: a clap let go this soon with no sign opens the menu (0 off)
+    float settle = kSettleS;  // s at the clasp between a school's sign and its art's (0: none)
     float step = kStep;       // degrees between bins (15, 30, 45, 90)
     bool axes = false;        // some spell names y or z: the rotation-vector recognizer
     bool poses = true;        // Jin's hands take the signs' shapes (SignPose.h); `poses` word
@@ -483,6 +515,7 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
     if (key == "purity") return Number(w[1], 5.0f, 90.0f, &config->purity);
     if (key == "idle") return Number(w[1], 1.0f, 60.0f, &config->idle);
     if (key == "menutap") return Number(w[1], 0.2f, 3.0f, &config->menuTap);
+    if (key == "settle") return Number(w[1], 0.0f, kMostSettleS, &config->settle);
     if (key == "jutsu_volume") return Number(w[1], 0.0f, 1.0f, &config->volume);
     if (key == "jutsu_sounds") {
         if (w[1] != "on" && w[1] != "off") return false;
@@ -929,6 +962,14 @@ struct Output {
     bool pair = false;
     // A grip or the triggers let go now, in the grace (kLetGoGraceS): nothing ends yet.
     bool graceGrip = false;
+    // The clasp (`settle`): an angle sign held back now, waiting for the clasp (said once a
+    // step), and the clasp held now (the art's sign may come).
+    bool settleWait = false;
+    bool settled = false;
+    // The same-way pair forms (kSameHoldS): a one-hand sign held back now.
+    bool sameWait = false;
+    // The sign accepted now replaced a one-hand sign that the other hand joined (kSameHoldS).
+    bool joined = false;
 };
 
 // The hands' shape as the clap's, but without the buttons: together, side by side, at the
@@ -953,6 +994,8 @@ public:
     const std::vector<Sign>& chain() const { return chain_; }
     // Each hand's turn when the stance began (SignPose.h holds the palms to it).
     const float* base(int side) const { return base_[side > 0 ? 1 : 0]; }
+    // The clasp is wanted before the next angle sign (`settle`).
+    bool waitingForClasp() const { return needSettle_; }
 
     Output Update(const Input& in) {
         Output out;
@@ -1047,6 +1090,10 @@ private:
         gripGone_ = 0.0f;
         triggersGone_ = 0.0f;
         clapLost_ = 0.0f;
+        needSettle_ = false;
+        settledFor_ = 0.0f;
+        settleSaid_ = false;
+        sameFor_ = 0.0f;
         vrmenu::Level(in.hands.headQ, forward_, right_);  // the tips' frame (WorldTip)
         out->entered = true;
     }
@@ -1208,12 +1255,62 @@ private:
             }
         }
 
+        // The same-way pair (kSameEachDeg, kSameHoldS): both hands on their way the same way to a
+        // pair a spell goes on with: a one-hand sign is not taken meanwhile, for a while.
+        if (!config_.axes && tracked && want == 0 && !pairNow) {
+            const float a = hand_[0].whole, b = hand_[1].whole;
+            bool forming = std::isfinite(a) && std::isfinite(b) && a != 0.0f && b != 0.0f && (a > 0.0f) == (b > 0.0f) &&
+                           std::fabs(a) >= kSameEachDeg && std::fabs(b) >= kSameEachDeg &&
+                           hand_[0].swing <= kPairPurity && hand_[1].swing <= kPairPurity;
+            if (forming) {
+                const int k = static_cast<int>(90.0f / config_.step + 0.5f);
+                Sign pair;
+                pair.l = pair.r = a > 0.0f ? k : -k;
+                std::vector<Sign> next = chain_;
+                next.push_back(pair);
+                forming = AnyStarts(config_, next);
+            }
+            sameFor_ = forming ? sameFor_ + dt : 0.0f;
+            const bool oneHand = (now.l != 0) != (now.r != 0);
+            if (forming && oneHand && sameFor_ < kSameHoldS && clear && !WouldReplace(now)) {
+                clear = false;
+                out->sameWait = true;
+            }
+        } else {
+            sameFor_ = 0.0f;
+        }
+
+        // The clasp (`settle`): after a sign that only starts spells, no angle sign until both
+        // hands have rested near upright `settle` s (a sign that replaces the last, a hand going
+        // on or the other hand joining it, is not held back).
+        if (needSettle_) {
+            bool upright = tracked;
+            for (int side = 0; side < 2 && upright; ++side) {
+                const HandState& h = hand_[side];
+                upright = std::fabs(h.angle) <= config_.tolerance && h.swing <= config_.purity;
+                if (config_.axes) {
+                    upright = upright && std::fabs(h.angleY) <= config_.tolerance &&
+                              std::fabs(h.angleZ) <= config_.tolerance;
+                }
+            }
+            settledFor_ = upright ? settledFor_ + dt : 0.0f;
+            if (settledFor_ >= config_.settle) {
+                needSettle_ = false;
+                out->settled = true;
+            } else if (clear && !now.Neutral() && !WouldReplace(now)) {
+                clear = false;
+                if (!settleSaid_) out->settleWait = true;
+                settleSaid_ = true;
+            }
+        }
+
         // The chain's timeout.
         if (!chain_.empty()) {
             sinceAccept_ += dt;
             if (sinceAccept_ >= config_.timeout) {
                 out->fizzled = Fizzle::Timeout;
                 chain_.clear();
+                needSettle_ = false;
             }
         }
 
@@ -1253,6 +1350,7 @@ private:
             }
             out->fizzled = Fizzle::NoMatch;
             chain_.clear();
+            needSettle_ = false;
         }
         if (triggers) triggersWere_ = true;
         else if (released && triggersGone_ >= kLetGoGraceS) triggersWere_ = false;
@@ -1270,8 +1368,20 @@ private:
             return a != 0 && b != 0 && (a > 0) == (b > 0) && std::abs(b) > std::abs(a) &&
                    std::abs(b) <= half;
         };
-        // Exactly one of the six angles changed, and it went on the same way.
         const Sign& last = lastAccepted_;
+        // The other hand joined (kSameHoldS): the last sign was one hand's, this one is both
+        // hands the same way with that hand where it was, soon after: the hand that arrived first
+        // was on its way to the pair (when the chain so made starts a spell).
+        if (!last.OffAxis() && !sign.OffAxis() && sinceAccept_ <= kSameHoldS) {
+            const bool leftFirst = last.l != 0 && last.r == 0 && sign.l == last.l && sign.r == last.l;
+            const bool rightFirst = last.r != 0 && last.l == 0 && sign.r == last.r && sign.l == last.r;
+            if (leftFirst || rightFirst) {
+                std::vector<Sign> next = chain_;
+                next.back() = sign;
+                return AnyStarts(config_, next);
+            }
+        }
+        // Exactly one of the six angles changed, and it went on the same way.
         const int was[6] = {last.l, last.r, last.ly, last.lz, last.ry, last.rz};
         const int is[6] = {sign.l, sign.r, sign.ly, sign.lz, sign.ry, sign.rz};
         int changed = -1, count = 0;
@@ -1293,7 +1403,10 @@ private:
         signMade_ = true;
         armed_ = false;
         sinceSign_ = 0.0f;
-        if (!WouldReplace(sign) && PassedOver(config_, chain_, sign)) {
+        // Passed on the way: one hand went on the same way from the last sign (or the other hand
+        // joined it), no neutral between; the last sign is replaced. Before the times restart.
+        const bool replace = WouldReplace(sign);
+        if (!replace && PassedOver(config_, chain_, sign)) {
             // Locked on a longer spell (PassedOver): this sign is not added, and the chain's
             // timeout goes on from its last real sign.
             out->passedOver = true;
@@ -1306,13 +1419,12 @@ private:
         const bool movedL = sign.l != from.l || sign.ly != from.ly || sign.lz != from.lz;
         const bool movedR = sign.r != from.r || sign.ry != from.ry || sign.rz != from.rz;
         out->acceptHand = sign.Tip() || (movedL && movedR) ? 2 : movedL ? 0 : 1;
-        // Passed on the way: one hand went on the same way from the last sign, no neutral
-        // between; the last sign is replaced.
-        const bool replace = WouldReplace(sign);
         lastAccepted_ = sign;
         // After a tip the hands' angles start afresh: the next angle sign is armed.
         neutralSince_ = sign.Tip();
         if (replace) {
+            const Sign& was = chain_.back();
+            out->joined = !was.OffAxis() && (was.l == 0) != (was.r == 0) && sign.l != 0 && sign.r != 0;
             chain_.back() = sign;
             out->replaced = true;
         } else {
@@ -1324,6 +1436,11 @@ private:
         }
         out->accepted = static_cast<int>(chain_.size());
         out->sign = sign;
+        // The clasp: after a sign that only starts spells (and no tip comes next), the art waits.
+        needSettle_ = config_.settle > 0.0f && !sign.Tip() && SpellOf(config_, chain_) < 0 &&
+                      LongerStarts(config_, chain_) && NextTip(config_, chain_) == 0;
+        settledFor_ = 0.0f;
+        settleSaid_ = false;
         if (config_.autocast) {
             const int spell = SpellOf(config_, chain_);
             if (spell >= 0 && !LongerStarts(config_, chain_)) {
@@ -1358,6 +1475,10 @@ private:
     float stanceS_ = 0.0f;
     bool signMade_ = false;
     float peak_[2][3] = {};
+    bool needSettle_ = false;   // the clasp is wanted before the next angle sign (`settle`)
+    float settledFor_ = 0.0f;   // both hands near upright this long
+    bool settleSaid_ = false;   // Output::settleWait said for this step
+    float sameFor_ = 0.0f;      // the same-way pair forming this long (kSameHoldS)
 };
 
 }  // namespace tsv::handsigns

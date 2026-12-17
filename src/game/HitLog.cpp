@@ -21,12 +21,13 @@
 #include "game/DirectBlock.h"
 #include "game/ChiHomuraGame.h"
 #include "game/HitsToKillGame.h"
+#include "game/KanashibariGame.h"
 #include "game/KnockDownGame.h"
 #include "game/Broken.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
 #include "game/RealHit.h"
-#include "game/jutsu/GofuGame.h"
+#include "game/SufferingGame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::hitlog {
@@ -245,12 +246,26 @@ void Route(const safetyhook::Context& ctx, char* text, size_t size) {
 void OnDamage(safetyhook::Context& ctx) {
     const uintptr_t target = ctx.rcx;
     const uintptr_t hit = ctx.rdx;
+    // Shuradō: Kanashibari (KanashibariGame.h OnDamage): one strike kills a bound enemy, and a
+    // bound enemy's hit (his arrow too) on the onryō does nothing. First, so the kill is seen by
+    // legends' and the floors after it.
+    {
+        uintptr_t by = 0;
+        Read(hit + 0x48, &by, 8);
+        kanashibari::OnDamage(target, hit, VtableOf(by) == kEnemyVtable, VtableOf(target) == kHeroVtable);
+    }
     // legends_enemies.txt: a killing blow on a swapped enemy gives him his own archetype back
     // first, so the game counts the story's kill (LegendsEnemiesGame.h).
     legends::OnDamage(target, hit);
     // damage.txt: the mod's strike lands at least its least (HitsToKillGame.h); a swapped Oni's
     // was already made good in legends' OnDamage.
     hitskill::OnDamage(target, hit);
+    // A kill of the mod's in Mushin, a dash or a chain kills for real, and never leaves him downed
+    // and moaning (Suffering.h). After the amounts above, for its line.
+    {
+        uintptr_t by = 0;
+        suffering::OnDamage(target, hit, Read(hit + 0x48, &by, 8) && VtableOf(by) == kHeroVtable);
+    }
     // intro_horde.txt: in a big story battle the Mongols' hits on samurai allies do more
     // damage, so the allies fall over the fight (MoreEnemies.cpp HordeHit).
     enemies::HordeHit(target, hit);
@@ -307,14 +322,11 @@ void OnDamage(safetyhook::Context& ctx) {
             } else if (amounts[0] > 0.0f) {
                 float most = 0.0f;
                 Read(target + 0x1970, &most, 4);
-                // Gofu's ward (game/jutsu/GofuGame.h) takes this hit at the damage step: its own
-                // knock in the hands, not the damage's thud.
-                if (!gofu::Absorbing()) xr::DamageTaken(amounts[0], most);
+                xr::DamageTaken(amounts[0], most);
                 // The peripheral cues' blood: the attacker's side (the health's drop starts it).
                 uintptr_t by = 0;
                 Read(hit + 0x48, &by, 8);
                 threatcues::NoteHitOnJin(by);
-                gofu::NoteAttacker(by);  // the ward's II Kaeshi: the striker of a blow it takes
             }
         }
     }
@@ -1314,6 +1326,7 @@ void Install(uintptr_t base) {
     Log("foetags: %s", g_hasTagReady ? "ready (melee_tags.txt turns it on too)" : "NOT ready");
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDamage), TSV_PERF_MID(OnDamage, "HitLog: OnDamage"));
     Log("hitlog: %s", g_hook ? "ready (hit_log.txt turns it on)" : "NOT ready");
+    suffering::Install(base);
 }
 
 void Remove() {

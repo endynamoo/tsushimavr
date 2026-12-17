@@ -43,6 +43,10 @@ void SetGuards(bool on, const std::string& text);
 // guard_break.txt: a swing that an enemy's shield or weapon stops wears his block points
 // down through the game's own hit, with no health damage (Broken.h), until his guard breaks.
 void SetGuardBreak(bool on);
+// guard_stagger.txt (GuardStagger.h, docs/BRUTE-STAGGER.md): every meant blade hit wears the
+// enemy's guard, he reacts to it, and a broken guard is open for a while; a raised shield is not
+// cut through. Without the file: guard_break.txt's rules.
+void SetGuardStagger(bool exists, const std::string& text);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
 // dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of reach
@@ -117,6 +121,12 @@ int LastHits(damage::Landed* out, int most);
 // Whether such a finisher runs now (from the press until just after the enemy is dead), or
 // a standoff's strike (Standoff.h).
 bool Finishing();
+// The game's thread: a move of the game's has `person` now (a finisher of the samurai's, any pair).
+bool InGameMoveNow(uintptr_t person);
+// The game's thread (shield_stop.txt, ShieldStop.h): whether the shield `bearer` carries stops the
+// blade now: not in slow motion, in Mushin or Kanashibari, in a pair, or while his guard is broken or
+// knocked away (a swing goes through it then).
+bool ShieldStands(uintptr_t bearer);
 // The camera update only (DirectBlock.h, migration step 5): the game's guard asked of Jin's
 // katana by its learned key (reason 123, then 117), in place of LB. True if the game took it.
 struct GuardAsk {
@@ -176,6 +186,30 @@ uintptr_t FinishTarget();
 // Any thread: the game's move that has Jin's body now (Finishing): its kind and the enemy it
 // was started on (0: none known). False when none runs. For the rescue (Rescue.h).
 bool CurrentMove(gamemove::Kind* kind, uintptr_t* target);
+// The same, lock-free, and only once the move really started (KillMoveConfirmed): the lock
+// break's damage step (LockBreak.h). `lock` a number of the move's own (when its X went in),
+// never 0 while it runs.
+bool MoveNow(gamemove::Kind* kind, uintptr_t* target, uint64_t* lock);
+// The lock break (LockBreak.h): the game's move that has Jin's body is over for the mod now, as if
+// it had ended: his body, arms, guard, blade and the camera go back to the player at once (the
+// move's view fades back). Past its kill point (it landed) with the enemy still standing, the
+// killing hit follows (the late hit). False when none runs.
+struct MoveBreak {
+    gamemove::Kind kind = gamemove::Kind::Finisher;
+    uintptr_t target = 0;
+    bool landed = false;    // the game's blow had landed on him
+    uint64_t sinceX = 0;    // ms since its X (or ask)
+    float health = 0.0f;    // his, at the break
+    int32_t life = -1;      // his life state (GameMove.h kLifeState), -1 unread
+    bool lateKill = false;  // his killing hit follows
+};
+bool BreakMove(MoveBreak* out);
+// Any thread: the game's move that runs really started (LockBreak.h Confirmed): it landed, or its
+// enemy is in a pair with Jin. Before that a hit on Jin means it never started (Update hands back
+// at once). The rescue's wave and the lock break wait for it.
+bool KillMoveConfirmed();
+// Any thread: when Jin last started a move (NoteJinMoveStart), GetTickCount64; 0 never.
+uint64_t LastJinMoveStartMs();
 // Hands Jin to one of the game's own attack moves on `target` (GameMove.h): X is pressed,
 // and the game has his body until it lands and plays out, or misses. For a standoff's
 // strike, for example.
@@ -214,6 +248,7 @@ struct TantoFeed {
     float handle[3] = {};
     float tip[3] = {};
     bool crouched = false;
+    bool airborne = false;  // off the ground and not on the horse (AirAssassin.h)
     tanto::Config config;
 };
 void SetTanto(const TantoFeed& feed);
@@ -235,8 +270,8 @@ void SetScabbard(const ScabbardFeed& feed);
 // axis in the world (cm) and its radius, and its name for the log. It guards that side in place of
 // that forearm (blockhit::ArmGuards `shield`): a block held still, a parry swung into the attack.
 //
-// 2026-12-16, the shield bash (ShieldBash.h): a shield in a HAND (`held`; one worn on the forearm
-// only guards) also bashes with its face and counters with its parry. For that: its frame in the
+// 2026-12-16, the shield bash (ShieldBash.h): a shield in a HAND (`held`; a stowed one
+// neither guards nor bashes) also bashes with its face and counters with its parry. For that: its frame in the
 // world (rows X across its face, Y its inner side, Z its long axis, then its handle), its face in
 // its own frame (CollisionLayer.h ShieldFace), Jin's root in the world (the bash's speed is against
 // it), its mass (ForeignWeapon.h) and enemy_weapons.txt's words.

@@ -22,6 +22,8 @@
 #include "core/Signatures.h"
 #include "feature/Feature.h"
 #include "game/BodyViewGame.h"
+#include "game/BowViewGame.h"
+#include "game/DecapGame.h"  // the flying head's main-view census
 #include "platform/SliceProbe.h"
 
 // Jin's hair, mask and helmet in the view only (Headwear.h has the rules and the static notes).
@@ -43,10 +45,13 @@ safetyhook::MidHook g_siteA;
 safetyhook::MidHook g_siteB;
 safetyhook::MidHook g_siteD;
 safetyhook::MidHook g_siteE;
+safetyhook::MidHook g_siteAI;  // the instanced twins of A and B (the bow on the back's)
+safetyhook::MidHook g_siteBI;
 safetyhook::InlineHook g_binder;
 std::atomic<bool> g_skipsReady{false};
 bool g_skipsFailed = false;  // the control thread's: the hooks were tried and not made
 bool g_observeTried = false;  // the control thread's: D and E (the probe's)
+bool g_twinsTried = false;    // the control thread's: AI and BI
 
 // Read by the hooks (any render thread).
 std::atomic<bool> g_active{false};  // a part hidden, or the probe
@@ -237,6 +242,22 @@ bool OtherBody(uintptr_t binding, uintptr_t listSlot) {
     return true;
 }
 
+// The bow or the shield on the back (BowView.h): out of the main view with the head, every other pass the game's.
+// `list`: the draw list.
+bool StowedDraw(int thing, uintptr_t list, bool twin) {
+    uint64_t view = 0, mainCamera = 0;
+    int32_t kind = 0;
+    if (!list || !ReadValue(list, &view) || !view) return false;
+    ReadValue(view + kCameraKind, &kind);
+    if (g_found.mainView) ReadValue(g_base + g_found.mainView, &mainCamera);
+    const Pass pass = PassOf(view, mainCamera, kind, HookConfig().kind);
+    const bool skip =
+        pass == Pass::Main && bowview::Out(thing) && g_skipsReady.load(std::memory_order_relaxed) &&
+        GetTickCount64() - g_firstPersonTick.load(std::memory_order_relaxed) <= kFirstPersonMs;
+    bowview::NoteDraw(thing, static_cast<int>(pass), skip, twin);
+    return skip;
+}
+
 // --- His worn head pieces' keys, as his model draws them (SetWornKeys) ---------------------------
 // Sorted, published under a sequence word (odd while written); the hooks read without a lock and
 // take "not known" for a read that crossed a write.
@@ -278,6 +299,10 @@ Part WornPart(uint64_t key) {
 bool Decide(int site, uintptr_t record, uintptr_t listSlot, bool observe = false) {
     uintptr_t binding = 0, part = 0, mesh = 0;
     if (!ReadValue(record + kRecordBinding, &binding)) return false;
+    if (const int stowed = bowview::StowedThing(binding); stowed >= 0) {
+        uintptr_t stowedList = 0;
+        return !observe && ReadValue(listSlot, &stowedList) && StowedDraw(stowed, stowedList, false);
+    }
     Facts f;
     if (!ReadJin(binding, &f)) return !observe && OtherBody(binding, listSlot);
     if (!ReadValue(record + kRecordPart, &part) || !ReadValue(part, &mesh)) return false;
@@ -338,8 +363,30 @@ uintptr_t MainCameraAt() {
     return g_found.mainView ? g_base + g_found.mainView : 0;
 }
 
+// The flying head's pass test (HeadwearGame.h WatchDraws, SitePass): this thread's last record.
+std::atomic<bool> g_watchDraws{false};
+thread_local uintptr_t t_siteBinding = 0, t_sitePart = 0;
+thread_local int t_sitePass = 0;
+void NoteSite(uintptr_t record, uintptr_t listSlot) {
+    uintptr_t binding = 0, part = 0, list = 0;
+    uint64_t view = 0, mainCamera = 0;
+    int32_t kind = 0;
+    if (!ReadValue(record + kRecordBinding, &binding) || !ReadValue(record + kRecordPart, &part)) {
+        t_siteBinding = 0;
+        return;
+    }
+    if (ReadValue(listSlot, &list) && list && ReadValue(list, &view) && view) ReadValue(view + kCameraKind, &kind);
+    if (g_found.mainView) ReadValue(g_base + g_found.mainView, &mainCamera);
+    const Pass pass = PassOf(view, mainCamera, kind, HookConfig().kind);
+    t_siteBinding = binding;
+    t_sitePart = part;
+    t_sitePass = pass == Pass::Main ? 1 : pass == Pass::Shadow ? 2 : 3;
+    decap::fragment::NoteSiteRecord(binding, part, t_sitePass);
+}
+
 // A: the record rdi (binding rcx, part r15, mesh r13 loaded from it), the list at [rsp+0x78].
 void OnSiteA(SafetyHookContext& ctx) {
+    if (g_watchDraws.load(std::memory_order_relaxed)) NoteSite(ctx.rdi, Slot(ctx, kListA));
     if (sliceprobe::Probing()) sliceprobe::OnSite(0, ctx.rdi, Slot(ctx, kListA), MainCameraAt());
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsA.fetch_add(1, std::memory_order_relaxed);
@@ -348,10 +395,31 @@ void OnSiteA(SafetyHookContext& ctx) {
 
 // B: the record r15 (binding r13, part rdi, mesh rax), the list at [rbp-0x80].
 void OnSiteB(SafetyHookContext& ctx) {
+    if (g_watchDraws.load(std::memory_order_relaxed)) NoteSite(ctx.r15, Slot(ctx, kListB));
     if (sliceprobe::Probing()) sliceprobe::OnSite(1, ctx.r15, Slot(ctx, kListB), MainCameraAt());
     if (!g_active.load(std::memory_order_relaxed)) return;
     if (g_probe.load(std::memory_order_relaxed)) g_drawsB.fetch_add(1, std::memory_order_relaxed);
     if (Decide(1, ctx.r15, Slot(ctx, kListB))) ctx.rflags |= kZeroFlag;
+}
+
+// AI and BI, the instanced twins (Headwear.h kSiteAI): only the bow on the back is ever skipped, so
+// every other record costs one read and a compare. AI: the record rcx, the list r8.
+void OnSiteAI(SafetyHookContext& ctx) {
+    uintptr_t binding = 0;
+    if (!ReadValue(ctx.rcx + kRecordBinding, &binding)) return;
+    const int stowed = bowview::StowedThing(binding);
+    if (stowed >= 0 && StowedDraw(stowed, ctx.r8, true)) {
+        ctx.rflags |= kZeroFlag;
+    }
+}
+
+// BI: the binding r13, the list at [rbp-0x20].
+void OnSiteBI(SafetyHookContext& ctx) {
+    uintptr_t list = 0;
+    const int stowed = bowview::StowedThing(ctx.r13);
+    if (stowed >= 0 && ReadValue(ctx.rbp + kSiteBIListAt, &list) && StowedDraw(stowed, list, true)) {
+        ctx.rflags |= kZeroFlag;
+    }
 }
 
 // D: the record rdi (part r12, mesh rax), the list at [rsp+0x60]. The probe's only.
@@ -412,6 +480,17 @@ void MakeHooks(const Config& c) {
         Log("%s: the empty-mesh skips A +0x%X, B +0x%X %s", kName, g_found.siteA, g_found.siteB,
             both ? "hooked: his parts can be left out of the view"
                  : "NOT hooked: nothing is hidden");
+    }
+    // The instanced twins, only for a bow that needs them (BowView.h NeedsTwins).
+    if (!g_twinsTried && bowview::TwinsWanted() && g_skipsReady.load(std::memory_order_acquire)) {
+        g_twinsTried = true;
+        if (g_found.twins()) {
+            g_siteAI = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteAI), TSV_PERF_MID(OnSiteAI, "HeadwearGame: OnSiteAI"));
+            g_siteBI = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_found.siteBI), TSV_PERF_MID(OnSiteBI, "HeadwearGame: OnSiteBI"));
+        }
+        Log("%s: the instanced draw lists AI +0x%X %s, BI +0x%X %s: the bow on the back's rigid parts",
+            kName, g_found.siteAI, g_siteAI ? "hooked" : "NOT hooked", g_found.siteBI,
+            g_siteBI ? "hooked" : "NOT hooked");
     }
     // D and E, read only, for the probe: whether his head is drawn through other draw lists.
     if (c.probe && !g_observeTried && g_skipsReady.load(std::memory_order_acquire)) {
@@ -626,6 +705,23 @@ bool CollapseHead(bool showHead) {
                                        g_lastHeadMain.load(std::memory_order_relaxed) != 0);
 }
 
+bool SkipsReady() { return g_skipsReady.load(std::memory_order_acquire); }
+
+bool HeadLeftOut() {
+    const Config& c = HookConfig();
+    const uint64_t now = GetTickCount64();
+    if (!c.head || c.off || !SkipsReady() ||
+        now - g_firstPersonTick.load(std::memory_order_relaxed) > kFirstPersonMs) {
+        return false;
+    }
+    const bool eyeFresh = now - g_eyeToHeadTick.load(std::memory_order_relaxed) <= kEyeToHeadMs;
+    HeadView radius;
+    radius.radiusCm = g_radiusCm.load(std::memory_order_relaxed);
+    return NearHead(radius, eyeFresh ? g_eyeToHeadCm.load(std::memory_order_relaxed) : -1.0f,
+                    eyeFresh ? static_cast<EyeAt>(g_eyeAt.load(std::memory_order_relaxed))
+                             : EyeAt::OnFoot);
+}
+
 bool HeadViewWorking() {
     return StateNow() == HeadViewState::Working;
 }
@@ -642,6 +738,14 @@ void NoteEyeToHead(float cm, EyeAt at, float placedCm) {
     g_placedCm.store(placedCm, std::memory_order_relaxed);
     g_eyeToHeadTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
+
+void WatchDraws(bool on) { g_watchDraws.store(on, std::memory_order_relaxed); }
+
+int SitePass(uintptr_t binding, uintptr_t part) {
+    return binding && t_siteBinding == binding && t_sitePart == part ? t_sitePass : 0;
+}
+
+bool SitesWatchable() { return g_skipsReady.load(std::memory_order_acquire) && g_found.mainView != 0; }
 
 void Install(uintptr_t base) {
     g_base = base;
@@ -686,6 +790,8 @@ void Install(uintptr_t base) {
         f.aCallsBinder ? "calls" : "NOT seen calling", f.bCallsBinder ? "calls" : "NOT seen calling");
     said(kSiteD, f.siteD, f.byDSig);
     said(kSiteE, f.siteE, f.byESig);
+    said(kSiteAI, f.siteAI, f.byAISig);
+    said(kSiteBI, f.siteBI, f.byBISig);
     Log("%s: the draw list's camera at each site (its next-record path): A %s, B %s, D %s, E %s",
         kName, f.aList ? "found" : "NOT found", f.bList ? "found" : "NOT found",
         f.dList ? "found" : "NOT found", f.eList ? "found" : "NOT found");
@@ -746,6 +852,7 @@ void Poll(const std::wstring& dir) {
             hvExists ? " (head_view.txt)" : " (the default)",
             hv.unknown ? "; a word of head_view.txt NOT understood" : "");
     }
+    bowview::SetOn(hv.on && hv.bow);  // the bow on the back goes with the head (BowView.h)
     g_headViewOn.store(hv.on, std::memory_order_relaxed);
     g_radiusCm.store(hv.radiusCm, std::memory_order_relaxed);
     g_follow.store(hv.follow, std::memory_order_relaxed);

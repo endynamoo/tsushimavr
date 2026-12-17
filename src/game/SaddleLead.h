@@ -42,6 +42,9 @@ struct Axes {
     float forward = 15.0f;
     float back = 10.0f;
     float side = 12.0f;
+    // cm the eye sits back along his heading while he rides (2026-12-17, the owner: "The camera is a bit
+    // too forward on the horse"): room_scale.txt `saddle_eye <back>`, 0 to 30.
+    float eyeBack = 8.0f;
 };
 
 inline float Clamp(float v, float fallback) {
@@ -67,6 +70,10 @@ inline Axes ParseAxes(const std::string& text) {
         char name[32] = {};
         float v[3] = {NAN, NAN, NAN};
         const int got = std::sscanf(line.c_str(), "%31s %f %f %f", name, &v[0], &v[1], &v[2]);
+        if (got >= 2 && std::strcmp(name, "saddle_eye") == 0) {
+            if (std::isfinite(v[0])) a.eyeBack = std::fmax(0.0f, std::fmin(30.0f, v[0]));
+            continue;
+        }
         if (got < 2 || std::strcmp(name, "saddle") != 0) continue;
         a.forward = Clamp(v[0], a.forward);
         if (got >= 3) a.back = Clamp(v[1], a.back);

@@ -899,7 +899,8 @@ void TestPagesAndAsks() {
     m.SetContent(c);
     m.SetStatus("A status line");
     ig::Draw(&canvas, m, hands, true);
-    Check("side: drawn", canvas.pixels[0] != 0);
+    // Drawn (the ink look's panel is soft at its corners: its middle).
+    Check("side: drawn", canvas.pixels[static_cast<size_t>(ig::kHeight / 2) * ig::kWidth + ig::kWidth / 2] != 0);
 }
 
 void TestDraw() {
@@ -911,7 +912,12 @@ void TestDraw() {
     hands[1].u = 0.5f;
     hands[1].v = 0.5f;
     ig::Draw(&c, m, hands, true);
-    Check("drawn", c.pixels.size() == static_cast<size_t>(ig::kWidth * ig::kHeight) && c.pixels[0] != 0);
+    Check("drawn", c.pixels.size() == static_cast<size_t>(ig::kWidth * ig::kHeight) &&
+                       c.pixels[static_cast<size_t>(ig::kHeight / 2) * ig::kWidth + ig::kWidth / 2] != 0);
+    // The old look (vr_ui.txt style shared|old) still draws, edge to edge.
+    tsv::debugpanel::Canvas old(ig::kWidth, ig::kHeight, false);
+    ig::Draw(&old, m, hands, true, nullptr, nullptr, false);
+    Check("drawn: the old look", old.pixels[0] != 0);
     Check("title", ig::Title(m) == "Paused");
     LaserClick(m, ig::Item::OpenPage, 0);
     m.SetContent(ig::EquipmentPage(tsv::gear::Inventory{}, false, ""));

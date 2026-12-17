@@ -16,8 +16,8 @@ class Feature;
 
 namespace tsv::dodgewindow {
 
-// dodge_counter.txt's `dodge_window` (any thread; RealHit.cpp SetDodgeCounter).
-void Set(float x);
+// dodge_counter.txt's `dodge_window` and `dodge_least` (s; any thread; RealHit.cpp SetDodgeCounter).
+void Set(float x, float least);
 // dodge_counter.txt's `parry_window` (ParryWindow.h): the game's perfect-parry window (hooked
 // here) and the mod's own perfect-parry thresholds (parrywindow::X(), read where they grade).
 void SetParry(float x, float perfectSpeed);

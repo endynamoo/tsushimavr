@@ -395,12 +395,55 @@ void TestDepthStates() {
           Has(capped, " more\n") && Has(capped, "----- present 2"));
 }
 
+
+// The sun's shadow mask (named by a NOTE, game_fg.txt mask_probe=1): each eye's NOTE, its
+// barriers in execution order with the queue, its UAV barriers, and its state at each present.
+void TestMaskStates() {
+    Builder b;
+    const uint64_t kMask = 0x4400, kQueue = 0xF0, kCompute = 0xF1;
+    b.Add(kPresent, 0, 1, 0);
+    b.Add(kNote, 0, 5, 1, 0, kMask, 0, 77);  // the left eye's mask pass, recorded by the engine
+    b.Add(kReset, 0xC, 2, 0);
+    b.Add(kBarrier, 0xC, 2, PackBarrier(0, 0, 0, 1), kMask, kAllSubresources, 0x40, 0x8);
+    b.Add(kBarrier, 0xC, 2, PackBarrier(2, 0, 0, 1), kMask);
+    b.Add(kBarrier, 0xC, 2, PackBarrier(0, 0, 0, 1), kMask, kAllSubresources, 0x8, 0x40);
+    b.Add(kClose, 0xC, 2);
+    b.Add(kExecute, kCompute, 1, 1, 2);
+    b.Add(kExecuteList, 0xC, 1, kCompute, 0);
+    b.Add(kPresent, 0, 1, 1);
+    b.Add(kNote, 0, 5, 1, 1, kMask, 0, 78);  // the right eye's, the same resource
+    b.Add(kReset, 0xD, 2, 0);
+    b.Add(kBarrier, 0xD, 2, PackBarrier(0, 0, 0, 1), kMask, kAllSubresources, 0x40, 0x8);
+    b.Add(kBarrier, 0xD, 2, PackBarrier(1, 0, 0, 1), 0, kMask);
+    b.Add(kClose, 0xD, 2);
+    b.Add(kExecute, kQueue, 1, 1, 0);
+    b.Add(kExecuteList, 0xD, 1, kQueue, 0);
+    b.Add(kPresent, 0, 1, 2);
+
+    const std::string s = DepthStates(b.records);
+    Check("mask states: its row", Has(s, "shadow-mask 0x4400 (the sun's shadow mask: NOTEs left=1 right=1 "
+                                         "not-a-pair=0) | mismatches=0 aliased=1 discards=0") &&
+                                       Has(s, "uav-barriers=1"));
+    Check("mask states: the left eye's NOTE", Has(s, "f0 NOTE the engine recorded the left eye's mask pass here (k=0 counter=77)"));
+    Check("mask states: the right eye's NOTE", Has(s, "NOTE the engine recorded the right eye's mask pass here (k=0 counter=78)"));
+    Check("mask states: the queue of each list",
+          Has(s, "L=0xC q=0xF1(compute) TRANSITION sub=all NON_PIXEL_SHADER_RESOURCE -> UNORDERED_ACCESS") &&
+              Has(s, "L=0xD q=0xF0(direct) TRANSITION"));
+    Check("mask states: a UAV barrier", Has(s, "L=0xC q=0xF1(compute) UAV barrier"));
+    Check("mask states: the state at the left eye's present",
+          Has(s, "----- present 1: all=NON_PIXEL_SHADER_RESOURCE"));
+    Check("mask states: the state at the right eye's present",
+          Has(s, "----- present 2: all=UNORDERED_ACCESS"));
+    Check("mask states: aliasing flagged", Has(s, "q=0xF0(direct) ALIASING 0x0 -> 0x4400"));
+    Check("mask states: not a depth row", !Has(s, "depth 0x4400") && !Has(s, "<MAIN VIEW?"));
+}
 }  // namespace
 
 int main() {
     Check("vtable: slots and numbers match the SDK", VtableChecks() == 1);
     TestBarrierFormat();
     TestDepthStates();
+    TestMaskStates();
     TestHeadTier();
     TestPacking();
     TestFormat();

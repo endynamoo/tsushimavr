@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include "render/FgShadowHold.h"
 #include "render/FlameMath.h"
 #include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
@@ -261,6 +262,15 @@ inline void HoldRealm(const realm::Shown& before, const realm::Shown& now, float
             ++shifted;
         }
     }
+    if (now.sun[3] > 0.0f) {
+        if (was && before.sun[3] > 0.0f && Near(before.sun[0], before.sun[1], now.sun[0], now.sun[1])) {
+            out->sun[0] = Mix(before.sun[0], now.sun[0], t);
+            out->sun[1] = Mix(before.sun[1], now.sun[1], t);
+        } else {
+            out->sun[0] += dx;
+            out->sun[1] += dy;
+        }
+    }
     const int sprites = now.particleCount < 0 ? 0
                         : now.particleCount > realm::kMostParticles ? realm::kMostParticles
                                                                     : now.particleCount;
@@ -337,6 +347,7 @@ inline void HoldMeshes(const gadgetmesh::Shown& before, const gadgetmesh::Shown&
 // What a made frame's overlays got, by kind (the 10 s line).
 struct ViewCounts {
     Counts glows, sparks, flame, meshes, realm;
+    uint32_t cuts = 0;  // made frames across a cut: the overlays as the newer image has them
 };
 
 // `View` has the fields of capture::RenderedView (render/FrameCapture.h) these read: tanH, tanV,
@@ -349,6 +360,12 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
     *out = now;
     Shift s;
     if (!(t >= 0.0f) || t > 1.0f || !(now.tanH > 0.01f) || !(now.tanV > 0.01f)) return s;
+    // fix/fg-holds-cuts: across a cut (Genjutsu's swap, a blink) the made frame is the newer image
+    // (render/FgBodyHold.h), so its overlays are the newer image's.
+    if (before.cameraKnown && now.cameraKnown && fgshadow::IsCut(before.camera, now.camera)) {
+        ++n->cuts;
+        return s;
+    }
     if (before.cameraKnown && now.cameraKnown) s = CameraShift(before.camera, now.camera, t, now.tanH, now.tanV);
     // Two images drawn with other frusta (a zoom, the bow's aim) are not mixed.
     if (std::fabs(before.tanH - now.tanH) > 1.0e-3f || std::fabs(before.tanV - now.tanV) > 1.0e-3f) {

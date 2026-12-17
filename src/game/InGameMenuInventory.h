@@ -11,7 +11,7 @@
 // its 11 slots and the 24-piece satchel, kept per save) and the game's own counts (GameInventory.h,
 // read only). Grouped:
 //   Worn            the mod's pieces worn (katana, back, head, armour, belt, charms), and the
-//                   enemy weapon slung or on the forearm (read only)
+//                   enemy weapon slung, and the shield (read only)
 //   Weapons         kept enemy weapons and katanas in the satchel; your own katana, tanto and bow
 //                   (the game's, read only)
 //   Gadgets         kunai and smoke-bomb pouches in the satchel; the game's ammo and gadget

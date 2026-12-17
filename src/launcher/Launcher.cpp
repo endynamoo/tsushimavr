@@ -270,6 +270,30 @@ bool GameRunning() {
     return found;
 }
 
+// The game's own crash-report video helper (crs-video.exe, started by the game beside itself and
+// watching its process) sometimes outlives the game: then Steam still counts the game as running
+// and refuses Play ("already running"; the owner, 2026-12-16 12:46 and 13:26). With the game gone,
+// such a helper is stale: closed before Play. Returns how many were closed.
+int CloseStaleCrashVideo() {
+    if (GameRunning()) return 0;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W entry{sizeof(entry)};
+    int closed = 0;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+        if (_wcsicmp(entry.szExeFile, L"crs-video.exe") != 0) continue;
+        HANDLE process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, entry.th32ProcessID);
+        if (!process) continue;
+        if (TerminateProcess(process, 0)) {
+            WaitForSingleObject(process, 2000);
+            ++closed;
+        }
+        CloseHandle(process);
+    }
+    CloseHandle(snapshot);
+    return closed;
+}
+
 std::string Sha256(const std::wstring& path) {
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                               OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
@@ -3025,6 +3049,7 @@ void Play(bool forceSafe = false) {
         Message(L"The game is already running.");
         return;
     }
+    CloseStaleCrashVideo();  // a crash-report helper left from the last run keeps Steam from starting it
     if (g_preset != Preset::Flat && !AcceptSavesWarning()) return;
     ShowStatus();
     // RivaTuner and the like hook the game's Present as the mod does.

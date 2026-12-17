@@ -74,6 +74,20 @@ void Step(uint64_t now);
 // rig has none or it cannot be read (`joint` -1). The camera update only.
 bool NeckPoint(uintptr_t jin, uintptr_t person, float out[3], int* joint);
 
+// What was cut off `person` lately, for what the player stuck in him (StuckFollow.h). The camera
+// update only. PiecesOf: the parts the game's DISMEMBER made (an arm, the game's own head piece):
+// the piece (an entity, with its own world matrix) and the joint of his it was cut at (its row's
+// piece joint, else the joint it hangs on, -1 not known), the newest first, within the game's
+// piece life. HeadOf: his head as the mod cut it (the mod's own head): 0 not cut, 1 it flies
+// (DecapGame.h), 2 it is hidden on his body.
+struct CutOff {
+    uintptr_t piece = 0;
+    int32_t joint = -1;
+    uint64_t tick = 0;
+};
+int PiecesOf(uintptr_t person, CutOff* out, int most);
+int HeadOf(uintptr_t person);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();
 

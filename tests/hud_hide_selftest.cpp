@@ -29,15 +29,15 @@ void Check(const char* name, bool ok) {
 bool OnlyDefaults(const hudhide::Settings& s) {
     int n = 0;
     for (int id : hudhide::kDefaultScreens) n += s.hide[id] ? 1 : 0;
-    return n == 6 && s.Count() == 6;
+    return n == 8 && s.Count() == 8;
 }
 
 void TestDefaults() {
     using namespace hudhide;
-    Check("defaults: the six screens of the research's step 2", sizeof(kDefaultScreens) / sizeof(int) == 6);
+    Check("defaults: the six screens of the research's step 2 and the bow's two bars", sizeof(kDefaultScreens) / sizeof(int) == 8);
     const char* names[] = {"StanceSelect", "ToolSelect", "HeroStanceIcon", "HeroQuickFireIcon", "QuickFire",
-                           "HitMarker"};
-    for (int i = 0; i < 6; ++i) {
+                           "HitMarker", "BowHudSelect", "ArrowHudSelect"};
+    for (int i = 0; i < 8; ++i) {
         Check("defaults: by the game's names", std::strcmp(gamemenu::ScreenName(kDefaultScreens[i]), names[i]) == 0);
         Check("defaults: all HUD screens", Hideable(kDefaultScreens[i]));
     }
@@ -59,7 +59,7 @@ void TestParse() {
     const Settings two = Parse("stanceselect, 25");
     Check("parse: case not minded, and numbers", two.hide[24] && two.hide[25] && two.Count() == 2);
     const Settings plus = Parse("defaults Reticle");
-    Check("parse: defaults and one more", plus.hide[16] && plus.Count() == 7);
+    Check("parse: defaults and one more", plus.hide[16] && plus.Count() == 9);
     const Settings nothing = Parse("none\n");
     Check("parse: none hides nothing", nothing.Count() == 0);
     Check("parse: none keeps the limits", nothing.holdRtMs == 150 && nothing.holdRbMs == 150);

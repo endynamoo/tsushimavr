@@ -28,4 +28,7 @@ Last LastSeen();
 unsigned StampedSoFar();
 uint64_t LastStampTick();
 
+// The name of a place entered again is on the screen now (any thread; HudNotices.h RegionKind).
+bool RegionNameUp();
+
 }  // namespace tsv::hudnotice

@@ -6,10 +6,10 @@
 // it is: the head, its hair (brows, beard), its gear (helmet, hat, mask) or the neck's
 // stump. Sorted by hash.
 //
-// 29 group table(s) in 2 package(s); 3926 groups, 1764 named.
+// 31 group table(s) in 3 package(s); 4383 groups, 1986 named.
 // head: 39 groups
 // hair: 90 groups
-// gear: 67 groups
+// gear: 73 groups
 // stump: 3 groups
 
 #include <cstdint>
@@ -161,6 +161,12 @@ inline constexpr HeadGroup kHeadGroups[] = {
     {0xA852E366CC0FC968ull, HeadKind::Hair},
     {0xA8CB26F403B4AE30ull, HeadKind::Head},
     {0xAA45DA942077E7C4ull, HeadKind::Head},
+    {0xAB770589B838B9DEull, HeadKind::Gear},
+    {0xAB770589BE6C8FCFull, HeadKind::Gear},
+    {0xAB770589C4A065C0ull, HeadKind::Gear},
+    {0xAB770589CAD43BB1ull, HeadKind::Gear},
+    {0xAB770589D10811A2ull, HeadKind::Gear},
+    {0xAB770589D73BE793ull, HeadKind::Gear},
     {0xABC4760E3FFFF9E1ull, HeadKind::Gear},
     {0xAC7579915E4C04D6ull, HeadKind::Gear},
     {0xACEF56F712819C96ull, HeadKind::Gear},

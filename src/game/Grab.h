@@ -948,6 +948,10 @@ inline Item AtPlace(int id, const float frame[16], State state, Body body, float
     h.radius = 0.0f;
     h.forward = id == kBow ? true : h.forward;
     h.reverse = id == kBow ? false : h.reverse;
+    // The quiver's arrows across the lower back (QuiverPlace.h) are reached behind the hip with
+    // the palm any way round: in the 2026-12-16 12:19 reaches it faced away from the mouth
+    // (facing -0.71 to -0.98), costing up to half a point of score. Either facing counts.
+    h.anyFacing = id == kQuiver ? true : h.anyFacing;
     h.reach = reach;
     h.priority = priority;
     h.hands = hands;

@@ -25,6 +25,10 @@ namespace tsv::scenelight {
 
 inline constexpr uintptr_t kState = 0x14AD970;     // the time-of-day state (static)
 inline constexpr size_t kDirectionalAt = 0x90;      // float[3]: the directional light
+// The sun's and the moon's colours the blend weighs (+0x65A830, above): float[3] each, their
+// scale the renderer's own (only their hue and which is brighter are used: GadgetShade.h).
+inline constexpr size_t kSunColourAt = 0x20;
+inline constexpr size_t kMoonColourAt = 0x80;
 inline constexpr uintptr_t kStore = 0x65AA50;       // movups [rsi+0x90], xmm1
 inline constexpr uint8_t kStoreBytes[7] = {0x0F, 0x11, 0x8E, 0x90, 0x00, 0x00, 0x00};
 inline constexpr uintptr_t kStateLoad = 0x4C4E49;   // lea rcx, [rip+0xFE8B20] ; call +0x65A800

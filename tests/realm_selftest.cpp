@@ -269,8 +269,10 @@ void TestDraw(DXGI_FORMAT format, const char* name, uint8_t greyByte) {
     std::snprintf(label, sizeof(label), "draw %s: what was drawn", name);
     Check(label, drawn.marks == shown.capCount && drawn.bodies == 1 && drawn.dims == 1 && drawn.sprites == 1 &&
                      !drawn.depth);
-    std::snprintf(label, sizeof(label), "draw %s: the world inked (near black)", name);
-    Check(label, sky[0] < greyByte / 5 && sky[1] < greyByte / 5 && corner[0] < greyByte / 5);
+    // 11:45 (the owner: "too black"): darkened toward red-black, still seen.
+    std::snprintf(label, sizeof(label), "draw %s: the world darkened toward red, still seen", name);
+    Check(label, sky[0] < greyByte * 0.65 && sky[0] > greyByte / 5 && sky[1] < sky[0] && sky[2] <= sky[1] + 1 &&
+                     corner[0] <= sky[0]);
     std::snprintf(label, sizeof(label), "draw %s: the bound enemy red and bright", name);
     Check(label, torso[0] > greyByte && torso[1] < greyByte / 2 && torso[0] > 3 * torso[1]);
     std::snprintf(label, sizeof(label), "draw %s: the onryo's own dimmed, not black", name);
@@ -302,14 +304,13 @@ void TestDepth() {
     std::printf("  depth: left of the middle %u %u %u, right %u %u %u, beside him %u %u %u\n", left[0], left[1],
                 left[2], right[0], right[1], right[2], wide[0], wide[1], wide[2]);
     Check("depth: his own pixels red", left[0] > 128 && left[0] > 3 * left[1]);
-    Check("depth: the sky behind him inked", right[0] < 30 && right[1] < 30);
+    Check("depth: the sky behind him graded as the world", right[0] < 80 && right[1] < right[0] && right[0] > 30);
     Check("depth: the wider mark red where the depth is his", wide[0] > 128);
 }
 
 void TestWholeRealm() {
     // The camera in the realm's middle: the enemy, the onryō's forearm, every crow, leaf and wisp.
     static realm::Scene sc = Scene(false);
-    sc.look.edge = 1.0f;
     const float center[3] = {0.0f, 0.0f, 0.0f};
     const float feet[1][3] = {{kBodyCm, 0.0f, 0.0f}};
     sc.particleCount = realm::Spawn(sc.look, center, feet, 1, 4.0f, 0.0f, sc.particle);
@@ -324,6 +325,33 @@ void TestWholeRealm() {
     std::printf("  whole realm: %d sprites drawn, %d red pixels of %u\n", drawn.sprites, red, kWidth * kHeight);
     Check("whole realm: sprites ahead drawn", ok && drawn.sprites > 20);
     Check("whole realm: mostly black, some red", red > 1500 && red < static_cast<int>(kWidth * kHeight / 3));
+}
+
+void TestSun() {
+    // The black sun ahead and up on the left: a black disc, a red ring round it.
+    static realm::Scene sc = Scene(false);
+    const float len = std::sqrt(1.0f + 0.09f + 0.25f);
+    sc.sun[0] = 1.0f / len;
+    sc.sun[1] = 0.3f / len;
+    sc.sun[2] = 0.5f / len;
+    sc.sunKnown = true;
+    static realm::Shown shown;
+    realm::Project(sc, kCamera, 1.0f, 1.0f, &shown);
+    std::vector<uint8_t> image;
+    realm::Drawn drawn;
+    const bool ok = Render(DXGI_FORMAT_R8G8B8A8_UNORM, shown, 0.0f, &image, &drawn);
+    Check("sun: drawn", ok && drawn.sun);
+    if (!ok) return;
+    Dump(image, "_sun");
+    const float r = shown.sun[2];
+    const uint8_t* middle = At(image, shown.sun[0], shown.sun[1]);
+    const uint8_t* ring = At(image, shown.sun[0] + r * 1.06f, shown.sun[1]);
+    const uint8_t* away = At(image, shown.sun[0] + r * 4.0f, shown.sun[1]);
+    std::printf("  sun: middle %u %u %u, corona %u %u %u, beside %u %u %u\n", middle[0], middle[1], middle[2], ring[0],
+                ring[1], ring[2], away[0], away[1], away[2]);
+    Check("sun: a black disc", middle[0] < 8 && middle[1] < 8);
+    Check("sun: a red corona", ring[0] > 120 && ring[0] > 3 * ring[1]);
+    Check("sun: the sky round it as the world", away[0] > 30 && away[0] < 80);
 }
 
 void TestNothing() {
@@ -343,6 +371,7 @@ int main() {
     TestDraw(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, "srgb", 188);  // 0.5 linear is 188 in sRGB
     TestDepth();
     TestWholeRealm();
+    TestSun();
     TestNothing();
     std::printf("realm_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
