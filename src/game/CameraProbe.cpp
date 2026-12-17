@@ -22934,6 +22934,52 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 lastCapped = capped;
             }
         }
+        // The kunai worn on the forearm (KunaiArc.h WornRow): one model per kunai carried, less
+        // those in the hands, drawn whether a hand holds some or not (bout 366: with one taken the
+        // whole row was gone, as a held kunai took the place's only branch below).
+        const float kunaiShift = MultiHoldConfig().kunaiShift;
+        const auto wornRow = [&](int i) {
+            tg::Frame frame;
+            tg::Pose pose;
+            if (!placed[i] || !placeFrame(i, &frame) || !tg::WornPose(tg::kPlaces[i].item, frame, places[i], &pose)) {
+                return;
+            }
+            int most = kunai::kMostKunai;
+            {
+                std::lock_guard kunaiLock(g_kunaiMutex);
+                most = g_kunaiConfig.most;
+            }
+            // Less the ones in a hand (multi_hold.txt: as many as it holds).
+            int inHands = 0;
+            for (int side = 0; side < 2; ++side) {
+                if (held[side] == tg::Item::Kunai) {
+                    inHands += multiKind[side] == multihold::Kind::Kunai && multi[side] > 1 ? multi[side] : 1;
+                }
+            }
+            const int carried = GadgetCount(i);
+            const int n = kunai::WornRow(carried, most, inHands);
+            static int saidRow = -1, saidHeld = -1;
+            if (n != saidRow || inHands != saidHeld) {
+                saidRow = n;
+                saidHeld = inHands;
+                Log("kunai: %d worn on the forearm (carried %d, -1 not known: the most %d; %d in the hands)", n,
+                    carried, most, inHands);
+            }
+            for (int w = 0; w < n && count < gadgetmesh::kMostShown; ++w) {
+                float across = 0.0f, along = 0.0f;
+                kunai::WornOffset(w, n, &across, &along);
+                gadgetmesh::Placed one;
+                one.shape = gadgetmesh::kKunai;
+                for (int k = 0; k < 3; ++k) {
+                    one.origin[k] = pose.at[k] + pose.x[k] * across + pose.z[k] * along;
+                    one.x[k] = pose.x[k] * 0.5f;
+                    one.y[k] = pose.y[k] * 0.5f;
+                    one.z[k] = pose.z[k] * 0.5f;
+                }
+                PlacedToWorld(world, &one);
+                shown[count++] = one;
+            }
+        };
         for (int i = 0; meshes && i < tg::kItems && count < gadgetmesh::kMostShown; ++i) {
             const int shape = MeshShape(tg::kPlaces[i].item);
             if (shape < 0 || !tg::kPlaces[i].built) {
@@ -22958,7 +23004,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 if (handsTracked[inHand] && SlotHand(hands[inHand], inHand, &hand)) {
                     for (int k = 0; k < multi[inHand] && k < 3 && count < gadgetmesh::kMostShown; ++k) {
                         multihold::Pose pose;
-                        if (multihold::KunaiPose(hand, k, multi[inHand], &pose)) {
+                        if (multihold::KunaiPose(hand, k, multi[inHand], &pose, kunaiShift)) {
                             shown[count] = SlotMesh(gadgetmesh::kKunai, pose, world);
                             handdepth::HoldIn(&shown[count], handdepth::kFistCm);
                             ++count;
@@ -22972,45 +23018,15 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                         drawn, inHand == 0 ? "left" : "right", multi[inHand],
                         slotsPosed[inHand] ? "as posed" : "a hand's usual ones");
                 }
+                wornRow(i);  // the rest still on the forearm
                 continue;
             } else if (inHand >= 0) {
                 ok = handsTracked[inHand] && HeldPlace(hands[inHand], inHand, &mesh);
-            } else if (placed[i] && shape == gadgetmesh::kKunai) {
-                // The owner, 2026-12-15: one kunai model per kunai carried (KunaiArc.h
-                // WornShown), side by side flat on the forearm at half size (bout 119), less
-                // the one in a hand.
-                tg::Frame frame;
-                tg::Pose pose;
-                if (placeFrame(i, &frame) && tg::WornPose(tg::kPlaces[i].item, frame, places[i], &pose)) {
-                    int most = kunai::kMostKunai;
-                    {
-                        std::lock_guard kunaiLock(g_kunaiMutex);
-                        most = g_kunaiConfig.most;
-                    }
-                    // Less the ones in a hand (multi_hold.txt: as many as it holds).
-                    int inHand = 0;
-                    for (int side = 0; side < 2; ++side) {
-                        if (held[side] == tg::Item::Kunai) {
-                            inHand += multiKind[side] == multihold::Kind::Kunai && multi[side] > 1 ? multi[side] : 1;
-                        }
-                    }
-                    const int worn = kunai::WornShown(GadgetCount(i), most, false) - inHand;
-                    const int n = worn < 0 ? 0 : worn;
-                    for (int w = 0; w < n && count < gadgetmesh::kMostShown; ++w) {
-                        float across = 0.0f, along = 0.0f;
-                        kunai::WornOffset(w, n, &across, &along);
-                        gadgetmesh::Placed one;
-                        one.shape = gadgetmesh::kKunai;
-                        for (int k = 0; k < 3; ++k) {
-                            one.origin[k] = pose.at[k] + pose.x[k] * across + pose.z[k] * along;
-                            one.x[k] = pose.x[k] * 0.5f;
-                            one.y[k] = pose.y[k] * 0.5f;
-                            one.z[k] = pose.z[k] * 0.5f;
-                        }
-                        PlacedToWorld(world, &one);
-                        shown[count++] = one;
-                    }
+                if (shape == gadgetmesh::kKunai) {
+                    wornRow(i);  // the rest still on the forearm
                 }
+            } else if (placed[i] && shape == gadgetmesh::kKunai) {
+                wornRow(i);
             } else if (placed[i]) {
                 // A child of its anchor, giving a little to a free hand that comes to it.
                 tg::Frame frame;
@@ -30139,10 +30155,11 @@ void ControlThread() {
                         "%.1f times its reach), each RT press adds one, up to %d (kunai_max); with RG holding "
                         "an arrow at the quiver, up to %d (arrows_max); never more than the player has; held "
                         "between the fingers; kunai thrown %s (kunai_fan_deg %.1f, kunai_gap_ms %u), arrows "
-                        "shot %.1f deg apart (fan_deg); let go with no throw or shot puts them all back",
+                        "shot %.1f deg apart (fan_deg); let go with no throw or shot puts them all back; held kunai "
+                        "by their rings at the finger gaps, the handles %.1f cm out (kunai_hold_shift)",
                         next.sourceShare, next.kunaiMax, next.arrowsMax,
                         next.volley ? "all at once in a fan" : "one after another along the throw",
-                        next.kunaiFanDeg, next.gapMs, next.fanDeg);
+                        next.kunaiFanDeg, next.gapMs, next.fanDeg, next.kunaiShift);
                 } else {
                     Log("multi-hold: multi_hold.txt %s: one kunai or arrow a grip, as before",
                         exists ? "says off" : "not there");

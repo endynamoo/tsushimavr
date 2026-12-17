@@ -427,6 +427,17 @@ inline int WornShown(int count, int most, bool inHand) {
     return n < 0 ? 0 : n;
 }
 
+// The worn row (the owner, bout 366: "Kunai disappear when I pick up one, it should just remove one
+// and so on"): one model per kunai carried, at most `most`, less those `held` in the hands (a
+// multi-hold holds up to 3), so each take removes one and each put-back brings it back. A count not
+// known (-1: infinite_arrows.txt `all` with none left, or not readable) shows the most.
+inline int WornRow(int count, int most, int held) {
+    if (most < 0) most = 0;
+    int n = count < 0 || count > most ? most : count;
+    n -= held < 0 ? 0 : held;
+    return n < 0 ? 0 : n;
+}
+
 // The `i`-th of `n` worn kunai: its offset (cm) across the forearm (along the worn pose's X) and
 // along it (its Z), side by side and a little staggered, the middle one on the old place.
 inline constexpr float kWornSpacing = 1.9f;
