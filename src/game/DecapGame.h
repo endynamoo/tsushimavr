@@ -25,6 +25,12 @@ struct Cut {
     uintptr_t jin = 0;
     int skull = -1;      // his c_head joint
     int neck = -1;       // his neck's base joint (c_neck1 ...), or -1
+    // "The head's neck closed" (Decap.h), by name, -1 where his rig has none: c_neck, c_spine3, and his
+    // shoulders (l_shoulder, r_shoulder) and elbows (l_forearm, r_forearm), left first.
+    int root = -1;
+    int spine = -1;
+    int shoulder[2] = {-1, -1};
+    int elbow[2] = {-1, -1};
     float move[3] = {};  // the blade's motion where it met
     float blade[3] = {}; // hilt to tip
     unsigned swing = 0;
@@ -106,6 +112,29 @@ struct HeadNow {
     Move move;
 };
 bool HeadNowOf(uintptr_t person, HeadNow* out);
+
+// "The head's neck closed" (Decap.h). All of these on the camera update.
+// One arm's gore cap: its group, its mesh range and its measures; `usable` while that arm is on.
+struct CapGroup {
+    const NeckCap* cap = nullptr;
+    uint16_t group = 0;
+    uint16_t mesh[2] = {};
+    bool usable = false;
+};
+// Right after Take: `caps` (by arm, left first) put on the flying head's neck and, with `bodyOpen` (no
+// neck stump), on his body's. True: `plan` says which the caller shows now. `text` the log's, or why not.
+bool CloseNeck(const Cut& cut, const Settings& s, const CapGroup caps[2], bool bodyOpen, CapPlan* plan, char* text,
+               size_t size);
+// The live words, every update.
+void Tune(const Settings& s);
+// How `person`'s caps are used: per arm 0 not, 1 under the head, 2 on his body; and the draws of them
+// that used no palette of his. False when he has no slot.
+struct CapUse {
+    int use[2] = {};
+    uint32_t standIns = 0;
+};
+bool CapsOf(uintptr_t person, CapUse* out);
+void UseCap(uintptr_t person, int arm, int use);
 
 }  // namespace fragment
 

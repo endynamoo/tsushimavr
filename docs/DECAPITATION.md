@@ -961,3 +961,76 @@ neck`), which take no head off anyone outside Mushin.
 
 `HeadGroups.h` was made again with the bandits' and the ronin's packages: six names more, the ronin's straw hats,
 which would have stayed on the shoulders. Nothing else changed in it.
+
+
+## The head's neck closed (2026-12-17, feat/head-gore-cap)
+
+The owner: "head dismemberments need they bottom of the flying head to be closed with gore it's currently open".
+
+> **Not seen in the headset yet.** The geometry is measured and was drawn offline; the game's side is built and
+> its rules are tested.
+
+**What is open.** A head mesh ends in a collar, not a cut: one open rim of 64 vertices at the shoulders, 19 by 27 cm,
+low at the chest and nape and 12 cm higher at the sides. It is the same rim, to the millimetre, on all six Mongol
+heads and on every Japanese man's. The brutes' six share a larger one (29 by 34 cm). The skin has one side, so from
+below one looks straight through it. The neck stump fits the same rim, but it is drawn once, on the body.
+
+**The gore.** His model carries the caps the game shows on an arm it has cut off: the stump list of the game's own
+two arm rows. `tools/neck_caps.py` measures them from the player's own unpacked copy into `src/game/NeckCaps.h`
+(numbers only: the rim's middle, the way the gore faces, the rim's half sizes, the joints it is weighted to).
+
+| Who | Caps in his model | Under the head | On the body |
+|---|---|---|---|
+| Mongols (swordsmen, spearmen, shieldmen, archers, Halberdman's class: 11 definitions) | both elbows, about 9 x 10 cm; two bone ends | the left arm's (the right one's when the left is off) | his neck stump, as before |
+| Brutes (`mongols_heavy_*`, 6 definitions) | both elbows, 14 x 14 cm (one class 10 x 11) | the left arm's | no stump in the model: the right arm's |
+| Bandits, ronin, the other Japanese men with `jpm_01_neck_decapitated` (5 definitions) | the right wrist's alone (`jpm_body_arms_r_cap`), 6 x 6 cm | that one | his neck stump, as before |
+| Two town definitions of Japanese men (309 and 148 groups) | none | open, as before | as before |
+| The leader with the game's own head row | not used: his head is the game's own piece | as before | as before |
+
+**How it is drawn.** No new hook and no second draw. The cap's group is shown with the game's group worker, as the
+stump is, and its parts read the head's own palette, as the head's do. In that palette only, rows no head needs are
+overwritten each frame (Decap.h "The head's neck closed"):
+1. **The collar.** Every row below the neck and from the left shoulder on becomes `c_neck x NeckPull`: the rim drawn in
+   to 0.36 of its width (a brute's 0.42) and flat. The skin above it blends from the neck's rows, so the collar becomes
+   a short neck with a straight end.
+2. **The cap's joints** become `c_neck x CapPlace`: from his elbow to that end, gore out, sized to it.
+
+Both hang on one row, `c_neck`'s as kept at the cut. So they meet whatever the neck's bend, and they fly together. A
+cap on a collar left wide was tried first (offline): a disc that covers it stands off it by up to 5 cm at the sides.
+
+**Which joints a head reads** [the meshes of `core_common`, every level, all 163 head, hair and gear groups]. The
+Mongols' hair, helmets and masks: the skull's only, or their own simulated particles. The head meshes: the neck, and
+for the collar `c_spine3` and the shoulders (0 to 46 vertices a whisker of the joint after the upper arm's, which no cap
+uses). The exceptions are two straw hats that hang on the *back* (`ped_male_strawhat_*_back`), all `c_spine3`'s: they flew
+with the head until now, and stay on his body now. A cloth half mask, a long beard and some women's long hair reach
+below the neck's base: their ends are drawn in with the collar.
+
+**Where a brute's body cap goes.** Its rows are the hole's own place this frame: the body's rows of `c_spine3` and the two
+shoulders (read before the upload), blended by the rim's own weights 0.42, 0.29, 0.29. It moves with his chest and the
+ragdoll.
+
+**When it is not shown** (the neck is then open as before, with one line saying why):
+- his `c_neck`'s bind place is neither shape's, his joints are in another order, or a cap is farther than 25 cm from
+  that elbow's bind place;
+- that arm is off and the other has no cap;
+- a draw of the cap used no palette of the head's: it is hidden again at once.
+
+If the game's finisher cuts an arm off after the head, the cap on the neck goes back to that arm and the other arm's
+takes over. If the head does not fly after all (hidden, `clean`), the cap is hidden with it. With `neck_cap off` too.
+
+**Offline picture** (the meshes posed by these formulas in a small software renderer, back faces culled; not in the
+repository). Counted over eight views from below and from the sides: how much of what shows at the neck's end is still
+the inside of the skin. Of the pixels of gore: 0.5% for three of the men's caps (the worst ones of 23), 1 pixel in 11000
+for two of the brutes'.
+
+**Logs:**
+- `dismember: X the flying head's neck: the left arm's gore cap closes it, a man's neck (left: group #5 ..., 6 part(s) with
+  a mesh, 3.1 cm from that elbow's bind place; right: ...), at -0.4 0.0 147.1 in his bind pose; his neck stump closes his
+  body; shown by the game's group worker`, or `... the flying head's neck left open: <why>`;
+- 300 ms after the first copy: `decap: X the flying head's neck is CLOSED: N part draw(s) of its gore cap(s) from the
+  head's own palette (left arm's: under the head; right arm's: not used), 0 without it`, or `shows NO cap (none of its
+  draws came)`;
+- `dismember: X his left arm came off after his head: ...` and `dismember: X the neck's gore caps hidden again (1): <why>`.
+
+**Selftest:** `decap_selftest` `TestNeckCap`: the table, every cap placed with its own shape, and that the drawn-in rim
+lies under the cap in a bent pose and in flight.

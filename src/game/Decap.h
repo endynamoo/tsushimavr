@@ -50,6 +50,15 @@
 //                          default again since bout 357, 2026-12-16: drawn rigid it was mangled),
 //                          or rigid on the flying head (`rigid`, an A/B). See "The head's
 //                          simulated gear".
+//   neck_cap on|off        the flying head's neck closed with one of the arm's gore caps (on). See
+//                          "The head's neck closed"
+//   neck_cap_out <cm>      the cap farther out of the neck (below 0: into it) (0)
+//   neck_cap_size <x>      its size, of what closes the neck (1)
+//   neck_cap_turn <deg>    turned about the neck (0)
+//   neck_shrink <x>        how far the skin of the collar is drawn in to the neck's end, 0.2 to 1 (1: left
+//                          as it is, a wide collar; without the word: 0.36, a brute's 0.42)
+//   body_cap on|off        a man with no neck stump (a brute) gets the other arm's cap on his shoulders (on)
+//   body_cap_up <cm>, body_cap_size <x>  that one, higher and larger (0, 1)
 
 #include <cmath>
 #include <cstdint>
@@ -57,6 +66,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+
+#include "game/NeckCaps.h"
 
 namespace tsv::decap {
 
@@ -133,6 +144,15 @@ struct Settings {
     // again since bout 368 ("the head comes off but without the helmet"): what mangled the hair in
     // bout 357 was the shader's row, not the gear (ShaderRow below).
     bool gearRigid = true;
+    // "The head's neck closed" (2026-12-17).
+    bool neckCap = true;
+    float capOut = 0.0f;     // cm
+    float capSize = 1.0f;
+    float capTurn = 0.0f;    // deg
+    float neckShrink = 0.0f; // 0: the neck shape's own (NeckShape::shrink)
+    bool bodyCap = true;
+    float bodyCapUp = 0.0f;  // cm
+    float bodyCapSize = 1.0f;
     bool operator==(const Settings&) const = default;
 };
 
@@ -197,6 +217,18 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
         else if (next == "hide" || next == "off") s->gearRigid = false, ++*i;
         return true;
     }
+    if (w == "neck_cap" || w == "body_cap") {
+        bool* b = w == "neck_cap" ? &s->neckCap : &s->bodyCap;
+        if (next == "on") *b = true, ++*i;
+        else if (next == "off") *b = false, ++*i;
+        return true;
+    }
+    if (w == "neck_cap_out") { number(-15.0f, 15.0f, &s->capOut); return true; }
+    if (w == "neck_cap_size") { number(0.2f, 4.0f, &s->capSize); return true; }
+    if (w == "neck_cap_turn") { number(-360.0f, 360.0f, &s->capTurn); return true; }
+    if (w == "neck_shrink") { number(0.2f, 1.0f, &s->neckShrink); return true; }
+    if (w == "body_cap_up") { number(-20.0f, 20.0f, &s->bodyCapUp); return true; }
+    if (w == "body_cap_size") { number(0.2f, 4.0f, &s->bodyCapSize); return true; }
     if (w == "bleed_ms") {
         float v = static_cast<float>(s->bleedMs);
         number(0.0f, 10000.0f, &v);
@@ -208,18 +240,31 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
 
 inline int Describe(const Settings& s, char* out, size_t size) {
     if (s.fly == Fly::Fragment) {
+        char cap[200];
+        if (!s.neckCap) {
+            std::snprintf(cap, sizeof(cap), "open (`neck_cap off`)");
+        } else {
+            char shrink[24];
+            if (s.neckShrink > 0.0f) std::snprintf(shrink, sizeof(shrink), "x%.2f", s.neckShrink);
+            else std::snprintf(shrink, sizeof(shrink), "as measured");
+            std::snprintf(cap, sizeof(cap),
+                          "closed with an arm's gore cap (%.1f cm out, size x%.2f, turned %.0f deg, the collar drawn "
+                          "in %s%s)",
+                          s.capOut, s.capSize, s.capTurn, shrink,
+                          s.bodyCap ? "; the other arm's on a body with no stump" : "; `body_cap off`");
+        }
         return std::snprintf(out, size,
                              "head_fly fragment (the clean stump and a flying head: his head, hair, helmet and mask "
                              "meshes drawn with a palette of their own, his skeleton untouched; it pops %.0f cm up in "
                              "%d ms, then flies (%.2f of the blade's speed, at most %.0f cm/s, %.0f cm/s up, %.0f "
                              "deg/s tumble), bounces, rolls and rests within %.0f cm; anything it cannot do: `clean`; "
-                             "%s); the neck %s%s",
+                             "%s; its neck %s); the neck %s%s",
                              s.pop, s.popMs, s.push, s.pushMost, s.lift, s.spin, s.flyMost,
                              s.gearRigid ? "the gear the game simulates (masks, their hair and ropes) rigid on the "
                                            "flying head (`head_gear rigid`)"
                                          : "the gear the game simulates (masks, their hair and ropes) HIDDEN with the "
                                            "cut (`head_gear hide`)",
-                             s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)",
+                             cap, s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)",
                              s.bleed && s.spray ? ", the spray at the stump" : "");
     }
     if (s.fly == Fly::Hide) {
@@ -1133,6 +1178,176 @@ struct GroupParts {
         return "";
     }
 };
+
+// --- The head's neck closed (2026-12-17, feat/head-gore-cap) ----------------------------------------
+//
+// The owner: "head dismemberments need they bottom of the flying head to be closed with gore it's
+// currently open". A head mesh ends in a wide open collar: one rim of 64 vertices, 25 cm across at the
+// shoulders, the same on every Mongol head and every Japanese man's (a larger one on the brutes').
+// The neck stump closes the body's side and is drawn there, once.
+//
+// The gore is his own arm's. His model carries the caps the game shows on an arm it has cut off
+// (NeckCaps.h), hidden while the arm is on. One of them is shown at the cut and drawn from the head's
+// palette like his head. In THAT palette only, two kinds of rows are not his skeleton's (no vertex of
+// a head reads the first, and the second only the collar's, checked over every head, hair and gear
+// mesh, docs/DECAPITATION.md):
+//   - the joints that cap is weighted to: neck x CapPlace, the cap turned from his elbow to the neck's
+//     end, gore out, sized to it;
+//   - every joint below the neck and from the left shoulder on (the spine, the clavicles): neck x
+//     NeckPull, the collar drawn in to a flat end of the neck's own width, which the cap covers.
+// `neck` is c_neck's row as kept at the cut, so the cap and the skin's end always meet, however the
+// neck was bent, and both fly with the head.
+//
+// A brute's model has no neck stump, so his body's hole is open too. His other arm's cap closes it: its
+// rows are the hole's own place on his body this frame (RimRow: the spine and the two clavicles, with
+// the weights of the rim), not the flight's.
+//
+// The shapes are his model's bind space (cm), measured offline from the meshes.
+struct NeckShape {
+    const char* name;
+    float neck[3];      // c_neck's bind place: which shape a man has
+    float ring[3];      // the middle of the collar's rim
+    float to[3];        // the middle of the neck's new end
+    float up[3];        // the neck's direction there, into the head
+    float at[3];        // the middle of the cap's rim: a little out of that end
+    float shrink;       // the rim drawn in to this much of its width
+    float half[2];      // the cap's half sizes: across his shoulders, front to back
+    float bodyTo[3];    // the same for the hole in his body
+    float bodyUp[3];
+    float bodyHalf[2];
+};
+inline constexpr NeckShape kNeckShapes[] = {
+    {"a man's", {0.3f, 0.0f, 152.8f}, {0.5f, 0.0f, 148.1f}, {-0.4f, 0.0f, 147.3f}, {0.2f, 0.0f, 0.98f},
+     {-0.4f, 0.0f, 147.1f}, 0.36f, {6.3f, 6.2f}, {0.5f, 0.0f, 144.3f}, {0.27f, 0.0f, 0.96f}, {16.0f, 11.5f}},
+    {"a brute's", {-0.3f, 0.0f, 175.3f}, {-0.95f, 0.0f, 170.5f}, {-1.8f, 0.0f, 167.0f}, {0.15f, 0.0f, 0.99f},
+     {-1.8f, 0.0f, 166.8f}, 0.42f, {9.2f, 9.2f}, {-0.4f, 0.0f, 164.8f}, {0.17f, 0.0f, 0.98f}, {22.0f, 15.5f}},
+};
+inline constexpr float kNeckShapeCm = 3.0f;   // c_neck's bind place this near a shape's: that shape
+inline constexpr float kCapElbowCm = 25.0f;   // a cap's rim this near his elbow's bind place: his arm's
+inline constexpr float kPullFlat = 0.08f;     // of the collar's height left: never a row with no height (its normals)
+inline constexpr float kCapDepth = 0.9f;      // of the cap's own depth
+inline constexpr float kRimWeights[3] = {0.42f, 0.29f, 0.29f};  // the rim's: the spine, the two clavicles
+
+inline const NeckShape* PickNeckShape(const float neckBind[3]) {
+    for (const NeckShape& s : kNeckShapes) {
+        if (Apart(neckBind, s.neck) <= kNeckShapeCm) return &s;
+    }
+    return nullptr;
+}
+
+inline const NeckCap* FindNeckCap(uint64_t hash) {
+    int lo = 0, hi = kNeckCapCount;
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        if (kNeckCaps[mid].hash < hash) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < kNeckCapCount && kNeckCaps[lo].hash == hash ? &kNeckCaps[lo] : nullptr;
+}
+inline bool CapHasJoint(const NeckCap& c, int j) {
+    return j >= c.joint && j < c.joint + 32 && ((c.joints >> (j - c.joint)) & 1u);
+}
+inline int CapLastJoint(const NeckCap& c) {
+    int last = c.joint;
+    for (int b = 0; b < 32; ++b) {
+        if ((c.joints >> b) & 1u) last = c.joint + b;
+    }
+    return last;
+}
+
+// out = a x b, both three rows of four floats (b first).
+inline void Compose(const float* a, const float* b, float* out) {
+    for (int i = 0; i < 3; ++i) {
+        for (int k = 0; k < 4; ++k) {
+            out[i * 4 + k] = a[i * 4] * b[k] + a[i * 4 + 1] * b[4 + k] + a[i * 4 + 2] * b[8 + k] +
+                             (k == 3 ? a[i * 4 + 3] : 0.0f);
+        }
+    }
+}
+
+inline void Unit(const float v[3], float out[3]) {
+    const float len = std::sqrt(Dot(v, v));
+    for (int k = 0; k < 3; ++k) out[k] = len > 1e-6f ? v[k] / len : (k == 2 ? 1.0f : 0.0f);
+}
+inline void Cross3(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+// The collar drawn in (bind space to bind space): about the rim's middle, `shrink` across the neck and
+// kPullFlat along it, the middle to the neck's new end.
+inline void NeckPull(const NeckShape& s, float shrink, float row[kRowFloats]) {
+    float n[3];
+    Unit(s.up, n);
+    for (int i = 0; i < 3; ++i) {
+        row[i * 4 + 3] = s.to[i];
+        for (int k = 0; k < 3; ++k) {
+            row[i * 4 + k] = (i == k ? shrink : 0.0f) + (kPullFlat - shrink) * n[i] * n[k];
+            row[i * 4 + 3] -= row[i * 4 + k] * s.ring[k];
+        }
+    }
+}
+
+// The cap from his elbow (bind space) to `to`, its gore facing `out`, its rim's half sizes `half`
+// (across his shoulders, front to back) turned by `turn` radians about `out`. Never mirrored.
+inline void CapPlace(const NeckCap& c, const float to[3], const float out[3], const float half[2], float turn,
+                     float row[kRowFloats]) {
+    float n[3], a[3], b[3], tn[3], ta[3], tb[3];
+    Unit(c.normal, n);
+    const float up[3] = {-n[2] * n[0], -n[2] * n[1], 1.0f - n[2] * n[2]};
+    Unit(up, a);
+    Cross3(n, a, b);
+    Unit(out, tn);
+    const float side[3] = {-tn[1] * tn[0], 1.0f - tn[1] * tn[1], -tn[1] * tn[2]};
+    Unit(side, ta);
+    Cross3(tn, ta, tb);
+    const float cs = std::cos(turn), sn = std::sin(turn);
+    const float sa = half[0] / c.half[0], sb = half[1] / c.half[1];
+    for (int i = 0; i < 3; ++i) {
+        const float ua = ta[i] * cs + tb[i] * sn, ub = tb[i] * cs - ta[i] * sn;
+        row[i * 4 + 3] = to[i];
+        for (int k = 0; k < 3; ++k) {
+            row[i * 4 + k] = sa * ua * a[k] + sb * ub * b[k] + kCapDepth * tn[i] * n[k];
+            row[i * 4 + 3] -= row[i * 4 + k] * c.at[k];
+        }
+    }
+}
+
+// The cap under the head, and the one on a body with no stump, with the live words.
+inline void HeadCapPlace(const NeckShape& s, const NeckCap& c, const Settings& w, float row[kRowFloats]) {
+    float n[3], out[3], to[3];
+    Unit(s.up, n);
+    for (int k = 0; k < 3; ++k) out[k] = -n[k], to[k] = s.at[k] + out[k] * w.capOut;
+    const float half[2] = {s.half[0] * w.capSize, s.half[1] * w.capSize};
+    CapPlace(c, to, out, half, w.capTurn * kDegree, row);
+}
+inline void BodyCapPlace(const NeckShape& s, const NeckCap& c, const Settings& w, float row[kRowFloats]) {
+    float n[3], to[3];
+    Unit(s.bodyUp, n);
+    for (int k = 0; k < 3; ++k) to[k] = s.bodyTo[k] + n[k] * w.bodyCapUp;
+    const float half[2] = {s.bodyHalf[0] * w.bodyCapSize, s.bodyHalf[1] * w.bodyCapSize};
+    CapPlace(c, to, n, half, 0.0f, row);
+}
+
+// The rim's place on his body: its three joints' rows with the rim's weights, as the game skins it.
+inline void RimRow(const float* spine, const float* left, const float* right, float out[kRowFloats]) {
+    for (int k = 0; k < kRowFloats; ++k) {
+        out[k] = kRimWeights[0] * spine[k] + kRimWeights[1] * left[k] + kRimWeights[2] * right[k];
+    }
+}
+
+// Which arm's cap goes where: under the head the left arm's, else the right's; on a body with no stump
+// the other one. An arm that is off keeps its own cap. -1: none.
+struct CapPlan {
+    int head = -1, body = -1;
+};
+inline CapPlan PlanCaps(const bool usable[2], bool bodyOpen) {
+    CapPlan p;
+    p.head = usable[0] ? 0 : usable[1] ? 1 : -1;
+    if (bodyOpen && p.head == 0 && usable[1]) p.body = 1;
+    return p;
+}
 
 // The sites (build v1053.9.1110.1020), each found at its place by its bytes, else by its
 // pattern once in .text. `hook` from the pattern's start to the hooked instruction.
