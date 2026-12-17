@@ -3971,6 +3971,7 @@ struct KillRun {
     uintptr_t thing = 0;      // the thing it was asked on: its moves are logged
     uint64_t key = 0, at = 0;
     uint64_t move = 0;        // that thing's current move, last seen
+    bool seen = false;        // it was the kill's own
     bool landed = false;
     bool full = false;        // the long beheading: fear_finish is asked after fear_turn
     uint64_t finishAt = 0;    // when it was asked last
@@ -4306,6 +4307,7 @@ void TwoHandStep(uintptr_t jin, uint64_t now, bool dead, bool twoHands) {
         const uint64_t move = KatanaMoveKey(run.thing);
         if (move != run.move) {
             run.move = move;
+            run.seen = run.seen || move == run.key;
             Log("%s: %s: %llu ms: the thing's move is %016llX (%s)", kf::kName, kf::NameOf(run.key),
                 static_cast<unsigned long long>(now - run.at), static_cast<unsigned long long>(move),
                 move == kf::kBeheadTurn ? "fear_turn" : kf::NameOf(move));
@@ -12773,6 +12775,17 @@ bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage
                      katana ? katanafinish::Blade::Katana : katanafinish::Blade::Tanto, before, 2.0f * before, false, now, &asked);
         uint64_t yesKey = play ? play->key : 0;
         if (play || AskFromAbove(jin, target, config.air, own, true, now, &yesKey, &why)) {
+            // Deeper into it (the owner, bout 378: "start a little deeper into the animation so it's more
+            // smooth"): the clip's first `skip` s pass at kSkipFactor, for the two of them only.
+            const float skip = config.air.dash.skip;
+            if (skip > 0.0f) {
+                const float hold = skip / airdash::kSkipFactor;
+                const int his = mushin::HoldTime(jin, airdash::kSkipFactor, hold);
+                const int theirs = his >= 0 ? mushin::HoldTime(target, airdash::kSkipFactor, hold) : -1;
+                if (his >= 0 && theirs < 0) mushin::ReleaseTime(his);  // never one without the other
+                Log("%s: the clip's first %.2f s in %.2f s (x%.0f on the two of them): %s", airdash::kName, skip, hold,
+                    airdash::kSkipFactor, theirs >= 0 ? "held" : "NOT held: from its start");
+            }
             Log("%s: the game PLAYS its kill from above on %llX, key %016llX", airdash::kName,
                 static_cast<unsigned long long>(target), static_cast<unsigned long long>(yesKey));
             arbiter::NoteHit();
@@ -13057,8 +13070,39 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                     }
                 }
             }
+            // After it lands: what gives the body back before its time (GameMove.h AfterLanding).
+            gamemove::AfterLanding after;
+            {
+                static uint32_t strokes = 0;
+                static uint64_t strokeAt = 0, stickSince = 0;
+                const uint32_t strokesNow = arbiter::HandStrokes();
+                const uint64_t in = g_move.sinceLanded(now);
+                if (!in) strokeAt = 0;
+                if (strokesNow != strokes) {
+                    strokes = strokesNow;
+                    strokeAt = in;
+                }
+                int rest = 0, touch = 0;
+                float stick = 0.0f;
+                if (!xr::LeftThumbSensors(&rest, &touch, &stick) || !(stick >= 0.6f)) {
+                    stickSince = 0;
+                } else if (!stickSince) {
+                    stickSince = now;
+                }
+                const KillRun& run = g_killRun;
+                if (in && run.target == target && !run.full && run.thing) {
+                    const uint64_t move = KatanaMoveKey(run.thing);
+                    after.weaponOver = move != 0 && run.move == run.key && move != run.key;
+                    after.weaponOver = after.weaponOver || (run.move != 0 && run.move != run.key && run.seen);
+                }
+                const katanafinish::Settings words = TwoHandSettings();
+                after.wants = in && !(run.target == target && run.full) &&
+                              gamemove::WantsControl(in, strokeAt, stickSince ? now - stickSince : 0,
+                                                     static_cast<uint32_t>(words.release * 1000.0f),
+                                                     static_cast<uint32_t>(words.releaseStick * 1000.0f));
+            }
             const gamemove::Event event = g_move.Update(now, MoveValue(g_move.kind(), target),
-                                                        action, jinMove, gameHit);
+                                                        action, jinMove, gameHit, after);
             if (g_move.actionAfter() >= 0 || fakeattack::EndSufferingResult() > 0) {
                 g_moveActed.store(true, std::memory_order_relaxed);
             }
@@ -13203,11 +13247,11 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                 }
             }
             if (event == gamemove::Event::Done) {
-                Log("finisher: the game's %s ended %s",
-                    name, g_move.endedByAction() ? "by Jin's action (the game started something "
-                                                   "else)"
-                          : g_move.endedByMove() ? "as Jin's own move ended after its hit"
-                                                 : "by its time");
+                Log("finisher: the game's %s ended %s, %llu ms after X, %llu after it landed", name,
+                    gamemove::EndedByText(g_move.endedBy()),
+                    static_cast<unsigned long long>(now - g_move.startedAt()),
+                    static_cast<unsigned long long>(
+                        g_move.landedAfter() ? now - g_move.startedAt() - g_move.landedAfter() : 0));
                 seenTarget = 0;
                 // Mushin's strike landed but left him standing when it was meant to kill (his
                 // guard took the game's hit, or it did less than planned): the player's hit now,

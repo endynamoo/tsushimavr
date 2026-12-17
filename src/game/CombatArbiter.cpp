@@ -36,6 +36,7 @@ bool g_followedOurs = false;   // that hold is a pair of ours (else the game's o
 // For any thread.
 std::atomic<int> g_owner{static_cast<int>(Owner::Player)};
 std::atomic<float> g_handSpeed{0.0f};
+std::atomic<uint32_t> g_handStrokes{0};
 std::atomic<uint64_t> g_brokeOutMs{0};  // the last break-out, 0 none since the last hold began
 std::atomic<bool> g_pairOurs{false};  // the hold followed now is a pair of ours
 std::atomic<bool> g_bowOnHand{false};
@@ -169,6 +170,7 @@ void Update() {
         g_handQpc = qpc;
         g_hand.Update(position, valid, dt);
         step = g_body.Update(now, gameMove, pair, g_hand.starts());
+        g_handStrokes.store(g_hand.starts(), std::memory_order_relaxed);
         if (g_body.holding() && g_body.holdStart() != g_followedHold) {
             g_followedHold = g_body.holdStart();
             holdBegan = true;
@@ -378,6 +380,7 @@ bool BodyTraceDue(Owner* owner) {
 }
 
 float HandSpeed() { return g_handSpeed.load(std::memory_order_relaxed); }
+uint32_t HandStrokes() { return g_handStrokes.load(std::memory_order_relaxed); }
 
 // The feature table's row (docs/FEATURE-BASE.md P5): the hub's call, unchanged, from the table.
 namespace {

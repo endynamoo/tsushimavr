@@ -745,9 +745,9 @@ void TestEndByAction() {
         m.Start(Kind::Finisher, 1000, 10.0f, 0x100);
         m.Update(1020, 10.0f, 0x101);
         Check("end: lands", m.Update(1250, 0.0f, 0x101) == Event::Landed);
-        Check("end: the move's own actions before endMinMs",
-              m.Update(1500, 0.0f, 0x102) == Event::Nothing &&
-                  m.Update(1250 + finisher.endMinMs - 1, 0.0f, 0x103) == Event::Nothing);
+        Check("end: the move's own actions before kEndFloorMs",
+              m.Update(1350, 0.0f, 0x102) == Event::Nothing &&
+                  m.Update(1250 + kEndFloorMs - 1, 0.0f, 0x103) == Event::Nothing);
         Check("end: the same action holds", m.Update(1250 + finisher.endMinMs + 100, 0.0f, 0x103) ==
                                                 Event::Nothing);
         Check("end: a new one hands back",
@@ -777,9 +777,60 @@ void TestEndByAction() {
     }
 }
 
+// What gives the body back early (the owner, bout 378: "I was in an animation too long").
+void TestEndEarly() {
+    using namespace tsv::gamemove;
+    const auto landed = [](Kind kind) {
+        GameMove m;
+        m.SetEndByAction(true);
+        m.Start(kind, 1000, 10.0f, 0x100);
+        m.Update(1020, 10.0f, 0x101);
+        m.Update(1437, 0.0f, 0x101);
+        return m;
+    };
+    {
+        // Bout 378, 13:33:45: the action changed 1124 ms after the landing; kept to 2812 ms then.
+        GameMove m = landed(Kind::Finisher);
+        Check("early: not yet", m.Update(2500, 0.0f, 0x101) == Event::Nothing);
+        Check("early: at the action's change", m.Update(2561, 0.0f, 0x102) == Event::Done &&
+                                                   m.endedBy() == EndedBy::Action);
+    }
+    for (const Kind kind : {Kind::Finisher, Kind::Backstab}) {
+        GameMove m = landed(kind);
+        AfterLanding over;
+        over.weaponOver = true;
+        Check("early: the weapon, not under the floor",
+              m.Update(1437 + kEndFloorMs - 1, 0.0f, 0x101, kMoveStateUnknown, false, over) == Event::Nothing);
+        Check("early: the weapon at rest", m.Update(1437 + kEndFloorMs, 0.0f, 0x101, kMoveStateUnknown, false, over) ==
+                                                   Event::Done &&
+                                               m.endedBy() == EndedBy::Weapon);
+        GameMove p = landed(kind);
+        AfterLanding wants;
+        wants.wants = true;
+        Check("early: the player", p.Update(2200, 0.0f, 0x101, kMoveStateUnknown, false, wants) == Event::Done &&
+                                       p.endedBy() == EndedBy::Player);
+    }
+    {
+        GameMove m;
+        m.SetEndByAction(true);
+        m.Start(Kind::Finisher, 1000, 10.0f, 0x100);
+        AfterLanding both;
+        both.weaponOver = both.wants = true;
+        Check("early: never before it lands", m.Update(1200, 10.0f, 0x101, kMoveStateUnknown, false, both) == Event::Nothing);
+        GameMove o = landed(Kind::Counter);
+        Check("early: the other kinds as before", o.Update(1900, 0.0f, 0x101, kMoveStateUnknown, false, both) == Event::Nothing);
+    }
+    Check("wants: a stroke after the follow-through", WantsControl(950, 940, 0, 700, 900));
+    Check("wants: not the stroke of before", !WantsControl(950, 480, 0, 700, 900));
+    Check("wants: not yet", !WantsControl(650, 640, 900, 700, 900));
+    Check("wants: the stick held", WantsControl(910, 0, 210, 700, 900) && !WantsControl(910, 0, 120, 700, 900));
+    Check("wants: 0 is never", !WantsControl(2000, 1900, 900, 0, 0));
+}
+
 int main() {
     TestFinisher();
     TestEndByAction();
+    TestEndEarly();
     TestGameMove();
     TestBroken();
     for (const float fps : {60.0f, 72.0f, 144.0f}) {

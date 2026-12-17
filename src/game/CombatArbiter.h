@@ -621,6 +621,8 @@ void SetTrace(bool on);
 bool BodyTraceDue(Owner* owner);
 // The player's right hand speed in the room (cm/s), for the 'body:' line.
 float HandSpeed();
+// Strokes of the right hand begun so far (HandSwing::starts). Any thread.
+uint32_t HandStrokes();
 
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P5): Update, at the
 // image's body point after the hub's DashGround, before realhit's.

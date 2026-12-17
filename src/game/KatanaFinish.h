@@ -387,6 +387,8 @@ struct Settings {
     bool head = true;
     bool full = false;     // two_hand_behead full
     float reach = 36.0f;   // cm from his neck joint
+    float release = 0.7f;       // s after a kill lands: from then on a new swing gives the body back (0: never)
+    float releaseStick = 0.9f;  // s: from then on the stick does, held 0.2 s (0: never)
     bool operator==(const Settings& o) const {
         return on == o.on && head == o.head && full == o.full && reach == o.reach;
     }
@@ -604,6 +606,12 @@ inline Settings Parse(const std::string& text) {
         if (was == "two_hand_reach") {
             const float v = static_cast<float>(std::atof(word.c_str()));
             if (v >= 10.0f && v <= 60.0f) s.reach = v;
+        }
+        if (was == "release" || was == "release_stick") {
+            const float v = static_cast<float>(std::atof(word.c_str()));
+            if (word[0] >= '0' && word[0] <= '9' && v >= 0.0f && v <= 3.0f) {
+                (was == "release" ? s.release : s.releaseStick) = v;
+            }
         }
         was = word;
         word.clear();

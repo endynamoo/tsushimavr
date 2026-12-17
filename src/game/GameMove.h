@@ -229,6 +229,40 @@ inline constexpr uint32_t kMoveOverFloorMs = 400;
 // ends), so the hit's follow-through plays before the chain's next strike may start.
 inline constexpr uint32_t kMushinAfterMs = 250;
 
+// When a kill that landed gives the body back (the owner, bout 378: "I was in an animation too long we
+// need a way to dynamically set the correct time to give control to the animation"). There the blow landed
+// at 437 ms, Jin's action changed at 1561 and the katana was at rest again at 1593, but endMinMs (1200
+// after the landing) took that change for the move's own and kept him to 2812: three swings ignored and a
+// hit taken. In the 40 kills of bouts 371 to 378 no action changed between the landing and the move's end.
+// So, for the finisher and the backstab, the first of these ends it:
+//   his action changes, from kEndFloorMs after the landing on;
+//   the weapon the kill was asked on has gone on to another move (AfterLanding::weaponOver);
+//   the player asks for control (AfterLanding::wants: finishers.txt `release`, `release_stick`);
+//   endMaxMs, as before.
+inline constexpr uint32_t kEndFloorMs = 250;
+inline bool EndsEarly(Kind kind) { return kind == Kind::Finisher || kind == Kind::Backstab; }
+struct AfterLanding {
+    bool weaponOver = false;
+    bool wants = false;
+};
+enum class EndedBy { Time, Action, JinsMove, Weapon, Player };
+inline const char* EndedByText(EndedBy e) {
+    switch (e) {
+        case EndedBy::Action: return "by Jin's action (the game started something else)";
+        case EndedBy::JinsMove: return "as Jin's own move ended after its hit";
+        case EndedBy::Weapon: return "as the weapon went on from the kill (at rest again)";
+        case EndedBy::Player: return "by the player (a swing or the stick, after the follow-through)";
+        default: return "by its time";
+    }
+}
+
+// Whether the player asks for control back `in` ms after the landing: a new stroke of the hand from
+// `releaseMs` on (`strokeAt` ms after the landing, 0 none), or the stick held from `stickMs` on. 0: never.
+inline bool WantsControl(uint64_t in, uint64_t strokeAt, uint64_t stickHeldMs, uint32_t releaseMs, uint32_t stickMs) {
+    if (releaseMs && in >= releaseMs && strokeAt >= releaseMs) return true;
+    return stickMs && in >= stickMs && stickHeldMs >= 200;
+}
+
 // Mushin's strikes too (bout 210: his X's move ended at state -1 1.8 s after X, and the body was
 // held 0.2 s more for nothing; the late hit then waited another 0.4 s).
 inline bool EndsWithJinsMove(Kind kind) {
@@ -295,6 +329,7 @@ public:
         longest_ = static_cast<uint64_t>(static_cast<float>(kLongestMs) * stretch_ + 0.5f);
         byHit_ = false;
         byMoveEnd_ = false;
+        endedBy_ = EndedBy::Time;
         phase_ = Phase::Waiting;
         started_ = now;
         landed_ = 0;
@@ -339,7 +374,8 @@ public:
     // `gameHit`: the game's own hit by Jin on the target came since X (GameOwnHit): it landed,
     // even if his health did not fall (blocked, or a hit that does nothing to him).
     Event Update(uint64_t now, float health, int64_t action = kUnknown,
-                 int32_t moveState = kMoveStateUnknown, bool gameHit = false) {
+                 int32_t moveState = kMoveStateUnknown, bool gameHit = false,
+                 const AfterLanding& after = {}) {
         if (phase_ == Phase::None) {
             return Event::Nothing;
         }
@@ -441,6 +477,7 @@ public:
                 if (!idleSince_) idleSince_ = now;
                 if (now - idleSince_ >= kMoveOverMs && in >= kMushinAfterMs * stretch_) {
                     phase_ = Phase::None;
+                    endedBy_ = EndedBy::JinsMove;
                     byMoveEnd_ = true;
                     return Event::Done;
                 }
@@ -448,12 +485,20 @@ public:
         }
         if (endByAction_ && profile_.endMaxMs) {
             const uint64_t in = now - landed_;
+            const bool early = EndsEarly(kind_);
+            if (early && in >= kEndFloorMs && (after.weaponOver || after.wants)) {
+                phase_ = Phase::None;
+                endedBy_ = after.weaponOver ? EndedBy::Weapon : EndedBy::Player;
+                return Event::Done;
+            }
             if (action != kUnknown) {
-                // Until endMinMs, every action it plays is still the move's own.
-                if (in < profile_.endMinMs || landedAction_ == kUnknown) {
+                // Until then, every action it plays is still the move's own.
+                const uint32_t least = early ? static_cast<uint32_t>(kEndFloorMs * stretch_) : profile_.endMinMs;
+                if (in < least || landedAction_ == kUnknown) {
                     landedAction_ = action;
                 } else if (action != landedAction_) {
                     phase_ = Phase::None;
+                    endedBy_ = EndedBy::Action;
                     byAction_ = true;
                     return Event::Done;
                 }
@@ -485,6 +530,9 @@ public:
     bool landedByHit() const { return byHit_; }
     // Whether the last Mushin strike ended as Jin's own move ended after its hit.
     bool endedByMove() const { return byMoveEnd_; }
+    EndedBy endedBy() const { return endedBy_; }
+    // ms since it landed, 0 before that.
+    uint64_t sinceLanded(uint64_t now) const { return phase_ == Phase::Landed && now > landed_ ? now - landed_ : 0; }
     float stretch() const { return stretch_; }
     uint64_t startedAt() const { return started_; }
     // Whether the last miss came because Jin's own move had ended (kMoveOverMs), and when it
@@ -519,6 +567,7 @@ private:
     bool gaveUp_ = false;    // GiveUpStart
     bool byHit_ = false;
     bool byMoveEnd_ = false;
+    EndedBy endedBy_ = EndedBy::Time;
     float stretch_ = 1.0f;
     uint64_t longest_ = kLongestMs;
 };

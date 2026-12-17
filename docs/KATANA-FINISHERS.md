@@ -38,7 +38,9 @@ strike takes the head off. A pole or a mace is not katana class: nothing changes
 |---|---|---|
 | `two_hand on\|off` | on | all of it |
 | `two_hand_head on\|off` | on | the beheading on a head strike; off: a finisher there too |
-| `two_hand_reach <cm>` | 30 | how near the neck joint is the neck (10 to 60) |
+| `two_hand_reach <cm>` | 36 | how near the neck joint is the neck (10 to 60) |
+| `release <s>` | 0.7 | any kill: this long after it lands a new swing gives your body back (0 to 3; 0 never) |
+| `release_stick <s>` | 0.9 | the same for the stick, held 0.2 s |
 | `two_hand_behead quick\|full` | quick | 1.6 s, or the long one (below) |
 
 ## What was found

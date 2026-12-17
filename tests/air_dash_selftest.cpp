@@ -76,7 +76,7 @@ void Words() {
         tsv::airassassin::Settings a;
         const std::string own[] = {"air", "dash", "auto", "0.8"};
         tsv::airassassin::ParseWords(own, 4, 0, &a);
-        Check("words: auto", a.dash.autoStrike == 0.8f && Settings{}.autoStrike == 0.12f);
+        Check("words: auto", a.dash.autoStrike == 0.8f && Settings{}.autoStrike == 0.0f);
     }
     Check("words: off", !s.dash.on && s.on);
     Check("words: the fall's own after the dash's", s.pull == 300.0f);
@@ -202,10 +202,10 @@ void Flights() {
     const float start[3] = {1100.0f, 0.0f, 350.0f};
     Run r = Fly(s, start, 1.0f);
     Check("dash: 11 m, there within 1.15 s", r.arrived && r.arrivedMs < 1150);
-    Check("leap: up first, then down", r.top > start[2] + 40.0f && r.top < start[2] + 250.0f);
+    Check("leap: up first, then down", r.top > start[2] + 20.0f && r.top < start[2] + 250.0f);
     Check("leap: gravity bends it all the way", r.bend < 40.0f);
     Check("leap: no faster than a leap", r.fastest < 1700.0f);
-    Check("dash: not inside him, at striking distance", r.closest > 80.0f && r.closest < 135.0f);
+    Check("dash: not inside him, at striking distance", r.closest > 80.0f && r.closest < 100.0f + s.early * s.speed + 20.0f);
     Check("leap: he does not hang there: on his feet at the end", r.at[2] < 1.0f);
     {
         // Nearly above him, 6 m up: a fall, never thrown down faster than gravity does it.
@@ -215,7 +215,7 @@ void Flights() {
                                                   f.steepest > -std::sqrt(2.0f * 1500.0f * 560.0f) - 30.0f);
         const float flat[3] = {400.0f, 0.0f, 60.0f};
         const Run n = Fly(s, flat, 0.35f);
-        Check("leap: a near one is hopped at", n.arrived && n.arrivedMs >= 400 && n.arrivedMs < 560 && n.top > 85.0f);
+        Check("leap: a near one is hopped at", n.arrived && n.arrivedMs >= 230 && n.arrivedMs < 420 && n.top > 65.0f);
     }
     Check("dash: no strike: the time runs out at 2 s", r.end == End::TimeOver && r.ms >= 2000 && r.ms < 2050);
     Check("dash: the world at 0.35", r.slowest == s.slow);

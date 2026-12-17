@@ -49,11 +49,12 @@ inline constexpr const char* kName = "air dash";
 inline constexpr float kAheadDeg = 75.0f;       // either side of the gaze, when none is looked at
 inline constexpr float kDegPerCm = 0.005f;      // a far enemy counts 6 degrees more at 12 m
 inline constexpr float kMostUp = 200.0f;        // cm: an enemy higher over the feet is no target
-inline constexpr float kLeastFlight = 0.45f;    // s: even a near one is leapt at
+inline constexpr float kLeastFlight = 0.32f;    // s: even a near one is leapt at
 inline constexpr float kMostFlight = 1.1f;      // s: a far one is leapt at faster (a fall may be longer)
 inline constexpr float kMostFall = 1.5f;        // s
 inline constexpr float kArrive = 30.0f;         // cm from the point: there
 inline constexpr float kNearFoe = 120.0f;       // cm past `stand`: near enough for the strike
+inline constexpr float kSkipFactor = 4.0f;       // how fast the kill's first `skip` s pass
 inline constexpr uint64_t kStuckMs = 250;       // no nearer for this long: something in the way
 inline constexpr uint64_t kLetGoMs = 120;       // the trigger up this long is let go
 inline constexpr uint64_t kGroundMs = 150;      // on the ground this long is landed
@@ -67,7 +68,7 @@ inline constexpr float kRestSpeed = 200.0f;     // cm/s on the flat, once the da
 struct Settings {
     bool on = true;
     float reach = 1200.0f;
-    float speed = 900.0f;
+    float speed = 1150.0f;
     float gravity = 1500.0f;  // the jump's own
     float slow = 0.35f;
     float time = 2.0f;
@@ -76,11 +77,13 @@ struct Settings {
     float over = 60.0f;
     float gaze = 25.0f;
     float wait = 0.15f;
-    float autoStrike = 0.12f;
+    float autoStrike = 0.0f;
+    float early = 0.06f;  // s of the leap still to fly: the strike is due already (the kill closes the rest)
+    float skip = 0.35f;   // s of the kill's clip passed over at its start
     bool operator==(const Settings& o) const {
         return on == o.on && reach == o.reach && speed == o.speed && slow == o.slow && time == o.time &&
                stand == o.stand && standTanto == o.standTanto && over == o.over && gaze == o.gaze &&
-               wait == o.wait && gravity == o.gravity && autoStrike == o.autoStrike;
+               wait == o.wait && gravity == o.gravity && autoStrike == o.autoStrike && early == o.early && skip == o.skip;
     }
     bool operator!=(const Settings& o) const { return !(*this == o); }
 };
@@ -106,6 +109,7 @@ inline int ParseWords(const std::string* words, int count, int i, Settings* s) {
         {"gravity", &s->gravity, 300.0f, 4000.0f},
         {"over", &s->over, 0.0f, 250.0f},      {"gaze", &s->gaze, 5.0f, 90.0f},
         {"wait", &s->wait, 0.0f, 1.0f},        {"auto", &s->autoStrike, 0.0f, 4.0f},
+        {"early", &s->early, 0.0f, 0.5f},      {"skip", &s->skip, 0.0f, 1.0f},
     };
     for (const Number& n : numbers) {
         if (w != n.word) continue;
@@ -308,7 +312,7 @@ public:
             }
             const bool late = since >= static_cast<uint64_t>(flight_ * 1000.0f) + kStuckMs;
             const bool stuck = late || in.now - bestAt_ >= kStuckMs;
-            if (out.left <= kArrive || ((stuck || down) && beside)) {
+            if (out.left <= std::fmax(kArrive, s_.early * s_.speed) || ((stuck || down) && beside)) {
                 arrived_ = out.arrived = true;
                 arrivedAt_ = in.now;
             } else if (down) {

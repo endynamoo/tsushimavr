@@ -579,9 +579,10 @@ tanto: in the game's kill the tanto (joint 639) is in his fist`.
 | Word in `tanto.txt` | Default | Meaning |
 |---|---|---|
 | `air dash on\|off` | on | all of it |
-| `air dash reach <cm>`, `air dash speed <cm/s>` | 1200, 900 | how far an enemy may be; the leap over the ground, in real time |
+| `air dash early <s>`, `air dash skip <s>` | 0.06, 0.35 | the kill starts with this much of the leap left; this much of its clip passes at 4 times the speed, on the two of them only |
+| `air dash reach <cm>`, `air dash speed <cm/s>` | 1200, 1150 | how far an enemy may be; the leap over the ground, in real time |
 | `air dash gravity <cm/s2>` | 1500 | what bends it (less: a longer hang, a higher arc) |
 | `air dash slow <x>`, `air dash time <s>` | 0.35, 2 | the world's speed (1: none); the dash and the strike together, real time |
 | `air dash stand <cm>`, `air dash stand_tanto <cm>`, `air dash over <cm>` | 100, 95, 60 | where it arrives |
-| `air dash auto <s>` | 0.12 | the strike by itself, this long after arriving (0 at once, 4 never) |
+| `air dash auto <s>` | 0 | the strike by itself, this long after arriving (0 at once, 4 never) |
 | `air dash gaze <deg>`, `air dash wait <s>` | 25, 0.15 | what "looked at" is; after leaving the ground |
