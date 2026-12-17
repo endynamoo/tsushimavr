@@ -26043,6 +26043,7 @@ void OnSetPose(SafetyHookContext& ctx) {
     static movefollow::HeadLead moveLead;  // the eye takes his head's motion in the move
     static bool moveLeadOn = false;        // this image's: the move holds and move_follow_head
     static bool moveViewOn = false;        // this image's: the move holds (MoveFollow.h MoveView)
+    static float moveViewGaze = NAN;  // the player's gaze in the last image before the kill move, then kept
     static movefollow::Settings moveViewSet;  // its words this image
     static movefollow::MoveViewEase moveViewEase;
     static gamemove::Kind moveFollowKind = gamemove::Kind::Finisher;
@@ -26293,6 +26294,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 const movefollow::Step step = moveFollow.Update(
                     killMove, onHero ? front : NAN, followDt, now, follow, gaze);
                 moveLeadOn = killMove && follow.on && follow.head;
+                if (!moveViewOn && std::isfinite(gaze)) moveViewGaze = gaze;
                 moveViewOn = killMove && follow.on;
                 moveViewSet = follow;
                 if (step.started) {
@@ -26519,13 +26521,38 @@ void OnSetPose(SafetyHookContext& ctx) {
                     moveViewEase.weight() < 0.5f && bodyHero && moveViewOn ? "IN" : "OUT",
                     vs.viewBackCm, vs.viewUpCm, vs.viewTiltDeg, vs.fade ? "" : " (no fade)");
             }
-            // Still (MoveFollow.h): where it backed up to at the start, whatever he turns.
-            static float alongAtStart = NAN;
-            if (changed && bodyHero && moveViewOn) alongAtStart = std::isfinite(jinFront) ? jinFront : facing;
-            if (w > 0.0f) {
-                const float along = vs.Still() && std::isfinite(alongAtStart) ? alongAtStart
-                                    : std::isfinite(jinFront)                 ? jinFront
-                                                                              : facing;
+            // Still (MoveFollow.h StillEye): the two kept in front of an eye that stands.
+            static movefollow::StillEye still;
+            uintptr_t stillVictim = 0;
+            float stillAt[3] = {}, jinGround[3] = {}, hisGround[3] = {};
+            bool stillOn = false;
+            if ((changed || w > 0.0f) && vs.Still()) {
+                gamemove::Kind stillKind = gamemove::Kind::Finisher;
+                static uintptr_t lastVictim = 0;
+                if (realhit::CurrentMove(&stillKind, &stillVictim) && stillVictim) lastVictim = stillVictim;
+                uintptr_t stillJin = 0, stillIgnore = 0;
+                if (ReadJin(onHero ? view : 0, &stillJin, &stillIgnore) && stillJin &&
+                    ReadBytes(stillJin + 0x180, jinGround, sizeof(jinGround))) {
+                    const bool his = lastVictim && ReadBytes(lastVictim + 0x180, hisGround, sizeof(hisGround));
+                    if (changed && bodyHero && moveViewOn) {
+                        still.Begin(jinGround, his ? hisGround : nullptr, std::isfinite(moveViewGaze) ? moveViewGaze : facing,
+                                    eye[14], vs);
+                    }
+                    stillOn = still.At(jinGround, his ? hisGround : nullptr, stillAt);
+                }
+            }
+            if (w > 0.0f && stillOn) {
+                const float tilt = vs.viewTiltDeg * w / 57.2957795f;
+                movefollow::ApplyMoveView(centre, still.gaze(), 0.0f, 0.0f, tilt);
+                movefollow::ApplyMoveView(restView, still.gaze(), 0.0f, 0.0f, tilt);
+                for (int k = 0; k < 3; ++k) {
+                    const float shift = (stillAt[k] - eye[12 + k]) * w;
+                    centre[12 + k] += shift;
+                    restView[12 + k] += shift;
+                    eye[12 + k] += shift;
+                }
+            } else if (w > 0.0f) {
+                const float along = std::isfinite(jinFront) ? jinFront : facing;
                 const float tilt = vs.viewTiltDeg * w / 57.2957795f;
                 movefollow::ApplyMoveView(centre, along, vs.viewBackCm * w, vs.viewUpCm * w, tilt);
                 movefollow::ApplyMoveView(restView, along, vs.viewBackCm * w, vs.viewUpCm * w,

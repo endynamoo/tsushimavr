@@ -3263,6 +3263,7 @@ struct CounterCut {
 void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
                     const CounterCut& cc);
 int ReactRank(uintptr_t target);
+int KillRank(uintptr_t target);
 dodgecounter::Config DodgeCounterConfig();  // dodge_counter.txt, below
 bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const CounterCut& cc);
 std::atomic<uintptr_t> g_counterKill{0};  // the victim of a perfect counter's kill (CounterKillOn)
@@ -4657,7 +4658,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         landed.killed = !(g_before > hit.amount);
         // A kill by the blade itself is a finisher too: real time now, and the swing goes on below as
         // any killing swing does (its own cut when it takes a part off, else the game's finisher).
-        if (landed.killed && ReactRank(target) <= 0 && DodgeCounterConfig().finisher) {
+        if (landed.killed && ReactRank(target) < 2 && DodgeCounterConfig().finisher) {
             blockhit::EndPerfect("the blade's own killing counter");
         }
     }
@@ -5368,7 +5369,7 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     t.health = Health(target);
     if (damage == DashDamage::Counter) {
         hit.amount = SureCap(target,
-                             parrycounter::Amount(t.plain, t.health, ReactRank(target), counterTimes),
+                             parrycounter::Amount(t.plain, t.health, KillRank(target), counterTimes),
                              "the perfect counter");
     } else if (damage == DashDamage::Mushin) {
         hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
@@ -5449,7 +5450,8 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     // The dash-kill: its hit at the dash's time whatever the step, so it never misses.
     const bool force = d.counter && since + 100 >= owndash::kMissMs;
     // The perfect counter's finisher, as he arrives (dodge_counter.txt `counter_finisher`).
-    if (d.counter && !d.finisherAsked && jin && Strikable(target) &&
+    // Not the Iai Flash's dash, which borrows only the counter's cut (bout 375: a flash finished a brute).
+    if (d.counter && !d.iai && !d.finisherAsked && jin && Strikable(target) &&
         (force || owndash::HitDue(owndash::StepAt(ApartOnGround(jin, target), since)))) {
         d.finisherAsked = true;
         const CounterCut cut = d.cut;
@@ -6549,6 +6551,18 @@ int ReactRank(uintptr_t target) {
     float most = NAN;
     ChargeClass(target, &archetype, &flags, &most);
     return static_cast<int>(eliteboss::RankOf(flags, archetype));
+}
+
+// The rank for an instant kill (the perfect counter's, ParryCounter.h Amount): a brute counts as an
+// elite (bout 375, the owner: "it shouldn't carve out easy kills for brutes"): the heavy hit, a kill
+// only when that is enough.
+int KillRank(uintptr_t target) {
+    const int rank = ReactRank(target);
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    return rank <= 0 && brutepress::KindOf(archetype) == brutepress::Kind::Heavy ? 1 : rank;
 }
 
 // dismember.txt (Dismember.h, docs/DISMEMBER.md): every real hit that landed goes to the probe,
@@ -10323,7 +10337,7 @@ const char* StumbleOrStagger(uintptr_t jin, uintptr_t ignore, uintptr_t target, 
 bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const CounterCut& cc) {
     const float health = Health(target);
     const char* no = !DodgeCounterConfig().finisher            ? "`counter_finisher own`"
-                     : ReactRank(target) > 0                   ? "an elite or a boss"
+                     : ReactRank(target) >= 2                  ? "a boss"
                      : !(health > 0.0f) || LifeOf(target) != 0 ? "he is down already"
                      : g_moving.load(std::memory_order_relaxed) || Finishing() ? "a game move is playing"
                      : cc.foreign                              ? "an enemy's weapon in the hand"
@@ -10335,6 +10349,11 @@ bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const Co
     float plain = 0.0f;
     const char* how = nullptr;
     if (!no) no = ignore ? IaiCut(jin, ignore, target, &own, &plain, &how) : "the samurai's body is not known";
+    // An elite or a brute: only when the counter's heavy hit is the kill.
+    if (!no && KillRank(target) > 0 &&
+        health > parrycounter::Amount(plain, health, KillRank(target), DodgeCounterConfig().parryCounterDamage)) {
+        no = "an elite or a brute, and the heavy hit does not kill";
+    }
     if (!no) {
         own.amount = health + 1.0f;
         own.throughGuard = true;
@@ -10417,7 +10436,7 @@ bool PerfectCounter(uintptr_t target, float plain, float health, Hit* hit, const
     if (!p.counter || !(health > 0.0f)) {
         return false;
     }
-    const int rank = ReactRank(target);
+    const int rank = KillRank(target);
     const float was = hit->amount;
     const float amount =
         SureCap(target, parrycounter::Amount(plain, health, rank, DodgeCounterConfig().parryCounterDamage),
