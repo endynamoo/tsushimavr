@@ -591,6 +591,10 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![In the rain, the onryō raises the katana before three bamboo stalks and cuts through all three with one slanted stroke; the tops fly apart and the stumps keep the blade's angle](assets/bamboo-cut.gif)
+
+*The bamboo strike, for real: no button prompts, one fast and clean cut. The stalks come apart where and how your blade went through them (2026-12-17, bout 373).*
+
 ![The onryō gallops into a sunny village with the tanto drawn, leaps off the horse past a thatched roof, runs along the porch and drives the blade into a Mongol; the view steps back behind the samurai as the kill plays out](assets/horse-leap-assassination.gif)
 
 *The finishers, reworked: the view steps back so you see the whole kill, and you have control back the moment it ends. Here: tanto drawn in the saddle, a leap off the horse, and the assassination (2026-12-17, Day 4, bout 370; in the next update).*
