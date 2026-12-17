@@ -139,6 +139,8 @@
 #include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/KanashibariGame.h"
+#include "game/SumigakureGame.h"
+#include "game/UramiGame.h"
 #include "game/JutsuLoadoutGame.h"
 #include "game/KiGame.h"
 #include "game/PrayerPose.h"
@@ -5917,6 +5919,30 @@ void ReadKanashibari() {
     kanashibari::SetSettings(exists, text);
 }
 
+// The onryō's arts' own files (JutsuArts.h), each read again when it changes: one row an art.
+void ReadArts() {
+    struct File {
+        const wchar_t* name;
+        void (*set)(bool exists, const std::string& text);
+        std::string seen;
+    };
+    static File files[] = {{L"urami.txt", urami::SetSettings, ""}, {L"sumigakure.txt", sumigakure::SetSettings, ""}};
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    if (last != 0 && now - last < 1000) {
+        return;
+    }
+    last = now;
+    for (File& f : files) {
+        bool exists = false;
+        const std::string text = ReadSmallFile(g_exeDir + f.name, &exists);
+        std::string key = (exists ? "1" : "0") + text;
+        if (key == f.seen) continue;
+        f.seen = std::move(key);
+        f.set(exists, text);
+    }
+}
+
 // ki.txt (game/Ki.h): Ki, the mod's abilities' keys, read again when it changes.
 void ReadKi() {
     static uint64_t last = 0;
@@ -6104,6 +6130,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadHandSigns();
     ReadJutsu();
     ReadKanashibari();
+    ReadArts();
     ReadKi();
     ki::Tick(jutsu::Base(), GetTickCount64());  // Ki's gains, regen, floor and readout (KiGame.h)
     static LARGE_INTEGER last{};
@@ -8782,7 +8809,11 @@ void NoteRealm(const realm::Drawn& d, bool made) {
     RealmSeen& r = g_realmSeen;
     const uint64_t now = GetTickCount64();
     if (d.marks > 0 || d.sprites > 0 || d.bodies > 0) {
-        if (now - g_realmLastDrawn > 2000) {
+        if (now - g_realmLastDrawn > 2000 && d.ink) {
+            Log("Sumigakure: the ink drawn in the eyes (%d capsules of the hands and the blade, %s; %d wisps%s)", d.marks,
+                d.depth ? "inked by the game's depth" : "NOT inked: the game's depth is not there", d.sprites,
+                made ? "; on a made frame, held" : "");
+        } else if (now - g_realmLastDrawn > 2000) {
             Log("realm: drawn in the eyes (%d enemies red, %d capsules, %d sprites, the game's depth %s; the black "
                 "sun %s)",
                 d.bodies, d.marks, d.sprites, d.depth ? "cuts the marks" : "NOT there: the whole marks are red",

@@ -196,6 +196,34 @@ void TestUpgrades() {
     Check("onryo-giri: not known: as it was", ur::OnryogiriAmount(hk::Kind::Normal, NAN, -20.0f) == -20.0f);
 }
 
+// The marks listed and forgotten, and their fires.
+void TestFires() {
+    ur::Marks m;
+    m.Land(0x10, 1000, 3, 30000);
+    m.Land(0x20, 1000, 3, 30000);
+    m.Land(0x20, 1100, 3, 30000);
+    uintptr_t who[4] = {};
+    int count[4] = {};
+    Check("list: both, with their marks", m.List(1200, 30000, who, count, 4) == 2 && who[0] == 0x10 && count[0] == 1 &&
+                                               who[1] == 0x20 && count[1] == 2);
+    Check("list: no more than asked for", m.List(1200, 30000, who, count, 1) == 1);
+    Check("list: faded marks are not in it", m.List(40000, 30000, who, count, 4) == 0);
+    m.Forget(0x20);
+    Check("forget: a dead enemy's marks go, another's stay",
+          m.CountOf(0x20, 1200, 30000) == 0 && m.CountOf(0x10, 1200, 30000) == 1);
+    m.Forget(0);
+    const ur::MarkFire none = ur::MarkTongue(0, 3, -1.0f), one = ur::MarkTongue(1, 3, -1.0f),
+                       two = ur::MarkTongue(2, 3, -1.0f);
+    Check("fire: none without a mark", !(none.bright > 0.0f));
+    Check("fire: bigger with the second mark", one.bright > 0.0f && two.radius > one.radius && two.height > one.height);
+    Check("fire: at 2 marks a burst the one mark is the full one",
+          Near(ur::MarkTongue(1, 2, -1.0f).height, two.height, 1e-4));
+    const ur::MarkFire burst = ur::MarkTongue(0, 3, 0.0f), late = ur::MarkTongue(0, 3, 300.0f);
+    Check("fire: a burst is big, and dies down", burst.height > 2.0f * two.height && late.height < burst.height &&
+                                                     late.bright < burst.bright && late.bright > 0.0f);
+    Check("fire: a burst is over in time", !(ur::MarkTongue(0, 3, ur::kBurstFireMs).bright > 0.0f));
+}
+
 }  // namespace
 
 int main() {
@@ -206,6 +234,7 @@ int main() {
     TestHits();
     TestLookAndSound();
     TestUpgrades();
+    TestFires();
     std::printf("urami_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

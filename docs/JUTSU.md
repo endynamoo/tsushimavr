@@ -610,6 +610,35 @@ joints aimed by the mod (the game's head turn is relied on), and a ring of fog d
 realm ...`, `kanashibari: open N s: ... frozen ... pose writes ...` every 10 s, `kanashibari: sky: the Shura
 realm's red ...`, `kanashibari: CLOSED (<why>) ...`; refused: `kanashibari: NOT opened: ...`.
 
+### 2.10 Urami and Sumigakure (2026-12-17, wave A5 of [JUTSU-TREE.md](JUTSU-TREE.md))
+
+The code: `Urami.h`, `Sumigakure.h` (pure: `urami_selftest`, `sumigakure_selftest`), `UramiGame.cpp`,
+`SumigakureGame.cpp`. Not tested in the headset yet. The words of `urami.txt` and `sumigakure.txt` (shipped
+empty, read live) are at the top of the two headers; without its file each is the old jutsu again
+(Chi-Homura's healing fire, Kemuri's smoke alone). The costs are `ki.txt`'s.
+
+- **Urami** is Chi-Homura's fire, toggle, sword's trigger hold and sign, with no healing and no fire round the
+  body. A blade's cut that does damage marks the enemy (a small fire on the chest, bigger with the second
+  mark); the third (the second with two hands) bursts: one strike more, the game's Stun (no boss or duelist)
+  and 0.1 Ki. While it is lit every enemy falls one strike sooner. No Ki for a burst: it goes out.
+  - The burst's extra strike is given as RealHit makes the cut (`StrikeFloor`, `GrudgeCut`), so that the kill,
+    the finisher and the cut limbs are judged with it; the damage step (`HitLog.cpp`) counts the mark. Kicks,
+    fists, arrows, kunai, the echoes of Ghost Host and the game's own finishers mark nothing.
+  - `rank 2` (Tatari) and `rank 3` (Onryō-giri) work from the file; the skill tree will set them.
+- **Sumigakure** sets off the game's smoke bomb (Kemuri's), then for 8 s (12 with two hands) the enemies'
+  meters for you fill at x0.05 past 2 m (`SneakNotice.h SuppressNoticeUntil`). A strike, another art or a
+  sprint ends it. In the ink the tanto's assassination is armed standing too.
+  - The look is the Shura realm's painter (`render/Realm.cpp`): the view's edges, the hands and the blade as
+    ink (`shaders/realm.hlsl` `extra.z`; only with the game's depth), black wisps round the feet. One scene a
+    pair, held on made frames as the realm is. While the realm is open it is drawn instead.
+  - `rank 2` works from the file; `rank 3` (Sumi-uchi) is not built.
+
+**Log lines:** `Urami: LIT x1.0: ...`, `Urami: <who> marked 1 of 3`, `hits to kill: <who>: Urami's burst: the
+strike ...`, `Urami: BURST on <who>`, `Urami: the burst on <who>: paid 0.10 Ki; STUNNED`, `Urami: OUT: ...`;
+`Sumigakure: 1 of 1 of the game's smoke bombs set off ...`, `Sumigakure: the ink for 8.0 s ...`, `Sumigakure:
+the ink drawn in the eyes ...`, `sneak: noticing x0.05 (... Sumigakure's ink)`, `Sumigakure: the ink lifts after
+... (<why>)`.
+
 ## 3. Ghost Host clones as real fighters on Jin's side
 
 What exists [repo, GhostClones.cpp, untested live]: on the cast, one clone per ghosted enemy (at

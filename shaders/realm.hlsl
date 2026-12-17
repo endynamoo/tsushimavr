@@ -28,7 +28,7 @@ cbuffer Constants : register(b0) {
     float4 red;    // the enemies' red (as seen), its added light
     float4 ink;    // how dark the world goes, the edges' bleed, the onryo's own kept at, depth known (1)
     float4 depth;  // render/GameDepth.h Params: cm = x / (d * y + z)
-    float4 extra;  // the target's power (2.2 sRGB, else 1), the red's push, -, -
+    float4 extra;  // the target's power (2.2 sRGB, else 1), the red's push, the onryo's own as ink (0 .. 1), -
     float4 grade;  // the ink's red-grey tint
 };
 Texture2D<float> gameDepth : register(t0);
@@ -142,6 +142,13 @@ float Smoke(float2 q, float seed, float time) {
     return saturate(soft * (0.45 + 0.4 * n + 0.25 * n2));
 }
 
+// 1 where the game's depth at `uv` is the mark's own (soft over 10 cm).
+float OwnAt(float2 uv) {
+    float d = gameDepth.SampleLevel(pointClamp, uv, 0.0);
+    float cm = depth.x / max(d * depth.y + depth.z, 1.0e-6);
+    return saturate((cm - look.x) / 10.0) * saturate((look.y - cm) / 10.0);
+}
+
 struct PSOut {
     float4 add : SV_Target0;
     float4 times : SV_Target1;
@@ -175,8 +182,20 @@ PSOut PSMain(VSOut i) {
     float body = own * weight;
     float3 bodyTimes = lerp(inked, redTimes, body);
     float3 bodyAdd = red.rgb * red.w * strength * breathe * body;
-    // 3: the onryo's own, dimmed.
-    float3 dimTimes = lerp(inked, lerp(1.0, saturate(ink.z), strength).xxx, body);
+    // 3: the onryo's own, dimmed; as ink (extra.z, Sumigakure): a black rim where the depth leaves
+    // them, and a mottle like wet ink, laid from the mark's own box so that it sits on the hands in
+    // both eyes. The ink needs the depth (without it the capsules' shape would show): else nothing.
+    float inkOwn = saturate(extra.z);
+    float2 reach = float2(0.5 * 0.007 / aspect, 0.5 * 0.007);  // the rim: 0.35% of the image's height
+    float around = min(min(OwnAt(uv + float2(reach.x, 0.0)), OwnAt(uv - float2(reach.x, 0.0))),
+                       min(OwnAt(uv + float2(0.0, reach.y)), OwnAt(uv - float2(0.0, reach.y))));
+    float rim = saturate(1.0 - around);
+    float2 laid = i.place - 0.5 * (shape.xy + shape.zw);
+    float wet = 0.72 + 0.28 * Noise(laid * 9.0 + float2(0.0, time * 0.15));
+    float inkKept = saturate(ink.z) * wet * (1.0 - 0.9 * rim);
+    float kept = lerp(saturate(ink.z), inkKept, inkOwn);
+    float dimBody = body * lerp(1.0, known, step(0.001, inkOwn));
+    float3 dimTimes = lerp(inked, lerp(1.0, kept, strength).xxx, dimBody);
     // 4: the sprite.
     float aa = max(fwidth(i.local.x), 0.02) * 1.5;
     float kind = look.x;

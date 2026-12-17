@@ -557,8 +557,8 @@ inline std::vector<float> UramiHum() {
 }
 
 // The lit blade's whine, a seamless 2 s loop: 1320 Hz and 1321.5 Hz beating, a fifth over them
-// (1980 Hz) and the octave (2640.5 Hz) faint, swelling at 1.5 Hz. JutsuSound.cpp raises its pitch
-// and its level with the swing. Whole cycles in kUramiLoopS.
+// (1980 Hz) and the octave (2640.5 Hz) faint, swelling at 1.5 Hz. UramiGame.cpp raises its
+// level with the swing (JutsuSound.h SetLoop). Whole cycles in kUramiLoopS.
 inline constexpr double kWhineHz[4] = {1320.0, 1321.5, 1980.0, 2640.5};
 inline constexpr double kWhineAmp[4] = {1.0, 0.7, 0.25, 0.12};
 inline double WhineAt(double t) {

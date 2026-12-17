@@ -27,6 +27,7 @@
 #include "game/SmokeAtPointGame.h"
 #include "game/SpawnSystem.h"
 #include "game/SpiritDog.h"
+#include "game/SumigakureGame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::jutsu {
@@ -516,6 +517,7 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
         jutsusound::Fizzle();
         return false;
     }
+    sumigakure::NoteCast(spell == Spell::Sumigakure);  // another art ends the ink (SumigakureGame.h)
     // The cast's own sound (the owner, 2026-12-16: "Jutsus should always get sounds so it's more
     // immersive"): the art's, else its row's (JutsuArts.h SoundFor).
     const jutsusynth::Sound sound = Arts().SoundFor(spell);

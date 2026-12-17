@@ -1,3 +1,5 @@
+#include "game/SumigakureGame.h"
+#include "game/UramiGame.h"
 #include "game/HitLog.h"
 #include "core/PerfHook.h"  // perf/game-thread
 #include "game/ThreatCues.h"
@@ -260,6 +262,16 @@ void OnDamage(safetyhook::Context& ctx) {
     // damage.txt: the mod's strike lands at least its least (HitsToKillGame.h); a swapped Oni's
     // was already made good in legends' OnDamage.
     hitskill::OnDamage(target, hit);
+    // Urami (UramiGame.h): a blade's cut that does damage marks him, or bursts the grudge on him (its
+    // extra strike is mostly in the amount already, RealHit.cpp StrikeFloor).
+    urami::OnDamage(target, hit);
+    // Sumigakure (SumigakureGame.h): a strike of the onryō's own ends the ink.
+    {
+        uintptr_t by = 0;
+        if (Read(hit + 0x48, &by, 8) && VtableOf(by) == kHeroVtable && VtableOf(target) == kEnemyVtable) {
+            sumigakure::OnStrike(target, hit);
+        }
+    }
     // A kill of the mod's in Mushin, a dash or a chain kills for real, and never leaves him downed
     // and moaning (Suffering.h). After the amounts above, for its line.
     {

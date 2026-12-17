@@ -15,6 +15,7 @@
 #include "feature/Feature.h"
 #include "game/IntroHorde.h"
 #include "game/Sneak.h"
+#include "game/Sumigakure.h"
 #include "game/ThreatCues.h"
 
 namespace tsv::sneak {
@@ -70,6 +71,11 @@ std::atomic<uint64_t> g_scaled{0};
 std::atomic<uint64_t> g_lastLog{0};
 std::atomic<uint64_t> g_forceUntil{0};
 std::atomic<uint64_t> g_forced{0};
+// SuppressNoticeUntil (Sumigakure's ink).
+std::atomic<uint64_t> g_suppressUntil{0};
+std::atomic<float> g_suppressScale{1.0f};
+std::atomic<float> g_suppressNear{0.0f};
+std::atomic<uint32_t> g_suppressed{0};
 // The rebuild's words (Sneak.h NoticeScaleFor) and the posture of the last image.
 std::atomic<float> g_noticeCreep{0.4f};
 std::atomic<float> g_noticeSprint{1.0f};
@@ -133,6 +139,18 @@ void LogCross(const safetyhook::Context& ctx, uintptr_t jin, float meter, float 
         static_cast<unsigned long long>(g_spotted.load(std::memory_order_relaxed)));
 }
 
+// How far the onlooker of this fill is from the samurai (cm), NAN when either is not read.
+float OnlookerDistance(const safetyhook::Context& ctx, uintptr_t jin) {
+    uintptr_t who = 0;
+    float at[3] = {}, jinAt[3] = {};
+    if (!SafeRead(ctx.rdi + kAwarenessOwner, &who, sizeof(who)) || !SafeRead(who + kFeet, at, sizeof(at)) ||
+        !SafeRead(jin + kFeet, jinAt, sizeof(jinAt))) {
+        return NAN;
+    }
+    const float dx = at[0] - jinAt[0], dy = at[1] - jinAt[1], dz = at[2] - jinAt[2];
+    return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
 // The AI's threads: atomics only.
 void OnRate(safetyhook::Context& ctx) {
     const uint64_t now = GetTickCount64();
@@ -184,7 +202,14 @@ void OnRate(safetyhook::Context& ctx) {
     posture.cover = fresh && g_hidden.load(std::memory_order_relaxed);
     posture.duck = fresh ? g_duck.load(std::memory_order_relaxed) : NAN;
     const NoticeWhy why = NoticeScaleFor(s, posture);
-    const float scale = why.scale;
+    float scale = why.scale;
+    const bool ink = now < g_suppressUntil.load(std::memory_order_relaxed);
+    if (ink) {
+        const float was = scale;
+        scale = sumigakure::NoticeIn(scale, g_suppressScale.load(std::memory_order_relaxed), OnlookerDistance(ctx, jin),
+                                     g_suppressNear.load(std::memory_order_relaxed));
+        if (scale < was) g_suppressed.fetch_add(1, std::memory_order_relaxed);
+    }
     const float scaled = rate * scale;
     ctx.xmm6.f32[0] = scaled;
     float meter = NAN, dt = NAN;
@@ -211,11 +236,12 @@ void OnRate(safetyhook::Context& ctx) {
     const uint64_t count = g_scaled.fetch_add(1, std::memory_order_relaxed) + 1;
     uint64_t last = g_lastLog.load(std::memory_order_relaxed);
     if (now - last >= 5000 && g_lastLog.compare_exchange_strong(last, now)) {
-        Log("sneak: noticing x%.2f (%s, %s, %.0f cm/s; the posture and gait x%.2f%s%s): an "
+        Log("sneak: noticing x%.2f (%s, %s, %.0f cm/s; the posture and gait x%.2f%s%s%s): an "
             "enemy's awareness of the samurai fills at %.3f/s, not %.3f/s (%llu scaled so far)",
             static_cast<double>(scale), crouched ? "crouched" : "standing", GaitName(why.gait),
             static_cast<double>(speed), static_cast<double>(why.base),
             why.duck ? ", the player ducked low" : "", why.cover ? ", the game's hidden stance" : "",
+            ink ? ", Sumigakure's ink" : "",
             static_cast<double>(scaled), static_cast<double>(rate),
             static_cast<unsigned long long>(count));
     }
@@ -247,6 +273,15 @@ void ForceNoticeUntil(uint64_t untilMs) {
         "(%llu meters filled fast by the last call)",
         static_cast<double>(kForceRate), static_cast<double>(untilMs - GetTickCount64()) / 1000.0,
         static_cast<unsigned long long>(before));
+}
+
+uint32_t SuppressNoticeUntil(uint64_t untilMs, float scale, float nearCm) {
+    g_suppressScale.store(scale, std::memory_order_relaxed);
+    g_suppressNear.store(nearCm, std::memory_order_relaxed);
+    g_suppressUntil.store(untilMs, std::memory_order_relaxed);
+    const uint32_t slowed = g_suppressed.exchange(0, std::memory_order_relaxed);
+    if (untilMs && NoticeHooks() == 0) Log("sneak: the ink slows nobody's noticing: the notice hooks are not in");
+    return slowed;
 }
 
 int NoticeHooks() {

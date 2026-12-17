@@ -160,6 +160,8 @@ add_library(tsushimavr SHARED
     src/game/JutsuLoadoutGame.cpp
     src/game/GenjutsuGame.cpp
     src/game/KanashibariGame.cpp
+    src/game/UramiGame.cpp
+    src/game/SumigakureGame.cpp
     src/game/KiGame.cpp
     src/game/SneakNotice.cpp
     src/game/ThreatCues.cpp
@@ -4078,6 +4080,11 @@ tsv_selftest(jutsu_synth_selftest)
 # hum, and the II and III upgrades' pure parts.
 #   build\bin\urami_selftest.exe
 tsv_selftest(urami_selftest)
+
+# Sumigakure, the ink smoke (src/game/Sumigakure.h; docs/JUTSU-TREE.md 2.3): sumigakure.txt, how long
+# it lasts and what ends it, the enemies' noticing in it, and its look (the painter's, the wisps).
+#   build\bin\sumigakure_selftest.exe
+tsv_selftest(sumigakure_selftest)
 
 # The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
 # up to today's, tuned values kept with today's new words added, the player's own and .off left.

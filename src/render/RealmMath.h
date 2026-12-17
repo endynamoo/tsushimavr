@@ -38,8 +38,8 @@
 // and the realm's sound (a low drone: not made yet).
 //
 // Sumigakure's ink cloak (game/Sumigakure.h, 2026-12-16) draws with this painter too: only the
-// onryō's own (step 4), no world ink (`dark` and `edge` 0: Realm.cpp then skips step 2), with
-// Look::inkEdge's black rim and mottle on them.
+// onryō's own (step 4) with Look::inkEdge's black rim and mottle, the ink at the view's edges
+// (`dark` 0, `edge`; with `edge` 0 too Realm.cpp skips step 2) and wisps of black smoke.
 //
 // Pure: no Windows or D3D12 code (tests/kanashibari_selftest.cpp).
 
@@ -343,6 +343,7 @@ struct Scene {
     Particle particle[kMostParticles];
     float sun[3] = {};      // toward the sun (or the moon), unit (SceneLight.h Toward)
     bool sunKnown = false;
+    bool ink = false;       // Sumigakure's ink (the log's)
 };
 
 // The sprites for `scene` round `center` at `t` s (the realm's own time) into scene->particle:
@@ -370,6 +371,7 @@ struct Shown {
     float dark = 0.55f, edge = 0.6f, dim = 0.8f;
     float grade[3] = {1.0f, 0.7f, 0.68f};
     float inkEdge = 0.0f;  // Look::inkEdge
+    bool ink = false;      // Scene::ink
     float red[3] = {1.0f, 0.08f, 0.05f};
     float sun[4] = {};  // the black sun: X, Y, radius (image units), 1 shown (0 not)
     int capCount = 0;
@@ -418,6 +420,7 @@ inline bool Project(const Scene& scene, const float camera[16], float tanH, floa
     out->edge = Clamp01(scene.look.edge);
     out->dim = Clamp01(scene.look.dim);
     out->inkEdge = Clamp01(scene.look.inkEdge);
+    out->ink = scene.ink;
     for (int k = 0; k < 3; ++k) out->red[k] = Clamp01(scene.look.red[k]);
     for (int k = 0; k < 3; ++k) out->grade[k] = Clamp01(scene.look.grade[k]);
     SunAt(scene, camera, tanV, out->sun);

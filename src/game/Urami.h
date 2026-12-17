@@ -24,8 +24,9 @@
 //   puts it out.
 //   II "Tatari" (rank 2): a burst passes one mark to the nearest enemy within `tatari` m (3).
 //   III "Onryō-giri" (rank 3): an Iai Flash or a Mushin cut on an enemy one mark from bursting
-//   kills him outright (an elite or a boss loses a third of his most health). Its hook
-//   (UramiGame.h SpecialCut) is not called by Iai or Mushin yet: the skill tree comes first.
+//   kills him outright (an elite or a boss loses a third of his most health): RealHit.cpp GrudgeCut.
+//   The marks are shown as small fires of the same flame on the enemy's chest, one an enemy, bigger
+//   with each mark (MarkTongue), and the blade's fire flares at each mark and burst (FlareAt).
 //
 // urami.txt (shipped empty: Urami; no file: the old Chi-Homura, its fire healing as before). One
 // word a line, a number after it where it takes one:
@@ -47,8 +48,6 @@ namespace tsv::urami {
 
 inline constexpr const char* kName = "Urami";
 inline constexpr const char* kKanji = "\xE6\x80\xA8";  // 怨
-// The switch file's name (urami.txt) is given where it is read and registered (UramiGame.cpp,
-// ShippedDefaults.h, LauncherCore.h, tools/uninstall.ps1): not written yet (WIP, 2026-12-16).
 
 // --- urami.txt ----------------------------------------------------------------------------------
 
@@ -243,6 +242,24 @@ public:
         return n;
     }
 
+    // Those who carry a live mark, and how many each (at most `most`). How many.
+    int List(uint64_t now, uint64_t lifeMs, uintptr_t* who, int* count, int most) const {
+        int n = 0;
+        for (const Marked& m : marked_) {
+            if (n >= most || !m.who || !Live(m, now, lifeMs)) continue;
+            who[n] = m.who;
+            count[n++] = m.count;
+        }
+        return n;
+    }
+
+    // `who` is gone (dead): his marks with him, so another person made in his place has none.
+    void Forget(uintptr_t who) {
+        for (Marked& m : marked_) {
+            if (who && m.who == who) m = Marked();
+        }
+    }
+
     void Clear() {
         for (Marked& m : marked_) m = Marked();
     }
@@ -332,7 +349,37 @@ inline float FlareAt(uint64_t now, uint64_t burstAt, uint64_t markAt) {
     return f > kFlareMost ? kFlareMost : f;
 }
 
-// The blade's hum and whine (JutsuSound.h SetBlade): lit and `hum`, the hum full with a sword in
+// The fire on a marked enemy's chest: its size by his marks out of `burstAt` (none: nothing), and the
+// burst's own, big and gone in kBurstFireMs (`sinceBurst` ms, below 0: no burst). `in` how far from
+// 0 to 1. Its radius and height (cm) and its light.
+inline constexpr float kMarkRadius = 3.2f, kMarkHeight = 16.0f;    // the first mark's
+inline constexpr float kMarkRadiusMore = 2.2f, kMarkHeightMore = 14.0f;  // and the last before a burst
+inline constexpr float kBurstRadius = 11.0f, kBurstHeight = 70.0f;
+inline constexpr float kBurstFireMs = 450.0f;
+inline constexpr float kChestUpCm = 118.0f;     // over his feet
+inline constexpr float kChestOutCm = 20.0f;     // in front of him, toward the player
+struct MarkFire {
+    float radius = 0.0f, height = 0.0f, bright = 0.0f;  // bright 0: not shown
+};
+inline MarkFire MarkTongue(int marks, int burstAt, float sinceBurst) {
+    MarkFire f;
+    if (marks > 0) {
+        const float k = burstAt > 2 ? static_cast<float>(marks - 1) / static_cast<float>(burstAt - 2) : 1.0f;
+        const float full = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
+        f.radius = kMarkRadius + kMarkRadiusMore * full;
+        f.height = kMarkHeight + kMarkHeightMore * full;
+        f.bright = 0.8f + 0.2f * full;
+    }
+    if (sinceBurst >= 0.0f && sinceBurst < kBurstFireMs) {
+        const float left = 1.0f - sinceBurst / kBurstFireMs;
+        if (kBurstRadius * left > f.radius) f.radius = kBurstRadius * left;
+        if (kBurstHeight * left > f.height) f.height = kBurstHeight * left;
+        if (1.4f * left > f.bright) f.bright = 1.4f * left;
+    }
+    return f;
+}
+
+// The blade's hum and whine (JutsuSound.h SetLoop): lit and `hum`, the hum full with a sword in
 // the hand, low with it put away; the whine faint at rest and full at a swing of kWhineFullCmS (the
 // hand's speed against the body; over kSpeedNotTracked it is not tracked: at rest).
 inline constexpr float kHumSheathed = 0.35f;
