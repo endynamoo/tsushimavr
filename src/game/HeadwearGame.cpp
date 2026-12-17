@@ -242,9 +242,9 @@ bool OtherBody(uintptr_t binding, uintptr_t listSlot) {
     return true;
 }
 
-// The bow on the back (BowView.h): out of the main view with the head, every other pass the game's.
+// The bow or the shield on the back (BowView.h): out of the main view with the head, every other pass the game's.
 // `list`: the draw list.
-bool StowedBowDraw(uintptr_t list, bool twin) {
+bool StowedDraw(int thing, uintptr_t list, bool twin) {
     uint64_t view = 0, mainCamera = 0;
     int32_t kind = 0;
     if (!list || !ReadValue(list, &view) || !view) return false;
@@ -252,9 +252,9 @@ bool StowedBowDraw(uintptr_t list, bool twin) {
     if (g_found.mainView) ReadValue(g_base + g_found.mainView, &mainCamera);
     const Pass pass = PassOf(view, mainCamera, kind, HookConfig().kind);
     const bool skip =
-        pass == Pass::Main && bowview::Out() && g_skipsReady.load(std::memory_order_relaxed) &&
+        pass == Pass::Main && bowview::Out(thing) && g_skipsReady.load(std::memory_order_relaxed) &&
         GetTickCount64() - g_firstPersonTick.load(std::memory_order_relaxed) <= kFirstPersonMs;
-    bowview::NoteDraw(static_cast<int>(pass), skip, twin);
+    bowview::NoteDraw(thing, static_cast<int>(pass), skip, twin);
     return skip;
 }
 
@@ -299,9 +299,9 @@ Part WornPart(uint64_t key) {
 bool Decide(int site, uintptr_t record, uintptr_t listSlot, bool observe = false) {
     uintptr_t binding = 0, part = 0, mesh = 0;
     if (!ReadValue(record + kRecordBinding, &binding)) return false;
-    if (bowview::IsStowedBow(binding)) {
-        uintptr_t bowList = 0;
-        return !observe && ReadValue(listSlot, &bowList) && StowedBowDraw(bowList, false);
+    if (const int stowed = bowview::StowedThing(binding); stowed >= 0) {
+        uintptr_t stowedList = 0;
+        return !observe && ReadValue(listSlot, &stowedList) && StowedDraw(stowed, stowedList, false);
     }
     Facts f;
     if (!ReadJin(binding, &f)) return !observe && OtherBody(binding, listSlot);
@@ -406,8 +406,9 @@ void OnSiteB(SafetyHookContext& ctx) {
 // every other record costs one read and a compare. AI: the record rcx, the list r8.
 void OnSiteAI(SafetyHookContext& ctx) {
     uintptr_t binding = 0;
-    if (ReadValue(ctx.rcx + kRecordBinding, &binding) && bowview::IsStowedBow(binding) &&
-        StowedBowDraw(ctx.r8, true)) {
+    if (!ReadValue(ctx.rcx + kRecordBinding, &binding)) return;
+    const int stowed = bowview::StowedThing(binding);
+    if (stowed >= 0 && StowedDraw(stowed, ctx.r8, true)) {
         ctx.rflags |= kZeroFlag;
     }
 }
@@ -415,8 +416,8 @@ void OnSiteAI(SafetyHookContext& ctx) {
 // BI: the binding r13, the list at [rbp-0x20].
 void OnSiteBI(SafetyHookContext& ctx) {
     uintptr_t list = 0;
-    if (bowview::IsStowedBow(ctx.r13) && ReadValue(ctx.rbp + kSiteBIListAt, &list) &&
-        StowedBowDraw(list, true)) {
+    const int stowed = bowview::StowedThing(ctx.r13);
+    if (stowed >= 0 && ReadValue(ctx.rbp + kSiteBIListAt, &list) && StowedDraw(stowed, list, true)) {
         ctx.rflags |= kZeroFlag;
     }
 }

@@ -114,6 +114,24 @@ void TestOthers() {
     Check("no bow, whatever the hand does", s.Update(in) == Why::NoBow);
 }
 
+// The stowed shield: the same rules, and only near the eye.
+void TestShield() {
+    Stowed s;
+    Input in = OnBack(1000);
+    in.nearEye = false;
+    s.Update(in);
+    in.now = 5000;
+    Check("shield: clear of the view: shown", s.Update(in) == Why::Clear && !s.hidden());
+    in.nearEye = true;
+    in.now = 5010;
+    Check("shield: near the eye: hidden at once", s.Update(in) == Why::Hidden);
+    in.headOut = false;
+    Check("shield: the view backed up: shown", s.Update(in) == Why::HeadShown);
+    Check("near: in at kNearCm, out at kClearCm", NearView(kNearCm - 1.0f, false) && !NearView(kNearCm + 1.0f, false) &&
+                                                      NearView(kClearCm - 1.0f, true) && !NearView(kClearCm, true));
+    Check("near: not known is near", NearView(NAN, false) && NearView(NAN, true));
+}
+
 void TestTwins() {
     Check("a skinned bow needs no twins", !NeedsTwins(0, false));
     Check("a rigid part does", NeedsTwins(1, false));
@@ -127,6 +145,7 @@ int main() {
     TestHide();
     TestGrab();
     TestOthers();
+    TestShield();
     TestTwins();
     std::printf("bow view selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

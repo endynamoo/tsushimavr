@@ -118,7 +118,7 @@ removes all of these files.
 | `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | `kunai_assist 1; kunai_most 5; kunai_speed 0; kunai_range 25; kunai_cone 90` |
 | `multi_hold.txt` | on | Hold more than one: grip a kunai on your forearm or an arrow at the quiver, then each trigger press adds one between your fingers; they throw or shoot together in a fan | empty file |
 | `kunai_pose.txt` | on | Fingers close on the kunai: the hand opens to pinch at your forearm, then holds one, two or three between the fingers | empty file |
-| `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again. No file: On; `off`: Off | empty file |
+| `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a sword and a shield each have their own place; a shield also from behind your left shoulder); grip there to take it again. No file: On; `off`: Off | empty file |
 | `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on Jin and in his hand | - |
 | `no_touch_haptics.txt` | off | Controllers buzz when a hand touches something | - |
 | `haptics.txt` | choice | Combat haptics: feel contact and impacts (the blade turning, blocks by how good the guard was, hits, damage). No file: On; `contact 0.5; impact 0.7; damage 0.7`: Gentle; `contact 1.5; impact 1.5; damage 1.5`: Strong; `off`: Off | - |

@@ -1172,7 +1172,7 @@ public:
     }
     // Gone (despawned, unreadable): whatever it was doing.
     void Gone() { Clear(); }
-    // back_slot.txt (BackSlot.h): put on the back (or the forearm) while Held. The game's object
+    // back_slot.txt (BackSlot.h): put on the back while Held. The game's object
     // stays Keyframed and taken: the slot has it now, and the hand is free.
     bool Slung() {
         if (phase_ != Phase::Held) {

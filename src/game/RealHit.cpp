@@ -2032,14 +2032,13 @@ std::mutex g_scabbardLock;
 ScabbardFeed g_scabbard;
 uint64_t g_scabbardTick = 0;
 // A held shield (SetShield, ShieldGuard.h): the pose's last feed, and when it came.
-// By its side (2026-12-17): one worn on the left forearm guards beside one held in the right hand;
-// on the same side the held one, fed after, stands.
+// By its side (2026-12-17): one in each hand, each guards its own.
 std::mutex g_shieldLock;
 ShieldFeed g_shield[2];
 uint64_t g_shieldTick[2] = {};
 // And the one in a HAND alone (`held`), for the shield bash (ShieldBash.h): when it came, its own
-// time (QPC seconds) and number, so each feed is followed once; a worn one never mixes in. With
-// one in each hand the right one bashes (both guard).
+// time (QPC seconds) and number, so each feed is followed once. With one in each hand the
+// right one bashes (both guard).
 ShieldFeed g_heldShield[2];
 uint64_t g_heldShieldTick[2] = {};
 double g_heldShieldTime[2] = {};

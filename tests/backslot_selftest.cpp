@@ -134,15 +134,15 @@ void TestLetGo() {
     Check("sling into a full slot, the hand gripping: the old one into it",
           bs::SlingInto(true, true) == bs::Into::SwapToHand);
     // The two slots: a shield's and the rest's, and which one a press takes from.
-    Check("slots: a shield's is the forearm, the rest's the back",
-          bs::SlotOf(true) == bs::Slot::Forearm && bs::SlotOf(false) == bs::Slot::Back);
+    Check("slots: a shield has its own",
+          bs::SlotOf(true) == bs::Slot::Shield && bs::SlotOf(false) == bs::Slot::Back);
     bs::Slot from = bs::Slot::Back;
     Check("take: nothing in either", !bs::TakeFrom(0, false, false, &from) && !bs::TakeFrom(1, false, false, &from));
     Check("take: both full: the right hand the back's", bs::TakeFrom(1, true, true, &from) && from == bs::Slot::Back);
-    Check("take: both full: the left hand the shield", bs::TakeFrom(0, true, true, &from) && from == bs::Slot::Forearm);
+    Check("take: both full: the left hand the shield", bs::TakeFrom(0, true, true, &from) && from == bs::Slot::Shield);
     Check("take: one full: either hand that one",
           bs::TakeFrom(0, true, false, &from) && from == bs::Slot::Back && bs::TakeFrom(1, false, true, &from) &&
-              from == bs::Slot::Forearm);
+              from == bs::Slot::Shield);
 }
 
 bool Rigid(const float m[16]) {
@@ -168,7 +168,7 @@ void TestHang() {
     Check("hang: kinds", bs::HangOf(true, false, false) == bs::Hang::Diagonal &&
                              bs::HangOf(true, true, false) == bs::Hang::HeadUp &&
                              bs::HangOf(false, false, false) == bs::Hang::HiltUp &&
-                             bs::HangOf(false, false, true) == bs::Hang::Forearm);
+                             bs::HangOf(false, false, true) == bs::Hang::Shield);
     const tg::Body b = Standing();
     const float eye[3] = {15.0f, 0.0f, 169.0f};  // TorsoGadgets.h: the view's anchor at rest
     // A spear (type 15, 265 cm): across the back, the head up over the right shoulder, the butt
@@ -216,21 +216,123 @@ void TestHang() {
     PointAt(m, mace.def.spec.tip, top);
     PointAt(m, mace.def.spec.pommel, bottom);
     Check("hang: the mace's head up, its foot off the floor", top[2] > bottom[2] + 150.0f && bottom[2] > 0.0f);
-    // A round shield (type 17, 62 cm): on the left forearm, its face out to the left.
-    const auto shield = Make(17, -31.0f, 31.0f);
-    Check("hang: a shield's frame",
-          shield.ok && shield.shield &&
-              bs::SlungFrame(b, bs::Hang::Forearm, shield.def.spec.pommel, shield.def.spec.tip, 0.0f, m) && Rigid(m));
-    const float middle[3] = {0.5f * (b.wrist[0] + b.elbow[0]), 0.5f * (b.wrist[1] + b.elbow[1]),
-                             0.5f * (b.wrist[2] + b.elbow[2])};
-    Check("hang: the shield's handle on the forearm's middle, out of it",
-          Near(Dist(m + 12, middle), bs::kShieldOut, 0.5f));
-    Check("hang: the shield along the forearm", m[8] > 0.9f);
-    Check("hang: the shield's face out to the left", m[5] > 0.9f);
-    tg::Body noArm = b;
-    noArm.wristKnown = false;
-    Check("hang: no forearm, no place", !bs::SlungFrame(noArm, bs::Hang::Forearm, -31.0f, 31.0f, 0.0f, m));
     Check("hang: a bad length", !bs::SlungFrame(b, bs::Hang::HiltUp, 10.0f, 5.0f, 0.0f, m));
+    Check("hang: a shield has its own way", !bs::SlungFrame(b, bs::Hang::Shield, -31.0f, 31.0f, 0.0f, m));
+}
+
+// The stowed shield (2026-12-17): flat across the back, its outer face (-Y) out, upright, clear of a
+// modeled body (bow_place_selftest's, cm from the chest joint), and a weapon over it.
+float BoxRoom(const float p[3], const float lo[3], const float hi[3]) {
+    float d2 = 0.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float v = p[k] < lo[k] ? lo[k] - p[k] : p[k] > hi[k] ? p[k] - hi[k] : 0.0f;
+        d2 += v * v;
+    }
+    return std::sqrt(d2);
+}
+
+void TestShieldOnBack() {
+    using tsv::foreignweapon::Make;
+    const tg::Body b = Standing();
+    const bs::Config c;
+    const float eye[3] = {15.0f, 0.0f, 169.0f};
+    struct Case {
+        const char* name;
+        int32_t type;
+        float saddle;
+    };
+    for (const Case& k : {Case{"the tall one", 18, 0.0f}, Case{"the tall one in the saddle", 18, 1.0f},
+                          Case{"the round one", 17, 0.0f}, Case{"the round one in the saddle", 17, 1.0f}}) {
+        bs::ShieldPlane p;
+        float m[16];
+        char name[160];
+        const auto check = [&](const char* what, bool ok) {
+            std::snprintf(name, sizeof(name), "shield, %s: %s", k.name, what);
+            Check(name, ok);
+        };
+        check("a place", bs::PlaneOf(b, c, k.type, k.saddle, &p));
+        bs::ShieldFrame(p, m);
+        check("its frame", Rigid(m));
+        check("its outer face out, away from the back", -m[4] < -0.95f);
+        check("upright (the rings up, or the cutout)", (k.type == 18 ? m[2] : -m[2]) > 0.95f);
+        // Its shape in its own frame, from the meshes: the ridge, the bosses and the side edges.
+        const bool tall = k.type == 18;
+        const float lo[3] = {b.chest[0] - 13.0f, -19.0f, b.chest[2] - 35.0f};
+        const float hi[3] = {b.chest[0] + 12.0f, 19.0f, b.chest[2] + 12.0f};
+        const float head[3] = {b.chest[0] + 1.0f, 0.0f, b.chest[2] + 40.0f};
+        float back = 1e9f, skull = 1e9f, low = 1e9f;
+        const float half = bs::ShieldShapeOf(k.type).half;
+        for (float x = -half; x <= half; x += 3.0f) {
+            for (float z = -1.0f; z <= 1.0f; z += 0.1f) {
+                const float wide = tall ? 33.0f : std::sqrt(std::fmax(0.0f, half * half - x * x));
+                const float y = tall ? -10.0f + 23.0f * z * z : -8.0f * (1.0f - (x * x / (half * half)));
+                const float q[3] = {x, y, z * wide};
+                float at[3];
+                for (int i = 0; i < 3; ++i) at[i] = m[12 + i] + q[0] * m[i] + q[1] * m[4 + i] + q[2] * m[8 + i];
+                back = std::fmin(back, BoxRoom(at, lo, hi));
+                skull = std::fmin(skull, Dist(at, head) - 12.0f);
+                low = std::fmin(low, at[2]);
+            }
+        }
+        check("clear of the back by 8 cm", back >= 8.0f);
+        check("clear of the head by 12 cm", skull >= 12.0f);
+        if (k.saddle == 0.0f) check("off the ground", low >= bs::kOverGround - 0.5f);
+        const float cm = bs::ShieldDistance(p, k.type, eye);
+        std::snprintf(name, sizeof(name), "shield, %s: clear of the view at rest (%.0f cm)", k.name, cm);
+        Check(name, cm >= 32.0f);
+        // A sword over it: outside its outermost, its hilt still up behind the right shoulder.
+        const auto sword = Make(7, -20.0f, 95.0f);
+        float w[16], hand[3];
+        check("a sword over it",
+              bs::SlungFrame(b, bs::Hang::HiltUp, sword.def.spec.pommel, sword.def.spec.tip, sword.def.spec.hand, w,
+                             &p, 1.0f) && Rigid(w));
+        bool outside = true;
+        for (float z = sword.def.spec.pommel; z <= sword.def.spec.tip; z += 2.0f) {
+            float at[3], d = 0.0f;
+            PointAt(w, z, at);
+            for (int i = 0; i < 3; ++i) d += (at[i] - p.at[i]) * p.forward[i];
+            outside = outside && d <= -(p.out + bs::kOverShield) + 0.5f;
+        }
+        check("the whole sword outside the shield", outside);
+        PointAt(w, sword.def.spec.hand, hand);
+        check("the hilt at the right shoulder's side and height",
+              hand[1] < -8.0f && Near(hand[2], b.chest[2] + bs::kHiltUp.at[2], k.saddle > 0.0f ? 14.0f : 6.0f));
+    }
+    // No shield, or its share 0: the weapon where it hung before.
+    float was[16], none[16];
+    bs::ShieldPlane p;
+    bs::PlaneOf(b, c, 18, 0.0f, &p);
+    bs::SlungFrame(b, bs::Hang::HiltUp, -20.0f, 95.0f, 4.0f, was);
+    bs::SlungFrame(b, bs::Hang::HiltUp, -20.0f, 95.0f, 4.0f, none, &p, 0.0f);
+    Check("shield: none, the weapon on the back as before", std::memcmp(was, none, sizeof(was)) == 0);
+    // Crouched: the tall one is lifted off the ground.
+    tg::Body crouched = b;
+    crouched.chest[2] = 95.0f;
+    Check("shield: crouched, lifted off the ground",
+          bs::PlaneOf(crouched, c, 18, 0.0f, &p) &&
+              p.at[2] - bs::kTallShape.half * p.up[2] >= bs::kOverGround - 0.1f);
+    // Its distance: 0 in it, right beside it.
+    float board[3], beside[3];
+    for (int i = 0; i < 3; ++i) board[i] = p.at[i] - 10.0f * p.forward[i];
+    Check("shield: the distance at its board is 0", bs::ShieldDistance(p, 18, board) == 0.0f);
+    for (int i = 0; i < 3; ++i) beside[i] = p.at[i] + 61.5f * p.left[i];
+    Check("shield: 20 cm beside its edge", Near(bs::ShieldDistance(p, 18, beside), 20.0f, 0.1f));
+    // The live words.
+    const bs::Config t = bs::Parse("shield_offset -30 0 -35\nshield_lean 8\nround_shield_offset -28 1 -14\nreach 20\n"
+                                   "shield_saddle_lean 400\nshield_saddle_offset 1 2");
+    Check("shield: its words", Near(t.tall.offset[0], -30.0f, 1e-3f) && Near(t.tall.offset[2], -35.0f, 1e-3f) &&
+                                   Near(t.tall.lean, 8.0f, 1e-3f) && Near(t.round.offset[1], 1.0f, 1e-3f) &&
+                                   Near(t.reach, 20.0f, 1e-3f));
+    Check("shield: a bad word leaves its default", t.tallSaddle == c.tallSaddle);
+    Check("shield: no file, the defaults", bs::Parse("") == c);
+    // A shield's let-go behind the left shoulder: the mirror of the zone, and only there.
+    float at[3];
+    ChestPoint(b, bs::kSpot[0], -bs::kSpot[1], bs::kSpot[2], at);
+    Check("left zone: its spot", Near(bs::LeftZoneDistance(b, at), 0.0f, 0.01f) && bs::ZoneDistance(b, at) < 0.0f);
+    ChestPoint(b, bs::kSpot[0], bs::kSpot[1], bs::kSpot[2], at);
+    Check("left zone: not behind the right shoulder", bs::LeftZoneDistance(b, at) < 0.0f);
+    ChestPoint(b, 12.0f, 15.0f, 28.0f, at);
+    Check("left zone: not in front of the shoulder", bs::LeftZoneDistance(b, at) < 0.0f);
 }
 
 void TestBelt() {
@@ -388,10 +490,21 @@ void TestRecord() {
     eq::Snapshot shield;
     shield.slung[1].type = 17;
     shield.slung[1].kind = bs::EquipKind(false, false, true);
-    shield.slung[1].mount = eq::kWristLeft;
+    shield.slung[1].mount = eq::kBack;
     const eq::Record rs = eq::Build(shield, {}, 5);
     const eq::Instance* si = eq::FindItem(rs, "enemy_shield");
-    Check("record: a forearm shield", si && si->mount == eq::kWristLeft);
+    Check("record: a stowed shield on the back", si && si->mount == eq::kBack);
+    // One stowed on the left forearm by an older build: read as the shield on the back.
+    eq::Record old = rs;
+    for (eq::Instance& o : old.items) {
+        if (o.kind == "enemy_shield") o.mount = eq::kWristLeft;
+    }
+    eq::Record readOld;
+    Check("record: an old one's text has the forearm", eq::Write(old).find("wrist_left") != std::string::npos);
+    Check("record: an old one reads", eq::Read(eq::Write(old), &readOld, &why));
+    const eq::Instance* oi = eq::FindItem(readOld, "enemy_shield");
+    Check("record: the old forearm shield is on the back", oi && oi->mount == eq::kBack && oi->tag == 17 &&
+                                                               eq::PlanApply(&readOld, eq::Why::Record).slungLost.size() == 1);
     // Both slots at once, each its own item (2026-12-17); a record with one (an old build's) reads
     // as before (above: the same text).
     eq::Snapshot both = shield;
@@ -402,7 +515,7 @@ void TestRecord() {
     const eq::Instance* bi = eq::FindItem(readBoth, "enemy_spear");
     const eq::Instance* fi = eq::FindItem(readBoth, "enemy_shield");
     Check("record: both slots' there", bi && fi && bi->mount == eq::kBack && bi->tag == 15 &&
-                                           fi->mount == eq::kWristLeft && fi->tag == 17 && bi->id != fi->id);
+                                           fi->mount == eq::kBack && fi->tag == 17 && bi->id != fi->id);
     Check("record: both lost on a load, each noted", eq::PlanApply(&readBoth, eq::Why::Record).slungLost.size() == 2);
     eq::Snapshot none;
     const eq::Record rn = eq::Build(none, {}, 5);
@@ -586,6 +699,7 @@ int main() {
     TestZone();
     TestLetGo();
     TestHang();
+    TestShieldOnBack();
     TestBelt();
     TestNeighbours();
     TestRecord();
