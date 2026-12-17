@@ -71,7 +71,7 @@ struct Settings {
     float gravity = 1500.0f;  // the jump's own
     float slow = 0.35f;
     float time = 2.0f;
-    float stand = 140.0f;
+    float stand = 100.0f;
     float standTanto = 95.0f;
     float over = 60.0f;
     float gaze = 25.0f;

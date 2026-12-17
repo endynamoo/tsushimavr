@@ -7823,7 +7823,19 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
         if (parrycounter::BladeLands(std::hypot(toward[0], toward[1]), tanto)) {
             stays = "the blade itself reaches him";
         } else if (cut.known && !perfectslow::NotAway(cut.move, toward)) {
-            stays = "the swing goes away from him";
+            // The wind-up (bout 373: 15 counters of 16 were thrown away here, the whole swing judged by
+            // its first fast image): waited out, at most kWindUpMs a perfect, then taken as it is.
+            static uint32_t windUpOf = 0;
+            static uint64_t windUpAt = 0;
+            const uint32_t perfect = blockhit::Perfect().number;
+            if (windUpOf != perfect || now - windUpAt > 1500) {
+                windUpOf = perfect;
+                windUpAt = now;
+            }
+            if (now - windUpAt < perfectslow::kWindUpMs) {
+                g_counterSwing = 0;  // looked at again in the next image
+                return;
+            }
         }
         if (stays) {
             Log("%s: no dash-kill after %s (%s): swing %u, a %s at %.0f cm/s, %llX", parrycounter::kName,
@@ -10337,28 +10349,31 @@ bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const Co
     bool started = false;
     uint64_t yesKey = 0;
     const char* why = nullptr;
-    if (cc.tanto) {
-        airassassin::Settings keys;
-        keys.keys[0] = kBackstabKeys[0];
-        keys.keys[1] = kBackstabKeys[1];
-        keys.keys[2] = airassassin::kDfaLight;
-        keys.keys[3] = 0;
-        started = AskFromAbove(jin, target, keys, own, true, now, &yesKey, &why);
-    } else {
+    if (!cc.tanto) {
         const bool lbDown = input::LeftShoulderDown();
         const ULONGLONG lbUp = input::LastLeftShoulderUp();
         const bool letGo = gamemove::GuardStopsX(gamemove::Kind::Finisher, lbDown, lbDown ? 0 : lbUp ? now - lbUp : ~0ULL);
         LowerHealth(target, plain * 0.5f);  // so that the game's own attack kills him, with its finisher
-        started = StartMove(gamemove::Kind::Finisher, target, &own, letGo, false);
+        started = StartMove(gamemove::Kind::Finisher, target, &own, letGo, true);  // by its key alone
         if (started) {
             std::lock_guard guard(g_moveLock);
             g_pendingKills = true;
         }
-        why = "it could not start";
+    }
+    const bool byFinisher = started;
+    if (!started) {
+        // The plunge: the kill from above, taken 11 times of 11 by enemies on their feet (bouts 371 to
+        // 373), with either blade. The stealth kills last: from the front they let him live (bout 372).
+        airassassin::Settings keys;
+        keys.keys[0] = airassassin::kDfaLight;
+        keys.keys[1] = airassassin::kDfaHeavy;
+        keys.keys[2] = kBackstabKeys[0];
+        keys.keys[3] = 0;
+        started = AskFromAbove(jin, target, keys, own, true, now, &yesKey, &why);
     }
     Log("%s: the FINISHER on %llX %s%s%s%s (key %016llX; %.1f of his health)", parrycounter::kName,
         static_cast<unsigned long long>(target), started ? "asked: the game's " : "NOT started: ",
-        started ? (cc.tanto ? "assassination" : "finisher") : why ? why : "?",
+        started ? (byFinisher ? "finisher" : "assassination") : why ? why : "?",
         started ? ", the mod's killing hit behind it" : "", started ? "" : ": the mod's own hit",
         static_cast<unsigned long long>(yesKey), health);
     if (!started) return false;
@@ -10417,10 +10432,12 @@ void PerfectStagger(uintptr_t jin, uintptr_t ignore, bool may) {
         fromJin[1] = feet[1] - mine[1];
     }
     float way[2] = {0.0f, 0.0f};
-    const bool boss = ReactRank(p.attacker) == 2;
+    // With the finisher a stagger, not the game's Stumble (bout 373: "I think he ends up falling down all
+    // weapons": it put him on his hands and knees, where no finisher stands him up again).
+    const bool light = ReactRank(p.attacker) == 2 || DodgeCounterConfig().finisher;
     char text[224];
-    const char* did = knockdown::WayOf(nullptr, fromJin, way) || boss
-                          ? StumbleOrStagger(jin, ignore, p.attacker, way, boss, nullptr, text, sizeof(text))
+    const char* did = knockdown::WayOf(nullptr, fromJin, way) || light
+                          ? StumbleOrStagger(jin, ignore, p.attacker, way, light, nullptr, text, sizeof(text))
                           : "no way from you to him";
     Log("perfect slow: #%u: the attacker %llX REELS: %s", p.number,
         static_cast<unsigned long long>(p.attacker), did);
@@ -11989,9 +12006,15 @@ void AirDashAuto(uintptr_t jin, uintptr_t ignore, uintptr_t target, bool tanto, 
         static_cast<float>(g_airDash.since(now) - g_airDash.arrivedAfter()) / 1000.0f, how ? how : "?");
     // Between the blades' tracks: the main hand's, as it is in the hand now.
     const bool tantoWas = g_trackTanto;
+    const float foreignWas = g_trackForeign;
     g_trackTanto = tanto;
+    {
+        std::lock_guard guard(g_lock);
+        g_trackForeign = g_mainForeign;
+    }
     AirDashStrike(jin, target, hit, landed, tanto, false, nullptr, nullptr);
     g_trackTanto = tantoWas;
+    g_trackForeign = foreignWas;
 }
 
 void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool ready) {
@@ -12171,7 +12194,9 @@ bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage
     own.amount = backstab::KillAmount(hit.amount, before);
     own.throughGuard = true;
     const char* why = nullptr;
-    if (g_trackTanto) {
+    // The owner, bout 373: "give the katana the same assassination air dash the tanto has".
+    const bool katana = !g_trackTanto && !g_secondTrack && !(g_trackForeign > 0.0f) && KatanaOwned();
+    if (g_trackTanto || katana) {
         // The assassination: the game's own kill from above, as a landing on him asks it.
         tanto::Config config;
         {
@@ -12187,6 +12212,10 @@ bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage
             KiKill(target, "an assassination from the air");
             return true;
         }
+        if (katana) Log("%s: the kill from above NOT taken (%s): the katana's finisher", airdash::kName, why ? why : "?");
+    }
+    if (g_trackTanto) {
+        // Its killing hit, below.
     } else if (g_secondTrack || g_trackForeign > 0.0f || !KatanaOwned() ||
                !g_finishers.load(std::memory_order_relaxed)) {
         why = "no game finisher with this blade";

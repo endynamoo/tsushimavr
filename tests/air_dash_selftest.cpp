@@ -205,7 +205,7 @@ void Flights() {
     Check("leap: up first, then down", r.top > start[2] + 40.0f && r.top < start[2] + 250.0f);
     Check("leap: gravity bends it all the way", r.bend < 40.0f);
     Check("leap: no faster than a leap", r.fastest < 1700.0f);
-    Check("dash: not inside him, at striking distance", r.closest > 120.0f && r.closest < 175.0f);
+    Check("dash: not inside him, at striking distance", r.closest > 80.0f && r.closest < 135.0f);
     Check("leap: he does not hang there: on his feet at the end", r.at[2] < 1.0f);
     {
         // Nearly above him, 6 m up: a fall, never thrown down faster than gravity does it.

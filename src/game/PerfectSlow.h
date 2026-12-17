@@ -248,6 +248,9 @@ private:
     bool rested_ = false;
 };
 
+// How long a swing that still goes away from him (a wind-up) is waited out.
+inline constexpr uint64_t kWindUpMs = 200;
+
 // The swing goes at him, or across him, not away: `move` the tip's motion, `toward` the way from
 // you to him, both on the ground. A level cut crosses him at about a right angle.
 inline constexpr float kAwayCos = -0.35f;  // about 110 degrees

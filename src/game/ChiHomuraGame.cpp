@@ -1058,7 +1058,8 @@ void SetSettings(bool exists, const std::string& text) {
             "cooldown %.1f s, %.1f Resolve; blade %s%s, aura %s%s, drain psys %s, %d sound(s) on the "
             "katana, drain sound %016llX, again every %.2f s%s%s%s%s",
             kName, exists ? "there" : "not there (on by default)", s.on ? "ON" : "off",
-            s.gesture == Gesture::Click
+            s.gesture == Gesture::Sign ? "its hand sign alone"
+            : s.gesture == Gesture::Click
                 ? "the left grip on the scabbard, the right on the hilt, then a tap of the right stick click"
             : s.gesture == Gesture::Both
                 ? "the right trigger held with a sword in the right hand, or the pose and an R3 tap"

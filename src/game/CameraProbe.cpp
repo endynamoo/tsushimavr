@@ -14742,6 +14742,61 @@ void WeighBlade(uintptr_t job, uintptr_t joints, const HandFrame& frame,
     }
 }
 
+// The game's kill with the tanto in the hand (TantoAssassinationRunning: the kill from above, the
+// lethal tanto's): the move is made for a blade on joint 637, in the right fist. The tanto hangs on
+// 639 while the katana has 637 (tanto.txt `spare`), which the move leaves 1.7 m away (bout 373: "tanto
+// not used in actual animation so jins hands empty"). So its joint goes where the game's own pose has
+// 637, by as much of his arms as the game has; with 637 in neither hand, into the right fist as held.
+// `game`: the pose before any edit of the mod's.
+void ShowTantoInMove(uintptr_t joints, uint32_t count, const nativesword::Before& game) {
+    static std::mutex mutex;
+    static bool held = false, said = false;
+    static uint32_t joint = 0;
+    static heldblade::Spec spec;
+    std::lock_guard lock(mutex);
+    if (!realhit::TantoAssassinationRunning()) {
+        TantoPose p;
+        {
+            std::lock_guard pose(g_tantoPoseMutex);
+            p = g_tantoPose;
+        }
+        const bool fresh = p.tick != 0 && PoseFresh(p.tick, GetTickCount64());
+        held = fresh && p.state == tanto::State::Held && p.attach && p.joint < count;
+        joint = p.joint;
+        if (held) spec = TantoSpec(p);
+        said = false;
+        return;
+    }
+    const float share = 1.0f - std::fmax(0.0f, std::fmin(1.0f, g_control.load(std::memory_order_relaxed)));
+    if (!held || !game.valid || !(share > 0.0f)) {
+        return;
+    }
+    const float left = nativesword::Distance(game.props[0], game.hands[0]);
+    const float right = nativesword::Distance(game.props[0], game.hands[1]);
+    const bool inFist = std::fmin(left, right) <= 25.0f && nativesword::Rigid(game.props[0]);
+    float target[16], now[16], shown[16];
+    if (inFist) {
+        std::memcpy(target, game.props[0], sizeof(target));
+    } else {
+        heldblade::Spec inRight = spec;
+        inRight.side = 1;
+        inRight.pinch = false;
+        if (!heldblade::FromHand(inRight, game.hands[1], target)) return;
+    }
+    if (share >= 1.0f || !ReadFloats(joints + joint * 0x40, now, 16) ||
+        !nativedraw::Blend(now, target, share, shown)) {
+        std::memcpy(shown, target, sizeof(shown));
+    }
+    const bool wrote = WriteJoint(joints, joint, shown);
+    if (!said && share >= 1.0f) {
+        said = true;
+        Log("lethal tanto: in the game's kill the tanto (joint %u) is %s: 637 is %.0f cm from his left hand, %.0f "
+            "from his right%s",
+            joint, inFist ? "in his fist, where the move has its blade" : "in his right fist, as it was held", left,
+            right, wrote ? "" : " (NOT written)");
+    }
+}
+
 // Pushes the drawn blade when it meets an attack. Only what is shown: real hits and blocks
 // use the blade from before this (ShowBlade), so that the push itself is no swing. With
 // recoil.txt the push is by what met it (Recoil.h Plan), and the right hand goes back too
@@ -16354,6 +16409,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     ShowBlade(job, bladeHeld ? unpushed : nullptr);
     PoseTanto(job, joints, count, frame.turn, late.recoil,
               bladeHeld);  // tanto.txt: after ShowBlade, its blade instead (or the second)
+    ShowTantoInMove(joints, count, props);  // the game's kill with the tanto: in his fist, as the move has it
     PoseForeign(job, bladeHeld, frame.turn);  // enemy_weapons.txt take: an enemy's weapon in a hand (E3)
     CleanBlades(joints, count, bladeHeld && !(draw.place > 0.0f) && !bowOut);  // blade_wipe.txt: the flick and the arm wipe
     if (tantoOut && !bladeHeld) {

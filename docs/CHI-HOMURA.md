@@ -34,6 +34,10 @@ effects are data in the archives: no effect ID for them is in the code.
    the left hand (dual wield) is not it. Every tap it does not take is logged with its reason
    (`Chi-Homura: the click refused: the right grip is not on or near the hilt (the tap goes on
    to Kage-Kubi or the crouch)`).
+> **2026-12-17 (the owner, bout 373: "Remove chi homura from RT with kantana"):** its hand sign alone
+> starts it now (`gesture sign`, the default). The right trigger with a sword is the air dash's, in the air.
+> `gesture trigger` brings the hold back.
+
 2. **The gesture** (since 2026-12-08 the right trigger held 0.5 s with the pose; the R3 tap below
    is `gesture click`): a tap of the right stick click (R3, read through OpenXR's right stick click
    action and StickShift's tap). With the pose held the tap is Chi-Homura's: neither the game's

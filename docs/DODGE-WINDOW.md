@@ -331,6 +331,9 @@ parry with sparks, it triggers a magnetic attack and kills the enemies too easil
   as the blade lands by itself) and the game's finisher plays in real time, the tanto's its assassination, with
   the mod's killing hit behind it. A swing that takes a head or a limb off stays the player's own kill; an elite
   or a boss takes the heavy hit. `counter_finisher own`: never the game's. Harder: `counter_speed`, `counter_wait`.
+- Asked in order: the game's finisher by its known key (the katana), then the kill from above, which enemies on
+  their feet took 11 times of 11. A wind-up is waited out (200 ms), not judged: bout 373 threw 15 counters of 16
+  away as "the swing goes away from him". The attacker staggers now, no longer the Stumble onto his hands and knees.
 - Until bout 372 a perfect dodge's window never stood open: the game's slow motion was taken for the mod's own
   every second image (`UpdateSlowMotion` read the clock after the mod's share was out of it).
 - **The tanto** (`tanto_counter own`, bout 371: three perfect parries with it, no counter landed: he reels
