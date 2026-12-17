@@ -123,10 +123,12 @@ int LastHits(damage::Landed* out, int most);
 bool Finishing();
 // The game's thread: a move of the game's has `person` now (a finisher of the samurai's, any pair).
 bool InGameMoveNow(uintptr_t person);
+// His rank (EliteBoss.h): 0 normal, 1 elite, 2 boss. The game's thread.
+int RankNow(uintptr_t person);
 // The game's thread (shield_stop.txt, ShieldStop.h): whether the shield `bearer` carries stops the
-// blade now: not in slow motion, in Mushin or Kanashibari, in a pair, or while his guard is broken or
-// knocked away (a swing goes through it then).
-bool ShieldStands(uintptr_t bearer);
+// blade now: not in slow motion, in Mushin or Kanashibari, or in a pair; while his guard is broken or
+// knocked away only with `broken`.
+bool ShieldStands(uintptr_t bearer, bool broken);
 // The camera update only (DirectBlock.h, migration step 5): the game's guard asked of Jin's
 // katana by its learned key (reason 123, then 117), in place of LB. True if the game took it.
 struct GuardAsk {

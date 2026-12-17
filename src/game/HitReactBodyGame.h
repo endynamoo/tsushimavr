@@ -27,6 +27,12 @@ bool NotePunch(uintptr_t jin, uintptr_t person, const float atCm[3], const float
 // His guard stopped a blade at `atCm` (his shield, or his weapon): the arm that holds it gives.
 bool NoteGuarded(uintptr_t jin, uintptr_t person, const float atCm[3], const float cmS[3], float power,
                  const char* archetype, int rank, bool shield);
+// The camera update, once an image while a blade rests on him (BladeBody.h): his bone at `at` (world) goes
+// `cm` along `way` and stays there for as long as this is asked, then comes back.
+bool Press(uintptr_t jin, uintptr_t person, const float at[3], const float way[3], float cm, const char* archetype,
+           int rank);
+// The same thread: the 17 roles' joints of his rig (BoneGive.h kBones), by name. False: not a body known.
+bool RolesOf(uintptr_t jin, uintptr_t person, int joints[ragdoll::kRoles]);
 // The camera update: the write check, finished slots, the log.
 void Step(uintptr_t jin);
 // The pose hook, for every job but Jin's and a known horse's (any worker thread), before the

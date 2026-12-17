@@ -697,6 +697,16 @@ public:
         return Finish(out, a, frameA, b, frameB);
     }
 
+    // The caller has had enough of it (ShieldStopGame.cpp): they pass until they are apart.
+    void Pass() {
+        if (!touching_) return;
+        passing_ = true;
+        rim_ = false;
+        touching_ = false;
+        ++through_;
+        LetGo();
+    }
+
     void Reset() {
         Pair fresh;  // the counts only count up, for the log
         fresh.through_ = through_;

@@ -13,17 +13,18 @@
 // the stopped blade is, as at a wall. The shield itself does not move for it, nothing is worn and
 // nobody is hurt.
 //
-// The swing is still judged by where the PLAYER's blade is, not the stopped one (Unstopped): so a swing
-// his guard stops still meets his guard, wears it and recoils, and one that may go through (his guard
-// broken or knocked away, slow motion, Mushin) is let through by the plate too: it does not stand then
-// (RealHit.h ShieldStands).
+// The swing is still judged by where the PLAYER's blade is, not the stopped one (Unstopped). What the
+// board is met by first does not reach the man behind it (Crosses, RealHit.cpp Meet): the swing is his
+// shield's then, wears it and recoils, whatever his guard (the owner, 2026-12-17, bout 376: "something
+// took down the brute when I hit his shield"). One that goes round the board crosses nothing and lands.
+// In slow motion, Mushin, Kanashibari's realm or a pair the board does not stand (RealHit.h ShieldStands).
 //
 // shield_stop.txt (shipped, empty: these numbers); live, any line:
 //   off
-//   low <0|1>      0: with his guard down a real swing goes by the shield and lands, as in bout 370 (the
-//                  owner: "Guarding feels fair"), and only a slow blade is stopped by the wood; 1: the wood
-//                  stops that swing too (0)
-//   most <cm>      how far past the shield the hand may have the blade before it is let through (60)
+//   low <0|1>      1: the board stops a swing with his guard down too; 0: that swing goes by it and lands (1)
+//   broken <0|1>   1: and with his guard broken or knocked away, wherever his arm has it; 0: not then (1)
+//   most <cm>      how far the hand may be held from the player's before it is let through (45)
+//   hold <s>       and for how long, the blade held back more than 8 cm (1)
 //   thick <cm>     the board's thickness (5)
 //   face <cm>      where the board is along the shield's Y from its handle (his outer side is below 0);
 //                  no word: from its box
@@ -40,14 +41,16 @@ namespace tsv::shieldstop {
 
 struct Config {
     bool on = false;
-    bool low = false;
-    float most = 60.0f;
+    bool low = true;
+    bool broken = true;
+    float most = 45.0f;
+    float hold = 1.0f;
     float thick = 5.0f;
     float face = NAN;
     float grow = 1.0f;
 };
 inline bool Same(const Config& a, const Config& b) {
-    return a.on == b.on && a.low == b.low && a.most == b.most && a.thick == b.thick && a.grow == b.grow &&
+    return a.on == b.on && a.low == b.low && a.broken == b.broken && a.hold == b.hold && a.most == b.most && a.thick == b.thick && a.grow == b.grow &&
            (a.face == b.face || (std::isnan(a.face) && std::isnan(b.face)));
 }
 
@@ -66,6 +69,8 @@ inline Config Parse(bool exists, const std::string& text) {
         };
         if (word == "off") c.on = false;
         else if (word == "low" && number(0.0f, 1.0f)) c.low = v > 0.5f;
+        else if (word == "broken" && number(0.0f, 1.0f)) c.broken = v > 0.5f;
+        else if (word == "hold" && number(0.1f, 5.0f)) c.hold = v;
         else if (word == "most" && number(5.0f, 120.0f)) c.most = v;
         else if (word == "thick" && number(0.5f, 20.0f)) c.thick = v;
         else if (word == "face" && number(-30.0f, 30.0f)) c.face = v;
@@ -80,6 +85,11 @@ inline constexpr float kSwing = 300.0f;  // a swing that is meant (RealHit.cpp M
 inline bool Holds(const Config& c, bool guardUp, bool held, float speed) {
     return c.low || guardUp || held || !(speed >= kSwing);
 }
+
+inline constexpr float kDepth = 150.0f;  // cm past the board: the hand's limits come first (Over)
+inline constexpr float kRest = 8.0f;     // cm the blade is held back that count toward `hold`
+// Whether the hand has been held long or far enough: `hand` cm from the player's, `back` s held back.
+inline bool Over(const Config& c, float hand, float back) { return !(hand <= c.most) || back > c.hold; }
 
 // The plate of a shield from the game's box of it (cm, its own space: low and high corners). Its board
 // lies across X and Z; Y is its thickness, handle and boss in it, so the board is taken to be at the
@@ -104,9 +114,30 @@ inline bool PlateOf(const float low[3], const float high[3], const Config& c, we
     p.midZ = 0.5f * (low[2] + high[2]);
     p.half = 0.5f * c.thick;
     p.y = std::isfinite(c.face) ? c.face : 0.75f * low[1] + 0.25f * high[1];
-    p.most = c.most;
+    p.most = kDepth;
     *out = p;
     return true;
+}
+
+// The two common kinds, measured from the game's meshes (BackSlot.h kTallShield: the tall one 126 by 83 cm,
+// its ridge 13 to 17 out and its edges 13 to 16 in; the round one 62, its dome 17 out, its rim level with the
+// handle). One flat board for both: between its middle and its rim, nearer the middle [guess: `face`].
+inline bool MeasuredPlate(int32_t type, const Config& c, weaponcollide::Plate* out) {
+    const bool tall = type == 18, round = type == 17;
+    if (!tall && !round) return false;
+    const float x = tall ? 63.0f : 31.0f, z = tall ? 41.5f : 31.0f;
+    const float low[3] = {-x, -10.0f, -z}, high[3] = {x, 0.0f, z};
+    Config mine = c;
+    if (!std::isfinite(c.face)) mine.face = tall ? -7.0f : -10.0f;
+    return PlateOf(low, high, mine, out);
+}
+
+// Whether the way from `a` to `b` (the board's own space) goes through the board, not round it.
+inline bool Crosses(const weaponcollide::Plate& p, const float a[3], const float b[3]) {
+    const float from = a[1] - p.y, to = b[1] - p.y;
+    if (!std::isfinite(from + to) || (from > 0.0f) == (to > 0.0f)) return false;
+    const float f = from / (from - to);
+    return weaponcollide::OverPlate(p, a[0] + (b[0] - a[0]) * f, a[2] + (b[2] - a[2]) * f);
 }
 
 // A shield as the other half of a pair: nothing moves it.

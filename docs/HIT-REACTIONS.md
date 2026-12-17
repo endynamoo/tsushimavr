@@ -509,3 +509,11 @@ cuts, shoulder cuts, thrusts and body punches, soft and hard; the lines must sho
 every rig. Then `on`: the chest gives along the edge and comes back in about two thirds of a second, a
 shoulder cut drags that shoulder with the blade, a hard swing more than a soft one; no pop, no stretch
 at the hips or neck; look for `the write STICKS`.
+
+## A blade that rests in him (2026-12-17, BLADE-IN-BODY.md)
+
+While the player's drawn blade is held in or on an enemy (`blade_body.txt`), the bone it is at is pushed by the
+same writer, at the blade, for as long as it presses (`HitReactBodyGame.h Press`, `BoneGive.h HeldStep`): up in
+about 0.1 s, back in about 0.3 s once the blade has left. It is one more push beside a blow's three, at most
+`blade_body.txt give` cm (5) over his weight. The blow's own spring stays (`push 10`, `push_max 16`, `back 0.35`, the
+shipped numbers; the test file's `push 28 push_max 45 back 0.7` were only to see whether it showed).

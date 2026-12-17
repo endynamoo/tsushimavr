@@ -992,7 +992,9 @@ inline const std::vector<Setting>& Settings() {
         // The struck bone goes with the blow (BoneGive.h, 2026-12-17); not headset-tested yet.
         {Tab::Combat, L"hit_react.txt", Kind::On, L"Hit reactions: an enemy's body gives where you hit it: the head snaps, a shoulder twists, the shield arm is knocked aside, a knee buckles; harder hits push further, brutes give less", 0, {}, {}, {}, Rule::None, false, true, "on\n"},
         // An enemy's shield is solid for the drawn blade (ShieldStop.h, 2026-12-17); not headset-tested yet.
-        {Tab::Combat, L"shield_stop.txt", Kind::On, L"Solid shields: an enemy's shield stops your blade at any speed; a slow blade no longer slides through it", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"shield_stop.txt", Kind::On, L"Solid shields: an enemy's shield stops your blade at any speed, whether they guard or not; a swing round it lands", 0, {}, {}, {}, Rule::None, false, true},
+        // The drawn blade stops in an enemy's body (BladeBody.h, 2026-12-17); not headset-tested yet.
+        {Tab::Combat, L"blade_body.txt", Kind::On, L"Solid enemies: your blade bites into an enemy and stops there, a stab goes in and has to be drawn out, a slow blade rests on them; a killing cut goes through", 0, {}, {}, {}, Rule::None, false, true},
         // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
         {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").

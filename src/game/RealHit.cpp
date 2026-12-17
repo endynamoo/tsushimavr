@@ -46,6 +46,7 @@
 #include "game/LiveRagdoll.h"
 #include "game/RagdollGame.h"
 #include "game/HitReactBodyGame.h"
+#include "game/BladeBodyGame.h"
 #include "game/ShieldStopGame.h"
 #include "game/HitReactGame.h"
 #include "game/DismemberGame.h"
@@ -4177,21 +4178,6 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             const bool up = enemyguard::AiUp(w, ago) && !knocked;
             enemyguard::AiVerdict verdict = enemyguard::DecideAi(
                 mayGuard, true, up, guardCut != mushin::GuardCut::Kept);
-            // shield_stop.txt (ShieldStop.h): a shield held low is still wood: the blade that
-            // crosses it stops there. One that goes round it never met it.
-            if (verdict == enemyguard::AiVerdict::GuardDown && !knocked &&
-                guardCut == mushin::GuardCut::Kept && enemyguard::IsShield(guard.type) &&
-                shieldstop::LowStops()) {
-                verdict = enemyguard::AiVerdict::Stopped;
-                static uint32_t said = 0;
-                if (said != g_swing.number()) {
-                    said = g_swing.number();
-                    Log("shield stop: swing %u at %llX met the shield of %llX with his guard down: the wood stops it "
-                        "(`low 0`: it lands)",
-                        g_swing.number(), static_cast<unsigned long long>(target),
-                        static_cast<unsigned long long>(owner));
-                }
-            }
             static ULONGLONG logged = 0;
             if (GetTickCount64() - logged >= 200) {
                 logged = GetTickCount64();
@@ -4203,6 +4189,20 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             }
             guarded = verdict == enemyguard::AiVerdict::Stopped ||
                       verdict == enemyguard::AiVerdict::CutThrough;
+        }
+    }
+    // shield_stop.txt (ShieldStop.h): a board is wood whatever his guard. A blow whose way goes through one
+    // before it meets him is his shield's, and never cuts through; one that goes round it lands.
+    if (!isAnimal && !smokeBlind && !fromDash) {
+        shieldstop::Board board;
+        if (shieldstop::Meets(bladebody::SlotOf(g_trackTanto, g_trackForeign > 0.0f, g_secondTrack), hilt, from, ray.at,
+                              g_swing.number(), target, &board)) {
+            guarded = shieldHolds = true;
+            guardCut = mushin::GuardCut::Kept;
+            guard.type = board.type;
+            guard.owner = board.bearer;
+            std::memcpy(guard.at, board.at, sizeof(guard.at));
+            std::memcpy(guard.shield, board.shield, sizeof(guard.shield));
         }
     }
     // fake_guard.txt: a foe whose guard window is open (the game's own test for blocking a
@@ -4325,6 +4325,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             return false;
         }
         g_metSwing = g_swing.number();
+        bladebody::NoteGuarded(bladebody::SlotOf(g_trackTanto, g_trackForeign > 0.0f, g_secondTrack), target);
         NoteBladeMet(g_swing.number(), target);
         g_guardedTarget.store(target, std::memory_order_relaxed);
         g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
@@ -6589,6 +6590,11 @@ int BlowToDismember(const dismember::Blow& b, const Hit& hit, float speed, bool 
     ragdoll::NoteHit(b);  // ragdoll.txt: the killing blow's push (RagdollGame.h)
     // hit_react.txt, the give (HitReactBodyGame.h): the bone it struck goes with the blade.
     if (!animal && !horse) hitreact::body::NoteBlow(b, ReactRank(hit.target));
+    // blade_body.txt (BladeBody.h): how deep the drawn blade is in him; a kill lets it through.
+    if (!animal && !horse) {
+        bladebody::NoteHit(bladebody::SlotOf(g_trackTanto, g_trackForeign > 0.0f, g_secondTrack), b.target, b.power,
+                           b.amount, b.killed);
+    }
     return spots;
 }
 
@@ -8380,10 +8386,12 @@ bool Finishing() {
 
 bool InGameMoveNow(uintptr_t person) { return person && InGameMove(person); }
 
-bool ShieldStands(uintptr_t bearer) {
+int RankNow(uintptr_t person) { return person ? ReactRank(person) : 0; }
+
+bool ShieldStands(uintptr_t bearer, bool broken) {
     return bearer && Health(bearer) > 0.0f && !Suffering(bearer) && !blockhit::SlowMotion() &&
-           !mushin::Active() && !Broken(bearer) && !kanashibari::IsBound(bearer) && !InGameMove(bearer) &&
-           !guardstagger::Down(g_guardBook.Find(bearer), GetTickCount64());
+           !mushin::Active() && !kanashibari::IsBound(bearer) && !InGameMove(bearer) &&
+           (broken || (!Broken(bearer) && !guardstagger::Down(g_guardBook.Find(bearer), GetTickCount64())));
 }
 
 bool MushinStrikeHolds() {
@@ -12314,6 +12322,8 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     SayHeldCount(GetTickCount64());  // the attack cooldown's held hits (BlockCooldown.h)
     StaggerStep(jin, ignore);        // guards broken, whole again, recovering (GuardStagger.h)
     shieldstop::Step(jin);           // the shields near him, for the drawn blade (ShieldStop.h)
+    bladebody::Step(jin, mushin::Active() ? "Mushin" : MushinStrikeBusy() || g_iai.live ? "a dash cut"
+                         : g_airDash.live() ? "the air dash" : nullptr);  // and the bodies (BladeBody.h)
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -13089,6 +13099,10 @@ public:
                 bool stopOn = false;
                 const std::string stopText = switches::SwitchText(v.Dir(), L"shield_stop.txt", &stopOn);
                 shieldstop::SetFile(stopOn, stopText);
+                // blade_body.txt: the drawn blade stops in an enemy's body (BladeBody.h).
+                bool bodyOn = false;
+                const std::string bodyText = switches::SwitchText(v.Dir(), L"blade_body.txt", &bodyOn);
+                bladebody::SetFile(bodyOn, bodyText);
                 break;
             }
             case feature::SwitchPoint::AfterCombatPace: {
