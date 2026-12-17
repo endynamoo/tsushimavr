@@ -391,7 +391,7 @@ inline std::vector<float> CastElements() {
                            static_cast<float>(std::fmin(1.0, t / 0.03) * std::exp(-t / 0.35));
         const float rumble = rumbleLow.Step(brown.Step(rumbleNoise.Next(), 40.0f), 120.0f) *
                              static_cast<float>(std::fmin(1.0, t / 0.02) * std::exp(-t / 0.45));
-        b[i] = 1.2f * crack + 1.4f * fire + 60.0f * rumble;
+        b[i] = 1.6f * crack + 2.0f * fire + 22.0f * rumble;
     }
     Finish(&b, 0.85f, 0.05f);
     return b;

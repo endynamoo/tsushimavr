@@ -441,14 +441,23 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
     }
     training::Note(training::Skill::Jutsu);  // the sign made (cast, ended or refused for its cost)
     const Art* art = Arts().Of(spell);
+    const char* shown = ShownOf(Arts(), spell).name;  // the old spell's name while it stands in
     // A toggle or a lasting art that is up (the owner, 2026-12-11: "more like a toggle"; Ghost
     // Host, Urami, Genjutsu, the secret's realm): its sign while it is up ends it, whatever Ki is
     // left (no cost, no refusal, nothing given back).
     if (art && art->running && art->end && art->running()) {
         art->end("its sign again");
         jutsusound::Play(jutsusynth::Sound::Tick1, hand, nullptr);
-        Log("%s: %s is up: this sign ends it", kName, SpellName(spell));
+        Log("%s: %s is up: this sign ends it", kName, shown);
         return true;
+    }
+    // An art with no code yet (docs/JUTSU-TREE.md 6: built in waves): refused, never silent. Before
+    // the loadout: it cannot be equipped either.
+    if (!art) {
+        Log("%s: %s REFUSED: not built yet (no code registered for it; JutsuArts.h): nothing spent", kName,
+            SpellName(spell));
+        jutsusound::Fizzle();
+        return false;
     }
     // The secret has only the two-hand form: the gate asks its own cost, not x1.25. (Shijima, two
     // hands only too, is always empowered: Ki 1.25, docs/JUTSU-TREE.md.)
@@ -457,13 +466,6 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
     // refusal). After the toggles above, so a running spell taken off can still be ended.
     const loadout::Gate gate = loadout::Ask(spell);
     if (gate == loadout::Gate::Refused) {
-        jutsusound::Fizzle();
-        return false;
-    }
-    // An art with no code yet (docs/JUTSU-TREE.md 6: built in waves): refused, never silent.
-    if (!art) {
-        Log("%s: %s REFUSED: not built yet (no code registered for it; JutsuArts.h): nothing spent", kName,
-            SpellName(spell));
         jutsusound::Fizzle();
         return false;
     }
@@ -483,7 +485,9 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
         // Never silent (Ki.h): two short pulses and the banner for the cost, one long soft one
         // for a cooldown; the fizzle's sound.
         const ki::Ability a = AbilityOf(spell);
-        const char* name = a != ki::Ability::Count ? ki::AbilityName(a) : SpellName(spell);
+        const char* name = StandsFor(Arts(), spell) ? shown
+                           : a != ki::Ability::Count ? ki::AbilityName(a)
+                                                     : SpellName(spell);
         if (d.refusal == Refusal::Resolve) {
             ki::Refuse(name, ki::Refusal::NotEnough, in.resolve, d.need);
         } else {
@@ -493,16 +497,16 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
         jutsusound::Fizzle();
     }
     if (d.refusal == Refusal::Cooldown) {
-        Log("%s: %s REFUSED: %s (%.1f s left; %s)", kName, SpellName(spell), RefusalName(d.refusal),
+        Log("%s: %s REFUSED: %s (%.1f s left; %s)", kName, shown, RefusalName(d.refusal),
             d.leftS, have);
         return false;
     }
     if (d.refusal == Refusal::Resolve) {
-        Log("%s: %s REFUSED: %s (it needs %.1f; %s)", kName, SpellName(spell), RefusalName(d.refusal),
+        Log("%s: %s REFUSED: %s (it needs %.1f; %s)", kName, shown, RefusalName(d.refusal),
             d.need, have);
         return false;
     }
-    const float power = PowerOf(spell, empowered);
+    const float power = PowerNow(Arts(), spell, empowered);
     CastIn cast;
     cast.spell = spell;
     cast.power = power;
@@ -525,8 +529,9 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
         std::lock_guard lock(g_lock);
         cooldown = g_book.LeftS(spell, now);
     }
-    Log("%s: %s CAST %s x%.2f%s: the cost %s%s%s (%s); again in %.0f s; sound %s", kName, SpellName(spell),
-        PowerWord(empowered), power, art->interim ? " (a stand-in until its own code)" : "", PayName(d.pay),
+    Log("%s: %s CAST %s x%.2f%s%s%s: the cost %s%s%s (%s); again in %.0f s; sound %s", kName, shown,
+        PowerWord(empowered), power, art->interim ? " (standing in for " : "", art->interim ? SpellId(spell) : "",
+        art->interim ? ")" : "", PayName(d.pay),
         d.pay == Pay::Resolve ? " (spent when it goes)" : "", empowered ? " (x1.25 for two hands)" : "", have,
         cooldown, jutsusynth::Name(sound));
     if (gate == loadout::Gate::Discover) loadout::Found(spell);  // a secret's first cast: found
