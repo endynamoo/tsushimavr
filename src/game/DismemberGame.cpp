@@ -114,6 +114,22 @@ GameCutNote g_gameNotes[kGameNotes];  // g_gameLock
 int g_gameNoteCount = 0;              // g_gameLock
 int g_gameNotesLost = 0;              // g_gameLock
 
+// SETUP_DISMEMBERMENT(person rcx, slot edx, row key r8) +0x6A1010, at its first store (+0xC, the slot
+// cleared before his rows are searched): the game's calls for a head are noted, nothing is changed.
+constexpr uint64_t kGameHeadRow = 0x0F7FD04893972489ull;
+constexpr uint32_t kSetupStoreAt = 0xC;
+constexpr uint8_t kSetupStore[11] = {0x49, 0xC7, 0x81, 0x28, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+safetyhook::MidHook g_setupHook;
+std::atomic<uintptr_t> g_headCallPerson{0};
+std::atomic<uint64_t> g_headCallAt{0};
+std::atomic<int> g_headCallSlot{-1};
+void OnSetup(SafetyHookContext& ctx) {
+    if (t_cutting || ctx.r8 != kGameHeadRow) return;
+    g_headCallSlot.store(static_cast<int>(ctx.rdx & 0xFFFFFFFFu), std::memory_order_relaxed);
+    g_headCallPerson.store(static_cast<uintptr_t>(ctx.rcx), std::memory_order_relaxed);
+    g_headCallAt.store(GetTickCount64(), std::memory_order_release);
+}
+
 void OnPieceMade(SafetyHookContext& ctx) {
     if (t_cutting) {
         t_piece = static_cast<uintptr_t>(ctx.rax);
@@ -1772,6 +1788,13 @@ void Install(uintptr_t base) {
         g_pieceHook = safetyhook::create_mid(reinterpret_cast<void*>(base + f.pieceHook),
                                              &OnPieceMade);
     }
+    if (f.setup && std::memcmp(reinterpret_cast<const void*>(base + f.setup + kSetupStoreAt), kSetupStore,
+                               sizeof(kSetupStore)) == 0) {
+        g_setupHook = safetyhook::create_mid(reinterpret_cast<void*>(base + f.setup + kSetupStoreAt), &OnSetup);
+    }
+    Log("%s: the game's own calls for a head are %s (+0x%X; the beheading, KatanaFinish.h)", kName,
+        g_setupHook ? "watched" : "NOT watched (its bytes differ): the mod takes the head a little after death",
+        f.setup ? f.setup + kSetupStoreAt : 0);
     Log("%s: the group workers %s (from DISMEMBER's calls: is-removed +0x%X, remove +0x%X, add "
         "+0x%X)%s",
         kName, f.ownHead() ? "found" : "NOT found", f.isRemoved, f.removeGroup, f.addGroup,
@@ -1935,6 +1958,18 @@ void NoteHit(const Blow& blow) {
     p.tick = GetTickCount64();
     p.live = true;
     Queue(p);
+}
+
+uint64_t GameAskedHead(uintptr_t person, uint64_t since, int* slot, bool* his) {
+    const uint64_t at = g_headCallAt.load(std::memory_order_acquire);
+    if (!at || at < since || g_headCallPerson.load(std::memory_order_relaxed) != person) return 0;
+    *slot = g_headCallSlot.load(std::memory_order_relaxed);
+    *his = false;
+    Rows rows;
+    if (ReadRows(person, &rows)) {
+        for (int i = 0; i < rows.count; ++i) *his = *his || rows.row[i].info.key == kGameHeadRow;
+    }
+    return at;
 }
 
 bool NeckPoint(uintptr_t jin, uintptr_t person, float out[3], int* joint) {

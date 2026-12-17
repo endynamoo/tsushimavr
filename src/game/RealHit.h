@@ -5,6 +5,7 @@
 #include "game/TantoImpale.h"
 #include "game/GameMove.h"
 #include "game/JinState.h"
+#include "game/KatanaFinish.h"
 #include "game/ParryKick.h"
 
 // Real swings of the drawn katana hit enemies, through the game's own damage system. It
@@ -49,6 +50,8 @@ void SetGuardBreak(bool on);
 void SetGuardStagger(bool exists, const std::string& text);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
+// Its words: the two-hand finishers (KatanaFinish.h), read live. Logs a change.
+void SetTwoHand(const katanafinish::Settings& s);
 // dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of reach
 // asks the dash strike. Logs a change.
 void SetDodgeCounter(const dodgecounter::Config& config);

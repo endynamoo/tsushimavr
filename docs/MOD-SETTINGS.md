@@ -68,7 +68,7 @@ removes all of these files.
 | `physical_blocks.txt` | on | Block and parry with the real blade: the blades meet by a magnet, a guard held in the attack's path blocks with a little damage through, parries by a swing into it (words: magnet_radius, magnet_strength, push_cm, hold_blocks, chip; the word guard brings plain blocks back) | empty file |
 | `game_parry.txt` | on | The blade makes the game's own blocks and parries (it presses LB) | empty file |
 | `damage_by_hit.txt` | on | Damage by how hard and where a swing hits | empty file |
-| `finishers.txt` | on | Killing swings become the game's finishers and executions | empty file |
+| `finishers.txt` | on | Killing swings become the game's finishers and executions; with both hands on the blade and the right trigger held, every strike is one, and on the head the beheading (words: two_hand, two_hand_head, two_hand_reach <cm>, two_hand_behead quick\|full) | empty file |
 | `combat_pace.txt` | on | Keep Jin's own pace in a fight | empty file |
 | `lunge.txt` | on | Attack lunge: each sword swing or punch pushes Jin a little toward the enemy you fight (never with the bow) | `on` |
 | `animal_hits.txt` | on | Real cuts and stabs hit animals | empty file |

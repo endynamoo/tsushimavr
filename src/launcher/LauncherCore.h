@@ -932,7 +932,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"physical_blocks.txt", Kind::On, L"Block and parry with the real blade: the blades meet by a magnet, a guard held in the attack's path blocks with a little damage through, parries by a swing into it (words: magnet_radius, magnet_strength, push_cm, hold_blocks, chip; the word guard brings plain blocks back)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"game_parry.txt", Kind::On, L"The blade makes the game's own blocks and parries (it presses LB)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"damage_by_hit.txt", Kind::On, L"Damage by how hard and where a swing hits", 0, {}, {}, {}, Rule::None, false, true},
-        {Tab::Combat, L"finishers.txt", Kind::On, L"Killing swings become the game's finishers and executions", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"finishers.txt", Kind::On, L"Killing swings become the game's finishers and executions; with both hands on the blade and the right trigger held, every strike is one, and on the head the beheading (words: two_hand, two_hand_head, two_hand_reach <cm>, two_hand_behead quick|full)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"combat_pace.txt", Kind::On, L"Keep Jin's own pace in a fight", 0, {}, {}, {}, Rule::None, false, true},
         // The attack lunge (game/Lunge.h, docs/ATTACK-LUNGE.md): the mod ships it on; not
         // headset-tested yet. Its words (distance, time, min_speed, stop_short, ...) are in Lunge.h.

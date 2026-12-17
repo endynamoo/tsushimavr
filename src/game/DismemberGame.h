@@ -73,6 +73,11 @@ void Step(uint64_t now);
 // neck joint (13, else 12 or 14; any rig that shares the name, not only Jin's own). False if his
 // rig has none or it cannot be read (`joint` -1). The camera update only.
 bool NeckPoint(uintptr_t jin, uintptr_t person, float out[3], int* joint);
+// The game's own call for `person`'s head (SETUP_DISMEMBERMENT with the head row 0F7FD04893972489, from a
+// beheading's clip): when (GetTickCount64), or 0 if none came since `since`. `slot`: the slot it named;
+// `his`: the row is one of his own (the leader), so the game itself takes the head; for any other man the
+// call does nothing. Only watched, never changed (KatanaFinish.h). The camera update only.
+uint64_t GameAskedHead(uintptr_t person, uint64_t since, int* slot, bool* his);
 
 // What was cut off `person` lately, for what the player stuck in him (StuckFollow.h). The camera
 // update only. PiecesOf: the parts the game's DISMEMBER made (an arm, the game's own head piece):

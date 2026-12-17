@@ -106,6 +106,7 @@
 #include "game/PadInjectGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/KatanaFinish.h"
 #include "game/ChiHomuraGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/AutoTraverse.h"
@@ -7551,8 +7552,22 @@ void PollActions(XrTime time) {
         Log("input: the right trigger %s", airKeeps ? "is the air dash's until it is let go: kept from the game"
                                                     : "is the game's again (let go after the air)");
     }
+    // Held with both hands on a katana-class blade it is the two-hand finisher's (KatanaFinish.h), from
+    // there until it is let go: never an interaction's, nor the game's RT.
+    static airdash::KeepTrigger finishTrigger;
+    static bool finishKept = false;
+    const bool finishKeeps = finishTrigger.Update(
+        ownTrigger[1] > 0.1f,
+        airdash::Fresh(katanafinish::Live().readyAt.load(std::memory_order_relaxed), GetTickCount64()));
+    if (finishKeeps) pad.rightTrigger = 0.0f;
+    if (finishKeeps != finishKept) {
+        finishKept = finishKeeps;
+        Log("input: the right trigger %s", finishKeeps ? "with both hands on the blade is the finisher's until it is "
+                                                         "let go: kept from the game"
+                                                       : "is the game's again (the finisher's let go)");
+    }
     PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay,
-                     airKeeps ? 0.0f : ownTrigger[1], ownGrip[1]);
+                     airKeeps || finishKeeps ? 0.0f : ownTrigger[1], ownGrip[1]);
     sources.Note("the auto interactions", pad);
     // walkup.txt (game/Walkup.h): while the bamboo strike runs, real cuts are its strikes (the
     // game's own reads answered) and the mod's other buttons stay off its five.

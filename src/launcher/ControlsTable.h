@@ -180,6 +180,8 @@ inline constexpr Control kControls[] = {
      Hand::Both, Part::Grip, Spot::None, Motion::None, L"anchors.txt", Status::Tested, Default::On, L"two-hands.gif"},
     {Group::Sword, L"Finisher", L"Killing swing", L"X",
      Hand::Right, Part::Grip, Spot::None, Motion::Swing, L"finishers.txt", Status::Tested, Default::On, L"finisher.gif"},
+    {Group::Sword, L"Two-hand finisher", L"Both hands, hold RT, strike", L"None",
+     Hand::Both, Part::Trigger, Spot::None, Motion::Swing, L"finishers.txt", Status::New, Default::On, L"two-hand-finisher.gif"},
     {Group::Sword, L"Drop sword", L"Let go", L"None",
      Hand::Right, Part::Grip, Spot::None, Motion::Drop, L"no_sword_draw.txt", Status::Tested, Default::On, L"drop-sword.gif"},
     {Group::Sword, L"Throw sword", L"Swing and let go", L"None",
