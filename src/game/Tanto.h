@@ -38,6 +38,7 @@
 #include "game/DrawSheathe.h"
 #include "game/ForcePull.h"
 #include "game/WeaponObjects.h"
+#include "game/AirAssassin.h"
 #include "game/GrabChoice.h"
 #include "game/SheatheGuard.h"
 
@@ -92,6 +93,12 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //                 speed (force_pull_speed.txt): 0.5 to 3; 1.5, a lighter thing comes faster
 //   nopull        no force pull: taken from the ground within 45 cm only (as since bout 163)
 //   aim <deg>     beyond 45 cm the hand points within this of it (10 to 90; 45)
+//   saddle on|off in the saddle it is taken, held and put back by hand as on foot, and stays in
+//                 the hand through the leap off (on; the owner, bout 369: "I can't grab my tanto
+//                 on the horse"); off: riding puts it back in its sheath at once, as before. Let
+//                 go away from its sheath in the saddle, it goes back by itself either way
+//   air on|off, air stab|land on|off, air pull|reach|above|early|drop|accel <n>, air keys <hex>
+//                 ...: the air assassination (AirAssassin.h)
 //   sheathdrop <cm> its sheath let go further than this from its place on the belt falls (0 to
 //                 100; 35, the katana's scabbard's). 0: never, held within 45 cm (bout 169)
 enum class Button { Y, X, RightTrigger };
@@ -128,6 +135,10 @@ struct Config {
     backstab::Config backstab;
     // `anim ...` (StabAnim.h): the stab's own animation, the game's move for a kill-eligible stab.
     stabanim::Config anim;
+    // `saddle on|off`: taken and held in the saddle too (RidingPutsBack).
+    bool saddle = true;
+    // `air ...` (AirAssassin.h): the air assassination.
+    airassassin::Settings air;
     // Its sheathe's catch (DrawSheathe.h TuneSheathe, 2026-12-10): NAN keeps TantoSheathe's.
     float sheatheMouth = NAN;  // `sheathe_mouth <cm>`
     float sheatheAlign = NAN;  // `sheathe_align <deg>`
@@ -239,6 +250,11 @@ inline Config Parse(bool exists, const std::string& text) {
             }
         } else if (w == "anim") {
             i += stabanim::ParseWords(words, count, i, &c.anim);
+        } else if (w == "air") {
+            i += airassassin::ParseWords(words, count, i, &c.air);
+        } else if (w == "saddle" && i + 1 < count) {
+            const std::string& v = words[i + 1];
+            c.saddle = v == "on" ? true : v == "off" ? false : c.saddle;
         } else if (w == "nopull") {
             c.pull = false;
         } else if (w == "pull") {
@@ -447,6 +463,18 @@ inline float TipOf(float boxHigh) {
 enum class State { Stored, Sliding, Held, Inserting, Returning, Dropped };
 enum class Event { None, Took, Freed, Inserting, Sheathed, PutBack, Home, ByGame, Dropped, PickedUp,
                    Snatched };
+
+// Riding puts it back in its sheath: without `saddle`, always (the rule until 2026-12-17: each
+// take in the saddle, 08:50:04, :09 and :10 in bout 369, went back 31 to 55 ms later); with it, only
+// one that lies where it fell (the horse leaves it behind). `riding`: 1 in the saddle, 0 on foot,
+// -1 not known (nothing is put back for an image that could not be read).
+inline bool RidingPutsBack(bool saddle, int riding, State state) {
+    if (riding == 0) return false;
+    if (!saddle) return true;
+    return riding == 1 && state == State::Dropped;
+}
+// Let go away from its sheath it falls (`drop`), but not from the saddle: back to its sheath.
+inline bool FallsWhenLetGo(bool drop, int riding) { return drop && riding != 1; }
 
 // The joint the tanto hangs on, chosen once: in its sheath it has none, and the image it
 // leaves (TAKEN) it gets `attach`, or `spare` if the katana is on that joint then. It keeps

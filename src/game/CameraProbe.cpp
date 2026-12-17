@@ -234,6 +234,7 @@
 #include "game/Scabbard.h"
 #include "game/SwordBody.h"
 #include "game/Grab.h"
+#include "game/BeltChoice.h"
 #include "game/GrabChoice.h"
 #include "game/Tanto.h"
 #include "game/HeldBlade.h"
@@ -1055,6 +1056,19 @@ std::atomic<bool> g_grabSelect{false};
 std::atomic<int> g_grabHover[2] = {-1, -1};
 std::atomic<uint32_t> g_grabModelled{0};
 std::atomic<uint64_t> g_grabHoverTick{0};  // 0: never
+// The right hand at his waist (BeltChoice.h), on foot and in the saddle, each image (GrabShadow):
+// what its grip takes now (a grabsys::ItemId, beltchoice::kScroll, -1 nothing), how far it is,
+// whether the hand only sweeps past (no buzz). Read by the next image's picks (BeltFresh).
+beltchoice::Settings g_beltSettings;  // under g_grabSysMutex
+std::atomic<int> g_beltPick{-1};
+std::atomic<float> g_beltCm{-1.0f};
+std::atomic<bool> g_beltFast{false};
+std::atomic<uint64_t> g_beltTick{0};  // 0: not deciding
+std::atomic<float> g_scrollCm{-1.0f};  // the right grip to the map scroll at the hip (MeasureGadgets)
+bool BeltFresh() {
+    const uint64_t tick = g_beltTick.load(std::memory_order_relaxed);
+    return tick != 0 && GetTickCount64() - tick <= 200;
+}
 // What DriveTanto saw of the tanto and its sheath this image, and MeasureGadgets and
 // MeasureBowReach of the gadgets, the bow and the quiver, for GrabShadow (under
 // g_grabSysMutex).
@@ -3242,6 +3256,9 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                                     g_sheathHeld.load(std::memory_order_relaxed) ||
                                     g_tantoClaimLeft.load(std::memory_order_relaxed) ||
                                     g_tantoOutLeft.load(std::memory_order_relaxed)));
+        // In the saddle: the map scroll's press (BeltChoice.h) is no one else's.
+        other = other || (side == 1 && BeltFresh() &&
+                          g_beltPick.load(std::memory_order_relaxed) == beltchoice::kScroll);
         if (GrabSelects()) {
             // grab_system.txt (phase 3): the sword's press only when the core hovers its hilt
             // (either hand) or its scabbard (the left; not the hilt of the katana in the right
@@ -5756,6 +5773,16 @@ void MeasureReins(const float world[16], const float* joints, const float grips[
     }
     for (int side = 0; side < 2; ++side) {
         pose.other[side] = g_swordReach[side].load(std::memory_order_relaxed);
+        // The tanto under the right hand counts as the hilt does: a press nearer it than the reins
+        // is its own, never the reins' nor shielded by them (bout 369, 08:50:02: a press at the
+        // waist 33 cm from the reins was kept from everything).
+        if (side == 1 && BeltFresh() &&
+            g_beltPick.load(std::memory_order_relaxed) == grabsys::kTanto) {
+            const float cm = g_beltCm.load(std::memory_order_relaxed);
+            if (pose.other[side] < 0.0f || cm < pose.other[side]) {
+                pose.other[side] = cm;
+            }
+        }
         pose.valid[side] = valid[side];
         if (valid[side]) {
             reins::ToHorse(grips[side], turn, pose.hand[side]);
@@ -8538,22 +8565,27 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     }
     grab::Result scores;
     Pick pick = tanto::Choose(reach, &scores);
-    if (GrabSelects()) {
-        // grab_system.txt (phase 3): what the core hovers for the right hand.
-        const int hover = GrabHover(1);
-        pick = hover == grabsys::kKatana  ? (KatanaOwnedNow() ? Pick::Katana : Pick::None)
+    const bool coreDecides = GrabSelects() || BeltFresh();
+    if (coreDecides) {
+        // grab_system.txt (phase 3): what the core hovers for the right hand; its belt choice
+        // (BeltChoice.h), in the saddle too.
+        const int hover = BeltFresh() ? g_beltPick.load(std::memory_order_relaxed) : GrabHover(1);
+        pick = hover == beltchoice::kScroll ? Pick::None
+               : hover == grabsys::kKatana  ? (KatanaOwnedNow() ? Pick::Katana : Pick::None)
                : hover == grabsys::kTanto ? (reach.tantoFree ? Pick::Tanto : Pick::None)
                : hover >= grabsys::kGourd ? Pick::Gadget
                                           : Pick::None;
     }
     g_rightPick.store(static_cast<int>(pick), std::memory_order_relaxed);
-    g_rightPickTick.store(reach.palmKnown && reach.weights.palm > 0.0f ? GetTickCount64() : 0,
+    g_rightPickTick.store((reach.palmKnown && reach.weights.palm > 0.0f) || BeltFresh() ? GetTickCount64() : 0,
                           std::memory_order_relaxed);
     {
-        // An ambiguous grab (two within the margin), when the pair or the winner changes.
+        // An ambiguous grab (two within the margin), when the pair or the winner changes. Only
+        // when the old chooser decides: the core's choice says its own line at each press.
         static int saidBest = -1, saidSecond = -1;
-        const int best = scores.ambiguous ? scores.best : -1;
-        const int second = scores.ambiguous ? scores.second : -1;
+        const bool say = scores.ambiguous && !coreDecides;
+        const int best = say ? scores.best : -1;
+        const int second = say ? scores.second : -1;
         if (best != saidBest || second != saidSecond) {
             saidBest = best;
             saidSecond = second;
@@ -8747,9 +8779,10 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             latch.joint(), tanto::StateName(blade.state()));
     }
     sharedSaid = shared;
-    in.away = HeroRiding() != 0 || bow || shared;
+    const int riding = HeroRiding();
+    in.away = tanto::RidingPutsBack(cfg.saddle, riding, blade.state()) || bow || shared;
     in.dead = realhit::JinIsDown();
-    in.drop = cfg.drop;
+    in.drop = tanto::FallsWhenLetGo(cfg.drop, riding);
     // Its fall: the hand's speed as it lets go, the rays (the camera update casts them, an
     // answer comes about one image later) and where it lies.
     float handWorld[3]{};
@@ -9261,14 +9294,19 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     if (why != sayWhy) {
         if (why == 0) {
             Log("tanto: in reach (%.0f cm, %s): a right grip takes it", reach.tanto,
-                reach.crouched ? "crouched: before the katana" : "standing, away from the hilt");
-            xr::TickPulse(0.25f);
+                reach.crouched ? "crouched" : riding == 1 ? "in the saddle" : "standing");
+            if (!g_beltFast.load(std::memory_order_relaxed)) {
+                xr::TickPulse(0.25f);
+            }
         } else if (why == 1) {
-            Log("tanto: in reach (%.0f cm) but the katana's hilt is too (%.0f cm), standing: the "
-                "katana goes first", reach.tanto, reach.katana);
+            Log("tanto: in reach (%.0f cm) but the right grip goes to the katana (its hilt %.0f cm)",
+                reach.tanto, reach.katana);
         } else if (why == 2) {
-            Log("tanto: in reach (%.0f cm) but the katana's hilt is near (%.0f cm, within %.0f), "
-                "standing: neither", reach.tanto, reach.katana, reach.katanaLimit + tanto::kStandMargin);
+            Log("tanto: in reach (%.0f cm) but the right grip goes to %s%s (the hilt %.0f cm)", reach.tanto,
+                coreDecides ? beltchoice::Name(BeltFresh() ? g_beltPick.load(std::memory_order_relaxed)
+                                                           : GrabHover(1))
+                            : tanto::PickName(pick),
+                coreDecides ? "" : " (the palm's way)", reach.katana);
         }
         sayWhy = why;
     }
@@ -9973,6 +10011,7 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
         feed.config = g_tantoConfig;
     }
     feed.crouched = p.crouched;
+    feed.airborne = HeroRiding() == 0 && HeroAirborne();
     const uint64_t now = GetTickCount64();
     float root[16]{};
     if (!p.tick || !PoseFresh(p.tick, now) || p.state == State::Stored || !ReadFloats(job, root, 16) ||
@@ -11023,8 +11062,9 @@ int OldHolds(int side, const nativedraw::SwordDraw::Output& draw) {
 // fist, and the fist's axis), so no side-specific rule here; the hover with its hysteresis,
 // written for the old paths' picks of the next image (phase 3, grab_system.txt); and with the
 // shadow on, one line per press: what the old code took with that hand, and what this core would
-// have taken (Grab.h PressWatch, Describe). Not while riding (the reins are not items here),
-// dead, or with both the shadow and the selection off.
+// have taken (Grab.h PressWatch, Describe). Dead, or with both the shadow and the selection off:
+// nothing. What the RIGHT hand takes is the belt's choice (BeltChoice.h). While riding only that
+// (the reins are not items here): the other paths keep their own rules in the saddle.
 void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
                 const nativedraw::SwordDraw::Output& draw, const float scabbard[16]) {
     using nativedraw::State;
@@ -11032,11 +11072,13 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
     static std::mutex mutex;
     std::lock_guard lock(mutex);
     grabsys::Config cfg;
+    beltchoice::Settings belt;
     GrabTantoSeen tanto;
     GrabPlacesSeen places;
     {
         std::lock_guard grabLock(g_grabSysMutex);
         cfg = g_grabSysConfig;
+        belt = g_beltSettings;
         tanto = g_grabTanto;
         places = g_grabPlaces;
     }
@@ -11056,7 +11098,18 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
                          : 0.0f;
     lastTime = time;
     const uint64_t now = GetTickCount64();
-    if ((!cfg.shadow && !cfg.select) || HeroRiding() != 0 || realhit::JinIsDead()) {
+    const int riding = HeroRiding();
+    const bool beltOn = belt.on && cfg.select;
+    const bool saddle = beltOn && riding == 1;
+    static beltchoice::Choice beltWas;  // the last image's, which this image's press took
+    static bool beltGripWas = false, beltFreeWas = false;
+    if (!beltOn) {
+        g_beltTick.store(0, std::memory_order_relaxed);
+    }
+    if ((!cfg.shadow && !cfg.select) || (riding != 0 && !saddle) || realhit::JinIsDead()) {
+        g_beltTick.store(0, std::memory_order_relaxed);
+        beltWas = beltchoice::Choice{};
+        beltFreeWas = false;
         for (int side = 0; side < 2; ++side) {
             hovers[side].Reset();
             g_grabHover[side].store(-1, std::memory_order_relaxed);
@@ -11192,8 +11245,9 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
         // A hand that holds an enemy's weapon holds something too: it hovers nothing (19:51:02,
         // the left hand with a saber in it hovered the katana in the right).
         hands[side].holding = holds[side] >= 0          ? holds[side]
-                              : foreignweapon::Busy(side) ? grabsys::kHoldsForeign
-                                                          : -1;
+                              : foreignweapon::Busy(side) || (saddle && xr::ReinHeld(side))
+                                  ? grabsys::kHoldsForeign
+                                  : -1;
         hands[side].speed =
             lastKnown[side] && dt > 0.0f && dt < 0.5f
                 ? std::hypot(fist[0] - lastAt[side][0], fist[1] - lastAt[side][1],
@@ -11201,6 +11255,48 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
                 : 0.0f;
         std::memcpy(lastAt[side], fist, sizeof(lastAt[side]));
         lastKnown[side] = hands[side].tracked;
+    }
+    // The right hand at his waist (BeltChoice.h): the nearest thing, a near tie to the blade its
+    // fingers close round. One line per press of a free hand: what it took, and over what.
+    if (beltOn) {
+        beltchoice::Thing things[beltchoice::kMost];
+        int n = hands[1].tracked ? beltchoice::Collect(hands[1], items, grabsys::kItemCount, saddle, things) : 0;
+        const bool free = hands[1].tracked && hands[1].holding < 0;
+        if (const float cm = g_scrollCm.load(std::memory_order_relaxed);
+            free && cm >= 0.0f && n < beltchoice::kMost) {
+            things[n].id = beltchoice::kScroll;
+            things[n].cm = cm;
+            things[n++].reach = mapscroll::kReachCm;
+        }
+        const beltchoice::Choice c = beltchoice::Choose(belt, things, n, beltWas.id, hands[1].speed);
+        const bool grip = xr::GripHeld(1);
+        char line[200];
+        if (grip && !beltGripWas && beltFreeWas) {
+            beltchoice::Describe(beltWas, line, sizeof(line));
+            Log("belt: the right grip%s takes %s (the hand %.0f cm/s)", saddle ? " in the saddle" : "",
+                line, hands[1].speed);
+        }
+        const bool fast = hands[1].speed > belt.fast;
+        if (c.id != beltWas.id && !fast) {
+            beltchoice::Describe(c, line, sizeof(line));
+            Log("grab: the right hand hovers %s%s", line, saddle ? " (in the saddle)" : "");
+        }
+        beltGripWas = grip;
+        beltFreeWas = free;
+        beltWas = c;
+        g_beltPick.store(c.id, std::memory_order_relaxed);
+        g_beltCm.store(c.cm, std::memory_order_relaxed);
+        g_beltFast.store(fast, std::memory_order_relaxed);
+        g_beltTick.store(now, std::memory_order_relaxed);
+    }
+    if (saddle) {
+        for (int side = 0; side < 2; ++side) {
+            hovers[side].Reset();
+            g_grabHover[side].store(-1, std::memory_order_relaxed);
+            saidHover[side] = -1;
+        }
+        g_grabHoverTick.store(0, std::memory_order_relaxed);
+        return;
     }
     // The hover, for the old paths' picks of the next image (phase 3).
     uint32_t modelled = 0;
@@ -11210,6 +11306,11 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
     for (int side = 0; side < 2; ++side) {
         const grabsys::Candidate& c =
             hovers[side].Update(hands[side], items, grabsys::kItemCount, cfg.weights, now);
+        if (side == 1 && beltOn) {
+            g_grabHover[side].store(beltWas.id < grabsys::kItemCount ? beltWas.id : -1,
+                                    std::memory_order_relaxed);
+            continue;
+        }
         const int hover = c.valid() ? items[c.item].id : -1;
         g_grabHover[side].store(hover, std::memory_order_relaxed);
         if (cfg.select && hover != saidHover[side]) {
@@ -22739,6 +22840,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     // kunai on the left; the left grip's distance to it for the input thread.
     tg::Pose scrollPose;
     bool scrollPlaced = false;
+    g_scrollCm.store(-1.0f, std::memory_order_relaxed);
     const auto scrollMode = static_cast<mapscroll::Mode>(xr::MapScrollMode());
     if (mapscroll::Worn(scrollMode)) {
         const int hand = mapscroll::TakingHand(scrollMode);
@@ -22766,8 +22868,16 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 gadgetCm = d;
             }
         }
-        const float cm = scrollPlaced && valid[hand] ? mapscroll::GripDistance(scrollPose, grips[hand])
-                                                     : -1.0f;
+        float cm = scrollPlaced && valid[hand] ? mapscroll::GripDistance(scrollPose, grips[hand])
+                                               : -1.0f;
+        // At the hip it is one of the things under the right hand (BeltChoice.h): its grip only
+        // when it was chosen, so one press never takes it and a blade.
+        g_scrollCm.store(hand == 1 ? cm : -1.0f, std::memory_order_relaxed);
+        if (hand == 1 && BeltFresh()) {
+            const int belt = g_beltPick.load(std::memory_order_relaxed);
+            cm = belt == beltchoice::kScroll || belt < 0 ? cm : -1.0f;
+            gadgetCm = belt == beltchoice::kScroll ? -1.0f : gadgetCm;
+        }
         xr::SetMapScrollReach(cm, gadgetCm);
         static bool loggedPlace = false;
         if (scrollPlaced && !loggedPlace) {
@@ -29714,8 +29824,17 @@ void ControlThread() {
                     }
                 }
                 const grabsys::Config c = grabsys::Parse(static_cast<bool>(file), words);
+                const beltchoice::Settings belt = beltchoice::Parse(words);
                 static bool said = false;
                 std::lock_guard lock(g_grabSysMutex);
+                if (!said || belt != g_beltSettings) {
+                    Log("grab system: the right hand at the waist: %s (a near tie within %.0f cm: the blade "
+                        "the fingers close round, along it %.2f or more, then the last one; the hilt %.0f cm nearer; over %.0f cm/s no "
+                        "bomb while a blade is within its reach and %.0f cm)",
+                        belt.on ? "the nearest to the palm, on foot and in the saddle" : "by the core's scores (belt_score)",
+                        belt.tie, belt.round, belt.hilt, belt.fast, belt.guard);
+                    g_beltSettings = belt;
+                }
                 const grabsys::Config& was = g_grabSysConfig;
                 const grabsys::Weights& a = was.weights;
                 const grabsys::Weights& b = c.weights;
@@ -29762,7 +29881,8 @@ void ControlThread() {
                           was.backstab.trigger != next.backstab.trigger ||
                           was.backstab.lethal != next.backstab.lethal ||
                           was.backstab.lethalDamage != next.backstab.lethalDamage ||
-                          was.backstab.bodyAssassinate != next.backstab.bodyAssassinate;
+                          was.backstab.bodyAssassinate != next.backstab.bodyAssassinate ||
+                          was.saddle != next.saddle || was.air != next.air;
                 g_tantoConfig = next;
             }
             if (changed && next.on) {
@@ -29776,6 +29896,14 @@ void ControlThread() {
                     next.neck, tanto::ButtonName(next.button),
                     next.attach ? ", attach (an experiment)" : "", next.grip, next.weight,
                     next.drop ? "falls" : "goes back to its sheath", next.spare);
+                Log("tanto: in the saddle: %s; air assassination %s: a stab in the air %s, landing on him %s "
+                    "(pulled up to %.0f cm at %.0f cm/s2, struck within %.0f cm, %.0f cm over his feet, after "
+                    "a fall of %.0f cm; asked from %.0f cm over him: %016llX %016llX)",
+                    next.saddle ? "taken, held and put back by hand" : "put back at once (saddle off)",
+                    next.air.on ? "ON" : "off", next.air.stab ? "on" : "off", next.air.land ? "on" : "off",
+                    next.air.pull, next.air.accel, next.air.reach, next.air.above, next.air.drop, next.air.early,
+                    static_cast<unsigned long long>(next.air.keys[0]),
+                    static_cast<unsigned long long>(next.air.keys[1]));
                 if (next.backstab.on) {
                     Log("tanto: the lethal tanto ON: a thrust (or a cut of %.0f cm/s or more over "
                         "%.0f cm at most) into his %s (the neck within %.0f cm of his neck joint, "

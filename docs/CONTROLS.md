@@ -56,7 +56,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Force pull | Grip, sword within 2 m | None | Right, Grip | `realistic_grab.txt` | On | Tested |
 | Plant sword | Drop it point first | None | Right, Grip | `no_blade_stick.txt` | On | Tested |
 | Wipe blade | Left trigger on blade, slide | D-pad right + right stick | Left, Trigger | `blade_wipe.txt` | On | New |
-| Draw tanto | Crouch, grip at waist, pull ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` | On | New |
+| Draw tanto | Crouch, grip at waist, pull: the nearest thing under the palm is taken, crouched or not ([TANTO.md](TANTO.md), [GRAB-SYSTEM.md](GRAB-SYSTEM.md)) | None | Right, Grip | `tanto.txt` | On | New |
 | Kage-Kubi | Unseen, tanto, tap stick in: the right stick click, kept from the game; only at an enemy unaware of you, or in Kage-Kubi's own smoke ([KAGE-KUBI.md](KAGE-KUBI.md)) | None | Right, Stick click | `kage_kubi.txt` (a development switch, off without the file; the file turns it on) | On | New |
 | Chi-Homura | Sword in hand, hold trigger: the right trigger held 0.5 s, still, with a sword-class weapon in the right hand (the katana drawn, or a taken enemy sword; not the tanto, not bare hands); no scabbard grip. On cooldown: two short ticks in the right hand and "Chi-Homura: cooling down, N s" on the banner. The old scabbard + hilt pose is `gesture pose`, the R3 tap `gesture click` ([CHI-HOMURA.md](CHI-HOMURA.md)) | None | Right, Trigger | `chi_homura.txt` (a development switch, on without the file; "off" in it turns it off) | On | New |
 
@@ -95,6 +95,8 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Stick back up | Left stick straight back | None | Left, Stick | `no_horse_back.txt` | On | Tested |
 | Saddle draw | Grip the hilt, pull | X | Right, Grip | `horse_sword.txt` | On | Tested |
 | Air draw | Draw while jumping off | X, LB | Right, Grip | `dismount_draw.txt` | On | Tested |
+| Saddle tanto | Grip at waist, pull: as on foot; its tip at the sheath's mouth puts it back, letting go anywhere else sends it back by itself ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` (`saddle`) | On | New |
+| Air assassination | Tanto out, leap onto an enemy (A to leap; a jump or a roof does too): land on them or stab in the air ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` (`air`) | On | New |
 
 ## Bow
 

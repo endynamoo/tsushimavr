@@ -3049,6 +3049,8 @@ bool KageStabWindow(uintptr_t target);
 void KageStabIsGameMove(uintptr_t target, uint64_t now);
 // The hidden tanto's rows, logged once a session (`stab anim: probe`): its stealth-kill keys.
 void ProbeHiddenTanto(uintptr_t jin);
+// The tanto's flight (AirAssassin.h, AirAssassinStep): the camera update's own.
+airassassin::Flight g_airFlight;
 
 // The hit path, a real hit of the tanto in the hand (either hand, dual wielding too): a lethal
 // stab (Backstab.h PartOf, Choose)? None: not one, the swing goes on as before. GameMove: the
@@ -3156,8 +3158,19 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
     st.kills = base == backstab::Act::Kill || landed->killed;
     const stabanim::Reason reason = stabanim::ReasonOf(st);
     const stabanim::Request request = stabanim::RequestOf(config.anim, kind, reason, true);
-    const backstab::Act act = stabanim::Upgrade(base, request);
+    // From the air (AirAssassin.h): any lethal stab that meets him is the kill from above, no
+    // trigger held; a boss keeps his own rule.
+    const bool fromAir = rank != backstab::Rank::Boss && placed &&
+                         g_airFlight.StabCounts(config.air, me[2] - him[2]);
+    const backstab::Act act = fromAir ? backstab::Act::AskGame : stabanim::Upgrade(base, request);
     ProbeHiddenTanto(jin);
+    if (fromAir) {
+        Log("%s: a stab in the air meets %llX, the feet %.0f cm over his, the fall %.0f cm/s",
+            airassassin::kName, static_cast<unsigned long long>(target), me[2] - him[2],
+            g_airFlight.velocity()[2]);
+        g_airFlight.Spend();
+        airassassin::Live().killAt.store(now, std::memory_order_relaxed);
+    }
     Log("stab anim: %llX: swing %u, a %s %s; %s (way down %.2f, %.0f cm under his neck, Jin %.0f "
         "deg from the middle of his back): %s -> %s%s",
         static_cast<unsigned long long>(target), g_swing.number(), thrust ? "thrust" : "short cut",
@@ -3258,7 +3271,9 @@ BackstabResult Backstab(uintptr_t jin, uintptr_t target, Hit* hit, damage::Lande
         }
         // Outside the lock: the ask runs the game's plan and start, and its hooks.
         uint64_t keys[stabanim::kMostKeys] = {};
-        const int keyCount = stabanim::KeysFor(config.anim, kind, keys);
+        static_assert(airassassin::kMostKeys == stabanim::kMostKeys, "one list for both");
+        const int keyCount = fromAir ? airassassin::KeysFor(config.air, keys)
+                                     : stabanim::KeysFor(config.anim, kind, keys);
         asked = AskBackstab(jin, target, &askWhy, &yesKey, keys, keyCount);
         const fakeattack::StealthChecks checks = fakeattack::StealthCheckCounts();
         if (yesKey) {
@@ -10810,6 +10825,199 @@ void GenjutsuStrikeStep(uintptr_t jin, uintptr_t ignore, bool dead) {
     genjutsu::Struck(target, made, made ? "the mod's own killing hit" : "nothing landed");
 }
 
+// The air assassination (AirAssassin.h, docs/TANTO.md "From the air"), the camera update only: with
+// the tanto in the hand, off the ground, the enemy under the landing is chosen (the jump's flight
+// is pulled toward him, BigJumpGame.cpp OnAir), the game's own kill from above is asked at him, and
+// at the contact the mod's killing hit if the game says no. A stab in the air: Backstab, above.
+
+// The game's kill from above asked at `target` as the lethal tanto's is (Kind::Backstab: watched,
+// followed by the view, protected, ended by its own clock; `own` behind it when `canHit`). True:
+// it took it. `*why`: why not.
+bool AskFromAbove(uintptr_t jin, uintptr_t target, const airassassin::Settings& s, const Hit& own,
+                  bool canHit, uint64_t now, uint64_t* yesKey, const char** why) {
+    *yesKey = 0;
+    *why = nullptr;
+    if (g_moving.load(std::memory_order_relaxed)) {
+        *why = "a game move has the body";
+        return false;
+    }
+    uintptr_t holder = 0, comp = 0;
+    int32_t value = 0;
+    if (ReadValue(target + kHolder, &comp) && comp >= 0x10000 &&
+        ReadValue(comp + gamemove::kMoveStateOffset, &value)) {
+        if ((*why = backstab::PairRefusal(value, backstab::kStateUnread)) != nullptr) return false;
+    }
+    int32_t moveBefore = gamemove::kMoveStateUnknown;
+    if (ReadValue(jin + kHolder, &holder) && holder >= 0x10000) {
+        uintptr_t was = 0;
+        ReadValue(holder + kAttackTarget, &was);
+        if (was != target) WriteTarget(holder + kAttackTarget, target);
+        if (!ReadValue(holder + gamemove::kMoveStateOffset, &moveBefore)) {
+            moveBefore = gamemove::kMoveStateUnknown;
+        }
+    }
+    const int64_t action = JinAction(jin);
+    const uint64_t moveTick = g_jinMoves.load(std::memory_order_relaxed);
+    {
+        std::lock_guard guard(g_tantoHoldLock);
+        g_assassinBefore = g_tantoHold;
+    }
+    {
+        std::lock_guard guard(g_moveLock);
+        g_dive = DiveAsk{};
+        g_pendingHit = own;
+        g_pendingKnown = canHit;
+        g_pendingKills = canHit;
+        g_finishTarget.store(target, std::memory_order_relaxed);
+        g_moveXAt.store(now, std::memory_order_relaxed);
+        g_move.Start(gamemove::Kind::Backstab, now, MoveValue(gamemove::Kind::Backstab, target), action,
+                     false, 1.0f, moveBefore);
+        g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+        g_moveLanded.store(false, std::memory_order_relaxed);
+        g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+        g_moveActed.store(false, std::memory_order_relaxed);
+        g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
+        g_moveIsMushin.store(false, std::memory_order_relaxed);
+        g_moveTanto.store(false, std::memory_order_relaxed);
+        g_moveAssassin.store(true, std::memory_order_relaxed);
+        g_moveKindNow.store(static_cast<int>(g_move.kind()), std::memory_order_relaxed);
+        g_moveConfirmed.store(false, std::memory_order_relaxed);
+        g_moveJinHealth.store(g_jinHealth.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        g_moving.store(true, std::memory_order_relaxed);
+    }
+    if (kagekubi::Slowed()) kagekubi::EndSlow("the kill from above (the game's move plays at 1)");
+    uint64_t keys[airassassin::kMostKeys] = {};
+    const int keyCount = airassassin::KeysFor(s, keys);
+    const bool asked = keyCount > 0 && AskBackstab(jin, target, why, yesKey, keys, keyCount);
+    if (*yesKey) {
+        if (g_jinMoves.load(std::memory_order_relaxed) != moveTick) {
+            std::lock_guard guard(g_moveLock);
+            g_move.NoteStarted(now);
+        }
+        return true;
+    }
+    {
+        std::lock_guard guard(g_moveLock);
+        g_move.Cancel();
+        g_moveAssassin.store(false, std::memory_order_relaxed);
+        g_moving.store(false, std::memory_order_relaxed);
+        g_pendingKnown = false;
+        g_pendingKills = false;
+    }
+    if (asked) *why = "no to every key";
+    return false;
+}
+
+void AirAssassinStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, float dt, bool ready) {
+    TantoFeed feed;
+    uint64_t tick = 0;
+    {
+        std::lock_guard guard(g_tantoLock);
+        feed = g_tanto;
+        tick = g_tantoTick;
+    }
+    const airassassin::Settings& s = feed.config.air;
+    const bool fresh = tick != 0 && PoseFresh(tick, now);
+    airassassin::Image in;
+    in.now = now;
+    in.dt = dt;
+    // Only with the tanto out: its feed says whether the samurai is off the ground.
+    in.airborne = fresh && feed.airborne;
+    // Not in Mushin's focus or the challenge's slowdown: their own strikes rule there (as Backstab).
+    in.armed = fresh && feed.held && feed.config.on && ready && !dead && jin &&
+               !g_moving.load(std::memory_order_relaxed) && !mushin::Active() && !challenge::Slowed();
+    if (!jin || !Read(jin + 0x180, in.at, sizeof(in.at))) {
+        g_airFlight = airassassin::Flight{};
+        return;
+    }
+    airassassin::Foe foes[16];
+    int n = 0;
+    if (s.on && s.land && in.armed && g_airFlight.Near(now)) {
+        static debugtools::NearFoe nearby[16];
+        const int listed = debugtools::AllFoesNear(nearby, 16, 1500.0f, nullptr);
+        for (int i = 0; i < listed; ++i) {
+            if (!StrikableNow(nearby[i].who) ||
+                !Read(nearby[i].who + 0x180, foes[n].feet, sizeof(foes[n].feet))) {
+                continue;
+            }
+            foes[n].boss = BossForCut(nearby[i].who);
+            foes[n++].id = nearby[i].who;
+        }
+    }
+    const airassassin::Decision d = g_airFlight.Update(s, in, foes, n);
+    if (d.act == airassassin::Act::None) {
+        // Why a fall with the tanto out struck nobody: once a flight, as it ends.
+        static bool flew = false;
+        if (flew && !g_airFlight.airborne() && !g_airFlight.spent() && feed.held) {
+            Log("%s: down again, nobody struck: %s (%d living enemies near; the top %.0f cm over the feet now)",
+                airassassin::kName, d.why, n, g_airFlight.top() - in.at[2]);
+        }
+        flew = g_airFlight.airborne() && feed.held && s.on;
+        return;
+    }
+    const uintptr_t target = static_cast<uintptr_t>(foes[d.foe].id);
+    airassassin::Shared& live = airassassin::Live();
+    live.x.store(foes[d.foe].feet[0], std::memory_order_relaxed);
+    live.y.store(foes[d.foe].feet[1], std::memory_order_relaxed);
+    live.z.store(foes[d.foe].feet[2], std::memory_order_relaxed);
+    live.accel.store(s.accel, std::memory_order_relaxed);
+    live.steerAt.store(now, std::memory_order_release);
+    if (d.first) {
+        xr::TickPulse(0.25f);
+        Log("%s: %llX is under the landing: %.0f cm off it, %.0f cm away on the flat and %.0f under, the fall "
+            "%.0f cm/s: pulled toward him",
+            airassassin::kName, static_cast<unsigned long long>(target), d.miss, d.flat, d.over,
+            g_airFlight.velocity()[2]);
+    }
+    if (d.act == airassassin::Act::Follow) return;
+    // The mod's killing hit, ready behind the ask.
+    Hit own;
+    float plain = 0.0f;
+    const char* how = nullptr;
+    const float health = Health(target);
+    const char* fail = ignore ? IaiCut(jin, ignore, target, &own, &plain, &how) : "Jin's body is not known";
+    if (!fail) {
+        own.amount = health + 1.0f;
+        own.throughGuard = true;
+    }
+    uint64_t yesKey = 0;
+    const char* why = "asked enough this flight";
+    bool yes = false;
+    if (g_airFlight.MayAsk()) {
+        yes = AskFromAbove(jin, target, s, own, !fail, now, &yesKey, &why);
+        g_airFlight.NoteAsk(now);
+        Log("%s: ask %d at %llX, %.0f cm away on the flat and %.0f under, after %.0f cm of fall: %s%s%s%016llX",
+            airassassin::kName, g_airFlight.asks(), static_cast<unsigned long long>(target), d.flat, d.over,
+            d.fallen, yes ? "the game PLAYS its kill from above" : "the game's kill NOT played: ",
+            yes ? "" : why ? why : "?", yes ? ", key " : ", first key ",
+            static_cast<unsigned long long>(yes ? yesKey : s.keys[0]));
+    }
+    bool made = false;
+    if (!yes && d.act == airassassin::Act::Strike) {
+        made = !fail && MakeHit(own);
+        if (made) {
+            arbiter::NoteHit();
+            roommove::NoteFoe(target);
+            FeelHit(own.amount, health, target);
+        }
+        Log("%s: landing on %llX: the mod's own killing hit %s (%.1f into %.1f health, by %s)",
+            airassassin::kName, static_cast<unsigned long long>(target), made ? "MADE" : "FAILED",
+            own.amount, health, fail ? fail : how ? how : "?");
+    }
+    if (yes || d.act == airassassin::Act::Strike) {
+        g_airFlight.Spend();
+        live.steerAt.store(0, std::memory_order_relaxed);
+    }
+    if (yes || made) {
+        live.killAt.store(now, std::memory_order_relaxed);
+        if (yes) {
+            arbiter::NoteHit();
+            xr::HitLanded(1.0f, true);
+            KiKill(target, "an assassination from the air");
+        }
+    }
+}
+
 void GenjutsuStrike(uintptr_t target) { g_genjutsuAsk.store(target, std::memory_order_relaxed); }
 
 void NoteJinStruck(float amount) {
@@ -11358,6 +11566,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     HachimanStep(jin, ignore, out, now);
     // Genjutsu (GenjutsuGame.h): the stab behind the killer after the swap.
     GenjutsuStrikeStep(jin, ignore, out);
+    // The tanto from the air (AirAssassin.h): the landing's target, the game's kill, or the mod's.
+    AirAssassinStep(jin, ignore, out, now, dt,
+                    g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
+                        !g_failed.load());
     // The Iai Flash (IaiGame.h): the game's counter asked at him, followed; the fallback hit.
     IaiStep(jin, ignore, out, now,
             g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&

@@ -243,6 +243,10 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::Hilt, Motion::None, L"horse_sword.txt", Status::Tested, Default::On, L"saddle-draw.gif"},
     {Group::Horse, L"Air draw", L"Draw while jumping off", L"X, LB",
      Hand::Right, Part::Grip, Spot::Hilt, Motion::None, L"dismount_draw.txt", Status::Tested, Default::On, L"air-draw.gif"},
+    {Group::Horse, L"Saddle tanto", L"Grip at waist, pull", L"None",
+     Hand::Right, Part::Grip, Spot::Waist, Motion::Pull, L"tanto.txt", Status::New, Default::On, L"saddle-tanto.gif"},
+    {Group::Horse, L"Air assassination", L"Tanto out, leap onto an enemy", L"None",
+     Hand::Right, Part::Grip, Spot::None, Motion::None, L"tanto.txt", Status::New, Default::On, L"air-assassination.gif"},
     // --- Bow ---------------------------------------------------------------------------------
     {Group::Bow, L"Take bow", L"Left grip behind left shoulder", L"LT",
      Hand::Left, Part::Grip, Spot::LeftShoulder, Motion::None, L"vr_bow.txt", Status::New, Default::On, L"take-bow.gif"},

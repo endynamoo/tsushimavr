@@ -1257,6 +1257,12 @@ set_target_properties(grab_choice_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for what the right grip takes at his waist (src/game/BeltChoice.h) and for the air
+# assassination and the tanto in the saddle (src/game/AirAssassin.h, Tanto.h). Header only. Run:
+#   build/bin/belt_choice_selftest.exe, build/bin/air_assassin_selftest.exe
+tsv_selftest(belt_choice_selftest)
+tsv_selftest(air_assassin_selftest)
+
 # Offline checks for the grab system's core (src/game/Grab.h, docs/GRAB-SYSTEM.md): the hover
 # and its hysteresis, the take, the mirror between the hands, and the recorded presses of the
 # logs (tests/grab_fixtures.inc, tools/grab_fixtures.py). Header only. Run:

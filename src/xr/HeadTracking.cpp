@@ -4446,7 +4446,7 @@ void TakeReins(input::GamepadState* pad) {
                 Log("reins: %s pressed %.0f cm from the reins, but %.0f cm from the %s: that "
                     "takes it",
                     ReinGrip(side), out.distance[side], in.pose.other[side],
-                    side == 0 ? "scabbard" : "hilt");
+                    side == 0 ? "scabbard" : "hilt or the tanto");
                 break;
             case reins::Event::LetGo:
                 Log("reins: %s let go of the reins", ReinGrip(side));

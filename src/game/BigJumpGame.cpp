@@ -23,6 +23,7 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
+#include "game/AirAssassin.h"
 #include "game/BigJump.h"
 #include "game/CombatArbiter.h"
 #include "game/MoveSolveGame.h"
@@ -170,6 +171,39 @@ void OnLaunch(safetyhook::Context& ctx) {
         static_cast<double>(launchH), raised ? "" : ", held from the next update");
 }
 
+// The air assassination's gentle pull (AirAssassin.h): the flight's forward speed bent toward
+// coming down on the enemy the camera update chose, a little each update. What it leaves is the
+// speed the flight holds from here (else HoldSpeed would put the old one back).
+void SteerToEnemy(safetyhook::Context& ctx, uint32_t id, uint64_t now) {
+    static LARGE_INTEGER last{}, frequency{};  // the flight's thread only
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    float feet[3] = {}, accel = 0.0f;
+    if (!airassassin::Steering(now, feet, &accel) || !Free()) return;
+    float at[3] = {}, vel[3] = {}, out[2] = {};
+    if (!ReadVec(ctx.r8, at) || !ReadVec(ctx.r9, vel) || !(vel[2] < 0.0f) ||
+        !airassassin::SteerVelocity(at, vel, feet, accel, dt, out)) {
+        return;
+    }
+    if (!WriteFloat(ctx.r9, out[0]) || !WriteFloat(ctx.r9 + 4, out[1])) return;
+    if (g_holdId.load(std::memory_order_relaxed) == id && g_hold.load(std::memory_order_relaxed) > 0.0f) {
+        g_hold.store(std::hypot(out[0], out[1]), std::memory_order_relaxed);
+    }
+    static uint32_t saidFor = 0;
+    if (saidFor != id) {
+        saidFor = id;
+        Log("jump: the landing pulled onto the enemy under it (%.0f cm off on the flat, %.0f under; forward "
+            "speed %.0f -> %.0f cm/s in this update, at most %.0f cm/s2)",
+            static_cast<double>(std::hypot(feet[0] - at[0], feet[1] - at[1])),
+            static_cast<double>(at[2] - feet[2]), static_cast<double>(Horizontal(vel)),
+            static_cast<double>(std::hypot(out[0], out[1])), static_cast<double>(accel));
+    }
+}
+
 // +0xC214C6, the jump's flight (state 2), before +0xC1B450 integrates it: r9 his velocity (a
 // copy the flight steps and writes back with SetNextPosVel), r8 his place, r14 the person, rdi
 // the skill (+0x88 its gravity, the z of +0x80).
@@ -216,6 +250,7 @@ void OnAir(safetyhook::Context& ctx) {
         }
         if (f >= 1.0f) g_aimId = 0;  // turned: the game's steering from here
     }
+    SteerToEnemy(ctx, id, now);
     if (g_askId.load(std::memory_order_relaxed) != id || g_doneId.load(std::memory_order_relaxed) == id)
         return;
     g_doneId.store(id, std::memory_order_relaxed);
@@ -278,7 +313,11 @@ void OnAir(safetyhook::Context& ctx) {
 int __fastcall LevelDetour(uintptr_t person, float drop) {
     const int level = g_levelHook.unsafe_call<int>(person, drop);
     const Settings* s = g_live.load(std::memory_order_acquire);
-    if (!s->on || s->fallDamage || level < kDeadlyLevel || person != Jin()) return level;
+    // A kill from the air lands safely whatever `fall_damage` says (AirAssassin.h).
+    if (!s->on || level < kDeadlyLevel || person != Jin() ||
+        (s->fallDamage && !airassassin::LandsSafe(GetTickCount64()))) {
+        return level;
+    }
     const int safe = SafeFallLevel(
         [person](float d) { return g_levelHook.unsafe_call<int>(person, d); }, drop);
     static std::atomic<uint64_t> said{0};
@@ -294,7 +333,7 @@ int __fastcall LevelDetour(uintptr_t person, float drop) {
 // +0x692700(person, drop cm, request out, flag): the fall's damage; none for Jin.
 bool __fastcall DamageDetour(uintptr_t person, float drop, void* out, uint8_t flag) {
     const Settings* s = g_live.load(std::memory_order_acquire);
-    if (!s->on || s->fallDamage || person != Jin()) {
+    if (!s->on || person != Jin() || (s->fallDamage && !airassassin::LandsSafe(GetTickCount64()))) {
         return g_damageHook.unsafe_call<bool>(person, drop, out, flag);
     }
     // Each landing that asks is said (owner, 2026-12-10: falls need testing); two asks of one

@@ -205,6 +205,31 @@ hand's reach, so only its marker shows). The hilt on his body stays unlit (the o
 With the selection on, each change of a hand's hover is logged (`grab: the left hand hovers the
 scabbard's mouth (score ...)`).
 
+### The right hand at the waist (2026-12-17, `src/game/BeltChoice.h`, UNTESTED IN GAME)
+
+Bout 369: 246 `grab: right hand AMBIGUOUS` lines, 60 of them ending in `nothing`, on foot and riding.
+What made the nothing: the hover published only its current handle, so a hand over `fast` that
+pressed took nothing (the "best handle within reach" above was never handed to the old paths); the
+right hand hovered the katana's scabbard, which it can never take; and in the saddle the core did not
+run, so the old chooser decided by the palm's way and the wrist's distances.
+
+Now what the RIGHT hand takes, on foot and in the saddle, is the belt's choice:
+
+1. nothing only when the hand is out of everyone's reach (the map scroll at the hip counts too, so one
+   press never takes it and a blade);
+2. the nearest to the palm's centre, the katana's hilt counted `belt_hilt` cm nearer, the tanto's sheath
+   5 cm further;
+3. within `belt_tie` cm of the nearest: the blade whose handle the fingers close round (crouched: the
+   tanto first), then the last one under the hand, then the nearest;
+4. a hand over `belt_fast` cm/s takes no bomb while a blade is within its reach and `belt_guard` cm.
+
+In the saddle only this runs: the katana, the reins, the bow and the gadgets keep their own rules
+there, and read the choice as they read the old chooser's. The reins count the tanto under the hand as
+they count the hilt, so a press at the waist is not kept from it. The left hand is as before.
+
+One line per press: `belt: the right grip in the saddle takes the tanto (3 cm) over the sticky (6 cm):
+the nearest to the palm (the hand 40 cm/s)`.
+
 Known limits of this phase: the old paths' own reaches still apply where they attach (the
 katana's draw needs the wrist within 19.8 cm of its grab place, the bow 45 cm from the wrist,
 ...): a press the core gives to a handle the old path finds out of its reach takes nothing; the
@@ -228,6 +253,9 @@ number after those that take one (out of range keeps the default):
 | `fast` | 100 | cm/s above which a hand changes nothing (20 to 1000) |
 | `across` | 0.2 | a fist more across a handle than this takes its default way (0 to 1) |
 | `onhandle` | 0.3 | off the katana hilt's score while the palm lies within its span (0 to 2) |
+| `belt_nearest` / `belt_score` | nearest | the right hand at the waist by the rule above, or by the score (and the old chooser in the saddle) |
+| `belt_tie`, `belt_round`, `belt_hilt` | 4, 0.5, 3 | cm of a near tie (0 to 15); the fist along a handle to close round it (0 to 1); cm the hilt counts nearer (0 to 10) |
+| `belt_fast`, `belt_guard` | 100, 10 | cm/s over which the hand draws (20 to 1000); cm past a blade's reach it still goes for it (0 to 30) |
 | `hilt`, `mouth`, `tanto`, `sheath`, `bow`, `quiver`, `gadget` | 16, 18, 9, 9, 35, 26, 12 | each handle's reach, cm from the palm's centre to its surface (2 to 100; the gourd 5 more) |
 
 The reaches are the old ones (measured from the wrist, or the controller's grip for the gadgets)
