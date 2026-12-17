@@ -26,6 +26,9 @@ void Cast(int hand);
 // `hand` (as Sign's). `what`: a few words to log the play with (nullptr: not logged; the 10 s
 // summary counts it).
 void Play(jutsusynth::Sound sound, int hand, const char* what = nullptr);
+// A rank of the skill tree learned (SkillSynth.h). The only one heard while the game is paused: it is
+// the VR menu's.
+void Learned();
 // A chain broken or wrong.
 void Fizzle();
 // The seal's clap: the palms meet as the seal stance forms.

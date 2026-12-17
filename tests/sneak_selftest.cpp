@@ -302,8 +302,43 @@ void TestRebuild() {
     Check("behind: clamped", BehindExtra(10.0f, 99.0f) == 30.0f && BehindExtra(10.0f, -5.0f) == 0.0f);
 }
 
+// The skill tree's words (SkillTree.h: Kagebashiri, Mimi, Kasumi).
+void TestSkills() {
+    const Settings d = Parse("");
+    Check("skills: the defaults are the numbers before the tree",
+          d.creepSpeed == kCreepSpeed && d.crouchRun == 1.0f && TellGapMs(d) == kTellGapMs && d.graceS == 0.0f);
+    const Settings s = Parse("creep_speed 200\ncrouch_run 0.8\ntell_gap 2\ngrace 1.0\ngrace_scale 0.5\n");
+    Check("skills: creep_speed", GaitOf(180.0f, s.creepSpeed) == Gait::Creep && GaitOf(180.0f) == Gait::Walk &&
+                                     GaitOf(200.0f, s.creepSpeed) == Gait::Walk);
+    Posture p;
+    p.crouched = true;
+    p.speed = 380.0f;
+    Check("skills: crouch_run", std::fabs(NoticeScaleFor(s, p).scale - 0.4f) < 1e-5f &&
+                                    std::fabs(NoticeScaleFor(d, p).scale - 0.5f) < 1e-5f);
+    Check("skills: tell_gap",
+          TellNow(true, false, 7000, 5000, TellGapMs(s)) && !TellNow(true, false, 6999, 5000, TellGapMs(s)));
+    const Settings w = Parse("creep_speed 900\ncrouch_run 0\ntell_gap 0\ngrace 60\ngrace_scale 0\n");
+    Check("skills: clamped", w.creepSpeed == 250.0f && w.crouchRun == 0.5f && w.tellGapS == 1.0f &&
+                                 w.graceS == 3.0f && w.graceScale == 0.1f);
+    // The grace: an onlooker's first second at half, then none until he has been quiet a while.
+    GraceBook book;
+    Check("grace: from his first moment", GraceScale(1000, book.FirstSeen(7, 1000), 1.0f, 0.5f) == 0.5f &&
+                                              GraceScale(1900, book.FirstSeen(7, 1900), 1.0f, 0.5f) == 0.5f);
+    Check("grace: then over", GraceScale(2000, book.FirstSeen(7, 2000), 1.0f, 0.5f) == 1.0f);
+    Check("grace: each his own", GraceScale(2000, book.FirstSeen(8, 2000), 1.0f, 0.5f) == 0.5f);
+    const uint64_t quiet = 2001 + 2 * kGraceForgetMs;
+    Check("grace: again after a quiet",
+          book.FirstSeen(7, 2000 + kGraceForgetMs) == 1000 && book.FirstSeen(7, quiet) == quiet);
+    Check("grace: none without the skill", GraceScale(1000, 1000, d.graceS, d.graceScale) == 1.0f);
+    // More onlookers than slots: the one longest quiet makes room, the last ones keep theirs.
+    const uintptr_t last = 100 + 2 * kGraceSlots - 1;
+    for (uintptr_t who = 100; who <= last; ++who) book.FirstSeen(who, 20000 + who);
+    Check("grace: a full book keeps the latest", book.FirstSeen(last, 20300) == 20000 + last);
+}
+
 int main() {
     TestRebuild();
+    TestSkills();
     TestSpeed();
     TestNoticeScale();
     TestBodyRatio();

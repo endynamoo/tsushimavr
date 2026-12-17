@@ -35,6 +35,16 @@ PAGES = [
     ('tales', 'War > Tales: a tale just picked (TRACKED, the confirmation)'),
     ('samurai', 'Samurai: the creator, a row pointed at'),
     ('settings', 'Settings, Controls pointed at'),
+    # `skill_tree_selftest.exe --preview DIR`, then this with --raw DIR.
+    ('skills', 'Skills: the first view, Combat pointed at'),
+    ('skills-combat', 'Skills > Combat'),
+    ('skills-spirit', 'Skills > Spirit: arts still to come, locked'),
+    ('skills-stealth', 'Skills > Stealth, the first page'),
+    ('skills-art', 'Skills > Combat > Chi-Homura (until Urami is built), equipped'),
+    ('skills-learn', 'Skills > Combat > Hara, the next rank'),
+    ('skills-later', 'Skills > Spirit > Gofu, not in this build'),
+    ('skills-loadout', 'Skills > Loadout'),
+    ('skills-respec', 'Skills > Respec'),
 ]
 
 

@@ -27,6 +27,7 @@
 #include "game/ArrowDeflect.h"
 #include "game/Backstab.h"
 #include "game/Sneak.h"
+#include "game/SkillTreeGame.h"
 #include "game/SneakNotice.h"
 #include "game/StabAnim.h"
 #include "game/BladeReach.h"
@@ -658,8 +659,12 @@ float Health(uintptr_t target) {
     return ReadValue(target + kHealth, &health) && std::isfinite(health) ? health : 0.0f;
 }
 
+void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* most);
+
 // Ki for a kill (Ki.h Source::Kill, KiGame.h): once per enemy (a kill seen by two paths, a
-// killing hit and the game's move after it, counts once). Any thread.
+// killing hit and the game's move after it, counts once). Any thread. The skill tree's Tama too
+// (SkillTree.h): a kill or an assassination (KillDeed), and an elite or a boss down
+// (EliteBoss.h).
 void KiKill(uintptr_t target, const char* how) {
     static std::mutex lock;
     static uintptr_t seen[16] = {};
@@ -677,6 +682,11 @@ void KiKill(uintptr_t target, const char* how) {
     char what[96];
     std::snprintf(what, sizeof(what), "%llX, %s", static_cast<unsigned long long>(target), how);
     ki::Earn(ki::Source::Kill, what);
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    skills::EarnKill(how, eliteboss::IsEliteOrBoss(flags, archetype), what);
 }
 
 // The hit pulse of a hit landed (xr/Haptics.h Landed): by the share of his health it took,

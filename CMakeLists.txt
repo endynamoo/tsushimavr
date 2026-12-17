@@ -161,6 +161,7 @@ add_library(tsushimavr SHARED
     src/game/OnibiGame.cpp
     src/game/TsukumoGame.cpp
     src/game/JutsuLoadoutGame.cpp
+    src/game/SkillTreeGame.cpp
     src/game/GenjutsuGame.cpp
     src/game/KanashibariGame.cpp
     src/game/UramiGame.cpp
@@ -4145,6 +4146,12 @@ tsv_selftest(switch_migrate_selftest)
 # page; the panels' UTF-8 letters (src/debug/DebugPanel.h).
 #   build\bin\jutsu_loadout_selftest.exe
 tsv_selftest(jutsu_loadout_selftest)
+# The skill tree (src/game/SkillTree.h, SkillTreeSave.h, SkillSynth.h): the nodes, learn and respec,
+# the deeds, the save's files, the VR menu's Skills page walked through. `--preview <dir>` writes its
+# pictures for tools/menu_ink_image.py, `--write-wav <file>` the "learned" chime.
+#   build\bin\skill_tree_selftest.exe
+tsv_selftest(skill_tree_selftest SOURCES src/debug/WideGlyphs.cpp)
+target_compile_definitions(skill_tree_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 # xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe

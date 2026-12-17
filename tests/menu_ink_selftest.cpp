@@ -129,7 +129,7 @@ ig::PageContent SamuraiContent() {
 }
 
 std::vector<std::string> Pages() {
-    return {ig::kPageInventory, ig::kPageWar, ig::kPageEquipment, ig::kPageSamurai, ig::kPageSettings, ig::kPageJutsu,
+    return {ig::kPageInventory, ig::kPageWar, ig::kPageEquipment, ig::kPageSamurai, ig::kPageSettings, ig::kPageSkills,
             ig::kPageTraining};
 }
 
@@ -244,7 +244,7 @@ void Seals() {
                                     mi::SealOfPage("Samurai") == std::string("\xE4\xBE\x8D") &&
                                     mi::SealOfPage("Inventory") == std::string("\xE5\x93\x81") &&
                                     mi::SealOfPage("Equipment") == std::string("\xE8\xA3\x85") &&
-                                    mi::SealOfPage("Jutsu") == std::string("\xE8\xA1\x93") &&
+                                    mi::SealOfPage("Skills") == std::string("\xE8\xA1\x93") &&
                                     mi::SealOfPage("Settings") == std::string("\xE8\xA8\xAD") &&
                                     mi::SealOfPage("Training") == std::string("\xE7\xB7\xB4"));
     Check("seals: an old page name too", mi::SealOfPage("War table") == mi::SealOfPage("War"));

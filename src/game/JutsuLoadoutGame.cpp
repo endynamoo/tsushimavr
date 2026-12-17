@@ -17,6 +17,7 @@
 #include "game/KiGame.h"
 #include "game/Liberation.h"
 #include "game/ModSaveGame.h"
+#include "game/SkillTreeGame.h"
 
 namespace tsv::jutsu::loadout {
 namespace {
@@ -32,13 +33,18 @@ Settings g_settings;
 bool g_settingsRead = false;
 Loadout g_loadout = Default();  // worked out again at the first tick, with the arts registered
 std::string g_from = "the first-run loadout (no record read yet)";
-bool g_dirty = false;            // current.jutsu to write
+// The loadout in play is a save's: one was read, or written with this one (a new game). Until then it is
+// only the first run's, and current.jutsu (what a save with no record of its own takes) is never
+// written: the player's last one must not be lost to it.
+bool g_played = false;
+bool g_dirty = false;            // current.jutsu to write, once g_played
+int g_fileSlots = kDefaultSlots;  // jutsu_loadout.txt's slots
+int g_extraSlots = 0;             // the skill tree's (Kuji): g_settings.slots is both
 handsigns::Config g_signs;       // the hand-sign table now
 PageState g_page;
 std::wstring g_folder;           // the records' folder ("" until the save folder is known)
 uint32_t g_handledReads = 0, g_handledWrites = 0;
 bool g_feedSeen = false;
-bool g_pageAdded = false;
 
 std::wstring Wide(const std::string& s) {
     if (s.empty()) return {};
@@ -81,7 +87,14 @@ bool ReadLocked(const std::wstring& stem, Loadout* out, int* bad, int* old = nul
     return LoadText(text, out, bad, old);
 }
 
-// g_mu held. A first-run loadout the player has not changed follows the arts this build has.
+// g_mu held: how many slots there are (jutsu_loadout.txt's, and the skill tree's Kuji).
+void SlotsNow() {
+    const int slots = g_fileSlots + g_extraSlots;
+    g_settings.slots = slots > kMostSlots ? kMostSlots : slots;
+}
+
+// g_mu held. A first-run loadout the player has not changed follows the arts this build has (and the
+// slots).
 bool RefreshLocked(const char* when) {
     const std::string was = Describe(g_loadout);
     if (!Refresh(&g_loadout, g_settings.slots, CastableMask(Arts()))) return false;
@@ -99,7 +112,7 @@ void LoadForSlot(const std::string& slot) {
     if (!stem.empty() && ReadLocked(Wide(stem), &l, &bad, &old)) {
         g_from = "the record of " + slot;
     } else if (ReadLocked(kCurrent, &l, &bad, &old)) {
-        g_from = "current.jutsu (" + slot + " has no record of its own yet)";
+        g_from = slot.empty() ? "current.jutsu" : "current.jutsu (" + slot + " has no record of its own yet)";
     } else {
         l = Default(g_settings.slots, CastableMask(Arts()));
         bad = 0;
@@ -108,16 +121,18 @@ void LoadForSlot(const std::string& slot) {
     }
     const int dropped = Fit(&l, g_settings.slots);
     g_loadout = l;
-    Log("%s: the game read %s: %s: %s%s%s%s", kName, slot.c_str(), g_from.c_str(), Describe(g_loadout).c_str(),
+    Log("%s: %s%s: %s: %s%s%s%s", kName, slot.empty() ? "the saves are not seen" : "the game read ", slot.c_str(),
+        g_from.c_str(), Describe(g_loadout).c_str(),
         bad ? (", " + std::to_string(bad) + " line(s) not understood").c_str() : "",
         dropped ? (", " + std::to_string(dropped) + " taken off to fit jutsu_loadout.txt's slots").c_str() : "",
         old ? (", " + std::to_string(old) + " old id(s) read as the arts that replaced them (written back new)").c_str()
             : "");
     RefreshLocked("the arts with code now");
+    g_played = true;
     g_dirty = true;  // current.jutsu follows the save in play (and an old id is written back new)
 }
 
-// --- The page (ingamemenu::AddPage) -------------------------------------------------------------
+// --- The page before the skill tree (the Skills page shows it while the tree is off) -------------
 
 PageIn PageInput() {
     PageIn in;
@@ -151,7 +166,9 @@ PageIn PageInput() {
     return in;
 }
 
-ingamemenu::PageContent Content() {
+}  // namespace
+
+ingamemenu::PageContent OldPage() {
     PageIn in = PageInput();
     Loadout l;
     PageState st;
@@ -165,7 +182,7 @@ ingamemenu::PageContent Content() {
     return Build(st, in);
 }
 
-bool Row(const std::string& id, std::string* status) {
+bool OldPageRow(const std::string& id, std::string* status) {
     const RowAsk a = ParseRow(id);
     std::lock_guard lock(g_mu);
     switch (a.what) {
@@ -206,11 +223,44 @@ bool Row(const std::string& id, std::string* status) {
     }
 }
 
-}  // namespace
-
 void SetHandSigns(const handsigns::Config& config) {
     std::lock_guard lock(g_mu);
     g_signs = config;
+}
+
+Snap Snapshot() {
+    Snap s;
+    s.in = PageInput();
+    std::lock_guard lock(g_mu);
+    s.loadout = g_loadout;
+    s.in.settings = g_settings;
+    return s;
+}
+
+Change Set(Spell spell, bool on, const char* by) {
+    std::lock_guard lock(g_mu);
+    const Change c = on ? Equip(&g_loadout, spell, g_settings.slots) : TakeOff(&g_loadout, spell);
+    Log("%s: %s %s %s: %s; the loadout now: %s", kName, by && *by ? by : "?", on ? "equips" : "takes off",
+        SpellId(spell), ChangeName(c), Describe(g_loadout).c_str());
+    if (c == Change::Equipped || c == Change::TakenOff) g_dirty = true;
+    return c;
+}
+
+void FollowTree(int extra, const std::vector<Spell>& notLearned, const char* why) {
+    std::lock_guard lock(g_mu);
+    const int before = g_settings.slots;
+    g_extraSlots = extra < 0 ? 0 : extra > kMostSlots ? kMostSlots : extra;
+    SlotsNow();
+    int off = 0;
+    for (const Spell s : notLearned) off += TakeOff(&g_loadout, s) == Change::TakenOff ? 1 : 0;
+    const int dropped = Fit(&g_loadout, g_settings.slots);
+    const bool again = before != g_settings.slots && RefreshLocked("the skill tree's slots changed");
+    if (off || dropped || again) g_dirty = true;
+    if (off || dropped || before != g_settings.slots) {
+        Log("%s: the skill tree (%s): %d slot(s) now (were %d), %d no longer learned and %d past the slots taken off; "
+            "the loadout: %s",
+            kName, why && *why ? why : "?", g_settings.slots, before, off, dropped, Describe(g_loadout).c_str());
+    }
 }
 
 void Tick(const std::wstring& dir) {
@@ -222,24 +272,21 @@ void Tick(const std::wstring& dir) {
     // The switch.
     bool there = false;
     const std::string text = switches::SwitchText(dir, kSwitchFile, &there);
-    const Settings s = ParseSettings(there, text);
-    if (!g_pageAdded) {
-        g_pageAdded = true;
-        ingamemenu::AddPage(kPage, Content, Row);
-    }
-    std::lock_guard lock(g_mu);
-    if (!g_settingsRead || s.on != g_settings.on || s.slots != g_settings.slots) {
+    Settings s = ParseSettings(there, text);
+    std::unique_lock lock(g_mu);
+    if (!g_settingsRead || s.on != g_settings.on || s.slots != g_fileSlots) {
         const bool first = !g_settingsRead;
         g_settingsRead = true;
+        g_fileSlots = s.slots;
         g_settings = s;
-        if (first && g_handledReads == 0) g_loadout = Default(s.slots, CastableMask(Arts()));
+        SlotsNow();
+        s.slots = g_settings.slots;
+        if (first && !g_played) g_loadout = Default(s.slots, CastableMask(Arts()));
         const bool again = RefreshLocked("jutsu_loadout.txt changed");
         const int dropped = Fit(&g_loadout, s.slots);
-        // Written only once a save's loadout has been read: before that this is not the player's, and
-        // current.jutsu (what a save with no record of its own takes) must not be lost to it.
-        if ((again || dropped) && g_handledReads != 0) g_dirty = true;
+        if (again || dropped) g_dirty = true;
         Log("%s: jutsu_loadout.txt %s: %s, %d slots%s; the loadout: %s (from %s)%s", kName,
-            there ? "read" : "not there", s.on ? "ON (only equipped jutsu cast; the VR menu's Jutsu page)"
+            there ? "read" : "not there", s.on ? "ON (only equipped jutsu cast; the VR menu's Skills page)"
                                                : "OFF (every jutsu casts, as before the loadout)",
             s.slots, dropped ? (", " + std::to_string(dropped) + " taken off to fit").c_str() : "",
             Describe(g_loadout).c_str(), g_from.c_str(),
@@ -260,26 +307,51 @@ void Tick(const std::wstring& dir) {
         if (!feed.hooked) Log("%s: the game's save slot reads and writes are not seen (equipment's hooks): one loadout "
                               "for every save (current.jutsu)", kName);
     }
+    if (!feed.hooked && !g_played && !g_folder.empty()) LoadForSlot("");
     if (!g_folder.empty() && feed.reads != g_handledReads) {
         g_handledReads = feed.reads;
-        if (!feed.lastRead.empty()) LoadForSlot(feed.lastRead);
+        if (!feed.lastRead.empty()) {
+            // The skill tree's record of the same save first: its Kuji is a slot the loadout needs
+            // before it is fitted (its own lock, so ours is let go).
+            lock.unlock();
+            const skills::SlotWord word = skills::OnSlotRead(feed.lastRead);
+            lock.lock();
+            g_extraSlots = word.extraSlots;
+            SlotsNow();
+            LoadForSlot(feed.lastRead);
+            int off = 0;
+            for (const Spell one : word.notLearned) off += TakeOff(&g_loadout, one) == Change::TakenOff ? 1 : 0;
+            if (off) {
+                Log("%s: %d jutsu taken off: not learned in this save's skill tree; the loadout: %s", kName, off,
+                    Describe(g_loadout).c_str());
+            }
+        }
     }
     if (!g_folder.empty() && feed.writes != g_handledWrites) {
         g_handledWrites = feed.writes;
         const std::string stem = liberation::SlotStem(feed.lastWritten);
         if (!stem.empty() && WriteLocked(Wide(stem), feed.lastWritten.c_str())) {
             Log("%s: saved with the game's %s: %s", kName, feed.lastWritten.c_str(), Describe(g_loadout).c_str());
+            g_played = true;  // a new game's first save: the loadout is its own now
         }
+        const std::string slot = feed.lastWritten;
+        lock.unlock();
+        skills::OnSlotWrite(slot);  // the skill tree's record of the same save
+        lock.lock();
     }
-    if (g_dirty && !g_folder.empty() && WriteLocked(kCurrent, "current")) g_dirty = false;
+    if (g_dirty && g_played && !g_folder.empty() && WriteLocked(kCurrent, "current")) g_dirty = false;
 }
 
 Gate Ask(Spell spell) {
+    if (!skills::MayCast(spell)) {  // with jutsu_loadout.txt off too
+        Log("%s: %s REFUSED: not learned yet (the VR menu's Skills page)", kName, ShownOf(Arts(), spell).name);
+        return Gate::Refused;
+    }
     std::lock_guard lock(g_mu);
     const Gate g = Check(g_loadout, spell, g_settings.on);
     if (g == Gate::Refused) {
-        Log("%s: %s REFUSED: not equipped (equip it on the VR menu's Jutsu page; jutsu_loadout.txt off lets every "
-            "jutsu cast); equipped: %s",
+        Log("%s: %s REFUSED: not equipped (equip it on the VR menu's Skills page, Loadout; jutsu_loadout.txt off lets "
+            "every jutsu cast); equipped: %s",
             kName, ShownOf(Arts(), spell).name, Describe(g_loadout).c_str());
     } else if (g == Gate::Discover) {
         Log("%s: %s is a secret not found yet: this cast goes and finds it", kName, SpellId(spell));
@@ -296,7 +368,7 @@ void Found(Spell spell) {
         if (isNew) g_dirty = true;
         if (isNew) {
             Log("%s: SECRET FOUND: %s, %s; the loadout: %s", kName, SpellName(spell),
-                equipped ? "equipped in a free slot" : "every slot is taken: equip it on the Jutsu page",
+                equipped ? "equipped in a free slot" : "every slot is taken: equip it on the Skills page, Loadout",
                 Describe(g_loadout).c_str());
         }
     }

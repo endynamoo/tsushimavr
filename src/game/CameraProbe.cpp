@@ -107,6 +107,7 @@
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
 #include "game/SignPose.h"
+#include "game/SkillTreeGame.h"
 #include "game/ForcePull.h"
 #include "game/WeaponObjects.h"
 #include "game/SheatheGuard.h"
@@ -13725,7 +13726,7 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
         const int tells = sneak::TakeTell(&who, &meter);
         if (tells > 0) {
             const bool fight = roommove::InFight();
-            if (sneak::TellNow(settings.tell, fight, now, lastTell)) {
+            if (sneak::TellNow(settings.tell, fight, now, lastTell, sneak::TellGapMs(settings))) {
                 lastTell = now;
                 xr::CuePulse(settings.tellStrength, 90);
                 Log("sneak: TELL: %llX starts noticing the samurai (his meter %.2f, past %.2f; %d "
@@ -29518,6 +29519,9 @@ void ControlThread() {
                 switches::Stream file(g_dir, L"sneak.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
+            // The skill tree's stealth skills (SkillTree.h): their words after the player's, a word
+            // the player's file names left to it.
+            text += "\n" + skills::SneakWords(text);
             const sneak::Settings settings = sneak::Parse(text);
             bool changed = false;
             {
@@ -29533,11 +29537,13 @@ void ControlThread() {
                 Log("sneak: in VR: notice_creep=%.2f (standing under %.0f cm/s) notice_sprint=%.2f "
                     "(%.0f cm/s and over) notice_duck=%.2f (crouched, the head %.0f%% down) "
                     "notice_cover=%.2f (the game's hidden stance) tell=%d tell_at=%.2f "
-                    "tell_strength=%.2f cover_assassinate=%d behind_reach=%.0f cm",
-                    settings.noticeCreep, sneak::kCreepSpeed, settings.noticeSprint,
+                    "tell_strength=%.2f tell_gap=%.1f s cover_assassinate=%d behind_reach=%.0f cm "
+                    "crouch_run=x%.2f grace=%.1f s at x%.2f",
+                    settings.noticeCreep, settings.creepSpeed, settings.noticeSprint,
                     sneak::kSprintSpeed, settings.noticeDuck, 100.0f * settings.duckShare,
                     settings.noticeCover, settings.tell ? 1 : 0, settings.tellAt,
-                    settings.tellStrength, settings.coverAssassinate ? 1 : 0, settings.behindReach);
+                    settings.tellStrength, settings.tellGapS, settings.coverAssassinate ? 1 : 0,
+                    settings.behindReach, settings.crouchRun, settings.graceS, settings.graceScale);
             }
             if (changed) {
                 Log("sneak: keep=%d (the body's crouch the game ended is put back) body=%d body_ratio=%.2f body_drop=%.0f cm notice=%.2f "

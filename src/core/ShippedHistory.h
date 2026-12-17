@@ -145,6 +145,7 @@ inline constexpr Past kPast[] = {
     {L"self_touch.txt", ""},
     {L"shield_sounds.txt", ""},
     {L"shield_stop.txt", ""},
+    {L"skill_tree.txt", "on\n"},
     {L"sound_block.txt", ""},
     {L"sparks.txt", ""},
     {L"spirit.txt", "on\nsmoke auto\nfinal_death on\nhard off\n"},

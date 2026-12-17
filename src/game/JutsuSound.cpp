@@ -12,6 +12,7 @@
 #include "common/Log.h"
 #include "game/JutsuSynth.h"
 #include "game/ShieldSynth.h"
+#include "game/SkillSynth.h"
 
 namespace tsv::jutsusound {
 namespace {
@@ -35,6 +36,7 @@ IXAudio2* g_engine = nullptr;
 IXAudio2MasteringVoice* g_master = nullptr;
 UINT32 g_channels = 2;
 std::vector<float> g_buffer[jutsusynth::kSounds];
+std::vector<float> g_learned;  // the skill tree's (SkillSynth.h)
 IXAudio2SourceVoice* g_voice[kVoices] = {};
 uint64_t g_voiceAt[kVoices] = {};
 int g_voiceSound[kVoices] = {};  // 1 + the sound each was given last, 0 none (Cut)
@@ -104,6 +106,7 @@ WAVEFORMATEX Format() {
 void Start() {
     const uint64_t began = GetTickCount64();
     for (int s = 0; s < jutsusynth::kSounds; ++s) g_buffer[s] = jutsusynth::Render(static_cast<Sound>(s));
+    g_learned = skillsynth::Learned();
     for (int s = 0; s < shieldsynth::kSounds; ++s) {
         g_shieldBuffer[s] = shieldsynth::Render(s >= shieldsynth::kTakes, static_cast<uint32_t>(s % shieldsynth::kTakes));
     }
@@ -180,14 +183,10 @@ void Pan(IXAudio2Voice* v, float pan) {
 
 bool Ready() { return g_on.load(std::memory_order_relaxed) && g_state.load(std::memory_order_acquire) == 2; }
 
-void PlayAt(Sound s, float pan, const char* what, float gain = 1.0f) {
-    if (!Ready()) return;
-    if (g_paused) {
-        ++g_skipped;
-        return;
-    }
-    const std::vector<float>& buf = g_buffer[static_cast<int>(s)];
-    if (buf.empty()) return;
+// One buffer on a voice, now, at `gain` of the volume; `sound`: 1 + the Sound it is, 0 none of them
+// (what Cut looks for). False: it could not.
+bool Submit(const std::vector<float>& buf, float pan, const char* what, float gain = 1.0f, int sound = 0) {
+    if (buf.empty()) return false;
     // A free voice, or the one that started first.
     int pick = -1;
     for (int i = 0; i < kVoices; ++i) {
@@ -200,7 +199,7 @@ void PlayAt(Sound s, float pan, const char* what, float gain = 1.0f) {
         }
         if (pick < 0 || g_voiceAt[i] < g_voiceAt[pick]) pick = i;
     }
-    if (pick < 0) return;
+    if (pick < 0) return false;
     IXAudio2SourceVoice* v = g_voice[pick];
     XAUDIO2_VOICE_STATE st{};
     v->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
@@ -214,13 +213,22 @@ void PlayAt(Sound s, float pan, const char* what, float gain = 1.0f) {
     b.Flags = XAUDIO2_END_OF_STREAM;
     b.AudioBytes = static_cast<UINT32>(buf.size() * sizeof(float));
     b.pAudioData = reinterpret_cast<const BYTE*>(buf.data());
-    if (SUCCEEDED(v->SubmitSourceBuffer(&b))) {
-        v->Start(0);
-        g_voiceAt[pick] = GetTickCount64();
-        g_voiceSound[pick] = 1 + static_cast<int>(s);
-        ++g_played[static_cast<int>(s)];
-        if (what) Log("jutsu sounds: %s (pan %+.1f)", what, pan);
+    if (FAILED(v->SubmitSourceBuffer(&b))) return false;
+    v->Start(0);
+    g_voiceAt[pick] = GetTickCount64();
+    g_voiceSound[pick] = sound;
+    if (what) Log("jutsu sounds: %s (pan %+.1f)", what, pan);
+    return true;
+}
+
+void PlayAt(Sound s, float pan, const char* what, float gain = 1.0f) {
+    if (!Ready()) return;
+    if (g_paused) {
+        ++g_skipped;
+        return;
     }
+    const int i = static_cast<int>(s);
+    if (Submit(g_buffer[i], pan, what, gain, 1 + i)) ++g_played[i];
 }
 
 }  // namespace
@@ -274,6 +282,10 @@ void Bamboo() { PlayAt(Sound::Bamboo, jutsusynth::PanFor(1), "a bamboo stalk cut
 void Play(jutsusynth::Sound sound, int hand, const char* what) {
     if (static_cast<int>(sound) < 0 || sound >= Sound::Count) return;
     PlayAt(sound, jutsusynth::PanFor(hand), what);
+}
+
+void Learned() {
+    if (Ready()) Submit(g_learned, 0.0f, "the skill tree: learned");
 }
 
 void Fizzle() { PlayAt(Sound::Fizzle, 0.0f, "the fizzle"); }

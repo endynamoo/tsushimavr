@@ -466,8 +466,8 @@ longer (only the heal is more).
 The owner: "I do want to change that system where the jutsus are something that you can equip from
 the VR menu, so you can kind of create your own samurai jutsu setup."
 
-- The in-game VR menu has a **Jutsu** page (the Equipment page's "Jutsu" row opens it). The list
-  shows every jutsu with its icon, name, kanji and cost, ticked when equipped; picking one shows what
+- The in-game VR menu's **Skills** page has it under **Loadout** (2.4c; the Equipment page's
+  "Skills" row opens the page). The list shows every jutsu with its icon, name, kanji and cost, ticked when equipped; picking one shows what
   it does, its cost, its two-hand signs (from `hand_signs.txt`), its one-hand and fist tips
   (`OneHandSeal.h`), and Equip or Take off. All of it is read from `Jutsu.h`'s `kSpellTable`.
 - **6 slots** (`slots <n>` in `jutsu_loadout.txt` changes it). The six jutsu every player has
@@ -491,6 +491,35 @@ the VR menu, so you can kind of create your own samurai jutsu setup."
 - `jutsu_loadout.txt` ships `on`; `off` lets every jutsu cast as before (the page still shows).
 - The panel's font is ASCII only, so letters past ASCII (the kanji, ō, the torii) are drawn from
   the system's fonts through GDI (`debug/WideGlyphs.cpp`), once each per size.
+
+### 2.4c The skill tree and the Skills page (2026-12-17, `SkillTree.h`)
+
+The owner, 2026-12-17: "start working on implmenting jutsu skill tree." The design is
+[JUTSU-TREE.md](JUTSU-TREE.md) section 4; this is what is built.
+
+- The VR menu's **Skills** page took the Jutsu page's place: four schools (Combat, Elements, Spirit,
+  Stealth), **Loadout** (the slots above: equip and unequip as before) and **Respec**. With
+  `skill_tree.txt` off the old Jutsu page opens there instead, and every jutsu is yours.
+- **Nothing is taken away:** every jutsu a player had is known from the start, in old saves too. An
+  art whose code is not in the build (`JutsuArts.h`) is shown as "locked, coming later" and cannot be
+  bought or equipped; it opens by itself when its file registers it. An art's rank II or III is the
+  same until its `built` word in `SkillTree.h` is true.
+- **Tama** pays for ranks (1, 2 or 3 by tier; tier 2 once 3 are spent in all, tier 3 once 6 are spent
+  in its school). A kill gives 0.02, an assassination 0.10, a standoff won 0.25, an elite 0.50 more, a
+  camp freed 1, a fortress 2, a village 1, a raid held 0.50, a reward found 0.50. The game's reward
+  card also comes up at the end of ordinary fights (12 of 12 in the logs of 2026-12-17), so a card
+  within 30 s of a kill or a fight pays nothing.
+- **The banner** never comes in a fight: what was earned is one line 4 s after it, at most every 15 s.
+- **Skills** (Hara, Nukiashi, ...) set words of `ki.txt` and `sneak.txt`, after the player's own; a
+  word the player's file names stays the player's.
+- **Saved per save slot**, never in the game's save: `<save folder>\TsushimaVR Skills\<slot>.skills.json`,
+  with the loadout's record of the same save, plus `tsushimavr_skills.json` in the game folder (the
+  last state). Each write keeps the record before it as `.bak`; a damaged file is set aside as `.bad`
+  and the backup is read.
+- `skill_tree.txt` ships `on`. Words: `off`, `all` (everything learned), `start <tama>`, `rate <x>`,
+  `gain <deed> <tama>` (kill, assassination, standoff_win, elite, camp, fortress, village, raid,
+  reward), `respec anywhere`, `no_banner`.
+- A rank learned plays its own chime (`SkillSynth.h`, `docs/jutsu-sounds/jutsu_learned.wav`).
 
 ### 2.5 Sign poses: Jin's hands in the stance (2026-12-11, `SignPose.h`)
 
