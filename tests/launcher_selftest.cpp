@@ -2162,7 +2162,7 @@ void TestGameHud() {
         const tsv::hudhide::Settings shown = tsv::hudhide::Parse((*h->choices)[1].text);
         Check("hud hide: Shown hides nothing and holds nothing back",
               shown.Count() == 0 && shown.holdRtMs == 0 && shown.holdRbMs == 0 && shown.unknown.empty());
-        Check("hud hide: no file hides the defaults", tsv::hudhide::Parse("").Count() == 6);
+        Check("hud hide: no file hides the defaults", tsv::hudhide::Parse("").Count() == 8);
     }
     // hud_style.txt (game/HudStyle.h): the game's own with no file; each choice understood.
     const Setting* st = Find(L"hud_style.txt");

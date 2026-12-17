@@ -1359,7 +1359,7 @@ const std::vector<std::string> kControlBefore = {
     "realhit::SetTantoImpale(tantoimpale::Parse(exists, text))", "recoil.txt", "recoil.txt",
     "blockhit::SetRecoil(on, strength, settle)", "hitlog::WatchBlocks(on)", "bow_nock.txt", "vr_bow.txt",
     "vr_bow.txt", "bow_grips.txt", "bow_grips.txt", "map_scroll.txt", "map_scroll.txt", "quiver_mesh.txt",
-    "quiver_mesh.txt", "torso_gadgets.txt", "torso_gadgets.txt", "multi_hold.txt", "multi_hold.txt", "gadget_probe.txt", "infinite_arrows.txt",
+    "quiver_mesh.txt", "torso_gadgets.txt", "torso_gadgets.txt", "kunai_pose.txt", "kunai_pose.txt", "multi_hold.txt", "multi_hold.txt", "gadget_probe.txt", "infinite_arrows.txt",
     "infinite_resolve.txt", "infiniteresolve::SetFile(exists, text)", "infiniteresolve::TopUp(base)",
     "no_glints.txt", "attack_tell.txt", "noglints::SetFiles(glintsExists, glints, tellExists, tell)",
     "arrow_deflect.txt", "arrow_deflect.txt", "arrows::Set(arrows::Parse(exists, numbers, count))",
