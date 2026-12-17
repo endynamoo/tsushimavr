@@ -531,7 +531,7 @@ void TestShieldRollFollows() {
         Check("shield roll: the face's strips along the rolled Z", along);
         Check("shield roll: the face across the rolled X", across);
         float ga[3], gb[3], reach = 0.0f, wa[3], wb[3];
-        Check("shield roll: the guard's segment", cl::GuardSegment(cr, ga, gb, &reach) && reach == made.radius);
+        Check("shield roll: the guard's segment", cl::GuardSegment(cr, ga, gb, &reach) && reach == fw::kTallGuardWide);
         bt::ToWorld(ga, frame, wa);
         bt::ToWorld(gb, frame, wb);
         float g[3], gl = 0.0f, gz = 0.0f;
@@ -540,8 +540,8 @@ void TestShieldRollFollows() {
             gl += g[k] * g[k];
         }
         gl = std::sqrt(gl);
-        for (int k = 0; k < 3; ++k) gz += g[k] / gl * frame[8 + k];
-        Check("shield roll: the guard along the rolled long axis", gz > 0.999f);
+        for (int k = 0; k < 3; ++k) gz += g[k] / gl * frame[k];
+        Check("shield roll: the tall guard along the rolled X, its 126 cm", gz > 0.999f && std::fabs(gl + 2.0f * reach - 126.0f) < 1e-2f);
         // A raised fist: the fingers level ahead, the thumb up.
         nativearms::HandTarget t{};
         const float ahead[3] = {0.0f, 0.0f, -1.0f}, up[3] = {0.0f, 1.0f, 0.0f};
@@ -579,7 +579,7 @@ void TestShieldRollFollows() {
             gv[k] = wb2[k] - wa2[k];
             gn += gv[k] * gv[k];
         }
-        Check("shield hold: a raised fist's guard stands up", std::fabs(gv[1]) / std::sqrt(gn) > 0.999f);
+        Check("shield hold: the tall guard across the raised Z", std::fabs(gv[1]) / std::sqrt(gn) < 0.001f);
     }
 }
 
@@ -627,7 +627,42 @@ void TestShieldSpinFollows() {
     }
 }
 
+// The tall shield with the owner's trims (2026-12-17): the right hand is the left's exact mirror, its
+// rings (+X) up while the forearm is across and the back of the hand up, and its guard upright.
+void TestTallShieldMirror() {
+    const enemyweapons::Switch sw =
+        enemyweapons::ParseSwitch(true, "take\nshield_pitch 90\nshield_face 180\nshield_long 15\n");
+    fw::Foreign f = fw::Make(18, -41.0f, 42.0f);
+    fw::HoldShield(f, sw.shieldRoll, sw.shieldRollLeft, sw.shieldPitch, sw.shieldPitchLeft, sw.shieldSpin,
+                   sw.shieldSpinLeft, sw.shieldFace + sw.tallFace, sw.shieldFaceLeft + sw.tallFaceLeft, sw.shieldLong,
+                   sw.shieldLongLeft);
+    float frames[2][16] = {};
+    for (int side = 0; side < 2; ++side) {
+        fw::Foreign held = f;
+        fw::ForSide(held, side);
+        nativearms::HandTarget t{};
+        const float fingers[3] = {0.0f, 0.0f, -1.0f}, thumb[3] = {side == 0 ? 1.0f : -1.0f, 0.0f, 0.0f};
+        for (int k = 0; k < 3; ++k) {
+            t.wrist[k] = 0.0f;
+            t.fingers[k] = fingers[k];
+            t.thumb[k] = thumb[k];
+        }
+        float joint[16];
+        Check("tall shield: framed", dualwield::HandJoint(side, t, joint) &&
+                                         weapon::FrameFromHand(held.def, side, weapon::Grip::Forward, 0.0f, joint, frames[side]));
+        Check("tall shield: its rings up in each hand", frames[side][1] > 0.9f);
+    }
+    bool mirror = true;
+    for (int row = 0; row < 2; ++row) {  // X and Y (the face): left and right exchanged
+        for (int k = 0; k < 3; ++k) {
+            mirror = mirror && std::fabs(frames[0][row * 4 + k] - (k == 0 ? -1.0f : 1.0f) * frames[1][row * 4 + k]) < 1e-3f;
+        }
+    }
+    Check("tall shield: the right hand the left's mirror", mirror);
+}
+
 int main() {
+    TestTallShieldMirror();
     TestGoldenKatana();
     TestGoldenTanto();
     TestGoldenEnemy();

@@ -477,6 +477,9 @@ inline Foreign MakePole(Foreign f, const ClassSpec& c, float turnDeg, float slid
 inline constexpr float kShieldShortest = 20.0f;
 inline constexpr float kShieldLongest = 150.0f;
 inline constexpr float kShieldHandle = 6.0f;  // cm each way of its origin: the strap or grip
+inline constexpr int kTallShieldType = 18;
+inline constexpr float kTallGuardHigh = 63.0f;  // cm, half of each
+inline constexpr float kTallGuardWide = 35.0f;  // of its 41.5: the capsule is as thick as it is wide
 inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
     const float low = f.low, high = f.high;
     const float length = high - low;
@@ -512,6 +515,10 @@ inline Foreign MakeShield(Foreign f, const ClassSpec& c, float turnDeg) {
     // Its collision layer (CollisionLayer.h): a shield, wooden.
     d.collision.build = collisionlayer::Build::Shield;
     d.collision.width = 2.0f * f.radius;  // C4: its face, the guard's half width each way
+    if (c.type == kTallShieldType) {  // its guard upright, 126 by 70 cm (ShieldGuard.h TallSegment)
+        d.collision.guardHigh = kTallGuardHigh;
+        d.collision.guardWide = kTallGuardWide;
+    }
     d.collision.material = collisionlayer::Material::Wood;
     d.collision.haft = collisionlayer::Material::Wood;
     d.handle = weapon::HandleSpan{-std::fmin(kShieldHandle, -0.5f * low), s.guard};

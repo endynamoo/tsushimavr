@@ -320,8 +320,8 @@ change (where it's off by default, turn it on with its settings file). **🔜** 
 - ✅ Peripheral cues (`peripheral_cues.txt`): a glow at the edge of your view when you're seen, a pulse when you're
   targeted, and blood from the side you're hit from
 - ✅ Menus, maps and loading on a floating screen
-- ✅ Steadier rendering, longer sun shadows, and detailed grass further away; grass and flowers aligned for VR, and
-  grass that bends away from your body and hands
+- ✅ Steadier rendering, longer sun shadows, and detailed grass further away; grass and flowers aligned for VR
+- 🔧 Grass that bends away from your body and hands: not working yet
 - ✅ A debug panel low on the left with the frame rate; both stick clicks (L3+R3) hide and show it
 - ✅ Ink banners, the mod's and the game's alerts alike; no tutorial pop-ups
 - ✅ A quick dark-red edge pulse when a fight starts, with the game's fight-start blur held off

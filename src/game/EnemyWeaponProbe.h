@@ -158,7 +158,9 @@ struct Switch {
     float shieldLong = 0.0f, shieldLongLeft = 0.0f;
     // The tall shield alone (type 18), added to shield_face (2026-12-17, the owner: "Tower shield in R
     // hand need 90 deg rotation to match L hand, L hand good"): `tall_face`, `tall_face_left`.
-    float tallFace = -90.0f, tallFaceLeft = 0.0f;
+    // Half a turn: untouched, the right hand was the left's mirror but with the rings at the bottom (the
+    // frames and the recording of bout 369, 08:33:30; a quarter turn laid its long side along the arm).
+    float tallFace = 180.0f, tallFaceLeft = 0.0f;
     shieldbash::Config bash;  // 2026-12-16: the shield bash's words (ShieldBash.h)
     bool operator==(const Switch&) const = default;
 };

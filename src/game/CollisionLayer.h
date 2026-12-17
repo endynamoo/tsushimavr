@@ -60,6 +60,7 @@ struct Collider {
     float headFrom = NAN;          // a pole's or a heavy's head (Weapon.h WeaponDef::headFrom)
     float headRadius = NAN;        // a heavy's head with `shaped`, else NAN (the blade's)
     float halfWidth = 0.0f;        // a shield's face, each way of its axis (cm); 0 not a shield
+    float guardHigh = 0.0f, guardWide = 0.0f;  // a tall shield's guard (CollisionSpec.h)
     Material material = Material::Steel;
     Material haft = Material::Steel;
     uint32_t layers = kAll;
@@ -78,6 +79,8 @@ inline Collider ColliderOf(const weapon::WeaponDef& d, bool shaped = true) {
     c.headFrom = d.headFrom;
     c.headRadius = shaped ? d.collision.headRadius : NAN;
     c.halfWidth = std::isfinite(d.collision.width) && d.collision.width > 0.0f ? 0.5f * d.collision.width : 0.0f;
+    c.guardHigh = d.collision.guardHigh;
+    c.guardWide = d.collision.guardWide;
     c.material = d.collision.material;
     c.haft = d.collision.haft;
     c.layers = d.collision.layers;
@@ -268,6 +271,10 @@ inline int LyingCapsules(const Collider& c, const float frame[16], swordbody::Ca
 // --- A shield's guard (ShieldGuard.h), from the same face -------------------------------------
 // Its segment along its Z and its reach: the face's half width (the guard's numbers as before).
 inline bool GuardSegment(const Collider& c, float from[3], float to[3], float* radius) {
+    if (c.build == Build::Shield && shieldguard::TallSegment(c.spec.pommel, c.spec.tip, c.guardHigh, c.guardWide, from, to)) {
+        *radius = c.guardWide;
+        return true;
+    }
     *radius = c.halfWidth;
     return c.build == Build::Shield && shieldguard::Segment(c.spec.pommel, c.spec.tip, c.halfWidth, from, to);
 }
