@@ -397,6 +397,7 @@ DamageFunction        0x694180  code  src/game/HitLog.cpp        the damage func
 KnockDownCall         0x6A37A0  code  src/game/KnockDownGame.cpp KnockDown(person, velocity): a pooled hit with the Throw flag 0x2000, applied (was "blocked-hit maker")
 HitOnPerson           0x84B800  code  src/game/KnockDownGame.cpp HitOn(hit, person): sets a pooled hit up on him
 HitStumble            0x85A6D0  code  src/game/KnockDownGame.cpp Stumble(hit, way): flag 0x1000, way at +0xD0
+HitFlinch             0x850B10  code  src/game/KnockDownGame.cpp Flinch(hit, where, way): flag 0x800, the place at +0xB0, the way at +0xC0
 HitThrow              0x85A8D0  code  docs/LIVE-RAGDOLL.md      Throw(hit, velocity, second): flag 0x2000, +0xE0/+0xF0 (script +0xCE8F10)
 HitApply              0x85A960  code  src/game/KnockDownGame.cpp Apply(hit): applies a hit at once
 DropRef               0x7E0560  code  src/game/KnockDownGame.cpp drops an object's last reference

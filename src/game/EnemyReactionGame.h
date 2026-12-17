@@ -37,6 +37,11 @@ bool OnKageCut(uintptr_t person, uintptr_t jin);
 // started.
 bool OnKicked(uintptr_t person, uintptr_t jin, int code);
 
+// The game thread, the guard stagger (GuardStagger.h, guard_stagger.txt, its switch): he plays his
+// own reaction `code` (9 Blocked, 1 Break), alone. `what` is said in the log line. True if it
+// started.
+bool OnAsked(uintptr_t person, uintptr_t jin, int code, const char* what);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();
 

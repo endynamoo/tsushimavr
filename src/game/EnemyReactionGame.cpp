@@ -483,6 +483,13 @@ bool OnKicked(uintptr_t person, uintptr_t jin, int code) {
     return Play(person, jin, code, "the parry kick");
 }
 
+bool OnAsked(uintptr_t person, uintptr_t jin, int code, const char* what) {
+    if (!Ready() || !person || code < 0) {
+        return false;
+    }
+    return Play(person, jin, code, what);
+}
+
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
 namespace {
 

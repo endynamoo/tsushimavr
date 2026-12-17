@@ -1303,6 +1303,7 @@ const std::vector<std::string> kControlBefore = {
     "realhit::SetFinishers(switches::SwitchOn(dir, L\"finishers.txt\"))", "finishers.txt",
     "realhit::SetMoveFeel(!switches::SwitchOn(dir, L\"finisher_old_feel.txt\"))", "finisher_old_feel.txt",
     "realhit::SetGuardBreak(switches::SwitchOn(dir, L\"guard_break.txt\"))", "guard_break.txt",
+    "guard_stagger.txt", "realhit::SetGuardStagger(staggerOn, staggerText)",
     "roommove::SetPace(switches::SwitchOn(dir, L\"combat_pace.txt\"))", "combat_pace.txt",
     "realhit::SetDamageByHit(switches::SwitchOn(dir, L\"damage_by_hit.txt\"))", "damage_by_hit.txt",
     "damage_power.txt", "damagepower::SetFile(exists, text)", "damage.txt", "hitskill::SetFile(exists, text)",
@@ -1397,7 +1398,7 @@ const std::vector<std::string> kControlBefore = {
 const std::vector<std::string> kControlWho = {
     "AfterBlockEffects blockhit::TableRow: sparks.txt",
     "AfterHaptics blockhit::TableRow: physical_blocks.txt",
-    "AfterPhysicalBlocks realhit::TableRow: enemy_guards.txt finishers.txt finisher_old_feel.txt guard_break.txt",
+    "AfterPhysicalBlocks realhit::TableRow: enemy_guards.txt finishers.txt finisher_old_feel.txt guard_break.txt guard_stagger.txt",
     "AfterGuardBreak roommove::TableRow: combat_pace.txt",
     "AfterCombatPace realhit::TableRow: damage_by_hit.txt",
     "AfterCombatPace damagepower::TableRow: damage_power.txt",
