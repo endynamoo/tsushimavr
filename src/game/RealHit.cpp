@@ -4122,6 +4122,10 @@ TwoHandResult TwoHandFinish(uintptr_t jin, uintptr_t target, Hit* hit, damage::L
     in.guardBroken = guardBroken;
     in.unaware = !FoughtLately(target) && !debugtools::InFight(target);
     in.katanaOwned = KatanaOwned();
+    const FoeNow who = FoeOf(target);
+    const bool brute = who.foe == guardstagger::Foe::Brute;
+    in.tough = brute || ReactRank(target) > 0;
+    in.kills = !(before > landed->amount);
     const kf::Act act = kf::Judge(s, in, &why);
 
     kf::Met met;
@@ -4138,8 +4142,6 @@ TwoHandResult TwoHandFinish(uintptr_t jin, uintptr_t target, Hit* hit, damage::L
     int joint = -1;
     met.neckKnown = dismember::NeckPoint(jin, target, met.neck, &joint);
     const kf::Strike strike = kf::Read(s, met);
-    const FoeNow who = FoeOf(target);
-    const bool brute = who.foe == guardstagger::Foe::Brute;
     Log("%s: swing %u, both hands and the right trigger held: %s into %s of %llX (%s %s, %s; %.0f cm up, %.0f cm to "
         "the right, %.0f cm from the neck%s; from %s; %.1f health%s): %s%s",
         kf::kName, g_swing.number(), kf::StrokeName(strike.stroke), kf::HeightName(strike),

@@ -245,6 +245,11 @@ void Rule() {
     i.unaware = true;
     Check("an unaware one too", ActOf(i) == Act::AskGame);
     i = Good();
+    i.tough = true;
+    Check("an elite or a brute: no easy kill", ActOf(i, &w) == Act::None && w == Why::Tough && Asked(w));
+    i.kills = true;
+    Check("unless the strike kills by itself", ActOf(i) == Act::AskGame);
+    i = Good();
     i.foreign = true;
     Check("a pole is not katana class", ActOf(i, &w) == Act::None && w == Why::NotKatanaClass);
     i.foreignSword = true;

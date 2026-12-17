@@ -17,7 +17,8 @@
 //   - Picker, the varied choice: Next(context, blade) is the list of kills to ask, in order, never
 //     one of the last two first (RealHit.cpp: the two-hand finisher; the perfect counters');
 //   - Judge, the two-hand rule: both hands on a katana-class blade and the right trigger held, a real
-//     strike that meets a normal enemy or an elite is a finisher. No trigger: a plain cut, as ever.
+//     strike that meets a normal enemy is a finisher (an elite or a brute: only when it kills by its own
+//     damage). No trigger: a plain cut, as ever.
 //
 // The beheading is `fear_kill_quick_dfg` on the hidden tanto's thing: 1.6 s, the blow 0.37 s in, and
 // its victim's clip calls the game's own head dismemberment. The leader is never asked about by key:
@@ -478,7 +479,7 @@ enum class Act : uint8_t {
 
 enum class Why : uint8_t {
     Yes, Off, FinishersOff, SecondHand, Tanto, NotKatanaClass, OneHand, Pinched, NoTrigger, Down,
-    Boss, Riding, Air, AirDash, Mushin, SlowBeat, GameMove, Guard, NoKatana,
+    Boss, Riding, Air, AirDash, Mushin, SlowBeat, GameMove, Guard, Tough, NoKatana,
 };
 inline const char* WhyText(Why w) {
     switch (w) {
@@ -500,6 +501,7 @@ inline const char* WhyText(Why w) {
         case Why::SlowBeat: return "a slow beat (a challenge's, Kage-Kubi's or a perfect's)";
         case Why::GameMove: return "a game move is playing";
         case Why::Guard: return "the enemy's guard is up";
+        case Why::Tough: return "an elite or a brute, and the strike alone does not kill";
         case Why::NoKatana: return "no katana is owned";
     }
     return "?";
@@ -525,6 +527,8 @@ struct Input {
     bool guardUp = false;     // the blade met his guard and went through it
     bool guardBroken = false;
     bool unaware = false;
+    bool tough = false;       // an elite or a brute
+    bool kills = false;       // the strike kills by its own damage
     bool katanaOwned = true;
 };
 
@@ -552,6 +556,7 @@ inline Act Judge(const Settings& s, const Input& i, Why* why) {
     if (i.slowBeat) return no(Why::SlowBeat);
     if (i.moving) return no(Why::GameMove);
     if (i.guardUp && !i.guardBroken && !i.unaware) return no(Why::Guard);
+    if (i.tough && !i.kills) return no(Why::Tough);  // no easy kills of brutes (the owner, bout 375)
     *why = Why::Yes;
     if (i.foreign) return Act::OwnKill;
     if (!i.katanaOwned) return no(Why::NoKatana);

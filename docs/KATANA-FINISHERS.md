@@ -16,7 +16,8 @@ what the leader's kill looks like: a beheading, which also sets off the Ghost st
 
 ## How it plays
 
-Both hands on the katana and the right trigger held, a real strike that meets a normal enemy or an elite:
+Both hands on the katana and the right trigger held, a real strike that meets a normal enemy (an elite or a brute only
+when the strike kills by its own damage: "it shouldn't carve out easy kills for brutes", bout 375):
 
 - **on the head or neck** (within 30 cm of the neck joint, or above it): the beheading;
 - **anywhere else**: one of the game's own kills, the ones that suit the stroke first (a thrust, a cut from the right,
@@ -143,8 +144,8 @@ for (int i = 0; i < order.count && !started; ++i) {
 }
 ```
 
-A kill with `head` needs `g_headDue` as `TwoHandFinish` sets it, or the common man keeps his head. `AskKill` refuses
-nothing by the enemy's own attack: check `backstab::PairRefusal` before a type 5 one, as `TwoHandFinish` does.
+A kill with `head` needs `g_headDue` as `TwoHandFinish` sets it, or the common man keeps his head. Set `g_counterKill` as
+`CounterFinisher` does today. `AskKill` refuses nothing by the enemy's own attack: check `backstab::PairRefusal` before a type 5 one, as `TwoHandFinish` does.
 
 ## Log
 
