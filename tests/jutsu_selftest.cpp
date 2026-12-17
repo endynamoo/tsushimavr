@@ -355,6 +355,61 @@ hm::Foe F(float dx, float dy, bool ok = true) {
     return f;
 }
 
+// Why a cast did not go, in the player's view (JutsuArts.h WhyFor; JutsuGame.cpp Say): every reason
+// the arts give Refund has its own words, none of them the log's.
+void TestWhyFor() {
+    const std::string plain = js::WhyFor("");
+    Check("why: a reason not known is said plainly", !plain.empty() && plain == js::WhyFor(nullptr) && plain == js::WhyFor("xyz"));
+    const char* given[] = {
+        "its ask went stale (the camera update did not run)", "the cast went stale (the camera update did not run)",
+        "the sign's ask went stale", "a spirit dog is already out", "Jin is not found", "Jin is dead",
+        "Jin's place not read", "no dog kind is resident", "the spawn system made no dog", "the dog never appeared",
+        "the game's smoke bomb code was not found (SmokeAtPoint)", "the game made no smoke bomb",
+        "the samurai is not found", "the samurai is dead", "the samurai's place not read", "the onryo is not found",
+        "the onryo is down", "its Ki could not be paid", "ghost_host.txt says off", "Jin is not known or down",
+        "the real hits are not ready", "cancelled while aiming", "the camera update did not answer",
+        "he is gone, dead, dying or an ally", "the game's hit code was not found",
+        "a hit failed earlier: hits are off until a restart", "chi_homura.txt says off", "Jin is downed", "a cutscene",
+        "a menu", "on the horse", "a game move or Kage-Kubi has Jin", "it burns already",
+    };
+    bool words = true, neutral = true, fits = true;
+    for (const char* why : given) {
+        const std::string says = js::WhyFor(why);
+        if (says.empty() || says == plain) std::printf("  no words for: %s\n", why);
+        words = words && !says.empty() && says != plain;
+        for (const char* no : {" Jin ", " he ", " him ", " his ", ".txt"}) {
+            neutral = neutral && (" " + says + " ").find(no) == std::string::npos;
+        }
+        fits = fits && says.size() <= 45;
+    }
+    Check("why: every reason has the player's words", words);
+    Check("why: gender-neutral, no file named", neutral);
+    Check("why: short", fits);
+    Check("why: the enemy gone is not you down", std::string(js::WhyFor("he is gone, dead, dying or an ally")) == "the enemy is gone");
+    for (const char* own : {"not enough Resolve", "still cooling down", "Ghost Host refused it (Resolve)",
+                            "no enemy where a hand points or the eyes look"}) {
+        Check("why: nothing over a banner of its own", !*js::WhyFor(own));
+    }
+}
+
+// Tsukumo in the Spirit Dog's place (the owner, 2026-12-17: "Ghost dogs also doesn't work"), with its
+// own code in: its name, its sign; and the dogs' id in a player's own table or gesture is Tsukumo.
+void TestTsukumoForTheDogs() {
+    const js::Registry full = testarts::Full();
+    Check("dogs: Tsukumo shown by its own name", std::string(js::ShownOf(full, js::Spell::Tsukumo).name) == "Tsukumo" &&
+                                                     !js::StandsFor(full, js::Spell::Tsukumo));
+    const js::SignsNow now = js::ActiveSigns(full);
+    const int t = static_cast<int>(js::Spell::Tsukumo);
+    Check("dogs: Tsukumo's own signs", std::string(now.signs2h[t]) == "R-90 R+90" && std::string(now.signs1h[t]) == "back forward");
+    Check("dogs: no old sign left in use", now.old.empty() && now.left.empty());
+    namespace hs = tsv::handsigns;
+    const hs::Config own = js::ActiveTable(hs::Parse(true, "step 90\nspell spirit_dog L-90R+90\nspell mine as ghost_host R+90\n"), full);
+    Check("dogs: a player's own table keeps the dogs' sign, for Tsukumo", js::ChainOf(own, js::Spell::Tsukumo) == "L-90R+90");
+    js::Spell s = js::Spell::Count;
+    bool old = false;
+    Check("dogs: the old id is Tsukumo", js::SpellOfId("spirit_dog", &s, &old) && s == js::Spell::Tsukumo && old);
+}
+
 void TestHachimanPlan() {
     int order[hm::kMostCuts] = {-1, -1, -1};
     Check("plan: nobody, nothing", hm::Plan(nullptr, 0, order) == 0);
@@ -604,6 +659,8 @@ int main() {
     TestIkazuchiRules();
     TestTable();
     TestRegistry();
+    TestWhyFor();
+    TestTsukumoForTheDogs();
     TestHachimanPlan();
     TestHachimanChain();
     TestSpiritDog();

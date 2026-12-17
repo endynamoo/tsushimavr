@@ -37,13 +37,16 @@ Snap Snapshot();
 // `spell` equipped or taken off, logged with who asked (`by`). The caller checks it is learned.
 Change Set(Spell spell, bool on, const char* by);
 
+// `in` equipped in the slot of `out`, which is taken off (every slot full), logged with who asked.
+Change Replace(Spell out, Spell in, const char* by);
+
 // The tree changed (learned, a respec, its switch): `extra` slots past jutsu_loadout.txt's (Kuji),
 // and the jutsu it no longer has learned, which are taken off.
 void FollowTree(int extra, const std::vector<Spell>& notLearned, const char* why);
 
 // jutsu::Ask (the XR thread), before the costs: may `spell` be cast? Refused is logged here; the
-// caller refuses (the soft buzz). Discover: Found after the cast went.
-Gate Ask(Spell spell);
+// caller refuses (the soft buzz, and `says` in the player's view). Discover: Found after the cast went.
+Gate Ask(Spell spell, const char** says = nullptr);
 
 // A secret jutsu's first cast went: it is found (logged, a banner, current.jutsu written).
 void Found(Spell spell);

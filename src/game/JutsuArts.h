@@ -270,6 +270,50 @@ inline bool Register(const Art& art) {
     return a == Added::New || a == Added::Replaced;
 }
 
+// What the player reads, after the art's name, when a cast did not go (the owner, 2026-12-17: the
+// Spirit Dog said why only in the log): the log's reason in the player's words, "" when the refusal
+// already has its own banner (Ki's and the cooldown's: Ki.h; Ikazuchi's "point at an enemy"). The
+// first row whose words are in the reason.
+inline const char* WhyFor(const char* why) {
+    struct Row {
+        const char* in;
+        const char* says;
+    };
+    static constexpr Row kRows[] = {
+        {"Resolve", ""},
+        {"cooling down", ""},
+        {"no enemy where a hand points", ""},
+        {"he is gone", "the enemy is gone"},  // before "dead": the enemy's, not yours
+        {"cancelled while aiming", "called off, nothing spent"},
+        {"went stale", "not now. Try again"},
+        {"did not answer", "not now. Try again"},
+        {"says off", "turned off in its settings file"},
+        {"smoke bomb", "no smoke could be made here"},
+        {"dog kind is resident", "no dog is near to answer"},
+        {"no dog", "no dog is near to answer"},
+        {"dog never appeared", "no dog is near to answer"},
+        {"already out", "it is already out"},
+        {"dead", "not while you are down"},
+        {"down", "not while you are down"},
+        {"cutscene", "not during a scene"},
+        {"a menu", "close the menu first"},
+        {"horse", "not on the horse"},
+        {"a game move", "not in the middle of a move"},
+        {"burns already", "it burns already"},
+        {"could not be paid", "its Ki could not be paid"},
+        {"hits are off", "the mod's hits are off until a restart"},
+        {"not found", "not ready yet. Try again"},
+        {"not read", "not ready yet. Try again"},
+        {"not ready", "not ready yet. Try again"},
+        {"not known", "not ready yet. Try again"},
+    };
+    const std::string w = why ? why : "";
+    for (const Row& r : kRows) {
+        if (w.find(r.in) != std::string::npos) return r.says;
+    }
+    return "it could not start here, nothing spent";
+}
+
 // For the log at start: "gofu, hitodama (stand-in: Chi-Homura's fire) ..." and the arts with no
 // code yet.
 inline std::string Describe(const Registry& r, std::string* missing = nullptr) {

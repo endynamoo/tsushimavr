@@ -170,16 +170,17 @@ bool Cast(const jutsu::CastIn& in) {
     const float power = in.power;
     const Settings s = SettingsNow();
     if (!s.on) {
-        xr::debugpanellayer::ShowBanner("Gofu is not on (gofu.txt)", kBannerMs, ki::kYawDeg, ki::kPitchDeg);
+        jutsu::Say(in.spell, jutsu::WhyFor("says off"));
         Log("%s: NOT cast: no gofu.txt, or it says off", kName);
         return false;
     }
     if (realhit::JinIsDead() || realhit::JinIsDowned()) {
         Log("%s: NOT cast: the onryō is down", kName);
+        jutsu::Say(in.spell, jutsu::WhyFor("down"));
         return false;
     }
     if (!jinbuffs::SetLethalGuard(&Guard, kGuardOrder)) {
-        xr::debugpanellayer::ShowBanner("Gofu: the ward cannot be raised", kBannerMs, ki::kYawDeg, ki::kPitchDeg);
+        jutsu::Say(in.spell, "the ward cannot be raised (safe mode)");
         Log("%s: NOT cast: the game's damage step could not be hooked (safe mode, or its code not found): no blow "
             "could be taken",
             kName);

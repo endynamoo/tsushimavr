@@ -229,6 +229,19 @@ inline Change TakeOff(Loadout* l, Spell s) {
     return Change::TakenOff;
 }
 
+// `in` in the slot of `out`, which is taken off (every slot full: the page asks which; the owner,
+// 2026-12-17: "for some reason I can't equip Ghost Host"). Equipped: done; Already: `out` is not
+// equipped, or `in` is; else as Equip.
+inline Change Replace(Loadout* l, Spell out, Spell in) {
+    if (!Equippable(in)) return Change::NotJutsu;
+    if (!Known(*l, in)) return Change::Unknown;
+    const int at = SlotOf(*l, out);
+    if (at < 0 || SlotOf(*l, in) >= 0) return Change::Already;
+    l->equipped[static_cast<size_t>(at)] = in;
+    l->firstRun = false;
+    return Change::Equipped;
+}
+
 // A secret jutsu's first cast: found, and equipped when a slot is free. True if it is new.
 inline bool Found(Loadout* l, Spell s, int slots, bool* equipped = nullptr) {
     if (equipped) *equipped = false;
@@ -410,12 +423,13 @@ inline SpellInfo RowNow(const SpellInfo& row, const SpellNow& now) {
     return r;
 }
 
-enum class View : uint8_t { List, Detail };
+enum class View : uint8_t { List, Detail, Replace };  // Replace: which jutsu `spell` takes the place of
 
 struct PageState {
     View view = View::List;
     Spell spell = Spell::Count;
     int first = 0;  // the list's first jutsu shown (kPerPage a page, More for the next)
+    int slot = 0;   // Replace: the first slot shown
 };
 
 // The list's jutsu a page: the side column's rows less one for More (InGameMenu.h kSideRows), when
@@ -423,7 +437,7 @@ struct PageState {
 inline constexpr int kPerPage = ingamemenu::kSideRows - 1;
 
 struct RowAsk {
-    enum class What : uint8_t { None, Pick, Equip, TakeOff, List, More } what = What::None;
+    enum class What : uint8_t { None, Pick, Equip, TakeOff, List, More, Swap, Replace } what = What::None;
     Spell spell = Spell::Count;
 };
 
@@ -465,6 +479,8 @@ inline RowAsk ParseRow(const std::string& id) {
     if (verb == "pick") a.what = RowAsk::What::Pick;
     if (verb == "equip") a.what = RowAsk::What::Equip;
     if (verb == "takeoff") a.what = RowAsk::What::TakeOff;
+    if (verb == "swap") a.what = RowAsk::What::Swap;        // Equip with every slot full: which to replace
+    if (verb == "replace") a.what = RowAsk::What::Replace;  // `spell` gives its slot
     if (a.what == RowAsk::What::None) a.spell = Spell::Count;
     return a;
 }
@@ -531,7 +547,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
     auto add = [&](const std::string& line) {
         if (p.lines.size() < static_cast<size_t>(ingamemenu::kMaxLines)) p.lines.push_back(line);
     };
-    const SpellInfo* info = st.view == View::Detail ? InfoOf(st.spell) : nullptr;
+    const SpellInfo* info = st.view != View::List ? InfoOf(st.spell) : nullptr;
     if (!info || !Listed(st.spell, castable, &l)) {
         // The list: what is equipped on the left, every jutsu on the right (ticked: equipped).
         char head[96];
@@ -590,10 +606,43 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
     }
 
     // One jutsu: its name, what it does, its cost and signs, and Equip or Unequip (one word a button,
-    // InGameMenu.h OneWord: every slot full greys Equip, and a line says why).
+    // InGameMenu.h OneWord; with every slot full Equip asks which one it takes the place of).
     const Spell s = st.spell;
     const bool known = Known(l, s);
     const int slot = SlotOf(l, s);
+    if (st.view == View::Replace && known && slot < 0 && !l.equipped.empty()) {
+        const SpellInfo shown = RowNow(*info, in.spells[static_cast<int>(s)]);
+        add("Every slot is full.");
+        for (const std::string& line : Wrap(std::string("Pick the one ") + shown.name + " takes the place of:", kLineChars)) {
+            add(line);
+        }
+        const int n = static_cast<int>(l.equipped.size());
+        const bool paged = n + 1 > ingamemenu::kSideRows;
+        const int each = paged ? ingamemenu::kSideRows - 2 : n;
+        const int first = paged && st.slot > 0 && st.slot < n ? st.slot : 0;
+        for (int i = first; i < n && i < first + each; ++i) {
+            const Spell out = l.equipped[static_cast<size_t>(i)];
+            const SpellInfo row = RowNow(*InfoOf(out), in.spells[static_cast<int>(out)]);
+            char num[8];
+            std::snprintf(num, sizeof(num), "%d. ", i + 1);
+            add(num + std::string(row.name));
+            PageRow r;
+            r.id = std::string("replace:") + row.id;
+            r.label = row.button && *row.button ? row.button : row.name;
+            p.rows.push_back(r);
+        }
+        if (paged) {
+            PageRow more;
+            more.id = "more";
+            more.label = "More";
+            p.rows.push_back(more);
+        }
+        PageRow back;
+        back.id = std::string("pick:") + info->id;
+        back.label = "Back";
+        p.rows.push_back(back);
+        return p;
+    }
     if (!known) {
         add(kSecretText);
         add("Cast it once and it is yours.");
@@ -626,7 +675,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
         } else if (slot >= 0) {
             std::snprintf(b, sizeof(b), "Equipped, slot %d of %d.", slot + 1, slots);
         } else if (in.settings.on && static_cast<int>(l.equipped.size()) >= slots) {
-            std::snprintf(b, sizeof(b), "Not equipped: every slot is full.");
+            std::snprintf(b, sizeof(b), "Every slot is full: Equip replaces one.");
         } else if (in.settings.on) {
             std::snprintf(b, sizeof(b), "Not equipped: its sign does nothing.");
         } else {
@@ -640,9 +689,8 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             r.id = std::string("takeoff:") + info->id;
             r.label = "Unequip";
         } else if (static_cast<int>(l.equipped.size()) >= slots) {
-            r.id = std::string("equip:") + info->id;
-            r.label = "Equip";  // greyed: every slot full (the line above says so)
-            r.enabled = false;
+            r.id = std::string("swap:") + info->id;  // every slot full: which one it replaces
+            r.label = "Equip";
         } else {
             r.id = std::string("equip:") + info->id;
             r.label = "Equip";

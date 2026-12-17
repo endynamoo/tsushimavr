@@ -633,7 +633,60 @@ void TestPage() {
     lo::Loadout full = five;
     lo::Found(&full, js::Spell::Kanashibari, 6);
     p = Build(OnNode("urami"), Input(&rich, s, full));
-    Check("equip: greyed with every slot full", Has(p, "equip:urami", false) && Says(p, "Every slot is full"));
+    // Every slot full (the owner, 2026-12-17: "for some reason I can't equip Ghost Host"): Equip is
+    // never greyed, it asks which one gives its place.
+    Check("equip: with every slot full Equip asks which to replace",
+          Has(p, "swap:urami", true) && RowOf(p, "swap:urami")->label == "Equip" && !RowOf(p, "equip:urami") &&
+              Says(p, "Slots full: Equip replaces."));
+    {
+        const PageIn fullIn = Input(&rich, s, full);
+        PageState at = OnNode("urami");
+        at.from = View::School;
+        at.fromPage = 1;
+        Check("replace: the question", Go(&at, ParseRow("swap:urami"), fullIn) && at.view == View::Replace);
+        const ig::PageContent q = Build(at, fullIn);
+        bool words = true, known = true;
+        int offered = 0;
+        for (const ig::PageRow& r : q.rows) {
+            words = words && ig::OneWord(r.label) && r.enabled;
+            if (ParseRow(r.id).what != RowAsk::What::Replace) continue;
+            js::Spell out = js::Spell::Count;
+            known = known && SpellFor(*NodeOf(ParseRow(r.id).id), &out) && lo::SlotOf(full, out) == offered;
+            ++offered;
+        }
+        Check("replace: every equipped jutsu is one tap, in slot order", offered == 6 && known);
+        Check("replace: one word a button, Back last", words && q.rows.back().id == "back" && q.rows.size() <= ig::kSideRows);
+        Check("replace: it says what it asks", Says(q, "Every slot is full (6 of 6).") && Says(q, "takes the place of:"));
+        Check("replace: the page fits", q.lines.size() <= static_cast<size_t>(ig::kMaxLines));
+        Check("replace: the secret by its name once found", Says(q, "Kanashibari") && RowOf(q, "replace:kanashibari"));
+        PageState back = at;
+        Check("replace: Back to the art, and its Back still the school's page",
+              Go(&back, ParseRow("back"), fullIn) && back.view == View::Node && back.node == "urami" &&
+                  Go(&back, ParseRow("back"), fullIn) && back.view == View::School && back.page == 1);
+        // What the tap does (JutsuLoadout.h Replace).
+        lo::Loadout after = full;
+        const int slot = lo::SlotOf(after, js::Spell::GhostHost);
+        Check("replace: the new one in the old one's slot, the rest as they were",
+              lo::Replace(&after, js::Spell::GhostHost, js::Spell::Urami) == lo::Change::Equipped &&
+                  lo::SlotOf(after, js::Spell::Urami) == slot && lo::SlotOf(after, js::Spell::GhostHost) < 0 &&
+                  after.equipped.size() == full.equipped.size());
+        Check("replace: then the page shows it equipped", Has(Build(at, Input(&rich, s, after)), "unequip:urami", true));
+        // Nine slots (jutsu_loadout.txt): paged.
+        lo::Loadout nine = full;
+        for (const char* id : {"gofu", "hitodama", "onibi"}) {
+            js::Spell one = js::Spell::Count;
+            js::SpellOfId(id, &one);
+            lo::Equip(&nine, one, 9);
+        }
+        PageIn nineIn = Input(&rich, s, nine);
+        nineIn.slots = 9;
+        const ig::PageContent n1 = Build(at, nineIn);
+        PageState next = at;
+        const bool went = Go(&next, ParseRow("next"), nineIn);
+        const ig::PageContent n2 = Build(next, nineIn);
+        Check("replace: nine slots on two pages", nine.equipped.size() == 9 && RowOf(n1, "next") && went &&
+                                                      RowOf(n2, "replace:onibi") && n1.rows.size() <= ig::kSideRows);
+    }
     PageState loadout;
     loadout.view = View::Loadout;
     p = Build(loadout, in);

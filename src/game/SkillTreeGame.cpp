@@ -236,6 +236,29 @@ bool Row(const std::string& id, std::string* status) {
                      : std::string("Not changed: ") + jutsu::loadout::ChangeName(c) + ".";
         return ok;
     }
+    if (a.what == W::Replace) {
+        std::string into;
+        {
+            std::lock_guard lock(g_mu);
+            if (g_page.view != View::Replace) return false;
+            into = g_page.node;
+        }
+        const Node* out = NodeOf(a.id);
+        const Node* n = NodeOf(into);
+        jutsu::Spell gives = jutsu::Spell::Count, takes = jutsu::Spell::Count;
+        if (!out || !n || !SpellFor(*out, &gives) || !SpellFor(*n, &takes) || !MayCast(takes)) return false;
+        const jutsu::loadout::Change c = jutsu::loadout::Replace(gives, takes, "the Skills page");
+        const bool ok = c == jutsu::loadout::Change::Equipped;
+        const PageIn now = PageInput(jutsu::loadout::Snapshot(), nullptr);
+        *status = ok ? NameNow(*n, now) + " equipped, " + NameNow(*out, now) + " off."
+                     : std::string("Not changed: ") + jutsu::loadout::ChangeName(c) + ".";
+        if (ok) {
+            std::lock_guard lock(g_mu);
+            g_page.view = View::Node;  // the art, equipped now
+            g_page.page = 0;
+        }
+        return ok;
+    }
     if (a.what == W::Learn) {
         SlotWord word;
         {

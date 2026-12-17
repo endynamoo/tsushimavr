@@ -19,6 +19,7 @@
 #include "game/CutsceneSkipGame.h"
 #include "game/GameSound.h"
 #include "game/IntroHorde.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KageKubiGame.h"
@@ -1140,6 +1141,7 @@ bool CastFromSign(float power) {
     g_signPower.store(power, std::memory_order_relaxed);
     if (!g_on.load(std::memory_order_relaxed)) {
         Log("%s: a sign asked for it: %s", kName, RefuseName(Refuse::Off));
+        jutsu::Say(jutsu::Spell::Urami, jutsu::WhyFor(RefuseName(Refuse::Off)));
         return false;
     }
     g_signClick.store(GetTickCount64(), std::memory_order_relaxed);

@@ -37,6 +37,11 @@ bool Ask(const std::string& effect, bool empowered = false, int hand = 2);
 // its cooldown is cleared.
 void Refund(Spell spell, const char* why);
 
+// Any thread: why `spell` did not go, in the player's view: a banner, "<its name now>: <text>" (the
+// text gender-neutral, a few words), and a log line. Refund says its own reason (JutsuArts.h WhyFor);
+// an art whose `cast` answers false says one here first, else Ask says a plain one.
+void Say(Spell spell, const char* text);
+
 // Any thread: what `spell` costs now, as Ask would ask it (Ki's keys while Ki is on, else
 // jutsu.txt's), for the VR menu's Jutsu page (JutsuLoadout.h).
 Rule CostNow(Spell spell);

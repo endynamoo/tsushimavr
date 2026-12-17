@@ -668,7 +668,10 @@ bool Enabled() { return g_enabled.load(std::memory_order_relaxed); }
 bool Open() { return g_open.load(std::memory_order_relaxed); }
 
 bool AskOpen() {
-    if (!Enabled()) return false;
+    if (!Enabled()) {
+        jutsu::Say(jutsu::Spell::Kanashibari, "turned off in its settings file");
+        return false;
+    }
     if (!jinbuffs::SetHarmGuard(&HarmGuard)) {
         Log("%s: the damage step could not be hooked (safe mode, or its code not found): the bound may still "
             "hurt the onryo",

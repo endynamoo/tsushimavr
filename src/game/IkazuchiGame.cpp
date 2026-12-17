@@ -395,6 +395,7 @@ bool Cast(const jutsu::CastIn& in) {
     const Config c = ConfigNow(&exists);
     if (!exists) {
         Log("%s: REFUSED: ikazuchi.txt is not in the game folder (nothing spent)", kName);
+        jutsu::Say(in.spell, jutsu::WhyFor("says off"));
         return false;
     }
     const uint64_t now = GetTickCount64();
@@ -423,9 +424,11 @@ bool Cast(const jutsu::CastIn& in) {
         case Gate::Cooling:
             Log("%s: REFUSED: %s (%.1f s left; nothing spent)", kName, GateName(gate), left);
             ki::Refuse("Ikazuchi", ki::Refusal::Cooldown, 0.0f, 0.0f, static_cast<uint64_t>(left * 1000.0f));
+            jutsu::Say(in.spell, "");  // said: Ki's own banner
             return false;
         default:
             Log("%s: REFUSED: %s (nothing spent)", kName, GateName(gate));
+            jutsu::Say(in.spell, gate == Gate::Off ? jutsu::WhyFor("says off") : "a bolt is still on its way");
             return false;
     }
 }

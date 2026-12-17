@@ -1107,13 +1107,13 @@ inline std::string UnknownIds(const State& st) {
 
 // --- The page (InGameMenu.h, PageContent::side) -----------------------------------------------
 
-enum class View : uint8_t { Home, School, Node, Loadout, Respec };
+enum class View : uint8_t { Home, School, Node, Loadout, Respec, Replace };  // Replace: whose slot `node` takes
 
 struct PageState {
     View view = View::Home;
     School school = School::Combat;
-    int page = 0;             // School, Loadout: which page of rows
-    std::string node;         // Node: its id
+    int page = 0;             // School, Loadout, Replace: which page of rows
+    std::string node;         // Node, Replace: its id
     View from = View::Home;   // Node: where Back goes (a school or the loadout)
     int fromPage = 0;
 };
@@ -1143,7 +1143,11 @@ struct PageIn {
 };
 
 struct RowAsk {
-    enum class What : uint8_t { None, School, Node, Loadout, Respec, Next, Back, Learn, Equip, Unequip, Confirm };
+    // Swap: Equip with every slot full (which one to replace?); Replace: the equipped one that gives its
+    // slot.
+    enum class What : uint8_t {
+        None, School, Node, Loadout, Respec, Next, Back, Learn, Equip, Unequip, Confirm, Swap, Replace
+    };
     What what = What::None;
     std::string id;  // the school's or the node's
 };
@@ -1166,6 +1170,8 @@ inline RowAsk ParseRow(const std::string& id) {
     if (verb == "learn" && NodeOf(a.id)) a.what = W::Learn;
     if (verb == "equip" && NodeOf(a.id)) a.what = W::Equip;
     if (verb == "unequip" && NodeOf(a.id)) a.what = W::Unequip;
+    if (verb == "swap" && NodeOf(a.id)) a.what = W::Swap;
+    if (verb == "replace" && NodeOf(a.id)) a.what = W::Replace;
     if (a.what == W::None) a.id.clear();
     return a;
 }
@@ -1252,15 +1258,29 @@ inline bool Go(PageState* st, const RowAsk& a, const PageIn& in) {
             return true;
         }
         case W::Next: {
-            const size_t count = st->view == View::School ? SchoolNodes(st->school).size()
+            const size_t count = st->view == View::School    ? SchoolNodes(st->school).size()
                                  : st->view == View::Loadout ? LoadoutNodes(in).size()
+                                 : st->view == View::Replace ? in.equipped.size()
                                                              : 0;
             const int pages = PagesOf(count);
             if (pages <= 1) return false;
             st->page = (st->page + 1) % pages;
             return true;
         }
+        case W::Swap: {
+            const Node* n = NodeOf(a.id);
+            if (!n || st->view != View::Node) return false;
+            st->view = View::Replace;  // `from` and `fromPage` stay the node's
+            st->node = n->id;
+            st->page = 0;
+            return true;
+        }
         case W::Back:
+            if (st->view == View::Replace) {  // back to the art
+                st->view = View::Node;
+                st->page = 0;
+                return true;
+            }
             if (st->view == View::Node && (st->from == View::School || st->from == View::Loadout)) {
                 st->view = st->from;
                 st->page = st->fromPage;
@@ -1523,6 +1543,37 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             p.rows.push_back(Row("back", "Back"));
             return p;
         }
+        case View::Replace: {
+            const Node* n = NodeOf(st.node);
+            jutsu::Spell spell = jutsu::Spell::Count;
+            if (!n || !SpellFor(*n, &spell)) return Build(PageState{}, in);
+            if (SlotIn(in, spell) >= 0 || in.equipped.empty()) {  // nothing to replace (any more)
+                PageState back = st;
+                back.view = View::Node;
+                return Build(back, in);
+            }
+            std::snprintf(b, sizeof(b), "Every slot is full (%d of %d).", static_cast<int>(in.equipped.size()), in.slots);
+            add(b);
+            addWrapped("Pick the one " + NameNow(*n, in) + " takes the place of:", 2);
+            const int pages = PagesOf(in.equipped.size());
+            const int page = st.page >= 0 && st.page < pages ? st.page : 0;
+            const size_t from = pages > 1 ? static_cast<size_t>(page) * kPerPage : 0;
+            const size_t to = pages > 1 ? std::min(in.equipped.size(), from + kPerPage) : in.equipped.size();
+            for (size_t i = from; i < to; ++i) {
+                const Node* out = NodeOfSpell(in.equipped[i]);
+                if (!out) continue;
+                const Face* old = OldFace(*out, in);
+                std::snprintf(b, sizeof(b), "%d. ", static_cast<int>(i) + 1);
+                add(b + (out->kind == Kind::Secret ? std::string(out->name) : NameNow(*out, in)));
+                p.rows.push_back(Row(std::string("replace:") + out->id, old ? old->button : out->button));
+            }
+            if (pages > 1) {
+                std::snprintf(b, sizeof(b), "Next (%d of %d)", page + 1, pages);
+                p.rows.push_back(Row("next", b));
+            }
+            p.rows.push_back(Row("back", "Back"));
+            return p;
+        }
         case View::Node: {
             const Node* n = NodeOf(st.node);
             if (!n) return Build(PageState{}, in);
@@ -1573,7 +1624,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                     if (slot >= 0) {
                         std::snprintf(b, sizeof(b), " Equipped, slot %d of %d.", slot + 1, in.slots);
                     } else if (in.loadoutOn && static_cast<int>(in.equipped.size()) >= in.slots) {
-                        std::snprintf(b, sizeof(b), " Every slot is full.");
+                        std::snprintf(b, sizeof(b), " Slots full: Equip replaces.");
                     } else {
                         std::snprintf(b, sizeof(b), " Not equipped.");
                     }
@@ -1619,8 +1670,10 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                 if (SlotIn(in, spell) >= 0) {
                     p.rows.push_back(Row(std::string("unequip:") + n->id, "Unequip"));
                 } else if (casts) {
-                    const bool room = !in.loadoutOn || static_cast<int>(in.equipped.size()) < in.slots;
-                    p.rows.push_back(Row(std::string("equip:") + n->id, "Equip", room));
+                    const bool room = static_cast<int>(in.equipped.size()) < in.slots;
+                    // With every slot full Equip asks which one gives its place (never greyed: the
+                    // owner, 2026-12-17, could not equip Ghost Host and the page did not say why).
+                    p.rows.push_back(Row(std::string(room ? "equip:" : "swap:") + n->id, "Equip"));
                 }
             }
             p.rows.push_back(Row("back", "Back"));

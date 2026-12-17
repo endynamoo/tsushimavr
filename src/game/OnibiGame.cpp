@@ -423,6 +423,7 @@ bool Cast(const jutsu::CastIn& in) {
                                                               : nullptr;
     if (no) {
         Log("%s: REFUSED: %s (nothing spent)", kName, no);
+        jutsu::Say(in.spell, CurrentConfig().on ? "the fire already burns: throw it" : jutsu::WhyFor(no));
         return false;
     }
     std::lock_guard lock(g_askLock);

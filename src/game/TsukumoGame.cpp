@@ -357,6 +357,7 @@ void GameStep(uintptr_t jin, bool dead, uint64_t now) {
 bool Cast(const jutsu::CastIn& in) {
     if (!CurrentConfig().on) {
         Log("%s: REFUSED: tsukumo.txt says off (nothing spent)", kName);
+        jutsu::Say(in.spell, jutsu::WhyFor("says off"));
         return false;
     }
     std::lock_guard lock(g_askLock);

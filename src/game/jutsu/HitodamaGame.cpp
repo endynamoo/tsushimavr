@@ -88,10 +88,10 @@ void AddHealed(float v) {
 }
 
 // Never silent: the refusal's banner (the caller's three soft pulses follow) and one line.
-bool Refuse(const char* banner, const char* why) {
+bool Refuse(const char* says, const char* why) {
     g_refused10.fetch_add(1, std::memory_order_relaxed);
-    xr::debugpanellayer::ShowBanner(banner, kBannerMs, ki::kYawDeg, ki::kPitchDeg);
     Log("%s: REFUSED: %s: nothing spent", kName, why);
+    jutsu::Say(jutsu::Spell::Hitodama, says);
     return false;
 }
 
@@ -100,22 +100,22 @@ bool Refuse(const char* banner, const char* why) {
 bool Cast(const jutsu::CastIn& in) {
     const float power = in.power;
     const Settings s = SettingsNow();
-    if (!s.on) return Refuse("Hitodama is not on (hitodama.txt)", "no hitodama.txt, or it says off");
-    if (realhit::JinIsDead() || realhit::JinIsDowned()) return Refuse("Hitodama: the onry\xC5\x8D is down", "the onryō is down");
+    if (!s.on) return Refuse("turned off in its settings file", "no hitodama.txt, or it says off");
+    if (realhit::JinIsDead() || realhit::JinIsDowned()) return Refuse("not while you are down", "the onryō is down");
     const uintptr_t jin = JinNow();
     float health = 0.0f, most = 0.0f;
     if (!jin || !ReadValue(jin + kHealth, &health) || !ReadValue(jin + kMost, &most) || !std::isfinite(health) ||
         !std::isfinite(most) || !(most > 0.0f)) {
-        return Refuse("Hitodama: no wounds to close", "the onryō's health was not read");
+        return Refuse("not ready yet. Try again", "the onryō's health was not read");
     }
     if (Full(health, most)) {
         char why[96];
         std::snprintf(why, sizeof(why), "full health (%.1f of %.1f)", health, most);
-        return Refuse("Hitodama: you are whole", why);
+        return Refuse("you are whole, no wounds to close", why);
     }
     {
         std::lock_guard lock(g_lock);
-        if (g_flow.Flowing()) return Refuse("Hitodama: the souls are still coming", "a heal is already flowing");
+        if (g_flow.Flowing()) return Refuse("the souls are still coming", "a heal is already flowing");
     }
     // II: the slain near the onryō, now.
     float feet[3] = {};

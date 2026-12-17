@@ -14,6 +14,7 @@
 #include "game/IntroHorde.h"
 #include "game/JinBuffsGame.h"
 #include "game/JinDown.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/KageKubiGame.h"
 #include "game/KiGame.h"
@@ -281,12 +282,14 @@ bool CancelCut(const char* why) {
 bool Arm(bool spend, float resolve, float power) {
     if (realhit::JinIsDead() || realhit::JinIsDowned()) {
         Log("%s: NOT armed: Jin is down", kName);
+        jutsu::Say(jutsu::Spell::Genjutsu, jutsu::WhyFor("down"));
         return false;
     }
     if (!jinbuffs::SetLethalGuard(&Guard)) {
         Log("%s: NOT armed: the game's damage step could not be hooked (safe mode, or its code not "
             "found): a killing hit could not be spared",
             kName);
+        jutsu::Say(jutsu::Spell::Genjutsu, "the illusion cannot be cast (safe mode)");
         return false;
     }
     const uint64_t now = GetTickCount64();

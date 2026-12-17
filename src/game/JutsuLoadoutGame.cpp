@@ -168,6 +168,15 @@ PageIn PageInput() {
 
 }  // namespace
 
+// g_mu held: `in` takes the slot of `out`.
+static Change ReplaceLocked(Spell out, Spell in, const char* by) {
+    const Change c = Arts().Of(in) ? loadout::Replace(&g_loadout, out, in) : Change::NotJutsu;
+    Log("%s: %s puts %s in the slot of %s: %s; the loadout now: %s", kName, by && *by ? by : "?", SpellId(in),
+        SpellId(out), ChangeName(c), Describe(g_loadout).c_str());
+    if (c == Change::Equipped) g_dirty = true;
+    return c;
+}
+
 ingamemenu::PageContent OldPage() {
     PageIn in = PageInput();
     Loadout l;
@@ -193,6 +202,11 @@ bool OldPageRow(const std::string& id, std::string* status) {
             return true;
         }
         case RowAsk::What::More:
+            if (g_page.view == View::Replace) {
+                g_page.slot += ingamemenu::kSideRows - 2;
+                if (g_page.slot >= static_cast<int>(g_loadout.equipped.size())) g_page.slot = 0;
+                return true;
+            }
             g_page.view = View::List;
             g_page.first = NextFirst(g_page.first, CastableMask(Arts()), &g_loadout);
             return true;
@@ -200,6 +214,19 @@ bool OldPageRow(const std::string& id, std::string* status) {
             g_page.view = View::Detail;
             g_page.spell = a.spell;
             return true;
+        case RowAsk::What::Swap:
+            g_page.view = View::Replace;
+            g_page.spell = a.spell;
+            g_page.slot = 0;
+            return true;
+        case RowAsk::What::Replace: {
+            if (g_page.view != View::Replace) return false;
+            const bool ok = ReplaceLocked(a.spell, g_page.spell, "the Jutsu page") == Change::Equipped;
+            *status = ok ? std::string(ShownOf(Arts(), g_page.spell).name) + " equipped."
+                         : "Not changed: pick another.";
+            g_page.view = View::Detail;
+            return ok;
+        }
         case RowAsk::What::Equip:
         case RowAsk::What::TakeOff: {
             if (a.what == RowAsk::What::Equip && !Arts().Of(a.spell)) {
@@ -244,6 +271,11 @@ Change Set(Spell spell, bool on, const char* by) {
         SpellId(spell), ChangeName(c), Describe(g_loadout).c_str());
     if (c == Change::Equipped || c == Change::TakenOff) g_dirty = true;
     return c;
+}
+
+Change Replace(Spell out, Spell in, const char* by) {
+    std::lock_guard lock(g_mu);
+    return ReplaceLocked(out, in, by);
 }
 
 void FollowTree(int extra, const std::vector<Spell>& notLearned, const char* why) {
@@ -342,14 +374,17 @@ void Tick(const std::wstring& dir) {
     if (g_dirty && g_played && !g_folder.empty() && WriteLocked(kCurrent, "current")) g_dirty = false;
 }
 
-Gate Ask(Spell spell) {
+Gate Ask(Spell spell, const char** says) {
+    if (says) *says = "";
     if (!skills::MayCast(spell)) {  // with jutsu_loadout.txt off too
+        if (says) *says = "not learned yet. Skills, in the VR menu";
         Log("%s: %s REFUSED: not learned yet (the VR menu's Skills page)", kName, ShownOf(Arts(), spell).name);
         return Gate::Refused;
     }
     std::lock_guard lock(g_mu);
     const Gate g = Check(g_loadout, spell, g_settings.on);
     if (g == Gate::Refused) {
+        if (says) *says = "not equipped. Skills, Loadout in the VR menu";
         Log("%s: %s REFUSED: not equipped (equip it on the VR menu's Skills page, Loadout; jutsu_loadout.txt off lets "
             "every jutsu cast); equipped: %s",
             kName, ShownOf(Arts(), spell).name, Describe(g_loadout).c_str());

@@ -28,6 +28,7 @@
 #include "game/SpawnSystem.h"
 #include "game/SpiritDog.h"
 #include "game/SumigakureGame.h"
+#include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::jutsu {
@@ -39,6 +40,9 @@ std::atomic<uintptr_t> g_base{0};
 std::mutex g_lock;  // g_config, g_book
 Config g_config;
 Book g_book;
+
+std::atomic<uint32_t> g_said{0};    // Say's calls (Ask: did this cast say why it did not go)
+constexpr uint64_t kSayMs = 2500;
 
 // Kemuri's smoke, asked by a cast (the XR thread) and made on the game's thread (GameStep).
 std::atomic<uint64_t> g_kemuriAsk{0};  // when, 0 none
@@ -457,6 +461,7 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
     if (!art) {
         Log("%s: %s REFUSED: not built yet (no code registered for it; JutsuArts.h): nothing spent", kName,
             SpellName(spell));
+        Say(spell, "coming later");
         jutsusound::Fizzle();
         return false;
     }
@@ -465,8 +470,10 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
     if (spell == Spell::Kanashibari) empowered = false;
     // The jutsu loadout (JutsuLoadout.h): a jutsu not equipped does nothing (the caller buzzes the
     // refusal). After the toggles above, so a running spell taken off can still be ended.
-    const loadout::Gate gate = loadout::Ask(spell);
+    const char* notMine = "";
+    const loadout::Gate gate = loadout::Ask(spell, &notMine);
     if (gate == loadout::Gate::Refused) {
+        Say(spell, notMine);
         jutsusound::Fizzle();
         return false;
     }
@@ -516,8 +523,14 @@ bool Ask(const std::string& effect, bool empowered, int hand) {
     cast.pay = d.pay;
     cast.ki = d.resolve;
     cast.now = now;
+    const uint32_t saidBefore = g_said.load(std::memory_order_relaxed);
     if (!art->cast(cast)) {
-        Refund(spell, RefusalName(Refusal::EffectOff));
+        {
+            std::lock_guard lock(g_lock);
+            g_book.Refund(spell);
+        }
+        Log("%s: %s did not go (its own code refused it, its line above): nothing spent", kName, shown);
+        if (g_said.load(std::memory_order_relaxed) == saidBefore) Say(spell, WhyFor(""));
         jutsusound::Fizzle();
         return false;
     }
@@ -559,6 +572,16 @@ void Refund(Spell spell, const char* why) {
         g_book.Refund(spell);
     }
     Log("%s: %s did not go (%s): its cooldown is cleared", kName, SpellName(spell), why);
+    // The secret's realm has its own banner for every reason (KanashibariGame.cpp).
+    if (spell != Spell::Kanashibari) Say(spell, WhyFor(why));
+}
+
+void Say(Spell spell, const char* text) {
+    g_said.fetch_add(1, std::memory_order_relaxed);
+    if (!text || !*text) return;
+    const std::string line = std::string(ShownOf(Arts(), spell).name) + ": " + text;
+    xr::debugpanellayer::ShowBanner(line, kSayMs, ki::kYawDeg, ki::kPitchDeg);
+    Log("%s: told the player: \"%s\"", kName, line.c_str());
 }
 
 void GameStep(uintptr_t jin, bool dead, uint64_t now) {

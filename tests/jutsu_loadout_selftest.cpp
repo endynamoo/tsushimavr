@@ -229,6 +229,34 @@ void TestGate() {
                                                            lo::SlotOf(fresh, secret) == 5);
 }
 
+// The owner's own record of 2026-12-17, read by the build with every art: the old ids in their slots
+// are the arts (the Spirit Dog is Tsukumo), every slot is full, and Ghost Host goes into one of them.
+void TestOwnerRecord() {
+    lo::Loadout l;
+    int bad = 0, old = 0;
+    Check("the owner's record: read", lo::LoadText("tsushimavr-jutsu 1\nfound kanashibari\nequip chi_homura\nequip kemuri\n"
+                                                   "equip hachiman\nequip spirit_dog\nequip genjutsu\nequip kanashibari\n",
+                                                   &l, &bad, &old) && bad == 0 && old == 4);
+    Check("the owner's record: each art in its old spell's slot",
+          l.equipped == std::vector<Spell>{Spell::Urami, Spell::Sumigakure, Spell::Ikazuchi, Spell::Tsukumo, Spell::Genjutsu,
+                                           Spell::Kanashibari});
+    Check("the owner's record: never worked out again", !lo::Refresh(&l, 6, lo::kEverySpell));
+    Check("the dogs' slot casts Tsukumo", lo::Check(l, Spell::SpiritDog, true) == lo::Gate::Cast && Spell::SpiritDog == Spell::Tsukumo);
+    Check("Ghost Host: no free slot", lo::Equip(&l, Spell::GhostHost, 6) == lo::Change::Full);
+    Check("Ghost Host: not in place of one that is not equipped", lo::Replace(&l, Spell::Gofu, Spell::GhostHost) == lo::Change::Already);
+    Check("Ghost Host: in Sumigakure's slot", lo::Replace(&l, Spell::Sumigakure, Spell::GhostHost) == lo::Change::Equipped &&
+                                                  lo::SlotOf(l, Spell::GhostHost) == 1 && lo::SlotOf(l, Spell::Sumigakure) < 0 &&
+                                                  l.equipped.size() == 6);
+    Check("Ghost Host: written with the new ids",
+          lo::SaveText(l) == "tsushimavr-jutsu 1\nfound kanashibari\nequip urami\nequip ghost_host\nequip ikazuchi\n"
+                             "equip tsukumo\nequip genjutsu\nequip kanashibari\n");
+    Check("replace: never the guide, never twice", lo::Replace(&l, Spell::GhostHost, Spell::Guide) == lo::Change::NotJutsu &&
+                                                       lo::Replace(&l, Spell::GhostHost, Spell::Urami) == lo::Change::Already);
+    lo::Loadout first = lo::Default();
+    Check("replace: the player's choice ends the first run's", lo::Replace(&first, Spell::Gofu, Spell::GhostHost) == lo::Change::Equipped &&
+                                                                  !first.firstRun);
+}
+
 void TestRecord() {
     lo::Loadout l = Today();
     lo::TakeOff(&l, js::Spell::ChiHomura);
@@ -351,9 +379,20 @@ void TestPage() {
         Fits("the secret found", d);
         Check("the secret found: its name", Has(d.lines, js::SpellName(secret)) && Has(d.lines, "two hands only"));
         Check("the secret found: its sign still not shown", Has(d.lines, "the secret sign you found"));
-        Check("the secret found: slots full: Equip greyed (one word a button)",
-              d.rows[0].label == "Equip" && !d.rows[0].enabled);
-        Check("the secret found: slots full: said", Has(d.lines, "Not equipped: every slot is full."));
+        Check("the secret found: slots full: Equip asks which to replace (one word a button)",
+              d.rows[0].label == "Equip" && d.rows[0].enabled && lo::ParseRow(d.rows[0].id).what == lo::RowAsk::What::Swap);
+        Check("the secret found: slots full: said", Has(d.lines, "Every slot is full: Equip replaces one."));
+        lo::PageState ask{lo::View::Replace, secret};
+        const im::PageContent q = lo::Build(ask, in);
+        Fits("replace", q);
+        int offered = 0;
+        for (const im::PageRow& row : q.rows) {
+            Check((std::string("replace: one word: ") + row.label).c_str(), im::OneWord(row.label));
+            offered += lo::ParseRow(row.id).what == lo::RowAsk::What::Replace ? 1 : 0;
+        }
+        Check("replace: every equipped one, then Back to the jutsu",
+              offered == static_cast<int>(l.equipped.size()) && lo::ParseRow(q.rows.back().id).what == lo::RowAsk::What::Pick &&
+                  q.rows.back().label == "Back");
         Check("the secret found: Back to the list", d.rows.back().id == "list" && d.rows.back().label == "Back");
     }
     lo::PageState st{lo::View::Detail, Spell::Tsukumo};
@@ -479,6 +518,7 @@ int main() {
     TestMigration();
     TestGate();
     TestRecord();
+    TestOwnerRecord();
     TestSigns();
     TestPage();
     TestLetters();
