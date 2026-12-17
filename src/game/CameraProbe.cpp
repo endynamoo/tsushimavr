@@ -25730,6 +25730,10 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         burst.power = met.guard == blade::Guard::Perfect ? 1.0f
                       : met.guard == blade::Guard::Soft  ? 0.85f
                                                          : 0.6f;
+        if (met.shield) {  // wood, not steel: fewer, smaller, no flash
+            burst.power *= contactsparks::Strength(contactsparks::Kind::Wood);
+            burst.size = contactsparks::kSize;
+        }
         burst.seed = met.number;
     }
     // sparks.txt: and where the blade met something solid. The newest two at once.

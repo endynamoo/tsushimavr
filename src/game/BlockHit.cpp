@@ -34,6 +34,7 @@
 #include "game/NativeDrop.h"
 #include "game/ParriesOnly.h"
 #include "game/ShieldGuard.h"
+#include "game/ShieldSoundGame.h"
 #include "game/ParryWindow.h"
 #include "game/PoleParry.h"
 #include "game/RealHit.h"
@@ -1448,6 +1449,10 @@ void PressArm(Weapon* weapon, uintptr_t owner, double now) {
         std::lock_guard lock(g_guardFoesLock);
         g_guardFoes.Note(owner, GetTickCount64(), guard == blade::Guard::Block);
     }
+    if (g_arms.shield[side]) {  // before the game's guard makes its sounds
+        shieldsound::GuardAsked(side, g_arms.shieldName[side], owner, at.at, swing,
+                                static_cast<unsigned>(std::fmin(std::fmax(eta, 0.0f), 1.5f) * 1000.0f));
+    }
     const bool byKey = GuardForGame(guard == blade::Guard::Block ? kHoldMs : kTapMs, false, 0, false,
                                     "a forearm's guard");
     NoteGuard(weapon, owner, guard, false, now);
@@ -2341,6 +2346,16 @@ void ShowMet(const Met& met, float chip, const magblock::Capture* capture) {
     // Sparks at every blade-on-blade contact: the mod's own, an enemy's guard, and with the magnet
     // the game's guards too (the owner: "And the sparks.").
     in.sparks = in.source == Source::Met || in.source == Source::Guarded || magnet;
+    // What met it: a held shield has its own sound and weaker, wooden sparks (ShieldSound.h).
+    in.shield = in.source != Source::Guarded && (in.arm == 0 || in.arm == 1) && g_arms.shield[in.arm];
+    const float theirs = std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] + in.move[2] * in.move[2]);
+    if (in.shield) {
+        shieldsound::GuardMet(in.arm, g_arms.shieldName[in.arm], in.owner, in.at, theirs,
+                              in.guard != blade::Guard::Block,
+                              in.source == Source::Met ? "the mod" : "the game's guard");
+    } else if (in.source != Source::Guarded && in.arm < 0) {
+        shieldsound::BladeMet();
+    }
     // The attack cooldown (BlockCooldown.h): the mod met an attack, or the game's guard landed. A
     // block of the game's is noted at its hit on Jin (HitLog.cpp), an enemy's guard is none.
     if (in.source == Source::Met) {
@@ -2368,16 +2383,16 @@ void ShowMet(const Met& met, float chip, const magblock::Capture* capture) {
     // A perfect parry's shower: a second burst at once, with sparks.txt's contact sparks.
     if (in.sparks && in.guard == blade::Guard::Perfect && ContactSparks()) {
         sparks::Burst burst;
-        const float speed = std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] + in.move[2] * in.move[2]);
         for (int k = 0; k < 3; ++k) {
             burst.at[k] = in.at[k];
-            burst.away[k] = (speed > 1.0f ? -in.move[k] / speed : 0.0f) + (k == 2 ? 0.9f : 0.0f);
+            burst.away[k] = (theirs > 1.0f ? -in.move[k] / theirs : 0.0f) + (k == 2 ? 0.9f : 0.0f);
         }
-        burst.power = 1.0f;
+        constexpr int kSteel = 3, kWood = 7;  // SolidMetal, Wood (ContactSparks.h)
+        const int surface = in.shield ? kWood : kSteel;
+        burst.power = contactsparks::Strength(contactsparks::KindOf(surface));
         burst.seed = 0x85EBCA6Bu * number + 7u;
-        burst.size = 1.0f;
-        constexpr int kSteel = 3;  // SolidMetal (ContactSparks.h)
-        Contact(&burst, kSteel, false);
+        burst.size = in.shield ? contactsparks::kSize : 1.0f;
+        Contact(&burst, surface, false);
     }
     {
         std::lock_guard lock(g_magLock);
@@ -2396,6 +2411,7 @@ void ShowMet(const Met& met, float chip, const magblock::Capture* capture) {
         std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] + in.move[2] * in.move[2]),
         in.along >= 0.0f ? in.along * 100.0f : -1.0f, in.pull, in.push, chip,
         !in.sparks                              ? "no"
+        : in.shield                             ? "wood's, small"
         : in.guard == blade::Guard::Perfect     ? "a shower"
         : in.guard == blade::Guard::Soft        ? "big"
                                                 : "yes",
@@ -2499,6 +2515,7 @@ void SetArmGuards(const ArmGuards& arms) {
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     UpdateSlowMotion();
     g_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    shieldsound::Tick(jin);
     if (jin != g_jin) {  // after a load, for example
         for (Weapon& weapon : g_weapons) {
             weapon = Weapon();
@@ -2802,6 +2819,10 @@ public:
                 const std::string sparksText = switches::SwitchText(v.Dir(), L"sparks.txt", &sparksOn);
                 blockhit::SetContactSparks(sparksOn);
                 blockhit::SetSparksLook(sparks::ParseLook(sparksText));
+                // shield_sounds.txt: a held shield sounds like one, not like the katana (ShieldSound.h).
+                bool shieldThere = false;
+                const std::string shieldText = switches::SwitchText(v.Dir(), L"shield_sounds.txt", &shieldThere);
+                shieldsound::SetFile(shieldThere, shieldText);
                 break;
             }
             case feature::SwitchPoint::AfterHaptics: {

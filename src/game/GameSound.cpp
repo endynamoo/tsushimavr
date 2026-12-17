@@ -21,6 +21,7 @@
 #include "common/Log.h"
 #include "game/GameSoundLogic.h"
 #include "game/MushinGame.h"
+#include "game/ShieldSoundGame.h"
 #include "game/VoicePitchLogic.h"
 #include "game/VoiceSlowLogic.h"
 #include "safetyhook.hpp"
@@ -409,6 +410,7 @@ bool DropEvent(uint32_t event, const char* how, uint32_t caller) {
         g_quietDropped.fetch_add(1, std::memory_order_relaxed);
         return true;  // the mod's own menu presses make no sound (the owner, bout 197)
     }
+    if (shieldsound::DropPosted(event)) return true;  // the katana's clash on the held shield's contact
     const BlockList* list = g_block.load(std::memory_order_acquire);
     if (!list || !Blocked(*list, event)) return false;
     bool first = false;

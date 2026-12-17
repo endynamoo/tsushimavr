@@ -216,6 +216,7 @@ add_library(tsushimavr SHARED
     src/render/Flame.cpp
     src/render/Realm.cpp
     src/game/JutsuSound.cpp
+    src/game/ShieldSoundGame.cpp
     src/render/Vignette.cpp
     src/render/TitleGrade.cpp
     src/render/ControllerPainter.cpp
@@ -2239,6 +2240,11 @@ tsv_selftest(block_cooldown_selftest)
 # grade by speed, the face-toward-target test, the stroke, the launch, the counter and the block
 # cooldown. Run: build\bin\shield_bash_selftest.exe
 tsv_selftest(shield_bash_selftest)
+
+# Offline checks for a held shield's sounds (src/game/ShieldSound.h, shield_sounds.txt; ShieldSynth.h):
+# the cues' hashes, which of the katana's are dropped and when, the words and the synthesized thuds.
+# Run: build\bin\shield_sound_selftest.exe [--write-wavs <dir>]
+tsv_selftest(shield_sound_selftest)
 
 # Offline checks for the perfect dodge's window, widened (src/game/DodgeWindow.h,
 # docs/DODGE-WINDOW.md). Run: build\bin\dodge_window_selftest.exe

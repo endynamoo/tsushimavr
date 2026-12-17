@@ -334,6 +334,8 @@ inline const std::vector<Default>& All() {
         // The enemy voices slowed with the world in the slow motion (VoiceSlowLogic.h,
         // docs/VOICE-SLOWDOWN-RESEARCH.md; the owner, 2026-12-14). Empty: the drop measured live.
         {L"voice_slow.txt", ""},
+        // A held shield sounds like one, not like the katana (ShieldSound.h; the owner, 2026-12-17).
+        {L"shield_sounds.txt", ""},
         // `vr on`: the VR main menu in the boot's realm (VrMainMenu.h; on with no line too).
         // `yard on`: the training yard, its in-game menu page (PracticeYard.h; a beta gate, 2026-12-14).
         {L"main_menu.txt", "vr on\nyard on\n"},

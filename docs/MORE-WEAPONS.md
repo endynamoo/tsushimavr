@@ -473,6 +473,10 @@ shield and weapons."
   bash just after a block is held (`block_cooldown`), the counter never is. `noshield_bash` keeps
   it a guard only. Logs: `shield counter: ...`, `shield bash: ... BUMPS / SENDS ... FLYING /
   NO bash: ...`, and `shield bash: in the last 10 s: ...`.
+- **A shield's own sounds (2026-12-17, `ShieldSound.h`, shield_sounds.txt, untested in the
+  headset):** a strike it stops, its counter and its bash play the game's own shield impacts, and
+  the katana's clash and cut are dropped for that contact only (GAME-SOUND.md, "The sounds'
+  names"). Its sparks are wood's: weaker, smaller, no flash. Log: `shield sound: contact N ...`.
 - **Dropped gear stays (`keep 120`, s; `keep 0` is the game's own time) [static]:** the game's
   cleanup object at `+0x14AFE10` keeps two lists of 16-byte entries {thing, deadline int32 +8,
   distance float +0xC}. DROP_GADGET (`+0xB0C490`) adds a dropped weapon through `+0x70F380`

@@ -349,11 +349,36 @@ details]
 image), fight an enemy that glints: glints in the eyes then and not without the file confirm
 the UI pass. Then remove the file. `hud_trace.txt` and an L3 press at a glint show its draws.
 
+## The sounds' names, and a held shield's (shield_sounds.txt) [2026-12-17]
+
+- **The cues have names** [data, high]. The audio spawn's cue (`+0x5B4600`, r9) is the game's
+  string hash of a name (`h*101 + c`, 64 bits; `EffectCatalogue.h NameHash`); init_sound.sprig has
+  the table cue -> Wwise event at `+0x58C` (11 216 rows of `{cue u64, event u32, 0}`), and the event
+  is **FNV-1 (32 bit) of the same name**. So a guessed name is checked twice. Some 440 were matched
+  from game-audio words (`wpn_`, `fx_`, `obj_`, `ui_`, `amb_`); the weapons' are
+  `wpn_<hero_katana|npc_katana|mongol_shield|shield_heavy|shield_metal_<size>|club|axe|spear|pike>_
+  <block|hit|hit_flesh|impact|whoosh_...>`, with `_hero` where the player is the one hit or hitting.
+- **The shields'** [data, high], each in common_sound.sprig's bank (always loaded):
+  `wpn_mongol_shield_block`, `wpn_shield_heavy_block` (the body of `wpn_shield_metal_large_block`
+  without its two metal layers), `wpn_mongol_buckler_block`, `wpn_mongol_shield_attack_impact` and
+  `wpn_shield_heavy_attack_impact` (the Mongols' own bashes).
+- **The fault:** the player's shield had the katana's sounds, because its parry goes to the game's
+  own guard when the katana is in the other hand, and its bash is a hit made with the katana's data.
+  **The fix** (`ShieldSound.h`, `ShieldSoundGame.cpp`): a contact of the shield's opens a window
+  (450 ms); in it the katana's cues (`ShieldSound.h kSteel`) are dropped at the audio spawn
+  (SpiritGame.cpp's hook at `+0x5B4615`) and, the player's own ones only, at PostEvent; the shield's
+  own cue plays at the contact. A blade's parry, or a hit on another person, ends the window. If the
+  game's cue cannot be played, the mod's own thud does (`ShieldSynth.h`).
+- **Which cues the game really posts there is not heard yet** [medium]: each contact logs one line
+  (`shield sound: contact N, a block: ... the katana's dropped: ...; also heard there: ...`). A steel
+  sound still heard is in its last list: `drop <name or 0x hex>` in shield_sounds.txt removes it
+  live, and then it goes into `kSteel`.
+
 ## Not done / not known
 
 - The whoosh's event ID (the probe bout names it).
 - The red attack's warning event ID (its probe bout, above), and the blue one's.
-- The names of the IDs (FNV-1 guesses for "slowmo", "parry", "focus" and the like did not match).
+- The names of the states and switches (the events' names are found the way above).
 - Why the enemies' voices are not slowed with the world, the real per-voice limit (1/65536 at
   Wwise's resampler, not ±2400 cents) and the voice probe (`voices` in sound_probe.txt):
   [VOICE-SLOWDOWN-RESEARCH.md](VOICE-SLOWDOWN-RESEARCH.md).
