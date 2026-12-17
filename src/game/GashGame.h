@@ -42,6 +42,11 @@ void QueueClean(weapon::BladeId blade, bool again = false);
 // The camera update only: sends what the wipe queued (a few strips at a time), with a line for
 // each run of strips and one for the clean (the blade's level before and after).
 void Step();
+// The camera update only, each image: the player's own blood (blood.txt, SelfBlood.h). `jin` Jin, or
+// 0. After blood landed on him: a spot of a negative amount on each forearm where the hand's mesh
+// meets the forearm's, so the pattern's cut there does not show; a line when his level changed,
+// with what it would have been without the cap; blood.txt's `self_test`.
+void SelfStep(uintptr_t jin);
 // The camera update only: the thing that is `blade` now (the tanto shown, CameraProbe's carried
 // thing of its type). Its model, once it takes blood, goes to blood.txt as another blade's
 // (BloodGame NoteBladeModel), before its first hit: the hand's blood on its hilt is then scaled
