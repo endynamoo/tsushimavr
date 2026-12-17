@@ -33,6 +33,35 @@ Foe At(uint64_t id, float x, float y, float z = 0.0f) {
     return f;
 }
 
+// The strike by itself: only there, `auto` s after arriving, and not once it struck.
+void Auto() {
+    for (const float wait : {0.35f, 0.0f, 4.0f}) {
+        Settings s;
+        s.autoStrike = wait;
+        Dash d;
+        d.Begin(7, 1000, 140.0f, s, true, 0.0f);
+        Image in;
+        in.airborne = in.trigger = in.armed = in.foe = true;
+        in.feet[0] = 900.0f;
+        in.now = 1010;
+        d.Update(in);
+        Check("auto: not on the way", !d.arrived() && !d.AutoDue(1010) && !d.AutoDue(1900));
+        in.at[0] = 900.0f - 140.0f;
+        in.at[2] = s.over;
+        in.now = 1200;
+        d.Update(in);
+        Check("auto: there", d.arrived());
+        if (wait >= 4.0f) {
+            Check("auto: 4 is never", !d.AutoDue(1200) && !d.AutoDue(2900));
+        } else {
+            const uint64_t due = 1200 + static_cast<uint64_t>(wait * 1000.0f);
+            Check("auto: due after its wait", d.AutoDue(due) && (wait == 0.0f || !d.AutoDue(due - 1)));
+            d.Struck(due);
+            Check("auto: not after a strike", !d.AutoDue(due + 10));
+        }
+    }
+}
+
 void Words() {
     tsv::airassassin::Settings s;
     const std::string words[] = {"air", "dash", "reach", "900", "air", "dash", "slow", "0.5", "air", "dash", "off",
@@ -43,6 +72,12 @@ void Words() {
     }
     Check("words: reach", s.dash.reach == 900.0f);
     Check("words: slow", s.dash.slow == 0.5f);
+    {
+        tsv::airassassin::Settings a;
+        const std::string own[] = {"air", "dash", "auto", "0.8"};
+        tsv::airassassin::ParseWords(own, 4, 0, &a);
+        Check("words: auto", a.dash.autoStrike == 0.8f && Settings{}.autoStrike == 0.35f);
+    }
     Check("words: off", !s.dash.on && s.on);
     Check("words: the fall's own after the dash's", s.pull == 300.0f);
     Check("words: out of range is left", s.dash.speed == Settings{}.speed);
@@ -232,6 +267,7 @@ void Resting() {
 
 int main() {
     Words();
+    Auto();
     Who();
     Where();
     Flights();

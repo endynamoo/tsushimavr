@@ -532,7 +532,7 @@ pair would not hold them): the mod's hit.
 | `air early <cm>`, `air drop <cm>` | 350, 100 | asked from this far over them; the least fall |
 | `air keys <hex> ...` | the two `dfa` | the game's abilities asked, in order (up to 4) |
 
-## The air dash (2026-12-17, UNTESTED IN GAME)
+## The air dash (2026-12-17; seen in bout 371, its strike by itself not yet)
 
 The owner, bout 370: "When I Jump off the horse with rt held or when I'm in the air dash me into the enemy
 with slow motion so I can hit the assassination/finisher but pick it up to real time when it connects."
@@ -557,6 +557,9 @@ a roof):
    the game's kill from above (`air keys`), else the mod's killing hit. The katana: a cut that takes a part off is
    the player's own kill; else the game's finisher, by its key only (X in the air is the game's jump attack); else
    the mod's killing hit. A boss: the hit as any other.
+   With no strike 0.35 s after arriving it strikes the chosen enemy by itself, the same way (bout 371: "I can
+   do it with a stab but that should be easier if not automatic"; 3 of 11 dashes timed out after 3 swings each);
+   never a boss. And the chosen enemy does not sidestep it.
 5. **Missed.** The time runs out, the trigger is let go on the way, or something is in the way: real time eases
    back over 0.25 s and the samurai drops. No fall damage. One dash a flight, and the rules of "From the air"
    strike for nobody in the rest of it.
@@ -571,4 +574,5 @@ air" above is unchanged.
 | `air dash reach <cm>`, `air dash speed <cm/s>` | 1200, 1600 | how far an enemy may be; the dash, in real time |
 | `air dash slow <x>`, `air dash time <s>` | 0.35, 2 | the world's speed (1: none); the dash and the strike together, real time |
 | `air dash stand <cm>`, `air dash stand_tanto <cm>`, `air dash over <cm>` | 140, 95, 40 | where it arrives |
+| `air dash auto <s>` | 0.35 | the strike by itself, this long after arriving (0 at once, 4 never) |
 | `air dash gaze <deg>`, `air dash wait <s>` | 25, 0.15 | what "looked at" is; after leaving the ground |

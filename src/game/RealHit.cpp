@@ -1789,7 +1789,10 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         // enemy_dodge.txt: the evade class asks the game and, when it says no, may evade anyway
         // (EnemyDodge.h); then the warning is not needed.
         uintptr_t holder = 0;
-        const bool evaded = enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
+        // Nor does the one the air dash flies at (bout 371: the dash's own 16 m/s told him, and he
+        // stepped out of the strike).
+        const bool dashedAt = airdash::Live().target.load(std::memory_order_relaxed) == foe;
+        const bool evaded = !dashedAt && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
                             enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip,
                                                 g_tip.velocity);
         if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
@@ -7295,11 +7298,18 @@ void FreshFeed(uint64_t now) {
         seen = p.number;
         g_perfectSwing = g_swing.number();
     }
-    g_fresh.Feed(now, g_swing.speed(swing::kPoints - 1), DodgeCounterConfig().counterRest * SwingShare());
+    // The tanto's own counter: the rest as it is (a share of it, 135 cm/s, is a hand held still).
+    const dodgecounter::Config c = DodgeCounterConfig();
+    const bool own = g_trackTanto && c.tantoCounter == dodgecounter::ParryCounter::Own;
+    g_fresh.Feed(now, g_swing.speed(swing::kPoints - 1), c.counterRest * (own ? 1.0f : SwingShare()));
+}
+// The tip's speed the counter's fresh swing needs, for the blade in the main hand.
+float CounterSpeed(const dodgecounter::Config& c) {
+    return g_trackTanto && c.tantoCounter == dodgecounter::ParryCounter::Own ? c.tantoSpeed
+                                                                             : c.counterSpeed * SwingShare();
 }
 bool FreshNow(uint64_t now, const dodgecounter::Config& c) {
-    return g_fresh.Ready(now, g_swing.speed(swing::kPoints - 1), c.counterSpeed * SwingShare(),
-                         c.counterWait);
+    return g_fresh.Ready(now, g_swing.speed(swing::kPoints - 1), CounterSpeed(c), c.counterWait);
 }
 uint32_t g_tantoModSwing = 0;       // the camera update's own: the swing it judged last
 
@@ -7553,6 +7563,9 @@ void TantoImpale(uintptr_t jin, uintptr_t ignore) {
     // The dash in at him is asked by a fresh swing only, and after a parry only with its word
     // (dodge_counter.txt parry_counter, dodge_dash; PerfectSlow.h).
     const dodgecounter::Config dc = DodgeCounterConfig();
+    if (dc.tantoCounter == dodgecounter::ParryCounter::Own && g_trackTanto) {
+        return;  // the dash-kill answers its windows (ParryOwnStrike)
+    }
     if ((!g_tantoWindow.dodge() && dc.parryCounter != dodgecounter::ParryCounter::Own) ||
         !FreshNow(now, dc)) {
         return;
@@ -7698,11 +7711,12 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
     if (g_counterSwing == number) {
         return;  // judged already
     }
-    const dodgecounter::Config c = DodgeCounterConfig();
+    const bool tanto = g_trackTanto;
+    const dodgecounter::Config c = parrycounter::ForBlade(DodgeCounterConfig(), tanto);
     const bool gameWindow = blockhit::CounterWindow();
     const parrycounter::Source source =
         g_counterWin.Live(now, c, gameWindow, blockhit::CounterIsDodge(), number);
-    if (source == parrycounter::Source::None) {
+    if (source == parrycounter::Source::None || (tanto && !gameWindow)) {
         return;  // the common case: quiet
     }
     if (!FreshNow(now, c)) {
@@ -7711,7 +7725,8 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
     const float speed = g_swing.peak();
     const bool thrust = g_swing.thrust();
     const parrycounter::Why gate =
-        parrycounter::Gate(speed, c.counterSpeed * SwingShare(), g_trackTanto,
+        parrycounter::Gate(speed, CounterSpeed(c),
+                           tanto && c.tantoCounter != dodgecounter::ParryCounter::Own,
                            g_moving.load(std::memory_order_relaxed) || JinIsDown(),
                            g_ownDash.live);
     if (gate == parrycounter::Why::Slow) {
@@ -7724,8 +7739,11 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
             thrust ? "thrust" : "cut", speed);
         return;
     }
-    const uintptr_t attacker =
-        source == parrycounter::Source::GameDodge ? 0 : g_counterWin.AttackerFor(now);
+    // The window's own attacker is a katana's parry's; the tanto's (and a forearm's, with the tanto
+    // out) is the slow motion's.
+    const uintptr_t attacker = source == parrycounter::Source::GameDodge ? 0
+                               : tanto ? blockhit::Perfect().attacker
+                                       : g_counterWin.AttackerFor(now);
     const float reach = c.parryCounterReach;
     const float attackerApart =
         attacker && StrikableNow(attacker) ? FlatApart(jin, attacker) : -1.0f;
@@ -7767,7 +7785,7 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
         cut.cut = parrycounter::CutOf(point, jf, toward);
         cut.known = std::isfinite(cut.move[0]);
         const char* stays = nullptr;
-        if (std::sqrt(toward[0] * toward[0] + toward[1] * toward[1]) <= parrycounter::kBladeReaches) {
+        if (parrycounter::BladeLands(std::hypot(toward[0], toward[1]), tanto)) {
             stays = "the blade itself reaches him";
         } else if (cut.known && !perfectslow::NotAway(cut.move, toward)) {
             stays = "the swing goes away from him";
@@ -11827,6 +11845,45 @@ void AirDashSlow(uint64_t now) {
     was = scale;
 }
 
+// The strike by itself, at the one chosen (AirDash.h `auto`): the player's own path from here
+// (AirDashStrike), as a stab of the tanto or a cut along the dash. Not made (he cannot be read):
+// tried again next image, the player's own blade still counting.
+void AirDashAuto(uintptr_t jin, uintptr_t ignore, uintptr_t target, bool tanto, uint64_t now) {
+    Hit hit;
+    float plain = 0.0f;
+    const char* how = nullptr;
+    const char* fail = ignore ? IaiCut(jin, ignore, target, &hit, &plain, &how) : "the body is not known";
+    float feet[3] = {};
+    if (!fail && !Read(target + 0x180, feet, sizeof(feet))) fail = "the enemy is not read";
+    static uint64_t said = 0;
+    if (fail) {
+        if (now - said > 1000) {
+            said = now;
+            Log("%s: the strike by itself at %llX not made: %s", airdash::kName,
+                static_cast<unsigned long long>(target), fail);
+        }
+        return;
+    }
+    damage::Landed landed;
+    landed.tick = now;
+    landed.target = target;
+    landed.height = hit.at[2] - feet[2];
+    landed.speed = std::fmax(TipSpeed(), 800.0f);
+    landed.amount = plain;
+    landed.thrust = tanto;
+    for (int k = 0; k < 3; ++k) {
+        landed.at[k] = hit.at[k];
+        landed.move[k] = hit.speed[k];
+    }
+    Log("%s: no strike of the player's %.2f s after arriving: it strikes by itself (by %s)", airdash::kName,
+        static_cast<float>(g_airDash.since(now) - g_airDash.arrivedAfter()) / 1000.0f, how ? how : "?");
+    // Between the blades' tracks: the main hand's, as it is in the hand now.
+    const bool tantoWas = g_trackTanto;
+    g_trackTanto = tanto;
+    AirDashStrike(jin, target, hit, landed, tanto, false, nullptr, nullptr);
+    g_trackTanto = tantoWas;
+}
+
 void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool ready) {
     TantoFeed feed;
     uint64_t tick = 0;
@@ -11843,9 +11900,10 @@ void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool 
         told = s;
         Log("%s: %s: with the right trigger held in the air, to the enemy looked at (within %.0f deg) or the "
             "nearest ahead, within %.0f m, at %.0f cm/s; %.0f cm in front of them (the tanto %.0f), %.0f over their "
-            "feet; the world x%.2f for at most %.1f s (tanto.txt `air dash ...`)",
+            "feet; the world x%.2f for at most %.1f s; the strike by itself %.2f s after arriving (4: never; "
+            "tanto.txt `air dash ...`)",
             airdash::kName, s.on && feed.config.on ? "ON" : "off", s.gaze, s.reach / 100.0f, s.speed, s.stand,
-            s.standTanto, s.over, s.slow, s.time);
+            s.standTanto, s.over, s.slow, s.time, s.autoStrike);
     }
     const bool fresh = tick != 0 && PoseFresh(tick, now);
     airdash::Image in;
@@ -11951,6 +12009,9 @@ void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool 
                 airdash::kName, static_cast<unsigned long long>(g_airDash.since(now)), step.left,
                 in.airborne ? "" : ", on the ground", s.time - static_cast<float>(g_airDash.since(now)) / 1000.0f);
         }
+        if (g_airDash.AutoDue(now) && !BossForCut(target)) {
+            AirDashAuto(jin, ignore, target, tanto, now);
+        }
         if (step.ended != airdash::End::None) {
             Log("%s: missed %llX after %llu ms: %s (%u swings; %s; moved by the jump's flight in %u updates, by the move "
                 "commit in %u)",
@@ -11960,6 +12021,7 @@ void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool 
                 live.byFlight.load(std::memory_order_relaxed), live.byCommit.load(std::memory_order_relaxed));
         }
     }
+    live.target.store(g_airDash.live() ? g_airDash.target() : 0, std::memory_order_relaxed);
     // The rest of this flight: the gentle rules of a fall do not strike for the player.
     if (g_airDashAir.spent() && in.airborne) g_airFlight.Spend();
     AirDashSlow(now);

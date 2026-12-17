@@ -189,6 +189,8 @@ void TestHold() {
     Check("hold: not past kHoldMs", !Hold(0x5000, 0x5000, false, kHoldMs));
     Check("hold: just before kHoldMs", Hold(0x5000, 0x5000, false, kHoldMs - 1));
     Check("hold: no dodge: through", !Hold(0, 0, false, 0));
+    Check("hold: a request whose action its caller sets up never waits (the archer's crash, bout 371)",
+          !Hold(0x5000, 0x5000, false, 15, true) && !Hold(0x5000, 0x5000, false, 800, true));
 
     static sidestep::Holds holds;
     Check("holds: empty", holds.Count() == 0 && !holds.Find(0x100));

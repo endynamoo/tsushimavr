@@ -20,15 +20,18 @@
 //     (RoomMove.cpp OnCopy). There he hangs while the strike is open;
 //   - the slow motion: the world x`slow` from the dash's first image (eased in over kEaseIn), at
 //     most `time` s of real time, the samurai at real speed (as Kage-Kubi's slowdown);
-//   - the strike is the player's own: the blade that meets anybody ends it, at real time again
-//     (RealHit.cpp AirDashStrike); with none, the time runs out and he lands. Once a flight.
+//   - the strike: the blade that meets anybody ends it, at real time again (RealHit.cpp
+//     AirDashStrike). With none `auto` s after he arrived it strikes the chosen enemy by itself
+//     (the owner, bout 371: "I can do it with a stab but that should be easier if not automatic"),
+//     never a boss. Once a flight. Nor does the chosen enemy sidestep it.
 // The trigger let go while he flies: the dash ends. Let go after he arrived: nothing (the strike
 // stays open, a swing may loosen the finger).
 //
 // tanto.txt words (read live; on with no word), for both blades: `air dash on|off`, `air dash
 // reach <cm>` (200 to 3000), `speed <cm/s>` (300 to 4000), `slow <x>` (0.1 to 1, 1: none), `time
 // <s>` (0.3 to 4), `stand <cm>` (60 to 300, the katana), `stand_tanto <cm>` (50 to 300), `over
-// <cm>` (0 to 250), `gaze <deg>` (5 to 90), `wait <s>` (0 to 1, after leaving the ground).
+// <cm>` (0 to 250), `gaze <deg>` (5 to 90), `wait <s>` (0 to 1, after leaving the ground), `auto
+// <s>` (0 to 4: the strike by itself this long after he arrived; 4: never, the stab is yours).
 
 #include <atomic>
 #include <cmath>
@@ -68,10 +71,11 @@ struct Settings {
     float over = 40.0f;
     float gaze = 25.0f;
     float wait = 0.15f;
+    float autoStrike = 0.35f;
     bool operator==(const Settings& o) const {
         return on == o.on && reach == o.reach && speed == o.speed && slow == o.slow && time == o.time &&
                stand == o.stand && standTanto == o.standTanto && over == o.over && gaze == o.gaze &&
-               wait == o.wait;
+               wait == o.wait && autoStrike == o.autoStrike;
     }
     bool operator!=(const Settings& o) const { return !(*this == o); }
 };
@@ -95,7 +99,7 @@ inline int ParseWords(const std::string* words, int count, int i, Settings* s) {
         {"slow", &s->slow, 0.1f, 1.0f},        {"time", &s->time, 0.3f, 4.0f},
         {"stand", &s->stand, 60.0f, 300.0f},   {"stand_tanto", &s->standTanto, 50.0f, 300.0f},
         {"over", &s->over, 0.0f, 250.0f},      {"gaze", &s->gaze, 5.0f, 90.0f},
-        {"wait", &s->wait, 0.0f, 1.0f},
+        {"wait", &s->wait, 0.0f, 1.0f},        {"auto", &s->autoStrike, 0.0f, 4.0f},
     };
     for (const Number& n : numbers) {
         if (w != n.word) continue;
@@ -316,6 +320,12 @@ public:
         return std::fmin(1.0f, std::fmax(s_.slow, std::round(x * 20.0f) / 20.0f));
     }
 
+    // He is there, and the player has not struck yet: the strike by itself is due. 4 s: never.
+    bool AutoDue(uint64_t now) const {
+        return live_ && arrived_ && s_.autoStrike < 4.0f &&
+               now - arrivedAt_ >= static_cast<uint64_t>(s_.autoStrike * 1000.0f);
+    }
+
     bool live() const { return live_; }
     bool arrived() const { return arrived_; }
     uint64_t target() const { return target_; }
@@ -376,6 +386,7 @@ struct Shared {
     std::atomic<float> x{0.0f}, y{0.0f}, z{0.0f}, speed{0.0f};
     std::atomic<uint64_t> flightAt{0};  // the jump's flight ran (OnAir)
     std::atomic<uint64_t> bladeAt{0};   // off the ground with a blade in the hand: RT is the dash's
+    std::atomic<uint64_t> target{0};    // the enemy he flies at, 0 none: that one never sidesteps
     std::atomic<uint32_t> byFlight{0}, byCommit{0};  // updates moved each way, for the log
 };
 inline Shared& Live() {

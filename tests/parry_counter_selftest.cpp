@@ -32,6 +32,24 @@ namespace pc = tsv::parrycounter;
 namespace defense = tsv::defense;
 namespace pw = tsv::parrywindow;
 
+// The tanto's own counter: the dash-kill after both, at any distance in reach; the katana's rules as they are.
+void TestTanto() {
+    const Config d = Parse("");
+    Check("tanto: the dash-kill by default", d.tantoCounter == ParryCounter::Own && d.tantoSpeed == 450.0f);
+    const Config t = pc::ForBlade(d, true);
+    Check("tanto: after a parry and a dodge", t.parryCounter == ParryCounter::Own && t.dodgeDash == ParryCounter::Own);
+    Check("tanto: the katana's are not touched", pc::ForBlade(d, false) == d);
+    const Config g = pc::ForBlade(Parse("tanto_counter game parry_counter own"), true);
+    Check("tanto: game turns both off", g.parryCounter == ParryCounter::Game && g.dodgeDash == ParryCounter::Game);
+    Check("tanto: the file's speed", Parse("tanto_speed 700").tantoSpeed == 700.0f && !(Parse("tanto_speed 700") == d));
+    pc::Window w;  // no katana's parry armed it: the slow motion alone opens it
+    Check("tanto: the slow motion's window", w.Live(5000, t, true, false, 9) == pc::Source::GameParry &&
+                                                 w.Live(5000, t, true, true, 9) == pc::Source::GameDodge &&
+                                                 w.Live(5000, d, true, false, 9) == pc::Source::None);
+    Check("tanto: always the dash, the katana's blade lands near", !pc::BladeLands(60.0f, true) &&
+                                                                       pc::BladeLands(60.0f, false) && !pc::BladeLands(200.0f, false));
+}
+
 void TestFile() {
     const Config d = Parse("");
     Check("file: no dash-kill after a parry by default, one after a dodge",
@@ -329,6 +347,7 @@ int main() {
     TestFresh();
     TestTarget();
     TestGate();
+    TestTanto();
     TestAmount();
     TestCut();
     TestHold();

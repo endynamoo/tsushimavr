@@ -97,7 +97,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Air draw | Draw while jumping off | X, LB | Right, Grip | `dismount_draw.txt` | On | Tested |
 | Saddle tanto | Grip at waist, pull: as on foot; its tip at the sheath's mouth puts it back, letting go anywhere else sends it back by itself ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` (`saddle`) | On | New |
 | Air assassination | Tanto out, leap onto an enemy (A to leap; a jump or a roof does too): land on them or stab in the air ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` (`air`) | On | New |
-| Air dash | Tanto or katana in the hand, the right trigger held as you leap off the horse or while in the air: a dash in slow motion to the enemy you look at (or the nearest ahead); your stab or cut is the kill ([TANTO.md](TANTO.md)) | None | Right, Trigger | `tanto.txt` (`air dash`) | On | New |
+| Air dash | Tanto or katana in the hand, the right trigger held as you leap off the horse or while in the air: a dash in slow motion to the enemy you look at (or the nearest ahead); your stab or cut is the kill, and with none it strikes by itself ([TANTO.md](TANTO.md)) | None | Right, Trigger | `tanto.txt` (`air dash`) | On | New |
 
 ## Bow
 
