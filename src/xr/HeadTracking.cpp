@@ -3956,7 +3956,11 @@ void PlayOwnStand(input::GamepadState* pad, const SwordState& sword, float right
         }
     }
     // A prompt goes off for a moment with each swing: the trigger stays the stand's for a second.
-    const bool atStand = nearAt != 0 && now - nearAt <= 1000;
+    // With the bow in hand the trigger is the bow's, stand or no stand (a minigame it might start is
+    // left at once, above).
+    const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+    const bool bowOut = bowTick != 0 && now - bowTick <= 200;
+    const bool atStand = !bowOut && nearAt != 0 && now - nearAt <= 1000;
     const bool trigger = rightTrigger >= ai::tune::kTriggerPress;
     const bool button = pad->b;
     const bool inHand = sword.known && BladeInHand(sword);
