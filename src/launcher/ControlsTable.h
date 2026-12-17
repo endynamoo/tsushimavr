@@ -266,7 +266,7 @@ inline constexpr Control kControls[] = {
     // map_scroll.txt (game/MapScroll.h, 2026-12-09): the scroll on the right forearm opens the
     // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver). The
     // mod presses START, then LB to the game menu's Map tab (View is the focused hearing).
-    {Group::Gadgets, L"Map scroll", L"Grip above the gourd, hold", L"Start, LB",
+    {Group::Gadgets, L"Map scroll", L"Grip at the right side, hold", L"Start, LB",
      Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"map_scroll.txt", Status::New, Default::Option, nullptr},
     // 2026-12-14 (the owner): the bombs moved to the belt beside the gourd (TorsoGadgets.h kPlaces):
     // from the right hip going left, the gourd, the smoke bomb, the sticky bomb.

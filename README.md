@@ -179,7 +179,7 @@ may change.
 | Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
 | D-pad left, or a thumb on the thumb rest (Thumb rest: No, resting on the stick) with the hand at your mouth | Call the horse |
 | Either grip cupped at your right ear, held | Focused hearing |
-| Left grip on the scroll on the right forearm (off by default: `forearm` in `map_scroll.txt`) | 🧪 Open the map; let go to close it |
+| Right grip on the small scroll on your right side, above the smoke bomb (off by default: `map_scroll.txt`) | 🧪 Open the map; let go to close it |
 | Ctrl+F7 on the keyboard, or the War page's "Mark" | 🧪 Mark a spawn zone where you stand |
 
 ### Weapons, fists and gadgets
@@ -463,7 +463,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   They arc into the nearest enemy and stay in the body
 - 🧪 **The gadget belt:** the healing gourd, the smoke bomb and the sticky bomb side by side on the armour's
   surface at your real belt line; drawn at the game's depth and lit by its sun
-- 🧪 The map scroll (`map_scroll.txt`, off by default): grab the scroll on your right forearm and the map opens
+- 🧪 The map scroll (`map_scroll.txt`, off by default): grab the small scroll on your right side and the map opens
 - 🧪 Enemies drop loot, with rarities shown by colour; pick it up and let go at its place on your body to equip it
 - ✅ The mod's VR menu in brushed ink, one word a button, with a pointer from your index finger
 - 🧪 Our own tales on the War table: a war phase, raid and fortress quests, with the Guiding Wind to the one you track

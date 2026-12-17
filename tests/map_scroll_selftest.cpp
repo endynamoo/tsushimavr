@@ -271,7 +271,12 @@ void TestHip() {
     float gourd[3];
     Check("hip: the gourd placed", tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Gourd)], gourd));
     Check("hip: on his right, the gourd's side", pose.at[1] < -10.0f && gourd[1] < -10.0f);
-    Check("hip: above the gourd, clear of its reach", pose.at[2] > gourd[2] + 12.0f);
+    float smoke[3];
+    Check("hip: over the smoke bomb, clear of its reach and the gourd's",
+          tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Smoke)], smoke) && pose.at[2] > smoke[2] + 20.0f &&
+              pose.at[2] > gourd[2] + 20.0f);
+    Check("hip: not with a weapon in a hand, nor in a fight",
+          ms::MayTake(false, false) && !ms::MayTake(true, false) && !ms::MayTake(false, true));
     tg::Body high = body;
     high.beltLift = 8.0f;
     tg::Pose up;

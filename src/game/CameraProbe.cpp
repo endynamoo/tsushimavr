@@ -1065,6 +1065,7 @@ std::atomic<int> g_beltPick{-1};
 std::atomic<float> g_beltCm{-1.0f};
 std::atomic<bool> g_beltFast{false};
 std::atomic<uint64_t> g_beltTick{0};  // 0: not deciding
+std::atomic<uint64_t> g_weaponHeldTick{0};  // a hand last had a weapon (GrabShadow), for the map scroll
 std::atomic<float> g_scrollCm{-1.0f};  // the right grip to the map scroll at the hip (MeasureGadgets)
 bool BeltFresh() {
     const uint64_t tick = g_beltTick.load(std::memory_order_relaxed);
@@ -11256,6 +11257,10 @@ void GrabShadow(const nativearms::HandTarget targets[2], const bool tracked[2],
                               : foreignweapon::Busy(side) || (saddle && xr::ReinHeld(side))
                                   ? grabsys::kHoldsForeign
                                   : -1;
+        if (holds[side] == grabsys::kKatana || holds[side] == grabsys::kTanto || holds[side] == grabsys::kBow ||
+            foreignweapon::Busy(side)) {
+            g_weaponHeldTick.store(now, std::memory_order_relaxed);
+        }
         hands[side].speed =
             lastKnown[side] && dt > 0.0f && dt < 0.5f
                 ? std::hypot(fist[0] - lastAt[side][0], fist[1] - lastAt[side][1],
@@ -22875,7 +22880,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             arm = g_posedArm[1];
         }
         const uint64_t tick = GetTickCount64();
-        if (scrollMode == mapscroll::Mode::Hip) {  // above the gourd, in the belt's frame
+        if (scrollMode == mapscroll::Mode::Hip) {  // on his right side, in the belt's frame
             const float place[3] = {g_scrollHip[0].load(std::memory_order_relaxed),
                                     g_scrollHip[1].load(std::memory_order_relaxed),
                                     g_scrollHip[2].load(std::memory_order_relaxed)};
@@ -22895,6 +22900,15 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         }
         float cm = scrollPlaced && valid[hand] ? mapscroll::GripDistance(scrollPose, grips[hand])
                                                : -1.0f;
+        // Not with a weapon in a hand, nor in a fight (MapScroll.h MayTake).
+        const uint64_t held = g_weaponHeldTick.load(std::memory_order_relaxed);
+        const bool may = mapscroll::MayTake(held != 0 && tick - held <= 300, roommove::InFight());
+        static int said = -1;
+        if (said != (may ? 1 : 0)) {
+            said = may ? 1 : 0;
+            Log("map scroll: %s", may ? "may be taken" : "left alone: a weapon in a hand, or a fight");
+        }
+        if (!may) cm = -1.0f;
         // At the hip it is one of the things under the right hand (BeltChoice.h): its grip only
         // when it was chosen, so one press never takes it and a blade.
         g_scrollCm.store(hand == 1 ? cm : -1.0f, std::memory_order_relaxed);
@@ -22909,7 +22923,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             loggedPlace = true;
             Log("map scroll: %s at (%.0f, %.0f, %.0f) in his model space, "
                 "along (%.2f, %.2f, %.2f); the %s grip %.0f cm from it",
-                hand == 1 ? "at the right hip" : "on the right forearm", scrollPose.at[0], scrollPose.at[1], scrollPose.at[2], scrollPose.z[0],
+                hand == 1 ? "on the right side" : "on the right forearm", scrollPose.at[0], scrollPose.at[1], scrollPose.at[2], scrollPose.z[0],
                 scrollPose.z[1], scrollPose.z[2], hand == 1 ? "right" : "left", cm);
         }
     }

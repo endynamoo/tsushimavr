@@ -239,7 +239,7 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
 inline const std::vector<Choice>& MapScrollChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
-        {L"Scroll at the right hip", "hip\n"},
+        {L"Scroll on the right side", "hip\n"},
         {L"Scroll on the right forearm", "forearm\n"},
         {L"Thumb rest at the quiver", "quiver\n"},
     };
@@ -1025,7 +1025,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"handedness.txt", Kind::Choice, L"\U0001F9EA Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HandednessChoices()},
         {Tab::Hands, L"no_sense_fixes.txt", Kind::Off, L"\U0001F9EA PSVR2 Sense fixes (with Sense controllers only)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_controls_card.txt", Kind::Off, L"The first-run controls card opens by itself once (Settings in the VR menu has it)", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the small scroll at the right hip, above the gourd, with the right hand to open the game's map, let go to close it (or on the right forearm, with the left hand; or the right thumb alone on its rest at the quiver). A free hand's grip at the right ear holds the focused hearing; the word focus_grip off in the file turns that off", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
+        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the small scroll on your right side, above the smoke bomb, with the right hand to open the game's map, let go to close it (or on the right forearm, with the left hand; or the right thumb alone on its rest at the quiver). A free hand's grip at the right ear holds the focused hearing; the word focus_grip off in the file turns that off", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"multi_hold.txt", Kind::On, L"Hold more than one: grip a kunai on your forearm or an arrow at the quiver, then each trigger press adds one between your fingers; they throw or shoot together in a fan", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"kunai_pose.txt", Kind::On, L"Fingers close on the kunai: the hand opens to pinch at your forearm, then holds one, two or three between the fingers", 0, {}, {}, {}, Rule::None, false, false},

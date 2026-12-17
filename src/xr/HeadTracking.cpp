@@ -2384,7 +2384,7 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
     const auto mode = static_cast<ms::Mode>(g_mapScrollMode.load(std::memory_order_relaxed));
     if (static_cast<int>(mode) != lastMode) {
         Log("map scroll: map_scroll.txt %s%s", ms::ModeName(mode),
-            mode == ms::Mode::Hip ? ": the scroll at the right hip, above the gourd; the right grip on "
+            mode == ms::Mode::Hip ? ": the scroll on the right side, above the smoke bomb; the right grip on "
                                     "it opens the map, letting go closes it"
             : mode == ms::Mode::Forearm ? ": the scroll on the right forearm; the left grip on it "
                                         "opens the map, letting go closes it"

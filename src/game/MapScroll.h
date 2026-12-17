@@ -63,12 +63,14 @@ struct Settings {
     bool focusGrip = true;             // the focus grip at either side of the head (FocusGrip.h)
     FocusEnd focusEnd = FocusEnd::Tap;
     // `hip_place <forward> <left> <up>`, cm from his hip joint along his heading (kHipPlace), live.
-    float hipPlace[3] = {2.0f, -19.0f, 12.0f};
+    // The middle of his right side, over the smoke bomb (bout 370, the owner: "Put map above the smoke
+    // bomb around mid right side"; at 2 -19 12 it lay between the gourd and the quiver).
+    float hipPlace[3] = {7.0f, -18.0f, 24.0f};
     bool unknown = false;              // a word not understood (logged)
 };
 
 // map_scroll.txt: no file is off; a file with no mode word, or `hip`, the scroll at the right hip,
-// above the gourd (the owner, 2026-12-17: "put map scroll on the other side of the hip away from
+// since bout 370 on the middle of his right side, over the smoke bomb (the owner, 2026-12-17: "put map scroll on the other side of the hip away from
 // the katana to not interfere or put it above gourd and make the map scroll smaller"); `forearm`
 // the right forearm, as before; `quiver` the thumb rest at the quiver; `off` the scroll off. Anything else not
 // understood: the scroll. Also `focus_grip on|off` (the focus grip; on with no file or no word)
@@ -218,7 +220,12 @@ inline bool WornPose(const torsogadgets::Body& rightArm, torsogadgets::Pose* out
     return std::isfinite(out->at[0]) && std::isfinite(out->at[1]) && std::isfinite(out->at[2]);
 }
 
-// The scroll at his right hip, tucked in the belt above the gourd: level, along the belt's line
+// Whether it may be taken now (bout 370, the owner: "add guards that make it so when you hold a weapon
+// or are attacking(h2h) it wont grab the map scroll"): not with a weapon in either hand, nor in a
+// fight, armed or not. One that is held already is let go as ever.
+inline bool MayTake(bool weaponInHand, bool fighting) { return !weaponInHand && !fighting; }
+
+// The scroll on his right side, tucked in the belt's frame: level, along the belt's line
 // (forward and back), from the belt's own frame, so it turns with him and does not lean.
 inline bool HipPose(const torsogadgets::Body& body, const float place[3], torsogadgets::Pose* out) {
     namespace tg = torsogadgets;
