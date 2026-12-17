@@ -6,6 +6,10 @@ has releases.
 
 ## [Unreleased]
 
+### v0.3.6: Stairway to Beta, Day 4 (2026-12-17)
+
+[Release notes](docs/release-notes/v0.3.6.md).
+
 - 🧪 **Gadgets cost Ki instead of ammunition,** so there is always one to use: an arrow, a smoke bomb, any other bomb
   or a drink from the gourd 1 Ki, a kunai 0.2. The counts (and the heal's Resolve) stay as they are; with too little Ki
   nothing leaves the hand. `ki.txt`: `cost arrow|kunai|smoke|bomb|gourd <Ki>`, `gadgets ammo` for the old ammunition

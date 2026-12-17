@@ -1,4 +1,4 @@
-> **⛩ Out now: v0.3.5 Togi (研ぎ, "The Sharpening"), Stairway to Beta Day 3.** ✅ A crash after a save or load fixed (update from v0.3.4 if you can), ✅ the ground whole again, ✅ a health-only HUD with peripheral cues, ✅ ink banners and menus, ✅ magnetic blocking, ✅ three kunai at once and multi-nock, ✅ Kanashibari's frozen realm under a black sun. Plus 🧪 arrows that curve into your target and the shield bash. [Release notes](docs/release-notes/v0.3.5.md) · The beta: **Friday, December 18**.
+> **⛩ Out now: v0.3.6, Stairway to Beta Day 4.** ✅ Perfect parries and dodges end in finishers, ✅ an air dash that assassinates, ✅ blades that stop in bodies, ✅ solid shields, ✅ bamboo that falls where you cut it, ✅ an archer crash fixed. Plus 🧪 a two-handed beheading, 🧪 varied finishers and 🧪 gadgets that run on Ki. [Release notes](docs/release-notes/v0.3.6.md)
 
 <p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
@@ -13,7 +13,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling pre-beta: v0.3.5 Togi, Stairway to Beta Day 3** · Total working hours: **171** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling pre-beta: v0.3.6, Stairway to Beta Day 4** · Total working hours: **179** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -45,40 +45,31 @@ Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks wh
 - **Day 2 (Tuesday), shipped as v0.3.4:** controls straight from OpenXR with no gamepad driver, the game's own frame
   generation per eye at 90 Hz, natural enemy guards, kunai that arc into the nearest enemy, our own tales with the
   Guiding Wind, and more enemy weapons ([release notes](docs/release-notes/v0.3.4.md)).
-- **Day 3 (Wednesday), shipped as v0.3.5 Togi:** a QA and polish day ([what's in it](#the-latest-release-v035-togi)).
-- **Day 4 (Thursday), planned:**
-  - **The jutsu skill tree:** original arts (ward, heal, fireball, lightning, ghost kunai, ink cloak) with Tama points and a Skills page.
-  - **The inventory redesign:** real items you can store and drop.
-  - **Severed heads and the forearm kunai row:** fixes ready, to be tested.
-  - **Moving soft shadows with frame generation.**
+- **Day 3 (Wednesday), shipped as v0.3.5 Togi:** a QA and polish day ([release notes](docs/release-notes/v0.3.5.md)).
+- **Day 4 (Thursday), shipped as v0.3.6:** a combat day ([what's in it](#the-latest-release-v036)).
+- **Still to come for the beta:** the jutsu skill tree (Tama points and a Skills page: built, being tested), the inventory
+  redesign, and moving soft shadows with frame generation.
 - **Friday, December 18: the beta.**
 
-## The latest release: v0.3.5, Togi
+## The latest release: v0.3.6
 
-[v0.3.5](docs/release-notes/v0.3.5.md) (2026-12-16), **Togi (研ぎ), "The Sharpening"**: a QA and polish day. ✅ is
-verified in the headset; 🧪 is new and not verified yet.
+[v0.3.6](docs/release-notes/v0.3.6.md) (2026-12-17): a combat day. ✅ is verified in the headset; 🧪 is new and not
+verified yet.
 
-- ✅ **A crash after a save or load is fixed.** If you track a quest, update from v0.3.4.
-- ✅ **The ground is whole:** no more missing patches of ground when you turn your head.
-- ✅ **The weather holds** through maps and menus.
-- ✅ **Frame generation:** highlights, markers, gadgets and sparks stay on the world; your shadow and distant soft
-  shadows stay steady.
-- ✅ **A health-only HUD with peripheral cues:** a glow when you're seen, a pulse when you're targeted, and blood from
-  the side you're hit from.
-- ✅ **Ink banners and ink menus,** one word a button.
-- ✅ **Magnetic blocking:** your blade meets the strike, your hand is pushed back, and a held guard blocks.
-- ✅ **Three kunai at once** (🧪 now five), **and multi-nock** (up to four arrows). 🧪 Arrows curve into the enemy you aim at.
-- ✅ **Shuradō: Kanashibari:** every enemy fighting you freezes under a black sun, and one strike kills.
-- ✅ **Your gear:** the bow over your left shoulder, the quiver at your lower back on the right, and kunai on top of your
-  forearm.
-- ✅ **Focused hearing:** cup your right ear.
-- ✅ **The crouch** holds in tall grass, and the **assassination camera** never ends backwards.
-- ✅ **The samurai creator's camera** steps out, and the look you pick shows live.
-- 🧪 **Also new:** the shield bash, finishers that only lock once they really start, walking up to Collect rewards, and
-  the area's name and pick-ups moved into view.
+- ✅ **A crash with archers is fixed.**
+- ✅ **Perfect parries and dodges end in finishers:** the world slows, you're pulled in, and your next strike is the kill,
+  with the katana or the tanto.
+- ✅ **The air dash:** hold the right trigger in the air and leap at an enemy. 🧪 It's quicker now.
+- ✅ **Blades stop in bodies, and shields are solid.** 🧪 The wood stops the hit too, and sounds like a shield.
+- ✅ **Bamboo falls with one clean cut, the grass reacts to you, and brutes press the attack.**
+- 🧪 **The two-handed beheading:** both hands on the katana, hold the right trigger, strike at the neck.
+- 🧪 **Varied finishers,** and control comes back as soon as a kill is over.
+- 🧪 **Gadgets cost Ki instead of ammunition,** and the kunai fan holds five.
 
 ### Earlier updates
 
+- [v0.3.5, Togi (研ぎ, "The Sharpening")](docs/release-notes/v0.3.5.md) (2026-12-16), Stairway to Beta Day 3: a crash
+  after a save fixed, the ground whole, a health-only HUD, magnetic blocking, Kanashibari's realm.
 - [v0.3.4](docs/release-notes/v0.3.4.md) (2026-12-15), Stairway to Beta Day 2: OpenXR controls, frame generation per
   eye, natural enemy guards, our own tales.
 - [v0.3.3, Ryōgan (両眼, "Both Eyes")](docs/release-notes/v0.3.3.md) (2026-12-14), Stairway to Beta Day 1: native stereo
