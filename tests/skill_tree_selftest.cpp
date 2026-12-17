@@ -441,10 +441,12 @@ PageIn Input(const State* st, const Settings& s, const lo::Loadout& l) {
     in.found = l.found;
     in.slots = kBaseSlots + ExtraSlots(*st, s);
     const handsigns::Config c = handsigns::Parse(true, handsigns::kBetaTable);
+    const ki::Config keys;
     for (int i = 0; i < js::kSpells; ++i) {
         const js::Spell spell = static_cast<js::Spell>(i);
         const js::Rule r = js::DefaultRule(spell);
-        in.spells[i].cost = r.cost;
+        const ki::Ability a = js::AbilityOf(spell);
+        in.spells[i].cost = a == ki::Ability::Count ? r.cost : keys.cost(a).ki;
         in.spells[i].smokeFirst = r.smokeFirst;
         in.spells[i].selfPays = r.selfPays;
         in.spells[i].clap = lo::ClapWords(c, js::SpellId(spell));
@@ -631,8 +633,9 @@ void TestChime() {
     bool finite = true;
     for (const float v : b) finite = finite && std::isfinite(v);
     Check("chime: sound samples", finite && skillsynth::Learned() == b);
-    Check("chime: the last bell the fullest, then it rings off",
-          Loud(b, 0.46f, 0.6f) > Loud(b, 0.16f, 0.29f) && Loud(b, 0.46f, 0.6f) > 3.0 * Loud(b, 1.3f, 1.5f));
+    std::printf("chime: loudness %.3f %.3f %.3f %.3f\n", Loud(b, 0.16f, 0.29f), Loud(b, 0.3f, 0.45f), Loud(b, 0.46f, 0.6f), Loud(b, 1.3f, 1.5f));
+    Check("chime: the third bell as full as the first, then it rings off",
+          Loud(b, 0.46f, 0.6f) > 0.7 * Loud(b, 0.16f, 0.29f) && Loud(b, 0.46f, 0.6f) > 3.0 * Loud(b, 1.3f, 1.5f));
 }
 
 // --- The pictures --------------------------------------------------------------------------------

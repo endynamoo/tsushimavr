@@ -147,6 +147,14 @@ added to the view.
 `notice_duck`, `duck_share`, `notice_cover`, `tell` (0 for none), `tell_at`, `tell_strength`,
 `cover_assassinate` (0: the player's own crouch alone), `behind_reach` (cm, 0 to 30).
 
+**The skill tree's words** (2026-12-17, `SkillTree.h`; docs/JUTSU-TREE.md 3). With no file they are
+the numbers before the tree: `creep_speed` (150: a creep is under this many cm/s, 100 to 250),
+`crouch_run` (1: a crouched run's noticing is `notice_stand` times this, 0.5 to 1), `tell_gap` (4: s
+between two tells, 1 to 10), `grace` (0: s in which an enemy's first noticing fills at `grace_scale`,
+0 to 3) and `grace_scale` (0.5). The Stealth skills learned on the Skills page add their words after
+this file's; a word you name here stays yours. The log says which: `skills: the learned skills set in
+sneak.txt: ...`.
+
 **The log:** at the start `sneak: in VR: notice_creep=0.40 ...`; every 5 s while an enemy watches
 `sneak: noticing x0.20 (standing, creeping, 90 cm/s; the posture and gait x0.40, the game's hidden
 stance) ...`; `sneak: the game's hidden stance BEGINS (stance 1 ...)` and `ends`; `sneak: the player

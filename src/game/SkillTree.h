@@ -178,7 +178,7 @@ inline constexpr Node kNodes[] = {
      "Awareness after the cut: more Ki from parries and perfect dodges.", 2,
      {R(1, true, "", "Parries and perfect dodges give a quarter more Ki.", "",
         "gain perfect_parry 0.625\ngain perfect_dodge 0.5\ngain parry 0.125\n"),
-      R(2, true, "", "Half as much again.", "", "gain perfect_parry 0.75\ngain perfect_dodge 0.6\ngain parry 0.15\n")}},
+      R(2, true, "", "Parries and perfect dodges give half as much Ki again.", "", "gain perfect_parry 0.75\ngain perfect_dodge 0.6\ngain parry 0.15\n")}},
 
     // Elements 天.
     {"onibi", "Onibi", "Onibi", "\xE9\xAC\xBC\xE7\x81\xAB", School::Elements, Kind::Art,
@@ -1314,7 +1314,7 @@ inline std::string WhyLine(const Offer& o, const Node& n) {
     }
 }
 
-// One node's line in its school: "Gofu 護符: rank I; II for 2 Tama".
+// One node's line in its school: "Gofu 護符: learned; II: 2 Tama", "Kagefumi 影踏み: locked, coming later".
 inline std::string NodeLine(const Node& n, const PageIn& in) {
     const State& st = StateOf(in);
     const int r = RankOf(st, in.settings, n);
@@ -1322,17 +1322,17 @@ inline std::string NodeLine(const Node& n, const PageIn& in) {
     std::string state;
     char b[96];
     if (!Built(n, 1)) {
-        state = "coming later";
+        state = "locked, coming later";
     } else if (r >= 1 && (o.why == Why::Max || o.why == Why::All || o.why == Why::TreeOff)) {
-        state = n.ranks > 1 && r > 1 ? std::string("learned, ") + Roman(r) : "learned";
+        state = r > 1 ? std::string("rank ") + Roman(r) : "learned";
     } else if (r >= 1) {
+        state = r > 1 ? std::string("rank ") + Roman(r) : "learned";
         if (o.why == Why::NotBuilt) {
-            std::snprintf(b, sizeof(b), "%s; %s later", n.ranks > 1 ? Roman(r) : "learned", Roman(o.rank));
+            std::snprintf(b, sizeof(b), "; %s later", Roman(o.rank));
         } else {
-            std::snprintf(b, sizeof(b), "%s; %s for %.0f Tama", n.ranks > 1 ? Roman(r) : "learned", Roman(o.rank),
-                          o.cost);
+            std::snprintf(b, sizeof(b), "; %s: %.0f Tama", Roman(o.rank), o.cost);
         }
-        state = b;
+        state += b;
     } else if (o.why == Why::TreeOff) {
         state = "not learned";
     } else if (o.why == Why::NeedSpent) {
@@ -1564,19 +1564,14 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                     putWrapped(b + std::string(n->rank[o.rank - 1].says), 2);
                 }
                 if (o.why != Why::NotBuilt) put(WhyLine(o, *n));
-                if (n->kind == Kind::Skill && r >= 1) {
-                    const RankInfo& now = n->rank[r - 1];
-                    const std::string words =
-                        *now.sneak ? "sneak.txt " + WordsText(now.sneak) : *now.ki ? "ki.txt " + WordsText(now.ki) : "";
-                    if (!words.empty()) putWrapped("Sets " + words + ".", 2);
-                }
+                if (n->kind == Kind::Skill && r >= 1) putWrapped(std::string("Now: ") + n->rank[r - 1].says, 2);
                 if (n->kind == Kind::Art && casts) {
                     const jutsu::loadout::SpellNow& now = in.spells[static_cast<int>(spell)];
                     const jutsu::SpellInfo* info = jutsu::InfoOf(spell);
                     const bool twoOnly = info && info->twoHandsOnly;
                     put("Cost: " + jutsu::loadout::CostWords(now, in.unit, false) + (twoOnly ? "" : ", x1.25 with two hands"));
                     if (art->interim) put(std::string("For now: ") + art->what + ".");
-                    put("Two hands: " + (now.clap.empty() ? std::string("none in hand_signs.txt") : now.clap));
+                    putWrapped("Two hands: " + (now.clap.empty() ? std::string("none in hand_signs.txt") : now.clap), 2);
                     const std::string tips = jutsu::loadout::TipWords(jutsu::SpellId(spell));
                     put("One hand: " + (twoOnly ? std::string("no; two hands only") : tips.empty() ? std::string("none") : tips));
                 }
