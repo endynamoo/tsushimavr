@@ -61,6 +61,9 @@
 //   bamboo nocomplete   the cuts do not ask the stand's task Complete
 //   bamboo_one <m/s>    the blade speed that cuts one stalk, 2.5 to 40 (8), and
 //   bamboo_step <m/s>   for each stalk more, 0 to 15 (4): three stalks 16, five 24
+//   bamboo nofall       the cut stalks stay whole (BambooCut.h; else they come apart), and how they
+//                       fall: bamboo_follow, bamboo_tilt, bamboo_push, bamboo_push_most,
+//                       bamboo_lift, bamboo_spin, bamboo_gone (BambooCut.h Fall)
 //   bamboo_speed <m/s>  `bamboo game`: a clean cut's least hand speed, 1 to 8 (2.5)
 //   bamboo_cuts <n>     clean cuts that complete a stand, 1 to 15 (3)
 //   pad                 press the pad buttons instead of answering the game's reads
@@ -82,6 +85,8 @@
 #include <cstring>
 #include <sstream>
 #include <string>
+
+#include "game/BambooCut.h"
 
 namespace tsv::walkup {
 
@@ -589,31 +594,6 @@ inline int StalksThrough(float speed, float one, float step) {
     while (n < kStalksMost && std::isfinite(speed) && speed >= SpeedFor(n + 1, one, step)) ++n;
     return n;
 }
-// The stand's stalks counted from rays across it: each hit moved in to the stalk's middle, those of
-// one stalk joined.
-inline constexpr float kStalkRadius = 5.0f;  // cm
-inline constexpr float kStalkApart = 9.0f;   // cm between two middles: nearer is the same one
-class StalkCounter {
-public:
-    void Add(const float at[3], const float way[2]) {
-        const float x = at[0] + way[0] * kStalkRadius, y = at[1] + way[1] * kStalkRadius;
-        if (!std::isfinite(x) || !std::isfinite(y)) return;
-        for (int i = 0; i < count_; ++i) {
-            if (std::hypot(x - x_[i], y - y_[i]) <= kStalkApart) return;
-        }
-        if (count_ < kMost) {
-            x_[count_] = x;
-            y_[count_] = y;
-            ++count_;
-        }
-    }
-    int Count() const { return count_; }
-
-private:
-    static constexpr int kMost = 16;
-    float x_[kMost] = {}, y_[kMost] = {};
-    int count_ = 0;
-};
 inline constexpr float kAlongStalk = 0.94f;      // within 20 deg of the stalk's own way: not across
 inline constexpr uint64_t kSwingBackMs = 300;    // a cut back the other way: a new one
 inline constexpr uint64_t kSwingWaitMs = 250;    // no clean contact of a swing this long: a miss
@@ -659,6 +639,7 @@ struct BladeMeet {
     float at[3] = {};
     float move[3] = {};    // the blade's way there
     float blade[3] = {};   // hilt to tip
+    uintptr_t prop = 0;    // the stalk
 };
 
 // The stalks stand upright: a cut goes across them, and so does the blade.
@@ -963,6 +944,7 @@ struct Config {
     int bambooCuts = kBambooCuts;      // `bamboo_cuts <n>`
     bool strikes = false;        // `bamboo strikes` (dev): each cut answers a strike, as before
     bool complete = true;        // `bamboo nocomplete` clears it
+    bamboocut::Fall fall;        // `bamboo nofall`, and the fall's numbers (BambooCut.h)
     bool table = true;           // `notable` clears it
     bool activities = true;      // `noactivities` clears it
     bool collect = true;         // `nocollect` clears it: Collect and loot on the trigger only
@@ -974,7 +956,7 @@ struct Config {
         if (on != o.on || probe != o.probe || bamboo != o.bamboo || game != o.game || one != o.one || step != o.step || directionOnly != o.directionOnly ||
             repeat != o.repeat || pad != o.pad || cut != o.cut || bambooSpeed != o.bambooSpeed ||
             bambooCuts != o.bambooCuts || strikes != o.strikes || complete != o.complete ||
-            table != o.table || activities != o.activities || collect != o.collect ||
+            fall != o.fall || table != o.table || activities != o.activities || collect != o.collect ||
             ids != o.ids) {
             return false;
         }
@@ -1020,6 +1002,7 @@ inline Config Parse(bool exists, const std::string& text) {
                 else if (v == "repeat") c.repeat = true;
                 else if (v == "strikes") c.strikes = true;
                 else if (v == "nocomplete") c.complete = false;
+                else if (v == "nofall") c.fall.on = false;
                 else if (v == "expected") c.directionOnly = false;
                 else {
                     in.clear();
@@ -1039,6 +1022,19 @@ inline Config Parse(bool exists, const std::string& text) {
                 const float f = std::strtof(v.c_str(), &end);
                 if (end != v.c_str() && *end == '\0') {
                     if (std::isfinite(f) && f >= 0.8f && f <= 6.0f) c.cut = f;
+                } else {
+                    in.clear();
+                    in.seekg(at);
+                }
+            }
+        } else if (const bamboocut::FallWord* fall = bamboocut::FindFallWord(w)) {
+            const std::streampos at = in.tellg();
+            std::string v;
+            char* end = nullptr;
+            if (in >> v) {
+                const float f = std::strtof(v.c_str(), &end);
+                if (end != v.c_str() && *end == '\0') {
+                    bamboocut::SetFallWord(&c.fall, *fall, f);
                 } else {
                     in.clear();
                     in.seekg(at);

@@ -3148,6 +3148,7 @@ bool MeetProp(uintptr_t jin, uintptr_t prop, int type, const groundray::BladeHit
         met.whole = stroke.stroke != swing::Stroke::None;
         met.thrust = stroke.stroke == swing::Stroke::Thrust;
         met.speed = g_swing.speed(point);
+        met.prop = prop;
         for (int k = 0; k < 3; ++k) {
             met.at[k] = ray.at[k];
             met.move[k] = to[k] - from[k];

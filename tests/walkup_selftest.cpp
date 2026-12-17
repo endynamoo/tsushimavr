@@ -704,15 +704,6 @@ void TestOneCut() {
           StalksThrough(7.9f, kOneStalk, kStalkStep) == 0 && StalksThrough(8.0f, kOneStalk, kStalkStep) == 1 &&
               StalksThrough(15.0f, kOneStalk, kStalkStep) == 2 && StalksThrough(33.0f, kOneStalk, kStalkStep) == 5 &&
               StalksThrough(NAN, kOneStalk, kStalkStep) == 0);
-    StalkCounter n;
-    const float east[2] = {1.0f, 0.0f}, west[2] = {-1.0f, 0.0f};
-    for (int k = 0; k < 3; ++k) {  // three stalks 10 cm thick, 25 cm apart, each seen from both sides
-        const float y = 25.0f * static_cast<float>(k);
-        const float a[3] = {-5.0f, y, 100.0f}, b[3] = {5.0f, y + 2.0f, 130.0f};
-        n.Add(a, east);
-        n.Add(b, west);
-    }
-    Check("one cut: the stalks counted once each", n.Count() == 3);
     StandRun r;
     StandIn in;
     in.offered = in.cut = true;
@@ -721,7 +712,100 @@ void TestOneCut() {
     Check("one cut: the first clean cut begins it and completes it", o.began && o.counted && o.done);
 }
 
+// The stalks cut on the blade's plane (BambooCut.h).
+void TestFall() {
+    using namespace tsv::bamboocut;
+    const Config d = Parse(true, "");
+    Check("fall: on by default", d.fall.on && d.fall == Fall{});
+    const Config w = Parse(true, "bamboo nofall bamboo_push 0.2\nbamboo_gone=5 bamboo_tilt 0 bamboo_follow 3 bamboo_spin x bamboo repeat");
+    Check("fall: its words", !w.fall.on && w.fall.push == 0.2f && w.fall.gone == 5.0f && w.fall.tilt == 0.0f && w != d);
+    Check("fall: out of range or no number: as before, and the next word read",
+          w.fall.follow == 1.0f && w.fall.spin == Fall{}.spin && w.repeat);
+    Check("fall: the seven stalks' slopes, and another's", SlopeOf(0x89D47E1669413BA0ull) == 1.118f && SlopeOf(1) == kSlopeUsual);
+
+    // A leaning stalk, its foot 40 cm under the game's cut, met from the side by a slanting blade.
+    Frame f;
+    const float lean[3] = {0.1f, -0.05f, 1.0f};
+    for (int k = 0; k < 3; ++k) f.z[k] = lean[k];
+    Unit(f.z);
+    const float east[3] = {1.0f, 0.0f, 0.0f};
+    Cross(f.z, east, f.y);
+    Unit(f.y);
+    Cross(f.y, f.z, f.x);
+    f.at[0] = 1000.0f;
+    f.at[1] = -2000.0f;
+    f.at[2] = 190.0f;
+    Shape s;
+    s.low = -40.0f;
+    s.high = 56.0f;
+    s.slope = 0.683f;
+    Blade b;
+    b.at[0] = 1004.0f;
+    b.at[1] = -2003.0f;
+    b.at[2] = 205.0f;
+    b.move[0] = 20.0f;
+    b.move[1] = 5.0f;
+    b.move[2] = -6.0f;
+    b.edge[1] = 70.0f;
+    b.edge[2] = 15.0f;
+    b.speed = 2500.0f;
+    Cut c = Plan(f, s, b, Fall{}, 0);
+    float n[3], rows[16];
+    Cross(b.edge, b.move, n);
+    Unit(n);
+    StumpRows(c, rows);
+    float off = 0.0f, sunk = 0.0f;
+    for (int i = 0; i < 12; ++i) {
+        const float a = 0.5236f * static_cast<float>(i), x = 5.0f * std::cos(a), y = 5.0f * std::sin(a);
+        const float face[3] = {x, y, -s.slope * y}, foot[3] = {x, y, s.low};
+        float to[3], down = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            to[k] = face[0] * rows[k] + face[1] * rows[4 + k] + face[2] * rows[8 + k] + rows[12 + k] - b.at[k];
+            down += (foot[0] * rows[k] + foot[1] * rows[4 + k] + foot[2] * rows[8 + k] + rows[12 + k] - f.at[k]) * f.z[k];
+        }
+        off = std::fmax(off, std::fabs(Dot(n, to)));
+        sunk = std::fmax(sunk, down - s.low);
+    }
+    Check("fall: the stump's face lies on the blade's plane", c.ok && off < 0.05f);
+    Check("fall: its foot is never half a cm above the peg", sunk < 0.5f);
+    Check("fall: the cut is on the stalk's axis, at the blade's height", std::fabs(c.height - c.wanted) < 0.01f && c.height > 45.0f && c.height < 65.0f);
+    Check("fall: the top is what is left", std::fabs(c.top * s.high - (s.high - s.low - c.height)) < 0.01f);
+    Check("fall: its frame is a frame", std::fabs(Dot(c.frame.x, c.frame.y)) < 1e-4f && std::fabs(Dot(c.frame.y, c.frame.z)) < 1e-4f);
+    const float level = std::hypot(c.velocity[0], c.velocity[1]);
+    Check("fall: the top goes with the swing, as hard as it was", std::fabs(level - 200.0f) < 0.1f && c.velocity[0] > 190.0f && c.velocity[2] == 60.0f);
+    float tip[3];
+    Cross(c.spin, f.z, tip);
+    Check("fall: and tips over that way", tip[0] > 2.0f);
+
+    Fall own;
+    own.follow = own.tilt = 0.0f;
+    c = Plan(f, s, b, own, 1);
+    Check("fall: follow 0, tilt 0: the game's own cut, turned", c.ok && c.stump == 1.0f && c.top == 1.0f && c.shear == 0.0f && c.slope == s.slope);
+    b.at[2] = 400.0f;  // over the stalk's top
+    c = Plan(f, s, b, Fall{}, 0);
+    Check("fall: kept on the stalk", c.ok && std::fabs(c.height - (96.0f - kTopLeast)) < 0.01f && c.wanted > 200.0f);
+    b.at[2] = 0.0f;
+    c = Plan(f, s, b, Fall{}, 0);
+    Check("fall: and above its foot", c.ok && std::fabs(c.height - kStumpLeast) < 0.01f);
+    b.speed = 9000.0f;
+    c = Plan(f, s, b, Fall{}, 0);
+    Check("fall: the push has a most", std::fabs(std::hypot(c.velocity[0], c.velocity[1]) - 220.0f) < 0.1f);
+    for (int k = 0; k < 3; ++k) b.edge[k] = b.move[k];
+    Check("fall: no plane: the game's own cut", !Plan(f, s, b, Fall{}, 0).ok && Plan(f, s, b, Fall{}, 0).why[0]);
+    Check("fall: no stalk's shape", !Plan(f, Shape{}, b, Fall{}, 0).ok);
+
+    FrameRows(f, rows);
+    Frame back;
+    Check("fall: the game's matrix read", FrameOf(rows, &back) && std::fabs(back.at[1] - f.at[1]) < 1e-3f);
+    for (int k = 8; k < 11; ++k) rows[k] *= 2.0f;
+    Check("fall: a scaled one is not", !FrameOf(rows, &back));
+    char text[600];
+    DescribeFall(Fall{}, text, sizeof(text));
+    Check("fall: described whole", std::strstr(text, "(bamboo_gone)") != nullptr);
+}
+
 int main() {
+    TestFall();
     TestOneCut();
     TestBtnks();
     TestNatives();
