@@ -1319,7 +1319,7 @@ const std::vector<std::string> kControlBefore = {
     "realhit::SetAnimals(switches::SwitchOn(dir, L\"animal_hits.txt\"))", "animal_hits.txt", "hit_tag.txt",
     "realhit::SetExtraTag(tag)", "guard_react.txt", "realhit::SetGuardReact(react != 0)", "hit_kind.txt",
     "realhit::SetHitKind(kind)", "enemy_dodge.txt",
-    "enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0)", "enemy_defend.txt",
+    "enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0, brutepress::ParseShares(text))", "enemy_defend.txt",
     "enemydefend::Set(enemydefend::Parse(text, static_cast<bool>(file)))",
     "enemydefend::Parse(text, static_cast<bool>(file))", "enemy_block_anim.txt", "kage_kill_anim.txt",
     "enemyreaction::SetSwitches(enemyreaction::ParseBlock(blockText, static_cast<bool>(block)), enemyreaction::ParseKill(killText, static_cast<bool>(kill)))",
