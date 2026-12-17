@@ -216,3 +216,32 @@ body"): the view went inside the enemy. Two answers, in `src/game/BodyView.h` (t
 - Words: `bodies both|push|hide|off`, `body_margin <cm>`, `body_hide <cm>`, `body_push_most <cm>`,
   `body_pair_push <cm>`.
   Log lines start with `view:`.
+
+## 8. The bow on the back, with the head (2026-12-17, head_view.txt `bow`)
+
+The owner (bout 368): "Hide the bow until we grab it like on the head hiding so that when we ride
+the horse or move erractically the bow does not clip the camera." That bout's `bow: placed` lines:
+the view came within 2 cm of the stowed bow on foot and once inside it (-1 cm) in the saddle.
+Rules in `src/game/BowView.h` (`tests/bow_view_selftest.cpp`), the game's side in
+`BowViewGame.cpp`, the draws in `HeadwearGame.cpp`. Not run in the game yet.
+
+- **What is hidden.** The stowed bow's own model, `[bow +0x2E8]`, checked to be its own (its
+  `+0x68` is the bow), only in draws of the main camera. Its shadow, place, collision and grab spot
+  are not touched; nor is any other bow.
+- **When.** On the game's back joint (5) for 150 ms, no hand on it, and the head left out of the
+  view (`headwear::HeadLeftOut`: the same switch, radius and "through your eyes" as the head's
+  draws). The grip, the game's hand joint, a drop, a throw, the kill camera, the samurai creator or
+  a flat view show it from that pose on. Decided once a pose; native stereo's second render keeps
+  the first's answer.
+- **Four draw lists, not two** [static]. The renderer's byte `+0x1F` (its shader takes instances)
+  sends list A to a twin (`+0x646560`: `+0x647050` or `+0x646570`) and list B to another
+  (`+0xAAE7B0`: `+0xAAFA30` or `+0xAAE7C0`). The twins have the same empty-mesh je for each record
+  (`+0x646945`, `+0xAAEDF8`; signatures `InstancedDrawEmptyA`, `InstancedDrawEmptyB`). The palette
+  binder has two callers, A and B, so skinned parts are drawn there, and a rigid part (its skin,
+  `+0x16`, negative) may go through a twin. The twins are hooked only for a bow with rigid parts, or
+  when a hidden bow had no draw left out in a second.
+- **The game's "Hide bow and quiver" option** (`+0x1CF5301`) is not used: it takes the quiver too,
+  and it is the player's own saved setting.
+- **Word:** `bow on|off` (default on).
+- **Log:** lines start with `bow view:`; each hide and show with its reason, and every 10 s while
+  hidden the draws left out, its shadow's draws, and those at the twins.

@@ -28,6 +28,7 @@
 #include "game/JinDown.h"
 #include "game/AnchorBubble.h"
 #include "game/BodyViewGame.h"
+#include "game/BowViewGame.h"
 #include "game/ArrowDeflect.h"
 #include "game/BlockHit.h"
 #include "game/CollisionLayer.h"  // collision layer (C1-C4): one collider per weapon
@@ -14303,6 +14304,7 @@ void PinScabbard(uintptr_t joints) {
 }
 
 bool BowOnHand();          // the bow is out, on joint 639 (the game's)
+void HideStowedBow();      // the bow on the back out of the view with the head (BowView.h)
 bool BowOut(bool onHand);  // vr_bow.txt: the bow is out, on joint 639
 
 // Shows the sword in the scabbard while it is drawn or put away by hand, after HoldProps.
@@ -15880,6 +15882,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         // player has a share of his arms while the scene leaves them calm.
         headwear::NoteFirstPerson();  // his hidden parts stay out of the view
         NoteEyeToSkull(job, joints, true);
+        HideStowedBow();
         PoseCutsceneArms(job, joints, count);
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
         if (g_headJointsReady.load(std::memory_order_acquire) && CollapseHeadNow() &&
@@ -15892,6 +15895,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         // Not through his eyes (or the samurai creator's preview looks at him from outside: his
         // head shown, his body the game's own pose).
         RaiseKatana({}, false);  // a hilt the thumb held up goes back on its own joint
+        HideStowedBow();         // shown again with his head
         return;
     }
     if (g_moveViewHead.load(std::memory_order_relaxed)) {
@@ -15902,6 +15906,7 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         headwear::NoteFirstPerson();  // head_view.txt, hide_hair.txt and the rest: through his eyes
     }
     NoteEyeToSkull(job, joints, false);
+    HideStowedBow();  // after the two above: it goes with his head
     if (ReuseLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted())) {
         return;  // already has every edit, including the hidden head
     }
@@ -24126,6 +24131,19 @@ uintptr_t FindBow(uint32_t* joint) { return FindThing(kBowType, joint); }
 bool BowOnHand() {
     uint32_t joint = 0;
     return FindBow(&joint) && joint == nativesword::kProps[1];
+}
+
+// The bow on the back is left out of the view with the head until a hand takes it (BowView.h):
+// decided here once a pose, from the same pose as the grab. Native stereo's second render keeps
+// the first's answer, so both eyes of an image agree.
+void HideStowedBow() {
+    if (syncstereo::InSecondRender()) return;
+    uint32_t joint = 0;
+    uint8_t attached = 0;
+    const uintptr_t bow = FindBow(&joint);
+    if (bow) ReadBytes(bow + kThingAttached, &attached, 1);
+    bowview::Update(bow, joint == kBack && attached != 0,
+                    joint == nativesword::kProps[1] || xr::BowGripHeld(), GetTickCount64());
 }
 
 bool BowOut(bool onHand) {

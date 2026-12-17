@@ -95,6 +95,7 @@ add_library(tsushimavr SHARED
     src/game/BladeCleaningGame.cpp
     src/game/HeadwearGame.cpp
     src/game/BodyViewGame.cpp
+    src/game/BowViewGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/DodgeWindowGame.cpp
@@ -2564,6 +2565,18 @@ add_executable(body_view_selftest tests/body_view_selftest.cpp)
 target_include_directories(body_view_selftest PRIVATE src)
 target_compile_options(body_view_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(body_view_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the bow on the back, out of the view with the head (head_view.txt bow; header
+# only: src/game/BowView.h). Run:
+#   build\bin\bow_view_selftest.exe
+add_executable(bow_view_selftest tests/bow_view_selftest.cpp)
+target_include_directories(bow_view_selftest PRIVATE src)
+target_compile_options(bow_view_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(bow_view_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
