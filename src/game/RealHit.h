@@ -242,6 +242,7 @@ struct TantoFeed {
     float handle[3] = {};
     float tip[3] = {};
     bool crouched = false;
+    bool airborne = false;  // off the ground and not on the horse (AirAssassin.h)
     tanto::Config config;
 };
 void SetTanto(const TantoFeed& feed);

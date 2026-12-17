@@ -477,3 +477,57 @@ hit, no animation`: the lethal tanto asked the game's assassination only with th
 To check in the headset: a front throat stab, a nape stab, a heart stab and a Kage-Kubi stab each
 log `stab anim: ... -> the game's ASSASSINATION` then `the game PLAYS its move` or `REFUSED`; which
 clip plays from the front; the `stab anim: probe:` rows.
+
+## In the saddle, and from the air (2026-12-17, UNTESTED IN GAME)
+
+The owner, bout 369: "I should be able to jump off with my tanto and perform an air assassination.
+Right now I can't grab my tanto on the horse."
+
+**In the saddle** (`saddle on|off`, on). The log had the tanto TAKEN three times while riding (08:50:04,
+:09 and :10) and each time `let go while sliding out` 31 to 55 ms later, the grip still down: riding put
+it back in its sheath every image (`in.away`). Now riding puts back only one that lies on the ground
+(`RidingPutsBack`). The other refusals were the belt's: docs/GRAB-SYSTEM.md "The right hand at the waist".
+Let go in the saddle away from its sheath it goes back by itself; it never falls from the horse. It stays
+in the hand through the leap off (A).
+
+**The game's kill from above.** The abilities' keys are the game's name hash (`h = h * 101 + c`, 64 bits).
+For a name of up to 9 letters that can be undone, and one spelling fits. Of the hidden tanto's 37 rows:
+
+| Key | Name | |
+|---|---|---|
+| `0F2E52D49C0F3A98`, `0F2E52D4830016D5` | `dfg_light`, `dfg_heavy` | the stealth kills asked since bout 213 |
+| `0F2E4D09AEDED8E2`, `0F2E4D0995CFB51F` | `dfa_light`, `dfa_heavy` | asked from the air now |
+| `FB18AC3F2E06A654`, `FB18AC3F14F78291` | `dfa_super_light`, `dfa_super_heavy` | |
+| `D315A920799DE33A`, `D315A920608EBF77` | `dfg_super_light`, `dfg_super_heavy` | |
+| `001AAE9B0BD360BB` | `tackle_from_horse` | |
+| `FD44C65464CB7FBB` | `dfb_ladder` | |
+| `E141F803D7385CB8`, `93BD761A80F23DC3` | `shoji_kill`, `shoji_kill_fallback` | |
+| `01D188D5B365482E`, `A9493D8649692401` | `dfg_chain_finisher`, `kunai_chain_finisher` | |
+| `7C81438F87D68CB5` | `wounded_kill` | the end of suffering |
+| `D6C6A41AFA547286`, `0F7ADCC1BE7042B2` | `fear_finish`, `fear_turn` | |
+
+That `dfa` is "death from above" is a reading of the name (`dfg` played from the ground every time). No log
+has one asked, so whether the game says yes in a VR leap, and from what height, is for the headset.
+
+**The rule** (`src/game/AirAssassin.h`, `air_assassin_selftest`): with the tanto in the hand, off the horse
+and off the ground, falling, the enemy nearest the landing point within `air pull` cm is the target. The
+jump's forward speed bends toward them (`air accel`), one light buzz, no turn of the camera. From `air early`
+cm over them the game's kill is asked, up to three times; at the contact (`air reach` on the flat, `air
+above` over their feet, after a fall of `air drop` or more) once more, and if it says no the mod's killing
+hit lands. A stab that meets them in the air asks the same at once, with no trigger held. Bosses and
+duelists are left out. Once a flight. The game's kill runs as the lethal tanto's does (the tanto stays in
+the hand, the view follows, the lock break protects, the move has its own time limits), and no fall damage
+comes for 3 s after either kill.
+
+Limits: the pull works in the jump skill's flight (a jump, the leap off the horse), not in a plain fall off
+a roof, where only the contact and the stab count. An enemy in an attack of their own is not asked for (the
+pair would not hold them): the mod's hit.
+
+| Word in `tanto.txt` | Default | Meaning |
+|---|---|---|
+| `saddle on\|off` | on | taken and held in the saddle |
+| `air on\|off`, `air stab on\|off`, `air land on\|off` | on | all of it, the stab, the landing |
+| `air pull <cm>`, `air accel <cm/s2>` | 250, 900 | how far off the landing may be, how hard it is bent |
+| `air reach <cm>`, `air above <cm>` | 100, 200 | the contact |
+| `air early <cm>`, `air drop <cm>` | 350, 100 | asked from this far over them; the least fall |
+| `air keys <hex> ...` | the two `dfa` | the game's abilities asked, in order (up to 4) |
