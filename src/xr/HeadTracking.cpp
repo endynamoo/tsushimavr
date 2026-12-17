@@ -136,6 +136,7 @@
 #include "game/FocusGrip.h"
 #include "game/GameMenuGame.h"
 #include "game/PromptStopGame.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/KanashibariGame.h"
 #include "game/JutsuLoadoutGame.h"
@@ -5859,10 +5860,12 @@ void RefuseBuzz(uint64_t now) {
 }
 
 // A spell's effect, by its id: the jutsu rules (game/Jutsu.h: cost, cooldown, refusals) decide
-// and start it (JutsuGame.cpp); the guide is the VR menu's, opened here.
-// `empowered`: cast with both hands (the clap, the fist seal; Jutsu.h PowerOf).
-void CastSpell(const std::string& id, uint64_t now, bool empowered) {
-    if (!jutsu::Ask(id, empowered)) {
+// and start it (JutsuGame.cpp, through the art's registered code: JutsuArts.h), and play its cast
+// sound or the fizzle (JutsuSound.h); the guide is the VR menu's, opened here.
+// `empowered`: cast with both hands (the clap, the fist seal; Jutsu.h PowerOf). `hand`: the hand
+// that made the last sign (0 left, 1 right, 2 both), the sound's side.
+void CastSpell(const std::string& id, uint64_t now, bool empowered, int hand) {
+    if (!jutsu::Ask(id, empowered, hand)) {
         RefuseBuzz(now);
         return;
     }
@@ -6034,6 +6037,35 @@ void ReadHandSigns() {
                 "tipped %.0f deg out from the middle or into it, the one-hand seal's tips)",
                 static_cast<int>(config.spells.size()), 90.0f);
         }
+        // The one-hand seal's table (OneHandSeal.h kTable, code): the same rule.
+        std::string onePair;
+        const int oneClash = onehandseal::Collisions(&onePair);
+        if (oneClash > 0) {
+            Log("one-hand seal: %d chains, %d collide, the first: %s (the shorter casts first)", onehandseal::kChains,
+                oneClash, onePair.c_str());
+        } else {
+            Log("one-hand seal: %d chains, none collides (up to %d tips: the school's, then the art's)",
+                onehandseal::kChains, onehandseal::kMaxTips);
+        }
+        // The onryō's arts (docs/JUTSU-TREE.md 5.2): a table with the replaced Legends copies' ids
+        // still casts (each read as the art that took its place); the arts it gives no sign.
+        const jutsu::TableCheck check = jutsu::CheckTable(config);
+        if (!check.old.empty()) {
+            Log("hand signs: old ids read as the arts that replaced them: %s", check.old.c_str());
+        }
+        if (!check.unknown.empty()) {
+            Log("hand signs: effects no art has (their signs do nothing): %s", check.unknown.c_str());
+        }
+        if (check.missingCount > 0) {
+            Log("hand signs: %d art(s) have no sign in this table: %s (the shipped table has them all: "
+                "HandSigns.h kBetaTable)",
+                check.missingCount, check.missing.c_str());
+        }
+    }
+    if (config.settle > 0.0f) {
+        Log("hand signs: settle %.2f s: after a school's sign the hands rest at the clasp before the art's "
+            "sign (the tips are not held back)",
+            config.settle);
     }
     if (config.menuTap > 0.0f) {
         Log("hand signs: menutap %.1f: the clap let go within it with no sign opens the VR menu",
@@ -6216,7 +6248,10 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
             }
         }
         Log("hand signs: sign %d %s%s (%s moved; left %.0f deg, right %.0f deg)", out.accepted,
-            handsigns::SignText(out.sign, config.step).c_str(), out.replaced ? ", replacing the one passed" : "",
+            handsigns::SignText(out.sign, config.step).c_str(),
+            out.joined     ? ", replacing the one-hand sign the other hand joined (the same-way pair)"
+            : out.replaced ? ", replacing the one passed"
+                           : "",
             hand == 2 ? "both hands" : hand == 0 ? "the left hand" : "the right hand",
             out.hand[0].angle, out.hand[1].angle);
         if (out.pair) {
@@ -6242,6 +6277,23 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         Log("hand signs: %s passed over (the chain %d is the start of a longer spell; a hand on its way)",
             handsigns::SignText(out.passed, config.step).c_str(), out.chain);
     }
+    // The clasp between the school and the art (`settle`, docs/JUTSU-TREE.md 2.1).
+    if (out.settleWait) {
+        Log("hand signs: settle: the art waits for the clasp (%.1f s)", config.settle);
+    }
+    if (out.settled) {
+        Log("hand signs: settle: the clasp held %.2f s: the art's sign may come", config.settle);
+    }
+    // The same-way pair (kSameHoldS): said at most once a second.
+    if (out.sameWait) {
+        static uint64_t lastSame = 0;
+        if (now - lastSame >= 1000) {
+            lastSame = now;
+            Log("hand signs: both hands tip the same way toward a pair (%.0f+ deg each, left %+.0f, right %+.0f): "
+                "a one-hand sign waits up to %.2f s",
+                handsigns::kSameEachDeg, out.hand[0].whole, out.hand[1].whole, handsigns::kSameHoldS);
+        }
+    }
     // Out and in (dev, `probe`): each hand's measure and match while a tip is wanted, 10 times a
     // second.
     if (config.probe && out.tipWant != 0) {
@@ -6265,8 +6317,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
         Log("hand signs: CAST %s (%s)%s%s", spell.id.c_str(), signs.c_str(),
             spell.effect != spell.id ? " as " : "",
             spell.effect != spell.id ? spell.effect.c_str() : "");
-        jutsusound::Cast(2);
-        CastSpell(spell.effect, now, true);  // the clap: both hands, empowered
+        CastSpell(spell.effect, now, true, 2);  // the clap: both hands, empowered; the art's sound
     }
     {
         // The let-go grace (kLetGoGraceS): said once each time it starts.
@@ -6447,8 +6498,7 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
         if (out.fist) PulseHand(0, 0.9f, 120000000, haptics::Category::Interaction);
         Log("%s: CAST %s%s", out.fist ? "fist seal" : "one-hand seal", out.cast,
             out.empowered ? " (EMPOWERED: two hands)" : "");
-        jutsusound::Cast(out.fist || out.empowered ? 2 : out.side);
-        CastSpell(out.cast, now, out.empowered);
+        CastSpell(out.cast, now, out.empowered, out.fist || out.empowered ? 2 : out.side);
     }
     if (out.cancelled != onehandseal::Cancel::None) {
         Log("one-hand seal: ends: %s%s%s", onehandseal::CancelName(out.cancelled),

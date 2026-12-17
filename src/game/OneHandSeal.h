@@ -33,15 +33,26 @@
 // within kTolerance of 90 with the other part under kPurity; back under kNeutral on both is
 // upright, and a tip counts again only after upright.
 //
-// The mapping (one hand cannot make the clap's two-hand signs, so they are a tip OUT first, then a
-// second tip; out alone casts nothing, so no single tip is a prefix of a longer chain):
+// The mapping (2026-12-16, the onryō's arts, docs/JUTSU-TREE.md 2.1): the school's tips, then the
+// art's, which mean the same in every school (forward strikes or sends out, in raises, out draws
+// in or leaves behind, back veils). Up to kMaxTips; no chain is another's or the start of
+// another's (Collisions), and in, back, out, "out, back" and "out, in" cast nothing alone:
 //   forward             ghost_host   (the clap's R+90)
-//   back                kemuri       (R-90)
-//   in                  chi_homura   (L+90)
 //   out, forward        genjutsu     (both forward, L+90R+90)
-//   out, back           hachiman     (both back, then both forward)
-//   out, in             spirit_dog   (L-90R+90)
 //   out, out            guide        (the VR menu, L-90)
+//   in, forward         onibi        (Elements: L+90, then R+90)
+//   in, in              ikazuchi     (Elements: L+90, then L+90)
+//   back, forward       tsukumo      (Spirit: R-90, then R+90)
+//   back, out           hitodama     (Spirit: R-90, then L-90)
+//   back, in            gofu         (Spirit: R-90, then L+90)
+//   out, back, forward  urami        (Combat: both back, then both forward)
+//   out, in, back       sumigakure   (Stealth: L-90R+90, then R-90)
+//   out, in, forward    kagefumi     (Stealth, then R+90)
+//   out, in, in         reigan       (Stealth, then L+90)
+//   out, in, out        nukegara     (Stealth, then L-90)
+// Shijima and the secret are two hands only. Jutsu.h's kSpellTable gives each art the same tips
+// (tests/jutsu_selftest.cpp). A tip counts again only after the hand was back upright (under
+// kNeutral): the clasp between the school and the art, as the clap's `settle`.
 // The effects are the jutsu rules' (Jutsu.h): cost, refusals and toggles as for the clap.
 //
 // Cancels: the grip let go, the hand gone from the chest (more than kLeave from where the seal
@@ -79,7 +90,7 @@ inline constexpr float kNeutral = 35.0f;     // upright again
 inline constexpr float kChestSide = 0.10f;   // m across from the body's middle (the centre line)
 inline constexpr float kLeave = 0.25f;       // m from where the seal began
 inline constexpr float kLeaveS = 0.30f;
-inline constexpr int kMaxTips = 2;
+inline constexpr int kMaxTips = 3;   // the school (one or two tips) and the art (2026-12-16)
 inline constexpr float kFistApart = 0.16f;   // m between the fists' controllers at most
 inline constexpr float kAim = 0.5f;          // each pointing at the other (cos 60 deg)
 
@@ -102,14 +113,51 @@ struct Entry {
 };
 
 inline constexpr Entry kTable[] = {
-    {"ghost_host", {Tip::Forward, Tip::None}, 1},
-    {"kemuri", {Tip::Back, Tip::None}, 1},
-    {"chi_homura", {Tip::In, Tip::None}, 1},
-    {"genjutsu", {Tip::Out, Tip::Forward}, 2},
-    {"hachiman", {Tip::Out, Tip::Back}, 2},
-    {"spirit_dog", {Tip::Out, Tip::In}, 2},
-    {"guide", {Tip::Out, Tip::Out}, 2},
+    {"ghost_host", {Tip::Forward, Tip::None, Tip::None}, 1},
+    {"genjutsu", {Tip::Out, Tip::Forward, Tip::None}, 2},
+    {"guide", {Tip::Out, Tip::Out, Tip::None}, 2},
+    {"onibi", {Tip::In, Tip::Forward, Tip::None}, 2},
+    {"ikazuchi", {Tip::In, Tip::In, Tip::None}, 2},
+    {"tsukumo", {Tip::Back, Tip::Forward, Tip::None}, 2},
+    {"hitodama", {Tip::Back, Tip::Out, Tip::None}, 2},
+    {"gofu", {Tip::Back, Tip::In, Tip::None}, 2},
+    {"urami", {Tip::Out, Tip::Back, Tip::Forward}, 3},
+    {"sumigakure", {Tip::Out, Tip::In, Tip::Back}, 3},
+    {"kagefumi", {Tip::Out, Tip::In, Tip::Forward}, 3},
+    {"reigan", {Tip::Out, Tip::In, Tip::In}, 3},
+    {"nukegara", {Tip::Out, Tip::In, Tip::Out}, 3},
 };
+inline constexpr int kChains = static_cast<int>(sizeof(kTable) / sizeof(kTable[0]));
+
+// Chains that would get in each other's way: one the same as, or the start of, another (the
+// shorter would cast first). `first` gets the first pair ("a / b"). 0: every chain stands alone.
+inline int Collisions(std::string* first = nullptr) {
+    int n = 0;
+    for (int a = 0; a < kChains; ++a) {
+        for (int b = 0; b < kChains; ++b) {
+            if (a == b) continue;
+            const Entry& x = kTable[a];
+            const Entry& y = kTable[b];
+            if (x.count > y.count || (x.count == y.count && a > b)) continue;
+            bool same = x.count > 0;
+            for (int i = 0; i < x.count && same; ++i) same = x.tips[i] == y.tips[i];
+            if (!same) continue;
+            if (n++ == 0 && first) *first = std::string(x.effect) + " / " + y.effect;
+        }
+    }
+    return n;
+}
+
+// The tips of `effect` as words ("out in back"), "" none.
+inline std::string TipsOf(const std::string& effect) {
+    for (const Entry& e : kTable) {
+        if (effect != e.effect) continue;
+        std::string out;
+        for (int i = 0; i < e.count; ++i) out += (i ? " " : "") + std::string(TipName(e.tips[i]));
+        return out;
+    }
+    return "";
+}
 
 // The effect the chain casts, or nullptr; `longer` whether a longer chain starts with it.
 inline const char* EffectOf(const std::vector<Tip>& chain, bool* longer = nullptr) {
@@ -281,7 +329,7 @@ struct Output {
     int side = -1;              // the sealing hand (0 left, 1 right), -1 none
     Tip accepted = Tip::None;   // a tip accepted now
     const char* cast = nullptr; // the effect cast now
-    bool fizzled = false;       // out with no second tip in time, or no spell
+    bool fizzled = false;       // no next tip in time, or no spell
     Cancel cancelled = Cancel::None;
     const char* busyWhy = "";
     bool seal = false;

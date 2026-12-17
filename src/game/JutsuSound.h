@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "game/JutsuSynth.h"
+
 // The jutsu's synthesized sounds (game/JutsuSynth.h makes them), played through XAudio2 inside the
 // game's process, so the game-only recording (process loopback) has them. hand_signs.txt:
 //   jutsu_sounds on|off   the sounds (on when not named)
@@ -17,8 +19,12 @@ void Configure(bool on, float volume);
 // A sign of the chain made: `sign` its place in the chain (1, 2, 3 ...), `hand` 0 the left, 1 the
 // right, 2 both.
 void Sign(int sign, int hand);
-// A jutsu cast (`hand` as Sign's).
+// A jutsu cast (`hand` as Sign's): the generic release (Sound::Cast).
 void Cast(int hand);
+// Any of the sounds (an art's cast sound, JutsuArts.h SoundFor; or an art's own), panned toward
+// `hand` (as Sign's). `what`: a few words to log the play with (nullptr: not logged; the 10 s
+// summary counts it).
+void Play(jutsusynth::Sound sound, int hand, const char* what = nullptr);
 // A chain broken or wrong.
 void Fizzle();
 // The seal's clap: the palms meet as the seal stance forms.
