@@ -108,12 +108,16 @@ struct Followed {
 Followed g_followed[kMostFollowed];
 
 // Taken by Jin (SetTaken, any thread).
-// Two at most: one in a hand and one in the back slot (back_slot.txt, BackSlot.h).
+// One in each hand and one in each slot (back_slot.txt, BackSlot.h: the back, the left forearm),
+// and those of them still to fall (ForeignWeaponGame.cpp g_dropping).
 std::mutex g_takenLock;
-uintptr_t g_taken[2] = {};  // g_takenLock
+uintptr_t g_taken[8] = {};  // g_takenLock
 bool IsTaken(uintptr_t w) {
     std::lock_guard guard(g_takenLock);
-    return w != 0 && (w == g_taken[0] || w == g_taken[1]);
+    for (const uintptr_t t : g_taken) {
+        if (w != 0 && t == w) return true;
+    }
+    return false;
 }
 
 struct Watched {
@@ -729,8 +733,14 @@ void SetTaken(uintptr_t weapon, bool taken) {
     {
         std::lock_guard guard(g_takenLock);
         if (taken) {
-            if (weapon != g_taken[0] && weapon != g_taken[1]) {
-                (g_taken[0] == 0 ? g_taken[0] : g_taken[1]) = weapon;  // a third replaces the second
+            uintptr_t* room = nullptr;
+            bool there = false;
+            for (uintptr_t& t : g_taken) {
+                there = there || t == weapon;
+                room = !room && t == 0 ? &t : room;
+            }
+            if (!there) {
+                *(room ? room : &g_taken[7]) = weapon;  // never full: two hands, two slots, four falling
             }
         } else {
             for (uintptr_t& t : g_taken) {

@@ -1191,25 +1191,37 @@ std::string MenuName(const Item& item) { return DisplayName(item); }  // equip-l
 
 // equip-loot: the game weapon types on you now (in a hand, or slung): a kept weapon goes on the
 // back only with one of its type (Gear.h TakenRefusal). Outside g_mutex (ForeignWeapon's lock).
-int PresentTypes(int32_t out[3]) {
+constexpr int kMostPresent = 4;  // each hand's and each slot's
+int PresentTypes(int32_t out[kMostPresent]) {
     int n = 0;
-    foreignweapon::Now now;
-    if (foreignweapon::NowTaken(&now) && now.foreign.type > 0 &&
-        (now.phase == foreignweapon::Phase::Held || now.phase == foreignweapon::Phase::Coming)) {
-        out[n++] = now.foreign.type;
+    for (int side = 0; side < 2; ++side) {
+        foreignweapon::Now now;
+        if (foreignweapon::NowTaken(side, &now) && now.foreign.type > 0 &&
+            (now.phase == foreignweapon::Phase::Held || now.phase == foreignweapon::Phase::Coming)) {
+            out[n++] = now.foreign.type;
+        }
     }
-    foreignweapon::SlungNow slung;
-    if (foreignweapon::Slung(&slung) && slung.weapon && slung.foreign.type > 0) out[n++] = slung.foreign.type;
+    for (const backslot::Slot slot : {backslot::Slot::Back, backslot::Slot::Forearm}) {
+        foreignweapon::SlungNow slung;
+        if (foreignweapon::Slung(slot, &slung) && slung.weapon && slung.foreign.type > 0) {
+            out[n++] = slung.foreign.type;
+        }
+    }
     return n;
 }
-int32_t g_present[3] = {};  // g_mutex: as of this image
+int32_t g_present[kMostPresent] = {};  // g_mutex: as of this image
 int g_presentCount = 0;
 std::string g_onBack;       // g_mutex: the back slot's weapon by name ("" none)
 
 std::string OnBackNow() {  // outside g_mutex
-    foreignweapon::SlungNow slung;
-    if (!foreignweapon::Slung(&slung) || !slung.weapon) return {};
-    return std::string(foreignweapon::NameOf(slung.foreign.type)) + (slung.forearm ? " on your forearm" : " slung");
+    std::string s;
+    for (const backslot::Slot slot : {backslot::Slot::Back, backslot::Slot::Forearm}) {
+        foreignweapon::SlungNow slung;
+        if (!foreignweapon::Slung(slot, &slung) || !slung.weapon) continue;
+        s += (s.empty() ? "" : ", ") + std::string(foreignweapon::NameOf(slung.foreign.type)) +
+             (slot == backslot::Slot::Forearm ? " on your forearm" : " slung");
+    }
+    return s;
 }
 
 // A pouch no longer worn: Jin's count back under the game's own most (the pouch's clip is gone).
@@ -1424,15 +1436,17 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
 // blade a hand took is carried, a carried one whose blade was let go is released, one whose blade
 // is gone shows the marker where it was.
 void FollowBlades(const Frame& f, uint64_t now, std::vector<CountSet>* sets) {
-    foreignweapon::Now taken;
-    const bool anyTaken = foreignweapon::NowTaken(&taken);
-    const bool inHand = anyTaken && (taken.phase == foreignweapon::Phase::Asked ||
-                                     taken.phase == foreignweapon::Phase::Coming ||
-                                     taken.phase == foreignweapon::Phase::Held);
+    uintptr_t inHand[2] = {};  // the game's blade each hand has
+    for (int side = 0; side < 2; ++side) {
+        foreignweapon::Now taken;
+        if (foreignweapon::NowTaken(side, &taken) && taken.phase != foreignweapon::Phase::Letting) {
+            inHand[side] = taken.weapon;
+        }
+    }
     for (int side = 0; side < 2; ++side) {
         Carried& c = g_carried[side];
         if (!c.on) continue;
-        if (inHand && taken.weapon == c.blade && taken.side == side) {
+        if (c.blade && inHand[side] == c.blade) {
             if (f.valid[side]) {
                 std::memcpy(c.hand, f.grips[side], sizeof(c.hand));
                 c.handKnown = true;
@@ -1487,7 +1501,7 @@ void FollowBlades(const Frame& f, uint64_t now, std::vector<CountSet>* sets) {
         }
         if (b->loose) g.boundAt = now;
         std::memcpy(g.at, b->at, sizeof(g.at));
-        const int side = inHand && taken.weapon == g.blade ? taken.side : -1;
+        const int side = inHand[0] == g.blade ? 0 : inHand[1] == g.blade ? 1 : -1;
         if (ride == Ride::InHand && side >= 0 && side <= 1 && !g_carried[side].on) {
             Carried& c = g_carried[side];
             c.on = true;
@@ -1686,7 +1700,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
         g_gameMost[1].store(ReadValue(f.jin + kHeroMost + 4 * kCraftSmoke, &smoke) && smoke >= 0 && smoke < 1000 ? smoke : -1);
     }
     std::vector<BladeSeen> blades = ReadBlades();
-    int32_t present[3] = {};
+    int32_t present[kMostPresent] = {};
     const int presentCount = f.dead ? 0 : PresentTypes(present);  // equip-loot
     std::string onBack = OnBackNow();
     {

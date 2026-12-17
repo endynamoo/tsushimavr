@@ -735,12 +735,17 @@ struct Snapshot {
     // An enemy's weapon in a hand (0 left, 1 right): its game type, 0 none.
     int32_t foreign[2] = {};
     int foreignGrip[2] = {};
-    // back_slot.txt (BackSlot.h): the enemy weapon in the back slot, its game type (0 none), its
-    // kind (BackSlot.h EquipKind) and where it hangs (kBack, or kWristLeft for a shield).
-    int32_t slung = 0;
-    const char* slungKind = "enemy_sword";
-    uint32_t slungMount = kBack;
-    int slungGrip = 0;
+    // back_slot.txt (BackSlot.h): the enemy weapons in the two slots (the back, the left forearm),
+    // each its game type (0 none), its kind (BackSlot.h EquipKind) and where it hangs (kBack, or
+    // kWristLeft for a shield). Each is its own item of the record, so one with both is read by
+    // any build, and an old one (one of them at most) as it was.
+    struct Slung {
+        int32_t type = 0;
+        const char* kind = "enemy_sword";
+        uint32_t mount = kBack;
+        int grip = 0;
+    };
+    Slung slung[2];
     bool jinKnown = false;
     float jin[3] = {};
     bool noKatanaMode = false;
@@ -817,15 +822,16 @@ inline Record Build(const Snapshot& s, const std::vector<Instance>& pending, uin
         i.grip = s.foreignGrip[side];
         r.items.push_back(i);
     }
-    if (s.slung) {
+    for (const Snapshot::Slung& w : s.slung) {
+        if (!w.type) continue;
         Instance i;
         i.id = r.next++;
-        i.kind = s.slungKind && FindKind(s.slungKind) ? s.slungKind : "enemy_sword";
+        i.kind = w.kind && FindKind(w.kind) ? w.kind : "enemy_sword";
         i.source = "enemy";
-        i.tag = s.slung;
+        i.tag = w.type;
         i.place = Place::Mounted;
-        i.mount = s.slungMount ? s.slungMount : kBack;
-        i.grip = s.slungGrip;
+        i.mount = w.mount ? w.mount : kBack;
+        i.grip = w.grip;
         r.items.push_back(i);
     }
     for (int k = 0; k < 3; ++k) {

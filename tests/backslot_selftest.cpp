@@ -128,7 +128,21 @@ void TestLetGo() {
     Check("unsling: no press", !bs::MayUnsling(c, true, true, false, 10.0f));
     Check("unsling: far", !bs::MayUnsling(c, true, true, true, c.reach + 5.0f));
     Check("slot: one at a time, a full one swaps",
-          bs::SlingInto(false) == bs::Into::Put && bs::SlingInto(true) == bs::Into::Swap);
+          bs::SlingInto(false, false) == bs::Into::Put && bs::SlingInto(false, true) == bs::Into::Put);
+    Check("sling into a full slot, the hand open: the old one falls, never into the hand",
+          bs::SlingInto(true, false) == bs::Into::SwapFalls);
+    Check("sling into a full slot, the hand gripping: the old one into it",
+          bs::SlingInto(true, true) == bs::Into::SwapToHand);
+    // The two slots: a shield's and the rest's, and which one a press takes from.
+    Check("slots: a shield's is the forearm, the rest's the back",
+          bs::SlotOf(true) == bs::Slot::Forearm && bs::SlotOf(false) == bs::Slot::Back);
+    bs::Slot from = bs::Slot::Back;
+    Check("take: nothing in either", !bs::TakeFrom(0, false, false, &from) && !bs::TakeFrom(1, false, false, &from));
+    Check("take: both full: the right hand the back's", bs::TakeFrom(1, true, true, &from) && from == bs::Slot::Back);
+    Check("take: both full: the left hand the shield", bs::TakeFrom(0, true, true, &from) && from == bs::Slot::Forearm);
+    Check("take: one full: either hand that one",
+          bs::TakeFrom(0, true, false, &from) && from == bs::Slot::Back && bs::TakeFrom(1, false, true, &from) &&
+              from == bs::Slot::Forearm);
 }
 
 bool Rigid(const float m[16]) {
@@ -352,9 +366,9 @@ void TestNeighbours() {
 
 void TestRecord() {
     eq::Snapshot s;
-    s.slung = 15;
-    s.slungKind = bs::EquipKind(true, false, false);
-    s.slungMount = eq::kBack;
+    s.slung[0].type = 15;
+    s.slung[0].kind = bs::EquipKind(true, false, false);
+    s.slung[0].mount = eq::kBack;
     const eq::Record r = eq::Build(s, {}, 5);
     const eq::Instance* i = eq::FindItem(r, "enemy_spear");
     Check("record: the slung spear", i && i->place == eq::Place::Mounted && i->mount == eq::kBack && i->tag == 15 &&
@@ -372,12 +386,24 @@ void TestRecord() {
     Check("record: on a load the slung one is dropped and logged",
           p.slungLost.size() == 1 && p.carried.empty() && noted && !bs::CanRemake(15));
     eq::Snapshot shield;
-    shield.slung = 17;
-    shield.slungKind = bs::EquipKind(false, false, true);
-    shield.slungMount = eq::kWristLeft;
+    shield.slung[1].type = 17;
+    shield.slung[1].kind = bs::EquipKind(false, false, true);
+    shield.slung[1].mount = eq::kWristLeft;
     const eq::Record rs = eq::Build(shield, {}, 5);
     const eq::Instance* si = eq::FindItem(rs, "enemy_shield");
     Check("record: a forearm shield", si && si->mount == eq::kWristLeft);
+    // Both slots at once, each its own item (2026-12-17); a record with one (an old build's) reads
+    // as before (above: the same text).
+    eq::Snapshot both = shield;
+    both.slung[0] = s.slung[0];
+    const eq::Record rb = eq::Build(both, {}, 5);
+    eq::Record readBoth;
+    Check("record: both slots' written and read", eq::Read(eq::Write(rb), &readBoth, &why));
+    const eq::Instance* bi = eq::FindItem(readBoth, "enemy_spear");
+    const eq::Instance* fi = eq::FindItem(readBoth, "enemy_shield");
+    Check("record: both slots' there", bi && fi && bi->mount == eq::kBack && bi->tag == 15 &&
+                                           fi->mount == eq::kWristLeft && fi->tag == 17 && bi->id != fi->id);
+    Check("record: both lost on a load, each noted", eq::PlanApply(&readBoth, eq::Why::Record).slungLost.size() == 2);
     eq::Snapshot none;
     const eq::Record rn = eq::Build(none, {}, 5);
     Check("record: none slung, none written", !eq::FindItem(rn, "enemy_spear") && !eq::FindItem(rn, "enemy_shield"));
@@ -527,13 +553,10 @@ void TestArmour() {
 void TestGripHold() {
     tsv::foreignweapon::GripHold h;
     // A take by a press: the grip held, then let go.
-    Check("grip: held", !h.Update(1, true, true));
-    Check("grip: let go", h.Update(1, false, true));
-    // A swap into an open hand: it waits for the grip.
-    Check("grip: open, waiting", !h.Update(2, false, true, true));
-    Check("grip: still waiting", !h.Update(2, false, true, true));
-    Check("grip: closed on it", !h.Update(2, true, true, true));
-    Check("grip: then let go", h.Update(2, false, true, true));
+    Check("grip: held", !h.Update(1, true, true, 0));
+    Check("grip: let go", h.Update(1, false, true, 11) && !h.watchdog());
+    // 2026-12-17: whatever comes into an open hand is let go at once, never kept waiting.
+    Check("grip: a new one into an open hand: let go", h.Update(2, false, true, 22));
 }
 
 void TestHolder() {
