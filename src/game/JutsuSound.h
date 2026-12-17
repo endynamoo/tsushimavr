@@ -4,7 +4,7 @@
 
 #include "game/JutsuSynth.h"
 
-// The jutsu's synthesized sounds (game/JutsuSynth.h makes them), played through XAudio2 inside the
+// The jutsu's synthesized sounds (game/JutsuSynth.h makes them, the arts' own too), played through XAudio2 inside the
 // game's process, so the game-only recording (process loopback) has them. hand_signs.txt:
 //   jutsu_sounds on|off   the sounds (on when not named)
 //   jutsu_volume <0..1>   their volume (0.6); the game's own volume is not read [no field known]

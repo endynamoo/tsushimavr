@@ -142,6 +142,8 @@
 #include "game/SumigakureGame.h"
 #include "game/UramiGame.h"
 #include "game/JutsuLoadoutGame.h"
+#include "game/jutsu/GofuGame.h"
+#include "game/jutsu/HitodamaGame.h"
 #include "game/KiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
@@ -155,6 +157,9 @@
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
 #include "render/Flame.h"
+#include "debug/WideGlyphs.h"
+#include "xr/BannerArt.h"
+#include "render/Paper.h"
 #include "render/Realm.h"
 #include "game/JutsuSound.h"
 #include "render/Sparks.h"
@@ -5167,6 +5172,37 @@ void UpdatePeripheralCues(bool gameplay) {
             }
         }
     }
+    // Warded: a hit Gofu's ward took (game/jutsu/GofuGame.h): no blood, a white flash from the side of
+    // its attacker (the hit on the onryō noted by the hit path, as the blood's).
+    static uint32_t wardSeen = 0;
+    static uint64_t wardNo = 0, wardAt = 0;
+    static bool wardKnown = false;
+    static float wardPlace[3] = {};
+    const uint32_t warded = gofu::WardedCount();
+    if (warded != wardSeen) {
+        const bool fresh = wardSeen != 0 || warded == 1;
+        wardSeen = warded;
+        if (fresh) {
+            ++wardNo;
+            wardAt = now;
+            wardKnown = snap.hitByRead && snap.hitTick != 0 && now - snap.hitTick <= 1000;
+            if (wardKnown) std::memcpy(wardPlace, snap.hitByAt, sizeof(wardPlace));
+        }
+    }
+    if (wardNo != 0 && now - wardAt < static_cast<uint64_t>(cues::kWardedEndMs)) {
+        cues::Observation o;
+        o.kind = cues::Kind::Warded;
+        o.key = wardNo;
+        o.known = wardKnown;
+        o.edge = now == wardAt;
+        if (wardKnown) fromHead(wardPlace, 120.0f, &o);
+        engine.Observe(o, now, &started);
+        if (started && say(cues::Kind::Warded)) {
+            bearing(o, &right, &up, &metres);
+            Log("cues: WARDED (Gofu took a hit)%s%.0f deg %s", wardKnown ? " from " : ", no attacker read: both sides",
+                wardKnown ? std::fabs(right) : 0.0f, wardKnown ? (right >= 0.0f ? "right" : "left") : "");
+        }
+    }
     cues::Lobe lobes[64];
     const int n = engine.Lobes(now, g_cues, lobes, 64);
     g_cueLobes = cues::Resolve(lobes, n);
@@ -5185,10 +5221,10 @@ void UpdatePeripheralCues(bool gameplay) {
         int total = 0;
         for (int k = 0; k < cues::kKinds; ++k) total += st.started[k];
         if (total > 0 || lowSeen) {
-            Log("cues: the last 10 s: seen %d, spotted %d, targeted %d, arrows %d, hits %d; at "
+            Log("cues: the last 10 s: seen %d, spotted %d, targeted %d, arrows %d, hits %d, warded %d; at "
                 "most %d lobes at once, %d merged, %d left out; low health %s; %d start lines "
                 "not logged%s",
-                st.started[0], st.started[1], st.started[2], st.started[3], st.started[4],
+                st.started[0], st.started[1], st.started[2], st.started[3], st.started[4], st.started[5],
                 st.mostLobes, st.merged, st.dropped, lowSeen ? "beat" : "not reached", unsaid,
                 g_cues.probe ? " (probe: nothing drawn)" : "");
         }
@@ -5926,7 +5962,8 @@ void ReadArts() {
         void (*set)(bool exists, const std::string& text);
         std::string seen;
     };
-    static File files[] = {{L"urami.txt", urami::SetSettings, ""}, {L"sumigakure.txt", sumigakure::SetSettings, ""}};
+    static File files[] = {{L"urami.txt", urami::SetSettings, ""}, {L"sumigakure.txt", sumigakure::SetSettings, ""},
+                           {L"gofu.txt", gofu::SetSettings, ""}, {L"hitodama.txt", hitodama::SetSettings, ""}};
     static uint64_t last = 0;
     const uint64_t now = GetTickCount64();
     if (last != 0 && now - last < 1000) {
@@ -8373,6 +8410,25 @@ bool MakeRealm() {
     return false;
 }
 
+bool MakePaper() {
+    // Gofu's talismans (render/PaperMath.h), with the ward's letter 護 (U+8B77) drawn from the system's
+    // fonts (the banners' seal face, debug/WideGlyphs.cpp); without one, the paper with its seal.
+    static uint8_t mark[paper::kMark * paper::kMark];
+    debugpanel::wideglyphs::Install();
+    const bannerart::FaceGlyphFn letters = bannerart::FaceSource().load(std::memory_order_acquire);
+    const debugpanel::WideGlyph* letter = letters ? letters(bannerart::Face::Seal, 0x8B77, 120) : nullptr;
+    const bool have = bannerart::UsableGlyph(letter) && paper::FitMark(letter->alpha.data(), letter->w, letter->h, mark);
+    paper::Error error;
+    if (paper::Initialize(g_device, g_swapchainFormat, have ? mark : nullptr, &error)) {
+        Log("paper: ready (Gofu's talismans; the letter %s)",
+            have ? "drawn from the system's seal font" : "NOT there: no font has it, or none is set");
+        return true;
+    }
+    Log("paper: NOT available, %s failed (0x%08X): Gofu's talismans are lights", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
 bool MakeGadgetMeshes() {
     gadgetmesh::Error error;  // the torso gadgets' meshes (torso_gadgets.txt)
     int fromGame = 0;
@@ -8473,6 +8529,7 @@ constexpr Overlay kOverlays[] = {
     {"sparks", MakeSparks},
     {"flame", MakeFlame},
     {"realm", MakeRealm},
+    {"paper", MakePaper},
     {"gadget_meshes", MakeGadgetMeshes},
     {"hud", MakeHud},
     {"skip_ring", MakeSkipRing},
@@ -8867,14 +8924,15 @@ void LogFgOverlays() {
         Log("fg overlays 10 s: overlay_hold=%d: made frames with the overlays held halfway left %u right %u, as "
             "the newer image has them %u (overlay_hold=0), without the earlier image %u; held / moved by the "
             "camera's turn only: highlights and markers %u/%u, sparks %u/%u, fire %u/%u, gadget meshes %u/%u, "
-            "Kanashibari's realm %u/%u; the "
+            "Kanashibari's realm %u/%u, Gofu's papers %u/%u; the "
             "game's world prompts moved on %u made frames; the gadget meshes' depth test read the newer image's "
             "depth moved by the turn on %u; the camera's turn on a made frame %.1f px on average "
             "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
             "later than halfway %u, not held %u; across a cut (as the newer image has them) %u",
             gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
             k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
-            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, seen.prompts, seen.meshDepthMoved,
+            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, k.papers.held, k.papers.shifted,
+            seen.prompts, seen.meshDepthMoved,
             seen.turns ? seen.turnPx / seen.turns : 0.0, seen.turnMost, seen.turns, later, lost, k.cuts);
     }
     seen = FgOverlaySeen();
@@ -10825,8 +10883,28 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
                                  meshLight, meshDepthTexture ? &meshDepthInput : nullptr,
                                  lightFromLeft);
+                // Gofu's paper talismans (render/Paper.h), behind the onryō's own hands and blade
+                // where the game's depth says so, read as the gadget meshes' is.
+                if (shown.paper.strength > 0.0f && paper::Ready()) {
+                    const gamedepth::Params paperParams = gamedepth::ParamsFor(meshDepth.depth);
+                    paper::DepthInput paperDepth;
+                    paperDepth.texture = meshDepthTexture;
+                    paperDepth.params[0] = paperParams.x;
+                    paperDepth.params[1] = paperParams.y;
+                    paperDepth.params[2] = paperParams.z;
+                    paperDepth.params[3] = paperParams.w;
+                    paperDepth.movedX = meshDepthInput.movedX;
+                    paperDepth.movedY = meshDepthInput.movedY;
+                    paper::Draw(g_list, shown.paper, g_swapchainWidth, g_swapchainHeight,
+                                meshDepthTexture ? &paperDepth : nullptr);
+                }
                 sparks::Draw(g_list, shown.sparks);
                 flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
+                // The Spirit school's lights (game/jutsu: Hitodama's soul flames, and Gofu's talismans
+                // with `look lights`), the same painter in their own colours.
+                for (const flame::Shown& lights : shown.spirit) {
+                    flame::Draw(g_list, lights);
+                }
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.

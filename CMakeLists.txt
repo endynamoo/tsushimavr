@@ -162,6 +162,8 @@ add_library(tsushimavr SHARED
     src/game/KanashibariGame.cpp
     src/game/UramiGame.cpp
     src/game/SumigakureGame.cpp
+    src/game/jutsu/GofuGame.cpp
+    src/game/jutsu/HitodamaGame.cpp
     src/game/KiGame.cpp
     src/game/SneakNotice.cpp
     src/game/ThreatCues.cpp
@@ -220,6 +222,7 @@ add_library(tsushimavr SHARED
     src/render/Sparks.cpp
     src/render/Flame.cpp
     src/render/Realm.cpp
+    src/render/Paper.cpp
     src/game/JutsuSound.cpp
     src/game/ShieldSoundGame.cpp
     src/render/Vignette.cpp
@@ -247,7 +250,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame realm gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window fg_shadow_hold fg_body_hold)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame realm paper gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window fg_shadow_hold fg_body_hold)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -4085,6 +4088,32 @@ tsv_selftest(urami_selftest)
 # it lasts and what ends it, the enemies' noticing in it, and its look (the painter's, the wisps).
 #   build\bin\sumigakure_selftest.exe
 tsv_selftest(sumigakure_selftest)
+# Gofu, the ward (src/game/jutsu/Gofu.h, docs/JUTSU-TREE.md 2.3): gofu.txt, the talismans a cast
+# raises, only a blow that lands burning one (the game's estimates of it none), the heavy blow, the
+# break, the fade, the drop, Kaeshi's stagger and Kekkai's stub, who goes first of the lethal guards,
+# the talismans' looks and their burst, its sounds.
+#   build\bin\gofu_selftest.exe
+tsv_selftest(gofu_selftest)
+# Gofu's paper talismans drawn (src/render/Paper.cpp, shaders/paper.hlsl) on the software device: the
+# paper, its letter, the burn, the depth's cut, the made frame's hold. PAPER_DUMP=<file.ppm> writes the
+# picture to look at.
+#   build\bin\paper_selftest.exe
+add_executable(paper_selftest tests/paper_selftest.cpp src/render/Paper.cpp src/render/ShaderSet.cpp)
+target_include_directories(paper_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(paper_selftest tsv_shaders)
+target_compile_definitions(paper_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(paper_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(paper_selftest PRIVATE d3d12 d3dcompiler dxgi gdi32)
+set_target_properties(paper_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+# Hitodama, the soul flame (src/game/jutsu/Hitodama.h, docs/JUTSU-TREE.md 2.3): hitodama.txt, full
+# health refused, the heal over its time (never past the most, a hit taken not undone), II's slain
+# near, III's slow mend, the soul flames' paths and their look, and its sound.
+#   build\bin\hitodama_selftest.exe
+tsv_selftest(hitodama_selftest)
 
 # The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
 # up to today's, tuned values kept with today's new words added, the player's own and .off left.

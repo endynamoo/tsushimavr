@@ -22,6 +22,8 @@
 //   Low       under 30 % health: a slow dark-red beat in the outermost band, all round (the game's
 //             own low-health vignette is drawn in its UI pass, which the eyes leave out in a
 //             fight: render/HudTint.h).
+//   Warded    a hit Gofu's ward took (game/jutsu/Gofu.h, docs/JUTSU-TREE.md 2.3): no blood, a short
+//             white-gold flash from the side of its attacker (the `hit` word shows or hides it too).
 //
 // Drawn in the comfort vignette's pass (shaders/vignette.hlsl, render/Vignette.cpp) after frame
 // generation, round in each eye's own frustum, the same lobes for both eyes. Up to kLobes lobes on
@@ -101,6 +103,13 @@ inline constexpr float kHitCreepDeg = 3.0f;  // the blood's edge creeps inward a
 // :51.523 in the log of 2026-12-16): drops within this of a hit's start are that hit.
 inline constexpr float kHitJoinMs = 600.0f;
 inline constexpr float kHitLeastDrop = 0.05f;  // health points
+// Warded: a blow the ward took, white-gold, shorter than the blood.
+inline constexpr float kWarded[3] = {0.95f, 0.88f, 0.62f};
+inline constexpr float kWardedAlpha = 0.45f;
+inline constexpr float kWardedWidth = 40.0f;
+inline constexpr float kWardedInMs = 40.0f;
+inline constexpr float kWardedHoldMs = 80.0f;
+inline constexpr float kWardedEndMs = 450.0f;
 // Low health: the outermost band, all round, a slow beat.
 inline constexpr float kLowShare = 0.30f;
 inline constexpr float kLowLeast = 0.15f;
@@ -109,8 +118,8 @@ inline constexpr float kLowHz = 0.8f;
 inline constexpr float kLowInner = 40.0f;
 inline constexpr float kLowOuter = 60.0f;
 
-enum class Kind : int { Seen, Spotted, Targeted, Arrow, Hit };
-inline constexpr int kKinds = 5;
+enum class Kind : int { Seen, Spotted, Targeted, Arrow, Hit, Warded };
+inline constexpr int kKinds = 6;
 
 inline const char* KindName(Kind kind) {
     switch (kind) {
@@ -118,6 +127,7 @@ inline const char* KindName(Kind kind) {
         case Kind::Spotted: return "spotted";
         case Kind::Targeted: return "targeted";
         case Kind::Arrow: return "arrow";
+        case Kind::Warded: return "warded";
         default: return "hit";
     }
 }
@@ -125,7 +135,8 @@ inline const char* KindName(Kind kind) {
 // The order kept when more than kLobes want the rim: hit, then targeted, then seen.
 inline int Priority(Kind kind) {
     switch (kind) {
-        case Kind::Hit: return 3;
+        case Kind::Hit:
+        case Kind::Warded: return 3;
         case Kind::Targeted:
         case Kind::Arrow: return 2;
         default: return 1;
@@ -468,7 +479,7 @@ public:
         Track* t = Find(o.kind == Kind::Spotted ? Kind::Seen : o.kind, o.key);
         const bool fresh = t == nullptr;
         if (fresh) {
-            if (o.kind == Kind::Hit && !o.edge) return o.kind;  // a hit is made by its start
+            if ((o.kind == Kind::Hit || o.kind == Kind::Warded) && !o.edge) return o.kind;  // made by its start
             t = Free(now);
             *t = Track();
             t->used = true;
@@ -522,6 +533,13 @@ public:
                     Count(Kind::Arrow);
                 }
                 return Kind::Arrow;
+            }
+            case Kind::Warded: {
+                if (o.edge && fresh) {
+                    *started = true;
+                    Count(Kind::Warded);
+                }
+                return Kind::Warded;
             }
             default: {  // Hit
                 t->value = o.value;
@@ -632,6 +650,16 @@ public:
                         if (since >= kArrowStillMs + kArrowOutMs) t.used = false;
                     }
                     add(t, Kind::Arrow, amount, kArrowWidth, kOrange, 0.0f, 0.0f);
+                    break;
+                }
+                case Kind::Warded: {
+                    const float age = static_cast<float>(now - t.first);
+                    if (!(age < kWardedEndMs)) {
+                        t.used = false;
+                        break;
+                    }
+                    add(t, Kind::Warded, kWardedAlpha * Envelope(age, kWardedInMs, kWardedHoldMs, kWardedEndMs),
+                        kWardedWidth, kWarded, 0.0f, 0.0f);
                     break;
                 }
                 default: {  // Hit

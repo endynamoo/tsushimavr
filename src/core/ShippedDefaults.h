@@ -106,6 +106,10 @@ inline const std::vector<Default>& All() {
         // Urami and Sumigakure (Urami.h, Sumigakure.h, 2026-12-17): empty, the defaults; read live.
         {L"urami.txt", ""},
         {L"sumigakure.txt", ""},
+        // The Spirit school's shield and heal (game/jutsu/Gofu.h, Hitodama.h; 2026-12-17): empty for
+        // their defaults. Without its file an art is not cast.
+        {L"gofu.txt", ""},
+        {L"hitodama.txt", ""},
         {L"ghost_host.txt", "visible\n"},
         // The jutsu loadout (JutsuLoadout.h, 2026-12-14): only the jutsu equipped on the VR menu's
         // Jutsu page cast; 6 slots, the first arts that can be cast equipped on the first run.
