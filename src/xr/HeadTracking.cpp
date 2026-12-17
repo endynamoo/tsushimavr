@@ -138,9 +138,12 @@
 #include "game/PromptStopGame.h"
 #include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
+#include "game/IkazuchiGame.h"
 #include "game/KanashibariGame.h"
 #include "game/SumigakureGame.h"
 #include "game/UramiGame.h"
+#include "game/OnibiGame.h"
+#include "game/TsukumoGame.h"
 #include "game/JutsuLoadoutGame.h"
 #include "game/jutsu/GofuGame.h"
 #include "game/jutsu/HitodamaGame.h"
@@ -156,6 +159,7 @@
 #include "render/NativeStereo.h"
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
+#include "render/Bolt.h"
 #include "render/Flame.h"
 #include "debug/WideGlyphs.h"
 #include "xr/BannerArt.h"
@@ -5963,7 +5967,9 @@ void ReadArts() {
         std::string seen;
     };
     static File files[] = {{L"urami.txt", urami::SetSettings, ""}, {L"sumigakure.txt", sumigakure::SetSettings, ""},
-                           {L"gofu.txt", gofu::SetSettings, ""}, {L"hitodama.txt", hitodama::SetSettings, ""}};
+                           {L"gofu.txt", gofu::SetSettings, ""}, {L"hitodama.txt", hitodama::SetSettings, ""},
+                           {L"onibi.txt", onibi::SetSettings, ""}, {L"tsukumo.txt", tsukumo::SetSettings, ""},
+                           {L"ikazuchi.txt", ikazuchi::SetSettings, ""}};
     static uint64_t last = 0;
     const uint64_t now = GetTickCount64();
     if (last != 0 && now - last < 1000) {
@@ -6195,8 +6201,11 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     const uint64_t now = GetTickCount64();
     PlaySignTicks(now);
     // The jutsu's sounds (JutsuSound.h): the realm's drone, and quiet while the game is paused.
-    jutsusound::Tick(now, kanashibari::RealmWeight(now),
-                     !ShowingGameplay() || clockslot::MenuNow(now) || CutsceneDetected() || clockslot::CutsceneNow(now));
+    const bool jutsuPaused =
+        !ShowingGameplay() || clockslot::MenuNow(now) || CutsceneDetected() || clockslot::CutsceneNow(now);
+    jutsusound::Tick(now, kanashibari::RealmWeight(now), jutsuPaused);
+    // Ikazuchi (IkazuchiGame.h): the aim, its line, the release and the strike's sounds and feel.
+    ikazuchi::XrTick(now, jutsuPaused);
     const handsigns::Config& config = g_handSigns.config();
     if (!config.on) {
         g_signsMute.store(false, std::memory_order_relaxed);
@@ -7109,6 +7118,12 @@ void PollActions(XrTime time) {
     for (int side = 0; side < 2; ++side) {
         gate.stripTrigger[side] =
             gate.stripTrigger[side] || (atReins[side] && ownGrip[side]) || ReinHeld(side);
+    }
+    // Onibi's fire in a hand (OnibiGame.h): its grip closes round the fire and takes nothing else.
+    for (int side = 0; side < 2; ++side) gate.suppress[side] = gate.suppress[side] || onibi::InHand(side);
+    // Ikazuchi's aim (IkazuchiGame.h): the trigger that calls the bolt is not the game's.
+    for (int side = 0; side < 2; ++side) {
+        if (ikazuchi::KeepsTrigger(side, ownTrigger[side] > 0.05f)) gate.stripTrigger[side] = true;
     }
     if (gate.suppress[0]) pad.leftShoulder = false;
     if (gate.suppress[1]) pad.rightShoulder = false;
@@ -8399,6 +8414,17 @@ bool MakeFlame() {
     return false;
 }
 
+bool MakeBolt() {
+    bolt::Error error;  // Ikazuchi's lightning (render/BoltMath.h): only its aim and its strike need it
+    if (bolt::Initialize(g_device, g_swapchainFormat, &error)) {
+        Log("bolt: ready (Ikazuchi's lightning)");
+        return true;
+    }
+    Log("bolt: NOT available, %s failed (0x%08X): Ikazuchi's bolt is not drawn (it still strikes)", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
 bool MakeRealm() {
     realm::Error error;  // Kanashibari's Shura realm (render/RealmMath.h): only the open realm needs it
     if (realm::Initialize(g_device, g_swapchainFormat, &error)) {
@@ -8528,6 +8554,7 @@ constexpr Overlay kOverlays[] = {
     {"highlight", MakeHighlight},
     {"sparks", MakeSparks},
     {"flame", MakeFlame},
+    {"bolt", MakeBolt},
     {"realm", MakeRealm},
     {"paper", MakePaper},
     {"gadget_meshes", MakeGadgetMeshes},
@@ -8924,7 +8951,7 @@ void LogFgOverlays() {
         Log("fg overlays 10 s: overlay_hold=%d: made frames with the overlays held halfway left %u right %u, as "
             "the newer image has them %u (overlay_hold=0), without the earlier image %u; held / moved by the "
             "camera's turn only: highlights and markers %u/%u, sparks %u/%u, fire %u/%u, gadget meshes %u/%u, "
-            "Kanashibari's realm %u/%u, Gofu's papers %u/%u; the "
+            "Kanashibari's realm %u/%u, Gofu's papers %u/%u, Ikazuchi's bolt %u/%u; the "
             "game's world prompts moved on %u made frames; the gadget meshes' depth test read the newer image's "
             "depth moved by the turn on %u; the camera's turn on a made frame %.1f px on average "
             "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
@@ -8932,7 +8959,7 @@ void LogFgOverlays() {
             gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
             k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
             k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, k.papers.held, k.papers.shifted,
-            seen.prompts, seen.meshDepthMoved,
+            k.bolt.held, k.bolt.shifted, seen.prompts, seen.meshDepthMoved,
             seen.turns ? seen.turnPx / seen.turns : 0.0, seen.turnMost, seen.turns, later, lost, k.cuts);
     }
     seen = FgOverlaySeen();
@@ -10905,6 +10932,10 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 for (const flame::Shown& lights : shown.spirit) {
                     flame::Draw(g_list, lights);
                 }
+                // The onryō's arts (OnibiGame.h, TsukumoGame.h): Onibi's ghost fire, Tsukumo's spirit light.
+                flame::Draw(g_list, shown.jutsuFire);
+                flame::Draw(g_list, shown.jutsuSpirit);
+                bolt::Draw(g_list, shown.bolt);  // Ikazuchi's lightning (render/BoltMath.h)
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.

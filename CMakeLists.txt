@@ -157,6 +157,9 @@ add_library(tsushimavr SHARED
     src/game/TrainingYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
+    src/game/ArtFlightGame.cpp
+    src/game/OnibiGame.cpp
+    src/game/TsukumoGame.cpp
     src/game/JutsuLoadoutGame.cpp
     src/game/GenjutsuGame.cpp
     src/game/KanashibariGame.cpp
@@ -164,6 +167,7 @@ add_library(tsushimavr SHARED
     src/game/SumigakureGame.cpp
     src/game/jutsu/GofuGame.cpp
     src/game/jutsu/HitodamaGame.cpp
+    src/game/IkazuchiGame.cpp
     src/game/KiGame.cpp
     src/game/SneakNotice.cpp
     src/game/ThreatCues.cpp
@@ -221,6 +225,7 @@ add_library(tsushimavr SHARED
     src/render/StereoReproject.cpp
     src/render/Sparks.cpp
     src/render/Flame.cpp
+    src/render/Bolt.cpp
     src/render/Realm.cpp
     src/render/Paper.cpp
     src/game/JutsuSound.cpp
@@ -250,7 +255,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame realm paper gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window fg_shadow_hold fg_body_hold)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame bolt realm paper gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window fg_shadow_hold fg_body_hold)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -4071,6 +4076,21 @@ tsv_selftest(genjutsu_selftest)
 # capsules, the crows, leaves and smoke, the projection and the made frame's hold.
 #   build\bin\kanashibari_selftest.exe
 tsv_selftest(kanashibari_selftest)
+
+# Ikazuchi, the lightning (src/game/Ikazuchi.h) and its look (src/render/BoltMath.h): ikazuchi.txt,
+# the aim's cone, II's jumps, the splash's stun (never a boss or duelist), the cost only on a strike,
+# the cast's life, the registration, one bolt for both eyes, the made frame's hold.
+#   build\bin\ikazuchi_selftest.exe
+tsv_selftest(ikazuchi_selftest)
+
+# Onibi, the fire thrown by hand (src/game/Onibi.h), and the thrown arts' shared helpers
+# (src/game/ArtHelp.h): onibi.txt, the throw from the hand's motion, the palm, the carrier, the look.
+#   build\bin\onibi_selftest.exe
+tsv_selftest(onibi_selftest)
+# Tsukumo, the ghost kunai (src/game/Tsukumo.h): tsukumo.txt, the ring and its strikes, who they go
+# at, how the ring keeps clear of the hands and the view, the carrier.
+#   build\bin\tsukumo_selftest.exe
+tsv_selftest(tsukumo_selftest)
 
 # The jutsu's synthesized sounds (src/game/JutsuSynth.h): lengths, peaks, silent ends, the ticks'
 # rising pitch, the drone's seamless loop, the pan and the WAV. `--write-wavs <dir>` writes each

@@ -98,6 +98,7 @@
 #include "game/OverrunGame.h"
 #include "game/GearGame.h"
 #include "game/GenjutsuGame.h"
+#include "game/IkazuchiGame.h"
 #include "game/KanashibariGame.h"
 #include "game/EquipmentGame.h"
 #include "game/CombatFxProbeGame.h"
@@ -173,6 +174,8 @@
 #include "game/SumigakureGame.h"
 #include "game/jutsu/GofuGame.h"
 #include "game/jutsu/HitodamaGame.h"
+#include "game/OnibiGame.h"
+#include "game/TsukumoGame.h"
 #include "game/GrassTouchGame.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniGroupsGame.h"
@@ -25791,6 +25794,25 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
                 ++rendered.meshes.count;
             }
         }
+        // Tsukumo's spirit kunai (TsukumoGame.h), last: one set of places for both images of a pair.
+        {
+            static std::mutex spiritMutex;
+            static uint64_t spiritPair = 0;
+            static int spiritCount = 0;
+            static gadgetmesh::Placed spirits[tsukumo::kMostKunai];
+            std::lock_guard lock(spiritMutex);
+            if (rendered.pair == 0 || rendered.pair != spiritPair) {
+                spiritPair = rendered.pair;
+                spiritCount = tsukumo::Placed(spirits, tsukumo::kMostKunai);
+            }
+            for (int i = 0; i < spiritCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
+                if (gadgetmesh::Project(spirits[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                        &rendered.meshes.item[rendered.meshes.count], gameLight, lightCamera,
+                                        sunUsed)) {
+                    ++rendered.meshes.count;
+                }
+            }
+        }
     }
     {
         // The dropped weapons and scabbards, and their markers (WeaponFinder.h).
@@ -25883,6 +25905,26 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         flamePair.Update(rendered.pair, flameScene, flame::ShaderTime(flameNow));
         flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
                        tangents[1], &rendered.flame);
+        // The onryō's arts (OnibiGame.h, TsukumoGame.h), each its own ramp, the same way.
+        static flame::ForPair firePair, spiritPair;
+        flame::Scene art;
+        onibi::FireScene(flameNow, &art);
+        firePair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
+        flame::Project(firePair.scene(), firePair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuFire);
+        tsukumo::SpiritScene(flameNow, &art);
+        spiritPair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
+        flame::Project(spiritPair.scene(), spiritPair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuSpirit);
+    }
+    // Ikazuchi's lightning (render/BoltMath.h, IkazuchiGame.h BoltScene): one scene (the aim's line
+    // and the bolts, jagged in the world) for both images of a pair, each projected with its own camera.
+    {
+        static std::mutex boltMutex;
+        static bolt::ForPair boltPair;
+        std::lock_guard boltLock(boltMutex);
+        if (boltPair.Need(rendered.pair)) {
+            ikazuchi::BoltScene(GetTickCount64(), &boltPair.Fill(rendered.pair));
+        }
+        bolt::Project(boltPair.scene(), t_pose, tangents[0], tangents[1], &rendered.bolt);
     }
     // The Spirit school's looks (game/jutsu): Gofu's talismans round the chest, as paper (render/Paper.h)
     // or as lights, and Hitodama's soul flames flying in: each one scene and one time for both images of a
@@ -31886,6 +31928,46 @@ bool HandFree(int side) {
     return g_handFree[side].load(std::memory_order_relaxed);
 }
 
+bool AimFrameNow(AimFrame* out) {
+    *out = AimFrame();
+    HandFrame frame;
+    {
+        std::lock_guard lock(g_handMutex);
+        frame = g_handFrame;
+    }
+    const uint64_t now = GetTickCount64();
+    if (frame.tick == 0 || now - frame.tick > 500) return false;
+    out->turn = frame.turn;
+    for (int k = 0; k < 3; ++k) {
+        out->eye[k] = frame.root[k] + frame.viewFromRoot[k];
+        out->forward[k] = frame.viewForward[k];
+    }
+    HeldWorld hands[2];
+    {
+        std::lock_guard lock(g_releaseMutex);
+        hands[0] = g_handWorld[0];
+        hands[1] = g_handWorld[1];
+    }
+    float head[3] = {}, headTurn[4] = {};
+    const bool headKnown = xr::HeadPose(head, headTurn);
+    for (int side = 0; side < 2; ++side) {
+        if (hands[side].tick != 0 && now - hands[side].tick <= 300) {
+            std::memcpy(out->at[side], hands[side].at, sizeof(out->at[side]));
+            out->hand[side] = out->placed[side] = true;
+            continue;
+        }
+        float at[3] = {}, turn[4] = {};
+        if (headKnown && xr::HandPose(side, at, turn)) {
+            const float room[3] = {at[0] - head[0], at[1] - head[1], at[2] - head[2]};
+            float game[3];
+            torsogadgets::RoomToGame(room, frame.turn, game);
+            for (int k = 0; k < 3; ++k) out->at[side][k] = out->eye[k] + game[k] * 100.0f;
+            out->hand[side] = std::isfinite(out->at[side][0] + out->at[side][1] + out->at[side][2]);
+        }
+    }
+    return true;
+}
+
 bool TantoAtHip() {
     const uint64_t at = g_tantoAtHip.load(std::memory_order_relaxed);
     return at != 0 && GetTickCount64() - at <= 200;
@@ -32018,6 +32100,23 @@ uint64_t GadgetLaunchFound() {
 }
 
 bool DirectThrowReady() { return smokeatpoint::ThrowReady(); }
+
+bool HandGripWorld(int side, float at[3], uint64_t freshMs) {
+    if (side < 0 || side > 1 || !at) return false;
+    std::lock_guard lock(g_releaseMutex);
+    const HeldWorld& h = g_handWorld[side];
+    if (h.tick == 0 || GetTickCount64() - h.tick > freshMs) return false;
+    std::memcpy(at, h.at, sizeof(h.at));
+    return true;
+}
+
+bool RoomTurn(float* turn, uint64_t freshMs) {
+    if (!turn) return false;
+    std::lock_guard lock(g_handMutex);
+    if (g_handFrame.tick == 0 || GetTickCount64() - g_handFrame.tick > freshMs) return false;
+    *turn = g_handFrame.turn;
+    return true;
+}
 
 void ReleaseGadget(const GadgetRelease& release) {
     std::lock_guard lock(g_releaseMutex);

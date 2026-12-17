@@ -668,6 +668,48 @@ joints aimed by the mod (the game's head turn is relied on), and a ring of fog d
 realm ...`, `kanashibari: open N s: ... frozen ... pose writes ...` every 10 s, `kanashibari: sky: the Shura
 realm's red ...`, `kanashibari: CLOSED (<why>) ...`; refused: `kanashibari: NOT opened: ...`.
 
+### 2.9 Onibi and Tsukumo, the thrown arts (2026-12-17, wave A3 of [JUTSU-TREE.md](JUTSU-TREE.md))
+
+The code: `Onibi.h`, `Tsukumo.h`, `ArtHelp.h` (pure: `onibi_selftest`, `tsukumo_selftest`),
+`OnibiGame.cpp`, `TsukumoGame.cpp`, and `ArtFlightGame.cpp` (the flight both share). Not tested in the
+headset yet. The words of `onibi.txt` and `tsukumo.txt` (shipped empty, read live) are at the top of the
+two headers; the costs are `ki.txt`'s (`cost onibi`, `cost tsukumo`).
+
+- **Onibi.** The fire burns 9 cm out of the open palm that made the last sign, 10 s of the world's time
+  (a slow motion does not burn it away). While it is there that hand's grip takes nothing else. Close the
+  grip and let go in a throw (2 m/s), or flick the open hand forward (3.2 m/s). A menu, a seal being made
+  or a jump of the tracking is no throw.
+- **Tsukumo.** One kunai at a time, at the enemy within 15 degrees of the middle of your view, else the
+  nearest one who fights you; never with something solid between. A kunai of the ring thins out near a
+  hand (32 to 16 cm) and toward the middle of the view (34 to 22 degrees).
+- **What it flies on.** The game's own ammo where its template is loaded (fire kunai, fire arrow, fire
+  bomb; spirit kunai, plain kunai), else the mod's own: drawn, moved, stopped by walls, and hitting by
+  `realhit::SpellHit`. The mod's own hit does not burn and goes through a guard. `carrier own` forces it.
+
+**Log lines:** `arts: the ammo probe: ...`, `onibi: LIT`, `onibi: THROWN by ... on the game's ...` or
+`on the MOD'S OWN fire: <why>`, `onibi: ENDED after ...`, `tsukumo: UP`, `tsukumo: kunai 2 of 9 at ...
+sent on ...`, `tsukumo: kunai 2 of 9 ... HIT`, `... has something solid between ...: not struck`, and
+0.4 s after each hit `<art>: <who>'s health 50.0 -> 33.3 ...: it counted` (or `NO damage`).
+
+### 2.10 Ikazuchi, the lightning (2026-12-17, wave A4 of [JUTSU-TREE.md](JUTSU-TREE.md))
+
+The code: `Ikazuchi.h`, `render/BoltMath.h` (pure: `ikazuchi_selftest`), `IkazuchiGame.cpp`,
+`render/Bolt.cpp` with `shaders/bolt.hlsl`. Not tested in the headset yet. The words of `ikazuchi.txt`
+(shipped empty, read live) are at the top of `Ikazuchi.h`; the cost is `ki.txt`'s (`cost ikazuchi`).
+
+- **The aim.** After the sign a thin line runs from a hand to the nearest enemy within 30 m and 20 degrees
+  of where it points, else to the one you look at. A pull of either trigger, the sign again or 2 s lets the
+  bolt fall. Those triggers stay off the game's pad.
+- **The strike.** Two strikes' damage through a guard (two hands: twice that) and the game's Stun;
+  enemies within 2 m of the struck are stunned too. Bosses and duelists are struck, never stunned. Ki is
+  paid once, when a hit was made; with no enemy, a cancel or a failure nothing is paid.
+- **The bolt** comes from the sky, or from the hand under a roof. It is made once a stereo pair, so both
+  eyes see the same one, and it is held on made frames. It has no depth test: it shows over what is in front.
+- **II** (`rank 2`): it jumps to 2 more enemies within 6 m, each for half. **III** is not built (after the beta).
+
+**Log lines:** `ikazuchi: CAST`, `ikazuchi: aim: ... chooses`, `ikazuchi: RELEASED by`, `ikazuchi: STRUCK`,
+`ikazuchi: the bolt fell from the sky|the hand on ...; the cost: 2.00 Ki spent`, `ikazuchi: REFUSED`,
+`ikazuchi 10 s: ... the bolt drawn in N scene(s)`.
 ### 2.10 Urami and Sumigakure (2026-12-17, wave A5 of [JUTSU-TREE.md](JUTSU-TREE.md))
 
 The code: `Urami.h`, `Sumigakure.h` (pure: `urami_selftest`, `sumigakure_selftest`), `UramiGame.cpp`,

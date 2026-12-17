@@ -88,11 +88,14 @@ removes all of these files.
 | `voice_slow.txt` | on | Slow voices: in Mushin and the parry's slow motion, the enemies' shouts slow down with the rest of the world | empty file |
 | `shield_sounds.txt` | on | Shield sounds: a strike your shield stops, and your shield bash, sound like a shield, not like the katana | empty file |
 | `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin | empty file |
+| `ikazuchi.txt` | on | 雷 Ikazuchi: after its sign, point a hand at an enemy (a thin line shows who) and pull a trigger: a bolt of lightning strikes them for two strikes' damage and stuns them and any enemy close by. Two hands: twice the damage | empty file |
 | `kanashibari.txt` | on | ⛩ Shuradō: Kanashibari: a secret jutsu (preview). The onryō can take its enemies to the realm they sent it to. Find the sign | empty file |
 | `urami.txt` | on | Urami: the jutsu's grudge on your blade. Every cut marks an enemy; the third mark bursts and stuns. Unticked: Chi-Homura's healing fire | empty file |
 | `sumigakure.txt` | on | Sumigakure: the jutsu's ink smoke. For 8 seconds enemies hardly notice you, until you strike, sprint or cast again. Unticked: the smoke alone | empty file |
 | `gofu.txt` | on | Gofu, a jutsu: paper talismans circle you, and each one takes a blow meant for you | empty file |
 | `hitodama.txt` | on | Hitodama, a jutsu: soul flames flow into you and heal a quarter of your health | empty file |
+| `onibi.txt` | on | Onibi: the jutsu's ball of ghost fire burns over your open palm until you throw it. Your own throw decides its way; it bends into an enemy near that line | empty file |
+| `tsukumo.txt` | on | Tsukumo: the jutsu's spirit kunai circle you and strike one by one, at the enemy you look at, or the nearest one who fights you | empty file |
 | `jutsu_loadout.txt` | on | Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts | `on` |
 | `enemy_guards.txt` | on | Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s) | `ai` |
 | `guard_stagger.txt` | on | Stagger: solid hits on an enemy's guard or shield make them react and wear the guard down until it breaks; then they are open, and can be finished | empty file |

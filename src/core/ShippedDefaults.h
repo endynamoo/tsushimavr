@@ -110,6 +110,12 @@ inline const std::vector<Default>& All() {
         // their defaults. Without its file an art is not cast.
         {L"gofu.txt", ""},
         {L"hitodama.txt", ""},
+        // The onryō's thrown arts (Onibi.h, Tsukumo.h, 2026-12-17): empty, the defaults; read live.
+        {L"onibi.txt", ""},
+        {L"tsukumo.txt", ""},
+        // 雷 Ikazuchi, the lightning jutsu (Ikazuchi.h, 2026-12-16): its own file, empty for the
+        // defaults (range, cone, aim, strikes, splash, rank, where the bolt comes from).
+        {L"ikazuchi.txt", ""},
         {L"ghost_host.txt", "visible\n"},
         // The jutsu loadout (JutsuLoadout.h, 2026-12-14): only the jutsu equipped on the VR menu's
         // Jutsu page cast; 6 slots, the first arts that can be cast equipped on the first run.

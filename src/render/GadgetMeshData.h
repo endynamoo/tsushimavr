@@ -811,9 +811,10 @@ struct Instance {
 // Up to 6 gadgets, 14 of his body's occluders, the collar's cap and the quiver's arrows
 // (quiver_mesh.txt: at most 12, game/QuiverMesh.h kMostArrows; 6 by default), then the gear
 // pickups on the ground and in the hands (gear.txt, game/GearGame.h kMostMeshes: 8); the
-// kunai and arrows held between the fingers (multi_hold.txt: 2 more kunai, 3 arrows); and the
-// finger bones of a holding hand (kOccluderFinger: 15 a hand).
-inline constexpr int kMostShown = 64;  // (kKunaiOwn draws in a kunai's place: no more)
+// kunai and arrows held between the fingers (multi_hold.txt: 2 more kunai, 3 arrows); the
+// finger bones of a holding hand (kOccluderFinger: 15 a hand); and Tsukumo's spirit kunai
+// (game/Tsukumo.h kMostKunai: 7, in the ring or flying).
+inline constexpr int kMostShown = 72;  // (kKunaiOwn draws in a kunai's place: no more)
 struct Shown {
     int count = 0;
     Instance item[kMostShown];

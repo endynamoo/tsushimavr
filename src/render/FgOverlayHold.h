@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include "render/BoltMath.h"
 #include "render/FgShadowHold.h"
 #include "render/FlameMath.h"
 #include "render/GadgetMeshData.h"
@@ -234,6 +235,37 @@ inline void HoldFlame(const flame::Shown& before, const flame::Shown& now, float
     ++(held >= shifted ? n->held : n->shifted);
 }
 
+// --- Ikazuchi's lightning (BoltMath.h: X in Y's units) -------------------------------------------
+// Each segment says which piece of which jag it is (its key: the scene's, so the same in both
+// eyes). The same piece in both images is put halfway; a new jag's (every 40 ms), or one the
+// earlier image did not have, is as the newer image has it, moved by the camera's turn. Both eyes
+// make the same choice, so a made frame's bolt is one bolt too.
+
+inline void HoldBolt(const bolt::Shown& before, const bolt::Shown& now, float t, const Shift& s, float tanH,
+                     float tanV, bolt::Shown* out, Counts* n) {
+    *out = now;
+    if (!(now.strength > 0.0f)) return;
+    const bool was = before.strength > 0.0f;
+    const float dx = s.ok ? s.x * tanH / tanV : 0.0f;
+    const float dy = s.ok ? s.y : 0.0f;
+    uint32_t held = 0, shifted = 0;
+    for (int i = 0; i < bolt::kSegments; ++i) {
+        if (!(now.look[i][1] > 0.0f)) continue;
+        const float* b = before.seg[i];
+        const float* w = now.seg[i];
+        float* o = out->seg[i];
+        if (was && before.look[i][1] > 0.0f && now.key[i] != 0 && before.key[i] == now.key[i]) {
+            for (int k = 0; k < 4; ++k) o[k] = Mix(b[k], w[k], t);
+            out->look[i][0] = Mix(before.look[i][0], now.look[i][0], t);
+            ++held;
+        } else {
+            o[0] += dx, o[1] += dy, o[2] += dx, o[3] += dy;
+            ++shifted;
+        }
+    }
+    ++(held >= shifted ? n->held : n->shifted);
+}
+
 // --- Kanashibari's realm (RealmMath.h: X in Y's units) -------------------------------------------
 // Its marks and sprites by index: the same scene (one a pair) gives the same order in both images
 // while the bound are the same; a capsule of another body, or one moved too far, is shifted.
@@ -385,13 +417,14 @@ inline void HoldPaper(const paper::Shown& before, const paper::Shown& now, float
 
 // What a made frame's overlays got, by kind (the 10 s line).
 struct ViewCounts {
-    Counts glows, sparks, flame, meshes, realm, papers;
+    Counts glows, sparks, flame, meshes, realm, papers, bolt;
     uint32_t cuts = 0;  // made frames across a cut: the overlays as the newer image has them
 };
 
 // `View` has the fields of capture::RenderedView (render/FrameCapture.h) these read: tanH, tanV,
-// cameraKnown, camera, scabbard, gadget, dropped[], markers[], mount, meshes, sparks, flame, spirit[],
-// paper, realm.
+// cameraKnown, camera, scabbard, gadget, dropped[], markers[], mount, meshes, sparks, flame, spirit[]
+// and paper (the Spirit school's), jutsuFire and jutsuSpirit (Onibi's and Tsukumo's fire, held as
+// Chi-Homura's), realm, bolt.
 // `out` starts as `now` and gets the overlays held at `t`; the shift (also for the world prompts)
 // is returned.
 template <class View>
@@ -417,7 +450,10 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
         none.flame.strength = 0.0f;
         for (auto& f : none.spirit) f.strength = 0.0f;
         none.paper.strength = 0.0f;
+        none.jutsuFire.strength = 0.0f;
+        none.jutsuSpirit.strength = 0.0f;
         none.realm.strength = 0.0f;
+        none.bolt.strength = 0.0f;
         return HoldView(none, now, t, out, n);
     }
     const float h = now.tanH, v = now.tanV;
@@ -434,7 +470,10 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
     constexpr int kSpirit = static_cast<int>(sizeof(now.spirit) / sizeof(now.spirit[0]));
     for (int i = 0; i < kSpirit; ++i) HoldFlame(before.spirit[i], now.spirit[i], t, s, h, v, &out->spirit[i], &n->flame);
     HoldPaper(before.paper, now.paper, t, s, h, v, &out->paper, &n->papers);
+    HoldFlame(before.jutsuFire, now.jutsuFire, t, s, h, v, &out->jutsuFire, &n->flame);
+    HoldFlame(before.jutsuSpirit, now.jutsuSpirit, t, s, h, v, &out->jutsuSpirit, &n->flame);
     HoldRealm(before.realm, now.realm, t, s, h, v, &out->realm, &n->realm);
+    HoldBolt(before.bolt, now.bolt, t, s, h, v, &out->bolt, &n->bolt);
     HoldMeshes(before.meshes, now.meshes, t, s, h, v, &out->meshes, &n->meshes);
     return s;
 }

@@ -691,7 +691,9 @@ struct FakeView {
     flame::Shown flame;
     flame::Shown spirit[2];
     paper::Shown paper;
+    flame::Shown jutsuFire, jutsuSpirit;  // the onryō's arts (Onibi, Tsukumo)
     realm::Shown realm;
+    bolt::Shown bolt;
 };
 
 void Facing(float yaw, float x, float camera[16]) {
@@ -781,6 +783,24 @@ void TestOverlayHold() {
     Counts fn;
     HoldFlame(f0, f1, 0.5f, s, tanH, tanV, &fo, &fn);
     Check("fire: halfway", std::fabs(fo.tongue[0][0] - 0.1f) < 1e-6f && fn.held == 1);
+    // Ikazuchi's bolt: a piece both images have halfway, a new jag's moved by the turn (however
+    // near the old one it is: both eyes must choose the same).
+    bolt::Shown b0, b1, bo;
+    b0.strength = b1.strength = 1.0f;
+    b0.look[0][1] = b1.look[0][1] = 1.0f;
+    b0.seg[0][0] = 0.0f, b1.seg[0][0] = 0.2f;
+    b1.look[1][1] = 1.0f;
+    b1.seg[1][2] = 0.4f;
+    b0.key[0] = b1.key[0] = 7;
+    b0.look[2][1] = b1.look[2][1] = 1.0f;
+    b0.seg[2][0] = 0.10f, b1.seg[2][0] = 0.11f;
+    b0.key[2] = 8, b1.key[2] = 9;
+    Counts bn;
+    HoldBolt(b0, b1, 0.5f, s, tanH, tanV, &bo, &bn);
+    Check("bolt: halfway and moved", std::fabs(bo.seg[0][0] - 0.1f) < 1e-6f &&
+                                         std::fabs(bo.seg[1][2] - (0.4f + s.x * tanH / tanV)) < 1e-6f &&
+                                         std::fabs(bo.seg[2][0] - (0.11f + s.x * tanH / tanV)) < 1e-6f &&
+                                         bn.held + bn.shifted == 1);
 
     // A whole view: two images with other frusta are not mixed (moved by the turn only).
     FakeView v0, v1, vo;
@@ -826,6 +846,17 @@ void TestOverlayHold() {
         HoldPaper(tsv::paper::Shown(), s1, 0.5f, turn, 1.0f, 1.0f, &held, &m);
         Check("papers: a new one moved by the camera's turn",
               m.shifted == 1 && std::fabs(held.item[0].at[0][0] - (s1.item[0].at[0][0] + 7.0f)) < 1e-4f);
+    }
+    // The arts' fire (Onibi's ball, Tsukumo's wisps) is held as Chi-Homura's.
+    {
+        FakeView a0 = v0, a1 = v1, ao;
+        a0.jutsuFire = f0, a1.jutsuFire = f1;
+        a0.jutsuSpirit = f0, a1.jutsuSpirit = f1;
+        ViewCounts ac;
+        HoldView(a0, a1, 0.5f, &ao, &ac);
+        Check("view: the arts' fire and spirit light held halfway",
+              std::fabs(ao.jutsuFire.tongue[0][0] - 0.1f) < 1e-6f && std::fabs(ao.jutsuSpirit.tongue[0][0] - 0.1f) < 1e-6f &&
+                  ac.flame.held == 3);  // and the Spirit school's light that v0 and v1 carry
     }
     v0.tanH = 1.0f;
     ViewCounts vc2;

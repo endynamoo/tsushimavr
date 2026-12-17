@@ -4,6 +4,7 @@
 
 #include "game/CameraMath.h"
 #include "game/WeaponFinder.h"
+#include "render/BoltMath.h"
 #include "render/GadgetMeshData.h"
 #include "render/FgShadowHold.h"
 #include "render/GlowMath.h"
@@ -49,6 +50,12 @@ struct RenderedView {
     // (GofuGame.h WardScene), 1 Hitodama's soul flames (HitodamaGame.h SoulScene).
     flame::Shown spirit[2];
     paper::Shown paper;    // Gofu's talismans as paper (render/PaperMath.h; GofuGame.h WardPapers)
+    // The onryō's arts (game/OnibiGame.h, TsukumoGame.h; docs/JUTSU-TREE.md wave A3), each its own
+    // ramp: Onibi's ghost fire (the ball, its trail, its burst) and Tsukumo's spirit light (a wisp at
+    // each spirit kunai, a hit's flash). The spirit kunai themselves are in `meshes`.
+    flame::Shown jutsuFire;
+    flame::Shown jutsuSpirit;
+    bolt::Shown bolt;      // Ikazuchi's lightning (render/BoltMath.h), in this image
     realm::Shown realm;    // Kanashibari's Shura realm (render/RealmMath.h): the ink, the red, the crows
     // fsr_framegen.txt (render/FsrFrameGen.h): the game camera this image was drawn with (the
     // pose's rows: forward, left, up, position in cm) and when it was posed (QueryPerformanceCounter).
