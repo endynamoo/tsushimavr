@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "game/CollisionLayer.h"
+#include "game/ShieldStop.h"
 #include "game/WeaponCollide.h"
 
 using namespace tsv;
@@ -428,9 +430,202 @@ void TestPickGuard() {
                                    std::strcmp(wc::GuardKindName(K::Blade), "the blade") == 0);
 }
 
+// --- A shield's face (2026-12-17, the owner: "You can slowly pass the katana through it") -----------
+// A shield in the xz plane, its +Y toward +y; the blade comes from -y (its outer side).
+namespace plate {
+constexpr float kShieldFrame[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+wc::Shape Held(bool tall) {
+    weapon::WeaponDef d;
+    d.name = "a shield";
+    d.spec = hb::Katana(0.0f);
+    d.spec.curved = false;
+    const float half = tall ? 41.5f : 31.0f;
+    d.spec.pommel = -half;
+    d.spec.tip = half;
+    d.spec.hand = 0.0f;
+    d.spec.mass = 1.3f;
+    d.collision.build = collisionlayer::Build::Shield;
+    d.collision.width = 2.0f * half;
+    if (tall) {
+        d.collision.guardHigh = 63.0f;
+        d.collision.guardWide = 35.0f;
+    }
+    return collisionlayer::PairView(collisionlayer::ColliderOf(d));
+}
+
+// How far the drawn blade has any place past the face it came from (cm past the board's middle, over
+// its outline, the board as drawn); below 0: none.
+float Past(const wc::Shape& blade, const float frame[16], const bt::Correction& fix, const wc::Shape& shield,
+           const bt::Correction& shieldFix, float from) {
+    float board[16], drawn[wc::kPoints][3], local[wc::kPoints][3];
+    wc::FrameWith(shield, kShieldFrame, shieldFix, board);
+    wc::Points(blade, frame, fix, drawn);
+    for (int i = 0; i < wc::kPoints; ++i) wc::LocalIn(drawn[i], board, local[i]);
+    const wc::PlateHit h = wc::FaceOf(local, blade, shield.plate, from, board);
+    return h.piece < 0 ? -1.0e9f : -(h.gap + h.radius);
+}
+
+// Pushes a blade at `cmS` along `way` from `hand` for `cm`; true while the drawn one never gets past the
+// middle of the board. `most`: the farthest it was held from the hand.
+struct Run {
+    bool kept = true;
+    bool touched = false;
+    int through = 0;
+    float most = 0.0f;
+    bool clash = false;
+};
+Run Push(const wc::Shape& blade, const wc::Shape& shield, const float hand[3], const float along[3], const float way[3],
+         float cmS, float cm, float from = -1.0f) {
+    wc::Pair pair;
+    Run out;
+    const float step = cmS * kDt;
+    for (float gone = 0.0f; gone <= cm; gone += step) {
+        const float at[3] = {hand[0] + way[0] * gone, hand[1] + way[1] * gone, hand[2] + way[2] * gone};
+        float frame[16];
+        MakeFrame(at, along, blade.hand[2], frame);
+        const wc::Result r = pair.Update(frame, blade, 1.0f, kShieldFrame, shield, 1.0f, true, kDt, bt::kTurnLength);
+        out.touched = out.touched || r.touching;
+        out.clash = out.clash || r.event == wc::Event::Clash;
+        out.through += r.event == wc::Event::Through ? 1 : 0;
+        out.most = std::fmax(out.most, r.push);
+        if (Past(blade, frame, r.fix[0], shield, r.fix[1], from) > 0.05f) out.kept = false;
+    }
+    return out;
+}
+
+void Test() {
+    const wc::Shape katana = wc::ShapeOf(hb::Katana(0.0f));
+    for (const bool tall : {false, true}) {
+        const wc::Shape held = Held(tall);
+        const wc::Shape his = shieldstop::ShapeOf(held.plate);  // an enemy's: it does not move
+        for (const wc::Shape* shield : {&held, &his}) {
+            const bool own = shield == &held;
+            char name[120];
+            const auto say = [&](const char* what) {
+                std::snprintf(name, sizeof(name), "%s, %s shield: %s", tall ? "tall" : "round", own ? "his own" : "an enemy's",
+                              what);
+                return name;
+            };
+            Check(say("a plate"), shield->plate.on && shield->plate.round == !tall);
+            const float into[3] = {0, 1, 0};
+            for (const float cmS : {5.0f, 40.0f, 300.0f, 1500.0f, 4000.0f}) {
+                // Flat along its long side, flat across it, and the point first: the slow ones went through.
+                const float hands[3][3] = {{0, -20, -45}, {-45, -20, 5}, {3, -110, 4}};
+                const float ways[3][3] = {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}};
+                for (int k = 0; k < 3; ++k) {
+                    const float start = k == 2 ? 10.0f : 0.0f;
+                    const float hand[3] = {hands[k][0], hands[k][1] + start, hands[k][2]};
+                    const Run r = Push(katana, *shield, hand, ways[k], into, cmS, 50.0f);
+                    char what[96];
+                    std::snprintf(what, sizeof(what), "%s at %.0f cm/s stays on its side (%.1f cm held)",
+                                  k == 0 ? "a flat blade" : k == 1 ? "a blade across" : "a point", cmS, r.most);
+                    Check(say(what), r.touched && r.kept && r.through == 0);
+                    if (cmS < 100.0f) Check(say("slow: no clash"), !r.clash);
+                }
+            }
+            // From the inner side as well.
+            const float back[3] = {0, 20, -45}, up[3] = {0, 0, 1}, out[3] = {0, -1, 0};
+            Check(say("the other way too"), Push(katana, *shield, back, up, out, 20.0f, 50.0f, 1.0f).kept);
+            // Round it: beside the rim, past it, and in behind. It never meets the face.
+            wc::Pair pair;
+            bool held1 = false, behind = true;
+            const float beside = shield->plate.halfX + 12.0f;
+            float frame[16];
+            const auto at = [&](float x, float y) {
+                const float hand[3] = {x, y, -45.0f};
+                MakeFrame(hand, up, katana.hand[2], frame);
+                return pair.Update(frame, katana, 1.0f, kShieldFrame, *shield, 1.0f, true, kDt, bt::kTurnLength);
+            };
+            for (float y = -20.0f; y <= 25.0f; y += 3.0f) held1 = at(beside, y).touching || held1;
+            for (float x = beside; x >= 0.0f; x -= 3.0f) held1 = at(x, 25.0f).touching || held1;
+            Check(say("round the rim it is free"), !held1);
+            // And behind it, it is stopped from there.
+            wc::Result r;
+            for (float y = 25.0f; y >= -20.0f; y -= 1.0f) {
+                r = at(0.0f, y);
+                behind = behind && Past(katana, frame, r.fix[0], *shield, r.fix[1], 1.0f) <= 0.05f;
+            }
+            Check(say("and held from behind"), behind && r.touching);
+            // A fast one round it in one image is free too.
+            wc::Pair fast;
+            const float a[3] = {beside, -10.0f, -45.0f}, b[3] = {shield->plate.halfX - 6.0f, 22.0f, -45.0f};
+            MakeFrame(a, up, katana.hand[2], frame);
+            fast.Update(frame, katana, 1.0f, kShieldFrame, *shield, 1.0f, true, kDt, bt::kTurnLength);
+            MakeFrame(b, up, katana.hand[2], frame);
+            Check(say("a fast cut round it lands"),
+                  !fast.Update(frame, katana, 1.0f, kShieldFrame, *shield, 1.0f, true, kDt, bt::kTurnLength).touching);
+            // Edge on into the rim: a blade square to the board stops there.
+            wc::Pair edge;
+            bool rim = true, met = false;
+            for (float x = beside; x >= shield->plate.halfX - 20.0f; x -= 1.0f) {
+                const float hand[3] = {x, -40.0f, 0.0f};
+                MakeFrame(hand, into, katana.hand[2], frame);
+                r = edge.Update(frame, katana, 1.0f, kShieldFrame, *shield, 1.0f, true, kDt, bt::kTurnLength);
+                met = met || r.touching;
+                float board[16], drawn[wc::kPoints][3], local[wc::kPoints][3];
+                wc::FrameWith(*shield, kShieldFrame, r.fix[1], board);
+                wc::Points(katana, frame, r.fix[0], drawn);
+                for (int i = 0; i < wc::kPoints; ++i) wc::LocalIn(drawn[i], board, local[i]);
+                rim = rim && !(wc::RimOf(local, katana, shield->plate, board).gap < -0.2f);
+            }
+            Check(say("edge on, the rim stops it"), met && rim);
+            // Too far from the hand: let through once, and stopped again when apart.
+            const float hand[3] = {0, -20, -45};
+            const Run far = Push(katana, *shield, hand, up, into, 100.0f, 260.0f);
+            Check(say("let through past `most`"), far.through == 1);
+        }
+        // An enemy's does not give; the player's own shares the push.
+        const float hand[3] = {0, -20, -45}, up[3] = {0, 0, 1};
+        float frame[16];
+        wc::Pair pair, pairHis;
+        wc::Result r, rHis;
+        for (float y = -20.0f; y <= 10.0f; y += 1.0f) {
+            const float at[3] = {hand[0], y, hand[2]};
+            MakeFrame(at, up, katana.hand[2], frame);
+            r = pair.Update(frame, katana, 1.0f, kShieldFrame, held, 1.0f, true, kDt, bt::kTurnLength);
+            rHis = pairHis.Update(frame, katana, 1.0f, kShieldFrame, his, 1.0f, true, kDt, bt::kTurnLength);
+        }
+        Check("an enemy's shield is not moved", Moved(his, kShieldFrame, rHis.fix[1]) < 1e-3f);
+        Check("his own gives a little", Moved(held, kShieldFrame, r.fix[1]) > 1.0f);
+        // The swing's blade: the stop taken back is the player's own.
+        float drawn[wc::kPoints][3], player[wc::kPoints][3], back[3], worst = 0.0f;
+        wc::Points(katana, frame, rHis.fix[0], drawn);
+        wc::Points(katana, frame, bt::Correction(), player);
+        for (int i = 0; i < wc::kPoints; ++i) {
+            shieldstop::Unstopped(rHis.fix[0], rHis.pivot[0], drawn[i], back);
+            worst = std::fmax(worst, bt::Distance(back, player[i]));
+        }
+        Check("the stop taken back is the player's blade", worst < 0.01f && Moved(katana, frame, rHis.fix[0]) > 3.0f);
+    }
+    // What it was: the strips alone let a slow blade lying along them through, and never said so (no
+    // `let through`).
+    wc::Shape strips = Held(false);
+    strips.plate.on = false;
+    const float into[3] = {0, 1, 0}, up[3] = {0, 0, 1}, flat[3] = {0, -20, -45};
+    const wc::Shape katana2 = wc::ShapeOf(hb::Katana(0.0f));
+    const Run b = Push(katana2, strips, flat, up, into, 20.0f, 30.0f);
+    Check("before: a slow blade along the strips went through", b.touched && !b.kept && b.through == 0);
+    // The box and the words.
+    const shieldstop::Config none = shieldstop::Parse(false, ""), words = shieldstop::Parse(true, "low 0 most 40 face -3 thick 4");
+    Check("shield_stop: no file is off, an empty one on", !none.on && shieldstop::Parse(true, "").on &&
+                                                             !shieldstop::Parse(true, "off").on);
+    Check("shield_stop: its words", !words.low && words.most == 40.0f && words.face == -3.0f && words.thick == 4.0f);
+    wc::Plate p;
+    const float low[3] = {-31, -8, -31}, high[3] = {31, 4, 31}, lowTall[3] = {-63, -9, -41}, highTall[3] = {63, 5, 42},
+                bad[3] = {25, -8, -31};
+    Check("shield_stop: a round one's plate", shieldstop::PlateOf(low, high, words, &p) && p.round && p.y == -3.0f &&
+                                                  p.halfX == 31.0f);
+    Check("shield_stop: a tall one's", shieldstop::PlateOf(lowTall, highTall, shieldstop::Config(), &p) && !p.round &&
+                                           p.halfX == 63.0f && std::fabs(p.y + 5.5f) < 1e-4f);
+    Check("shield_stop: not a sword's box", !shieldstop::PlateOf(bad, high, words, &p));
+}
+}  // namespace plate
+
 }  // namespace
 
 int main() {
+    plate::Test();
     TestClosest();
     TestShapes();
     TestSlowTouch();

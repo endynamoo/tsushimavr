@@ -628,7 +628,6 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
         L"ragdoll.txt",  // the ragdoll on enemies' deaths: probe (logs) or on (writes); off without it (RagdollGame.h)
-        L"hit_react.txt",  // a punched head kicks back, a struck body yields, a slice pulls the shoulder: on (writes), off; probe (logs only) without it; body/shoulder <deg> (HitReact.h, HitReactBody.h)
         L"blood.txt",  // more blood (x2.5), on without it (Blood.h)
         L"no_glints.txt",  // the red and blue glints refused at the source, on without it; off shows them (NoGlints.h)
         L"attack_tell.txt",  // a buzz for an attack at Jin (two: red, one: blue), on without it; off, red/blue <effect> (NoGlints.h)
@@ -989,6 +988,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "ai\n"},
         // Guards wear, react and break (GuardStagger.h, 2026-12-17); not headset-tested yet.
         {Tab::Combat, L"guard_stagger.txt", Kind::On, L"Stagger: solid hits on an enemy's guard or shield make them react and wear the guard down until it breaks; then they are open, and can be finished", 0, {}, {}, {}, Rule::None, false, true},
+        // The struck bone goes with the blow (BoneGive.h, 2026-12-17); not headset-tested yet.
+        {Tab::Combat, L"hit_react.txt", Kind::On, L"Hit reactions: an enemy's body gives where you hit it: the head snaps, a shoulder twists, the shield arm is knocked aside, a knee buckles; harder hits push further, brutes give less", 0, {}, {}, {}, Rule::None, false, true, "on\n"},
+        // An enemy's shield is solid for the drawn blade (ShieldStop.h, 2026-12-17); not headset-tested yet.
+        {Tab::Combat, L"shield_stop.txt", Kind::On, L"Solid shields: an enemy's shield stops your blade at any speed; a slow blade no longer slides through it", 0, {}, {}, {}, Rule::None, false, true},
         // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
         {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").

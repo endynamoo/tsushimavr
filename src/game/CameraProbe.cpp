@@ -114,6 +114,7 @@
 #include "game/SpotProbe.h"
 #include "game/TwoHand.h"
 #include "game/Weapon.h"
+#include "game/ShieldStopGame.h"
 #include "game/WeaponCollide.h"
 #include "game/WeaponFinder.h"
 #include "game/WeaponKit.h"
@@ -4735,6 +4736,7 @@ void ShowBlade(uintptr_t job, const float* sword) {
         const float z = heldblade::SwingZ(katana, i);  // 5 to 85: the tip is at 85.6
         const float at[3] = {0.0f, nativedraw::CurveY(z, radius, level), z};
         nativedraw::ToModel(at, sword, model[i]);
+        shieldstop::Unstop(kKatanaSlot, model[i]);  // the swing is the player's, not the stopped blade's
         nativedraw::ToModel(model[i], root, world[i]);
     }
     realhit::SetBlade(model, world);
@@ -5449,6 +5451,33 @@ WeaponPairNow CollideWeapons(const float world[16], const PairEntry pairOf[2], b
         }
     }
     return out;
+}
+
+// shield_stop.txt (ShieldStop.h): the weapon in `slot`, `frame` as the player holds it now (Jin's model
+// space), held against the nearest enemy's shield: its hand (`target`) moved to where the stopped one
+// is. Before his body's and the world's stops, after the other held weapon's. Returns the buzz.
+float StopAtShields(int slot, const float world[16], const float frame[16], const collisionlayer::Collider& collider,
+                    float hands, const char* why, nativearms::HandTarget* target) {
+    weaponcollide::Shape shape = collisionlayer::PairView(collider);
+    if (shape.plate.on) {
+        return 0.0f;  // a held shield bashes theirs (ShieldBash.h)
+    }
+    if (collider.spec.curved) {
+        const float radius = g_swordCurve.load(std::memory_order_relaxed);
+        const float level = g_swordLevel.load(std::memory_order_relaxed);
+        for (int i = 0; i < weaponcollide::kPoints; ++i) {
+            shape.local[i][1] = nativedraw::CurveY(shape.local[i][2], radius, level);
+        }
+        shape.hand[1] = nativedraw::CurveY(shape.hand[2], radius, level);
+    }
+    bladetouch::Correction fix;
+    float pivot[3], push = 0.0f;
+    if (!shieldstop::Stop(slot, world, frame, shape, hands, why == nullptr,
+                          g_swordTurnLength.load(std::memory_order_relaxed), &fix, pivot, &push)) {
+        return 0.0f;
+    }
+    swordbody::MoveHand(fix, pivot, target->wrist, target->fingers, target->thumb);
+    return push > 0.0f ? touchbuzz::Strength(-push) : 0.0f;
 }
 
 // The stronger of the two, without small steps.
@@ -10142,6 +10171,7 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
             for (int k = 0; k < 3; ++k) {
                 model[i][k] -= recoil ? recoil[k] : 0.0f;
             }
+            shieldstop::Unstop(kTantoSlot, model[i]);
             nativedraw::ToModel(model[i], root, world[i]);
         }
         // dual_wield.txt: with the katana in the other hand, the second blade (FirstBlade).
@@ -10779,6 +10809,7 @@ void PoseForeignHand(uintptr_t job, int of, const foreignweapon::Now& now, bool 
     for (int i = 0; i < swing::kPoints; ++i) {
         const float at[3] = {0.0f, 0.0f, foreignweapon::SwingZ(now.foreign, i)};
         nativedraw::ToModel(at, model, points[i]);
+        shieldstop::Unstop(ForeignSlot(side), points[i]);
         nativedraw::ToModel(points[i], root, pointsWorld[i]);
     }
     // Its real hits' shares by swing point (P1: a pole's head, point and haft; a sword's, off).
@@ -12047,6 +12078,14 @@ void StopForeign(int main, uintptr_t joints, const float* chest, const nativespi
             describedShaped = shaped;
         }
     }
+    if (held) {
+        const int second = g_poleSupport.load(std::memory_order_relaxed);
+        pairBuzz = std::fmax(pairBuzz, StopAtShields(slot, world, frame, collider,
+                                                     second >= 0 && second != main ? 2.0f : 1.0f, why, &target));
+        if (dualwield::HandJoint(main, target, hand)) {
+            nativedraw::Compose(stop.local, hand, frame);
+        }
+    }
     SheathColliders sheaths;
     if (katanaScabbard && nativesword::Rigid(katanaScabbard)) {
         std::memcpy(sheaths.katanaPose, katanaScabbard, sizeof(sheaths.katanaPose));
@@ -12834,6 +12873,13 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         // Its collision layer (CollisionLayer.h): the katana's and the tanto's are today's shapes.
         const collisionlayer::Collider collider =
             collisionlayer::ColliderOf(blade, isTanto ? "the tanto" : "the katana");
+        {
+            float hand[16], frame[16];
+            if (held && dualwield::HandJoint(blade.side, *target, hand) && heldblade::FromHand(blade, hand, frame)) {
+                pairBuzz = std::fmax(pairBuzz, StopAtShields(slot, world, frame, collider, 1.0f + t.weight, bodyWhy,
+                                                             target));
+            }
+        }
         const float bodyBuzz =
             isTanto ? StopSwordAtBody<kTantoSlot>(joints, chest, torso, scabbard, held, bodyWhy,
                                                   !gameMove, blade, collider, sheathPath, sheaths,

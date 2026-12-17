@@ -136,5 +136,21 @@ x0.4; heavy two-handed swings (x1.25 to x2.0) 3, or 2 from x1.6. A normal enemy:
   `light flinch` in the file, live.
 - Whether a brute's class has a Stumble and a Flinch in his stun map (`+0xB4F180` looks them up by
   class). The `nothing started` lines tell.
-- `hit_react.txt`'s body give never takes a brute: `his rig lacks a spine or shoulder joint by name`
-  [log]. Not changed here.
+- `hit_react.txt`'s body give never took a brute, nor anybody else. Since 2026-12-17 it takes every rig, and
+  a blow his guard stops knocks the arm that holds it aside (HIT-REACTIONS.md "The give").
+
+## The shield is solid (2026-12-17, `shield_stop.txt`, `src/game/ShieldStop.h`)
+
+The owner, bout 370: "You can slowly pass the katana through it when it should be blocked but when a fast
+swing approaches it is correctly blocked." Only swings that count ever met an enemy's shield. Now the drawn
+blade is held at its face, or its rim, at any speed, and the hand with it, as at a wall. No damage and no wear
+from it: the swing is still judged by where the player has the blade. It does not stand (and a swing goes
+through) in slow motion, Mushin, Kanashibari's realm or a pair, or while his guard is broken or knocked away.
+With his guard merely down, a swing that crosses the shield is now stopped by the wood and wears the guard
+(`low 0`: it lands, as before); one that goes round it lands.
+
+Words: `low 1`, `most 60` (cm past it before it lets go), `thick 5`, `face <cm>` (where the board is along the
+shield's Y; without it, a guess from its box), `grow 1`, `off`. Log: `shield stop:`.
+
+The player's own shield against the player's own blade had the same fault for another reason
+(`src/game/WeaponCollide.h`, "A shield is a PLATE").

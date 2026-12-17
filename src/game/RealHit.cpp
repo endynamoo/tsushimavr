@@ -45,6 +45,7 @@
 #include "game/LiveRagdoll.h"
 #include "game/RagdollGame.h"
 #include "game/HitReactBodyGame.h"
+#include "game/ShieldStopGame.h"
 #include "game/HitReactGame.h"
 #include "game/DismemberGame.h"
 #include "platform/SliceProbe.h"
@@ -4136,8 +4137,23 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             const bool knocked =
                 stagger.on && guardstagger::Down(g_guardBook.Find(owner), GetTickCount64());
             const bool up = enemyguard::AiUp(w, ago) && !knocked;
-            const enemyguard::AiVerdict verdict = enemyguard::DecideAi(
+            enemyguard::AiVerdict verdict = enemyguard::DecideAi(
                 mayGuard, true, up, guardCut != mushin::GuardCut::Kept);
+            // shield_stop.txt (ShieldStop.h): a shield held low is still wood: the blade that
+            // crosses it stops there. One that goes round it never met it.
+            if (verdict == enemyguard::AiVerdict::GuardDown && !knocked &&
+                guardCut == mushin::GuardCut::Kept && enemyguard::IsShield(guard.type) &&
+                shieldstop::LowStops()) {
+                verdict = enemyguard::AiVerdict::Stopped;
+                static uint32_t said = 0;
+                if (said != g_swing.number()) {
+                    said = g_swing.number();
+                    Log("shield stop: swing %u at %llX met the shield of %llX with his guard down: the wood stops it "
+                        "(`low 0`: it lands)",
+                        g_swing.number(), static_cast<unsigned long long>(target),
+                        static_cast<unsigned long long>(owner));
+                }
+            }
             static ULONGLONG logged = 0;
             if (GetTickCount64() - logged >= 200) {
                 logged = GetTickCount64();
@@ -4292,6 +4308,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             met.move[k] = -hit.speed[k];  // back the way it came
         }
         blockhit::Show(met);
+        // hit_react.txt: the arm that holds what stopped it is knocked aside (BoneGive.h).
+        if (const uintptr_t bearer = guard.owner ? guard.owner : target; !realmParry) {
+            int32_t kind = -1;
+            ReadValue(bearer + animal::kArchetype, &kind);
+            hitreact::body::NoteGuarded(jin, bearer, guard.at, raw, guardPower, animal::Name(kind),
+                                        ReactRank(bearer), enemyguard::IsShield(guard.type));
+        }
         g_followed = target;
         g_followedKind = nullptr;
         g_before = Health(target);
@@ -6489,7 +6512,7 @@ int BlowToDismember(const dismember::Blow& b, const Hit& hit, float speed, bool 
     const int spots = gash::NoteHit(b);  // gash.txt: blood spots along the cut (Gash.h)
     deathprobe::NoteHit(b, speed);  // death_probe.txt: the hit, for a death that follows
     ragdoll::NoteHit(b);  // ragdoll.txt: the killing blow's push (RagdollGame.h)
-    // hit_react.txt stage 2 (HitReactBodyGame.h): his body yields with the blade, people only.
+    // hit_react.txt, the give (HitReactBodyGame.h): the bone it struck goes with the blade.
     if (!animal && !horse) hitreact::body::NoteBlow(b, ReactRank(hit.target));
     return spots;
 }
@@ -8182,6 +8205,14 @@ bool Finishing() {
             g_moveActed.load(std::memory_order_relaxed));
 }
 
+bool InGameMoveNow(uintptr_t person) { return person && InGameMove(person); }
+
+bool ShieldStands(uintptr_t bearer) {
+    return bearer && Health(bearer) > 0.0f && !Suffering(bearer) && !blockhit::SlowMotion() &&
+           !mushin::Active() && !Broken(bearer) && !kanashibari::IsBound(bearer) && !InGameMove(bearer) &&
+           !guardstagger::Down(g_guardBook.Find(bearer), GetTickCount64());
+}
+
 bool MushinStrikeHolds() {
     return g_moving.load(std::memory_order_relaxed) &&
            g_moveIsMushin.load(std::memory_order_relaxed);
@@ -9050,12 +9081,16 @@ void HeadKick(uintptr_t jin, uintptr_t target, const float at[3], const float ve
     float most = NAN;
     ChargeClass(target, &archetype, &flags, &most);
     const eliteboss::Rank rank = eliteboss::RankOf(flags, archetype);
-    hitreact::NotePunch(jin, target, at, velocity, height, killed, animal::Name(archetype),
-                        static_cast<int>(rank));
+    // The give (BoneGive.h) has the head too; stage 1's kick is for a rig it cannot take.
+    if (!hitreact::body::NotePunch(jin, target, at, velocity, height, killed, animal::Name(archetype),
+                                   static_cast<int>(rank))) {
+        hitreact::NotePunch(jin, target, at, velocity, height, killed, animal::Name(archetype),
+                            static_cast<int>(rank));
+    }
 }
 
-// hit_react.txt stage 2 (HitReactBodyGame.h): a landed punch to his body (not the head) makes
-// his spine yield along the fist, and a shoulder punch pulls that shoulder. Logs whether taken.
+// hit_react.txt, the give (HitReactBodyGame.h): a landed punch, kick or bash pushes the bone it
+// struck along the blow. Logs whether taken.
 void BodyKick(uintptr_t jin, uintptr_t target, const float at[3], const float velocity[3], float height,
               bool killed) {
     int32_t archetype = -1;
@@ -9555,6 +9590,13 @@ void ParryKickUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         reaction = MakeHit(blocked) ? "a stagger (a blocked-tag hit)" : "the stagger hit FAILED";
     } else if (effect.stagger) {
         reaction = "no stagger (guard_react.txt 0, or the tag hook is not in)";
+    }
+    if (made) {
+        // hit_react.txt: a kick is no slower than kKickCmS for the give, whatever the arm's swing was.
+        constexpr float kKickCmS = 700.0f;
+        const float times = std::fmax(1.0f, kKickCmS / std::fmax(1.0f, fastest.speed));
+        const float way[3] = {fastest.way[0] * times, fastest.way[1] * times, fastest.way[2] * times};
+        BodyKick(jin, foe, hit.at, way, hit.at[2] - foeAt[2], killed);
     }
     bool launched = false;
     if (made && launch > 0.0f) {
@@ -11602,6 +11644,7 @@ void NoteJinStruck(float amount) {
 void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     SayHeldCount(GetTickCount64());  // the attack cooldown's held hits (BlockCooldown.h)
     StaggerStep(jin, ignore);        // guards broken, whole again, recovering (GuardStagger.h)
+    shieldstop::Step(jin);           // the shields near him, for the drawn blade (ShieldStop.h)
     static LARGE_INTEGER last{};
     LARGE_INTEGER time{}, frequency{};
     QueryPerformanceCounter(&time);
@@ -12366,6 +12409,10 @@ public:
                 const std::string staggerText =
                     switches::SwitchText(v.Dir(), L"guard_stagger.txt", &staggerOn);
                 realhit::SetGuardStagger(staggerOn, staggerText);
+                // shield_stop.txt: an enemy's shield stops the drawn blade at any speed (ShieldStop.h).
+                bool stopOn = false;
+                const std::string stopText = switches::SwitchText(v.Dir(), L"shield_stop.txt", &stopOn);
+                shieldstop::SetFile(stopOn, stopText);
                 break;
             }
             case feature::SwitchPoint::AfterCombatPace: {

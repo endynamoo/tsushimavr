@@ -94,10 +94,11 @@ void TestTable() {
     // by default, the owner's rule). raiken.txt (2026-12-11, Raiken: on by default, the owner's
     // rule). ibuki.txt (2026-12-11, Ibuki: the same). kanashibari.txt (2026-12-14, the secret
     // jutsu: the same). jutsu_loadout.txt (2026-12-14, the jutsu loadout: the same).
-    // guard_stagger.txt (2026-12-17, guards that wear and break: the same).
+    // guard_stagger.txt (2026-12-17, guards that wear and break: the same). hit_react.txt and
+    // shield_stop.txt (2026-12-17, the struck bone gives; solid shields: the same).
     // voice_slow.txt (2026-12-14, the enemy voices in the slow motion: the same).
     // shield_sounds.txt (2026-12-17, a held shield's own sounds: the same).
-    Check("table: the tested settings", tested == 51);
+    Check("table: the tested settings", tested == 53);
     for (const wchar_t* file : {L"anchors.txt", L"open_hand.txt", L"fingers.txt", L"hand_touch.txt",
                                 L"self_touch.txt", L"room_scale.txt", L"real_hits.txt",
                                 L"physical_blocks.txt", L"stereo_on.txt"}) {
@@ -241,7 +242,7 @@ void TestFiles() {
     // tanto.txt and Mushin; quiver_mesh.txt; lunge.txt).
     size_t testedCount = 0;
     for (const Setting& s : Settings()) testedCount += s.tested ? 1 : 0;
-    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 51);
+    Check("defaults: the tested files", wanted.size() == testedCount && testedCount == 53);
     Check("defaults: no file means the mod's own off, not the default",
           !FromFile(on, false, "").on && Default(on).on);
 

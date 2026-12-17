@@ -121,6 +121,12 @@ int LastHits(damage::Landed* out, int most);
 // Whether such a finisher runs now (from the press until just after the enemy is dead), or
 // a standoff's strike (Standoff.h).
 bool Finishing();
+// The game's thread: a move of the game's has `person` now (a finisher of the samurai's, any pair).
+bool InGameMoveNow(uintptr_t person);
+// The game's thread (shield_stop.txt, ShieldStop.h): whether the shield `bearer` carries stops the
+// blade now: not in slow motion, in Mushin or Kanashibari, in a pair, or while his guard is broken or
+// knocked away (a swing goes through it then).
+bool ShieldStands(uintptr_t bearer);
 // The camera update only (DirectBlock.h, migration step 5): the game's guard asked of Jin's
 // katana by its learned key (reason 123, then 117), in place of LB. True if the game took it.
 struct GuardAsk {
