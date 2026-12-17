@@ -10,7 +10,8 @@
 #include "game/Headwear.h"
 #include "game/HeadwearGame.h"
 
-// The bow on the back, out of the player's own view only (BowView.h, BowViewGame.h).
+// The bow and the stowed shield on the back, out of the player's own view only (BowView.h,
+// BowViewGame.h).
 namespace tsv::bowview {
 namespace {
 
@@ -42,29 +43,33 @@ bool ReadValue(uintptr_t address, T* out) {
 std::atomic<bool> g_on{true};
 bool g_onSaid = false;  // the control thread's
 
-// The draw hooks' view of it.
-std::atomic<uintptr_t> g_model{0};  // the stowed bow's model (0: not stowed, or not known)
-std::atomic<bool> g_out{false};
+// One for the bow and one for the stowed shield (Thing).
+struct State {
+    const char* name;
+    // The draw hooks' view of it.
+    std::atomic<uintptr_t> model{0};  // the stowed thing's model (0: not stowed, or not known)
+    std::atomic<bool> outNow{false};
+    // [pass][0 drawn, 1 skipped], and those at the twins, since the last line.
+    std::atomic<uint32_t> draws[3][2] = {};
+    std::atomic<uint32_t> twinDraws{0};
+    std::atomic<uint32_t> skippedEver{0};
+    // The pose's.
+    Stowed stowed;
+    uintptr_t item = 0;       // whose model was read
+    uintptr_t itemModel = 0;  // its model, 0 not known
+    int parts = 0, rigid = 0;
+    bool saidOut = false;     // the last line said it is out of the view
+    uint64_t changedAt = 0;
+    uint32_t skippedAtHide = 0;
+    bool healthSaid = false;
+    uint64_t summaryTick = 0;
+    uint64_t linesTick = 0;
+    uint32_t lines = 0, quiet = 0;
+};
+State g_things[kThings] = {{"bow"}, {"shield"}};
 std::atomic<bool> g_twins{false};
-// [pass][0 drawn, 1 skipped], and those at the twins, since the last line.
-std::atomic<uint32_t> g_draws[3][2] = {};
-std::atomic<uint32_t> g_twinDraws{0};
-std::atomic<uint32_t> g_skippedEver{0};
 
-// The pose's.
-Stowed g_stowed;
-uintptr_t g_item = 0;       // whose model was read
-uintptr_t g_itemModel = 0;  // its model, 0 not known
-int g_parts = 0, g_rigid = 0;
-bool g_saidOut = false;     // the last line said it is out of the view
-uint64_t g_changedAt = 0;
-uint32_t g_skippedAtHide = 0;
-bool g_healthSaid = false;
-uint64_t g_summaryTick = 0;
-uint64_t g_linesTick = 0;
-uint32_t g_lines = 0, g_quiet = 0;
-
-// The bow's model, checked to be its own ([model +0x68] is the bow), and its rigid parts.
+// A thing's model, checked to be its own ([model +0x68] is the thing), and its rigid parts.
 uintptr_t ModelOf(uintptr_t item, int* parts, int* rigid) {
     uintptr_t model = 0, owner = 0, resource = 0, list = 0;
     int32_t count = 0;
@@ -85,29 +90,29 @@ uintptr_t ModelOf(uintptr_t item, int* parts, int* rigid) {
     return model;
 }
 
-bool LineAllowed(uint64_t now) {
-    if (now - g_linesTick >= kSummaryMs) {
-        g_linesTick = now;
-        g_lines = 0;
+bool LineAllowed(State& t, uint64_t now) {
+    if (now - t.linesTick >= kSummaryMs) {
+        t.linesTick = now;
+        t.lines = 0;
     }
-    if (g_lines >= kMostChangeLines) {
-        ++g_quiet;
+    if (t.lines >= kMostChangeLines) {
+        ++t.quiet;
         return false;
     }
-    ++g_lines;
+    ++t.lines;
     return true;
 }
 
 struct Counts {
     uint32_t out = 0, drawn = 0, shadow = 0, other = 0, twins = 0;
 };
-Counts TakeCounts() {
+Counts TakeCounts(State& t) {
     Counts c;
-    c.out = g_draws[0][1].exchange(0, std::memory_order_relaxed);
-    c.drawn = g_draws[0][0].exchange(0, std::memory_order_relaxed);
-    c.shadow = g_draws[1][0].exchange(0, std::memory_order_relaxed);
-    c.other = g_draws[2][0].exchange(0, std::memory_order_relaxed);
-    c.twins = g_twinDraws.exchange(0, std::memory_order_relaxed);
+    c.out = t.draws[0][1].exchange(0, std::memory_order_relaxed);
+    c.drawn = t.draws[0][0].exchange(0, std::memory_order_relaxed);
+    c.shadow = t.draws[1][0].exchange(0, std::memory_order_relaxed);
+    c.other = t.draws[2][0].exchange(0, std::memory_order_relaxed);
+    c.twins = t.twinDraws.exchange(0, std::memory_order_relaxed);
     return c;
 }
 
@@ -121,97 +126,104 @@ void SetOn(bool on) {
         on ? "left out of your own view until a hand takes it; its shadow keeps it" : "shown");
 }
 
-void Update(uintptr_t item, bool onBack, bool inHand, uint64_t now) {
-    if (item != g_item || (item && !g_itemModel)) {
-        // A new bow, or one whose model was not there yet.
-        const bool fresh = item != g_item;
-        g_item = item;
-        g_itemModel = item ? ModelOf(item, &g_parts, &g_rigid) : 0;
-        if (g_itemModel) {
-            Log("bow view: the bow %llX, its model %llX: %d parts, %d rigid%s",
-                static_cast<unsigned long long>(item), static_cast<unsigned long long>(g_itemModel),
-                g_parts, g_rigid,
-                NeedsTwins(g_rigid, false) ? " (the instanced draw lists are watched too)" : "");
-            if (NeedsTwins(g_rigid, false)) g_twins.store(true, std::memory_order_relaxed);
+void Update(Thing which, uintptr_t item, bool onBack, bool inHand, bool nearEye, uint64_t now) {
+    State& t = g_things[static_cast<int>(which)];
+    if (item != t.item || (item && !t.itemModel)) {
+        // A new one, or one whose model was not there yet.
+        const bool fresh = item != t.item;
+        t.item = item;
+        t.itemModel = item ? ModelOf(item, &t.parts, &t.rigid) : 0;
+        if (t.itemModel) {
+            Log("bow view: the %s %llX, its model %llX: %d parts, %d rigid%s",
+                t.name, static_cast<unsigned long long>(item), static_cast<unsigned long long>(t.itemModel),
+                t.parts, t.rigid,
+                NeedsTwins(t.rigid, false) ? " (the instanced draw lists are watched too)" : "");
+            if (NeedsTwins(t.rigid, false)) g_twins.store(true, std::memory_order_relaxed);
         } else if (item && fresh) {
-            Log("bow view: the bow %llX has no model of its own at +0x2E8 yet: it stays in the view",
-                static_cast<unsigned long long>(item));
+            Log("bow view: the %s %llX has no model of its own at +0x2E8 yet: it stays in the view",
+                t.name, static_cast<unsigned long long>(item));
         }
     } else if (item) {
-        // The game may give the same bow another model (a skin): followed from this pose.
+        // The game may give the same thing another model (a skin): followed from this pose.
         uintptr_t model = 0;
-        if (!ReadValue(item + kModelAt, &model) || model != g_itemModel) g_itemModel = 0;
+        if (!ReadValue(item + kModelAt, &model) || model != t.itemModel) t.itemModel = 0;
     }
     Input in;
     in.on = g_on.load(std::memory_order_relaxed);
-    in.ready = g_itemModel != 0 && headwear::SkipsReady();
+    in.ready = t.itemModel != 0 && headwear::SkipsReady();
     in.item = item;
     in.onBack = onBack;
     in.inHand = inHand;
+    in.nearEye = nearEye;
     in.headOut = headwear::HeadLeftOut();
     in.now = now;
-    const Why why = g_stowed.Update(in);
+    const Why why = t.stowed.Update(in);
     const bool out = why == Why::Hidden;
     // The flag goes before the model on the way in and after it on the way out, so no draw of
-    // another model is ever taken for the bow's.
-    const uintptr_t stowed = onBack && !inHand ? g_itemModel : 0;
-    if (!out) g_out.store(false, std::memory_order_release);
-    g_model.store(stowed, std::memory_order_release);
-    if (out) g_out.store(true, std::memory_order_release);
+    // another model is ever taken for this one's.
+    const uintptr_t stowed = onBack && !inHand ? t.itemModel : 0;
+    if (!out) t.outNow.store(false, std::memory_order_release);
+    t.model.store(stowed, std::memory_order_release);
+    if (out) t.outNow.store(true, std::memory_order_release);
 
-    if (out != g_saidOut) {
-        g_saidOut = out;
-        const uint64_t since = g_changedAt ? now - g_changedAt : 0;
-        g_changedAt = now;
-        const Counts c = TakeCounts();
-        g_summaryTick = now;
+    if (out != t.saidOut) {
+        t.saidOut = out;
+        const uint64_t since = t.changedAt ? now - t.changedAt : 0;
+        t.changedAt = now;
+        const Counts c = TakeCounts(t);
+        t.summaryTick = now;
         if (out) {
-            g_skippedAtHide = g_skippedEver.load(std::memory_order_relaxed);
-            g_healthSaid = false;
+            t.skippedAtHide = t.skippedEver.load(std::memory_order_relaxed);
+            t.healthSaid = false;
         }
-        if (LineAllowed(now)) {
+        if (LineAllowed(t, now)) {
             if (out) {
-                Log("bow view: HIDDEN from your view (%s; its shadow keeps it)%s", WhyName(why),
-                    g_quiet ? "; some lines were left out" : "");
+                Log("bow view: the %s HIDDEN from your view (%s; its shadow keeps it)%s", t.name, WhyName(why),
+                    t.quiet ? "; some lines were left out" : "");
             } else {
-                Log("bow view: SHOWN (%s) after %llu ms; its main-view draws left out %u, its shadow's "
+                Log("bow view: the %s SHOWN (%s) after %llu ms; its main-view draws left out %u, its shadow's "
                     "drawn %u%s",
-                    WhyName(why), static_cast<unsigned long long>(since), c.out, c.shadow,
-                    g_quiet ? "; some lines were left out" : "");
+                    t.name, WhyName(why), static_cast<unsigned long long>(since), c.out, c.shadow,
+                    t.quiet ? "; some lines were left out" : "");
             }
-            g_quiet = 0;
+            t.quiet = 0;
         }
     }
     if (!out) return;
-    if (!g_healthSaid && now - g_changedAt >= kHealthMs) {
-        g_healthSaid = true;
-        if (g_skippedEver.load(std::memory_order_relaxed) == g_skippedAtHide) {
+    if (!t.healthSaid && now - t.changedAt >= kHealthMs) {
+        t.healthSaid = true;
+        if (t.skippedEver.load(std::memory_order_relaxed) == t.skippedAtHide) {
             const bool had = g_twins.exchange(true, std::memory_order_relaxed);
-            Log("bow view: hidden for a second and NO draw of the bow was left out: %s",
+            Log("bow view: hidden for a second and NO draw of the %s was left out: %s", t.name,
                 had ? "its draws go another way, so it stays in the view"
                     : "the instanced draw lists are watched too from now");
         }
     }
-    if (now - g_summaryTick >= kSummaryMs) {
-        const uint64_t ms = now - g_summaryTick;
-        g_summaryTick = now;
-        const Counts c = TakeCounts();
-        Log("bow view: hidden: in %.0f s %u of the bow's main-view draws left out, %u drawn; its "
+    if (now - t.summaryTick >= kSummaryMs) {
+        const uint64_t ms = now - t.summaryTick;
+        t.summaryTick = now;
+        const Counts c = TakeCounts(t);
+        Log("bow view: hidden: in %.0f s %u of the %s's main-view draws left out, %u drawn; its "
             "shadow's %u drawn, %u by other cameras; %u at the instanced lists",
-            ms * 0.001f, c.out, c.drawn, c.shadow, c.other, c.twins);
+            ms * 0.001f, c.out, t.name, c.drawn, c.shadow, c.other, c.twins);
     }
 }
 
-bool IsStowedBow(uintptr_t binding) {
-    return binding && g_model.load(std::memory_order_acquire) == binding;
+int StowedThing(uintptr_t binding) {
+    if (!binding) return -1;
+    for (int i = 0; i < kThings; ++i) {
+        if (g_things[i].model.load(std::memory_order_acquire) == binding) return i;
+    }
+    return -1;
 }
 
-bool Out() { return g_out.load(std::memory_order_acquire); }
+bool Out(int thing) { return g_things[thing].outNow.load(std::memory_order_acquire); }
 
-void NoteDraw(int pass, bool skipped, bool twin) {
-    g_draws[pass][skipped ? 1 : 0].fetch_add(1, std::memory_order_relaxed);
-    if (skipped) g_skippedEver.fetch_add(1, std::memory_order_relaxed);
-    if (twin) g_twinDraws.fetch_add(1, std::memory_order_relaxed);
+void NoteDraw(int thing, int pass, bool skipped, bool twin) {
+    State& t = g_things[thing];
+    t.draws[pass][skipped ? 1 : 0].fetch_add(1, std::memory_order_relaxed);
+    if (skipped) t.skippedEver.fetch_add(1, std::memory_order_relaxed);
+    if (twin) t.twinDraws.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool TwinsWanted() { return g_twins.load(std::memory_order_relaxed); }

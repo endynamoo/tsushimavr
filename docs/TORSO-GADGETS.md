@@ -590,7 +590,7 @@ game side is CameraProbe.cpp: `OnArrowLaunch` and `MakeMultiNock` queue each arr
 
 The owner (headset): "When I mentioned the kunai math I meant for when it rotates around my wrist
 BEFORE I pick it up - I have to guess where it's going to go." The wrist anchor (the kunai and the
-darts on the left forearm, the map scroll on the right, a shield slung on the left forearm) took
+darts on the left forearm, the map scroll on the right, a shield slung on the left forearm until 2026-12-17, then on the back) took
 its roll from the back of the hand, the controller's whole roll. The skin and the sleeve follow
 the forearm's skinned joints (505, 508, 509, 510; `ForearmTwist.h`), which turn by only their
 share of it (10% at the elbow, then 25/50/75% of the rest), so at the kunai's middle the arm

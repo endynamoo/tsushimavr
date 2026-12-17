@@ -164,7 +164,7 @@ struct Pose {
     void Image() {
         now += 11;
         fw::SlungNow slung;
-        bool full[2] = {fw::Slung(bs::Slot::Back, &slung), fw::Slung(bs::Slot::Forearm, &slung)};
+        bool full[2] = {fw::Slung(bs::Slot::Back, &slung), fw::Slung(bs::Slot::Shield, &slung)};
         for (int side = 0; side < 2; ++side) {
             const bool pressed = grip[side] && !was[side];
             was[side] = grip[side];
@@ -251,8 +251,8 @@ void Bout368() {
     p.Release(1, true);
     // 08:19:15: the shield let go there too: the saber came into the open left hand then.
     p.Release(0, true);
-    Check("368: the shield goes onto the forearm, the back untouched",
-          InSlot(bs::Slot::Forearm) == shield.at() && InSlot(bs::Slot::Back) == saber.at());
+    Check("368: the shield goes into its own slot, the weapon untouched",
+          InSlot(bs::Slot::Shield) == shield.at() && InSlot(bs::Slot::Back) == saber.at());
     Check("368: no swap", p.swapped.into == bs::Into::Put && !Logged("SWAP"));
     Check("368: both hands free", !fw::Busy(0) && !fw::Busy(1));
     // With both full: the sword by the right hand, the shield by the left, in either order.
@@ -260,19 +260,19 @@ void Bout368() {
     p.Reach(1);
     Check("both full: the shield to the left hand, the saber to the right",
           InHand(0) == shield.at() && InHand(1) == saber.at());
-    // A sword slung beside a full forearm.
+    // A sword slung beside a stowed shield.
     p.Release(0, true);
     p.Release(1, true);
-    Check("a sword slung with a full forearm: both there",
-          InSlot(bs::Slot::Forearm) == shield.at() && InSlot(bs::Slot::Back) == saber.at() && !Logged("SWAP"));
-    // Only the forearm full: either hand takes it.
+    Check("a sword slung with a shield stowed: both there",
+          InSlot(bs::Slot::Shield) == shield.at() && InSlot(bs::Slot::Back) == saber.at() && !Logged("SWAP"));
+    // Only the shield there: either hand takes it.
     p.Reach(1);
     p.Release(1, false);
     Check("let go away from the shoulder: it falls", saber.kind() == fw::kDynamic && !g_takenNow.count(saber.at()));
     p.Reach(1);
     Check("only the shield left: the right hand takes it", InHand(1) == shield.at());
     p.Release(1, false);
-    Check("nothing left", !InHand(0) && !InHand(1) && !InSlot(bs::Slot::Back) && !InSlot(bs::Slot::Forearm) &&
+    Check("nothing left", !InHand(0) && !InHand(1) && !InSlot(bs::Slot::Back) && !InSlot(bs::Slot::Shield) &&
                               g_takenNow.empty());
 }
 

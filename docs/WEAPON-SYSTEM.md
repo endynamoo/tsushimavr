@@ -909,19 +909,33 @@ forearm, and one holder served both hands.
   `kForeignLeftSlot`), recoil pair and grip watch in CameraProbe.cpp. A pole's haft takes the other
   hand only when that hand is empty. With an enemy's blade in each hand the right one is the first
   for real hits, the left the second (`RoleOf`).
-- **Two slots** (`backslot::Slot`): the back, the left forearm (shields). Slinging into one never
-  touches the other. Both are let go to and taken from behind the right shoulder, as before; with
-  both full the right hand takes the back's weapon and the left the shield (`TakeFrom`).
+- **Two slots** (`backslot::Slot`): a weapon's and a shield's, both on the back. Slinging into one
+  never touches the other. Both are let go to and taken from behind the right shoulder, as before;
+  with both full the right hand takes the weapon and the left the shield (`TakeFrom`). A shield may
+  also be let go behind the left shoulder (`LeftZoneDistance`): the bow there needs a press.
+- **The stowed shield** lies flat across the back, its outer face out, upright (`PlaneOf`). It was on
+  the left forearm first (the owner, bout 369: "its stowed backwards on the left arm, or you can just
+  stow it on the back to avoid confusion of it actually being equipped"), and it does not guard
+  there. A slung weapon hangs over it (`SlungFrame`'s `over`). Its axes and sizes are measured from
+  the game's meshes: +Y the handle's side, X along the handle's bar, Z across; the tall shield 126 cm
+  along X (the rings at +X), 83 across and a hollow 33 deep, the round one 62 with a dome 17 deep (the
+  cutout at -X). By the same meshes its place clears a modeled body by 10 cm, and the bow and the
+  quiver by 1 to 2 cm, on foot and in the saddle (there the tall one's lower end still reaches the
+  horse's back: it is too long). Crouched it is lifted off the ground (`kOverGround`). Live words in
+  back_slot.txt: `shield_offset`, `shield_lean`, `shield_saddle_offset`, `shield_saddle_lean`,
+  `round_shield_offset`, `round_shield_lean`.
+- **Out of the view when near** (`BowView.h` `NearView`): within 22 cm of the eye the stowed shield is
+  left out of the player's own view by the bow's draw skip (its shadow stays), shown again past 28.
 - **A swap in the same slot** (`SlingInto`): the new one goes on and the old one falls, as the hand
   that slung is open. It comes into that hand only if its grip is closed again.
 - **Nothing stays in an open hand** (`GripHold`): every weapon that comes into a hand counts as
   gripped, so an open grip lets it go at once; and a watchdog lets go after 250 ms of an open grip
   in a tracked hand, whatever release was missed. A hand that is not tracked keeps its weapon, as
   the katana's does, until it is seen again.
-- **Shields guard by side** (RealHit.cpp `g_shield`): one worn on the left arm guards beside one in
-  the right hand. With a shield in each hand the right one bashes.
-- **The record** (`Equipment.h Snapshot::slung[2]`): `mounted back` and `mounted wrist_left`, two
-  items of the same format; old records read as before.
+- **Shields guard by side** (RealHit.cpp `g_shield`): one in each hand, each its own. With a shield
+  in each hand the right one bashes.
+- **The record** (`Equipment.h Snapshot::slung[2]`): both `mounted back`, two items of the same
+  format; an older record's shield on `wrist_left` is read as on the back.
 
 **Log:** `foreign: two taken weapons at once: an enemy's round shield in the left hand, an enemy's
 saber to the right`; `foreign: back slot: SWAP: ... falls from the back: the right hand is open`;

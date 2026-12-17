@@ -92,7 +92,7 @@ struct SlotState {
     unsigned failed = 0;
     const char* dropWhy = "";
 };
-SlotState g_slots[backslot::kSlots];  // g_lock: the back, the left forearm (backslot::Slot)
+SlotState g_slots[backslot::kSlots];  // g_lock: the weapon's, the shield's (backslot::Slot)
 SlotState g_dropping[4];  // g_lock: let fall on the game's thread (DropSlotNow)
 constexpr uint64_t kSlotSayMs = 10000;
 
@@ -640,7 +640,7 @@ bool Sling(uint32_t take, bool gripClosed, Swapped* out) {
         "taken (never dropped: the game's cleanup keeps it)%s",
         kName, static_cast<unsigned long long>(next.weapon), next.foreign.def.name, next.foreign.type,
         SideName(side),
-        slot == backslot::Slot::Forearm ? "onto the left forearm (it guards there)" : "behind the right shoulder",
+        slot == backslot::Slot::Shield ? "onto the back (it does not guard there)" : "behind the right shoulder",
         static_cast<double>(now - takenAt) / 1000.0, was.weapon ? "; that slot was full: a SWAP" : "");
     if (into == backslot::Into::SwapToHand) {
         // The swap with the grip closed again: the old one into it, gliding from where it hung.
@@ -857,7 +857,7 @@ void Step(uintptr_t jin) {
     // lock held: the pose gives places while a write has it open, and a place newer than `now`
     // would read as a stale one.
     SlotStep(backslot::Slot::Back, GetTickCount64(), takeOn, guard);
-    SlotStep(backslot::Slot::Forearm, GetTickCount64(), takeOn, guard);
+    SlotStep(backslot::Slot::Shield, GetTickCount64(), takeOn, guard);
     HandStep(g_hand[0], GetTickCount64(), takeOn, guard);
     HandStep(g_hand[1], GetTickCount64(), takeOn, guard);
 }

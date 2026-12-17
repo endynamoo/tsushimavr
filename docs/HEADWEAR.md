@@ -242,6 +242,7 @@ Rules in `src/game/BowView.h` (`tests/bow_view_selftest.cpp`), the game's side i
   when a hidden bow had no draw left out in a second.
 - **The game's "Hide bow and quiver" option** (`+0x1CF5301`) is not used: it takes the quiver too,
   and it is the player's own saved setting.
-- **Word:** `bow on|off` (default on).
+- **Word:** `bow on|off` (default on). The shield stowed on the back (BackSlot.h) goes by it too, but
+  only while the eye is within 22 cm of it (shown again past 28).
 - **Log:** lines start with `bow view:`; each hide and show with its reason, and every 10 s while
   hidden the draws left out, its shadow's draws, and those at the twins.

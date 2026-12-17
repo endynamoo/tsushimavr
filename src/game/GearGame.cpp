@@ -1201,7 +1201,7 @@ int PresentTypes(int32_t out[kMostPresent]) {
             out[n++] = now.foreign.type;
         }
     }
-    for (const backslot::Slot slot : {backslot::Slot::Back, backslot::Slot::Forearm}) {
+    for (const backslot::Slot slot : {backslot::Slot::Back, backslot::Slot::Shield}) {
         foreignweapon::SlungNow slung;
         if (foreignweapon::Slung(slot, &slung) && slung.weapon && slung.foreign.type > 0) {
             out[n++] = slung.foreign.type;
@@ -1215,11 +1215,10 @@ std::string g_onBack;       // g_mutex: the back slot's weapon by name ("" none)
 
 std::string OnBackNow() {  // outside g_mutex
     std::string s;
-    for (const backslot::Slot slot : {backslot::Slot::Back, backslot::Slot::Forearm}) {
+    for (const backslot::Slot slot : {backslot::Slot::Back, backslot::Slot::Shield}) {
         foreignweapon::SlungNow slung;
         if (!foreignweapon::Slung(slot, &slung) || !slung.weapon) continue;
-        s += (s.empty() ? "" : ", ") + std::string(foreignweapon::NameOf(slung.foreign.type)) +
-             (slot == backslot::Slot::Forearm ? " on your forearm" : " slung");
+        s += (s.empty() ? "" : ", ") + std::string(foreignweapon::NameOf(slung.foreign.type)) + " slung";
     }
     return s;
 }

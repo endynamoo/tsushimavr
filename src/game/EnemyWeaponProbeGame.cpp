@@ -108,7 +108,7 @@ struct Followed {
 Followed g_followed[kMostFollowed];
 
 // Taken by Jin (SetTaken, any thread).
-// One in each hand and one in each slot (back_slot.txt, BackSlot.h: the back, the left forearm),
+// One in each hand and one in each slot (back_slot.txt, BackSlot.h: a weapon's, a shield's),
 // and those of them still to fall (ForeignWeaponGame.cpp g_dropping).
 std::mutex g_takenLock;
 uintptr_t g_taken[8] = {};  // g_takenLock

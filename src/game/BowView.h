@@ -23,7 +23,11 @@
 // The game's "Hide bow and quiver" option (+0x1CF5301) is not used: it is one saved option for both
 // things in every pass (the quiver would go too, and the shadow), and it is the player's own.
 //
-// head_view.txt word:  bow on|off   (default on)
+// The shield stowed on the back (BackSlot.h) by the same rules and the same skip, with one more: it
+// leaves the view only while the eye is near it (NearView: leaning back, in the saddle), so it is
+// seen over the shoulder otherwise. Its model is its own game object's, off any joint of his.
+//
+// head_view.txt word:  bow on|off   (default on; the shield's too)
 
 #include <cstdint>
 
@@ -40,6 +44,7 @@ enum class Why : uint8_t {
     OffBack,     // not on the back (dropped, thrown, on another joint): shown
     Settling,    // back on the back just now: shown for kSettleMs
     HeadShown,   // the head is drawn in the view too (backed up, outside, show_head): shown
+    Clear,       // the stowed shield, not near the eye: shown
     Hidden,      // on the back: left out of the view
 };
 
@@ -52,6 +57,7 @@ inline const char* WhyName(Why w) {
         case Why::OffBack: return "it is off the back";
         case Why::Settling: return "it is back on the back, settling";
         case Why::HeadShown: return "the view is backed up or the head is shown";
+        case Why::Clear: return "it is clear of the view";
         default: return "it is on the back";
     }
 }
@@ -63,6 +69,7 @@ struct Input {
     bool onBack = false;    // attached to the game's back joint (5)
     bool inHand = false;    // the left grip has it, or the game has it in the hand
     bool headOut = false;   // the head is left out of the view now
+    bool nearEye = true;    // it is near the eye (the shield: NearView; the bow: always)
     uint64_t now = 0;       // ms
 };
 
@@ -90,6 +97,7 @@ private:
         if (!in.on) return Why::Off;
         if (!in.ready) return Why::NoSkips;
         if (!in.headOut) return Why::HeadShown;
+        if (!in.nearEye) return Why::Clear;
         return in.now - since_ < kSettleMs ? Why::Settling : Why::Hidden;
     }
     uint64_t item_ = 0;
@@ -97,6 +105,12 @@ private:
     bool resting_ = false;
     Why why_ = Why::NoBow;
 };
+
+// The stowed shield is near the eye (cm from it, BackSlot.h ShieldDistance) within kNearCm, and stays
+// so until kClearCm, so it never flickers at the edge. A distance not known is near.
+inline constexpr float kNearCm = 22.0f;
+inline constexpr float kClearCm = 28.0f;
+inline bool NearView(float cm, bool was) { return !(cm >= (was ? kClearCm : kNearCm)); }
 
 // Whether the instanced twins of the game's two draw lists (Headwear.h kSiteAI, kSiteBI) must be
 // hooked for this bow too. A skinned part needs the palette binder, which only A and B call, so it
