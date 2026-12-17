@@ -1344,6 +1344,18 @@ set_target_properties(stab_anim_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the two-hand finishers and the catalogue of the game's paired kills
+# (KatanaFinish.h, header only). Run:
+#   build/bin/katana_finish_selftest.exe
+add_executable(katana_finish_selftest tests/katana_finish_selftest.cpp)
+target_include_directories(katana_finish_selftest PRIVATE src)
+target_compile_options(katana_finish_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(katana_finish_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for Mushin, the focus (header only). Run:
 #   build\bin\mushin_selftest.exe
 add_executable(mushin_selftest tests/mushin_selftest.cpp)

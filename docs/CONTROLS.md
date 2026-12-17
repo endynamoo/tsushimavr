@@ -51,6 +51,7 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Heavy attack | Big two-hand swing | Y | Both, Grip | `no_heavy_swing.txt` | On | New |
 | Two hands | Left grip on the hilt too | None | Both, Grip | `anchors.txt` | On | Tested |
 | Finisher | Killing swing | X | Right, Grip | `finishers.txt` | On | Tested |
+| Two-hand finisher | Both hands on the katana (or a sword taken from an enemy), hold the right trigger, strike: on the head or neck the beheading, anywhere else one of the game's finishers, never the same twice in a row; not on bosses and duelists, nor through a raised guard, and on a brute or an elite only when the strike kills by itself. Without the trigger, a plain cut ([KATANA-FINISHERS.md](KATANA-FINISHERS.md)) | None | Both, Trigger | `finishers.txt` (`two_hand`) | On | New |
 | Drop sword | Let go | None | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Throw sword | Swing and let go | None | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Force pull | Grip, sword within 2 m | None | Right, Grip | `realistic_grab.txt` | On | Tested |

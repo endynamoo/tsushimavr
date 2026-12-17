@@ -85,6 +85,7 @@
 #include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
+#include "game/KatanaFinish.h"
 #include "game/KnockDown.h"
 #include "game/KnockDownGame.h"
 #include "game/HitRefusals.h"
@@ -3952,6 +3953,433 @@ bool SmokeAssassinate(uintptr_t jin, uintptr_t target, bool blinded, Hit* hit,
     return true;
 }
 
+// --- The two-hand finishers (KatanaFinish.h, finishers.txt `two_hand ...`, docs/KATANA-FINISHERS.md) ----
+
+std::mutex g_twoHandLock;
+katanafinish::Settings g_twoHandSettings;  // g_twoHandLock (the control thread writes)
+katanafinish::Settings TwoHandSettings() {
+    std::lock_guard guard(g_twoHandLock);
+    return g_twoHandSettings;
+}
+
+// The camera update's own: the varied choice (the perfect counters' too), the kill that plays, and the
+// head that is due.
+katanafinish::Picker g_killPicker;
+struct KillRun {
+    uintptr_t target = 0;
+    uintptr_t thing = 0;      // the thing it was asked on: its moves are logged
+    uint64_t key = 0, at = 0;
+    uint64_t move = 0;        // that thing's current move, last seen
+    bool landed = false;
+    bool full = false;        // the long beheading: fear_finish is asked after fear_turn
+    uint64_t finishAt = 0;    // when it was asked last
+    int finishAsks = 0;
+    bool finishTaken = false;
+} g_killRun;
+struct HeadDue {
+    uintptr_t target = 0;
+    uint64_t at = 0, deadAt = 0;
+    bool byGame = false;      // the beheading: wait for the game's own call for his head
+    uint64_t calledAt = 0;
+    uint64_t busyAt = 0;      // the last image a game move had the body: the late hit comes after it
+} g_headDue;
+struct FearWatch {            // who was near at a beheading, to log whether they ran
+    static constexpr int kMost = 16;
+    uint64_t at = 0;
+    float where[3] = {};
+    uintptr_t who[kMost] = {};
+    float away[kMost] = {};
+    int count = 0;
+} g_fearWatch;
+
+// One of the game's kills asked at `target` by its key, reason 123, on the thing it belongs to. True:
+// the game took it: the move is watched as a finisher (the katana's) or a backstab (the hidden tanto's),
+// with `own` behind it when `canHit`. `*why`: why not. `stretch`: its clocks that much longer.
+bool AskKill(uintptr_t jin, uintptr_t target, const katanafinish::Kill& k, const Hit& own, bool canHit,
+             uint64_t now, const char** why, float stretch = 1.0f) {
+    *why = nullptr;
+    const bool katana = k.thing == katanafinish::kKatana;
+    const uintptr_t thing = !jin ? 0 : katana ? FindKatana(jin) : GadgetOfType(jin, k.thing);
+    uintptr_t holder = 0;
+    if (!thing) {
+        *why = katana ? "the katana is not found" : "the hidden tanto is not found";
+    } else if (g_moving.load(std::memory_order_relaxed)) {
+        *why = "a game move has the body";
+    } else if (!DiveCode()) {
+        *why = "the game's ability ask is not as expected";
+    } else if (!ReadValue(jin + kHolder, &holder) || holder < 0x10000) {
+        *why = "the samurai's fight component is not found";
+    } else if (!PointDiveSpec(target)) {
+        *why = "the target spec could not be made";
+        g_diveCode = 0;
+    }
+    if (*why) return false;
+    int32_t moveBefore = gamemove::kMoveStateUnknown;
+    uintptr_t was = 0;
+    ReadValue(holder + kAttackTarget, &was);
+    if (was != target) WriteTarget(holder + kAttackTarget, target);
+    if (!ReadValue(holder + gamemove::kMoveStateOffset, &moveBefore)) moveBefore = gamemove::kMoveStateUnknown;
+    const int64_t action = JinAction(jin);
+    const uint64_t moveTick = g_jinMoves.load(std::memory_order_relaxed);
+    const gamemove::Kind kind = katana ? gamemove::Kind::Finisher : gamemove::Kind::Backstab;
+    if (!katana) {
+        std::lock_guard guard(g_tantoHoldLock);
+        g_assassinBefore = g_tantoHold;
+    }
+    {
+        std::lock_guard guard(g_moveLock);
+        g_dive = DiveAsk{};
+        g_pendingHit = own;
+        g_pendingKnown = canHit;
+        g_pendingKills = canHit;
+        g_finishTarget.store(target, std::memory_order_relaxed);
+        g_moveXAt.store(now, std::memory_order_relaxed);
+        g_move.Start(kind, now, MoveValue(kind, target), action, false, stretch, moveBefore);
+        g_movePulls.store(g_move.profile().pulls, std::memory_order_relaxed);
+        g_moveLanded.store(false, std::memory_order_relaxed);
+        g_move.SetEndByAction(g_movesFree.load(std::memory_order_relaxed));
+        g_moveActed.store(false, std::memory_order_relaxed);
+        g_moveIsEndSuffering.store(false, std::memory_order_relaxed);
+        g_moveIsMushin.store(false, std::memory_order_relaxed);
+        g_moveTanto.store(false, std::memory_order_relaxed);
+        g_moveAssassin.store(!katana, std::memory_order_relaxed);
+        g_moveKindNow.store(static_cast<int>(g_move.kind()), std::memory_order_relaxed);
+        g_moveConfirmed.store(false, std::memory_order_relaxed);
+        g_moveJinHealth.store(g_jinHealth.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        g_moving.store(true, std::memory_order_relaxed);
+    }
+    // Outside the lock: the ask runs the game's plan and start, and its hooks.
+    bool yes = false;
+    if (katana) {
+        directask::g_ownAsk.store(true, std::memory_order_relaxed);
+        const int got = CallDiveAsk(thing, k.key, mushin::kDiveReason);
+        directask::g_ownAsk.store(false, std::memory_order_relaxed);
+        yes = got > 0;
+        if (got < 0) {
+            *why = "the ask threw (the game's asks are off until it restarts)";
+            g_diveCode = 0;
+        }
+    } else {
+        uint64_t yesKey = 0;
+        AskBackstab(jin, target, why, &yesKey, &k.key, 1);
+        yes = yesKey != 0;
+    }
+    const bool started = g_jinMoves.load(std::memory_order_relaxed) != moveTick;
+    std::lock_guard guard(g_moveLock);
+    if (yes) {
+        if (started) g_move.NoteStarted(now);
+        return true;
+    }
+    g_move.Cancel();
+    g_moveAssassin.store(false, std::memory_order_relaxed);
+    g_moving.store(false, std::memory_order_relaxed);
+    g_pendingKnown = false;
+    g_pendingKills = false;
+    if (!*why) *why = "the game said no";
+    return false;
+}
+
+// The living enemies near a beheading, for the line that says whether they ran.
+void WatchFear(uintptr_t jin, uintptr_t target, uint64_t now) {
+    FearWatch w;
+    if (!jin || !Read(target + 0x180, w.where, sizeof(w.where))) return;
+    static debugtools::NearFoe near_[FearWatch::kMost];
+    const int n = debugtools::AllFoesNear(near_, FearWatch::kMost, 1500.0f, nullptr);
+    for (int i = 0; i < n; ++i) {
+        float at[3] = {};
+        if (near_[i].who == target || !StrikableNow(near_[i].who) ||
+            !Read(near_[i].who + 0x180, at, sizeof(at))) {
+            continue;
+        }
+        const float dx = at[0] - w.where[0], dy = at[1] - w.where[1];
+        w.who[w.count] = near_[i].who;
+        w.away[w.count++] = std::sqrt(dx * dx + dy * dy);
+    }
+    w.at = now;
+    g_fearWatch = w;
+}
+
+// What a real strike that met him becomes with both hands on the blade and the right trigger held
+// (KatanaFinish.h Judge). GameMove: one of the game's kills plays. OwnKill: `hit` was made the mod's
+// killing hit (the game took none, or the blade is an enemy's sword: the game's moves would show the
+// katana), and the head is due if the strike met it. None: the strike as any other.
+// `guardUp`: the blade met his guard and went through it.
+enum class TwoHandResult { None, GameMove, OwnKill };
+TwoHandResult TwoHandFinish(uintptr_t jin, uintptr_t target, Hit* hit, damage::Landed* landed, bool thrust,
+                            float before, float plain, bool guardUp, bool guardBroken, bool suffering) {
+    namespace kf = katanafinish;
+    const uint64_t now = GetTickCount64();
+    const kf::Settings s = TwoHandSettings();
+    kf::Input in;
+    in.finishers = g_finishers.load(std::memory_order_relaxed);
+    in.second = g_secondTrack;
+    in.tanto = g_trackTanto;
+    in.foreign = g_trackForeign > 0.0f;
+    in.foreignSword = in.foreign && !g_trackShares.on;
+    in.twoHands = g_twoHands;
+    in.trigger = xr::TriggerHeld(1);
+    {
+        std::lock_guard guard(g_tantoHoldLock);
+        in.pinched = g_tantoHoldTick != 0 && now - g_tantoHoldTick <= 200 && g_tantoHold.pinch;
+    }
+    kf::Why why = kf::Why::Yes;
+    if (kf::Judge(s, in, &why) == kf::Act::None) return TwoHandResult::None;  // not asked for: no line
+    in.down = suffering;
+    in.boss = BossForCut(target);
+    in.riding = g_mounts.riding();
+    {
+        std::lock_guard guard(g_tantoLock);
+        in.air = g_tantoTick != 0 && PoseFresh(g_tantoTick, now) && g_tanto.airborne;
+    }
+    in.airDash = g_airDash.live();
+    in.mushin = mushin::Active();
+    in.slowBeat = challenge::Slowed() || kagekubi::Slowed() || PerfectSlowed() || blockhit::CounterWindow();
+    in.moving = g_moving.load(std::memory_order_relaxed) || Finishing();
+    in.guardUp = guardUp;
+    in.guardBroken = guardBroken;
+    in.unaware = !FoughtLately(target) && !debugtools::InFight(target);
+    in.katanaOwned = KatanaOwned();
+    const FoeNow who = FoeOf(target);
+    const bool brute = who.foe == guardstagger::Foe::Brute;
+    in.tough = brute || ReactRank(target) > 0;
+    in.kills = !(before > landed->amount);
+    const kf::Act act = kf::Judge(s, in, &why);
+
+    kf::Met met;
+    for (int i = 0; i < 3; ++i) {
+        met.at[i] = landed->at[i];
+        met.move[i] = landed->move[i];
+    }
+    met.thrust = thrust;
+    if (!Read(target + 0x180, met.feet, sizeof(met.feet)) || !Read(jin + 0x180, met.jin, sizeof(met.jin)) ||
+        !Read(target + 0x150, met.forward, sizeof(met.forward))) {
+        Log("%s: %llX cannot be placed: the strike as any other", kf::kName, static_cast<unsigned long long>(target));
+        return TwoHandResult::None;
+    }
+    int joint = -1;
+    met.neckKnown = dismember::NeckPoint(jin, target, met.neck, &joint);
+    const kf::Strike strike = kf::Read(s, met);
+    Log("%s: swing %u, both hands and the right trigger held: %s into %s of %llX (%s %s, %s; %.0f cm up, %.0f cm to "
+        "the right, %.0f cm from the neck%s; from %s; %.1f health%s): %s%s",
+        kf::kName, g_swing.number(), kf::StrokeName(strike.stroke), kf::HeightName(strike),
+        static_cast<unsigned long long>(target), guardstagger::Name(who.foe), animal::Name(who.archetype),
+        in.unaware ? "unaware" : "aware", strike.height, strike.side, strike.neckAway,
+        met.neckKnown ? " joint" : " (by height)", strike.behind ? "behind" : "the front", before,
+        guardBroken ? ", the guard broken" : "",
+        act == kf::Act::AskGame   ? "the game's kills asked"
+        : act == kf::Act::OwnKill ? "the mod's own kill (an enemy's sword: the game's moves show the katana)"
+                                  : "NO finisher: ",
+        act == kf::Act::None ? kf::WhyText(why) : "");
+    if (act == kf::Act::None) return TwoHandResult::None;
+
+    Hit own = *hit;
+    own.throughGuard = true;
+    own.amount = backstab::KillAmount(hit->amount, before);
+    const kf::Context context = kf::ContextOf(s, strike, brute);
+    const auto headDue = [&](bool byGame) {
+        if (!context.head) return;
+        g_headDue = HeadDue{};
+        g_headDue.target = target;
+        g_headDue.at = now;
+        g_headDue.byGame = byGame;
+    };
+    if (act == kf::Act::AskGame) {
+        // An enemy in an attack of their own is not held by the hidden tanto's pairs (Backstab.h PairRefusal).
+        int32_t victimMove = backstab::kStateUnread;
+        uintptr_t comp = 0;
+        if (!ReadValue(target + kHolder, &comp) || comp < 0x10000 ||
+            !ReadValue(comp + gamemove::kMoveStateOffset, &victimMove)) {
+            victimMove = backstab::kStateUnread;
+        }
+        const char* held = backstab::PairRefusal(victimMove, backstab::kStateUnread);
+        const bool lbDown = input::LeftShoulderDown();
+        const ULONGLONG lbUp = input::LastLeftShoulderUp();
+        const bool letGo = gamemove::GuardStopsX(gamemove::Kind::Finisher, lbDown,
+                                                 lbDown ? 0 : lbUp ? now - lbUp : ~0ULL);
+        static bool seeded = false;
+        if (!seeded) {
+            seeded = true;
+            g_killPicker.Seed(now * 0x9E3779B97F4A7C15ull | 1);
+        }
+        const kf::Order order = g_killPicker.Next(context, kf::Blade::Katana);
+        bool lowered = false;
+        for (int i = 0; i < order.count; ++i) {
+            const kf::Kill* k = order.kill[i];
+            const bool katana = k->thing == kf::kKatana;
+            const bool full = k->key == kf::kBehead && s.full;
+            if (full) k = kf::Find(kf::kBeheadIntro);
+            if (held && !katana) {
+                Log("%s: %d of %d: %s (%016llX) not asked: %s", kf::kName, i + 1, order.count, k->name,
+                    static_cast<unsigned long long>(k->key), held);
+                continue;
+            }
+            if (katana && !lowered && before > plain * 0.5f) {
+                lowered = true;  // so that the game's own attack kills, with its finisher (as Meet's X)
+                LowerHealth(target, plain * 0.5f);
+            }
+            const char* no = nullptr;
+            const bool yes = AskKill(jin, target, *k, own, true, now, &no, full ? 3.5f : 1.0f);
+            g_killPicker.Answered(k->key, yes);
+            char tally[96];
+            g_killPicker.Tell(k->key, tally, sizeof(tally));
+            Log("%s: %d of %d: %s (%016llX, type %d, %s; %s): %s%s", kf::kName, i + 1, order.count, k->name,
+                static_cast<unsigned long long>(k->key), k->thing, k->proven ? "proven" : "a guess", tally,
+                yes ? "the game TOOK it" : "no: ", yes ? "" : no ? no : "?");
+            if (!yes) continue;
+            if (katana && letGo) {
+                input::LetGoOfLbThenPressAttack(0, 0, gamemove::kLetGoHoldMs, input::PressWho::RealHit);
+            }
+            g_killRun = KillRun{};
+            g_killRun.target = target;
+            g_killRun.thing = katana ? FindKatana(jin) : GadgetOfType(jin, k->thing);
+            g_killRun.key = k->key;
+            g_killRun.at = now;
+            g_killRun.full = full;
+            headDue(k->head);
+            if (k->head) WatchFear(jin, target, now);
+            *hit = own;
+            return TwoHandResult::GameMove;
+        }
+        Log("%s: the game took none of %d on %llX: the mod's killing hit%s", kf::kName, order.count,
+            static_cast<unsigned long long>(target), context.head ? ", and the head comes off" : "");
+    }
+    headDue(false);
+    *hit = own;
+    landed->amount = own.amount;
+    landed->killed = true;
+    return TwoHandResult::OwnKill;
+}
+
+// The camera update, after the game's move was watched: keeps the right trigger, follows the kill that
+// plays, asks the long beheading's last part, takes the head off and says whether anybody ran.
+void TwoHandStep(uintptr_t jin, uint64_t now, bool dead, bool twoHands) {
+    namespace kf = katanafinish;
+    const kf::Settings s = TwoHandSettings();
+    {
+        kf::Input in;
+        in.finishers = g_finishers.load(std::memory_order_relaxed);
+        in.twoHands = twoHands;
+        in.riding = g_mounts.riding();
+        bool blade = false;
+        {
+            std::lock_guard guard(g_lock);
+            blade = swinggate::Fresh(g_tick, now, 100);
+            in.tanto = g_mainTanto;
+            in.foreign = g_mainForeign > 0.0f;
+            in.foreignSword = in.foreign && !g_mainShares.on;
+        }
+        {
+            std::lock_guard guard(g_tantoHoldLock);
+            in.pinched = g_tantoHoldTick != 0 && now - g_tantoHoldTick <= 200 && g_tantoHold.pinch;
+        }
+        static bool spent = false;
+        const bool held = xr::TriggerHeld(1);
+        if (jin && !dead && blade && kf::KeepsTrigger(s, in)) {
+            kf::Live().readyAt.store(now, std::memory_order_relaxed);
+            if (held && !spent) {
+                spent = true;
+                chihomura::TriggerSpent("the two-hand finisher's");
+            }
+        }
+        if (!held) spent = false;
+    }
+    KillRun& run = g_killRun;
+    if (run.target) {
+        const uint64_t move = KatanaMoveKey(run.thing);
+        if (move != run.move) {
+            run.move = move;
+            Log("%s: %s: %llu ms: the thing's move is %016llX (%s)", kf::kName, kf::NameOf(run.key),
+                static_cast<unsigned long long>(now - run.at), static_cast<unsigned long long>(move),
+                move == kf::kBeheadTurn ? "fear_turn" : kf::NameOf(move));
+        }
+        if (g_moveLanded.load(std::memory_order_relaxed) && !run.landed) {
+            run.landed = true;
+            Log("%s: %s LANDED on %llX %llu ms after the ask (life state %d)", kf::kName, kf::NameOf(run.key),
+                static_cast<unsigned long long>(run.target), static_cast<unsigned long long>(now - run.at),
+                LifeOf(run.target));
+        }
+        // The long beheading: he is held and turned; its last part is asked as the game's script asks it.
+        if (run.full && !run.finishTaken && move == kf::kBeheadTurn && run.finishAsks < 15 &&
+            now - run.finishAt >= 150 && StrikableNow(run.target) && PointDiveSpec(run.target)) {
+            run.finishAt = now;
+            ++run.finishAsks;
+            int got = 0;
+            for (const int reason : directask::kReasons) {
+                got = CallDiveAsk(run.thing, kf::kBeheadFinish, reason);
+                if (got != 0) break;
+            }
+            if (got < 0) g_diveCode = 0;
+            run.finishTaken = got != 0;
+            Log("%s: fear_finish asked (%d): %s", kf::kName, run.finishAsks,
+                got > 0 ? "the game TOOK it" : got < 0 ? "the ask THREW" : "no");
+        }
+        if (!g_moving.load(std::memory_order_relaxed)) {
+            g_killPicker.Ended(run.key, run.landed);
+            Log("%s: %s is over %llu ms after the ask: %s (life state %d)", kf::kName, kf::NameOf(run.key),
+                static_cast<unsigned long long>(now - run.at), run.landed ? "landed" : "it NEVER landed",
+                LifeOf(run.target));
+            run = KillRun{};
+        }
+    }
+    HeadDue& due = g_headDue;
+    if (due.target) {
+        if (due.byGame && !due.calledAt) {
+            int slot = -1;
+            bool his = false;  // the row is one of this enemy's own
+            if (const uint64_t at = dismember::GameAskedHead(due.target, due.at, &slot, &his)) {
+                due.calledAt = now;
+                Log("%s: the game's beheading calls for the head of %llX %llu ms after the ask (slot %d): %s", kf::kName,
+                    static_cast<unsigned long long>(due.target), static_cast<unsigned long long>(at - due.at), slot,
+                    his ? "it has the leader's head row, the game takes it" : "no head row: the mod takes it");
+                if (his) due = HeadDue{};
+            }
+        }
+        const int32_t life = due.target ? LifeOf(due.target) : 0;
+        const bool gone = due.target && (life == gamemove::kDead || (life != gamemove::kDowned && !(Health(due.target) > 0.0f)));
+        if (gone && !due.deadAt) due.deadAt = now;
+        // Not into a living pair: only once dead. The beheading waits for the game's own moment, a while.
+        const bool moving = g_moving.load(std::memory_order_relaxed);
+        if (moving || due.busyAt < due.at) due.busyAt = now;
+        if (gone && (!due.byGame || due.calledAt || !moving || now - due.deadAt >= 700)) {
+            dismember::Blow b;
+            b.target = due.target;
+            b.jin = jin;
+            b.swing = g_swingNumber;
+            b.via = "the two-hand finisher";
+            int32_t archetype = -1;
+            b.archetype = ReadValue(due.target + animal::kArchetype, &archetype) ? animal::Name(archetype) : "unknown";
+            b.ally = IsAlly(due.target);
+            b.boss = BossForCut(due.target);
+            Log("%s: the HEAD of %llX comes off %llu ms after the strike, %llu ms after death (%s); dismember.txt's own "
+                "gates follow",
+                kf::kName, static_cast<unsigned long long>(due.target), static_cast<unsigned long long>(now - due.at),
+                static_cast<unsigned long long>(now - due.deadAt),
+                due.calledAt ? "as the game's clip called for it" : due.byGame ? "the game's clip never called for it" : "the mod's");
+            dismember::KageKubiCut(b);
+            due = HeadDue{};
+        } else if (due.target && !gone && now - due.busyAt >= 2500) {
+            Log("%s: no head: %llX still lives %llu ms after the strike", kf::kName,
+                static_cast<unsigned long long>(due.target), static_cast<unsigned long long>(now - due.at));
+            due = HeadDue{};
+        }
+    }
+    FearWatch& w = g_fearWatch;
+    if (w.at && now - w.at >= 4000) {
+        int ran = 0, left = 0;
+        for (int i = 0; i < w.count; ++i) {
+            float at[3] = {};
+            if (!StrikableNow(w.who[i]) || !Read(w.who[i] + 0x180, at, sizeof(at))) continue;
+            ++left;
+            const float dx = at[0] - w.where[0], dy = at[1] - w.where[1];
+            if (std::sqrt(dx * dx + dy * dy) - w.away[i] >= 200.0f) ++ran;
+        }
+        Log("%s: 4 s after the beheading: of %d living enemies within 15 m, %d moved 2 m or more away from the body "
+            "(the game's terrify, if they run)",
+            kf::kName, left, ran);
+        w = FearWatch{};
+    }
+}
+
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
@@ -4742,6 +5170,20 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             return true;
         }
     }
+    // Both hands on the blade and the right trigger held (KatanaFinish.h): the beheading on the head, one
+    // of the game's kills anywhere else, and a kill whatever the game says.
+    bool twoHandOwn = false;
+    if (!smokeKill) {
+        const TwoHandResult two = TwoHandFinish(jin, target, &hit, &landed, thrust, g_before, plain, wentThrough,
+                                                guardBroken, suffering);
+        if (two == TwoHandResult::GameMove) {
+            arbiter::NoteHit();
+            xr::HitLanded(1.0f, true);
+            KiKill(target, "a two-hand finisher");
+            return true;
+        }
+        twoHandOwn = two == TwoHandResult::OwnKill;
+    }
     const bool counter = blockhit::CounterWindow();
     // With damage_by_hit.txt a hard swing kills although the game's own attack would not
     // (bout 64, 2026-12-03: two kills, no finisher). It still counts as a killing swing; his
@@ -4828,7 +5270,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Log("finisher: swing %u would kill %llX, but Jin owns no katana: the player's own hit",
             g_swingNumber, static_cast<unsigned long long>(target));
     }
-    bool chosen = !smokeKill && !inFocus && !(suffering && inSlowBeat) && !mushinOwn && !unaware && !g_secondTrack && katanaOwned &&
+    bool chosen = !smokeKill && !twoHandOwn && !inFocus && !(suffering && inSlowBeat) && !mushinOwn && !unaware && !g_secondTrack && katanaOwned &&
                   !(g_trackForeign > 0.0f) && g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
@@ -8363,6 +8805,20 @@ void SetFinishers(bool on) {
     if (g_finishers.exchange(on) != on) {
         Log("finisher: killing swings are the game's attack: %s", on ? "ON" : "off");
     }
+}
+
+void SetTwoHand(const katanafinish::Settings& s) {
+    static bool told = false;
+    {
+        std::lock_guard guard(g_twoHandLock);
+        if (told && s == g_twoHandSettings) return;
+        told = true;
+        g_twoHandSettings = s;
+    }
+    Log("%s: %s: both hands on a katana-class blade and the right trigger held, a strike is one of the game's kills%s "
+        "(the head: within %.0f cm of the neck joint, or over it; the beheading %s); finishers.txt `two_hand ...`",
+        katanafinish::kName, s.on ? "ON" : "off", s.head ? ", on the head the beheading" : "", s.reach,
+        s.full ? "FULL (the long one)" : "quick");
 }
 
 void SetMoveFeel(bool free) {
@@ -12879,6 +13335,7 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     AirAssassinStep(jin, ignore, out, now, dt,
                     g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
                         !g_failed.load());
+    TwoHandStep(jin, now, out, twoHands);  // the two-hand finishers (KatanaFinish.h)
     // The Iai Flash (IaiGame.h): the game's counter asked at him, followed; the fallback hit.
     IaiStep(jin, ignore, out, now,
             g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
@@ -13091,7 +13548,12 @@ public:
                 const std::string guardsText =
                     switches::SwitchText(v.Dir(), L"enemy_guards.txt", &guardsOn);
                 realhit::SetGuards(guardsOn, guardsText);
-                realhit::SetFinishers(switches::SwitchOn(v.Dir(), L"finishers.txt"));
+                // finishers.txt: killing swings are the game's finishers; its words are the two-hand
+                // finishers' (KatanaFinish.h).
+                bool finishersOn = false;
+                const std::string finishersText = switches::SwitchText(v.Dir(), L"finishers.txt", &finishersOn);
+                realhit::SetFinishers(finishersOn);
+                realhit::SetTwoHand(katanafinish::Parse(finishersText));
                 // finisher_old_feel.txt: the mod keeps turning and centring his body in the game's
                 // moves, with the old blend and timing (RealHit.h SetMoveFeel).
                 realhit::SetMoveFeel(!switches::SwitchOn(v.Dir(), L"finisher_old_feel.txt"));
