@@ -539,6 +539,27 @@ CameraProbe.cpp (`ThrowReleasedGadgets`, `KunaiTick`).
 - **Log**: `kunai: thrown ... released YES/NO ... target ... arc ...`, `kunai: let go WITHOUT a
   throw ... DROPPED`, `kunai: flight ... ended ... HIT/MISSED`, `kunai: recovered one ...`.
 
+### 13a. The hand on the kunai (kunai_pose.txt, 2026-12-17)
+
+The owner (bout 368): "the kunai are correct but we need poses for grabbing the kunai and holding the
+kunai." Until then the holding hand was open. `src/game/KunaiHand.h` (tests/kunai_hand_selftest.cpp)
+lays a pose over the open hand and the fist (PoseFingers), and nothing over them with no kunai held or
+near; the kunai do not move.
+
+- **When**: `reach` (the empty hand within `reach_cm` and the grab system's hover on the kunai), then on
+  the grip the closing (hold1's shape, until the take or `close_hold_ms`), `hold1`, `hold2`, `hold3` by
+  how many are held, `release` for `release_ms` at the let-go, then the player's own fingers.
+- **The shapes** are fitted, not guessed: the hand at rest (the skeleton's bone lengths) against the
+  kunai's places (`KunaiPose`; `HeldPlace` for one), 0.0 to 0.3 cm of air where a finger holds and none
+  through a handle or a blade; the selftest keeps them so.
+- **Words**, read live: `<pose>_<finger> <bend1> <bend2> <bend3> <spread>` and `<pose>_thumb <out>
+  <down> <twist> <bend2> <bend3>` (degrees; bends close, spread and out go toward the thumb's side, down
+  toward the palm), pose `reach hold1 hold2 hold3 release`, finger `index middle ring little`;
+  `reach_cm` 16, `ease_ms` 100, `grab_ms` 80, `open_ms` 50, `release_ms` 140, `close_hold_ms` 400. The
+  word `off`: the open hand, as before.
+- **Log**: `kunai pose: the right hand: reach|hold1|hold2|hold3|release|the player's own fingers (...)`
+  at each change; the shapes in use at the start and whenever a word changes.
+
 ### 13b. Arrows on the kunai's arc (2026-12-16)
 
 The owner, in the headset: "Arrows should get the same kunai treatment so it has that same auto aim

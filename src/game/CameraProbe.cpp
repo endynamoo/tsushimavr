@@ -173,6 +173,7 @@
 #include "game/SmokeAtPoint.h"
 #include "game/HandDepth.h"
 #include "game/KunaiArc.h"
+#include "game/KunaiHand.h"
 #include "render/GadgetShade.h"
 #include "game/MultiHold.h"
 #include "game/SmokeAtPointGame.h"
@@ -2852,6 +2853,9 @@ heldblade::Kind g_swordTouchKind[kTouchSlots] = {heldblade::Kind::Katana, heldbl
 // The same for each finger: two points along it, and what is on the palm's side of them.
 constexpr int kFingerRays = 3;  // out of the palm at two joints, and along the finger
 std::atomic<float> g_fingerFree[2] = {0.0f, 0.0f};  // how far each hand is open and empty
+// kunai_pose.txt (KunaiHand.h): the hand on the kunai; read live by the settings loop.
+std::mutex g_kunaiPoseMutex;
+kunaihand::Config g_kunaiPose;
 struct FingerSurface {
     bool known = false;
     float at[3] = {};
@@ -14935,6 +14939,38 @@ void FeedArms(const arms::Hand& right, const arms::Hand& left) {
     }
 }
 
+// The hand on the kunai (KunaiHand.h): hand `side` this image. `empty`: it holds nothing.
+kunaihand::Output KunaiHandNow(int side, bool empty, float dt) {
+    static kunaihand::Hand hands[2];  // PoseFingers only, under its lock
+    kunaihand::Config config;
+    {
+        std::lock_guard lock(g_kunaiPoseMutex);
+        config = g_kunaiPose;
+    }
+    namespace tg = torsogadgets;
+    kunaihand::Input in;
+    multihold::Kind kind = multihold::Kind::None;
+    const int together = xr::MultiHeld(side, &kind);
+    if (xr::GadgetHeld(side) == tg::Item::Kunai) {
+        in.held = kind == multihold::Kind::Kunai && together > 1 ? together : 1;
+    }
+    in.empty = empty;
+    in.grip = xr::FistGripHeld(side);
+    in.cm = tg::HandTakes(tg::Item::Kunai, side) ? KunaiSourceCm(side) : -1.0f;
+    if (GrabSelects()) {
+        const int hover = GrabHover(side);
+        in.hover = hover == GrabGadgetId(tg::Item::Kunai) ? 1 : hover < 0 ? 0 : -1;
+    }
+    const kunaihand::Output out = hands[side].Update(config, in, dt);
+    if (out.changed) {
+        Log("kunai pose: the %s hand: %s%s (%d held, %.0f cm from the forearm's kunai, -1 none there; kunai_pose.txt)",
+            side == 0 ? "left" : "right",
+            out.pose == kunaihand::Pose::None ? "the player's own fingers" : kunaihand::PoseName(out.pose),
+            out.closing ? ", closing on the grip before the take" : "", in.held, in.cm);
+    }
+    return out;
+}
+
 // Opens his empty hands (open_hand.txt), and closes them on the hilt and the scabbard, but
 // only through their anchors (anchors.txt). Both follow the blend of his arms, so that
 // after a climb they come back together: the fingers used to wait until the arms were
@@ -15195,8 +15231,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         for (int g = 0; g < fingers::kGripCount; ++g) {
             gripped += fingers::kGripPoses[g].side == side ? share[g] : 0.0f;
         }
+        // The hand on the kunai (KunaiHand.h), over the open hand and the fist, under the seals.
+        const kunaihand::Output onKunai = KunaiHandNow(side, gateEmpty[side], dt);
+        const float kunaiWeight = onKunai.weight * control;
         g_fingerFree[side].store(amount * (1.0f - std::fmin(1.0f, gripped)) *
-                                     (1.0f - std::fmin(1.0f, signWeight)),
+                                     (1.0f - std::fmin(1.0f, signWeight)) * (1.0f - kunaiWeight),
                                  std::memory_order_relaxed);
         bool wanted = amount > 0.0f || fist > 0.0f;
         for (int g = 0; g < fingers::kGripCount; ++g) {
@@ -15242,12 +15281,13 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
             }
         }
         const bool signs = signWeight > 0.0f;
-        if ((!wanted && !signs) ||
+        if ((!wanted && !signs && !(kunaiWeight > 0.0f)) ||
             !ReadFloats(joints + hand * 0x40, m.data() + hand * 16, kEach * 16)) {
             continue;
         }
         bool changed = wanted && fingers::PoseHand(m.data(), side, amount, share, thumb, fist,
                                                    pointing, locks ? interlock : nullptr);
+        changed = kunaihand::Apply(m.data(), side, onKunai.shape, kunaiWeight) || changed;
         changed = (signs && signpose::PoseBends(m.data(), side, signBends, signWeight)) || changed;
         if (!changed) {
             continue;
@@ -30129,6 +30169,46 @@ void ControlThread() {
                 }
             }
             xr::SetGadgets(gadgets);
+        }
+        // kunai_pose.txt (KunaiHand.h): the fingers on the kunai; every number read live.
+        {
+            const bool exists = switches::SwitchOn(g_dir, L"kunai_pose.txt");
+            std::string text;
+            if (exists) {
+                switches::Stream file(g_dir, L"kunai_pose.txt");
+                text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+                if (text.size() > 4096) text.resize(4096);
+            }
+            const kunaihand::Config next = kunaihand::Parse(exists, text.c_str());
+            static kunaihand::Config was;
+            static bool said = false;
+            if (!said || next != was) {
+                said = true;
+                was = next;
+                {
+                    std::lock_guard lock(g_kunaiPoseMutex);
+                    g_kunaiPose = next;
+                }
+                if (next.on) {
+                    Log("kunai pose: kunai_pose.txt ON: the empty hand within %.0f cm of the forearm's kunai (reach_cm) "
+                        "opens to pinch, closes on them with the grip and holds one, two or three; ease_ms %.0f, "
+                        "grab_ms %.0f, open_ms %.0f, release_ms %.0f, close_hold_ms %.0f",
+                        next.reachCm, next.easeMs, next.grabMs, next.openMs, next.releaseMs, next.closeHoldMs);
+                    for (int q = 0; q < kunaihand::kPoses; ++q) {
+                        const auto& v = next.shape[q].v;
+                        Log("kunai pose: %s%s: index %g %g %g %g, middle %g %g %g %g, ring %g %g %g %g, little "
+                            "%g %g %g %g (bends, spread); thumb %g %g %g %g %g (out, down, twist, bends)",
+                            kunaihand::PoseName(static_cast<kunaihand::Pose>(q)),
+                            kunaihand::SameShape(next.shape[q], kunaihand::kDefaults[q]) ? " (as shipped)" : "",
+                            v[0][0], v[0][1], v[0][2], v[0][3], v[1][0], v[1][1], v[1][2], v[1][3], v[2][0], v[2][1],
+                            v[2][2], v[2][3], v[3][0], v[3][1], v[3][2], v[3][3], v[4][0], v[4][1], v[4][2], v[4][3],
+                            v[4][4]);
+                    }
+                } else {
+                    Log("kunai pose: kunai_pose.txt %s: the open hand on the kunai, as before",
+                        exists ? "says off" : "not there");
+                }
+            }
         }
         // multi_hold.txt (MultiHold.h): more kunai or arrows in one hand with the trigger, held
         // between the fingers, thrown or shot in a fan. Its words read live.

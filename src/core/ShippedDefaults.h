@@ -82,6 +82,9 @@ inline const std::vector<Default>& All() {
         // grip at their source, held between the fingers, thrown or shot in a fan. Empty: its
         // defaults (kunai_max 3, arrows_max 4, fan_deg 4).
         {L"multi_hold.txt", ""},
+        // The hand on the kunai (KunaiHand.h; the owner 2026-12-17): the reach, one to three held, the
+        // release. Empty: its fitted shapes.
+        {L"kunai_pose.txt", ""},
         {L"quiver_mesh.txt", ""},
         {L"prayer_pose.txt", "apart 0 tilt 0\n"},
         {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},

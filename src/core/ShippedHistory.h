@@ -88,6 +88,7 @@ inline constexpr Past kPast[] = {
     {L"kage_kubi.txt", ""},
     {L"kanashibari.txt", ""},
     {L"ki.txt", ""},
+    {L"kunai_pose.txt", ""},
     {L"legends_enemies.txt", "chance 1\nlooks_all\nlooks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\nlooks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\nspawn brute_oni\nspawn oni_berserker\n"},
     {L"legends_enemies.txt", "looks_probe\nlooks mongols_heavy_oni_mask\nlooks mongols_melee_oni_mask_01\nlooks mongols_ranged_oni_mask_01\nlooks mongols_melee_oni_mask_02\n"},
     {L"legends_world.txt", "red\nstrength 0.7\n"},
