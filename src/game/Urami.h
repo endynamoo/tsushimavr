@@ -11,7 +11,7 @@
 
 // Urami (怨, "the grudge"), the onryō's blade empowerment (docs/JUTSU-TREE.md 2.3, wave A5 of 6.1;
 // the owner, 2026-12-16 11:35: "Let's start building the jutsu skill tree"). It replaces
-// Chi-Homura: Chi-Homura's toggle, its sign, its sword's trigger hold and its fire on the blade
+// Chi-Homura: Chi-Homura's toggle, its sign (and its sword's trigger hold, with `gesture trigger`) and its fire on the blade
 // (black with a red heart: the owner's pick of 2026-12-10) are Urami's now; its life steal is not
 // (that is Hitodama II, another agent's), nor its aura round the body.
 //

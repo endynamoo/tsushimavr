@@ -8,7 +8,7 @@
 #include "render/FlameMath.h"
 
 // Urami, the game's side (Urami.h has the rules and urami.txt's words; docs/JUTSU-TREE.md 2.3). The
-// fire, the toggle, the sword's trigger hold, the sign's lighting and its cost are Chi-Homura's code
+// fire, the toggle, the sign's lighting and its cost are Chi-Homura's code
 // (ChiHomuraGame.h); this adds the marks, the bursts, the strike fewer, the hum and the marks' fires.
 //
 // The way of a cut: RealHit, about to make a blade's hit on an enemy, asks StrikeTimes (the cut is

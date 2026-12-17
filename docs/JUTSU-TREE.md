@@ -277,7 +277,7 @@ Onryō (怨霊) are spirits of resentment; 怨 (on, urami) is the grudge itself.
 
 | | |
 |---|---|
-| Signs | `L-90R-90` then `L+90R+90` (both back, then both forward: the old Hachiman chain); one hand out, back, forward. Chi-Homura's gesture lights it too (today's default: the right trigger held 0.5 s, still, with a sword in the right hand; `gesture pose` and `gesture click` as in `chi_homura.txt`, CONTROLS.md) |
+| Signs | `L-90R-90` then `L+90R+90` (both back, then both forward: the old Hachiman chain); one hand out, back, forward. Its sign alone lights it (the owner, 2026-12-17: "Remove chi homura from RT with kantana"); `gesture trigger` in `chi_homura.txt` brings the right trigger's hold back |
 | Effect | A toggle (as Chi-Homura): while lit, every enemy needs **one strike fewer** to fall (`damage.txt`'s N: normal 5 -> 4; elites and bosses never under 4), and each landed cut puts a mark on him; at 3 marks the grudge bursts: one more strike's damage and the game's Stun. The sign again puts it out |
 | Two hands | the burst at 2 marks (power 1.5) |
 | II "Tatari" | a burst passes one mark to the nearest enemy within 3 m |

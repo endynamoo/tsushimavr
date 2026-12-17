@@ -786,12 +786,16 @@ void Dump(const std::string& dir, const std::string& name, const PageState& st, 
 }
 
 int Preview(const std::string& dir) {
-    Registry(false);
+    // This build: every art's own code but the four stealth arts that come later.
+    js::Arts().Clear();
+    for (const char* id : {"gofu", "hitodama", "urami", "onibi", "ikazuchi", "tsukumo", "sumigakure", "ghost_host",
+                           "genjutsu", "kanashibari", "guide"}) {
+        js::Register({.id = id, .cast = CastNothing});
+    }
     const Settings s = On();
     State st = With(3.42);
     st.learned = {{"nukiashi", 1}, {"hara", 1}, {"mimi", 1}};
-    PageIn in = Input(&st, s, OldSix());
-    OldFaces(&in);
+    const PageIn in = Input(&st, s, OldSix());
     PageState view;
     Dump(dir, "skills", view, in, 0);
     view.view = View::School;
@@ -803,7 +807,10 @@ int Preview(const std::string& dir) {
     Dump(dir, "skills-stealth", view, in, 5);
     Dump(dir, "skills-art", OnNode("urami"), in, 1);
     Dump(dir, "skills-learn", OnNode("hara"), in, 0);
-    Dump(dir, "skills-later", OnNode("gofu"), in, 1);
+    Dump(dir, "skills-later", OnNode("kagefumi"), in, 1);
+    PageState replace = OnNode("gofu");
+    replace.view = View::Replace;
+    Dump(dir, "skills-replace", replace, in, 1);
     view = PageState{};
     view.view = View::Loadout;
     Dump(dir, "skills-loadout", view, in, 1);

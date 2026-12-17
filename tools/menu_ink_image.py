@@ -38,11 +38,12 @@ PAGES = [
     # `skill_tree_selftest.exe --preview DIR`, then this with --raw DIR.
     ('skills', 'Skills: the first view, Combat pointed at'),
     ('skills-combat', 'Skills > Combat'),
-    ('skills-spirit', 'Skills > Spirit: arts still to come, locked'),
+    ('skills-spirit', 'Skills > Spirit'),
     ('skills-stealth', 'Skills > Stealth, the first page'),
-    ('skills-art', 'Skills > Combat > Chi-Homura (until Urami is built), equipped'),
+    ('skills-art', 'Skills > Combat > Urami, equipped'),
     ('skills-learn', 'Skills > Combat > Hara, the next rank'),
-    ('skills-later', 'Skills > Spirit > Gofu, not in this build'),
+    ('skills-later', 'Skills > Stealth > Kagefumi, not in this build'),
+    ('skills-replace', 'Skills > Spirit > Gofu > Equip with every slot full: which one to replace'),
     ('skills-loadout', 'Skills > Loadout'),
     ('skills-respec', 'Skills > Respec'),
 ]
