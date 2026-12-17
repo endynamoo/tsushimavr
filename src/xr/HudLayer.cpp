@@ -1,4 +1,5 @@
 #include "xr/HudLayer.h"
+#include "game/HudNoticesGame.h"
 #include "core/SwitchFiles.h"
 
 #include <atomic>
@@ -27,9 +28,9 @@ namespace {
 
 // shaders/hud.hlsl's cbuffer: info, mask, extra, tint, fit, src, compose, cutAt and cutAdd (the
 // single quad's rectangle and composite), health (game_hud.txt health: xr/HudHealth.h), moveOut,
-// moveA and moveB (game_hud.txt top_band_down and top_right_in: xr/HudMoves.h). 52 numbers and the
-// two tables: 54 of the root signature's 64.
-constexpr UINT kConstants = 52;
+// moveA, moveB and moveC (game_hud.txt top_band_down, top_right_in and region_to: xr/HudMoves.h). 56
+// numbers and the two tables: 58 of the root signature's 64.
+constexpr UINT kConstants = 56;
 constexpr int kSrc = 20;      // src's first number
 constexpr int kCompose = 24;  // compose's (x: the composite's height)
 constexpr int kCutAt = 28;
@@ -38,6 +39,7 @@ constexpr int kHealth = 36;   // x: 1 with game_hud.txt health; y: the game's im
 constexpr int kMoveOut = 40;  // x: 1 in the eyes' own draw (it leaves the moved rectangles out)
 constexpr int kMoveA = 44;    // the top band's rectangle where the game drew it, when moved (else 0 0 0 0)
 constexpr int kMoveB = 48;    // the pick-ups' at the right
+constexpr int kMoveC = 52;    // a place's name
 static_assert(kConstants + 2 <= 64, "the root signature holds the numbers and its two tables");
 // The single quad's rectangle and composite (`plan`), or the whole image as it is (null: every
 // pass but the single quad's).
@@ -208,6 +210,22 @@ void SetHealth(float* constants) {
     constants[kHealth + 1] = ImageWidthOverHeight();
     constants[kHealth + 2] = 0.0f;
     constants[kHealth + 3] = 0.0f;
+}
+
+// A place's name being shown elsewhere now (game_hud.txt region_to): only while the game has one up,
+// with the health rectangles, whose edge it lies across.
+hudmoves::Move RegionNow() {
+    if (!Single() || !HealthOnly() || !hudnotice::RegionNameUp()) return hudmoves::Move{};
+    return hudmoves::RegionMove(g_moveSettings.regionU, g_moveSettings.regionV);
+}
+// Left out of this pass, where the game drew it.
+void LeaveRegion(float* constants, const hudmoves::Move& region) {
+    if (!region.on) return;
+    constants[kMoveOut + 1] = 1.0f;
+    constants[kMoveC + 0] = region.src.u0;
+    constants[kMoveC + 1] = region.src.v0;
+    constants[kMoveC + 2] = region.src.u1;
+    constants[kMoveC + 3] = region.src.v1;
 }
 
 void PollGameHud() {
@@ -1537,6 +1555,7 @@ bool Record(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
     // 0 0 1 1 back for theirs).
     if (Single()) SetSource(constants, &g_plan);
     SetHealth(constants);  // game_hud.txt health (xr/HudHealth.h)
+    LeaveRegion(constants, RegionNow());
     // The single quad's linger clock (HudSingle.h Presence): a gap in the drawing (a menu, a
     // cutscene) ends any linger and counts as the quad empty.
     {
@@ -1797,6 +1816,8 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
             constants[at[i] + 3] = on ? rects[i]->v1 : 0.0f;
         }
     }
+    const hudmoves::Move region = RegionNow();
+    LeaveRegion(constants, region);
     list->SetGraphicsRoot32BitConstants(1, kConstants, constants, 0);
     list->SetPipelineState(g_eyePso);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1828,6 +1849,32 @@ bool RecordEyes(ID3D12GraphicsCommandList* list, ID3D12DescriptorHeap* heap,
         list->RSSetViewports(1, &viewport);
     } else {
         ++g_eyeDrawsUnmoved;
+    }
+    if (region.on) {  // the place's name, whole, at its new place
+        constants[kMoveOut + 0] = constants[kMoveOut + 1] = 0.0f;
+        constants[kMoveOut + 2] = 1.0f;
+        constants[kSrc + 0] = region.src.u0;
+        constants[kSrc + 1] = region.src.v0;
+        constants[kSrc + 2] = region.src.u1;
+        constants[kSrc + 3] = region.src.v1;
+        const hudmoves::Viewport place =
+            hudmoves::Place(region, {viewport.TopLeftX, viewport.TopLeftY, viewport.Width, viewport.Height});
+        D3D12_VIEWPORT moved = viewport;
+        moved.TopLeftX = place.x;
+        moved.TopLeftY = place.y;
+        moved.Width = place.w;
+        moved.Height = place.h;
+        list->RSSetViewports(1, &moved);
+        list->SetGraphicsRoot32BitConstants(1, kConstants, constants, 0);
+        list->DrawInstanced(3, 1, 0, 0);
+        list->RSSetViewports(1, &viewport);
+        static uint64_t regionLogged = 0;
+        const uint64_t t = GetTickCount64();
+        if (t - regionLogged > 10000) {
+            Log("hud: a place's name is up: drawn at u %.2f-%.2f v %.2f-%.2f in the eyes (game_hud.txt region_to)",
+                region.dst.u0, region.dst.u1, region.dst.v0, region.dst.v1);
+        }
+        regionLogged = t;
     }
     // Every 10 s while the eyes draw the game's UI: how often each moved rectangle was drawn.
     const uint64_t now = GetTickCount64();

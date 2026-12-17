@@ -73,6 +73,7 @@
 //   move_follow on|off       the follow
 //   move_follow_turn <deg>   the turn that is followed (20 to 180; default 45)
 //   move_follow_fade on|off  the quick fade at each snap (default on)
+//   move_follow_mid on|off   snaps in the middle of a move too (default off: only its start and end)
 //   move_follow_head on|off  the eye takes his head's motion from his neck base (default on)
 //   move_follow_back <deg>   the gaze this far from his heading is aligned in the move and at its
 //                            end (45 to 180; default 90)
@@ -109,13 +110,20 @@ struct Settings {
     float backDeg = kDefaultBackDeg;
     // The move's view (MoveView below): back from his neck base along his heading, up, and the
     // room pitched down, in the kill moves only.
-    float viewBackCm = 40.0f;
-    float viewUpCm = 20.0f;
+    // 2026-12-17 (the owner: "Place the camera a bit more out and a bit more down when
+    // finishers/assassinations happen"): 65 and 8, were 40 and 20.
+    float viewBackCm = 65.0f;
+    float viewUpCm = 8.0f;
     float viewTiltDeg = 12.0f;
+    // `move_follow_mid on`: snaps in the middle of a move too. Not with the view backed up over him
+    // (bout 374, the owner: "Animation needs to blink only twice, four blinks is too many"): it goes
+    // out, stays where it looks while he turns, and comes back: two blinks.
+    bool mid = false;
+    bool Still() const { return !mid && viewBackCm > 0.0f; }
     bool operator==(const Settings& o) const {
         return on == o.on && turnDeg == o.turnDeg && fade == o.fade && head == o.head &&
                backDeg == o.backDeg && viewBackCm == o.viewBackCm && viewUpCm == o.viewUpCm &&
-               viewTiltDeg == o.viewTiltDeg;
+               viewTiltDeg == o.viewTiltDeg && mid == o.mid;
     }
     bool operator!=(const Settings& o) const { return !(*this == o); }
 };
@@ -123,7 +131,7 @@ struct Settings {
 // Whether a head_view.txt word is one of these (with its value): ParseHeadView skips them.
 inline bool IsWord(const std::string& w) {
     return w == "move_follow" || w == "move_follow_turn" || w == "move_follow_fade" ||
-           w == "move_follow_head" || w == "move_follow_back" || w == "move_back_cm" ||
+           w == "move_follow_mid" || w == "move_follow_head" || w == "move_follow_back" || w == "move_back_cm" ||
            w == "move_up_cm" || w == "move_tilt_deg";
 }
 
@@ -167,6 +175,8 @@ inline Settings Parse(const std::string& text, int* bad = nullptr) {
             onOff(++i, &s.on);
         } else if (w == "move_follow_fade") {
             onOff(++i, &s.fade);
+        } else if (w == "move_follow_mid") {
+            onOff(++i, &s.mid);
         } else if (w == "move_follow_head") {
             onOff(++i, &s.head);
         } else if (w == "move_follow_turn") {
@@ -367,7 +377,7 @@ public:
             stats_.mostTurnDeg = std::fmax(stats_.mostTurnDeg, std::fabs(turned) * kDeg);
             stats_.mostLeftDeg = std::fmax(stats_.mostLeftDeg, std::fabs(left) * kDeg);
             const bool settled = rate * kDeg <= kSettledDegPerS;
-            const bool gap = lastSnapMs_ == 0 || now - lastSnapMs_ >= kGapMs;
+            const bool gap = !s.Still() && (lastSnapMs_ == 0 || now - lastSnapMs_ >= kGapMs);
             // The gaze, as this image's snap leaves it, against his heading.
             const float away = std::isfinite(gaze) ? Wrap(jinHeading - (gaze + step.snap)) : 0.0f;
             if (gap && std::fabs(away) >= back - 1.0e-5f) {
@@ -387,7 +397,8 @@ public:
                 Note(now, left, 'T');
             }
         }
-        if (tailFrom_ != 0 && now - tailFrom_ >= kTailMs) End(now, &step, gaze, s);
+        // Still: the hand-back's alignment in the same blink as the view's way back.
+        if (tailFrom_ != 0 && now - tailFrom_ >= (s.Still() ? 0 : kTailMs)) End(now, &step, gaze, s);
         return step;
     }
 
@@ -512,6 +523,53 @@ private:
 // hide it when done"). The weight leaves 0 only in the fade's black (kViewDelayS) and is back to
 // exactly 0 inside it, so the head never pops in sight.
 inline bool MoveViewShowsHead(float weight) { return weight > 0.0f; }
+
+// The still view of a kill move (Settings::Still; bout 375, the owner: "Tanto did a weird animation
+// and enemy wasnt in it", his kill turned him 82 degrees out of a view that stood behind where he had
+// looked): the eye stands `back` cm behind the MIDDLE of the two, along the player's own gaze as the
+// move began, at the height it had then (and `up`), and stays there while they turn. Both are in front
+// of it whatever the move does. A pair that moves off further than kLeash takes it along.
+inline constexpr float kPairBackCm = 35.0f;  // from the middle of the two, over the view's own `back`
+inline constexpr float kLeash = 80.0f;       // cm
+class StillEye {
+public:
+    // The move begins: the two on the ground (`his` null: not known), the gaze, the eye's height.
+    void Begin(const float jin[2], const float* his, float gaze, float eyeZ, const Settings& s) {
+        Middle(jin, his, gaze, at_);
+        gaze_ = gaze;
+        back_ = s.viewBackCm + kPairBackCm;
+        z_ = eyeZ + s.viewUpCm;
+        known_ = std::isfinite(at_[0] + at_[1] + gaze_ + z_);
+    }
+    // Each image: where the eye stands. False: no move was begun.
+    bool At(const float jin[2], const float* his, float out[3]) {
+        if (!known_) return false;
+        float now[2];
+        Middle(jin, his, gaze_, now);
+        const float d[2] = {now[0] - at_[0], now[1] - at_[1]};
+        const float off = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+        if (std::isfinite(off) && off > kLeash) {
+            for (int k = 0; k < 2; ++k) at_[k] += d[k] * (1.0f - kLeash / off);
+        }
+        out[0] = at_[0] - std::cos(gaze_) * back_;
+        out[1] = at_[1] - std::sin(gaze_) * back_;
+        out[2] = z_;
+        return true;
+    }
+    float gaze() const { return gaze_; }
+    bool known() const { return known_; }
+    void End() { known_ = false; }
+
+private:
+    static void Middle(const float jin[2], const float* his, float gaze, float out[2]) {
+        float apart = his ? std::sqrt((his[0] - jin[0]) * (his[0] - jin[0]) + (his[1] - jin[1]) * (his[1] - jin[1])) : NAN;
+        const bool use = std::isfinite(apart) && apart < 400.0f;
+        out[0] = use ? 0.5f * (jin[0] + his[0]) : jin[0] + 50.0f * std::cos(gaze);
+        out[1] = use ? 0.5f * (jin[1] + his[1]) : jin[1] + 50.0f * std::sin(gaze);
+    }
+    float at_[2] = {}, gaze_ = NAN, back_ = 0.0f, z_ = 0.0f;
+    bool known_ = false;
+};
 
 // A view (row-vector 4x4, rows forward, left, up, position; game cm, Z up) moved `back` cm back
 // along `heading` (radians) and `up` cm up, and turned `tilt` radians down about the level axis

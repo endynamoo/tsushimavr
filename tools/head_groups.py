@@ -22,6 +22,9 @@ Only numbers and kinds go in the header: no names, no game data. Run it on the p
 unpacked copy:
 
   python -I tools/head_groups.py C:\Apps\_tools\got_meshes\meshes C:\Apps\_tools\got_misc_c\core_common.sprig.xpps
+
+The packages the header was made from (2026-12-17): core_common.sprig.xpps (gapack_misc_c: the Mongols
+and most Japanese men), bandit.xpps (gapack_misc_b) and ronin.xpps (gapack_misc_r: their straw hats).
 """
 import os
 import struct
@@ -68,7 +71,7 @@ def tables_in(path, seeds):
     """The sorted group indices in a package: {start: [hash, ...] in record order}."""
     data = np.fromfile(path, dtype=np.uint8)
     found = {}
-    for shift in (0,):  # the indices seen are 8-aligned
+    for shift in (0, 4):  # core_common's and ronin's are 8-aligned, bandit's 4 off (2026-12-17)
         n = (len(data) - shift) // 8
         words = data[shift:shift + n * 8].view("<u8")
         hits = np.nonzero(np.isin(words, np.array(sorted(seeds), dtype=np.uint64)))[0]
@@ -92,7 +95,7 @@ def tables_in(path, seeds):
             if count < MINCOUNT:
                 continue
             entries = [(int(words[a + 2 * i]), int(words[a + 2 * i + 1])) for i in range(count)]
-            found[a] = [h for h, _ in sorted(entries, key=lambda e: e[1])]
+            found[shift + a * 8] = [h for h, _ in sorted(entries, key=lambda e: e[1])]
     return found
 
 
@@ -177,7 +180,7 @@ def main():
         f.write("\n".join(lines))
     for (p, start), hashes in sorted(tables.items()):
         ks = [rows.get(h) for h in hashes]
-        print(f"{os.path.basename(p)} +0x{start * 8:X}: {len(hashes)} groups, "
+        print(f"{os.path.basename(p)} +0x{start:X}: {len(hashes)} groups, "
               f"{sum(1 for h in hashes if h in named)} named, head " +
               " ".join(f"{k}={sum(1 for x in ks if x == k)}" for k in kinds))
     print(len(rows), "head groups ->", OUT)

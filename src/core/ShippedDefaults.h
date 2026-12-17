@@ -71,7 +71,7 @@ inline const std::vector<Default>& All() {
         {L"physical_sword.txt", ""},
         {L"tanto.txt", ""},
         {L"tanto_impale.txt", ""},
-        {L"dual_wield.txt", "left_roll -90\nflip_spin 3.3\n"},
+        {L"dual_wield.txt", "left_roll -90\nflip_spin 1.76\n"},
         {L"grab_system.txt", ""},
         {L"hand_touch.txt", ""},
         {L"self_touch.txt", ""},
@@ -80,8 +80,11 @@ inline const std::vector<Default>& All() {
         {L"torso_gadgets.txt", "kunai_assist 1\nkunai_most 5\nkunai_speed 0\nkunai_range 25\nkunai_cone 90\n"},
         // Multi-hold (MultiHold.h; the owner 2026-12-16): the trigger adds more kunai or arrows to a
         // grip at their source, held between the fingers, thrown or shot in a fan. Empty: its
-        // defaults (kunai_max 3, arrows_max 4, fan_deg 4).
+        // defaults (kunai_max 5, arrows_max 4, fan_deg 4).
         {L"multi_hold.txt", ""},
+        // The hand on the kunai (KunaiHand.h; the owner 2026-12-17): the reach, one to three held, the
+        // release. Empty: its fitted shapes.
+        {L"kunai_pose.txt", ""},
         {L"quiver_mesh.txt", ""},
         {L"prayer_pose.txt", "apart 0 tilt 0\n"},
         {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
@@ -127,10 +130,29 @@ inline const std::vector<Default>& All() {
         // game's guard window) stops the blade where it meets his weapon or shield; no forced
         // pose; a firm swing (x1) cuts through (EnemyGuard.h, docs/ENEMY-DEFEND.md).
         {L"enemy_guards.txt", "ai\n"},
-        {L"enemy_weapons.txt", "take\n"},
+        // Guards wear, react and break (GuardStagger.h, docs/BRUTE-STAGGER.md; the owner,
+        // 2026-12-17: "re-implement stagger and force animation reacts when we hit shields").
+        // Empty: the code's defaults; its words are live.
+        {L"guard_stagger.txt", ""},
+        // An enemy's shield stops the drawn blade at any speed (ShieldStop.h; the owner, 2026-12-17, bout
+        // 370: "You can slowly pass the katana through it"). Empty: the code's defaults; live words.
+        {L"shield_stop.txt", ""},
+        // And an enemy's body: a cut bites and stops, a stab goes in and is drawn out (BladeBody.h,
+        // docs/BLADE-IN-BODY.md; the owner, 2026-12-17: "collision with weapons so stabs and slashes dont
+        // go through"). Empty: the code's defaults; live words.
+        {L"blade_body.txt", ""},
+        // The enemy's struck bone goes with the blow (BoneGive.h, docs/HIT-REACTIONS.md; the owner, the same
+        // bout: "The same hand displacement ... needs to be their hit reaction as well").
+        {L"hit_react.txt", "on\n"},
+        // The shield's turns: the owner's live tuning (2026-12-16, round shields in either hand; the left
+        // hand's shield_long mirrors by itself).
+        {L"enemy_weapons.txt", "take\nshield_pitch 90\nshield_face 180\nshield_long 15\n"},
         // The back slot for a taken enemy weapon (BackSlot.h, 2026-12-14). Empty: as it ships.
         {L"back_slot.txt", ""},
-        {L"dismember.txt", "power 0.8\n"},  // no `row ... head`: that was an arm
+        // The owner's live tuning (bout 368, 2026-12-17): a lighter swing still takes a head, and it
+        // flies at the pace the first headset looks settled on. No `row ... head`: that was an arm.
+        {L"dismember.txt",
+         "power 0.8\nhead_push 0.6\nhead_push_most 1000\nhead_lift 450\nfly_most 350\nhead_across 15\nhead_power 0.4\n"},
         {L"ragdoll.txt", "probe live\n"},
         {L"mushin.txt", ""},
         // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:
@@ -322,6 +344,8 @@ inline const std::vector<Default>& All() {
         // The enemy voices slowed with the world in the slow motion (VoiceSlowLogic.h,
         // docs/VOICE-SLOWDOWN-RESEARCH.md; the owner, 2026-12-14). Empty: the drop measured live.
         {L"voice_slow.txt", ""},
+        // A held shield sounds like one, not like the katana (ShieldSound.h; the owner, 2026-12-17).
+        {L"shield_sounds.txt", ""},
         // `vr on`: the VR main menu in the boot's realm (VrMainMenu.h; on with no line too).
         // `yard on`: the training yard, its in-game menu page (PracticeYard.h; a beta gate, 2026-12-14).
         {L"main_menu.txt", "vr on\nyard on\n"},

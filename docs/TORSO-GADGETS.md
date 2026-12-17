@@ -465,6 +465,55 @@ model on his body must not render and must not be grabbable, until he gets more"
 the forearm disappears with the last throw and a grip there does nothing of the gadgets'.
 Pick up or buy more: it is back. The log has the lines above, with `the same dword`.
 
+### 11a. Paid with Ki (2026-12-17)
+
+🧪 The owner: "Make gadgets cost ki so there's always a gadet option available. 1 ki per gadet or arrow
+or kunai or smoke or black bomb or gourd", and of the kunai: "Fan should be 5 since we have 5 and all
+5 cost 1 ki, but 1/5th for individual." The rules: `src/game/GadgetKi.h`; the game side:
+`GadgetKiGame.cpp`; the prices: `ki.txt` `cost arrow 1`, `cost kunai 0.2`, `cost smoke 1`, `cost bomb
+1`, `cost gourd 1` (0: free), live. `gadgets ammo` brings the ammunition (and the heal's Resolve)
+back; so does `off`. `free` makes all of it free. infinite_arrows.txt does not (as
+infinite_resolve.txt does not free the jutsu).
+
+| Use | May it be used | Paid |
+|---|---|---|
+| An arrow | the grip at the quiver, RT for one more, and again at the string | as the game's scripts take it off the count, 15 to 30 ms after the shot and only if one flew (reason `10882B3D60B3A521`); a multi-nock's extra arrows as each is made |
+| A kunai, a smoke bomb, a sticky bomb | the grip at its place, RT for one more kunai | just before it is made at the hand; given back if nothing was made. Thrown the old way (RB): off the count, as an arrow |
+| Any other bomb, a dart | the game's own way | off the count, as an arrow |
+| A drink | the gourd at the mouth, and its trigger there | just before the game is asked for the heal; given back if it says no |
+
+- **Nothing is half spent.** Taking a thing out and putting it back costs nothing, nor does a kunai
+  dropped without a throw. What both hands hold is counted together: with 1 Ki and a bomb in the left
+  hand, the right takes no kunai. A volley throws as many as can be paid; the rest stay.
+- **Too little Ki:** the jutsu's own refusal (the Ki readout, two short pulses; there is no sound for it
+  yet), and the thing stays in its place. If other arts took the Ki after the arrow was nocked, the
+  shot still flies and the game's own ammunition pays for it.
+- **The counts stand still.** The setter's hook puts the old count back for each use Ki paid for;
+  pickups still add to it. A gadget at 0 is there again if the game says the player has learned it
+  (its own permission for the quick-fire tool); one never learned stays hidden. What the hand throws
+  needs no count, so those zeros stay zeros in the save.
+- **In the save:** the counts as they were. One thing may be added: the game nocks no arrow at 0, so a
+  bow out of the arrows it is set to gets one (after the save folder is backed up), and keeps it. The
+  old throw (RB, only if the direct one fails) gets one the same way. Both are ordinary counts of 1.
+- **The heal's Resolve** is not charged on top: it stays as it was. Under one Resolve, where the game
+  refuses a heal, it is raised to one for the ask and put back in the same call.
+- **Not charged:** enemies, allies and echoes (they have no count of the player's); the ghost kunai,
+  Onibi and Kage-Kubi's smoke (their art has paid); the training yard (nothing is used up there).
+  Kemuri costs its own 1 Ki now and takes no smoke bomb.
+- **Kunai lying about** can still be taken back; they give nothing, as the throw took none.
+- **What is shown:** a full row of kunai and a full quiver. The HUD's ammunition corner is not shown
+  by default (`game_hud.txt`); with it on, its numbers stand still.
+- **The fan of five** (`multi_hold.txt` `kunai_max 5`, it was 3): four fingers have three gaps, so the
+  4th kunai is beside the index finger, against the thumb, and the 5th beside the little finger, one
+  level fan of 48 degrees. Thrown, they leave 8 degrees apart (`kunai_fan_deg`), 32 in all.
+
+**Log:** `ki: Kunai paid 0.2 (1.00 -> 0.80, keys 0/5)` and `gadget ki: Kunai: a kunai thrown (one of
+those held together)`; an arrow: `ki: Arrow paid 1 (...)` and `gadget ki: Arrow: the game took 1
+ArrowNormal (6 -> 5, reason 10882B3D60B3A521, the bow's shot): Ki paid, the count stays 6`; a drink:
+`ki: Gourd paid 1 (...)` and `resolve: a drink paid with Ki: Resolve stays 4.00`. Refused: `gadget ki:
+Arrow refused at the quiver: nothing left the hand, nothing spent` and `ki: Arrow REFUSED: not enough
+Ki (have 0.40, need 1, keys 0/5)`.
+
 ## 12. Let go and it flies (2026-12-06 night)
 
 The owner: "All gadgets need to be dejanked and release/trigger when you let go of the grip
@@ -539,6 +588,27 @@ CameraProbe.cpp (`ThrowReleasedGadgets`, `KunaiTick`).
 - **Log**: `kunai: thrown ... released YES/NO ... target ... arc ...`, `kunai: let go WITHOUT a
   throw ... DROPPED`, `kunai: flight ... ended ... HIT/MISSED`, `kunai: recovered one ...`.
 
+### 13a. The hand on the kunai (kunai_pose.txt, 2026-12-17)
+
+The owner (bout 368): "the kunai are correct but we need poses for grabbing the kunai and holding the
+kunai." Until then the holding hand was open. `src/game/KunaiHand.h` (tests/kunai_hand_selftest.cpp)
+lays a pose over the open hand and the fist (PoseFingers), and nothing over them with no kunai held or
+near; the kunai do not move.
+
+- **When**: `reach` (the empty hand within `reach_cm` and the grab system's hover on the kunai), then on
+  the grip the closing (hold1's shape, until the take or `close_hold_ms`), `hold1`, `hold2`, `hold3` by
+  how many are held, `release` for `release_ms` at the let-go, then the player's own fingers.
+- **The shapes** are fitted, not guessed: the hand at rest (the skeleton's bone lengths) against the
+  kunai's places (`KunaiPose`; `HeldPlace` for one), 0.0 to 0.3 cm of air where a finger holds and none
+  through a handle or a blade; the selftest keeps them so.
+- **Words**, read live: `<pose>_<finger> <bend1> <bend2> <bend3> <spread>` and `<pose>_thumb <out>
+  <down> <twist> <bend2> <bend3>` (degrees; bends close, spread and out go toward the thumb's side, down
+  toward the palm), pose `reach hold1 hold2 hold3 release`, finger `index middle ring little`;
+  `reach_cm` 16, `ease_ms` 100, `grab_ms` 80, `open_ms` 50, `release_ms` 140, `close_hold_ms` 400. The
+  word `off`: the open hand, as before.
+- **Log**: `kunai pose: the right hand: reach|hold1|hold2|hold3|release|the player's own fingers (...)`
+  at each change; the shapes in use at the start and whenever a word changes.
+
 ### 13b. Arrows on the kunai's arc (2026-12-16)
 
 The owner, in the headset: "Arrows should get the same kunai treatment so it has that same auto aim
@@ -569,7 +639,7 @@ game side is CameraProbe.cpp: `OnArrowLaunch` and `MakeMultiNock` queue each arr
 
 The owner (headset): "When I mentioned the kunai math I meant for when it rotates around my wrist
 BEFORE I pick it up - I have to guess where it's going to go." The wrist anchor (the kunai and the
-darts on the left forearm, the map scroll on the right, a shield slung on the left forearm) took
+darts on the left forearm, the map scroll on the right, a shield slung on the left forearm until 2026-12-17, then on the back) took
 its roll from the back of the hand, the controller's whole roll. The skin and the sleeve follow
 the forearm's skinned joints (505, 508, 509, 510; `ForearmTwist.h`), which turn by only their
 share of it (10% at the elbow, then 25/50/75% of the rest), so at the kunai's middle the arm

@@ -22,18 +22,22 @@
 #include "game/AnimalKind.h"
 #include "game/BladeBlock.h"
 #include "game/BloodGame.h"
+#include "game/ChallengeGame.h"
 #include "game/ContactSparks.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/DirectAsk.h"
 #include "game/DirectBlock.h"
 #include "game/DodgeWindowGame.h"
+#include "game/GameSound.h"
 #include "game/GhostClones.h"
 #include "game/HitLog.h"
+#include "game/KageKubiGame.h"
 #include "game/Mushin.h"
 #include "game/MushinGame.h"
 #include "game/NativeDrop.h"
 #include "game/ParriesOnly.h"
 #include "game/ShieldGuard.h"
+#include "game/ShieldSoundGame.h"
 #include "game/ParryWindow.h"
 #include "game/PoleParry.h"
 #include "game/RealHit.h"
@@ -205,6 +209,9 @@ ULONGLONG g_pullTick = 0;  // 0: none
 std::atomic<float> g_pulledNow{0.0f};
 // Show, with the magnet's chip and capture (below Meets).
 void ShowMet(const Met& met, float chip, const magblock::Capture* capture);
+// A perfect parry seen (ShowMet): its slow motion (PerfectSlow.h, below UpdateSlowMotion).
+void JudgePerfect(const Met& met, uint32_t contact);
+bool PerfectLately(uint64_t ms);
 float Chip(const Weapon* weapon);
 constexpr float kNearJin = 600.0f;  // cm: the attacker is no further than this
 constexpr unsigned kTapMs = 150;    // a parry
@@ -925,6 +932,8 @@ void NoteEarly(uintptr_t owner, double now) {
     }
 }
 
+constexpr double kMetSlowMost = 8.0;        // s: the longest slow motion the file allows, and more
+constexpr uint64_t kMetSlowAfterMs = 400;
 // Whether the attack the mod met itself still goes on (BladeBlock.h MetAttackHolds): its
 // window not shut since, as the events say or the weapon has it now.
 bool MetHolds(Weapon* weapon, double now) {
@@ -933,6 +942,11 @@ bool MetHolds(Weapon* weapon, double now) {
     }
     uint8_t byte = 0;
     const bool shut = weapon->metShut || (ReadValue(weapon->weapon + kWindow, &byte) && byte != 1);
+    // In the perfect's slow motion his attack lasts as long as the world is slow: the rest of it
+    // stays the mod's until its window shuts (kMetHolds is in real time), and a moment after.
+    if (!shut && now - weapon->metAt <= kMetSlowMost && PerfectLately(kMetSlowAfterMs)) {
+        return true;
+    }
     return blade::MetAttackHolds(now - weapon->metAt, shut);
 }
 
@@ -1447,6 +1461,10 @@ void PressArm(Weapon* weapon, uintptr_t owner, double now) {
     {
         std::lock_guard lock(g_guardFoesLock);
         g_guardFoes.Note(owner, GetTickCount64(), guard == blade::Guard::Block);
+    }
+    if (g_arms.shield[side]) {  // before the game's guard makes its sounds
+        shieldsound::GuardAsked(side, g_arms.shieldName[side], owner, at.at, swing,
+                                static_cast<unsigned>(std::fmin(std::fmax(eta, 0.0f), 1.5f) * 1000.0f));
     }
     const bool byKey = GuardForGame(guard == blade::Guard::Block ? kHoldMs : kTapMs, false, 0, false,
                                     "a forearm's guard");
@@ -2073,9 +2091,179 @@ slowmotion::Window g_slow;
 bool g_scaleKnown = false;
 bool g_slowFromDodge = false;  // the window came after B
 
+// The slow motion after a perfect parry or dodge (PerfectSlow.h), under g_slowLock.
+perfectslow::Settings g_perfectSet;
+perfectslow::Slow g_perfect;
+bool g_perfectSaid = false;
+bool g_perfectShield = false;      // a held shield made it
+float g_ownScale = NAN;            // the game's own time scale at the last image
+std::atomic<int> g_dodgeGraded{0};  // a dodge the game graded perfect (its time), 0 none
+
+// Why a perfect gives no slow motion of its own now, or null.
+const char* PerfectBlocked() {
+    return mushin::Active()      ? "Mushin's focus already has the world's time"
+           : kagekubi::Slowed()   ? "Kage-Kubi's slowdown already has the world's time"
+           : challenge::Slowed()  ? "the challenge's slow beat already has the world's time"
+           : realhit::JinIsDown() ? "you are down"
+                                  : nullptr;
+}
+
+// Each image, and as a perfect is judged. Under g_slowLock.
+void StepPerfect(uint64_t now) {
+    if (g_perfectSet.on) {
+        if (const int graded = g_dodgeGraded.exchange(0, std::memory_order_relaxed)) {
+            static int lastGraded = 0;
+            if (graded != lastGraded) {
+                lastGraded = graded;
+                const uint64_t press = input::LastGuardPress();
+                const uint64_t wait = perfectslow::GameWait(press && now >= press ? now - press : 0);
+                if (g_perfect.Judge(now, perfectslow::Kind::Dodge, 0, wait)) {
+                    g_perfectShield = false;
+                    Log("%s: #%u judged: the game graded your dodge perfect: its slow motion within "
+                        "%llu ms, else the mod's",
+                        perfectslow::kName, g_perfect.number(), static_cast<unsigned long long>(wait));
+                }
+            }
+        }
+    }
+    const uint64_t press = input::LastGuardPress();
+    const bool dodge = input::LastGuardWasDodge();
+    const bool recent = press && now >= press && now - press <= perfectslow::kAfterPressMs;
+    const char* blocked = g_perfectSet.on ? PerfectBlocked() : nullptr;
+    const bool was = g_perfect.on();
+    const uint64_t opened = g_perfect.openedAt();
+    const bool byMod = g_perfect.by() == perfectslow::By::Mod;
+    const perfectslow::Event ev =
+        g_perfect.Update(now, g_perfectSet, g_ownScale, recent, dodge, press, blocked != nullptr);
+    const char* kind = perfectslow::KindName(g_perfect.kind());
+    const unsigned number = g_perfect.number();
+    const auto since = static_cast<unsigned long long>(now - g_perfect.judgedAt());
+    bool publish = false;
+    switch (ev) {
+        case perfectslow::Event::OpenedByMod:
+            Log("%s: #%u OPENED by the mod %llu ms after the %s (the mod met the hit itself: the game "
+                "gives none): the world x%.2f for %.2f s, back over %.2f s, you at real speed",
+                perfectslow::kName, number, since, kind, g_perfectSet.depth, g_perfectSet.holdMs / 1000.0f,
+                g_perfectSet.returnMs / 1000.0f);
+            break;
+        case perfectslow::Event::OpenedLate:
+            Log("%s: #%u OPENED by the mod %llu ms after the %s (the game's own did not come): the world "
+                "x%.2f for %.2f s, back over %.2f s, you at real speed",
+                perfectslow::kName, number, since, kind, g_perfectSet.depth, g_perfectSet.holdMs / 1000.0f,
+                g_perfectSet.returnMs / 1000.0f);
+            publish = g_perfect.kind() == perfectslow::Kind::Dodge;
+            break;
+        case perfectslow::Event::Granted:
+            Log("%s: #%u GRANTED by the game (%s; its time scale %.2f, %lld ms after %s): its own slow "
+                "motion, you at real speed",
+                perfectslow::kName, number, kind, g_ownScale, press ? static_cast<long long>(now - press) : -1LL,
+                dodge ? "B" : "LB");
+            publish = true;
+            break;
+        case perfectslow::Event::Joined:
+            Log("%s: #%u: the game's own came too, %llu ms after the mod's: one slow motion (the least of "
+                "the two)",
+                perfectslow::kName, number, static_cast<unsigned long long>(now - opened));
+            break;
+        case perfectslow::Event::Blocked:
+            Log("%s: #%u %s: %s", perfectslow::kName, number, was ? "ENDED early" : "no slow motion of its own",
+                blocked ? blocked : "dodge_counter.txt perfect_slow game");
+            break;
+        case perfectslow::Event::Ended:
+            Log("%s: #%u ENDED after %.2f s (%s); the counter: %s", perfectslow::kName, number,
+                (now - opened) / 1000.0f, byMod ? "the mod's" : "the game's",
+                g_perfect.used() ? "landed" : "none");
+            break;
+        case perfectslow::Event::None: break;
+    }
+    if (publish) {
+        // The bus, as the game's own window did (Ki, the tanto's and the dash-kill's windows).
+        defense::Event e;
+        e.kind = g_perfect.kind() == perfectslow::Kind::Dodge ? defense::Kind::PerfectDodge
+                                                              : defense::Kind::PerfectParry;
+        e.time = now;
+        e.gameWindow = true;
+        e.source = defense::Source::Game;
+        e.weapon = HandWeapon(false);
+        e.quality = defense::QualityOf(e.kind);
+        e.timeScale = g_ownScale;
+        defense::Global().Publish(e);
+        if (e.kind == defense::Kind::PerfectParry) {
+            NoteAttackStopped("the game's perfect parry (its slow motion)", 0);
+        }
+    }
+    if (was || g_perfect.on()) {
+        clockslot::WantPerfect(g_perfect.ScaleNow(now, g_perfectSet));
+        // The game's own slow-motion mix, for the mod's (the game pushes it for its own).
+        gamesound::SlowMix(g_perfect.by() == perfectslow::By::Mod ? 300u : 0u);
+    }
+}
+
+void SetPerfectSlow(const perfectslow::Settings& settings) {
+    std::lock_guard guard(g_slowLock);
+    if (g_perfectSaid && settings == g_perfectSet) return;
+    g_perfectSaid = true;
+    g_perfectSet = settings;
+    char words[400];
+    perfectslow::Describe(settings, words, sizeof(words));
+    Log("%s: %s", perfectslow::kName, words);
+}
+
+PerfectNow Perfect() {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard guard(g_slowLock);
+    PerfectNow p;
+    p.number = g_perfect.number();
+    p.on = g_perfectSet.on && g_perfect.on();
+    p.byMod = g_perfect.by() == perfectslow::By::Mod;
+    p.dodge = g_perfect.kind() == perfectslow::Kind::Dodge;
+    p.counter = p.on && g_perfect.counter();
+    p.attacker = g_perfect.attacker();
+    p.since = now > g_perfect.judgedAt() ? now - g_perfect.judgedAt() : 0;
+    p.shield = g_perfectShield;
+    return p;
+}
+
+void NoteDodgePerfect(int time) { g_dodgeGraded.store(time, std::memory_order_relaxed); }
+
+namespace {
+
+bool PerfectLately(uint64_t ms) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard guard(g_slowLock);
+    return g_perfectSet.on && g_perfect.Lately(now, ms);
+}
+
+// The shower of sparks: the blades met, perfect. Its slow motion, the game's or the mod's.
+void JudgePerfect(const Met& met, uint32_t contact) {
+    if (met.guard != blade::Guard::Perfect || met.source == Source::Guarded) return;
+    const uint64_t now = GetTickCount64();
+    const char* weapon = met.arm < 0 ? defense::WeaponName(HandWeapon(false))
+                         : met.shield ? "held shield"
+                                      : "forearm";
+    std::lock_guard guard(g_slowLock);
+    if (!g_perfectSet.on) return;
+    const uint64_t press = input::LastGuardPress();
+    const bool byMod = met.source == Source::Met;
+    const uint64_t wait = byMod ? 0 : perfectslow::GameWait(press && now >= press ? now - press : 0);
+    if (!g_perfect.Judge(now, perfectslow::Kind::Parry, met.owner, wait)) return;
+    g_perfectShield = met.shield;
+    char next[64] = "the mod met the hit: its own slow motion now";
+    if (!byMod) {
+        std::snprintf(next, sizeof(next), "the game's guard has it: %llu ms for its own",
+                      static_cast<unsigned long long>(wait));
+    }
+    Log("%s: #%u judged: a perfect parry by the %s against %llX (contact %u): %s", perfectslow::kName,
+        g_perfect.number(), weapon, static_cast<unsigned long long>(met.owner), contact, next);
+    StepPerfect(now);
+}
+
+}  // namespace
+
 void UpdateSlowMotion() {
     float scale = NAN;
     const bool known = g_base && ReadValue(g_base + slowmotion::kTimeScale, &scale);
+    const float raw = scale;  // the clock's, whoever slows it
     // The focus slot (the standoff's kick, Mushin) slows the game's time too: only a scale
     // under it is the game's own slow motion (Mushin.h GameOwnScale).
     if (known) {
@@ -2083,6 +2271,14 @@ void UpdateSlowMotion() {
     }
     const ULONGLONG now = GetTickCount64();
     std::lock_guard guard(g_slowLock);
+    // The mod's own slow motion is as deep as the game's: the game's is read from its slots then.
+    // (Bout 372: `raw` was taken after the mod's share was left out, always 1 here, so each perfect
+    // dodge's slow motion was granted and over again every 60 ms and its counter never stood open.)
+    if (known && g_perfect.on() && scale == 1.0f) {
+        const float least = clockslot::GameLeast();
+        if (std::isfinite(least) && least < 1.0f && raw <= least + 0.02f) scale = least;
+    }
+    g_ownScale = known ? scale : NAN;
     const bool was = g_slow.slow();
     // What the time scale does, to check the read: each change of more than 0.05, at most
     // 4 times a second, and once if it can not be read.
@@ -2112,7 +2308,8 @@ void UpdateSlowMotion() {
         e.time = press;
         publish = true;
     }
-    if (g_slow.Update(known ? scale : NAN, now, input::LastGuardPress())) {
+    const bool windowOpened = g_slow.Update(known ? scale : NAN, now, input::LastGuardPress());
+    if (windowOpened && !g_perfectSet.on) {  // with it on, only a deep one is a perfect's (StepPerfect)
         g_slowFromDodge = input::LastGuardWasDodge();
         Log("slow motion: the game's own, %llu ms after LB or B (a perfect parry or dodge): "
             "a swing is its counter",
@@ -2144,16 +2341,21 @@ void UpdateSlowMotion() {
         e.timeScale = known ? scale : NAN;
         defense::Global().Publish(e);
     } else if (g_slow.slow() && !was) {
-        Log("slow motion: the game's own, at %.2f, not after a press", g_slow.scale());
+        Log("slow motion: the game's own, at %.2f%s", g_slow.scale(),
+            windowOpened ? " (a perfect's is under 0.35)" : ", not after a press");
     }
     if (was && !g_slow.slow()) {
         Log("slow motion: over");
     }
+    StepPerfect(now);
 }
 
 bool CounterWindow() {
     {
         std::lock_guard guard(g_slowLock);
+        if (g_perfectSet.on) {
+            return g_perfect.counter();
+        }
         if (g_scaleKnown) {
             return g_slow.open();
         }
@@ -2183,12 +2385,12 @@ defense::Weapon MainWeapon() { return HandWeapon(false); }
 
 bool CounterIsDodge() {
     std::lock_guard guard(g_slowLock);
-    return g_slowFromDodge;
+    return g_perfectSet.on ? g_perfect.kind() == perfectslow::Kind::Dodge : g_slowFromDodge;
 }
 
 bool SlowMotion() {
     std::lock_guard guard(g_slowLock);
-    return g_scaleKnown ? g_slow.slow() : false;
+    return g_perfect.on() || (g_scaleKnown && g_slow.slow());
 }
 
 float GameTimeScale() {
@@ -2196,10 +2398,24 @@ float GameTimeScale() {
     return g_base && ReadValue(g_base + slowmotion::kTimeScale, &scale) ? scale : NAN;
 }
 
+void EndPerfect(const char* why) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard guard(g_slowLock);
+    if (!g_perfect.on()) return;
+    const bool game = g_perfect.by() == perfectslow::By::Game || g_perfect.joined();
+    g_perfect.End(now);
+    clockslot::WantPerfect(1.0f);
+    gamesound::SlowMix(0u);
+    if (game) clockslot::EndGameSlow();
+    Log("%s: #%u ENDED after %.2f s by the counter: real time (%s)", perfectslow::kName, g_perfect.number(),
+        static_cast<double>(now - g_perfect.openedAt()) / 1000.0, why);
+}
+
 void CounterUsed() {
     g_perfectTick.store(0, std::memory_order_relaxed);
     std::lock_guard guard(g_slowLock);
     g_slow.Use();
+    g_perfect.Use();
 }
 
 swing::Guarding GuardingFor(uintptr_t target) {
@@ -2341,6 +2557,16 @@ void ShowMet(const Met& met, float chip, const magblock::Capture* capture) {
     // Sparks at every blade-on-blade contact: the mod's own, an enemy's guard, and with the magnet
     // the game's guards too (the owner: "And the sparks.").
     in.sparks = in.source == Source::Met || in.source == Source::Guarded || magnet;
+    // What met it: a held shield has its own sound and weaker, wooden sparks (ShieldSound.h).
+    in.shield = in.source != Source::Guarded && (in.arm == 0 || in.arm == 1) && g_arms.shield[in.arm];
+    const float theirs = std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] + in.move[2] * in.move[2]);
+    if (in.shield) {
+        shieldsound::GuardMet(in.arm, g_arms.shieldName[in.arm], in.owner, in.at, theirs,
+                              in.guard != blade::Guard::Block,
+                              in.source == Source::Met ? "the mod" : "the game's guard");
+    } else if (in.source != Source::Guarded && in.arm < 0) {
+        shieldsound::BladeMet();
+    }
     // The attack cooldown (BlockCooldown.h): the mod met an attack, or the game's guard landed. A
     // block of the game's is noted at its hit on Jin (HitLog.cpp), an enemy's guard is none.
     if (in.source == Source::Met) {
@@ -2368,16 +2594,16 @@ void ShowMet(const Met& met, float chip, const magblock::Capture* capture) {
     // A perfect parry's shower: a second burst at once, with sparks.txt's contact sparks.
     if (in.sparks && in.guard == blade::Guard::Perfect && ContactSparks()) {
         sparks::Burst burst;
-        const float speed = std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] + in.move[2] * in.move[2]);
         for (int k = 0; k < 3; ++k) {
             burst.at[k] = in.at[k];
-            burst.away[k] = (speed > 1.0f ? -in.move[k] / speed : 0.0f) + (k == 2 ? 0.9f : 0.0f);
+            burst.away[k] = (theirs > 1.0f ? -in.move[k] / theirs : 0.0f) + (k == 2 ? 0.9f : 0.0f);
         }
-        burst.power = 1.0f;
+        constexpr int kSteel = 3, kWood = 7;  // SolidMetal, Wood (ContactSparks.h)
+        const int surface = in.shield ? kWood : kSteel;
+        burst.power = contactsparks::Strength(contactsparks::KindOf(surface));
         burst.seed = 0x85EBCA6Bu * number + 7u;
-        burst.size = 1.0f;
-        constexpr int kSteel = 3;  // SolidMetal (ContactSparks.h)
-        Contact(&burst, kSteel, false);
+        burst.size = in.shield ? contactsparks::kSize : 1.0f;
+        Contact(&burst, surface, false);
     }
     {
         std::lock_guard lock(g_magLock);
@@ -2396,10 +2622,12 @@ void ShowMet(const Met& met, float chip, const magblock::Capture* capture) {
         std::sqrt(in.move[0] * in.move[0] + in.move[1] * in.move[1] + in.move[2] * in.move[2]),
         in.along >= 0.0f ? in.along * 100.0f : -1.0f, in.pull, in.push, chip,
         !in.sparks                              ? "no"
+        : in.shield                             ? "wood's, small"
         : in.guard == blade::Guard::Perfect     ? "a shower"
         : in.guard == blade::Guard::Soft        ? "big"
                                                 : "yes",
         cap);
+    JudgePerfect(in, number);
 }
 
 }  // namespace
@@ -2499,6 +2727,7 @@ void SetArmGuards(const ArmGuards& arms) {
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     UpdateSlowMotion();
     g_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+    shieldsound::Tick(jin);
     if (jin != g_jin) {  // after a load, for example
         for (Weapon& weapon : g_weapons) {
             weapon = Weapon();
@@ -2802,6 +3031,10 @@ public:
                 const std::string sparksText = switches::SwitchText(v.Dir(), L"sparks.txt", &sparksOn);
                 blockhit::SetContactSparks(sparksOn);
                 blockhit::SetSparksLook(sparks::ParseLook(sparksText));
+                // shield_sounds.txt: a held shield sounds like one, not like the katana (ShieldSound.h).
+                bool shieldThere = false;
+                const std::string shieldText = switches::SwitchText(v.Dir(), L"shield_sounds.txt", &shieldThere);
+                shieldsound::SetFile(shieldThere, shieldText);
                 break;
             }
             case feature::SwitchPoint::AfterHaptics: {

@@ -9,6 +9,7 @@
 #include "game/BladeBlock.h"
 #include "game/DefenseEvents.h"
 #include "game/MagneticBlock.h"
+#include "game/PerfectSlow.h"
 #include "game/PoleParry.h"
 #include "game/Swing.h"
 #include "render/SparkMath.h"
@@ -128,6 +129,7 @@ struct Met {
     float push = 0.0f;
     float pull = 0.0f;
     bool sparks = false;
+    bool shield = false;  // set by Show: `arm` held a shield: wood met it, not steel
 };
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);
@@ -222,6 +224,9 @@ swing::GuardFor GuardWasFor(uintptr_t target, unsigned long long press,
 // swing then is the game's counter or dash strike (RealHit.h); once.
 bool CounterWindow();
 void CounterUsed();
+// The counter connected: the perfect's slow motion over at once, the game's own too (a finisher
+// plays in real time). The camera update.
+void EndPerfect(const char* why);
 // The game's slow motion, for any reason: enemies do not guard then.
 bool SlowMotion();
 // Any thread: the game's time scale now (SlowMotion.h), read afresh; NAN if it can not be.
@@ -229,6 +234,27 @@ bool SlowMotion();
 float GameTimeScale();
 // Whether the open counter window came after a dodge (B): the game's dash strike.
 bool CounterIsDodge();
+
+// The slow motion after a perfect parry or dodge (PerfectSlow.h, dodge_counter.txt
+// `perfect_slow`): the game's own or the mod's, one of them. With it on, CounterWindow is open
+// through it until the counter (CounterUsed), and the counter is the player's own blade (RealHit
+// Meet), never the game's X.
+void SetPerfectSlow(const perfectslow::Settings& settings);
+struct PerfectNow {
+    uint32_t number = 0;     // from 1, a new one for each perfect
+    bool on = false;         // the world is slowed for it now
+    bool byMod = false;      // by the mod (else the game's own)
+    bool dodge = false;
+    bool counter = false;    // its counter has not landed yet
+    uintptr_t attacker = 0;  // 0 when not known (a dodge, the game's own)
+    uint64_t since = 0;      // ms since the parry's sparks (or the press)
+    bool shield = false;     // a held shield parried it (its own recoil: ShieldBash.h)
+};
+// Any thread. Off (not `on`) with the feature off.
+PerfectNow Perfect();
+// Any thread: the game graded a dodge of the player's perfect (DodgeWindowGame.cpp); `time` the
+// dodge's own, in the game's clock: the same dodge is asked about many times.
+void NoteDodgePerfect(int time);
 
 // Any thread (RealHit SetBlade, SetSecondBlade): the weapon in the main hand and in the other
 // (DefenseEvents.h): its row of the defense rules grades its parries (the katana's row is the

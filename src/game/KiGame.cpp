@@ -24,6 +24,7 @@ namespace tsv::ki {
 namespace {
 
 std::atomic<bool> g_on{true};          // ki.txt has no `off`
+std::atomic<bool> g_gadgets{true};     // ki.txt has no `gadgets ammo`
 std::atomic<bool> g_back{false};       // Jin came back (the respawn): the floor at the next tick
 std::atomic<uint64_t> g_secondAt{0};   // a refusal's second short pulse is due then
 std::atomic<bool> g_keyGained{false};  // a key completed (the readout's "+key")
@@ -69,6 +70,8 @@ bool On() { return g_on.load(std::memory_order_relaxed); }
 bool ReadoutUp() { return g_readoutUp.load(std::memory_order_relaxed); }
 
 bool Free() { return On() ? The().Free() : infiniteresolve::On(); }
+
+bool GadgetsPay() { return On() && g_gadgets.load(std::memory_order_relaxed); }
 
 const char* Unit() { return On() ? "Ki" : "Resolve"; }
 
@@ -190,6 +193,7 @@ void SetSettings(bool exists, const std::string& text) {
     The().Configure(c, first);
     first = false;
     g_on.store(c.on, std::memory_order_relaxed);
+    g_gadgets.store(c.gadgets, std::memory_order_relaxed);
     std::string costs;
     for (int i = 0; i < kAbilities; ++i) {
         const Ability a = static_cast<Ability>(i);

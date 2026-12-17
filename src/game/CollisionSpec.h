@@ -48,6 +48,8 @@ struct CollisionSpec {
     Build build = Build::Blade;
     float headRadius = NAN;  // cm: a heavy's head (NAN: the blade's radius, as today)
     float width = 0.0f;      // cm: a shield's face across its X (0: not a shield)
+    float guardHigh = 0.0f;  // cm: a tall shield's guard along its X, each way of the handle (0: none)
+    float guardWide = 0.0f;  // cm: and half as wide as that guard
     Material material = Material::Steel;  // its blade or head (a shield: its face)
     Material haft = Material::Steel;      // its handle or haft
 };

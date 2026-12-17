@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/ChiHomuraGame.h"
+#include "game/GadgetKiGame.h"
 #include "game/InfiniteResolve.h"
 #include "game/IntroHorde.h"
 #include "game/KiGame.h"
@@ -50,6 +51,14 @@ std::atomic<uintptr_t> g_storedJin{0};     // the hero the stored value is of (0
 std::atomic<uint8_t> g_hudMode{static_cast<uint8_t>(resolvehud::Mode::Both)};
 bool g_replaying = false;                  // the game's thread: our own setter call runs
 std::atomic<bool> g_healAsked{false};      // NoteHealAsked: the gourd pressed at the mouth
+// A heal paid with Ki (BeginPaidHeal to EndPaidHeal, one call on the game's thread).
+struct PaidHeal {
+    bool on = false;       // between the two
+    bool spent = false;    // the game's spend came, and was not made
+    bool lent = false;     // Resolve was raised to kHealNeeds
+    float before = 0.0f;   // with `lent`: what there was
+};
+thread_local PaidHeal t_heal;
 // A whole pip gained or spent: a soft tick in the off hand (ResolveHud.h WholePips).
 constexpr float kPipTick = 0.35f;
 constexpr unsigned kPipTickMs = 25;
@@ -94,6 +103,21 @@ void OnResolveSet(SafetyHookContext& ctx) {
     const bool on = g_file.load(std::memory_order_relaxed);
     const float max = MaxOf(jin);
     const float keep = Keep(on, true, was, wanted, max);
+    // The gourd paid with Ki (GadgetKi.h): the heal takes no Resolve on top.
+    if (!g_replaying && reason == gadgetki::kHealReason && wanted < was &&
+        (t_heal.on || gadgetki::PayHealSpend())) {
+        const float before = gadgetki::ResolveKept(t_heal.on && t_heal.lent, t_heal.before, was);
+        t_heal.spent = true;
+        const float stored = on && keep > before ? keep : before;
+        ctx.xmm1.f32[0] = stored;
+        uint32_t bits = 0;
+        std::memcpy(&bits, &stored, sizeof(bits));
+        g_storedBits.store(bits, std::memory_order_relaxed);
+        g_storedJin.store(jin, std::memory_order_relaxed);
+        Log("resolve: a drink paid with Ki: Resolve stays %.2f (the game set %.2f from %.2f%s)", stored, wanted,
+            was, t_heal.on && t_heal.lent ? ", raised to one for the ask" : "");
+        return;
+    }
     {
         const float stored = on ? keep : wanted;
         uint32_t bits = 0;
@@ -147,6 +171,13 @@ bool PutBack(uintptr_t jin, float current, float old) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+
+// Jin's Resolve when he is the hero the setter knows (his vtable), else false.
+bool HeroResolve(uintptr_t jin, float* now) {
+    uintptr_t vtable = 0;
+    return g_hook && jin && jin == Jin(g_base) && ReadValue(jin, &vtable) && vtable == g_base + kHeroVtable &&
+           ReadValue(jin + kResolveAt, now) && Sane(*now);
 }
 
 void WriteResolve(uintptr_t jin, float value) {
@@ -365,6 +396,25 @@ void SyncHud(uintptr_t jin) {
     } else if (out.ended) {
         Log("%s: the pips down", resolvehud::kName);
     }
+}
+
+void BeginPaidHeal(uintptr_t jin) {
+    t_heal = PaidHeal{};
+    t_heal.on = true;
+    float now = 0.0f;
+    if (HeroResolve(jin, &now) && gadgetki::LendsResolve(now) && PutBack(jin, now, gadgetki::kHealNeeds)) {
+        t_heal.lent = true;
+        t_heal.before = now;
+    }
+}
+
+bool EndPaidHeal(uintptr_t jin) {
+    const PaidHeal heal = t_heal;
+    t_heal = PaidHeal{};
+    if (heal.lent && !heal.spent) {
+        PutBack(jin, gadgetki::kHealNeeds, heal.before);
+    }
+    return heal.spent;
 }
 
 void NoteHealAsked() { g_healAsked.store(true, std::memory_order_relaxed); }

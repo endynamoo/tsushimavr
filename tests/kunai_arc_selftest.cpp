@@ -267,6 +267,13 @@ void TestCount() {
     Check("worn: less the one in the hand", ka::WornShown(3, 5, true) == 2);
     Check("worn: none", ka::WornShown(0, 5, false) == 0 && ka::WornShown(1, 5, true) == 0);
     Check("worn: not known shows one", ka::WornShown(-1, 5, false) == 1);
+    // The worn row (bout 366): one fewer per kunai taken, back as they are put back.
+    Check("row: none held", ka::WornRow(5, 5, 0) == 5);
+    Check("row: one fewer per take", ka::WornRow(5, 5, 1) == 4 && ka::WornRow(5, 5, 2) == 3 &&
+                                         ka::WornRow(5, 5, 3) == 2);
+    Check("row: never under none", ka::WornRow(2, 5, 3) == 0);
+    Check("row: capped at the most", ka::WornRow(8, 5, 1) == 4);
+    Check("row: not known (infinite, none left) shows the most less those held", ka::WornRow(-1, 5, 2) == 3);
     float a0, l0, a4, l4, a2, l2;
     ka::WornOffset(0, 5, &a0, &l0);
     ka::WornOffset(2, 5, &a2, &l2);

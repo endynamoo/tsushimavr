@@ -51,6 +51,7 @@ struct Player {
     bool bowPlace[2] = {};
     bool tracked = true;
     int count[tg::kItems] = {-1, -1, -1, -1, -1, -1, -1};
+    bool unpaid[tg::kItems] = {};  // too little Ki for one
     int quickFire = -2;  // the game's tool, -2 not known
     bool follow = false;  // the game takes the tool asked for on the next update
     bool direct = false;  // the direct throw can be made (SmokeAtPointGame ThrowReady)
@@ -104,6 +105,7 @@ struct Player {
         in.mouthKnown = true;
         for (int i = 0; i < tg::kItems; ++i) {
             in.count[i] = count[i];
+            in.unpaid[i] = unpaid[i];
         }
         in.now = now;
         in.quickFire = quickFire;
@@ -502,6 +504,34 @@ void TestTakeAndDrink() {
     Check("drink: put back", player.last.hand[0].event == Event::PutBack &&
                                  player.last.hand[0].held == Item::None && !player.last.hand[0].take);
     Check("drink: no RB from the gourd", player.rbPresses == 0);
+}
+
+// Too little Ki for one (GadgetKi.h): it is there, but the grip takes nothing, says so once, and is
+// kept from the game; let go, nothing is thrown.
+void TestUnpaid() {
+    Player player;
+    player.unpaid[Index(Item::Sticky)] = true;
+    player.At(0, Item::Sticky, 6.0f);
+    player.Step();
+    Check("unpaid: still there (the tick)", player.last.hand[0].event == Event::Near);
+    player.grip[0] = true;
+    player.Step();
+    Check("unpaid: not taken, said", player.last.hand[0].event == Event::Dry &&
+                                         player.last.hand[0].item == Item::Sticky &&
+                                         player.last.hand[0].held == Item::None && player.last.hand[0].take);
+    player.Step();
+    Check("unpaid: said once", player.last.hand[0].event == Event::None && player.last.hand[0].take);
+    player.Swing(0, 3.0f, 110);
+    player.grip[0] = false;
+    player.Step();
+    player.Wait(400);
+    Check("unpaid: nothing thrown", player.Count(0, Event::Thrown) == 0 && player.rbPresses == 0);
+    player.unpaid[Index(Item::Sticky)] = false;
+    player.At(0, Item::Sticky, 6.0f);
+    player.Step();
+    player.grip[0] = true;
+    player.Step();
+    Check("unpaid: Ki again, taken", player.last.hand[0].event == Event::Took);
 }
 
 void TestThrow() {
@@ -1573,6 +1603,7 @@ int main() {
     TestConfig();
     TestMath();
     TestTakeAndDrink();
+    TestUnpaid();
     TestThrow();
     TestDirect();
     TestCounts();

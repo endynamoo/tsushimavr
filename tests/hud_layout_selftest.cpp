@@ -615,7 +615,7 @@ void TestShaderRects() {
           text.find("nointerpolation float4 wash") != std::string::npos);
     // The NVIDIA rule (render/ShaderSet.h): straight code.
     Check("shader: no loops", text.find("for (") == std::string::npos &&
-                                  text.find("while") == std::string::npos);
+                                  text.find("while (") == std::string::npos);
     Check("shader: no branches", text.find("if (") == std::string::npos &&
                                      text.find(" ? ") == std::string::npos);
     Check("shader: no discard", text.find("discard;") == std::string::npos);

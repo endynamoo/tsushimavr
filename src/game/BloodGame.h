@@ -28,6 +28,21 @@ void SetFile(bool exists, const std::string& text);
 // `jin`: Jin, or 0: his model ([jin+0x2E8]) keeps blood.txt's level and limits; anyone else's
 // level is the game's own by default (Blood.h Config::levelOthers, limits: bout 231).
 void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon = 0, uintptr_t jin = 0);
+// Jin, or 0: from the camera update, each image. NoteBlade above knows him only while a blade is in
+// his hand, so until the first draw (and after a load, until the next one) his requests went as
+// anyone's. Logged when he or his model changes.
+void NoteJin(uintptr_t jin);
+// The player's own blood (SelfBlood.h): blood.txt's words for it, now.
+struct SelfWords {
+    float most = 1.0f;  // 1: no cap
+    float seam = 0.0f, seamReach = 0.0f, seamAt = 0.0f;
+};
+SelfWords Self();
+// The requests that added blood to the player's model since the last call, and the level they would
+// have left without the cap. False: none.
+bool TakeSelfRequests(uint32_t* count, float* uncapped);
+// blood.txt's `self_test`, once for each change of the file. False: none.
+bool TakeSelfTest(float* level);
 // The mod's own blood requests (the gash) on this thread: never the katana's, whatever their
 // place (their actor field is 0 too, and at the hit they lie on the blade's path).
 class OwnRequests {

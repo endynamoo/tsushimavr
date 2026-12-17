@@ -178,8 +178,15 @@ constexpr uint64_t kHoldMs = 1500;
 // Whether a request to his controller waits. dodge: the action his dodge started with (his
 // controller's +0x170 then); now: his controller's +0x170 at this request; ours: the
 // request is for the dodge's own movement (it goes through).
-inline bool Hold(uintptr_t dodge, uintptr_t now, bool ours, uint64_t ageMs) {
-    return dodge != 0 && now == dodge && !ours && ageMs < kHoldMs;
+//
+// `dressed`: the request asks for the action unstarted (its third argument is 1). Such a caller
+// (three of the 42: the posted archer's step +0xA9A8E2, kind 0x16's +0xA9CA18, the dodge step's own
+// +0xAA0302) takes slot 0's action right after the call and sets it up as the kind it asked for, so
+// it must get that action: it never waits, and the dodge ends there. Waiting, it dressed the DODGE's
+// action as another kind and wrote over his memory: the crash of 2026-12-17, bout 371 (+0xB5A58B, an
+// archer 0.8 s into a sidestep).
+inline bool Hold(uintptr_t dodge, uintptr_t now, bool ours, uint64_t ageMs, bool dressed = false) {
+    return dodge != 0 && now == dodge && !ours && !dressed && ageMs < kHoldMs;
 }
 
 // The dodges running now, one per controller.

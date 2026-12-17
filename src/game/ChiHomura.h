@@ -103,7 +103,10 @@ inline constexpr int kAuraFxDefault = 7;
 // never the tanto, never bare hands); no scabbard grip. `gesture pose` brings back the scabbard
 // and hilt pose with the trigger, `gesture click` the old R3 tap with the pose, `gesture both`
 // takes the trigger or the tap.
-enum class Gesture : uint8_t { Trigger, PoseHold, Click, Both };
+//
+// 2026-12-17 (the owner, bout 373): "Remove chi homura from RT with kantana": the default is
+// `gesture sign`, its hand sign alone (hand_signs.txt); `gesture trigger` brings the hold back.
+enum class Gesture : uint8_t { Trigger, PoseHold, Click, Both, Sign };
 
 inline const char* GestureName(Gesture g) {
     switch (g) {
@@ -111,6 +114,7 @@ inline const char* GestureName(Gesture g) {
         case Gesture::PoseHold: return "pose (the scabbard and the hilt gripped and the right trigger held)";
         case Gesture::Click: return "click (the pose and a right stick click tap)";
         case Gesture::Both: return "the sword's trigger hold or the pose and a click tap";
+        case Gesture::Sign: return "sign (its hand sign alone)";
     }
     return "?";
 }
@@ -153,7 +157,7 @@ struct Settings {
     // "test" / "always": it lights by itself whenever the katana is drawn in the hand (free, no
     // cooldown, burning while it stays drawn, out at the sheathe): the fire seen with no gesture.
     bool test = false;
-    Gesture gesture = Gesture::Trigger;  // "gesture trigger|pose|click|both"
+    Gesture gesture = Gesture::Sign;  // "gesture trigger|pose|click|both"
     uint64_t holdMs = kHoldDefaultMs;  // "hold <s>": how long the right trigger is held
     uint64_t timeMs = kTimeDefaultMs;
     float steal = kStealDefault;
@@ -253,7 +257,7 @@ inline bool Seconds(const std::string& w, uint64_t least, uint64_t most, uint64_
 // "blade points 3", "blade from 20" / "blade to 80" (cm), "blade joint <n>", "aura up 90" (cm),
 // "aura joint <n>", "every 0.4" (s), "fade 0.4" (s), "probe", "probe radius 5" (m), "list",
 // "list sounds", "cycle", "cycle <n>", "test" / "always" (lit whenever the katana is drawn),
-// "gesture trigger|pose|click|both" (trigger, the default, also "hold": the right trigger with a
+// "gesture sign|trigger|pose|click|both" (sign, the default: its hand sign alone; trigger, also "hold": the right trigger with a
 // sword in the right hand; pose: the scabbard and hilt pose and the right trigger; click: the old
 // R3 tap with the pose; both: the trigger or the tap), "hold 0.5" (s), "fx game|own|both", "fx size <x>" / "fx_size", "fx intensity <x>" / "fx_intensity",
 // "fx points <n>", "fx aura <n>|off", "fx_key <hex|name>", "fx color <name|r g b>", "fx ignite
@@ -298,6 +302,8 @@ inline Settings Parse(bool exists, const std::string& text) {
                 s.gesture = Gesture::Click;
             } else if (n1 == "both") {
                 s.gesture = Gesture::Both;
+            } else if (n1 == "sign" || n1 == "none") {
+                s.gesture = Gesture::Sign;
             }
             ++i;
         } else if (w == "hold" && next) {
@@ -569,7 +575,7 @@ inline bool TakesClick(bool on, bool pose, bool cycleBurning = false) {
 inline bool ClickGesture(const Settings& s) {
     return s.gesture == Gesture::Click || s.gesture == Gesture::Both;
 }
-// Whether the sword's trigger hold is looked at (`gesture trigger`, the default, or `both`).
+// Whether the sword's trigger hold is looked at (`gesture trigger` or `both`).
 inline bool TriggerGesture(const Settings& s) {
     return s.gesture == Gesture::Trigger || s.gesture == Gesture::Both;
 }

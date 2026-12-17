@@ -5,6 +5,7 @@
 #include "game/TantoImpale.h"
 #include "game/GameMove.h"
 #include "game/JinState.h"
+#include "game/KatanaFinish.h"
 #include "game/ParryKick.h"
 
 // Real swings of the drawn katana hit enemies, through the game's own damage system. It
@@ -43,8 +44,14 @@ void SetGuards(bool on, const std::string& text);
 // guard_break.txt: a swing that an enemy's shield or weapon stops wears his block points
 // down through the game's own hit, with no health damage (Broken.h), until his guard breaks.
 void SetGuardBreak(bool on);
+// guard_stagger.txt (GuardStagger.h, docs/BRUTE-STAGGER.md): every meant blade hit wears the
+// enemy's guard, he reacts to it, and a broken guard is open for a while; a raised shield is not
+// cut through. Without the file: guard_break.txt's rules.
+void SetGuardStagger(bool exists, const std::string& text);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
+// Its words: the two-hand finishers (KatanaFinish.h), read live. Logs a change.
+void SetTwoHand(const katanafinish::Settings& s);
 // dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of reach
 // asks the dash strike. Logs a change.
 void SetDodgeCounter(const dodgecounter::Config& config);
@@ -117,6 +124,14 @@ int LastHits(damage::Landed* out, int most);
 // Whether such a finisher runs now (from the press until just after the enemy is dead), or
 // a standoff's strike (Standoff.h).
 bool Finishing();
+// The game's thread: a move of the game's has `person` now (a finisher of the samurai's, any pair).
+bool InGameMoveNow(uintptr_t person);
+// His rank (EliteBoss.h): 0 normal, 1 elite, 2 boss. The game's thread.
+int RankNow(uintptr_t person);
+// The game's thread (shield_stop.txt, ShieldStop.h): whether the shield `bearer` carries stops the
+// blade now: not in slow motion, in Mushin or Kanashibari, or in a pair; while his guard is broken or
+// knocked away only with `broken`.
+bool ShieldStands(uintptr_t bearer, bool broken);
 // The camera update only (DirectBlock.h, migration step 5): the game's guard asked of Jin's
 // katana by its learned key (reason 123, then 117), in place of LB. True if the game took it.
 struct GuardAsk {
@@ -194,6 +209,9 @@ struct MoveBreak {
     bool lateKill = false;  // his killing hit follows
 };
 bool BreakMove(MoveBreak* out);
+// Any thread: the kill move on `victim` is a perfect parry's or dodge's (CounterFinisher): the samurai
+// earned it, so nobody's strike breaks it or hurts until it is over.
+bool CounterKillOn(uintptr_t victim);
 // Any thread: the game's move that runs really started (LockBreak.h Confirmed): it landed, or its
 // enemy is in a pair with Jin. Before that a hit on Jin means it never started (Update hands back
 // at once). The rescue's wave and the lock break wait for it.
@@ -238,6 +256,7 @@ struct TantoFeed {
     float handle[3] = {};
     float tip[3] = {};
     bool crouched = false;
+    bool airborne = false;  // off the ground and not on the horse (AirAssassin.h)
     tanto::Config config;
 };
 void SetTanto(const TantoFeed& feed);
@@ -259,8 +278,8 @@ void SetScabbard(const ScabbardFeed& feed);
 // axis in the world (cm) and its radius, and its name for the log. It guards that side in place of
 // that forearm (blockhit::ArmGuards `shield`): a block held still, a parry swung into the attack.
 //
-// 2026-12-16, the shield bash (ShieldBash.h): a shield in a HAND (`held`; one worn on the forearm
-// only guards) also bashes with its face and counters with its parry. For that: its frame in the
+// 2026-12-16, the shield bash (ShieldBash.h): a shield in a HAND (`held`; a stowed one
+// neither guards nor bashes) also bashes with its face and counters with its parry. For that: its frame in the
 // world (rows X across its face, Y its inner side, Z its long axis, then its handle), its face in
 // its own frame (CollisionLayer.h ShieldFace), Jin's root in the world (the bash's speed is against
 // it), its mass (ForeignWeapon.h) and enemy_weapons.txt's words.

@@ -134,6 +134,32 @@ inline constexpr Piece kSiteE = {
     "the fourth draw list's empty-mesh skip (E)", 0xAFCDE3,
     "F7 47 18 FF FF FF 00 0F 84", 0x7, "SkinnedDrawEmptyE"};
 
+// The instanced twins (2026-12-17, the bow on the back, BowView.h). A and B are each one of a pair:
+// the renderer's byte +0x1F (its shader takes instances) sends the list to a twin instead, A to
+// +0x646570 (at +0x646560) and B to +0xAAE7C0 (at +0xAAE7B0). A twin draws every record of one mesh
+// at once, but walks them one by one with the same empty-mesh je inside: skipped there, a record
+// only adds no instance (the count grows after the je, and a group of none is not drawn). Neither
+// calls the palette binder, so no skinned part passes there: the head's never do, a weapon's rigid
+// parts may. Optional: without them A and B work as before.
+// AI: the record rcx ([list +0x13B0] + index * 0x80, so r8 is the list), the part r12, the mesh rax.
+inline constexpr Piece kSiteAI = {
+    "the instanced twin of A, its empty-mesh skip (AI)", 0x646945,
+    "49 8B 80 B8 13 00 00 42 0F B7 0C F0 48 8B 45 E8 48 C1 E1 07 49 03 88 B0 13 00 00 F7 40 18 FF "
+    "FF FF 00 4C 8B 61 18 0F 84",
+    0x26, "InstancedDrawEmptyA"};
+inline constexpr char kSiteAINext[] = "8B 55 C8 49 FF C6 4C 89 75 00";
+// BI: the record rbx, the binding r13, the part r14, the mesh rax; the list in [rbp-0x20], which
+// the function reloads from there (+0xAAEC26).
+inline constexpr Piece kSiteBI = {
+    "the instanced twin of B, its empty-mesh skip (BI)", 0xAAEDF8,
+    "41 0F B7 1C D6 48 8B 45 78 48 C1 E3 07 49 03 DD F7 40 18 FF FF FF 00 4C 8B 6B 10 4C 8B 73 18 "
+    "0F 84",
+    0x1F, "InstancedDrawEmptyB"};
+inline constexpr char kSiteBINext[] = "8B 5D 68 48 FF C2 4C 8B 75 58 4C 8B 6D E8";
+inline constexpr uint32_t kSiteBIListBack = 0x1D2;  // from the je back to that reload
+inline constexpr char kSiteBIList[] = "4C 8B 45 E0";
+inline constexpr int32_t kSiteBIListAt = -0x20;  // from rbp
+
 // Where each site's draw list is kept: the next-record path at the je's target reloads it from
 // that slot (its bytes are checked, so the slot is the one the game itself trusts).
 struct ListSlot {
@@ -199,6 +225,9 @@ struct Found {
     bool aCallsBinder = false, bCallsBinder = false;
     // Each site's draw list slot, by the bytes of its next-record path.
     bool aList = false, bList = false, dList = false, eList = false;
+    // The instanced twins, each with its next-record path (and BI's list) as expected, or 0.
+    uint32_t siteAI = 0, siteBI = 0;
+    bool byAISig = false, byBISig = false;
     // The skips can be hooked: both sites, each calling the binder with the context in the
     // register the hook reads and keeping its draw list where the hook reads it, and the two
     // globals. D and E are only watched by the probe (each with its list), never skipped.
@@ -208,6 +237,7 @@ struct Found {
     }
     bool observeD() const { return skips() && siteD && dList; }
     bool observeE() const { return skips() && siteE && eList; }
+    bool twins() const { return skips() && siteAI && siteBI; }
     bool probe() const { return binder != 0; }
 };
 
@@ -244,6 +274,14 @@ Found Locate(Fetch&& fetch, FindSig&& findSig) {
     f.bList = listAt(f.siteB, kListB);
     f.dList = listAt(f.siteD, kListD);
     f.eList = listAt(f.siteE, kListE);
+    f.siteAI = locate(kSiteAI, &f.byAISig);
+    f.siteBI = locate(kSiteBI, &f.byBISig);
+    const auto nextAt = [&](uint32_t site, const char* next) {
+        const uint8_t* je = site ? fetch(site, 6) : nullptr;
+        return je && je[0] == 0x0F && je[1] == 0x84 && check(JeTarget(site, je), next);
+    };
+    if (!nextAt(f.siteAI, kSiteAINext)) f.siteAI = 0;
+    if (!nextAt(f.siteBI, kSiteBINext) || !check(f.siteBI - kSiteBIListBack, kSiteBIList)) f.siteBI = 0;
     const auto callsBinder = [&](uint32_t site, uint32_t callAt, const char* call, uint32_t e8) {
         if (!site || !f.binder || !check(site + callAt, call)) return false;
         const uint8_t* b = fetch(site + callAt + e8, 5);
@@ -473,6 +511,8 @@ inline bool Skip(const Config& c, const Draw& d) {
 //                 with the headset, so his shadow's head nods and turns with the player's
 //                 (HeadFollow.h, CameraProbe FollowHead); only while `on`
 //   neck_limit <deg>  how far the head may turn from the game's own head (5 to 90; default 60)
+//   bow on|off    (2026-12-17, on by default) the bow on the back is left out of the view with the
+//                 head, until a hand takes it (BowView.h); its shadow keeps it. Only while `on`
 //   bodies, body_margin, body_hide, body_push_most, body_pair_push  other people's bodies against the view
 //                 (BodyView.h, 2026-12-10), each with its value; read there, skipped here
 //   move_follow, move_follow_turn, move_follow_fade, move_follow_head, move_follow_back, move_back_cm, move_up_cm,
@@ -493,10 +533,11 @@ struct HeadView {
     float radiusCm = kDefaultRadiusCm;  // 0: no distance limit
     bool follow = true;                 // the head turns with the headset
     float neckLimitDeg = kDefaultNeckLimitDeg;
+    bool bow = true;                    // the bow on the back goes with the head (BowView.h)
     int unknown = 0;                    // words not understood, for the log
     bool operator==(const HeadView& o) const {
         return on == o.on && probe == o.probe && radiusCm == o.radiusCm && follow == o.follow &&
-               neckLimitDeg == o.neckLimitDeg && unknown == o.unknown;
+               bow == o.bow && neckLimitDeg == o.neckLimitDeg && unknown == o.unknown;
     }
     bool operator!=(const HeadView& o) const { return !(*this == o); }
 };
@@ -555,6 +596,12 @@ inline HeadView ParseHeadView(const std::string& text) {
             h.follow = words[i + 1] == "on";
             ++i;
         } else if (w == "follow") {
+            ++h.unknown;  // without on or off: the default kept
+        } else if (w == "bow" && i + 1 < words.size() &&
+                   (words[i + 1] == "on" || words[i + 1] == "off")) {
+            h.bow = words[i + 1] == "on";
+            ++i;
+        } else if (w == "bow") {
             ++h.unknown;  // without on or off: the default kept
         } else if (w == "neck_limit" && i + 1 < words.size()) {
             char* end = nullptr;

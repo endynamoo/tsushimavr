@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/BrutePressGame.h"
 #include "game/FortressGame.h"
 #include "game/GameMove.h"
 #include "game/JinBuffsGame.h"
@@ -229,6 +230,10 @@ int RescuerOfBrain(uintptr_t brain) {
 // At +0xA8736E (the AI thread): a rescuer's brain reached its attack-start step. With the lift,
 // his own checks (+0xA79A30, +0xB0B600) are skipped for him: straight to the attack.
 void OnReach(SafetyHookContext& ctx) {
+    uintptr_t person = 0;
+    if (Read(ctx.rbx + kBrainPerson, &person, sizeof(person))) {
+        brutepress::Count(brutepress::Event::Try, person);
+    }
     if (!g_active.load(std::memory_order_acquire)) return;
     const int i = RescuerOfBrain(ctx.rbx);
     if (i < 0) return;
@@ -251,6 +256,10 @@ void OnReady(SafetyHookContext& ctx) {
 
 // At +0xA873C8: the attack began.
 void OnStarted(SafetyHookContext& ctx) {
+    uintptr_t person = 0;
+    if (Read(ctx.rbx + kBrainPerson, &person, sizeof(person))) {
+        brutepress::Count(brutepress::Event::Attack, person);
+    }
     if (!g_active.load(std::memory_order_acquire)) return;
     const int i = RescuerOfBrain(ctx.rbx);
     if (i < 0) return;
@@ -366,6 +375,7 @@ void Note(uintptr_t director, const DirectorNote& note) {
 // director that fights Jin and holds rescuers gets a melee wave with them as attackers, once a
 // kill.
 void OnDirector(SafetyHookContext& ctx) {
+    brutepress::OnDirector(ctx.rsi);  // before the wave's update reads the roles
     if (!g_active.load(std::memory_order_acquire)) return;
     const uintptr_t director = ctx.rsi;
     const uint32_t generation = g_generation.load(std::memory_order_relaxed);
@@ -490,8 +500,17 @@ float LockGuard(uintptr_t jin, float damage) {
     const bool locked = realhit::MoveNow(&kind, &victim, &lock) && lockbreak::IsKillMove(kind);
     const uint64_t now = GetTickCount64();
     std::lock_guard guard(g_breakLock);
-    if (!locked && !g_breaker.Shielded(now)) return damage;
     const float health = Get<float>(jin + kHealth, NAN);
+    if (locked && realhit::CounterKillOn(victim)) {
+        static uint64_t said = 0;
+        if (now - said > 1000) {
+            said = now;
+            Log("lock break: a strike of %.1f in a perfect counter's kill on %llX: shielded, the kill goes on", damage,
+                static_cast<unsigned long long>(victim));
+        }
+        return lockbreak::ShieldedDamage(damage, health);
+    }
+    if (!locked && !g_breaker.Shielded(now)) return damage;
     const lockbreak::Strike st = g_breaker.OnStrike(now, locked ? lock : 0, damage, health);
     if (st.verdict == lockbreak::Verdict::Full) return damage;
     StrikeNote note;
@@ -548,21 +567,16 @@ void MakeBreak(uintptr_t jin, const StrikeNote& st) {
     if (endGame && g_interruptReady) {
         cancelled = CancelJinMove(jin, victim, &pairEnded);
     }
-    // The samurai's stagger: the game's own stumble, away from whoever struck.
+    // The samurai is not staggered: the player has control back at once (bout 369, 08:51:46: 203 ms after
+    // the strike, as the owner approved it). It was to be the game's own stumble, but that was refused
+    // at every start until 2026-12-17 (KnockDown.h EntryOf), and made to work it would hold the
+    // samurai's body for a whole animation in the middle of a fight.
     char stagger[160];
     if (!endGame) {
         std::snprintf(stagger, sizeof(stagger), "the game's own reaction to the strike plays (his move %d, begun %lld ms before it)",
                       jinMove, static_cast<long long>(st.at) - static_cast<long long>(realhit::LastJinMoveStartMs()));
     } else {
-        float adx = 0.0f, ady = 0.0f;
-        const bool where = FlatFromJin(st.attacker, &adx, &ady);
-        float flat[2] = {};
-        lockbreak::Way(-adx, -ady, flat);
-        float way[4] = {};
-        knockdown::StumbleWay(flat, way);
-        const char* why = knockdown::RequestHeroStumble(jin, way);
-        std::snprintf(stagger, sizeof(stagger), "%s%s (%s)", why ? "NOT staggered: " : "the game's stumble",
-                      why ? why : "", where ? "away from the striker" : "no way known");
+        std::snprintf(stagger, sizeof(stagger), "not staggered: control is back at once");
     }
     // The victim.
     const float vHealth = handed ? mb.health : HealthOf(victim);
@@ -910,6 +924,7 @@ void SetSettings(bool fileOn, const Settings& settings) {
 
 void OnImage(const feature::ImageCtx& ctx) {
     const uint64_t now = ctx.nowMs ? ctx.nowMs : GetTickCount64();
+    brutepress::OnImage(now);
     Settings s;
     {
         std::lock_guard lock(g_settingsLock);

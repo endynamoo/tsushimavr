@@ -279,7 +279,7 @@ tab; "Debug" the Debug page. **Tested** says whether the headset has seen it.
 
 | File | List | Default (no file) | What it does | Tested |
 |---|---|---|---|---|
-| `skip_splash.txt` | Dev | **On**: the boot movie is skipped | `off` plays the splash again (safe mode plays it too). Each boot's states are logged with the seconds since the launch ([MAIN-MENU.md](MAIN-MENU.md) "Straight to the title") | Yes (PR #49) |
+| `skip_splash.txt` | Dev | **On**: the boot movie is skipped | `off` plays the splash again (safe mode plays it too). `flashbacks` plays the two short flashback movies again (the first kill from above, the first poison), which are stopped as they start; the log names every movie (`movie:`). Each boot's states are logged with the seconds since the launch ([MAIN-MENU.md](MAIN-MENU.md) "Straight to the title") | Yes (PR #49) |
 | `main_menu.txt` | Dev | Off (shipped `vr on` since 2026-12-09) | The title menu cut down to Start, Load Game and Quit Game, with Options in the corner, and the cursor skip; `probe`, `skip` and rule lines ([MAIN-MENU.md](MAIN-MENU.md)) | Yes (bouts 193 to 198) |
 | `auto_continue.txt` | Dev | Off | Loads the newest save from the title by itself, through the game's own load; `delay`, `presses` | Yes (bout 191) |
 | `title_background.txt` | Dev | Off: the game's own title (the katana in the grass) | `legends` draws the title in the Legends red in the headset; empty or `game` is the game's. With `no_title_grade_pipeline.txt` the grade's pipeline is not made ([MAIN-MENU.md](MAIN-MENU.md) "The Legends background") | Not yet |
@@ -321,7 +321,7 @@ in [STATUS.md](STATUS.md), "Live settings". Their logs and probes:
 | `tutorials.txt`, `progression.txt` | Shipped `off` | `probe` logs the game's tutorial pop-ups / progression cards instead of acting |
 | `prompt_stop.txt` | On with no file | `probe`: a prompt's time stop logged only ([ITEMS-AND-INVENTORY.md](ITEMS-AND-INVENTORY.md)) |
 | `equipment.txt` | Shipped `on` | `probe`: the record logged, nothing applied ([EQUIPMENT-PERSISTENCE.md](EQUIPMENT-PERSISTENCE.md)) |
-| `head_view.txt` | Shipped `on` | `probe` ([HEAD-SHADOW-PLAN.md](HEAD-SHADOW-PLAN.md)) |
+| `head_view.txt` | Shipped `on` | `probe` ([HEAD-SHADOW-PLAN.md](HEAD-SHADOW-PLAN.md)); `bow off` leaves the bow on the back in the view ([HEADWEAR.md](HEADWEAR.md) 8) |
 | `menu_button.txt` | Shipped `vr`, `pause on`, `screen on` | the in-game menu's state in the log ([VR-MAIN-MENU.md](VR-MAIN-MENU.md)) |
 | `flat_ff.txt` | `auto` with an empty file; read only with `flat_mode.txt` | the flat cutscene fast-forward (`flat_ff_selftest`) |
 | `place.txt` | Off | `x y z [yaw]` moves Jin there once each time the text changes ([PLACE-JIN.md](PLACE-JIN.md)) |

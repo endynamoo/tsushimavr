@@ -16,6 +16,7 @@
 
 #include "common/Log.h"
 #include "feature/Feature.h"
+#include "game/AirDash.h"
 #include "game/ArmSprint.h"
 #include "game/CombatPace.h"
 #include "game/GhostHost.h"
@@ -756,6 +757,22 @@ bool OnLed(SafetyHookContext& ctx) {
     return false;
 }
 
+// The air dash (AirDash.h) in a fall that is not the jump's flight (off a roof; the flight's own is
+// BigJumpGame.cpp DashFlight): his next place is the dash's, whatever the fall made it. Before the
+// room's and the rest's adds, which then go on top as on any step of the game's.
+void AirDashCommit(uintptr_t jin, float dt, ULONGLONG tick, float next[2]) {
+    float at[3], move[3];
+    if (airdash::InJumpFlight(tick)) return;
+    std::memcpy(at, reinterpret_cast<const void*>(jin + kCurrent), sizeof(at));
+    if (!airdash::Fly(tick, at, dt, move)) return;
+    if (!std::isfinite(at[0] + at[1] + at[2] + move[0] + move[1] + move[2])) return;
+    next[0] = at[0] + move[0];
+    next[1] = at[1] + move[1];
+    std::memcpy(reinterpret_cast<void*>(jin + kNext), next, 2 * sizeof(float));
+    WriteZ(jin, at[2] + move[2]);
+    airdash::Live().byCommit.fetch_add(1, std::memory_order_relaxed);
+}
+
 void OnCopy(SafetyHookContext& ctx) {
     const uintptr_t foe = g_foe.load(std::memory_order_relaxed);
     if (ctx.rbx && foe && ctx.rbx == foe) {
@@ -822,6 +839,7 @@ void OnCopy(SafetyHookContext& ctx) {
                 wasTime * 1000.0f);
         }
     }
+    if (!gameMoves && !foe) AirDashCommit(ctx.rbx, dt, tick, next);
     // The game's own step this frame, before the room's: in a fight, at the player's pace.
     float step[2] = {next[0] - now[0], next[1] - now[1]};
     const float game[2] = {step[0], step[1]};
@@ -840,8 +858,10 @@ void OnCopy(SafetyHookContext& ctx) {
     // would judge the slowed steps.
     const uintptr_t dash = g_dash.load(std::memory_order_relaxed);
     const float travel = mushin::JinTravel();
+    // Nor the air dash's, which is in real time already (AirDash.h).
+    const bool airDash = airdash::Fresh(airdash::Live().flyAt.load(std::memory_order_relaxed), tick);
     const bool mushinTravel = travel > 1.0f && g_onFoot.load(std::memory_order_relaxed) &&
-                              !gameMoves && !foe && !dash;
+                              !gameMoves && !foe && !dash && !airDash;
     // The move solve on Jin's clock (MoveSolve.h, the owner 2026-12-06: "moving is still
     // sticky"): when every solve of his since the last update was the walk/run skill's or the
     // default's with its dt on his clock, the dilation already made this step at his real speed

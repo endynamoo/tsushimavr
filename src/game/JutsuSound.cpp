@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "game/JutsuSynth.h"
+#include "game/ShieldSynth.h"
 
 namespace tsv::jutsusound {
 namespace {
@@ -36,13 +37,18 @@ std::vector<float> g_buffer[jutsusynth::kSounds];
 IXAudio2SourceVoice* g_voice[kVoices] = {};
 uint64_t g_voiceAt[kVoices] = {};
 IXAudio2SourceVoice* g_drone = nullptr;
+// A held shield's (the game's thread, once g_state is 2).
+constexpr int kShieldVoices = 3;
+std::vector<float> g_shieldBuffer[shieldsynth::kSounds];
+IXAudio2SourceVoice* g_shieldVoice[kShieldVoices] = {};
+int g_shieldNext = 0;
 
 // The XR thread's.
 bool g_droneOn = false;
 float g_droneLevel = 0.0f;
 uint64_t g_lastTick = 0;
 uint64_t g_droneQuietSince = 0;
-bool g_paused = false;
+std::atomic<bool> g_paused{false};  // the game's thread reads it for a shield's
 uint32_t g_played[jutsusynth::kSounds] = {};
 uint32_t g_skipped = 0;
 float g_droneMost = 0.0f;
@@ -63,6 +69,9 @@ WAVEFORMATEX Format() {
 void Start() {
     const uint64_t began = GetTickCount64();
     for (int s = 0; s < jutsusynth::kSounds; ++s) g_buffer[s] = jutsusynth::Render(static_cast<Sound>(s));
+    for (int s = 0; s < shieldsynth::kSounds; ++s) {
+        g_shieldBuffer[s] = shieldsynth::Render(s >= shieldsynth::kTakes, static_cast<uint32_t>(s % shieldsynth::kTakes));
+    }
     const uint64_t made = GetTickCount64();
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     (void)com;  // S_FALSE or a mode already set are fine: XAudio2 2.9 does not need it
@@ -89,6 +98,7 @@ void Start() {
     for (IXAudio2SourceVoice*& v : g_voice) {
         if (SUCCEEDED(g_engine->CreateSourceVoice(&v, &format))) ++voices;
     }
+    for (IXAudio2SourceVoice*& v : g_shieldVoice) g_engine->CreateSourceVoice(&v, &format);
     if (SUCCEEDED(g_engine->CreateSourceVoice(&g_drone, &format)) && g_drone) {
         const std::vector<float>& loop = g_buffer[static_cast<int>(Sound::Drone)];
         XAUDIO2_BUFFER b{};
@@ -184,8 +194,33 @@ void Sign(int sign, int hand) {
 
 void Cast(int hand) { Play(Sound::Cast, jutsusynth::PanFor(hand), "the cast's release"); }
 
+void EnableShield(bool on) {
+    int expected = 0;
+    if (on && g_state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
+        std::thread(Start).detach();
+    }
+}
+
+bool Shield(bool deep, uint32_t take, int side, float volume) {
+    if (g_state.load(std::memory_order_acquire) != 2 || g_paused.load(std::memory_order_relaxed)) return false;
+    const std::vector<float>& buf = g_shieldBuffer[shieldsynth::Index(deep, take)];
+    IXAudio2SourceVoice* v = g_shieldVoice[g_shieldNext];
+    g_shieldNext = (g_shieldNext + 1) % kShieldVoices;
+    if (!v || buf.empty()) return false;
+    v->Stop(0);
+    v->FlushSourceBuffers();
+    Pan(v, jutsusynth::PanFor(side));
+    v->SetVolume(volume);
+    XAUDIO2_BUFFER b{};
+    b.Flags = XAUDIO2_END_OF_STREAM;
+    b.AudioBytes = static_cast<UINT32>(buf.size() * sizeof(float));
+    b.pAudioData = reinterpret_cast<const BYTE*>(buf.data());
+    return SUCCEEDED(v->SubmitSourceBuffer(&b)) && SUCCEEDED(v->Start(0));
+}
+
 void Fizzle() { Play(Sound::Fizzle, 0.0f, "the fizzle"); }
 void Clap() { Play(Sound::Clap, 0.0f, "the clap"); }
+void Bamboo() { Play(Sound::Bamboo, jutsusynth::PanFor(1), "a bamboo stalk cut"); }
 
 void Tick(uint64_t now, float realmWeight, bool paused) {
     if (paused != g_paused) {

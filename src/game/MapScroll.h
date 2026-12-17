@@ -24,6 +24,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -31,13 +32,19 @@
 
 namespace tsv::mapscroll {
 
-enum class Mode : uint8_t { Off, Forearm, Quiver };
+enum class Mode : uint8_t { Off, Forearm, Quiver, Hip };
+
+// The scroll is worn (at the hip or on the forearm), and the hand that takes it: the right one at
+// the right hip, the left one on the right forearm.
+inline bool Worn(Mode mode) { return mode == Mode::Forearm || mode == Mode::Hip; }
+inline int TakingHand(Mode mode) { return mode == Mode::Hip ? 1 : 0; }
 
 inline const char* ModeName(Mode mode) {
     switch (mode) {
         case Mode::Off: return "off";
         case Mode::Forearm: return "forearm";
         case Mode::Quiver: return "quiver";
+        case Mode::Hip: return "hip";
     }
     return "?";
 }
@@ -55,11 +62,17 @@ struct Settings {
     Mode mode = Mode::Off;
     bool focusGrip = true;             // the focus grip at either side of the head (FocusGrip.h)
     FocusEnd focusEnd = FocusEnd::Tap;
+    // `hip_place <forward> <left> <up>`, cm from his hip joint along his heading (kHipPlace), live.
+    // The middle of his right side, over the smoke bomb (bout 370, the owner: "Put map above the smoke
+    // bomb around mid right side"; at 2 -19 12 it lay between the gourd and the quiver).
+    float hipPlace[3] = {7.0f, -18.0f, 24.0f};
     bool unknown = false;              // a word not understood (logged)
 };
 
-// map_scroll.txt: no file is off; a file with no mode word, or `forearm`, the scroll on the right
-// forearm; `quiver` the thumb rest at the quiver; `off` the scroll off. Anything else not
+// map_scroll.txt: no file is off; a file with no mode word, or `hip`, the scroll at the right hip,
+// since bout 370 on the middle of his right side, over the smoke bomb (the owner, 2026-12-17: "put map scroll on the other side of the hip away from
+// the katana to not interfere or put it above gourd and make the map scroll smaller"); `forearm`
+// the right forearm, as before; `quiver` the thumb rest at the quiver; `off` the scroll off. Anything else not
 // understood: the scroll. Also `focus_grip on|off` (the focus grip; on with no file or no word)
 // and `focus_end tap|release`. Words in any order, `#` starts a comment to the end of its line.
 inline Settings Parse(bool exists, const std::string& text) {
@@ -84,7 +97,7 @@ inline Settings Parse(bool exists, const std::string& text) {
         word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
     }
     if (!word.empty()) words.push_back(word);
-    s.mode = Mode::Forearm;
+    s.mode = Mode::Hip;
     bool modeSeen = false;
     for (size_t i = 0; i < words.size(); ++i) {
         const std::string& w = words[i];
@@ -106,9 +119,26 @@ inline Settings Parse(bool exists, const std::string& text) {
             } else {
                 s.unknown = true;
             }
-        } else if (!modeSeen && (w == "off" || w == "quiver" || w == "forearm")) {
+        } else if (w == "hip_place") {
+            float at[3];
+            bool ok = i + 3 < words.size();
+            for (int k = 0; ok && k < 3; ++k) {
+                char* end = nullptr;
+                at[k] = std::strtof(words[i + 1 + k].c_str(), &end);
+                ok = end && *end == 0 && std::isfinite(at[k]) && std::fabs(at[k]) <= 40.0f;
+            }
+            if (ok) {
+                for (int k = 0; k < 3; ++k) s.hipPlace[k] = at[k];
+                i += 3;
+            } else {
+                s.unknown = true;
+            }
+        } else if (!modeSeen && (w == "off" || w == "quiver" || w == "forearm" || w == "hip")) {
             modeSeen = true;
-            s.mode = w == "off" ? Mode::Off : w == "quiver" ? Mode::Quiver : Mode::Forearm;
+            s.mode = w == "off"       ? Mode::Off
+                     : w == "quiver"  ? Mode::Quiver
+                     : w == "forearm" ? Mode::Forearm
+                                      : Mode::Hip;
         } else {
             s.unknown = true;
         }
@@ -124,7 +154,8 @@ inline Settings Parse(bool exists, const std::string& text) {
 // the right forearm), and 5 cm further up the arm so the 14 cm scroll lies along it, its near
 // end at the wrist: 6.5 cm from the forearm's line, on the bracer as the kunai is.
 inline constexpr float kPlace[3] = {-8.0f, -3.25f, 5.63f};
-inline constexpr float kHalfLength = 7.0f;  // cm, the middle to each end (the rods 1 more)
+inline constexpr float kScale = 0.6f;        // of the first scroll's 17 cm (2026-12-17: smaller)
+inline constexpr float kHalfLength = 7.0f * kScale;  // cm, the middle to each end
 inline constexpr float kReachCm = 10.0f;    // the left grip to the scroll's line
 
 // The right forearm as an anchor: its wrist and elbow as posed, and the back of the right hand
@@ -189,6 +220,27 @@ inline bool WornPose(const torsogadgets::Body& rightArm, torsogadgets::Pose* out
     return std::isfinite(out->at[0]) && std::isfinite(out->at[1]) && std::isfinite(out->at[2]);
 }
 
+// Whether it may be taken now (bout 370, the owner: "add guards that make it so when you hold a weapon
+// or are attacking(h2h) it wont grab the map scroll"): not with a weapon in either hand, nor in a
+// fight, armed or not. One that is held already is let go as ever.
+inline bool MayTake(bool weaponInHand, bool fighting) { return !weaponInHand && !fighting; }
+
+// The scroll on his right side, tucked in the belt's frame: level, along the belt's line
+// (forward and back), from the belt's own frame, so it turns with him and does not lean.
+inline bool HipPose(const torsogadgets::Body& body, const float place[3], torsogadgets::Pose* out) {
+    namespace tg = torsogadgets;
+    tg::Frame f;
+    if (!tg::AnchorFrame(body, tg::Anchor::Belt, &f)) return false;
+    for (int i = 0; i < 3; ++i) {
+        out->at[i] = f.at[i] + place[0] * f.forward[i] + place[1] * f.left[i] + place[2] * f.up[i];
+        out->z[i] = f.forward[i];
+        out->x[i] = f.left[i];
+        out->y[i] = f.up[i];
+    }
+    out->at[2] += body.beltLift;
+    return std::isfinite(out->at[0]) && std::isfinite(out->at[1]) && std::isfinite(out->at[2]);
+}
+
 // How far a grip is from the scroll, anywhere along it (cm).
 inline float GripDistance(const torsogadgets::Pose& pose, const float grip[3]) {
     float a[3], b[3];
@@ -203,10 +255,10 @@ inline float GripDistance(const torsogadgets::Pose& pose, const float grip[3]) {
 // The left grip on the scroll (the input thread).
 
 struct GrabInput {
-    bool grip = false;         // the player's left grip
-    float distance = -1.0f;    // cm from the left grip to the scroll, -1 not known (stale)
+    bool grip = false;         // the taking hand's grip (TakingHand)
+    float distance = -1.0f;    // cm from that grip to the scroll, -1 not known (stale)
     float gadgetCm = -1.0f;    // cm to the nearest torso gadget for that hand, -1 none
-    bool busy = false;         // the left hand is the sword's, the bow's or holds a gadget
+    bool busy = false;         // that hand is the sword's, the bow's or holds a gadget
     float reach = kReachCm;
 };
 

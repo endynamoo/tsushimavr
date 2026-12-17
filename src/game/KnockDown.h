@@ -29,6 +29,7 @@
 //     the AI's (who may be finished, who is down); the fall itself is the Throw flag.
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 namespace tsv::knockdown {
@@ -107,6 +108,23 @@ inline bool WorthLogging(uint32_t flags, uint32_t statuses) {
         return true;
     }
     return (flags & kStumbleFlag) != 0 && (flags & kModHitFlag) == 0;
+}
+
+// Whether a game function's first bytes are the game's, or the jump of a hook of the mod's own
+// (SafetyHook: E9 rel32, or FF 25 for a far one). HitLog.cpp hooks the knock-down's entry at every
+// start, so a plain comparison refused every knock-down and stumble from 2026-12-09 to 2026-12-17.
+// Only for a function whose later bytes are checked too.
+enum class Entry { Wrong, Plain, Hooked };
+inline Entry EntryOf(const uint8_t* got, const uint8_t* want, size_t size) {
+    bool same = size > 0;
+    for (size_t i = 0; i < size; ++i) {
+        same = same && got[i] == want[i];
+    }
+    if (same) {
+        return Entry::Plain;
+    }
+    const bool jump = size >= 5 && (got[0] == 0xE9 || (got[0] == 0xFF && got[1] == 0x25));
+    return jump ? Entry::Hooked : Entry::Wrong;
 }
 
 // --- The head punch's request ----------------------------------------------------------------

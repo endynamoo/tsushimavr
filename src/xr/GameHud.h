@@ -35,7 +35,7 @@
 // Where the eyes show two of the game's elements (xr/HudMoves.h; the owner, 2026-12-16, in the
 // headset: the area's name "too high and cut off", the pick-ups "too top-right"), with any mode:
 //   top_band_down <share>   the area's name ("MONGOL TERRITORY") and the titles at the top in the
-//                           middle that share of the view lower (0.33 with no word; 0: not moved)
+//                           middle that share of the view lower (0.22 with no word; 0: not moved)
 //   top_right_in <factor>   the pick-ups at the right ("26x Supplies") that many times nearer the
 //                           view's middle (3 with no word; 1: not moved)
 //   top_band_rect u0 v0 u1 v1, top_right_rect u0 v0 u1 v1   the rectangles moved (shares of the
@@ -92,7 +92,7 @@ inline Config Parse(const std::string& text) {
     std::string word;
     bool comment = false;
     // A word that takes numbers: which (1 top_band_down, 2 top_right_in, 3 top_band_rect, 4
-    // top_right_rect), how many it still wants, and those read so far.
+    // top_right_rect, 5 region_to), how many it still wants, and those read so far.
     int key = 0, wanted = 0, got = 0;
     float numbers[4] = {};
     const auto finish = [&]() {
@@ -103,6 +103,9 @@ inline Config Parse(const std::string& text) {
             c.moves.topBandDown = hudmoves::BandDown(numbers[0]);
         } else if (key == 2) {
             c.moves.topRightIn = hudmoves::RightIn(numbers[0]);
+        } else if (key == 5) {
+            c.moves.regionU = numbers[0];
+            c.moves.regionV = numbers[1];
         } else {
             const hudmoves::Rect r = {numbers[0], numbers[1], numbers[2], numbers[3]};
             if (!hudmoves::Valid(r)) {
@@ -133,6 +136,10 @@ inline Config Parse(const std::string& text) {
         if (word == "top_band_down" || word == "top_right_in" || word == "top_band_rect" || word == "top_right_rect") {
             key = word == "top_band_down" ? 1 : word == "top_right_in" ? 2 : word == "top_band_rect" ? 3 : 4;
             wanted = key <= 2 ? 1 : 4;
+            got = 0;
+        } else if (word == "region_to") {
+            key = 5;
+            wanted = 2;
             got = 0;
         } else if (word == "health" || word == "health_only") {
             c.mode = Mode::Health;

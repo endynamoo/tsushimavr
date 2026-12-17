@@ -43,7 +43,7 @@ namespace tsv::gadgetmesh {
 // so a file's shapes never replace it.
 //
 // kScroll (map_scroll.txt, game/MapScroll.h): a rolled paper scroll on wooden rods, its middle at
-// 0 and the paper from Z -7 to 7, tied with a red cord. The mod's own until the game's scroll is
+// 0 and the paper from Z -4.2 to 4.2, tied with a red cord. The mod's own until the game's scroll is
 // found; a file's shape 5 replaces it.
 //
 // kArrowHeld (multi_hold.txt, game/MultiHold.h): a whole arrow held between the fingers, its 0
@@ -449,17 +449,18 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         const float edge[3] = {0.62f, 0.50f, 0.34f};
         const float rod[3] = {0.20f, 0.12f, 0.07f};
         const float cord[3] = {0.55f, 0.10f, 0.08f};
+        constexpr float k = 0.6f;  // of the first one, 17 cm (the owner, 2026-12-17: smaller); MapScroll.h kScale
         const Ring rings[] = {
-            {0.0f, -8.4f, {rod[0], rod[1], rod[2]}},    {0.75f, -8.3f, {rod[0], rod[1], rod[2]}},
-            {0.75f, -7.0f, {rod[0], rod[1], rod[2]}},   {1.55f, -7.0f, {edge[0], edge[1], edge[2]}},
-            {1.65f, -6.6f, {paper[0], paper[1], paper[2]}},
-            {1.65f, 6.6f, {paper[0], paper[1], paper[2]}},
-            {1.55f, 7.0f, {edge[0], edge[1], edge[2]}}, {0.75f, 7.0f, {rod[0], rod[1], rod[2]}},
-            {0.75f, 8.3f, {rod[0], rod[1], rod[2]}},    {0.0f, 8.4f, {rod[0], rod[1], rod[2]}},
+            {0.0f * k, -8.4f * k, {rod[0], rod[1], rod[2]}},    {0.75f * k, -8.3f * k, {rod[0], rod[1], rod[2]}},
+            {0.75f * k, -7.0f * k, {rod[0], rod[1], rod[2]}},   {1.55f * k, -7.0f * k, {edge[0], edge[1], edge[2]}},
+            {1.65f * k, -6.6f * k, {paper[0], paper[1], paper[2]}},
+            {1.65f * k, 6.6f * k, {paper[0], paper[1], paper[2]}},
+            {1.55f * k, 7.0f * k, {edge[0], edge[1], edge[2]}}, {0.75f * k, 7.0f * k, {rod[0], rod[1], rod[2]}},
+            {0.75f * k, 8.3f * k, {rod[0], rod[1], rod[2]}},    {0.0f * k, 8.4f * k, {rod[0], rod[1], rod[2]}},
         };
         Lathe(rings, static_cast<int>(sizeof(rings) / sizeof(rings[0])), 16, out);
-        Torus(1.68f, 0.22f, -0.6f, 18, 6, cord, out);
-        Torus(1.68f, 0.22f, 0.6f, 18, 6, cord, out);
+        Torus(1.68f * k, 0.22f * k, -0.6f * k, 18, 6, cord, out);
+        Torus(1.68f * k, 0.22f * k, 0.6f * k, 18, 6, cord, out);
         ranges[kScroll].count = static_cast<uint32_t>(out->size()) - ranges[kScroll].first;
     }
     // The occluders: never seen, only their depth.

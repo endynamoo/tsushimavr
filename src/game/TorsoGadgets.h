@@ -1337,7 +1337,8 @@ enum class Event {
     None,
     Near,       // the hand came within reach of a place (grip not held)
     Took,       // the grip took the thing
-    Dry,        // not sent now: a place with none left is not there (OnHim, 2026-12-05)
+    Dry,        // the grip at a place whose thing cannot be paid for (Input::unpaid): nothing is
+                // taken. A place with none left is not there at all (OnHim, 2026-12-05)
     AtMouth,    // the gourd came to the mouth
     LeftMouth,  // and went away
     Drank,      // RT pressed with the gourd at the mouth: the heal (or too soon after the last)
@@ -1414,6 +1415,8 @@ struct Input {
                               // heals with it nor holds it back
     float viewForward[3] = {0.0f, 0.0f, -1.0f};
     int count[kItems] = {-1, -1, -1, -1, -1, -1, -1};  // how many he has, -1 not known
+    bool unpaid[kItems] = {};  // too little Ki for one (GadgetKi.h): there, but not taken. Not
+                               // the gourd: it is refused at the mouth
     int quickFire = -2;       // the game's selected tool now (QuickFireAmmo), -2 not known
     bool direct = false;      // the direct throw can be made now (SmokeAtPointGame ThrowReady)
     uint64_t now = 0;         // ms
@@ -1704,9 +1707,13 @@ private:
                 taken_[side] = true;
                 out->distance = cm;
                 out->item = item;
-                held_[side] = item;
                 atMouth_[side] = false;
-                out->event = Event::Took;
+                if (in.unpaid[static_cast<int>(item)]) {
+                    out->event = Event::Dry;  // the hand stays empty; the grip is still not the game's
+                } else {
+                    held_[side] = item;
+                    out->event = Event::Took;
+                }
             } else if (Nearest(config, in, side, &cm, true) != Item::None) {
                 // The other hand's place (RG at the gourd): nothing is taken, but the press is
                 // held back from the game until let go, as a take's would be (Miss::OtherHand

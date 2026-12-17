@@ -27,6 +27,15 @@
 // Two weapons that begin overlapping (one taken across the other) are not stopped until they
 // are apart. Letting go glides back to the player's hands (kFade), with no jump.
 //
+// A shield is a PLATE (2026-12-17, the owner, headset, bout 370: "You can slowly pass the katana
+// through it when it should be blocked but when a fast swing approaches it is correctly blocked").
+// It was five capsules side by side, and three things let a blade past them: a blade lying along them
+// (within 15 degrees) was pushed out along the way between the two nearest lines, so on the FAR side
+// once it was past the middle (the selftest has it); a push of more than 30 cm let go (five times in 5 s
+// in that bout's log); and a tall shield's covered 83 of its 126 cm. Now its face is one flat thing with two sides and a rim. The
+// blade stays on the side it was on however slowly or deep it is pushed (up to Plate::most), and gets
+// to the other side only round the rim, which stops it edge on.
+//
 // A new contact is a CLASH when they came together at kClash cm/s or more (sparks, the clash
 // in both controllers and a recoil, in CameraProbe.cpp), else a TOUCH (the contact buzz).
 
@@ -61,6 +70,19 @@ inline constexpr int kRounds = 3;
 // A face (a shield's, CollisionLayer.h): its chain repeated side by side, at most this many.
 inline constexpr int kMostStrips = 5;
 
+// A shield's face, in its own space: flat across X and Z, its two sides along Y.
+struct Plate {
+    bool on = false;
+    bool round = false;   // an ellipse, else a rectangle
+    float halfX = 0.0f, halfZ = 0.0f;
+    float midX = 0.0f, midZ = 0.0f;
+    float y = 0.0f;       // where the board is along Y
+    float half = 0.0f;    // half its thickness
+    float most = 60.0f;   // cm the player's blade is past the face or the rim: let through
+};
+inline constexpr float kPlateTurn = 1.75f;  // rad (100 deg): too
+inline constexpr int kPlateRounds = 6;
+
 // A weapon's shape, in its own space (+Z from the handle to the tip): its points from the
 // pommel through the guard to the tip, each piece's radius, the hand (what it turns round)
 // and how heavy it is (heldblade::Spec mass: the katana 1).
@@ -73,6 +95,7 @@ struct Shape {
     // by side, each `stripX` cm along the weapon's own X. 1, at 0 (every blade): the chain itself.
     int strips = 1;
     float stripX[kMostStrips] = {};
+    Plate plate;  // a shield's face: what stops a blade (two shields meet by their strips)
 };
 
 inline int Strips(const Shape& s) { return s.strips < 1 ? 1 : s.strips > kMostStrips ? kMostStrips : s.strips; }
@@ -286,6 +309,168 @@ inline Near NearestStrips(const float A[][kPoints][3], int nA, const Shape& sa, 
     return best;
 }
 
+// --- A blade and a shield's face -----------------------------------------------------------------
+// A point of the world (or a model space) in a frame's own (rows X, Y, Z: orthonormal).
+inline void LocalIn(const float p[3], const float frame[16], float out[3]) {
+    const float d[3] = {p[0] - frame[12], p[1] - frame[13], p[2] - frame[14]};
+    for (int row = 0; row < 3; ++row) {
+        out[row] = d[0] * frame[row * 4] + d[1] * frame[row * 4 + 1] + d[2] * frame[row * 4 + 2];
+    }
+}
+
+// A weapon's frame, moved by its correction round its hand.
+inline void FrameWith(const Shape& shape, const float frame[16], const Correction& fix, float out[16]) {
+    float pivot[3];
+    bladetouch::ToWorld(shape.hand, frame, pivot);
+    std::memcpy(out, frame, 16 * sizeof(float));
+    for (int row = 0; row < 3; ++row) {
+        bladetouch::PlaceDirection(fix, frame + row * 4, out + row * 4);
+    }
+    bladetouch::Place(fix, pivot, frame + 12, out + 12);
+}
+
+struct PlateHit {
+    float gap = 1.0e9f;   // cm between the blade and the face (or the rim); below 0 it is past it
+    int piece = -1;       // of the blade
+    float s = 0.0f;       // along that piece, 0 to 1
+    float on[3] = {};     // where, on the shield, in its own space
+    float n[3] = {};      // the way out for the blade, the frame's space
+    float radius = 0.0f;  // the blade's there, and half the board
+};
+
+inline bool OverPlate(const Plate& p, float x, float z, float grow = 1.0f) {
+    const float a = (x - p.midX) / (p.halfX * grow), b = (z - p.midZ) / (p.halfZ * grow);
+    return p.round ? a * a + b * b <= 1.0f : std::fabs(a) <= 1.0f && std::fabs(b) <= 1.0f;
+}
+
+// The part of a piece (shield space, `a` to `b`) over the outline, 0 to 1. False: none.
+inline bool ClipToPlate(const Plate& p, const float a[3], const float b[3], float* t0, float* t1) {
+    const float ax = (a[0] - p.midX) / p.halfX, az = (a[2] - p.midZ) / p.halfZ;
+    const float dx = (b[0] - a[0]) / p.halfX, dz = (b[2] - a[2]) / p.halfZ;
+    *t0 = 0.0f;
+    *t1 = 1.0f;
+    if (p.round) {
+        const float A = dx * dx + dz * dz, B = ax * dx + az * dz, C = ax * ax + az * az - 1.0f;
+        if (A < 1.0e-9f) {
+            return C <= 0.0f;
+        }
+        const float D = B * B - A * C;
+        if (!(D > 0.0f)) {
+            return false;
+        }
+        const float root = std::sqrt(D);
+        *t0 = std::fmax(0.0f, (-B - root) / A);
+        *t1 = std::fmin(1.0f, (-B + root) / A);
+        return *t0 <= *t1;
+    }
+    const float from[2] = {ax, az}, way[2] = {dx, dz};
+    for (int k = 0; k < 2; ++k) {
+        if (std::fabs(way[k]) < 1.0e-9f) {
+            if (std::fabs(from[k]) > 1.0f) {
+                return false;
+            }
+            continue;
+        }
+        const float u = (-1.0f - from[k]) / way[k], v = (1.0f - from[k]) / way[k];
+        *t0 = std::fmax(*t0, std::fmin(u, v));
+        *t1 = std::fmin(*t1, std::fmax(u, v));
+    }
+    return *t0 <= *t1;
+}
+
+// The blade (its points in the shield's space, `local`) against the face, held to `side` (+1 the
+// shield's +Y, -1 the other): its deepest place over the outline. Not its handle: that is a fist.
+inline PlateHit FaceOf(const float local[kPoints][3], const Shape& blade, const Plate& p, float side,
+                       const float frame[16]) {
+    PlateHit best;
+    for (int i = 1; i < kPieces; ++i) {
+        float t[2];
+        if (!ClipToPlate(p, local[i], local[i + 1], &t[0], &t[1])) {
+            continue;
+        }
+        for (const float s : t) {
+            float at[3];
+            Lerp(local[i], local[i + 1], s, at);
+            const float gap = side * (at[1] - p.y) - p.half - blade.radius[i];
+            if (gap < best.gap) {
+                best.gap = gap;
+                best.piece = i;
+                best.s = s;
+                best.on[0] = at[0];
+                best.on[1] = p.y;
+                best.on[2] = at[2];
+                best.radius = blade.radius[i] + p.half;
+            }
+        }
+    }
+    for (int k = 0; k < 3; ++k) {
+        best.n[k] = side * frame[4 + k];
+    }
+    return best;
+}
+
+// The blade edge on into the rim: where it goes through the board, pushed out past the nearest rim.
+inline PlateHit RimOf(const float local[kPoints][3], const Shape& blade, const Plate& p, const float frame[16]) {
+    PlateHit best;
+    for (int i = 1; i < kPieces; ++i) {
+        const float y0 = local[i][1] - p.y, y1 = local[i + 1][1] - p.y;
+        if ((y0 > 0.0f) == (y1 > 0.0f)) {
+            continue;
+        }
+        float at[3];
+        const float s = y0 / (y0 - y1);
+        Lerp(local[i], local[i + 1], s, at);
+        if (!OverPlate(p, at[0], at[2])) {
+            continue;
+        }
+        const float x = at[0] - p.midX, z = at[2] - p.midZ;
+        float way[2], in;
+        if (p.round) {
+            const float gx = x / (p.halfX * p.halfX), gz = z / (p.halfZ * p.halfZ);
+            const float g = std::sqrt(gx * gx + gz * gz);
+            way[0] = g > 1.0e-9f ? gx / g : 1.0f;
+            way[1] = g > 1.0e-9f ? gz / g : 0.0f;
+            const float out = std::sqrt(x * x / (p.halfX * p.halfX) + z * z / (p.halfZ * p.halfZ));
+            in = (1.0f - out) * std::fmin(p.halfX, p.halfZ);
+        } else {
+            const float dx = p.halfX - std::fabs(x), dz = p.halfZ - std::fabs(z);
+            way[0] = dx < dz ? (x < 0.0f ? -1.0f : 1.0f) : 0.0f;
+            way[1] = dx < dz ? 0.0f : (z < 0.0f ? -1.0f : 1.0f);
+            in = std::fmin(dx, dz);
+        }
+        best.gap = -(in + blade.radius[i]);
+        best.piece = i;
+        best.s = s;
+        best.on[0] = at[0] + way[0] * in;
+        best.on[1] = p.y;
+        best.on[2] = at[2] + way[1] * in;
+        best.radius = blade.radius[i];
+        for (int k = 0; k < 3; ++k) {
+            best.n[k] = way[0] * frame[k] + way[1] * frame[8 + k];
+        }
+        break;
+    }
+    return best;
+}
+
+// Which side of the board a blade that is not over it (or is clear of it) is on: the side with the
+// more room, or, beside it, its own place nearest the board's middle.
+inline float SideOf(const float local[kPoints][3], const Shape& blade, const Plate& p, const float frame[16]) {
+    const float up = FaceOf(local, blade, p, 1.0f, frame).gap, down = FaceOf(local, blade, p, -1.0f, frame).gap;
+    if (up < 1.0e8f || down < 1.0e8f) {
+        return up >= down ? 1.0f : -1.0f;
+    }
+    float least = 1.0e9f, y = 1.0f;
+    for (int i = 1; i < kPoints; ++i) {
+        const float x = (local[i][0] - p.midX) / p.halfX, z = (local[i][2] - p.midZ) / p.halfZ;
+        if (x * x + z * z < least) {
+            least = x * x + z * z;
+            y = local[i][1] - p.y;
+        }
+    }
+    return y < 0.0f ? -1.0f : 1.0f;
+}
+
 // --- The pair ----------------------------------------------------------------------------------
 enum class Event : uint8_t { None, Touch, Clash, Through };
 
@@ -371,7 +556,12 @@ public:
             passing_ = false;
             valid_ = false;
             sideKnown_ = false;
-            Remember(PA, nA, PB, nB, moved);
+            Remember(PA, nA, PB, nB, moved, frameA, frameB);
+            return Finish(out, a, frameA, b, frameB);
+        }
+        if (a.plate.on != b.plate.on) {
+            Against(&out, frameA, a, handsA, frameB, b, handsB, PA, PB, moved && speedOk, turnLength);
+            Remember(PA, nA, PB, nB, moved, frameA, frameB);
             return Finish(out, a, frameA, b, frameB);
         }
         Near meet = NearestStrips(PA, nA, a, PB, nB, b, side_, sideKnown_);
@@ -503,8 +693,18 @@ public:
             }
         }
         out.touching = touching_;
-        Remember(PA, nA, PB, nB, moved);
+        Remember(PA, nA, PB, nB, moved, frameA, frameB);
         return Finish(out, a, frameA, b, frameB);
+    }
+
+    // The caller has had enough of it (ShieldStopGame.cpp): they pass until they are apart.
+    void Pass() {
+        if (!touching_) return;
+        passing_ = true;
+        rim_ = false;
+        touching_ = false;
+        ++through_;
+        LetGo();
     }
 
     void Reset() {
@@ -515,18 +715,163 @@ public:
     }
 
 private:
+    // A blade and a shield (one of the two is a plate): the blade stays on its side of the board.
+    void Against(Result* out, const float frameA[16], const Shape& a, float handsA, const float frameB[16],
+                 const Shape& b, float handsB, const float PA[][kPoints][3], const float PB[][kPoints][3],
+                 bool speedOk, float turnLength) {
+        const int shield = b.plate.on ? 1 : 0, blade = 1 - shield;
+        const Shape* shapes[2] = {&a, &b};
+        const float* frames[2] = {frameA, frameB};
+        const Plate& plate = shapes[shield]->plate;
+        const Shape& edge = *shapes[blade];
+        const float(*player)[3] = blade == 0 ? PA[0] : PB[0];
+        const float(*before)[3] = blade == 0 ? lastA_[0] : lastB_[0];
+        float now[kPoints][3];
+        for (int i = 0; i < kPoints; ++i) {
+            LocalIn(player[i], frames[shield], now[i]);
+        }
+        const auto meetNow = [&](const float local[kPoints][3], const float frame[16]) {
+            return rim_ ? RimOf(local, edge, plate, frame) : FaceOf(local, edge, plate, board_, frame);
+        };
+        if (!valid_) {
+            valid_ = true;
+            rim_ = false;
+            board_ = now[1][1] < plate.y ? -1.0f : 1.0f;  // the side its guard is on
+            if (FaceOf(now, edge, plate, board_, frames[shield]).gap < -kSlop) {
+                passing_ = true;  // began in it: not stopped until they are apart
+                ++started_;
+            }
+        }
+        if (passing_) {
+            const float side = SideOf(now, edge, plate, frames[shield]);
+            if (FaceOf(now, edge, plate, side, frames[shield]).gap > 0.0f) {
+                passing_ = false;
+                board_ = side;
+            }
+        }
+        PlateHit hit;
+        if (!passing_) {
+            hit = meetNow(now, frames[shield]);
+            if (!touching_ && hit.gap < -kSlop && speedKnown_) {
+                // Through the face, or round the rim? Where that place of the blade was last image.
+                float was[kPoints][3], from[3], to[3];
+                for (int i = 0; i < kPoints; ++i) {
+                    LocalIn(before[i], lastFrame_[shield], was[i]);
+                }
+                Lerp(was[hit.piece], was[hit.piece + 1], hit.s, from);
+                Lerp(now[hit.piece], now[hit.piece + 1], hit.s, to);
+                const float d0 = board_ * (from[1] - plate.y), d1 = board_ * (to[1] - plate.y);
+                bool round = d0 <= 0.0f;
+                if (!round && d1 < 0.0f) {
+                    const float f = d0 / (d0 - d1);
+                    round = !OverPlate(plate, from[0] + (to[0] - from[0]) * f, from[2] + (to[2] - from[2]) * f, 1.02f);
+                }
+                if (round) {
+                    hit = RimOf(now, edge, plate, frames[shield]);
+                    rim_ = hit.gap < -kSlop;
+                    if (!rim_) {
+                        board_ = SideOf(now, edge, plate, frames[shield]);
+                        hit = FaceOf(now, edge, plate, board_, frames[shield]);
+                    }
+                }
+            }
+        }
+        if (passing_ || !(hit.gap < -kSlop)) {
+            if (touching_) {
+                LetGo();
+            }
+            touching_ = false;
+            rim_ = false;
+            if (!passing_) {
+                board_ = SideOf(now, edge, plate, frames[shield]);
+            }
+            if (speedOk) {
+                speed_ = 0.0f;
+            }
+            return;
+        }
+        const float mA = a.mass * Hands(handsA), mB = b.mass * Hands(handsB);
+        const float share[2] = {mB / (mA + mB), mA / (mA + mB)};
+        bladetouch::Plane planes[2][kPlateRounds];
+        Correction fix[2];
+        for (int round = 0; round < kPlateRounds; ++round) {
+            float drawn[kPoints][3], local[kPoints][3], board[16];
+            PointsOf(edge, 0, frames[blade], fix[blade], drawn);
+            FrameWith(*shapes[shield], frames[shield], fix[shield], board);
+            for (int i = 0; i < kPoints; ++i) {
+                LocalIn(drawn[i], board, local[i]);
+            }
+            const PlateHit h = meetNow(local, board);
+            if (!(h.gap < -kSlop)) {
+                break;
+            }
+            float own[3], onBlade[3], onBoard[3];
+            Lerp(player[h.piece], player[h.piece + 1], h.s, own);
+            Lerp(drawn[h.piece], drawn[h.piece + 1], h.s, onBlade);
+            bladetouch::ToWorld(h.on, board, onBoard);
+            bladetouch::Plane& pe = planes[blade][round];
+            bladetouch::Plane& pb = planes[shield][round];
+            LocalIn(own, frames[blade], pe.local);
+            std::memcpy(pb.local, h.on, sizeof(pb.local));
+            pe.radius = pb.radius = h.radius;
+            for (int k = 0; k < 3; ++k) {
+                pe.at[k] = onBoard[k] + h.n[k] * h.gap * share[shield];  // once the board has given its share
+                pe.out[k] = h.n[k];
+                pb.at[k] = onBlade[k] - h.n[k] * h.gap * share[blade];
+                pb.out[k] = -h.n[k];
+            }
+            for (int w = 0; w < 2; ++w) {
+                bladetouch::Shape turn;
+                std::memcpy(turn.local[bladetouch::kHand], shapes[w]->hand, sizeof(shapes[w]->hand));
+                fix[w] = bladetouch::Solve(frames[w], turn, planes[w], round + 1, Correction(), turnLength);
+            }
+        }
+        if (!(-hit.gap <= plate.most) || !(bladetouch::Angle(fix[0]) <= kPlateTurn) ||
+            !(bladetouch::Angle(fix[1]) <= kPlateTurn)) {
+            passing_ = true;
+            rim_ = false;
+            ++through_;
+            out->event = Event::Through;
+            LetGo();
+            touching_ = false;
+            return;
+        }
+        float at[3];
+        Lerp(player[hit.piece], player[hit.piece + 1], hit.s, at);
+        if (speedOk) {
+            float was[3], board[3], boardWas[3], closing = 0.0f;
+            Lerp(before[hit.piece], before[hit.piece + 1], hit.s, was);
+            bladetouch::ToWorld(hit.on, frames[shield], board);
+            bladetouch::ToWorld(hit.on, lastFrame_[shield], boardWas);
+            for (int k = 0; k < 3; ++k) {
+                closing -= ((at[k] - was[k]) - (board[k] - boardWas[k])) / since_ * hit.n[k];
+            }
+            speed_ = std::fmax(0.0f, closing);
+        }
+        if (!touching_) {
+            out->event = speed_ >= kClash ? Event::Clash : Event::Touch;
+        }
+        out->speed = speed_;
+        out->touching = touching_ = true;
+        out->pieceA = blade == 0 ? hit.piece : 1;
+        out->pieceB = blade == 1 ? hit.piece : 1;
+        const float* axis = frames[0] + 8;
+        for (int k = 0; k < 3; ++k) {
+            out->n[k] = blade == 0 ? hit.n[k] : -hit.n[k];
+            out->at[k] = at[k] - hit.n[k] * edge.radius[hit.piece];
+            out->along += (at[k] - out->pivot[0][k]) * axis[k];
+        }
+        glide_[0] = glide_[1] = Correction();
+        fix_[0] = fix[0];
+        fix_[1] = fix[1];
+    }
+
     static float Hands(float hands) {
         return std::isfinite(hands) && hands > 1.0f ? 1.0f + (kBothHands - 1.0f) * std::fmin(1.0f, hands - 1.0f)
                                                    : 1.0f;
     }
 
-    // A point in the world to a frame's own space (rows X, Y, Z: orthonormal).
-    static void Local(const float p[3], const float frame[16], float out[3]) {
-        const float d[3] = {p[0] - frame[12], p[1] - frame[13], p[2] - frame[14]};
-        for (int row = 0; row < 3; ++row) {
-            out[row] = d[0] * frame[row * 4] + d[1] * frame[row * 4 + 1] + d[2] * frame[row * 4 + 2];
-        }
-    }
+    static void Local(const float p[3], const float frame[16], float out[3]) { LocalIn(p, frame, out); }
 
     static float Moved(const Shape& s, const float frame[16], const Correction& fix) {
         float most = 0.0f;
@@ -551,8 +896,11 @@ private:
         }
     }
 
-    void Remember(const float PA[][kPoints][3], int nA, const float PB[][kPoints][3], int nB, bool moved) {
+    void Remember(const float PA[][kPoints][3], int nA, const float PB[][kPoints][3], int nB, bool moved,
+                  const float frameA[16], const float frameB[16]) {
         if (moved) {
+            std::memcpy(lastFrame_[0], frameA, sizeof(lastFrame_[0]));
+            std::memcpy(lastFrame_[1], frameB, sizeof(lastFrame_[1]));
             std::memcpy(lastA_, PA, sizeof(lastA_[0]) * static_cast<size_t>(nA));
             std::memcpy(lastB_, PB, sizeof(lastB_[0]) * static_cast<size_t>(nB));
             since_ = 0.0f;
@@ -581,6 +929,9 @@ private:
     float lastPivot_[2][3] = {};
     float lastA_[kMostStrips][kPoints][3] = {};
     float lastB_[kMostStrips][kPoints][3] = {};
+    float lastFrame_[2][16] = {};
+    float board_ = 1.0f;  // the side of a shield's board the blade is on
+    bool rim_ = false;    // it stopped at the rim, not at the face
     float since_ = 0.0f;
     float speed_ = 0.0f;
     Correction fix_[2];

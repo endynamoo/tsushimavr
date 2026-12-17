@@ -288,3 +288,70 @@ and side on Jin's body are put on his, and its blade and motion go to dismember.
 full-power cut: `across` and `head_across` decide a limb or the head as for any cut.
 `parry_counter game` and `dodge_dash game`: the game's counter and dive alone, as before. The
 tanto keeps the tanto impale.
+
+## The slow motion back, and the player's own counter (perfect_slow, 2026-12-17)
+
+> 🧪 Built, not tried in the headset yet.
+
+The owner (bout 370): "We need to bring the games perfect parry and perfect dodge back where it does
+slow down and allows you to attack", and "Make the magnetic attacking need a higher threshold, when I
+parry with sparks, it triggers a magnetic attack and kills the enemies too easily."
+
+**What bouts 368 to 370 show** [log]:
+- 23 perfect parries in sparks, 0 slow motions. Nearly all of them the mod met itself: the game grades
+  an attack while it winds up, and a blade is known to meet it perfectly only at the strike, so no
+  earlier guard can give the game's own every time. The one the game did call perfect (08:46:03.452)
+  had its guard let go 0.86 s before the strike, and gave no slow motion either.
+- The game's own perfect dodge is 0.10 from its first image, for about 1 s (08:39:34.870). Every other
+  "counter window" of the day was a kill's shallow slowdown (0.50 to 0.85, a third of a second) that
+  came just after B or LB (10:12:01, 10:12:02, 08:47:27): no perfect, yet it armed the dash.
+- Dodges: of 103 presses of B in bouts 369 and 370 the game graded 9 against a strike: 0.029, 0.078,
+  0.169, 0.205, 0.242, 0.342, 0.380, 0.438 and 0.649 s before it. The window was 0.075 s (0.050 x1.5):
+  one perfect. Most of the rest were steps with no strike near, or too early even for a plain dodge.
+
+**Now** (`src/game/PerfectSlow.h`, tested in `parry_counter_selftest`):
+- Every perfect parry in a shower of sparks, whatever made it (katana, tanto, a taken weapon, a shield,
+  a forearm), slows the world: the game's own if it comes, else the mod's at the same 0.1 for 1 s, back
+  over 0.45 s. At once when the mod met the hit; when the game's guard took it, 350 ms after LB at the
+  latest. The same for a dodge the game graded perfect. Not in Mushin, Kage-Kubi's slowdown or a
+  challenge's slow beat (they have the world's time already).
+- It is the focus slot of the game's clock (`clockslot::WantPerfect`), which takes the LEAST of its
+  slots: two at once never multiply. You keep your real speed in it, as in Mushin's focus, in the
+  game's own too. The sound is the game's slow-motion mix (`gamesound::SlowMix`). The game's screen
+  effect is not there: its object was not found to ask for.
+- The attacker reels (the game's Stumble, else a blocked-tag stagger; a shield's parry its own recoil).
+- The counter is the player's own blade: from 300 ms after the sparks, the first clean hit of a new
+  swing kills a normal enemy and does `parry_counter_damage` times the weapon's hit to an elite or a boss
+  (damage.txt's `special` cap), through his guard; the cut's angle still decides a limb or the head. A
+  full fist's punch and a shield bash count. Never the game's X in it.
+- The dash-kill after a parry and after a dodge, only by a fresh swing: the blade under 300 cm/s after the
+  perfect, then 900 or more from 300 ms after it, not away from him, at an enemy more than 1.7 m away.
+- **The kill is a finisher** (`counter_finisher game`, bout 372: "the perfect counters and dodges should turn
+  into animations/finishers. Then we can tune them to be harder after"): the slow motion ends as he arrives (or
+  as the blade lands by itself) and the game's finisher plays in real time, the tanto's its assassination, with
+  the mod's killing hit behind it. A swing that takes a head or a limb off stays the player's own kill; an elite
+  or a boss takes the heavy hit. `counter_finisher own`: never the game's. Harder: `counter_speed`, `counter_wait`.
+- One of the game's own kills, never one of the last two (KatanaFinish.h, docs/KATANA-FINISHERS.md): about forty
+  for the katana, the leader's beheading among them; for the tanto the hidden tanto's, the stomach stab among them.
+  The plunge only when nothing else is taken. Nobody's strike breaks a counter's kill or hurts in it (`lock break: ...
+  in a perfect counter's kill`). The view blinks twice: out and back (`move_follow_mid` in head_view.txt), and in
+  between the eye stands still behind the middle of the two, along the player's own gaze (MoveFollow.h StillEye).
+- A brute counts as an elite here (bout 375: "it shouldn't carve out easy kills for brutes"): `parry_counter_damage`
+  times the weapon's hit, and the finisher only when that kills. The Iai Flash's dash never takes the finisher. A wind-up is waited out (200 ms), not judged: bout 373 threw 15 counters of 16
+  away as "the swing goes away from him". The attacker staggers now, no longer the Stumble onto his hands and knees.
+- Until bout 372 a perfect dodge's window never stood open: the game's slow motion was taken for the mod's own
+  every second image (`UpdateSlowMotion` read the clock after the mod's share was out of it).
+- **The tanto** (`tanto_counter own`, bout 371: three perfect parries with it, no counter landed: he reels
+  2 m away and its blade is 35 cm): the dash-kill after a perfect parry AND a perfect dodge, at any distance
+  within 5 m, by a fresh swing of `tanto_speed` 450 cm/s (the blade under 300 first). It kills a normal enemy
+  through his guard, and the swing's own height and angle take the limb or the head. `tanto_counter game`:
+  the blade alone after a parry, the dive after a dodge, as before.
+- The perfect-dodge window is at least `dodge_least` 0.25 s.
+
+**Words** in dodge_counter.txt, live: `perfect_slow own|game`, `slow_depth 0.1`, `slow_time 1`,
+`slow_return 0.45`, `dodge_least 0.25`, `parry_counter own|game`, `dodge_dash own|game`,
+`counter_speed 900`, `counter_rest 300`, `counter_wait 300`, `counter_finisher game|own`, `parry_counter_damage 4`, `tanto_counter own|game`,
+`tanto_speed 450`.
+
+**Log**: `perfect slow: #N judged`, then `OPENED by the mod (why)` or `GRANTED by the game`, `the attacker
+... REELS`, `perfect counter: #N ... a kill`, `ENDED after ... the counter: landed`.

@@ -940,6 +940,27 @@ start); MoreAttackers reads its kept byte check instead of the bytes. `jinbuffs:
 chain (Genjutsu's guard first, as before). While the yard runs: no final death (`SpiritGame`), the
 challenge gesture is refused (`ChallengeGame`), and no ammo is used up (`CameraProbe` KeepArrows).
 
+## 8. Added in v0.3.6: finishers, solid blades, Ki gadgets (2026-12-17)
+
+```mermaid
+flowchart LR
+    BH["BlockHit: a perfect parry or dodge"] --> PS["PerfectSlow: the world slowed"]
+    PS --> CF["RealHit: CounterFinisher"]
+    TH["RealHit: TwoHandFinish (both hands + RT)"] --> PK
+    ML["RealHit: a killing swing"] --> PK
+    AD["AirDash: the leap"] --> PK
+    CF --> PK["RealHit: PlayKill"]
+    PK --> KF["KatanaFinish: Picker (how the blade met him, never the last two)"]
+    PK --> GM["GameMove: lands, then ends by the game's action, the weapon at rest, or the player"]
+    GM --> MF["MoveFollow: the still eye"]
+    SS["ShieldStop: an enemy's board"] --> CP["CameraProbe: the held blade drawn where it stops"]
+    BB["BladeBody: 17 bone capsules"] --> CP
+    SS --> RH["RealHit: Meet (the hit refused)"]
+    SS --> SO["ShieldSound: the game's shield impacts"]
+    BB --> HR["HitReactBody: the body gives"]
+    GK["GadgetKi: what a gadget costs"] --> KI["Ki"]
+```
+
 ## How to update this diagram with each release
 
 Every release PR (the one that bumps README's "Rolling alpha" line) checks this file:

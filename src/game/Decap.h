@@ -50,6 +50,15 @@
 //                          default again since bout 357, 2026-12-16: drawn rigid it was mangled),
 //                          or rigid on the flying head (`rigid`, an A/B). See "The head's
 //                          simulated gear".
+//   neck_cap on|off        the flying head's neck closed with one of the arm's gore caps (on). See
+//                          "The head's neck closed"
+//   neck_cap_out <cm>      the cap farther out of the neck (below 0: into it) (0)
+//   neck_cap_size <x>      its size, of what closes the neck (1)
+//   neck_cap_turn <deg>    turned about the neck (0)
+//   neck_shrink <x>        how far the skin of the collar is drawn in to the neck's end, 0.2 to 1 (1: left
+//                          as it is, a wide collar; without the word: 0.36, a brute's 0.42)
+//   body_cap on|off        a man with no neck stump (a brute) gets the other arm's cap on his shoulders (on)
+//   body_cap_up <cm>, body_cap_size <x>  that one, higher and larger (0, 1)
 
 #include <cmath>
 #include <cstdint>
@@ -57,6 +66,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+
+#include "game/NeckCaps.h"
 
 namespace tsv::decap {
 
@@ -129,10 +140,19 @@ struct Settings {
     int sprayKind = -1;  // the table's entry (0 to 8); -1: the first one set
     bool trail = true;   // a spray on the flying head too, for the first pulses
     // `head_gear rigid` (2026-12-16; the owner: "when they're wearing a mask it stops it from
-    // working"): the head's gear the game simulates flies rigid on the skull (PartWhy::Gear). Off by
-    // default since bout 357 (the owner: "the hair bug is back"): drawn rigid, the simulated hair
-    // was mangled; reliability first, the head flies and that gear is hidden with the cut.
-    bool gearRigid = false;
+    // working"): the head's gear the game simulates flies rigid on the skull (PartWhy::Gear). On
+    // again since bout 368 ("the head comes off but without the helmet"): what mangled the hair in
+    // bout 357 was the shader's row, not the gear (ShaderRow below).
+    bool gearRigid = true;
+    // "The head's neck closed" (2026-12-17).
+    bool neckCap = true;
+    float capOut = 0.0f;     // cm
+    float capSize = 1.0f;
+    float capTurn = 0.0f;    // deg
+    float neckShrink = 0.0f; // 0: the neck shape's own (NeckShape::shrink)
+    bool bodyCap = true;
+    float bodyCapUp = 0.0f;  // cm
+    float bodyCapSize = 1.0f;
     bool operator==(const Settings&) const = default;
 };
 
@@ -197,6 +217,18 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
         else if (next == "hide" || next == "off") s->gearRigid = false, ++*i;
         return true;
     }
+    if (w == "neck_cap" || w == "body_cap") {
+        bool* b = w == "neck_cap" ? &s->neckCap : &s->bodyCap;
+        if (next == "on") *b = true, ++*i;
+        else if (next == "off") *b = false, ++*i;
+        return true;
+    }
+    if (w == "neck_cap_out") { number(-15.0f, 15.0f, &s->capOut); return true; }
+    if (w == "neck_cap_size") { number(0.2f, 4.0f, &s->capSize); return true; }
+    if (w == "neck_cap_turn") { number(-360.0f, 360.0f, &s->capTurn); return true; }
+    if (w == "neck_shrink") { number(0.2f, 1.0f, &s->neckShrink); return true; }
+    if (w == "body_cap_up") { number(-20.0f, 20.0f, &s->bodyCapUp); return true; }
+    if (w == "body_cap_size") { number(0.2f, 4.0f, &s->bodyCapSize); return true; }
     if (w == "bleed_ms") {
         float v = static_cast<float>(s->bleedMs);
         number(0.0f, 10000.0f, &v);
@@ -208,18 +240,31 @@ inline bool ParseWord(const std::string* words, int count, int* i, Settings* s) 
 
 inline int Describe(const Settings& s, char* out, size_t size) {
     if (s.fly == Fly::Fragment) {
+        char cap[200];
+        if (!s.neckCap) {
+            std::snprintf(cap, sizeof(cap), "open (`neck_cap off`)");
+        } else {
+            char shrink[24];
+            if (s.neckShrink > 0.0f) std::snprintf(shrink, sizeof(shrink), "x%.2f", s.neckShrink);
+            else std::snprintf(shrink, sizeof(shrink), "as measured");
+            std::snprintf(cap, sizeof(cap),
+                          "closed with an arm's gore cap (%.1f cm out, size x%.2f, turned %.0f deg, the collar drawn "
+                          "in %s%s)",
+                          s.capOut, s.capSize, s.capTurn, shrink,
+                          s.bodyCap ? "; the other arm's on a body with no stump" : "; `body_cap off`");
+        }
         return std::snprintf(out, size,
                              "head_fly fragment (the clean stump and a flying head: his head, hair, helmet and mask "
                              "meshes drawn with a palette of their own, his skeleton untouched; it pops %.0f cm up in "
                              "%d ms, then flies (%.2f of the blade's speed, at most %.0f cm/s, %.0f cm/s up, %.0f "
                              "deg/s tumble), bounces, rolls and rests within %.0f cm; anything it cannot do: `clean`; "
-                             "%s); the neck %s%s",
+                             "%s; its neck %s); the neck %s%s",
                              s.pop, s.popMs, s.push, s.pushMost, s.lift, s.spin, s.flyMost,
                              s.gearRigid ? "the gear the game simulates (masks, their hair and ropes) rigid on the "
                                            "flying head (`head_gear rigid`)"
                                          : "the gear the game simulates (masks, their hair and ropes) HIDDEN with the "
                                            "cut (`head_gear hide`)",
-                             s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)",
+                             cap, s.bleed ? "bleeds" : "does not bleed (`head_bleed off`)",
                              s.bleed && s.spray ? ", the spray at the stump" : "");
     }
     if (s.fly == Fly::Hide) {
@@ -810,23 +855,36 @@ inline float PulseAmount(int k, int pulses) {
 //     floats: world_i = row_i.xyz . v + row_i.w, relative to the camera. Then +0x5063C0 copies the
 //     rows to the GPU buffer.
 //   - Each skinned part's draw (+0xAAD940, the palette binder, the main view's and the shadows'
-//     draws alike) puts its record's start (+0x9D8770: [binding+0x78] + [part+0x16] * 0xD0, +0x9C)
-//     into the draw's constants; the shader adds the vertex's joint to it.
+//     draws alike) writes a 0x94-byte block: +0x10 the part's start (+0x9D8770: [binding+0x78] +
+//     [part+0x16] * 0xD0, +0x9C), +0x14 the palette buffer's index in the descriptor heap
+//     (+0x7E2460 of [[binding+8]+8]), +0x54 the last frame's palette's index.
 //   - A part is entry i of [binding+0x70] (0x20 bytes, +0x10 bit 0 hidden); a group's mesh range
 //     (its record's u16 pair at +0) indexes them (the group workers hide them so, +0x9D9F90).
 //
-// So, for a flying head (four mid hooks, each checked by its bytes):
-//   1. size (+0x59F93B, after +0x5793B0): his palette is made twice as big: B (the game's size) more
-//      matrices, the head's copy at [B, B + L), L his joints less the root;
+// How the shader reads it (bout 368, 2026-12-17; all 318 skinned vertex shaders of the game's
+// core_common package, the G-buffer's, the depth's and the shadows', disassembled): a vertex's joint
+// j is SIGNED, and its row is ShaderRow(start, j) = j < -1 ? start - 2 - j : j. So a vertex of his
+// skeleton (j >= 0) reads row j of the palette and NEVER the start; only a simulated vertex (j <= -2,
+// a particle of its part's own record) reads from the start. The head's copy used to sit in his own
+// palette at [B, B + L), with the draws' starts moved by B: that moved no skeleton vertex at all. His
+// head stayed on his shoulders in every pass while the log counted its draws as flying, and the
+// simulated hair (`head_gear rigid`), weighted to both kinds, was torn between the two ("the hair
+// bug is back").
+//
+// So the head has a palette BUFFER of its own (OwnRows): rows [0, L) his rows as at the cut, moved by
+// the flight; rows [L, L + G) his skull's moved row, G times, for his simulated gear. Two of them,
+// this frame's and the last's, as his own palettes are (the last's is for the motion vectors). Made
+// with the game's own code, filled by its own upload. The mid hooks, each checked by its bytes:
+//   1. size (+0x59F93B, his palette made for this frame): the two buffers change places;
 //   2. fill (+0x59EFC8 / +0x59F352, before the copy): the first time, his rows as the worker wrote
-//      them are kept, made absolute (+ the camera); every frame the copy is written: each kept row
-//      moved by the flight (Fly below) and made relative to this frame's camera, and uploaded on its
-//      own at offset B (the game's upload of [0, L) untouched: "Two fixes from the headset");
-//   3. draw (+0xAADA10, the binder): in a frame whose palette was made bigger, a part of his head (a
-//      bit in the set) takes start + B (the draws are recorded before the fill runs).
-// The body, the stump and every other part keep his palette as the game posed it: nothing stretches.
-// The head keeps its whole mesh as it was at the cut (the neck's ring included, as the game's own
-// head piece), turned and moved as one. Both eyes, every shadow and every pass draw the same.
+//      them are kept, made absolute (+ the camera); every frame each kept row is moved by the flight
+//      and made relative to this frame's camera, and uploaded into the head's buffer;
+//   3. draw (+0xAADA10, the binder): a simulated part of his head takes start L (its rigid rows);
+//   4. the palette (+0xAADA34): a part of his head takes the head's buffer, not his;
+//   5. the last palette (+0xAADA6C): the head's last buffer, once it has one.
+// His own palette is not touched: the body, the stump and every other part are posed by the game and
+// the ragdoll, so nothing stretches. The head keeps its whole mesh as it was at the cut (the neck's
+// ring included, as the game's own head piece), turned and moved as one, in every pass.
 inline constexpr int kRowFloats = 12;      // one skinning matrix: three rows of four floats
 inline constexpr int kRowBytes = 0x30;
 inline constexpr int kMostPaletteJoints = 1024;
@@ -897,64 +955,57 @@ inline void Apply(const float* row, const float v[3], float out[3]) {
     for (int i = 0; i < 3; ++i) out[i] = row[i * 4] * v[0] + row[i * 4 + 1] * v[1] + row[i * 4 + 2] * v[2] + row[i * 4 + 3];
 }
 
-// Step 1: the palette's new size. `total` the game's (B), `joints` the head's copy (L), `gearRows`
-// (G) the rows for his simulated gear, rigid on the skull (below). False (the game's size kept) when
-// the game's palette is smaller than his joints (a layout not understood) or G is out of bounds.
+// The row of the bound palette that the game's vertex shaders read for a vertex's joint `j` (signed,
+// R16_SINT) in a part whose start is `start`: j itself for his skeleton's joints, whatever the start;
+// the part's own rows only for a simulated vertex (-2 is its first particle, -3 its second, ...).
+inline constexpr int32_t ShaderRow(int32_t start, int32_t j) { return j < -1 ? start - 2 - j : j; }
+
+// The head's own palette: `joints` (L) rows of his skeleton's, then `gearRows` (G) rigid rows for his
+// simulated gear. False when out of bounds (the head is then hidden on his body instead).
 inline constexpr int kMostGearRows = 512;  // one simulated piece's rows at most (its particles)
-inline bool Enlarge(int32_t total, int32_t joints, int32_t gearRows, int32_t* out) {
-    if (joints <= 0 || joints > kMostPaletteJoints || total < joints || total > (1 << 20)) return false;
-    if (gearRows < 0 || gearRows > kMostGearRows) return false;
-    *out = total + joints + gearRows;
+inline constexpr int kOwnRows = kMostPaletteJoints + kMostGearRows;  // each buffer's size, made once
+inline bool OwnRows(int32_t joints, int32_t gearRows, int32_t* out) {
+    if (joints <= 0 || joints > kMostPaletteJoints || gearRows < 0 || gearRows > kMostGearRows) return false;
+    *out = joints + gearRows;
     return true;
 }
-inline bool Enlarge(int32_t total, int32_t joints, int32_t* out) { return Enlarge(total, joints, 0, out); }
 
-// --- Two fixes from the headset (2026-12-16 10:19 session, bout 355) -------------------------------
-//
-// The owner: "Dismembering broken. Unmasked enemies' hair mangles the neck mesh up, and no head shown
-// as dismembered, nor stump." (and at 08:45, before the gear: "I don't see their head pops"). The log
-// said every head flew ("the flying head is drawn from its own palette", thousands of parts drawn);
-// the recording showed his head still on his shoulders and his hair a spiky sheet at the neck.
-//
-// 1. The draws came before the copy. +0x59F880 sizes and allocates his palette, hands him to the
-//    bone job and returns; the draw lists then record his draws (the binder) at once, while the bone
-//    job (the fill) runs on a worker thread. The draw hook took B only when this frame's rows were
-//    already the ones the copy went into, so the main view's draws (recorded first) were never
-//    moved: his head stayed drawn on his body (over the stump), and only later passes (shadows)
-//    flew. Now a draw takes the copy whenever his palette was made bigger for this frame
-//    (DrawTakesCopy: [binding+0x18] is the frame the size hook saw); the binder only records the
-//    start, and the fill writes the rows before the GPU reads them. A fill that cannot move the head
-//    writes the game's own rows there instead, so a moved draw never reads rows nobody wrote.
-// 2. The upload covered rows the GPU writes. The fill raised the game's upload (+0x5063C0(rows,
-//    bytes, buffer, offset 0): a deferred copy of the CPU rows into the palette's GPU buffer) from
-//    his L rows to B + L + G, so it also copied [L, B), the simulated records' sections, from CPU
-//    rows nobody writes: stale memory over the simulation's output. Every simulated piece on a
-//    flying-head body (an unmasked Mongol's hair: 18 parts, 39 rows) was drawn from garbage. Now the
-//    game's upload is left as it is ([0, L)), and the head's rows go up on their own
-//    (CopyUpload: [B, B + L + G) at offset B), never touching [L, B).
-inline bool DrawTakesCopy(uint32_t bindingFrame, uint32_t sizedFrame, int32_t base, int32_t joints) {
-    return sizedFrame != 0xFFFFFFFFu && bindingFrame == sizedFrame && joints > 0 && base >= joints;
+// The start a part of the head takes in the head's own palette: a simulated one its rigid rows at L;
+// any other keeps its own (its vertices never read it: ShaderRow).
+inline constexpr uint32_t OwnStart(bool gear, uint32_t start, int32_t joints) {
+    return gear ? static_cast<uint32_t>(joints) : start;
 }
 
-// The head's own upload (bytes from the start of the rows, the same offset in the GPU buffer).
-struct Upload {
-    uint32_t offset = 0;
-    uint32_t bytes = 0;
+// A draw of his head takes the head's palette whenever it was turned over for this frame: the draw
+// lists record a draw before the bone job has filled the rows (bout 355), and the fill always writes
+// them in such a frame (the game's own rows when the head cannot be moved).
+inline bool DrawTakesOwn(uint32_t bindingFrame, uint32_t sizedFrame) {
+    return sizedFrame != 0xFFFFFFFFu && bindingFrame == sizedFrame;
+}
+
+// The palette index for the last frame's place (the motion vectors): `chosen` what the game picked,
+// `current` his own this frame's (it picks that for a thing with no motion of its own). The head's
+// last buffer once it has rows (`lastWritten`); before that his own last palette, where the head
+// still sat on his shoulders.
+inline constexpr int32_t LastPalette(int32_t chosen, int32_t current, int32_t ownNow, int32_t ownLast,
+                                     bool lastWritten) {
+    return chosen == current ? ownNow : lastWritten ? ownLast : chosen;
+}
+
+// A palette buffer's holder, as the game's constructor (+0x7E2340) leaves one in zeroed memory: the
+// game's make (+0x7E2A20) fills it, its index function (+0x7E2460) caches the buffer's index in the
+// descriptor heap at +0x14.
+struct alignas(16) Holder {
+    uintptr_t buffer = 0;   // +0x00
+    uintptr_t upload = 0;   // +0x08
+    int32_t unknown = -1;   // +0x10
+    int32_t srv = -1;       // +0x14
+    int32_t uav = -1;       // +0x18
+    uint32_t flags = 0x200; // +0x1C
 };
-inline bool CopyUpload(int32_t base, int32_t joints, int32_t gearRows, Upload* out) {
-    if (joints <= 0 || base < joints || gearRows < 0) return false;
-    const uint64_t offset = static_cast<uint64_t>(base) * kRowBytes;
-    const uint64_t bytes = static_cast<uint64_t>(joints + gearRows) * kRowBytes;
-    if (offset + bytes > 0x7FFFFFFFull) return false;
-    out->offset = static_cast<uint32_t>(offset);
-    out->bytes = static_cast<uint32_t>(bytes);
-    return true;
-}
-// Whether an upload [offset, offset + bytes) touches the simulated sections [L, B) (rows).
-inline bool TouchesSimulated(const Upload& u, int32_t joints, int32_t base) {
-    const uint64_t lo = static_cast<uint64_t>(joints) * kRowBytes, hi = static_cast<uint64_t>(base) * kRowBytes;
-    return lo < hi && u.offset < hi && static_cast<uint64_t>(u.offset) + u.bytes > lo;
-}
+static_assert(sizeof(Holder) == 0x20);
+// The make's arguments, as the palette's own size function passes them (+0x59F9E6).
+inline constexpr uint32_t kMakeR9 = 4, kMakeFlags = 0x20042, kMakeHeap = 0x2D;
 
 // The head's parts, a bit each.
 struct PartSet {
@@ -998,7 +1049,8 @@ inline const char* PartWhyName(PartWhy w) {
 // A part with no skin record ([part+0x16] < 0) is skinned on his skeleton's own rows: the binder's
 // lookup (+0x9D8770: `movsx rax, word [part+0x16]; js -> xor eax, eax`) gives it start 0, and the
 // palette's size (+0x5793B0) puts his skeleton's rows first (the word at +0x90 of its second argument),
-// the records' after them. So it reads rows [0, his joints), exactly what the head's copy at [B, B + L) holds: it flies.
+// the records' after them. So it reads rows [0, his joints), which the head's own
+// palette holds: it flies.
 // (2026-12-15: every mod-own head that day was refused as "no skin record", 6 of 6: the head was
 // hidden and only the stump seen.) The draw hook's own tests (the binding's palette, a part drawn
 // within 500 ms) still hide the head if such a part is not drawn from the palette after all.
@@ -1043,10 +1095,15 @@ inline PartWhy PartFlies(const PartFacts& p, int32_t joints) {
 // The fix: the gear flies RIGID on the skull. Its vertices are in his model's bind space (a skinned
 // vertex weighted to several particles needs one space; the mask sits on the head as authored), so
 // the skull's own skinning row (his skeleton's, kept at the cut and moved by the flight) draws it
-// where it sits on the skull in his bind pose, moved as one with the head. The palette gets G more
-// rows after the head's copy ([B + L, B + L + G), G the most rows of any flying piece of gear), each
-// the skull's moved row; a gear part's draw takes start B + L. The gear keeps its authored shape
-// (no swing) on the flying head; on his body it is drawn nowhere (each of its draws is the head's).
+// where it sits on the skull in his bind pose, moved as one with the head. The head's own palette has
+// G rows for it after his skeleton's ([L, L + G), G the most rows of any flying piece of gear), each
+// the skull's moved row; a gear part's draw takes start L. Its vertices of both kinds (his skeleton's
+// joints and its own particles: a helmet's fur is sewn to the helmet) then move with the skull. The
+// gear keeps its authored shape (no swing) on the flying head; on his body it is drawn nowhere.
+//
+// It was off from bout 357 to bout 368: the start moved the particles' vertices only, so the hair
+// was torn between the skull's row and his body (ShaderRow above). With a palette of its own the
+// cause is gone, and it is on again: hiding it took the helmet off the flying head.
 //
 // A check at the cut: the skull's kept row applied to the skull's bind place (its inverse bind,
 // BindPlace) must land within kGearCheckCm of where the game has his skull; else the gear is not
@@ -1122,7 +1179,177 @@ struct GroupParts {
     }
 };
 
-// The four sites (build v1053.9.1110.1020), each found at its place by its bytes, else by its
+// --- The head's neck closed (2026-12-17, feat/head-gore-cap) ----------------------------------------
+//
+// The owner: "head dismemberments need they bottom of the flying head to be closed with gore it's
+// currently open". A head mesh ends in a wide open collar: one rim of 64 vertices, 25 cm across at the
+// shoulders, the same on every Mongol head and every Japanese man's (a larger one on the brutes').
+// The neck stump closes the body's side and is drawn there, once.
+//
+// The gore is his own arm's. His model carries the caps the game shows on an arm it has cut off
+// (NeckCaps.h), hidden while the arm is on. One of them is shown at the cut and drawn from the head's
+// palette like his head. In THAT palette only, two kinds of rows are not his skeleton's (no vertex of
+// a head reads the first, and the second only the collar's, checked over every head, hair and gear
+// mesh, docs/DECAPITATION.md):
+//   - the joints that cap is weighted to: neck x CapPlace, the cap turned from his elbow to the neck's
+//     end, gore out, sized to it;
+//   - every joint below the neck and from the left shoulder on (the spine, the clavicles): neck x
+//     NeckPull, the collar drawn in to a flat end of the neck's own width, which the cap covers.
+// `neck` is c_neck's row as kept at the cut, so the cap and the skin's end always meet, however the
+// neck was bent, and both fly with the head.
+//
+// A brute's model has no neck stump, so his body's hole is open too. His other arm's cap closes it: its
+// rows are the hole's own place on his body this frame (RimRow: the spine and the two clavicles, with
+// the weights of the rim), not the flight's.
+//
+// The shapes are his model's bind space (cm), measured offline from the meshes.
+struct NeckShape {
+    const char* name;
+    float neck[3];      // c_neck's bind place: which shape a man has
+    float ring[3];      // the middle of the collar's rim
+    float to[3];        // the middle of the neck's new end
+    float up[3];        // the neck's direction there, into the head
+    float at[3];        // the middle of the cap's rim: a little out of that end
+    float shrink;       // the rim drawn in to this much of its width
+    float half[2];      // the cap's half sizes: across his shoulders, front to back
+    float bodyTo[3];    // the same for the hole in his body
+    float bodyUp[3];
+    float bodyHalf[2];
+};
+inline constexpr NeckShape kNeckShapes[] = {
+    {"a man's", {0.3f, 0.0f, 152.8f}, {0.5f, 0.0f, 148.1f}, {-0.4f, 0.0f, 147.3f}, {0.2f, 0.0f, 0.98f},
+     {-0.4f, 0.0f, 147.1f}, 0.36f, {6.3f, 6.2f}, {0.5f, 0.0f, 144.3f}, {0.27f, 0.0f, 0.96f}, {16.0f, 11.5f}},
+    {"a brute's", {-0.3f, 0.0f, 175.3f}, {-0.95f, 0.0f, 170.5f}, {-1.8f, 0.0f, 167.0f}, {0.15f, 0.0f, 0.99f},
+     {-1.8f, 0.0f, 166.8f}, 0.42f, {9.2f, 9.2f}, {-0.4f, 0.0f, 164.8f}, {0.17f, 0.0f, 0.98f}, {22.0f, 15.5f}},
+};
+inline constexpr float kNeckShapeCm = 3.0f;   // c_neck's bind place this near a shape's: that shape
+inline constexpr float kCapElbowCm = 25.0f;   // a cap's rim this near his elbow's bind place: his arm's
+inline constexpr float kPullFlat = 0.08f;     // of the collar's height left: never a row with no height (its normals)
+inline constexpr float kCapDepth = 0.9f;      // of the cap's own depth
+inline constexpr float kRimWeights[3] = {0.42f, 0.29f, 0.29f};  // the rim's: the spine, the two clavicles
+
+inline const NeckShape* PickNeckShape(const float neckBind[3]) {
+    for (const NeckShape& s : kNeckShapes) {
+        if (Apart(neckBind, s.neck) <= kNeckShapeCm) return &s;
+    }
+    return nullptr;
+}
+
+inline const NeckCap* FindNeckCap(uint64_t hash) {
+    int lo = 0, hi = kNeckCapCount;
+    while (lo < hi) {
+        const int mid = (lo + hi) / 2;
+        if (kNeckCaps[mid].hash < hash) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < kNeckCapCount && kNeckCaps[lo].hash == hash ? &kNeckCaps[lo] : nullptr;
+}
+inline bool CapHasJoint(const NeckCap& c, int j) {
+    return j >= c.joint && j < c.joint + 32 && ((c.joints >> (j - c.joint)) & 1u);
+}
+inline int CapLastJoint(const NeckCap& c) {
+    int last = c.joint;
+    for (int b = 0; b < 32; ++b) {
+        if ((c.joints >> b) & 1u) last = c.joint + b;
+    }
+    return last;
+}
+
+// out = a x b, both three rows of four floats (b first).
+inline void Compose(const float* a, const float* b, float* out) {
+    for (int i = 0; i < 3; ++i) {
+        for (int k = 0; k < 4; ++k) {
+            out[i * 4 + k] = a[i * 4] * b[k] + a[i * 4 + 1] * b[4 + k] + a[i * 4 + 2] * b[8 + k] +
+                             (k == 3 ? a[i * 4 + 3] : 0.0f);
+        }
+    }
+}
+
+inline void Unit(const float v[3], float out[3]) {
+    const float len = std::sqrt(Dot(v, v));
+    for (int k = 0; k < 3; ++k) out[k] = len > 1e-6f ? v[k] / len : (k == 2 ? 1.0f : 0.0f);
+}
+inline void Cross3(const float a[3], const float b[3], float out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+// The collar drawn in (bind space to bind space): about the rim's middle, `shrink` across the neck and
+// kPullFlat along it, the middle to the neck's new end.
+inline void NeckPull(const NeckShape& s, float shrink, float row[kRowFloats]) {
+    float n[3];
+    Unit(s.up, n);
+    for (int i = 0; i < 3; ++i) {
+        row[i * 4 + 3] = s.to[i];
+        for (int k = 0; k < 3; ++k) {
+            row[i * 4 + k] = (i == k ? shrink : 0.0f) + (kPullFlat - shrink) * n[i] * n[k];
+            row[i * 4 + 3] -= row[i * 4 + k] * s.ring[k];
+        }
+    }
+}
+
+// The cap from his elbow (bind space) to `to`, its gore facing `out`, its rim's half sizes `half`
+// (across his shoulders, front to back) turned by `turn` radians about `out`. Never mirrored.
+inline void CapPlace(const NeckCap& c, const float to[3], const float out[3], const float half[2], float turn,
+                     float row[kRowFloats]) {
+    float n[3], a[3], b[3], tn[3], ta[3], tb[3];
+    Unit(c.normal, n);
+    const float up[3] = {-n[2] * n[0], -n[2] * n[1], 1.0f - n[2] * n[2]};
+    Unit(up, a);
+    Cross3(n, a, b);
+    Unit(out, tn);
+    const float side[3] = {-tn[1] * tn[0], 1.0f - tn[1] * tn[1], -tn[1] * tn[2]};
+    Unit(side, ta);
+    Cross3(tn, ta, tb);
+    const float cs = std::cos(turn), sn = std::sin(turn);
+    const float sa = half[0] / c.half[0], sb = half[1] / c.half[1];
+    for (int i = 0; i < 3; ++i) {
+        const float ua = ta[i] * cs + tb[i] * sn, ub = tb[i] * cs - ta[i] * sn;
+        row[i * 4 + 3] = to[i];
+        for (int k = 0; k < 3; ++k) {
+            row[i * 4 + k] = sa * ua * a[k] + sb * ub * b[k] + kCapDepth * tn[i] * n[k];
+            row[i * 4 + 3] -= row[i * 4 + k] * c.at[k];
+        }
+    }
+}
+
+// The cap under the head, and the one on a body with no stump, with the live words.
+inline void HeadCapPlace(const NeckShape& s, const NeckCap& c, const Settings& w, float row[kRowFloats]) {
+    float n[3], out[3], to[3];
+    Unit(s.up, n);
+    for (int k = 0; k < 3; ++k) out[k] = -n[k], to[k] = s.at[k] + out[k] * w.capOut;
+    const float half[2] = {s.half[0] * w.capSize, s.half[1] * w.capSize};
+    CapPlace(c, to, out, half, w.capTurn * kDegree, row);
+}
+inline void BodyCapPlace(const NeckShape& s, const NeckCap& c, const Settings& w, float row[kRowFloats]) {
+    float n[3], to[3];
+    Unit(s.bodyUp, n);
+    for (int k = 0; k < 3; ++k) to[k] = s.bodyTo[k] + n[k] * w.bodyCapUp;
+    const float half[2] = {s.bodyHalf[0] * w.bodyCapSize, s.bodyHalf[1] * w.bodyCapSize};
+    CapPlace(c, to, n, half, 0.0f, row);
+}
+
+// The rim's place on his body: its three joints' rows with the rim's weights, as the game skins it.
+inline void RimRow(const float* spine, const float* left, const float* right, float out[kRowFloats]) {
+    for (int k = 0; k < kRowFloats; ++k) {
+        out[k] = kRimWeights[0] * spine[k] + kRimWeights[1] * left[k] + kRimWeights[2] * right[k];
+    }
+}
+
+// Which arm's cap goes where: under the head the left arm's, else the right's; on a body with no stump
+// the other one. An arm that is off keeps its own cap. -1: none.
+struct CapPlan {
+    int head = -1, body = -1;
+};
+inline CapPlan PlanCaps(const bool usable[2], bool bodyOpen) {
+    CapPlan p;
+    p.head = usable[0] ? 0 : usable[1] ? 1 : -1;
+    if (bodyOpen && p.head == 0 && usable[1]) p.body = 1;
+    return p;
+}
+
+// The sites (build v1053.9.1110.1020), each found at its place by its bytes, else by its
 // pattern once in .text. `hook` from the pattern's start to the hooked instruction.
 struct Site {
     const char* name;
@@ -1155,8 +1382,19 @@ inline constexpr Site kDrawSite = {"the palette binder (+0xAAD940)", 0xAADA0B,
 //    still drew his head on his body; only the binder's passes took B.)
 inline constexpr Site kPreSkinSite = {"the skinning job's start (+0x778B70)", 0x778CC9,
                                       "49 8B 57 18 49 8B CE E8 ?? ?? ?? ?? 0F 10 84 24 B0 00 00 00", 12};
-inline constexpr const Site* kSites[] = {&kSizeSite, &kFillSiteA, &kFillSiteB, &kDrawSite, &kPreSkinSite};
-inline constexpr int kSiteCount = 5;
+//    Its item's palette holder waits at [rsp+0xA8] for the job's own call (+0x778DA1): the head's
+//    buffer goes there.
+// 5. The binder's palette index: the hooked `mov [rsp+0x34], eax; cmp bl, 2` after +0x7E2460 (or
+//    the stand-in's index): eax what the shader reads as the palette (its block's +0x14).
+inline constexpr Site kPaletteSite = {"the palette's index (+0xAAD940)", 0xAADA34, "89 44 24 34 80 FB 02 0F 82", 0};
+// 6. The binder's last palette's index (only for a moving draw that keeps motion vectors): the hooked
+//    `mov [rsp+0x74], eax; mov rax, [rsi+0x10]` after its +0x7E2460: the block's +0x54.
+inline constexpr Site kLastPaletteSite = {"the last palette's index (+0xAAD940)", 0xAADA63,
+                                          "48 8B 48 08 E8 ?? ?? ?? ?? 89 44 24 74 48 8B 46 10", 9};
+inline constexpr const Site* kSites[] = {&kSizeSite,    &kFillSiteA,   &kFillSiteB,      &kDrawSite,
+                                         &kPreSkinSite, &kPaletteSite, &kLastPaletteSite};
+inline constexpr int kSiteCount = 7;
+inline constexpr int kAtSize = 0, kAtFillA = 1, kAtFillB = 2, kAtDraw = 3;  // their places in kSites
 
 // Milliseconds from `since` to `now`, 0 when `now` is earlier (the camera update reads its clock
 // before a cut is taken in it: 11:20:57.103, the take's own update judged "not made in 500 ms" by
@@ -1197,7 +1435,7 @@ struct Census {
 };
 
 enum class MainCause : uint8_t { Flies, KeptOnRows, OtherModel, HeadElsewhere, NotSeen };
-// `mainMoved`: his head's main-view binder draws that took the copy.
+// `mainMoved`: his head's main-view binder draws that took the head's own palette.
 inline MainCause CauseOf(const Census& c, uint32_t mainMoved) {
     if (mainMoved > 0) return MainCause::Flies;
     if (c.ownHead > 0) return MainCause::KeptOnRows;
@@ -1207,10 +1445,10 @@ inline MainCause CauseOf(const Census& c, uint32_t mainMoved) {
 }
 inline const char* CauseName(MainCause c) {
     switch (c) {
-        case MainCause::Flies: return "the main view draws the flying copy";
+        case MainCause::Flies: return "the main view's draws of his head read the head's own palette";
         case MainCause::KeptOnRows:
-            return "his head's main-view records reach the sites but the binder left them on his rows (a frame "
-                   "not made bigger, or a refusal)";
+            return "his head's main-view records reach the sites but the binder left them on his palette (a frame "
+                   "with no turn of the head's own, or a refusal)";
         case MainCause::OtherModel:
             return "the main view draws him through ANOTHER MODEL of his (a binding owned by him or his model, "
                    "not [person+0x2E8]): the copy must be built for it";
@@ -1267,6 +1505,24 @@ inline uint32_t UploadTarget(Fetch&& fetch, uint32_t fillA, uint32_t fillB) {
     const uint32_t ta = fillA + kFillAUploadAt + 5 + static_cast<uint32_t>(ra);
     const uint32_t tb = fillB + kFillBUploadAt + 12 + static_cast<uint32_t>(rb);
     return ta == tb ? ta : 0;
+}
+
+// The game's two functions for a palette's buffer, read from the calls beside the hooks: the make
+// (+0x7E2A20) as the size function calls it (its hook + 0x9A, the whole argument set checked), the
+// index (+0x7E2460) as the binder calls it (its hook + 9). Zero when not as expected (then nothing is
+// hooked: `clean`).
+inline constexpr char kMakeCall[] = "48 8B 4B 08 48 8B 49 08 E8 ?? ?? ?? ?? 48 8B 4B 08 41 B9 04 00 00 00 C7 44 24 28 "
+                                    "2D 00 00 00 44 8B C7 C7 44 24 20 42 00 02 00 48 8B 49 08 41 8D 51 2C E8";
+inline constexpr char kIndexCall[] = "48 8B 47 08 48 8B 48 08 E8";
+inline constexpr uint32_t kMakeCallAt = 0x9A, kIndexCallAt = 9;
+template <typename Fetch>
+inline uint32_t CallTarget(Fetch&& fetch, uint32_t at, const char* pattern) {
+    const uint32_t size = static_cast<uint32_t>(PatternSize(pattern));
+    const uint8_t* code = at ? fetch(at, size + 4) : nullptr;
+    if (!code || !PatternAt(code, pattern)) return 0;
+    int32_t rel = 0;
+    std::memcpy(&rel, code + size, 4);
+    return at + size + 4 + static_cast<uint32_t>(rel);
 }
 
 // Each site's hooked instruction (an RVA), 0 when not found: at its place, else by `find` (the

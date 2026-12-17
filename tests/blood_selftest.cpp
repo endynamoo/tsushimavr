@@ -173,6 +173,128 @@ void TestLevelsOnlyJin() {
                                       std::strstr(text, "x1.00 on others") != nullptr);
 }
 
+// Bout 369: the player's own blood (SelfBlood.h): the cap, and the seams on the forearms.
+void TestSelf() {
+    const Factors d = Resolve(Parse(""));
+    Check("self: the defaults", d.selfMost == kSelfMost && d.selfAmount == d.body &&
+                                    d.seam == kSeamShare && d.seamReach == kSeamReach &&
+                                    d.seamAt == kSeamFromWrist && Parse("").selfTest < 0.0f);
+    const Config c = Parse("self_most 0.6 self_amount 1.5 seam 0.5 seam_reach 5 seam_at 11 self_test 0.4 blood 3");
+    Check("self: the words", c.selfMost == 0.6f && c.selfAmount == 1.5f && c.seam == 0.5f &&
+                                 c.seamReach == 5.0f && c.seamAt == 11.0f && c.selfTest == 0.4f &&
+                                 c.factor == 3.0f && Resolve(c).body == 3.0f);
+    Check("self: the ranges", Parse("self_most 9").selfMost == 1.0f && Parse("seam -1").seam == 0.0f &&
+                                  Parse("seam_reach 0").seamReach == 1.0f);
+    Check("self: a word without its number", Parse("seam probe").seam == kSeamShare && Parse("seam probe").probe);
+    Check("self: in equality", !(Parse("self_most 0.5") == Parse("")) && !(Parse("seam 0.5") == Parse("")) &&
+                                   !(Parse("self_amount 1") == Parse("")) && !(Parse("self_test 0") == Parse("")) &&
+                                   !(Parse("seam_at 8") == Parse("")) && !(Parse("seam_reach 8") == Parse("")));
+    const Factors off = Resolve(Parse("off"));
+    Check("self: off is the game's", off.selfMost == 1.0f && off.selfAmount == 1.0f && off.seam == 0.0f);
+    // The others' and the blades' factors do not follow the player's words.
+    const Factors o = Resolve(Parse("self_most 0.1 self_amount 0 seam 0"));
+    Check("self: enemies and blades as they were", o.body == d.body && o.limits == d.limits && o.katana == d.katana &&
+                                                       o.katanaHand == d.katanaHand && o.size == d.size);
+    char text[1200];
+    Check("self: described", DescribeOwn(Parse("self_test 0.4"), text, sizeof(text)) > 0 &&
+                                 std::strstr(text, "at most 0.45") && std::strstr(text, "90% off") &&
+                                 std::strstr(text, "set to 0.40 now"));
+    Check("self: described, off and none", DescribeOwn(Parse("off"), text, sizeof(text)) > 0 &&
+                                               std::strstr(text, "the game's") &&
+                                               DescribeOwn(Parse("seam 0 self_most 1"), text, sizeof(text)) > 0 &&
+                                               std::strstr(text, "no cap") && std::strstr(text, "seam 0"));
+
+    // The cap: limit 1 is final, limit 2 still gets (read / 2 + 1 / 2).
+    float l1 = 1.4f, l2 = 0.8f;
+    Check("cap: both limits lowered", CapLimits(0.45f, &l1, &l2, 2.5f) && l1 == 0.45f && Near(l2 * 1.75f, 0.45f));
+    l1 = 0.3f, l2 = 0.1f;
+    Check("cap: lower limits kept", !CapLimits(0.45f, &l1, &l2, 2.5f) && l1 == 0.3f && l2 == 0.1f);
+    l1 = 1.4f, l2 = 0.8f;
+    Check("cap: 1 is no cap", !CapLimits(1.0f, &l1, &l2, 2.5f) && l1 == 1.4f && l2 == 0.8f);
+    l1 = NAN;
+    Check("cap: not a number left alone", !CapLimits(0.45f, &l1, &l2, 1.0f));
+    Check("cap: SET_BLOOD_LEVEL", CapLevel(0.75f, 0.45f) == 0.45f && CapLevel(0.2f, 0.45f) == 0.2f &&
+                                      CapLevel(0.0f, 0.45f) == 0.0f && CapLevel(2.0f, 1.0f) == 1.0f);
+    // The game's level rule, as in +0x9D6DBA.
+    Check("level after: the first request", Near(LevelAfter(NAN, 2.5f, 0.0f, 1.0f), std::sqrt(2.5f) / 3.0f));
+    Check("level after: at its limit", LevelAfter(0.0f, 12.0f, 0.0f, 0.45f) == 0.45f);
+    Check("level after: never lower", LevelAfter(0.6f, 12.0f, 0.0f, 0.45f) == 0.6f);
+    Check("level after: taken off", LevelAfter(0.6f, -1.0f, 0.0f, 1.0f) == 0.6f);
+
+    // The mask with the cap, however often he is hit: at most half of the pattern.
+    float m = 0.0f;
+    for (int i = 0; i < 20; ++i) m = MaskAfter(m, 0.0f, 100.0f, 12.0f, 0.0f, 0.45f);
+    Check("mask: 20 hits stay at the cap", Near(m, 0.45f) && PatternShare(m) < 0.55f);
+    for (int i = 0; i < 20; ++i) m = MaskAfter(m, 0.0f, 100.0f, 12.0f, 0.0f, 1.0f);
+    Check("mask: without it, all of the pattern", m == 1.0f && PatternShare(m) == 1.0f);
+    Check("mask: the drying still takes it off (its floor)", MaskAfter(0.45f, 0.0f, 400.0f, -0.02f, -1.0f / 255.0f, 1.0f) < 0.45f);
+
+    // The seam's spot: on the skin (3.5 cm from the bone) at `along` cm from the seam.
+    for (int side = 0; side < 2; ++side) {
+        const SeamSpot s = PlanSeam(side, kSeamShare, kSeamReach, kSeamFromWrist);
+        const auto at = [&](float along, float mask) {
+            return MaskAfter(mask, std::sqrt(along * along + kSeamSkin * kSeamSkin), s.radius, s.amount, 0.0f, 1.0f);
+        };
+        Check("seam: 90% off at it", Near(at(0.0f, 0.45f), 0.045f));
+        Check("seam: hardly any pattern left there", PatternShare(at(0.0f, 0.45f)) < 0.06f);
+        Check("seam: nothing off from its reach on", Near(at(7.0f, 0.45f), 0.45f) && at(9.0f, 0.45f) == 0.45f);
+        bool smooth = true;
+        for (float x = 0.5f; x <= 7.0f; x += 0.5f) {
+            smooth = smooth && at(x, 0.45f) >= at(x - 0.5f, 0.45f) && at(x, 0.45f) - at(x - 0.5f, 0.45f) < 0.06f;
+        }
+        Check("seam: a smooth rise, no step", smooth);
+        // Blood again after it, and the spot again: the same fade, not a wider gap.
+        float far = 0.45f, mid = 0.45f;
+        for (int i = 0; i < 10; ++i) {
+            far = at(6.0f, MaskAfter(far, 0.0f, 100.0f, 2.5f, 0.0f, 0.45f));
+            mid = at(0.0f, MaskAfter(mid, 0.0f, 100.0f, 2.5f, 0.0f, 0.45f));
+        }
+        Check("seam: ten hits later the same fade", Near(far, at(6.0f, 0.45f)) && Near(mid, 0.045f));
+        // The joint is 12 cm from the wrist; the bone runs to the hand along +X (left), -X (right).
+        Check("seam: its place on the joint", Near(s.alongX, side == 0 ? 2.3f : -2.3f));
+    }
+    Check("seam: share 0 or a bad side: none", PlanSeam(0, 0.0f, 7.0f, 9.7f).amount == 0.0f &&
+                                                   PlanSeam(2, 0.9f, 7.0f, 9.7f).amount == 0.0f &&
+                                                   PlanSeam(0, NAN, 7.0f, 9.7f).amount == 0.0f);
+
+    // The rest pose's joints (cm), stretched, and not a forearm.
+    const float elbow[3] = {-4.1f, 47.3f, 147.0f}, middle[3] = {-3.0f, 59.25f, 147.1f}, wrist[3] = {-1.9f, 71.2f, 147.1f};
+    const float longMiddle[3] = {-2.4f, 62.9f, 147.1f}, longWrist[3] = {-0.8f, 78.5f, 147.1f};
+    const float farWrist[3] = {-1.9f, 99.0f, 147.1f};
+    Check("forearm: at rest", IsForearm(elbow, middle, wrist));
+    Check("forearm: stretched by the reach", IsForearm(elbow, longMiddle, longWrist));
+    Check("forearm: not these", !IsForearm(elbow, wrist, middle) && !IsForearm(elbow, elbow, elbow) &&
+                                    !IsForearm(elbow, middle, farWrist));
+
+    // When: a still arm at once, a swinging one after it slows or 0.8 s; not without room.
+    SeamWait w;
+    float at[3] = {};
+    Check("wait: nothing landed, nothing sent", !w.Step(1000, at, true) && !w.Step(1020, at, true));
+    w.Landed(1030);
+    Check("wait: a still arm, at once", w.Step(1040, at, true) && !w.due());
+    w.Landed(1050);
+    Check("wait: not twice within 150 ms", !w.Step(1060, at, true) && !w.Step(1180, at, true) && w.Step(1200, at, true));
+    SeamWait fast;
+    fast.Landed(1000);
+    bool early = false;
+    uint64_t now = 1000;
+    for (; now < 1790; now += 16) {
+        at[0] += 4.8f;  // 300 cm/s
+        early = early || fast.Step(now, at, true);
+    }
+    Check("wait: a swinging arm waits", !early && fast.speed() > 250.0f);
+    at[0] += 4.8f;
+    Check("wait: at most 0.8 s", fast.Step(1802, at, true));
+    SeamWait full;
+    full.Step(1000, at, true);
+    full.Landed(1010);
+    Check("wait: no room, not sent", !full.Step(1020, at, false) && full.due() && full.Step(1040, at, true));
+
+    Check("level line: a rise, a fall of 0.1, to none", LevelNews(0.0f, 0.45f) && LevelNews(0.45f, 0.34f) &&
+                                                            LevelNews(0.05f, 0.0f) && !LevelNews(0.45f, 0.40f) &&
+                                                            !LevelNews(0.45f, 0.46f) && !LevelNews(0.0f, NAN));
+}
+
 void TestMath() {
     // The game's scale 1 (the option on): amount 0.4, limit 0.5 * (1/2 + 1/2).
     float amount = 0.4f, limit = 0.5f, read = 1.0f;
@@ -426,6 +548,7 @@ int main(int argc, char** argv) {
     TestFaceAndKatana();
     TestParse();
     TestMath();
+    TestSelf();
     TestLocate();
     std::string exe = argc > 1 ? argv[1] : "";
     if (exe.empty()) {

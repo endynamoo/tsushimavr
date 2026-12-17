@@ -25,6 +25,13 @@
 // break: the mod knows no sure guard break of the game's). The game's window is spent at once
 // (blockhit::CounterUsed), so its own X counter never doubles it.
 //
+// 2026-12-17 (the owner, bout 370: "Make the magnetic attacking need a higher threshold, when I
+// parry with sparks, it triggers a magnetic attack and kills the enemies too easily"): the window
+// above is now the perfect's slow motion (PerfectSlow.h), whose counter is the player's own blade.
+// This dash-kill is off after a parry without its word (`parry_counter own`), stays after a dodge,
+// and either way only by a FRESH swing (PerfectSlow.h FreshSwing), not away from him, at an enemy
+// the blade does not reach by itself (kBladeReaches).
+//
 // The cut is the player's: the swing's place on Jin's body (its height above his feet, its side)
 // is put on the enemy's, and its blade and motion go to the dismemberment and decapitation tests
 // (dismember.txt's `across` and `head_across`), as a full-power cut: a level slash at the neck's
@@ -44,6 +51,7 @@ inline constexpr char kName[] = "parry counter";
 // attack the mod met late (live: 537 ms after the guard) and a swing after it.
 inline constexpr uint32_t kWaitMs = 150;
 inline constexpr uint32_t kWindowMs = 1500;
+inline constexpr float kBladeReaches = 170.0f;  // cm from you to him: no dash, the blade lands
 inline constexpr float kCone = 70.0f;  // degrees of the view, for an enemy other than the attacker
 
 // Whether the window reads this event: the mod's perfect parries with a katana, either hand. The
@@ -61,8 +69,8 @@ inline const char* SourceName(Source s) {
     switch (s) {
         case Source::None: return "none";
         case Source::ModParry: return "the mod's perfect parry";
-        case Source::GameParry: return "the game's perfect parry";
-        case Source::GameDodge: return "the game's perfect dodge";
+        case Source::GameParry: return "the perfect parry's slow motion";
+        case Source::GameDodge: return "the perfect dodge's slow motion";
     }
     return "?";
 }
@@ -116,6 +124,18 @@ private:
     uint32_t count_ = 0;
 };
 
+// The rules as they are for the blade in the main hand: the tanto's own counter (`tanto_counter`)
+// is the dash-kill after both, in the perfect's slow motion only.
+inline dodgecounter::Config ForBlade(dodgecounter::Config c, bool tanto) {
+    if (!tanto) return c;
+    c.parryCounter = c.dodgeDash = c.tantoCounter;
+    return c;
+}
+
+// Whether the dash is not made for an enemy `apart` cm away: the blade lands by itself. Never the
+// tanto: short, and a stab in slow motion read as a poke.
+inline bool BladeLands(float apart, bool tanto) { return !tanto && apart <= kBladeReaches; }
+
 // Whom the counter strikes: the attacker when he can be struck within reach, else the nearest
 // in the view within reach, else nobody. `attackerApart`: cm on the flat, below 0 if he cannot
 // be struck or read.
@@ -129,6 +149,7 @@ inline Target Choose(float attackerApart, float reach, bool nearestFound) {
 // Why a swing in the window starts the dash-kill or not.
 enum class Why : uint8_t { Strike, Slow, TantoInHand, Moving, DashOut };
 
+// `tantoInHand`: the tanto with its own counter not asked for (`tanto_counter game`).
 inline Why Gate(float speed, float needed, bool tantoInHand, bool movingOrDead, bool dashOut) {
     if (tantoInHand) return Why::TantoInHand;  // the tanto impale answers its windows
     if (movingOrDead) return Why::Moving;

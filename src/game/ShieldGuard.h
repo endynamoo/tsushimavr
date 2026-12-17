@@ -39,6 +39,21 @@ inline bool Segment(float low, float high, float radius, float from[3], float to
     return true;
 }
 
+// A tall shield's, along its X: the long side, upright as it is held (measured 2026-12-17 from the
+// game's mesh: 126 cm along X, 83 across Z). The segment above, along Z, covered 83 cm across but only
+// 54 from top to bottom. False for a shield that is not `high`er than it is wide.
+inline bool TallSegment(float low, float high, float halfHigh, float halfWide, float from[3], float to[3]) {
+    if (!std::isfinite(low) || !std::isfinite(high) || !(high > low) || !std::isfinite(halfHigh) ||
+        !(halfWide > 0.0f) || !(halfHigh > halfWide)) {
+        return false;
+    }
+    from[0] = -(halfHigh - halfWide);
+    to[0] = halfHigh - halfWide;
+    from[1] = to[1] = 0.0f;
+    from[2] = to[2] = 0.5f * (low + high);
+    return true;
+}
+
 // The grade an attack met by this guard keeps: a shield's grade as it was graded (a block kept
 // under parries only); a forearm's by the parries-only rule.
 inline blade::Guard Grade(blade::Guard graded, bool shield, float swing, float soft, bool onlyParries) {

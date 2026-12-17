@@ -99,14 +99,17 @@ void TestNotices() {
                                std::string(hn::KindName(83)) == "?" && std::string(hn::KindName(-1)) == "?");
     // The default set: items, unlocks and tutorials; the tickers, objectives, prompts and titles stay.
     const hn::Kinds d = hn::Kinds::Defaults();
-    const int stamped[] = {1, 2, 3, 4, 5, 17, 32, 42, 44, 45, 46, 47, 54, 55, 56};
+    const int stamped[] = {1, 2, 3, 4, 5, 11, 17, 32, 42, 44, 45, 46, 47, 54, 55, 56, 78};
     bool all = true;
     for (int k : stamped) all = all && d.Has(k);
     Check("notice: item, unlock and tutorial kinds stamped", all);
-    Check("notice: default count", d.Count() == 15);
+    Check("notice: default count", d.Count() == 17);
     Check("notice: loot tickers kept", !d.Has(26) && !d.Has(27) && !d.Has(30));
     Check("notice: objectives kept", !d.Has(35) && !d.Has(36) && !d.Has(34));
-    Check("notice: prompts and dialog kept", !d.Has(0) && !d.Has(10) && !d.Has(11) && !d.Has(15));
+    Check("notice: prompts and dialog kept", !d.Has(0) && !d.Has(9) && !d.Has(10) && !d.Has(15));
+    Check("notice: a place's name: kept, and known while it is up",
+          !d.Has(75) && !d.Has(76) && !d.Has(77) && hn::RegionKind(76) && hn::RegionKind(77) && !hn::RegionKind(78) &&
+              hn::RegionUp(1000, 1000) && hn::RegionUp(1000, 8000) && !hn::RegionUp(1000, 8500) && !hn::RegionUp(0, 5));
     Check("notice: story titles kept", !d.Has(68) && !d.Has(70) && !d.Has(6) && !d.Has(7));
     Check("notice: groups", hn::GroupOf(1) == hn::Group::Item && hn::GroupOf(2) == hn::Group::Unlock &&
                                 hn::GroupOf(54) == hn::Group::Tutorial && hn::GroupOf(36) == hn::Group::Other);
@@ -118,7 +121,7 @@ void TestNotices() {
                                     hn::KindFromWord("") == -1 && hn::KindFromWord("Tutorials") == -1);
     // items.txt's notice words.
     const ig::Config none = ig::Parse("");
-    Check("notice parse: no file stamps", none.notices == hn::Mode::Stamp && none.kinds.Count() == 15);
+    Check("notice parse: no file stamps", none.notices == hn::Mode::Stamp && none.kinds.Count() == 17);
     Check("notice parse: shipped text", !ig::Parse("grants block\nnotices stamp\n").unknown &&
                                             ig::Parse("grants block\nnotices stamp\n").mode == ig::Mode::Block);
     Check("notice parse: keep", ig::Parse("notices keep").notices == hn::Mode::Keep);

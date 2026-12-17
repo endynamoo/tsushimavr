@@ -577,6 +577,15 @@ inline constexpr uint64_t kHeadJoint = GameHash("c_head");
 inline constexpr uint64_t kNeckJoints[] = {GameHash("c_neck1"), GameHash("c_neck"),
                                            GameHash("c_neck2"), GameHash("c_neck3"),
                                            GameHash("c_neck4")};
+// The joints the flying head's neck is closed by (Decap.h "The head's neck closed").
+inline constexpr uint64_t kNeckRoot = GameHash("c_neck");
+inline constexpr uint64_t kSpineTop = GameHash("c_spine3");
+inline constexpr uint64_t kShoulders[2] = {GameHash("l_shoulder"), GameHash("r_shoulder")};
+// Straw hats worn hanging on the back (all their vertices are the spine's and the neck's base's): no
+// part of the head. They stay on his body when his head flies.
+inline constexpr uint64_t kBackHats[] = {GameHash("ped_male_strawhat_cone_back_grp"),
+                                         GameHash("ped_male_strawhat_curvedtop_back_grp")};
+inline constexpr bool OnHisBack(uint64_t hash) { return hash == kBackHats[0] || hash == kBackHats[1]; }
 inline constexpr int kNeckJointCount = static_cast<int>(sizeof(kNeckJoints) / sizeof(kNeckJoints[0]));
 
 // --- The head's groups (2026-12-10, docs/DISMEMBER.md "The head's groups") ---------------------
@@ -639,6 +648,30 @@ inline HeadPlan PlanHead(const uint64_t* hashes, int count) {
         if (p.stumpCount < kMostStumps) p.stump[p.stumpCount++] = static_cast<uint16_t>(i);
     }
     return p;
+}
+
+// Whether the game's head row is this man's own head (bout 368, 2026-12-17: "when it's an armored
+// enemy with a helmet the head comes off but without the helmet"). The row's piece is a model with two
+// groups only, the leader's head and the leader's helmet, and it shows the ones he wore. A shieldman of
+// the same class in a fur-trimmed helmet of his own: the row's bare head flew, and his helmet, not in
+// the row, was hidden with the rest of his head. The leader himself wears exactly the row's: his head
+// and helmet fly as one, and that stays the game's.
+//
+// The count of head and gear groups he shows (`shown`, hashes) that the row (`row`, the hashes it
+// hides) does not have; `first` the first of them. Above 0 his head is not the row's: the mod's own
+// flying copy carries what he wears. Hair alone does not count: the row's head has its own.
+inline int NotTheRows(const uint64_t* shown, int n, const uint64_t* row, int m, uint64_t* first) {
+    int count = 0;
+    *first = 0;
+    for (int i = 0; i < n; ++i) {
+        const HeadKind kind = HeadKindOf(shown[i]);
+        if (kind != HeadKind::Head && kind != HeadKind::Gear) continue;
+        bool in = false;
+        for (int k = 0; k < m && !in; ++k) in = row[k] == shown[i];
+        if (in) continue;
+        if (count++ == 0) *first = shown[i];
+    }
+    return count;
 }
 
 // A brute (the owner: "except for maybe the brute, because the brute's kind of too tall"): his
@@ -857,7 +890,11 @@ inline Why JudgeVictim(const Config& c, const Victim& v) {
         if (v.bloodOption == 0) return Why::BloodOff;
         if (v.bloodOption < 0) return Why::BloodUnknown;
     }
-    if (v.rows <= 0) return v.animal ? Why::AnimalNoRows : Why::NoRows;
+    // A person whose class has no row at all still has a head of the mod's own (`noSlot`: his head's
+    // groups by name, no row used). Bout 369, 2026-12-17 ("Archers dont dismember"): the bandits (the
+    // 637-joint rig: BanditArcher, BanditSpearman, BanditSkirmisher) have none, and every one of their
+    // neck kills, Mushin's too, was refused here. Their arms stay: an arm is the game's own row.
+    if (v.rows <= 0 && (v.animal || !v.noSlot)) return v.animal ? Why::AnimalNoRows : Why::NoRows;
     if (v.alreadyCut) return Why::AlreadyCut;
     if (v.freeSlots <= 0 && !v.rowArmed && !v.noSlot) return Why::SlotsFull;
     if (v.piecesAlive >= c.most && !v.mushin) return Why::TooMany;

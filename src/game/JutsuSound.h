@@ -23,6 +23,15 @@ void Cast(int hand);
 void Fizzle();
 // The seal's clap: the palms meet as the seal stance forms.
 void Clap();
+// A bamboo stalk cut through at a stand (game/Walkup.h), in the right hand.
+void Bamboo();
+
+// A held shield's own sounds (ShieldSynth.h), for shield_sounds.txt (ShieldSoundGame.cpp): its own
+// voices, whatever the hand signs' switch says. EnableShield starts the engine if it is not.
+void EnableShield(bool on);
+// The game's thread only. The thud, or the `deep` one of a bash, its `take` one of three, from the
+// hand `side` (0 the left, 1 the right). False when the engine is not ready or the game is paused.
+bool Shield(bool deep, uint32_t take, int side, float volume);
 
 // Each XR frame: Kanashibari's realm's weight now (0 .. 1: its drone), and whether the game is
 // paused (a menu, a cutscene, not in play): the drone goes quiet and no new sound starts.

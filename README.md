@@ -1,4 +1,4 @@
-> **⛩ Out now: v0.3.5 Togi (研ぎ, "The Sharpening"), Stairway to Beta Day 3.** ✅ A crash after a save or load fixed (update from v0.3.4 if you can), ✅ the ground whole again, ✅ a health-only HUD with peripheral cues, ✅ ink banners and menus, ✅ magnetic blocking, ✅ three kunai at once and multi-nock, ✅ Kanashibari's frozen realm under a black sun. Plus 🧪 arrows that curve into your target and the shield bash. [Release notes](docs/release-notes/v0.3.5.md) · The beta: **Friday, December 18**.
+> **⛩ Out now: v0.3.6, Stairway to Beta Day 4.** ✅ Perfect parries and dodges end in finishers, ✅ an air dash that assassinates, ✅ blades that stop in bodies, ✅ solid shields, ✅ bamboo that falls where you cut it, ✅ an archer crash fixed. Plus 🧪 a two-handed beheading, 🧪 varied finishers and 🧪 gadgets that run on Ki. [Release notes](docs/release-notes/v0.3.6.md)
 
 <p align="center">
   <img src="assets/tanto-leader.gif" width="49%" alt="One tanto stab to the neck drops a camp leader">
@@ -13,7 +13,7 @@
 
 *Formerly **TsushimaVR**. Only the name changed: the repository stays [endynamoo/tsushimavr](https://github.com/endynamoo/tsushimavr), and the launcher (`TsushimaVR.exe`), the mod's files, your saves and updates are unchanged. Genkō (元寇) is the name of the Mongol invasions of Japan: in this world the island's last samurai died on the bridge, Tsushima has fallen, and what walks it now is an onryō, a vengeful spirit.*
 
-**Rolling pre-beta: v0.3.5 Togi, Stairway to Beta Day 3** · Total working hours: **171** · Update from the launcher (Auto update, or Settings → Help → Check updates).
+**Rolling pre-beta: v0.3.6, Stairway to Beta Day 4** · Total working hours: **179** · Update from the launcher (Auto update, or Settings → Help → Check updates).
 
 *The last number of the version goes up with every change that lands, so it shows how far the mod has come.*
 
@@ -45,40 +45,31 @@ Work lands every day in one update, **"Stairway to Beta, Day N"**. 🧪 marks wh
 - **Day 2 (Tuesday), shipped as v0.3.4:** controls straight from OpenXR with no gamepad driver, the game's own frame
   generation per eye at 90 Hz, natural enemy guards, kunai that arc into the nearest enemy, our own tales with the
   Guiding Wind, and more enemy weapons ([release notes](docs/release-notes/v0.3.4.md)).
-- **Day 3 (Wednesday), shipped as v0.3.5 Togi:** a QA and polish day ([what's in it](#the-latest-release-v035-togi)).
-- **Day 4 (Thursday), planned:**
-  - **The jutsu skill tree:** original arts (ward, heal, fireball, lightning, ghost kunai, ink cloak) with Tama points and a Skills page.
-  - **The inventory redesign:** real items you can store and drop.
-  - **Severed heads and the forearm kunai row:** fixes ready, to be tested.
-  - **Moving soft shadows with frame generation.**
+- **Day 3 (Wednesday), shipped as v0.3.5 Togi:** a QA and polish day ([release notes](docs/release-notes/v0.3.5.md)).
+- **Day 4 (Thursday), shipped as v0.3.6:** a combat day ([what's in it](#the-latest-release-v036)).
+- **Still to come for the beta:** the jutsu skill tree (Tama points and a Skills page: built, being tested), the inventory
+  redesign, and moving soft shadows with frame generation.
 - **Friday, December 18: the beta.**
 
-## The latest release: v0.3.5, Togi
+## The latest release: v0.3.6
 
-[v0.3.5](docs/release-notes/v0.3.5.md) (2026-12-16), **Togi (研ぎ), "The Sharpening"**: a QA and polish day. ✅ is
-verified in the headset; 🧪 is new and not verified yet.
+[v0.3.6](docs/release-notes/v0.3.6.md) (2026-12-17): a combat day. ✅ is verified in the headset; 🧪 is new and not
+verified yet.
 
-- ✅ **A crash after a save or load is fixed.** If you track a quest, update from v0.3.4.
-- ✅ **The ground is whole:** no more missing patches of ground when you turn your head.
-- ✅ **The weather holds** through maps and menus.
-- ✅ **Frame generation:** highlights, markers, gadgets and sparks stay on the world; your shadow and distant soft
-  shadows stay steady.
-- ✅ **A health-only HUD with peripheral cues:** a glow when you're seen, a pulse when you're targeted, and blood from
-  the side you're hit from.
-- ✅ **Ink banners and ink menus,** one word a button.
-- ✅ **Magnetic blocking:** your blade meets the strike, your hand is pushed back, and a held guard blocks.
-- ✅ **Three kunai at once, and multi-nock** (up to four arrows). 🧪 Arrows curve into the enemy you aim at.
-- ✅ **Shuradō: Kanashibari:** every enemy fighting you freezes under a black sun, and one strike kills.
-- ✅ **Your gear:** the bow over your left shoulder, the quiver at your lower back on the right, and kunai on top of your
-  forearm.
-- ✅ **Focused hearing:** cup your right ear.
-- ✅ **The crouch** holds in tall grass, and the **assassination camera** never ends backwards.
-- ✅ **The samurai creator's camera** steps out, and the look you pick shows live.
-- 🧪 **Also new:** the shield bash, finishers that only lock once they really start, walking up to Collect rewards, and
-  the area's name and pick-ups moved into view.
+- ✅ **A crash with archers is fixed.**
+- ✅ **Perfect parries and dodges end in finishers:** the world slows, you're pulled in, and your next strike is the kill,
+  with the katana or the tanto.
+- ✅ **The air dash:** hold the right trigger in the air and leap at an enemy. 🧪 It's quicker now.
+- ✅ **Blades stop in bodies, and shields are solid.** 🧪 The wood stops the hit too, and sounds like a shield.
+- ✅ **Bamboo falls with one clean cut, the grass reacts to you, and brutes press the attack.**
+- 🧪 **The two-handed beheading:** both hands on the katana, hold the right trigger, strike at the neck.
+- 🧪 **Varied finishers,** and control comes back as soon as a kill is over.
+- 🧪 **Gadgets cost Ki instead of ammunition,** and the kunai fan holds five.
 
 ### Earlier updates
 
+- [v0.3.5, Togi (研ぎ, "The Sharpening")](docs/release-notes/v0.3.5.md) (2026-12-16), Stairway to Beta Day 3: a crash
+  after a save fixed, the ground whole, a health-only HUD, magnetic blocking, Kanashibari's realm.
 - [v0.3.4](docs/release-notes/v0.3.4.md) (2026-12-15), Stairway to Beta Day 2: OpenXR controls, frame generation per
   eye, natural enemy guards, our own tales.
 - [v0.3.3, Ryōgan (両眼, "Both Eyes")](docs/release-notes/v0.3.3.md) (2026-12-14), Stairway to Beta Day 1: native stereo
@@ -179,7 +170,7 @@ may change.
 | Grip a rein (either hand, anywhere) | Take the reins: push to go, pull to stop, move to turn, whip to speed up |
 | D-pad left, or a thumb on the thumb rest (Thumb rest: No, resting on the stick) with the hand at your mouth | Call the horse |
 | Either grip cupped at your right ear, held | Focused hearing |
-| Left grip on the scroll on the right forearm (off by default: `forearm` in `map_scroll.txt`) | 🧪 Open the map; let go to close it |
+| Right grip on the small scroll on your right side, above the smoke bomb (off by default: `map_scroll.txt`) | 🧪 Open the map; let go to close it |
 | Ctrl+F7 on the keyboard, or the War page's "Mark" | 🧪 Mark a spawn zone where you stand |
 
 ### Weapons, fists and gadgets
@@ -189,8 +180,8 @@ may change.
 | Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
 | Point at a dead enemy's sword, spear, halberd, pike, glaive or bladed staff and grip | 🧪 Pull it into your hand; a pole is steered with both hands along its haft |
-| Let go of a taken weapon behind your right shoulder | 🧪 The back slot: swords, maces, spears, halberds and glaives sling on your back; a shield goes on your left forearm and guards there. One at a time: slinging another swaps them |
-| Grip behind your right shoulder with a free hand | 🧪 Take the slung weapon (or the forearm's shield) back |
+| Let go of a taken weapon behind your right shoulder | 🧪 The back slot: swords, maces, spears, halberds and glaives sling on your back; a shield lies flat across your back (let it go behind either shoulder), where it does not guard. A weapon and a shield each have their own place; slinging another into a full one drops the old one |
+| Grip behind your right shoulder with a free hand | 🧪 Take the slung weapon (or the shield) back, whatever the other hand holds. With both there, the right hand takes the weapon and the left the shield |
 | Swing into an attack | Parry |
 | Hold the blade in the strike's path | Block: the blades meet, your hand is pushed back, and a little damage comes through |
 | Swing a shield into a strike, or into an enemy | 🧪 The shield bash: counters the strike, or bumps the enemy (a hard swing sends them flying) |
@@ -198,14 +189,13 @@ may change.
 | Empty hands | The grip alone points the index finger and raises the thumb; grip and trigger make a fist, and a fist punches |
 | Punch at an enemy a few metres away | 🧪 The punch dash: you dash in and the punch lands; the next punch soon after chains to another enemy |
 | Hold the trigger with the tanto out, then stab the neck or head | The game's own assassination, from either hand |
-| Right trigger held 0.5 s with a sword in the right hand (the katana or a taken sword, not the tanto) | 🧪 Chi-Homura on and off |
 | Draw the katana fast and across, at an enemy in front | Iai Flash |
 | The left grip on the scabbard, the left thumb on the thumb rest (Thumb rest: No, resting on the left stick) | Start a challenge: the enemies within 40 m come at you |
 | Slash again within 2.0 s after a challenge cut | Chain-slash: dash to the next enemy and cut them down (up to five) |
 | Both fists (grip and trigger), thumbs ON the thumb rests (or on the sticks), chambered at your ribs | 🧪 Raiken on; the same stance held 1 s, or taking a weapon, ends it |
 | Both fists (grip and trigger), thumbs OFF the thumb rests (or off the sticks), still at your ribs, nothing in your hands | 🧪 Ibuki: fills your Ki at once |
 | Left grip over the left shoulder, right grip at the lower back on the right | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot. Each right trigger press adds an arrow, up to four |
-| Right grip at the left forearm | Take a kunai; it's thrown the moment you let go. Each right trigger press adds one, up to three, thrown as a fan |
+| Right grip at the left forearm | Take a kunai; it's thrown the moment you let go. Each right trigger press adds one, up to five (🧪 it was three), thrown as a fan |
 | Right grip on the belt: low on the right hip, just left of it, or further left near the middle | 🧪 The gadget belt: the healing gourd, a smoke bomb, a sticky bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
 
 **The thumb rest:** pick **Yes** or **No** in the launcher (Controls → 🧪 Thumb rest). Quest and other controllers
@@ -215,12 +205,13 @@ with a thumb rest: Yes. **Sense (PSVR2), Index, Vive, WMR and Pico: No**, and re
 
 ### Ki instead of cooldowns
 
-🧪 **Ki (気)** is the mod's own pool for its skills and jutsu. You hold up to **5 Ki** and start a session with 3.
+🧪 **Ki (気)** is the mod's own pool for its skills, jutsu and gadgets. You hold up to **5 Ki** and start a session with 3.
 **Nothing has a cooldown:** Ki is the only limit, and you "cool down" when you die (after a respawn or a load you
 have at least 2 Ki). You earn Ki by fighting well: a perfect parry 0.5, a perfect dodge 0.4, a parry 0.1, a kill
 0.25, a decapitation 0.5, a hand-to-hand kill 0.35. Out of combat it slowly fills back up to 1. **Ibuki** fills it
-at once. The game's own Resolve (healing, reviving) is separate and untouched. Tune it in `ki.txt`
-([mod settings](docs/MOD-SETTINGS.md)).
+at once. **Gadgets cost Ki instead of ammunition,** so they never run out (`gadgets ammo` in `ki.txt` brings the
+ammunition back). The game's own Resolve (reviving) is separate and untouched. Tune it in `ki.txt`
+([how gadgets are paid](docs/TORSO-GADGETS.md#11a-paid-with-ki-2026-12-17), [mod settings](docs/MOD-SETTINGS.md)).
 
 | Skill | How | Ki |
 |---|---|---|
@@ -229,8 +220,12 @@ at once. The game's own Resolve (healing, reviving) is separate and untouched. T
 | 🧪 **Ibuki** (息吹) | The same chamber, thumbs off the thumb rests (or off the sticks), while Ki isn't full | free (fills Ki) |
 | 🧪 **Kage-Kubi** (影首) | The tanto in hand, tap the right stick click | 1 |
 | **Iai Flash** (居合) | Draw the katana fast at an enemy | free |
-| 🧪 **Chi-Homura** (血焔) | Right trigger held 0.5 s with a sword in the right hand, or its sign: a toggle | 1 |
+| 🧪 **Chi-Homura** (血焔) | Its hand sign: a toggle | 1 |
 | 🧪 **Jutsu** | Hand signs (below) | 1 to 3 |
+| 🧪 **An arrow** | Loosed (each arrow of a multi-nock) | 1 |
+| 🧪 **Kunai** | Thrown; the full fan of five is 1 | 0.2 each |
+| 🧪 **A smoke bomb, a sticky bomb** or any other bomb | Thrown | 1 |
+| 🧪 **The healing gourd** | A drink | 1 (no Resolve) |
 
 ### Jutsu (hand signs)
 
@@ -251,8 +246,8 @@ There are three ways to cast them:
 | Jutsu | Two-hand sign (the clap) | One-hand seal and fist seal | What it does | Ki | Empowered (two hands) |
 |---|---|---|---|---|---|
 | **Ghost Host** | Right hand forward | Forward | A toggle: ghostly echoes fight on your side, striking every few seconds and with each of your swings, until you make the sign again or Ki runs out (each echo hit and each hit you take costs a little Ki) | 2 | 1.5× the ghosts |
-| **Kemuri** (煙) | Right hand back | Back | A smoke bomb at your feet, to vanish | One of your smoke bombs, or 1 without one | Three bombs: a wall of smoke |
-| **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals you by a quarter of its damage. Also the right trigger with a sword | 1 | Twice the heal |
+| **Kemuri** (煙) | Right hand back | Back | A smoke bomb at your feet, to vanish | 1 | Three bombs: a wall of smoke |
+| **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals you by a quarter of its damage. | 1 | Twice the heal |
 | **Genjutsu** (幻術) | Both hands forward | Out, then forward | The sky turns black. The next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab them in the back. The fight goes on. The sign again ends it | 2 | You're left with half your health, not a quarter |
 | **Hachiman's Fury** | Both hands back, then both forward | Out, then back | A chain of dash-cuts through up to 3 enemies | 3 | Up to 5 enemies |
 | **Spirit Dog** | Left hand back, right hand forward | Out, then in | A dog fights on your side for 20 s | 2 | 30 s |
@@ -320,8 +315,8 @@ change (where it's off by default, turn it on with its settings file). **🔜** 
 - ✅ Peripheral cues (`peripheral_cues.txt`): a glow at the edge of your view when you're seen, a pulse when you're
   targeted, and blood from the side you're hit from
 - ✅ Menus, maps and loading on a floating screen
-- ✅ Steadier rendering, longer sun shadows, and detailed grass further away; grass and flowers aligned for VR, and
-  grass that bends away from your body and hands
+- ✅ Steadier rendering, longer sun shadows, and detailed grass further away; grass and flowers aligned for VR
+- 🔧 Grass that bends away from your body and hands: not working yet
 - ✅ A debug panel low on the left with the frame rate; both stick clicks (L3+R3) hide and show it
 - ✅ Ink banners, the mod's and the game's alerts alike; no tutorial pop-ups
 - ✅ A quick dark-red edge pulse when a fight starts, with the game's fight-start blur held off
@@ -361,7 +356,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 - 🧪 **One collision layer for every weapon:** any held weapon collides with any other, a weapon lying on the
   ground stops a held one, and shields and maces have real shapes
 - 🧪 **The back slot** (`back_slot.txt`): sling a taken weapon over your right shoulder and reach back for
-  it; a shield goes on your left forearm. Kept with your equipment
+  it; a shield has its own place there. Kept with your equipment
 - 🧪 Every weapon stops at your body, walls, rocks and trees
 - ✅ A small orange marker over every dropped weapon or scabbard, pulsing within force-pull reach
 - 🧪 Wipe the blood off with a pinch of the left trigger, guard to tip
@@ -380,7 +375,8 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   blocks with a little damage through; a swing into the attack parries
 - 🧪 A set number of hits to kill: 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for Oni
   brutes (a head hit counts double)
-- 🧪 Perfect parries twice as easy and perfect dodges 15% easier; dash-kills after either (`dodge_counter.txt`)
+- 🧪 Perfect parries and perfect dodges slow the world, you at full speed: your first clean cut in it is the counter
+  (`dodge_counter.txt`)
 - 🧪 Enemies rush in to save their friend during your finishers, and a hit can break your kill
 - 🧪 Spears: a swing into the shaft parries, a small flick into it is a perfect parry
 - 🧪 **Dismemberment** (`dismember.txt`): a hard killing cut across the neck takes the head off (brutes, bosses and
@@ -411,7 +407,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   - ✅ **Enemy voices slow down with the world** (`voice_slow.txt`)
 - ✅ **Iai Flash:** draw the katana at an enemy within about 4 m for your own cut, or up to 20 m away for a dash and
   cut (`iai.txt`); free
-- ✅ **Chi-Homura**, the blood blaze: hold the right trigger half a second with a sword in the right hand. Every hit
+- ✅ **Chi-Homura**, the blood blaze: cast its hand sign with a sword drawn. Every hit
   heals you by a quarter of its damage, and the blade burns 🧪 black and red
 - 🧪 **Raiken (雷拳)**, the thunder fist ([how it works](docs/RAIKEN.md)): *"Mushin quiets the blade. Raiken lets the
   storm into the hands."* Mushin's slowed world and storm for your fists; every punch at an enemy out of reach dashes
@@ -459,11 +455,11 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 
 - ✅ The VR bow: an arrow from the quiver in an archer's pinch, drawn with two fingers and loosed when you let go
 - ✅ **Multi-nock:** up to four arrows held and loosed together. 🧪 Arrows curve into the enemy you aim at
-- ✅ Gadgets on your body: up to five kunai on the left forearm, thrown the moment you let go, three at once if you like.
+- ✅ Gadgets on your body: up to five kunai on the left forearm, thrown the moment you let go, three at once if you like (🧪 now up to five).
   They arc into the nearest enemy and stay in the body
 - 🧪 **The gadget belt:** the healing gourd, the smoke bomb and the sticky bomb side by side on the armour's
   surface at your real belt line; drawn at the game's depth and lit by its sun
-- 🧪 The map scroll (`map_scroll.txt`, off by default): grab the scroll on your right forearm and the map opens
+- 🧪 The map scroll (`map_scroll.txt`, off by default): grab the small scroll on your right side and the map opens
 - 🧪 Enemies drop loot, with rarities shown by colour; pick it up and let go at its place on your body to equip it
 - ✅ The mod's VR menu in brushed ink, one word a button, with a pointer from your index finger
 - 🧪 Our own tales on the War table: a war phase, raid and fortress quests, with the Guiding Wind to the one you track

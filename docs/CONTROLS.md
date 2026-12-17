@@ -51,14 +51,14 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Heavy attack | Big two-hand swing | Y | Both, Grip | `no_heavy_swing.txt` | On | New |
 | Two hands | Left grip on the hilt too | None | Both, Grip | `anchors.txt` | On | Tested |
 | Finisher | Killing swing | X | Right, Grip | `finishers.txt` | On | Tested |
+| Two-hand finisher | Both hands on the katana (or a sword taken from an enemy), hold the right trigger, strike: on the head or neck the beheading, anywhere else one of the game's finishers, never the same twice in a row; not on bosses and duelists, nor through a raised guard, and on a brute or an elite only when the strike kills by itself. Without the trigger, a plain cut ([KATANA-FINISHERS.md](KATANA-FINISHERS.md)) | None | Both, Trigger | `finishers.txt` (`two_hand`) | On | New |
 | Drop sword | Let go | None | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Throw sword | Swing and let go | None | Right, Grip | `no_sword_draw.txt` | On | Tested |
 | Force pull | Grip, sword within 2 m | None | Right, Grip | `realistic_grab.txt` | On | Tested |
 | Plant sword | Drop it point first | None | Right, Grip | `no_blade_stick.txt` | On | Tested |
 | Wipe blade | Left trigger on blade, slide | D-pad right + right stick | Left, Trigger | `blade_wipe.txt` | On | New |
-| Draw tanto | Crouch, grip at waist, pull ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` | On | New |
+| Draw tanto | Crouch, grip at waist, pull: the nearest thing under the palm is taken, crouched or not ([TANTO.md](TANTO.md), [GRAB-SYSTEM.md](GRAB-SYSTEM.md)) | None | Right, Grip | `tanto.txt` | On | New |
 | Kage-Kubi | Unseen, tanto, tap stick in: the right stick click, kept from the game; only at an enemy unaware of you, or in Kage-Kubi's own smoke ([KAGE-KUBI.md](KAGE-KUBI.md)) | None | Right, Stick click | `kage_kubi.txt` (a development switch, off without the file; the file turns it on) | On | New |
-| Chi-Homura | Sword in hand, hold trigger: the right trigger held 0.5 s, still, with a sword-class weapon in the right hand (the katana drawn, or a taken enemy sword; not the tanto, not bare hands); no scabbard grip. On cooldown: two short ticks in the right hand and "Chi-Homura: cooling down, N s" on the banner. The old scabbard + hilt pose is `gesture pose`, the R3 tap `gesture click` ([CHI-HOMURA.md](CHI-HOMURA.md)) | None | Right, Trigger | `chi_homura.txt` (a development switch, on without the file; "off" in it turns it off) | On | New |
 
 ## Defence
 
@@ -95,6 +95,9 @@ The source of truth for the launcher's Controls page (`src/launcher/ControlsTabl
 | Stick back up | Left stick straight back | None | Left, Stick | `no_horse_back.txt` | On | Tested |
 | Saddle draw | Grip the hilt, pull | X | Right, Grip | `horse_sword.txt` | On | Tested |
 | Air draw | Draw while jumping off | X, LB | Right, Grip | `dismount_draw.txt` | On | Tested |
+| Saddle tanto | Grip at waist, pull: as on foot; its tip at the sheath's mouth puts it back, letting go anywhere else sends it back by itself ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` (`saddle`) | On | New |
+| Air assassination | Tanto out, leap onto an enemy (A to leap; a jump or a roof does too): land on them or stab in the air ([TANTO.md](TANTO.md)) | None | Right, Grip | `tanto.txt` (`air`) | On | New |
+| Air dash | The tanto or the katana in the hand (the same assassination with either), the right trigger held as you leap off the horse or while in the air: a dash in slow motion to the enemy you look at (or the nearest ahead); your stab or cut is the kill, and with none it strikes by itself ([TANTO.md](TANTO.md)) | None | Right, Trigger | `tanto.txt` (`air dash`) | On | New |
 
 ## Bow
 
@@ -114,13 +117,13 @@ The nock (`bow_nock.txt`, BowNock.h): bring the arrow hand to the bowstring. Wit
 | Control | How | Replaces | Hand, part | Setting | Default | Status |
 |---|---|---|---|---|---|---|
 | Kunai | Grip left forearm, throw | RB | Right, Grip | `torso_gadgets.txt` | On | Tested |
-| Map scroll | Grip the scroll on the right forearm with the left hand: the game's map opens (the mod presses START, then LB to the Map tab); let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | START, LB | Left, Grip | `map_scroll.txt` | Option | New |
+| Map scroll | Grip the small scroll on your right side, above the smoke bomb, with the right hand (`map_scroll.txt` `forearm`: on the right forearm, with the left hand): the game's map opens (the mod presses START, then LB to the Map tab); let go to close it (`map_scroll.txt` `quiver` instead: right hand at the quiver, ONLY the right thumb on its thumb rest (or, on controllers without one, resting on the stick) for 0.3 s; any trigger, grip or button cancels) | START, LB | Left, Grip | `map_scroll.txt` | Option | New |
 | Sticky bomb | Grip belt front, throw: on the belt at the gourd's height, two places left of the gourd, just right of the middle (moved from the right chest, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Smoke bomb | Grip belt by gourd, throw: on the belt just left of the gourd (moved from over the right shoulder, 2026-12-14) | RB | Right, Grip | `torso_gadgets.txt` | On | New |
 | Take gourd | Grip low on right hip | None | Right, Grip | `torso_gadgets.txt` | On | Changing |
 | Heal | Gourd at mouth, trigger | D-pad down | Right, Trigger | `torso_gadgets.txt` | On | Tested |
-| Sling weapon | Let go behind right shoulder: a taken enemy weapon goes onto your back (a spear across it, a sword hilt up, a mace or an axe head up); a shield goes onto your left forearm and guards there. One at a time: slinging another swaps them, and the one that was there comes into your open hand (grip it to hold it). Kept with the save's equipment record ([game/BackSlot.h](../src/game/BackSlot.h)) | None | Either, Grip | `back_slot.txt` | On | New |
-| Take from back | Grip behind right shoulder with a free hand: the slung weapon (or the forearm's shield) comes into that hand | None | Either, Grip | `back_slot.txt` | On | New |
+| Sling weapon | Let go behind right shoulder: a taken enemy weapon goes onto your back (a spear across it, a sword hilt up, a mace or an axe head up); a shield goes flat across your back, its face out (it does not guard there; let go behind the left shoulder stows it too). The weapon and the shield have two places, each on its own, the weapon over the shield. Slinging another into a full one puts the new one there and drops the old one. Kept with the save's equipment record ([game/BackSlot.h](../src/game/BackSlot.h)) | None | Either, Grip | `back_slot.txt` | On | New |
+| Take from back | Grip behind right shoulder with a free hand, whatever the other hand holds: the slung weapon (or the shield) comes into that hand. With both there, the right hand takes the weapon and the left hand the shield | None | Either, Grip | `back_slot.txt` | On | New |
 | Put back | Let go slowly | None | Right, Grip | `torso_gadgets.txt` | On | Tested |
 
 ## Jutsu
@@ -164,6 +167,7 @@ Not done: the clips themselves (none recorded yet; CONTROL-CLIPS.md lists them),
 
 ## Changed in the code since this list was first written
 
+- **Gadgets cost Ki** (2026-12-17, TORSO-GADGETS.md 11a): an arrow, a bomb or a drink 1, a kunai 0.2 (the full fan of five is 1), no ammunition; the gestures are the same.
 - **Guard** (7c7a592, COMBAT-DESIGN.md 2.8): the left grip is never the game's LB while the mod knows the sword. The guard is only the blade held across the attack (Block, Parry, Perfect parry, Deflect arrows press LB for it). The row "Guard: empty left grip, sword out" is gone.
 - **Reins** (bouts 134 to 139, Reins.h, ReinSteer.h, ReinMount.h): either hand alone holds the reins and steers; whichever hand holds them steers. The steer is the held hands' move to a side, measured in the room about the way the head faced at the take (a stick's feel, 2 to 13 cm). Mount: a grip at the lit bar of his horse's reins (MountGlow, 35 cm, retried while held). Letting go no longer dismounts (`letgo` is off since bout 134): the reins drop, the horse stops, and Y gets off as in the game. Pulling back slows and stops, and kept pulled back (0.5 s, or 8 cm further) backs up. The gallop is a flick of the reins (both hands, 12 cm in 0.15 s) or both pushed forward; a second spur never stops it. The launcher's label for `no_rein_mount.txt` now says "Grab the reins to get on the horse; Y gets off".
 - **Intro fight** (7628ee8, `intro_horde.txt`, INTRO-HORDE.md): merged, on by default, shipped text "10 14 1 72 3 2 8 20 100 1" (`<enemies> <cap> <ratio> <min fps> <min allies> <wave> <gap> <most> <ally harm> <keep>`; it was "16 24 2 60 3 4 6 60 3 1" when this was written). It adds Mongols to the story's rosters while samurai allies fight near Jin (at least 10 near him, at most 14, 20 added per fight, only at 72 fps or more), adds no allies, and the Mongols' hits on the allies do 100 times the damage (a touch kills) until one is left. No control: nothing on the page.

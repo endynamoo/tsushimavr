@@ -412,7 +412,55 @@ Log lines (`tsushimavr.log`, prefix `hit react:`):
   or `does NOT stick ... until the game restarts` (`on` only)
 - `hit react: <who> over after 0.45 s: 40 jobs, 38 writes, most 12.9 deg (the head 4.8 cm), 0 refused writes; the head block's farthest joint 24 cm from his skull`
 
-## Stage 2 as built (2026-12-11, feat/hit-react-2, untested in the headset)
+## The give (2026-12-17, feat/bone-give): every blow, every rig
+
+The owner, headset, bout 370: "The same hand displacement we apply to our hands needs to be their hit
+reaction as well to the appropiate bone." Built, **untested in the headset**. [log] = from that bout's
+log, [test] = `bone_give_selftest`, [guess] = not confirmed.
+
+**What was wrong.** Stage 2 (below; its code is gone) never moved anybody. All 83 of its lines in bout 370
+are a refusal, on five different rigs, not only the brutes' [log]. It looked for the last joint of Jin's chest
+block by name (his 590), and the enemies' rigs have no joint of that name: `region 4-0` is where its search
+stopped. The spine, both collar bones and the arms it had found. And `hit_react.txt` was not in the shipped
+defaults, so a player had `probe`, which writes nothing.
+
+**What it uses now.** The 17 bones the ragdoll finds by name. They were found on every rig in every log kept
+(637, 650 to 654 and 656 joints), and its writes on them stick [log: `the write STICKS`]. Each joint goes
+with the bone that owns it: by the blocks of Jin's names, and on the 637-joint rig, where those do not fit,
+by the order of the joints and the nearest bone. A sword's or a shield's joint goes with the hand nearest it.
+
+**What each blow does** (`src/game/BoneGive.h`): the head snaps and the neck after it; the chest turns away,
+twisting for a hit off its middle, and the head lags; the belly goes back and the chest folds over it; a
+shoulder twists the chest and throws the arm; a struck forearm, hand, weapon or shield pushes that hand along
+the blow, elbow and shoulder bending to it; a struck leg drops the hips up to 6 cm and bends both knees. The
+feet are written exactly as the game has them, and the bones keep their length [test].
+
+**How far**: `push` cm x the speed's strength (0 under 150 cm/s, 1 at 500, at most 1.5) x the power (0.5 to
+1.5) / his weight (a brute or a heavy shield bearer 1.7, an elite 1.5, a boss 2.5, a shield bearer 1.2). A
+fast cut of bout 370 (1287 cm/s, x0.60) pushes a normal enemy 8 cm and a brute 5.
+
+**From**: every landed blade hit, punch, parry kick and shield bash, and every swing his guard stopped.
+**Not**: a killing blow, a finisher or any pair (it stops if one starts), the ragdoll, a horse, an animal, an
+ally, the samurai.
+
+| Word in `hit_react.txt` | Default | What it does |
+|---|---|---|
+| `push` | 10 | cm at strength 1 and power x1; 0: no give |
+| `push_max` | 16 | cm: the most one blow pushes |
+| `back` | 0.35 | s to come back (arms 0.30, head 0.33, body 0.39, legs 0.40) |
+| `brute` | 1.7 | a brute's weight |
+| `guard` | 0.9 | of the push, for a blow his guard stopped |
+
+**The log** (`hit react body:`): `the 656-joint rig: 17 bones by name ...` once a rig; `... pushed N cm ...
+TAKEN slot 1` for each blow, or `NOT taken: <why>`; `the write STICKS` once; `his shield hangs on joint N ...
+goes with the arm` once; `over after 0.40 s: struck on the arm (his left forearm): turned (deg) ...; hand
+pushed N cm, hips down N; most N cm, his shield N; jobs, writes, us a job`.
+
+**Not known until the headset**: how it looks under his own reactions [guess: additive, so both show]; whether
+his shield is drawn from the pushed joint (the line above says); whether his jobs, 27 a second in that bout
+[log], show the peak of a push every time.
+
+## Stage 2 as built (2026-12-11; replaced on 2026-12-17 by the give, above)
 
 Files: `src/game/HitReactBody.h` (pure), `src/game/HitReactBodyGame.cpp/.h`, more checks in
 `tests/hit_react_selftest.cpp` (125 in all). Entries: `RealHit ToDismember` (every landed blade hit on a
@@ -461,3 +509,11 @@ cuts, shoulder cuts, thrusts and body punches, soft and hard; the lines must sho
 every rig. Then `on`: the chest gives along the edge and comes back in about two thirds of a second, a
 shoulder cut drags that shoulder with the blade, a hard swing more than a soft one; no pop, no stretch
 at the hips or neck; look for `the write STICKS`.
+
+## A blade that rests in him (2026-12-17, BLADE-IN-BODY.md)
+
+While the player's drawn blade is held in or on an enemy (`blade_body.txt`), the bone it is at is pushed by the
+same writer, at the blade, for as long as it presses (`HitReactBodyGame.h Press`, `BoneGive.h HeldStep`): up in
+about 0.1 s, back in about 0.3 s once the blade has left. It is one more push beside a blow's three, at most
+`blade_body.txt give` cm (5) over his weight. The blow's own spring stays (`push 10`, `push_max 16`, `back 0.35`, the
+shipped numbers; the test file's `push 28 push_max 45 back 0.7` were only to see whether it showed).

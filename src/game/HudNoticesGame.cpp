@@ -59,6 +59,7 @@ std::atomic<uint64_t> g_lastTick{0};
 std::atomic<bool> g_lastStamped{false};
 std::atomic<unsigned> g_stamped{0};
 std::atomic<uint64_t> g_lastStampTick{0};
+std::atomic<uint64_t> g_regionTick{0};  // a place's name last shown
 std::atomic<int> g_perKind[kKinds] = {};
 std::atomic<int> g_lines{0};
 std::mutex g_logLock;
@@ -142,6 +143,7 @@ void OnInsert(SafetyHookContext& ctx) {
         g_stamped.fetch_add(1, std::memory_order_relaxed);
         g_lastStampTick.store(now, std::memory_order_relaxed);
     }
+    if (v != Verdict::Stamp && RegionKind(kind)) g_regionTick.store(now, std::memory_order_relaxed);
     g_lastKind.store(kind, std::memory_order_relaxed);
     g_lastStamped.store(v == Verdict::Stamp, std::memory_order_relaxed);
     g_lastTick.store(now, std::memory_order_relaxed);
@@ -224,7 +226,7 @@ void Apply(Mode mode, const Kinds& kinds) {
         list += std::to_string(k) + " " + KindName(k);
     }
     Log("hud notice: notices %s (items.txt): %s; %d kind(s): %s%s", ModeName(mode),
-        mode == Mode::Stamp   ? "the game's item, unlock and tutorial notices never reach the HUD"
+        mode == Mode::Stamp   ? "the game's item, unlock and tutorial notices, STANDOFF and the button hints never reach the HUD"
         : mode == Mode::Probe ? "logged only"
                               : "the game's own notices",
         kinds.Count(), list.empty() ? "none" : list.c_str(),
@@ -242,6 +244,8 @@ Last LastSeen() {
 }
 
 unsigned StampedSoFar() { return g_stamped.load(std::memory_order_relaxed); }
+
+bool RegionNameUp() { return RegionUp(g_regionTick.load(std::memory_order_relaxed), GetTickCount64()); }
 
 uint64_t LastStampTick() { return g_lastStampTick.load(std::memory_order_relaxed); }
 

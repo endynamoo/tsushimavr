@@ -23,10 +23,13 @@
 //   max <deg>             the most a single reaction turns the skull (18)
 //   knee <cm/s>           the fist speed where strength reaches 1 (500)
 //   hz <f>                the spring's frequency (3.0)
-//   body <deg>            stage 2 (HitReactBody.h): the chest's turn at strength 1 when a blade or a
-//                         fist meets his body (4; 0: no body reactions)
-//   shoulder <deg>        stage 2: a slice's pull on the shoulder nearest the cut (6; 0: none)
-//   body_hz <f>           stage 2: the chest's spring (2.0)
+// The give (BoneGive.h, 2026-12-17: the struck bone is pushed along the blow, on every rig; a head
+// it takes is not stage 1's):
+//   push <cm>             how far the struck point goes at strength 1 and power x1 (10; 0: no give)
+//   push_max <cm>         the most one blow pushes it (16)
+//   back <s>              how long it takes to come back (0.35)
+//   brute <x>             how many times a normal enemy's weight a brute has (1.7: he gives less)
+//   guard <share>         of the push for a blow his guard stopped, in the arm that holds it (0.9)
 
 #include <algorithm>
 #include <cmath>
@@ -84,15 +87,12 @@ struct Settings {
     float hz = 3.0f;
     float zeta = 0.55f;
     float falloff = 0.35f;    // each link up the chain gets this share of the one below
-    // Stage 2, the body (HitReactBody.h): small by default.
-    float torso = 4.0f;          // deg at the struck spine joint at strength 1
-    float torsoMost = 7.0f;      // deg: one reaction's cap at a spine joint
-    float shoulder = 6.0f;       // deg at the shoulder nearest a slice or punch at strength 1
-    float shoulderMost = 10.0f;  // deg: one reaction's cap at a shoulder
-    float bodyHz = 2.0f;
-    float bodyZeta = 0.65f;
-    float shoulderHz = 3.5f;
-    float shoulderZeta = 0.6f;
+    // The give (BoneGive.h). The push is the player's own hand's at a stop (Recoil.h: 10.8 cm in bout 370).
+    float push = 10.0f;      // cm at the struck point at strength 1, power x1
+    float pushMost = 16.0f;  // cm: one blow's cap
+    float back = 0.35f;      // s until it is back
+    float brute = 1.7f;      // a brute's weight, of a normal enemy's
+    float guard = 0.9f;      // of the push, for a blow his guard stopped
     bool operator==(const Settings&) const = default;
 };
 
@@ -116,9 +116,11 @@ inline Settings Parse(bool exists, const std::string& text) {
         else if (word == "max" && number(0.0f, 30.0f)) s.most = v;
         else if (word == "knee" && number(200.0f, 3000.0f)) s.knee = v;
         else if (word == "hz" && number(1.0f, 8.0f)) s.hz = v;
-        else if (word == "body" && number(0.0f, 15.0f)) s.torso = v;
-        else if (word == "shoulder" && number(0.0f, 20.0f)) s.shoulder = v;
-        else if (word == "body_hz" && number(1.0f, 8.0f)) s.bodyHz = v;
+        else if (word == "push" && number(0.0f, 60.0f)) s.push = v;
+        else if (word == "push_max" && number(0.0f, 60.0f)) s.pushMost = v;
+        else if (word == "back" && number(0.15f, 1.5f)) s.back = v;
+        else if (word == "brute" && number(0.5f, 5.0f)) s.brute = v;
+        else if (word == "guard" && number(0.0f, 2.0f)) s.guard = v;
     }
     return s;
 }
@@ -127,10 +129,10 @@ inline int Describe(const Settings& s, char* out, size_t size) {
     if (s.mode == Mode::Off) return std::snprintf(out, size, "off");
     return std::snprintf(out, size,
                          "%s: a punched head turns %.0f deg at strength 1 (at most %.0f), nothing under %.0f "
-                         "cm/s, strength 1 at %.0f cm/s, %.1f Hz; a struck body yields %.0f deg at the spine "
-                         "(at most %.0f, %.1f Hz), a slice pulls the nearest shoulder %.0f deg (at most %.0f)%s",
-                         ModeName(s.mode), s.head, s.most, s.floor, s.knee, s.hz, s.torso, s.torsoMost, s.bodyHz,
-                         s.shoulder, s.shoulderMost,
+                         "cm/s, strength 1 at %.0f cm/s, %.1f Hz; the struck bone is pushed %.0f cm at strength 1 "
+                         "(at most %.0f), back in %.2f s, a brute x%.1f as heavy, through a guard x%.2f%s",
+                         ModeName(s.mode), s.head, s.most, s.floor, s.knee, s.hz, s.push, s.pushMost, s.back,
+                         s.brute, s.guard,
                          s.mode == Mode::Probe ? "; nothing written (logs only)" : "; WRITES the pose");
 }
 
@@ -145,12 +147,12 @@ inline float Strength(float speed, float floor, float knee) {
 }
 
 // How stiff a kind of enemy is (HIT-REACTIONS.md 2): higher turns less. `rank` 0 normal,
-// 1 elite, 2 boss (EliteBoss.h Rank).
-inline float SizeFor(const char* archetype, int rank) {
+// 1 elite, 2 boss (EliteBoss.h Rank). `brute`: a brute's, the heavy shield bearer's too.
+inline float SizeFor(const char* archetype, int rank, float brute = 2.2f) {
     if (rank >= 2) return 2.5f;
     if (rank == 1) return 1.5f;
     const std::string name = archetype ? archetype : "";
-    if (name.find("Brute") != std::string::npos) return 2.2f;
+    if (name.find("Brute") != std::string::npos || name.find("HeavyShield") != std::string::npos) return brute;
     if (name.find("Shieldman") != std::string::npos || name.find("Samurai") != std::string::npos ||
         name.find("DualSword") != std::string::npos) {
         return 1.2f;

@@ -225,12 +225,14 @@ int main() {
                   SpecOf(XMove::MushinX).keys[1] == 0x74BF08798839B184ull);
         Check("heavy: 522BABA1B8C7943C, D, E", SpecOf(XMove::Heavy).keys[2] == 0x522BABA1B8C7943Eull);
         uint64_t k[4] = {};
-        Check("finisher: nothing to ask before a key is learned", KeysToAsk(XMove::Finisher, 0, k) == 0);
-        Check("an unlearned finisher is the X at once", !AsksFirst(true, 0));
+        Check("finisher: the known key before one is learned",
+              KeysToAsk(XMove::Finisher, 0, k) == 1 && k[0] == 0x74BF0C27C640EF4Eull);
+        Check("no key is the X at once", !AsksFirst(true, 0));
         Check("off: the button at once", !AsksFirst(false, 2));
         Check("on with a key: asked first", AsksFirst(true, 1));
-        Check("finisher: the learned key",
-              KeysToAsk(XMove::Finisher, 0x816916C8CE2857B1ull, k) == 1 && k[0] == 0x816916C8CE2857B1ull);
+        Check("finisher: the learned key first, then the known one",
+              KeysToAsk(XMove::Finisher, 0x816916C8CE2857B1ull, k) == 2 && k[0] == 0x816916C8CE2857B1ull &&
+                  k[1] == 0x74BF0C27C640EF4Eull);
         Check("counter: its key only (a learned key is not taken for it)",
               KeysToAsk(XMove::Counter, 0x1234ull, k) == 1 && k[0] == 0xC35806AF769BB7FFull);
         Check("heavy: three keys in order", KeysToAsk(XMove::Heavy, 0, k) == 3 &&

@@ -2,7 +2,8 @@
 
 > **Status (2026-12-15):** researched on `research/walkup-interactions`; the first items are built
 > on `feat/walkup-build` (section 9), untested in the headset. Bamboo by one real cut (section 10) is
-> built on `feat/bamboo-real-cut`, untested.
+> built on `feat/bamboo-real-cut`, untested. **2026-12-17:** the bamboo strike is cut in normal play,
+> without the game's minigame (section 12, `fix/bamboo-playable`), untested in the headset.
 
 The owner, 2026-12-15: "Research bamboo stalks and all other interactions: how we implement the same
 walk-up behaviour we have for the horse."
@@ -436,6 +437,64 @@ The owner in the headset, 2026-12-16 ~14:40: "I'm in front of a reward interacti
 - Each one taken by walking up: `walkup: AUTO-COLLECT #n (walked up, try 1): Collect (...), text
   988D64CD572740B8, interact X, N cm from Jin, N cm/s (N along his facing): Y`.
 
+## 12. Bamboo in normal play (2026-12-17, `fix/bamboo-playable`; untested in the headset)
+
+The owner in the headset, bout 368: "I started a bamboo strike and it's unplayable so I'm bugged."
+
+### 12.1 What happened [log, recording]
+
+- 08:23:27.945: the first swing met all three stalks at 3333 cm/s, before any minigame: `prophit:
+  swing 249 ... type 34 CBreakable ... Bamboo ... point 8 at 3333 cm/s` (props `...3000`, `...3C00`,
+  `...3600`). Their places are within a metre of the map's BambooGame location (-93654, -355546,
+  19468), which is also the place of the prompt's parent. The stalks stayed whole: that hit does not
+  break them.
+- 08:23:30.564: the prompt (`559A67D85125C073`, "Cut bamboo") went approach, ready, begin.
+- 08:23:31.487: `camlock: active camera ret=+0xA38D31 kind=scripted`, then `floating ui: play ->
+  cutscene or dialogue (the game's own camera)`. The minigame **is** an outside camera with Jin in a
+  scripted pose, so the mod did what it does for every scripted camera: the picture on the floating
+  screen, no pose of the arms, `sword: 637 hand=-1`, the sword's state not known.
+- That is why not one swing was judged ("0 not accepted"): section 10's cut detector runs only while
+  the katana is known in the hand (`armed = session && BladeInHand`), and `sword.known` is false
+  under a scripted camera. Sheathing could not leave it for the same reason, and A, X, Y, B, LB and
+  RT were kept off the pad: the only way out was the menu button (08:23:44).
+
+### 12.2 The choice
+
+First person inside the minigame would need the view, the arms and the blade taken back from a
+scripted scene that owns the samurai's pose and place, and the game's button round still running
+behind it. Normal play has all of it already: the player's view and hands, the blade's real contact
+with each stalk, and the stand's task, which section 10 completes anyway. So the minigame is never
+started.
+
+### 12.3 As built
+
+- **The start.** The stand's id is in the table. Its prompt is taken out of the interaction machine;
+  within 3 m of it the right trigger and Y are kept off the game's pad. The trigger, standing at it
+  (2 m, 60 deg, 0.3 s), or simply the first clean cut begins the count.
+- **The judging** (`JudgeBlade`, `SwingCuts`; fed by RealHit.cpp `MeetProp`): the blade meets a
+  Bamboo CBreakable within 2 m of a BambooGame location whose task is Available or Active. Clean: a
+  whole stroke, not a thrust, `bamboo_blade` (4 m/s) or more where it meets the stalk, and neither
+  its way nor the blade within 20 deg of upright. One verdict a swing, however many stalks; a cut
+  back the other way without resting is a new one. **Not judged: which way the edge faces** (the
+  swing path has no edge direction; no logs yet to set a limit from).
+- **Feedback.** Clean: sparks at the stalk, a knock in the right hand, a synthesized cut
+  (JutsuSynth.h `Bamboo`; with `jutsu_sounds`), "Bamboo strike: 1 of 3". A miss: a long dull buzz,
+  the fizzle, and why ("Too slow: cut faster").
+- **The end.** `bamboo_cuts` (3) clean cuts ask the stand's task Complete (section 10.3: the gate,
+  the save backed up first). 5 s later one line tells the Resolve stat and what the stand reads. If
+  it could not be asked, the stand may be cut again at once.
+- **Leaving.** Sheathing, B, walking 6 m off or 60 s without a cut drops the count. Nothing is taken
+  from the player meanwhile, so there is nothing to be stuck in.
+- **The minigame running all the same** (`GameLeaver`): its exit is answered after 0.2 s and every
+  0.8 s while the script still reads its strikes, with the pad's RT as well from the third try.
+- `bamboo repeat`: a stand just cut is offered again only after walking 30 m off and back.
+- `bamboo game` (dev) is section 10 as it was; B leaves it too now.
+
+### 12.4 Not known yet
+
+- Whether the task turning Complete cuts the stalks (section 10.2, a guess) and raises Resolve. No
+  log has a completed run. **Gap: the stalks do not come apart cut by cut.**
+
 ## Sources
 
 - Our logs: `tsushimavr.log` to `tsushimavr.10.log`, game folder, 2026-12-14/15 and 2026-12-16
@@ -451,3 +510,52 @@ The owner in the headset, 2026-12-16 ~14:40: "I'm in front of a reward interacti
   https://gamingbolt.com/?p=449963 and https://gamingbolt.com/ghost-of-tsushima-iki-island-guide-all-collectibles-and-their-locations
 - Kotaku, hot springs: https://kotaku.com/i-love-ghost-of-tsushimas-hot-springs-1844587225
 - Fextralife wiki, secrets: https://ghostoftsushima.wiki.fextralife.com/Secrets
+
+### 12b. One clean cut (2026-12-17)
+
+The owner: "it was just one cut that required a certain speed to cut through with 5 stalks being the fastest ... It sounds
+confusing how it's designed right now. Should just be one clean cut." So the three cuts of section 12 are gone:
+
+- The stand's stalks are counted once with rays across it (`CountStalks`), one to five; not seen: three.
+- One clean cut completes it, when the blade meets a stalk at `bamboo_one` (8 m/s) plus `bamboo_step` (4) for each stalk more:
+  three stalks 16 m/s, five 24. From 158 real cuts of bouts 357 to 369: median 20.5 m/s, a quarter over 26.
+- Too slow: "Faster: that cuts 2 of 5". Both words are read live, to tune with the owner.
+
+## 13. The stalks come apart (2026-12-17, `feat/bamboo-cut-anim`; untested in the headset)
+
+The owner, after the one clean cut worked (bout 370): "Great but we need to animate a cut bamboo we can build a quick
+prototype based off of our dismemberment feature to achieve the same effect."
+
+### 13.1 The game has the cut already [static: the exe, and the player's own packages, read only]
+
+- The stalks are seven `CBreakable` models, one a peg (data names `89D47E16...`): 96 to 100 cm long, 10 cm thick, hollow.
+  Each has two break sequences: `817D2D5B21CFDB29`, the **clean cut** (hides the whole mesh and its collision, shows a
+  stump, drops ONE piece, the top, 10 ms after a small effect), and `E0B87926DC1AFEFC`, which shatters it into three or
+  four splinters round the cut (a failed strike's look; not used).
+- The origin of each stalk IS its cut, on its axis, 23 to 71 cm above its foot. The cut faces, fitted to the stump meshes,
+  are the planes `z = -slope * y`, 23.6 to 48.2 deg: side by side the seven make one slanting cut.
+- **Why a hit never broke them:** a breakable's damage handler (vtable +0x1D8, `+0x58A1E0`) breaks only the sequences that
+  the hit itself lists (its flags +0x90 bits 17, 18, 19 and the lists at +0x100, +0x120, +0x140). The mod's hit has none.
+- The call that does it is `+0x769430 (breakable, sequence, state, HitInfo*)`, with an empty HitInfo as the game's own
+  callback gives it. `+0x76D630` makes the piece: a `CBreakableFragment` (type 35) with the game's physics.
+
+### 13.2 As built (`BambooCut.h`, `BambooCutGame.cpp`)
+
+- At THE CUT each whole stalk of the stand is asked for its clean cut. First `Plan` puts the cut on the blade's plane
+  (the blade and its way where it met): the stalk is moved along its axis to the blade's height and turned about it (it is
+  round) so that the face rises the right way; then the stump is stretched back to its foot and sheared to the plane's slant,
+  the top squeezed to what is left. A cut is kept 12 cm from both ends and at most 50 deg.
+- The stretch, turn and place are the object's own (+0x100, +0x110, +0x120, SetWorldMatrix `+0x93F2E0`). The shear cannot
+  be: it is written to the rows the palette reads (+0x150), the joints and the render proxy, and again if the game rebuilds them.
+- The top gets the swing's push, a lift and a tipping spin (its own setters, as the cut limbs do). The stump's collision is
+  off for 0.7 s so the top cannot catch on it.
+- The tops are taken out of the world after `bamboo_gone` seconds. A stand offered again (`bamboo repeat`, or one not
+  counted) has its stalks whole: the sequence's ranges the other way round, its state back to 0, its own place.
+- Live in walkup.txt: `bamboo_follow` (1), `bamboo_tilt` (1), `bamboo_push` (0.08), `bamboo_push_most` (220),
+  `bamboo_lift` (60), `bamboo_spin` (3), `bamboo_gone` (20), `bamboo nofall`.
+
+### 13.3 The stalk count
+
+"0 stalk(s) counted" in bout 370: `CountStalks` gave its rays `ignore` 0, and `groundray::CastAt` refuses a ray that leaves
+nobody out (the samurai). So no ray was ever cast. Now `FindStalks` casts for breakables only (`CastProp`), with the samurai
+left out, goes on behind each one met, and counts the stalks themselves, each once.
