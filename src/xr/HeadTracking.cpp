@@ -139,6 +139,8 @@
 #include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/KanashibariGame.h"
+#include "game/OnibiGame.h"
+#include "game/TsukumoGame.h"
 #include "game/JutsuLoadoutGame.h"
 #include "game/KiGame.h"
 #include "game/PrayerPose.h"
@@ -5917,6 +5919,30 @@ void ReadKanashibari() {
     kanashibari::SetSettings(exists, text);
 }
 
+// The onryō's arts' own files (JutsuArts.h), each read again when it changes: one row an art.
+void ReadArts() {
+    struct File {
+        const wchar_t* name;
+        void (*set)(bool exists, const std::string& text);
+        std::string seen;
+    };
+    static File files[] = {{L"onibi.txt", onibi::SetSettings, ""}, {L"tsukumo.txt", tsukumo::SetSettings, ""}};
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    if (last != 0 && now - last < 1000) {
+        return;
+    }
+    last = now;
+    for (File& f : files) {
+        bool exists = false;
+        const std::string text = ReadSmallFile(g_exeDir + f.name, &exists);
+        std::string key = (exists ? "1" : "0") + text;
+        if (key == f.seen) continue;
+        f.seen = std::move(key);
+        f.set(exists, text);
+    }
+}
+
 // ki.txt (game/Ki.h): Ki, the mod's abilities' keys, read again when it changes.
 void ReadKi() {
     static uint64_t last = 0;
@@ -6104,6 +6130,7 @@ handsigns::Output UpdateHandSigns(const float grip[2], const float trigger[2]) {
     ReadHandSigns();
     ReadJutsu();
     ReadKanashibari();
+    ReadArts();
     ReadKi();
     ki::Tick(jutsu::Base(), GetTickCount64());  // Ki's gains, regen, floor and readout (KiGame.h)
     static LARGE_INTEGER last{};
@@ -7031,6 +7058,8 @@ void PollActions(XrTime time) {
         gate.stripTrigger[side] =
             gate.stripTrigger[side] || (atReins[side] && ownGrip[side]) || ReinHeld(side);
     }
+    // Onibi's fire in a hand (OnibiGame.h): its grip closes round the fire and takes nothing else.
+    for (int side = 0; side < 2; ++side) gate.suppress[side] = gate.suppress[side] || onibi::InHand(side);
     if (gate.suppress[0]) pad.leftShoulder = false;
     if (gate.suppress[1]) pad.rightShoulder = false;
     if (gate.stripTrigger[0]) pad.leftTrigger = 0.0f;

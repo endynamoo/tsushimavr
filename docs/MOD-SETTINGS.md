@@ -89,6 +89,8 @@ removes all of these files.
 | `shield_sounds.txt` | on | Shield sounds: a strike your shield stops, and your shield bash, sound like a shield, not like the katana | empty file |
 | `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin | empty file |
 | `kanashibari.txt` | on | ⛩ Shuradō: Kanashibari: a secret jutsu (preview). The onryō can take its enemies to the realm they sent it to. Find the sign | empty file |
+| `onibi.txt` | on | Onibi: the jutsu's ball of ghost fire burns over your open palm until you throw it. Your own throw decides its way; it bends into an enemy near that line | empty file |
+| `tsukumo.txt` | on | Tsukumo: the jutsu's spirit kunai circle you and strike one by one, at the enemy you look at, or the nearest one who fights you | empty file |
 | `jutsu_loadout.txt` | on | Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts | `on` |
 | `enemy_guards.txt` | on | Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s) | `ai` |
 | `guard_stagger.txt` | on | Stagger: solid hits on an enemy's guard or shield make them react and wear the guard down until it breaks; then they are open, and can be finished | empty file |
@@ -264,7 +266,7 @@ removes all of these files.
 | `grab_system.txt` | empty file |
 | `prayer_pose.txt` | `apart 0 tilt 0` |
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |
-| `hand_signs.txt` | `probe; step 90; tolerance 29; hold 0.15; timeout 2.7; purity 47; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 out in` |
+| `hand_signs.txt` | `probe; step 90; tolerance 29; hold 0.15; timeout 2.7; purity 47; menutap 1; settle 0.1; spell ghost_host R+90; spell guide L-90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 out in; spell onibi L+90 R+90; spell ikazuchi L+90 L+90; spell tsukumo R-90 R+90; spell hitodama R-90 L-90; spell gofu R-90 L+90; spell urami L-90R-90 L+90R+90; spell sumigakure L-90R+90 R-90; spell kagefumi L-90R+90 R+90; spell reigan L-90R+90 L+90; spell nukegara L-90R+90 L-90; spell shijima L-90R+90 L-90R+90` |
 | `ghost_host.txt` | `visible` |
 | `ki.txt` | empty file |
 | `dismember.txt` | `power 0.8; head_push 0.6; head_push_most 1000; head_lift 450; fly_most 350; head_across 15; head_power 0.4` |

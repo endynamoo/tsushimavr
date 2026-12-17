@@ -981,6 +981,10 @@ inline const std::vector<Setting>& Settings() {
         // Shuradō: Kanashibari (2026-12-14, the owner's design; Kanashibari.h): the secret jutsu, a
         // beta preview. Its sign is never shown. On by default; not headset-tested yet.
         {Tab::Combat, L"kanashibari.txt", Kind::On, L"\x26E9 Shurad\x014D: Kanashibari: a secret jutsu (preview). The onry\x014D can take its enemies to the realm they sent it to. Find the sign", 0, {}, {}, {}, Rule::None, false, true},
+        // Onibi and Tsukumo (2026-12-17, docs/JUTSU-TREE.md; Onibi.h, Tsukumo.h). On by default; not
+        // headset-tested yet.
+        {Tab::Combat, L"onibi.txt", Kind::On, L"Onibi: the jutsu's ball of ghost fire burns over your open palm until you throw it. Your own throw decides its way; it bends into an enemy near that line", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"tsukumo.txt", Kind::On, L"Tsukumo: the jutsu's spirit kunai circle you and strike one by one, at the enemy you look at, or the nearest one who fights you", 0, {}, {}, {}, Rule::None, false, true},
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},

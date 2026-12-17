@@ -4,15 +4,20 @@
 // "ghost kunai that auto attack"). Replaces the Spirit Dog (its cost, 2 Ki).
 //
 // "The kunai have served long enough to wake. They circle the onryō and strike on their own."
-// `kunai` spectral kunai circle you at chest height, `radius` cm out, for `life` s or `strikes`
-// strikes. Every `every` s, if an enemy who is in the fight (aware of you) is within `range`, one
-// kunai flies at the nearest (a different one each while there are several), on the game's own
-// kunai (ThrowingDaggerSpirit, else the plain ThrowingDagger, whichever is loaded: its own hit and
-// stagger), steered along KunaiArc.h's arc into his chest, and reforms in the ring. They never
-// strike an enemy who has not seen you (so they never spoil a sneak). They are never the
-// onryō's own kunai: none is spent, none is left to pick up (the kunai field never sees them).
+// `kunai` spectral kunai circle you at chest height, `radius` cm out, for `life` s of the world's
+// time or `strikes` strikes. Every `every` s, if an enemy who is in the fight (aware of you) is
+// within `range` with no wall between, one kunai flies: at the one you look at (within `gaze`
+// degrees of your view), else at the nearest, a different one each while there are several. It is
+// steered along KunaiArc.h's arc into the chest and reforms in the ring. It flies on the game's own
+// kunai where one is loaded (ThrowingDaggerSpirit, else ThrowingDagger: its own hit and stagger),
+// else as the mod's own (ArtFlightGame.h: `damage` strikes by the mod's spell hit). They never
+// strike an enemy who has not seen you (so they never spoil a sneak). They are never the onryō's
+// own kunai: none is spent, none is left to pick up (the kunai field never sees them).
 //
-//   two hands   x5/3: 5 kunai, 45 s, 15 strikes
+// The ring keeps clear of you (Clear below): a kunai that comes near one of your hands, or into
+// the middle of your view, thins out and comes back past it.
+//
+//   two hands   x5/3: 5 kunai, 50 s, 15 strikes
 //   II          5 kunai always (7 with two hands, the most drawn), a strike every 0.8 s
 //   III Kakure-tsukumo: also unaware enemies, silently, at the head: NOT BUILT (logged; `unaware`
 //               in tsukumo.txt lets them strike unaware enemies for a test)
@@ -21,18 +26,21 @@
 // blue with a spirit flame at its handle (FlameMath.h's "spirit" ramp), drawn after frame
 // generation in each eye (FgOverlayHold.h holds both); the flying one is drawn on the game's kunai.
 // The sounds are synthesized (JutsuSynth.h): a whispering hum while the ring lasts, a ping at each
-// launch, a glassy hit.
+// launch, a glassy hit. Its Ki is ki.txt's `cost tsukumo`.
 //
-// tsukumo.txt (the game folder; empty or missing words: the defaults):
+// tsukumo.txt (the game folder, read live; empty or missing words: the defaults):
 //   off                 the art does nothing (a cast is refused with a line)
-//   cost <Ki>           0 to 10 (2)
 //   kunai <n>           1 to 7 (3)
 //   life <s>            5 to 300 (30)
 //   strikes <n>         1 to 60 (9)
 //   every <s>           0.3 to 5 (1.2)
 //   range <m>           2 to 20 (7)
+//   gaze <deg>          0 to 90 (15): how near your view's middle an enemy is the one you look at
 //   radius <cm>         30 to 150 (60); height <cm> 0 to 100 (45): below the eyes
+//   clear <x>           0 to 3 (1): how wide the ring keeps clear of your hands and view; 0 not at all
 //   speed <m/s>         10 to 80 (30): a strike's flight
+//   damage <strikes>    0.05 to 5 (0.5): the mod's own hit, in strikes of the enemy's hits to kill
+//   carrier auto|own    own: never the game's kunai, always the mod's own (a test)
 //   rank <1..3>         (1) the upgrade until the tree sets it
 //   unaware             strike enemies who have not seen you too (III's, for a test)
 //
@@ -44,7 +52,7 @@
 #include <string>
 #include <vector>
 
-#include "game/JutsuArts.h"
+#include "game/ArtHelp.h"
 #include "game/Onibi.h"  // Words, Number
 #include "render/FlameMath.h"
 
@@ -56,7 +64,6 @@ inline constexpr int kMostKunai = 7;  // the most drawn (II with two hands)
 
 struct Config {
     bool on = true;
-    float cost = 2.0f;
     int kunai = 3;
     float lifeS = 30.0f;
     int strikes = 9;
@@ -65,6 +72,10 @@ struct Config {
     float radiusCm = 60.0f;
     float heightCm = 45.0f;  // below the eyes: the chest
     float speed = 3000.0f;   // cm/s
+    float gazeDeg = 15.0f;
+    float clear = 1.0f;      // Clear's size
+    float damage = 0.5f;   // the mod's own hit, in strikes
+    bool own = false;        // carrier own
     int rank = 1;
     bool unaware = false;
     int badLines = 0;
@@ -93,8 +104,7 @@ inline Config Parse(const std::string& text) {
             } else if (i + 1 < w.size()) {
                 const std::string& k = w[i];
                 const std::string& n = w[i + 1];
-                if (k == "cost") ok = onibi::Number(n, 0.0f, 10.0f, &c.cost);
-                else if (k == "kunai" && (ok = onibi::Number(n, 1.0f, static_cast<float>(kMostKunai), &v))) c.kunai = static_cast<int>(v);
+                if (k == "kunai" && (ok = onibi::Number(n, 1.0f, static_cast<float>(kMostKunai), &v))) c.kunai = static_cast<int>(v);
                 else if (k == "life") ok = onibi::Number(n, 5.0f, 300.0f, &c.lifeS);
                 else if (k == "strikes" && (ok = onibi::Number(n, 1.0f, 60.0f, &v))) c.strikes = static_cast<int>(v);
                 else if (k == "every") ok = onibi::Number(n, 0.3f, 5.0f, &c.everyS);
@@ -102,7 +112,11 @@ inline Config Parse(const std::string& text) {
                 else if (k == "radius") ok = onibi::Number(n, 30.0f, 150.0f, &c.radiusCm);
                 else if (k == "height") ok = onibi::Number(n, 0.0f, 100.0f, &c.heightCm);
                 else if (k == "speed" && (ok = onibi::Number(n, 10.0f, 80.0f, &v))) c.speed = v * 100.0f;
-                else if (k == "rank" && (ok = onibi::Number(n, 1.0f, 3.0f, &v))) c.rank = jutsuarts::ClampRank(static_cast<int>(v));
+                else if (k == "gaze") ok = onibi::Number(n, 0.0f, 90.0f, &c.gazeDeg);
+                else if (k == "clear") ok = onibi::Number(n, 0.0f, 3.0f, &c.clear);
+                else if (k == "damage") ok = onibi::Number(n, 0.05f, 5.0f, &c.damage);
+                else if (k == "carrier" && (ok = n == "auto" || n == "own")) c.own = n == "own";
+                else if (k == "rank" && (ok = onibi::Number(n, 1.0f, 3.0f, &v))) c.rank = arthelp::ClampRank(static_cast<int>(v));
                 i += 2;
             } else {
                 i += 1;
@@ -125,7 +139,7 @@ struct Numbers {
     bool unawareAsked = false;  // III asked it (logged: not built)
 };
 
-inline constexpr float kEmpoweredPower = 5.0f / 3.0f;  // Jutsu.h PowerOf's for the Spirit Dog's place
+inline constexpr float kEmpoweredPower = 5.0f / 3.0f;  // Jutsu.h's row
 inline constexpr int kRankTwoKunai = 5;
 inline constexpr float kRankTwoEveryS = 0.8f;
 
@@ -136,7 +150,7 @@ inline int Scaled(int base, float power, int most) {
 
 inline Numbers NumbersFor(const Config& c, bool empowered) {
     Numbers n;
-    const int rank = jutsuarts::ClampRank(c.rank);
+    const int rank = arthelp::ClampRank(c.rank);
     const float power = empowered ? kEmpoweredPower : 1.0f;
     const int base = rank >= 2 && c.kunai < kRankTwoKunai ? kRankTwoKunai : c.kunai;
     n.kunai = Scaled(base, power, kMostKunai);
@@ -316,6 +330,31 @@ inline void OrbitPlace(int i, int n, float t, const float center[3], float radiu
     tangent[2] = 0.0f;
 }
 
+// How much of a kunai at `at` shows, 0 .. 1, so the ring never blocks you: it thins out within
+// kHandFarCm of a hand (`hands`, `known`; gone at kHandNearCm) and, within arm's reach of the eyes,
+// within kViewFarDeg of the middle of the view (gone at kViewNearDeg). `size` widens both (0: none).
+inline constexpr float kHandNearCm = 16.0f, kHandFarCm = 32.0f;
+inline constexpr float kViewNearDeg = 22.0f, kViewFarDeg = 34.0f;
+inline constexpr float kViewReachCm = 200.0f;
+inline float Clear(const float at[3], const float eye[3], const float view[3], const float (*hands)[3],
+                   const bool known[2], float size) {
+    if (!(size > 0.0f)) return 1.0f;
+    float shown = 1.0f;
+    for (int side = 0; side < 2; ++side) {
+        if (!known[side]) continue;
+        const float d[3] = {at[0] - hands[side][0], at[1] - hands[side][1], at[2] - hands[side][2]};
+        shown = std::fmin(shown, arthelp::Smooth(onibi::Len3(d), kHandNearCm * size, kHandFarCm * size));
+    }
+    const float e[3] = {at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+    const float away = onibi::Len3(e), v = onibi::Len3(view);
+    if (away > 1.0e-3f && away < kViewReachCm && v > 1.0e-3f) {
+        float c = (e[0] * view[0] + e[1] * view[1] + e[2] * view[2]) / (away * v);
+        c = c < -1.0f ? -1.0f : c > 1.0f ? 1.0f : c;
+        shown = std::fmin(shown, arthelp::Smooth(std::acos(c) * 180.0f / kPi, kViewNearDeg * size, kViewFarDeg * size));
+    }
+    return std::isfinite(shown) ? shown : 1.0f;
+}
+
 // A kunai's frame (GadgetMeshData.h: the blade along +Z from the handle at 0): its +Z along `dir`
 // (tipped down by `downDeg`), its +X as near the world's up as that allows. False for no line.
 inline bool KunaiFrame(const float dir[3], float downDeg, float x[3], float y[3], float z[3]) {
@@ -358,19 +397,26 @@ struct Foe {
     float chest[3] = {};
     bool aware = true;   // in the fight with you
     bool down = false;
+    bool blocked = false;  // a wall was between (until the enemies are read again)
 };
 
 struct Pick {
     int index = -1;
     float cm = 0.0f;
     int inReach = 0;     // enemies it may strike within range
+    bool looked = false;  // the one you look at
+    float offDeg = 0.0f;  // and how far off the view's middle
+    int blocked = 0;     // in range, but a wall between
     bool shared = false; // every one in reach was already a flying kunai's: the nearest anyway
 };
 
-// The nearest foe within `rangeCm` of `from` that it may strike (aware, or any with `unaware`; never
-// down), preferring one no flying kunai is after (`taken`, `takenCount`).
+// Who the next kunai goes at: of the foes within `rangeCm` of `from` it may strike (aware, or any
+// with `unaware`; never down, never behind a wall), the one nearest the middle of the view within
+// `gazeDeg` of it (`eye`, `view`), else the nearest, preferring one no flying kunai is after
+// (`taken`, `takenCount`).
 inline Pick PickTarget(const Foe* foes, int count, const float from[3], float rangeCm, bool unaware,
-                       const uintptr_t* taken, int takenCount) {
+                       const uintptr_t* taken, int takenCount, const float eye[3], const float view[3],
+                       float gazeDeg) {
     Pick p;
     int free = -1, any = -1;
     float freeCm = 0.0f, anyCm = 0.0f;
@@ -380,7 +426,24 @@ inline Pick PickTarget(const Foe* foes, int count, const float from[3], float ra
         const float d[3] = {f.chest[0] - from[0], f.chest[1] - from[1], f.chest[2] - from[2]};
         const float cm = onibi::Len3(d);
         if (!std::isfinite(cm) || cm > rangeCm) continue;
+        if (f.blocked) {
+            ++p.blocked;
+            continue;
+        }
         ++p.inReach;
+        const float e[3] = {f.chest[0] - eye[0], f.chest[1] - eye[1], f.chest[2] - eye[2]};
+        const float len = onibi::Len3(e) * onibi::Len3(view);
+        if (len > 1.0e-3f) {
+            float c = (e[0] * view[0] + e[1] * view[1] + e[2] * view[2]) / len;
+            c = c < -1.0f ? -1.0f : c > 1.0f ? 1.0f : c;
+            const float off = std::acos(c) * 180.0f / kPi;
+            if (off <= gazeDeg && (!p.looked || off < p.offDeg)) {
+                p.looked = true;
+                p.offDeg = off;
+                p.index = i;
+                p.cm = cm;
+            }
+        }
         bool isTaken = false;
         for (int k = 0; k < takenCount; ++k) isTaken = isTaken || taken[k] == f.who;
         if (!isTaken && (free < 0 || cm < freeCm)) {
@@ -392,6 +455,7 @@ inline Pick PickTarget(const Foe* foes, int count, const float from[3], float ra
             anyCm = cm;
         }
     }
+    if (p.looked) return p;
     if (free >= 0) {
         p.index = free;
         p.cm = freeCm;

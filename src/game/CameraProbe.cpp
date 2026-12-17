@@ -170,6 +170,8 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/OnibiGame.h"
+#include "game/TsukumoGame.h"
 #include "game/GrassTouchGame.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniGroupsGame.h"
@@ -25732,6 +25734,25 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
                 ++rendered.meshes.count;
             }
         }
+        // Tsukumo's spirit kunai (TsukumoGame.h), last: one set of places for both images of a pair.
+        {
+            static std::mutex spiritMutex;
+            static uint64_t spiritPair = 0;
+            static int spiritCount = 0;
+            static gadgetmesh::Placed spirits[tsukumo::kMostKunai];
+            std::lock_guard lock(spiritMutex);
+            if (rendered.pair == 0 || rendered.pair != spiritPair) {
+                spiritPair = rendered.pair;
+                spiritCount = tsukumo::Placed(spirits, tsukumo::kMostKunai);
+            }
+            for (int i = 0; i < spiritCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
+                if (gadgetmesh::Project(spirits[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                        &rendered.meshes.item[rendered.meshes.count], gameLight, lightCamera,
+                                        sunUsed)) {
+                    ++rendered.meshes.count;
+                }
+            }
+        }
     }
     {
         // The dropped weapons and scabbards, and their markers (WeaponFinder.h).
@@ -25822,6 +25843,15 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         flamePair.Update(rendered.pair, flameScene, flame::ShaderTime(flameNow));
         flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
                        tangents[1], &rendered.flame);
+        // The onryō's arts (OnibiGame.h, TsukumoGame.h), each its own ramp, the same way.
+        static flame::ForPair firePair, spiritPair;
+        flame::Scene art;
+        onibi::FireScene(flameNow, &art);
+        firePair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
+        flame::Project(firePair.scene(), firePair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuFire);
+        tsukumo::SpiritScene(flameNow, &art);
+        spiritPair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
+        flame::Project(spiritPair.scene(), spiritPair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuSpirit);
     }
     // Kanashibari's Shura realm (render/RealmMath.h, KanashibariGame.h RealmScene): one scene (the
     // bound's joints, the crows, leaves and smoke) for both images of a pair, each projected with

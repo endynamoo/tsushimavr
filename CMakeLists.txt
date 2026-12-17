@@ -157,6 +157,9 @@ add_library(tsushimavr SHARED
     src/game/TrainingYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
+    src/game/ArtFlightGame.cpp
+    src/game/OnibiGame.cpp
+    src/game/TsukumoGame.cpp
     src/game/JutsuLoadoutGame.cpp
     src/game/GenjutsuGame.cpp
     src/game/KanashibariGame.cpp
@@ -4066,6 +4069,15 @@ tsv_selftest(genjutsu_selftest)
 # capsules, the crows, leaves and smoke, the projection and the made frame's hold.
 #   build\bin\kanashibari_selftest.exe
 tsv_selftest(kanashibari_selftest)
+
+# Onibi, the fire thrown by hand (src/game/Onibi.h), and the thrown arts' shared helpers
+# (src/game/ArtHelp.h): onibi.txt, the throw from the hand's motion, the palm, the carrier, the look.
+#   build\bin\onibi_selftest.exe
+tsv_selftest(onibi_selftest)
+# Tsukumo, the ghost kunai (src/game/Tsukumo.h): tsukumo.txt, the ring and its strikes, who they go
+# at, how the ring keeps clear of the hands and the view, the carrier.
+#   build\bin\tsukumo_selftest.exe
+tsv_selftest(tsukumo_selftest)
 
 # The jutsu's synthesized sounds (src/game/JutsuSynth.h): lengths, peaks, silent ends, the ticks'
 # rising pitch, the drone's seamless loop, the pan and the WAV. `--write-wavs <dir>` writes each
