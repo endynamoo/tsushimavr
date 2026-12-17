@@ -73,6 +73,7 @@
 //   move_follow on|off       the follow
 //   move_follow_turn <deg>   the turn that is followed (20 to 180; default 45)
 //   move_follow_fade on|off  the quick fade at each snap (default on)
+//   move_follow_mid on|off   snaps in the middle of a move too (default off: only its start and end)
 //   move_follow_head on|off  the eye takes his head's motion from his neck base (default on)
 //   move_follow_back <deg>   the gaze this far from his heading is aligned in the move and at its
 //                            end (45 to 180; default 90)
@@ -114,10 +115,15 @@ struct Settings {
     float viewBackCm = 65.0f;
     float viewUpCm = 8.0f;
     float viewTiltDeg = 12.0f;
+    // `move_follow_mid on`: snaps in the middle of a move too. Not with the view backed up over him
+    // (bout 374, the owner: "Animation needs to blink only twice, four blinks is too many"): it goes
+    // out, stays where it looks while he turns, and comes back: two blinks.
+    bool mid = false;
+    bool Still() const { return !mid && viewBackCm > 0.0f; }
     bool operator==(const Settings& o) const {
         return on == o.on && turnDeg == o.turnDeg && fade == o.fade && head == o.head &&
                backDeg == o.backDeg && viewBackCm == o.viewBackCm && viewUpCm == o.viewUpCm &&
-               viewTiltDeg == o.viewTiltDeg;
+               viewTiltDeg == o.viewTiltDeg && mid == o.mid;
     }
     bool operator!=(const Settings& o) const { return !(*this == o); }
 };
@@ -125,7 +131,7 @@ struct Settings {
 // Whether a head_view.txt word is one of these (with its value): ParseHeadView skips them.
 inline bool IsWord(const std::string& w) {
     return w == "move_follow" || w == "move_follow_turn" || w == "move_follow_fade" ||
-           w == "move_follow_head" || w == "move_follow_back" || w == "move_back_cm" ||
+           w == "move_follow_mid" || w == "move_follow_head" || w == "move_follow_back" || w == "move_back_cm" ||
            w == "move_up_cm" || w == "move_tilt_deg";
 }
 
@@ -169,6 +175,8 @@ inline Settings Parse(const std::string& text, int* bad = nullptr) {
             onOff(++i, &s.on);
         } else if (w == "move_follow_fade") {
             onOff(++i, &s.fade);
+        } else if (w == "move_follow_mid") {
+            onOff(++i, &s.mid);
         } else if (w == "move_follow_head") {
             onOff(++i, &s.head);
         } else if (w == "move_follow_turn") {
@@ -369,7 +377,7 @@ public:
             stats_.mostTurnDeg = std::fmax(stats_.mostTurnDeg, std::fabs(turned) * kDeg);
             stats_.mostLeftDeg = std::fmax(stats_.mostLeftDeg, std::fabs(left) * kDeg);
             const bool settled = rate * kDeg <= kSettledDegPerS;
-            const bool gap = lastSnapMs_ == 0 || now - lastSnapMs_ >= kGapMs;
+            const bool gap = !s.Still() && (lastSnapMs_ == 0 || now - lastSnapMs_ >= kGapMs);
             // The gaze, as this image's snap leaves it, against his heading.
             const float away = std::isfinite(gaze) ? Wrap(jinHeading - (gaze + step.snap)) : 0.0f;
             if (gap && std::fabs(away) >= back - 1.0e-5f) {
@@ -389,7 +397,8 @@ public:
                 Note(now, left, 'T');
             }
         }
-        if (tailFrom_ != 0 && now - tailFrom_ >= kTailMs) End(now, &step, gaze, s);
+        // Still: the hand-back's alignment in the same blink as the view's way back.
+        if (tailFrom_ != 0 && now - tailFrom_ >= (s.Still() ? 0 : kTailMs)) End(now, &step, gaze, s);
         return step;
     }
 

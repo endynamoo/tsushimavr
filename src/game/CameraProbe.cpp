@@ -26519,8 +26519,13 @@ void OnSetPose(SafetyHookContext& ctx) {
                     moveViewEase.weight() < 0.5f && bodyHero && moveViewOn ? "IN" : "OUT",
                     vs.viewBackCm, vs.viewUpCm, vs.viewTiltDeg, vs.fade ? "" : " (no fade)");
             }
+            // Still (MoveFollow.h): where it backed up to at the start, whatever he turns.
+            static float alongAtStart = NAN;
+            if (changed && bodyHero && moveViewOn) alongAtStart = std::isfinite(jinFront) ? jinFront : facing;
             if (w > 0.0f) {
-                const float along = std::isfinite(jinFront) ? jinFront : facing;
+                const float along = vs.Still() && std::isfinite(alongAtStart) ? alongAtStart
+                                    : std::isfinite(jinFront)                 ? jinFront
+                                                                              : facing;
                 const float tilt = vs.viewTiltDeg * w / 57.2957795f;
                 movefollow::ApplyMoveView(centre, along, vs.viewBackCm * w, vs.viewUpCm * w, tilt);
                 movefollow::ApplyMoveView(restView, along, vs.viewBackCm * w, vs.viewUpCm * w,

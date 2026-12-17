@@ -99,7 +99,7 @@ int main() {
         Check("out of range and not understood keep the defaults",
               bad == 2 && s.on && Close(s.turnDeg, 45.0f));
         Check("IsWord", IsWord("move_follow") && IsWord("move_follow_turn") &&
-                            IsWord("move_follow_fade") && !IsWord("follow"));
+                            IsWord("move_follow_fade") && IsWord("move_follow_mid") && !IsWord("follow"));
         const tsv::headwear::HeadView hv =
             tsv::headwear::ParseHeadView("on move_follow off move_follow_turn 60 move_follow_fade on");
         Check("the head view skips them", hv.on && hv.unknown == 0);
@@ -115,7 +115,23 @@ int main() {
                                 !Follows(Kind::Standoff) && !Follows(Kind::Mushin) &&
                                 !Follows(Kind::MushinDive) && !Follows(Kind::IaiCounter));
     }
-    const Settings s;
+    const Settings s = Parse("move_follow_mid on");  // the snaps of a whole move, checked below
+    {
+        // Still, the default (bout 374: "Animation needs to blink only twice"): a kill that turns him 100
+        // and back never snaps in the middle, and the hand-back comes with the move's end.
+        const Settings still = Parse("");
+        Check("still: the default, and `move_follow_mid on` is not", still.Still() && !s.Still() && !(still == s));
+        Check("still: with the view on his eyes it follows as before", !Parse("move_back_cm 0").Still());
+        Follower f;
+        Player p;
+        int snaps = 0;
+        bool ended = false;
+        Sim(f, still, p, 0, 1500, true, [](uint64_t t) { return t < 700 ? t / 7.0f : 100.0f; },
+            [](uint64_t) { return 0.0f; }, &snaps, &ended);
+        Check("still: no snap in the move", snaps == 0 && !ended && f.active());
+        Sim(f, still, p, 1511, 1533, false, [](uint64_t) { return 100.0f; }, [](uint64_t) { return 0.0f; }, &snaps, &ended);
+        Check("still: one alignment, with the end", snaps == 1 && ended && !f.active() && Apart(p.room, 100.0f) < 1.0f);
+    }
     // 3. A small turn (30 deg) is never followed.
     {
         Follower f;

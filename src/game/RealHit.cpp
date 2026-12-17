@@ -3265,6 +3265,7 @@ void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent,
 int ReactRank(uintptr_t target);
 dodgecounter::Config DodgeCounterConfig();  // dodge_counter.txt, below
 bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const CounterCut& cc);
+std::atomic<uintptr_t> g_counterKill{0};  // the victim of a perfect counter's kill (CounterKillOn)
 bool AskFromAbove(uintptr_t jin, uintptr_t target, const airassassin::Settings& s, const Hit& own,
                   bool canHit, uint64_t now, uint64_t* yesKey, const char** why);
 bool PerfectCounter(uintptr_t target, float plain, float health, Hit* hit, const char* what);
@@ -8293,6 +8294,11 @@ void SetTantoHold(const backstab::Hold& hold) {
     g_tantoHoldTick = GetTickCount64();
 }
 
+bool CounterKillOn(uintptr_t victim) {
+    return victim != 0 && g_moving.load(std::memory_order_relaxed) &&
+           g_counterKill.load(std::memory_order_relaxed) == victim;
+}
+
 bool TantoAssassinationRunning() {
     return g_moving.load(std::memory_order_relaxed) && g_moveAssassin.load(std::memory_order_relaxed);
 }
@@ -10312,6 +10318,8 @@ const char* StumbleOrStagger(uintptr_t jin, uintptr_t ignore, uintptr_t target, 
 // X) or the tanto's assassination, with the mod's killing hit behind it if it never lands. Not for
 // an elite or a boss, a swing that takes a head or a limb off (that cut is the kill), an enemy's
 // weapon or no katana. False: nothing was started, the dash's own hit follows.
+
+
 bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const CounterCut& cc) {
     const float health = Health(target);
     const char* no = !DodgeCounterConfig().finisher            ? "`counter_finisher own`"
@@ -10349,31 +10357,49 @@ bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const Co
     bool started = false;
     uint64_t yesKey = 0;
     const char* why = nullptr;
-    if (!cc.tanto) {
+    g_counterKill.store(target, std::memory_order_relaxed);  // before it starts: nothing breaks it
+    // Never the same kill twice in a row where there is a choice (the owner, after bout 374: "perfect
+    // kills should vary in animation"). The katana: its finisher, whose moves differ by the enemy, and
+    // the plunge (the kill from above, taken by enemies on their feet). The tanto: the stealth kills
+    // from the front, the stomach stab first ("Tanto used to have a stomach stab animation ... use that
+    // one instead of the air assassination"); bouts 372 and 373 only lost it to another enemy's strike
+    // 0.45 s in, which now does not break it. The plunge is the tanto's last resort.
+    static uint32_t turn = 0;
+    ++turn;
+    const char* kill = "?";
+    const auto finisher = [&] {
         const bool lbDown = input::LeftShoulderDown();
         const ULONGLONG lbUp = input::LastLeftShoulderUp();
         const bool letGo = gamemove::GuardStopsX(gamemove::Kind::Finisher, lbDown, lbDown ? 0 : lbUp ? now - lbUp : ~0ULL);
         LowerHealth(target, plain * 0.5f);  // so that the game's own attack kills him, with its finisher
-        started = StartMove(gamemove::Kind::Finisher, target, &own, letGo, true);  // by its key alone
-        if (started) {
-            std::lock_guard guard(g_moveLock);
-            g_pendingKills = true;
-        }
-    }
-    const bool byFinisher = started;
-    if (!started) {
-        // The plunge: the kill from above, taken 11 times of 11 by enemies on their feet (bouts 371 to
-        // 373), with either blade. The stealth kills last: from the front they let him live (bout 372).
+        if (!StartMove(gamemove::Kind::Finisher, target, &own, letGo, true)) return false;  // by its key alone
+        kill = "finisher";
+        std::lock_guard guard(g_moveLock);
+        g_pendingKills = true;
+        return true;
+    };
+    const auto ask = [&](std::initializer_list<uint64_t> list, const char* name) {
         airassassin::Settings keys;
-        keys.keys[0] = airassassin::kDfaLight;
-        keys.keys[1] = airassassin::kDfaHeavy;
-        keys.keys[2] = kBackstabKeys[0];
-        keys.keys[3] = 0;
-        started = AskFromAbove(jin, target, keys, own, true, now, &yesKey, &why);
+        int n = 0;
+        for (const uint64_t k : list) {
+            if (n < airassassin::kMostKeys) keys.keys[n++] = k;
+        }
+        while (n < airassassin::kMostKeys) keys.keys[n++] = 0;
+        if (!AskFromAbove(jin, target, keys, own, true, now, &yesKey, &why)) return false;
+        kill = name;
+        return true;
+    };
+    const auto plunge = [&] { return ask({airassassin::kDfaLight, airassassin::kDfaHeavy}, "plunge"); };
+    if (cc.tanto) {
+        const bool second = turn % 3 == 0;
+        started = ask({kBackstabKeys[second ? 1 : 0], kBackstabKeys[second ? 0 : 1]}, "stealth kill from the front") || plunge();
+    } else {
+        started = turn % 2 != 0 ? finisher() || plunge() : plunge() || finisher();
     }
+    if (!started) g_counterKill.store(0, std::memory_order_relaxed);
     Log("%s: the FINISHER on %llX %s%s%s%s (key %016llX; %.1f of his health)", parrycounter::kName,
         static_cast<unsigned long long>(target), started ? "asked: the game's " : "NOT started: ",
-        started ? (byFinisher ? "finisher" : "assassination") : why ? why : "?",
+        started ? kill : why ? why : "?",
         started ? ", the mod's killing hit behind it" : "", started ? "" : ": the mod's own hit",
         static_cast<unsigned long long>(yesKey), health);
     if (!started) return false;

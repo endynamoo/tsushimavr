@@ -500,8 +500,17 @@ float LockGuard(uintptr_t jin, float damage) {
     const bool locked = realhit::MoveNow(&kind, &victim, &lock) && lockbreak::IsKillMove(kind);
     const uint64_t now = GetTickCount64();
     std::lock_guard guard(g_breakLock);
-    if (!locked && !g_breaker.Shielded(now)) return damage;
     const float health = Get<float>(jin + kHealth, NAN);
+    if (locked && realhit::CounterKillOn(victim)) {
+        static uint64_t said = 0;
+        if (now - said > 1000) {
+            said = now;
+            Log("lock break: a strike of %.1f in a perfect counter's kill on %llX: shielded, the kill goes on", damage,
+                static_cast<unsigned long long>(victim));
+        }
+        return lockbreak::ShieldedDamage(damage, health);
+    }
+    if (!locked && !g_breaker.Shielded(now)) return damage;
     const lockbreak::Strike st = g_breaker.OnStrike(now, locked ? lock : 0, damage, health);
     if (st.verdict == lockbreak::Verdict::Full) return damage;
     StrikeNote note;

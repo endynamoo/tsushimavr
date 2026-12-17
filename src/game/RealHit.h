@@ -204,6 +204,9 @@ struct MoveBreak {
     bool lateKill = false;  // his killing hit follows
 };
 bool BreakMove(MoveBreak* out);
+// Any thread: the kill move on `victim` is a perfect parry's or dodge's (CounterFinisher): the samurai
+// earned it, so nobody's strike breaks it or hurts until it is over.
+bool CounterKillOn(uintptr_t victim);
 // Any thread: the game's move that runs really started (LockBreak.h Confirmed): it landed, or its
 // enemy is in a pair with Jin. Before that a hit on Jin means it never started (Update hands back
 // at once). The rescue's wave and the lock break wait for it.
