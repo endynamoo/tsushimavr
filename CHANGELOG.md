@@ -6,7 +6,7 @@ has releases.
 
 ## [Unreleased]
 
-### v0.3.5: Stairway to Beta, Day 3 (2026-12-16)
+### v0.3.5 Togi (研ぎ, "The Sharpening"): Stairway to Beta, Day 3 (2026-12-16)
 
 A QA and polish day: the crash after a save or load fixed, the ground whole again, weather that holds through menus,
 a health-only HUD with peripheral cues, ink banners and menus, magnetic blocking, three kunai at once, multi-nock,
