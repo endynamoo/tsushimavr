@@ -23,6 +23,8 @@ void Cast(int hand);
 void Fizzle();
 // The seal's clap: the palms meet as the seal stance forms.
 void Clap();
+// A bamboo stalk cut through at a stand (game/Walkup.h), in the right hand.
+void Bamboo();
 
 // Each XR frame: Kanashibari's realm's weight now (0 .. 1: its drone), and whether the game is
 // paused (a menu, a cutscene, not in play): the drone goes quiet and no new sound starts.
