@@ -37,7 +37,7 @@ Related: `src/game/HandSigns.h`, `src/game/GhostHost.h`, `src/game/GhostClones.c
   |---|---|---|---|
   | Ghost Host (clones) | right hand tipped forward | ghost fighters at your enemies, attack when you swing | 1 Resolve + drain |
   | Chi-Homura (fire blade) | left hand tipped forward | the fire blade and drain, no pose needed | as Chi-Homura |
-  | Kemuri (smoke vanish) | right hand tipped back | the game's smoke bomb bursts at your feet | 1 smoke bomb (or 1 Resolve) |
+  | Kemuri (smoke vanish) | right hand tipped back | the game's smoke bomb bursts at your feet | 1 Ki |
   | Guide | left hand tipped back | the VR menu | free |
   | Hachiman's Fury (ultimate) | both back, then both forward | a chain of Mushin dash cuts through up to 3 enemies | 3 Resolve |
   | Spirit Dog (stretch) | left back, right forward | a dog that fights for you | 2 Resolve |
@@ -212,7 +212,8 @@ in a poison smoke cloud that staggers nearby enemies", 55 s cooldown) [public: F
   feet (+0xBABA70(ammo 19, matrix)) and set off at once (+0xBB0460, fuse 0), as Kage-Kubi's
   `smoke cost 1` does (CameraProbe SpendSmokeBomb takes one of Jin's). The game's smoke then does
   what it does in the story: enemies lose Jin, and an assassination window opens.
-- Cost: one of Jin's smoke bombs; with none, 1 Resolve instead. No cooldown.
+- Cost: 1 Ki (`cost kemuri`). Since gadgets cost Ki (2026-12-17) no smoke bomb is taken for it; with
+  ki.txt `gadgets ammo` one of the player's smoke bombs first, the Ki with none left. No cooldown.
 - Feedback: the smoke itself, a low long pulse on both hands. Optional `smokeheal` psys
   (`fx_legends_smoke_heal`) round Jin, if it is in his table.
 

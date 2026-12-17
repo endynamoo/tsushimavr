@@ -68,6 +68,7 @@ struct Archer {
     bool bowInFront = false;
     bool quiverInFront = false;
     bool quiverNotHovered = false;  // grab_system.txt: its hover is not on the quiver
+    bool unpaid = false;    // too little Ki for an arrow
     bool gameShot = false;  // one update: the game launched an arrow
     bool launchWatched = true;
     bool known = true;
@@ -92,6 +93,7 @@ struct Archer {
         in.reach.bowInFront = bowInFront;
         in.reach.quiverInFront = quiverInFront;
         in.reach.quiverNotHovered = quiverNotHovered;
+        in.reach.unpaid = unpaid;
         in.gameShot = gameShot;
         in.launchWatched = launchWatched;
         gameShot = false;
@@ -848,6 +850,46 @@ void TestBowWaitsForSword() {
     Check("sword away: LT at once", out.event == Event::TookBow && out.holdLT);
 }
 
+// Ki pays for the arrows (GadgetKi.h) and there is too little for one: none taken, none nocked.
+void TestUnpaid() {
+    using namespace tsv::bowgrips;
+    Config config;
+    Reaches r;
+    r.known = true;
+    r.quiver.spot = 10.0f;
+    r.quiver.in = true;
+    r.unpaid = true;
+    Check("unpaid: nothing at the quiver", Take(r, r.quiver, false, config) == Refusal::Unpaid);
+    r.quiverEmpty = true;
+    Check("unpaid: said before none left", Take(r, r.quiver, false, config) == Refusal::Unpaid);
+    r.quiver.in = false;
+    Check("unpaid: out of reach first", Take(r, r.quiver, false, config) == Refusal::OutOfReach);
+    r.bow.spot = 10.0f;
+    r.bow.in = true;
+    Check("unpaid: the bow is still taken", Take(r, r.bow, true, config) == Refusal::None);
+    Check("unpaid: it is said, not meant elsewhere", !MeantElsewhere(Refusal::Unpaid));
+    // An arrow in the hand and the Ki gone before the string: not nocked, said once, the arrow kept;
+    // with Ki again it nocks there.
+    Archer a;
+    a.bowInReach = true;
+    a.grip[0] = true;
+    a.Step();
+    a.apart = 0.5f;
+    a.quiverInReach = true;
+    a.grip[1] = true;
+    a.Step();
+    a.quiverInReach = false;
+    Check("unpaid: an arrow in the hand", a.last.arrow && a.last.stage == Stage::Ready);
+    a.unpaid = true;
+    a.Pull(0.1f, 300);
+    a.Run(300);
+    Check("unpaid: not nocked at the string", a.last.stage == Stage::Ready && a.last.arrow && !a.everRT);
+    Check("unpaid: said once", a.events[static_cast<int>(Event::ArrowMissed)] == 1);
+    a.unpaid = false;
+    a.Run(50);
+    Check("unpaid: Ki again, nocked", a.last.stage == Stage::Nocked);
+}
+
 // Bout 193: the game shot the drawn arrow by itself 4.1 s after RT went down, with the right
 // grip still closed; the mod held RT 19.5 s and took the next arrow for a drawn one.
 void TestGameShot() {
@@ -1075,6 +1117,7 @@ int main() {
     TestString();
     TestGameShot();
     TestMeantElsewhere();
+    TestUnpaid();
     std::printf("bow_grips_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -80,7 +80,7 @@ inline const std::vector<Default>& All() {
         {L"torso_gadgets.txt", "kunai_assist 1\nkunai_most 5\nkunai_speed 0\nkunai_range 25\nkunai_cone 90\n"},
         // Multi-hold (MultiHold.h; the owner 2026-12-16): the trigger adds more kunai or arrows to a
         // grip at their source, held between the fingers, thrown or shot in a fan. Empty: its
-        // defaults (kunai_max 3, arrows_max 4, fan_deg 4).
+        // defaults (kunai_max 5, arrows_max 4, fan_deg 4).
         {L"multi_hold.txt", ""},
         // The hand on the kunai (KunaiHand.h; the owner 2026-12-17): the reach, one to three held, the
         // release. Empty: its fitted shapes.

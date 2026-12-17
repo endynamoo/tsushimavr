@@ -140,6 +140,7 @@
 #include "game/KanashibariGame.h"
 #include "game/JutsuLoadoutGame.h"
 #include "game/KiGame.h"
+#include "game/GadgetKiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
 #include "render/GadgetMesh.h"
@@ -1624,6 +1625,22 @@ bool RightHandGourdFirst(uint64_t now, const bowgrips::Reach& quiver) {
         g_gadgetConfig.reach);
 }
 
+// The Ki the gadgets in the hands will cost as they leave them (GadgetKi.h), but for hand `except`
+// (-1 none): what else is taken must be paid beside it. The gourd is paid at the mouth.
+float GadgetsInHandsKi(int except) {
+    float ki = 0.0f;
+    for (int side = 0; side < 2; ++side) {
+        const auto item = static_cast<torsogadgets::Item>(g_gadgetHeld[side].load(std::memory_order_relaxed));
+        if (side == except || !torsogadgets::Throwable(item)) {
+            continue;
+        }
+        const int together = g_multiKunai[side].load(std::memory_order_relaxed);
+        ki += gadgetki::Price(gadgetki::OfItem(item),
+                              item == torsogadgets::Item::Kunai && together > 1 ? together : 1);
+    }
+    return ki;
+}
+
 void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const bool grips[2],
                   float stickX, float stickY, uint64_t now, bool reset) {
     static bowgrips::Grips machine;
@@ -1649,6 +1666,9 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
         }
     }
     in.reach.gourdFirst = RightHandGourdFirst(now, in.reach.quiver);
+    const bool kiPays = gadgetki::Active();
+    const float handsKi = GadgetsInHandsKi(-1);  // beside the arrow (a bomb in the left hand)
+    in.reach.unpaid = kiPays && !gadgetki::CanPay(ki::Ability::Arrow, handsKi);
     in.grip[0] = grips[0];
     in.grip[1] = grips[1];
     float q[4];
@@ -1735,7 +1755,9 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
                       (at.in || multihold::AtSource(quiverCm, gripConfig.quiverReach, multi.sourceShare));
         mi.trigger = g_handPaths[1] != XR_NULL_PATH ? FloatState(g_triggerAction, g_handPaths[1]) : 0.0f;
         mi.most = multi.arrowsMax;
-        mi.stock = mi.holding ? camera::HoldStock(multihold::Kind::Arrow) : -1;
+        mi.stock = !mi.holding ? -1
+                   : kiPays    ? gadgetki::HowMany(ki::Ability::Arrow, handsKi)
+                               : camera::HoldStock(multihold::Kind::Arrow);
         const multihold::Output m = arrows.Update(mi);
         if (m.keepTrigger && !out.bow && !out.holdRT) {
             pad->rightTrigger = 0.0f;  // the bow's RT is its own already
@@ -1755,6 +1777,11 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
             case multihold::Event::NoStock:
                 Log("multi-hold: RG at the quiver: RT pressed with %d arrows held, all the player has (%d)",
                     m.count, mi.stock);
+                if (kiPays) {
+                    gadgetki::Refuse(ki::Ability::Arrow, "as one more was asked for at the quiver",
+                                     handsKi + gadgetki::Price(ki::Ability::Arrow, m.count));
+                    break;
+                }
                 PulseHand(1, 0.25f, 150000000);
                 break;
             default:
@@ -1845,7 +1872,10 @@ void PlayBowGrips(input::GamepadState* pad, const vrbow::Config& config, const b
             PulseHand(1, 0.5f, 30000000);
             break;
         case bowgrips::Event::ArrowMissed:
-            if (gripConfig.quiver == bowgrips::Quiver::None) {
+            if (out.refusal == bowgrips::Refusal::Unpaid) {
+                gadgetki::Refuse(ki::Ability::Arrow,
+                                 out.arrow ? "as it came to the string" : "at the quiver", handsKi);
+            } else if (gripConfig.quiver == bowgrips::Quiver::None) {
                 Log("bow: NOCK MISSED: RG pressed with hands %.0f cm apart: not at the string "
                     "(within %.0f cm of the string, %.0f behind the rest, and %.0f deg of "
                     "square nocks; snap %d)", cm,
@@ -2028,6 +2058,24 @@ void PlayBow(input::GamepadState* pad, float stickX, float stickY, const bool gr
                  g_handPoseValid[1].load(std::memory_order_relaxed) &&
                  HandPose(0, in.bowHand, q) && HandPose(1, in.drawHand, q);
     in.trigger = pad->rightTrigger;
+    // Too little Ki for an arrow (GadgetKi.h): RT nocks none.
+    {
+        static bool refused = false;
+        const vrbow::Stage stage = g_vrBowDraw.stage;  // written on this thread only: the last update's
+        const bool nocked = stage == vrbow::Stage::Nocked || stage == vrbow::Stage::Drawing ||
+                            stage == vrbow::Stage::Full;
+        const bool down = in.trigger > 0.55f;
+        if (in.bowUp && !nocked && in.trigger > 0.0f && gadgetki::Active() &&
+            !gadgetki::CanPay(ki::Ability::Arrow)) {
+            if (down && !refused) {
+                refused = true;
+                gadgetki::Refuse(ki::Ability::Arrow, "as RT would nock it");
+            }
+            in.trigger = 0.0f;
+            pad->rightTrigger = 0.0f;  // nor the game's own draw
+        }
+        refused = refused && down;
+    }
     {
         static uint32_t launchesSeen = 0;
         const uint32_t launches = g_bowLaunches.load(std::memory_order_acquire);
@@ -2134,7 +2182,7 @@ void DropKageSmoke(input::GamepadState* pad) {
         const kagekubi::Settings s = kagekubi::Current();
         const int count = camera::SmokeBombCount();
         bool given = false;
-        if (kagekubi::TopUp(s.smokeCost, count)) {
+        if (kagekubi::TopUp(s.smokeCost && !gadgetki::Active(), count)) {
             given = camera::GiveSmokeBomb();
         }
         kagekubi::NoteToppedUp(given);
@@ -2661,6 +2709,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         return;
     }
     wasOn = true;
+    bool arrowInHand = false;
     {
         std::lock_guard lock(g_vrBowMutex);
         if (g_vrBowConfig.on && g_vrBowConfig.grips && g_bowReachTick != 0 &&
@@ -2679,6 +2728,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         // up with LT with the triggers. Otherwise the pad's RT is still the player's own.
         in.bowTrigger[1] = g_vrBowDrawTick != 0 && now - g_vrBowDrawTick <= 200 &&
                            (g_vrBowDraw.bow || g_vrBowDraw.holdRT);
+        arrowInHand = g_vrBowDrawTick != 0 && now - g_vrBowDrawTick <= 200 && g_vrBowDraw.arrow;
     }
     in.trigger[0] = pad->leftTrigger;
     in.trigger[1] = pad->rightTrigger;
@@ -2705,6 +2755,15 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     for (int i = 0; i < tg::kItems; ++i) {
         in.count[i] = camera::GadgetCount(i);
     }
+    // Too little Ki for one beside what the hands hold (GadgetKi.h): it is there, but not taken.
+    const bool kiPays = gadgetki::Active();
+    const int arrows = g_multiArrows[1].load(std::memory_order_relaxed);
+    const float arrowsKi = arrowInHand ? gadgetki::Price(ki::Ability::Arrow, arrows > 1 ? arrows : 1) : 0.0f;
+    const float handsKi = arrowsKi + GadgetsInHandsKi(-1);
+    for (int i = 0; kiPays && i < tg::kItems; ++i) {
+        const tg::Item item = tg::kPlaces[i].item;
+        in.unpaid[i] = tg::QuickFireAmmo(item) >= 0 && !gadgetki::CanPay(gadgetki::OfItem(item), handsKi);
+    }
     in.quickFire = camera::QuickFireTool(-1);  // -2 when it cannot be read: RB at once
     // The owner, 2026-12-06: "All gadgets need to be dejanked and release/trigger when you let
     // go of the grip button." A throw is made at the hand on the game's next frame (the camera
@@ -2727,6 +2786,9 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                 for (int i = 0; i < 3; ++i) {
                     next.dir[i] = back.dir[i];
                 }
+            }
+            if (kiPays) {
+                camera::TopUpGadget(back.item);  // the game's own throw needs one to throw
             }
             Log("gadgets: the %s was not made at the hand: thrown the old way (its tool, then RB)",
                 tg::Noun(static_cast<tg::Item>(back.item)));
@@ -2752,7 +2814,10 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                       multihold::AtSource(sourceCm, tg::ItemReach(config, tg::Item::Kunai), multi.sourceShare);
         mi.trigger = g_handPaths[side] != XR_NULL_PATH ? FloatState(g_triggerAction, g_handPaths[side]) : 0.0f;
         mi.most = multi.kunaiMax;
-        mi.stock = mi.holding ? camera::HoldStock(multihold::Kind::Kunai) : -1;
+        const float besideKi = arrowsKi + GadgetsInHandsKi(side);
+        mi.stock = !mi.holding ? -1
+                   : kiPays    ? gadgetki::HowMany(ki::Ability::Kunai, besideKi)
+                               : camera::HoldStock(multihold::Kind::Kunai);
         more[side] = kunaiCount[side].Update(mi);
         g_multiKunai[side].store(more[side].count, std::memory_order_relaxed);
         if (more[side].keepTrigger) {
@@ -2775,6 +2840,11 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             case multihold::Event::NoStock:
                 Log("multi-hold: %s at the kunai: %s pressed with %d held, all the player has (%d)", grip,
                     trigger, more[side].count, mi.stock);
+                if (kiPays) {
+                    gadgetki::Refuse(ki::Ability::Kunai, "as one more was asked for at the forearm",
+                                     besideKi + gadgetki::Price(ki::Ability::Kunai, more[side].count));
+                    break;
+                }
                 PulseHand(side, 0.25f, 150000000);
                 break;
             default:
@@ -2873,6 +2943,9 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
             release.tick = now;
             camera::ReleaseGadget(release);
         } else if (hand.event == tg::Event::Thrown && pendingCount < 3) {
+            if (kiPays) {
+                camera::TopUpGadget(static_cast<int>(hand.item));  // the game's own throw needs one
+            }
             if (n >= 2) {
                 Log("multi-hold: %d kunai held together, but the direct throw is not ready: one thrown the "
                     "old way (its tool, then RB), %d put back (none spent)", n, n - 1);
@@ -2951,12 +3024,24 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
     }
     // The gourd pressed at the mouth: with under one Resolve the readout says the heal is refused
     // (game/ResolveHud.h; the game's own pips are off the HUD with game_hud.txt health).
+    // While Ki pays for the drink (GadgetKi.h) its Resolve does not count: too little Ki is said as
+    // the gourd comes to the mouth, and its trigger there asks nothing of the game.
+    static bool dry = false;  // the last press was refused
     for (int side = 0; side < 2; ++side) {
-        if (out.hand[side].event == tg::Event::Drank && out.hand[side].pressed) infiniteresolve::NoteHealAsked();
+        const tg::HandOutput& hand = out.hand[side];
+        const bool pressed = hand.event == tg::Event::Drank && hand.pressed;
+        if (pressed && !kiPays) infiniteresolve::NoteHealAsked();
+        if (!pressed && hand.event != tg::Event::AtMouth) continue;
+        const bool paid = !kiPays || gadgetki::CanPay(ki::Ability::Gourd, handsKi);
+        if (pressed) dry = !paid;
+        if (!paid) {
+            gadgetki::Refuse(ki::Ability::Gourd,
+                             pressed ? "as its trigger was pressed at the mouth" : "as it came to the mouth", handsKi);
+        }
     }
     // vr_input.txt `heal_direct` (on by default, DirectAsk.h): the heal asked of the game by key
     // as the gourd is pressed at the mouth; its D-pad button only if the game says no.
-    bool heal = out.heal;
+    bool heal = out.heal && !dry;
     {
         namespace da = directask;
         static da::Flow flow;
@@ -2964,7 +3049,7 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
         const bool direct = da::On(da::Action::Heal);
         if (direct) {
             for (int side = 0; side < 2; ++side) {
-                if (out.hand[side].event == tg::Event::Drank && out.hand[side].pressed &&
+                if (out.hand[side].event == tg::Event::Drank && out.hand[side].pressed && !dry &&
                     !flow.asking() && flow.Start(true, now, config.healMs)) {
                     number = da::Box().Post(da::Action::Heal);
                 }
@@ -3025,13 +3110,14 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                     "reach the game while it is held",
                     grip, tg::Noun(hand.item), hand.distance, where);
                 PulseHand(side, 0.55f, 35000000);
-                if (tg::Throwable(hand.item)) {
+                if (tg::Throwable(hand.item) && !kiPays) {
                     camera::TopUpGadget(static_cast<int>(hand.item));
                 }
                 break;
             case tg::Event::Dry:
-                Log("gadgets: %s at the %s: none left (dry)", grip, tg::Noun(hand.item));
-                PulseHand(side, 0.25f, 150000000);
+                Log("gadgets: %s at the %s (%.0f cm): not taken, too little Ki", grip, tg::Noun(hand.item),
+                    hand.distance);
+                gadgetki::Refuse(gadgetki::OfItem(hand.item), "at its place on the body", handsKi);
                 break;
             case tg::Event::AtMouth:
                 Log("gadgets: the gourd at the mouth (%.0f cm, in %s; within %.0f): %s there "
@@ -3048,6 +3134,9 @@ void PlayGadgets(input::GamepadState* pad, const bool grips[2], const SwordState
                                           : ": its trigger reaches the game again");
                 break;
             case tg::Event::Drank:
+                if (hand.pressed && dry) {
+                    break;  // too little Ki: refused above
+                }
                 if (hand.pressed) {
                     Log("gadgets: %s at the mouth: the game's heal (%s for %llu ms)",
                         side == 0 ? "LT" : "RT", tg::HealButtonName(config.heal),

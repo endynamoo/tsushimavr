@@ -302,7 +302,7 @@ The rows of the Sword, Combat, Hands and Movement pages that the tables above do
 | An arrow near an enemy is helped onto him a little | `no_arrow_assist.txt` turns it off | on |
 | Story battles: more enemies, the allies fall ([INTRO-HORDE.md](INTRO-HORDE.md)) | `intro_horde.txt` | shipped `10 14 1 72 3 2 8 20 100 1` |
 | The challenge: the thumb on the thumb rest with the scabbard held sends the enemies in front at Jin; then a draw or pull is an Iai Flash, and a slash after each kill dashes to the next enemy, in real time ([CHALLENGE.md](CHALLENGE.md); the chain's window is 2.0 s since 2026-12-09, the launcher's text still says 1.2 s) | `challenge.txt` | on with no file; `off` |
-| Arrows and other ammunition are never used up | `infinite_arrows.txt` (`all`) | off |
+| Arrows and other ammunition are never used up (only with `ki.txt` `gadgets ammo`; else gadgets cost Ki) | `infinite_arrows.txt` (`all`) | off |
 | Enemies react to VR swings as to Jin's own attacks; take them in their paired reactions; answer the end of each swing | `fake_attack.txt`, `fake_guard.txt`, `fake_events.txt` | shipped |
 | Enemies sidestep VR swings with their own dodge: chance, cooldown (ms), rule type, sidestep | `enemy_dodge.txt` | shipped `1 1200 0` |
 | Map scroll: grip the scroll on Jin's right forearm with the left hand to open the game's map, let go to close it; or the right thumb alone on its rest at the quiver | `map_scroll.txt`: `forearm` or `quiver` | off, **not shipped** (until seen in the headset) |

@@ -6,6 +6,12 @@ has releases.
 
 ## [Unreleased]
 
+- 🧪 **Gadgets cost Ki instead of ammunition,** so there is always one to use: an arrow, a smoke bomb, any other bomb
+  or a drink from the gourd 1 Ki, a kunai 0.2. The counts (and the heal's Resolve) stay as they are; with too little Ki
+  nothing leaves the hand. `ki.txt`: `cost arrow|kunai|smoke|bomb|gourd <Ki>`, `gadgets ammo` for the old ammunition
+  ([TORSO-GADGETS.md 11a](docs/TORSO-GADGETS.md)). Kemuri costs 1 Ki and takes no smoke bomb.
+- 🧪 **Five kunai in the fan** (it was three): the 4th beside the index finger, the 5th beside the little one.
+
 ### v0.3.5 Togi (研ぎ, "The Sharpening"): Stairway to Beta, Day 3 (2026-12-16)
 
 A QA and polish day: the crash after a save or load fixed, the ground whole again, weather that holds through menus,

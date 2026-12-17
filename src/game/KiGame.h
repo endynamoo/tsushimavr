@@ -19,6 +19,8 @@ bool On();
 // The mod's abilities cost nothing: ki.txt `free` while Ki is on; infinite_resolve.txt while
 // it is off (the old meaning).
 bool Free();
+// Ki pays for the gadgets: on, and no `gadgets ammo` in ki.txt (GadgetKiGame.h Active asks this).
+bool GadgetsPay();
 // "Ki" or "Resolve", for the abilities' log lines.
 const char* Unit();
 // What `a` costs: the Ki table's while on, else `resolveCost` (the ability's own file's).
