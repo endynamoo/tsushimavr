@@ -444,6 +444,27 @@ void TestJoints() {
     }
 }
 
+// Five held: the three of Hold3, the 4th between the index finger and the thumb, the 5th along the
+// little finger's outside; no finger through either.
+void TestFive() {
+    for (int side = 0; side < 2; ++side) {
+        Rig r(side);
+        kh::Apply(r.m.data(), side, kh::kDefaults[static_cast<int>(Pose::Hold3)], 1.0f);
+        const std::vector<Held> kunai = HeldKunai(r, 5);
+        fingers::Finger f[fingers::kFingers];
+        for (int i = 0; i < fingers::kFingers; ++i) f[i] = r.Get(i);
+        for (int k = 3; k < 5; ++k) {
+            for (int i = 0; i < fingers::kFingers; ++i) {
+                Check("five: no finger through a handle or a blade",
+                      ToHandle(f[i], kunai[k]) >= -kMostIn && ToBlade(f[i], kunai[k]) >= -kMostIn);
+            }
+        }
+        Check("five: the 4th between the index finger and the thumb",
+              ToHandle(f[0], kunai[3]) < kMostAir && ToHandle(f[4], kunai[3]) < 0.6f);
+        Check("five: the 5th along the little finger", ToHandle(f[3], kunai[4]) < kMostAir);
+    }
+}
+
 // The shipped shapes on the kunai as they are held.
 void TestHolds() {
     for (int n = 1; n <= 3; ++n) {
@@ -539,6 +560,7 @@ int main() {
     TestStates();
     TestJoints();
     TestHolds();
+    TestFive();
     std::printf("kunai_hand: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

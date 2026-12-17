@@ -18,6 +18,7 @@
 #include "game/KanashibariGame.h"
 #include "game/JutsuLoadoutGame.h"
 #include "game/KiGame.h"
+#include "game/GadgetKiGame.h"
 #include "game/MoreEnemies.h"
 #include "game/MushinGame.h"
 #include "game/RealHit.h"
@@ -90,7 +91,8 @@ Situation Read(uint64_t now) {
     float resolve = 0.0f;
     in.resolveKnown = !in.free && ki::Read(base, &resolve);
     in.resolve = resolve;
-    in.smokeBombs = base ? camera::SmokeBombCount() : -1;
+    // While Ki pays for the gadgets (GadgetKi.h) Kemuri is paid as the other arts, not with a bomb.
+    in.smokeBombs = gadgetki::Active() ? 0 : base ? camera::SmokeBombCount() : -1;
     return in;
 }
 

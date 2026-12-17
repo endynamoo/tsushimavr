@@ -95,7 +95,7 @@ removes all of these files.
 | `hit_react.txt` | on | Hit reactions: an enemy's body gives where you hit it: the head snaps, a shoulder twists, the shield arm is knocked aside, a knee buckles; harder hits push further, brutes give less | `on` |
 | `shield_stop.txt` | on | Solid shields: an enemy's shield stops your blade at any speed; a slow blade no longer slides through it | empty file |
 | `no_guard_cut.txt` | off | Real hits cut through enemies' guards | - |
-| `infinite_arrows.txt` | on | Arrows and other ammunition are never used up | - |
+| `infinite_arrows.txt` | on | Arrows and other ammunition are never used up (only with ki.txt 'gadgets ammo'; else gadgets cost Ki) | - |
 | `fake_attack.txt` | on | Enemies react to VR swings as to Jin's own attacks | empty file |
 | `fake_guard.txt` | on | Enemies take VR swings in their paired reactions (guard, stagger) | empty file |
 | `fake_events.txt` | on | Enemies answer the end of each VR swing (they may raise their guard) | empty file |

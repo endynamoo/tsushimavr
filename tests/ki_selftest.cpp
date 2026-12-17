@@ -38,6 +38,10 @@ void TestDefaults() {
                                       Near(c.cost(Ability::Genjutsu).ki, 2) &&
                                       Near(c.cost(Ability::Hachiman).ki, 3));
     Check("defaults: Iai free (iai.txt's own)", Near(c.cost(Ability::Iai).ki, 0));
+    Check("defaults: gadgets pay, 1 each, a kunai a fifth",
+          c.gadgets && Near(c.cost(Ability::Arrow).ki, 1) && Near(c.cost(Ability::Smoke).ki, 1) &&
+              Near(c.cost(Ability::Bomb).ki, 1) && Near(c.cost(Ability::Gourd).ki, 1) &&
+              Near(c.cost(Ability::Kunai).ki, 0.2f));
     Check("defaults: gains", Near(c.gain(Source::PerfectParry), 0.5f) && Near(c.gain(Source::PerfectDodge), 0.4f) &&
                                  Near(c.gain(Source::Parry), 0.1f) && Near(c.gain(Source::Kill), 0.25f));
     Check("defaults: regen 0.05 to 1 key", Near(c.regen(), 0.05f) && Near(c.regenTo, 1.0f));
@@ -182,6 +186,17 @@ void TestParse() {
                                    c.cost(Ability::KageKubi).cooldownMs == 3500 && Near(c.gain(Source::Kill), 0.5f));
     c = Parse("mushin_drain 3\nmushin_swing 0.35");
     Check("parse: Mushin", Near(c.mushinDrain, 3) && Near(c.mushinSwing, 0.35f));
+    c = Parse("gadgets ammo");
+    Check("parse: the old ammunition", c.on && !c.gadgets && c.badLines == 0);
+    c = Parse("gadgets ammo\ngadgets ki");
+    Check("parse: Ki again", c.gadgets && c.badLines == 0);
+    c = Parse("cost arrow 0\ncost kunai 0.5\ncost smoke 2\ncost bomb 3\ncost gourd 1.5");
+    Check("parse: the gadgets' prices", Near(c.cost(Ability::Arrow).ki, 0) && Near(c.cost(Ability::Kunai).ki, 0.5f) &&
+                                            Near(c.cost(Ability::Smoke).ki, 2) && Near(c.cost(Ability::Bomb).ki, 3) &&
+                                            Near(c.cost(Ability::Gourd).ki, 1.5f) && c.badLines == 0);
+    c = Parse("gadgets\ngadgets free\ncooldown arrow 2");
+    Check("parse: a gadget has no cooldown, and only the two words", c.badLines == 3 && c.gadgets &&
+                                                                         c.cost(Ability::Arrow).cooldownMs == 0);
     c = Parse("most 99\ncost nobody 1\ngain regen 1\nloud\ncost hachiman\n");
     Check("parse: bad lines kept out", c.badLines == 5 && Near(c.most, 5) && c.firstBad == "most 99" &&
                                            Near(c.regen(), 0.05f));
@@ -210,6 +225,10 @@ void TestTexts() {
     ask.need = 3.0f;
     RefuseText("Hachiman's Fury", ask, text, sizeof(text));
     Check("refuse: keys", std::strcmp(text, "Hachiman's Fury: 3 Ki, you have 1") == 0);
+    ask.have = 0.1f;
+    ask.need = 0.2f;
+    RefuseText("Kunai", ask, text, sizeof(text));
+    Check("refuse: a fifth", std::strcmp(text, "Kunai: 0.2 Ki, you have 0 (+0.1)") == 0);
     ask.why = Refusal::Cooldown;
     ask.leftMs = 4200;
     RefuseText("Chi-Homura", ask, text, sizeof(text));

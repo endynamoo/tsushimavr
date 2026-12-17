@@ -10,7 +10,12 @@
 // Hachiman 3). Ki fills from skilful acts (a perfect parry 0.5, a perfect dodge 0.4, a parry
 // 0.1, a kill 0.25) and, out of combat, slowly back up to 1 key. After a load or a respawn it is
 // at least `floor` keys.
-// The game's own Resolve (the heal, the revive) is not touched.
+// The game's own Resolve (the revive, the Ghost weapons) is not touched.
+//
+// Gadgets too (2026-12-17, the owner: "Make gadgets cost ki so there's always a gadet option
+// available. 1 ki per gadet or arrow or kunai or smoke or black bomb or gourd"): an arrow loosed,
+// a smoke bomb or any other bomb thrown and a drink from the gourd cost 1 each, a kunai a fifth
+// (the full fan of five is 1), instead of ammunition (and of the heal's Resolve). GadgetKi.h has the rules, GadgetKiGame.cpp the game.
 //
 // ki.txt (the game folder; the defaults without it), words on any line, `#` a comment:
 //   off                      the old path: the mod's abilities spend the game's Resolve
@@ -22,8 +27,11 @@
 //   regen <Ki/s>             out of combat only (0.05), up to `regen_to` keys (1)
 //   calm <s>                 out of combat: no aware enemy for this long (10)
 //   cost <ability> <keys>    mushin kage_kubi iai chi_homura ghost_host kemuri hachiman spirit_dog
-//                            genjutsu raiken
-//   cooldown <ability> <s>   Ki's own cooldown (0: the ability's own only, stage 1)
+//                            genjutsu raiken kanashibari, and the gadgets: arrow kunai smoke
+//                            bomb gourd (0: free)
+//   gadgets ki | ammo        what pays for the gadgets: Ki (the default), or the game's own
+//                            ammunition and the heal's Resolve, as before 2026-12-17
+//   cooldown <ability> <s>   Ki's own cooldown (0: the ability's own only, stage 1); no gadgets
 //   gain <source> <Ki>       perfect_parry perfect_dodge parry kill clean_kill decapitation
 //                            hand_to_hand standoff_win
 //   mushin_drain <s>         real seconds per key while Mushin runs (0, the default: the cost once;
@@ -45,9 +53,12 @@ inline constexpr const char* kName = "ki";
 
 enum class Ability : uint8_t {
     Mushin, KageKubi, Iai, ChiHomura, GhostHost, Kemuri, Hachiman, SpiritDog, Genjutsu, Raiken,
-    Kanashibari, Count
+    Kanashibari,
+    // The gadgets (GadgetKi.h), last: one use each.
+    Arrow, Kunai, Smoke, Bomb, Gourd, Count
 };
 inline constexpr int kAbilities = static_cast<int>(Ability::Count);
+inline constexpr bool IsGadget(Ability a) { return a >= Ability::Arrow && a < Ability::Count; }
 
 enum class Source : uint8_t {
     PerfectParry, PerfectDodge, Parry, Kill, CleanKill, Decapitation, HandToHand, StandoffWin,
@@ -72,6 +83,11 @@ inline const char* AbilityId(Ability a) {
         case Ability::Genjutsu: return "genjutsu";
         case Ability::Raiken: return "raiken";
         case Ability::Kanashibari: return "kanashibari";
+        case Ability::Arrow: return "arrow";
+        case Ability::Kunai: return "kunai";
+        case Ability::Smoke: return "smoke";
+        case Ability::Bomb: return "bomb";
+        case Ability::Gourd: return "gourd";
         default: return "?";
     }
 }
@@ -89,6 +105,11 @@ inline const char* AbilityName(Ability a) {
         case Ability::Genjutsu: return "Genjutsu";
         case Ability::Raiken: return "Raiken";
         case Ability::Kanashibari: return "Kanashibari";  // ASCII: the Ki banner's font
+        case Ability::Arrow: return "Arrow";
+        case Ability::Kunai: return "Kunai";
+        case Ability::Smoke: return "Smoke bomb";
+        case Ability::Bomb: return "Bomb";
+        case Ability::Gourd: return "Gourd";
         default: return "?";
     }
 }
@@ -189,6 +210,13 @@ inline Cost DefaultCost(Ability a) {
         case Ability::Raiken: return Cost{1.0f, 0};  // Raiken.h: 1 once, no drain (as Mushin)
         // Kanashibari.h: nothing to open the realm; this is each kill's inside it.
         case Ability::Kanashibari: return Cost{1.0f, 0};
+        // GadgetKi.h: one use each (the owner, 2026-12-17: "1 ki per gadet or arrow or kunai or
+        // smoke or black bomb or gourd"; then "all 5 cost 1 ki, but 1/5th for individual").
+        case Ability::Kunai: return Cost{0.2f, 0};
+        case Ability::Arrow:
+        case Ability::Smoke:
+        case Ability::Bomb:
+        case Ability::Gourd: return Cost{1.0f, 0};
         default: return Cost{};
     }
 }
@@ -212,6 +240,7 @@ inline float DefaultGain(Source s) {
 struct Config {
     bool on = true;            // "off": the old Resolve path
     bool free = false;         // "free": nothing is spent
+    bool gadgets = true;       // "gadgets ammo": the gadgets use the game's ammunition again
     float most = 5.0f;
     float start = 3.0f;
     float floor = 2.0f;
@@ -281,6 +310,9 @@ inline Config Parse(const std::string& text) {
             if (w == "on") c.on = true;
             if (w == "free") c.free = true;
             ok = true;
+        } else if (n == 2 && w == "gadgets" && (words[1] == "ki" || words[1] == "ammo")) {
+            c.gadgets = words[1] == "ki";
+            ok = true;
         } else if (n == 2 && detail::Number(words[1], &v)) {
             if (w == "most" && v >= 1.0 && v <= kMostKeys) {
                 c.most = static_cast<float>(v);
@@ -313,7 +345,8 @@ inline Config Parse(const std::string& text) {
             if (w == "cost" && AbilityOfId(words[1], &a) && v >= 0.0 && v <= kMostCost) {
                 c.costs[static_cast<int>(a)].ki = static_cast<float>(v);
                 ok = true;
-            } else if (w == "cooldown" && AbilityOfId(words[1], &a) && v >= 0.0 && v <= 600.0) {
+            } else if (w == "cooldown" && AbilityOfId(words[1], &a) && !IsGadget(a) && v >= 0.0 &&
+                       v <= 600.0) {
                 c.costs[static_cast<int>(a)].cooldownMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
                 ok = true;
             } else if (w == "gain" && SourceOfId(words[1], &s) && s != Source::Regen && s != Source::Ibuki && v >= 0.0 &&

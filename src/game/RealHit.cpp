@@ -70,6 +70,7 @@
 #include "game/GhostHost.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KiGame.h"
+#include "game/GadgetKiGame.h"
 #include "game/GenjutsuGame.h"
 #include "game/KanashibariGame.h"
 #include "game/RescueGame.h"
@@ -3362,6 +3363,16 @@ void ServeDirectAsks(uintptr_t jin) {
         if (why) {
             answer = da::Answer::Unavailable;
         }
+        // A drink paid with Ki (GadgetKi.h): paid before the ask, given back if the game says no.
+        // Too little after all (another art was faster): refused there, and no button either.
+        auto heal = gadgetki::Heal::Games;
+        if (action == da::Action::Heal && !why) {
+            heal = gadgetki::BeginHeal(jin);
+            if (heal == gadgetki::Heal::Refused) {
+                da::Box().Reply(action, da::Answer::Yes);  // the press is over
+                continue;
+            }
+        }
         for (const uint64_t key : spec.keys) {
             if (why || !key || answer == da::Answer::Yes) {
                 break;
@@ -3382,6 +3393,9 @@ void ServeDirectAsks(uintptr_t jin) {
                     break;
                 }
             }
+        }
+        if (heal == gadgetki::Heal::Paid) {
+            gadgetki::EndHeal(jin, answer == da::Answer::Yes);
         }
         da::Box().Reply(action, answer);
         if (answer == da::Answer::Yes) {

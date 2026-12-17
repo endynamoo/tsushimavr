@@ -9,13 +9,14 @@
 //
 //   take     the grip takes one as before (the kunai on the left forearm, an arrow at the quiver)
 //   more     while that grip is held at the source (Counter's `atSource`), each press of the same
-//            hand's trigger adds one more (a haptic tick), up to the item's most (kunai_max 3,
-//            arrows_max 4) and never more than the player has (Limit: the game's own count, the
-//            kunai's KunaiClipSize-capped stock or the bow's arrows). The trigger pressed there
-//            does not reach the game (no attack while counting)
+//            hand's trigger adds one more (a haptic tick), up to the item's most (kunai_max 5,
+//            arrows_max 4) and never more than the player can pay for (Limit: what their Ki buys,
+//            GadgetKi.h; with ki.txt `gadgets ammo` the game's own count). The trigger pressed
+//            there does not reach the game (no attack while counting)
 //   show     each held one is drawn between the fingers, its slot from the hand's own knuckles
 //            (Slots), so it follows the hand: kunai fanned out of the fist like claws, handles in
-//            the fist and blades out between the knuckles; arrows parallel, one in each gap
+//            the fist and blades out between the knuckles, the 4th beside the index finger and
+//            the 5th beside the little one (four fingers have three gaps); arrows parallel, one in each gap
 //            (index-middle, middle-ring, ring-little) and the 4th over the index knuckle under
 //            the thumb, nocks toward the wrist: with the fist up, a column
 //   use      kunai: the throw lets go of all of them in a fan around the throw's line (Fan),
@@ -53,7 +54,9 @@ inline const char* KindName(Kind kind) {
     return "?";
 }
 
-inline constexpr int kMostKunai = 3;   // one per finger gap
+// The three finger gaps, then one on either side of the fingers (2026-12-17, the owner: "Fan should
+// be 5 since we have 5 and all 5 cost 1 ki"; it was 3).
+inline constexpr int kMostKunai = 5;
 inline constexpr int kMostArrows = 4;  // the three gaps and the thumb's
 inline constexpr int kSlots = 4;       // 0..2 the gaps from the index side, 3 the thumb's
 
@@ -63,7 +66,7 @@ inline constexpr int kSlots = 4;       // 0..2 the gaps from the index side, 3 t
 
 struct Config {
     bool on = false;
-    int kunaiMax = kMostKunai;    // kunai_max 1..3
+    int kunaiMax = kMostKunai;    // kunai_max 1..5
     int arrowsMax = kMostArrows;  // arrows_max 1..4
     float fanDeg = 4.0f;          // fan_deg 0..20: the arrows' fan, degrees between two
     float kunaiFanDeg = 8.0f;     // kunai_fan_deg 0..45: the kunai's fan, degrees between two
@@ -242,8 +245,15 @@ inline float FanOffset(int i, int n, float deg) {
 // the left hand's its right; the fan turns + to the left (FanDir), so the right hand's offsets
 // are FanOffset's turned over. Before, the right hand's index-side kunai left to the right and
 // its little-finger one to the left: the fan crossed over itself at the hand.
+// The kunai's place across the hand, 0 from the thumb's side: the first three in the gaps from the
+// index, the 4th beside the index finger, the 5th beside the little one.
+inline int KunaiPlace(int i, int n) {
+    if (n <= 3) return i;
+    return i == 3 ? 0 : i == 4 ? 4 : i + 1;
+}
+
 inline float VolleyOffset(int i, int n, float deg, int side) {
-    const float offset = FanOffset(i, n, deg);
+    const float offset = FanOffset(KunaiPlace(i, n), n, deg);
     return side == 1 ? -offset : offset;
 }
 
@@ -405,16 +415,40 @@ inline bool SlotAt(const Hand& h, int slot, Pose* out) {
     return true;
 }
 
-// The i-th of n kunai held as claws: in gap i, held by its ring there (its handle middle, the
+// Where the i-th kunai is held: gap i, then the two outside ones, in the gaps' own plane (a level
+// fan): the 4th past the index finger by half a knuckle's spacing, which lays it between that finger
+// and the thumb of the hand's own pose, the 5th against the little finger's outside, a little more
+// (kLittleOut: clear of its skin; tests/kunai_hand_selftest.cpp).
+inline constexpr float kLittleOut = 0.65f;
+inline bool KunaiSlotAt(const Hand& h, int i, Pose* out) {
+    if (i < 3) return SlotAt(h, i, out);
+    float f[3], a[3], b[3];
+    if (i >= kMostKunai || !HandAxes(h, f, a, b)) return false;
+    const int edge = i == 3 ? 0 : 3;   // the index's knuckle, the little finger's
+    const int next = i == 3 ? 1 : 2;
+    const float past = i == 3 ? kThumbOut : kLittleOut;
+    for (int k = 0; k < 3; ++k) {
+        out->at[k] = h.knuckle[edge][k] + past * (h.knuckle[edge][k] - h.knuckle[next][k]) - b[k] * kGapPalm;
+        out->z[k] = f[k];
+        out->x[k] = a[k];
+        if (!std::isfinite(out->at[k])) return false;
+    }
+    Cross(out->z, out->x, out->y);
+    return true;
+}
+
+// The i-th of n kunai held as claws: in its slot, held by its ring there (its handle middle, the
 // shape's 0, `shift` cm out along it, kKunaiRing by default), its handle and blade (the shape's +Z)
 // out between the knuckles, fanned kClawDeg apart across the hand about its back (the middle one
 // straight on).
 inline bool KunaiPose(const Hand& h, int i, int n, Pose* out, float shift = kKunaiRing) {
-    if (i < 0 || i >= 3 || n < 1) return false;
+    if (i < 0 || i >= kMostKunai || n < 1 || (i >= 3 && i >= n)) return false;
     Pose slot;
     float f[3], a[3], b[3];
-    if (!SlotAt(h, i, &slot) || !HandAxes(h, f, a, b)) return false;
-    const float rad = FanOffset(i, n < 3 ? n : 3, -kClawDeg) * kDegree;  // index side toward the thumb
+    if (!KunaiSlotAt(h, i, &slot) || !HandAxes(h, f, a, b)) return false;
+    // Index side toward the thumb. From three on each keeps its line as more are added (the middle
+    // gap's straight on): a 4th and a 5th come outside them.
+    const float rad = (n < 3 ? FanOffset(i, n, -kClawDeg) : FanOffset(KunaiPlace(i, 5), 5, -kClawDeg)) * kDegree;
     float z[3], x[3];
     // About the back, + turns forward toward the thumb's side (the left hand's back is mirrored).
     Turn(f, b, h.side == 1 ? rad : -rad, z);

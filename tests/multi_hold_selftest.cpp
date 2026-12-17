@@ -35,7 +35,7 @@ void TestParse() {
     const mh::Config none = mh::Parse(false, "kunai_max 2");
     Check("parse: no file, off", !none.on);
     const mh::Config d = mh::Parse(true, "");
-    Check("parse: defaults", d.on && d.kunaiMax == 3 && d.arrowsMax == 4 && d.fanDeg == 4.0f &&
+    Check("parse: defaults", d.on && d.kunaiMax == 5 && d.arrowsMax == 4 && d.fanDeg == 4.0f &&
                                  d.kunaiFanDeg == 8.0f && d.volley && d.gapMs == 120 &&
                                  d.sourceShare == 2.0f);
     const mh::Config c = mh::Parse(true, "kunai_max 2\narrows_max 3\nfan_deg 6\nkunai_fan_deg 15\n"
@@ -48,9 +48,9 @@ void TestParse() {
     // fan_deg is its own word: kunai_fan_deg alone does not set it.
     const mh::Config k = mh::Parse(true, "kunai_fan_deg 20");
     Check("parse: fan_deg not inside kunai_fan_deg", k.fanDeg == 4.0f && k.kunaiFanDeg == 20.0f);
-    const mh::Config bad = mh::Parse(true, "kunai_max 4 arrows_max 9 fan_deg 40 kunai_volley 2");
+    const mh::Config bad = mh::Parse(true, "kunai_max 6 arrows_max 9 fan_deg 40 kunai_volley 2");
     Check("parse: out of range keeps the default",
-          bad.kunaiMax == 3 && bad.arrowsMax == 4 && bad.fanDeg == 4.0f && bad.volley);
+          bad.kunaiMax == 5 && bad.arrowsMax == 4 && bad.fanDeg == 4.0f && bad.volley);
     Check("parse: off", !mh::Parse(true, "off\n").on);
     Check("parse: 'off' inside a word is not off", mh::Parse(true, "kickoff 1\n").on);
     Check("parse: most per kind", mh::Most(c, mh::Kind::Kunai) == 2 && mh::Most(c, mh::Kind::Arrow) == 3);
@@ -208,6 +208,12 @@ void TestFan() {
         Check("volley: the left hand's little-finger kunai on the left", left2[0] < -0.1f);
         Check("volley: the middle one on the throw", mh::VolleyOffset(1, 3, 8.0f, 1) == 0.0f &&
                                                        mh::VolleyOffset(1, 3, 8.0f, 0) == 0.0f);
+        // Five: the 4th outside the index's, the 5th outside the little finger's, 8 deg apart.
+        const float want[5] = {8.0f, 0.0f, -8.0f, 16.0f, -16.0f};
+        bool five = true;
+        for (int i = 0; i < 5; ++i) five = five && mh::VolleyOffset(i, 5, 8.0f, 1) == want[i];
+        Check("volley: five, the 4th and the 5th on the outside", five);
+        Check("volley: four, centred", mh::VolleyOffset(3, 4, 8.0f, 1) == 12.0f && mh::VolleyOffset(2, 4, 8.0f, 1) == -12.0f);
         Check("volley: one alone on the throw", mh::VolleyOffset(0, 1, 8.0f, 1) == 0.0f);
     }}
 
@@ -309,7 +315,22 @@ void TestSlots() {
     const float t0 = std::atan2(two[0].z[1], two[0].z[0]) / mh::kDegree - ahead;
     const float t1 = std::atan2(two[1].z[1], two[1].z[0]) / mh::kDegree - ahead;
     Check("kunai: two fanned evenly", Near(t0, -t1, 0.01f) && t0 > 0.0f);
-    Check("kunai: no fourth", !mh::KunaiPose(h, 3, 3, &two[0]));
+    Check("kunai: no fourth of three", !mh::KunaiPose(h, 3, 3, &two[0]) && !mh::KunaiPose(h, 5, 5, &two[0]));
+    // Five: the first three where they were, the 4th past the index, the 5th past the little finger,
+    // one level fan, kClawDeg apart.
+    mh::Pose fan[5];
+    bool placed = true, same = true, level = true;
+    for (int i = 0; i < 5; ++i) placed = placed && mh::KunaiPose(h, i, 5, &fan[i]);
+    for (int i = 0; i < 3; ++i) same = same && Near3(fan[i].at, k[i].at, 1e-4f) && Near3(fan[i].z, k[i].z, 1e-4f);
+    const int order[5] = {3, 0, 1, 2, 4};  // from the thumb's side
+    for (int i = 0; i + 1 < 5; ++i) {
+        const mh::Pose &l5 = fan[order[i]], &r5 = fan[order[i + 1]];
+        level = level && Near(mh::Apart(l5.z, r5.z), mh::kClawDeg, 0.05f) && l5.at[1] > r5.at[1] + 1.2f &&
+                Near(l5.at[2], r5.at[2], 0.01f);
+    }
+    Check("kunai: five placed", placed);
+    Check("kunai: the first three stay as more are added", same);
+    Check("kunai: five, one level fan from the thumb's side", level);
     // The left hand is the mirror: its back still out of its back, its index-side kunai toward
     // its thumb.
     mh::Hand l = h;

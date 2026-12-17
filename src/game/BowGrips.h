@@ -305,6 +305,9 @@ struct Reaches {
     // Jin has none of the arrow kind the half bow is set to (quiver_mesh.txt, QuiverMesh.h):
     // the quiver gives nothing. Not known is not empty.
     bool quiverEmpty = false;
+    // Ki pays for the arrows and there is too little for one (GadgetKiGame.h CanPay): none is taken
+    // and none is nocked.
+    bool unpaid = false;
     // grab_system.txt's selection (phase 3): the grab system does not hover the quiver for the
     // right hand now (it hovers another thing, or nothing yet: a hand still sweeping in, faster
     // than its hover follows). Its word goes before the old choosers' (the hilt, in front).
@@ -332,6 +335,7 @@ enum class Refusal {
     InFront,        // the grip is in front of him, not behind him where these hang
     Below,          // the left grip is not over the shoulder (kBowAbove): not the bow's
     Empty,          // at the quiver, but none of the arrows the bow is set to are left
+    Unpaid,         // too little Ki for an arrow (GadgetKi.h): at the quiver, or as it would nock
     NotHovered,     // grab_system.txt: the grab system hovers another thing (or nothing yet)
 };
 
@@ -356,6 +360,7 @@ inline const char* RefusalName(Refusal why) {
         case Refusal::SwordOut: return "the sword is out (bow_grips.txt's 8th number is 0)";
         case Refusal::GourdFirst: return "the gourd is nearer and goes first";
         case Refusal::Empty: return "no arrows left";
+        case Refusal::Unpaid: return "too little Ki for an arrow";
         case Refusal::NotHovered:
             return "the grab system does not hover the quiver yet (another thing, or nothing: "
                    "with the bow held it takes the arrow while RG stays closed, once it does)";
@@ -397,6 +402,9 @@ inline Refusal Take(const Reaches& r, const Reach& reach, bool left, const Confi
         return Refusal::OutOfReach;
     }
     // None left (quiver_mesh.txt): as a gadget with none left, the quiver gives nothing.
+    if (!left && r.unpaid) {
+        return Refusal::Unpaid;
+    }
     if (!left && r.quiverEmpty) {
         return Refusal::Empty;
     }
@@ -589,7 +597,11 @@ public:
         if (pressed[1] && !arrow_) {
             const bool atString = bow_ && in.tracked && nock.nock;
             if (config.quiver == Quiver::None) {
-                if (atString) {
+                if (atString && in.reach.unpaid) {
+                    rightTaken_ = true;
+                    out.event = Event::ArrowMissed;
+                    out.refusal = Refusal::Unpaid;
+                } else if (atString) {
                     arrow_ = true;
                     rightTaken_ = true;
                     stage_ = vrbow::Stage::Nocked;
@@ -626,8 +638,8 @@ public:
                 rightTaken_ = true;
                 out.event = Event::TookArrow;
                 out.swordOut = in.reach.swordOut;
-            } else if (late == Refusal::Empty) {
-                reachingQuiver_ = false;  // got there: none left, said once
+            } else if (late == Refusal::Empty || late == Refusal::Unpaid) {
+                reachingQuiver_ = false;  // got there: none left (or to be paid), said once
                 out.event = Event::ArrowMissed;
                 out.refusal = late;
             }
@@ -668,7 +680,13 @@ public:
                 closestAngle_ = nock.angle;
                 closestString_ = nock.string;
             }
-            if (in.tracked && nock.nock && out.event == Event::None) {
+            if (in.tracked && nock.nock && in.reach.unpaid) {
+                if (!unpaidSaid_ && out.event == Event::None) {
+                    unpaidSaid_ = true;  // once each time it comes to the string
+                    out.event = Event::ArrowMissed;
+                    out.refusal = Refusal::Unpaid;
+                }
+            } else if (in.tracked && nock.nock && out.event == Event::None) {
                 stage_ = vrbow::Stage::Nocked;
                 out.event = Event::Nocked;
             } else if (in.tracked && nock.inZone && !nock.angleOk && !refused_ &&
@@ -676,6 +694,7 @@ public:
                 out.event = Event::NockRefused;  // once each time it comes into the zone
             }
             refused_ = in.tracked ? nock.inZone && !nock.angleOk : refused_;
+            unpaidSaid_ = unpaidSaid_ && (!in.tracked || nock.nock);
         } else if (stage_ == vrbow::Stage::Nocked) {
             nearest_ = std::fmin(nearest_, draw_);
             if (draw_ >= bownock::DrawStart(bowConfig.drawStart, nearest_, config.nock.margin) &&
@@ -728,6 +747,7 @@ public:
         if (!bow_ || !arrow_ || stage_ != vrbow::Stage::Ready) {
             closest_ = -1.0f;  // a new arrow, or the bow, measures afresh
             refused_ = false;
+            unpaidSaid_ = false;
         }
         out.drawFrom = stage_ == vrbow::Stage::Nocked
                            ? bownock::DrawStart(bowConfig.drawStart, nearest_, config.nock.margin)
@@ -748,6 +768,7 @@ private:
     bool leftTaken_ = false;
     bool waitSword_ = false;  // the bow taken with the sword out: LT waits for it to go
     bool rightTaken_ = false;
+    bool unpaidSaid_ = false;      // the arrow at the string could not be paid for: said
     bool reachingQuiver_ = false;  // the right grip closed short of the quiver, still held
     bool rtDown_ = false;
     uint64_t rtSince_ = 0;

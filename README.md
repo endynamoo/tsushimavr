@@ -67,7 +67,7 @@ verified in the headset; 🧪 is new and not verified yet.
   the side you're hit from.
 - ✅ **Ink banners and ink menus,** one word a button.
 - ✅ **Magnetic blocking:** your blade meets the strike, your hand is pushed back, and a held guard blocks.
-- ✅ **Three kunai at once, and multi-nock** (up to four arrows). 🧪 Arrows curve into the enemy you aim at.
+- ✅ **Three kunai at once** (🧪 now five), **and multi-nock** (up to four arrows). 🧪 Arrows curve into the enemy you aim at.
 - ✅ **Shuradō: Kanashibari:** every enemy fighting you freezes under a black sun, and one strike kills.
 - ✅ **Your gear:** the bow over your left shoulder, the quiver at your lower back on the right, and kunai on top of your
   forearm.
@@ -204,7 +204,7 @@ may change.
 | Both fists (grip and trigger), thumbs ON the thumb rests (or on the sticks), chambered at your ribs | 🧪 Raiken on; the same stance held 1 s, or taking a weapon, ends it |
 | Both fists (grip and trigger), thumbs OFF the thumb rests (or off the sticks), still at your ribs, nothing in your hands | 🧪 Ibuki: fills your Ki at once |
 | Left grip over the left shoulder, right grip at the lower back on the right | Take the bow, and an arrow from the quiver; draw past the bow and let go to shoot. Each right trigger press adds an arrow, up to four |
-| Right grip at the left forearm | Take a kunai; it's thrown the moment you let go. Each right trigger press adds one, up to three, thrown as a fan |
+| Right grip at the left forearm | Take a kunai; it's thrown the moment you let go. Each right trigger press adds one, up to five (🧪 it was three), thrown as a fan |
 | Right grip on the belt: low on the right hip, just left of it, or further left near the middle | 🧪 The gadget belt: the healing gourd, a smoke bomb, a sticky bomb. Throw by letting go; drink from the gourd with its hand's trigger at your mouth |
 
 **The thumb rest:** pick **Yes** or **No** in the launcher (Controls → 🧪 Thumb rest). Quest and other controllers
@@ -214,12 +214,13 @@ with a thumb rest: Yes. **Sense (PSVR2), Index, Vive, WMR and Pico: No**, and re
 
 ### Ki instead of cooldowns
 
-🧪 **Ki (気)** is the mod's own pool for its skills and jutsu. You hold up to **5 Ki** and start a session with 3.
+🧪 **Ki (気)** is the mod's own pool for its skills, jutsu and gadgets. You hold up to **5 Ki** and start a session with 3.
 **Nothing has a cooldown:** Ki is the only limit, and you "cool down" when you die (after a respawn or a load you
 have at least 2 Ki). You earn Ki by fighting well: a perfect parry 0.5, a perfect dodge 0.4, a parry 0.1, a kill
 0.25, a decapitation 0.5, a hand-to-hand kill 0.35. Out of combat it slowly fills back up to 1. **Ibuki** fills it
-at once. The game's own Resolve (healing, reviving) is separate and untouched. Tune it in `ki.txt`
-([mod settings](docs/MOD-SETTINGS.md)).
+at once. **Gadgets cost Ki instead of ammunition,** so they never run out (`gadgets ammo` in `ki.txt` brings the
+ammunition back). The game's own Resolve (reviving) is separate and untouched. Tune it in `ki.txt`
+([how gadgets are paid](docs/TORSO-GADGETS.md#11a-paid-with-ki-2026-12-17), [mod settings](docs/MOD-SETTINGS.md)).
 
 | Skill | How | Ki |
 |---|---|---|
@@ -230,6 +231,10 @@ at once. The game's own Resolve (healing, reviving) is separate and untouched. T
 | **Iai Flash** (居合) | Draw the katana fast at an enemy | free |
 | 🧪 **Chi-Homura** (血焔) | Its hand sign: a toggle | 1 |
 | 🧪 **Jutsu** | Hand signs (below) | 1 to 3 |
+| 🧪 **An arrow** | Loosed (each arrow of a multi-nock) | 1 |
+| 🧪 **Kunai** | Thrown; the full fan of five is 1 | 0.2 each |
+| 🧪 **A smoke bomb, a sticky bomb** or any other bomb | Thrown | 1 |
+| 🧪 **The healing gourd** | A drink | 1 (no Resolve) |
 
 ### Jutsu (hand signs)
 
@@ -250,7 +255,7 @@ There are three ways to cast them:
 | Jutsu | Two-hand sign (the clap) | One-hand seal and fist seal | What it does | Ki | Empowered (two hands) |
 |---|---|---|---|---|---|
 | **Ghost Host** | Right hand forward | Forward | A toggle: ghostly echoes fight on your side, striking every few seconds and with each of your swings, until you make the sign again or Ki runs out (each echo hit and each hit you take costs a little Ki) | 2 | 1.5× the ghosts |
-| **Kemuri** (煙) | Right hand back | Back | A smoke bomb at your feet, to vanish | One of your smoke bombs, or 1 without one | Three bombs: a wall of smoke |
+| **Kemuri** (煙) | Right hand back | Back | A smoke bomb at your feet, to vanish | 1 | Three bombs: a wall of smoke |
 | **Chi-Homura** (血焔) | Left hand forward | In | A toggle: the blade burns black and red, and every hit you land heals you by a quarter of its damage. | 1 | Twice the heal |
 | **Genjutsu** (幻術) | Both hands forward | Out, then forward | The sky turns black. The next blow that would kill you doesn't: you and your killer swap places in smoke and slow motion, and you stab them in the back. The fight goes on. The sign again ends it | 2 | You're left with half your health, not a quarter |
 | **Hachiman's Fury** | Both hands back, then both forward | Out, then back | A chain of dash-cuts through up to 3 enemies | 3 | Up to 5 enemies |
@@ -459,7 +464,7 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 
 - ✅ The VR bow: an arrow from the quiver in an archer's pinch, drawn with two fingers and loosed when you let go
 - ✅ **Multi-nock:** up to four arrows held and loosed together. 🧪 Arrows curve into the enemy you aim at
-- ✅ Gadgets on your body: up to five kunai on the left forearm, thrown the moment you let go, three at once if you like.
+- ✅ Gadgets on your body: up to five kunai on the left forearm, thrown the moment you let go, three at once if you like (🧪 now up to five).
   They arc into the nearest enemy and stay in the body
 - 🧪 **The gadget belt:** the healing gourd, the smoke bomb and the sticky bomb side by side on the armour's
   surface at your real belt line; drawn at the game's depth and lit by its sun
