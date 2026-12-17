@@ -591,6 +591,18 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![Above a sunny beach camp the onryō leaps from a wall with the katana, comes down on a Mongol in an arc, and drives the blade into him as they land](assets/air-katana.gif)
+
+*Death from above: hold the trigger in the air and leap at the enemy you look at, with the katana or the tanto (2026-12-17, bout 376).*
+
+![On a forest road a bandit's blow meets the tanto in a shower of sparks; the world slows, and the onryō steps in, stabs him in the stomach and lays him down](assets/tanto-counter.gif)
+
+*The perfect parry's counter: the world slows, you swing, and the kill is yours. The tanto goes for the stomach (2026-12-17, bout 376).*
+
+![In Mushin's dark forest one slash takes a bandit's head; it turns in the air, closed at the neck, while his body drops to its knees](assets/mushin-head.gif)
+
+*Mushin, one clean cut at the neck (2026-12-17, bout 376).*
+
 ![In the rain, the onryō raises the katana before three bamboo stalks and cuts through all three with one slanted stroke; the tops fly apart and the stumps keep the blade's angle](assets/bamboo-cut.gif)
 
 *The bamboo strike, for real: no button prompts, one fast and clean cut. The stalks come apart where and how your blade went through them (2026-12-17, bout 373).*
