@@ -82,6 +82,9 @@ inline const std::vector<Default>& All() {
         // grip at their source, held between the fingers, thrown or shot in a fan. Empty: its
         // defaults (kunai_max 3, arrows_max 4, fan_deg 4).
         {L"multi_hold.txt", ""},
+        // The hand on the kunai (KunaiHand.h; the owner 2026-12-17): the reach, one to three held, the
+        // release. Empty: its fitted shapes.
+        {L"kunai_pose.txt", ""},
         {L"quiver_mesh.txt", ""},
         {L"prayer_pose.txt", "apart 0 tilt 0\n"},
         {L"hand_to_hand.txt", "damage 0.65\nwear 0.2\n"},
@@ -132,7 +135,10 @@ inline const std::vector<Default>& All() {
         {L"enemy_weapons.txt", "take\nshield_pitch 90\nshield_face 180\nshield_long 15\n"},
         // The back slot for a taken enemy weapon (BackSlot.h, 2026-12-14). Empty: as it ships.
         {L"back_slot.txt", ""},
-        {L"dismember.txt", "power 0.8\n"},  // no `row ... head`: that was an arm
+        // The owner's live tuning (bout 368, 2026-12-17): a lighter swing still takes a head, and it
+        // flies at the pace the first headset looks settled on. No `row ... head`: that was an arm.
+        {L"dismember.txt",
+         "power 0.8\nhead_push 0.6\nhead_push_most 1000\nhead_lift 450\nfly_most 350\nhead_across 15\nhead_power 0.4\n"},
         {L"ragdoll.txt", "probe live\n"},
         {L"mushin.txt", ""},
         // Raiken (Raiken.h, docs/RAIKEN.md; 2026-12-11, the owner): Mushin for the fists. Empty:

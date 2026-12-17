@@ -117,6 +117,7 @@ removes all of these files.
 | `map_scroll.txt` | choice | Map scroll: grip the small scroll at the right hip, above the gourd, with the right hand to open the game's map, let go to close it (or on the right forearm, with the left hand; or the right thumb alone on its rest at the quiver). A free hand's grip at the right ear holds the focused hearing; the word focus_grip off in the file turns that off. No file: Off; `hip`: Scroll at the right hip; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
 | `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | `kunai_assist 1; kunai_most 5; kunai_speed 0; kunai_range 25; kunai_cone 90` |
 | `multi_hold.txt` | on | Hold more than one: grip a kunai on your forearm or an arrow at the quiver, then each trigger press adds one between your fingers; they throw or shoot together in a fan | empty file |
+| `kunai_pose.txt` | on | Fingers close on the kunai: the hand opens to pinch at your forearm, then holds one, two or three between the fingers | empty file |
 | `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again. No file: On; `off`: Off | empty file |
 | `no_gadget_meshes.txt` | off | Show the gourd, kunai and bombs on Jin and in his hand | - |
 | `no_touch_haptics.txt` | off | Controllers buzz when a hand touches something | - |
@@ -262,7 +263,7 @@ removes all of these files.
 | `hand_signs.txt` | `probe; step 90; tolerance 29; hold 0.15; timeout 2.7; purity 47; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 out in` |
 | `ghost_host.txt` | `visible` |
 | `ki.txt` | empty file |
-| `dismember.txt` | `power 0.8` |
+| `dismember.txt` | `power 0.8; head_push 0.6; head_push_most 1000; head_lift 450; fly_most 350; head_across 15; head_power 0.4` |
 | `ragdoll.txt` | `probe live` |
 | `kage_kubi.txt` | empty file |
 | `iai.txt` | empty file |

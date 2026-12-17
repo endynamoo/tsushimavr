@@ -48,7 +48,9 @@
 namespace tsv::shieldbash {
 
 inline constexpr float kHitDefault = 150.0f;     // cm/s, the owner's "normal swing"
-inline constexpr float kLaunchDefault = 450.0f;  // cm/s, the owner's "super hard"
+// cm/s, the owner's "super hard": 700 since the push is measured toward the person, not along the
+// face (2026-12-17; bout 369's swings met people at 213 to 989).
+inline constexpr float kLaunchDefault = 700.0f;
 inline constexpr float kForceDefault = 1.0f;
 inline constexpr float kDamageDefault = 0.1f;    // of the katana's hit
 inline constexpr float kSlowest = 20.0f;         // cm/s: the least either word takes
@@ -211,6 +213,27 @@ inline Facing FaceInto(const float normal[3], const float velocity[3], const flo
         return f;
     }
     f.ok = true;
+    return f;
+}
+
+// The same for any part of the shield, by the person it meets (2026-12-17, the owner: "Shield bash
+// threshold too high"; bout 369: eight meetings at 213 to 989 cm/s, seven of them refused because
+// the held shield's face, as tuned to the hand, did not lead): what counts is the push toward him.
+// `toward` from the player to the point met; only the ground's two axes, so a lift is no bash.
+inline constexpr float kTowardConeDeg = 70.0f;
+inline Facing PushToward(const float velocity[3], const float toward[3]) {
+    Facing f;
+    f.speed = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]);
+    const float d = std::sqrt(toward[0] * toward[0] + toward[1] * toward[1]);
+    if (!(std::isfinite(f.speed) && f.speed > kStill) || !(std::isfinite(d) && d > 1.0f)) {
+        f.speed = std::isfinite(f.speed) ? f.speed : 0.0f;
+        f.why = "it is not moving, or where he is is not known";
+        return f;
+    }
+    f.push = (velocity[0] * toward[0] + velocity[1] * toward[1]) / d;
+    f.off = std::acos(Clamp(f.push / f.speed, -1.0f, 1.0f, 0.0f)) * 57.2957795f;
+    f.ok = f.off <= kTowardConeDeg;
+    if (!f.ok) f.why = f.off > 90.0f ? "it was moving away from him" : "it only brushed past him";
     return f;
 }
 

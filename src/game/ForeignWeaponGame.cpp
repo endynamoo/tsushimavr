@@ -491,7 +491,8 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
     // outer face ahead), with the live trims (enemy_weapons.txt shield_roll, shield_pitch).
     HoldShield(f, sw.shieldRoll, sw.shieldRollLeft, sw.shieldPitch, sw.shieldPitchLeft, sw.shieldSpin,
                sw.shieldSpinLeft,  // and the round shield spun round its face (shield_spin)
-               sw.shieldFace, sw.shieldFaceLeft, sw.shieldLong, sw.shieldLongLeft);  // shield_face, shield_long
+               sw.shieldFace + (l.type == 18 ? sw.tallFace : 0.0f),  // shield_face, and the tall shield's tall_face
+               sw.shieldFaceLeft + (l.type == 18 ? sw.tallFaceLeft : 0.0f), sw.shieldLong, sw.shieldLongLeft);
     // equip-loot (docs/EQUIPMENT-LOOT.md 1): your gear's kept weapon of this type and charms scale
     // its hit share and its weight.
     float hit = 1.0f, mass = 1.0f;

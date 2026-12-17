@@ -87,6 +87,7 @@ add_library(tsushimavr SHARED
     src/game/EnemyWeaponProbeGame.cpp
     src/game/ForeignWeaponGame.cpp
     src/game/RagdollGame.cpp
+    src/game/SufferingGame.cpp
     src/game/HitReactGame.cpp
     src/game/HitReactBodyGame.cpp
     src/game/BloodGame.cpp
@@ -95,6 +96,7 @@ add_library(tsushimavr SHARED
     src/game/BladeCleaningGame.cpp
     src/game/HeadwearGame.cpp
     src/game/BodyViewGame.cpp
+    src/game/BowViewGame.cpp
     src/game/CombatArbiter.cpp
     src/game/EnemyDodge.cpp
     src/game/DodgeWindowGame.cpp
@@ -2485,6 +2487,17 @@ set_target_properties(hit_react_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for the downed and the suffering (header only: Suffering.h; docs/RAGDOLL.md "Downed
+# is not dead"). Run: build/bin/suffering_selftest.exe
+add_executable(suffering_selftest tests/suffering_selftest.cpp)
+target_include_directories(suffering_selftest PRIVATE src)
+target_compile_options(suffering_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(suffering_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the live ragdoll (header only: LiveRagdoll.h's envelope, tuning, punch
 # impulse and start; a living man punched in the head; the solver's local frame; the parent
 # table from raw bytes; ragdoll.txt `live`; docs/LIVE-RAGDOLL.md). Run:
@@ -2564,6 +2577,18 @@ add_executable(body_view_selftest tests/body_view_selftest.cpp)
 target_include_directories(body_view_selftest PRIVATE src)
 target_compile_options(body_view_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(body_view_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the bow on the back, out of the view with the head (head_view.txt bow; header
+# only: src/game/BowView.h). Run:
+#   build\bin\bow_view_selftest.exe
+add_executable(bow_view_selftest tests/bow_view_selftest.cpp)
+target_include_directories(bow_view_selftest PRIVATE src)
+target_compile_options(bow_view_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(bow_view_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
@@ -3609,6 +3634,10 @@ tsv_selftest(arrow_aim_selftest)
 # Multi-hold: more kunai or arrows in one hand with the trigger, between the fingers, thrown or
 # shot in a fan (MultiHold.h, multi_hold.txt). Run: build/bin/multi_hold_selftest.exe
 tsv_selftest(multi_hold_selftest)
+
+# The hand on the kunai: the reach, one to three held, the release (KunaiHand.h, kunai_pose.txt), and
+# its shapes against the held kunai. Run: build/bin/kunai_hand_selftest.exe
+tsv_selftest(kunai_hand_selftest)
 
 # What the player stuck in a body follows the bone it went into: through the ragdoll, a flying head,
 # a cut-off part (StuckFollow.h). Run: build/bin/stuck_follow_selftest.exe

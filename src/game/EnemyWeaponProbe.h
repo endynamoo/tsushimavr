@@ -156,6 +156,9 @@ struct Switch {
     // axis (shield_long: 180 puts it on the other side of the arm; a few degrees angle it in).
     float shieldFace = 0.0f, shieldFaceLeft = 0.0f;
     float shieldLong = 0.0f, shieldLongLeft = 0.0f;
+    // The tall shield alone (type 18), added to shield_face (2026-12-17, the owner: "Tower shield in R
+    // hand need 90 deg rotation to match L hand, L hand good"): `tall_face`, `tall_face_left`.
+    float tallFace = -90.0f, tallFaceLeft = 0.0f;
     shieldbash::Config bash;  // 2026-12-16: the shield bash's words (ShieldBash.h)
     bool operator==(const Switch&) const = default;
 };
@@ -238,6 +241,8 @@ inline Switch ParseSwitch(bool exists, const std::string& text) {
             s.shieldLongLeft = v;
             leftLong = true;
         }
+        else if (word == "tall_face" && number(-180.0f, 180.0f)) s.tallFace = v;
+        else if (word == "tall_face_left" && number(-180.0f, 180.0f)) s.tallFaceLeft = v;
         else if (word == "noshield_bash") s.bash.on = false;
         else if (word == "shield_bash_hit" && number(shieldbash::kSlowest, shieldbash::kMostHit)) s.bash.hit = v;
         else if (word == "shield_bash_launch" && number(shieldbash::kSlowest, shieldbash::kMostLaunch)) s.bash.launch = v;

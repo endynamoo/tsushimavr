@@ -22,6 +22,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/ModSwitches.h"
@@ -265,6 +266,7 @@ struct Made {
 };
 
 constexpr uint32_t kB = 0x1000, kA = 0x3000, kS = 0x6000, kD = 0x8000, kE = 0xA000;
+constexpr uint32_t kAI = 0xC000, kBI = 0xD000;
 
 Made MadeImage() {
     Made m;
@@ -281,8 +283,14 @@ Made MadeImage() {
     m.Je(kD, kD + 0x400, kListD.next);
     m.Put(kE - kSiteE.checkAt, kSiteE.pattern);
     m.Je(kE, kE + 0x400, kListE.next);
+    m.Put(kAI - kSiteAI.checkAt, kSiteAI.pattern);
+    m.Je(kAI, kAI + 0x400, kSiteAINext);
+    m.Put(kBI - kSiteBI.checkAt, kSiteBI.pattern);
+    m.Je(kBI, kBI + 0x400, kSiteBINext);
+    m.Put(kBI - kSiteBIListBack, kSiteBIList);
     m.sigs = {{"SkinPaletteBinder", kB}, {"SkinnedDrawEmptyA", kA}, {"SkinnedDrawEmptyB", kS},
               {"SkinnedDrawEmptyD", kD}, {"SkinnedDrawEmptyE", kE},
+              {"InstancedDrawEmptyA", kAI}, {"InstancedDrawEmptyB", kBI},
               {"MainView", 0xF000}, {"LocalHero", 0xF100}};
     return m;
 }
@@ -321,6 +329,17 @@ void TestLocate() {
     f = LocateIn(m);
     Check("made: no D, E's list not as expected: A and B still", f.skips() && !f.observeD() &&
                                                                   !f.observeE() && f.siteE == kE);
+    f = LocateIn(MadeImage());
+    Check("made: the instanced twins", f.siteAI == kAI && f.siteBI == kBI && f.byAISig &&
+                                           f.byBISig && f.twins());
+    m = MadeImage();
+    m.bytes[kBI - kSiteBIListBack + 3] = 0xD8;  // BI's list from another slot
+    f = LocateIn(m);
+    Check("made: BI's list elsewhere, no twins, A and B still", !f.twins() && f.siteBI == 0 && f.skips());
+    m = MadeImage();
+    m.Je(kAI, kAI + 0x500, "CC CC CC CC");
+    f = LocateIn(m);
+    Check("made: AI's je elsewhere, no twins, A and B still", !f.twins() && f.siteAI == 0 && f.skips());
     m = MadeImage();
     m.sigs.erase("SkinnedDrawEmptyB");
     f = LocateIn(m);
@@ -435,6 +454,19 @@ void TestGame(const std::string& path) {
     Check("pinned: the main camera +0x1EF09D0", f.mainView == kMainViewRva && kMainViewRva == 0x1EF09D0);
     Check("pinned: D +0xAFC2F2 and E +0xAFCDE3 at their places",
           f.siteD == kSiteD.rva && !f.byDSig && f.siteE == kSiteE.rva && !f.byESig);
+    Check("pinned: the instanced twins +0x646945 and +0xAAEDF8 at their places",
+          f.twins() && f.siteAI == kSiteAI.rva && !f.byAISig && f.siteBI == kSiteBI.rva && !f.byBISig);
+    Check("pinned: the signatures find the twins", findSig("InstancedDrawEmptyA") == kSiteAI.rva &&
+                                                       findSig("InstancedDrawEmptyB") == kSiteBI.rva);
+    // Each pair's choice: cmp byte [rcx+0x1F], 0, then the jump to A (+0x647050) or B (+0xAAFA30).
+    for (const auto& pair : {std::pair<uint32_t, uint32_t>{0x646560, 0x647050}, {0xAAE7B0, 0xAAFA30}}) {
+        const uint8_t* b = exe.At(pair.first, 15);
+        int32_t to = 0;
+        if (b) std::memcpy(&to, b + 11, 4);
+        Check("pinned: a list and its twin by the renderer's +0x1F",
+              b && b[0] == 0x80 && b[1] == 0x79 && b[2] == 0x1F && b[3] == 0 && b[10] == 0xE9 &&
+                  pair.first + 15 + to == pair.second);
+    }
     Check("pinned: every site's list slot", f.aList && f.bList && f.dList && f.eList);
     Check("pinned: the signatures find D and E", findSig("SkinnedDrawEmptyD") == kSiteD.rva &&
                                                      findSig("SkinnedDrawEmptyE") == kSiteE.rva);
