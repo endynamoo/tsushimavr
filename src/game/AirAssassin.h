@@ -33,7 +33,8 @@
 // tanto.txt words (read live; on with no word): `air on|off`, `air stab on|off`, `air land
 // on|off`, `air pull <cm>` (0 to 600), `air reach <cm>` (30 to 250), `air above <cm>` (50 to 400),
 // `air early <cm>` (0 to 1000), `air drop <cm>` (20 to 1000), `air accel <cm/s2>` (0 to 5000),
-// `air keys <hex> ...` (the game's abilities asked, in order, up to 4).
+// `air keys <hex> ...` (the game's abilities asked, in order, up to 4), `air dash ...` (the dash with the
+// right trigger held, AirDash.h: while it runs, and for the rest of its flight, none of the above).
 
 #include <atomic>
 #include <cctype>
@@ -41,6 +42,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+
+#include "game/AirDash.h"
 
 namespace tsv::airassassin {
 
@@ -70,9 +73,11 @@ struct Settings {
     float drop = 180.0f;  // an ordinary hop (1 m) never kills; a leap off the horse or a roof does
     float accel = 900.0f;
     uint64_t keys[kMostKeys] = {kDfaLight, kDfaHeavy, 0, 0};
+    airdash::Settings dash;  // `air dash ...`, with either blade
     bool operator==(const Settings& o) const {
         bool same = on == o.on && stab == o.stab && land == o.land && pull == o.pull && reach == o.reach &&
-                    above == o.above && early == o.early && drop == o.drop && accel == o.accel;
+                    above == o.above && early == o.early && drop == o.drop && accel == o.accel &&
+                    dash == o.dash;
         for (int k = 0; k < kMostKeys; ++k) same = same && keys[k] == o.keys[k];
         return same;
     }
@@ -95,6 +100,7 @@ inline int ParseWords(const std::string* words, int count, int i, Settings* s) {
         s->on = w == "on";
         return 1;
     }
+    if (w == "dash") return 1 + airdash::ParseWords(words, count, i + 1, &s->dash);
     if (w == "keys") {
         uint64_t got[kMostKeys] = {};
         int n = 0;

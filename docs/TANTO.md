@@ -531,3 +531,44 @@ pair would not hold them): the mod's hit.
 | `air reach <cm>`, `air above <cm>` | 100, 200 | the contact |
 | `air early <cm>`, `air drop <cm>` | 350, 100 | asked from this far over them; the least fall |
 | `air keys <hex> ...` | the two `dfa` | the game's abilities asked, in order (up to 4) |
+
+## The air dash (2026-12-17, UNTESTED IN GAME)
+
+The owner, bout 370: "When I Jump off the horse with rt held or when I'm in the air dash me into the enemy
+with slow motion so I can hit the assassination/finisher but pick it up to real time when it connects."
+
+In bout 370 each of the four leaps ended in "nobody struck: no enemy under the landing", with 2 or 3 living
+enemies near: the pull above only bends a landing that is within 250 cm already.
+
+**The rule** (`src/game/AirDash.h`, `air_dash_selftest`; `RealHit.cpp` AirDashStep), with the tanto, the katana or
+an enemy's weapon in the hand and the right trigger held in the air (the leap off the horse, a jump, a fall off
+a roof):
+
+1. **Chosen.** The enemy looked at (within 25 degrees of the gaze's heading), else the nearest within 75
+   degrees of it; within 12 m, at most 2 m above the feet, no wall in between (a ray from chest to chest).
+2. **Dashing.** Straight at a point 140 cm in front of them (95 with the tanto), 40 cm over their feet, at most
+   1600 cm/s of real time, eased at the end. There the samurai hangs while the strike is open. The view never
+   turns. In the jump's flight it is the flight's own velocity (`BigJumpGame.cpp` DashFlight at `+0xC214C6`, the
+   air steer's damping set to 0), so the game's own sweep stops it at a wall. In any other fall the next place is
+   written in the move commit (`RoomMove.cpp` AirDashCommit), with no sweep.
+3. **Slowed.** The world x0.35 from the dash's start, at most 2 s of real time, through the focus slot as
+   Kage-Kubi's slowdown is: the samurai and the hands keep real time.
+4. **Struck.** The player's blade that meets anybody (through a guard) ends the slow motion at once. The tanto:
+   the game's kill from above (`air keys`), else the mod's killing hit. The katana: a cut that takes a part off is
+   the player's own kill; else the game's finisher, by its key only (X in the air is the game's jump attack); else
+   the mod's killing hit. A boss: the hit as any other.
+5. **Missed.** The time runs out, the trigger is let go on the way, or something is in the way: real time eases
+   back over 0.25 s and the samurai drops. No fall damage. One dash a flight, and the rules of "From the air"
+   strike for nobody in the rest of it.
+
+With a blade in the hand, the right trigger pressed or held in the air is the dash's until it is let go: kept from
+the game (its RT) and from Chi-Homura's hold, whether anybody is in reach or not. With it released, "From the
+air" above is unchanged.
+
+| Word in `tanto.txt` | Default | Meaning |
+|---|---|---|
+| `air dash on\|off` | on | all of it |
+| `air dash reach <cm>`, `air dash speed <cm/s>` | 1200, 1600 | how far an enemy may be; the dash, in real time |
+| `air dash slow <x>`, `air dash time <s>` | 0.35, 2 | the world's speed (1: none); the dash and the strike together, real time |
+| `air dash stand <cm>`, `air dash stand_tanto <cm>`, `air dash over <cm>` | 140, 95, 40 | where it arrives |
+| `air dash gaze <deg>`, `air dash wait <s>` | 25, 0.15 | what "looked at" is; after leaving the ground |

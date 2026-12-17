@@ -99,6 +99,8 @@ inline constexpr float kNeckAbove = 150.0f;  // cm over an enemy's feet (Damage.
 //                 go away from its sheath in the saddle, it goes back by itself either way
 //   air on|off, air stab|land on|off, air pull|reach|above|early|drop|accel <n>, air keys <hex>
 //                 ...: the air assassination (AirAssassin.h)
+//   air dash on|off, air dash reach|speed|slow|time|stand|stand_tanto|over|gaze|wait <n>: the dash
+//                 to an enemy from the air with the right trigger held, either blade (AirDash.h)
 //   sheathdrop <cm> its sheath let go further than this from its place on the belt falls (0 to
 //                 100; 35, the katana's scabbard's). 0: never, held within 45 cm (bout 169)
 enum class Button { Y, X, RightTrigger };
