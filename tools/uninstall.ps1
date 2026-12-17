@@ -108,7 +108,7 @@ $names = @(
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
     'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'physical_sword.txt',
     'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'hand_interact.txt', 'walkup.txt', 'auto_traverse.txt', 'auto_interact.txt', 'scabbard.txt', 'dual_wield.txt', 'no_throw_release.txt', 'no_weapon_grip.txt', 'no_two_hand.txt', 'no_sheathe_guard.txt', 'no_weapon_pull.txt', 'no_weapon_collide.txt', 'hand_to_hand.txt', 'parry_kick.txt', 'hand_signs.txt', 'jutsu.txt', 'ki.txt', 'ghost_host.txt', 'weapon_finder.txt', 'no_katana.txt',
-    'sparks.txt',
+    'sparks.txt', 'shield_sounds.txt',
     'anchors.txt', 'no_rein_anchors.txt', 'no_reins_follow_hands.txt',
     'hand_touch.txt', 'self_touch.txt', 'open_hand.txt', 'fingers.txt',
     'no_touch_haptics.txt', 'haptics.txt', 'no_jin_arms.txt', 'no_body_follow.txt', 'no_leg_follow.txt',

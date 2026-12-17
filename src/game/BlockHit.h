@@ -128,6 +128,7 @@ struct Met {
     float push = 0.0f;
     float pull = 0.0f;
     bool sparks = false;
+    bool shield = false;  // set by Show: `arm` held a shield: wood met it, not steel
 };
 // `age` is in seconds. False if there was none.
 bool Last(Met* met, float* age);

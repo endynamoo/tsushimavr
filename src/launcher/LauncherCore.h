@@ -974,6 +974,9 @@ inline const std::vector<Setting>& Settings() {
         // down except the enemies"; VoiceSlowLogic.h). On by default (the owner's rule); not
         // headset-tested yet.
         {Tab::Combat, L"voice_slow.txt", Kind::On, L"Slow voices: in Mushin and the parry's slow motion, the enemies' shouts slow down with the rest of the world", 0, {}, {}, {}, Rule::None, false, true},
+        // A held shield's own sounds (2026-12-17, the owner; ShieldSound.h). On by default (the
+        // owner's rule); not headset-tested yet.
+        {Tab::Combat, L"shield_sounds.txt", Kind::On, L"Shield sounds: a strike your shield stops, and your shield bash, sound like a shield, not like the katana", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"ibuki.txt", Kind::On, L"Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin", 0, {}, {}, {}, Rule::None, false, true},
         // Shuradō: Kanashibari (2026-12-14, the owner's design; Kanashibari.h): the secret jutsu, a
         // beta preview. Its sign is never shown. On by default; not headset-tested yet.

@@ -1291,6 +1291,8 @@ const std::vector<std::string> kControlBefore = {
     // sparks.txt's words (2026-12-10, render/SparkLook.h): the same file, read for its text too.
     "sparks.txt", "blockhit::SetContactSparks(sparksOn)",
     "blockhit::SetSparksLook(sparks::ParseLook(sparksText))",
+    // A held shield's own sounds (2026-12-17, game/ShieldSound.h), read with the sparks.
+    "shield_sounds.txt",
     "eye_tag.txt", "controller_overlay.txt", "window_sparks.txt", "bow_bend.txt", "no_gadget_meshes.txt",
     "no_highlight.txt", "no_sword_turn.txt", "force_pull_speed.txt", "auto_center.txt", "ride_camera.txt",
     "shadow_distance.txt", "perf_meter.txt", "camera_legacy.txt", "eye_sphere_hide.txt", "eye_anchor.txt", "sneak.txt",
@@ -1395,7 +1397,7 @@ const std::vector<std::string> kControlBefore = {
 // Since P7: each point's rows and the files they read there (P2's rows read their own files
 // inside their features' ReadSwitch; their calls are named).
 const std::vector<std::string> kControlWho = {
-    "AfterBlockEffects blockhit::TableRow: sparks.txt",
+    "AfterBlockEffects blockhit::TableRow: sparks.txt shield_sounds.txt",
     "AfterHaptics blockhit::TableRow: physical_blocks.txt",
     "AfterPhysicalBlocks realhit::TableRow: enemy_guards.txt finishers.txt finisher_old_feel.txt guard_break.txt",
     "AfterGuardBreak roommove::TableRow: combat_pace.txt",

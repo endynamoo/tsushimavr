@@ -36,6 +36,7 @@
 #include "game/ContactSparks.h"
 #include "game/ForeignWeapon.h"
 #include "game/ShieldGuard.h"
+#include "game/ShieldSoundGame.h"
 #include "game/BloodGame.h"
 #include "game/DamagePowerGame.h"
 #include "game/DeathProbeGame.h"
@@ -517,6 +518,7 @@ bool MakeHit(const Hit& hit) {
     std::memset(g_request, 0, sizeof(g_request));  // so that CleanUp is safe after any step
     // legends_enemies.txt: what this hit should do, for a swapped enemy's `hits`.
     legends::NoteSent(hit.target, hit.amount);
+    shieldsound::NoteHit(hit.target);  // a blade's hit ends the shield's hold on the katana's sounds
     if (g_leastTarget && g_leastTarget == hit.target && g_leastId == hit.id && hit.amount > 0.0f) {
         hitskill::NoteLeast(hit.target, g_least);
         g_leastTarget = 0;
@@ -9637,6 +9639,7 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
                                : 0.0f;
         const bool breaks = wear > 0.0f && broken::Breaks(was, wear);
         hit.block = breaks ? broken::BreakingBlock(was, wear) : wear;
+        shieldsound::Bash(side, face.name, jin, target, ray.at, f.push, false);  // before its hit's sounds
         if (!MakeHit(hit)) {
             Log("shield bash: %s (the %s hand) bump on %llX at %.0f cm/s FAILED", face.name, hand,
                 static_cast<unsigned long long>(target), f.push);
@@ -9675,6 +9678,7 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
     if (effect.guardBreak) {
         hit.block = charge::kGuardBreak;
     }
+    shieldsound::Bash(side, face.name, jin, target, ray.at, f.push, true);  // before its hit's sounds
     if (!MakeHit(hit)) {
         Log("shield bash: %s (the %s hand) launch of %llX at %.0f cm/s FAILED", face.name, hand,
             static_cast<unsigned long long>(target), f.push);
