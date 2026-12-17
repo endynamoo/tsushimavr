@@ -37,7 +37,6 @@ constexpr float kHumLevel = 0.35f;    // a bed, under the fight
 
 std::mutex g_configLock;
 Config g_config;
-std::atomic<int> g_rankOverride{0};
 
 struct Asked {
     jutsu::CastIn in;
@@ -109,8 +108,7 @@ double NowS() {
 Config CurrentConfig() {
     std::lock_guard lock(g_configLock);
     Config c = g_config;
-    const int rank = g_rankOverride.load(std::memory_order_relaxed);
-    if (rank > 0) c.rank = arthelp::ClampRank(rank);
+    c.rank = jutsu::RankNow(jutsu::Spell::Tsukumo, c.rank);
     return c;
 }
 
@@ -428,8 +426,6 @@ void SetSettings(bool exists, const std::string& text) {
         Log("%s: %d line(s) of tsukumo.txt not understood, the first: \"%s\"", kName, c.badLines, c.firstBad.c_str());
     }
 }
-
-void SetRank(int rank) { g_rankOverride.store(rank, std::memory_order_relaxed); }
 
 int Placed(gadgetmesh::Placed* out, int most) {
     At at[kMostKunai];

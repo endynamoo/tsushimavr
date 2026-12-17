@@ -23,7 +23,8 @@
 // build is "coming later", cannot be learned or equipped, and slots in by itself when its file
 // registers it; a stand-in (the old spell it replaced, `interim`) casts until then. A rank whose
 // effect is not built yet (`built` false below: the arts' II and III) is shown the same way: flip it
-// when the art's II or III is in. Other parts ask a node's rank (SkillTreeGame.h Rank).
+// when the art's II or III is in. The arts play at the rank learned (JutsuArts.h TreeRank, set by
+// SkillTreeGame.cpp); other parts ask a node's rank (SkillTreeGame.h Rank).
 //
 // The skills that move numbers do it through the files' own words: each rank names the sneak.txt
 // or ki.txt words it sets (RankInfo::sneak, ::ki), added after the player's file; a word the
@@ -169,8 +170,8 @@ inline constexpr Node kNodes[] = {
     {"urami", "Urami", "Urami", "\xE6\x80\xA8", School::Combat, Kind::Art,
      "The blade carries the grudge: every enemy takes one strike fewer, and three marks burst.", 3,
      {R(0, true, "", "A toggle: the blade burns with the onry\xC5\x8D's grudge."),
-      R(2, false, "Tatari", "A burst passes one mark to the nearest enemy within 3 m."),
-      R(3, false, "Onry\xC5\x8D-giri", "An Iai Flash or a Mushin cut on a marked enemy kills outright.")}},
+      R(2, true, "Tatari", "A burst passes one mark to the nearest enemy within 3 m."),
+      R(3, true, "Onry\xC5\x8D-giri", "An Iai Flash or a Mushin cut on a marked enemy kills outright.")}},
     {"hara", "Hara", "Hara", "\xE8\x85\xB9", School::Combat, Kind::Skill, "A deeper breath: Ki holds more keys.", 2,
      {R(1, true, "", "Ki holds 6 keys, not 5.", "", "most 6\n"),
       R(2, true, "", "Ki holds 7 keys.", "", "most 7\n")}},
@@ -184,12 +185,12 @@ inline constexpr Node kNodes[] = {
     {"onibi", "Onibi", "Onibi", "\xE9\xAC\xBC\xE7\x81\xAB", School::Elements, Kind::Art,
      "A ball of ghost fire burns in your hand; throw it and it homes in and burns.", 3,
      {R(0, true, "", "The fire in the hand, thrown as a kunai."),
-      R(2, false, "H\xC5\x8Dka", "Every throw bursts: the fire spreads where it lands."),
+      R(2, true, "H\xC5\x8Dka", "Every throw bursts: the fire spreads where it lands."),
       R(3, false, "Mitsu-bi", "Three wisps in a fan, each to its own enemy.")}},
     {"ikazuchi", "Ikazuchi", "Ikazuchi", "\xE9\x9B\xB7", School::Elements, Kind::Art,
      "Point: the sky answers with a bolt on that enemy.", 3,
      {R(0, true, "", "A bolt: two strikes' damage and a stun."),
-      R(2, false, "Inazuma", "The bolt jumps to 2 more enemies within 6 m."),
+      R(2, true, "Inazuma", "The bolt jumps to 2 more enemies within 6 m."),
       R(3, false, "Raik\xC5\x8D", "The onry\xC5\x8D follows the bolt: a dash-cut through the struck.")}},
     {"raiu", "Raiu", "Raiu", "\xE9\x9B\xB7\xE9\x9B\xA8", School::Elements, Kind::Skill,
      "While Mushin's storm rages, Ikazuchi costs 1 Ki less and always jumps.", 1,
@@ -199,17 +200,17 @@ inline constexpr Node kNodes[] = {
     {"gofu", "Gofu", "Gofu", "\xE8\xAD\xB7\xE7\xAC\xA6", School::Spirit, Kind::Art,
      "Three talismans circle you; each takes one blow meant for you.", 3,
      {R(0, true, "", "3 talismans for 20 s; two hands, 5."),
-      R(2, false, "Kaeshi", "An absorbed blow staggers its striker."),
+      R(2, true, "Kaeshi", "An absorbed blow staggers its striker."),
       R(3, false, "Kekkai", "While it stands, arrows that would reach you are turned away.")}},
     {"hitodama", "Hitodama", "Hitodama", "\xE4\xBA\xBA\xE9\xAD\x82", School::Spirit, Kind::Art,
      "The souls around you come to the onry\xC5\x8D: a quarter of your health back.", 3,
      {R(0, true, "", "A quarter of your health over 1.5 s."),
-      R(2, false, "Shiry\xC5\x8D", "More for every enemy slain near you in the last 30 s."),
-      R(3, false, "Nagori", "After the heal, 1% a second for 15 s.")}},
+      R(2, true, "Shiry\xC5\x8D", "More for every enemy slain near you in the last 30 s."),
+      R(3, true, "Nagori", "After the heal, 1% a second for 15 s.")}},
     {"tsukumo", "Tsukumo", "Tsukumo", "\xE4\xBB\x98\xE5\x96\xAA", School::Spirit, Kind::Art,
      "Spectral kunai circle you and strike nearby enemies on their own.", 3,
      {R(0, true, "", "3 kunai for 30 s or 9 strikes."),
-      R(2, false, "", "5 kunai always, striking every 0.8 s."),
+      R(2, true, "", "5 kunai always, striking every 0.8 s."),
       R(3, false, "Kakure-tsukumo", "They strike the unaware too, silently.")}},
     {"ghost_host", "Host", "Ghost Host", "", School::Spirit, Kind::Art,
      "A toggle: echoes of the onry\xC5\x8D fight on your side.", 1,
@@ -231,7 +232,7 @@ inline constexpr Node kNodes[] = {
     {"sumigakure", "Sumigakure", "Sumigakure", "\xE5\xA2\xA8\xE9\x9A\xA0\xE3\x82\x8C", School::Stealth, Kind::Art,
      "The onry\xC5\x8D dissolves into ink: unseen by the unaware, lost in smoke by the rest.", 3,
      {R(0, true, "", "8 s of ink and a smoke bomb at your feet."),
-      R(2, false, "Sumi-nagare", "14 s, and a sprint no longer ends it."),
+      R(2, true, "Sumi-nagare", "14 s, and a sprint no longer ends it."),
       R(3, false, "Sumi-uchi", "The first strike from the ink is an assassination.")}},
     {"kagefumi", "Kagefumi", "Kagefumi", "\xE5\xBD\xB1\xE8\xB8\x8F\xE3\x81\xBF", School::Stealth, Kind::Art,
      "Point to a spot within 8 m: you are there, silently.", 3,
@@ -335,10 +336,13 @@ inline const jutsu::Art* ArtOf(const Node& n) {
 // The node of a spell; nullptr: none (the guide).
 inline const Node* NodeOfSpell(jutsu::Spell s) { return NodeOf(jutsu::SpellId(s)); }
 
-// Rank `rank` of `n` can be had in this build: its effect is built, and an art has code to cast it.
+// Rank `rank` of `n` can be had in this build: its effect is built, and an art has code to cast it (its
+// own for II and III: a stand-in has none of them).
 inline bool Built(const Node& n, int rank) {
     const RankInfo* r = RankAt(n, rank);
-    return r && r->built && (n.kind == Kind::Skill || ArtOf(n) != nullptr);
+    if (!r || !r->built) return false;
+    const jutsu::Art* art = ArtOf(n);
+    return n.kind == Kind::Skill || (art && (rank <= 1 || !art->interim));
 }
 
 // --- Deeds and Tama -----------------------------------------------------------------------------

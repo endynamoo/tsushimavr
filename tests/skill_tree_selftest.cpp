@@ -221,6 +221,32 @@ void TestNotBuilt() {
     Registry(true);
     Check("built: once its code registers", Learn(&st, s, "kagefumi").why == Why::Ok &&
                                                 RankOf(st, s, "kagefumi") == 1 && NotLearned(st, s).size() == 3);
+    // With every art's own code in: the II and III that are built are the tree's to sell, the others
+    // come later (the arts play at them: JutsuArts.h RankNow).
+    js::Arts().Clear();
+    for (const Node& n : kNodes) {
+        js::Spell spell = js::Spell::Count;
+        if (SpellFor(n, &spell)) js::Register({.id = n.id, .cast = CastNothing});
+    }
+    std::string sold;
+    for (const Node& n : kNodes) {
+        for (int rank = 2; n.kind == Kind::Art && rank <= n.ranks; ++rank) {
+            if (Built(n, rank)) sold += std::string(n.id) + " " + Roman(rank) + "; ";
+        }
+    }
+    Check("built: the arts' upgrades in this build: " + sold,
+          sold == "urami II; urami III; onibi II; ikazuchi II; gofu II; hitodama II; hitodama III; tsukumo II; sumigakure II; ");
+    State rich = With(50.0);
+    Check("built: Urami II waits for 3 spent, then is learned",
+          Learn(&rich, s, "urami").why == Why::NeedSpent && Learn(&rich, s, "hara").why == Why::Ok &&
+              Learn(&rich, s, "zanshin").why == Why::Ok && Learn(&rich, s, "mimi").why == Why::Ok &&
+              Learn(&rich, s, "urami").why == Why::Ok && RankOf(rich, s, "urami") == 2);
+    js::TreeRank(js::Spell::Urami).store(2);
+    Check("rank: the art plays at the tree's, or its file's when higher",
+          js::RankNow(js::Spell::Urami, 1) == 2 && js::RankNow(js::Spell::Urami, 3) == 3 &&
+              js::RankNow(js::Spell::Gofu, 1) == 1 && js::RankNow(js::Spell::Gofu, 0) == 1 &&
+              js::RankNow(js::Spell::Gofu, 9) == 3);
+    js::TreeRank(js::Spell::Urami).store(0);
     Registry(false);
 }
 

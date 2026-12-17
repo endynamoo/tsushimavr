@@ -133,6 +133,7 @@ void Step(uintptr_t jin, bool dead, uint64_t now) {
         ask = g_ask;
         g_ask = Asked();
         s = g_settings;
+        s.rank = jutsu::RankNow(Spell::Sumigakure, s.rank);
         if (feetRead) {
             g_jin = jin;
             std::memcpy(g_feet, feet, sizeof(g_feet));
@@ -253,6 +254,7 @@ bool InkScene(uint64_t now, realm::Scene* out) {
         closeAt = g_cloak.closeAt();
         cut = g_cloak.cut();
         s = g_settings;
+        s.rank = jutsu::RankNow(Spell::Sumigakure, s.rank);
         jin = g_jin;
         std::memcpy(feet, g_feet, sizeof(feet));
     }

@@ -13,8 +13,6 @@ namespace tsv::onibi {
 
 // onibi.txt read (the XR thread, when it changed).
 void SetSettings(bool exists, const std::string& text);
-// The skill tree's rank for it (0: the file's `rank`).
-void SetRank(int rank);
 
 // Any thread: the fire burns in hand `side` now, so that hand's grip is the fire's: it takes no
 // weapon, gadget or rein (HeadTracking.cpp, with the fist gate's own suppression).

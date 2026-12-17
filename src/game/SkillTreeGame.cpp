@@ -134,7 +134,24 @@ void TookLocked(const State& st, const std::string& from) {
         unknown.empty() ? "" : ("; kept, not known to this build: " + unknown).c_str());
 }
 
+// g_mu held: each art plays at the rank learned (JutsuArts.h TreeRank).
+void RanksLocked() {
+    std::string said;
+    bool changed = false;
+    for (const Node& n : kNodes) {
+        jutsu::Spell spell = jutsu::Spell::Count;
+        if (n.kind != Kind::Art || n.ranks < 2 || !SpellFor(n, &spell)) continue;
+        // A rank not built yet (skill_tree.txt all) plays as the last one that is.
+        int rank = RankOf(g_state, g_settings, n);
+        while (rank > 1 && !n.rank[rank - 1].built) --rank;
+        changed = jutsu::TreeRank(spell).exchange(rank, std::memory_order_relaxed) != rank || changed;
+        if (rank > 1) said += (said.empty() ? "" : ", ") + std::string(n.id) + " " + Roman(rank);
+    }
+    if (changed) Log("%s: the arts play at: %s", kName, said.empty() ? "rank I, all" : (said + "; the rest rank I").c_str());
+}
+
 SlotWord WordLocked() {
+    RanksLocked();  // what the loadout is told goes with what the arts play at
     SlotWord w;
     w.extraSlots = ExtraSlots(g_state, g_settings);
     w.notLearned = NotLearned(g_state, g_settings);

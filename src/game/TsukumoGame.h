@@ -14,8 +14,6 @@ namespace tsv::tsukumo {
 
 // tsukumo.txt read (the XR thread, when it changed).
 void SetSettings(bool exists, const std::string& text);
-// The skill tree's rank for it (0: the file's `rank`).
-void SetRank(int rank);
 
 // For the overlays (CameraProbe.cpp ProjectOverlays): the spirit kunai as meshes (in the ring and
 // flying; at most `most`), and their spirit light (a wisp at each, a hit's flash).

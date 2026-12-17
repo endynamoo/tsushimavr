@@ -343,7 +343,9 @@ void SetSettings(bool exists, const std::string& text) {
 
 Settings Current() {
     std::lock_guard lock(g_settingsLock);
-    return g_settings;
+    Settings s = g_settings;
+    s.rank = jutsu::RankNow(jutsu::Spell::Urami, s.rank);
+    return s;
 }
 
 bool On() { return g_on.load(std::memory_order_relaxed); }

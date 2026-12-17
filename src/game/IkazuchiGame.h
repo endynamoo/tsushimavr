@@ -18,9 +18,6 @@ namespace tsv::ikazuchi {
 // The XR thread, when ikazuchi.txt changes (or first): whether it is there, and its text.
 void SetSettings(bool exists, const std::string& text);
 
-// The skill tree's rank (1 to 3; 0: ikazuchi.txt's). Any thread.
-void SetRank(int rank);
-
 // Each XR frame (the hand signs' update, after the jutsu sounds' tick): the aim and its line, the
 // release, the strike's answer, the sounds and the feel; the 10 s line. `paused`: a menu, a
 // cutscene, not in play.

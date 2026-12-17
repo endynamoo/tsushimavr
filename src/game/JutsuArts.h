@@ -28,6 +28,7 @@
 //
 // Pure: tests/jutsu_selftest.cpp.
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -268,6 +269,20 @@ inline Registry& Arts() {
 inline bool Register(const Art& art) {
     const Added a = Arts().Add(art);
     return a == Added::New || a == Added::Replaced;
+}
+
+// The skill tree's rank of each art (SkillTreeGame.cpp sets it, at most a second after the tree
+// changes; 0: the tree says nothing). Any thread, no lock.
+inline std::atomic<int>& TreeRank(Spell s) {
+    static std::atomic<int> ranks[kSpells + 1] = {};
+    const int i = static_cast<int>(s);
+    return ranks[i >= 0 && i < kSpells ? i : kSpells];
+}
+// The rank an art plays at: the tree's, or its own file's `rank` (a test's) when that is higher.
+inline int RankNow(Spell s, int file) {
+    int rank = TreeRank(s).load(std::memory_order_relaxed);
+    if (file > rank) rank = file;
+    return rank < 1 ? 1 : rank > 3 ? 3 : rank;
 }
 
 // What the player reads, after the art's name, when a cast did not go (the owner, 2026-12-17: the

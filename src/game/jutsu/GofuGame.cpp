@@ -37,7 +37,6 @@ constexpr uint64_t kSummaryMs = 10000;
 // gofu.txt (the XR thread writes, any thread reads).
 std::mutex g_settingsLock;
 Settings g_settings = Parse(false, "");
-std::atomic<int> g_rank{1};
 
 // The ward (the XR thread raises it, the game's thread takes hits and runs its time, the render
 // thread copies it to draw).
@@ -91,7 +90,9 @@ uintptr_t JinNow() {
 
 Settings SettingsNow() {
     std::lock_guard lock(g_settingsLock);
-    return g_settings;
+    Settings s = g_settings;
+    s.rank = jutsu::RankNow(jutsu::Spell::Gofu, s.rank);
+    return s;
 }
 
 // The look drawn now: the paper, or the lights while its painter is not made.
@@ -311,7 +312,6 @@ void SetSettings(bool exists, const std::string& text) {
         std::lock_guard lock(g_settingsLock);
         g_settings = s;
     }
-    g_rank.store(s.rank, std::memory_order_relaxed);
     if (!s.on) {
         Log("%s: %s: the ward is not cast", kName, exists ? "gofu.txt says off" : "no gofu.txt");
     } else {
@@ -329,8 +329,9 @@ void SetSettings(bool exists, const std::string& text) {
 uint32_t WardedCount() { return g_warded.load(std::memory_order_relaxed); }
 
 bool TurnsArrows() {
+    const int rank = SettingsNow().rank;
     std::lock_guard lock(g_lock);
-    return gofu::TurnsArrows(g_ward, g_rank.load(std::memory_order_relaxed));
+    return gofu::TurnsArrows(g_ward, rank);
 }
 
 namespace {

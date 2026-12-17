@@ -78,7 +78,9 @@ uintptr_t JinNow() {
 
 Settings SettingsNow() {
     std::lock_guard lock(g_settingsLock);
-    return g_settings;
+    Settings s = g_settings;
+    s.rank = jutsu::RankNow(jutsu::Spell::Hitodama, s.rank);
+    return s;
 }
 
 void AddHealed(float v) {

@@ -38,14 +38,12 @@ std::mutex g_settingsLock;
 Config g_config;
 bool g_exists = false;
 
-std::atomic<int> g_rankOverride{0};  // the tree's (0: the file's)
 
 Config ConfigNow(bool* exists = nullptr) {
     std::lock_guard lock(g_settingsLock);
     if (exists) *exists = g_exists;
     Config c = g_config;
-    const int rank = g_rankOverride.load(std::memory_order_relaxed);
-    if (rank > 0) c.rank = arthelp::ClampRank(rank);
+    c.rank = jutsu::RankNow(jutsu::Spell::Ikazuchi, c.rank);
     return c;
 }
 
@@ -628,10 +626,6 @@ void SetSettings(bool exists, const std::string& text) {
             c.firstBad.c_str());
     }
     SayRank(c.rank);
-}
-
-void SetRank(int rank) {
-    if (g_rankOverride.exchange(rank, std::memory_order_relaxed) != rank) SayRank(rank);
 }
 
 bool KeepsTrigger(int side, bool pulled) { return g_triggers.Keep(side, Aiming(), pulled); }

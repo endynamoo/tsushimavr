@@ -38,7 +38,6 @@ constexpr int kMostBursts = 2;
 
 std::mutex g_configLock;
 Config g_config;
-std::atomic<int> g_rankOverride{0};  // the tree's (0: the file's)
 
 // The cast asked by the XR thread, lit by the game's thread.
 struct Asked {
@@ -108,8 +107,7 @@ double NowS() {
 Config CurrentConfig() {
     std::lock_guard lock(g_configLock);
     Config c = g_config;
-    const int rank = g_rankOverride.load(std::memory_order_relaxed);
-    if (rank > 0) c.rank = arthelp::ClampRank(rank);
+    c.rank = jutsu::RankNow(jutsu::Spell::Onibi, c.rank);
     return c;
 }
 
@@ -451,8 +449,6 @@ void SetSettings(bool exists, const std::string& text) {
         Log("%s: %d line(s) of onibi.txt not understood, the first: \"%s\"", kName, c.badLines, c.firstBad.c_str());
     }
 }
-
-void SetRank(int rank) { g_rankOverride.store(rank, std::memory_order_relaxed); }
 
 bool InHand(int side) {
     if (side < 0 || side > 1) return false;
