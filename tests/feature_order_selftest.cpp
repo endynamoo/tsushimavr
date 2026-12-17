@@ -1302,7 +1302,7 @@ const std::vector<std::string> kControlBefore = {
     "no_touch_haptics.txt", "haptics.txt", "physical_blocks.txt",
     // physical_blocks.txt's words (2026-12-11, game/ParriesOnly.h): the same file, read for its text too.
     "blockhit::SetOn(blocksOn)", "blockhit::SetParriesOnly(blade::ParseParriesOnly(blocksText))", "blockhit::SetMagnet(magblock::Parse(blocksText))", "enemy_guards.txt", "realhit::SetGuards(guardsOn, guardsText)",
-    "realhit::SetFinishers(switches::SwitchOn(dir, L\"finishers.txt\"))", "finishers.txt",
+    "finishers.txt", "realhit::SetFinishers(finishersOn)", "realhit::SetTwoHand(katanafinish::Parse(finishersText))",
     "realhit::SetMoveFeel(!switches::SwitchOn(dir, L\"finisher_old_feel.txt\"))", "finisher_old_feel.txt",
     "realhit::SetGuardBreak(switches::SwitchOn(dir, L\"guard_break.txt\"))", "guard_break.txt",
     "guard_stagger.txt", "realhit::SetGuardStagger(staggerOn, staggerText)",
