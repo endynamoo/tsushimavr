@@ -219,7 +219,7 @@ removes all of these files.
 | `record_states.txt` | on | Jin and his last foe 20 times a second to state_snaps.bin; block points and moves in the log | - |
 | `gadget_probe.txt` | on | Jin's quick-fire tool, his ammo counts, and every ammo launched near him | - |
 | `death_probe.txt` | on | Enemies dying near Jin: the killing hit, life states, pose jobs and key joints (death_trace.csv), the dropped weapon's fall | - |
-| `enemy_weapons.txt` | on | Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole or a two-handed sword; nopoles: swords only; grip forward\|reverse\|auto: the grip a taken weapon comes in, forward by default); a taken shield guards, makes an attacker recoil when swung into his strike, and bashes with its face: a bump from shield_bash_hit 150 cm/s, sent flying from shield_bash_launch 450 (shield_bash_force 1, shield_bash_damage 0.1 of the katana's hit; noshield_bash: it guards only) | `take` |
+| `enemy_weapons.txt` | on | Dead enemies' weapons: type, box, place, the game's grip, drop group, how long they lie; with pull, what the force pull would take; with take, grip or force pull a dead swordsman's sword or a spearman's pole to fight with it (both hands steer a pole or a two-handed sword; nopoles: swords only; grip forward\|reverse\|auto: the grip a taken weapon comes in, forward by default); a taken shield guards, makes an attacker recoil when swung into his strike, and bashes with its face: a bump from shield_bash_hit 150 cm/s, sent flying from shield_bash_launch 450 (shield_bash_force 1, shield_bash_damage 0.1 of the katana's hit; noshield_bash: it guards only) | `take; shield_pitch 90; shield_face 180; shield_long 15` |
 | `standoff_probe.txt` | on | Standoff states, and Y and D-pad up as they go up (read when the game starts) | - |
 | `wave_trace.txt` | on | The enemy directors' waves twice a second: each member's role and order (attack, wait, shoot) | - |
 | `enemy_census.txt` | on | Every second: the enemies near Jin, their class, health, guard points, move and pair state, distance | - |
@@ -255,7 +255,7 @@ removes all of these files.
 |---|---|
 | `head_view.txt` | `on` |
 | `tanto_impale.txt` | empty file |
-| `dual_wield.txt` | `left_roll -90; flip_spin 3.3` |
+| `dual_wield.txt` | `left_roll -90; flip_spin 2.2` |
 | `grab_system.txt` | empty file |
 | `prayer_pose.txt` | `apart 0 tilt 0` |
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |

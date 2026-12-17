@@ -126,8 +126,10 @@ inline constexpr Control kControls[] = {
      Hand::None, Part::None, Spot::None, Motion::Walk, L"room_scale.txt", Status::Tested, Default::On, L"walk.gif"},
     {Group::Basics, L"Turn", L"Right stick", L"Right stick",
      Hand::Right, Part::Stick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"turn.gif"},
-    {Group::Basics, L"Look", L"Turn your head", L"Camera",
-     Hand::None, Part::None, Spot::None, Motion::Look, nullptr, Status::Tested, Default::On, L"look.gif"},
+    // The focus grip (game/FocusGrip.h, 2026-12-16: the right ear only, for now) has the row that
+    // "Look: turn your head" had: the VR guide's first page is full, and nobody needs that told.
+    {Group::Basics, L"Focused hearing", L"Grip at right ear, hold", L"View",
+     Hand::Either, Part::Grip, Spot::None, Motion::None, L"map_scroll.txt", Status::Tested, Default::On, nullptr},
     {Group::Basics, L"Run", L"Press left stick in", L"L3",
      Hand::Left, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"run.gif"},
     {Group::Basics, L"Jump, climb", L"A button", L"A",
@@ -146,8 +148,6 @@ inline constexpr Control kControls[] = {
     // Ibuki (Ibuki.h): the breath that fills Ki.
     {Group::Basics, L"Ibuki", L"Fists at ribs, thumbs up", L"None",
      Hand::Both, Part::GripTrigger, Spot::None, Motion::Still, L"ibuki.txt", Status::New, Default::On, nullptr},
-    // The focus grip (game/FocusGrip.h, 2026-12-16: the right ear, hold) is not listed: the VR
-    // guide's first page is full (as the War horn row, 2026-12-16).
     // --- Comfort -----------------------------------------------------------------------------
     {Group::Comfort, L"Recenter", L"Hold right stick in", L"None",
      Hand::Right, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"recenter.gif"},
@@ -246,8 +246,8 @@ inline constexpr Control kControls[] = {
     // --- Bow ---------------------------------------------------------------------------------
     {Group::Bow, L"Take bow", L"Left grip behind left shoulder", L"LT",
      Hand::Left, Part::Grip, Spot::LeftShoulder, Motion::None, L"vr_bow.txt", Status::New, Default::On, L"take-bow.gif"},
-    {Group::Bow, L"Take arrow", L"Right grip at right hip", L"None",
-     Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"vr_bow.txt", Status::Changing, Default::On, L"take-arrow.gif"},
+    {Group::Bow, L"Take arrow", L"Right grip at low back, right", L"None",
+     Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"vr_bow.txt", Status::Tested, Default::On, L"take-arrow.gif"},
     {Group::Bow, L"Draw bow", L"Arrow near the bow, pull", L"RT",
      Hand::Right, Part::Grip, Spot::None, Motion::Back, L"vr_bow.txt", Status::New, Default::On, L"draw.gif"},
     {Group::Bow, L"Aim", L"Point the bow", L"Right stick",

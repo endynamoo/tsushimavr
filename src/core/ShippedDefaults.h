@@ -71,7 +71,7 @@ inline const std::vector<Default>& All() {
         {L"physical_sword.txt", ""},
         {L"tanto.txt", ""},
         {L"tanto_impale.txt", ""},
-        {L"dual_wield.txt", "left_roll -90\nflip_spin 3.3\n"},
+        {L"dual_wield.txt", "left_roll -90\nflip_spin 2.2\n"},
         {L"grab_system.txt", ""},
         {L"hand_touch.txt", ""},
         {L"self_touch.txt", ""},
@@ -127,7 +127,9 @@ inline const std::vector<Default>& All() {
         // game's guard window) stops the blade where it meets his weapon or shield; no forced
         // pose; a firm swing (x1) cuts through (EnemyGuard.h, docs/ENEMY-DEFEND.md).
         {L"enemy_guards.txt", "ai\n"},
-        {L"enemy_weapons.txt", "take\n"},
+        // The shield's turns: the owner's live tuning (2026-12-16, round shields in either hand; the left
+        // hand's shield_long mirrors by itself).
+        {L"enemy_weapons.txt", "take\nshield_pitch 90\nshield_face 180\nshield_long 15\n"},
         // The back slot for a taken enemy weapon (BackSlot.h, 2026-12-14). Empty: as it ships.
         {L"back_slot.txt", ""},
         {L"dismember.txt", "power 0.8\n"},  // no `row ... head`: that was an arm
