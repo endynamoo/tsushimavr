@@ -7081,6 +7081,10 @@ void PollActions(XrTime time) {
     }
     // Onibi's fire in a hand (OnibiGame.h): its grip closes round the fire and takes nothing else.
     for (int side = 0; side < 2; ++side) gate.suppress[side] = gate.suppress[side] || onibi::InHand(side);
+    // Ikazuchi's aim (IkazuchiGame.h): the trigger that calls the bolt is not the game's.
+    for (int side = 0; side < 2; ++side) {
+        if (ikazuchi::KeepsTrigger(side, ownTrigger[side] > 0.05f)) gate.stripTrigger[side] = true;
+    }
     if (gate.suppress[0]) pad.leftShoulder = false;
     if (gate.suppress[1]) pad.rightShoulder = false;
     if (gate.stripTrigger[0]) pad.leftTrigger = 0.0f;
@@ -10847,7 +10851,7 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 // The onryō's arts (OnibiGame.h, TsukumoGame.h): Onibi's ghost fire, Tsukumo's spirit light.
                 flame::Draw(g_list, shown.jutsuFire);
                 flame::Draw(g_list, shown.jutsuSpirit);
-                bolt::Draw(g_list, shown.bolt);    // Ikazuchi's lightning (render/BoltMath.h)
+                bolt::Draw(g_list, shown.bolt);  // Ikazuchi's lightning (render/BoltMath.h)
                 // The game's prompts and markers where it drew them in this eye's world, out
                 // of a fight (xr/WorldUi.h): the UI pass's own pixels over the clean world,
                 // outside the HUD's quads (they keep the edges), so nothing is shown twice.

@@ -235,9 +235,10 @@ inline void HoldFlame(const flame::Shown& before, const flame::Shown& now, float
 }
 
 // --- Ikazuchi's lightning (BoltMath.h: X in Y's units) -------------------------------------------
-// Its segments by index: one scene a pair gives the same order in both images while the bolts are
-// the same (a new jag every 40 ms moves the points a little: still near, so mixed); one the earlier
-// image did not have, or moved too far, is shifted by the camera's turn.
+// Each segment says which piece of which jag it is (its key: the scene's, so the same in both
+// eyes). The same piece in both images is put halfway; a new jag's (every 40 ms), or one the
+// earlier image did not have, is as the newer image has it, moved by the camera's turn. Both eyes
+// make the same choice, so a made frame's bolt is one bolt too.
 
 inline void HoldBolt(const bolt::Shown& before, const bolt::Shown& now, float t, const Shift& s, float tanH,
                      float tanV, bolt::Shown* out, Counts* n) {
@@ -252,8 +253,7 @@ inline void HoldBolt(const bolt::Shown& before, const bolt::Shown& now, float t,
         const float* b = before.seg[i];
         const float* w = now.seg[i];
         float* o = out->seg[i];
-        if (was && before.look[i][1] > 0.0f && before.look[i][2] == now.look[i][2] && Near(b[0], b[1], w[0], w[1]) &&
-            Near(b[2], b[3], w[2], w[3])) {
+        if (was && before.look[i][1] > 0.0f && now.key[i] != 0 && before.key[i] == now.key[i]) {
             for (int k = 0; k < 4; ++k) o[k] = Mix(b[k], w[k], t);
             out->look[i][0] = Mix(before.look[i][0], now.look[i][0], t);
             ++held;

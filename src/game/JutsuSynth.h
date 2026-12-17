@@ -32,6 +32,13 @@
 //                  (a 4 s loop, seamless)
 //   TsukumoLaunch  a kunai sent: a metallic ping (an FM bell) and a short whisper
 //   TsukumoHit     its hit: a glassy strike
+// Ikazuchi's (game/Ikazuchi.h, wave A4):
+//   IkazuchiCrackle  while a hand aims: sparse electric clicks that come faster and faster over a
+//                    rising buzz and hiss (1.6 s)
+//   IkazuchiCrack    the strike: a sharp white-noise crack (a 0.5 ms attack, most of it in 20 ms)
+//                    with a bright snap and a low punch under it
+//   IkazuchiThunder  after the crack: brown noise through a low pass (120 Hz), a first swell and
+//                    three rolls, dying over about 3 s
 // Every buffer is mono float at kRate, its peak under kMostPeak (no clipping), its end silent
 // (a loop's end runs on into its start instead: IsLoop).
 //
@@ -54,6 +61,8 @@ enum class Sound : int {
     Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Clap, Bamboo, CastCombat, CastElements, CastSpirit, CastStealth,
     // The arts' own: Onibi and Tsukumo.
     OnibiRoar, OnibiCrackle, OnibiWhoosh, OnibiBurst, TsukumoSummon, TsukumoHum, TsukumoLaunch, TsukumoHit,
+    // Ikazuchi.
+    IkazuchiCrackle, IkazuchiCrack, IkazuchiThunder,
     Count
 };
 inline constexpr int kSounds = static_cast<int>(Sound::Count);
@@ -80,6 +89,9 @@ inline const char* Name(Sound s) {
         case Sound::TsukumoHum: return "tsukumo_hum";
         case Sound::TsukumoLaunch: return "tsukumo_launch";
         case Sound::TsukumoHit: return "tsukumo_hit";
+        case Sound::IkazuchiCrackle: return "ikazuchi_crackle";
+        case Sound::IkazuchiCrack: return "ikazuchi_crack";
+        case Sound::IkazuchiThunder: return "ikazuchi_thunder";
         default: return "?";
     }
 }
@@ -109,6 +121,9 @@ inline constexpr float kTsukumoSummonS = 1.2f;
 inline constexpr float kTsukumoHumS = 4.0f;  // a loop: its tones make whole cycles in it
 inline constexpr float kTsukumoLaunchS = 0.4f;
 inline constexpr float kTsukumoHitS = 0.5f;
+inline constexpr float kIkazuchiCrackleS = 1.6f;
+inline constexpr float kIkazuchiCrackS = 0.5f;
+inline constexpr float kIkazuchiThunderS = 3.5f;
 inline constexpr float kBambooS = 0.4f;  // a stalk cut through (Walkup.h: the stand cut in normal play)
 
 // The air slices: each sign its own length, its own sweep's top and its own noise, so a chain of
@@ -783,6 +798,119 @@ inline std::vector<float> TsukumoHit() {
     return b;
 }
 
+// --- Ikazuchi (game/Ikazuchi.h) ------------------------------------------------------------------
+
+// The clicks' rate (a second) at `u` (0 the start .. 1 the end of the build-up): from kCrackleFirst
+// to kCrackleLast, faster and faster.
+inline constexpr double kCrackleFirst = 12.0, kCrackleLast = 140.0;
+inline double CrackleRate(double u) {
+    u = u < 0.0 ? 0.0 : u > 1.0 ? 1.0 : u;
+    return kCrackleFirst + (kCrackleLast - kCrackleFirst) * u * u;
+}
+// The buzz under it glides up an octave (kBuzzFrom to 2 x).
+inline constexpr double kBuzzFrom = 70.0;
+
+// The build-up: each click a 1 to 3 ms burst of noise through a high band (4.5 kHz), at a rising
+// rate; under them a buzz (a square-ish wave's first odd partials, gliding up an octave, low-passed)
+// and a hiss (band-passed noise at 7 kHz), both rising. The last 0.12 s fade out. `clicksAt` gets the
+// sample each click starts at (the selftest measures the sound against it).
+inline std::vector<float> IkazuchiCrackle(std::vector<size_t>* clicksAt = nullptr) {
+    std::vector<float> b(static_cast<size_t>(Samples(kIkazuchiCrackleS)));
+    Noise noise;
+    noise.s = 0x1CA2C41u;
+    Noise pick;
+    pick.s = 0x5EED5u;
+    BandPass clickBand, hissBand;
+    LowPass buzzLow;
+    double phase = 0.0;
+    float click = 0.0f;       // the click's envelope now
+    float clickDecay = 0.0f;  // a sample's multiplier
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double u = t / kIkazuchiCrackleS;
+        const double swell = std::fmin(1.0, t / 0.04) * (0.25 + 0.75 * u * u);
+        // A new click: its chance this sample is the rate's share of a second.
+        const float r = 0.5f * (pick.Next() + 1.0f);
+        if (r < static_cast<float>(CrackleRate(u) / kRate)) {
+            if (clicksAt) clicksAt->push_back(i);
+            click = 0.35f + 0.65f * 0.5f * (pick.Next() + 1.0f);
+            const float ms = 1.0f + 2.0f * 0.5f * (pick.Next() + 1.0f);
+            clickDecay = static_cast<float>(std::exp(-1.0 / (ms * 0.001 * kRate / 3.0)));
+        }
+        const float n = noise.Next();
+        const float clicks = 4.0f * clickBand.Step(n, 4500.0f, 0.9f) * click;
+        click *= clickDecay;
+        // The buzz: 1st, 3rd and 5th partials of a square, gliding up.
+        const double hz = kBuzzFrom * std::pow(2.0, u);
+        phase += kTwoPi * hz / kRate;
+        const double square = std::sin(phase) + std::sin(3.0 * phase) / 3.0 + std::sin(5.0 * phase) / 5.0;
+        const float buzz = buzzLow.Step(static_cast<float>(square), 900.0f) * 0.25f *
+                           static_cast<float>(0.6 + 0.4 * std::sin(kTwoPi * 9.0 * t));
+        const float hiss = 0.8f * hissBand.Step(n, 7000.0f, 1.4f);
+        b[i] = static_cast<float>(swell) * (clicks + buzz + static_cast<float>(0.5 + 0.5 * u) * hiss);
+    }
+    Finish(&b, 0.55f, 0.12f);
+    return b;
+}
+
+// The strike: a crack of white noise (a 0.5 ms attack; most of it gone in 20 ms, a faint tail of
+// 60 ms), a bright snap (noise band-passed at 2.5 kHz) and a low punch (a 90 Hz sine falling to 55 Hz).
+inline std::vector<float> IkazuchiCrack() {
+    std::vector<float> b(static_cast<size_t>(Samples(kIkazuchiCrackS)));
+    Noise noise;
+    noise.s = 0xC2AC4u;
+    BandPass snap;
+    double phase = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double attack = std::fmin(1.0, t / 0.0005);
+        const float n = noise.Next();
+        const double burst = std::exp(-t / 0.006) + 0.12 * std::exp(-t / 0.06);
+        const float bright = 2.5f * snap.Step(n, 2500.0f, 1.0f) * static_cast<float>(std::exp(-t / 0.025));
+        const double hz = 55.0 + 35.0 * std::exp(-t / 0.05);
+        phase += kTwoPi * hz / kRate;
+        const double punch = 0.7 * std::sin(phase) * std::exp(-t / 0.04);
+        b[i] = static_cast<float>(attack * (n * burst + punch)) + static_cast<float>(attack) * bright;
+    }
+    Finish(&b, 0.85f, 0.05f);
+    return b;
+}
+
+// The rolls after the first swell: when (s), how big, how long they take to die (s).
+inline constexpr double kRollAt[3] = {0.75, 1.35, 2.1};
+inline constexpr double kRollSize[3] = {0.75, 0.55, 0.35};
+inline constexpr double kRollDie[3] = {0.35, 0.45, 0.55};
+
+// A swell: up over `rise` s from `at`, then dying with `die` (0 before `at`).
+inline double Swell(double t, double at, double rise, double die) {
+    if (t < at) return 0.0;
+    const double u = t - at;
+    return u < rise ? (u / rise) * (u / rise) : std::exp(-(u - rise) / die);
+}
+
+// The thunder: brown noise (white noise summed with a slow leak) through two low passes at 120 Hz,
+// a first swell (up by 0.2 s, dying over about 0.6 s) and three rolls; some low-passed noise at
+// 400 Hz in the first swell for its rasp. The last 0.4 s fade out.
+inline std::vector<float> IkazuchiThunder() {
+    std::vector<float> b(static_cast<size_t>(Samples(kIkazuchiThunderS)));
+    Noise noise;
+    noise.s = 0x7B0DDu;
+    LowPass low1, low2, rasp;
+    float brown = 0.0f;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float n = noise.Next();
+        brown = 0.997f * brown + 0.05f * n;
+        const float deep = low2.Step(low1.Step(brown, 120.0f), 120.0f);
+        double env = Swell(t, 0.0, 0.2, 0.6);
+        for (int k = 0; k < 3; ++k) env += kRollSize[k] * Swell(t, kRollAt[k], 0.15, kRollDie[k]);
+        const float grit = rasp.Step(n, 400.0f) * static_cast<float>(0.25 * Swell(t, 0.0, 0.1, 0.35));
+        b[i] = static_cast<float>(env) * (18.0f * deep) + grit;
+    }
+    Finish(&b, 0.8f, 0.4f);
+    return b;
+}
+
 // Each sound's length (s).
 inline float LengthS(Sound s) {
     switch (s) {
@@ -806,6 +934,9 @@ inline float LengthS(Sound s) {
         case Sound::TsukumoHum: return kTsukumoHumS;
         case Sound::TsukumoLaunch: return kTsukumoLaunchS;
         case Sound::TsukumoHit: return kTsukumoHitS;
+        case Sound::IkazuchiCrackle: return kIkazuchiCrackleS;
+        case Sound::IkazuchiCrack: return kIkazuchiCrackS;
+        case Sound::IkazuchiThunder: return kIkazuchiThunderS;
         default: return 0.0f;
     }
 }
@@ -832,6 +963,9 @@ inline std::vector<float> Render(Sound s) {
         case Sound::TsukumoHum: return TsukumoHum();
         case Sound::TsukumoLaunch: return TsukumoLaunch();
         case Sound::TsukumoHit: return TsukumoHit();
+        case Sound::IkazuchiCrackle: return IkazuchiCrackle();
+        case Sound::IkazuchiCrack: return IkazuchiCrack();
+        case Sound::IkazuchiThunder: return IkazuchiThunder();
         default: return {};
     }
 }

@@ -1050,9 +1050,8 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
                           windowRealmDepth.texture ? &windowRealmDepth : nullptr);
         }
     }
-    // Chi-Homura's own fire and the onryō's arts' (Onibi, Tsukumo, Ikazuchi's lightning),
-    // where the 3D view is (recordings:
-    // window_sparks.txt).
+    // Chi-Homura's own fire and the onryō's arts' (Onibi, Tsukumo, Ikazuchi's lightning), where the
+    // 3D view is (recordings: window_sparks.txt).
     if (g_windowSparks.load(std::memory_order_relaxed) && view.vr &&
         (view.flame.strength > 0.0f || view.jutsuFire.strength > 0.0f || view.jutsuSpirit.strength > 0.0f ||
          view.bolt.strength > 0.0f) &&

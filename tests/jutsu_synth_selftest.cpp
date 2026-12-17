@@ -4,7 +4,9 @@
 //
 //   build\bin\jutsu_synth_selftest.exe [--write-wavs <dir>]   (writes <dir>\jutsu_<name>.wav)
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -175,36 +177,79 @@ void TestFizzleAndDrone() {
 // Ikazuchi's three (JutsuSynth.h): the build-up's clicks come faster, the crack is sharp and short,
 // the thunder is low, long and rolls.
 void TestIkazuchi() {
-    const std::vector<float> c = js::Crackle();
-    // Count the clicks: rises of the high band's loudness over a fast threshold, in each half.
-    // The gate a third of the half's own loudest millisecond (the build-up starts soft).
-    const auto clicks = [&](double from, double to) {
-        int count = 0;
-        bool up = false;
-        double loudest = 0.0;
-        for (double t = from; t < to; t += 0.001) loudest = std::fmax(loudest, Rms(c, t, t + 0.001));
-        const double gate = loudest / 3.0;
-        for (double t = from; t < to; t += 0.001) {
-            const double r = Rms(c, t, t + 0.001);
-            if (!up && r > gate) {
-                ++count;
-                up = true;
-            } else if (up && r < 0.5 * gate) {
-                up = false;
+    // Where the synth itself started each click: what there is to hear.
+    std::vector<size_t> made;
+    const std::vector<float> c = js::IkazuchiCrackle(&made);
+    Check("ikazuchi crackle: the same sound with its clicks asked", c == js::Render(js::Sound::IkazuchiCrackle));
+    const auto madeIn = [&](double from, double to) {
+        int n = 0;
+        for (size_t at : made) n += at >= from * js::kRate && at < to * js::kRate ? 1 : 0;
+        return n;
+    };
+    // What the sound has, found from the samples alone: in the clicks' own band (4.5 kHz), a quarter
+    // of a millisecond (shorter than a click) that stands 1.8 times over the middle loudness of the
+    // 10 ms either side. The old counter took a whole half second's loudest millisecond and counted
+    // rises over a third of it, so one loud click hid the softer ones and the rising hiss the rest.
+    std::vector<double> heard;
+    {
+        js::BandPass band;
+        std::vector<double> power(c.size() + 1, 0.0);
+        for (size_t i = 0; i < c.size(); ++i) {
+            const double v = band.Step(c[i], 4500.0f, 0.9f);
+            power[i + 1] = power[i] + v * v;
+        }
+        const size_t window = static_cast<size_t>(js::kRate / 4000), hop = window / 2;
+        std::vector<double> loud;
+        for (size_t i = 0; i + window < c.size(); i += hop) loud.push_back(std::sqrt((power[i + window] - power[i]) / window));
+        const size_t side = static_cast<size_t>(js::kRate / 100) / hop;
+        double last = -1.0;
+        for (size_t i = 1; i + 1 < loud.size(); ++i) {
+            std::vector<double> round(loud.begin() + static_cast<std::ptrdiff_t>(i > side ? i - side : 0),
+                                      loud.begin() + static_cast<std::ptrdiff_t>(std::min(loud.size(), i + side)));
+            std::nth_element(round.begin(), round.begin() + static_cast<std::ptrdiff_t>(round.size() / 2), round.end());
+            const double t = static_cast<double>(i * hop) / js::kRate;
+            if (loud[i] > 1.8 * round[round.size() / 2] && loud[i] >= loud[i - 1] && loud[i] >= loud[i + 1] && t - last > 0.002) {
+                heard.push_back(t);
+                last = t;
             }
         }
-        return count;
+    }
+    const auto heardIn = [&](double from, double to) {
+        int n = 0;
+        for (double t : heard) n += t >= from && t < to ? 1 : 0;
+        return n;
     };
-    const int early = clicks(0.1, 0.6), late = clicks(0.9, 1.4);
-    std::printf("  ikazuchi crackle: %d clicks from 0.1 to 0.6 s, %d from 0.9 to 1.4 s\n", early, late);
-    Check("ikazuchi crackle: the clicks come faster", late > early && early >= 1);
+    // Each heard one is one that was made (within 2 ms): the count counts clicks, not noise.
+    int real = 0;
+    for (double t : heard) {
+        bool near = false;
+        for (size_t at : made) near = near || std::fabs(static_cast<double>(at) / js::kRate - t) <= 0.002;
+        real += near ? 1 : 0;
+    }
+    const int early = heardIn(0.1, 0.6), late = heardIn(0.9, 1.4);
+    std::printf("  ikazuchi crackle: %d clicks made (%d from 0.1 to 0.6 s, %d from 0.9 to 1.4 s); %d heard, %d of them "
+                "made ones (%d early, %d late)\n",
+                static_cast<int>(made.size()), madeIn(0.1, 0.6), madeIn(0.9, 1.4), static_cast<int>(heard.size()), real,
+                early, late);
+    // The rate's own sum over each half second (JutsuSynth.h CrackleRate).
+    const auto due = [](double from, double to) {
+        double n = 0.0;
+        for (double t = from; t < to; t += 0.001) n += 0.001 * js::CrackleRate(t / js::kIkazuchiCrackleS);
+        return n;
+    };
+    Check("ikazuchi crackle: as many clicks made as its rate says (early, late)",
+          Near(madeIn(0.1, 0.6), due(0.1, 0.6), 3.0 * std::sqrt(due(0.1, 0.6))) &&
+              Near(madeIn(0.9, 1.4), due(0.9, 1.4), 3.0 * std::sqrt(due(0.9, 1.4))));
+    Check("ikazuchi crackle: every click heard is one that was made (no other pop in it)", real == static_cast<int>(heard.size()));
+    Check("ikazuchi crackle: 4 of 5 of those made stand out, early and late", early * 5 >= madeIn(0.1, 0.6) * 4 && late * 5 >= madeIn(0.9, 1.4) * 4);
+    Check("ikazuchi crackle: the clicks come faster (half as many again heard late, at least)", 2 * late >= 3 * early);
     Check("ikazuchi crackle: it builds (louder at the end)", Rms(c, 1.2, 1.45) > 2.0 * Rms(c, 0.05, 0.3));
     Check("ikazuchi crackle: the clicks' rate rises", js::CrackleRate(0.0) < js::CrackleRate(0.5) &&
                                                           js::CrackleRate(0.5) < js::CrackleRate(1.0) &&
                                                           Near(js::CrackleRate(1.0), js::kCrackleLast, 1e-6));
     Check("ikazuchi crackle: bright (more over 3 kHz than at the buzz's 70 Hz)",
           Energy(c, 1.0, 1.5, 4500.0) > Energy(c, 1.0, 1.5, 70.0) * 0.3);
-    const std::vector<float> k = js::Crack();
+    const std::vector<float> k = js::IkazuchiCrack();
     std::printf("  ikazuchi crack: loudness 0-20 ms %.3f, 50-100 ms %.3f, 300-400 ms %.4f\n", Rms(k, 0.0, 0.02),
                 Rms(k, 0.05, 0.1), Rms(k, 0.3, 0.4));
     Check("ikazuchi crack: sharp (struck within 1 ms)", Rms(k, 0.0005, 0.002) > 0.15);
@@ -212,7 +257,7 @@ void TestIkazuchi() {
     Check("ikazuchi crack: broad (highs and a low punch)", Energy(k, 0.0, 0.02, 5000.0) > 0.005 &&
                                                              Energy(k, 0.0, 0.08, 70.0) > 0.01);
     Check("ikazuchi crack: louder than the cast's release", js::Peak(k) > js::Peak(js::Cast()) - 0.01f);
-    const std::vector<float> th = js::Thunder();
+    const std::vector<float> th = js::IkazuchiThunder();
     std::printf("  ikazuchi thunder: loudness by 0.25 s:");
     for (double t = 0.0; t < 3.49; t += 0.25) std::printf(" %.3f", Rms(th, t, t + 0.25));
     std::printf("\n");

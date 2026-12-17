@@ -14,7 +14,6 @@
 #include "game/ChiHomuraGame.h"
 #include "game/GenjutsuGame.h"
 #include "game/GhostClones.h"
-#include "game/IkazuchiGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KanashibariGame.h"
 #include "game/JutsuArts.h"

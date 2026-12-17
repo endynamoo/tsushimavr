@@ -83,6 +83,7 @@ inline constexpr Past kPast[] = {
     {L"horse_sword.txt", ""},
     {L"iai.txt", ""},
     {L"ibuki.txt", ""},
+    {L"ikazuchi.txt", ""},
     {L"intro_horde.txt", "10 14 1 72 3 2 8 20 100 1\n"},
     {L"inventory.txt", "on\n"},
     {L"item_banner.txt", "off\n"},

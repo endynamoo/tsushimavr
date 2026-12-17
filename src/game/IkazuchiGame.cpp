@@ -11,9 +11,11 @@
 
 #include "common/Log.h"
 #include "debug/DebugTools.h"
+#include "game/ArtHelp.h"
 #include "game/CameraProbe.h"
 #include "game/EnemyReactionGame.h"
 #include "game/GroundRay.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/JutsuSound.h"
 #include "game/KiGame.h"
@@ -28,6 +30,7 @@ constexpr int kStun = 3;                  // EnemyReaction.h: the game's Stun ou
 constexpr uint64_t kFoesEveryMs = 33;     // the aim's list of enemies, read again this often
 constexpr uint64_t kLogEveryMs = 10000;
 constexpr uint64_t kJumpStepMs = 70;      // II: each jump strikes this long after the last
+constexpr float kRoofFromCm = 80.0f;      // the roof's ray starts this far over his chest (over his head)
 constexpr float kAimNoneCm = 800.0f;      // the aim's line with no enemy chosen: this long
 
 // ikazuchi.txt (the XR thread writes; any thread reads).
@@ -35,16 +38,33 @@ std::mutex g_settingsLock;
 Config g_config;
 bool g_exists = false;
 
+std::atomic<int> g_rankOverride{0};  // the tree's (0: the file's)
+
 Config ConfigNow(bool* exists = nullptr) {
     std::lock_guard lock(g_settingsLock);
     if (exists) *exists = g_exists;
-    return g_config;
+    Config c = g_config;
+    const int rank = g_rankOverride.load(std::memory_order_relaxed);
+    if (rank > 0) c.rank = arthelp::ClampRank(rank);
+    return c;
+}
+
+using jutsusynth::Sound;
+
+// III (docs/JUTSU-TREE.md 4.3) comes after the beta.
+void SayRank(int rank) {
+    if (rank >= 3) {
+        Log("%s: III \"Raiko\" (the onryo follows the bolt with the dash-cut chain) is NOT built: the bolt strikes "
+            "as rank II",
+            kName);
+    }
 }
 
 // --- The XR thread's ----------------------------------------------------------------------------
 
 Life g_life;
-CastAsk g_cast;
+TriggerKeep g_triggers;
+jutsu::CastIn g_cast;
 float g_power = 1.0f;
 uint64_t g_foesAt = 0;
 Foe g_foes[kMostFoes];
@@ -54,7 +74,7 @@ uintptr_t g_chosenWho = 0;
 int g_chosenHand = -1;  // 0 the left, 1 the right, 2 the gaze, -1 none
 float g_chosenCm = 0.0f;
 float g_chosenOff = 0.0f;
-int g_aimHand = 1;      // the hand the line comes from
+int g_aimHand = 1;      // the hand the line comes from, -1 none is known
 uint32_t g_askId = 0;
 
 struct Tally {
@@ -212,8 +232,13 @@ void Aim(uint64_t now, const Config& c) {
     g_chosenHand = choice.hand;
     g_chosenCm = choice.cm;
     g_chosenOff = choice.offDeg;
-    // The line: from the choosing hand, else the right (else the left), to his chest or along it.
-    g_aimHand = choice.hand == 0 || choice.hand == 1 ? choice.hand : known[1] ? 1 : known[0] ? 0 : -1;
+    // The line: from the choosing hand, else the one that cast it (else the other), to his chest or
+    // along the hand.
+    const int first = g_cast.hand == 0 ? 0 : 1;  // the hand that cast it
+    g_aimHand = choice.hand == 0 || choice.hand == 1 ? choice.hand
+                : known[first]                       ? first
+                : known[1 - first]                   ? 1 - first
+                                                     : -1;
     if (g_aimHand < 0) {
         ClearAim();
         return;
@@ -224,14 +249,16 @@ void Aim(uint64_t now, const Config& c) {
     } else {
         for (int k = 0; k < 3; ++k) to[k] = from[g_aimHand][k] + dir[g_aimHand][k] * kAimNoneCm;
     }
-    SetAim(true, g_life.since(), from[g_aimHand], to, static_cast<uint32_t>(g_life.since()) | 1u);
+    // Its jag's seed with the enemy in it: another chosen is another line (BoltMath.h KeyOf).
+    SetAim(true, g_life.since(), from[g_aimHand], to,
+           (static_cast<uint32_t>(g_life.since()) ^ static_cast<uint32_t>(who >> 4)) | 1u);
 }
 
 void Refuse(const char* why, bool quiet) {
     jutsu::Refund(g_cast.spell, why);
-    jutsusound::BoltQuiet();
+    jutsusound::Cut(Sound::IkazuchiCrackle);
     if (!quiet) {
-        jutsusound::Fizzle();
+        jutsusound::Post(Sound::Fizzle);
         xr::CuePulse(0.2f, 40);
     }
     ClearAim();
@@ -263,9 +290,9 @@ void Release(uint64_t now, const Config& c) {
         if (g_ask.handKnown) std::memcpy(g_ask.hand, frame.at[hand], sizeof(g_ask.hand));
         g_ask.power = g_power;
         g_ask.empowered = g_cast.empowered;
-        g_ask.spend = g_cast.spend;
-        g_ask.resolve = g_cast.resolve;
-        g_ask.ability = g_cast.ability;
+        g_ask.spend = g_cast.pay == jutsu::Pay::Resolve;
+        g_ask.resolve = g_cast.ki;
+        g_ask.ability = jutsu::AbilityOf(g_cast.spell);
         g_ask.spell = g_cast.spell;
         g_ask.config = c;
         g_answer = Answer();
@@ -289,16 +316,19 @@ void TakeAnswer(uint64_t now, const Config& c) {
     ClearAim();
     if (!a.made) {
         g_life.Answered(now, false, c);
-        jutsusound::BoltQuiet();
-        jutsusound::Fizzle();
+        jutsusound::Cut(Sound::IkazuchiCrackle);
+        jutsusound::Post(Sound::Fizzle);
         xr::CuePulse(0.2f, 40);
         ++g_tally.refused;
         return;  // the camera update logged it and refunded
     }
     g_life.Answered(now, true, c);
-    camera::AimFrame frame;
-    const float pan = camera::AimFrameNow(&frame) ? PanTo(frame.eye, frame.forward, a.at) : 0.0f;
-    jutsusound::BoltStrike(pan);
+    float pan = 0.0f, gain = 1.0f;
+    camera::EyePose eye{};
+    if (camera::GetEyePose(&eye) && eye.valid) arthelp::PanGain(eye.position, eye.right, a.at, &pan, &gain);
+    jutsusound::Cut(Sound::IkazuchiCrackle);
+    jutsusound::Post(Sound::IkazuchiCrack, CrackGain(gain), pan);  // from him
+    jutsusound::Post(Sound::IkazuchiThunder);                      // all round
     if (g_aimHand == 0 || g_aimHand == 1) {
         xr::PunchPulse(g_aimHand, StrikePulse(a.struck));  // a hard pulse in the pointing hand
     }
@@ -358,102 +388,57 @@ void Fail(const StrikeAsk& ask, const char* why) {
     Reply(a);
 }
 
-}  // namespace
+// --- The art (JutsuArts.h), the XR thread's ------------------------------------------------------
 
-void SetSettings(bool exists, const std::string& text) {
-    const Config c = Parse(exists ? text : std::string());
-    {
-        std::lock_guard lock(g_settingsLock);
-        g_config = c;
-        g_exists = exists;
-    }
-    Log("%s: %s: %s", kName, exists ? "ikazuchi.txt" : "no ikazuchi.txt (the jutsu is refused)",
-        Describe(c).c_str());
-    if (c.badLines > 0) {
-        Log("%s: %d line(s) of ikazuchi.txt not understood, the first: \"%s\"", kName, c.badLines,
-            c.firstBad.c_str());
-    }
-    if (c.rank >= 3) {
-        Log("%s: rank 3 (III Raiko: the onryo follows the bolt with the dash-cut chain) is a HOOK only: the bolt "
-            "strikes as rank 2",
-            kName);
-    }
-}
-
-bool Cast(const CastAsk& ask) {
+bool Cast(const jutsu::CastIn& in) {
     bool exists = false;
     const Config c = ConfigNow(&exists);
-    const uint64_t now = GetTickCount64();
     if (!exists) {
-        Log("%s: REFUSED: ikazuchi.txt is not in the game folder", kName);
+        Log("%s: REFUSED: ikazuchi.txt is not in the game folder (nothing spent)", kName);
         return false;
     }
+    const uint64_t now = GetTickCount64();
     float left = 0.0f;
     const Gate gate = g_life.Begin(now, c, &left);
     switch (gate) {
         case Gate::Go: {
-            g_cast = ask;
-            g_power = PowerOf(c, ask.empowered);
+            g_cast = in;
+            g_power = PowerOf(c, in.empowered);
             g_chosenWho = 0;
             g_chosenHand = -1;
             g_foesAt = 0;
             ++g_tally.casts;
-            jutsusound::BoltBuild(2);
+            jutsusound::Post(Sound::IkazuchiCrackle, 1.0f, jutsusynth::PanFor(in.hand));
             xr::CuePulse(0.3f, 120);
-            Log("%s: CAST (%s, damage x%.2f): a hand points for up to %.1f s; it falls on a trigger, the sign "
-                "again or the aim's time; the cost (%.2f %s) when it strikes",
-                kName, ask.empowered ? "two hands" : "one hand", g_power, c.aimS, ask.spend ? ask.resolve : 0.0f,
-                ki::Unit());
+            Log("%s: CAST (%s, rank %s, damage x%.2f): a hand points for up to %.1f s; it falls on a trigger, the "
+                "sign again or the aim's time; the cost (%.2f %s) only when it strikes",
+                kName, in.empowered ? "two hands" : "one hand", arthelp::RankName(c.rank), g_power, c.aimS,
+                in.pay == jutsu::Pay::Resolve ? in.ki : 0.0f, ki::Unit());
+            SayRank(c.rank);
             return true;
         }
         case Gate::FallNow:
             Log("%s: %s", kName, GateName(gate));
             return true;
         case Gate::Cooling:
-            Log("%s: REFUSED: %s (%.1f s left)", kName, GateName(gate), left);
+            Log("%s: REFUSED: %s (%.1f s left; nothing spent)", kName, GateName(gate), left);
             ki::Refuse("Ikazuchi", ki::Refusal::Cooldown, 0.0f, 0.0f, static_cast<uint64_t>(left * 1000.0f));
             return false;
         default:
-            Log("%s: REFUSED: %s", kName, GateName(gate));
+            Log("%s: REFUSED: %s (nothing spent)", kName, GateName(gate));
             return false;
     }
 }
 
-void XrTick(uint64_t now, bool paused) {
-    Summary(now);
-    const Phase phase = g_life.phase();
-    if (phase != Phase::Aiming && phase != Phase::Striking) return;
-    const Config c = ConfigNow();
-    if (phase == Phase::Aiming && !paused) Aim(now, c);
-    AimIn in;
-    in.now = now;
-    in.trigger[0] = xr::TriggerHeld(0);
-    in.trigger[1] = xr::TriggerHeld(1);
-    in.stop = paused || realhit::JinIsDown();
-    switch (g_life.Step(in)) {
-        case Act::Release:
-            Release(now, c);
-            break;
-        case Act::Cancel:
-            Log("%s: CANCELLED while aiming (%s): nothing paid", kName,
-                paused ? "the game paused, a menu or a cutscene" : "the onryo is down");
-            DropAsk();
-            Refuse("cancelled while aiming", true);
-            break;
-        case Act::Lost:
-            Log("%s: LOST: the camera update did not answer in %llu ms: nothing paid", kName,
-                static_cast<unsigned long long>(kAnswerMs));
-            DropAsk();
-            Refuse("the camera update did not answer", true);
-            ++g_tally.lost;
-            break;
-        default:
-            break;
-    }
-    if (g_life.phase() == Phase::Striking) TakeAnswer(now, c);
+// Aiming now: the sign again lets it fall (the gate asks no cost for it).
+bool Aiming() { return g_life.phase() == Phase::Aiming; }
+
+void FallNow(const char* why) {
+    if (g_life.FallNow()) Log("%s: %s: it falls now", kName, why ? why : "asked");
 }
 
-void GameStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
+// The camera update (jutsu::GameStep, in RealHit's): a released bolt strikes.
+void GameStep(uintptr_t jin, bool dead, uint64_t now) {
     StrikeAsk ask;
     {
         std::lock_guard lock(g_askLock);
@@ -462,8 +447,16 @@ void GameStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
         g_ask.at = 0;
     }
     const Config& c = ask.config;
+    const uintptr_t ignore = realhit::RayIgnore();
     if (now > ask.at && now - ask.at > kAskFreshMs) return Fail(ask, "its ask went stale (the camera update did not run)");
     if (!jin || !ignore || dead) return Fail(ask, !jin || !ignore ? "the onryo is not known" : "the onryo is down");
+    // What it costs is still there (the cast's check was up to `aim` s ago).
+    const uintptr_t base = jutsu::Base();
+    float have = 0.0f;
+    const bool haveKnown = ask.spend && ki::Read(base, &have);
+    if (!ki::Free() && !Affords(ask.spend, haveKnown, have, ask.resolve)) {
+        return Fail(ask, "what it costs was spent while it aimed");
+    }
     // Everyone near enough to be struck, jumped to or stunned.
     Foe foes[kMostFoes];
     uintptr_t who[kMostFoes] = {};
@@ -484,13 +477,14 @@ void GameStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
         }
     }
     if (first < 0 || !foes[first].ok) return Fail(ask, "he is gone, dead or dying");
+    for (int i = 0; i < n; ++i) foes[i].boss = realhit::IsBoss(who[i]);
     int order[kMostStruck] = {};
     const int chained = Chain(foes, n, first, MostStruck(c) - 1, c.jumpCm, order, MostStruck(c));
     // Where it comes from: the sky, or the hand under a roof.
     bool roof = false, rayCast = false;
     if (c.from == From::Auto && groundray::CanCast()) {
         const float* chest = foes[first].chest;
-        const float up[3] = {chest[0], chest[1], chest[2] + 60.0f};
+        const float up[3] = {chest[0], chest[1], chest[2] + kRoofFromCm};
         const float top[3] = {chest[0], chest[1], chest[2] + c.roofCm};
         float at[3] = {}, normal[3] = {};
         roof = groundray::CastTouch(up, top, ignore, at, normal);
@@ -517,7 +511,7 @@ void GameStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
         struckIdx[struck++] = order[k];
         a.kills += r.killed ? 1 : 0;
         bool stunned = false;
-        if (Stuns(c.stun, r.boss, r.killed)) stunned = enemyreaction::OnKicked(person, jin, kStun);
+        if (Stuns(c.stun, r.boss, r.killed)) stunned = enemyreaction::OnAsked(person, jin, kStun, "ikazuchi's bolt");
         a.stunned += stunned ? 1 : 0;
         Log("%s: STRUCK %llX%s (%s, %.2f strikes: %.1f into %.1f health)%s: %s", kName,
             static_cast<unsigned long long>(person), k == 0 ? "" : " by a jump",
@@ -534,20 +528,18 @@ void GameStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
     const int splashed = Splash(foes, n, struckIdx, struck, c.splashCm, splash, kMostSplash);
     int splashStunned = 0;
     for (int i = 0; i < splashed; ++i) {
-        const uintptr_t person = who[splash[i]];
-        const bool boss = realhit::IsBoss(person);
-        if (Stuns(c.stun, boss, false) && enemyreaction::OnKicked(person, jin, kStun)) ++splashStunned;
+        if (Stuns(c.stun, foes[splash[i]].boss, false) &&
+            enemyreaction::OnAsked(who[splash[i]], jin, kStun, "ikazuchi's splash")) {
+            ++splashStunned;
+        }
     }
     a.stunned += splashStunned;
     // The cost, once, now that it struck.
     char paid[112] = "free";
-    if (ask.spend) {
-        const uintptr_t base = jutsu::Base();
-        float before = 0.0f;
-        const bool known = ki::Read(base, &before);
-        const bool spent = ki::Pay(base, ask.ability, ask.resolve);
-        std::snprintf(paid, sizeof(paid), "%.2f %s%s (%.2f before)", ask.resolve, ki::Unit(),
-                      spent ? " spent" : " NOT spent (the spend failed)", known ? before : -1.0f);
+    if (const float due = Due(ask.spend, ask.resolve, struck); due > 0.0f) {
+        const bool spent = ki::Pay(base, ask.ability, due);
+        std::snprintf(paid, sizeof(paid), "%.2f %s%s (%.2f before)", due, ki::Unit(),
+                      spent ? " spent" : " NOT spent (the spend failed)", haveKnown ? have : -1.0f);
     }
     // The look: the main bolt, II's jumps one after the other, a fork to each stunned near.
     bolt::Bolt bolts[bolt::kMostBolts];
@@ -610,8 +602,69 @@ void GameStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now) {
         : roof               ? " (a roof over him)"
                              : "",
         struck, a.kills, apart, a.stunned, splashStunned, c.rank,
-        c.rank >= 3 ? " (III Raiko is a hook only)" : "", paid);
+        c.rank >= 3 ? " (III NOT built: struck as II)" : "", paid);
     Reply(a);
+}
+
+[[maybe_unused]] const bool g_registered =
+    jutsu::Register({.id = kName, .cast = Cast, .running = Aiming, .end = FallNow, .gameStep = GameStep});
+
+}  // namespace
+
+void SetSettings(bool exists, const std::string& text) {
+    const Config c = Parse(exists ? text : std::string());
+    {
+        std::lock_guard lock(g_settingsLock);
+        g_config = c;
+        g_exists = exists;
+    }
+    Log("%s: %s: %s", kName, exists ? "ikazuchi.txt" : "no ikazuchi.txt (the jutsu is refused)",
+        Describe(c).c_str());
+    if (c.badLines > 0) {
+        Log("%s: %d line(s) of ikazuchi.txt not understood, the first: \"%s\"", kName, c.badLines,
+            c.firstBad.c_str());
+    }
+    SayRank(c.rank);
+}
+
+void SetRank(int rank) {
+    if (g_rankOverride.exchange(rank, std::memory_order_relaxed) != rank) SayRank(rank);
+}
+
+bool KeepsTrigger(int side, bool pulled) { return g_triggers.Keep(side, Aiming(), pulled); }
+
+void XrTick(uint64_t now, bool paused) {
+    Summary(now);
+    const Phase phase = g_life.phase();
+    if (phase != Phase::Aiming && phase != Phase::Striking) return;
+    const Config c = ConfigNow();
+    if (phase == Phase::Aiming && !paused) Aim(now, c);
+    AimIn in;
+    in.now = now;
+    in.trigger[0] = xr::TriggerHeld(0);
+    in.trigger[1] = xr::TriggerHeld(1);
+    in.stop = paused || realhit::JinIsDown();
+    switch (g_life.Step(in)) {
+        case Act::Release:
+            Release(now, c);
+            break;
+        case Act::Cancel:
+            Log("%s: CANCELLED while aiming (%s): nothing paid", kName,
+                paused ? "the game paused, a menu or a cutscene" : "the onryo is down");
+            DropAsk();
+            Refuse("cancelled while aiming", true);
+            break;
+        case Act::Lost:
+            Log("%s: LOST: the camera update did not answer in %llu ms: nothing paid", kName,
+                static_cast<unsigned long long>(kAnswerMs));
+            DropAsk();
+            Refuse("the camera update did not answer", true);
+            ++g_tally.lost;
+            break;
+        default:
+            break;
+    }
+    if (g_life.phase() == Phase::Striking) TakeAnswer(now, c);
 }
 
 bool BoltScene(uint64_t now, bolt::Scene* out) {

@@ -158,7 +158,16 @@ struct Scene {
     int count = 0;                       // segments
     float seg[kSegments][2][3] = {};     // each from, to (cm)
     float look[kSegments][4] = {};       // core radius (cm), brightness (0: none), colour (0 bolt, 1 aim), core flash
+    uint32_t key[kSegments] = {};        // which piece of which bolt's jag (KeyOf): the same in both eyes
 };
+
+// A segment's own number: its bolt's shape (seed and jitter step) and its place along it, never 0.
+// Two images show the same piece of light when their keys are the same (FgOverlayHold.h HoldBolt);
+// made from the scene alone, so both eyes of a pair always say the same.
+inline uint32_t KeyOf(uint32_t shape, Kind kind, int segment) {
+    const uint32_t k = (shape ^ (static_cast<uint32_t>(kind) << 8) ^ static_cast<uint32_t>(segment)) * 2654435761u;
+    return k ? k : 1u;
+}
 
 // The bolts at the jitter's step `step` (nowMs / kJitterMs) into `out`, in order, while there is
 // room. Returns whether anything shows.
@@ -189,6 +198,7 @@ inline bool Build(const Bolt* bolts, int n, uint64_t step, Scene* out) {
             out->look[at][1] = light;
             out->look[at][2] = aim ? 1.0f : 0.0f;
             out->look[at][3] = aim ? 0.0f : CoreFlash(b.age);
+            out->key[at] = KeyOf(shape, b.kind, s);
         }
     }
     return out->count > 0;
@@ -202,6 +212,7 @@ struct Shown {
     float aspect = 1.0f;
     float seg[kSegments][4] = {};   // from X, Y, to X, Y
     float look[kSegments][4] = {};  // radius, brightness (0: not shown), colour, core flash
+    uint32_t key[kSegments] = {};   // the scene's (KeyOf)
 };
 
 // A world point in the camera's axes (forward, left, up; cm). `camera` as SparkMath.h's ToImage:
@@ -255,6 +266,7 @@ inline bool Project(const Scene& scene, const float camera[16], float tanH, floa
         out->look[i][1] = scene.look[i][1];
         out->look[i][2] = scene.look[i][2];
         out->look[i][3] = scene.look[i][3];
+        out->key[i] = scene.key[i];
         any = true;
     }
     out->aspect = tanH / tanV;

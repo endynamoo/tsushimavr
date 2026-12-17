@@ -4072,6 +4072,12 @@ tsv_selftest(genjutsu_selftest)
 #   build\bin\kanashibari_selftest.exe
 tsv_selftest(kanashibari_selftest)
 
+# Ikazuchi, the lightning (src/game/Ikazuchi.h) and its look (src/render/BoltMath.h): ikazuchi.txt,
+# the aim's cone, II's jumps, the splash's stun (never a boss or duelist), the cost only on a strike,
+# the cast's life, the registration, one bolt for both eyes, the made frame's hold.
+#   build\bin\ikazuchi_selftest.exe
+tsv_selftest(ikazuchi_selftest)
+
 # Onibi, the fire thrown by hand (src/game/Onibi.h), and the thrown arts' shared helpers
 # (src/game/ArtHelp.h): onibi.txt, the throw from the hand's motion, the palm, the carrier, the look.
 #   build\bin\onibi_selftest.exe
@@ -4086,7 +4092,6 @@ tsv_selftest(tsukumo_selftest)
 # (docs/jutsu-sounds/).
 #   build\bin\jutsu_synth_selftest.exe
 tsv_selftest(jutsu_synth_selftest)
-
 
 # The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
 # up to today's, tuned values kept with today's new words added, the player's own and .off left.

@@ -37,6 +37,7 @@ UINT32 g_channels = 2;
 std::vector<float> g_buffer[jutsusynth::kSounds];
 IXAudio2SourceVoice* g_voice[kVoices] = {};
 uint64_t g_voiceAt[kVoices] = {};
+int g_voiceSound[kVoices] = {};  // 1 + the sound each was given last, 0 none (Cut)
 IXAudio2SourceVoice* g_drone = nullptr;
 // A held shield's (the game's thread, once g_state is 2).
 constexpr int kShieldVoices = 3;
@@ -58,6 +59,7 @@ uint64_t g_lastLog = 0;
 // Any thread's (Post): each sound's loudest ask since the last Tick, its gain and pan packed
 // (PackAsk); 0: none.
 std::atomic<uint32_t> g_posted[jutsusynth::kSounds] = {};
+std::atomic<bool> g_cut[jutsusynth::kSounds] = {};  // Cut: quiet on the next Tick
 
 // The gain (0 .. 1) in the high half, at least 1 there so an ask is never 0, and the pan (-1 .. 1)
 // in the low half.
@@ -214,6 +216,7 @@ void PlayAt(Sound s, float pan, const char* what, float gain = 1.0f) {
     if (SUCCEEDED(v->SubmitSourceBuffer(&b))) {
         v->Start(0);
         g_voiceAt[pick] = GetTickCount64();
+        g_voiceSound[pick] = 1 + static_cast<int>(s);
         ++g_played[static_cast<int>(s)];
         if (what) Log("jutsu sounds: %s (pan %+.1f)", what, pan);
     }
@@ -283,6 +286,13 @@ void Post(Sound sound, float gain, float pan) {
     }
 }
 
+void Cut(Sound sound) {
+    const int i = static_cast<int>(sound);
+    if (i < 0 || sound >= Sound::Count) return;
+    g_posted[i].store(0, std::memory_order_relaxed);
+    g_cut[i].store(true, std::memory_order_relaxed);
+}
+
 void SetLoop(Sound loop, float level, float pan) {
     const int i = LoopIndex(loop);
     if (i < 0) return;
@@ -298,6 +308,16 @@ void Tick(uint64_t now, float realmWeight, bool paused) {
     }
     const float dt = g_lastTick && now > g_lastTick ? static_cast<float>(now - g_lastTick) / 1000.0f : 0.0f;
     g_lastTick = now;
+    // The one-shots cut short: turned down to nothing (XAudio2 eases a volume change over its quantum:
+    // no click); the voice is free again when its buffer ends.
+    for (int i = 0; i < jutsusynth::kSounds; ++i) {
+        if (!g_cut[i].load(std::memory_order_relaxed) || !g_cut[i].exchange(false, std::memory_order_relaxed)) continue;
+        for (int v = 0; Ready() && v < kVoices; ++v) {
+            if (!g_voice[v] || g_voiceSound[v] != 1 + i) continue;
+            g_voice[v]->SetVolume(0.0f);
+            g_voiceSound[v] = 0;
+        }
+    }
     // The arts' one-shots posted since the last frame.
     for (int i = 0; i < jutsusynth::kSounds; ++i) {
         if (g_posted[i].load(std::memory_order_relaxed) == 0) continue;

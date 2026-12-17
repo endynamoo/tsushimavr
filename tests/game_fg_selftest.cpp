@@ -781,17 +781,23 @@ void TestOverlayHold() {
     Counts fn;
     HoldFlame(f0, f1, 0.5f, s, tanH, tanV, &fo, &fn);
     Check("fire: halfway", std::fabs(fo.tongue[0][0] - 0.1f) < 1e-6f && fn.held == 1);
-    // Ikazuchi's bolt: a segment both images have halfway, a new one moved by the turn.
+    // Ikazuchi's bolt: a piece both images have halfway, a new jag's moved by the turn (however
+    // near the old one it is: both eyes must choose the same).
     bolt::Shown b0, b1, bo;
     b0.strength = b1.strength = 1.0f;
     b0.look[0][1] = b1.look[0][1] = 1.0f;
     b0.seg[0][0] = 0.0f, b1.seg[0][0] = 0.2f;
     b1.look[1][1] = 1.0f;
     b1.seg[1][2] = 0.4f;
+    b0.key[0] = b1.key[0] = 7;
+    b0.look[2][1] = b1.look[2][1] = 1.0f;
+    b0.seg[2][0] = 0.10f, b1.seg[2][0] = 0.11f;
+    b0.key[2] = 8, b1.key[2] = 9;
     Counts bn;
     HoldBolt(b0, b1, 0.5f, s, tanH, tanV, &bo, &bn);
     Check("bolt: halfway and moved", std::fabs(bo.seg[0][0] - 0.1f) < 1e-6f &&
                                          std::fabs(bo.seg[1][2] - (0.4f + s.x * tanH / tanV)) < 1e-6f &&
+                                         std::fabs(bo.seg[2][0] - (0.11f + s.x * tanH / tanV)) < 1e-6f &&
                                          bn.held + bn.shifted == 1);
 
     // A whole view: two images with other frusta are not mixed (moved by the turn only).

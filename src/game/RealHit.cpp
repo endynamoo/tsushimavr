@@ -81,7 +81,6 @@
 #include "game/GuardStagger.h"
 #include "game/HeavySwing.h"
 #include "game/Hachiman.h"
-#include "game/IkazuchiGame.h"
 #include "game/IaiGame.h"
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
@@ -12677,8 +12676,6 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     OwnDashStep(jin, ignore, out, now);
     // Hachiman's Fury (Hachiman.h): a hand sign's chain of dash-cuts (or the game's flurry).
     HachimanStep(jin, ignore, out, now);
-    // Ikazuchi (IkazuchiGame.h): a released bolt strikes (the spell's hit, the Stun, the pay).
-    ikazuchi::GameStep(jin, ignore, out, now);
     // Genjutsu (GenjutsuGame.h): the stab behind the killer after the swap.
     GenjutsuStrikeStep(jin, ignore, out);
     // The air dash (AirDash.h), before the gentler rules of a fall, which wait while it runs.

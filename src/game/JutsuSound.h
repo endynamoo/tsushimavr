@@ -11,7 +11,7 @@
 // The buffers are made and the engine started on a thread of its own at the first configure; the
 // plays are a voice's buffer and start (never a wait), and nothing plays while the game is paused,
 // in a menu or a cutscene. Every call is from the XR thread (the hand signs' update) but Shield (the
-// game's), and Post and SetLoop (any).
+// game's), and Post, SetLoop and Cut (any).
 namespace tsv::jutsusound {
 
 // hand_signs.txt read (or changed): `on` (the hand signs on and jutsu_sounds on) and the volume.
@@ -47,6 +47,9 @@ void Post(jutsusynth::Sound sound, float gain = 1.0f, float pan = 0.0f);
 // A loop's level (0 .. 1, eased in Tick; 0 lets it go quiet and stop) and its pan, from any thread:
 // Sound::OnibiCrackle (the fire in the hand), Sound::TsukumoHum (the ring).
 void SetLoop(jutsusynth::Sound loop, float level, float pan);
+// Any thread: a one-shot still playing (or posted and not played yet) goes quiet on the next Tick
+// (Ikazuchi's build-up, when the bolt falls or the cast is called off). Post after it plays.
+void Cut(jutsusynth::Sound sound);
 
 // Each XR frame: Kanashibari's realm's weight now (0 .. 1: its drone), and whether the game is
 // paused (a menu, a cutscene, not in play): the drone goes quiet and no new sound starts.

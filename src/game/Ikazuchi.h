@@ -15,22 +15,25 @@
 //   stays inside the cone x kKeepCone (no flicker). With no enemy in either hand's cone, the one
 //   the eyes look at (`gaze` deg of the view's forward) is chosen.
 // - It falls on a pull of either trigger (pressed after the cast: a trigger still held from the
-//   seal does not count), at the end of the aim, or on the sign again. A bolt strikes him: `strikes`
+//   seal does not count; the aim's triggers stay off the game's pad, TriggerKeep), at the end of
+//   the aim, or on the sign again. A bolt strikes him: `strikes`
 //   (2) of his hits to kill (HitsToKill.h: his most health / N by his class) through his guard, the
 //   game's own hit (RealHit's hit request), and the game's Stun reaction (EnemyReaction.h code 3).
 //   Every other living enemy within `splash` (2 m) of him is stunned too (a fork of the bolt goes to
-//   each). Bosses and duelists are struck but never stunned (EliteBoss.h). A bolt that kills
-//   stuns nothing.
+//   each). Bosses and duelists are struck but never stunned (EliteBoss.h), nor is one the bolt
+//   kills.
 // - Where it comes from (`from auto`): the sky, kSkyCm over him; under a roof (a ray up from his
 //   head meets something within `roof` m) from the pointing hand instead.
 // - Two hands (the clap's or fist's empowered cast, Jutsu.h PowerOf): the damage x `two_hands` (2).
-// - No target when it falls: refused, nothing paid (the fizzle and three soft pulses).
+// - No target when it falls: refused, nothing paid (the fizzle and a soft pulse). The Ki is looked at
+//   again before the strike (Affords: spent on something else while it aimed, it does not fall) and
+//   paid once, only when a hit was made.
 // Upgrades (section 4 of the doc; the skill tree sets `rank`, until then ikazuchi.txt does):
 // - II "Inazuma" (rank 2): the bolt jumps to up to `jumps` (2) more enemies, each the nearest not yet
 //   struck within `jump` (6 m) of the last one (Hachiman.h Plan's order), each jump `falloff` (0.5)
 //   of the last one's damage.
 // - III "Raikō" (rank 3): the onryō follows the bolt with the old dash-cut chain (RealHit
-//   HachimanStep). A HOOK ONLY for now: logged, the bolt as rank 2.
+//   HachimanStep). After the beta: NOT built (logged), the bolt as rank 2.
 //
 // The look, the mod's own (render/BoltMath.h): a jagged bolt drawn after frame generation in each
 // eye, one scene a stereo pair (both eyes the same bolt), held over made frames
@@ -47,7 +50,8 @@
 //   two_hands <x>     1 to 4 (2): the empowered cast's damage times
 //   splash <m>        0 to 6 (2): enemies this near the struck are stunned too
 //   stun no           no Stun reaction (the damage only)
-//   rank <n>          1 to 3 (1): the upgrades (II jumps, III the dash: a hook)
+//   rank <n>          1 to 3 (1): the upgrades (II jumps, III the dash: not built); the skill
+//                     tree's own goes before it
 //   jumps <n>         0 to 6 (2): II's jumps
 //   jump <m>          1 to 15 (6): II's reach from one struck to the next
 //   falloff <x>       0.1 to 1 (0.5): each jump's share of the last one's damage
@@ -240,6 +244,7 @@ inline void Rotate(const float q[4], const float v[3], float out[3]) {
 struct Foe {
     float chest[3] = {};
     bool ok = false;  // alive, hostile and strikable now
+    bool boss = false;  // a boss or duelist (EliteBoss.h): struck, never stunned (the strike's list only)
 };
 
 struct Pick {
@@ -385,7 +390,8 @@ inline int MostStruck(const Config& c) {
 // --- The splash: stunned round the struck -------------------------------------------------------
 
 // The ok foes within `radiusCm` of any of the struck (and not struck themselves), nearest to a
-// struck first, at most `most`. `out` gets their indices; returns how many.
+// struck first, at most `most`; never a boss or a duelist (no stun, so no fork to one). `out` gets
+// their indices; returns how many.
 inline int Splash(const Foe* foes, int n, const int* struck, int nStruck, float radiusCm, int* out, int most) {
     if (!foes || !struck || nStruck <= 0 || !(radiusCm > 0.0f) || most <= 0) return 0;
     if (n > kMostFoes) n = kMostFoes;
@@ -395,7 +401,7 @@ inline int Splash(const Foe* foes, int n, const int* struck, int nStruck, float 
         closest[i] = radiusCm + 1.0f;
         bool isStruck = false;
         for (int s = 0; s < nStruck; ++s) isStruck = isStruck || struck[s] == i;
-        if (isStruck || !foes[i].ok) continue;
+        if (isStruck || !foes[i].ok || foes[i].boss) continue;
         for (int s = 0; s < nStruck; ++s) {
             if (struck[s] < 0 || struck[s] >= n) continue;
             const float cm = Dist(foes[i].chest, foes[struck[s]].chest);
@@ -437,6 +443,20 @@ inline void SkyPoint(const float chest[3], uint32_t seed, float out[3]) {
     out[0] = chest[0] + side * std::cos(a);
     out[1] = chest[1] + side * std::sin(a);
     out[2] = chest[2] + kSkyCm;
+}
+
+// --- The cost -----------------------------------------------------------------------------------
+
+// Whether the strike can be paid now (before it is made). `known`: what there is was read; not
+// known, the cast's own check stands.
+inline bool Affords(bool spend, bool known, float have, float cost) {
+    return !spend || !known || have + 1.0e-3f >= cost;
+}
+
+// What a strike costs once it is over: the cast's whole cost when at least one hit was made, else
+// nothing.
+inline float Due(bool spend, float cost, int struck) {
+    return spend && struck > 0 && cost > 0.0f && std::isfinite(cost) ? cost : 0.0f;
 }
 
 // --- The cast's life (the XR thread's) ----------------------------------------------------------
@@ -504,10 +524,7 @@ public:
         if (leftS) *leftS = 0.0f;
         if (!c.enabled) return Gate::Off;
         Settle(now);
-        if (phase_ == Phase::Aiming) {
-            fallNow_ = true;
-            return Gate::FallNow;
-        }
+        if (FallNow()) return Gate::FallNow;
         if (phase_ == Phase::Striking) return Gate::Busy;
         if (phase_ == Phase::Cooling) {
             if (leftS) *leftS = static_cast<float>(readyAt_ - now) / 1000.0f;
@@ -520,6 +537,13 @@ public:
         fallNow_ = false;
         why_ = Why::None;
         return Gate::Go;
+    }
+
+    // The sign again while aiming: it falls on the next Step. False when nothing is aimed.
+    bool FallNow() {
+        if (phase_ != Phase::Aiming) return false;
+        fallNow_ = true;
+        return true;
     }
 
     // Each image while aiming (or striking): fall, cancel, or wait.
@@ -592,18 +616,28 @@ private:
     Why why_ = Why::None;
 };
 
+// The triggers while a hand aims are the bolt's: kept off the game's pad, and after it fell until
+// each is let go (a pull that calls the bolt swings nothing and aims no bow).
+class TriggerKeep {
+public:
+    bool Keep(int side, bool aiming, bool pulled) {
+        if (side < 0 || side > 1) return false;
+        keep_[side] = aiming || (keep_[side] && pulled);
+        return keep_[side];
+    }
+
+private:
+    bool keep_[2] = {};
+};
+
 // --- Feel and sound -----------------------------------------------------------------------------
 
-// The pan of the strike's crack (-1 the left .. +1 the right) from the view's forward `forward`
-// (world, Z up) to `at`, seen from `eye`: lightly (at most kMostPan), so it stays round the head.
-inline constexpr float kMostPan = 0.7f;
-inline float PanTo(const float eye[3], const float forward[3], const float at[3]) {
-    const float left[3] = {-forward[1], forward[0], 0.0f};  // +Z x forward
-    float l[3], d[3];
-    const float to[3] = {at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
-    if (!Unit(left, l) || !Unit(to, d)) return 0.0f;
-    const float pan = -Dot(d, l);
-    return pan < -1.0f ? -kMostPan : pan > 1.0f ? kMostPan : pan * kMostPan;
+// The crack's loudness from what its distance leaves (ArtHelp.h PanGain's gain, 0 .. 1): thunder
+// carries, so never under kLeastCrack.
+inline constexpr float kLeastCrack = 0.6f;
+inline float CrackGain(float gain) {
+    if (!(gain > 0.0f)) gain = 0.0f;
+    return kLeastCrack + (1.0f - kLeastCrack) * (gain > 1.0f ? 1.0f : gain);
 }
 
 // The strike's pulse in the pointing hand: harder for more struck, at most 1.
