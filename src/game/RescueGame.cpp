@@ -14,7 +14,13 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/BrutePressGame.h"
 #include "game/FortressGame.h"
+#include "game/GameMove.h"
+#include "game/JinBuffsGame.h"
+#include "game/KnockDown.h"
+#include "game/KnockDownGame.h"
+#include "game/LockBreak.h"
 #include "game/MoreAttackers.h"
 #include "game/RealHit.h"
 
@@ -143,11 +149,35 @@ Foe g_rescuers[kMostRescuers];
 int g_rescuerCount = 0;
 uint32_t g_toldSaid = 0;
 bool g_snapSaid = false;
-bool g_interrupted = false;
 uint32_t g_began = 0;  // bit i: rescuer i was seen in an attack (instruction 4)
 uint64_t g_lastHitMs = 0;
 bool g_wasInMove = false;
 int g_alarmsRaised = 0;
+
+// The lock break (LockBreak.h). The damage step's guard (the game's thread, JinBuffsGame.h
+// SetLethalGuard) decides each strike; the next image makes the break and says it.
+std::atomic<bool> g_breakOn{false};       // the rescue is on and rescue_interrupt is (SetSettings)
+std::atomic<uintptr_t> g_lastAttacker{0};  // NoteAttacker
+std::atomic<uint64_t> g_lastAttackerAt{0};
+bool g_guardTried = false;                 // the control thread's: the guard asked for once
+bool g_guardIn = false;                    // the control thread's: and it is in
+struct StrikeNote {
+    uint64_t at = 0;
+    uintptr_t attacker = 0;  // 0: not known
+    lockbreak::Verdict verdict = lockbreak::Verdict::Full;
+    float was = 0.0f, now = 0.0f, health = 0.0f;
+    gamemove::Kind kind = gamemove::Kind::Finisher;
+    uintptr_t victim = 0;
+    bool locked = false;  // a kill move had the body
+};
+constexpr int kMostNotes = 8;
+std::mutex g_breakLock;
+lockbreak::Breaker g_breaker;  // g_breakLock
+StrikeNote g_notesOut[kMostNotes];  // g_breakLock: shielded strikes to say
+int g_notesOutCount = 0;
+int g_notesDropped = 0;
+bool g_breakPending = false;   // g_breakLock: an interrupt to make
+StrikeNote g_breakStrike;      // g_breakLock
 
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) return false;
@@ -200,6 +230,10 @@ int RescuerOfBrain(uintptr_t brain) {
 // At +0xA8736E (the AI thread): a rescuer's brain reached its attack-start step. With the lift,
 // his own checks (+0xA79A30, +0xB0B600) are skipped for him: straight to the attack.
 void OnReach(SafetyHookContext& ctx) {
+    uintptr_t person = 0;
+    if (Read(ctx.rbx + kBrainPerson, &person, sizeof(person))) {
+        brutepress::Count(brutepress::Event::Try, person);
+    }
     if (!g_active.load(std::memory_order_acquire)) return;
     const int i = RescuerOfBrain(ctx.rbx);
     if (i < 0) return;
@@ -222,6 +256,10 @@ void OnReady(SafetyHookContext& ctx) {
 
 // At +0xA873C8: the attack began.
 void OnStarted(SafetyHookContext& ctx) {
+    uintptr_t person = 0;
+    if (Read(ctx.rbx + kBrainPerson, &person, sizeof(person))) {
+        brutepress::Count(brutepress::Event::Attack, person);
+    }
     if (!g_active.load(std::memory_order_acquire)) return;
     const int i = RescuerOfBrain(ctx.rbx);
     if (i < 0) return;
@@ -229,8 +267,8 @@ void OnStarted(SafetyHookContext& ctx) {
     g_lastStartMs.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
-// The interrupt (the game thread): Jin's move cancelled as the game cancels one, and the victim
-// let go of his half of the pair. No C++ objects here (__try).
+// The interrupt (the game thread): Jin's move cancelled as the game cancels one (`jin` 0: not
+// touched), and the victim let go of his half of the pair. No C++ objects here (__try).
 bool CancelJinMove(uintptr_t jin, uintptr_t victim, bool* pairEnded) {
     alignas(16) static uint8_t params[kParamsSize];
     alignas(16) static const uint8_t noPair[kInfoSize] = {
@@ -238,15 +276,17 @@ bool CancelJinMove(uintptr_t jin, uintptr_t victim, bool* pairEnded) {
         0xFF, 0xFF, 0xFF, 0xFF};  // +0x20 = -1, the rest 0 (as FakeAttack.cpp's kNoPair)
     *pairEnded = false;
     __try {
-        const uintptr_t comp = *reinterpret_cast<const uintptr_t*>(jin + kComp);
-        if (comp < 0x10000) return false;
-        std::memset(params, 0, sizeof(params));
-        reinterpret_cast<EmptyParamsFn>(g_base + kEmptyParamsAt)(params);
-        reinterpret_cast<MoveStateFn>(g_base + kMoveStateAt)(comp, -1, params);
-        for (const size_t at : {size_t{0x980}, size_t{0}}) {
-            const uintptr_t object = *reinterpret_cast<const uintptr_t*>(params + at);
-            if (object >= 0x10000 && --*reinterpret_cast<int32_t*>(object + 8) == 0) {
-                reinterpret_cast<ReleaseFn>(g_base + kReleaseAt)(object);
+        if (jin) {  // 0: the victim's half only
+            const uintptr_t comp = *reinterpret_cast<const uintptr_t*>(jin + kComp);
+            if (comp < 0x10000) return false;
+            std::memset(params, 0, sizeof(params));
+            reinterpret_cast<EmptyParamsFn>(g_base + kEmptyParamsAt)(params);
+            reinterpret_cast<MoveStateFn>(g_base + kMoveStateAt)(comp, -1, params);
+            for (const size_t at : {size_t{0x980}, size_t{0}}) {
+                const uintptr_t object = *reinterpret_cast<const uintptr_t*>(params + at);
+                if (object >= 0x10000 && --*reinterpret_cast<int32_t*>(object + 8) == 0) {
+                    reinterpret_cast<ReleaseFn>(g_base + kReleaseAt)(object);
+                }
             }
         }
         const uintptr_t victimComp = victim ? *reinterpret_cast<const uintptr_t*>(victim + kComp) : 0;
@@ -335,6 +375,7 @@ void Note(uintptr_t director, const DirectorNote& note) {
 // director that fights Jin and holds rescuers gets a melee wave with them as attackers, once a
 // kill.
 void OnDirector(SafetyHookContext& ctx) {
+    brutepress::OnDirector(ctx.rsi);  // before the wave's update reads the roles
     if (!g_active.load(std::memory_order_acquire)) return;
     const uintptr_t director = ctx.rsi;
     const uint32_t generation = g_generation.load(std::memory_order_relaxed);
@@ -422,6 +463,200 @@ int32_t InstructionOf(uintptr_t person) {
 
 float HealthOf(uintptr_t person) { return person ? Get<float>(person + kHealth, -1.0f) : -1.0f; }
 
+// Jin's own move ([comp]+0x500: -1 none, 0 to 5 its phases) and a person's pair state ([comp]+0x10B0,
+// -1 none); kUnread when they cannot be read.
+constexpr int32_t kUnread = -9;
+int32_t MoveStateOf(uintptr_t person) {
+    const uintptr_t comp = person ? Get<uintptr_t>(person + kComp, 0) : 0;
+    return comp >= 0x10000 ? Get<int32_t>(comp + gamemove::kMoveStateOffset, kUnread) : kUnread;
+}
+int32_t PairStateOf(uintptr_t person) {
+    const uintptr_t comp = person ? Get<uintptr_t>(person + kComp, 0) : 0;
+    return comp >= 0x10000 ? Get<int32_t>(comp + kPair, kUnread) : kUnread;
+}
+
+const char* KindText(gamemove::Kind kind) {
+    if (const char* name = KillName(kind)) return name;
+    return kind == gamemove::Kind::TantoImpale ? "tanto impale" : "kill";
+}
+
+// Who struck, for the lines: a rescuer, the victim himself, another enemy, or not known.
+const char* WhoText(uintptr_t attacker, uintptr_t victim) {
+    if (!attacker) return "an enemy not known";
+    if (attacker == victim) return "the victim himself";
+    return RescuerIndex(attacker) >= 0 ? "a rescuer" : "another enemy";
+}
+
+// The damage step (JinBuffsGame.h SetLethalGuard, the game's thread): a strike on the samurai in a
+// real kill move breaks it, and it and the ones after it until he can act again (and kResumeMs)
+// do a tenth, never the lethal blow. No game calls here: the break is made at the next image.
+float LockGuard(uintptr_t jin, float damage) {
+    if (!g_breakOn.load(std::memory_order_relaxed) || !(damage > 0.0f) || realhit::JinIsDown()) {
+        return damage;
+    }
+    gamemove::Kind kind = gamemove::Kind::Finisher;
+    uintptr_t victim = 0;
+    uint64_t lock = 0;
+    const bool locked = realhit::MoveNow(&kind, &victim, &lock) && lockbreak::IsKillMove(kind);
+    const uint64_t now = GetTickCount64();
+    std::lock_guard guard(g_breakLock);
+    if (!locked && !g_breaker.Shielded(now)) return damage;
+    const float health = Get<float>(jin + kHealth, NAN);
+    const lockbreak::Strike st = g_breaker.OnStrike(now, locked ? lock : 0, damage, health);
+    if (st.verdict == lockbreak::Verdict::Full) return damage;
+    StrikeNote note;
+    note.at = now;
+    const uint64_t seen = g_lastAttackerAt.load(std::memory_order_relaxed);
+    note.attacker = seen && now - seen <= lockbreak::kAttackerFreshMs
+                        ? g_lastAttacker.load(std::memory_order_relaxed)
+                        : 0;
+    note.verdict = st.verdict;
+    note.was = damage;
+    note.now = st.damage;
+    note.health = health;
+    note.kind = kind;
+    note.victim = victim;
+    note.locked = locked;
+    if (st.verdict == lockbreak::Verdict::Interrupt) {
+        g_breakPending = true;
+        g_breakStrike = note;
+    } else if (g_notesOutCount < kMostNotes) {
+        g_notesOut[g_notesOutCount++] = note;
+    } else {
+        ++g_notesDropped;
+    }
+    return st.damage;
+}
+
+// Where `who` is from Jin on the flat (cm), from the foes near him; false if he is not among them.
+bool FlatFromJin(uintptr_t who, float* dx, float* dy) {
+    if (!who) return false;
+    debugtools::NearFoe seen[kMostFoes];
+    debugtools::FoeCount fc;
+    const int n = debugtools::AllFoesNear(seen, kMostFoes, 2000.0f, &fc);
+    for (int i = 0; i < n; ++i) {
+        if (seen[i].who == who) {
+            *dx = seen[i].dx;
+            *dy = seen[i].dy;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The break itself (the game's thread, the image after the strike): the mod lets go of the move,
+// the game's move is ended where it must be, the samurai staggered, the victim killed or freed.
+void MakeBreak(uintptr_t jin, const StrikeNote& st) {
+    realhit::MoveBreak mb;
+    const bool handed = realhit::BreakMove(&mb);
+    const uintptr_t victim = handed ? mb.target : st.victim;
+    const int32_t jinMove = MoveStateOf(jin);
+    const int32_t victimPair = victim ? PairStateOf(victim) : kUnread;
+    const bool paired = victimPair != kUnread && victimPair != -1;
+    const bool endGame = lockbreak::EndsGameMove(paired, jinMove >= 0, realhit::LastJinMoveStartMs(), st.at);
+    bool cancelled = false, pairEnded = false;
+    if (endGame && g_interruptReady) {
+        cancelled = CancelJinMove(jin, victim, &pairEnded);
+    }
+    // The samurai is not staggered: the player has control back at once (bout 369, 08:51:46: 203 ms after
+    // the strike, as the owner approved it). It was to be the game's own stumble, but that was refused
+    // at every start until 2026-12-17 (KnockDown.h EntryOf), and made to work it would hold the
+    // samurai's body for a whole animation in the middle of a fight.
+    char stagger[160];
+    if (!endGame) {
+        std::snprintf(stagger, sizeof(stagger), "the game's own reaction to the strike plays (his move %d, begun %lld ms before it)",
+                      jinMove, static_cast<long long>(st.at) - static_cast<long long>(realhit::LastJinMoveStartMs()));
+    } else {
+        std::snprintf(stagger, sizeof(stagger), "not staggered: control is back at once");
+    }
+    // The victim.
+    const float vHealth = handed ? mb.health : HealthOf(victim);
+    const bool alive = vHealth > 0.0f && (!handed || mb.life == 0);
+    const lockbreak::Fate fate = lockbreak::VictimFate(victim != 0, alive, handed && mb.landed);
+    char after[160] = "";
+    if (fate == lockbreak::Fate::Killed) {
+        std::snprintf(after, sizeof(after), "%s", mb.lateKill ? "his killing hit follows" : "no killing hit known: left to the game");
+    } else if (fate == lockbreak::Fate::Freed) {
+        if (paired && !pairEnded && g_interruptReady) {
+            bool ended = false;
+            CancelJinMove(0, victim, &ended);  // his half only (no Jin: nothing of Jin's is touched)
+            pairEnded = ended;
+        }
+        float vdx = 0.0f, vdy = 0.0f;
+        const bool where = FlatFromJin(victim, &vdx, &vdy);
+        float flat[2] = {};
+        lockbreak::Way(vdx, vdy, flat);
+        float way[4] = {};
+        knockdown::StumbleWay(flat, way);
+        const char* why = knockdown::RequestStumble(victim, way);
+        std::snprintf(after, sizeof(after), "%s; %s%s", pairEnded ? "let go of his half of the pair" : "in no pair",
+                      why ? "NOT staggered: " : (where ? "staggered away from the samurai" : "staggered"), why ? why : "");
+    }
+    Log("lock break: INTERRUPT: %s %llX struck the samurai in the %s of %llX, %llu ms after its X (%s): "
+        "%.1f damage -> %.1f (health %.1f -> %.1f, never the lethal blow); the mod %s; the game's move %s; the samurai: %s; "
+        "the victim %s%s%s; full damage once the samurai can act and %llu ms more",
+        WhoText(st.attacker, victim), static_cast<unsigned long long>(st.attacker), KindText(st.kind),
+        static_cast<unsigned long long>(victim), static_cast<unsigned long long>(mb.sinceX),
+        handed ? (mb.landed ? "it had landed" : "before it landed") : "the move was already over",
+        static_cast<double>(st.was), static_cast<double>(st.now), static_cast<double>(st.health),
+        static_cast<double>(st.health - st.now), handed ? "handed the body, guard, blade and view back at once" : "had nothing to hand back",
+        !endGame ? "left (the game's own reaction is the stagger)"
+        : cancelled ? "ENDED (SetMoveState -1, as the game cancels one)"
+        : g_interruptReady ? "could NOT be ended (the cancel failed)"
+                           : "NOT ended (the cancel is not ready)",
+        stagger, lockbreak::FateName(fate), *after ? ": " : "", after,
+        static_cast<unsigned long long>(lockbreak::kResumeMs));
+}
+
+// Each image: the break to make, the shielded strikes to say, and the shield's end.
+void LockBreakStep(uintptr_t jin) {
+    StrikeNote notes[kMostNotes];
+    int count = 0, dropped = 0;
+    bool pending = false;
+    StrikeNote strike;
+    {
+        std::lock_guard guard(g_breakLock);
+        count = g_notesOutCount;
+        for (int i = 0; i < count; ++i) notes[i] = g_notesOut[i];
+        g_notesOutCount = 0;
+        dropped = g_notesDropped;
+        g_notesDropped = 0;
+        pending = g_breakPending;
+        strike = g_breakStrike;
+        g_breakPending = false;
+    }
+    if (pending && jin) MakeBreak(jin, strike);
+    for (int i = 0; i < count; ++i) {
+        const StrikeNote& n = notes[i];
+        Log("lock break: %s strike by %s %llX on the samurai %s: %.1f damage -> %.1f (health %.1f -> %.1f)",
+            lockbreak::VerdictName(n.verdict), WhoText(n.attacker, n.victim), static_cast<unsigned long long>(n.attacker),
+            n.locked ? "while the kill move still has the body" : "in the stagger after the break",
+            static_cast<double>(n.was), static_cast<double>(n.now), static_cast<double>(n.health),
+            static_cast<double>(n.health - n.now));
+    }
+    if (dropped > 0) Log("lock break: %d more shielded strike(s) not said", dropped);
+    gamemove::Kind kind = gamemove::Kind::Finisher;
+    uintptr_t victim = 0;
+    uint64_t lock = 0;
+    const bool locked = realhit::MoveNow(&kind, &victim, &lock) && lockbreak::IsKillMove(kind);
+    const int32_t move = MoveStateOf(jin);
+    const uint64_t now = GetTickCount64();
+    lockbreak::Breaker::Step step = lockbreak::Breaker::Step::None;
+    uint64_t brokenAt = 0;
+    {
+        std::lock_guard guard(g_breakLock);
+        brokenAt = g_breaker.brokenAt();
+        step = g_breaker.Update(now, locked, move >= 0 || move == kUnread);
+    }
+    if (step == lockbreak::Breaker::Step::Free) {
+        Log("lock break: the samurai can act again %llu ms after the break (his move %d): full damage in %llu ms",
+            static_cast<unsigned long long>(now - brokenAt), move, static_cast<unsigned long long>(lockbreak::kResumeMs));
+    } else if (step == lockbreak::Breaker::Step::Resumed) {
+        Log("lock break: full damage again, %llu ms after the break%s", static_cast<unsigned long long>(now - brokenAt),
+            now - brokenAt >= lockbreak::kMostShieldMs ? " (the longest shield)" : "");
+    }
+}
+
 void Summary(uint64_t now) {
     int told = 0, began = 0;
     for (int i = 0; i < g_rescuerCount; ++i) {
@@ -468,7 +703,6 @@ void Start(const Settings& s, uintptr_t jin) {
     g_generation.fetch_add(1, std::memory_order_relaxed);
     g_toldSaid = 0;
     g_snapSaid = false;
-    g_interrupted = false;
     g_lastStartMs.store(0, std::memory_order_relaxed);
     for (int i = 0; i < kMostRescuers; ++i) {
         g_reached[i].store(0, std::memory_order_relaxed);
@@ -611,7 +845,14 @@ void Install(uintptr_t base, bool waveHook) {
                        : "NOT made (the code differs)");
 }
 
+void NoteAttacker(uintptr_t attacker) {
+    if (!attacker) return;
+    g_lastAttacker.store(attacker, std::memory_order_relaxed);
+    g_lastAttackerAt.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
 void Remove() {
+    g_breakOn.store(false, std::memory_order_relaxed);
     g_active.store(false, std::memory_order_release);
     g_on.store(false, std::memory_order_relaxed);
     g_startedHook = {};
@@ -627,6 +868,24 @@ void SetSettings(bool fileOn, const Settings& settings) {
     g_settings = settings;
     g_lift.store(settings.lift, std::memory_order_relaxed);
     g_on.store(on, std::memory_order_relaxed);
+    // The lock break (LockBreak.h): its guard in the game's damage step, asked for once.
+    bool breakOn = on && settings.interrupt;
+    if (breakOn && !g_guardTried) {
+        g_guardTried = true;
+        g_guardIn = jinbuffs::SetLethalGuard(&LockGuard);
+        if (g_guardIn) {
+            Log("lock break: its guard is in the game's damage step: a strike on the samurai in a real "
+                "kill move breaks it (x%.1f damage, never below %.0f health, full damage once the "
+                "samurai can act and %llu ms more)",
+                static_cast<double>(lockbreak::kDamageScale), static_cast<double>(lockbreak::kKeepHealth),
+                static_cast<unsigned long long>(lockbreak::kResumeMs));
+        } else {
+            Log("lock break: its guard could NOT be put in the game's damage step (safe mode, or its "
+                "code not found): no lock break");
+        }
+    }
+    breakOn = breakOn && g_guardIn;
+    g_breakOn.store(breakOn, std::memory_order_relaxed);
     const bool changed = !g_said || on != g_saidOn || settings.count != g_saidSettings.count ||
                          settings.rangeM != g_saidSettings.rangeM ||
                          settings.alarm != g_saidSettings.alarm || settings.on != g_saidSettings.on ||
@@ -644,18 +903,19 @@ void SetSettings(bool fileOn, const Settings& settings) {
     Log("rescue: ON: during Jin's finishers, executions, assassinations, backstabs and Kage-Kubi "
         "cuts (and %.1f s after), the nearest %d enemies within %.0f m are sent in: their director "
         "gets a melee wave with them%s, the wave's cap does not hold them%s; the alarm %s; their own "
-        "start checks %s; a rescuer's hit %s",
+        "start checks %s; a strike in a kill %s",
         static_cast<double>(kTailMs) / 1000.0, settings.count, static_cast<double>(settings.rangeM),
         g_directorHook ? "" : " (NOT: no director hook)", g_capHook ? "" : " (NOT: no cap hook)",
         settings.alarm ? "on when Jin is in a fight" : "off",
         !settings.lift ? "kept (rescue_lift off)" : (g_reachHook ? "lifted" : "kept (NOT: no brain hook)"),
         !settings.interrupt ? "does not break the kill (rescue_interrupt off)"
-        : g_interruptReady  ? "breaks the kill"
-                            : "does not break the kill (NOT ready)");
+        : g_interruptReady  ? "(any enemy's strike) breaks the kill: the lock break"
+                            : "(any enemy's strike) breaks the kill, but the game's move is not ended (NOT ready)");
 }
 
 void OnImage(const feature::ImageCtx& ctx) {
     const uint64_t now = ctx.nowMs ? ctx.nowMs : GetTickCount64();
+    brutepress::OnImage(now);
     Settings s;
     {
         std::lock_guard lock(g_settingsLock);
@@ -664,7 +924,10 @@ void OnImage(const feature::ImageCtx& ctx) {
     gamemove::Kind kind = gamemove::Kind::Finisher;
     uintptr_t victim = 0;
     const bool on = g_on.load(std::memory_order_relaxed) && ctx.gameplay;
-    const bool moving = on && realhit::CurrentMove(&kind, &victim) && KillName(kind) != nullptr;
+    // Only a kill that really started (RealHit.h KillMoveConfirmed): an X whose move never began,
+    // because Jin was hit first, sends nobody in (14:48:25).
+    const bool moving = on && realhit::KillMoveConfirmed() && realhit::CurrentMove(&kind, &victim) &&
+                        KillName(kind) != nullptr;
     const uintptr_t jin = ctx.jin ? ctx.jin : Get<uintptr_t>(g_base + kLocalHero, 0);
     const Window::Step step = g_window.Update(moving, kind, victim, now);
     if (step == Window::Step::Started) {
@@ -684,26 +947,11 @@ void OnImage(const feature::ImageCtx& ctx) {
             const uint64_t tick = GetTickCount64();
             const uint64_t started = g_lastStartMs.load(std::memory_order_relaxed);
             const bool rescuers = started != 0 && tick >= started && tick - started <= kHitAfterStartMs;
-            if (!g_interrupted && g_interruptReady && ShouldInterrupt(s, g_window.inMove(), tick, started)) {
-                g_interrupted = true;
-                bool pairEnded = false;
-                const bool cancelled = CancelJinMove(jin, g_window.victim(), &pairEnded);
-                Log("rescue: Jin was hit during his %s (health -> %.1f), a rescuer's attack began %llu ms "
-                    "before: the kill INTERRUPTED (%s; the victim %llX %s)",
-                    name ? name : "kill", static_cast<double>(health),
-                    static_cast<unsigned long long>(tick - started),
-                    cancelled ? "Jin's move cancelled, as the game cancels one" : "the cancel FAILED",
-                    static_cast<unsigned long long>(g_window.victim()),
-                    pairEnded ? "let go of his half of the pair" : "was in no pair (nothing to let go)");
-            } else {
-                Log("rescue: Jin was hit during his %s (health -> %.1f, %d hit(s)): the game's move %s (%s)",
-                    name ? name : "kill", static_cast<double>(health), g_hits.hits(),
-                    g_window.inMove() ? "went on" : "was already over (the tail)",
-                    !rescuers ? "no rescuer had begun an attack: not theirs, not interrupted"
-                    : !s.interrupt ? "rescue_interrupt off"
-                    : g_interrupted ? "already interrupted"
-                                    : "the interrupt is not ready");
-            }
+            Log("rescue: Jin was hit during his %s (health -> %.1f, %d hit(s)), %s; a rescuer's attack %s "
+                "(the 'lock break:' lines say what was done)",
+                name ? name : "kill", static_cast<double>(health), g_hits.hits(),
+                g_window.inMove() ? "in the move" : "in the tail (the move is over)",
+                rescuers ? "had begun" : "had not begun");
         }
         // Once, 0.5 s in: each rescuer's brain as it stands (where his attack is held).
         if (!g_snapSaid && now - g_window.startMs() >= 500) {
@@ -723,6 +971,9 @@ void OnImage(const feature::ImageCtx& ctx) {
         }
     }
     g_wasInMove = g_window.inMove();
+    if (g_breakOn.load(std::memory_order_relaxed) && ctx.gameplay) {
+        LockBreakStep(jin);
+    }
     if (step == Window::Step::Ended) {
         g_active.store(false, std::memory_order_release);
         SayProgress();

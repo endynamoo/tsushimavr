@@ -13,8 +13,9 @@
 // - The hook is right after that call (+0x64FCFC, `lea rcx, [rsp+0x80]`): the texture exists by then
 //   (+0x7E0FE0 makes sure of it through +0x4FCD50), and [rsp+0x70] is the object's +0x10 (its record),
 //   [rsp+0x7C] its +0x1C (flags; bit 0x4000000: made).
-// - +0x501810(record), the game's lookup, done here with reads only: i = [record+0x38] (none when
-//   negative); k = [record+0x3C] when the dword +0x149CEA8 is not 0, else 0; entry =
+// - +0x501810(record), the game's lookup, done here with reads only: i = [record+0x38]; when it is
+//   negative the entry is [record+0x20] itself (+0x50183F; the 11:31 session's mask took that path
+//   every time: `failed: no index`, fix/fg-distant-shadows); k = [record+0x3C] when the dword +0x149CEA8 is not 0, else 0; entry =
 //   [[[+0x149CD38] + i*24] + k*8]; the ID3D12Resource* is [entry+8].
 // - The record's description from +0x40: format, width (+0x44), height (+0x48), dimension (+0x50).
 //
@@ -40,6 +41,7 @@ inline constexpr uint32_t kRecordAt = 0x70;      // rsp + this at the hook: the 
 inline constexpr uint32_t kFlagsAt = 0x7C;       // rsp + this at the hook: the object's +0x1C
 inline constexpr uint32_t kMade = 0x4000000;
 inline constexpr uint32_t kIndex = 0x38, kSub = 0x3C;
+inline constexpr uint32_t kDirect = 0x20;  // the entry when the index is negative (+0x50183F)
 inline constexpr uint32_t kFormat = 0x40, kWidth = 0x44, kHeight = 0x48, kDimension = 0x50;
 inline constexpr int kMostSub = 8;  // a k beyond this is not read
 
@@ -48,8 +50,8 @@ inline constexpr const char* kCopyPattern =
     "48 8D 4C 24 60 0F 10 0F 0F 10 47 10 66 0F 7E CB 0F 11 4C 24 60 C7 44 24 6C 01 20 20 00 0F B7 FB "
     "C1 EB 10 0F 11 44 24 70 E8 ?? ?? ?? ?? 48 8D 8C 24 80 00 00 00";
 inline constexpr const char* kLookupPattern =
-    "48 63 41 38 85 C0 78 ?? 83 3D ?? ?? ?? ?? 00 74 05 8B 51 3C EB 02 33 D2 48 8B 0D ?? ?? ?? ?? 48 8D "
-    "04 40 48 63 D2 48 8B 04 C1 48 8B 04 D0 C3";
+    "48 63 41 38 85 C0 78 27 83 3D ?? ?? ?? ?? 00 74 05 8B 51 3C EB 02 33 D2 48 8B 0D ?? ?? ?? ?? 48 8D "
+    "04 40 48 63 D2 48 8B 04 C1 48 8B 04 D0 C3 48 8B 41 20 C3";
 
 inline size_t PatternSize(const char* pattern) {
     size_t n = 0;
@@ -144,7 +146,7 @@ Found Walk(uint64_t base, uint32_t flags, uint64_t record, Read&& read) {
         f.step = Step::NoRecord;
         return f;
     }
-    if (!read(record + kIndex, &f.index, sizeof(f.index)) || f.index < 0) {
+    if (!read(record + kIndex, &f.index, sizeof(f.index))) {
         f.step = Step::NoIndex;
         return f;
     }
@@ -153,6 +155,21 @@ Found Walk(uint64_t base, uint32_t flags, uint64_t record, Read&& read) {
     read(record + kWidth, &f.width, sizeof(f.width));
     read(record + kHeight, &f.height, sizeof(f.height));
     read(record + kDimension, &f.dimension, sizeof(f.dimension));
+    if (f.index < 0) {
+        // +0x50183F: the record's own entry, no table.
+        uint64_t direct = 0;
+        if (!read(record + kDirect, &direct, sizeof(direct)) || !Plausible(direct)) {
+            f.step = Step::NoEntry;
+            return f;
+        }
+        if (!read(direct + 8, &f.resource, sizeof(f.resource)) || !Plausible(f.resource)) {
+            f.resource = 0;
+            f.step = Step::NoResource;
+            return f;
+        }
+        f.step = Step::Ok;
+        return f;
+    }
     if (!read(base + kSubFlag, &sub, sizeof(sub))) sub = 0;
     f.perFrame = sub != 0;
     if (f.perFrame && (!read(record + kSub, &f.k, sizeof(f.k)) || f.k < 0 || f.k >= kMostSub)) {

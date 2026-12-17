@@ -1,150 +1,238 @@
 #pragma once
 
-// The onryō's own arts built in wave A3 of the jutsu tree (docs/JUTSU-TREE.md 2.3 and 6.1; the owner,
-// 2026-12-16: "Let's start building the jutsu skill tree", "ghost kunai that auto attack"): Onibi
-// (鬼火, the fireball; game/Onibi.h) and Tsukumo (付喪, the ghost kunai; game/Tsukumo.h).
+// The arts' registration (2026-12-16, docs/JUTSU-TREE.md; the owner: "Let's start building the
+// jutsu skill tree"). Each art's data is one row of Jutsu.h's kSpellTable (its name, school, signs,
+// Ki row, power, cast sound: one table, so the sign tables and the costs are checked together),
+// and each art's code lives in its own files and registers itself here by id:
 //
-// Their rows for the new spell table: ids, names, schools and signs as the doc names them. The
-// spell table and its registration are feat/jutsu-signs' (wave A, agent 1). Until that is merged,
-// JutsuGame.cpp's Ask hands an effect id this header owns to JutsuArtsGame.cpp with ONE isolated
-// call, and the gate below decides the cost (Ki, two hands x1.25) as Jutsu.h Book::Decide would.
-// The coordinator then gives each a row of kSpellTable and a case of JutsuGame.cpp Start that calls
-// onibi::Cast / tsukumo::Cast (OnibiGame.h, TsukumoGame.h) and drops the call.
+//   // src/game/GofuGame.cpp
+//   namespace {
+//   bool Cast(const tsv::jutsu::CastIn& in) { ... return true; }  // false: it could not start
+//   bool Up() { return g_up; }                                     // optional: running now
+//   void End(const char* why) { ... }                              // optional: the sign again
+//   const bool g_registered = tsv::jutsu::Register({.id = "gofu", .cast = Cast, .running = Up, .end = End});
+//   }  // namespace
 //
-// The player's text is gender-neutral ("you", "the onryō") and never names the base game.
+// The jutsu gate (JutsuGame.cpp Ask: the loadout, the cost, the cooldown, the refusals and their
+// sounds) runs first; the art's `cast` gets what it needs (the power, the hand, how it is paid).
+// The cast's sound (the table row's `sound`, or the art's own `sound`) and the refusal's fizzle
+// are played by the gate: an art need not play them (it may play more of its own through
+// JutsuSound.h Play).
 //
-// Pure: no game or Windows code (tests/onibi_selftest.cpp checks the rows and the gate).
+// Registration is safe from a static initialiser (a function-local registry, a fixed table, no
+// log, no allocation): JutsuGame.cpp's Install logs what was registered. One registration a
+// spell: a second for the same id is refused, unless the first was `interim` (a stand-in: the
+// old effect of the Legends copy the art replaced, until the art's own code is registered), which
+// the real one replaces in either order. An id the table does not have, an old id
+// ("chi_homura"), or no `cast` is refused.
+//
+// Pure: tests/jutsu_selftest.cpp.
 
-#include <cmath>
 #include <cstdint>
-#include <cstring>
+#include <string>
 
-namespace tsv::jutsuarts {
+#include "game/HandSigns.h"
+#include "game/Jutsu.h"
+#include "game/JutsuSynth.h"
+#include "game/OneHandSeal.h"
 
-// One art's row (docs/JUTSU-TREE.md 0 and 2.1).
-struct ArtRow {
-    const char* id;        // hand_signs.txt's effect id
-    const char* name;      // the player's (one word: the menu's OneWord)
-    const char* kanji;     // UTF-8
-    const char* school;    // the first sign's school
-    const char* twoHands;  // the two-hand chain, as hand_signs.txt writes it
-    const char* oneHand;   // the one-hand seal's tips
-    const char* says;      // one line for the guide and the page
-    float ki;              // its cost in Ki keys (one hand; two hands x kEmpoweredCost)
+namespace tsv::jutsu {
+
+// What a cast hands the art (the XR thread, after the gate).
+struct CastIn {
+    Spell spell = Spell::Count;
+    float power = 1.0f;       // Jutsu.h PowerOf: 1 with one hand, the row's power with two
+    bool empowered = false;   // cast with two hands (the clap, the fist seal)
+    int hand = 2;             // the hand that made the last sign: 0 left, 1 right, 2 both
+    Pay pay = Pay::Nothing;   // how it is paid (Book::Decide)
+    float ki = 0.0f;          // Pay::Resolve: what to spend when it goes (ki::Pay, the row's ability)
+    uint64_t now = 0;         // ms (GetTickCount64)
 };
 
-// 鬼火 (U+9B3C U+706B) and 付喪 (U+4ED8 U+55AA).
-inline constexpr ArtRow kOnibi = {"onibi", "Onibi", "\xE9\xAC\xBC\xE7\x81\xAB", "Elements", "L+90 R+90",
-                                  "in, forward", "A ball of ghost fire burns in your hand. Throw it.", 1.0f};
-inline constexpr ArtRow kTsukumo = {"tsukumo", "Tsukumo", "\xE4\xBB\x98\xE5\x96\xAA", "Spirit", "R-90 R+90",
-                                    "back, forward",
-                                    "Spirit kunai circle the onry\xC5\x8D and strike nearby enemies on their own.", 2.0f};
-inline constexpr ArtRow kRows[] = {kOnibi, kTsukumo};
-inline constexpr int kRowCount = static_cast<int>(sizeof(kRows) / sizeof(kRows[0]));
+// An art's code. Only `id` and `cast` are needed.
+struct Art {
+    const char* id = "";                          // kSpellTable's id ("gofu")
+    bool (*cast)(const CastIn&) = nullptr;        // start it; false: it could not (nothing spent)
+    bool (*running)() = nullptr;                  // up now: its sign again ends it (no cost)
+    void (*end)(const char* why) = nullptr;       // end it (with `running`)
+    // The game's thread, each camera update (RealHit's), for an art that lives on it.
+    void (*gameStep)(uintptr_t jin, bool dead, uint64_t now) = nullptr;
+    jutsusynth::Sound sound = jutsusynth::Sound::Count;  // its own cast sound; Count: the row's
+    bool interim = false;                         // a stand-in until the art's own code
+    const char* what = "";                        // a few words for the log ("Chi-Homura's fire")
+};
 
-enum class Art : uint8_t { Onibi, Tsukumo, Count };
+enum class Added : uint8_t {
+    New,        // registered
+    Replaced,   // it replaced an interim one
+    Kept,       // an interim one, after the art's own: not used
+    Twice,      // a second for the same id: refused, the first kept
+    Unknown,    // no such id in the table (an old id included)
+    NoCast,     // no `cast`
+    BadSound,   // its own sound is no cast sound (JutsuSynth.h CastLike)
+};
 
-inline const ArtRow& RowOf(Art a) { return kRows[a == Art::Tsukumo ? 1 : 0]; }
-
-// The art of an effect id; false for one this header does not own.
-inline bool ArtOfId(const char* id, Art* out) {
-    if (!id) return false;
-    for (int i = 0; i < kRowCount; ++i) {
-        if (std::strcmp(id, kRows[i].id) == 0) {
-            if (out) *out = static_cast<Art>(i);
-            return true;
-        }
+inline const char* AddedName(Added a) {
+    switch (a) {
+        case Added::New: return "registered";
+        case Added::Replaced: return "registered, replacing its stand-in";
+        case Added::Kept: return "a stand-in after the art's own: not used";
+        case Added::Twice: return "REFUSED: registered twice (the first kept)";
+        case Added::Unknown: return "REFUSED: no such art in the table";
+        case Added::NoCast: return "REFUSED: no cast";
+        case Added::BadSound: return "REFUSED: its sound is no cast sound";
     }
-    return false;
+    return "?";
 }
 
-// The upgrades of section 4.3 (the tree, wave B, sets them; the art's file's `rank` until then).
-inline constexpr int kMostRank = 3;
-inline int ClampRank(int r) { return r < 1 ? 1 : r > kMostRank ? kMostRank : r; }
-inline const char* RankName(int r) { return r >= 3 ? "III" : r == 2 ? "II" : "I"; }
+class Registry {
+public:
+    static constexpr int kMostNotes = 48;
 
-// --- The stub's gate (Jutsu.h Book::Decide's rules for these two) -----------------------------
+    struct Note {
+        const char* id = "";
+        Added added = Added::New;
+    };
 
-inline constexpr float kEmpoweredCost = 1.25f;  // Jutsu.h kEmpoweredCost: two hands cost a quarter more
+    Added Add(const Art& art) {
+        const Added a = Decide(art);
+        if (notes_ < kMostNotes) note_[notes_++] = Note{art.id ? art.id : "", a};
+        return a;
+    }
 
-struct GateIn {
-    float cost = 0.0f;      // the art's file's `cost` (one hand)
-    bool empowered = false; // a two-hand cast
-    bool free = false;      // ki.txt free (or infinite_resolve.txt with Ki off)
-    bool known = false;     // what there is to spend was read
-    float have = 0.0f;
-    bool off = false;       // the art's own file says off
+    // The art registered for `s` (nullptr: none, not built yet).
+    const Art* Of(Spell s) const {
+        const int i = static_cast<int>(s);
+        return i >= 0 && i < kSpells && have_[i] ? &art_[i] : nullptr;
+    }
+
+    // The sound a cast of `s` plays: the art's own, else the table row's.
+    jutsusynth::Sound SoundFor(Spell s) const {
+        const Art* a = Of(s);
+        if (a && a->sound != jutsusynth::Sound::Count) return a->sound;
+        return SoundOf(s);
+    }
+
+    int Count() const {
+        int n = 0;
+        for (bool h : have_) n += h ? 1 : 0;
+        return n;
+    }
+    int Notes() const { return notes_; }
+    const Note& NoteAt(int i) const { return note_[i < 0 ? 0 : i >= notes_ ? notes_ - 1 : i]; }
+    void Clear() { *this = Registry(); }
+
+private:
+    Added Decide(const Art& art) {
+        Spell s = Spell::Count;
+        bool old = false;
+        if (!art.id || !SpellOfId(art.id, &s, &old) || old) return Added::Unknown;
+        if (!art.cast) return Added::NoCast;
+        if (art.sound != jutsusynth::Sound::Count && !jutsusynth::CastLike(art.sound)) return Added::BadSound;
+        const int i = static_cast<int>(s);
+        if (have_[i]) {
+            if (art_[i].interim && !art.interim) {
+                art_[i] = art;
+                return Added::Replaced;
+            }
+            return art.interim ? Added::Kept : Added::Twice;
+        }
+        art_[i] = art;
+        have_[i] = true;
+        return Added::New;
+    }
+
+    Art art_[kSpells] = {};
+    bool have_[kSpells] = {};
+    Note note_[kMostNotes] = {};
+    int notes_ = 0;
 };
 
-enum class Gate : uint8_t { Go, Off, NotEnough };
+// The one registry (any thread after start; from static initialisers at load).
+inline Registry& Arts() {
+    static Registry registry;
+    return registry;
+}
 
-struct GateOut {
-    Gate gate = Gate::Go;
-    float pay = 0.0f;   // Ki to spend when it goes (0: free)
-    float need = 0.0f;  // NotEnough: what it costs
-};
+// Registers an art's code (see the top). True if it is now the one used.
+inline bool Register(const Art& art) {
+    const Added a = Arts().Add(art);
+    return a == Added::New || a == Added::Replaced;
+}
 
-inline GateOut Decide(const GateIn& in) {
-    GateOut out;
-    if (in.off) {
-        out.gate = Gate::Off;
+// For the log at start: "gofu, hitodama (stand-in: Chi-Homura's fire) ..." and the arts with no
+// code yet.
+inline std::string Describe(const Registry& r, std::string* missing = nullptr) {
+    std::string out, none;
+    for (int i = 0; i < kSpells; ++i) {
+        const Spell s = static_cast<Spell>(i);
+        const Art* a = r.Of(s);
+        if (!a) {
+            none += (none.empty() ? "" : ", ") + std::string(SpellId(s));
+            continue;
+        }
+        out += (out.empty() ? "" : ", ") + std::string(SpellId(s));
+        if (a->interim) out += std::string(" (stand-in: ") + (a->what && *a->what ? a->what : "?") + ")";
+    }
+    if (missing) *missing = none;
+    return out.empty() ? "none" : out;
+}
+
+// Every spell has a cast sound (the owner, 2026-12-16: "Jutsus should always get sounds"): the
+// first spell with none (or one that is no cast sound), else Spell::Count.
+inline Spell FirstWithoutSound(const Registry& r) {
+    for (int i = 0; i < kSpells; ++i) {
+        const Spell s = static_cast<Spell>(i);
+        if (!jutsusynth::CastLike(r.SoundFor(s))) return s;
+    }
+    return Spell::Count;
+}
+
+// --- The sign tables against the spell table --------------------------------------------------
+
+// The two-hand chain a hand-sign table gives `s` ("R-90 L+90"; the first spell line whose effect
+// is it, an old id included), "" none.
+inline std::string ChainOf(const handsigns::Config& c, Spell s) {
+    for (const handsigns::Spell& spell : c.spells) {
+        Spell of = Spell::Count;
+        if (!SpellOfId(spell.effect, &of) || of != s) continue;
+        std::string out;
+        for (const handsigns::Sign& sign : spell.signs) out += (out.empty() ? "" : " ") + handsigns::SignText(sign, c.step);
         return out;
     }
-    float cost = std::isfinite(in.cost) && in.cost > 0.0f ? in.cost : 0.0f;
-    if (in.empowered) cost *= kEmpoweredCost;
-    if (!(cost > 0.0f) || in.free || !in.known) return out;  // free (or not known: free, as Jutsu.h)
-    if (in.have + 0.001f < cost) {
-        out.gate = Gate::NotEnough;
-        out.need = cost;
-        return out;
-    }
-    out.pay = cost;
-    return out;
+    return "";
 }
 
-inline const char* GateName(Gate g) {
-    switch (g) {
-        case Gate::Go: return "cast";
-        case Gate::Off: return "its own file says off";
-        case Gate::NotEnough: return "not enough Ki";
-        default: return "?";
-    }
-}
+// What a hand-sign table (hand_signs.txt, read) says about the arts, for the log at load: its old
+// ids ("chi_homura as urami"), the effects no art has, and the arts it gives no sign (the secret
+// is never named: it is found).
+struct TableCheck {
+    std::string old;       // "chi_homura as urami, kemuri as sumigakure"
+    std::string unknown;   // "foo, bar"
+    std::string missing;   // "gofu, hitodama"
+    int missingCount = 0;
+};
 
-// The hand a cast came from (HeadTracking.cpp: 0 the left, 1 the right, 2 both): the hand the art
-// lives in. Both hands: the right (docs/JUTSU-TREE.md, Onibi: "the right with two hands"), unless
-// the right is busy and the left free.
-inline int HandFor(int castHand, bool rightFree, bool leftFree) {
-    if (castHand == 0 || castHand == 1) return castHand;
-    if (!rightFree && leftFree) return 0;
-    return 1;
-}
-
-// --- Small pure helpers both arts use -------------------------------------------------------
-
-// A sound's pan for a world point (cm) seen from the eye: its share along the eye's right, at most
-// kMostPan (the jutsu's sounds stay round the head), and its gain by distance (full within
-// kNearCm, kLeastGain past kFarCm).
-inline constexpr float kMostPan = 0.8f;
-inline constexpr float kNearCm = 300.0f;
-inline constexpr float kFarCm = 2800.0f;
-inline constexpr float kLeastGain = 0.25f;
-
-inline void PanGain(const float eye[3], const float right[3], const float at[3], float* pan, float* gain) {
-    const float d[3] = {at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
-    const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    float p = 0.0f, g = 1.0f;
-    if (len > 1.0f && std::isfinite(len)) {
-        p = (d[0] * right[0] + d[1] * right[1] + d[2] * right[2]) / len;
-        p = p < -1.0f ? -1.0f : p > 1.0f ? 1.0f : p;
-        p *= kMostPan;
-        if (len > kNearCm) {
-            const float k = (len - kNearCm) / (kFarCm - kNearCm);
-            g = 1.0f - (1.0f - kLeastGain) * (k > 1.0f ? 1.0f : k);
+inline TableCheck CheckTable(const handsigns::Config& c) {
+    TableCheck t;
+    bool given[kSpells] = {};
+    for (const handsigns::Spell& spell : c.spells) {
+        Spell s = Spell::Count;
+        bool old = false;
+        if (!SpellOfId(spell.effect, &s, &old)) {
+            t.unknown += (t.unknown.empty() ? "" : ", ") + spell.effect;
+            continue;
         }
+        given[static_cast<int>(s)] = true;
+        if (old) t.old += (t.old.empty() ? "" : ", ") + spell.effect + " as " + SpellId(s);
     }
-    if (pan) *pan = std::isfinite(p) ? p : 0.0f;
-    if (gain) *gain = g;
+    for (int i = 0; i < kSpells; ++i) {
+        const SpellInfo& row = kSpellTable[i];
+        if (given[i] || row.secret) continue;
+        t.missing += (t.missing.empty() ? "" : ", ") + std::string(row.id);
+        ++t.missingCount;
+    }
+    return t;
 }
 
-}  // namespace tsv::jutsuarts
+}  // namespace tsv::jutsu

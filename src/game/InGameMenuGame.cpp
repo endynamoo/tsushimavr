@@ -17,6 +17,7 @@
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuPanel.h"
 #include "game/VrMainMenuPanel.h"
+#include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/VrUiFile.h"
 
@@ -250,6 +251,7 @@ void Setup(const std::wstring& dir) {
     g_setUp = true;
     g_dir = dir;
     debugpanel::wideglyphs::Install();  // the pages' letters past ASCII (kanji, the o of onryo)
+    debugpanel::wideglyphs::WarmBannerLetters();  // the ink look's letters, drawn ahead
     bool there = false;
     const std::string text = ReadAll(dir + kSwitchFile, &there);
     g_settings = SettingsFromText(text);
@@ -557,8 +559,9 @@ XrOut XrUpdate(const XrIn& in) {
                 "it, its screen on the floating screen)");
             break;
         case Action::Map:
-            input::PressBack(input::PressWho::InGameMenu);
-            Log("vr menu (in game): Map: BACK sent once (the pad's touch pad: the game's map)");
+            // Not BACK: that is the game's Focus, the focused hearing (MapScroll.h "The game's map").
+            xr::AskGameMap("the VR menu's Map row");
+            Log("vr menu (in game): Map: the game's map asked (START, then LB to the game menu's Map tab)");
             break;
         case Action::Quit: {
             HWND window = GameWindow();
@@ -636,7 +639,18 @@ XrOut XrUpdate(const XrIn& in) {
                 if (!g_machine.toast().empty()) ToastArt(&g_toastArt, g_machine.toast(), g_bgra);
                 g_dirty = true;
             }
-            if (g_dirty && g_placed) Draw(&g_canvas, g_machine, g_hands, g_paused, &g_toastArt);
+            if (g_dirty && g_placed) {
+                // vr_ui.txt `style ink` (the default): the ink look (game/MenuInk.h), its picture kept
+                // per state, only the lasers' dots drawn when nothing else changed; else as before.
+                static menuink::Painter painter;
+                static int lastInk = -1;
+                const bool ink = menuink::InkMenus(vrui::Current(g_dir));
+                if (static_cast<int>(ink) != lastInk) {
+                    lastInk = ink;
+                    Log("vr menu (in game): drawn in the %s look (vr_ui.txt style)", ink ? "ink" : "old panel");
+                }
+                Draw(&g_canvas, g_machine, g_hands, g_paused, &g_toastArt, &painter, ink);
+            }
         }
         out.shown = g_open;
         if (!g_open) {

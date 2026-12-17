@@ -92,6 +92,11 @@ void TestZero() {
 }  // namespace
 
 int main() {
+    {
+        using tsv::saddlelead::ParseAxes;
+        Check("saddle_eye: 8 cm by default, its word, held in range, the box kept", ParseAxes("").eyeBack == 8.0f && ParseAxes("saddle_eye 12").eyeBack == 12.0f &&
+              ParseAxes("saddle_eye 90").eyeBack == 30.0f && ParseAxes("saddle_eye 0").eyeBack == 0.0f && ParseAxes("saddle_eye 12").forward == 15.0f);
+    }
     TestParse();
     TestRide();
     TestExcess();

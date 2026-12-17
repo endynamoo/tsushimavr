@@ -192,6 +192,9 @@ void TestDeath() {
     Check("death: an enemy's weapon", std::strcmp(line, "an enemy's saber (left hand)") == 0);
     tsv::weapon::DeathList(-1, -1, "", -1, line, sizeof(line));
     Check("death: nothing held", std::strcmp(line, "nothing") == 0);
+    tsv::weapon::DeathList(-1, -1, "an enemy's round shield", 0, line, sizeof(line), "an enemy's saber", 1);
+    Check("death: an enemy's in each hand",
+          std::strcmp(line, "an enemy's round shield (left hand), an enemy's saber (right hand)") == 0);
 }
 
 int main() {

@@ -20,7 +20,9 @@
 #include "game/EnemyWeaponProbeGame.h"
 #include "game/EquipmentGame.h"
 #include "game/ForeignWeaponGame.h"
+#include "game/GearDrop.h"
 #include "game/GearLook.h"
+#include "game/GroundRay.h"
 #include "game/ItemBannerGame.h"
 #include "game/JinBuffsGame.h"
 #include "game/Loot.h"
@@ -81,10 +83,25 @@ struct Ground {
     // A death's katana waiting a moment for his sword to be followed (GearLook.h Wait).
     bool waiting = false;
     uintptr_t owner = 0;
+    // A piece dropped from the VR menu (GearDrop.h): it falls from in front of the player's view.
+    // Its look is chosen when it lands.
+    bool falling = false;
+    geardrop::Fall fall;
+    float eye[3] = {};     // the eye it was dropped from (the wall ray), world
+    float start[3] = {};   // where it appeared, world
+    float nearAt[3] = {};  // where it falls behind a wall, world
+    float feetZ = 0.0f;    // the feet's height at the drop (the rays' sanity)
+    enum class Rays : uint8_t { None, Asked, Done } rays = Rays::Done;
+    uint32_t rayId = 0;    // its rays' question (GroundRay.h kGearItem)
+    uint64_t stepAt = 0;   // its last step (ms)
     // The mod's marker only (never drawn by a game blade).
     bool Drawn() const { return !blade && !waiting; }
 };
 std::vector<Ground> g_ground;
+// The gear's ray slot (GroundRay.h kGearItem): the question in the air, 0 none (g_mutex).
+uint32_t g_rayAsked = 0;
+uint64_t g_rayAskedAt = 0;
+uint32_t g_rayNext = 1;
 
 // The game's blades the mod follows (EnemyWeaponProbeGame.h AllFollowed), as of this image.
 std::vector<BladeSeen> g_blades;  // g_mutex
@@ -266,9 +283,10 @@ bool ChooseFor(Ground& g, uint64_t now) {  // g_mutex held
 }
 
 // `owner`: the enemy whose death dropped it (0: given back or let go). `blade`: a game blade it
-// rides on already (the one let go from a hand), 0 to choose.
-void AddGround(const Item& item, const float at[3], const char* why, uintptr_t owner = 0,
-               uintptr_t blade = 0) {  // g_mutex held
+// rides on already (the one let go from a hand), 0 to choose. `falling`: a piece dropped from the
+// VR menu (DropInFront logs it; its look is chosen when it lands).
+Ground& AddGround(const Item& item, const float at[3], const char* why, uintptr_t owner = 0,
+                  uintptr_t blade = 0, bool falling = false) {  // g_mutex held
     if (g_ground.size() >= static_cast<size_t>(kMostGround)) {
         Log("gear: the oldest pickup (%s) is gone: %d kept in the world", Describe(g_ground.front().item).c_str(),
             kMostGround);
@@ -281,9 +299,12 @@ void AddGround(const Item& item, const float at[3], const char* why, uintptr_t o
     g.born = GetTickCount64();
     g.owner = owner;
     std::memcpy(g.dropAt, at, sizeof(g.dropAt));
-    Log("gear: %s lies at (%.0f, %.0f, %.0f): %s", Describe(item).c_str(), at[0], at[1], at[2], why);
+    if (!falling) Log("gear: %s lies at (%.0f, %.0f, %.0f): %s", Describe(item).c_str(), at[0], at[1], at[2], why);
     const BladeSeen* on = blade ? FindBlade(blade) : nullptr;
-    if (on && item.kind == Kind::Katana) {
+    if (falling) {
+        g.falling = true;
+        g.stepAt = g.born;
+    } else if (on && item.kind == Kind::Katana) {
         g.blade = blade;
         g.boundAt = g.born;
         std::memcpy(g.at, on->at, sizeof(g.at));
@@ -293,6 +314,7 @@ void AddGround(const Item& item, const float at[3], const char* why, uintptr_t o
         ChooseFor(g, g.born);
     }
     g_ground.push_back(g);
+    return g_ground.back();
 }
 
 // The game's blades, read each image (outside g_mutex: the enemy weapons' own lock).
@@ -322,11 +344,135 @@ void AtFeet(const float world[16], float out[3]) {
     ToWorld(world, m, out);
 }
 
-// In front of the player, on the ground (80 cm ahead of the feet): where a piece dropped from the
-// VR menu lies, in sight and in reach of a force pull (the Inventory page, 2026-12-15).
-void InFront(const float world[16], float out[3]) {
-    const float m[3] = {80.0f, 0.0f, 0.0f};
-    ToWorld(world, m, out);
+// --- Pieces dropped from the VR menu (GearDrop.h) ---------------------------------------------
+// The marker each kind is drawn as (ShapeOf, SizeOf), for the drop's log line.
+const char* MarkerName(Kind k) {
+    return k == Kind::KunaiPouch   ? "the kunai pair in its strap"
+           : k == Kind::SmokePouch ? "a smoke bomb"
+           : k == Kind::Armour     ? "a bundle: the smoke bomb's ball at 3.2x"
+           : k == Kind::Charm      ? "a scroll"
+                                   : "a kunai blade at 2.2x";
+}
+
+// A piece dropped from the VR menu appears in front of the player's view at chest to waist height
+// and falls to the ground (StepFalls: its rays, its fall, its look when it lands). `index`: the
+// how-many-th dropped this image (they stand side by side). Before 2026-12-16 it lay on the ground
+// 80 cm along Jin's root's forward, which in VR is often not where the player looks. g_mutex held.
+void DropInFront(const Item& item, const Frame& f, int index, const char* why) {
+    const geardrop::Start s = geardrop::StartAt(f.eye, f.look, f.lookUp, f.viewKnown, index);
+    float start[3], nearAt[3], eye[3];
+    ToWorld(f.world, s.at, start);
+    ToWorld(f.world, s.nearAt, nearAt);
+    ToWorld(f.world, s.eye, eye);
+    const float feetZ = f.world[14];
+    if (!Finite3(start) || !Finite3(nearAt) || !Finite3(eye) || !std::isfinite(feetZ)) {
+        float feet[3];
+        AtFeet(f.world, feet);
+        AddGround(item, feet, "dropped from the VR menu (Jin's place not read: at the feet)");
+        return;
+    }
+    Ground& g = AddGround(item, start, why, 0, 0, true);
+    g.fall = geardrop::Begin(start[2], feetZ);
+    std::memcpy(g.eye, eye, sizeof(g.eye));
+    std::memcpy(g.start, start, sizeof(g.start));
+    std::memcpy(g.nearAt, nearAt, sizeof(g.nearAt));
+    g.feetZ = feetZ;
+    g.rays = f.groundRays ? Ground::Rays::None : Ground::Rays::Done;
+    Log("gear: DROPPED %s %s: it appears at (%.0f, %.0f, %.0f), %.0f cm in front of your eye by %s (%.0f deg from "
+        "Jin's forward; %.0f cm to the side), %.0f cm over your feet, and falls to %s; drawn as the mod's marker (%s), "
+        "picked up by a grip or the force pull",
+        Describe(item).c_str(), why, start[0], start[1], start[2], geardrop::kAhead, geardrop::HeadingName(s.from),
+        s.offDeg, geardrop::SideOf(index), start[2] - feetZ,
+        f.groundRays ? "the ground there (rays asked)" : "your feet's height (no_ground_rays.txt: no rays)",
+        MarkerName(item.kind));
+}
+
+// The rays' answer for `g` (GearDrop.h Resolve). g_mutex held.
+void Answered(Ground& g, const nativedrop::GroundAnswer& a) {
+    g.rays = Ground::Rays::Done;
+    if (g.blade) return;  // landed and rides a game blade: the blade is where it is
+    const geardrop::Landing l = geardrop::Resolve(a.hit[geardrop::kWallRay], a.hit[geardrop::kStartRay],
+                                                  a.height[geardrop::kStartRay], a.hit[geardrop::kNearRay],
+                                                  a.height[geardrop::kNearRay], g.start[2], g.feetZ);
+    if (l.wall) {
+        g.at[0] = g.nearAt[0];
+        g.at[1] = g.nearAt[1];
+    }
+    const bool used = geardrop::SetGround(&g.fall, l);
+    g.at[2] = g.fall.z;
+    if (!g.fall.landed) g.falling = true;  // the ground under where it lay at the feet's height: on
+    char wall[128] = "";
+    if (l.wall) {
+        std::snprintf(wall, sizeof(wall), "a wall in the way at (%.0f, %.0f, %.0f): it falls %.0f cm in front of you; ",
+                      a.at[geardrop::kWallRay][0], a.at[geardrop::kWallRay][1], a.at[geardrop::kWallRay][2],
+                      geardrop::kNear);
+    }
+    Log("gear: the ground under %s: %s%s %+.0f cm from your feet%s", Describe(g.item).c_str(), wall,
+        used ? "found by a ray," : "no ground found by the rays: your feet's height,",
+        g.fall.floor - g.feetZ, g.falling ? "" : " (it had landed: put on it)");
+}
+
+// The pieces dropped from the VR menu, each image (g_mutex held): their rays (one question at a
+// time in the gear's slot, GroundRay.h kGearItem, answered about an image later by the camera
+// update), then their fall; one that lands gets its look (GearLook.h).
+void StepFalls(uint64_t now) {
+    if (g_rayAsked) {
+        Ground* asked = nullptr;
+        for (Ground& g : g_ground) {
+            if (g.rays == Ground::Rays::Asked && g.rayId == g_rayAsked) asked = &g;
+        }
+        nativedrop::GroundAsk ask;
+        nativedrop::GroundAnswer answer;
+        if (groundray::Take(groundray::kGearItem, g_rayAsked, &ask, &answer)) {
+            if (asked) Answered(*asked, answer);
+            g_rayAsked = 0;
+        } else if (!asked) {
+            groundray::Post(groundray::kGearItem, g_rayAsked, nullptr);  // picked up before its answer
+            g_rayAsked = 0;
+        } else if (now - g_rayAskedAt >= geardrop::kRayWaitMs) {
+            groundray::Post(groundray::kGearItem, g_rayAsked, nullptr);
+            asked->rays = Ground::Rays::Done;
+            Log("gear: no ground ray answered for %s in %.1f s: it lies at your feet's height",
+                Describe(asked->item).c_str(), static_cast<float>(geardrop::kRayWaitMs) / 1000.0f);
+            g_rayAsked = 0;
+        }
+    }
+    if (!g_rayAsked) {
+        for (Ground& g : g_ground) {
+            if (g.rays != Ground::Rays::None) continue;
+            const geardrop::Rays r = geardrop::RaysFor(g.eye, g.start, g.nearAt);
+            nativedrop::GroundAsk ask{};
+            for (int i = 0; i < geardrop::kDropRays; ++i) {
+                ask.use[i] = true;
+                ask.sweep[i] = r.sweep[i];
+                std::memcpy(ask.from[i], r.from[i], sizeof(ask.from[i]));
+                std::memcpy(ask.to[i], r.to[i], sizeof(ask.to[i]));
+                ask.level[i] = g.start[2];
+            }
+            ask.z = g.start[2];
+            g.rayId = g_rayNext++;
+            if (!g_rayNext) g_rayNext = 1;
+            g.rays = Ground::Rays::Asked;
+            g_rayAsked = g.rayId;
+            g_rayAskedAt = now;
+            groundray::Post(groundray::kGearItem, g.rayId, &ask);
+            break;
+        }
+    }
+    for (Ground& g : g_ground) {
+        if (!g.falling) continue;
+        const float dt = now > g.stepAt ? static_cast<float>(now - g.stepAt) / 1000.0f : 0.0f;
+        g.stepAt = std::max(g.stepAt, now);
+        geardrop::Step(&g.fall, dt);
+        g.at[2] = g.fall.z;
+        if (!g.fall.landed) continue;
+        g.falling = false;
+        std::memcpy(g.dropAt, g.at, sizeof(g.dropAt));
+        Log("gear: %s LANDED at (%.0f, %.0f, %.0f) after %.2f s, on %s%s", Describe(g.item).c_str(), g.at[0], g.at[1],
+            g.at[2], g.fall.time, geardrop::FloorName(g.fall.by),
+            g.rays == Ground::Rays::Asked ? " (its rays not answered yet)" : "");
+        ChooseFor(g, now);  // a katana may ride a loose game sword near; else the mod's marker
+    }
 }
 
 // --- Deaths and drops --------------------------------------------------------------------
@@ -1045,25 +1191,36 @@ std::string MenuName(const Item& item) { return DisplayName(item); }  // equip-l
 
 // equip-loot: the game weapon types on you now (in a hand, or slung): a kept weapon goes on the
 // back only with one of its type (Gear.h TakenRefusal). Outside g_mutex (ForeignWeapon's lock).
-int PresentTypes(int32_t out[3]) {
+constexpr int kMostPresent = 4;  // each hand's and each slot's
+int PresentTypes(int32_t out[kMostPresent]) {
     int n = 0;
-    foreignweapon::Now now;
-    if (foreignweapon::NowTaken(&now) && now.foreign.type > 0 &&
-        (now.phase == foreignweapon::Phase::Held || now.phase == foreignweapon::Phase::Coming)) {
-        out[n++] = now.foreign.type;
+    for (int side = 0; side < 2; ++side) {
+        foreignweapon::Now now;
+        if (foreignweapon::NowTaken(side, &now) && now.foreign.type > 0 &&
+            (now.phase == foreignweapon::Phase::Held || now.phase == foreignweapon::Phase::Coming)) {
+            out[n++] = now.foreign.type;
+        }
     }
-    foreignweapon::SlungNow slung;
-    if (foreignweapon::Slung(&slung) && slung.weapon && slung.foreign.type > 0) out[n++] = slung.foreign.type;
+    for (const backslot::Slot slot : {backslot::Slot::Back, backslot::Slot::Shield}) {
+        foreignweapon::SlungNow slung;
+        if (foreignweapon::Slung(slot, &slung) && slung.weapon && slung.foreign.type > 0) {
+            out[n++] = slung.foreign.type;
+        }
+    }
     return n;
 }
-int32_t g_present[3] = {};  // g_mutex: as of this image
+int32_t g_present[kMostPresent] = {};  // g_mutex: as of this image
 int g_presentCount = 0;
 std::string g_onBack;       // g_mutex: the back slot's weapon by name ("" none)
 
 std::string OnBackNow() {  // outside g_mutex
-    foreignweapon::SlungNow slung;
-    if (!foreignweapon::Slung(&slung) || !slung.weapon) return {};
-    return std::string(foreignweapon::NameOf(slung.foreign.type)) + (slung.forearm ? " on your forearm" : " slung");
+    std::string s;
+    for (const backslot::Slot slot : {backslot::Slot::Back, backslot::Slot::Shield}) {
+        foreignweapon::SlungNow slung;
+        if (!foreignweapon::Slung(slot, &slung) || !slung.weapon) continue;
+        s += (s.empty() ? "" : ", ") + std::string(foreignweapon::NameOf(slung.foreign.type)) + " slung";
+    }
+    return s;
 }
 
 // A pouch no longer worn: Jin's count back under the game's own most (the pouch's clip is gone).
@@ -1077,11 +1234,13 @@ void PouchOff(const Item& item, std::vector<CountSet>* sets) {
 
 // The VR menu's asks, on the game's thread (g_mutex held). The same rules as the hands: a pouch
 // for a gadget not unlocked is refused; armour into a slot of the game's own gives back the own
-// piece (into the satchel, else at the feet); a pouch's count follows its capacity.
+// piece (into the satchel, else in front of the player); a pouch's count follows its capacity. A
+// drop appears in front of the player's view and falls (DropInFront, GearDrop.h).
 void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
     if (g_menuAsks.empty()) return;
     const std::vector<MenuAsk> asks = std::move(g_menuAsks);
     g_menuAsks.clear();
+    int drops = 0;  // pieces put in front of the player this image (side by side)
     for (const MenuAsk& a : asks) {
         const char* what = MenuActionName(a.what);
         if (a.what == MenuAction::Seen) {  // equip-loot: the "new" marker off, nothing else
@@ -1117,8 +1276,6 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
             Pulse(1, 1.0f);
             continue;
         }
-        float feet[3];
-        AtFeet(f.world, feet);
         if (a.what == MenuAction::Wear) {
             const int i = SatchelIndex(g_inv, a.id);
             if (i < 0) {
@@ -1150,7 +1307,7 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
                 if (Stash(g_inv, own)) {
                     Log("gear: your own %s goes into the satchel (given back by the VR menu's swap)", own.augment.c_str());
                 } else {
-                    AddGround(own, feet, "given back by the VR menu's swap (the satchel was full)");
+                    DropInFront(own, f, drops++, "given back by the VR menu's swap (the satchel was full)");
                 }
             }
             g_dirty = true;
@@ -1205,13 +1362,9 @@ void RunMenuAsks(const Frame& f, std::vector<CountSet>* sets) {
             if (dropped.kind == Kind::Armour) RefreshWear();
             PouchOff(dropped, sets);
         }
-        float front[3];
-        InFront(f.world, front);
-        if (!Finite3(front)) std::memcpy(front, feet, sizeof(front));
-        AddGround(dropped, front,
-                  wasWorn ? "dropped from the VR menu, in front of the player (it was worn)"
-                          : "dropped from the VR menu, in front of the player (the satchel)");
-        g_menuResult = MenuName(dropped) + " lies in front of you.";
+        DropInFront(dropped, f, drops++,
+                    wasWorn ? "from the VR menu (it was worn)" : "from the VR menu (the satchel)");
+        g_menuResult = MenuName(dropped) + " fell in front of you.";
         Pulse(1, 0.35f);
     }
 }
@@ -1282,15 +1435,17 @@ void LetGo(int side, const Frame& f, const float hand[3], const float handWorld[
 // blade a hand took is carried, a carried one whose blade was let go is released, one whose blade
 // is gone shows the marker where it was.
 void FollowBlades(const Frame& f, uint64_t now, std::vector<CountSet>* sets) {
-    foreignweapon::Now taken;
-    const bool anyTaken = foreignweapon::NowTaken(&taken);
-    const bool inHand = anyTaken && (taken.phase == foreignweapon::Phase::Asked ||
-                                     taken.phase == foreignweapon::Phase::Coming ||
-                                     taken.phase == foreignweapon::Phase::Held);
+    uintptr_t inHand[2] = {};  // the game's blade each hand has
+    for (int side = 0; side < 2; ++side) {
+        foreignweapon::Now taken;
+        if (foreignweapon::NowTaken(side, &taken) && taken.phase != foreignweapon::Phase::Letting) {
+            inHand[side] = taken.weapon;
+        }
+    }
     for (int side = 0; side < 2; ++side) {
         Carried& c = g_carried[side];
         if (!c.on) continue;
-        if (inHand && taken.weapon == c.blade && taken.side == side) {
+        if (c.blade && inHand[side] == c.blade) {
             if (f.valid[side]) {
                 std::memcpy(c.hand, f.grips[side], sizeof(c.hand));
                 c.handKnown = true;
@@ -1345,7 +1500,7 @@ void FollowBlades(const Frame& f, uint64_t now, std::vector<CountSet>* sets) {
         }
         if (b->loose) g.boundAt = now;
         std::memcpy(g.at, b->at, sizeof(g.at));
-        const int side = inHand && taken.weapon == g.blade ? taken.side : -1;
+        const int side = inHand[0] == g.blade ? 0 : inHand[1] == g.blade ? 1 : -1;
         if (ride == Ride::InHand && side >= 0 && side <= 1 && !g_carried[side].on) {
             Carried& c = g_carried[side];
             c.on = true;
@@ -1544,7 +1699,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
         g_gameMost[1].store(ReadValue(f.jin + kHeroMost + 4 * kCraftSmoke, &smoke) && smoke >= 0 && smoke < 1000 ? smoke : -1);
     }
     std::vector<BladeSeen> blades = ReadBlades();
-    int32_t present[3] = {};
+    int32_t present[kMostPresent] = {};
     const int presentCount = f.dead ? 0 : PresentTypes(present);  // equip-loot
     std::string onBack = OnBackNow();
     {
@@ -1565,6 +1720,7 @@ int Update(const Frame& f, gadgetmesh::Placed* out, int most) {
         UpdateCapacities();
         FollowBlades(f, now, &sets);
         RunMenuAsks(f, &sets);
+        StepFalls(now);  // the VR menu's drops: their rays and their fall
         // Old pickups go.
         for (size_t i = 0; i < g_ground.size();) {
             if (now - g_ground[i].born > kGroundMs) {

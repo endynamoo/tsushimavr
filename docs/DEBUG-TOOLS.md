@@ -321,7 +321,7 @@ in [STATUS.md](STATUS.md), "Live settings". Their logs and probes:
 | `tutorials.txt`, `progression.txt` | Shipped `off` | `probe` logs the game's tutorial pop-ups / progression cards instead of acting |
 | `prompt_stop.txt` | On with no file | `probe`: a prompt's time stop logged only ([ITEMS-AND-INVENTORY.md](ITEMS-AND-INVENTORY.md)) |
 | `equipment.txt` | Shipped `on` | `probe`: the record logged, nothing applied ([EQUIPMENT-PERSISTENCE.md](EQUIPMENT-PERSISTENCE.md)) |
-| `head_view.txt` | Shipped `on` | `probe` ([HEAD-SHADOW-PLAN.md](HEAD-SHADOW-PLAN.md)) |
+| `head_view.txt` | Shipped `on` | `probe` ([HEAD-SHADOW-PLAN.md](HEAD-SHADOW-PLAN.md)); `bow off` leaves the bow on the back in the view ([HEADWEAR.md](HEADWEAR.md) 8) |
 | `menu_button.txt` | Shipped `vr`, `pause on`, `screen on` | the in-game menu's state in the log ([VR-MAIN-MENU.md](VR-MAIN-MENU.md)) |
 | `flat_ff.txt` | `auto` with an empty file; read only with `flat_mode.txt` | the flat cutscene fast-forward (`flat_ff_selftest`) |
 | `place.txt` | Off | `x y z [yaw]` moves Jin there once each time the text changes ([PLACE-JIN.md](PLACE-JIN.md)) |

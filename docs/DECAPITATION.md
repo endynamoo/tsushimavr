@@ -525,6 +525,10 @@ default): hid H of G head group(s) ..., 0 head(s) still shown after (reads back)
 
 ## The flying head's own palette (2026-12-14, feat/flying-head)
 
+> **Corrected by bout 368 (2026-12-17, at the end of this file).** The build below moved each draw's *start* to
+> a copy inside his own palette. The game's shaders ignore the start for a vertex of his skeleton, so no head
+> ever flew this way; the log only counted the redirected draws. The head now has a palette buffer of its own.
+
 The owner: "Clean stump with truly flying head." The clean cut (above) keeps the stump as authored but
 has no flying head. This section is the research and the build of the head that flies apart from it.
 
@@ -750,3 +754,210 @@ stiff, spiky sheet at the neck.
 
 **Selftest:** `decap_selftest` "355" reproduces this session: the 650-joint rig, the hair's 39 simulated rows
 and a draw recorded before the frame's copy.
+
+
+## Bouts 356 and 357: the main view's skinning job, and a cut hidden at once (2026-12-16 11:18 and 11:31)
+
+The owner (11:31): "Arm works. Heads NOT cutting off when they just were, and the hair bug is back." Then, at
+11:55, about the README GIF (bout 356, 11:20:57): "That GIF shows we need to fix the flying head. I think it
+either flew off or didn't fly at all?"
+
+**What the logs say.**
+- **The GIF's cut was never a flight.** At 11:20:57.103, the take's own millisecond, the log reads `decap:
+  26B83458000 the flying head NOT drawn from its own palette: his palette was not made in 500 ms (0 sized, 0
+  copies ...)`, then `HEAD of 26B83458000 hidden after all`. The camera update reads its clock before the cut
+  is taken in the same update, so the unsigned `now - take` wrapped and was huge. The head was hidden on the
+  spot (`clean`). The GIF shows exactly that: the cut and no head.
+- **The other cuts.** Every one was "drawn from its own palette", yet the head stayed on his body in the view.
+  Throughout the 11:31 session, `0 of them recorded before their frame's copy`. So the draw-ordering cause
+  named for bout 355 did not happen. The draws the binder moved were real, but they were not the main view's.
+
+**Why the main view kept the head.** [static, v1053.9.1110.1020]
+- The main view's skinned meshes are skinned on the GPU by a job before they are drawn (`+0x778B70`, one item
+  per part, `[item+0x10]` the binding, `[item+0x18]` the part).
+- That job asks `+0x9D8770`, the binder's own lookup, for each part's start at `+0x778CD0`, then keeps it
+  (`mov r14d, eax`).
+- The flying head only hooked the binder (`+0xAADA10`), which serves the other passes. The main view therefore
+  skinned his head from his body's rows. The head stayed on his shoulders and covered the stump, and only the
+  shadows flew. The 08:33 masked Oni were the same: their masks and hair were hidden, but the faces stayed.
+
+**The fixes:**
+- A fifth hook (`kPreSkinSite`, `+0x778CD5`) gives the skinning job the same start as the binder: start + B
+  for his head and B + L for rigid gear, in a frame whose palette was made bigger (`Redirect`, shared by both).
+- The 500 ms checks use `Elapsed(now, since)`, which is 0 when the clock was read before the take.
+- If the skinning job skins him but has moved none of his head's parts 500 ms after the first copy, the head is
+  hidden with the stump shown (`MainViewMissed`). It is never left drawn on his body.
+- **`head_gear hide` is the default again.** Drawn rigid, the simulated hair was mangled ("the hair bug is
+  back"). That gear is now hidden with the cut, and the rest of the head flies. `head_gear rigid` remains as an
+  A/B.
+
+**Logs.** `decap: X the flying head is drawn from its own palette (N sized, N copies; THE MAIN VIEW M part
+draw(s) from the copy (its skinning job, C call(s) for him), the other passes P ...)`. When M is 0 and C > 0
+after 500 ms: `the main view's skinning job drew none of his head's parts from the copy in 500 ms`, then `HEAD of
+X hidden after all`. `head lands` and `head rests` give the main view's draws as well.
+
+**Selftest:** `decap_selftest` "357" covers the clock read before the take, the main-view judgement, the hair
+hidden by default, and the job's bytes on the pinned exe.
+
+
+## Bout 359: the skinning job never saw them; the main view told apart by the draw sites (2026-12-16 12:48)
+
+The owner: "Still on body." Every one of the 6 cuts logged `THE MAIN VIEW 0 part draw(s) from the copy (its
+skinning job, 0 call(s) for him), the other passes 50-82`.
+- The job `+0x778B70` never handled these men (C = 0). So the bout 357 rule (`MainViewMissed` only when the job
+  had seen him) never tripped, and the head stayed on the shoulders.
+- The binder's draws were moved, yet the view kept the head on the body.
+- What the log cannot say: which of the binder's draws are the main view's, and whether the main view's draws
+  of his head reach the binder through his render model (`[person+0x2E8]`) at all.
+
+**The pass of each binder call.** Headwear's two skinned draw sites (A `+0x647341`, B `+0xAAFC74`, the loops
+that call the binder for each record) already tell the main view from the shadows, by the draw list's camera
+against the main camera. While a head flies (`headwear::WatchDraws`), each site notes the record's binding, its
+part and its pass on its own thread, and the binder (called right after for that record) reads them
+(`headwear::SitePass`). Per cut, the log now gives:
+- the main view's draws of his head that took the copy;
+- the main view's draws of his head left on his rows (the frame not made bigger, or a part past his joints);
+- the main view's draws of **another model of his** (a binding whose owner is him but is not `[person+0x2E8]`).
+  Those are never moved, and would be the main view's real path if that count is above 0;
+- the shadows, other cameras, and draws whose pass could not be told;
+- the skinning job's moves and calls.
+
+**Never on his shoulders.** If none of his head's main-view draws took the copy 300 ms after the first copy, the
+head is hidden on his body and the stump shown (`clean`). This holds whoever skins him, and also when the passes
+cannot be told apart (`MainViewMissed(mainMoved, ms, 300)`):
+`decap: X the flying head NOT drawn from its own palette: the main view drew none of his head's parts from the
+copy in 300 ms (THE MAIN VIEW 0 ..., N of another model of his; shadows S ...)`, then `HEAD of X hidden after all`.
+When it works: `decap: X the flying head is drawn from its own palette IN THE MAIN VIEW (...)`.
+
+
+**The census (2026-12-16 14:40).** The 13:27, 13:38 and 13:54 sessions ran eae62d411 but had no neck cut, so
+the cause is still open. The next cut settles it with one line, 300 ms after the first copy:
+`decap: X THE MAIN VIEW'S CENSUS (300 ms after the first copy): at the draw sites, H record(s) of his flying
+model's head, B of its other parts, O of another model of his (n binding(s) ..., mesh keys ...); his head's binder
+calls via site A a, site B b, other c; the main view moved M, kept K: <cause>`.
+
+The cause (`Decap.h CauseOf`) is one of:
+- **flies**: the main view drew the copy.
+- **kept on his rows**: his head's main-view records reached the sites, but the binder left them on his rows.
+  The fix is a frame or refusal gap in `Redirect`.
+- **another model of his**: the main view draws him through a binding that is not `[person+0x2E8]`. The fix is
+  to build the copy for that binding; its id and mesh keys are in the line.
+- **head drawn elsewhere**: the main view draws his body at the sites but no part of his head. The head is drawn
+  by another path.
+- **not seen**: no main-view record of him, because he was out of view or the sites were not watched.
+
+Headwear's sites A/B feed the census (`decap::fragment::NoteSiteRecord`) while a head flies. The binder's
+caller is read from its frame (`[rbp+0x98]`: site A returns to `+0x6473E8`, site B to `+0xAAFD37`).
+
+
+## Bout 366: the game's head row left his own head on (2026-12-16 16:04)
+
+The owner: "Dismembering heads doesn't leave a stump and doesn't delete the original head, but does have an extra
+flying head." The cut was `HEAD off 56A23BE3000 (EliteSwordman2) ... TAKEN by the game's head row`, row
+`0F7FD04893972489`, slot set up by the mod, piece pushed 9.1 m/s.
+- **Why both heads showed:** DISMEMBER hides the groups the row names: `mongols_06_head` and the leader's helmet.
+  Its piece is that model, so the leader's head flies. A man who shows another head (here `C72640E0008F97BA`, with
+  hair `8444EAAF36273C50`) kept his own head, hair and gear on his shoulders, over the stump.
+- **The fix:** after the row's cut, `OwnHeadAfterRow` hides every head, hair and gear group he still shows (by
+  name, as the mod's own head does) and shows his neck stump. The piece flies and his shoulders are clean; it is
+  never both.
+- **The Oni masks:** the Oni mask keeper (`OniMasksGame` Tick) puts a mask back once the game has taken it off.
+  After a head cut, on either path, the mask is let go (`onimasks::Release`), so it is not put back on the stump.
+  The log line is `dismember: X his Oni mask let go with his head`.
+
+**Which path owns a head cut:** the game's head row where the man has one, because its piece is a real physical
+head, seen flying in the headset. Elsewhere, the mod's own head: the flying copy, or the clean cut when the main
+view does not take the copy (bouts 357 and 359). The HEAD off line names it: `[path: the game's head row]`,
+`[path: the mod's flying copy]`, `[path: the mod's puppet head]` or `[path: the mod's clean cut (head hidden)]`.
+`head_row game|own|off` in dismember.txt still picks the rule.
+
+
+## Bout 368: the shader never read the copy, and the helmet that stayed behind (2026-12-17 08:06)
+
+The owner: "I cut the mongol leader head off good at 8:05-8:07 but when it's an armored enemy with a helmet the head
+comes off but without the helmet and when the head has no helmet it never comes off but tries to from the look of it."
+
+**What the recording shows** (bout368_part3.mp4, brightened, frame by frame; Mushin ran the world at x0.10, so a
+second of video is 100 ms of flight):
+
+| Log | Man | Path | Seen |
+|---|---|---|---|
+| 08:07:04.633 | 58E48D9A000, the leader | the game's head row | **Class 1, good.** His gold helmet, neck guard and head fly as one |
+| 08:06:11.207 | 58E48DB3000, a shieldman of the leader's class | the game's head row | **Class 2.** A fur-trimmed helmet until the cut, then gone; a bare shaven head flies off |
+| 08:06:24.425, 08:06:42.615 | 58E48D90000, 58E4A423000, bare-headed | the mod's flying copy | **Class 3.** The head stays on the shoulders. In the first it goes down behind his chest as he falls back; in the second it is still upright on his shoulder after 1.7 s, when the plan had turned it 90 degrees |
+| 08:06:35.875 | 58E4A400000 | the mod's flying copy | out of view at once; the same path |
+
+None of the three men of the flying copy wore a helmet. The group it hid ("its skin record lies past his joints",
+`89A217CAA12162DE`) is `mongols_head_hair_long`, his simulated long hair, not a helmet.
+
+**Class 3, the cause: the shader ignores the start** [static: the 318 skinned vertex shaders of the game's
+`core_common` package, disassembled; every one that binds a palette from the heap has the same test]. The binder's
+block gives the shader the part's start (+0x10) and the palette buffer's index in the descriptor heap (+0x14; the
+last frame's at +0x54). A vertex's joint `j` is signed, and its row is
+
+    row = j < -1 ? start - 2 - j : j
+
+A vertex of his skeleton reads row `j` of the buffer, never the start. Only a simulated vertex (a particle of its
+part's own record) reads from the start. The head's copy sat in his own palette at [B, B + L) and the draws' start
+was moved by B, which moves no skeleton vertex at all: the head was drawn where his body has it, in every pass, while
+each log line counted the draw as flying. It also explains bouts 355 and 357: the simulated hair (`head_gear rigid`)
+has vertices of both kinds, so its particles took the skull's row while the rest stayed on his scalp.
+
+**The fix: a palette buffer of the head's own.** Two buffers a slot (this frame's and the last's, for the motion
+vectors), made once with the game's own code (+0x7E2A20, indexed by +0x7E2460, both read from the game's calls
+beside the hooks) and filled by its own upload. Rows [0, L) are his at the cut, moved by the flight; rows [L, L + G)
+are the skull's row for simulated gear. A draw of his head takes that buffer's index at +0xAADA34 and the last one's
+at +0xAADA6C (before the first copy: his own last palette); a simulated part takes start L. His own palette is not
+enlarged or written any more. The skinning job gets the same buffer, though it had none of these men.
+
+**Class 2, the cause: the row's head is the leader's.** The row's piece has two groups, `mongols_06_head` and
+`mongols_warlord_leader_helmet`, and shows those he wore. `OwnHeadAfterRow` (bout 366) then hid his own helmet with
+the rest. Now the row is used only for a man whose shown head and gear groups are all the row's
+(`Dismember.h NotTheRows`; hair alone does not count): the leader. Any other man of that class gets the mod's own
+flying copy, with all he wears. When the copy's hooks are not made, the row flies as before.
+
+**`head_gear rigid` is the default again.** What mangled it is gone, and `hide` would take a helmet's fur, and with
+it the whole helmet group, off the flying head.
+
+**Shipped defaults.** dismember.txt ships the owner's live words: `power 0.8`, `head_push 0.6`, `head_push_most
+1000`, `head_lift 450`, `fly_most 350`, `head_across 15`, `head_power 0.4`.
+
+**Logs:**
+- At the start: `decap: the flying head's own palette hooked (... the palette's index (+0xAAD940) +0xAADA34, the last
+  palette's index (+0xAAD940) +0xAADA6C; its buffers made by the game's +0x7E2A20, indexed by +0x7E2460, filled by
+  +0x5063C0; his own palette untouched)`.
+- `dismember: X (...) wears a head that is not the game's head row's: F head and gear group(s) of N shown are not in
+  row ... (the first gear ...): the mod's own flying copy takes it, with all he wears`.
+- `decap: X the flying skull is D cm from his body's (U cm above it) T ms of the world's time after the cut, the world
+  at xS`, with the census. It is what the picture must show at that moment: the log alone cannot see the shader.
+
+**Selftests:** `decap_selftest` "368" runs the shader's rule on the old layout (the head stays, the hair tears) and
+on the new one (both fly), and checks the new sites and calls on the pinned exe. `dismember_selftest` "368" checks
+the leader, the shieldman and hair alone.
+
+**Not seen yet:** the fix in the headset. Still open: the head is culled with his body's bounds, so it can vanish
+when his body is out of view; and whether the shieldman's helmet group has attached things (then it is hidden, and
+the cut's `the head's groups at the cut` line says so).
+
+
+## Bout 369: the archers (2026-12-17 08:42)
+
+The owner: "Archers dont dismember". Two kinds of archer, two causes:
+
+- **The Mongol archers** (Archer, the 650-joint rig) were cut all along: 08:17:34 and three more on 2026-12-16, each
+  by the mod's flying copy, so the head stayed on (class 3 above). The palette of the head's own is their fix.
+- **The bandits** (BanditArcher, BanditSpearman, BanditSkirmisher, the 637-joint rig) have **no fragment row at
+  all**. `JudgeVictim` refused every cut of theirs: `HEAD not cut (a neck kill REFUSED): ... (BanditArcher) ...: he has
+  no fragment rows`, in Mushin too (2026-12-16 15:30:06, 15:38:29 to 15:38:34). The mod's own head needs no row: their
+  250 groups have 51 head groups by name (`jpm_*`) and the stump `jpm_01_neck_decapitated` [static, bandit.xpps]. It
+  is no longer refused for a person whose cut is the mod's own head. An animal still is.
+
+Their **arms stay on**: an arm is cut by the game's own row, which flings an arm model that their class does not
+have. Near an arm with no row Mushin takes the head. An arm of the mod's own, drawn with a palette of its own as the head
+is, is the way, and is not built.
+
+The two bandit archers of 08:42:29 and 08:42:45 died in the game's finisher after cuts to the body (`body ... not the
+neck`), which take no head off anyone outside Mushin.
+
+`HeadGroups.h` was made again with the bandits' and the ronin's packages: six names more, the ronin's straw hats,
+which would have stayed on the shoulders. Nothing else changed in it.

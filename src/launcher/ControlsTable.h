@@ -126,13 +126,15 @@ inline constexpr Control kControls[] = {
      Hand::None, Part::None, Spot::None, Motion::Walk, L"room_scale.txt", Status::Tested, Default::On, L"walk.gif"},
     {Group::Basics, L"Turn", L"Right stick", L"Right stick",
      Hand::Right, Part::Stick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"turn.gif"},
-    {Group::Basics, L"Look", L"Turn your head", L"Camera",
-     Hand::None, Part::None, Spot::None, Motion::Look, nullptr, Status::Tested, Default::On, L"look.gif"},
+    // The focus grip (game/FocusGrip.h, 2026-12-16: the right ear only, for now) has the row that
+    // "Look: turn your head" had: the VR guide's first page is full, and nobody needs that told.
+    {Group::Basics, L"Focused hearing", L"Grip at right ear, hold", L"View",
+     Hand::Either, Part::Grip, Spot::None, Motion::None, L"map_scroll.txt", Status::Tested, Default::On, nullptr},
     {Group::Basics, L"Run", L"Press left stick in", L"L3",
      Hand::Left, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"run.gif"},
     {Group::Basics, L"Jump, climb", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"jump-climb.gif"},
-    {Group::Basics, L"Interact", L"Y button", L"Y",
+    {Group::Basics, L"Interact", L"Right trigger", L"RT",
      Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"interact.gif"},
     // Or a tap of the right stick click (the owner, 2026-12-06), through the crouch's one decision
     // (game/Crouch.h), which presses the game's toggle through its own pad object.
@@ -241,11 +243,15 @@ inline constexpr Control kControls[] = {
      Hand::Right, Part::Grip, Spot::Hilt, Motion::None, L"horse_sword.txt", Status::Tested, Default::On, L"saddle-draw.gif"},
     {Group::Horse, L"Air draw", L"Draw while jumping off", L"X, LB",
      Hand::Right, Part::Grip, Spot::Hilt, Motion::None, L"dismount_draw.txt", Status::Tested, Default::On, L"air-draw.gif"},
+    {Group::Horse, L"Saddle tanto", L"Grip at waist, pull", L"None",
+     Hand::Right, Part::Grip, Spot::Waist, Motion::Pull, L"tanto.txt", Status::New, Default::On, L"saddle-tanto.gif"},
+    {Group::Horse, L"Air assassination", L"Tanto out, leap onto an enemy", L"None",
+     Hand::Right, Part::Grip, Spot::None, Motion::None, L"tanto.txt", Status::New, Default::On, L"air-assassination.gif"},
     // --- Bow ---------------------------------------------------------------------------------
     {Group::Bow, L"Take bow", L"Left grip behind left shoulder", L"LT",
      Hand::Left, Part::Grip, Spot::LeftShoulder, Motion::None, L"vr_bow.txt", Status::New, Default::On, L"take-bow.gif"},
-    {Group::Bow, L"Take arrow", L"Right grip at right hip", L"None",
-     Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"vr_bow.txt", Status::Changing, Default::On, L"take-arrow.gif"},
+    {Group::Bow, L"Take arrow", L"Right grip at low back, right", L"None",
+     Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"vr_bow.txt", Status::Tested, Default::On, L"take-arrow.gif"},
     {Group::Bow, L"Draw bow", L"Arrow near the bow, pull", L"RT",
      Hand::Right, Part::Grip, Spot::None, Motion::Back, L"vr_bow.txt", Status::New, Default::On, L"draw.gif"},
     {Group::Bow, L"Aim", L"Point the bow", L"Right stick",
@@ -258,9 +264,10 @@ inline constexpr Control kControls[] = {
     {Group::Gadgets, L"Kunai", L"Grip left forearm, throw", L"RB",
      Hand::Right, Part::Grip, Spot::LeftForearm, Motion::Throw, L"torso_gadgets.txt", Status::Tested, Default::On, L"kunai.gif"},
     // map_scroll.txt (game/MapScroll.h, 2026-12-09): the scroll on the right forearm opens the
-    // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver).
-    {Group::Gadgets, L"Map scroll", L"Grip right forearm, hold", L"View",
-     Hand::Left, Part::Grip, Spot::RightForearm, Motion::None, L"map_scroll.txt", Status::New, Default::Option, nullptr},
+    // game's map while the left grip holds it (`quiver`: the right thumb rest at the quiver). The
+    // mod presses START, then LB to the game menu's Map tab (View is the focused hearing).
+    {Group::Gadgets, L"Map scroll", L"Grip at the right side, hold", L"Start, LB",
+     Hand::Right, Part::Grip, Spot::RightHip, Motion::None, L"map_scroll.txt", Status::New, Default::Option, nullptr},
     // 2026-12-14 (the owner): the bombs moved to the belt beside the gourd (TorsoGadgets.h kPlaces):
     // from the right hip going left, the gourd, the smoke bomb, the sticky bomb.
     {Group::Gadgets, L"Sticky bomb", L"Grip belt front, throw", L"RB",
@@ -272,7 +279,7 @@ inline constexpr Control kControls[] = {
     {Group::Gadgets, L"Heal", L"Gourd at mouth, trigger", L"D-pad down",
      Hand::Right, Part::Trigger, Spot::Mouth, Motion::None, L"torso_gadgets.txt", Status::Tested, Default::On, L"heal.gif"},
     // back_slot.txt (game/BackSlot.h, 2026-12-14): a taken enemy weapon on the back (a shield
-    // onto the left forearm), and back into the hand.
+    // in its own place there, behind either shoulder), and back into the hand.
     {Group::Gadgets, L"Sling weapon", L"Let go behind right shoulder", L"None",
      Hand::Either, Part::Grip, Spot::RightShoulder, Motion::Drop, L"back_slot.txt", Status::New, Default::On, nullptr},
     {Group::Gadgets, L"Take from back", L"Grip behind right shoulder", L"None",

@@ -486,12 +486,15 @@ void Tick() {
     const bool open = worldlook::Allowed();
     // fix/ship-flicker: the sun stays pinned through a load or a menu (no sun snap at each one).
     const bool keepSun = KeepSunThroughGate(SunWanted(s), open, worldlook::ClosedForLoad());
+    // fix/weather-through-menus: our weather request kept through a menu or a fast travel too.
+    const bool keepWeather = KeepWeatherThroughGate(s.on && s.weather >= 0, open, worldlook::ClosedForLoad());
     if (s.on && open != g_gateOpen) {
-        Log("%s: %s (%s)%s", kName,
+        Log("%s: %s (%s)%s%s", kName,
             open ? "on again: the world look's gate is open"
                  : "held back: the world look's gate is closed; the game's clock, sun and weather",
             open ? "play" : worldlook::WhyNow(),
-            keepSun ? "; the sun's override kept at the held hour (no sun snap)" : "");
+            keepSun ? "; the sun's override kept at the held hour (no sun snap)" : "",
+            keepWeather ? "; our weather request kept (no rain or wet roads from the game's own weather)" : "");
     }
     g_gateOpen = open;
     const Settings sunSettings = s;
@@ -538,7 +541,7 @@ void Tick() {
         }
     }
     SunTick(state, keepSun ? sunSettings : s, t, readOk && world);
-    WeatherTick(base, s, now, world);
+    WeatherTick(base, keepWeather ? sunSettings : s, now, world);
     if (s.probe && now >= g_nextProbeAt) {
         g_nextProbeAt = now + s.probeMs;
         ProbeLog(base, t, readOk, world);

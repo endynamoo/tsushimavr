@@ -642,10 +642,39 @@ void TestBodyHold() {
     Check("body: the ground at his feet is not", fgbody::Body(k, ahead, ahead, true) < 1e-3f);
     Check("body: far is not", fgbody::Body(k, 400.0f, 400.0f + 300.0f, true) < 1e-3f &&
                                   fgbody::Body(k, 400.0f, 0.0f, false) < 1e-3f);
-    Check("body: near without a plane is him", fgbody::Body(k, 150.0f, 0.0f, false) > 0.999f);
+    Check("body: near without a plane is him", fgbody::Body(k, 100.0f, 0.0f, false) > 0.999f);
+    // fix/fg-holds-cuts: the road under him (his eyes 165 cm over it) is never near, on a slope too.
+    Check("body: the road 160 cm away is not him", fgbody::Body(k, 160.0f, 0.0f, false) < 1e-3f);
     Check("body: soft at the edge", fgbody::Body(k, fgbody::kNearCm * 1.125f, 0.0f, false) > 0.05f &&
                                         fgbody::Body(k, fgbody::kNearCm * 1.125f, 0.0f, false) < 0.95f);
-    Check("body: in the saddle the horse's neck at 2.5 m is it", fgbody::Body(kr, 250.0f, 420.0f, true) > 0.999f);
+    Check("body: in the saddle the horse's neck at 2 m is it", fgbody::Body(kr, 200.0f, 420.0f, true) > 0.999f);
+    Check("body: in the saddle the road 3 m away is not", fgbody::Body(kr, 300.0f, 0.0f, false) < 1e-3f);
+    // far_hold= (fix/fg-distant-shadows): far in both images is the newer one's; not with the word off.
+    Check("far_hold: on by default", gamefg::Parse(true, "").farHold && !gamefg::Parse(true, "far_hold=0").farHold);
+    Check("far: off without the word", fgbody::Far(k, 1.0e5f, 1.0e5f, true) == 0.0f && k.v[51] == 0.0f);
+    fgbody::Constants kf;
+    Check("far: built with it", fgbody::Build(a, b, tanH, tanV, 1.0f, false, true, 500.0f, true, gate, &kf, true, true) &&
+                                    kf.v[51] == fgbody::kFarCm);
+    Check("far: far in both", fgbody::Far(kf, 20000.0f, 30000.0f, true) > 0.999f);
+    Check("far: near in one is left", fgbody::Far(kf, 20000.0f, 900.0f, true) < 1e-3f &&
+                                         fgbody::Far(kf, 900.0f, 20000.0f, true) < 1e-3f);
+    Check("far: the newer alone without the earlier depth", fgbody::Far(kf, 20000.0f, 0.0f, false) > 0.999f);
+    fgbody::Constants kn;
+    Check("far only: nothing near", fgbody::Build(a, b, tanH, tanV, 1.0f, false, true, 500.0f, true, gate, &kn, false, true) &&
+                                        fgbody::Body(kn, 60.0f, 0.0f, false) < 1e-3f);
+    Check("neither builds none", !fgbody::Build(a, b, tanH, tanV, 1.0f, false, true, 500.0f, true, gate, &kn, false, false));
+    // fix/fg-holds-cuts: Genjutsu's swap (1.8 m), a blink, a fast turn: the newer image whole.
+    const Camera swapped = LookDown(1000.0f + 180.0f, 2000.0f, 665.0f, -1.5707963f);
+    const Camera whipped = LookDown(1000.0f, 2000.0f, 665.0f, -1.5707963f + 0.9f);  // about 37 degrees
+    Check("cut: a swap and a whip are cuts", IsCut(a.m, swapped.m) && IsCut(a.m, whipped.m));
+    Check("cut: a step and a turn are not", !IsCut(a.m, b.m) && !IsCut(a.m, a.m) &&
+                                                !IsCut(a.m, LookDown(1060.0f, 2000.0f, 665.0f, -1.5707963f).m));
+    fgbody::Constants kc;
+    Check("cut: built without a depth", fgbody::Build(a, swapped, tanH, tanV, 1.0f, false, true, 500.0f, false, DepthGate(),
+                                                      &kc, true, true, true) &&
+                                            kc.v[11] == 1.0f && kc.v[51] == 0.0f && kc.v[3] == fgbody::kNoNearCm);
+    Check("cut: none without one and no depth", !fgbody::Build(a, b, tanH, tanV, 1.0f, false, true, 500.0f, false,
+                                                               DepthGate(), &kc, true, true, false));
 }
 
 // overlay_hold= (render/FgOverlayHold.h): the mod's overlays over a made frame.
@@ -776,6 +805,21 @@ void TestOverlayHold() {
     ViewCounts vc2;
     HoldView(v0, v1, 0.5f, &vo, &vc2);
     Check("view: another frustum is not mixed", vc2.glows.held == 0 && vc2.glows.shifted == 1);
+    // fix/fg-holds-cuts: across a cut (a 2 m jump) the overlays are the newer image's.
+    {
+        FakeView c0 = v1, c1 = v1;
+        float jumped[16];
+        Facing(0.0f, 200.0f, jumped);
+        std::memcpy(c0.camera, a, sizeof(a));
+        std::memcpy(c1.camera, jumped, sizeof(jumped));
+        c0.dropped[1] = g0;
+        c0.tanH = c1.tanH;
+        ViewCounts cc;
+        FakeView co;
+        const Shift cs = HoldView(c0, c1, 0.5f, &co, &cc);
+        Check("view: a cut holds nothing", !cs.ok && cc.cuts == 1 && cc.glows.held == 0 &&
+                                               co.dropped[1].point[0][0] == c1.dropped[1].point[0][0]);
+    }
     ViewCounts vc3;
     Check("view: a bad t holds nothing", !HoldView(v0, v1, -1.0f, &vo, &vc3).ok && vc3.glows.held == 0 &&
                                              vo.dropped[1].point[0][0] == g1.point[0][0]);

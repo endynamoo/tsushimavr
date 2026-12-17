@@ -282,7 +282,8 @@ inline int32_t RangedOrder(int32_t told, int busy, int atOnce, bool ready) {
 
 // What more_attackers.txt asks for: "<melee> <archers> <together> <free archers> <crowd>
 // <attacks> <at once> <often> <archer gap> <melee in ranged waves>", all optional.
-// Lines that start with a `rescue` word are the rescue's (Rescue.h), and their numbers are not these.
+// Lines that start with a `rescue` word are the rescue's (Rescue.h), those with a `press` word the
+// brutes' press's (BrutePress.h), and their numbers are not these.
 inline constexpr float kDefaultMelee = 3.0f;    // added to each budget
 inline constexpr float kDefaultArchers = 2.0f;  // added to each archer count
 inline constexpr float kMostMelee = 20.0f;      // 20 or more lets any group of 4 attack
@@ -322,8 +323,8 @@ inline Settings Parse(const char* text) {
     float read[10] = {};
     int n = 0;
     while (n < 10 && *at) {
-        if (std::strncmp(at, "rescue", 6) == 0) {
-            while (*at && *at != '\n') ++at;  // the rescue's words and their numbers (Rescue.h)
+        if (std::strncmp(at, "rescue", 6) == 0 || std::strncmp(at, "press", 5) == 0) {
+            while (*at && *at != '\n') ++at;  // the rescue's and the press's words and their numbers
             continue;
         }
         char* end = nullptr;

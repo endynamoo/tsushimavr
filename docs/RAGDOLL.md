@@ -324,7 +324,7 @@ every live body back to the game.
    and logged (`ragdoll: Jin's role joint hashes ...`). That line fills `RagdollRig.h`
    `kRoleHash` later; until then they are learned at run time.
 2. **The death.** The camera update watches the hostile people within `range` (as the death
-   probe does). Life 0 to 3, or 0 to 2 with the mod's killing hit in the last 300 ms, is a
+   probe does). Life 0 to 3 or 2 to 3 (never 2: "Downed is not dead", below) is a
    death. Not taken (logged with the reason): a finisher's pair move on him
    (`realhit::Finishing`), the cap, too far, Jin's hashes not known, his rig not mapped.
 3. **His rig** is mapped by hash (`MapByHash` with Jin's hashes) and logged once per rig:
@@ -544,3 +544,58 @@ cloth or quiver socket) was moved by a body part it does not sit on, and that st
 - The 14:26:03 release ("would not be sane" at 0.5 s; no `leash pulls` in its line) ran on the
   build before 0e607cfe. With the leash at 3 m and no owned joint now over about 80 cm from its
   role, nothing reaches the 6 m check.
+
+## 2026-12-17: downed is not dead (`Suffering.h`, `SufferingGame.cpp`)
+
+The owner, bout 368: "End suffering needs to be looked at it seems the rag doll can break end
+suffering resulting in an enemy making noise but not being visible to end their suffering."
+
+**What happened [log].** A 150 blow in Mushin into 105 health left 58E4A419000 at life state 2. The
+ragdoll took a 2 for a death when the mod's killing hit was behind it. The game kept him alive,
+moaning and crawling, while his body was drawn where the ragdoll lay: 73 cm off after 2 s, 1.8 m after
+5 s, 5 m at the end (08:10:46), when the 6 m check gave him back. In the logs of 2026-12-16 and 17,
+8 men were taken at 2 (79 at 3). All 8 fell to a blow in Mushin or a challenge's chain; 6 were
+drawn 1.5 to 5.4 m from the game's place at the most (the other 2 had no lasting writes), and none was
+seen to die. Their heads were refused too (`DISMEMBER.md`: downed, not dead).
+
+**Life states** (person `+0x3DFC`, set by `+0x69EE10(person, state, when, hit)`, the time at `+0x3E00`):
+
+| Value | Meaning |
+| --- | --- |
+| 0 | alive |
+| 1 | set by `+0x69EC70` when his `+0x3EE0` reaches 3 while he is alive [static]; never seen |
+| 2 | downed: no health, not dead; he moans and crawls, and the game offers End Suffering |
+| 3 | dead |
+
+**How the game chooses 2 or 3 [static].** In the damage function (`+0x694180`, at `+0x694B0D`), once his
+health is 0, he is dead when the hit's flag `0x00400000` (`+0x90`) is set, or when he may not be wounded
+(bit 4 of person `+0x1084` clear, or his roster member says so); else he is downed. The damage step
+sets that flag last (`+0x84E860` asks, `+0x857DC0` sets) for a hit tagged Assassination,
+FearAssassination, Execute, Ultimate, ExMove, Brutal, Counter, VulnerableStrike, LethalPoison,
+InstantPoison or HeadShot, and for any damaging hit on a man already at 2. Jin's plain hits do
+not get it, and the mod's hits are plain hits.
+
+**Now:**
+
+1. **The mod's kills are true deaths.** Its specials (through his guard: Mushin's strike, the
+   dash-kills, the chain-slash, the Iai Flash, Kage-Kubi), any blow in Mushin or another slow beat, and
+   a strike on a man bound by Kanashibari get that same flag, in the hook at the damage function where
+   the mod's amounts are made good already. Nothing is written when the game's test at `+0x694B0D` is not
+   as expected. A plain swing in real time may still down him: the game's End Suffering is for him.
+2. **The ragdoll takes only a 3.** A downed man is followed until he dies, and taken then (2 to 3),
+   thrown with 0.35 of the blow's push, or none without a blow: he lies already.
+3. **A held body goes back.** If a man with a ragdoll (a live one, say) is found at 2, his pose goes
+   back to the game over 0.3 s of real time. If he is still drawn over 50 cm from the game's
+   pose for over 1 s, he is put back at once (the safety net). Only a ragdoll moves a whole body, so
+   a man without one is where the game draws him.
+4. **He can always be ended.** A swing into a downed man asks the game's End Suffering as before. Where
+   it cannot play (Mushin, a slow beat, the tanto or an enemy's weapon, the second hand, `finishers.txt`
+   off), or the game did not offer it in the last 4 s, the player's own blow ends him.
+
+**The log**, one line for each change:
+`suffering: X: a TRUE death asked for ...`, `X is truly dead (life 0 to 3), never downed`, `X is DOWNED, not
+dead ... the ragdoll is REFUSED`, `X is downed, not dead, with his body held ...: GIVEN BACK`, `... PUT BACK at
+once (the safety net)`, `swing N into the downed X: the player's own blow ends it`, `X's suffering ENDED after
+N s by ...: truly dead (life 2 to 3)`. `DOWNED ... ALTHOUGH a true death was asked` would mean the flag is not enough.
+
+Selftest: `suffering_selftest` (51 checks), and the gates in `ragdoll_drive_selftest`.

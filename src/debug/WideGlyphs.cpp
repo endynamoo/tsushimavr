@@ -13,6 +13,7 @@
 
 #include "common/Log.h"
 #include "debug/DebugPanel.h"
+#include "game/MenuInk.h"
 #include "xr/BannerArt.h"
 
 namespace tsv::debugpanel::wideglyphs {
@@ -93,6 +94,9 @@ constexpr FaceFont kTitleFonts[] = {{L"Palatino Linotype", FW_BOLD}, {L"Georgia"
 constexpr FaceFont kBodyFonts[] = {{L"Segoe UI Semibold", FW_NORMAL}, {L"Segoe UI", FW_SEMIBOLD}, {L"Arial", FW_BOLD}};
 constexpr FaceFont kSealFonts[] = {{L"Yu Mincho", FW_BOLD}, {L"Yu Gothic", FW_BOLD}, {L"Yu Gothic UI", FW_BOLD},
                                    {L"Meiryo", FW_BOLD},    {L"MS Gothic", FW_NORMAL}};
+// A letter the title's or the detail's face lacks (a jutsu's kanji in a menu row, the torii):
+// the seal's faces, then the symbols' (the VR menus' rows and lines, game/MenuInk.h).
+constexpr FaceFont kSymbolFont = {L"Segoe UI Symbol", FW_NORMAL};
 
 struct FaceState {
     std::vector<const FaceFont*> fonts;  // the ones the system has, in order
@@ -100,6 +104,7 @@ struct FaceState {
 };
 FaceState g_faces[3];
 bool g_facesChosen = false;
+bool g_symbolThere = false;  // Segoe UI Symbol (g_mu)
 
 HFONT MakeFont(const FaceFont& f, int em) {
     return CreateFontW(-em, 0, 0, 0, f.weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_ONLY_PRECIS,
@@ -152,6 +157,7 @@ void ChooseFaces() {
     choose(&g_faces[0], kTitleFonts, std::size(kTitleFonts));
     choose(&g_faces[1], kBodyFonts, std::size(kBodyFonts));
     choose(&g_faces[2], kSealFonts, std::size(kSealFonts));
+    g_symbolThere = FontThere(kSymbolFont);
     char names[3][64] = {};
     for (int i = 0; i < 3; ++i) {
         if (g_faces[i].fonts.empty()) {
@@ -233,6 +239,17 @@ const WideGlyph* FaceGlyph(bannerart::Face face, uint32_t cp, int capPx) {
             break;
         }
     }
+    if (!g && face != bannerart::Face::Seal && cp >= 0x80) {
+        std::vector<const FaceFont*> more = g_faces[2].fonts;
+        if (g_symbolThere) more.push_back(&kSymbolFont);
+        for (const FaceFont* f : more) {
+            auto one = std::make_unique<WideGlyph>();
+            if (DrawFace(*f, cp, em, one.get())) {
+                g = std::move(one);
+                break;
+            }
+        }
+    }
     const WideGlyph* out = g.get();
     g_cache[key] = std::move(g);
     return out;
@@ -279,10 +296,18 @@ void WarmBannerLetters() {
         std::thread([] {
             const ULONGLONG start = GetTickCount64();
             int made = 0;
-            for (const bannerart::WarmSize& w : bannerart::WarmSizes()) {
+            std::vector<bannerart::WarmSize> sizes = bannerart::WarmSizes();
+            for (const bannerart::WarmSize& w : menuink::WarmSizes()) sizes.push_back(w);  // the VR menus'
+            for (const bannerart::WarmSize& w : sizes) {
                 if (w.face == bannerart::Face::Seal) {
                     for (int k = 0; k < bannerart::kKinds; ++k) {
                         const std::string kanji = bannerart::SealOf(static_cast<bannerart::Kind>(k));
+                        size_t at = 0;
+                        made += FaceGlyph(w.face, NextLetter(kanji, &at), w.px) != nullptr;
+                    }
+                    for (const char* page : {"War", "Samurai", "Inventory", "Equipment", "Jutsu", "Settings", "Training",
+                                             "Paused", "Home", "Load", "New", "Quit", "Busy"}) {
+                        const std::string kanji = menuink::SealOfPage(page);
                         size_t at = 0;
                         made += FaceGlyph(w.face, NextLetter(kanji, &at), w.px) != nullptr;
                     }
