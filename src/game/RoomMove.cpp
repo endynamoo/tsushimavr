@@ -761,10 +761,10 @@ bool OnLed(SafetyHookContext& ctx) {
 // BigJumpGame.cpp DashFlight): his next place is the dash's, whatever the fall made it. Before the
 // room's and the rest's adds, which then go on top as on any step of the game's.
 void AirDashCommit(uintptr_t jin, float dt, ULONGLONG tick, float next[2]) {
-    float to[3], speed = 0.0f, at[3], move[3];
-    if (!airdash::Flying(tick, to, &speed) || airdash::InJumpFlight(tick)) return;
+    float at[3], move[3];
+    if (airdash::InJumpFlight(tick)) return;
     std::memcpy(at, reinterpret_cast<const void*>(jin + kCurrent), sizeof(at));
-    airdash::StepTo(at, to, speed, dt, move);
+    if (!airdash::Fly(tick, at, dt, move)) return;
     if (!std::isfinite(at[0] + at[1] + at[2] + move[0] + move[1] + move[2])) return;
     next[0] = at[0] + move[0];
     next[1] = at[1] + move[1];

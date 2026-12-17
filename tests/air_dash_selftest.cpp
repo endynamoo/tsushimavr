@@ -35,7 +35,7 @@ Foe At(uint64_t id, float x, float y, float z = 0.0f) {
 
 // The strike by itself: only there, `auto` s after arriving, and not once it struck.
 void Auto() {
-    for (const float wait : {0.35f, 0.0f, 4.0f}) {
+    for (const float wait : {0.12f, 0.0f, 4.0f}) {
         Settings s;
         s.autoStrike = wait;
         Dash d;
@@ -76,7 +76,7 @@ void Words() {
         tsv::airassassin::Settings a;
         const std::string own[] = {"air", "dash", "auto", "0.8"};
         tsv::airassassin::ParseWords(own, 4, 0, &a);
-        Check("words: auto", a.dash.autoStrike == 0.8f && Settings{}.autoStrike == 0.35f);
+        Check("words: auto", a.dash.autoStrike == 0.8f && Settings{}.autoStrike == 0.12f);
     }
     Check("words: off", !s.dash.on && s.on);
     Check("words: the fall's own after the dash's", s.pull == 300.0f);
@@ -128,6 +128,8 @@ struct Run {
     uint64_t ms = 0, arrivedMs = 0;
     float at[3] = {};
     float fastest = 0.0f, closest = 1.0e9f, slowest = 1.0f;
+    float top = -1.0e9f, steepest = 0.0f;  // the highest; the fastest down on the leap
+    float bend = 0.0f;                     // how far its fall is off gravity's, cm/s2 at most
 };
 Run Fly(const Settings& s, const float start[3], float clock, uint64_t letGoAt = ~0ull, uint64_t strikeAt = ~0ull,
         bool wall = false, float foeSpeed = 0.0f) {
@@ -137,6 +139,7 @@ Run Fly(const Settings& s, const float start[3], float clock, uint64_t letGoAt =
     uint64_t now = 5000;
     d.Begin(7, now, s.stand, s, true, 3.14159f);
     const float dt = 1.0f / 60.0f, g = -1500.0f;
+    float left = 0.0f, vz = 0.0f, was = NAN;
     for (int i = 0; i < 400; ++i) {
         const uint64_t t = now - 5000;
         Image in;
@@ -160,8 +163,21 @@ Run Fly(const Settings& s, const float start[3], float clock, uint64_t letGoAt =
             r.ms = t;
             break;
         }
-        float move[3], vel[3] = {};
-        StepTo(at, step.to, s.speed, dt, move);
+        float move[3] = {}, vel[3] = {};
+        if (step.began > 0.0f) left = step.began;
+        if (step.flies) {
+            ArcStep(at, step.to, left, s.gravity, dt, move);
+            left -= dt;
+            vz = move[2] / dt;
+            if (std::isfinite(was) && left > 2.0f * dt && foeSpeed == 0.0f && !wall) {
+                r.bend = std::fmax(r.bend, std::fabs((vz - was) / dt + s.gravity));
+            }
+            was = vz;
+            r.steepest = std::fmin(r.steepest, vz);
+        } else {  // there: he falls on, to the ground
+            vz += g * dt;
+            move[2] = std::fmax(vz * dt, -at[2]);
+        }
         const float game = dt * clock;
         if (!VelocityFor(move, game, g, vel)) break;
         float made = 0.0f;
@@ -171,6 +187,7 @@ Run Fly(const Settings& s, const float start[3], float clock, uint64_t letGoAt =
             at[k] += p;
             made += p * p;
         }
+        r.top = std::fmax(r.top, at[2]);
         r.fastest = std::fmax(r.fastest, std::sqrt(made) / dt);
         feet[0] += foeSpeed * dt;
         r.closest = std::fmin(r.closest, std::hypot(at[0] - feet[0], at[1] - feet[1]));
@@ -184,17 +201,29 @@ void Flights() {
     const Settings s;
     const float start[3] = {1100.0f, 0.0f, 350.0f};
     Run r = Fly(s, start, 1.0f);
-    Check("dash: 11 m, there within 1.1 s", r.arrived && r.arrivedMs < 1100);
-    Check("dash: at most its speed", r.fastest <= s.speed * 1.001f);
+    Check("dash: 11 m, there within 1.15 s", r.arrived && r.arrivedMs < 1150);
+    Check("leap: up first, then down", r.top > start[2] + 40.0f && r.top < start[2] + 250.0f);
+    Check("leap: gravity bends it all the way", r.bend < 40.0f);
+    Check("leap: no faster than a leap", r.fastest < 1700.0f);
     Check("dash: not inside him, at striking distance", r.closest > 120.0f && r.closest < 175.0f);
-    Check("dash: hangs over his feet", r.at[2] > 25.0f && r.at[2] < 75.0f);
+    Check("leap: he does not hang there: on his feet at the end", r.at[2] < 1.0f);
+    {
+        // Nearly above him, 6 m up: a fall, never thrown down faster than gravity does it.
+        const float high[3] = {250.0f, 0.0f, 600.0f};
+        const Run f = Fly(s, high, 1.0f);
+        Check("leap: from high a plain fall", f.arrived && f.bend < 40.0f && f.top <= 601.0f &&
+                                                  f.steepest > -std::sqrt(2.0f * 1500.0f * 560.0f) - 30.0f);
+        const float flat[3] = {400.0f, 0.0f, 60.0f};
+        const Run n = Fly(s, flat, 0.35f);
+        Check("leap: a near one is hopped at", n.arrived && n.arrivedMs >= 400 && n.arrivedMs < 560 && n.top > 85.0f);
+    }
     Check("dash: no strike: the time runs out at 2 s", r.end == End::TimeOver && r.ms >= 2000 && r.ms < 2050);
     Check("dash: the world at 0.35", r.slowest == s.slow);
     const Run slow = Fly(s, start, 0.35f);
     Check("dash: the same on the slowed clock", slow.arrived && slow.arrivedMs == r.arrivedMs);
     r = Fly(s, start, 1.0f, 200);
     Check("dash: let go on the way ends it", r.end == End::LetGo && !r.arrived && r.ms < 400);
-    r = Fly(s, start, 1.0f, 1300);
+    r = Fly(s, start, 1.0f, 1400);
     Check("dash: let go there changes nothing", r.end == End::TimeOver);
     r = Fly(s, start, 1.0f, ~0ull, 1200);
     Check("dash: the strike ends it", r.end == End::Struck && r.ms >= 1200 && r.ms < 1230);

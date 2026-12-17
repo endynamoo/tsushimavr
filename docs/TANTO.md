@@ -546,9 +546,11 @@ a roof):
 
 1. **Chosen.** The enemy looked at (within 25 degrees of the gaze's heading), else the nearest within 75
    degrees of it; within 12 m, at most 2 m above the feet, no wall in between (a ray from chest to chest).
-2. **Dashing.** Straight at a point 140 cm in front of them (95 with the tanto), 40 cm over their feet, at most
-   1600 cm/s of real time, eased at the end. There the samurai hangs while the strike is open. The view never
-   turns. In the jump's flight it is the flight's own velocity (`BigJumpGame.cpp` DashFlight at `+0xC214C6`, the
+2. **Leaping** (bout 372: "Make the air dash more of an arc that reacts to gravity so it feels more like a natural
+   target instead of a fly to vampire attack"). A parabola under the jump's own gravity to a point 140 cm in front
+   of them (95 with the tanto), 60 cm over their feet, about 900 cm/s over the ground in real time (0.45 to 1.1
+   s): up first when there is time for it, and from high up a plain fall, never thrown down. There he falls on,
+   to his feet; nothing hangs. The view never turns. In the jump's flight it is the flight's own velocity (`BigJumpGame.cpp` DashFlight at `+0xC214C6`, the
    air steer's damping set to 0), so the game's own sweep stops it at a wall. In any other fall the next place is
    written in the move commit (`RoomMove.cpp` AirDashCommit), with no sweep.
 3. **Slowed.** The world x0.35 from the dash's start, at most 2 s of real time, through the focus slot as
@@ -557,7 +559,7 @@ a roof):
    the game's kill from above (`air keys`), else the mod's killing hit. The katana: a cut that takes a part off is
    the player's own kill; else the game's finisher, by its key only (X in the air is the game's jump attack); else
    the mod's killing hit. A boss: the hit as any other.
-   With no strike 0.35 s after arriving it strikes the chosen enemy by itself, the same way (bout 371: "I can
+   With no strike 0.12 s after arriving it strikes the chosen enemy by itself, the same way (bout 371: "I can
    do it with a stab but that should be easier if not automatic"; 3 of 11 dashes timed out after 3 swings each);
    never a boss. And the chosen enemy does not sidestep it.
 5. **Missed.** The time runs out, the trigger is let go on the way, or something is in the way: real time eases
@@ -571,8 +573,9 @@ air" above is unchanged.
 | Word in `tanto.txt` | Default | Meaning |
 |---|---|---|
 | `air dash on\|off` | on | all of it |
-| `air dash reach <cm>`, `air dash speed <cm/s>` | 1200, 1600 | how far an enemy may be; the dash, in real time |
+| `air dash reach <cm>`, `air dash speed <cm/s>` | 1200, 900 | how far an enemy may be; the leap over the ground, in real time |
+| `air dash gravity <cm/s2>` | 1500 | what bends it (less: a longer hang, a higher arc) |
 | `air dash slow <x>`, `air dash time <s>` | 0.35, 2 | the world's speed (1: none); the dash and the strike together, real time |
-| `air dash stand <cm>`, `air dash stand_tanto <cm>`, `air dash over <cm>` | 140, 95, 40 | where it arrives |
-| `air dash auto <s>` | 0.35 | the strike by itself, this long after arriving (0 at once, 4 never) |
+| `air dash stand <cm>`, `air dash stand_tanto <cm>`, `air dash over <cm>` | 140, 95, 60 | where it arrives |
+| `air dash auto <s>` | 0.12 | the strike by itself, this long after arriving (0 at once, 4 never) |
 | `air dash gaze <deg>`, `air dash wait <s>` | 25, 0.15 | what "looked at" is; after leaving the ground |

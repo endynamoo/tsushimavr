@@ -155,6 +155,8 @@ constexpr uint64_t kAirDashFreshMs = 250;
 std::atomic<float> g_perfectWant{1.0f};
 std::atomic<uint64_t> g_perfectAt{0};
 constexpr uint64_t kPerfectFreshMs = 400;
+std::atomic<uint64_t> g_endSlowAt{0};  // clockslot::EndGameSlow
+constexpr uint64_t kEndSlowMs = 500;
 // The skip's and the focus's slots as picked, for GameLeast (any thread).
 std::atomic<int> g_skipSlotSeen{-1};
 std::atomic<int> g_focusSlotSeen{-1};
@@ -433,6 +435,27 @@ void NoteImage(bool scripted, bool gameplay, bool menu) {
                     s, ClockScale());
             }
         }
+    }
+    // EndGameSlow: the game's own perfect slow motion ends with the counter. A slot the game writes
+    // again each frame comes back: said, and put to 1 again while it lasts.
+    if (const uint64_t at = g_endSlowAt.load(std::memory_order_relaxed); at != 0 && CheckCode()) {
+        static uint64_t saidFor = 0;
+        static int writes = 0;
+        if (saidFor != at) writes = 0;
+        if (now - at > kEndSlowMs || !play) {
+            g_endSlowAt.store(0, std::memory_order_relaxed);
+            Log("perfect slow: the game's own slow motion put to 1 in %d image(s); the game's time scale now %.2f",
+                writes, ClockScale());
+        } else {
+            for (int s = 0; s <= 0x1A; ++s) {
+                const float is = SlotScales()[s];
+                if (s == 9 || s == g_slot || s == g_standoffSlot || !(is > 0.02f) || !(is < 0.6f)) continue;
+                if (writes++ == 0) Log("perfect slow: the game's clock slot %d %.2f -> 1: the counter plays in real time", s, is);
+                const auto set = reinterpret_cast<SetTimeScaleSlotFn>(Base() + kSetTimeScaleSlot);
+                set(reinterpret_cast<void*>(Base() + kClock), s, 1.0f);
+            }
+        }
+        saidFor = at;
     }
     // The focus slot (the standoff's kick or Mushin), also put back if the game reset it.
     const mushin::SlotWant focus = mushin::Arbitrate(g_standoffWant.load(std::memory_order_relaxed),
@@ -721,6 +744,8 @@ void WantPerfect(float scale) {
     g_perfectWant.store(scale, std::memory_order_relaxed);
     g_perfectAt.store(GetTickCount64(), std::memory_order_relaxed);
 }
+
+void EndGameSlow() { cutsceneskip::g_endSlowAt.store(GetTickCount64(), std::memory_order_relaxed); }
 
 float GameLeast() {
     using namespace cutsceneskip;
