@@ -634,8 +634,8 @@ void TestTallShieldMirror() {
         enemyweapons::ParseSwitch(true, "take\nshield_pitch 90\nshield_face 180\nshield_long 15\n");
     fw::Foreign f = fw::Make(18, -41.0f, 42.0f);
     fw::HoldShield(f, sw.shieldRoll, sw.shieldRollLeft, sw.shieldPitch, sw.shieldPitchLeft, sw.shieldSpin,
-                   sw.shieldSpinLeft, sw.shieldFace + sw.tallFace, sw.shieldFaceLeft + sw.tallFaceLeft, sw.shieldLong,
-                   sw.shieldLongLeft);
+                   sw.shieldSpinLeft, sw.shieldFace + sw.tallFace, sw.shieldFaceLeft + sw.tallFaceLeft,
+                   sw.LongFor(sw.shieldLong, sw.tallFace), sw.LongFor(sw.shieldLongLeft, sw.tallFaceLeft));
     float frames[2][16] = {};
     for (int side = 0; side < 2; ++side) {
         fw::Foreign held = f;

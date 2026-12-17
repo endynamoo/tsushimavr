@@ -67,7 +67,7 @@ struct Settings {
     float reach = 100.0f;
     float above = 200.0f;
     float early = 350.0f;
-    float drop = 100.0f;
+    float drop = 180.0f;  // an ordinary hop (1 m) never kills; a leap off the horse or a roof does
     float accel = 900.0f;
     uint64_t keys[kMostKeys] = {kDfaLight, kDfaHeavy, 0, 0};
     bool operator==(const Settings& o) const {

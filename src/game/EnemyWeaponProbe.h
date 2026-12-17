@@ -161,6 +161,9 @@ struct Switch {
     // Half a turn: untouched, the right hand was the left's mirror but with the rings at the bottom (the
     // frames and the recording of bout 369, 08:33:30; a quarter turn laid its long side along the arm).
     float tallFace = 180.0f, tallFaceLeft = 0.0f;
+    // shield_long for a shield whose face was turned by `face` more: the lean is made after that turn,
+    // round the shield's own axis, so past a quarter turn it would lean the other way.
+    static float LongFor(float along, float face) { return std::fabs(face) > 90.0f ? -along : along; }
     shieldbash::Config bash;  // 2026-12-16: the shield bash's words (ShieldBash.h)
     bool operator==(const Switch&) const = default;
 };
