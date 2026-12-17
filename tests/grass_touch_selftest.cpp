@@ -1,12 +1,11 @@
-// Offline checks for grass touch (src/game/GrassTouch.h): grass_touch.txt, the capsules, the
-// points along them, a joint's frame, and the spawn's packing.
+// Offline checks for grass touch (src/game/GrassTouch.h): grass_touch.txt, the shapes, the cells of
+// the game's displacement map, the pushes, the grass's own time, and the read-back proof.
 
 #include "game/GrassTouch.h"
-#include "game/PsysKindList.h"
 
 #include <cmath>
 #include <cstdio>
-#include <map>
+#include <string>
 
 using namespace tsv::grasstouch;
 
@@ -25,13 +24,6 @@ void Check(const char* name, bool ok) {
 bool Near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
 bool NearV(V3 a, V3 b, float eps = 1e-3f) {
     return Near(a.x, b.x, eps) && Near(a.y, b.y, eps) && Near(a.z, b.z, eps);
-}
-
-// A joint's row-vector matrix: turned `yaw` round Z, scaled by `scale`, at `t`.
-void Matrix(float yaw, float scale, V3 t, float m[16]) {
-    const float c = std::cos(yaw) * scale, s = std::sin(yaw) * scale;
-    const float rows[16] = {c, s, 0, 0, -s, c, 0, 0, 0, 0, scale, 0, t.x, t.y, t.z, 1};
-    for (int i = 0; i < 16; ++i) m[i] = rows[i];
 }
 }  // namespace
 
@@ -90,276 +82,212 @@ int main() {
               kDefaultNameCount >= 2 && std::string(kDefaultNames[0]) == "grass_displacement");
     }
     Check("parse: off then on", Parse("off on").on);
-    Check("same: equal", SameShapes(Parse("body 40"), Parse("body 40")));
-    Check("same: a radius differs", !SameShapes(Parse("body 40"), Parse("body 41")));
-    Check("same: an effect differs", !SameShapes(Parse("effect 1"), Parse("effect 2")));
-
-    // --- the capsule ---
+    Check("same: equal", Same(Parse("body 40"), Parse("body 40")));
+    Check("same: a radius differs", !Same(Parse("body 40"), Parse("body 41")));
+    Check("same: the blade differs", !Same(Parse("blade 4"), Parse("blade off")));
     {
-        Capsule c;
-        c.a = {0, 0, 0};
-        c.b = {0, 0, 100};
-        c.radius = 10;
-        Check("distance: on the axis is -r", Near(Distance(c, {0, 0, 50}), -10.0f));
-        Check("distance: at the side", Near(Distance(c, {25, 0, 50}), 15.0f));
-        Check("distance: past an end is round", Near(Distance(c, {0, 0, 130}), 20.0f));
-        Check("distance: below the start", Near(Distance(c, {0, 30, -40}), 40.0f));
-        Capsule p = c;
-        p.b = p.a;
-        Check("distance: a point capsule is a sphere", Near(Distance(p, {3, 4, 0}), -5.0f));
+        const Settings s = Parse("blade 5 test\nlow 80");
+        Check("parse: blade 5", s.blade && s.bladeRadius == 5.0f);
+        Check("parse: test", s.test);
+        Check("parse: low 80", s.low == 80.0f);
+        Check("parse: blade off", !Parse("blade off").blade);
+        Check("parse: low off", Parse("low off").low == 0.0f);
+        const Settings d = Parse("", false);
+        Check("defaults: blades on at 3 cm, no test", d.blade && d.bladeRadius == 3.0f && !d.test);
     }
 
-    // --- points along ---
-    Check("points: 120 cm at 30 is 5", PointsAlong(120.0f, 30.0f, 1.0f) == 5);
-    Check("points: strength 2 doubles them", PointsAlong(120.0f, 30.0f, 2.0f) == 9);
-    Check("points: a short one has its two ends", PointsAlong(4.0f, 6.0f, 1.0f) == 2);
-    Check("points: zero length is one", PointsAlong(0.0f, 6.0f, 1.0f) == 1);
-    Check("points: capped", PointsAlong(1000.0f, 2.0f, 4.0f) == kMostPerCapsule);
-    Check("points: NAN is one", PointsAlong(NAN, 6.0f, 1.0f) == 1);
-    Check("points: exact multiple", PointsAlong(24.0f, 6.0f, 1.0f) == 5);
-
-    // --- the body ---
+    // --- the shapes ---
+    const V3 root{1000.0f, 2000.0f, 300.0f};
     {
-        const Capsule body = BodyCapsule(30.0f);
-        Check("body: on the entity", body.joint == kRootJoint && body.ring);
-        Check("body: feet to chest", body.a.z == kBodyBottom && body.b.z == kBodyTop);
-        Emitter e[kMostEmitters];
-        const int n = PlaceCapsule(body, 1.0f, e, 0, kMostEmitters);
-        Check("body: 5 along, each with a ring of 4", n == 25);
-        bool inside = true, upright = true;
-        for (int i = 0; i < n; ++i) {
-            inside = inside && Distance(body, e[i].at) <= 1e-3f;
-            upright = upright && e[i].at.z >= kBodyBottom - 1e-3f && e[i].at.z <= kBodyTop + 1e-3f;
-        }
-        Check("body: every point inside the cylinder", inside);
-        Check("body: every point between feet and chest", upright);
-        Check("body: the first at the bottom", NearV(e[0].at, {0, 0, kBodyBottom}));
-        Check("body: its ring at 0.7 r", NearV(e[1].at, {21, 0, kBodyBottom}));
-        Check("body: local is its own place", NearV(e[3].local, e[3].at));
-        Check("body: room respected", PlaceCapsule(body, 1.0f, e, 0, 7) == 7);
-        Check("body: appended after n", PlaceCapsule(body, 1.0f, e, 60, kMostEmitters) == 64);
-    }
-
-    // --- the arms ---
-    {
+        const Capsule b = BodyCapsule(root, {0.0f, 1.0f, 0.0f}, 30.0f);
+        Check("body: upright from the ground", NearV(b.a, root) && Near(b.b.z - b.a.z, kBodyTop));
+        Check("body: never gated by height, pushes ahead in its middle",
+              !b.gated && NearV(b.out, {0, 1, 0}));
         ArmJoints j;
         j.known[0] = j.known[1] = true;
-        j.elbow[0] = {0, 0, 100};
-        j.wrist[0] = {26, 0, 100};
-        j.tip[0] = {44, 0, 100};
-        j.elbow[1] = {0, 50, 100};
-        j.wrist[1] = {0, 76, 100};
-        j.tip[1] = {0, 94, 100};
+        j.elbow[0] = {1020, 2000, 400};
+        j.wrist[0] = {1045, 2000, 390};
+        j.tip[0] = {1063, 2000, 385};
+        j.elbow[1] = {980, 2000, 400};
+        j.wrist[1] = {980, 2000, 320};  // 80 cm: no forearm
+        j.tip[1] = {980, 2000, 300};
         Capsule c[4];
-        const int n = ArmCapsules(j, 6.0f, c, 4);
-        Check("arms: four capsules", n == 4);
-        Check("arms: left forearm on 505", c[0].part == kLeftForearm && c[0].joint == 505);
-        Check("arms: left hand on 513", c[1].part == kLeftHand && c[1].joint == 513);
-        Check("arms: right forearm on 553", c[2].part == kRightForearm && c[2].joint == 553);
-        Check("arms: right hand on 561", c[3].part == kRightHand && c[3].joint == 561);
-        Check("arms: radius", c[0].radius == 6.0f && c[3].radius == 6.0f);
-        Check("arms: elbow to wrist", NearV(c[0].a, j.elbow[0]) && NearV(c[0].b, j.wrist[0]));
-        Check("arms: wrist to tip", NearV(c[1].a, j.wrist[0]) && NearV(c[1].b, j.tip[0]));
-        Emitter e[kMostEmitters];
-        int m = 0;
-        for (int i = 0; i < n; ++i) m = PlaceCapsule(c[i], 1.0f, e, m, kMostEmitters);
-        Check("arms: 26 cm -> 6 points, 18 cm -> 4, both sides", m == 20);
-        const Counts k = Count(e, m, n);
-        Check("arms: counted by part", k.part[kLeftForearm] == 6 && k.part[kLeftHand] == 4 &&
-                                           k.part[kRightForearm] == 6 && k.part[kRightHand] == 4 &&
-                                           k.part[kBody] == 0 && k.total == 20 && k.capsules == 4);
-        Check("arms: no ring", NearV(e[1].at, {5.2f, 0, 100}));
-        Check("arms: room", ArmCapsules(j, 6.0f, c, 3) == 2);
-
-        ArmJoints bad = j;
-        bad.wrist[0] = {80, 0, 100};  // an 80 cm forearm: not Jin's arm
-        Check("arms: a long forearm is left out", ArmCapsules(bad, 6.0f, c, 4) == 2 &&
-                                                       c[0].part == kRightForearm);
-        bad = j;
-        bad.tip[1] = {0, 77, 100};  // a 1 cm hand
-        Check("arms: a short hand is left out", ArmCapsules(bad, 6.0f, c, 4) == 2);
-        bad = j;
-        bad.known[0] = false;
-        bad.elbow[1].x = NAN;
-        Check("arms: unknown and NAN sides left out", ArmCapsules(bad, 6.0f, c, 4) == 0);
+        const int n = ArmCapsules(j, root, 6.0f, c, 4);
+        Check("arms: the plausible arm only", n == 2 && c[0].part == kLeftForearm &&
+                                                   c[1].part == kLeftHand);
+        Check("arms: gated, pushing away from the body",
+              c[0].gated && c[1].gated && NearV(c[1].out, {1, 0, 0}));
+        Capsule blade;
+        Check("blade: 70 cm taken", BladeCapsule(kBlade, {0, 0, 0}, {70, 0, 0}, root, 3.0f, &blade) &&
+                                        blade.gated && blade.part == kBlade);
+        Check("blade: none of no length, of 5 m, or of NAN",
+              !BladeCapsule(kBlade, {0, 0, 0}, {0, 0, 0}, root, 3.0f, &blade) &&
+                  !BladeCapsule(kBlade, {0, 0, 0}, {500, 0, 0}, root, 3.0f, &blade) &&
+                  !BladeCapsule(kBlade, {NAN, 0, 0}, {70, 0, 0}, root, 3.0f, &blade));
     }
 
-    // --- a joint's frame ---
+    // --- the map's cells, as the game's shaders place them ---
     {
-        float m[16];
-        Matrix(0.0f, 1.0f, {10, 20, 30}, m);
-        V3 l;
-        Check("frame: identity turn", WorldToLocal(m, {11, 22, 33}, &l) && NearV(l, {1, 2, 3}));
-        Matrix(1.5707964f, 1.0f, {0, 0, 0}, m);  // X -> world Y, Y -> world -X
-        Check("frame: turned 90", WorldToLocal(m, {0, 5, 0}, &l) && NearV(l, {5, 0, 0}));
-        Check("frame: and back", NearV(LocalToWorld(m, l), {0, 5, 0}));
-        Matrix(0.7f, 2.0f, {100, -50, 7}, m);  // a scale in the rows
-        const V3 w{123, -40, 50};
-        Check("frame: scaled round trip", WorldToLocal(m, w, &l) && NearV(LocalToWorld(m, l), w, 1e-2f));
-        float bad[16];
-        Matrix(0.0f, 1.0f, {0, 0, 0}, bad);
-        bad[4] = 1.0f;  // row 1 along row 0
-        Check("frame: a sheared matrix refused", !WorldToLocal(bad, w, &l));
-        Matrix(0.0f, 1.0f, {0, 0, 0}, bad);
-        bad[12] = NAN;
-        Check("frame: NAN refused", !WorldToLocal(bad, w, &l));
-        float zero[16] = {};
-        Check("frame: zero rows refused", !WorldToLocal(zero, w, &l));
-
-        // A forearm's points held by the elbow joint stay on the forearm when the joint turns.
-        Matrix(0.3f, 1.0f, {0, 0, 100}, m);
-        Capsule fore;
-        fore.part = kLeftForearm;
-        fore.joint = 505;
-        fore.a = {0, 0, 100};
-        fore.b = LocalToWorld(m, {26, 0, 0});
-        fore.radius = 6.0f;
-        Emitter e[kMostEmitters];
-        const int n = PlaceCapsule(fore, 1.0f, e, 0, kMostEmitters);
-        bool all = true;
-        for (int i = 0; i < n; ++i) all = all && WorldToLocal(m, e[i].at, &e[i].local);
-        Check("frame: forearm points into the elbow's frame", all && n == 6);
-        Check("frame: the wrist end is 26 along X", NearV(e[n - 1].local, {26, 0, 0}, 1e-2f));
-        float moved[16];
-        Matrix(1.2f, 1.0f, {5, 5, 90}, moved);
-        Capsule after = fore;
-        after.a = LocalToWorld(moved, {0, 0, 0});
-        after.b = LocalToWorld(moved, {26, 0, 0});
-        bool on = true;
-        for (int i = 0; i < n; ++i) on = on && Distance(after, LocalToWorld(moved, e[i].local)) < -5.9f;
-        Check("frame: the points follow the turned forearm", on);
-    }
-
-    // --- the packing ---
-    {
-        Emitter e;
-        e.local = {1.5f, -2.0f, 90.0f};
-        float out[4] = {9, 9, 9, 9};
-        Pack(e, out);
-        Check("pack: xyz then 1", out[0] == 1.5f && out[1] == -2.0f && out[2] == 90.0f &&
-                                      out[3] == 1.0f);
-        Check("pack: 16 bytes", sizeof(out) == 16);
-    }
-    Check("names: every part named", std::string(PartName(kBody)) == "body" &&
-                                         std::string(PartName(kRightHand)) == "right hand" &&
-                                         std::string(PartName(99)) == "?");
-    Check("budget: body + both arms fit", 25 + 20 <= kMostEmitters);
-
-    // --- the arms only when low ---
-    {
-        Check("low: default 110 cm", Parse("").low == kDefaultLow && kDefaultLow == 110.0f);
-        Check("low: 90", Parse("low 90").low == 90.0f);
-        Check("low: off is always", Parse("low off").low == 0.0f);
-        Check("low: out of range ignored", Parse("low 10 low 500").low == kDefaultLow);
-        Check("low: a gate change is not a shape change",
-              SameShapes(Parse("low 90"), Parse("low 120")) && !SameGate(Parse("low 90"), Parse("low 120")));
-        Check("low: same gate", SameGate(Parse("low 90 body 40"), Parse("low 90")));
-
-        Capsule hand;
-        hand.a = {0, 0, 180};
-        hand.b = {0, 0, 160};
-        Check("lowest: the lower end above the ground", Near(LowestAbove(hand, 50.0f), 110.0f));
-        Check("gate: below the line starts", StaysLow(100.0f, false, 110.0f));
-        Check("gate: at the line starts", StaysLow(110.0f, false, 110.0f));
-        Check("gate: above the line does not start", !StaysLow(115.0f, false, 110.0f));
-        Check("gate: inside the band stays", StaysLow(120.0f, true, 110.0f));
-        Check("gate: past the band stops", !StaysLow(126.0f, true, 110.0f));
-        Check("gate: off is always low", StaysLow(500.0f, false, 0.0f));
-        Check("gate: NAN keeps the state", StaysLow(NAN, true, 110.0f) && !StaysLow(NAN, false, 110.0f));
-        Check("held: on the body's axis, inside its cylinder",
-              kHeldPlace[0] == 0.0f && kHeldPlace[1] == 0.0f && kHeldPlace[2] >= kBodyBottom &&
-                  kHeldPlace[2] <= kBodyTop && kHeldPlace[3] == 1.0f);
-    }
-
-    // --- the 10 s count ---
-    {
-        FedWindow w;
-        Check("window: not due before it begins", !Due(w, 50000));
-        FedTick t;
-        t.fed[kBody] = 25;
-        t.fed[kLeftHand] = 4;
-        t.held = 6;
-        t.unknown = 1;
-        Check("tick: total is fed and unknown, not held", Total(t) == 30);
-        Add(w, t, 1000);
-        FedTick u;
-        u.fed[kBody] = 15;
-        Add(w, u, 1100);
-        Check("window: two ticks", w.ticks == 2 && w.start == 1000);
-        Check("window: body per tick", Near(PerTick(w, w.fed[kBody]), 20.0f));
-        Check("window: all fed per tick", Near(FedPerTick(w), 22.5f));
-        Check("window: held per tick", Near(PerTick(w, w.held), 3.0f));
-        Check("window: peak", w.peak == 30);
-        Check("window: not due at 9.9 s", !Due(w, 10900));
-        Check("window: due at 10 s", Due(w, 11000));
-        Check("window: no ticks is 0", PerTick(FedWindow{}, 5) == 0.0f);
-        FedWindow z;
-        Add(z, FedTick{}, 0);
-        Check("window: a start at time 0 still begins", z.start != 0);
-    }
-
-    // --- every loaded psys: the scene's list ---
-    {
-        using namespace tsv::psyskinds;
-        Check("list: psys list's place in the scene",
-              ListHead(0x140000000ull, kPsysKind) == 0x140000000ull + 0x1ED1FD0 + 0x12078 + 0x3C80);
-        std::map<uint64_t, uint64_t> mem;
-        auto read = [&](uint64_t a, uint64_t* out) {
-            const auto it = mem.find(a);
-            if (it == mem.end()) return false;
-            *out = it->second;
-            return true;
-        };
-        const uint64_t head = 0x5000000;
-        mem[head] = 0x100000;  // first
-        mem[0x100000 + kNext] = 0x200000;
-        mem[0x200000 + kNext] = 0x300000;
-        mem[0x300000 + kNext] = 0;
-        int n = 0;
-        uint64_t seen[8] = {};
-        int at = 0;
-        Walked w = Walk(head, read, [&](uint64_t r) { seen[at < 7 ? at++ : 7] = r; return true; }, 100, &n);
-        Check("walk: three to the end", w == Walked::kEnd && n == 3 && seen[0] == 0x100000 &&
-                                            seen[2] == 0x300000);
-        w = Walk(head, read, [&](uint64_t r) { return r != 0x200000; }, 100, &n);
-        Check("walk: stops when asked", w == Walked::kStopped && n == 2);
-        w = Walk(head, read, [](uint64_t) { return true; }, 2, &n);
-        Check("walk: cut at its bound", w == Walked::kCut && n == 2);
-        mem[0x300000 + kNext] = 0x100000;  // back to the first
-        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
-        Check("walk: a loop to the first refused", w == Walked::kBroken && n == 3);
-        mem[0x300000 + kNext] = 0x300000;  // to itself
-        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
-        Check("walk: a self-loop refused", w == Walked::kBroken);
-        mem[0x300000 + kNext] = 0x400000;  // unreadable next's next
-        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
-        Check("walk: an unreadable entry is broken", w == Walked::kBroken && n == 4);
-        mem[0x300000 + kNext] = 0x20;  // a low address
-        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
-        Check("walk: a low address is broken", w == Walked::kBroken && n == 3);
-        mem[head] = 0;
-        w = Walk(head, read, [](uint64_t) { return true; }, 100, &n);
-        Check("walk: an empty list", w == Walked::kEnd && n == 0);
-        w = Walk(0x7777, read, [](uint64_t) { return true; }, 100, &n);
-        Check("walk: an unreadable head", w == Walked::kBroken && n == 0);
-        Check("walk: names", std::string(WalkedName(Walked::kCut)).find("CUT") != std::string::npos);
-
-        Ranked top[3];
-        int k = 0;
-        const int counts[] = {5, 9, 1, 9, 12, 3};
-        for (int i = 0; i < 6; ++i) {
-            Ranked r;
-            r.hash = static_cast<uint64_t>(i + 1);
-            r.instances = counts[i];
-            k = KeepTop(top, k, 3, r);
+        // The grass reads u = (x - cx) / 10000 + 0.5, v = 0.5 - (y - cy) / 10000 [static].
+        const float cx = 12 * kCell, cy = -7 * kCell;
+        bool same = true;
+        for (const V3 p : {V3{10, 10, 0}, V3{480, -200, 0}, V3{-3000, 2510, 0}, V3{5010, -4500, 0}}) {
+            int column = -1, row = -1;
+            const bool in = Texel(CellOf(p.x), CellOf(p.y), cx, cy, &column, &row);
+            const int u = static_cast<int>(std::floor(((p.x - cx) / 10000.0f + 0.5f) * 256.0f));
+            const int v = static_cast<int>(std::floor((0.5f - (p.y - cy) / 10000.0f) * 256.0f));
+            same = same && in && column == u && row == v;
         }
-        Check("top: three kept", k == 3);
-        Check("top: largest first", top[0].instances == 12 && top[1].instances == 9 &&
-                                        top[2].instances == 9);
-        Check("top: a tie keeps the first seen first", top[1].hash == 2 && top[2].hash == 4);
-        Ranked one;
-        one.instances = 1;
-        Check("top: no room keeps none", KeepTop(top, 0, 0, one) == 0);
+        Check("map: a place's cell is the texel the grass there reads", same);
+        int c = 0, r = 0;
+        Check("map: outside is refused", !Texel(CellOf(cx + 5100.0f), 0, cx, cy, &c, &r) &&
+                                             !Texel(0, CellOf(cy - 5100.0f), cx, cy, &c, &r));
+        Check("map: 256 cells are 100 m", Near(kCell * kMapCells, 10000.0f));
+        Check("map: the game's centres are on corners", OnCellCorner(cx, cy) && OnCellCorner(0, 0) &&
+                                                            OnCellCorner(400000.0f, -312500.0f));
+        Check("map: others are not", !OnCellCorner(cx + 10.0f, cy) && !OnCellCorner(NAN, cy));
+        // The map moves by whole cells: the same world cell, the same push, one column over.
+        int c2 = 0, r2 = 0;
+        Texel(3, 4, cx, cy, &c, &r);
+        Texel(3, 4, cx + kCell, cy - kCell, &c2, &r2);
+        Check("map: a moved map moves the texel, not the place", c2 == c - 1 && r2 == r - 1);
+    }
+
+    // --- the pushes ---
+    Check("falloff: full to the radius + 10, none at + 50",
+          Near(Falloff(40.0f, 30.0f), 1.0f) && Near(Falloff(80.0f, 30.0f), 0.0f) &&
+              Falloff(60.0f, 30.0f) > 0.2f && Falloff(60.0f, 30.0f) < 0.8f);
+    Check("weight: full when low, half at low, none above",
+          Near(Weight(50.0f, 110.0f), 1.0f) && Near(Weight(110.0f, 110.0f), 0.5f) &&
+              Near(Weight(126.0f, 110.0f), 0.0f) && Near(Weight(500.0f, 0.0f), 1.0f) &&
+              Near(Weight(NAN, 110.0f), 0.0f));
+    {
+        // The body wherever it stands in a cell: the grass round it leans away from it.
+        bool away = true, felt = true, still = true;
+        for (int i = 0; i < 16; ++i) {
+            const V3 at{1000.0f + static_cast<float>(i) * 11.3f, 2000.0f - static_cast<float>(i) * 7.7f,
+                        300.0f};
+            Grid g = WindowAt(at);
+            AddShape(BodyCapsule(at, {1, 0, 0}, 30.0f), at.z, 110.0f, 1.0f, g);
+            const Cells cells = Written(g);
+            for (int k = 0; k < 8; ++k) {
+                const float a = static_cast<float>(k) * 0.785398f;
+                const float ux = std::cos(a), uy = std::sin(a);
+                const Push p = ReadAt(cells, at.x + ux * 50.0f, at.y + uy * 50.0f);
+                away = away && p.x * ux + p.y * uy > 0.8f * Size(p);
+                felt = felt && Size(p) > 0.6f;
+                still = still && Size(ReadAt(cells, at.x + ux * 190.0f, at.y + uy * 190.0f)) < 0.01f;
+            }
+        }
+        Check("body: grass 50 cm away leans away from it, from any place in a cell", away);
+        Check("body: and is pushed more than the game's own camera push (0.4)", felt);
+        Check("body: grass 190 cm away is not touched", still);
+    }
+    {
+        Capsule hand;
+        hand.part = kRightHand;
+        hand.a = {1060, 2000, 340};
+        hand.b = {1078, 2000, 335};
+        hand.radius = 6.0f;
+        hand.gated = true;
+        Grid low = WindowAt(root), high = WindowAt(root), twice = WindowAt(root);
+        Check("hand: low, it pushes", AddShape(hand, 300.0f, 110.0f, 1.0f, low) > 2.0f);
+        Check("hand: the strength scales it",
+              Near(AddShape(hand, 300.0f, 110.0f, 2.0f, twice), 2.0f * kArmPush, 0.2f));
+        Capsule up = hand;
+        up.a.z = up.b.z = 450.0f;
+        Check("hand: 150 cm up, it does not", AddShape(up, 300.0f, 110.0f, 1.0f, high) == 0.0f &&
+                                                  Written(high).count == 0);
+        Check("hand: 150 cm up with low off, it does",
+              AddShape(up, 300.0f, 0.0f, 1.0f, high) > 2.0f);
+        // However the hand sits in the cells, the grass at it is pushed.
+        bool always = true;
+        for (int i = 0; i < 40; ++i) {
+            Capsule h = hand;
+            h.a.x += static_cast<float>(i) * 2.0f;
+            h.b.x += static_cast<float>(i) * 2.0f;
+            h.a.y = h.b.y = 2000.0f + static_cast<float>(i) * 3.1f;
+            Grid g = WindowAt(root);
+            AddShape(h, 300.0f, 110.0f, 1.0f, g);
+            always = always && Size(ReadAt(Written(g), h.b.x, h.b.y)) > 0.5f;
+        }
+        Check("hand: at any place in the cells the grass at it is pushed", always);
+    }
+    {
+        // A blade held tip down: only its low end pushes.
+        Capsule blade;
+        BladeCapsule(kBlade, {1060, 2000, 450}, {1120, 2000, 320}, root, 3.0f, &blade);
+        Grid g = WindowAt(root);
+        AddShape(blade, 300.0f, 110.0f, 1.0f, g);
+        const Cells cells = Written(g);
+        Check("blade: its low tip pushes, its high hilt does not",
+              Size(ReadAt(cells, 1120, 2000)) > 0.8f && Size(ReadAt(cells, 1020, 2000)) < 0.25f);
+    }
+    {
+        Grid g = WindowAt(root);
+        Capsule far_ = BodyCapsule({9000, 9000, 300}, {1, 0, 0}, 30.0f);
+        Check("window: a shape far away writes nothing",
+              AddShape(far_, 300.0f, 110.0f, 1.0f, g) == 0.0f && Written(g).count == 0);
+        Capsule bad = BodyCapsule({NAN, 0, 0}, {1, 0, 0}, 30.0f);
+        Check("window: NAN writes nothing", AddShape(bad, 300.0f, 110.0f, 1.0f, g) == 0.0f);
+        g.cell[0] = {NAN, 1.0f};
+        g.cell[1] = {30.0f, 40.0f};
+        Limit(g);
+        Check("limit: NAN dropped, a long push cut", Size(g.cell[0]) == 0.0f &&
+                                                         Near(Size(g.cell[1]), kMostPush));
+        TestDisc(root, g);
+        const Cells cells = Written(g);
+        Check("test: the grass at 2 m is laid to +x, at 4 m not",
+              Near(ReadAt(cells, root.x, root.y + 200.0f).x, kTestPush, 0.5f) &&
+                  Size(ReadAt(cells, root.x + 400.0f, root.y)) < 0.01f);
+    }
+
+    // --- the grass's own time ---
+    {
+        Grid want = WindowAt(root), now;
+        AddShape(BodyCapsule(root, {1, 0, 0}, 30.0f), root.z, 110.0f, 1.0f, want);
+        Settle(now, want, kStale);
+        const Push at0 = ReadAt(Written(now), root.x + 50.0f, root.y);
+        Check("time: the first tick is there at once", Size(at0) > 0.6f);
+        // The player walks 3 cells on: the place left behind comes back up within a second.
+        V3 on = root;
+        on.x += 3.0f * kCell + 80.0f;
+        Grid next = WindowAt(on);
+        AddShape(BodyCapsule(on, {1, 0, 0}, 30.0f), on.z, 110.0f, 1.0f, next);
+        Settle(now, next, 1.0f / 72.0f);
+        const float left = Size(ReadAt(Written(now), root.x - 50.0f, root.y));
+        Check("time: a place left is still down a tick later, in its own place", left > 0.5f);
+        for (int i = 0; i < 72; ++i) Settle(now, next, 1.0f / 72.0f);
+        Check("time: and up again a second later",
+              Size(ReadAt(Written(now), root.x - 50.0f, root.y)) < 0.1f);
+        Check("time: the new place is down", Size(ReadAt(Written(now), on.x + 50.0f, on.y)) > 0.6f);
+        Grid none = WindowAt(on);
+        for (int i = 0; i < 400; ++i) Settle(now, none, 1.0f / 72.0f);
+        Check("time: nothing pushed, nothing written in the end", Written(now).count == 0);
+    }
+
+    // --- the proof ---
+    Check("half: 1, -2, 0.5, 0, the smallest",
+          FromHalf(0x3C00) == 1.0f && FromHalf(0xC000) == -2.0f && FromHalf(0x3800) == 0.5f &&
+              FromHalf(0) == 0.0f && Near(FromHalf(1), 5.96e-8f, 1e-9f) && std::isnan(FromHalf(0x7E00)));
+    {
+        static uint16_t map[kMapCells * kMapCells * 2] = {};
+        Cells cells;
+        cells.count = 2;
+        cells.cell[0] = {3, 4, {1.0f, -2.0f}};
+        cells.cell[1] = {5, 4, {0.5f, 0.0f}};
+        int c = 0, r = 0;
+        Texel(3, 4, 0, 0, &c, &r);
+        map[(r * kMapCells + c) * 2] = 0x3C00;
+        map[(r * kMapCells + c) * 2 + 1] = 0xC000;
+        Proof p = Compare(cells, 0, 0, map);
+        Check("proof: one of two held", p.written == 2 && p.held == 1 && p.strangers == 0 &&
+                                            Near(p.worst, 0.5f));
+        Texel(5, 4, 0, 0, &c, &r);
+        map[(r * kMapCells + c) * 2] = 0x3800;
+        map[0] = 0x3C00;
+        p = Compare(cells, 0, 0, map);
+        Check("proof: both held, one stranger", p.held == 2 && p.strangers == 1 && p.worst == 0.0f);
     }
 
     std::printf("grass_touch_selftest: %d/%d checks passed\n", g_checks - g_failures, g_checks);

@@ -721,9 +721,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // Chi-Homura, the blade's life-stealing fire: on with no file, "off", its numbers, the
         // effects' IDs, `probe`, `list` and `cycle` in it (docs/CHI-HOMURA.md).
         L"chi_homura.txt",
-        // Grass touch: Jin's body, forearms and hands push the grass, flowers and bushes aside
-        // through the game's displacement map: on with no file, "off", `probe`, `body <cm>`,
-        // `hands <cm>`, `strength <x>`, `effect <hex|name>` (the psys) in it (docs/GRASS-TOUCH.md).
+        // Grass touch: the player's body, arms and blades push the grass, flowers and bushes aside
+        // through the game's displacement map: on with no file, "off", `probe`, `test`,
+        // `body <cm>`, `hands <cm>`, `blade <cm>`, `strength <x>`, `low <cm>` in it
+        // (docs/GRASS-TOUCH.md).
         L"grass_touch.txt",
         // The VR controllers go into the game's own pad object, no virtual gamepad and no driver
         // (the default from 2026-12-15): `vigem` (or `vigem on`) asks for the legacy virtual pad

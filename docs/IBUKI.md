@@ -45,7 +45,9 @@ time it is not full) is the owner's call; `ki.txt` and `ibuki.txt` can tune it.
 
 Two of the game's own effects, nothing shipped:
 
-- **The grass pushed outward in a ring.** Grass touch's displacement particle system
+- **The grass pushed outward in a ring (not working, 2026-12-17).** No particle system by the names
+  it tries exists ([GRASS-TOUCH.md](GRASS-TOUCH.md), "Why it never worked"). It could be written into
+  the game's displacement map as grass touch now does; not built. As designed: Grass touch's displacement particle system
   (`grass_displacement`, the psys the game draws into its grass-bending map; [GRASS-TOUCH.md](GRASS-TOUCH.md))
   started as 24 emitters on a ring round Jin's feet, in his own frame, and moved outward every frame
   from 0.4 m to 5 m in 0.7 s (fast first, then slowing). The grass, flowers and bushes bend away

@@ -77,9 +77,8 @@ tag are read, not named.
 
 **Now** (`Crouch.h ReadSet`, `ReadStance`, `GameRead`): every crouch set reads as the crouch; an
 unknown set reads the stance field (2 crouched, 0/1/3/4 standing); the hips only when neither is
-known. The grass's bend is unchanged: the game's own displacement, and grass touch's capsules when
-its psys is found (`grass_touch.txt`; every log of 2026-12-15 and 16 says `no displacement psys
-found: nothing fed`, a separate fault). The crouch in tall grass is also **cover** now
+known. The grass's bend is unchanged: the game's own displacement, and what grass touch writes into
+the same map (`grass_touch.txt`, [GRASS-TOUCH.md](GRASS-TOUCH.md)). The crouch in tall grass is also **cover** now
 (`Sneak.h InCover`): stance 1 never showed in tall grass, because the game keeps stance 2 there with
 the grass's set.
 
