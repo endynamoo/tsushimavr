@@ -33,6 +33,7 @@
 #include "render/FlameMath.h"
 #include "render/GadgetMeshData.h"
 #include "render/GlowMath.h"
+#include "render/PaperMath.h"
 #include "render/RealmMath.h"
 #include "render/SparkMath.h"
 
@@ -342,17 +343,55 @@ inline void HoldMeshes(const gadgetmesh::Shown& before, const gadgetmesh::Shown&
     }
 }
 
+// --- Gofu's paper talismans (PaperMath.h: clip x, y, w of four vectors a sheet) --------------------
+// The same sheet by its seed (their order is far to near, so it changes as they circle).
+
+inline void HoldPaper(const paper::Shown& before, const paper::Shown& now, float t, const Shift& s, float tanH,
+                      float tanV, paper::Shown* out, Counts* n) {
+    *out = now;
+    if (!(now.strength > 0.0f)) return;
+    const auto most = [](int count) { return count < 0 ? 0 : count > paper::kSheets ? paper::kSheets : count; };
+    const int count = most(now.count);
+    const int had = before.strength > 0.0f ? most(before.count) : 0;
+    const float aspect = tanH / tanV;
+    uint32_t held = 0, shifted = 0;
+    for (int i = 0; i < count; ++i) {
+        const paper::Item& w = now.item[i];
+        paper::Item& o = out->item[i];
+        const paper::Item* b = nullptr;
+        for (int k = 0; k < had && !b; ++k) {
+            if (before.item[k].look[2] == w.look[2]) b = &before.item[k];
+        }
+        const float bw = b ? b->at[0][2] : 0.0f, ww = w.at[0][2];
+        if (b && bw > paper::kNearCm && ww > paper::kNearCm &&
+            Near(b->at[0][0] / bw * aspect, b->at[0][1] / bw, w.at[0][0] / ww * aspect, w.at[0][1] / ww)) {
+            for (int r = 0; r < 4; ++r) {
+                for (int k = 0; k < 4; ++k) o.at[r][k] = Mix(b->at[r][k], w.at[r][k], t);
+            }
+            for (int k = 0; k < 2; ++k) o.look[k] = Mix(b->look[k], w.look[k], t);  // its fade, its burn
+            ++held;
+        } else {
+            for (int r = 0; r < 4 && s.ok; ++r) {
+                o.at[r][0] += s.x * w.at[r][2];
+                o.at[r][1] += s.y * w.at[r][2];
+            }
+            ++shifted;
+        }
+    }
+    ++(held >= shifted ? n->held : n->shifted);
+}
+
 // --- One view's overlays --------------------------------------------------------------------------
 
 // What a made frame's overlays got, by kind (the 10 s line).
 struct ViewCounts {
-    Counts glows, sparks, flame, meshes, realm;
+    Counts glows, sparks, flame, meshes, realm, papers;
     uint32_t cuts = 0;  // made frames across a cut: the overlays as the newer image has them
 };
 
 // `View` has the fields of capture::RenderedView (render/FrameCapture.h) these read: tanH, tanV,
 // cameraKnown, camera, scabbard, gadget, dropped[], markers[], mount, meshes, sparks, flame, spirit[],
-// realm.
+// paper, realm.
 // `out` starts as `now` and gets the overlays held at `t`; the shift (also for the world prompts)
 // is returned.
 template <class View>
@@ -377,6 +416,7 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
         none.sparks.strength = 0.0f;
         none.flame.strength = 0.0f;
         for (auto& f : none.spirit) f.strength = 0.0f;
+        none.paper.strength = 0.0f;
         none.realm.strength = 0.0f;
         return HoldView(none, now, t, out, n);
     }
@@ -393,6 +433,7 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
     // The Spirit school's lights (the jutsu's talismans and soul flames): the flame's own hold.
     constexpr int kSpirit = static_cast<int>(sizeof(now.spirit) / sizeof(now.spirit[0]));
     for (int i = 0; i < kSpirit; ++i) HoldFlame(before.spirit[i], now.spirit[i], t, s, h, v, &out->spirit[i], &n->flame);
+    HoldPaper(before.paper, now.paper, t, s, h, v, &out->paper, &n->papers);
     HoldRealm(before.realm, now.realm, t, s, h, v, &out->realm, &n->realm);
     HoldMeshes(before.meshes, now.meshes, t, s, h, v, &out->meshes, &n->meshes);
     return s;

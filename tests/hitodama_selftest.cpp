@@ -47,10 +47,13 @@ void TestParse() {
     Check("parse: no file, not cast", !hd::Parse(false, "").on);
     const hd::Settings d = hd::Parse(true, "");
     Check("parse: the shipped empty file: the defaults", d.on && Near(d.share, 0.25f) && d.healMs == 1500 &&
-                                                            Near(d.cost, 1.0f) && d.rank == 1 && d.look && d.sounds);
-    const hd::Settings s = hd::Parse(true, "share 0.3\nseconds 2 # slower\ncost 0.5\nrank 3\nlook none\nsounds none\n");
-    Check("parse: each word", s.on && Near(s.share, 0.3f) && s.healMs == 2000 && Near(s.cost, 0.5f) && s.rank == 3 &&
-                                  !s.look && !s.sounds && s.badLines == 0);
+                                                            d.rank == 1 && d.look && d.sounds == 1.0f);
+    const hd::Settings s = hd::Parse(true, "share 0.3\nseconds 2 # slower\nrank 3\nlook none\nsounds none\n");
+    Check("parse: each word", s.on && Near(s.share, 0.3f) && s.healMs == 2000 && s.rank == 3 && !s.look &&
+                                  s.sounds == 0.0f && s.badLines == 0);
+    const hd::Settings k = hd::Parse(true, "from 100 250\nsize 2\nbright 0.5\nsounds 0.3\nfrom 300 200\n");
+    Check("parse: the look's numbers", Near(k.souls.nearCm, 100) && Near(k.souls.farCm, 250) && Near(k.souls.size, 2) &&
+                                           Near(k.souls.bright, 0.5f) && Near(k.sounds, 0.3f) && k.badLines == 1);
     Check("parse: off", !hd::Parse(true, "off").on);
     const hd::Settings bad = hd::Parse(true, "share 2\nrank 0\nseconds 9\nheal more\n");
     Check("parse: bad lines counted, the defaults kept", bad.badLines == 4 && Near(bad.share, 0.25f) && bad.rank == 1 &&

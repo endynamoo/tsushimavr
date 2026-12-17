@@ -27,7 +27,6 @@
 #include "game/SmokeAtPointGame.h"
 #include "game/SpawnSystem.h"
 #include "game/SpiritDog.h"
-#include "game/jutsu/ArtStub.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::jutsu {

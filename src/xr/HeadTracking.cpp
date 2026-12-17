@@ -140,8 +140,8 @@
 #include "game/JutsuGame.h"
 #include "game/KanashibariGame.h"
 #include "game/JutsuLoadoutGame.h"
-#include "game/jutsu/ArtStub.h"
 #include "game/jutsu/GofuGame.h"
+#include "game/jutsu/HitodamaGame.h"
 #include "game/KiGame.h"
 #include "game/PrayerPose.h"
 #include "game/JinState.h"
@@ -155,6 +155,9 @@
 #include "render/StereoReproject.h"
 #include "render/ShaderSet.h"
 #include "render/Flame.h"
+#include "debug/WideGlyphs.h"
+#include "xr/BannerArt.h"
+#include "render/Paper.h"
 #include "render/Realm.h"
 #include "game/JutsuSound.h"
 #include "render/Sparks.h"
@@ -5910,7 +5913,8 @@ void CastSpell(const std::string& id, uint64_t now, bool empowered, int hand) {
 // jutsu.txt (game/Jutsu.h): the spells' costs and cooldowns, read again when it changes.
 void ReadJutsu() {
     jutsu::loadout::Tick(g_exeDir);  // the jutsu loadout (JutsuLoadout.h): its own once-a-second pace
-    jutsu::artstub::ReadSwitches(g_exeDir);  // the new arts' files (game/jutsu/ArtStub.h: gofu.txt, hitodama.txt)
+    gofu::ReadSettings(g_exeDir);      // the arts' own files, once a second (game/jutsu)
+    hitodama::ReadSettings(g_exeDir);
     static uint64_t last = 0;
     static bool first = true;
     static std::string seen;
@@ -8365,6 +8369,25 @@ bool MakeRealm() {
     return false;
 }
 
+bool MakePaper() {
+    // Gofu's talismans (render/PaperMath.h), with the ward's letter 護 (U+8B77) drawn from the system's
+    // fonts (the banners' seal face, debug/WideGlyphs.cpp); without one, the paper with its seal.
+    static uint8_t mark[paper::kMark * paper::kMark];
+    debugpanel::wideglyphs::Install();
+    const bannerart::FaceGlyphFn letters = bannerart::FaceSource().load(std::memory_order_acquire);
+    const debugpanel::WideGlyph* letter = letters ? letters(bannerart::Face::Seal, 0x8B77, 120) : nullptr;
+    const bool have = bannerart::UsableGlyph(letter) && paper::FitMark(letter->alpha.data(), letter->w, letter->h, mark);
+    paper::Error error;
+    if (paper::Initialize(g_device, g_swapchainFormat, have ? mark : nullptr, &error)) {
+        Log("paper: ready (Gofu's talismans; the letter %s)",
+            have ? "drawn from the system's seal font" : "NOT there: no font has it, or none is set");
+        return true;
+    }
+    Log("paper: NOT available, %s failed (0x%08X): Gofu's talismans are lights", error.step,
+        static_cast<unsigned>(error.result));
+    return false;
+}
+
 bool MakeGadgetMeshes() {
     gadgetmesh::Error error;  // the torso gadgets' meshes (torso_gadgets.txt)
     int fromGame = 0;
@@ -8465,6 +8488,7 @@ constexpr Overlay kOverlays[] = {
     {"sparks", MakeSparks},
     {"flame", MakeFlame},
     {"realm", MakeRealm},
+    {"paper", MakePaper},
     {"gadget_meshes", MakeGadgetMeshes},
     {"hud", MakeHud},
     {"skip_ring", MakeSkipRing},
@@ -8855,14 +8879,15 @@ void LogFgOverlays() {
         Log("fg overlays 10 s: overlay_hold=%d: made frames with the overlays held halfway left %u right %u, as "
             "the newer image has them %u (overlay_hold=0), without the earlier image %u; held / moved by the "
             "camera's turn only: highlights and markers %u/%u, sparks %u/%u, fire %u/%u, gadget meshes %u/%u, "
-            "Kanashibari's realm %u/%u; the "
+            "Kanashibari's realm %u/%u, Gofu's papers %u/%u; the "
             "game's world prompts moved on %u made frames; the gadget meshes' depth test read the newer image's "
             "depth moved by the turn on %u; the camera's turn on a made frame %.1f px on average "
             "(most %.1f, %u frames): what the overlays were off by before; pairs the headset missed: made frame "
             "later than halfway %u, not held %u; across a cut (as the newer image has them) %u",
             gamefg::OverlayHold() ? 1 : 0, seen.made[0], seen.made[1], seen.notHeld, seen.noBefore,
             k.glows.held, k.glows.shifted, k.sparks.held, k.sparks.shifted, k.flame.held, k.flame.shifted,
-            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, seen.prompts, seen.meshDepthMoved,
+            k.meshes.held, k.meshes.shifted, k.realm.held, k.realm.shifted, k.papers.held, k.papers.shifted,
+            seen.prompts, seen.meshDepthMoved,
             seen.turns ? seen.turnPx / seen.turns : 0.0, seen.turnMost, seen.turns, later, lost, k.cuts);
     }
     seen = FgOverlaySeen();
@@ -10813,10 +10838,25 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                 gadgetmesh::Draw(g_list, shown.meshes, rtv, g_swapchainWidth, g_swapchainHeight,
                                  meshLight, meshDepthTexture ? &meshDepthInput : nullptr,
                                  lightFromLeft);
+                // Gofu's paper talismans (render/Paper.h), behind the onryō's own hands and blade
+                // where the game's depth says so, read as the gadget meshes' is.
+                if (shown.paper.strength > 0.0f && paper::Ready()) {
+                    const gamedepth::Params paperParams = gamedepth::ParamsFor(meshDepth.depth);
+                    paper::DepthInput paperDepth;
+                    paperDepth.texture = meshDepthTexture;
+                    paperDepth.params[0] = paperParams.x;
+                    paperDepth.params[1] = paperParams.y;
+                    paperDepth.params[2] = paperParams.z;
+                    paperDepth.params[3] = paperParams.w;
+                    paperDepth.movedX = meshDepthInput.movedX;
+                    paperDepth.movedY = meshDepthInput.movedY;
+                    paper::Draw(g_list, shown.paper, g_swapchainWidth, g_swapchainHeight,
+                                meshDepthTexture ? &paperDepth : nullptr);
+                }
                 sparks::Draw(g_list, shown.sparks);
                 flame::Draw(g_list, shown.flame);  // Chi-Homura's own fire (chi_homura.txt `fx`)
-                // The Spirit school's lights (game/jutsu: Gofu's talismans, Hitodama's soul flames), the
-                // same painter in their own colours.
+                // The Spirit school's lights (game/jutsu: Hitodama's soul flames, and Gofu's talismans
+                // with `look lights`), the same painter in their own colours.
                 for (const flame::Shown& lights : shown.spirit) {
                     flame::Draw(g_list, lights);
                 }

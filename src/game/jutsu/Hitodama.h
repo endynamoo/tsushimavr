@@ -25,10 +25,13 @@
 //   off             the heal is never cast (its sign is refused)
 //   share <s>       of the most health, 0.05 to 1 (0.25; two hands x1.5)
 //   seconds <s>     over how long, 0.3 to 5 (1.5)
-//   cost <Ki>       0 to 10 (1; two hands x1.25)
 //   rank <n>        its upgrades, 1 to 3 (1; 2 Shiryō, 3 Nagori) until the skill tree
-//   look none       no soul flames drawn
-//   sounds none     none of its own sounds (the signs' chimes stay)
+//   look souls|none
+//   from <n> <f>    the souls come from this near to this far, cm, 50 to 1000 (200 400)
+//   size <x>        theirs, 0.3 to 3 (1)
+//   bright <x>      0.2 to 2 (0.95)
+//   sounds <x>      its own sounds' loudness, 0 to 1 (1); `none` is 0 (the signs' sounds stay)
+// Its cost is ki.txt's `cost hitodama` (1; two hands x1.25). Read again once a second.
 //
 // Pure: no game or Windows code (tests/hitodama_selftest.cpp).
 
@@ -45,9 +48,8 @@ namespace tsv::hitodama {
 inline constexpr const char* kName = "hitodama";
 
 inline constexpr float kShare = 0.25f;
-inline constexpr float kTwoHandPower = 1.5f;
+inline constexpr float kTwoHandPower = 1.5f;  // Jutsu.h kSpellTable's `power`
 inline constexpr uint64_t kHealMs = 1500;
-inline constexpr float kCost = 1.0f;
 inline constexpr float kFullSlack = 0.5f;  // health points: at most less than this is full
 // II Shiryō.
 inline constexpr float kSlainShare = 0.08f;
@@ -77,14 +79,21 @@ inline constexpr uint64_t kDelayMs = 60;      // each soul a little after the on
 inline constexpr uint64_t kFadeInMs = 200;
 inline constexpr float kBodyLiftCm = 100.0f;  // a fallen body's soul rises from its chest
 
+// The look's numbers (live, from hitodama.txt).
+struct Look {
+    float nearCm = kNearCm, farCm = kFarCm;
+    float size = 1.0f;
+    float bright = kSoulBright;
+};
+
 struct Settings {
     bool on = true;
     float share = kShare;
     uint64_t healMs = kHealMs;
-    float cost = kCost;
     int rank = 1;
     bool look = true;
-    bool sounds = true;
+    Look souls;
+    float sounds = 1.0f;  // their loudness, 0 none
     int badLines = 0;
     std::string firstBad;
 };
@@ -130,9 +139,6 @@ inline Settings Parse(bool exists, const std::string& text) {
         } else if (w.size() == 2 && w[0] == "seconds" && Number(w[1], 0.3, 5.0, &v)) {
             s.healMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
             ok = true;
-        } else if (w.size() == 2 && w[0] == "cost" && Number(w[1], 0, 10, &v)) {
-            s.cost = static_cast<float>(v);
-            ok = true;
         } else if (w.size() == 2 && w[0] == "rank" && Number(w[1], 1, kMostRank, &v) && v == std::floor(v)) {
             s.rank = static_cast<int>(v);
             ok = true;
@@ -140,8 +146,24 @@ inline Settings Parse(bool exists, const std::string& text) {
             s.look = w[1] != "none";
             ok = true;
         } else if (w.size() == 2 && w[0] == "sounds" && (w[1] == "none" || w[1] == "all")) {
-            s.sounds = w[1] != "none";
+            s.sounds = w[1] == "none" ? 0.0f : 1.0f;
             ok = true;
+        } else if (w.size() == 2 && w[0] == "sounds" && Number(w[1], 0, 1, &v)) {
+            s.sounds = static_cast<float>(v);
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "size" && Number(w[1], 0.3, 3, &v)) {
+            s.souls.size = static_cast<float>(v);
+            ok = true;
+        } else if (w.size() == 2 && w[0] == "bright" && Number(w[1], 0.2, 2, &v)) {
+            s.souls.bright = static_cast<float>(v);
+            ok = true;
+        } else if (w.size() == 3 && w[0] == "from") {
+            double f = 0.0;
+            ok = Number(w[1], 50, 1000, &v) && Number(w[2], 50, 1000, &f) && v <= f;
+            if (ok) {
+                s.souls.nearCm = static_cast<float>(v);
+                s.souls.farCm = static_cast<float>(f);
+            }
         }
         if (!ok && s.badLines++ == 0) s.firstBad = line;
     }
@@ -305,7 +327,8 @@ struct Soul {
 
 // `n` souls round the chest (2 to 4 m out, golden-angle steps turned by `seed`, low to high), then
 // one from each of `bodies` (II). Returns how many (at most kMostTongues).
-inline int MakeSouls(int n, float seed, const float (*bodies)[3], int bodyCount, Soul* out) {
+inline int MakeSouls(int n, float seed, const float (*bodies)[3], int bodyCount, Soul* out,
+                     const Look& look = Look()) {
     n = n < 1 ? 1 : n > kMostSouls ? kMostSouls : n;
     bodyCount = bodyCount < 0 ? 0 : bodyCount > kMostBodies ? kMostBodies : bodyCount;
     int made = 0;
@@ -313,7 +336,7 @@ inline int MakeSouls(int n, float seed, const float (*bodies)[3], int bodyCount,
         Soul& s = out[made++];
         s = Soul();
         const float a = seed + 2.39996323f * static_cast<float>(i);  // the golden angle
-        const float r = kNearCm + (kFarCm - kNearCm) * (0.5f + 0.5f * std::sin(1.7f * static_cast<float>(i) + seed));
+        const float r = look.nearCm + (look.farCm - look.nearCm) * (0.5f + 0.5f * std::sin(1.7f * static_cast<float>(i) + seed));
         const float h = kLowCm + (kHighCm - kLowCm) * (0.5f + 0.5f * std::sin(2.3f * static_cast<float>(i) + 0.5f));
         s.off[0] = r * std::cos(a);
         s.off[1] = r * std::sin(a);
@@ -334,7 +357,7 @@ inline int MakeSouls(int n, float seed, const float (*bodies)[3], int bodyCount,
 // The souls as tongues of the flame painter, `start` the cast, flying into `chest` (world cm) over
 // `healMs`. Returns how many are showing.
 inline int SoulTongues(const Soul* souls, int count, uint64_t start, uint64_t healMs, uint64_t now,
-                       const float chest[3], flame::Tongue* out) {
+                       const float chest[3], flame::Tongue* out, const Look& look = Look()) {
     if (!start || now < start || !souls) return 0;
     for (int k = 0; k < 3; ++k) {
         if (!std::isfinite(chest[k])) return 0;
@@ -363,10 +386,10 @@ inline int SoulTongues(const Soul* souls, int count, uint64_t start, uint64_t he
         }
         const float in = flame::Clamp(static_cast<float>(now - begin) / static_cast<float>(kFadeInMs), 0.0f, 1.0f);
         const float out01 = u < 0.85f ? 1.0f : flame::Clamp((1.0f - u) / 0.15f, 0.0f, 1.0f);
-        g.radius = kSoulRadiusCm * (1.0f - 0.45f * u);
-        g.height = kSoulHeightCm * (1.0f - 0.35f * u);
+        g.radius = kSoulRadiusCm * look.size * (1.0f - 0.45f * u);
+        g.height = kSoulHeightCm * look.size * (1.0f - 0.35f * u);
         g.at[2] -= g.height * 0.5f;  // a ball round its place, not a tongue on it
-        g.bright = kSoulBright * in * out01;
+        g.bright = look.bright * in * out01;
         g.ember = 0.0f;
         g.seed = 0.17f + 0.618034f * static_cast<float>(i);
         g.seed -= std::floor(g.seed);
@@ -379,10 +402,10 @@ inline int SoulTongues(const Soul* souls, int count, uint64_t start, uint64_t he
 // The scene for the painter: the souls into the chest under the camera's eye (`camera`: rows
 // forward, left, up, position). False: nothing to draw.
 inline bool Scene(const Soul* souls, int count, uint64_t start, uint64_t healMs, uint64_t now,
-                  const float camera[16], flame::Scene* out) {
+                  const float camera[16], flame::Scene* out, const Look& look = Look()) {
     *out = flame::Scene();
     const float chest[3] = {camera[12], camera[13], camera[14] - kChestBelowEyeCm};
-    out->count = SoulTongues(souls, count, start, healMs, now, chest, out->tongue);
+    out->count = SoulTongues(souls, count, start, healMs, now, chest, out->tongue, look);
     if (out->count <= 0) return false;
     out->strength = 1.0f;
     out->intensity = 1.0f;

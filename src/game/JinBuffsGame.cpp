@@ -82,6 +82,29 @@ std::atomic<int> g_guardOrder[kMostGuards] = {};  // SetLethalGuard's `order` (J
 std::atomic<bool> g_anyGuard{false};
 std::atomic<LethalGuard> g_harm{nullptr};   // Kanashibari's (SetHarmGuard)
 
+DamageStep g_step;  // the step the guards are asked about (the game's thread: StepNow)
+
+// The step's request and caller (JinBuffs.h "What one damage step is").
+DamageStep ReadStep(const safetyhook::Context& ctx, uintptr_t jin) {
+    DamageStep s;
+    __try {
+        const uintptr_t after = *reinterpret_cast<const uintptr_t*>(ctx.rsp + kStepReturn);
+        uint8_t code[7] = {};
+        if (after > g_base + 0x1000 && after < g_base + 0x4000000) {
+            std::memcpy(code, reinterpret_cast<const void*>(after), sizeof(code));
+            s.kind = StepKindOf(code);
+        }
+        const uintptr_t request = *reinterpret_cast<const uintptr_t*>(ctx.rbp - kStepRequest);
+        if (request >= 0x10000 && *reinterpret_cast<const uintptr_t*>(request + kStepStruck) == jin) {
+            s.striker = *reinterpret_cast<const uintptr_t*>(request + kStepStriker);
+            s.weapon = *reinterpret_cast<const uintptr_t*>(request + kStepWeapon);
+            s.move = *reinterpret_cast<const uint64_t*>(request + kStepMove);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return s;
+}
+
 // The damage step's join (+0x854533): r12 the target, r13 it again when it is a hero, xmm7 the
 // health damage, xmm9 the block damage. jin_buffs.txt's scaling first, then the lethal guard.
 void OnDamage(safetyhook::Context& ctx) {
@@ -115,6 +138,7 @@ void OnDamage(safetyhook::Context& ctx) {
     }
     if (guarded) {
         // Lower order first (Gofu's ward before Genjutsu's swap); each gets what the one before left.
+        g_step = ReadStep(ctx, jin);
         LethalGuard guards[kMostGuards] = {};
         bool used[kMostGuards] = {};
         int order[kMostGuards] = {};
@@ -363,6 +387,8 @@ bool SetHarmGuard(LethalGuard guard) {
     g_harm.store(guard, std::memory_order_release);
     return true;
 }
+
+const DamageStep& StepNow() { return g_step; }
 
 bool SetLethalGuard(LethalGuard guard, int order) {
     if (!guard) {

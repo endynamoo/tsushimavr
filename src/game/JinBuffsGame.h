@@ -40,6 +40,9 @@ void SetExtra(const Settings& extra, const std::string& who);
 // jutsu's shield: a blow it takes does nothing) before Genjutsu's death swap and the yard's (0).
 using LethalGuard = float (*)(uintptr_t jin, float damage);
 bool SetLethalGuard(LethalGuard guard, int order = 0);
+// Only inside a guard's call (the game's thread): the step it is asked about: a blow that lands, or
+// the game's own estimate of one still coming (JinBuffs.h StepKind), and who strikes with what.
+const DamageStep& StepNow();
 // Shuradō: Kanashibari (Kanashibari.h): any hit on Jin may be changed (a bound enemy's does
 // nothing). Called in the same join before the lethal guard, with the same rules; its own slot,
 // so Genjutsu's is kept. nullptr: none. Any thread.

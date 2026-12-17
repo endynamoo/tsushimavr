@@ -9,6 +9,7 @@
 #include "render/GlowMath.h"
 #include "render/PairPick.h"
 #include "render/FlameMath.h"
+#include "render/PaperMath.h"
 #include "render/RealmMath.h"
 #include "render/SparkMath.h"
 #include "xr/FloatingUi.h"
@@ -47,6 +48,7 @@ struct RenderedView {
     // The Spirit school's lights with the flame's painter (game/jutsu): 0 Gofu's talismans
     // (GofuGame.h WardScene), 1 Hitodama's soul flames (HitodamaGame.h SoulScene).
     flame::Shown spirit[2];
+    paper::Shown paper;    // Gofu's talismans as paper (render/PaperMath.h; GofuGame.h WardPapers)
     realm::Shown realm;    // Kanashibari's Shura realm (render/RealmMath.h): the ink, the red, the crows
     // fsr_framegen.txt (render/FsrFrameGen.h): the game camera this image was drawn with (the
     // pose's rows: forward, left, up, position in cm) and when it was posed (QueryPerformanceCounter).

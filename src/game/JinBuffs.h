@@ -297,6 +297,46 @@ static_assert(0x8EB220 + kStatHookFrom == 0x8EB23E);
 static_assert(0x8E28E0 + kResolveJoinFrom == 0x8E2A41);
 static_assert(0x850D20 + kDamageTargetFrom == 0x854533);
 
+// --- What one damage step is ----------------------------------------------------------------------
+//
+// [static, 2026-12-17, the pinned exe] +0x850CF0(global, request, record) has two callers only:
+//   - +0x850A60 (in +0x850940, the hits' queue): a BLOW that lands. Its record goes on to the damage
+//     function. The code after the call: mov dword [rbx+0x28], 1 (C7 43 28 01 00 00 00).
+//   - +0x8582AD (in +0x8581C0): an ESTIMATE of what a hit would do; the game's parry grade
+//     (+0x870B14) asks one every frame from an attack's start, up to a second before it lands. Its
+//     record is read and thrown away. After that call: mov rcx, [rdi+0x60].
+// [rec] Bout 370, 09:54:25.173 to .769: 20 logged steps of the same 37.5 (the log's own limit) while
+// the attack wound up; its one blow landed at 26.095. So what counts hits must ask which it is.
+// The request at the join: [rbp - 0x80], where the function keeps it (+0x850D27; it reads it back
+// there itself, +0x856F6E); +0x48 the one struck, +0x58 the striker, +0x60 the weapon, +0x80 the
+// attack's move. The return address: [rsp + 0x8C8] (7 pushes, 0x890).
+inline constexpr uint32_t kStepReturn = 0x8C8;
+inline constexpr uint32_t kStepRequest = 0x80;  // under rbp
+inline constexpr uint32_t kStepStruck = 0x48, kStepStriker = 0x58, kStepWeapon = 0x60, kStepMove = 0x80;
+
+enum class StepKind : uint8_t { Blow, Estimate, Unknown };
+
+inline const char* StepKindName(StepKind k) {
+    return k == StepKind::Blow ? "a blow" : k == StepKind::Estimate ? "an estimate" : "not known";
+}
+
+// Which, from the code's 7 bytes at the return address.
+inline StepKind StepKindOf(const uint8_t after[7]) {
+    constexpr uint8_t kBlow[7] = {0xC7, 0x43, 0x28, 0x01, 0x00, 0x00, 0x00};
+    constexpr uint8_t kEstimate[4] = {0x48, 0x8B, 0x4F, 0x60};
+    bool blow = true, estimate = true;
+    for (int i = 0; i < 7; ++i) blow = blow && after[i] == kBlow[i];
+    for (int i = 0; i < 4; ++i) estimate = estimate && after[i] == kEstimate[i];
+    return blow ? StepKind::Blow : estimate ? StepKind::Estimate : StepKind::Unknown;
+}
+
+struct DamageStep {
+    StepKind kind = StepKind::Unknown;
+    uintptr_t striker = 0;  // a person, 0 none or not read (a fall, fire)
+    uintptr_t weapon = 0;
+    uint64_t move = 0;      // the attack's move key
+};
+
 // The lethal guards' order (JinBuffsGame.h SetLethalGuard): the slots in use (`used`), each with its
 // `order`, into `out` (the slot numbers to call, lower order first; a tie keeps the order they were
 // set, the lower slot first). Gofu's ward (-100) before Genjutsu's death swap and the training

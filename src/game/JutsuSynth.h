@@ -417,9 +417,16 @@ inline std::vector<float> CastElements() {
     return b;
 }
 
+// A temple bell's partials (inharmonic, each a detuned pair that beats), for CastSpirit's tail.
+// (The sign ticks' crystal chime had the same ones until the ticks became air slices, 2026-12-16.)
+inline constexpr double kTempleBellRatio[4] = {1.0, 2.76, 5.40, 8.93};
+inline constexpr double kTempleBellAmp[4] = {1.0, 0.45, 0.25, 0.12};
+inline constexpr double kTempleBellDecay[4] = {0.3, 0.14, 0.07, 0.035};  // s: e^-1 (CastSpirit: twice as long)
+inline constexpr double kTempleBellBeat[4] = {2.1, 3.3, 4.7, 6.1};       // Hz between each pair
+
 // Gofu's, Hitodama's, Tsukumo's: a breath in (noise band-passed from 400 Hz up to 2 kHz over
 // 0.3 s) under a glide from E4 up to E5 (330 -> 659 Hz), into a temple bell's tail at E5 (the
-// chime's partials, slower) from 0.28 s.
+// partials above, slower) from 0.28 s.
 inline std::vector<float> CastSpirit() {
     std::vector<float> b(static_cast<size_t>(Samples(kSchoolCastS)));
     Noise noise;
@@ -441,9 +448,9 @@ inline std::vector<float> CastSpirit() {
             const double u = t - 0.28;
             double sum = 0.0;
             for (int k = 0; k < 4; ++k) {
-                const double hz = kBellHz * kChimeRatio[k];
-                sum += kChimeAmp[k] * std::exp(-u / (2.0 * kChimeDecay[k])) *
-                       0.5 * (std::sin(kTwoPi * hz * u) + std::sin(kTwoPi * (hz + kChimeBeat[k]) * u));
+                const double hz = kBellHz * kTempleBellRatio[k];
+                sum += kTempleBellAmp[k] * std::exp(-u / (2.0 * kTempleBellDecay[k])) *
+                       0.5 * (std::sin(kTwoPi * hz * u) + std::sin(kTwoPi * (hz + kTempleBellBeat[k]) * u));
             }
             bell = static_cast<float>(std::fmin(1.0, u / 0.004) * sum);
         }
@@ -476,6 +483,10 @@ inline std::vector<float> CastStealth() {
 }
 
 // --- The arts' own (wave A2) ---------------------------------------------------------------------
+
+// The ward's bells are the temple bell's (its partials above), tuned under E6: the absorb an octave
+// down, the break two.
+inline constexpr float kWardBellHz = 1318.51f;
 
 // A paper's crackle: noise let through in short random runs (a tear, not a hiss).
 struct Crackle {
@@ -521,9 +532,9 @@ inline std::vector<float> GofuCast() {
         if (t >= 0.03) {
             const double u = t - 0.03;
             for (int k = 0; k < 3; ++k) {
-                const double hz = kWard * kChimeRatio[k];
+                const double hz = kWard * kTempleBellRatio[k];
                 if (hz * 2.0 >= kRate * 0.9) continue;
-                chime += kChimeAmp[k] * std::exp(-u / (kChimeDecay[k] * 1.2)) * std::sin(kTwoPi * hz * u);
+                chime += kTempleBellAmp[k] * std::exp(-u / (kTempleBellDecay[k] * 1.2)) * std::sin(kTwoPi * hz * u);
             }
             chime *= std::fmin(1.0, u / 0.002) * 0.22;
         }
@@ -542,14 +553,14 @@ inline std::vector<float> GofuAbsorb() {
     Crackle crackle;
     crackle.gate.s = 0x7EA7u;
     BandPass tear;
-    const double f = kChimeHz * 0.5;
+    const double f = kWardBellHz * 0.5;
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
         double bell = 0.0;
         for (int k = 0; k < 4; ++k) {
-            const double hz = f * kChimeRatio[k];
-            bell += kChimeAmp[k] * std::exp(-t / (kChimeDecay[k] * 0.8)) *
-                    (std::sin(kTwoPi * hz * t) + 0.3 * std::sin(kTwoPi * (hz + kChimeBeat[k]) * t + 0.4 * k)) / 1.3;
+            const double hz = f * kTempleBellRatio[k];
+            bell += kTempleBellAmp[k] * std::exp(-t / (kTempleBellDecay[k] * 0.8)) *
+                    (std::sin(kTwoPi * hz * t) + 0.3 * std::sin(kTwoPi * (hz + kTempleBellBeat[k]) * t + 0.4 * k)) / 1.3;
         }
         bell *= std::fmin(1.0, t / 0.001);
         float rip = 0.0f;
@@ -575,14 +586,14 @@ inline std::vector<float> GofuBreak() {
     crackle.gate.s = 0x3A11u;
     BandPass tear, rush;
     double phase[4] = {};
-    const double f = kChimeHz * 0.25;
+    const double f = kWardBellHz * 0.25;
     for (size_t i = 0; i < b.size(); ++i) {
         const double t = static_cast<double>(i) / kRate;
         const double bend = 1.0 - 0.03 * std::fmin(1.0, t / 1.0);
         double bell = 0.0;
         for (int k = 0; k < 4; ++k) {
-            phase[k] += kTwoPi * f * kChimeRatio[k] * bend / kRate;
-            bell += kChimeAmp[k] * std::exp(-t / (kChimeDecay[k] * 1.6)) * std::sin(phase[k]);
+            phase[k] += kTwoPi * f * kTempleBellRatio[k] * bend / kRate;
+            bell += kTempleBellAmp[k] * std::exp(-t / (kTempleBellDecay[k] * 1.6)) * std::sin(phase[k]);
         }
         bell *= std::fmin(1.0, t / 0.001);
         float rip = 0.0f;

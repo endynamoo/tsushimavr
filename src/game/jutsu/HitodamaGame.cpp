@@ -9,11 +9,12 @@
 
 #include "common/Log.h"
 #include "game/IntroHorde.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/JutsuSound.h"
-#include "game/Ki.h"
+#include "game/KiGame.h"
 #include "game/RealHit.h"
-#include "game/jutsu/ArtStub.h"
+#include "game/jutsu/ArtSwitch.h"
 #include "xr/DebugPanelLayer.h"
 #include "xr/HeadTracking.h"
 
@@ -29,7 +30,6 @@ constexpr uint64_t kSummaryMs = 10000;
 // hitodama.txt (the XR thread writes, any thread reads).
 std::mutex g_settingsLock;
 Settings g_settings = Parse(false, "");
-std::atomic<bool> g_look{true};
 
 // The heal (the XR thread starts it, the game's thread writes it, the render thread draws it).
 std::mutex g_lock;
@@ -96,12 +96,13 @@ bool Refuse(const char* banner, const char* why) {
     return false;
 }
 
-// --- The arts' stub's row ------------------------------------------------------------------------
+// --- The art (JutsuArts.h) -------------------------------------------------------------------------
 
-bool Start(float power) {
+bool Cast(const jutsu::CastIn& in) {
+    const float power = in.power;
     const Settings s = SettingsNow();
     if (!s.on) return Refuse("Hitodama is not on (hitodama.txt)", "no hitodama.txt, or it says off");
-    if (realhit::JinIsDead() || realhit::JinIsDowned()) return Refuse("Hitodama: the onryo is down", "the onryō is down");
+    if (realhit::JinIsDead() || realhit::JinIsDowned()) return Refuse("Hitodama: the onry\xC5\x8D is down", "the onryō is down");
     const uintptr_t jin = JinNow();
     float health = 0.0f, most = 0.0f;
     if (!jin || !ReadValue(jin + kHealth, &health) || !ReadValue(jin + kMost, &most) || !std::isfinite(health) ||
@@ -133,7 +134,7 @@ bool Start(float power) {
     {
         std::lock_guard lock(g_lock);
         g_flow.Start(now, plan.points, s.healMs, s.rank >= 3);
-        g_soulCount = MakeSouls(souls, static_cast<float>(now % 6283) / 1000.0f, bodies, shown, g_souls);
+        g_soulCount = MakeSouls(souls, static_cast<float>(now % 6283) / 1000.0f, bodies, shown, g_souls, s.souls);
         g_soulStart = now;
         g_soulMs = s.healMs;
         g_startHealth = health;
@@ -142,22 +143,24 @@ bool Start(float power) {
     }
     g_casts10.fetch_add(1, std::memory_order_relaxed);
     xr::CuePulse(0.35f, 300);
-    if (s.sounds) jutsusound::Art(jutsusynth::Sound::HitodamaSwell);
+    if (s.sounds > 0.0f) jutsusound::Art(jutsusynth::Sound::HitodamaSwell, 0.0f, s.sounds);
     char banner[64];
     std::snprintf(banner, sizeof(banner), "Hitodama: +%.0f%%", 100.0f * (plan.share + plan.bonus));
     xr::debugpanellayer::ShowBanner(banner, kBannerMs, ki::kYawDeg, ki::kPitchDeg);
+    char paid[48] = "";
+    if (in.pay == jutsu::Pay::Resolve) {
+        const bool spent = ki::Pay(jutsu::Base(), ki::Ability::Hitodama, in.ki);
+        std::snprintf(paid, sizeof(paid), "; %.2f %s%s", in.ki, ki::Unit(), spent ? " spent" : " NOT spent");
+    }
     char two[48] = "";
     if (s.rank >= 2) std::snprintf(two, sizeof(two), "; II Shiry\xC5\x8D: %d slain near, +%.0f%%", slain, 100.0f * plan.bonus);
-    Log("%s: CAST: %.0f%% of the most health over %.1f s (%.1f of %.1f, from %.1f)%s%s%s; %d soul flames%s", kName,
+    Log("%s: CAST: %.0f%% of the most health over %.1f s (%.1f of %.1f, from %.1f)%s%s%s; %d soul flames%s%s", kName,
         100.0f * (plan.share + plan.bonus), static_cast<double>(s.healMs) / 1000.0, plan.points, most, health,
         power > 1.0f ? "; EMPOWERED (two hands) x1.5" : "", two,
         s.rank >= 3 ? "; III Nagori: then 1% a second for 15 s" : "", souls + shown,
-        shown > 0 ? " (some from the fallen)" : "");
+        shown > 0 ? " (some from the fallen)" : "", paid);
     return true;
 }
-
-float CostNow() { return SettingsNow().cost; }
-float PowerNow() { return kTwoHandPower; }
 
 void SetSettings(bool exists, const std::string& text) {
     const Settings s = Parse(exists, text);
@@ -165,14 +168,13 @@ void SetSettings(bool exists, const std::string& text) {
         std::lock_guard lock(g_settingsLock);
         g_settings = s;
     }
-    g_look.store(s.look, std::memory_order_relaxed);
     if (!s.on) {
         Log("%s: %s: the heal is not cast", kName, exists ? "hitodama.txt says off" : "no hitodama.txt");
     } else {
-        Log("%s: hitodama.txt: %.0f%% of the most health (two hands %.1f%%) over %.1f s, cost %.2f Ki, rank %d, the look "
-            "%s, the sounds %s",
-            kName, 100.0f * s.share, 100.0f * s.share * kTwoHandPower, static_cast<double>(s.healMs) / 1000.0, s.cost,
-            s.rank, s.look ? "drawn" : "none", s.sounds ? "played" : "none");
+        Log("%s: hitodama.txt: %.0f%% of the most health (two hands %.1f%%) over %.1f s, rank %d; the souls %s, from "
+            "%.0f to %.0f cm, size x%.2f, bright %.2f; its sounds %.2f",
+            kName, 100.0f * s.share, 100.0f * s.share * kTwoHandPower, static_cast<double>(s.healMs) / 1000.0, s.rank,
+            s.look ? "drawn" : "not drawn", s.souls.nearCm, s.souls.farCm, s.souls.size, s.souls.bright, s.sounds);
     }
     if (s.badLines > 0) {
         Log("%s: %d line(s) of hitodama.txt not understood, the first: \"%s\"", kName, s.badLines, s.firstBad.c_str());
@@ -256,24 +258,15 @@ void GameStep(uintptr_t jin, bool dead, uint64_t now) {
     }
 }
 
-// The art's one registration (ArtStub.h; A1's API replaces it at the merge).
-const bool g_registered = jutsu::artstub::Table().Register({
-    .id = "hitodama",
-    .name = "Hitodama",
-    .kanji = "\xE4\xBA\xBA\xE9\xAD\x82",  // 人魂
-    .school = "spirit",
-    .twoHands = "R-90 L-90",
-    .oneHand = "back, out",
-    .says = "The souls around you come to the onry\xC5\x8D, and its wounds close",
-    .file = L"hitodama.txt",
-    .start = &Start,
-    .cost = &CostNow,
-    .power = &PowerNow,
-    .settings = &SetSettings,
-    .gameStep = &GameStep,
-});
+// Its name, signs, cost, power and school's cast sound are its row of Jutsu.h's kSpellTable.
+const bool g_registered = jutsu::Register({.id = "hitodama", .cast = &Cast, .gameStep = &GameStep});
 
 }  // namespace
+
+void ReadSettings(const std::wstring& dir) {
+    static jutsu::ArtSwitch file;
+    if (file.Changed(dir, L"hitodama.txt", GetTickCount64())) SetSettings(file.exists(), file.text());
+}
 
 void NoteSlain(uintptr_t person) {
     float at[3] = {};
@@ -284,7 +277,8 @@ void NoteSlain(uintptr_t person) {
 
 bool SoulScene(uint64_t now, const float camera[16], flame::Scene* out) {
     *out = flame::Scene();
-    if (!g_look.load(std::memory_order_relaxed) || !camera) return false;
+    const Settings s = SettingsNow();
+    if (!s.look || !camera) return false;
     Soul souls[kMostTongues];
     int count = 0;
     uint64_t start = 0, ms = kHealMs;
@@ -296,7 +290,7 @@ bool SoulScene(uint64_t now, const float camera[16], flame::Scene* out) {
         start = g_soulStart;
         ms = g_soulMs;
     }
-    return Scene(souls, count, start, ms, now, camera, out);
+    return Scene(souls, count, start, ms, now, camera, out, s.souls);
 }
 
 }  // namespace tsv::hitodama

@@ -29,6 +29,7 @@
 #include "render/MainDepth.h"
 #include "render/PoseTrace.h"
 #include "render/Flame.h"
+#include "render/Paper.h"
 #include "render/Realm.h"
 #include "render/Sparks.h"
 
@@ -87,6 +88,10 @@ struct State {
     flame::Painter flames;
     DXGI_FORMAT flamesFormat = DXGI_FORMAT_UNKNOWN;
     bool flamesReady = false;
+    // Gofu's paper talismans in the window too (with the sparks' switch: recordings).
+    paper::Painter papers;
+    DXGI_FORMAT papersFormat = DXGI_FORMAT_UNKNOWN;
+    bool papersReady = false;
     // Kanashibari's Shura realm in the window too (with the sparks' switch: recordings).
     realm::Painter realms;
     DXGI_FORMAT realmsFormat = DXGI_FORMAT_UNKNOWN;
@@ -599,6 +604,31 @@ bool PrepareFlames(State& s, ID3D12Device* device, DXGI_FORMAT format) {
     return s.flamesReady && s.flamesFormat == format;
 }
 
+// Gofu's paper talismans, for this format (once, as the sparks' painter).
+bool PreparePapers(State& s, ID3D12Device* device, DXGI_FORMAT format) {
+    if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
+        return false;  // after the headset's pipelines, as the sparks' painter
+    }
+    if (s.papersFormat == DXGI_FORMAT_UNKNOWN && s.targets) {
+        s.papersFormat = format;
+        // The same shaders as the headset's talismans, so the same switches (CrashGuard.h).
+        if (!crash::PipelineAllowed("paper")) {
+            return false;
+        }
+        paper::Error error;
+        Log("pipeline: making window_paper");
+        crash::BeginPipeline("window_paper");
+        s.papersReady = s.papers.Initialize(device, format, paper::Mark(), &error);
+        crash::EndPipeline("window_paper");
+        if (s.papersReady) {
+            Log("paper: also in the window (format %d)", static_cast<int>(format));
+        } else {
+            Log("paper: NOT in the window, %s failed (0x%08X)", error.step, static_cast<unsigned>(error.result));
+        }
+    }
+    return s.papersReady && s.papersFormat == format;
+}
+
 // Kanashibari's Shura realm, for this format (once, as the sparks' painter).
 bool PrepareRealms(State& s, ID3D12Device* device, DXGI_FORMAT format) {
     if (!g_windowPaintersAllowed.load(std::memory_order_acquire)) {
@@ -1021,9 +1051,10 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
         }
     }
     // Chi-Homura's own fire, where the 3D view is (recordings: window_sparks.txt), and the Spirit
-    // school's lights (the jutsu's talismans and soul flames) with the same painter.
+    // school's looks (the jutsu's soul flames with the same painter, Gofu's talismans on paper).
     if (g_windowSparks.load(std::memory_order_relaxed) && view.vr &&
-        (view.flame.strength > 0.0f || view.spirit[0].strength > 0.0f || view.spirit[1].strength > 0.0f) &&
+        (view.flame.strength > 0.0f || view.spirit[0].strength > 0.0f || view.spirit[1].strength > 0.0f ||
+         view.paper.strength > 0.0f) &&
         source.SampleDesc.Count == 1 && (source.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) {
         const float width = static_cast<float>(shown.Width);
         const float height = static_cast<float>(shown.Height);
@@ -1049,6 +1080,11 @@ void Submit(ID3D12Resource* backbuffer, ID3D12CommandQueue* presentQueue,
             slot.list->RSSetViewports(1, &viewport);
             slot.list->RSSetScissorRects(1, &scissor);
             slot.list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+            if (view.paper.strength > 0.0f && PreparePapers(s, device.Get(), source.Format)) {
+                // No depth cut here: the window's place of the 3D view is cropped, the depth's is not.
+                s.papers.Draw(slot.list.Get(), view.paper, static_cast<uint32_t>(shown.Width),
+                              static_cast<uint32_t>(shown.Height), nullptr);
+            }
             s.flames.Draw(slot.list.Get(), view.flame);
             for (const flame::Shown& lights : view.spirit) s.flames.Draw(slot.list.Get(), lights);
         }

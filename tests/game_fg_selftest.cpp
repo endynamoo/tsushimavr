@@ -690,6 +690,7 @@ struct FakeView {
     sparks::Shown sparks;
     flame::Shown flame;
     flame::Shown spirit[2];
+    paper::Shown paper;
     realm::Shown realm;
 };
 
@@ -795,6 +796,37 @@ void TestOverlayHold() {
     Check("view: a dropped weapon's highlight held", vs.ok && vc.glows.held == 1 && std::fabs(vo.dropped[1].point[0][0] - 0.15f) < 1e-6f);
     Check("view: the jutsu's lights held halfway", vc.flame.held == 1 && std::fabs(vo.spirit[1].tongue[0][0] - 0.1f) < 1e-6f &&
                                                        vo.spirit[0].strength == 0.0f);
+    // Gofu's papers: four clip vectors a sheet, found by its seed whatever its place in the order.
+    {
+        using tsv::paper::Scene;
+        Scene p0, p1;
+        p0.count = p1.count = 2;
+        for (int i = 0; i < 2; ++i) {
+            Scene* p = i == 0 ? &p0 : &p1;
+            p->sheet[0].center[0] = i == 0 ? 60.0f : 70.0f;  // the order turns: nearer, then farther
+            p->sheet[0].center[1] = i == 0 ? 10.0f : 12.0f;
+            p->sheet[0].seed = 0.3f;
+            p->sheet[1].center[0] = 65.0f;
+            p->sheet[1].center[1] = -10.0f;
+            p->sheet[1].seed = 0.9f;
+        }
+        const float eye[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        tsv::paper::Shown s0, s1, held;
+        tsv::paper::Project(p0, 1.0f, eye, 1.0f, 1.0f, &s0);
+        tsv::paper::Project(p1, 1.0f, eye, 1.0f, 1.0f, &s1);
+        Counts n;
+        HoldPaper(s0, s1, 0.5f, Shift(), 1.0f, 1.0f, &held, &n);
+        Check("papers: held halfway, the same sheet by its seed",
+              n.held == 1 && held.item[0].look[2] == 0.3f && std::fabs(held.item[0].at[0][2] - 65.0f) < 1e-4f &&
+                  std::fabs(held.item[0].at[0][0] + 11.0f) < 1e-4f && std::fabs(held.item[1].at[0][2] - 65.0f) < 1e-4f);
+        Shift turn;
+        turn.ok = true;
+        turn.x = 0.1f;
+        Counts m;
+        HoldPaper(tsv::paper::Shown(), s1, 0.5f, turn, 1.0f, 1.0f, &held, &m);
+        Check("papers: a new one moved by the camera's turn",
+              m.shifted == 1 && std::fabs(held.item[0].at[0][0] - (s1.item[0].at[0][0] + 7.0f)) < 1e-4f);
+    }
     v0.tanH = 1.0f;
     ViewCounts vc2;
     HoldView(v0, v1, 0.5f, &vo, &vc2);

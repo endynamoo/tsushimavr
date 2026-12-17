@@ -981,6 +981,10 @@ inline const std::vector<Setting>& Settings() {
         // Shuradō: Kanashibari (2026-12-14, the owner's design; Kanashibari.h): the secret jutsu, a
         // beta preview. Its sign is never shown. On by default; not headset-tested yet.
         {Tab::Combat, L"kanashibari.txt", Kind::On, L"\x26E9 Shurad\x014D: Kanashibari: a secret jutsu (preview). The onry\x014D can take its enemies to the realm they sent it to. Find the sign", 0, {}, {}, {}, Rule::None, false, true},
+        // The Spirit school's shield and heal (2026-12-17; Gofu.h, Hitodama.h). On by default (every
+        // gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"gofu.txt", Kind::On, L"Gofu, a jutsu: paper talismans circle you, and each one takes a blow meant for you", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"hitodama.txt", Kind::On, L"Hitodama, a jutsu: soul flames flow into you and heal a quarter of your health", 0, {}, {}, {}, Rule::None, false, true},
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
         {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},

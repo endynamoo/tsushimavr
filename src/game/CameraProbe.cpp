@@ -25827,19 +25827,24 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
                        tangents[1], &rendered.flame);
     }
-    // The Spirit school's lights (game/jutsu): Gofu's talismans round the chest and Hitodama's soul
-    // flames flying in, each one scene and one time for both images of a pair, drawn with the flame's
-    // painter in their own colours.
+    // The Spirit school's looks (game/jutsu): Gofu's talismans round the chest, as paper (render/Paper.h)
+    // or as lights, and Hitodama's soul flames flying in: each one scene and one time for both images of a
+    // pair, the lights with the flame's painter in their own colours.
     {
         const uint64_t spiritNow = GetTickCount64();
         flame::Scene wardScene, soulScene;
+        paper::Scene papers;
+        gofu::WardPapers(spiritNow, t_pose, &papers);
         gofu::WardScene(spiritNow, t_pose, &wardScene);
         hitodama::SoulScene(spiritNow, t_pose, &soulScene);
         static std::mutex spiritMutex;
         static flame::ForPair wardPair, soulPair;
+        static paper::ForPair paperPair;
         std::lock_guard spiritLock(spiritMutex);
         wardPair.Update(rendered.pair, wardScene, flame::ShaderTime(spiritNow));
         soulPair.Update(rendered.pair, soulScene, flame::ShaderTime(spiritNow));
+        paperPair.Update(rendered.pair, papers, flame::ShaderTime(spiritNow));
+        paper::Project(paperPair.scene(), paperPair.time(), t_pose, tangents[0], tangents[1], &rendered.paper);
         flame::Project(wardPair.scene(), wardPair.time(), t_pose, tangents[0], tangents[1], &rendered.spirit[0]);
         flame::Project(soulPair.scene(), soulPair.time(), t_pose, tangents[0], tangents[1], &rendered.spirit[1]);
     }
