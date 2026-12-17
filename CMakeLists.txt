@@ -84,6 +84,7 @@ add_library(tsushimavr SHARED
     src/game/DeathProbeGame.cpp
     src/game/HandInteractGame.cpp
     src/game/WalkupGame.cpp
+    src/game/BambooCutGame.cpp
     src/game/EnemyWeaponProbeGame.cpp
     src/game/ForeignWeaponGame.cpp
     src/game/RagdollGame.cpp

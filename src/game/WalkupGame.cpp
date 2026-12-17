@@ -20,8 +20,8 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
+#include "game/BambooCutGame.h"
 #include "game/BlockHit.h"
-#include "game/GroundRay.h"
 #include "game/InfiniteResolve.h"
 #include "game/ModSaveGame.h"
 #include "game/Occupation.h"
@@ -352,6 +352,7 @@ void Repeat(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
         g_guard.before = before;
         for (int k = 0; k < 3; ++k) g_guard.pos[k] = stands[p.index].pos[k];
         g_guardJin = jin;
+        bamboocut::Restore("the stand is offered again (bamboo repeat)", now, 0, g_guard.pos);
     }
     Log("%s: bamboo repeat: RESTART: the stand %.0f m away (%.0f, %.0f), its mission %016llX (slot "
         "%d) Complete -> asked Available%s; the Resolve stat %.2f is held until the stand is Complete "
@@ -379,6 +380,8 @@ StandRun g_standRun;          // the game's thread
 
 constexpr float kStripYaw = 20.0f, kStripPitch = -26.0f;  // the item banner's strip (Ki.h)
 
+constexpr uint64_t kWholeAgainMs = 3000;  // the stalks whole again after a stand not counted
+
 void Cue(StandCue cue) {
     std::lock_guard lock(g_standLock);
     if (g_standCueCount < 8) g_standCues[g_standCueCount++] = cue;
@@ -392,6 +395,7 @@ void Answer(bool done) {
                                         bannerart::Kind::Ability);
     } else {
         g_standRun.Failed();
+        bamboocut::Restore("the stand was not counted", GetTickCount64(), kWholeAgainMs);
         xr::debugpanellayer::ShowBanner("Not counted: cut the bamboo again", 3000, kStripYaw, kStripPitch,
                                         bannerart::Kind::Ability);
     }
@@ -557,33 +561,13 @@ void CutSparks(const BladeMeet& m) {
     blockhit::Contact(&burst, 5, false);  // Bamboo
 }
 
-// The stalks of the stand at `pos`, counted with rays across it from four sides at the height of the
-// samurai's chest (`feet` + 100 and 130 cm); 0 when they cannot be seen. About 250 short rays, once a
-// stand (the game's thread).
-int CountStalks(const float pos[3], float feet) {
-    if (!groundray::CanCast()) return 0;
-    StalkCounter stalks;
-    constexpr float kHalf = 150.0f, kSide = 90.0f, kEach = 6.0f;
-    const float ways[4][2] = {{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}};
-    for (const float up : {100.0f, 130.0f}) {
-        for (const auto& w : ways) {
-            for (float o = -kSide; o <= kSide; o += kEach) {
-                const float x = pos[0] - w[1] * o, y = pos[1] + w[0] * o;
-                const float from[3] = {x - w[0] * kHalf, y - w[1] * kHalf, feet + up};
-                const float to[3] = {x + w[0] * kHalf, y + w[1] * kHalf, feet + up};
-                groundray::BladeHit hit;
-                if (groundray::CastBlade(from, to, 0, &hit) && hit.surface == 5) stalks.Add(hit.at, w);  // Bamboo
-            }
-        }
-    }
-    return stalks.Count();
-}
-
 // The game's thread, each image: the one cut at a stand judged, in normal play.
 void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
     static StandNow stand;
     static uint64_t lookedAt = 0, otherSaid = 0, missSaid = 0, countedAt = 0;
     static int stalks = 0;               // of the stand at `countedFor`, 0 not counted
+    static uintptr_t found[bamboocut::kStalksFound] = {};
+    static uintptr_t cutJin = 0;
     static float countedFor[2] = {};
     const int asked = stalks > 0 ? (stalks < kStalksMost ? stalks : kStalksMost) : kStalksUsual;
     const float need = SpeedFor(asked, c.one, c.step);
@@ -601,6 +585,12 @@ void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
     const uintptr_t jin = jinHint ? jinHint : occupation::JinNow();
     float at[3];
     if (!gameplay || !jin || !occupation::PlaceOf(jin, at)) return;
+    if (jin != cutJin) {  // a load
+        cutJin = jin;
+        stalks = 0;
+        bamboocut::Forget();
+    }
+    bamboocut::Step(now);
     const bool running = g_standRun.Now() != StandRun::State::Idle;
     if (has) {  // a stalk of a stand, or some other bamboo
         const StandNow met = LookForStand(cut.meet.at, kStandReach);
@@ -631,9 +621,11 @@ void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
         countedAt = now;
         countedFor[0] = stand.pos[0];
         countedFor[1] = stand.pos[1];
-        stalks = CountStalks(stand.pos, at[2]);
+        const int seen = bamboocut::FindStalks(stand.pos, at[2], jin, found);
+        stalks = seen > 0 ? seen : 0;
         Log("%s: bamboo: the stand at (%.0f, %.0f): %d stalk(s) counted%s: one clean cut at %.1f m/s of the blade",
-            kName, stand.pos[0], stand.pos[1], stalks, stalks > 0 ? "" : " (none seen: taken as three)",
+            kName, stand.pos[0], stand.pos[1], stalks,
+            stalks > 0 ? "" : seen < 0 ? " (no ray may be cast here: taken as three)" : " (no whole one seen: taken as three)",
             SpeedFor(stalks > 0 ? stalks : kStalksUsual, c.one, c.step));
     }
     StandIn in;
@@ -684,6 +676,14 @@ void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
     if (out.done) {
         Log("%s: bamboo: THE CUT: %.1f m/s through %d stalk(s): %s", kName, cut.meet.speed / 100.0f, asked,
             c.complete ? "the stand's task is asked Complete" : "its task NOT asked (bamboo nocomplete)");
+        bamboocut::Blade blade;
+        for (int k = 0; k < 3; ++k) {
+            blade.at[k] = cut.meet.at[k];
+            blade.move[k] = cut.meet.move[k];
+            blade.edge[k] = cut.meet.blade[k];
+        }
+        blade.speed = cut.meet.speed;
+        bamboocut::Fell(stand.pos, found, stalks, blade, c.fall, now);
         if (c.complete) AskComplete();
     }
     if (out.ended != StandEnd::None) {
@@ -691,6 +691,8 @@ void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
             StandEndText(out.ended));
     }
     if (out.again) {
+        bamboocut::Restore("the stand may be cut again", now);
+        stalks = 0;
         Log("%s: bamboo: the stand is still offered %.0f s after its last cut: it may be cut again", kName,
             kStandDoneMs / 1000.0);
     }
@@ -702,9 +704,13 @@ public:
     std::wstring_view Switch() const override { return L"walkup.txt"; }
     bool Install(const feature::InstallCtx& c) override {
         walkup::Install(c.base);
+        bamboocut::Install(c.base);
         return true;
     }
-    void Remove() override { walkup::Remove(); }
+    void Remove() override {
+        walkup::Remove();
+        bamboocut::Remove();
+    }
     void ReadSwitch(const feature::SwitchView& v) override {
         bool exists = false;
         const std::string text = v.Text(&exists);
@@ -716,6 +722,9 @@ public:
                 char words[1100];
                 Describe(next, words, sizeof(words));
                 Log("%s: %s (%s)", kName, words, exists ? "walkup.txt" : "no walkup.txt: the defaults");
+                char falls[600];
+                bamboocut::DescribeFall(next.fall, falls, sizeof(falls));
+                Log("%s: bamboo: %s", kName, falls);
                 logged = true;
             }
             g_config = next;
@@ -761,6 +770,7 @@ void AskComplete() {
 }
 
 void MetBamboo(const BladeMeet& m) {
+    if (m.prop) bamboocut::Met(m.prop);
     const float least = g_bladeLeast.load(std::memory_order_relaxed);
     std::lock_guard lock(g_standLock);
     g_swingCuts.Meet(m, least, GetTickCount64());

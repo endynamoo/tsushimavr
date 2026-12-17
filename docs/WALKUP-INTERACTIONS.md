@@ -520,3 +520,42 @@ confusing how it's designed right now. Should just be one clean cut." So the thr
 - One clean cut completes it, when the blade meets a stalk at `bamboo_one` (8 m/s) plus `bamboo_step` (4) for each stalk more:
   three stalks 16 m/s, five 24. From 158 real cuts of bouts 357 to 369: median 20.5 m/s, a quarter over 26.
 - Too slow: "Faster: that cuts 2 of 5". Both words are read live, to tune with the owner.
+
+## 13. The stalks come apart (2026-12-17, `feat/bamboo-cut-anim`; untested in the headset)
+
+The owner, after the one clean cut worked (bout 370): "Great but we need to animate a cut bamboo we can build a quick
+prototype based off of our dismemberment feature to achieve the same effect."
+
+### 13.1 The game has the cut already [static: the exe, and the player's own packages, read only]
+
+- The stalks are seven `CBreakable` models, one a peg (data names `89D47E16...`): 96 to 100 cm long, 10 cm thick, hollow.
+  Each has two break sequences: `817D2D5B21CFDB29`, the **clean cut** (hides the whole mesh and its collision, shows a
+  stump, drops ONE piece, the top, 10 ms after a small effect), and `E0B87926DC1AFEFC`, which shatters it into three or
+  four splinters round the cut (a failed strike's look; not used).
+- The origin of each stalk IS its cut, on its axis, 23 to 71 cm above its foot. The cut faces, fitted to the stump meshes,
+  are the planes `z = -slope * y`, 23.6 to 48.2 deg: side by side the seven make one slanting cut.
+- **Why a hit never broke them:** a breakable's damage handler (vtable +0x1D8, `+0x58A1E0`) breaks only the sequences that
+  the hit itself lists (its flags +0x90 bits 17, 18, 19 and the lists at +0x100, +0x120, +0x140). The mod's hit has none.
+- The call that does it is `+0x769430 (breakable, sequence, state, HitInfo*)`, with an empty HitInfo as the game's own
+  callback gives it. `+0x76D630` makes the piece: a `CBreakableFragment` (type 35) with the game's physics.
+
+### 13.2 As built (`BambooCut.h`, `BambooCutGame.cpp`)
+
+- At THE CUT each whole stalk of the stand is asked for its clean cut. First `Plan` puts the cut on the blade's plane
+  (the blade and its way where it met): the stalk is moved along its axis to the blade's height and turned about it (it is
+  round) so that the face rises the right way; then the stump is stretched back to its foot and sheared to the plane's slant,
+  the top squeezed to what is left. A cut is kept 12 cm from both ends and at most 50 deg.
+- The stretch, turn and place are the object's own (+0x100, +0x110, +0x120, SetWorldMatrix `+0x93F2E0`). The shear cannot
+  be: it is written to the rows the palette reads (+0x150), the joints and the render proxy, and again if the game rebuilds them.
+- The top gets the swing's push, a lift and a tipping spin (its own setters, as the cut limbs do). The stump's collision is
+  off for 0.7 s so the top cannot catch on it.
+- The tops are taken out of the world after `bamboo_gone` seconds. A stand offered again (`bamboo repeat`, or one not
+  counted) has its stalks whole: the sequence's ranges the other way round, its state back to 0, its own place.
+- Live in walkup.txt: `bamboo_follow` (1), `bamboo_tilt` (1), `bamboo_push` (0.08), `bamboo_push_most` (220),
+  `bamboo_lift` (60), `bamboo_spin` (3), `bamboo_gone` (20), `bamboo nofall`.
+
+### 13.3 The stalk count
+
+"0 stalk(s) counted" in bout 370: `CountStalks` gave its rays `ignore` 0, and `groundray::CastAt` refuses a ray that leaves
+nobody out (the samurai). So no ray was ever cast. Now `FindStalks` casts for breakables only (`CastProp`), with the samurai
+left out, goes on behind each one met, and counts the stalks themselves, each once.
