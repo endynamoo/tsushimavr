@@ -59,7 +59,8 @@
 //   bamboo repeat       DEV: a completed bamboo stand is offered again (see 4 above)
 //   bamboo strikes      DEV: each cut also answers a strike (the old button way)
 //   bamboo nocomplete   the cuts do not ask the stand's task Complete
-//   bamboo_blade <m/s>  a clean cut's least blade speed where it meets the stalk, 2.5 to 15 (4)
+//   bamboo_one <m/s>    the blade speed that cuts one stalk, 2.5 to 40 (8), and
+//   bamboo_step <m/s>   for each stalk more, 0 to 15 (4): three stalks 16, five 24
 //   bamboo_speed <m/s>  `bamboo game`: a clean cut's least hand speed, 1 to 8 (2.5)
 //   bamboo_cuts <n>     clean cuts that complete a stand, 1 to 15 (3)
 //   pad                 press the pad buttons instead of answering the game's reads
@@ -567,9 +568,52 @@ private:
 // 71 cm from the samurai as the minigame began, its parent's place the BambooGame location's own).
 inline constexpr uint64_t kBambooText = 0x559A67D85125C073ull;
 
-inline constexpr float kBladeSpeed = 4.0f;       // m/s of the blade where it meets the stalk
+// One clean cut (the owner, 2026-12-17: "it was just one cut that required a certain speed to cut
+// through with 5 stalks being the fastest ... Should just be one clean cut"): the more stalks, the
+// faster the blade must be where it meets them. From 158 real cuts of bouts 357 to 369 (m/s: 5th
+// percentile 7.7, 25th 14.7, median 20.5, 75th 26.2, 90th 29.7): one stalk 8, three 16, five 24.
+inline constexpr int kStalksMost = 5;
+inline constexpr int kStalksUsual = 3;           // when they cannot be counted
+inline constexpr float kOneStalk = 8.0f;         // m/s of the blade where it meets the stalk
+inline constexpr float kStalkStep = 4.0f;        // m/s for each stalk more
 inline constexpr float kBladeSpeedLeast = 2.5f;  // (the swing path's own touch: swing::kTouch)
-inline constexpr float kBladeSpeedMost = 15.0f;
+inline constexpr float kBladeSpeedMost = 40.0f;
+inline constexpr float kStalkStepMost = 15.0f;
+inline float SpeedFor(int stalks, float one, float step) {
+    const int n = stalks < 1 ? 1 : stalks > kStalksMost ? kStalksMost : stalks;
+    return one + step * static_cast<float>(n - 1);
+}
+// How many stalks a blade at `speed` (m/s) goes through: for the player's line after a slow cut.
+inline int StalksThrough(float speed, float one, float step) {
+    int n = 0;
+    while (n < kStalksMost && std::isfinite(speed) && speed >= SpeedFor(n + 1, one, step)) ++n;
+    return n;
+}
+// The stand's stalks counted from rays across it: each hit moved in to the stalk's middle, those of
+// one stalk joined.
+inline constexpr float kStalkRadius = 5.0f;  // cm
+inline constexpr float kStalkApart = 9.0f;   // cm between two middles: nearer is the same one
+class StalkCounter {
+public:
+    void Add(const float at[3], const float way[2]) {
+        const float x = at[0] + way[0] * kStalkRadius, y = at[1] + way[1] * kStalkRadius;
+        if (!std::isfinite(x) || !std::isfinite(y)) return;
+        for (int i = 0; i < count_; ++i) {
+            if (std::hypot(x - x_[i], y - y_[i]) <= kStalkApart) return;
+        }
+        if (count_ < kMost) {
+            x_[count_] = x;
+            y_[count_] = y;
+            ++count_;
+        }
+    }
+    int Count() const { return count_; }
+
+private:
+    static constexpr int kMost = 16;
+    float x_[kMost] = {}, y_[kMost] = {};
+    int count_ = 0;
+};
 inline constexpr float kAlongStalk = 0.94f;      // within 20 deg of the stalk's own way: not across
 inline constexpr uint64_t kSwingBackMs = 300;    // a cut back the other way: a new one
 inline constexpr uint64_t kSwingWaitMs = 250;    // no clean contact of a swing this long: a miss
@@ -909,7 +953,8 @@ struct Config {
     bool probe = true;
     bool bamboo = true;
     bool game = false;           // `bamboo game` (dev): the game's own minigame
-    float blade = kBladeSpeed;   // `bamboo_blade <m/s>`
+    float one = kOneStalk;       // `bamboo_one <m/s>`
+    float step = kStalkStep;     // `bamboo_step <m/s>`
     bool directionOnly = false;  // `bamboo direction`
     bool repeat = false;         // `bamboo repeat` (dev)
     bool pad = false;            // `pad`
@@ -926,7 +971,7 @@ struct Config {
     uint64_t id[kMostIds] = {};
 
     bool operator==(const Config& o) const {
-        if (on != o.on || probe != o.probe || bamboo != o.bamboo || game != o.game || blade != o.blade || directionOnly != o.directionOnly ||
+        if (on != o.on || probe != o.probe || bamboo != o.bamboo || game != o.game || one != o.one || step != o.step || directionOnly != o.directionOnly ||
             repeat != o.repeat || pad != o.pad || cut != o.cut || bambooSpeed != o.bambooSpeed ||
             bambooCuts != o.bambooCuts || strikes != o.strikes || complete != o.complete ||
             table != o.table || activities != o.activities || collect != o.collect ||
@@ -999,17 +1044,17 @@ inline Config Parse(bool exists, const std::string& text) {
                     in.seekg(at);
                 }
             }
-        } else if (w == "bamboo_speed" || w == "bamboo_cuts" || w == "bamboo_blade") {
+        } else if (w == "bamboo_speed" || w == "bamboo_cuts" || w == "bamboo_one" || w == "bamboo_step") {
             const std::streampos at = in.tellg();
             std::string v;
             char* end = nullptr;
             if (in >> v) {
                 const float f = std::strtof(v.c_str(), &end);
                 if (end != v.c_str() && *end == '\0') {
-                    if (w == "bamboo_blade") {
-                        if (std::isfinite(f) && f >= kBladeSpeedLeast && f <= kBladeSpeedMost) {
-                            c.blade = f;
-                        }
+                    if (w == "bamboo_one") {
+                        if (std::isfinite(f) && f >= kBladeSpeedLeast && f <= kBladeSpeedMost) c.one = f;
+                    } else if (w == "bamboo_step") {
+                        if (std::isfinite(f) && f >= 0.0f && f <= kStalkStepMost) c.step = f;
                     } else if (w == "bamboo_speed") {
                         if (std::isfinite(f) && f >= kBambooSpeedLeast && f <= kBambooSpeedMost) {
                             c.bambooSpeed = f;
@@ -1076,14 +1121,14 @@ inline void Describe(const Config& c, char* out, size_t size) {
     int known = 0;
     for (const Row& r : kRows) known += r.text != 0 ? 1 : 0;
     std::snprintf(out, size,
-                  "ON: bamboo by real cuts %s, %s (a clean cut from %.1f m/s of the blade; in the "
-                  "game's minigame %.1f m/s of the hand; %d complete the stand%s; "
+                  "ON: bamboo by real cuts %s, %s (ONE clean cut: the blade at %.1f m/s for one stalk, %.1f more for each, %.1f for five; "
+                  "in the game's minigame %d cut(s) from %.1f m/s of the hand%s; "
                   "%s; %s, a cut from %.1f m/s)%s; text-id table %s (%d "
                   "row(s) known, %d id(s) from the file), activities by walking up %s, Collect "
                   "prompts and loot by walking up %s; probe %s",
                   c.bamboo ? "yes" : "no",
                   c.game ? "GAME (dev): in the game's own minigame" : "in normal play, the game's minigame never started",
-                  c.blade, c.bambooSpeed, c.bambooCuts,
+                  c.one, c.step, SpeedFor(kStalksMost, c.one, c.step), c.bambooCuts, c.bambooSpeed,
                   c.complete ? ", then its task asked Complete" : ", its task NOT asked (`bamboo nocomplete`)",
                   !c.strikes ? "no strike answered"
                   : c.directionOnly ? "STRIKES (dev): always the cut's direction"

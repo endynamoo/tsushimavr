@@ -514,24 +514,26 @@ BladeMeet Swing(uint32_t swing, float speed, float mx = 1.0f, float mz = -0.5f) 
     return m;
 }
 
+constexpr float kFour = 4.0f;  // m/s
+
 void TestBlade() {
-    Check("blade: fast across the stalk: clean", JudgeBlade(Swing(1, 3333.0f), kBladeSpeed) == BladeVerdict::Clean);
+    Check("blade: fast across the stalk: clean", JudgeBlade(Swing(1, 3333.0f), kFour) == BladeVerdict::Clean);
     Check("blade: 308 cm/s (bout 368's second swing): too slow",
-          JudgeBlade(Swing(1, 308.0f), kBladeSpeed) == BladeVerdict::TooSlow);
-    Check("blade: at the least speed", JudgeBlade(Swing(1, 400.0f), kBladeSpeed) == BladeVerdict::Clean);
-    Check("blade: not finite: nothing", JudgeBlade(Swing(1, NAN), kBladeSpeed) == BladeVerdict::None);
+          JudgeBlade(Swing(1, 308.0f), kFour) == BladeVerdict::TooSlow);
+    Check("blade: at the least speed", JudgeBlade(Swing(1, 400.0f), kFour) == BladeVerdict::Clean);
+    Check("blade: not finite: nothing", JudgeBlade(Swing(1, NAN), kFour) == BladeVerdict::None);
     BladeMeet m = Swing(1, 1500.0f);
     m.whole = false;
-    Check("blade: a flick", JudgeBlade(m, kBladeSpeed) == BladeVerdict::NotThrough);
+    Check("blade: a flick", JudgeBlade(m, kFour) == BladeVerdict::NotThrough);
     m = Swing(1, 1500.0f);
     m.thrust = true;
-    Check("blade: a thrust", JudgeBlade(m, kBladeSpeed) == BladeVerdict::Thrust);
-    Check("blade: straight down the stalk", JudgeBlade(Swing(1, 1500.0f, 0.1f, -1.0f), kBladeSpeed) == BladeVerdict::Along);
-    Check("blade: a 45 deg cut", JudgeBlade(Swing(1, 1500.0f, 1.0f, -1.0f), kBladeSpeed) == BladeVerdict::Clean);
+    Check("blade: a thrust", JudgeBlade(m, kFour) == BladeVerdict::Thrust);
+    Check("blade: straight down the stalk", JudgeBlade(Swing(1, 1500.0f, 0.1f, -1.0f), kFour) == BladeVerdict::Along);
+    Check("blade: a 45 deg cut", JudgeBlade(Swing(1, 1500.0f, 1.0f, -1.0f), kFour) == BladeVerdict::Clean);
     m = Swing(1, 1500.0f);
     m.blade[1] = 0.1f;
     m.blade[2] = 1.0f;
-    Check("blade: the blade along the stalk", JudgeBlade(m, kBladeSpeed) == BladeVerdict::Along);
+    Check("blade: the blade along the stalk", JudgeBlade(m, kFour) == BladeVerdict::Along);
     Check("blade: every miss has the player's line", MissText(BladeVerdict::TooSlow)[0] && MissText(BladeVerdict::NotThrough)[0] &&
                                                          MissText(BladeVerdict::Thrust)[0] && MissText(BladeVerdict::Along)[0] &&
                                                          !MissText(BladeVerdict::Clean)[0]);
@@ -672,18 +674,18 @@ void TestLeaver() {
 
 void TestOwnStand() {
     const Config c = Parse(false, "");
-    Check("own: the default", OwnStand(c) && !c.game && c.blade == kBladeSpeed);
+    Check("own: the default", OwnStand(c) && !c.game && c.one == kOneStalk && c.step == kStalkStep);
     Check("own: the stand's id is known", RowOf(c, kBambooText) == RowByKey("bamboo"));
     Check("own: its prompt is not the game's", OwnStandPrompt(c, 0x559A67D85125C073ull) && !OwnStandPrompt(c, kCollectText) &&
                                                    !OwnStandPrompt(c, 0));
     Check("own: an id from the file too", OwnStandPrompt(Parse(true, "text bamboo 1234"), 0x1234));
     Check("own: without the table", OwnStandPrompt(Parse(true, "notable"), kBambooText));
-    const Config g = Parse(true, "bamboo game\nbamboo_blade 6");
+    const Config g = Parse(true, "bamboo game\nbamboo_one 6 bamboo_step 3");
     Check("own: `bamboo game` (dev) gives the minigame back", g.game && !OwnStand(g) && !OwnStandPrompt(g, kBambooText) &&
-                                                                  g.blade == 6.0f && g != c);
+                                                                  g.one == 6.0f && g.step == 3.0f && g != c);
     Check("own: off, nobamboo", !OwnStand(Parse(true, "off")) && !OwnStand(Parse(true, "nobamboo")));
     Check("own: the owner's file", OwnStand(Parse(true, "probe\ntext haiku 211376D1A70D0282\ntext collect 988D64CD572740B8\nbamboo repeat\n")));
-    Check("own: out of range kept", Parse(true, "bamboo_blade 40 bamboo_blade 1").blade == kBladeSpeed);
+    Check("own: out of range kept", Parse(true, "bamboo_one 60 bamboo_one 1").one == kOneStalk && Parse(true, "bamboo_step -1").step == kStalkStep);
     Check("own: no hand gesture takes it", GesturesFor(c, kBambooText) == 0);
     char text[1100];
     Describe(c, text, sizeof(text));
@@ -692,7 +694,35 @@ void TestOwnStand() {
 
 }  // namespace
 
+// One clean cut, faster for more stalks (the owner, 2026-12-17).
+void TestOneCut() {
+    Check("one cut: 8, 16 and 24 m/s for one, three and five",
+          SpeedFor(1, kOneStalk, kStalkStep) == 8.0f && SpeedFor(3, kOneStalk, kStalkStep) == 16.0f &&
+              SpeedFor(5, kOneStalk, kStalkStep) == 24.0f && SpeedFor(9, kOneStalk, kStalkStep) == 24.0f &&
+              SpeedFor(0, kOneStalk, kStalkStep) == 8.0f);
+    Check("one cut: how many a speed goes through",
+          StalksThrough(7.9f, kOneStalk, kStalkStep) == 0 && StalksThrough(8.0f, kOneStalk, kStalkStep) == 1 &&
+              StalksThrough(15.0f, kOneStalk, kStalkStep) == 2 && StalksThrough(33.0f, kOneStalk, kStalkStep) == 5 &&
+              StalksThrough(NAN, kOneStalk, kStalkStep) == 0);
+    StalkCounter n;
+    const float east[2] = {1.0f, 0.0f}, west[2] = {-1.0f, 0.0f};
+    for (int k = 0; k < 3; ++k) {  // three stalks 10 cm thick, 25 cm apart, each seen from both sides
+        const float y = 25.0f * static_cast<float>(k);
+        const float a[3] = {-5.0f, y, 100.0f}, b[3] = {5.0f, y + 2.0f, 130.0f};
+        n.Add(a, east);
+        n.Add(b, west);
+    }
+    Check("one cut: the stalks counted once each", n.Count() == 3);
+    StandRun r;
+    StandIn in;
+    in.offered = in.cut = true;
+    in.need = 1;
+    const StandOut o = r.Update(1000, in);
+    Check("one cut: the first clean cut begins it and completes it", o.began && o.counted && o.done);
+}
+
 int main() {
+    TestOneCut();
     TestBtnks();
     TestNatives();
     TestAnswers();

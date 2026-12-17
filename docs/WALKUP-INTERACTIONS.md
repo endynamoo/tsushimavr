@@ -510,3 +510,13 @@ started.
   https://gamingbolt.com/?p=449963 and https://gamingbolt.com/ghost-of-tsushima-iki-island-guide-all-collectibles-and-their-locations
 - Kotaku, hot springs: https://kotaku.com/i-love-ghost-of-tsushimas-hot-springs-1844587225
 - Fextralife wiki, secrets: https://ghostoftsushima.wiki.fextralife.com/Secrets
+
+### 12b. One clean cut (2026-12-17)
+
+The owner: "it was just one cut that required a certain speed to cut through with 5 stalks being the fastest ... It sounds
+confusing how it's designed right now. Should just be one clean cut." So the three cuts of section 12 are gone:
+
+- The stand's stalks are counted once with rays across it (`CountStalks`), one to five; not seen: three.
+- One clean cut completes it, when the blade meets a stalk at `bamboo_one` (8 m/s) plus `bamboo_step` (4) for each stalk more:
+  three stalks 16 m/s, five 24. From 158 real cuts of bouts 357 to 369: median 20.5 m/s, a quarter over 26.
+- Too slow: "Faster: that cuts 2 of 5". Both words are read live, to tune with the owner.

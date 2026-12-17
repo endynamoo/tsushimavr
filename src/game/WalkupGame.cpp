@@ -21,6 +21,7 @@
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
 #include "game/BlockHit.h"
+#include "game/GroundRay.h"
 #include "game/InfiniteResolve.h"
 #include "game/ModSaveGame.h"
 #include "game/Occupation.h"
@@ -373,7 +374,7 @@ StandFeed g_standFeed;        // g_standLock: the edges kept until the game's th
 uint64_t g_standFeedAt = 0;   // g_standLock
 StandCue g_standCues[8];      // g_standLock
 int g_standCueCount = 0;
-std::atomic<float> g_bladeLeast{kBladeSpeed};
+std::atomic<float> g_bladeLeast{SpeedFor(kStalksUsual, kOneStalk, kStalkStep)};
 StandRun g_standRun;          // the game's thread
 
 constexpr float kStripYaw = 20.0f, kStripPitch = -26.0f;  // the item banner's strip (Ki.h)
@@ -556,11 +557,37 @@ void CutSparks(const BladeMeet& m) {
     blockhit::Contact(&burst, 5, false);  // Bamboo
 }
 
-// The game's thread, each image: the swings at a stand judged and counted, in normal play.
+// The stalks of the stand at `pos`, counted with rays across it from four sides at the height of the
+// samurai's chest (`feet` + 100 and 130 cm); 0 when they cannot be seen. About 250 short rays, once a
+// stand (the game's thread).
+int CountStalks(const float pos[3], float feet) {
+    if (!groundray::CanCast()) return 0;
+    StalkCounter stalks;
+    constexpr float kHalf = 150.0f, kSide = 90.0f, kEach = 6.0f;
+    const float ways[4][2] = {{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}};
+    for (const float up : {100.0f, 130.0f}) {
+        for (const auto& w : ways) {
+            for (float o = -kSide; o <= kSide; o += kEach) {
+                const float x = pos[0] - w[1] * o, y = pos[1] + w[0] * o;
+                const float from[3] = {x - w[0] * kHalf, y - w[1] * kHalf, feet + up};
+                const float to[3] = {x + w[0] * kHalf, y + w[1] * kHalf, feet + up};
+                groundray::BladeHit hit;
+                if (groundray::CastBlade(from, to, 0, &hit) && hit.surface == 5) stalks.Add(hit.at, w);  // Bamboo
+            }
+        }
+    }
+    return stalks.Count();
+}
+
+// The game's thread, each image: the one cut at a stand judged, in normal play.
 void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
     static StandNow stand;
-    static uint64_t lookedAt = 0, otherSaid = 0, missSaid = 0;
-    g_bladeLeast.store(c.blade, std::memory_order_relaxed);
+    static uint64_t lookedAt = 0, otherSaid = 0, missSaid = 0, countedAt = 0;
+    static int stalks = 0;               // of the stand at `countedFor`, 0 not counted
+    static float countedFor[2] = {};
+    const int asked = stalks > 0 ? (stalks < kStalksMost ? stalks : kStalksMost) : kStalksUsual;
+    const float need = SpeedFor(asked, c.one, c.step);
+    g_bladeLeast.store(need, std::memory_order_relaxed);
     if (!OwnStand(c)) return;
     BladeCut cut;
     StandFeed f;
@@ -597,6 +624,18 @@ void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
         const StandNow next = same ? LookForStand(stand.pos, 100.0f) : LookForStand(at, kStandAway);
         if (next.known || !same) stand = next;  // a read that failed ends no count
     }
+    // Its stalks, once a stand, before the cut: how fast it must be.
+    if (stand.known && std::hypot(stand.pos[0] - countedFor[0], stand.pos[1] - countedFor[1]) > 100.0f) stalks = 0;
+    if (stand.known && stalks == 0 && now - countedAt >= 2000 &&
+        std::hypot(at[0] - stand.pos[0], at[1] - stand.pos[1]) <= kStandAway) {
+        countedAt = now;
+        countedFor[0] = stand.pos[0];
+        countedFor[1] = stand.pos[1];
+        stalks = CountStalks(stand.pos, at[2]);
+        Log("%s: bamboo: the stand at (%.0f, %.0f): %d stalk(s) counted%s: one clean cut at %.1f m/s of the blade",
+            kName, stand.pos[0], stand.pos[1], stalks, stalks > 0 ? "" : " (none seen: taken as three)",
+            SpeedFor(stalks > 0 ? stalks : kStalksUsual, c.one, c.step));
+    }
     StandIn in;
     in.offered = stand.known && stand.offered;
     in.away = !stand.known || std::hypot(at[0] - stand.pos[0], at[1] - stand.pos[1]) > kStandAway;
@@ -605,20 +644,20 @@ void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
     in.sheathed = f.sheathed;
     in.button = f.button;
     in.cut = has && cut.verdict == BladeVerdict::Clean;
-    in.need = c.bambooCuts;
+    in.need = 1;
     const StandOut out = g_standRun.Update(now, in);
     const auto say = [](const std::string& text, uint64_t ms) {
         xr::debugpanellayer::UpdateBanner(text, ms, kStripYaw, kStripPitch);
     };
     if (out.began) {
         if (c.complete) AskBackup();  // the completion waits for it
-        Log("%s: bamboo: the stand at (%.0f, %.0f) BEGINS by %s: %d clean cut(s) across the stalks from %.1f "
+        Log("%s: bamboo: the stand at (%.0f, %.0f) BEGINS by %s: one clean cut across its %d stalk(s) from %.1f "
             "m/s of the blade, in normal play (the game's minigame is not started); its task %s",
             kName, stand.pos[0], stand.pos[1],
-            in.trigger ? "the right trigger" : in.cut ? "the first cut" : "standing at it", c.bambooCuts, c.blade,
+            in.trigger ? "the right trigger" : in.cut ? "the cut itself" : "standing at it", asked, need,
             occupation::StateName(stand.state));
         if (!out.counted) {
-            say("Bamboo strike: " + std::to_string(c.bambooCuts) + " clean cuts", 4000);
+            say("Bamboo: one fast, clean cut through " + (asked == 1 ? std::string("the stalk") : "all " + std::to_string(asked)), 4000);
             Cue(StandCue::Begin);
         }
     }
@@ -626,27 +665,30 @@ void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
         const BladeMeet& m = cut.meet;
         const float level = std::hypot(m.move[0], m.move[1]);
         Log("%s: bamboo: swing %u: %s at %.0f cm/s (least %.0f), %.0f cm up the stand, the blade's way %.0f deg "
-            "from level: %d of %d clean", kName, m.swing, BladeText(cut.verdict), m.speed, c.blade * 100.0f,
-            m.at[2] - stand.pos[2], std::atan2(std::fabs(m.move[2]), level) * 57.29578f, g_standRun.Cuts(),
-            c.bambooCuts);
+            "from level: fast enough for %d of %d stalk(s)", kName, m.swing, BladeText(cut.verdict), m.speed, need * 100.0f,
+            m.at[2] - stand.pos[2], std::atan2(std::fabs(m.move[2]), level) * 57.29578f,
+            StalksThrough(m.speed / 100.0f, c.one, c.step), asked);
     }
     if (out.counted) {
         CutSparks(cut.meet);
-        say("Bamboo strike: " + std::to_string(g_standRun.Cuts()) + " of " + std::to_string(c.bambooCuts), 4000);
-        Cue(out.done ? StandCue::Last : StandCue::Cut);
+        Cue(StandCue::Last);
     } else if (has && !in.cut && g_standRun.Now() == StandRun::State::Open && now - missSaid >= 700) {
         missSaid = now;
-        say(MissText(cut.verdict), 1800);
+        const int through = StalksThrough(cut.meet.speed / 100.0f, c.one, c.step);
+        say(cut.verdict == BladeVerdict::TooSlow && through > 0
+                ? "Faster: that cuts " + std::to_string(through) + " of " + std::to_string(asked)
+                : std::string(MissText(cut.verdict)),
+            2200);
         Cue(StandCue::Miss);
     }
     if (out.done) {
-        Log("%s: bamboo: all %d clean cuts made: %s", kName, c.bambooCuts,
+        Log("%s: bamboo: THE CUT: %.1f m/s through %d stalk(s): %s", kName, cut.meet.speed / 100.0f, asked,
             c.complete ? "the stand's task is asked Complete" : "its task NOT asked (bamboo nocomplete)");
         if (c.complete) AskComplete();
     }
     if (out.ended != StandEnd::None) {
-        Log("%s: bamboo: the stand is LEFT (%s): %d of %d cuts dropped; a cut or the right trigger begins it "
-            "again", kName, StandEndText(out.ended), g_standRun.Cuts(), c.bambooCuts);
+        Log("%s: bamboo: the stand is LEFT (%s); a cut or the right trigger begins it again", kName,
+            StandEndText(out.ended));
     }
     if (out.again) {
         Log("%s: bamboo: the stand is still offered %.0f s after its last cut: it may be cut again", kName,
