@@ -186,6 +186,7 @@ void Cast(int hand) { Play(Sound::Cast, jutsusynth::PanFor(hand), "the cast's re
 
 void Fizzle() { Play(Sound::Fizzle, 0.0f, "the fizzle"); }
 void Clap() { Play(Sound::Clap, 0.0f, "the clap"); }
+void Bamboo() { Play(Sound::Bamboo, jutsusynth::PanFor(1), "a bamboo stalk cut"); }
 
 void Tick(uint64_t now, float realmWeight, bool paused) {
     if (paused != g_paused) {

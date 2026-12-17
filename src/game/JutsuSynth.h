@@ -26,7 +26,7 @@ inline constexpr int kRate = 48000;
 inline constexpr float kMostPeak = 0.9f;
 inline constexpr double kTwoPi = 6.283185307179586;
 
-enum class Sound : int { Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Clap, Count };
+enum class Sound : int { Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Clap, Bamboo, Count };
 inline constexpr int kSounds = static_cast<int>(Sound::Count);
 
 inline const char* Name(Sound s) {
@@ -38,6 +38,7 @@ inline const char* Name(Sound s) {
         case Sound::Fizzle: return "fizzle";
         case Sound::Drone: return "drone";
         case Sound::Clap: return "clap";
+        case Sound::Bamboo: return "bamboo";
         default: return "?";
     }
 }
@@ -47,6 +48,8 @@ inline constexpr float kCastS = 1.0f;
 inline constexpr float kFizzleS = 0.1f;
 inline constexpr float kDroneS = 4.0f;  // every partial whole cycles in it: the loop is seamless
 inline constexpr float kClapS = 0.45f;  // the seal's clap (owner 2026-12-16: "synthesize a jutsu clap noise")
+
+inline constexpr float kBambooS = 0.4f;  // a stalk cut through (Walkup.h: the stand cut in normal play)
 
 // The air slices: each sign its own length, its own sweep's top and its own noise, so a chain of
 // them sounds like quick hand motions, each a little higher and longer than the last.
@@ -286,6 +289,33 @@ inline std::vector<float> Clap() {
     return b;
 }
 
+// A bamboo stalk cut through: the edge's short hiss, a crack, and the hollow tube's knock (three
+// damped tones, as a struck tube open at one end: odd partials) with the cut piece's second,
+// higher knock a moment later. No asset: made here.
+inline std::vector<float> Bamboo() {
+    std::vector<float> b(static_cast<size_t>(Samples(kBambooS)));
+    Noise noise;
+    noise.s = 0xBA3B00u;
+    BandPass hiss, crack;
+    const auto knock = [](double t, double hz, double decay) {
+        if (t < 0.0) return 0.0;
+        return (std::sin(kTwoPi * hz * t) * std::exp(-t / decay) +
+                0.45 * std::sin(kTwoPi * hz * 2.94 * t) * std::exp(-t / (decay * 0.5)) +
+                0.2 * std::sin(kTwoPi * hz * 4.8 * t) * std::exp(-t / (decay * 0.3)));
+    };
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float n = noise.Next();
+        const double air = hiss.Step(n, 4200.0f, 1.0f) * std::exp(-t / 0.02);
+        const double snap = crack.Step(n, 1900.0f, 0.9f) * (t >= 0.012 ? std::exp(-(t - 0.012) / 0.006) : 0.0);
+        const double attack = std::fmin(1.0, t / 0.0008);
+        b[i] = static_cast<float>(attack * (0.5 * air + 1.2 * snap + 0.8 * knock(t - 0.012, 430.0, 0.045) +
+                                            0.35 * knock(t - 0.11, 610.0, 0.03)));
+    }
+    Finish(&b, 0.6f, 0.08f);
+    return b;
+}
+
 inline std::vector<float> Render(Sound s) {
     switch (s) {
         case Sound::Tick1: return Tick(1);
@@ -295,6 +325,7 @@ inline std::vector<float> Render(Sound s) {
         case Sound::Fizzle: return Fizzle();
         case Sound::Drone: return Drone();
         case Sound::Clap: return Clap();
+        case Sound::Bamboo: return Bamboo();
         default: return {};
     }
 }

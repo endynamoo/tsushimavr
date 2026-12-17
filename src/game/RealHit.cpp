@@ -102,6 +102,7 @@
 #include "game/Lunge.h"
 #include "game/LungeGame.h"
 #include "game/SwingGate.h"
+#include "game/WalkupGame.h"
 #include "xr/InputPath.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/DebugPanelLayer.h"
@@ -2660,6 +2661,19 @@ bool MeetProp(uintptr_t jin, uintptr_t prop, int type, const groundray::BladeHit
     }
     deep /= std::fmax(1.0f, std::sqrt(length));
     const swing::Judged stroke = g_swing.Judge(deep, g_run);
+    if (type == propkind::kBreakable && ray.surface == 5) {  // Bamboo: a stand's stalk (Walkup.h)
+        walkup::BladeMeet met;
+        met.swing = g_swing.number();
+        met.whole = stroke.stroke != swing::Stroke::None;
+        met.thrust = stroke.stroke == swing::Stroke::Thrust;
+        met.speed = g_swing.speed(point);
+        for (int k = 0; k < 3; ++k) {
+            met.at[k] = ray.at[k];
+            met.move[k] = to[k] - from[k];
+            met.blade[k] = tip[k] - hilt[k];
+        }
+        walkup::MetBamboo(met);
+    }
     if (stroke.stroke == swing::Stroke::None) {
         why("only a flick or a poke");
         return false;
