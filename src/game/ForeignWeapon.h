@@ -1095,8 +1095,10 @@ inline const char* PhaseName(Phase p) {
     return "?";
 }
 
-// One weapon at a time (E3), in one hand. The pose's thread asks, arrives and lets go; the
-// game's thread takes, releases, refuses and sees it gone. The caller locks.
+// One hand's weapon (E3): one at a time in it. 2026-12-17: each hand has its own (a shield in the
+// left and a saber in the right, ForeignWeaponGame.cpp g_hand), so what one holds never keeps the
+// other from taking. The pose's thread asks, arrives and lets go; the game's thread takes,
+// releases, refuses and sees it gone. The caller locks.
 class Holder {
 public:
     Phase phase() const { return phase_; }
@@ -1278,36 +1280,56 @@ inline InHand InHandOf(Phase phase, int holderSide, int side) {
 // it had the grip down. (Bout 239, 17:41:49.533: the take's own press was a 0.17 s tap among
 // refused presses, so it was let go mid-glide, as the katana would be; the hand also counted as
 // EMPTY to the fist gate and the fingers, fixed with Busy in CameraProbe.cpp's `holds`.)
+//
+// And its watchdog (2026-12-17, bout 368: a saber stayed 6 s in an open hand): whatever put it
+// there, and whatever release was missed (one while the hand was lost), a known hand whose grip
+// has read up for kOpenMs lets go. There is no tap-to-hold: nothing stays in an open hand.
+inline constexpr uint64_t kOpenMs = 250;
 class GripHold {
 public:
-    // True while the hand has let go (MustLetGo's "the grip let go"). `open`: the take came into
-    // an open hand (back_slot.txt's swap, BackSlot.h): it stays until the grip closes on it and
-    // opens again.
-    bool Update(uint32_t take, bool grip, bool handKnown, bool open = false) {
+    // True while the hand has let go (MustLetGo's "the grip let go"). `now` in ms.
+    bool Update(uint32_t take, bool grip, bool handKnown, uint64_t now) {
         if (!started_ || take != take_) {
             started_ = true;
             take_ = take;
-            was_ = !open;
+            was_ = true;
             letGo_ = false;
+            open_ = false;
         }
         const bool released = was_ && !grip;
         letGo_ = (letGo_ || (released && handKnown)) && !grip;
         was_ = grip;
+        watchdog_ = false;
+        if (grip || !handKnown) {
+            open_ = false;
+        } else if (!open_) {
+            open_ = true;
+            openSince_ = now;
+        } else if (!letGo_ && now - openSince_ > kOpenMs) {
+            letGo_ = watchdog_ = true;
+        }
         return letGo_;
     }
+    // The last Update let go by the watchdog, not by a release it saw (once, for the log).
+    bool watchdog() const { return watchdog_; }
 
 private:
     bool started_ = false;
     uint32_t take_ = 0;
     bool was_ = false;
     bool letGo_ = false;
+    bool open_ = false;        // the grip up with the hand known, since openSince_
+    uint64_t openSince_ = 0;
+    bool watchdog_ = false;
 };
 
 // Its blade for real hits and blocks (RealHit.h): the FIRST blade with no other blade in a
-// hand, the SECOND with the katana or the tanto in the other one (dual_wield.txt's tracks).
+// hand, the SECOND with the katana or the tanto in the other one (dual_wield.txt's tracks). With
+// an enemy's blade in each hand (2026-12-17) the right one is the first (`side`, `otherBlade`: the
+// other hand holds an enemy's too, no shield).
 enum class Role : uint8_t { First, Second };
-inline Role RoleOf(bool katanaHeld, bool tantoHeld) {
-    return katanaHeld || tantoHeld ? Role::Second : Role::First;
+inline Role RoleOf(bool katanaHeld, bool tantoHeld, int side = 1, bool otherBlade = false) {
+    return katanaHeld || tantoHeld || (otherBlade && side == 0) ? Role::Second : Role::First;
 }
 
 // --- Writing its place -------------------------------------------------------------------------

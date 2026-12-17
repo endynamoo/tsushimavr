@@ -5,9 +5,15 @@
 // let go with the hand behind the right shoulder is slung there instead of dropped: a pole across
 // the back, a sword hilt up, a mace or an axe head up; a shield goes onto the left forearm and
 // keeps guarding there (ShieldGuard.h). A free hand gripping behind the right shoulder takes it
-// back into that hand. One at a time: a sling into a full slot swaps them (the old one into the
-// hand that slung). It is saved with the mod's equipment record (Equipment.h) as `mounted back`
-// or `mounted wrist_left`.
+// back into that hand.
+//
+// TWO slots, each on its own (the owner, 2026-12-17: a shield "got stuck in my hand when try to
+// stow it with a weapon already stowed"): the back (swords, poles, maces, axes) and the left
+// forearm (shields), both let go to and taken from behind the right shoulder. Slinging one never
+// touches the other. Into the same full slot the new one goes on and the old one falls (the hand
+// is open: nothing comes into a hand that does not grip; SlingInto). With both full, the right
+// hand takes the back's and the left the forearm's shield (TakeFrom). Saved with the mod's
+// equipment record (Equipment.h) as `mounted back` and `mounted wrist_left`.
 //
 // No game or Windows code here (backslot_selftest). The game's side is ForeignWeaponGame.cpp
 // (the slot's game object, written each image as a held one is) and CameraProbe.cpp (the zone,
@@ -224,8 +230,11 @@ inline const char* HangName(Hang h) {
     return "?";
 }
 
-// Where it is saved (Equipment.h Mount): kBack or kWristLeft.
-inline bool OnForearm(Hang h) { return h == Hang::Forearm; }
+// The slot a weapon goes into: its own (the record's mount too, Equipment.h: kBack, kWristLeft).
+enum class Slot : uint8_t { Back = 0, Forearm = 1 };
+inline constexpr int kSlots = 2;
+inline Slot SlotOf(bool shield) { return shield ? Slot::Forearm : Slot::Back; }
+inline const char* SlotName(Slot s) { return s == Slot::Forearm ? "the left forearm" : "the back"; }
 
 // The numbers of each way (chest frame: forward, left, up cm; tilt deg from straight up/down).
 struct Way {
@@ -320,15 +329,30 @@ inline LetGo OnLetGo(const Config& c, bool gripLet, float cm, float speed) {
 }
 
 // A grip pressed to take it back: the slot holds one, the hand is free and in the zone (a
-// forearm shield is taken there too: the slot is one place, it only shows on the arm).
+// forearm shield is taken there too: one place to reach for both, it only shows on the arm).
 inline bool MayUnsling(const Config& c, bool slotFull, bool handFree, bool pressed, float cm) {
     return c.on && slotFull && handFree && pressed && InZone(c, cm);
 }
 
-// The slot's one rule: a sling into an empty slot puts it there; into a full one, swaps (the old
-// one into the hand that slung, or dropped when that cannot be).
-enum class Into : uint8_t { Put, Swap };
-inline Into SlingInto(bool full) { return full ? Into::Swap : Into::Put; }
+// Which slot a press behind the shoulder takes from: the one that holds something; with both, the
+// left hand the forearm's shield and the right hand the back's weapon (sword right, shield left).
+// False: both are empty.
+inline bool TakeFrom(int side, bool backFull, bool forearmFull, Slot* out) {
+    if (!backFull && !forearmFull) return false;
+    const Slot first = side == 0 ? Slot::Forearm : Slot::Back;
+    const bool firstFull = first == Slot::Forearm ? forearmFull : backFull;
+    *out = firstFull ? first : first == Slot::Forearm ? Slot::Back : Slot::Forearm;
+    return true;
+}
+
+// A sling into its own slot (`full`: that slot's, never the other's). Empty: it is put there. Full:
+// the new one goes on, as the player did it, and the old one falls where it hung (the game's
+// physics) when the hand is open, which a sling's let-go always is; only a hand that grips again
+// (`gripClosed`) gets the old one. Never a weapon into an open hand (2026-12-17, bout 368).
+enum class Into : uint8_t { Put, SwapFalls, SwapToHand };
+inline Into SlingInto(bool full, bool gripClosed) {
+    return !full ? Into::Put : gripClosed ? Into::SwapToHand : Into::SwapFalls;
+}
 
 // The equipment record's kind for it (Equipment.h kKinds).
 inline const char* EquipKind(bool pole, bool heavy, bool shield) {

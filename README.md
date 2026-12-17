@@ -189,8 +189,8 @@ may change.
 | Right grip | Hold to draw and keep hold of a weapon. Let go to drop, throw or put it away. Pointed at a dropped weapon, pulls it to your hand. Otherwise RB |
 | Left grip | Hold the scabbard, or pull a weapon to your hand. Otherwise LB |
 | Point at a dead enemy's sword, spear, halberd, pike, glaive or bladed staff and grip | 🧪 Pull it into your hand; a pole is steered with both hands along its haft |
-| Let go of a taken weapon behind your right shoulder | 🧪 The back slot: swords, maces, spears, halberds and glaives sling on your back; a shield goes on your left forearm and guards there. One at a time: slinging another swaps them |
-| Grip behind your right shoulder with a free hand | 🧪 Take the slung weapon (or the forearm's shield) back |
+| Let go of a taken weapon behind your right shoulder | 🧪 The back slot: swords, maces, spears, halberds and glaives sling on your back; a shield goes on your left forearm and guards there. One on your back and one on your arm, each on its own; slinging another into a full place drops the old one |
+| Grip behind your right shoulder with a free hand | 🧪 Take the slung weapon (or the forearm's shield) back, whatever the other hand holds. With both there, the right hand takes the weapon and the left the shield |
 | Swing into an attack | Parry |
 | Hold the blade in the strike's path | Block: the blades meet, your hand is pushed back, and a little damage comes through |
 | Swing a shield into a strike, or into an enemy | 🧪 The shield bash: counters the strike, or bumps the enemy (a hard swing sends them flying) |

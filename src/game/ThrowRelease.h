@@ -308,7 +308,7 @@ private:
 // "the katana (right hand), the tanto (left hand), an enemy's saber (right hand)", or "nothing".
 // A hand of -1 is not held.
 inline void DeathList(int katanaHand, int tantoHand, const char* foreign, int foreignHand, char* out,
-                      size_t size) {
+                      size_t size, const char* foreign2 = "", int foreignHand2 = -1) {
     if (!out || size == 0) {
         return;
     }
@@ -327,6 +327,7 @@ inline void DeathList(int katanaHand, int tantoHand, const char* foreign, int fo
     add("the katana", katanaHand);
     add("the tanto", tantoHand);
     add(foreign && foreign[0] ? foreign : "an enemy's weapon", foreignHand);
+    add(foreign2 && foreign2[0] ? foreign2 : "an enemy's weapon", foreignHand2);
     if (at == 0) {
         std::snprintf(out, size, "nothing");
     }

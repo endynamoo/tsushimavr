@@ -4081,6 +4081,11 @@ set_target_properties(backslot_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# The two slots and the two hands: ForeignWeaponGame.cpp itself against stand-ins for the game's code
+# (bout 368). Run: build\bin\two_slots_selftest.exe
+tsv_selftest(two_slots_selftest SOURCES src/game/ForeignWeaponGame.cpp)
+target_compile_definitions(two_slots_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+
 # Offline checks for the walk-up interactions (Walkup.h): the btnk natives' bytes, the answers to
 # the game's reads, the cut's direction, the text-id table, walkup.txt, bamboo repeat. Run:
 #   build\bin\walkup_selftest.exe

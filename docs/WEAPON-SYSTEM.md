@@ -894,6 +894,42 @@ which is a feature of its own, not a row.
 
 **Tests:** foreign_weapon_selftest TestRemainingRows. **Headset:** untested.
 
+## Two slots, two hands: enemy weapons (2026-12-17)
+
+**Why (the owner, bout 368):** "got stuck in my hand when try to stow it with a weapon already
+stowed". The log: a saber on the back, a round shield in the left hand. Four presses for the saber
+were refused ("a weapon already taken"); letting the shield go at the shoulder swapped the saber out
+of the one slot into the open left hand, where it stayed 6 s. One slot served the back and the
+forearm, and one holder served both hands.
+
+**Now** (`BackSlot.h`, `ForeignWeaponGame.cpp`):
+
+- **Each hand has its own** (`HandState g_hand[2]`): two taken weapons at once, any two, one per
+  hand, from the back or off the ground. Each has its own glide, weight, stops (`kForeignSlot`,
+  `kForeignLeftSlot`), recoil pair and grip watch in CameraProbe.cpp. A pole's haft takes the other
+  hand only when that hand is empty. With an enemy's blade in each hand the right one is the first
+  for real hits, the left the second (`RoleOf`).
+- **Two slots** (`backslot::Slot`): the back, the left forearm (shields). Slinging into one never
+  touches the other. Both are let go to and taken from behind the right shoulder, as before; with
+  both full the right hand takes the back's weapon and the left the shield (`TakeFrom`).
+- **A swap in the same slot** (`SlingInto`): the new one goes on and the old one falls, as the hand
+  that slung is open. It comes into that hand only if its grip is closed again.
+- **Nothing stays in an open hand** (`GripHold`): every weapon that comes into a hand counts as
+  gripped, so an open grip lets it go at once; and a watchdog lets go after 250 ms of an open grip
+  in a tracked hand, whatever release was missed. A hand that is not tracked keeps its weapon, as
+  the katana's does, until it is seen again.
+- **Shields guard by side** (RealHit.cpp `g_shield`): one worn on the left arm guards beside one in
+  the right hand. With a shield in each hand the right one bashes.
+- **The record** (`Equipment.h Snapshot::slung[2]`): `mounted back` and `mounted wrist_left`, two
+  items of the same format; old records read as before.
+
+**Log:** `foreign: two taken weapons at once: an enemy's round shield in the left hand, an enemy's
+saber to the right`; `foreign: back slot: SWAP: ... falls from the back: the right hand is open`;
+`foreign: WATCHDOG: ... with its grip open for 250 ms: let go`.
+
+**Tests:** two_slots_selftest (ForeignWeaponGame.cpp itself against stand-ins for the game's code:
+bout 368 from start to end), backslot_selftest, foreign_weapon_selftest. **Headset:** untested.
+
 ## Death release: every held weapon let go at once (2026-12-10)
 
 **Why (the owner, 13:37):** when Jin dies, every held weapon (the katana, the tanto, an enemy's

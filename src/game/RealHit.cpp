@@ -2020,15 +2020,19 @@ std::mutex g_scabbardLock;
 ScabbardFeed g_scabbard;
 uint64_t g_scabbardTick = 0;
 // A held shield (SetShield, ShieldGuard.h): the pose's last feed, and when it came.
+// By its side (2026-12-17): one worn on the left forearm guards beside one held in the right hand;
+// on the same side the held one, fed after, stands.
 std::mutex g_shieldLock;
-ShieldFeed g_shield;
-uint64_t g_shieldTick = 0;
+ShieldFeed g_shield[2];
+uint64_t g_shieldTick[2] = {};
 // And the one in a HAND alone (`held`), for the shield bash (ShieldBash.h): when it came, its own
-// time (QPC seconds) and number, so each feed is followed once; a worn one never mixes in.
-ShieldFeed g_heldShield;
-uint64_t g_heldShieldTick = 0;
-double g_heldShieldTime = 0.0;
+// time (QPC seconds) and number, so each feed is followed once; a worn one never mixes in. With
+// one in each hand the right one bashes (both guard).
+ShieldFeed g_heldShield[2];
+uint64_t g_heldShieldTick[2] = {};
+double g_heldShieldTime[2] = {};
 uint32_t g_heldShieldNumber = 0;
+uint32_t g_heldShieldOf[2] = {};  // each one's last number
 // The bare hands (SetFists, Unarmed.h, hand_to_hand.txt): the pose's last feed, when it came
 // (GetTickCount64), its own time (QPC seconds) and number, so each feed is followed once.
 std::mutex g_fistLock;
@@ -7867,13 +7871,14 @@ void SetShield(const ShieldFeed& feed) {
     QueryPerformanceCounter(&time);
     QueryPerformanceFrequency(&frequency);
     std::lock_guard guard(g_shieldLock);
-    g_shield = feed;
-    g_shieldTick = GetTickCount64();
+    const int s = feed.side == 0 ? 0 : 1;
+    g_shield[s] = feed;
+    g_shieldTick[s] = GetTickCount64();
     if (feed.held) {
-        g_heldShield = feed;
-        g_heldShieldTick = g_shieldTick;
-        g_heldShieldTime = static_cast<double>(time.QuadPart) / static_cast<double>(frequency.QuadPart);
-        ++g_heldShieldNumber;
+        g_heldShield[s] = feed;
+        g_heldShieldTick[s] = g_shieldTick[s];
+        g_heldShieldTime[s] = static_cast<double>(time.QuadPart) / static_cast<double>(frequency.QuadPart);
+        g_heldShieldOf[s] = ++g_heldShieldNumber;
     }
 }
 
@@ -9780,10 +9785,12 @@ void ShieldBashUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     uint32_t number = 0;
     {
         std::lock_guard guard(g_shieldLock);
-        feed = g_heldShield;
-        fresh = g_heldShieldTick != 0 && now - g_heldShieldTick <= 100;
-        time = g_heldShieldTime;
-        number = g_heldShieldNumber;
+        const auto heldNow = [&](int s) { return g_heldShieldTick[s] != 0 && now - g_heldShieldTick[s] <= 100; };
+        const int s = !heldNow(1) && heldNow(0) ? 0 : 1;
+        feed = g_heldShield[s];
+        fresh = heldNow(s);
+        time = g_heldShieldTime[s];
+        number = g_heldShieldOf[s];
     }
     SayBashTally(now);
     if (fresh) {
@@ -11432,16 +11439,15 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
         arms.katanaDrawn = fists.katanaDrawn;
         // A held shield (ShieldGuard.h, 2026-12-12): its hand's guard is the shield's, whatever
         // hand_to_hand.txt says of the forearms; the other forearm keeps its own.
-        {
+        for (int s = 0; s < 2; ++s) {
             ShieldFeed shield;
             bool shieldFresh = false;
             {
                 std::lock_guard guard(g_shieldLock);
-                shield = g_shield;
-                shieldFresh = g_shieldTick != 0 && PoseFresh(g_shieldTick, now);
+                shield = g_shield[s];
+                shieldFresh = g_shieldTick[s] != 0 && PoseFresh(g_shieldTick[s], now);
             }
-            const int s = shield.side;
-            if (shieldFresh && s >= 0 && s < 2 && !out && !Finishing()) {
+            if (shieldFresh && shield.side == s && !out && !Finishing()) {
                 if (!arms.on) {
                     for (int side = 0; side < 2; ++side) {
                         arms.guards[side] = false;  // the forearms' guard is off: only the shield
