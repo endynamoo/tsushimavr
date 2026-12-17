@@ -37,7 +37,7 @@ void TestSettings() {
     Settings s = Parse(false, "");
     Check("settings: on with no file", s.on);
     Check("settings: the defaults",
-          Near(s.speed, 300.0f) && Near(s.across, 0.0f) && Near(s.reach, 300.0f) &&
+          Near(s.speed, 260.0f) && Near(s.across, 0.0f) && Near(s.reach, 300.0f) &&
               s.cooldownMs == 0 && Near(s.cost, 0.0f) && s.key == 0xC35806AF769BB7FFull &&
               s.strike == StrikeKind::Own && !s.keySet && AskKey(s) == 0 &&
               !s.kill && s.fallback == Fallback::Own && Near(s.damage, 4.0f) && !s.probe &&
@@ -60,7 +60,7 @@ void TestSettings() {
           s.fallback == Fallback::Own && s.key == kCounterAsk && !s.badKey);
     s = Parse(true, "speed 5 across 120 reach 0.5 damage 0.5 cost 50 cooldown 500");
     Check("settings: out of range keeps the defaults",
-          Near(s.speed, 300.0f) && Near(s.across, 0.0f) && Near(s.reach, 300.0f) &&
+          Near(s.speed, 260.0f) && Near(s.across, 0.0f) && Near(s.reach, 300.0f) &&
               Near(s.damage, 4.0f) && Near(s.cost, 0.0f) && s.cooldownMs == 0);
     s = Parse(true, "reach 10.5");
     Check("settings: reach at most 10 m", Near(s.reach, 300.0f));
@@ -430,10 +430,10 @@ void TestWords() {
 // the owner's draws; the own cut's reach after an ask that started nothing.
 void TestRework2() {
     Settings s = Parse(false, "");
-    // Owner 2026-12-17 ("triggers too easily"): 300 again, between bout 230's casual draws (30 to 252)
-    // and its meant ones (411 to 794).
-    const float casual[] = {5.0f, 30.0f, 132.0f, 223.0f, 252.0f, 298.0f};
-    const float meant[] = {300.0f, 357.0f, 411.0f, 479.0f, 794.0f};
+    // Owner 2026-12-17 ("triggers too easily"; then "260"): just over bout 230's casual draws (30 to 252),
+    // under its meant ones (411 to 794).
+    const float casual[] = {5.0f, 30.0f, 132.0f, 223.0f, 252.0f};
+    const float meant[] = {260.0f, 298.0f, 357.0f, 411.0f, 479.0f, 794.0f};
     bool ok = true;
     for (float v : casual) ok = ok && !ExitWatch::Qualifies(v, 60.0f, s);
     Check("rework 2: a casual draw is no flash", ok);
@@ -603,7 +603,7 @@ Exit Replay(const LoggedDraw& d, const Settings& s) {
 void TestLoggedDraws() {
     // The draws below were judged at `speed 35` (12-14 to 12-16): the table still checks the watch.
     const Settings s = Parse(true, "speed 35");
-    Check("gesture: the defaults", Near(Parse(false, "").speed, 300.0f) && Near(s.speed, 35.0f) && s.drawMs == 800 && Near(s.cone, 60.0f) &&
+    Check("gesture: the defaults", Near(Parse(false, "").speed, 260.0f) && Near(s.speed, 35.0f) && s.drawMs == 800 && Near(s.cone, 60.0f) &&
                                        Near(s.farCone, 15.0f) && s.readyTick && !s.missPulse);
     const LoggedDraw draws[] = {
         // With an enemy to cut: every one a flash.

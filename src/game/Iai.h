@@ -98,9 +98,10 @@ inline bool CounterMove(uint64_t key) { return key == kCounterMove || key == kCo
 // draws, the six meant ones at 138 to 447 cm/s, the rest at 88 to 273; a slow draw is told apart by
 // its time instead (`draw_time`).
 // 2026-12-17 (the owner: "Iai Flash triggers too easily and ends up feeling like an accident"): back
-// to 300. Bout 230: casual draws 30 to 252 cm/s, meant ones 411 to 794; bouts 357 to 369: 18 draws
-// counted at 137 to 357, three of them at 300 or more.
-inline constexpr float kSpeedDefault = 300.0f;
+// up. Bout 230: casual draws 30 to 252 cm/s, meant ones 411 to 794; bouts 357 to 369: 18 draws
+// counted at 137 to 357. The owner, later that day: "Iai flash should be 260 then no? So it's seen when
+// you draw fast but not slow?": just over the fastest casual draw.
+inline constexpr float kSpeedDefault = 260.0f;
 inline constexpr float kSpeedLeast = 10.0f;
 inline constexpr float kSpeedMost = 4000.0f;
 // Degrees off the draw line (the scabbard's axis) the hand must move: a pull straight along it

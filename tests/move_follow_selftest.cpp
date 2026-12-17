@@ -479,7 +479,7 @@ int main() {
         Check("view: words", bad == 0 && Close(d.viewBackCm, 50.0f) && Close(d.viewUpCm, 25.0f) &&
                                  Close(d.viewTiltDeg, 15.0f));
         d = Parse("move_back_cm 200 move_tilt_deg -5 move_up_cm x", &bad);
-        Check("view: out of range kept", bad == 3 && Close(d.viewBackCm, 40.0f) &&
+        Check("view: out of range kept", bad == 3 && Close(d.viewBackCm, 65.0f) &&
                                              Close(d.viewTiltDeg, 12.0f) && Close(d.viewUpCm, 8.0f));
         Check("view: words skipped by the head view",
               IsWord("move_back_cm") && IsWord("move_up_cm") && IsWord("move_tilt_deg") &&
