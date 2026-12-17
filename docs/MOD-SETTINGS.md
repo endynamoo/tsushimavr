@@ -264,7 +264,7 @@ removes all of these files.
 | `grab_system.txt` | empty file |
 | `prayer_pose.txt` | `apart 0 tilt 0` |
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |
-| `hand_signs.txt` | `probe; step 90; tolerance 29; hold 0.15; timeout 2.7; purity 47; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 out in` |
+| `hand_signs.txt` | `probe; step 90; tolerance 29; hold 0.15; timeout 2.7; purity 47; menutap 1; settle 0.1; spell ghost_host R+90; spell guide L-90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 out in; spell onibi L+90 R+90; spell ikazuchi L+90 L+90; spell tsukumo R-90 R+90; spell hitodama R-90 L-90; spell gofu R-90 L+90; spell urami L-90R-90 L+90R+90; spell sumigakure L-90R+90 R-90; spell kagefumi L-90R+90 R+90; spell reigan L-90R+90 L+90; spell nukegara L-90R+90 L-90; spell shijima L-90R+90 L-90R+90` |
 | `ghost_host.txt` | `visible` |
 | `ki.txt` | empty file |
 | `dismember.txt` | `power 0.8; head_push 0.6; head_push_most 1000; head_lift 450; fly_most 350; head_across 15; head_power 0.4` |

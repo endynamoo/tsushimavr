@@ -12,6 +12,7 @@
 #include "game/EquipmentGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/ItemBannerGame.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/KiGame.h"
 #include "game/Liberation.h"
@@ -29,7 +30,7 @@ constexpr uint64_t kEveryMs = 1000;
 std::mutex g_mu;  // everything below
 Settings g_settings;
 bool g_settingsRead = false;
-Loadout g_loadout = Default();
+Loadout g_loadout = Default();  // worked out again at the first tick, with the arts registered
 std::string g_from = "the first-run loadout (no record read yet)";
 bool g_dirty = false;            // current.jutsu to write
 handsigns::Config g_signs;       // the hand-sign table now
@@ -80,6 +81,15 @@ bool ReadLocked(const std::wstring& stem, Loadout* out, int* bad, int* old = nul
     return LoadText(text, out, bad, old);
 }
 
+// g_mu held. A first-run loadout the player has not changed follows the arts this build has.
+bool RefreshLocked(const char* when) {
+    const std::string was = Describe(g_loadout);
+    if (!Refresh(&g_loadout, g_settings.slots, CastableMask(Arts()))) return false;
+    Log("%s: the first-run loadout, never changed by the player, worked out again (%s): %s -> %s", kName, when,
+        was.c_str(), Describe(g_loadout).c_str());
+    return true;
+}
+
 // g_mu held: the loadout of a save the game just read.
 void LoadForSlot(const std::string& slot) {
     const std::string stem = liberation::SlotStem(slot);
@@ -91,10 +101,10 @@ void LoadForSlot(const std::string& slot) {
     } else if (ReadLocked(kCurrent, &l, &bad, &old)) {
         g_from = "current.jutsu (" + slot + " has no record of its own yet)";
     } else {
-        l = Default(g_settings.slots);
+        l = Default(g_settings.slots, CastableMask(Arts()));
         bad = 0;
         old = 0;
-        g_from = "the first-run loadout (the six basics; no record yet)";
+        g_from = "the first-run loadout (the first arts that can be cast; no record yet)";
     }
     const int dropped = Fit(&l, g_settings.slots);
     g_loadout = l;
@@ -103,6 +113,7 @@ void LoadForSlot(const std::string& slot) {
         dropped ? (", " + std::to_string(dropped) + " taken off to fit jutsu_loadout.txt's slots").c_str() : "",
         old ? (", " + std::to_string(old) + " old id(s) read as the arts that replaced them (written back new)").c_str()
             : "");
+    RefreshLocked("the arts with code now");
     g_dirty = true;  // current.jutsu follows the save in play (and an old id is written back new)
 }
 
@@ -119,6 +130,8 @@ PageIn PageInput() {
     }
     in.settings = settings;
     in.unit = ki::Unit();
+    static const onehandseal::Table tips = ActiveTips(Arts());  // registered at load: the same all session
+    in.tips = &tips;
     for (int i = 0; i < kSpells; ++i) {
         const Spell s = static_cast<Spell>(i);
         const Rule r = CostNow(s);
@@ -126,6 +139,14 @@ PageIn PageInput() {
         in.spells[i].smokeFirst = r.smokeFirst;
         in.spells[i].selfPays = r.selfPays;
         in.spells[i].clap = ClapWords(signs, SpellId(s));
+        in.spells[i].built = Arts().Of(s) != nullptr;
+        if (StandsFor(Arts(), s)) {  // the old spell, until the art's own code is registered
+            const Shown shown = ShownOf(Arts(), s);
+            in.spells[i].name = shown.name;
+            in.spells[i].kanji = shown.kanji;
+            in.spells[i].button = shown.button;
+            in.spells[i].says = shown.says;
+        }
     }
     return in;
 }
@@ -156,7 +177,7 @@ bool Row(const std::string& id, std::string* status) {
         }
         case RowAsk::What::More:
             g_page.view = View::List;
-            g_page.first = NextFirst(g_page.first);
+            g_page.first = NextFirst(g_page.first, CastableMask(Arts()), &g_loadout);
             return true;
         case RowAsk::What::Pick:
             g_page.view = View::Detail;
@@ -164,11 +185,15 @@ bool Row(const std::string& id, std::string* status) {
             return true;
         case RowAsk::What::Equip:
         case RowAsk::What::TakeOff: {
+            if (a.what == RowAsk::What::Equip && !Arts().Of(a.spell)) {
+                *status = "Not changed: not built yet.";
+                Log("%s: the Jutsu page equips %s: REFUSED: not built yet", kName, SpellId(a.spell));
+                return false;
+            }
             const Change c = a.what == RowAsk::What::Equip ? Equip(&g_loadout, a.spell, g_settings.slots)
                                                            : TakeOff(&g_loadout, a.spell);
             const bool ok = c == Change::Equipped || c == Change::TakenOff;
-            const SpellInfo* info = InfoOf(a.spell);
-            const std::string name = Known(g_loadout, a.spell) && info ? info->name : "???";
+            const std::string name = Known(g_loadout, a.spell) ? ShownOf(Arts(), a.spell).name : "???";
             *status = ok ? name + (c == Change::Equipped ? " equipped." : " taken off.")
                          : std::string("Not changed: ") + ChangeName(c) + ".";
             Log("%s: the Jutsu page %s %s: %s; the loadout now: %s", kName,
@@ -204,10 +229,15 @@ void Tick(const std::wstring& dir) {
     }
     std::lock_guard lock(g_mu);
     if (!g_settingsRead || s.on != g_settings.on || s.slots != g_settings.slots) {
+        const bool first = !g_settingsRead;
         g_settingsRead = true;
         g_settings = s;
+        if (first && g_handledReads == 0) g_loadout = Default(s.slots, CastableMask(Arts()));
+        const bool again = RefreshLocked("jutsu_loadout.txt changed");
         const int dropped = Fit(&g_loadout, s.slots);
-        if (dropped) g_dirty = true;
+        // Written only once a save's loadout has been read: before that this is not the player's, and
+        // current.jutsu (what a save with no record of its own takes) must not be lost to it.
+        if ((again || dropped) && g_handledReads != 0) g_dirty = true;
         Log("%s: jutsu_loadout.txt %s: %s, %d slots%s; the loadout: %s (from %s)%s", kName,
             there ? "read" : "not there", s.on ? "ON (only equipped jutsu cast; the VR menu's Jutsu page)"
                                                : "OFF (every jutsu casts, as before the loadout)",
@@ -250,7 +280,7 @@ Gate Ask(Spell spell) {
     if (g == Gate::Refused) {
         Log("%s: %s REFUSED: not equipped (equip it on the VR menu's Jutsu page; jutsu_loadout.txt off lets every "
             "jutsu cast); equipped: %s",
-            kName, SpellName(spell), Describe(g_loadout).c_str());
+            kName, ShownOf(Arts(), spell).name, Describe(g_loadout).c_str());
     } else if (g == Gate::Discover) {
         Log("%s: %s is a secret not found yet: this cast goes and finds it", kName, SpellId(spell));
     }

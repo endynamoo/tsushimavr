@@ -216,6 +216,39 @@ inline const char* SpellName(Spell s) {
     return info ? info->name : "?";
 }
 
+// The four spells the arts replace, as the player has them until the art that takes the place is
+// registered (2026-12-17: "each only when its art is registered"): while the art's code is a
+// stand-in (JutsuArts.h Art::interim), it keeps the old spell's name, sign and two-hand power
+// (JutsuArts.h ShownOf, ActiveSigns, PowerNow).
+struct OldSpell {
+    const char* id;
+    Spell now;            // the art that takes its place
+    const char* name;
+    const char* kanji;
+    const char* button;   // one word
+    const char* says;
+    const char* signs2h;  // the two-hand chain the player knows
+    const char* signs1h;  // the one-hand tips
+    float power;          // what two hands give it
+};
+inline constexpr OldSpell kOldTable[] = {
+    {"chi_homura", Spell::Urami, "Chi-Homura", "\xE8\xA1\x80\xE7\x84\x94", "Chi-Homura",
+     "A toggle: the blade burns, and your hits heal you", "L+90", "in", 2.0f},
+    {"kemuri", Spell::Sumigakure, "Kemuri", "\xE7\x85\x99", "Kemuri", "A smoke bomb at your feet", "R-90", "back",
+     3.0f},
+    {"hachiman", Spell::Ikazuchi, "Hachiman's Fury", "", "Hachiman", "A chain of dash-cuts through up to 3 enemies",
+     "L-90R-90 L+90R+90", "out back", 5.0f / 3.0f},
+    {"spirit_dog", Spell::Tsukumo, "Spirit Dog", "", "Dog", "A dog fights on your side", "L-90R+90", "out in", 1.5f},
+};
+
+// The old spell the art `s` takes the place of, nullptr for none.
+inline const OldSpell* OldOf(Spell s) {
+    for (const OldSpell& o : kOldTable) {
+        if (o.now == s) return &o;
+    }
+    return nullptr;
+}
+
 // The spell an old id names (the Legends copies' ids, 2026-12-16): Count for none.
 inline Spell OldId(const std::string& id) {
     for (const SpellInfo& row : kSpellTable) {

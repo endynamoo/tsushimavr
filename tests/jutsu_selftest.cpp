@@ -1,15 +1,21 @@
 // Offline checks for the jutsu rules (src/game/Jutsu.h): the spells' ids, jutsu.txt, each
 // spell's cost and cooldown, the refusals (cooldown, Resolve), Kemuri's smoke bomb first and its
 // Resolve when there is none, infinite Resolve, the rules off, the refund; and the seal stance's
-// feel: the hum every 0.5 s and the tick half way to a sign.
+// feel: the hum every 0.5 s and the tick half way to a sign. The onryō's arts: the spell table (its
+// words, its signs against both sign tables, its Ki rows, the old ids) and the registration
+// (JutsuArts.h: stand-ins, refusals, every spell's cast sound, what is shown while one stands in).
 
 #include <cmath>
 #include <cstdio>
 #include <string>
 
 #include "game/Hachiman.h"
+#include "game/InGameMenu.h"
 #include "game/Jutsu.h"
+#include "game/JutsuArts.h"
 #include "game/SpiritDog.h"
+
+#include "jutsu_registries.h"
 
 namespace js = tsv::jutsu;
 namespace hm = tsv::jutsu::hachiman;
@@ -51,7 +57,19 @@ void TestIds() {
     for (int i = 0; i < js::kSpells; ++i) {
         const js::Spell spell = static_cast<js::Spell>(i);
         js::Spell back = js::Spell::Count;
-        Check("ids: round trip", js::SpellOfId(js::SpellId(spell), &back) && back == spell);
+        bool old = true;
+        Check("ids: round trip", js::SpellOfId(js::SpellId(spell), &back, &old) && back == spell && !old);
+    }
+    // The four replaced spells' ids are the arts that took their places.
+    const struct {
+        const char* old;
+        const char* now;
+    } olds[] = {{"chi_homura", "urami"}, {"kemuri", "sumigakure"}, {"hachiman", "ikazuchi"}, {"spirit_dog", "tsukumo"}};
+    for (const auto& o : olds) {
+        bool old = false;
+        Check((std::string("ids: old ") + o.old).c_str(),
+              js::SpellOfId(o.old, &s, &old) && old && std::string(js::SpellId(s)) == o.now && js::OldId(o.old) == s &&
+                  js::OldOf(s) && std::string(js::OldOf(s)->id) == o.old);
     }
 }
 
@@ -172,42 +190,161 @@ void TestGuideAndOff() {
     Check("off: no cooldown", d.refusal == js::Refusal::None);
     Check("names", std::string(js::RefusalName(js::Refusal::Resolve)) == "not enough Resolve" &&
                        std::string(js::PayName(js::Pay::SmokeBomb)) == "one smoke bomb" &&
-                       std::string(js::SpellName(js::Spell::Kemuri)) == "Kemuri");
+                       std::string(js::SpellName(js::Spell::Sumigakure)) == "Sumigakure");
     js::Book never;
     Check("count: nothing", never.Decide(js::Spell::Count, c, Have(0, 0.0f)).refusal == js::Refusal::None);
 }
 
-void TestHachimanRules() {
-    Check("fury: no cooldown by default", Near(js::Parse("").rule(js::Spell::Hachiman).cooldownS, 0.0f));
+// Ikazuchi's row, Hachiman's Fury's until it comes (its old words still read).
+void TestIkazuchiRules() {
+    Check("ikazuchi: no cooldown by default", Near(js::Parse("").rule(js::Spell::Ikazuchi).cooldownS, 0.0f));
     const js::Config d = js::Parse("cooldown hachiman 60\n");
-    Check("fury: 3 Resolve, 60 s set, paid here", Near(d.rule(js::Spell::Hachiman).cost, 3.0f) &&
-                                                  Near(d.rule(js::Spell::Hachiman).cooldownS, 60.0f) &&
-                                                  !d.rule(js::Spell::Hachiman).selfPays &&
-                                                  !d.rule(js::Spell::Hachiman).smokeFirst);
-    Check("fury: no flurry key by default", d.flurryKey == 0);
+    Check("ikazuchi: 2 Resolve, 60 s set by the old id, paid here",
+          Near(d.rule(js::Spell::Ikazuchi).cost, 2.0f) && Near(d.rule(js::Spell::Ikazuchi).cooldownS, 60.0f) &&
+              !d.rule(js::Spell::Ikazuchi).selfPays && !d.rule(js::Spell::Ikazuchi).smokeFirst);
+    Check("ikazuchi: no flurry key by default", d.flurryKey == 0);
     js::Book b;
-    js::Decision x = b.Decide(js::Spell::Hachiman, d, Have(0, 2.9f));
-    Check("fury: 2.9 Resolve refused, needs 3", x.refusal == js::Refusal::Resolve && Near(x.need, 3.0f));
-    x = b.Decide(js::Spell::Hachiman, d, Have(0, 3.0f, 5));
-    Check("fury: 3 Resolve, 3 spent (smoke bombs never pay)",
-          x.refusal == js::Refusal::None && x.pay == js::Pay::Resolve && Near(x.resolve, 3.0f));
-    b.Commit(js::Spell::Hachiman, d, 1000);
-    x = b.Decide(js::Spell::Hachiman, d, Have(60000, 9.0f));
-    Check("fury: cooling 59 s later", x.refusal == js::Refusal::Cooldown && Near(x.leftS, 1.0f));
-    x = b.Decide(js::Spell::Hachiman, d, Have(61000, 9.0f));
-    Check("fury: again after 60 s", x.refusal == js::Refusal::None);
-    b.Commit(js::Spell::Hachiman, d, 61000);
-    b.Refund(js::Spell::Hachiman);  // no enemy in reach
-    Check("fury: refunded with nothing to strike", b.Decide(js::Spell::Hachiman, d, Have(61001, 3.0f)).refusal ==
-                                                        js::Refusal::None);
-    x = b.Decide(js::Spell::Hachiman, d, Have(61001, 0.0f, 0, true, true));
-    Check("fury: infinite Resolve, free", x.refusal == js::Refusal::None && x.pay == js::Pay::Free);
+    js::Decision x = b.Decide(js::Spell::Ikazuchi, d, Have(0, 1.9f));
+    Check("ikazuchi: 1.9 Resolve refused, needs 2", x.refusal == js::Refusal::Resolve && Near(x.need, 2.0f));
+    x = b.Decide(js::Spell::Ikazuchi, d, Have(0, 2.0f, 5));
+    Check("ikazuchi: 2 Resolve, 2 spent (smoke bombs never pay)",
+          x.refusal == js::Refusal::None && x.pay == js::Pay::Resolve && Near(x.resolve, 2.0f));
+    b.Commit(js::Spell::Ikazuchi, d, 1000);
+    x = b.Decide(js::Spell::Ikazuchi, d, Have(60000, 9.0f));
+    Check("ikazuchi: cooling 59 s later", x.refusal == js::Refusal::Cooldown && Near(x.leftS, 1.0f));
+    x = b.Decide(js::Spell::Ikazuchi, d, Have(61000, 9.0f));
+    Check("ikazuchi: again after 60 s", x.refusal == js::Refusal::None);
+    b.Commit(js::Spell::Ikazuchi, d, 61000);
+    b.Refund(js::Spell::Ikazuchi);  // no enemy in reach
+    Check("ikazuchi: refunded with nothing to strike",
+          b.Decide(js::Spell::Ikazuchi, d, Have(61001, 3.0f)).refusal == js::Refusal::None);
+    x = b.Decide(js::Spell::Ikazuchi, d, Have(61001, 0.0f, 0, true, true));
+    Check("ikazuchi: infinite Resolve, free", x.refusal == js::Refusal::None && x.pay == js::Pay::Free);
     const js::Config k = js::Parse("key hachiman C35806AF2D079700\nkey kemuri 12\nkey hachiman 0\nkey hachiman zz\n"
                                    "key hachiman 0x1234567890ABCDEF0\n");
-    Check("fury: key in hex, only for hachiman, not 0, at most 16 digits",
+    Check("ikazuchi: key in hex, only for it, not 0, at most 16 digits",
           k.flurryKey == 0xC35806AF2D079700ull && k.badLines == 4);
-    Check("fury: 0x prefix", js::Parse("key hachiman 0x00ff\n").flurryKey == 0xFFull);
-    Check("fury: name", std::string(js::SpellName(js::Spell::Hachiman)) == "Hachiman's Fury");
+    Check("ikazuchi: 0x prefix, the new word", js::Parse("key ikazuchi 0x00ff\n").flurryKey == 0xFFull);
+    Check("costs: an old id in jutsu.txt", Near(js::Parse("cost chi_homura 1.5\n").rule(js::Spell::Urami).cost, 1.5f));
+}
+
+// --- The spell table (docs/JUTSU-TREE.md 2) ---------------------------------------------------
+
+void TestTable() {
+    const tsv::handsigns::Config two = tsv::handsigns::Parse(true, tsv::handsigns::kBetaTable);
+    int basics = 0;
+    for (int i = 0; i < js::kSpells; ++i) {
+        const js::Spell s = static_cast<js::Spell>(i);
+        const js::SpellInfo& row = js::kSpellTable[i];
+        const std::string at = std::string("table: ") + row.id + ": ";
+        Check((at + "in its place").c_str(), row.spell == s);
+        Check((at + "a name, one line, one word for a button").c_str(),
+              *row.name && *row.says && tsv::ingamemenu::OneWord(row.button));
+        for (const char* text : {row.name, row.says, row.button}) {
+            const std::string t = std::string(" ") + text + " ";
+            Check((at + "gender-neutral, no base game's names").c_str(),
+                  t.find(" he ") == std::string::npos && t.find(" his ") == std::string::npos &&
+                      t.find(" him ") == std::string::npos && t.find("Jin") == std::string::npos &&
+                      t.find("Tsushima") == std::string::npos);
+        }
+        // Its signs are the two tables'.
+        Check((at + "its two-hand signs are hand_signs.txt's").c_str(), js::ChainOf(two, s) == row.signs2h);
+        Check((at + "its tips are the one-hand seal's").c_str(), tsv::onehandseal::TipsOf(row.id) == row.signs1h);
+        Check((at + "two hands only has no tips").c_str(), row.twoHandsOnly == (*row.signs1h == 0));
+        // ... and begin with its school's (the mod's own kept spells have their one sign each).
+        const bool own = s == js::Spell::GhostHost || s == js::Spell::Genjutsu;
+        if (row.school != js::School::None && !own) {
+            const js::SchoolInfo& school = js::SchoolOf(row.school);
+            Check((at + "begins with its school's sign").c_str(),
+                  js::ChainStarts(school.sign2h, row.signs2h) && std::string(school.sign2h) != row.signs2h &&
+                      (row.twoHandsOnly || js::ChainStarts(school.tips1h, row.signs1h)));
+        }
+        Check((at + "its Ki row").c_str(),
+              s == js::Spell::Guide ? row.ability == tsv::ki::Ability::Count
+                                    : std::string(tsv::ki::AbilityId(row.ability)) == row.id);
+        Check((at + "a cast sound").c_str(), tsv::jutsusynth::CastLike(row.sound));
+        Check((at + "no cooldown").c_str(), Near(row.rule.cooldownS, 0.0f));
+        if (row.tier == 0 && !row.secret && s != js::Spell::Guide) ++basics;
+        const js::OldSpell* o = js::OldOf(s);
+        Check((at + "what it replaces").c_str(), std::string(row.replaces) == (o ? o->id : ""));
+        if (o) {
+            Check((at + "the old spell's words").c_str(),
+                  *o->name && *o->says && tsv::ingamemenu::OneWord(o->button) && o->power > 1.0f);
+        }
+    }
+    Check("table: nine known from the start (the six basics, Sumigakure, Ghost Host, Genjutsu)", basics == 9);
+    // The old spells' signs are the table's they came from.
+    const tsv::handsigns::Config legends = tsv::handsigns::Parse(true, tsv::handsigns::kBetaLegends);
+    for (const js::OldSpell& o : js::kOldTable) {
+        Check((std::string("old: ") + o.id + ": its signs are v0.3.5's").c_str(), js::ChainOf(legends, o.now) == o.signs2h);
+    }
+    Check("signs: a chain starts another at a word",
+          js::ChainStarts("R-90", "R-90 L+90") && js::ChainStarts("in", "in") &&
+              !js::ChainStarts("L-90", "L-90R+90 R-90") && !js::ChainStarts("", "in"));
+}
+
+// --- The registration (JutsuArts.h) -------------------------------------------------------------
+
+bool CastA(const js::CastIn&) { return true; }
+bool CastB(const js::CastIn&) { return false; }
+
+void TestRegistry() {
+    js::Registry r;
+    Check("arts: none, none castable", r.Count() == 0 && js::CastableMask(r) == 0 && !r.Of(js::Spell::Gofu));
+    Check("arts: a new one",
+          r.Add({.id = "gofu", .cast = CastA}) == js::Added::New && r.Of(js::Spell::Gofu)->cast == CastA);
+    Check("arts: twice is refused, the first kept",
+          r.Add({.id = "gofu", .cast = CastB}) == js::Added::Twice && r.Of(js::Spell::Gofu)->cast == CastA);
+    Check("arts: an unknown id, an old id, no cast, no id",
+          r.Add({.id = "fireball", .cast = CastA}) == js::Added::Unknown &&
+              r.Add({.id = "chi_homura", .cast = CastA}) == js::Added::Unknown &&
+              r.Add({.id = "onibi"}) == js::Added::NoCast &&
+              r.Add({.id = nullptr, .cast = CastA}) == js::Added::Unknown);
+    // A stand-in, in either order.
+    Check("arts: the art's own replaces its stand-in",
+          r.Add({.id = "urami", .cast = CastA, .interim = true}) == js::Added::New && r.Of(js::Spell::Urami)->interim &&
+              r.Add({.id = "urami", .cast = CastB}) == js::Added::Replaced && !r.Of(js::Spell::Urami)->interim &&
+              r.Of(js::Spell::Urami)->cast == CastB);
+    Check("arts: a stand-in after the art's own is not used",
+          r.Add({.id = "gofu", .cast = CastB, .interim = true}) == js::Added::Kept &&
+              r.Of(js::Spell::Gofu)->cast == CastA);
+    Check("arts: the castable ones", js::CastableMask(r) == ((1u << static_cast<int>(js::Spell::Gofu)) |
+                                                             (1u << static_cast<int>(js::Spell::Urami))));
+    std::string missing;
+    const std::string have = js::Describe(testarts::Today(), &missing);
+    Check("arts: said at start", have.find("urami (stand-in: the old spell)") != std::string::npos &&
+                                     missing == "gofu, hitodama, onibi, kagefumi, reigan, nukegara, shijima");
+
+    // Every registered spell has a cast sound (the owner, 2026-12-16: "Jutsus should always get
+    // sounds"): its row's, or its own, which must be one.
+    Check("sounds: every spell of the table, with no art of its own",
+          js::FirstWithoutSound(js::Registry()) == js::Spell::Count);
+    for (const js::Registry& arts : {testarts::Today(), testarts::Full()}) {
+        bool all = true;
+        for (int i = 0; i < js::kSpells; ++i) {
+            const js::Spell s = static_cast<js::Spell>(i);
+            if (arts.Of(s)) all = all && !tsv::jutsusynth::Render(arts.SoundFor(s)).empty();
+        }
+        Check("sounds: every registered spell's is there to play", all && js::FirstWithoutSound(arts) == js::Spell::Count);
+    }
+    using tsv::jutsusynth::Sound;
+    js::Registry own;
+    Check("sounds: an art's own", own.Add({.id = "gofu", .cast = CastA, .sound = Sound::Cast}) == js::Added::New &&
+                                      own.SoundFor(js::Spell::Gofu) == Sound::Cast &&
+                                      own.SoundFor(js::Spell::Onibi) == Sound::CastElements);
+    Check("sounds: the loop or the fizzle is refused",
+          own.Add({.id = "onibi", .cast = CastA, .sound = Sound::Drone}) == js::Added::BadSound &&
+              own.Add({.id = "onibi", .cast = CastA, .sound = Sound::Fizzle}) == js::Added::BadSound &&
+              !own.Of(js::Spell::Onibi));
+
+    // What the player reads: the old spell while it stands in, the art once it is there.
+    const js::Registry today = testarts::Today();
+    const js::Registry full = testarts::Full();
+    Check("shown: Chi-Homura until Urami comes",
+          std::string(js::ShownOf(today, js::Spell::Urami).name) == "Chi-Homura" &&
+              std::string(js::ShownOf(full, js::Spell::Urami).name) == "Urami");
+    Check("shown: the mod's own by their names",
+          std::string(js::ShownOf(today, js::Spell::GhostHost).name) == "Ghost Host");
 }
 
 hm::Foe F(float dx, float dy, bool ok = true) {
@@ -331,7 +468,7 @@ void TestGenjutsu() {
 
 void TestSpiritDog() {
     js::Spell s = js::Spell::Count;
-    Check("dog: its id", js::SpellOfId("spirit_dog", &s) && s == js::Spell::SpiritDog);
+    Check("dog: its old id is Tsukumo's", js::SpellOfId("spirit_dog", &s) && s == js::Spell::Tsukumo);
     Check("dog: no cooldown by default", Near(js::Parse("").rule(js::Spell::SpiritDog).cooldownS, 0.0f));
     const js::Config d = js::Parse("cooldown spirit_dog 45\n");
     Check("dog: 2 Resolve, 45 s set, paid here", Near(d.rule(js::Spell::SpiritDog).cost, 2.0f) &&
@@ -464,7 +601,9 @@ int main() {
     TestGhostHost();
     TestKemuri();
     TestGuideAndOff();
-    TestHachimanRules();
+    TestIkazuchiRules();
+    TestTable();
+    TestRegistry();
     TestHachimanPlan();
     TestHachimanChain();
     TestSpiritDog();

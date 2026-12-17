@@ -391,15 +391,22 @@ inline std::vector<float> CastElements() {
                            static_cast<float>(std::fmin(1.0, t / 0.03) * std::exp(-t / 0.35));
         const float rumble = rumbleLow.Step(brown.Step(rumbleNoise.Next(), 40.0f), 120.0f) *
                              static_cast<float>(std::fmin(1.0, t / 0.02) * std::exp(-t / 0.45));
-        b[i] = 1.2f * crack + 1.4f * fire + 60.0f * rumble;
+        b[i] = 1.6f * crack + 2.0f * fire + 22.0f * rumble;
     }
     Finish(&b, 0.85f, 0.05f);
     return b;
 }
 
+// A temple bell's partials (inharmonic, each a detuned pair that beats), for CastSpirit's tail.
+// (The sign ticks' crystal chime had the same ones until the ticks became air slices, 2026-12-16.)
+inline constexpr double kTempleBellRatio[4] = {1.0, 2.76, 5.40, 8.93};
+inline constexpr double kTempleBellAmp[4] = {1.0, 0.45, 0.25, 0.12};
+inline constexpr double kTempleBellDecay[4] = {0.3, 0.14, 0.07, 0.035};  // s: e^-1 (CastSpirit: twice as long)
+inline constexpr double kTempleBellBeat[4] = {2.1, 3.3, 4.7, 6.1};       // Hz between each pair
+
 // Gofu's, Hitodama's, Tsukumo's: a breath in (noise band-passed from 400 Hz up to 2 kHz over
 // 0.3 s) under a glide from E4 up to E5 (330 -> 659 Hz), into a temple bell's tail at E5 (the
-// chime's partials, slower) from 0.28 s.
+// partials above, slower) from 0.28 s.
 inline std::vector<float> CastSpirit() {
     std::vector<float> b(static_cast<size_t>(Samples(kSchoolCastS)));
     Noise noise;
@@ -421,9 +428,9 @@ inline std::vector<float> CastSpirit() {
             const double u = t - 0.28;
             double sum = 0.0;
             for (int k = 0; k < 4; ++k) {
-                const double hz = kBellHz * kChimeRatio[k];
-                sum += kChimeAmp[k] * std::exp(-u / (2.0 * kChimeDecay[k])) *
-                       0.5 * (std::sin(kTwoPi * hz * u) + std::sin(kTwoPi * (hz + kChimeBeat[k]) * u));
+                const double hz = kBellHz * kTempleBellRatio[k];
+                sum += kTempleBellAmp[k] * std::exp(-u / (2.0 * kTempleBellDecay[k])) *
+                       0.5 * (std::sin(kTwoPi * hz * u) + std::sin(kTwoPi * (hz + kTempleBellBeat[k]) * u));
             }
             bell = static_cast<float>(std::fmin(1.0, u / 0.004) * sum);
         }

@@ -148,6 +148,116 @@ private:
     int notes_ = 0;
 };
 
+// The spells that can be cast now, a bit a Spell: each with code, a stand-in's included
+// (JutsuLoadout.h: the first-run loadout equips only these).
+static_assert(kSpells <= 32, "a bit a spell");
+inline uint32_t CastableMask(const Registry& r) {
+    uint32_t mask = 0;
+    for (int i = 0; i < kSpells; ++i) {
+        if (r.Of(static_cast<Spell>(i))) mask |= 1u << i;
+    }
+    return mask;
+}
+
+// --- The four replaced spells, until their arts are registered (2026-12-17) --------------------
+//
+// "Urami replaces Chi-Homura, Sumigakure Kemuri, Ikazuchi Hachiman's Fury, Tsukumo the Spirit Dog,
+// each only when its art is registered": while a stand-in answers for an art, the player sees and
+// makes the old spell.
+
+// The old spell shown and signed in place of `s` now (nullptr: the art itself).
+inline const OldSpell* StandsFor(const Registry& r, Spell s) {
+    const Art* a = r.Of(s);
+    return a && a->interim ? OldOf(s) : nullptr;
+}
+
+// What the player reads of a spell now.
+struct Shown {
+    const char* name = "?";
+    const char* kanji = "";
+    const char* button = "";
+    const char* says = "";
+};
+inline Shown ShownOf(const Registry& r, Spell s) {
+    if (const OldSpell* o = StandsFor(r, s)) return Shown{o->name, o->kanji, o->button, o->says};
+    const SpellInfo* info = InfoOf(s);
+    return info ? Shown{info->name, info->kanji, info->button, info->says} : Shown{};
+}
+
+// What two hands give it now: the old spell's while it stands in (Chi-Homura's heal x2), else the
+// art's (Jutsu.h PowerOf).
+inline float PowerNow(const Registry& r, Spell s, bool empowered) {
+    if (!empowered) return 1.0f;
+    const OldSpell* o = StandsFor(r, s);
+    return o ? o->power : PowerOf(s, true);
+}
+
+// The signs of every spell now, worked out from what is registered:
+//   - a stand-in: the old spell's own signs (nothing a player does today changes);
+//   - a registered art: its own signs; but where those are still a live old spell's (Urami's are
+//     Hachiman's Fury's), the art keeps the signs of the spell it replaced until that one goes too;
+//   - an art with no code: its own signs (they are refused: "not built yet"), unless an old spell's
+//     sign still starts them: then none, so that the old sign casts at once.
+// A live old sign that is also a registered art's school sign casts when no art's sign follows
+// (HandSigns.h kAloneS). With every art registered these are the shipped tables, unchanged.
+struct SignsNow {
+    const char* signs2h[kSpells] = {};  // "" none now
+    const char* signs1h[kSpells] = {};
+    std::string old;      // "urami as chi_homura" (its sign now is the old spell's), for the log
+    std::string left;     // the arts with no sign now
+};
+
+// `a` is `b`, or its first signs (both are words).
+inline bool ChainStarts(const std::string& a, const std::string& b) {
+    return !a.empty() && (a == b || (b.size() > a.size() && b.compare(0, a.size(), a) == 0 && b[a.size()] == ' '));
+}
+
+inline SignsNow ActiveSigns(const Registry& r) {
+    SignsNow out;
+    bool old[kSpells] = {};
+    const auto add = [](std::string* list, const std::string& word) { *list += (list->empty() ? "" : ", ") + word; };
+    const auto useOld = [&](int i, const OldSpell& o) {
+        old[i] = true;
+        out.signs2h[i] = o.signs2h;
+        out.signs1h[i] = o.signs1h;
+        add(&out.old, std::string(kSpellTable[i].id) + " as " + o.id);
+    };
+    for (int i = 0; i < kSpells; ++i) {
+        out.signs2h[i] = out.signs1h[i] = "";
+        if (const OldSpell* o = StandsFor(r, static_cast<Spell>(i))) useOld(i, *o);
+    }
+    for (int i = 0; i < kSpells; ++i) {
+        const Spell s = static_cast<Spell>(i);
+        if (old[i] || !r.Of(s)) continue;
+        bool taken = false;
+        for (const OldSpell& o : kOldTable) {
+            taken = taken || (o.now != s && StandsFor(r, o.now) && std::string(o.signs2h) == kSpellTable[i].signs2h);
+        }
+        const OldSpell* mine = OldOf(s);
+        if (taken && mine) {
+            useOld(i, *mine);
+        } else {
+            out.signs2h[i] = kSpellTable[i].signs2h;
+            out.signs1h[i] = kSpellTable[i].signs1h;
+        }
+    }
+    for (int i = 0; i < kSpells; ++i) {
+        if (r.Of(static_cast<Spell>(i))) continue;
+        bool started = false;
+        for (int k = 0; k < kSpells; ++k) {
+            started = started || (old[k] && (ChainStarts(out.signs2h[k], kSpellTable[i].signs2h) ||
+                                             ChainStarts(out.signs1h[k], kSpellTable[i].signs1h)));
+        }
+        if (started) {
+            add(&out.left, kSpellTable[i].id);
+        } else {
+            out.signs2h[i] = kSpellTable[i].signs2h;
+            out.signs1h[i] = kSpellTable[i].signs1h;
+        }
+    }
+    return out;
+}
+
 // The one registry (any thread after start; from static initialisers at load).
 inline Registry& Arts() {
     static Registry registry;
@@ -201,6 +311,55 @@ inline std::string ChainOf(const handsigns::Config& c, Spell s) {
         return out;
     }
     return "";
+}
+
+// A hand-sign table with exactly the shipped spells (HandSigns.h kBetaTable's; its settings may be
+// the player's), not a player's own.
+inline bool IsShippedTable(const handsigns::Config& c) {
+    int rows = 0;
+    for (const SpellInfo& row : kSpellTable) rows += *row.signs2h ? 1 : 0;
+    if (c.builtIn || static_cast<int>(c.spells.size()) != rows) return false;
+    for (const handsigns::Spell& spell : c.spells) {
+        Spell s = Spell::Count;
+        bool old = false;
+        if (spell.effect != spell.id || !SpellOfId(spell.effect, &s, &old) || old) return false;
+        if (ChainOf(c, s) != InfoOf(s)->signs2h) return false;
+    }
+    return true;
+}
+
+// The hand-sign table in use: the shipped one with each spell's signs as they are now (ActiveSigns);
+// a player's own is never touched (its old ids cast as they always did).
+inline handsigns::Config ActiveTable(const handsigns::Config& c, const Registry& r) {
+    if (!IsShippedTable(c)) return c;
+    const SignsNow now = ActiveSigns(r);
+    handsigns::Config out = c;
+    out.spells.clear();
+    for (const handsigns::Spell& spell : c.spells) {
+        Spell s = Spell::Count;
+        if (!SpellOfId(spell.effect, &s) || !*now.signs2h[static_cast<int>(s)]) continue;
+        handsigns::Spell one = spell;
+        one.signs.clear();
+        bool ok = true;
+        for (const std::string& word : handsigns::Words(now.signs2h[static_cast<int>(s)])) {
+            handsigns::Sign sign;
+            ok = ok && handsigns::ParseSign(word, &sign, c.step);
+            one.signs.push_back(sign);
+        }
+        out.spells.push_back(ok ? one : spell);
+    }
+    return out;
+}
+
+// The one-hand and fist seals' table in use (OneHandSeal.h Recognizer::SetTable), the same way.
+inline onehandseal::Table ActiveTips(const Registry& r) {
+    const SignsNow now = ActiveSigns(r);
+    onehandseal::Table t;
+    for (int i = 0; i < kSpells; ++i) {
+        onehandseal::Entry e;
+        if (onehandseal::ParseTips(kSpellTable[i].id, now.signs1h[i], &e)) t.Add(e);
+    }
+    return t;
 }
 
 // What a hand-sign table (hand_signs.txt, read) says about the arts, for the log at load: its old
