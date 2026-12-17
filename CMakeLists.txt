@@ -3610,6 +3610,10 @@ tsv_selftest(arrow_aim_selftest)
 # shot in a fan (MultiHold.h, multi_hold.txt). Run: build/bin/multi_hold_selftest.exe
 tsv_selftest(multi_hold_selftest)
 
+# The hand on the kunai: the reach, one to three held, the release (KunaiHand.h, kunai_pose.txt), and
+# its shapes against the held kunai. Run: build/bin/kunai_hand_selftest.exe
+tsv_selftest(kunai_hand_selftest)
+
 # What the player stuck in a body follows the bone it went into: through the ragdoll, a flying head,
 # a cut-off part (StuckFollow.h). Run: build/bin/stuck_follow_selftest.exe
 tsv_selftest(stuck_follow_selftest)
