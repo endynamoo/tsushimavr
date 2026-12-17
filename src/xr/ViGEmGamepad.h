@@ -44,8 +44,9 @@ void PressB(PressWho who = PressWho::Unknown);
 // Presses START (the menu button) for the player, 120 ms: the pause menu, where the game
 // offers its own cutscene skip (skip_candidate.txt, docs/CUTSCENE-SKIP.md).
 void PressStart(PressWho who = PressWho::Unknown);
-// Presses BACK (the pad's touch pad: the game's map) for the player, 120 ms (the in-game VR
-// menu's Map, InGameMenuGame.cpp).
+// Presses BACK (the pad's touch pad's press, raw bit 18) for the player, 120 ms: in play the
+// game's Focus, the focused hearing, NOT the map (MapScroll.h "The game's map"); the focus grip's
+// tap (FocusGrip.h).
 void PressBack(PressWho who = PressWho::Unknown);
 // Holds X (the game's attack) for `ms`: a finisher (RealHit.h).
 void PressAttack(unsigned ms, PressWho who = PressWho::Unknown);

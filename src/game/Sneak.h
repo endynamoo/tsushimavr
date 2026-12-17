@@ -135,7 +135,8 @@ private:
 // --- sneak.txt --------------------------------------------------------------------------------
 
 struct Settings {
-    bool keep = true;          // put back a crouch the game ended with no button (Crouch.h)
+    bool keep = true;          // put back the player's own body crouch (still down) the game
+                               // ended with no button; a tap's crouch never (Crouch.h)
     bool body = true;          // the player's own crouch crouches Jin
     float bodyDrop = 25.0f;    // cm the player's head is down for "crouched" (10 to 80)
     // The rate the enemies' awareness of Jin fills, times this while he is crouched (0.1 to 1;

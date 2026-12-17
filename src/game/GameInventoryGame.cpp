@@ -18,6 +18,7 @@
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuGame.h"
 #include "game/InGameMenuInventory.h"
+#include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
 
 namespace tsv::gameinv {
@@ -478,8 +479,13 @@ void OnImage(const feature::ImageCtx& ctx) {
 
     // The game's Gear tab sent to ours.
     static GearTab tab;
-    const TabOut t = tab.Update(gamemenu::FocusScreen(), now, SendsGearTab(mode));
-    if (t.entered) {
+    // The map's way (MapScroll.h MapOpener) walks the tabs to the Map with LB: the Gear tab it
+    // passes is left alone (B there would close the game menu under it).
+    const bool walking = xr::MapOpening();
+    const TabOut t = tab.Update(gamemenu::FocusScreen(), now, SendsGearTab(mode) && !walking);
+    if (t.entered && walking) {
+        Log("inventory: the game's Gear tab opened on the way to the map's tab: left alone");
+    } else if (t.entered) {
         Log(mode == Mode::On      ? "inventory: the game's Gear tab opened: sent back (B), our Equipment page asked for"
             : mode == Mode::Game  ? "inventory: the game's Gear tab opened: left alone (inventory.txt game)"
                                   : "inventory: probe: the game's Gear tab opened (inventory.txt on would press B and "

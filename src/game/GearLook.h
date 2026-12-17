@@ -55,7 +55,13 @@ inline LookChoice ChooseLook(Kind kind, uintptr_t owner, const float at[3], cons
                              bool takeOn, uint64_t waitedMs) {
     LookChoice c;
     if (kind != Kind::Katana) {
-        c.why = "a pouch: the mod's gadget mesh";
+        // The log's reason by kind (before 2026-12-16 every kind said "a pouch").
+        c.why = kind == Kind::KunaiPouch || kind == Kind::SmokePouch
+                    ? "a pouch: the mod's gadget mesh (the game drops no pouch)"
+                : kind == Kind::Taken  ? "a kept weapon: the mod's marker (no game weapon can be made, EQUIPMENT-LOOT.md 3)"
+                : kind == Kind::Armour ? "armour: the mod's marker (no game object of a piece on the ground is known)"
+                : kind == Kind::Charm  ? "a charm: the mod's scroll"
+                                       : "the mod's gadget mesh";
         return c;
     }
     if (!takeOn) {

@@ -9,7 +9,7 @@
 // panel and lasers, with an in-game page set) and never sends START to the game. Pressing it
 // again, or B on the first page, closes it. Its pages: Resume; Game (the game's own pause
 // menu, by one START: the way to skills, the map's options and the game's settings until ours
-// replace them); Map (the game's map button, the pad's touch pad); the pages the mod's parts
+// replace them); Map (the game's map: the game menu's Map tab, MapScroll.h MapOpener); the pages the mod's parts
 // add (AddPage: Equipment, Settings); Quit (with a confirm).
 //
 // menu_button.txt: `vr` (the default, also with no file) or `game` (the old way: the button is

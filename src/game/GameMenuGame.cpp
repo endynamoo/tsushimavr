@@ -155,6 +155,7 @@ std::atomic<int> g_menuUp{0};         // how many menu screens are up
 std::atomic<int> g_menuFirst{-1};     // the first of them, for the log
 std::atomic<int> g_modalFirst{-1};    // the first modal screen up (flat_ui.txt), -1 none
 std::atomic<int> g_menuFocus{-1};     // the focused menu screen (FocusScreen), -1 none
+std::atomic<uint64_t> g_menuMask[2]{};  // each menu screen up (ScreenUp): bit id, ids 0..127
 
 int g_code = -1;      // -1 not checked, 0 not this build's, 1 ready (the game's thread)
 bool g_textOk = false;
@@ -582,8 +583,8 @@ void WatchCards(uint64_t now) {
                                                     "screen and the player's buttons)"
                                                   : ": logged only (progression.txt probe)");
         if (quick) itembanner::NoteScreen(d.seen);  // 83 and 85 only: "Got: new item" / "new tool"
-        // A reward card (a shrine's charm, a haiku's headband, a new tool): the skill tree's Tama.
-        if (itembanner::IsItemScreen(d.seen)) skills::Earn(skills::Deed::Reward, ScreenName(d.seen));
+        // A reward card: a find's Tama, unless it is a fight's own reward (SkillTree.h CardIsFind).
+        if (itembanner::IsItemScreen(d.seen)) skills::EarnCard(ScreenName(d.seen));
     }
     if (d.gone >= 0) {
         Log("progression: screen %d %s gone after %.1f s", d.gone, ScreenName(d.gone),
@@ -1011,6 +1012,7 @@ void OnGameThread(uint64_t now) {
         }
         int up = 0, first = -1;
         bool active[kScreenCount] = {};
+        uint64_t mask[2] = {};
         for (int id = 0; id < kScreenCount; ++id) {
             if (!IsMenuScreen(id) && !IsCardMenuScreen(id)) continue;
             const Screen s = ReadScreen(id);
@@ -1018,8 +1020,11 @@ void OnGameThread(uint64_t now) {
             if (MenuScreenUp(id, s)) {
                 ++up;
                 if (first < 0) first = id;
+                mask[id / 64] |= 1ull << (id % 64);
             }
         }
+        g_menuMask[0].store(mask[0], std::memory_order_relaxed);
+        g_menuMask[1].store(mask[1], std::memory_order_relaxed);
         g_menuUp.store(up, std::memory_order_relaxed);
         g_menuFirst.store(first, std::memory_order_relaxed);
         // The focus among the game's menus, always (the VR inventory sends the Gear tab to ours).
@@ -1121,6 +1126,11 @@ bool MenuScreens(int* up, int* first) {
 int ModalScreen() { return g_modalFirst.load(std::memory_order_relaxed); }
 
 int FocusScreen() { return g_menuRead.load(std::memory_order_relaxed) ? g_menuFocus.load(std::memory_order_relaxed) : -1; }
+
+bool ScreenUp(int id) {
+    if (id < 0 || id >= kScreenCount || id >= 128 || !g_menuRead.load(std::memory_order_relaxed)) return false;
+    return ((g_menuMask[id / 64].load(std::memory_order_relaxed) >> (id % 64)) & 1ull) != 0;
+}
 
 void ReadSettings(const std::wstring& dir) {
     {

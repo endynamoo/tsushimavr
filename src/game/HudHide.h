@@ -25,7 +25,8 @@
 // Words (hud_hide.txt; `#` starts a comment; no file or an empty file: the defaults):
 //   <screen> ...   the screens to hide, by name (case not minded) or number: StanceSelect 24,
 //                  ToolSelect 25, HeroStanceIcon 10, HeroQuickFireIcon 9, QuickFire 4, HitMarker 11
-//                  are the defaults. Naming any screen replaces the defaults; `defaults` adds them.
+//                  are the defaults, and the bow's and the arrow's bars (BowHudSelect 3,
+//                  ArrowHudSelect 2; the owner, 2026-12-17). Naming any screen replaces the defaults; `defaults` adds them.
 //                  Only the HUD's own screens (GameMenu.h IsHudScreen); others are left alone.
 //   none           no screen hidden (the game's pop-ups and corner icons as before)
 //   hold_rt <ms>   the longest RT the game sees from the mod (150; 0: no limit)
@@ -48,8 +49,8 @@ inline constexpr const char* kName = "hud hide";
 inline constexpr const wchar_t* kFile = L"hud_hide.txt";
 
 // The defaults (docs/HUD-PERIPHERAL-CUES.md 8, step 2): the stance and tool wheels, the stance
-// symbol at the bottom right, the tool icons, the hit marker.
-inline constexpr int kDefaultScreens[] = {24, 25, 10, 9, 4, 11};
+// symbol at the bottom right, the tool icons, the hit marker; the bow's and arrow's bars.
+inline constexpr int kDefaultScreens[] = {24, 25, 10, 9, 4, 11, 3, 2};
 inline constexpr uint32_t kDefaultHoldMs = 150;
 inline constexpr uint32_t kMostHoldMs = 5000;
 // A screen hidden (not shown) this long: its next show is a new opening (logged).

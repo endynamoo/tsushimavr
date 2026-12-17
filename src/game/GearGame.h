@@ -79,6 +79,13 @@ struct Frame {
     bool gripHeld[2] = {};       // xr::GripHeld
     bool busy[2] = {};           // the hand holds the katana, the tanto, a gadget or the bow
     Places places;               // the body slots and the satchel, his model space
+    // The player's view, his model space (GearDrop.h: a piece dropped from the VR menu appears in
+    // front of it and falls). viewKnown false: Jin's forward is used.
+    float eye[3] = {};
+    float look[3] = {1.0f, 0.0f, 0.0f};    // the view's forward
+    float lookUp[3] = {0.0f, 0.0f, 1.0f};  // the view's up
+    bool viewKnown = false;
+    bool groundRays = true;  // no_ground_rays.txt not there: the drop's ground is found by rays
 };
 
 // The camera update (the game's thread), each image: deaths, drops, the hands, the satchel and
@@ -138,7 +145,8 @@ bool MenuInventory(Inventory* out);
 // The page's actions on piece `id` (by id: a page drawn a moment ago never acts on the wrong
 // one), queued from any thread and run in Update on the game's thread through the same code as
 // the hands: Wear (from the satchel; what it replaces goes into the satchel), Stash (worn, into
-// the satchel), Drop (worn or in the satchel, at the feet). False: gear.txt off, or the queue is
+// the satchel), Drop (worn or in the satchel: it appears in front of the player's view at chest
+// to waist height and falls to the ground, GearDrop.h). False: gear.txt off, or the queue is
 // full. Each result is logged ("gear: ... from the VR menu"), ticked on the right hand, and kept
 // for the page (LastMenuResult).
 // equip-loot: Seen clears piece `id`'s "new" marker (it was opened on the page).

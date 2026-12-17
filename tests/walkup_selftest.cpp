@@ -1,15 +1,19 @@
 // Offline checks for the walk-up interactions (src/game/Walkup.h): the btnk natives' byte check,
 // the answers to the game's reads, the strike the script reads alone, the cut's direction, the
-// text-id table, walkup.txt's words, bamboo repeat's pick, gate and reward guard; and the
-// interaction system's activity kind (Interaction.h PromptKind with the table).
+// text-id table, walkup.txt's words, bamboo repeat's pick, gate and reward guard; the interaction
+// system's activity kind (Interaction.h PromptKind with the table); and the game's Collect prompt
+// (its id in the table, `nocollect`, the shipped walkup.txt and its migration).
 //
 //   build\bin\walkup_selftest.exe
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <string>
 
+#include "core/ShippedDefaults.h"
+#include "core/SwitchMigrate.h"
 #include "game/Interaction.h"
 #include "game/Walkup.h"
 
@@ -221,7 +225,7 @@ void TestConfig() {
     }
     Check("table: the activities start", start);
     bool take = true;
-    for (const char* k : {"chest", "body", "supplies", "record", "artifact", "banner", "cricket"}) {
+    for (const char* k : {"collect", "chest", "body", "supplies", "record", "artifact", "banner", "cricket"}) {
         take = take && kRows[RowByKey(k)].act == Act::Take;
     }
     Check("table: loot and collectibles are taken", take);
@@ -252,6 +256,85 @@ void TestPromptKind() {
               r.radius <= 200.0f);
     ia::Kind k;
     Check("kind: `activity` in auto_interact.txt", ia::KindByKey("activity", &k) && k == ia::Kind::Activity);
+}
+
+// The game's "Collect" prompt (2026-12-16, the owner at a reward in the headset: "it says 'Collect'
+// -- this should be an auto-walk interaction"). Its id is the one he stood at, 14:34:50 to
+// 14:36:06 (tsushimavr.1.log): known in the table itself, so every walkup.txt has it.
+void TestCollect() {
+    namespace ia = tsv::interaction;
+    namespace mg = tsv::migrate;
+    const int row = RowByKey("collect");
+    Check("collect: a row of the table, taken by walking up",
+          row >= 0 && kRows[row].act == Act::Take && kRows[row].text == kCollectText &&
+              kCollectText == 0x988D64CD572740B8ull);
+    int known = 0;
+    for (const Row& r : kRows) known += r.text != 0 ? 1 : 0;
+    Check("collect: the known rows: it and the bamboo stand", known == 2);
+    const Config none = Parse(false, "");
+    Check("collect: known with no walkup.txt", RowOf(none, kCollectText) == row);
+    const Config owner = Parse(true, "probe\ntext haiku 211376D1A70D0282\nbamboo repeat\n");
+    Check("collect: known with the owner's own walkup.txt (no collect line in it)",
+          RowOf(owner, kCollectText) == row && RowOf(owner, 0x211376D1A70D0282ull) == RowByKey("haiku"));
+    Check("collect: the hands' gesture is a grab", GesturesFor(none, kCollectText) == kGrab);
+    Check("collect: notable or off: no row (the game's prompt, by the trigger)",
+          RowOf(Parse(true, "notable"), kCollectText) == -1 &&
+              RowOf(Parse(true, "off"), kCollectText) == -1);
+    Check("collect: the file's own row for the id comes first",
+          RowOf(Parse(true, "text chest 988D64CD572740B8"), kCollectText) == RowByKey("chest"));
+    Check("collect: the ids no bout named stay the game's prompt",
+          RowOf(none, 0x11B9A577026F1446ull) == -1 && RowOf(none, 0xBA786A1BEF97A24Aull) == -1 &&
+              RowOf(none, 0x1712299B53680FFAull) == -1);
+
+    // walkup.txt `nocollect` / `collect`.
+    Check("collect: on with no file and with the old default", none.collect && Parse(true, "probe\n").collect);
+    const Config no = Parse(true, "probe nocollect");
+    Check("collect: nocollect", !no.collect && no != none && Parse(true, "nocollect collect").collect);
+    const Config line = Parse(true, "nocollect\ntext collect 1234\n");
+    Check("collect: `text collect <id>` is an id line, not the word",
+          !line.collect && line.ids == 1 && line.id[0] == 0x1234ull && line.idRow[0] == row);
+    char text[900];
+    Describe(no, text, sizeof(text));
+    Check("collect: described when not walked up", std::strstr(text, "loot by walking up no (`nocollect`)") != nullptr);
+    Describe(none, text, sizeof(text));
+    Check("collect: described: 2 rows known, walked up",
+          std::strstr(text, "2 row(s) known") != nullptr &&
+              std::strstr(text, "loot by walking up yes") != nullptr);
+
+    // A Collect prompt as every live one reads (container 0, icon -1, the class unread) is loot.
+    const tsv::autotraverse::Config words;
+    const ia::Config ic;
+    tsv::autotraverse::Facts f;
+    f.text = kCollectText;
+    Check("collect: the prompt is loot (pick up)", ia::PromptKind(words, f, ic, &none) == ia::Kind::Loot);
+    Check("collect: with the owner's file too", ia::PromptKind(words, f, ic, &owner) == ia::Kind::Loot);
+    Check("collect: without the table: the game's prompt (trigger only)",
+          ia::PromptKind(words, f, ic) == ia::Kind::Prompt);
+    Check("collect: loot walks up (and the trigger still takes it)",
+          ic[ia::Kind::Loot].autoOn && ic[ia::Kind::Loot].trigger && !ic[ia::Kind::Prompt].autoOn);
+
+    // The shipped walkup.txt, and a player's old default brought up to it.
+    std::string shippedText;
+    bool shipped = false;
+    for (const tsv::shipped::Default& d : tsv::shipped::All()) {
+        if (std::wcscmp(d.file, L"walkup.txt") == 0) {
+            shipped = true;
+            shippedText = d.text;
+        }
+    }
+    const Config s = Parse(true, shippedText);
+    Check("collect: shipped walkup.txt: the probe and the Collect id",
+          shipped && s.on && s.probe && s.collect && s.ids == 1 && s.id[0] == kCollectText &&
+              s.idRow[0] == row && !s.repeat && s.table && s.activities);
+    const std::vector<std::string> past = mg::PastTexts("walkup.txt");
+    const mg::Result old = mg::Decide("probe\n", shippedText, past);
+    Check("collect: a player's old default walkup.txt is replaced by today's",
+          old.outcome == mg::Outcome::Replaced && old.text == shippedText);
+    Check("collect: today's walkup.txt is in the history (current)",
+          mg::Decide(shippedText, shippedText, past).outcome == mg::Outcome::Current);
+    Check("collect: the owner's own walkup.txt is left alone",
+          mg::Decide("probe\ntext haiku 211376D1A70D0282\nbamboo repeat\n", shippedText, past).outcome ==
+              mg::Outcome::Custom);
 }
 
 void TestRepeat() {
@@ -420,9 +503,310 @@ void TestRealCut() {
                                      std::strstr(text, "nocomplete") != nullptr);
 }
 
+BladeMeet Swing(uint32_t swing, float speed, float mx = 1.0f, float mz = -0.5f) {
+    BladeMeet m;
+    m.swing = swing;
+    m.whole = true;
+    m.speed = speed;
+    m.move[0] = mx;
+    m.move[2] = mz;
+    m.blade[1] = 1.0f;
+    return m;
+}
+
+constexpr float kFour = 4.0f;  // m/s
+
+void TestBlade() {
+    Check("blade: fast across the stalk: clean", JudgeBlade(Swing(1, 3333.0f), kFour) == BladeVerdict::Clean);
+    Check("blade: 308 cm/s (bout 368's second swing): too slow",
+          JudgeBlade(Swing(1, 308.0f), kFour) == BladeVerdict::TooSlow);
+    Check("blade: at the least speed", JudgeBlade(Swing(1, 400.0f), kFour) == BladeVerdict::Clean);
+    Check("blade: not finite: nothing", JudgeBlade(Swing(1, NAN), kFour) == BladeVerdict::None);
+    BladeMeet m = Swing(1, 1500.0f);
+    m.whole = false;
+    Check("blade: a flick", JudgeBlade(m, kFour) == BladeVerdict::NotThrough);
+    m = Swing(1, 1500.0f);
+    m.thrust = true;
+    Check("blade: a thrust", JudgeBlade(m, kFour) == BladeVerdict::Thrust);
+    Check("blade: straight down the stalk", JudgeBlade(Swing(1, 1500.0f, 0.1f, -1.0f), kFour) == BladeVerdict::Along);
+    Check("blade: a 45 deg cut", JudgeBlade(Swing(1, 1500.0f, 1.0f, -1.0f), kFour) == BladeVerdict::Clean);
+    m = Swing(1, 1500.0f);
+    m.blade[1] = 0.1f;
+    m.blade[2] = 1.0f;
+    Check("blade: the blade along the stalk", JudgeBlade(m, kFour) == BladeVerdict::Along);
+    Check("blade: every miss has the player's line", MissText(BladeVerdict::TooSlow)[0] && MissText(BladeVerdict::NotThrough)[0] &&
+                                                         MissText(BladeVerdict::Thrust)[0] && MissText(BladeVerdict::Along)[0] &&
+                                                         !MissText(BladeVerdict::Clean)[0]);
+
+    // One verdict a swing, whatever it goes through.
+    SwingCuts s;
+    BladeCut c;
+    Check("swings: nothing yet", !s.Take(1000, &c));
+    s.Meet(Swing(5, 3333.0f), 4.0f, 1000);
+    s.Meet(Swing(5, 3300.0f), 4.0f, 1000);
+    s.Meet(Swing(5, 3200.0f), 4.0f, 1010);
+    Check("swings: three stalks, one cut, at once", s.Take(1010, &c) && c.verdict == BladeVerdict::Clean && !s.Take(1010, &c));
+    Check("swings: and no more of it", !s.Take(2000, &c));
+    // A slow touch waits; the same swing's clean contact makes it a cut.
+    s.Meet(Swing(6, 300.0f), 4.0f, 3000);
+    Check("swings: a slow touch waits", !s.Take(3100, &c));
+    s.Meet(Swing(6, 900.0f), 4.0f, 3120);
+    Check("swings: then clean", s.Take(3120, &c) && c.verdict == BladeVerdict::Clean && c.meet.speed == 900.0f);
+    Check("swings: no miss after it", !s.Take(4000, &c));
+    // A slow swing is one miss, its fastest contact's.
+    s.Meet(Swing(7, 300.0f), 4.0f, 5000);
+    s.Meet(Swing(7, 350.0f), 4.0f, 5030);
+    s.Meet(Swing(7, 280.0f), 4.0f, 5060);
+    Check("swings: a miss after the wait", !s.Take(5300, &c) && s.Take(5310, &c) && c.verdict == BladeVerdict::TooSlow &&
+                                               c.meet.speed == 350.0f);
+    s.Meet(Swing(7, 300.0f), 4.0f, 5400);
+    Check("swings: one miss a swing", !s.Take(6000, &c));
+    s.Meet(Swing(7, 800.0f), 4.0f, 6010);
+    Check("swings: a miss may still become a cut", s.Take(6010, &c) && c.verdict == BladeVerdict::Clean);
+    // The next swing closes the last one's miss.
+    s.Meet(Swing(8, 300.0f), 4.0f, 7000);
+    s.Meet(Swing(9, 2000.0f), 4.0f, 7050);
+    Check("swings: the miss first, then the cut", s.Take(7050, &c) && c.verdict == BladeVerdict::TooSlow &&
+                                                      s.Take(7050, &c) && c.verdict == BladeVerdict::Clean);
+    // Back and forth without resting: the swing path's number goes on.
+    s.Meet(Swing(9, 2000.0f, 1.0f), 4.0f, 7200);
+    Check("swings: the same way again is the same cut", !s.Take(7900, &c));
+    s.Meet(Swing(9, 2000.0f, -1.0f), 4.0f, 7200);
+    Check("swings: back too soon: the same", !s.Take(7900, &c));
+    s.Meet(Swing(9, 2000.0f, -1.0f), 4.0f, 7400);
+    Check("swings: back the other way: a new cut", s.Take(7400, &c) && c.verdict == BladeVerdict::Clean);
+}
+
+StandIn At(bool offered = true) {
+    StandIn in;
+    in.offered = offered;
+    in.need = 3;
+    return in;
+}
+
+void TestStand() {
+    StandRun r;
+    StandIn in = At();
+    Check("stand: passing by begins nothing", !r.Update(1000, in).began);
+    in.facing = true;
+    Check("stand: facing it, not yet", !r.Update(1100, in).began);
+    Check("stand: facing it 0.3 s begins", !r.Update(1300, in).began && r.Update(1400, in).began);
+    in.cut = true;
+    StandOut o = r.Update(2000, in);
+    Check("stand: one", o.counted && !o.done && r.Cuts() == 1);
+    o = r.Update(2500, in);
+    Check("stand: two", o.counted && !o.done && r.Cuts() == 2);
+    o = r.Update(3000, in);
+    Check("stand: three: done, once", o.counted && o.done && r.Now() == StandRun::State::Done);
+    o = r.Update(3100, in);
+    Check("stand: nothing after it", !o.counted && !o.done && !o.began);
+    in = At(false);  // complete
+    o = r.Update(60000, in);
+    Check("stand: complete: never again by itself", !o.again && r.Now() == StandRun::State::Done);
+    in.away = true;
+    r.Update(61000, in);
+    Check("stand: walked off: idle", r.Now() == StandRun::State::Idle);
+
+    // The trigger; a cut with no beginning; not offered.
+    StandRun t;
+    in = At();
+    in.trigger = true;
+    Check("stand: the trigger begins it at once", t.Update(1000, in).began);
+    StandRun u;
+    in = At();
+    in.cut = true;
+    o = u.Update(1000, in);
+    Check("stand: the first cut begins it and counts", o.began && o.counted && u.Cuts() == 1);
+    StandRun v;
+    in.offered = false;
+    Check("stand: not offered: nothing", !v.Update(1000, in).began && v.Cuts() == 0);
+
+    // Leaving: each way, and what begins it again.
+    for (int way = 0; way < 3; ++way) {
+        StandRun l;
+        in = At();
+        in.facing = true;
+        l.Update(1000, in);
+        l.Update(1300, in);
+        Check("stand: open", l.Now() == StandRun::State::Open);
+        (way == 0 ? in.sheathed : way == 1 ? in.button : in.away) = true;
+        o = l.Update(2000, in);
+        Check("stand: left", o.ended == (way == 0 ? StandEnd::Sheathed : way == 1 ? StandEnd::Button : StandEnd::Away) &&
+                                 l.Now() == StandRun::State::Idle);
+        in = At();
+        in.facing = true;
+        const bool soon = l.Update(2100, in).began;
+        const bool again = l.Update(9000, in).began || soon;
+        Check("stand: standing there begins it again only after walking off", again == (way == 2));
+        if (way == 2) continue;
+        in.cut = true;
+        Check("stand: a cut does", l.Update(9100, in).began);
+    }
+    StandRun i;
+    in = At();
+    in.trigger = true;
+    i.Update(1000, in);
+    in.trigger = false;
+    Check("stand: kept while it is looked at", i.Update(60000, in).ended == StandEnd::None);
+    Check("stand: 60 s without a cut", i.Update(61000, in).ended == StandEnd::Idle);
+
+    // The completion fails, or does not take.
+    StandRun f;
+    in = At();
+    in.cut = true;
+    in.need = 1;
+    Check("stand: one is enough when asked", f.Update(1000, in).done);
+    f.Failed();
+    Check("stand: failed: cut it again", f.Update(1100, in).done);
+    in.cut = false;
+    Check("stand: still offered 45 s later: again", !f.Update(40000, in).again && f.Update(46200, in).again);
+}
+
+void TestLeaver() {
+    GameLeaver l;
+    Check("leaver: no minigame", l.Update(1000, false) == 0 && !l.On());
+    Check("leaver: 0.2 s in", l.Update(2000, true) == 0 && l.Update(2100, true) == 0 && l.Update(2200, true) == 1);
+    Check("leaver: not each frame", l.Update(2210, true) == 0);
+    Check("leaver: again while it runs", l.Update(3000, true) == 2 && l.Update(3800, true) == 3 && l.Tries() == 3);
+    Check("leaver: over", l.Update(4000, false) == 0 && l.Tries() == 0);
+    Check("leaver: the next one afresh", l.Update(5000, true) == 0 && l.Update(5200, true) == 1);
+}
+
+void TestOwnStand() {
+    const Config c = Parse(false, "");
+    Check("own: the default", OwnStand(c) && !c.game && c.one == kOneStalk && c.step == kStalkStep);
+    Check("own: the stand's id is known", RowOf(c, kBambooText) == RowByKey("bamboo"));
+    Check("own: its prompt is not the game's", OwnStandPrompt(c, 0x559A67D85125C073ull) && !OwnStandPrompt(c, kCollectText) &&
+                                                   !OwnStandPrompt(c, 0));
+    Check("own: an id from the file too", OwnStandPrompt(Parse(true, "text bamboo 1234"), 0x1234));
+    Check("own: without the table", OwnStandPrompt(Parse(true, "notable"), kBambooText));
+    const Config g = Parse(true, "bamboo game\nbamboo_one 6 bamboo_step 3");
+    Check("own: `bamboo game` (dev) gives the minigame back", g.game && !OwnStand(g) && !OwnStandPrompt(g, kBambooText) &&
+                                                                  g.one == 6.0f && g.step == 3.0f && g != c);
+    Check("own: off, nobamboo", !OwnStand(Parse(true, "off")) && !OwnStand(Parse(true, "nobamboo")));
+    Check("own: the owner's file", OwnStand(Parse(true, "probe\ntext haiku 211376D1A70D0282\ntext collect 988D64CD572740B8\nbamboo repeat\n")));
+    Check("own: out of range kept", Parse(true, "bamboo_one 60 bamboo_one 1").one == kOneStalk && Parse(true, "bamboo_step -1").step == kStalkStep);
+    Check("own: no hand gesture takes it", GesturesFor(c, kBambooText) == 0);
+    char text[1100];
+    Describe(c, text, sizeof(text));
+    Check("own: described whole", std::strstr(text, "in normal play") != nullptr && std::strstr(text, "probe yes") != nullptr);
+}
+
 }  // namespace
 
+// One clean cut, faster for more stalks (the owner, 2026-12-17).
+void TestOneCut() {
+    Check("one cut: 8, 16 and 24 m/s for one, three and five",
+          SpeedFor(1, kOneStalk, kStalkStep) == 8.0f && SpeedFor(3, kOneStalk, kStalkStep) == 16.0f &&
+              SpeedFor(5, kOneStalk, kStalkStep) == 24.0f && SpeedFor(9, kOneStalk, kStalkStep) == 24.0f &&
+              SpeedFor(0, kOneStalk, kStalkStep) == 8.0f);
+    Check("one cut: how many a speed goes through",
+          StalksThrough(7.9f, kOneStalk, kStalkStep) == 0 && StalksThrough(8.0f, kOneStalk, kStalkStep) == 1 &&
+              StalksThrough(15.0f, kOneStalk, kStalkStep) == 2 && StalksThrough(33.0f, kOneStalk, kStalkStep) == 5 &&
+              StalksThrough(NAN, kOneStalk, kStalkStep) == 0);
+    StandRun r;
+    StandIn in;
+    in.offered = in.cut = true;
+    in.need = 1;
+    const StandOut o = r.Update(1000, in);
+    Check("one cut: the first clean cut begins it and completes it", o.began && o.counted && o.done);
+}
+
+// The stalks cut on the blade's plane (BambooCut.h).
+void TestFall() {
+    using namespace tsv::bamboocut;
+    const Config d = Parse(true, "");
+    Check("fall: on by default", d.fall.on && d.fall == Fall{});
+    const Config w = Parse(true, "bamboo nofall bamboo_push 0.2\nbamboo_gone=5 bamboo_tilt 0 bamboo_follow 3 bamboo_spin x bamboo repeat");
+    Check("fall: its words", !w.fall.on && w.fall.push == 0.2f && w.fall.gone == 5.0f && w.fall.tilt == 0.0f && w != d);
+    Check("fall: out of range or no number: as before, and the next word read",
+          w.fall.follow == 1.0f && w.fall.spin == Fall{}.spin && w.repeat);
+    Check("fall: the seven stalks' slopes, and another's", SlopeOf(0x89D47E1669413BA0ull) == 1.118f && SlopeOf(1) == kSlopeUsual);
+
+    // A leaning stalk, its foot 40 cm under the game's cut, met from the side by a slanting blade.
+    Frame f;
+    const float lean[3] = {0.1f, -0.05f, 1.0f};
+    for (int k = 0; k < 3; ++k) f.z[k] = lean[k];
+    Unit(f.z);
+    const float east[3] = {1.0f, 0.0f, 0.0f};
+    Cross(f.z, east, f.y);
+    Unit(f.y);
+    Cross(f.y, f.z, f.x);
+    f.at[0] = 1000.0f;
+    f.at[1] = -2000.0f;
+    f.at[2] = 190.0f;
+    Shape s;
+    s.low = -40.0f;
+    s.high = 56.0f;
+    s.slope = 0.683f;
+    Blade b;
+    b.at[0] = 1004.0f;
+    b.at[1] = -2003.0f;
+    b.at[2] = 205.0f;
+    b.move[0] = 20.0f;
+    b.move[1] = 5.0f;
+    b.move[2] = -6.0f;
+    b.edge[1] = 70.0f;
+    b.edge[2] = 15.0f;
+    b.speed = 2500.0f;
+    Cut c = Plan(f, s, b, Fall{}, 0);
+    float n[3], rows[16];
+    Cross(b.edge, b.move, n);
+    Unit(n);
+    StumpRows(c, rows);
+    float off = 0.0f, sunk = 0.0f;
+    for (int i = 0; i < 12; ++i) {
+        const float a = 0.5236f * static_cast<float>(i), x = 5.0f * std::cos(a), y = 5.0f * std::sin(a);
+        const float face[3] = {x, y, -s.slope * y}, foot[3] = {x, y, s.low};
+        float to[3], down = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            to[k] = face[0] * rows[k] + face[1] * rows[4 + k] + face[2] * rows[8 + k] + rows[12 + k] - b.at[k];
+            down += (foot[0] * rows[k] + foot[1] * rows[4 + k] + foot[2] * rows[8 + k] + rows[12 + k] - f.at[k]) * f.z[k];
+        }
+        off = std::fmax(off, std::fabs(Dot(n, to)));
+        sunk = std::fmax(sunk, down - s.low);
+    }
+    Check("fall: the stump's face lies on the blade's plane", c.ok && off < 0.05f);
+    Check("fall: its foot is never half a cm above the peg", sunk < 0.5f);
+    Check("fall: the cut is on the stalk's axis, at the blade's height", std::fabs(c.height - c.wanted) < 0.01f && c.height > 45.0f && c.height < 65.0f);
+    Check("fall: the top is what is left", std::fabs(c.top * s.high - (s.high - s.low - c.height)) < 0.01f);
+    Check("fall: its frame is a frame", std::fabs(Dot(c.frame.x, c.frame.y)) < 1e-4f && std::fabs(Dot(c.frame.y, c.frame.z)) < 1e-4f);
+    const float level = std::hypot(c.velocity[0], c.velocity[1]);
+    Check("fall: the top goes with the swing, as hard as it was", std::fabs(level - 200.0f) < 0.1f && c.velocity[0] > 190.0f && c.velocity[2] == 60.0f);
+    float tip[3];
+    Cross(c.spin, f.z, tip);
+    Check("fall: and tips over that way", tip[0] > 2.0f);
+
+    Fall own;
+    own.follow = own.tilt = 0.0f;
+    c = Plan(f, s, b, own, 1);
+    Check("fall: follow 0, tilt 0: the game's own cut, turned", c.ok && c.stump == 1.0f && c.top == 1.0f && c.shear == 0.0f && c.slope == s.slope);
+    b.at[2] = 400.0f;  // over the stalk's top
+    c = Plan(f, s, b, Fall{}, 0);
+    Check("fall: kept on the stalk", c.ok && std::fabs(c.height - (96.0f - kTopLeast)) < 0.01f && c.wanted > 200.0f);
+    b.at[2] = 0.0f;
+    c = Plan(f, s, b, Fall{}, 0);
+    Check("fall: and above its foot", c.ok && std::fabs(c.height - kStumpLeast) < 0.01f);
+    b.speed = 9000.0f;
+    c = Plan(f, s, b, Fall{}, 0);
+    Check("fall: the push has a most", std::fabs(std::hypot(c.velocity[0], c.velocity[1]) - 220.0f) < 0.1f);
+    for (int k = 0; k < 3; ++k) b.edge[k] = b.move[k];
+    Check("fall: no plane: the game's own cut", !Plan(f, s, b, Fall{}, 0).ok && Plan(f, s, b, Fall{}, 0).why[0]);
+    Check("fall: no stalk's shape", !Plan(f, Shape{}, b, Fall{}, 0).ok);
+
+    FrameRows(f, rows);
+    Frame back;
+    Check("fall: the game's matrix read", FrameOf(rows, &back) && std::fabs(back.at[1] - f.at[1]) < 1e-3f);
+    for (int k = 8; k < 11; ++k) rows[k] *= 2.0f;
+    Check("fall: a scaled one is not", !FrameOf(rows, &back));
+    char text[600];
+    DescribeFall(Fall{}, text, sizeof(text));
+    Check("fall: described whole", std::strstr(text, "(bamboo_gone)") != nullptr);
+}
+
 int main() {
+    TestFall();
+    TestOneCut();
     TestBtnks();
     TestNatives();
     TestAnswers();
@@ -431,8 +815,13 @@ int main() {
     TestCuts();
     TestConfig();
     TestPromptKind();
+    TestCollect();
     TestRepeat();
     TestRealCut();
+    TestBlade();
+    TestStand();
+    TestLeaver();
+    TestOwnStand();
     std::printf("walkup_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

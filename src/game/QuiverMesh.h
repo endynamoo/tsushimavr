@@ -299,6 +299,12 @@ public:
         wroteTurn_ = turn != nullptr;
         if (turn) std::memcpy(writtenTurn_, turn, sizeof(writtenTurn_));
     }
+    // Whether `item`'s place (and turn, when the mod wrote one) read now is still what the mod wrote
+    // last: the game has not set its own since (the bow taken into the hand: BowPlace.h).
+    bool Ours(uintptr_t item, const float read[3], const float turn[4]) const {
+        return item && item == item_ && wrote_ && Same(read, written_) &&
+               (!wroteTurn_ || (turn && SameTurn(turn, writtenTurn_)));
+    }
     // After putting the game's own back (or losing the thing).
     void Forget() {
         item_ = 0;

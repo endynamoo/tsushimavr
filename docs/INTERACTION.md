@@ -212,6 +212,7 @@ Coming into range of a trigger target gives a light tick in the right hand and t
 | prompts' approach | 40 cm/s or the stick, 0.2 s | 20 cm/s or the stick, 0.1 s |
 | prompts' cooldown, rearm, tries | 3 s, 1 s, 1 | 1.5 s, 0.5 s, 2 |
 | walking in does | horse, squeeze, crawl | horse, squeeze, crawl, **loot** |
+| loot and the game's Collect prompts (2026-12-16, WALKUP-INTERACTIONS.md 11) | as the prompts | **200 cm** when placed; standing facing it within 60 deg 0.3 s, or walking at it 0.3 s; only under 250 cm/s (`slow`: a run past takes nothing) |
 | trigger only | | door, talk, prompt |
 | doors | off | on (trigger only) |
 

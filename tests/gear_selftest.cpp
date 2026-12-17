@@ -14,6 +14,7 @@
 #include <string>
 
 #include "game/Gear.h"
+#include "game/GearDrop.h"
 #include "game/GearLook.h"
 
 using namespace tsv::gear;
@@ -701,6 +702,140 @@ void TestLook() {
         Check("hue: never the orange", RarityHue(static_cast<Rarity>(i)) >= 1.0f);
     }
     Check("look: names", std::strcmp(LookName(Look::GameBlade), "the game's blade") == 0);
+    // The reason by kind (2026-12-16: a kept tall shield's said "a pouch").
+    Check("look: a kept weapon's reason is its own",
+          std::strstr(ChooseLook(Kind::Taken, 0, at, blades, 4, true, 0).why, "kept weapon") != nullptr &&
+              ChooseLook(Kind::Taken, 0, at, blades, 4, true, 0).look == Look::Marker);
+    Check("look: armour's and a charm's reasons are their own",
+          std::strstr(ChooseLook(Kind::Armour, 0, at, blades, 4, true, 0).why, "armour") != nullptr &&
+              std::strstr(ChooseLook(Kind::Charm, 0, at, blades, 4, true, 0).why, "charm") != nullptr &&
+              std::strstr(ChooseLook(Kind::KunaiPouch, 0, at, blades, 4, true, 0).why, "pouch") != nullptr);
+}
+
+// The VR menu's Drop (GearDrop.h, the owner 2026-12-16: "doesn't actually drop items in front of
+// you"): where it appears, the rays, the fall.
+bool Near(float a, float b, float tolerance = 0.01f) { return std::fabs(a - b) <= tolerance; }
+
+void TestMenuDrop() {
+    namespace gd = tsv::geardrop;
+    const float up[3] = {0.0f, 0.0f, 1.0f};
+    // The 12-16 drop: the view 70 deg left of Jin's root ("turn: ... view-root=70").
+    const float eye[3] = {8.0f, 2.0f, 160.0f};
+    const float rad = 70.0f / 57.29578f;
+    const float look[3] = {std::cos(rad), std::sin(rad), 0.0f};
+    gd::Start s = gd::StartAt(eye, look, up, true, 0);
+    Check("drop: by the view's heading", s.from == gd::Heading::View && Near(s.offDeg, 70.0f, 0.1f));
+    Check("drop: kAhead cm in front of the eye, level",
+          Near(std::hypot(s.at[0] - eye[0], s.at[1] - eye[1]), gd::kAhead) &&
+              Near((s.at[0] - eye[0]) / gd::kAhead, look[0]) && Near((s.at[1] - eye[1]) / gd::kAhead, look[1]));
+    Check("drop: chest to waist (55 under the eye)", Near(s.at[2], 105.0f));
+    const float oldFront[3] = {80.0f, 0.0f, 0.0f};  // GearGame InFront before: the root's forward, on the ground
+    Check("drop: not where the old one lay (the root's forward)",
+          std::hypot(s.at[0] - oldFront[0], s.at[1] - oldFront[1]) > 70.0f);
+    Check("drop: the near place kNear in front", Near(std::hypot(s.nearAt[0] - eye[0], s.nearAt[1] - eye[1]), gd::kNear) &&
+                                                     Near(s.nearAt[2], s.at[2]));
+    Check("drop: the eye kept for the wall ray", Near(s.eye[0], eye[0]) && Near(s.eye[2], eye[2]));
+    // Looking at the floor: the view's forward is nearly straight down; its up lies along the heading.
+    const float down[3] = {0.05f, 0.0f, -0.999f};
+    const float downUp[3] = {0.999f, 0.0f, 0.05f};
+    s = gd::StartAt(eye, down, downUp, true, 0);
+    Check("drop: looking down: the heading by the view's up", s.from == gd::Heading::ViewUp && Near(s.way[0], 1.0f) &&
+                                                                  Near(s.at[0], eye[0] + gd::kAhead));
+    const float sky[3] = {0.0f, 0.0f, 1.0f};
+    const float skyUp[3] = {-1.0f, 0.0f, 0.0f};  // looking straight up: the up points back
+    s = gd::StartAt(eye, sky, skyUp, true, 0);
+    Check("drop: looking up: the up points back, the heading forward", s.from == gd::Heading::ViewUp &&
+                                                                         Near(s.way[0], 1.0f));
+    // Not known: Jin's forward from an eye over his root.
+    s = gd::StartAt(eye, look, up, false, 0);
+    Check("drop: no view: Jin's forward", s.from == gd::Heading::Body && Near(s.at[0], gd::kAhead) &&
+                                              Near(s.at[1], 0.0f) && Near(s.at[2], gd::kBodyEye - gd::kBelowEye));
+    const float nan3[3] = {NAN, 0.0f, 0.0f};
+    Check("drop: a view not finite: Jin's forward", gd::StartAt(eye, nan3, up, true, 0).from == gd::Heading::Body &&
+                                                        gd::StartAt(nan3, look, up, true, 0).from == gd::Heading::Body);
+    const float farEye[3] = {400.0f, 0.0f, 160.0f};
+    Check("drop: an eye far from his root is not his", gd::StartAt(farEye, look, up, true, 0).from == gd::Heading::Body);
+    const float flat[3] = {0.0f, 0.0f, -1.0f};
+    const float flatUp[3] = {0.0f, 0.0f, 1.0f};  // no heading anywhere
+    Check("drop: no heading at all: Jin's forward", gd::StartAt(eye, flat, flatUp, true, 0).from == gd::Heading::Body);
+    // Height: a crouch still in sight, a tall eye still at the chest.
+    const float low[3] = {0.0f, 0.0f, 100.0f};
+    const float high[3] = {0.0f, 0.0f, 250.0f};
+    Check("drop: height kept between kLowest and kHighest",
+          Near(gd::StartAt(low, look, up, true, 0).at[2], gd::kLowest) &&
+              Near(gd::StartAt(high, look, up, true, 0).at[2], gd::kHighest));
+    // Several in one image: side by side (left +), never further than kMostSide.
+    Check("drop: spread 0, +1, -1, +2", Near(gd::SideOf(0), 0.0f) && Near(gd::SideOf(1), gd::kSpread) &&
+                                            Near(gd::SideOf(2), -gd::kSpread) && Near(gd::SideOf(3), 2 * gd::kSpread) &&
+                                            Near(gd::SideOf(7), gd::kMostSide) && Near(gd::SideOf(8), -gd::kMostSide));
+    const float ahead[3] = {1.0f, 0.0f, 0.0f};
+    const float origin[3] = {0.0f, 0.0f, 160.0f};
+    s = gd::StartAt(origin, ahead, up, true, 1);
+    Check("drop: the second stands to the left", Near(s.at[0], gd::kAhead) && Near(s.at[1], gd::kSpread) &&
+                                                     Near(s.nearAt[1], gd::kSpread));
+    // The rays (world).
+    const float eyeW[3] = {100.0f, 200.0f, 4540.0f};
+    const float startW[3] = {150.0f, 250.0f, 4485.0f};
+    const float nearW[3] = {118.0f, 218.0f, 4485.0f};
+    const gd::Rays r = gd::RaysFor(eyeW, startW, nearW);
+    Check("rays: the wall ray from the eye to the start", r.sweep[gd::kWallRay] && Near(r.from[gd::kWallRay][2], 4540.0f) &&
+                                                             Near(r.to[gd::kWallRay][0], 150.0f));
+    Check("rays: straight down from over the start and the near place",
+          !r.sweep[gd::kStartRay] && !r.sweep[gd::kNearRay] && Near(r.from[gd::kStartRay][2], 4485.0f + gd::kRayUp) &&
+              Near(r.from[gd::kStartRay][0], 150.0f) && Near(r.from[gd::kNearRay][1], 218.0f) &&
+              Near(r.to[gd::kStartRay][2], 4485.0f + gd::kRayUp - gd::kRayDown));
+    const float feet = 4390.0f;
+    gd::Landing l = gd::Resolve(false, true, 4395.0f, true, 4380.0f, startW[2], feet);
+    Check("resolve: no wall: the ground at the start", !l.wall && l.known && Near(l.ground, 4395.0f));
+    l = gd::Resolve(true, true, 4395.0f, true, 4380.0f, startW[2], feet);
+    Check("resolve: a wall: the near place's ground", l.wall && l.known && Near(l.ground, 4380.0f));
+    l = gd::Resolve(true, true, 4395.0f, false, 0.0f, startW[2], feet);
+    Check("resolve: a wall, no ground at the near place: the feet's", l.wall && !l.known);
+    Check("resolve: a ground over the start is not under it",
+          !gd::Resolve(false, true, startW[2] + 50.0f, false, 0.0f, startW[2], feet).known);
+    Check("resolve: a hole in the world (far under the feet) is not used",
+          !gd::Resolve(false, true, feet - 400.0f, false, 0.0f, startW[2], feet).known &&
+              gd::Resolve(false, true, feet - 250.0f, false, 0.0f, startW[2], feet).known);
+    Check("resolve: not finite or no hit: not known", !gd::Resolve(false, true, NAN, false, 0.0f, startW[2], feet).known &&
+                                                          !gd::Resolve(false, false, 4395.0f, false, 0.0f, startW[2], feet).known);
+    // The fall: from the chest to the feet, with gravity.
+    gd::Fall f = gd::Begin(4495.0f, feet);
+    Check("fall: starts in the air on the feet's height", !f.landed && Near(f.floor, feet) && f.by == gd::Floor::Feet);
+    int steps = 0;
+    bool landedStep = false;
+    while (!f.landed && steps < 200) {
+        landedStep = gd::Step(&f, 1.0f / 30.0f);
+        ++steps;
+    }
+    const float expected = std::sqrt(2.0f * 105.0f / gd::kGravity);  // 0.46 s
+    Check("fall: lands on the floor in about sqrt(2h/g)", f.landed && landedStep && Near(f.z, feet) &&
+                                                             std::fabs(f.time - expected) < 0.05f);
+    Check("fall: landed: no more steps", !gd::Step(&f, 0.03f) && Near(f.z, feet));
+    gd::Fall g = gd::Begin(4495.0f, feet);
+    gd::Step(&g, 5.0f);  // a hitch (the menu's pause): one step of kMostStep only
+    Check("fall: a long image steps kMostStep only",
+          Near(g.z, 4495.0f - gd::kGravity * gd::kMostStep * gd::kMostStep, 0.05f) && !g.landed);
+    Check("fall: no time, no step", !gd::Step(&g, 0.0f) && !gd::Step(&g, -1.0f) && !gd::Step(&g, NAN));
+    // The ray's ground: lower, it falls on; higher, it comes up; unknown, nothing.
+    gd::Landing lower;
+    lower.known = true;
+    lower.ground = feet - 60.0f;
+    Check("fall: a ray's lower ground after landing: it falls on",
+          gd::SetGround(&f, lower) && !f.landed && f.by == gd::Floor::Ray && Near(f.floor, feet - 60.0f));
+    while (!f.landed && steps < 400) {
+        gd::Step(&f, 1.0f / 30.0f);
+        ++steps;
+    }
+    Check("fall: lands on the ray's ground", f.landed && Near(f.z, feet - 60.0f));
+    gd::Landing higher;
+    higher.known = true;
+    higher.ground = feet + 20.0f;
+    Check("fall: under the ground: up on to it, landed", gd::SetGround(&f, higher) && f.landed && Near(f.z, feet + 20.0f));
+    Check("fall: an unknown ground changes nothing", !gd::SetGround(&f, gd::Landing{}) && Near(f.z, feet + 20.0f));
+    Check("fall: begun under the feet: at the feet, landed", gd::Begin(feet - 5.0f, feet).landed &&
+                                                                 Near(gd::Begin(feet - 5.0f, feet).z, feet));
+    Check("drop: names", std::strstr(gd::HeadingName(gd::Heading::View), "view") != nullptr &&
+                             std::strstr(gd::FloorName(gd::Floor::Ray), "ray") != nullptr);
 }
 
 }  // namespace
@@ -878,6 +1013,7 @@ int main() {
     TestFloor();
     TestRelease();
     TestLook();
+    TestMenuDrop();
     std::printf("gear_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

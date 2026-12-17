@@ -33,6 +33,8 @@
 
 #include <cstdint>
 
+#include "game/BrutePress.h"
+
 namespace tsv::feature {
 class Feature;
 }  // namespace tsv::feature
@@ -45,8 +47,10 @@ void Remove();
 // enemy_dodge.txt: "<chance 0..1> <cooldown ms> <rule type> [sidestep]"; no file: off. The rule
 // type is 1 (the evade set; the old values 4 and 5 mean 1), or 0 for the node's type-0
 // reaction rules. sidestep: 1 (or left out) plays the game's dodge movement first, 0 the
-// evade rules only, as before 2026-12-06.
-void Set(bool on, float chance, int cooldownMs, int ruleType, bool sidestep);
+// evade rules only, as before 2026-12-06. shares: each kind's share of the chance (the words
+// `brute`, `shield` and `light` after the numbers; BrutePress.h), 0.05 0.05 1 without them.
+void Set(bool on, float chance, int cooldownMs, int ruleType, bool sidestep,
+         const brutepress::Shares& shares = {});
 bool On();
 // Jin's VR swing starts at this enemy (foe: the person; holder: his combat component).
 // kind: unused (0 one hand, 3 two hands). tip, velocity: the blade's tip (cm) and its

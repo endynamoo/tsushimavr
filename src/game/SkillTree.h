@@ -18,13 +18,12 @@
 // standoffs, freed camps, fortresses and villages, elites, raids held, reward cards; the rates of
 // docs/JUTSU-TREE.md 4.4). The game's own experience turned into Tama comes later (4.2).
 //
-// The arts are coded by their spell ids (Jutsu.h kSpellTable): the tree is data, so an art that is
-// built on its own branch slots in when it merges. Until an art's own spell exists in this build,
-// the spell it replaces casts for it (`oldId`: Urami is Chi-Homura, Sumigakure Kemuri, Ikazuchi
-// Hachiman's Fury, Tsukumo the Spirit Dog); an art with neither is "coming in a later build" and
-// cannot be learned. A rank whose effect is not built yet (`built` false: the arts' II and III) is
-// shown and cannot be bought. Other parts ask a node's rank (SkillTreeGame.h Rank) to grow their
-// effect: an art's II and III are its own to build, the rank is the tree's.
+// The arts are coded by their spell ids (Jutsu.h kSpellTable): the tree is data. Whether an art can
+// be cast is asked of the arts' registry (JutsuArts.h Arts()): an art whose code is not in this
+// build is "coming later", cannot be learned or equipped, and slots in by itself when its file
+// registers it; a stand-in (the old spell it replaced, `interim`) casts until then. A rank whose
+// effect is not built yet (`built` false below: the arts' II and III) is shown the same way: flip it
+// when the art's II or III is in. Other parts ask a node's rank (SkillTreeGame.h Rank).
 //
 // The skills that move numbers do it through the files' own words: each rank names the sneak.txt
 // or ki.txt words it sets (RankInfo::sneak, ::ki), added after the player's file; a word the
@@ -33,9 +32,10 @@
 // Respec: every Tama spent back, tier 0 kept, the loadout keeps only what is still learned; free,
 // out of combat only (`respec anywhere` lifts that). Slots: 6 (jutsu_loadout.txt's), 7 with Kuji.
 //
-// The save is the mod's own, never the game's: tsushimavr_skills.json in the game folder (written
-// on every change), and one per game save slot beside the player's saves (SkillTreeGame.cpp). Read
-// strictly: a broken file is never half used; ids this build does not know are kept, not used.
+// The save is the mod's own, never the game's: tsushimavr_skills.json in the game folder (the last
+// state, written after a change), and one per game save slot beside the player's saves
+// (SkillTreeSave.h the files: a backup first, a damaged one set aside). Read strictly: a broken file
+// is never half used; ids this build does not know are kept, not used.
 //
 // skill_tree.txt (the game folder; the mod ships it with `on`):
 //   on                 the tree (with no file: none, as `off`)
@@ -46,6 +46,9 @@
 //   gain <deed> <tama> one deed's Tama (DeedId's words)
 //   respec anywhere    respec in a fight too
 //   no_banner          no Tama banner (the log still says each gain)
+//
+// With the tree off the Skills page shows the Jutsu page it took the place of (JutsuLoadoutGame.h
+// OldPage).
 //
 // The VR menu's Skills page (it took the Jutsu page's place on the first page, 2026-12-16): the
 // tree by school with its tiers, Tama, learned, locked and equipped at a glance; one word a button
@@ -66,7 +69,9 @@
 
 #include "game/InGameMenu.h"
 #include "game/Jutsu.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuLoadout.h"
+#include "game/Territory.h"
 #include "launcher/Json.h"
 
 namespace tsv::skills {
@@ -154,7 +159,6 @@ struct Node {
     School school;
     Kind kind;
     const char* says;    // one line: what it is
-    const char* oldId;   // an art: the spell that casts for it until its own is built ("" none)
     int ranks;
     RankInfo rank[kMostRanks];
 };
@@ -163,121 +167,121 @@ struct Node {
 inline constexpr Node kNodes[] = {
     // Combat 武. Also learned from the start, shown only: Mushin, Iai, Raiken, Kage-Kubi.
     {"urami", "Urami", "Urami", "\xE6\x80\xA8", School::Combat, Kind::Art,
-     "The blade carries the grudge: every enemy takes one strike fewer, and three marks burst.", "chi_homura", 3,
+     "The blade carries the grudge: every enemy takes one strike fewer, and three marks burst.", 3,
      {R(0, true, "", "A toggle: the blade burns with the onry\xC5\x8D's grudge."),
       R(2, false, "Tatari", "A burst passes one mark to the nearest enemy within 3 m."),
       R(3, false, "Onry\xC5\x8D-giri", "An Iai Flash or a Mushin cut on a marked enemy kills outright.")}},
-    {"hara", "Hara", "Hara", "\xE8\x85\xB9", School::Combat, Kind::Skill, "A deeper breath: Ki holds more keys.", "", 2,
+    {"hara", "Hara", "Hara", "\xE8\x85\xB9", School::Combat, Kind::Skill, "A deeper breath: Ki holds more keys.", 2,
      {R(1, true, "", "Ki holds 6 keys, not 5.", "", "most 6\n"),
       R(2, true, "", "Ki holds 7 keys.", "", "most 7\n")}},
     {"zanshin", "Zanshin", "Zanshin", "\xE6\xAE\x8B\xE5\xBF\x83", School::Combat, Kind::Skill,
-     "Awareness after the cut: more Ki from parries and perfect dodges.", "", 2,
+     "Awareness after the cut: more Ki from parries and perfect dodges.", 2,
      {R(1, true, "", "Parries and perfect dodges give a quarter more Ki.", "",
         "gain perfect_parry 0.625\ngain perfect_dodge 0.5\ngain parry 0.125\n"),
       R(2, true, "", "Half as much again.", "", "gain perfect_parry 0.75\ngain perfect_dodge 0.6\ngain parry 0.15\n")}},
 
     // Elements 天.
     {"onibi", "Onibi", "Onibi", "\xE9\xAC\xBC\xE7\x81\xAB", School::Elements, Kind::Art,
-     "A ball of ghost fire burns in your hand; throw it and it homes in and burns.", "", 3,
+     "A ball of ghost fire burns in your hand; throw it and it homes in and burns.", 3,
      {R(0, true, "", "The fire in the hand, thrown as a kunai."),
       R(2, false, "H\xC5\x8Dka", "Every throw bursts: the fire spreads where it lands."),
       R(3, false, "Mitsu-bi", "Three wisps in a fan, each to its own enemy.")}},
     {"ikazuchi", "Ikazuchi", "Ikazuchi", "\xE9\x9B\xB7", School::Elements, Kind::Art,
-     "Point: the sky answers with a bolt on that enemy.", "hachiman", 3,
+     "Point: the sky answers with a bolt on that enemy.", 3,
      {R(0, true, "", "A bolt: two strikes' damage and a stun."),
       R(2, false, "Inazuma", "The bolt jumps to 2 more enemies within 6 m."),
       R(3, false, "Raik\xC5\x8D", "The onry\xC5\x8D follows the bolt: a dash-cut through the struck.")}},
     {"raiu", "Raiu", "Raiu", "\xE9\x9B\xB7\xE9\x9B\xA8", School::Elements, Kind::Skill,
-     "While Mushin's storm rages, Ikazuchi costs 1 Ki less and always jumps.", "", 1,
+     "While Mushin's storm rages, Ikazuchi costs 1 Ki less and always jumps.", 1,
      {R(2, false, "", "Ikazuchi in the storm: 1 Ki less, and it jumps.")}},
 
     // Spirit 霊.
     {"gofu", "Gofu", "Gofu", "\xE8\xAD\xB7\xE7\xAC\xA6", School::Spirit, Kind::Art,
-     "Three talismans circle you; each takes one blow meant for you.", "", 3,
+     "Three talismans circle you; each takes one blow meant for you.", 3,
      {R(0, true, "", "3 talismans for 20 s; two hands, 5."),
       R(2, false, "Kaeshi", "An absorbed blow staggers its striker."),
       R(3, false, "Kekkai", "While it stands, arrows that would reach you are turned away.")}},
     {"hitodama", "Hitodama", "Hitodama", "\xE4\xBA\xBA\xE9\xAD\x82", School::Spirit, Kind::Art,
-     "The souls around you come to the onry\xC5\x8D: a quarter of your health back.", "", 3,
+     "The souls around you come to the onry\xC5\x8D: a quarter of your health back.", 3,
      {R(0, true, "", "A quarter of your health over 1.5 s."),
       R(2, false, "Shiry\xC5\x8D", "More for every enemy slain near you in the last 30 s."),
       R(3, false, "Nagori", "After the heal, 1% a second for 15 s.")}},
     {"tsukumo", "Tsukumo", "Tsukumo", "\xE4\xBB\x98\xE5\x96\xAA", School::Spirit, Kind::Art,
-     "Spectral kunai circle you and strike nearby enemies on their own.", "spirit_dog", 3,
+     "Spectral kunai circle you and strike nearby enemies on their own.", 3,
      {R(0, true, "", "3 kunai for 30 s or 9 strikes."),
       R(2, false, "", "5 kunai always, striking every 0.8 s."),
       R(3, false, "Kakure-tsukumo", "They strike the unaware too, silently.")}},
     {"ghost_host", "Host", "Ghost Host", "", School::Spirit, Kind::Art,
-     "A toggle: echoes of the onry\xC5\x8D fight on your side.", "", 1,
+     "A toggle: echoes of the onry\xC5\x8D fight on your side.", 1,
      {R(0, true, "", "Echoes fight beside you.")}},
     {"genjutsu", "Genjutsu", "Genjutsu", "\xE5\xB9\xBB\xE8\xA1\x93", School::Spirit, Kind::Art,
-     "The next blow that would kill you swaps you with your killer.", "", 1,
+     "The next blow that would kill you swaps you with your killer.", 1,
      {R(0, true, "", "One killing blow turned on its striker.")}},
     {"inori", "Inori", "Inori", "\xE7\xA5\x88\xE3\x82\x8A", School::Spirit, Kind::Skill,
-     "A prayer at rest: out of combat, Ki climbs to 2 keys, not 1.", "", 1,
+     "A prayer at rest: out of combat, Ki climbs to 2 keys, not 1.", 1,
      {R(1, true, "", "Out of combat, Ki climbs to 2 keys.", "", "regen_to 2\n")}},
     {"musubi", "Musubi", "Musubi", "\xE7\xB5\x90\xE3\x81\xB3", School::Spirit, Kind::Skill,
-     "Bound hands: a two-hand cast costs x1.1, not x1.25.", "", 1,
+     "Bound hands: a two-hand cast costs x1.1, not x1.25.", 1,
      {R(2, false, "", "Two hands cost a tenth more, not a quarter.")}},
     {"kuji", "Kuji", "Kuji", "\xE4\xB9\x9D\xE5\xAD\x97", School::Spirit, Kind::Skill,
-     "The nine syllables: a seventh loadout slot.", "", 1,
+     "The nine syllables: a seventh loadout slot.", 1,
      {R(3, true, "", "One more slot on the loadout.", "", "", 1)}},
 
     // Stealth 影.
     {"sumigakure", "Sumigakure", "Sumigakure", "\xE5\xA2\xA8\xE9\x9A\xA0\xE3\x82\x8C", School::Stealth, Kind::Art,
-     "The onry\xC5\x8D dissolves into ink: unseen by the unaware, lost in smoke by the rest.", "kemuri", 3,
+     "The onry\xC5\x8D dissolves into ink: unseen by the unaware, lost in smoke by the rest.", 3,
      {R(0, true, "", "8 s of ink and a smoke bomb at your feet."),
       R(2, false, "Sumi-nagare", "14 s, and a sprint no longer ends it."),
       R(3, false, "Sumi-uchi", "The first strike from the ink is an assassination.")}},
     {"kagefumi", "Kagefumi", "Kagefumi", "\xE5\xBD\xB1\xE8\xB8\x8F\xE3\x81\xBF", School::Stealth, Kind::Art,
-     "Point to a spot within 8 m: you are there, silently.", "", 3,
+     "Point to a spot within 8 m: you are there, silently.", 3,
      {R(1, true, "", "One silent step to where you point."),
       R(2, false, "", "14 m; behind an unaware enemy, the assassination is ready at once."),
       R(3, false, "", "Two steps in one cast.")}},
     {"reigan", "Reigan", "Reigan", "\xE9\x9C\x8A\xE7\x9C\xBC", School::Stealth, Kind::Art,
-     "For a breath, every enemy near glows through wood and stone.", "", 3,
+     "For a breath, every enemy near glows through wood and stone.", 3,
      {R(1, true, "", "15 s: enemies within 40 m, coloured by what they know."),
       R(2, false, "", "Each enemy's sight drawn on the ground."),
       R(3, false, "", "A toggle while crouched.")}},
     {"nukegara", "Nukegara", "Nukegara", "\xE6\x8A\x9C\xE3\x81\x91\xE6\xAE\xBB", School::Stealth, Kind::Art,
-     "The onry\xC5\x8D steps out of its own shape; they strike the empty shell.", "", 3,
+     "The onry\xC5\x8D steps out of its own shape; they strike the empty shell.", 3,
      {R(1, true, "", "A husk stays behind for 8 s and draws them."),
       R(2, false, "Kodama", "Cast where you point: an echo draws them to look."),
       R(3, false, "", "Two husks.")}},
     {"shijima", "Shijima", "Shijima", "\xE9\x9D\x99\xE5\xAF\x82", School::Stealth, Kind::Art,
-     "For a while the onry\xC5\x8D makes no sound the living can hear.", "", 3,
+     "For a while the onry\xC5\x8D makes no sound the living can hear.", 3,
      {R(1, true, "", "30 s unheard (two hands only)."),
       R(2, false, "", "A kill in the silence does not alert the group."),
       R(3, false, "", "45 s.")}},
     {"nukiashi", "Nukiashi", "Nukiashi", "\xE6\x8A\x9C\xE3\x81\x8D\xE8\xB6\xB3", School::Stealth, Kind::Skill,
-     "Quieter steps: creeping and crouched, you are noticed less.", "", 2,
+     "Quieter steps: creeping and crouched, you are noticed less.", 2,
      {R(1, true, "", "Creeping x0.32 (not 0.40), crouched x0.25 (not 0.30).", "notice_creep 0.32\nnotice 0.25\n"),
       R(2, true, "", "Creeping x0.25, crouched x0.20, walking x0.45.",
         "notice_creep 0.25\nnotice 0.20\nnotice_stand 0.45\n")}},
     {"kagebashiri", "Kagebashiri", "Kagebashiri", "\xE5\xBD\xB1\xE8\xB5\xB0\xE3\x82\x8A", School::Stealth, Kind::Skill,
-     "Quiet at a faster pace.", "", 1,
+     "Quiet at a faster pace.", 1,
      {R(1, true, "", "A creep counts up to 200 cm/s (not 150); a crouched run is noticed x0.8 less.",
         "creep_speed 200\ncrouch_run 0.8\n")}},
     {"kakure", "Kakure", "Kakure", "\xE9\x9A\xA0\xE3\x82\x8C", School::Stealth, Kind::Skill,
-     "Deeper cover: in tall grass and ducked low, you are noticed less.", "", 2,
+     "Deeper cover: in tall grass and ducked low, you are noticed less.", 2,
      {R(1, true, "", "Cover x0.40 (not 0.50); ducked low x0.60 (not 0.70).", "notice_cover 0.40\nnotice_duck 0.60\n"),
       R(2, true, "", "Cover x0.30; ducked low x0.50, from 30% down.",
         "notice_cover 0.30\nnotice_duck 0.50\nduck_share 0.30\n")}},
     {"kagenote", "Kagenote", "Kagenote", "\xE5\xBD\xB1\xE3\x81\xAE\xE6\x89\x8B", School::Stealth, Kind::Skill,
-     "A longer reach for assassinations from behind.", "", 2,
+     "A longer reach for assassinations from behind.", 2,
      {R(1, true, "", "The neck within 20 cm more from behind (not 10).", "behind_reach 20\n"),
       R(2, true, "", "30 cm more from behind.", "behind_reach 30\n")}},
     {"kasumi", "Kasumi", "Kasumi", "\xE9\x9C\x9E", School::Stealth, Kind::Skill,
-     "A haze: a grace before each enemy's meter fills.", "", 1,
+     "A haze: a grace before each enemy's meter fills.", 1,
      {R(2, true, "", "Each enemy's meter fills at half speed for the first second they notice you.",
         "grace 1.0\ngrace_scale 0.5\n")}},
     {"mimi", "Mimi", "Mimi", "\xE8\x80\xB3", School::Stealth, Kind::Skill,
-     "Sharp ears: an earlier warning buzz.", "", 1,
+     "Sharp ears: an earlier warning buzz.", 1,
      {R(1, true, "", "The buzz when a meter passes 0.15 (not 0.25), every 2 s (not 4).", "tell_at 0.15\ntell_gap 2\n")}},
 
     // Outside the tree: found, not learned (JutsuLoadout.h found).
     {"kanashibari", "Shura", "Shurad\xC5\x8D: Kanashibari", "", School::None, Kind::Secret,
-     "A secret jutsu. Find its sign.", "", 1, {R(0, true, "", "")}},
+     "A secret jutsu. Find its sign.", 1, {R(0, true, "", "")}},
 };
 inline constexpr int kNodeCount = static_cast<int>(sizeof(kNodes) / sizeof(kNodes[0]));
 
@@ -317,57 +321,36 @@ inline const char* Roman(int rank) {
     }
 }
 
-// The spell that casts an art now: its own, else the one it replaces (`*standIn` true). False: no
-// spell for it in this build.
-inline bool SpellFor(const Node& n, jutsu::Spell* out, bool* standIn = nullptr) {
-    if (standIn) *standIn = false;
-    if (n.kind == Kind::Skill) return false;
-    if (jutsu::SpellOfId(n.id, out)) return true;
-    if (n.oldId && *n.oldId && jutsu::SpellOfId(n.oldId, out)) {
-        if (standIn) *standIn = true;
-        return true;
-    }
-    return false;
+// The spell of an art or the secret (its id is the spell's). False: a skill.
+inline bool SpellFor(const Node& n, jutsu::Spell* out) {
+    return n.kind != Kind::Skill && jutsu::SpellOfId(n.id, out);
 }
 
-// The node an equipped spell belongs to (its own id or the id it stands in for); nullptr: none
-// (the guide).
-inline const Node* NodeOfSpell(jutsu::Spell s) {
-    const std::string id = jutsu::SpellId(s);
-    for (const Node& n : kNodes) {
-        if (n.kind == Kind::Skill) continue;
-        jutsu::Spell mine = jutsu::Spell::Count;
-        if (SpellFor(n, &mine) && mine == s) return &n;
-    }
-    return nullptr;
+// The code that casts it in this build (JutsuArts.h), nullptr: none yet.
+inline const jutsu::Art* ArtOf(const Node& n) {
+    jutsu::Spell s = jutsu::Spell::Count;
+    return SpellFor(n, &s) ? jutsu::Arts().Of(s) : nullptr;
 }
 
-// Rank `rank` of `n` can be had in this build: its effect is built, and an art's first rank has a
-// spell to cast.
+// The node of a spell; nullptr: none (the guide).
+inline const Node* NodeOfSpell(jutsu::Spell s) { return NodeOf(jutsu::SpellId(s)); }
+
+// Rank `rank` of `n` can be had in this build: its effect is built, and an art has code to cast it.
 inline bool Built(const Node& n, int rank) {
     const RankInfo* r = RankAt(n, rank);
-    if (!r || !r->built) return false;
-    if (n.kind != Kind::Skill) {
-        jutsu::Spell s = jutsu::Spell::Count;
-        if (!SpellFor(n, &s)) return false;
-    }
-    return true;
+    return r && r->built && (n.kind == Kind::Skill || ArtOf(n) != nullptr);
 }
 
 // --- Deeds and Tama -----------------------------------------------------------------------------
 
 enum class Deed : uint8_t {
-    Kill, CleanKill, Decapitation, HandToHand, Assassination, StandoffWin, Elite, Camp, Fortress, Village, Raid,
-    Reward, Count
+    Kill, Assassination, StandoffWin, Elite, Camp, Fortress, Village, Raid, Reward, Count
 };
 inline constexpr int kDeeds = static_cast<int>(Deed::Count);
 
 inline const char* DeedId(Deed d) {
     switch (d) {
         case Deed::Kill: return "kill";
-        case Deed::CleanKill: return "clean_kill";
-        case Deed::Decapitation: return "decapitation";
-        case Deed::HandToHand: return "hand_to_hand";
         case Deed::Assassination: return "assassination";
         case Deed::StandoffWin: return "standoff_win";
         case Deed::Elite: return "elite";
@@ -383,9 +366,6 @@ inline const char* DeedId(Deed d) {
 inline const char* DeedName(Deed d) {
     switch (d) {
         case Deed::Kill: return "a kill";
-        case Deed::CleanKill: return "a clean kill";
-        case Deed::Decapitation: return "a decapitation";
-        case Deed::HandToHand: return "a hand-to-hand kill";
         case Deed::Assassination: return "an assassination";
         case Deed::StandoffWin: return "a standoff won";
         case Deed::Elite: return "an elite down";
@@ -401,9 +381,6 @@ inline const char* DeedName(Deed d) {
 inline double DefaultGain(Deed d) {
     switch (d) {
         case Deed::Kill: return 0.02;
-        case Deed::CleanKill:
-        case Deed::Decapitation:
-        case Deed::HandToHand: return 0.04;
         case Deed::Assassination: return 0.10;
         case Deed::StandoffWin: return 0.25;
         case Deed::Elite: return 0.50;
@@ -434,6 +411,32 @@ inline Deed KillDeed(const char* how) {
         return Deed::Assassination;
     }
     return Deed::Kill;
+}
+
+// A move of the territory book (Territory.h Listen): the deed it is, if any. A camp, a fortress or a
+// village freed from the enemy; a raid beaten. Not a deed: a raid that fizzled, one a load reset
+// (Raids.h), anything lost.
+inline bool DeedOfMove(const territory::Change& c, territory::Kind kind, Deed* out) {
+    if (c.to != territory::State::Freed) return false;
+    if (c.from == territory::State::Raided) {
+        *out = Deed::Raid;
+        return c.why == "raid beaten";
+    }
+    switch (kind) {
+        case territory::Kind::Camp: *out = Deed::Camp; return true;
+        case territory::Kind::Fortress: *out = Deed::Fortress; return true;
+        case territory::Kind::Village: *out = Deed::Village; return true;
+        default: return false;
+    }
+}
+
+// The game's reward cards (screens 83 and 85) are not only finds: in the logs of 2026-12-17 (bouts
+// 368 to 370: 12 cards, 46 kills) every one was a fight's own small reward, up at its last kill (11
+// within 0.8 s, one 16 s after), and at 0.5 each they would have paid six times what the kills did.
+// So a card counts as a find only with no kill and no fight in the last kFightRewardMs.
+inline constexpr uint64_t kFightRewardMs = 30000;
+inline bool CardIsFind(uint64_t now, uint64_t lastFightMs) {
+    return lastFightMs == 0 || (now >= lastFightMs && now - lastFightMs >= kFightRewardMs);
 }
 
 // --- The switch -------------------------------------------------------------------------------
@@ -530,12 +533,7 @@ struct State {
     // Bought ranks by node id (tier 0 is implied, never here). Ids this build does not know are
     // kept as they are (a newer build's art survives an older build) and not used.
     std::map<std::string, int> learned;
-    // The loadout's own record is its .jutsu files (JutsuLoadoutGame.cpp); these mirror it for the
-    // record and the later move into this file (docs/JUTSU-TREE.md 4.7). Read back, not used.
-    std::vector<std::string> found;
-    std::vector<std::string> equipped;
-    std::vector<std::string> gifts;     // "first-run"
-    std::vector<std::string> migrated;
+    std::vector<std::string> gifts;            // "first-run"
     std::map<std::string, long long> sources;  // deeds counted, by DeedId (for tuning)
 };
 
@@ -602,7 +600,7 @@ inline const char* WhyName(Why w) {
         case Why::TreeOff: return "skill_tree.txt is off (every art is yours)";
         case Why::All: return "skill_tree.txt all (everything learned)";
         case Why::Max: return "every rank learned";
-        case Why::NotBuilt: return "not in this build yet";
+        case Why::NotBuilt: return "coming later";
         case Why::NeedSpent: return "tier 2 needs 3 Tama spent first";
         case Why::NeedSchool: return "tier 3 needs 6 Tama spent in its school first";
         case Why::NoTama: return "not enough Tama";
@@ -748,7 +746,7 @@ inline Counts CountsOf(const State& st, const Settings& s) {
         const int r = RankOf(st, s, n);
         if (n.kind == Kind::Art) {
             ++c.artsOf;
-            c.arts += r >= 1 ? 1 : 0;
+            c.arts += r >= 1 && Built(n, 1) ? 1 : 0;
             c.upgradesOf += n.ranks - 1;
             c.upgrades += r > 1 ? r - 1 : 0;
         } else if (n.kind == Kind::Skill) {
@@ -817,11 +815,13 @@ inline std::string TamaLine(double t) {
 }
 
 // --- The Tama banner ----------------------------------------------------------------------------
-// The owner's ask: a banner on each gain. Gains close together are one banner ("Tama +0.06: 3.42"),
-// at most one every kBannerGapMs; in a fight the small ones wait until it is over (the strip is the
-// Ki readout's then), but crossing a whole Tama shows at once.
+// Quiet: never in a fight (nor for kBannerCalmMs after it), and what was earned meanwhile is one
+// banner ("Tama +0.36: 3.42 (9 deeds)"), at most one every kBannerGapMs. A gain under kBannerLeast (a
+// kill or two) waits for more, unless it reached a whole Tama.
 
-inline constexpr uint64_t kBannerGapMs = 4000;
+inline constexpr uint64_t kBannerGapMs = 15000;
+inline constexpr uint64_t kBannerCalmMs = 4000;
+inline constexpr double kBannerLeast = 0.10;
 
 class TamaBanner {
 public:
@@ -834,10 +834,12 @@ public:
     }
     // A banner to show now: true with its text.
     bool Due(uint64_t now, bool fight, double tamaNow, std::string* text) {
-        if (!(pending_ > 0.0)) return false;
+        if (fight) fightAt_ = now ? now : 1;
+        if (!(pending_ > 0.0) || fight) return false;
+        if (fightAt_ && now - fightAt_ < kBannerCalmMs) return false;
         if (shownAt_ && now >= shownAt_ && now - shownAt_ < kBannerGapMs) return false;
         const bool whole = std::floor(tamaNow + kSlack) > std::floor(startTama_ + kSlack);
-        if (fight && !whole) return false;
+        if (!whole && pending_ + kSlack < kBannerLeast) return false;
         char b[160];
         if (deeds_ == 1 && !what_.empty()) {
             std::snprintf(b, sizeof(b), "Tama +%.2f: %s (%s)", pending_, TamaText(tamaNow).c_str(), what_.c_str());
@@ -860,6 +862,7 @@ private:
     int deeds_ = 0;
     std::string what_;
     uint64_t shownAt_ = 0;
+    uint64_t fightAt_ = 0;
 };
 
 // --- The words the skills set (sneak.txt, ki.txt) -----------------------------------------------
@@ -1012,10 +1015,7 @@ inline std::string ToJson(const State& st) {
         first = false;
     }
     out += first ? "},\n" : " },\n";
-    out += "  \"found\": " + detail::List(st.found) + ",\n";
-    out += "  \"equipped\": " + detail::List(st.equipped) + ",\n";
     out += "  \"gifts\": " + detail::List(st.gifts) + ",\n";
-    out += "  \"migrated\": " + detail::List(st.migrated) + ",\n";
     out += "  \"sources\": {";
     first = true;
     for (const auto& [id, n] : st.sources) {
@@ -1056,7 +1056,7 @@ inline bool FromJson(const std::string& text, State* out, std::string* error) {
         *error = "no Tama (or out of its range)";
         return false;
     }
-    if (!detail::Double(root["earned"], &st.earned) || st.earned < 0.0) {
+    if (!detail::Double(root["earned"], &st.earned) || st.earned < 0.0 || st.earned > kMostTama * 100.0) {
         *error = "no earned (or below 0)";
         return false;
     }
@@ -1073,8 +1073,7 @@ inline bool FromJson(const std::string& text, State* out, std::string* error) {
         }
         st.learned[id] = static_cast<int>(r);
     }
-    if (!detail::Strings(root["found"], &st.found, true) || !detail::Strings(root["equipped"], &st.equipped, true) ||
-        !detail::Strings(root["gifts"], &st.gifts, true) || !detail::Strings(root["migrated"], &st.migrated, true)) {
+    if (!detail::Strings(root["gifts"], &st.gifts, true)) {
         *error = "a list that is not a list of names";
         return false;
     }
@@ -1184,7 +1183,8 @@ inline int SlotIn(const PageIn& in, jutsu::Spell s) {
     return -1;
 }
 
-// The loadout's list: the learned arts that have a spell, and the secret (shown as ??? until found).
+// The loadout's list: the learned arts, and the secret (shown as ??? until found). One whose code is
+// not in this build only while it is equipped (to take it off).
 inline std::vector<const Node*> LoadoutNodes(const PageIn& in) {
     std::vector<const Node*> out;
     const State& st = StateOf(in);
@@ -1192,6 +1192,7 @@ inline std::vector<const Node*> LoadoutNodes(const PageIn& in) {
         jutsu::Spell s = jutsu::Spell::Count;
         if (n.kind == Kind::Skill || !SpellFor(n, &s)) continue;
         if (n.kind == Kind::Art && RankOf(st, in.settings, n) < 1) continue;
+        if (!ArtOf(n) && SlotIn(in, s) < 0) continue;
         out.push_back(&n);
     }
     return out;
@@ -1295,7 +1296,7 @@ inline std::string WhyLine(const Offer& o, const Node& n) {
     char b[128];
     switch (o.why) {
         case Why::Ok: return "";
-        case Why::NotBuilt: return "Coming in a later build.";
+        case Why::NotBuilt: return "Coming later.";
         case Why::NeedSpent:
             std::snprintf(b, sizeof(b), "Tier 2: spend 3 Tama first (%s so far).", TamaText(o.have).c_str());
             return b;
@@ -1320,7 +1321,9 @@ inline std::string NodeLine(const Node& n, const PageIn& in) {
     const Offer o = NextOf(st, in.settings, n);
     std::string state;
     char b[96];
-    if (r >= 1 && (o.why == Why::Max || o.why == Why::All || o.why == Why::TreeOff)) {
+    if (!Built(n, 1)) {
+        state = "coming later";
+    } else if (r >= 1 && (o.why == Why::Max || o.why == Why::All || o.why == Why::TreeOff)) {
         state = n.ranks > 1 && r > 1 ? std::string("learned, ") + Roman(r) : "learned";
     } else if (r >= 1) {
         if (o.why == Why::NotBuilt) {
@@ -1330,8 +1333,6 @@ inline std::string NodeLine(const Node& n, const PageIn& in) {
                           o.cost);
         }
         state = b;
-    } else if (o.why == Why::NotBuilt) {
-        state = "in a later build";
     } else if (o.why == Why::TreeOff) {
         state = "not learned";
     } else if (o.why == Why::NeedSpent) {
@@ -1376,7 +1377,7 @@ inline void ListRows(ingamemenu::PageContent* p, const std::vector<const Node*>&
             jutsu::Spell s = jutsu::Spell::Count;
             r.ticked = SpellFor(n, &s) && SlotIn(in, s) >= 0;
         } else {
-            r.ticked = RankOf(st, in.settings, n) >= 1;
+            r.ticked = RankOf(st, in.settings, n) >= 1 && Built(n, 1);
         }
         p->rows.push_back(r);
         if (shown) shown->push_back(&n);
@@ -1467,9 +1468,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                     line += n->name;
                 } else if (n) {
                     line += NameOf(*n);
-                    bool standIn = false;
-                    jutsu::Spell mine = jutsu::Spell::Count;
-                    if (SpellFor(*n, &mine, &standIn) && standIn) line += std::string(" (as ") + jutsu::SpellName(spell) + ")";
+                    if (!ArtOf(*n)) line += " (coming later)";
                 } else {
                     line += jutsu::SpellName(spell);
                 }
@@ -1501,8 +1500,9 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             const Node* n = NodeOf(st.node);
             if (!n) return Build(PageState{}, in);
             jutsu::Spell spell = jutsu::Spell::Count;
-            bool standIn = false;
-            const bool hasSpell = SpellFor(*n, &spell, &standIn);
+            const bool hasSpell = SpellFor(*n, &spell);
+            const jutsu::Art* art = ArtOf(*n);
+            const bool casts = art != nullptr;  // its code is in this build
             if (n->kind == Kind::Secret) {
                 const bool known = hasSpell && Found(in, spell);
                 if (!known) {
@@ -1532,15 +1532,15 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                 };
                 // Its rank and the loadout, in one line.
                 std::string rank;
-                if (r >= 1) {
+                if (!Built(*n, 1)) {
+                    rank = "Locked: coming later.";
+                } else if (r >= 1) {
                     rank = n->ranks > 1 ? std::string("Rank ") + Roman(r) + " of " + Roman(n->ranks) + "." : "Learned.";
-                } else if (!Built(*n, 1)) {
-                    rank = "Not in this build yet.";
                 } else {
                     std::snprintf(b, sizeof(b), "Not learned (tier %d).", n->rank[0].tier);
                     rank = b;
                 }
-                if (r >= 1 && n->kind == Kind::Art && hasSpell) {
+                if (r >= 1 && n->kind == Kind::Art && casts) {
                     const int slot = SlotIn(in, spell);
                     if (slot >= 0) {
                         std::snprintf(b, sizeof(b), " Equipped, slot %d of %d.", slot + 1, in.slots);
@@ -1553,7 +1553,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                 }
                 put(rank);
                 const Offer o = NextOf(state, s, *n);
-                if (o.rank >= 1) {
+                if (o.rank >= 1 && Built(*n, 1)) {
                     // A rank not built yet says so in its own line ("Later, II Kaeshi: ...").
                     if (o.why == Why::NotBuilt) {
                         std::snprintf(b, sizeof(b), "Later, %s: ", RankName(*n, o.rank).c_str());
@@ -1563,19 +1563,19 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                     }
                     putWrapped(b + std::string(n->rank[o.rank - 1].says), 2);
                 }
-                if (o.why != Why::NotBuilt || o.rank == 1) put(WhyLine(o, *n));
+                if (o.why != Why::NotBuilt) put(WhyLine(o, *n));
                 if (n->kind == Kind::Skill && r >= 1) {
                     const RankInfo& now = n->rank[r - 1];
                     const std::string words =
                         *now.sneak ? "sneak.txt " + WordsText(now.sneak) : *now.ki ? "ki.txt " + WordsText(now.ki) : "";
                     if (!words.empty()) putWrapped("Sets " + words + ".", 2);
                 }
-                if (n->kind == Kind::Art && hasSpell) {
+                if (n->kind == Kind::Art && casts) {
                     const jutsu::loadout::SpellNow& now = in.spells[static_cast<int>(spell)];
                     const jutsu::SpellInfo* info = jutsu::InfoOf(spell);
                     const bool twoOnly = info && info->twoHandsOnly;
                     put("Cost: " + jutsu::loadout::CostWords(now, in.unit, false) + (twoOnly ? "" : ", x1.25 with two hands"));
-                    if (standIn) put(std::string("Cast as ") + jutsu::SpellName(spell) + " until it is built.");
+                    if (art->interim) put(std::string("For now: ") + art->what + ".");
                     put("Two hands: " + (now.clap.empty() ? std::string("none in hand_signs.txt") : now.clap));
                     const std::string tips = jutsu::loadout::TipWords(jutsu::SpellId(spell));
                     put("One hand: " + (twoOnly ? std::string("no; two hands only") : tips.empty() ? std::string("none") : tips));
@@ -1592,7 +1592,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             if (hasSpell && (n->kind == Kind::Secret || RankOf(state, s, *n) >= 1)) {
                 if (SlotIn(in, spell) >= 0) {
                     p.rows.push_back(Row(std::string("unequip:") + n->id, "Unequip"));
-                } else {
+                } else if (casts) {
                     const bool room = !in.loadoutOn || static_cast<int>(in.equipped.size()) < in.slots;
                     p.rows.push_back(Row(std::string("equip:") + n->id, "Equip", room));
                 }

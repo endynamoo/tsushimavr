@@ -2,6 +2,7 @@
 #include "core/PerfHook.h"  // perf/game-thread
 
 #include <windows.h>
+#include <intrin.h>
 
 #include <atomic>
 #include <cmath>
@@ -9,12 +10,15 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <sstream>
 #include <string>
 
 #include <safetyhook.hpp>
 
+#include "game/KanashibariGame.h"
 #include "common/Log.h"
 #include "feature/Feature.h"
+#include "game/BrutePressGame.h"
 #include "game/EnemySidestep.h"
 
 namespace tsv::enemydodge {
@@ -101,6 +105,8 @@ constexpr Check kStart{"Start", 0xB5A870, 24, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x4
 // start at these places. If the game still does exactly this, so may the mod.
 constexpr Check kDodgeStep{"DodgeStep", 0xAA02DC, 10, {0x48, 0x8B, 0x4B, 0x10, 0xBA, 0x07, 0x00, 0x00, 0x00, 0xE8}};
 constexpr Check kDodgeClassTest{"DodgeClassTest", 0xAA032B, 9, {0x05, 0xC2, 0xFE, 0xFF, 0xFF, 0x83, 0xF8, 0x01, 0x77}};
+// Where that step's request returns to: a request from here is the game's own dodge (the tally's).
+constexpr uintptr_t kDodgeStepRequested = 0xAA0307;
 // A place that finds the controller: mov rcx, [rcx+0x9C0] ... mov edx, 0x21D; call.
 constexpr Check kFindsController{"FindsController", 0x691804, 18, {0x48, 0x8B, 0x89, 0xC0, 0x09, 0x00, 0x00, 0x48, 0x85, 0xC9, 0x74, 0x1B, 0xBA, 0x1D, 0x02, 0x00, 0x00, 0xE8}};
 struct CallSite {
@@ -163,7 +169,7 @@ Foe g_foes[kMostFoes];
 // that list (entries of 0x40) holds the reactions the node can play now. +0xA88A80 fills it
 // with an evade set (type 1, the set at node +0x320) only when the node's data has one for his
 // class and stance. The old line ("busy, no room, or no evade set") did not say which.
-enum class Why { None, NoList, Empty, NoRule, NoRoom, NoPlace };
+enum class Why { None, NoList, Empty, NoRule, NoRoom, NoPlace, Bound };
 const char* WhyText(Why why) {
     switch (why) {
         case Why::None: return "no update of his node read";
@@ -172,6 +178,7 @@ const char* WhyText(Why why) {
         case Why::NoRule: return "his node had reactions, none of the rule type asked for";
         case Why::NoRoom: return "no direction had room";
         case Why::NoPlace: return "his place or Jin's could not be read";
+        case Why::Bound: return "he is bound in Kanashibari's realm (no dodge)";
     }
     return "?";
 }
@@ -195,6 +202,7 @@ struct Pending {
 Pending g_pending[kMostPending];
 std::atomic<int> g_pendingCount{0};
 uint32_t g_seed = 0x9E3779B9u;
+brutepress::Shares g_shares;  // g_lock: each kind's share of the chance
 bool g_classSeen[256] = {};
 
 float Roll() {
@@ -309,6 +317,10 @@ bool Evade(uintptr_t node, uintptr_t person, uintptr_t jin, int* rules, int* tri
     uintptr_t entries = 0, gadget = 0;
     int count = 0;
     *why = Why::NoList;
+    if (kanashibari::IsBound(person)) {  // a statue in the realm: no dodge
+        *why = Why::Bound;
+        return false;
+    }
     if (!ReadValue(node + kNodeRuleCount, &count) || !ReadValue(node + kNodeEvadeSet, set)) {
         return false;
     }
@@ -492,6 +504,12 @@ uintptr_t OnRequest(uintptr_t ctrl, uintptr_t movement, int dontStart) {
     if (g_holdCount.load(std::memory_order_relaxed) > 0 && HoldRequest(ctrl, movement)) {
         return 0;
     }
+    if (reinterpret_cast<uintptr_t>(_ReturnAddress()) == g_base + kDodgeStepRequested) {
+        uintptr_t person = 0;
+        if (ReadValue(ctrl + kControllerPerson, &person)) {
+            brutepress::Count(brutepress::Event::GameDodge, person);
+        }
+    }
     return g_requestHook.unsafe_call<uintptr_t>(ctrl, movement, dontStart);
 }
 
@@ -618,6 +636,7 @@ void OnReactions(SafetyHookContext& ctx) {
         static int logged = 0;
         if (result == Step::Played) {
             Slot(person)->last = tick;
+            brutepress::Count(brutepress::Event::Sidestep, person);
             if (logged++ < 80) {
                 Log("sidestep: %llX sidesteps %s (%.0f degrees from straight back), action class "
                     "0x%X, %s (%.2f; %.0f %.0f %.0f)",
@@ -723,7 +742,8 @@ void Remove() {
     UpdateHoldCount();
 }
 
-void Set(bool on, float chance, int cooldownMs, int ruleType, bool sidestep) {
+void Set(bool on, float chance, int cooldownMs, int ruleType, bool sidestep,
+         const brutepress::Shares& shares) {
     chance = chance < 0.0f ? 0.0f : (chance > 1.0f ? 1.0f : chance);
     cooldownMs = cooldownMs < 0 ? 0 : cooldownMs;
     // 1 the evade set (also the old 4 or 5), or 0. Not 2: those rules play on another gadget
@@ -735,12 +755,21 @@ void Set(bool on, float chance, int cooldownMs, int ruleType, bool sidestep) {
     const bool changedCooldown = g_cooldown.exchange(cooldownMs) != cooldownMs;
     const bool changedRules = g_ruleType.exchange(ruleType) != ruleType;
     const bool changedStep = g_sidestepOn.exchange(sidestep) != sidestep;
-    const bool changed = changedChance || changedCooldown || changedRules || changedStep;
+    bool changedShares = false;
+    {
+        std::lock_guard lock(g_lock);
+        changedShares = !(g_shares == shares);
+        g_shares = shares;
+    }
+    const bool changed = changedChance || changedCooldown || changedRules || changedStep || changedShares;
     if (was != on || (on && changed)) {
         Log("dodge: enemy_dodge.txt: %s (chance %.2f a swing, cooldown %d ms an enemy, rules of "
-            "type %d, sidestep %s)",
+            "type %d, sidestep %s); of that chance a brute has x%.2f, a shield bearer x%.2f, the others "
+            "x%.2f",
             on ? "ON" : "off", chance, cooldownMs, ruleType,
-            !sidestep ? "off" : (g_stepReady ? "on" : "on but NOT available"));
+            !sidestep ? "off" : (g_stepReady ? "on" : "on but NOT available"),
+            shares.Of(brutepress::Kind::Heavy), shares.Of(brutepress::Kind::Shield),
+            shares.Of(brutepress::Kind::Light));
     }
 }
 
@@ -771,14 +800,34 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const
         f.toJin[0] = at[0] - him[0];
         f.toJin[1] = at[1] - him[1];
     }
+    int archetype = -1;
+    ReadValue(foe + kArchetype, &archetype);
+    const brutepress::Kind who = brutepress::KindOf(archetype);
     std::lock_guard lock(g_lock);
     const uint64_t tick = GetTickCount64();
     float way[2] = {}, degrees = 0.0f;
+    // His kind's share of the chance (the owner, bout 370: "Brutes roll too much"), and whether it
+    // was the share that said no.
+    const float roll = Roll(), full = g_chance.load();
+    const float chance = full * g_shares.Of(who);
+    const auto heldBack = [&] {
+        if (roll >= full) return false;
+        brutepress::Count(brutepress::Event::HeldBack, foe);
+        static int said = 0;
+        if (said++ < 40) {
+            Log("dodge: %llX (%s, %s) keeps his ground: his kind has x%.2f of the chance",
+                static_cast<unsigned long long>(foe), animal::Name(archetype), brutepress::Name(who),
+                g_shares.Of(who));
+        }
+        return true;
+    };
     if (step) {
         const sidestep::Gate gate = sidestep::Decide(
-            f, tick - Slot(foe)->last, static_cast<uint64_t>(g_cooldown.load()), Roll(),
-            g_chance.load());
+            f, tick - Slot(foe)->last, static_cast<uint64_t>(g_cooldown.load()), roll, chance);
         if (gate != sidestep::Gate::Go) {
+            if (gate == sidestep::Gate::Chance && heldBack()) {
+                return false;
+            }
             static int logged = 0;
             if (gate != sidestep::Gate::Cooldown && logged++ < 80) {
                 Log("sidestep: %llX does not sidestep: %s", static_cast<unsigned long long>(foe),
@@ -797,7 +846,8 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const
         if (tick - Slot(foe)->last < static_cast<uint64_t>(g_cooldown.load())) {
             return false;
         }
-        if (Roll() >= g_chance.load()) {
+        if (roll >= chance) {
+            heldBack();
             return false;
         }
     }
@@ -815,6 +865,7 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const
         g_pendingCount.fetch_add(1);
     }
     *slot = Pending{foe, jin, tick};
+    brutepress::Count(brutepress::Event::Asked, foe);
     slot->step = step;
     slot->way[0] = way[0];
     slot->way[1] = way[1];
@@ -852,18 +903,24 @@ public:
         {
             // enemy_dodge.txt: "<chance> <cooldown ms> <rule type> [sidestep]"; empty: 0.6 1500 1
             // (the evade set; the old 4 or 5 still mean 1). The sidestep (2026-12-06) is on
-            // unless a fourth number 0 turns it off.
+            // unless a fourth number 0 turns it off. Words after the numbers (BrutePress.h):
+            // `brute 0.05`, `shield 0.05`, `light 1`, each kind's share of the chance.
             float chance = 0.6f;
             int cooldown = 1500, ruleType = 1, sidestep = 1;
             switches::Stream file(v.Dir(), L"enemy_dodge.txt");
             const bool on = static_cast<bool>(file);
-            if (on && file >> chance >> cooldown >> ruleType) {
+            std::string text;
+            if (on) {
+                text.assign(std::istreambuf_iterator<char>(file), {});
+            }
+            std::istringstream numbers(text);
+            if (on && numbers >> chance >> cooldown >> ruleType) {
                 int value = 1;
-                if (file >> value) {
+                if (numbers >> value) {
                     sidestep = value;
                 }
             }
-            enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0);
+            enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0, brutepress::ParseShares(text));
         }
     }
 };

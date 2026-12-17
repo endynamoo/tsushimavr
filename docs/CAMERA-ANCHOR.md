@@ -254,6 +254,14 @@ not read. In play the share stays 1 and nothing eases the anchor.
   no turn counts twice), and the hand-back aligns it the same way; the 0.4 s tail holds his
   heading at the let-go (it was the body turning to the view). Log: `move follow: HEADINGS` (his
   heading and the gaze at the start, each snap S/T/B/E with its ms, and at the end).
+  Owner ~12:20 ("back it up a bit so the tilt is slightly down, so you see the action"): in the
+  kill moves the eye goes `move_back_cm` (40) back along his heading and `move_up_cm` (20) up, and
+  the room pitches `move_tilt_deg` (12) down about the axis across his heading (the headset's own
+  pitch untouched). It eases in and out between 40 and 120 ms of the snap's quick fade (black
+  then), and is exactly gone after. Log: `move view: IN` / `OUT`. Owner ~13:00: while the view
+  is moved his head, hair, mask, helmet and the creator's pieces are drawn in it (the view-only
+  hide lifted as the creator's preview lifts it, `headwear::LeaveFirstPerson`), from inside the
+  fade's black until the view is back. Log: `move view: his head SHOWN` / `hidden again`.
 - **The flashback's young Jin: not used** (his rig is not the grown one).
 - **The game's crouch:** his neck goes down with him at once (no spring, no crouch mode). A real
   crouch drops his legs as before (`DropGoal`); the neck as drawn includes that drop, so the view

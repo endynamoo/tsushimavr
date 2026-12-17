@@ -177,9 +177,10 @@ inline constexpr KindDef kKinds[] = {
     {"tanto", "the tanto", Class::Blade, Restore::Kit, kHip | kHand, 3},
     {"tanto_sheath", "the tanto's sheath", Class::Holder, Restore::GameGives, kHip | kHand, 4},
     {"enemy_sword", "an enemy's sword", Class::Blade, Restore::Carried, kHand | kBack, 0},
-    // back_slot.txt (BackSlot.h EquipKind): a mace or an axe on the back, a shield on the forearm.
+    // back_slot.txt (BackSlot.h EquipKind): a mace or an axe on the back, a shield on it too (until
+    // 2026-12-17 on the left forearm: an old record's `wrist_left` is read as the back, Read).
     {"enemy_heavy", "an enemy's heavy weapon", Class::Heavy, Restore::Carried, kHand | kBack, 0},
-    {"enemy_shield", "an enemy's shield", Class::Holder, Restore::Carried, kHand | kWristLeft, 0},
+    {"enemy_shield", "an enemy's shield", Class::Holder, Restore::Carried, kHand | kBack, 0},
     {"enemy_spear", "an enemy's spear", Class::Polearm, Restore::Carried, kHand | kBack, 0},
     {"spear", "a spear", Class::Polearm, Restore::Carried, kBack | kHand, 0},
     {"fist_weapon", "a hand-to-hand weapon", Class::Fist, Restore::Carried, kHand, 0},
@@ -554,6 +555,9 @@ inline bool Read(const std::string& text, Record* out, std::string* why) {
             for (const Instance& o : r.items) {
                 if (o.id == i.id) { *why = "two items with id " + std::to_string(i.id); return false; }
             }
+            if (i.kind == "enemy_shield" && i.place == Place::Mounted && i.mount == kWristLeft) {
+                i.mount = kBack;  // stowed on the forearm by a build before 2026-12-17
+            }
             r.items.push_back(i);
         } else if (k == "count" && words.size() == 3) {
             Count c;
@@ -735,12 +739,16 @@ struct Snapshot {
     // An enemy's weapon in a hand (0 left, 1 right): its game type, 0 none.
     int32_t foreign[2] = {};
     int foreignGrip[2] = {};
-    // back_slot.txt (BackSlot.h): the enemy weapon in the back slot, its game type (0 none), its
-    // kind (BackSlot.h EquipKind) and where it hangs (kBack, or kWristLeft for a shield).
-    int32_t slung = 0;
-    const char* slungKind = "enemy_sword";
-    uint32_t slungMount = kBack;
-    int slungGrip = 0;
+    // back_slot.txt (BackSlot.h): the enemy weapons in the two slots (a weapon's, a shield's), each
+    // its game type (0 none), its kind (BackSlot.h EquipKind) and where it hangs (kBack). Each is
+    // its own item of the record, so one with both is read by any build.
+    struct Slung {
+        int32_t type = 0;
+        const char* kind = "enemy_sword";
+        uint32_t mount = kBack;
+        int grip = 0;
+    };
+    Slung slung[2];
     bool jinKnown = false;
     float jin[3] = {};
     bool noKatanaMode = false;
@@ -817,15 +825,16 @@ inline Record Build(const Snapshot& s, const std::vector<Instance>& pending, uin
         i.grip = s.foreignGrip[side];
         r.items.push_back(i);
     }
-    if (s.slung) {
+    for (const Snapshot::Slung& w : s.slung) {
+        if (!w.type) continue;
         Instance i;
         i.id = r.next++;
-        i.kind = s.slungKind && FindKind(s.slungKind) ? s.slungKind : "enemy_sword";
+        i.kind = w.kind && FindKind(w.kind) ? w.kind : "enemy_sword";
         i.source = "enemy";
-        i.tag = s.slung;
+        i.tag = w.type;
         i.place = Place::Mounted;
-        i.mount = s.slungMount ? s.slungMount : kBack;
-        i.grip = s.slungGrip;
+        i.mount = w.mount ? w.mount : kBack;
+        i.grip = w.grip;
         r.items.push_back(i);
     }
     for (int k = 0; k < 3; ++k) {
@@ -834,9 +843,9 @@ inline Record Build(const Snapshot& s, const std::vector<Instance>& pending, uin
     return r;
 }
 
-// back_slot.txt: an enemy's weapon the record has in the back slot (or on the forearm).
+// back_slot.txt: an enemy's weapon or shield the record has on the back.
 inline bool SlungEnemy(const Instance& i) {
-    return i.source == "enemy" && i.place == Place::Mounted && (i.mount == kBack || i.mount == kWristLeft);
+    return i.source == "enemy" && i.place == Place::Mounted && i.mount == kBack;
 }
 
 // --- The plan for a load -------------------------------------------------------------------------
@@ -938,7 +947,7 @@ inline Plan PlanApply(const Record* r, Why why) {
             // make one (BackSlot.h CanRemake): not carried into later records.
             p.slungLost.push_back(i);
             p.notes.push_back(std::string(KindName(i.kind)) + " (type " + std::to_string(i.tag) + ") was " +
-                              (i.mount == kWristLeft ? "on the left forearm" : "slung on the back") +
+                              "slung on the back" +
                               ": the game's weapon cannot be made again: DROPPED from the record");
             continue;
         }

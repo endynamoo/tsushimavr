@@ -518,6 +518,22 @@ inline Retake TantoRetake(int beforeHand, int nowHand, bool stored, bool dropped
     return Retake::None;  // on its way (sliding, going in): left alone
 }
 
+// Whether the game's assassination can hold `him` in its pair, by his melee component (+0x9C8):
+// its move state (+0x500, -1: in no attack of his own) and pair state (+0x10B0, -1: in no
+// reaction). nullptr: ask. 2026-12-16 12:16:29 (owner: "some assassinations dropped or didn't
+// hold the enemy"): the tanto asked it of an aware enemy mid-attack ("sidestep: ... he is
+// attacking", "cues: TARGETED ... in the game's ring of attacks"); the game said yes and played
+// Jin's half, but his attack went on (it hit Jin 186 ms later, 98.2 -> 64.4), he never entered the
+// pair ("it did not land"), and he died 3.1 m away by the mod's late hit. The four that landed
+// today were aware too, but not in an attack. A reaction (pair state) is not refused: a staggered
+// enemy is asked on purpose (StabAnim.h), and none dropped. Unread (kStateUnread): asked.
+inline constexpr int kStateUnread = -9;
+inline const char* PairRefusal(int moveState, int pairState) {
+    (void)pairState;
+    if (moveState != -1 && moveState != kStateUnread) return "he is in an attack of his own";
+    return nullptr;
+}
+
 inline const char* RetakeName(Retake r) {
     switch (r) {
         case Retake::None: return "nothing";

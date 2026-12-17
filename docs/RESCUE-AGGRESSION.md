@@ -153,14 +153,45 @@ counterpart [guess, not proven: the round-2 probes below say which].
    state 5 skips `+0xA79A30` and `+0xB0B600` and goes straight to the attack (`+0xA873AF`). If
    they still do not begin, the line says "the attack itself was refused (+0xA7B830)": the
    describe/evaluator at a paired Jin is then the blocker, and the next step is to let it through.
-3. **The interrupt** (`rescue_interrupt on|off`, on): when Jin's health falls while his kill still
-   has his body AND a rescuer began an attack in the last 2 s (so the victim's own swing, as in
-   this bout, does not count), the mod cancels Jin's move as the game cancels a move (`+0xB1DD44`:
-   `+0xB0A030` empty params, `SetMoveState(Jin's comp, -1, params)`, the params' two references
-   let go) and lets the victim go of his half (`SetPairState(his comp, -1, no pair)`, as
-   FakeAttack.cpp ends its pairs). The victim lives if the kill had not landed. Jin's own hit
-   reaction is not played by the mod: whether the game plays one after the cancel is to be seen.
-   Log: `rescue: Jin was hit during his <kind> ..., a rescuer's attack began N ms before: the kill
-   INTERRUPTED (...)`.
+3. **The interrupt** (`rescue_interrupt on|off`, on): replaced by the lock break below (2026-12-16).
 
 Untested in the headset.
+
+## The lock break (2026-12-16)
+
+The owner, ~14:50, in the headset: "Investigate how I ended up in that animation lock - it killed
+me." Bout 364, tsushimavr.log 14:48:25:
+
+- 25.007 a swing would kill the DualSword 3D277F39000 (25.14 health): X for the game's finisher.
+  He was in his own two-hit attack.
+- 25.042 Jin starts move C4A74995D2F9CD89 (kind 0x404, his hit reaction); 25.043 `block: an
+  attack by 3D277F39000: none`, health 53.9 -> 20.1. 25.044 `finisher: START`: the mod took the
+  reaction (Jin's action changed 47 ms after X) for the finisher. Its blade, sword touch and
+  forearm guard went off, the view backed up, three rescuers were sent in.
+- 25.672 another reaction (5F3EF9C4512A3775); 25.673 the same enemy's second blow (combo key
+  5AAFF71D1CECAC24, the first ...23) met "no blade": 20.1 -> 0.0, the down was final. He was never
+  in a pair, and no rescuer had begun an attack. 26.619 `finisher: ... it did not land`.
+
+The owner, ~15:25: "Fix detection + break lock" (LockBreak.h, RealHit.cpp, RescueGame.cpp):
+
+1. **Started only for real.** A kill move (the MoveFollow.h set) is real once its blow landed or
+   its enemy is in a pair with Jin (`finisher: the game's <kind> on <id> STARTED for real`). A hit
+   on Jin before that means it never started: the mod hands back at once (`finisher: the game's
+   <kind> on <id> did NOT start: Jin was hit N ms after X ...`), his blade, guard and view stay
+   his, the player's own hit is made (never into a pair), and the rescue sends nobody (the rescue
+   window waits for the real start).
+2. **The lock break.** Any enemy's strike (a rescuer's, the victim's own, anyone's) on Jin in a
+   real kill move breaks it: in the game's damage step (JinBuffsGame.h SetLethalGuard) its damage
+   is a tenth, never below 1 health; at the next image the mod hands the body back (RealHit
+   BreakMove: the move's view fades back), the game's move is ended where it must be (the victim
+   in a pair, or a move of Jin's that is not the game's own reaction to the strike: SetMoveState -1
+   and SetPairState -1, as before), Jin is staggered by the game's own stumble (KnockDownGame.h
+   RequestHeroStumble) unless the game's reaction already plays, and the victim is killed if the
+   move had landed (the late killing hit), else freed and staggered. Every strike after it stays a
+   tenth until Jin can act again (his move state -1, at least 200 ms) and 300 ms more, 2.5 s at
+   most. Lines: `lock break: INTERRUPT: ...`, `lock break: shielded strike by ...`, `lock break:
+   the samurai can act again ...`, `lock break: full damage again ...`.
+
+Side effect the owner accepted: a victim's swing already coming breaks a backstab or an
+assassination as it starts. Untested in the headset; the stumble on Jin is new (a fault turns only
+it off).

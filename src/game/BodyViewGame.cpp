@@ -321,10 +321,12 @@ void SetFile(bool exists, const std::string& text) {
             "backstabs) the view's heading follows his turn by a snap once it is %.0f deg or "
             "more (the player's gaze aligned to him at the start the same way; a gaze %.0f deg "
             "or more from him aligned in the move and at its end)%s; its "
-            "position on his neck base (the bubble)%s%s%s",
+            "position on his neck base (the bubble), then %.0f cm back and %.0f up with the room "
+            "%.0f deg down (move_back_cm, move_up_cm, move_tilt_deg)%s%s%s",
             follow.on ? "ON" : "off (head_view.txt move_follow off)", follow.turnDeg,
             follow.backDeg,
             follow.fade ? ", with the quick fade" : ", no fade (move_follow_fade off)",
+            follow.viewBackCm, follow.viewUpCm, follow.viewTiltDeg,
             follow.head ? ", plus his head's own motion from it (the head lead)"
                         : ", without his head's own motion (move_follow_head off)",
             exists ? " (head_view.txt)" : " (the default)",
