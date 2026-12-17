@@ -220,6 +220,7 @@ bool Shield(bool deep, uint32_t take, int side, float volume) {
 
 void Fizzle() { Play(Sound::Fizzle, 0.0f, "the fizzle"); }
 void Clap() { Play(Sound::Clap, 0.0f, "the clap"); }
+void Bamboo() { Play(Sound::Bamboo, jutsusynth::PanFor(1), "a bamboo stalk cut"); }
 
 void Tick(uint64_t now, float realmWeight, bool paused) {
     if (paused != g_paused) {

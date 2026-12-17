@@ -269,6 +269,15 @@ std::string ReadFile(const char* rel) {
     return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
 }
 
+// A place's name (bout 369): whole, in view, its longest name's middle at the view's.
+void TestRegion() {
+    const hudmoves::Move m = hudmoves::RegionMove(hudmoves::kRegionU, hudmoves::kRegionV);
+    Check("region: moved", m.on && m.src.u0 < 0.445f && m.src.u1 > 0.843f && m.src.v0 < 0.926f && m.src.v1 > 0.956f);
+    Check("region: clear of the pips, the health bar and the corner", m.src.u0 > 0.30f && m.src.v1 < 0.972f && m.src.u1 < 0.85f);
+    Check("region: to the titles' rows", m.dst.v0 > 0.40f && m.dst.v1 < 0.50f && m.dst.u0 > 0.2f && m.dst.u1 < 0.7f);
+    Check("region: 0 0 leaves it", !hudmoves::RegionMove(0.0f, 0.0f).on && !hudmoves::RegionMove(NAN, 0.4f).on);
+}
+
 void TestShaderAndLayer() {
     const std::string hlsl = ReadFile("/shaders/hud.hlsl");
     Check("shader: hud.hlsl is there", !hlsl.empty());
@@ -285,7 +294,9 @@ void TestShaderAndLayer() {
         }
         ++members;
     }
-    Check("shader: 13 numbers of four", members == 13);
+    Check("shader: 14 numbers of four", members == 14);
+    Check("shader: the place's name", cb.find("float4 moveC;") != std::string::npos &&
+                                          hlsl.find("where = where * (1.0 - DropIn(uv, moveC) * step(0.5, moveOut.y));") != std::string::npos);
     Check("shader: moveOut, moveA, moveB at 40, 44, 48", at[0] == 10 && at[1] == 11 && at[2] == 12);
     Check("shader: the eyes' own draw leaves the moved rectangles out",
           hlsl.find("float movedOut = max(DropIn(uv, moveA), DropIn(uv, moveB)) * step(0.5, moveOut.x);") != std::string::npos &&
@@ -293,10 +304,11 @@ void TestShaderAndLayer() {
     Check("shader: DropIn is strict (an edge is not inside), as hudmoves::Inside",
           hlsl.find("return 1.0 - step(0.0, Outside(uv, rect));") != std::string::npos);
     const std::string layer = ReadFile("/src/xr/HudLayer.cpp");
-    Check("layer: the same offsets", layer.find("constexpr UINT kConstants = 52;") != std::string::npos &&
+    Check("layer: the same offsets", layer.find("constexpr UINT kConstants = 56;") != std::string::npos &&
                                          layer.find("constexpr int kMoveOut = 40;") != std::string::npos &&
                                          layer.find("constexpr int kMoveA = 44;") != std::string::npos &&
-                                         layer.find("constexpr int kMoveB = 48;") != std::string::npos);
+                                         layer.find("constexpr int kMoveB = 48;") != std::string::npos &&
+                                         layer.find("constexpr int kMoveC = 52;") != std::string::npos);
     // In the eyes' pass the moved draw maps the viewport to src as the quad's pass does.
     Check("shader: src maps the target to the image",
           hlsl.find("float2 uv = src.xy + float2(input.uv.x, rows) * (src.zw - src.xy);") != std::string::npos);
@@ -312,6 +324,7 @@ int main() {
     TestShown();
     TestMap();
     TestWords();
+    TestRegion();
     TestShaderAndLayer();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

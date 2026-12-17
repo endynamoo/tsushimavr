@@ -548,21 +548,16 @@ void MakeBreak(uintptr_t jin, const StrikeNote& st) {
     if (endGame && g_interruptReady) {
         cancelled = CancelJinMove(jin, victim, &pairEnded);
     }
-    // The samurai's stagger: the game's own stumble, away from whoever struck.
+    // The samurai is not staggered: the player has control back at once (bout 369, 08:51:46: 203 ms after
+    // the strike, as the owner approved it). It was to be the game's own stumble, but that was refused
+    // at every start until 2026-12-17 (KnockDown.h EntryOf), and made to work it would hold the
+    // samurai's body for a whole animation in the middle of a fight.
     char stagger[160];
     if (!endGame) {
         std::snprintf(stagger, sizeof(stagger), "the game's own reaction to the strike plays (his move %d, begun %lld ms before it)",
                       jinMove, static_cast<long long>(st.at) - static_cast<long long>(realhit::LastJinMoveStartMs()));
     } else {
-        float adx = 0.0f, ady = 0.0f;
-        const bool where = FlatFromJin(st.attacker, &adx, &ady);
-        float flat[2] = {};
-        lockbreak::Way(-adx, -ady, flat);
-        float way[4] = {};
-        knockdown::StumbleWay(flat, way);
-        const char* why = knockdown::RequestHeroStumble(jin, way);
-        std::snprintf(stagger, sizeof(stagger), "%s%s (%s)", why ? "NOT staggered: " : "the game's stumble",
-                      why ? why : "", where ? "away from the striker" : "no way known");
+        std::snprintf(stagger, sizeof(stagger), "not staggered: control is back at once");
     }
     // The victim.
     const float vHealth = handed ? mb.health : HealthOf(victim);

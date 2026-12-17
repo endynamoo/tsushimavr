@@ -275,7 +275,7 @@ inline constexpr Control kControls[] = {
     {Group::Gadgets, L"Heal", L"Gourd at mouth, trigger", L"D-pad down",
      Hand::Right, Part::Trigger, Spot::Mouth, Motion::None, L"torso_gadgets.txt", Status::Tested, Default::On, L"heal.gif"},
     // back_slot.txt (game/BackSlot.h, 2026-12-14): a taken enemy weapon on the back (a shield
-    // onto the left forearm), and back into the hand.
+    // in its own place there, behind either shoulder), and back into the hand.
     {Group::Gadgets, L"Sling weapon", L"Let go behind right shoulder", L"None",
      Hand::Either, Part::Grip, Spot::RightShoulder, Motion::Drop, L"back_slot.txt", Status::New, Default::On, nullptr},
     {Group::Gadgets, L"Take from back", L"Grip behind right shoulder", L"None",

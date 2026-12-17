@@ -92,7 +92,7 @@ inline Config Parse(const std::string& text) {
     std::string word;
     bool comment = false;
     // A word that takes numbers: which (1 top_band_down, 2 top_right_in, 3 top_band_rect, 4
-    // top_right_rect), how many it still wants, and those read so far.
+    // top_right_rect, 5 region_to), how many it still wants, and those read so far.
     int key = 0, wanted = 0, got = 0;
     float numbers[4] = {};
     const auto finish = [&]() {
@@ -103,6 +103,9 @@ inline Config Parse(const std::string& text) {
             c.moves.topBandDown = hudmoves::BandDown(numbers[0]);
         } else if (key == 2) {
             c.moves.topRightIn = hudmoves::RightIn(numbers[0]);
+        } else if (key == 5) {
+            c.moves.regionU = numbers[0];
+            c.moves.regionV = numbers[1];
         } else {
             const hudmoves::Rect r = {numbers[0], numbers[1], numbers[2], numbers[3]};
             if (!hudmoves::Valid(r)) {
@@ -133,6 +136,10 @@ inline Config Parse(const std::string& text) {
         if (word == "top_band_down" || word == "top_right_in" || word == "top_band_rect" || word == "top_right_rect") {
             key = word == "top_band_down" ? 1 : word == "top_right_in" ? 2 : word == "top_band_rect" ? 3 : 4;
             wanted = key <= 2 ? 1 : 4;
+            got = 0;
+        } else if (word == "region_to") {
+            key = 5;
+            wanted = 2;
             got = 0;
         } else if (word == "health" || word == "health_only") {
             c.mode = Mode::Health;

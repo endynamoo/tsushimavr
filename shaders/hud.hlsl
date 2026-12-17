@@ -45,10 +45,12 @@ cbuffer Hud : register(b0) {
     float4 health;   // game_hud.txt health (xr/HudHealth.h): x 1 on, y the game's image's width over
                      // its height (the bottom rectangles are in widths up from the bottom edge); zw 0
     float4 moveOut;  // xr/HudMoves.h: x 1 in the eyes' own draw, which leaves moveA and moveB out
-                     // (each is drawn again at its new place by a draw of its own); yzw 0
+                     // (each is drawn again at its new place by a draw of its own); y 1 while
+                     // moveC is moved: left out of every pass; z 1 in moveC's own draw
     float4 moveA;    // the top band where the game drew it (u0, v0, u1, v1) when it is moved,
                      // else 0 0 0 0
     float4 moveB;    // the pick-ups at the right where the game drew them, when moved, else 0 0 0 0
+    float4 moveC;    // a place's name where the game draws it (moveOut y and z)
 };
 Texture2D<float4> source : register(t0);
 Texture2D<float4> beforeUi : register(t1);
@@ -476,6 +478,9 @@ float4 PSMain(VSOut input) : SV_Target {
     where = lerp(where, 1.0 - where, saturate(mask.w));
     where = lerp(where, 1.0, saturate(mask.w - 1.0));
     where = where * (1.0 - dropH);
+    // A place's name lies across the edge of what the quad keeps: it is nowhere but in its own draw.
+    where = where * (1.0 - DropIn(uv, moveC) * step(0.5, moveOut.y));
+    where = lerp(where, 1.0, step(0.5, moveOut.z));
     // xr/HudMoves.h: the eyes' own draw leaves the moved rectangles out where the game drew them
     // (hard edges, as the drops); their own draws (moveOut.x 0, src the rectangle, the viewport its
     // new place) show them there.

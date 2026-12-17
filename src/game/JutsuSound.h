@@ -23,6 +23,8 @@ void Cast(int hand);
 void Fizzle();
 // The seal's clap: the palms meet as the seal stance forms.
 void Clap();
+// A bamboo stalk cut through at a stand (game/Walkup.h), in the right hand.
+void Bamboo();
 
 // A held shield's own sounds (ShieldSynth.h), for shield_sounds.txt (ShieldSoundGame.cpp): its own
 // voices, whatever the hand signs' switch says. EnableShield starts the engine if it is not.

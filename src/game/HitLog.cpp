@@ -27,6 +27,7 @@
 #include "game/LegendsEnemiesGame.h"
 #include "game/MoreEnemies.h"
 #include "game/RealHit.h"
+#include "game/SufferingGame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::hitlog {
@@ -259,6 +260,12 @@ void OnDamage(safetyhook::Context& ctx) {
     // damage.txt: the mod's strike lands at least its least (HitsToKillGame.h); a swapped Oni's
     // was already made good in legends' OnDamage.
     hitskill::OnDamage(target, hit);
+    // A kill of the mod's in Mushin, a dash or a chain kills for real, and never leaves him downed
+    // and moaning (Suffering.h). After the amounts above, for its line.
+    {
+        uintptr_t by = 0;
+        suffering::OnDamage(target, hit, Read(hit + 0x48, &by, 8) && VtableOf(by) == kHeroVtable);
+    }
     // intro_horde.txt: in a big story battle the Mongols' hits on samurai allies do more
     // damage, so the allies fall over the fight (MoreEnemies.cpp HordeHit).
     enemies::HordeHit(target, hit);
@@ -1319,6 +1326,7 @@ void Install(uintptr_t base) {
     Log("foetags: %s", g_hasTagReady ? "ready (melee_tags.txt turns it on too)" : "NOT ready");
     g_hook = safetyhook::create_mid(reinterpret_cast<void*>(base + kDamage), TSV_PERF_MID(OnDamage, "HitLog: OnDamage"));
     Log("hitlog: %s", g_hook ? "ready (hit_log.txt turns it on)" : "NOT ready");
+    suffering::Install(base);
 }
 
 void Remove() {

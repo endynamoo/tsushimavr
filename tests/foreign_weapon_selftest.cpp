@@ -229,6 +229,9 @@ void TestRules() {
     Check("rules: riding", MustLetGo(d, 1) != nullptr);
     Check("rules: no hand", MustLetGo(HandsNow{}, 3) != nullptr);
     Check("rules: the first blade alone", RoleOf(false, false) == Role::First);
+    Check("rules: an enemy's blade in each hand: the right first, the left second",
+          RoleOf(false, false, 1, true) == Role::First && RoleOf(false, false, 0, true) == Role::Second &&
+              RoleOf(false, false, 0, false) == Role::First);
     Check("rules: the second beside the katana or the tanto",
           RoleOf(true, false) == Role::Second && RoleOf(false, true) == Role::Second);
 }
@@ -355,21 +358,28 @@ void TestGripHold() {
     // Held for 300 images with the grip down: never let go, known or not.
     bool ever = false;
     for (int i = 0; i < 300; ++i) {
-        ever = ever || g.Update(1, true, i % 7 != 0);
+        ever = ever || g.Update(1, true, i % 7 != 0, 10u * i);
     }
     Check("grip hold: no release while the grip is held", !ever);
     // The grip up while the hand is lost: kept (the katana's "never a hand that was lost").
-    Check("grip hold: up with the hand lost: kept", !g.Update(1, false, false));
-    Check("grip hold: still up, the hand back: kept (no release seen)", !g.Update(1, false, true));
-    Check("grip hold: pressed again", !g.Update(1, true, true));
-    Check("grip hold: released with the hand known: let go", g.Update(1, false, true));
-    Check("grip hold: stays let go while up", g.Update(1, false, false));
-    Check("grip hold: pressed again: held", !g.Update(1, true, true));
+    Check("grip hold: up with the hand lost: kept", !g.Update(1, false, false, 3000));
+    Check("grip hold: still up, the hand back: kept (no release seen)", !g.Update(1, false, true, 3010));
+    Check("grip hold: pressed again", !g.Update(1, true, true, 3020));
+    Check("grip hold: released with the hand known: let go", g.Update(1, false, true, 3030) && !g.watchdog());
+    Check("grip hold: stays let go while up", g.Update(1, false, false, 3040));
+    Check("grip hold: pressed again: held", !g.Update(1, true, true, 3050));
     // A new take starts held (its press had the grip down), whatever the last take did.
-    Check("grip hold: a new take, the grip down", !g.Update(2, true, true));
+    Check("grip hold: a new take, the grip down", !g.Update(2, true, true, 3060));
+    // The watchdog (2026-12-17): a release missed while the hand was lost; the hand back and its
+    // grip open for more than kOpenMs lets go, said once.
+    Check("grip hold: released while lost: kept", !g.Update(2, false, false, 3070));
+    Check("grip hold: back and open: kept at first", !g.Update(2, false, true, 4000));
+    Check("grip hold: open for kOpenMs: kept yet", !g.Update(2, false, true, 4000 + kOpenMs) && !g.watchdog());
+    Check("grip hold: the watchdog lets go", g.Update(2, false, true, 4011 + kOpenMs) && g.watchdog());
+    Check("grip hold: once", g.Update(2, false, true, 4022 + kOpenMs) && !g.watchdog());
     GripHold tap;
-    Check("grip hold: a tap's press", !tap.Update(5, true, true));
-    Check("grip hold: the tap's release lets go, as the katana's", tap.Update(5, false, true));
+    Check("grip hold: a tap's press", !tap.Update(5, true, true, 0));
+    Check("grip hold: the tap's release lets go, as the katana's", tap.Update(5, false, true, 170));
     // MustLetGo reads it as the grip.
     HandsNow h;
     h.gripHeld[0] = h.gripHeld[1] = true;

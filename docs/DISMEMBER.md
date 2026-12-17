@@ -169,7 +169,8 @@ groups) have their own heads and no stump; the Japanese men (bandits, ronin, 309
 have `jpm_01..10_head_grp`, their hair, beards, straw hats and masks and, on three of their
 four definitions, the stump `jpm_01_neck_decapitated_grp` (the 422-group one also
 `ped_male_01_neck_decapitated_grp`: both are shown). `tools/head_groups.py` writes them all to `src/game/HeadGroups.h`
-(199 hashes and kinds, numbers only: 39 head, 90 hair, 67 gear, 3 stumps).
+(205 hashes and kinds, numbers only: 39 head, 90 hair, 73 gear, 3 stumps, since 2026-12-17 with the bandits' and
+ronin's packages).
 
 **Why not a copy of an arm row.** A row's `data` is an entity template for the flung piece, and
 the piece is **a model of its own**, not his: DISMEMBER spawns it from `data` (+0x5A3B10(data,
@@ -307,14 +308,14 @@ On **without the file** (probe and cut, following the game's Blood option). Word
 | `max <n>` | 6 | pieces at once |
 | `parts head arms legs` | all | which may be cut |
 | `row <hex> <part>` | | that row is that part: `head`, `arm`, `arm_l`, `arm_r`, `leg`, `leg_l`, `leg_r` |
-| `head_row own\|game\|off` | own | own: the game's head row where he has one (its groups are a head by name), else the mod's own head (below); game: his own rows only, guesses included; off: no head cut |
+| `head_row own\|game\|off` | own | own: the game's head row for the man whose head and helmet it is (the leader; bout 368), else the mod's own head (below); game: his own rows only, guesses included; off: no head cut |
 | `head_row <i>` | -1 | with no row named head, a neck cut takes his row i (an A/B; means `game`) |
 | `groups` | off | log every group of each enemy kind once, on its first hit (read only) |
 | `head on\|off` | on | a neck cut takes the head |
 | `skip_brutes on\|off` | on | brutes keep their heads |
 | `finisher keep\|replace` | keep | keep: the game's finisher plays and the head comes off in it; replace: the cut kills instead of the finisher |
 | `head_fly fragment\|clean\|puppet` | fragment | fragment (2026-12-14): the clean stump AND a flying head, his head's meshes drawn with a palette of their own (docs/DECAPITATION.md "The flying head's own palette"); anything it cannot do falls back to clean. clean: the game's own decapitation look (head groups hidden, the stump shown, the skeleton untouched); puppet: the old flying head (its neck stretches; docs/DECAPITATION.md "Bout 322") |
-| `head_gear hide\|rigid` | hide | hide (the default again since bout 357, 2026-12-16): the head's gear the game simulates (the Oni masks, their hair and ropes, hanging hair, helmet cloth) is hidden with the cut and the rest of the head flies; rigid: that gear flies rigid on the flying head as it sat in his bind pose (docs/DECAPITATION.md "Masked heads"; drawn mangled in bouts 355 and 357, an A/B only) |
+| `head_gear rigid\|hide` | rigid | rigid (the default since bout 368, 2026-12-17): the head's gear the game simulates (the Oni masks, their hair and ropes, hanging hair, a helmet's fur) flies rigid on the flying head as it sat in his bind pose; hide: it is hidden with the cut and the rest of the head flies (docs/DECAPITATION.md "Bout 368") |
 | `game_pieces drop\|keep` | drop | a piece the game's finisher left hanging on his joint is let go with the game's own DROP once the ragdoll takes him, or `piece_drop_ms` after his death |
 | `piece_drop_ms <ms>` | 1500 | that wait after his death (0 to 10000) |
 | `piece_away <cm/s>` | 200 | every game piece is pushed this fast away from his body across the ground, and `lift` up (0: the game's own 50 cm/s only) |

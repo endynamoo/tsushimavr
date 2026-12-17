@@ -270,7 +270,7 @@ void TestCollect() {
               kCollectText == 0x988D64CD572740B8ull);
     int known = 0;
     for (const Row& r : kRows) known += r.text != 0 ? 1 : 0;
-    Check("collect: the one known row", known == 1);
+    Check("collect: the known rows: it and the bamboo stand", known == 2);
     const Config none = Parse(false, "");
     Check("collect: known with no walkup.txt", RowOf(none, kCollectText) == row);
     const Config owner = Parse(true, "probe\ntext haiku 211376D1A70D0282\nbamboo repeat\n");
@@ -297,8 +297,8 @@ void TestCollect() {
     Describe(no, text, sizeof(text));
     Check("collect: described when not walked up", std::strstr(text, "loot by walking up no (`nocollect`)") != nullptr);
     Describe(none, text, sizeof(text));
-    Check("collect: described: 1 row known, walked up",
-          std::strstr(text, "1 row(s) known") != nullptr &&
+    Check("collect: described: 2 rows known, walked up",
+          std::strstr(text, "2 row(s) known") != nullptr &&
               std::strstr(text, "loot by walking up yes") != nullptr);
 
     // A Collect prompt as every live one reads (container 0, icon -1, the class unread) is loot.
@@ -503,9 +503,226 @@ void TestRealCut() {
                                      std::strstr(text, "nocomplete") != nullptr);
 }
 
+BladeMeet Swing(uint32_t swing, float speed, float mx = 1.0f, float mz = -0.5f) {
+    BladeMeet m;
+    m.swing = swing;
+    m.whole = true;
+    m.speed = speed;
+    m.move[0] = mx;
+    m.move[2] = mz;
+    m.blade[1] = 1.0f;
+    return m;
+}
+
+constexpr float kFour = 4.0f;  // m/s
+
+void TestBlade() {
+    Check("blade: fast across the stalk: clean", JudgeBlade(Swing(1, 3333.0f), kFour) == BladeVerdict::Clean);
+    Check("blade: 308 cm/s (bout 368's second swing): too slow",
+          JudgeBlade(Swing(1, 308.0f), kFour) == BladeVerdict::TooSlow);
+    Check("blade: at the least speed", JudgeBlade(Swing(1, 400.0f), kFour) == BladeVerdict::Clean);
+    Check("blade: not finite: nothing", JudgeBlade(Swing(1, NAN), kFour) == BladeVerdict::None);
+    BladeMeet m = Swing(1, 1500.0f);
+    m.whole = false;
+    Check("blade: a flick", JudgeBlade(m, kFour) == BladeVerdict::NotThrough);
+    m = Swing(1, 1500.0f);
+    m.thrust = true;
+    Check("blade: a thrust", JudgeBlade(m, kFour) == BladeVerdict::Thrust);
+    Check("blade: straight down the stalk", JudgeBlade(Swing(1, 1500.0f, 0.1f, -1.0f), kFour) == BladeVerdict::Along);
+    Check("blade: a 45 deg cut", JudgeBlade(Swing(1, 1500.0f, 1.0f, -1.0f), kFour) == BladeVerdict::Clean);
+    m = Swing(1, 1500.0f);
+    m.blade[1] = 0.1f;
+    m.blade[2] = 1.0f;
+    Check("blade: the blade along the stalk", JudgeBlade(m, kFour) == BladeVerdict::Along);
+    Check("blade: every miss has the player's line", MissText(BladeVerdict::TooSlow)[0] && MissText(BladeVerdict::NotThrough)[0] &&
+                                                         MissText(BladeVerdict::Thrust)[0] && MissText(BladeVerdict::Along)[0] &&
+                                                         !MissText(BladeVerdict::Clean)[0]);
+
+    // One verdict a swing, whatever it goes through.
+    SwingCuts s;
+    BladeCut c;
+    Check("swings: nothing yet", !s.Take(1000, &c));
+    s.Meet(Swing(5, 3333.0f), 4.0f, 1000);
+    s.Meet(Swing(5, 3300.0f), 4.0f, 1000);
+    s.Meet(Swing(5, 3200.0f), 4.0f, 1010);
+    Check("swings: three stalks, one cut, at once", s.Take(1010, &c) && c.verdict == BladeVerdict::Clean && !s.Take(1010, &c));
+    Check("swings: and no more of it", !s.Take(2000, &c));
+    // A slow touch waits; the same swing's clean contact makes it a cut.
+    s.Meet(Swing(6, 300.0f), 4.0f, 3000);
+    Check("swings: a slow touch waits", !s.Take(3100, &c));
+    s.Meet(Swing(6, 900.0f), 4.0f, 3120);
+    Check("swings: then clean", s.Take(3120, &c) && c.verdict == BladeVerdict::Clean && c.meet.speed == 900.0f);
+    Check("swings: no miss after it", !s.Take(4000, &c));
+    // A slow swing is one miss, its fastest contact's.
+    s.Meet(Swing(7, 300.0f), 4.0f, 5000);
+    s.Meet(Swing(7, 350.0f), 4.0f, 5030);
+    s.Meet(Swing(7, 280.0f), 4.0f, 5060);
+    Check("swings: a miss after the wait", !s.Take(5300, &c) && s.Take(5310, &c) && c.verdict == BladeVerdict::TooSlow &&
+                                               c.meet.speed == 350.0f);
+    s.Meet(Swing(7, 300.0f), 4.0f, 5400);
+    Check("swings: one miss a swing", !s.Take(6000, &c));
+    s.Meet(Swing(7, 800.0f), 4.0f, 6010);
+    Check("swings: a miss may still become a cut", s.Take(6010, &c) && c.verdict == BladeVerdict::Clean);
+    // The next swing closes the last one's miss.
+    s.Meet(Swing(8, 300.0f), 4.0f, 7000);
+    s.Meet(Swing(9, 2000.0f), 4.0f, 7050);
+    Check("swings: the miss first, then the cut", s.Take(7050, &c) && c.verdict == BladeVerdict::TooSlow &&
+                                                      s.Take(7050, &c) && c.verdict == BladeVerdict::Clean);
+    // Back and forth without resting: the swing path's number goes on.
+    s.Meet(Swing(9, 2000.0f, 1.0f), 4.0f, 7200);
+    Check("swings: the same way again is the same cut", !s.Take(7900, &c));
+    s.Meet(Swing(9, 2000.0f, -1.0f), 4.0f, 7200);
+    Check("swings: back too soon: the same", !s.Take(7900, &c));
+    s.Meet(Swing(9, 2000.0f, -1.0f), 4.0f, 7400);
+    Check("swings: back the other way: a new cut", s.Take(7400, &c) && c.verdict == BladeVerdict::Clean);
+}
+
+StandIn At(bool offered = true) {
+    StandIn in;
+    in.offered = offered;
+    in.need = 3;
+    return in;
+}
+
+void TestStand() {
+    StandRun r;
+    StandIn in = At();
+    Check("stand: passing by begins nothing", !r.Update(1000, in).began);
+    in.facing = true;
+    Check("stand: facing it, not yet", !r.Update(1100, in).began);
+    Check("stand: facing it 0.3 s begins", !r.Update(1300, in).began && r.Update(1400, in).began);
+    in.cut = true;
+    StandOut o = r.Update(2000, in);
+    Check("stand: one", o.counted && !o.done && r.Cuts() == 1);
+    o = r.Update(2500, in);
+    Check("stand: two", o.counted && !o.done && r.Cuts() == 2);
+    o = r.Update(3000, in);
+    Check("stand: three: done, once", o.counted && o.done && r.Now() == StandRun::State::Done);
+    o = r.Update(3100, in);
+    Check("stand: nothing after it", !o.counted && !o.done && !o.began);
+    in = At(false);  // complete
+    o = r.Update(60000, in);
+    Check("stand: complete: never again by itself", !o.again && r.Now() == StandRun::State::Done);
+    in.away = true;
+    r.Update(61000, in);
+    Check("stand: walked off: idle", r.Now() == StandRun::State::Idle);
+
+    // The trigger; a cut with no beginning; not offered.
+    StandRun t;
+    in = At();
+    in.trigger = true;
+    Check("stand: the trigger begins it at once", t.Update(1000, in).began);
+    StandRun u;
+    in = At();
+    in.cut = true;
+    o = u.Update(1000, in);
+    Check("stand: the first cut begins it and counts", o.began && o.counted && u.Cuts() == 1);
+    StandRun v;
+    in.offered = false;
+    Check("stand: not offered: nothing", !v.Update(1000, in).began && v.Cuts() == 0);
+
+    // Leaving: each way, and what begins it again.
+    for (int way = 0; way < 3; ++way) {
+        StandRun l;
+        in = At();
+        in.facing = true;
+        l.Update(1000, in);
+        l.Update(1300, in);
+        Check("stand: open", l.Now() == StandRun::State::Open);
+        (way == 0 ? in.sheathed : way == 1 ? in.button : in.away) = true;
+        o = l.Update(2000, in);
+        Check("stand: left", o.ended == (way == 0 ? StandEnd::Sheathed : way == 1 ? StandEnd::Button : StandEnd::Away) &&
+                                 l.Now() == StandRun::State::Idle);
+        in = At();
+        in.facing = true;
+        const bool soon = l.Update(2100, in).began;
+        const bool again = l.Update(9000, in).began || soon;
+        Check("stand: standing there begins it again only after walking off", again == (way == 2));
+        if (way == 2) continue;
+        in.cut = true;
+        Check("stand: a cut does", l.Update(9100, in).began);
+    }
+    StandRun i;
+    in = At();
+    in.trigger = true;
+    i.Update(1000, in);
+    in.trigger = false;
+    Check("stand: kept while it is looked at", i.Update(60000, in).ended == StandEnd::None);
+    Check("stand: 60 s without a cut", i.Update(61000, in).ended == StandEnd::Idle);
+
+    // The completion fails, or does not take.
+    StandRun f;
+    in = At();
+    in.cut = true;
+    in.need = 1;
+    Check("stand: one is enough when asked", f.Update(1000, in).done);
+    f.Failed();
+    Check("stand: failed: cut it again", f.Update(1100, in).done);
+    in.cut = false;
+    Check("stand: still offered 45 s later: again", !f.Update(40000, in).again && f.Update(46200, in).again);
+}
+
+void TestLeaver() {
+    GameLeaver l;
+    Check("leaver: no minigame", l.Update(1000, false) == 0 && !l.On());
+    Check("leaver: 0.2 s in", l.Update(2000, true) == 0 && l.Update(2100, true) == 0 && l.Update(2200, true) == 1);
+    Check("leaver: not each frame", l.Update(2210, true) == 0);
+    Check("leaver: again while it runs", l.Update(3000, true) == 2 && l.Update(3800, true) == 3 && l.Tries() == 3);
+    Check("leaver: over", l.Update(4000, false) == 0 && l.Tries() == 0);
+    Check("leaver: the next one afresh", l.Update(5000, true) == 0 && l.Update(5200, true) == 1);
+}
+
+void TestOwnStand() {
+    const Config c = Parse(false, "");
+    Check("own: the default", OwnStand(c) && !c.game && c.one == kOneStalk && c.step == kStalkStep);
+    Check("own: the stand's id is known", RowOf(c, kBambooText) == RowByKey("bamboo"));
+    Check("own: its prompt is not the game's", OwnStandPrompt(c, 0x559A67D85125C073ull) && !OwnStandPrompt(c, kCollectText) &&
+                                                   !OwnStandPrompt(c, 0));
+    Check("own: an id from the file too", OwnStandPrompt(Parse(true, "text bamboo 1234"), 0x1234));
+    Check("own: without the table", OwnStandPrompt(Parse(true, "notable"), kBambooText));
+    const Config g = Parse(true, "bamboo game\nbamboo_one 6 bamboo_step 3");
+    Check("own: `bamboo game` (dev) gives the minigame back", g.game && !OwnStand(g) && !OwnStandPrompt(g, kBambooText) &&
+                                                                  g.one == 6.0f && g.step == 3.0f && g != c);
+    Check("own: off, nobamboo", !OwnStand(Parse(true, "off")) && !OwnStand(Parse(true, "nobamboo")));
+    Check("own: the owner's file", OwnStand(Parse(true, "probe\ntext haiku 211376D1A70D0282\ntext collect 988D64CD572740B8\nbamboo repeat\n")));
+    Check("own: out of range kept", Parse(true, "bamboo_one 60 bamboo_one 1").one == kOneStalk && Parse(true, "bamboo_step -1").step == kStalkStep);
+    Check("own: no hand gesture takes it", GesturesFor(c, kBambooText) == 0);
+    char text[1100];
+    Describe(c, text, sizeof(text));
+    Check("own: described whole", std::strstr(text, "in normal play") != nullptr && std::strstr(text, "probe yes") != nullptr);
+}
+
 }  // namespace
 
+// One clean cut, faster for more stalks (the owner, 2026-12-17).
+void TestOneCut() {
+    Check("one cut: 8, 16 and 24 m/s for one, three and five",
+          SpeedFor(1, kOneStalk, kStalkStep) == 8.0f && SpeedFor(3, kOneStalk, kStalkStep) == 16.0f &&
+              SpeedFor(5, kOneStalk, kStalkStep) == 24.0f && SpeedFor(9, kOneStalk, kStalkStep) == 24.0f &&
+              SpeedFor(0, kOneStalk, kStalkStep) == 8.0f);
+    Check("one cut: how many a speed goes through",
+          StalksThrough(7.9f, kOneStalk, kStalkStep) == 0 && StalksThrough(8.0f, kOneStalk, kStalkStep) == 1 &&
+              StalksThrough(15.0f, kOneStalk, kStalkStep) == 2 && StalksThrough(33.0f, kOneStalk, kStalkStep) == 5 &&
+              StalksThrough(NAN, kOneStalk, kStalkStep) == 0);
+    StalkCounter n;
+    const float east[2] = {1.0f, 0.0f}, west[2] = {-1.0f, 0.0f};
+    for (int k = 0; k < 3; ++k) {  // three stalks 10 cm thick, 25 cm apart, each seen from both sides
+        const float y = 25.0f * static_cast<float>(k);
+        const float a[3] = {-5.0f, y, 100.0f}, b[3] = {5.0f, y + 2.0f, 130.0f};
+        n.Add(a, east);
+        n.Add(b, west);
+    }
+    Check("one cut: the stalks counted once each", n.Count() == 3);
+    StandRun r;
+    StandIn in;
+    in.offered = in.cut = true;
+    in.need = 1;
+    const StandOut o = r.Update(1000, in);
+    Check("one cut: the first clean cut begins it and completes it", o.began && o.counted && o.done);
+}
+
 int main() {
+    TestOneCut();
     TestBtnks();
     TestNatives();
     TestAnswers();
@@ -517,6 +734,10 @@ int main() {
     TestCollect();
     TestRepeat();
     TestRealCut();
+    TestBlade();
+    TestStand();
+    TestLeaver();
+    TestOwnStand();
     std::printf("walkup_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

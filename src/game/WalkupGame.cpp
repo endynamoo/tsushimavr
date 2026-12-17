@@ -20,6 +20,8 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
+#include "game/BlockHit.h"
+#include "game/GroundRay.h"
 #include "game/InfiniteResolve.h"
 #include "game/ModSaveGame.h"
 #include "game/Occupation.h"
@@ -27,6 +29,8 @@
 #include "game/SaveBackup.h"
 #include "game/StoryStamp.h"
 #include "game/TaskGraphGateGame.h"
+#include "render/SparkMath.h"
+#include "xr/DebugPanelLayer.h"
 
 namespace tsv::walkup {
 namespace {
@@ -149,7 +153,7 @@ void ProbeLines(bool probe) {
     const bool session = SessionOn(strikes, now);
     if (session != sessionWas) {
         Log("%s: the bamboo strike's reads %s", kName,
-            session ? "BEGAN: the minigame runs (clean cuts complete the stand; sheathing the drawn katana leaves it)"
+            session ? "BEGAN: the game's minigame runs"
                     : "ENDED: the minigame is over");
         sessionWas = session;
     }
@@ -221,6 +225,7 @@ struct Guard {
     uint32_t held = 0;
 };
 Guard g_guard;  // the game's thread
+RepeatGate g_repeatGate;  // the game's thread; a stand just cut is not offered again till he is back
 uintptr_t g_guardJin = 0;
 
 bool ReadStat(uintptr_t jin, float* out) {
@@ -257,7 +262,6 @@ int FindStand(const std::vector<occupation::Location>& locs, const float pos[3])
 
 void Repeat(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
     static uint64_t last = 0;
-    static RepeatGate gate;
     static bool refusedSaid = false;
     if (!c.on || (!c.repeat && !g_guard.on)) return;
     const uintptr_t jin = jinHint ? jinHint : occupation::JinNow();
@@ -269,7 +273,7 @@ void Repeat(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
     std::vector<occupation::Location> locs;
     int bad = 0;
     if (!occupation::ReadLocations(&locs, &bad)) return;
-    gate.Watch(at);
+    g_repeatGate.Watch(at);
     // The guard: ends 10 s after the stand reads Complete again; the mission is put back to
     // Complete if he walks off without playing it.
     if (g_guard.on) {
@@ -313,7 +317,7 @@ void Repeat(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
         }
     }
     const Pick p = PickRepeat(stands.data(), static_cast<int>(stands.size()), at);
-    if (p.index < 0 || !gate.Allows(stands[p.index].pos, at)) return;
+    if (p.index < 0 || !g_repeatGate.Allows(stands[p.index].pos, at)) return;
     const int backup = g_backupResult.load(std::memory_order_relaxed);
     if (backup == 0) {
         if (!g_backupAsked.load(std::memory_order_relaxed)) {
@@ -333,7 +337,7 @@ void Repeat(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
     const occupation::Task& t = locs[p.index].task[p.slot];
     const uintptr_t task = occupation::GraphTask(t);
     float before = 0.0f;
-    gate.Asked(stands[p.index].pos);
+    g_repeatGate.Asked(stands[p.index].pos);
     if (!task || !ReadStat(jin, &before)) {
         Log("%s: bamboo repeat: NOT asked: %s", kName,
             task ? "the Resolve stat did not read (no guard, no repeat)" : "its graph task was not found");
@@ -363,11 +367,43 @@ void Repeat(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
 
 std::atomic<uint64_t> g_completeAsked{0};  // GetTickCount64 of the ask (0 none)
 
+// --- The stand cut in normal play (Walkup.h section 12) ---
+std::mutex g_standLock;
+SwingCuts g_swingCuts;        // g_standLock
+StandFeed g_standFeed;        // g_standLock: the edges kept until the game's thread took them
+uint64_t g_standFeedAt = 0;   // g_standLock
+StandCue g_standCues[8];      // g_standLock
+int g_standCueCount = 0;
+std::atomic<float> g_bladeLeast{SpeedFor(kStalksUsual, kOneStalk, kStalkStep)};
+StandRun g_standRun;          // the game's thread
+
+constexpr float kStripYaw = 20.0f, kStripPitch = -26.0f;  // the item banner's strip (Ki.h)
+
+void Cue(StandCue cue) {
+    std::lock_guard lock(g_standLock);
+    if (g_standCueCount < 8) g_standCues[g_standCueCount++] = cue;
+}
+
+// The asked completion's answer, for the player: done, or the stand may be cut again.
+void Answer(bool done) {
+    if (!OwnStand(Current())) return;
+    if (done) {
+        xr::debugpanellayer::ShowBanner("Bamboo strike complete", 3000, kStripYaw, kStripPitch,
+                                        bannerart::Kind::Ability);
+    } else {
+        g_standRun.Failed();
+        xr::debugpanellayer::ShowBanner("Not counted: cut the bamboo again", 3000, kStripYaw, kStripPitch,
+                                        bannerart::Kind::Ability);
+    }
+    Cue(done ? StandCue::Complete : StandCue::Failed);
+}
+
 struct Completion {
     bool watching = false;
     uint64_t at = 0;
     float before = 0.0f;
     uintptr_t jin = 0;
+    float pos[3] = {};
 };
 Completion g_completion;  // the game's thread
 
@@ -375,17 +411,28 @@ Completion g_completion;  // the game's thread
 void CompleteStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
     if (g_completion.watching && now - g_completion.at >= 5000) {
         float after = 0.0f;
+        const char* reads = "not read";
+        std::vector<occupation::Location> locs;
+        int bad = 0;
+        if (occupation::ReadLocations(&locs, &bad)) {
+            const int s = FindStand(locs, g_completion.pos);
+            for (int k = 0; s >= 0 && k < 3; ++k) {
+                if (locs[s].task[k].state >= 0) reads = occupation::StateName(locs[s].task[k].state);
+            }
+        }
         const bool read = g_completion.jin == (jinHint ? jinHint : occupation::JinNow()) &&
                           ReadStat(g_completion.jin, &after);
         if (read) {
             Log("%s: bamboo: 5 s after the stand's task was asked Complete: the Resolve stat %.2f -> "
-                "%.2f (%s)", kName, g_completion.before, after,
+                "%.2f (%s); the stand reads %s", kName, g_completion.before, after,
                 after > g_completion.before + 0.001f ? "the reward came"
                 : g_guard.on ? "held: bamboo repeat's reward hold"
-                             : "NO rise: the reward did not come by the task");
+                             : "no rise: the game raises it only at some counts of stands, or the "
+                               "reward did not come by the task",
+                reads);
         } else {
             Log("%s: bamboo: 5 s after the stand's task was asked Complete: the Resolve stat did not "
-                "read (a load?)", kName);
+                "read (a load?); the stand reads %s", kName, reads);
         }
         g_completion = Completion{};
     }
@@ -395,17 +442,20 @@ void CompleteStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t n
         g_completeAsked.store(0, std::memory_order_relaxed);
         Log("%s: bamboo: the stand NOT asked Complete (%s)", kName,
             c.on ? "walkup.txt bamboo nocomplete" : "walkup.txt off");
+        Answer(false);
         return;
     }
     const int backup = g_backupResult.load(std::memory_order_relaxed);
     if (backup == 0) {
         g_backupAsked.store(true, std::memory_order_relaxed);
-        if (now - asked < 30000) return;  // the backup's own tries take about 10 s
+        // The backup's own tries take about 10 s. `asked` may be a little after this image's `now`.
+        if (now < asked + 30000) return;
     }
     g_completeAsked.store(0, std::memory_order_relaxed);
     if (backup <= 0) {
         Log("%s: bamboo: the stand NOT asked Complete: the save folder could not be backed up%s",
             kName, backup == 0 ? " within 30 s" : "");
+        Answer(false);
         return;
     }
     const uintptr_t jin = jinHint ? jinHint : occupation::JinNow();
@@ -415,6 +465,7 @@ void CompleteStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t n
     if (!jin || !occupation::PlaceOf(jin, at) || !occupation::ReadLocations(&locs, &bad)) {
         Log("%s: bamboo: the stand NOT asked Complete: %s", kName,
             !jin ? "no hero" : "the hero's place or the map's locations did not read");
+        Answer(false);
         return;
     }
     std::vector<Stand> stands(locs.size());
@@ -430,6 +481,7 @@ void CompleteStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t n
     if (p.index < 0) {
         Log("%s: bamboo: the stand NOT asked Complete: no bamboo stand within %.0f m with a task "
             "Available or Active (already Complete?)", kName, kRepeatNear / 100.0f);
+        Answer(false);
         return;
     }
     const occupation::Task& t = locs[p.index].task[p.slot];
@@ -446,11 +498,201 @@ void CompleteStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t n
         : !queued ? " but NOT queued (the gate or the graph)"
         : ran ? ", the queue ran" : ", the queue did NOT run",
         before, statRead ? " before" : " (did not read)");
+    if (queued) g_repeatGate.Asked(stands[p.index].pos);  // `bamboo repeat`: only once he is back
+    Answer(queued);
     if (queued && statRead) {
         g_completion.watching = true;
         g_completion.at = now;
         g_completion.before = before;
         g_completion.jin = jin;
+        for (int k = 0; k < 3; ++k) g_completion.pos[k] = stands[p.index].pos[k];
+    }
+}
+
+// The nearest bamboo stand to `at` within `reach` (level; under 4 m of height), and its task.
+struct StandNow {
+    bool known = false;
+    bool offered = false;
+    float pos[3] = {};
+    int32_t state = -1;
+};
+StandNow LookForStand(const float at[3], float reach) {
+    StandNow r;
+    std::vector<occupation::Location> locs;
+    int bad = 0;
+    if (!occupation::ReadLocations(&locs, &bad)) return r;
+    float best = reach;
+    for (const auto& l : locs) {
+        if (l.kind != kBambooKind || !l.posRead || std::fabs(l.pos[2] - at[2]) > 400.0f) continue;
+        const float d = std::hypot(l.pos[0] - at[0], l.pos[1] - at[1]);
+        if (!(d <= best)) continue;
+        best = d;
+        r.known = true;
+        r.offered = false;
+        r.state = -1;
+        for (int k = 0; k < 3; ++k) {
+            r.pos[k] = l.pos[k];
+            const int32_t s = l.task[k].state;
+            if (s < 0) continue;
+            const bool open = s == occupation::kAvailable || s == occupation::kActive;
+            if (open || r.state < 0) r.state = s;
+            r.offered = r.offered || open;
+        }
+    }
+    return r;
+}
+
+// Sparks where the blade went through the stalk.
+void CutSparks(const BladeMeet& m) {
+    static uint32_t count = 0;
+    sparks::Burst burst;
+    const float size = std::sqrt(m.move[0] * m.move[0] + m.move[1] * m.move[1] + m.move[2] * m.move[2]);
+    for (int k = 0; k < 3; ++k) {
+        burst.at[k] = m.at[k];
+        burst.away[k] = (size > 0.1f ? m.move[k] / size : 0.0f) + (k == 2 ? 0.5f : 0.0f);
+    }
+    burst.power = 0.8f;
+    burst.size = 0.8f;
+    burst.seed = 0x9E3779B9u * ++count;
+    blockhit::Contact(&burst, 5, false);  // Bamboo
+}
+
+// The stalks of the stand at `pos`, counted with rays across it from four sides at the height of the
+// samurai's chest (`feet` + 100 and 130 cm); 0 when they cannot be seen. About 250 short rays, once a
+// stand (the game's thread).
+int CountStalks(const float pos[3], float feet) {
+    if (!groundray::CanCast()) return 0;
+    StalkCounter stalks;
+    constexpr float kHalf = 150.0f, kSide = 90.0f, kEach = 6.0f;
+    const float ways[4][2] = {{1.0f, 0.0f}, {-1.0f, 0.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}};
+    for (const float up : {100.0f, 130.0f}) {
+        for (const auto& w : ways) {
+            for (float o = -kSide; o <= kSide; o += kEach) {
+                const float x = pos[0] - w[1] * o, y = pos[1] + w[0] * o;
+                const float from[3] = {x - w[0] * kHalf, y - w[1] * kHalf, feet + up};
+                const float to[3] = {x + w[0] * kHalf, y + w[1] * kHalf, feet + up};
+                groundray::BladeHit hit;
+                if (groundray::CastBlade(from, to, 0, &hit) && hit.surface == 5) stalks.Add(hit.at, w);  // Bamboo
+            }
+        }
+    }
+    return stalks.Count();
+}
+
+// The game's thread, each image: the one cut at a stand judged, in normal play.
+void CutStand(const Config& c, bool gameplay, uintptr_t jinHint, uint64_t now) {
+    static StandNow stand;
+    static uint64_t lookedAt = 0, otherSaid = 0, missSaid = 0, countedAt = 0;
+    static int stalks = 0;               // of the stand at `countedFor`, 0 not counted
+    static float countedFor[2] = {};
+    const int asked = stalks > 0 ? (stalks < kStalksMost ? stalks : kStalksMost) : kStalksUsual;
+    const float need = SpeedFor(asked, c.one, c.step);
+    g_bladeLeast.store(need, std::memory_order_relaxed);
+    if (!OwnStand(c)) return;
+    BladeCut cut;
+    StandFeed f;
+    bool has = false;
+    {
+        std::lock_guard lock(g_standLock);
+        has = g_swingCuts.Take(now, &cut);
+        if (now < g_standFeedAt + 500) f = g_standFeed;
+        g_standFeed.trigger = g_standFeed.sheathed = g_standFeed.button = false;
+    }
+    const uintptr_t jin = jinHint ? jinHint : occupation::JinNow();
+    float at[3];
+    if (!gameplay || !jin || !occupation::PlaceOf(jin, at)) return;
+    const bool running = g_standRun.Now() != StandRun::State::Idle;
+    if (has) {  // a stalk of a stand, or some other bamboo
+        const StandNow met = LookForStand(cut.meet.at, kStandReach);
+        if (met.known) {
+            stand = met;
+            lookedAt = now;
+        }
+        if (!met.known || (!met.offered && !running)) {
+            if (now - otherSaid >= 5000) {
+                otherSaid = now;
+                Log("%s: bamboo: the blade met bamboo at (%.0f, %.0f, %.0f) at %.0f cm/s (%s): %s%s", kName,
+                    cut.meet.at[0], cut.meet.at[1], cut.meet.at[2], cut.meet.speed, BladeText(cut.verdict),
+                    met.known ? "a stand that is not offered now, its task " : "no stand of the map's within 2 m",
+                    met.known ? occupation::StateName(met.state) : "");
+            }
+            has = false;
+        }
+    } else if ((f.prompt || running) && now - lookedAt >= 2000) {
+        lookedAt = now;
+        const bool same = running && stand.known;
+        const StandNow next = same ? LookForStand(stand.pos, 100.0f) : LookForStand(at, kStandAway);
+        if (next.known || !same) stand = next;  // a read that failed ends no count
+    }
+    // Its stalks, once a stand, before the cut: how fast it must be.
+    if (stand.known && std::hypot(stand.pos[0] - countedFor[0], stand.pos[1] - countedFor[1]) > 100.0f) stalks = 0;
+    if (stand.known && stalks == 0 && now - countedAt >= 2000 &&
+        std::hypot(at[0] - stand.pos[0], at[1] - stand.pos[1]) <= kStandAway) {
+        countedAt = now;
+        countedFor[0] = stand.pos[0];
+        countedFor[1] = stand.pos[1];
+        stalks = CountStalks(stand.pos, at[2]);
+        Log("%s: bamboo: the stand at (%.0f, %.0f): %d stalk(s) counted%s: one clean cut at %.1f m/s of the blade",
+            kName, stand.pos[0], stand.pos[1], stalks, stalks > 0 ? "" : " (none seen: taken as three)",
+            SpeedFor(stalks > 0 ? stalks : kStalksUsual, c.one, c.step));
+    }
+    StandIn in;
+    in.offered = stand.known && stand.offered;
+    in.away = !stand.known || std::hypot(at[0] - stand.pos[0], at[1] - stand.pos[1]) > kStandAway;
+    in.trigger = f.trigger;
+    in.facing = f.facing;
+    in.sheathed = f.sheathed;
+    in.button = f.button;
+    in.cut = has && cut.verdict == BladeVerdict::Clean;
+    in.need = 1;
+    const StandOut out = g_standRun.Update(now, in);
+    const auto say = [](const std::string& text, uint64_t ms) {
+        xr::debugpanellayer::UpdateBanner(text, ms, kStripYaw, kStripPitch);
+    };
+    if (out.began) {
+        if (c.complete) AskBackup();  // the completion waits for it
+        Log("%s: bamboo: the stand at (%.0f, %.0f) BEGINS by %s: one clean cut across its %d stalk(s) from %.1f "
+            "m/s of the blade, in normal play (the game's minigame is not started); its task %s",
+            kName, stand.pos[0], stand.pos[1],
+            in.trigger ? "the right trigger" : in.cut ? "the cut itself" : "standing at it", asked, need,
+            occupation::StateName(stand.state));
+        if (!out.counted) {
+            say("Bamboo: one fast, clean cut through " + (asked == 1 ? std::string("the stalk") : "all " + std::to_string(asked)), 4000);
+            Cue(StandCue::Begin);
+        }
+    }
+    if (has) {
+        const BladeMeet& m = cut.meet;
+        const float level = std::hypot(m.move[0], m.move[1]);
+        Log("%s: bamboo: swing %u: %s at %.0f cm/s (least %.0f), %.0f cm up the stand, the blade's way %.0f deg "
+            "from level: fast enough for %d of %d stalk(s)", kName, m.swing, BladeText(cut.verdict), m.speed, need * 100.0f,
+            m.at[2] - stand.pos[2], std::atan2(std::fabs(m.move[2]), level) * 57.29578f,
+            StalksThrough(m.speed / 100.0f, c.one, c.step), asked);
+    }
+    if (out.counted) {
+        CutSparks(cut.meet);
+        Cue(StandCue::Last);
+    } else if (has && !in.cut && g_standRun.Now() == StandRun::State::Open && now - missSaid >= 700) {
+        missSaid = now;
+        const int through = StalksThrough(cut.meet.speed / 100.0f, c.one, c.step);
+        say(cut.verdict == BladeVerdict::TooSlow && through > 0
+                ? "Faster: that cuts " + std::to_string(through) + " of " + std::to_string(asked)
+                : std::string(MissText(cut.verdict)),
+            2200);
+        Cue(StandCue::Miss);
+    }
+    if (out.done) {
+        Log("%s: bamboo: THE CUT: %.1f m/s through %d stalk(s): %s", kName, cut.meet.speed / 100.0f, asked,
+            c.complete ? "the stand's task is asked Complete" : "its task NOT asked (bamboo nocomplete)");
+        if (c.complete) AskComplete();
+    }
+    if (out.ended != StandEnd::None) {
+        Log("%s: bamboo: the stand is LEFT (%s); a cut or the right trigger begins it again", kName,
+            StandEndText(out.ended));
+    }
+    if (out.again) {
+        Log("%s: bamboo: the stand is still offered %.0f s after its last cut: it may be cut again", kName,
+            kStandDoneMs / 1000.0);
     }
 }
 
@@ -471,7 +713,7 @@ public:
         {
             std::lock_guard lock(g_configLock);
             if (!logged || next != g_config) {
-                char words[900];
+                char words[1100];
                 Describe(next, words, sizeof(words));
                 Log("%s: %s (%s)", kName, words, exists ? "walkup.txt" : "no walkup.txt: the defaults");
                 logged = true;
@@ -487,6 +729,7 @@ public:
         const Config cfg = Current();
         const uint64_t now = c.nowMs ? c.nowMs : GetTickCount64();
         Repeat(cfg, c.gameplay, c.jin, now);
+        CutStand(cfg, c.gameplay, c.jin, now);
         CompleteStand(cfg, c.gameplay, c.jin, now);
     }
 };
@@ -515,6 +758,31 @@ void AskBackup() { g_backupAsked.store(true, std::memory_order_relaxed); }
 void AskComplete() {
     g_backupAsked.store(true, std::memory_order_relaxed);
     g_completeAsked.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void MetBamboo(const BladeMeet& m) {
+    const float least = g_bladeLeast.load(std::memory_order_relaxed);
+    std::lock_guard lock(g_standLock);
+    g_swingCuts.Meet(m, least, GetTickCount64());
+}
+
+void FeedStand(const StandFeed& f) {
+    std::lock_guard lock(g_standLock);
+    g_standFeed.prompt = f.prompt;
+    g_standFeed.facing = f.facing;
+    g_standFeed.trigger = g_standFeed.trigger || f.trigger;
+    g_standFeed.sheathed = g_standFeed.sheathed || f.sheathed;
+    g_standFeed.button = g_standFeed.button || f.button;
+    g_standFeedAt = GetTickCount64();
+}
+
+bool TakeStandCue(StandCue* out) {
+    std::lock_guard lock(g_standLock);
+    if (g_standCueCount == 0) return false;
+    *out = g_standCues[0];
+    --g_standCueCount;
+    for (int i = 0; i < g_standCueCount; ++i) g_standCues[i] = g_standCues[i + 1];
+    return true;
 }
 
 bool TakeLapsed(int* btnk) { return g_answers.Lapsed(GetTickCount64(), btnk); }

@@ -46,6 +46,10 @@
 //                          times that from the corner is past the image's bottom. Nor the image's
 //                          middle (v 0.5): it brings "26x Supplies" onto the moved area's name's rows
 //                          (v 0.45-0.47), and both can be up at once.
+//   region_to <u> <v>      the name of a place entered again ("KOMODA TOWN"), while it is up
+//                          (game/HudNotices.h RegionKind): its rectangle's middle goes there. The game
+//                          draws it at the bottom right, across the edge of the health quad's own
+//                          rectangle, so half of it was on the quad and half in the eyes. 0 0 leaves it.
 //   top_band_rect u0 v0 u1 v1, top_right_rect u0 v0 u1 v1   the rectangles themselves (shares of the
 //                          image), for a headset run that shows an element outside its rectangle.
 //
@@ -69,6 +73,10 @@ struct Rect {
 // 0.00-0.20) ended just above it, so the title never moved (the owner: "location UI renders too high").
 inline constexpr Rect kTopBand = {0.04f, 0.155f, 0.96f, 0.25f};
 inline constexpr Rect kTopRight = {0.62f, 0.25f, 1.00f, 0.43f};
+// A place's name, right-aligned [bout 369's recording, 08:30 to 08:44, four names]: it ends at u 0.843,
+// its longest from u 0.445, v 0.926-0.956; the pips end at u 0.206, the health bar starts at v 0.972.
+inline constexpr Rect kRegion = {0.39f, 0.915f, 0.849f, 0.966f};
+inline constexpr float kRegionU = 0.45f, kRegionV = 0.455f;  // the moved title's rows, its short names in the middle
 inline constexpr float kBandDown = 0.22f;  // shares of the image's height: the title 7 deg under the eye line
 inline constexpr float kRightIn = 3.0f;
 inline constexpr float kMostDown = 0.6f;
@@ -130,6 +138,12 @@ inline Move TowardMiddle(const Rect& r, float factor, float eyeLineV = kEyeLineV
     return Shifted(r, nu - cu, nv - cv);
 }
 
+// A place's name to (u, v); not both over 0: where the game drew it.
+inline Move RegionMove(float u, float v) {
+    if (!(u > 0.0f) || !(v > 0.0f) || !std::isfinite(u) || !std::isfinite(v)) return Move{};
+    return Shifted(kRegion, u - 0.5f * (kRegion.u0 + kRegion.u1), v - 0.5f * (kRegion.v0 + kRegion.v1));
+}
+
 inline constexpr int kMoves = 2;  // the band, the pick-ups (shaders/hud.hlsl moveA, moveB)
 
 struct Settings {
@@ -137,6 +151,7 @@ struct Settings {
     float topRightIn = kRightIn;
     Rect topBand = kTopBand;
     Rect topRight = kTopRight;
+    float regionU = kRegionU, regionV = kRegionV;
     float eyeLineV = kEyeLineV;  // not a word: from the headset (EyeLineV)
 };
 

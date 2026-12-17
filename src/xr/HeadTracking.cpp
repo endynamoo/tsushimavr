@@ -3658,8 +3658,10 @@ void PlayAutoInteract(input::GamepadState* pad, const SwordState& sword, bool bl
     const int current = sceneKnown ? handinteract::Current(scene) : -1;
     const handinteract::Target* target = current >= 0 ? &scene.t[current] : nullptr;
     const walkup::Config walkupTable = walkup::Current();  // its text-id table (Walkup.h)
-    const ai::Kind promptKind =
-        target ? ai::PromptKind(words, target->facts, config, &walkupTable) : ai::Kind::Count;
+    // A bamboo stand's prompt is PlayBamboo's (cut in normal play): never the game's minigame.
+    const ai::Kind promptKind = target && !walkup::OwnStandPrompt(walkupTable, target->facts.text)
+                                    ? ai::PromptKind(words, target->facts, config, &walkupTable)
+                                    : ai::Kind::Count;
     const float stick = std::fmin(1.0f, std::hypot(pad->leftStickX, pad->leftStickY));
     bool ridingNow = false;
     {
@@ -3882,8 +3884,9 @@ bool InteractFight(uint64_t now) {
     return roommove::GameFight() || foeNear;
 }
 
-// The bamboo strike by real cuts (walkup.txt, game/Walkup.h, docs/WALKUP-INTERACTIONS.md sections
-// 5 and 10). While the game's script reads the strikes (btnks 94..99: the minigame runs), a cut of
+// The bamboo strike by real cuts. By default in normal play (PlayOwnStand, below). With `bamboo
+// game` (dev; walkup.txt, game/Walkup.h, docs/WALKUP-INTERACTIONS.md sections 5 and 10): while the
+// game's script reads the strikes (btnks 94..99: the minigame runs), a cut of
 // the drawn katana in the right hand faster than `bamboo_speed` is a clean cut (one line per cut:
 // speed, contact height, tilt, accepted or why not). `bamboo_cuts` clean cuts answer the game's own
 // read of BambooStrikeExit (WalkupGame.cpp's native hooks: no pad), and once the script stops
@@ -3908,7 +3911,110 @@ void PressStrikeButton(input::GamepadState* pad, walkup::Strike s) {
     }
 }
 
-void PlayBamboo(input::GamepadState* pad, const SwordState& sword) {
+// The stand cut in normal play (Walkup.h section 12; bout 368): the game's minigame is an outside
+// camera with Jin's scripted pose, so it is never started. While the stand's prompt is near, the
+// right trigger and Y are kept off the game's pad (they are its `Use`) and the trigger begins the
+// stand's count; WalkupGame.cpp judges the blade's own swings there and completes the stand. Here:
+// the player's side of it, and what the hands feel and hear. A minigame that runs all the same is
+// left at once (its exit answered, GameLeaver), so nobody is stuck outside the body.
+void PlayOwnStand(input::GamepadState* pad, const SwordState& sword, float rightTrigger,
+                  const walkup::Config& c, bool session, uint64_t now) {
+    namespace wu = walkup;
+    namespace hi = handinteract;
+    static wu::GameLeaver leaver;
+    static uint64_t leavePad = 0, nearAt = 0;
+    static bool triggerWas = false, buttonWas = false, inHandWas = false;
+    const int before = leaver.Tries();
+    const int leave = leaver.Update(now, session);
+    if (leave > 0) {
+        const bool direct = wu::Press(wu::kStrikeExit);
+        if (!direct || leave >= 3) leavePad = now + kBambooPadMs;
+        if (leave <= 5 || leave % 10 == 0) {
+            Log("%s: bamboo: the game's own minigame runs (its outside camera): LEFT at once, try %d (%s%s): "
+                "the stand is cut in normal play", wu::kName, leave,
+                direct ? "its exit's read answered" : "no native hooks", now < leavePad ? ", RT on the pad" : "");
+        }
+    } else if (!session && before > 0) {
+        Log("%s: bamboo: the game's own minigame is over after %d try(s): normal play", wu::kName, before);
+    }
+    int lapsed = -1;
+    wu::TakeLapsed(&lapsed);  // the next try asks again
+    // The stand's prompt near: where the player is to it.
+    wu::StandFeed feed;
+    hi::Scene scene;
+    if (!session && hi::LatestScene(&scene, 300)) {
+        for (int i = 0; i < scene.count && i < hi::kMostTargets; ++i) {
+            const hi::Target& t = scene.t[i];
+            if (!wu::OwnStandPrompt(c, t.facts.text) || !(t.jin >= 0.0f ? t.jin <= wu::kStandNear : t.state == 1)) {
+                continue;
+            }
+            feed.prompt = true;
+            nearAt = now;
+            const float facing = scene.facing[0] * t.toward[0] + scene.facing[1] * t.toward[1];
+            feed.facing = scene.jinKnown && t.jin >= 0.0f && t.jin <= wu::kFaceNear && facing >= wu::kFaceCos &&
+                          std::hypot(scene.velocity[0], scene.velocity[1]) <= wu::kFaceSlow;
+        }
+    }
+    // A prompt goes off for a moment with each swing: the trigger stays the stand's for a second.
+    // With the bow in hand the trigger is the bow's, stand or no stand (a minigame it might start is
+    // left at once, above).
+    const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
+    const bool bowOut = bowTick != 0 && now - bowTick <= 200;
+    const bool atStand = !bowOut && nearAt != 0 && now - nearAt <= 1000;
+    const bool trigger = rightTrigger >= ai::tune::kTriggerPress;
+    const bool button = pad->b;
+    const bool inHand = sword.known && BladeInHand(sword);
+    feed.trigger = atStand && trigger && !triggerWas;
+    feed.button = button && !buttonWas;
+    feed.sheathed = inHandWas && sword.known && sword.stored && !sword.moving;
+    triggerWas = trigger;
+    buttonWas = button;
+    if (sword.known) inHandWas = inHand || (inHandWas && !feed.sheathed);
+    wu::FeedStand(feed);
+    if (atStand) {
+        if (feed.trigger) {
+            chihomura::TriggerSpent("the bamboo stand's");  // its hold is not Chi-Homura's
+            Log("%s: bamboo: the right trigger at the stand: its count begins (kept from the game: no minigame)",
+                wu::kName);
+        }
+        pad->rightTrigger = 0.0f;
+        pad->y = false;
+    }
+    wu::StandCue cue;
+    while (wu::TakeStandCue(&cue)) {
+        switch (cue) {
+            case wu::StandCue::Begin:
+                PulseHand(0, 0.3f, 25000000);
+                PulseHand(1, 0.3f, 25000000);
+                break;
+            case wu::StandCue::Cut:
+                PulseHand(1, 0.7f, 45000000);
+                jutsusound::Bamboo();
+                break;
+            case wu::StandCue::Last:
+                PulseHand(0, 0.6f, 80000000);
+                PulseHand(1, 1.0f, 120000000);
+                jutsusound::Bamboo();
+                break;
+            case wu::StandCue::Miss:
+                PulseHand(1, 0.2f, 120000000);  // long and dull: not the cut's knock
+                jutsusound::Fizzle();
+                break;
+            case wu::StandCue::Complete:
+                PulseHand(0, 0.5f, 60000000);
+                PulseHand(1, 0.5f, 60000000);
+                break;
+            case wu::StandCue::Failed: PulseHand(1, 0.2f, 200000000); break;
+        }
+    }
+    if (session) {
+        pad->a = pad->x = pad->y = pad->b = pad->leftShoulder = false;
+        pad->rightTrigger = 0.0f;
+    }
+    if (now < leavePad) pad->rightTrigger = 1.0f;
+}
+
+void PlayBamboo(input::GamepadState* pad, const SwordState& sword, float rightTrigger) {
     namespace wu = walkup;
     static wu::CutDetector cuts;
     static wu::SheatheGate sheathe;
@@ -3922,6 +4028,11 @@ void PlayBamboo(input::GamepadState* pad, const SwordState& sword) {
     uint64_t last[wu::kStrikes + 1];
     wu::LastStrikeReads(last);
     const bool session = c.on && c.bamboo && wu::SessionOn(last, now);
+    if (wu::OwnStand(c)) {
+        PlayOwnStand(pad, sword, rightTrigger, c, session, now);
+        return;
+    }
+    // `bamboo game` (dev) from here: the game's own minigame.
     // The open intent: the game read it, or nothing did in time.
     if (pending >= 0) {
         const intents::Intent it = pending == wu::kStrikeExit ? intents::Intent::BambooExit
@@ -3950,7 +4061,7 @@ void PlayBamboo(input::GamepadState* pad, const SwordState& sword) {
     const wu::CutOut cut = cuts.Update(now, hand, tracked, armed, forward[0], forward[2],
                                        std::fmin(c.cut, c.bambooSpeed));
     const wu::CutVerdict verdict = session ? wu::JudgeCut(cut, c.bambooSpeed) : wu::CutVerdict::None;
-    const bool sheathed = session && sheathe.Update(now, sword.known, inHand, putAway);
+    const bool sheathed = session && (sheathe.Update(now, sword.known, inHand, putAway) || pad->b);
     const wu::RunStep step =
         run.Update(now, session, verdict == wu::CutVerdict::Clean, sheathed, c.bambooCuts);
     if (step.began) {
@@ -3996,7 +4107,7 @@ void PlayBamboo(input::GamepadState* pad, const SwordState& sword) {
                                                              : intents::Intent::BambooStrike;
         char source[160];
         if (step.left) {
-            std::snprintf(source, sizeof(source), "the drawn katana sheathed during the bamboo strike");
+            std::snprintf(source, sizeof(source), "the drawn katana sheathed, or B, during the bamboo strike");
         } else if (step.done) {
             std::snprintf(source, sizeof(source), "the bamboo stand's clean cuts all made");
         } else {
@@ -7431,7 +7542,7 @@ void PollActions(XrTime time) {
     sources.Note("the auto interactions", pad);
     // walkup.txt (game/Walkup.h): while the bamboo strike runs, real cuts are its strikes (the
     // game's own reads answered) and the mod's other buttons stay off its five.
-    PlayBamboo(&pad, sword);
+    PlayBamboo(&pad, sword, ownTrigger[1]);
     sources.Note("the bamboo strike", pad);
     // arm_sprint.txt (ArmSprint.h): running arms walk, run and sprint Jin; never in a menu, a
     // tutorial's freeze or with the left stick as the D-pad.

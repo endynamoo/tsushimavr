@@ -29,6 +29,11 @@ void Poll(const std::wstring& dir);
 // From Jin's pose hook whenever the player sees through his eyes (play or a cutscene from his
 // eyes). Parts are hidden only within 150 ms of it.
 void NoteFirstPerson();
+// Whether the head is left out of the view now (head_view.txt on, through his eyes, the eye near
+// his skull), as a draw of it would be decided; and whether the draw skips are hooked. The bow on
+// the back follows both (BowView.h). Any thread.
+bool HeadLeftOut();
+bool SkipsReady();
 // The view left his eyes this image (the samurai creator's preview looks at him from outside):
 // his head, hair, mask and helmet are drawn in the main view again at once, not 150 ms later.
 // Any thread.

@@ -217,6 +217,11 @@ void TestDecision() {
     x = v;
     x.rows = 0;
     Check("victim: a person without rows", JudgeVictim(c, x) == Why::NoRows);
+    // Bout 369 (2026-12-17): a bandit's class has no row at all; his head is the mod's own, no row used.
+    x.noSlot = true;
+    Check("victim: a bandit's own head needs no row", JudgeVictim(c, x) == Why::Cut);
+    x.animal = true;
+    Check("victim: an animal's does not count", JudgeVictim(c, x) == Why::AnimalNoRows);
     x = v;
     x.kageKubi = true;
     Check("victim: Kage-Kubi's target", JudgeVictim(c, x) == Why::KageKubi);
@@ -956,6 +961,53 @@ void TestOwnHead() {
         Check("366: the row's own groups too (already hidden: skipped by the worker's test)", rowHead);
         Check("366: his stump shown", after.stumpCount == 1 && after.stump[0] == 66);
         Check("366: a head still shown: cut", JudgeOwnHead(after, 1) == Why::Cut);
+    }
+    // 2026-12-17 (bout 368): the head row 0F7FD04893972489 is the leader's head and helmet. The leader
+    // (58E48D9A000, 08:07:04: 0 of his groups left after the row) keeps it; the shieldman of his class
+    // in a fur helmet of his own (58E48DB3000, 08:06:11: 5 left) flew as a bare head.
+    {
+        const uint64_t row[2] = {GameHash("mongols_06_head_grp"), GameHash("mongols_warlord_leader_helmet_grp")};
+        uint64_t first = 1;
+        const uint64_t leader[2] = {row[0], row[1]};
+        Check("368: the leader wears the row's head and helmet", NotTheRows(leader, 2, row, 2, &first) == 0 && first == 0);
+        const uint64_t bareLeader[2] = {row[0], GameHash("mongols_facial_hair_v1_grp")};
+        Check("368: hair alone is still the row's head", NotTheRows(bareLeader, 2, row, 2, &first) == 0);
+        const uint64_t fur = GameHash("mongols_melee_tribe_05_costume_helmet_grp");
+        const uint64_t shieldman[4] = {row[0], GameHash("mongols_eyebrows_lieukane_grp"), fur,
+                                       GameHash("mongols_facial_hair_v2_grp")};
+        Check("368: another helmet is not the row's", NotTheRows(shieldman, 4, row, 2, &first) == 1 && first == fur);
+        const uint64_t other[2] = {GameHash("mongols_03_head_grp"), fur};
+        Check("368: another head and helmet", NotTheRows(other, 2, row, 2, &first) == 2 &&
+                                                  first == GameHash("mongols_03_head_grp"));
+        Check("368: his helmet is gear by name", HeadKindOf(fur) == HeadKind::Gear);
+        Check("368: nothing shown", NotTheRows(nullptr, 0, row, 2, &first) == 0);
+        Check("368: a body part never counts", [&] {
+            const uint64_t hand[1] = {GameHash("mongols_body_l_hand_grp")};
+            return NotTheRows(hand, 1, row, 2, &first) == 0;
+        }());
+    }
+    // The whole way for a bandit (bout 369: 08:42:25, BanditArcher, 0 rows): a neck kill picks the mod's
+    // own head and nothing refuses it; an arm has no row, so it stays (AimMushin takes the head instead).
+    {
+        const Config bc = Parse("power 0.8");
+        const RowPick head = ChooseRow(bc, nullptr, 0, Part::Head, Side::Any, 4);
+        Check("369: a bandit's neck: the mod's own head", head.own && head.part == Part::Head && head.index < 0);
+        Victim bandit;
+        bandit.rows = 0;
+        bandit.bloodOption = 1;
+        bandit.noSlot = head.own;
+        Check("369: and it is cut", JudgeVictim(bc, bandit) == Why::Cut && JudgeHead(bc, bandit, 5000, 0) == Why::Cut);
+        const RowPick arm = ChooseRow(bc, nullptr, 0, Part::Arm, Side::Left, 11);
+        bandit.noSlot = arm.own;
+        Check("369: his arm has no row", !arm.own && arm.index < 0 && JudgeVictim(bc, bandit) == Why::NoRows);
+        // The packages' names: the bandits' and ronin's heads, hats and stump.
+        Check("369: a bandit's head, hat and stump by name",
+              HeadKindOf(GameHash("jpm_04_head_grp")) == HeadKind::Head &&
+                  HeadKindOf(GameHash("jpm_merchant_straw_hat_grp")) == HeadKind::Gear &&
+                  HeadKindOf(GameHash("jpm_01_neck_decapitated_grp")) == HeadKind::Stump);
+        Check("369: a ronin's straw hats are gear",
+              HeadKindOf(GameHash("samurai_male_ronin_straw_hat1_grp")) == HeadKind::Gear &&
+                  HeadKindOf(GameHash("samurai_male_ronin_straw_hat6_grp")) == HeadKind::Gear);
     }
     Check("own: the reasons have words", std::strlen(WhyText(Why::NoHeadGroups)) > 20 &&
                                              std::strlen(WhyText(Why::HeadGone)) > 10 &&

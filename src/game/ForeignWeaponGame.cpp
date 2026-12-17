@@ -39,28 +39,43 @@ std::atomic<uint32_t> g_setKind{0};  // its offset, 0 when not found
 std::atomic<bool> g_installed{false};
 
 std::mutex g_lock;
-Holder g_holder;           // g_lock
-Foreign g_foreign;         // g_lock: the taken one's def
-uint32_t g_take = 0;       // g_lock
-float g_from[16] = {};     // g_lock: where it was taken (unit rows)
-int g_quatWay = 0;         // g_lock: QuaternionWay of its +0x110 at the take
-int g_kindWas = -1;        // g_lock
-float g_place[16] = {};    // g_lock: the last place the pose gave
-bool g_placeKnown = false;
-float g_written[3] = {};   // g_lock: the last place the game's thread wrote (its origin)
-bool g_writtenKnown = false;
-Follow g_follow;           // g_lock: the whole hold
-Follow g_followWindow;     // g_lock: since the last follow line
-bool g_followFirstSaid = false;
-uint64_t g_placeTick = 0;
-float g_letVelocity[3] = {};  // g_lock: the launch at the let-go
-float g_letSpin[3] = {};
-const char* g_letWhy = "";
-uint64_t g_takenAt = 0;
-uint64_t g_followSaid = 0;
-unsigned g_writes = 0;
+// What one hand has (g_lock): each hand its own, so a shield in the left never keeps the right from
+// taking (bout 368). An idle one is all empty.
+struct HandState {
+    Holder holder;
+    Foreign foreign;           // the taken one's def
+    uint32_t take = 0;         // its number (g_takes), 0 none
+    float from[16] = {};       // where it was taken (unit rows)
+    int quatWay = 0;           // QuaternionWay of its +0x110 at the take
+    int kindWas = -1;
+    float place[16] = {};      // the last place the pose gave
+    bool placeKnown = false;
+    float written[3] = {};     // the last place the game's thread wrote (its origin)
+    bool writtenKnown = false;
+    Follow follow;             // the whole hold
+    Follow followWindow;       // since the last follow line
+    bool followFirstSaid = false;
+    uint64_t placeTick = 0;
+    float letVelocity[3] = {};  // the launch at the let-go
+    float letSpin[3] = {};
+    const char* letWhy = "";
+    uint64_t takenAt = 0;
+    uint64_t followSaid = 0;
+    unsigned writes = 0;
+    bool handLocal = false;    // handed over to a pole's second hand: held at `local` in its joint
+    float local[16] = {};
+};
+HandState g_hand[2];      // g_lock: the left, the right
+uint32_t g_takes = 0;     // g_lock: the last take's number (one count for both hands)
+// The hand whose take is `take`, or null (let go, slung, taken again). g_lock held.
+HandState* OfTake(uint32_t take) {
+    for (HandState& h : g_hand) {
+        if (take != 0 && h.take == take && h.holder.phase() != Phase::Idle) return &h;
+    }
+    return nullptr;
+}
 
-// back_slot.txt (BackSlot.h): the one in the slot, Keyframed and taken, its place written each
+// back_slot.txt (BackSlot.h): the one in a slot, Keyframed and taken, its place written each
 // image as a held one's is. g_lock.
 struct SlotState {
     uintptr_t weapon = 0;
@@ -68,7 +83,6 @@ struct SlotState {
     int quatWay = 0;
     int kindWas = -1;
     weapon::Grip grip = weapon::Grip::Forward;
-    bool forearm = false;
     float place[16] = {};  // the game's object frame (unit rows)
     bool placeKnown = false;
     uint64_t placeTick = 0;
@@ -78,11 +92,8 @@ struct SlotState {
     unsigned failed = 0;
     const char* dropWhy = "";
 };
-SlotState g_slot;         // g_lock
-uint32_t g_openTake = 0;  // g_lock: the take swapped out of the slot into an open hand
-uint32_t g_handLocalTake = 0;  // g_lock: the take handed over to a pole's second hand
-float g_handLocal[16] = {};    // g_lock: its frame in that hand's joint
-SlotState g_dropping[2];  // g_lock: let fall on the game's thread (DropSlotNow)
+SlotState g_slots[backslot::kSlots];  // g_lock: the weapon's, the shield's (backslot::Slot)
+SlotState g_dropping[4];  // g_lock: let fall on the game's thread (DropSlotNow)
 constexpr uint64_t kSlotSayMs = 10000;
 
 // No C++ objects in the functions with __try: they must not need unwinding.
@@ -218,12 +229,12 @@ Written WriteToGame(uintptr_t w, const float place[16], int quatWay) {
 }
 
 // The game's thread: the take (Keyframed, no velocity or spin). g_lock held.
-void DoTake(uint64_t now) {
-    const uintptr_t w = g_holder.weapon();
+void DoTake(HandState& h, uint64_t now) {
+    const uintptr_t w = h.holder.weapon();
     const auto refuse = [&](const char* why) {
         Log("%s: could NOT take %llX (%s): %s; it is left alone", kName, static_cast<unsigned long long>(w),
-            g_foreign.def.name, why);
-        g_holder.Refused();
+            h.foreign.def.name, why);
+        h.holder.Refused();
         enemyweapons::SetTaken(w, false);
     };
     const uint32_t setKind = g_setKind.load(std::memory_order_acquire);
@@ -243,8 +254,8 @@ void DoTake(uint64_t now) {
     if (!ReadValue(w + kWorldFlags, &flags) || !(flags & kInWorld)) return refuse("it is not in the world (+0xE2)");
     int32_t kindWas = -1;
     ReadValue(w + kMotionKind, &kindWas);
-    g_quatWay = Read(w + kLocalTurn, turn, sizeof(turn)) ? QuaternionWay(turn, from) : 0;
-    if (g_quatWay == 0) return refuse("its local turn +0x110 does not match its rows (the game would keep it)");
+    h.quatWay = Read(w + kLocalTurn, turn, sizeof(turn)) ? QuaternionWay(turn, from) : 0;
+    if (h.quatWay == 0) return refuse("its local turn +0x110 does not match its rows (the game would keep it)");
     if (!CallSetKind(g_base + setKind, w + kBody, kKeyframed)) return refuse("SetMotionKind faulted");
     int32_t kind = -1;
     if (!ReadValue(w + kMotionKind, &kind) || kind != kKeyframed) {
@@ -255,34 +266,34 @@ void DoTake(uint64_t now) {
     }
     alignas(16) const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     const bool still = CallSetVector(setVelocity, w, zero) && CallSetVector(setSpin, w, zero);
-    std::memcpy(g_from, from, sizeof(from));
-    g_kindWas = kindWas;
-    g_takenAt = now;
-    g_followSaid = now;
-    g_writes = 0;
-    g_placeKnown = false;
-    g_writtenKnown = false;
-    g_follow.Clear();
-    g_followWindow.Clear();
-    g_followFirstSaid = false;
-    g_placeTick = now;  // the pose has kStaleMs to give its first place
-    const bool letFirst = g_holder.phase() == Phase::Letting;
-    g_holder.Taken();
+    std::memcpy(h.from, from, sizeof(from));
+    h.kindWas = kindWas;
+    h.takenAt = now;
+    h.followSaid = now;
+    h.writes = 0;
+    h.placeKnown = false;
+    h.writtenKnown = false;
+    h.follow.Clear();
+    h.followWindow.Clear();
+    h.followFirstSaid = false;
+    h.placeTick = now;  // the pose has kStaleMs to give its first place
+    const bool letFirst = h.holder.phase() == Phase::Letting;
+    h.holder.Taken();
     Log("%s: TOOK %llX (%s, type %d, box %.0f..%.0f, %.0f cm) into the %s hand, %s grip, from %.0f cm: "
         "Keyframed (motion kind was %d)%s; its place is written each image as the game moves a thing "
         "(+0x120/+0x110, then TransformChanged; scale %.2f %.2f %.2f, local turn %s); damage x%.2f%s",
-        kName, static_cast<unsigned long long>(w), g_foreign.def.name, g_foreign.type, g_foreign.low,
-        g_foreign.high, g_foreign.high - g_foreign.low, SideName(g_holder.side()), HoldName(g_holder.grip()),
-        g_holder.distance(), kindWas, still ? ", stopped" : ", its velocity NOT zeroed", lengths[0], lengths[1],
-        lengths[2], g_quatWay > 0 ? "as read" : "conjugate",
-        g_foreign.damage, letFirst ? "; already let go: it is let go at once" : "");
+        kName, static_cast<unsigned long long>(w), h.foreign.def.name, h.foreign.type, h.foreign.low,
+        h.foreign.high, h.foreign.high - h.foreign.low, SideName(h.holder.side()), HoldName(h.holder.grip()),
+        h.holder.distance(), kindWas, still ? ", stopped" : ", its velocity NOT zeroed", lengths[0], lengths[1],
+        lengths[2], h.quatWay > 0 ? "as read" : "conjugate",
+        h.foreign.damage, letFirst ? "; already let go: it is let go at once" : "");
 }
 
 // The game's thread: the let-go (Dynamic, with the hand's launch). g_lock held.
-void DoRelease() {
-    const uintptr_t w = g_holder.weapon();
-    if (!g_holder.touched()) {
-        g_holder.Released();
+void DoRelease(HandState& h) {
+    const uintptr_t w = h.holder.weapon();
+    if (!h.holder.touched()) {
+        h.holder.Released();
         enemyweapons::SetTaken(w, false);
         return;
     }
@@ -290,34 +301,34 @@ void DoRelease() {
     bool ok = IsWeaponObject(w);
     ok = ok && setKind && CallSetKind(g_base + setKind, w + kBody, kDynamic);  // the game's drop
     uintptr_t setVelocity = 0, setSpin = 0;
-    alignas(16) float v[4] = {g_letVelocity[0], g_letVelocity[1], g_letVelocity[2], 0.0f};
-    alignas(16) float s[4] = {g_letSpin[0], g_letSpin[1], g_letSpin[2], 0.0f};
+    alignas(16) float v[4] = {h.letVelocity[0], h.letVelocity[1], h.letVelocity[2], 0.0f};
+    alignas(16) float s[4] = {h.letSpin[0], h.letSpin[1], h.letSpin[2], 0.0f};
     const bool launched = ok && Setters(w, &setVelocity, &setSpin) && CallSetVector(setVelocity, w, v) &&
                           CallSetVector(setSpin, w, s);
     int32_t now = -1;
     ReadValue(w + kMotionKind, &now);
     Log("%s: LET GO %llX (%s, %s): %s, motion kind %d, at %.0f cm/s, spin %.1f rad/s%s; held %.1f s, %u writes "
         "(%u taken by the game, %u landed; +0x150 at most %.1f cm off after a write, %.1f cm between): %s",
-        kName, static_cast<unsigned long long>(w), g_foreign.def.name, g_letWhy,
+        kName, static_cast<unsigned long long>(w), h.foreign.def.name, h.letWhy,
         ok ? "the game's physics has it again" : "it could NOT be handed back", now,
         std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]),
-        launched ? "" : " (the launch NOT set)", static_cast<double>(GetTickCount64() - g_takenAt) / 1000.0,
-        g_writes, g_follow.stamped, g_follow.landed, g_follow.worstAfter, g_follow.worstBetween,
-        g_follow.Verdict());
-    g_holder.Released();
+        launched ? "" : " (the launch NOT set)", static_cast<double>(GetTickCount64() - h.takenAt) / 1000.0,
+        h.writes, h.follow.stamped, h.follow.landed, h.follow.worstAfter, h.follow.worstBetween,
+        h.follow.Verdict());
+    h.holder.Released();
     enemyweapons::SetTaken(w, false);
 }
 
-// A hold begins (a take, or one from the back slot): its follow counts afresh. g_lock held.
-void StartHold(uint64_t now) {
-    g_takenAt = now;
-    g_followSaid = now;
-    g_writes = 0;
-    g_writtenKnown = false;
-    g_follow.Clear();
-    g_followWindow.Clear();
-    g_followFirstSaid = false;
-    g_placeTick = now;  // the pose has kStaleMs to give its first place
+// A hold begins (a take, or one from a slot): its follow counts afresh. g_lock held.
+void StartHold(HandState& h, uint64_t now) {
+    h.takenAt = now;
+    h.followSaid = now;
+    h.writes = 0;
+    h.writtenKnown = false;
+    h.follow.Clear();
+    h.followWindow.Clear();
+    h.followFirstSaid = false;
+    h.placeTick = now;  // the pose has kStaleMs to give its first place
 }
 
 // The game's thread: one from the slot let fall (Dynamic, still), no longer taken. g_lock held.
@@ -340,68 +351,65 @@ void DropSlotNow(SlotState& s) {
     s = SlotState{};
 }
 
-void QueueDrop(const char* why) {
-    if (!g_slot.weapon) return;
-    g_slot.dropWhy = why ? why : "";
+// A slot's one let fall at the game's thread's next step; the slot is empty at once. g_lock held.
+void QueueDrop(SlotState& s, const char* why) {
+    if (!s.weapon) return;
+    s.dropWhy = why ? why : "";
     for (SlotState& d : g_dropping) {
         if (!d.weapon) {
-            d = g_slot;
-            g_slot = SlotState{};
+            d = s;
+            s = SlotState{};
             return;
         }
     }
-    g_dropping[0] = g_slot;  // never more than two at once; the older one stays Keyframed
-    g_slot = SlotState{};
+    g_dropping[0] = s;  // never more than four at once; the older one stays Keyframed
+    s = SlotState{};
 }
 
-// The game's thread, each image: the slot's weapon followed and written. The lock is let go
-// round the game's call, as for the held one.
-void SlotStep(uint64_t now, bool takeOn, std::unique_lock<std::mutex>& guard) {
-    for (SlotState& d : g_dropping) {
-        if (d.weapon) DropSlotNow(d);
-    }
-    if (!g_slot.weapon) return;
-    const uintptr_t w = g_slot.weapon;
+// The game's thread, each image: a slot's weapon followed and written. The lock is let go
+// round the game's call, as for a held one.
+void SlotStep(backslot::Slot slot, uint64_t now, bool takeOn, std::unique_lock<std::mutex>& guard) {
+    SlotState& s = g_slots[static_cast<int>(slot)];
+    if (!s.weapon) return;
+    const uintptr_t w = s.weapon;
     if (!IsWeaponObject(w)) {
         Log("%s: back slot: %llX (%s) is GONE from %s: the game took it back (despawned or unloaded)", kName,
-            static_cast<unsigned long long>(w), g_slot.foreign.def.name,
-            g_slot.forearm ? "the forearm" : "the back");
+            static_cast<unsigned long long>(w), s.foreign.def.name, backslot::SlotName(slot));
         enemyweapons::SetTaken(w, false);
-        g_slot = SlotState{};
+        s = SlotState{};
         return;
     }
     int32_t kind = -1;
     if (!takeOn) {
-        QueueDrop("(enemy_weapons.txt no longer says take)");
-        DropSlotNow(g_dropping[0].weapon == w ? g_dropping[0] : g_dropping[1]);
+        s.dropWhy = "(enemy_weapons.txt no longer says take)";
+        DropSlotNow(s);
         return;
     }
     if (ReadValue(w + kMotionKind, &kind) && kind != kKeyframed) {
         Log("%s: back slot: %llX: the game changed its motion kind to %d", kName,
             static_cast<unsigned long long>(w), kind);
-        QueueDrop("(the game changed its motion kind)");
-        DropSlotNow(g_dropping[0].weapon == w ? g_dropping[0] : g_dropping[1]);
+        s.dropWhy = "(the game changed its motion kind)";
+        DropSlotNow(s);
         return;
     }
-    if (now - g_slot.said >= kSlotSayMs) {
-        Log("%s: back slot: %s %s for %.0f s: %u writes in the last %.1f s (%u not taken by the game)", kName,
-            g_slot.foreign.def.name, g_slot.forearm ? "on the left forearm" : "on the back",
-            static_cast<double>(now - g_slot.since) / 1000.0, g_slot.writes,
-            static_cast<double>(now - g_slot.said) / 1000.0, g_slot.failed);
-        g_slot.said = now;
-        g_slot.writes = 0;
-        g_slot.failed = 0;
+    if (now - s.said >= kSlotSayMs) {
+        Log("%s: back slot: %s on %s for %.0f s: %u writes in the last %.1f s (%u not taken by the game)", kName,
+            s.foreign.def.name, backslot::SlotName(slot), static_cast<double>(now - s.since) / 1000.0, s.writes,
+            static_cast<double>(now - s.said) / 1000.0, s.failed);
+        s.said = now;
+        s.writes = 0;
+        s.failed = 0;
     }
-    if (!g_slot.placeKnown || now - g_slot.placeTick > kStaleMs) return;  // kept where it was
+    if (!s.placeKnown || now - s.placeTick > kStaleMs) return;  // kept where it was
     float place[16];
-    std::memcpy(place, g_slot.place, sizeof(place));
-    const int quatWay = g_slot.quatWay;
+    std::memcpy(place, s.place, sizeof(place));
+    const int quatWay = s.quatWay;
     guard.unlock();
     const Written r = WriteToGame(w, place, quatWay);  // the game's call: not under g_lock
     guard.lock();
-    if (g_slot.weapon != w) return;
-    ++g_slot.writes;
-    g_slot.failed += r.ok ? 0u : 1u;
+    if (s.weapon != w) return;
+    ++s.writes;
+    s.failed += r.ok ? 0u : 1u;
 }
 
 }  // namespace
@@ -436,13 +444,19 @@ void Remove() {
     g_installed.store(false, std::memory_order_release);
     std::lock_guard guard(g_lock);
     const uint32_t setKind = g_setKind.load(std::memory_order_acquire);
-    if (g_holder.touched() && setKind && IsWeaponObject(g_holder.weapon())) {
-        CallSetKind(g_base + setKind, g_holder.weapon() + kBody, kDynamic);  // back to the game
+    for (HandState& h : g_hand) {
+        const uintptr_t w = h.holder.weapon();
+        if (h.holder.touched() && setKind && IsWeaponObject(w)) {
+            CallSetKind(g_base + setKind, w + kBody, kDynamic);  // back to the game
+        }
+        if (w) enemyweapons::SetTaken(w, false);
+        h = HandState{};
     }
-    if (g_holder.weapon()) enemyweapons::SetTaken(g_holder.weapon(), false);
-    g_holder.Gone();
-    // back_slot.txt: the slot's (and any still to fall) back to the game.
-    QueueDrop("(the mod is unloading)");
+    // back_slot.txt: the slots' (and any still to fall) back to the game.
+    for (SlotState& s : g_slots) {
+        s.dropWhy = "(the mod is unloading)";
+        if (s.weapon) DropSlotNow(s);
+    }
     for (SlotState& d : g_dropping) {
         if (d.weapon) DropSlotNow(d);
     }
@@ -452,7 +466,7 @@ bool Ready() { return g_installed.load(std::memory_order_acquire) && g_setKind.l
 
 bool Busy(int side) {
     std::lock_guard guard(g_lock);
-    return g_holder.Busy(side);
+    return side >= 0 && side < 2 && g_hand[side].holder.Busy(side);
 }
 
 bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Grip grip,
@@ -477,7 +491,8 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
     // outer face ahead), with the live trims (enemy_weapons.txt shield_roll, shield_pitch).
     HoldShield(f, sw.shieldRoll, sw.shieldRollLeft, sw.shieldPitch, sw.shieldPitchLeft, sw.shieldSpin,
                sw.shieldSpinLeft,  // and the round shield spun round its face (shield_spin)
-               sw.shieldFace, sw.shieldFaceLeft, sw.shieldLong, sw.shieldLongLeft);  // shield_face, shield_long
+               sw.shieldFace + (l.type == 18 ? sw.tallFace : 0.0f),  // shield_face, and the tall shield's tall_face
+               sw.shieldFaceLeft + (l.type == 18 ? sw.tallFaceLeft : 0.0f), sw.shieldLong, sw.shieldLongLeft);
     // equip-loot (docs/EQUIPMENT-LOOT.md 1): your gear's kept weapon of this type and charms scale
     // its hit share and its weight.
     float hit = 1.0f, mass = 1.0f;
@@ -490,15 +505,28 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
         Log("%s: your gear on the %s (type %d): its hit x%.2f, its weight x%.2f", kName, enemyweapons::TypeName(l.type),
             l.type, hit, mass);
     }
+    if (side < 0 || side > 1) return false;
     std::lock_guard guard(g_lock);
-    if (!g_holder.Ask(l.weapon, side, grip, distance)) {
-        Log("%s: the %s grip at %llX: not taken: %s is %s", kName, SideName(side),
-            static_cast<unsigned long long>(l.weapon), g_foreign.def.name, PhaseName(g_holder.phase()));
+    HandState& h = g_hand[side];
+    const HandState& other = g_hand[1 - side];
+    if (other.holder.weapon() == l.weapon) {
+        Log("%s: the %s grip at %llX: not taken: the %s hand has it (%s)", kName, SideName(side),
+            static_cast<unsigned long long>(l.weapon), SideName(1 - side), PhaseName(other.holder.phase()));
         return false;
     }
-    g_foreign = f;
-    ++g_take;
-    g_placeKnown = false;
+    if (!h.holder.Ask(l.weapon, side, grip, distance)) {
+        Log("%s: the %s grip at %llX: not taken: %s is %s in that hand", kName, SideName(side),
+            static_cast<unsigned long long>(l.weapon), h.foreign.def.name, PhaseName(h.holder.phase()));
+        return false;
+    }
+    h.foreign = f;
+    h.take = ++g_takes;
+    h.placeKnown = false;
+    h.handLocal = false;
+    if (other.holder.Busy(1 - side)) {
+        Log("%s: two taken weapons at once: %s in the %s hand, %s to the %s", kName, other.foreign.def.name,
+            SideName(1 - side), f.def.name, SideName(side));
+    }
     enemyweapons::SetTaken(l.weapon, true);
     Log("%s: the %s grip takes %llX (%s, %.0f cm long) from %.0f cm, %s grip: asked (the game's thread makes "
         "it Keyframed)",
@@ -525,166 +553,288 @@ bool AskTake(int side, const enemyweapons::Loose& l, float distance, weapon::Gri
     return true;
 }
 
-bool NowTaken(Now* out) {
+bool NowTaken(int side, Now* out) {
+    *out = Now{};
+    if (side < 0 || side > 1) return false;
     std::lock_guard guard(g_lock);
-    out->phase = g_holder.phase();
-    out->side = g_holder.side();
-    out->weapon = g_holder.weapon();
-    out->grip = g_holder.grip();
-    out->distance = g_holder.distance();
-    out->take = g_take;
-    out->open = g_openTake != 0 && g_openTake == g_take;
-    out->handLocal = g_handLocalTake != 0 && g_handLocalTake == g_take;
-    if (out->handLocal) std::memcpy(out->local, g_handLocal, sizeof(out->local));
+    const HandState& h = g_hand[side];
+    out->phase = h.holder.phase();
     if (out->phase == Phase::Idle) return false;
-    out->foreign = g_foreign;
+    out->side = h.holder.side();
+    out->weapon = h.holder.weapon();
+    out->grip = h.holder.grip();
+    out->distance = h.holder.distance();
+    out->take = h.take;
+    out->handLocal = h.handLocal;
+    if (out->handLocal) std::memcpy(out->local, h.local, sizeof(out->local));
+    out->foreign = h.foreign;
     ForSide(out->foreign, out->side);  // a shield: the holding hand's hold (HoldShield)
-    FlipFrame(g_foreign.flipped, g_from, out->from);  // the def's frame (P1b `pole_head low`)
+    FlipFrame(h.foreign.flipped, h.from, out->from);  // the def's frame (P1b `pole_head low`)
     return true;
 }
 
 void Arrived(uint32_t take) {
     std::lock_guard guard(g_lock);
-    if (take == g_take && g_holder.Arrived()) {
+    HandState* h = OfTake(take);
+    if (h && h->holder.Arrived()) {
         Log("%s: %llX is in the %s hand (%.2f s after the take)", kName,
-            static_cast<unsigned long long>(g_holder.weapon()), SideName(g_holder.side()),
-            static_cast<double>(GetTickCount64() - g_takenAt) / 1000.0);
+            static_cast<unsigned long long>(h->holder.weapon()), SideName(h->holder.side()),
+            static_cast<double>(GetTickCount64() - h->takenAt) / 1000.0);
     }
 }
 
 void Place(uint32_t take, const float world[16]) {
     std::lock_guard guard(g_lock);
-    if (take != g_take || !g_holder.Holding() || !nativesword::Rigid(world)) return;
-    FlipFrame(g_foreign.flipped, world, g_place);  // the game's object frame (P1b `pole_head low`)
-    g_placeKnown = true;
-    g_placeTick = GetTickCount64();  // the game's thread writes it (Step)
+    HandState* h = OfTake(take);
+    if (!h || !h->holder.Holding() || !nativesword::Rigid(world)) return;
+    FlipFrame(h->foreign.flipped, world, h->place);  // the game's object frame (P1b `pole_head low`)
+    h->placeKnown = true;
+    h->placeTick = GetTickCount64();  // the game's thread writes it (Step)
 }
 
 void Keep(uint32_t take) {
     std::lock_guard guard(g_lock);
-    if (take != g_take || !g_holder.Holding() || !g_placeKnown) return;
-    g_placeTick = GetTickCount64();  // the game's thread writes the last place again
+    HandState* h = OfTake(take);
+    if (!h || !h->holder.Holding() || !h->placeKnown) return;
+    h->placeTick = GetTickCount64();  // the game's thread writes the last place again
 }
 
 void Let(uint32_t take, const float velocity[3], const float spin[3], const char* why) {
     std::lock_guard guard(g_lock);
-    if (take != g_take || !g_holder.Let()) return;
+    HandState* h = OfTake(take);
+    if (!h || !h->holder.Let()) return;
     for (int k = 0; k < 3; ++k) {
-        g_letVelocity[k] = velocity && std::isfinite(velocity[k]) ? velocity[k] : 0.0f;
-        g_letSpin[k] = spin && std::isfinite(spin[k]) ? spin[k] : 0.0f;
+        h->letVelocity[k] = velocity && std::isfinite(velocity[k]) ? velocity[k] : 0.0f;
+        h->letSpin[k] = spin && std::isfinite(spin[k]) ? spin[k] : 0.0f;
     }
-    g_letWhy = why ? why : "";
+    h->letWhy = why ? why : "";
 }
 
-bool Sling(uint32_t take, bool forearm, bool* swapped) {
-    if (swapped) *swapped = false;
+bool Sling(uint32_t take, bool gripClosed, Swapped* out) {
+    if (out) *out = Swapped{};
     std::lock_guard guard(g_lock);
-    if (take != g_take || g_holder.phase() != Phase::Held || !g_placeKnown) return false;
+    HandState* held = OfTake(take);
+    if (!held || held->holder.phase() != Phase::Held || !held->placeKnown) return false;
+    HandState& h = *held;
     const uint64_t now = GetTickCount64();
-    SlotState was = g_slot;
+    const backslot::Slot slot = backslot::SlotOf(h.foreign.shield);
+    SlotState& s = g_slots[static_cast<int>(slot)];
+    const SlotState was = s;
+    const int side = h.holder.side();
+    const backslot::Into into = backslot::SlingInto(was.weapon != 0, gripClosed);
     SlotState next;
-    next.weapon = g_holder.weapon();
-    next.foreign = g_foreign;
-    next.quatWay = g_quatWay;
-    next.kindWas = g_kindWas;
-    next.grip = g_holder.grip();
-    next.forearm = forearm;
-    std::memcpy(next.place, g_place, sizeof(next.place));
+    next.weapon = h.holder.weapon();
+    next.foreign = h.foreign;
+    next.quatWay = h.quatWay;
+    next.kindWas = h.kindWas;
+    next.grip = h.holder.grip();
+    std::memcpy(next.place, h.place, sizeof(next.place));
     next.placeKnown = true;
     next.placeTick = now;
     next.since = now;
     next.said = now;
-    const int side = g_holder.side();
-    if (!g_holder.Slung()) return false;
-    g_slot = next;
-    ++g_take;  // the pose's hold of it is over
-    g_placeKnown = false;
+    const uint64_t takenAt = h.takenAt;
+    if (!h.holder.Slung()) return false;
+    h = HandState{};  // the pose's hold of it is over
     Log("%s: back slot: SLUNG %llX (%s, type %d) from the %s hand %s; held %.1f s; it stays Keyframed and "
         "taken (never dropped: the game's cleanup keeps it)%s",
         kName, static_cast<unsigned long long>(next.weapon), next.foreign.def.name, next.foreign.type,
-        SideName(side), forearm ? "onto the left forearm (it guards there)" : "behind the right shoulder",
-        static_cast<double>(now - g_takenAt) / 1000.0, was.weapon ? "; the slot was full: a SWAP" : "");
-    if (!was.weapon) return true;
-    // The swap: the old one into the hand that slung, gliding from where it hung.
-    const float distance = Distance3(was.place + 12, g_slot.place + 12);
-    if (!g_holder.Resume(was.weapon, side, was.grip, std::isfinite(distance) ? distance : 40.0f)) {
-        g_slot = was;  // QueueDrop takes the slot's: put the old one there for it, then back
-        QueueDrop("(swapped out, and the hand could not take it)");
-        g_slot = next;
-        return true;
+        SideName(side),
+        slot == backslot::Slot::Shield ? "onto the back (it does not guard there)" : "behind the right shoulder",
+        static_cast<double>(now - takenAt) / 1000.0, was.weapon ? "; that slot was full: a SWAP" : "");
+    if (into == backslot::Into::SwapToHand) {
+        // The swap with the grip closed again: the old one into it, gliding from where it hung.
+        const float apart = Distance3(was.place + 12, next.place + 12);
+        const float distance = std::isfinite(apart) ? apart : 40.0f;
+        if (h.holder.Resume(was.weapon, side, was.grip, distance)) {
+            h.foreign = was.foreign;
+            h.quatWay = was.quatWay;
+            h.kindWas = was.kindWas;
+            std::memcpy(h.from, was.place, sizeof(h.from));
+            h.take = ++g_takes;
+            StartHold(h, now);
+            s = next;
+            if (h.foreign.shield) LogShieldHold(h.foreign, side);
+            Log("%s: back slot: SWAP: %llX (%s) off %s into the %s hand (its grip is closed), %s grip, from %.0f cm",
+                kName, static_cast<unsigned long long>(was.weapon), was.foreign.def.name, backslot::SlotName(slot),
+                SideName(side), HoldName(was.grip), distance);
+        }
     }
-    g_foreign = was.foreign;
-    g_quatWay = was.quatWay;
-    g_kindWas = was.kindWas;
-    std::memcpy(g_from, was.place, sizeof(g_from));
-    ++g_take;
-    g_openTake = g_take;  // the hand is open: it waits for the grip (GripHold)
-    StartHold(now);
-    if (swapped) *swapped = true;
-    if (g_foreign.shield) LogShieldHold(g_foreign, side);
-    Log("%s: back slot: SWAP: %llX (%s) out of the slot into the %s hand, %s grip, from %.0f cm", kName,
-        static_cast<unsigned long long>(was.weapon), was.foreign.def.name, SideName(side), HoldName(was.grip),
-        std::isfinite(distance) ? distance : 40.0f);
+    if (was.weapon && s.weapon == was.weapon) {
+        Log("%s: back slot: SWAP: %llX (%s) falls from %s: the %s hand is open, nothing comes into it", kName,
+            static_cast<unsigned long long>(was.weapon), was.foreign.def.name, backslot::SlotName(slot),
+            SideName(side));
+        QueueDrop(s, "(swapped for another)");
+    }
+    s = next;
+    if (out) {
+        out->into = !was.weapon ? backslot::Into::Put
+                    : h.holder.weapon() == was.weapon ? backslot::Into::SwapToHand
+                                                      : backslot::Into::SwapFalls;
+        out->old = was.weapon ? was.foreign.def.name : "";
+    }
     return true;
 }
 
-bool Unsling(int side) {
+bool Unsling(int side, backslot::Slot slot) {
+    if (side < 0 || side > 1) return false;
     std::lock_guard guard(g_lock);
-    if (!g_slot.weapon || g_holder.phase() != Phase::Idle) return false;
-    const SlotState s = g_slot;
-    if (!g_holder.Resume(s.weapon, side, s.foreign.shield ? weapon::Grip::Forward : s.grip, 40.0f)) return false;
-    g_slot = SlotState{};
-    g_foreign = s.foreign;
-    g_quatWay = s.quatWay;
-    g_kindWas = s.kindWas;
-    std::memcpy(g_from, s.place, sizeof(g_from));
-    g_placeKnown = false;
-    ++g_take;
+    HandState& h = g_hand[side];
+    const SlotState s = g_slots[static_cast<int>(slot)];
+    if (!s.weapon || h.holder.phase() != Phase::Idle) return false;
+    if (!h.holder.Resume(s.weapon, side, s.foreign.shield ? weapon::Grip::Forward : s.grip, 40.0f)) return false;
+    g_slots[static_cast<int>(slot)] = SlotState{};
+    h.foreign = s.foreign;
+    h.quatWay = s.quatWay;
+    h.kindWas = s.kindWas;
+    std::memcpy(h.from, s.place, sizeof(h.from));
+    h.placeKnown = false;
+    h.handLocal = false;
+    h.take = ++g_takes;
     const uint64_t now = GetTickCount64();
-    StartHold(now);
-    Log("%s: back slot: UNSLUNG %llX (%s) from %s into the %s hand, %s grip; it was slung %.1f s", kName,
-        static_cast<unsigned long long>(s.weapon), s.foreign.def.name,
-        s.forearm ? "the left forearm" : "behind the right shoulder", SideName(side), HoldName(g_holder.grip()),
-        static_cast<double>(now - s.since) / 1000.0);
-    if (g_foreign.shield) LogShieldHold(g_foreign, side);
+    StartHold(h, now);
+    const HandState& other = g_hand[1 - side];
+    Log("%s: back slot: UNSLUNG %llX (%s) from %s into the %s hand, %s grip; it was slung %.1f s%s%s", kName,
+        static_cast<unsigned long long>(s.weapon), s.foreign.def.name, backslot::SlotName(slot), SideName(side),
+        HoldName(h.holder.grip()), static_cast<double>(now - s.since) / 1000.0,
+        other.holder.Busy(1 - side) ? "; the other hand keeps " : "",
+        other.holder.Busy(1 - side) ? other.foreign.def.name : "");
+    if (h.foreign.shield) LogShieldHold(h.foreign, side);
     return true;
 }
 
-bool Slung(SlungNow* out) {
+bool Slung(backslot::Slot slot, SlungNow* out) {
     std::lock_guard guard(g_lock);
-    if (!g_slot.weapon) return false;
-    out->weapon = g_slot.weapon;
-    out->foreign = g_slot.foreign;
-    out->forearm = g_slot.forearm;
-    out->grip = g_slot.grip;
+    const SlotState& s = g_slots[static_cast<int>(slot)];
+    if (!s.weapon) return false;
+    out->weapon = s.weapon;
+    out->foreign = s.foreign;
+    out->grip = s.grip;
     return true;
 }
 
-void PlaceSlung(const float world[16]) {
+void PlaceSlung(backslot::Slot slot, const float world[16]) {
     std::lock_guard guard(g_lock);
-    if (!g_slot.weapon || !nativesword::Rigid(world)) return;
-    FlipFrame(g_slot.foreign.flipped, world, g_slot.place);  // the game's object frame
-    g_slot.placeKnown = true;
-    g_slot.placeTick = GetTickCount64();
+    SlotState& s = g_slots[static_cast<int>(slot)];
+    if (!s.weapon || !nativesword::Rigid(world)) return;
+    FlipFrame(s.foreign.flipped, world, s.place);  // the game's object frame
+    s.placeKnown = true;
+    s.placeTick = GetTickCount64();
 }
 
 bool HandOver(uint32_t take, int side, const float local[16]) {
     std::lock_guard guard(g_lock);
-    const int was = g_holder.side();
-    if (take != g_take || !local || !g_holder.HandOver(side)) return false;
-    ++g_take;
-    std::memcpy(g_handLocal, local, sizeof(g_handLocal));
-    g_handLocalTake = g_take;
+    HandState* held = OfTake(take);
+    if (!held || !local || side < 0 || side > 1) return false;
+    const int was = held->holder.side();
+    HandState& to = g_hand[side];
+    if (&to == held || to.holder.phase() != Phase::Idle || !held->holder.HandOver(side)) return false;
+    to = *held;
+    *held = HandState{};
+    to.take = ++g_takes;
+    std::memcpy(to.local, local, sizeof(to.local));
+    to.handLocal = true;
     Log("%s: %s: the %s hand let go, the %s hand still holds the haft: it keeps it (the second hand lets go "
         "last)",
-        kName, g_foreign.def.name, SideName(was), SideName(side));
+        kName, to.foreign.def.name, SideName(was), SideName(side));
     return true;
 }
 
-void DropSlung(const char* why) {
+void DropSlung(backslot::Slot slot, const char* why) {
     std::lock_guard guard(g_lock);
-    QueueDrop(why);
+    QueueDrop(g_slots[static_cast<int>(slot)], why);
 }
+
+namespace {
+
+// The game's thread: one hand's weapon taken, followed, written, let go. The lock is let go round
+// the game's write.
+void HandStep(HandState& h, uint64_t now, bool takeOn, std::unique_lock<std::mutex>& guard) {
+    const uintptr_t w = h.holder.weapon();
+    switch (h.holder.phase()) {
+        case Phase::Idle:
+            return;
+        case Phase::Asked:
+            if (!takeOn) {
+                h.holder.Refused();
+                enemyweapons::SetTaken(w, false);
+                return;
+            }
+            DoTake(h, now);
+            if (h.holder.phase() == Phase::Letting) DoRelease(h);
+            return;
+        case Phase::Letting:
+            DoRelease(h);
+            return;
+        case Phase::Coming:
+        case Phase::Held:
+            break;
+    }
+    if (!IsWeaponObject(w)) {
+        Log("%s: %llX (%s) is GONE from the %s hand: the game took it back (despawned or unloaded)", kName,
+            static_cast<unsigned long long>(w), h.foreign.def.name, SideName(h.holder.side()));
+        h.holder.Gone();
+        enemyweapons::SetTaken(w, false);
+        return;
+    }
+    const char* why = nullptr;
+    int32_t kind = -1;
+    if (!takeOn) {
+        why = "enemy_weapons.txt no longer says take";
+    } else if (now - h.placeTick > kStaleMs) {
+        why = "the pose stopped giving its place (a menu, a cutscene, a load)";
+    } else if (ReadValue(w + kMotionKind, &kind) && kind != kKeyframed) {
+        Log("%s: %llX: the game changed its motion kind to %d while it was held", kName,
+            static_cast<unsigned long long>(w), kind);
+        why = "the game changed its motion kind";
+    }
+    if (why) {
+        if (h.holder.Let()) {
+            h.letVelocity[0] = h.letVelocity[1] = h.letVelocity[2] = 0.0f;
+            h.letSpin[0] = h.letSpin[1] = h.letSpin[2] = 0.0f;
+            h.letWhy = why;
+            DoRelease(h);
+        }
+        return;
+    }
+    if (!h.placeKnown) return;
+    // The follow test (bout 240), on every hold: how far the game's +0x150 is from the last place
+    // written when the camera update comes again (something else moved it between: the physics,
+    // an attachment), and just after each write (the game took it: its transform number moved).
+    float seen[16];
+    if (h.writtenKnown && Read(w + kMatrix, seen, sizeof(seen))) {
+        const float d = Distance3(seen + 12, h.written);
+        h.follow.Kept(d);
+        h.followWindow.Kept(d);
+    }
+    float place[16];
+    std::memcpy(place, h.place, sizeof(place));
+    const int quatWay = h.quatWay;
+    const uint32_t take = h.take;
+    guard.unlock();
+    const Written r = WriteToGame(w, place, quatWay);  // the game's call: not under g_lock
+    guard.lock();
+    if (take != h.take || h.holder.weapon() != w) return;  // let go or taken again meanwhile
+    ++h.writes;
+    h.follow.Wrote(r.ok ? r.after : 1.0e9f, r.ok && r.stamped);
+    h.followWindow.Wrote(r.ok ? r.after : 1.0e9f, r.ok && r.stamped);
+    std::memcpy(h.written, place + 12, sizeof(h.written));
+    h.writtenKnown = r.ok;
+    const bool first = !h.followFirstSaid && now - h.takenAt >= 1000;
+    if (first || now - h.followSaid >= kFollowSayMs) {
+        Log("%s: %llX held in the %s hand: %u writes in %.1f s, %u taken by the game (its transform number "
+            "moved), %u landed; +0x150 at most %.1f cm from the place just after a write, %.1f cm before the "
+            "next: %s",
+            kName, static_cast<unsigned long long>(w), SideName(h.holder.side()), h.followWindow.writes,
+            static_cast<double>(now - h.followSaid) / 1000.0, h.followWindow.stamped, h.followWindow.landed,
+            h.followWindow.worstAfter, h.followWindow.worstBetween, h.followWindow.Verdict());
+        h.followFirstSaid = true;
+        h.followSaid = now;
+        h.followWindow.Clear();
+    }
+}
+
+}  // namespace
 
 void Step(uintptr_t jin) {
     (void)jin;
@@ -696,91 +846,20 @@ void Step(uintptr_t jin) {
     lastStep = now;
     std::unique_lock guard(g_lock);
     if (resumed) {
-        g_placeTick = now;  // the pose stopped with the camera update: it has kStaleMs again
-    }
-    SlotStep(now, takeOn, guard);  // back_slot.txt: the slot's own, whatever the hands do
-    const uintptr_t w = g_holder.weapon();
-    switch (g_holder.phase()) {
-        case Phase::Idle:
-            return;
-        case Phase::Asked:
-            if (!takeOn) {
-                g_holder.Refused();
-                enemyweapons::SetTaken(w, false);
-                return;
-            }
-            DoTake(now);
-            if (g_holder.phase() == Phase::Letting) DoRelease();
-            return;
-        case Phase::Letting:
-            DoRelease();
-            return;
-        case Phase::Coming:
-        case Phase::Held:
-            break;
-    }
-    if (!IsWeaponObject(w)) {
-        Log("%s: %llX (%s) is GONE from the %s hand: the game took it back (despawned or unloaded)", kName,
-            static_cast<unsigned long long>(w), g_foreign.def.name, SideName(g_holder.side()));
-        g_holder.Gone();
-        enemyweapons::SetTaken(w, false);
-        return;
-    }
-    const char* why = nullptr;
-    int32_t kind = -1;
-    if (!takeOn) {
-        why = "enemy_weapons.txt no longer says take";
-    } else if (now - g_placeTick > kStaleMs) {
-        why = "the pose stopped giving its place (a menu, a cutscene, a load)";
-    } else if (ReadValue(w + kMotionKind, &kind) && kind != kKeyframed) {
-        Log("%s: %llX: the game changed its motion kind to %d while it was held", kName,
-            static_cast<unsigned long long>(w), kind);
-        why = "the game changed its motion kind";
-    }
-    if (why) {
-        if (g_holder.Let()) {
-            g_letVelocity[0] = g_letVelocity[1] = g_letVelocity[2] = 0.0f;
-            g_letSpin[0] = g_letSpin[1] = g_letSpin[2] = 0.0f;
-            g_letWhy = why;
-            DoRelease();
+        for (HandState& h : g_hand) {
+            h.placeTick = now;  // the pose stopped with the camera update: it has kStaleMs again
         }
-        return;
     }
-    if (!g_placeKnown) return;
-    // The follow test (bout 240), on every hold: how far the game's +0x150 is from the last place
-    // written when the camera update comes again (something else moved it between: the physics,
-    // an attachment), and just after each write (the game took it: its transform number moved).
-    float seen[16];
-    if (g_writtenKnown && Read(w + kMatrix, seen, sizeof(seen))) {
-        const float d = Distance3(seen + 12, g_written);
-        g_follow.Kept(d);
-        g_followWindow.Kept(d);
+    for (SlotState& d : g_dropping) {
+        if (d.weapon) DropSlotNow(d);
     }
-    float place[16];
-    std::memcpy(place, g_place, sizeof(place));
-    const int quatWay = g_quatWay;
-    const uint32_t take = g_take;
-    guard.unlock();
-    const Written r = WriteToGame(w, place, quatWay);  // the game's call: not under g_lock
-    guard.lock();
-    if (take != g_take || g_holder.weapon() != w) return;  // let go or taken again meanwhile
-    ++g_writes;
-    g_follow.Wrote(r.ok ? r.after : 1.0e9f, r.ok && r.stamped);
-    g_followWindow.Wrote(r.ok ? r.after : 1.0e9f, r.ok && r.stamped);
-    std::memcpy(g_written, place + 12, sizeof(g_written));
-    g_writtenKnown = r.ok;
-    const bool first = !g_followFirstSaid && now - g_takenAt >= 1000;
-    if (first || now - g_followSaid >= kFollowSayMs) {
-        Log("%s: %llX held in the %s hand: %u writes in %.1f s, %u taken by the game (its transform number "
-            "moved), %u landed; +0x150 at most %.1f cm from the place just after a write, %.1f cm before the "
-            "next: %s",
-            kName, static_cast<unsigned long long>(w), SideName(g_holder.side()), g_followWindow.writes,
-            static_cast<double>(now - g_followSaid) / 1000.0, g_followWindow.stamped, g_followWindow.landed,
-            g_followWindow.worstAfter, g_followWindow.worstBetween, g_followWindow.Verdict());
-        g_followFirstSaid = true;
-        g_followSaid = now;
-        g_followWindow.Clear();
-    }
+    // back_slot.txt: the slots' own, whatever the hands do. Each at its own time, read with the
+    // lock held: the pose gives places while a write has it open, and a place newer than `now`
+    // would read as a stale one.
+    SlotStep(backslot::Slot::Back, GetTickCount64(), takeOn, guard);
+    SlotStep(backslot::Slot::Shield, GetTickCount64(), takeOn, guard);
+    HandStep(g_hand[0], GetTickCount64(), takeOn, guard);
+    HandStep(g_hand[1], GetTickCount64(), takeOn, guard);
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.

@@ -26,6 +26,13 @@
 //      stops reading, the stand's own task is asked Complete (the task's on-Complete effects are
 //      the reward and the cut stalks). The old per-cut strikes are `bamboo strikes` (dev).
 //    - Without the hooks (bytes not as expected) or with `pad`: the pad button for kPadMs.
+//    - Since 2026-12-17 (section 12; bout 368, the owner: "I started a bamboo strike and it's
+//      unplayable"): all of the above is `bamboo game` (dev). The minigame is the game's own
+//      outside camera with the samurai's scripted pose: no view, no hands and no blade of the
+//      player's. So the stand is cut in normal play instead: the swing path's blade meets the
+//      stalks (RealHit.cpp MeetProp -> MetBamboo), SwingCuts judges each swing once, StandRun
+//      counts, and the stand's task is asked Complete. The prompt's RT starts the count, never
+//      the minigame; a minigame that starts anyway is left at once (GameLeaver).
 // 2. The probes (section 6): every read of btnks 89..105 is counted per native and per btnk,
 //    with its caller, and logged once a second while any happen (`probe`).
 // 3. The text-id table (section 7 step 1): each prompt's text id (+0x2E8, the one field that
@@ -47,11 +54,14 @@
 //   off                 nothing of this file runs
 //   probe | noprobe     the btnk probe and the prompts' text-id and class lines (probe default)
 //   nobamboo            the cuts do not drive the bamboo strike
+//   bamboo game         DEV: the game's own minigame (its outside camera), as before 2026-12-17
 //   bamboo direction    always the cut's direction (never the strike the game reads alone)
 //   bamboo repeat       DEV: a completed bamboo stand is offered again (see 4 above)
 //   bamboo strikes      DEV: each cut also answers a strike (the old button way)
 //   bamboo nocomplete   the cuts do not ask the stand's task Complete
-//   bamboo_speed <m/s>  a clean cut's least hand speed, 1 to 8 (2.5)
+//   bamboo_one <m/s>    the blade speed that cuts one stalk, 2.5 to 40 (8), and
+//   bamboo_step <m/s>   for each stalk more, 0 to 15 (4): three stalks 16, five 24
+//   bamboo_speed <m/s>  `bamboo game`: a clean cut's least hand speed, 1 to 8 (2.5)
 //   bamboo_cuts <n>     clean cuts that complete a stand, 1 to 15 (3)
 //   pad                 press the pad buttons instead of answering the game's reads
 //   cut <m/s>           the hand's speed that starts a cut, 0.8 to 6 (1.8)
@@ -552,6 +562,320 @@ private:
     uint64_t doneAt_ = 0;
 };
 
+// --- The stand cut in normal play (docs/WALKUP-INTERACTIONS.md section 12) ----------------------
+
+// The stand's prompt, "Cut bamboo" (bout 368, 2026-12-17 08:23:25 to 08:23:30: the CURRENT prompt
+// 71 cm from the samurai as the minigame began, its parent's place the BambooGame location's own).
+inline constexpr uint64_t kBambooText = 0x559A67D85125C073ull;
+
+// One clean cut (the owner, 2026-12-17: "it was just one cut that required a certain speed to cut
+// through with 5 stalks being the fastest ... Should just be one clean cut"): the more stalks, the
+// faster the blade must be where it meets them. From 158 real cuts of bouts 357 to 369 (m/s: 5th
+// percentile 7.7, 25th 14.7, median 20.5, 75th 26.2, 90th 29.7): one stalk 8, three 16, five 24.
+inline constexpr int kStalksMost = 5;
+inline constexpr int kStalksUsual = 3;           // when they cannot be counted
+inline constexpr float kOneStalk = 8.0f;         // m/s of the blade where it meets the stalk
+inline constexpr float kStalkStep = 4.0f;        // m/s for each stalk more
+inline constexpr float kBladeSpeedLeast = 2.5f;  // (the swing path's own touch: swing::kTouch)
+inline constexpr float kBladeSpeedMost = 40.0f;
+inline constexpr float kStalkStepMost = 15.0f;
+inline float SpeedFor(int stalks, float one, float step) {
+    const int n = stalks < 1 ? 1 : stalks > kStalksMost ? kStalksMost : stalks;
+    return one + step * static_cast<float>(n - 1);
+}
+// How many stalks a blade at `speed` (m/s) goes through: for the player's line after a slow cut.
+inline int StalksThrough(float speed, float one, float step) {
+    int n = 0;
+    while (n < kStalksMost && std::isfinite(speed) && speed >= SpeedFor(n + 1, one, step)) ++n;
+    return n;
+}
+// The stand's stalks counted from rays across it: each hit moved in to the stalk's middle, those of
+// one stalk joined.
+inline constexpr float kStalkRadius = 5.0f;  // cm
+inline constexpr float kStalkApart = 9.0f;   // cm between two middles: nearer is the same one
+class StalkCounter {
+public:
+    void Add(const float at[3], const float way[2]) {
+        const float x = at[0] + way[0] * kStalkRadius, y = at[1] + way[1] * kStalkRadius;
+        if (!std::isfinite(x) || !std::isfinite(y)) return;
+        for (int i = 0; i < count_; ++i) {
+            if (std::hypot(x - x_[i], y - y_[i]) <= kStalkApart) return;
+        }
+        if (count_ < kMost) {
+            x_[count_] = x;
+            y_[count_] = y;
+            ++count_;
+        }
+    }
+    int Count() const { return count_; }
+
+private:
+    static constexpr int kMost = 16;
+    float x_[kMost] = {}, y_[kMost] = {};
+    int count_ = 0;
+};
+inline constexpr float kAlongStalk = 0.94f;      // within 20 deg of the stalk's own way: not across
+inline constexpr uint64_t kSwingBackMs = 300;    // a cut back the other way: a new one
+inline constexpr uint64_t kSwingWaitMs = 250;    // no clean contact of a swing this long: a miss
+inline constexpr float kStandReach = 200.0f;     // cm, level: the stalk met to the stand's place
+inline constexpr float kStandNear = 300.0f;      // cm: its prompt within this: RT is the stand's
+inline constexpr float kStandAway = 600.0f;      // cm, level: walked off
+inline constexpr float kFaceNear = 200.0f;       // cm, and the rest: standing facing it
+inline constexpr float kFaceCos = 0.5f;
+inline constexpr float kFaceSlow = 40.0f;        // cm/s
+inline constexpr uint64_t kFaceMs = 300;
+inline constexpr uint64_t kStandIdleMs = 60000;  // no cut this long: the count is dropped
+inline constexpr uint64_t kStandDoneMs = 45000;  // all cut and still offered: try again
+
+enum class BladeVerdict : uint8_t { None, Clean, TooSlow, NotThrough, Thrust, Along };
+inline const char* BladeText(BladeVerdict v) {
+    switch (v) {
+        case BladeVerdict::None: return "nothing";
+        case BladeVerdict::Clean: return "a clean cut";
+        case BladeVerdict::TooSlow: return "too slow";
+        case BladeVerdict::NotThrough: return "a flick or a poke, not a whole swing";
+        case BladeVerdict::Thrust: return "a thrust, not a cut";
+        case BladeVerdict::Along: return "along the stalk, not across it";
+    }
+    return "?";
+}
+// The player's line for a swing that did not count.
+inline const char* MissText(BladeVerdict v) {
+    switch (v) {
+        case BladeVerdict::TooSlow: return "Too slow: cut faster";
+        case BladeVerdict::NotThrough: return "Swing right through";
+        case BladeVerdict::Thrust: return "Cut, do not thrust";
+        case BladeVerdict::Along: return "Cut across the stalks";
+        default: return "";
+    }
+}
+
+// Where a swing's blade met a stalk, from the swing path (world, z up).
+struct BladeMeet {
+    uint32_t swing = 0;
+    bool whole = false;    // a stroke of the swing path (a cut or a thrust), no flick or poke
+    bool thrust = false;
+    float speed = 0.0f;    // cm/s of the blade there
+    float at[3] = {};
+    float move[3] = {};    // the blade's way there
+    float blade[3] = {};   // hilt to tip
+};
+
+// The stalks stand upright: a cut goes across them, and so does the blade.
+inline BladeVerdict JudgeBlade(const BladeMeet& m, float least) {
+    if (!std::isfinite(m.speed)) return BladeVerdict::None;
+    if (!m.whole) return BladeVerdict::NotThrough;
+    if (m.thrust) return BladeVerdict::Thrust;
+    if (!(m.speed >= least * 100.0f)) return BladeVerdict::TooSlow;
+    const auto up = [](const float v[3]) {
+        const float size = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        return size > 0.001f ? std::fabs(v[2]) / size : 0.0f;
+    };
+    if (up(m.move) > kAlongStalk || up(m.blade) > kAlongStalk) return BladeVerdict::Along;
+    return BladeVerdict::Clean;
+}
+
+struct BladeCut {
+    BladeVerdict verdict = BladeVerdict::None;
+    BladeMeet meet;
+};
+
+// One verdict a swing, however many stalks it goes through and however often it is told: clean at
+// its first clean contact; else, kSwingWaitMs after its last contact or at the next swing, why not
+// (its fastest contact's). Meet is the swing path's thread, Take the game's: the caller locks.
+class SwingCuts {
+public:
+    void Meet(const BladeMeet& m, float least, uint64_t now) {
+        const BladeVerdict v = JudgeBlade(m, least);
+        if (v == BladeVerdict::None) return;
+        if (!open_ || m.swing != swing_) {
+            Close();
+            if (told_ && m.swing == swing_) {  // this swing has its verdict, but:
+                // a miss may still become a clean cut, and a blade swung back the other way
+                // without resting (the swing path's number goes on) is a new one.
+                if (v != BladeVerdict::Clean) return;
+                if (toldClean_ && !(now >= cleanAt_ + kSwingBackMs && Back(m))) return;
+            }
+            open_ = true;
+            told_ = false;
+            swing_ = m.swing;
+            best_ = BladeCut{v, m};
+        } else if (m.speed > best_.meet.speed) {
+            best_ = BladeCut{v, m};
+        }
+        last_ = now;
+        if (v == BladeVerdict::Clean) {
+            best_ = BladeCut{v, m};
+            cleanAt_ = now;
+            for (int k = 0; k < 3; ++k) cleanWay_[k] = m.move[k];
+            Close();
+        }
+    }
+    bool Take(uint64_t now, BladeCut* out) {
+        if (open_ && now >= last_ + kSwingWaitMs) Close();
+        if (count_ == 0) return false;
+        *out = ready_[0];
+        --count_;
+        for (int i = 0; i < count_; ++i) ready_[i] = ready_[i + 1];
+        return true;
+    }
+
+private:
+    static constexpr int kReady = 4;
+    bool Back(const BladeMeet& m) const {
+        return m.move[0] * cleanWay_[0] + m.move[1] * cleanWay_[1] + m.move[2] * cleanWay_[2] < 0.0f;
+    }
+    void Close() {
+        if (!open_) return;
+        open_ = false;
+        told_ = true;
+        toldClean_ = best_.verdict == BladeVerdict::Clean;
+        if (count_ < kReady) ready_[count_++] = best_;
+    }
+    bool open_ = false;
+    bool told_ = false;
+    bool toldClean_ = false;
+    uint64_t cleanAt_ = 0;
+    float cleanWay_[3] = {};
+    uint32_t swing_ = 0;
+    uint64_t last_ = 0;
+    BladeCut best_;
+    BladeCut ready_[kReady];
+    int count_ = 0;
+};
+
+// The count at one stand, in normal play: nothing is taken from the player while it runs, so
+// nothing can be stuck. It begins with the trigger at the prompt, standing facing it for kFaceMs,
+// or simply the first clean cut; it ends when the cuts are made, the blade is sheathed, B, walking
+// off, or kStandIdleMs without a cut. Standing there does not begin it again after a sheathe, B or
+// the idle time (the trigger and a cut do); walking off arms that again.
+enum class StandEnd : uint8_t { None, Sheathed, Button, Away, Idle, Gone };
+inline const char* StandEndText(StandEnd e) {
+    switch (e) {
+        case StandEnd::None: return "not ended";
+        case StandEnd::Sheathed: return "the blade was sheathed";
+        case StandEnd::Button: return "B";
+        case StandEnd::Away: return "walked off";
+        case StandEnd::Idle: return "no cut for 60 s";
+        case StandEnd::Gone: return "the stand is no longer offered";
+    }
+    return "?";
+}
+struct StandIn {
+    bool offered = false;   // the stand's task Available or Active
+    bool trigger = false;   // the right trigger pressed at its prompt
+    bool facing = false;    // standing at it, facing it
+    bool away = false;      // kStandAway from it (or no stand near)
+    bool sheathed = false;  // the blade put away now
+    bool button = false;    // B pressed now
+    bool cut = false;       // a clean cut now
+    int need = kBambooCuts;
+};
+struct StandOut {
+    bool began = false;
+    bool counted = false;
+    bool done = false;      // the last cut: ask the stand's task Complete
+    bool again = false;     // all cut, not complete after kStandDoneMs: it may be cut again
+    StandEnd ended = StandEnd::None;
+};
+class StandRun {
+public:
+    enum class State : uint8_t { Idle, Open, Done };
+    StandOut Update(uint64_t now, const StandIn& in) {
+        StandOut r;
+        const int need = in.need < 1 ? 1 : in.need;
+        if (in.away) armed_ = true;
+        if (!in.facing) facingSince_ = 0;
+        else if (facingSince_ == 0) facingSince_ = now ? now : 1;
+        if (state_ == State::Done) {
+            if (in.away) {
+                state_ = State::Idle;
+            } else if (in.offered && now >= last_ + kStandDoneMs) {
+                state_ = State::Idle;
+                armed_ = true;
+                r.again = true;
+            }
+            return r;
+        }
+        if (state_ == State::Idle) {
+            if (!in.offered || in.away) return r;
+            const bool faced = armed_ && facingSince_ != 0 && now >= facingSince_ + kFaceMs;
+            if (!in.trigger && !in.cut && !faced) return r;
+            state_ = State::Open;
+            cuts_ = 0;
+            last_ = now;
+            r.began = true;
+        }
+        if (in.cut) {
+            ++cuts_;
+            last_ = now;
+            r.counted = true;
+            if (cuts_ >= need) {
+                state_ = State::Done;
+                r.done = true;
+            }
+            return r;
+        }
+        if (!in.offered) r.ended = StandEnd::Gone;
+        else if (in.away) r.ended = StandEnd::Away;
+        else if (in.sheathed) r.ended = StandEnd::Sheathed;
+        else if (in.button) r.ended = StandEnd::Button;
+        else if (now >= last_ + kStandIdleMs) r.ended = StandEnd::Idle;
+        if (r.ended != StandEnd::None) {
+            state_ = State::Idle;
+            armed_ = r.ended == StandEnd::Away;
+        }
+        return r;
+    }
+    // The completion was not possible: the stand may be cut again at once.
+    void Failed() {
+        if (state_ == State::Done) {
+            state_ = State::Idle;
+            armed_ = true;
+        }
+    }
+    State Now() const { return state_; }
+    int Cuts() const { return cuts_; }
+
+private:
+    State state_ = State::Idle;
+    bool armed_ = true;
+    int cuts_ = 0;
+    uint64_t last_ = 0;
+    uint64_t facingSince_ = 0;
+};
+
+// The game's own minigame running although it is never asked for (a press that reached the game
+// before its prompt was seen): its exit answered at once, and again every kLeaveAgainMs while the
+// script still reads its strikes; from the third time with the pad's RT as well.
+inline constexpr uint64_t kLeaveAfterMs = 200;
+inline constexpr uint64_t kLeaveAgainMs = 800;
+class GameLeaver {
+public:
+    // 0 nothing now; else the try's number: answer the exit now.
+    int Update(uint64_t now, bool session) {
+        if (!session) {
+            on_ = false;
+            tries_ = 0;
+            return 0;
+        }
+        if (!on_) {
+            on_ = true;
+            next_ = now + kLeaveAfterMs;
+        }
+        if (now < next_) return 0;
+        next_ = now + kLeaveAgainMs;
+        return ++tries_;
+    }
+    bool On() const { return on_; }
+    int Tries() const { return tries_; }
+
+private:
+    bool on_ = false;
+    int tries_ = 0;
+    uint64_t next_ = 0;
+};
+
 // --- The text-id table (section 7 step 1) --------------------------------------------------------
 
 enum class Act : uint8_t { None, Take, Start, Talk };
@@ -592,7 +916,7 @@ struct Row {
 inline constexpr uint64_t kCollectText = 0x988D64CD572740B8ull;
 
 inline constexpr Row kRows[] = {
-    {"bamboo", "bamboo stand", Act::Start, 0, 0},
+    {"bamboo", "bamboo stand", Act::Start, 0, kBambooText},
     {"shrine", "shrine altar", Act::Start, kPray | kGrab, 0},
     {"inari", "Inari shrine", Act::Start, kPray | kTouch, 0},
     {"fox", "the fox (pet)", Act::Start, kTouch, 0},
@@ -628,6 +952,9 @@ struct Config {
     bool on = true;
     bool probe = true;
     bool bamboo = true;
+    bool game = false;           // `bamboo game` (dev): the game's own minigame
+    float one = kOneStalk;       // `bamboo_one <m/s>`
+    float step = kStalkStep;     // `bamboo_step <m/s>`
     bool directionOnly = false;  // `bamboo direction`
     bool repeat = false;         // `bamboo repeat` (dev)
     bool pad = false;            // `pad`
@@ -644,7 +971,7 @@ struct Config {
     uint64_t id[kMostIds] = {};
 
     bool operator==(const Config& o) const {
-        if (on != o.on || probe != o.probe || bamboo != o.bamboo || directionOnly != o.directionOnly ||
+        if (on != o.on || probe != o.probe || bamboo != o.bamboo || game != o.game || one != o.one || step != o.step || directionOnly != o.directionOnly ||
             repeat != o.repeat || pad != o.pad || cut != o.cut || bambooSpeed != o.bambooSpeed ||
             bambooCuts != o.bambooCuts || strikes != o.strikes || complete != o.complete ||
             table != o.table || activities != o.activities || collect != o.collect ||
@@ -688,7 +1015,8 @@ inline Config Parse(bool exists, const std::string& text) {
             std::string v;
             if (in >> v) {
                 v = Lower(v);
-                if (v == "direction") c.directionOnly = true;
+                if (v == "game") c.game = true;
+                else if (v == "direction") c.directionOnly = true;
                 else if (v == "repeat") c.repeat = true;
                 else if (v == "strikes") c.strikes = true;
                 else if (v == "nocomplete") c.complete = false;
@@ -716,14 +1044,18 @@ inline Config Parse(bool exists, const std::string& text) {
                     in.seekg(at);
                 }
             }
-        } else if (w == "bamboo_speed" || w == "bamboo_cuts") {
+        } else if (w == "bamboo_speed" || w == "bamboo_cuts" || w == "bamboo_one" || w == "bamboo_step") {
             const std::streampos at = in.tellg();
             std::string v;
             char* end = nullptr;
             if (in >> v) {
                 const float f = std::strtof(v.c_str(), &end);
                 if (end != v.c_str() && *end == '\0') {
-                    if (w == "bamboo_speed") {
+                    if (w == "bamboo_one") {
+                        if (std::isfinite(f) && f >= kBladeSpeedLeast && f <= kBladeSpeedMost) c.one = f;
+                    } else if (w == "bamboo_step") {
+                        if (std::isfinite(f) && f >= 0.0f && f <= kStalkStepMost) c.step = f;
+                    } else if (w == "bamboo_speed") {
                         if (std::isfinite(f) && f >= kBambooSpeedLeast && f <= kBambooSpeedMost) {
                             c.bambooSpeed = f;
                         }
@@ -765,6 +1097,15 @@ inline int RowOf(const Config& c, uint64_t text) {
     return -1;
 }
 
+// The stand is cut in normal play: its prompt is the mod's, never the game's minigame.
+inline bool OwnStand(const Config& c) { return c.on && c.bamboo && !c.game; }
+// A prompt with this text id is such a stand's.
+inline bool OwnStandPrompt(const Config& c, uint64_t text) {
+    const int row = OwnStand(c) ? RowOf(c, text) : -1;
+    return (row >= 0 && std::strcmp(kRows[row].key, "bamboo") == 0) ||
+           (OwnStand(c) && text == kBambooText);  // with `notable` too
+}
+
 // Which gestures may start a prompt with this text id: its row's, or all of them for a prompt no
 // row names (the game's CURRENT prompt is what it offers either way).
 inline uint8_t GesturesFor(const Config& c, uint64_t text) {
@@ -780,11 +1121,14 @@ inline void Describe(const Config& c, char* out, size_t size) {
     int known = 0;
     for (const Row& r : kRows) known += r.text != 0 ? 1 : 0;
     std::snprintf(out, size,
-                  "ON: bamboo by real cuts %s (a clean cut from %.1f m/s, %d complete the stand%s; "
+                  "ON: bamboo by real cuts %s, %s (ONE clean cut: the blade at %.1f m/s for one stalk, %.1f more for each, %.1f for five; "
+                  "in the game's minigame %d cut(s) from %.1f m/s of the hand%s; "
                   "%s; %s, a cut from %.1f m/s)%s; text-id table %s (%d "
                   "row(s) known, %d id(s) from the file), activities by walking up %s, Collect "
                   "prompts and loot by walking up %s; probe %s",
-                  c.bamboo ? "yes" : "no", c.bambooSpeed, c.bambooCuts,
+                  c.bamboo ? "yes" : "no",
+                  c.game ? "GAME (dev): in the game's own minigame" : "in normal play, the game's minigame never started",
+                  c.one, c.step, SpeedFor(kStalksMost, c.one, c.step), c.bambooCuts, c.bambooSpeed,
                   c.complete ? ", then its task asked Complete" : ", its task NOT asked (`bamboo nocomplete`)",
                   !c.strikes ? "no strike answered"
                   : c.directionOnly ? "STRIKES (dev): always the cut's direction"

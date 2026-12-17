@@ -14,6 +14,9 @@ namespace tsv::knockdown {
 const char* RequestThrow(uintptr_t person, const float velocity[4]);
 // The same for a Stumble along `way` (unit, KnockDown.h StumbleWay).
 const char* RequestStumble(uintptr_t person, const float way[4]);
+// The same for a Flinch, the light reaction that each of the game's own combo hits gives: `where`
+// he was hit (world, cm) and `way` the blow went (unit).
+const char* RequestFlinch(uintptr_t person, const float where[4], const float way[4]);
 // The same Stumble on Jin himself (the lock break's stagger out of a kill move, LockBreak.h): the
 // game's own reaction to a hit. A fault turns only this off until the game restarts.
 const char* RequestHeroStumble(uintptr_t jin, const float way[4]);

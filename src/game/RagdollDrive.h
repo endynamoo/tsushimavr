@@ -124,7 +124,7 @@ inline const char* SkipName(Skip s) {
     switch (s) {
         case Skip::None: return "taken";
         case Skip::Off: return "ragdoll.txt is off";
-        case Skip::NotDead: return "downed, not dead (no killing hit of the mod's)";
+        case Skip::NotDead: return "downed or already dead";
         case Skip::Far: return "too far";
         case Skip::Full: return "the live ragdolls are at the cap";
         case Skip::Finisher: return "a finisher's pair move has him";
@@ -136,17 +136,18 @@ inline const char* SkipName(Skip s) {
 }
 
 struct Death {
-    int from = -1, to = -1;   // life states (0 alive, 2 downed or dying, 3 dead)
-    bool modKill = false;     // a killing hit of the mod's on him in the last 300 ms
+    int from = -1, to = -1;   // life states (Suffering.h: 0 alive, 2 downed and NOT dead, 3 dead)
     float distance = 0.0f;    // cm from Jin (NAN: not known)
     int live = 0;             // ragdolls running now
     bool finisher = false;    // a finisher or a pair move has him
     bool allyOrAnimal = false;
 };
+// Only the truly dead (3). Until 2026-12-17 a man downed (2) by a killing hit of the mod's was taken
+// too, as if dying: the game kept him alive and moaning somewhere else (bout 368, Suffering.h).
 inline Skip Judge(const Switch& s, const Death& d) {
     if (s.mode == Mode::Off) return Skip::Off;
     if (d.allyOrAnimal) return Skip::Ally;
-    if (!(d.to == 3 || (d.to == 2 && d.modKill)) || d.from < 0 || d.from >= 2) return Skip::NotDead;
+    if (d.to != 3 || d.from < 0 || d.from >= 3) return Skip::NotDead;
     if (std::isfinite(d.distance) && d.distance > s.range) return Skip::Far;
     if (d.finisher) return Skip::Finisher;
     if (d.live >= s.most) return Skip::Full;

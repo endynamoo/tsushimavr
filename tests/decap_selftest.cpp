@@ -538,12 +538,10 @@ void TestPalette() {
     Check("palette: the turn is a rotation", Near(det, 1.0f, 1e-4f) &&
                                                 Near(R[0] * R[0] + R[3] * R[3] + R[6] * R[6], 1.0f, 1e-4f));
 
-    // The size: B + L, never past a layout not understood.
+    // The head's own palette: L rows, then G for his gear, never past the buffer made for it.
     int32_t n = 0;
-    Check("size: doubled", Enlarge(655, 655, &n) && n == 1310);
-    Check("size: more records than joints", Enlarge(700, 655, &n) && n == 1355);
-    Check("size: smaller than his joints refused", !Enlarge(600, 655, &n));
-    Check("size: no joints refused", !Enlarge(655, 0, &n) && !Enlarge(655, kMostPaletteJoints + 1, &n));
+    Check("own: his joints", OwnRows(655, 0, &n) && n == 655);
+    Check("own: no joints refused", !OwnRows(0, 0, &n) && !OwnRows(kMostPaletteJoints + 1, 0, &n));
 
     // The parts.
     PartFacts f;
@@ -614,10 +612,10 @@ void TestPalette() {
                                                                     bad.firstNo == PartWhy::PastHim);
     }
 
-    // The size with gear rows: B + L + G.
-    Check("size: gear rows after the head's copy", Enlarge(700, 655, 64, &n) && n == 700 + 655 + 64);
-    Check("size: no gear is the old size", Enlarge(700, 655, 0, &n) && n == 1355);
-    Check("size: too many gear rows refused", !Enlarge(700, 655, kMostGearRows + 1, &n) && !Enlarge(700, 655, -1, &n));
+    // With gear rows: L + G, and the biggest head fits the buffer.
+    Check("own: gear rows after his joints", OwnRows(655, 64, &n) && n == 655 + 64);
+    Check("own: the biggest fits the buffer", OwnRows(kMostPaletteJoints, kMostGearRows, &n) && n == kOwnRows);
+    Check("own: too many gear rows refused", !OwnRows(655, kMostGearRows + 1, &n) && !OwnRows(655, -1, &n));
 
     // The skull's bind place from its inverse bind, and the check of his gear's rigid row.
     {
@@ -681,8 +679,8 @@ void TestPalette() {
     // The word.
     {
         Settings g;
-        // Bout 357 (2026-12-16 11:31): "the hair bug is back": hidden by default again.
-        Check("word: head_gear hide by default", !g.gearRigid);
+        // Bout 368 (2026-12-17): "the head comes off but without the helmet": on again, its cause gone.
+        Check("word: head_gear rigid by default", g.gearRigid);
         const std::string hide[2] = {"head_gear", "hide"};
         int at = 0;
         Check("word: head_gear hide", ParseWord(hide, 2, &at, &g) && !g.gearRigid && at == 1);
@@ -691,9 +689,10 @@ void TestPalette() {
         Check("word: head_gear rigid", ParseWord(rigid, 2, &at, &g) && g.gearRigid && at == 1);
         char text[1200];
         Describe(Settings{}, text, sizeof(text));
-        Check("word: described", std::strstr(text, "head_gear hide") != nullptr);
+        Check("word: described", std::strstr(text, "head_gear rigid") != nullptr);
+        g.gearRigid = false;
         Describe(g, text, sizeof(text));
-        Check("word: described rigid", std::strstr(text, "head_gear rigid") != nullptr);
+        Check("word: described hidden", std::strstr(text, "head_gear hide") != nullptr);
     }
     PartSet set;
     set.Add(3);
@@ -723,7 +722,7 @@ void TestPalette() {
     uint32_t at[kSiteCount] = {};
     LocateSites(fetch, nowhere, at);
     Check("sites: at their places", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 && at[3] == 0xAADA10 &&
-                                        at[4] == 0x778CD5);
+                                        at[4] == 0x778CD5 && at[5] == 0xAADA34 && at[6] == 0xAADA6C);
     image[kDrawSite.rva + 5] = 0x00;  // the binder's bytes changed
     const auto moved = [](const char* pattern) -> uint32_t {
         return std::strcmp(pattern, kDrawSite.pattern) == 0 ? 0x123400u : 0u;
@@ -732,6 +731,15 @@ void TestPalette() {
     Check("sites: by the pattern elsewhere", at[3] == 0x123400 + kDrawSite.hook && at[0] == 0x59F93B);
     LocateSites(fetch, nowhere, at);
     Check("sites: not found", at[3] == 0);
+    // The kinds used by name are where they are said to be.
+    Check("sites: by name", kSites[kAtSize] == &kSizeSite && kSites[kAtFillA] == &kFillSiteA &&
+                                kSites[kAtFillB] == &kFillSiteB && kSites[kAtDraw] == &kDrawSite);
+    // The calls beside the hooks: read, and refused when the bytes differ.
+    put(0x300000, kIndexCall);
+    const int32_t rel = 0x4000;
+    std::memcpy(&image[0x300000 + PatternSize(kIndexCall)], &rel, 4);
+    Check("calls: the target", CallTarget(fetch, 0x300000, kIndexCall) == 0x300000 + PatternSize(kIndexCall) + 4 + 0x4000);
+    Check("calls: not the pattern", CallTarget(fetch, 0x300001, kIndexCall) == 0 && CallTarget(fetch, 0, kIndexCall) == 0);
     Check("sites: pattern size", PatternSize(kSizeSite.pattern) == 19 && PatternSize(kFillSiteB.pattern) == 17);
 }
 
@@ -772,7 +780,21 @@ void TestExe(const char* path) {
                 at[1], at[2], at[3], at[4]);
     if (data.size() != 29413840) return;  // only the pinned build is checked
     Check("exe: every site at its place", at[0] == 0x59F93B && at[1] == 0x59EFC8 && at[2] == 0x59F352 &&
-                                              at[3] == 0xAADA10 && at[4] == 0x778CD5);
+                                              at[3] == 0xAADA10 && at[4] == 0x778CD5 && at[5] == 0xAADA34 &&
+                                              at[6] == 0xAADA6C);
+    // Bout 368: the head's own buffers, with the game's functions, and where the binder writes the
+    // palettes' indices (its block at [rsp+0x20]: +0x14 this frame's, +0x54 the last's).
+    Check("exe: a palette's buffer is made by +0x7E2A20 (the size's own call)",
+          CallTarget(fetch, at[kAtSize] + kMakeCallAt, kMakeCall) == 0x7E2A20);
+    Check("exe: its index is +0x7E2460's (the binder's own call)",
+          CallTarget(fetch, at[kAtDraw] + kIndexCallAt, kIndexCall) == 0x7E2460);
+    Check("exe: the index is cached at [holder+0x14]",
+          PatternAt(fetch(0x7E2480, 3), "8B 41 14") && PatternAt(fetch(0x7E24B6, 3), "89 43 14"));
+    Check("exe: an empty holder as the game's constructor leaves it (+0x7E2340)",
+          PatternAt(fetch(0x7E2342, 8), "48 C7 41 10 FF FF FF FF") && PatternAt(fetch(0x7E235C, 7), "C7 41 18 FF FF FF FF") &&
+              PatternAt(fetch(0x7E2363, 4), "0F BA E8 09"));
+    Check("exe: the skinning job's holder waits at [rsp+0xA8]",
+          PatternAt(fetch(0x778C2D, 8), "48 89 84 24 A8 00 00 00") && PatternAt(fetch(0x778DA1, 8), "48 8B 94 24 A8 00 00 00"));
     // Bout 357: the skinning job's start is the binder's own lookup (+0x9D8770's second caller).
     const uint8_t* job = fetch(0x778CD0, 5);
     int32_t jobRel = 0;
@@ -828,37 +850,17 @@ void TestExe(const char* path) {
 // mesh up, and no head shown as dismembered, nor stump." Every unmasked Mongol's hair group
 // (6E56E2EEF35DAC22, 28 parts: 10 on his skeleton's rows, 18 simulated, 39 rows) on a 650-joint rig.
 void TestSession355() {
-    const int32_t L = 650, hair = 39, others = 120;  // his joints, the hair's record, the rest's records
-    const int32_t B = L + hair + others;              // the game's palette: skeleton, then the records
-    const int32_t G = hair;
-    // 1. The draws came before the copy: the main view's draw of his head is recorded while this
-    //    frame's rows are not yet the ones the copy went into. The old test (rows == written)
-    //    refused it, so his head stayed on his body over the stump. Now the enlarged frame decides.
+    const int32_t L = 650, hair = 39;  // his joints, the hair's record
+    // 1. The draws came before the copy: the main view's draw of his head is recorded before the bone
+    //    job has written this frame's rows; the frame the buffers were turned over for decides.
     const uint32_t frame = 4711;
-    Check("355: a draw before the frame's copy takes the copy", DrawTakesCopy(frame, frame, B, L));
-    Check("355: a frame not made bigger does not", !DrawTakesCopy(frame + 1, frame, B, L) &&
-                                                       !DrawTakesCopy(frame, 0xFFFFFFFFu, B, L));
-    Check("355: a palette smaller than his joints does not", !DrawTakesCopy(frame, frame, L - 1, L) &&
-                                                                 !DrawTakesCopy(frame, frame, B, 0));
-    // 2. The upload covered the simulated sections: the old raised upload [0, B + L + G) copied
-    //    [L, B) (the hair's 39 simulated rows among them) from CPU rows nobody writes.
-    Upload old;
-    old.offset = 0;
-    old.bytes = static_cast<uint32_t>((B + L + G) * kRowBytes);
-    Check("355: the old upload overwrote the simulated rows", TouchesSimulated(old, L, B));
-    Upload own;
-    Check("355: the head's own upload", CopyUpload(B, L, G, &own) && own.offset == static_cast<uint32_t>(B * kRowBytes) &&
-                                            own.bytes == static_cast<uint32_t>((L + G) * kRowBytes));
-    Check("355: it never touches the simulated rows", !TouchesSimulated(own, L, B));
-    Upload game;
-    game.bytes = static_cast<uint32_t>(L * kRowBytes);
-    Check("355: nor does the game's own upload of his joints", !TouchesSimulated(game, L, B));
-    Check("355: the two uploads together cover the head's rows and his skeleton's, nothing between",
-          game.offset + game.bytes == static_cast<uint32_t>(L * kRowBytes) && own.offset >= game.bytes &&
-              own.offset + own.bytes == static_cast<uint32_t>((B + L + G) * kRowBytes));
-    Check("355: no copy for a palette smaller than his joints", !CopyUpload(L - 1, L, G, &own) &&
-                                                                    !CopyUpload(B, 0, G, &own));
-    Check("355: a palette with no simulated pieces", !TouchesSimulated(game, L, L));
+    Check("355: a draw before the frame's rows reads the head's palette", DrawTakesOwn(frame, frame));
+    Check("355: another frame's does not", !DrawTakesOwn(frame + 1, frame) && !DrawTakesOwn(frame, 0xFFFFFFFFu) &&
+                                               !DrawTakesOwn(0xFFFFFFFFu, 0xFFFFFFFFu));
+    // 2. The upload covered the simulated sections of his own palette. The head's own palette is another
+    //    buffer: his is never written by the mod.
+    int32_t rows = 0;
+    Check("355: the head's palette", OwnRows(L, hair, &rows) && rows == L + hair);
     // The hair group flies whole with its 18 simulated parts drawn rigid (the session's line).
     GroupParts hairGroup;
     for (int k = 0; k < 10; ++k) hairGroup.Add(PartWhy::Ok, 0);
@@ -937,18 +939,85 @@ void TestSession357() {
     Check("census: his body but not his head", CauseOf(body, 0) == MainCause::HeadElsewhere);
     Check("census: every cause named", std::strlen(CauseName(MainCause::OtherModel)) > 20 &&
                                            std::strlen(CauseName(MainCause::KeptOnRows)) > 20);
-    // The hair: the unmasked Mongols' hair group (10 parts on his skeleton, 18 simulated) is hidden
-    // with the cut by default now; the rest of the head flies.
+    // The hair: the unmasked Mongols' hair group (10 parts on his skeleton, 18 simulated) flies with
+    // the head (since bout 368; hidden with the cut from bout 357 on).
     GroupParts hair;
     for (int k = 0; k < 10; ++k) hair.Add(PartWhy::Ok, 0);
     for (int k = 0; k < 18; ++k) hair.Add(PartWhy::Gear, 39);
     GroupParts head;
     for (int k = 0; k < 19; ++k) head.Add(PartWhy::Ok, 0);
     const Settings d;
-    Check("357: the hair hidden by default", hair.Fate(d.gearRigid) == GroupFate::Hidden);
+    Check("357: the hair flies by default", hair.Fate(d.gearRigid) == GroupFate::Flies);
+    Check("357: `head_gear hide` hides it", hair.Fate(false) == GroupFate::Hidden);
     Check("357: the head flies", head.Fate(d.gearRigid) == GroupFate::Flies);
-    // The redirect is the same for the binder and the job: start + B for his head, B + L for gear.
-    Check("357: the job's draw takes the copy in a frame made bigger", DrawTakesCopy(77, 77, 689 + 120, 650));
+    // The rule is the same for the binder and the job.
+    Check("357: the job's draw reads the head's palette", DrawTakesOwn(77, 77));
+}
+
+// What the game's vertex shader draws for a vertex `v` of a part with start `start`, bound to joints
+// `a` and `b` (signed, half and half), from the palette `rows` (relative to the camera).
+void Shade(const float* rows, int32_t start, int32_t a, int32_t b, const float v[3], float out[3]) {
+    float pa[3], pb[3];
+    Apply(rows + static_cast<size_t>(ShaderRow(start, a)) * kRowFloats, v, pa);
+    Apply(rows + static_cast<size_t>(ShaderRow(start, b)) * kRowFloats, v, pb);
+    for (int k = 0; k < 3; ++k) out[k] = 0.5f * (pa[k] + pb[k]);
+}
+
+// 11. The headset session of 2026-12-17 08:06 (bout 368): "when the head has no helmet it never comes
+// off but tries to", "the head comes off but without the helmet", with every log line saying "the main
+// view draws the flying copy". The game's 318 skinned vertex shaders read a skeleton's joint straight
+// from the bound palette and never add the part's start (Decap.h ShaderRow).
+void TestSession368() {
+    Check("368: a skeleton's joint is its own row, whatever the start", ShaderRow(0, 14) == 14 && ShaderRow(700, 14) == 14 &&
+                                                                             ShaderRow(700, 0) == 0);
+    Check("368: a particle is in its part's rows", ShaderRow(700, -2) == 700 && ShaderRow(700, -3) == 701 &&
+                                                        ShaderRow(0, -2) == 0);
+    Check("368: no joint (-1) is not one", ShaderRow(700, -1) == -1);
+
+    // His palette: L joints at rest at (1000, 0, 150), then one simulated piece of P rows, the GPU's.
+    const int32_t L = 20, P = 4, skull = 14, B = L + P;
+    const auto place = [](float* row, float x, float y, float z) {
+        const float r[kRowFloats] = {1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z};
+        std::memcpy(row, r, sizeof(r));
+    };
+    std::vector<float> old(static_cast<size_t>(B + L + P) * kRowFloats), own(static_cast<size_t>(L + P) * kRowFloats);
+    for (int32_t j = 0; j < B; ++j) place(&old[static_cast<size_t>(j) * kRowFloats], 1000.0f, 0.0f, 150.0f);
+    // The flight has the head 60 cm up and 200 cm away.
+    for (int32_t j = 0; j < L + P; ++j) {
+        place(&old[static_cast<size_t>(B + j) * kRowFloats], 1200.0f, 0.0f, 210.0f);
+        place(&own[static_cast<size_t>(j) * kRowFloats], 1200.0f, 0.0f, 210.0f);
+    }
+    const float face[3] = {10.0f, 0.0f, 5.0f};
+    const float onBody[3] = {1010.0f, 0.0f, 155.0f}, flying[3] = {1210.0f, 0.0f, 215.0f};
+    float at[3];
+    // As it was: the copy at [B, B + L) of his palette, the draw's start moved by B.
+    Shade(old.data(), 0, skull, 13, face, at);
+    Check("368: before the cut the face is on his shoulders", Apart(at, onBody) < 1e-3f);
+    Shade(old.data(), B, skull, 13, face, at);
+    Check("368: the moved start left it there (what the owner saw)", Apart(at, onBody) < 1e-3f);
+    // The simulated hair at B + L: its own particles flew, the vertices sewn to the scalp did not.
+    Shade(old.data(), B + L, -2, skull, face, at);
+    Check("368: and tore the simulated hair between the two", Apart(at, onBody) > 50.0f && Apart(at, flying) > 50.0f);
+    // Now: a palette of the head's own.
+    const uint32_t headStart = OwnStart(false, 0, L), gearStart = OwnStart(true, static_cast<uint32_t>(L), L);
+    Check("368: the starts in it", headStart == 0 && gearStart == static_cast<uint32_t>(L));
+    Shade(own.data(), static_cast<int32_t>(headStart), skull, 13, face, at);
+    Check("368: the face flies", Apart(at, flying) < 1e-3f);
+    Shade(own.data(), static_cast<int32_t>(gearStart), -2, skull, face, at);
+    Check("368: the hair or a helmet's fur flies whole with it", Apart(at, flying) < 1e-3f);
+    Shade(own.data(), static_cast<int32_t>(gearStart), -2 - (P - 1), -2, face, at);
+    Check("368: its last particle too", Apart(at, flying) < 1e-3f);
+    // His body's and the stump's draws keep his own palette.
+    Shade(old.data(), 0, 10, 13, face, at);
+    Check("368: the stump stays", Apart(at, onBody) < 1e-3f);
+
+    // The motion vectors' palette: 40 his own now, 41 his last; 70 and 71 the head's.
+    Check("368: the first frame: his last palette (the head was on his shoulders)", LastPalette(41, 40, 70, 71, false) == 41);
+    Check("368: then the head's last", LastPalette(41, 40, 70, 71, true) == 71);
+    Check("368: a draw with no motion of its own: the head's now", LastPalette(40, 40, 70, 71, true) == 70 &&
+                                                                        LastPalette(40, 40, 70, 71, false) == 70);
+    const Holder h;
+    Check("368: an empty holder", h.buffer == 0 && h.srv == -1 && h.uav == -1 && h.flags == 0x200);
 }
 
 int main() {
@@ -963,6 +1032,7 @@ int main() {
     TestPalette();
     TestSession355();
     TestSession357();
+    TestSession368();
     TestExe("C:\\Program Files (x86)\\Steam\\steamapps\\common\\Ghost of Tsushima DIRECTOR'S CUT\\GhostOfTsushima.exe");
     std::printf("decap_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

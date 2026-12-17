@@ -3,11 +3,21 @@
 // The back slot for a taken enemy weapon (back_slot.txt; the owner, 2026-12-14: "Back right
 // shoulder, but we have to move the smoke bomb"). A weapon taken from an enemy (ForeignWeapon.h)
 // let go with the hand behind the right shoulder is slung there instead of dropped: a pole across
-// the back, a sword hilt up, a mace or an axe head up; a shield goes onto the left forearm and
-// keeps guarding there (ShieldGuard.h). A free hand gripping behind the right shoulder takes it
-// back into that hand. One at a time: a sling into a full slot swaps them (the old one into the
-// hand that slung). It is saved with the mod's equipment record (Equipment.h) as `mounted back`
-// or `mounted wrist_left`.
+// the back, a sword hilt up, a mace or an axe head up; a shield flat across the back, its outer face
+// out. A free hand gripping behind the right shoulder takes it back into that hand.
+//
+// TWO slots, each on its own (the owner, 2026-12-17: a shield "got stuck in my hand when try to
+// stow it with a weapon already stowed"): the weapon's (swords, poles, maces, axes) and the
+// shield's. Slinging one never touches the other. Into the same full slot the new one goes on and
+// the old one falls (the hand is open: nothing comes into a hand that does not grip; SlingInto).
+// With both full, the right hand takes the weapon and the left the shield (TakeFrom). Saved with
+// the mod's equipment record (Equipment.h), both as `mounted back`.
+//
+// The shield hung on the left forearm until 2026-12-17 (the owner: "its stowed backwards on the left
+// arm, or you can just stow it on the back to avoid confusion of it actually being equipped"): now
+// on the back, where it does not guard. A hand holding a shield may also let it go behind the LEFT
+// shoulder (LeftZoneDistance): a let-go takes nothing from the bow there, which needs a press. A
+// slung weapon then hangs over the shield (SlungFrame `over`).
 //
 // No game or Windows code here (backslot_selftest). The game's side is ForeignWeaponGame.cpp
 // (the slot's game object, written each image as a held one is) and CameraProbe.cpp (the zone,
@@ -18,7 +28,11 @@
 // quiver_* lines (quiver_lower_back, quiver_offset, quiver_turn, quiver_joint, quiver_saddle_offset,
 // quiver_saddle_turn) place the game's quiver (QuiverPlace.h), and its bow_* lines (bow_place,
 // bow_offset, bow_turn, bow_saddle_offset, bow_saddle_turn) the game's bow (BowPlace.h); this parser
-// passes over them.
+// passes over them. The stowed shield's place, live (cm forward, left and up of the chest joint to
+// its handle, and degrees its lower end stands out from the back): "shield_offset -33 6 -38",
+// "shield_lean 5" (the tall shield on foot), "shield_saddle_offset -37 6 -15", "shield_saddle_lean
+// 12" (the tall shield in the saddle), "round_shield_offset -33 0 -12", "round_shield_lean 3" (the
+// round shield and the buckler, both ways).
 
 #include <cmath>
 #include <cstdint>
@@ -38,7 +52,19 @@ struct Config {
     // when a hand is nearer them (Yields).
     float reach = 32.0f;  // cm round kSpot
     float slow = 450.0f;  // cm/s
+    // The stowed shield's handle (forward, left, up cm of the chest joint) and its lean (deg).
+    struct Wear {
+        float offset[3];
+        float lean;
+        bool operator==(const Wear&) const = default;
+    };
+    Wear tall = {{-33.0f, 6.0f, -38.0f}, 5.0f};
+    Wear tallSaddle = {{-37.0f, 6.0f, -15.0f}, 12.0f};
+    Wear round = {{-33.0f, 0.0f, -12.0f}, 3.0f};
+    bool operator==(const Config&) const = default;
 };
+inline constexpr float kMostShieldOffset = 80.0f;  // cm, each way
+inline constexpr float kMostShieldLean = 60.0f;    // deg, either way
 
 inline Config Parse(const std::string& text) {
     Config c;
@@ -63,6 +89,23 @@ inline Config Parse(const std::string& text) {
             } else {
                 in.clear();
             }
+        } else if (word == "shield_offset" || word == "shield_saddle_offset" || word == "round_shield_offset") {
+            float v[3] = {NAN, NAN, NAN};
+            bool ok = true;
+            for (int i = 0; i < 3 && ok; ++i) {
+                ok = static_cast<bool>(in >> v[i]) && std::fabs(v[i]) <= kMostShieldOffset;
+            }
+            if (ok) {
+                Config::Wear& w = word[0] == 'r' ? c.round : word == "shield_offset" ? c.tall : c.tallSaddle;
+                for (int i = 0; i < 3; ++i) w.offset[i] = v[i];
+            }
+            in.clear();
+        } else if (word == "shield_lean" || word == "shield_saddle_lean" || word == "round_shield_lean") {
+            float v = NAN;
+            if (in >> v && std::fabs(v) <= kMostShieldLean) {
+                (word[0] == 'r' ? c.round : word == "shield_lean" ? c.tall : c.tallSaddle).lean = v;
+            }
+            in.clear();
         }
     }
     return c;
@@ -97,6 +140,14 @@ inline float ZoneDistance(const torsogadgets::Body& body, const float grip[3]) {
     if (!(fw <= kBehind) || !(lf <= kRightOf)) return -1.0f;
     const float a = fw - kSpot[0], b = lf - kSpot[1], c = up - kSpot[2];
     return std::sqrt(a * a + b * b + c * c);
+}
+
+// Behind the LEFT shoulder, kSpot's mirror: only for a held shield's let-go (the presses there are
+// the bow's).
+inline float LeftZoneDistance(const torsogadgets::Body& body, const float grip[3]) {
+    torsogadgets::Body mirrored = body;  // the same place with left and right exchanged
+    for (float& v : mirrored.left) v = -v;
+    return ZoneDistance(mirrored, grip);
 }
 
 inline bool InZone(const Config& c, float cm) { return c.on && cm >= 0.0f && cm <= c.reach; }
@@ -204,11 +255,11 @@ enum class Hang : uint8_t {
     Diagonal,  // a pole: across the back, its head over the right shoulder
     HiltUp,    // a sword: its hilt behind the right shoulder, the blade down to the left
     HeadUp,    // a mace or an axe: its head behind the right shoulder, the haft down the back
-    Forearm,   // a shield: on the left forearm, its face out
+    Shield,    // a shield: flat across the back, its outer face out (ShieldPlane, not SlungFrame)
 };
 
 inline Hang HangOf(bool pole, bool heavy, bool shield) {
-    if (shield) return Hang::Forearm;
+    if (shield) return Hang::Shield;
     if (heavy) return Hang::HeadUp;
     if (pole) return Hang::Diagonal;
     return Hang::HiltUp;
@@ -219,13 +270,16 @@ inline const char* HangName(Hang h) {
         case Hang::Diagonal: return "across the back";
         case Hang::HiltUp: return "on the back, hilt up";
         case Hang::HeadUp: return "on the back, head up";
-        case Hang::Forearm: return "on the left forearm";
+        case Hang::Shield: return "across the back, its face out";
     }
     return "?";
 }
 
-// Where it is saved (Equipment.h Mount): kBack or kWristLeft.
-inline bool OnForearm(Hang h) { return h == Hang::Forearm; }
+// The slot a weapon goes into: its own.
+enum class Slot : uint8_t { Back = 0, Shield = 1 };
+inline constexpr int kSlots = 2;
+inline Slot SlotOf(bool shield) { return shield ? Slot::Shield : Slot::Back; }
+inline const char* SlotName(Slot s) { return s == Slot::Shield ? "the shield's place on the back" : "the back"; }
 
 // The numbers of each way (chest frame: forward, left, up cm; tilt deg from straight up/down).
 struct Way {
@@ -236,8 +290,6 @@ struct Way {
 inline constexpr Way kHiltUp = {{-15.0f, -13.0f, 14.0f}, 20.0f, true};   // the hand's place on it
 inline constexpr Way kHeadUp = {{-17.0f, -6.0f, -5.0f}, 15.0f, false};   // its middle
 inline constexpr Way kDiagonal = {{-18.0f, 0.0f, -8.0f}, 35.0f, false};  // its middle
-inline constexpr float kShieldOut = 7.0f;      // cm out of the forearm's line to the shield's handle
-inline constexpr float kForearmMiddle = 13.0f;  // cm back from the wrist, the elbow not known
 
 inline bool Unit3(float v[3]) {
     const float n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -264,42 +316,136 @@ inline bool Rows(const float zIn[3], const float yWant[3], float out[16]) {
     return true;
 }
 
-// Its frame (the def's: +Z along it, unit rows, Jin's model space) where it hangs: `low`/`high`
-// its ends along Z, `hand` where a hand holds it (a sword's). False when the body is not known
-// (a forearm needs the left wrist).
-inline bool SlungFrame(const torsogadgets::Body& body, Hang hang, float low, float high, float hand,
-                       float out[16]) {
-    if (!std::isfinite(low) || !std::isfinite(high) || !(high > low)) return false;
-    if (hang == Hang::Forearm) {
-        // Along the forearm (the wrist anchor: elbow to wrist, rolling with the back of the hand),
-        // its face out of the arm's outer side (the anchor's left: the little finger's side of a
-        // left arm held palm down), clear of the kunai on its top (TorsoGadgets.h kPlaces).
-        torsogadgets::Frame f;
-        if (!torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Wrist, &f)) return false;
-        if (!Rows(f.forward, f.left, out)) return false;
-        float back = kForearmMiddle;  // cm from the wrist back to the forearm's middle
-        if (body.elbowKnown) {
-            const float arm[3] = {body.wrist[0] - body.elbow[0], body.wrist[1] - body.elbow[1],
-                                  body.wrist[2] - body.elbow[2]};
-            const float al = std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]);
-            if (al > 10.0f && al < 45.0f) back = 0.5f * al;
-        }
-        const float centre = 0.5f * (low + high);  // its face's middle on the forearm's middle
-        for (int i = 0; i < 3; ++i) {
-            out[12 + i] = f.at[i] - back * f.forward[i] + kShieldOut * out[4 + i] - centre * out[8 + i];
-        }
-        return true;
+// --- The shield across the back ------------------------------------------------------------------
+// A shield's own axes, measured (2026-12-17) from the game's meshes (mongol_shield_heavy_geom,
+// mongol_shield_rank1_geom; the sizes by the box along Z in the logs) and the held shields of bouts
+// 355 and 369: +Y its inner side (the handle), -Y its outer face; X along the handle's bar; Z across.
+//   The tall shield (18): 126 cm along X, its rings at the +X end, 83 across Z, a hollow 33 deep:
+//   its edges 13 to 16 cm to the inner side of the handle, its ridge and bosses 13 to 17 out.
+//   The round one (17): 62 cm, its rim level with the handle, its dome 17 out, its cutout at -X.
+// So upright is the rings up for the tall one and the cutout up for the round one, as both are held.
+inline constexpr int32_t kTallShield = 18;
+struct ShieldShape {
+    float half;   // cm along X, each way of the handle
+    float out;    // cm from the handle to its outermost, outward
+    bool flip;    // its +X down
+};
+inline constexpr ShieldShape kTallShape = {63.0f, 16.0f, false};
+inline constexpr ShieldShape kRoundShape = {31.0f, 17.0f, true};
+inline const ShieldShape& ShieldShapeOf(int32_t type) { return type == kTallShield ? kTallShape : kRoundShape; }
+// A slung weapon's line this far off the shield's outermost (the thickness of a blade or a haft).
+inline constexpr float kOverShield = 4.0f;
+// Its lowest edge kept this far over the ground on foot (a crouch would put it through), by a lift
+// of at most kMostLift.
+inline constexpr float kOverGround = 8.0f;
+inline constexpr float kMostLift = 45.0f;
+
+// Where the shield hangs: its handle and the way up, forward (into the back) and left along it.
+struct ShieldPlane {
+    float at[3] = {};
+    float up[3] = {}, forward[3] = {}, left[3] = {};
+    float out = 0.0f;  // the shape's
+    bool flip = false;
+};
+// `saddle`: 0 on foot to 1 in the saddle (eased by the caller). Jin's model space: the ground on
+// foot is its 0.
+inline bool PlaneOf(const torsogadgets::Body& body, const Config& c, int32_t type, float saddle, ShieldPlane* out) {
+    torsogadgets::Frame f;
+    if (!torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Chest, &f)) return false;
+    const bool tall = type == kTallShield;
+    const Config::Wear& a = tall ? c.tall : c.round;
+    const Config::Wear& b = tall ? c.tallSaddle : c.round;
+    const float t = std::isfinite(saddle) ? std::fmax(0.0f, std::fmin(1.0f, saddle)) : 0.0f;
+    const ShieldShape& shape = ShieldShapeOf(type);
+    ShieldPlane p;
+    p.out = shape.out;
+    p.flip = shape.flip;
+    const float lean = (a.lean + (b.lean - a.lean) * t) * 0.0174532925f, cs = std::cos(lean), sn = std::sin(lean);
+    for (int i = 0; i < 3; ++i) {
+        p.up[i] = cs * f.up[i] + sn * f.forward[i];  // its top toward the back, its foot off it
+        p.forward[i] = cs * f.forward[i] - sn * f.up[i];
+        p.left[i] = f.left[i];
+        float o[3];
+        for (int k = 0; k < 3; ++k) o[k] = a.offset[k] + (b.offset[k] - a.offset[k]) * t;
+        p.at[i] = f.at[i] + o[0] * f.forward[i] + o[1] * f.left[i] + o[2] * f.up[i];
     }
+    const float low = p.at[2] - shape.half * std::fabs(p.up[2]);
+    const float lift = std::fmax(0.0f, std::fmin(kMostLift, kOverGround - low)) * (1.0f - t);
+    p.at[2] += lift;
+    if (!std::isfinite(p.at[0] + p.at[1] + p.at[2] + p.up[0] + p.up[1] + p.up[2])) return false;
+    *out = p;
+    return true;
+}
+// The shield's own frame there (unit rows X, Y, Z and the handle's place).
+inline void ShieldFrame(const ShieldPlane& p, float out[16]) {
+    const float s = p.flip ? -1.0f : 1.0f;
+    for (int i = 0; i < 3; ++i) {
+        out[i] = s * p.up[i];
+        out[4 + i] = p.forward[i];
+        out[8 + i] = s * p.left[i];
+        out[12 + i] = p.at[i];
+    }
+    out[3] = out[7] = out[11] = 0.0f;
+    out[15] = 1.0f;
+}
+// How far `q` is from the stowed shield (cm; about: its outline, and its inner side as deep as it is
+// at that side of the back; 0 in it): for the view.
+inline float ShieldDistance(const ShieldPlane& p, int32_t type, const float q[3]) {
+    const float d[3] = {q[0] - p.at[0], q[1] - p.at[1], q[2] - p.at[2]};
+    const bool tall = type == kTallShield;
+    const float half[2] = {ShieldShapeOf(type).half, tall ? 41.5f : 31.0f};
+    float u = 0.0f, f = 0.0f, l = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        u += d[i] * p.up[i];
+        f += d[i] * p.forward[i];
+        l += d[i] * p.left[i];
+    }
+    const float side = std::fmin(1.0f, std::fabs(l) / half[1]);
+    const float inner = tall ? -5.0f + 21.0f * side * side : 1.0f;  // the hollow, to its side edges
+    const float a = std::fmax(0.0f, std::fabs(u) - half[0]), b = std::fmax(0.0f, std::fabs(l) - half[1]);
+    const float c = std::fmax(0.0f, std::fmax(f - inner, -p.out - f));
+    return std::sqrt(a * a + b * b + c * c);
+}
+
+// A weapon's frame (the def's: +Z along it, unit rows, Jin's model space) where it hangs:
+// `low`/`high` its ends along Z, `hand` where a hand holds it (a sword's). `over`: the stowed shield
+// it hangs over, by `share` (0 on the back itself, 1 over it). False when the body is not known, or
+// for a shield (ShieldFrame).
+inline bool SlungFrame(const torsogadgets::Body& body, Hang hang, float low, float high, float hand,
+                       float out[16], const ShieldPlane* over = nullptr, float share = 1.0f) {
+    if (hang == Hang::Shield || !std::isfinite(low) || !std::isfinite(high) || !(high > low)) return false;
     torsogadgets::Frame f;
     if (!torsogadgets::AnchorFrame(body, torsogadgets::Anchor::Chest, &f)) return false;
     const Way& w = hang == Hang::HiltUp ? kHiltUp : hang == Hang::HeadUp ? kHeadUp : kDiagonal;
-    const float t = w.tilt * 0.0174532925f, c = std::cos(t), s = std::sin(t);
-    float z[3], back[3], at[3];
+    float up[3], forward[3], at[3];
+    for (int i = 0; i < 3; ++i) {
+        up[i] = f.up[i];
+        forward[i] = f.forward[i];
+        at[i] = f.at[i] + w.at[0] * f.forward[i] + w.at[1] * f.left[i] + w.at[2] * f.up[i];
+    }
+    const float s = over && std::isfinite(share) ? std::fmax(0.0f, std::fmin(1.0f, share)) : 0.0f;
+    if (s > 0.0f) {
+        // Off the shield's outer side, along its lean, at the same height and side of the back.
+        float lateral = 0.0f, height = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            lateral += (at[i] - over->at[i]) * over->left[i];
+            height += (at[i] - over->at[i]) * over->up[i];
+        }
+        for (int i = 0; i < 3; ++i) {
+            const float there = over->at[i] + lateral * over->left[i] + height * over->up[i] -
+                                (over->out + kOverShield) * over->forward[i];
+            at[i] += s * (there - at[i]);
+            up[i] += s * (over->up[i] - up[i]);
+            forward[i] += s * (over->forward[i] - forward[i]);
+        }
+        if (!Unit3(up) || !Unit3(forward)) return false;
+    }
+    const float t = w.tilt * 0.0174532925f, c = std::cos(t), sn = std::sin(t);
+    float z[3], back[3];
     for (int i = 0; i < 3; ++i) {
         // Down and to his left (a sword's tip), or up and to his right (a head over the shoulder).
-        z[i] = w.down ? -c * f.up[i] + s * f.left[i] : c * f.up[i] - s * f.left[i];
-        back[i] = -f.forward[i];  // its flat against the back
-        at[i] = f.at[i] + w.at[0] * f.forward[i] + w.at[1] * f.left[i] + w.at[2] * f.up[i];
+        z[i] = w.down ? -c * up[i] + sn * f.left[i] : c * up[i] - sn * f.left[i];
+        back[i] = -forward[i];  // its flat against the back
     }
     if (!Rows(z, back, out)) return false;
     const float anchor = hang == Hang::HiltUp ? (std::isfinite(hand) ? hand : 0.0f) : 0.5f * (low + high);
@@ -319,16 +465,30 @@ inline LetGo OnLetGo(const Config& c, bool gripLet, float cm, float speed) {
     return LetGo::Sling;
 }
 
-// A grip pressed to take it back: the slot holds one, the hand is free and in the zone (a
-// forearm shield is taken there too: the slot is one place, it only shows on the arm).
+// A grip pressed to take it back: the slot holds one, the hand is free and in the zone (one place
+// to reach for both slots).
 inline bool MayUnsling(const Config& c, bool slotFull, bool handFree, bool pressed, float cm) {
     return c.on && slotFull && handFree && pressed && InZone(c, cm);
 }
 
-// The slot's one rule: a sling into an empty slot puts it there; into a full one, swaps (the old
-// one into the hand that slung, or dropped when that cannot be).
-enum class Into : uint8_t { Put, Swap };
-inline Into SlingInto(bool full) { return full ? Into::Swap : Into::Put; }
+// Which slot a press behind the shoulder takes from: the one that holds something; with both, the
+// left hand the shield and the right hand the weapon. False: both are empty.
+inline bool TakeFrom(int side, bool backFull, bool shieldFull, Slot* out) {
+    if (!backFull && !shieldFull) return false;
+    const Slot first = side == 0 ? Slot::Shield : Slot::Back;
+    const bool firstFull = first == Slot::Shield ? shieldFull : backFull;
+    *out = firstFull ? first : first == Slot::Shield ? Slot::Back : Slot::Shield;
+    return true;
+}
+
+// A sling into its own slot (`full`: that slot's, never the other's). Empty: it is put there. Full:
+// the new one goes on, as the player did it, and the old one falls where it hung (the game's
+// physics) when the hand is open, which a sling's let-go always is; only a hand that grips again
+// (`gripClosed`) gets the old one. Never a weapon into an open hand (2026-12-17, bout 368).
+enum class Into : uint8_t { Put, SwapFalls, SwapToHand };
+inline Into SlingInto(bool full, bool gripClosed) {
+    return !full ? Into::Put : gripClosed ? Into::SwapToHand : Into::SwapFalls;
+}
 
 // The equipment record's kind for it (Equipment.h kKinds).
 inline const char* EquipKind(bool pole, bool heavy, bool shield) {

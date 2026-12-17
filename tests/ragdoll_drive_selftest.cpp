@@ -129,9 +129,13 @@ void TestGates() {
     Check("gates: off", Judge(Switch{}, d) == Skip::Off);
     Death downed = d;
     downed.to = 2;
-    Check("gates: downed without the mod's kill", Judge(s, downed) == Skip::NotDead);
-    downed.modKill = true;
-    Check("gates: downed by the mod's killing hit", Judge(s, downed) == Skip::None);
+    Check("gates: a downed man is never taken (bout 368)", Judge(s, downed) == Skip::NotDead);
+    Death ended = d;
+    ended.from = 2;
+    Check("gates: his suffering ended, he is taken", Judge(s, ended) == Skip::None);
+    Death unseen = d;
+    unseen.from = -1;
+    Check("gates: not known alive first", Judge(s, unseen) == Skip::NotDead);
     Death again = d;
     again.from = 3;
     Check("gates: already dead", Judge(s, again) == Skip::NotDead);

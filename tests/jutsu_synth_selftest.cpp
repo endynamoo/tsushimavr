@@ -54,7 +54,7 @@ double Rms(const std::vector<float>& b, double from, double to) {
 
 void TestEach() {
     const float lengths[js::kSounds] = {js::SliceS(1), js::SliceS(2), js::SliceS(3), js::kCastS, js::kFizzleS,
-                                        js::kDroneS, js::kClapS};
+                                        js::kDroneS, js::kClapS, js::kBambooS};
     for (int s = 0; s < js::kSounds; ++s) {
         const js::Sound sound = static_cast<js::Sound>(s);
         const std::vector<float> b = js::Render(sound);
