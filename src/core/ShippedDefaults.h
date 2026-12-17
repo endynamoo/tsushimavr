@@ -134,6 +134,12 @@ inline const std::vector<Default>& All() {
         // 2026-12-17: "re-implement stagger and force animation reacts when we hit shields").
         // Empty: the code's defaults; its words are live.
         {L"guard_stagger.txt", ""},
+        // An enemy's shield stops the drawn blade at any speed (ShieldStop.h; the owner, 2026-12-17, bout
+        // 370: "You can slowly pass the katana through it"). Empty: the code's defaults; live words.
+        {L"shield_stop.txt", ""},
+        // The enemy's struck bone goes with the blow (BoneGive.h, docs/HIT-REACTIONS.md; the owner, the same
+        // bout: "The same hand displacement ... needs to be their hit reaction as well").
+        {L"hit_react.txt", "on\n"},
         // The shield's turns: the owner's live tuning (2026-12-16, round shields in either hand; the left
         // hand's shield_long mirrors by itself).
         {L"enemy_weapons.txt", "take\nshield_pitch 90\nshield_face 180\nshield_long 15\n"},

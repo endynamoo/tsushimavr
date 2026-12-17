@@ -91,6 +91,7 @@ add_library(tsushimavr SHARED
     src/game/SufferingGame.cpp
     src/game/HitReactGame.cpp
     src/game/HitReactBodyGame.cpp
+    src/game/ShieldStopGame.cpp
     src/game/BloodGame.cpp
     src/game/PadInjectGame.cpp
     src/game/GashGame.cpp
@@ -2490,10 +2491,9 @@ set_target_properties(ragdoll_drive_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
-# Offline checks for hit reactions, stages 1 and 2 (header only: hit_react.txt, the strength's soft knee,
+# Offline checks for hit reactions, stage 1 (header only: hit_react.txt, the strength's soft knee,
 # the spring on the world clock, the head block's turn and guards, the by-name block check, the
-# stacking cap, the write check; stage 2's body: the way, the by-name map, the pose check, the
-# bone, the turn; docs/HIT-REACTIONS.md). Run: build/bin/hit_react_selftest.exe
+# stacking cap, the write check; docs/HIT-REACTIONS.md). Run: build/bin/hit_react_selftest.exe
 add_executable(hit_react_selftest tests/hit_react_selftest.cpp)
 target_include_directories(hit_react_selftest PRIVATE src)
 target_compile_options(hit_react_selftest PRIVATE /permissive- /utf-8 /W3)
@@ -2672,6 +2672,18 @@ add_executable(heavy_swing_selftest tests/heavy_swing_selftest.cpp)
 target_include_directories(heavy_swing_selftest PRIVATE src)
 target_compile_options(heavy_swing_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(heavy_swing_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the give: the enemy's struck bone goes with the blow (header only: whose joint is
+# it, each zone, the still feet, the bones' lengths; docs/HIT-REACTIONS.md). Run:
+#   build\bin\bone_give_selftest.exe
+add_executable(bone_give_selftest tests/bone_give_selftest.cpp)
+target_include_directories(bone_give_selftest PRIVATE src)
+target_compile_options(bone_give_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(bone_give_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

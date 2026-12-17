@@ -218,6 +218,14 @@ inline weaponcollide::Shape PairView(const Collider& c) {
         for (int k = 0; k < n; ++k) {
             shape.stripX[k] = n > 1 ? -w + 2.0f * w * static_cast<float>(k) / (n - 1) : 0.0f;
         }
+        // What stops a blade (WeaponCollide.h Plate): a round one its disc; a tall one its whole 126 by
+        // 83 cm, its long side along X (the strips covered 83 of the 126: a blade passed over and under).
+        shape.plate.on = true;
+        shape.plate.round = !(c.guardHigh > 0.0f);
+        shape.plate.halfX = c.guardHigh > 0.0f ? c.guardHigh : c.halfWidth;
+        shape.plate.halfZ = 0.5f * (s.tip - s.pommel);
+        shape.plate.midZ = 0.5f * (s.tip + s.pommel);
+        shape.plate.half = kShieldRim;
         return shape;
     }
     if (c.FatHead()) {

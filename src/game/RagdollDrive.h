@@ -285,7 +285,7 @@ inline bool Owners(const int32_t* parents, uint32_t count, const RigMap& rig, in
 //
 // Jin's rig is in depth-first order: in his GLB skin (BONE-MAP.md, the live palette's order) no
 // parent comes after its child and every role's descendants are one block [role .. last]
-// (kJinRoleLast). An enemy's rig shares most of Jin's joint names (hashes; HitReactBody.h maps
+// (kJinRoleLast). An enemy's rig shares most of Jin's joint names (hashes; BoneGive.h uses
 // the same blocks by name) and adds its own (a helmet, a beard: the 656-joint rig's head block is
 // 523 joints, 41 of them its own). So each role's block on HIS rig is found by name: it starts
 // at his role joint and ends before the first joint after it named as one of Jin's OUTSIDE Jin's
