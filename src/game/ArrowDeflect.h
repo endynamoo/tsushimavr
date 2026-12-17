@@ -26,6 +26,11 @@ bool On();
 // and `tip` are the drawn blade's ends in the world (cm), or null.
 void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands);
 
+// Any thread: where the arrows that came at Jin in the last `withinMs` were loosed (world cm), the
+// newest first, at most `most`; how many. Kanashibari (KanashibariGame.cpp) binds an archer who
+// shot at the onryō even when the census does not have him, and keeps a bound archer's arrow off it.
+int RecentLaunches(float (*out)[3], int most, uint64_t withinMs);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install.
 feature::Feature& TableRow();
 

@@ -23,6 +23,8 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
+#include "game/AirAssassin.h"
+#include "game/AirDash.h"
 #include "game/BigJump.h"
 #include "game/CombatArbiter.h"
 #include "game/MoveSolveGame.h"
@@ -170,6 +172,77 @@ void OnLaunch(safetyhook::Context& ctx) {
         static_cast<double>(launchH), raised ? "" : ", held from the next update");
 }
 
+// The air assassination's gentle pull (AirAssassin.h): the flight's forward speed bent toward
+// coming down on the enemy the camera update chose, a little each update. What it leaves is the
+// speed the flight holds from here (else HoldSpeed would put the old one back).
+void SteerToEnemy(safetyhook::Context& ctx, uint32_t id, uint64_t now) {
+    static LARGE_INTEGER last{}, frequency{};  // the flight's thread only
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    const float dt = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                        static_cast<double>(frequency.QuadPart));
+    last = time;
+    float feet[3] = {}, accel = 0.0f;
+    if (!airassassin::Steering(now, feet, &accel) || !Free()) return;
+    float at[3] = {}, vel[3] = {}, out[2] = {};
+    if (!ReadVec(ctx.r8, at) || !ReadVec(ctx.r9, vel) || !(vel[2] < 0.0f) ||
+        !airassassin::SteerVelocity(at, vel, feet, accel, dt, out)) {
+        return;
+    }
+    if (!WriteFloat(ctx.r9, out[0]) || !WriteFloat(ctx.r9 + 4, out[1])) return;
+    if (g_holdId.load(std::memory_order_relaxed) == id && g_hold.load(std::memory_order_relaxed) > 0.0f) {
+        g_hold.store(std::hypot(out[0], out[1]), std::memory_order_relaxed);
+    }
+    static uint32_t saidFor = 0;
+    if (saidFor != id) {
+        saidFor = id;
+        Log("jump: the landing pulled onto the enemy under it (%.0f cm off on the flat, %.0f under; forward "
+            "speed %.0f -> %.0f cm/s in this update, at most %.0f cm/s2)",
+            static_cast<double>(std::hypot(feet[0] - at[0], feet[1] - at[1])),
+            static_cast<double>(at[2] - feet[2]), static_cast<double>(Horizontal(vel)),
+            static_cast<double>(std::hypot(out[0], out[1])), static_cast<double>(accel));
+    }
+}
+
+// The air dash (AirDash.h): this update of the flight goes straight at the point the camera update
+// said, in real time whatever the flight's own dt is, and the game's sweep still stops it at a
+// wall. At the hook (static, +0xC21494..+0xC214C1): xmm0 the damping toward the air steer (0 here: the
+// plain ballistic branch), xmm1 the flight's dt, [rsp+0x20] the acceleration. True: it flew.
+bool DashFlight(safetyhook::Context& ctx, uint64_t now) {
+    static LARGE_INTEGER last{}, frequency{};  // the flight's thread only
+    static bool dashed = false;
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    const float real = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                          static_cast<double>(frequency.QuadPart));
+    last = time;
+    airdash::Live().flightAt.store(now, std::memory_order_relaxed);
+    float to[3] = {}, speed = 0.0f, at[3] = {}, vel[3] = {}, out[3] = {};
+    if (!ReadVec(ctx.r8, at) || !ReadVec(ctx.r9, vel)) return false;
+    const bool flies = airdash::Flying(now, to, &speed) && Free();
+    if (flies) {
+        float stack[3] = {}, move[3] = {}, accel[3] = {};
+        uintptr_t accelAt = 0;
+        if (ReadVec(ctx.rsp + 0x20, stack)) std::memcpy(&accelAt, stack, sizeof(accelAt));
+        if (!ReadVec(accelAt, accel)) accel[2] = -airassassin::kGravity;
+        airdash::StepTo(at, to, speed, real, move);
+        if (!airdash::VelocityFor(move, ctx.xmm1.f32[0], accel[2], out)) return false;
+        ctx.xmm0.f32[0] = 0.0f;
+        airdash::Live().byFlight.fetch_add(1, std::memory_order_relaxed);
+    } else if (dashed) {
+        airdash::Rest(vel, out);
+    } else {
+        return false;
+    }
+    dashed = flies;
+    for (int k = 0; k < 3; ++k) WriteFloat(ctx.r9 + 4 * k, out[k]);
+    g_hold.store(0.0f, std::memory_order_relaxed);  // the jump's carried speed is over
+    g_aimId = 0;
+    return flies;
+}
+
 // +0xC214C6, the jump's flight (state 2), before +0xC1B450 integrates it: r9 his velocity (a
 // copy the flight steps and writes back with SetNextPosVel), r8 his place, r14 the person, rdi
 // the skill (+0x88 its gravity, the z of +0x80).
@@ -184,6 +257,7 @@ void OnAir(safetyhook::Context& ctx) {
         float v[3] = {};
         if (ReadVec(ctx.r9, v)) g_airVz.store(v[2], std::memory_order_relaxed);
     }
+    if (DashFlight(ctx, now)) return;
     // No bleed-off: the flight's forward speed held (BigJump.h HoldSpeed; a wall lowers it).
     if (g_holdId.load(std::memory_order_relaxed) == id) {
         float hold = g_hold.load(std::memory_order_relaxed);
@@ -216,6 +290,7 @@ void OnAir(safetyhook::Context& ctx) {
         }
         if (f >= 1.0f) g_aimId = 0;  // turned: the game's steering from here
     }
+    SteerToEnemy(ctx, id, now);
     if (g_askId.load(std::memory_order_relaxed) != id || g_doneId.load(std::memory_order_relaxed) == id)
         return;
     g_doneId.store(id, std::memory_order_relaxed);
@@ -278,7 +353,11 @@ void OnAir(safetyhook::Context& ctx) {
 int __fastcall LevelDetour(uintptr_t person, float drop) {
     const int level = g_levelHook.unsafe_call<int>(person, drop);
     const Settings* s = g_live.load(std::memory_order_acquire);
-    if (!s->on || s->fallDamage || level < kDeadlyLevel || person != Jin()) return level;
+    // A kill from the air lands safely whatever `fall_damage` says (AirAssassin.h).
+    if (!s->on || level < kDeadlyLevel || person != Jin() ||
+        (s->fallDamage && !airassassin::LandsSafe(GetTickCount64()))) {
+        return level;
+    }
     const int safe = SafeFallLevel(
         [person](float d) { return g_levelHook.unsafe_call<int>(person, d); }, drop);
     static std::atomic<uint64_t> said{0};
@@ -294,7 +373,7 @@ int __fastcall LevelDetour(uintptr_t person, float drop) {
 // +0x692700(person, drop cm, request out, flag): the fall's damage; none for Jin.
 bool __fastcall DamageDetour(uintptr_t person, float drop, void* out, uint8_t flag) {
     const Settings* s = g_live.load(std::memory_order_acquire);
-    if (!s->on || s->fallDamage || person != Jin()) {
+    if (!s->on || person != Jin() || (s->fallDamage && !airassassin::LandsSafe(GetTickCount64()))) {
         return g_damageHook.unsafe_call<bool>(person, drop, out, flag);
     }
     // Each landing that asks is said (owner, 2026-12-10: falls need testing); two asks of one

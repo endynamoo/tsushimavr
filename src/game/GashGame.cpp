@@ -983,6 +983,179 @@ void Step() {
     }
 }
 
+// --- The player's own blood (SelfBlood.h) -----------------------------------------------------------
+
+namespace {
+
+constexpr int32_t kSelfSpotsRoom = 12;       // more spots waiting than this (16 fit): the seams wait
+constexpr uint64_t kSeamLineMs = 2000;       // at most one seam line in this long
+constexpr uintptr_t kMaskExtents = 0x30;     // [[definition +0xD0] +0x30]: the volume's size, cm
+constexpr uintptr_t kRecordVolume = 0x718;   // three 16-bit counts of texels
+
+struct SelfState {
+    uintptr_t model = 0;
+    float said = 0.0f;  // the level last logged
+    blood::SeamWait wait[2];
+    bool volumeSaid = false;
+    uint64_t lineTick = 0;
+    int unsaid = 0;
+} g_self;                    // the camera update's own
+bool g_selfFaulted = false;  // the same
+
+void SayWhyNoSeam(const char* why) {
+    static const char* said = nullptr;
+    if (said == why) return;
+    said = why;
+    Log("%s: the seams on your forearms are NOT faded: %s", blood::kName, why);
+}
+
+// The blood volume's texel, once a body: the seam's reach should be a few of them.
+void SayVolume(uintptr_t model, uintptr_t record) {
+    uintptr_t def = 0, mask = 0;
+    uint16_t n[3] = {};
+    float size[3] = {};
+    if (!Read(record + kRecordVolume, n, sizeof(n)) || !ReadValue(model + kModelDefAt, &def) ||
+        !ReadValue(def + kDefMaskAt, &mask) || !Read(mask + kMaskExtents, size, sizeof(size)) ||
+        !n[0] || !n[1] || !n[2]) {
+        return;
+    }
+    g_self.volumeSaid = true;
+    Log("%s: your blood mask: %u x %u x %u texels over %.0f x %.0f x %.0f cm: %.1f x %.1f x %.1f cm "
+        "each",
+        blood::kName, static_cast<unsigned>(n[0]), static_cast<unsigned>(n[1]),
+        static_cast<unsigned>(n[2]), size[0], size[1], size[2], size[0] / n[0], size[1] / n[1],
+        size[2] / n[2]);
+}
+
+// One forearm's spot, when it is due. True: sent.
+bool FadeSeam(int side, uintptr_t palette, const blood::SelfWords& words, uint64_t now) {
+    blood::SeamWait& wait = g_self.wait[side];
+    float elbow[16], middle[16], hand[16];
+    const auto joint = [&](int32_t j, float m[16]) {
+        return Read(palette + static_cast<uintptr_t>(j + 1) * 0x40, m, 16 * sizeof(float));
+    };
+    if (!joint(blood::kSeamElbow[side], elbow) || !joint(blood::kSeamJoint[side], middle) ||
+        !joint(blood::kSeamHand[side], hand) ||
+        !blood::IsForearm(elbow + 12, middle + 12, hand + 12)) {
+        SayWhyNoSeam("a forearm's joints are not where they should be on this body");
+        return false;
+    }
+    const Record record = ReadRecord(g_self.model);
+    if (!wait.Step(now, middle + 12,
+                   record.at && record.spots >= 0 && record.spots <= kSelfSpotsRoom)) {
+        return false;
+    }
+    const blood::SeamSpot spot = blood::PlanSeam(side, words.seam, words.seamReach, words.seamAt);
+    if (!(spot.amount < 0.0f)) return false;
+    Request r;  // no actor: the renderer takes the model's own skeleton
+    r.amount = spot.amount;
+    r.radius = spot.radius;
+    r.floor = 0.0f;  // nothing off the rest of the body
+    r.limit1 = 1.0f;
+    r.limit2 = 1.0f;
+    r.fade = 0;
+    r.at[0] = spot.alongX;
+    r.at[3] = 1.0f;
+    r.dir[0] = 1.0f;
+    r.onJoint = 1;
+    r.joint = blood::kSeamJoint[side];
+    if (!CallRequest(g_self.model, &r)) {
+        g_selfFaulted = true;
+        Log("%s: the game's blood request FAULTED on your model %llX: the seams are left until the "
+            "game restarts",
+            blood::kName, static_cast<unsigned long long>(g_self.model));
+        return false;
+    }
+    return true;
+}
+
+void ForgetSeams() {
+    for (blood::SeamWait& w : g_self.wait) w.Clear();
+}
+
+}  // namespace
+
+void SelfStep(uintptr_t jin) {
+    if (!g_installed.load(std::memory_order_acquire) || g_selfFaulted) return;
+    blood::NoteJin(jin);
+    const uintptr_t model = jin ? BladeModel(jin) : 0;  // his, when it takes blood
+    if (!model) return;
+    if (model != g_self.model) {
+        g_self = SelfState{};
+        g_self.model = model;
+    }
+    const uint64_t now = GetTickCount64();
+    const blood::SelfWords words = blood::Self();
+    uint32_t requests = 0;
+    float uncapped = 0.0f;
+    bool landed = blood::TakeSelfRequests(&requests, &uncapped);
+    float test = 0.0f;
+    if (blood::TakeSelfTest(&test)) {
+        bool ok = false;
+        if (g_found.setLevel && BloodOption() != 0) {
+            blood::OwnRequests own;
+            ok = CallSetLevel(model, test);
+        }
+        Log("%s: self_test: your blood %s %.2f everywhere (the game's SET_BLOOD_LEVEL)",
+            blood::kName, ok ? "set to" : "could NOT be set to", test);
+        if (ok) {
+            ForgetSeams();
+            landed = test > 0.0f;
+            uncapped = test;
+        }
+    }
+    if (landed) {
+        for (blood::SeamWait& w : g_self.wait) w.Landed(now);
+    }
+    if (!g_found.record) {
+        if (landed) SayWhyNoSeam("the blood record's layout is not as expected");
+        return;
+    }
+    const Record record = ReadRecord(model);
+    const float level =
+        record.at && std::isfinite(record.level) && record.level > 0.0f ? record.level : 0.0f;
+    if (blood::LevelNews(g_self.said, level)) {
+        if (level > g_self.said) {
+            Log("%s: your blood level %.3f -> %.3f by %u request(s); without the cap (self_most "
+                "%.2f) %.3f",
+                blood::kName, g_self.said, level, requests, words.most, std::fmax(level, uncapped));
+        } else {
+            Log("%s: your blood level %.3f -> %.3f: dried, washed or cleaned by the game",
+                blood::kName, g_self.said, level);
+        }
+        g_self.said = level;
+    }
+    if (record.at && !g_self.volumeSaid) SayVolume(model, record.at);
+    if (!g_self.wait[0].due() && !g_self.wait[1].due()) return;
+    if (!(words.seam > 0.0f) || !record.at) {  // not wanted, or the game took the last of it
+        ForgetSeams();
+        return;
+    }
+    if (BloodOption() == 0) return;
+    float root[16];
+    uintptr_t entity = 0, palette = 0;
+    if (!g_found.request || !BladeRoot(model, root, &entity) ||
+        !ReadValue(entity + kEntityPaletteAt, &palette)) {
+        SayWhyNoSeam("your skeleton was not read, or the game's blood request was not found");
+        return;
+    }
+    const uint64_t waited[2] = {g_self.wait[0].waited(now), g_self.wait[1].waited(now)};
+    const bool left = FadeSeam(0, palette, words, now);
+    const bool right = !g_selfFaulted && FadeSeam(1, palette, words, now);
+    if (!left && !right) return;
+    g_self.unsaid += (left ? 1 : 0) + (right ? 1 : 0);
+    if (now - g_self.lineTick < kSeamLineMs) return;
+    const int side = left ? 0 : 1;
+    Log("%s: the seam faded on your %s (%.0f%% off, %.1f cm from the wrist, %.1f cm each way; %d "
+        "spot(s) since the last line); %llu ms after the blood, the arm at %.0f cm/s",
+        blood::kName,
+        left && right ? "left and right forearms" : left ? "left forearm" : "right forearm",
+        words.seam * 100.0f, words.seamAt, words.seamReach, g_self.unsaid,
+        static_cast<unsigned long long>(waited[side]), g_self.wait[side].speed());
+    g_self.lineTick = now;
+    g_self.unsaid = 0;
+}
+
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.
 namespace {
 
@@ -1019,8 +1192,9 @@ TableRowFeature g_tableRow;
 class WipeRowFeature final : public feature::Feature {
 public:
     std::string_view Name() const override { return "gashwipe"; }
-    void OnBody(const feature::BodyCtx&) override {
+    void OnBody(const feature::BodyCtx& c) override {
         gash::Step();
+        gash::SelfStep(c.jin);  // blood.txt's own: the seams on the forearms
     }
 };
 WipeRowFeature g_wipeRow;

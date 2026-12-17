@@ -30,9 +30,10 @@ struct Constants {
     float ink[4];
     float depth[4];
     float extra[4];
+    float grade[4];  // the ink's red-grey tint
 };
 constexpr UINT kValues = sizeof(Constants) / sizeof(float);
-static_assert(kValues == 28);
+static_assert(kValues == 32);
 
 enum Mode : int { kMark = 0, kInk = 1, kBody = 2, kDim = 3, kSprite = 4, kGlow = 5 };
 
@@ -310,6 +311,7 @@ Drawn Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_C
     }
     c.extra[0] = power_;
     c.extra[1] = kRedPush;
+    std::memcpy(c.grade, shown.grade, sizeof(shown.grade));
     const float wider = useDepth ? kWiderWithDepth : 1.0f;
 
     // 1. The marks: the enemies' capsules, then the onryō's own (over them where they meet).
@@ -383,6 +385,21 @@ Drawn Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_C
         list->SetGraphicsRoot32BitConstants(0, kValues, &c, 0);
         list->DrawInstanced(4, 1, 0, 0);
         ++drawn.sprites;
+    }
+    // 5. The black sun with its red corona, where no mark is (over the sky only: the shader).
+    if (shown.sun[3] > 0.0f && shown.sun[2] > 0.0f) {
+        c.info[0] = static_cast<float>(kSprite);
+        c.shape[0] = shown.sun[0];
+        c.shape[1] = shown.sun[1];
+        c.shape[2] = shown.sun[2] * kSunQuad;
+        c.shape[3] = 0.0f;
+        c.look[0] = 3.0f;  // the sun
+        c.look[1] = 0.0f;
+        c.look[2] = shown.strength;
+        c.look[3] = 0.0f;
+        list->SetGraphicsRoot32BitConstants(0, kValues, &c, 0);
+        list->DrawInstanced(4, 1, 0, 0);
+        drawn.sun = true;
     }
     list->OMSetRenderTargets(1, &target, FALSE, nullptr);
     return drawn;

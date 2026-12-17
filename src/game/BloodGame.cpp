@@ -37,6 +37,13 @@ std::atomic<float> g_katanaHand{1.0f};  // a body's request passed on to the kat
 std::atomic<uint32_t> g_handOnKatana{0}, g_handWhole{0};
 std::atomic<float> g_handShare{NAN};
 std::atomic<float> g_levelOthers{1.0f}, g_limits{1.0f};  // anyone but Jin (bout 231)
+// The player's own blood (SelfBlood.h): blood.txt's words, the requests on his model since the last
+// TakeSelfRequests with the level they would have left without the cap, and `self_test` (-1 none).
+std::atomic<float> g_selfMost{1.0f}, g_selfAmount{1.0f}, g_seam{0.0f}, g_seamReach{kSeamReach},
+    g_seamAt{kSeamFromWrist};
+std::atomic<uint32_t> g_selfRequests{0};
+std::atomic<float> g_selfUncapped{0.0f};
+std::atomic<float> g_selfTest{-1.0f};
 // Jin and his model ([jin+0x2E8]), from NoteBlade: his level and limits keep blood.txt's.
 std::atomic<uintptr_t> g_jin{0}, g_jinModel{0};
 // The player's blade in the world (NoteBlade), for the katana's requests.
@@ -122,7 +129,9 @@ int Option() {
 // The request's fields (Blood.h): +0x10 the place, +0x20 the radius, +0x48 the place is on a
 // joint, +0x50 the actor, +0x58 the joint.
 constexpr uintptr_t kReqPlace = 0x10, kReqRadius = 0x20, kReqOnJoint = 0x48, kReqActor = 0x50,
-                    kReqJoint = 0x58;
+                    kReqJoint = 0x58, kReqFloor = 0x68;
+// A model's blood record and its level (Gash.h kRecordAt, kRecordLevelAt).
+constexpr uintptr_t kSelfRecord = 0xA8, kSelfLevel = 0x714;
 // A person: his definition [+0x28], its rig ([def+0x190] -> [+0x18]: the joint count at +0x18,
 // as DismemberGame.cpp Rig), his joints' world matrices [+0x278] (0x40 each, the first the
 // root; the place at +0x30), his feet at +0x180.
@@ -241,6 +250,33 @@ bool Probing() {
            g_probeLines.fetch_add(1, std::memory_order_relaxed) < kMostProbeLines;
 }
 
+// The player's own request that adds blood: its limits at most `self_most`, so neither his mask nor
+// his level goes above it (SelfBlood.h). xmm9 limit 1, xmm8 limit 2 before its factor, which the
+// game makes from xmm0. Counted when it is on his model (not a thing attached to him).
+void CapSelf(SafetyHookContext& ctx, bool hisModel) {
+    if (!(ctx.xmm7.f32[0] > 0.0f)) return;
+    float limit1 = ctx.xmm9.f32[0], limit2 = ctx.xmm8.f32[0];
+    const float read = ctx.xmm0.f32[0];
+    if (hisModel) {
+        uintptr_t record = 0;
+        float level = 0.0f, floor = 0.0f;
+        if (ReadValue(ctx.rdi + kSelfRecord, &record) && record >= 0x10000) {
+            ReadValue(record + kSelfLevel, &level);
+        }
+        ReadValue(ctx.rbx + kReqFloor, &floor);
+        const float uncapped = LevelAfter(level, ctx.xmm7.f32[0], floor,
+                                          std::fmax(limit1, limit2 * (0.5f * read + 0.5f)));
+        float was = g_selfUncapped.load(std::memory_order_relaxed);
+        while (uncapped > was && !g_selfUncapped.compare_exchange_weak(was, uncapped)) {
+        }
+        g_selfRequests.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (CapLimits(g_selfMost.load(std::memory_order_relaxed), &limit1, &limit2, read)) {
+        ctx.xmm9.f32[0] = limit1;
+        ctx.xmm8.f32[0] = limit2;
+    }
+}
+
 // In +0x9D6B30, mode 1, after the amount and the first limit were scaled by the game.
 // rbx is the request there (+0x9D6B50: mov rbx, r8), as at the spot's store.
 void OnAmount(SafetyHookContext& ctx) {
@@ -248,7 +284,11 @@ void OnAmount(SafetyHookContext& ctx) {
     float above = -1.0f, nearBlade = -1.0f;
     uintptr_t actor = 0;
     const Kind kind = KindOf(ctx.rbx, ctx.rdi, &above, &nearBlade, &actor);
+    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
+    const uintptr_t jinModel = g_jinModel.load(std::memory_order_relaxed);
+    const bool onJin = (jin && actor == jin) || (jinModel && ctx.rdi == jinModel);
     if (kind == Kind::Face) {
+        if (onJin) CapSelf(ctx, ctx.rdi == jinModel);  // a raised arm is as high as a face
         if (ctx.xmm7.f32[0] > 0.0f) g_faceKept.fetch_add(1, std::memory_order_relaxed);
         if (Probing()) {
             Log("%s: request on model %llX at his head or face (%.0f cm over his feet): the "
@@ -276,24 +316,33 @@ void OnAmount(SafetyHookContext& ctx) {
         }
         return;
     }
+    const bool self = kind == Kind::Plain && onJin;
     const float k = kind == Kind::Katana ? g_katana.load(std::memory_order_relaxed)
+                    : self               ? g_selfAmount.load(std::memory_order_relaxed)
                                          : g_body.load(std::memory_order_relaxed);
     // Anyone but Jin: his level is his whole body's, his face's too (bout 231): the limits
     // `limits` (the game's own by default); the amount (his mask's spots) still x`body`.
-    const uintptr_t jin = g_jin.load(std::memory_order_relaxed);
-    const uintptr_t jinModel = g_jinModel.load(std::memory_order_relaxed);
-    const bool onJin = (jin && actor == jin) || (jinModel && ctx.rdi == jinModel);
+    // Jin's by `body`'s, then at most `self_most` (CapSelf).
     const bool others = kind == Kind::Plain && !onJin;
-    const float kLimits = others ? g_limits.load(std::memory_order_relaxed) : k;
+    const float kLimits = others ? g_limits.load(std::memory_order_relaxed)
+                          : self ? g_body.load(std::memory_order_relaxed)
+                                 : k;
     float amount = ctx.xmm7.f32[0], limit = ctx.xmm9.f32[0], read = ctx.xmm0.f32[0];
     const float before = amount;
     if (others && kLimits == 1.0f && amount > 0.0f) {
         g_limitsKept.fetch_add(1, std::memory_order_relaxed);
     }
-    if (!ScaleRequest(k, kLimits, &amount, &limit, &read)) return;
-    ctx.xmm7.f32[0] = amount;
-    ctx.xmm9.f32[0] = limit;
-    ctx.xmm0.f32[0] = read;
+    const bool scaled = ScaleRequest(k, kLimits, &amount, &limit, &read);
+    if (scaled) {
+        ctx.xmm7.f32[0] = amount;
+        ctx.xmm9.f32[0] = limit;
+        ctx.xmm0.f32[0] = read;
+    }
+    if (self) {
+        CapSelf(ctx, ctx.rdi == jinModel);
+        limit = ctx.xmm9.f32[0];
+    }
+    if (!scaled) return;
     if (kind == Kind::Katana) {
         g_katanaScaled.fetch_add(1, std::memory_order_relaxed);
         g_katanaLast[0].store(before, std::memory_order_relaxed);
@@ -336,7 +385,7 @@ void OnRadius(SafetyHookContext& ctx) {
 
 // In +0x9DABF0 (SET_BLOOD_LEVEL), the level about to be stored: xmm6, rdi the mode.
 void OnLevel(SafetyHookContext& ctx) {
-    if (Option() == 0) return;
+    if (Option() == 0 || t_own != 0) return;  // the mod's own (`self_test`): as it is
     const float level = ctx.xmm6.f32[0];
     // Bout 231: a level is the whole body's, so only Jin's is raised (`level`); anyone else's
     // `level_others` (the game's own by default), so that his face is not bloodier.
@@ -352,7 +401,12 @@ void OnLevel(SafetyHookContext& ctx) {
     }
     const float k = LevelFactorFor(ctx.rbx, jinModel, g_level.load(std::memory_order_relaxed),
                                    g_levelOthers.load(std::memory_order_relaxed));
-    const float scaled = ScaleLevel(level, ctx.rdi, k);
+    float scaled = ScaleLevel(level, ctx.rdi, k);
+    if (onJin && ctx.rdi == 1 && level > 0.0f) {
+        g_selfUncapped.store(std::fmin(1.0f, scaled), std::memory_order_relaxed);
+        g_selfRequests.fetch_add(1, std::memory_order_relaxed);
+        scaled = CapLevel(scaled, g_selfMost.load(std::memory_order_relaxed));
+    }
     if (scaled == level) return;
     ctx.xmm6.f32[0] = scaled;
     if (Probing()) {
@@ -384,6 +438,11 @@ void Apply(const Config& c) {
     g_katanaHand.store(f.katanaHand, std::memory_order_relaxed);
     g_levelOthers.store(f.levelOthers, std::memory_order_relaxed);
     g_limits.store(f.limits, std::memory_order_relaxed);
+    g_selfMost.store(f.selfMost, std::memory_order_relaxed);
+    g_selfAmount.store(f.selfAmount, std::memory_order_relaxed);
+    g_seam.store(f.seam, std::memory_order_relaxed);
+    g_seamReach.store(f.seamReach, std::memory_order_relaxed);
+    g_seamAt.store(f.seamAt, std::memory_order_relaxed);
     g_probe.store(c.on && c.probe, std::memory_order_relaxed);
 }
 
@@ -457,6 +516,9 @@ void SetFile(bool exists, const std::string& text) {
     char words[1200];
     Describe(next, words, sizeof(words));
     Log("%s: %s%s", kName, words, exists ? " (blood.txt)" : " (no blood.txt: the defaults)");
+    DescribeOwn(next, words, sizeof(words));
+    Log("%s: %s", kName, words);
+    if (next.on) g_selfTest.store(next.selfTest, std::memory_order_relaxed);
 }
 
 float BodyAmount() {
@@ -474,7 +536,28 @@ void NoteBladeModel(uintptr_t model) {
 OwnRequests::OwnRequests() { ++t_own; }
 OwnRequests::~OwnRequests() { --t_own; }
 
-void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon, uintptr_t jin) {
+SelfWords Self() {
+    SelfWords w;
+    w.most = g_selfMost.load(std::memory_order_relaxed);
+    w.seam = g_seam.load(std::memory_order_relaxed);
+    w.seamReach = g_seamReach.load(std::memory_order_relaxed);
+    w.seamAt = g_seamAt.load(std::memory_order_relaxed);
+    return w;
+}
+
+bool TakeSelfRequests(uint32_t* count, float* uncapped) {
+    *count = g_selfRequests.exchange(0, std::memory_order_relaxed);
+    if (*count == 0) return false;
+    *uncapped = g_selfUncapped.exchange(0.0f, std::memory_order_relaxed);
+    return true;
+}
+
+bool TakeSelfTest(float* level) {
+    *level = g_selfTest.exchange(-1.0f, std::memory_order_relaxed);
+    return *level >= 0.0f;
+}
+
+void NoteJin(uintptr_t jin) {
     // Jin and his model: his blood level keeps blood.txt's (bout 231). Logged when it changes.
     if (jin) {
         uintptr_t model = 0;
@@ -491,6 +574,10 @@ void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon, uintpt
                 g_limits.load(std::memory_order_relaxed));
         }
     }
+}
+
+void NoteBlade(const float hilt[3], const float tip[3], uintptr_t weapon, uintptr_t jin) {
+    NoteJin(jin);
     if (!hilt || !tip || !std::isfinite(hilt[0] + hilt[1] + hilt[2] + tip[0] + tip[1] + tip[2])) {
         return;
     }

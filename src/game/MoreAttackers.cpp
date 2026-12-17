@@ -16,6 +16,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/BrutePressGame.h"
 #include "game/RescueGame.h"
 #include "game/WaveTrace.h"
 
@@ -554,25 +555,38 @@ bool SetInstruction(uintptr_t holder, int32_t instruction) {
 // shooting role is another is told here as a melee wave would, and the game's instruction 0
 // is skipped (rip to the next member). Everyone else goes on as the game has it.
 void OnRangedMember(SafetyHookContext& ctx) {
-    if (!g_ranged.load(std::memory_order_relaxed)) {
+    int32_t role = -1, shooting = 0;
+    if (!ReadValue(ctx.rsi, &role) || !ReadValue(ctx.r15 + kShootingRole, &shooting) ||
+        shooting == 0 || ctx.r14 < 0x10000) {
         return;
     }
-    int32_t role = -1, shooting = 0;
-    if (!ReadValue(ctx.rsi, &role) || role != 0 || !ReadValue(ctx.r15 + kShootingRole, &shooting) ||
-        shooting == 0 || ctx.r14 < 0x10000) {
+    // The brute who presses (BrutePress.h), whatever role this wave has for him: an attack picked,
+    // as a melee wave picks one, then told as its attackers are. One whose attack is just ending
+    // (5) is left to it, as the melee wave leaves him.
+    const bool pressed = role != shooting && brutepress::PickInRangedWave(ctx.r9, ctx.r14);
+    if (pressed && static_cast<int32_t>(ctx.r10) == kShot) {
+        ctx.rip = g_base + kRangedNext;
+        return;
+    }
+    if (!pressed && (role != 0 || !g_ranged.load(std::memory_order_relaxed))) {
         return;
     }
     int busy = 0;
     bool ready = false;
     if (!RangedState(ctx.r15, ctx.r14, ctx.r9, &busy, &ready)) {
+        brutepress::CountRanged(brutepress::Ranged::Unreadable);
         return;
     }
     const int32_t told = static_cast<int32_t>(ctx.r10);
     const int32_t order =
         RangedOrder(told, busy, g_rangedAtOnce.load(std::memory_order_relaxed), ready);
     if (order >= 0 && !SetInstruction(ctx.r14, order)) {
+        brutepress::CountRanged(brutepress::Ranged::Unreadable);
         return;  // the game's own path then
     }
+    brutepress::CountRanged(order == kTold      ? brutepress::Ranged::Attack
+                            : order == kCloseIn ? brutepress::Ranged::CloseIn
+                                                : brutepress::Ranged::Left);
     if (order == kTold) {
         const uint64_t n = g_rangedTold.fetch_add(1, std::memory_order_relaxed) + 1;
         if (g_rangedLines.fetch_add(1, std::memory_order_relaxed) < 60) {
@@ -1059,6 +1073,7 @@ void Install(uintptr_t base) {
         g_atOnceReady ? "ready" : "NOT ready (not as expected)",
         g_gapsReady ? "ready" : "NOT ready (not as expected)",
         g_staggerReady ? "ready" : "NOT ready (not as expected)");
+    brutepress::Install(base);
     // The rescue's hooks patch code checked above (+0xCCD40D): after the checks.
     rescue::Install(base, static_cast<bool>(g_hook));
 }
@@ -1247,6 +1262,8 @@ public:
             // The rescue's words (`rescue on|off`, `rescue_count`, `rescue_range`, `rescue_alarm`;
             // Rescue.h, docs/RESCUE-AGGRESSION.md).
             rescue::SetSettings(on, rescue::Parse(text.c_str()));
+            // The brutes' press (`press on|off`, `press_range`, `press_turn`; BrutePress.h).
+            brutepress::SetSettings(on, brutepress::Parse(text));
         }
     }
     // The rescue: Jin's kills and their rescuers, on the game's thread.

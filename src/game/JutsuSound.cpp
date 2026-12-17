@@ -5,28 +5,23 @@
 
 #include <atomic>
 #include <cstring>
+#include <mutex>
 #include <thread>
 #include <vector>
 
 #include "common/Log.h"
 #include "game/JutsuSynth.h"
+#include "game/ShieldSynth.h"
 
 namespace tsv::jutsusound {
 namespace {
 
 using jutsusynth::Sound;
 
-constexpr int kVoices = 8;           // one-shots at once; the oldest is taken for a ninth
+constexpr int kVoices = 6;           // one-shots at once; the oldest is taken for a seventh
 constexpr float kDroneRiseS = 0.6f;  // the drone in, after the realm's own 200 ms
 constexpr float kDroneFallS = 0.8f;
 constexpr float kDroneLevel = 0.8f;  // of the volume
-// Urami's blade (SetBlade): the hum and the whine eased in and out, the whine's pitch up to
-// kWhineMostRatio at a full swing (the voice is made for twice).
-constexpr float kBladeRiseS = 0.25f;
-constexpr float kBladeFallS = 0.5f;
-constexpr float kHumLevel = 0.5f;    // of the volume
-constexpr float kWhineLevel = 0.45f;
-constexpr float kWhineMostRatio = 1.6f;
 constexpr uint64_t kLogEveryMs = 10000;
 
 // The engine's state: 0 not started, 1 starting (the worker), 2 ready, -1 failed.
@@ -43,35 +38,53 @@ std::vector<float> g_buffer[jutsusynth::kSounds];
 IXAudio2SourceVoice* g_voice[kVoices] = {};
 uint64_t g_voiceAt[kVoices] = {};
 IXAudio2SourceVoice* g_drone = nullptr;
-
-// A loop eased by the XR thread (Urami's hum and whine; the drone keeps its own lines below).
-struct Loop {
-    IXAudio2SourceVoice* voice = nullptr;
-    const char* what = "";
-    bool on = false;
-    float level = 0.0f;
-    float most = 0.0f;  // its most in the last 10 s
-    uint64_t quietSince = 0;
-};
-Loop g_hum{nullptr, "Urami's blade hum"};
-Loop g_whine{nullptr, "Urami's blade whine"};
-
-// Any thread's: the arts' one-shots posted (Post) and the blade's targets (SetBlade).
-std::atomic<uint32_t> g_posted[jutsusynth::kSounds] = {};
-std::atomic<int> g_postedHand[jutsusynth::kSounds] = {};
-std::atomic<float> g_humTarget{0.0f};
-std::atomic<float> g_whineTarget{0.0f};
+// A held shield's (the game's thread, once g_state is 2).
+constexpr int kShieldVoices = 3;
+std::vector<float> g_shieldBuffer[shieldsynth::kSounds];
+IXAudio2SourceVoice* g_shieldVoice[kShieldVoices] = {};
+int g_shieldNext = 0;
 
 // The XR thread's.
 bool g_droneOn = false;
 float g_droneLevel = 0.0f;
 uint64_t g_lastTick = 0;
 uint64_t g_droneQuietSince = 0;
-bool g_paused = false;
+std::atomic<bool> g_paused{false};  // the game's thread reads it for a shield's
 uint32_t g_played[jutsusynth::kSounds] = {};
 uint32_t g_skipped = 0;
 float g_droneMost = 0.0f;
 uint64_t g_lastLog = 0;
+
+// Any thread's (Post): each sound's loudest ask since the last Tick, its gain and pan packed
+// (PackAsk); 0: none.
+std::atomic<uint32_t> g_posted[jutsusynth::kSounds] = {};
+
+// The gain (0 .. 1) in the high half, at least 1 there so an ask is never 0, and the pan (-1 .. 1)
+// in the low half.
+uint32_t PackAsk(float gain, float pan) {
+    gain = gain > 0.0f ? (gain < 1.0f ? gain : 1.0f) : 0.0f;
+    pan = pan > -1.0f ? (pan < 1.0f ? pan : 1.0f) : -1.0f;
+    return (static_cast<uint32_t>(1.0f + gain * 65534.0f) << 16) | static_cast<uint32_t>((pan + 1.0f) * 32767.0f);
+}
+
+// The loops: Urami's lit blade, its hum and its whine.
+constexpr Sound kLoops[] = {Sound::UramiHum, Sound::UramiWhine};
+constexpr int kLoopCount = 2;
+constexpr float kLoopRiseS = 0.25f;
+constexpr float kLoopFallS = 0.5f;
+IXAudio2SourceVoice* g_loop[kLoopCount] = {};  // the worker's
+std::atomic<float> g_loopTarget[kLoopCount] = {};
+std::atomic<float> g_loopPan[kLoopCount] = {};
+float g_loopLevel[kLoopCount] = {};  // the XR thread's
+bool g_loopOn[kLoopCount] = {};
+uint64_t g_loopQuietSince[kLoopCount] = {};
+
+int LoopIndex(Sound s) {
+    for (int i = 0; i < kLoopCount; ++i) {
+        if (kLoops[i] == s) return i;
+    }
+    return -1;
+}
 
 WAVEFORMATEX Format() {
     WAVEFORMATEX f{};
@@ -88,6 +101,9 @@ WAVEFORMATEX Format() {
 void Start() {
     const uint64_t began = GetTickCount64();
     for (int s = 0; s < jutsusynth::kSounds; ++s) g_buffer[s] = jutsusynth::Render(static_cast<Sound>(s));
+    for (int s = 0; s < shieldsynth::kSounds; ++s) {
+        g_shieldBuffer[s] = shieldsynth::Render(s >= shieldsynth::kTakes, static_cast<uint32_t>(s % shieldsynth::kTakes));
+    }
     const uint64_t made = GetTickCount64();
     const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     (void)com;  // S_FALSE or a mode already set are fine: XAudio2 2.9 does not need it
@@ -114,6 +130,7 @@ void Start() {
     for (IXAudio2SourceVoice*& v : g_voice) {
         if (SUCCEEDED(g_engine->CreateSourceVoice(&v, &format))) ++voices;
     }
+    for (IXAudio2SourceVoice*& v : g_shieldVoice) g_engine->CreateSourceVoice(&v, &format);
     if (SUCCEEDED(g_engine->CreateSourceVoice(&g_drone, &format)) && g_drone) {
         const std::vector<float>& loop = g_buffer[static_cast<int>(Sound::Drone)];
         XAUDIO2_BUFFER b{};
@@ -123,26 +140,23 @@ void Start() {
         g_drone->SubmitSourceBuffer(&b);
         g_drone->SetVolume(0.0f);
     }
-    // Urami's blade loops, silent until SetBlade asks (the whine's pitch may go up to twice).
-    const auto makeLoop = [&](Loop* loop, Sound s) {
-        if (FAILED(g_engine->CreateSourceVoice(&loop->voice, &format, 0, XAUDIO2_DEFAULT_FREQ_RATIO)) || !loop->voice) {
-            loop->voice = nullptr;
-            return 0;
-        }
-        const std::vector<float>& buffer = g_buffer[static_cast<int>(s)];
+    // The arts' loops (Urami's hum and whine): each its own voice, silent until asked.
+    int loops = 0;
+    for (int i = 0; i < kLoopCount; ++i) {
+        if (FAILED(g_engine->CreateSourceVoice(&g_loop[i], &format)) || !g_loop[i]) continue;
+        const std::vector<float>& loop = g_buffer[static_cast<int>(kLoops[i])];
         XAUDIO2_BUFFER b{};
-        b.AudioBytes = static_cast<UINT32>(buffer.size() * sizeof(float));
-        b.pAudioData = reinterpret_cast<const BYTE*>(buffer.data());
+        b.AudioBytes = static_cast<UINT32>(loop.size() * sizeof(float));
+        b.pAudioData = reinterpret_cast<const BYTE*>(loop.data());
         b.LoopCount = XAUDIO2_LOOP_INFINITE;
-        loop->voice->SubmitSourceBuffer(&b);
-        loop->voice->SetVolume(0.0f);
-        return 1;
-    };
-    const int loops = makeLoop(&g_hum, Sound::UramiHum) + makeLoop(&g_whine, Sound::UramiWhine);
+        g_loop[i]->SubmitSourceBuffer(&b);
+        g_loop[i]->SetVolume(0.0f);
+        ++loops;
+    }
     Log("jutsu sounds: ready: %d sounds synthesized in %llu ms (ticks, the cast's release, the fizzle, the realm's "
-        "drone; Urami's lighting, hum, whine, mark and burst; Sumigakure's ink in and out), XAudio2 2.9 with %d "
-        "voices, the drone and %d of Urami's 2 blade loops, %u output channels",
-        jutsusynth::kSounds, static_cast<unsigned long long>(made - began), voices, loops, g_channels);
+        "drone, the four schools' casts, the arts' own), XAudio2 2.9 with %d voices, the drone and %d of %d loops, "
+        "%u output channels",
+        jutsusynth::kSounds, static_cast<unsigned long long>(made - began), voices, loops, kLoopCount, g_channels);
     g_state.store(2, std::memory_order_release);
 }
 
@@ -163,7 +177,7 @@ void Pan(IXAudio2Voice* v, float pan) {
 
 bool Ready() { return g_on.load(std::memory_order_relaxed) && g_state.load(std::memory_order_acquire) == 2; }
 
-void Play(Sound s, float pan, const char* what) {
+void PlayAt(Sound s, float pan, const char* what, float gain = 1.0f) {
     if (!Ready()) return;
     if (g_paused) {
         ++g_skipped;
@@ -192,7 +206,7 @@ void Play(Sound s, float pan, const char* what) {
         v->FlushSourceBuffers();
     }
     Pan(v, pan);
-    v->SetVolume(g_volume.load(std::memory_order_relaxed));
+    v->SetVolume(g_volume.load(std::memory_order_relaxed) * (gain >= 0.0f && gain <= 1.0f ? gain : 1.0f));
     XAUDIO2_BUFFER b{};
     b.Flags = XAUDIO2_END_OF_STREAM;
     b.AudioBytes = static_cast<UINT32>(buf.size() * sizeof(float));
@@ -205,66 +219,7 @@ void Play(Sound s, float pan, const char* what) {
     }
 }
 
-// A blade loop eased toward `target` (0 .. 1): started when it rises from nothing, stopped a second
-// after it is back at nothing (where it is in its loop is kept). `ratio` its pitch now.
-void DriveLoop(Loop* loop, float target, float dt, float gain, float ratio, uint64_t now) {
-    if (!loop->voice) return;
-    loop->level = jutsusynth::Slew(loop->level, target, dt, kBladeRiseS, kBladeFallS);
-    if (loop->level > 0.0f && !loop->on) {
-        Pan(loop->voice, 0.0f);
-        loop->voice->SetVolume(0.0f);
-        loop->voice->Start(0);
-        loop->on = true;
-        loop->quietSince = 0;
-        Log("jutsu sounds: %s starts", loop->what);
-    }
-    if (!loop->on) return;
-    loop->voice->SetVolume(loop->level * gain * g_volume.load(std::memory_order_relaxed));
-    loop->voice->SetFrequencyRatio(ratio < 0.5f ? 0.5f : ratio > XAUDIO2_DEFAULT_FREQ_RATIO ? XAUDIO2_DEFAULT_FREQ_RATIO : ratio);
-    if (loop->level > loop->most) loop->most = loop->level;
-    if (loop->level <= 0.0f) {
-        if (!loop->quietSince) loop->quietSince = now;
-        if (now - loop->quietSince > 1000) {
-            loop->voice->Stop(0);
-            loop->on = false;
-            Log("jutsu sounds: %s stops", loop->what);
-        }
-    } else {
-        loop->quietSince = 0;
-    }
-}
-
-void StopLoop(Loop* loop) {
-    if (loop->voice && loop->on) loop->voice->Stop(0);
-    loop->on = false;
-    loop->level = 0.0f;
-}
-
-// The arts' one-shots posted since the last Tick: each played once (the newest hand's pan).
-// UramiMark is counted, not logged (one each cut; the 10 s line has them).
-void PlayPosted() {
-    for (int i = 0; i < jutsusynth::kSounds; ++i) {
-        const Sound s = static_cast<Sound>(i);
-        if (jutsusynth::Loops(s) || g_posted[i].exchange(0, std::memory_order_acq_rel) == 0) continue;
-        const int hand = g_postedHand[i].load(std::memory_order_relaxed);
-        Play(s, jutsusynth::PanFor(hand), s == Sound::UramiMark ? nullptr : jutsusynth::Name(s));
-    }
-}
-
 }  // namespace
-
-void Post(jutsusynth::Sound s, int hand) {
-    const int i = static_cast<int>(s);
-    if (i < 0 || i >= jutsusynth::kSounds || jutsusynth::Loops(s) || !Ready()) return;
-    g_postedHand[i].store(hand, std::memory_order_relaxed);
-    g_posted[i].fetch_add(1, std::memory_order_acq_rel);
-}
-
-void SetBlade(float hum, float whine) {
-    const auto clean = [](float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; };  // NAN: 0
-    g_humTarget.store(clean(hum), std::memory_order_relaxed);
-    g_whineTarget.store(clean(whine), std::memory_order_relaxed);
-}
 
 void Configure(bool on, float volume) {
     const bool was = g_on.exchange(on, std::memory_order_relaxed);
@@ -280,12 +235,61 @@ void Configure(bool on, float volume) {
 }
 
 void Sign(int sign, int hand) {
-    Play(jutsusynth::TickFor(sign), jutsusynth::PanFor(hand), nullptr);
+    PlayAt(jutsusynth::TickFor(sign), jutsusynth::PanFor(hand), nullptr);
 }
 
-void Cast(int hand) { Play(Sound::Cast, jutsusynth::PanFor(hand), "the cast's release"); }
+void Cast(int hand) { PlayAt(Sound::Cast, jutsusynth::PanFor(hand), "the cast's release"); }
 
-void Fizzle() { Play(Sound::Fizzle, 0.0f, "the fizzle"); }
+void EnableShield(bool on) {
+    int expected = 0;
+    if (on && g_state.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
+        std::thread(Start).detach();
+    }
+}
+
+bool Shield(bool deep, uint32_t take, int side, float volume) {
+    if (g_state.load(std::memory_order_acquire) != 2 || g_paused.load(std::memory_order_relaxed)) return false;
+    const std::vector<float>& buf = g_shieldBuffer[shieldsynth::Index(deep, take)];
+    IXAudio2SourceVoice* v = g_shieldVoice[g_shieldNext];
+    g_shieldNext = (g_shieldNext + 1) % kShieldVoices;
+    if (!v || buf.empty()) return false;
+    v->Stop(0);
+    v->FlushSourceBuffers();
+    Pan(v, jutsusynth::PanFor(side));
+    v->SetVolume(volume);
+    XAUDIO2_BUFFER b{};
+    b.Flags = XAUDIO2_END_OF_STREAM;
+    b.AudioBytes = static_cast<UINT32>(buf.size() * sizeof(float));
+    b.pAudioData = reinterpret_cast<const BYTE*>(buf.data());
+    return SUCCEEDED(v->SubmitSourceBuffer(&b)) && SUCCEEDED(v->Start(0));
+}
+
+void Clap() { PlayAt(Sound::Clap, 0.0f, "the clap"); }
+void Bamboo() { PlayAt(Sound::Bamboo, jutsusynth::PanFor(1), "a bamboo stalk cut"); }
+
+void Play(jutsusynth::Sound sound, int hand, const char* what) {
+    if (static_cast<int>(sound) < 0 || sound >= Sound::Count) return;
+    PlayAt(sound, jutsusynth::PanFor(hand), what);
+}
+
+void Fizzle() { PlayAt(Sound::Fizzle, 0.0f, "the fizzle"); }
+
+void Post(Sound sound, float gain, float pan) {
+    if (static_cast<int>(sound) < 0 || sound >= Sound::Count || jutsusynth::IsLoop(sound) || !(gain > 0.0f)) return;
+    std::atomic<uint32_t>& slot = g_posted[static_cast<int>(sound)];
+    const uint32_t ask = PackAsk(gain, pan);
+    uint32_t was = slot.load(std::memory_order_relaxed);
+    while (ask > was && !slot.compare_exchange_weak(was, ask, std::memory_order_relaxed)) {
+    }
+}
+
+void SetLoop(Sound loop, float level, float pan) {
+    const int i = LoopIndex(loop);
+    if (i < 0) return;
+    g_loopTarget[i].store(level < 0.0f || !(level == level) ? 0.0f : level > 1.0f ? 1.0f : level,
+                          std::memory_order_relaxed);
+    g_loopPan[i].store(pan < -1.0f ? -1.0f : pan > 1.0f ? 1.0f : pan, std::memory_order_relaxed);
+}
 
 void Tick(uint64_t now, float realmWeight, bool paused) {
     if (paused != g_paused) {
@@ -294,6 +298,47 @@ void Tick(uint64_t now, float realmWeight, bool paused) {
     }
     const float dt = g_lastTick && now > g_lastTick ? static_cast<float>(now - g_lastTick) / 1000.0f : 0.0f;
     g_lastTick = now;
+    // The arts' one-shots posted since the last frame.
+    for (int i = 0; i < jutsusynth::kSounds; ++i) {
+        if (g_posted[i].load(std::memory_order_relaxed) == 0) continue;
+        const uint32_t ask = g_posted[i].exchange(0, std::memory_order_relaxed);
+        const Sound s = static_cast<Sound>(i);
+        PlayAt(s, static_cast<float>(ask & 0xFFFFu) / 32767.0f - 1.0f, jutsusynth::Name(s),
+               static_cast<float>(ask >> 16) / 65535.0f);
+    }
+    // The arts' loops: eased to their levels, quiet while paused; stopped after a second at 0.
+    for (int i = 0; i < kLoopCount; ++i) {
+        if (!Ready()) {
+            if (g_loopOn[i] && g_loop[i]) {
+                g_loop[i]->Stop(0);
+                g_loopOn[i] = false;
+            }
+            continue;
+        }
+        IXAudio2SourceVoice* v = g_loop[i];
+        if (!v) continue;
+        const float target = paused ? 0.0f : g_loopTarget[i].load(std::memory_order_relaxed);
+        g_loopLevel[i] = jutsusynth::Slew(g_loopLevel[i], target, dt > 0.25f ? 0.016f : dt, kLoopRiseS, kLoopFallS);
+        if (g_loopLevel[i] > 0.0f && !g_loopOn[i]) {
+            v->Start(0);
+            g_loopOn[i] = true;
+            g_loopQuietSince[i] = 0;
+            Log("jutsu sounds: %s starts", jutsusynth::Name(kLoops[i]));
+        }
+        if (!g_loopOn[i]) continue;
+        Pan(v, g_loopPan[i].load(std::memory_order_relaxed));
+        v->SetVolume(g_loopLevel[i] * g_volume.load(std::memory_order_relaxed));
+        if (g_loopLevel[i] <= 0.0f) {
+            if (!g_loopQuietSince[i]) g_loopQuietSince[i] = now;
+            if (now - g_loopQuietSince[i] > 1000) {
+                v->Stop(0);
+                g_loopOn[i] = false;
+                Log("jutsu sounds: %s stops", jutsusynth::Name(kLoops[i]));
+            }
+        } else {
+            g_loopQuietSince[i] = 0;
+        }
+    }
     if (Ready() && g_drone) {
         const float target = paused || !(realmWeight > 0.0f) ? 0.0f : realmWeight;
         g_droneLevel = jutsusynth::Slew(g_droneLevel, target, dt > 0.25f ? 0.016f : dt, kDroneRiseS, kDroneFallS);
@@ -322,37 +367,29 @@ void Tick(uint64_t now, float realmWeight, bool paused) {
         g_drone->Stop(0);
         g_droneOn = false;
     }
-    // The arts' one-shots, and Urami's blade: quiet while paused (the posts are dropped then).
-    PlayPosted();
-    if (Ready()) {
-        const float step = dt > 0.25f ? 0.016f : dt;
-        const float hum = paused ? 0.0f : g_humTarget.load(std::memory_order_relaxed);
-        const float whine = paused ? 0.0f : g_whineTarget.load(std::memory_order_relaxed);
-        DriveLoop(&g_hum, hum, step, kHumLevel, 1.0f, now);
-        DriveLoop(&g_whine, whine, step, kWhineLevel, 1.0f + (kWhineMostRatio - 1.0f) * g_whine.level, now);
-    } else {
-        StopLoop(&g_hum);
-        StopLoop(&g_whine);
-    }
     if (!g_lastLog) g_lastLog = now;
     if (now - g_lastLog >= kLogEveryMs) {
         g_lastLog = now;
         uint32_t any = g_skipped;
         for (uint32_t n : g_played) any += n;
-        const auto played = [](Sound s) { return g_played[static_cast<int>(s)]; };
-        if (any > 0 || g_droneMost > 0.0f || g_hum.most > 0.0f) {
-            Log("jutsu sounds 10 s: %u sign ticks, %u casts, %u fizzles, %u not played (paused); the drone at most "
-                "%.2f; Urami: %u lit, %u marks, %u bursts, the hum at most %.2f, the whine at most %.2f; Sumigakure: %u "
-                "in, %u out",
-                played(Sound::Tick1) + played(Sound::Tick2) + played(Sound::Tick3), played(Sound::Cast),
-                played(Sound::Fizzle), g_skipped, g_droneMost, played(Sound::UramiLight), played(Sound::UramiMark),
-                played(Sound::UramiBurst), g_hum.most, g_whine.most, played(Sound::SumiIn), played(Sound::SumiOut));
+        if (any > 0 || g_droneMost > 0.0f) {
+            const auto n = [](Sound s) { return g_played[static_cast<int>(s)]; };
+            // The arts' own sounds (after the schools' casts in the enum), the ones heard by name.
+            std::string arts;
+            for (int i = static_cast<int>(Sound::CastStealth) + 1; i < jutsusynth::kSounds; ++i) {
+                if (g_played[i]) arts += ", " + std::to_string(g_played[i]) + " " + jutsusynth::Name(static_cast<Sound>(i));
+            }
+            Log("jutsu sounds 10 s: %u sign ticks, %u casts (%u the plain release, %u combat, %u elements, %u spirit, "
+                "%u stealth), %u fizzles%s, %u not played (paused); the drone at most %.2f",
+                n(Sound::Tick1) + n(Sound::Tick2) + n(Sound::Tick3),
+                n(Sound::Cast) + n(Sound::CastCombat) + n(Sound::CastElements) + n(Sound::CastSpirit) +
+                    n(Sound::CastStealth),
+                n(Sound::Cast), n(Sound::CastCombat), n(Sound::CastElements), n(Sound::CastSpirit),
+                n(Sound::CastStealth), n(Sound::Fizzle), arts.c_str(), g_skipped, g_droneMost);
         }
         for (uint32_t& n : g_played) n = 0;
         g_skipped = 0;
         g_droneMost = 0.0f;
-        g_hum.most = 0.0f;
-        g_whine.most = 0.0f;
     }
 }
 

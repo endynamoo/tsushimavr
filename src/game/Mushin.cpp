@@ -195,6 +195,18 @@ bool DilationPresent(uintptr_t jin, int id) {
     }
 }
 
+// Adds {factor, 0, hold, 0} on `entity`; the id, or -1.
+int AddDilationHeld(uintptr_t base, uintptr_t entity, float factor, float hold) {
+    __try {
+        if (*reinterpret_cast<const uintptr_t*>(entity + kEntityTime) < 0x10000) return -1;
+        const float params[4] = {factor, 0.0f, hold, 0.0f};
+        const auto add = reinterpret_cast<AddDilationFn>(base + kAddDilation);
+        return add(reinterpret_cast<void*>(base + kDilationList), entity, params);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
 // Adds {factor, 0, hold, 0} on Jin; the id, or -1.
 int AddDilation(uintptr_t base, uintptr_t jin, float factor) {
     __try {
@@ -1414,6 +1426,24 @@ void JinTime(float focusScale) {
                 kName, id, static_cast<unsigned long long>(jin));
         }
     }
+}
+
+bool TimeDilationReady() {
+    return DilationCode(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
+}
+
+int HoldTime(uintptr_t person, float factor, float holdS) {
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (!person || !DilationCode(base)) return -1;
+    const int id = AddDilationHeld(base, person, factor, holdS);
+    return id >= 0 && DilationPresent(person, id) ? id : -1;
+}
+
+bool TimeHeld(uintptr_t person, int id) { return person && id >= 0 && DilationPresent(person, id); }
+
+void ReleaseTime(int id) {
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (id >= 0 && DilationCode(base)) RemoveDilation(base, id);
 }
 
 void NoteDashStrike(uintptr_t target, const char* what) {

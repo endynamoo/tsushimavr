@@ -24,8 +24,8 @@ struct Error {
 struct GameDepthInput {
     ID3D12Resource* texture = nullptr;
     gamedepth::Params params;
-    // The stand-in shapes of his arms and torso (kOccluderBall, kOccluderTube) are left out
-    // when this depth is used: it has his real arms and armour, which the shapes only
+    // The stand-in shapes of his arms and torso (kOccluderBall, kOccluderTube; not the finger
+    // bones, kOccluderFinger) are left out when this depth is used: it has his real arms and armour, which the shapes only
     // approximate (too thick or thin, they hid gadgets wrongly or let them show through).
     // game_depth.txt's occluders=keep sets it false.
     bool dropOccluders = true;
@@ -33,6 +33,11 @@ struct GameDepthInput {
     // mixed over the 2 x 2 depth texels around each pixel; false: 1 or 0 at the nearest texel.
     bool softEdge = false;
     float fadeCm = gamedepth::kDefaultFadeCm;
+    // A made frame (game_fg.txt overlay_hold): its pixel is where the newer image, whose depth
+    // this is, had it moved by the camera's turn (render/FgOverlayHold.h ShiftPixels): the depth
+    // is read that many target pixels back. 0 on a real image.
+    float movedX = 0.0f;
+    float movedY = 0.0f;
 };
 
 // One set of meshes and a pipeline, for render targets of one format: the headset's (the free
@@ -133,6 +138,10 @@ private:
     shaders::Kind onlyKind_ = shaders::Kind::Dxil;
     bool onlyOne_ = false;
 };
+
+// torso_gadgets.txt `kunai_model own|game` (GadgetMeshData.h UseOwnKunai): every kunai drawn
+// (kKunai, kKunaiWorn) with the mod's own kunai (kKunaiOwn; own, the default) or the models file's,
+// for every painter at its next draw.
 
 // The headset's painter.
 bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error,

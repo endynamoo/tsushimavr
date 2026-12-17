@@ -21,6 +21,8 @@
 #include "game/GroundRay.h"
 #include "game/LiveRagdoll.h"
 #include "game/RealHit.h"   // Finishing, FinishTarget
+#include "game/Suffering.h"
+#include "game/SufferingGame.h"
 
 namespace tsv::ragdoll {
 namespace {
@@ -214,6 +216,9 @@ struct alignas(64) Slot {
     Reowned reown{};        // the first pose's implausible owners, re-owned or left on the clip
     // A living man's moment of ragdoll (LiveRagdoll.h), not a corpse's.
     bool live = false;
+    // He is downed, not dead: his pose goes back to the game from this time (Seconds()), eased
+    // (Suffering.h BackWeight); 0 not.
+    double backAt = 0.0;
     liveragdoll::Settings liveSet{};
     Vec3 liveAt, liveImpulse;  // world m, N s
     // The solver's local frame (RagdollDrive.h AnchorOf): world = local + anchor.
@@ -256,6 +261,7 @@ struct Track {
     StickCheck stick;
     bool stickSaid = false;
     uint32_t stepsAtLog = 0;
+    suffering::Net net;  // a downed man drawn away from where the game has him
 };
 Track g_tracks[kMostLive];
 
@@ -319,6 +325,7 @@ struct Watched {
     uintptr_t person = 0;
     int life = -1;
     uint64_t seen = 0;
+    uint64_t downedAt = 0;  // since when he is downed (GetTickCount64), 0 not
 };
 Watched g_watched[64];
 uint64_t g_lastScan = 0;
@@ -383,8 +390,10 @@ SlotView ViewOf(int i, uintptr_t jin) {
     return v;
 }
 
-void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, uintptr_t ignore,
-         uint64_t tick) {
+// `step`: he died standing, or on the ground when his suffering ended (Suffering.h): then the throw
+// is a small one.
+void Arm(uintptr_t person, int from, int to, suffering::Step step, const Switch& sw, uintptr_t jin,
+         uintptr_t ignore, uint64_t tick) {
     for (int i = 0; i < kMostLive; ++i) {
         Slot& s = g_slots[i];
         if (!s.output.load(std::memory_order_acquire) || s.person != person) continue;
@@ -413,7 +422,6 @@ void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, ui
             if (h.blow.target == person && h.tick && tick - h.tick <= kBlowWindowMs && h.tick >= hit.tick) hit = h;
         }
     }
-    d.modKill = hit.tick && hit.blow.killed && tick - hit.tick <= 300;
     // Full: a corpse that writes nothing, else the farthest asleep one beyond 8 m, gives its slot up
     // (SlotToFree).
     if (d.live >= sw.most) {
@@ -454,7 +462,7 @@ void Arm(uintptr_t person, int from, int to, const Switch& sw, uintptr_t jin, ui
     if (placed && jin && Read(jin + kPlace, jinPlace, sizeof(jinPlace))) {
         fromJin = V3(place[0] - jinPlace[0], place[1] - jinPlace[1], 0.0f);
     }
-    blow.throwV = ThrowOf(blow, fromJin, sw.hit);
+    blow.throwV = ThrowOf(blow, fromJin, sw.hit) * suffering::ThrowShare(step, blow.known);
     const bool cast = Take(si, person, *rig, sw, blow, place, placed, ignore, palette, false, Vec3{}, Vec3{});
     Slot& s = g_slots[si];
     Log("%s: %llX dead (life %d to %d), %.0f cm from Jin: TAKEN (%s) on the %u-joint rig; ground %s; "
@@ -486,6 +494,7 @@ bool Take(int si, uintptr_t person, const RigEntry& rig, const Switch& sw, const
         s.sw = sw;
         s.blow = blow;
         s.live = live;
+        s.backAt = 0.0;
         s.liveSet = liveragdoll::Settings{};
         s.liveSet.hold = sw.liveHold;
         s.liveAt = liveAt;
@@ -737,6 +746,14 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         GiveBack(s, "the live ragdoll is over: his own clip again (it was back at weight 0)");
         return;
     }
+    if (s.backAt > 0.0) {
+        const float back = suffering::BackWeight(wall - s.backAt);
+        if (!(back > 0.0f)) {
+            GiveBack(s, "he is downed, not dead: the game has his body again (it was back at weight 0)");
+            return;
+        }
+        s.weight *= back;
+    }
     s.asleep = s.rd.asleep();
     BlendPose(anim, rag, s.weight, &out);
     const Vec3 c = anim.bone[kPelvis].p * 100.0f, r = out.bone[kPelvis].p * 100.0f;
@@ -837,7 +854,34 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
         Release(i, "he is alive again (life state below 2)");
         return;
     }
-    if (live && life >= 2) {
+    // Downed, not dead (Suffering.h): his pose goes back to the game at once, eased, so his body is
+    // where he moans and the game's End Suffering reaches him.
+    if (life == gamemove::kDowned) {
+        bool began = false;
+        {
+            std::lock_guard guard(s.lock);
+            if (!(s.backAt > 0.0)) {
+                s.backAt = now;
+                began = true;
+            }
+        }
+        const float apart = Apart(rag, clip);
+        if (began) {
+            Log("%s: %llX is downed, not dead, with his body held%s: GIVEN BACK to the game over %.1f s "
+                "(his drawn pelvis %.0f cm from the game's)",
+                suffering::kName, static_cast<unsigned long long>(person), live ? " by a live ragdoll" : "",
+                static_cast<double>(suffering::kBackSeconds), apart);
+        }
+        if (t.net.Check(true, apart, now)) {
+            s.giveBack.store(true, std::memory_order_relaxed);
+            Log("%s: %llX is downed and still drawn %.0f cm from where the game has him after %.0f s: PUT "
+                "BACK at once (the safety net)",
+                suffering::kName, static_cast<unsigned long long>(person), apart, suffering::kApartSeconds);
+            Release(i, "the safety net: a downed man away from his place");
+        }
+        return;
+    }
+    if (live && life > gamemove::kDowned) {
         // The death watch (Step, before this) takes him as a corpse; this is only the slot left.
         s.giveBack.store(true, std::memory_order_relaxed);
         Release(i, "he died during the live ragdoll");
@@ -888,6 +932,49 @@ void Follow(int i, const Switch& sw, uintptr_t jin, uintptr_t ignore, double now
             simAvg * 1e6);
         t.stepsAtLog = steps;
     }
+}
+
+// One man's change of life state, its line (Suffering.h: one for each), and his death to the ragdoll.
+void OnLife(Watched& w, int32_t life, const Switch& sw, uintptr_t jin, uintptr_t ignore, uint64_t tick) {
+    const suffering::Step step = suffering::StepOf(w.life, life);
+    const auto who = static_cast<unsigned long long>(w.person);
+    float place[3] = {}, jinPlace[3] = {};
+    const float apart = jin && Read(w.person + kPlace, place, sizeof(place)) &&
+                                Read(jin + kPlace, jinPlace, sizeof(jinPlace))
+                            ? Apart(place, jinPlace)
+                            : NAN;
+    const char* asked = suffering::Asked(w.person);
+    switch (step) {
+        case suffering::Step::Downed:
+            w.downedAt = tick;
+            Log("%s: %llX is DOWNED, not dead (life %d to %d), %.0f cm from Jin%s%s: the ragdoll is REFUSED, "
+                "his body stays the game's; a swing into him ends it",
+                suffering::kName, who, w.life, life, apart,
+                asked ? ", ALTHOUGH a true death was asked for " : "", asked ? asked : "");
+            break;
+        case suffering::Step::Ended: {
+            const bool move = realhit::Finishing() && realhit::FinishTarget() == w.person;
+            Log("%s: %llX's suffering ENDED after %.1f s by %s: truly dead (life %d to %d), %.0f cm from Jin",
+                suffering::kName, who, w.downedAt ? static_cast<double>(tick - w.downedAt) / 1000.0 : 0.0,
+                asked ? asked : move ? "the game's End Suffering" : "the game (no blow of the mod's)", w.life, life,
+                apart);
+            break;
+        }
+        case suffering::Step::Died:
+            Log("%s: %llX is truly dead (life %d to %d), never downed%s%s", suffering::kName, who, w.life, life,
+                asked ? ": asked for " : "", asked ? asked : "");
+            break;
+        case suffering::Step::Up:
+            Log("%s: %llX is no longer downed (life %d to %d) after %.1f s: up again, or another man now",
+                suffering::kName, who, w.life, life,
+                w.downedAt ? static_cast<double>(tick - w.downedAt) / 1000.0 : 0.0);
+            w.downedAt = 0;
+            break;
+        case suffering::Step::None:
+            break;
+    }
+    if (suffering::MayTake(step)) Arm(w.person, w.life, life, step, sw, jin, ignore, tick);
+    w.life = life;
 }
 
 }  // namespace
@@ -994,11 +1081,9 @@ void Step(uintptr_t jin, uintptr_t ignore) {
             w = Watched{};
             continue;
         }
-        if (life != w.life) {
-            if (life >= 2 && w.life >= 0 && w.life < 2) Arm(w.person, w.life, life, sw, jin, ignore, tick);
-            w.life = life;
-        }
-        if (life >= 2 || tick - w.seen > 5000) w = Watched{};
+        if (life != w.life) OnLife(w, life, sw, jin, ignore, tick);
+        // A downed man is followed until he dies: his death may still come (and the ragdoll's).
+        if (life >= gamemove::kDead || (life != gamemove::kDowned && tick - w.seen > 5000)) w = Watched{};
     }
     Pending waiting[4];
     {
@@ -1059,6 +1144,16 @@ bool Owns(uintptr_t output) {
         if (s.output.load(std::memory_order_acquire) == output) return true;
     }
     return false;
+}
+
+bool RoleJoints(uintptr_t person, uintptr_t jin, int16_t roles[kRoles], uint32_t* joints) {
+    if (!person || !roles) return false;
+    LearnJin(jin);
+    const RigEntry* e = MapRig(person);
+    if (!e || !e->ok) return false;
+    std::memcpy(roles, e->map.role, sizeof(e->map.role));
+    if (joints) *joints = static_cast<uint32_t>(e->count);
+    return true;
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.

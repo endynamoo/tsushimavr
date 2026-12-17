@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "game/InGameMenu.h"
+#include "game/MenuInk.h"
 #include "game/VrMainMenuPanel.h"
 #include "xr/BannerArt.h"
 
@@ -172,9 +173,10 @@ inline std::string Title(const Machine& m) {
     return "";
 }
 
-// The whole panel. `paused`: the game's time is stopped (the first page says so). `toast`: the
-// confirmation's picture (ToastArt), shown while the machine has one.
-inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paused, const dp::Canvas* toast = nullptr) {
+// The whole panel as it was before the ink look (vr_ui.txt `style shared` or `style old`).
+// `paused`: the game's time is stopped (the first page says so). `toast`: the confirmation's
+// picture (ToastArt), shown while the machine has one.
+inline void DrawOld(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paused, const dp::Canvas* toast = nullptr) {
     c->Fill(0, 0, c->width, c->height, c->Pack(vm::kBack));
     vm::Frame(c, 0, 0, c->width, c->height, c->Pack(vm::kEdge), 3);
     const Page page = m.page();
@@ -273,6 +275,200 @@ inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paus
         const int py = static_cast<int>(hands[h].v * static_cast<float>(c->height));
         vm::Dot(c, px, py, 9, c->Pack(vm::kEdge));
         vm::Dot(c, px, py, 6, c->Pack(vm::kDot));
+    }
+}
+
+// --- The ink look (game/MenuInk.h; the owner, 2026-12-16: "The entire VR menu needs the same
+// makeover as our banners") ----------------------------------------------------------------------
+
+namespace mi = tsv::menuink;
+
+// The page's seal: its name (the added page's), the first page's "Paused", the quit question's.
+inline std::string SealName(const Machine& m) {
+    switch (m.page()) {
+        case Page::Main: return "Paused";
+        case Page::ConfirmQuit: return "Quit";
+        case Page::Added:
+            return m.added() >= 0 && m.added() < static_cast<int>(m.pages().size()) ? m.pages()[static_cast<size_t>(m.added())]
+                                                                                    : std::string();
+    }
+    return std::string();
+}
+
+// What the picture shows but the pointers' dots: its key (menuink::Painter keeps the picture
+// until it changes).
+inline uint64_t StateKey(const Machine& m, bool paused, const dp::Canvas* toast) {
+    mi::Key k;
+    k.Add(static_cast<int64_t>(m.page())).Add(static_cast<int64_t>(m.added())).Add(static_cast<int64_t>(paused));
+    k.Add(static_cast<int64_t>(m.focus())).Add(static_cast<int64_t>(m.hover(0))).Add(static_cast<int64_t>(m.hover(1)));
+    for (const std::string& p : m.pages()) k.Add(p);
+    const PageContent& c = m.content();
+    k.Add(c.title).Add(static_cast<int64_t>(c.side));
+    for (const std::string& l : c.lines) k.Add(l);
+    for (const PageRow& r : c.rows) {
+        k.Add(r.id).Add(r.label).Add(r.tag);
+        k.Add(static_cast<int64_t>(r.enabled) | static_cast<int64_t>(r.toggle) << 1 | static_cast<int64_t>(r.ticked) << 2 |
+              static_cast<int64_t>(r.chosen) << 3);
+    }
+    for (const MapDot& d : c.dots) {
+        k.Add(d.u).Add(d.v).Add(d.yaw).Add(static_cast<int64_t>(d.kind)).Add(
+            static_cast<int64_t>(d.big) | static_cast<int64_t>(d.you) << 1 | static_cast<int64_t>(d.facing) << 2);
+    }
+    k.Add(m.status()).Add(m.toast());
+    k.Add(static_cast<int64_t>(reinterpret_cast<uintptr_t>(toast))).Add(static_cast<int64_t>(toast ? toast->height : 0));
+    return k.value();
+}
+
+// The war table's map in the ink look: a darker ink box with a gold hairline, the dots as before.
+inline void DrawMapInk(dp::Canvas* c, const std::vector<MapDot>& dots) {
+    const uint32_t box = c->Pack(mi::kInkBottom, 0.9f);
+    for (int y = kMapY0; y < kMapY1; ++y) {
+        for (int x = kMapX0; x < kMapX1; ++x) bannerart::Over(c, x, y, box, 1.0f);
+    }
+    const uint32_t gold = c->Pack(mi::kGold, 0.7f);
+    for (int x = kMapX0; x < kMapX1; ++x) {
+        bannerart::Over(c, x, kMapY0, gold, 1.0f);
+        bannerart::Over(c, x, kMapY1 - 1, gold, 1.0f);
+    }
+    for (int y = kMapY0 + 1; y < kMapY1 - 1; ++y) {
+        bannerart::Over(c, kMapX0, y, gold, 1.0f);
+        bannerart::Over(c, kMapX1 - 1, y, gold, 1.0f);
+    }
+    // The dots and the ring at the old map's places (DrawMap), settlements over the small ones.
+    const std::vector<MapDot>& shifted = dots;
+    const int pad = 10, w = kMapX1 - kMapX0 - 2 * pad, h = kMapY1 - kMapY0 - 2 * pad;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const MapDot& d : shifted) {
+            if (d.you || d.big != (pass == 1)) continue;
+            const float u = d.u < 0.0f ? 0.0f : d.u > 1.0f ? 1.0f : d.u;
+            const float v = d.v < 0.0f ? 0.0f : d.v > 1.0f ? 1.0f : d.v;
+            const int x = kMapX0 + pad + static_cast<int>(u * static_cast<float>(w));
+            const int y = kMapY0 + pad + static_cast<int>(v * static_cast<float>(h));
+            const int k = d.kind >= 0 && d.kind < 5 ? d.kind : 0;
+            if (d.big) vm::Dot(c, x, y, 7, c->Pack(mi::kPaper));
+            vm::Dot(c, x, y, d.big ? 5 : 3, c->Pack(kDotColours[k]));
+        }
+    }
+    const int mid = (kMapX0 + kMapX1) / 2;
+    bannerart::DrawText(c, mid - 7, kMapY0 - 6, "N", mi::Face::Title, 16, 0, mi::kPaper, kMapX1);
+    for (const MapDot& d : shifted) {
+        if (!d.you) continue;
+        const float u = d.u < 0.0f ? 0.0f : d.u > 1.0f ? 1.0f : d.u;
+        const float v = d.v < 0.0f ? 0.0f : d.v > 1.0f ? 1.0f : d.v;
+        const int x = kMapX0 + pad + static_cast<int>(u * static_cast<float>(w));
+        const int y = kMapY0 + pad + static_cast<int>(v * static_cast<float>(h));
+        if (d.facing) {
+            const int tx = x + static_cast<int>(18.0f * std::cos(d.yaw));
+            const int ty = y - static_cast<int>(18.0f * std::sin(d.yaw));
+            for (int ox = -1; ox <= 1; ++ox) c->LineTo(x + ox, y - 1, tx + ox, ty - 1, c->Pack(mi::kPaper), 3);
+        }
+        vm::Dot(c, x, y, 8, c->Pack(mi::kPaper));
+        vm::Dot(c, x, y, 5, c->Pack(mi::kInkBottom));
+        vm::Dot(c, x, y, 3, c->Pack(mi::kPaper));
+    }
+}
+
+// The picture without the pointers, in the ink look, into `c` (the panel's wash already in it).
+inline void Compose(dp::Canvas* c, mi::Painter* p, const Machine& m, bool paused, const dp::Canvas* toast) {
+    const mi::Metrics mm = mi::MenuMetrics();
+    const Page page = m.page();
+    mi::Header(c, mm, Title(m), p->Seal(SealName(m), mm.seal, c->bgra));
+    const std::vector<Button> buttons = m.Buttons();
+    for (size_t i = 0; i < buttons.size(); ++i) {
+        const Button& b = buttons[i];
+        const bool lit = b.enabled && (static_cast<int>(i) == m.focus() || static_cast<int>(i) == m.hover(0) ||
+                                       static_cast<int>(i) == m.hover(1));
+        const PageRow* row = b.item == Item::Row && b.index >= 0 && b.index < static_cast<int>(m.content().rows.size())
+                                 ? &m.content().rows[static_cast<size_t>(b.index)]
+                                 : nullptr;
+        const bool chosen = row && row->chosen && b.enabled;
+        const mi::State state = !b.enabled ? mi::State::Grey : lit ? mi::State::Lit : chosen ? mi::State::Chosen : mi::State::Plain;
+        mi::Stroke(c, p, b.x0, b.y0, b.x1, b.y1, state);
+        if (chosen) c->Fill(b.x0, b.y0 + 2, b.x0 + kChosenBar, b.y1 - 2, c->Pack(mi::kGold));
+        const dp::Rgba ink = b.enabled ? mi::kPaper : mi::kDim;
+        int x = b.x0 + 20;
+        int right = b.x1 - 18;
+        if (row) {
+            if (row->toggle) {
+                const int box = 36, bx = b.x0 + 12 + (chosen ? kChosenBar : 0), by = b.y0 + (b.y1 - b.y0 - box) / 2;
+                mi::Box(c, bx, by, box, lit, chosen, row->ticked);
+                x = bx + box + 16;
+            }
+            if (chosen && !row->tag.empty()) right = mi::Tag(c, mm, b.x1, b.y0, b.y1, row->tag) - 12;
+        }
+        const std::string label = Label(b, m);
+        if (b.item == Item::Resume) {
+            mi::Words(c, x, b.y0 + 18 + mm.navCap, label, mi::Face::Title, mm.navCap, mm.navMinCap, right - x, ink);
+            mi::Words(c, x, b.y0 + 78, paused ? "The game is paused." : "The game's controls are held.", mi::Face::Body,
+                      mm.lineCap, mm.lineMinCap, right - x, mi::kGold);
+            continue;
+        }
+        // The one-word buttons in the title's serif (the pages' links and actions too: "Mark",
+        // "Back", "Tales (2 open)"); the rows that name the player's own things or a setting's
+        // value ("Fort L3: Town ...", "Hair: game's") in Segoe UI.
+        const bool nav = b.item != Item::Row || (label.find(':') == std::string::npos && OneWord(label));
+        const mi::Face face = nav ? mi::Face::Title : mi::Face::Body;
+        const int cap = nav ? mm.navCap : mm.rowCap;
+        const int least = nav ? mm.navMinCap : mm.rowMinCap;
+        const int size = mi::FitCap(face, label, cap, least, right - x);
+        mi::Words(c, x, mi::MiddleBase(b.y0, b.y1, size), label, face, size, least, right - x, ink);
+    }
+    const auto line = [&](int top, const std::string& text, int right, dp::Rgba colour) {
+        mi::Words(c, 40, top + mm.lineCap, text, mi::Face::Body, mm.lineCap, mm.lineMinCap, right - 40, colour);
+    };
+    if (page == Page::Main) {
+        line(372, "Game: the game's own pause menu (skills, map,", 600, mi::kDim);
+        line(398, "options); the menu button closes it again.", 600, mi::kDim);
+        line(572, "Menu button or B: back to the game", 600, mi::kDim);
+    }
+    if (page == Page::Added) {
+        const auto& lines = m.content().lines;
+        const bool map = !m.content().dots.empty();
+        if (map) DrawMapInk(c, m.content().dots);
+        const bool left = map || m.content().side;
+        const size_t shown = lines.size() < static_cast<size_t>(kMaxLines) ? lines.size() : kMaxLines;
+        const int right = left ? kMapX0 - 16 : c->width - 40;
+        for (size_t i = 0; i < shown; ++i) line(96 + static_cast<int>(i) * kLineH, lines[i], right, mi::kPaper);
+    }
+    if (page == Page::ConfirmQuit) {
+        mi::Words(c, 40, 120 + mm.navCap, "Close the game?", mi::Face::Title, mm.navCap, mm.navMinCap, c->width - 80,
+                  mi::kPaper);
+        line(180, "Anything since the game's last save is lost.", c->width - 40, mi::kDim);
+        line(206, "B goes back.", c->width - 40, mi::kDim);
+    }
+    const bool toastUp = toast && !m.toast().empty() && toast->width > 0 && toast->height > 0;
+    if (toastUp) mi::Blit(c, *toast, kToastX, kToastBottom - toast->height);
+    if (!m.status().empty() && !toastUp) {
+        const int y = page == Page::Main ? 440 : 506;
+        const bool narrow = page == Page::Main || (page == Page::Added && m.content().side);
+        line(y, m.status(), narrow ? 600 : c->width - 40, mi::kGold);
+    }
+}
+
+// The whole panel: in the ink look (`ink`, vr_ui.txt `style ink`, the default) composed once per
+// state into `painter`'s kept picture (none: composed now) and copied, the pointers' dots over it;
+// else as before (DrawOld).
+inline void Draw(dp::Canvas* c, const Machine& m, const Hand hands[2], bool paused, const dp::Canvas* toast = nullptr,
+                 mi::Painter* painter = nullptr, bool ink = true) {
+    if (!ink) {
+        DrawOld(c, m, hands, paused, toast);
+        return;
+    }
+    mi::Painter local;
+    mi::Painter* p = painter ? painter : &local;
+    const uint64_t key = StateKey(m, paused, toast);
+    if (!p->Has(key, c->width, c->height, c->bgra)) {
+        dp::Canvas* base = p->Begin(c->width, c->height, c->bgra);
+        Compose(base, p, m, paused, toast);
+        p->Done(key);
+    }
+    p->CopyTo(c);
+    for (int h = 0; h < 2; ++h) {
+        if (!hands[h].onPanel) continue;
+        const int px = static_cast<int>(hands[h].u * static_cast<float>(c->width));
+        const int py = static_cast<int>(hands[h].v * static_cast<float>(c->height));
+        mi::Dot(c, px, py, 9, c->Pack(vm::kEdge));
+        mi::Dot(c, px, py, 6, c->Pack(vm::kDot));
     }
 }
 

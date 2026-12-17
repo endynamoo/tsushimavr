@@ -41,7 +41,8 @@ enum class Who : uint8_t {
     Mushin,        // the focus: LB let go and held again (Mushin.cpp)
     RealHit,       // finishers: X, Y, RT, LB let go (RealHit.cpp)
     StoryStamp,    // the spirit start's dismount: Y (StoryStampGame.cpp)
-    MapScroll,     // the map's scroll: BACK, B (HeadTracking.cpp)
+    MapScroll,     // the map's way: START, LB to its tab, B (HeadTracking.cpp)
+    FocusGrip,     // the focus grip at the ears: BACK (HeadTracking.cpp)
     Count
 };
 
@@ -61,6 +62,7 @@ inline const char* WhoName(Who w) {
         case Who::RealHit: return "realhit";
         case Who::StoryStamp: return "story stamp";
         case Who::MapScroll: return "map scroll";
+        case Who::FocusGrip: return "focus grip";
         default: return "?";
     }
 }
@@ -82,6 +84,7 @@ inline int Priority(Who w) {
         case Who::PromptStop: return 40;
         case Who::Thatch:
         case Who::Sneak:
+        case Who::FocusGrip:
         case Who::BladeWipe: return 30;
         default: return 0;
     }

@@ -181,8 +181,20 @@ int MultiHeld(int hand, multihold::Kind* kind);
 // not known), from the pose (they count for 0.2 s); and whether the left hand holds it now.
 void SetMapScrollMode(int mode);
 int MapScrollMode();
+int MapScrollSide();  // the hand that takes it: 0 left, 1 right (MapScroll.h TakingHand)
 void SetMapScrollReach(float scrollCm, float gadgetCm);
 bool MapScrollHeld();
+// The focus grip (map_scroll.txt focus_grip and focus_end, game/FocusGrip.h): its words from the
+// settings loop (`end` a mapscroll::FocusEnd); the hand that holds the game's focus now (0 left,
+// 1 right, -1 none). Any thread.
+void SetFocusGrip(bool on, int end);
+int FocusGripHand();
+// The game's map (MapScroll.h MapOpener): START, then LB to the game menu's Map tab until the
+// map's screen is up. `who` names the asker in the log (a string literal). Any thread; the input
+// thread presses.
+void AskGameMap(const char* who);
+// The way to the map walks the game menu's tabs now (the inventory leaves the Gear tab alone).
+bool MapOpening();
 // The right stick that turns the game camera to the bow's line, while it is drawn. It counts
 // for 0.15 s, and never while the player pushes the right stick.
 void SetBowSteer(float x, float y);

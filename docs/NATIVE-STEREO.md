@@ -2894,6 +2894,22 @@ brings the old saw back for an A/B. Log: `sunshine: sunshine.txt ON: the world's
   `ClosedForLoad`): no more sun snaps from the held hour to the world's clock and back at each menu
   (16:20-16:23: 12:00 -> 13:30, 13:54, 14:00, 14:05). A cutscene, the title or the prologue still
   give it back. Log: `held back: ... (a load); the sun's override kept at the held hour`.
+- **The weather request is kept through a load or a menu too** (fix/weather-through-menus,
+  2026-12-16, `KeepWeatherThroughGate`). The owner, 12:20 and 13:00 (FG on): "road textures break",
+  "the road and sky change". The 12:48 session's recording (bout359, t = 290 s, 12:52:55) shows the
+  path near him glossy and wet, with puddles, under a clear sky, the same in both eyes: in the real
+  images, so not frame generation (the made frames never reach the window). The log before it:
+  `world look: CLOSED (a load)` at 12:48:40, 12:51:14, 12:51:26, 12:51:35, 12:52:50, 12:53:09 (the
+  map and menus: neither play nor the menu camera is a "load"), each followed by `sunshine: weather:
+  our Clear request N taken away: the game's weather picks its own again`, and the request asked
+  again, blended, when play resumed. The game's own weather there was rain (the title's probe:
+  `1 request(s) [prio 1 id 0 Thunder ...]`): every map or menu let it rain for its length, the
+  wetness (the rain's puddles on the paths, `WETNESS_PUDDLE`) built up and dried only slowly after,
+  and the sky changed with it. Now our request stays through a load or a menu, as the sun's
+  override does; a cutscene, the title or the prologue still get the game's own weather. Log: `held
+  back: ... (a load); the sun's override kept at the held hour (no sun snap); our weather request
+  kept (no rain or wet roads from the game's own weather)`, and no `taken away` line at a menu.
+  Mushin's storm still asks for Thunder at priority 100 (its rain and wet roads are its own).
 - Note: sunshine.txt with no `hour` line is still `hour 12` (the default), so "no hour line" never
   meant a moving sun: the log says `the world's clock held at 12:00`. `hour off` lets it move.
 
@@ -3427,3 +3443,28 @@ tested setup is now what the launcher and the shipped defaults give:
   `fsr per_eye sharpen 0.3` (docs/UPSCALE.md "The launcher's automatic choice"). SMAA stays
   selectable (`vr_aa.txt`, which stays over all). Alternate eyes are unchanged (SMAA,
   `sharpen 0.6`).
+
+## The floor's holes at lod 6 (2026-12-16, the owner's live A/B; `lod_only=`)
+
+The owner, in the headset: whole patches of the ground missing past about 15 m, moving with the
+player, worse on head turns, in both eyes and in the real images (`real_only=1` and `far_hold=0`
+changed nothing; `occlusion_off=1` made it worse). Live, one word at a time (13:33-13:42):
+
+| Setting | Floor | Pop-in |
+|---|---|---|
+| lod 6 (all three scales) | patches missing | good |
+| lod 6 on +0x688 only (`lod_only=688`) | patches missing | worse |
+| lod 6 with grass 1, flowers 1, far 1 | patches missing | - |
+| lod 1 (the game's own) | whole | bad |
+| lod 2 | whole | bad |
+| **lod 4** | **whole** | **acceptable** |
+
+So the mesh-detail scale +0x688 past about x4 drops whole ground patches. Its readers (the
+proxy walk's 1/s, +0x784B00, +0x58C8AE, +0x9DA283, the occlusion job +0x9E6432, and +0x806160's
++0x625154, +0x627860, +0x6289FD, +0x633B30) were not narrowed down further [the A/B only]; the
+leading reading is that the detail asked for at x6 reaches past what the game streams or budgets
+for the ground. The shipped `stereo_profile.txt` is now `grass 1, flowers 1, far 1, bushes 1.5,
+shadows 1, near 1, lod 4`. `lod_only=688+68c+690` (or any of them; `all` by default) in
+native_stereo.txt picks which of the three scales take `lod_scale=`, for the next A/B.
+
+**Update 13:49-13:55:** lod 4 lost the floor again after a while; lod 1 (the game's own scale) stays whole and, in the owner's words, "looks the best". The shipped profile is now lod 1. The over-tuned multipliers (lod 6, grass 2.7, flowers 1.35) were chasing pop-in and broke the ground; the one non-1 value left is bushes 1.5 (LOD_ADJUST).

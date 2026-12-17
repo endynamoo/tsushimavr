@@ -468,6 +468,88 @@ int main() {
                   tsv::headwear::ParseHeadView("move_follow_back 120").unknown == 0);
     }
 
+    // 19. The move's view (owner 12:20 "back it up a bit so the tilt is slightly down"): the
+    //     words, the offset and the room's pitch, the ease within the fade, exactly gone after.
+    {
+        Settings d = Parse("");
+        Check("view: defaults 40 back, 20 up, 12 down",
+              Close(d.viewBackCm, 65.0f) && Close(d.viewUpCm, 8.0f) && Close(d.viewTiltDeg, 12.0f));
+        int bad = 0;
+        d = Parse("move_back_cm 50 move_up_cm 25 move_tilt_deg 15", &bad);
+        Check("view: words", bad == 0 && Close(d.viewBackCm, 50.0f) && Close(d.viewUpCm, 25.0f) &&
+                                 Close(d.viewTiltDeg, 15.0f));
+        d = Parse("move_back_cm 200 move_tilt_deg -5 move_up_cm x", &bad);
+        Check("view: out of range kept", bad == 3 && Close(d.viewBackCm, 65.0f) &&
+                                             Close(d.viewTiltDeg, 12.0f) && Close(d.viewUpCm, 8.0f));
+        Check("view: words skipped by the head view",
+              IsWord("move_back_cm") && IsWord("move_up_cm") && IsWord("move_tilt_deg") &&
+                  tsv::headwear::ParseHeadView("move_back_cm 40 move_up_cm 20 move_tilt_deg 12").unknown == 0);
+        // Facing +Y (90 deg): back is -Y, the forward goes down by the tilt, the left stays level.
+        float v[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 100, 200, 150, 1};
+        ApplyMoveView(v, 90.0f * kRad, 40.0f, 20.0f, 12.0f * kRad);
+        Check("view: back along his heading and up",
+              Close(v[12], 100.0f, 0.01f) && Close(v[13], 160.0f, 0.01f) && Close(v[14], 170.0f, 0.01f));
+        Check("view: forward pitched 12 down, the same heading",
+              Close(std::atan2(-v[2], std::hypot(v[0], v[1])) / kRad, 12.0f, 0.01f) &&
+                  Close(std::atan2(v[1], v[0]) / kRad, 90.0f, 0.01f));
+        Check("view: the left axis level (no roll)", Close(v[6], 0.0f, 1e-5f) && Close(v[4], -1.0f, 1e-5f));
+        Check("view: still orthonormal",
+              Close(v[0] * v[8] + v[1] * v[9] + v[2] * v[10], 0.0f, 1e-5f) &&
+                  Close(v[8] * v[8] + v[9] * v[9] + v[10] * v[10], 1.0f, 1e-5f));
+        // A headset looking 40 deg down already: the room's pitch adds, the head's own kept.
+        const float p = 40.0f * kRad;
+        float h[16] = {std::cos(p), 0, -std::sin(p), 0, 0, 1, 0, 0, std::sin(p), 0, std::cos(p), 0, 0, 0, 0, 1};
+        ApplyMoveView(h, 0.0f, 0.0f, 0.0f, 12.0f * kRad);
+        Check("view: the head's pitch kept, the room's added",
+              Close(std::atan2(-h[2], std::hypot(h[0], h[1])) / kRad, 52.0f, 0.01f));
+        float same[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1};
+        ApplyMoveView(same, 0.3f, 0.0f, 0.0f, 0.0f);
+        Check("view: all zero changes nothing", same[0] == 1.0f && same[12] == 5.0f && same[14] == 7.0f);
+        // The ease: nothing before the fade is black (40 ms), all by 120 ms, then exactly 0 after.
+        MoveViewEase e;
+        bool changed = false;
+        float w = e.Update(true, 0.011f, &changed);
+        Check("ease: the change seen, nothing yet", changed && w == 0.0f);
+        float at35 = 0.0f, at125 = 0.0f;
+        for (int ms = 11; ms <= 130; ms += 11) {
+            w = e.Update(true, 0.011f, &changed);
+            if (ms <= 35) at35 = w;
+            if (ms >= 121 && at125 == 0.0f) at125 = w;
+        }
+        Check("ease: still under the fade's black", at35 == 0.0f && at125 == 1.0f && w == 1.0f);
+        e.Update(false, 0.011f, &changed);
+        Check("ease out: the change seen", changed);
+        for (int i = 0; i < 12; ++i) w = e.Update(false, 0.011f, &changed);
+        Check("ease out: exactly gone", w == 0.0f && !changed);
+        // Wanted again half way out: from where it is, no jump.
+        e.Update(true, 0.011f);
+        for (int i = 0; i < 12; ++i) e.Update(true, 0.011f);
+        e.Update(false, 0.011f);
+        for (int i = 0; i < 7; ++i) e.Update(false, 0.011f);
+        const float mid = e.weight();
+        const float back = e.Update(true, 0.011f);
+        Check("ease: turned again mid-way, no jump", mid > 0.0f && mid < 1.0f && Close(back, mid, 1e-6f));
+    }
+
+    // 20. His head in the view (owner ~13:00): shown only while the view is moved, from inside the
+    //     fade's black (not before 40 ms) until it is back (hidden again by 120 ms of the out-fade).
+    {
+        MoveViewEase e;
+        bool shownEarly = false;
+        int ms = 0;
+        for (; ms <= 33; ms += 11) shownEarly |= MoveViewShowsHead(e.Update(true, ms ? 0.011f : 0.0f));
+        Check("head: not shown before the fade is black", !shownEarly);
+        for (; ms <= 132; ms += 11) e.Update(true, 0.011f);
+        Check("head: shown while the view is backed up", MoveViewShowsHead(e.weight()));
+        bool hiddenEarly = false;
+        e.Update(false, 0.011f);
+        for (int t = 11; t <= 33; t += 11) hiddenEarly |= !MoveViewShowsHead(e.Update(false, 0.011f));
+        Check("head: still shown while the view is still out (fade going black)", !hiddenEarly);
+        for (int t = 44; t <= 132; t += 11) e.Update(false, 0.011f);
+        Check("head: hidden again once the view is back, inside the fade",
+              !MoveViewShowsHead(e.weight()) && e.weight() == 0.0f);
+    }
+
     std::printf("move_follow_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

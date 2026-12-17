@@ -11,7 +11,7 @@ This is the foundation for loot. It **extends what exists** and adds no second i
 | Per-save equipment records keyed by the save's bytes | `Equipment.h`, `EquipmentGame.cpp` (equipment.txt) | Carries the gear inventory per save: a `<key>.gear.json` beside each `<key>.equip`. |
 | The Equipment page (views over the game's inventory and the mod's gear) | `InGameMenuEquipment.h`, `GameInventoryGame.cpp` (inventory.txt) | Reworked: paper doll left, inventory right, an item view with stats. |
 | Taken enemy weapons and their numbers | `ForeignWeapon.h` (`ClassSpec`, `NumbersOf`) | The loot table's weapon classes and names; a kept weapon's perks scale them. |
-| The back slot (one carried enemy weapon) | `BackSlot.h`, `ForeignWeaponGame.cpp` (back_slot.txt) | The physical half of the Back slot. |
+| The back's two slots (one carried enemy weapon and one shield) | `BackSlot.h`, `ForeignWeaponGame.cpp` (back_slot.txt) | The physical half of the Back slot. |
 | Jin's buffs (damage taken, Resolve) | `JinBuffs.h`, `JinBuffsGame.cpp` | Defence and Resolve perks go in through `SetExtra("your gear")`. |
 | The new-item banner | `ItemBanner*.h` (item_banner.txt) | "New: <item>" when loot first enters the inventory. |
 
@@ -71,7 +71,7 @@ weapon system already has (`ForeignWeapon.h` ClassSpec `damage`, `mass`), never 
 | Head, half mask, full mask, chest | built | the display path (SetDisplayedGearInSlot, display only) |
 | Charm 1, 2, 3 | **built** | data only (perks) |
 | Ghost weapon 1, 2 (the gadget belt: kunai, smoke) | built | the pouches' clip perks |
-| Off-hand (tanto, shield) | design | a shield already guards on the left forearm (ShieldGuard.h); a shield item would ride it as the Back item does |
+| Off-hand (tanto, shield) | design | a held shield already guards its side (ShieldGuard.h), a stowed one hangs on the back (BackSlot.h); a shield item would ride it as the Back item does |
 | Arms / bracers, legs | design | the game's gear kinds have no separate arm or leg display slot (GEARSLOTK 0..3 only): perks only, later |
 | Gourd, sticky bomb belt | design | the same as the pouches once the game's most is read for them |
 | Bow / quiver | design | the game's bow is its own (inventory slot 21); a quiver item would add arrows the way a pouch adds kunai |
@@ -94,7 +94,8 @@ after a load, and no spawn of a weapon object is known). So:
 
 The menu queues an action by item id; GearGame runs it on the game's thread with the same rules
 as the hands: Wear (from the inventory; what was worn there goes back into it), To the inventory,
-Drop (at your feet). A pouch for a gadget not unlocked is refused; a kept weapon without its
+Drop (it appears in front of your view at chest to waist height and falls to the ground: GearDrop.h,
+2026-12-16). A pouch for a gadget not unlocked is refused; a kept weapon without its
 physical one is refused. After each change the stats are summed again (`gear::TotalsOf`) and
 handed to their systems: the floor (read on every hit), the pouch counts, Jin's buffs, the taken
 weapon numbers (read at each take).
@@ -204,14 +205,18 @@ Now (`src/game/InGameMenuInventory.h`, the game side in `GameInventoryGame.cpp`,
 - Top: the satchel n/24 (k new), what is worn, the back slot and what is slung, the game's kunai and
   smoke-bomb counts, supplies and flowers, the summed stats; rows for the five groups with counts,
   Sort, and a link to Equipment.
-- Groups: **Worn** (the mod's worn pieces; the weapon slung or on the forearm), **Weapons** (katanas
+- Groups: **Worn** (the mod's worn pieces; the weapon slung, and the shield), **Weapons** (katanas
   and kept enemy weapons in the satchel; your own katana, tanto and bow, read only), **Gadgets &
   ammo** (pouches; the game's ammo and gadget counts, read only), **Satchel** (armour, charms),
   **Materials** (the game's materials, supplies, flowers, read only). Six a part, Next.
 - A piece: **Inspect** (its perk, what it does, what it replaces), **Equip**, **Unequip** (into the
-  satchel; "stash" in the log), **Drop it** (it lies 80 cm in front of you, marked and force-pullable;
-  with no world to put it in, it is removed).
+  satchel; "stash" in the log), **Drop it** (it appears 70 cm in front of your eye along the view's
+  heading, 55 cm under it, and falls to the ground found by a ray (a wall in the way: 25 cm in front);
+  marked and force-pullable; with no world to put it in, it is removed). Before 2026-12-16 it lay on
+  the ground 80 cm along Jin's root's forward, which in VR is often 70 deg off where you look.
 - Logs: `inventory: the Inventory page opened: ...` (the counts by group), `inventory: the Inventory
   page: <row> -> the <view> view`, `inventory: the Inventory page asks to <action> #id`, then
-  GearGame's `gear: EQUIPPED / STASHED ... from the VR menu`, `gear: ... lies at (...): dropped from the
-  VR menu, in front of the player`. The menu's `page main -> added ("<name>")` now names the page.
+  GearGame's `gear: EQUIPPED / STASHED ... from the VR menu`, `gear: DROPPED ... from the VR menu
+  (...): it appears at (...), 70 cm in front of your eye by the view's heading (N deg from Jin's
+  forward ...)`, `gear: the ground under ...: found by a ray, ...`, `gear: ... LANDED at (...) after
+  0.46 s, on ...`. The menu's `page main -> added ("<name>")` now names the page.

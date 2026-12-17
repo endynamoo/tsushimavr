@@ -89,9 +89,25 @@ inline const char* GroupName(Group g) {
     return "?";
 }
 
-// Stamped with no word about it: every item, unlock and tutorial kind. The pick-up tickers (Loot*),
-// the objectives, the prompts and the story's titles stay the game's.
-inline bool StampedByDefault(int kind) { return GroupOf(kind) != Group::Other; }
+// The pad's own words, which mean nothing in VR (the owner, 2026-12-17: "Make the UI changes"): the
+// "STANDOFF" prompt and the button hints. The prompt itself still works; only its text is not shown.
+inline constexpr int kInputHint = 11, kStandoff = 78;
+
+// Stamped with no word about it: every item, unlock and tutorial kind, and the two above. The
+// pick-up tickers (Loot*), the objectives, the other prompts (LOW HEALTH is an Alert, 9) and the
+// story's titles stay the game's.
+inline bool StampedByDefault(int kind) {
+    return GroupOf(kind) != Group::Other || kind == kInputHint || kind == kStandoff;
+}
+
+// The name of a place entered again ("KOMODA TOWN"), at the bottom right: HerodestAdvertise,
+// HerodestReentry, QuaternaryReentry. Bout 369's recording: fading in as the message comes, gone 6
+// to 7 s later. The HUD's layer shows it where the titles are meanwhile (xr/HudMoves.h RegionMove).
+inline bool RegionKind(int kind) { return kind >= 75 && kind <= 77; }
+inline constexpr uint64_t kRegionMs = 7500;
+inline bool RegionUp(uint64_t shownAt, uint64_t now) {
+    return shownAt != 0 && now >= shownAt && now - shownAt < kRegionMs;
+}
 
 // items.txt's `notices` word.
 enum class Mode : uint8_t {
