@@ -844,3 +844,25 @@ The cause (`Decap.h CauseOf`) is one of:
 
 Headwear's sites A/B feed the census (`decap::fragment::NoteSiteRecord`) while a head flies. The binder's
 caller is read from its frame (`[rbp+0x98]`: site A returns to `+0x6473E8`, site B to `+0xAAFD37`).
+
+
+## Bout 366: the game's head row left his own head on (2026-12-16 16:04)
+
+The owner: "Dismembering heads doesn't leave a stump and doesn't delete the original head, but does have an extra
+flying head." The cut was `HEAD off 56A23BE3000 (EliteSwordman2) ... TAKEN by the game's head row`, row
+`0F7FD04893972489`, slot set up by the mod, piece pushed 9.1 m/s.
+- **Why both heads showed:** DISMEMBER hides the groups the row names: `mongols_06_head` and the leader's helmet.
+  Its piece is that model, so the leader's head flies. A man who shows another head (here `C72640E0008F97BA`, with
+  hair `8444EAAF36273C50`) kept his own head, hair and gear on his shoulders, over the stump.
+- **The fix:** after the row's cut, `OwnHeadAfterRow` hides every head, hair and gear group he still shows (by
+  name, as the mod's own head does) and shows his neck stump. The piece flies and his shoulders are clean; it is
+  never both.
+- **The Oni masks:** the Oni mask keeper (`OniMasksGame` Tick) puts a mask back once the game has taken it off.
+  After a head cut, on either path, the mask is let go (`onimasks::Release`), so it is not put back on the stump.
+  The log line is `dismember: X his Oni mask let go with his head`.
+
+**Which path owns a head cut:** the game's head row where the man has one, because its piece is a real physical
+head, seen flying in the headset. Elsewhere, the mod's own head: the flying copy, or the clean cut when the main
+view does not take the copy (bouts 357 and 359). The HEAD off line names it: `[path: the game's head row]`,
+`[path: the mod's flying copy]`, `[path: the mod's puppet head]` or `[path: the mod's clean cut (head hidden)]`.
+`head_row game|own|off` in dismember.txt still picks the rule.

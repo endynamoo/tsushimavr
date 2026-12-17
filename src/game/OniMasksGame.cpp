@@ -294,6 +294,17 @@ bool Wearing(uintptr_t person) {
     return false;
 }
 
+bool Release(uintptr_t person) {
+    if (!person) return false;
+    for (Masked& m : g_masked) {
+        if (m.who == person) {
+            m = Masked{};
+            return true;
+        }
+    }
+    return false;
+}
+
 void Tick(uint64_t nowMs) {
     if (g_faulted || g_code != 1) return;
     if (nowMs - g_lastCheck >= kCheckMs) {
