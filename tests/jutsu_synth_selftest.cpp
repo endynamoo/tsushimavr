@@ -126,6 +126,27 @@ void TestCast() {
     Check("cast: dies away", Rms(b, 0.9, 1.0) < 0.5 * Rms(b, 0.17, 0.37));
 }
 
+// The four schools' casts (docs/JUTSU-TREE.md 2.3's sound lines): each its own, and what makes it so.
+void TestSchools() {
+    const js::Sound kinds[] = {js::Sound::CastCombat, js::Sound::CastElements, js::Sound::CastSpirit, js::Sound::CastStealth};
+    std::vector<float> b[4];
+    for (int i = 0; i < 4; ++i) {
+        b[i] = js::Render(kinds[i]);
+        Check((std::string(js::Name(kinds[i])) + ": a cast's sound").c_str(), js::CastLike(kinds[i]));
+        Check((std::string(js::Name(kinds[i])) + ": dies away").c_str(), Rms(b[i], 0.9, 1.0) < 0.35 * Rms(b[i], 0.1, 0.5));
+        for (int k = 0; k < i; ++k) Check((std::string(js::Name(kinds[i])) + ": its own").c_str(), b[i] != b[k]);
+        Check((std::string(js::Name(kinds[i])) + ": not the generic release").c_str(), b[i] != js::Cast());
+    }
+    Check("combat: low (more under 400 Hz than above)", Above(b[0], 400.0f) < 1.0);
+    Check("elements: opens with its crack", Rms(b[1], 0.0, 0.01) > 2.0 * Rms(b[1], 0.5, 0.6));
+    Check("elements: the rumble goes on under the fire", Energy(b[1], 0.3, 0.6, 60.0) > Energy(b[1], 0.3, 0.6, 400.0));
+    Check("spirit: the temple bell rings on at E5", Energy(b[2], 0.35, 0.8, 659.26) > 4.0 * Energy(b[2], 0.35, 0.8, 500.0));
+    Check("stealth: the quietest, no thump", js::Peak(b[3]) < js::Peak(b[0]) && js::Peak(b[3]) < js::Peak(b[1]) &&
+                                                 js::Peak(b[3]) < js::Peak(b[2]));
+    Check("cast-like: never the loop, the fizzle or none", !js::CastLike(js::Sound::Drone) && !js::CastLike(js::Sound::Fizzle) &&
+                                                               !js::CastLike(js::Sound::Count));
+}
+
 void TestFizzleAndDrone() {
     const std::vector<float> f = js::Fizzle();
     Check("fizzle: dull (little over 2 kHz)", Energy(f, 0.0, 0.05, 3000.0) < Energy(f, 0.0, 0.05, 170.0));
@@ -256,6 +277,7 @@ int main(int argc, char** argv) {
     TestEach();
     TestTicks();
     TestCast();
+    TestSchools();
     TestFizzleAndDrone();
     TestUrami();
     TestSumigakure();
