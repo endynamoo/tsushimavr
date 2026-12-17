@@ -1,8 +1,8 @@
-#include "game/SumigakureGame.h"
-#include "game/UramiGame.h"
 #include "game/HitLog.h"
 #include "core/PerfHook.h"  // perf/game-thread
 #include "game/ThreatCues.h"
+#include "game/SumigakureGame.h"
+#include "game/UramiGame.h"
 
 #include <windows.h>
 

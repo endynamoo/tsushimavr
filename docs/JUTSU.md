@@ -676,7 +676,8 @@ empty, read live) are at the top of the two headers; without its file each is th
 (Chi-Homura's healing fire, Kemuri's smoke alone). The costs are `ki.txt`'s.
 
 - **Urami** is Chi-Homura's fire, toggle, sword's trigger hold and sign, with no healing and no fire round the
-  body. A blade's cut that does damage marks the enemy (a small fire on the chest, bigger with the second
+  body (until Ikazuchi is registered too its sign stays Chi-Homura's, left forward: 2.0). A blade's cut that
+  does damage marks the enemy (a small fire on the chest, bigger with the second
   mark); the third (the second with two hands) bursts: one strike more, the game's Stun (no boss or duelist)
   and 0.1 Ki. While it is lit every enemy falls one strike sooner. No Ki for a burst: it goes out.
   - The burst's extra strike is given as RealHit makes the cut (`StrikeFloor`, `GrudgeCut`), so that the kill,
