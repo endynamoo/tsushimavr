@@ -127,6 +127,10 @@ inline const std::vector<Default>& All() {
         // game's guard window) stops the blade where it meets his weapon or shield; no forced
         // pose; a firm swing (x1) cuts through (EnemyGuard.h, docs/ENEMY-DEFEND.md).
         {L"enemy_guards.txt", "ai\n"},
+        // Guards wear, react and break (GuardStagger.h, docs/BRUTE-STAGGER.md; the owner,
+        // 2026-12-17: "re-implement stagger and force animation reacts when we hit shields").
+        // Empty: the code's defaults; its words are live.
+        {L"guard_stagger.txt", ""},
         // The shield's turns: the owner's live tuning (2026-12-16, round shields in either hand; the left
         // hand's shield_long mirrors by itself).
         {L"enemy_weapons.txt", "take\nshield_pitch 90\nshield_face 180\nshield_long 15\n"},

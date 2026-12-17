@@ -62,6 +62,7 @@ inline constexpr Past kPast[] = {
     {L"ghost_host.txt", "visible\n"},
     {L"grab_system.txt", ""},
     {L"guard_break.txt", ""},
+    {L"guard_stagger.txt", ""},
     {L"hand_interact.txt", ""},
     {L"hand_signs.txt", "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\nspell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\n"},
     {L"hand_signs.txt", "probe\nstep 90\ntolerance 22\nhold 0.2\nmenutap 1\nspell ghost_host R+90\nspell chi_homura L+90\nspell kemuri R-90\nspell guide L-90\nspell hachiman L-90R-90 L+90R+90\n"},

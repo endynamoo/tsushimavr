@@ -2636,6 +2636,17 @@ set_target_properties(heavy_swing_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for guards that wear, react and break (header only). Run:
+#   build\bin\guard_stagger_selftest.exe
+add_executable(guard_stagger_selftest tests/guard_stagger_selftest.cpp)
+target_include_directories(guard_stagger_selftest PRIVATE src)
+target_compile_options(guard_stagger_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(guard_stagger_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for enemies deciding to defend against real hits (header only). Run:
 #   build\bin\enemy_defend_selftest.exe
 add_executable(enemy_defend_selftest tests/enemy_defend_selftest.cpp)

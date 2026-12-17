@@ -43,6 +43,10 @@ void SetGuards(bool on, const std::string& text);
 // guard_break.txt: a swing that an enemy's shield or weapon stops wears his block points
 // down through the game's own hit, with no health damage (Broken.h), until his guard breaks.
 void SetGuardBreak(bool on);
+// guard_stagger.txt (GuardStagger.h, docs/BRUTE-STAGGER.md): every meant blade hit wears the
+// enemy's guard, he reacts to it, and a broken guard is open for a while; a raised shield is not
+// cut through. Without the file: guard_break.txt's rules.
+void SetGuardStagger(bool exists, const std::string& text);
 // finishers.txt: a swing that would kill presses X instead, for the game's finisher.
 void SetFinishers(bool on);
 // dodge_counter.txt (DodgeCounter.h): after a perfect dodge, a swing at an enemy out of reach

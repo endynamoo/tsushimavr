@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 #include "game/HeadKnock.h"
@@ -31,6 +32,23 @@ void Check(const char* name, bool ok) {
 }
 
 bool Near(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
+
+// The knock-down's entry carries HitLog.cpp's hook at every start: refused until 2026-12-17.
+void TestEntry() {
+    const uint8_t game[12] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x57, 0x48, 0x83, 0xEC, 0x40, 0x48, 0x8B};
+    uint8_t now[12];
+    std::memcpy(now, game, sizeof(now));
+    Check("entry: the game's own", kd::EntryOf(now, game, sizeof(now)) == kd::Entry::Plain);
+    now[0] = 0xE9;
+    now[1] = 0x12;
+    Check("entry: the mod's hook", kd::EntryOf(now, game, sizeof(now)) == kd::Entry::Hooked);
+    now[0] = 0xFF;
+    now[1] = 0x25;
+    Check("entry: a far hook", kd::EntryOf(now, game, sizeof(now)) == kd::Entry::Hooked);
+    now[0] = 0x40;
+    Check("entry: other code", kd::EntryOf(now, game, sizeof(now)) == kd::Entry::Wrong);
+    Check("entry: nothing read", kd::EntryOf(now, game, 0) == kd::Entry::Wrong);
+}
 
 void TestKinds() {
     using K = kd::Kind;
@@ -127,6 +145,7 @@ void TestConfig() {
 }  // namespace
 
 int main() {
+    TestEntry();
     TestKinds();
     TestAsk();
     TestThrow();
