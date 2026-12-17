@@ -1064,7 +1064,7 @@ const std::vector<std::string> kBodyBefore = {
     "ThrowReleasedGadgets(jin)",
     "dismember::Step(tick)",
     "gash::Step()",
-    "deathprobe::Step(jin)",
+    "gash::SelfStep(jin)", "deathprobe::Step(jin)",
     "ragdoll::Step(jin, ignore)",
     "hitreact::Step(jin)",
     "body::Step(jin)",
