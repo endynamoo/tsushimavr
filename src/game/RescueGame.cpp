@@ -14,6 +14,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/BrutePressGame.h"
 #include "game/FortressGame.h"
 #include "game/GameMove.h"
 #include "game/JinBuffsGame.h"
@@ -229,6 +230,10 @@ int RescuerOfBrain(uintptr_t brain) {
 // At +0xA8736E (the AI thread): a rescuer's brain reached its attack-start step. With the lift,
 // his own checks (+0xA79A30, +0xB0B600) are skipped for him: straight to the attack.
 void OnReach(SafetyHookContext& ctx) {
+    uintptr_t person = 0;
+    if (Read(ctx.rbx + kBrainPerson, &person, sizeof(person))) {
+        brutepress::Count(brutepress::Event::Try, person);
+    }
     if (!g_active.load(std::memory_order_acquire)) return;
     const int i = RescuerOfBrain(ctx.rbx);
     if (i < 0) return;
@@ -251,6 +256,10 @@ void OnReady(SafetyHookContext& ctx) {
 
 // At +0xA873C8: the attack began.
 void OnStarted(SafetyHookContext& ctx) {
+    uintptr_t person = 0;
+    if (Read(ctx.rbx + kBrainPerson, &person, sizeof(person))) {
+        brutepress::Count(brutepress::Event::Attack, person);
+    }
     if (!g_active.load(std::memory_order_acquire)) return;
     const int i = RescuerOfBrain(ctx.rbx);
     if (i < 0) return;
@@ -366,6 +375,7 @@ void Note(uintptr_t director, const DirectorNote& note) {
 // director that fights Jin and holds rescuers gets a melee wave with them as attackers, once a
 // kill.
 void OnDirector(SafetyHookContext& ctx) {
+    brutepress::OnDirector(ctx.rsi);  // before the wave's update reads the roles
     if (!g_active.load(std::memory_order_acquire)) return;
     const uintptr_t director = ctx.rsi;
     const uint32_t generation = g_generation.load(std::memory_order_relaxed);
@@ -905,6 +915,7 @@ void SetSettings(bool fileOn, const Settings& settings) {
 
 void OnImage(const feature::ImageCtx& ctx) {
     const uint64_t now = ctx.nowMs ? ctx.nowMs : GetTickCount64();
+    brutepress::OnImage(now);
     Settings s;
     {
         std::lock_guard lock(g_settingsLock);

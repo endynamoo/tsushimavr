@@ -77,6 +77,7 @@ Start here: the [README](../README.md), [STATUS.md](STATUS.md), [INSTALL.md](INS
 - [DODGE-WINDOW.md](DODGE-WINDOW.md): wider perfect dodge and perfect parry windows.
 - [ATTACK-LUNGE.md](ATTACK-LUNGE.md): a soft push toward the target with every swing (`lunge.txt`).
 - [RESCUE-AGGRESSION.md](RESCUE-AGGRESSION.md): enemies rush in during Jin's finishers and assassinations.
+- [BRUTE-PRESS.md](BRUTE-PRESS.md): brutes hardly roll, and one at a time presses the attack.
 - [DISMEMBER.md](DISMEMBER.md): a killing cut takes the head or a limb.
 - [DECAPITATION.md](DECAPITATION.md): research: the head off on a neck kill (own head, the game's head row, a flying head).
 - [RAGDOLL.md](RAGDOLL.md): deaths and the ragdoll.

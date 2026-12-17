@@ -142,6 +142,7 @@ add_library(tsushimavr SHARED
     src/game/ChallengeGame.cpp
     src/game/MoreAttackers.cpp
     src/game/RescueGame.cpp
+    src/game/BrutePressGame.cpp
     src/game/WaveTrace.cpp
     src/game/MoreEnemies.cpp
     src/game/SpawnSystem.cpp
@@ -2857,6 +2858,17 @@ add_executable(rescue_selftest tests/rescue_selftest.cpp)
 target_include_directories(rescue_selftest PRIVATE src)
 target_compile_options(rescue_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(rescue_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the brutes' press and the dodge shares by kind (header only, BrutePress.h). Run:
+#   build\bin\brute_press_selftest.exe
+add_executable(brute_press_selftest tests/brute_press_selftest.cpp)
+target_include_directories(brute_press_selftest PRIVATE src)
+target_compile_options(brute_press_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(brute_press_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
