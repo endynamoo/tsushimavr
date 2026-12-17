@@ -284,7 +284,39 @@ void Words() {
 
 }  // namespace
 
+// The air dash: the kills from above alone, the plunge one of them, and never the same twice running.
+void TestAir() {
+    Context c;
+    c.air = true;
+    for (const Blade blade : {Blade::Katana, Blade::Tanto}) {
+        Picker p(77);
+        uint64_t was = 0;
+        int plunges = 0;
+        bool only = true, varied = true, some = true;
+        for (int i = 0; i < 60; ++i) {
+            const Order o = p.Next(c, blade);
+            some = some && o.count >= 3;
+            for (int k = 0; k < o.count; ++k) {
+                only = only && (o.kill[k]->needs == Needs::Air || o.kill[k]->key == kPlunge) && o.kill[k]->key != kFromLedge &&
+                       o.kill[k]->key != kPlungeHeavy;
+            }
+            varied = varied && o.kill[0]->key != was;
+            was = o.kill[0]->key;
+            plunges += was == kPlunge;
+            p.Answered(was, true);
+            p.Ended(was, true);
+        }
+        Check("air: at least three kills", some);
+        Check("air: from above only, the brutes' not for others", only);
+        Check("air: never the same twice running", varied);
+        Check("air: the plunge is one of them, not the last resort", plunges >= 10 && plunges <= 30);
+    }
+    Check("air: a brute's own too", Eligible(*Find(kPlungeHeavy), [] { Context b; b.air = b.brute = true; return b; }(), Blade::Katana));
+    Check("air: none of them on the ground", !Eligible(*Find(0xD1B0DD3115D22DD2ull), Context{}, Blade::Katana));
+}
+
 int main() {
+    TestAir();
     Catalogue();
     Variety();
     Suits();

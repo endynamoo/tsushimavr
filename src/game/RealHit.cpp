@@ -5380,6 +5380,40 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         if (counter && !suffering) {
             blockhit::CounterUsed();
         }
+        // A killing swing's finisher is one of the game's kills too, by how the blade met him (the owner,
+        // bout 377: "finisher animations keep repeating we need to mix it up": five of five were the same
+        // row). None taken: the one finisher, or X, as before.
+        if (kind == gamemove::Kind::Finisher && gameKills && !counter && !suffering) {
+            namespace kf = katanafinish;
+            kf::Met met;
+            for (int i = 0; i < 3; ++i) {
+                met.at[i] = landed.at[i];
+                met.move[i] = landed.move[i];
+            }
+            met.thrust = thrust;
+            if (Read(target + 0x180, met.feet, sizeof(met.feet)) && Read(jin + 0x180, met.jin, sizeof(met.jin)) &&
+                Read(target + 0x150, met.forward, sizeof(met.forward))) {
+                int joint = -1;
+                met.neckKnown = dismember::NeckPoint(jin, target, met.neck, &joint);
+                const kf::Settings s = TwoHandSettings();
+                kf::Context context =
+                    kf::ContextOf(s, kf::Read(s, met), FoeOf(target).foe == guardstagger::Foe::Brute);
+                context.head = context.mayBehead = false;  // the beheading is the two-hand finisher's and the counters'
+                Hit own = hit;
+                own.amount = std::fmax(hit.amount, g_before + 1.0f);
+                own.throughGuard = true;
+                int asked = 0;
+                if (const kf::Kill* k = PlayKill("finisher", jin, target, own, context, kf::Blade::Katana, g_before, plain,
+                                                 false, GetTickCount64(), &asked)) {
+                    Log("finisher: swing %u would kill: %s on %llX (%.2f health)", g_swingNumber, k->name,
+                        static_cast<unsigned long long>(target), g_before);
+                    arbiter::NoteHit();
+                    xr::HitLanded(1.0f, true);
+                    KiKill(target, "the game's finisher");
+                    return true;
+                }
+            }
+        }
         if (lowerForX && kind == gamemove::Kind::Finisher && !suffering) {
             LowerHealth(target, plain * 0.5f);
             Log("finisher: swing %u kills by its own damage (%.1f into %.2f health): his health "
@@ -12724,8 +12758,23 @@ bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage
             std::lock_guard guard(g_tantoLock);
             config = g_tanto.config;
         }
-        uint64_t yesKey = 0;
-        if (AskFromAbove(jin, target, config.air, own, true, now, &yesKey, &why)) {
+        // One of the kills from above, never one of the last two ("mix it up", bout 377); then tanto.txt's
+        // own keys.
+        katanafinish::Context context;
+        context.air = true;
+        context.brute = FoeOf(target).foe == guardstagger::Foe::Brute;
+        int asked = 0;
+        const katanafinish::Kill* play =
+            PlayKill(airdash::kName, jin, target, own, context,
+                     katana ? katanafinish::Blade::Katana : katanafinish::Blade::Tanto, before, 2.0f * before, false, now, &asked);
+        if (play && play->head) {
+            g_headDue = HeadDue{};
+            g_headDue.target = target;
+            g_headDue.at = now;
+            g_headDue.byGame = true;
+        }
+        uint64_t yesKey = play ? play->key : 0;
+        if (play || AskFromAbove(jin, target, config.air, own, true, now, &yesKey, &why)) {
             Log("%s: the game PLAYS its kill from above on %llX, key %016llX", airdash::kName,
                 static_cast<unsigned long long>(target), static_cast<unsigned long long>(yesKey));
             arbiter::NoteHit();

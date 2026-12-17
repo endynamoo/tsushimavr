@@ -29,7 +29,7 @@
 // finishers.txt words (the file on; a word alone is its first value):
 //   two_hand on|off          the two-hand finishers
 //   two_hand_head on|off     the beheading on a head or neck strike (off: a finisher there too)
-//   two_hand_reach <cm>      how near his neck joint counts as the neck (10 to 60; 30)
+//   two_hand_reach <cm>      how near his neck joint counts as the neck (10 to 60; 36)
 //   two_hand_behead quick|full   the 1.6 s beheading, or the long one the game plays before
 //                            witnesses (he is seized, turned and beheaded: 7 s; untested)
 
@@ -263,6 +263,7 @@ struct Context {
     uint8_t stroke = 0;     // kThrust, kFromRight...: the kills that suit it first (0: all alike)
     bool behind = false;    // the samurai stands behind him
     bool brute = false;     // a brute's body: the kills made for it first
+    bool air = false;       // the air dash: the kills from above alone, the plunge one of them
 };
 
 struct Order {
@@ -270,9 +271,17 @@ struct Order {
     int count = 0;
 };
 
+inline constexpr uint64_t kPlunge = 0x0F2E4D09AEDED8E2ull;       // dfa_light
+inline constexpr uint64_t kPlungeHeavy = 0x0F2E4D0995CFB51Full;  // dfa_heavy
+inline constexpr uint64_t kFromLedge = 0xB09DF8EEC81D1F13ull;    // fear_kill_quick_dfa_ledge
+
 // Whether a kill may be asked here at all.
 inline bool Eligible(const Kill& k, const Context& c, Blade blade) {
     if (!(k.with & (blade == Blade::Katana ? kWithKatana : kWithTanto))) return false;
+    if (c.air) {
+        if (k.key == kPlunge) return true;
+        return k.needs == Needs::Air && k.seconds > 0.0f && k.key != kFromLedge && (k.key != kPlungeHeavy || c.brute);
+    }
     if (k.side == Side::Front && c.behind) return false;
     if (k.side == Side::Back && !c.behind) return false;
     if (k.needs != Needs::None && !(k.needs == Needs::Brute && c.brute)) return false;
@@ -294,7 +303,7 @@ public:
         for (int i = 0; i < kKillCount; ++i) {
             const Kill& k = kKills[i];
             if (!Eligible(k, c, blade)) continue;
-            if (k.reserve) {
+            if (k.reserve && !c.air) {
                 sure = &k;
                 continue;
             }
@@ -376,7 +385,7 @@ struct Settings {
     bool on = true;
     bool head = true;
     bool full = false;     // two_hand_behead full
-    float reach = 30.0f;   // cm from his neck joint
+    float reach = 36.0f;   // cm from his neck joint
     bool operator==(const Settings& o) const {
         return on == o.on && head == o.head && full == o.full && reach == o.reach;
     }
