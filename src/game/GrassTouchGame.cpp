@@ -2,7 +2,10 @@
 
 #include <windows.h>
 
+#include <d3d12.h>
+
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -10,120 +13,92 @@
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <utility>
 
 #include "common/Log.h"
+#include "core/PerfHook.h"
 #include "feature/Feature.h"
-#include "game/EffectCatalogue.h"
-#include "game/PsysKindList.h"
-#include "game/PsysLookupGame.h"
 
 namespace tsv::grasstouch {
 namespace {
 
-// --- The game's places (build v1053.9.1110.1020) --------------------------------------------------
+// --- The game's places (build v1053.9.1110.1020; docs/GRASS-TOUCH.md) ------------------------------
 
-constexpr uintptr_t kLocalHero = 0x34DBC30;  // Jin (StandoffWatch.h)
+constexpr uintptr_t kLocalHero = 0x34DBC30;  // the player (StandoffWatch.h)
 constexpr uintptr_t kPalette = 0x278;        // world joints: joint i at entry i + 1 (DeathProbe.h)
 constexpr uintptr_t kPaletteStride = 0x40;
 
+// The displacement maps' object: two render targets (one a tick, by the frame counter's lowest
+// bit), the map's centre in the world, and the block of constants the grass's shader reads.
+constexpr uintptr_t kMaps = 0x181AF30;
+constexpr uintptr_t kFrameCounter = 0x1A06750;  // the tick adds 1 to it (SyncStereo.h)
+constexpr uintptr_t kTargets = 0x18, kTargetSize = 0x628, kColour = 0x28;
+constexpr uintptr_t kCentre = 0xC80;
+// The object's first floats: the map's scale; the push away from the camera (scale, exponent,
+// reach in cm, the height's share below and above the camera).
+constexpr int kTuning = 6;
+// A texture's record and its D3D12 resource, as the game's own clear (+0x4FA690) reads them.
+constexpr uintptr_t kRecord = 0x18, kPoolIndex = 0x38, kPoolCopy = 0x3C, kOwnHolder = 0x20,
+                    kResource = 0x8;
+constexpr uintptr_t kPools = 0x149CD38, kPoolCopies = 0x149CEA8;
+
 struct Code {
+    const char* what;
     uintptr_t offset;
-    uint8_t bytes[32];
+    uint8_t bytes[80];
     size_t size;
 };
 
-// The particle systems (psys), as EFFECT-CATALOGUE-2026-12-08.md found them and Chi-Homura starts
-// them: a resource of kind 0x3C8 in a prefab table, by its name hash. TRIGGER_PSYS (+0xCEFC60)
-// does +0x58DA70 (the search, the kind checked at +0x58DA86), then TriggerPsys(psys, entity)
-// (+0x747E30): the psys instanced as the entity's child and started. StopPsys(psys, mode, fade)
-// is +0x74DC30; the instance is counted at +8 and released by +0x7E0560 at 0.
-constexpr Code kPsysTrigger{0x747E30,
-                            {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20, 0x4C,
-                             0x8B, 0xC2, 0x45, 0x33, 0xC9, 0x48, 0x8B, 0x52},
-                            19};
-constexpr Code kPsysKindCheck{0x58DA86, {0x8B, 0x50, 0x10, 0x81, 0xC2, 0x38, 0xFC, 0xFF, 0xFF}, 9};
-constexpr Code kPsysStop{0x74DC30,
-                         {0x48, 0x89, 0x5C, 0x24, 0x18, 0x55, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC,
-                          0x40, 0x48, 0x8B, 0x01},
-                         16};
-constexpr Code kRelease{0x7E0560,
-                        {0x48, 0x85, 0xC9, 0x74, 0x0C, 0x48, 0x8B, 0x01, 0xBA, 0x01, 0x00, 0x00,
-                         0x00, 0x48, 0xFF, 0x60},
-                        16};
+// The pass that clears the map and then draws the displacement particles into it: its begin
+// (+0x60EF20, of one argument, the device context, kept in rdi) is first in the render passes'
+// table (+0x1222BE0) and runs in each render. Hooked right after its call of the clear, where
+// the particles are still to come.
+constexpr uintptr_t kCleared = 0x60EFF0;
+constexpr Code kCodes[] = {
+    {"the map's pass", 0x60EF20,
+     {0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8B, 0xF9, 0x0F, 0x29,
+      0x74, 0x24, 0x20},
+     18},
+    // mov rdx, rdi; mov r9d, [rsp + 0x40]; call the clear; then kCleared: mov rbx, [rsp + 0x48].
+    {"after its clear", 0x60EFE3, {0x48, 0x8B, 0xD7, 0x44, 0x8B, 0x4C, 0x24, 0x40, 0xE8, 0xD0, 0xE3, 0xEC,
+      0xFF, 0x48, 0x8B, 0x5C, 0x24, 0x48, 0x33, 0xC0}, 20},
+    // lea rcx, [the maps' object]; call +0xAB9F30: the bytes hold the object's address.
+    {"its target", 0x60EFA0,
+     {0x48, 0x8D, 0x0D, 0x89, 0xBF, 0x20, 0x01, 0xE8, 0x84, 0xAF, 0x4A, 0x00}, 12},
+    // [frame counter] & 1, times 0x628, plus 0x18.
+    {"which map", 0xAB9F30,
+     {0x8B, 0x05, 0x1A, 0xC8, 0xF4, 0x00, 0x83, 0xE0, 0x01, 0x48, 0x69, 0xC0, 0x28, 0x06, 0x00,
+      0x00, 0x48, 0x83, 0xC0, 0x18, 0x48, 0x03, 0xC1, 0xC3},
+     24},
+    // The texture's record to its D3D12 resource (kPools and kPoolCopies are in the bytes).
+    {"its resource", 0x4FA6F0,
+     {0x48, 0x8B, 0x43, 0x18, 0x48, 0x63, 0x48, 0x38, 0x85, 0xC9, 0x78, 0x28, 0x83, 0x3D, 0xA5,
+      0x27, 0xFA, 0x00, 0x00, 0x74, 0x05, 0x8B, 0x50, 0x3C, 0xEB, 0x02, 0x33, 0xD2, 0x48, 0x8B,
+      0x05, 0x25, 0x26, 0xFA, 0x00, 0x48, 0x8D, 0x0C, 0x49, 0x48, 0x63, 0xD2, 0x48, 0x8B, 0x0C,
+      0xC8, 0x48, 0x8B, 0x04, 0xD1, 0xEB, 0x04, 0x48, 0x8B, 0x40, 0x20, 0x8B, 0x4B, 0x0C, 0x0F,
+      0x57, 0xC0, 0x48, 0x8B, 0x70, 0x08},
+     66},
+    // The clear: list = [[context]], its vtable's +0x180 (ClearRenderTargetView).
+    {"the game's clear", 0x4FA7D4,
+     {0x48, 0x8B, 0x08, 0x48, 0xC7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x01,
+      0xFF, 0x90, 0x80, 0x01, 0x00, 0x00},
+     21},
+    // The shader's block: the centre read at +0xC80, the block kept at +0xCA0.
+    {"the shader's block", 0xABA080,
+     {0x0F, 0x10, 0x87, 0x80, 0x0C, 0x00, 0x00, 0x48, 0x89, 0x87, 0xA0, 0x0C, 0x00, 0x00}, 14},
+    // The grass's draw binds that block (+0x181BBD0 is the object's +0xCA0).
+    {"the grass's read of it", 0x79A9E8, {0x48, 0x8B, 0x15, 0xE1, 0x11, 0x08, 0x01}, 7},
+};
 
-// Placing an instance (docs/GRASS-TOUCH.md). A psys instance (constructor +0x73D030, vtable
-// +0x1148088) is a transform node (+0x939080): +0x38 its parent, +0xF0 the parent's joint
-// (-1: the parent's own matrix), +0xF4 attached, +0x100 scale, +0x110 rotation (a quaternion),
-// +0x120 place, all local to that joint. Its world place is worked out on each read
-// (+0x93FE50: palette [parent+0x278] entry joint + 1, times the local place), so it follows the
-// joint every frame. Its vtable +0x160 (+0x93FD30) tells a started system its place changed.
-// Checked: the constructor's vtable store, the world read's field offsets, and the notify.
-constexpr Code kPsysVtableStore{0x73D053, {0x48, 0x8D, 0x05, 0x2E, 0xB0, 0xA0, 0x00, 0x48, 0x89, 0x07},
-                                10};
-constexpr uintptr_t kPsysVtable = 0x1148088;  // 0x73D05A + 0xA0B02E
-constexpr Code kWorldRead{0x93FEDB,
-                          {0x48, 0x8B, 0x4B, 0x38, 0x48, 0x85, 0xC9, 0x74, 0x5D, 0x80, 0xBB,
-                           0xF4, 0x00, 0x00, 0x00, 0x00, 0x74, 0x54, 0x0F, 0x10, 0x8B, 0x20,
-                           0x01, 0x00, 0x00, 0x48, 0x63, 0x83, 0xF0, 0x00, 0x00, 0x00},
-                          32};
-constexpr Code kNotify{0x93FD30,
-                       {0xF6, 0x81, 0xE2, 0x00, 0x00, 0x00, 0x04, 0x74, 0x0A, 0x48, 0x8B, 0x01, 0x48,
-                        0xFF, 0xA0, 0x58, 0x01, 0x00, 0x00, 0xC3},
-                       20};
-constexpr uintptr_t kVtNotify = 0x160;
-
-// Every loaded psys (PsysKindList.h): the game's own walk of the scene's psys list (+0x74DB1D:
-// mov edx, 0x3C8; lea rcx, [rip -> +0x1ED1FD0]; call +0x85F2C0; mov rax, [rax]; lea rbx,
-// [rax + 0x20]), the list's place in the scene (+0x85F2C0: kind * 16 + 0x12078), and a psys's
-// live instances (+0x747BD5: count [res + 0x98], handles [res + 0x90]). The scene's address and
-// the call are in the first check's bytes, so another build fails it.
-constexpr Code kKindWalk{0x74DB1D,
-                         {0xBA, 0xC8, 0x03, 0x00, 0x00, 0x48, 0x8D, 0x0D, 0xA7, 0x44, 0x78, 0x01,
-                          0xE8, 0x92, 0x17, 0x11, 0x00, 0x48, 0x8B, 0x00, 0x48, 0x8D, 0x58, 0x20},
-                         24};
-constexpr Code kKindHead{0x85F2C0,
-                         {0x48, 0x63, 0xC2, 0x48, 0xC1, 0xE0, 0x04, 0x48, 0x05, 0x78, 0x20, 0x01,
-                          0x00, 0x48, 0x03, 0xC1, 0xC3},
-                         17};
-constexpr Code kInstanceArray{0x747BD5,
-                              {0x39, 0x9A, 0x98, 0x00, 0x00, 0x00, 0x7E, 0x39, 0x4C, 0x8B, 0xC3,
-                               0x48, 0x8B, 0x82, 0x90, 0x00, 0x00, 0x00},
-                              18};
-constexpr int kMostInstancesRead = 64;  // a psys's instances looked at in the census
-constexpr int kMostUnderJin = 16;       // census lines of psys under Jin
-constexpr int kMostTop = 6;             // census lines of the most-instanced psys
-constexpr int kJinDepth = 3;            // an instance's parents looked at for Jin
-constexpr uintptr_t kNodeParent = 0x38, kNodeJoint = 0xF0, kNodeAttached = 0xF4,
-                    kNodeRotation = 0x110, kNodePlace = 0x120;
-// A node's children: [node+0x2C8] the first, each child's next at +0x40 (+0x9D6360).
-constexpr uintptr_t kChildren = 0x2C8, kNextChild = 0x40;
-constexpr int kMostChildren = 512;
-
-// An object's prefab table: [[[object+0x28]+0x30]]; rows {hash, resource} (16 bytes, sorted
-// signed) at [table+0x30], count [table+0x38]; a resource's kind at +0x10, its own name hash at
-// +0x18 (the game writes it there when it makes one: +0x59F740, +0x6DAF78) [static].
-constexpr uintptr_t kObjResource = 0x28, kResTables = 0x30, kTableRows = 0x30, kTableCount = 0x38,
-                    kResKind = 0x10, kResHash = 0x18;
-constexpr int32_t kTableMost = 1 << 16;
-constexpr uintptr_t kHandleRefs = 0x8;
-constexpr uintptr_t kPsysRunning = 0x150;  // the running system; 0 once it is over
-constexpr int kMostAncestors = 6;
-
-using PsysTriggerFn = uintptr_t (*)(uintptr_t psys, uintptr_t entity);
-using PsysStopFn = void (*)(uintptr_t psys, int32_t mode, float fade);
-using ReleaseFn = void (*)(uintptr_t handle);
-using WeakFn = bool (*)(uintptr_t object);
-using NotifyFn = void (*)(uintptr_t object);
-
-constexpr uint64_t kTickMs = 100;        // the game's thread looks this often
-constexpr uint64_t kAgainMs = 150;       // a psys that ended is started again this often
-constexpr uint64_t kArmsRetryMs = 1000;  // the arms not read: tried again
-constexpr uint64_t kFindRetryMs = 2000;  // no psys found: looked for again
+constexpr uint64_t kLogMs = 10000;
 constexpr uint64_t kProbeMs = 5000;      // `probe`: the shapes logged this often
-constexpr int kMostSpawned = kMostEmitters;
-constexpr int kMostListed = 48;          // `probe`: psys rows logged per table
+constexpr uint64_t kProofMs = 10000;     // `probe`: the map read back this often
+constexpr uint64_t kProofWaitMs = 1000;  // the copy's frames are over on the GPU by then
+constexpr uint32_t kProofAfter = 120;    // the first proof: after this many written passes
+constexpr uint64_t kBladeFreshMs = 250;
+constexpr UINT kRtvs = 16;
 
-// --- Guarded reads and calls (no C++ objects in the functions with __try) -------------------------
+// --- Guarded reads (no C++ objects in the functions with __try) -----------------------------------
 
 bool Read(uintptr_t address, void* out, size_t size) {
     if (address < 0x10000) return false;
@@ -140,146 +115,69 @@ bool ReadValue(uintptr_t address, T* out) {
     return Read(address, out, sizeof(T));
 }
 
-bool Same(uintptr_t base, const Code& code) {
+bool SameCode(uintptr_t base, const Code& code) {
     uint8_t got[sizeof(code.bytes)] = {};
     return Read(base + code.offset, got, code.size) && std::memcmp(got, code.bytes, code.size) == 0;
 }
 
-// TriggerPsys(psys, entity) as TRIGGER_PSYS does, a count kept on the instance (`*kept` false
-// when its kind keeps none: then it is not ours to stop). 0 on failure.
-uintptr_t CallTrigger(uintptr_t base, uintptr_t psys, uintptr_t entity, bool* kept) {
-    *kept = false;
-    __try {
-        const uintptr_t object =
-            reinterpret_cast<PsysTriggerFn>(base + kPsysTrigger.offset)(psys, entity);
-        if (!object) return 0;
-        const uintptr_t vt = *reinterpret_cast<const uintptr_t*>(object);
-        const WeakFn weak = *reinterpret_cast<const WeakFn*>(vt + 0x28);
-        if (!weak(object)) {
-            ++*reinterpret_cast<volatile int32_t*>(object + kHandleRefs);
-            *kept = true;
-        }
-        return object;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
-}
-
-// The instance put on `joint` of its parent at `place` (cm, in that joint's frame), upright in
-// it, and the running system told. Only on the psys class this was read from.
-bool Place(uintptr_t base, uintptr_t object, int32_t joint, const float place[4]) {
-    __try {
-        const uintptr_t vt = *reinterpret_cast<const uintptr_t*>(object);
-        if (vt != base + kPsysVtable) return false;
-        *reinterpret_cast<int32_t*>(object + kNodeJoint) = joint;
-        *reinterpret_cast<uint8_t*>(object + kNodeAttached) = 1;
-        float* rot = reinterpret_cast<float*>(object + kNodeRotation);
-        rot[0] = 0.0f;
-        rot[1] = 0.0f;
-        rot[2] = 0.0f;
-        rot[3] = 1.0f;
-        std::memcpy(reinterpret_cast<void*>(object + kNodePlace), place, sizeof(float) * 4);
-        const uintptr_t notify = *reinterpret_cast<const uintptr_t*>(vt + kVtNotify);
-        if (notify == base + kNotify.offset) reinterpret_cast<NotifyFn>(notify)(object);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-// A kept instance stopped (when `stop`) and its count given back.
-bool LetPsys(uintptr_t base, uintptr_t object, bool stop) {
-    if (!object) return false;
-    __try {
-        if (stop) reinterpret_cast<PsysStopFn>(base + kPsysStop.offset)(object, 0, 0.0f);
-        volatile int32_t* refs = reinterpret_cast<volatile int32_t*>(object + kHandleRefs);
-        if (--*refs == 0) reinterpret_cast<ReleaseFn>(base + kRelease.offset)(object);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-bool PsysRuns(uintptr_t object) {
-    uintptr_t running = 0;
-    return ReadValue(object + kPsysRunning, &running) && running != 0;
-}
-
-// --- Finding the psys -------------------------------------------------------------------------------
-
-uintptr_t PrefabTable(uintptr_t object) {
-    uintptr_t res = 0, tables = 0, table = 0;
-    return object && ReadValue(object + kObjResource, &res) && ReadValue(res + kResTables, &tables) &&
-                   ReadValue(tables, &table) && table >= 0x10000
-               ? table
-               : 0;
-}
-
-bool TableRows(uintptr_t table, uintptr_t* rows, int32_t* count) {
-    return table && ReadValue(table + kTableRows, rows) && ReadValue(table + kTableCount, count) &&
-           *rows >= 0x10000 && *count > 0 && *count <= kTableMost;
-}
-
-bool IsPsysResource(uintptr_t res) {
-    int32_t kind = 0;
-    return res >= 0x10000 && ReadValue(res + kResKind, &kind) && fxcat::IsPsys(kind);
-}
-
-// The psys named `hash` in `table`, or 0: PsysLookupGame's search (a row's second word is a
-// holder whose first word is the resource: the fix of 2026-12-08). Read only.
-using psyslookup::PsysIn;
-
 // --- State ----------------------------------------------------------------------------------------
 
 std::atomic<uintptr_t> g_base{0};
-std::atomic<int> g_ready{-1};  // -1 not checked, 0 other bytes, 1 found
-std::atomic<int> g_kinds{-1};  // the scene's psys list: -1 not checked, 0 other bytes, 1 found
+std::atomic<bool> g_ready{false};
+SafetyHookMid g_passHook;
 
-std::mutex g_lock;
-Settings g_settings;
-uint64_t g_settingsRev = 0;  // bumped by SetSettings
+enum class Miss : int { kNone, kNoContext, kNoTarget, kNoResource, kNotTheMap, kOffCorner, kNoRtv,
+                        kFault, kCount };
 
-// The game's thread only.
-struct Spawned {
-    uintptr_t psys = 0;    // the resource
-    uintptr_t object = 0;  // the instance (counted when `kept`)
-    bool kept = false;
-    int32_t joint = kRootJoint;
-    float place[4] = {};
-    int part = kBody;
-    uint64_t lastStart = 0;
-    bool alone = false;  // started without a count: the game's, left alone
-    bool held = false;   // an arm point held at the body while its arm is raised
-};
-Spawned g_spawned[kMostSpawned];
-int g_spawnedCount = 0;
-uintptr_t g_spawnedJin = 0;
-uint64_t g_spawnedRev = ~0ull;
-bool g_spawnedArms = false;  // the arms were placed (else tried again)
-bool g_found = false;        // a psys was found for the last spawn
-uint64_t g_foundHash = 0;    // the first psys found (for the 10 s line)
-uint64_t g_lastTick = 0, g_lastArms = 0, g_lastFind = 0, g_lastProbe = 0;
-uintptr_t g_listedJin = 0;  // `probe`: the psys listed for this Jin
-uint64_t g_listedRev = ~0ull;
-uintptr_t g_censusJin = 0;  // the census was logged for this Jin
-uint64_t g_censusAt = 0;    // when; once more a minute later (the world loaded round him)
-bool g_censusAgain = false;
-constexpr uint64_t kCensusAgainMs = 60000;
-// The arms' gate (StaysLow), by part; how often a part was raised or lowered in the window.
-bool g_low[kPartCount] = {true, true, true, true, true};
-int g_gateFlips = 0;
-FedWindow g_window;
-// The last walk of the scene's psys list, for the 10 s line when nothing was found.
-int g_lastLoaded = -1;
-psyskinds::Walked g_lastWalk = psyskinds::Walked::kEnd;
-
-uintptr_t Jin(uintptr_t base) {
-    uintptr_t jin = 0;
-    return base && ReadValue(base + kLocalHero, &jin) && jin >= 0x10000 ? jin : 0;
+const char* MissName(Miss miss) {
+    switch (miss) {
+        case Miss::kNoContext: return "no command list";
+        case Miss::kNoTarget: return "no target";
+        case Miss::kNoResource: return "no resource";
+        case Miss::kNotTheMap: return "not the 256x256 R16G16_FLOAT map";
+        case Miss::kOffCorner: return "the map's centre is not on a corner of its cells";
+        case Miss::kNoRtv: return "no view of it";
+        case Miss::kFault: return "a fault";
+        default: return "none";
+    }
 }
 
-bool JointMatrix(uintptr_t palette, int32_t joint, float m[16]) {
-    if (joint < 0 || joint > kMostJoint) return false;
+struct PassWindow {
+    uint32_t passes = 0, written = 0, empty = 0;
+    uint64_t cells = 0;
+    int peak = 0;
+    float strongest = 0.0f;
+    uint32_t missed[static_cast<int>(Miss::kCount)] = {};
+};
+
+// Between the threads: the settings (the control thread), the cells (the game's thread writes
+// them, the render's passes read them), and what the passes did for the 10 s line.
+std::mutex g_lock;
+Settings g_settings;
+Cells g_cells;              // the newest, from the last tick
+Cells g_drawn;              // the ones of the frame being rendered: the same for both eyes
+uint32_t g_drawnFrame = 0;  // the frame counter they were taken for
+bool g_drawnSet = false;
+PassWindow g_passes;
+bool g_missTold[static_cast<int>(Miss::kCount)] = {};
+
+// The game's thread only.
+struct Blade {
+    V3 hilt, tip;
+    uint64_t at = 0;
+};
+Blade g_blades[2];
+Grid g_grass;  // what the grass holds
+std::chrono::steady_clock::time_point g_lastTick;
+bool g_ticked = false;
+uint64_t g_logAt = 0, g_probeAt = 0;
+uint32_t g_ticks = 0;
+uint32_t g_pushed[kPartCount] = {};  // ticks each part pushed
+
+// --- The shapes (the game's thread) ---------------------------------------------------------------
+
+bool Joint(uintptr_t palette, int32_t joint, float m[16]) {
+    if (joint < kRootJoint || joint > kMostJoint) return false;
     if (!Read(palette + static_cast<uintptr_t>(joint + 1) * kPaletteStride, m, sizeof(float) * 16)) {
         return false;
     }
@@ -291,17 +189,13 @@ bool JointMatrix(uintptr_t palette, int32_t joint, float m[16]) {
 
 V3 Translation(const float m[16]) { return {m[12], m[13], m[14]}; }
 
-// The arms' joints from the palette; the fingertip 2 cm past the middle finger's last joint,
-// along the hand.
-ArmJoints ReadArms(uintptr_t jin, uintptr_t* paletteOut) {
+// The arms' joints; the fingertip 2 cm past the middle finger's last joint, along the hand.
+ArmJoints ReadArms(uintptr_t palette) {
     ArmJoints j;
-    uintptr_t palette = 0;
-    if (!ReadValue(jin + kPalette, &palette) || palette < 0x10000) return j;
-    *paletteOut = palette;
     for (int side = 0; side < 2; ++side) {
         float e[16], w[16], t[16];
-        if (!JointMatrix(palette, kForearm[side], e) || !JointMatrix(palette, kWrist[side], w) ||
-            !JointMatrix(palette, kMiddleTip[side], t)) {
+        if (!Joint(palette, kForearm[side], e) || !Joint(palette, kWrist[side], w) ||
+            !Joint(palette, kMiddleTip[side], t)) {
             continue;
         }
         j.elbow[side] = Translation(e);
@@ -315,598 +209,389 @@ ArmJoints ReadArms(uintptr_t jin, uintptr_t* paletteOut) {
     return j;
 }
 
-// The emitters of the shapes the settings ask for. The arms' points get their place in the
-// frame of the joint they hang on. Returns the count.
-int BuildEmitters(const Settings& s, uintptr_t jin, Emitter* out, int room, bool* arms,
-                  Capsule* shapes, int* shapeCount) {
-    int n = 0;
-    *arms = false;
-    *shapeCount = 0;
+struct Shapes {
+    bool known = false;  // the player and the joints were read
+    V3 root;
+    int count = 0;
+    Capsule shape[kPartCount];
+};
+
+Shapes ReadShapes(uintptr_t base, const Settings& s, uint64_t now) {
+    Shapes out;
+    uintptr_t jin = 0, palette = 0;
+    float root[16];
+    if (!ReadValue(base + kLocalHero, &jin) || jin < 0x10000 ||
+        !ReadValue(jin + kPalette, &palette) || palette < 0x10000 ||
+        !Joint(palette, kRootJoint, root)) {
+        return out;
+    }
+    out.known = true;
+    out.root = Translation(root);
     if (s.body) {
-        const Capsule body = BodyCapsule(s.bodyRadius);
-        shapes[(*shapeCount)++] = body;
-        n = PlaceCapsule(body, s.strength, out, n, room);
+        out.shape[out.count++] = BodyCapsule(out.root, {root[0], root[1], root[2]}, s.bodyRadius);
     }
     if (s.hands) {
-        uintptr_t palette = 0;
-        const ArmJoints j = ReadArms(jin, &palette);
-        Capsule caps[4];
-        const int count = ArmCapsules(j, s.handRadius, caps, 4);
-        for (int c = 0; c < count; ++c) {
-            float m[16];
-            if (!JointMatrix(palette, caps[c].joint, m)) continue;
-            const int from = n;
-            n = PlaceCapsule(caps[c], s.strength, out, n, room);
-            bool good = true;
-            for (int i = from; i < n; ++i) good = good && WorldToLocal(m, out[i].at, &out[i].local);
-            if (!good) {
-                n = from;  // a joint's frame not usable: that capsule left out
-                continue;
-            }
-            shapes[(*shapeCount)++] = caps[c];
+        out.count += ArmCapsules(ReadArms(palette), out.root, s.handRadius, out.shape + out.count,
+                                 kPartCount - out.count);
+    }
+    for (int k = 0; s.blade && k < 2; ++k) {
+        const Blade& b = g_blades[k];
+        if (!b.at || now - b.at > kBladeFreshMs) continue;
+        if (BladeCapsule(kBlade + k, b.hilt, b.tip, out.root, s.bladeRadius,
+                         &out.shape[out.count])) {
+            ++out.count;
         }
-        *arms = count > 0;
     }
-    return n;
+    return out;
 }
 
-// Whether `object` is one of ours.
-bool Ours(uintptr_t object) {
-    for (int i = 0; i < g_spawnedCount; ++i) {
-        if (g_spawned[i].object == object) return true;
-    }
-    return false;
-}
-
-// Where to look, in order: Jin's own prefab table, then his parents' (up to six).
-int Tables(uintptr_t jin, uintptr_t* out, uintptr_t* owners, int room) {
-    int n = 0;
-    uintptr_t at = jin;
-    for (int k = 0; at && k <= kMostAncestors && n < room; ++k) {
-        const uintptr_t t = PrefabTable(at);
-        bool seen = false;
-        for (int i = 0; i < n; ++i) seen = seen || out[i] == t;
-        if (t && !seen) {
-            owners[n] = at;
-            out[n++] = t;
-        }
-        uintptr_t parent = 0;
-        if (!ReadValue(at + kNodeParent, &parent) || parent < 0x10000 || parent == at) break;
-        at = parent;
-    }
-    return n;
-}
-
-// The psys `hash`: PsysLookupGame's search (Jin's table and his parents', his things' tables,
-// then a live psys under him whose own hash (+0x18) it is, ours left out). `where` says which.
-uintptr_t FindPsys(uintptr_t jin, uint64_t hash, char* where, size_t whereSize) {
-    psyslookup::Found f;
-    const uintptr_t res = psyslookup::Find(jin, 0, false, hash, &f, &Ours);
-    psyslookup::Describe(f, where, whereSize);
-    return res;
-}
-
-const char* DefaultName(uint64_t hash) {
-    for (int i = 0; i < kDefaultNameCount; ++i) {
-        if (fxcat::NameHash(kDefaultNames[i]) == hash) return kDefaultNames[i];
-    }
-    return "named in grass_touch.txt";
-}
-
-// A name for the census: a default's, the catalogue's, or none.
-const char* AnyName(uint64_t hash) {
-    for (int i = 0; i < kDefaultNameCount; ++i) {
-        if (fxcat::NameHash(kDefaultNames[i]) == hash) return kDefaultNames[i];
-    }
-    const char* name = fxcat::NameOf(hash);
-    return name ? name : "no name known";
-}
-
-// --- Every loaded psys: the scene's list (PsysKindList.h) ------------------------------------------
-
-bool ReadWord(uint64_t address, uint64_t* out) {
-    return ReadValue(static_cast<uintptr_t>(address), out);
-}
-
-uint64_t PsysListHead(uintptr_t base) {
-    return static_cast<uint64_t>(psyskinds::ListHead(base, psyskinds::kPsysKind));
-}
-
-// `res` when it is a psys resource (its kind 0x3C8), with its own name hash.
-bool LoadedPsys(uintptr_t res, uint64_t* own) {
-    int32_t kind = 0;
-    return ReadValue(res + psyskinds::kKind, &kind) && kind == psyskinds::kPsysKind &&
-           ReadValue(res + psyskinds::kOwnHash, own);
-}
-
-// Each of `hashes` among every loaded psys, in one walk: `out[k]` the resource, 0 when it is not
-// loaded. Returns how many were found.
-int FindLoaded(uintptr_t base, const uint64_t* hashes, int n, uintptr_t* out) {
-    for (int k = 0; k < n; ++k) out[k] = 0;
-    if (g_kinds.load(std::memory_order_relaxed) != 1 || n <= 0) return 0;
-    int found = 0, walked = 0;
-    const psyskinds::Walked how = psyskinds::Walk(
-        PsysListHead(base), ReadWord,
-        [&](uint64_t r) {
-            uint64_t own = 0;
-            if (!LoadedPsys(static_cast<uintptr_t>(r), &own)) return true;
-            for (int k = 0; k < n; ++k) {
-                if (!out[k] && hashes[k] == own) {
-                    out[k] = static_cast<uintptr_t>(r);
-                    ++found;
-                }
-            }
-            return found < n;
-        },
-        psyskinds::kMostLoaded, &walked);
-    g_lastLoaded = walked;
-    g_lastWalk = how;
-    return found;
-}
-
-// The psys instance a handle holds, when it is of the psys class this was read from.
-uintptr_t InstanceAt(uintptr_t base, uintptr_t handles, int32_t i) {
-    uintptr_t handle = 0, instance = 0, vt = 0;
-    if (!ReadValue(handles + static_cast<uintptr_t>(i) * 8, &handle) || handle < 0x10000 ||
-        !ReadValue(handle, &instance) || instance < 0x10000) {
-        return 0;
-    }
-    return ReadValue(instance, &vt) && vt == base + kPsysVtable ? instance : 0;
-}
-
-// How many parents up `instance` hangs under Jin (1: his own child), 0 when not under him.
-int UnderJin(uintptr_t instance, uintptr_t jin) {
-    uintptr_t at = instance;
-    for (int depth = 1; depth <= kJinDepth; ++depth) {
-        uintptr_t parent = 0;
-        if (!ReadValue(at + kNodeParent, &parent) || parent < 0x10000 || parent == at) return 0;
-        if (parent == jin) return depth;
-        at = parent;
-    }
-    return 0;
-}
-
-// The census: every loaded psys, the ones with live instances, the ones running under Jin (the
-// game's own bend round Jin is one of them when it is a psys), and the most-instanced ones (a
-// psys every character carries). Read only; logged once per Jin, and in `probe`.
-void Census(uintptr_t base, uintptr_t jin, const char* why) {
-    if (g_kinds.load(std::memory_order_relaxed) != 1) {
-        Log("%s: census (%s): the scene's psys list NOT found (another build?): no census", kName, why);
+void LogShapes(const Shapes& shapes, const Settings& s, const Cells& cells) {
+    if (!shapes.known) {
+        Log("%s: probe: the player's joints not read", kName);
         return;
     }
-    int loaded = 0, live = 0, read = 0, under = 0, listed = 0, walked = 0;
-    psyskinds::Ranked top[kMostTop];
-    int topCount = 0;
-    const psyskinds::Walked how = psyskinds::Walk(
-        PsysListHead(base), ReadWord,
-        [&](uint64_t r) {
-            const uintptr_t res = static_cast<uintptr_t>(r);
-            uint64_t own = 0;
-            if (!LoadedPsys(res, &own)) return true;
-            ++loaded;
-            int32_t count = 0;
-            uintptr_t handles = 0;
-            if (!ReadValue(res + psyskinds::kInstanceCount, &count) || count <= 0 ||
-                count > psyskinds::kMostInstances || !ReadValue(res + psyskinds::kInstances, &handles) ||
-                handles < 0x10000) {
-                return true;
-            }
-            ++live;
-            psyskinds::Ranked rank;
-            rank.hash = own;
-            rank.res = r;
-            rank.instances = count;
-            topCount = psyskinds::KeepTop(top, topCount, kMostTop, rank);
-            const int look = count < kMostInstancesRead ? count : kMostInstancesRead;
-            int mine = 0, depth = 0;
-            uintptr_t first = 0;
-            for (int i = 0; i < look; ++i) {
-                const uintptr_t instance = InstanceAt(base, handles, i);
-                if (!instance || Ours(instance)) continue;
-                ++read;
-                const int d = UnderJin(instance, jin);
-                if (!d) continue;
-                if (!mine++) {
-                    first = instance;
-                    depth = d;
-                }
-            }
-            if (!mine) return true;
-            ++under;
-            if (listed++ >= kMostUnderJin) return true;
-            int32_t joint = -1;
-            float place[4] = {};
-            ReadValue(first + kNodeJoint, &joint);
-            Read(first + kNodePlace, place, sizeof(place));
-            Log("%s: census: psys %016llX (%s) runs under Jin: %d of its %d instance(s) (the first %s, "
-                "joint %d, at (%.0f, %.0f, %.0f) cm, %s); resource %llX",
-                kName, static_cast<unsigned long long>(own), AnyName(own), mine, count,
-                depth == 1 ? "his own child" : "under one of his things", joint, place[0], place[1],
-                place[2], PsysRuns(first) ? "running" : "not running", static_cast<unsigned long long>(res));
-            return true;
-        },
-        psyskinds::kMostLoaded, &walked);
-    for (int i = 0; i < topCount; ++i) {
-        Log("%s: census: most instanced %d: psys %016llX (%s), %d instance(s); resource %llX", kName,
-            i + 1, static_cast<unsigned long long>(top[i].hash), AnyName(top[i].hash), top[i].instances,
-            static_cast<unsigned long long>(top[i].res));
+    for (int i = 0; i < shapes.count; ++i) {
+        const Capsule& c = shapes.shape[i];
+        const float a = c.a.z - shapes.root.z, b = c.b.z - shapes.root.z;
+        Log("%s: probe: %s: (%.0f, %.0f) to (%.0f, %.0f) cm from the player, %.0f to %.0f cm above "
+            "the ground, radius %.0f, pushes %.0f%% to %.0f%%",
+            kName, PartName(c.part), c.a.x - shapes.root.x, c.a.y - shapes.root.y,
+            c.b.x - shapes.root.x, c.b.y - shapes.root.y, a, b, c.radius,
+            100.0f * (c.gated ? Weight(a, s.low) : 1.0f), 100.0f * (c.gated ? Weight(b, s.low) : 1.0f));
     }
-    Log("%s: census (%s): %d psys loaded (the scene's list: %d walked, %s), %d with live instances "
-        "(%d instance(s) read), %d under Jin%s. The game's own bend round Jin, when it is a psys, is "
-        "one of those under Jin: try one with `effect <hex>` in grass_touch.txt",
-        kName, why, loaded, walked, psyskinds::WalkedName(how), live, read, under,
-        listed > kMostUnderJin ? " (the first 16 listed)" : "");
+    const Push close = ReadAt(cells, shapes.root.x + 50.0f, shapes.root.y);
+    const Push away = ReadAt(cells, shapes.root.x + 100.0f, shapes.root.y);
+    Log("%s: probe: the player at (%.0f, %.0f, %.0f); %d cell(s) pushed; a blade of grass 50 cm to the "
+        "world's +x reads (%.2f, %.2f), 100 cm (%.2f, %.2f)",
+        kName, shapes.root.x, shapes.root.y, shapes.root.z, cells.count, close.x, close.y, away.x,
+        away.y);
 }
 
-// `probe`: every psys of the tables and every psys child under Jin, logged once per Jin.
-void ListPsys(uintptr_t jin) {
-    uintptr_t tables[kMostAncestors + 1] = {}, owners[kMostAncestors + 1] = {};
-    const int n = Tables(jin, tables, owners, kMostAncestors + 1);
-    Log("%s: probe: looking in %d prefab table(s) (Jin's, then his parents') and under Jin", kName,
-        n);
-    for (int t = 0; t < n; ++t) {
-        uintptr_t rows = 0;
-        int32_t count = 0;
-        if (!TableRows(tables[t], &rows, &count)) continue;
-        int psys = 0;
-        for (int32_t i = 0; i < count; ++i) {
-            uint64_t row[2] = {};
-            if (!Read(rows + static_cast<uintptr_t>(i) * 16, row, sizeof(row))) break;
-            row[1] = fxcat::RowResource(row[1], [](uint64_t a, uint64_t* out) {
-                return ReadValue(static_cast<uintptr_t>(a), out);
-            });  // the holder's first word is the resource
-            if (!IsPsysResource(static_cast<uintptr_t>(row[1]))) continue;
-            if (psys < kMostListed) {
-                Log("%s: probe: psys %016llX (%s) in %s table (owner %llX), resource %llX", kName,
-                    static_cast<unsigned long long>(row[0]), DefaultName(row[0]),
-                    t == 0 ? "Jin's" : "a parent's", static_cast<unsigned long long>(owners[t]),
-                    static_cast<unsigned long long>(row[1]));
-            }
-            ++psys;
-        }
-        Log("%s: probe: %s table (owner %llX): %d row(s), %d psys%s", kName,
-            t == 0 ? "Jin's" : "a parent's", static_cast<unsigned long long>(owners[t]), count, psys,
-            psys > kMostListed ? " (the first 48 listed)" : "");
-    }
-    uintptr_t child = 0;
-    ReadValue(jin + kChildren, &child);
-    int children = 0, psysChildren = 0;
-    for (int k = 0; child >= 0x10000 && k < kMostChildren; ++k) {
-        ++children;
-        uintptr_t res = 0;
-        if (!Ours(child) && ReadValue(child + kObjResource, &res) && IsPsysResource(res)) {
-            uint64_t own = 0;
-            int32_t joint = -1;
-            float place[4] = {};
-            ReadValue(res + kResHash, &own);
-            ReadValue(child + kNodeJoint, &joint);
-            Read(child + kNodePlace, place, sizeof(place));
-            Log("%s: probe: psys child %llX of Jin: resource %llX, its hash %016llX (%s), joint %d, "
-                "at (%.1f, %.1f, %.1f), %s",
-                kName, static_cast<unsigned long long>(child), static_cast<unsigned long long>(res),
-                static_cast<unsigned long long>(own), DefaultName(own), joint, place[0], place[1],
-                place[2], PsysRuns(child) ? "running" : "not running");
-            ++psysChildren;
-        }
-        if (!ReadValue(child + kNextChild, &child)) break;
-    }
-    Log("%s: probe: %d child(ren) under Jin, %d of them psys (ours left out)", kName, children,
-        psysChildren);
-}
+// --- The map (the render's thread) ----------------------------------------------------------------
 
-void StopAll(uintptr_t base, const char* why) {
-    int stopped = 0, alone = 0;
-    for (int i = 0; i < g_spawnedCount; ++i) {
-        if (g_spawned[i].kept && LetPsys(base, g_spawned[i].object, true)) ++stopped;
-        if (g_spawned[i].alone) ++alone;
-        g_spawned[i] = Spawned{};
-    }
-    if (g_spawnedCount) {
-        Log("%s: %d particle system(s) stopped, %d without a count left to the game (%s)", kName,
-            stopped, alone, why);
-    }
-    g_spawnedCount = 0;
-    g_spawnedJin = 0;
-    g_spawnedArms = false;
-}
+struct MapNow {
+    ID3D12GraphicsCommandList* list = nullptr;
+    ID3D12Resource* map = nullptr;
+    float cx = 0.0f, cy = 0.0f;
+    float tuning[kTuning] = {};
+};
 
-void LogShapes(const Settings& s, const Emitter* e, int n, const Capsule* shapes, int shapeCount,
-               const char* why) {
-    const Counts c = Count(e, n, shapeCount);
-    Log("%s: %s: %d collider(s) as %d point(s): body %d (cylinder %.0f-%.0f cm up, radius %.0f), "
-        "left forearm %d, left hand %d, right forearm %d, right hand %d (radius %.0f); strength %.2f",
-        kName, why, c.capsules, c.total, c.part[kBody], kBodyBottom, kBodyTop, s.bodyRadius,
-        c.part[kLeftForearm], c.part[kLeftHand], c.part[kRightForearm], c.part[kRightHand],
-        s.handRadius, s.strength);
-    for (int i = 0; i < shapeCount; ++i) {
-        const Capsule& k = shapes[i];
-        Log("%s:   %s on joint %d: (%.1f, %.1f, %.1f) -> (%.1f, %.1f, %.1f), %.1f cm long", kName,
-            PartName(k.part), static_cast<int>(k.joint), k.a.x, k.a.y, k.a.z, k.b.x, k.b.y, k.b.z,
-            Length(Sub(k.b, k.a)));
-    }
-}
-
-// One point started: TriggerPsys on Jin, then the instance put on its joint at its place.
-enum class Started { kNone, kUnplaced, kKept, kAlone };
-
-// A started instance not placed: stopped at once (the same frame, so it is still alive), its
-// count given back when it has one.
-void Unplace(uintptr_t base, uintptr_t object, bool kept) {
-    if (kept) {
-        LetPsys(base, object, true);
-        return;
-    }
+// The context's open command list and this frame's map, as the game's clear finds them.
+Miss FindMap(uintptr_t base, uintptr_t context, MapNow* out) {
     __try {
-        reinterpret_cast<PsysStopFn>(base + kPsysStop.offset)(object, 0, 0.0f);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-}
-
-// Where a point goes now: its joint and place, or (an arm raised) held at the body.
-bool PlaceNow(uintptr_t base, uintptr_t object, const Spawned& sp) {
-    alignas(16) float place[4];
-    std::memcpy(place, sp.held ? kHeldPlace : sp.place, sizeof(place));
-    return Place(base, object, sp.held ? kRootJoint : sp.joint, place);
-}
-
-Started Start(uintptr_t base, uintptr_t jin, Spawned& sp, uint64_t now) {
-    bool kept = false;
-    const uintptr_t object = CallTrigger(base, sp.psys, jin, &kept);
-    sp.lastStart = now;
-    sp.object = 0;
-    sp.kept = false;
-    if (!object) return Started::kNone;
-    if (!kept) sp.held = false;  // no count: never touched again, so placed on its joint
-    if (!PlaceNow(base, object, sp)) {
-        Unplace(base, object, kept);  // never left at the psys's own place
-        return Started::kUnplaced;
-    }
-    if (!kept) {
-        // Its kind keeps no count: the game owns it; started once and left alone (as Chi-Homura
-        // does), never read again.
-        sp.alone = true;
-        return Started::kAlone;
-    }
-    sp.object = object;
-    sp.kept = true;
-    return Started::kKept;
-}
-
-void SpawnAll(uintptr_t base, uintptr_t jin, const Settings& s, uint64_t rev, uint64_t now) {
-    // The psys: the named ones (each that is found), else the first default found.
-    uintptr_t psys[kMostEffects] = {};
-    uint64_t hashes[kMostEffects] = {};
-    int found = 0;
-    // A search that found nothing is logged once for this Jin and these settings, not each retry.
-    const bool tell = jin != g_spawnedJin || rev != g_spawnedRev || g_found;
-    const int tries = s.effects > 0 ? s.effects : kDefaultNameCount;
-    // First every loaded psys by its own name (the scene's list: wherever it was loaded from),
-    // then the old search (Jin's and his things' prefab tables, the global scan).
-    uint64_t wanted[kMostEffects > kDefaultNameCount ? kMostEffects : kDefaultNameCount] = {};
-    uintptr_t loaded[kMostEffects > kDefaultNameCount ? kMostEffects : kDefaultNameCount] = {};
-    for (int k = 0; k < tries; ++k) {
-        wanted[k] = s.effects > 0 ? s.effect[k] : fxcat::NameHash(kDefaultNames[k]);
-    }
-    FindLoaded(base, wanted, tries, loaded);
-    for (int k = 0; k < tries && found < kMostEffects; ++k) {
-        const uint64_t hash = wanted[k];
-        char where[192] = {};
-        uintptr_t res = loaded[k];
-        if (res) {
-            std::snprintf(where, sizeof(where), "the scene's list of loaded psys (resource %llX)",
-                          static_cast<unsigned long long>(res));
+        const auto word = [](uintptr_t at) { return *reinterpret_cast<const uintptr_t*>(at); };
+        const auto number = [](uintptr_t at) { return *reinterpret_cast<const int32_t*>(at); };
+        const uintptr_t holder = context ? word(context) : 0;
+        out->list = holder ? reinterpret_cast<ID3D12GraphicsCommandList*>(word(holder)) : nullptr;
+        if (!out->list) return Miss::kNoContext;
+        const uintptr_t maps = base + kMaps;
+        const uintptr_t which = static_cast<uintptr_t>(number(base + kFrameCounter) & 1);
+        const uintptr_t record = word(maps + kTargets + which * kTargetSize + kColour + kRecord);
+        if (!record) return Miss::kNoTarget;
+        const int32_t index = number(record + kPoolIndex);
+        uintptr_t texture = 0;
+        if (index >= 0) {
+            const int32_t copy = number(base + kPoolCopies) ? number(record + kPoolCopy) : 0;
+            const uintptr_t pools = word(base + kPools);
+            const uintptr_t pool = pools ? word(pools + static_cast<uintptr_t>(index) * 24) : 0;
+            texture = pool ? word(pool + static_cast<uintptr_t>(copy) * 8) : 0;
         } else {
-            res = FindPsys(jin, hash, where, sizeof(where));
+            texture = word(record + kOwnHolder);
         }
-        if (res || tell) {
-            Log("%s: displacement psys %016llX (%s): %s%s", kName,
-                static_cast<unsigned long long>(hash),
-                s.effects > 0 ? "named in grass_touch.txt" : kDefaultNames[k],
-                res ? "found in " : "not found: ", where);
+        out->map = texture ? reinterpret_cast<ID3D12Resource*>(word(texture + kResource)) : nullptr;
+        if (!out->map) return Miss::kNoResource;
+        const D3D12_RESOURCE_DESC desc = out->map->GetDesc();
+        if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Width != kMapCells ||
+            desc.Height != static_cast<UINT>(kMapCells) || desc.SampleDesc.Count != 1 ||
+            (desc.Format != DXGI_FORMAT_R16G16_FLOAT && desc.Format != DXGI_FORMAT_R16G16_TYPELESS)) {
+            return Miss::kNotTheMap;
         }
-        if (!res) continue;
-        psys[found] = res;
-        hashes[found] = hash;
-        ++found;
-        if (s.effects == 0) break;  // the defaults: the first found is enough
+        const float* centre = reinterpret_cast<const float*>(maps + kCentre);
+        out->cx = centre[0];
+        out->cy = centre[1];
+        std::memcpy(out->tuning, reinterpret_cast<const void*>(maps), sizeof(out->tuning));
+        return OnCellCorner(out->cx, out->cy) ? Miss::kNone : Miss::kOffCorner;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return Miss::kFault;
     }
-    g_spawnedJin = jin;
-    g_spawnedRev = rev;
-    g_lastFind = now;
-    g_found = found > 0;
-    g_foundHash = found ? hashes[0] : 0;
-    if (!found) {
-        if (tell) {
-            Log("%s: no displacement psys found: nothing fed (tried again every %.0f s); %s of the %d "
-                "loaded psys (the scene's list, %s) has its name. `effect <hex|name>` in "
-                "grass_touch.txt names one (the census lists those running under Jin)",
-                kName, kFindRetryMs / 1000.0, g_kinds.load() == 1 ? "none" : "(list NOT read) none",
-                g_lastLoaded, psyskinds::WalkedName(g_lastWalk));
-        }
-        if (tell && g_censusJin != jin) {
-            g_censusJin = jin;
-            g_censusAt = now;
-            g_censusAgain = false;
-            Census(base, jin, "no displacement psys found by name");
-        }
-        g_spawnedArms = true;
-        return;
-    }
-    Emitter e[kMostEmitters];
-    Capsule shapes[kPartCount];
-    int shapeCount = 0;
-    bool arms = false;
-    const int room = kMostSpawned / found;
-    const int n = BuildEmitters(s, jin, e, room, &arms, shapes, &shapeCount);
-    g_spawnedCount = 0;
-    int kept = 0, alone = 0, failed = 0, unplaced = 0;
-    for (int k = 0; k < found; ++k) {
-        for (int i = 0; i < n && g_spawnedCount < kMostSpawned; ++i) {
-            Spawned& sp = g_spawned[g_spawnedCount];
-            sp = Spawned{};
-            sp.psys = psys[k];
-            sp.joint = e[i].joint;
-            sp.part = e[i].part;
-            sp.held = sp.part != kBody && !g_low[sp.part];
-            Pack(e[i], sp.place);
-            const Started got = Start(base, jin, sp, now);
-            if (got == Started::kNone || got == Started::kUnplaced) {
-                ++(got == Started::kNone ? failed : unplaced);
-                continue;
-            }
-            ++(got == Started::kKept ? kept : alone);
-            ++g_spawnedCount;
-        }
-    }
-    g_spawnedArms = !s.hands || arms;
-    g_lastArms = now;
-    LogShapes(s, e, n, shapes, shapeCount, "fed");
-    char ids[kMostEffects * 20 + 4] = {};
-    int at = 0;
-    for (int k = 0; k < found && at < static_cast<int>(sizeof(ids)) - 20; ++k) {
-        at += std::snprintf(ids + at, sizeof(ids) - static_cast<size_t>(at), "%s%016llX",
-                            k ? ", " : "", static_cast<unsigned long long>(hashes[k]));
-    }
-    Log("%s: %d displacement psys instance(s) of %d psys [%s] on Jin, placed on their joints: %d "
-        "counted (kept; an ended one started again every %.2f s), %d without a count (the "
-        "game's, left alone); %d not started, %d not placed (stopped); %s; no pipelines touched",
-        kName, g_spawnedCount, found, ids, kept, kAgainMs / 1000.0, alone, failed, unplaced,
-        s.hands && !arms ? "the arms NOT read yet (tried again each second)" : "arms placed");
 }
 
-// The ground under Jin: his own matrix's height (palette entry 0).
-bool GroundZ(uintptr_t palette, float* z) {
-    float m[16];
-    if (!Read(palette, m, sizeof(m)) || !std::isfinite(m[14])) return false;
-    *z = m[14];
+// The view of the map the clears are given: a small heap of the mod's own. The CPU reads a slot
+// as the clear is recorded, so it is free again at once.
+std::mutex g_viewLock;
+ID3D12Device* g_device = nullptr;
+ID3D12DescriptorHeap* g_heap = nullptr;
+UINT g_step = 0, g_next = 0;
+
+bool ViewOf(ID3D12Resource* map, D3D12_CPU_DESCRIPTOR_HANDLE* out) {
+    std::lock_guard lock(g_viewLock);
+    if (!g_heap) {
+        if (!g_device && FAILED(map->GetDevice(IID_PPV_ARGS(&g_device)))) return false;
+        D3D12_DESCRIPTOR_HEAP_DESC desc{};
+        desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        desc.NumDescriptors = kRtvs;
+        if (FAILED(g_device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&g_heap)))) return false;
+        g_step = g_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE at = g_heap->GetCPUDescriptorHandleForHeapStart();
+    at.ptr += static_cast<SIZE_T>(g_next) * g_step;
+    g_next = (g_next + 1) % kRtvs;
+    D3D12_RENDER_TARGET_VIEW_DESC view{};
+    view.Format = DXGI_FORMAT_R16G16_FLOAT;
+    view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+    g_device->CreateRenderTargetView(map, &view, at);
+    *out = at;
     return true;
 }
 
-// The arms only when low: each forearm and hand pushes while its lowest end is below `low`; a
-// part that changes has its kept points moved, held at the body or back on their joints.
-void Gate(uintptr_t base, uintptr_t jin, const Settings& s) {
-    if (!s.hands) return;
-    uintptr_t palette = 0;
-    const ArmJoints j = ReadArms(jin, &palette);
-    float ground = 0.0f;
-    if (!palette || !GroundZ(palette, &ground)) return;  // not read: each part keeps its state
-    Capsule caps[4];
-    const int n = ArmCapsules(j, s.handRadius, caps, 4);
-    for (int c = 0; c < n; ++c) {
-        const int p = caps[c].part;
-        const bool low = StaysLow(LowestAbove(caps[c], ground), g_low[p], s.low);
-        if (low != g_low[p]) {
-            g_low[p] = low;
-            ++g_gateFlips;
+// Each pushed cell is one texel, cleared to its push. The game has just cleared the whole map on
+// this list, so it is a render target here; a clear binds nothing, so the game's state stays.
+int WriteCells(const MapNow& map, D3D12_CPU_DESCRIPTOR_HANDLE view, const Cells& cells) {
+    int n = 0;
+    for (int i = 0; i < cells.count; ++i) {
+        int column = 0, row = 0;
+        if (!Texel(cells.cell[i].x, cells.cell[i].y, map.cx, map.cy, &column, &row)) continue;
+        const float push[4] = {cells.cell[i].push.x, cells.cell[i].push.y, 0.0f, 0.0f};
+        const D3D12_RECT at{column, row, column + 1, row + 1};
+        map.list->ClearRenderTargetView(view, push, 1, &at);
+        ++n;
+    }
+    return n;
+}
+
+// The proof: the map copied to a buffer right after the cells were written, and read a second
+// later. Once by itself, then every 10 s with `probe`.
+struct Copy {
+    ID3D12Resource* buffer = nullptr;
+    bool pending = false;
+    uint64_t at = 0;
+    Cells cells;
+    float cx = 0.0f, cy = 0.0f;
+};
+std::mutex g_copyLock;
+Copy g_copy;
+std::atomic<uint32_t> g_writtenPasses{0};
+std::atomic<uint64_t> g_proofAt{0};  // when the last copy was asked; 0: none yet
+int g_proofs = 0;                    // g_copyLock
+constexpr UINT kPitch = kMapCells * 4;  // 1024: a multiple of 256, as a copy needs
+
+void CopyMap(const MapNow& map, const Cells& cells, uint64_t now) {
+    std::lock_guard lock(g_copyLock);
+    if (g_copy.pending) return;
+    if (!g_copy.buffer) {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = static_cast<UINT64>(kPitch) * kMapCells;
+        desc.Height = 1;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.SampleDesc.Count = 1;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        const HRESULT hr = g_device->CreateCommittedResource(
+            &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+            IID_PPV_ARGS(&g_copy.buffer));
+        if (FAILED(hr)) {
+            Log("%s: PROOF not possible: no buffer to read the map back (0x%08lX)", kName,
+                static_cast<unsigned long>(hr));
+            g_proofAt.store(now);
+            return;
         }
     }
-    for (int i = 0; i < g_spawnedCount; ++i) {
-        Spawned& sp = g_spawned[i];
-        if (sp.part == kBody || !sp.kept || !sp.object) continue;
-        const bool held = !g_low[sp.part];
-        if (sp.held == held) continue;
-        sp.held = held;
-        PlaceNow(base, sp.object, sp);
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = map.map;
+    barrier.Transition.Subresource = 0;
+    barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+    barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+    map.list->ResourceBarrier(1, &barrier);
+    D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+    to.pResource = g_copy.buffer;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint.Footprint = {DXGI_FORMAT_R16G16_FLOAT, static_cast<UINT>(kMapCells),
+                                    static_cast<UINT>(kMapCells), 1, kPitch};
+    from.pResource = map.map;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    map.list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    std::swap(barrier.Transition.StateBefore, barrier.Transition.StateAfter);
+    map.list->ResourceBarrier(1, &barrier);
+    g_copy.cells = cells;
+    g_copy.cx = map.cx;
+    g_copy.cy = map.cy;
+    g_copy.at = now;
+    g_copy.pending = true;
+    g_proofAt.store(now);
+}
+
+// The game's thread: a copy old enough is read and compared.
+void ReadProof(uint64_t now) {
+    std::lock_guard lock(g_copyLock);
+    if (!g_copy.pending || now - g_copy.at < kProofWaitMs) return;
+    g_copy.pending = false;
+    void* data = nullptr;
+    const D3D12_RANGE all{0, static_cast<SIZE_T>(kPitch) * kMapCells};
+    if (FAILED(g_copy.buffer->Map(0, &all, &data)) || !data) {
+        Log("%s: PROOF not possible: the copy could not be read", kName);
+        return;
+    }
+    const Proof p = Compare(g_copy.cells, g_copy.cx, g_copy.cy, static_cast<const uint16_t*>(data));
+    const D3D12_RANGE none{0, 0};
+    g_copy.buffer->Unmap(0, &none);
+    Log("%s: PROOF %d: the game's displacement map read back from the GPU: %s: %d of %d cell(s) hold "
+        "the mod's push (worst difference %.3f, strongest push %.2f), %d other cell(s) not 0 (read "
+        "before the game adds its own particles); centre (%.0f, %.0f). This proves the map, not the "
+        "look: whether the grass bends is for the headset",
+        kName, ++g_proofs, p.written > 0 && p.held == p.written ? "WRITTEN" : "NOT as written", p.held,
+        p.written, p.worst, p.strongest, p.strangers, g_copy.cx, g_copy.cy);
+}
+
+void NoteMiss(Miss why) {
+    const int k = static_cast<int>(why);
+    bool first = false;
+    {
+        std::lock_guard lock(g_lock);
+        ++g_passes.missed[k];
+        first = !g_missTold[k];
+        g_missTold[k] = true;
+    }
+    if (first) Log("%s: the map NOT written: %s", kName, MissName(why));
+}
+
+// After the game's own clear of the map, on its command list, in each render.
+void AfterClear(uintptr_t context) {
+    const uintptr_t base = g_base.load(std::memory_order_relaxed);
+    uint32_t frame = 0;
+    if (!base || !g_ready.load(std::memory_order_relaxed) || !ReadValue(base + kFrameCounter, &frame)) {
+        return;
+    }
+    Cells cells;
+    bool probe = false;
+    {
+        std::lock_guard lock(g_lock);
+        ++g_passes.passes;
+        if (!g_settings.on) return;
+        probe = g_settings.probe;
+        // Both eyes' renders of a tick get the same cells, whatever the game's thread wrote since.
+        if (!g_drawnSet || frame != g_drawnFrame) {
+            g_drawn = g_cells;
+            g_drawnFrame = frame;
+            g_drawnSet = true;
+        }
+        if (g_drawn.count == 0) {
+            ++g_passes.empty;
+            return;
+        }
+        cells = g_drawn;
+    }
+    MapNow map;
+    Miss miss = FindMap(base, context, &map);
+    D3D12_CPU_DESCRIPTOR_HANDLE view{};
+    if (miss == Miss::kNone && !ViewOf(map.map, &view)) miss = Miss::kNoRtv;
+    if (miss != Miss::kNone) {
+        NoteMiss(miss);
+        return;
+    }
+    const int n = WriteCells(map, view, cells);
+    float strongest = 0.0f;
+    for (int i = 0; i < cells.count; ++i) strongest = std::fmax(strongest, Size(cells.cell[i].push));
+    {
+        std::lock_guard lock(g_lock);
+        ++g_passes.written;
+        g_passes.cells += static_cast<uint64_t>(n);
+        if (n > g_passes.peak) g_passes.peak = n;
+        if (strongest > g_passes.strongest) g_passes.strongest = strongest;
+    }
+    const uint32_t passes = g_writtenPasses.fetch_add(1) + 1;
+    if (passes == 1) {
+        Log("%s: the game's displacement map found, first cells written: 256x256 R16G16_FLOAT, 39 cm a "
+            "cell, centre (%.0f, %.0f), %d cell(s); the game's own: map scale %.2f; push away from the "
+            "camera: scale %.2f, exponent %.2f, to %.0f cm, height x%.2f below it and x%.2f above",
+            kName, map.cx, map.cy, n, map.tuning[0], map.tuning[1], map.tuning[2], map.tuning[3],
+            map.tuning[4], map.tuning[5]);
+    }
+    const uint64_t now = GetTickCount64(), proof = g_proofAt.load();
+    if (proof == 0 ? passes >= kProofAfter : (probe && now - proof >= kProofMs)) {
+        CopyMap(map, cells, now);
     }
 }
 
-// This tick's points: on their joints and running, held at the body, or without a count.
-FedTick CountFed() {
-    FedTick t;
-    for (int i = 0; i < g_spawnedCount; ++i) {
-        const Spawned& sp = g_spawned[i];
-        if (sp.alone) {
-            ++t.unknown;
-        } else if (sp.object && PsysRuns(sp.object)) {
-            if (sp.held) {
-                ++t.held;
-            } else if (sp.part >= 0 && sp.part < kPartCount) {
-                ++t.fed[sp.part];
-            }
-        }
-    }
-    return t;
-}
+void OnCleared(safetyhook::Context& ctx) { AfterClear(ctx.rdi); }
 
-// Every 10 s, one line: what was fed (or why nothing was).
-void LogWindow(uint64_t now) {
-    if (!Due(g_window, now)) return;
-    const FedWindow& w = g_window;
-    if (!g_found) {
-        Log("%s: last 10 s: nothing fed: no displacement psys found by name (%d loaded psys searched, "
-            "%s); the census lists the psys running under Jin",
-            kName, g_lastLoaded, psyskinds::WalkedName(g_lastWalk));
-    } else {
-        Log("%s: last 10 s: %.1f point(s) fed on average (body %.1f, forearms %.1f, hands %.1f, %.1f "
-            "without a count, assumed running), peak %d of %d placed; %.1f arm point(s) held at the "
-            "body while raised; %d arm part(s) raised or lowered; %d ended instance(s) started again; "
-            "psys %016llX",
-            kName, FedPerTick(w), PerTick(w, w.fed[kBody]),
-            PerTick(w, w.fed[kLeftForearm] + w.fed[kRightForearm]),
-            PerTick(w, w.fed[kLeftHand] + w.fed[kRightHand]), PerTick(w, w.unknown), w.peak,
-            g_spawnedCount, PerTick(w, w.held), g_gateFlips, w.restarts,
-            static_cast<unsigned long long>(g_foundHash));
+// --- The 10 s line --------------------------------------------------------------------------------
+
+void LogWindow(uint64_t now, const Settings& s) {
+    if (!g_logAt) g_logAt = now;
+    if (now - g_logAt < kLogMs) return;
+    g_logAt = now;
+    PassWindow w;
+    {
+        std::lock_guard lock(g_lock);
+        w = g_passes;
+        g_passes = PassWindow{};
     }
-    g_window = FedWindow{};
-    g_gateFlips = 0;
+    const float ticks = g_ticks ? static_cast<float>(g_ticks) : 1.0f;
+    const auto share = [&](int part) { return 100.0f * static_cast<float>(g_pushed[part]) / ticks; };
+    std::string missed;
+    for (int k = 1; k < static_cast<int>(Miss::kCount); ++k) {
+        if (!w.missed[k]) continue;
+        missed += (missed.empty() ? "; NOT written: " : ", ") + std::to_string(w.missed[k]) + " (" +
+                  MissName(static_cast<Miss>(k)) + ")";
+    }
+    Log("%s: last 10 s: %s%u tick(s), %u map pass(es) (%.2f a tick), %u written with %.1f cell(s) on "
+        "average (most %d, strongest push %.2f), %u with nothing to push%s; pushing: body %.0f%%, "
+        "forearms %.0f%%/%.0f%%, hands %.0f%%/%.0f%%, blades %.0f%%/%.0f%% of the ticks",
+        kName, s.on ? "" : "off; ", g_ticks, w.passes, static_cast<float>(w.passes) / ticks, w.written,
+        w.written ? static_cast<double>(w.cells) / w.written : 0.0, w.peak, w.strongest, w.empty,
+        missed.c_str(), share(kBody), share(kLeftForearm), share(kRightForearm), share(kLeftHand),
+        share(kRightHand), share(kBlade), share(kSecondBlade));
+    g_ticks = 0;
+    for (uint32_t& p : g_pushed) p = 0;
 }
 
 }  // namespace
 
 void Install(uintptr_t base) {
     g_base.store(base, std::memory_order_relaxed);
-    const bool trigger = Same(base, kPsysTrigger), kind = Same(base, kPsysKindCheck),
-               stop = Same(base, kPsysStop), release = Same(base, kRelease),
-               vtable = Same(base, kPsysVtableStore), world = Same(base, kWorldRead),
-               notify = Same(base, kNotify);
-    const bool ready = trigger && kind && stop && release && vtable && world && notify;
-    g_ready.store(ready ? 1 : 0);
-    Log("%s: the game's particle systems %s (trigger +0x%llX %s, kind 0x%X check +0x%llX %s, stop "
-        "+0x%llX %s, release +0x%llX %s, psys class +0x%llX %s, place fields +0x%llX %s, notify "
-        "+0x%llX %s)",
-        kName, ready ? "found: displacement psys can be placed on Jin's joints"
-                     : "NOT found (another build?): off",
-        static_cast<unsigned long long>(kPsysTrigger.offset), trigger ? "found" : "NOT found",
-        fxcat::kPsysKind, static_cast<unsigned long long>(kPsysKindCheck.offset),
-        kind ? "found" : "NOT found", static_cast<unsigned long long>(kPsysStop.offset),
-        stop ? "found" : "NOT found", static_cast<unsigned long long>(kRelease.offset),
-        release ? "found" : "NOT found", static_cast<unsigned long long>(kPsysVtableStore.offset),
-        vtable ? "found" : "NOT found", static_cast<unsigned long long>(kWorldRead.offset),
-        world ? "found" : "NOT found", static_cast<unsigned long long>(kNotify.offset),
-        notify ? "found" : "NOT found");
-    const bool walk = Same(base, kKindWalk), head = Same(base, kKindHead),
-               instances = Same(base, kInstanceArray);
-    const bool kinds = walk && head && instances;
-    g_kinds.store(kinds ? 1 : 0);
-    Log("%s: the scene's list of loaded psys %s (the game's walk +0x%llX %s, the list's place +0x%llX "
-        "%s, a psys's instances +0x%llX %s)",
-        kName, kinds ? "found: every loaded psys is searched by its own name"
-                     : "NOT found (another build?): only Jin's prefab tables and the global scan searched",
-        static_cast<unsigned long long>(kKindWalk.offset), walk ? "found" : "NOT found",
-        static_cast<unsigned long long>(kKindHead.offset), head ? "found" : "NOT found",
-        static_cast<unsigned long long>(kInstanceArray.offset), instances ? "found" : "NOT found");
+    bool ready = true;
+    std::string found;
+    for (const Code& c : kCodes) {
+        const bool same = SameCode(base, c);
+        ready = ready && same;
+        char one[96];
+        std::snprintf(one, sizeof(one), "%s%s +0x%llX %s", found.empty() ? "" : ", ", c.what,
+                      static_cast<unsigned long long>(c.offset), same ? "found" : "NOT found");
+        found += one;
+    }
+    if (ready) {
+        g_passHook = safetyhook::create_mid(
+            reinterpret_cast<void*>(base + kCleared),
+            TSV_PERF_MID(OnCleared, "GrassTouchGame: the map's cells"));
+    }
+    const bool hooked = static_cast<bool>(g_passHook);
+    g_ready.store(ready && hooked);
+    Log("%s: the code of the game's displacement map %s (%s)%s", kName,
+        ready ? "found" : "NOT found (another build?): off", found.c_str(),
+        !ready   ? ""
+        : hooked ? "; its pass hooked. That alone moves no grass: see `first cells written`, `PROOF` "
+                   "and the 10 s line"
+                 : "; its pass could NOT be hooked: off");
 }
 
 void Remove() {
-    std::lock_guard lock(g_lock);
-    g_settings.on = false;
-    ++g_settingsRev;
+    g_ready.store(false);
+    g_passHook = {};
+    // The heap and the buffer stay until the process ends: a list the GPU still runs may use them.
 }
 
 void SetSettings(bool exists, const std::string& text) {
     const Settings s = Parse(text, exists);
-    bool changed = false;
     static bool told = false;
     {
         std::lock_guard lock(g_lock);
-        const bool shapes = !SameShapes(g_settings, s);
-        changed = shapes || !SameGate(g_settings, s) || g_settings.file != s.file;
-        if (changed) {
-            g_settings = s;
-            if (shapes) ++g_settingsRev;  // a new spawn; the gate alone is read each tick
-        }
+        if (told && Same(g_settings, s)) return;
+        g_settings = s;
     }
-    if (told && !changed) return;
     told = true;
     char low[64];
     if (s.low > 0.0f) {
@@ -914,90 +599,68 @@ void SetSettings(bool exists, const std::string& text) {
     } else {
         std::snprintf(low, sizeof(low), "at any height (low off)");
     }
-    Log("%s: grass_touch.txt %s: %s%s; body %s (radius %.0f cm), hands and forearms %s (radius "
-        "%.0f cm, pushing %s), strength %.2f, %d displacement psys named%s",
+    Log("%s: grass_touch.txt %s: %s%s%s; body %s (radius %.0f cm), hands and forearms %s (radius %.0f "
+        "cm), blades %s (radius %.0f cm), both pushing %s; strength %.2f%s",
         kName, exists ? "there" : "not there (on by default)", s.on ? "ON" : "off",
-        s.probe ? " (PROBE: the shapes and the psys logged, nothing spawned)" : "",
-        s.body ? "on" : "off", s.bodyRadius, s.hands ? "on" : "off", s.handRadius, low, s.strength,
-        s.effects, s.effects ? "" : " (none: grass_displacement and the other defaults tried)");
+        s.probe ? ", PROBE (the shapes and the map read back are logged)" : "",
+        s.test ? ", TEST (all the grass within 3 m laid one way)" : "", s.body ? "on" : "off",
+        s.bodyRadius, s.hands ? "on" : "off", s.handRadius, s.blade ? "on" : "off", s.bladeRadius, low,
+        s.strength, s.effects ? "; `effect` is no longer used (the map is written directly)" : "");
+}
+
+void NoteBlade(int which, const float hilt[3], const float tip[3]) {
+    if (which < 0 || which > 1 || !hilt || !tip) return;
+    g_blades[which].hilt = {hilt[0], hilt[1], hilt[2]};
+    g_blades[which].tip = {tip[0], tip[1], tip[2]};
+    g_blades[which].at = GetTickCount64();
 }
 
 void GameTick() {
     const uintptr_t base = g_base.load(std::memory_order_relaxed);
-    if (!base || g_ready.load(std::memory_order_relaxed) != 1) return;
-    const uint64_t now = GetTickCount64();
-    if (now - g_lastTick < kTickMs) return;
-    g_lastTick = now;
+    if (!base || !g_ready.load(std::memory_order_relaxed)) return;
     Settings s;
-    uint64_t rev = 0;
     {
         std::lock_guard lock(g_lock);
         s = g_settings;
-        rev = g_settingsRev;
     }
-    const uintptr_t jin = Jin(base);
-    if (s.on && s.probe && jin) {
-        if (jin != g_listedJin || rev != g_listedRev) {
-            g_listedJin = jin;
-            g_listedRev = rev;
-            ListPsys(jin);
-            Census(base, jin, "probe");
-            const int tries = s.effects > 0 ? s.effects : kDefaultNameCount;
-            for (int k = 0; k < tries; ++k) {
-                const uint64_t hash = s.effects > 0 ? s.effect[k] : fxcat::NameHash(kDefaultNames[k]);
-                char where[192] = {};
-                const uintptr_t res = FindPsys(jin, hash, where, sizeof(where));
-                Log("%s: probe: displacement psys %016llX (%s): %s%s", kName,
-                    static_cast<unsigned long long>(hash),
-                    s.effects > 0 ? "named in grass_touch.txt" : kDefaultNames[k],
-                    res ? "found in " : "not found: ", where);
+    const uint64_t now = GetTickCount64();
+    const auto clock = std::chrono::steady_clock::now();
+    const float dt = g_ticked ? std::chrono::duration<float>(clock - g_lastTick).count() : kStale;
+    g_lastTick = clock;
+    g_ticked = true;
+    ++g_ticks;
+    Cells cells;
+    if (s.on) {
+        const Shapes shapes = ReadShapes(base, s, now);
+        if (shapes.known) {
+            Grid want = WindowAt(shapes.root);
+            if (s.test) {
+                TestDisc(shapes.root, want);
+            } else {
+                for (int i = 0; i < shapes.count; ++i) {
+                    const Capsule& c = shapes.shape[i];
+                    if (AddShape(c, shapes.root.z, s.low, s.strength, want) > 0.0f) ++g_pushed[c.part];
+                }
+                Limit(want);
             }
+            Settle(g_grass, want, dt);
+            cells = Written(g_grass);
+        } else {
+            g_grass = Grid{};
         }
-        if (now - g_lastProbe >= kProbeMs) {
-            g_lastProbe = now;
-            Emitter e[kMostEmitters];
-            Capsule shapes[kPartCount];
-            int shapeCount = 0;
-            bool arms = false;
-            const int n = BuildEmitters(s, jin, e, kMostEmitters, &arms, shapes, &shapeCount);
-            LogShapes(s, e, n, shapes, shapeCount, "probe (nothing spawned)");
-        }
-    }
-    const bool want = s.on && !s.probe && jin != 0;
-    if (!want) {
-        if (g_spawnedCount) StopAll(base, !s.on ? "off" : s.probe ? "probe" : "Jin not there");
-        g_spawnedJin = 0;
-        g_window = FedWindow{};
-        g_gateFlips = 0;
-        return;
-    }
-    const bool armsAgain = !g_spawnedArms && now - g_lastArms >= kArmsRetryMs;
-    const bool findAgain = !g_found && now - g_lastFind >= kFindRetryMs;
-    if (jin != g_spawnedJin || rev != g_spawnedRev || armsAgain || findAgain) {
-        if (g_spawnedCount) {
-            StopAll(base, jin != g_spawnedJin ? "Jin changed"
-                          : rev != g_spawnedRev ? "grass_touch.txt changed"
-                                                : "the arms read at last");
-        }
-        SpawnAll(base, jin, s, rev, now);
-        if (!g_found && g_censusJin == jin && !g_censusAgain && now - g_censusAt >= kCensusAgainMs) {
-            g_censusAgain = true;
-            Census(base, jin, "still none found by name, a minute later");
+        if (s.probe && now - g_probeAt >= kProbeMs) {
+            g_probeAt = now;
+            LogShapes(shapes, s, cells);
         }
     } else {
-        // An instance whose system ended (a one-shot) is let go and started again.
-        for (int i = 0; i < g_spawnedCount; ++i) {
-            Spawned& sp = g_spawned[i];
-            if (sp.alone || (sp.object && PsysRuns(sp.object))) continue;
-            if (now - sp.lastStart < kAgainMs) continue;
-            if (sp.object && sp.kept) LetPsys(base, sp.object, false);
-            Start(base, jin, sp, now);
-            ++g_window.restarts;
-        }
+        g_grass = Grid{};
     }
-    Gate(base, jin, s);
-    Add(g_window, CountFed(), now);
-    LogWindow(now);
+    {
+        std::lock_guard lock(g_lock);
+        g_cells = cells;
+    }
+    ReadProof(now);
+    LogWindow(now, s);
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P4): the hub's calls, unchanged, from the table.
@@ -1006,11 +669,11 @@ namespace {
 class TableRowFeature final : public feature::Feature {
 public:
     std::string_view Name() const override { return "grasstouch"; }
-    // The displacement effects on Jin's body, forearms and hands.
+    // The body's, the arms' and the blades' pushes for this tick's renders.
     void OnBlend(const feature::BlendCtx&) override {
         grasstouch::GameTick();
     }
-    // The same particle code, checked and logged.
+    // The map's code, checked and logged, and its pass hooked.
     bool Install(const feature::InstallCtx& c) override {
         grasstouch::Install(c.base);
         return true;
@@ -1021,7 +684,7 @@ public:
     // The control thread's reads of this feature's files (P7), at its points (Features.cpp
     // `.reads`), moved from the hub as they were.
     void ReadSwitch(const feature::SwitchView& v) override {
-        // grass_touch.txt: Jin's body, forearms and hands push the grass and the bushes aside
+        // grass_touch.txt: the player's body, arms and blades push the grass and the bushes aside
         // through the game's displacement map (GrassTouchGame.h, docs/GRASS-TOUCH.md). A
         // development switch: on with no file, "off" in it turns it off.
         {

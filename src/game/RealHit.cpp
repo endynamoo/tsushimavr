@@ -73,6 +73,7 @@
 #include "game/LockBreak.h"
 #include "game/JutsuGame.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/GrassTouchGame.h"
 #include "game/GroundRay.h"
 #include "game/GuardStagger.h"
 #include "game/HeavySwing.h"
@@ -12080,6 +12081,9 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
                      blade ? world[swing::kPoints - 1] : nullptr, twoHands);
     arrows::Update(jin, blade ? world[0] : nullptr, blade ? world[swing::kPoints - 1] : nullptr,
                    twoHands);
+    // The blades push the grass too (grass_touch.txt).
+    if (blade) grasstouch::NoteBlade(0, world[0], world[swing::kPoints - 1]);
+    if (known2) grasstouch::NoteBlade(1, world2[0], world2[swing::kPoints - 1]);
     // The tanto's assassination (tanto.txt), whether real hits are on or not.
     if (g_ready.load(std::memory_order_relaxed) && !g_failed.load()) {
         TantoLook(jin, ignore, now);
