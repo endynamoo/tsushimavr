@@ -146,10 +146,10 @@ swing approaches it is correctly blocked." Only swings that count ever met an en
 blade is held at its face, or its rim, at any speed, and the hand with it, as at a wall. No damage and no wear
 from it: the swing is still judged by where the player has the blade. It does not stand (and a swing goes
 through) in slow motion, Mushin, Kanashibari's realm or a pair, or while his guard is broken or knocked away.
-With his guard merely down, a swing that crosses the shield is now stopped by the wood and wears the guard
-(`low 0`: it lands, as before); one that goes round it lands.
+With his guard merely down a real swing (300 cm/s or more at the tip) goes by the shield and lands, as before: the
+owner found the guarding fair. A slow blade stops on the wood all the same. `low 1`: the wood stops that swing too.
 
-Words: `low 1`, `most 60` (cm past it before it lets go), `thick 5`, `face <cm>` (where the board is along the
+Words: `low 0`, `most 60` (cm past it before it lets go), `thick 5`, `face <cm>` (where the board is along the
 shield's Y; without it, a guess from its box), `grow 1`, `off`. Log: `shield stop:`.
 
 The player's own shield against the player's own blade had the same fault for another reason

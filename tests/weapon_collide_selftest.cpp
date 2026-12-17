@@ -607,10 +607,14 @@ void Test() {
     const Run b = Push(katana2, strips, flat, up, into, 20.0f, 30.0f);
     Check("before: a slow blade along the strips went through", b.touched && !b.kept && b.through == 0);
     // The box and the words.
-    const shieldstop::Config none = shieldstop::Parse(false, ""), words = shieldstop::Parse(true, "low 0 most 40 face -3 thick 4");
+    const shieldstop::Config none = shieldstop::Parse(false, ""), words = shieldstop::Parse(true, "low 1 most 40 face -3 thick 4");
     Check("shield_stop: no file is off, an empty one on", !none.on && shieldstop::Parse(true, "").on &&
                                                              !shieldstop::Parse(true, "off").on);
-    Check("shield_stop: its words", !words.low && words.most == 40.0f && words.face == -3.0f && words.thick == 4.0f);
+    Check("shield_stop: his guard down, a swing goes by and a slow blade does not",
+          !none.low && !shieldstop::Holds(none, false, false, 900.0f) && shieldstop::Holds(none, false, false, 100.0f) &&
+              shieldstop::Holds(none, true, false, 900.0f) && shieldstop::Holds(none, false, true, 900.0f) &&
+              shieldstop::Holds(words, false, false, 900.0f));
+    Check("shield_stop: its words", words.low && words.most == 40.0f && words.face == -3.0f && words.thick == 4.0f);
     wc::Plate p;
     const float low[3] = {-31, -8, -31}, high[3] = {31, 4, 31}, lowTall[3] = {-63, -9, -41}, highTall[3] = {63, 5, 42},
                 bad[3] = {25, -8, -31};

@@ -20,8 +20,9 @@
 //
 // shield_stop.txt (shipped, empty: these numbers); live, any line:
 //   off
-//   low <0|1>      1: with his guard down the wood still stops a swing that crosses it (a real cut
-//                  round it lands); 0: that swing lands, as before (1)
+//   low <0|1>      0: with his guard down a real swing goes by the shield and lands, as in bout 370 (the
+//                  owner: "Guarding feels fair"), and only a slow blade is stopped by the wood; 1: the wood
+//                  stops that swing too (0)
 //   most <cm>      how far past the shield the hand may have the blade before it is let through (60)
 //   thick <cm>     the board's thickness (5)
 //   face <cm>      where the board is along the shield's Y from its handle (his outer side is below 0);
@@ -39,7 +40,7 @@ namespace tsv::shieldstop {
 
 struct Config {
     bool on = false;
-    bool low = true;
+    bool low = false;
     float most = 60.0f;
     float thick = 5.0f;
     float face = NAN;
@@ -71,6 +72,13 @@ inline Config Parse(bool exists, const std::string& text) {
         else if (word == "grow" && number(0.5f, 1.5f)) c.grow = v;
     }
     return c;
+}
+
+// Whether the plate holds the blade: always against a raised guard or a slow blade, and once the blade is
+// held there. With his guard down a swing (`speed` cm/s at the tip) goes by, unless `low` says wood is wood.
+inline constexpr float kSwing = 300.0f;  // a swing that is meant (RealHit.cpp MeantAfter)
+inline bool Holds(const Config& c, bool guardUp, bool held, float speed) {
+    return c.low || guardUp || held || !(speed >= kSwing);
 }
 
 // The plate of a shield from the game's box of it (cm, its own space: low and high corners). Its board

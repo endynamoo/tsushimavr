@@ -11,6 +11,7 @@
 #include "common/Log.h"
 #include "debug/DebugTools.h"  // AllFoesNear
 #include "game/EnemyWeaponProbe.h"
+#include "game/FakeAttack.h"  // GuardWindow
 #include "game/RealHit.h"  // ShieldStands
 #include "game/WeaponTypes.h"
 
@@ -42,6 +43,7 @@ struct Shield {
     uintptr_t thing = 0, bearer = 0;
     int32_t type = 0;
     bool stands = false;
+    bool up = false;  // his guard window is open
     weaponcollide::Plate plate;
 };
 
@@ -56,6 +58,8 @@ struct Weapon {
     weaponcollide::Pair pair;
     uintptr_t thing = 0;  // the shield it is at
     LARGE_INTEGER last{};
+    float tip[3] = {};    // the blade's tip at the last image, the samurai's space
+    bool tipKnown = false;
     bool known = false;   // `fix` is this image's
     bladetouch::Correction fix;
     float pivot[3] = {};
@@ -73,7 +77,7 @@ struct Tally {
 Tally g_tally;
 
 std::atomic<bool> g_on{false};
-std::atomic<bool> g_low{true};
+std::atomic<bool> g_low{false};
 
 // The game's frame of it, its axes 1 long. False: not one.
 bool FrameOf(uintptr_t thing, float out[16]) {
@@ -180,7 +184,10 @@ void Step(uintptr_t jin) {
         }
         count = Scan(c, shields);
     }
-    for (int i = 0; i < count; ++i) shields[i].stands = realhit::ShieldStands(shields[i].bearer);
+    for (int i = 0; i < count; ++i) {
+        shields[i].stands = realhit::ShieldStands(shields[i].bearer);
+        shields[i].up = fakeattack::GuardWindow(shields[i].bearer) == 1;
+    }
     Tally said;
     {
         std::lock_guard guard(g_lock);
@@ -242,6 +249,11 @@ bool Stop(int slot, const float world[16], const float frame[16], const weaponco
     const float dt = static_cast<float>(static_cast<double>(time.QuadPart - w.last.QuadPart) /
                                         static_cast<double>(frequency.QuadPart));
     w.last = time;
+    float tip[3];
+    bladetouch::ToWorld(shape.local[weaponcollide::kPoints - 1], frame, tip);
+    const float speed = w.tipKnown && dt > 0.0f && dt < 0.2f ? bladetouch::Distance(tip, w.tip) / dt : 0.0f;
+    std::memcpy(w.tip, tip, sizeof(tip));
+    w.tipKnown = true;
     if (!at) {
         w.pair.Reset();
         w.thing = 0;
@@ -252,7 +264,7 @@ bool Stop(int slot, const float world[16], const float frame[16], const weaponco
         w.thing = at->thing;
     }
     const weaponcollide::Result r = w.pair.Update(frame, shape, hands, board, ShapeOf(at->plate), 1.0f,
-                                                  active && at->stands, dt, turnLength);
+                                                  active && at->stands && Holds(g_config, at->up, w.pair.touching(), speed), dt, turnLength);
     const bool moved = r.push > 0.05f;
     if (r.event == weaponcollide::Event::Clash) ++g_tally.clashes;
     if (r.event == weaponcollide::Event::Touch) ++g_tally.touches;
