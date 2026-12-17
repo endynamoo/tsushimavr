@@ -174,11 +174,11 @@ void TestFacing() {
     Check("facing: no face", !shieldbash::FaceInto(zero, shove, centre, ahead).ok);
     Check("facing: no point asked", shieldbash::FaceInto(n, shove, centre, nullptr).ok);
     // The test feeds the grade: a hook at 45 deg pushes 300 along its face (a bump), the same
-    // speed face first 424 (still a bump), 640 face first a launch.
+    // speed face first 424 (still a bump), 640 face first a bump too (a launch from 700).
     const shieldbash::Config c;
     Check("facing: grade by the push along its face",
           shieldbash::GradeOf(shieldbash::FaceInto(n, hook, centre, ahead).push, c) == Grade::Hit &&
-              shieldbash::GradeOf(shieldbash::FaceInto(n, fast, centre, ahead).push, c) == Grade::Launch);
+              shieldbash::GradeOf(shieldbash::FaceInto(n, fast, centre, ahead).push, c) == Grade::Hit);
 }
 
 void TestStroke() {
