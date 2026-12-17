@@ -525,6 +525,10 @@ default): hid H of G head group(s) ..., 0 head(s) still shown after (reads back)
 
 ## The flying head's own palette (2026-12-14, feat/flying-head)
 
+> **Corrected by bout 368 (2026-12-17, at the end of this file).** The build below moved each draw's *start* to
+> a copy inside his own palette. The game's shaders ignore the start for a vertex of his skeleton, so no head
+> ever flew this way; the log only counted the redirected draws. The head now has a palette buffer of its own.
+
 The owner: "Clean stump with truly flying head." The clean cut (above) keeps the stump as authored but
 has no flying head. This section is the research and the build of the head that flies apart from it.
 
@@ -866,3 +870,94 @@ head, seen flying in the headset. Elsewhere, the mod's own head: the flying copy
 view does not take the copy (bouts 357 and 359). The HEAD off line names it: `[path: the game's head row]`,
 `[path: the mod's flying copy]`, `[path: the mod's puppet head]` or `[path: the mod's clean cut (head hidden)]`.
 `head_row game|own|off` in dismember.txt still picks the rule.
+
+
+## Bout 368: the shader never read the copy, and the helmet that stayed behind (2026-12-17 08:06)
+
+The owner: "I cut the mongol leader head off good at 8:05-8:07 but when it's an armored enemy with a helmet the head
+comes off but without the helmet and when the head has no helmet it never comes off but tries to from the look of it."
+
+**What the recording shows** (bout368_part3.mp4, brightened, frame by frame; Mushin ran the world at x0.10, so a
+second of video is 100 ms of flight):
+
+| Log | Man | Path | Seen |
+|---|---|---|---|
+| 08:07:04.633 | 58E48D9A000, the leader | the game's head row | **Class 1, good.** His gold helmet, neck guard and head fly as one |
+| 08:06:11.207 | 58E48DB3000, a shieldman of the leader's class | the game's head row | **Class 2.** A fur-trimmed helmet until the cut, then gone; a bare shaven head flies off |
+| 08:06:24.425, 08:06:42.615 | 58E48D90000, 58E4A423000, bare-headed | the mod's flying copy | **Class 3.** The head stays on the shoulders. In the first it goes down behind his chest as he falls back; in the second it is still upright on his shoulder after 1.7 s, when the plan had turned it 90 degrees |
+| 08:06:35.875 | 58E4A400000 | the mod's flying copy | out of view at once; the same path |
+
+None of the three men of the flying copy wore a helmet. The group it hid ("its skin record lies past his joints",
+`89A217CAA12162DE`) is `mongols_head_hair_long`, his simulated long hair, not a helmet.
+
+**Class 3, the cause: the shader ignores the start** [static: the 318 skinned vertex shaders of the game's
+`core_common` package, disassembled; every one that binds a palette from the heap has the same test]. The binder's
+block gives the shader the part's start (+0x10) and the palette buffer's index in the descriptor heap (+0x14; the
+last frame's at +0x54). A vertex's joint `j` is signed, and its row is
+
+    row = j < -1 ? start - 2 - j : j
+
+A vertex of his skeleton reads row `j` of the buffer, never the start. Only a simulated vertex (a particle of its
+part's own record) reads from the start. The head's copy sat in his own palette at [B, B + L) and the draws' start
+was moved by B, which moves no skeleton vertex at all: the head was drawn where his body has it, in every pass, while
+each log line counted the draw as flying. It also explains bouts 355 and 357: the simulated hair (`head_gear rigid`)
+has vertices of both kinds, so its particles took the skull's row while the rest stayed on his scalp.
+
+**The fix: a palette buffer of the head's own.** Two buffers a slot (this frame's and the last's, for the motion
+vectors), made once with the game's own code (+0x7E2A20, indexed by +0x7E2460, both read from the game's calls
+beside the hooks) and filled by its own upload. Rows [0, L) are his at the cut, moved by the flight; rows [L, L + G)
+are the skull's row for simulated gear. A draw of his head takes that buffer's index at +0xAADA34 and the last one's
+at +0xAADA6C (before the first copy: his own last palette); a simulated part takes start L. His own palette is not
+enlarged or written any more. The skinning job gets the same buffer, though it had none of these men.
+
+**Class 2, the cause: the row's head is the leader's.** The row's piece has two groups, `mongols_06_head` and
+`mongols_warlord_leader_helmet`, and shows those he wore. `OwnHeadAfterRow` (bout 366) then hid his own helmet with
+the rest. Now the row is used only for a man whose shown head and gear groups are all the row's
+(`Dismember.h NotTheRows`; hair alone does not count): the leader. Any other man of that class gets the mod's own
+flying copy, with all he wears. When the copy's hooks are not made, the row flies as before.
+
+**`head_gear rigid` is the default again.** What mangled it is gone, and `hide` would take a helmet's fur, and with
+it the whole helmet group, off the flying head.
+
+**Shipped defaults.** dismember.txt ships the owner's live words: `power 0.8`, `head_push 0.6`, `head_push_most
+1000`, `head_lift 450`, `fly_most 350`, `head_across 15`, `head_power 0.4`.
+
+**Logs:**
+- At the start: `decap: the flying head's own palette hooked (... the palette's index (+0xAAD940) +0xAADA34, the last
+  palette's index (+0xAAD940) +0xAADA6C; its buffers made by the game's +0x7E2A20, indexed by +0x7E2460, filled by
+  +0x5063C0; his own palette untouched)`.
+- `dismember: X (...) wears a head that is not the game's head row's: F head and gear group(s) of N shown are not in
+  row ... (the first gear ...): the mod's own flying copy takes it, with all he wears`.
+- `decap: X the flying skull is D cm from his body's (U cm above it) T ms of the world's time after the cut, the world
+  at xS`, with the census. It is what the picture must show at that moment: the log alone cannot see the shader.
+
+**Selftests:** `decap_selftest` "368" runs the shader's rule on the old layout (the head stays, the hair tears) and
+on the new one (both fly), and checks the new sites and calls on the pinned exe. `dismember_selftest` "368" checks
+the leader, the shieldman and hair alone.
+
+**Not seen yet:** the fix in the headset. Still open: the head is culled with his body's bounds, so it can vanish
+when his body is out of view; and whether the shieldman's helmet group has attached things (then it is hidden, and
+the cut's `the head's groups at the cut` line says so).
+
+
+## Bout 369: the archers (2026-12-17 08:42)
+
+The owner: "Archers dont dismember". Two kinds of archer, two causes:
+
+- **The Mongol archers** (Archer, the 650-joint rig) were cut all along: 08:17:34 and three more on 2026-12-16, each
+  by the mod's flying copy, so the head stayed on (class 3 above). The palette of the head's own is their fix.
+- **The bandits** (BanditArcher, BanditSpearman, BanditSkirmisher, the 637-joint rig) have **no fragment row at
+  all**. `JudgeVictim` refused every cut of theirs: `HEAD not cut (a neck kill REFUSED): ... (BanditArcher) ...: he has
+  no fragment rows`, in Mushin too (2026-12-16 15:30:06, 15:38:29 to 15:38:34). The mod's own head needs no row: their
+  250 groups have 51 head groups by name (`jpm_*`) and the stump `jpm_01_neck_decapitated` [static, bandit.xpps]. It
+  is no longer refused for a person whose cut is the mod's own head. An animal still is.
+
+Their **arms stay on**: an arm is cut by the game's own row, which flings an arm model that their class does not
+have. Near an arm with no row Mushin takes the head. An arm of the mod's own, drawn with a palette of its own as the head
+is, is the way, and is not built.
+
+The two bandit archers of 08:42:29 and 08:42:45 died in the game's finisher after cuts to the body (`body ... not the
+neck`), which take no head off anyone outside Mushin.
+
+`HeadGroups.h` was made again with the bandits' and the ronin's packages: six names more, the ronin's straw hats,
+which would have stayed on the shoulders. Nothing else changed in it.

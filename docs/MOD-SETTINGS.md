@@ -263,7 +263,7 @@ removes all of these files.
 | `hand_signs.txt` | `probe; step 90; tolerance 29; hold 0.15; timeout 2.7; purity 47; menutap 1; spell ghost_host R+90; spell chi_homura L+90; spell kemuri R-90; spell guide L-90; spell hachiman L-90R-90 L+90R+90; spell spirit_dog L-90R+90; spell genjutsu L+90R+90; spell kanashibari L+90R-90 out in` |
 | `ghost_host.txt` | `visible` |
 | `ki.txt` | empty file |
-| `dismember.txt` | `power 0.8` |
+| `dismember.txt` | `power 0.8; head_push 0.6; head_push_most 1000; head_lift 450; fly_most 350; head_across 15; head_power 0.4` |
 | `ragdoll.txt` | `probe live` |
 | `kage_kubi.txt` | empty file |
 | `iai.txt` | empty file |
