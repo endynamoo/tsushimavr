@@ -259,6 +259,15 @@ inline std::string SpellLines(const std::string& lines, bool spells) {
     return out;
 }
 
+// The text's spell lines are exactly those of a table the mod shipped (today's too): none was touched.
+inline bool ShippedSpells(const std::string& text) {
+    const std::string spells = SpellLines(Lines(text), true);
+    for (const char* shipped : {kBetaFour, kBetaFive, kBetaSix, kBetaSeven, kBetaNine, kBetaLegends, kBetaTable}) {
+        if (spells == SpellLines(Lines(shipped), true)) return true;
+    }
+    return false;
+}
+
 // hand_signs.txt's text as it is read: a table the mod shipped before is read as the beta's.
 // A beta table with its spells as shipped but its settings tuned by the player (hold, menutap,
 // tolerance, probe...; the owner's of 2026-12-11 had menutap 0.2, so it never got the secret
@@ -274,13 +283,9 @@ inline std::string Migrated(const std::string& text, bool* migrated = nullptr) {
     if (old) return std::string(kBetaTable);
     const std::string spells = SpellLines(lines, true);
     const std::string now = SpellLines(Lines(kBetaTable), true);
-    if (spells.empty() || spells == now) return text;
-    for (const char* before : {kBetaFour, kBetaFive, kBetaSix, kBetaSeven, kBetaNine, kBetaLegends}) {
-        if (spells != SpellLines(Lines(before), true)) continue;
-        if (migrated) *migrated = true;
-        return SpellLines(lines, false) + now;
-    }
-    return text;
+    if (spells.empty() || spells == now || !ShippedSpells(lines)) return text;
+    if (migrated) *migrated = true;
+    return SpellLines(lines, false) + now;
 }
 
 // --- A sign -------------------------------------------------------------------------------

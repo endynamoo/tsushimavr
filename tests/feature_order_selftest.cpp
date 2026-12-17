@@ -904,7 +904,7 @@ std::vector<std::string> Effective(const std::string& root, const std::vector<st
 // Start() before P3: every namespaced call (the hub's own hooks with their sites, the features'
 // installs with their arguments) and CountPath, in order, read from the pre-P3 hub.
 const std::vector<std::string> kStartBefore = {
-    "migrate::Apply(dir, date)",  // switch files brought up to today's defaults (SwitchMigrate.h, 2026-12-15)
+    "migrate::Apply(dir, date, jutsu::SignLineFits)",  // switch files brought up to today's defaults (SwitchMigrate.h, 2026-12-15)
     "migrate::LogLine(r)",
     "spawnzones::Install(base, dir)",  // zones.txt (SpawnZonesGame.cpp, 2026-12-14): its state-6 hooks
     "safetyhook::create_mid(base + kSetPose, &OnSetPose)",

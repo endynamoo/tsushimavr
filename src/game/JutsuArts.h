@@ -362,6 +362,34 @@ inline onehandseal::Table ActiveTips(const Registry& r) {
     return t;
 }
 
+// Whether today's shipped `line` of hand_signs.txt may be added to the player's own text
+// (SwitchMigrate.h Fits; 2026-12-17). Every setting may. A spell:
+//   - never when the spell lines are exactly a table the mod shipped: HandSigns.h Migrated reads them
+//     as today's whole table, and a line more would make them the player's own, with the Legends
+//     copies' signs (chi_homura L+90) in the way of the arts' (onibi L+90 R+90);
+//   - not one the player's table has (by its old id too: chi_homura is Urami);
+//   - not one whose chain is, starts or is started by one of the player's: theirs stay as they are.
+inline bool SignLineFits(const std::string& player, const std::string& line) {
+    const std::string spell = handsigns::SpellLines(handsigns::Lines(line), true);
+    if (spell.empty()) return true;
+    if (handsigns::ShippedSpells(player)) return false;
+    const handsigns::Config theirs = handsigns::Parse(true, player);
+    const handsigns::Config one =
+        handsigns::Parse(true, handsigns::SpellLines(handsigns::Lines(player), false) + spell);
+    if (one.builtIn || one.spells.size() != 1) return false;  // not read with their `step`
+    const std::vector<handsigns::Sign>& chain = one.spells[0].signs;
+    Spell art = Spell::Count;
+    const bool known = SpellOfId(one.spells[0].effect, &art);
+    for (const handsigns::Spell& s : theirs.spells) {
+        Spell is = Spell::Count;
+        if (known && SpellOfId(s.effect, &is) && is == art) return false;
+        bool same = true;
+        for (size_t i = 0; same && i < chain.size() && i < s.signs.size(); ++i) same = chain[i] == s.signs[i];
+        if (same) return false;
+    }
+    return true;
+}
+
 // What a hand-sign table (hand_signs.txt, read) says about the arts, for the log at load: its old
 // ids ("chi_homura as urami"), the effects no art has, and the arts it gives no sign (the secret
 // is never named: it is found).

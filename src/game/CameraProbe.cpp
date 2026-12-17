@@ -68,6 +68,7 @@
 #include "render/PoseTrace.h"
 #include "render/UpscaleGame.h"
 #include "game/GhostClones.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/GrassDetail.h"
 #include "game/FoliageLayers.h"
@@ -31658,7 +31659,7 @@ void Start(const std::wstring& moduleDir) {
             char date[16];
             std::snprintf(date, sizeof(date), "%04u%02u%02u", now.wYear, now.wMonth, now.wDay);
             int changed = 0;
-            for (const migrate::Report& r : migrate::Apply(g_dir, date)) {
+            for (const migrate::Report& r : migrate::Apply(g_dir, date, jutsu::SignLineFits)) {
                 const std::string line = migrate::LogLine(r);
                 if (!line.empty()) Log("%s", line.c_str());
                 if (!r.failed && (r.outcome == migrate::Outcome::Replaced || r.outcome == migrate::Outcome::Merged)) ++changed;
