@@ -17,8 +17,12 @@
 #include "game/Hachiman.h"
 #include "game/HandSigns.h"
 #include "game/Jutsu.h"
+#include "game/JutsuArts.h"
 #include "game/OneHandSeal.h"
 #include "game/SpiritDog.h"
+
+#include "jutsu_registries.h"
+#include "owner_signs.h"
 
 using namespace tsv;
 namespace oh = tsv::onehandseal;
@@ -155,6 +159,11 @@ void TestMapping() {
     Check("mapping: out alone casts nothing, it waits", oh::EffectOf({oh::Tip::Out}, &longer) == nullptr && longer);
     Check("mapping: genjutsu is out then forward",
           std::string(oh::EffectOf({oh::Tip::Out, oh::Tip::Forward})) == "genjutsu");
+    Check("mapping: the school's tips cast nothing alone",
+          !oh::EffectOf({oh::Tip::In}) && !oh::EffectOf({oh::Tip::Back}) && !oh::EffectOf({oh::Tip::Out, oh::Tip::Back}) &&
+              !oh::EffectOf({oh::Tip::Out, oh::Tip::In}));
+    std::string clash;
+    Check("mapping: no chain is another's or starts another's", oh::Collisions(&clash) == 0 && clash.empty());
     Check("mapping: forward forward is no spell", oh::EffectOf({oh::Tip::Forward, oh::Tip::Forward}) == nullptr);
 }
 
@@ -198,20 +207,46 @@ void TestGenjutsuWithKatana() {
     Check("katana: let go: idle", r.state() == oh::State::Idle);
 }
 
-void TestSingles() {
+// The tips of `words` one after the other, upright between; what they cast ("" nothing, `afterS`
+// after the last included).
+std::string Chain(oh::Recognizer* r, int side, const std::string& words, float afterS = 0.0f) {
+    const oh::Input in = Point(side);
+    Run(r, in, 0.4f);
+    std::string cast;
+    const std::vector<std::string> w = handsigns::Words(words);
+    for (size_t i = 0; i < w.size(); ++i) {
+        const float out = side == 0 ? -90.0f : 90.0f;
+        const float fwd = w[i] == "forward" ? 90.0f : w[i] == "back" ? -90.0f : 0.0f;
+        const float sideways = w[i] == "out" ? out : w[i] == "in" ? -out : 0.0f;
+        const Seen s = Run(r, Tip(in, side, fwd, sideways), 0.3f);
+        if (!s.cast.empty()) return s.cast + (i + 1 < w.size() ? " too soon" : "");
+        if (i + 1 < w.size()) Run(r, in, 0.1f);
+    }
+    return Run(r, in, afterS).cast;
+}
+
+oh::Recognizer With(const jutsu::Registry& arts) {
     oh::Recognizer r;
+    r.SetTable(jutsu::ActiveTips(arts));
+    return r;
+}
+
+void TestSingles() {
+    const jutsu::Registry today = testarts::Today();
+    oh::Recognizer r = With(today);
     oh::Input in = Point(1);  // the right hand, the left holds a weapon
     Run(&r, in, 0.4f);
     Seen s = Run(&r, Tip(in, 1, 90.0f, 0.0f), 0.4f);
     Check("singles: right forward casts ghost_host", s.cast == "ghost_host");
     r.Reset();
     Run(&r, in, 0.4f);
-    s = Run(&r, Tip(in, 1, 0.0f, -90.0f), 0.4f);
-    Check("singles: the right hand to the left (in) casts chi_homura", s.cast == "chi_homura");
+    s = Run(&r, Tip(in, 1, 0.0f, -90.0f), 0.22f);
+    Check("singles today: the right hand to the left (in) casts Chi-Homura at once (Urami's stand-in), over a Reset",
+          s.cast == "urami");
     r.Reset();
     Run(&r, in, 0.4f);
-    s = Run(&r, Tip(in, 1, -90.0f, 0.0f), 0.4f);
-    Check("singles: back casts kemuri", s.cast == "kemuri");
+    s = Run(&r, Tip(in, 1, -90.0f, 0.0f), 0.22f);
+    Check("singles today: back casts Kemuri at once (Sumigakure's stand-in)", s.cast == "sumigakure");
     r.Reset();
     Run(&r, in, 0.4f);
     s = Run(&r, Tip(in, 1, 0.0f, 90.0f), 0.4f);
@@ -220,6 +255,113 @@ void TestSingles() {
     Check("singles: out held on, no second tip: a fizzle, not a second out", s.fizzled && s.cast.empty());
     s = Run(&r, Tip(in, 1, 30.0f, 0.0f), 0.1f);
     Check("singles: a short tip does not count", s.accepted == 0);
+}
+
+// Every art registered: every chain of the spell table casts its art, with either hand.
+void TestArts() {
+    const jutsu::Registry full = testarts::Full();
+    for (const jutsu::SpellInfo& row : jutsu::kSpellTable) {
+        if (!*row.signs1h) continue;
+        for (int side = 0; side < 2; ++side) {
+            oh::Recognizer r = With(full);
+            Check((std::string("arts: ") + (side ? "right " : "left ") + row.signs1h + " casts " + row.id).c_str(),
+                  Chain(&r, side, row.signs1h) == row.id);
+        }
+    }
+    const oh::Table all = jutsu::ActiveTips(full);
+    Check("arts: all registered, the table is the full one", all.count == oh::kChains && oh::Collisions(all) == 0);
+}
+
+// Nothing players have today is lost: each old spell by its own tips at every stage of the merge,
+// until the art that takes its place is registered.
+void TestStages() {
+    const struct {
+        const char* tips;
+        const char* id;  // the id the seal casts
+    } today[] = {{"forward", "ghost_host"}, {"back", "sumigakure"}, {"in", "urami"}, {"out forward", "genjutsu"},
+                 {"out back", "ikazuchi"}, {"out in", "tsukumo"}, {"out out", "guide"}};
+    const struct {
+        const char* name;
+        jutsu::Registry arts;
+    } stages[] = {
+        {"today", testarts::Today()},
+        {"A5", testarts::With({"urami", "sumigakure"})},
+        {"A5, A2", testarts::With({"urami", "sumigakure", "gofu", "hitodama"})},
+        {"A2 alone", testarts::With({"gofu", "hitodama"})},
+        {"A4 alone", testarts::With({"ikazuchi"})},
+        {"A3 alone", testarts::With({"onibi", "tsukumo"})},
+    };
+    for (const auto& stage : stages) {
+        for (const auto& t : today) {
+            jutsu::Spell s = jutsu::Spell::Count;
+            jutsu::SpellOfId(t.id, &s);
+            if (jutsu::OldOf(s) && !jutsu::StandsFor(stage.arts, s)) continue;
+            const std::string name = std::string("stage ") + stage.name + ": " + t.tips + " casts " + t.id;
+            oh::Recognizer r = With(stage.arts);
+            Check(name.c_str(), Chain(&r, 1, t.tips, 1.6f) == t.id);
+            // ... or when the hand lets go after it.
+            oh::Recognizer l = With(stage.arts);
+            std::string cast = Chain(&l, 1, t.tips);
+            if (cast.empty()) {
+                oh::Input let = Point(1);
+                let.hands.grip[1] = let.hands.trigger[1] = 0.0f;
+                cast = Run(&l, let, 0.1f).cast;
+            }
+            Check((name + ", and let go").c_str(), cast == t.id);
+        }
+        for (int i = 0; i < jutsu::kSpells; ++i) {
+            const jutsu::Spell s = static_cast<jutsu::Spell>(i);
+            if (!stage.arts.Of(s) || jutsu::StandsFor(stage.arts, s) || jutsu::InfoOf(s)->twoHandsOnly) continue;
+            const jutsu::SignsNow now = jutsu::ActiveSigns(stage.arts);
+            oh::Recognizer r = With(stage.arts);
+            Check((std::string("stage ") + stage.name + ": tips that cast " + jutsu::SpellId(s)).c_str(),
+                  Chain(&r, 1, now.signs1h[i], 1.6f) == jutsu::SpellId(s));
+        }
+    }
+    Check("today: seven chains, none in another's way", jutsu::ActiveTips(testarts::Today()).count == 7 &&
+                                                            oh::Collisions(jutsu::ActiveTips(testarts::Today())) == 0);
+}
+
+// The owner's one-hand seals from the log (owner_signs.h), the hand's tips from one sample to the next.
+void TestOwnerReplay() {
+    const jutsu::Registry today = testarts::Today();
+    for (const ownersigns::Tips& t : ownersigns::kTips) {
+        oh::Recognizer r = With(today);
+        oh::Input in = Point(t.hand);
+        in.hold = 0.15f;
+        in.timeout = 2.7f;
+        Run(&r, in, 0.4f);
+        std::string cast;
+        int ms = -1, k = 0;
+        for (float at = 0.0f; cast.empty() && at <= static_cast<float>(t.castMs + 100); at += 1000.0f * kFrame) {
+            while (k + 1 < t.count && t.samples[k + 1][0] <= at) ++k;
+            const float* a = t.samples[k];
+            const float* b = t.samples[k + 1 < t.count ? k + 1 : k];
+            const float f = b[0] > a[0] ? std::fmin(1.0f, std::fmax(0.0f, (at - a[0]) / (b[0] - a[0]))) : 0.0f;
+            // One turn about the axis both parts make (TipAngles reads them back).
+            const float fwd = a[1] + f * (b[1] - a[1]), sd = a[2] + f * (b[2] - a[2]);
+            const float n = std::sqrt(fwd * fwd + sd * sd);
+            oh::Input now = in;
+            if (n > 0.01f) {
+                float base[4], turn[4];
+                Base(t.hand, base);
+                AxisAngle(-fwd / n, 0.0f, -sd / n, n, turn);
+                handsigns::Multiply(turn, base, now.turn[t.hand]);
+            }
+            now.dt = kFrame;
+            const oh::Output o = r.Update(now);
+            if (o.cast) {
+                jutsu::Spell s = jutsu::Spell::Count;
+                jutsu::SpellOfId(o.cast, &s);
+                const jutsu::OldSpell* old = jutsu::StandsFor(today, s);
+                cast = old ? old->id : o.cast;
+                ms = static_cast<int>(at);
+            }
+        }
+        std::printf("  owner %s: the log cast %s at %d ms; now %s at %d ms\n", t.when, t.cast, t.castMs, cast.c_str(), ms);
+        Check((std::string("owner: ") + t.when + ": the same cast, within 60 ms").c_str(),
+              cast == t.cast && std::abs(ms - t.castMs) <= 60);
+    }
 }
 
 void TestRefusals() {
@@ -575,14 +717,24 @@ void TestEmpowered() {
     Check("power: plain is x1", jutsu::PowerOf(Spell::Hachiman, false) == 1.0f);
     Check("power: ghost host 6 -> 8 ghosts (capped)",
           jutsu::Empowered(6, jutsu::PowerOf(Spell::GhostHost, true), 8) == 8);
+    // The old spells keep their own powers while they stand in (JutsuArts.h PowerNow); the arts have theirs.
+    const jutsu::Registry now = testarts::Today();
+    const jutsu::Registry full = testarts::Full();
+    Check("power: one hand is x1 always", jutsu::PowerNow(now, Spell::Urami, false) == 1.0f);
+    Check("power: gofu 3 -> 5 talismans", jutsu::Empowered(3, jutsu::PowerNow(full, Spell::Gofu, true), 5) == 5);
+    Check("power: tsukumo 3 -> 5 kunai", jutsu::Empowered(3, jutsu::PowerNow(full, Spell::Tsukumo, true), 5) == 5);
+    Check("power: hitodama 25% -> 37.5%",
+          std::fabs(jutsu::EmpoweredShare(0.25f, jutsu::PowerNow(full, Spell::Hitodama, true)) - 0.375f) < 1e-4f);
+    Check("power: ikazuchi x2, urami x1.5", jutsu::PowerNow(full, Spell::Ikazuchi, true) == 2.0f &&
+                                                 jutsu::PowerNow(full, Spell::Urami, true) == 1.5f);
     Check("power: ghost host 4 -> 6 ghosts", jutsu::Empowered(4, jutsu::PowerOf(Spell::GhostHost, true), 8) == 6);
     Check("power: hachiman 3 -> 5 cuts",
-          jutsu::Empowered(jutsu::hachiman::kMostCuts, jutsu::PowerOf(Spell::Hachiman, true),
+          jutsu::Empowered(jutsu::hachiman::kMostCuts, jutsu::PowerNow(now, Spell::Hachiman, true),
                            jutsu::hachiman::kMostCutsEmpowered) == 5);
-    Check("power: kemuri three smoke bombs", jutsu::Empowered(1, jutsu::PowerOf(Spell::Kemuri, true), 3) == 3);
+    Check("power: kemuri three smoke bombs", jutsu::Empowered(1, jutsu::PowerNow(now, Spell::Kemuri, true), 3) == 3);
     Check("power: kemuri plain one", jutsu::Empowered(1, jutsu::PowerOf(Spell::Kemuri, false), 3) == 1);
     Check("power: chi-homura heal 25% -> 50%",
-          std::fabs(jutsu::EmpoweredShare(0.25f, jutsu::PowerOf(Spell::ChiHomura, true)) - 0.5f) < 1e-4f);
+          std::fabs(jutsu::EmpoweredShare(0.25f, jutsu::PowerNow(now, Spell::ChiHomura, true)) - 0.5f) < 1e-4f);
     Check("power: a share at most 1", jutsu::EmpoweredShare(0.8f, 2.0f) == 1.0f);
     Check("power: guide x1", jutsu::PowerOf(Spell::Guide, true) == 1.0f);
     // The cost: x1.25 when empowered.
@@ -590,14 +742,14 @@ void TestEmpowered() {
     jutsu::Book book;
     jutsu::Situation in;
     in.resolveKnown = true;
-    in.resolve = 3.5f;
-    Check("cost: hachiman plain 3 of 3.5", book.Decide(Spell::Hachiman, c, in).refusal == jutsu::Refusal::None &&
-                                              std::fabs(book.Decide(Spell::Hachiman, c, in).resolve - 3.0f) < 1e-4f);
-    const jutsu::Decision d = book.Decide(Spell::Hachiman, c, in, true);
-    Check("cost: hachiman empowered needs 3.75", d.refusal == jutsu::Refusal::Resolve && std::fabs(d.need - 3.75f) < 1e-4f);
+    in.resolve = 2.2f;
+    Check("cost: ikazuchi plain 2 of 2.2", book.Decide(Spell::Ikazuchi, c, in).refusal == jutsu::Refusal::None &&
+                                              std::fabs(book.Decide(Spell::Ikazuchi, c, in).resolve - 2.0f) < 1e-4f);
+    const jutsu::Decision d = book.Decide(Spell::Ikazuchi, c, in, true);
+    Check("cost: ikazuchi empowered needs 2.5", d.refusal == jutsu::Refusal::Resolve && std::fabs(d.need - 2.5f) < 1e-4f);
     in.resolve = 4.0f;
-    Check("cost: hachiman empowered spends 3.75",
-          std::fabs(book.Decide(Spell::Hachiman, c, in, true).resolve - 3.75f) < 1e-4f);
+    Check("cost: ikazuchi empowered spends 2.5",
+          std::fabs(book.Decide(Spell::Ikazuchi, c, in, true).resolve - 2.5f) < 1e-4f);
     // Hachiman's plan: five foes in a line, 3 planned plain, 5 empowered.
     namespace hm = jutsu::hachiman;
     hm::Foe foes[6];
@@ -641,6 +793,9 @@ int main() {
     TestAngles();
     TestGenjutsuWithKatana();
     TestSingles();
+    TestArts();
+    TestStages();
+    TestOwnerReplay();
     TestRefusals();
     TestFistSeal();
     TestEmpowered();

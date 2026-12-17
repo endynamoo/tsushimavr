@@ -35,7 +35,9 @@
 // no spell is passed over, not added (PassedOver, 2026-12-15: a hand caught between two signs).
 // A chain that is a spell and that no longer spell starts with casts at
 // once (auto-cast, unless "noautocast"); otherwise it casts when both triggers are let go with
-// an exact match, and fizzles if it matches nothing. A cast ends the stance.
+// an exact match, and fizzles if it matches nothing. With auto-cast, a chain that is a spell but
+// also the start of a longer one casts too when no other sign comes for kAloneS, when both grips
+// are let go and when the hands part (2026-12-17). A cast ends the stance.
 //
 // Cancel: either grip let go, the hands more than kApartCancel apart (or untracked) for
 // kApartS, a weapon taken or anything else that makes the hands busy (VrMenu's Busy, the tanto
@@ -63,7 +65,11 @@
 //                                    "school, clasp, art" (docs/JUTSU-TREE.md 2.1): in a school
 //                                    whose arts use all four one-hand signs, a hand that arrives
 //                                    first on its way to the art would make another art's sign.
-//                                    The tips (out, in) are not held back.
+//                                    The tips (out, in) are not held back, and a chain that can go
+//                                    on only one way needs no clasp (nothing to mistake it for).
+//                                    The clasp is never the only way (2026-12-17: the owner's hands
+//                                    can cross it in about 0.05 s): the art's sign held `settle` longer
+//                                    than `hold` counts without it.
 //   poses on|off                     Jin's hands clasp in the stance and take each sign's
 //                                    shape, the palms snapped to the steps (SignPose.h);
 //                                    on when not named
@@ -131,13 +137,20 @@ inline constexpr float kPairPurity = 80.0f;
 // The same-way pair (2026-12-16, docs/JUTSU-TREE.md 2.1: a left hand that reached -90 first opened
 // the guide on the way to both back): when both hands tip the same way, each at least
 // kSameEachDeg (their whole tips, swing under kPairPurity), and a spell goes on with the pair
-// (L-90R-90, L+90R+90), no one-hand sign is taken for kSameHoldS while it forms. And a one-hand
+// (L-90R-90, L+90R+90), no one-hand sign is taken for kSameHoldS while it forms: while the hand
+// behind still goes on (kSameGoesDeg more within kSameGoesS; 2026-12-17: the owner's guide of bout 370
+// was the left 64 back with the right resting 38 back, and it must not wait). And a one-hand
 // sign taken anyway (the other hand slower still) is replaced by the pair when the other hand
 // joins it the same way within kSameHoldS of its accept, with no neutral between.
 inline constexpr float kSameEachDeg = 30.0f;
 inline constexpr float kSameHoldS = 0.25f;
+inline constexpr float kSameGoesDeg = 3.0f;
+inline constexpr float kSameGoesS = 0.08f;
 inline constexpr float kSettleS = 0.1f;   // `settle`'s default (0: off)
 inline constexpr float kMostSettleS = 1.0f;
+// A chain that is a spell and the start of a longer one (a sign the player knows that now also
+// names a school: JutsuArts.h ActiveSigns) casts by itself after this long with no other sign.
+inline constexpr float kAloneS = 1.5f;
 
 // The built-in table, when hand_signs.txt names no spell.
 inline constexpr const char* kDefaultTable = "spell ghost_host R+90\n";
@@ -630,6 +643,32 @@ inline bool LongerStarts(const Config& config, const std::vector<Sign>& signs) {
     return false;
 }
 
+// The spells longer than `signs` that start with them go on with more than one sign: the next
+// sign decides which (a school's sign), so one made on the way to another would be a mistake.
+inline bool Ambiguous(const Config& config, const std::vector<Sign>& signs) {
+    const Sign* next = nullptr;
+    for (const Spell& spell : config.spells) {
+        if (spell.signs.size() <= signs.size()) continue;
+        bool same = true;
+        for (size_t i = 0; i < signs.size() && same; ++i) same = spell.signs[i] == signs[i];
+        if (!same) continue;
+        if (next && *next != spell.signs[signs.size()]) return true;
+        next = &spell.signs[signs.size()];
+    }
+    return false;
+}
+
+// What is left of `last` while the hands leave it one after the other: each hand upright or still
+// where it was (L-90R+90 with the left back first is R+90, another art's sign).
+inline bool Remnant(const Sign& sign, const Sign& last) {
+    const int is[6] = {sign.l, sign.r, sign.ly, sign.lz, sign.ry, sign.rz};
+    const int was[6] = {last.l, last.r, last.ly, last.lz, last.ry, last.rz};
+    for (int i = 0; i < 6; ++i) {
+        if (is[i] != 0 && is[i] != was[i]) return false;
+    }
+    return !sign.Neutral() && !sign.Tip() && !last.Tip();
+}
+
 // Some spell is `signs` or starts with them.
 inline bool AnyStarts(const Config& config, const std::vector<Sign>& signs) {
     return SpellOf(config, signs) >= 0 || LongerStarts(config, signs);
@@ -965,6 +1004,9 @@ struct Output {
     // The clasp (`settle`): an angle sign held back now, waiting for the clasp (said once a
     // step), and the clasp held now (the art's sign may come).
     bool settleWait = false;
+    // The cast now is of a chain that also starts a longer spell (kAloneS, or the hands let go or
+    // parted).
+    bool alone = false;
     bool settled = false;
     // The same-way pair forms (kSameHoldS): a one-hand sign held back now.
     bool sameWait = false;
@@ -1093,7 +1135,7 @@ private:
         needSettle_ = false;
         settledFor_ = 0.0f;
         settleSaid_ = false;
-        sameFor_ = 0.0f;
+        sameFor_ = sameBehind_ = sameRest_ = 0.0f;
         vrmenu::Level(in.hands.headQ, forward_, right_);  // the tips' frame (WorldTip)
         out->entered = true;
     }
@@ -1115,6 +1157,7 @@ private:
         if (in.hands.grip[0] < vrmenu::kRelease && in.hands.grip[1] < vrmenu::kRelease) {
             gripGone_ += dt;
             if (gripGone_ >= kLetGoGraceS) {
+                if (CastAlone(out)) return;
                 out->cancelled = Cancel::Grip;
                 End(out);
                 return;
@@ -1137,6 +1180,7 @@ private:
         if (!tracked || !(gap <= (want != 0 ? kTipApartM : kApartCancel))) {
             apartFor_ += dt;
             if (apartFor_ >= kApartS) {
+                if (tracked && CastAlone(out)) return;
                 out->cancelled = Cancel::Apart;
                 End(out);
                 return;
@@ -1255,6 +1299,11 @@ private:
             }
         }
 
+        // A sign held back now (`held`: not accepted, its hold still counted), and how long it must be
+        // held.
+        bool held = false;
+        float need = config_.hold;
+
         // The same-way pair (kSameEachDeg, kSameHoldS): both hands on their way the same way to a
         // pair a spell goes on with: a one-hand sign is not taken meanwhile, for a while.
         if (!config_.axes && tracked && want == 0 && !pairNow) {
@@ -1271,18 +1320,28 @@ private:
                 forming = AnyStarts(config_, next);
             }
             sameFor_ = forming ? sameFor_ + dt : 0.0f;
+            // The hand behind: on its way while its tip grows.
+            const float behind = std::fmin(std::fabs(a), std::fabs(b));
+            if (!forming || behind > sameBehind_ + kSameGoesDeg) {
+                sameBehind_ = forming ? behind : 0.0f;
+                sameRest_ = 0.0f;
+            } else {
+                sameRest_ += dt;
+            }
             const bool oneHand = (now.l != 0) != (now.r != 0);
-            if (forming && oneHand && sameFor_ < kSameHoldS && clear && !WouldReplace(now)) {
-                clear = false;
+            if (forming && oneHand && sameFor_ < kSameHoldS && sameRest_ < kSameGoesS && clear && !WouldReplace(now)) {
+                held = true;
                 out->sameWait = true;
             }
         } else {
             sameFor_ = 0.0f;
         }
 
-        // The clasp (`settle`): after a sign that only starts spells, no angle sign until both
-        // hands have rested near upright `settle` s (a sign that replaces the last, a hand going
-        // on or the other hand joining it, is not held back).
+        // The clasp (`settle`): after a school's sign (Ambiguous), an angle sign counts at its usual
+        // hold once both hands have rested near upright `settle` s. Without the clasp it must be held
+        // `settle` longer (a hand caught on its way does not stay), and what is left of the school's
+        // sign (one hand back, the other not yet) never counts. (A sign that replaces the last, a hand
+        // going on or the other hand joining it, is not held back.)
         if (needSettle_) {
             bool upright = tracked;
             for (int side = 0; side < 2 && upright; ++side) {
@@ -1298,15 +1357,23 @@ private:
                 needSettle_ = false;
                 out->settled = true;
             } else if (clear && !now.Neutral() && !WouldReplace(now)) {
-                clear = false;
-                if (!settleSaid_) out->settleWait = true;
-                settleSaid_ = true;
+                if (!neutralSince_ && Remnant(now, lastAccepted_)) held = true;
+                need = config_.hold + config_.settle;
+                if (!settleSaid_ && now == stable_ && armed_ && stableFor_ >= config_.hold) {
+                    out->settleWait = true;
+                    settleSaid_ = true;
+                }
             }
         }
 
         // The chain's timeout.
         if (!chain_.empty()) {
             sinceAccept_ += dt;
+            // A spell that also starts a longer one: no other sign came (or is on its way) for kAloneS.
+            const bool making = clear && !now.Neutral() && (armed_ || now != stable_);
+            if (sinceAccept_ >= config_.timeout || (sinceAccept_ >= kAloneS && !making)) {
+                if (CastAlone(out)) return;
+            }
             if (sinceAccept_ >= config_.timeout) {
                 out->fizzled = Fizzle::Timeout;
                 chain_.clear();
@@ -1325,7 +1392,7 @@ private:
                 stableFor_ += dt;
             }
             if (!now.Neutral()) sinceSign_ = 0.0f;
-            if (armed_ && !now.Neutral() && stableFor_ >= config_.hold) {
+            if (armed_ && !now.Neutral() && !held && stableFor_ >= need) {
                 Accept(now, out);
                 if (out->accepted > 0 && pairNow) out->pair = true;
             }
@@ -1354,6 +1421,18 @@ private:
         }
         if (triggers) triggersWere_ = true;
         else if (released && triggersGone_ >= kLetGoGraceS) triggersWere_ = false;
+    }
+
+    // The chain is a spell that only waited because a longer one starts with it: cast it. Only with
+    // auto-cast (without it, the triggers' release casts).
+    bool CastAlone(Output* out) {
+        if (!config_.autocast || chain_.empty() || NextTip(config_, chain_) != 0) return false;
+        const int spell = SpellOf(config_, chain_);
+        if (spell < 0) return false;
+        out->cast = spell;
+        out->alone = true;
+        End(out);
+        return true;
     }
 
     // `sign` replaces the chain's last (passed on the way): one hand went on the same way from
@@ -1436,9 +1515,9 @@ private:
         }
         out->accepted = static_cast<int>(chain_.size());
         out->sign = sign;
-        // The clasp: after a sign that only starts spells (and no tip comes next), the art waits.
-        needSettle_ = config_.settle > 0.0f && !sign.Tip() && SpellOf(config_, chain_) < 0 &&
-                      LongerStarts(config_, chain_) && NextTip(config_, chain_) == 0;
+        // The clasp: after a school's sign (more than one way on, and no tip comes next).
+        needSettle_ = config_.settle > 0.0f && !sign.Tip() && Ambiguous(config_, chain_) &&
+                      NextTip(config_, chain_) == 0;
         settledFor_ = 0.0f;
         settleSaid_ = false;
         if (config_.autocast) {
@@ -1479,6 +1558,8 @@ private:
     float settledFor_ = 0.0f;   // both hands near upright this long
     bool settleSaid_ = false;   // Output::settleWait said for this step
     float sameFor_ = 0.0f;      // the same-way pair forming this long (kSameHoldS)
+    float sameBehind_ = 0.0f;   // the hand behind: how far it had come when it last went on
+    float sameRest_ = 0.0f;     // and how long ago that was
 };
 
 }  // namespace tsv::handsigns

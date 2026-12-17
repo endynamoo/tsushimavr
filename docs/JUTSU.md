@@ -145,6 +145,58 @@ keeps the bins apart): a one-line change, not made here.
 
 ## 2. The jutsu design for VR
 
+### 2.0 The onryō's arts: what is in the build (2026-12-17)
+
+The design is [JUTSU-TREE.md](JUTSU-TREE.md): 15 spells in four schools (`Jutsu.h` `kSpellTable`, one row
+each: name, school, signs, Ki, power, cast sound). The first sign names the school, the second the art:
+
+| School | Two hands | One hand | Arts (the second sign) |
+|---|---|---|---|
+| Elements 天 | left forward | in | Onibi (right forward / forward), Ikazuchi (left forward / in) |
+| Spirit 霊 | right back | back | Tsukumo (right forward / forward), Hitodama (left back / out), Gofu (left forward / in) |
+| Combat 武 | both back | out, back | Urami (both forward / forward) |
+| Stealth 影 | left back, right forward | out, in | Sumigakure (right back / back), Kagefumi (right forward / forward), Reigan (left forward / in), Nukegara (left back / out), Shijima (the same sign again / two hands only) |
+
+Ghost Host, Genjutsu, the guide and the secret keep the one sign each they had.
+
+**Each art registers its own code** (`JutsuArts.h` `Register`), one by one, and what the player has follows
+what is registered (`ActiveSigns`, `ActiveTable`, `ActiveTips`, `ShownOf`, `CastableMask`):
+
+- **Four old spells stand in** until the art that takes their place is registered: Chi-Homura for Urami,
+  Kemuri for Sumigakure, Hachiman's Fury for Ikazuchi, the Spirit Dog for Tsukumo. Until then each keeps its
+  name, its signs (two hands, one hand, fists) and its two-hand power. With no new art registered the sign
+  tables are v0.3.5's, sign for sign.
+- **An old sign that is also a school's sign** (Kemuri's right back once Gofu is in) waits for a second sign.
+  With none it casts after 1.5 s (`HandSigns.h` `kAloneS`), or as soon as the hands let go or part. The log:
+  `hand signs: CAST sumigakure (R-90), no other sign followed`.
+- **Urami before Ikazuchi:** both back, then both forward is still Hachiman's Fury, so Urami keeps
+  Chi-Homura's sign (left forward) until Ikazuchi is registered too.
+- **An art with no code** cannot be equipped and is not on the Jutsu page; its sign does nothing while an old
+  spell still has the school's sign, else it is refused with the fizzle (`... REFUSED: not built yet`).
+- **A player's own `hand_signs.txt`** is never changed; an old id in it (`spell kemuri L+90`) casts the art
+  that took its place. A shipped table with tuned settings keeps them and gets today's spells. The old ids
+  are read in `jutsu.txt`, `ki.txt` and the saved loadouts too.
+
+**`settle <s>`** (`hand_signs.txt`, 0.1; 0 turns it off): after a school's sign, when more than one art can
+follow, the art's sign counts at its usual hold once both hands have rested near upright that long. Without
+that rest it must be held `settle` longer, so quick hands are slowed, never refused; what is left of the
+school's sign while one hand comes back first never counts. A chain with only one way on (Hachiman's Fury,
+Urami, Kanashibari) has no settle at all.
+
+**Two hands on their way the same way** (a pair such as both back): a one-hand sign waits up to 0.25 s, only
+while the hand behind is still moving.
+
+Both were checked against the owner's own signs from the log (`tests/owner_signs.h`: bout 370 and
+2026-12-16 15:29 to 15:32, 14 seals), replayed in `hand_signs_selftest` and `one_hand_seal_selftest`: the
+same spell each time, within 60 ms of the log.
+
+**Cast sounds:** every spell has one (`jutsu_selftest` checks it). The four schools' are synthesized
+(`JutsuSynth.h`): Combat a low growl and a drum, Elements a crack, fire and a rumble, Spirit a breath into a
+temple bell, Stealth an ink drop and an exhale. An art may name its own (`Art::sound`). A refusal is the
+fizzle.
+
+The rest of this section is the design of 2026-12-09 and the spells as they are until their arts come.
+
 ### 2.1 Principles
 
 - **Few, big, distinct signs.** The Wizards, a gesture-casting VR game, kept six basic spells,
@@ -420,6 +472,12 @@ the VR menu, so you can kind of create your own samurai jutsu setup."
   (`OneHandSeal.h`), and Equip or Take off. All of it is read from `Jutsu.h`'s `kSpellTable`.
 - **6 slots** (`slots <n>` in `jutsu_loadout.txt` changes it). The six jutsu every player has
   today fit, and the first-run loadout equips them all, so the update takes nothing away.
+- **The first run equips only what can be cast** (2026-12-17): the arts with code, the stand-ins of the old
+  spells included (2.0), in `kSpellTable`'s order, the six basics first. Until the player changes it (the
+  record has a `first_run` line) it is worked out again at each start, so an art built later takes its place
+  (with every slot full, the last of the six makes room). The log: `the first-run loadout, never changed by
+  the player, worked out again ...: <was> -> <now>`. Equip or Unequip, or a secret that takes a slot, ends
+  that. A changed loadout, and every record from before this line (v0.3.5 and earlier), is never touched.
 - Only an equipped jutsu casts. The sign of one that is not equipped does nothing: the soft refusal
   buzz (three weak pulses) and `jutsu loadout: <name> REFUSED: not equipped ...`. The guide's sign
   (the VR menu) is not a jutsu and always works. A running toggle (Ghost Host, Chi-Homura, Genjutsu)

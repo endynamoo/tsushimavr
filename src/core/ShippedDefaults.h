@@ -111,7 +111,7 @@ inline const std::vector<Default>& All() {
         {L"ikazuchi.txt", ""},
         {L"ghost_host.txt", "visible\n"},
         // The jutsu loadout (JutsuLoadout.h, 2026-12-14): only the jutsu equipped on the VR menu's
-        // Jutsu page cast; 6 slots, the six basics equipped on the first run.
+        // Jutsu page cast; 6 slots, the first arts that can be cast equipped on the first run.
         {L"jutsu_loadout.txt", "on\n"},
         // Ki, the mod's abilities' keys (Ki.h, the owner 2026-12-11: "a new like key system,
         // like KI key"): empty is the defaults (on); the file is there to be tuned.
