@@ -40,7 +40,7 @@ PAGES = [
     ('skills-combat', 'Skills > Combat'),
     ('skills-spirit', 'Skills > Spirit: arts still to come, locked'),
     ('skills-stealth', 'Skills > Stealth, the first page'),
-    ('skills-art', 'Skills > Combat > Urami, equipped'),
+    ('skills-art', 'Skills > Combat > Chi-Homura (until Urami is built), equipped'),
     ('skills-learn', 'Skills > Combat > Hara, the next rank'),
     ('skills-later', 'Skills > Spirit > Gofu, not in this build'),
     ('skills-loadout', 'Skills > Loadout'),

@@ -1118,6 +1118,15 @@ struct PageState {
     int fromPage = 0;
 };
 
+// What the player reads of an art now, when it is not the node's own: the old spell's, while that one
+// stands in for it (JutsuArts.h Art::interim). `name` nullptr: the node's own.
+struct Face {
+    const char* name = nullptr;
+    const char* kanji = "";
+    const char* button = "";
+    const char* says = "";
+};
+
 // What the game side knows now.
 struct PageIn {
     const State* state = nullptr;
@@ -1129,6 +1138,8 @@ struct PageIn {
     bool calm = true;                    // no aware enemy for 10 s
     std::string unit = "Ki";
     jutsu::loadout::SpellNow spells[jutsu::kSpells];
+    std::string tips[jutsu::kSpells];  // the one-hand seal's tips in words ("" none)
+    Face old[jutsu::kSpells];
 };
 
 struct RowAsk {
@@ -1276,11 +1287,26 @@ inline std::vector<std::string> WrapAtMost(const std::string& text, size_t most)
     return lines;
 }
 
+// The old spell that stands in for `n` now; nullptr: the node as it is.
+inline const Face* OldFace(const Node& n, const PageIn& in) {
+    jutsu::Spell s = jutsu::Spell::Count;
+    const jutsu::Art* art = ArtOf(n);
+    return art && art->interim && SpellFor(n, &s) && in.old[static_cast<int>(s)].name ? &in.old[static_cast<int>(s)]
+                                                                                       : nullptr;
+}
+
 // "Gofu 護符" / "Ghost Host"
 inline std::string NameOf(const Node& n) {
     std::string out = n.name;
     if (n.kanji && *n.kanji) out += std::string(" ") + n.kanji;
     return out;
+}
+
+// The same, as the player knows it now ("Chi-Homura 血焔" until Urami's own code is there).
+inline std::string NameNow(const Node& n, const PageIn& in) {
+    const Face* old = OldFace(n, in);
+    if (!old) return NameOf(n);
+    return std::string(old->name) + (*old->kanji ? std::string(" ") + old->kanji : "");
 }
 
 // A rank's name for the page: "II Kaeshi", "II", "I".
@@ -1344,7 +1370,7 @@ inline std::string NodeLine(const Node& n, const PageIn& in) {
         std::snprintf(b, sizeof(b), "%.0f Tama", o.cost);
         state = b;
     }
-    return NameOf(n) + ": " + state;
+    return NameNow(n, in) + ": " + state;
 }
 
 inline ingamemenu::PageRow Row(const std::string& id, const std::string& label, bool enabled = true) {
@@ -1365,7 +1391,8 @@ inline void ListRows(ingamemenu::PageContent* p, const std::vector<const Node*>&
     const State& st = StateOf(in);
     for (size_t i = from; i < to; ++i) {
         const Node& n = *nodes[i];
-        ingamemenu::PageRow r = Row(std::string("node:") + n.id, n.button);
+        const Face* old = OldFace(n, in);
+        ingamemenu::PageRow r = Row(std::string("node:") + n.id, old ? old->button : n.button);
         r.toggle = true;
         if (n.kind == Kind::Secret) {
             jutsu::Spell s = jutsu::Spell::Count;
@@ -1467,7 +1494,7 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                 if (n && n->kind == Kind::Secret) {
                     line += n->name;
                 } else if (n) {
-                    line += NameOf(*n);
+                    line += NameNow(*n, in);
                     if (!ArtOf(*n)) line += " (coming later)";
                 } else {
                     line += jutsu::SpellName(spell);
@@ -1519,7 +1546,8 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             } else {
                 const SchoolInfo* school = InfoOf(n->school);
                 const int r = RankOf(state, s, *n);
-                std::snprintf(b, sizeof(b), "%s, %s%s", NameOf(*n).c_str(), school ? school->name : "",
+                const Face* old = OldFace(*n, in);
+                std::snprintf(b, sizeof(b), "%s, %s%s", NameNow(*n, in).c_str(), school ? school->name : "",
                               n->kind == Kind::Skill ? " skill" : "");
                 add(b);
                 // The rest, then fitted: the node's line cut to one when all would not fit.
@@ -1553,7 +1581,9 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                 }
                 put(rank);
                 const Offer o = NextOf(state, s, *n);
-                if (o.rank >= 1 && Built(*n, 1)) {
+                if (old) {
+                    putWrapped("It becomes " + NameOf(*n) + " later: " + n->says, 3);
+                } else if (o.rank >= 1 && Built(*n, 1)) {
                     // A rank not built yet says so in its own line ("Later, II Kaeshi: ...").
                     if (o.why == Why::NotBuilt) {
                         std::snprintf(b, sizeof(b), "Later, %s: ", RankName(*n, o.rank).c_str());
@@ -1570,15 +1600,16 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                     const jutsu::SpellInfo* info = jutsu::InfoOf(spell);
                     const bool twoOnly = info && info->twoHandsOnly;
                     put("Cost: " + jutsu::loadout::CostWords(now, in.unit, false) + (twoOnly ? "" : ", x1.25 with two hands"));
-                    if (art->interim) put(std::string("For now: ") + art->what + ".");
+                    if (art->interim && !old) put(std::string("For now: ") + art->what + ".");
                     putWrapped("Two hands: " + (now.clap.empty() ? std::string("none in hand_signs.txt") : now.clap), 2);
-                    const std::string tips = jutsu::loadout::TipWords(jutsu::SpellId(spell));
+                    const std::string& tips = in.tips[static_cast<int>(spell)];
                     put("One hand: " + (twoOnly ? std::string("no; two hands only") : tips.empty() ? std::string("none") : tips));
                 }
                 // What it is in two lines when they fit, else one; the rest as many as fit.
                 const size_t room = static_cast<size_t>(ingamemenu::kMaxLines) - p.lines.size();
-                std::vector<std::string> says = WrapAtMost(n->says, 2);
-                if (says.size() + body.size() > room) says = WrapAtMost(n->says, 1);
+                const char* what = old ? old->says : n->says;
+                std::vector<std::string> says = WrapAtMost(what, 2);
+                if (says.size() + body.size() > room) says = WrapAtMost(what, 1);
                 for (const std::string& l : says) add(l);
                 for (const std::string& l : body) add(l);
                 // Learn: there is a rank to buy (greyed with the line above saying why).

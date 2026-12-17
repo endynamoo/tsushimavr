@@ -450,8 +450,25 @@ PageIn Input(const State* st, const Settings& s, const lo::Loadout& l) {
         in.spells[i].smokeFirst = r.smokeFirst;
         in.spells[i].selfPays = r.selfPays;
         in.spells[i].clap = lo::ClapWords(c, js::SpellId(spell));
+        in.tips[i] = lo::TipWords(js::SpellId(spell));
     }
     return in;
+}
+
+// The old spells as the player has them until their arts' own code is in (the hand signs' side gives
+// them: names, buttons and signs).
+void OldFaces(PageIn* in) {
+    const auto set = [&](js::Spell s, const Face& f, const char* clap, const char* tips) {
+        in->old[static_cast<int>(s)] = f;
+        in->spells[static_cast<int>(s)].clap = clap;
+        in->tips[static_cast<int>(s)] = tips;
+    };
+    set(js::Spell::Urami, {"Chi-Homura", "\xE8\xA1\x80\xE7\x84\x94", "Chi-Homura", "A toggle: the blade burns, and your hits heal you"},
+        "left forward", "tip in");
+    set(js::Spell::Sumigakure, {"Kemuri", "\xE7\x85\x99", "Kemuri", "A smoke bomb at your feet"}, "right back", "tip back");
+    set(js::Spell::Ikazuchi, {"Hachiman's Fury", "", "Hachiman", "A chain of dash-cuts through up to 3 enemies"},
+        "both back; then both forward", "tip out, then back");
+    set(js::Spell::Tsukumo, {"Spirit Dog", "", "Dog", "A dog fights on your side"}, "left back, right forward", "tip out, then in");
 }
 
 bool Neutral(const std::string& text) {
@@ -553,6 +570,9 @@ void TestPage() {
         Walk(build + ", a new player", Input(&fresh, s, lo::Default()), 30);
         Walk(build + ", learned much", Input(&rich, s, found), 30);
         Walk(build + ", all", Input(&rich, On("all"), found), 30);
+        PageIn olds = Input(&rich, s, found);
+        OldFaces(&olds);
+        Walk(build + ", the old spells' faces", olds, 30);
         PageIn off = Input(&rich, s, lo::Loadout{});
         off.loadoutOn = false;
         off.calm = false;
@@ -591,6 +611,21 @@ void TestPage() {
           Has(p, "unequip:urami", true) && Says(p, "slot 2 of 6") &&
               Says(p, "Two hands: both back; then both forward") && Says(p, "One hand: "));
     Check("equip: the stand-in said", Says(p, "For now: Chi-Homura's fire blade."));
+    // With the old spells' names and signs given: the player reads what is cast, and what it becomes.
+    PageIn olds = in;
+    OldFaces(&olds);
+    p = Build(OnNode("urami"), olds);
+    Check("old: named as the player knows it", Says(p, "Chi-Homura") && Says(p, "Two hands: left forward") &&
+                                                   Says(p, "It becomes Urami") && Has(p, "unequip:urami", true));
+    PageState olds1;
+    olds1.view = View::Loadout;
+    p = Build(olds1, olds);
+    Check("old: in the loadout", Says(p, "2. Chi-Homura") && RowOf(p, "node:urami") && RowOf(p, "node:urami")->label == "Chi-Homura");
+    js::Arts().Clear();
+    js::Register({.id = "urami", .cast = CastNothing});
+    p = Build(OnNode("urami"), olds);
+    Check("old: gone once the art's own code is in", !Says(p, "Chi-Homura") && Says(p, "Urami"));
+    Registry(false);
     lo::Loadout five = six;
     lo::TakeOff(&five, js::Spell::Urami);
     p = Build(OnNode("urami"), Input(&rich, s, five));
@@ -676,7 +711,8 @@ int Preview(const std::string& dir) {
     const Settings s = On();
     State st = With(3.42);
     st.learned = {{"nukiashi", 1}, {"hara", 1}, {"mimi", 1}};
-    const PageIn in = Input(&st, s, OldSix());
+    PageIn in = Input(&st, s, OldSix());
+    OldFaces(&in);
     PageState view;
     Dump(dir, "skills", view, in, 0);
     view.view = View::School;

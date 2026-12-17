@@ -151,7 +151,10 @@ PageIn PageInput(const jutsu::loadout::Snap& snap, const State* st) {
     in.equipped = snap.loadout.equipped;
     in.found = snap.loadout.found;
     in.unit = snap.in.unit;
-    for (int i = 0; i < jutsu::kSpells; ++i) in.spells[i] = snap.in.spells[i];
+    for (int i = 0; i < jutsu::kSpells; ++i) {
+        in.spells[i] = snap.in.spells[i];
+        in.tips[i] = jutsu::loadout::TipWords(jutsu::SpellId(static_cast<jutsu::Spell>(i)));
+    }
     return in;
 }
 
@@ -221,7 +224,8 @@ bool Row(const std::string& id, std::string* status) {
         if (on && (!MayCast(spell) || !ArtOf(*n))) return false;  // its button is not shown then
         const jutsu::loadout::Change c = jutsu::loadout::Set(spell, on, "the Skills page");
         const bool ok = c == jutsu::loadout::Change::Equipped || c == jutsu::loadout::Change::TakenOff;
-        *status = ok ? std::string(n->name) + (on ? " equipped." : " unequipped.")
+        const PageIn now = PageInput(jutsu::loadout::Snapshot(), nullptr);
+        *status = ok ? NameNow(*n, now) + (on ? " equipped." : " unequipped.")
                      : std::string("Not changed: ") + jutsu::loadout::ChangeName(c) + ".";
         return ok;
     }
