@@ -87,6 +87,7 @@ add_library(tsushimavr SHARED
     src/game/EnemyWeaponProbeGame.cpp
     src/game/ForeignWeaponGame.cpp
     src/game/RagdollGame.cpp
+    src/game/SufferingGame.cpp
     src/game/HitReactGame.cpp
     src/game/HitReactBodyGame.cpp
     src/game/BloodGame.cpp
@@ -2480,6 +2481,17 @@ add_executable(hit_react_selftest tests/hit_react_selftest.cpp)
 target_include_directories(hit_react_selftest PRIVATE src)
 target_compile_options(hit_react_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(hit_react_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the downed and the suffering (header only: Suffering.h; docs/RAGDOLL.md "Downed
+# is not dead"). Run: build/bin/suffering_selftest.exe
+add_executable(suffering_selftest tests/suffering_selftest.cpp)
+target_include_directories(suffering_selftest PRIVATE src)
+target_compile_options(suffering_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(suffering_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"

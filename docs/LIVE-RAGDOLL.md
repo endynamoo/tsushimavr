@@ -84,7 +84,7 @@ The `ragdoll:` lines are the **mod's own** XPBD ragdoll (`Ragdoll.h`, phase B3 i
 
 ### Was a living body simulated with weight 0?
 
-No. A slot is taken only at a death (life 0 to 3, or to 2 with the mod's killing hit). Living
+No. A slot is taken only at a death (life 3; never 2, downed: RAGDOLL.md). Living
 people's jobs go through the same hook (`OnPoseJob` is called for every job but Jin's and
 horses'), so a living man's pose **can** be written there, the same way as a corpse's. That is
 what the live ragdoll below uses.
