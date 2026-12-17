@@ -83,6 +83,8 @@
 #include "game/KnockDownGame.h"
 #include "game/HitRefusals.h"
 #include "game/HitsToKillGame.h"
+#include "game/Suffering.h"
+#include "game/SufferingGame.h"
 #include "game/GearGame.h"
 #include "game/LegendsEnemies.h"
 #include "game/LegendsEnemiesGame.h"
@@ -347,6 +349,7 @@ struct Hit {
     uint64_t defendTag = 0;
     // It cut through his guard (Mushin.h DecideGuard): never stamped Blocked for a reaction.
     bool throughGuard = false;
+    bool endsSuffering = false;  // into a downed man (Suffering.h): the player's own end of it
     alignas(16) float at[4] = {};
     alignas(16) float speed[4] = {};
     alignas(16) float out[4] = {};
@@ -520,6 +523,15 @@ bool MakeHit(const Hit& hit) {
     if (g_leastTarget && g_leastTarget == hit.target && g_leastId == hit.id && hit.amount > 0.0f) {
         hitskill::NoteLeast(hit.target, g_least);
         g_leastTarget = 0;
+    }
+    // Suffering.h: the mod's specials and any blow in a slow beat kill for real, never to the
+    // game's downed state, where he would moan with no End Suffering in the focus.
+    const bool focus = mushin::Active() || challenge::Slowed() || kagekubi::Slowed();
+    if (hit.amount > 0.0f && suffering::KillsForReal(hit.throughGuard, focus, hit.endsSuffering)) {
+        suffering::NoteBlow(hit.target, hit.endsSuffering    ? "the player's own blow into a downed man"
+                                        : mushin::Active()    ? "a blow in Mushin's focus"
+                                        : focus               ? "a blow in a slow beat"
+                                                              : "a special blow of the mod's");
     }
     const bool asked = Ask(hit);
     const bool cleaned = CleanUp();
@@ -3450,8 +3462,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         return false;
     }
     // A downed enemy with no health is not dead yet: a stab ends his suffering (finishers.txt).
-    const bool suffering = !isAnimal && g_finishers.load(std::memory_order_relaxed) &&
-                           Suffering(target);
+    // Where that move cannot play, the player's own blow ends it (Suffering.h, below).
+    const bool suffering = !isAnimal && Suffering(target);
     if (!(Health(target) > 0.0f) && !suffering) {
         Why("no health", target, vtable);
         return false;
@@ -4165,8 +4177,8 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In Mushin's focus after its strike, the game's moves would time out in the slowed time
     // (GameMove.h counts real ms): the player's own hit, at the focus's damage, instead. The same
     // in a challenge's slow beat after a flash (ChallengeGame.h Slowed).
-    const bool inFocus =
-        (mushin::Active() || challenge::Slowed() || kagekubi::Slowed()) && !suffering;
+    const bool inSlowBeat = challenge::Slowed() || kagekubi::Slowed();
+    const bool inFocus = (mushin::Active() || inSlowBeat) && !suffering;
     // An enemy who is not fighting Jin (unaware): the game turns X on him into its assassination,
     // which is the tanto's alone (the owner, bout 156: a heavy katana hit assassinated). The
     // player's own hit instead.
@@ -4197,7 +4209,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         Log("finisher: swing %u would kill %llX, but Jin owns no katana: the player's own hit",
             g_swingNumber, static_cast<unsigned long long>(target));
     }
-    bool chosen = !smokeKill && !inFocus && !mushinOwn && !unaware && !g_secondTrack && katanaOwned &&
+    bool chosen = !smokeKill && !inFocus && !(suffering && inSlowBeat) && !mushinOwn && !unaware && !g_secondTrack && katanaOwned &&
                   !(g_trackForeign > 0.0f) && g_finishers.load(std::memory_order_relaxed) &&
                   tanto::AllowsGameMove(g_trackTanto) &&
                   gamemove::Choose(counter, counter && blockhit::CounterIsDodge(),
@@ -4260,12 +4272,24 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             static_cast<unsigned long long>(target), lbState, gamemove::kLetGoHoldMs,
             gamemove::kLetGoForXMs);
     }
+    // Suffering.h (bout 368: "an enemy making noise but not being visible to end their suffering"):
+    // a downed enemy is never out of reach. Where the game's End Suffering cannot play (Mushin,
+    // another slow beat, the second hand, an enemy's weapon, finishers.txt off), or it did not
+    // offer it just now, the player's own blow ends it: any damage kills a downed man [static].
+    if (suffering && chosen && missed) {
+        chosen = false;
+        Log("suffering: %llX: the game did not offer its End Suffering just now: the player's own "
+            "blow instead",
+            static_cast<unsigned long long>(target));
+    }
     if (suffering && !chosen) {
-        Why(mushinOwn ? "a downed enemy in Mushin: ending his suffering is the game's move, and "
-                        "in the focus Jin keeps his body"
-                      : "a downed enemy: finishers.txt is off, so nothing ends his suffering",
-            target, vtable);
-        return false;
+        hit.endsSuffering = true;
+        Log("suffering: swing %u into the downed %llX: the player's own blow ends it (%.1f damage, life "
+            "state %d; %s)",
+            g_swingNumber, static_cast<unsigned long long>(target), hit.amount, LifeOf(target),
+            mushinOwn || inSlowBeat ? "in a slow beat Jin keeps his body"
+            : missed                ? "the game's move was not offered"
+                                    : "no game move from this hand or weapon");
     }
     if (chosen) {
         if (heldButCounter) {

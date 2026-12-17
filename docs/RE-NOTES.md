@@ -1016,6 +1016,9 @@ the first 0x2000 bytes of Jin and the enemy). Used by `src/game/Broken.h`.
   that are set only while downed: the array of 0x18-byte entries from `+0x1160` reads
   0x11 (6 to 0xB alive, 0x17 to 0x18 dead), `+0x1698` reads 0 (4 or 5 alive) [rec].
 
+- **How the game chooses downed or dead** (2026-12-17) [static]: hit flag `0x00400000`, or bit 4 of person
+  `+0x1084` clear, is dead; else downed. The whole of it: RAGDOLL.md "Downed is not dead".
+
 ### Guard breaks (2026-12-02, bout 20)
 
 - **What a break gives** [static]: the guard-break branch (`+0x854E37`) adds the tag

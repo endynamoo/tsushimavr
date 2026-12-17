@@ -77,7 +77,8 @@ each attack was the game's block and its paired reaction. Not our real hits and 
 (the `finisher: START ... (a pair of ours)` label was wrong for those; it now names the game's own).
 
 **Now, in the focus** (`strike own`, the default; `Mushin.h RouteStrike`): no game move (no dive,
-no X), no finisher, no end of a downed enemy's suffering, no killing swing handed to the game, no
+no X), no finisher, no game move for the end of a downed enemy's suffering (the blade's own blow ends
+it; a kill in the focus is a true death, RAGDOLL.md "Downed is not dead"), no killing swing handed to the game, no
 paired reaction (no deflect, no `pair_react.txt` block, and no LB pressed for the game: the
 blade's blocks are the mod's own, and an LB hold of the mod's is let go as the focus begins).
 - **The blade's strike** and every swing that connects is the mod's own hit, through his guard,
