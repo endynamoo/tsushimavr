@@ -1792,7 +1792,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         // Nor does the one the air dash flies at (bout 371: the dash's own 16 m/s told him, and he
         // stepped out of the strike).
         const bool dashedAt = airdash::Live().target.load(std::memory_order_relaxed) == foe;
-        const bool evaded = !dashedAt && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
+        // Nor anybody in a perfect's slow motion: the counter is the player's.
+        const bool evaded = !dashedAt && !PerfectSlowed() && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
                             enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip,
                                                 g_tip.velocity);
         if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
@@ -6962,6 +6963,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     if (!target) {
         return false;
     }
+    enemydodge::LetGo(target, "a kill of the game's starts on him");
     // A challenge's slow beat (ChallengeGame.h Slowed): no game move, whose real-ms times would
     // run short in the slowed time; the fallback hit, if any, instead.
     if (challenge::Slowed() || kagekubi::Slowed() || PerfectSlowed()) {
@@ -11805,6 +11807,7 @@ bool AskFromAbove(uintptr_t jin, uintptr_t target, const airassassin::Settings& 
         *why = "a game move has the body";
         return false;
     }
+    enemydodge::LetGo(target, "a kill of the game's starts on him");
     uintptr_t holder = 0, comp = 0;
     int32_t value = 0;
     if (ReadValue(target + kHolder, &comp) && comp >= 0x10000 &&

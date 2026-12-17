@@ -529,7 +529,7 @@ inline bool MoveViewShowsHead(float weight) { return weight > 0.0f; }
 // looked): the eye stands `back` cm behind the MIDDLE of the two, along the player's own gaze as the
 // move began, at the height it had then (and `up`), and stays there while they turn. Both are in front
 // of it whatever the move does. A pair that moves off further than kLeash takes it along.
-inline constexpr float kPairBackCm = 60.0f;  // from the middle of the two, over the view's own `back`
+inline constexpr float kPairBackCm = 35.0f;  // from the middle of the two, over the view's own `back`
 inline constexpr float kLeash = 80.0f;       // cm
 class StillEye {
 public:

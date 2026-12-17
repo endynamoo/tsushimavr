@@ -67,4 +67,9 @@ bool NodeWatchReady();
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();
 
+// A kill of the game's starts on `person` (any thread): no sidestep of his that still waits, and the one
+// that runs lets go of his movement at once. Bout 376: two finishers found nobody, their victims 0.3 and
+// 0.5 s into a sidestep whose hold kept the pair's own request waiting like his AI's.
+void LetGo(uintptr_t person, const char* why);
+
 }  // namespace tsv::enemydodge

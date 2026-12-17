@@ -143,7 +143,7 @@ int main() {
         Check("still eye: a pair that goes off takes it along",
               e.At(gone, hisGone, there) && std::fabs(there[0] - at[0] - (300.0f - kLeash)) < 0.5f);
         e.Begin(jin, nullptr, 0.0f, 160.0f, still);
-        Check("still eye: nobody known: half a metre ahead", e.At(jin, nullptr, at) && std::fabs(at[0] - (50.0f - 125.0f)) < 0.01f);
+        Check("still eye: nobody known: half a metre ahead", e.At(jin, nullptr, at) && std::fabs(at[0] - (50.0f - still.viewBackCm - kPairBackCm)) < 0.01f);
         e.End();
         Check("still eye: over", !e.At(jin, his, at));
         Check("still: no snap in the move", snaps == 0 && !ended && f.active());
