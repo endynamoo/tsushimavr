@@ -47,6 +47,11 @@ float BehindReach();
 // the game's own AI spots him and comes. TODO after 0.2: target only the challenge's enemies.
 void ForceNoticeUntil(uint64_t untilMs);
 inline constexpr float kForceRate = 4.0f;  // per second: the meter (0 to 1) full in 0.25 s
+// The lever the other way (Sumigakure's ink, SumigakureGame.cpp): until `untilMs` every enemy further
+// than `nearCm` from the samurai fills his meter for it at most at `scale` of the game's rate (0 to 1;
+// Sumigakure.h NoticeIn). 0 ends it. A challenge's call (above) still wins. Returns how many fills
+// the last one slowed. Any thread.
+uint32_t SuppressNoticeUntil(uint64_t untilMs, float scale, float nearCm);
 // From the pose (CameraProbe.cpp KeepCrouch), each image: the crouch's decision (Crouch.h). `crouched`
 // the game's crouch as believed, `firm` whether it is known at all; `hips` cm over his root;
 // `speed` his own (cm/s, NAN not known), for notice_run.

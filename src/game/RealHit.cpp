@@ -110,6 +110,8 @@
 #include "game/LungeGame.h"
 #include "game/SwingGate.h"
 #include "game/WalkupGame.h"
+#include "game/SumigakureGame.h"
+#include "game/UramiGame.h"
 #include "xr/InputPath.h"
 #include "xr/ViGEmGamepad.h"
 #include "xr/DebugPanelLayer.h"
@@ -891,7 +893,7 @@ void ChargeClass(uintptr_t target, int32_t* archetype, uint32_t* flags, float* m
 // damage.txt (HitsToKill.h): a landed strike does at least his most health / N by his class (and
 // more for a stronger one), whatever the divisors before made of it; its least is kept for
 // MakeHit, which notes it for the game's damage step. Logged.
-void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
+void StrikeFloorOwn(uintptr_t target, uint32_t id, float* amount) {
     g_leastTarget = 0;
     const float factor = g_powerFactor;
     g_powerFactor = 1.0f;
@@ -905,7 +907,8 @@ void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
     ChargeClass(target, &archetype, &flags, &most);
     const int difficulty = hitskill::GameDifficulty();
     hitskill::Kind kind = hitskill::Kind::Normal;
-    const int n = hitskill::HitsFor(c, flags, archetype, difficulty, &kind);
+    const int own = hitskill::HitsFor(c, flags, archetype, difficulty, &kind);
+    const int n = urami::Hits(own, kind);  // one strike sooner while Urami burns (Urami.h)
     // gear.txt: the worn katana's perk (GearGame.h, Gear.h FloorScale) times the floor.
     const float floor = hitskill::Floor(most, n) * gear::FloorScale(kind);
     if (!(floor > 0.0f)) {
@@ -925,6 +928,45 @@ void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
         difficulty, floor, most, factor, c.least, least, was, *amount);
 }
 
+// The strike's floor, then Urami's (UramiGame.h StrikeTimes): the cut is noted for its mark, and one
+// that will burst the grudge does its extra strike from here on, so what comes after (does it kill,
+// the finisher, the cut limbs) is judged with it. Its least goes up with it.
+void StrikeFloor(uintptr_t target, uint32_t id, float* amount) {
+    StrikeFloorOwn(target, id, amount);
+    const float times = urami::StrikeTimes(target);
+    if (!(times > 1.0f) || !(*amount > 0.0f)) return;
+    const float was = *amount;
+    *amount *= times;
+    if (g_leastTarget == target && g_leastId == id) g_least *= times;
+    Log("hits to kill: %llX: Urami's burst: the strike %.1f, not %.1f", static_cast<unsigned long long>(target),
+        *amount, was);
+}
+
+// The cuts that take no floor (Mushin's dash strike, the Iai Flash, a counter's dash, the challenge's
+// chain): noted for Urami's mark, with the burst's extra strike. `special` (Mushin's and Iai's): III
+// "Onryō-giri" (Urami.h OnryogiriAmount) on an enemy one mark from bursting. The camera update.
+void GrudgeCut(uintptr_t target, float* amount, bool special, const char* what) {
+    if (!(*amount > 0.0f)) return;
+    const float was = *amount;
+    if (special && urami::SpecialReady(target)) {
+        int32_t archetype = -1;
+        uint32_t flags = 0;
+        float most = NAN;
+        ChargeClass(target, &archetype, &flags, &most);
+        const hitskill::Kind kind = hitskill::KindOf(flags, archetype);
+        *amount = -urami::OnryogiriAmount(kind, most, -was);
+        urami::NoteSpecial(target);
+        Log("%s: III Onryo-giri: %s on %llX (%s %s, %.0f most health): %.1f, not %.1f", urami::kName, what,
+            static_cast<unsigned long long>(target), hitskill::Name(kind), animal::Name(archetype), most, *amount, was);
+        return;
+    }
+    *amount *= urami::StrikeTimes(target);
+    if (*amount != was) {
+        Log("%s: the burst in %s on %llX: %.1f, not %.1f", urami::kName, what, static_cast<unsigned long long>(target),
+            *amount, was);
+    }
+}
+
 // damage.txt `special` (HitsToKill.h SureAmount, 2026-12-15): a sure kill (`what`: the perfect
 // counter, the challenge's flash or chain) on a brute, an Oni, an elite or a boss is at most
 // `special` strikes' worth of his floor; a normal enemy keeps it. Logged when it is held.
@@ -938,7 +980,8 @@ float SureCap(uintptr_t target, float amount, const char* what) {
     float most = NAN;
     ChargeClass(target, &archetype, &flags, &most);
     hitskill::Kind kind = hitskill::Kind::Normal;
-    const int n = hitskill::HitsFor(c, flags, archetype, hitskill::GameDifficulty(), &kind);
+    const int own = hitskill::HitsFor(c, flags, archetype, hitskill::GameDifficulty(), &kind);
+    const int n = urami::Hits(own, kind);  // as StrikeFloor's
     const float floor = hitskill::Floor(most, n) * gear::FloorScale(kind);
     const float out = hitskill::SureAmount(kind, amount, floor, c.special);
     if (out != amount) {
@@ -5029,6 +5072,7 @@ void MushinStrike(uintptr_t target, const Hit* fallback, float plain, const char
             Hit hit = *fallback;
             hit.amount = std::fmax(hit.amount,
                                    mushin::MushinHitAmount(plain, plain, health, mushin::Damage()));
+            if (urami::SpecialReady(target)) GrudgeCut(target, &hit.amount, true, "Mushin's strike");
             hit.throughGuard = true;
             const bool made = MakeHit(hit);
             const bool kills = made && !(health > hit.amount);
@@ -5381,6 +5425,8 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
             hit.amount = SureCap(target, hit.amount, "the challenge's chain-slash");
         }
     }
+    GrudgeCut(target, &hit.amount, damage == DashDamage::Mushin,
+              damage == DashDamage::Mushin ? "Mushin's dash strike" : "a dash cut");
     hit.throughGuard = true;
     t.amount = hit.amount;
     t.sent = true;
@@ -5890,6 +5936,7 @@ bool IaiMakeCut(Hit& hit, float plain, float damage, float exitSpeed, bool* kill
     const float health = Health(hit.target);
     *before = health;
     hit.amount = iai::HitAmount(plain, health, damage);
+    GrudgeCut(hit.target, &hit.amount, true, "a flash cut (Iai)");
     hit.throughGuard = true;
     const bool made = MakeHit(hit);
     *killed = made && !(health > hit.amount);
@@ -7884,7 +7931,8 @@ void TantoLook(uintptr_t jin, uintptr_t ignore, ULONGLONG now) {
     // From cover (sneak.txt cover_assassinate, Sneak.h AssassinArmedBy): the player's own crouch
     // as before, or the game's crouch, or its hidden stance (tall grass).
     const bool gameCrouched = sneak::CrouchRead() == 1;
-    const bool hidden = sneak::HiddenRead();
+    // In Sumigakure's ink the onryō is hidden wherever it stands (SumigakureGame.h).
+    const bool hidden = sneak::HiddenRead() || sumigakure::Cloaked();
     const bool down = sneak::AssassinArmedBy(feed.crouched, gameCrouched, hidden,
                                              sneak::CoverAssassinate());
     const bool armed = held && down && feed.config.on && feed.config.assassinate &&

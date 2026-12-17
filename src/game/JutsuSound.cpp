@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -53,6 +54,37 @@ uint32_t g_played[jutsusynth::kSounds] = {};
 uint32_t g_skipped = 0;
 float g_droneMost = 0.0f;
 uint64_t g_lastLog = 0;
+
+// Any thread's (Post): each sound's loudest ask since the last Tick, its gain and pan packed
+// (PackAsk); 0: none.
+std::atomic<uint32_t> g_posted[jutsusynth::kSounds] = {};
+
+// The gain (0 .. 1) in the high half, at least 1 there so an ask is never 0, and the pan (-1 .. 1)
+// in the low half.
+uint32_t PackAsk(float gain, float pan) {
+    gain = gain > 0.0f ? (gain < 1.0f ? gain : 1.0f) : 0.0f;
+    pan = pan > -1.0f ? (pan < 1.0f ? pan : 1.0f) : -1.0f;
+    return (static_cast<uint32_t>(1.0f + gain * 65534.0f) << 16) | static_cast<uint32_t>((pan + 1.0f) * 32767.0f);
+}
+
+// The loops: Urami's lit blade, its hum and its whine.
+constexpr Sound kLoops[] = {Sound::UramiHum, Sound::UramiWhine};
+constexpr int kLoopCount = 2;
+constexpr float kLoopRiseS = 0.25f;
+constexpr float kLoopFallS = 0.5f;
+IXAudio2SourceVoice* g_loop[kLoopCount] = {};  // the worker's
+std::atomic<float> g_loopTarget[kLoopCount] = {};
+std::atomic<float> g_loopPan[kLoopCount] = {};
+float g_loopLevel[kLoopCount] = {};  // the XR thread's
+bool g_loopOn[kLoopCount] = {};
+uint64_t g_loopQuietSince[kLoopCount] = {};
+
+int LoopIndex(Sound s) {
+    for (int i = 0; i < kLoopCount; ++i) {
+        if (kLoops[i] == s) return i;
+    }
+    return -1;
+}
 
 WAVEFORMATEX Format() {
     WAVEFORMATEX f{};
@@ -108,9 +140,23 @@ void Start() {
         g_drone->SubmitSourceBuffer(&b);
         g_drone->SetVolume(0.0f);
     }
+    // The arts' loops (Urami's hum and whine): each its own voice, silent until asked.
+    int loops = 0;
+    for (int i = 0; i < kLoopCount; ++i) {
+        if (FAILED(g_engine->CreateSourceVoice(&g_loop[i], &format)) || !g_loop[i]) continue;
+        const std::vector<float>& loop = g_buffer[static_cast<int>(kLoops[i])];
+        XAUDIO2_BUFFER b{};
+        b.AudioBytes = static_cast<UINT32>(loop.size() * sizeof(float));
+        b.pAudioData = reinterpret_cast<const BYTE*>(loop.data());
+        b.LoopCount = XAUDIO2_LOOP_INFINITE;
+        g_loop[i]->SubmitSourceBuffer(&b);
+        g_loop[i]->SetVolume(0.0f);
+        ++loops;
+    }
     Log("jutsu sounds: ready: %d sounds synthesized in %llu ms (ticks, the cast's release, the fizzle, the realm's "
-        "drone, the four schools' casts), XAudio2 2.9 with %d voices and the drone, %u output channels",
-        jutsusynth::kSounds, static_cast<unsigned long long>(made - began), voices, g_channels);
+        "drone, the four schools' casts, the arts' own), XAudio2 2.9 with %d voices, the drone and %d of %d loops, "
+        "%u output channels",
+        jutsusynth::kSounds, static_cast<unsigned long long>(made - began), voices, loops, kLoopCount, g_channels);
     g_state.store(2, std::memory_order_release);
 }
 
@@ -131,7 +177,7 @@ void Pan(IXAudio2Voice* v, float pan) {
 
 bool Ready() { return g_on.load(std::memory_order_relaxed) && g_state.load(std::memory_order_acquire) == 2; }
 
-void PlayAt(Sound s, float pan, const char* what) {
+void PlayAt(Sound s, float pan, const char* what, float gain = 1.0f) {
     if (!Ready()) return;
     if (g_paused) {
         ++g_skipped;
@@ -160,7 +206,7 @@ void PlayAt(Sound s, float pan, const char* what) {
         v->FlushSourceBuffers();
     }
     Pan(v, pan);
-    v->SetVolume(g_volume.load(std::memory_order_relaxed));
+    v->SetVolume(g_volume.load(std::memory_order_relaxed) * (gain >= 0.0f && gain <= 1.0f ? gain : 1.0f));
     XAUDIO2_BUFFER b{};
     b.Flags = XAUDIO2_END_OF_STREAM;
     b.AudioBytes = static_cast<UINT32>(buf.size() * sizeof(float));
@@ -228,6 +274,23 @@ void Play(jutsusynth::Sound sound, int hand, const char* what) {
 
 void Fizzle() { PlayAt(Sound::Fizzle, 0.0f, "the fizzle"); }
 
+void Post(Sound sound, float gain, float pan) {
+    if (static_cast<int>(sound) < 0 || sound >= Sound::Count || jutsusynth::IsLoop(sound) || !(gain > 0.0f)) return;
+    std::atomic<uint32_t>& slot = g_posted[static_cast<int>(sound)];
+    const uint32_t ask = PackAsk(gain, pan);
+    uint32_t was = slot.load(std::memory_order_relaxed);
+    while (ask > was && !slot.compare_exchange_weak(was, ask, std::memory_order_relaxed)) {
+    }
+}
+
+void SetLoop(Sound loop, float level, float pan) {
+    const int i = LoopIndex(loop);
+    if (i < 0) return;
+    g_loopTarget[i].store(level < 0.0f || !(level == level) ? 0.0f : level > 1.0f ? 1.0f : level,
+                          std::memory_order_relaxed);
+    g_loopPan[i].store(pan < -1.0f ? -1.0f : pan > 1.0f ? 1.0f : pan, std::memory_order_relaxed);
+}
+
 void Tick(uint64_t now, float realmWeight, bool paused) {
     if (paused != g_paused) {
         g_paused = paused;
@@ -235,6 +298,47 @@ void Tick(uint64_t now, float realmWeight, bool paused) {
     }
     const float dt = g_lastTick && now > g_lastTick ? static_cast<float>(now - g_lastTick) / 1000.0f : 0.0f;
     g_lastTick = now;
+    // The arts' one-shots posted since the last frame.
+    for (int i = 0; i < jutsusynth::kSounds; ++i) {
+        if (g_posted[i].load(std::memory_order_relaxed) == 0) continue;
+        const uint32_t ask = g_posted[i].exchange(0, std::memory_order_relaxed);
+        const Sound s = static_cast<Sound>(i);
+        PlayAt(s, static_cast<float>(ask & 0xFFFFu) / 32767.0f - 1.0f, jutsusynth::Name(s),
+               static_cast<float>(ask >> 16) / 65535.0f);
+    }
+    // The arts' loops: eased to their levels, quiet while paused; stopped after a second at 0.
+    for (int i = 0; i < kLoopCount; ++i) {
+        if (!Ready()) {
+            if (g_loopOn[i] && g_loop[i]) {
+                g_loop[i]->Stop(0);
+                g_loopOn[i] = false;
+            }
+            continue;
+        }
+        IXAudio2SourceVoice* v = g_loop[i];
+        if (!v) continue;
+        const float target = paused ? 0.0f : g_loopTarget[i].load(std::memory_order_relaxed);
+        g_loopLevel[i] = jutsusynth::Slew(g_loopLevel[i], target, dt > 0.25f ? 0.016f : dt, kLoopRiseS, kLoopFallS);
+        if (g_loopLevel[i] > 0.0f && !g_loopOn[i]) {
+            v->Start(0);
+            g_loopOn[i] = true;
+            g_loopQuietSince[i] = 0;
+            Log("jutsu sounds: %s starts", jutsusynth::Name(kLoops[i]));
+        }
+        if (!g_loopOn[i]) continue;
+        Pan(v, g_loopPan[i].load(std::memory_order_relaxed));
+        v->SetVolume(g_loopLevel[i] * g_volume.load(std::memory_order_relaxed));
+        if (g_loopLevel[i] <= 0.0f) {
+            if (!g_loopQuietSince[i]) g_loopQuietSince[i] = now;
+            if (now - g_loopQuietSince[i] > 1000) {
+                v->Stop(0);
+                g_loopOn[i] = false;
+                Log("jutsu sounds: %s stops", jutsusynth::Name(kLoops[i]));
+            }
+        } else {
+            g_loopQuietSince[i] = 0;
+        }
+    }
     if (Ready() && g_drone) {
         const float target = paused || !(realmWeight > 0.0f) ? 0.0f : realmWeight;
         g_droneLevel = jutsusynth::Slew(g_droneLevel, target, dt > 0.25f ? 0.016f : dt, kDroneRiseS, kDroneFallS);
@@ -270,13 +374,18 @@ void Tick(uint64_t now, float realmWeight, bool paused) {
         for (uint32_t n : g_played) any += n;
         if (any > 0 || g_droneMost > 0.0f) {
             const auto n = [](Sound s) { return g_played[static_cast<int>(s)]; };
+            // The arts' own sounds (after the schools' casts in the enum), the ones heard by name.
+            std::string arts;
+            for (int i = static_cast<int>(Sound::CastStealth) + 1; i < jutsusynth::kSounds; ++i) {
+                if (g_played[i]) arts += ", " + std::to_string(g_played[i]) + " " + jutsusynth::Name(static_cast<Sound>(i));
+            }
             Log("jutsu sounds 10 s: %u sign ticks, %u casts (%u the plain release, %u combat, %u elements, %u spirit, "
-                "%u stealth), %u fizzles, %u not played (paused); the drone at most %.2f",
+                "%u stealth), %u fizzles%s, %u not played (paused); the drone at most %.2f",
                 n(Sound::Tick1) + n(Sound::Tick2) + n(Sound::Tick3),
                 n(Sound::Cast) + n(Sound::CastCombat) + n(Sound::CastElements) + n(Sound::CastSpirit) +
                     n(Sound::CastStealth),
                 n(Sound::Cast), n(Sound::CastCombat), n(Sound::CastElements), n(Sound::CastSpirit),
-                n(Sound::CastStealth), n(Sound::Fizzle), g_skipped, g_droneMost);
+                n(Sound::CastStealth), n(Sound::Fizzle), arts.c_str(), g_skipped, g_droneMost);
         }
         for (uint32_t& n : g_played) n = 0;
         g_skipped = 0;

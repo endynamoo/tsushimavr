@@ -10,7 +10,8 @@
 //   jutsu_volume <0..1>   their volume (0.6); the game's own volume is not read [no field known]
 // The buffers are made and the engine started on a thread of its own at the first configure; the
 // plays are a voice's buffer and start (never a wait), and nothing plays while the game is paused,
-// in a menu or a cutscene. Every call is from the XR thread (the hand signs' update).
+// in a menu or a cutscene. Every call is from the XR thread (the hand signs' update) but Shield (the
+// game's), and Post and SetLoop (any).
 namespace tsv::jutsusound {
 
 // hand_signs.txt read (or changed): `on` (the hand signs on and jutsu_sounds on) and the volume.
@@ -38,6 +39,14 @@ void EnableShield(bool on);
 // The game's thread only. The thud, or the `deep` one of a bash, its `take` one of three, from the
 // hand `side` (0 the left, 1 the right). False when the engine is not ready or the game is paused.
 bool Shield(bool deep, uint32_t take, int side, float volume);
+
+// Any thread: an art's one-shot (the game's thread: a throw, a hit, a burst), played on the XR
+// thread's next Tick at `gain` (0 .. 1, of the volume) and `pan` (-1 the left .. +1 the right).
+// Posted more than once before it: once, the loudest. One atomic a sound: no lock, no queue to fill.
+void Post(jutsusynth::Sound sound, float gain = 1.0f, float pan = 0.0f);
+// A loop's level (0 .. 1, eased in Tick; 0 lets it go quiet and stop) and its pan, from any thread:
+// Sound::UramiHum and Sound::UramiWhine (the lit blade).
+void SetLoop(jutsusynth::Sound loop, float level, float pan);
 
 // Each XR frame: Kanashibari's realm's weight now (0 .. 1: its drone), and whether the game is
 // paused (a menu, a cutscene, not in play): the drone goes quiet and no new sound starts.

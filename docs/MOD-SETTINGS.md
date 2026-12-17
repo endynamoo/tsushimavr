@@ -89,6 +89,8 @@ removes all of these files.
 | `shield_sounds.txt` | on | Shield sounds: a strike your shield stops, and your shield bash, sound like a shield, not like the katana | empty file |
 | `ibuki.txt` | on | Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin | empty file |
 | `kanashibari.txt` | on | ⛩ Shuradō: Kanashibari: a secret jutsu (preview). The onryō can take its enemies to the realm they sent it to. Find the sign | empty file |
+| `urami.txt` | on | Urami: the jutsu's grudge on your blade. Every cut marks an enemy; the third mark bursts and stuns. Unticked: Chi-Homura's healing fire | empty file |
+| `sumigakure.txt` | on | Sumigakure: the jutsu's ink smoke. For 8 seconds enemies hardly notice you, until you strike, sprint or cast again. Unticked: the smoke alone | empty file |
 | `jutsu_loadout.txt` | on | Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts | `on` |
 | `enemy_guards.txt` | on | Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s) | `ai` |
 | `guard_stagger.txt` | on | Stagger: solid hits on an enemy's guard or shield make them react and wear the guard down until it breaks; then they are open, and can be finished | empty file |

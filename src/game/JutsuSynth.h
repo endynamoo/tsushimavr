@@ -21,7 +21,16 @@
 //                 80 ms) and a slow exhale of filtered noise; quiet, no thump
 // Each art names its cast sound in Jutsu.h's kSpellTable (`sound`); an art's own file may name
 // another (JutsuArts.h Art::sound). Every spell has one (tests/jutsu_selftest.cpp).
-// Every buffer is mono float at kRate, its peak under kMostPeak (no clipping), its end silent.
+// The arts of wave A5 (docs/JUTSU-TREE.md 2.3), their own sounds:
+//   UramiLight   Urami lit: a low growl opening and closing, a whine gliding up under it (1.2 s)
+//   UramiHum     the lit blade's hum: a low buzz beating slowly (a 2 s loop, seamless)
+//   UramiWhine   the lit blade's whine: thin and high, raised with the swing (a 2 s loop, seamless)
+//   UramiMark    a cut that marks: a heavy, dry hit (a low thump, a knock, a crack)
+//   UramiBurst   the grudge bursts: a reversed swell into a heavy thump and a dark ring (1 s)
+//   SumiIn       Sumigakure: an ink drop and the ink swirling in (1.2 s)
+//   SumiOut      the ink lifts: a soft exhale (1.1 s)
+// Every buffer is mono float at kRate, its peak under kMostPeak (no clipping), its end silent
+// (a loop's end runs on into its start instead: IsLoop).
 //
 // Pure: no Windows code (tests/jutsu_synth_selftest.cpp; it also writes each as a WAV:
 // docs/jutsu-sounds/).
@@ -39,7 +48,10 @@ inline constexpr float kMostPeak = 0.9f;
 inline constexpr double kTwoPi = 6.283185307179586;
 
 enum class Sound : int {
-    Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Clap, Bamboo, CastCombat, CastElements, CastSpirit, CastStealth, Count
+    Tick1, Tick2, Tick3, Cast, Fizzle, Drone, Clap, Bamboo, CastCombat, CastElements, CastSpirit, CastStealth,
+    // The arts' own: Urami (UramiGame.h) and Sumigakure (SumigakureGame.h).
+    UramiLight, UramiHum, UramiWhine, UramiMark, UramiBurst, SumiIn, SumiOut,
+    Count
 };
 inline constexpr int kSounds = static_cast<int>(Sound::Count);
 
@@ -57,13 +69,23 @@ inline const char* Name(Sound s) {
         case Sound::CastElements: return "cast_elements";
         case Sound::CastSpirit: return "cast_spirit";
         case Sound::CastStealth: return "cast_stealth";
+        case Sound::UramiLight: return "urami_light";
+        case Sound::UramiHum: return "urami_hum";
+        case Sound::UramiWhine: return "urami_whine";
+        case Sound::UramiMark: return "urami_mark";
+        case Sound::UramiBurst: return "urami_burst";
+        case Sound::SumiIn: return "sumi_in";
+        case Sound::SumiOut: return "sumi_out";
         default: return "?";
     }
 }
 
-// A sound a cast may play (a spell's cast sound): not the realm's loop, not the fizzle.
+// A loop: its end runs on into its start.
+inline bool IsLoop(Sound s) { return s == Sound::Drone || s == Sound::UramiHum || s == Sound::UramiWhine; }
+
+// A sound a cast may play (a spell's cast sound): no loop, not the fizzle.
 inline bool CastLike(Sound s) {
-    return s != Sound::Drone && s != Sound::Fizzle && s != Sound::Count && static_cast<int>(s) >= 0 &&
+    return !IsLoop(s) && s != Sound::Fizzle && s != Sound::Count && static_cast<int>(s) >= 0 &&
            static_cast<int>(s) < static_cast<int>(Sound::Count);
 }
 
@@ -73,6 +95,13 @@ inline constexpr float kFizzleS = 0.1f;
 inline constexpr float kDroneS = 4.0f;  // every partial whole cycles in it: the loop is seamless
 inline constexpr float kClapS = 0.45f;  // the seal's clap (owner 2026-12-16: "synthesize a jutsu clap noise")
 inline constexpr float kSchoolCastS = 1.0f;
+// The arts' own.
+inline constexpr float kUramiLightS = 1.2f;
+inline constexpr float kUramiLoopS = 2.0f;  // the hum's and the whine's: every partial whole cycles
+inline constexpr float kUramiMarkS = 0.35f;
+inline constexpr float kUramiBurstS = 1.0f;
+inline constexpr float kSumiInS = 1.2f;
+inline constexpr float kSumiOutS = 1.1f;
 
 inline constexpr float kBambooS = 0.4f;  // a stalk cut through (Walkup.h: the stand cut in normal play)
 
@@ -462,6 +491,192 @@ inline std::vector<float> CastStealth() {
     return b;
 }
 
+// --- Urami: the blade's grudge (UramiGame.h) ---------------------------------------------------
+
+// A loop's buffer scaled to `peak` with no fade (its end runs on into its start).
+inline void ToPeak(std::vector<float>* b, float peak) {
+    const float p = Peak(*b);
+    if (p > 0.0f) {
+        for (float& v : *b) v *= peak / p;
+    }
+}
+
+// Urami lit: a low growl (two saws a hair apart, 55 and 55.6 Hz, their partials up to 2 kHz)
+// through a low pass that opens from 120 to 900 Hz over 0.3 s and closes to 200 Hz, a thin whine
+// gliding up an octave under it (660 to 1320 Hz: the hum's own whine) and a soft breath at its
+// front; it settles toward the hum's level.
+inline constexpr double kGrowlHz[2] = {55.0, 55.6};
+inline constexpr int kGrowlPartials = 36;
+inline std::vector<float> UramiLight() {
+    std::vector<float> b(static_cast<size_t>(Samples(kUramiLightS)));
+    Noise noise;
+    noise.s = 0x0DA11u;
+    LowPass low1, low2;
+    BandPass breath;
+    double whinePhase = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        double saw = 0.0;
+        for (double hz : kGrowlHz) {
+            const double phase = std::fmod(kTwoPi * hz * t, kTwoPi);
+            for (int k = 1; k <= kGrowlPartials; ++k) saw += std::sin(k * phase) / k;
+        }
+        const double cutoff = t < 0.3 ? 120.0 * std::pow(900.0 / 120.0, t / 0.3)
+                                      : 900.0 * std::pow(200.0 / 900.0, std::fmin(1.0, (t - 0.3) / 0.6));
+        const float growl = low2.Step(low1.Step(static_cast<float>(0.25 * saw), static_cast<float>(cutoff)),
+                                      static_cast<float>(cutoff));
+        const double env = t < 0.08 ? (t / 0.08) * (t / 0.08) : 0.25 + 0.75 * std::exp(-(t - 0.08) / 0.35);
+        const double whineHz = 660.0 * std::pow(2.0, std::fmin(1.0, t / 0.8));
+        whinePhase += kTwoPi * whineHz / kRate;
+        const double whineEnv = std::fmin(1.0, t / 0.2) * (t < 0.9 ? 1.0 : std::exp(-(t - 0.9) / 0.15));
+        const float whine = static_cast<float>(0.07 * std::sin(whinePhase) * whineEnv);
+        const float air = 0.6f * breath.Step(noise.Next(), 1500.0f, 1.0f) *
+                          static_cast<float>(std::fmin(1.0, t / 0.01) * std::exp(-t / 0.12));
+        b[i] = static_cast<float>(env) * 2.5f * growl + whine + air;
+    }
+    Finish(&b, 0.8f, 0.05f);
+    return b;
+}
+
+// The lit blade's hum, a seamless 2 s loop: a buzz at 82.5 Hz (a saw's first 10 partials) and a
+// sine at 83 Hz beside it (a 0.5 Hz beat), swelling at 0.5 Hz. Every partial makes whole cycles in
+// kUramiLoopS (all are multiples of 0.5 Hz).
+inline constexpr double kHumHz = 82.5;
+inline constexpr double kHumPairHz = 83.0;
+inline constexpr int kHumPartials = 10;
+inline double HumAt(double t) {
+    double saw = 0.0;
+    for (int k = 1; k <= kHumPartials; ++k) saw += std::sin(kTwoPi * kHumHz * k * t) / k;
+    return (0.45 * saw + 0.6 * std::sin(kTwoPi * kHumPairHz * t)) * (1.0 + 0.15 * std::sin(kTwoPi * 0.5 * t));
+}
+inline std::vector<float> UramiHum() {
+    std::vector<float> b(static_cast<size_t>(Samples(kUramiLoopS)));
+    for (size_t i = 0; i < b.size(); ++i) b[i] = static_cast<float>(HumAt(static_cast<double>(i) / kRate));
+    ToPeak(&b, 0.55f);
+    return b;
+}
+
+// The lit blade's whine, a seamless 2 s loop: 1320 Hz and 1321.5 Hz beating, a fifth over them
+// (1980 Hz) and the octave (2640.5 Hz) faint, swelling at 1.5 Hz. UramiGame.cpp raises its
+// level with the swing (JutsuSound.h SetLoop). Whole cycles in kUramiLoopS.
+inline constexpr double kWhineHz[4] = {1320.0, 1321.5, 1980.0, 2640.5};
+inline constexpr double kWhineAmp[4] = {1.0, 0.7, 0.25, 0.12};
+inline double WhineAt(double t) {
+    double sum = 0.0;
+    for (int k = 0; k < 4; ++k) sum += kWhineAmp[k] * std::sin(kTwoPi * kWhineHz[k] * t + 0.4 * k);
+    return sum * (1.0 + 0.2 * std::sin(kTwoPi * 1.5 * t));
+}
+inline std::vector<float> UramiWhine() {
+    std::vector<float> b(static_cast<size_t>(Samples(kUramiLoopS)));
+    for (size_t i = 0; i < b.size(); ++i) b[i] = static_cast<float>(WhineAt(static_cast<double>(i) / kRate));
+    ToPeak(&b, 0.45f);
+    return b;
+}
+
+// A cut that marks: a heavy, dry hit. A low thump (a sine falling 110 to 45 Hz, 90 ms), a knock
+// (noise band-passed at 1.8 kHz, gone in 10 ms) and a crack at its front (noise, 3 ms).
+inline std::vector<float> UramiMark() {
+    std::vector<float> b(static_cast<size_t>(Samples(kUramiMarkS)));
+    Noise noise;
+    noise.s = 0x4A11Du;
+    BandPass knock;
+    double phase = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double hz = 45.0 + 65.0 * std::exp(-t / 0.03);
+        phase += kTwoPi * hz / kRate;
+        const double attack = std::fmin(1.0, t / 0.0015);
+        const double thump = std::sin(phase) * std::exp(-t / 0.09);
+        const float n = noise.Next();
+        const float knocked = 2.2f * knock.Step(n, 1800.0f, 0.6f) * static_cast<float>(std::exp(-t / 0.01));
+        const float crack = t < 0.003 ? 0.5f * n * static_cast<float>(1.0 - t / 0.003) : 0.0f;
+        b[i] = static_cast<float>(attack) * (static_cast<float>(thump) + knocked + crack);
+    }
+    Finish(&b, 0.8f, 0.03f);
+    return b;
+}
+
+// The grudge bursts: a reversed swell (low-passed noise opening up and a tone rising 55 to 110 Hz,
+// swelling as a cube over kBurstHitS and cut at its peak) into a heavy thump (a sine falling 90 to
+// 38 Hz, 0.3 s) with a crack, and a dark ring after it (110 and 111.3 Hz beating, 0.5 s).
+inline constexpr double kBurstHitS = 0.32;
+inline std::vector<float> UramiBurst() {
+    std::vector<float> b(static_cast<size_t>(Samples(kUramiBurstS)));
+    Noise noise;
+    noise.s = 0xB0057u;
+    LowPass swellLow;
+    double tonePhase = 0.0, thumpPhase = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float n = noise.Next();
+        float out = 0.0f;
+        if (t < kBurstHitS) {
+            const double k = t / kBurstHitS;
+            tonePhase += kTwoPi * (55.0 + 55.0 * k) / kRate;
+            const float swept = swellLow.Step(n, static_cast<float>(400.0 + 2600.0 * k));
+            out = static_cast<float>(k * k * k) * (1.6f * swept + 0.5f * static_cast<float>(std::sin(tonePhase)));
+        } else {
+            const double u = t - kBurstHitS;
+            const double hz = 38.0 + 52.0 * std::exp(-u / 0.05);
+            thumpPhase += kTwoPi * hz / kRate;
+            const double thump = std::sin(thumpPhase) * std::fmin(1.0, u / 0.002) * std::exp(-u / 0.3);
+            const double crack = n * std::exp(-u / 0.006) * 0.8;
+            const double ring = 0.3 * std::fmin(1.0, u / 0.01) * std::exp(-u / 0.5) *
+                                (std::sin(kTwoPi * 110.0 * u) + std::sin(kTwoPi * 111.3 * u));
+            out = static_cast<float>(thump + crack + ring);
+        }
+        b[i] = out;
+    }
+    Finish(&b, 0.88f, 0.05f);
+    return b;
+}
+
+// --- Sumigakure: the ink cloak (SumigakureGame.h) ----------------------------------------------
+
+// The ink swirls in: a drop (a sine falling 900 to 300 Hz in 80 ms) and noise through a band that
+// swirls (its middle swinging 3 times a second) as it sinks from 1.8 kHz to 400 Hz, swelling to
+// 0.45 s and settling; a faint 70 Hz under it, the ink's weight.
+inline std::vector<float> SumiIn() {
+    std::vector<float> b(static_cast<size_t>(Samples(kSumiInS)));
+    Noise noise;
+    noise.s = 0x5E141u;
+    BandPass swirl;
+    double dropPhase = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double dropHz = 900.0 * std::pow(300.0 / 900.0, std::fmin(1.0, t / 0.08));
+        dropPhase += kTwoPi * dropHz / kRate;
+        const double drop = 0.7 * std::sin(dropPhase) * std::fmin(1.0, t / 0.002) * std::exp(-t / 0.12);
+        const double center = 1800.0 * std::pow(400.0 / 1800.0, t / kSumiInS) * (1.0 + 0.35 * std::sin(kTwoPi * 3.0 * t));
+        const double env = t < 0.45 ? (t / 0.45) * (t / 0.45) : std::exp(-(t - 0.45) / 0.3);
+        const float swirled = 2.2f * swirl.Step(noise.Next(), static_cast<float>(center), 0.5f) * static_cast<float>(env);
+        const double weight = 0.15 * std::sin(kTwoPi * 70.0 * t) * env;
+        b[i] = static_cast<float>(drop + weight) + swirled;
+    }
+    Finish(&b, 0.7f, 0.06f);
+    return b;
+}
+
+// The ink lifts: a soft exhale, noise through a low pass closing from 2.2 kHz to 250 Hz (two poles)
+// with a little of a 600 Hz band (the breath's voice), in over 0.15 s and out slowly.
+inline std::vector<float> SumiOut() {
+    std::vector<float> b(static_cast<size_t>(Samples(kSumiOutS)));
+    Noise noise;
+    noise.s = 0xE7A1Eu;
+    LowPass low1, low2;
+    BandPass voice;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float cutoff = static_cast<float>(2200.0 * std::pow(250.0 / 2200.0, t / kSumiOutS));
+        const float n = noise.Next();
+        const float breath = low2.Step(low1.Step(n, cutoff), cutoff) + 0.3f * voice.Step(n, 600.0f, 1.2f);
+        const double env = t < 0.15 ? (t / 0.15) * (t / 0.15) : std::exp(-(t - 0.15) / 0.35);
+        b[i] = breath * static_cast<float>(env);
+    }
+    Finish(&b, 0.45f, 0.1f);
+    return b;
+}
+
 inline std::vector<float> Render(Sound s) {
     switch (s) {
         case Sound::Tick1: return Tick(1);
@@ -476,7 +691,40 @@ inline std::vector<float> Render(Sound s) {
         case Sound::CastElements: return CastElements();
         case Sound::CastSpirit: return CastSpirit();
         case Sound::CastStealth: return CastStealth();
+        case Sound::UramiLight: return UramiLight();
+        case Sound::UramiHum: return UramiHum();
+        case Sound::UramiWhine: return UramiWhine();
+        case Sound::UramiMark: return UramiMark();
+        case Sound::UramiBurst: return UramiBurst();
+        case Sound::SumiIn: return SumiIn();
+        case Sound::SumiOut: return SumiOut();
         default: return {};
+    }
+}
+
+// How long each sound is (s).
+inline float LengthS(Sound s) {
+    switch (s) {
+        case Sound::Tick1: return SliceS(1);
+        case Sound::Tick2: return SliceS(2);
+        case Sound::Tick3: return SliceS(3);
+        case Sound::Cast: return kCastS;
+        case Sound::Fizzle: return kFizzleS;
+        case Sound::Drone: return kDroneS;
+        case Sound::Clap: return kClapS;
+        case Sound::Bamboo: return kBambooS;
+        case Sound::CastCombat:
+        case Sound::CastElements:
+        case Sound::CastSpirit:
+        case Sound::CastStealth: return kSchoolCastS;
+        case Sound::UramiLight: return kUramiLightS;
+        case Sound::UramiHum:
+        case Sound::UramiWhine: return kUramiLoopS;
+        case Sound::UramiMark: return kUramiMarkS;
+        case Sound::UramiBurst: return kUramiBurstS;
+        case Sound::SumiIn: return kSumiInS;
+        case Sound::SumiOut: return kSumiOutS;
+        default: return 0.0f;
     }
 }
 

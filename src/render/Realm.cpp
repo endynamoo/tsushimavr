@@ -311,6 +311,8 @@ Drawn Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_C
     }
     c.extra[0] = power_;
     c.extra[1] = kRedPush;
+    c.extra[2] = shown.inkEdge;
+    drawn.ink = shown.ink;
     std::memcpy(c.grade, shown.grade, sizeof(shown.grade));
     const float wider = useDepth ? kWiderWithDepth : 1.0f;
 
@@ -339,8 +341,10 @@ Drawn Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown, D3D12_C
     c.info[0] = static_cast<float>(kInk);
     std::memset(c.shape, 0, sizeof(c.shape));
     std::memset(c.look, 0, sizeof(c.look));
-    list->SetGraphicsRoot32BitConstants(0, kValues, &c, 0);
-    list->DrawInstanced(3, 1, 0, 0);
+    if (shown.dark > 0.0f || shown.edge > 0.0f) {
+        list->SetGraphicsRoot32BitConstants(0, kValues, &c, 0);
+        list->DrawInstanced(3, 1, 0, 0);
+    }
     // 3. Each mark: red (an enemy) or dimmed (the onryō's own) where the depth is its own.
     for (int body = 0; body <= kMostBodies; ++body) {
         const float* range = shown.bodyRange[body];

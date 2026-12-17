@@ -170,6 +170,7 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/SumigakureGame.h"
 #include "game/GrassTouchGame.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniGroupsGame.h"
@@ -25888,8 +25889,16 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         std::lock_guard realmLock(realmMutex);
         if (realmPair.Need(rendered.pair)) {
             realm::Scene& realmScene = realmPair.Fill(rendered.pair);
+            realmScene.look = realm::Look();  // the last scene's may be the ink's
+            realmScene.sunKnown = false;
+            realmScene.ink = false;
+            const uint64_t realmNow = GetTickCount64();
             // The black sun where the game's sun (or moon) is (the shadow hold's own read).
-            if (kanashibari::RealmScene(GetTickCount64(), &realmScene)) realmScene.sunKnown = SunToward(realmScene.sun);
+            if (kanashibari::RealmScene(realmNow, &realmScene)) {
+                realmScene.sunKnown = SunToward(realmScene.sun);
+            } else {
+                sumigakure::InkScene(realmNow, &realmScene);  // Sumigakure's ink, with the same painter
+            }
         }
         realm::Project(realmPair.scene(), t_pose, tangents[0], tangents[1], &rendered.realm);
     }

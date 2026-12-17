@@ -10,6 +10,9 @@ namespace tsv::feature {
 class Feature;
 }  // namespace tsv::feature
 
+// With urami.txt there (shipped: UramiGame.h), this fire is Urami's: the same toggle, hold, sign,
+// cost and flame on the blade, with no life steal and no fire round the body (Urami.h AdjustChi).
+//
 // Chi-Homura, the game's side (docs/CHI-HOMURA.md). The rules are in ChiHomura.h. chi_homura.txt
 // is a development switch: on with no file, "off" in it turns it off, its words tune it.
 //
@@ -60,6 +63,12 @@ bool TakeClick();
 // drawn). Its own gate still decides (cost, cooldown, a cutscene...). False: chi_homura.txt off.
 // `power` (Jutsu.h PowerOf): an empowered (two-hand) cast steals more of each hit back (the heal).
 bool CastFromSign(float power = 1.0f);
+
+// Any thread: it goes out at the pose job's next image (Urami: no Ki left for a burst). `why` a
+// literal, for the log. Nothing when it does not burn.
+void Douse(const char* why);
+// Any thread: the burn's power (CastFromSign's; 1 from the sword's hold).
+float BurnPower();
 
 // The game's thread, each tick (the steady blend hook): the effects started, kept, stopped.
 void GameTick();
