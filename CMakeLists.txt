@@ -170,6 +170,7 @@ add_library(tsushimavr SHARED
     src/game/jutsu/HitodamaGame.cpp
     src/game/IkazuchiGame.cpp
     src/game/KiGame.cpp
+    src/game/GadgetKiGame.cpp
     src/game/SneakNotice.cpp
     src/game/ThreatCues.cpp
     src/game/RoomMove.cpp
@@ -4066,6 +4067,10 @@ tsv_selftest(resolve_hud_selftest)
 # gains, the regen and floor, ki.txt, the refusal's texts and the readout.
 #   build\bin\ki_selftest.exe
 tsv_selftest(ki_selftest)
+# The gadgets paid with Ki (src/game/GadgetKi.h): whose price each kind is, which changes of a count
+# are a use, how many can be paid, what is shown, and the two loans.
+#   build\bin\gadget_ki_selftest.exe
+tsv_selftest(gadget_ki_selftest)
 # Genjutsu (src/game/Genjutsu.h, docs/JUTSU.md 2.2): the spared killing hit, the trigger and its
 # grace, the killer's judgement, the swap's geometry, the blink, the sign and the cost.
 #   build\bin\genjutsu_selftest.exe

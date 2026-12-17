@@ -1020,6 +1020,169 @@ void TestSession368() {
     Check("368: an empty holder", h.buffer == 0 && h.srv == -1 && h.uav == -1 && h.flags == 0x200);
 }
 
+// "The head's neck closed" (2026-12-17; the owner: "head dismemberments need they bottom of the flying
+// head to be closed with gore it's currently open"): the arm caps' table, where one goes, and that in
+// any pose of the neck and any flight the cap still covers the collar's end.
+void TestNeckCap() {
+    const Settings d;
+    Check("cap: closed by default, a brute's body too", d.neckCap && d.bodyCap && d.capSize == 1.0f && d.capOut == 0.0f &&
+                                                            d.neckShrink == 0.0f);
+    const Settings w = tsv::dismember::Parse("power 0.8 neck_cap off neck_cap_out -1.5 neck_cap_size 1.2 neck_cap_turn 90 "
+                                             "neck_shrink 0.7 body_cap off body_cap_up 2 body_cap_size 0.8 head_lift 300")
+                           .fly;
+    Check("cap: the words", !w.neckCap && w.capOut == -1.5f && w.capSize == 1.2f && w.capTurn == 90.0f &&
+                                w.neckShrink == 0.7f && !w.bodyCap && w.bodyCapUp == 2.0f && w.bodyCapSize == 0.8f &&
+                                w.lift == 300.0f);
+    Check("cap: out of range words are left", tsv::dismember::Parse("neck_cap_size 9 neck_shrink 3").fly == Settings{});
+    char said[1400];
+    Describe(d, said, sizeof(said));
+    Check("cap: described", std::strstr(said, "its neck closed with an arm's gore cap") != nullptr);
+
+    // The table.
+    bool sorted = true, sane = true, ownJoints = true;
+    int byShape[2][2] = {};
+    for (int i = 0; i < kNeckCapCount; ++i) {
+        const NeckCap& c = kNeckCaps[i];
+        sorted = sorted && (i == 0 || kNeckCaps[i - 1].hash < c.hash) && FindNeckCap(c.hash) == &c;
+        sane = sane && (c.side == 0 ? c.at[1] > 40.0f && c.normal[1] > 0.9f : c.at[1] < -40.0f && c.normal[1] < -0.9f) &&
+               c.half[0] > 2.5f && c.half[1] > 2.5f && c.half[0] < 9.0f && c.half[1] < 9.0f;
+        // No head mesh reads a joint of his arms (c_head..last head joint end before 531).
+        ownJoints = ownJoints && c.joint >= 532 && CapHasJoint(c, c.joint) && CapLastJoint(c) >= c.joint &&
+                    CapLastJoint(c) < 600 && !CapHasJoint(c, 534) && !CapHasJoint(c, 569);
+        ++byShape[c.at[2] > 160.0f ? 1 : 0][c.side];
+    }
+    Check("cap: the table sorted, each found", sorted && FindNeckCap(1) == nullptr && FindNeckCap(~0ull) == nullptr);
+    Check("cap: each an elbow's, its gore out of the arm", sane);
+    Check("cap: joints of the arm alone", ownJoints);
+    Check("cap: both arms of men and brutes", byShape[0][0] > 5 && byShape[0][1] > 5 && byShape[1][0] > 2 && byShape[1][1] > 2);
+    Check("cap: the Japanese men's", FindNeckCap(tsv::dismember::GameHash("jpm_body_arms_r_cap_grp")) != nullptr);
+    Check("cap: the brutes' own", FindNeckCap(tsv::dismember::GameHash("mongols_heavy_body_l_arm_cap_grp")) != nullptr &&
+                                      FindNeckCap(tsv::dismember::GameHash("mongols_heavy_body_r_arm_cap_grp")) != nullptr);
+    Check("cap: hats on the back are gear by name, and stay on him",
+          tsv::dismember::HeadKindOf(tsv::dismember::kBackHats[0]) == tsv::dismember::HeadKind::Gear &&
+              tsv::dismember::HeadKindOf(tsv::dismember::kBackHats[1]) == tsv::dismember::HeadKind::Gear &&
+              tsv::dismember::OnHisBack(tsv::dismember::kBackHats[1]) &&
+              !tsv::dismember::OnHisBack(tsv::dismember::GameHash("ped_male_strawhat_cone_grp")));
+
+    // The shape, by c_neck's bind place.
+    const float man[3] = {0.3f, 0.0f, 152.8f}, brute[3] = {-0.3f, 0.0f, 175.3f}, other[3] = {0.0f, 0.0f, 120.0f};
+    Check("cap: a man's neck, a brute's, no other", PickNeckShape(man) == &kNeckShapes[0] &&
+                                                        PickNeckShape(brute) == &kNeckShapes[1] && !PickNeckShape(other));
+
+    // Where a cap goes, for every cap with its own shape.
+    bool middle = true, out = true, proper = true, size = true, covers = true, bodyUp = true;
+    for (int i = 0; i < kNeckCapCount; ++i) {
+        const NeckCap& c = kNeckCaps[i];
+        const NeckShape& s = kNeckShapes[c.at[2] > 160.0f ? 1 : 0];
+        float t[kRowFloats], at[3], up[3], tip[3];
+        Unit(s.up, up);
+        HeadCapPlace(s, c, d, t);
+        Apply(t, c.at, at);
+        middle = middle && Apart(at, s.at) < 0.01f;
+        const float far[3] = {c.at[0] + c.normal[0], c.at[1] + c.normal[1], c.at[2] + c.normal[2]};
+        Apply(t, far, tip);
+        const float way[3] = {tip[0] - at[0], tip[1] - at[1], tip[2] - at[2]};
+        out = out && Dot(way, up) < -0.8f;  // out of the head, down its neck
+        const float det = t[0] * (t[5] * t[10] - t[6] * t[9]) - t[1] * (t[4] * t[10] - t[6] * t[8]) +
+                          t[2] * (t[4] * t[9] - t[5] * t[8]);
+        proper = proper && det > 0.1f;  // never turned inside out
+        // The rim's end along up lands `half[0]` from the middle, across his shoulders.
+        float n[3], a[3];
+        Unit(c.normal, n);
+        const float v[3] = {-n[2] * n[0], -n[2] * n[1], 1.0f - n[2] * n[2]};
+        Unit(v, a);
+        const float edge[3] = {c.at[0] + a[0] * c.half[0], c.at[1] + a[1] * c.half[0], c.at[2] + a[2] * c.half[0]};
+        Apply(t, edge, tip);
+        size = size && Near(Apart(tip, at), s.half[0], 0.02f) && Near(std::fabs(tip[1] - at[1]), s.half[0], 0.1f);
+
+        // Posed and flown: c_neck's row turned and moved, then the flight. The collar's rim (round, as
+        // wide as the mesh's) drawn in by NeckPull lies flat under the cap and inside it.
+        const float axis[3] = {0.36f, 0.48f, 0.8f};
+        const Move pose = FlightMove(man, brute, axis, 1.1f), flight = FlightMove(man, other, axis, 2.3f);
+        float neck[kRowFloats], pull[kRowFloats], still[kRowFloats], capRow[kRowFloats], rimRow[kRowFloats];
+        for (int r = 0; r < 3; ++r) {
+            for (int k = 0; k < 3; ++k) neck[r * 4 + k] = pose.R[r * 3 + k];
+            neck[r * 4 + 3] = pose.t[r];
+        }
+        const float cam[3] = {100.0f, -50.0f, 20.0f};
+        Compose(neck, t, still);
+        covers = covers && Moved(still, 1, flight, cam, capRow);
+        NeckPull(s, s.shrink, pull);
+        Compose(neck, pull, still);
+        covers = covers && Moved(still, 1, flight, cam, rimRow);
+        float capAt[3], capOut[3], o[3];
+        Apply(capRow, c.at, capAt);
+        Apply(capRow, far, tip);
+        for (int k = 0; k < 3; ++k) o[k] = tip[k] - capAt[k];
+        Unit(o, capOut);
+        const float across = s.ring[2] > 160.0f ? 17.0f : 13.3f, front = s.ring[2] > 160.0f ? 14.6f : 9.5f;
+        for (int k = 0; k < 16; ++k) {
+            const float g = static_cast<float>(k) * kPi / 8.0f;
+            // High at the shoulders, low at his chest and back, as the mesh's.
+            const float p[3] = {s.ring[0] + front * std::cos(g), s.ring[1] + across * std::sin(g),
+                                s.ring[2] + 5.0f * (std::fabs(std::sin(g)) - 0.5f) - 0.2f * front * std::cos(g)};
+            Apply(rimRow, p, at);
+            const float off[3] = {at[0] - capAt[0], at[1] - capAt[1], at[2] - capAt[2]};
+            const float along = Dot(off, capOut);
+            const float flat = std::sqrt(std::fabs(Dot(off, off) - along * along));
+            covers = covers && std::fabs(along) < 1.6f && flat < (s.half[0] > s.half[1] ? s.half[0] : s.half[1]) + 0.6f;
+        }
+
+        // The body's: gore up, on the hole.
+        BodyCapPlace(s, c, d, t);
+        Apply(t, c.at, at);
+        Apply(t, far, tip);
+        bodyUp = bodyUp && Apart(at, s.bodyTo) < 0.01f && tip[2] - at[2] > 0.8f;
+    }
+    Check("cap: its middle on the neck's end", middle);
+    Check("cap: its gore out of the head", out);
+    Check("cap: never inside out", proper);
+    Check("cap: sized to the neck", size);
+    Check("cap: covers the collar's end in any pose and flight", covers);
+    Check("cap: on a body, gore up", bodyUp);
+
+    // The words move it: out of the neck, larger.
+    {
+        const NeckCap& c = kNeckCaps[0];
+        Settings m;
+        m.capOut = 3.0f;
+        m.capSize = 2.0f;
+        float t[kRowFloats], u[kRowFloats], a[3], b[3];
+        HeadCapPlace(kNeckShapes[0], c, d, t);
+        HeadCapPlace(kNeckShapes[0], c, m, u);
+        Apply(t, c.at, a);
+        Apply(u, c.at, b);
+        Check("cap: `neck_cap_out` moves it down the neck", Near(Apart(a, b), 3.0f, 0.01f) && b[2] < a[2]);
+        const float tip[3] = {c.at[0], c.at[1], c.at[2] + 4.0f};
+        float p[3], q[3];
+        Apply(t, tip, p);
+        Apply(u, tip, q);
+        Check("cap: `neck_cap_size` widens it", Apart(q, b) > 1.8f * Apart(p, a));
+        NeckPull(kNeckShapes[0], 1.0f, t);
+        Check("cap: a collar not drawn in keeps its width", Near(t[5], 1.0f, 1e-4f));
+    }
+
+    // The body's rim, as the game skins it: one place for three equal rows, between them when apart.
+    {
+        const float one[kRowFloats] = {1, 0, 0, 5, 0, 1, 0, 6, 0, 0, 1, 7};
+        float two[kRowFloats], r[kRowFloats];
+        std::memcpy(two, one, sizeof(two));
+        two[3] = 15.0f;
+        RimRow(one, one, one, r);
+        Check("cap: the body's rim with its joints together", Near(r[0], 1.0f, 1e-5f) && Near(r[3], 5.0f, 1e-4f));
+        RimRow(one, two, one, r);
+        Check("cap: and one of them moved", Near(r[3], 7.9f, 1e-3f));
+    }
+
+    // Which arm's.
+    const bool both[2] = {true, true}, right[2] = {false, true}, none[2] = {false, false};
+    Check("cap: the left arm's on the head", PlanCaps(both, false).head == 0 && PlanCaps(both, false).body == -1);
+    Check("cap: a brute: the right one on his body", PlanCaps(both, true).head == 0 && PlanCaps(both, true).body == 1);
+    Check("cap: the left arm off: the right one on the head, his body open", PlanCaps(right, true).head == 1 &&
+                                                                                 PlanCaps(right, true).body == -1);
+    Check("cap: no arm: open", PlanCaps(none, true).head == -1 && PlanCaps(none, true).body == -1);
+}
+
 int main() {
     TestWords();
     TestLaunch();
@@ -1033,6 +1196,7 @@ int main() {
     TestSession355();
     TestSession357();
     TestSession368();
+    TestNeckCap();
     TestExe("C:\\Program Files (x86)\\Steam\\steamapps\\common\\Ghost of Tsushima DIRECTOR'S CUT\\GhostOfTsushima.exe");
     std::printf("decap_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

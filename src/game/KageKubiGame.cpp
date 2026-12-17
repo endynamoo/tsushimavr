@@ -20,6 +20,7 @@
 #include "game/GameSound.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KiGame.h"
+#include "game/GadgetKiGame.h"
 #include "game/MushinGame.h"
 #include "game/R3Tap.h"
 #include "game/RealHit.h"
@@ -128,6 +129,7 @@ Smoked MakeSmoke(const float place[3], const char* where) {
         s = g_settings;
         plan = g_plan;
     }
+    s.smokeCost = s.smokeCost && !gadgetki::Active();  // the art's own Ki has paid (GadgetKi.h)
     bool fused = false;
     if (plan.way != smokeatpoint::Way::Spawn || !smokeatpoint::Ready(&fused) || !fused) {
         return Smoked::Cannot;
@@ -743,7 +745,7 @@ int KeepSmokeCount(int was, int wanted) {
     bool cost = false;
     {
         std::lock_guard lock(g_lock);
-        cost = g_settings.smokeCost;
+        cost = g_settings.smokeCost && !gadgetki::Active();
     }
     const int keep = KeepCount(window, cost, g_toppedUp.load(std::memory_order_relaxed), was, wanted);
     if (keep != wanted || wanted < was) {

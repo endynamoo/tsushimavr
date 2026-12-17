@@ -1012,6 +1012,15 @@ decap::Cut DecapCut(const Pending& p, const Rows& rows) {
         const NeckJoints n = FindNeck(hashes, joints);
         dc.skull = n.head;
         dc.neck = n.neck;
+        for (int j = 0; j < joints; ++j) {
+            const uint64_t h = JointHash(hashes, joints, j);
+            if (h == kNeckRoot) dc.root = j;
+            else if (h == kSpineTop) dc.spine = j;
+            for (int s = 0; s < 2; ++s) {
+                if (h == kShoulders[s]) dc.shoulder[s] = j;
+                else if (h == kArmJoints[s][1]) dc.elbow[s] = j;
+            }
+        }
     }
     return dc;
 }
@@ -1095,6 +1104,168 @@ void OwnHeadAfterRow(uintptr_t person, const Rows& rows, char* text, size_t size
                   after.visible);
 }
 
+// --- The flying head's neck closed (Decap.h "The head's neck closed", 2026-12-17) ----------------
+// The caps shown for it are his arms' own: kept here, so they are hidden again when the head does not
+// fly after all, and given back to an arm that is cut off later. The camera update's own.
+struct NeckCaps {
+    uintptr_t person = 0;
+    int group[2] = {-1, -1};    // each arm's cap group
+    int watch[2] = {-1, -1};    // a group of that arm he showed at the cut: hidden once the arm is off
+    bool usable[2] = {};
+    bool shown[2] = {};         // shown by the mod (hidden before)
+};
+constexpr int kNeckCapped = 16;
+NeckCaps g_neckCaps[kNeckCapped];
+int g_neckCapsNext = 0;
+
+NeckCaps* NeckCapsOf(uintptr_t person) {
+    for (NeckCaps& n : g_neckCaps) {
+        if (person && n.person == person) return &n;
+    }
+    return nullptr;
+}
+
+// His arms' caps (NeckCaps.h) in his own groups, and whether each arm is still on: the game's row for
+// it names the cap as its stump, and one of the groups it hides still shows. A cap with no row (the
+// Japanese men's, whose arms the game never cuts) is always usable.
+void FindCaps(uintptr_t person, const Rows& rows, const std::vector<uint64_t>& hashes,
+              decap::fragment::CapGroup out[2], NeckCaps* keep) {
+    for (size_t i = 0; i < hashes.size(); ++i) {
+        const decap::NeckCap* cap = decap::FindNeckCap(hashes[i]);
+        if (!cap || out[cap->side].cap) continue;
+        Group g;
+        if (!ReadGroup(rows.records, rows.groupCount, static_cast<uint16_t>(i), &g) || g.mesh[0] >= g.mesh[1]) continue;
+        const int arm = cap->side;
+        decap::fragment::CapGroup& c = out[arm];
+        c.cap = cap;
+        c.group = static_cast<uint16_t>(i);
+        c.mesh[0] = g.mesh[0];
+        c.mesh[1] = g.mesh[1];
+        keep->group[arm] = static_cast<int>(i);
+        bool row = false;
+        for (int r = 0; r < rows.count; ++r) {
+            bool his = false;
+            for (int k = 0; k < rows.row[r].stumpCount; ++k) his = his || rows.row[r].stump[k] == i;
+            if (!his) continue;
+            row = true;
+            for (int k = 0; k < rows.row[r].hideCount && keep->watch[arm] < 0; ++k) {
+                bool known = false;
+                if (!Removed(person, rows.row[r].hide[k], &known) && known) keep->watch[arm] = rows.row[r].hide[k];
+            }
+        }
+        c.usable = !row || keep->watch[arm] >= 0;
+        keep->usable[arm] = c.usable;
+    }
+}
+
+// One cap group shown, when the game had it hidden. False on a fault.
+bool ShowCap(NeckCaps& n, const Rows& rows, int arm) {
+    bool known = false;
+    if (n.group[arm] < 0 || !Removed(n.person, n.group[arm], &known) || !known) return true;
+    if (!CallGroupWorker(g_found.addGroup, n.person, rows.records + static_cast<uintptr_t>(n.group[arm]) * kGroupSize)) {
+        return false;
+    }
+    n.shown[arm] = true;
+    return true;
+}
+
+// The caps the mod showed, hidden again (an arm that was cut since keeps its own). The record is done.
+void HideCaps(uintptr_t person, const Rows& rows, const char* why) {
+    NeckCaps* n = NeckCapsOf(person);
+    if (!n) return;
+    int hid = 0;
+    for (int arm = 0; arm < 2 && !g_faulted; ++arm) {
+        decap::fragment::UseCap(person, arm, 0);
+        if (!n->shown[arm]) continue;
+        if (CallGroupWorker(g_found.removeGroup, person, rows.records + static_cast<uintptr_t>(n->group[arm]) * kGroupSize)) {
+            ++hid;
+        } else {
+            g_faulted = true;
+        }
+    }
+    *n = NeckCaps{};
+    Log("%s: %llX the neck's gore caps hidden again (%d): %s%s", kName, static_cast<unsigned long long>(person), hid, why,
+        g_faulted ? "; the game's group worker FAULTED: no more cuts until the game restarts" : "");
+}
+
+// At the cut, after his head was taken: the caps found, put on the head's neck (and his body's) and
+// shown. False on a fault in the game's worker.
+bool CloseHisNeck(uintptr_t person, const Rows& rows, const Config& c, const decap::Cut& dc, int neckStumps) {
+    if (!c.fly.neckCap) {
+        Log("%s: %llX the flying head's neck left open: `neck_cap off`", kName, static_cast<unsigned long long>(person));
+        return true;
+    }
+    NeckCaps keep;
+    keep.person = person;
+    decap::fragment::CapGroup caps[2];
+    std::vector<uint64_t> hashes;
+    GroupHashes(rows, &hashes);
+    FindCaps(person, rows, hashes, caps, &keep);
+    decap::CapPlan plan;
+    char text[900];
+    decap::fragment::Tune(c.fly);
+    if (!decap::fragment::CloseNeck(dc, c.fly, caps, neckStumps == 0, &plan, text, sizeof(text))) {
+        Log("%s: %llX the flying head's neck left open: %s", kName, static_cast<unsigned long long>(person), text);
+        return true;
+    }
+    NeckCaps* at = NeckCapsOf(person);
+    if (!at) {
+        at = &g_neckCaps[g_neckCapsNext];
+        g_neckCapsNext = (g_neckCapsNext + 1) % kNeckCapped;
+    }
+    *at = keep;
+    const bool ok = ShowCap(*at, rows, plan.head) && (plan.body < 0 || ShowCap(*at, rows, plan.body));
+    Log("%s: %llX the flying head's neck: %s; %s", kName, static_cast<unsigned long long>(person), text,
+        !ok                     ? "the game's group worker FAULTED showing it"
+        : at->shown[plan.head]  ? "shown by the game's group worker"
+                                : "his model showed it already");
+    return ok;
+}
+
+// Every update: an arm whose cap is on the neck was cut off after all (the game's finisher): the cap is
+// his arm's again, and the other arm's takes its place. A cap drawn without the head's palette, or
+// `neck_cap off`, is hidden.
+void StepCaps(const Config& c) {
+    for (NeckCaps& n : g_neckCaps) {
+        if (!n.person) continue;
+        decap::fragment::CapUse use;
+        if (!decap::fragment::CapsOf(n.person, &use)) {
+            n = NeckCaps{};  // his slot was freed: he is gone (a head hidden after all took its caps with it)
+            continue;
+        }
+        if (g_faulted || !g_found.ownHead()) continue;
+        const unsigned long long who = n.person;
+        if (use.standIns > 0 || !c.fly.neckCap) {
+            Rows rows;
+            if (ReadRows(n.person, &rows) && rows.groups) {
+                HideCaps(n.person, rows, c.fly.neckCap ? "a draw of one used no palette of the head's" : "`neck_cap off`");
+            }
+            continue;
+        }
+        for (int arm = 0; arm < 2; ++arm) {
+            bool known = false;
+            if (n.watch[arm] < 0 || !Removed(n.person, n.watch[arm], &known) || !known) continue;
+            n.watch[arm] = -1;
+            n.usable[arm] = false;
+            n.shown[arm] = false;  // his arm's stump now: never hidden by the mod
+            if (!use.use[arm]) continue;
+            decap::fragment::UseCap(n.person, arm, 0);
+            const int other = 1 - arm;
+            Rows rows;
+            const bool moved = n.usable[other] && !use.use[other] && ReadRows(n.person, &rows) && rows.groups;
+            if (moved) {
+                decap::fragment::UseCap(n.person, other, use.use[arm]);
+                if (!ShowCap(n, rows, other)) g_faulted = true;
+            }
+            Log("%s: %llX his %s arm came off after his head: its gore cap is his arm's again; the %s %s", kName, who,
+                arm ? "right" : "left", use.use[arm] == 1 ? "head's neck" : "neck of his body",
+                g_faulted ? "closing FAULTED: no more cuts until the game restarts"
+                : moved   ? "is closed with the other arm's"
+                          : "is open (no other cap is free)");
+        }
+    }
+}
+
 // The mod's own head (`head_row own`, no game head row): the game's group workers hide every
 // head group he shows and show his neck stump, as DISMEMBER's steps 3 and 4 do; no piece flies
 // (the game has no head piece for him: a row's piece is a model of its own, docs/DISMEMBER.md).
@@ -1145,6 +1316,7 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
             decap::fragment::Group& g = groups[n];
             g.index = own.plan.hide[k];
             g.hash = g.index < hashes.size() ? hashes[g.index] : 0;
+            if (OnHisBack(g.hash)) continue;  // a hat hanging on his back: it stays there
             if (!Read(rec, g.mesh, 4)) continue;
             ReadValue(rec + 0x38, &g.children);
             ++n;
@@ -1166,6 +1338,8 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
         fault = !CallGroupWorker(g_found.addGroup, b.target, rec);
         stumps += fault ? 0 : 1;
     }
+    // The flying head's own neck closed with gore, and a brute's body, whose model has no stump.
+    if (fragment && !fault) fault = !CloseHisNeck(b.target, rows, c, dc, own.plan.stumpCount);
     if (fault) {
         g_faulted = true;
         Log("%s: the game's group worker FAULTED on %llX's own head (%d hidden, %d stump(s) shown "
@@ -1243,6 +1417,7 @@ void HideAfterAll(uintptr_t person, const char* why) {
             static_cast<unsigned long long>(person), why);
         return;
     }
+    HideCaps(person, rows, "his head does not fly after all");
     bool fault = false;
     const int hid = HideShown(person, rows, own.plan, &fault);
     if (fault) {
@@ -2177,6 +2352,8 @@ void Step(uint64_t now) {
     }
     // The flying heads (Decap.h): the write check, landings, the stumps' blood; any that will not
     // fly after all is hidden on his body.
+    const Config c = Current();
+    decap::fragment::Tune(c.fly);
     decap::Step(now);
     StepGamePieces(now);  // dismember (2026-12-14): the game's own pieces
     uintptr_t person = 0;
@@ -2187,6 +2364,7 @@ void Step(uint64_t now) {
     while (decap::NextGroupHide(&person, gearGroups, &gearCount, 16, why, sizeof(why))) {
         HideGroupsAfterAll(person, gearGroups, gearCount, why);
     }
+    StepCaps(c);  // after the heads hidden after all: those took their caps with them
 }
 
 // The feature table's row (docs/FEATURE-BASE.md P3): the hub's calls, unchanged, from the table.

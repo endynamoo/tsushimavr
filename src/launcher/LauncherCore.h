@@ -621,7 +621,7 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"parry_kick.txt",    // a perfect arm parry, then a swing, kicks him; `probe` logs only (ParryKick.h)
         L"hand_signs.txt",  // the seal stance and its spells (HandSigns.h): spell <id> [as <effect>] <signs>, step; off without it
         L"jutsu.txt",  // the hand-sign spells' costs and cooldowns (Jutsu.h): cost <spell> <Resolve>, cooldown <spell> <s>, key hachiman <hex>, off; the defaults without it
-        L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, most, start, floor, regen, cost <ability> <keys>, gain <source> <Ki>; on without it
+        L"ki.txt",  // Ki, the mod's abilities' keys (Ki.h): off (back to Resolve), free, gadgets ki|ammo, most, start, floor, regen, cost <ability> <keys>, gain <source> <Ki>; on without it
         L"ghost_host.txt",  // the Ghost Host spell (GhostHost.h): off, dry (P2), resolve probe (P3), visible, visible probe, attack <key>
         L"damage_power.txt",  // real hits by the game's MeleeDamage, on without it (DamagePower.h)
         L"damage.txt",  // hits to kill: a strike does at least most health / N by class, on without it; hits off, hits <class> <n>, bonus, difficulty (HitsToKill.h)
@@ -1015,7 +1015,7 @@ inline const std::vector<Setting>& Settings() {
         // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
         {Tab::Combat, L"no_guard_cut.txt", Kind::Off, L"Real hits cut through enemies' guards", 0, {}, {}, {}, Rule::None, false, false},
         // Not in the alpha's settings (the owner, 2026-12-03: no development "infinite anything").
-        {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up", 0, {}, {}, {}, Rule::None, false, false, "all\n"},
+        {Tab::Combat, L"infinite_arrows.txt", Kind::On, L"Arrows and other ammunition are never used up (only with ki.txt `gadgets ammo`; else gadgets cost Ki)", 0, {}, {}, {}, Rule::None, false, false, "all\n"},
         // Enemies and VR swings (2026-12-03; on by default: the owner's tailored setup).
         {Tab::Combat, L"fake_attack.txt", Kind::On, L"Enemies react to VR swings as to Jin's own attacks", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"fake_guard.txt", Kind::On, L"Enemies take VR swings in their paired reactions (guard, stagger)", 0, {}, {}, {}, Rule::None, false, true},

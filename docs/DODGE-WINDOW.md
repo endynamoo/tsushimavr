@@ -331,8 +331,13 @@ parry with sparks, it triggers a magnetic attack and kills the enemies too easil
   as the blade lands by itself) and the game's finisher plays in real time, the tanto's its assassination, with
   the mod's killing hit behind it. A swing that takes a head or a limb off stays the player's own kill; an elite
   or a boss takes the heavy hit. `counter_finisher own`: never the game's. Harder: `counter_speed`, `counter_wait`.
-- Asked in order: the game's finisher by its known key (the katana), then the kill from above, which enemies on
-  their feet took 11 times of 11. A wind-up is waited out (200 ms), not judged: bout 373 threw 15 counters of 16
+- Never the same twice in a row: the katana takes the game's finisher (its moves differ by the enemy) and the
+  plunge (the kill from above, taken 11 times of 11 by enemies on their feet) in turn; the tanto the stealth kills
+  from the front, the stomach stab first. Nobody's strike breaks a counter's kill or hurts in it (`lock break: ...
+  in a perfect counter's kill`). The view blinks twice: out and back (`move_follow_mid` in head_view.txt), and in
+  between the eye stands still behind the middle of the two, along the player's own gaze (MoveFollow.h StillEye).
+- A brute counts as an elite here (bout 375: "it shouldn't carve out easy kills for brutes"): `parry_counter_damage`
+  times the weapon's hit, and the finisher only when that kills. The Iai Flash's dash never takes the finisher. A wind-up is waited out (200 ms), not judged: bout 373 threw 15 counters of 16
   away as "the swing goes away from him". The attacker staggers now, no longer the Stumble onto his hands and knees.
 - Until bout 372 a perfect dodge's window never stood open: the game's slow motion was taken for the mod's own
   every second image (`UpdateSlowMotion` read the clock after the mod's share was out of it).

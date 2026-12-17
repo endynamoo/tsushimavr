@@ -778,6 +778,24 @@ void Set(bool on, float chance, int cooldownMs, int ruleType, bool sidestep,
 
 bool On() { return g_on.load(std::memory_order_relaxed) && g_ready; }
 
+void LetGo(uintptr_t person, const char* why) {
+    if (!person) return;
+    {
+        std::lock_guard lock(g_lock);
+        for (auto& p : g_pending) {
+            if (p.person != person) continue;
+            p = Pending{};
+            g_pendingCount.fetch_sub(1);
+        }
+        Slot(person)->last = GetTickCount64();  // nor a new one before his cooldown
+    }
+    if (g_holdCount.load(std::memory_order_relaxed) == 0) return;
+    std::lock_guard lock(g_holdLock);
+    for (auto& e : g_holds.entries) {
+        if (e.ctrl && e.person == person) Release(&e, why, GetTickCount64() - e.since);
+    }
+}
+
 void SetNodeWatcher(NodeWatcher watcher) { g_watcher.store(watcher); }
 bool NodeWatchReady() { return g_ready; }
 

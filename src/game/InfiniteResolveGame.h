@@ -38,6 +38,13 @@ void SyncHud(uintptr_t jin);
 // Resolve the readout says the heal is refused, with the dry double tick (ResolveHud.h).
 void NoteHealAsked();
 
+// A heal paid with Ki (GadgetKiGame.cpp BeginHeal, EndHeal; the game's thread, around the game's
+// ask). Begin: a Resolve under one is raised to one for the ask (the game refuses a heal under it).
+// The setter's hook then stores what there was before instead of the spend. End: whether the spend
+// came; a loan that was not used is taken back.
+void BeginPaidHeal(uintptr_t jin);
+bool EndPaidHeal(uintptr_t jin);
+
 // The feature table's row (src/feature/Features.cpp, docs/FEATURE-BASE.md P3): its install and removal.
 feature::Feature& TableRow();
 

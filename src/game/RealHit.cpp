@@ -71,6 +71,7 @@
 #include "game/GhostHost.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KiGame.h"
+#include "game/GadgetKiGame.h"
 #include "game/GenjutsuGame.h"
 #include "game/KanashibariGame.h"
 #include "game/RescueGame.h"
@@ -1847,7 +1848,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         // Nor does the one the air dash flies at (bout 371: the dash's own 16 m/s told him, and he
         // stepped out of the strike).
         const bool dashedAt = airdash::Live().target.load(std::memory_order_relaxed) == foe;
-        const bool evaded = !dashedAt && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
+        // Nor anybody in a perfect's slow motion: the counter is the player's.
+        const bool evaded = !dashedAt && !PerfectSlowed() && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
                             enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip,
                                                 g_tip.velocity);
         if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
@@ -3318,8 +3320,10 @@ struct CounterCut {
 void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
                     const CounterCut& cc);
 int ReactRank(uintptr_t target);
+int KillRank(uintptr_t target);
 dodgecounter::Config DodgeCounterConfig();  // dodge_counter.txt, below
 bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const CounterCut& cc);
+std::atomic<uintptr_t> g_counterKill{0};  // the victim of a perfect counter's kill (CounterKillOn)
 bool AskFromAbove(uintptr_t jin, uintptr_t target, const airassassin::Settings& s, const Hit& own,
                   bool canHit, uint64_t now, uint64_t* yesKey, const char** why);
 bool PerfectCounter(uintptr_t target, float plain, float health, Hit* hit, const char* what);
@@ -3414,6 +3418,16 @@ void ServeDirectAsks(uintptr_t jin) {
         if (why) {
             answer = da::Answer::Unavailable;
         }
+        // A drink paid with Ki (GadgetKi.h): paid before the ask, given back if the game says no.
+        // Too little after all (another art was faster): refused there, and no button either.
+        auto heal = gadgetki::Heal::Games;
+        if (action == da::Action::Heal && !why) {
+            heal = gadgetki::BeginHeal(jin);
+            if (heal == gadgetki::Heal::Refused) {
+                da::Box().Reply(action, da::Answer::Yes);  // the press is over
+                continue;
+            }
+        }
         for (const uint64_t key : spec.keys) {
             if (why || !key || answer == da::Answer::Yes) {
                 break;
@@ -3434,6 +3448,9 @@ void ServeDirectAsks(uintptr_t jin) {
                     break;
                 }
             }
+        }
+        if (heal == gadgetki::Heal::Paid) {
+            gadgetki::EndHeal(jin, answer == da::Answer::Yes);
         }
         da::Box().Reply(action, answer);
         if (answer == da::Answer::Yes) {
@@ -4711,7 +4728,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         landed.killed = !(g_before > hit.amount);
         // A kill by the blade itself is a finisher too: real time now, and the swing goes on below as
         // any killing swing does (its own cut when it takes a part off, else the game's finisher).
-        if (landed.killed && ReactRank(target) <= 0 && DodgeCounterConfig().finisher) {
+        if (landed.killed && ReactRank(target) < 2 && DodgeCounterConfig().finisher) {
             blockhit::EndPerfect("the blade's own killing counter");
         }
     }
@@ -5423,7 +5440,7 @@ DashTry TryOwnDash(uintptr_t jin, uintptr_t ignore, uintptr_t target, uint64_t s
     t.health = Health(target);
     if (damage == DashDamage::Counter) {
         hit.amount = SureCap(target,
-                             parrycounter::Amount(t.plain, t.health, ReactRank(target), counterTimes),
+                             parrycounter::Amount(t.plain, t.health, KillRank(target), counterTimes),
                              "the perfect counter");
     } else if (damage == DashDamage::Mushin) {
         hit.amount = mushin::MushinHitAmount(t.plain, t.plain, t.health, mushin::Damage());
@@ -5506,7 +5523,8 @@ void OwnDashStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now) {
     // The dash-kill: its hit at the dash's time whatever the step, so it never misses.
     const bool force = d.counter && since + 100 >= owndash::kMissMs;
     // The perfect counter's finisher, as he arrives (dodge_counter.txt `counter_finisher`).
-    if (d.counter && !d.finisherAsked && jin && Strikable(target) &&
+    // Not the Iai Flash's dash, which borrows only the counter's cut (bout 375: a flash finished a brute).
+    if (d.counter && !d.iai && !d.finisherAsked && jin && Strikable(target) &&
         (force || owndash::HitDue(owndash::StepAt(ApartOnGround(jin, target), since)))) {
         d.finisherAsked = true;
         const CounterCut cut = d.cut;
@@ -6609,6 +6627,18 @@ int ReactRank(uintptr_t target) {
     return static_cast<int>(eliteboss::RankOf(flags, archetype));
 }
 
+// The rank for an instant kill (the perfect counter's, ParryCounter.h Amount): a brute counts as an
+// elite (bout 375, the owner: "it shouldn't carve out easy kills for brutes"): the heavy hit, a kill
+// only when that is enough.
+int KillRank(uintptr_t target) {
+    const int rank = ReactRank(target);
+    int32_t archetype = -1;
+    uint32_t flags = 0;
+    float most = NAN;
+    ChargeClass(target, &archetype, &flags, &most);
+    return rank <= 0 && brutepress::KindOf(archetype) == brutepress::Kind::Heavy ? 1 : rank;
+}
+
 // dismember.txt (Dismember.h, docs/DISMEMBER.md): every real hit that landed goes to the probe,
 // and a killing cut waits there for his death to cut the part off. Not Kage-Kubi's target: its
 // own head cut (KageHead) stays. `hilt` and `tip` null: the blade as last fed.
@@ -7071,6 +7101,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     if (!target) {
         return false;
     }
+    enemydodge::LetGo(target, "a kill of the game's starts on him");
     // A challenge's slow beat (ChallengeGame.h Slowed): no game move, whose real-ms times would
     // run short in the slowed time; the fallback hit, if any, instead.
     if (challenge::Slowed() || kagekubi::Slowed() || PerfectSlowed()) {
@@ -8416,6 +8447,11 @@ void SetTantoHold(const backstab::Hold& hold) {
     std::lock_guard guard(g_tantoHoldLock);
     g_tantoHold = hold;
     g_tantoHoldTick = GetTickCount64();
+}
+
+bool CounterKillOn(uintptr_t victim) {
+    return victim != 0 && g_moving.load(std::memory_order_relaxed) &&
+           g_counterKill.load(std::memory_order_relaxed) == victim;
 }
 
 bool TantoAssassinationRunning() {
@@ -10444,10 +10480,12 @@ const char* StumbleOrStagger(uintptr_t jin, uintptr_t ignore, uintptr_t target, 
 // X) or the tanto's assassination, with the mod's killing hit behind it if it never lands. Not for
 // an elite or a boss, a swing that takes a head or a limb off (that cut is the kill), an enemy's
 // weapon or no katana. False: nothing was started, the dash's own hit follows.
+
+
 bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const CounterCut& cc) {
     const float health = Health(target);
     const char* no = !DodgeCounterConfig().finisher            ? "`counter_finisher own`"
-                     : ReactRank(target) > 0                   ? "an elite or a boss"
+                     : ReactRank(target) >= 2                  ? "a boss"
                      : !(health > 0.0f) || LifeOf(target) != 0 ? "he is down already"
                      : g_moving.load(std::memory_order_relaxed) || Finishing() ? "a game move is playing"
                      : cc.foreign                              ? "an enemy's weapon in the hand"
@@ -10459,6 +10497,11 @@ bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const Co
     float plain = 0.0f;
     const char* how = nullptr;
     if (!no) no = ignore ? IaiCut(jin, ignore, target, &own, &plain, &how) : "the samurai's body is not known";
+    // An elite or a brute: only when the counter's heavy hit is the kill.
+    if (!no && KillRank(target) > 0 &&
+        health > parrycounter::Amount(plain, health, KillRank(target), DodgeCounterConfig().parryCounterDamage)) {
+        no = "an elite or a brute, and the heavy hit does not kill";
+    }
     if (!no) {
         own.amount = health + 1.0f;
         own.throughGuard = true;
@@ -10481,31 +10524,49 @@ bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const Co
     bool started = false;
     uint64_t yesKey = 0;
     const char* why = nullptr;
-    if (!cc.tanto) {
+    g_counterKill.store(target, std::memory_order_relaxed);  // before it starts: nothing breaks it
+    // Never the same kill twice in a row where there is a choice (the owner, after bout 374: "perfect
+    // kills should vary in animation"). The katana: its finisher, whose moves differ by the enemy, and
+    // the plunge (the kill from above, taken by enemies on their feet). The tanto: the stealth kills
+    // from the front, the stomach stab first ("Tanto used to have a stomach stab animation ... use that
+    // one instead of the air assassination"); bouts 372 and 373 only lost it to another enemy's strike
+    // 0.45 s in, which now does not break it. The plunge is the tanto's last resort.
+    static uint32_t turn = 0;
+    ++turn;
+    const char* kill = "?";
+    const auto finisher = [&] {
         const bool lbDown = input::LeftShoulderDown();
         const ULONGLONG lbUp = input::LastLeftShoulderUp();
         const bool letGo = gamemove::GuardStopsX(gamemove::Kind::Finisher, lbDown, lbDown ? 0 : lbUp ? now - lbUp : ~0ULL);
         LowerHealth(target, plain * 0.5f);  // so that the game's own attack kills him, with its finisher
-        started = StartMove(gamemove::Kind::Finisher, target, &own, letGo, true);  // by its key alone
-        if (started) {
-            std::lock_guard guard(g_moveLock);
-            g_pendingKills = true;
-        }
-    }
-    const bool byFinisher = started;
-    if (!started) {
-        // The plunge: the kill from above, taken 11 times of 11 by enemies on their feet (bouts 371 to
-        // 373), with either blade. The stealth kills last: from the front they let him live (bout 372).
+        if (!StartMove(gamemove::Kind::Finisher, target, &own, letGo, true)) return false;  // by its key alone
+        kill = "finisher";
+        std::lock_guard guard(g_moveLock);
+        g_pendingKills = true;
+        return true;
+    };
+    const auto ask = [&](std::initializer_list<uint64_t> list, const char* name) {
         airassassin::Settings keys;
-        keys.keys[0] = airassassin::kDfaLight;
-        keys.keys[1] = airassassin::kDfaHeavy;
-        keys.keys[2] = kBackstabKeys[0];
-        keys.keys[3] = 0;
-        started = AskFromAbove(jin, target, keys, own, true, now, &yesKey, &why);
+        int n = 0;
+        for (const uint64_t k : list) {
+            if (n < airassassin::kMostKeys) keys.keys[n++] = k;
+        }
+        while (n < airassassin::kMostKeys) keys.keys[n++] = 0;
+        if (!AskFromAbove(jin, target, keys, own, true, now, &yesKey, &why)) return false;
+        kill = name;
+        return true;
+    };
+    const auto plunge = [&] { return ask({airassassin::kDfaLight, airassassin::kDfaHeavy}, "plunge"); };
+    if (cc.tanto) {
+        const bool second = turn % 3 == 0;
+        started = ask({kBackstabKeys[second ? 1 : 0], kBackstabKeys[second ? 0 : 1]}, "stealth kill from the front") || plunge();
+    } else {
+        started = turn % 2 != 0 ? finisher() || plunge() : plunge() || finisher();
     }
+    if (!started) g_counterKill.store(0, std::memory_order_relaxed);
     Log("%s: the FINISHER on %llX %s%s%s%s (key %016llX; %.1f of his health)", parrycounter::kName,
         static_cast<unsigned long long>(target), started ? "asked: the game's " : "NOT started: ",
-        started ? (byFinisher ? "finisher" : "assassination") : why ? why : "?",
+        started ? kill : why ? why : "?",
         started ? ", the mod's killing hit behind it" : "", started ? "" : ": the mod's own hit",
         static_cast<unsigned long long>(yesKey), health);
     if (!started) return false;
@@ -10523,7 +10584,7 @@ bool PerfectCounter(uintptr_t target, float plain, float health, Hit* hit, const
     if (!p.counter || !(health > 0.0f)) {
         return false;
     }
-    const int rank = ReactRank(target);
+    const int rank = KillRank(target);
     const float was = hit->amount;
     const float amount =
         SureCap(target, parrycounter::Amount(plain, health, rank, DodgeCounterConfig().parryCounterDamage),
@@ -11892,6 +11953,7 @@ bool AskFromAbove(uintptr_t jin, uintptr_t target, const airassassin::Settings& 
         *why = "a game move has the body";
         return false;
     }
+    enemydodge::LetGo(target, "a kill of the game's starts on him");
     uintptr_t holder = 0, comp = 0;
     int32_t value = 0;
     if (ReadValue(target + kHolder, &comp) && comp >= 0x10000 &&

@@ -116,8 +116,8 @@ inline Settings Parse(bool exists, const std::string& text) {
         else if (word == "max" && number(0.0f, 30.0f)) s.most = v;
         else if (word == "knee" && number(200.0f, 3000.0f)) s.knee = v;
         else if (word == "hz" && number(1.0f, 8.0f)) s.hz = v;
-        else if (word == "push" && number(0.0f, 30.0f)) s.push = v;
-        else if (word == "push_max" && number(0.0f, 30.0f)) s.pushMost = v;
+        else if (word == "push" && number(0.0f, 60.0f)) s.push = v;
+        else if (word == "push_max" && number(0.0f, 60.0f)) s.pushMost = v;
         else if (word == "back" && number(0.15f, 1.5f)) s.back = v;
         else if (word == "brute" && number(0.5f, 5.0f)) s.brute = v;
         else if (word == "guard" && number(0.0f, 2.0f)) s.guard = v;

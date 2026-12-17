@@ -192,6 +192,7 @@
 #include "game/HorseSword.h"
 #include "game/IaiGame.h"
 #include "game/GadgetCounts.h"
+#include "game/GadgetKiGame.h"
 #include "game/InfiniteArrows.h"
 #include "game/QuiverMesh.h"
 #include "game/QuiverPlace.h"
@@ -18204,6 +18205,7 @@ quivermesh::Settings QuiverSettings() {
 }
 
 int QuiverArrows(int* kind);  // with Jin's gadget counts, below
+std::atomic<bool> g_quiverCarried{false};  // the player carries the game's quiver (the pose thread)
 
 // back_slot.txt's quiver_* words (QuiverPlace.h): the game's quiver across the lower back. The
 // control thread's reading; g_quiverMutex.
@@ -19075,6 +19077,7 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
                               !(draw.reach[0] >= 0.0f && bowCm >= 0.0f && bowCm < draw.reach[0]);
     }
     const uintptr_t quiverItem = FindThing(kQuiverType, &quiverJoint);
+    g_quiverCarried.store(quiverItem != 0, std::memory_order_relaxed);
     const bool hip = grips.quiver == bowgrips::Quiver::Hip;
     // quiver_mesh.txt (QuiverMesh.h): the game's quiver across the lower back (back_slot.txt's
     // quiver_* words, QuiverPlace.h) or to the belt's grab spot (quiver_lower_back 0), its arrows
@@ -19101,7 +19104,8 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
                 "known)%s; %d drawn in the quiver",
                 quivermesh::ArrowKindName(arrowKind), arrowKind, arrowsLeft,
                 reach.quiverEmpty ? ": NONE, a grip at the quiver takes nothing" : "",
-                quivermesh::Shown(arrowsLeft, quiverMesh.arrows));
+                quivermesh::Shown(arrowsLeft > 0 && gadgetki::Active() ? -1 : arrowsLeft,
+                                  quiverMesh.arrows));
             loggedKind = arrowKind;
             loggedLeft = arrowsLeft;
         } else if (!quiverMesh.on) {
@@ -19123,7 +19127,9 @@ void MeasureBowReach(const float root[16], const float wrists[2][3],
                             std::fmax(1.0e-4f, quivermesh::Length(shaft.axis));
         std::memcpy(shaft.side, std::fabs(along) < 0.9f ? body.forward : body.up,
                     sizeof(shaft.side));
-        shaft.arrows = quivermesh::Shown(arrowsLeft, quiverMesh.arrows);
+        // While Ki pays (GadgetKi.h) the count stands still and says nothing: a full quiver.
+        shaft.arrows = quivermesh::Shown(
+            arrowsLeft > 0 && gadgetki::Active() ? -1 : arrowsLeft, quiverMesh.arrows);
         shaft.lift = quiverMesh.lift;
         std::lock_guard quiverLock(g_quiverMutex);
         g_quiverDraw = shaft;
@@ -19932,7 +19938,7 @@ std::atomic<uint64_t> g_gadgetLaunchFound{0};
 // those it made nothing for (thrown the old way after all), and where each hand held its
 // gadget last (MeasureGadgets: the world, as its mesh was drawn), under g_releaseMutex.
 std::mutex g_releaseMutex;
-constexpr int kMostReleases = 8;  // multi_hold.txt: a volley of 3 kunai at once, with room
+constexpr int kMostReleases = 10;  // multi_hold.txt: a volley of 5 kunai at once, with room
 GadgetRelease g_releases[kMostReleases];
 int g_releaseCount = 0;
 GadgetRelease g_fallbacks[kMostReleases];
@@ -19969,7 +19975,7 @@ struct KunaiFlight {
     int steered = 0;            // frames its velocity was given
     int refused = 0;            // frames the setter refused it
 };
-constexpr int kMostFlights = 6;
+constexpr int kMostFlights = 10;  // two volleys of 5
 KunaiFlight g_kunaiFlights[kMostFlights];
 
 // multi_hold.txt (MultiHold.h): its settings (the settings loop); the multi-nock asked for by the
@@ -20872,7 +20878,7 @@ void KunaiTick(uintptr_t jin) {
             const kunai::Take how = kunai::TakeNow(kc, k, feet, pressed, down);
             if (how == kunai::Take::None) continue;
             const int count = JinCraftCount(kind);
-            if (!kunai::CanTake(count, kc.most)) {
+            if (!gadgetki::Active() && !kunai::CanTake(count, kc.most)) {
                 if (now - fullSaid > 5000) {
                     fullSaid = now;
                     Log("kunai: one %s NOT taken back: Jin has %d, the most (%d); it stays",
@@ -20889,7 +20895,12 @@ void KunaiTick(uintptr_t jin) {
     }
     for (int i = 0; i < takenCount; ++i) {
         int before = -1, after = -1;
-        const bool given = GiveKunai(jin, 1, &before, &after);
+        // While Ki pays (GadgetKi.h) the throw took none off the count, so none is given back.
+        const bool kiPays = gadgetki::Active();
+        if (kiPays) {
+            before = after = JinCraftCount(kind);
+        }
+        const bool given = kiPays || GiveKunai(jin, 1, &before, &after);
         if (taken[i].how == kunai::Take::Hand) {
             for (int side = 0; side < 2; ++side) {
                 if (pressed[side]) xr::PunchPulse(side, 0.5f);
@@ -20898,7 +20909,9 @@ void KunaiTick(uintptr_t jin) {
         Log("kunai: recovered one %s %s at (%.0f, %.0f, %.0f): kunai %d -> %d%s",
             taken[i].body ? "from a downed enemy's body" : "from the ground", kunai::TakeName(taken[i].how),
             taken[i].at[0], taken[i].at[1], taken[i].at[2], before, after,
-            given ? "" : " (the count did NOT take it)");
+            kiPays  ? " (Ki pays for the throws: none to count)"
+            : given ? ""
+                    : " (the count did NOT take it)");
     }
 
     // 3. The cap: never more than the most (a restock, a pouch).
@@ -21364,12 +21377,14 @@ void ThrowReleasedGadgets(uintptr_t jin) {
         // A kunai let go without a throw: it drops to the ground below the hand, its count spent
         // (picked up again in KunaiTick).
         if (release.drop) {
+            // While Ki pays (GadgetKi.h) no throw is no use: it falls, and costs nothing.
+            const bool kiPays = gadgetki::Active();
             const int before = JinCraftCount(tg::CraftKind(item));
-            bool spent = jin && smokeatpoint::Spend(jin, tg::CraftKind(item));
+            bool spent = !kiPays && jin && smokeatpoint::Spend(jin, tg::CraftKind(item));
             int after = JinCraftCount(tg::CraftKind(item));
-            if (jin && !spent) spent = SpendStraight(tg::CraftKind(item), &after);
+            if (!kiPays && jin && !spent) spent = SpendStraight(tg::CraftKind(item), &after);
             float ground[3] = {ask.place[0], ask.place[1], jinPlaced ? feet[2] : ask.place[2] - 100.0f};
-            if (spent && placeKnown) {
+            if ((spent || (kiPays && jin)) && placeKnown) {
                 std::lock_guard kunaiLock(g_kunaiMutex);
                 g_kunaiField.AddGround(ground);
             }
@@ -21378,7 +21393,8 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                 "over it once %.0f m away; kunai %d -> %d%s",
                 release.speed, config.throwSpeed, release.tracked ? "" : " (the hand not tracked)",
                 ground[0], ground[1], ground[2], from, kc.handCm, kunai::kArmCm / 100.0f, before, after,
-                !spent ? " (NOT spent: none left or Jin not known, nothing dropped)"
+                kiPays   ? " (no throw: no Ki spent)"
+                : !spent ? " (NOT spent: none left or Jin not known, nothing dropped)"
                 : !placeKnown ? " (its place not known: not on the ground, lost)"
                               : "");
             continue;
@@ -21430,6 +21446,25 @@ void ThrowReleasedGadgets(uintptr_t jin) {
         if (isKunai) {
             speed = kunai::LaunchSpeed(kc, g_arrowSpeed.load(std::memory_order_relaxed), &speedWhy);
             ask.least = speed;
+        }
+        // Paid now, as it leaves the hand (GadgetKi.h), and given back below if nothing was made.
+        // Too little Ki (another art took it since it came to hand): it stays.
+        const ki::Ability price = gadgetki::OfItem(item);
+        bool paid = false;
+        if (gadgetki::Active() && placeKnown && frameKnown && jin) {
+            static uint32_t refusedVolley = 0;
+            if (release.volley && release.volley == refusedVolley) {
+                Log("gadget ki: kunai %d of %d stays too", release.index + 1, release.count);
+                continue;
+            }
+            char what[96];
+            std::snprintf(what, sizeof(what), "a %s thrown%s", tg::Noun(item),
+                          release.volley ? " (one of those held together)" : "");
+            paid = gadgetki::Pay(price, what);
+            if (!paid) {
+                refusedVolley = release.volley;
+                continue;
+            }
         }
         smokeatpoint::ThrowMade made;
         if (!placeKnown || !frameKnown || !jin) {
@@ -21493,6 +21528,9 @@ void ThrowReleasedGadgets(uintptr_t jin) {
                 arcMade ? kunai::Bow(arc, end) : 0.0f, arc.seconds, kc.assist);
         }
         if (!made.object) {
+            if (paid) {
+                gadgetki::Refund(price, "nothing was made at the hand");
+            }
             Log("gadget: %s released at grip-up +%.0f ms: NOT made at the hand (%s): thrown the "
                 "old way (its tool, then RB)",
                 tg::Noun(item), ms, made.fail);
@@ -21505,10 +21543,10 @@ void ThrowReleasedGadgets(uintptr_t jin) {
         // Its count: the game's own adjust (the HUD follows), else written straight.
         const int kind = tg::CraftKind(item);
         const int before = kind >= 0 ? JinCraftCount(kind) : -1;
-        const bool adjusted = kind >= 0 && smokeatpoint::Spend(jin, kind);
+        const bool adjusted = kind >= 0 && !paid && smokeatpoint::Spend(jin, kind);
         int after = kind >= 0 ? JinCraftCount(kind) : -1;
         bool straight = false;
-        if (kind >= 0 && !adjusted) {
+        if (kind >= 0 && !adjusted && !paid) {
             straight = SpendStraight(kind, &after);
         }
         float heading = 0.0f, pitch = 0.0f;
@@ -21537,7 +21575,8 @@ void ThrowReleasedGadgets(uintptr_t jin) {
             attack, fuse, made.launched ? "yes" : "NO",
             made.velocityKept ? "" : " (its velocity given again after the launch)",
             made.started ? "yes" : "not yet", tg::Noun(item), before, after,
-            adjusted   ? "the game's adjust: the HUD follows"
+            paid       ? "paid with Ki: the count stays"
+            : adjusted ? "the game's adjust: the HUD follows"
             : straight ? "written straight: the HUD may show the old count"
             : kind < 0 ? "not counted"
                        : "NOT spent");
@@ -21589,7 +21628,8 @@ void MakeMultiNock(uintptr_t jin) {
     }
     float feet[3] = {};
     const bool jinPlaced = jin && ReadFloats(jin + kPawnPosition, feet, 3);
-    const bool infinite = HoldStock(multihold::Kind::Arrow) < 0 && before >= 0;
+    const bool kiPays = gadgetki::Active();  // each made pays as it is made (GadgetKi.h)
+    const bool infinite = !kiPays && HoldStock(multihold::Kind::Arrow) < 0 && before >= 0;
     const int center = multihold::CenterIndex(m.count);
     const float up[3] = {0.0f, 0.0f, 1.0f};
     const float speed = multihold::Len(m.velocity);
@@ -21624,15 +21664,22 @@ void MakeMultiNock(uintptr_t jin) {
         ask.thrower = jin;
         ask.bulletDamage = m.damage;
         ask.label = "multinock";  // one word: the menu test scans every .label
+        if (kiPays && !gadgetki::Pay(ki::Ability::Arrow, "an arrow of a multi-nock, beside the game's own")) {
+            fail = "too little Ki for the rest: not made";
+            break;
+        }
         const smokeatpoint::ThrowMade t = smokeatpoint::Throw(ask);
         if (!t.object) {
+            if (kiPays) {
+                gadgetki::Refund(ki::Ability::Arrow, "the extra arrow was not made");
+            }
             fail = t.fail;
             continue;
         }
         ++made;
         // The in-flight aim (ArrowAim.h): each arrow of the fan takes its own target.
         QueueArrowFlight(t.object, m.volley, i, m.count, false, m.tension);
-        if (infinite || kind < 0) {
+        if (infinite || kiPays || kind < 0) {
             continue;
         }
         // The game's own adjust (the HUD follows), else written straight.
@@ -21652,10 +21699,44 @@ void MakeMultiNock(uintptr_t jin) {
         torsogadgets::AmmoName(ammo), loaded > 0 ? "loaded" : loaded == 0 ? "NOT loaded" : "not known", speed,
         m.damage, m.damage >= 0.0f ? "the game's arrow's own" : "the template's, or Jin's kunai damage",
         spent, quivermesh::ArrowKindName(kind), before, kind >= 0 ? JinCraftCount(kind) : -1,
-        infinite ? " (infinite_arrows.txt: none spent)" : "");
+        kiPays     ? " (paid with Ki: the count stays)"
+        : infinite ? " (infinite_arrows.txt: none spent)"
+                   : "");
     if (fail[0]) {
         Log("bow: multi-nock: %s", fail);
     }
+}
+
+// The gadgets paid with Ki, each camera update: their state (GadgetKiGame.h), and the one arrow.
+// GadgetKi.h LendsArrow: the game nocks nothing at a count of 0, so a bow out of the arrows it is
+// set to is given one (the HUD's way, else straight), after the save is backed up. It stays, as Ki
+// pays for the shots.
+void GadgetKiTick(uintptr_t jin) {
+    gadgetki::Tick(g_mainImageBase, jin);
+    static uint64_t next = 0;
+    const uint64_t now = GetTickCount64();
+    if (now < next || !jin) {
+        return;
+    }
+    next = now + 500;
+    int kind = -1;
+    const int count = QuiverArrows(&kind);
+    int32_t most = 0;
+    if (kind < 0 || !ReadBytes(jin + gadgetcounts::kHeroMost + kind * 4, &most, 4) ||
+        !gadgetki::LendsArrow(gadgetki::Active(), g_quiverCarried.load(std::memory_order_relaxed), kind, count,
+                              most) ||
+        !gadgetki::MayLend()) {
+        return;
+    }
+    smokeatpoint::Adjust(jin, kind, 1);
+    bool straight = false;
+    if (JinCraftCount(kind) == 0) {
+        const uintptr_t at = JinCraftCountAt(kind);
+        straight = at && WriteInt32(at, 1);
+    }
+    Log("gadget ki: no %s arrows left (craft item %d, the most %d): one given%s, so the bow can nock: %d now; it "
+        "stays in the save",
+        quivermesh::ArrowKindName(kind), kind, most, straight ? " straight to the count" : "", JinCraftCount(kind));
 }
 
 void ProbeGadgets() {
@@ -22744,8 +22825,9 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 case tg::CountChange::Hidden:
                     Log("gadgets: %s %d, %s%s", tg::Noun(item), raw,
                         tg::OnHim(count) ? "shown" : "hidden",
-                        tg::OnHim(count) ? " (infinite_arrows.txt all: one is given on take)"
-                                         : "");
+                        !tg::OnHim(count)    ? ""
+                        : gadgetki::Active() ? " (Ki pays for it: still there to take)"
+                                             : " (infinite_arrows.txt all: one is given on take)");
                     break;
                 case tg::CountChange::Shown:
                     if (raw < 0) {
@@ -23398,11 +23480,11 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
             if (inHand >= 0 && shape == gadgetmesh::kKunai && multiKind[inHand] == multihold::Kind::Kunai &&
                 multi[inHand] >= 2) {
                 // multi_hold.txt: the kunai held together fanned out of the fist like claws, one in
-                // each finger gap, from the hand's own knuckles.
+                // each finger gap and one on either side, from the hand's own knuckles.
                 multihold::Hand hand;
                 int drawn = 0;
                 if (handsTracked[inHand] && SlotHand(hands[inHand], inHand, &hand)) {
-                    for (int k = 0; k < multi[inHand] && k < 3 && count < gadgetmesh::kMostShown; ++k) {
+                    for (int k = 0; k < multi[inHand] && k < multihold::kMostKunai && count < gadgetmesh::kMostShown; ++k) {
                         multihold::Pose pose;
                         if (multihold::KunaiPose(hand, k, multi[inHand], &pose, kunaiShift)) {
                             shown[count] = SlotMesh(gadgetmesh::kKunai, pose, world);
@@ -25333,6 +25415,25 @@ bool KeepKageSmoke(SafetyHookContext& ctx) {
     return true;
 }
 
+// The gadgets paid with Ki (GadgetKi.h): the game takes what the player just used off the count. Ki
+// pays and the count stays as it was. True when it was kept.
+bool KeepPaidCount(SafetyHookContext& ctx, bool spilled) {
+    const int kind = static_cast<int>(ctx.rbp);
+    const int was = static_cast<int>(static_cast<uint32_t>(ctx.rcx));
+    const int wanted = static_cast<int>(static_cast<uint32_t>(ctx.rsi));
+    if (wanted >= was) {
+        return false;
+    }
+    uint64_t reason = 0;
+    ReadBytes(static_cast<uintptr_t>(ctx.rsp) + infinitearrows::kReasonAt, &reason, 8);
+    const int keep = gadgetki::KeepCount(kind, was, wanted, reason, spilled);
+    if (keep == wanted) {
+        return false;
+    }
+    ctx.rsi = (ctx.rsi & ~0xFFFFFFFFull) | static_cast<uint32_t>(keep);
+    return true;
+}
+
 // gear.txt (GearGame.h ClampCount): a worn pouch's capacity over the kunai and smoke-bomb counts.
 bool KeepGearCount(SafetyHookContext& ctx) {
     const int kind = static_cast<int>(ctx.rbp);
@@ -25355,12 +25456,19 @@ void OnArrowCount(SafetyHookContext& ctx) {
     if (KeepKageSmoke(ctx)) {
         return;
     }
+    if (KeepPaidCount(ctx, false)) {
+        return;
+    }
     if (KeepGearCount(ctx)) {
         return;
     }
     KeepArrows(ctx, false);
 }
-void OnArrowSpilled(SafetyHookContext& ctx) { KeepArrows(ctx, true); }
+void OnArrowSpilled(SafetyHookContext& ctx) {
+    if (!KeepPaidCount(ctx, true)) {
+        KeepArrows(ctx, true);
+    }
+}
 
 // ------------------------------------------------------------- POV cutscenes
 //
@@ -26121,6 +26229,7 @@ void OnSetPose(SafetyHookContext& ctx) {
     static movefollow::HeadLead moveLead;  // the eye takes his head's motion in the move
     static bool moveLeadOn = false;        // this image's: the move holds and move_follow_head
     static bool moveViewOn = false;        // this image's: the move holds (MoveFollow.h MoveView)
+    static float moveViewGaze = NAN;  // the player's gaze in the last image before the kill move, then kept
     static movefollow::Settings moveViewSet;  // its words this image
     static movefollow::MoveViewEase moveViewEase;
     static gamemove::Kind moveFollowKind = gamemove::Kind::Finisher;
@@ -26371,6 +26480,7 @@ void OnSetPose(SafetyHookContext& ctx) {
                 const movefollow::Step step = moveFollow.Update(
                     killMove, onHero ? front : NAN, followDt, now, follow, gaze);
                 moveLeadOn = killMove && follow.on && follow.head;
+                if (!moveViewOn && std::isfinite(gaze)) moveViewGaze = gaze;
                 moveViewOn = killMove && follow.on;
                 moveViewSet = follow;
                 if (step.started) {
@@ -26597,7 +26707,37 @@ void OnSetPose(SafetyHookContext& ctx) {
                     moveViewEase.weight() < 0.5f && bodyHero && moveViewOn ? "IN" : "OUT",
                     vs.viewBackCm, vs.viewUpCm, vs.viewTiltDeg, vs.fade ? "" : " (no fade)");
             }
-            if (w > 0.0f) {
+            // Still (MoveFollow.h StillEye): the two kept in front of an eye that stands.
+            static movefollow::StillEye still;
+            uintptr_t stillVictim = 0;
+            float stillAt[3] = {}, jinGround[3] = {}, hisGround[3] = {};
+            bool stillOn = false;
+            if ((changed || w > 0.0f) && vs.Still()) {
+                gamemove::Kind stillKind = gamemove::Kind::Finisher;
+                static uintptr_t lastVictim = 0;
+                if (realhit::CurrentMove(&stillKind, &stillVictim) && stillVictim) lastVictim = stillVictim;
+                uintptr_t stillJin = 0, stillIgnore = 0;
+                if (ReadJin(onHero ? view : 0, &stillJin, &stillIgnore) && stillJin &&
+                    ReadBytes(stillJin + 0x180, jinGround, sizeof(jinGround))) {
+                    const bool his = lastVictim && ReadBytes(lastVictim + 0x180, hisGround, sizeof(hisGround));
+                    if (changed && bodyHero && moveViewOn) {
+                        still.Begin(jinGround, his ? hisGround : nullptr, std::isfinite(moveViewGaze) ? moveViewGaze : facing,
+                                    eye[14], vs);
+                    }
+                    stillOn = still.At(jinGround, his ? hisGround : nullptr, stillAt);
+                }
+            }
+            if (w > 0.0f && stillOn) {
+                const float tilt = vs.viewTiltDeg * w / 57.2957795f;
+                movefollow::ApplyMoveView(centre, still.gaze(), 0.0f, 0.0f, tilt);
+                movefollow::ApplyMoveView(restView, still.gaze(), 0.0f, 0.0f, tilt);
+                for (int k = 0; k < 3; ++k) {
+                    const float shift = (stillAt[k] - eye[12 + k]) * w;
+                    centre[12 + k] += shift;
+                    restView[12 + k] += shift;
+                    eye[12 + k] += shift;
+                }
+            } else if (w > 0.0f) {
                 const float along = std::isfinite(jinFront) ? jinFront : facing;
                 const float tilt = vs.viewTiltDeg * w / 57.2957795f;
                 movefollow::ApplyMoveView(centre, along, vs.viewBackCm * w, vs.viewUpCm * w, tilt);
@@ -26675,6 +26815,7 @@ void OnSetPose(SafetyHookContext& ctx) {
             ThrowReleasedGadgets(jinKnown ? jin : 0);
             MakeMultiNock(jinKnown ? jin : 0);  // multi_hold.txt: the extra arrows of a multi-nock
             KunaiTick(jinKnown ? jin : 0);
+            GadgetKiTick(jinKnown ? jin : 0);   // the gadgets paid with Ki (GadgetKi.h)
             ArrowAimTick(jinKnown ? jin : 0);   // vr_bow.txt's arrow_aim: the arrows steered in flight
         }
         // dismember.txt, blade_wipe.txt, death_probe.txt, ragdoll.txt, enemy_weapons.txt (and
@@ -31906,7 +32047,8 @@ bool TopUpGadget(int item) {
     const auto mode =
         static_cast<infinitearrows::Mode>(g_infiniteArrows.load(std::memory_order_relaxed));
     const int kind = torsogadgets::CraftKind(static_cast<torsogadgets::Item>(item));
-    if (mode != infinitearrows::Mode::AllAmmo || kind < 0 || !g_mainImageBase) {
+    const bool all = mode == infinitearrows::Mode::AllAmmo;
+    if ((!all && !gadgetki::Active()) || kind < 0 || !g_mainImageBase) {
         return false;
     }
     // Jin's own bank, the one the game's setter picks (InfiniteArrows.h CountAt).
@@ -31915,10 +32057,16 @@ bool TopUpGadget(int item) {
     if (!at || !ReadBytes(at, &count, 4) || count != 0) {
         return false;
     }
+    // While Ki pays: only the old throw (RB) needs one in the count, and the save is backed up first.
+    if (!all && !gadgetki::MayLend()) {
+        Log("gadget ki: the %s count is 0 and the save is not backed up yet: the game's own throw has none",
+            torsogadgets::Noun(static_cast<torsogadgets::Item>(item)));
+        return false;
+    }
     const bool ok = WriteInt32(at, 1);
-    Log("gadgets: the %s count was 0: %s (infinite_arrows.txt says all ammo)",
-        torsogadgets::Noun(static_cast<torsogadgets::Item>(item)),
-        ok ? "set to 1, so RB can throw it" : "could NOT be set");
+    Log("gadgets: the %s count was 0: %s (%s)", torsogadgets::Noun(static_cast<torsogadgets::Item>(item)),
+        ok ? "set to 1, so RB can throw it" : "could NOT be set",
+        all ? "infinite_arrows.txt says all ammo" : "Ki pays for the throw");
     return ok;
 }
 
@@ -32021,7 +32169,10 @@ int GadgetCount(int item) {
     if (count == 0 && mode == infinitearrows::Mode::AllAmmo) {
         return -1;
     }
-    return count;
+    // While Ki pays (GadgetKi.h) it does not run out: there if the player has or has learned it.
+    return gadgetki::ShownCount(
+        gadgetki::Active(), count,
+        gadgetki::Learned(torsogadgets::QuickFireAmmo(static_cast<torsogadgets::Item>(item))));
 }
 
 multihold::Config MultiHoldConfig() {
