@@ -255,7 +255,7 @@ removes all of these files.
 |---|---|
 | `head_view.txt` | `on` |
 | `tanto_impale.txt` | empty file |
-| `dual_wield.txt` | `left_roll -90; flip_spin 2.2` |
+| `dual_wield.txt` | `left_roll -90; flip_spin 1.76` |
 | `grab_system.txt` | empty file |
 | `prayer_pose.txt` | `apart 0 tilt 0` |
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |

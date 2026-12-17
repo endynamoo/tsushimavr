@@ -2384,7 +2384,9 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
     const auto mode = static_cast<ms::Mode>(g_mapScrollMode.load(std::memory_order_relaxed));
     if (static_cast<int>(mode) != lastMode) {
         Log("map scroll: map_scroll.txt %s%s", ms::ModeName(mode),
-            mode == ms::Mode::Forearm ? ": the scroll on the right forearm; the left grip on it "
+            mode == ms::Mode::Hip ? ": the scroll at the right hip, above the gourd; the right grip on "
+                                    "it opens the map, letting go closes it"
+            : mode == ms::Mode::Forearm ? ": the scroll on the right forearm; the left grip on it "
                                         "opens the map, letting go closes it"
             : mode == ms::Mode::Quiver ? ": the right thumb alone on its rest at the quiver, "
                                          "0.3 s, opens the map (again: closes it); any trigger, "
@@ -2408,31 +2410,32 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
         Log("map scroll: %s: %s (the game's screens up: %d, -1 not read)", why,
             ms::MapPressName(p), up);
     };
-    if (mode == ms::Mode::Forearm) {
+    if (ms::Worn(mode)) {
+        const int side = ms::TakingHand(mode);
         ms::GrabInput in;
-        in.grip = grips[0];
+        in.grip = grips[side];
         const uint64_t tick = g_mapScrollTick.load(std::memory_order_relaxed);
         if (tick != 0 && now - tick <= 200) {
             in.distance = g_mapScrollCm.load(std::memory_order_relaxed);
             in.gadgetCm = g_mapScrollGadgetCm.load(std::memory_order_relaxed);
         }
         const uint64_t bowTick = g_bowGripTick.load(std::memory_order_relaxed);
-        in.busy = (sword.known && sword.scabbard) || (bowTick != 0 && now - bowTick <= 200) ||
-                  g_gadgetHeld[0].load(std::memory_order_relaxed) !=
+        in.busy = (side == 0 && sword.known && sword.scabbard) || (bowTick != 0 && now - bowTick <= 200) ||
+                  g_gadgetHeld[side].load(std::memory_order_relaxed) !=
                       static_cast<int>(torsogadgets::Item::None);
         static bool wasNear = false;
         const ms::GrabOutput out = grab.Update(in);
         if (out.nearby && !wasNear) {
-            PulseHand(0, 0.15f, 12000000);
+            PulseHand(side, 0.15f, 12000000);
         }
         wasNear = out.nearby;
         if (out.took) {
-            PulseHand(0, 0.55f, 35000000);
+            PulseHand(side, 0.55f, 35000000);
             up = GameScreensUp();
-            press(ms::OnTake(up), "the left grip took the scroll");
+            press(ms::OnTake(up), side == 0 ? "the left grip took the scroll" : "the right grip took the scroll");
         }
         if (out.letGo) {
-            PulseHand(0, 0.3f, 20000000);
+            PulseHand(side, 0.3f, 20000000);
             up = GameScreensUp();
             const bool opened = g_mapOpened;
             g_mapOpened = false;
@@ -2447,7 +2450,7 @@ bool PlayMapScroll(input::GamepadState* pad, const bool grips[2], const SwordSta
         }
         g_mapScrollHeld.store(out.held, std::memory_order_relaxed);
         if (out.held || out.letGo) {
-            pad->leftShoulder = false;  // the scroll's grip, not LB
+            (side == 0 ? pad->leftShoulder : pad->rightShoulder) = false;  // the scroll's grip, not LB or RB
         }
         return out.held || out.letGo;
     }
@@ -2526,7 +2529,7 @@ void PlayFocusGrip(input::GamepadState* pad, const bool grips[2], const SwordSta
         }
         if (side == 0 && bowTook) {
             busyWhy[side] = "the bow took it (its spot over the left shoulder, at the side of the head)";
-        } else if (side == 0 && g_mapScrollHeld.load(std::memory_order_relaxed)) {
+        } else if (side == mapscroll::TakingHand(static_cast<mapscroll::Mode>(g_mapScrollMode.load(std::memory_order_relaxed))) && g_mapScrollHeld.load(std::memory_order_relaxed)) {
             busyWhy[side] = "it holds the map scroll";
         } else if (g_gadgetHeld[side].load(std::memory_order_relaxed) !=
                    static_cast<int>(torsogadgets::Item::None)) {
@@ -7392,20 +7395,24 @@ void PollActions(XrTime time) {
     PlayBow(&pad, right.x, right.y, grips);
     g_ltToGameTick.store(pad.leftTrigger > 0.3f ? GetTickCount64() : 0, std::memory_order_relaxed);
     sources.Note("the bow (bow_grips.txt)", pad);
-    // The map scroll (map_scroll.txt) before the gadgets: its left grip is no one else's.
+    // The map scroll (map_scroll.txt) before the gadgets: its grip is no one else's.
     const bool scrollGrip = PlayMapScroll(&pad, grips, sword);
+    const int scrollSide =  // the hand the scroll has, or none
+        scrollGrip ? mapscroll::TakingHand(static_cast<mapscroll::Mode>(g_mapScrollMode.load(std::memory_order_relaxed)))
+                   : -1;
     sources.Note("the map scroll", pad);
     // The focus grip (map_scroll.txt focus_grip, FocusGrip.h): a free hand's grip at either ear,
     // after the bow (which takes a left grip at its spot by the left side of the head first).
     bool focusKeep[2] = {};
     {
-        const bool focusGrips[2] = {grips[0] && !scrollGrip, grips[1]};
+        const bool focusGrips[2] = {grips[0] && scrollSide != 0, grips[1] && scrollSide != 1};
         const bool focusInPlay = gameplay && !menu.blockPad && !menu.blockHands && !gameMenuUp &&
                                  !inGame.shown && !CutsceneDetected();
         PlayFocusGrip(&pad, focusGrips, sword, focusInPlay, focusKeep);
     }
     sources.Note("the focus grip", pad);
-    const bool gadgetGrips[2] = {grips[0] && !scrollGrip && !focusKeep[0], grips[1] && !focusKeep[1]};
+    const bool gadgetGrips[2] = {grips[0] && scrollSide != 0 && !focusKeep[0],
+                                 grips[1] && scrollSide != 1 && !focusKeep[1]};
     PlayGadgets(&pad, gadgetGrips, sword);  // after the sword and the bow, which come first
     sources.Note("the gadgets", pad);
     DropKageSmoke(&pad);  // Kage-Kubi's smoke bomb, after the gadgets' own throws
@@ -12171,6 +12178,10 @@ void SetMapScrollMode(int mode) {
 
 int MapScrollMode() {
     return g_mapScrollMode.load(std::memory_order_relaxed);
+}
+
+int MapScrollSide() {
+    return mapscroll::TakingHand(static_cast<mapscroll::Mode>(MapScrollMode()));
 }
 
 void SetMapScrollReach(float scrollCm, float gadgetCm) {

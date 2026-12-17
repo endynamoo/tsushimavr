@@ -71,7 +71,7 @@ inline const std::vector<Default>& All() {
         {L"physical_sword.txt", ""},
         {L"tanto.txt", ""},
         {L"tanto_impale.txt", ""},
-        {L"dual_wield.txt", "left_roll -90\nflip_spin 2.2\n"},
+        {L"dual_wield.txt", "left_roll -90\nflip_spin 1.76\n"},
         {L"grab_system.txt", ""},
         {L"hand_touch.txt", ""},
         {L"self_touch.txt", ""},

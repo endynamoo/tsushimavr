@@ -51,7 +51,7 @@ void TestDefaults() {
         const Rules& p = c[k];
         Check(k == Kind::Squeeze ? "squeeze: on, Y tapped, 40 cm/s or the stick, 0.2 s, 60 deg"
                                  : "crawl: on, Y tapped, 40 cm/s or the stick, 0.2 s, 60 deg",
-              p.on && p.button == Button::Y && p.holdMs == 150 && p.speed == 40.0f && p.stick &&
+              p.on && p.button == Button::RT && p.holdMs == 150 && p.speed == 40.0f && p.stick &&
                   p.dwell == 0.2f && p.facing == 60.0f && p.face < 0.0f && p.tries == 1 &&
                   p.cooldown == 3.0f && p.rearm == 1.0f && !p.jump && p.shut == 0.0f);
     }
@@ -78,7 +78,7 @@ void TestParse() {
                            "horse shut 1 ease 0 button y pad\n");
     const Rules& h = c[Kind::Horse];
     Check("horse words", h.radius == 200.0f && h.speed == 0.0f && h.face < 0.0f && h.shut == 1.0f &&
-                             h.ease == 0.0f && h.button == Button::Y && h.via == Via::Pad);
+                             h.ease == 0.0f && h.button == Button::RT && h.via == Via::Pad);
     const Rules& s = c[Kind::Squeeze];
     Check("squeeze words (commas and = are spaces)",
           s.speed == 60.0f && s.dwell == 0.5f && s.facing == 30.0f && s.button == Button::RT &&

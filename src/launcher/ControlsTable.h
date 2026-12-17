@@ -134,7 +134,7 @@ inline constexpr Control kControls[] = {
      Hand::Left, Part::StickClick, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"run.gif"},
     {Group::Basics, L"Jump, climb", L"A button", L"A",
      Hand::Right, Part::A, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"jump-climb.gif"},
-    {Group::Basics, L"Interact", L"Y button", L"Y",
+    {Group::Basics, L"Interact", L"Right trigger", L"RT",
      Hand::Left, Part::Y, Spot::None, Motion::None, nullptr, Status::Tested, Default::On, L"interact.gif"},
     // Or a tap of the right stick click (the owner, 2026-12-06), through the crouch's one decision
     // (game/Crouch.h), which presses the game's toggle through its own pad object.
