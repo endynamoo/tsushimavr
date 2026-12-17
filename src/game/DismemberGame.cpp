@@ -1016,6 +1016,39 @@ decap::Cut DecapCut(const Pending& p, const Rows& rows) {
     return dc;
 }
 
+// Whether the game's head row `index`, picked because its groups are a head's by name, is his own
+// head: none of the head and gear groups he shows are outside it (Dismember.h NotTheRows). When some
+// are, and his own head can fly, the mod's own flying copy takes it. Logged when some are.
+bool RowIsHisHead(const Pending& p, const Rows& rows, const Config& c, int index) {
+    const OwnHead own = PlanOwnHead(p.blow.target, rows);
+    std::vector<uint64_t> hashes;
+    if (!own.read || own.unknown > 0 || !GroupHashes(rows, &hashes)) return true;  // not known: the game's
+    uint64_t shown[kMostGroups] = {}, row[kMostGroups] = {}, first = 0;
+    int n = 0, m = 0;
+    for (int k = 0; k < own.plan.hideCount; ++k) {
+        bool known = false;
+        if (!Removed(p.blow.target, own.plan.hide[k], &known) && known) shown[n++] = hashes[own.plan.hide[k]];
+    }
+    const RowRead& r = rows.row[index];
+    for (int k = 0; k < r.hideCount && k < kMostGroups; ++k) {
+        if (r.hide[k] < hashes.size()) row[m++] = hashes[r.hide[k]];
+    }
+    const int foreign = NotTheRows(shown, n, row, m, &first);
+    if (foreign == 0) return true;
+    char why[200] = "";
+    const bool can = g_found.ownHead() && JudgeOwnHead(own.plan, own.visible) == Why::Cut &&
+                     decap::fragment::CanFly(c.fly, why, sizeof(why));
+    Log("%s: %llX (%s) wears a head that is not the game's head row's: %d head and gear group(s) of %d shown are not in "
+        "row %016llX (the first %s %016llX): %s%s",
+        kName, static_cast<unsigned long long>(p.blow.target), p.blow.archetype ? p.blow.archetype : "unknown", foreign,
+        n, static_cast<unsigned long long>(r.key), HeadKindName(HeadKindOf(first)),
+        static_cast<unsigned long long>(first),
+        can ? "the mod's own flying copy takes it, with all he wears"
+            : "the row's piece flies all the same, without them: the mod's own head cannot fly: ",
+        can ? "" : why[0] ? why : "his head groups");
+    return !can;
+}
+
 // His head is off (either path): an Oni mask the mod keeps on him is let go, so the mask keeper
 // (OniMasksGame Tick) does not put it back on his stump.
 void LetMaskGo(uintptr_t person) {
@@ -1152,6 +1185,8 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
     // The fragment's head is drawn apart from his skeleton: the spray goes on the stump (as `clean`).
     decap::Bleed(dc, c.fly, flying && !fragment, v.bloodOption, neckBlood, sizeof(neckBlood));
     g_lastHeadMs = now;
+    bool ownRow = false;  // his class has a head row, for a head he does not wear (RowIsHisHead)
+    for (int i = 0; i < rows.count; ++i) ownRow = ownRow || rows.row[i].info.heads > 0;
     char head[1300];
     if (fragment) {
         std::snprintf(head, sizeof(head),
@@ -1177,13 +1212,14 @@ void CutOwnHead(const Pending& p, const Rows& rows, const Config& c, const Victi
                      : flying ? "the head FLIES (the puppet head)"
                               : "the head HIDDEN, a clean stump (it could not fly)";
     tsv::heapwatch::Event("decap: the mod's own head written (neck kill)");
-    Log("%s: HEAD off %llX (%s) by swing %u%s [path: %s]: a neck kill TAKEN by the mod's own head (%s; no game "
-        "head row): %s; showed %d neck stump(s) of %d; joint %d, neck joint %d, %.1f cm from the "
+    Log("%s: HEAD off %llX (%s) by swing %u%s [path: %s]: a neck kill TAKEN by the mod's own head (%s; %s): "
+        "%s; showed %d neck stump(s) of %d; joint %d, neck joint %d, %.1f cm from the "
         "neck's line, %s; %s; %s",
         kName, static_cast<unsigned long long>(b.target), b.archetype ? b.archetype : "unknown",
         b.swing, p.ride ? " in the game's finisher" : "",
         fragment ? "the mod's flying copy" : flying ? "the mod's puppet head" : "the mod's clean cut (head hidden)",
-        b.via, head, stumps, own.plan.stumpCount, p.joint,
+        b.via, ownRow ? "not the game's head row: that is another head" : "no game head row", head, stumps,
+        own.plan.stumpCount, p.joint,
         p.neckJoint, p.neckDistance, p.by, blood, neckBlood);
 }
 
@@ -1490,8 +1526,14 @@ void CutPart(Pending& p, uint64_t now) {
     Victim v = VictimOf(b, rows, read, now, &slot);
     RowInfo infos[kMostRows];
     for (int i = 0; i < rows.count; ++i) infos[i] = rows.row[i].info;
-    const RowPick pick = read ? ChooseRow(c, infos, rows.count, p.part, p.side, p.collider)
-                              : RowPick{};
+    RowPick pick = read ? ChooseRow(c, infos, rows.count, p.part, p.side, p.collider) : RowPick{};
+    // The game's head row only for the man whose head it is (bout 368): else the mod's own.
+    if (pick.index >= 0 && pick.how == How::HeadGroups && c.headMode == HeadRowMode::Own &&
+        !RowIsHisHead(p, rows, c, pick.index)) {
+        pick.index = -1;
+        pick.own = true;
+        pick.how = How::Own;
+    }
     SlotPick sp;
     ArmedRow(b, rows, pick, &v, &sp);
     v.noSlot = pick.own;

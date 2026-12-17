@@ -33,6 +33,8 @@ inline constexpr Past kPast[] = {
     {L"cutscene_skip.txt", "off\n"},
     {L"damage_by_hit.txt", ""},
     {L"debug_panel.txt", "on\n"},
+    {L"dismember.txt",
+     "power 0.8\nhead_push 0.6\nhead_push_most 1000\nhead_lift 450\nfly_most 350\nhead_across 15\nhead_power 0.4\n"},
     {L"dismember.txt", "power 0.8\n"},
     {L"dismember.txt", "row 218BEF2E38174589 head\npower 0.8\n"},
     {L"dismount_draw.txt", ""},
