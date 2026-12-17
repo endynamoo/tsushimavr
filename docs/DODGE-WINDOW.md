@@ -331,9 +331,9 @@ parry with sparks, it triggers a magnetic attack and kills the enemies too easil
   as the blade lands by itself) and the game's finisher plays in real time, the tanto's its assassination, with
   the mod's killing hit behind it. A swing that takes a head or a limb off stays the player's own kill; an elite
   or a boss takes the heavy hit. `counter_finisher own`: never the game's. Harder: `counter_speed`, `counter_wait`.
-- Never the same twice in a row: the katana takes the game's finisher (its moves differ by the enemy) and the
-  plunge (the kill from above, taken 11 times of 11 by enemies on their feet) in turn; the tanto the stealth kills
-  from the front, the stomach stab first. Nobody's strike breaks a counter's kill or hurts in it (`lock break: ...
+- One of the game's own kills, never one of the last two (KatanaFinish.h, docs/KATANA-FINISHERS.md): about forty
+  for the katana, the leader's beheading among them; for the tanto the hidden tanto's, the stomach stab among them.
+  The plunge only when nothing else is taken. Nobody's strike breaks a counter's kill or hurts in it (`lock break: ...
   in a perfect counter's kill`). The view blinks twice: out and back (`move_follow_mid` in head_view.txt), and in
   between the eye stands still behind the middle of the two, along the player's own gaze (MoveFollow.h StillEye).
 - A brute counts as an elite here (bout 375: "it shouldn't carve out easy kills for brutes"): `parry_counter_damage`

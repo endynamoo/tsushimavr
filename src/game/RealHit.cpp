@@ -4099,6 +4099,72 @@ void WatchFear(uintptr_t jin, uintptr_t target, uint64_t now) {
     g_fearWatch = w;
 }
 
+// One of the game's kills at `target`, the varied choice for `blade` (KatanaFinish.h Picker): asked in its
+// order in this frame until the game takes one, which is then followed (TwoHandStep). The one that plays,
+// or null: none was taken (`*asked` of them). `who`: the asker, for the log.
+const katanafinish::Kill* PlayKill(const char* who, uintptr_t jin, uintptr_t target, const Hit& own,
+                                   const katanafinish::Context& context, katanafinish::Blade blade, float before,
+                                   float plain, bool longBehead, uint64_t now, int* asked) {
+    namespace kf = katanafinish;
+    // An enemy in an attack of their own is not held by the hidden tanto's pairs (Backstab.h PairRefusal).
+    int32_t victimMove = backstab::kStateUnread;
+    uintptr_t comp = 0;
+    if (!ReadValue(target + kHolder, &comp) || comp < 0x10000 ||
+        !ReadValue(comp + gamemove::kMoveStateOffset, &victimMove)) {
+        victimMove = backstab::kStateUnread;
+    }
+    const char* held = backstab::PairRefusal(victimMove, backstab::kStateUnread);
+    const bool lbDown = input::LeftShoulderDown();
+    const ULONGLONG lbUp = input::LastLeftShoulderUp();
+    const bool letGo =
+        gamemove::GuardStopsX(gamemove::Kind::Finisher, lbDown, lbDown ? 0 : lbUp ? now - lbUp : ~0ULL);
+    static bool seeded = false;
+    if (!seeded) {
+        seeded = true;
+        g_killPicker.Seed(now * 0x9E3779B97F4A7C15ull | 1);
+    }
+    enemydodge::LetGo(target, "a kill of the game's starts on him");
+    const kf::Order order = g_killPicker.Next(context, blade);
+    *asked = order.count;
+    bool lowered = false;
+    for (int i = 0; i < order.count; ++i) {
+        const kf::Kill* k = order.kill[i];
+        const bool katana = k->thing == kf::kKatana;
+        const bool full = k->key == kf::kBehead && longBehead;
+        if (full) k = kf::Find(kf::kBeheadIntro);
+        if (held && !katana) {
+            Log("%s: %d of %d: %s (%016llX) not asked: %s", who, i + 1, order.count, k->name,
+                static_cast<unsigned long long>(k->key), held);
+            continue;
+        }
+        if (katana && !lowered && before > plain * 0.5f) {
+            lowered = true;  // so that the game's own attack kills, with its finisher (as Meet's X)
+            LowerHealth(target, plain * 0.5f);
+        }
+        const char* no = nullptr;
+        const bool yes = AskKill(jin, target, *k, own, true, now, &no, full ? 3.5f : 1.0f);
+        g_killPicker.Answered(k->key, yes);
+        char tally[96];
+        g_killPicker.Tell(k->key, tally, sizeof(tally));
+        Log("%s: %d of %d: %s (%016llX, type %d, %s; %s): %s%s", who, i + 1, order.count, k->name,
+            static_cast<unsigned long long>(k->key), k->thing, k->proven ? "proven" : "a guess", tally,
+            yes ? "the game TOOK it" : "no: ", yes ? "" : no ? no : "?");
+        if (!yes) continue;
+        if (katana && letGo) {
+            input::LetGoOfLbThenPressAttack(0, 0, gamemove::kLetGoHoldMs, input::PressWho::RealHit);
+        }
+        g_killRun = KillRun{};
+        g_killRun.target = target;
+        g_killRun.thing = katana ? FindKatana(jin) : GadgetOfType(jin, k->thing);
+        g_killRun.key = k->key;
+        g_killRun.at = now;
+        g_killRun.full = full;
+        if (k->head) WatchFear(jin, target, now);
+        return k;
+    }
+    return nullptr;
+}
+
 // What a real strike that met him becomes with both hands on the blade and the right trigger held
 // (KatanaFinish.h Judge). GameMove: one of the game's kills plays. OwnKill: `hit` was made the mod's
 // killing hit (the game took none, or the blade is an enemy's sword: the game's moves would show the
@@ -4184,63 +4250,14 @@ TwoHandResult TwoHandFinish(uintptr_t jin, uintptr_t target, Hit* hit, damage::L
         g_headDue.byGame = byGame;
     };
     if (act == kf::Act::AskGame) {
-        // An enemy in an attack of their own is not held by the hidden tanto's pairs (Backstab.h PairRefusal).
-        int32_t victimMove = backstab::kStateUnread;
-        uintptr_t comp = 0;
-        if (!ReadValue(target + kHolder, &comp) || comp < 0x10000 ||
-            !ReadValue(comp + gamemove::kMoveStateOffset, &victimMove)) {
-            victimMove = backstab::kStateUnread;
-        }
-        const char* held = backstab::PairRefusal(victimMove, backstab::kStateUnread);
-        const bool lbDown = input::LeftShoulderDown();
-        const ULONGLONG lbUp = input::LastLeftShoulderUp();
-        const bool letGo = gamemove::GuardStopsX(gamemove::Kind::Finisher, lbDown,
-                                                 lbDown ? 0 : lbUp ? now - lbUp : ~0ULL);
-        static bool seeded = false;
-        if (!seeded) {
-            seeded = true;
-            g_killPicker.Seed(now * 0x9E3779B97F4A7C15ull | 1);
-        }
-        const kf::Order order = g_killPicker.Next(context, kf::Blade::Katana);
-        bool lowered = false;
-        for (int i = 0; i < order.count; ++i) {
-            const kf::Kill* k = order.kill[i];
-            const bool katana = k->thing == kf::kKatana;
-            const bool full = k->key == kf::kBehead && s.full;
-            if (full) k = kf::Find(kf::kBeheadIntro);
-            if (held && !katana) {
-                Log("%s: %d of %d: %s (%016llX) not asked: %s", kf::kName, i + 1, order.count, k->name,
-                    static_cast<unsigned long long>(k->key), held);
-                continue;
-            }
-            if (katana && !lowered && before > plain * 0.5f) {
-                lowered = true;  // so that the game's own attack kills, with its finisher (as Meet's X)
-                LowerHealth(target, plain * 0.5f);
-            }
-            const char* no = nullptr;
-            const bool yes = AskKill(jin, target, *k, own, true, now, &no, full ? 3.5f : 1.0f);
-            g_killPicker.Answered(k->key, yes);
-            char tally[96];
-            g_killPicker.Tell(k->key, tally, sizeof(tally));
-            Log("%s: %d of %d: %s (%016llX, type %d, %s; %s): %s%s", kf::kName, i + 1, order.count, k->name,
-                static_cast<unsigned long long>(k->key), k->thing, k->proven ? "proven" : "a guess", tally,
-                yes ? "the game TOOK it" : "no: ", yes ? "" : no ? no : "?");
-            if (!yes) continue;
-            if (katana && letGo) {
-                input::LetGoOfLbThenPressAttack(0, 0, gamemove::kLetGoHoldMs, input::PressWho::RealHit);
-            }
-            g_killRun = KillRun{};
-            g_killRun.target = target;
-            g_killRun.thing = katana ? FindKatana(jin) : GadgetOfType(jin, k->thing);
-            g_killRun.key = k->key;
-            g_killRun.at = now;
-            g_killRun.full = full;
+        int asked = 0;
+        if (const kf::Kill* k = PlayKill(kf::kName, jin, target, own, context, kf::Blade::Katana, before, plain, s.full, now,
+                                         &asked)) {
             headDue(k->head);
-            if (k->head) WatchFear(jin, target, now);
             *hit = own;
             return TwoHandResult::GameMove;
         }
-        Log("%s: the game took none of %d on %llX: the mod's killing hit%s", kf::kName, order.count,
+        Log("%s: the game took none of %d on %llX: the mod's killing hit%s", kf::kName, asked,
             static_cast<unsigned long long>(target), context.head ? ", and the head comes off" : "");
     }
     headDue(false);
@@ -10849,43 +10866,29 @@ bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const Co
     uint64_t yesKey = 0;
     const char* why = nullptr;
     g_counterKill.store(target, std::memory_order_relaxed);  // before it starts: nothing breaks it
-    // Never the same kill twice in a row where there is a choice (the owner, after bout 374: "perfect
-    // kills should vary in animation"). The katana: its finisher, whose moves differ by the enemy, and
-    // the plunge (the kill from above, taken by enemies on their feet). The tanto: the stealth kills
-    // from the front, the stomach stab first ("Tanto used to have a stomach stab animation ... use that
-    // one instead of the air assassination"); bouts 372 and 373 only lost it to another enemy's strike
-    // 0.45 s in, which now does not break it. The plunge is the tanto's last resort.
-    static uint32_t turn = 0;
-    ++turn;
-    const char* kill = "?";
-    const auto finisher = [&] {
-        const bool lbDown = input::LeftShoulderDown();
-        const ULONGLONG lbUp = input::LastLeftShoulderUp();
-        const bool letGo = gamemove::GuardStopsX(gamemove::Kind::Finisher, lbDown, lbDown ? 0 : lbUp ? now - lbUp : ~0ULL);
-        LowerHealth(target, plain * 0.5f);  // so that the game's own attack kills him, with its finisher
-        if (!StartMove(gamemove::Kind::Finisher, target, &own, letGo, true)) return false;  // by its key alone
-        kill = "finisher";
-        std::lock_guard guard(g_moveLock);
-        g_pendingKills = true;
-        return true;
-    };
-    const auto ask = [&](std::initializer_list<uint64_t> list, const char* name) {
-        airassassin::Settings keys;
-        int n = 0;
-        for (const uint64_t k : list) {
-            if (n < airassassin::kMostKeys) keys.keys[n++] = k;
+    // One of the game's kills, never one of the last two (the owner: "perfect kills should vary in animation
+    // ... it should be alot of different ones"): the katana's forty, or the hidden tanto's, the stomach
+    // stab among them; the plunge only when nothing else is taken.
+    katanafinish::Context context;
+    context.mayBehead = true;
+    context.stroke = cc.thrust ? katanafinish::kThrust : 0;
+    context.brute = FoeOf(target).foe == guardstagger::Foe::Brute;
+    int asked = 0;
+    const katanafinish::Kill* play =
+        PlayKill(parrycounter::kName, jin, target, own, context,
+                 cc.tanto ? katanafinish::Blade::Tanto : katanafinish::Blade::Katana, health, plain, false, now, &asked);
+    started = play != nullptr;
+    const char* kill = started ? play->name : "?";
+    if (started) {
+        yesKey = play->key;
+        if (play->head) {
+            g_headDue = HeadDue{};
+            g_headDue.target = target;
+            g_headDue.at = now;
+            g_headDue.byGame = true;
         }
-        while (n < airassassin::kMostKeys) keys.keys[n++] = 0;
-        if (!AskFromAbove(jin, target, keys, own, true, now, &yesKey, &why)) return false;
-        kill = name;
-        return true;
-    };
-    const auto plunge = [&] { return ask({airassassin::kDfaLight, airassassin::kDfaHeavy}, "plunge"); };
-    if (cc.tanto) {
-        const bool second = turn % 3 == 0;
-        started = ask({kBackstabKeys[second ? 1 : 0], kBackstabKeys[second ? 0 : 1]}, "stealth kill from the front") || plunge();
     } else {
-        started = turn % 2 != 0 ? finisher() || plunge() : plunge() || finisher();
+        why = "the game took none of its kills";
     }
     if (!started) g_counterKill.store(0, std::memory_order_relaxed);
     Log("%s: the FINISHER on %llX %s%s%s%s (key %016llX; %.1f of his health)", parrycounter::kName,
