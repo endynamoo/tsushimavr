@@ -54,7 +54,7 @@ void TestTune() {
                               : "tune: a prompt kind: on, 400 cm, 0.1 s, 1.5 s, 2 tries, Y",
               p.on && p.trigger && p.radius == 400.0f && p.dwell == 0.1f && p.cooldown == 1.5f &&
                   p.rearm == 0.5f && p.tries == 2 && p.speed == 20.0f && p.facing == 90.0f &&
-                  p.button == Button::Y && p.via == Via::Pad && p.slow == 0.0f && p.face < 0.0f);
+                  p.button == Button::RT && p.via == Via::Pad && p.slow == 0.0f && p.face < 0.0f);
     }
     {
         const Rules& l = c[Kind::Loot];
@@ -63,7 +63,7 @@ void TestTune() {
               l.on && l.trigger && l.autoOn && l.radius == 200.0f && l.face == 0.3f &&
                   l.dwell == 0.3f && l.facing == 60.0f && l.slow == 250.0f && l.speed == 20.0f &&
                   l.cooldown == 1.5f && l.rearm == 0.5f && l.tries == 2 &&
-                  l.button == Button::Y && l.via == Via::Pad);
+                  l.button == Button::RT && l.via == Via::Pad);
     }
     Check("tune: only loot cares how fast he goes", h.slow == 0.0f && c[Kind::Activity].slow == 0.0f);
     Check("tune: walking in does the horse, squeezes, crawls and loot",

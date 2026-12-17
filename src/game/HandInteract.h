@@ -147,7 +147,7 @@ struct Config {
     bool touch = true;
     bool water = true;
     bool direct = true;   // the game's SetState (false: `pad`, the button)
-    Button button = Button::Y;
+    Button button = Button::RT;  // the game's `Use` (Interaction.h PromptRules)
     float reach = 35.0f;       // cm, hand to the target, for the grab
     float pushReach = 45.0f;   // cm, for the push
     float speed = 80.0f;       // cm/s forward, for the push
@@ -401,7 +401,7 @@ enum class Event {
 
 struct Output {
     bool press = false;      // the button down this update
-    Button button = Button::Y;
+    Button button = Button::RT;  // the game's `Use` (Interaction.h PromptRules)
     Gesture gesture = Gesture::None;
     Event event = Event::None;
     int side = -1;           // the hand (-1 both: the prayer)

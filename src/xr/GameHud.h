@@ -35,7 +35,7 @@
 // Where the eyes show two of the game's elements (xr/HudMoves.h; the owner, 2026-12-16, in the
 // headset: the area's name "too high and cut off", the pick-ups "too top-right"), with any mode:
 //   top_band_down <share>   the area's name ("MONGOL TERRITORY") and the titles at the top in the
-//                           middle that share of the view lower (0.33 with no word; 0: not moved)
+//                           middle that share of the view lower (0.22 with no word; 0: not moved)
 //   top_right_in <factor>   the pick-ups at the right ("26x Supplies") that many times nearer the
 //                           view's middle (3 with no word; 1: not moved)
 //   top_band_rect u0 v0 u1 v1, top_right_rect u0 v0 u1 v1   the rectangles moved (shares of the

@@ -179,7 +179,9 @@ inline constexpr Rules PromptRules(bool on, bool walkIn = true) {
     r.cooldown = 3.0f;
     r.rearm = 1.0f;       // the game's prompt flickers off for 0.25 s at times
     r.tries = 1;
-    r.button = Button::Y; // the game's interact (bout 232)
+    // The game's `Use` (btnk 0): RT, as its prompts show. It was Y until 2026-12-17 (bout 368: Y at a
+    // Collect prompt started the heavy attack, and the player's own RT there was turned into Y).
+    r.button = Button::RT;
     r.holdMs = 150;
     return r;
 }

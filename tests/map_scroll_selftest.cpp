@@ -35,12 +35,12 @@ bool Near(float a, float b, float tolerance = 0.05f) { return std::fabs(a - b) <
 
 void TestParse() {
     Check("parse: no file is off", ms::Parse(false, "forearm").mode == ms::Mode::Off);
-    Check("parse: empty file is the forearm", ms::Parse(true, "").mode == ms::Mode::Forearm);
+    Check("parse: empty file is the hip", ms::Parse(true, "").mode == ms::Mode::Hip);
     Check("parse: forearm", ms::Parse(true, "forearm\n").mode == ms::Mode::Forearm);
     Check("parse: quiver", ms::Parse(true, "  Quiver\r\n").mode == ms::Mode::Quiver);
     Check("parse: off", ms::Parse(true, "off\n").mode == ms::Mode::Off);
-    Check("parse: a comment only", ms::Parse(true, "# note\n").mode == ms::Mode::Forearm);
-    Check("parse: unknown is the forearm", ms::Parse(true, "banana").mode == ms::Mode::Forearm);
+    Check("parse: a comment only", ms::Parse(true, "# note\n").mode == ms::Mode::Hip);
+    Check("parse: unknown is the hip", ms::Parse(true, "banana").mode == ms::Mode::Hip);
     Check("parse: unknown is said", ms::Parse(true, "banana").unknown);
     // The focus grip's words: on with no file, no word, or `on`.
     const ms::Settings none = ms::Parse(false, "");
@@ -49,7 +49,7 @@ void TestParse() {
     const ms::Settings both = ms::Parse(true, "forearm\nfocus_grip off\n");
     Check("focus: off with the forearm", both.mode == ms::Mode::Forearm && !both.focusGrip && !both.unknown);
     const ms::Settings alone = ms::Parse(true, "focus_grip off\n");
-    Check("focus: off alone: the scroll as with no mode word", alone.mode == ms::Mode::Forearm && !alone.focusGrip);
+    Check("focus: off alone: the scroll as with no mode word", alone.mode == ms::Mode::Hip && !alone.focusGrip);
     const ms::Settings rel = ms::Parse(true, "Quiver focus_end release");
     Check("focus: focus_end release", rel.mode == ms::Mode::Quiver && rel.focusEnd == ms::FocusEnd::Release);
     const ms::Settings note = ms::Parse(true, "off # focus_grip off\n");
@@ -97,9 +97,9 @@ void TestPlace() {
     const float dy = pose.y[0] * pose.z[0] + pose.y[1] * pose.z[1] + pose.y[2] * pose.z[2];
     Check("place: axes square", Near(dx, 0.0f, 1e-3f) && Near(dy, 0.0f, 1e-3f));
     // The grip anywhere along it.
-    const float end[3] = {pose.at[0] - 6.0f, pose.at[1], pose.at[2] + 2.0f};
+    const float end[3] = {pose.at[0] - 4.0f, pose.at[1], pose.at[2] + 2.0f};
     Check("reach: along it", Near(ms::GripDistance(pose, end), 2.0f));
-    const float past[3] = {pose.at[0] + 10.0f, pose.at[1], pose.at[2]};
+    const float past[3] = {pose.at[0] + ms::kHalfLength + 3.0f, pose.at[1], pose.at[2]};
     Check("reach: past its end", Near(ms::GripDistance(pose, past), 3.0f));
     // The arm turned palm up: the scroll rolls with it (now below the forearm).
     const float up[3] = {0.0f, -1.0f, 0.0f};  // thumb to his right: palm up
@@ -256,6 +256,28 @@ void TestRest() {
     Check("rest: no thumb-rest sensor, nothing", !n.Update(in).fire);
 }
 
+// 2026-12-17: at the right hip above the gourd, the right hand's; `forearm` is the old place.
+void TestHip() {
+    const ms::Settings d = ms::Parse(true, "");
+    Check("hip: an empty file", d.mode == ms::Mode::Hip && !d.unknown && ms::TakingHand(d.mode) == 1);
+    Check("hip: the forearm is the left hand's", ms::TakingHand(ms::Mode::Forearm) == 0);
+    Check("hip: worn, the quiver's way is not", ms::Worn(ms::Mode::Hip) && ms::Worn(ms::Mode::Forearm) && !ms::Worn(ms::Mode::Quiver));
+    const ms::Settings p = ms::Parse(true, "hip\nhip_place 1 -20.5 9 focus_grip off");
+    Check("hip: hip_place read", p.hipPlace[0] == 1.0f && p.hipPlace[1] == -20.5f && p.hipPlace[2] == 9.0f && !p.unknown && !p.focusGrip);
+    Check("hip: hip_place short or too far is not understood", ms::Parse(true, "hip_place 1 2").unknown && ms::Parse(true, "hip_place 1 2 90").unknown);
+    const tg::Body body = tg::RestBody();
+    tg::Pose pose;
+    Check("hip: posed", ms::HipPose(body, d.hipPlace, &pose));
+    float gourd[3];
+    Check("hip: the gourd placed", tg::PlacePoint(body, tg::kPlaces[static_cast<int>(tg::Item::Gourd)], gourd));
+    Check("hip: on his right, the gourd's side", pose.at[1] < -10.0f && gourd[1] < -10.0f);
+    Check("hip: above the gourd, clear of its reach", pose.at[2] > gourd[2] + 12.0f);
+    tg::Body high = body;
+    high.beltLift = 8.0f;
+    tg::Pose up;
+    Check("hip: it rises with the belt", ms::HipPose(high, d.hipPlace, &up) && Near(up.at[2], pose.at[2] + 8.0f));
+}
+
 void TestMesh() {
     std::vector<tsv::gadgetmesh::Vertex> v;
     tsv::gadgetmesh::Range r[tsv::gadgetmesh::kShapes];
@@ -268,8 +290,8 @@ void TestMesh() {
         wide = std::fmax(wide, std::hypot(v[i].p[0], v[i].p[1]));
     }
     Check("mesh: built", s.count >= 30 && s.count % 3 == 0);
-    Check("mesh: about 17 cm long, centred", Near(lo, -8.4f, 0.01f) && Near(hi, 8.4f, 0.01f));
-    Check("mesh: about 4 cm across", wide > 1.6f && wide < 2.1f);
+    Check("mesh: about 10 cm long, centred", Near(lo, -8.4f * ms::kScale, 0.01f) && Near(hi, 8.4f * ms::kScale, 0.01f));
+    Check("mesh: about 2.5 cm across", wide > 0.9f && wide < 1.3f);
     Check("mesh: a file may replace it (before the occluders)",
           tsv::gadgetmesh::kScroll < tsv::gadgetmesh::kFirstOccluder);
 }
@@ -603,6 +625,7 @@ int main() {
     TestFocusGrip();
     TestRest();
     TestRestOnStick();
+    TestHip();
     TestMesh();
     std::printf("map_scroll_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

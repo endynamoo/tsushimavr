@@ -233,12 +233,13 @@ inline const std::vector<Choice>& WeaponPhysicsChoices() {
 
 // Getting on the horse by walking or jumping to it (auto_mount.txt: AutoInteract.h's horse kind,
 // the owner 2026-12-08).
-// map_scroll.txt (game/MapScroll.h): the scroll on the right forearm that opens the game's map
-// while the left grip holds it, or the right thumb rest at the quiver. Off with no file. The same
+// map_scroll.txt (game/MapScroll.h): the scroll at the right hip that opens the game's map while
+// the right grip holds it (or on the right forearm, the left grip), or the right thumb rest at the quiver. Off with no file. The same
 // file's `focus_grip off` turns the focus grip off (game/FocusGrip.h; on with no file).
 inline const std::vector<Choice>& MapScrollChoices() {
     static const std::vector<Choice> all = {
         {L"Off", nullptr},
+        {L"Scroll at the right hip", "hip\n"},
         {L"Scroll on the right forearm", "forearm\n"},
         {L"Thumb rest at the quiver", "quiver\n"},
     };
@@ -1018,7 +1019,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Hands, L"handedness.txt", Kind::Choice, L"\U0001F9EA Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HandednessChoices()},
         {Tab::Hands, L"no_sense_fixes.txt", Kind::Off, L"\U0001F9EA PSVR2 Sense fixes (with Sense controllers only)", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"no_controls_card.txt", Kind::Off, L"The first-run controls card opens by itself once (Settings in the VR menu has it)", 0, {}, {}, {}, Rule::None, false, false},
-        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the scroll on the samurai's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). A free hand's grip at either ear holds the focused hearing; the word focus_grip off in the file turns that off", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
+        {Tab::Hands, L"map_scroll.txt", Kind::Choice, L"Map scroll: grip the small scroll at the right hip, above the gourd, with the right hand to open the game's map, let go to close it (or on the right forearm, with the left hand; or the right thumb alone on its rest at the quiver). A free hand's grip at the right ear holds the focused hearing; the word focus_grip off in the file turns that off", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &MapScrollChoices()},
         {Tab::Hands, L"torso_gadgets.txt", Kind::On, L"Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Hands, L"multi_hold.txt", Kind::On, L"Hold more than one: grip a kunai on your forearm or an arrow at the quiver, then each trigger press adds one between your fingers; they throw or shoot together in a fan", 0, {}, {}, {}, Rule::None, false, false},
         {Tab::Hands, L"back_slot.txt", Kind::Choice, L"Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &BackSlotChoices()},
@@ -1116,7 +1117,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Picture, L"no_hud_split.txt", Kind::Off, L"The HUD shows only its own pixels (copied before the game's UI pass)", 0, {}, {}, {}, Rule::None, true, false},
         {Tab::Picture, L"no_clean_world.txt", Kind::Off, L"The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD)", 0, {}, {}, {}, Rule::None, true, false},
         // Not headset-tested yet (2026-12-11): on with no file, the owner decides the default.
-        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it; words: top_band_down <share> for the area's name, 0.33 lower with no word, top_right_in <factor> for the pick-ups, 3 times nearer the middle with no word)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
+        {Tab::Picture, L"game_hud.txt", Kind::Choice, L"The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it; words: top_band_down <share> for the area's name, 0.22 lower with no word, top_right_in <factor> for the pick-ups, 3 times nearer the middle with no word)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &GameHudChoices()},
         {Tab::Picture, L"hud_hide.txt", Kind::Choice, L"The game's pop-ups: the stance and tool wheels, the stance symbol, the tool icons and the hit marker (words: screen names, none, hold_rt, hold_rb)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &HudHideChoices()},
         {Tab::Picture, L"hud_style.txt", Kind::Choice, L"The game's HUD Style and arrow warnings as its scripts see them (your save is not changed; a change may wait for a load)", 0, {}, {}, {}, Rule::None, true, false, nullptr, false, &HudStyleChoices()},
         {Tab::Picture, L"flat_ui.txt", Kind::Choice, L"The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &FlatUiChoices()},

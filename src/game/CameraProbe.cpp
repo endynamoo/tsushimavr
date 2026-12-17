@@ -19764,6 +19764,8 @@ void QueueArrowFlight(uintptr_t object, uint32_t volley, int index, int count, b
 }
 std::atomic<float> g_kunaiSourceCm[2] = {-1.0f, -1.0f};  // cm from each grip to the forearm's kunai
 std::atomic<uint64_t> g_kunaiSourceTick{0};
+// map_scroll.txt hip_place (MapScroll.h): the scroll's place in the belt's frame, cm.
+std::atomic<float> g_scrollHip[3] = {2.0f, -19.0f, 12.0f};
 
 void OnAmmoLaunch(SafetyHookContext& ctx) {
     TSV_PERF("hook: OnAmmoLaunch");  // perf/game-thread (core/PerfMeter.h)
@@ -22691,14 +22693,21 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
     // kunai on the left; the left grip's distance to it for the input thread.
     tg::Pose scrollPose;
     bool scrollPlaced = false;
-    if (xr::MapScrollMode() == static_cast<int>(mapscroll::Mode::Forearm)) {
+    const auto scrollMode = static_cast<mapscroll::Mode>(xr::MapScrollMode());
+    if (mapscroll::Worn(scrollMode)) {
+        const int hand = mapscroll::TakingHand(scrollMode);
         PosedArm arm;
         {
             std::lock_guard lock(g_leftElbowMutex);
             arm = g_posedArm[1];
         }
         const uint64_t tick = GetTickCount64();
-        if (handsTracked[1] && arm.tick != 0 && tick - arm.tick <= 200) {
+        if (scrollMode == mapscroll::Mode::Hip) {  // above the gourd, in the belt's frame
+            const float place[3] = {g_scrollHip[0].load(std::memory_order_relaxed),
+                                    g_scrollHip[1].load(std::memory_order_relaxed),
+                                    g_scrollHip[2].load(std::memory_order_relaxed)};
+            scrollPlaced = mapscroll::HipPose(body, place, &scrollPose);
+        } else if (handsTracked[1] && arm.tick != 0 && tick - arm.tick <= 200) {
             const tg::Body right = mapscroll::RightForearm(arm.wrist, arm.elbow, true,
                                                            hands[1].fingers, hands[1].thumb,
                                                            arm.topKnown ? arm.top : nullptr);
@@ -22706,21 +22715,21 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
         }
         float gadgetCm = -1.0f;
         for (int i = 0; i < tg::kItems; ++i) {
-            const float d = reach.distance[0][i];
+            const float d = reach.distance[hand][i];
             if (tg::kPlaces[i].built && d >= 0.0f && (gadgetCm < 0.0f || d < gadgetCm)) {
                 gadgetCm = d;
             }
         }
-        const float cm = scrollPlaced && valid[0] ? mapscroll::GripDistance(scrollPose, grips[0])
-                                                  : -1.0f;
+        const float cm = scrollPlaced && valid[hand] ? mapscroll::GripDistance(scrollPose, grips[hand])
+                                                     : -1.0f;
         xr::SetMapScrollReach(cm, gadgetCm);
         static bool loggedPlace = false;
         if (scrollPlaced && !loggedPlace) {
             loggedPlace = true;
-            Log("map scroll: on the right forearm at (%.0f, %.0f, %.0f) in his model space, "
-                "along (%.2f, %.2f, %.2f); the left grip %.0f cm from it",
-                scrollPose.at[0], scrollPose.at[1], scrollPose.at[2], scrollPose.z[0],
-                scrollPose.z[1], scrollPose.z[2], cm);
+            Log("map scroll: %s at (%.0f, %.0f, %.0f) in his model space, "
+                "along (%.2f, %.2f, %.2f); the %s grip %.0f cm from it",
+                hand == 1 ? "at the right hip" : "on the right forearm", scrollPose.at[0], scrollPose.at[1], scrollPose.at[2], scrollPose.z[0],
+                scrollPose.z[1], scrollPose.z[2], hand == 1 ? "right" : "left", cm);
         }
     }
     {
@@ -22931,7 +22940,7 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 tube(a.elbow, a.wrist, 5.0f);
                 ball(a.elbow, 5.5f);
                 if (held[side] == tg::Item::None &&
-                    !(side == 0 && xr::MapScrollHeld())) {  // a held gadget is in that fist
+                    !(side == xr::MapScrollSide() && xr::MapScrollHeld())) {  // a held gadget is in that fist
                     float palm[3];
                     for (int k = 0; k < 3; ++k) {
                         palm[k] = a.wrist[k] + 7.0f * a.fingers[k];
@@ -23225,15 +23234,16 @@ void MeasureGadgets(const float* joints, const nativespine::Torso& torso,
                 }
             }
         }
-        // The map scroll (map_scroll.txt `forearm`): in the left hand while it holds it, else on
-        // the right forearm (no pivot, as the kunai on the left one).
+        // The map scroll (map_scroll.txt): in the hand that took it, else worn at the right hip or
+        // on the right forearm (no pivot, as the kunai on the left one).
         if (meshes && count < gadgetmesh::kMostShown &&
-            xr::MapScrollMode() == static_cast<int>(mapscroll::Mode::Forearm)) {
+            mapscroll::Worn(static_cast<mapscroll::Mode>(xr::MapScrollMode()))) {
             gadgetmesh::Placed mesh;
             mesh.shape = gadgetmesh::kScroll;
             bool ok = false;
             if (xr::MapScrollHeld()) {
-                ok = handsTracked[0] && HeldPlace(hands[0], 0, &mesh);
+                const int hand = xr::MapScrollSide();
+                ok = handsTracked[hand] && HeldPlace(hands[hand], hand, &mesh);
             } else if (scrollPlaced) {
                 for (int k = 0; k < 3; ++k) {
                     mesh.origin[k] = scrollPose.at[k];
@@ -30055,6 +30065,7 @@ void ControlThread() {
             }
             const mapscroll::Settings scroll = mapscroll::Parse(exists, text);
             xr::SetMapScrollMode(static_cast<int>(scroll.mode));
+            for (int i = 0; i < 3; ++i) g_scrollHip[i].store(scroll.hipPlace[i], std::memory_order_relaxed);
             // The focus grip's words in the same file (FocusGrip.h): on with no file.
             xr::SetFocusGrip(scroll.focusGrip, static_cast<int>(scroll.focusEnd));
             static int saidUnknown = -1;

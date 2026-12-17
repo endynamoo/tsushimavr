@@ -181,6 +181,7 @@ int MultiHeld(int hand, multihold::Kind* kind);
 // not known), from the pose (they count for 0.2 s); and whether the left hand holds it now.
 void SetMapScrollMode(int mode);
 int MapScrollMode();
+int MapScrollSide();  // the hand that takes it: 0 left, 1 right (MapScroll.h TakingHand)
 void SetMapScrollReach(float scrollCm, float gadgetCm);
 bool MapScrollHeld();
 // The focus grip (map_scroll.txt focus_grip and focus_end, game/FocusGrip.h): its words from the

@@ -114,7 +114,7 @@ removes all of these files.
 | `handedness.txt` | choice | 🧪 Handedness: the hand that draws the sword from its scabbard (Auto: whichever grips the hilt, or Right on PSVR2). No file: Auto; `right`: Right; `left`: Left | - |
 | `no_sense_fixes.txt` | off | 🧪 PSVR2 Sense fixes (with Sense controllers only) | - |
 | `no_controls_card.txt` | off | The first-run controls card opens by itself once (Settings in the VR menu has it) | - |
-| `map_scroll.txt` | choice | Map scroll: grip the scroll on the samurai's right forearm with the left hand to open the game's map, let go to close it (or the right thumb alone on its rest at the quiver). A free hand's grip at either ear holds the focused hearing; the word focus_grip off in the file turns that off. No file: Off; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
+| `map_scroll.txt` | choice | Map scroll: grip the small scroll at the right hip, above the gourd, with the right hand to open the game's map, let go to close it (or on the right forearm, with the left hand; or the right thumb alone on its rest at the quiver). A free hand's grip at the right ear holds the focused hearing; the word focus_grip off in the file turns that off. No file: Off; `hip`: Scroll at the right hip; `forearm`: Scroll on the right forearm; `quiver`: Thumb rest at the quiver | - |
 | `torso_gadgets.txt` | on | Take the healing gourd, kunai, sticky and smoke bombs from Jin's body with the grips | `kunai_assist 1; kunai_most 5; kunai_speed 0; kunai_range 25; kunai_cone 90` |
 | `multi_hold.txt` | on | Hold more than one: grip a kunai on your forearm or an arrow at the quiver, then each trigger press adds one between your fingers; they throw or shoot together in a fan | empty file |
 | `back_slot.txt` | choice | Back slot: let go of a taken enemy weapon behind your right shoulder to carry it on your back (a shield goes onto your left forearm); grip there to take it again. No file: On; `off`: Off | empty file |
@@ -190,7 +190,7 @@ removes all of these files.
 | `no_fade_spinner.txt` | off | A loading circle turns over the mod's black waits (the spirit start, the boot), so a long black never looks frozen | - |
 | `no_hud_split.txt` | off | The HUD shows only its own pixels (copied before the game's UI pass) | - |
 | `no_clean_world.txt` | off | The world in your eyes without the game's HUD, subtitles and cutscene bars (they float on the HUD) | - |
-| `game_hud.txt` | choice | The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it; words: top_band_down <share> for the area's name, 0.33 lower with no word, top_right_in <factor> for the pick-ups, 3 times nearer the middle with no word). No file: Health only: the health bar, the heal/revive and standoff prompts and subtitles in front of you; no Resolve pips or stance corner; markers in the world; `on`: On: the game's whole HUD in front of you, as before; `minimal`: Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world; `off`: Off: none of the game's HUD (no subtitles, prompts or markers either) | - |
+| `game_hud.txt` | choice | The game's HUD in the headset (menus, map, cutscenes and the mod's own banners always show; the flat window keeps it; words: top_band_down <share> for the area's name, 0.22 lower with no word, top_right_in <factor> for the pick-ups, 3 times nearer the middle with no word). No file: Health only: the health bar, the heal/revive and standoff prompts and subtitles in front of you; no Resolve pips or stance corner; markers in the world; `on`: On: the game's whole HUD in front of you, as before; `minimal`: Minimal: only subtitles, the heal/revive prompt, cards and the prompts in the world; `off`: Off: none of the game's HUD (no subtitles, prompts or markers either) | - |
 | `hud_hide.txt` | choice | The game's pop-ups: the stance and tool wheels, the stance symbol, the tool icons and the hit marker (words: screen names, none, hold_rt, hold_rb). No file: Hidden: the stance and tool wheels, the stance symbol, the tool icons and the hit marker never pop up; `off`: Shown: the game's own pop-ups and corner icons, as before | - |
 | `hud_style.txt` | choice | The game's HUD Style and arrow warnings as its scripts see them (your save is not changed; a change may wait for a load). No file: The game's own HUD Style and arrow warnings (its Options); `arrow_indicator 0`: No arrow warnings (the game's Projectile Indicator), for the mod's own edge cues; `minimal`: Minimal: the game's Expert HUD (no detection meters, and no text on button prompts) | - |
 | `flat_ui.txt` | choice | The game's flat screen in the headset while it waits for you (cards, tutorial prompts, confirm boxes). No file: Auto: when the game waits for you (a card, a prompt, a confirm box, a choice); `always`: Always: also whenever a card is on the game's HUD; `never`: Never: Jin's eyes stay, the cards only on the HUD | - |
@@ -255,7 +255,7 @@ removes all of these files.
 |---|---|
 | `head_view.txt` | `on` |
 | `tanto_impale.txt` | empty file |
-| `dual_wield.txt` | `left_roll -90; flip_spin 2.2` |
+| `dual_wield.txt` | `left_roll -90; flip_spin 1.76` |
 | `grab_system.txt` | empty file |
 | `prayer_pose.txt` | `apart 0 tilt 0` |
 | `hand_to_hand.txt` | `damage 0.65; wear 0.2` |

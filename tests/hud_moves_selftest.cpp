@@ -58,16 +58,15 @@ void TestPlaces() {
     // the UI's map at 14:31:16: u 0.69-1.00 (cells), v 0.28-0.39.
     Check("pick-ups: the text and the ring inside the rectangle", InRect(hm::kTopRight, 0.74f, 0.30f, 0.97f, 0.40f));
     Check("pick-ups: the map's cells inside it", InRect(hm::kTopRight, 0.69f, 0.28f, 1.00f, 0.39f));
-    // The area's name: 16:9 u 0.39-0.61, v 0.22-0.27 (bout 257), laid out by the width from the top edge
-    // at 0.93:1: v 0.22 * 1440 * (2688 / 2560) / 2880 to 0.27 * ...; its rule under it.
-    const float scale = 1440.0f * (2688.0f / 2560.0f) / 2880.0f;
-    const float n0 = 0.22f * scale, n1 = 0.27f * scale;
-    Check("area name: worked out at v 0.115-0.142", Near(n0, 0.1155f, 0.001f) && Near(n1, 0.1418f, 0.001f));
-    Check("area name: inside the band with room for a second line", InRect(hm::kTopBand, 0.39f, n0, 0.61f, n1 + 0.05f));
-    Check("area name: cut today (over 30 deg up)", DegUnderEyeLine(n1) < -30.0f);
+    // The area's name, measured [snap 2026-12-17 08:22:00, "KASHINE BAMBOO STRIKE", 2688x2880]: the text and
+    // its diamonds u 0.238-0.762, its rule u 0.055-0.945, v 0.223-0.247. (It was worked out at v 0.12-0.14
+    // from the 16:9 layout before that, and the first rectangle, v 0.00-0.20, never reached it.)
+    Check("area name: the title and its rule inside the band", InRect(hm::kTopBand, 0.055f, 0.223f, 0.945f, 0.247f));
+    Check("area name: too high where the game draws it (over 20 deg up)", DegUnderEyeLine(0.235f) < -20.0f);
     // What stays: the quest tracker at the top left (UI-AUDIT.md I-13: u 0.007-0.26, v 0.02-0.13),
     // "Saving..." at the top right (u 0.93-0.99, v 0.03), and every health rectangle.
-    Check("the quest tracker stays", hm::kTopBand.u0 > 0.26f && !Overlap(hm::kTopRight, {0.007f, 0.02f, 0.26f, 0.13f}));
+    Check("the quest tracker stays", !Overlap(hm::kTopBand, {0.007f, 0.02f, 0.26f, 0.13f}) &&
+                                              !Overlap(hm::kTopRight, {0.007f, 0.02f, 0.26f, 0.13f}));
     Check("Saving... stays", !Overlap(hm::kTopBand, {0.93f, 0.02f, 0.99f, 0.05f}) &&
                                  !Overlap(hm::kTopRight, {0.93f, 0.02f, 0.99f, 0.05f}));
     Check("the two rectangles apart", !Overlap(hm::kTopBand, hm::kTopRight));
@@ -85,12 +84,11 @@ void TestDefaults() {
     const hm::Move& band = ms.m[0];
     const hm::Move& right = ms.m[1];
     Check("defaults: both moved", band.on && right.on && ms.Any());
-    // The band: a third of the view lower, the same size, straight down.
-    Check("band: 0.33 lower", Near(band.dv, 0.33f, 1e-6f) && band.du == 0.0f);
-    Check("band: to v 0.33-0.53", Near(band.dst.v0, 0.33f, 1e-6f) && Near(band.dst.v1, 0.53f, 1e-6f));
+    // The band: the same size, straight down.
+    Check("band: 0.22 lower", Near(band.dv, 0.22f, 1e-6f) && band.du == 0.0f);
+    Check("band: to v 0.375-0.47", Near(band.dst.v0, 0.375f, 1e-6f) && Near(band.dst.v1, 0.47f, 1e-6f));
     Check("band: above the prompt line's keep rectangle (v 0.54)", band.dst.v1 < 0.54f);
-    const float scale = 1440.0f * (2688.0f / 2560.0f) / 2880.0f;
-    const float n0 = 0.22f * scale + band.dv, n1 = 0.27f * scale + band.dv;
+    const float n0 = 0.223f + band.dv, n1 = 0.247f + band.dv;
     std::printf("the area's name in the eyes: %.1f to %.1f deg under the eye line (was %.1f to %.1f)\n",
                 DegUnderEyeLine(n0), DegUnderEyeLine(n1), DegUnderEyeLine(n0 - band.dv), DegUnderEyeLine(n1 - band.dv));
     Check("band: the name comes under the eye line, within 15 deg", DegUnderEyeLine(n0) > 0.0f && DegUnderEyeLine(n1) < 15.0f);
@@ -193,11 +191,11 @@ void TestShown() {
     bool own = true;
     float su = -1.0f, sv = -1.0f;
     // The name where the game drew it: left out, nothing moved over it.
-    int over = hm::ShownAt(ms, 0.5f, 0.13f, &own, &su, &sv);
+    int over = hm::ShownAt(ms, 0.5f, 0.235f, &own, &su, &sv);
     Check("shown: the name's own place is left out", !own && over == 0);
     // Its new place shows it.
-    over = hm::ShownAt(band, 0.5f, 0.13f + 0.33f, &own, &su, &sv);
-    Check("shown: the new place shows the name", over == 1 && Near(su, 0.5f, 1e-6f) && Near(sv, 0.13f, 1e-5f));
+    over = hm::ShownAt(band, 0.5f, 0.235f + 0.22f, &own, &su, &sv);
+    Check("shown: the new place shows the name", over == 1 && Near(su, 0.5f, 1e-6f) && Near(sv, 0.235f, 1e-5f));
     Check("shown: the world's UI there stays under it", own);
     // The ring: left out where it was, shown lower and further left.
     over = hm::ShownAt(ms, 0.92f, 0.35f, &own, &su, &sv);
@@ -216,22 +214,22 @@ void TestShown() {
     hm::Settings none;
     none.topBandDown = 0.0f;
     none.topRightIn = 1.0f;
-    over = hm::ShownAt(hm::Make(none), 0.5f, 0.13f, &own, &su, &sv);
+    over = hm::ShownAt(hm::Make(none), 0.5f, 0.235f, &own, &su, &sv);
     Check("shown: with nothing moved, as before", own && over == 0);
 }
 
 void TestMap() {
     hud::UiMap map;
     float cells[hud::kMapRows * hud::kMapCols] = {};
-    // UI in the band at v 0.12-0.14 (row 4 and 5 of 36), cols 13-18; and one cell just under the
+    // UI in the band at v 0.222-0.25 (row 8 of 36), cols 13-18; and one cell just under the
     // pick-ups' rectangle (v 0.43-0.46: row 15), col 28.
-    for (int c = 13; c <= 18; ++c) cells[4 * hud::kMapCols + c] = 0.5f;
+    for (int c = 13; c <= 18; ++c) cells[8 * hud::kMapCols + c] = 0.5f;
     cells[15 * hud::kMapCols + 28] = 0.5f;
     map.Add(cells, hud::kMapCols);
     const hm::MapFit band = hm::MapOver(map, hm::kTopBand);
     Check("map: the band's lit cells", band.lit == 6 && band.cells > 0 && band.spill == 0);
     Check("map: the band's lit box", Near(band.u0, 13.0f / 32.0f, 1e-5f) && Near(band.u1, 19.0f / 32.0f, 1e-5f) &&
-                                         Near(band.v0, 4.0f / 36.0f, 1e-5f) && Near(band.v1, 5.0f / 36.0f, 1e-5f));
+                                         Near(band.v0, 8.0f / 36.0f, 1e-5f) && Near(band.v1, 9.0f / 36.0f, 1e-5f));
     const hm::MapFit right = hm::MapOver(map, hm::kTopRight);
     Check("map: UI just outside the pick-ups' rectangle is spill", right.lit == 0 && right.spill == 1 && right.ring > 0);
     Check("map: no UI, no box", right.u0 < 0.0f && right.v1 < 0.0f);

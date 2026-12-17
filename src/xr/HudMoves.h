@@ -64,9 +64,12 @@ struct Rect {
     float u0, v0, u1, v1;
 };
 
-inline constexpr Rect kTopBand = {0.27f, 0.00f, 0.73f, 0.20f};
+// Measured 2026-12-17 (bout 368, the snapshot of 08:22:00, "KASHINE BAMBOO STRIKE"): the title at v
+// 0.223-0.247, its diamonds at u 0.24 and 0.76, its rule from u 0.055 to 0.945. The first rectangle (v
+// 0.00-0.20) ended just above it, so the title never moved (the owner: "location UI renders too high").
+inline constexpr Rect kTopBand = {0.04f, 0.155f, 0.96f, 0.25f};
 inline constexpr Rect kTopRight = {0.62f, 0.25f, 1.00f, 0.43f};
-inline constexpr float kBandDown = 0.33f;  // shares of the image's height
+inline constexpr float kBandDown = 0.22f;  // shares of the image's height: the title 7 deg under the eye line
 inline constexpr float kRightIn = 3.0f;
 inline constexpr float kMostDown = 0.6f;
 inline constexpr float kMostIn = 8.0f;
