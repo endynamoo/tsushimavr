@@ -147,10 +147,18 @@ std::atomic<float> g_mushinWant{1.0f};
 // Kage-Kubi's slowdown (clockslot::WantKage): on Mushin's side of the slot (the least of the two),
 // so Jin keeps his real speed in it as in Mushin's focus; never while Mushin runs (its gate).
 std::atomic<float> g_kageWant{1.0f};
+// The air dash's (clockslot::WantAirDash), while it is said.
+std::atomic<float> g_airDashWant{1.0f};
+std::atomic<uint64_t> g_airDashAt{0};
+constexpr uint64_t kAirDashFreshMs = 250;
 float MushinSideWant() {
     const float m = g_mushinWant.load(std::memory_order_relaxed);
     const float k = g_kageWant.load(std::memory_order_relaxed);
-    return k < m ? k : m;
+    const float a = GetTickCount64() - g_airDashAt.load(std::memory_order_relaxed) <= kAirDashFreshMs
+                        ? g_airDashWant.load(std::memory_order_relaxed)
+                        : 1.0f;
+    const float least = k < m ? k : m;
+    return a < least ? a : least;
 }
 std::atomic<bool> g_menuPause{false};  // clockslot::WantMenuPause: the focus slot at 0
 std::atomic<float> g_menuPauseScale{0.0f};  // clockslot::WantMenuPauseScale: or at this near stop
@@ -687,6 +695,12 @@ void WantKage(float scale) {
             PutStandoff(1.0f, "the pose job, the game's thread was quiet");
         }
     }
+}
+
+void WantAirDash(float scale) {
+    using namespace cutsceneskip;
+    g_airDashWant.store(scale, std::memory_order_relaxed);
+    g_airDashAt.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
 void WantMenuPause(bool on) {

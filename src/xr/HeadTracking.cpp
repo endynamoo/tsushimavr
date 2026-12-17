@@ -74,6 +74,7 @@
 #include "core/ModSwitches.h"
 #include "game/BlockHit.h"
 #include "game/BowPhysics.h"
+#include "game/AirDash.h"
 #include "game/AutoCalibrate.h"
 #include "game/CalibrationPrompt.h"
 #include "game/CameraProbe.h"
@@ -7537,8 +7538,21 @@ void PollActions(XrTime time) {
     sources.Note("the reins' button", pad);
     // auto_interact.txt (AutoInteract.h): his horse, squeeze-throughs, crawlspaces taken by
     // walking or jumping into them.
-    PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay, ownTrigger[1],
-                     ownGrip[1]);
+    // The right trigger in the air with a blade in the hand is the air dash's (AirDash.h), from
+    // there until it is let go: never an interaction's, nor the game's RT.
+    static airdash::KeepTrigger airTrigger;
+    static bool airKept = false;
+    const bool airKeeps = airTrigger.Update(
+        ownTrigger[1] > 0.1f,
+        airdash::Fresh(airdash::Live().bladeAt.load(std::memory_order_relaxed), GetTickCount64()));
+    if (airKeeps) pad.rightTrigger = 0.0f;
+    if (airKeeps != airKept) {
+        airKept = airKeeps;
+        Log("input: the right trigger %s", airKeeps ? "is the air dash's until it is let go: kept from the game"
+                                                    : "is the game's again (let go after the air)");
+    }
+    PlayAutoInteract(&pad, sword, menu.blockHands || menu.blockPad || !gameplay,
+                     airKeeps ? 0.0f : ownTrigger[1], ownGrip[1]);
     sources.Note("the auto interactions", pad);
     // walkup.txt (game/Walkup.h): while the bamboo strike runs, real cuts are its strikes (the
     // game's own reads answered) and the mod's other buttons stay off its five.

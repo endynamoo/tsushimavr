@@ -1263,6 +1263,8 @@ set_target_properties(grab_choice_selftest PROPERTIES
 #   build/bin/belt_choice_selftest.exe, build/bin/air_assassin_selftest.exe
 tsv_selftest(belt_choice_selftest)
 tsv_selftest(air_assassin_selftest)
+# The air dash (src/game/AirDash.h). Header only. Run: build/bin/air_dash_selftest.exe
+tsv_selftest(air_dash_selftest)
 
 # Offline checks for the grab system's core (src/game/Grab.h, docs/GRAB-SYSTEM.md): the hover
 # and its hysteresis, the take, the mirror between the hands, and the recorded presses of the

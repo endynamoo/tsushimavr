@@ -22,6 +22,7 @@
 #include "debug/AllFoes.h"
 #include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/AirDash.h"
 #include "game/AnimalKind.h"
 #include "game/ArrowDeflect.h"
 #include "game/Backstab.h"
@@ -2170,8 +2171,10 @@ std::atomic<int> g_moveKindNow{0};
 // then a hit on Jin means it did not start (his hit reaction, not the move: 2026-12-16 14:48:25).
 std::atomic<bool> g_moveConfirmed{false};
 std::atomic<float> g_moveJinHealth{0.0f};  // Jin's health as the move's X went in
+// `byKeyOnly`: no button if the game does not take the move by its key (the air dash: X in the
+// air is the game's jump attack); false then, and nothing is started.
 bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback,
-               bool letGoOfLb = false);
+               bool letGoOfLb = false, bool byKeyOnly = false);
 bool StartDive(uintptr_t target, const Hit* fallback, const char** why, uint64_t key = 0,
                gamemove::Kind kind = gamemove::Kind::MushinDive, const char* who = nullptr,
                bool window = false);
@@ -3515,6 +3518,11 @@ void KageStabIsGameMove(uintptr_t target, uint64_t now);
 void ProbeHiddenTanto(uintptr_t jin);
 // The tanto's flight (AirAssassin.h, AirAssassinStep): the camera update's own.
 airassassin::Flight g_airFlight;
+// The air dash (AirDash.h, AirDashStep), the camera update's own: while it lives, the blade that
+// meets anybody is its strike. AirDashStrike: true, the strike was made (nothing more of this hit).
+airdash::Dash g_airDash;
+bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage::Landed& landed, bool thrust,
+                   bool suffering, const float hilt[3], const float tip[3]);
 
 // The hit path, a real hit of the tanto in the hand (either hand, dual wielding too): a lethal
 // stab (Backstab.h PartOf, Choose)? None: not one, the swing goes on as before. GameMove: the
@@ -4084,8 +4092,10 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         float feet[3] = {};
         smokeBlind = Read(target + 0x180, feet, sizeof(feet)) && kagekubi::InSmoke(feet);
     }
-    const bool mayGuard =
-        !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken && !smokeBlind;
+    // The air dash's strike goes through his guard (a boss's holds).
+    const bool fromDash = !isAnimal && g_airDash.live() && !BossForCut(target);
+    const bool mayGuard = !isAnimal && !suffering && !blockhit::SlowMotion() && !guardBroken &&
+                          !smokeBlind && !fromDash;
     // The owner, 2026-12-04: "you can cut through the enemy's guard. This is a buff for Jin."
     // On by default (no_guard_cut.txt turns it off), and always in Mushin (Mushin.h).
     // enemy_guards.txt `cut` (EnemyGuard.h, 2026-12-15): only a firm swing cuts through.
@@ -4587,6 +4597,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (g_moving.load(std::memory_order_relaxed)) {
         Why("the game's move is playing: no hit and no X of the player's", target, vtable);
         return false;
+    }
+    if (g_airDash.live() && AirDashStrike(jin, target, hit, landed, thrust, suffering, hilt, tip)) {
+        return true;
     }
     // Mushin: the first hit in the focus is its strike (when the draw-cut found no enemy in
     // front for the dash, or the blade got there first): the mod's own hit since bout 220 (the
@@ -6848,7 +6861,7 @@ void KageStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool re
     }
 }
 
-bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool letGoOfLb) {
+bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool letGoOfLb, bool byKeyOnly) {
     if (!target) {
         return false;
     }
@@ -6941,6 +6954,7 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
         const int64_t actionBefore = JinAction(jin);
         bool startedNow = false;
         took = mapped && AskXMove(target, xmove, &startedNow);
+        if (!took && byKeyOnly) return false;
         if (took) {
             if (letGoOfLb) {
                 // No X; LB still let go for the move, as the X's way does (no X: 0 ms of it).
@@ -11500,7 +11514,8 @@ void AirAssassinStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, f
     in.airborne = fresh && feed.airborne;
     // Not in Mushin's focus or the challenge's slowdown: their own strikes rule there (as Backstab).
     in.armed = fresh && feed.held && feed.config.on && ready && !dead && jin &&
-               !g_moving.load(std::memory_order_relaxed) && !mushin::Active() && !challenge::Slowed();
+               !g_moving.load(std::memory_order_relaxed) && !mushin::Active() && !challenge::Slowed() &&
+               !g_airDash.live();  // the dash has him: its strike is the player's own
     if (!jin || !Read(jin + 0x180, in.at, sizeof(in.at))) {
         g_airFlight = airassassin::Flight{};
         return;
@@ -11592,6 +11607,264 @@ void AirAssassinStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, f
         }
     }
 }
+
+// --- The air dash (AirDash.h, docs/TANTO.md "The air dash"), the camera update only ----------------
+namespace {
+
+airdash::Air g_airDashAir;  // this time off the ground
+
+// Something of the world between the samurai's chest and the enemy's (a person is none; nor is what
+// stands within 60 cm of the enemy).
+bool WorldBetween(uintptr_t jin, uintptr_t ignore, const float me[3], const float feet[3]) {
+    const float from[3] = {me[0], me[1], me[2] + 130.0f};
+    const float to[3] = {feet[0], feet[1], feet[2] + 110.0f};
+    groundray::BladeHit ray;
+    uintptr_t parts = 0;
+    return ignore && groundray::CastBlade(from, to, ignore, &ray) && !CharacterIn(jin, ray, &parts) &&
+           backstab::Distance(ray.at, to) > 60.0f;
+}
+
+// The dash's slow motion now, and its first and last line. Each image.
+void AirDashSlow(uint64_t now) {
+    static float was = 1.0f;
+    static uint64_t slowedAt = 0;
+    const float scale = g_airDash.Scale(now);
+    if (scale == 1.0f && was == 1.0f) return;
+    clockslot::WantAirDash(scale);
+    if (was == 1.0f) {
+        slowedAt = now;
+        Log("%s: slowed: the world eases to the slow motion, the samurai and the hands in real time", airdash::kName);
+    } else if (scale == 1.0f) {
+        Log("%s: back to real time after %llu ms of it (%s)", airdash::kName,
+            static_cast<unsigned long long>(now - slowedAt), airdash::EndName(g_airDash.end()));
+    }
+    was = scale;
+}
+
+void AirDashStep(uintptr_t jin, uintptr_t ignore, bool dead, uint64_t now, bool ready) {
+    TantoFeed feed;
+    uint64_t tick = 0;
+    {
+        std::lock_guard guard(g_tantoLock);
+        feed = g_tanto;
+        tick = g_tantoTick;
+    }
+    const airdash::Settings& s = feed.config.air.dash;
+    static airdash::Settings told;
+    static bool toldOnce = false;
+    if (tick != 0 && (!toldOnce || told != s)) {
+        toldOnce = true;
+        told = s;
+        Log("%s: %s: with the right trigger held in the air, to the enemy looked at (within %.0f deg) or the "
+            "nearest ahead, within %.0f m, at %.0f cm/s; %.0f cm in front of them (the tanto %.0f), %.0f over their "
+            "feet; the world x%.2f for at most %.1f s (tanto.txt `air dash ...`)",
+            airdash::kName, s.on && feed.config.on ? "ON" : "off", s.gaze, s.reach / 100.0f, s.speed, s.stand,
+            s.standTanto, s.over, s.slow, s.time);
+    }
+    const bool fresh = tick != 0 && PoseFresh(tick, now);
+    airdash::Image in;
+    in.now = now;
+    in.airborne = fresh && feed.airborne;
+    in.trigger = xr::TriggerHeld(1);
+    const bool tanto = fresh && feed.held;
+    bool blade = tanto;  // the tanto, the katana, or an enemy's weapon
+    {
+        std::lock_guard guard(g_lock);
+        blade = blade || swinggate::Fresh(g_tick, now, 100);
+    }
+    airdash::Shared& live = airdash::Live();
+    const bool usable = s.on && feed.config.on && ready && !dead && jin && blade &&
+                        Read(jin + 0x180, in.at, sizeof(in.at));
+    in.armed = usable && !g_moving.load(std::memory_order_relaxed) && !Finishing() && !mushin::Active() &&
+               !challenge::Slowed() && !kagekubi::Running() && !kagekubi::Slowed() && !g_ownDash.live &&
+               !clockslot::CutsceneNow(now) && !clockslot::MenuNow(now);
+    g_airDashAir.Update(in.airborne, now);
+    // The right trigger in the air with a blade is the dash's alone: not the game's RT
+    // (HeadTracking.cpp), not Chi-Homura's hold.
+    static bool pressSpent = false;
+    if (usable && in.airborne) {
+        live.bladeAt.store(now, std::memory_order_relaxed);
+        if (in.trigger && !pressSpent) {
+            pressSpent = true;
+            chihomura::TriggerSpent("the air dash's");
+        }
+    }
+    if (!in.trigger) pressSpent = false;
+    float heading = 0.0f;
+    const bool headingKnown = Gaze(&heading);
+    if (!g_airDash.live()) {
+        const bool jump = airdash::InJumpFlight(now);
+        if (in.armed && in.trigger && in.airborne &&
+            g_airDashAir.Ready(s, now, jump, g_airFlight.velocity()[2])) {
+            static debugtools::NearFoe nearby[32];
+            airdash::Foe foes[32];
+            int n = 0;
+            const int listed = debugtools::AllFoesNear(nearby, 32, s.reach, nullptr);
+            for (int i = 0; i < listed; ++i) {
+                if (!StrikableNow(nearby[i].who) ||
+                    !Read(nearby[i].who + 0x180, foes[n].feet, sizeof(foes[n].feet))) {
+                    continue;
+                }
+                foes[n].boss = BossForCut(nearby[i].who);
+                foes[n++].id = nearby[i].who;
+            }
+            airdash::Choice c;
+            int walls = 0;
+            for (int tries = 0; tries < 4; ++tries) {
+                c = airdash::Pick(s, in.at, headingKnown, heading, foes, n);
+                if (c.foe < 0 || !WorldBetween(jin, ignore, in.at, foes[c.foe].feet)) break;
+                foes[c.foe].blocked = true;
+                ++walls;
+                c.foe = -1;
+            }
+            if (c.foe >= 0) {
+                const airdash::Foe& f = foes[c.foe];
+                g_airDash.Begin(f.id, now, tanto ? s.standTanto : s.stand, s, headingKnown, heading);
+                g_airDashAir.Spend();
+                live.byFlight.store(0, std::memory_order_relaxed);
+                live.byCommit.store(0, std::memory_order_relaxed);
+                roommove::NoteFoe(static_cast<uintptr_t>(f.id));
+                xr::TickPulse(0.35f);
+                Log("%s: chosen: %llX, %s (%.0f deg off the gaze, %.1f m away, %.0f cm under the feet; %d in "
+                    "reach, %d behind a wall)%s, with %s",
+                    airdash::kName, static_cast<unsigned long long>(f.id),
+                    c.gazed        ? "looked at"
+                    : headingKnown ? "the nearest ahead"
+                                   : "the nearest (no gaze known)",
+                    c.off, c.apart / 100.0f, in.at[2] - f.feet[2], c.inReach, walls,
+                    f.boss ? ", a boss: no instant kill" : "", tanto ? "the tanto" : "the blade");
+                Log("%s: dashing from %s at most %.0f cm/s in real time", airdash::kName,
+                    jump ? "the jump's flight" : "a fall", s.speed);
+            } else {
+                static uint64_t saidFor = 0;  // once a flight
+                if (saidFor != g_airDashAir.flight()) {
+                    saidFor = g_airDashAir.flight();
+                    Log("%s: the trigger is held in the air, but nobody to dash to: %d listed, %d in reach (%.0f m), "
+                        "%d behind a wall, the rest behind the player",
+                        airdash::kName, n, c.inReach, s.reach / 100.0f, walls);
+                }
+            }
+        }
+    }
+    if (g_airDash.live()) {
+        const uintptr_t target = static_cast<uintptr_t>(g_airDash.target());
+        in.foe = StrikableNow(target) && Read(target + 0x180, in.feet, sizeof(in.feet));
+        static uint32_t swings = 0;
+        if (g_airDash.since(now) == 0) swings = g_swing.number();
+        const airdash::Step step = g_airDash.Update(in);
+        if (step.flies) {
+            live.x.store(step.to[0], std::memory_order_relaxed);
+            live.y.store(step.to[1], std::memory_order_relaxed);
+            live.z.store(step.to[2], std::memory_order_relaxed);
+            live.speed.store(s.speed, std::memory_order_relaxed);
+        }
+        live.flyAt.store(step.flies ? now : 0, std::memory_order_release);
+        airassassin::Live().killAt.store(now, std::memory_order_relaxed);  // no fall damage (LandsSafe)
+        if (step.arrived) {
+            Log("%s: there after %llu ms, %.0f cm from the point%s: the strike is open for %.1f s more",
+                airdash::kName, static_cast<unsigned long long>(g_airDash.since(now)), step.left,
+                in.airborne ? "" : ", on the ground", s.time - static_cast<float>(g_airDash.since(now)) / 1000.0f);
+        }
+        if (step.ended != airdash::End::None) {
+            Log("%s: missed %llX after %llu ms: %s (%u swings; %s; moved by the jump's flight in %u updates, by the move "
+                "commit in %u)",
+                airdash::kName, static_cast<unsigned long long>(target),
+                static_cast<unsigned long long>(g_airDash.since(now)), airdash::EndName(step.ended),
+                g_swing.number() - swings, g_airDash.arrived() ? "there" : "still on the way",
+                live.byFlight.load(std::memory_order_relaxed), live.byCommit.load(std::memory_order_relaxed));
+        }
+    }
+    // The rest of this flight: the gentle rules of a fall do not strike for the player.
+    if (g_airDashAir.spent() && in.airborne) g_airFlight.Spend();
+    AirDashSlow(now);
+}
+
+bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage::Landed& landed, bool thrust,
+                   bool suffering, const float hilt[3], const float tip[3]) {
+    const uint64_t now = GetTickCount64();
+    const uint64_t since = g_airDash.since(now);
+    const bool boss = BossForCut(target);
+    const float before = Health(target);
+    airdash::Shared& live = airdash::Live();
+    // It connects: real time at once, and nothing pulls him any more.
+    g_airDash.Struck(now);
+    live.flyAt.store(0, std::memory_order_release);
+    airassassin::Live().killAt.store(now, std::memory_order_relaxed);
+    Log("%s: struck %llX%s after %llu ms with a %s of %s at %.0f cm/s, %.0f cm over the feet (moved by the jump's "
+        "flight in %u updates, by the move commit in %u)",
+        airdash::kName, static_cast<unsigned long long>(target),
+        target == g_airDash.target() ? "" : " (not the one chosen)", static_cast<unsigned long long>(since),
+        thrust ? "stab" : "cut",
+        g_trackForeign > 0.0f ? "an enemy's weapon" : g_trackTanto ? "the tanto" : "the katana", landed.speed,
+        landed.height, live.byFlight.load(std::memory_order_relaxed), live.byCommit.load(std::memory_order_relaxed));
+    AirDashSlow(now);
+    if (boss || suffering) {
+        Log("%s: %llX is %s: the hit as any other", airdash::kName, static_cast<unsigned long long>(target),
+            boss ? "a boss, no instant kill" : "down already");
+        return false;
+    }
+    Hit own = hit;
+    own.amount = backstab::KillAmount(hit.amount, before);
+    own.throughGuard = true;
+    const char* why = nullptr;
+    if (g_trackTanto) {
+        // The assassination: the game's own kill from above, as a landing on him asks it.
+        tanto::Config config;
+        {
+            std::lock_guard guard(g_tantoLock);
+            config = g_tanto.config;
+        }
+        uint64_t yesKey = 0;
+        if (AskFromAbove(jin, target, config.air, own, true, now, &yesKey, &why)) {
+            Log("%s: the game PLAYS its kill from above on %llX, key %016llX", airdash::kName,
+                static_cast<unsigned long long>(target), static_cast<unsigned long long>(yesKey));
+            arbiter::NoteHit();
+            xr::HitLanded(1.0f, true);
+            KiKill(target, "an assassination from the air");
+            return true;
+        }
+    } else if (g_secondTrack || g_trackForeign > 0.0f || !KatanaOwned() ||
+               !g_finishers.load(std::memory_order_relaxed)) {
+        why = "no game finisher with this blade";
+    } else {
+        // The finisher, as any killing swing's (Meet): a cut that takes a part off is the
+        // player's own; else the game's, by its key only.
+        char cut[640];
+        if (dismember::Qualifies(BlowOf(own, thrust, landed.speed, true, before, hilt, tip, "a real hit", false, false),
+                                 cut, sizeof(cut))) {
+            why = "the cut takes a part off: the player's own";
+        } else {
+            LowerHealth(target, 10.0f);  // so that the game's own attack (a katana's 25) kills, as Meet's
+            if (StartMove(gamemove::Kind::Finisher, target, &own, false, true)) {
+                {
+                    std::lock_guard guard(g_moveLock);
+                    g_pendingKills = true;
+                }
+                Log("%s: the game's finisher on %llX, asked by key", airdash::kName,
+                    static_cast<unsigned long long>(target));
+                arbiter::NoteHit();
+                xr::HitLanded(1.0f, true);
+                KiKill(target, "the game's finisher from the air");
+                return true;
+            }
+            why = "the game did not take its finisher by key (no button in the air)";
+        }
+    }
+    const bool made = MakeHit(own);
+    Log("%s: the mod's own killing hit on %llX %s (%s; %.1f into %.1f health, through the guard)", airdash::kName,
+        static_cast<unsigned long long>(target), made ? "MADE" : "FAILED", why ? why : "?", own.amount, before);
+    if (!made) return true;
+    arbiter::NoteHit();
+    damage::Landed kept = landed;
+    kept.amount = own.amount;
+    kept.killed = true;
+    Remember(kept);
+    FeelHit(own.amount, before, target);
+    ToDismember(own, thrust, landed.speed, true, before, hilt, tip, "a real hit", false, false);
+    return true;
+}
+
+}  // namespace
 
 void GenjutsuStrike(uintptr_t target) { g_genjutsuAsk.store(target, std::memory_order_relaxed); }
 
@@ -12142,6 +12415,10 @@ void Update(uintptr_t jin, uintptr_t ignore, bool twoHands) {
     HachimanStep(jin, ignore, out, now);
     // Genjutsu (GenjutsuGame.h): the stab behind the killer after the swap.
     GenjutsuStrikeStep(jin, ignore, out);
+    // The air dash (AirDash.h), before the gentler rules of a fall, which wait while it runs.
+    AirDashStep(jin, ignore, out, now,
+                g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&
+                    !g_failed.load());
     // The tanto from the air (AirAssassin.h): the landing's target, the game's kill, or the mod's.
     AirAssassinStep(jin, ignore, out, now, dt,
                     g_on.load(std::memory_order_relaxed) && g_ready.load(std::memory_order_relaxed) &&

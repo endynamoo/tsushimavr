@@ -24,6 +24,7 @@
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
 #include "game/AirAssassin.h"
+#include "game/AirDash.h"
 #include "game/BigJump.h"
 #include "game/CombatArbiter.h"
 #include "game/MoveSolveGame.h"
@@ -204,6 +205,44 @@ void SteerToEnemy(safetyhook::Context& ctx, uint32_t id, uint64_t now) {
     }
 }
 
+// The air dash (AirDash.h): this update of the flight goes straight at the point the camera update
+// said, in real time whatever the flight's own dt is, and the game's sweep still stops it at a
+// wall. At the hook (static, +0xC21494..+0xC214C1): xmm0 the damping toward the air steer (0 here: the
+// plain ballistic branch), xmm1 the flight's dt, [rsp+0x20] the acceleration. True: it flew.
+bool DashFlight(safetyhook::Context& ctx, uint64_t now) {
+    static LARGE_INTEGER last{}, frequency{};  // the flight's thread only
+    static bool dashed = false;
+    if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
+    LARGE_INTEGER time{};
+    QueryPerformanceCounter(&time);
+    const float real = static_cast<float>(static_cast<double>(time.QuadPart - last.QuadPart) /
+                                          static_cast<double>(frequency.QuadPart));
+    last = time;
+    airdash::Live().flightAt.store(now, std::memory_order_relaxed);
+    float to[3] = {}, speed = 0.0f, at[3] = {}, vel[3] = {}, out[3] = {};
+    if (!ReadVec(ctx.r8, at) || !ReadVec(ctx.r9, vel)) return false;
+    const bool flies = airdash::Flying(now, to, &speed) && Free();
+    if (flies) {
+        float stack[3] = {}, move[3] = {}, accel[3] = {};
+        uintptr_t accelAt = 0;
+        if (ReadVec(ctx.rsp + 0x20, stack)) std::memcpy(&accelAt, stack, sizeof(accelAt));
+        if (!ReadVec(accelAt, accel)) accel[2] = -airassassin::kGravity;
+        airdash::StepTo(at, to, speed, real, move);
+        if (!airdash::VelocityFor(move, ctx.xmm1.f32[0], accel[2], out)) return false;
+        ctx.xmm0.f32[0] = 0.0f;
+        airdash::Live().byFlight.fetch_add(1, std::memory_order_relaxed);
+    } else if (dashed) {
+        airdash::Rest(vel, out);
+    } else {
+        return false;
+    }
+    dashed = flies;
+    for (int k = 0; k < 3; ++k) WriteFloat(ctx.r9 + 4 * k, out[k]);
+    g_hold.store(0.0f, std::memory_order_relaxed);  // the jump's carried speed is over
+    g_aimId = 0;
+    return flies;
+}
+
 // +0xC214C6, the jump's flight (state 2), before +0xC1B450 integrates it: r9 his velocity (a
 // copy the flight steps and writes back with SetNextPosVel), r8 his place, r14 the person, rdi
 // the skill (+0x88 its gravity, the z of +0x80).
@@ -218,6 +257,7 @@ void OnAir(safetyhook::Context& ctx) {
         float v[3] = {};
         if (ReadVec(ctx.r9, v)) g_airVz.store(v[2], std::memory_order_relaxed);
     }
+    if (DashFlight(ctx, now)) return;
     // No bleed-off: the flight's forward speed held (BigJump.h HoldSpeed; a wall lowers it).
     if (g_holdId.load(std::memory_order_relaxed) == id) {
         float hold = g_hold.load(std::memory_order_relaxed);
