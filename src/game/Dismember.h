@@ -577,6 +577,15 @@ inline constexpr uint64_t kHeadJoint = GameHash("c_head");
 inline constexpr uint64_t kNeckJoints[] = {GameHash("c_neck1"), GameHash("c_neck"),
                                            GameHash("c_neck2"), GameHash("c_neck3"),
                                            GameHash("c_neck4")};
+// The joints the flying head's neck is closed by (Decap.h "The head's neck closed").
+inline constexpr uint64_t kNeckRoot = GameHash("c_neck");
+inline constexpr uint64_t kSpineTop = GameHash("c_spine3");
+inline constexpr uint64_t kShoulders[2] = {GameHash("l_shoulder"), GameHash("r_shoulder")};
+// Straw hats worn hanging on the back (all their vertices are the spine's and the neck's base's): no
+// part of the head. They stay on his body when his head flies.
+inline constexpr uint64_t kBackHats[] = {GameHash("ped_male_strawhat_cone_back_grp"),
+                                         GameHash("ped_male_strawhat_curvedtop_back_grp")};
+inline constexpr bool OnHisBack(uint64_t hash) { return hash == kBackHats[0] || hash == kBackHats[1]; }
 inline constexpr int kNeckJointCount = static_cast<int>(sizeof(kNeckJoints) / sizeof(kNeckJoints[0]));
 
 // --- The head's groups (2026-12-10, docs/DISMEMBER.md "The head's groups") ---------------------

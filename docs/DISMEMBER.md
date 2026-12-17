@@ -316,6 +316,13 @@ On **without the file** (probe and cut, following the game's Blood option). Word
 | `finisher keep\|replace` | keep | keep: the game's finisher plays and the head comes off in it; replace: the cut kills instead of the finisher |
 | `head_fly fragment\|clean\|puppet` | fragment | fragment (2026-12-14): the clean stump AND a flying head, his head's meshes drawn with a palette of their own (docs/DECAPITATION.md "The flying head's own palette"); anything it cannot do falls back to clean. clean: the game's own decapitation look (head groups hidden, the stump shown, the skeleton untouched); puppet: the old flying head (its neck stretches; docs/DECAPITATION.md "Bout 322") |
 | `head_gear rigid\|hide` | rigid | rigid (the default since bout 368, 2026-12-17): the head's gear the game simulates (the Oni masks, their hair and ropes, hanging hair, a helmet's fur) flies rigid on the flying head as it sat in his bind pose; hide: it is hidden with the cut and the rest of the head flies (docs/DECAPITATION.md "Bout 368") |
+| `neck_cap on\|off` | on | 2026-12-17: the flying head's neck closed with one of his arms' own gore caps (docs/DECAPITATION.md "The head's neck closed"). Off hides it at once; on takes the next head |
+| `neck_cap_out <cm>` | 0 | live: that cap farther out of the neck, or into it (-15 to 15) |
+| `neck_cap_size <x>` | 1 | live: its size, of what closes the neck (0.2 to 4) |
+| `neck_cap_turn <deg>` | 0 | live: turned about the neck |
+| `neck_shrink <x>` | 0.36, a brute's 0.42 | live: how far the skin of the collar is drawn in to the neck's end (0.2 to 1; 1: the wide collar as the mesh has it) |
+| `body_cap on\|off` | on | a man with no neck stump (a brute) gets his other arm's cap on his shoulders (taken at the cut) |
+| `body_cap_up <cm>`, `body_cap_size <x>` | 0, 1 | live: that one, higher and larger |
 | `game_pieces drop\|keep` | drop | a piece the game's finisher left hanging on his joint is let go with the game's own DROP once the ragdoll takes him, or `piece_drop_ms` after his death |
 | `piece_drop_ms <ms>` | 1500 | that wait after his death (0 to 10000) |
 | `piece_away <cm/s>` | 200 | every game piece is pushed this fast away from his body across the ground, and `lift` up (0: the game's own 50 cm/s only) |
