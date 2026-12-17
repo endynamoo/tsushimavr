@@ -259,7 +259,7 @@ inline constexpr int kMostAsk = 6;  // a strike asks at most this many, in one f
 
 struct Context {
     bool head = false;      // the strike met the head or neck: the beheading first
-    bool mayBehead = false; // elsewhere too the beheading is one of the kills (the perfect counters)
+    bool mayBehead = false; // elsewhere too the beheading is one of the kills (nobody's since bout 378)
     uint8_t stroke = 0;     // kThrust, kFromRight...: the kills that suit it first (0: all alike)
     bool behind = false;    // the samurai stands behind him
     bool brute = false;     // a brute's body: the kills made for it first
@@ -273,14 +273,15 @@ struct Order {
 
 inline constexpr uint64_t kPlunge = 0x0F2E4D09AEDED8E2ull;       // dfa_light
 inline constexpr uint64_t kPlungeHeavy = 0x0F2E4D0995CFB51Full;  // dfa_heavy
-inline constexpr uint64_t kFromLedge = 0xB09DF8EEC81D1F13ull;    // fear_kill_quick_dfa_ledge
 
 // Whether a kill may be asked here at all.
 inline bool Eligible(const Kill& k, const Context& c, Blade blade) {
     if (!(k.with & (blade == Blade::Katana ? kWithKatana : kWithTanto))) return false;
     if (c.air) {
         if (k.key == kPlunge) return true;
-        return k.needs == Needs::Air && k.seconds > 0.0f && k.key != kFromLedge && (k.key != kPlungeHeavy || c.brute);
+        // Never a beheading (the owner, bout 378: "Beheading should only happen from RT situation on the
+        // ground, the in air one is only air assassination. Same with tanto").
+        return k.needs == Needs::Air && !k.head && k.seconds > 0.0f && (k.key != kPlungeHeavy || c.brute);
     }
     if (k.side == Side::Front && c.behind) return false;
     if (k.side == Side::Back && !c.behind) return false;
@@ -309,8 +310,8 @@ public:
             }
             const bool fits = c.stroke != 0 && (k.fits & c.stroke) != 0;
             int r = c.head && k.head ? 0 : k.needs == Needs::Brute ? 1 : fits ? 2 : 3;
-            if (Lately(k.key) && r > 0) r = 4;  // the beheading of a head strike is never put off
-            if (Failing(i)) r = 5;
+            if (Lately(k.key) && r > 0) r = k.key == last_[0] ? 5 : 4;  // the beheading of a head strike is never put off
+            if (Failing(i)) r = 6;
             at[n] = i;
             rank[n++] = r;
         }
@@ -322,7 +323,7 @@ public:
         }
         Order o;
         const int room = sure ? kMostAsk - 1 : kMostAsk;
-        for (int r = 0; r <= 5; ++r) {
+        for (int r = 0; r <= 6; ++r) {
             for (int i = 0; i < n && o.count < room; ++i) {
                 if (rank[i] == r) o.kill[o.count++] = &kKills[at[i]];
             }

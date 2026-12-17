@@ -22,6 +22,10 @@ void GuardMet(int side, const char* name, uintptr_t attacker, const float at[3],
 void BladeMet();
 // A bash on `target`, before its hit is made; `push` cm/s along its face.
 void Bash(int side, const char* name, uintptr_t jin, uintptr_t target, const float at[3], float push, bool launch);
+// A blade of the player's met an ENEMY's shield of `type` (the owner, bout 378: "When we hit the shield
+// with the sword there needs to be the sound of the shield clash"): the game's own shield block there, at
+// the next image. Any thread; the same shield once in kStruckMs.
+void Struck(int type, uintptr_t bearer, const float at[3], float speed);
 // Every hit the mod makes: another than the contact's own is a blade's, with its own sounds.
 void NoteHit(uintptr_t target);
 // Each image: the sound that is due, and the log's line once the contact is over.

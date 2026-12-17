@@ -295,9 +295,9 @@ void TestAir() {
         bool only = true, varied = true, some = true;
         for (int i = 0; i < 60; ++i) {
             const Order o = p.Next(c, blade);
-            some = some && o.count >= 3;
+            some = some && o.count >= 2;
             for (int k = 0; k < o.count; ++k) {
-                only = only && (o.kill[k]->needs == Needs::Air || o.kill[k]->key == kPlunge) && o.kill[k]->key != kFromLedge &&
+                only = only && (o.kill[k]->needs == Needs::Air || o.kill[k]->key == kPlunge) && !o.kill[k]->head &&
                        o.kill[k]->key != kPlungeHeavy;
             }
             varied = varied && o.kill[0]->key != was;
@@ -306,8 +306,8 @@ void TestAir() {
             p.Answered(was, true);
             p.Ended(was, true);
         }
-        Check("air: at least three kills", some);
-        Check("air: from above only, the brutes' not for others", only);
+        Check("air: at least two kills", some);
+        Check("air: from above only, never a beheading, the brutes' not for others", only);
         Check("air: never the same twice running", varied);
         Check("air: the plunge is one of them, not the last resort", plunges >= 10 && plunges <= 30);
     }

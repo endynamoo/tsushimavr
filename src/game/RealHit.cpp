@@ -4786,6 +4786,9 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         g_metSwing = g_swing.number();
         bladebody::NoteGuarded(bladebody::SlotOf(g_trackTanto, g_trackForeign > 0.0f, g_secondTrack), target);
+        if (enemyguard::IsShield(guard.type)) {
+            shieldsound::Struck(guard.type, guard.owner ? guard.owner : target, ray.at, speed);
+        }
         NoteBladeMet(g_swing.number(), target);
         g_guardedTarget.store(target, std::memory_order_relaxed);
         g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
@@ -10912,7 +10915,6 @@ bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const Co
     // ... it should be alot of different ones"): the katana's forty, or the hidden tanto's, the stomach
     // stab among them; the plunge only when nothing else is taken.
     katanafinish::Context context;
-    context.mayBehead = true;
     context.stroke = cc.thrust ? katanafinish::kThrust : 0;
     context.brute = FoeOf(target).foe == guardstagger::Foe::Brute;
     int asked = 0;
@@ -10923,12 +10925,6 @@ bool CounterFinisher(uintptr_t jin, uintptr_t ignore, uintptr_t target, const Co
     const char* kill = started ? play->name : "?";
     if (started) {
         yesKey = play->key;
-        if (play->head) {
-            g_headDue = HeadDue{};
-            g_headDue.target = target;
-            g_headDue.at = now;
-            g_headDue.byGame = true;
-        }
     } else {
         why = "the game took none of its kills";
     }
@@ -12775,12 +12771,6 @@ bool AirDashStrike(uintptr_t jin, uintptr_t target, const Hit& hit, const damage
         const katanafinish::Kill* play =
             PlayKill(airdash::kName, jin, target, own, context,
                      katana ? katanafinish::Blade::Katana : katanafinish::Blade::Tanto, before, 2.0f * before, false, now, &asked);
-        if (play && play->head) {
-            g_headDue = HeadDue{};
-            g_headDue.target = target;
-            g_headDue.at = now;
-            g_headDue.byGame = true;
-        }
         uint64_t yesKey = play ? play->key : 0;
         if (play || AskFromAbove(jin, target, config.air, own, true, now, &yesKey, &why)) {
             Log("%s: the game PLAYS its kill from above on %llX, key %016llX", airdash::kName,

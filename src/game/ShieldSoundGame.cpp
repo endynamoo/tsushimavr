@@ -1,5 +1,7 @@
 #include "game/ShieldSoundGame.h"
 
+#include "game/WeaponTypes.h"
+
 #include <windows.h>
 
 #include <atomic>
@@ -150,7 +152,83 @@ void PlayOwed(uintptr_t jin) {
     if (g_now.c.number == n.c.number) std::snprintf(g_now.played, sizeof(g_now.played), "%s%s", game, own);
 }
 
+// The player's blade on an enemy's shield: its own small queue, so it never ends a contact of the held
+// shield's nor drops a sound.
+constexpr uint64_t kStruckMs = 180;
+constexpr int kMostStruck = 4;
+struct StruckBlow {
+    bool owed = false;
+    Shield shield = Shield::Round;
+    uintptr_t bearer = 0;
+    uint64_t at = 0;
+    float where[3] = {};
+    float speed = 0.0f;
+};
+std::mutex g_struckLock;
+StruckBlow g_struck[kMostStruck];
+std::atomic<bool> g_struckOwed{false};
+
+// The game's thread.
+void PlayStruck(uintptr_t jin) {
+    if (!g_struckOwed.exchange(false, std::memory_order_relaxed)) return;
+    Settings s;
+    {
+        std::lock_guard lock(g_lock);
+        s = g_settings;
+    }
+    StruckBlow due[kMostStruck];
+    {
+        std::lock_guard lock(g_struckLock);
+        for (int i = 0; i < kMostStruck; ++i) {
+            due[i] = g_struck[i];
+            g_struck[i].owed = false;
+        }
+    }
+    static uint32_t number = 0;
+    for (const StruckBlow& b : due) {
+        if (!b.owed || !s.on) continue;
+        ++number;
+        const uint64_t cue = CueFor(s, b.shield, Event::Block);
+        int made = 0;
+        if (s.source != Source::Synth && jin && std::isfinite(b.where[0] + b.where[1] + b.where[2])) {
+            t_playing = true;
+            made = chihomura::SoundPlayOnce(jin, cue, b.where);
+            t_playing = false;
+        }
+        const float volume = s.volume * Power(Event::Block, b.speed);
+        bool own = false;
+        if (s.source != Source::Game || made != 1) own = jutsusound::Shield(false, 100000 + number, 1, volume);
+        if (number <= 60) {
+            const char* name = NameOf(cue);
+            Log("shield sound: the player's blade on the shield of %llX at %.0f cm/s: the game's %s %s%s",
+                static_cast<unsigned long long>(b.bearer), b.speed, name ? name : "cue",
+                made == 1 ? "played" : "NOT played", own ? ", the mod's own thud too" : "");
+        }
+    }
+}
+
 }  // namespace
+
+void Struck(int type, uintptr_t bearer, const float at[3], float speed) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_struckLock);
+    StruckBlow* into = &g_struck[0];
+    for (StruckBlow& b : g_struck) {
+        if (b.bearer == bearer) {
+            if (now - b.at < kStruckMs) return;
+            into = &b;
+            break;
+        }
+        if (b.at < into->at) into = &b;
+    }
+    into->owed = true;
+    into->shield = type == 18 ? Shield::Tall : weapontypes::IsShield(type) && type != 17 ? Shield::Buckler : Shield::Round;
+    into->bearer = bearer;
+    into->at = now;
+    std::memcpy(into->where, at, sizeof(into->where));
+    into->speed = std::isfinite(speed) ? speed : 0.0f;
+    g_struckOwed.store(true, std::memory_order_relaxed);
+}
 
 void SetFile(bool there, const std::string& text) {
     static bool said = false;
@@ -222,6 +300,7 @@ void NoteHit(uintptr_t target) {
 }
 
 void Tick(uintptr_t jin) {
+    PlayStruck(jin);
     if (!g_until.load(std::memory_order_relaxed)) return;
     PlayOwed(jin);
     std::lock_guard lock(g_lock);

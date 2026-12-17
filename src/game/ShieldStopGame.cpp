@@ -1,5 +1,7 @@
 #include "game/ShieldStopGame.h"
 
+#include "game/ShieldSoundGame.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -296,7 +298,11 @@ bool Stop(int slot, const float world[16], const float frame[16], const weaponco
     const float hand = std::sqrt(bladetouch::Dot(r.fix[0].move, r.fix[0].move));
     w.back = r.touching && r.push > kRest ? w.back + (dt < 0.5f ? dt : 0.0f) : 0.0f;
     const bool over = r.touching && Over(g_config, hand, w.back);
-    if (r.event == weaponcollide::Event::Clash) ++g_tally.clashes;
+    if (r.event == weaponcollide::Event::Clash) {
+        ++g_tally.clashes;
+        float board[16];
+        if (at && FrameOf(at->thing, board)) shieldsound::Struck(at->type, at->bearer, board + 12, 600.0f);
+    }
     if (r.event == weaponcollide::Event::Touch) ++g_tally.touches;
     if (r.event == weaponcollide::Event::Through) {
         ++g_tally.through;
