@@ -109,8 +109,10 @@ struct Settings {
     float backDeg = kDefaultBackDeg;
     // The move's view (MoveView below): back from his neck base along his heading, up, and the
     // room pitched down, in the kill moves only.
-    float viewBackCm = 40.0f;
-    float viewUpCm = 20.0f;
+    // 2026-12-17 (the owner: "Place the camera a bit more out and a bit more down when
+    // finishers/assassinations happen"): 65 and 8, were 40 and 20.
+    float viewBackCm = 65.0f;
+    float viewUpCm = 8.0f;
     float viewTiltDeg = 12.0f;
     bool operator==(const Settings& o) const {
         return on == o.on && turnDeg == o.turnDeg && fade == o.fade && head == o.head &&

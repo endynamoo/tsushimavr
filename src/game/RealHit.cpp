@@ -9544,6 +9544,7 @@ void ShieldCounter(uintptr_t jin, uintptr_t ignore, bool may, const shieldbash::
 struct BashFace {
     float normal[3] = {};  // its outer face (unit)
     float centre[3] = {};  // its middle
+    float root[3] = {};    // Jin's place: a push is measured away from it, toward whom it meets
     int side = -1;         // the hand: 0 the left, 1 the right
     float mass = 0.0f;
     const char* name = "a shield";  // a literal
@@ -9556,7 +9557,9 @@ struct BashFace {
 // alive, no ally, once a stroke; held just after a block). True if it hit.
 bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, const float velocity[3],
                     const BashFace& face, shieldbash::Stroke* stroke) {
-    const shieldbash::Facing f = shieldbash::FaceInto(face.normal, velocity, face.centre, ray.at);
+    const float toward[3] = {ray.at[0] - face.root[0], ray.at[1] - face.root[1], 0.0f};
+    shieldbash::Facing f = shieldbash::PushToward(velocity, toward);
+    f.ahead = shieldbash::FaceInto(face.normal, velocity, face.centre, ray.at).ahead;  // for the log
     const shieldbash::Grade grade = f.ok ? shieldbash::GradeOf(f.push, face.config) : shieldbash::Grade::None;
     const int side = face.side == 0 ? 0 : 1;
     const char* hand = unarmed::HandName(side);
@@ -9570,10 +9573,10 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
             if (!f.ok) {
                 ++g_bashTally.edge;
             }
-            Log("shield bash: %s (the %s hand) met %llX at %.0f cm/s, but NO bash: %s (%.0f cm/s along its "
-                "face, %.0f deg off it; the point %.0f cm %s it)",
+            Log("shield bash: %s (the %s hand) met %llX at %.0f cm/s, but NO bash: %s (%.0f cm/s toward "
+                "him, %.0f deg off that; the point %.0f cm %s it)",
                 face.name, hand, static_cast<unsigned long long>(who), f.speed,
-                f.ok ? "slower than shield_bash_hit along its face" : f.why, f.push, f.off, std::fabs(f.ahead),
+                f.ok ? "slower than shield_bash_hit toward him" : f.why, f.push, f.off, std::fabs(f.ahead),
                 f.ahead < 0.0f ? "behind" : "in front of");
         }
         return false;
@@ -9824,6 +9827,7 @@ void ShieldBashUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         shieldbash::ToWorld(local[i], feed.frame, here[i]);
     }
     std::memcpy(face.centre, here[0], sizeof(face.centre));
+    std::memcpy(face.root, feed.root, sizeof(face.root));
     face.side = feed.side;
     face.mass = feed.mass;
     face.name = feed.name && feed.name[0] ? feed.name : "a shield";
@@ -9841,7 +9845,10 @@ void ShieldBashUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         for (int k = 0; k < 3; ++k) {
             velocity[i][k] = (here[i][k] - last[i][k]) / dt - rootMove[k];
             size += velocity[i][k] * velocity[i][k];
-            push += velocity[i][k] * face.normal[k];
+        }
+        {  // away from Jin on the ground: toward whoever it can meet (PushToward)
+            const float out[3] = {here[i][0] - feed.root[0], here[i][1] - feed.root[1], 0.0f};
+            push = shieldbash::PushToward(velocity[i], out).push;
         }
         jump = jump || !(std::sqrt(size) <= swing::kFastest);
         if (std::isfinite(push)) {

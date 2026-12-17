@@ -33,14 +33,14 @@ using shieldbash::Grade;
 void TestGrade() {
     const shieldbash::Config c;
     Check("grade: the owner's numbers by default",
-          c.on && c.hit == 150.0f && c.launch == 450.0f && c.force == 1.0f && Near(c.damage, 0.1f));
+          c.on && c.hit == 150.0f && c.launch == 700.0f && c.force == 1.0f && Near(c.damage, 0.1f));
     Check("grade: still is nothing", shieldbash::GradeOf(0.0f, c) == Grade::None);
     Check("grade: a nudge is nothing", shieldbash::GradeOf(149.0f, c) == Grade::None);
     Check("grade: a normal swing bumps", shieldbash::GradeOf(150.0f, c) == Grade::Hit &&
                                              shieldbash::GradeOf(300.0f, c) == Grade::Hit &&
                                              shieldbash::GradeOf(449.0f, c) == Grade::Hit);
     Check("grade: a super hard swing sends flying",
-          shieldbash::GradeOf(450.0f, c) == Grade::Launch && shieldbash::GradeOf(1200.0f, c) == Grade::Launch);
+          shieldbash::GradeOf(700.0f, c) == Grade::Launch && shieldbash::GradeOf(1200.0f, c) == Grade::Launch);
     Check("grade: the back's push (below 0) is nothing", shieldbash::GradeOf(-600.0f, c) == Grade::None);
     Check("grade: not a number is nothing", shieldbash::GradeOf(NAN, c) == Grade::None &&
                                                 shieldbash::GradeOf(INFINITY, c) == Grade::None);
@@ -93,7 +93,7 @@ void TestWords() {
     char text[2048];
     Check("words: described with take",
           enemyweapons::DescribeSwitch(plain, text, sizeof(text)) > 0 &&
-              std::strstr(text, "shield bashes") != nullptr && std::strstr(text, "450") != nullptr);
+              std::strstr(text, "shield bashes") != nullptr && std::strstr(text, "700") != nullptr);
     Check("words: described noshield_bash",
           enemyweapons::DescribeSwitch(off, text, sizeof(text)) > 0 && std::strstr(text, "noshield_bash") != nullptr);
     Check("words: no bash said with noshields",
@@ -207,20 +207,20 @@ void TestStroke() {
 void TestLaunch() {
     const shieldbash::Config c;
     // The tall shield (mass 2.2) at shield_bash_launch: impulse 1, the parry kick's 4 m.
-    const float tall = shieldbash::Impulse(450.0f, 2.2f, c);
+    const float tall = shieldbash::Impulse(700.0f, 2.2f, c);
     Check("launch: the tall shield at shield_bash_launch is 1", Near(tall, 1.0f));
     Check("launch: 4 m", Near(shieldbash::LaunchDistance(tall, c), 400.0f, 0.5f));
     Check("launch: the game's Throw at 600 cm/s", Near(shieldbash::ThrowSpeed(tall, c), 600.0f, 0.5f) &&
                                                      Near(shieldbash::ThrowLift(tall), 200.0f));
     // Harder: farther; the round shield (1.3) needs a harder swing for the same; the buckler less.
-    const float hard = shieldbash::Impulse(900.0f, 2.2f, c);
-    const float round = shieldbash::Impulse(450.0f, 1.3f, c);
+    const float hard = shieldbash::Impulse(1400.0f, 2.2f, c);
+    const float round = shieldbash::Impulse(700.0f, 1.3f, c);
     Check("launch: harder goes farther", hard > tall && Near(hard, 2.0f) &&
                                              shieldbash::LaunchDistance(hard, c) > shieldbash::LaunchDistance(tall, c));
-    Check("launch: by the shield's mass", round < tall && Near(round, 450.0f * 1.3f / (450.0f * 2.2f)));
+    Check("launch: by the shield's mass", round < tall && Near(round, 700.0f * 1.3f / (700.0f * 2.2f)));
     Check("launch: held in range", Near(shieldbash::Impulse(5000.0f, 2.2f, c), shieldbash::kMostImpulse) &&
                                        Near(shieldbash::Impulse(450.0f, 0.1f, c), shieldbash::kLeastImpulse));
-    Check("launch: an unknown mass is the tall shield's", Near(shieldbash::Impulse(450.0f, NAN, c), 1.0f));
+    Check("launch: an unknown mass is the tall shield's", Near(shieldbash::Impulse(700.0f, NAN, c), 1.0f));
     Check("launch: the throw at most an explosion's", shieldbash::ThrowSpeed(shieldbash::kMostImpulse, c) <=
                                                           shieldbash::kThrowMost &&
                                                       shieldbash::ThrowLift(shieldbash::kMostImpulse) <= 300.0f);
@@ -292,7 +292,7 @@ void TestTally() {
 void TestDescribe() {
     char text[512];
     shieldbash::Describe(shieldbash::Config{}, text, sizeof(text));
-    Check("describe: the words", std::strstr(text, "150") != nullptr && std::strstr(text, "450") != nullptr &&
+    Check("describe: the words", std::strstr(text, "150") != nullptr && std::strstr(text, "700") != nullptr &&
                                      std::strstr(text, "counters") != nullptr);
     shieldbash::Config off;
     off.on = false;
@@ -300,9 +300,26 @@ void TestDescribe() {
     Check("describe: noshield_bash", std::strstr(text, "guards only") != nullptr);
 }
 
+// 2026-12-17 (bout 369): a bash by the push toward the person, whatever part of the shield leads.
+void TestToward() {
+    const float him[3] = {100.0f, 0.0f, 0.0f};
+    const float push[3] = {473.0f, 0.0f, 0.0f}, side[3] = {0.0f, 473.0f, 0.0f}, back[3] = {-300.0f, 0.0f, 0.0f},
+                slant[3] = {300.0f, 300.0f, 0.0f}, lift[3] = {50.0f, 0.0f, 600.0f}, still[3] = {0.0f, 0.0f, 0.0f};
+    const shieldbash::Config c;
+    const shieldbash::Facing f = shieldbash::PushToward(push, him);
+    Check("toward: a push at him bumps", f.ok && Near(f.push, 473.0f, 0.5f) && shieldbash::GradeOf(f.push, c) == Grade::Hit);
+    Check("toward: past him is none", !shieldbash::PushToward(side, him).ok);
+    Check("toward: away from him is none", !shieldbash::PushToward(back, him).ok);
+    Check("toward: on a slant counts by its share", shieldbash::PushToward(slant, him).ok && Near(shieldbash::PushToward(slant, him).push, 300.0f, 0.5f));
+    Check("toward: a lift is none", !shieldbash::PushToward(lift, him).ok);
+    Check("toward: still is none", !shieldbash::PushToward(still, him).ok);
+    Check("toward: his place not known is none", !shieldbash::PushToward(push, still).ok);
+}
+
 }  // namespace
 
 int main() {
+    TestToward();
     TestGrade();
     TestValid();
     TestWords();

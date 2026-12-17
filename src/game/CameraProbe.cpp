@@ -1208,6 +1208,7 @@ std::atomic<float> g_roomLead{10.0f};
 std::atomic<bool> g_saddleLead{true};
 std::atomic<bool> g_mountLeadZero{true};
 std::atomic<float> g_saddleForward{15.0f};
+std::atomic<float> g_saddleEyeBack{8.0f};  // room_scale.txt saddle_eye (SaddleLead.h)
 std::atomic<float> g_saddleBack{10.0f};
 std::atomic<float> g_saddleSide{12.0f};
 // The bubble's eye over his drawn neck base (cm, world up) in the last image, for the room
@@ -26113,6 +26114,24 @@ void OnSetPose(SafetyHookContext& ctx) {
                 eye[14] += vs.viewUpCm * w;
             }
         }
+        // In the saddle the eye a little further back (SaddleLead.h eyeBack), eased over 0.3 s at the
+        // mount and the dismount; never in a kill move, which has its own view.
+        {
+            static float share = 0.0f;
+            static uint64_t at = 0;
+            const float dt = at != 0 && now - at <= 500 ? static_cast<float>(now - at) / 1000.0f : 0.0f;
+            at = now;
+            const bool want = bodyHero && HeroRiding() == 1 && !moveViewOn;
+            share = std::fmax(0.0f, std::fmin(1.0f, share + (want ? dt : -dt) / 0.3f));
+            const float back = g_saddleEyeBack.load(std::memory_order_relaxed) * share * share * (3.0f - 2.0f * share);
+            if (back > 0.01f) {
+                const float along = std::isfinite(jinFront) ? jinFront : facing;
+                movefollow::ApplyMoveView(centre, along, back, 0.0f, 0.0f);
+                movefollow::ApplyMoveView(restView, along, back, 0.0f, 0.0f);
+                eye[12] -= std::cos(along) * back;
+                eye[13] -= std::sin(along) * back;
+            }
+        }
         nativespine::NeckLean(centre, restView, lean,
                               g_neckBack.load(std::memory_order_relaxed),
                               g_neckDown.load(std::memory_order_relaxed));
@@ -30459,6 +30478,13 @@ void ControlThread() {
             const bool leadChanged = g_saddleLead.exchange(saddleLead) != saddleLead;
             const bool zeroChanged = g_mountLeadZero.exchange(mountZero) != mountZero;
             const bool forwardChanged = g_saddleForward.exchange(saddleBox.forward) != saddleBox.forward;
+            const bool eyeChanged = g_saddleEyeBack.exchange(saddleBox.eyeBack) != saddleBox.eyeBack;
+            static bool eyeSaid = false;
+            if (eyeChanged || !eyeSaid) {
+                eyeSaid = true;
+                Log("room: in the saddle: the eye %.0f cm back along his heading (room_scale.txt saddle_eye)",
+                    saddleBox.eyeBack);
+            }
             const bool backChanged = g_saddleBack.exchange(saddleBox.back) != saddleBox.back;
             const bool sideChanged = g_saddleSide.exchange(saddleBox.side) != saddleBox.side;
             static bool saddleSaid = false;
