@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -64,20 +65,22 @@ struct Weapon {
     bladetouch::Correction fix;
     float pivot[3] = {};
     uint64_t tick = 0;
-    // The log.
-    uint64_t since = 0;
-    float most = 0.0f;
+    float world[16] = {};  // the samurai's root at that image
+    float back = 0.0f;     // s the blade has been held back
+    uint64_t since = 0;    // the log's last line
 };
 Weapon g_weapons[kSlots];
 struct Tally {
     unsigned touches = 0, clashes = 0, through = 0;
+    unsigned refused = 0;  // blows
     float most = 0.0f;
-    uint64_t said = 0;
+    // The looks: people near and shields at most, and things refused (why none was ever found, bouts 370 to 376).
+    int people = 0, shields = 0;
+    unsigned looks = 0, noHolder = 0, notHis = 0, badBox = 0;
 };
 Tally g_tally;
 
 std::atomic<bool> g_on{false};
-std::atomic<bool> g_low{false};
 
 // The game's frame of it, its axes 1 long. False: not one.
 bool FrameOf(uintptr_t thing, float out[16]) {
@@ -93,25 +96,29 @@ bool FrameOf(uintptr_t thing, float out[16]) {
     return std::isfinite(out[12] + out[13] + out[14]);
 }
 
-void Say(const Shield& s, const float low[3], const float high[3]) {
+void Say(const Shield& s, const float low[3], const float high[3], bool measured, bool plate) {
     static int32_t said[8] = {};
     for (int32_t& t : said) {
         if (t == s.type) return;
         if (t == 0) {
             t = s.type;
-            Log("shield stop: type %d: its box x %.1f..%.1f, y %.1f..%.1f, z %.1f..%.1f cm; its board %.0f by %.0f cm "
+            Log("shield stop: type %d: its box x %.1f..%.1f, y %.1f..%.1f, z %.1f..%.1f cm; its board%s %.0f by %.0f cm "
                 "(%s), at y %.1f, %.1f thick (`face`, `thick`, `grow`)",
-                s.type, low[0], high[0], low[1], high[1], low[2], high[2], 2.0f * s.plate.halfX, 2.0f * s.plate.halfZ,
-                s.plate.round ? "round" : "long", s.plate.y, 2.0f * s.plate.half);
+                s.type, low[0], high[0], low[1], high[1], low[2], high[2],
+                measured ? " (the mesh's measures)" : plate ? " (its box's)" : ": NONE, not a shield's box:",
+                2.0f * s.plate.halfX, 2.0f * s.plate.halfZ, s.plate.round ? "round" : "long", s.plate.y,
+                2.0f * s.plate.half);
             return;
         }
     }
 }
 
-int Scan(const Config& c, Shield* out) {
+int Scan(const Config& c, Shield* out, Tally* seen) {
     debugtools::NearFoe foes[16];
     const int n = debugtools::AllFoesNear(foes, 16, kReach, nullptr);
     int count = 0;
+    ++seen->looks;
+    seen->people = n;
     for (int i = 0; i < n && count < kMostShields; ++i) {
         uintptr_t holder = 0, owner = 0, items = 0;
         int32_t things = 0;
@@ -120,27 +127,37 @@ int Scan(const Config& c, Shield* out) {
             !ReadValue(holder + deathprobe::kHolderOwner, &owner) || owner != who ||
             !ReadValue(holder + deathprobe::kItems, &items) || !ReadValue(holder + deathprobe::kItemCount, &things) ||
             things <= 0 || things > enemyweapons::kMostThings) {
+            ++seen->noHolder;
             continue;
         }
         for (int32_t k = 0; k < things && count < kMostShields; ++k) {
-            uintptr_t thing = 0, def = 0, its = 0;
+            uintptr_t thing = 0, def = 0, its = 0, whose = 0;
             int32_t type = 0;
             float box[8];
             if (!ReadValue(items + static_cast<uintptr_t>(k) * 8, &thing) || !ReadValue(thing + enemyweapons::kDef, &def) ||
-                !ReadValue(def + enemyweapons::kDefType, &type) || !weapontypes::IsShield(type) ||
-                !ReadValue(thing + enemyweapons::kHolderOf, &its) || its != holder ||
-                !Read(def + enemyweapons::kDefBox, box, sizeof(box))) {
+                !ReadValue(def + enemyweapons::kDefType, &type) || !weapontypes::IsShield(type)) {
+                continue;
+            }
+            if (!ReadValue(thing + enemyweapons::kHolderOf, &its) || !ReadValue(its + deathprobe::kHolderOwner, &whose) ||
+                whose != who || !Read(def + enemyweapons::kDefBox, box, sizeof(box))) {
+                ++seen->notHis;
                 continue;
             }
             Shield s;
             s.thing = thing;
             s.bearer = who;
             s.type = type;
-            if (!PlateOf(box, box + 4, c, &s.plate)) continue;
-            Say(s, box, box + 4);
+            const bool measured = MeasuredPlate(type, c, &s.plate);
+            const bool plate = measured || PlateOf(box, box + 4, c, &s.plate);
+            Say(s, box, box + 4, measured, plate);
+            if (!plate) {
+                ++seen->badBox;
+                continue;
+            }
             out[count++] = s;
         }
     }
+    seen->shields = count;
     return count;
 }
 
@@ -154,17 +171,15 @@ void SetFile(bool exists, const std::string& text) {
     g_config = next;
     g_tick = 0;
     g_on.store(next.on, std::memory_order_relaxed);
-    g_low.store(next.low, std::memory_order_relaxed);
     if (next.on) {
-        Log("shield stop: ON: an enemy's shield stops the drawn blade at any speed, up to %.0f cm past it; "
-            "his guard down, a swing that crosses it %s (shield_stop.txt)",
-            next.most, next.low ? "is stopped by the wood" : "lands");
+        Log("shield stop: ON: an enemy's shield stops the drawn blade at any speed, the hand at most %.0f cm and %.1f s; "
+            "his guard down, a swing that crosses it %s; his guard broken, %s (shield_stop.txt)",
+            next.most, next.hold, next.low ? "is stopped by the wood" : "lands",
+            next.broken ? "the wood still stops it" : "it lands");
     } else {
         Log("shield stop: off%s", exists ? "" : " (no shield_stop.txt)");
     }
 }
-
-bool LowStops() { return g_on.load(std::memory_order_relaxed) && g_low.load(std::memory_order_relaxed); }
 
 void Step(uintptr_t jin) {
     static uint64_t scanned = 0;
@@ -175,35 +190,45 @@ void Step(uintptr_t jin) {
         return;
     }
     const uint64_t now = GetTickCount64();
+    Tally seen;
+    static Config c;
     if (now - scanned >= kScanMs) {
         scanned = now;
-        Config c;
         {
             std::lock_guard guard(g_lock);
             c = g_config;
         }
-        count = Scan(c, shields);
+        count = Scan(c, shields, &seen);
     }
     for (int i = 0; i < count; ++i) {
-        shields[i].stands = realhit::ShieldStands(shields[i].bearer);
+        shields[i].stands = realhit::ShieldStands(shields[i].bearer, c.broken);
         shields[i].up = fakeattack::GuardWindow(shields[i].bearer) == 1;
     }
+    static uint64_t saidAt = 0;
     Tally said;
     {
         std::lock_guard guard(g_lock);
         std::memcpy(g_shields, shields, sizeof(shields));
         g_count = count;
         g_tick = now;
-        if ((g_tally.touches || g_tally.clashes) && now - g_tally.said >= 10000) {
+        g_tally.people = (std::max)(g_tally.people, seen.people);
+        g_tally.shields = (std::max)(g_tally.shields, seen.shields);
+        g_tally.looks += seen.looks;
+        g_tally.noHolder += seen.noHolder;
+        g_tally.notHis += seen.notHis;
+        g_tally.badBox += seen.badBox;
+        if (now - saidAt >= 10000) {
+            saidAt = now;
             said = g_tally;
             g_tally = Tally{};
-            g_tally.said = now;
         }
     }
-    if (said.touches || said.clashes) {
-        Log("shield stop: the last 10 s: %u slow touches and %u fast ones held at an enemy's shield, at most %.1f cm "
-            "from the hand; let through %u",
-            said.touches, said.clashes, said.most, said.through);
+    if (said.people > 0) {
+        Log("shield stop: the last 10 s: %d people within %.1f m, %d shield(s) (%u looks; refused: %u people with no "
+            "holder, %u shields not theirs, %u with no board); %u slow touches and %u fast ones held, at most %.1f cm "
+            "from the hand; let through %u; %u blow(s) refused",
+            said.people, kReach / 100.0f, said.shields, said.looks, said.noHolder, said.notHis, said.badBox,
+            said.touches, said.clashes, said.most, said.through, said.refused);
     }
 }
 
@@ -257,22 +282,33 @@ bool Stop(int slot, const float world[16], const float frame[16], const weaponco
     if (!at) {
         w.pair.Reset();
         w.thing = 0;
+        w.back = 0.0f;
         return false;
     }
     if (at->thing != w.thing) {
         w.pair.Reset();
         w.thing = at->thing;
+        w.back = 0.0f;
     }
     const weaponcollide::Result r = w.pair.Update(frame, shape, hands, board, ShapeOf(at->plate), 1.0f,
                                                   active && at->stands && Holds(g_config, at->up, w.pair.touching(), speed), dt, turnLength);
     const bool moved = r.push > 0.05f;
+    const float hand = std::sqrt(bladetouch::Dot(r.fix[0].move, r.fix[0].move));
+    w.back = r.touching && r.push > kRest ? w.back + (dt < 0.5f ? dt : 0.0f) : 0.0f;
+    const bool over = r.touching && Over(g_config, hand, w.back);
     if (r.event == weaponcollide::Event::Clash) ++g_tally.clashes;
     if (r.event == weaponcollide::Event::Touch) ++g_tally.touches;
     if (r.event == weaponcollide::Event::Through) {
         ++g_tally.through;
-        Log("shield stop: let through the shield of %llX: the hand has the blade more than %.0f cm past it, or turned "
-            "more than 100 deg from the stopped one (`most`)",
-            static_cast<unsigned long long>(at->bearer), at->plate.most);
+        Log("shield stop: let through the shield of %llX: turned more than 100 deg from the stopped blade",
+            static_cast<unsigned long long>(at->bearer));
+    } else if (over) {
+        ++g_tally.through;
+        Log("shield stop: let through the shield of %llX: the hand %.0f cm from the player's, held back %.2f s (`most`, "
+            "`hold`)",
+            static_cast<unsigned long long>(at->bearer), hand, w.back);
+        w.pair.Pass();
+        w.back = 0.0f;
     } else if (r.event != weaponcollide::Event::None && now - w.since >= 500) {
         w.since = now;
         Log("shield stop: %s at the shield of %llX (type %d), %.0f cm along the blade, %.0f cm/s: held %.1f cm from "
@@ -283,6 +319,7 @@ bool Stop(int slot, const float world[16], const float frame[16], const weaponco
     if (r.touching) g_tally.most = std::fmax(g_tally.most, r.push);
     if (!moved) return false;
     w.known = true;
+    std::memcpy(w.world, world, sizeof(w.world));
     w.tick = now;
     w.fix = *fix = r.fix[0];
     std::memcpy(w.pivot, r.pivot[0], sizeof(w.pivot));
@@ -299,6 +336,57 @@ void Unstop(int slot, float point[3]) {
     float out[3];
     Unstopped(w.fix, w.pivot, point, out);
     std::memcpy(point, out, sizeof(out));
+}
+
+bool Meets(int slot, const float hilt[3], const float from[3], const float at[3], uint32_t swing, uintptr_t target,
+           Board* out) {
+    if (!g_on.load(std::memory_order_relaxed)) return false;
+    std::lock_guard guard(g_lock);
+    const uint64_t now = GetTickCount64();
+    if (!g_config.low || g_tick == 0 || now - g_tick > kFreshMs) return false;
+    const char* how = nullptr;
+    const Shield* board = nullptr;
+    float place[16];
+    for (int i = 0; i < g_count && !board; ++i) {
+        const Shield& s = g_shields[i];
+        if (!s.stands || !FrameOf(s.thing, place)) continue;
+        float h[3], f[3], a[3];
+        weaponcollide::LocalIn(hilt, place, h);
+        weaponcollide::LocalIn(from, place, f);
+        weaponcollide::LocalIn(at, place, a);
+        if (Crosses(s.plate, h, a)) how = "between the hand and the blow";
+        else if (Crosses(s.plate, f, a)) how = "on the blade's way to it";
+        if (how) board = &s;
+    }
+    // Held at a board since an earlier image: what the player's blade meets beyond it is not met.
+    if (!board && slot >= 0 && slot < kSlots) {
+        const Weapon& w = g_weapons[slot];
+        if (w.known && now - w.tick <= 100 && w.pair.touching()) {
+            float model[3], drawn[3];
+            weaponcollide::LocalIn(at, w.world, model);
+            bladetouch::Place(w.fix, w.pivot, model, drawn);
+            for (int i = 0; i < g_count && !board && bladetouch::Distance(model, drawn) >= 12.0f; ++i) {
+                if (g_shields[i].thing != w.thing || !FrameOf(w.thing, place)) continue;
+                board = &g_shields[i];
+                how = "which holds the drawn blade";
+            }
+        }
+    }
+    if (!board) return false;
+    out->bearer = board->bearer;
+    out->type = board->type;
+    std::memcpy(out->at, at, sizeof(out->at));
+    std::memcpy(out->shield, place + 12, sizeof(out->shield));
+    static uint32_t said = 0;
+    if (said != swing) {
+        said = swing;
+        ++g_tally.refused;
+        Log("shield stop: swing %u at %llX: the board of %llX (type %d) was met first, %s: the hit is refused, his guard "
+            "%s",
+            swing, static_cast<unsigned long long>(target), static_cast<unsigned long long>(board->bearer), board->type,
+            how, board->up ? "up" : "down");
+    }
+    return true;
 }
 
 }  // namespace tsv::shieldstop

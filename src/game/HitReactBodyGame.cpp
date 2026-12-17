@@ -37,6 +37,7 @@ constexpr int kSlots = 4;
 constexpr float kStall = 0.25f;        // s of wall time with no job: the clock stands (a pause)
 constexpr uint64_t kFirstJobMs = 100;  // no job of his this soon after the hit: not taken
 constexpr float kHeadStart = 0.012f;   // s: his jobs run 27 times a second, so the first one shows it
+constexpr uint64_t kPressMs = 120;     // no Press for this long: the blade is gone
 constexpr uint64_t kLostJobMs = 1000;  // no job of his for this long: the slot is given up
 
 std::atomic<bool> g_installed{false};
@@ -222,7 +223,8 @@ struct alignas(64) Slot {
     Bones bones;
     Carried carried;
     Settings s;
-    Impulse imp[bonegive::kMostImpulses];
+    Impulse imp[bonegive::kMostImpulses + 1];  // the blows, then the blade that rests on him (Press)
+    uint64_t pressTick = 0;                   // when that was last asked
     uint64_t takeTick = 0;
     // The hook's own.
     ragdoll::Clock clock;
@@ -316,6 +318,15 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     float oldest = 0.0f;
     for (Impulse& m : s.imp) {
         if (!m.used) continue;
+        const bool rests = &m == &s.imp[bonegive::kMostImpulses];
+        if (rests) {
+            m.held = bonegive::HeldStep(m.held, GetTickCount64() - s.pressTick <= kPressMs, dt);
+            m.aimed = false;  // the blade moves on him: aimed afresh each job
+            if (!(m.held > 0.0f) && GetTickCount64() - s.pressTick > kPressMs) {
+                m.used = false;
+                continue;
+            }
+        }
         if (!m.aimed) {
             float at[3], way[3];
             if (!WorldToModel(world, m.atWorld, at) || !WorldToModel(world, m.wayWorld, way, false) ||
@@ -324,7 +335,7 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
                 continue;
             }
             bonegive::Aim(&m, pose, ragdoll::V3(at[0], at[1], at[2]), ragdoll::V3(way[0], way[1], way[2]), upV);
-            m.age = kHeadStart;
+            m.age = rests ? m.age + dt : kHeadStart;
             if (s.struck < 0) {
                 s.struck = m.struck;
                 s.zone = m.zone;
@@ -345,7 +356,7 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
     }
     s.age = oldest;
     bonegive::Move moves[ragdoll::kRoles];
-    if (!bonegive::MovesOf(s.imp, bonegive::kMostImpulses, s.s, pose, upV, moves, &s.said)) return;
+    if (!bonegive::MovesOf(s.imp, bonegive::kMostImpulses + 1, s.s, pose, upV, moves, &s.said)) return;
     std::memcpy(s.buf, s.game, bytes);
     float most = 0.0f;
     int which = -1;
@@ -374,6 +385,81 @@ void RunJob(Slot& s, uintptr_t job, uintptr_t joints) {
         }
     }
     s.seconds += Seconds() - began;
+}
+
+// Into his slot (stacked), or a free one. `rests`: the blade that rests on him, one a body. Returns the slot, -1
+// when all are busy; `onBody` how many pushes are on him.
+int Put(uintptr_t person, uintptr_t output, const Bones& bones, const Settings& s, Impulse imp, bool rests,
+        int* onBody) {
+    imp.held = rests ? 0.0f : -1.0f;
+    int si = -1;
+    *onBody = 1;
+    for (int i = 0; i < kSlots && si < 0; ++i) {
+        Slot& slot = g_slots[i];
+        if (slot.output.load(std::memory_order_acquire) != output) continue;
+        std::lock_guard guard(slot.lock);
+        if (slot.state == State::Over) slot.state = State::Running;
+        if (slot.state != State::Running) continue;
+        Impulse* into = nullptr;
+        for (int k = 0; k < bonegive::kMostImpulses; ++k) {
+            Impulse& m = slot.imp[k];
+            if (!m.used) {
+                into = &m;
+                break;
+            }
+            if (!into || m.age > into->age) into = &m;
+        }
+        if (rests) {
+            into = &slot.imp[bonegive::kMostImpulses];
+            imp.held = into->used ? into->held : 0.0f;
+            imp.age = into->used ? into->age : 0.0f;
+            slot.pressTick = GetTickCount64();
+        }
+        *into = imp;
+        slot.s = s;
+        *onBody = 0;
+        for (const Impulse& m : slot.imp) *onBody += m.used ? 1 : 0;
+        si = i;
+    }
+    if (si < 0) {
+        for (int i = 0; i < kSlots && si < 0; ++i) {
+            if (!g_slots[i].output.load(std::memory_order_acquire)) si = i;
+        }
+        if (si < 0) return -1;
+        Slot& slot = g_slots[si];
+        const Carried carried = CarriedOf(person);
+        {
+            std::lock_guard guard(slot.lock);
+            slot.state = State::Running;
+            slot.person = person;
+            slot.bones = bones;
+            slot.carried = carried;
+            slot.s = s;
+            for (Impulse& m : slot.imp) m = Impulse{};
+            slot.imp[rests ? bonegive::kMostImpulses : 0] = imp;
+            slot.pressTick = rests ? GetTickCount64() : 0;
+            slot.takeTick = GetTickCount64();
+            slot.clock = ragdoll::Clock{};
+            slot.checked = false;
+            slot.jobs = slot.writes = slot.refused = 0;
+            slot.lastJobTick = 0;
+            slot.age = slot.mostCm = slot.shieldCm = 0.0f;
+            slot.said = Said{};
+            slot.seconds = 0.0;
+            slot.struck = slot.tip = -1;
+            slot.sockets = 0;
+            slot.wrote = false;
+            for (int k = 0; k < 3; ++k) {
+                slot.writtenTip[k] = slot.earlierTip[k] = slot.gameTip[k] = NAN;
+                slot.writtenShield[k] = slot.gameShield[k] = NAN;
+            }
+            slot.why[0] = '\0';
+            slot.giveBack.store(false, std::memory_order_relaxed);
+        }
+        slot.output.store(output, std::memory_order_release);
+        g_active.fetch_add(1, std::memory_order_relaxed);
+    }
+    return si;
 }
 
 // A blow on him: taken into a slot (or stacked on his) and logged.
@@ -414,65 +500,9 @@ bool Take(uintptr_t jin, uintptr_t person, Kind kind, const float atCm[3], const
     imp.cm = cm;
     std::memcpy(imp.atWorld, atCm, sizeof(imp.atWorld));
     std::memcpy(imp.wayWorld, way, sizeof(imp.wayWorld));
-    int si = -1;
     int onBody = 1;
-    for (int i = 0; i < kSlots && si < 0; ++i) {
-        Slot& slot = g_slots[i];
-        if (slot.output.load(std::memory_order_acquire) != output) continue;
-        std::lock_guard guard(slot.lock);
-        if (slot.state == State::Over) slot.state = State::Running;
-        if (slot.state != State::Running) continue;
-        Impulse* into = nullptr;
-        for (Impulse& m : slot.imp) {
-            if (!m.used) {
-                into = &m;
-                break;
-            }
-            if (!into || m.age > into->age) into = &m;
-        }
-        *into = imp;
-        slot.s = s;
-        onBody = 0;
-        for (const Impulse& m : slot.imp) onBody += m.used ? 1 : 0;
-        si = i;
-    }
-    if (si < 0) {
-        for (int i = 0; i < kSlots && si < 0; ++i) {
-            if (!g_slots[i].output.load(std::memory_order_acquire)) si = i;
-        }
-        if (si < 0) return notTaken("4 body slots busy");
-        Slot& slot = g_slots[si];
-        const Carried carried = CarriedOf(person);
-        {
-            std::lock_guard guard(slot.lock);
-            slot.state = State::Running;
-            slot.person = person;
-            slot.bones = *bones;
-            slot.carried = carried;
-            slot.s = s;
-            for (Impulse& m : slot.imp) m = Impulse{};
-            slot.imp[0] = imp;
-            slot.takeTick = GetTickCount64();
-            slot.clock = ragdoll::Clock{};
-            slot.checked = false;
-            slot.jobs = slot.writes = slot.refused = 0;
-            slot.lastJobTick = 0;
-            slot.age = slot.mostCm = slot.shieldCm = 0.0f;
-            slot.said = Said{};
-            slot.seconds = 0.0;
-            slot.struck = slot.tip = -1;
-            slot.sockets = 0;
-            slot.wrote = false;
-            for (int k = 0; k < 3; ++k) {
-                slot.writtenTip[k] = slot.earlierTip[k] = slot.gameTip[k] = NAN;
-                slot.writtenShield[k] = slot.gameShield[k] = NAN;
-            }
-            slot.why[0] = '\0';
-            slot.giveBack.store(false, std::memory_order_relaxed);
-        }
-        slot.output.store(output, std::memory_order_release);
-        g_active.fetch_add(1, std::memory_order_relaxed);
-    }
+    const int si = Put(person, output, *bones, s, imp, false, &onBody);
+    if (si < 0) return notTaken("4 body slots busy");
     Log("%s: %llX (%s) %s by %s at %.0f cm: %.0f cm/s, power %.2f, weight x%.1f, along (%.1f,%.1f,%.1f): pushed %.1f cm, "
         "back in %.2f s: TAKEN slot %d, %d on his body (%s)",
         kName, who, archetype ? archetype : "unknown", bonegive::KindName(kind), via, height, speed, power, weight, way[0],
@@ -514,6 +544,41 @@ bool NoteGuarded(uintptr_t jin, uintptr_t person, const float atCm[3], const flo
     const float height = ReadValue(person + deathprobe::kPlace, &feet) ? atCm[2] - feet[2] : NAN;
     return Take(jin, person, Kind::Guard, atCm, cmS, none, power, height, false, archetype, rank,
                 shield ? "his shield stopped it" : "his weapon stopped it");
+}
+
+bool RolesOf(uintptr_t jin, uintptr_t person, int joints[ragdoll::kRoles]) {
+    LearnJin(jin);
+    const Bones* bones = g_jinKnown && person ? BonesOf(person) : nullptr;
+    if (!bones || !bones->ok) return false;
+    for (int r = 0; r < ragdoll::kRoles; ++r) joints[r] = bones->rig.role[r];
+    return true;
+}
+
+bool Press(uintptr_t jin, uintptr_t person, const float at[3], const float way[3], float cm, const char* archetype,
+           int rank) {
+    if (!g_installed.load(std::memory_order_acquire) || !person || person == jin) return false;
+    Settings s = Current();
+    s.mode = Effective(s);
+    cm /= SizeFor(archetype, rank, s.brute);
+    if (s.mode == Mode::Off || !(cm > 0.2f)) return false;
+    uintptr_t palette = 0;
+    if (!ReadValue(person + kPalette, &palette) || palette < 0x10000) return false;
+    const uintptr_t output = palette + kPaletteFirst, finishing = realhit::FinishTarget();
+    if (ragdoll::Owns(output) || (realhit::Finishing() && (finishing == 0 || finishing == person)) ||
+        realhit::InGameMoveNow(person)) {
+        return false;
+    }
+    LearnJin(jin);
+    const Bones* bones = g_jinKnown ? BonesOf(person) : nullptr;
+    if (!bones || !bones->ok) return false;
+    Impulse imp;
+    imp.used = true;
+    imp.kind = Kind::Punch;
+    imp.cm = (std::min)(cm, s.pushMost);
+    std::memcpy(imp.atWorld, at, sizeof(imp.atWorld));
+    std::memcpy(imp.wayWorld, way, sizeof(imp.wayWorld));
+    int onBody = 0;
+    return Put(person, output, *bones, s, imp, true, &onBody) >= 0;
 }
 
 void Step(uintptr_t jin) {

@@ -143,14 +143,13 @@ x0.4; heavy two-handed swings (x1.25 to x2.0) 3, or 2 from x1.6. A normal enemy:
 
 The owner, bout 370: "You can slowly pass the katana through it when it should be blocked but when a fast
 swing approaches it is correctly blocked." Only swings that count ever met an enemy's shield. Now the drawn
-blade is held at its face, or its rim, at any speed, and the hand with it, as at a wall. No damage and no wear
-from it: the swing is still judged by where the player has the blade. It does not stand (and a swing goes
-through) in slow motion, Mushin, Kanashibari's realm or a pair, or while his guard is broken or knocked away.
-With his guard merely down a real swing (300 cm/s or more at the tip) goes by the shield and lands, as before: the
-owner found the guarding fair. A slow blade stops on the wood all the same. `low 1`: the wood stops that swing too.
+blade is held at its face, or its rim, at any speed, and the hand with it, as at a wall.
 
-Words: `low 0`, `most 60` (cm past it before it lets go), `thick 5`, `face <cm>` (where the board is along the
-shield's Y; without it, a guess from its box), `grow 1`, `off`. Log: `shield stop:`.
+**The same day, bout 376** ("something took down the brute when I hit his shield"): the board stops the hit as
+well, whatever his guard, when the blade's way goes through it before it meets him; it wears his guard as any other
+stopped swing. A swing round it lands. It does not stand in slow motion, Mushin, Kanashibari's realm, a dash or a
+pair. The whole of it, the words (`low 1`, `broken 1`, `most 45`, `hold 1`, `thick 5`, `face`, `grow 1`, `off`) and
+why it had never met a shield until then: [BLADE-IN-BODY.md](BLADE-IN-BODY.md), "The shield's board".
 
 The player's own shield against the player's own blade had the same fault for another reason
 (`src/game/WeaponCollide.h`, "A shield is a PLATE").

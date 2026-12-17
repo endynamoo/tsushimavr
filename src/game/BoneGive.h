@@ -285,6 +285,7 @@ struct Impulse {
     float atWorld[3] = {};   // where it met him, world cm
     float wayWorld[3] = {};  // WayOf, world, unit
     float age = 0.0f;        // world seconds
+    float held = -1.0f;      // a blade that rests on him (BladeBody.h): this share of the push now, no spring
     // Aim's, in his model space:
     Zone zone = Zone::Chest;
     int struck = -1;             // the role struck
@@ -387,7 +388,17 @@ inline float SpringOf(const hitreact::Settings& s, int role, float age) {
     return hitreact::SpringAt(age, 1.35f / std::fmax(0.05f, BackOf(s, role)), kZeta);
 }
 inline bool Over(const Impulse& m, const hitreact::Settings& s) {
-    return !m.used || m.age >= s.back * kLongestBack;
+    return !m.used || (m.held < 0.0f && m.age >= s.back * kLongestBack);
+}
+// How much of its push a role has now: a blow's spring, or what the blade holds.
+inline float ShareOf(const Impulse& m, const hitreact::Settings& s, int role) {
+    return m.held >= 0.0f ? std::fmin(1.0f, m.held) : SpringOf(s, role, m.age);
+}
+// A held push, one step (`dt` world s): up in about 0.1 s while the blade presses, back in about 0.3.
+inline float HeldStep(float held, bool presses, float dt) {
+    const float to = presses ? 1.0f : 0.0f;
+    const float now = to + (std::fmax(0.0f, held) - to) * std::exp(-std::fmax(0.0f, dt) / (presses ? 0.04f : 0.1f));
+    return !presses && now < 0.02f ? 0.0f : now;
 }
 
 // --- The pose ----------------------------------------------------------------------------------------
@@ -479,14 +490,14 @@ inline bool MovesOf(const Impulse* imps, int n, const hitreact::Settings& s, con
         const Impulse& m = imps[i];
         if (!m.used || !m.aimed) continue;
         for (int r = 0; r < kRoles; ++r) {
-            if (Length(m.turn[r]) > 0.0f) turn[r] += m.turn[r] * SpringOf(s, r, m.age);
+            if (Length(m.turn[r]) > 0.0f) turn[r] += m.turn[r] * ShareOf(m, s, r);
         }
-        shift += m.shift * SpringOf(s, kAbdomen, m.age);
-        const float leg = SpringOf(s, kThighL, m.age);
+        shift += m.shift * ShareOf(m, s, kAbdomen);
+        const float leg = ShareOf(m, s, kThighL);
         drop += m.drop * std::fmax(0.0f, leg);  // never up: a straight leg cannot get longer
         knee[0] += m.knee[0] * leg;
         knee[1] += m.knee[1] * leg;
-        const float arm = SpringOf(s, kHandL, m.age);
+        const float arm = ShareOf(m, s, kHandL);
         reach[0] += m.reach[0] * arm;
         reach[1] += m.reach[1] * arm;
     }

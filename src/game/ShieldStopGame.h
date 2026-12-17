@@ -11,8 +11,17 @@ namespace tsv::shieldstop {
 
 // The control thread: the file's state and text (a change is logged).
 void SetFile(bool exists, const std::string& text);
-// Whether a swing that crosses a shield held low is stopped by it.
-bool LowStops();
+// RealHit.cpp Meet: whether a blow at `at` (the world), by the weapon in `slot` (-1: not known) whose blade
+// starts at `hilt` and whose place there came from `from`, met a shield's board first. `swing`: for the log,
+// one line a swing.
+struct Board {
+    uintptr_t bearer = 0;
+    int32_t type = 0;
+    float at[3] = {};      // where it met the board
+    float shield[3] = {};  // the shield's own place
+};
+bool Meets(int slot, const float hilt[3], const float from[3], const float at[3], uint32_t swing, uintptr_t target,
+           Board* out);
 
 // The camera update: which shields are near and stand now (ten times a second; whether each stands, every
 // image), and the log.

@@ -607,13 +607,18 @@ void Test() {
     const Run b = Push(katana2, strips, flat, up, into, 20.0f, 30.0f);
     Check("before: a slow blade along the strips went through", b.touched && !b.kept && b.through == 0);
     // The box and the words.
-    const shieldstop::Config none = shieldstop::Parse(false, ""), words = shieldstop::Parse(true, "low 1 most 40 face -3 thick 4");
+    const shieldstop::Config none = shieldstop::Parse(false, ""), words = shieldstop::Parse(true, "low 1 most 40 face -3 thick 4"),
+                             low0 = shieldstop::Parse(true, "low 0 broken 0 hold 2");
     Check("shield_stop: no file is off, an empty one on", !none.on && shieldstop::Parse(true, "").on &&
                                                              !shieldstop::Parse(true, "off").on);
-    Check("shield_stop: his guard down, a swing goes by and a slow blade does not",
-          !none.low && !shieldstop::Holds(none, false, false, 900.0f) && shieldstop::Holds(none, false, false, 100.0f) &&
-              shieldstop::Holds(none, true, false, 900.0f) && shieldstop::Holds(none, false, true, 900.0f) &&
-              shieldstop::Holds(words, false, false, 900.0f));
+    Check("shield_stop: his guard down, the wood stops a swing too", none.low && none.broken &&
+              shieldstop::Holds(none, false, false, 900.0f) && shieldstop::Holds(words, false, false, 900.0f));
+    Check("shield_stop: `low 0`, a swing goes by and a slow blade does not",
+          !low0.low && !low0.broken && low0.hold == 2.0f && !shieldstop::Holds(low0, false, false, 900.0f) &&
+              shieldstop::Holds(low0, false, false, 100.0f) && shieldstop::Holds(low0, true, false, 900.0f) &&
+              shieldstop::Holds(low0, false, true, 900.0f));
+    Check("shield_stop: let go by the hand or the time", !shieldstop::Over(none, 44.0f, 0.9f) &&
+              shieldstop::Over(none, 46.0f, 0.0f) && shieldstop::Over(none, 5.0f, 1.1f));
     Check("shield_stop: its words", words.low && words.most == 40.0f && words.face == -3.0f && words.thick == 4.0f);
     wc::Plate p;
     const float low[3] = {-31, -8, -31}, high[3] = {31, 4, 31}, lowTall[3] = {-63, -9, -41}, highTall[3] = {63, 5, 42},
@@ -622,6 +627,17 @@ void Test() {
                                                   p.halfX == 31.0f);
     Check("shield_stop: a tall one's", shieldstop::PlateOf(lowTall, highTall, shieldstop::Config(), &p) && !p.round &&
                                            p.halfX == 63.0f && std::fabs(p.y + 5.5f) < 1e-4f);
+    // What meets the board first: straight through it, and round it (the tall one's, 126 by 83 cm).
+    wc::Plate tall;
+    Check("shield_stop: the tall one's measures", shieldstop::MeasuredPlate(18, shieldstop::Config(), &tall) && !tall.round &&
+              tall.halfX == 63.0f && tall.halfZ == 41.5f && tall.y == -7.0f);
+    Check("shield_stop: the round one's, and no other's", shieldstop::MeasuredPlate(17, shieldstop::Config(), &p) && p.round &&
+              !shieldstop::MeasuredPlate(49, shieldstop::Config(), &p));
+    const float hand[3] = {10, -70, 0}, body[3] = {0, 30, 10}, over[3] = {95, -10, 0}, side[3] = {0, 30, 60},
+                front[3] = {5, -20, 30}, past[3] = {0, -20, 70};
+    Check("shield_stop: the board is met before the man behind it", shieldstop::Crosses(tall, hand, body));
+    Check("shield_stop: round its side it is not", !shieldstop::Crosses(tall, over, body) && !shieldstop::Crosses(tall, front, hand) &&
+              !shieldstop::Crosses(tall, past, side));
     Check("shield_stop: not a sword's box", !shieldstop::PlateOf(bad, high, words, &p));
 }
 }  // namespace plate

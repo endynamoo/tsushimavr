@@ -22,6 +22,7 @@ inline constexpr Past kPast[] = {
     {L"auto_continue.txt", ""},
     {L"back_slot.txt", ""},
     {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
+    {L"blade_body.txt", ""},
     {L"blade_wipe.txt", ""},
     {L"camera_boom.txt", "300\n"},
     {L"camera_eye.txt", "70\n"},

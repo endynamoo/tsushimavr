@@ -114,6 +114,7 @@
 #include "game/SpotProbe.h"
 #include "game/TwoHand.h"
 #include "game/Weapon.h"
+#include "game/BladeBodyGame.h"
 #include "game/ShieldStopGame.h"
 #include "game/WeaponCollide.h"
 #include "game/WeaponFinder.h"
@@ -4738,6 +4739,7 @@ void ShowBlade(uintptr_t job, const float* sword) {
         const float z = heldblade::SwingZ(katana, i);  // 5 to 85: the tip is at 85.6
         const float at[3] = {0.0f, nativedraw::CurveY(z, radius, level), z};
         nativedraw::ToModel(at, sword, model[i]);
+        bladebody::Unstop(kKatanaSlot, model[i]);
         shieldstop::Unstop(kKatanaSlot, model[i]);  // the swing is the player's, not the stopped blade's
         nativedraw::ToModel(model[i], root, world[i]);
     }
@@ -5455,10 +5457,11 @@ WeaponPairNow CollideWeapons(const float world[16], const PairEntry pairOf[2], b
     return out;
 }
 
-// shield_stop.txt (ShieldStop.h): the weapon in `slot`, `frame` as the player holds it now (Jin's model
-// space), held against the nearest enemy's shield: its hand (`target`) moved to where the stopped one
-// is. Before his body's and the world's stops, after the other held weapon's. Returns the buzz.
-float StopAtShields(int slot, const float world[16], const float frame[16], const collisionlayer::Collider& collider,
+// What an enemy stops the weapon in `slot` by, `frame` as the player holds it now (Jin's model space): the
+// nearest shield (shield_stop.txt, ShieldStop.h), and from there a body (blade_body.txt, BladeBody.h). Its
+// hand (`target`) goes to where the stopped one is. Before his own body's and the world's stops, after the
+// other held weapon's. Returns the buzz.
+float StopAtEnemies(int slot, const float world[16], const float frame[16], const collisionlayer::Collider& collider,
                     float hands, const char* why, nativearms::HandTarget* target) {
     weaponcollide::Shape shape = collisionlayer::PairView(collider);
     if (shape.plate.on) {
@@ -5472,14 +5475,21 @@ float StopAtShields(int slot, const float world[16], const float frame[16], cons
         }
         shape.hand[1] = nativedraw::CurveY(shape.hand[2], radius, level);
     }
+    const float turnLength = g_swordTurnLength.load(std::memory_order_relaxed);
     bladetouch::Correction fix;
-    float pivot[3], push = 0.0f;
-    if (!shieldstop::Stop(slot, world, frame, shape, hands, why == nullptr,
-                          g_swordTurnLength.load(std::memory_order_relaxed), &fix, pivot, &push)) {
-        return 0.0f;
+    float pivot[3], push = 0.0f, buzz = 0.0f, now[16];
+    std::memcpy(now, frame, sizeof(now));
+    if (shieldstop::Stop(slot, world, frame, shape, hands, why == nullptr, turnLength, &fix, pivot, &push)) {
+        swordbody::MoveHand(fix, pivot, target->wrist, target->fingers, target->thumb);
+        weaponcollide::FrameWith(shape, frame, fix, now);
+        buzz = push > 0.0f ? touchbuzz::Strength(-push) : 0.0f;
     }
-    swordbody::MoveHand(fix, pivot, target->wrist, target->fingers, target->thumb);
-    return push > 0.0f ? touchbuzz::Strength(-push) : 0.0f;
+    float drag = 0.0f;
+    if (bladebody::Stop(slot, world, now, shape, hands, why ? why : HeroRiding() != 0 ? "riding" : nullptr, turnLength,
+                        collisionlayer::NameOf(collider), &fix, pivot, &drag)) {
+        swordbody::MoveHand(fix, pivot, target->wrist, target->fingers, target->thumb);
+    }
+    return std::fmax(buzz, drag);
 }
 
 // The stronger of the two, without small steps.
@@ -10173,6 +10183,7 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
             for (int k = 0; k < 3; ++k) {
                 model[i][k] -= recoil ? recoil[k] : 0.0f;
             }
+            bladebody::Unstop(kTantoSlot, model[i]);
             shieldstop::Unstop(kTantoSlot, model[i]);
             nativedraw::ToModel(model[i], root, world[i]);
         }
@@ -10811,6 +10822,7 @@ void PoseForeignHand(uintptr_t job, int of, const foreignweapon::Now& now, bool 
     for (int i = 0; i < swing::kPoints; ++i) {
         const float at[3] = {0.0f, 0.0f, foreignweapon::SwingZ(now.foreign, i)};
         nativedraw::ToModel(at, model, points[i]);
+        bladebody::Unstop(ForeignSlot(side), points[i]);
         shieldstop::Unstop(ForeignSlot(side), points[i]);
         nativedraw::ToModel(points[i], root, pointsWorld[i]);
     }
@@ -12086,7 +12098,7 @@ void StopForeign(int main, uintptr_t joints, const float* chest, const nativespi
     }
     if (held) {
         const int second = g_poleSupport.load(std::memory_order_relaxed);
-        pairBuzz = std::fmax(pairBuzz, StopAtShields(slot, world, frame, collider,
+        pairBuzz = std::fmax(pairBuzz, StopAtEnemies(slot, world, frame, collider,
                                                      second >= 0 && second != main ? 2.0f : 1.0f, why, &target));
         if (dualwield::HandJoint(main, target, hand)) {
             nativedraw::Compose(stop.local, hand, frame);
@@ -12137,7 +12149,7 @@ void StopForeign(int main, uintptr_t joints, const float* chest, const nativespi
             buzz[support] = std::fmax(std::fmax(bodyBuzz, worldBuzz), pairBuzz);
         }
         buzz[main] = std::fmax(std::fmax(bodyBuzz, worldBuzz), pairBuzz);
-        if (pi >= 0 && pairNow.touching) {
+        if ((pi >= 0 && pairNow.touching) || bladebody::Holding(slot)) {
             g_swordTouching[slot].store(true, std::memory_order_relaxed);  // no trailing into it
         }
     }
@@ -12882,7 +12894,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         {
             float hand[16], frame[16];
             if (held && dualwield::HandJoint(blade.side, *target, hand) && heldblade::FromHand(blade, hand, frame)) {
-                pairBuzz = std::fmax(pairBuzz, StopAtShields(slot, world, frame, collider, 1.0f + t.weight, bodyWhy,
+                pairBuzz = std::fmax(pairBuzz, StopAtEnemies(slot, world, frame, collider, 1.0f + t.weight, bodyWhy,
                                                              target));
             }
         }
@@ -12894,7 +12906,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                                                    !gameMove, blade, collider, sheathPath, sheaths,
                                                    support, target);
         const float touchBuzz = TouchSword(world, held, why, blade, collider, slot, target);
-        if (held && pi >= 0 && pairNow.touching) {
+        if (held && ((pi >= 0 && pairNow.touching) || bladebody::Holding(slot))) {
             g_swordTouching[slot].store(true, std::memory_order_relaxed);  // no trailing into it
         }
         return std::fmax(std::fmax(touchBuzz, bodyBuzz), pairBuzz);

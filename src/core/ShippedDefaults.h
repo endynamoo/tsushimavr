@@ -137,6 +137,10 @@ inline const std::vector<Default>& All() {
         // An enemy's shield stops the drawn blade at any speed (ShieldStop.h; the owner, 2026-12-17, bout
         // 370: "You can slowly pass the katana through it"). Empty: the code's defaults; live words.
         {L"shield_stop.txt", ""},
+        // And an enemy's body: a cut bites and stops, a stab goes in and is drawn out (BladeBody.h,
+        // docs/BLADE-IN-BODY.md; the owner, 2026-12-17: "collision with weapons so stabs and slashes dont
+        // go through"). Empty: the code's defaults; live words.
+        {L"blade_body.txt", ""},
         // The enemy's struck bone goes with the blow (BoneGive.h, docs/HIT-REACTIONS.md; the owner, the same
         // bout: "The same hand displacement ... needs to be their hit reaction as well").
         {L"hit_react.txt", "on\n"},

@@ -92,6 +92,7 @@ add_library(tsushimavr SHARED
     src/game/HitReactGame.cpp
     src/game/HitReactBodyGame.cpp
     src/game/ShieldStopGame.cpp
+    src/game/BladeBodyGame.cpp
     src/game/BloodGame.cpp
     src/game/PadInjectGame.cpp
     src/game/GashGame.cpp
@@ -2697,6 +2698,17 @@ add_executable(bone_give_selftest tests/bone_give_selftest.cpp)
 target_include_directories(bone_give_selftest PRIVATE src)
 target_compile_options(bone_give_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(bone_give_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the drawn blade in an enemy's body (header only: BladeBody.h, docs/BLADE-IN-BODY.md):
+# swings across a standing man, stabs, presses, the limits. Run: build/bin/blade_body_selftest.exe
+add_executable(blade_body_selftest tests/blade_body_selftest.cpp)
+target_include_directories(blade_body_selftest PRIVATE src)
+target_compile_options(blade_body_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(blade_body_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
