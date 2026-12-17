@@ -591,6 +591,22 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![In a sunny fishing village the onryō leaps past a thatched roof with the katana and drives a Mongol into the grass, then leaps again over the beach camp and comes down on the next one](assets/air-assassinations.gif)
+
+*Death from above: hold the trigger in the air and leap at the enemy you look at, with the katana or the tanto (2026-12-17, bout 377).*
+
+![On a forest road a bandit's blow meets the tanto in a shower of sparks; the world slows, and the onryō steps in, stabs him in the stomach and lays him down](assets/tanto-counter.gif)
+
+*The perfect parry's counter: the world slows, you swing, and the kill is yours. The tanto goes for the stomach (2026-12-17, bout 376).*
+
+![On a rock above a green field, one two-handed cut takes an armoured Mongol's head; it spins off into the sky, closed at the neck, as he drops](assets/beheading.gif)
+
+*Two hands on the katana and one cut at the neck (2026-12-17, bout 377).*
+
+![In the rain, the onryō raises the katana before three bamboo stalks and cuts through all three with one slanted stroke; the tops fly apart and the stumps keep the blade's angle](assets/bamboo-cut.gif)
+
+*The bamboo strike, for real: no button prompts, one fast and clean cut. The stalks come apart where and how your blade went through them (2026-12-17, bout 373).*
+
 ![The onryō gallops into a sunny village with the tanto drawn, leaps off the horse past a thatched roof, runs along the porch and drives the blade into a Mongol; the view steps back behind the samurai as the kill plays out](assets/horse-leap-assassination.gif)
 
 *The finishers, reworked: the view steps back so you see the whole kill, and you have control back the moment it ends. Here: tanto drawn in the saddle, a leap off the horse, and the assassination (2026-12-17, Day 4, bout 370; in the next update).*
