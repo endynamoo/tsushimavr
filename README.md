@@ -591,9 +591,9 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
-![The onryō drops past a thatched roof in a sunny village, runs along the porch at a Mongol and drives the tanto into him; the view steps back behind the samurai as the kill plays out and the Mongol is laid down on the path](assets/assassination-roof-leap.gif)
+![The onryō gallops into a sunny village with the tanto drawn, leaps off the horse past a thatched roof, runs along the porch and drives the blade into a Mongol; the view steps back behind the samurai as the kill plays out](assets/horse-leap-assassination.gif)
 
-*The finishers, reworked: the view steps back so you see the whole kill, and you have control back the moment it ends. Off a roof, into the porch, tanto first (2026-12-17, Day 4, bout 370; in the next update).*
+*The finishers, reworked: the view steps back so you see the whole kill, and you have control back the moment it ends. Here: tanto drawn in the saddle, a leap off the horse, and the assassination (2026-12-17, Day 4, bout 370; in the next update).*
 
 ![Under the Genjutsu's black sky a blade comes down at the onryō; fire bursts, and in the smoke the samurai stands behind the enemy and drives the blade into his back](assets/genjutsu-swap-kill.gif)
 
