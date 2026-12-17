@@ -591,6 +591,18 @@ The beta is where Genkō turns into its own game. It's gated on these features:
 
 Newest first, all recorded from the game window. From 2026-12-03 on they show the right eye only.
 
+![The onryō drops past a thatched roof in a sunny village, runs along the porch at a Mongol and drives the tanto into him; the view steps back behind the samurai as the kill plays out and the Mongol is laid down on the path](assets/assassination-roof-leap.gif)
+
+*The finishers, reworked: the view steps back so you see the whole kill, and you have control back the moment it ends. Off a roof, into the porch, tanto first (2026-12-17, Day 4, bout 370; in the next update).*
+
+![Under the Genjutsu's black sky a blade comes down at the onryō; fire bursts, and in the smoke the samurai stands behind the enemy and drives the blade into his back](assets/genjutsu-swap-kill.gif)
+
+*Genjutsu's finisher: the blow that should have killed you lands on nobody. You and your killer swap places in fire and smoke, and you're behind him (2026-12-17, Day 4, bout 370; in the next update).*
+
+![On a forest path a wounded Mongol lies on the ground; the onryō kneels over him and ends his suffering, then draws the blade back as he lies still](assets/end-suffering.gif)
+
+*End Suffering: a downed enemy is finished with one quiet stroke, in the reworked view (2026-12-17, Day 4, bout 370; in the next update).*
+
 ![In a sunny camp, one hand holds three kunai fanned between the fingers and throws them together; the three blades streak to the Mongols by the hut and two go down, then the hand fans out three more](assets/kunai-volley.gif)
 
 *Three kunai at once: hold them fanned between the fingers and throw, and they spread to the enemies in front; two go down from one volley (2026-12-16, bout 358).*
