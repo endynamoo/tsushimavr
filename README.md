@@ -380,7 +380,8 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
   blocks with a little damage through; a swing into the attack parries
 - 🧪 A set number of hits to kill: 5 for most enemies, 6 for brutes and bosses, 8 for Oni and elites, 9 for Oni
   brutes (a head hit counts double)
-- 🧪 Perfect parries twice as easy and perfect dodges 15% easier; dash-kills after either (`dodge_counter.txt`)
+- 🧪 Perfect parries and perfect dodges slow the world, you at full speed: your first clean cut in it is the counter
+  (`dodge_counter.txt`)
 - 🧪 Enemies rush in to save their friend during your finishers, and a hit can break your kill
 - 🧪 Spears: a swing into the shaft parries, a small flick into it is a perfect parry
 - 🧪 **Dismemberment** (`dismember.txt`): a hard killing cut across the neck takes the head off (brutes, bosses and

@@ -521,6 +521,16 @@ uintptr_t g_leastTarget = 0;
 uint32_t g_leastId = 0;
 float g_least = 0.0f;
 
+// The slow motion after a perfect parry or dodge (PerfectSlow.h) has the world now: the player's
+// own hits in it, no game move (their times would run short in the slowed time).
+bool PerfectSlowed() { return blockhit::Perfect().on; }
+// The same, past the parry's own motion: a swing now is the player's answer, so nothing that
+// keeps a parry's follow-through off an enemy holds it.
+bool PerfectOpen() {
+    const blockhit::PerfectNow p = blockhit::Perfect();
+    return p.on && (p.dodge || p.since >= swing::kParryNoHitMs);
+}
+
 bool MakeHit(const Hit& hit) {
     std::memset(g_request, 0, sizeof(g_request));  // so that CleanUp is safe after any step
     // legends_enemies.txt: what this hit should do, for a swapped enemy's `hits`.
@@ -532,7 +542,8 @@ bool MakeHit(const Hit& hit) {
     }
     // Suffering.h: the mod's specials and any blow in a slow beat kill for real, never to the
     // game's downed state, where he would moan with no End Suffering in the focus.
-    const bool focus = mushin::Active() || challenge::Slowed() || kagekubi::Slowed();
+    const bool focus =
+        mushin::Active() || challenge::Slowed() || kagekubi::Slowed() || PerfectSlowed();
     if (hit.amount > 0.0f && suffering::KillsForReal(hit.throughGuard, focus, hit.endsSuffering)) {
         suffering::NoteBlow(hit.target, hit.endsSuffering    ? "the player's own blow into a downed man"
                                         : mushin::Active()    ? "a blow in Mushin's focus"
@@ -578,7 +589,7 @@ struct HeldNow {
 HeldNow BlockHeld() {
     HeldNow held;
     held.ms = g_blockCooldownMs.load(std::memory_order_relaxed);
-    if (held.ms == 0) {
+    if (held.ms == 0 || PerfectOpen()) {
         return held;
     }
     held.by = blockhit::LastStopped();
@@ -1883,7 +1894,7 @@ void LungeSwing(uintptr_t jin, uintptr_t ignore, lunge::Source source, uint32_t 
     }
     const ULONGLONG nowTick = GetTickCount64();
     const unsigned long long guarded = input::LastGuardPress();
-    if (active && guarded && nowTick - guarded < lunge::kAfterGuardMs) {
+    if (active && guarded && nowTick - guarded < lunge::kAfterGuardMs && !PerfectOpen()) {
         return;  // the blade or the arm on its way to a block
     }
     LARGE_INTEGER time{}, frequency{};
@@ -3246,6 +3257,8 @@ struct CounterCut {
 void CounterEffects(uintptr_t jin, uintptr_t target, const Hit& made, bool sent, float health,
                     const CounterCut& cc);
 int ReactRank(uintptr_t target);
+bool PerfectCounter(uintptr_t target, float plain, float health, Hit* hit, const char* what);
+uint32_t g_perfectSwing = 0;  // the swing the last perfect parry was made with (FreshFeed)
 const char* IaiCut(uintptr_t jin, uintptr_t ignore, uintptr_t target, Hit* hit, float* plain,
                    const char** how);
 
@@ -3975,8 +3988,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // Not the one Jin guarded against just now, or anyone if that is not known; another
     // enemy only by a clearly meant cut (MeantAfter, below). After a guard with the blade
     // (not a parry), a clearly meant counter-cut lands past swing::kPhysicalNoHitMs (bout 160).
+    // In a perfect's slow motion a new swing is his answer (PerfectSlow.h): not held off.
+    const bool perfectOpen =
+        PerfectOpen() && (g_secondTrack || g_swing.number() != g_perfectSwing);
     if (const swing::Guarding guarding = blockhit::GuardingFor(target);
-        swing::GuardKeepsOff(guarding, Meets(point), g_bladeScale)) {
+        !perfectOpen && swing::GuardKeepsOff(guarding, Meets(point), g_bladeScale)) {
         static ULONGLONG told = 0;
         if (GetTickCount64() - told >= 500) {
             told = GetTickCount64();
@@ -4021,7 +4037,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // A cut or a thrust from here on: the image alone says less, as a thrust's tip may go
     // sideways in him (Swing.h Judge).
     const bool thrust = stroke.stroke == swing::Stroke::Thrust;
-    if (blockhit::Clashes(target)) {
+    if (!perfectOpen && blockhit::Clashes(target)) {  // his attack's window stays open as long as the world is slow
         Why("the blades clash", target, vtable);
         return false;
     }
@@ -4602,6 +4618,11 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     if (g_airDash.live() && AirDashStrike(jin, target, hit, landed, thrust, suffering, hilt, tip)) {
         return true;
     }
+    // The counter of a perfect parry or dodge: the first clean hit in its slow motion.
+    if (perfectOpen && !suffering && PerfectCounter(target, plain, g_before, &hit, thrust ? "thrust" : "cut")) {
+        landed.amount = hit.amount;
+        landed.killed = !(g_before > hit.amount);
+    }
     // Mushin: the first hit in the focus is its strike (when the draw-cut found no enemy in
     // front for the dash, or the blade got there first): the mod's own hit since bout 220 (the
     // game's move with `strike dive|x`), always landing.
@@ -4657,7 +4678,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     bool backstabStagger = false;
     if (!smokeKill && g_trackTanto && !suffering && !mushin::Active() &&
-        !challenge::Slowed() && !blockhit::CounterWindow()) {
+        !challenge::Slowed() && !blockhit::CounterWindow() && !PerfectSlowed()) {
         const BackstabResult stab =
             Backstab(jin, target, &hit, &landed, thrust, g_before, &backstabStagger, guardBroken);
         if (stab == BackstabResult::GameMove) {
@@ -4721,7 +4742,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // In Mushin's focus after its strike, the game's moves would time out in the slowed time
     // (GameMove.h counts real ms): the player's own hit, at the focus's damage, instead. The same
     // in a challenge's slow beat after a flash (ChallengeGame.h Slowed).
-    const bool inSlowBeat = challenge::Slowed() || kagekubi::Slowed();
+    const bool inSlowBeat = challenge::Slowed() || kagekubi::Slowed() || PerfectSlowed();
     const bool inFocus = (mushin::Active() || inSlowBeat) && !suffering;
     // An enemy who is not fighting Jin (unaware): the game turns X on him into its assassination,
     // which is the tanto's alone (the owner, bout 156: a heavy katana hit assassinated). The
@@ -6868,9 +6889,9 @@ bool StartMove(gamemove::Kind kind, uintptr_t target, const Hit* fallback, bool 
     }
     // A challenge's slow beat (ChallengeGame.h Slowed): no game move, whose real-ms times would
     // run short in the slowed time; the fallback hit, if any, instead.
-    if (challenge::Slowed() || kagekubi::Slowed()) {
+    if (challenge::Slowed() || kagekubi::Slowed() || PerfectSlowed()) {
         const bool made = fallback && MakeHit(*fallback);
-        Log("finisher: no game %s on %llX in the slow beat (a challenge's or Kage-Kubi's; Jin keeps "
+        Log("finisher: no game %s on %llX in the slow beat (a challenge's, Kage-Kubi's or a perfect's; Jin keeps "
             "his body)%s",
             gamemove::ProfileOf(kind).name, static_cast<unsigned long long>(target),
             !fallback ? "" : made ? "; the mod's own hit instead" : "; the mod's own hit FAILED");
@@ -7142,8 +7163,8 @@ void DodgeCounter(uintptr_t jin) {
         return;
     }
     const bool window = blockhit::CounterWindow();
-    if (!window) {
-        return;  // the common case: quiet
+    if (!window || (!blockhit::CounterIsDodge() && PerfectSlowed())) {
+        return;  // the common case: quiet (a parry's slow motion: the player's own blade)
     }
     dodgecounter::Config c;
     {
@@ -7228,6 +7249,34 @@ tantoimpale::Config g_tantoImpale;
 tantoimpale::Window g_tantoWindow;  // the camera update's own
 uint32_t g_tantoAskedSwing = 0;     // the camera update's own
 defense::ModWindow g_tantoMod;      // the camera update's own: the mod's perfect parry's window
+// The dash-kills' fresh swing (PerfectSlow.h FreshSwing; dodge_counter.txt counter_rest,
+// counter_speed, counter_wait). The camera update's own.
+perfectslow::FreshSwing g_fresh;
+
+dodgecounter::Config DodgeCounterConfig() {
+    std::lock_guard lock(g_dodgeCounterLock);
+    return g_dodgeCounter;
+}
+
+// The main blade's share of the katana's speeds (DefenseEvents.h: a tanto's tip is slower).
+float SwingShare() {
+    return defense::RulesFor(g_trackTanto ? defense::Weapon::Tanto : defense::Weapon::Katana).swingScale;
+}
+
+// Each image of the main blade, before the dashes are judged.
+void FreshFeed(uint64_t now) {
+    static uint32_t seen = 0;
+    const blockhit::PerfectNow p = blockhit::Perfect();
+    if (p.number != seen || p.since < perfectslow::kFollowThroughMs) {
+        seen = p.number;
+        g_perfectSwing = g_swing.number();
+    }
+    g_fresh.Feed(now, g_swing.speed(swing::kPoints - 1), DodgeCounterConfig().counterRest * SwingShare());
+}
+bool FreshNow(uint64_t now, const dodgecounter::Config& c) {
+    return g_fresh.Ready(now, g_swing.speed(swing::kPoints - 1), c.counterSpeed * SwingShare(),
+                         c.counterWait);
+}
 uint32_t g_tantoModSwing = 0;       // the camera update's own: the swing it judged last
 
 tantoimpale::Config TantoImpaleConfig() {
@@ -7280,6 +7329,10 @@ void TantoImpaleWatch(uintptr_t jin, uint64_t now) {
             }
             switch (g_tantoMod.Feed(e, rules, g_swing.number())) {
                 case defense::ModWindow::Change::Armed:
+                    if (DodgeCounterConfig().parryCounter != dodgecounter::ParryCounter::Own) {
+                        g_tantoMod.Disarm();  // parry_counter: his slow motion, the tanto's own hits
+                        break;
+                    }
                     Log("%s: the mod's perfect parry (event #%u, against %llX, %.1f cm apart) "
                         "armed the tanto's own counter: if the game slows nothing, a swing of "
                         "%.0f cm/s from %u to %u ms after it strikes within %.1f m",
@@ -7416,7 +7469,7 @@ void TantoModStrike(uintptr_t jin, uintptr_t ignore, const tantoimpale::Config& 
         return;  // the common case: quiet
     }
     const float speed = g_swing.peak();
-    if (!(speed >= c.speed)) {
+    if (!(speed >= c.speed) || !FreshNow(now, DodgeCounterConfig())) {
         return;  // not yet
     }
     g_tantoModSwing = number;
@@ -7472,6 +7525,13 @@ void TantoImpale(uintptr_t jin, uintptr_t ignore) {
     if (!live) {
         TantoModStrike(jin, ignore, c, now);  // the mod's own window, if any
         return;  // the common case: quiet
+    }
+    // The dash in at him is asked by a fresh swing only, and after a parry only with its word
+    // (dodge_counter.txt parry_counter, dodge_dash; PerfectSlow.h).
+    const dodgecounter::Config dc = DodgeCounterConfig();
+    if ((!g_tantoWindow.dodge() && dc.parryCounter != dodgecounter::ParryCounter::Own) ||
+        !FreshNow(now, dc)) {
+        return;
     }
     const uint32_t number = g_swing.number();
     const float speed = g_swing.peak();
@@ -7555,25 +7615,21 @@ void TantoImpale(uintptr_t jin, uintptr_t ignore) {
 parrycounter::Window g_counterWin;  // the camera update's own
 uint32_t g_counterSwing = 0;        // the camera update's own: the swing it judged last
 
-dodgecounter::Config DodgeCounterConfig() {
-    std::lock_guard lock(g_dodgeCounterLock);
-    return g_dodgeCounter;
-}
-
 // Each image (the camera update): the mod's perfect parries from the defense bus.
 void ParryOwnWatch(uint64_t now) {
     static defense::Cursor cursor = defense::Global().Subscribe(defense::kPerfects);
     defense::Event e;
     while (defense::Global().Next(cursor, &e)) {
+        g_fresh.Arm(e.time ? e.time : now);  // any perfect: the blade must rest, then swing anew
         if (!parrycounter::Reads(e)) continue;
         g_counterWin.Arm(e.time, e.attacker, g_swing.number());
         const dodgecounter::Config c = DodgeCounterConfig();
         if (c.parryCounter == dodgecounter::ParryCounter::Own) {
-            Log("%s: the mod's perfect parry (event #%u, against %llX, %.1f cm apart): a swing of "
-                "%.0f cm/s from %u to %u ms after it (or in the game's slow motion) is the "
-                "dash-kill within %.1f m",
+            Log("%s: the mod's perfect parry (event #%u, against %llX, %.1f cm apart): the blade "
+                "under %.0f cm/s, then a fresh swing of %.0f cm/s from %u to %u ms after it (or in "
+                "its slow motion) is the dash-kill within %.1f m",
                 parrycounter::kName, e.id, static_cast<unsigned long long>(e.attacker), e.apart,
-                c.counterSpeed, parrycounter::kWaitMs, parrycounter::kWindowMs,
+                c.counterRest, c.counterSpeed, c.counterWait, parrycounter::kWindowMs,
                 c.parryCounterReach / 100.0f);
         }
     }
@@ -7625,10 +7681,13 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
     if (source == parrycounter::Source::None) {
         return;  // the common case: quiet
     }
+    if (!FreshNow(now, c)) {
+        return;  // not a new swing, not fast enough, or too soon (PerfectSlow.h FreshSwing)
+    }
     const float speed = g_swing.peak();
     const bool thrust = g_swing.thrust();
     const parrycounter::Why gate =
-        parrycounter::Gate(speed, c.counterSpeed, g_trackTanto,
+        parrycounter::Gate(speed, c.counterSpeed * SwingShare(), g_trackTanto,
                            g_moving.load(std::memory_order_relaxed) || JinIsDown(),
                            g_ownDash.live);
     if (gate == parrycounter::Why::Slow) {
@@ -7683,6 +7742,18 @@ void ParryOwnStrike(uintptr_t jin, uint64_t now, const float world[swing::kPoint
         const float toward[2] = {hf[0] - jf[0], hf[1] - jf[1]};
         cut.cut = parrycounter::CutOf(point, jf, toward);
         cut.known = std::isfinite(cut.move[0]);
+        const char* stays = nullptr;
+        if (std::sqrt(toward[0] * toward[0] + toward[1] * toward[1]) <= parrycounter::kBladeReaches) {
+            stays = "the blade itself reaches him";
+        } else if (cut.known && !perfectslow::NotAway(cut.move, toward)) {
+            stays = "the swing goes away from him";
+        }
+        if (stays) {
+            Log("%s: no dash-kill after %s (%s): swing %u, a %s at %.0f cm/s, %llX", parrycounter::kName,
+                parrycounter::SourceName(source), stays, number, thrust ? "thrust" : "cut", speed,
+                static_cast<unsigned long long>(who));
+            return;
+        }
     }
     g_counterWin.Use();
     if (gameWindow) {
@@ -8155,9 +8226,10 @@ void SetDodgeCounter(const dodgecounter::Config& c) {
         said = true;
         g_dodgeCounter = c;
     }
-    dodgewindow::Set(c.window);
+    dodgewindow::Set(c.window, c.dodgeLeast);
+    blockhit::SetPerfectSlow(c.slow);
     dodgewindow::SetParry(c.parryWindow, c.perfectSpeed);
-    char words[768];
+    char words[1024];
     dodgecounter::Describe(c, words, sizeof(words));
     Log("%s: %s", dodgecounter::kName, words);
 }
@@ -9152,6 +9224,10 @@ bool PunchMeet(uintptr_t jin, const groundray::BladeHit& ray, const float veloci
     if (!(hit.amount > 0.0f)) {
         return false;
     }
+    // A full fist's punch in a perfect's slow motion is its counter too; never the punch dash's.
+    if (critical && !beast && !dash && PerfectOpen()) {
+        PerfectCounter(target, plain, before, &hit, "punch");
+    }
     // H3 and H4: the charged right punch, once per charge (each person this one punch meets).
     const bool chargedHit = !beast && critical && side == 1 && charged && unarmed::Charges(config) &&
                             (!g_chargeSpentAny || g_chargeSpent != chargeId ||
@@ -9465,7 +9541,10 @@ void ParryKickUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
     target.toHim[0] = foeAt[0] - jinAt[0];
     target.toHim[1] = foeAt[1] - jinAt[1];
     const float forward[2] = {feed.forward[0], feed.forward[1]};
-    const bool slowAfterBlade = machine.parry().byMod && blockhit::SlowMotion();
+    const blockhit::PerfectNow perfect = blockhit::Perfect();
+    // The forearm's own perfect slows the world too (PerfectSlow.h): the kick stays its answer.
+    const bool slowAfterBlade = machine.parry().byMod && blockhit::SlowMotion() &&
+                                !(perfect.on && perfect.attacker == foe);
     const bool busy = !may || mushin::Active() || challenge::Slowed() ||
                       g_moving.load(std::memory_order_relaxed) || slowAfterBlade;
     if (fastest.known) {
@@ -10120,6 +10199,64 @@ const char* StumbleOrStagger(uintptr_t jin, uintptr_t ignore, uintptr_t target, 
     return text;
 }
 
+// The first clean hit in a perfect's slow motion (PerfectSlow.h): the counter, once. `hit` raised to
+// a kill on a normal enemy, to `parry_counter_damage` times the weapon's `plain` hit on an elite or
+// a boss (a sure kill's cap as the dash-kill's), through his guard. False when there is none.
+bool PerfectCounter(uintptr_t target, float plain, float health, Hit* hit, const char* what) {
+    const blockhit::PerfectNow p = blockhit::Perfect();
+    if (!p.counter || !(health > 0.0f)) {
+        return false;
+    }
+    const int rank = ReactRank(target);
+    const float was = hit->amount;
+    const float amount =
+        SureCap(target, parrycounter::Amount(plain, health, rank, DodgeCounterConfig().parryCounterDamage),
+                "the perfect counter");
+    hit->amount = std::fmax(was, amount);
+    hit->throughGuard = true;
+    blockhit::CounterUsed();
+    Log("perfect counter: #%u, the %s %llu ms after the %s on %llX (%s%s): %.1f (the blow's own %.1f) into "
+        "%.2f health, through his guard: %s",
+        p.number, what, static_cast<unsigned long long>(p.since), p.dodge ? "perfect dodge" : "perfect parry",
+        static_cast<unsigned long long>(target), rank <= 0 ? "normal" : rank == 1 ? "elite" : "boss",
+        p.attacker == target ? ", the attacker" : "", hit->amount, was, health,
+        health > hit->amount ? "not a kill" : "a kill");
+    return true;
+}
+
+// The attacker of a perfect parry whose slow motion is the mod's reels, once (the game staggers him
+// itself for its own). Not for a held shield's parry: that is ShieldCounter's, below. The camera update.
+void PerfectStagger(uintptr_t jin, uintptr_t ignore, bool may) {
+    static uint32_t seen = 0;
+    const blockhit::PerfectNow p = blockhit::Perfect();
+    if (!p.on || p.number == seen) {
+        return;
+    }
+    seen = p.number;
+    if (!may || !p.byMod || p.dodge || p.shield || !p.attacker) {
+        return;
+    }
+    if (!StrikableNow(p.attacker)) {
+        Log("perfect slow: #%u: %llX does not reel: dead, down, gone or an ally", p.number,
+            static_cast<unsigned long long>(p.attacker));
+        return;
+    }
+    float feet[3] = {}, mine[3] = {};
+    float fromJin[2] = {0.0f, 0.0f};
+    if (jin && ReadValue(p.attacker + 0x180, &feet) && ReadValue(jin + 0x180, &mine)) {
+        fromJin[0] = feet[0] - mine[0];
+        fromJin[1] = feet[1] - mine[1];
+    }
+    float way[2] = {0.0f, 0.0f};
+    const bool boss = ReactRank(p.attacker) == 2;
+    char text[224];
+    const char* did = knockdown::WayOf(nullptr, fromJin, way) || boss
+                          ? StumbleOrStagger(jin, ignore, p.attacker, way, boss, nullptr, text, sizeof(text))
+                          : "no way from you to him";
+    Log("perfect slow: #%u: the attacker %llX REELS: %s", p.number,
+        static_cast<unsigned long long>(p.attacker), did);
+}
+
 // The shield's counter (ShieldBash.h): a parry by a held shield that the mod met
 // (blockhit::LastShieldParry) makes the attacker recoil, once each, as a blade's parry does. `may`:
 // Jin up and in no game's move. Never held by the block cooldown: it is that block. The camera
@@ -10262,6 +10399,9 @@ bool ShieldBashMeet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& 
     const bool wayKnown = shieldbash::LaunchWay(velocity, fromJin, way);
     const float plain = hit.amount;
     hit.amount = plain * c.damage;
+    if (PerfectOpen()) {
+        PerfectCounter(target, plain, before, &hit, "shield bash");
+    }
     char text[224];
     if (!launch) {
         // A BUMP: a little damage, his guard worn a bit (broken when little is left), and the
@@ -10426,6 +10566,7 @@ void ShieldBashUpdate(uintptr_t jin, uintptr_t ignore, bool may) {
         lastConfig = feed.bash;
     }
     ShieldCounter(jin, ignore, may, lastConfig);
+    PerfectStagger(jin, ignore, may);
     const bool on = may && fresh && feed.held && jin && ignore && feed.bash.on && (feed.side == 0 || feed.side == 1);
     const shieldbash::Config config = shieldbash::Valid(feed.bash);
     if (posted && groundray::TakeBlade(posted, &answer)) {
@@ -10644,6 +10785,7 @@ void FollowTrack(uintptr_t jin, uintptr_t ignore, bool dead, bool known,
         Aim(jin, now, twoHands, world[swing::kPoints - 1]);
         LungeSwing(jin, ignore, lunge::Source::Blade, g_swing.number(), g_swing.active(),
                    g_swing.peak());
+        FreshFeed(now);
         DodgeCounter(jin);
         TantoImpale(jin, ignore);
         ParryOwnStrike(jin, GetTickCount64(), world, dt);

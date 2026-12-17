@@ -96,6 +96,16 @@ void TestSeen() {
     Check("seen: forgotten after 32 others", s.First(1, 10, 0xB14EE0));
 }
 
+void TestLeast() {
+    // The game's 0.050 s (72 ticks) x1.5 is 0.075 s; at least 0.25 s is 360 ticks.
+    Check("least: 0.25 s", WidenAtLeast(100000 - 72, 100000, 1.5f, 0.25f) == 100000 - 360);
+    Check("least: a wider one stays", WidenAtLeast(100000 - 263, 100000, 1.5f, 0.25f) == Widen(100000 - 263, 100000, 1.5f));
+    Check("least: 0 is none", WidenAtLeast(100000 - 72, 100000, 1.5f, 0.0f) == 100000 - 108);
+    Check("least: no window stays none", WidenAtLeast(kNone, 100000, 1.5f, 0.25f) == kNone &&
+                                             WidenAtLeast(100000 - 72, kNone, 1.5f, 0.25f) == 100000 - 72);
+    Check("least: half a second at most", WidenAtLeast(100000 - 72, 100000, 1.0f, 9.0f) == 100000 - 720);
+}
+
 void TestFile() {
     using tsv::dodgecounter::Parse;
     using tsv::dodgecounter::Config;
@@ -345,6 +355,7 @@ int main() {
     TestWiden();
     TestGrade();
     TestSeen();
+    TestLeast();
     TestFile();
     TestParry();
     std::printf("dodge_window_selftest: %d checks, %d failures\n", g_checks, g_failures);

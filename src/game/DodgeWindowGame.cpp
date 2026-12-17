@@ -85,6 +85,7 @@ constexpr int kMostParryLines = 400;
 
 uintptr_t g_base = 0;
 std::atomic<float> g_x{kDefault};
+std::atomic<float> g_least{0.0f};  // dodge_least, s
 std::atomic<bool> g_ready{false};
 std::atomic<bool> g_parryReady{false};
 std::atomic<int> g_lines{0};
@@ -115,7 +116,8 @@ thread_local Pending t_pending;
 void OnWiden(SafetyHookContext& ctx) {
     const int start = static_cast<int>(static_cast<uint32_t>(ctx.r14));
     const int impact = static_cast<int>(static_cast<uint32_t>(ctx.r15));
-    const int widened = Widen(start, impact, g_x.load(std::memory_order_relaxed));
+    const int widened = WidenAtLeast(start, impact, g_x.load(std::memory_order_relaxed),
+                                     g_least.load(std::memory_order_relaxed));
     t_last = Last{impact, start, widened};
     if (widened != start) {
         ctx.r14 = (ctx.r14 & 0xFFFFFFFF00000000ull) | static_cast<uint32_t>(widened);
@@ -142,6 +144,8 @@ void OnGrade(SafetyHookContext& ctx, bool perfect) {
     const Pending p = t_pending;
     t_pending = Pending{};
     if (!p.set || p.kind != 3 || p.start == kNone) return;  // not a dodge, or no perfect dodge
+    // Its slow motion follows, the game's or the mod's (PerfectSlow.h).
+    if (perfect) blockhit::NoteDodgePerfect(p.time);
     if (g_lines.load(std::memory_order_relaxed) >= kMostLines) return;
     // The grade's own frame: its return address (0xA0 of locals and five pushes above rsp).
     const uintptr_t ret = *reinterpret_cast<const uintptr_t*>(ctx.rsp + kRetInGrade);
@@ -478,11 +482,13 @@ TableRowFeature g_tableRow;
 
 }  // namespace
 
-void Set(float x) {
+void Set(float x, float least) {
     x = Clamp(x);
+    least = std::isfinite(least) ? std::fmin(std::fmax(least, 0.0f), 0.5f) : 0.0f;
     const float was = g_x.exchange(x);
-    if (was != x) {
-        Log("dodge window: the game's perfect-dodge window x%.2f%s", x,
+    const float wasLeast = g_least.exchange(least);
+    if (was != x || wasLeast != least) {
+        Log("dodge window: the game's perfect-dodge window x%.2f, at least %.3f s%s", x, least,
             g_ready.load() ? "" : " (NOT hooked: does nothing)");
     }
 }

@@ -39,6 +39,15 @@ inline int Widen(int start, int impact, float x) {
 
 inline float Seconds(long long ticks) { return static_cast<float>(ticks) / kTicksPerSecond; }
 
+// Widen, then at least `least` seconds before the impact (dodge_least; 0: no least).
+inline int WidenAtLeast(int start, int impact, float x, float least) {
+    const int from = Widen(start, impact, x);
+    if (start == kNone || impact == kNone || !std::isfinite(least) || !(least > 0.0f)) return from;
+    const long long floor = static_cast<long long>(impact) -
+                            static_cast<long long>(std::round(std::fmin(least, 0.5f) * kTicksPerSecond));
+    return floor < from ? static_cast<int>(floor) : from;
+}
+
 // One grade of the game's, for the log.
 struct Grade {
     bool perfect = false;     // the game answered 5
