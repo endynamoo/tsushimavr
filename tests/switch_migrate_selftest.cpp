@@ -133,9 +133,18 @@ void TestDecide() {
     Check("hand_signs: a spell of the player's: custom", r.outcome == mg::Outcome::Custom);
     r = mg::Decide(hs::kShippedBefore, hs::kBetaTable, mg::PastTexts("hand_signs.txt"));
     Check("hand_signs: the first shipped table: replaced", r.outcome == mg::Outcome::Replaced);
-    // Comments do not count as words (zones.txt).
+    // Comments do not count as words (zones.txt). The 2026-12-14 text tuned: the open world's words
+    // (2026-12-18, docs/WORLD-SPAWNS.md) are added; today's text tuned: tuned.
     r = mg::Decide("auto on\nlive 5\nnear 60\nfar 150\ndead_proxies on\n", Today("zones.txt"), mg::PastTexts("zones.txt"));
-    Check("zones: a value changed, the comment gone: tuned", r.outcome == mg::Outcome::Tuned);
+    Check("zones: the first text, a value changed, the comment gone: the open world's words added",
+          r.outcome == mg::Outcome::Merged && r.added.size() == 7 && r.text.find("live 5\n") != std::string::npos &&
+              r.text.find("view 100\n") != std::string::npos && r.text.find("mongols 3\n") != std::string::npos);
+    r = mg::Decide("auto on\nlive 5\nnear 60\nfar 150\ndead_proxies on\nview 120\nview_los on\nview_near 10\nroads 75\n"
+                   "road_steer on\nanimals 3\nmongols 3\n",
+                   Today("zones.txt"), mg::PastTexts("zones.txt"));
+    Check("zones: today's text, values changed, the comments gone: tuned", r.outcome == mg::Outcome::Tuned);
+    r = mg::Decide("zone mine 1 2 3\nauto on\nlive 3\n", Today("zones.txt"), mg::PastTexts("zones.txt"));
+    Check("zones: with a marked zone: the player's own", r.outcome == mg::Outcome::Custom);
 }
 
 void TestHistory() {

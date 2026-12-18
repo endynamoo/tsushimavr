@@ -269,7 +269,12 @@ inline const std::vector<Default>& All() {
         // once, woken 60..150 m away out of view; every JapaneseDead proxy opened. Ctrl+F7 marks one.
         {L"zones.txt",
          "# Spawn zones (docs/SPAWN-ZONES.md). Ctrl+F7 or the war table's \"Mark a zone here\" adds a line.\n"
-         "auto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"},
+         "auto on\nlive 3\nnear 60\nfar 150\ndead_proxies on\n"
+         // The open world (docs/WORLD-SPAWNS.md, 2026-12-18): never in view, Mongols on the roads,
+         // up to 3 animal groups, a third of the spacing between the Mongols' groups.
+         "# The open world (docs/WORLD-SPAWNS.md): nothing appears within 100 degrees of the gaze; Mongols on the\n"
+         "# roads; up to 3 animal groups; a third of the spacing between the Mongols' groups.\n"
+         "view 100\nview_los on\nview_near 10\nroads 75\nroad_steer on\nanimals 3\nmongols 3\n"},
         // Legends gear's drops, body slots and satchel (on: "ship everything on", 2026-12-09).
         {L"gear.txt", "on\n"},
         // What Jin had and where, recorded beside each game save and applied when it loads

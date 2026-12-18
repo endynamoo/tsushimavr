@@ -582,7 +582,57 @@ void TestLines() {
 
 }  // namespace
 
+// The open world's words and pools (docs/WORLD-SPAWNS.md, 2026-12-18).
+void TestWorld() {
+    int bad = 0;
+    Settings s = Parse("", true, &bad);
+    Check("world: the defaults with no word", s.viewHalfDeg == 100.0f && s.viewLos && s.viewNearM == 10.0f &&
+                                                  s.roadsPct == 75 && s.roadSteer && s.animals == 3 && s.mongols == 3 &&
+                                                  bad == 0);
+    s = Parse(kShippedText, true, &bad);
+    Check("world: the shipped words", s.viewHalfDeg == 100.0f && s.viewLos && s.viewNearM == 10.0f && s.roadsPct == 75 &&
+                                          s.roadSteer && s.animals == 3 && s.mongols == 3 && bad == 0);
+    s = Parse("view 120\nview_los off\nview_near 20\nroads 50\nroad_steer off\nanimals 2\nmongols 2\n", true, &bad);
+    Check("world: the words read", s.viewHalfDeg == 120.0f && !s.viewLos && s.viewNearM == 20.0f && s.roadsPct == 50 &&
+                                       !s.roadSteer && s.animals == 2 && s.mongols == 2 && bad == 0);
+    s = Parse("view off\nroads off\nanimals off\nmongols off\n", true, &bad);
+    Check("world: off forms", s.viewHalfDeg == 0.0f && s.roadsPct == 0 && s.animals == 0 && s.mongols == 1 && bad == 0);
+    s = Parse("view 30\n", true, &bad);
+    Check("world: view under 45 not understood", bad == 1 && s.viewHalfDeg == 100.0f);
+    s = Parse("view 171\nroads 101\nanimals 13\nmongols 5\nview_near 61\n", true, &bad);
+    Check("world: out of bounds not understood", bad == 5 && s.viewHalfDeg == 100.0f && s.roadsPct == 75 && s.animals == 3 &&
+                                                     s.mongols == 3 && s.viewNearM == 10.0f);
+    // The pools.
+    const uint32_t people = (1u << 0) | (1u << 3) | (1u << 4) | (1u << 7) | (1u << 11);
+    Check("world: animal pools", AnimalPool(1u << kEncPrey) && AnimalPool(1u << kEncPredator) &&
+                                     AnimalPool((1u << kEncPrey) | (1u << kEncPredator)) && !AnimalPool(0) &&
+                                     !AnimalPool(people | (1u << kEncPrey)) && !AnimalPool(1u << 17));
+    Check("world: people pools", PeoplePool(people) && PeoplePool(people | (1u << kEncPrey)) && !PeoplePool(1u << kEncPrey));
+    Check("world: mongols 3: 150 m to 50 m", MongolSpacing(15000.0f, 3) == 5000.0f);
+    Check("world: never under 30 m, never over the game's", MongolSpacing(6000.0f, 3) == 3000.0f &&
+                                                                MongolSpacing(10.0f, 3) == 10.0f &&
+                                                                MongolSpacing(15000.0f, 1) == 15000.0f);
+    int acc = 0, made = 0;
+    for (int i = 0; i < 100; ++i) made += RoadSwapDue(75, &acc) ? 1 : 0;
+    Check("world: roads 75: 75 of 100 draws", made == 75);
+    acc = 0;
+    made = 0;
+    for (int i = 0; i < 10; ++i) made += RoadSwapDue(0, &acc) ? 1 : 0;
+    Check("world: roads off: none", made == 0 && !RoadSwapDue(100, nullptr));
+    const std::vector<std::pair<float, float>> freed = {{100000.0f, 0.0f}};
+    const float nearIt[3] = {140000.0f, 0.0f, 0.0f}, farIt[3] = {160000.0f, 0.0f, 0.0f};
+    Check("world: near a freed place (500 m)", NearFreed(nearIt, freed) && !NearFreed(farIt, freed) &&
+                                                   !NearFreed(nearIt, {}));
+    Zone z;
+    z.source = Source::Auto;
+    Check("world: the rule widens a zone's view", ViewOf(z, 100.0f) > 1.7f && ViewOf(z, 0.0f) == kViewHalfRad &&
+                                                      ViewOf(z) == kViewHalfRad);
+    Check("world: the rule's refusal has a name", std::strstr(RefusalName(kRefusedInView), "view") != nullptr &&
+                                                      kRefusedInView < kRefusalKinds);
+}
+
 int main() {
+    TestWorld();
     TestFile();
     TestKinds();
     TestMarks();
