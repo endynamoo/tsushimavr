@@ -262,6 +262,7 @@
 #include "game/TouchBuzz.h"
 #include "game/VrBow.h"
 #include "game/WeaponPhysics.h"
+#include "game/WeaponJoint.h"  // one joint path for every weapon: his numbers on the rig worn
 #include "game/ShadowDistance.h"
 #include "game/SteadyRender.h"
 #include "game/ProxyBody.h"
@@ -2903,7 +2904,8 @@ int SwordDrawn() {
         !ReadPointer(sword + kAttachedTo, &joint)) {
         return -1;
     }
-    return static_cast<uint32_t>(joint) == nativesword::kProps[0] ? 1 : 0;
+    // Its joint is the worn rig's number (the heroine's 639 for his 637): his, to compare (WeaponJoint.h).
+    return weapons::HisJoint(static_cast<uint32_t>(joint)) == nativesword::kProps[0] ? 1 : 0;
 }
 
 // The sword in his hand, in joint 592's frame, from the last image it was there.
@@ -7678,6 +7680,7 @@ int ListThings(CarriedThing* out, int most) {
                       std::isfinite(t.box[6]) && t.box[2] < t.box[6];
         }
         ReadBytes(t.item + 0xF0, &t.joint, 4);
+        t.joint = weapons::HisJoint(t.joint);  // the worn rig's number -> his (WeaponJoint.h): every weapon's
         // Only a carried thing (its vtable) is placed: anything else is logged, never moved.
         t.placed = t.vtable == kCarriedThingVtable && ReadFloats(t.item + 0x150, t.world, 16) &&
                    nativesword::Rigid(t.world);
@@ -7775,7 +7778,8 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
     }
     const uint32_t target = nativesword::kProps[0];
     if (!want) {
-        WriteBytesSafe(item + 0xF0, &own, 4);
+        const uint32_t ownWorn = weapons::Joint(own);  // his number -> the worn rig's (WeaponJoint.h)
+        WriteBytesSafe(item + 0xF0, &ownWorn, 4);
         Log("draw: the hilt is back in: the katana's thing is on its own joint %u again (%s%s)",
             own, bowOut ? "the bow is out" : tantoOut ? "the tanto is out" : "all the way in",
             drawn < 0 ? ", the game's sword not read" : "");
@@ -7794,7 +7798,8 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
         ++rewrites;
     }
     if (katana->joint != target) {
-        WriteBytesSafe(item + 0xF0, &target, 4);
+        const uint32_t targetWorn = weapons::Joint(target);  // his 637 -> the worn rig's (WeaponJoint.h)
+        WriteBytesSafe(item + 0xF0, &targetWorn, 4);
     }
     g_katanaRaised.store(true, std::memory_order_relaxed);
     const uint64_t tick = GetTickCount64();
@@ -9444,6 +9449,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         target != own) {
         uint32_t on = tanto::kNoJoint;
         ReadBytes(thing->item + 0xF0, &on, 4);
+        on = weapons::HisJoint(on);  // the worn rig's number -> his (WeaponJoint.h)
         if (attachedItem != thing->item) {
             attachedItem = thing->item;
             attachedFrom = own;
@@ -9454,7 +9460,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             ++rewrites;
         }
         if (on != target) {
-            const uint32_t value = target;
+            const uint32_t value = weapons::Joint(target);  // his number -> the worn rig's (WeaponJoint.h)
             WriteBytesSafe(thing->item + 0xF0, &value, 4);
         }
         const uint64_t tick = GetTickCount64();
@@ -9468,7 +9474,8 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                          thing->item != attachedItem)) {
         // Only into the very thing, still his: else it may be freed (bout 394's crash, StillCarried).
         if (StillCarried(attachedItem)) {
-            WriteBytesSafe(attachedItem + 0xF0, &attachedFrom, 4);
+            const uint32_t fromWorn = weapons::Joint(attachedFrom);  // his number -> the worn rig's (WeaponJoint.h)
+            WriteBytesSafe(attachedItem + 0xF0, &fromWorn, 4);
             Log("tanto: back on its own joint %u", attachedFrom);
         } else {
             Log("tanto: its thing is no longer his (a death, a load, a drop): its joint NOT written back "
@@ -10339,6 +10346,7 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
             shownState = p.state;
             uint32_t on = tanto::kNoJoint;
             ReadBytes(p.item + 0xF0, &on, 4);
+            on = weapons::HisJoint(on);  // his number, as the rest of the line (WeaponJoint.h)
             Log("tanto: %s (%s), shown %.1f cm from where the mod put it (on joint %u)",
                 tanto::StateName(p.state), p.safe ? "moved" : "NOT moved", gap, on);
         }
@@ -18594,6 +18602,7 @@ uintptr_t FindThing(int32_t wanted, uint32_t* joint) {
             ReadPointer(item + 0x28, &data) && data && ReadBytes(data + 0x330, &type, 4) &&
             type == wanted) {
             ReadBytes(item + 0xF0, joint, 4);
+            *joint = weapons::HisJoint(*joint);  // the worn rig's number -> his (WeaponJoint.h)
             return item;
         }
     }
@@ -18749,7 +18758,7 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
         ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + kThingTurn, turn, 4) &&
         ReadFloats(item + 0x150, thing, 16) && nativesword::Rigid(thing) &&
         ReadPointer(parent + kParentJoints, &joints) && joints &&
-        ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
+        ReadFloats(joints + (static_cast<uintptr_t>(weapons::Joint(joint)) + 1) * 0x40, jointAt, 16);
     // Where the game draws its mouth now (for the reach, the arrows and the watch).
     float drawnMouth[3] = {}, drawnZ[3] = {0.0f, 0.0f, 1.0f};
     if (readable && qp::DrawnMouth(thing, settings.mouth, drawnMouth, drawnZ) &&
@@ -18865,7 +18874,8 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
         }
     } else {
         float anchor[16];
-        if (!ReadFloats(joints + (static_cast<uintptr_t>(j) + 1) * 0x40, anchor, 16) ||
+        if (!ReadFloats(joints + (static_cast<uintptr_t>(weapons::Joint(static_cast<uint32_t>(j))) + 1) * 0x40, anchor,
+                        16) ||
             !qp::JointLike(anchor)) {
             putBack("its joint cannot be read");
             if (lastWhy != 3) {
@@ -19097,7 +19107,7 @@ void MoveBow(uintptr_t item, uint32_t joint, const float root[16], const torsoga
         ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + kThingTurn, turn, 4) &&
         ReadFloats(item + 0x150, thing, 16) && nativesword::Rigid(thing) &&
         ReadPointer(parent + kParentJoints, &joints) && joints &&
-        ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
+        ReadFloats(joints + (static_cast<uintptr_t>(weapons::Joint(joint)) + 1) * 0x40, jointAt, 16);
     float drawnZ[3] = {0.0f, 0.0f, 1.0f};  // its length as drawn, his model space
     if (readable && nativedraw::ToLocal(thing + 12, root, seen->grip)) {
         seen->drawn = true;
@@ -25137,8 +25147,8 @@ void ProbeBow() {
     }
     float object[16]{}, at639[16]{}, hand[16]{};
     const bool haveObject = ReadMatrix(bow + 0x150, object);
-    const bool have639 = ReadMatrix(palette + (kBowJoint + 1) * 0x40, at639);
-    const bool haveHand = ReadMatrix(palette + (kLeftHand + 1) * 0x40, hand);
+    const bool have639 = ReadMatrix(palette + (weapons::Joint(kBowJoint) + 1) * 0x40, at639);
+    const bool haveHand = ReadMatrix(palette + (weapons::Joint(kLeftHand) + 1) * 0x40, hand);
     uintptr_t rig = 0, rigPalette = 0;
     float rigRoot[16]{};
     const bool haveRig = ReadPointer(bow + 0x38, &rig) && rig &&
