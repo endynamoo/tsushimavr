@@ -52,6 +52,23 @@
 //                          rectangle, so half of it was on the quad and half in the eyes. 0 0 leaves it.
 //   top_band_rect u0 v0 u1 v1, top_right_rect u0 v0 u1 v1   the rectangles themselves (shares of the
 //                          image), for a headset run that shows an element outside its rectangle.
+//   title_scale <x>        every moved title (the top band, the pick-ups, a place's name) drawn at that
+//                          share of its size about its new middle (0.75 with no word; 1: the game's
+//                          size, whole pixels as before; 0.4 the least).
+//
+// The titles, smaller and lower (the owner, 2026-12-18: "Some titles also get cut off and all titles
+// should be 'Further' away or smaller and lower"; fix/hud-cutouts):
+//   - Cut off: the first band (u 0.04-0.96 v 0.155-0.25) crossed the quest tracker at the top left. The
+//     UI's map of 2026-12-18 09:30 has the tracker at u 0.00-0.47, v 0.00-0.17 ('#' rows 0-4, its bonus
+//     lines into row 5) and the band's rows lit at u 0.03-0.44 ("UI in 38 of 90 cells (u 0.03-0.44 v
+//     0.17-0.25), spill 30 of 70 cells round it"): the tracker's lower lines went down with the band and
+//     its upper lines stayed at the lenses' rim, so it was cut in two. The band is now the whole top
+//     quarter (u 0-1, v 0-0.25: the tracker, the area's name and its rule, the titles at the top, and
+//     "Saving..."), moved as one piece, so nothing in it is ever cut.
+//   - Smaller and lower: in the eyes a title is part of each eye's own image (the same pixel in both
+//     eyes: as far as anything can be), so "further" cannot be had there; it is drawn smaller
+//     (title_scale) and lower (top_band_down 0.29: the area's name about 13 deg under the eye line, was
+//     7; the tracker from 27-44 deg up to 3-9 deg up). A place's name goes to the area name's rows.
 //
 // Pure (no Windows, D3D or game code): hud_moves_selftest, which also checks shaders/hud.hlsl.
 
@@ -71,13 +88,18 @@ struct Rect {
 // Measured 2026-12-17 (bout 368, the snapshot of 08:22:00, "KASHINE BAMBOO STRIKE"): the title at v
 // 0.223-0.247, its diamonds at u 0.24 and 0.76, its rule from u 0.055 to 0.945. The first rectangle (v
 // 0.00-0.20) ended just above it, so the title never moved (the owner: "location UI renders too high").
-inline constexpr Rect kTopBand = {0.04f, 0.155f, 0.96f, 0.25f};
+// 2026-12-18: the whole top quarter, the quest tracker with it (see above).
+inline constexpr Rect kTopBand = {0.0f, 0.0f, 1.0f, 0.25f};
 inline constexpr Rect kTopRight = {0.62f, 0.25f, 1.00f, 0.43f};
 // A place's name, right-aligned [bout 369's recording, 08:30 to 08:44, four names]: it ends at u 0.843,
 // its longest from u 0.445, v 0.926-0.956; the pips end at u 0.206, the health bar starts at v 0.972.
-inline constexpr Rect kRegion = {0.39f, 0.915f, 0.849f, 0.966f};
-inline constexpr float kRegionU = 0.45f, kRegionV = 0.455f;  // the moved title's rows, its short names in the middle
-inline constexpr float kBandDown = 0.22f;  // shares of the image's height: the title 7 deg under the eye line
+// From u 0.25 (2026-12-18), not 0.39: a name longer than the four seen (from u 0.445) is never cut; still
+// clear of the pips (they end at u 0.206).
+inline constexpr Rect kRegion = {0.25f, 0.915f, 0.849f, 0.966f};
+inline constexpr float kRegionU = 0.45f, kRegionV = 0.50f;  // the moved area name's rows, its short names in the middle
+inline constexpr float kBandDown = 0.29f;  // shares of the image's height: the area's name 13 deg under the eye line
+inline constexpr float kTitleScale = 0.75f;  // title_scale: the moved titles' size
+inline constexpr float kLeastScale = 0.4f, kMostScale = 1.0f;
 inline constexpr float kRightIn = 3.0f;
 inline constexpr float kMostDown = 0.6f;
 inline constexpr float kMostIn = 8.0f;
@@ -104,44 +126,51 @@ inline bool Valid(const Rect& r) {
 // under) is "not moved". top_right_in: 1 or under is "not moved".
 inline float BandDown(float share) { return std::isfinite(share) ? Clamp(share, 0.0f, kMostDown) : kBandDown; }
 inline float RightIn(float factor) { return std::isfinite(factor) ? Clamp(factor, 1.0f, kMostIn) : kRightIn; }
+inline float TitleScale(float scale) { return std::isfinite(scale) ? Clamp(scale, kLeastScale, kMostScale) : kTitleScale; }
 
 struct Move {
     bool on = false;
     Rect src{};  // where the game drew it
-    Rect dst{};  // where the eyes show it (the same size)
-    float du = 0.0f, dv = 0.0f;  // dst minus src
+    Rect dst{};  // where the eyes show it: the source moved by (du, dv), then `scale` times its size about its middle
+    float du = 0.0f, dv = 0.0f;  // the middle's move (dst's middle minus src's)
+    float scale = 1.0f;          // title_scale (1: the game's size)
 };
 
-// `r` moved by (du, dv), held inside the image.
-inline Move Shifted(const Rect& r, float du, float dv) {
+// `r` moved by (du, dv), held inside the image, and drawn `scale` times its size about its new middle
+// (smaller only, so it stays inside the image).
+inline Move Shifted(const Rect& r, float du, float dv, float scale = 1.0f) {
     Move m;
     if (!Valid(r)) return m;
     du = Clamp(du, -r.u0, 1.0f - r.u1);
     dv = Clamp(dv, -r.v0, 1.0f - r.v1);
+    const float s = std::isfinite(scale) ? Clamp(scale, kLeastScale, kMostScale) : 1.0f;
+    const float cu = 0.5f * (r.u0 + r.u1) + du, cv = 0.5f * (r.v0 + r.v1) + dv;
+    const float hu = 0.5f * (r.u1 - r.u0) * s, hv = 0.5f * (r.v1 - r.v0) * s;
     m.src = r;
-    m.dst = {r.u0 + du, r.v0 + dv, r.u1 + du, r.v1 + dv};
+    m.dst = {cu - hu, cv - hv, cu + hu, cv + hv};
     m.du = du;
     m.dv = dv;
-    m.on = std::fabs(du) > 1e-4f || std::fabs(dv) > 1e-4f;
+    m.scale = s;
+    m.on = std::fabs(du) > 1e-4f || std::fabs(dv) > 1e-4f || s < 1.0f - 1e-4f;
     return m;
 }
 
 // The top band `share` of the image's height lower.
-inline Move Down(const Rect& r, float share) { return Shifted(r, 0.0f, BandDown(share)); }
+inline Move Down(const Rect& r, float share, float scale = 1.0f) { return Shifted(r, 0.0f, BandDown(share), scale); }
 
 // The rectangle's middle `factor` times nearer the view's middle (u kMiddleU, v `eyeLineV`).
-inline Move TowardMiddle(const Rect& r, float factor, float eyeLineV = kEyeLineV) {
+inline Move TowardMiddle(const Rect& r, float factor, float eyeLineV = kEyeLineV, float scale = 1.0f) {
     const float f = RightIn(factor);
     const float mv = std::isfinite(eyeLineV) ? Clamp(eyeLineV, 0.1f, 0.9f) : kEyeLineV;
     const float cu = 0.5f * (r.u0 + r.u1), cv = 0.5f * (r.v0 + r.v1);
     const float nu = kMiddleU + (cu - kMiddleU) / f, nv = mv + (cv - mv) / f;
-    return Shifted(r, nu - cu, nv - cv);
+    return Shifted(r, nu - cu, nv - cv, scale);
 }
 
 // A place's name to (u, v); not both over 0: where the game drew it.
-inline Move RegionMove(float u, float v) {
+inline Move RegionMove(float u, float v, float scale = 1.0f) {
     if (!(u > 0.0f) || !(v > 0.0f) || !std::isfinite(u) || !std::isfinite(v)) return Move{};
-    return Shifted(kRegion, u - 0.5f * (kRegion.u0 + kRegion.u1), v - 0.5f * (kRegion.v0 + kRegion.v1));
+    return Shifted(kRegion, u - 0.5f * (kRegion.u0 + kRegion.u1), v - 0.5f * (kRegion.v0 + kRegion.v1), scale);
 }
 
 inline constexpr int kMoves = 2;  // the band, the pick-ups (shaders/hud.hlsl moveA, moveB)
@@ -152,6 +181,7 @@ struct Settings {
     Rect topBand = kTopBand;
     Rect topRight = kTopRight;
     float regionU = kRegionU, regionV = kRegionV;
+    float titleScale = kTitleScale;  // title_scale
     float eyeLineV = kEyeLineV;  // not a word: from the headset (EyeLineV)
 };
 
@@ -162,8 +192,8 @@ struct Moves {
 
 inline Moves Make(const Settings& s) {
     Moves out;
-    out.m[0] = Down(s.topBand, s.topBandDown);
-    out.m[1] = TowardMiddle(s.topRight, s.topRightIn, s.eyeLineV);
+    out.m[0] = Down(s.topBand, s.topBandDown, s.titleScale);
+    out.m[1] = TowardMiddle(s.topRight, s.topRightIn, s.eyeLineV, s.titleScale);
     return out;
 }
 
@@ -178,14 +208,16 @@ struct Viewport {
 };
 
 // The viewport that draws `m.src` at its new place inside the eyes' viewport `eye` (shaders/hud.hlsl
-// maps the viewport's 0..1 to `src`). Moved by whole pixels, so each pixel of the rectangle lands on
-// a pixel (no blur); its size is the source's, so nothing is scaled.
+// maps the viewport's 0..1 to `src`). Moved by whole pixels; at scale 1 each pixel of the rectangle
+// lands on a pixel (no blur) and its size is the source's. Under 1 (title_scale) it is that share of the
+// source's size about the moved middle, filtered (the shader's linear sampler).
 inline Viewport Place(const Move& m, const Viewport& eye) {
     Viewport v;
-    v.x = eye.x + m.src.u0 * eye.w + std::round(m.du * eye.w);
-    v.y = eye.y + m.src.v0 * eye.h + std::round(m.dv * eye.h);
-    v.w = (m.src.u1 - m.src.u0) * eye.w;
-    v.h = (m.src.v1 - m.src.v0) * eye.h;
+    const float w = (m.src.u1 - m.src.u0) * eye.w, h = (m.src.v1 - m.src.v0) * eye.h;
+    v.x = eye.x + m.src.u0 * eye.w + std::round(m.du * eye.w) + 0.5f * (1.0f - m.scale) * w;
+    v.y = eye.y + m.src.v0 * eye.h + std::round(m.dv * eye.h) + 0.5f * (1.0f - m.scale) * h;
+    v.w = w * m.scale;
+    v.h = h * m.scale;
     return v;
 }
 
@@ -201,8 +233,10 @@ inline int ShownAt(const Moves& ms, float u, float v, bool* shown, float* srcU, 
         if (Inside(m.src, u, v)) own = false;
         if (u >= m.dst.u0 && u < m.dst.u1 && v >= m.dst.v0 && v < m.dst.v1) {
             ++over;
-            if (srcU) *srcU = u - m.du;
-            if (srcV) *srcV = v - m.dv;
+            // Back through the scale about the middles.
+            const float cu = 0.5f * (m.dst.u0 + m.dst.u1), cv = 0.5f * (m.dst.v0 + m.dst.v1);
+            if (srcU) *srcU = cu - m.du + (u - cu) / m.scale;
+            if (srcV) *srcV = cv - m.dv + (v - cv) / m.scale;
         }
     }
     if (shown) *shown = own;
@@ -216,6 +250,7 @@ struct MapFit {
     int lit = 0;    // ... with UI
     int ring = 0;   // cells just outside
     int spill = 0;  // ... with UI
+    int side[4] = {};  // the spill by side: above, under, left, right (a corner cell counts on both)
     float u0 = -1.0f, v0 = -1.0f, u1 = -1.0f, v1 = -1.0f;  // the lit cells' box (-1: none)
 };
 
@@ -238,7 +273,12 @@ inline MapFit MapOver(const hud::UiMap& map, const Rect& r) {
                 if (b + ch > f.v1) f.v1 = b + ch;
             } else if (Inside(grown, u, v)) {
                 ++f.ring;
-                if (lit) ++f.spill;
+                if (!lit) continue;
+                ++f.spill;
+                if (v < r.v0) ++f.side[0];
+                if (v > r.v1) ++f.side[1];
+                if (u < r.u0) ++f.side[2];
+                if (u > r.u1) ++f.side[3];
             }
         }
     }
@@ -246,14 +286,32 @@ inline MapFit MapOver(const hud::UiMap& map, const Rect& r) {
 }
 
 // One line for the log: the moves as set.
+// The sides a fit spills over, for the log ("above, left"; "none").
+inline int SpillSides(const MapFit& f, char* out, size_t size) {
+    if (!out || size == 0) return 0;
+    static const char* const kNames[4] = {"above", "under", "left", "right"};
+    size_t n = 0;
+    out[0] = '\0';
+    for (int i = 0; i < 4; ++i) {
+        if (!f.side[i]) continue;
+        const int w = std::snprintf(out + n, size - n, "%s%s %d", n ? ", " : "", kNames[i], f.side[i]);
+        if (w < 0 || static_cast<size_t>(w) >= size - n) break;
+        n += static_cast<size_t>(w);
+    }
+    if (!n) n = static_cast<size_t>(std::snprintf(out, size, "none"));
+    return static_cast<int>(n);
+}
+
 inline int Describe(const Moves& ms, const Settings& s, char* out, size_t size) {
     if (!out || size == 0) return 0;
     const Move& a = ms.m[0];
     const Move& b = ms.m[1];
-    char band[160], right[200];
+    char band[200], right[240];
     if (a.on) {
-        std::snprintf(band, sizeof(band), "the top band (u %.2f-%.2f v %.2f-%.2f) %.2f of the view lower, to v %.2f-%.2f",
-                      a.src.u0, a.src.u1, a.src.v0, a.src.v1, a.dv, a.dst.v0, a.dst.v1);
+        std::snprintf(band, sizeof(band),
+                      "the top band (u %.2f-%.2f v %.2f-%.2f) %.2f of the view lower at %.2f of its size, to u %.2f-%.2f v "
+                      "%.2f-%.2f",
+                      a.src.u0, a.src.u1, a.src.v0, a.src.v1, a.dv, a.scale, a.dst.u0, a.dst.u1, a.dst.v0, a.dst.v1);
     } else {
         std::snprintf(band, sizeof(band), "the top band (u %.2f-%.2f v %.2f-%.2f) where the game drew it", s.topBand.u0,
                       s.topBand.u1, s.topBand.v0, s.topBand.v1);
@@ -261,9 +319,9 @@ inline int Describe(const Moves& ms, const Settings& s, char* out, size_t size) 
     if (b.on) {
         std::snprintf(right, sizeof(right),
                       "the pick-ups at the right (u %.2f-%.2f v %.2f-%.2f) %.1f times nearer the view's middle (u "
-                      "%.2f v %.3f), to u %.2f-%.2f v %.2f-%.2f",
-                      b.src.u0, b.src.u1, b.src.v0, b.src.v1, RightIn(s.topRightIn), kMiddleU, s.eyeLineV, b.dst.u0,
-                      b.dst.u1, b.dst.v0, b.dst.v1);
+                      "%.2f v %.3f) at %.2f of their size, to u %.2f-%.2f v %.2f-%.2f",
+                      b.src.u0, b.src.u1, b.src.v0, b.src.v1, RightIn(s.topRightIn), kMiddleU, s.eyeLineV, b.scale,
+                      b.dst.u0, b.dst.u1, b.dst.v0, b.dst.v1);
     } else {
         std::snprintf(right, sizeof(right), "the pick-ups at the right (u %.2f-%.2f v %.2f-%.2f) where the game drew them",
                       s.topRight.u0, s.topRight.u1, s.topRight.v0, s.topRight.v1);

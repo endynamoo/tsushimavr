@@ -51,7 +51,7 @@ void Words() {
                                                  !old.sharedStyle && old.understood && !bad.understood && bad.inkStyle);
     }
     Check("words: the defaults", Near(s.hudTurn, 20.0f) && Near(s.hudSettle, 1.5f) && Near(s.hudFightTurn, 70.0f) &&
-                                     Near(s.hudSize, 52.0f) && Near(s.hudUp, 6.0f) && Near(s.bannerDistance, 1.1f) &&
+                                     Near(s.hudSize, 52.0f) && Near(s.hudUp, 6.0f) && Near(s.bannerDistance, 1.6f) &&
                                      Near(s.bannerScale, 1.0f) && Near(s.bannerTurn, 25.0f));
     s = vrui::Parse(true, vrui::kShippedText);
     Check("words: the shipped text is on", vrui::Active(s) && s.understood);
@@ -206,7 +206,7 @@ void Banners() {
     dp::Follow f0;
     f0.Update(0.0f, -40.0f * kDeg, old, 0.011f);
     Check("banner: the old one follows the head's pitch", Near(f0.pitch, -70.0f * kDeg, 1.0e-3f));
-    // The rework: 1.1 m, the same angle, body-locked.
+    // The rework: 1.6 m (2026-12-18: further away; 1.1 before), the same angle, body-locked.
     const vrui::Settings v = vrui::Parse(true, "");
     dp::BannerPlace place;
     place.body = v.body;
@@ -218,17 +218,17 @@ void Banners() {
     for (const dp::BannerStyle* style : {&dp::kItemBanner, &dp::kTwoRowBanner}) {
         const dp::Pose a = dp::PlaceBanner(head, 0.0f, 0.0f, old, *style);
         const dp::Pose b = dp::PlaceBanner(head, 0.0f, 0.0f, s, *style);
-        Check("banner: 1.1 m at the same angle as at 0.9 m",
-              Near(vrui::AngleDeg(a.width, 0.9f), vrui::AngleDeg(b.width, 1.1f), 0.05f) &&
-                  Near(vrui::AngleDeg(a.height, 0.9f), vrui::AngleDeg(b.height, 1.1f), 0.05f));
+        Check("banner: 1.6 m at the same angle as at 0.9 m",
+              Near(vrui::AngleDeg(a.width, 0.9f), vrui::AngleDeg(b.width, 1.6f), 0.05f) &&
+                  Near(vrui::AngleDeg(a.height, 0.9f), vrui::AngleDeg(b.height, 1.6f), 0.05f));
         const float letter = vrui::LetterDeg(static_cast<float>(7 * style->textScale), static_cast<float>(style->widthPx),
-                                             b.width, 1.1f);
+                                             b.width, 1.6f);
         Check("banner: its capital letters at least 0.6 deg", letter >= vrui::kComfortLetterDeg);
     }
     const float dist = std::sqrt(std::pow(dp::PlaceBanner(head, 0.0f, 0.0f, s).position[0] - head[0], 2.0f) +
                                  std::pow(dp::PlaceBanner(head, 0.0f, 0.0f, s).position[1] - head[1], 2.0f) +
                                  std::pow(dp::PlaceBanner(head, 0.0f, 0.0f, s).position[2] - head[2], 2.0f));
-    Check("banner: 1.1 m from the eyes", Near(dist, 1.1f, 1.0e-3f));
+    Check("banner: 1.6 m from the eyes", Near(dist, 1.6f, 1.0e-3f));
     dp::Follow f;
     f.Update(0.0f, 0.0f, s, 0.011f);
     Check("banner: placed 20 deg left, 26 deg under the horizon", Near(f.yaw, 20.0f * kDeg, 1.0e-3f) &&

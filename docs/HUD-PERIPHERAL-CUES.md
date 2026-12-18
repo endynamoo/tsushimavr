@@ -615,3 +615,40 @@ by a factor of three - just that element" (about 14:45).
   not moved`. Every 30 s, with the UI map: `hud: the moved rectangles on the UI's map: the top band (...)
   UI in L of C cells (u .. v ..), spill S of R cells round it; ...`. A spill above 0 while the name or a
   pick-up is up means the element crosses its rectangle's edge, and the rectangle words fix it.
+
+## 14. Tight cutouts, titles never cut, titles smaller and lower (fix/hud-cutouts, 2026-12-18; not headset-tested)
+
+The owner: "The elements on the UI need tight cutouts because there is artifacts bleeding through. Some
+titles also get cut off and all titles should be 'Further' away or smaller and lower."
+
+- **The bleeding** [snap: `hud_092402_686_0199_swap.png`, 09:24:02, the linger's held image]: the quad
+  showed "LOW HEALTH! PRESS (+) TO HEAL." with the grass behind it from u 0.44 to 0.72, and the bar's
+  whole rectangle red with the world. The low-health look (redder, darker, greyer) is drawn by the UI pass,
+  so every pixel of a keep rectangle changed, and the mask (any change past its threshold) kept the world.
+  - The rectangles fit their elements (`xr/HudHealth.h`): the bar u 0.08-0.45, 0.020 to 0.035 widths up
+    (measured red at u 0.095-0.251, 0.024-0.031 in `hud_092312_688_0194_ui.png`); the prompt line u
+    0.27-0.73, v 0.55-0.63 (its text u 0.34-0.69). The subtitles' rectangle is still the 16:9 guess.
+  - Inside them only the element's own pixels (`HudHealth.h GateShare`, `shaders/hud.hlsl` quadCut, the
+    single quad's pass only): the text's rectangles keep a pixel where the UI's own colour at the least
+    alpha that explains the change is light in every channel (`cut_ink`, 0.6): white text and its
+    anti-aliased edges stay, a greyer, redder or darker world goes (one channel moves down, so its own
+    colour has a channel near 0). The bar is red, so its rectangle keeps a pixel where the UI covers it at
+    least `cut_bar` (0.4): its opaque red is about 0.7-0.9, the red look 0.25-0.4. 0 turns either off.
+- **Titles cut off**: the top band (u 0.04-0.96, v 0.155-0.25) crossed the quest tracker. The UI's map
+  at 09:30 has the tracker at u 0.00-0.47, v 0.00-0.17, and the band lit at u 0.03-0.44 v 0.17-0.25
+  ("spill 30 of 70 cells"): its lower lines went down with the band, its upper lines stayed at the lenses'
+  rim. The band is now the whole top quarter (u 0-1, v 0-0.25: the tracker, the area's name, the titles at
+  the top, "Saving..."), moved as one piece. A place's name's rectangle starts at u 0.25 (was 0.39), so
+  a name longer than the four measured is not cut. Every 30 s with the UI's map: `hud: a title may not fit
+  its rectangle: ...` when UI lies just outside a moved rectangle, with the sides.
+- **Smaller and lower**: in the eyes a title is part of each eye's own image, the same pixel in both:
+  it is already at infinity, so "further" cannot be had there. Every moved title is drawn at `title_scale`
+  (0.75) of its size about its new middle, and lower: `top_band_down` 0.29 puts the area's name 11.5 to 14
+  deg under the eye line (was 5 to 9), the tracker from 44-29 deg up to 11 deg up-6 deg down, 0.125 in
+  from the left; a place's name (`region_to 0.45 0.50`) on the area name's rows. The mod's own banners
+  (`vr_ui.txt banner_distance`) go from 1.1 m to 1.6 m, at the same angle (they are angles at any
+  distance), behind the HUD's 1.4 m.
+- Words (`game_hud.txt`, read live): `title_scale`, `top_band_down`, `region_to`, `top_band_rect`,
+  `cut_ink`, `cut_bar`; `vr_ui.txt banner_distance`. Logged at load and on each change: `game hud: in
+  the eyes out of a fight (... title_scale 0.75): ...`, `game hud: a place's name ... drawn at ...`,
+  `game hud: the quad's tight cutouts (game_hud.txt cut_ink 0.60, cut_bar 0.40; 0: none): ...`.
