@@ -385,6 +385,100 @@ inline void Revolve(std::vector<Vertex>* out, V3 centre, const float (*profile)[
     }
 }
 
+// --- Stone relief (2026-12-18, the owner: "generative mesh manipulation to make it tesselated and
+// then baked in, like a fancy bump map") ---
+// The flat stone tops (the stepping stones, the dais, the plinth) are made of rings of vertices
+// instead of one fan, each raised or sunk by a fixed noise (worn hollows and lumps), its normal
+// taken from that surface and its colour darker in the hollows: the per-vertex light (VSMain)
+// then shades the relief, once a vertex, nothing more a pixel. The relief fades to nothing at
+// the outline, so the top still meets its chamfer exactly.
+
+// Smooth value noise in the plane, 0..1, the same on every PC (Hash at the cells' corners).
+inline float ValueNoise(float x, float z) {
+    const float ix = std::floor(x), iz = std::floor(z);
+    float fx = x - ix, fz = z - iz;
+    fx = fx * fx * (3.0f - 2.0f * fx);
+    fz = fz * fz * (3.0f - 2.0f * fz);
+    const float a = Hash(ix, iz), b = Hash(ix + 1.0f, iz), c = Hash(ix, iz + 1.0f), d = Hash(ix + 1.0f, iz + 1.0f);
+    return a + (b - a) * fx + (c - a) * fz + (a - b - c + d) * fx * fz;
+}
+
+// Worn stone's relief at (x, z), m: broad hollows, then lumps, then grain; about -amp .. +amp.
+inline float StoneRelief(float x, float z, float seed, float amp) {
+    const float h = 0.55f * (ValueNoise(x * 3.1f + seed, z * 3.1f - seed) - 0.5f) +
+                    0.30f * (ValueNoise(x * 7.3f - seed * 1.7f, z * 7.3f + seed) - 0.5f) +
+                    0.15f * (ValueNoise(x * 17.0f + seed * 2.1f, z * 17.0f - seed * 0.6f) - 0.5f);
+    return 2.0f * amp * h;
+}
+
+// A stone top with relief: the outline `edge` (n points round `middle`, all at `middle`'s height,
+// in order round it), each edge split `split` times, filled with `rings` rings of vertices.
+inline void ReliefTop(std::vector<Vertex>* out, V3 middle, const V3* edge, int n, int split, int rings, float amp,
+                      float seed, const Look& k) {
+    const int around = n * split;
+    std::vector<V3> p(static_cast<size_t>((rings + 1) * around)), nm(p.size());
+    std::vector<float> shade(p.size());
+    auto outline = [&](int m) {
+        const int i = m / split, j = (i + 1) % n;
+        const float t = static_cast<float>(m % split) / split;
+        return Add(edge[i], Mul(Sub(edge[j], edge[i]), t));
+    };
+    constexpr float kStep = 0.01f;  // m: the normal's finite difference
+    for (int r = 0; r <= rings; ++r) {
+        const float f = static_cast<float>(r) / rings;
+        const float fade = 1.0f - Smooth(0.78f, 1.0f, f);  // nothing at the outline
+        for (int m = 0; m < around; ++m) {
+            const V3 o = outline(m);
+            const float x = middle.x + (o.x - middle.x) * f, z = middle.z + (o.z - middle.z) * f;
+            const float rel = StoneRelief(x, z, seed, amp) * fade;
+            const size_t at = static_cast<size_t>(r * around + m);
+            p[at] = V3{x, middle.y + rel, z};
+            const float dx = (StoneRelief(x + kStep, z, seed, amp) - StoneRelief(x - kStep, z, seed, amp)) * fade / (2.0f * kStep);
+            const float dz = (StoneRelief(x, z + kStep, seed, amp) - StoneRelief(x, z - kStep, seed, amp)) * fade / (2.0f * kStep);
+            nm[at] = Unit(V3{-dx, 1.0f, -dz});
+            const float depth = amp > 0.0f ? rel / amp : 0.0f;
+            shade[at] = 1.0f + 0.32f * (depth < -1.0f ? -1.0f : depth > 1.0f ? 1.0f : depth);  // hollows darker
+        }
+    }
+    auto put = [&](size_t at) {
+        Look kk = k;
+        kk.colour = Mul(k.colour, shade[at]);
+        out->push_back(Make(p[at], nm[at], kk));
+    };
+    const float mid = StoneRelief(middle.x, middle.z, seed, amp);
+    Look km = k;
+    const float md = amp > 0.0f ? mid / amp : 0.0f;
+    km.colour = Mul(k.colour, 1.0f + 0.32f * (md < -1.0f ? -1.0f : md > 1.0f ? 1.0f : md));
+    const V3 centre{middle.x, middle.y + mid, middle.z};
+    const float cdx = (StoneRelief(middle.x + kStep, middle.z, seed, amp) - StoneRelief(middle.x - kStep, middle.z, seed, amp)) / (2.0f * kStep);
+    const float cdz = (StoneRelief(middle.x, middle.z + kStep, seed, amp) - StoneRelief(middle.x, middle.z - kStep, seed, amp)) / (2.0f * kStep);
+    const V3 cn = Unit(V3{-cdx, 1.0f, -cdz});
+    for (int m = 0; m < around; ++m) {
+        const int m1 = (m + 1) % around;
+        // The middle's fan (ring 0 is the middle itself: its points coincide).
+        out->push_back(Make(centre, cn, km));
+        put(static_cast<size_t>(1 * around + m1));
+        put(static_cast<size_t>(1 * around + m));
+        for (int r = 1; r < rings; ++r) {
+            const size_t a = static_cast<size_t>(r * around + m), b = static_cast<size_t>(r * around + m1);
+            const size_t c = static_cast<size_t>((r + 1) * around + m1), d = static_cast<size_t>((r + 1) * around + m);
+            put(a), put(c), put(d);
+            put(a), put(b), put(c);
+        }
+    }
+}
+
+// A round stone top with relief (radius `radius` at `centre`'s height).
+inline void ReliefDisc(std::vector<Vertex>* out, V3 centre, float radius, int sides, int rings, float amp, float seed,
+                       const Look& k) {
+    std::vector<V3> edge(static_cast<size_t>(sides));
+    for (int i = 0; i < sides; ++i) {
+        const float a = 6.2831853f * static_cast<float>(i) / sides;
+        edge[static_cast<size_t>(i)] = V3{centre.x + std::cos(a) * radius, centre.y, centre.z + std::sin(a) * radius};
+    }
+    ReliefTop(out, centre, edge.data(), sides, 1, rings, amp, seed, k);
+}
+
 // One of the modelled props (render/MenuLobbyAssets.h), standing at `at`, its +x turned to
 // (cos turn, sin turn) on the ground, sized by `size`; each of its material slots a look. Its
 // baked occlusion darkens its colour (not what glows).
@@ -623,7 +717,10 @@ inline void Shadow(std::vector<Vertex>* out, float x, float z, float halfWidth, 
     }
 }
 
-// A stepping stone: an uneven flat slab, its edge chamfered.
+// A stepping stone: an uneven slab, its top worn (ReliefTop), its edge chamfered.
+inline constexpr float kSlabRelief = 0.012f;  // m: the stepping stones' hollows and lumps
+inline constexpr float kDaisRelief = 0.002f;  // m: the dais' top is the real floor: barely
+inline constexpr float kPlinthRelief = 0.008f;
 inline void Slab(std::vector<Vertex>* out, float x, float z, float radius, float seed, const Look& k) {
     constexpr int kSides = 14;
     const float g = GroundHeight(x, z);
@@ -642,9 +739,13 @@ inline void Slab(std::vector<Vertex>* out, float x, float z, float radius, float
         foot[i] = V3{x + d.x * 1.02f, g - 0.01f, z + d.z * 1.02f};
     }
     const V3 middle{x, g + 0.03f, z};
+    // Worn hollows, lit a vertex: full detail near the dais, a few rings further out (the relief
+    // is a centimetre: past ~12 m it is under a pixel), a fan past 25 m.
+    const float fromSpot = std::sqrt(x * x + z * z);  // (not `far`: a Windows macro)
+    const int split = fromSpot < 10.0f ? 2 : 1, rings = fromSpot < 10.0f ? 3 : fromSpot < 20.0f ? 2 : 1;
+    ReliefTop(out, middle, top, kSides, split, rings, kSlabRelief, seed * 0.37f, k);
     for (int i = 0; i < kSides; ++i) {
         const int j = (i + 1) % kSides;
-        Tri(out, middle, top[j], top[i], k);
         Quad(out, top[i], edge[i], edge[j], top[j], k);
         Quad(out, edge[i], foot[i], foot[j], edge[j], k);
     }
@@ -725,13 +826,15 @@ inline void Ground(std::vector<Vertex>* out) {
     // The dais: its top at the real floor (y 0), a chamfer, a lower step, down to the ground.
     {
         const Look stone = Of(V3{0.20f, 0.18f, 0.165f}, 0.12f, kStone);
-        static constexpr float kProfile[][2] = {{0.0f, 0.0f},   {0.5f, 0.0f},     {1.0f, 0.0f},     {1.5f, 0.0f},    {1.93f, 0.0f},
+        static constexpr float kProfile[][2] = {{1.93f, 0.0f},
                                                 {1.97f, -0.012f}, {2.0f, -0.04f},   {2.0f, -0.085f},  {2.40f, -0.085f},
                                                 {2.44f, -0.1f}, {2.46f, -0.125f}, {2.47f, -kDrop - 0.02f}};
+        ReliefDisc(out, V3{0.0f, 0.0f, 0.0f}, 1.93f, 40, 10, kDaisRelief, 7.7f, stone);  // the top: the real floor, barely worn
         Revolve(out, V3{0.0f, 0.0f, 0.0f}, kProfile, sizeof(kProfile) / sizeof(kProfile[0]), 64, stone);
-        // A groove's dark line near the rim, and the ensō (black, glossy: the pillar shows in it).
-        Ring(out, V3{0.0f, 0.002f, 0.0f}, 1.80f, 1.83f, 0.0f, 6.2831853f, 64, Of(V3{0.03f, 0.025f, 0.024f}, 0.2f));
-        Ring(out, V3{0.0f, 0.003f, 0.0f}, 1.16f, 1.40f, 1.9f, 1.9f + 6.0f, 72, Of(V3{0.012f, 0.006f, 0.006f}, 0.9f), EnsoWidth);
+        // A groove's dark line near the rim, and the ensō (black, glossy: the pillar shows in it),
+        // just over the top's relief (at most kDaisRelief up).
+        Ring(out, V3{0.0f, kDaisRelief + 0.0015f, 0.0f}, 1.80f, 1.83f, 0.0f, 6.2831853f, 64, Of(V3{0.03f, 0.025f, 0.024f}, 0.2f));
+        Ring(out, V3{0.0f, kDaisRelief + 0.0025f, 0.0f}, 1.16f, 1.40f, 1.9f, 1.9f + 6.0f, 72, Of(V3{0.012f, 0.006f, 0.006f}, 0.9f), EnsoWidth);
     }
     // The ways: stepping stones to the pillar's plinth, and through the gates.
     {
@@ -752,9 +855,9 @@ inline void Ground(std::vector<Vertex>* out) {
     {
         const Look plinth = Of(V3{0.19f, 0.17f, 0.16f}, 0.15f, kStone);
         static constexpr float kProfile[][2] = {{2.75f, -0.02f}, {2.75f, 0.13f}, {2.70f, 0.16f}, {2.25f, 0.16f},
-                                                {2.25f, 0.30f},  {2.20f, 0.33f}, {1.4f, 0.33f},  {0.7f, 0.33f},
-                                                {0.0f, 0.33f}};
+                                                {2.25f, 0.30f},  {2.20f, 0.33f}};
         Revolve(out, pillar, kProfile, sizeof(kProfile) / sizeof(kProfile[0]), 48, plinth);
+        ReliefDisc(out, V3{pillar.x, pillar.y + 0.33f, pillar.z}, 2.20f, 32, 6, kPlinthRelief, 3.3f, plinth);
         const Look stone = Of(V3{0.15f, 0.135f, 0.13f}, 0.1f, kStone);
         const float wayAngle = std::atan2(-uz, -ux);  // the way in, from the menu's spot, stays open
         for (int i = 0; i < 9; ++i) {
@@ -1314,7 +1417,7 @@ inline void Pillar(std::vector<Vertex>* out) {
     Tube(out, at, 1.55f, -kDrop, kPillarHeight, 28, veil);
     HaloTube(out, at, 5.5f, -kDrop, kPillarHeight + 10.0f, 32, V3{1.0f, 0.15f, 0.055f}, 0.075f);
     const Look warm{{1.0f, 0.2f, 0.07f}, 0.0f, 0.0f};
-    Disc(out, Add(at, V3{0.0f, -kDrop + 0.335f, 0.0f}), 2.2f, 32, warm, 0.9f, 0.25f);
+    Disc(out, Add(at, V3{0.0f, -kDrop + 0.334f + kPlinthRelief, 0.0f}), 2.2f, 32, warm, 0.9f, 0.25f);  // over the top's relief
     for (int i = 0; i < kLanterns; ++i) {
         float x, z;
         LanternAt(i, &x, &z);

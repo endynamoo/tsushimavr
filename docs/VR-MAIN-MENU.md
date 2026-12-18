@@ -319,6 +319,19 @@ The props' script moved from `tools/blender/` (git-ignored since the repo housek
 computer's local scripts) to `tools/lobby_assets/lobby_assets.py`, tracked; run again with Blender
 5.3.1 it writes `src/render/MenuLobbyAssets.h` byte for byte as shipped (checked).
 
+**Tessellated stone tops** (the owner: "generative mesh manipulation to make it tesselated and then
+baked in, like a fancy bump map"): the stepping stones', the dais' and the plinth's flat tops are
+now rings of vertices raised and sunk by a fixed three-octave noise (`MenuLobby.h ReliefTop`,
+`StoneRelief`): stepping stones 1.2 cm, the plinth 0.8 cm, the dais 2 mm (it is the real floor),
+each vertex's normal from that surface and its colour darker in the hollows, so the per-vertex
+light shades the relief. The relief fades to nothing at each outline (the chamfers still meet).
+Detail by distance: stones within 10 m 3 rings and their edges split, to 20 m 2 rings, beyond a
+fan. The pillar's glow disc was lifted over the plinth's relief. Budget: 164,673 of 165,000
+triangles at the most density; bench 1.086 ms for both eyes (no change). A normal-map bake onto
+low-poly copies would need textures and light worked out a pixel (the lobby has neither); the
+big lever left is the ground (95,240 triangles, dense only for its per-vertex light): its light
+baked into a small lightmap would cut it to a few hundred.
+
 ### 3.3 The panel
 
 - **One quad layer** (`XrCompositionLayerQuad`), a new `xr/MenuPanelLayer` cloned from
