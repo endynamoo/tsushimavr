@@ -39,6 +39,8 @@ bool g_wanted = false;
 std::vector<uint64_t> g_his;   // his 655 names, once read
 std::vector<uint64_t> g_other;
 std::atomic<bool> g_hisKnown{false};
+std::atomic<bool> g_hisWriting{false};   // one writer of g_his (the game's thread or the early read)
+std::atomic<bool> g_hisEarly{false};     // read early (NoteHisRigEarly), not from his worn model
 std::atomic<bool> g_refused{false};      // a rig of another body could not be mapped in this run
 std::atomic<const char*> g_why{"the hero's own rig not seen yet in this run (it is, at the first load)"};
 // The armed map: made on the game's thread, read by the pose hook; an old one is never freed (a
@@ -70,14 +72,21 @@ void NoteWorn(uintptr_t def, bool wanted) {
         return;
     }
     if (count == static_cast<int32_t>(kJin)) {
-        if (!g_hisKnown.load()) {
+        if (!g_hisKnown.load() && !g_hisWriting.exchange(true)) {
             g_his.assign(kJin, 0);
             if (Read(hashes, g_his.data(), kJin * sizeof(uint64_t))) {
                 g_hisKnown.store(true);
                 g_why.store("");
                 Log("%s: the hero's own rig read (%u joint names): another body's rig can be mapped by them", kName,
                     kJin);
+            } else {
+                g_hisWriting.store(false);
             }
+        } else if (g_hisEarly.exchange(false)) {
+            std::vector<uint64_t> worn(kJin, 0);
+            const bool same = Read(hashes, worn.data(), kJin * sizeof(uint64_t)) && worn == g_his;
+            Log("%s: the hero's own rig worn now: its names %s the early read's (his registered model)", kName,
+                same ? "ARE" : "are NOT (the early read is wrong: report it)");
         }
         Disarm("the hero's own model is worn");
         return;
@@ -139,6 +148,34 @@ const Map* Armed(uint32_t count) {
 }
 
 bool HisRigKnown() { return g_hisKnown.load(std::memory_order_relaxed); }
+
+bool NoteHisRigEarly(uintptr_t def) {
+    if (g_hisKnown.load()) return true;
+    const uintptr_t skeleton = Get<uintptr_t>(def + kSkeletonAt, 0);
+    const uintptr_t rig = skeleton ? Get<uintptr_t>(skeleton + 0x18, 0) : 0;
+    const int32_t count = rig ? Get<int32_t>(rig + 0x18, -1) : -1;
+    const uintptr_t hashes = rig ? Get<uintptr_t>(rig + 0x20, 0) : 0;
+    if (count != static_cast<int32_t>(kJin) || hashes < 0x10000) {
+        Log("%s: the hero's registered model (%llX) does not read as his rig (%d joints): not read early", kName,
+            static_cast<unsigned long long>(def), count);
+        return false;
+    }
+    std::vector<uint64_t> names(kJin, 0);
+    if (!Read(hashes, names.data(), kJin * sizeof(uint64_t)) || !NamesLookValid(names.data(), kJin)) {
+        Log("%s: the hero's registered model (%llX): its %u names do not read as a rig's: not read early", kName,
+            static_cast<unsigned long long>(def), kJin);
+        return false;
+    }
+    if (g_hisWriting.exchange(true)) return g_hisKnown.load();  // the game's thread is writing them
+    g_his = std::move(names);
+    g_hisEarly.store(true);
+    g_hisKnown.store(true);
+    g_why.store("");
+    Log("%s: the hero's own rig read EARLY from his registered model (%u joint names, before his model was worn): "
+        "another body's rig can be mapped by them",
+        kName, kJin);
+    return true;
+}
 
 int WornJoint(int jin) {
     const Map* m = g_armed.load(std::memory_order_acquire);

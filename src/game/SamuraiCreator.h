@@ -50,7 +50,9 @@
 //                             groups by its hash), used while her model is worn
 //   body hero|heroine         the player's model (default hero): `heroine` is the Legends
 //                             heroine's, from the next load, and only while the VR body can run
-//                             on her rig (RigMap.h; SamuraiCreatorGame.cpp refuses it otherwise)
+//                             on her rig (RigMap.h; SamuraiCreatorGame.cpp refuses it otherwise);
+//                             the Head view's Body row (Man / Woman, kept per save slot) wins
+//                             over it once clicked
 //   masako_probe              log only (HeroineVoice.h): whether the speaker `masako` has each of
 //                             the hero's effort lines; nothing played or changed
 //
@@ -757,6 +759,10 @@ inline const char* RowKeyFor(const std::string& body, Row r) { return HerBody(bo
 struct Look {
     int pick[kRows] = {};  // an option of each row; 0 the game's own
     std::string body = "hero";              // the model the look is on: "hero" or "heroine" (its lists)
+    // The Body row's choice (the Head view, 2026-12-18): the model the game is to give at its next
+    // pick (a load: a death, a loaded save), "hero" or "heroine"; empty: none chosen, creator.txt's
+    // `body` decides. Kept per save slot with the rest of the look.
+    std::string want;
 
     int at(Row r) const { return pick[static_cast<int>(r)]; }
     bool Game() const {
@@ -769,7 +775,7 @@ struct Look {
         for (int i = 0; i < kRows; ++i) {
             if (pick[i] != o.pick[i]) return false;
         }
-        return body == o.body;
+        return body == o.body && want == o.want;
     }
     bool operator!=(const Look& o) const { return !(*this == o); }
 };
@@ -1184,6 +1190,32 @@ inline bool ViewClick(const std::string& id, bool* headView) {
     return false;
 }
 
+// The Body row (the Head view's first, the owner 2026-12-18: "toggling it in the head option for
+// female and then that switches the vrik body and all the options to female options"): Man or
+// Woman, the model the game gives at its next pick (+0x79C140 at a load: a death, a loaded save;
+// the game picks the hero's model nowhere else, research 13). Its options follow the model worn
+// (Look::body), so they become hers once she is worn.
+inline constexpr const char* kBodyRow = "body:next";
+// The body chosen: the Body row's, else creator.txt's `body`.
+inline bool WantsHer(const Look& l, bool configHeroine) {
+    return l.want.empty() ? configHeroine : HerBody(l.want);
+}
+inline const char* BodyLabel(bool her) { return her ? "Woman" : "Man"; }
+inline std::string BodyRowLabel(const Look& l, bool configHeroine) {
+    return std::string("Body: ") + BodyLabel(WantsHer(l, configHeroine));
+}
+// The Body row clicked: the other body chosen. False: not the Body row.
+inline bool BodyClick(const std::string& id, Look* l, bool configHeroine, std::string* status) {
+    if (id != kBodyRow) return false;
+    l->want = WantsHer(*l, configHeroine) ? "hero" : "heroine";
+    if (status) *status = BodyRowLabel(*l, configHeroine);
+    return true;
+}
+// The page's line while the body chosen is not the one worn (the swap waits for the game's pick).
+inline std::string BodyWaitLine(bool her) {
+    return std::string(her ? "Woman" : "Man") + ": from the next load or death.";
+}
+
 // The rows of the Head view, in order, for the look's body: on the heroine's her Hair and her
 // Brows (the Beard row's place; her headbands are Helmet row options: no Band row on her).
 inline std::vector<Row> HeadRows(bool heroine) {
@@ -1217,12 +1249,17 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         } else {
             p.lines.push_back("Face: one on this body (no other face or");
             p.lines.push_back("scar is part of its model).");
-            if (c.heroine) p.lines.push_back("The Legends body comes with the next load.");
         }
         const bool her = HerBody(l.body);
+        const bool wants = WantsHer(l, c.heroine);
+        if (wants != s.heroine) p.lines.push_back(BodyWaitLine(wants));
         p.lines.push_back(her ? "Bands and hats: the Helmet row." : "Band: worn with any hair, helmet or hat.");
         if (s.headHidden) p.lines.push_back(her ? kBrowsHelp : kBeardHelp);
         p.lines.push_back("Kept per save slot; never in the game's save.");
+        ingamemenu::PageRow bodyRow;
+        bodyRow.id = kBodyRow;
+        bodyRow.label = BodyRowLabel(l, c.heroine);
+        p.rows.push_back(bodyRow);
         for (const Row r : HeadRows(her)) {
             ingamemenu::PageRow row;
             row.id = std::string(kNextPrefix) + RowKey(r);
@@ -1354,9 +1391,10 @@ inline bool HeroineRow(Row r) { return r == Row::Brow || r == Row::HerHair; }
 inline bool Click(const std::string& id, Look* l, std::string* status, const Missing* missing = nullptr) {
     if (id == kResetRow) {
         if (l->Game()) return false;
-        const std::string body = l->body;
+        const std::string body = l->body, want = l->want;
         *l = Look{};
         l->body = body;
+        l->want = want;  // Reset is the looks', not the body's
         if (status) *status = "The game's own look again.";
         return true;
     }
@@ -1400,6 +1438,7 @@ inline std::string Escape(const std::string& s) {
 }
 inline std::string LookJson(const Look& l) {
     std::string out = "{ \"body\": \"" + Escape(l.body) + "\"";
+    if (!l.want.empty()) out += ", \"want\": \"" + Escape(l.want) + "\"";
     for (int i = 0; i < kRows; ++i) {
         const Row r = static_cast<Row>(i);
         out += std::string(", \"") + RowKey(r) + "\": \"" + PickedOption(l, r).key + "\"";
@@ -1424,6 +1463,8 @@ inline Look LookOf(const json::Value& v, int* skipped) {
     }
     const json::Value& body = v["body"];
     if (body.IsString()) l.body = heroine::BodyKey(heroine::BodyOf(body.text));
+    const json::Value& want = v["want"];
+    if (want.IsString() && (want.text == "hero" || want.text == "heroine")) l.want = want.text;
     const bool her = HerBody(l.body);
     for (int i = 0; i < kRows; ++i) {
         const Row r = static_cast<Row>(i);

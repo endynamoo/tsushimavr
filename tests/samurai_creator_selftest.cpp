@@ -537,6 +537,65 @@ void SoundValues() {
     Check("sound: sounds off", SoundValue(l, c) == 0);
 }
 
+// The Body row (the owner, 2026-12-18: "It should be a setting in the samurai menu though toggling it
+// in the head option for female ..."): Man / Woman, the next model pick's, kept with the look.
+void BodyRows() {
+    Look l;
+    PageState s;
+    s.headView = true;
+    Check("body row: Man by default", BodyRowLabel(l, false) == "Body: Man" && !WantsHer(l, false));
+    Check("body row: creator.txt `body heroine` when nothing chosen", WantsHer(l, true) &&
+                                                                         BodyRowLabel(l, true) == "Body: Woman");
+    std::string status;
+    Check("body row: a click chooses the Woman", BodyClick(kBodyRow, &l, false, &status) && l.want == "heroine" &&
+                                                      status == "Body: Woman" && WantsHer(l, false));
+    Check("body row: the choice wins over creator.txt", WantsHer(l, false) && WantsHer(l, true));
+    Check("body row: not another row", !BodyClick("next:hair", &l, false, &status) && l.want == "heroine");
+    Check("body row: the options stay the worn body's until the game gives hers", l.body == "hero");
+    bool wait = false;
+    for (const std::string& line : Page(l, Config{}, s).lines) wait = wait || line == BodyWaitLine(true);
+    Check("body row: the page says it comes with the next load", wait && BodyWaitLine(true).find("next load") != std::string::npos);
+    s.heroine = true;
+    wait = false;
+    for (const std::string& line : Page(l, Config{}, s).lines) wait = wait || line.find("next load") != std::string::npos;
+    Check("body row: no wait line once she is worn", !wait);
+    s.heroine = false;
+    l.pick[static_cast<int>(Row::Hair)] = 1;
+    Check("body row: Reset keeps the body chosen", Click(kResetRow, &l, &status) && l.Game() && l.want == "heroine");
+    Check("body row: a click back to the Man", BodyClick(kBodyRow, &l, true, &status) && l.want == "hero" &&
+                                                 !WantsHer(l, true) && status == "Body: Man");
+    Check("body row: a choice changes the look (saved)", l != Look{});
+    // Saved with the look, per slot.
+    Saved saved;
+    saved.current.want = "heroine";
+    SlotWritten(&saved, "manual_0001.sav");
+    saved.current.want = "hero";
+    SlotWritten(&saved, "auto.sav");
+    Saved back;
+    std::string error;
+    Check("body row: the file read back", FromJson(ToJson(saved), &back, &error) && back.slots.size() == 2);
+    Check("body row: each slot keeps its body", back.slots.size() == 2 && back.slots[0].look.want == "heroine" &&
+                                                    back.slots[1].look.want == "hero" && back.current.want == "hero");
+    Check("body row: loading a slot brings its body back", SlotRead(&back, "manual_0001.sav") &&
+                                                               back.current.want == "heroine");
+    Check("body row: \"want\" written only when chosen", ToJson(Saved{}).find("want") == std::string::npos &&
+                                                             ToJson(saved).find("\"want\": \"heroine\"") != std::string::npos);
+    Saved old;
+    Check("body row: an old file (no want) reads as none chosen",
+          FromJson("{ \"version\": 1, \"current\": { \"body\": \"hero\", \"hair\": \"game\" }, \"slots\": {} }", &old,
+                   &error) &&
+              old.current.want.empty());
+    Saved odd;
+    Check("body row: an unknown want is none",
+          FromJson("{ \"version\": 1, \"current\": { \"want\": \"ghost\" }, \"slots\": {} }", &odd, &error) &&
+              odd.current.want.empty());
+    // A body change of the worn model keeps the choice.
+    Look moved = l;
+    moved.want = "heroine";
+    Check("body row: the worn body moving keeps the choice", tsv::heroine::ChangeBody(&moved, tsv::heroine::Body::Heroine) &&
+                                                               moved.want == "heroine" && moved.body == "heroine");
+}
+
 // The Head view (the owner, 2026-12-18: "I just looked at samurai and expected a head menu"), the
 // Band row, the heroine's rows, the old saves' bands, `body heroine`.
 void HeadViews() {
@@ -545,9 +604,10 @@ void HeadViews() {
     s.headView = true;
     s.headHidden = true;
     const im::PageContent h = Page(l, Config{}, s);
-    Check("head: the hero's Hair, Beard, Band and Back",
-          h.rows.size() == 4 && h.rows[0].id == "next:hair" && h.rows[1].id == "next:beard" &&
-              h.rows[2].id == "next:band" && h.rows[3].id == kFirstView && h.rows[3].label == "Back");
+    Check("head: the hero's Body, Hair, Beard, Band and Back",
+          h.rows.size() == 5 && h.rows[0].id == kBodyRow && h.rows[0].label == "Body: Man" &&
+              h.rows[1].id == "next:hair" && h.rows[2].id == "next:beard" && h.rows[3].id == "next:band" &&
+              h.rows[4].id == kFirstView && h.rows[4].label == "Back");
     bool fits = h.lines.size() <= static_cast<size_t>(im::kMaxLines) && h.rows.size() <= static_cast<size_t>(im::kSideRows);
     for (const std::string& line : h.lines) fits = fits && line.size() <= 48;
     bool words = true;
@@ -562,9 +622,10 @@ void HeadViews() {
     const im::PageContent her = Page(herBody, Config{}, s);
     // On her body (2026-12-18, the heroine wiring) the Hair and Beard rows read her lists: Hair,
     // Brows (the Beard row's place); her bands are Helmet options (no Band row).
-    Check("head: on the heroine's body her Hair, Brows and Back",
-          her.rows.size() == 3 && her.rows[0].id == "next:hair" && her.rows[0].label == "Hair: game's" &&
-              her.rows[1].id == "next:beard" && her.rows[1].label == "Brows: game's" && her.rows[2].id == kFirstView);
+    Check("head: on the heroine's body Body, her Hair, Brows and Back",
+          her.rows.size() == 4 && her.rows[0].id == kBodyRow && her.rows[1].id == "next:hair" &&
+              her.rows[1].label == "Hair: game's" && her.rows[2].id == "next:beard" &&
+              her.rows[2].label == "Brows: game's" && her.rows[3].id == kFirstView);
     std::string all;
     for (const std::string& line : her.lines) all += line + " ";
     for (const char* bad : {" he ", " him ", " his ", "Jin", " she ", " her ", "She ", "Her "}) {
@@ -575,6 +636,7 @@ void HeadViews() {
     bool next = false;
     for (const std::string& line : Page(l, wants, s).lines) next = next || line.find("next load") != std::string::npos;
     Check("head: `body heroine` before her model is worn: from the next load", next);
+    BodyRows();
     bool head = false;
     Check("view: the Head row opens it", ViewClick(kHeadView, &head) && head);
     Check("view: Back leaves it", ViewClick(kFirstView, &head) && !head);

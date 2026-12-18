@@ -16,6 +16,12 @@ void NoteWorn(uintptr_t def, bool wanted);
 uint32_t ArmedCount();
 const Map* Armed(uint32_t count);
 
+// The first load of a run (before his model was ever worn): his 655 rig names read from `def`, a
+// model's data as NoteWorn reads it (his registered model, appearance::RegisteredModel). True when
+// read (exactly his joint count); once a run. Any thread (one writer of the names at a time). When
+// his own model is worn later, NoteWorn compares and logs whether the names were the same.
+bool NoteHisRigEarly(uintptr_t def);
+
 // The hero's own rig names have been read in this run (the swap needs them first: SwapReady).
 bool HisRigKnown();
 
