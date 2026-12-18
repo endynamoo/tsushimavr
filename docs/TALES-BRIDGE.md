@@ -24,11 +24,16 @@ and [STORY-STAMP.md](STORY-STAMP.md). Clean room: no other mod's code.
   arguments; `(graph, 0, 1, 1)` lets go. It writes `graph+0x108`, follows the tale's step
   waypoints (the wind) and puts the objective line up [static, high]. Its third argument also
   clears the map's own tracked marker through `+0x96EE70` [medium on that meaning].
-- **Our fortress tales ARE game tales.** Each one is a camp, and a camp's place id (TerritoryGame
-  `IdOf`) is its own liberation mission's node id. The game lets camps (Warcamp, Farmstead,
-  Roadblock) be followed. So "our Tale tracked as the game's own" is one call of the game's own
-  function: no new rows, no raw writes [static high; the id match medium-high, checked live by
-  the guard].
+- **Our camp tales ARE game tales; towns may have none.** A place's liberation mission is its
+  location's Occupied-kind slot (the node the fortress code re-occupies, `FortressGame.cpp
+  ReadPlaces`). The game lets camps (Warcamp, Farmstead, Roadblock) be followed, so "our Tale
+  tracked as the game's own" is one call of the game's own function: no new rows, no raw writes.
+  - **Fixed 2026-12-18 (live 09:55:29, "not in the graph"):** the pick was a Town
+    (`0x26691D0AC6151C5F`) whose location has no occupation missions at all (`occupied=none`,
+    `occupation_dump_280.log`); its place id is its label. `TalesBridge.h MapPlace` now goes
+    place -> location -> Occupied slot, and logs each place once: a camp's tale (followed), no
+    liberation mission (the pin only), a story mission (`m_gp_*`: the story hide's, never
+    followed), or another kind (not ours).
 - **Raids can't be followed.** A raided village's mission is Complete, and the game refuses it.
   Raids keep the pin (the destination's own setter, shipped) [static, high].
 - **New journal rows can't be made** (fixed data). Rows can be re-worded through the `Find` text
@@ -138,8 +143,10 @@ player's own track, which `tales` makes the pick) is ours from then on (`Adopt`)
 1. Load the save; in play: `quests: tales: the task graph's mission nodes (+0x6CD5D0) checked ...`,
    `quests: tales: the game's tales: main N available, ...` and
    `quests: tales: the game's followed tale (as loaded): ...`.
-2. War table, Tales: pick a dug-in camp: `quests: tales: follow: the picked fortress tale ...`, then
+2. War table, Tales: pick a dug-in camp: `quests: tales: place 0x... (Farmstead) -> its liberation
+   mission 0x... (Farmstead, ...): its camp's tale: followable`, then
    `quests: tales: the picked camp's tale ... followed as the game's own` (or `NOT followed: <why>`).
+   A town with no tale: `place 0x... (Town) -> no liberation mission in the game ...` (pin only).
    Look: the objective line, the journal's tick, the wind.
 3. Track another tale in the game's journal: `... is no longer the game's followed tale ...:
    forgotten`. Track the camp in the game's journal: `quests: tales: the game's track of ... adopted`.

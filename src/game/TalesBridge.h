@@ -25,6 +25,7 @@
 
 #include "game/Fortress.h"
 #include "game/QuestBook.h"
+#include "game/StoryHide.h"
 
 namespace tsv::quests::tales {
 
@@ -200,6 +201,49 @@ inline uint64_t FollowTarget(const Settings& s, const Book& book, uint64_t picke
     }
     return 0;
 }
+
+// --- A place to its tale (the fortress code's link, FortressGame.cpp ReadPlaces) ------------------
+//
+// A place's liberation mission is its location's Occupied-kind slot (CHeroDestination +0x1C8, the
+// node the fortress code re-occupies): for a camp its node is the camp's tale (and its id is the
+// place's id). A town or castle may have none (its id is then its label: live 2026-12-18, Town
+// 0x26691D0AC6151C5F, "occupied=none"), or a story mission (m_gp_*, hidden and refused by the
+// story hide), or another kind the journal does not follow as ours.
+enum class PlaceTale : uint8_t { Camp, NoPlace, NoMission, Unread, Story, NotCamp };
+
+struct PlaceRead {
+    bool found = false;      // the place's location is in this world
+    int32_t placeKind = -1;  // HERODESTK
+    bool hasOcc = false;     // its Occupied-kind slot is set
+    bool occRead = false;    // ... and its node read
+    uint64_t occId = 0;
+    int32_t occKind = -1;    // the node's MSNK
+    int32_t occState = -1;
+};
+
+inline PlaceTale MapPlace(const PlaceRead& r) {
+    if (!r.found) return PlaceTale::NoPlace;
+    if (!r.hasOcc) return PlaceTale::NoMission;
+    if (!r.occRead || !r.occId) return PlaceTale::Unread;
+    if (storyhide::IsStory(r.occId)) return PlaceTale::Story;
+    if (GroupOf(r.occKind) != Group::Camp) return PlaceTale::NotCamp;
+    return PlaceTale::Camp;
+}
+
+inline const char* PlaceTaleText(PlaceTale t) {
+    switch (t) {
+        case PlaceTale::Camp: return "its camp's tale: followable";
+        case PlaceTale::NoPlace: return "not in this world (yet)";
+        case PlaceTale::NoMission: return "no liberation mission in the game (no tale to follow: the pin points the wind there)";
+        case PlaceTale::Unread: return "its liberation mission did not read";
+        case PlaceTale::Story: return "a story mission (the story hide keeps it off; not followed)";
+        case PlaceTale::NotCamp: return "not a camp's tale (not followed as ours)";
+    }
+    return "?";
+}
+
+// The node id to follow for a mapped place (0: none).
+inline uint64_t TaleNodeOf(const PlaceRead& r) { return MapPlace(r) == PlaceTale::Camp ? r.occId : 0; }
 
 // The guard before SetFollowedMission: the node is the graph's own (at its slot), a mission
 // (type 0), its runtime mission points back at it, a camp's kind, Available or Active, and the
