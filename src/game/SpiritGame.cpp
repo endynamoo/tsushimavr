@@ -25,6 +25,7 @@
 #include "game/ShieldSoundGame.h"
 #include "game/SmokeAtPoint.h"
 #include "game/SmokeAtPointGame.h"
+#include "game/SpiritCreatorGame.h"
 #include "game/SpiritFxGame.h"
 #include "game/StoryProbeGame.h"
 #include "game/StoryStampGame.h"
@@ -116,6 +117,8 @@ uint64_t g_graphReadAt = 0;
 bool g_title = false;
 bool g_prologue = false;
 bool g_wasSpiritDone = false;
+bool g_wakeDue = false;       // the spirit start's wake, not played yet (held by the samurai creator's moment)
+bool g_wakeHeldSaid = false;  // its wait said in the log
 uint32_t g_refusedSaid = 0;
 
 // The smoke, asked on the image, played on the blend (psys) or the body (bomb).
@@ -598,7 +601,23 @@ void NoteImage(const feature::ImageCtx& image) {
     in.dead = lifeNow == Life::Dead || lifeNow == Life::Downed;
     in.restart = restart;
     in.travelled = travelled;
-    in.wake = s.wake && spiritDone && !g_wasSpiritDone;
+    // The wake waits while the spirit start's "Create your samurai" moment holds it (spirit_creator.txt,
+    // SpiritCreatorGame.h): the onryō rises once the samurai is made.
+    if (s.wake && spiritDone && !g_wasSpiritDone) {
+        g_wakeDue = true;
+        g_wakeHeldSaid = false;
+    }
+    if (!spiritDone) g_wakeDue = false;
+    const bool wakeHeld = g_wakeDue && spiritcreator::HoldsWake();
+    if (wakeHeld && !g_wakeHeldSaid) {
+        g_wakeHeldSaid = true;
+        Log("%s: the wake on the shore waits for the samurai creator's Rise (spirit_creator.txt)", kName);
+    }
+    in.wake = g_wakeDue && !wakeHeld;
+    if (in.wake) {
+        if (g_wakeHeldSaid) Log("%s: the wake on the shore let go (the samurai creator's moment ended)", kName);
+        g_wakeDue = false;
+    }
     in.delayMs = s.delayMs;
     g_wasSpiritDone = spiritDone;
     const Why why = g_spawns.Update(in);

@@ -27,6 +27,7 @@
 #include "game/AppearanceGame.h"
 #include "game/RigMapGame.h"
 #include "game/SamuraiCreator.h"
+#include "game/SpiritCreatorGame.h"
 #include "xr/HeadTracking.h"
 
 namespace tsv::creator {
@@ -228,10 +229,13 @@ ingamemenu::PageContent Content() {
         g_headView = false;  // every opening starts at the first view
     }
     s.headView = g_headView;
-    return Page(g_saved.current, g_config, s);
+    ingamemenu::PageContent page = Page(g_saved.current, g_config, s);
+    spiritcreator::DecoratePage(&page);  // the spirit start's "Create your samurai": its line and Rise
+    return page;
 }
 
 bool Row(const std::string& id, std::string* status) {
+    if (spiritcreator::RiseClicked(id, status)) return true;  // the spirit start's Rise (SpiritCreatorGame.h)
     {
         std::lock_guard lock(g_mu);
         if (!g_config.on) return false;

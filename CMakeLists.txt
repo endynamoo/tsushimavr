@@ -69,6 +69,7 @@ add_library(tsushimavr SHARED
     src/game/BigJumpGame.cpp
     src/game/WarTableGame.cpp
     src/game/SamuraiCreatorGame.cpp
+    src/game/SpiritCreatorGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
     src/game/ClassBankGame.cpp
@@ -4170,6 +4171,10 @@ tsv_selftest(raids_selftest)
 # spawns, final death's cost, hard mode's memory.
 #   build\bin\spirit_selftest.exe
 tsv_selftest(spirit_selftest)
+# "Create your samurai" at the spirit start (src/game/SpiritCreator.h, docs/SPIRIT-CREATOR.md):
+# spirit_creator.txt, the moment's stages, the wake's hold, the page's line and Rise.
+#   build\bin\spirit_creator_selftest.exe
+tsv_selftest(spirit_creator_selftest)
 tsv_selftest(liberation_selftest)
 # A new item without a stop (src/game/ItemBanner.h): item_banner.txt, the banner's text, and the
 # pairing of a time stop, a reward screen and the HUD's card.
