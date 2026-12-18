@@ -66,6 +66,9 @@ inline const std::vector<Default>& All() {
         // Headwear.h HeadView, docs/HEAD-SHADOW-PLAN.md 6; the owner, 2026-12-09: the system now).
         {L"head_view.txt", "on\n"},
         {L"blade_wipe.txt", ""},
+        // ridge-draw (2026-12-18, RidgeDraw.h): the katana stays in the hand on a roof's ridge, and
+        // can be drawn there (the same with no file).
+        {L"ridge_draw.txt", "on\n"},
         // forearm-twist (2026-12-14, ForearmTwist.h): the hand's roll spread along the forearm.
         {L"forearm_twist.txt", ""},
         {L"physical_sword.txt", ""},

@@ -37,6 +37,7 @@ add_library(tsushimavr SHARED
     src/game/SeamlessArrivalGame.cpp
     src/game/OccupationGame.cpp
     src/game/FastTravelUnlockGame.cpp
+    src/game/RidgeDrawGame.cpp
     src/game/TaskGraphGateGame.cpp
     src/game/FortressGame.cpp
     src/game/RaidsGame.cpp
@@ -1935,6 +1936,17 @@ add_executable(native_draw_selftest tests/native_draw_selftest.cpp)
 target_include_directories(native_draw_selftest PRIVATE src)
 target_compile_options(native_draw_selftest PRIVATE /permissive- /utf-8 /W3)
 set_target_properties(native_draw_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
+# Offline checks for the sword on a roof's ridge (ridge_draw.txt, header only). Run:
+#   build\bin\ridge_draw_selftest.exe
+add_executable(ridge_draw_selftest tests/ridge_draw_selftest.cpp)
+target_include_directories(ridge_draw_selftest PRIVATE src)
+target_compile_options(ridge_draw_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(ridge_draw_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
