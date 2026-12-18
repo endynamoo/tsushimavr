@@ -285,7 +285,8 @@ void Build(Registry& r) {
     r.Add(&creator::TableRow());
     // "Create your samurai" at the spirit start (spirit_creator.txt, SpiritCreator.h): the Samurai page
     // opened once the spirit start is done, its Rise; the spirit's wake waits for it. Not shipped.
-    r.Add(&spiritcreator::TableRow());
+    // Its stage B (DeadSamuraiGame.h): Jin's feet and the gaze for the dead samurai's place, after the gaze.
+    r.Add(&spiritcreator::TableRow(), {.body = kGaze});
     // Heat and the relief director (reinforce.txt, Reinforce.h, docs/MACRO-LOOP.md 3): after the
     // territory book's loop and the fortress reactions, whose places, levels and moves it reads.
     // Not shipped until its headset pass.

@@ -11,6 +11,7 @@
 
 #include "game/HeroRig.h"
 #include "game/RigMap.h"
+#include "game/WeaponJoint.h"
 #include "xr/FreezePrompt.h"
 
 using namespace tsv;
@@ -361,6 +362,63 @@ void RigMapChecks() {
         bool same = true;
         for (int i = 0; i < static_cast<int>(rigmap::kJin); ++i) same = same && rigmap::WornOf(own, i) == i;
         Check("worn: on his own rig every joint is itself", same);
+    }
+    // The weapons' joints (WeaponJoint.h, the owner 2026-12-18: the katana and the tanto broke on her
+    // rig): his numbers written into a thing on her rig go to her joints of the same names, and a
+    // thing's number read on her rig comes back as his.
+    {
+        Check("weapons: the scabbard 592 is her 606, the sheath 594 her 608",
+              weapons::WornFor(&m, 592) == 606u && weapons::WornFor(&m, 594) == 608u);
+        Check("weapons: prop 1 637 is her 639, prop 2 639 her 641",
+              weapons::WornFor(&m, 637) == 639u && weapons::WornFor(&m, 639) == 641u);
+        Check("weapons: the back 5 is her 4, the hands 513/561 her 543/582",
+              weapons::WornFor(&m, 5) == 4u && weapons::WornFor(&m, 513) == 543u && weapons::WornFor(&m, 561) == 582u);
+        Check("weapons: read back, her 606/608/639/641/4 are his 592/594/637/639/5",
+              weapons::HisFor(&m, 606) == 592u && weapons::HisFor(&m, 608) == 594u && weapons::HisFor(&m, 639) == 637u &&
+                  weapons::HisFor(&m, 641) == 639u && weapons::HisFor(&m, 4) == 5u);
+        // The bug itself: his numbers on her rig are other bones (a finger, her prop 1).
+        Check("weapons: her 592 is not his scabbard, her 639 not his prop 2",
+              weapons::HisFor(&m, 592) != 592u && weapons::HisFor(&m, 639) != 639u);
+        bool all = true, round = true;
+        for (const weapons::Named& j : weapons::kJoints) {
+            bool missing = true;
+            const uint32_t worn = weapons::WornFor(&m, j.his, &missing);
+            all = all && !missing && m.fromJin[j.his] >= 0;
+            round = round && weapons::HisFor(&m, worn) == j.his;
+        }
+        Check("weapons: every weapon joint found on her rig by name", all);
+        Check("weapons: every weapon joint goes there and back", round);
+        bool every = true;
+        for (uint32_t i = 0; i < rigmap::kJin; ++i) {
+            if (m.fromJin[i] >= 0) every = every && weapons::HisFor(&m, weapons::WornFor(&m, i)) == i;
+        }
+        Check("weapons: every shared joint goes there and back", every);
+        // Her own joint (her face, 17): read as one of hers, matching none of his; written back as itself.
+        const uint32_t own = weapons::HisFor(&m, 17);
+        Check("weapons: her own joint reads as none of his, and goes back as itself",
+              own >= static_cast<uint32_t>(rigmap::kOwnBase) && weapons::WornFor(&m, own) == 17u);
+        Check("weapons: on no joint (0xFFFFFFFF) and past her rig unchanged",
+              weapons::HisFor(&m, 0xFFFFFFFFu) == 0xFFFFFFFFu && weapons::WornFor(&m, 0xFFFFFFFFu) == 0xFFFFFFFFu &&
+                  weapons::HisFor(&m, 700) == 700u && weapons::WornFor(&m, 700) == 700u);
+        Check("weapons: no map (his own rig): every number itself",
+              weapons::WornFor(nullptr, 637) == 637u && weapons::HisFor(nullptr, 639) == 639u &&
+                  weapons::WornFor(nullptr, 0xFFFFFFFFu) == 0xFFFFFFFFu);
+        rigmap::Map own2;
+        rigmap::Build(r.his.data(), rigmap::kJin, r.his.data(), rigmap::kJin, &own2);
+        bool same = true;
+        for (const weapons::Named& j : weapons::kJoints) {
+            same = same && weapons::WornFor(&own2, j.his) == j.his && weapons::HisFor(&own2, j.his) == j.his;
+        }
+        Check("weapons: on his own rig mapped, every weapon joint itself", same);
+        // A rig without a name for his scabbard: his number back, said missing (the caller logs it).
+        std::vector<uint64_t> noScabbard = r.hers;
+        noScabbard[606] = 0x66;
+        rigmap::Map ns;
+        rigmap::Build(r.his.data(), rigmap::kJin, noScabbard.data(), ap::kHeroineJoints, &ns);
+        bool missing = false;
+        const uint32_t got = weapons::WornFor(&ns, 592, &missing);
+        Check("weapons: a weapon joint the rig has no name for: stood in, not missing",
+              !missing && got == static_cast<uint32_t>(rigmap::WornOf(ns, 592)) && ns.fromJin[592] < 0);
     }
 
     std::vector<float> hers(ap::kHeroineJoints * 16), copy(rigmap::kJin * 16), before;

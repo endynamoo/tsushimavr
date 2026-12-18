@@ -990,7 +990,8 @@ in the graph, and is **taken off the player's screens**, with the game's own swi
 title's world or while the spirit start is armed or runs, and only past the prologue
 (`m_gp_storm` Complete). So it covers the spirit start's shore and **every later load of a mod
 save** past the prologue (the owner's present save included). Words: `keep_story` (leave the
-story missions as the game shows them, and the exile with them), `keep_exile` (the exile only);
+story missions as the game shows them, and the exile with them), `keep_exile` (the exile only),
+`keep_act` (the game's act texts, "The act on the map card" below);
 `dry` writes nothing. **Backup:** the stamp's own backup of this launch counts; otherwise the
 hide's own (`TsushimaVR Save\backup-<time>\<id>\`) before its first change; a failed backup
 means no hide.
@@ -1031,6 +1032,51 @@ tales part's and overrun's (they are not `m_gp_*`).
   Act 3's state gates (towns' shops, `m_am_*`) is as before the hide.
 - **The camps' chain** (overrun) still marks Acts 1 and 2 done under the hood; it is hidden, not
   undone.
+
+### The act on the map card (2026-12-18, `fix/act3-map-card`)
+
+The owner: "We need the act 3 in the map card gone so we can completely stamp out their story and
+make ours."
+
+**How the game shows the act [data + static].** There is no act variable (see "What starts each
+part"); the act is text. Every UI text is a text id (tbid) of the language package
+(`lang_<language>_text`, `+0x4F1EF0`; docs/MAIN-MENU.md "The text"), laid out by
+`CTextBox::Layout` `+0x97AA30` (the hook `+0x97AC41` that main_menu.txt already uses: `r8` the
+UTF-8 text, `rdi` the box, the id at box `+0x1B8`). `lang_english_text` (in
+`gapack_misc_l.psarc`, its `{id, offset}` table, text at `0x1E4 + offset`) has twelve act texts:
+
+| Text id | English | Where the id is used [data: the decoded packages] |
+|---|---|---|
+| `0xC3145BF73283D6CE`, `...5CEE5A0BE717`, `...5DE58193F760`, `...5EDCA91C07A9` | Act I, Act II, Act III, Act IV | Act II in `m_am_akashima_lighthouse_fort.sprig`, Act III in `m_gp_exile.sprig` (the act's title card [guess]) |
+| `0xCB67701161E28A2D` .. `...2A30` (four, in a row) | Act I..IV: the act's goal | `game.sprig` (the act tasks' names [guess]) |
+| `0x384FAA51372AAAB2`, `0x384FAB485EB2BAFB`, `0x384FAC3F863ACB44` | Act 1..3: the act's goal | `game_missions_all.sprig`, `core_common.sprig` (twice, a three-row list) |
+| `0xAFC0F74B6D2EEC8B` | Act 1, a newline, the act's goal | `core_common.sprig` |
+
+None is in the exe. Which of them the map card shows was not seen in a log (no probe line names
+one) [guess: the owner's "act 3" is `Act 3: ...` or `Act III`]. Every language package holds the
+same ids, so the match by id holds in any language.
+
+**What is done (built, untested).** With the hide (`story.txt` `stamp`, not `keep_story`), in the
+mod's save folder, unless `keep_act`: each text box laid out with one of the twelve ids, or (for
+an id not listed, English) a label with the words "Act N" in it, is laid out with our text
+instead (`StoryHide.h ActTextFor`, `StoryHideGame.cpp ActCardText`, called first in
+`MainMenuGame.cpp OnLayout`): the war's count from the territory book (camps, villages and
+fortresses held, freed or raided, of all it knows), "Tsushima: 3 of 40 freed" for a bare act,
+"Retake Tsushima: 3 of 40 freed" for an act and its goal (two lines for the two-line one); before
+the book is filled, "Tsushima" / "Retake Tsushima". An act inside a longer label ("Kamiagata -
+Act III") is taken out with its separator. **Display only:** the hook changes its own register
+`r8` (our text, kept for good); no game memory, no save, no story state is written. The count is
+taken twice a second on the control thread, not in the hook.
+
+**Logs.** `story hide: the act on the map card: ON: the game's act texts (12 text ids, ...)`;
+each change once (and again for a new count): `story hide: the act on the map card: "Act III"
+(text id 0x..., matched by its id) laid out as "Tsushima: 3 of 40 freed" (display only; N act
+texts changed this launch)`.
+
+**If the act still shows:** no `the act on the map card: "..."` line while the map is open means
+the card's text is not laid out by this text box (another draw path, or the number put into a
+format string): the next step is a probe of the map screen's text boxes (GameMenu.h's probe,
+`WorldMap` 36).
 
 ## Unknowns
 

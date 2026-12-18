@@ -72,6 +72,7 @@ add_library(tsushimavr SHARED
     src/game/WarTableGame.cpp
     src/game/SamuraiCreatorGame.cpp
     src/game/SpiritCreatorGame.cpp
+    src/game/DeadSamuraiGame.cpp
     src/game/ReinforceGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
@@ -4186,6 +4187,11 @@ tsv_selftest(spirit_selftest)
 # spirit_creator.txt, the moment's stages, the wake's hold, the page's line and Rise.
 #   build\bin\spirit_creator_selftest.exe
 tsv_selftest(spirit_creator_selftest)
+# The dead samurai and the weapons beside it (src/game/DeadSamurai.h, docs/SPIRIT-CREATOR.md stage B):
+# the words, the headings tried, the ground's checks, the layout, the body's vertices from a model.
+#   build\bin\dead_samurai_selftest.exe
+tsv_selftest(dead_samurai_selftest)
+target_compile_definitions(dead_samurai_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
 # Heat at a contested place (src/game/Heat.h, docs/MACRO-LOOP.md 3.1): the inputs, the perks,
 # the cooling and the clamp.
 #   build\bin\heat_selftest.exe

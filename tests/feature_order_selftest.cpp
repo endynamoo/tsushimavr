@@ -1081,6 +1081,8 @@ const std::vector<std::string> kBodyBefore = {
     "enemies::HordeTick(eye, gaze, bodyHero)",
     "legends::Tick(jin, bodyHero)",
     "spirit::Step(b.jin)",
+    // The spirit creator's stage B (DeadSamuraiGame.h, 2026-12-18): Jin's feet and the gaze, after the gaze.
+    "deadsamurai::OnBody(c)",
 };
 
 // The XR thread's frame before P6: the hub's sequence, from the pair's log to the first frame's

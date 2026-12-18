@@ -16,7 +16,7 @@ the game's is in the repo), **[built]** in the code and its self-test, **[guess]
 - The mod reads each item's mesh **straight from the player's install at runtime** (no file made, no
   game data shipped or copied): `cache_pc/psarc/gapack_meshes.psarc` for the `.xmesh`, and the mesh's
   metadata record from whichever `gapack_misc_<x>.psarc` package the game keeps it in. The places are in
-  a generated index (`src/game/ItemModelIndex.h`: 30 meshes, 218 records, their entries' name hashes and the records'
+  a generated index (`src/game/ItemModelIndex.h`: 30 item meshes and 4 lying samurai bodies for the spirit start's dead samurai (docs/SPIRIT-CREATOR.md stage B), 260 records, their entries' name hashes and the records'
   offsets), checked byte by byte at runtime (the hash, the counts, the formats, every index in range).
 - The model is drawn **on the CPU into the menu's own picture** in the menu's ink look (light ink on the
   dark panel, a rim in the rarity's colour, a paper line along the silhouette): `src/game/ItemInk.h`. The
@@ -35,7 +35,7 @@ the game's is in the repo), **[built]** in the code and its self-test, **[guess]
 | Archive | DSAR of LZ4 blocks around a PSARC | `ClassBank.h` documents both; `classbank::Dsar` reads them |
 | Entry | the PSARC table is **sorted by the MD5 of the name**; the manifest (entry 0) lists the names alphabetically | so an entry is found by `MD5("/meshes/<name>.xmesh")`, not by the manifest's order (the first index made used that order and drew trees and torii gates for katanas) |
 | `.xmesh` ("SMBS") | u64 at 24 the buffers' start; u32 at 40 the submesh count; per submesh {u64 hash, u32 index offset, u16 lod, u8 streams n, u32 x n stream offsets} | the lod's high byte is the detail class (lower is finer); u16 indices first, then the streams; attributes can share a stream (position at +0, a half float at +6 of the same 8 bytes) |
-| Record | at hash-24 {f32 offset xyz, f32 scale}; the hash; u64 at +32 the attribute count; u32 at +72 the index count; the attribute table right after at +96 (24 bytes each: format, stride, count) | not in a mesh-named package: found by scanning the misc archives for the hashes (tools/item_models/): 159 of the 218 in `gapack_misc_h` (`hero.xpps`, `heroine.xpps`), the rest in `gapack_misc_c` |
+| Record | at hash-24 {f32 offset xyz, f32 scale}; the hash; u64 at +32 the attribute count; u32 at +72 the index count; the attribute table right after at +96 (24 bytes each: format, stride, count) | not in a mesh-named package: found by scanning the misc archives for the hashes (tools/item_models/): 159 of the 218 item records in `gapack_misc_h` (`hero.xpps`, `heroine.xpps`), the rest (and the 42 of the bodies) in `gapack_misc_c` |
 | Formats | 3252492 position 3 x s16 snorm x scale + offset; 3254029 position 3 x f32; 3252233 normal 10:10:10:2; 2205445 uv 2 x f16 | the game's cm, z up |
 
 The layout was read in the player's files and cross-checked against the public description in the MIT
