@@ -6279,33 +6279,95 @@ jutsu::Feel g_signFeel;
 // shapes the fingers take (CameraProbe.cpp PoseFingers reads them: SignPose).
 signpose::Palms g_signPalms;
 signpose::PalmsOut g_signPalmsOut;
-std::atomic<bool> g_signPoseActive{false};
+std::atomic<bool> g_signPoseActive[2] = {false, false};
 std::atomic<int> g_signPoseShape[2] = {0, 0};
 std::atomic<uint64_t> g_signPoseTick{0};
+// The clap's shapes this frame (UpdateSignPoses), published with the one-hand seal's
+// (PublishSignPoses) so a hand never reads one frame of neither.
+signpose::ClapPoses g_clapPoses;
+signpose::ClapPoses::Out g_clapPoseOut;
+signpose::SealPoses g_sealPoses;
+signpose::FirstSeen g_posesSeen;  // the character poses' first time this session (the log)
+
+// A character pose's first time this session: one line (SignPose.h, 2026-12-18).
+void NoteFirstPose(signpose::Shape shape, int side, const char* by) {
+    if (!signpose::IsCharacter(shape) || !g_posesSeen.Note(shape)) return;
+    Log("hand signs: poses: a character pose, its first time this session: %s, the %s hand (%s)",
+        signpose::ShapeName(shape), side == 0 ? "left" : "right", by);
+}
 
 void UpdateSignPoses(const handsigns::Output& out, const handsigns::Config& config, float dt) {
     const int bin[2] = {out.hand[0].bin, out.hand[1].bin};
     const bool stance = config.on && out.stance;
-    g_signPalmsOut = g_signPalms.Update(stance, config.poses, bin, config.step, dt);
-    const signpose::Pair pair =
-        signpose::ShapesFor(g_signPalmsOut.state[0], g_signPalmsOut.state[1]);
-    const bool fingers = stance && config.poses;
-    g_signPoseShape[0].store(static_cast<int>(pair.left), std::memory_order_relaxed);
-    g_signPoseShape[1].store(static_cast<int>(pair.right), std::memory_order_relaxed);
-    g_signPoseActive.store(fingers, std::memory_order_relaxed);
-    g_signPoseTick.store(GetTickCount64(), std::memory_order_relaxed);
-    static int said[2] = {2, 2};  // none yet
+    const bool character = config.characterPoses;
+    // While a tip (out, in) is wanted, each palm follows its controller: the tip is its own turn.
+    const bool tipping = character && stance && out.tipWant != 0;
+    const bool release[2] = {tipping, tipping};
+    g_signPalmsOut = g_signPalms.Update(stance, config.poses, bin, config.step, dt, release);
+    signpose::ClapView view;
+    view.forming = config.on && g_handSigns.state() == handsigns::State::Building;
+    view.stance = stance;
+    view.chain = out.chain;
+    for (int side = 0; side < 2; ++side) {
+        view.state[side] = g_signPalmsOut.state[side];
+        view.tip[side] = tipping ? handsigns::TipOf(out.tipFwd[side], out.tipSide[side], side) : 0;
+    }
+    g_clapPoseOut = g_clapPoses.Update(view, character, dt);
+    g_clapPoseOut.active = g_clapPoseOut.active && config.poses;
+    const signpose::Pair pair = g_clapPoseOut.pair;
+    const bool fingers = g_clapPoseOut.active;
+    static signpose::Pair said{signpose::Shape::Count, signpose::Shape::Count};  // none yet
     static bool was = false;
-    if (fingers && (!was || said[0] != g_signPalmsOut.state[0] || said[1] != g_signPalmsOut.state[1])) {
+    if (fingers && (!was || said.left != pair.left || said.right != pair.right)) {
         Log("hand signs: poses: left palm %+.0f deg, %s; right palm %+.0f deg, %s",
             static_cast<float>(g_signPalmsOut.state[0]) * 90.0f, signpose::ShapeName(pair.left),
             static_cast<float>(g_signPalmsOut.state[1]) * 90.0f, signpose::ShapeName(pair.right));
-        said[0] = g_signPalmsOut.state[0];
-        said[1] = g_signPalmsOut.state[1];
+        said = pair;
+        NoteFirstPose(pair.left, 0, "the clap");
+        NoteFirstPose(pair.right, 1, "the clap");
     } else if (!fingers && was) {
         Log("hand signs: poses: the hands go back to their own (%.0f ms)", signpose::kSnapS * 1000.0f);
     }
     was = fingers;
+}
+
+// The one-hand and fist seals' shapes (SignPose.h SealPoses), then both ways' published for the
+// fingers (CameraProbe.cpp PoseFingers: SignPose). The clap's stance and a seal never run together
+// (the seal ends on the clap's: Busy::clap); the clap's go first. After UpdateOneHandSeal.
+void PublishSignPoses(const onehandseal::Output& seal) {
+    const handsigns::Config& config = g_handSigns.config();
+    signpose::SealView view;
+    view.seal = config.on && config.poses && seal.seal;
+    view.fist = seal.fist;
+    view.side = seal.side;
+    view.fwd = seal.fwd;
+    view.sideDeg = seal.sideDeg;
+    const signpose::SealPoses::Out one = g_sealPoses.Update(view, config.characterPoses);
+    bool active[2] = {g_clapPoseOut.active, g_clapPoseOut.active};
+    int shape[2] = {static_cast<int>(g_clapPoseOut.pair.left), static_cast<int>(g_clapPoseOut.pair.right)};
+    static int said[2] = {-1, -1};
+    for (int side = 0; side < 2 && !g_clapPoseOut.active; ++side) {
+        active[side] = one.active[side];
+        shape[side] = static_cast<int>(one.shape[side]);
+        const int now = one.active[side] ? shape[side] : -1;
+        if (now != said[side]) {
+            said[side] = now;
+            if (one.active[side]) {
+                Log("one-hand seal: poses: the %s hand %s (%s, forward %+.0f side %+.0f deg)",
+                    side == 0 ? "left" : "right", signpose::ShapeName(one.shape[side]),
+                    seal.fist ? "the fist seal" : "the one-hand seal", seal.fwd, seal.sideDeg);
+                NoteFirstPose(one.shape[side], side, seal.fist ? "the fist seal" : "the one-hand seal");
+            } else {
+                Log("one-hand seal: poses: the %s hand goes back to its own (%.0f ms)",
+                    side == 0 ? "left" : "right", signpose::kSnapS * 1000.0f);
+            }
+        }
+    }
+    for (int side = 0; side < 2; ++side) {
+        g_signPoseShape[side].store(shape[side], std::memory_order_relaxed);
+        g_signPoseActive[side].store(active[side], std::memory_order_relaxed);
+    }
+    g_signPoseTick.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
 // The player's own signs' tables (JutsuSigns.h): the arts that cast now (the equipped; with
@@ -7423,6 +7485,7 @@ void PollActions(XrTime time) {
         const onehandseal::Output oneHand =
             UpdateOneHandSeal(inGameUp ? kNoHands : grip, inGameUp ? kNoHands : trigger,
                               g_handSigns.state() != handsigns::State::Idle);
+        PublishSignPoses(oneHand);  // both ways' finger shapes (SignPose.h)
         if (oneHand.block[0]) {
             pad.leftShoulder = false;
             pad.leftTrigger = 0.0f;
@@ -8379,7 +8442,7 @@ void PollActions(XrTime time) {
             // The seal stance's palm (game/SignPose.h): its baseline, tipped by its sign's step.
             float held[4];
             if (signpose::Palm(g_handSigns.base(hand), turn, g_signPalmsOut.shown[hand],
-                               g_signPalmsOut.weight, held)) {
+                               g_signPalmsOut.hold[hand], held)) {
                 std::memcpy(turn, held, sizeof(turn));
             }
         }
@@ -13395,7 +13458,7 @@ bool SignPose(int side, int* shape) {
     if (side < 0 || side > 1) return false;
     *shape = g_signPoseShape[side].load(std::memory_order_relaxed);
     const uint64_t tick = g_signPoseTick.load(std::memory_order_relaxed);
-    return g_signPoseActive.load(std::memory_order_relaxed) && tick != 0 &&
+    return g_signPoseActive[side].load(std::memory_order_relaxed) && tick != 0 &&
            GetTickCount64() - tick <= 200;  // the XR thread stopped: not for long
 }
 

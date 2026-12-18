@@ -70,9 +70,10 @@
 //                                    The clasp is never the only way (2026-12-17: the owner's hands
 //                                    can cross it in about 0.05 s): the art's sign held `settle` longer
 //                                    than `hold` counts without it.
-//   poses on|off                     Jin's hands clasp in the stance and take each sign's
+//   poses on|off|classic             Jin's hands clasp in the stance and take each sign's
 //                                    shape, the palms snapped to the steps (SignPose.h);
-//                                    on when not named
+//                                    on when not named; classic: without the 2026-12-18
+//                                    character poses (clap, neutral, out, in, the one-hand seal)
 //   jutsu_sounds on|off              the jutsu's synthesized sounds (JutsuSound.h): a tick for
 //                                    each sign, the cast's release, the fizzle, the realm's drone
 //   jutsu_volume <0..1>              their volume (0.6)
@@ -452,6 +453,7 @@ struct Config {
     float step = kStep;       // degrees between bins (15, 30, 45, 90)
     bool axes = false;        // some spell names y or z: the rotation-vector recognizer
     bool poses = true;        // Jin's hands take the signs' shapes (SignPose.h); `poses` word
+    bool characterPoses = true;  // ... with the 12-18 character poses (`poses classic`: without)
     bool sounds = true;       // jutsu_sounds (JutsuSound.h)
     bool fixedTable = false;  // `table`: the file's own spell table (no player's chains, no levels)
     float volume = 0.6f;      // jutsu_volume
@@ -556,8 +558,9 @@ inline bool ParseLine(const std::string& raw, Config* config, bool* off) {
         return true;
     }
     if (key == "poses") {
-        if (w[1] != "on" && w[1] != "off") return false;
-        config->poses = w[1] == "on";
+        if (w[1] != "on" && w[1] != "off" && w[1] != "classic") return false;
+        config->poses = w[1] != "off";
+        config->characterPoses = w[1] == "on";
         return true;
     }
     if (key == "step") {
