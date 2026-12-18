@@ -61,6 +61,7 @@
 #include "game/GashGame.h"
 #include "game/EnemyDefendGame.h"
 #include "game/EnemyDodge.h"
+#include "game/EnemyAIReactGame.h"
 #include "game/EnemyGuard.h"
 #include "game/EnemyReactionGame.h"
 #include "game/GameMove.h"
@@ -1836,6 +1837,10 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     g_toldThisSwing = true;
     const int told = count < fakeattack::kMostFoes ? count : fakeattack::kMostFoes;
     arbiter::NoteAnnounced(told);
+    // enemy_react.txt (EnemyAIReact.h): the foes whose answer is the mod's sidestep are not told the
+    // swing, so the game's AI starts no guard of its own beside the dodge (the owner, 2026-12-18:
+    // "I hit enemies and hear them guard but reaction is dodge").
+    bool sidestepped[kFoes] = {};
     for (int i = 0; i < count; ++i) {
         const uintptr_t foe = toward[i].foe;
         // pair_react.txt's captured block is a pair with Jin: none in Mushin (after bout 220).
@@ -1852,9 +1857,20 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
         // stepped out of the strike).
         const bool dashedAt = airdash::Live().target.load(std::memory_order_relaxed) == foe;
         // Nor anybody in a perfect's slow motion: the counter is the player's.
-        const bool evaded = !dashedAt && !PerfectSlowed() && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
-                            enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip,
-                                                g_tip.velocity);
+        bool evaded = false;
+        if (enemyai::react::On()) {
+            // EnemyAI's React part: his one answer for this swing (guard, dodge, soft parry, none);
+            // EnemyDodge plays the dodge it chose, with no roll of its own.
+            const enemyai::react::Answer answer =
+                enemyai::react::AtSwing(foe, jin, g_swing.number(), tip, g_tip.velocity, dashedAt || PerfectSlowed());
+            evaded = answer == enemyai::react::Answer::Dodge && enemydodge::On() &&
+                     ReadValue(foe + kHolder, &holder) &&
+                     enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip, g_tip.velocity, true);
+            sidestepped[i] = evaded;
+        } else {
+            evaded = !dashedAt && !PerfectSlowed() && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
+                     enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip, g_tip.velocity);
+        }
         if (!evaded && g_dodgeReady.load(std::memory_order_relaxed) &&
             g_aimOn.load(std::memory_order_relaxed)) {
             Warn(foe, jin, twoHands ? 3 : 0);
@@ -1862,8 +1878,11 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
     }
     if (fakeattack::On()) {
         uintptr_t coned[fakeattack::kMostFoes] = {};
-        for (int i = 0; i < told; ++i) {
-            coned[i] = toward[i].foe;
+        int conedCount = 0;
+        for (int i = 0; i < count && conedCount < fakeattack::kMostFoes; ++i) {
+            if (!sidestepped[i]) {
+                coned[conedCount++] = toward[i].foe;
+            }
         }
         const bool heavyNow = HeavyNow();
         char words[96] = "";
@@ -1871,10 +1890,11 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
             HeavyWords(words, sizeof(words));
         }
         const float seconds = arbiter::ImpactSeconds(toward[0].chest, toward[0].approach);
-        if (fakeattack::Begin(jin, FindKatana(jin), coned, told, heavy::KeyFor(heavyNow), seconds,
+        if (conedCount > 0 &&
+            fakeattack::Begin(jin, FindKatana(jin), coned, conedCount, heavy::KeyFor(heavyNow), seconds,
                               heavyNow ? words : nullptr)) {
             std::memcpy(g_toldFoes, coned, sizeof(g_toldFoes));
-            g_toldCount = told;
+            g_toldCount = conedCount;
             g_toldHeavy = heavyNow;
             g_toldImpactMs = now + static_cast<uint64_t>(seconds * 1000.0f);
         }
@@ -2977,20 +2997,21 @@ void ReactStagger(const guardstagger::Config& c, const StaggerBlow& b, uintptr_t
 }
 
 // His raised guard stopped a swing: the wear (the game's own setter, or the breaking hit), and the
-// reaction. Not for a touch that was not meant.
-void StaggerGuarded(const guardstagger::Config& c, const Hit& hit, uintptr_t owner, uintptr_t jin,
+// reaction. Not for a touch that was not meant. The grade judged (GuardStagger.h Grade: 0 none, 1
+// light, 2 heavy, 3 break), for enemy_react.txt's outcome.
+int StaggerGuarded(const guardstagger::Config& c, const Hit& hit, uintptr_t owner, uintptr_t jin,
                     uintptr_t ignore, int point, bool thrust, bool heavyHit, float power) {
     const uintptr_t target = hit.target;
     if (owner && owner != target) {
         Log("guard stagger: swing %u is stopped by the shield of %llX, who covers %llX: no wear",
             g_swing.number(), static_cast<unsigned long long>(owner),
             static_cast<unsigned long long>(target));
-        return;
+        return 0;
     }
     if (!MeantAfter(SinceGuard(target), Meets(point), thrust, false)) {
         Log("guard stagger: swing %u at %llX: not meant (%.0f cm/s): no wear, no reaction",
             g_swing.number(), static_cast<unsigned long long>(target), Meets(point));
-        return;
+        return 0;
     }
     const StaggerBlow b = JudgeStagger(c, target, power, heavyHit, guardstagger::Met::Guard);
     const char* also = "";
@@ -3000,12 +3021,13 @@ void StaggerGuarded(const guardstagger::Config& c, const Hit& hit, uintptr_t own
         worn.amount = 0.0f;
         worn.block = b.blow.wear;
         if (!MakeHit(worn)) {
-            return;
+            return 0;
         }
     } else if (b.blow.wear > 0.0f && !SetBlock(target, b.blow.after)) {
         also = " (his guard points could NOT be set)";
     }
     ReactStagger(c, b, target, jin, ignore, hit.at, heavyHit, also);
+    return static_cast<int>(b.blow.grade);
 }
 
 // Alive and on his feet, a person.
@@ -4456,6 +4478,52 @@ void TwoHandStep(uintptr_t jin, uint64_t now, bool dead, bool twoHands) {
     }
 }
 
+// enemy_react.txt (EnemyAIReact.h): his soft parry. The owner, 2026-12-18: "We also need to add the
+// ability for enemies to soft parry you, we had it before but it needed some work". Before, his
+// "parry" was the paired deflect (fake_guard.txt), a pair that took Jin's body for up to 800 ms;
+// the guard rework (enemy_guards.txt ai) left it out. Now he plays his own half of the game's
+// Reversed outcome (10: the defender's parry of an attack) alone, on his own body, and the blade is
+// turned aside the way the mod shows a guard (sparks, the push on the hand and blade, the clash in
+// the controller); the swing ends there. His AI is told Jin's move ended Reversed (fake_events.txt),
+// so his own response to a parried attack (his counter) is the game's. His Blocked (9) when his
+// Reversed does not start. True: the contact is his.
+bool SoftParry(uintptr_t jin, uintptr_t target, const Hit& hit, int point, int type, const char* why) {
+    if (!g_swing.Guarded(target, point)) {
+        return false;
+    }
+    g_metSwing = g_swing.number();
+    bladebody::NoteGuarded(bladebody::SlotOf(g_trackTanto, g_trackForeign > 0.0f, g_secondTrack), target);
+    NoteBladeMet(g_swing.number(), target);
+    g_guardedTarget.store(target, std::memory_order_relaxed);
+    g_guardedAt.store(GetTickCount64(), std::memory_order_relaxed);
+    constexpr int kReversed = 10;
+    const char* animation = nullptr;
+    if (enemyreaction::OnAsked(target, jin, kReversed, "soft parry")) {
+        animation = "his parry, his half of the game's Reversed outcome (10): STARTED";
+    } else if (enemyreaction::OnAsked(target, jin, enemyreaction::kBlocked, "soft parry (his block instead)")) {
+        animation = "his Blocked reaction (9): his Reversed (10) did not start";
+    } else {
+        animation = "NOTHING of his: neither his Reversed (10) nor his Blocked (9) started (the reaction: lines say why)";
+    }
+    blockhit::Met met;
+    met.guard = blade::Guard::Block;
+    met.twoHands = g_twoHands;
+    met.type = type;
+    met.source = blockhit::Source::Guarded;
+    met.owner = target;
+    for (int k = 0; k < 3; ++k) {
+        met.at[k] = hit.at[k];
+        met.move[k] = -hit.speed[k];  // back the way it came: the blade turned aside
+    }
+    blockhit::Show(met);
+    fakeattack::NoteContact(target, kReversed);  // fake_events.txt: his response to a parried attack
+    arbiter::NoteContact(kReversed);
+    Log("guard: swing %u at %llX (%.2f health): his SOFT PARRY turns the blade aside (%s); the swing ends",
+        g_swing.number(), static_cast<unsigned long long>(target), Health(target), why ? why : "");
+    enemyai::react::Keep(target, g_swing.number(), enemyai::react::Outcome::Parried, why, animation);
+    return true;
+}
+
 // Something is in the blade's way at `point`. True if it was a hit. `hilt` is where the
 // drawn blade starts: it reaches further than that blade, but not through walls.
 bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int point,
@@ -4684,6 +4752,17 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     // The guard rework (enemy_guards.txt `ai`): the blade met his weapon or shield; it stops only
     // while his guard window (the game's guard animation) is up, held kAiHoldMs so a frame of a
     // closed tag does not flip it. No paired deflect and no forced pose below: his guard is his.
+    // enemy_react.txt (EnemyAIReact.h): this swing's outcome on him, if one was kept already (a hit
+    // that landed is not followed by "his raised guard stops it" from a later image of it).
+    const uint32_t swingNo = g_swing.number();
+    const bool reactOn = !isAnimal && enemyai::react::On();
+    const enemyai::react::Outcome keptBefore =
+        reactOn ? enemyai::react::Kept(target, swingNo) : enemyai::react::Outcome::None;
+    const bool metThing = guarded;  // the blade met his weapon or shield from in front (the rays)
+    bool aiUp = false;
+    if (reactOn && enemyai::react::Landed(keptBefore)) {
+        guarded = false;
+    }
     if (guardAi) {
         enemydefend::NoteThreat(target);
         if (guarded) {
@@ -4694,6 +4773,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             const bool knocked =
                 stagger.on && guardstagger::Down(g_guardBook.Find(owner), GetTickCount64());
             const bool up = enemyguard::AiUp(w, ago) && !knocked;
+            aiUp = up;
             enemyguard::AiVerdict verdict = enemyguard::DecideAi(
                 mayGuard, true, up, guardCut != mushin::GuardCut::Kept);
             static ULONGLONG logged = 0;
@@ -4711,11 +4791,12 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     // shield_stop.txt (ShieldStop.h): a board is wood whatever his guard. A blow whose way goes through one
     // before it meets him is his shield's, and never cuts through; one that goes round it lands.
+    bool boardMet = false;
     if (!isAnimal && !smokeBlind && !fromDash) {
         shieldstop::Board board;
         if (shieldstop::Meets(bladebody::SlotOf(g_trackTanto, g_trackForeign > 0.0f, g_secondTrack), hilt, from, ray.at,
                               g_swing.number(), target, &board)) {
-            guarded = shieldHolds = true;
+            guarded = shieldHolds = boardMet = true;
             guardCut = mushin::GuardCut::Kept;
             guard.type = board.type;
             guard.owner = board.bearer;
@@ -4759,6 +4840,68 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             Log("guard: guard_window_block.txt: an open guard window blocks VR hits: %s", on ? "ON" : "off");
         }
         windowBlock = on;
+    }
+    // enemy_react.txt (EnemyAIReact.h, docs/ENEMY-REACTIONS.md): the swing's ONE outcome on him, with
+    // his answer at its start: dodged (his sidestep runs: the blade misses), parried (his soft parry),
+    // guarded (the blade met his raised guard, his shield's wood, or his guard pose covers his front),
+    // cut through, or hurt; and kept for the rest of the swing.
+    enemyai::react::ContactOut react;
+    if (reactOn) {
+        enemyai::react::ContactIn rin;
+        rin.swing = swingNo;
+        rin.now = GetTickCount64();
+        rin.mayGuard = mayGuard && !kanashibari::IsBound(target);
+        rin.met = metThing;
+        rin.guardUp = aiUp;
+        rin.windowNow = mayGuard && fakeattack::GuardWindow(target) == 1;
+        rin.front = FacesFrom(target, hilt);
+        rin.cutsThrough = guardCut != mushin::GuardCut::Kept;
+        rin.board = boardMet;
+        react = enemyai::react::AtContact(target, rin);
+        using enemyai::react::Outcome;
+        if (react.caught) {
+            enemydodge::LetGo(target, "caught in his dodge (enemy_react.txt): his reaction to the blade plays");
+        }
+        if (react.outcome == Outcome::Dodged) {
+            if (!react.kept) {
+                fakeattack::Drop(target);
+                enemyai::react::Keep(target, swingNo, Outcome::Dodged, react.why,
+                                     "his sidestep, running already (no damage, no sparks)");
+            }
+            Why("he dodges it (enemy_react.txt)", target, vtable);
+            return false;
+        }
+        if (react.outcome == Outcome::Parried) {
+            if (react.kept) {
+                return false;  // turned aside already: this swing hits him no more
+            }
+            const int type = metThing && !boardMet ? guard.type : 7;  // what he parries with
+            return SoftParry(jin, target, hit, point, type, react.why);
+        }
+        if (react.outcome == Outcome::Guarded && !guarded) {
+            // His raised guard pose covers his front (no ray met his weapon): his guard takes it,
+            // so the guard the player sees and hears is what the blade gets.
+            guarded = true;
+            guard = {};
+            guard.type = 7;  // his katana
+            guard.owner = target;
+            for (int k = 0; k < 3; ++k) {
+                guard.at[k] = ray.at[k];
+            }
+        } else if (react.outcome == Outcome::CutThrough && !guarded) {
+            guarded = true;  // through the guard: the cut-through path below lands it
+            guard = {};
+            guard.type = 7;
+            guard.owner = target;
+            for (int k = 0; k < 3; ++k) {
+                guard.at[k] = ray.at[k];
+            }
+            if (guardCut == mushin::GuardCut::Kept) {
+                guardCut = mushin::GuardCut::Cut;
+            }
+        } else if (enemyai::react::Landed(react.outcome) && react.outcome != Outcome::CutThrough) {
+            guarded = false;
+        }
     }
     // The paired deflect (the combat arbiter, bout 93): it starts here, when the blade meets
     // him with his guard window open, from in front, in a swing that counts (it would hit him);
@@ -4884,10 +5027,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // when he carries one.
         const bool heavyHit = HeavyNow() && !thrust;
         bool gameReaction = false;  // WearGuard made a stagger or a break
+        int staggerGrade = 0;       // the guard stagger's (enemy_react.txt's outcome)
+        bool blockPlayed = false;
         if (stagger.on) {
             // guard_stagger.txt: his guard worn and broken, and his reaction (BRUTE-STAGGER.md).
             if (!realmParry) {
-                StaggerGuarded(stagger, hit, guard.owner, jin, ignore, point, thrust, heavyHit, guardPower);
+                staggerGrade =
+                    StaggerGuarded(stagger, hit, guard.owner, jin, ignore, point, thrust, heavyHit, guardPower);
             }
         } else if (!realmParry && (g_guardBreak.load(std::memory_order_relaxed) || heavyHit)) {
             const bool shield = enemyguard::IsShield(guard.type) ||
@@ -4898,7 +5044,7 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         // plays for this stop and Mushin is off: his action alone, never a pair that takes Jin's
         // body (EnemyReactionGame.h; enemy_block_anim.txt).
         if (!stagger.on || realmParry) {
-            enemyreaction::OnGuarded(guard.owner ? guard.owner : target, jin, g_swing.number(),
+            blockPlayed = enemyreaction::OnGuarded(guard.owner ? guard.owner : target, jin, g_swing.number(),
                                      realmParry ? "kanashibari: bound"
                                      : guardAi ? "his own guard is up (enemy_guards.txt ai: no forced pose)"
                                                : enemyreaction::GuardSkip(deflect, gameReaction,
@@ -4906,6 +5052,20 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
         }
         fakeattack::NoteContact(target, 9);  // fake_events.txt: he blocked it
         arbiter::NoteContact(9);
+        if (reactOn) {
+            const enemyai::react::Outcome outcome =
+                enemyai::react::Refine(enemyai::react::Outcome::Guarded, staggerGrade);
+            const char* animation =
+                realmParry               ? "his frontal parry in Kanashibari's realm"
+                : staggerGrade == 3      ? "his guard break (the guard stagger's: its lines say what he plays)"
+                : staggerGrade == 2      ? "his stagger (the guard stagger's: its lines say what he plays)"
+                : staggerGrade == 1      ? "his Blocked reaction (the guard stagger's: its line says whether it STARTED)"
+                : blockPlayed            ? "his Blocked reaction (9): STARTED"
+                : guard.owner && guard.owner != target ? "the shield bearer's guard (he covers him)"
+                                         : "his own guard pose (the game's; no forced reaction)";
+            enemyai::react::Keep(target, swingNo, outcome,
+                                 react.why[0] ? react.why : "the blade met his guard", animation);
+        }
         return true;
     }
     // Said in the hit's line when it counts only because the guard just before (LB, or Jin's
@@ -5006,6 +5166,15 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     if (!isAnimal) {
         ++people;
+    }
+    // enemy_react.txt: the swing lands on him; his ring entry for it is closed, so the game's AI starts
+    // no guard of its own after the hit (his hurt is what he plays). A stagger or a break refines it.
+    if (reactOn) {
+        fakeattack::Drop(target);
+        enemyai::react::Keep(target, swingNo,
+                             wentThrough ? enemyai::react::Outcome::CutThrough : enemyai::react::Outcome::Hurt,
+                             react.why[0] ? react.why : "the blade got past his guard",
+                             "his hurt (the game's own reaction to the hit)");
     }
     g_metSwing = g_swing.number();
     NoteBladeMet(g_swing.number(), target);
@@ -5550,6 +5719,13 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
     }
     if (blow.on && blow.was.most > 0.0f) {
         ReactStagger(stagger, blow, target, jin, ignore, hit.at, heavyCut, "");
+        if (reactOn && (blow.blow.grade == guardstagger::Grade::Heavy || blow.blow.grade == guardstagger::Grade::Break)) {
+            enemyai::react::Keep(
+                target, swingNo,
+                enemyai::react::Refine(wentThrough ? enemyai::react::Outcome::CutThrough : enemyai::react::Outcome::Hurt,
+                                       static_cast<int>(blow.blow.grade)),
+                "the guard stagger: a heavy blow", "his stagger or break (the guard stagger's lines say what he plays)");
+        }
     }
     if (defend) {
         enemydefend::NoteRealHit(target);

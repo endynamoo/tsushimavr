@@ -148,6 +148,11 @@ inline const std::vector<Default>& All() {
         // The owner, 2026-12-15: "make enemies dodge/block you 33% more": the chance is already
         // 1 a swing, so each enemy's cooldown 1200 -> 900 ms (a third more dodges).
         {L"enemy_dodge.txt", "1 900 0\n"},
+        // Enemy reactions (EnemyAIReact.h, docs/ENEMY-REACTIONS.md; the owner, 2026-12-18: "I hit enemies
+        // and hear them guard but reaction is dodge, hurt, or disconnected guard"): one answer and one
+        // outcome a swing, the enemies' soft parry, the chase, the sidestep's reach. Empty: the code's
+        // defaults; its words are live.
+        {L"enemy_react.txt", ""},
         // The guard rework (2026-12-15, the owner: ship it on): an enemy's raised guard (the
         // game's guard window) stops the blade where it meets his weapon or shield; no forced
         // pose; a firm swing (x1) cuts through (EnemyGuard.h, docs/ENEMY-DEFEND.md).

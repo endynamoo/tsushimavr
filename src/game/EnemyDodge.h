@@ -55,8 +55,18 @@ bool On();
 // Jin's VR swing starts at this enemy (foe: the person; holder: his combat component).
 // kind: unused (0 one hand, 3 two hands). tip, velocity: the blade's tip (cm) and its
 // velocity (cm/s) in the world, or nullptr. True if an evade was asked for.
+// `decided`: EnemyAI's React part (enemy_react.txt, EnemyAIReact.h) chose this dodge: the chance
+// and the cooldown are not rolled again here, only whether he can (alive, not attacking, not in a
+// reaction, Jin before him).
 bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int kind, const float* tip,
-             const float* velocity);
+             const float* velocity, bool decided = false);
+// A sidestep of his runs now (his AI's requests wait for it); `ageMs` how long it has run. Any thread.
+bool Dodging(uintptr_t person, uint64_t* ageMs = nullptr);
+// Since his last sidestep or evade of the mod's (ms), ~0 if none. Any thread.
+uint64_t SinceDodgeMs(uintptr_t person);
+// enemy_dodge.txt's chance a swing for his kind (its shares, BrutePress.h), and its cooldown.
+float ChanceFor(int32_t archetype);
+uint64_t CooldownMs();
 // Each update of an enemy melee node's reactions (+0xA87C00, the game's thread), before the
 // game reads the node's list: `watcher(node)`. One watcher (enemy_defend.txt, EnemyDefend.cpp);
 // nullptr removes it. NodeWatchReady: the hook is in (the game's code was as expected).

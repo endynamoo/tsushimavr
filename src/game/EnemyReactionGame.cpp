@@ -282,7 +282,7 @@ const uint8_t* BuildSequence(uintptr_t resource, int* firstState, const char** w
 }
 
 const char* CodeName(int code) {
-    return code == kBlocked ? "Blocked" : code == kKill ? "Kill" : "reaction";
+    return code == kBlocked ? "Blocked" : code == kKill ? "Kill" : code == 10 ? "Reversed" : "reaction";
 }
 
 // He plays his own reaction for outcome `code` against Jin. True if it was launched. `what`
