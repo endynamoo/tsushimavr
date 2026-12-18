@@ -93,10 +93,15 @@ public:
     // The GPU must not be using it.
     void Stop();
 
+    // The headset's painter (render/GadgetMesh.cpp Headset()): RuntimeShapeOnGpu reports its uploads.
+    void MarkHeadset() { headset_ = true; }
+
 private:
     bool Fail(Error* error, const char* step, HRESULT result);
     bool Depth(uint32_t width, uint32_t height);
     HRESULT MakeTextures(const std::vector<Texture>& textures, const char** step);
+    // The runtime shapes (SetRuntimeShape): a new version copied to the GPU at the next Draw.
+    void UpdateRuntime();
     void EndUpload(bool done);
 
     ID3D12RootSignature* root_ = nullptr;
@@ -134,6 +139,18 @@ private:
         HANDLE event = nullptr;
         ID3D12Resource* buffer = nullptr;
     } upload_;
+
+    // The runtime shapes' own vertex buffers (upload heap, as the meshes'), by shape; a replaced one
+    // is kept until Stop (an image in flight may still read it).
+    struct Runtime {
+        ID3D12Resource* buffer = nullptr;
+        D3D12_VERTEX_BUFFER_VIEW view{};
+        uint32_t count = 0;
+        uint32_t version = 0;
+    };
+    Runtime runtime_[kShapes];
+    std::vector<ID3D12Resource*> retired_;
+    bool headset_ = false;  // the headset's painter: its uploads are what RuntimeShapeOnGpu says
 
     shaders::Kind onlyKind_ = shaders::Kind::Dxil;
     bool onlyOne_ = false;

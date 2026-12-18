@@ -1,7 +1,8 @@
 # "Create your samurai" at the spirit start, and the dead samurai's weapons (research and stage A, 2026-12-18)
 
 > **Status (2026-12-18):** stage A built behind `spirit_creator.txt`, shipped off (no file), **untested
-> in the headset**. Stage B (the body and the weapons beside it) is research only: next week.
+> in the headset**. Stage B built the same day behind the same file's words `body` and `weapons` (both
+> left out unless the file says so), **untested in the headset**: section 5.
 
 The owner (2026-12-18): "Research how we can do a "Create your samurai" moment in the spirit start so
 users make their user first, and we put their starting weapons with a dead jin nearby (ship this off)
@@ -29,14 +30,14 @@ beyond what the cited pages already hold. Player text: "the onryō", "your samur
    cheapest real ones are (a) the game's own samurai corpse props (`corpse_samurai_a/b_*`, resident,
    but placing a prefab is not solved: BATTLEFIELD-DEAD.md 6) and (b) a frozen copy of the player's
    own body drawn by the mod's renderer from the game's model at runtime (the inventory v2 work's
-   "draw the game's model" path). Next week.
+   "draw the game's model" path). **Built the same day: the corpse meshes drawn by the mod (section 5).**
 3. **The weapons beside it:** the beta starts armed (the stamp keeps the gear rows: katana from
    `t_inside_armory_collect_katana`, the tanto the new game's own; STORY-STAMP.md "What it does").
    The way that never edits the save: JinArms' `Kit` (NO-KATANA.md) says katana and tanto are not
    owned until picked up; the game's objects stay in his things, hidden, and the mod's hard-mode
    machinery (a katana Dropped at a world place, the finder, force pull, the pick-up) puts them on
    the ground beside the body. A new "lay it Dropped at (x, y, z)" entry in CameraProbe.cpp's katana
-   update and the tanto's is the missing piece. Next week.
+   update and the tanto's is the missing piece. **Built the same day (section 5.3).**
 
 ## 1. The moment (stage A)
 
@@ -130,7 +131,7 @@ Failures (loud, `spirit creator: FAILED: ...`): `the Samurai page was NOT shown 
 up (...)`, `no play view for 60 s after the spirit start: given up (...)`, `the Samurai page is not in
 the in-game VR menu (creator.txt off?): given up`. Each lets the wake go.
 
-## 2. The dead samurai and the weapons (stage B: research, next week)
+## 2. The dead samurai and the weapons (stage B: the research; built: section 5)
 
 ### 2.1 A body of the hero's model: the candidates
 
@@ -193,12 +194,126 @@ water (the shore: the landing's water test, as the dropped sword's).
 
 | Stage | What | When |
 |---|---|---|
-| A | The creator at the spirit start, the world held, Rise, the wake after it (this branch) | **today, shipped off**; the owner turns it on with `spirit_creator.txt` |
+| A | The creator at the spirit start, the world held, Rise, the wake after it | built, shipped off; the owner turns it on with `spirit_creator.txt` |
 | A2 | Headset test on a throwaway new game (and `test` on any save); then ship on | next build |
-| B1 | Read-only probe at the spirit start's black: the hero's palette and model buffers (2.1 b), the corpse props near the shore (BATTLEFIELD-DEAD.md's probe), logged | next week, day 1 |
-| B2 | The katana and tanto laid Dropped at a world place (the CameraProbe.cpp entry), the Kit not owned until picked up, the per-slot mark | next week, day 1-2 |
-| B3 | The body: (b) the frozen copy, or (a) a corpse prop when (b) is not ready | next week, day 2-3 |
-| B4 | The beat: the camera's first look at the body after Rise, the finder's highlight on the blades | next week |
+| B | The dead samurai (the game's own lying samurai body, drawn by the mod) and the katana and tanto laid Dropped beside it (section 5) | built 2026-12-18 behind `body` and `weapons`, untested |
+| B2 | Jin's own armour on the body: the hero's armour meshes are in their rest pose (standing): a pose needs the hero's skeleton and weights (2.1 b) | later |
+| B3 | The beat: the camera's first look at the body after Rise, the finder's highlight on the blades | later |
+
+## 5. Stage B as built (2026-12-18; untested in the headset)
+
+Branch `feat/spirit-creator-b` from `test/beta` 293c751a2. Tags as above, plus **[install]**: read
+from the player's own install by `dead_samurai_selftest --install` (names, counts and sizes only).
+
+### 5.1 The body: which way, and why
+
+The cheapest safe way of 2.1 turned out to be a mix of (a) and (b): **the game's own lying samurai
+bodies drawn by the mod**. The corpse props (`corpse_samurai_<a|b>_face_<down|up>_a_geom`) are plain
+static meshes in `gapack_meshes.psarc`, already posed lying on the ground (no skeleton, no pose to
+read) [install]. The mod reads one from the install at runtime the way the inventory v2 reads an item
+(`ItemModelLoad.h`; the four bodies added to `tools/item_models/item_models_index.py`'s list and the
+generated `ItemModelIndex.h`: 34 meshes, 260 records, every one found; the 30 items' records
+unchanged) and draws it itself; the game's prefab and placement (the open problem of 2.1 a) are not
+used at all.
+
+| Word | Mesh | Detail drawn | Box |
+|---|---|---|---|
+| `down` (the default) | `corpse_samurai_a_face_down_a_geom` | class 6, 4 parts, 9 589 triangles, 1.3 MB | 200 x 108 x 38 cm |
+| `up` | `corpse_samurai_b_face_up_a_geom` | class 9, 3 parts, 10 543 triangles, 1.4 MB | 186 x 91 x 49 cm |
+| `down2` | `corpse_samurai_b_face_down_a_geom` | class 6, 3 parts, 10 543 triangles, 1.4 MB | 200 x 108 x 44 cm |
+| `up2` | `corpse_samurai_a_face_up_a_geom` | class 9, 4 parts, 10 097 triangles, 1.4 MB | 187 x 91 x 40 cm |
+
+Not the hero's own armour: the hero's armour meshes (`hero_samurai_armor_*`, among them
+`hero_samurai_armor_broken`) are skinned and stored standing in their rest pose [install]; lying them
+down needs his skeleton and weights (stage B2). The corpses are samurai in samurai armour: "a samurai
+who fell here" [guess that it reads as the old Jin from a few metres].
+
+How it is drawn [code]: the gadget painter (`render/GadgetMesh.cpp`) has a new shape `kDeadBody`
+whose vertices come at runtime (`SetRuntimeShape`; each painter, the headset's and the recording
+window's, copies a new set to an upload buffer of its own at its next draw, the old one kept until
+`Stop`). One `Placed` in the world (`DeadSamuraiGame.cpp Placed`), projected by
+`CameraProbe.cpp ProjectOverlays` with each image's own camera, so both eyes of native stereo see it
+from their own eye; lit as the gadgets are (the game's sun or moon and the image's light at its
+place, `GadgetShade.h`); hidden behind the game's depth; never in the game's collision (nothing of
+it exists in the game). Not drawn farther than 150 m from the eye. Cost: about 10 000 triangles once
+per eye, one draw call; 1.4 MB of upload memory once.
+
+No texture is read (as the inventory): each part has a flat colour of its own [guess]. The bodies are
+cut by region (torso, legs, arms, head; `--install` prints each part's box), in a different order per
+mesh: a small compact part (under 15 % of the triangles, no side over 45 cm: the head) is skin and
+hair, the others take dark lacquered armour, faded indigo cloth and worn leather in turn
+(`DeadSamurai.h PartColour`).
+
+### 5.2 Where it lies
+
+At the moment's first ask for the Samurai page (the play view is up), the place is wanted: Jin's feet
+(`+0x180`, read on the game's thread while wanted) and the gaze heading (the feature row's `OnBody`
+after the gaze). On the camera's thread (`CameraProbe.cpp`, after the dropped items' rays) 8 headings
+are tried, the gaze's first, then 45 degrees either side at a time; each is three rays straight down
+(`groundray::CastSolid`, the ground flags) at the body's middle `distance` cm ahead (260 by default)
+and its two ends across the way the samurai looks. A heading is used when all three meet ground, none
+water or a puddle, within 80 cm of the feet's height and within 30 cm of each other. The body lies
+across the way the samurai looks (seen whole), 3 cm into the ground. No usable heading: the gaze's
+way at the feet's height (logged). No ray answered in 3 s (the thread could not cast): the same.
+
+### 5.3 The weapons
+
+At the moment's end (Rise, the menu closed another way, or given up) the katana and the tanto are
+asked to lie between the samurai and the body: the katana 75 cm nearer than the body's middle and
+25 cm to the right, along the body; the tanto 65 cm nearer and 45 cm to the left, pointing at it;
+each dropped from 35 cm above the ground there with no speed, so the drop's own rays and physics land
+it (the sword's three-ray landing, its surface, sticking or lying).
+
+- The katana (`CameraProbe.cpp DriveDraw`, before the draw machine's step): only while it is on the
+  belt (Stored or Sheathed), no hand on it, its scabbard on the belt, nothing of it on the ground and
+  not `no_katana.txt`; its `Fallen` dropped at the place and the machine put straight to Dropped
+  (`NativeDraw.h SwordDraw::PlaceDropped`). From there it is any dropped sword: the machine asks the
+  game to draw it (as after the game puts a dropped sword away), shows it where it lies, the pick-up,
+  the force pull and the finder work.
+- The tanto (`DriveTanto`, beside equipment.txt's put-back): only from its sheath; dropped at the
+  place and put straight to Dropped (`Tanto.h PlaceDropped`, the put-back's own).
+- An ask not taken in 30 s (a blade in a hand, on the ground, `no_katana.txt`) is given up, loudly.
+- JinArms' `Kit` is **not** changed (unlike 2.2's plan): an unowned katana cannot be pulled
+  (`arms::MayPull`), so the blades stay owned and simply lie on the ground; until picked up the
+  samurai has none to draw (the scabbard and the sheath on the belt are empty). The game's save is not
+  touched; a load or a fast travel gives them back as for any dropped blade.
+
+### 5.4 Memory safety
+
+Nothing new is written into the game's memory: the body is the mod's own draw; the feet and the
+ground check's `ignore` are read fresh (the ignore on the camera's thread each image a place is
+wanted); the blades go through the draw machines' Dropped state, whose joint writes are the existing
+ones (made each image from Jin's joints read that image).
+
+### 5.5 Words and logs
+
+`spirit_creator.txt`: `body on|off|down|up|down2|up2` (a pose turns it on), `weapons on|off`,
+`distance <cm>` (150..600, 260). The headset test's file: `on`, `test`, `body on`, `weapons on`.
+
+```
+spirit creator: spirit_creator.txt read: on: ...; the dead samurai lies down (corpse_samurai_a_face_down_a_geom, 260 cm away); the katana and tanto beside it laid on the ground at Rise (Dropped: pick up or pull); TEST: ...
+dead samurai: reading corpse_samurai_a_face_down_a_geom from the install (a worker at the lowest priority)
+dead samurai: corpse_samurai_a_face_down_a_geom read from the install in N ms: detail class 6, 4 part(s), 9589 triangles (1.3 MB on the GPU once shown), box 200 x 108 x 38 cm; drawn by the mod, both eyes, lit by the scene, no collision
+dead samurai: the place is wanted (the moment asks for the Samurai page): 2.6 m from the samurai, the way the samurai looks first, found by the game's rays
+dead samurai: lies 2.6 m from the samurai, +0 deg from the gaze (try 1 of 8), on Sand -2 cm from the feet, at (x, y, z)
+dead samurai: drawn in N image(s) in the last 10 s (on the GPU: 28767 vertices), the nearest eye 2.4 m away
+dead samurai: the katana and the tanto are asked to lie beside the body (dropped from 35 cm above the ground there; ...)
+dead samurai: the katana laid beside the body: Dropped, falling from 35 cm (pick it up or pull it; ...)
+drop: the sword LANDED on the ground (rays), sloping ...
+dead samurai: the tanto laid beside the body: Dropped, ...
+drop: the sword is back (PICKED UP, ...)
+```
+Failures (`dead samurai: FAILED: ...`): the mesh not read (`NOT read from the install (why)`), a blade
+`NOT laid` (why) or not laid in 30 s, the feet not read for 20 s. Guesses logged as such: `NO usable
+ground`, `NO ray on the camera's thread`.
+
+### 5.6 Tests
+
+`dead_samurai_selftest` (pure): the words, the headings, the ground's checks, the layout (the blades'
+frames rigid and right-handed, between the samurai and the body), the body's vertices (recentred, the
+length along X, the normals turned with it, the head's skin); `--install <game>` reads the four poses
+from a real install (4 of 4). Untested: everything in the game (the draw, the light, the place, the
+katana's Dropped from the belt and the game's draw it asks for, the pick-up).
 
 ## Sources
 

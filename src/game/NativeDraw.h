@@ -549,6 +549,24 @@ public:
         bool handBack = false;  // the game is asked to take a held sword over (this image's press)
     };
 
+    // spirit_creator.txt `weapons` (game/DeadSamurai.h, docs/SPIRIT-CREATOR.md stage B): the katana
+    // laid on the ground beside the dead samurai, from the scabbard straight to Dropped, as if it had
+    // fallen there (its Fallen is set where it lies by the caller). Then as any dropped sword: the
+    // game is asked to draw it (Step's redraw), it is shown where it lies, picked up or pulled. Only
+    // from Stored or Sheathed, with no hand on it, the scabbard on the belt and no mod hold; false,
+    // and nothing changes, otherwise.
+    bool PlaceDropped() {
+        if ((state_ != State::Stored && state_ != State::Sheathed) || hold_[0] || hold_[1] || scabDropped_ ||
+            modHold_ || inserting_) {
+            return false;
+        }
+        state_ = State::Dropped;
+        Let();
+        redrawing_ = false;
+        redrawn_ = 0;
+        return true;
+    }
+
     Output Update(const Input& raw) {
         if (raw.drawn < 0 || !(raw.dt >= 0.0f && raw.dt <= 0.5f)) {
             return Restart(raw);
