@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "game/ItemCell.h"
 #include "game/VrMainMenu.h"
 
 namespace tsv::ingamemenu {
@@ -309,6 +310,9 @@ struct PageContent {
     // it, as the first page's pages (the Equipment page's views: a list of what is worn on the
     // left, where to go on the right). Not with dots.
     bool side = false;
+    // Inventory v2 (game/ItemCell.h, docs/INVENTORY-3D.md): the items' models (or icons) in boxes of
+    // the picture, drawn over the page (ItemShelf.h DrawCells); the page leaves its lines blank there.
+    std::vector<itemshelf::Cell> models;
 };
 
 inline constexpr int kMapX0 = 640, kMapY0 = 96, kMapX1 = 920, kMapY1 = 356;

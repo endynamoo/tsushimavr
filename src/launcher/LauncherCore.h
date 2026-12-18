@@ -858,6 +858,10 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // the game's Gear tab sent to it. `game` leaves the Gear tab alone, `probe` logs only,
         // `off` reads nothing. The mod ships it on; it never writes the game's save.
         L"inventory.txt",
+        // Inventory v2 (docs/INVENTORY-3D.md, ItemModelGame.h): the Equipment page's pieces as their own
+        // game models, read from this install at runtime (nothing copied), in the menu's ink look; `off`
+        // keeps the words. The mod ships it present.
+        L"item_models.txt",
         // The samurai creator (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
         // menu's Samurai page (Head: hair, beard, band; class look, mask, helmet, the voice: Sounds), the view out
         // of the body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,

@@ -18,6 +18,7 @@
 #include "game/InGameMenuEquipment.h"
 #include "game/InGameMenuGame.h"
 #include "game/InGameMenuInventory.h"
+#include "game/ItemModelGame.h"
 #include "game/KiLevelGame.h"
 #include "xr/HeadTracking.h"
 #include "xr/ViGEmGamepad.h"
@@ -271,6 +272,10 @@ eq::In PageIn(gear::Inventory* inv_, Snapshot* snap_) {
     in.last = gear::LastMenuResult();
     gear::MenuOnYou(&in.present, &in.onBack);  // equip-loot
     in.kiLine = tsv::kilevel::MenuText();      // ki levels: "" while ki_levels.txt is off
+    // Inventory v2 (item_models.txt, ItemModelGame.h): the pieces as their game models; "Look" opens
+    // the creator's preview (the samurai's own body wearing it all).
+    in.models = !dir.empty() && tsv::itemmodels::Enabled(dir);
+    in.lookPage = in.models ? FirstPage({ingamemenu::kPageSamurai}) : "";
     return in;
 }
 
