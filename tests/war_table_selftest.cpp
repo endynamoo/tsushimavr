@@ -166,16 +166,19 @@ void TestPage() {
                                               im::RowsShown(map.lines.size(), map.rows.size()) == 2);
     Check("map: the second row marks a zone", map.rows[1].id == "zone:mark" &&
                                                   AskOf("zone:mark").what == RowAsk::What::MarkZone);
-    Check("map: the counts", map.lines[0] == "Freed 1  Occupied 6  Raided 1  Lost 0");
-    bool raid = false, freed = false;
+    // The phases (docs/MACRO-LOOP.md 2.1): the Mongols' places, then yours.
+    Check("map: the Mongols' phases", map.lines[0] == "Mongols: held 6, dug in 0 (0/0/0)");
+    Check("map: your phases", map.lines[1] == "Yours: freed 1, restored 0, thriving 0");
+    bool raid = false, freed = false, risk = false;
     for (const std::string& l : map.lines) {
-        raid = raid || l == "! place 1: raided 3 min";
-        freed = freed || l == "  place 2: freed 3 min";
+        raid = raid || l == "! place 1: Under threat 3 min";
+        freed = freed || l == "  place 2: Freed";
+        risk = risk || l == "Raid risk: Place 2 (threat 6)";
         Check("map: lines short (left of the map)", l.size() <= 48);
     }
     Check("map: the raid listed first, with its time", raid);
     Check("map: a held village listed", freed);
-    Check("map: fortress_react's tally", map.lines[1] == "Dug in 0/0/0  Restored 0, 0 shops");
+    Check("map: the place a raid would pick, with its threat", risk);
 
     // fortress_react.txt's levels and stages on the map's lines.
     {
@@ -190,13 +193,16 @@ void TestPage() {
         const im::PageContent fm = MapPage(fi);
         bool fortLine = false, shopLine = false;
         for (const std::string& l : fm.lines) {
-            fortLine = fortLine || l.find("place 3: occupied") != std::string::npos && l.find("L2 fortified") != std::string::npos;
-            shopLine = shopLine || l.find("place 2: freed") != std::string::npos && l.find("+shops") != std::string::npos;
+            fortLine = fortLine || l == "  place 3: Dug in 2";
+            shopLine = shopLine || l == "  place 2: Thriving";
             Check("map (fortress_react): lines short", l.size() <= 48);
         }
         Check("map (fortress_react): a fortified place listed with its level", fortLine);
         Check("map (fortress_react): a restored village with its shops", shopLine);
-        Check("map (fortress_react): the tally", fm.lines[1] == "Dug in 0/1/0  Restored 1, 1 shops");
+        Check("map (fortress_react): the phases", fm.lines[0] == "Mongols: held 6, dug in 1 (0/1/0)" &&
+                                                      fm.lines[1] == "Yours: freed 0, restored 0, thriving 1");
+        Check("map (fortress_react): a thriving village is the richer target",
+              fm.lines[4] == "Raid risk: Place 2 (threat 28)");
     }
     // A level 1 place listed too (the highest level first); the dev line and rows only with `dev`.
     {
@@ -209,8 +215,8 @@ void TestPage() {
         im::PageContent fm = MapPage(fi);
         int l1 = -1, l3 = -1;
         for (size_t i = 0; i < fm.lines.size(); ++i) {
-            if (fm.lines[i].find("place 10: occupied") != std::string::npos && fm.lines[i].find("L1 alerted") != std::string::npos) l1 = static_cast<int>(i);
-            if (fm.lines[i].find("place 11: occupied") != std::string::npos && fm.lines[i].find("L3 stronghold") != std::string::npos) l3 = static_cast<int>(i);
+            if (fm.lines[i] == "  place 10: Dug in 1") l1 = static_cast<int>(i);
+            if (fm.lines[i] == "  place 11: Dug in 3") l3 = static_cast<int>(i);
         }
         Check("map (fortress_react): level 1 listed, after level 3", l1 > 0 && l3 > 0 && l3 < l1);
         bool rows = false;
@@ -288,8 +294,37 @@ void TestPage() {
     TableIn empty;
     empty.sw = in.sw;
     const im::PageContent none = MapPage(empty);
-    Check("map: empty book says so", none.lines.size() == kMapLines && none.lines[5].rfind("No places known", 0) == 0 &&
+    Check("map: empty book says so", none.lines.size() == kMapLines && none.lines[4].rfind("No places known", 0) == 0 &&
                                          !none.dots.empty());
+    Check("map: nothing freed, no risk line", RiskLine({}, 0).empty());
+    {
+        // Every Mongol place gone: the freed place is left alone.
+        tt::Book q;
+        q.Know(MakePlace(1, tt::Kind::Village, 0, 0));
+        q.Move(1, tt::State::Freed, "x", 1);
+        Check("map: lands clear, no risk", RiskLine(q.Snapshot(), 0) == "Raid risk: none, their lands are clear");
+    }
+    {
+        // Another package's rows (the economy's Collect, WP4): before Loadouts.
+        TableIn xi = in;
+        xi.extraRows.push_back({"econ:collect", "Collect", true, false, false});
+        const im::PageContent xm = MapPage(xi);
+        int collect = -1, loadouts = -1;
+        for (size_t i = 0; i < xm.rows.size(); ++i) {
+            if (xm.rows[i].id == "econ:collect") collect = static_cast<int>(i);
+            if (xm.rows[i].id == "view:loadouts") loadouts = static_cast<int>(i);
+        }
+        Check("map: another part's row, before Loadouts", collect >= 0 && loadouts == collect + 1 &&
+                                                            im::RowsShown(xm.lines.size(), xm.rows.size()) == xm.rows.size());
+        Check("map: its id is not the table's", AskOf("econ:collect").what == RowAsk::What::Nothing);
+    }
+    Check("map: the phase label of a retaken place has its minutes",
+          [] {
+              tt::Place p = MakePlace(9, tt::Kind::Camp, 0, 0);
+              p.state = tt::State::Lost;
+              p.changedMs = 60000;
+              return PhaseLabel(p, 60000 + 5 * 60000) == "Retaken 5 min";
+          }());
 
     const im::PageContent lo = LoadoutPage(in);
     Check("loadouts: 4 classes and back", lo.rows.size() == 5 && lo.rows[4].id == "view:map");
