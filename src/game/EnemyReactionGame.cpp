@@ -483,6 +483,28 @@ bool OnKicked(uintptr_t person, uintptr_t jin, int code) {
     return Play(person, jin, code, "the parry kick");
 }
 
+uint64_t ReactionId(uintptr_t person, uintptr_t jin, int code) {
+    if (!Ready() || !person || code < 0) {
+        return 0;
+    }
+    const Person p = ReadPerson(person);
+    if (!p.person || p.removing || !p.set) {
+        return 0;
+    }
+    uintptr_t set = 0, entry = 0, resource = 0;
+    uint64_t id = 0;
+    ReadValue(person + kReactionSet, &set);
+    if (!CallReactionOf(set, code, jin, person, &entry)) {
+        Fail("the reaction lookup (+0xB4ED70)");
+        return 0;
+    }
+    if (!entry || !ReadValue(entry + kEntryResource, &resource) || resource < 0x10000 ||
+        !ReadValue(resource + kResourceId, &id)) {
+        return 0;
+    }
+    return id;
+}
+
 bool OnAsked(uintptr_t person, uintptr_t jin, int code, const char* what) {
     if (!Ready() || !person || code < 0) {
         return false;

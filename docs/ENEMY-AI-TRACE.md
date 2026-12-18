@@ -177,8 +177,9 @@ own before the blade comes, and never answers with a defence his class has no cl
    0.55/0.30/0.15, two swords 0.30/0.35/0.35, spear 0.45/0.25/0.30, shield 1/0/0, bow and bombs
    0/0/1 (a step back), heavy nothing (BrutePress). [guess, tunable: the real mix is in the react
    set rows]
-2. **The answer at the swing's start** (`Plan`), in order: dead, bound, attacking (not counting a
-   reaction the mod started), in a pair, from behind: none. **His guard window open: the game's
+2. **The answer at the swing's start** (`Plan`), in order: dead, bound, his guard broken
+   (GuardStagger: he is open), attacking (not counting a reaction the mod started), in a pair, from
+   behind: none. **His guard window open: the game's
    guard** (source "the game's"). A heavy or no style: none. **Out of reach** (Jin more than `reach`
    300 cm away): none. He guarded the last swing within 800 ms: his guard again. **The chase**
    (swords and spears only): his parry. **Alerted** (the blade met him within `alert` 4 s: the
@@ -191,8 +192,13 @@ own before the blade comes, and never answers with a defence his class has no cl
 3. **Shown at once** (`EnemyAIReactGame.cpp AtSwing`): a guard of the mod's starts his own Blocked
    (9) reaction, a soft parry his own Reversed (10), **at the swing's start**, 0.1 to 0.2 s before
    the blade, and that foe is not told the swing (no game guard beside it). When it does not start,
-   his answer is none. GuardStagger's light Blocked at the contact is not started again over it;
-   SoftParry does not start the Reversed again.
+   his answer is none, unless his Blocked from the last swing still plays (within 900 ms): then that
+   guard, still up where the player sees it, is this swing's guard too. GuardStagger's light Blocked at the contact is not started again over it;
+   SoftParry does not start the Reversed again. **A soft parry only where his class has a parry clip
+   of its own**: once per class the game's own lookup (`+0xB4ED70`, EnemyReactionGame `ReactionId`)
+   gives his Reversed (10) and Blocked (9); a Reversed that is his Blocked or the shared recoil
+   `3085C082E91FC119` is no parry (`OwnParry`): his guard instead, or none (`react: class N (Name):
+   his Reversed (10) is ..., his Blocked (9) ...: a parry of his own | NO parry of his own`).
 4. **The outcome at the contact** (`Decide`): a guard or a parry of the mod's counts only if it was
    shown; the answer **carries to the next swing number or two within 800 ms** when the told swing
    met nobody (`PlanApplies`, spent by its first contact); `safe` is 0: a blade that reaches him in

@@ -167,7 +167,12 @@ reaction deciders read and write. Moved onto it:
   through, hurt), kept for the swing; GuardStagger's grade refines it (`Refine`: staggered, broken).
 - **EnemyReaction** plays the outcome's animation (Blocked 9 by GuardStagger, the soft parry's
   Reversed 10).
-- `ParryShare(who)`: who parries, by `Kind` and rank (brutes and animals never).
+- `ParryShare(style, rank)`: who parries, by his style (swords and spears; never bows, bombs,
+  shields, heavies or animals) and rank.
+- **Evening rework** ([ENEMY-AI-TRACE.md](ENEMY-AI-TRACE.md)): `Style`/`StyleOf`/`CanOf` (what each
+  class can show), the game's rhythm (the first blow lands, then the react mode: `alert`, `defend`),
+  `reach`, `dodge_gap`, the answer's source (the game's guard or the mod's), the mod's guard and
+  parry shown at the swing's start, and `PlanApplies` (an answer carries to the swing's cut).
 
 **Next, in this order** (each one small, each with its selftest moved):
 1. `allfoes::Judge` asks `Classify` for Animal/Villager/Hero (the same answers; one rule).

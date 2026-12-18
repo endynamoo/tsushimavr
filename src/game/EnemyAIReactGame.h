@@ -21,10 +21,30 @@ Settings Now();
 bool On();
 float DodgeCm();  // the sidestep's wanted reach (cm), 0: the game's own
 
-// The swing's start (the combat arbiter tells `foe` the tip comes at him; the game thread).
-// `bound`: the mod has him (the air dash's target, a perfect's slow motion). His answer, logged.
-Answer AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3], const float velocity[3],
-               bool bound);
+// The swing's start (the combat arbiter tells `foe` the tip comes at him; the game thread, the
+// camera update). `bound`: the mod has him (the air dash's target, a perfect's slow motion). His
+// answer, logged with its source. A guard or soft parry of the mod's is SHOWN here, at once: his own
+// Blocked (9) or Reversed (10) reaction starts (EnemyReactionGame.cpp OnAsked), so the player sees it
+// before the blade comes; when it does not start, his answer is none. `shown`: such a reaction
+// started, and the caller does not tell him the swing (fake_attack.txt), so the game starts no guard
+// of its own beside it.
+struct Started {
+    Answer answer = Answer::None;
+    bool shown = false;
+};
+// `broken`: his guard is broken (GuardStagger): he is open.
+Started AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3], const float velocity[3],
+                bool bound, bool broken = false);
+
+// His answer for `swing` could not be played (EnemyDodge refused the sidestep): none, for the
+// contact and the log.
+void NotPlayed(uintptr_t foe, uint32_t swing, const char* why);
+
+// What the mod showed at `swing`'s start on him (Guard: his Blocked, Parry: his Reversed), or None.
+Answer ShownFor(uintptr_t person, uint32_t swing);
+// A reaction the mod started on him within `ms` (the guard stagger does not start his Blocked again
+// over it).
+bool ShownWithin(uintptr_t person, uint64_t ms);
 
 // The blade's contact with `target` (RealHit.cpp Meet, the game thread). `in` as the caller read it;
 // `dodging`, `dodgeAgeMs` and `attacking` are read here. The swing's one outcome (not kept yet:

@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "game/EnemyDodge.h"
+#include "game/EnemyReactionGame.h"
 #include "game/EnemySidestep.h"
 #include "game/FakeAttack.h"
 
@@ -69,9 +70,35 @@ Who WhoOf(uintptr_t person, int32_t* archetype) {
     return Classify(*archetype, animal::Class::Step);
 }
 
+// Whether his class has a parry clip of its own (OwnParry), asked of the game once per class and kept
+// (0 not asked, 1 yes, 2 no). The game thread.
+std::atomic<uint8_t> g_ownParry[animal::kArchetypes] = {};
+bool OwnParryOf(uintptr_t foe, uintptr_t jin, int32_t archetype) {
+    const bool known = archetype >= 0 && archetype < animal::kArchetypes;
+    if (known) {
+        const uint8_t kept = g_ownParry[archetype].load(std::memory_order_relaxed);
+        if (kept != 0) return kept == 1;
+    }
+    const uint64_t reversed = enemyreaction::ReactionId(foe, jin, kShowReversed);
+    const uint64_t blocked = enemyreaction::ReactionId(foe, jin, kShowBlocked);
+    if (reversed == 0 && blocked == 0) {
+        return true;  // not readable now (EnemyReaction not ready): the show itself will say
+    }
+    const bool own = OwnParry(reversed, blocked);
+    if (known) {
+        g_ownParry[archetype].store(own ? 1 : 2, std::memory_order_relaxed);
+        Log("react: class %d (%s): his Reversed (10) is %016llX, his Blocked (9) %016llX: %s", archetype,
+            animal::Name(archetype), static_cast<unsigned long long>(reversed),
+            static_cast<unsigned long long>(blocked),
+            own ? "a parry of his own: he may soft parry"
+                : "NO parry of his own (his Blocked, or the shared recoil): never a soft parry");
+    }
+    return own;
+}
+
 // Said every 10 s while anything happened (g_lock held: the text is copied out).
 void TallyDue(uint64_t now) {
-    char text[400] = "";
+    char text[480] = "";
     bool say = false;
     {
         std::lock_guard lock(g_lock);
@@ -98,12 +125,17 @@ void SetFile(bool exists, const std::string& text) {
     g_dodgeCm.store(s.dodgeCm);
     if (changed || !said) {
         said = true;
-        Log("react: enemy_react.txt: %s: one answer at a swing's start and one outcome at the blade's "
-            "contact; soft parry %.2f a swing (+%.2f for each identical swing in a row, at most %.2f), "
-            "after %d dodge(s) caught in a chase he parries out of it; a sidestep asked to carry him %.0f "
-            "cm; the blade misses him in his dodge's first %llu ms; his raised guard pose covers his front: %s",
-            s.on ? "ON" : "off", s.parry, s.repeat, s.most, s.chase, s.dodgeCm,
-            static_cast<unsigned long long>(s.safeMs), s.front ? "yes" : "no");
+        Log("react: enemy_react.txt: %s: one answer at a swing's start (the game's own guard when his guard "
+            "window is open; else the mod's, shown at once by his own reaction) and one outcome at the "
+            "blade's contact; no dodge or parry beyond %.0f cm; alerted %llu ms after Jin's blade met him "
+            "(his react mode): a sword, spear or shield man defends %.2f, a bow or bomb man steps back "
+            "%.2f; not alerted %.2f; soft parry %.2f a swing (+%.2f for each identical swing in a row, at "
+            "most %.2f; swords and spears only); after %d dodge(s) caught in a chase he parries out of "
+            "it; %llu ms between two dodges of his; a sidestep asked to carry him %.0f cm; the blade "
+            "misses him in his dodge's first %llu ms; his raised guard pose covers his front: %s",
+            s.on ? "ON" : "off", s.reachCm, static_cast<unsigned long long>(s.alertMs), s.defend, s.archer,
+            s.first, s.parry, s.repeat, s.most, s.chase, static_cast<unsigned long long>(s.dodgeGapMs),
+            s.dodgeCm, static_cast<unsigned long long>(s.safeMs), s.front ? "yes" : "no");
     }
 }
 
@@ -116,16 +148,19 @@ bool On() { return g_on.load(std::memory_order_relaxed); }
 
 float DodgeCm() { return On() ? g_dodgeCm.load(std::memory_order_relaxed) : 0.0f; }
 
-Answer AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3], const float velocity[3],
-               bool bound) {
-    if (!foe || !jin) return Answer::None;
+Started AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3], const float velocity[3],
+                bool bound, bool broken) {
+    Started started;
+    if (!foe || !jin) return started;
     const uint64_t now = GetTickCount64();
     StartIn in;
     int32_t archetype = -1;
     in.who = WhoOf(foe, &archetype);
+    in.style = StyleOf(archetype, in.who);
     in.swing = swing;
     in.now = now;
     in.bound = bound;
+    in.broken = broken;
     int dead = 0;
     ReadValue(foe + kDead, &dead);
     in.alive = dead == 0;
@@ -155,20 +190,110 @@ Answer AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3],
         std::lock_guard lock(g_lock);
         in.dodgeRoll = Roll();
         in.parryRoll = Roll();
+        in.defendRoll = Roll();
+        in.pickRoll = Roll();
         Memory* m = g_book.Of(foe, now);
-        if (!m) return Answer::None;
+        if (!m) return started;
         out = Plan(g_settings, *m, in);
-        g_tally.Ask(out.answer, out.chased);
+        g_tally.outOfReach += out.outOfReach ? 1 : 0;
+    }
+    // A soft parry only where his class has a parry clip of its own (bout 395: the Eaglemaster's
+    // "Reversed" is the shared recoil 3085C082E91FC119): else his guard, if his style has one.
+    char parryText[160] = "";
+    if (out.answer == Answer::Parry && !OwnParryOf(foe, jin, archetype)) {
+        const bool guard = CanOf(in.style).guard > 0.0f;
+        std::snprintf(parryText, sizeof(parryText), "; his class has no parry clip of its own (its Reversed is "
+                      "his Blocked or the shared recoil): %s", guard ? "his guard instead" : "none");
+        std::lock_guard lock(g_lock);
+        if (Memory* m = g_book.Find(foe)) {
+            m->plan = guard ? Answer::Guard : Answer::None;
+            m->source = guard ? Source::Mod : Source::None;
+        }
+        out.answer = guard ? Answer::Guard : Answer::None;
+        out.source = guard ? Source::Mod : Source::None;
+    }
+    // Shown at once: his own reaction for the mod's guard or soft parry, before the blade comes
+    // (bouts 395 and 399: a reaction started AT the contact put the sparks on a man whose weapon was
+    // still down). The camera update, as SoftParry's own call at the contact.
+    const int code = ShowCode(out.answer, out.source);
+    char shownText[160] = "";
+    if (code >= 0) {
+        const bool ok = enemyreaction::OnAsked(foe, jin, code,
+                                               code == kShowReversed ? "soft parry, at the swing's start"
+                                                                     : "guard, at the swing's start");
+        std::lock_guard lock(g_lock);
+        Memory* m = g_book.Find(foe);
+        // His Blocked from the last swing still plays (it is his "move" now, so a new one is refused):
+        // his guard is up where the player sees it, and it is this swing's guard too.
+        const bool stillUp = !ok && m && code == kShowBlocked && m->shown == Answer::Guard && m->shownAt != 0 &&
+                             now >= m->shownAt && now - m->shownAt < kShownMs;
+        if (ok && m) {
+            Shown(*m, swing, out.answer, now);
+            started.shown = true;
+            std::snprintf(shownText, sizeof(shownText), "; his %s reaction (%d) STARTED now, before the blade",
+                          code == kShowReversed ? "Reversed" : "Blocked", code);
+        } else if (stillUp) {
+            const uint64_t since = now - m->shownAt;
+            Shown(*m, swing, Answer::Guard, m->shownAt);
+            started.shown = true;
+            std::snprintf(shownText, sizeof(shownText),
+                          "; his Blocked reaction (9) of %llu ms ago still plays: his guard is still up",
+                          static_cast<unsigned long long>(since));
+        } else {
+            if (m) NotShown(*m, swing);
+            ++g_tally.unshown;
+            std::snprintf(shownText, sizeof(shownText),
+                          "; his %s reaction (%d) did NOT start (the reaction: line says why): he takes what "
+                          "comes instead (never a %s he did not show)",
+                          code == kShowReversed ? "Reversed" : "Blocked", code, AnswerName(out.answer));
+            out.answer = Answer::None;
+            out.source = Source::None;
+        }
+    }
+    {
+        std::lock_guard lock(g_lock);
+        g_tally.Ask(out.answer, out.chased, out.source);
     }
     static int logged = 0;
-    if (logged++ < 400) {
-        Log("react: swing %u at %llX (%s, %s%s, %s): answers %s: %s (%.0f cm from Jin, a %s)", swing,
+    if (logged++ < 600) {
+        Log("react: swing %u at %llX (%s, %s%s, %s, %s): answers %s (%s): %s%s%s (%.0f cm from Jin, a %s)", swing,
             static_cast<unsigned long long>(foe), KindName(in.who.kind), animal::Name(archetype),
-            in.who.oni ? ", Oni" : "", eliteboss::RankName(in.who.rank), AnswerName(out.answer), out.why,
-            in.distanceCm, ShapeName(in.shape));
+            in.who.oni ? ", Oni" : "", eliteboss::RankName(in.who.rank), StyleName(in.style),
+            AnswerName(out.answer), SourceName(out.source), out.why, parryText, shownText, in.distanceCm,
+            ShapeName(in.shape));
     }
     TallyDue(now);
-    return out.answer;
+    started.answer = out.answer;
+    return started;
+}
+
+void NotPlayed(uintptr_t foe, uint32_t swing, const char* why) {
+    if (!foe) return;
+    {
+        std::lock_guard lock(g_lock);
+        Memory* m = g_book.Find(foe);
+        if (!m || m->planSwing != swing || m->plan == Answer::None) return;
+        NotShown(*m, swing);
+    }
+    static int logged = 0;
+    if (logged++ < 80) {
+        Log("react: swing %u at %llX: his answer could not be played (%s): none, he takes what comes", swing,
+            static_cast<unsigned long long>(foe), why ? why : "?");
+    }
+}
+
+Answer ShownFor(uintptr_t person, uint32_t swing) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_lock);
+    const Memory* m = g_book.Find(person);
+    return m ? ShownOf(*m, swing, now) : Answer::None;
+}
+
+bool ShownWithin(uintptr_t person, uint64_t ms) {
+    const uint64_t now = GetTickCount64();
+    std::lock_guard lock(g_lock);
+    const Memory* m = g_book.Find(person);
+    return m && m->shownAt != 0 && now >= m->shownAt && now - m->shownAt <= ms;
 }
 
 ContactOut AtContact(uintptr_t target, ContactIn in) {
@@ -186,6 +311,7 @@ void Keep(uintptr_t target, uint32_t swing, Outcome outcome, const char* why, co
     if (!target || outcome == Outcome::None) return;
     const uint64_t now = GetTickCount64();
     Answer plan = Answer::None;
+    Source source = Source::None;
     Outcome was = Outcome::None;
     {
         std::lock_guard lock(g_lock);
@@ -193,7 +319,9 @@ void Keep(uintptr_t target, uint32_t swing, Outcome outcome, const char* why, co
         if (!m) return;
         was = m->swing == swing ? m->outcome : Outcome::None;
         if (was == outcome) return;  // kept already: said once
-        plan = m->planSwing == swing ? m->plan : Answer::None;
+        const bool applies = PlanApplies(*m, swing, now);
+        plan = applies ? m->plan : Answer::None;
+        source = applies ? m->source : Source::None;
         Keep(*m, swing, outcome, now);
         if (was != Outcome::None && g_tally.outcomes[static_cast<int>(was)] > 0) {
             --g_tally.outcomes[static_cast<int>(was)];  // refined: one outcome a swing in the tally
@@ -206,9 +334,9 @@ void Keep(uintptr_t target, uint32_t swing, Outcome outcome, const char* why, co
         if (was != Outcome::None) {
             std::snprintf(refined, sizeof(refined), " (was %s)", OutcomeName(was));
         }
-        Log("react: swing %u at %llX: %s%s (%s); his answer at its start: %s; he plays: %s", swing,
+        Log("react: swing %u at %llX: %s%s (%s); his answer at its start: %s (%s); he plays: %s", swing,
             static_cast<unsigned long long>(target), OutcomeName(outcome), refined, why ? why : "",
-            AnswerName(plan), animation ? animation : "nothing of his own");
+            AnswerName(plan), SourceName(source), animation ? animation : "nothing of his own");
     }
     TallyDue(now);
 }
