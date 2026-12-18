@@ -28,8 +28,9 @@
 // (hand_signs.txt, jutsu.txt, ki.txt, the saved loadouts): chi_homura -> urami, kemuri ->
 // sumigakure, hachiman -> ikazuchi, spirit_dog -> tsukumo (OldId, SpellOfId).
 // No spell has a cooldown by default (2026-12-11): Ki (or Resolve) is the only limiter; a spell
-// that is still running (Ghost Host up, Urami burning) refuses a recast until it ends: its sign
-// again ends it (JutsuArts.h Art::running, Art::end).
+// that is still running (Urami burning) refuses a recast until it ends: its sign again ends it
+// (JutsuArts.h Art::running, Art::end). Bunshin's double refuses a recast while it is out (nothing
+// spent; jutsu/ShadowDouble.h).
 //
 // jutsu.txt (the game folder; the defaults above without it):
 //   cost <spell> <Resolve>       0 to 10 (the Resolve path, Ki off; Ki's keys are ki.txt's)
@@ -159,11 +160,12 @@ inline constexpr SpellInfo kSpellTable[] = {
      .says = "The onry\xC5\x8D dissolves into ink: those who have not seen you will not.", .button = "Sumigakure",
      .school = School::Stealth, .signs2h = "L-90R+90 R-90", .signs1h = "out in back", .ability = Ability::Sumigakure,
      .rule = {1.0f, 0.0f, true, false}, .power = 1.5f, .sound = Sound::CastStealth, .replaces = "kemuri"},
-    // The mod's own, kept (docs/JUTSU-TREE.md 0): one sign each.
-    {.spell = Spell::GhostHost, .id = "ghost_host", .name = "Ghost Host",
-     .says = "A toggle: echoes of the onry\xC5\x8D fight on your side", .button = "Host", .school = School::Spirit,
-     .signs2h = "R+90", .signs1h = "forward", .ability = Ability::GhostHost, .rule = {1.0f, 0.0f, false, true},
-     .power = 1.5f, .sound = Sound::CastSpirit},
+    // The mod's own, kept (docs/JUTSU-TREE.md 0): one sign each. Bunshin (分身) is Ghost Host reworked
+    // (2026-12-18, jutsu/ShadowDouble.h): its id stays ghost_host (loadouts, saves, signs, Ki keys).
+    {.spell = Spell::GhostHost, .id = "ghost_host", .name = "Bunshin", .kanji = "\xE5\x88\x86\xE8\xBA\xAB",
+     .says = "A shadow double steps out beside you. Your next three strikes echo on the nearest other enemy.",
+     .button = "Bunshin", .school = School::Spirit, .signs2h = "R+90", .signs1h = "forward",
+     .ability = Ability::GhostHost, .rule = {2.0f}, .power = 4.0f / 3.0f, .sound = Sound::BunshinAppear},
     {.spell = Spell::Genjutsu, .id = "genjutsu", .name = "Genjutsu", .kanji = "\xE5\xB9\xBB\xE8\xA1\x93",
      .says = "The next blow that would kill you swaps you with your killer", .button = "Genjutsu",
      .school = School::Spirit, .signs2h = "L+90R+90", .signs1h = "out forward", .ability = Ability::Genjutsu,
@@ -306,7 +308,7 @@ inline Rule DefaultRule(Spell s) {
 //   ikazuchi    x2 the bolt's damage
 //   tsukumo     x5/3 kunai (3 -> 5), and longer
 //   sumigakure  x1.5 the ink's time (8 -> 12 s), and three smoke bombs (a wall of smoke)
-//   ghost_host  x1.5 ghosts (ghost_host.txt's `most`, 6 -> 9, at most GhostHost.h kMostGhosts)
+//   ghost_host  Bunshin: x4/3 echoes (3 -> 4, II 4 -> 5; jutsu/ShadowDouble.h PlanFor)
 //   genjutsu    x2 the health kept: the spared hit leaves half the health, not a quarter
 //   kagefumi    x1.5 the reach (8 -> 12 m); reigan x1.5 its time; nukegara x1.5 the shell's time
 //   shijima, kanashibari, guide  x1 (two hands only, or nothing to empower)

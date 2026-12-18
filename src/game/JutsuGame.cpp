@@ -91,17 +91,11 @@ Situation Read(uint64_t now) {
 
 // --- The arts this file registers (JutsuArts.h) ----------------------------------------------
 //
-// The mod's own arts kept (Ghost Host, Genjutsu, the secret, the guide) start through their own
-// code; the four arts that replaced the Legends copies (docs/JUTSU-TREE.md 5.1) start the old
-// effect as a STAND-IN (interim) until the art's own code registers: Urami lights Chi-Homura's
-// fire blade, Sumigakure sets off Kemuri's smoke, Ikazuchi runs Hachiman's dash-cut chain,
-// Tsukumo calls the Spirit Dog.
-
-bool CastGhostHost(const CastIn& in) {
-    realhit::CastGhostHost(in.power);  // the camera update starts it (GhostHost.h, ghost_host.txt)
-    return true;
-}
-void EndGhostHost(const char*) { realhit::CastGhostHost(); }  // up: its cast turns it off
+// The mod's own arts kept (Genjutsu, the secret, the guide) start through their own code (Ghost
+// Host's place is Bunshin's now, jutsu/ShadowDoubleGame.cpp); the four arts that replaced the
+// Legends copies (docs/JUTSU-TREE.md 5.1) start the old effect as a STAND-IN (interim) until the
+// art's own code registers: Urami lights Chi-Homura's fire blade, Sumigakure sets off Kemuri's
+// smoke, Ikazuchi runs Hachiman's dash-cut chain, Tsukumo calls the Spirit Dog.
 
 bool CastGenjutsu(const CastIn& in) {
     // Armed now; the cost is taken on the camera update (genjutsu::GameStep).
@@ -150,7 +144,6 @@ void DogStep(uintptr_t jin, bool dead, uint64_t now);
 
 // Registered at load (JutsuArts.h: safe from a static initialiser; Install logs them).
 const bool g_registered = [] {
-    Register({.id = "ghost_host", .cast = CastGhostHost, .running = realhit::GhostHostUp, .end = EndGhostHost});
     Register({.id = "genjutsu", .cast = CastGenjutsu, .running = genjutsu::Armed, .end = EndGenjutsu,
               .gameStep = genjutsu::GameStep});
     Register({.id = "kanashibari", .cast = CastKanashibari, .running = kanashibari::Open, .end = EndKanashibari,

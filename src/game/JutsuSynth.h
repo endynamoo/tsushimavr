@@ -15,7 +15,7 @@
 //                 thump, fading to a near-silent bed
 //   CastElements  Onibi and Ikazuchi: a crack (a short burst of white noise), a crackle of fire
 //                 (gated band-passed noise) and a rumble (low-passed brown noise)
-//   CastSpirit    Gofu, Hitodama, Tsukumo, Ghost Host, Genjutsu: a breath in (band-passed noise
+//   CastSpirit    Gofu, Hitodama, Tsukumo, Genjutsu: a breath in (band-passed noise
 //                 sweeping up) under a rising glide, into a high temple bell's tail
 //   CastStealth   Sumigakure and the stealth arts: an ink drop (a sine falling 900 -> 300 Hz in
 //                 80 ms) and a slow exhale of filtered noise; quiet, no thump
@@ -55,6 +55,13 @@
 //                    with a bright snap and a low punch under it
 //   IkazuchiThunder  after the crack: brown noise through a low pass (120 Hz), a first swell and
 //                    three rolls, dying over about 3 s
+// Bunshin's, the shadow double (game/jutsu/ShadowDouble.h, 2026-12-18):
+//   BunshinAppear    its cast, the double stepping out: a whoosh (noise swept up and back down) under
+//                    two tones a few Hz apart (one voice and its double) swelling in (0.9 s)
+//   BunshinEcho      each echo that lands: a soft "shing" (a high ring, its partials inharmonic) and
+//                    the same ring again, quieter, 90 ms later: its echo (0.5 s)
+//   BunshinFade      the double fades: a sigh (noise falling 1.4 kHz -> 300 Hz) over a tone gliding
+//                    down (1.0 s)
 // Every buffer is mono float at kRate, its peak under kMostPeak (no clipping), its end silent
 // (a loop's end runs on into its start instead: IsLoop).
 //
@@ -83,6 +90,8 @@ enum class Sound : int {
     OnibiRoar, OnibiCrackle, OnibiWhoosh, OnibiBurst, TsukumoSummon, TsukumoHum, TsukumoLaunch, TsukumoHit,
     // Ikazuchi.
     IkazuchiCrackle, IkazuchiCrack, IkazuchiThunder,
+    // Bunshin, the shadow double.
+    BunshinAppear, BunshinEcho, BunshinFade,
     Count
 };
 inline constexpr int kSounds = static_cast<int>(Sound::Count);
@@ -123,6 +132,9 @@ inline const char* Name(Sound s) {
         case Sound::IkazuchiCrackle: return "ikazuchi_crackle";
         case Sound::IkazuchiCrack: return "ikazuchi_crack";
         case Sound::IkazuchiThunder: return "ikazuchi_thunder";
+        case Sound::BunshinAppear: return "bunshin_appear";
+        case Sound::BunshinEcho: return "bunshin_echo";
+        case Sound::BunshinFade: return "bunshin_fade";
         default: return "?";
     }
 }
@@ -169,6 +181,9 @@ inline constexpr float kTsukumoHitS = 0.5f;
 inline constexpr float kIkazuchiCrackleS = 1.6f;
 inline constexpr float kIkazuchiCrackS = 0.5f;
 inline constexpr float kIkazuchiThunderS = 3.5f;
+inline constexpr float kBunshinAppearS = 0.9f;
+inline constexpr float kBunshinEchoS = 0.5f;
+inline constexpr float kBunshinFadeS = 1.0f;
 inline constexpr float kBambooS = 0.4f;  // a stalk cut through (Walkup.h: the stand cut in normal play)
 
 // The air slices: each sign its own length, its own sweep's top and its own noise, so a chain of
@@ -1297,6 +1312,90 @@ inline std::vector<float> IkazuchiThunder() {
     return b;
 }
 
+// --- Bunshin, the shadow double (game/jutsu/ShadowDouble.h) ------------------------------------------
+
+// The double steps out: a whoosh (band-passed noise swept 350 Hz -> 2.6 kHz over the first 0.35 s and
+// back down to 700 Hz) and, swelling in under it, two tones 3 Hz apart (one voice and its double:
+// 294 and 297 Hz, their octave and a fifth faintly), with a glassy shimmer at the top.
+inline std::vector<float> BunshinAppear() {
+    std::vector<float> b(static_cast<size_t>(Samples(kBunshinAppearS)));
+    Noise noise;
+    noise.s = 0xB0D51u;
+    BandPass air;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double up = std::fmin(1.0, t / 0.35);
+        const double sweep = t < 0.35 ? 350.0 * std::pow(2600.0 / 350.0, up)
+                                      : 2600.0 * std::pow(700.0 / 2600.0, std::fmin(1.0, (t - 0.35) / 0.5));
+        const double whooshEnv = std::fmin(1.0, t / 0.12) * (t < 0.35 ? 1.0 : std::exp(-(t - 0.35) / 0.18));
+        const float whoosh = 2.4f * air.Step(noise.Next(), static_cast<float>(sweep), 0.7f) *
+                             static_cast<float>(whooshEnv);
+        const double swell = std::fmin(1.0, t / 0.3) * std::exp(-t / 0.55);
+        const double voices = 0.5 * std::sin(kTwoPi * 294.0 * t) + 0.5 * std::sin(kTwoPi * 297.0 * t) +
+                              0.18 * std::sin(kTwoPi * 588.0 * t) + 0.08 * std::sin(kTwoPi * 882.0 * t);
+        const double shimmer = t > 0.25 ? 0.12 * std::sin(kTwoPi * 2349.0 * t) * std::exp(-(t - 0.25) / 0.2) : 0.0;
+        b[i] = whoosh + static_cast<float>(0.45 * swell * voices + shimmer);
+    }
+    Finish(&b, 0.7f, 0.08f);
+    return b;
+}
+
+// One soft "shing" `t` s after it was struck (0 before): a high ring (2.8 kHz and 2.41, 3.87 times it,
+// each dying faster) and a breath of high noise `n` at its start.
+inline double ShingAt(double t, float n) {
+    if (t < 0.0) return 0.0;
+    constexpr double kShingHz = 2800.0;
+    const double ratio[3] = {1.0, 2.41, 3.87};
+    const double amp[3] = {1.0, 0.35, 0.15};
+    const double decay[3] = {0.16, 0.09, 0.05};
+    double ring = 0.0;
+    for (int k = 0; k < 3; ++k) {
+        const double hz = kShingHz * ratio[k];
+        if (hz * 2.0 >= kRate * 0.9) continue;
+        ring += amp[k] * std::exp(-t / decay[k]) * std::sin(kTwoPi * hz * t);
+    }
+    const double attack = std::fmin(1.0, t / 0.003);
+    return attack * (0.7 * ring + 0.25 * n * std::exp(-t / 0.02));
+}
+
+// An echo lands: the shing, and the same again quieter 90 ms later (its echo).
+inline constexpr double kBunshinEchoDelayS = 0.09;
+inline std::vector<float> BunshinEcho() {
+    std::vector<float> b(static_cast<size_t>(Samples(kBunshinEchoS)));
+    Noise noise;
+    noise.s = 0x5E1A6u;
+    HighPass hiss;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const float n = hiss.Step(noise.Next(), 5000.0f);
+        b[i] = static_cast<float>(ShingAt(t, n) + 0.45 * ShingAt(t - kBunshinEchoDelayS, n));
+    }
+    Finish(&b, 0.55f, 0.06f);
+    return b;
+}
+
+// The double fades: a sigh (band-passed noise falling 1.4 kHz -> 300 Hz, swelling in over 0.2 s and
+// dying) over a tone gliding 330 -> 196 Hz.
+inline std::vector<float> BunshinFade() {
+    std::vector<float> b(static_cast<size_t>(Samples(kBunshinFadeS)));
+    Noise noise;
+    noise.s = 0xFADE5u;
+    BandPass breath;
+    double phase = 0.0;
+    for (size_t i = 0; i < b.size(); ++i) {
+        const double t = static_cast<double>(i) / kRate;
+        const double u = std::fmin(1.0, t / kBunshinFadeS);
+        const double sweep = 1400.0 * std::pow(300.0 / 1400.0, u);
+        const double env = std::fmin(1.0, t / 0.2) * std::exp(-std::fmax(0.0, t - 0.2) / 0.35);
+        const float sigh = 2.0f * breath.Step(noise.Next(), static_cast<float>(sweep), 0.9f) * static_cast<float>(env);
+        const double hz = 330.0 * std::pow(196.0 / 330.0, u);
+        phase += kTwoPi * hz / kRate;
+        b[i] = sigh + static_cast<float>(0.3 * env * std::sin(phase));
+    }
+    Finish(&b, 0.5f, 0.15f);
+    return b;
+}
+
 inline std::vector<float> Render(Sound s) {
     switch (s) {
         case Sound::Tick1: return Tick(1);
@@ -1333,6 +1432,9 @@ inline std::vector<float> Render(Sound s) {
         case Sound::IkazuchiCrackle: return IkazuchiCrackle();
         case Sound::IkazuchiCrack: return IkazuchiCrack();
         case Sound::IkazuchiThunder: return IkazuchiThunder();
+        case Sound::BunshinAppear: return BunshinAppear();
+        case Sound::BunshinEcho: return BunshinEcho();
+        case Sound::BunshinFade: return BunshinFade();
         default: return {};
     }
 }
@@ -1374,6 +1476,9 @@ inline float LengthS(Sound s) {
         case Sound::IkazuchiCrackle: return kIkazuchiCrackleS;
         case Sound::IkazuchiCrack: return kIkazuchiCrackS;
         case Sound::IkazuchiThunder: return kIkazuchiThunderS;
+        case Sound::BunshinAppear: return kBunshinAppearS;
+        case Sound::BunshinEcho: return kBunshinEchoS;
+        case Sound::BunshinFade: return kBunshinFadeS;
         default: return 0.0f;
     }
 }

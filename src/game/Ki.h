@@ -6,7 +6,7 @@
 //
 // One pool the mod owns (a float, never written to the game): each whole unit is a key, at most
 // `most` (5). Abilities cost whole keys by default (Mushin 1 to begin, then its drain; Kage-Kubi 1;
-// Ghost Host 2; Genjutsu 2; the onryō's arts 1, Ikazuchi and Tsukumo 2; Sumigakure 1 without a
+// Bunshin (ghost_host) 2; Genjutsu 2; the onryō's arts 1, Ikazuchi and Tsukumo 2; Sumigakure 1 without a
 // smoke bomb). Ki fills from skilful acts (a perfect parry 0.5, a perfect dodge 0.4, a parry
 // 0.1, a kill 0.25) and, out of combat, slowly back up to 1 key. After a load or a respawn it is
 // at least `floor` keys.
@@ -112,7 +112,7 @@ inline const char* AbilityName(Ability a) {
         case Ability::KageKubi: return "Kage-Kubi";
         case Ability::Iai: return "Iai";
         case Ability::Urami: return "Urami";
-        case Ability::GhostHost: return "Ghost Host";
+        case Ability::GhostHost: return "Bunshin";
         case Ability::Sumigakure: return "Sumigakure";
         case Ability::Ikazuchi: return "Ikazuchi";
         case Ability::Tsukumo: return "Tsukumo";

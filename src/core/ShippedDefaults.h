@@ -116,7 +116,9 @@ inline const std::vector<Default>& All() {
         // 雷 Ikazuchi, the lightning jutsu (Ikazuchi.h, 2026-12-16): its own file, empty for the
         // defaults (range, cone, aim, strikes, splash, rank, where the bolt comes from).
         {L"ikazuchi.txt", ""},
-        {L"ghost_host.txt", "visible\n"},
+        // 分身 Bunshin, the shadow double (jutsu/ShadowDouble.h, 2026-12-18: Ghost Host reworked): empty,
+        // the defaults (3 echoes in 8 s, II 4 in 10 s, III staggers; within 6 m); read live.
+        {L"ghost_host.txt", ""},
         // The jutsu loadout (JutsuLoadout.h, 2026-12-14): only the jutsu equipped on the VR menu's
         // Skills page cast; 6 slots, the first arts that can be cast equipped on the first run.
         {L"jutsu_loadout.txt", "on\n"},

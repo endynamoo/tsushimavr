@@ -43,6 +43,11 @@ the first minute; the sneaking arts are earned.
 
 Kept as they are (the mod's own, not copies): **Ghost Host** (Spirit), **Genjutsu** (Spirit),
 **Shuradō: Kanashibari** (the secret, outside the tree), the **Guide** sign (the VR menu).
+2026-12-18: Ghost Host is reworked as **Bunshin** 分身, the shadow double (id `ghost_host` kept; the owner:
+"Ghost host needs to be reworked it doesn't make sense and is too powerful"): one double steps out
+beside the onryō for 8 s and echoes the next 3 strikes that land onto the nearest other enemy within
+6 m (one strike of his hits-to-kill floor each); II Kasane 4 echoes and 10 s, III Kage-uchi each echo
+staggers (never a boss); 2 Ki. The rule and ghost_host.txt's words: `src/game/jutsu/ShadowDouble.h`.
 
 **Stealth skills (passive), section 3:** quieter steps (Nukiashi), quiet at a faster pace
 (Kagebashiri), deeper cover (Kakure), longer assassination reach (Kagenote), a grace before each

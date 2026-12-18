@@ -62,6 +62,7 @@ inline constexpr Past kPast[] = {
     {L"game_fg.txt", ""},
     {L"game_parry.txt", ""},
     {L"gear.txt", "on\n"},
+    {L"ghost_host.txt", ""},
     {L"ghost_host.txt", "visible\n"},
     {L"gofu.txt", ""},
     {L"grab_system.txt", ""},

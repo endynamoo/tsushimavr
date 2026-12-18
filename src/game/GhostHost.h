@@ -6,6 +6,13 @@
 #include <string>
 #include <vector>
 
+// RETIRED 2026-12-18 (the owner: "Ghost host needs to be reworked it doesn't make sense and is too
+// powerful"): the spell `ghost_host` is Bunshin, the shadow double, now (game/jutsu/ShadowDouble.h);
+// ghost_host.txt is its file. Nothing casts what is below any more: RealHit.cpp's run of it (the
+// ghosts, the echo of every swing, the per-hit and hit-taken drains, the smoke) is gone. Kept only
+// for the visible clones' code (GhostClones.cpp: TurnToJin for the Spirit Dog, IsClone, the attack
+// keys; RoomMove's LeadStep) and tests/ghost_host_selftest.cpp; remove with them.
+//
 // "Ghost Host" (the mod's own name), the first hand-sign spell (game/HandSigns.h, research
 // build/housekeeping/captures/HAND-SIGN-SPELLS-RESEARCH.md section 5, option A: echo strikes).
 //

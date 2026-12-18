@@ -715,7 +715,7 @@ void TestFistSeal() {
 void TestEmpowered() {
     using jutsu::Spell;
     Check("power: plain is x1", jutsu::PowerOf(Spell::Hachiman, false) == 1.0f);
-    Check("power: ghost host 6 -> 8 ghosts (capped)",
+    Check("power: bunshin 6 -> 8 echoes (capped)",
           jutsu::Empowered(6, jutsu::PowerOf(Spell::GhostHost, true), 8) == 8);
     // The old spells keep their own powers while they stand in (JutsuArts.h PowerNow); the arts have theirs.
     const jutsu::Registry now = testarts::Today();
@@ -727,7 +727,7 @@ void TestEmpowered() {
           std::fabs(jutsu::EmpoweredShare(0.25f, jutsu::PowerNow(full, Spell::Hitodama, true)) - 0.375f) < 1e-4f);
     Check("power: ikazuchi x2, urami x1.5", jutsu::PowerNow(full, Spell::Ikazuchi, true) == 2.0f &&
                                                  jutsu::PowerNow(full, Spell::Urami, true) == 1.5f);
-    Check("power: ghost host 4 -> 6 ghosts", jutsu::Empowered(4, jutsu::PowerOf(Spell::GhostHost, true), 8) == 6);
+    Check("power: bunshin 3 -> 4 echoes", jutsu::Empowered(3, jutsu::PowerOf(Spell::GhostHost, true), 8) == 4);
     Check("power: hachiman 3 -> 5 cuts",
           jutsu::Empowered(jutsu::hachiman::kMostCuts, jutsu::PowerNow(now, Spell::Hachiman, true),
                            jutsu::hachiman::kMostCutsEmpowered) == 5);

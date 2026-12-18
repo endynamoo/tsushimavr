@@ -358,7 +358,7 @@ void TestPage() {
     Check("list: ticked", p.rows[0].toggle && p.rows[0].ticked && p.rows[0].id == "pick:urami");
     Check("list today: the old spell's name, until its art comes",
           Has(p.lines, "Chi-Homura") && !Has(p.lines, "Urami") && p.rows[0].label == "Chi-Homura");
-    Check("list: the cost", Has(p.lines, "Ghost Host (Ki 1)"));
+    Check("list: the cost", Has(p.lines, "Bunshin (Ki 2)"));
     Check("list: Kemuri's smoke bomb", Has(p.lines, "Kemuri (one smoke bomb, or Ki 1)"));
     Check("list: the kanji", Has(p.lines, "\xE7\x85\x99"));
     Check("list today: no art that cannot be cast", !Has(p.lines, "Gofu") && !Has(p.lines, "Onibi"));

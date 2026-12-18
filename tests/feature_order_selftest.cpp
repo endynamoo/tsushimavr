@@ -1345,7 +1345,7 @@ const std::vector<std::string> kControlBefore = {
     "fightblur::SetSettings(combatfx::Parse(exists, text, noFx))", "mushin_wind.txt",
     "mushin::SetWindSettings(exists, text)", "mushin_layers.txt", "mushin::SetLayers(exists, text)",
     "movesolve::SetProbe(switches::SwitchOn(dir, L\"movement_probe.txt\"), dir)", "movement_probe.txt",
-    "kage_kubi.txt", "ghost_host.txt", "realhit::SetGhostHost(exists, text)", "iai.txt", "chi_homura.txt",
+    "kage_kubi.txt", "ghost_host.txt", "iai.txt", "chi_homura.txt",
     "chihomura::SetSettings(exists, text)", "grass_touch.txt", "grasstouch::SetSettings(exists, text)", "raiken.txt", "ibuki.txt",
     "legends_enemies.txt", "legends::SetSettings(exists, text)", "oni.txt", "challenge::EverStarted()",
     "enemies::HordeBigBattle()", "mushin::SetUnlocked(true)",

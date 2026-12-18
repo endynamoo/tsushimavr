@@ -189,7 +189,6 @@
 namespace tsv::realhit {
 bool JinIsDead();
 bool JinIsDowned();
-void CastGhostHost();
 }  // namespace tsv::realhit
 
 namespace tsv::xr {
