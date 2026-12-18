@@ -18,4 +18,14 @@ void ReadSwitch(const std::wstring& dir);
 // when the file goes, the 10 s line.
 void NoteImage(bool gameplay, bool menu);
 
+// The story stamp's exile (StoryHideGame.cpp, docs/STORY-STAMP.md "After the beach"), apart from
+// this file: the hero's two island locks (ExileKamiagata, IkiIntro) answered "not held" through
+// the same getter hook, put in the first time it is asked (its bytes checked). Nothing is
+// written. False when the hook is not in (another game build). Control thread.
+bool AnswerIslandLocks(bool open);
+
+// The hero's six story locks as the game holds them ("ExileKamiagata HELD, IkiIntro not held,
+// ..."); empty with no hero. Any thread (guarded reads).
+std::string StoryLocksNow();
+
 }  // namespace tsv::fasttravel

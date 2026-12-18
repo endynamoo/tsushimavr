@@ -26,6 +26,7 @@
 #include "game/PlaceJinGame.h"
 #include "game/SpiritStart.h"
 #include "game/StoryProbe.h"
+#include "game/StoryHideGame.h"
 #include "game/StoryProbeGame.h"
 #include "game/TaskGraphGateGame.h"
 #include "game/SaveBackup.h"
@@ -58,6 +59,7 @@ std::atomic<bool> g_atGrant{true}; // story.txt `at_grant` (the default) or `at_
 std::atomic<bool> g_gate{false};   // the save, the folder, safe mode: all as needed
 std::atomic<bool> g_backupAsked{false};
 std::atomic<int> g_backupResult{0};  // 0 waiting, 1 done, -1 failed
+std::atomic<bool> g_backedUpOnce{false};  // the stamp backed the save folder up this launch (StoryHideGame.h)
 // The spirit start armed and not over, or a stamp under way: other parts' graph requests wait
 // (HoldsWorldRequests).
 std::atomic<bool> g_hold{false};
@@ -532,6 +534,9 @@ void NoteImage() {
     // The task graph's gate (TaskGraphGateGame.h): every other part's writes wait or are refused
     // while this holds; renewed each image.
     taskgate::Hold(hold);
+    // After the beach (StoryHideGame.h): no story mission shown or followed, no exile; never while
+    // the spirit start is armed or runs.
+    storyhide::NoteImage(seqRuns || stamping || (g_armed && g_phase == Phase::Watch));
     const bool busy = seqRuns || stamping;
     if (now - g_lastPass < (busy ? kBusyPassMs : kPassMs)) return;
     g_lastPass = now;
@@ -815,8 +820,14 @@ void ReadSwitch(const std::wstring& dir) {
                         "back)"
                       : "");
             g_backupResult.store(r, std::memory_order_relaxed);
+            if (r > 0) g_backedUpOnce.store(true, std::memory_order_relaxed);
         }
     }
+
+    // After the beach (StoryHideGame.h, docs/STORY-STAMP.md "After the beach"): with the stamp,
+    // unless keep_story (or dry: nothing written).
+    storyhide::ReadSwitch(on && s.hideStory && !s.dry, s.exileOpen, g_gate.load(std::memory_order_relaxed),
+                          g_backedUpOnce.load(std::memory_order_relaxed));
 
     std::vector<std::string> lines;
     {
