@@ -67,6 +67,7 @@ add_library(tsushimavr SHARED
     src/game/BigJumpGame.cpp
     src/game/WarTableGame.cpp
     src/game/SamuraiCreatorGame.cpp
+    src/game/HeroVoiceGame.cpp
     src/game/ItemBannerGame.cpp
     src/game/ItemGrantsGame.cpp
     src/game/HudNoticesGame.cpp
@@ -4057,7 +4058,8 @@ tsv_selftest(tales_bridge_selftest)
 tsv_selftest(war_table_selftest)
 
 # "Make your samurai" (src/game/SamuraiCreator.h): the meshes' parts, the rows, the plan of
-# groups, creator.txt, the save per slot, the page and the preview's view.
+# groups, creator.txt, the save per slot, the page and the preview's view, and the onryō's voice
+# (src/game/HeroVoice.h: the hero's lines to a class voice or silence).
 #   build\bin\samurai_creator_selftest.exe
 tsv_selftest(samurai_creator_selftest)
 # The attack lunge (src/game/Lunge.h, docs/ATTACK-LUNGE.md): words, strength, one per swing,

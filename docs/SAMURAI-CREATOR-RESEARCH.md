@@ -40,7 +40,10 @@ Nothing was run in the game.
   (`jpf_01..10_head`) villager faces, ~14 named faces, 12 Mongol faces [data]. Each belongs to
   another model and is skinned to that model's face joints; none can be shown on Jin's model.
   Needs the "puppet" way (another pawn posed from Jin's skeleton). Not for Friday.
-- **Legends attack sounds: found the switch.** The hero's sound object gets a Wwise switch
+- **Voices and attack sounds (2026-12-18, section 7):** the switch below is the armour foley and
+  changes nothing heard; the class efforts are in the Legends sound package, not loaded in story.
+  Built instead: the hero's voice lines go to the chosen class's voice or to silence (7.3).
+- **Legends attack sounds (2026-12-14, superseded by 7): found the switch.** The hero's sound object gets a Wwise switch
   **`hero_outfit`** whose value is the worn chest armour in story (`naked`, `traveler`, `sakai`,
   `kamakura`, `ronin`, `straw`, `adachi`, `ishikawa`, `ryuzo`, `mongol`, `monkey`, ...) and the
   **Legends class** in a Legends session (`samurai`, `archer`, `ronin`, `ninja`), plus the RTPCs
@@ -420,6 +423,90 @@ vanishes, that line says which and why. Two other causes it will show and that a
 class look is a guessed set of meshes (research 6.1), and the body's own groups (torso, chest, legs)
 stay removed under it as the worn armour had them, so a set that does not cover them leaves a gap.
 
+## 7. The sound portion, inspected (2026-12-18): why the row was greyed, and the onryō's voice
+
+The owner (2026-12-18): "Samurai creator needs to be inspected and corrected for the sound portion
+so we can start creating our own Onryo's and remove the `Jin` persona we currently have."
+Tags: **[static]** the exe (v1053.9.1110.1020, read-only copy), **[data]** the archives' file lists
+and the sound packages (names, ids and counts only; nothing copied), **[log]** bout logs,
+**[guess]**.
+
+### 7.1 Why the Sounds row was greyed and class sounds were never sent
+
+- **By design since 12-16** [code, log]: `sounds on` (the default) drew the row greyed "Sounds: soon",
+  `SoundValue` returned 0 unless `sounds test`, and the SetSwitch hook was only made under `sounds
+  test`. Every bout since says so at start, e.g. bout 378 `[13:24:50.274] creator: class sounds: the
+  row greyed, "Sounds: soon" (...)`; no `class sounds (sounds test)` line after 354.
+- **Why it was greyed** (bout 354, 6.4) [log]: `hero_outfit` held Hunter's `archer` on the hero's
+  sound object for 2 min 9 s and the owner heard no change. `hero_outfit` is the **armour-foley**
+  switch (its values are armours; the game's own value for the worn armour was `samurai` already).
+- **Where the class sounds really are** [data, docs/LEGENDS-CLASS-SOUNDS.md on
+  `research/legends-sounds` c7cc6098b]: the Legends class effort is **one event, `0x0F446139`**, in
+  `legends_mode_sound.sprig` (53 MB), through the switches `hero_player` = local and
+  **`hero_legends_archetype`** (warrior / hunter / strategist / assassin). Story loads
+  `single_player_sound.sprig` in its place at every warp (`+0x5B7480`), so the event, its sounds and
+  the switch group are **not in memory in story**: no switch or RTPC the mod sets can be heard.
+  Sure: high (the bank's HIRC read; the mode choice read in code).
+
+### 7.2 What the "Jin persona" is in play, and what replaces each piece
+
+| Piece | What it is [how sure] | Now (built 2026-12-18) |
+|---|---|---|
+| **His voice lines** | Speaker `hero`: **7557** of the voice archive's 29380 files `<line>~<speaker>[+<take>].wem` (98 barks `b_*`: standoff call, last enemy, heal, horse calls, place remarks, ...; the rest mission, tale, training, haiku lines) [data, high] | **Taken**: the class voice or silence (7.3) |
+| His efforts (grunts on swings and hits) | Wwise bank sounds of the shared bank `common_sound`, not voice lines (only `gv_oni02` has `b_exert_combat_*` files) [data]; the only `character_exertion` user is the layer container `0x02141B55` in common, under **51 events**; 54 switch containers there test `hero_player` [data]. Which of those are his grunts and which his footsteps/cloth is not known without a listen [guess] | **Not changed**. Next: a `sound_probe.txt` bout (swing, get hit) lists the events posted on his object; the grunt events go into the existing block list (`GameSoundLogic.h`) |
+| The class's attack efforts | `0x0F446139` in the Legends package (7.1) | **Not built**: needs that package loaded in story through our own pack request (LEGENDS-CLASS-SOUNDS 6: the Legends bridge's request with category 0x23, about +53 MB; the bridge's loader has never run in a bout) |
+| His name in the mod's text | The launcher's feature lines ("Room scale: Jin follows ...", 21 lines) [code] | Reworded: "you", "the samurai" (`LauncherCore.h`); log lines and developer-only probe texts keep the name |
+| His name in the game's own text | Subtitles and menus are the game's localisation [guess: no text hook in the mod] | Not changed |
+| His default look | The model's own hair, beard, mask, armour | The creator's rows already replace each piece the player picks (6.1-6.5) |
+
+### 7.3 The onryō's voice (built; untested in the headset)
+
+- **The game's line resolver** `+0xAC8290(out, line, speaker, a4, pawn)` [static, high]: looks a line
+  up by its line and speaker name hashes (the game's `h*101+c`, checked: `hero` = `0x672E5CE`,
+  `b_combat_standoff_initiate` = `0xBDE0FBE381468FD1` is in `core_common`), writes the found file's
+  name at `[out+8]` and its entry at `[out+0x10]` (-1 and the reason "line %s~%s not found" when
+  there is none). A pawn of kind 0xE..0x11 with `[pawn+0x3EA0]` set overrides the speaker (`+0xAC8430`):
+  that is how a Legends session gives each class its voice. Callers: `+0x5B4E9B`, `+0x5B504C`,
+  `+0x988F32`, `+0xB63685` (the line player `+0xB63450`), `+0xB6B5FF`; four test the found name
+  before they play (`+0x5B4EA5`, `+0x5B5055`, `+0xB63697`, `+0xB6B608`), so a failed lookup is
+  silence; `+0x988F32` only returns the float at `[out+0x18]` (0 when not found: a line's length
+  [guess]) [static]. Two other loaders (`+0x724C40`, `+0xABD8D9`) open
+  voice files by a name they already hold (scripted and cinematic lines [guess]): not covered.
+- **The class voices** [static, data]: the table `+0x1208500` = `shimura`, `yuna`, `ishikawa`,
+  `ryuzo` (Samurai, Hunter, Ronin, Assassin). Each has 31 to 45 barks: `b_combat_taunt` (15-20 takes),
+  `b_exert_breathe/_injured/_tired`, the Legends buddy barks (`kill_last_enemy`, `help`, `revive`,
+  ...). The hero's barks are named differently, so a plain speaker swap finds almost none.
+- **Built** (`HeroVoice.h`, `HeroVoiceGame.cpp`; creator.txt `voice on|barks|off`, **on** by default;
+  the creator's Sounds row, kept per save slot with the rest of the look): an inline hook on the
+  resolver (its first 44 bytes checked, never in safe mode). A line whose speaker is `hero`:
+  - Sounds on a class: asked again in the class's voice, with 15 hero barks renamed to the class's
+    line for the same moment (standoff call -> `b_combat_taunt`, last enemy ->
+    `b_buddy_legends_kill_last_enemy`, heal -> `b_exert_breathe_tired`, hurt -> `_injured`, horse
+    coax/pet -> the class's); every other line keeps its name and is found only if the class has
+    it, else silence. **Never the hero's own file**.
+  - Sounds "none" (the default look): asked with a speaker no file has: silence.
+  - `voice barks`: only the 98 barks; his dialogue in tales stays. `voice off`: the game's own.
+  Nothing to re-apply after loads, gear changes or cutscenes: every line is decided when asked.
+- **Not known yet** [guess]: whether the Legends lines are in story's line database at all (if not,
+  a class gives silence everywhere: the log's `SILENT (no such file)` says so); whether a silent
+  line leaves a tale's conversation waiting (`voice barks` is the way back); whether the story
+  hero's pawn has `[pawn+0x3EA0]` set (the line log flags it).
+- `sounds test` keeps the old `hero_outfit` + `hero_legends_archetype` try, for comparison only.
+
+### 7.4 The log lines
+
+```
+creator: creator.txt read: ON; ... the Sounds row live; the game's hero voice: all (every line in the hero's voice); ...
+creator: the Sounds row: the class's own voice: ...
+voice: the game's line resolver +0xAC8290 hooked: each line in the hero's voice goes to the chosen class voice or to silence
+voice: the hero's voice: all (...); the onryō's voice: the class voice `yuna` (the line resolver hooked)
+voice: the hero's line b_combat_standoff_initiate (BDE0FBE381468FD1): the class's voice, as b_combat_taunt -> PLAYS b_combat_taunt~yuna+07
+voice: the hero's line 1A2B...: silence (no class chosen) -> SILENT (no such file)
+voice: in 60 s 4 line(s) in the hero's voice asked for: 1 in the class's voice, 2 silent (the class has no such line), 1 silent (no class chosen), 0 left to the hero (...), 0 of the hero's own that played anyway
+```
+The first 300 lines a session are logged one by one, then the minute's tally only. "of the hero's
+own that played anyway" must stay 0; a `~hero` name after `PLAYS` on a taken line would be a bug.
+
 ## Addresses (all RVAs, build v1053.9.1110.1020)
 
 | What | Address |
@@ -435,3 +522,6 @@ stay removed under it as the worn armour had them, so a set that does not cover 
 | Legends archetype of the hero | `+0x8EED60` |
 | Pawn sound init (is_hero, enemy_tribe, ped_clothing, ped_gear) | `+0x6A32A0` |
 | MIRROR_DISPLAYED_GEAR | `+0xCEF5A0` -> `+0x8D9990` |
+| Line resolver (line, speaker -> voice file); the pawn's voice override | `+0xAC8290`; `[pawn+0x3EA0]` at `+0xAC8430` |
+| Legends class voices (shimura, yuna, ishikawa, ryuzo) | `+0x1208500` |
+| Voice-file loader; its callers | `+0x5B60D0`; `+0xB636C6`, `+0x724C6C`/`+0x724C85`, `+0xABD8D9`/`+0xABD946` |
