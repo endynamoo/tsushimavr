@@ -89,12 +89,17 @@ constexpr const char* kBeatSound = "fx_legends_player_spawn_in";
 constexpr int kMostTrianglesAMesh = 25000;
 std::atomic<bool> g_lookWanted{false};
 uint64_t g_lookAskedAt = 0;  // g_mu
-// The look when his own cannot be read (the old samurai's: the samurai clan armour, his hair and beard).
+// The fallen samurai (`body jin`, the default): Jin's default body in the prologue's broken samurai
+// armour, arrows in it (the owner, 2026-12-18). `body own` reads what the samurai wears instead, and
+// falls back to this when that cannot be read. The shoulder is the hanging one (`_anim`): the other
+// stands out sideways in this pose (checked in a mock-up from the install). No arrows: they go through
+// him, so lying down they reach 85 cm under him and lift the body off the ground (hero_body_selftest).
 const char* const kDefaultLook[] = {
-    "hero_head", "hero_hair_beard", "hero_hair_sakai_rank1", "hero_body_hands", "hero_body_l_upper_arm",
-    "hero_body_r_upper_arm", "hero_body_l_fore_arm", "hero_body_r_fore_arm", "hero_body_l_lower_arm",
-    "hero_body_r_lower_arm", "hero_samurai_armor_base_rank_1_2_3", "hero_samurai_armor_footwear_all_ranks",
-    "hero_samurai_armor_rank_1_ropes"};
+    "hero_head", "hero_hair_beard", "hero_hair_sakai_rank1", "hero_body_hands",
+    "hero_samurai_armor_broken", "hero_samurai_armor_broken_rank_1_shirt",
+    "hero_samurai_armor_broken_shoulder_anim",
+    "hero_samurai_armor_footwear_all_ranks"};
+bool OwnLook(int pose) { return std::strcmp(spiritcreator::kPoses[pose].word, "own") == 0; }
 
 bool ReadFeet(uintptr_t jin, float out[3]) {
     __try {
@@ -456,7 +461,13 @@ void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int d
 
 void MomentAsked() {
     std::lock_guard lock(g_mu);
-    if (g_body && spiritcreator::kPoses[g_pose].mesh == nullptr && !g_meshBusy && !g_meshReady) {
+    if (g_body && spiritcreator::kPoses[g_pose].mesh == nullptr && !g_meshBusy && !g_meshReady &&
+        !OwnLook(g_pose)) {
+        Log("%s: the fallen samurai: Jin's default body in the broken samurai armour (`body own` wears the "
+            "samurai's own look)",
+            kName);
+        StartJin(g_dir, std::vector<std::string>(std::begin(kDefaultLook), std::end(kDefaultLook)), "the fallen");
+    } else if (g_body && spiritcreator::kPoses[g_pose].mesh == nullptr && !g_meshBusy && !g_meshReady) {
         g_lookWanted.store(true, std::memory_order_relaxed);
         g_lookAskedAt = GetTickCount64();
         Log("%s: Jin's look is wanted (the moment asks): his shown groups read at the next image", kName);
@@ -520,7 +531,7 @@ void Tick() {
     const bool seen = Seen(feet, &gaze, now);
     std::lock_guard lock(g_mu);
     if (g_lookWanted.load(std::memory_order_relaxed) && !g_meshBusy && now - g_lookAskedAt >= kLookWaitMs) {
-        Log("%s: Jin's look was not read in %.0f s: the default look (the samurai clan armour, his hair and beard)",
+        Log("%s: Jin's look was not read in %.0f s: the fallen look (the broken samurai armour, his hair and beard)",
             kName, kLookWaitMs / 1000.0);
         StartJin(g_dir, std::vector<std::string>(std::begin(kDefaultLook), std::end(kDefaultLook)), "the default");
     }

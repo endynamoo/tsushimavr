@@ -165,11 +165,11 @@ void Install(const std::string& dir) {
     Check("install: the left hand lowered to below the hips", pose[513].m[2][3] < 100.0f && rest[513].m[2][3] > 130.0f);
     std::vector<hb::M4> skin(rest.size());
     for (size_t j = 0; j < rest.size(); ++j) skin[j] = hb::Mul(pose[j], hb::Inverse(rest[j]));
+    // The fallen samurai's look (DeadSamuraiGame.cpp kDefaultLook): the broken samurai armour.
     const char* look[] = {"hero_head", "hero_hair_beard", "hero_hair_sakai_rank1", "hero_body_hands",
-                          "hero_body_l_upper_arm", "hero_body_r_upper_arm", "hero_body_l_fore_arm",
-                          "hero_body_r_fore_arm", "hero_body_l_lower_arm", "hero_body_r_lower_arm",
-                          "hero_samurai_armor_base_rank_1_2_3", "hero_samurai_armor_footwear_all_ranks",
-                          "hero_samurai_armor_rank_1_ropes"};
+                          "hero_samurai_armor_broken", "hero_samurai_armor_broken_rank_1_shirt",
+                          "hero_samurai_armor_broken_shoulder_anim",
+                          "hero_samurai_armor_footwear_all_ranks"};
     std::vector<hb::Part> parts;
     int meshes = 0, unskinned = 0;
     for (const char* name : look) {
@@ -177,13 +177,22 @@ void Install(const std::string& dir) {
         for (int i = 0; i < ix::kMeshCount; ++i) {
             if (std::string(ix::kMeshes[i].name) == name) f = &ix::kMeshes[i];
         }
+        const size_t first = parts.size();
         std::vector<uint8_t> x;
         hb::MeshInfo info;
         const char* mwhy = "not indexed";
         const bool ok = f && entry("gapack_meshes.psarc", f->md5, f->size, &x, &mwhy) &&
                         hb::SkinMesh(x.data(), x.size(), pkg, skin, 25000, &parts, &info, &mwhy);
-        std::printf("  %-40s %s class %2d, %2d part(s), %6d triangles, %d unskinned\n", name, ok ? "read" : mwhy,
-                    info.cls, info.parts, info.triangles, info.unskinned);
+        // Each mesh's own height above the lowest point of the body so far (a piece left standing shows here).
+        float zlo = 1e30f, zhi = -1e30f;
+        for (size_t k = first; k < parts.size(); ++k) {
+            for (const auto& v : parts[k].vertices) {
+                zlo = std::min(zlo, v.p[2]);
+                zhi = std::max(zhi, v.p[2]);
+            }
+        }
+        std::printf("  %-40s %s class %2d, %2d part(s), %6d triangles, %d unskinned, z %.0f..%.0f\n", name,
+                    ok ? "read" : mwhy, info.cls, info.parts, info.triangles, info.unskinned, zlo, zhi);
         meshes += ok;
         unskinned += info.unskinned;
     }

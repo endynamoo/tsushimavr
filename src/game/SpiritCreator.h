@@ -60,8 +60,10 @@ struct Config {
     int bad = 0;           // words not known, or values out of range (the defaults kept)
 };
 
-// The dead samurai's bodies, by word: `jin` (the default) Jin's own model, posed lying dead and textured
-// (stage C: game/HeroBody.h; mesh null), else the game's own lying samurai bodies (gapack_meshes.psarc,
+// The dead samurai's bodies, by word: `jin` (the default) Jin's own model, posed lying dead and textured,
+// in his default body and the prologue's broken samurai armour (the owner, 2026-12-18: "it would make more
+// sense if it was jins default body with the damage samurai armor"); `own` the same model wearing what the
+// samurai wears now (stage C: game/HeroBody.h; mesh null), else the game's own lying samurai bodies (gapack_meshes.psarc,
 // game/ItemModelIndex.h; stage B, flat colours).
 struct PoseName {
     const char* word;
@@ -73,6 +75,7 @@ inline constexpr PoseName kPoses[] = {
     {"up", "corpse_samurai_b_face_up_a_geom"},
     {"down2", "corpse_samurai_b_face_down_a_geom"},
     {"up2", "corpse_samurai_a_face_up_a_geom"},
+    {"own", nullptr},
 };
 inline constexpr int kPoseCount = static_cast<int>(sizeof(kPoses) / sizeof(kPoses[0]));
 inline constexpr int kLeastDistanceCm = 150, kMostDistanceCm = 600;

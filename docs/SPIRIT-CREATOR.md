@@ -318,6 +318,14 @@ katana's Dropped from the belt and the game's draw it asks for, the pick-up).
 
 ## 6. Stage C as built (2026-12-18, the same evening; untested in the headset)
 
+**The fallen samurai's look (2026-12-18, the owner after the first headset run):** `body jin` (the default)
+now always wears Jin's default body in the prologue's broken samurai armour (`hero_samurai_armor_broken`,
+its `_rank_1_shirt`, the hanging `_broken_shoulder_anim`, the footwear; his head, beard and first hair),
+not a copy of what the samurai wears. `body own` keeps that copy (and falls back to the fallen look when the
+look cannot be read). The broken armour's arrows are left out: they go through him, so lying on his back
+they reach 85 cm under him and lift the body off the ground (`hero_body_selftest --install` prints each
+mesh's height).
+
 The owner: "it should be correctly textured we already have Jins addresses". The body is now **Jin's
 own model**, in **the look he has at the moment**, **posed dead and laid on his back**, **textured with
 the game's own colour textures**. `body on` (and the new word `jin`) is this; the lying samurai
