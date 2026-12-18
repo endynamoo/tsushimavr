@@ -599,3 +599,82 @@ once (the safety net)`, `swing N into the downed X: the player's own blow ends i
 N s by ...: truly dead (life 2 to 3)`. `DOWNED ... ALTHOUGH a true death was asked` would mean the flag is not enough.
 
 Selftest: `suffering_selftest` (51 checks), and the gates in `ragdoll_drive_selftest`.
+
+## 2026-12-18: alive after death (`RagdollAlive.h`, branch `feat/ragdoll-alive`)
+
+The owner: "Make the ragdolls a bit more action dramatic and make it so the ragdoll stays active after
+death so you can still dismember them more or move them with collisions."
+
+**What was there [code, logs of bouts 370-381].** A corpse kept its slot for as long as the game kept
+him (53 `released (asleep and over 20 m from Jin)`, 13 `his palette is gone or moved`), and slept once
+still. Nothing ever touched him again: the mod's real hits skip a man with no health (`Meet`: "no
+health"), the dismemberment needs a killing hit, and no impulse reached a slot after its Init. 51 deaths
+were `NOT taken, a finisher's pair move has him`, so those corpses stayed the game's for good.
+
+**Now** (all on with `ragdoll.txt` `on`, no new file):
+
+1. **The dramatic death** (`DeathKick`). The throw (ThrowOf) times `impulse` (1.35) along the ground,
+   `lift` (0.45) of that up instead of a quarter, at most 6 m/s along and 2.5 m/s up. The blow's own push
+   at the point times `impulse`. And a turn of the whole body (`Ragdoll::ApplySpin`): the blow's lever
+   about his middle (a metre above his feet) times its way, 1.5 rad/s for a firm cut through a 0.5 m
+   lever, times `spin` (1), the blade's speed (held 0.6-1.5 of 8 m/s) and the blow's power (heavy swings
+   and two hands are in the power), at most 6 rad/s. A cut across the shoulder topples him along the cut,
+   one across the hip twists him. The selftest's man (gravity 16, `hit 2`, a 10 m/s cut at the chest's side):
+   see `ragdoll_alive_selftest`'s `drama:` line; bounded under the 3 m leash, no flight.
+2. **The corpse stays a ragdoll and can be touched** (`Touch`, every image, the camera update). The
+   sources: the katana's and the tanto's blades (`realhit::HeldBladeEnds`), the player's hands (the
+   forearm's lower half to 8 cm past the hand) and feet (the shin's lower half to the ankle), read from
+   Jin's palette at his 655-joint rig's roles. Each against the 12 capsules each corpse's slot publishes
+   every pose job (world m, with its ends' velocities). A hand or foot carries the body it meets at its
+   closing speed (over 0.4 m/s); a blade drags it along its way at 0.35 of that; at most 40 N s at once;
+   all times `push` (1). Corpses push each other (a body falling on one, one rolled into the next): enough
+   that they close no more and part at the overlap's pace (4/s, at most 1 m/s). A sleeping corpse wakes
+   only for a push that gives the struck body 0.15 m/s or more (a hand resting on him does nothing); an
+   awake one takes any. The impulses go in at the corpse's next pose job (`touchJ`), which wakes him.
+   Probe slots, trees refused and the head punch's live moments are not touched. Not touched: thrown
+   kunai, arrows, enemies' weapons, living men walking through.
+3. **A cut on a corpse** (`CutsCorpse`, then `dismember::NoteHit` with `Blow::corpse`). A blade that
+   enters (it was not in that body the image before, or half an image before for a fast one) his head's
+   body (the neck) or an arm at `corpse_cut` cm/s (350) or faster, at most one try per corpse in 0.4 s.
+   The dismemberment then decides as for any cut: his neck joints still tell the neck; else the ragdoll's
+   body names the part (a lying man's height tells nothing), its line is the axis for the angle across; the
+   power is DamagePower's for the blade's speed; the rows, slots, Blood option, `max`, `head_gap`, brutes
+   and bosses as always. A corpse is refused only for a part already off him (`WasCutPart`), so a headless
+   one may still lose an arm. A game piece gets the struck body's own motion added to its push
+   (`Blow::carry`); the mod's own flying head does not yet (DecapGame's flight is unchanged).
+4. **The budget** (`HandBack`): at most `max` slots (6). A new death always gets one: a corpse that
+   writes nothing, then the farthest asleep beyond 8 m (as before), then the farthest beyond `keep` (15 m),
+   then the oldest asleep, then the oldest (over 2 s). One within `keep` goes back to the game eased over
+   0.3 s (`BeginLeaving`, the downed man's ease), and the new death waits up to 0.8 s for its slot. Asleep
+   beyond 20 m still goes back on its own. The cost never grows with the corpses in the world: 6 slots, 6
+   sources, 12 bodies; corpse pairs only within 2.6 m of each other.
+5. **Late takes.** A death a finisher's pair move holds waits (up to 15 s) for the move to let him go, then
+   0.4 s, and is taken lying: no blow, no throw, no spin. So the finishers' corpses can be cut and pushed too.
+
+**Words** (`ragdoll.txt`, any line): `impulse 1.35` (0-3), `lift 0.45` (0-1.5), `spin 1` (0-3), `push 1`
+(0-3; 0 never), `corpse_cut 350` (cm/s, 0-3000; 0 never), `keep 15` (m, 2-100). The shipped file is now the
+owner's: `on`, `live`, `hit 2`, `gravity 16` (it was `probe live`, which drew nothing).
+
+**The log:**
+- `ragdoll: X dead ...: TAKEN (...); ...; thrown at A m/s (B up), spun at C rad/s, the blow's push x1.35`
+- `... TAKEN LATE, lying (the finisher's pair move let him go) ...`, after `NOT taken yet, a finisher's pair
+  move has him; taken lying when it lets him go`
+- `ragdoll: X goes back to the game over 0.3 s (the oldest asleep, N cm from Jin): its slot goes to a new death`,
+  then `X released (handed back to the game for a new death (eased ...))`
+- `ragdoll: X: the corpse WAKES to the player's hand|foot|blade (N N s on his <body>, V m/s)` (once a second a corpse)
+- `ragdoll: X: the katana's blade entered the corpse's neck|left arm|right arm at N cm/s (power P, the body
+  moving M cm/s): a cut for the dismemberment`, then dismember's own `HEAD off` / `not cut: ... (a cut on a corpse
+  (the ragdoll), ... the ragdoll's arm the blade entered (a corpse) ...)` lines
+- every 10 s while any corpse is live or anything happened: `ragdoll: corpses now: N live (A moving, S asleep,
+  L going back), M live moments; in the last 10 s: B handed back (E eased; the last: ...), T touches by the
+  player (W woke a sleeper), P between bodies, C cuts on corpses, D taken late, Q after a wait; the solver X us
+  an image (the most Y us a step), the touches Z us an image (the most U us)`
+
+**Not verified (the headset tells):** that Jin's palette has the VR hands and feet where the player sees them
+(the hands are written at the pose hook, so it should); the push's feel (`push`); whether a blade through a
+lying corpse's neck is near enough his neck joints' line for the neck (else the ragdoll's head body names it);
+whether the game's own corpse cleanup or culling minds a corpse pushed up to 3 m from where it has him; the
+eased hand-back's look.
+
+Selftest: `ragdoll_alive_selftest` (the words, the kick, the simulated fall, the spin, the budget and waits,
+the touches and the wake rule).

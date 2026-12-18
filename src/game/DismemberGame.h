@@ -47,6 +47,16 @@ struct Blow {
     bool boss = false;      // EliteBoss.h Rank::Boss (a boss or duelist): his head stays
     bool mushin = false;    // in Mushin's focus: its strike's firm cut (no power or angle test)
     const char* archetype = "unknown";  // his archetype's name (AnimalKind.h): brutes keep heads
+    // A cut on a corpse (2026-12-18, RagdollAlive.h): he is dead already and his ragdoll is drawn.
+    // `part` and `side` are what his ragdoll's body the blade entered names (the neck or an arm),
+    // used when his neck joints do not tell the neck; `axis` that body's line (cm, its a to b end);
+    // `carry` its own motion where it was cut (cm/s), added to the piece's push. A part cut off
+    // him once is not cut again, another part may be (`killed` is true: he is dead).
+    bool corpse = false;
+    Part part = Part::None;
+    Side side = Side::Any;
+    float axis[3] = {};
+    float carry[3] = {};
 };
 
 // base: the game's image.
