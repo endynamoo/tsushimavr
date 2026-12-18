@@ -50,6 +50,7 @@
 #include "game/BladeBodyGame.h"
 #include "game/ShieldStopGame.h"
 #include "game/HitReactGame.h"
+#include "game/HurtReactGame.h"
 #include "game/DismemberGame.h"
 #include "platform/SliceProbe.h"
 #include "game/DodgeCounter.h"
@@ -5741,7 +5742,38 @@ bool Meet(uintptr_t jin, uintptr_t ignore, const groundray::BladeHit& ray, int p
             blow.blow.grade = guardstagger::Grade::None;
         }
     }
+    // enemy_react.txt hurt_way / hurt_sound (HurtReact.h, the owner after bout 401): his hurt goes the way
+    // the blow drove him, and the game's flesh cue is heard. Opened before the hit is made: his damage
+    // function, and the game's own cue, may come inside MakeHit.
+    if (jin) {
+        hurtreact::Blow hb;
+        float forward[3] = {}, feet[3] = {}, jinAt[3] = {};
+        if (Read(target + 0x150, forward, sizeof(forward))) {
+            hb.forward[0] = forward[0];
+            hb.forward[1] = forward[1];
+        }
+        Read(target + 0x180, feet, sizeof(feet));
+        Read(jin + 0x180, jinAt, sizeof(jinAt));
+        for (int k = 0; k < 3; ++k) {
+            hb.move[k] = hit.speed[k];
+            hb.at[k] = landed.at[k];
+            hb.feet[k] = feet[k];
+        }
+        hb.jin[0] = jinAt[0];
+        hb.jin[1] = jinAt[1];
+        damagepower::Swing swung;
+        swung.speed = landed.speed;
+        swung.height = landed.height;
+        swung.thrust = thrust;
+        swung.heavy = heavyCut;
+        swung.twoHands = g_heavy.number() == g_swing.number() && g_heavy.verdict().twoHands;
+        const bool staggerAsked =
+            blow.on && blow.was.most > 0.0f && blow.blow.grade != guardstagger::Grade::None;
+        hurtreact::Open(target, g_swingNumber, hb, thrust, landed.speed,
+                        damagepower::Power(damagepower::Current(), swung), landed.killed, staggerAsked);
+    }
     if (!MakeHit(hit)) {
+        hurtreact::Drop(target);
         return false;
     }
     if (blow.on && blow.was.most > 0.0f) {

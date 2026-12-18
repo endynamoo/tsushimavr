@@ -42,6 +42,7 @@
 #include "game/RoomMove.h"
 #include "game/ShieldBrace.h"
 #include "game/ShieldGuard.h"
+#include "game/HurtReactGame.h"
 #include "game/ShieldSoundGame.h"
 #include "game/SpiritGame.h"
 #include "game/ParryWindow.h"
@@ -2949,6 +2950,7 @@ void Update(uintptr_t jin, const float* hilt, const float* tip, bool twoHands) {
     UpdateSlowMotion();
     g_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
     shieldsound::Tick(jin);
+    hurtreact::Tick(jin);  // a real hit's sound and its `hit reaction:` line (HurtReactGame.h)
     if (jin != g_jin) {  // after a load, for example
         for (Weapon& weapon : g_weapons) {
             weapon = Weapon();

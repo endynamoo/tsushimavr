@@ -115,7 +115,7 @@ src/xr and src/core write no game memory directly. Rough totals by site:
 
 | Class | Sites (about) | Where |
 |---|---|---|
-| HOOK-OUTPUT | 175 | The pose palette writers (CameraProbe, HitReact, Ragdoll, Decap, DeathProbe, Kanashibari), the damage hook's hit (HitsToKill, Suffering, Urami, LegendsEnemies, MoreEnemies), RoomMove, MoveSolve, BigJump, the stereo hooks, TitleScene, SpawnZones |
+| HOOK-OUTPUT | 175 | The pose palette writers (CameraProbe, HitReact, Ragdoll, Decap, DeathProbe, Kanashibari), the damage hook's hit (HitsToKill, Suffering, Urami, LegendsEnemies, MoreEnemies, HurtReact), RoomMove, MoveSolve, BigJump, the stereo hooks, TitleScene, SpawnZones |
 | STATIC | 80 | Craft counts, quick-fire, the clock and sun, the stereo slots and stamps, MoreAttackers tables, PadInject vtable slots, the import table |
 | FRESH | 55 | The hero's health and resolve from `[exe+kLocalHero]` or this frame's jin, effects just spawned, the menus walked this call, the katana and the tanto in ListThings this call |
 | MOD-OWN | 30 | FakeAttack's and RealHit's specs and plans, GhostClones' specs, g_lodFake, EnumWindows params |

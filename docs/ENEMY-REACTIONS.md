@@ -152,3 +152,91 @@ alone, EnemyDodge's own roll, every foe told).
   back "only where the blade meets his weapon".
 - The player's counter-window after a parry is the game's response to Reversed; the mod does not
   hold the player's next swing.
+
+## 7. His hurt: the way the blow drove him, and its sound (2026-12-18, after bout 401)
+
+The owner, in the headset: "Hit reactions are missing sound and need to react to the hit and the
+direction it came from, it can pull the inverse angle and play the subsequent animation." Bout 401
+(live log 17:20:22.684): `react: ... HURT ...; he plays: his hurt (the game's own reaction to the
+hit)`, then `real hit`, `damage`, `gash`, `hit react body: ... pushed 10.0 cm`: the damage, the blood
+and the small push land, but nothing in the log says which reaction he plays or what is heard.
+
+### What the game does with a real hit [static, build v1053.9.1110.1020; pefile and capstone]
+
+- **The stun is chosen in the damage step** (`+0x850CF0`; its stun part `+0x8524E9..+0x8571B3`, the
+  jump table at `+0x8572C4` indexed by kind + 1). Every hit of the mod's carries a **Stumble** (flag
+  `0x1000`; `stun:` lines saw `11C01041`, KnockDown.h). Its way (hit `+0xD0`) is built at
+  `+0x85567D..+0x855819`: `normalize(A + t (V - A))`, where A is from the attacker to him on the
+  ground (`+0x855714`, `+0x93C070` on both), V the hit's own velocity when it has one (`+0x855693`),
+  and t **0.3** (`+0x110A544`; tag `0x6C0DB86` 0.6, `0x990EB7194BE39691` 0, `0x0EC18A92041CCC3C` and the
+  five-hash list at `+0x1206010` 1.0). With no attacker it is minus his facing (`+0x85559E`, -1 x
+  person `+0x150`). So **his Stumble is about 70 % "away from Jin" whatever the blade did**: he
+  reels straight back from every blow.
+- **His stun skill** (`CNewStunSkill`, class `0x232`) takes the hit from the AI's state machine
+  (`+0x8F8F16` -> `+0xB85A00`), looks his reaction up in his reaction set (person `+0x1720`,
+  `+0xB4F180` -> `+0xB4F1D0` with the hit's stun kind from `+0x85A730`: `0x8000` 4, `0x4000` 3,
+  `0x2000` 2, `0x1000` 1, `0x800` 0, `0x10000` 7; first entry whose condition program passes) and
+  plays it (`+0xB84950`). When the action starts (`+0xB813F0`) **it is aimed along the hit's way**:
+  `+0xB820F0` reads flag `0x1000` and `+0xD0` and calls `+0xA2CDB0(action, way, ...)` (beside the
+  sidestep's Aim `+0xA2CCB0`). So the way is the direction he is driven.
+- The Flinch (flag `0x800`, `+0x850B10`: place `+0xB0`, way `+0xC0`) is what the game's own combo
+  hits carry; the Stumble setter is `+0x85A6D0`. Both check the hit's `+0x28` (-1 or 0) and his class
+  (vtable `+0x20` from 0xE) before they set anything.
+- The outcome lookup `+0xB4ED70` (Blocked 9, Reversed 10) is first-match too: entries with outcome
+  codes (`+8`, count `+0x10`), a class mask (`+0x18`) and a condition program (`+0x28`, count `+0x30`)
+  evaluated with a context of (code, attacker, person) (`+0xCE3DA0`, vtable `+0x12A9C80`). Whether
+  any of his Damage (0) entries are directional is data: not readable statically.
+
+### What the mod does (`src/game/HurtReact.h`, `HurtReactGame.cpp`; enemy_react.txt, shipped on)
+
+- **The way.** At a landed real hit, just before it is made (RealHit.cpp Meet), a watch opens on him
+  with the blow's way on the ground (`AimOf`): the blade's travel when it moves at least 150 cm/s on
+  the ground and that is at least 0.3 of its speed; else away from the side the blade struck (the
+  contact 8 cm or more off his middle); else away from Jin (the game's own). Where it came from is the
+  inverse of that way, in his frame (his facing, person `+0x150`): 0 deg his front, 90 his left, 180
+  behind, -90 his right; front within 45 deg, back from 135. At the start of his damage function
+  (`+0x694180`, HitLog's hook), the mod's own hit (flag `0x10000000`) on a watched man gets that way
+  written into its Stumble (`+0xD0`, the hook's own argument), before the stun skill reads it. Not
+  when the blow kills, he is down, Kanashibari binds him, a pair holds him (comp `+0x10B0` not -1),
+  the guard stagger asks a reaction of its own for the swing (its grade is not none), or the game
+  gave a heavier stun (Throw, Immobilize, Dismount, `0x4000`). The game's own Flinch is aimed too
+  (`+0xC0`). `flinch <power>`: a blow under it gets his Flinch instead (flags as the setter leaves
+  them, place `+0xB0` the contact); 0, the default, never.
+- **The sound.** The game spawns the katana's flesh cue for a hit made with the katana's data: bout
+  370's shield lines heard `wpn_hero_katana_hit_flesh` and `fx_blood_light` at every bash (ShieldSound.h).
+  The owner hears none at a real hit. So each watch listens at the audio spawn (`+0x5B4615`,
+  SpiritGame.cpp, after the shield's drops) for a cue on him or within 150 cm of the contact. If no
+  flesh cue of the game's (`HurtReact.h kFleshCues`) came within 150 ms, the game's own cue plays at
+  the contact (`chihomura::SoundPlayOnce`): `wpn_hero_katana_hit_flesh` for a cut,
+  `wpn_hero_katana_stab` for a thrust (in the cue table, never heard posted), and `fx_blood_light` as a
+  second layer at 700 cm/s or more (the audio spawn has no volume). A heard one is never doubled
+  (`hurt_sound always` plays it anyway, for an A/B).
+- **The body's give** (`hit react body:`, HitReactBodyGame) stays: it pushes the struck bone along
+  the blade, now the same way the Stumble goes, and is back in 0.35 s.
+- Words (enemy_react.txt; `off` still turns everything off): `hurt_way yes|no` (yes), `hurt_sound
+  yes|no|always` (yes: only when the game's own is not heard), `flinch <0..3>` (0).
+
+### The log
+
+One line a blow, 450 ms after it (everything heard on him by then):
+`hit reaction: swing 79 at 59E6B4D8000: from his left (88 deg, the blade's way) -> his Stumble driven
+to his right: AIMED (the game's way (0.71 0.70) -> (0.05 -1.00)); sound: the game's
+wpn_hero_katana_hit_flesh played and fx_blood_light played (the mod's, at the contact); heard on him:
+...`. Or `the game's own: NOT aimed (<why>)`, and `sound: the game's own wpn_hero_katana_hit_flesh
+heard: none added`. `NOT aimed (his damage function never showed the mod's hit)` would mean the
+order is not as read.
+
+### Guessed, open
+
+- That his damage function starts before his stun skill reads the hit: the skill is driven from
+  his AI's state machine (`+0x8F7AB0`), and `+0x694180` itself calls into the stun skill's code
+  (`+0x694753` -> `+0xB84800`), so the read comes after the hook's start [static, medium]. The log's
+  AIMED line only says the record was written; the headset says whether he reels sideways.
+- That the stun skill's Stumble for his class has directional motion (the aim may only turn one
+  clip). If a side blow still looks like a straight step back, `flinch 3` tries the game's Flinch
+  for every blow.
+- Why the owner hears no hit: the flesh cue may not be spawned for a real hit, or it is spawned
+  where it cannot be heard. The `heard on him` list of the first bout settles it. The enemy's pain
+  voice, if that is what is missing, is not a cue this file knows.
+- A guarded or parried swing keeps what it had (the guard's sparks and the game's guard sound, the
+  shield's own sound): not touched.

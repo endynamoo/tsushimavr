@@ -3,7 +3,9 @@
 // the swing's shape, the answer at a swing's start (the game's own guard; the first blow lands; an
 // alerted man's guard, soft parry or sidestep; out of reach; archers never guard or parry; the dodge
 // gap; the chase), the one outcome at the blade's contact (never a guard or a parry that was not
-// shown; no "safe" miss in a dodge), the stagger's refinement, the tally and the sidestep's reach.
+// shown; no "safe" miss in a dodge), the stagger's refinement, the tally and the sidestep's reach;
+// and his hurt (src/game/HurtReact.h): the way the blow drove him, what is done with the game's stun
+// at his damage function, and the hit's sound.
 //
 //   build\bin\enemy_react_selftest.exe
 
@@ -12,6 +14,7 @@
 #include <cstring>
 
 #include "game/EnemyAIReact.h"
+#include "game/HurtReact.h"
 
 using namespace tsv;
 using namespace tsv::enemyai;
@@ -654,6 +657,167 @@ void Reach() {
     Check("stretch: nothing wanted, 1", Stretch(0.0f, 120.0f) == 1.0f);
 }
 
+// --- His hurt (HurtReact.h) -------------------------------------------------------------------
+
+void HurtWords() {
+    const Settings d = Parse("", false);
+    Check("hurt: shipped on", d.hurtWay && d.hurtSound == kHurtSoundMissing && d.flinchBelow == 0.0f);
+    const Settings e = Parse("", true);
+    Check("hurt: an empty file is the defaults", e.hurtWay && e.hurtSound == kHurtSoundMissing);
+    const Settings no = Parse("hurt_way no hurt_sound off", true);
+    Check("hurt_way no keeps the file on", no.on && !no.hurtWay);
+    Check("hurt_sound off keeps the file on", no.on && no.hurtSound == kHurtSoundOff);
+    Check("hurt_sound always", Parse("hurt_sound always", true).hurtSound == kHurtSoundAlways);
+    Check("hurt_sound yes", Parse("hurt_sound yes", true).hurtSound == kHurtSoundMissing);
+    Check("hurt_way 0", !Parse("hurt_way 0", true).hurtWay);
+    Check("flinch 0.6", Near(Parse("flinch 0.6", true).flinchBelow, 0.6f));
+    Check("flinch out of range is left", Parse("flinch 9", true).flinchBelow == 0.0f);
+    Check("off still turns it all off", !Parse("hurt_way yes off", true).on);
+    Check("the settings compare the hurt words", !(Parse("hurt_way no", true) == Parse("", true)));
+}
+
+void HurtAim() {
+    using namespace tsv::hurtreact;
+    // He stands at the origin facing +x (toward Jin at +x 200): his left is +y.
+    Blow b;
+    b.forward[0] = 1.0f;
+    b.jin[0] = 200.0f;
+    b.at[0] = 20.0f;
+    b.at[2] = 140.0f;
+    b.feet[2] = 0.0f;
+    // A cut across him from his left to his right: the blade moves -y.
+    b.move[1] = -1200.0f;
+    Aim a = AimOf(b);
+    Check("aim: a cut from his left is the blade's way", a.from == From::Blade);
+    Check("aim: from his left", a.side == Side::Left && Near(a.deg, 90.0f, 0.5f));
+    Check("aim: drives him to his right", a.toward == Side::Right && Near(a.way[0], 0.0f) && Near(a.way[1], -1.0f));
+    // From his right.
+    b.move[1] = 900.0f;
+    a = AimOf(b);
+    Check("aim: from his right", a.side == Side::Right && Near(a.deg, -90.0f, 0.5f) && a.toward == Side::Left);
+    // A thrust from the front: the blade moves -x, he is driven back.
+    b.move[0] = -1500.0f;
+    b.move[1] = 0.0f;
+    a = AimOf(b);
+    Check("aim: a thrust from his front", a.side == Side::Front && a.toward == Side::Back && Near(a.deg, 0.0f, 0.5f));
+    // From behind: the blade moves +x (Jin behind him: he faces away).
+    b.move[0] = 1000.0f;
+    a = AimOf(b);
+    Check("aim: a cut from behind drives him forward", a.side == Side::Back && a.toward == Side::Front);
+    // 37 deg from his front, to his left: still his front (up to 45).
+    b.move[0] = -800.0f;
+    b.move[1] = -600.0f;
+    a = AimOf(b);
+    Check("aim: 37 deg is his front", a.side == Side::Front && Near(a.deg, 36.87f, 0.5f));
+    b.move[0] = -500.0f;
+    b.move[1] = -900.0f;
+    Check("aim: 61 deg is his left", AimOf(b).side == Side::Left);
+    // A chop straight down: no way on the ground; the contact on his left side names it.
+    b.move[0] = 30.0f;
+    b.move[1] = 0.0f;
+    b.move[2] = -2000.0f;
+    b.at[0] = 0.0f;
+    b.at[1] = 25.0f;
+    a = AimOf(b);
+    Check("aim: a chop goes by the contact", a.from == From::Point && a.side == Side::Left && a.toward == Side::Right);
+    // A chop in his middle: away from Jin (the game's own).
+    b.at[1] = 2.0f;
+    a = AimOf(b);
+    Check("aim: a chop in his middle is the game's own way", a.from == From::Jin && a.side == Side::Front &&
+                                                                  Near(a.way[0], -1.0f));
+    // A slow flat way under the share of a fast downward blade: not the blade's.
+    b.move[0] = 200.0f;
+    b.move[2] = -3000.0f;
+    Check("aim: a mostly downward blade is not the blade's way", AimOf(b).from != From::Blade);
+    // His facing unknown: toward Jin is his front.
+    Blow u;
+    u.jin[1] = 300.0f;
+    u.move[0] = 1000.0f;  // the blade moves +x: across him from his left (facing +y, his left is -x)
+    a = AimOf(u);
+    Check("aim: no facing, toward Jin is his front", a.side == Side::Left && a.toward == Side::Right);
+    // Nothing known.
+    Blow z;
+    Check("aim: nothing known", AimOf(z).from == From::None);
+    Check("side: wraps", SideOfDeg(-200.0f) == Side::Back && SideOfDeg(330.0f) == Side::Front &&
+                             SideOfDeg(135.0f) == Side::Back && SideOfDeg(-100.0f) == Side::Right);
+}
+
+void HurtHook() {
+    using namespace tsv::hurtreact;
+    using namespace tsv::knockdown;
+    HookIn in;
+    in.flags = kModHitFlag | kStumbleFlag | 0x41u;
+    in.aimKnown = true;
+    in.power = 0.9f;
+    Check("hook: the mod's Stumble is aimed", AtDamage(in).act == Act::AimStumble);
+    HookIn off = in;
+    off.wayOn = false;
+    Check("hook: hurt_way no", AtDamage(off).act == Act::Leave);
+    HookIn game = in;
+    game.flags = kStumbleFlag;
+    Check("hook: not the mod's hit", AtDamage(game).act == Act::Leave);
+    HookIn k = in;
+    k.killed = true;
+    Check("hook: a kill is left to his death", AtDamage(k).act == Act::Leave);
+    HookIn dn = in;
+    dn.down = true;
+    Check("hook: down", AtDamage(dn).act == Act::Leave);
+    HookIn bd = in;
+    bd.bound = true;
+    Check("hook: bound", AtDamage(bd).act == Act::Leave && std::strstr(AtDamage(bd).why, "Kanashibari"));
+    HookIn pr = in;
+    pr.inPair = true;
+    Check("hook: in a pair", AtDamage(pr).act == Act::Leave);
+    HookIn st = in;
+    st.staggerAsked = true;
+    Check("hook: the guard stagger's own", AtDamage(st).act == Act::Leave);
+    HookIn na = in;
+    na.aimKnown = false;
+    Check("hook: no way", AtDamage(na).act == Act::Leave);
+    HookIn th = in;
+    th.flags |= kThrowFlag;
+    Check("hook: a throw is left", AtDamage(th).act == Act::Leave);
+    HookIn fl = in;
+    fl.flinchBelow = 1.0f;
+    Check("hook: under `flinch` the Stumble becomes a Flinch", AtDamage(fl).act == Act::ToFlinch);
+    fl.power = 1.2f;
+    Check("hook: over `flinch` it stays a Stumble", AtDamage(fl).act == Act::AimStumble);
+    HookIn gf = in;
+    gf.flags = kModHitFlag | kFlinchFlag;
+    Check("hook: the game's own Flinch is aimed", AtDamage(gf).act == Act::AimFlinch);
+    HookIn none = in;
+    none.flags = kModHitFlag;
+    Check("hook: no stun", AtDamage(none).act == Act::Leave);
+    const uint32_t f = FlinchFlags(kModHitFlag | kStumbleFlag | 0x41u);
+    Check("flinch flags: the Stumble gone, the Flinch set, the rest kept",
+          !(f & kStumbleFlag) && (f & kFlinchFlag) && (f & kModHitFlag) && (f & 0x41u));
+    Check("flinch flags: the stun skill reads a Flinch", KindOf(f) == knockdown::Kind::Flinch);
+}
+
+void HurtSound() {
+    using namespace tsv::hurtreact;
+    const SoundPlan light = SoundFor(false, 400.0f);
+    Check("sound: a light cut", std::strcmp(light.cue, kCutCue) == 0 && !light.layer);
+    const SoundPlan firm = SoundFor(false, 1500.0f);
+    Check("sound: a firm cut adds the wet layer", firm.layer && std::strcmp(firm.layer, kWetCue) == 0);
+    Check("sound: a thrust", std::strcmp(SoundFor(true, 300.0f).cue, kStabCue) == 0);
+    Check("sound: the flesh cue is flesh", FleshName(fxcat::NameHash("wpn_hero_katana_hit_flesh")) != nullptr);
+    Check("sound: case does not matter", FleshName(fxcat::NameHash("WPN_Hero_Katana_Hit_Flesh")) != nullptr);
+    Check("sound: the wet layer alone is not the hit", !FleshName(fxcat::NameHash(kWetCue)));
+    Check("sound: a whoosh is not flesh", !FleshName(fxcat::NameHash("wpn_hero_katana_whoosh_light")));
+    Check("sound: missing and heard: none", !ShouldPlay(Sound::Missing, true));
+    Check("sound: missing and not heard: play", ShouldPlay(Sound::Missing, false));
+    Check("sound: always", ShouldPlay(Sound::Always, true));
+    Check("sound: off", !ShouldPlay(Sound::Off, false));
+    const float at[3] = {100.0f, 0.0f, 140.0f};
+    const float near[3] = {150.0f, 60.0f, 120.0f};
+    const float far[3] = {400.0f, 0.0f, 140.0f};
+    Check("sound: on him", AtBlow(0x5000, 0x5000, 0, false, far, at) && AtBlow(0x5000, 0x9000, 0x5000, false, far, at));
+    Check("sound: placed near", AtBlow(0x5000, 0x9000, 0, true, near, at));
+    Check("sound: placed far", !AtBlow(0x5000, 0x9000, 0, true, far, at));
+    Check("sound: not placed, not his", !AtBlow(0x5000, 0x9000, 0, false, near, at));
+}
+
 }  // namespace
 
 int main() {
@@ -668,6 +832,10 @@ int main() {
     Memories();
     Tallies();
     Reach();
+    HurtWords();
+    HurtAim();
+    HurtHook();
+    HurtSound();
     std::printf("enemy_react_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

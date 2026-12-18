@@ -132,10 +132,16 @@ void SetFile(bool exists, const std::string& text) {
             "%.2f; not alerted %.2f; soft parry %.2f a swing (+%.2f for each identical swing in a row, at "
             "most %.2f; swords and spears only); after %d dodge(s) caught in a chase he parries out of "
             "it; %llu ms between two dodges of his; a sidestep asked to carry him %.0f cm; the blade "
-            "misses him in his dodge's first %llu ms; his raised guard pose covers his front: %s",
+            "misses him in his dodge's first %llu ms; his raised guard pose covers his front: %s; his hurt "
+            "goes the way the blow drove him: %s (hurt_way); the game's flesh cue at a real hit: %s "
+            "(hurt_sound); a blow under power %.2f gets his Flinch, not his Stumble (flinch; 0 never)",
             s.on ? "ON" : "off", s.reachCm, static_cast<unsigned long long>(s.alertMs), s.defend, s.archer,
             s.first, s.parry, s.repeat, s.most, s.chase, static_cast<unsigned long long>(s.dodgeGapMs),
-            s.dodgeCm, static_cast<unsigned long long>(s.safeMs), s.front ? "yes" : "no");
+            s.dodgeCm, static_cast<unsigned long long>(s.safeMs), s.front ? "yes" : "no", s.hurtWay ? "yes" : "no",
+            s.hurtSound == kHurtSoundOff      ? "off"
+            : s.hurtSound == kHurtSoundAlways ? "always"
+                                              : "when the game's own is not heard",
+            s.flinchBelow);
     }
 }
 

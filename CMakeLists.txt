@@ -251,6 +251,7 @@ add_library(tsushimavr SHARED
     src/render/Paper.cpp
     src/game/JutsuSound.cpp
     src/game/ShieldSoundGame.cpp
+    src/game/HurtReactGame.cpp
     src/render/Vignette.cpp
     src/render/TitleGrade.cpp
     src/render/ControllerPainter.cpp
