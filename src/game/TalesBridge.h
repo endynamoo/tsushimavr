@@ -267,6 +267,18 @@ inline FollowStep PlanFollow(const FollowIn& in) {
     return FollowStep::Nothing;
 }
 
+// --- hide_game_tales: the game's own tales kept off its journal ------------------------------------
+
+// The journal's answer for a tale the game would list: "no" for its main (story, character and
+// memory), side and mythic tales while the word is on; the camps (our fortress tales), Legends
+// and the activities as the game has them. Display only: CanShowInJournal +0x6C3CC0 answered,
+// nothing in the graph or its nodes written, so turning it off brings them back at once.
+inline bool HideFromJournal(bool on, int32_t kind) {
+    if (!on) return false;
+    const Group g = GroupOf(kind);
+    return g == Group::Main || g == Group::Side || g == Group::Mythic;
+}
+
 // --- tales: the game's track of a camp adopted as our pick ---------------------------------------
 
 // The game's followed tale moved to `followed` (not by us): when it is an open fortress quest's

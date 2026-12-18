@@ -257,9 +257,11 @@ inline const std::vector<Default>& All() {
         // of a saved one (the place is kept in tsushimavr_quests.ini first). No task-graph writes.
         // `tales` (2026-12-18, docs/TALES-BRIDGE.md) comes with `on`: the game's own tales read
         // (counted, their moves and the followed tale logged) and the player's track of a camp in
-        // the game's journal taken as our pick. The dev words `probe`, `banner_tale`,
-        // `tales_follow` and the second step's `hud` and `map` are left out.
-        {L"quests.txt", "on no_banner pin\n"},
+        // the game's journal taken as our pick; `hide_game_tales` comes with `on` too (the game's
+        // main, side and mythic tales kept off its journal, display only). `tales_follow` (owner
+        // 2026-12-18: shipped): the picked camp followed as the game's own tale. The dev words
+        // `probe`, `banner_tale` and the second step's `hud` and `map` are left out.
+        {L"quests.txt", "on no_banner pin tales_follow\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
         {L"battlefield.txt", "dead_spacing 30\ndead_cap 16\n"},
