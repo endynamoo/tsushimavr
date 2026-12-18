@@ -59,7 +59,10 @@
 //                             at the next load: once the VR menu is closed and the samurai is calm
 //                             (no fight, not riding, not down), the game's own respawn (its
 //                             autosave, then its load of auto.sav: a moment of dark) gives the body
-//                             chosen; the samurai is put back where it stood. Not by default
+//                             chosen; the samurai is put back where it stood. ON by default (the
+//                             owner, 2026-12-18: a player who picks the Woman must not need to know
+//                             a word; a first spawn as the Man is swapped too); `body_live off`
+//                             leaves the choice for the next load
 //
 // The page's first view: Head (a link to the Head view: hair, beard, band; on the heroine's model
 // her hair and brows), Look, Mask, Helmet, Sounds, Reset.
@@ -839,8 +842,9 @@ struct Config {
     bool heroine = false;
     bool masakoProbe = false;  // `masako_probe` (HeroineVoice.h): log only
     // `body_live` (BodyBridge.h): a Body row choice is given in play, through the game's own respawn
-    // (its autosave, then its load of auto.sav), once the samurai is calm. Not by default (untested).
-    bool bodyLive = false;
+    // (its autosave, then its load of auto.sav), once the samurai is calm. On by default (the owner,
+    // 2026-12-18, after bout 403's first swap worked): `body_live off` turns it off.
+    bool bodyLive = true;
     int unknown = 0;  // lines not understood
 };
 
@@ -943,6 +947,8 @@ inline Config ParseConfig(const std::string& text, bool present) {
         } else if (w.size() == 1 && w[0] == "body_live") {
             c.bodyLive = true;
             ok = true;
+        } else if (w.size() == 2 && w[0] == "body_live") {
+            ok = detail::OnOff(w[1], &c.bodyLive);
         } else if (w.size() == 2 && w[0] == "preview") {
             ok = detail::OnOff(w[1], &c.preview);
         } else if (w.size() == 2 && w[0] == "sounds" && w[1] == "test") {

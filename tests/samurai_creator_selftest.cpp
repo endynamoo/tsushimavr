@@ -554,8 +554,15 @@ void BodyRows() {
     Check("body row: not another row", !BodyClick("next:hair", &l, false, &status) && l.want == "heroine");
     Check("body row: the options stay the worn body's until the game gives hers", l.body == "hero");
     bool wait = false;
-    for (const std::string& line : Page(l, Config{}, s).lines) wait = wait || line == BodyWaitLine(true);
-    Check("body row: the page says it comes with the next load", wait && BodyWaitLine(true).find("next load") != std::string::npos);
+    for (const std::string& line : Page(l, Config{}, s).lines) wait = wait || line == BodyWaitLine(true, true);
+    Check("body row: the page says it comes when the menu closes (body_live, on by default)",
+          wait && BodyWaitLine(true, true).find("when the menu closes") != std::string::npos);
+    Config notLive;
+    notLive.bodyLive = false;
+    wait = false;
+    for (const std::string& line : Page(l, notLive, s).lines) wait = wait || line == BodyWaitLine(true);
+    Check("body row: with `body_live off` the page says it comes with the next load",
+          wait && BodyWaitLine(true).find("next load") != std::string::npos);
     s.heroine = true;
     wait = false;
     for (const std::string& line : Page(l, Config{}, s).lines) wait = wait || line.find("next load") != std::string::npos;
@@ -632,7 +639,7 @@ void HeadViews() {
     for (const char* bad : {" he ", " him ", " his ", "Jin", " she ", " her ", "She ", "Her "}) {
         Check("head: gender-neutral words", all.find(bad) == std::string::npos);
     }
-    Config wants = ParseConfig("body heroine\n", true);
+    Config wants = ParseConfig("body heroine\nbody_live off\n", true);
     s.heroine = false;
     bool next = false;
     for (const std::string& line : Page(l, wants, s).lines) next = next || line.find("next load") != std::string::npos;
@@ -1670,7 +1677,9 @@ void Bridges() {
     namespace bb = tsv::bodybridge;
     Config c = ParseConfig("body_live\n", true);
     Check("bridge: creator.txt `body_live` read", c.bodyLive && c.unknown == 0);
-    Check("bridge: not by default", !ParseConfig("", true).bodyLive && !Config{}.bodyLive);
+    Check("bridge: on by default (the owner, 2026-12-18)", ParseConfig("", true).bodyLive && Config{}.bodyLive);
+    Check("bridge: `body_live off` turns it off", !ParseConfig("body_live off\n", true).bodyLive &&
+                                                     ParseConfig("body_live off\n", true).unknown == 0);
     Check("bridge: the page's line with it", BodyWaitLine(true, true) == "Woman: when the menu closes (a quick load)." &&
                                                  BodyWaitLine(false) == "Man: from the next load or death.");
     Check("bridge: the line fits the page", BodyWaitLine(true, true).size() <= 48 && BodyWaitLine(false, true).size() <= 48);
