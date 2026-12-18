@@ -277,7 +277,7 @@ Onryō (怨霊) are spirits of resentment; 怨 (on, urami) is the grudge itself.
 
 | | |
 |---|---|
-| Signs | `L-90R-90` then `L+90R+90` (both back, then both forward: the old Hachiman chain); one hand out, back, forward. Chi-Homura's gesture lights it too (today's default: the right trigger held 0.5 s, still, with a sword in the right hand; `gesture pose` and `gesture click` as in `chi_homura.txt`, CONTROLS.md) |
+| Signs | `L-90R-90` then `L+90R+90` (both back, then both forward: the old Hachiman chain); one hand out, back, forward. Its sign alone lights it (the owner, 2026-12-17: "Remove chi homura from RT with kantana"); `gesture trigger` in `chi_homura.txt` brings the right trigger's hold back |
 | Effect | A toggle (as Chi-Homura): while lit, every enemy needs **one strike fewer** to fall (`damage.txt`'s N: normal 5 -> 4; elites and bosses never under 4), and each landed cut puts a mark on him; at 3 marks the grudge bursts: one more strike's damage and the game's Stun. The sign again puts it out |
 | Two hands | the burst at 2 marks (power 1.5) |
 | II "Tatari" | a burst passes one mark to the nearest enemy within 3 m |
@@ -769,8 +769,12 @@ the page; one Tama gained from a kill and one from a camp; Reset.
 
 1. Which fire ammo and whether ThrowingDaggerSpirit are loaded in the open world:
    `SmokeAtPointGame.h:84` TemplateLoaded for 1, 11, 28, 30, logged at load (a read, no build risk).
-2. Does a 0-damage hit on the onryō still play the hit reaction? (Gofu's feel.) One test with
-   `jin_buffs.txt damage_taken 0`.
+2. Does a 0-damage hit on the onryō still play the hit reaction? (Gofu's feel.) Partly settled,
+   2026-12-17. [static] A blow of 0 is still delivered (`+0x859930` sets its flag whatever the
+   amount); only its two "did damage" tags are left out. [rec] The reaction starts in the same game
+   update as the damage (bout 370). Whether it waits for the damage: Gofu's `gofu: probe:` line says.
+   And the damage step also runs as an ESTIMATE, every frame of an attack's wind-up (the parry grade,
+   `+0x8582AD`): `JinBuffs.h` "What one damage step is". Only its call at `+0x850A60` is a blow.
 3. Is `+0x94F0D0` hearing? (Shijima.) Log both rates while a stick-sprint passes behind a guard.
 4. What the wind chime launches (Kodama): `gadget_probe.txt` while throwing one.
 5. The game's experience per deed (the redirect's rate): `progression.txt xpprobe` for one session.

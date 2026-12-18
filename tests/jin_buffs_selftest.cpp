@@ -129,11 +129,29 @@ void TestCombine() {
     Check("combine: kept in range", Combine(file, extra).damageTaken == kMostDamageScale);
 }
 
+void TestGuardOrder() {
+    // Genjutsu's (0) in slot 0, the yard's (0) in slot 1, Gofu's ward (-100) in slot 2, slot 3 empty.
+    const bool used[4] = {true, true, true, false};
+    const int order[4] = {0, 0, -100, -5};
+    int out[4] = {-1, -1, -1, -1};
+    const int n = tsv::jinbuffs::GuardOrder(used, order, 4, out);
+    Check("guard order: the used ones only", n == 3);
+    Check("guard order: the ward first, then the rest as set", out[0] == 2 && out[1] == 0 && out[2] == 1);
+    const bool none[2] = {false, false};
+    const int zero[2] = {0, 0};
+    Check("guard order: none", tsv::jinbuffs::GuardOrder(none, zero, 2, out) == 0);
+    const bool all[3] = {true, true, true};
+    const int later[3] = {5, -1, 5};
+    Check("guard order: a later order after, ties as set",
+          tsv::jinbuffs::GuardOrder(all, later, 3, out) == 3 && out[0] == 1 && out[1] == 0 && out[2] == 2);
+}
+
 int main() {
     TestCombine();
     TestFile();
     TestArithmetic();
     TestPieces();
+    TestGuardOrder();
     std::printf("jin_buffs_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

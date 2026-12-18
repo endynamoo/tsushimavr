@@ -668,7 +668,10 @@ bool Enabled() { return g_enabled.load(std::memory_order_relaxed); }
 bool Open() { return g_open.load(std::memory_order_relaxed); }
 
 bool AskOpen() {
-    if (!Enabled()) return false;
+    if (!Enabled()) {
+        jutsu::Say(jutsu::Spell::Kanashibari, "turned off in its settings file");
+        return false;
+    }
     if (!jinbuffs::SetHarmGuard(&HarmGuard)) {
         Log("%s: the damage step could not be hooked (safe mode, or its code not found): the bound may still "
             "hurt the onryo",
@@ -915,6 +918,41 @@ float RealmWeight(uint64_t now) {
                          g_realmCut.load(std::memory_order_relaxed), now);
 }
 
+int OwnCaps(uintptr_t jin, realm::Scene* scene) {
+    realm::Scene& sc = *scene;
+    // The onryo's own forearms and hands (Jin's joints by index) and the blade in the hand: dimmed,
+    // not inked.
+    int dims = 0;
+    const auto dim = [&](const float a[3], const float b[3], float r) {
+        if (dims >= realm::kMostDims || sc.capCount >= realm::kMostCaps) return;
+        if (!realm::Finite3(a) || !realm::Finite3(b)) return;
+        realm::Cap& c = sc.cap[sc.capCount++];
+        std::memcpy(c.a, a, sizeof(c.a));
+        std::memcpy(c.b, b, sizeof(c.b));
+        c.r = r;
+        c.body = realm::kDimBody;
+        ++dims;
+    };
+    uintptr_t palette = 0;
+    if (jin && ReadValue(jin + dismember::kJointsAt, &palette) && palette >= 0x10000) {
+        const int arms[2][2] = {{505, 513}, {553, 561}};
+        for (const auto& arm : arms) {
+            float elbow[3], wrist[3];
+            if (CopyIn(elbow, palette + static_cast<uintptr_t>(arm[0] + 1) * 0x40 + 0x30, 12) &&
+                CopyIn(wrist, palette + static_cast<uintptr_t>(arm[1] + 1) * 0x40 + 0x30, 12)) {
+                float hand[3];
+                realm::Along(elbow, wrist, 1.6f, hand);  // past the wrist: the hand and its fingers
+                dim(elbow, hand, 9.0f);
+            }
+        }
+    }
+    float guard[3], tip[3];
+    if (realhit::HeldBladeEnds(false, guard, tip)) dim(guard, tip, 4.0f);
+    if (realhit::HeldBladeEnds(true, guard, tip)) dim(guard, tip, 4.0f);
+    sc.bodyWeight[realm::kDimBody] = dims > 0 ? 1.0f : 0.0f;
+    return dims;
+}
+
 bool RealmScene(uint64_t now, realm::Scene* out) {
     out->strength = 0.0f;
     out->capCount = 0;
@@ -977,36 +1015,7 @@ bool RealmScene(uint64_t now, realm::Scene* out) {
     for (const Dying& d : dying) {
         if (d.person && now >= d.at) add(d.person, realm::DyingWeight(now - d.at));
     }
-    // The onryo's own forearms and hands (Jin's joints by index) and the blade in the hand: dimmed,
-    // not inked.
-    int dims = 0;
-    const auto dim = [&](const float a[3], const float b[3], float r) {
-        if (dims >= realm::kMostDims || sc.capCount >= realm::kMostCaps) return;
-        if (!realm::Finite3(a) || !realm::Finite3(b)) return;
-        realm::Cap& c = sc.cap[sc.capCount++];
-        std::memcpy(c.a, a, sizeof(c.a));
-        std::memcpy(c.b, b, sizeof(c.b));
-        c.r = r;
-        c.body = realm::kDimBody;
-        ++dims;
-    };
-    uintptr_t palette = 0;
-    if (jin && ReadValue(jin + dismember::kJointsAt, &palette) && palette >= 0x10000) {
-        const int arms[2][2] = {{505, 513}, {553, 561}};
-        for (const auto& arm : arms) {
-            float elbow[3], wrist[3];
-            if (CopyIn(elbow, palette + static_cast<uintptr_t>(arm[0] + 1) * 0x40 + 0x30, 12) &&
-                CopyIn(wrist, palette + static_cast<uintptr_t>(arm[1] + 1) * 0x40 + 0x30, 12)) {
-                float hand[3];
-                realm::Along(elbow, wrist, 1.6f, hand);  // past the wrist: the hand and its fingers
-                dim(elbow, hand, 9.0f);
-            }
-        }
-    }
-    float guard[3], tip[3];
-    if (realhit::HeldBladeEnds(false, guard, tip)) dim(guard, tip, 4.0f);
-    if (realhit::HeldBladeEnds(true, guard, tip)) dim(guard, tip, 4.0f);
-    sc.bodyWeight[realm::kDimBody] = dims > 0 ? 1.0f : 0.0f;
+    const int dims = OwnCaps(jin, &sc);
     // The crows, leaves and smoke: the realm's own time from its opening; the crows scatter as it
     // fades out.
     const float t = static_cast<float>(now - openAt) / 1000.0f;

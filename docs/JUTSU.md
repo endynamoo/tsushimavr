@@ -145,6 +145,59 @@ keeps the bins apart): a one-line change, not made here.
 
 ## 2. The jutsu design for VR
 
+### 2.0 The onryō's arts: what is in the build (2026-12-17)
+
+The design is [JUTSU-TREE.md](JUTSU-TREE.md): 15 spells in four schools (`Jutsu.h` `kSpellTable`, one row
+each: name, school, signs, Ki, power, cast sound). The first sign names the school, the second the art:
+
+| School | Two hands | One hand | Arts (the second sign) |
+|---|---|---|---|
+| Elements 天 | left forward | in | Onibi (right forward / forward), Ikazuchi (left forward / in) |
+| Spirit 霊 | right back | back | Tsukumo (right forward / forward), Hitodama (left back / out), Gofu (left forward / in) |
+| Combat 武 | both back | out, back | Urami (both forward / forward) |
+| Stealth 影 | left back, right forward | out, in | Sumigakure (right back / back), Kagefumi (right forward / forward), Reigan (left forward / in), Nukegara (left back / out), Shijima (the same sign again / two hands only) |
+
+Ghost Host, Genjutsu, the guide and the secret keep the one sign each they had.
+
+**Each art registers its own code** (`JutsuArts.h` `Register`). Since 2026-12-17 eleven have it: Gofu,
+Hitodama, Urami, Onibi, Ikazuchi, Tsukumo, Sumigakure, Ghost Host, Genjutsu, the secret and the guide.
+Kagefumi, Reigan, Nukegara and Shijima come later.
+
+- **The four old spells are gone:** Urami took Chi-Homura's place, Sumigakure Kemuri's, Ikazuchi
+  Hachiman's Fury's, Tsukumo the Spirit Dog's. Their old signs (left forward, right back, left back with
+  right forward) are now the schools' first signs and cast nothing alone; both back, then both forward is
+  Urami. An old save's loadout has each art in the old spell's slot. If an art's code is missing from a
+  build, the old spell stands in for it with its own name and signs (`ActiveSigns`, `ShownOf`).
+- **A jutsu that does not go says why in view** (`JutsuGame.h` `Say`, `JutsuArts.h` `WhyFor`): not equipped,
+  not learned, coming later, or the art's own reason ("Sumigakure: no smoke could be made here"). The log:
+  `jutsu: told the player: "..."`.
+- **An art with no code** cannot be equipped or learned; its sign is refused with the fizzle and "coming later"
+  (`... REFUSED: not built yet`).
+- **A player's own `hand_signs.txt`** is never changed; an old id in it (`spell kemuri L+90`) casts the art
+  that took its place. A shipped table with tuned settings keeps them and is read with today's spells; the
+  update's migration adds only the new settings to the file, never a spell in the way of one of the player's
+  (`SignLineFits`). The old ids are read in `jutsu.txt`, `ki.txt` and the saved loadouts too.
+
+**`settle <s>`** (`hand_signs.txt`, 0.1; 0 turns it off): after a school's sign, when more than one art can
+follow, the art's sign counts at its usual hold once both hands have rested near upright that long. Without
+that rest it must be held `settle` longer, so quick hands are slowed, never refused; what is left of the
+school's sign while one hand comes back first never counts. A chain with only one way on (Hachiman's Fury,
+Urami, Kanashibari) has no settle at all.
+
+**Two hands on their way the same way** (a pair such as both back): a one-hand sign waits up to 0.25 s, only
+while the hand behind is still moving.
+
+Both were checked against the owner's own signs from the log (`tests/owner_signs.h`: bout 370 and
+2026-12-16 15:29 to 15:32, 14 seals), replayed in `hand_signs_selftest` and `one_hand_seal_selftest`: the
+same spell each time, within 60 ms of the log.
+
+**Cast sounds:** every spell has one (`jutsu_selftest` checks it). The four schools' are synthesized
+(`JutsuSynth.h`): Combat a low growl and a drum, Elements a crack, fire and a rumble, Spirit a breath into a
+temple bell, Stealth an ink drop and an exhale. An art may name its own (`Art::sound`). A refusal is the
+fizzle.
+
+The rest of this section is the design of 2026-12-09; the arts are 2.9 to 2.12.
+
 ### 2.1 Principles
 
 - **Few, big, distinct signs.** The Wizards, a gesture-casting VR game, kept six basic spells,
@@ -415,12 +468,18 @@ longer (only the heal is more).
 The owner: "I do want to change that system where the jutsus are something that you can equip from
 the VR menu, so you can kind of create your own samurai jutsu setup."
 
-- The in-game VR menu has a **Jutsu** page (the Equipment page's "Jutsu" row opens it). The list
-  shows every jutsu with its icon, name, kanji and cost, ticked when equipped; picking one shows what
+- The in-game VR menu's **Skills** page has it under **Loadout** (2.4c; the Equipment page's
+  "Skills" row opens the page). The list shows every jutsu with its icon, name, kanji and cost, ticked when equipped; picking one shows what
   it does, its cost, its two-hand signs (from `hand_signs.txt`), its one-hand and fist tips
   (`OneHandSeal.h`), and Equip or Take off. All of it is read from `Jutsu.h`'s `kSpellTable`.
 - **6 slots** (`slots <n>` in `jutsu_loadout.txt` changes it). The six jutsu every player has
   today fit, and the first-run loadout equips them all, so the update takes nothing away.
+- **The first run equips only what can be cast** (2026-12-17): the arts with code, the stand-ins of the old
+  spells included (2.0), in `kSpellTable`'s order, the six basics first. Until the player changes it (the
+  record has a `first_run` line) it is worked out again at each start, so an art built later takes its place
+  (with every slot full, the last of the six makes room). The log: `the first-run loadout, never changed by
+  the player, worked out again ...: <was> -> <now>`. Equip or Unequip, or a secret that takes a slot, ends
+  that. A changed loadout, and every record from before this line (v0.3.5 and earlier), is never touched.
 - Only an equipped jutsu casts. The sign of one that is not equipped does nothing: the soft refusal
   buzz (three weak pulses) and `jutsu loadout: <name> REFUSED: not equipped ...`. The guide's sign
   (the VR menu) is not a jutsu and always works. A running toggle (Ghost Host, Chi-Homura, Genjutsu)
@@ -428,12 +487,47 @@ the VR menu, so you can kind of create your own samurai jutsu setup."
 - **Secret jutsu** (`SpellInfo::secret`, Shuradō: Kanashibari) show as "??? — a secret sign. Find
   it" until cast once. That first cast always goes (it is how the secret is found), then it takes a
   free slot when there is one. Its sign is never shown, even once found.
+- **Every slot full** (2026-12-17, the owner: "for some reason I can't equip Ghost Host"): Equip is never
+  greyed. It asks which equipped jutsu gives its slot; one tap puts the new one there.
 - **Saved per save slot**, never in the game's save: `<save folder>\TsushimaVR Jutsu\<slot>.jutsu`,
   written when the game writes that slot and read when it reads it, plus `current.jutsu` after each
-  change. A slot with no record takes `current.jutsu`, else the first-run loadout.
+  change. A slot with no record takes `current.jutsu`, else the first-run loadout. `current.jutsu` is never
+  written before a save was read (or a new game saved).
 - `jutsu_loadout.txt` ships `on`; `off` lets every jutsu cast as before (the page still shows).
 - The panel's font is ASCII only, so letters past ASCII (the kanji, ō, the torii) are drawn from
   the system's fonts through GDI (`debug/WideGlyphs.cpp`), once each per size.
+
+### 2.4c The skill tree and the Skills page (2026-12-17, `SkillTree.h`)
+
+The owner, 2026-12-17: "start working on implmenting jutsu skill tree." The design is
+[JUTSU-TREE.md](JUTSU-TREE.md) section 4; this is what is built.
+
+- The VR menu's **Skills** page took the Jutsu page's place: four schools (Combat, Elements, Spirit,
+  Stealth), **Loadout** (the slots above: equip and unequip as before) and **Respec**. With
+  `skill_tree.txt` off the old Jutsu page opens there instead, and every jutsu is yours.
+- **Nothing is taken away:** every jutsu a player had is known from the start, in old saves too. An
+  art whose code is not in the build (`JutsuArts.h`) is shown as "locked, coming later" and cannot be
+  bought or equipped; it opens by itself when its file registers it. An art's rank II or III is the
+  same until its `built` word in `SkillTree.h` is true.
+- **The arts play at the rank learned** (`JutsuArts.h` `RankNow`; a higher `rank` in the art's own file wins,
+  for tests). To learn now: II of Urami, Onibi, Ikazuchi, Gofu, Hitodama, Tsukumo and Sumigakure, III of
+  Urami and Hitodama. The log: `skills: the arts play at: ...`.
+- **Tama** pays for ranks (1, 2 or 3 by tier; tier 2 once 3 are spent in all, tier 3 once 6 are spent
+  in its school). A kill gives 0.02, an assassination 0.10, a standoff won 0.25, an elite 0.50 more, a
+  camp freed 1, a fortress 2, a village 1, a raid held 0.50, a reward found 0.50. The game's reward
+  card also comes up at the end of ordinary fights (12 of 12 in the logs of 2026-12-17), so a card
+  within 30 s of a kill or a fight pays nothing.
+- **The banner** never comes in a fight: what was earned is one line 4 s after it, at most every 15 s.
+- **Skills** (Hara, Nukiashi, ...) set words of `ki.txt` and `sneak.txt`, after the player's own; a
+  word the player's file names stays the player's.
+- **Saved per save slot**, never in the game's save: `<save folder>\TsushimaVR Skills\<slot>.skills.json`,
+  with the loadout's record of the same save, plus `tsushimavr_skills.json` in the game folder (the
+  last state). Each write keeps the record before it as `.bak`; a damaged file is set aside as `.bad`
+  and the backup is read.
+- `skill_tree.txt` ships `on`. Words: `off`, `all` (everything learned), `start <tama>`, `rate <x>`,
+  `gain <deed> <tama>` (kill, assassination, standoff_win, elite, camp, fortress, village, raid,
+  reward), `respec anywhere`, `no_banner`.
+- A rank learned plays its own chime (`SkillSynth.h`, `docs/jutsu-sounds/jutsu_learned.wav`).
 
 ### 2.5 Sign poses: Jin's hands in the stance (2026-12-11, `SignPose.h`)
 
@@ -610,6 +704,95 @@ joints aimed by the mod (the game's head turn is relied on), and a ring of fog d
 `guard: swing N at <who> ... (kanashibari: bound, he parries from the front)`, `kanashibari: KILL N in the
 realm ...`, `kanashibari: open N s: ... frozen ... pose writes ...` every 10 s, `kanashibari: sky: the Shura
 realm's red ...`, `kanashibari: CLOSED (<why>) ...`; refused: `kanashibari: NOT opened: ...`.
+
+### 2.9 Onibi and Tsukumo, the thrown arts (2026-12-17, wave A3 of [JUTSU-TREE.md](JUTSU-TREE.md))
+
+The code: `Onibi.h`, `Tsukumo.h`, `ArtHelp.h` (pure: `onibi_selftest`, `tsukumo_selftest`),
+`OnibiGame.cpp`, `TsukumoGame.cpp`, and `ArtFlightGame.cpp` (the flight both share). Not tested in the
+headset yet. The words of `onibi.txt` and `tsukumo.txt` (shipped empty, read live) are at the top of the
+two headers; the costs are `ki.txt`'s (`cost onibi`, `cost tsukumo`).
+
+- **Onibi.** The fire burns 9 cm out of the open palm that made the last sign, 10 s of the world's time
+  (a slow motion does not burn it away). While it is there that hand's grip takes nothing else. Close the
+  grip and let go in a throw (2 m/s), or flick the open hand forward (3.2 m/s). A menu, a seal being made
+  or a jump of the tracking is no throw.
+- **Tsukumo.** One kunai at a time, at the enemy within 15 degrees of the middle of your view, else the
+  nearest one who fights you; never with something solid between. A kunai of the ring thins out near a
+  hand (32 to 16 cm) and toward the middle of the view (34 to 22 degrees).
+- **What it flies on.** The game's own ammo where its template is loaded (fire kunai, fire arrow, fire
+  bomb; spirit kunai, plain kunai), else the mod's own: drawn, moved, stopped by walls, and hitting by
+  `realhit::SpellHit`. The mod's own hit does not burn and goes through a guard. `carrier own` forces it.
+
+**Log lines:** `arts: the ammo probe: ...`, `onibi: LIT`, `onibi: THROWN by ... on the game's ...` or
+`on the MOD'S OWN fire: <why>`, `onibi: ENDED after ...`, `tsukumo: UP`, `tsukumo: kunai 2 of 9 at ...
+sent on ...`, `tsukumo: kunai 2 of 9 ... HIT`, `... has something solid between ...: not struck`, and
+0.4 s after each hit `<art>: <who>'s health 50.0 -> 33.3 ...: it counted` (or `NO damage`).
+
+### 2.10 Ikazuchi, the lightning (2026-12-17, wave A4 of [JUTSU-TREE.md](JUTSU-TREE.md))
+
+The code: `Ikazuchi.h`, `render/BoltMath.h` (pure: `ikazuchi_selftest`), `IkazuchiGame.cpp`,
+`render/Bolt.cpp` with `shaders/bolt.hlsl`. Not tested in the headset yet. The words of `ikazuchi.txt`
+(shipped empty, read live) are at the top of `Ikazuchi.h`; the cost is `ki.txt`'s (`cost ikazuchi`).
+
+- **The aim.** After the sign a thin line runs from a hand to the nearest enemy within 30 m and 20 degrees
+  of where it points, else to the one you look at. A pull of either trigger, the sign again or 2 s lets the
+  bolt fall. Those triggers stay off the game's pad.
+- **The strike.** Two strikes' damage through a guard (two hands: twice that) and the game's Stun;
+  enemies within 2 m of the struck are stunned too. Bosses and duelists are struck, never stunned. Ki is
+  paid once, when a hit was made; with no enemy, a cancel or a failure nothing is paid.
+- **The bolt** comes from the sky, or from the hand under a roof. It is made once a stereo pair, so both
+  eyes see the same one, and it is held on made frames. It has no depth test: it shows over what is in front.
+- **II** (`rank 2`): it jumps to 2 more enemies within 6 m, each for half. **III** is not built (after the beta).
+
+**Log lines:** `ikazuchi: CAST`, `ikazuchi: aim: ... chooses`, `ikazuchi: RELEASED by`, `ikazuchi: STRUCK`,
+`ikazuchi: the bolt fell from the sky|the hand on ...; the cost: 2.00 Ki spent`, `ikazuchi: REFUSED`,
+`ikazuchi 10 s: ... the bolt drawn in N scene(s)`.
+
+### 2.11 Urami and Sumigakure (2026-12-17, wave A5 of [JUTSU-TREE.md](JUTSU-TREE.md))
+
+The code: `Urami.h`, `Sumigakure.h` (pure: `urami_selftest`, `sumigakure_selftest`), `UramiGame.cpp`,
+`SumigakureGame.cpp`. Not tested in the headset yet. The words of `urami.txt` and `sumigakure.txt` (shipped
+empty, read live) are at the top of the two headers; without its file each is the old jutsu again
+(Chi-Homura's healing fire, Kemuri's smoke alone). The costs are `ki.txt`'s.
+
+- **Urami** is Chi-Homura's fire and toggle, lit by its hand sign alone (the owner, 2026-12-17: "Remove chi
+  homura from RT with kantana"; `gesture trigger` in `chi_homura.txt` brings the hold back), with no healing
+  and no fire round the body. A blade's cut that
+  does damage marks the enemy (a small fire on the chest, bigger with the second
+  mark); the third (the second with two hands) bursts: one strike more, the game's Stun (no boss or duelist)
+  and 0.1 Ki. While it is lit every enemy falls one strike sooner. No Ki for a burst: it goes out.
+  - The burst's extra strike is given as RealHit makes the cut (`StrikeFloor`, `GrudgeCut`), so that the kill,
+    the finisher and the cut limbs are judged with it; the damage step (`HitLog.cpp`) counts the mark. Kicks,
+    fists, arrows, kunai, the echoes of Ghost Host and the game's own finishers mark nothing.
+  - II (Tatari) and III (Onryō-giri) are the skill tree's, or `rank` in the file.
+- **Sumigakure** sets off the game's smoke bomb (Kemuri's), then for 8 s (12 with two hands) the enemies'
+  meters for you fill at x0.05 past 2 m (`SneakNotice.h SuppressNoticeUntil`). A strike, another art or a
+  sprint ends it. In the ink the tanto's assassination is armed standing too.
+  - The look is the Shura realm's painter (`render/Realm.cpp`): the view's edges, the hands and the blade as
+    ink (`shaders/realm.hlsl` `extra.z`; only with the game's depth), black wisps round the feet. One scene a
+    pair, held on made frames as the realm is. While the realm is open it is drawn instead.
+  - II is the skill tree's, or `rank` in the file; III (Sumi-uchi) is not built.
+
+**Log lines:** `Urami: LIT x1.0: ...`, `Urami: <who> marked 1 of 3`, `hits to kill: <who>: Urami's burst: the
+strike ...`, `Urami: BURST on <who>`, `Urami: the burst on <who>: paid 0.10 Ki; STUNNED`, `Urami: OUT: ...`;
+`Sumigakure: 1 of 1 of the game's smoke bombs set off ...`, `Sumigakure: the ink for 8.0 s ...`, `Sumigakure:
+the ink drawn in the eyes ...`, `sneak: noticing x0.05 (... Sumigakure's ink)`, `Sumigakure: the ink lifts after
+... (<why>)`.
+
+### 2.12 Gofu and Hitodama (2026-12-17, wave A2 of [JUTSU-TREE.md](JUTSU-TREE.md))
+
+The code: `jutsu/Gofu.h`, `jutsu/Hitodama.h` (pure: `gofu_selftest`, `hitodama_selftest`), `jutsu/GofuGame.cpp`,
+`jutsu/HitodamaGame.cpp`, `render/Paper.cpp` with `shaders/paper.hlsl`. Not tested in the headset yet. The words
+of `gofu.txt` and `hitodama.txt` (shipped empty, read live) are at the top of the two headers; without its file
+an art is not cast.
+
+- **Gofu:** 3 paper talismans (two hands 5) for 20 s; each takes one blow that lands, a heavy one burns two.
+  It answers the game's damage step before Genjutsu's swap. II (Kaeshi) staggers the striker; III is not built.
+- **Hitodama:** a quarter of your most health over 1.5 s (two hands 37%); refused at full health. II (Shiryō)
+  +8% for each enemy slain near you in the last 30 s, III (Nagori) 1% a second for 15 s after.
+
+**Log lines:** `gofu: UP: 3 talismans ...`, `gofu: ABSORBED a blow of ...`, `gofu: the ward FADES`, `hitodama:
+CAST: 25% ...`, `hitodama: healed ... -> ...`, `hitodama: REFUSED: full health`.
 
 ## 3. Ghost Host clones as real fighters on Jin's side
 

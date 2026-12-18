@@ -158,9 +158,18 @@ add_library(tsushimavr SHARED
     src/game/TrainingYardGame.cpp
     src/game/GhostClones.cpp
     src/game/JutsuGame.cpp
+    src/game/ArtFlightGame.cpp
+    src/game/OnibiGame.cpp
+    src/game/TsukumoGame.cpp
     src/game/JutsuLoadoutGame.cpp
+    src/game/SkillTreeGame.cpp
     src/game/GenjutsuGame.cpp
     src/game/KanashibariGame.cpp
+    src/game/UramiGame.cpp
+    src/game/SumigakureGame.cpp
+    src/game/jutsu/GofuGame.cpp
+    src/game/jutsu/HitodamaGame.cpp
+    src/game/IkazuchiGame.cpp
     src/game/KiGame.cpp
     src/game/GadgetKiGame.cpp
     src/game/SneakNotice.cpp
@@ -219,7 +228,9 @@ add_library(tsushimavr SHARED
     src/render/StereoReproject.cpp
     src/render/Sparks.cpp
     src/render/Flame.cpp
+    src/render/Bolt.cpp
     src/render/Realm.cpp
+    src/render/Paper.cpp
     src/game/JutsuSound.cpp
     src/game/ShieldSoundGame.cpp
     src/render/Vignette.cpp
@@ -247,7 +258,7 @@ target_include_directories(tsushimavr PRIVATE
 # (render/ShaderSet.h). A tester's NVIDIA driver overflowed its compiler's stack on the DXBC,
 # and then on the DXIL: the shaders are now straight code (no loops, dynamic indexing or
 # discard), and the debug lines have a blit of their own (xr_blit_debug).
-set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame realm gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window fg_shadow_hold fg_body_hold)
+set(TSV_SHADERS xr_blit xr_blit_debug xr_panel highlight sparks flame bolt realm paper gadget_mesh hud hud_mip calibration_panel vignette skip_ring controller_overlay vr_menu stereo_reproject title_grade xr_blit_sharp menu_realm ui_window fg_shadow_hold fg_body_hold)
 set(TSV_SHADER_GEN "${CMAKE_BINARY_DIR}/generated/shaders")
 file(MAKE_DIRECTORY "${TSV_SHADER_GEN}")
 file(GLOB TSV_DXC_FOUND "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/dxc.exe")
@@ -4096,11 +4107,63 @@ tsv_selftest(genjutsu_selftest)
 #   build\bin\kanashibari_selftest.exe
 tsv_selftest(kanashibari_selftest)
 
+# Ikazuchi, the lightning (src/game/Ikazuchi.h) and its look (src/render/BoltMath.h): ikazuchi.txt,
+# the aim's cone, II's jumps, the splash's stun (never a boss or duelist), the cost only on a strike,
+# the cast's life, the registration, one bolt for both eyes, the made frame's hold.
+#   build\bin\ikazuchi_selftest.exe
+tsv_selftest(ikazuchi_selftest)
+
+# Onibi, the fire thrown by hand (src/game/Onibi.h), and the thrown arts' shared helpers
+# (src/game/ArtHelp.h): onibi.txt, the throw from the hand's motion, the palm, the carrier, the look.
+#   build\bin\onibi_selftest.exe
+tsv_selftest(onibi_selftest)
+# Tsukumo, the ghost kunai (src/game/Tsukumo.h): tsukumo.txt, the ring and its strikes, who they go
+# at, how the ring keeps clear of the hands and the view, the carrier.
+#   build\bin\tsukumo_selftest.exe
+tsv_selftest(tsukumo_selftest)
+
 # The jutsu's synthesized sounds (src/game/JutsuSynth.h): lengths, peaks, silent ends, the ticks'
 # rising pitch, the drone's seamless loop, the pan and the WAV. `--write-wavs <dir>` writes each
 # (docs/jutsu-sounds/).
 #   build\bin\jutsu_synth_selftest.exe
 tsv_selftest(jutsu_synth_selftest)
+
+# Urami, the blade's grudge (src/game/Urami.h; docs/JUTSU-TREE.md 2.3): urami.txt, Chi-Homura's
+# fire as Urami's, the marks and the burst, Ki for a burst, hits to kill while lit, the flare, the
+# hum, and the II and III upgrades' pure parts.
+#   build\bin\urami_selftest.exe
+tsv_selftest(urami_selftest)
+
+# Sumigakure, the ink smoke (src/game/Sumigakure.h; docs/JUTSU-TREE.md 2.3): sumigakure.txt, how long
+# it lasts and what ends it, the enemies' noticing in it, and its look (the painter's, the wisps).
+#   build\bin\sumigakure_selftest.exe
+tsv_selftest(sumigakure_selftest)
+# Gofu, the ward (src/game/jutsu/Gofu.h, docs/JUTSU-TREE.md 2.3): gofu.txt, the talismans a cast
+# raises, only a blow that lands burning one (the game's estimates of it none), the heavy blow, the
+# break, the fade, the drop, Kaeshi's stagger and Kekkai's stub, who goes first of the lethal guards,
+# the talismans' looks and their burst, its sounds.
+#   build\bin\gofu_selftest.exe
+tsv_selftest(gofu_selftest)
+# Gofu's paper talismans drawn (src/render/Paper.cpp, shaders/paper.hlsl) on the software device: the
+# paper, its letter, the burn, the depth's cut, the made frame's hold. PAPER_DUMP=<file.ppm> writes the
+# picture to look at.
+#   build\bin\paper_selftest.exe
+add_executable(paper_selftest tests/paper_selftest.cpp src/render/Paper.cpp src/render/ShaderSet.cpp)
+target_include_directories(paper_selftest PRIVATE src "${TSV_SHADER_GEN}")
+add_dependencies(paper_selftest tsv_shaders)
+target_compile_definitions(paper_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX=)
+target_compile_options(paper_selftest PRIVATE /permissive- /utf-8 /W3)
+target_link_libraries(paper_selftest PRIVATE d3d12 d3dcompiler dxgi gdi32)
+set_target_properties(paper_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+# Hitodama, the soul flame (src/game/jutsu/Hitodama.h, docs/JUTSU-TREE.md 2.3): hitodama.txt, full
+# health refused, the heal over its time (never past the most, a hit taken not undone), II's slain
+# near, III's slow mend, the soul flames' paths and their look, and its sound.
+#   build\bin\hitodama_selftest.exe
+tsv_selftest(hitodama_selftest)
 
 # The switch-file migration (src/core/SwitchMigrate.h): an older version's shipped default brought
 # up to today's, tuned values kept with today's new words added, the player's own and .off left.
@@ -4112,6 +4175,12 @@ tsv_selftest(switch_migrate_selftest)
 # page; the panels' UTF-8 letters (src/debug/DebugPanel.h).
 #   build\bin\jutsu_loadout_selftest.exe
 tsv_selftest(jutsu_loadout_selftest)
+# The skill tree (src/game/SkillTree.h, SkillTreeSave.h, SkillSynth.h): the nodes, learn and respec,
+# the deeds, the save's files, the VR menu's Skills page walked through. `--preview <dir>` writes its
+# pictures for tools/menu_ink_image.py, `--write-wav <file>` the "learned" chime.
+#   build\bin\skill_tree_selftest.exe
+tsv_selftest(skill_tree_selftest SOURCES src/debug/WideGlyphs.cpp)
+target_compile_definitions(skill_tree_selftest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 # xrEndFrame's time by the frame's layers, the swapchain ledger and the stall guard
 # (src/xr/LayerStall.h, docs/XR-ENDFRAME-STALL.md).
 #   build\bin\layer_stall_selftest.exe

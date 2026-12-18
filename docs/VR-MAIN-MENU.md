@@ -499,7 +499,7 @@ menu. We should make a rule that it's only one word per button that we're offeri
   save, a tale, a jutsu, a worn piece, a loadout class) keep those names. Page titles are not
   buttons ("War table", "Training yard", "Quit game" stay as headings).
 - **The pages' names** are one table, `InGameMenu.h` `kPageNames` (Inventory, War, Equipment,
-  Samurai, Settings, Jutsu, Training). The old names still find their page (`kOldPageNames`,
+  Samurai, Settings, Skills, Training). The old names still find their page (`kOldPageNames`,
   `PageNameNow`: AddPage, HasPage, OpenPage and PageShown map War table, Training yard, Make your
   samurai and Jutsu loadout to the new ones).
 - **Checked:** `in_game_menu_selftest` walks the page names, the first page's and the quit's

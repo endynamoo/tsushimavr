@@ -13,6 +13,10 @@
 
 #include "core/ShippedDefaults.h"
 #include "game/HandSigns.h"
+#include "game/JutsuArts.h"
+
+#include "jutsu_registries.h"
+#include "owner_signs.h"
 
 using namespace tsv;
 namespace hs = tsv::handsigns;
@@ -131,6 +135,27 @@ hs::Recognizer Make(const std::string& text) {
     hs::Recognizer r;
     r.SetConfig(hs::Parse(true, text));
     return r;
+}
+
+// The shipped table as it is in use with `arts` registered (JutsuArts.h ActiveTable).
+hs::Recognizer Shipped(const jutsu::Registry& arts, const std::string& more = "") {
+    hs::Recognizer r;
+    r.SetConfig(jutsu::ActiveTable(hs::Parse(true, hs::kBetaTable + more), arts));
+    return r;
+}
+// ... today: the four old spells' stand-ins, none of the new arts.
+hs::Recognizer Now() { return Shipped(testarts::Today()); }
+
+// The spell `cast` casts ("" none): its effect, or the old spell's id while one stands in for it.
+std::string Id(const hs::Recognizer& r, int cast, const jutsu::Registry& arts = testarts::Today()) {
+    if (cast < 0 || cast >= static_cast<int>(r.config().spells.size())) return "";
+    const std::string effect = r.config().spells[static_cast<size_t>(cast)].effect;
+    jutsu::Spell s = jutsu::Spell::Count;
+    if (jutsu::SpellOfId(effect, &s)) {
+        if (const jutsu::OldSpell* o = jutsu::StandsFor(arts, s)) return o->id;
+        return jutsu::SpellId(s);
+    }
+    return effect;
 }
 
 // Into the stance (0.35 s of the clap).
@@ -708,26 +733,27 @@ void TestBetaTable() {
     }
     Check("beta: shipped is kBetaTable", shipped == hs::kBetaTable);
     const hs::Config c = hs::Parse(true, hs::kBetaTable);
-    Check("beta: eight spells, none bad", c.on && !c.builtIn && c.spells.size() == 8 && c.badLines == 0);
+    Check("beta: fifteen spells, none bad", c.on && !c.builtIn && c.spells.size() == 15 && c.badLines == 0);
     Check("beta: x only (the simple recognizer)", !c.axes);
-    Check("beta: hold 0.15, menutap 1, step 90, tolerance 29, timeout 2.7, purity 47 (a third easier, 2026-12-15)",
+    Check("beta: hold 0.15, menutap 1, step 90, tolerance 29, timeout 2.7, purity 47, settle 0.1",
           Near(c.hold, 0.15f) && Near(c.menuTap, 1.0f) && Near(c.step, 90.0f) && Near(c.tolerance, 29.0f) &&
-              Near(c.timeout, 2.7f) && Near(c.purity, 47.0f));
-    const char* ids[] = {"ghost_host", "chi_homura", "kemuri", "guide"};
-    const hs::Sign signs[] = {hs::Sign{0, 1}, hs::Sign{1, 0}, hs::Sign{0, -1}, hs::Sign{-1, 0}};
-    for (int i = 0; i < 4; ++i) {
-        Check("beta: the spell's sign", c.spells[i].id == ids[i] && c.spells[i].effect == ids[i] &&
-                                            c.spells[i].signs.size() == 1 && c.spells[i].signs[0] == signs[i]);
-    }
-    // Each casts from its tip: 65 degrees is enough (90 - 29 = 61).
-    const float tips[4][2] = {{0.0f, 65.0f}, {65.0f, 0.0f}, {0.0f, -65.0f}, {-65.0f, 0.0f}};
-    for (int i = 0; i < 4; ++i) {
-        hs::Recognizer r = Make(hs::kBetaTable);
+              Near(c.timeout, 2.7f) && Near(c.purity, 47.0f) && Near(c.settle, 0.1f, 1e-4f));
+    std::string clash;
+    Check("beta: no chain is another's or starts another's", hs::Collisions(c, &clash) == 0 && clash.empty());
+    // Each single sign casts from its tip: 65 degrees is enough (90 - 29 = 61), held 0.15 s. Today's
+    // four, and the full table's two.
+    const struct {
+        const char* id;
+        float left, right;
+    } tips[] = {{"ghost_host", 0.0f, 65.0f}, {"guide", -65.0f, 0.0f}, {"chi_homura", 65.0f, 0.0f}, {"kemuri", 0.0f, -65.0f}};
+    for (const auto& t : tips) {
+        hs::Recognizer r = Now();
         Enter(&r);
-        Seen s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.12f);
+        Seen s = Run(&r, Sign(Clap(), t.left, t.right), 0.12f);
         const bool early = s.cast < 0;
-        s = Run(&r, Sign(Clap(), tips[i][0], tips[i][1]), 0.06f);
-        Check("beta: a 65-degree tip held 0.15 s casts its spell", early && s.cast == i);
+        s = Run(&r, Sign(Clap(), t.left, t.right), 0.06f);
+        Check((std::string("beta today: a 65-degree tip held 0.15 s casts ") + t.id).c_str(),
+              early && Id(r, s.cast) == t.id);
     }
     bool migrated = false;
     Check("migrate: the old shipped text is read as the beta's",
@@ -750,7 +776,7 @@ void TestBetaTable() {
         const std::string got = hs::Migrated(tuned, &migrated);
         const hs::Config c = hs::Parse(true, got);
         Check("migrate: tuned seven gets the secret, keeps menutap 0.2",
-              migrated && c.spells.size() == 8 && c.spells[7].id == "kanashibari" && Near(c.menuTap, 0.2f, 1e-4f) &&
+              migrated && c.spells.size() == 15 && jutsu::IsShippedTable(c) && Near(c.menuTap, 0.2f, 1e-4f) &&
                   c.badLines == 0 && c.probe);
         std::string own2 = tuned + "spell mine L+90R+90 R+90\n";
         Check("migrate: a tuned table with the player's own spell is kept", hs::Migrated(own2, &migrated) == own2 &&
@@ -761,6 +787,8 @@ void TestBetaTable() {
     }
     Check("migrate: the four-spell beta is read as the seven",
           hs::Migrated(hs::kBetaFour, &migrated) == hs::kBetaTable && migrated);
+    Check("migrate: the Legends copies' table (v0.3.5's) is read as today's",
+          hs::Migrated(hs::kBetaLegends, &migrated) == hs::kBetaTable && migrated);
     Check("migrate: the five-spell beta is read as the seven",
           hs::Migrated(hs::kBetaFive, &migrated) == hs::kBetaTable && migrated);
     Check("migrate: the six-spell beta is read as the eight",
@@ -778,51 +806,36 @@ void TestBetaTable() {
         tuned.replace(tuned.find("hold 0.15"), 9, "hold 0.3");
         const hs::Config c9 = hs::Parse(true, hs::Migrated(tuned, &migrated));
         Check("migrate: a tuned four-sign table gets the three signs, keeps hold 0.3",
-              migrated && c9.spells.size() == 8 && c9.spells[7].id == "kanashibari" && c9.spells[7].signs.size() == 3 &&
+              migrated && c9.spells.size() == 15 && jutsu::ChainOf(c9, jutsu::Spell::Kanashibari) == "L+90R-90 out in" &&
                   Near(c9.hold, 0.3f, 1e-4f) && c9.badLines == 0);
     }
-    // Genjutsu: both hands forward at once, a sign no other spell starts with.
-    const hs::Spell& gen = c.spells[6];
-    Check("beta: genjutsu's sign", gen.id == "genjutsu" && gen.signs.size() == 1 &&
-                                       gen.signs[0] == (hs::Sign{1, 1}));
-    for (const hs::Spell& other : c.spells) {
-        if (other.id == "genjutsu") continue;
-        Check("beta: genjutsu's sign starts no other spell", other.signs.empty() || !(other.signs[0] == gen.signs[0]));
-    }
+    // Today: the one- and two-hand signs that cast at once, and Hachiman's chain.
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Seen s = Run(&r, Sign(Clap(), 80.0f, 80.0f), 0.3f);
-        Check("beta: both forward casts genjutsu", s.cast == 6);
+        Check("beta: both forward casts genjutsu", Id(r, s.cast) == "genjutsu");
     }
-    const hs::Spell& dog = c.spells[5];
-    Check("beta: the spirit dog's sign", dog.id == "spirit_dog" && dog.signs.size() == 1 &&
-                                             dog.signs[0] == (hs::Sign{-1, 1}));
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Seen s = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
-        Check("beta: left back, right forward casts the spirit dog", s.cast == 5);
+        Check("beta today: left back, right forward casts the spirit dog", Id(r, s.cast) == "spirit_dog");
     }
-    // Hachiman's Fury: both back, then both forward; no other spell starts with its first sign.
-    const hs::Spell& fury = c.spells[4];
-    Check("beta: hachiman's two signs", fury.id == "hachiman" && fury.signs.size() == 2 &&
-                                            fury.signs[0] == (hs::Sign{-1, -1}) &&
-                                            fury.signs[1] == (hs::Sign{1, 1}));
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Seen s = Run(&r, Sign(Clap(), -80.0f, -80.0f), 0.3f);
         const bool waits = s.cast < 0;
-        s = Run(&r, Sign(Clap(), 80.0f, 80.0f), 0.3f);
-        Check("beta: back then forward casts hachiman", waits && s.cast == 4);
+        s = Run(&r, Sign(Clap(), 80.0f, 80.0f), 0.17f);
+        Check("beta today: back then forward casts hachiman, no clasp between", waits && Id(r, s.cast) == "hachiman");
     }
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Seen s = Run(&r, Sign(Clap(), -80.0f, -80.0f), 0.3f);
         s = Run(&r, Sign(Clap(), 80.0f, 0.0f), 0.3f);
-        Check("beta: back then only the left forward is not hachiman", s.cast != 4);
+        Check("beta: back then only the left forward is not hachiman", s.cast < 0);
     }
 }
 
@@ -866,7 +879,7 @@ void TestTips() {
                                                  Near(fwd, 0.0f, 0.5f));
     }
     const hs::Config c = hs::Parse(true, hs::kBetaTable);
-    const hs::Spell& k = c.spells[7];
+    const hs::Spell& k = c.spells[3];
     Check("kanashibari: its three signs", k.id == "kanashibari" && k.signs.size() == 3 &&
                                               k.signs[0] == (hs::Sign{1, -1}) && k.signs[1].tip == 1 &&
                                               k.signs[2].tip == -1);
@@ -887,7 +900,7 @@ void TestTips() {
     chain.push_back(k.signs[1]);
     Check("next tip: in after out", hs::NextTip(c, chain) == -1);
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Check("kanashibari: enter", Enter(&r));
         Seen a = Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
         Check("kanashibari: the first sign casts nothing", a.accepted == 1 && a.lastN == 1 && a.cast < 0);
@@ -896,11 +909,11 @@ void TestTips() {
                                                           o.cancelled == hs::Cancel::None &&
                                                           r.state() == hs::State::Stance && o.hand == 2);
         Seen i = Run(&r, Tipped2(Clap(), -80.0f, 0.08f), 0.3f);
-        Check("kanashibari: both in casts it", i.cast == 7 && i.cancelled == hs::Cancel::None);
+        Check("kanashibari: both in casts it", Id(r, i.cast) == "kanashibari" && i.cancelled == hs::Cancel::None);
     }
     {
         // Only one hand out: no sign.
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
         hs::Input in = Tipped2(Clap(), 85.0f);
@@ -910,7 +923,7 @@ void TestTips() {
     }
     {
         // Both tipped in where out is wanted: no sign.
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
         Seen o = Run(&r, Tipped2(Clap(), -85.0f), 0.4f);
@@ -927,14 +940,14 @@ void TestTips() {
     }
     {
         // Hands apart past the clap's 20 cm with no tip wanted: cancelled, as before.
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Seen o = Run(&r, Tipped2(Clap(), 0.0f, 0.15f), 0.5f);
         Check("tip: apart with no chain still cancels", o.cancelled == hs::Cancel::Apart);
     }
     {
         // Out, then nothing: the chain times out (a fizzle), the stance stays.
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
         Run(&r, Tipped2(Clap(), 85.0f), 0.3f);
@@ -943,30 +956,30 @@ void TestTips() {
     }
     {
         // The triggers let go while the chain waits for its tip: no fizzle.
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
         hs::Input in = Tipped2(Clap(), 85.0f);
         in.hands.trigger[0] = in.hands.trigger[1] = 0.0f;
         Seen o = Run(&r, in, 0.3f);
         Seen i = Run(&r, Tipped2(Clap(), -85.0f), 0.3f);
-        Check("tip: the triggers let go do not fizzle it", o.fizzled == hs::Fizzle::None && o.lastN == 2 && i.cast == 7);
+        Check("tip: the triggers let go do not fizzle it", o.fizzled == hs::Fizzle::None && o.lastN == 2 && Id(r, i.cast) == "kanashibari");
     }
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Seen s2 = Run(&r, Sign(Clap(), -80.0f, 80.0f), 0.3f);
-        Check("tip: the spirit dog still casts by itself", s2.cast == 5);
+        Check("tip: the spirit dog still casts by itself", Id(r, s2.cast) == "spirit_dog");
     }
     // 2026-12-15: after L+90R-90 only the tips go on with the chain: see TestOwnerKanashibari
     // (the owner's controllers; this file's own base holds the hands sideways, where a turn about
     // the palm is a side tip).
     {
         // A single sign is never locked: R-90 alone is still Kemuri.
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Seen k = Run(&r, Sign(Clap(), 0.0f, -80.0f), 0.3f);
-        Check("lock: no chain, Kemuri casts", k.cast == 2);
+        Check("lock: no chain, Kemuri casts", Id(r, k.cast) == "kemuri");
     }
     {
         const hs::Config c2 = hs::Parse(true, hs::kBetaTable);
@@ -976,7 +989,7 @@ void TestTips() {
         out.tip = 1;
         Check("passed over: not the next sign", !hs::PassedOver(c2, ch, out));
         Check("passed over: never on an empty chain", !hs::PassedOver(c2, {}, hs::Sign{0, -1}));
-        Check("toward: kanashibari", hs::Toward(c2, ch) == 7 && hs::Toward(c2, {}) == -1 &&
+        Check("toward: kanashibari", hs::Toward(c2, ch) == 3 && hs::Toward(c2, {}) == -1 &&
                                          hs::Toward(c2, {hs::Sign{0, 1}}) == 0);
         Check("tip score: 90 out is 1", Near(hs::TipScore(0.0f, 90.0f, 1, 1), 1.0f, 1e-4f) &&
                                             Near(hs::TipScore(0.0f, -90.0f, 0, 1), 1.0f, 1e-4f));
@@ -1071,7 +1084,7 @@ void TestOwnerKanashibari() {
                                                          Near(hs::WholeTip(-72.0f, true, -60.0f), -72.0f));
     // The replay: the probe lines of 13:46:22.446-22.885, each held ~0.11 s, then out and in.
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         bool in = false;
         hs::Input clap = OwnerClap();
         clap.dt = kFrame;
@@ -1087,12 +1100,12 @@ void TestOwnerKanashibari() {
                   r.chain().size() == 1 && r.chain()[0] == (hs::Sign{1, -1}));
         Seen o = Run(&r, OwnerTip(85.0f), 0.3f);
         Seen i = Run(&r, OwnerTip(-80.0f), 0.3f);
-        Check("owner: then out and in cast Kanashibari", o.lastN == 2 && i.cast == 7);
+        Check("owner: then out and in cast Kanashibari", o.lastN == 2 && Id(r, i.cast) == "kanashibari");
     }
     {
         // After L+90R-90 no angle sign is taken: the owner's log made Kemuri's R-90, Genjutsu's
         // L+90R+90 and Chi-Homura's L+90 on the way. None is taken, and the tips still cast.
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         hs::Input clap = OwnerClap();
         clap.dt = kFrame;
         for (int i = 0; i < 40; ++i) r.Update(clap);
@@ -1108,40 +1121,40 @@ void TestOwnerKanashibari() {
                                                                r.state() == hs::State::Stance);
         Run(&r, OwnerTip(85.0f), 0.3f);
         Seen i = Run(&r, OwnerTip(-80.0f), 0.3f);
-        Check("lock: and it casts", i.cast == 7);
+        Check("lock: and it casts", Id(r, i.cast) == "kanashibari");
     }
     {
         // The right hand alone back is still Kemuri; with the left 35 forward at once, the pair.
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Seen k = Run(&r, Sign(Clap(), 10.0f, -80.0f), 0.3f);
-        Check("pair: the right back, the left 10: Kemuri", k.cast == 2);
-        hs::Recognizer r2 = Make(hs::kBetaTable);
+        Check("pair: the right back, the left 10: Kemuri", Id(r, k.cast) == "kemuri");
+        hs::Recognizer r2 = Now();
         Enter(&r2);
         Seen p = Run(&r2, Sign(Clap(), 35.0f, -80.0f), 0.3f);
         Check("pair: the right back, the left 35 forward: L+90R-90, nothing cast",
               p.cast < 0 && r2.chain().size() == 1 && r2.chain()[0] == (hs::Sign{1, -1})); 
-        hs::Recognizer r3 = Make(hs::kBetaTable);
+        hs::Recognizer r3 = Now();
         Enter(&r3);
         Seen d = Run(&r3, Sign(Clap(), -40.0f, 75.0f), 0.3f);
-        Check("pair: the left 40 back, the right 75 forward: the Spirit Dog", d.cast == 5);
+        Check("pair: the left 40 back, the right 75 forward: the Spirit Dog", Id(r3, d.cast) == "spirit_dog");
     }
 }
 
 // 2026-12-15: the stance's let-go grace (kLetGoGraceS).
 void TestGrace() {
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         hs::Input one = Clap();
         one.hands.grip[0] = one.hands.trigger[0] = 0.0f;
         Seen s = Run(&r, one, 1.0f);
         Check("grace: one hand let go never ends it", s.cancelled == hs::Cancel::None && r.state() == hs::State::Stance);
         Seen k = Run(&r, Sign(one, 0.0f, -80.0f), 0.3f);
-        Check("grace: and a sign still casts", k.cast == 2);
+        Check("grace: and a sign still casts", Id(r, k.cast) == "kemuri");
     }
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Run(&r, Sign(Clap(), 80.0f, -80.0f), 0.3f);
         Seen g = Run(&r, Let(Clap()), 0.25f);
@@ -1149,13 +1162,322 @@ void TestGrace() {
               g.cancelled == hs::Cancel::None && g.last.graceGrip && r.chain().size() == 1);
         Seen o = Run(&r, Tipped2(Clap(), 85.0f, 0.15f), 0.3f);
         Seen i = Run(&r, Tipped2(Clap(), -80.0f, 0.08f), 0.3f);
-        Check("grace: then the tips cast", o.lastN == 2 && i.cast == 7);
+        Check("grace: then the tips cast", o.lastN == 2 && Id(r, i.cast) == "kanashibari");
     }
     {
-        hs::Recognizer r = Make(hs::kBetaTable);
+        hs::Recognizer r = Now();
         Enter(&r);
         Seen g = Run(&r, Let(Clap()), 0.5f);
         Check("grace: both let go 0.5 s ends it", g.cancelled == hs::Cancel::Grip && r.state() != hs::State::Stance);
+    }
+}
+
+// --- The onryō's arts (docs/JUTSU-TREE.md 2.1, 5; 2026-12-17) -----------------------------------
+
+// The hands at a chain's sign word ("L-90R+90"), 80 degrees each.
+hs::Input At(const std::string& word) {
+    hs::Sign sign;
+    hs::ParseSign(word, &sign, 90.0f);
+    return Sign(Clap(), 80.0f * static_cast<float>(sign.l), 80.0f * static_cast<float>(sign.r));
+}
+
+// A chain made as the hands pose it: each sign `holdS`, the clasp `claspS` between. What it cast
+// ("" nothing within `afterS` after the last sign).
+std::string Make(hs::Recognizer* r, const jutsu::Registry& arts, const std::string& chain, float holdS, float claspS,
+                 float afterS = 0.0f) {
+    Run(r, Let(Clap()), 0.5f);
+    if (!Enter(r)) return "no stance";
+    const std::vector<std::string> words = hs::Words(chain);
+    for (size_t i = 0; i < words.size(); ++i) {
+        Seen s;
+        if (words[i] == "out" || words[i] == "in") {
+            s = Run(r, Tipped2(Clap(), words[i] == "out" ? 85.0f : -80.0f, 0.1f), holdS);
+        } else {
+            s = Run(r, At(words[i]), holdS);
+        }
+        if (s.cast >= 0) return Id(*r, s.cast, arts) + (i + 1 < words.size() ? " too soon" : "");
+        if (i + 1 < words.size()) Run(r, Clap(), claspS);
+    }
+    const Seen s = Run(r, Clap(), afterS);
+    return Id(*r, s.cast, arts);
+}
+
+void TestArts() {
+    // Every art registered: the shipped table as it is, and every chain casts its own art.
+    const jutsu::Registry full = testarts::Full();
+    const hs::Config shipped = hs::Parse(true, hs::kBetaTable);
+    {
+        const hs::Config all = jutsu::ActiveTable(shipped, full);
+        bool same = all.spells.size() == shipped.spells.size();
+        for (size_t i = 0; same && i < all.spells.size(); ++i) {
+            same = all.spells[i].id == shipped.spells[i].id && hs::SameSigns(all.spells[i].signs, shipped.spells[i].signs);
+        }
+        Check("arts: all registered, the table is the shipped one", same && hs::Collisions(all) == 0);
+    }
+    for (const jutsu::SpellInfo& row : jutsu::kSpellTable) {
+        hs::Recognizer r = Shipped(full);
+        Check((std::string("arts: its chain casts ") + row.id).c_str(), Make(&r, full, row.signs2h, 0.2f, 0.15f) == row.id);
+        // The hands that never rest at the clasp (the owner's cross it in 0.06 s): held a little longer.
+        hs::Recognizer quick = Shipped(full);
+        Check((std::string("arts: the hands through the clasp in 0.06 s, the art held 0.3 s: ") + row.id).c_str(),
+              Make(&quick, full, row.signs2h, 0.3f, 0.06f) == row.id);
+    }
+    // The settle: one hand first out of the school's sign is no art (the left back first from
+    // L-90R+90 leaves R+90, Kagefumi's), however long.
+    {
+        hs::Recognizer r = Shipped(full);
+        Enter(&r);
+        Run(&r, At("L-90R+90"), 0.2f);
+        Seen s = Run(&r, At("R+90"), 0.6f);
+        Check("settle: what is left of the school's sign is no art", s.cast < 0 && s.accepted == 0);
+        s = Run(&r, Clap(), 0.15f);
+        s = Run(&r, At("R+90"), 0.2f);
+        Check("settle: after the clasp it is", Id(r, s.cast, full) == "kagefumi");
+    }
+    // ... and a sign passed on the way to the art, under hold + settle, is none either.
+    {
+        hs::Recognizer r = Shipped(full);
+        Enter(&r);
+        Run(&r, At("R-90"), 0.2f);
+        Run(&r, Clap(), 0.03f);
+        Seen s = Run(&r, At("L+90"), 0.2f);
+        const bool held = s.cast < 0 && s.last.settleWait == false && s.accepted == 0;
+        s = Run(&r, At("L+90"), 0.08f);
+        Check("settle: no clasp: the art counts at hold + settle", held && Id(r, s.cast, full) == "gofu");
+        hs::Recognizer rested = Shipped(full);
+        Enter(&rested);
+        Run(&rested, At("R-90"), 0.2f);
+        Run(&rested, Clap(), 0.13f);
+        s = Run(&rested, At("L+90"), 0.17f);
+        Check("settle: the clasp rested: at the hold alone", Id(rested, s.cast, full) == "gofu");
+    }
+    // A chain with one way on needs no clasp (nothing to mistake): Urami's, and a player's own.
+    Check("settle: only where the next sign decides", hs::Ambiguous(shipped, {hs::Sign{0, -1}}) &&
+                                                          !hs::Ambiguous(shipped, {hs::Sign{-1, -1}}) &&
+                                                          !hs::Ambiguous(shipped, {hs::Sign{0, 1}}));
+    // The same-way pair: the left hand 0.2 s before the right on the way to both back is no guide.
+    {
+        hs::Recognizer r = Shipped(full);
+        Enter(&r);
+        bool none = true;
+        for (float right = -30.0f; right >= -58.0f; right -= 1.5f) {  // 1.5 deg a frame: 0.21 s
+            none = none && Run(&r, Sign(Clap(), -80.0f, right), kFrame).cast < 0;
+        }
+        Seen s = Run(&r, At("L-90R-90"), 0.2f);
+        Check("same way: the left first on the way to both back is no guide", none && s.cast < 0 && r.chain().size() == 1 &&
+                                                                                   r.chain()[0] == (hs::Sign{-1, -1}));
+        // ... but a guide made with the right hand resting a little back too opens as before.
+        hs::Recognizer g = Shipped(full);
+        Enter(&g);
+        Seen a = Run(&g, Sign(Clap(), -80.0f, -40.0f), 0.14f);
+        Seen b = Run(&g, Sign(Clap(), -80.0f, -40.0f), 0.04f);
+        Check("same way: the guide with the right resting 40 back opens at the hold", a.cast < 0 && Id(g, b.cast, full) == "guide");
+    }
+}
+
+// Nothing players have today is lost: at every stage of the merge each of the eight spells is cast by
+// its present sign (the Legends copies' table), until the art that takes its place is registered; and
+// every registered art has a sign that casts it.
+void TestStages() {
+    struct Stage {
+        const char* name;
+        jutsu::Registry arts;
+    };
+    const Stage stages[] = {
+        {"today", testarts::Today()},
+        {"A5 (urami, sumigakure)", testarts::With({"urami", "sumigakure"})},
+        {"A5, A2", testarts::With({"urami", "sumigakure", "gofu", "hitodama"})},
+        {"A2 alone", testarts::With({"gofu", "hitodama"})},
+        {"A4 alone", testarts::With({"ikazuchi"})},
+        {"A3 alone", testarts::With({"onibi", "tsukumo"})},
+        {"A5, A2, A4", testarts::With({"urami", "sumigakure", "gofu", "hitodama", "ikazuchi"})},
+        {"all of wave A", testarts::With({"urami", "sumigakure", "gofu", "hitodama", "ikazuchi", "onibi", "tsukumo"})},
+    };
+    const hs::Config legends = hs::Parse(true, hs::kBetaLegends);
+    const hs::Config shipped = hs::Parse(true, hs::kBetaTable);
+    for (const Stage& stage : stages) {
+        const std::string at = std::string("stage ") + stage.name + ": ";
+        const hs::Config now = jutsu::ActiveTable(shipped, stage.arts);
+        for (const hs::Spell& spell : legends.spells) {
+            jutsu::Spell s = jutsu::Spell::Count;
+            jutsu::SpellOfId(spell.effect, &s);
+            if (jutsu::OldOf(s) && !jutsu::StandsFor(stage.arts, s)) continue;  // its art has come
+            const std::string chain = jutsu::ChainOf(legends, s);
+            hs::Recognizer r;
+            r.SetConfig(now);
+            Check((at + spell.id + " by its present sign").c_str(),
+                  Make(&r, stage.arts, chain, 0.2f, 0.15f, 1.7f) == spell.id);
+            // ... and when the hands let go after it, as they do today.
+            hs::Recognizer l;
+            l.SetConfig(now);
+            Enter(&l);
+            std::string got;
+            for (const std::string& word : hs::Words(chain)) {
+                const hs::Input in = word == "out" || word == "in" ? Tipped2(Clap(), word == "out" ? 85.0f : -80.0f, 0.1f)
+                                                                   : At(word);
+                const Seen seen = Run(&l, in, 0.2f);
+                if (seen.cast >= 0) got = Id(l, seen.cast, stage.arts);
+                if (got.empty()) Run(&l, Clap(), 0.15f);
+            }
+            if (got.empty()) got = Id(l, Run(&l, Let(Clap()), 0.6f).cast, stage.arts);
+            Check((at + spell.id + ", and let go").c_str(), got == spell.id);
+        }
+        for (int i = 0; i < jutsu::kSpells; ++i) {
+            const jutsu::Spell s = static_cast<jutsu::Spell>(i);
+            if (!stage.arts.Of(s) || jutsu::StandsFor(stage.arts, s)) continue;
+            const std::string chain = jutsu::ChainOf(now, s);
+            hs::Recognizer r;
+            r.SetConfig(now);
+            Check((at + jutsu::SpellId(s) + " has a sign that casts it").c_str(),
+                  !chain.empty() && Make(&r, stage.arts, chain, 0.2f, 0.15f, 1.7f) == jutsu::SpellId(s));
+        }
+    }
+    {
+        // Today's table is the Legends copies', sign for sign: no new sign in anyone's way.
+        const hs::Config now = jutsu::ActiveTable(shipped, testarts::Today());
+        bool same = now.spells.size() == legends.spells.size();
+        for (const hs::Spell& spell : legends.spells) {
+            jutsu::Spell s = jutsu::Spell::Count;
+            same = same && jutsu::SpellOfId(spell.effect, &s) && jutsu::ChainOf(now, s) == jutsu::ChainOf(legends, s);
+        }
+        Check("today: the table is v0.3.5's, sign for sign", same && hs::Collisions(now) == 0);
+        const jutsu::SignsNow signs = jutsu::ActiveSigns(testarts::Today());
+        Check("today: what waits, for the log",
+              signs.old == "urami as chi_homura, ikazuchi as hachiman, tsukumo as spirit_dog, sumigakure as kemuri" &&
+                  signs.left == "gofu, hitodama, onibi, kagefumi, reigan, nukegara, shijima");
+    }
+    {
+        // Urami before Ikazuchi: both back then both forward is still Hachiman's Fury, so Urami keeps
+        // Chi-Homura's sign until Ikazuchi comes.
+        const jutsu::Registry a5 = testarts::With({"urami", "sumigakure"});
+        Check("stage A5: Urami keeps Chi-Homura's sign",
+              jutsu::ChainOf(jutsu::ActiveTable(shipped, a5), jutsu::Spell::Urami) == "L+90" &&
+                  jutsu::ChainOf(jutsu::ActiveTable(shipped, testarts::With({"urami", "ikazuchi"})), jutsu::Spell::Urami) ==
+                      "L-90R-90 L+90R+90");
+    }
+    {
+        // A player's own table is never touched: its old ids cast the art that took their place, by the
+        // player's own signs, whatever is registered.
+        const std::string own = "step 90\nhold 0.2\nspell chi_homura R-90\nspell kemuri L+90\nspell hachiman L-90R-90\n"
+                                "spell dog as spirit_dog L+90R+90 R+90\n";
+        bool migrated = true;
+        Check("own table: not migrated", hs::Migrated(own, &migrated) == own && !migrated);
+        const hs::Config c = hs::Parse(true, own);
+        Check("own table: not the shipped one", !jutsu::IsShippedTable(c));
+        for (const jutsu::Registry& arts : {testarts::Today(), testarts::Full()}) {
+            const hs::Config now = jutsu::ActiveTable(c, arts);
+            Check("own table: kept", now.spells.size() == 4 && jutsu::ChainOf(now, jutsu::Spell::Urami) == "R-90" &&
+                                         jutsu::ChainOf(now, jutsu::Spell::Sumigakure) == "L+90" &&
+                                         jutsu::ChainOf(now, jutsu::Spell::Ikazuchi) == "L-90R-90" &&
+                                         jutsu::ChainOf(now, jutsu::Spell::Tsukumo) == "L+90R+90 R+90");
+            hs::Recognizer r;
+            r.SetConfig(now);
+            const bool old = arts.Of(jutsu::Spell::Urami)->interim;
+            Check("own table: its sign casts", Make(&r, arts, "R-90", 0.3f, 0.1f) == (old ? "chi_homura" : "urami"));
+        }
+        const jutsu::TableCheck check = jutsu::CheckTable(c);
+        Check("own table: the log says the old ids",
+              check.old == "chi_homura as urami, kemuri as sumigakure, hachiman as ikazuchi, spirit_dog as tsukumo");
+        // The shipped spells with the player's settings are the shipped table still.
+        std::string tuned = hs::kBetaLegends;
+        tuned.replace(tuned.find("hold 0.15"), 9, "hold 0.25");
+        const hs::Config t = hs::Parse(true, hs::Migrated(tuned, &migrated));
+        Check("tuned table: today's signs, the player's hold",
+              migrated && Near(t.hold, 0.25f) && jutsu::IsShippedTable(t) &&
+                  jutsu::ChainOf(jutsu::ActiveTable(t, testarts::Today()), jutsu::Spell::Urami) == "L+90");
+    }
+}
+
+// --- The owner's signs, replayed (owner_signs.h) -----------------------------------------------
+
+// A sample as the two controllers' turns: the angles from the owner's base (OwnerSign), or the tips
+// (the world turn WorldTip measures: side about the head's forward, forward about its right).
+hs::Input SampleInput(const ownersigns::Sample& s) {
+    if (s.kind == 'A') return OwnerSign(s.v[0], s.v[1], s.v[2], s.v[3]);
+    hs::Input in = OwnerClap();
+    for (int side = 0; side < 2; ++side) {
+        const float sd = s.v[side * 2], fwd = s.v[side * 2 + 1];
+        const float r[3] = {-fwd, 0.0f, -sd};  // right (1,0,0) by -fwd, forward (0,0,-1) by sd
+        const float n = std::sqrt(r[0] * r[0] + r[2] * r[2]);
+        if (n < 0.01f) continue;
+        const float axis[3] = {r[0] / n, 0.0f, r[2] / n};
+        float base[4];
+        OwnerBase(side, base);
+        WorldTurn(axis, n, base, in.turn[side]);
+    }
+    return in;
+}
+
+struct Replayed {
+    std::string cast;
+    int ms = -1;
+    int settleWaits = 0;
+};
+
+Replayed Replay(hs::Recognizer* r, const ownersigns::Stance& t, const jutsu::Registry& arts) {
+    Replayed out;
+    hs::Input clap = OwnerClap();
+    clap.dt = kFrame;
+    for (int i = 0; i < 60 && r->state() != hs::State::Stance; ++i) r->Update(clap);
+    // The last sample held a moment (the log's 0.1 s steps): to the cast and 100 ms more.
+    const int last = (t.castMs > t.samples[t.count - 1].ms ? t.castMs : t.samples[t.count - 1].ms) + 100;
+    int k = 0;
+    for (float at = 0.0f; at <= static_cast<float>(last); at += 1000.0f * kFrame) {
+        while (k + 1 < t.count && static_cast<float>(t.samples[k + 1].ms) <= at) ++k;
+        const ownersigns::Sample& a = t.samples[k];
+        const ownersigns::Sample& b = t.samples[k + 1 < t.count ? k + 1 : k];
+        const float span = static_cast<float>(b.ms - a.ms);
+        const float f = span > 0.0f ? std::fmin(1.0f, (at - static_cast<float>(a.ms)) / span) : 0.0f;
+        const hs::Input x = SampleInput(a), y = SampleInput(b);
+        hs::Input in = x;
+        for (int side = 0; side < 2; ++side) {  // from one sample to the next, the short way
+            float dot = 0.0f;
+            for (int i = 0; i < 4; ++i) dot += x.turn[side][i] * y.turn[side][i];
+            for (int i = 0; i < 4; ++i) {
+                in.turn[side][i] = (1.0f - f) * x.turn[side][i] + f * (dot < 0.0f ? -1.0f : 1.0f) * y.turn[side][i];
+            }
+            hs::Normalized(in.turn[side], in.turn[side]);
+        }
+        in.hands.trigger[0] = in.hands.trigger[1] = a.triggers ? 1.0f : 0.0f;
+        in.dt = kFrame;
+        const hs::Output o = r->Update(in);
+        out.settleWaits += o.settleWait ? 1 : 0;
+        if (o.cast >= 0) {
+            out.cast = Id(*r, o.cast, arts);
+            out.ms = static_cast<int>(at);
+            return out;
+        }
+    }
+    return out;
+}
+
+void TestOwnerReplay() {
+    const jutsu::Registry today = testarts::Today();
+    for (const ownersigns::Stance& t : ownersigns::kStances) {
+        hs::Recognizer now = Now();
+        const Replayed a = Replay(&now, t, today);
+        std::printf("  owner %s: the log cast %s at %d ms; now %s at %d ms (%d settle waits)\n", t.when,
+                    *t.cast ? t.cast : "nothing", t.castMs, a.cast.empty() ? "nothing" : a.cast.c_str(), a.ms, a.settleWaits);
+        Check((std::string("owner: ") + t.when + ": the same cast as in the log").c_str(), a.cast == t.cast);
+        if (*t.cast) {
+            Check((std::string("owner: ") + t.when + ": within 60 ms of it").c_str(), std::abs(a.ms - t.castMs) <= 60);
+        }
+        Check((std::string("owner: ") + t.when + ": the settle never holds today's signs").c_str(), a.settleWaits == 0);
+        // And the same frame with no settle at all.
+        hs::Config bare = now.config();
+        bare.settle = 0.0f;
+        hs::Recognizer none;
+        none.SetConfig(bare);
+        const Replayed b = Replay(&none, t, today);
+        Check((std::string("owner: ") + t.when + ": as with settle 0").c_str(), b.cast == a.cast && b.ms == a.ms);
+    }
+    // The owner's Hachiman chain is Urami's once every art is registered: the same hands cast it.
+    const jutsu::Registry full = testarts::Full();
+    for (const ownersigns::Stance& t : ownersigns::kStances) {
+        if (std::string(t.cast) != "hachiman") continue;
+        hs::Recognizer r = Shipped(full);
+        const Replayed a = Replay(&r, t, full);
+        Check("owner: the same hands cast Urami with every art registered", a.cast == "urami" && std::abs(a.ms - t.castMs) <= 60);
     }
 }
 
@@ -1178,6 +1500,9 @@ int main() {
     TestNoSignAndMenuTap();
     TestBetaTable();
     TestTips();
+    TestArts();
+    TestStages();
+    TestOwnerReplay();
     std::printf("hand_signs_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -236,10 +236,12 @@ inline constexpr const char* kPageWar = "War";              // the war table, Wa
 inline constexpr const char* kPageEquipment = "Equipment";  // InGameMenuEquipment.h
 inline constexpr const char* kPageSamurai = "Samurai";      // the samurai creator, SamuraiCreator.h
 inline constexpr const char* kPageSettings = "Settings";    // xr/HeadTracking.cpp
-inline constexpr const char* kPageJutsu = "Jutsu";          // the jutsu loadout, JutsuLoadout.h
+// The skill tree and the loadout in it (SkillTree.h, 2026-12-16): it took the Jutsu page's place.
+inline constexpr const char* kPageSkills = "Skills";
+inline constexpr const char* kPageJutsu = "Jutsu";          // the jutsu loadout's page before the Skills page
 inline constexpr const char* kPageTraining = "Training";    // the training yard, TrainingYard.h
-inline constexpr const char* kPageNames[] = {kPageInventory, kPageWar,   kPageEquipment, kPageSamurai,
-                                             kPageSettings,  kPageJutsu, kPageTraining};
+inline constexpr const char* kPageNames[] = {kPageInventory, kPageWar,    kPageEquipment, kPageSamurai,
+                                             kPageSettings,  kPageSkills, kPageTraining};
 
 // The Settings page's rows (xr/HeadTracking.cpp; the controls card's are ControlsCard.h's).
 inline constexpr const char* kSettingsControls = "Controls";  // the controls guide (VrMenu.h)
@@ -256,7 +258,7 @@ inline constexpr OldPageName kOldPageNames[] = {
     {"War table", kPageWar},
     {"Training yard", kPageTraining},
     {"Make your samurai", kPageSamurai},
-    {"Jutsu loadout", kPageJutsu},
+    {"Jutsu loadout", kPageSkills},
 };
 
 inline std::string PageNameNow(const std::string& name) {
@@ -319,7 +321,7 @@ using vrmainmenu::kHeight;
 using vrmainmenu::kWidth;
 
 // The first page's right column: 7 pages (kPageNames: Inventory first, then War, Equipment,
-// Samurai, Settings, Jutsu and Training). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
+// Samurai, Settings, Skills and Training). Up to kRoomyPages they are 60 px tall, 76 apart; more, 52 and 62, so
 // the seventh still ends above Quit (540).
 inline constexpr int kMaxPages = 7;
 inline constexpr int kRoomyPages = 5;

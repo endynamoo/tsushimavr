@@ -55,6 +55,10 @@ void NoteAttacker(uintptr_t attacker);
 // joints, the onryō's own forearms and blade (the dims), the crows, leaves and smoke, and the
 // fade. False (and `out` empty) when nothing is to be drawn: closed and faded, or kana_realm off.
 bool RealmScene(uint64_t now, realm::Scene* out);
+// The onryō's own forearms, hands and blades (Jin's joints and the blades in the hands, as of now) into
+// `scene` as the dims (RealmMath.h kDimBody); how many capsules. Sumigakure's ink uses them too. The
+// render thread; guarded reads.
+int OwnCaps(uintptr_t jin, realm::Scene* scene);
 // Any thread: the realm's weight now (0 .. 1, RealmMath.h Weight; 0 with kana_realm off): its drone
 // (JutsuSound.h).
 float RealmWeight(uint64_t now);

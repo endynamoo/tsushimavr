@@ -68,6 +68,7 @@
 #include "render/PoseTrace.h"
 #include "render/UpscaleGame.h"
 #include "game/GhostClones.h"
+#include "game/JutsuArts.h"
 #include "game/JutsuGame.h"
 #include "game/GrassDetail.h"
 #include "game/FoliageLayers.h"
@@ -98,6 +99,7 @@
 #include "game/OverrunGame.h"
 #include "game/GearGame.h"
 #include "game/GenjutsuGame.h"
+#include "game/IkazuchiGame.h"
 #include "game/KanashibariGame.h"
 #include "game/EquipmentGame.h"
 #include "game/CombatFxProbeGame.h"
@@ -106,6 +108,7 @@
 #include "game/SkipSeekProbe.h"
 #include "game/FingerPose.h"
 #include "game/SignPose.h"
+#include "game/SkillTreeGame.h"
 #include "game/ForcePull.h"
 #include "game/WeaponObjects.h"
 #include "game/SheatheGuard.h"
@@ -171,6 +174,11 @@
 #include "game/KageKubi.h"
 #include "game/KageKubiGame.h"
 #include "game/ChiHomuraGame.h"
+#include "game/SumigakureGame.h"
+#include "game/jutsu/GofuGame.h"
+#include "game/jutsu/HitodamaGame.h"
+#include "game/OnibiGame.h"
+#include "game/TsukumoGame.h"
 #include "game/GrassTouchGame.h"
 #include "game/LegendsEnemiesGame.h"
 #include "game/OniGroupsGame.h"
@@ -13732,7 +13740,7 @@ void KeepCrouch(float hipsUp, bool onFoot, float dt) {
         const int tells = sneak::TakeTell(&who, &meter);
         if (tells > 0) {
             const bool fight = roommove::InFight();
-            if (sneak::TellNow(settings.tell, fight, now, lastTell)) {
+            if (sneak::TellNow(settings.tell, fight, now, lastTell, sneak::TellGapMs(settings))) {
                 lastTell = now;
                 xr::CuePulse(settings.tellStrength, 90);
                 Log("sneak: TELL: %llX starts noticing the samurai (his meter %.2f, past %.2f; %d "
@@ -25908,6 +25916,25 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
                 ++rendered.meshes.count;
             }
         }
+        // Tsukumo's spirit kunai (TsukumoGame.h), last: one set of places for both images of a pair.
+        {
+            static std::mutex spiritMutex;
+            static uint64_t spiritPair = 0;
+            static int spiritCount = 0;
+            static gadgetmesh::Placed spirits[tsukumo::kMostKunai];
+            std::lock_guard lock(spiritMutex);
+            if (rendered.pair == 0 || rendered.pair != spiritPair) {
+                spiritPair = rendered.pair;
+                spiritCount = tsukumo::Placed(spirits, tsukumo::kMostKunai);
+            }
+            for (int i = 0; i < spiritCount && rendered.meshes.count < gadgetmesh::kMostShown; ++i) {
+                if (gadgetmesh::Project(spirits[i], t_pose, tangents[0], tangents[1], 0.9f,
+                                        &rendered.meshes.item[rendered.meshes.count], gameLight, lightCamera,
+                                        sunUsed)) {
+                    ++rendered.meshes.count;
+                }
+            }
+        }
     }
     {
         // The dropped weapons and scabbards, and their markers (WeaponFinder.h).
@@ -25972,13 +25999,15 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         }
         burst.seed = met.number;
     }
-    // sparks.txt: and where the blade met something solid. The newest two at once.
-    sparks::Burst all[3], two[2];
-    float ages[3], twoAges[2];
+    // sparks.txt: and where the blade met something solid. The newest two at once. And a talisman of
+    // Gofu's ward burning (game/jutsu/GofuGame.h WardBurst).
+    sparks::Burst all[4], two[2];
+    float ages[4], twoAges[2];
     all[0] = burst;
     ages[0] = burst.power > 0.0f ? age : -1.0f;
     blockhit::ContactBursts(all + 1, ages + 1);
-    sparks::Newest(all, ages, 3, two, twoAges);
+    gofu::WardBurst(GetTickCount64(), t_pose, &all[3], &ages[3]);
+    sparks::Newest(all, ages, 4, two, twoAges);
     static std::mutex sparksMutex;
     static sparks::ForPair forPair;
     std::lock_guard sparksLock(sparksMutex);
@@ -25998,6 +26027,47 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         flamePair.Update(rendered.pair, flameScene, flame::ShaderTime(flameNow));
         flame::Project(flamePair.scene(), flamePair.time(), t_pose, tangents[0],
                        tangents[1], &rendered.flame);
+        // The onryō's arts (OnibiGame.h, TsukumoGame.h), each its own ramp, the same way.
+        static flame::ForPair firePair, spiritPair;
+        flame::Scene art;
+        onibi::FireScene(flameNow, &art);
+        firePair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
+        flame::Project(firePair.scene(), firePair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuFire);
+        tsukumo::SpiritScene(flameNow, &art);
+        spiritPair.Update(rendered.pair, art, flame::ShaderTime(flameNow));
+        flame::Project(spiritPair.scene(), spiritPair.time(), t_pose, tangents[0], tangents[1], &rendered.jutsuSpirit);
+    }
+    // Ikazuchi's lightning (render/BoltMath.h, IkazuchiGame.h BoltScene): one scene (the aim's line
+    // and the bolts, jagged in the world) for both images of a pair, each projected with its own camera.
+    {
+        static std::mutex boltMutex;
+        static bolt::ForPair boltPair;
+        std::lock_guard boltLock(boltMutex);
+        if (boltPair.Need(rendered.pair)) {
+            ikazuchi::BoltScene(GetTickCount64(), &boltPair.Fill(rendered.pair));
+        }
+        bolt::Project(boltPair.scene(), t_pose, tangents[0], tangents[1], &rendered.bolt);
+    }
+    // The Spirit school's looks (game/jutsu): Gofu's talismans round the chest, as paper (render/Paper.h)
+    // or as lights, and Hitodama's soul flames flying in: each one scene and one time for both images of a
+    // pair, the lights with the flame's painter in their own colours.
+    {
+        const uint64_t spiritNow = GetTickCount64();
+        flame::Scene wardScene, soulScene;
+        paper::Scene papers;
+        gofu::WardPapers(spiritNow, t_pose, &papers);
+        gofu::WardScene(spiritNow, t_pose, &wardScene);
+        hitodama::SoulScene(spiritNow, t_pose, &soulScene);
+        static std::mutex spiritMutex;
+        static flame::ForPair wardPair, soulPair;
+        static paper::ForPair paperPair;
+        std::lock_guard spiritLock(spiritMutex);
+        wardPair.Update(rendered.pair, wardScene, flame::ShaderTime(spiritNow));
+        soulPair.Update(rendered.pair, soulScene, flame::ShaderTime(spiritNow));
+        paperPair.Update(rendered.pair, papers, flame::ShaderTime(spiritNow));
+        paper::Project(paperPair.scene(), paperPair.time(), t_pose, tangents[0], tangents[1], &rendered.paper);
+        flame::Project(wardPair.scene(), wardPair.time(), t_pose, tangents[0], tangents[1], &rendered.spirit[0]);
+        flame::Project(soulPair.scene(), soulPair.time(), t_pose, tangents[0], tangents[1], &rendered.spirit[1]);
     }
     // Kanashibari's Shura realm (render/RealmMath.h, KanashibariGame.h RealmScene): one scene (the
     // bound's joints, the crows, leaves and smoke) for both images of a pair, each projected with
@@ -26008,8 +26078,16 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         std::lock_guard realmLock(realmMutex);
         if (realmPair.Need(rendered.pair)) {
             realm::Scene& realmScene = realmPair.Fill(rendered.pair);
+            realmScene.look = realm::Look();  // the last scene's may be the ink's
+            realmScene.sunKnown = false;
+            realmScene.ink = false;
+            const uint64_t realmNow = GetTickCount64();
             // The black sun where the game's sun (or moon) is (the shadow hold's own read).
-            if (kanashibari::RealmScene(GetTickCount64(), &realmScene)) realmScene.sunKnown = SunToward(realmScene.sun);
+            if (kanashibari::RealmScene(realmNow, &realmScene)) {
+                realmScene.sunKnown = SunToward(realmScene.sun);
+            } else {
+                sumigakure::InkScene(realmNow, &realmScene);  // Sumigakure's ink, with the same painter
+            }
         }
         realm::Project(realmPair.scene(), t_pose, tangents[0], tangents[1], &rendered.realm);
     }
@@ -29595,6 +29673,9 @@ void ControlThread() {
                 switches::Stream file(g_dir, L"sneak.txt");
                 text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
             }
+            // The skill tree's stealth skills (SkillTree.h): their words after the player's, a word
+            // the player's file names left to it.
+            text += "\n" + skills::SneakWords(text);
             const sneak::Settings settings = sneak::Parse(text);
             bool changed = false;
             {
@@ -29610,11 +29691,13 @@ void ControlThread() {
                 Log("sneak: in VR: notice_creep=%.2f (standing under %.0f cm/s) notice_sprint=%.2f "
                     "(%.0f cm/s and over) notice_duck=%.2f (crouched, the head %.0f%% down) "
                     "notice_cover=%.2f (the game's hidden stance) tell=%d tell_at=%.2f "
-                    "tell_strength=%.2f cover_assassinate=%d behind_reach=%.0f cm",
-                    settings.noticeCreep, sneak::kCreepSpeed, settings.noticeSprint,
+                    "tell_strength=%.2f tell_gap=%.1f s cover_assassinate=%d behind_reach=%.0f cm "
+                    "crouch_run=x%.2f grace=%.1f s at x%.2f",
+                    settings.noticeCreep, settings.creepSpeed, settings.noticeSprint,
                     sneak::kSprintSpeed, settings.noticeDuck, 100.0f * settings.duckShare,
                     settings.noticeCover, settings.tell ? 1 : 0, settings.tellAt,
-                    settings.tellStrength, settings.coverAssassinate ? 1 : 0, settings.behindReach);
+                    settings.tellStrength, settings.tellGapS, settings.coverAssassinate ? 1 : 0,
+                    settings.behindReach, settings.crouchRun, settings.graceS, settings.graceScale);
             }
             if (changed) {
                 Log("sneak: keep=%d (the body's crouch the game ended is put back) body=%d body_ratio=%.2f body_drop=%.0f cm notice=%.2f "
@@ -31729,7 +31812,7 @@ void Start(const std::wstring& moduleDir) {
             char date[16];
             std::snprintf(date, sizeof(date), "%04u%02u%02u", now.wYear, now.wMonth, now.wDay);
             int changed = 0;
-            for (const migrate::Report& r : migrate::Apply(g_dir, date)) {
+            for (const migrate::Report& r : migrate::Apply(g_dir, date, jutsu::SignLineFits)) {
                 const std::string line = migrate::LogLine(r);
                 if (!line.empty()) Log("%s", line.c_str());
                 if (!r.failed && (r.outcome == migrate::Outcome::Replaced || r.outcome == migrate::Outcome::Merged)) ++changed;
@@ -32012,6 +32095,46 @@ bool HandFree(int side) {
     return g_handFree[side].load(std::memory_order_relaxed);
 }
 
+bool AimFrameNow(AimFrame* out) {
+    *out = AimFrame();
+    HandFrame frame;
+    {
+        std::lock_guard lock(g_handMutex);
+        frame = g_handFrame;
+    }
+    const uint64_t now = GetTickCount64();
+    if (frame.tick == 0 || now - frame.tick > 500) return false;
+    out->turn = frame.turn;
+    for (int k = 0; k < 3; ++k) {
+        out->eye[k] = frame.root[k] + frame.viewFromRoot[k];
+        out->forward[k] = frame.viewForward[k];
+    }
+    HeldWorld hands[2];
+    {
+        std::lock_guard lock(g_releaseMutex);
+        hands[0] = g_handWorld[0];
+        hands[1] = g_handWorld[1];
+    }
+    float head[3] = {}, headTurn[4] = {};
+    const bool headKnown = xr::HeadPose(head, headTurn);
+    for (int side = 0; side < 2; ++side) {
+        if (hands[side].tick != 0 && now - hands[side].tick <= 300) {
+            std::memcpy(out->at[side], hands[side].at, sizeof(out->at[side]));
+            out->hand[side] = out->placed[side] = true;
+            continue;
+        }
+        float at[3] = {}, turn[4] = {};
+        if (headKnown && xr::HandPose(side, at, turn)) {
+            const float room[3] = {at[0] - head[0], at[1] - head[1], at[2] - head[2]};
+            float game[3];
+            torsogadgets::RoomToGame(room, frame.turn, game);
+            for (int k = 0; k < 3; ++k) out->at[side][k] = out->eye[k] + game[k] * 100.0f;
+            out->hand[side] = std::isfinite(out->at[side][0] + out->at[side][1] + out->at[side][2]);
+        }
+    }
+    return true;
+}
+
 bool TantoAtHip() {
     const uint64_t at = g_tantoAtHip.load(std::memory_order_relaxed);
     return at != 0 && GetTickCount64() - at <= 200;
@@ -32147,6 +32270,23 @@ uint64_t GadgetLaunchFound() {
 }
 
 bool DirectThrowReady() { return smokeatpoint::ThrowReady(); }
+
+bool HandGripWorld(int side, float at[3], uint64_t freshMs) {
+    if (side < 0 || side > 1 || !at) return false;
+    std::lock_guard lock(g_releaseMutex);
+    const HeldWorld& h = g_handWorld[side];
+    if (h.tick == 0 || GetTickCount64() - h.tick > freshMs) return false;
+    std::memcpy(at, h.at, sizeof(h.at));
+    return true;
+}
+
+bool RoomTurn(float* turn, uint64_t freshMs) {
+    if (!turn) return false;
+    std::lock_guard lock(g_handMutex);
+    if (g_handFrame.tick == 0 || GetTickCount64() - g_handFrame.tick > freshMs) return false;
+    *turn = g_handFrame.turn;
+    return true;
+}
 
 void ReleaseGadget(const GadgetRelease& release) {
     std::lock_guard lock(g_releaseMutex);

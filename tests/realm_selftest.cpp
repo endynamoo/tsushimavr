@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "game/Sumigakure.h"
 #include "render/GameDepth.h"
 #include "render/Realm.h"
 
@@ -354,6 +355,54 @@ void TestSun() {
     Check("sun: the sky round it as the world", away[0] > 30 && away[0] < 80);
 }
 
+// Sumigakure's ink with the same painter: a forearm across the middle 50 cm ahead (the depth its own only
+// on the left half), one wisp, the edges. The world in the middle stays as it was.
+void TestInk() {
+    static realm::Scene sc;
+    sc.strength = 1.0f;
+    sc.time = 1.0f;
+    sc.ink = true;
+    sc.look = sumigakure::InkLook(sumigakure::Parse(true, ""));
+    realm::Cap& own = sc.cap[sc.capCount++];
+    const float a[3] = {50, 12, 150}, b[3] = {50, -12, 150};
+    std::memcpy(own.a, a, sizeof(a));
+    std::memcpy(own.b, b, sizeof(b));
+    own.r = 6.0f;
+    own.body = realm::kDimBody;
+    sc.bodyWeight[realm::kDimBody] = 1.0f;
+    realm::Particle& p = sc.particle[sc.particleCount++];
+    p.at[0] = 200.0f;
+    p.at[2] = 60.0f;
+    p.size = 50.0f;
+    p.kind = realm::Kind::Smoke;
+    p.alpha = 0.6f;
+    static realm::Shown shown;
+    realm::Project(sc, kCamera, 1.0f, 1.0f, &shown);
+    std::vector<uint8_t> image;
+    realm::Drawn drawn;
+    bool ok = Render(DXGI_FORMAT_R8G8B8A8_UNORM, shown, 50.0f, &image, &drawn);
+    Check("ink: drawn", ok && drawn.ink && drawn.depth && drawn.dims == 1 && drawn.sprites == 1 && drawn.bodies == 0);
+    if (!ok) return;
+    Dump(image, "_ink");
+    const uint8_t* arm = At(image, -0.12f, -0.2f);    // the forearm, its own depth
+    const uint8_t* rim = At(image, -0.002f, -0.2f);   // its last pixel: the depth leaves it there
+    const uint8_t* past = At(image, 0.12f, -0.2f);    // in its capsule, but the world's depth
+    const uint8_t* world = At(image, 0.3f, 0.3f);
+    const uint8_t* corner = At(image, -0.97f, 0.97f);
+    const uint8_t* wisp = At(image, 0.0f, -0.5f);
+    std::printf("  ink: arm %u, its rim %u, past it %u, world %u, corner %u, wisp %u %u %u\n", arm[0], rim[0], past[0],
+                world[0], corner[0], wisp[0], wisp[1], wisp[2]);
+    Check("ink: the hand inked, not black", arm[0] > 30 && arm[0] < 80 && arm[0] == arm[1]);
+    Check("ink: its rim black", rim[0] < arm[0] / 2);
+    Check("ink: the world past the hand untouched", past[0] >= 127 && past[0] <= 128);
+    Check("ink: the middle of the view untouched", world[0] >= 127 && world[0] <= 128 && world[1] == world[0]);
+    Check("ink: the corners bleed, not black", corner[0] < 115 && corner[0] > 60);
+    Check("ink: a dark wisp", wisp[0] < 120 && wisp[0] > 20 && std::abs(int(wisp[0]) - int(wisp[2])) < 4);
+    ok = Render(DXGI_FORMAT_R8G8B8A8_UNORM, shown, 0.0f, &image, &drawn);
+    const uint8_t* plain = At(image, -0.12f, -0.2f);
+    Check("ink: without the game's depth no capsule shows", ok && !drawn.depth && plain[0] >= 127 && plain[0] <= 128);
+}
+
 void TestNothing() {
     realm::Shown none;
     std::vector<uint8_t> image;
@@ -372,6 +421,7 @@ int main() {
     TestDepth();
     TestWholeRealm();
     TestSun();
+    TestInk();
     TestNothing();
     std::printf("realm_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

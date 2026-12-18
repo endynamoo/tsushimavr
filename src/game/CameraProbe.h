@@ -117,6 +117,20 @@ bool WeaponInHand();
 // Hand `side` (0 left, 1 right) holds nothing now (no weapon, scabbard, gadget, pull, rein), from
 // the fingers' last pose; false when not known. Any thread (the one-hand seal, OneHandSeal.h).
 bool HandFree(int side);
+// Ikazuchi's aim (game/IkazuchiGame.cpp), any thread: the view's place and forward in the world
+// (cm; a unit vector), the room's heading in the game (radians about +Z: TorsoGadgets.h
+// RoomToGame's `turn`), and each hand's grip in the world: as the gadgets last placed it (within
+// 300 ms: `placed`), else the view's place plus the controller's offset from the headset turned
+// into the game. False when the camera update has not framed the onryo within 500 ms.
+struct AimFrame {
+    float eye[3] = {};
+    float forward[3] = {1.0f, 0.0f, 0.0f};
+    float turn = 0.0f;
+    bool hand[2] = {};    // known
+    bool placed[2] = {};  // from the gadgets' measure (else from the view)
+    float at[2][3] = {};
+};
+bool AimFrameNow(AimFrame* out);
 // `smoke cost 1` with the smoke bomb made at a point (SmokeAtPoint.h: the game spends none):
 // one of Jin's taken by the mod, when he has one; `left` the count after. Written straight to
 // his count, so the HUD's counter may show the old count until its next change. Any thread.
@@ -164,6 +178,13 @@ bool DirectThrowReady();
 void ReleaseGadget(const GadgetRelease& release);
 // The input thread: a let-go the game made nothing for, to throw the old way; false: none.
 bool TakeGadgetFallback(GadgetRelease* out);
+
+// The onryō's arts (game/OnibiGame.h, TsukumoGame.h): hand `side`'s grip in the world as last
+// placed (cm, the game's space; MeasureGadgets, the place a thrown gadget is made at), and the
+// room's turn into the game's space (radians about +Z, as TorsoGadgets.h RoomToGame takes it).
+// False when older than `freshMs`. Any thread.
+bool HandGripWorld(int side, float at[3], uint64_t freshMs = 200);
+bool RoomTurn(float* turn, uint64_t freshMs = 500);
 
 // multi_hold.txt (game/MultiHold.h): its settings, read live by the settings loop. Any thread.
 multihold::Config MultiHoldConfig();

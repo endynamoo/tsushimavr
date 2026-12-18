@@ -33,16 +33,31 @@
 // within kTolerance of 90 with the other part under kPurity; back under kNeutral on both is
 // upright, and a tip counts again only after upright.
 //
-// The mapping (one hand cannot make the clap's two-hand signs, so they are a tip OUT first, then a
-// second tip; out alone casts nothing, so no single tip is a prefix of a longer chain):
+// The mapping (2026-12-16, the onryō's arts, docs/JUTSU-TREE.md 2.1): the school's tips, then the
+// art's, which mean the same in every school (forward strikes or sends out, in raises, out draws
+// in or leaves behind, back veils). Up to kMaxTips; no chain is another's or the start of
+// another's (Collisions), and in, back, out, "out, back" and "out, in" cast nothing alone:
 //   forward             ghost_host   (the clap's R+90)
-//   back                kemuri       (R-90)
-//   in                  chi_homura   (L+90)
 //   out, forward        genjutsu     (both forward, L+90R+90)
-//   out, back           hachiman     (both back, then both forward)
-//   out, in             spirit_dog   (L-90R+90)
 //   out, out            guide        (the VR menu, L-90)
+//   in, forward         onibi        (Elements: L+90, then R+90)
+//   in, in              ikazuchi     (Elements: L+90, then L+90)
+//   back, forward       tsukumo      (Spirit: R-90, then R+90)
+//   back, out           hitodama     (Spirit: R-90, then L-90)
+//   back, in            gofu         (Spirit: R-90, then L+90)
+//   out, back, forward  urami        (Combat: both back, then both forward)
+//   out, in, back       sumigakure   (Stealth: L-90R+90, then R-90)
+//   out, in, forward    kagefumi     (Stealth, then R+90)
+//   out, in, in         reigan       (Stealth, then L+90)
+//   out, in, out        nukegara     (Stealth, then L-90)
+// Shijima and the secret are two hands only. Jutsu.h's kSpellTable gives each art the same tips
+// (tests/jutsu_selftest.cpp). A tip counts again only after the hand was back upright (under
+// kNeutral): the clasp between the school and the art, as the clap's `settle`.
 // The effects are the jutsu rules' (Jutsu.h): cost, refusals and toggles as for the clap.
+// Until each art that takes a Legends copy's place is registered, the copy keeps its own tips (in
+// Chi-Homura, back Kemuri, "out, back" Hachiman's Fury, "out, in" the Spirit Dog: JutsuArts.h
+// ActiveTips). Tips that are a spell and also start a longer chain cast when no other tip comes for
+// HandSigns.h kAloneS, when the hand lets go, or when it leaves the chest.
 //
 // Cancels: the grip let go, the hand gone from the chest (more than kLeave from where the seal
 // began, kLeaveS), the hand no longer free, riding, down, a cutscene, a menu, the bow, the clap's
@@ -79,7 +94,7 @@ inline constexpr float kNeutral = 35.0f;     // upright again
 inline constexpr float kChestSide = 0.10f;   // m across from the body's middle (the centre line)
 inline constexpr float kLeave = 0.25f;       // m from where the seal began
 inline constexpr float kLeaveS = 0.30f;
-inline constexpr int kMaxTips = 2;
+inline constexpr int kMaxTips = 3;   // the school (one or two tips) and the art (2026-12-16)
 inline constexpr float kFistApart = 0.16f;   // m between the fists' controllers at most
 inline constexpr float kAim = 0.5f;          // each pointing at the other (cos 60 deg)
 
@@ -102,20 +117,96 @@ struct Entry {
 };
 
 inline constexpr Entry kTable[] = {
-    {"ghost_host", {Tip::Forward, Tip::None}, 1},
-    {"kemuri", {Tip::Back, Tip::None}, 1},
-    {"chi_homura", {Tip::In, Tip::None}, 1},
-    {"genjutsu", {Tip::Out, Tip::Forward}, 2},
-    {"hachiman", {Tip::Out, Tip::Back}, 2},
-    {"spirit_dog", {Tip::Out, Tip::In}, 2},
-    {"guide", {Tip::Out, Tip::Out}, 2},
+    {"ghost_host", {Tip::Forward, Tip::None, Tip::None}, 1},
+    {"genjutsu", {Tip::Out, Tip::Forward, Tip::None}, 2},
+    {"guide", {Tip::Out, Tip::Out, Tip::None}, 2},
+    {"onibi", {Tip::In, Tip::Forward, Tip::None}, 2},
+    {"ikazuchi", {Tip::In, Tip::In, Tip::None}, 2},
+    {"tsukumo", {Tip::Back, Tip::Forward, Tip::None}, 2},
+    {"hitodama", {Tip::Back, Tip::Out, Tip::None}, 2},
+    {"gofu", {Tip::Back, Tip::In, Tip::None}, 2},
+    {"urami", {Tip::Out, Tip::Back, Tip::Forward}, 3},
+    {"sumigakure", {Tip::Out, Tip::In, Tip::Back}, 3},
+    {"kagefumi", {Tip::Out, Tip::In, Tip::Forward}, 3},
+    {"reigan", {Tip::Out, Tip::In, Tip::In}, 3},
+    {"nukegara", {Tip::Out, Tip::In, Tip::Out}, 3},
+};
+inline constexpr int kChains = static_cast<int>(sizeof(kTable) / sizeof(kTable[0]));
+
+// A table in use: the recognizer's, kTable unless given another (JutsuArts.h ActiveTips: the
+// replaced spells' old tips until the arts that take their places are registered). The effects are
+// static strings.
+struct Table {
+    static constexpr int kMost = 24;
+    Entry rows[kMost] = {};
+    int count = 0;
+    bool Add(const Entry& e) {
+        if (count >= kMost) return false;
+        rows[count++] = e;
+        return true;
+    }
 };
 
+inline Table FullTable() {
+    Table t;
+    for (const Entry& e : kTable) t.Add(e);
+    return t;
+}
+
+// The tips of words ("out in back") into an entry of `effect`; false for anything else.
+inline bool ParseTips(const char* effect, const std::string& words, Entry* out) {
+    Entry e{effect, {}, 0};
+    for (const std::string& w : handsigns::Words(words)) {
+        Tip t = Tip::None;
+        for (Tip k : {Tip::Forward, Tip::Back, Tip::In, Tip::Out}) {
+            if (w == TipName(k)) t = k;
+        }
+        if (t == Tip::None || e.count >= kMaxTips) return false;
+        e.tips[e.count++] = t;
+    }
+    if (e.count == 0) return false;
+    *out = e;
+    return true;
+}
+
+// Chains that would get in each other's way: one the same as, or the start of, another (the
+// shorter would cast first). `first` gets the first pair ("a / b"). 0: every chain stands alone.
+inline int Collisions(const Table& t, std::string* first = nullptr) {
+    int n = 0;
+    for (int a = 0; a < t.count; ++a) {
+        for (int b = 0; b < t.count; ++b) {
+            if (a == b) continue;
+            const Entry& x = t.rows[a];
+            const Entry& y = t.rows[b];
+            if (x.count > y.count || (x.count == y.count && a > b)) continue;
+            bool same = x.count > 0;
+            for (int i = 0; i < x.count && same; ++i) same = x.tips[i] == y.tips[i];
+            if (!same) continue;
+            if (n++ == 0 && first) *first = std::string(x.effect) + " / " + y.effect;
+        }
+    }
+    return n;
+}
+
+inline int Collisions(std::string* first = nullptr) { return Collisions(FullTable(), first); }
+
+// The tips of `effect` as words ("out in back"), "" none.
+inline std::string TipsOf(const std::string& effect) {
+    for (const Entry& e : kTable) {
+        if (effect != e.effect) continue;
+        std::string out;
+        for (int i = 0; i < e.count; ++i) out += (i ? " " : "") + std::string(TipName(e.tips[i]));
+        return out;
+    }
+    return "";
+}
+
 // The effect the chain casts, or nullptr; `longer` whether a longer chain starts with it.
-inline const char* EffectOf(const std::vector<Tip>& chain, bool* longer = nullptr) {
+inline const char* EffectOf(const Table& table, const std::vector<Tip>& chain, bool* longer = nullptr) {
     const char* found = nullptr;
     bool more = false;
-    for (const Entry& e : kTable) {
+    for (int k = 0; k < table.count; ++k) {
+        const Entry& e = table.rows[k];
         if (static_cast<int>(chain.size()) > e.count) continue;
         bool same = true;
         for (size_t i = 0; i < chain.size() && same; ++i) same = e.tips[i] == chain[i];
@@ -125,6 +216,10 @@ inline const char* EffectOf(const std::vector<Tip>& chain, bool* longer = nullpt
     }
     if (longer) *longer = more;
     return found;
+}
+
+inline const char* EffectOf(const std::vector<Tip>& chain, bool* longer = nullptr) {
+    return EffectOf(FullTable(), chain, longer);
 }
 
 // The chain's text ("out forward").
@@ -281,7 +376,8 @@ struct Output {
     int side = -1;              // the sealing hand (0 left, 1 right), -1 none
     Tip accepted = Tip::None;   // a tip accepted now
     const char* cast = nullptr; // the effect cast now
-    bool fizzled = false;       // out with no second tip in time, or no spell
+    bool alone = false;         // ... of tips that also start a longer chain (kAloneS, or let go)
+    bool fizzled = false;       // no next tip in time, or no spell
     Cancel cancelled = Cancel::None;
     const char* busyWhy = "";
     bool seal = false;
@@ -297,6 +393,9 @@ public:
     int side() const { return side_; }
     bool fist() const { return fist_; }
     const std::vector<Tip>& chain() const { return chain_; }
+    // The chains it looks for (kTable until set; kept over Reset).
+    void SetTable(const Table& table) { table_ = table; }
+    const Table& table() const { return table_; }
 
     Output Update(const Input& in) {
         Output out;
@@ -369,7 +468,11 @@ public:
         return out;
     }
 
-    void Reset() { *this = Recognizer(); }
+    void Reset() {
+        const Table keep = table_;
+        *this = Recognizer();
+        table_ = keep;
+    }
 
 private:
     // The other hand a free fist near this one (the fist seal forming): not a one-hand seal.
@@ -419,6 +522,7 @@ private:
                                         in.hands.trigger[1] < vrmenu::kRelease
                                   : in.hands.grip[s] < vrmenu::kRelease;
         if (opened) {
+            if (CastAlone(out)) return;
             out->cancelled = Cancel::Grip;
             End();
             return;
@@ -446,6 +550,7 @@ private:
         if (!tracked || !stayed) {
             leftFor_ += dt;
             if (leftFor_ >= kLeaveS) {
+                if (tracked && CastAlone(out)) return;
                 out->cancelled = Cancel::Left;
                 End();
                 return;
@@ -461,6 +566,12 @@ private:
         }
         if (!chain_.empty()) {
             sinceAccept_ += dt;
+            // Tips that are a spell and also start a longer one: no other tip came (or is on its way,
+            // the hand upright since) for kAloneS.
+            const bool making = upright_ && stable_ != Tip::None;
+            if (sinceAccept_ >= in.timeout || (sinceAccept_ >= handsigns::kAloneS && !making)) {
+                if (CastAlone(out)) return;
+            }
             if (sinceAccept_ >= in.timeout) {
                 out->fizzled = true;
                 chain_.clear();
@@ -495,7 +606,7 @@ private:
         chain_.push_back(now);
         out->accepted = now;
         bool longer = false;
-        const char* effect = EffectOf(chain_, &longer);
+        const char* effect = EffectOf(table_, chain_, &longer);
         if (effect && !longer) {
             out->cast = effect;
             out->empowered = fist_;
@@ -508,6 +619,18 @@ private:
         }
     }
 
+    // The chain is a spell that only waited because a longer one starts with it: cast it.
+    bool CastAlone(Output* out) {
+        const char* effect = chain_.empty() ? nullptr : EffectOf(table_, chain_);
+        if (!effect) return false;
+        out->cast = effect;
+        out->alone = true;
+        out->empowered = fist_;
+        End();
+        return true;
+    }
+
+    Table table_ = FullTable();
     State state_ = State::Idle;
     int side_ = -1;
     float held_ = 0.0f;

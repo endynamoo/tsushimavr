@@ -978,12 +978,31 @@ inline const std::vector<Setting>& Settings() {
         // owner's rule); not headset-tested yet.
         {Tab::Combat, L"shield_sounds.txt", Kind::On, L"Shield sounds: a strike your shield stops, and your shield bash, sound like a shield, not like the katana", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"ibuki.txt", Kind::On, L"Ibuki: both fists at the ribs, thumbs OFF the thumb rests, nothing in either hand, held still a moment while Ki is not full: Ki fills at once, with a wind pulse from Jin", 0, {}, {}, {}, Rule::None, false, true},
+        // 雷 Ikazuchi (2026-12-16, docs/JUTSU-TREE.md 2.3; Ikazuchi.h): the lightning jutsu of the
+        // Elements school (the left hand forward twice), in place of Hachiman's Fury.
+        // On by default (every gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"ikazuchi.txt", Kind::On, L"\x96F7 Ikazuchi: after its sign, point a hand at an enemy (a thin line shows who) and pull a trigger: a bolt of lightning strikes them for two strikes' damage and stuns them and any enemy close by. Two hands: twice the damage", 0, {}, {}, {}, Rule::None, false, true},
         // Shuradō: Kanashibari (2026-12-14, the owner's design; Kanashibari.h): the secret jutsu, a
         // beta preview. Its sign is never shown. On by default; not headset-tested yet.
         {Tab::Combat, L"kanashibari.txt", Kind::On, L"\x26E9 Shurad\x014D: Kanashibari: a secret jutsu (preview). The onry\x014D can take its enemies to the realm they sent it to. Find the sign", 0, {}, {}, {}, Rule::None, false, true},
+        // Urami and Sumigakure (2026-12-17, docs/JUTSU-TREE.md; Urami.h, Sumigakure.h). On by default; not
+        // headset-tested yet.
+        {Tab::Combat, L"urami.txt", Kind::On, L"Urami: the jutsu's grudge on your blade. Every cut marks an enemy; the third mark bursts and stuns. Unticked: Chi-Homura's healing fire", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"sumigakure.txt", Kind::On, L"Sumigakure: the jutsu's ink smoke. For 8 seconds enemies hardly notice you, until you strike, sprint or cast again. Unticked: the smoke alone", 0, {}, {}, {}, Rule::None, false, true},
+        // The Spirit school's shield and heal (2026-12-17; Gofu.h, Hitodama.h). On by default (every
+        // gameplay feature ships on); not headset-tested yet.
+        {Tab::Combat, L"gofu.txt", Kind::On, L"Gofu, a jutsu: paper talismans circle you, and each one takes a blow meant for you", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"hitodama.txt", Kind::On, L"Hitodama, a jutsu: soul flames flow into you and heal a quarter of your health", 0, {}, {}, {}, Rule::None, false, true},
+        // Onibi and Tsukumo (2026-12-17, docs/JUTSU-TREE.md; Onibi.h, Tsukumo.h). On by default; not
+        // headset-tested yet.
+        {Tab::Combat, L"onibi.txt", Kind::On, L"Onibi: the jutsu's ball of ghost fire burns over your open palm until you throw it. Your own throw decides its way; it bends into an enemy near that line", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"tsukumo.txt", Kind::On, L"Tsukumo: the jutsu's spirit kunai circle you and strike one by one, at the enemy you look at, or the nearest one who fights you", 0, {}, {}, {}, Rule::None, false, true},
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Skills page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
+        // The skill tree (2026-12-17; SkillTree.h, docs/JUTSU-TREE.md 4). On by default; not
+        // headset-tested yet.
+        {Tab::Combat, L"skill_tree.txt", Kind::On, L"Skill tree: kills, elites, standoffs and freed camps earn Tama; spend it on the VR menu's Skills page on skills of four schools. The jutsu you have are yours from the start. Unticked: no tree, the Jutsu page as before", 0, {}, {}, {}, Rule::None, false, true, "on\n"},
         // The guard rework (2026-12-15; EnemyGuard.h, docs/ENEMY-DEFEND.md): `ai` makes the
         // enemy's own raised guard stop the blade where the blade meets it; no forced pose.
         {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "ai\n"},
