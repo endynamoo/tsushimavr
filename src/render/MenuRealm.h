@@ -18,6 +18,11 @@ namespace tsv::menurealm {
 inline constexpr unsigned kConstants = 24;  // the shader's 6 float4s
 inline constexpr float kPillarAhead = 25.0f;  // m ahead of the menu's spot
 inline constexpr float kHorizon = 40.0f;      // m: the ground has faded into the haze by here
+// With the 3D lobby (render/MenuLobby.h; `lobby` 1): the ground this far under the real floor
+// (the dais' top), the shader's flat flake rings left out (3D scraps instead), and the beam's
+// core at kLobbyCore of its strength (3D cylinders of light add theirs; the halo stays).
+inline constexpr float kLobbyDrop = 0.18f;
+inline constexpr float kLobbyCore = 0.35f;
 
 // The root constants, as the shader's cbuffer (6 float4).
 struct Constants {
@@ -34,7 +39,7 @@ struct Constants {
     float pillarX, pillarZ;
     float anchorX, anchorZ;  // the menu's spot on the floor (the flakes' rings round it)
     float glow;              // the pillar's strength (1; up to 2 while a load runs)
-    float pad;
+    float lobby;             // 1: the 3D lobby is drawn over it (kLobbyDrop, kLobbyCore); 0 flat
 };
 static_assert(sizeof(Constants) == kConstants * sizeof(float));
 
@@ -156,9 +161,9 @@ inline Rgb Shade(const Constants& c, float u, float v) {
     const Rgb horizon{0.16f, 0.012f, 0.008f};
     const float lift = Saturate(d[1] * 2.5f);
     Rgb col{Lerp(horizon.r, 0.0f, lift), Lerp(horizon.g, 0.0f, lift), Lerp(horizon.b, 0.0f, lift)};
-    // The ground: below the horizon, at the real floor.
+    // The ground: below the horizon, at the real floor (with the 3D lobby, under the dais).
     const float down = std::fmin(d[1], -1.0e-4f);
-    const float t = (c.floorY - c.eye[1]) / down;
+    const float t = (c.floorY - c.lobby * kLobbyDrop - c.eye[1]) / down;
     const float gx = c.eye[0] + d[0] * t, gz = c.eye[2] + d[2] * t;
     const float cell = Hash(std::floor(gx * 1.5f), std::floor(gz * 1.5f));
     const float paper = Smooth(0.35f, 0.15f,
@@ -182,7 +187,8 @@ inline Rgb Shade(const Constants& c, float u, float v) {
     const float r = std::sqrt(nx * nx + nz * nz);
     const float yAt = c.eye[1] + d[1] * tc - c.floorY;
     const float tall = Saturate(1.0f - yAt / 60.0f) * (yAt > -0.5f ? 1.0f : 0.0f);
-    const float beam = (std::exp(-r * r / 0.6f) * 0.9f + std::exp(-r / 4.0f) * 0.12f) * tall * c.glow;
+    const float core = Lerp(1.0f, kLobbyCore, c.lobby);
+    const float beam = (std::exp(-r * r / 0.6f) * 0.9f * core + std::exp(-r / 4.0f) * 0.12f) * tall * c.glow;
     col.r += 1.0f * beam;
     col.g += 0.16f * beam;
     col.b += 0.06f * beam;
@@ -191,6 +197,7 @@ inline Rgb Shade(const Constants& c, float u, float v) {
     for (const auto& ring : rings) {
         float amount = 0.0f, ink = 0.0f;
         Flakes(c, d, ring[0], ring[1], ring[2], ring[3], &amount, &ink);
+        amount *= 1.0f - c.lobby;
         const Rgb flake = ink > 0.5f ? Rgb{0.015f, 0.0f, 0.0f} : Rgb{0.85f, 0.22f, 0.12f};
         col.r = Lerp(col.r, flake.r, amount);
         col.g = Lerp(col.g, flake.g, amount);

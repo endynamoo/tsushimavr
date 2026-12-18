@@ -2,7 +2,8 @@
 // colour (render/MenuRealm.h); the panel's buttons, its place and the lasers' hits, and the
 // menu's state machine (game/VrMainMenu.h, VrMainMenuPanel.h); main_menu.txt's `vr`, Auto
 // load in tsushimavr_state.txt, the boot's decision, holding B, and the seamless boot's stages
-// with the menu up (game/SeamlessBoot.h).
+// with the menu up (game/SeamlessBoot.h); the 3D lobby's words, meshes, budget, camera and laser
+// lights (render/MenuLobby.h).
 //
 //   build/bin/vr_main_menu_selftest.exe
 
@@ -16,6 +17,7 @@
 #include "game/SeamlessBoot.h"
 #include "game/VrMainMenu.h"
 #include "game/VrMainMenuPanel.h"
+#include "render/MenuLobby.h"
 #include "render/MenuRealm.h"
 
 namespace {
@@ -119,6 +121,216 @@ void TestRealmColours() {
     // The eye under the floor (a bad floor): no ground, no fault.
     const mr::cpu::Rgb under = mr::cpu::Shade(Eye(downQ, 0.5f), 0.5f, 0.5f);
     Check("realm: an eye under the floor is still finite", std::isfinite(Light(under)));
+}
+
+
+// --- The 3D lobby (render/MenuLobby.h) -------------------------------------------------------
+
+namespace ml = tsv::menulobby;
+
+void TestLobbyWords() {
+    const ml::Settings none = ml::FromText("");
+    Check("lobby: no words: 3D, density 1, MSAA 4", none.on && Near(none.density, 1.0f) && none.msaa == 4);
+    Check("lobby: `lobby flat` is flat", !ml::FromText("vr on\nlobby flat\n").on);
+    Check("lobby: the last word wins", ml::FromText("lobby flat\nlobby 3d\n").on);
+    Check("lobby: a comment is not read", ml::FromText("# lobby flat\n").on);
+    Check("lobby: `LOBBY 2D` (any case) is flat", !ml::FromText("LOBBY 2D\r\n").on);
+    Check("lobby: `lobbyx flat` is not the word", ml::FromText("lobbyx flat\n").on);
+    Check("lobby: density read", Near(ml::FromText("lobby_density 0.5\n").density, 0.5f));
+    Check("lobby: density held to 0..3", Near(ml::FromText("lobby_density 9\n").density, 3.0f) &&
+                                             Near(ml::FromText("lobby_density -2\n").density, 0.0f));
+    Check("lobby: a bad density keeps 1", Near(ml::FromText("lobby_density lots\n").density, 1.0f));
+    Check("lobby: MSAA read", ml::FromText("lobby_msaa 8\n").msaa == 8 && ml::FromText("lobby_msaa 1\n").msaa == 1);
+    Check("lobby: a bad MSAA keeps 4", ml::FromText("lobby_msaa 3\n").msaa == 4);
+    Check("lobby: `vr off` does not touch it", ml::FromText("vr off\n").on);
+    Check("lobby: density 0: no scraps, no embers", ml::Flakes(0.0f) == 0 && ml::Embers(0.0f) == 0);
+    Check("lobby: density 1", ml::Flakes(1.0f) == ml::kFlakesAtOne && ml::Embers(1.0f) == ml::kEmbersAtOne);
+    Check("lobby: density 3 held to the most", ml::Flakes(3.0f) <= ml::kMostFlakes && ml::Embers(3.0f) <= ml::kMostEmbers);
+}
+
+void TestLobbyMesh() {
+    const ml::Mesh m = ml::Build();
+    bool parts = true;
+    uint32_t total = 0;
+    for (int p = 0; p < ml::kParts; ++p) {
+        parts = parts && m.part[p].count > 0 && m.part[p].count % 3 == 0 && m.part[p].first == total;
+        total += m.part[p].count;
+    }
+    Check("lobby mesh: every part has whole triangles, in order", parts && total == m.v.size());
+    const uint32_t most = m.TrianglesAnEye(ml::kMostFlakes, ml::kMostEmbers);
+    std::printf("  lobby mesh: %s\n", ml::Describe(m, ml::Flakes(1.0f), ml::Embers(1.0f), 4, 1600, 1700).c_str());
+    std::printf("  lobby mesh: %u triangles an eye at the most density (budget %u)\n", most, ml::kTriangleBudget);
+    Check("lobby mesh: within the triangle budget at the most density", most <= ml::kTriangleBudget);
+    Check("lobby mesh: the mask has detail", m.Triangles(ml::kMask) > 3000);
+    bool finite = true, unit = true;
+    for (const ml::Vertex& v : m.v) {
+        for (int i = 0; i < 3; ++i) finite = finite && std::isfinite(v.p[i]) && std::isfinite(v.n[i]) && std::isfinite(v.c[i]);
+        for (int i = 0; i < 4; ++i) finite = finite && std::isfinite(v.extra[i]);
+        const float n = std::sqrt(v.n[0] * v.n[0] + v.n[1] * v.n[1] + v.n[2] * v.n[2]);
+        unit = unit && std::fabs(n - 1.0f) < 0.02f;
+    }
+    Check("lobby mesh: every vertex finite", finite);
+    Check("lobby mesh: every normal of unit length", unit);
+    // The ground: nothing under the ground, the dais' top at the floor, nothing tall but the stones.
+    bool ground = true;
+    float top = -1.0f;
+    for (uint32_t i = m.part[ml::kGround].first; i < m.part[ml::kGround].first + m.part[ml::kGround].count; ++i) {
+        const ml::Vertex& v = m.v[i];
+        ground = ground && v.p[1] >= -ml::kDrop - 0.03f && v.p[1] < 3.5f;
+        if (std::fabs(v.p[0]) < 0.5f && std::fabs(v.p[2]) < 0.5f) top = std::fmax(top, v.p[1]);
+    }
+    Check("lobby mesh: the ground's pieces sit on the ground", ground);
+    Check("lobby mesh: the dais' top at the real floor (the ensō 3 mm on it)", top >= 0.0f && top < 0.01f);
+    // The mask: high in the sky, ahead, facing the player (its normals mostly toward +z).
+    float lowest = 1.0e9f, facing = 0.0f, glow = 0.0f, lowestAngle = 90.0f;
+    for (uint32_t i = m.part[ml::kMask].first; i < m.part[ml::kMask].first + m.part[ml::kMask].count; ++i) {
+        const ml::Vertex& v = m.v[i];
+        lowest = std::fmin(lowest, v.p[1]);
+        // Seen from eyes 1.65 m over the menu's spot.
+        lowestAngle = std::fmin(lowestAngle, std::atan2(v.p[1] - 1.65f, -v.p[2]) * 57.29578f);
+        facing += v.n[2];
+        glow = std::fmax(glow, v.extra[2]);
+    }
+    Check("lobby mesh: the mask is above the panel's sight (its chin over 20 m up)", lowest > 20.0f);
+    Check("lobby mesh: the mask faces the player", facing > 0.0f);
+    // The torii's lintel, 1.2 m ahead, tops out about 26 degrees up at its middle (the panel's
+    // middle 10 cm under the eyes): the mask's chin is over it.
+    std::printf("  lobby mesh: the mask's lowest point %.1f degrees over the eyes\n", lowestAngle);
+    Check("lobby mesh: the mask's chin clears the torii from the eyes (over 25 degrees up)", lowestAngle > 25.0f);
+    Check("lobby mesh: the mask's eyes glow", glow > 0.3f);
+    // The frame: its posts reach the floor; nothing of it inside the panel's rectangle in front of it.
+    int feet = 0;
+    bool clear = true;
+    for (uint32_t i = m.part[ml::kFrame].first; i < m.part[ml::kFrame].first + m.part[ml::kFrame].count; ++i) {
+        const ml::Vertex& v = m.v[i];
+        if (v.extra[1] < -5.0f) ++feet;
+        // A vertex on the panel's edge (anchor +-1) is outside it (its offset points out) or behind it.
+        if (std::fabs(v.extra[0]) == 1.0f && v.extra[0] * v.p[0] < 0.0f && v.p[2] > 0.0f &&
+            std::fabs(v.extra[1]) < 1.0f) {
+            clear = false;
+        }
+    }
+    Check("lobby mesh: the torii's posts stand on the floor", feet >= 8);
+    Check("lobby mesh: the torii keeps out of the panel's face", clear);
+}
+
+void TestLobbyCamera() {
+    const float at[3] = {0.0f, 1.6f, 0.0f};
+    const float identity[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float m[16];
+    ml::ViewProjection(at, identity, -1.0f, 1.0f, 1.0f, -1.0f, m);
+    float clip[4];
+    const float ahead[3] = {0.0f, 1.6f, -10.0f};
+    ml::Transform(m, ahead, clip);
+    Check("lobby camera: ahead is in the middle", Near(clip[0] / clip[3], 0.0f) && Near(clip[1] / clip[3], 0.0f));
+    Check("lobby camera: ahead's depth between 0 and 1", clip[2] / clip[3] > 0.0f && clip[2] / clip[3] < 1.0f);
+    const float left[3] = {-10.0f, 1.6f, -10.0f};  // 45 degrees left: the edge of a 90 degree fov
+    ml::Transform(m, left, clip);
+    Check("lobby camera: the left edge at x -1", Near(clip[0] / clip[3], -1.0f, 1e-3f));
+    const float up[3] = {0.0f, 11.6f, -10.0f};
+    ml::Transform(m, up, clip);
+    Check("lobby camera: the top edge at y +1", Near(clip[1] / clip[3], 1.0f, 1e-3f));
+    const float nearP[3] = {0.0f, 1.6f, -ml::kNear};
+    ml::Transform(m, nearP, clip);
+    Check("lobby camera: the near plane at depth 0", Near(clip[2] / clip[3], 0.0f, 1e-4f));
+    const float behind[3] = {0.0f, 1.6f, 5.0f};
+    ml::Transform(m, behind, clip);
+    Check("lobby camera: behind the eye is clipped (w < 0)", clip[3] < 0.0f);
+    // Turned a quarter left (about +Y): -X is ahead, in the middle.
+    const float s = std::sqrt(0.5f);
+    const float turned[4] = {0.0f, s, 0.0f, s};
+    ml::ViewProjection(at, turned, -1.0f, 1.0f, 1.0f, -1.0f, m);
+    const float west[3] = {-10.0f, 1.6f, 0.0f};
+    ml::Transform(m, west, clip);
+    Check("lobby camera: turned left, -X in the middle", Near(clip[0] / clip[3], 0.0f, 1e-3f) && clip[3] > 0.0f);
+    // The same eye as the realm's rays: the realm's pixel (u, v) looks where the lobby projects to it.
+    const float tilt[4] = {0.1f, 0.3f, 0.05f, 0.95f};
+    const mr::Constants rc = mr::Pack(at, tilt, -0.9f, 1.1f, 0.8f, -1.2f, 0.0f, mr::Anchor{}, 0.0f, 1.0f);
+    float d[3];
+    mr::cpu::Direction(rc, 0.3f, 0.7f, d);
+    ml::ViewProjection(at, tilt, -0.9f, 1.1f, 0.8f, -1.2f, m);
+    const float p[3] = {at[0] + d[0] * 5.0f, at[1] + d[1] * 5.0f, at[2] + d[2] * 5.0f};
+    ml::Transform(m, p, clip);
+    const float u = (clip[0] / clip[3] + 1.0f) * 0.5f, v = (1.0f - clip[1] / clip[3]) * 0.5f;
+    Check("lobby camera: the meshes land where the realm's rays look (both eyes alike)", Near(u, 0.3f, 1e-3f) &&
+                                                                                           Near(v, 0.7f, 1e-3f));
+}
+
+void TestLobbyPlaces() {
+    mr::Anchor anchor;
+    anchor.x = 2.0f;
+    anchor.z = -1.0f;
+    anchor.forwardX = 1.0f;  // facing +X
+    anchor.forwardZ = 0.0f;
+    const float at[3] = {2.0f, 1.6f, -1.0f};
+    const float identity[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const ml::Constants c = ml::EyeConstants(at, identity, -1, 1, 1, -1, 0.1f, anchor, 0.0f, 1.0f);
+    const float pillar[3] = {0.0f, 0.0f, -ml::kPillarAhead};
+    float w[3];
+    ml::LocalToWorld(c, pillar, w);
+    Check("lobby places: the pillar's mesh stands where the realm draws its beam",
+          Near(w[0], c.pillarX, 1e-3f) && Near(w[2], c.pillarZ, 1e-3f) && Near(w[1], 0.1f));
+    const float right[3] = {1.0f, 0.0f, 0.0f};
+    ml::LocalToWorld(c, right, w);
+    // Facing +X (a quarter turn right of -Z), its right is +Z, as the panel's (VrMainMenuPanel.h Place).
+    Check("lobby places: the lobby's right is right of the heading (facing +X: +Z)", Near(w[0], 2.0f) && Near(w[2], 0.0f));
+    Check("lobby places: the constants are the shader's 60 floats", sizeof(ml::Constants) == 60 * sizeof(float));
+}
+
+void TestLobbyLaserHit() {
+    // The panel 1.2 m ahead (-Z), facing +Z, 0.96 x 0.64.
+    const float panel[3] = {0.0f, 1.5f, -1.2f};
+    const float facing[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const float size[2] = {0.96f, 0.64f};
+    // A laser from (0.1, 1.4, -0.2) straight ahead to the panel: its quad's +Y along -Z.
+    const float s = std::sqrt(0.5f);
+    const float along[4] = {-s, 0.0f, 0.0f, s};  // +Y turned to -Z (about X by -90 degrees)
+    const float middle[3] = {0.1f, 1.4f, -0.7f};
+    const float length[2] = {0.004f, 1.0f};
+    float hit[3];
+    Check("lobby laser: a laser ending on the panel lights it",
+          ml::LaserHit(panel, facing, size, middle, along, length, hit) && Near(hit[2], -1.2f, 1e-3f) &&
+              Near(hit[0], 0.1f, 1e-3f));
+    const float shortLength[2] = {0.004f, 0.6f};
+    Check("lobby laser: a laser ending short of the panel does not",
+          !ml::LaserHit(panel, facing, size, middle, along, shortLength, hit));
+    const float wide[3] = {0.9f, 1.4f, -0.7f};
+    Check("lobby laser: a laser ending beside the panel does not", !ml::LaserHit(panel, facing, size, wide, along, length, hit));
+}
+
+void TestRealmWithLobby() {
+    const float identity[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    const float b = -60.0f * 3.14159265f / 180.0f;
+    const float downQ[4] = {std::sin(b / 2.0f), 0.0f, 0.0f, std::cos(b / 2.0f)};
+    mr::Constants ahead = Eye(identity);
+    ahead.lobby = 1.0f;
+    const mr::cpu::Rgb lit = mr::cpu::Shade(ahead, 0.5f, 0.5f);
+    Check("realm with the lobby: the pillar's halo still red ahead", lit.r > 0.2f && lit.r > 3.0f * lit.g);
+    Check("realm with the lobby: its core softer (the 3D cylinders add theirs)",
+          lit.r < mr::cpu::Shade(Eye(identity), 0.5f, 0.5f).r);
+    // No flat flakes: looking away from the pillar (behind, and up), none of the paper's colour,
+    // where the flat realm has some.
+    int flat = 0, flakes = 0;
+    const float a = 80.0f * 3.14159265f / 180.0f;
+    const float turns[2][4] = {{0, 1, 0, 0}, {std::sin(a / 2.0f), 0, 0, std::cos(a / 2.0f)}};
+    for (const auto& q : turns) {
+        mr::Constants c = Eye(q);
+        for (int y = 0; y <= 40; ++y) {
+            for (int x = 0; x <= 40; ++x) {
+                c.lobby = 0.0f;
+                const mr::cpu::Rgb f = mr::cpu::Shade(c, x / 40.0f, y / 40.0f);
+                c.lobby = 1.0f;
+                const mr::cpu::Rgb p = mr::cpu::Shade(c, x / 40.0f, y / 40.0f);
+                if (f.r > 0.3f && f.r < 0.9f && f.g > 0.05f) ++flat;
+                if (p.r > 0.3f && p.r < 0.9f && p.g > 0.05f) ++flakes;
+            }
+        }
+    }
+    Check("realm with the lobby: no flat flakes (the 3D scraps instead)", flat > 0 && flakes == 0);
+    mr::Constants down = Eye(downQ);
+    down.lobby = 1.0f;
+    const mr::cpu::Rgb ground = mr::cpu::Shade(down, 0.5f, 0.5f);
+    Check("realm with the lobby: the ground still dark red", ground.r >= ground.g && Light(ground) < 1.0f);
 }
 
 
@@ -923,6 +1135,12 @@ int main() {
     TestRealmPack();
     TestRealmDirection();
     TestRealmColours();
+    TestLobbyWords();
+    TestLobbyMesh();
+    TestLobbyCamera();
+    TestLobbyPlaces();
+    TestLobbyLaserHit();
+    TestRealmWithLobby();
     TestButtons();
     TestMachineRecalibrate();
     TestHitButton();

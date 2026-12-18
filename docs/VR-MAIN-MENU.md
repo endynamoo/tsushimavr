@@ -207,6 +207,37 @@ launcher Play ──> headset: THE REALM (was: black) ──┬── Auto load 
 - **Grounded:** the floor sits at the player's real floor (the stage space). Head tracking is
   6DoF with no game camera, so standing in it is comfortable.
 
+### 3.2.1 The 3D lobby (2026-12-18, prototype, not yet seen in the headset)
+
+The owner, 2026-12-18: "Increase the fidelty of the vr main menu lobby, make 2d Assests 3d".
+The realm's flat pieces get real geometry, drawn after the realm's backdrop into the same
+projection layer with a depth buffer and MSAA (`render/MenuLobby.h`, `shaders/menu_lobby.hlsl`,
+`xr/MenuRealmLayer.cpp`). Every vertex is the mod's own, made in C++ from a few numbers and
+fixed hashes (no game files, no Blender needed to build).
+
+| Piece | Before (2D) | Now (3D) |
+| --- | --- | --- |
+| Ground | a flat shaded plane at the floor, paper spots painted on it | a stone dais under the player (its top at the real floor, the ground 18 cm lower) with an ink ensō; 36 rocks; a plinth and a circle of standing stones round the pillar; 12 glossy ink pools that mirror the pillar; 48 paper sheets lying about (the painted spots stay on the plane) |
+| Flakes | three rings of flat spots on cylinders in the shader | instanced curled paper and ink scraps (16 triangles each) tumbling up round the player; paper lit through when the pillar is behind it; some dyed red |
+| Pillar | a glow by the ray's distance to its line | three nested cylinders of light (core, red, veil) with bands rising, soft edges, and its glow on the ground; the shader's halo stays, its core at 35% |
+| Embers | none | small glowing shards rising round the pillar and drifting round the player |
+| Mask | none (3.2 left it for later) | an original onryō face in relief, about 30 m tall, 95 m ahead and 62 m up (about 26 to 40 degrees over the eyes, above the torii), looking down: ivory, a scowling brow, empty eyes that glow, red ink tears, a glowing crack, two horns |
+| Panel | a quad layer (its text) | the same quad, framed by a torii in the realm: red posts from the floor, a black lacquered frame with a gold bead, the tie beam, an upturned lintel; the lasers' hits light the frame where they land |
+
+- **Light:** one light, the pillar (a red line light; its reflection in the ink and the lacquer is
+  the reflected ray's nearest approach to its line), a cold rim from above the pillar's side, a
+  faint red hemisphere; the realm's haze over distance, toward its own sky colour.
+- **Budget:** about 15k triangles an eye at density 1 (32k at the most, held by the selftest),
+  6 draws an eye, one 1.3 MB vertex buffer. The layer is 80% of the eye's size with the lobby
+  (60% flat), MSAA 4x resolved into it. The log gives the counts once (`menu lobby: ready`) and
+  the GPU time once, 240 frames in (`menu lobby: GPU time`).
+- **Switch:** words in `main_menu.txt`: `lobby 3d|flat` (3d with no line), `lobby_density 0..3`
+  (the scraps and embers; 1), `lobby_msaa 1|2|4|8` (4). Its pipeline is `menu_lobby` in the
+  progress file: `no_menu_lobby_pipeline.txt` and safe mode draw the realm flat, as before.
+- **Not done:** the panel's text stays on its quad (the compositor draws quads over the
+  projection layer, so a glow at the laser's hit would be hidden under the panel: the hit
+  lights the frame instead); the flakes do not yet speed toward the pillar after a pick.
+
 ### 3.3 The panel
 
 - **One quad layer** (`XrCompositionLayerQuad`), a new `xr/MenuPanelLayer` cloned from

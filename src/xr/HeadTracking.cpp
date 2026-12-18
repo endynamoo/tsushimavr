@@ -9158,6 +9158,17 @@ void MakePipelines() {
         }
         return;
     }
+    // The VR main menu's 3D lobby (render/MenuLobby.h), just before the realm's own pipeline so
+    // the realm's first image has it; no_menu_lobby_pipeline.txt and safe mode leave the realm
+    // flat (main_menu.txt `lobby flat` too).
+    static bool lobbyTried = false;
+    if (!lobbyTried && mainmenuxr::RealmWanted() && !g_maker.named) {
+        lobbyTried = true;
+        if (mainmenuxr::LobbyWanted() && crash::PipelineAllowed("menu_lobby")) {
+            MakeNamed("menu_lobby", mainmenuxr::MakeLobby);
+            return;
+        }
+    }
     // The VR main menu's realm (xr/MainMenuXr.h), right after the blit: the boot's black until
     // it is made; no_menu_realm_pipeline.txt and safe mode keep the black.
     static bool realmTried = false;
