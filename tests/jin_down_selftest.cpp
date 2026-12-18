@@ -4,7 +4,9 @@
 //
 //   build\bin\jin_down_selftest.exe
 
+#include <cmath>
 #include <cstdio>
+#include <string>
 
 #include "game/GameMove.h"
 #include "game/JinDown.h"
@@ -107,9 +109,104 @@ void TestStraightDeath() {
     Check("back: up after a death", up == jd::Event::Up && w.upAfterDeath());
 }
 
+// The down is the dying (2026-12-18): the hands let go at the down with final death only.
+void TestHandsInDown() {
+    Check("downed, final death: the hands let go in the down", jd::HandsLetGoInDown(true, true));
+    Check("downed, a revive possible: as before (at the death)", !jd::HandsLetGoInDown(true, false));
+    Check("not downed: nothing here", !jd::HandsLetGoInDown(false, true));
+}
+
+bool Near(float a, float b, float tol = 0.01f) { return std::fabs(a - b) <= tol; }
+
+void TestFling() {
+    // A weapon 40 cm in front (+X) of his root, its blade along the world's Z... lying along +Y.
+    const float root[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 200, 0, 1};
+    const float place[16] = {1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 140, 200, 120, 1};
+    jd::Toss mid;  // 0.5, 0.5: no turn
+    float v[3] = {10, 0, 0}, spin[3] = {0, 0, 0};
+    jd::Fling(place, root, mid, v, spin);
+    Check("fling: away from his body on the flat", Near(v[0], 10 + 220 + 90) && Near(v[1], 0, 0.5f));
+    Check("fling: up", Near(v[2], 260 + 60));
+    Check("fling: the hand's own speed kept", v[0] > 300);
+    // The tumble about the level line across the blade (its Z = world +Y here: across is X).
+    Check("fling: tumbles end over end, 4 to 8 rad/s", Near(std::fabs(spin[0]), 6.0f) && Near(spin[1], 0.0f));
+    // Over his middle: along its own X instead.
+    const float middle[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 101, 201, 120, 1};
+    float w[3] = {0, 0, 0}, ws[3] = {0, 0, 0};
+    jd::Fling(middle, root, mid, w, ws);
+    Check("fling: over his middle, along its own X", Near(w[0], 0, 0.5f) && Near(w[1], 310));
+    // Upright blade (Z up): no level line across it, no tumble added.
+    Check("fling: a blade straight up gets no tumble", Near(ws[0], 0) && Near(ws[1], 0));
+    // The turn: up to about 35 degrees either way, the speed along the ground 220 to 400.
+    uint32_t seed = 12345u;
+    bool inRange = true;
+    for (int i = 0; i < 200; ++i) {
+        const jd::Toss t = jd::NextToss(&seed);
+        inRange = inRange && t.r1 >= 0.0f && t.r1 <= 1.0f && t.r2 >= 0.0f && t.r2 <= 1.0f;
+        float u[3] = {0, 0, 0}, us[3] = {0, 0, 0};
+        jd::Fling(place, root, t, u, us);
+        const float flat = std::hypot(u[0], u[1]);
+        const float angle = std::atan2(u[1], u[0]);
+        inRange = inRange && flat >= 219.0f && flat <= 401.0f && std::fabs(angle) <= 0.61f && u[2] >= 259.0f &&
+                  u[2] <= 381.0f;
+    }
+    Check("fling: 200 tosses within the katana's ranges", inRange);
+}
+
+void TestDownBlows() {
+    jd::DownBlows b;
+    const int32_t down = 5000;
+    Check("blows: the first one counts", b.Blow(down, 0xA0, 7, 1000));
+    Check("blows: the same attack's other requests do not", !b.Blow(down, 0xA0, 7, 1001) &&
+                                                             !b.Blow(down, 0xA0, 7, 1500));
+    Check("blows: the same striker within 150 ms with another id: the same blow", !b.Blow(down, 0xA0, 8, 1600));
+    Check("blows: another striker counts", b.Blow(down, 0xB0, 7, 1601));
+    Check("blows: the first striker's next attack counts", b.Blow(down, 0xA0, 9, 2000));
+    Check("blows: three in this down", b.Count(down) == 3);
+    Check("blows: none in another down", b.Count(down + 1) == 0);
+    Check("blows: a new down starts afresh", b.Blow(down + 9000, 0xA0, 9, 2100) && b.Count(down + 9000) == 1);
+    Check("blows: the last down's are gone", b.Count(down) == 0);
+    // 8 strikers remembered, then the oldest forgotten.
+    jd::DownBlows c;
+    for (uintptr_t k = 1; k <= 9; ++k) c.Blow(1, k * 0x10, 1, 10000 + k * 1000);
+    Check("blows: nine strikers, nine blows", c.Count(1) == 9);
+    Check("blows: the newest still remembered", !c.Blow(1, 9 * 0x10, 1, 20000));
+}
+
+void TestCut() {
+    Check("cut: none without blows", jd::CutTicks(0, 1.5f) == 0);
+    Check("cut: none with down_blow 0", jd::CutTicks(3, 0.0f) == 0);
+    Check("cut: 1.5 s a blow", jd::CutTicks(1, 1.5f) == 2160 && jd::CutTicks(2, 1.5f) == 4320);
+    Check("cut: at most a minute", jd::CutTicks(1000, 10.0f) == 60 * 1440);
+    Check("end: never stays never", jd::EndAfterCut(jd::kNever, 2160) == jd::kNever);
+    Check("end: no cut, as the game's", jd::EndAfterCut(9000, 0) == 9000);
+    // The game's 3.5 s down from 1000: ends at 6040; two blows of 1.5 s: at 1720 (0.5 s left).
+    const int32_t end = 1000 + 5040;
+    Check("end: two blows of 1.5 s leave 0.5 s", jd::EndAfterCut(end, jd::CutTicks(2, 1.5f)) == 1000 + 720);
+    Check("end: down_blow end: past at once", jd::EndAfterCut(end, jd::CutTicks(1, 10.0f)) < 1000);
+    Check("end: no wrap below the clock's least", jd::EndAfterCut(INT32_MIN + 5, 100) == INT32_MIN);
+}
+
+void TestDownHit() {
+    using H = jd::DownHit;
+    Check("hit: alive: as before", jd::OnDownHit(false, true, false, true, -1) == H::Pass);
+    Check("hit: downed, a revive possible: as before", jd::OnDownHit(true, false, false, true, -1) == H::Pass);
+    Check("hit: the down's own killing hit goes to the game", jd::OnDownHit(true, true, true, false, -1) == H::Game);
+    Check("hit: the down's own even if it looked like an enemy's", jd::OnDownHit(true, true, true, true, 0) == H::Game);
+    Check("hit: not an attack's (a fall, fire): as before", jd::OnDownHit(true, true, false, false, -1) == H::Pass);
+    Check("hit: a pair's kill move: the game's", jd::OnDownHit(true, true, false, true, 0) == H::Pair);
+    Check("hit: an enemy's blow on the downed: dropped", jd::OnDownHit(true, true, false, true, -1) == H::Drop);
+    Check("hit: names", std::string(jd::DownHitName(H::Drop)) == "dropped");
+}
+
 }  // namespace
 
 int main() {
+    TestHandsInDown();
+    TestFling();
+    TestDownBlows();
+    TestCut();
+    TestDownHit();
     TestDown();
     TestLethalGuard();
     TestDownThenDeath();

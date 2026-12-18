@@ -5,6 +5,7 @@
 #include "game/SlowMotion.h"
 
 #include <windows.h>
+#include <intrin.h>  // _ReturnAddress
 
 #include <atomic>
 #include <cmath>
@@ -38,6 +39,7 @@
 #include "game/ParriesOnly.h"
 #include "game/ShieldGuard.h"
 #include "game/ShieldSoundGame.h"
+#include "game/SpiritGame.h"
 #include "game/ParryWindow.h"
 #include "game/PoleParry.h"
 #include "game/RealHit.h"
@@ -1919,7 +1921,43 @@ bool Meets(uintptr_t request) {
     return true;
 }
 
+// The down is the dying (JinDown.h, 2026-12-18): with final death, an attack's blow on the downed
+// samurai (an enemy's weapon, an arrow) is dropped here (no damage, no reaction: the game's down is
+// not started again) and brings the death closer (SpiritGame.cpp OnDownHit); the downed update's
+// own killing hit (`from`, its return address) and a pair's kill move go to the game. The game's
+// thread only, as Meets.
+bool DropOnDown(uintptr_t request, uintptr_t from) {
+    if (!realhit::JinIsDowned() || GetCurrentThreadId() != g_thread.load(std::memory_order_relaxed) || !g_jin) {
+        return false;
+    }
+    uintptr_t target = 0, address = 0;
+    uint32_t id = kNoId;
+    if (!ReadValue(request + kTarget, &target) || target != g_jin) {
+        return false;
+    }
+    const uintptr_t killReturn = spirit::DownKillReturn();
+    const bool fromDownEnd = killReturn && from == killReturn;
+    // The striker: an attack's hit (an id), by the owner of its weapon, or its thing (an arrow's)
+    // when that is no weapon of a person's. Without an id (a fall, fire): none, as before.
+    uintptr_t striker = 0;
+    if (!fromDownEnd && ReadValue(request + kBy, &address) && ReadValue(request + kId, &id) && id != kNoId &&
+        address) {
+        const uintptr_t owner = OwnerOf(address);
+        striker = owner ? owner : address;
+    }
+    if (striker == g_jin) striker = 0;
+    int32_t pair = -1;
+    uintptr_t comp = 0;
+    if (ReadValue(g_jin + 0x9C8, &comp) && comp >= 0x10000) {  // his comp, +0x10B0 its pair state
+        ReadValue(comp + 0x10B0, &pair);                         // (EnemyReaction.h kComp, kPairState)
+    }
+    return spirit::OnDownHit(striker, id, fromDownEnd, pair) == jindown::DownHit::Drop;
+}
+
 uintptr_t OnSubmit(uintptr_t request, int mode) {
+    if (DropOnDown(request, reinterpret_cast<uintptr_t>(_ReturnAddress()))) {
+        return 0;
+    }
     return Meets(request) ? 0 : g_hook.call<uintptr_t>(request, mode);
 }
 

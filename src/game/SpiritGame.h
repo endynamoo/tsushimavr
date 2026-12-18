@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 
+#include "game/JinDown.h"
 #include "game/Spirit.h"
 
 namespace tsv::feature {
@@ -42,6 +43,17 @@ bool KeepWeaponsAtDeath(const char* site);
 
 // Any thread: death is final now (the revive is refused).
 bool DeathIsFinal();
+
+// The down is the dying (JinDown.h, 2026-12-18). The return address of the downed update's own
+// submit of the samurai's killing hit (+0xB8685B), once its call was checked at the install; 0 if
+// not (then OnDownHit drops nothing).
+uintptr_t DownKillReturn();
+// The game's thread, the hits' submit (BlockHit.cpp OnSubmit): a hit on the samurai by `striker`'s
+// weapon (0: not an enemy's), attack `id`; `fromDownEnd` it is the downed update's own killing hit;
+// `pairState` the samurai's comp +0x10B0. With final death and the samurai downed: Drop (the caller
+// drops it: no damage, no reaction) counts it as a blow and cuts the down's end by spirit.txt
+// `down_blow` (the hook on +0x8FB990); Game and Pair go to the game; Pass as before.
+jindown::DownHit OnDownHit(uintptr_t striker, uint32_t id, bool fromDownEnd, int32_t pairState);
 
 // "Jin died" and its kin, on the game's thread as Jin's life changes (Spirit.h DeathEvent): for
 // other features (weapon release at death...). At most 8 listeners; the same one is added once.
