@@ -60,6 +60,8 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "core/GameWrite.h"
+#include "game/GameWriteGame.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
 #include "render/GadgetMeshData.h"
@@ -26650,6 +26652,9 @@ void OnSetPose(SafetyHookContext& ctx) {
                 image.jin = pawn;
             }
         }
+        // The memory gate's world generation (core/GameWrite.h): a death, the respawn, a new
+        // hero, the title, a load's pause; before any row of this image writes through a ref.
+        game::NoteWorld(image.jin, image.menu, image.nowMs);
         feature::Table().Image(image);
     }
     g_lastView.store(view, std::memory_order_relaxed);

@@ -16,6 +16,8 @@ add_library(tsushimavr SHARED
     src/common/Log.cpp
     src/common/Ini.cpp
     src/core/GameBuild.cpp
+    src/core/GameWrite.cpp
+    src/game/GameWriteGame.cpp
     src/game/AudioProbe.cpp
     src/game/GameSound.cpp
     src/game/CameraProbe.cpp

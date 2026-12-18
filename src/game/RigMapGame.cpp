@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "common/Log.h"
+#include "core/GameWrite.h"
 #include "game/HeroRig.h"
 
 namespace tsv::rigmap {
@@ -57,6 +58,9 @@ void Disarm(const char* why) {
 
 void NoteWorn(uintptr_t def, bool wanted) {
     if (def == g_def && wanted == g_wanted) return;
+    // Another model worn (a swap, a load): objects the mod remembers on the old one are checked again
+    // before any write (the memory gate, core/GameWrite.h).
+    if (g_def && def != g_def) game::BumpGeneration("the worn model changed (a model swap)");
     g_def = def;
     g_wanted = wanted;
     const uintptr_t skeleton = Get<uintptr_t>(def + kSkeletonAt, 0);
