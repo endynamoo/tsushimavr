@@ -7,6 +7,15 @@ In 0.2 (2026-12-09) with the bout 265 and 266 hotfixes: the first flash dashes i
 2.0 s chain window, a 200 cm/s slash, and the enemies watching Jin spot him at the start. It has
 been confirmed in the headset since (see the status line).
 
+
+> **2026-12-18 (`mode call`, the default, UNTESTED IN GAME):** the owner: "Challenge at this point can
+> be just a thumbrest trigger to call all enemies toward you and give you one extra ki and fill it for
+> the iai flash, after the flash max ki goes back to what it was before." The start alerts the enemies
+> as before and gives one more Ki slot, filled, for the Iai Flash's own chain (docs/IAI-FLASH.md); the
+> slot goes back when the chain's slow motion is over, or with no kill by a flash within `time`. No
+> challenge run: no flashes, chain-slash, beat or terror of its own. `mode classic` in challenge.txt
+> is everything below, as it was.
+
 ## Why
 
 The owner, bout 232 (13:02), after a standoff in the headset:

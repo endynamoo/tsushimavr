@@ -155,6 +155,10 @@ constexpr uint64_t kAirDashFreshMs = 250;
 std::atomic<float> g_perfectWant{1.0f};
 std::atomic<uint64_t> g_perfectAt{0};
 constexpr uint64_t kPerfectFreshMs = 400;
+// The Iai Flash's (clockslot::WantIai), while it is said.
+std::atomic<float> g_iaiWant{1.0f};
+std::atomic<uint64_t> g_iaiAt{0};
+constexpr uint64_t kIaiFreshMs = 400;
 std::atomic<uint64_t> g_endSlowAt{0};  // clockslot::EndGameSlow
 constexpr uint64_t kEndSlowMs = 500;
 // The skip's and the focus's slots as picked, for GameLeast (any thread).
@@ -168,7 +172,7 @@ float MushinSideWant() {
     };
     float least = g_mushinWant.load(std::memory_order_relaxed);
     for (const float w : {g_kageWant.load(std::memory_order_relaxed), said(g_airDashWant, g_airDashAt, kAirDashFreshMs),
-                          said(g_perfectWant, g_perfectAt, kPerfectFreshMs)}) {
+                          said(g_perfectWant, g_perfectAt, kPerfectFreshMs), said(g_iaiWant, g_iaiAt, kIaiFreshMs)}) {
         if (w < least) least = w;
     }
     return least;
@@ -743,6 +747,12 @@ void WantPerfect(float scale) {
     using namespace cutsceneskip;
     g_perfectWant.store(scale, std::memory_order_relaxed);
     g_perfectAt.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void WantIai(float scale) {
+    using namespace cutsceneskip;
+    g_iaiWant.store(scale, std::memory_order_relaxed);
+    g_iaiAt.store(GetTickCount64(), std::memory_order_relaxed);
 }
 
 void EndGameSlow() { cutsceneskip::g_endSlowAt.store(GetTickCount64(), std::memory_order_relaxed); }

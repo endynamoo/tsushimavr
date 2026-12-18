@@ -51,6 +51,9 @@ std::atomic<bool> g_sound{true};
 std::atomic<float> g_strength{iai::kFxStrengthDefault};
 std::atomic<float> g_volume{iai::kSoundVolumeDefault};
 std::atomic<uint64_t> g_edgeAt{0};
+std::atomic<bool> g_edgeStrong{false};  // the cut's impact frame (else an empty flash's, or none)
+std::atomic<bool> g_impact{true};
+std::atomic<bool> g_emptyImpact{false};  // the last flash was empty: its own impact frame
 
 uint32_t SeedOf(int draw, uint64_t now) {
     uint32_t s = static_cast<uint32_t>(draw) * 0x9E3779B9u ^ static_cast<uint32_t>(now) * 0x85EBCA6Bu;
@@ -104,6 +107,7 @@ void Configure(const iai::Settings& s) {
     g_sound.store(sound, std::memory_order_relaxed);
     g_strength.store(s.fxStrength, std::memory_order_relaxed);
     g_volume.store(s.soundVolume, std::memory_order_relaxed);
+    g_impact.store(s.impact, std::memory_order_relaxed);
     jutsusound::EnableIai(sound);
 }
 
@@ -140,12 +144,19 @@ void Flash(int draw, int side, bool empty) {
             if (g_effect.arc.Add(before[i])) ++readings;
         }
     }
+    // An empty flash: its own (weaker) impact frame now; a flash at someone: the edge pulse now,
+    // the impact frame at the cut (Struck).
+    g_edgeStrong.store(false, std::memory_order_relaxed);
+    g_emptyImpact.store(empty, std::memory_order_relaxed);
     g_edgeAt.store(now, std::memory_order_relaxed);
+    const bool impact = empty && g_impact.load(std::memory_order_relaxed);
     Log("%s: draw #%d (%s): %s; drawn: the arc along the blade (%d point(s) from the last %llu ms, more for "
-        "%llu ms), the edge pulse (%.2f), fx_strength %.1f",
+        "%llu ms), %s, fx_strength %.1f",
         kName, draw, empty ? "an empty flash" : "a FLASH", sound, readings,
         static_cast<unsigned long long>(kBeforeMs), static_cast<unsigned long long>(kSweepMs),
-        EdgeAmount(kEdgeRiseS, strength), strength);
+        impact ? "an impact frame (white, the empty flash's) and the edge pulse"
+               : "the edge pulse (the impact frame comes with the cut)",
+        strength);
 }
 
 void DashLine(const float from[3], const float to[3]) {
@@ -185,12 +196,15 @@ void Struck(const float at[3], const float move[3], const float from[3], int sid
         }
         g_effect.cut.on = true;
         g_effect.cut.at = now;
+        g_edgeStrong.store(true, std::memory_order_relaxed);
+        g_edgeAt.store(now, std::memory_order_relaxed);
         std::memcpy(g_effect.cut.centre, at, sizeof(g_effect.cut.centre));
         std::memcpy(g_effect.cut.way, way, sizeof(g_effect.cut.way));
     }
-    Log("%s: the cut (%s%s): %s, a pulse in the %s hand; drawn: the slash (%.0f cm, along %s) and the glint at "
+    Log("%s: the cut (%s%s): %s, a pulse in the %s hand; drawn: %sthe slash (%.0f cm, along %s) and the glint at "
         "(%.0f, %.0f, %.0f)",
-        kName, what ? what : "?", killed ? ", a kill" : "", sound, side == 0 ? "left" : "right", kCutLength,
+        kName, what ? what : "?", killed ? ", a kill" : "", sound, side == 0 ? "left" : "right",
+        g_impact.load(std::memory_order_relaxed) ? "the impact frame (white, then ink), " : "", kCutLength,
         byMotion ? "the draw's motion" : "a line across him (the draw's motion not known)", at[0], at[1], at[2]);
 }
 
@@ -218,11 +232,15 @@ float EdgePulse(float tint[3], float* innerDeg, float* outerDeg) {
     if (!at) return 0.0f;
     const uint64_t now = NowMs();
     if (now < at) return 0.0f;
-    const float amount = EdgeAmount(static_cast<float>(now - at) / 1000.0f, g_strength.load(std::memory_order_relaxed));
-    if (tint) std::memcpy(tint, kEdgeTint, sizeof(kEdgeTint));
-    if (innerDeg) *innerDeg = kEdgeInnerDeg;
-    if (outerDeg) *outerDeg = kEdgeOuterDeg;
-    return amount;
+    // The impact frame first (an empty flash's only when it is that one: g_edgeStrong false and
+    // the flash was empty is told by Flash; a flash at someone waits for its cut's).
+    const bool strong = g_edgeStrong.load(std::memory_order_relaxed);
+    const Ring r = ImpactRing(static_cast<float>(now - at) / 1000.0f, strong, g_strength.load(std::memory_order_relaxed),
+                              g_impact.load(std::memory_order_relaxed) && (strong || g_emptyImpact.load(std::memory_order_relaxed)));
+    if (tint) std::memcpy(tint, r.tint, sizeof(r.tint));
+    if (innerDeg) *innerDeg = r.innerDeg;
+    if (outerDeg) *outerDeg = r.outerDeg;
+    return r.amount;
 }
 
 bool EdgeWanted() { return g_fx.load(std::memory_order_relaxed); }

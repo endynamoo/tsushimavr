@@ -272,6 +272,161 @@ void TestSounds() {
     Check("sounds: names", std::string(syn::Name(syn::Sound::Draw)) != syn::Name(syn::Sound::Cut));
 }
 
+// --- The second round (2026-12-18): the pull in hand, the slow motion, the chain, the impact frame.
+
+void TestSecondWords() {
+    using tsv::iai::Parse;
+    tsv::iai::Settings s = Parse(false, "");
+    Check("words2: the defaults", s.impact && s.pull && Near(s.pullZone, 35.0f) && s.pullTimeMs == 300 &&
+                                      s.pullCooldownMs == 1000 && Near(s.slowS, 2.0f) && Near(s.slowDepth, 0.3f) &&
+                                      s.chain && s.chainGapMs == 300);
+    s = Parse(true, "impact off pull off chain off");
+    Check("words2: offs are their own, the flash stays on", s.on && !s.impact && !s.pull && !s.chain);
+    s = Parse(true, "pull_zone 0 pull_time 0.5 pull_cooldown 2 chain_gap 0.1 slow_time 3 slow_depth 0.2");
+    Check("words2: the numbers", Near(s.pullZone, 0.0f) && s.pullTimeMs == 500 && s.pullCooldownMs == 2000 &&
+                                     s.chainGapMs == 100 && Near(s.slowS, 3.0f) && Near(s.slowDepth, 0.2f));
+    s = Parse(true, "slow_time 0");
+    Check("words2: slow_time 0 is none", Near(s.slowS, 0.0f));
+    s = Parse(true, "slow_time 0.5 slow_depth 1 pull_zone 300");
+    Check("words2: out of range keeps the defaults", Near(s.slowS, 2.0f) && Near(s.slowDepth, 0.3f) && Near(s.pullZone, 35.0f));
+}
+
+namespace ia = tsv::iai;
+
+ia::PullInput Hand(uint64_t now, float x, float vx, uint64_t lastFlash = 0, bool chain = false) {
+    ia::PullInput in;
+    in.now = now;
+    in.held = true;
+    in.known = true;
+    in.hipKnown = true;
+    in.wrist[0] = x;  // the hip at 0, the wrist along X
+    in.v[0] = vx;
+    in.lastFlashAt = lastFlash;
+    in.chain = chain;
+    return in;
+}
+
+void TestPull() {
+    const ia::Settings s = ia::Parse(true, "speed 260");
+    ia::PullWatch w;
+    // The hand at the hip, then fast out from it within the pull's time: a PULL.
+    Check("pull: at the hip, slow: nothing", !w.Update(Hand(1000, 10.0f, 20.0f), s).fired);
+    ia::Pull p = w.Update(Hand(1100, 40.0f, 400.0f), s);
+    Check("pull: fast out from the hip", p.fired && !p.chain && Near(p.speed, 400.0f) && p.outMs == 100);
+    p = w.Update(Hand(1111, 50.0f, 420.0f), s);
+    Check("pull: the same stroke, once", !p.fired && !p.refused && !p.swing);
+    // A swing from the guard (never near the hip): not a flash, counted once.
+    ia::PullWatch g;
+    g.Update(Hand(2000, 80.0f, 50.0f), s);
+    p = g.Update(Hand(2010, 85.0f, 500.0f), s);
+    Check("swing: a fast stroke away from the hip's zone is a swing", !p.fired && p.swing);
+    Check("swing: once a stroke", !g.Update(Hand(2020, 90.0f, 520.0f), s).swing);
+    // Fast but toward the hip (a cut ending at the left hip): a swing.
+    ia::PullWatch t;
+    t.Update(Hand(3000, 20.0f, 10.0f), s);
+    p = t.Update(Hand(3050, 25.0f, -500.0f), s);
+    Check("swing: fast toward the hip is no pull", !p.fired && p.swing);
+    // Too long after leaving the hip.
+    ia::PullWatch l;
+    l.Update(Hand(4000, 20.0f, 10.0f), s);
+    l.Update(Hand(4100, 60.0f, 100.0f), s);
+    p = l.Update(Hand(4400, 70.0f, 400.0f), s);
+    Check("swing: fast only after pull_time", !p.fired && p.swing);
+    // The cooldown from the last flash: refused, logged, once; back at the hip, again after it.
+    ia::PullWatch c;
+    c.Update(Hand(5000, 10.0f, 10.0f, 4800), s);
+    p = c.Update(Hand(5050, 30.0f, 400.0f, 4800), s);
+    Check("pull: refused within pull_cooldown", !p.fired && p.refused && p.why == ia::PullWhy::Cooldown);
+    c.Update(Hand(5200, 60.0f, 10.0f, 4800), s);   // slowed
+    p = c.Update(Hand(5300, 70.0f, 400.0f, 4800), s);
+    Check("pull: not again without the hip", !p.fired && !p.refused && p.swing);
+    c.Update(Hand(5900, 10.0f, 10.0f, 4800), s);
+    p = c.Update(Hand(6000, 30.0f, 400.0f, 4800), s);
+    Check("pull: again after the cooldown, from the hip", p.fired);
+    // The chain: any new fast stroke, chain_gap apart.
+    ia::PullWatch ch;
+    ch.Update(Hand(7000, 90.0f, 10.0f, 6900, true), s);
+    p = ch.Update(Hand(7010, 95.0f, 400.0f, 6900, true), s);
+    Check("chain: a stroke too soon after the last flash", p.refused && p.why == ia::PullWhy::ChainGap);
+    ch.Update(Hand(7300, 90.0f, 10.0f, 6900, true), s);
+    p = ch.Update(Hand(7320, 95.0f, -400.0f, 6900, true), s);
+    Check("chain: any new fast stroke after the gap, any way", p.fired && p.chain);
+    p = ch.Update(Hand(7330, 95.0f, -420.0f, 7320, true), s);
+    Check("chain: the same stroke never twice", !p.fired && !p.refused);
+    // Not in hand, the draw being decided, pull off.
+    ia::PullWatch o;
+    ia::PullInput in = Hand(8000, 10.0f, 10.0f);
+    in.held = false;
+    o.Update(in, s);
+    in = Hand(8050, 30.0f, 400.0f);
+    in.held = false;
+    Check("pull: not in hand, nothing", !o.Update(in, s).fired);
+    ia::PullWatch d;
+    d.Update(Hand(9000, 10.0f, 10.0f), s);
+    in = Hand(9050, 30.0f, 400.0f);
+    in.drawOpen = true;
+    Check("pull: never while a draw is decided", !d.Update(in, s).fired);
+    const ia::Settings off = ia::Parse(true, "speed 260 pull off");
+    ia::PullWatch f;
+    f.Update(Hand(10000, 10.0f, 10.0f), off);
+    Check("pull off: a swing", f.Update(Hand(10050, 30.0f, 400.0f), off).swing);
+    const ia::Settings any = ia::Parse(true, "speed 260 pull_zone 0");
+    ia::PullWatch a;
+    a.Update(Hand(11000, 90.0f, 10.0f), any);
+    Check("pull_zone 0: every fast stroke", a.Update(Hand(11050, 95.0f, -400.0f), any).fired);
+    ia::PullWatch nohip;
+    in = Hand(12000, 10.0f, 10.0f);
+    in.hipKnown = false;
+    nohip.Update(in, s);
+    in = Hand(12050, 30.0f, 400.0f);
+    in.hipKnown = false;
+    Check("pull: the hip not known: a swing", nohip.Update(in, s).swing);
+}
+
+void TestSlowAndChain() {
+    Check("slow: at once", Near(ia::SlowScale(0, 2.0f, 0.3f), 0.3f));
+    Check("slow: held", Near(ia::SlowScale(1400, 2.0f, 0.3f), 0.3f));
+    Check("slow: easing back", Near(ia::SlowScale(1750, 2.0f, 0.3f), 0.65f, 0.01f));
+    Check("slow: over at its time", ia::SlowScale(2000, 2.0f, 0.3f) == 1.0f && ia::SlowScale(9000, 2.0f, 0.3f) == 1.0f);
+    Check("slow: 0 is none", ia::SlowScale(0, 0.0f, 0.3f) == 1.0f);
+    Check("slow: 3 s holds longer", Near(ia::SlowScale(2400, 3.0f, 0.3f), 0.3f));
+    Check("link: paid with enough", ia::LinkFor(true, false, 2.0f, 1.0f, 2.0f) == ia::Link::Paid);
+    Check("link: 0.9995 pays 1", ia::LinkFor(true, false, 0.9995f, 1.0f, 2.0f) == ia::Link::Paid);
+    Check("link: not enough: no charge, no slow", ia::LinkFor(true, false, 0.5f, 1.0f, 2.0f) == ia::Link::NotEnough);
+    Check("link: free", ia::LinkFor(true, true, 0.0f, 1.0f, 2.0f) == ia::Link::Free &&
+                            ia::LinkFor(true, false, 0.0f, 0.0f, 2.0f) == ia::Link::Free);
+    Check("link: slow 0: nothing", ia::LinkFor(true, false, 3.0f, 1.0f, 0.0f) == ia::Link::NoSlow);
+}
+
+void TestImpact() {
+    fx::Ring r = fx::ImpactRing(0.0f, true, 1.0f, true);
+    Check("impact: white first, over the whole view", Near(r.amount, fx::kImpactWhite) && r.tint[0] == 1.0f &&
+                                                          r.innerDeg < 0.0f);
+    r = fx::ImpactRing(0.03f, true, 1.0f, true);
+    Check("impact: then ink", Near(r.amount, fx::kImpactInk) && r.tint[0] < 0.1f);
+    r = fx::ImpactRing(0.06f, true, 1.0f, true);
+    Check("impact: then the edge pulse", Near(r.amount, fx::EdgeAmount(0.06f, 1.0f)) && Near(r.innerDeg, fx::kEdgeInnerDeg));
+    r = fx::ImpactRing(0.0f, false, 1.0f, true);
+    Check("impact: an empty flash's weaker, no ink", Near(r.amount, fx::kImpactWhite * fx::kImpactEmpty) &&
+                                                         fx::ImpactRing(0.03f, false, 1.0f, true).innerDeg > 0.0f);
+    Check("impact: capped", fx::ImpactRing(0.0f, true, 2.0f, true).amount <= fx::kImpactMost);
+    Check("impact off: the edge pulse only", fx::ImpactRing(0.0f, true, 1.0f, false).innerDeg > 0.0f);
+    Check("impact: fx_strength 0 is none", fx::ImpactRing(0.0f, true, 0.0f, true).amount == 0.0f);
+    Check("impact: over by the edge pulse's end", fx::ImpactRing(fx::kEdgeLifeS, true, 1.0f, true).amount == 0.0f);
+}
+
+void TestZap() {
+    const std::vector<float> cut = syn::Render(syn::Sound::Cut);
+    // The snap: loud in its first 4 ms; the buzz's 110 Hz present; the sizzle's high band after 0.1 s.
+    float first = 0.0f;
+    for (int i = 0; i < js::Samples(0.004f); ++i) first = std::fmax(first, std::fabs(cut[static_cast<size_t>(i)]));
+    Check("zap: the snap at once", first > 0.3f * js::Peak(cut));
+    Check("zap: the arc's buzz", Energy(cut, syn::kZapHz) > 3.0 * Energy(syn::Render(syn::Sound::Draw), syn::kZapHz));
+    double late = 0.0;
+    for (int i = js::Samples(0.15f); i < js::Samples(0.3f); ++i) late += std::fabs(cut[static_cast<size_t>(i)]);
+    Check("zap: the sizzle goes on", late > 0.0);
+}
+
 int WriteWavs(const char* dir) {
     const char* names[syn::kSounds] = {"iai_draw", "iai_cut"};
     for (int i = 0; i < syn::kSounds; ++i) {
@@ -297,6 +452,11 @@ int main(int argc, char** argv) {
     TestArc();
     TestScene();
     TestSounds();
+    TestSecondWords();
+    TestPull();
+    TestSlowAndChain();
+    TestImpact();
+    TestZap();
     std::printf("iai_fx_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
