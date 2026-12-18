@@ -35,6 +35,13 @@ PAGES = [
     ('tales', 'War > Tales: a tale just picked (TRACKED, the confirmation)'),
     ('samurai', 'Samurai: the creator, a row pointed at'),
     ('settings', 'Settings, Controls pointed at'),
+    ('samurai-head', 'Samurai > Head'),
+    ('inventory', 'Inventory: the groups, Weapons pointed at'),
+    ('inventory-weapons', 'Inventory > Weapons'),
+    ('inventory-item', 'Inventory > a Legendary katana'),
+    ('equipment', 'Equipment: what is worn'),
+    ('equipment-item', 'Equipment > an Epic helmet'),
+    ('training', 'Training'),
     # `skill_tree_selftest.exe --preview DIR`, then this with --raw DIR.
     ('skills', 'Skills: the first view, Combat pointed at'),
     ('skills-combat', 'Skills > Combat'),

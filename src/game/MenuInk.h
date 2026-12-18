@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "debug/DebugPanel.h"
+#include "game/MenuArt.h"
 #include "xr/BannerArt.h"
 #include "xr/VrUi.h"
 
@@ -477,6 +478,8 @@ public:
         }
     }
     int composed() const { return composed_; }
+    // The menu's pictures (game/MenuArt.h), kept at the sizes and tints asked.
+    menuart::Library* Art() { return &art_; }
 
 private:
     struct Kept {
@@ -493,6 +496,7 @@ private:
     std::vector<Kept> strokes_;
     std::vector<KeptSeal> seals_;
     dp::Canvas base_;
+    menuart::Library art_;
     uint64_t key_ = 0;
     bool composedOnce_ = false;
     int composed_ = 0;

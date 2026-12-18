@@ -283,6 +283,9 @@ struct PageRow {
     // left, a brush check in its box, the row a warmer red) with `tag` at its right ("Tracked").
     bool chosen = false;
     std::string tag;
+    // Its picture at its left (game/MenuArt.h; the owner, 2026-12-18: "We need artwork in our VR menu
+    // in game for everything"): a picture's name, or "" for the one its id gives (menuart::RowIcon).
+    std::string icon;
 };
 
 // A dot on a page's little map (the war table, WarTable.h): u, v in 0..1 across the map's box
@@ -298,6 +301,14 @@ struct MapDot {
     float yaw = 0.0f;
 };
 
+// A tile of a page's strip of pictures (PageContent::tiles): the Equipment page's worn slots, the
+// loadout's arts. `frame` a rarity's frame (0..4, -1 none); `dim` an empty place.
+struct ArtTile {
+    std::string icon;
+    int frame = -1;
+    bool dim = false;
+};
+
 struct PageContent {
     std::string title;
     std::vector<std::string> lines;  // text above the rows (kMaxLines at most are shown)
@@ -309,7 +320,24 @@ struct PageContent {
     // it, as the first page's pages (the Equipment page's views: a list of what is worn on the
     // left, where to go on the right). Not with dots.
     bool side = false;
+    // The art (game/MenuArt.h, InGameMenuPanel.h Compose). `art`: the picture of what the page is about
+    // (a jutsu, a piece of gear), drawn large under the lines on a side page, with `artCaption` (its
+    // kanji, its rarity) and `artNote` beside it; `artFrame` a rarity's frame round it (0..4, -1 none).
+    // `lineIcons`: a picture for line i ("" or missing: the one its first words give, menuart::LineIcon).
+    std::string art;
+    int artFrame = -1;
+    std::string artCaption;
+    std::string artNote;
+    std::vector<std::string> lineIcons;
+    // A strip of pictures in the plate's place (a side page; drawn in place of `art`).
+    std::vector<ArtTile> tiles;
 };
+
+// Line `line`'s picture (PageContent::lineIcons), the ones before it left to their first words.
+inline void SetLineIcon(PageContent* p, size_t line, const std::string& icon) {
+    if (p->lineIcons.size() <= line) p->lineIcons.resize(line + 1);
+    p->lineIcons[line] = icon;
+}
 
 inline constexpr int kMapX0 = 640, kMapY0 = 96, kMapX1 = 920, kMapY1 = 356;
 inline constexpr int kSideX0 = 640, kSideX1 = 920;

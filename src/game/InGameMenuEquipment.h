@@ -51,6 +51,52 @@ inline const char* SlotTitle(gear::Slot s) {
     }
 }
 
+// A piece's picture (game/MenuArt.h): armour by the slot it goes in, the rest by its kind.
+inline const char* ItemIcon(const gear::Item& item) {
+    switch (item.kind) {
+        case gear::Kind::Katana: return "katana";
+        case gear::Kind::KunaiPouch: return "kunai_pouch";
+        case gear::Kind::SmokePouch: return "smoke_pouch";
+        case gear::Kind::Taken: return "taken";
+        case gear::Kind::Charm: return "charm";
+        case gear::Kind::Armour:
+            switch (gear::SlotOfItem(item)) {
+                case gear::Slot::Head: return "helmet";
+                case gear::Slot::MaskHalf: return "half_mask";
+                case gear::Slot::MaskFull: return "mask";
+                case gear::Slot::Back: return "back";
+                default: return "armour";
+            }
+        default: return "satchel";
+    }
+}
+
+// An empty slot's picture.
+inline const char* SlotIcon(gear::Slot s) {
+    switch (s) {
+        case gear::Slot::Katana: return "katana";
+        case gear::Slot::Gadget1:
+        case gear::Slot::Gadget2: return "gadgets";
+        case gear::Slot::Head: return "helmet";
+        case gear::Slot::MaskHalf: return "half_mask";
+        case gear::Slot::MaskFull: return "mask";
+        case gear::Slot::Chest: return "armour";
+        case gear::Slot::Back: return "back";
+        default: return "charm";
+    }
+}
+
+// The plate of a piece's own view (PageContent::art): its picture in its rarity's frame, the rarity
+// beside it, its Ki level under that.
+inline void ItemPlate(PageContent* p, const gear::Item& item) {
+    const int r = static_cast<int>(item.rarity);
+    p->art = ItemIcon(item);
+    p->artFrame = r < 0 ? 0 : r > 4 ? 4 : r;
+    static constexpr const char* kNames[5] = {"Common", "Uncommon", "Rare", "Epic", "Legendary"};
+    p->artCaption = kNames[p->artFrame];
+    p->artNote = "Ki " + std::to_string(item.level);
+}
+
 // "Legendary katana, Masamune's Edge (Ki 60)".
 inline std::string ItemText(const gear::Item& item) {
     char level[24];
@@ -360,6 +406,20 @@ inline PageContent Build(const State& st, const In& in) {
             else if (in.mode == gameinv::Mode::Probe) p.lines.push_back("Read only (inventory.txt probe).");
             else if (!in.gearOn) p.lines.push_back("Read only: the mod's gear is off (gear.txt).");
             if (p.lines.size() > static_cast<size_t>(kMaxLines)) p.lines.resize(kMaxLines);
+            // The paper doll as pictures: each slot of the mod's, its piece in its rarity's frame, or dim.
+            for (const gear::Slot s : {gear::Slot::Katana, gear::Slot::Head, gear::Slot::MaskFull, gear::Slot::Chest,
+                                       gear::Slot::Back, gear::Slot::Charm1, gear::Slot::Charm2, gear::Slot::Charm3}) {
+                const gear::Item& i = inv.In(s);
+                ArtTile t;
+                t.icon = SlotIcon(s);
+                if (i.Valid()) {
+                    t.icon = ItemIcon(i);
+                    t.frame = static_cast<int>(i.rarity);
+                } else {
+                    t.dim = true;
+                }
+                p.tiles.push_back(t);
+            }
             if (in.mode == gameinv::Mode::Off) break;
             const int fresh = gear::FreshCount(inv);
             detail::Row(&p, ViewId(View::Inventory),
@@ -385,7 +445,9 @@ inline PageContent Build(const State& st, const In& in) {
                 const gear::Item& item = inv.satchel[static_cast<size_t>(order[static_cast<size_t>(k)])];
                 const std::string n = std::to_string(k + 1);
                 p.lines.push_back(n + ". " + (item.fresh ? "NEW " : "") + ItemText(item));
+                SetLineIcon(&p, p.lines.size() - 1, ItemIcon(item));
                 detail::Row(&p, "open:" + std::to_string(item.id), "Item " + n + (item.fresh ? " (new)" : ""));
+                p.rows.back().icon = ItemIcon(item);
             }
             if (inv.satchel.empty()) p.lines.push_back("Empty: enemies drop gear; let it go close to you to keep it.");
             p.lines.push_back("Kept with each save.");
@@ -409,7 +471,9 @@ inline PageContent Build(const State& st, const In& in) {
             }
             const bool worn = slot != gear::Slot::Count;
             p.title = worn ? SlotTitle(slot) : "Inventory item";
+            ItemPlate(&p, item);
             p.lines.push_back(std::string(item.fresh ? "NEW " : "") + ItemText(item));
+            SetLineIcon(&p, 0, ItemIcon(item));
             const std::string perk = PerkText(item);
             if (!perk.empty()) p.lines.push_back("Perk: " + perk);
             if (item.kiSlots) p.lines.push_back("Ki slot: you hold one more Ki while it is worn (+2 at most from gear).");
@@ -460,7 +524,9 @@ inline PageContent Build(const State& st, const In& in) {
                 const int s = worn[static_cast<size_t>(k)];
                 const char* title = SlotTitle(static_cast<gear::Slot>(s));
                 p.lines.push_back(std::string(title) + ": " + ItemText(inv.equipped[s]));
+                SetLineIcon(&p, p.lines.size() - 1, ItemIcon(inv.equipped[s]));
                 detail::Row(&p, "open:" + std::to_string(inv.equipped[s].id), title);
+                p.rows.back().icon = ItemIcon(inv.equipped[s]);
             }
             if (worn.empty()) p.lines.push_back("Nothing of yours is worn: the game's own gear.");
             if (!in.last.empty() && p.lines.size() < static_cast<size_t>(kMaxLines)) p.lines.push_back(in.last);
