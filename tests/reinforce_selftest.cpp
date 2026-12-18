@@ -43,7 +43,7 @@ void TestParse() {
           s.on && !s.probe && Near(s.delayS, 60.0f) && Near(s.leastS, 25.0f) && Near(s.gapS, 40.0f) &&
               Near(s.gapHeat, 30.0f) && Near(s.startHeat, 50.0f) && s.perWave == 8 && s.most == 20 &&
               Near(s.heldM, 300.0f) && Near(s.farNearM, 60.0f) && Near(s.farM, 150.0f) && Near(s.fallM, 80.0f) &&
-              s.pull && s.add && s.far && s.bodies && s.banner && bad == 0);
+              s.pull && s.add && s.farOn && s.bodies && s.banner && bad == 0);
     s = Parse("off", true, &bad);
     Check("parse: off", !s.on);
     s = Parse("PROBE delay 90 least 10 gap 20 # a comment: gap 99\nper_wave 5 most 12 held 200 far_near 50 far 120 "
@@ -51,7 +51,7 @@ void TestParse() {
               true, &bad);
     Check("parse: the words", s.on && s.probe && Near(s.delayS, 90.0f) && Near(s.leastS, 10.0f) && Near(s.gapS, 20.0f) &&
                                   s.perWave == 5 && s.most == 12 && Near(s.heldM, 200.0f) && Near(s.farNearM, 50.0f) &&
-                                  Near(s.farM, 120.0f) && !s.pull && !s.add && !s.far && !s.bodies && !s.banner &&
+                                  Near(s.farM, 120.0f) && !s.pull && !s.add && !s.farOn && !s.bodies && !s.banner &&
                                   Near(s.gapHeat, 20.0f) && Near(s.startHeat, 40.0f) && Near(s.arriveS, 5.0f) &&
                                   Near(s.fallM, 60.0f) && bad == 0);
     s = Parse("per_wave 999 most 0 delay 1 heat spotted 20 heat cool 4", true, &bad);
@@ -166,18 +166,18 @@ void TestSplit() {
     const int held[] = {3, 0, 6, 2};
     Plan p = Split(5, held, 4, true, true, s);
     Check("split: a) whole places that fit, nearest first", p.pull[0] && !p.pull[1] && !p.pull[2] && p.pull[3] &&
-                                                               p.pulled == 5 && p.places == 2 && p.add == 0 && p.far == 0);
+                                                               p.pulled == 5 && p.places == 2 && p.add == 0 && p.fromFar == 0);
     p = Split(8, held, 4, true, true, s);
-    Check("split: a) then b) for the rest", p.pulled == 3 + 2 && p.add == 3 && p.far == 0);
+    Check("split: a) then b) for the rest", p.pulled == 3 + 2 && p.add == 3 && p.fromFar == 0);
     p = Split(8, held, 4, false, true, s);
-    Check("split: no own roster: c)", p.add == 0 && p.far == 3);
+    Check("split: no own roster: c)", p.add == 0 && p.fromFar == 3);
     p = Split(8, held, 4, false, false, s);
-    Check("split: no donor: the rest has no source", p.pulled == 5 && p.add == 0 && p.far == 0);
+    Check("split: no donor: the rest has no source", p.pulled == 5 && p.add == 0 && p.fromFar == 0);
     p = Split(4, nullptr, 0, true, true, s);
     Check("split: no held place near: all b)", p.pulled == 0 && p.add == 4);
     Settings bodiless = Parse("no_bodies", true);
     p = Split(8, held, 4, true, true, bodiless);
-    Check("split: no_bodies: the alarm pull only", p.pulled == 5 && p.add == 0 && p.far == 0);
+    Check("split: no_bodies: the alarm pull only", p.pulled == 5 && p.add == 0 && p.fromFar == 0);
     Settings nopull = Parse("no_pull", true);
     p = Split(8, held, 4, true, true, nopull);
     Check("split: no_pull: all made", p.pulled == 0 && p.add == 8);

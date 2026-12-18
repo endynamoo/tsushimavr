@@ -57,7 +57,7 @@ struct Settings {
     float farM = 150.0f;
     bool pull = true;             // a)
     bool add = true;              // b)
-    bool far = true;              // c)
+    bool farOn = true;            // c)
     bool bodies = true;           // b) and c) make members (more_enemies.txt `person` ships on)
     bool banner = true;           // the verdicts' banner
     heat::Weights weights;
@@ -126,7 +126,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             else if (w == "far") num(30.0f, 400.0f, &s.farM);
             else if (w == "no_pull") s.pull = false;
             else if (w == "no_add") s.add = false;
-            else if (w == "no_far") s.far = false;
+            else if (w == "no_far") s.farOn = false;
             else if (w == "no_bodies") s.bodies = false;
             else if (w == "no_banner") s.banner = false;
             else if (w == "heat") {
@@ -297,7 +297,7 @@ struct Plan {
     int places = 0;            // a) how many held places (the first `places` of the list)
     bool pull[kMostHeld] = {}; // a) which of the list are pulled
     int add = 0;               // b) members to add to the place's own rosters
-    int far = 0;               // c) members to add far out
+    int fromFar = 0;           // c) members to add far out
 };
 
 // `heldAlive`: the hostile people standing in each held place not pulled yet, nearest first
@@ -323,8 +323,8 @@ inline Plan Split(int size, const int* heldAlive, int heldCount, bool ownRosters
         p.add = left;
         left = 0;
     }
-    if (left > 0 && s.bodies && s.far && farDonor) {
-        p.far = left;
+    if (left > 0 && s.bodies && s.farOn && farDonor) {
+        p.fromFar = left;
         left = 0;
     }
     return p;

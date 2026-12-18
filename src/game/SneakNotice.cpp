@@ -119,6 +119,13 @@ bool SafeRead(uintptr_t at, void* out, size_t size) {
 
 std::atomic<uint64_t> g_lastEventLog{0};
 std::atomic<uint64_t> g_spotted{0};
+// The relief director's heat (ReinforceGame.cpp, Heat.h; docs/MACRO-LOOP.md 3.1): every crossing of
+// half or full for the samurai, taken (and zeroed) by TakeNoticed; the last fill for the samurai;
+// the calls that force the game's spotting (the horn, the challenge), taken by TakeCalls.
+std::atomic<int> g_halvesOut{0};
+std::atomic<int> g_spottedOut{0};
+std::atomic<uint64_t> g_lastFillMs{0};
+std::atomic<int> g_callsOut{0};
 
 // The detection log (2026-12-11, "who saw Jin, how far, crouched or not"): the meter of an
 // onlooker for Jin crossing half (noticing) or full (spotted) on this fill. At most one line a
@@ -130,6 +137,7 @@ void LogCross(const safetyhook::Context& ctx, uintptr_t jin, float meter, float 
     const uint64_t now = GetTickCount64();
     uint64_t last = g_lastEventLog.load(std::memory_order_relaxed);
     if (full) g_spotted.fetch_add(1, std::memory_order_relaxed);
+    (full ? g_spottedOut : g_halvesOut).fetch_add(1, std::memory_order_relaxed);  // the heat's (TakeNoticed)
     if (now - last < 100 || !g_lastEventLog.compare_exchange_strong(last, now)) return;
     uintptr_t who = 0;
     float at[3] = {NAN, NAN, NAN}, jinAt[3] = {NAN, NAN, NAN};
@@ -189,6 +197,7 @@ void OnRate(safetyhook::Context& ctx) {
     if (target != jin) return;
     const float rate = ctx.xmm6.f32[0];
     if (!std::isfinite(rate) || !(rate > 0.0f)) return;  // a drain or nothing: the game's
+    g_lastFillMs.store(now, std::memory_order_relaxed);  // the heat's cooling waits (FillingWithin)
     const bool crouched = CrouchFresh(g_crouched.load(std::memory_order_relaxed),
                                       g_crouchMs.load(std::memory_order_relaxed), now);
     const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);
@@ -296,6 +305,7 @@ void InstallNotice(uintptr_t base) {
 }
 
 void ForceNoticeUntil(uint64_t untilMs) {
+    g_callsOut.fetch_add(1, std::memory_order_relaxed);  // the heat's horn (TakeCalls)
     const uint64_t before = g_forced.exchange(0, std::memory_order_relaxed);
     g_forceUntil.store(untilMs, std::memory_order_relaxed);
     Log("sneak: the challenge's call: enemies watching Jin spot him at %.1f/s for %.1f s "
@@ -384,6 +394,26 @@ void PublishCrouch(bool crouched, bool firm, float hips, float speed) {
     g_crouchFirm.store(firm, std::memory_order_relaxed);
     g_hips.store(hips, std::memory_order_relaxed);
     g_crouchMs.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void TakeNoticed(int* halves, int* spotted) {
+    const int h = g_halvesOut.exchange(0, std::memory_order_relaxed);
+    const int f = g_spottedOut.exchange(0, std::memory_order_relaxed);
+    if (halves) *halves = h;
+    if (spotted) *spotted = f;
+}
+
+int TakeCalls() { return g_callsOut.exchange(0, std::memory_order_relaxed); }
+
+bool FillingWithin(uint64_t ms) {
+    const uint64_t at = g_lastFillMs.load(std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= ms;
+}
+
+float SpeedRead() {
+    const uint64_t at = g_crouchMs.load(std::memory_order_relaxed);
+    if (at == 0 || GetTickCount64() - at > kCrouchFreshMs) return NAN;
+    return g_speed.load(std::memory_order_relaxed);
 }
 
 float HipsRead() {

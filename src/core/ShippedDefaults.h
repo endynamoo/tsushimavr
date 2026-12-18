@@ -27,6 +27,9 @@
 // - ki_levels (2026-12-18, game/KiLevel.h, docs/KI-LEVELS.md): the gear's Ki as a level against each
 //   enemy's, the delta's damage and Ki sense; a prototype the owner tunes in the headset first (the
 //   launcher's development switches list it).
+// - reinforce (2026-12-18, game/Reinforce.h, docs/MACRO-LOOP.md 3, WP3): heat and the relief director
+//   (organic waves at a contested place: no alarm, no relief); shipped once the owner has seen a stealth
+//   clear and a loud assault in the headset (the launcher's development switches list it).
 // - unlock_fast_travel (2026-12-15, FastTravelUnlock.h): a development switch for walk-past bouts, never
 //   shipped: every fast-travel location shown discovered for the session.
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,

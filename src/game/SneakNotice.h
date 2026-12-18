@@ -34,6 +34,16 @@ void SetSneak(const Settings& s);
 void PublishPosture(bool hidden, float duck);
 // The game's hidden stance as last published (false when stale).
 bool HiddenRead();
+// The relief director's heat (ReinforceGame.cpp, Heat.h; docs/MACRO-LOOP.md 3.1). Any thread.
+// TakeNoticed: the onlookers' meters for the samurai that passed half and that filled (SPOTTED)
+// since the last call (zeroed). TakeCalls: the calls that forced the game's spotting since the last
+// call (ForceNoticeUntil: the war horn, the challenge's call). FillingWithin: some meter for the
+// samurai filled within the last `ms`. SpeedRead: the samurai's own speed (cm/s) as last published
+// with the crouch, NAN when stale.
+void TakeNoticed(int* halves, int* spotted);
+int TakeCalls();
+bool FillingWithin(uint64_t ms);
+float SpeedRead();
 // The tell (Sneak.h TellNow): an enemy's awareness of the samurai first passed tell_at since the
 // last call. Returns how many did; `who` the last onlooker, `meter` his meter after the fill.
 int TakeTell(uintptr_t* who, float* meter);
