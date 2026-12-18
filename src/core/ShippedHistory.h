@@ -185,6 +185,7 @@ inline constexpr Past kPast[] = {
     {L"vr_input.txt", "horse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\ncrouch_direct on\n"},
     {L"vr_input.txt", "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"},
     {L"vr_input.txt", "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\ncrouch_direct on\n"},
+    {L"vr_input.txt", "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\nfinisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\nend_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\ncrouch_direct on\ngesture_guard on\n"},
     {L"vr_ui.txt", "on\n"},
     {L"vr_ui.txt", "on\nhud_texture old\n"},
     {L"walkup.txt", "probe\n"},

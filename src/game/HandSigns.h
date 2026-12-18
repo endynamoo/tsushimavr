@@ -911,6 +911,7 @@ struct Busy {
     bool down = false;      // dead or downed
     bool cutscene = false;
     bool menu = false;      // the game's menu or the VR menu
+    bool guard = false;     // the gesture guard: the horse call's whistle has the hands (GestureGuard.h)
 };
 
 enum class Cancel { None, Grip, Apart, Busy, Idle, Off };
@@ -950,12 +951,13 @@ inline const char* BusyName(const Busy& b) {
     if (b.down) return "down";
     if (b.cutscene) return "cutscene";
     if (b.menu) return "menu";
+    if (b.guard) return "the horse call's whistle (the gesture guard)";
     return "";
 }
 
 inline bool AnyBusy(const Busy& b) {
     return b.hands.sword || b.hands.bow || b.hands.gadget || b.hands.reins || b.hands.standoff ||
-           b.hands.skip || b.weapon || b.riding || b.down || b.cutscene || b.menu;
+           b.hands.skip || b.weapon || b.riding || b.down || b.cutscene || b.menu || b.guard;
 }
 
 struct Input {

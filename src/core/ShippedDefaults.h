@@ -315,12 +315,14 @@ inline const std::vector<Default>& All() {
         // call, the heal, the assassination, the horse mount, the mod's own X and Y moves and the
         // game's guard (block and parry) asked of the game by key, the crouch asked of its own
         // toggle, the old button only if it says no (game/DirectAsk.h, game/DirectBlock.h; the
-        // same with no file or no word).
+        // same with no file or no word). `gesture_guard` (2026-12-18, game/GestureGuard.h,
+        // docs/GESTURES.md): the jutsu clap, the seals and both free fists hold off the horse call,
+        // the map scroll, the focus grip and the belt gadgets; the same with no word.
         {L"vr_input.txt",
          "vigem off\nhorse_call_direct on\nheal_direct on\nassassinate_direct on\nmount_direct on\n"
          "finisher_direct on\ncounter_direct on\ndodge_counter_direct on\nexecution_direct on\n"
          "end_suffering_direct on\nmushin_x_direct on\nheavy_direct on\nblock_direct on\n"
-         "crouch_direct on\n"},
+         "crouch_direct on\ngesture_guard on\n"},
         // The peripheral cues (2026-12-16, xr/PeripheralCues.h, docs/HUD-PERIPHERAL-CUES.md; the
         // owner: "an FPS-style blur around your peripheral"): seen, targeted and hit at the view's
         // edge, and the low-health beat. Empty: every kind, at full strength; not headset-tested yet.
