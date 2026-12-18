@@ -450,6 +450,10 @@ void TestSealTables() {
         }
     }
     Check("record: three signs made are the chain", made == "R-90 L+90R+90 L-90");
+    // `alone` in hand_signs.txt: about half a second by default (the owner), and read from the file.
+    Check("alone: 0.6 s by default", hs::Config{}.alone == 0.6f);
+    Check("alone: the word", hs::Parse(true, "alone 0.4\nspell ghost_host R+90\n").alone == 0.4f &&
+                                 hs::Parse(true, "alone 9\nspell ghost_host R+90\n").alone == 0.6f);
     // One sign and nothing more: kAloneS later.
     hs::Recognizer one;
     one.SetConfig(clap);

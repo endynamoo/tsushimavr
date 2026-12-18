@@ -430,6 +430,18 @@ void TestChains() {
     s = Run(&r, Sign(Clap(), 0.0f, 45.0f), 0.4f);
     Check("chain: R+45 second, ab cast", s.accepted == 1 && s.lastN == 2 && s.cast == 0);
 
+    // `alone` counts at the clasp only: a sign held a long while, then the hands back, waits the whole
+    // `alone` there before the shorter spell casts (the owner's 0.6 s, 2026-12-18).
+    hs::Recognizer held = Make(table);
+    Enter(&held);
+    Run(&held, Sign(Clap(), 45.0f, 0.0f), 0.4f);
+    s = Run(&held, Sign(Clap(), 45.0f, 0.0f), 1.5f);
+    Check("alone: a held sign never casts", s.cast < 0);
+    s = Run(&held, Sign(Clap(), 0.0f, 0.0f), 0.4f);
+    Check("alone: back at the clasp, not yet", s.cast < 0);
+    s = Run(&held, Sign(Clap(), 0.0f, 0.0f), 0.4f);
+    Check("alone: then the shorter one casts", s.cast == 1);
+
     // The shorter one on the triggers' release.
     hs::Recognizer r2 = Make(table);
     Enter(&r2);

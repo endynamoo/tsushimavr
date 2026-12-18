@@ -19,8 +19,9 @@ Status: a prototype. Nothing here has run in the headset.
   sells ranks in order (SkillTree.h `Learn` buys rank+1 only; tested). The recognizers are given only
   the levels the player has learned, so:
   - rank I: the first sign casts at once (no other chain starts with it);
-  - rank II/III: after a sign that could go on, the art waits `kAloneS` (1.5 s) for the next one, and
-    letting go or the hands parting casts at once (the recognizers' existing "alone" rule).
+  - rank II/III: after a sign that could go on, the art waits `alone` (hand_signs.txt, 0.6 s by default; it
+    was 1.5 s) for the next one, counted only while the hands are back at the clasp (a sign still held
+    never runs it out), and letting go or the hands parting casts at once.
   The player cannot make "more signs than learned" (the rank-I sign casts at once), so instead: the first
   time in a session an art is cast at its learned rank while its chain is longer and the next rank is
   built, a banner says "level II needs rank II. Skills, in the VR menu" (once per art).

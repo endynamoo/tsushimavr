@@ -6239,7 +6239,7 @@ void ApplySigns(const char* why) {
                                     ? sg::Armed().until.load(std::memory_order_relaxed) - now
                                     : 0) /
                 1000.0,
-            recWay == sg::Way::Clap ? "seal stance (the clap)" : "one-hand seal", sg::kMostLevels, handsigns::kAloneS);
+            recWay == sg::Way::Clap ? "seal stance (the clap)" : "one-hand seal", sg::kMostLevels, g_signsFile.alone);
     }
 }
 
@@ -6363,7 +6363,7 @@ void ReadHandSigns() {
         if (clash > 0) {
             Log("hand signs: %d spell chain(s) also start a longer one, the first: %s (the shorter casts when no "
                 "other sign follows in %.1f s, or the hands let go or part)",
-                clash, pair.c_str(), handsigns::kAloneS);
+                clash, pair.c_str(), config.alone);
         } else {
             Log("hand signs: no spell chain collides with another (%d spells; out and in are both hands "
                 "tipped %.0f deg out from the middle or into it, the one-hand seal's tips)",
@@ -6761,6 +6761,7 @@ onehandseal::Output UpdateOneHandSeal(const float grip[2], const float trigger[2
     in.inPlay = ShowingGameplay();
     in.hold = config.hold;
     in.timeout = config.timeout;
+    in.alone = config.alone;
     in.idle = config.idle;
     vrmenu::Hands& hands = in.hands;
     for (int side = 0; side < 2; ++side) {

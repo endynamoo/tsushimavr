@@ -351,6 +351,7 @@ struct Input {
     Busy busy;
     float hold = 0.2f;          // hand_signs.txt's hold
     float timeout = 2.0f;       // between tips
+    float alone = handsigns::kAloneS;  // with no other tip, a chain that starts a longer one casts (`alone`)
     float idle = 8.0f;
 };
 
@@ -500,6 +501,7 @@ private:
         stableFor_ = 0.0f;
         sinceTip_ = 0.0f;
         sinceAccept_ = 0.0f;
+        restS_ = 0.0f;
         leftFor_ = 0.0f;
         fwd_ = sideDeg_ = 0.0f;
         out->entered = true;
@@ -570,7 +572,8 @@ private:
             // Tips that are a spell and also start a longer one: no other tip came (or is on its way,
             // the hand upright since) for kAloneS.
             const bool making = upright_ && stable_ != Tip::None;
-            if (sinceAccept_ >= in.timeout || (sinceAccept_ >= handsigns::kAloneS && !making)) {
+            restS_ = making ? 0.0f : restS_ + dt;
+            if (sinceAccept_ >= in.timeout || restS_ >= in.alone) {
                 if (CastAlone(out)) return;
             }
             if (sinceAccept_ >= in.timeout) {
@@ -603,6 +606,7 @@ private:
         // A tip held: accepted.
         upright_ = false;
         sinceAccept_ = 0.0f;
+        restS_ = 0.0f;
         if (static_cast<int>(chain_.size()) >= kMaxTips) chain_.clear();
         chain_.push_back(now);
         out->accepted = now;
@@ -648,6 +652,7 @@ private:
     float stableFor_ = 0.0f;
     float sinceTip_ = 0.0f;
     float sinceAccept_ = 0.0f;
+    float restS_ = 0.0f;  // s since the last tip with none held (`alone`)
     float leftFor_ = 0.0f;
     float fwd_ = 0.0f;
     float sideDeg_ = 0.0f;
