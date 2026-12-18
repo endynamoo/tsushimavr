@@ -175,13 +175,32 @@ bool HisRigKnown() { return g_hisKnown.load(std::memory_order_relaxed); }
 
 bool NoteHisRigEarly(uintptr_t def) {
     if (g_hisKnown.load()) return true;
-    const uintptr_t skeleton = Get<uintptr_t>(def + kSkeletonAt, 0);
-    const uintptr_t rig = skeleton ? Get<uintptr_t>(skeleton + 0x18, 0) : 0;
-    const int32_t count = rig ? Get<int32_t>(rig + 0x18, -1) : -1;
-    const uintptr_t hashes = rig ? Get<uintptr_t>(rig + 0x20, 0) : 0;
-    if (count != static_cast<int32_t>(kJin) || hashes < 0x10000) {
-        Log("%s: the hero's registered model (%llX) does not read as his rig (%d joints): not read early", kName,
-            static_cast<unsigned long long>(def), count);
+    // `def` is the registered node of +0x79C280's list. Bout 398 and 2026-12-18 15:44 read it as a
+    // model's data and found no rig (-1 joints). [static, research 13.4] +0x919400 uses that node as
+    // an entity (its vtable +0x20 class, its world matrix +0x150), and the list reads its package
+    // from [node+0x28] (+0xB8), as a pawn's model data sits at [pawn+0x28]: so the node's own data
+    // [node+0x28] is tried first [guess, the count and names below decide], then the node itself.
+    const uintptr_t candidates[2] = {Get<uintptr_t>(def + 0x28, 0), def};
+    const char* named[2] = {"its data [node+0x28]", "the node itself"};
+    int32_t counts[2] = {-1, -1};
+    uintptr_t hashes = 0;
+    int used = -1;
+    for (int i = 0; i < 2 && used < 0; ++i) {
+        if (candidates[i] < 0x10000) continue;
+        const uintptr_t skeleton = Get<uintptr_t>(candidates[i] + kSkeletonAt, 0);
+        const uintptr_t rig = skeleton ? Get<uintptr_t>(skeleton + 0x18, 0) : 0;
+        counts[i] = rig ? Get<int32_t>(rig + 0x18, -1) : -1;
+        const uintptr_t h = rig ? Get<uintptr_t>(rig + 0x20, 0) : 0;
+        if (counts[i] == static_cast<int32_t>(kJin) && h >= 0x10000) {
+            used = i;
+            hashes = h;
+        }
+    }
+    if (used < 0) {
+        Log("%s: the hero's registered model (%llX) does not read as his rig (its data [node+0x28] %llX: %d joints; "
+            "the node itself: %d joints): not read early",
+            kName, static_cast<unsigned long long>(def), static_cast<unsigned long long>(candidates[0]), counts[0],
+            counts[1]);
         return false;
     }
     std::vector<uint64_t> names(kJin, 0);
@@ -195,9 +214,9 @@ bool NoteHisRigEarly(uintptr_t def) {
     g_hisEarly.store(true);
     g_hisKnown.store(true);
     g_why.store("");
-    Log("%s: the hero's own rig read EARLY from his registered model (%u joint names, before his model was worn): "
-        "another body's rig can be mapped by them",
-        kName, kJin);
+    Log("%s: the hero's own rig read EARLY from his registered model, %s (%u joint names, before his model was "
+        "worn): another body's rig can be mapped by them",
+        kName, named[used], kJin);
     return true;
 }
 

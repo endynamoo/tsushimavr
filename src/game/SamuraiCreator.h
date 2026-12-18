@@ -55,6 +55,11 @@
 //                             over it once clicked
 //   masako_probe              log only (HeroineVoice.h): whether the speaker `masako` has each of
 //                             the hero's effort lines; nothing played or changed
+//   body_live                 the body bridge (BodyBridge.h): a Body row choice comes in play, not
+//                             at the next load: once the VR menu is closed and the samurai is calm
+//                             (no fight, not riding, not down), the game's own respawn (its
+//                             autosave, then its load of auto.sav: a moment of dark) gives the body
+//                             chosen; the samurai is put back where it stood. Not by default
 //
 // The page's first view: Head (a link to the Head view: hair, beard, band; on the heroine's model
 // her hair and brows), Look, Mask, Helmet, Sounds, Reset.
@@ -833,6 +838,9 @@ struct Config {
     // next load; refused (the hero's stays) unless the VR body can run on her rig. Not by default.
     bool heroine = false;
     bool masakoProbe = false;  // `masako_probe` (HeroineVoice.h): log only
+    // `body_live` (BodyBridge.h): a Body row choice is given in play, through the game's own respawn
+    // (its autosave, then its load of auto.sav), once the samurai is calm. Not by default (untested).
+    bool bodyLive = false;
     int unknown = 0;  // lines not understood
 };
 
@@ -931,6 +939,9 @@ inline Config ParseConfig(const std::string& text, bool present) {
             ok = detail::OnOff(w[0], &c.on);
         } else if (w.size() == 1 && w[0] == heroine::kProbeWord) {
             c.masakoProbe = true;
+            ok = true;
+        } else if (w.size() == 1 && w[0] == "body_live") {
+            c.bodyLive = true;
             ok = true;
         } else if (w.size() == 2 && w[0] == "preview") {
             ok = detail::OnOff(w[1], &c.preview);
@@ -1218,8 +1229,10 @@ inline bool BodyClick(const std::string& id, Look* l, bool configHeroine, std::s
     if (status) *status = BodyRowLabel(*l, configHeroine);
     return true;
 }
-// The page's line while the body chosen is not the one worn (the swap waits for the game's pick).
-inline std::string BodyWaitLine(bool her) {
+// The page's line while the body chosen is not the one worn (the swap waits for the game's pick;
+// with creator.txt `body_live` the bridge gives it once the menu closes, BodyBridge.h).
+inline std::string BodyWaitLine(bool her, bool live = false) {
+    if (live) return std::string(her ? "Woman" : "Man") + ": when the menu closes (a quick load).";
     return std::string(her ? "Woman" : "Man") + ": from the next load or death.";
 }
 
@@ -1324,7 +1337,7 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         }
         const bool her = HerBody(l.body);
         const bool wants = WantsHer(l, c.heroine);
-        if (wants != s.heroine) p.lines.push_back(BodyWaitLine(wants));
+        if (wants != s.heroine) p.lines.push_back(BodyWaitLine(wants, c.bodyLive));
         p.lines.push_back(her ? "Bands and hats: the Helmet row." : "Band: worn with any hair, helmet or hat.");
         if (s.headHidden) p.lines.push_back(her ? kBrowsHelp : kBeardHelp);
         p.lines.push_back("Kept per save slot; never in the game's save.");

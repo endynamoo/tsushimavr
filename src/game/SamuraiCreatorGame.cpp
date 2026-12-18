@@ -16,7 +16,9 @@
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "debug/DebugTools.h"
 #include "feature/Feature.h"
+#include "game/BodyBridge.h"
 #include "game/CutsceneSkipGame.h"
 #include "game/EquipmentGame.h"
 #include "game/GameSound.h"
@@ -27,6 +29,10 @@
 #include "game/InGameMenuGame.h"
 #include "game/AppearanceGame.h"
 #include "game/ClassesGame.h"
+#include "game/MainMenu.h"
+#include "game/MainMenuGame.h"
+#include "game/PlaceJinGame.h"
+#include "game/RealHit.h"
 #include "game/RigMapGame.h"
 #include "game/SamuraiCreator.h"
 #include "game/SpiritCreatorGame.h"
@@ -88,6 +94,8 @@ bool g_headView = false;                 // g_mu: the page's Head view is shown
 std::atomic<bool> g_heroineWorn{false};  // the heroine's model is the hero's now (her face a group of it)
 std::atomic<bool> g_wornKnown{false};    // a model has been read in this run (g_heroineWorn says which)
 std::atomic<bool> g_heroineWanted{false};  // the Body row's Woman, or creator.txt `body heroine`
+std::atomic<uintptr_t> g_wornPawn{0};      // the hero object whose model g_heroineWorn describes
+std::atomic<bool> g_bodyLive{false};       // creator.txt `body_live` (the body bridge, BodyBridge.h)
 void HookPick();  // the game's model pick (below)
 
 std::string ReadAll(const std::wstring& path, bool* there) {
@@ -890,6 +898,7 @@ void PublishMissing(uintptr_t pawn, uintptr_t def) {
     };
     g_heroineWorn.store(heroine);
     g_wornKnown.store(true);
+    g_wornPawn.store(pawn);
     int herOn = 0;
     for (int i = 0; i < kHeroineMeshCount; ++i) herOn += onModel(kHeroineMeshes[i]) ? 1 : 0;
     Log("%s: the model worn: %s (the heroine's face, brows and hairs on it: %d of %d); the Head view shows %s", kName,
@@ -1289,6 +1298,7 @@ void ReadSwitch(const std::wstring& dir) {
         UpdateWantedLocked("creator.txt or a loaded slot");
         if (g_config.on) SyncBodyLocked("the model worn");
         g_previewEnabled.store(g_config.on && g_config.preview);
+        g_bodyLive.store(g_config.on && g_config.bodyLive);
         g_previewDistance.store(g_config.distanceCm);
         g_previewSide.store(g_config.sideDeg);
         g_previewOrbit.store(g_config.orbitDeg);
@@ -1316,6 +1326,153 @@ void ReadSwitch(const std::wstring& dir) {
     }
 }
 
+// --- The body bridge (creator.txt `body_live`; BodyBridge.h, research 13) ----------------------------
+// [static, v1053.9.1110.1020] AutoSaveGameState's native (+0xD08F40) jumps to +0x987250 ("lea rcx,
+// [the flow +0x1CF52B0]; jmp +0x525AA0"), which is "mov r8b, 1; xor edx, edx; jmp +0x525AB0": the
+// game's autosave request (EquipmentGame.cpp hooks +0x525AB0 read only, so only these two are
+// byte-checked). No argument; it queues the flow's save request when the flow allows a save, else
+// nothing (the bridge then sees no auto.sav written and refuses).
+constexpr uint32_t kAutoSaveAsk = 0x987250;
+constexpr uint8_t kAutoSaveAskCode[] = {0x48, 0x8D, 0x0D, 0x59, 0xE0, 0x36, 0x01, 0xE9, 0x44, 0xE8, 0xB9, 0xFF};
+constexpr uint32_t kAutoSaveFlag = 0x525AA0;
+constexpr uint8_t kAutoSaveFlagCode[] = {0x41, 0xB0, 0x01, 0x33, 0xD2, 0xE9, 0x06, 0x00, 0x00, 0x00};
+constexpr uintptr_t kHeroMatrix = 0x150;  // the hero's world matrix: x axis, y axis, z axis, place (cm)
+constexpr uintptr_t kHeroMount = 0xAE8;   // the horse he rides, or 0 (AnimalKind.h kMount)
+constexpr float kFightRadiusCm = 3500.0f;
+constexpr uint64_t kFightLookMs = 1000;
+
+bodybridge::Bridge g_bridge;  // the game's thread
+int g_saveAskState = -1;      // -1 not checked, 0 not as expected, 1 checked
+
+using AutoSaveFn = void(__fastcall*)();
+bool CallAutoSave(uintptr_t fn) {
+    __try {
+        reinterpret_cast<AutoSaveFn>(fn)();
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The game's autosave asked (the game's thread). False with `why`.
+bool AskAutoSave(std::string* why) {
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if (g_saveAskState < 0) {
+        uint8_t a[sizeof(kAutoSaveAskCode)] = {}, b[sizeof(kAutoSaveFlagCode)] = {};
+        const bool same = Read(base + kAutoSaveAsk, a, sizeof(a)) && Read(base + kAutoSaveFlag, b, sizeof(b)) &&
+                          std::memcmp(a, kAutoSaveAskCode, sizeof(a)) == 0 &&
+                          std::memcmp(b, kAutoSaveFlagCode, sizeof(b)) == 0;
+        g_saveAskState = same ? 1 : 0;
+        Log("%s: body bridge: the game's autosave request (+0x%X -> +0x%X) %s", kName, kAutoSaveAsk, kAutoSaveFlag,
+            same ? "found" : "NOT as expected (another game build?): the bridge cannot swap in play");
+    }
+    if (g_saveAskState != 1) {
+        *why = "the game's autosave request is not as expected";
+        return false;
+    }
+    if (!CallAutoSave(base + kAutoSaveAsk)) {
+        *why = "the call faulted";
+        return false;
+    }
+    return true;
+}
+
+// The creator's record of auto.sav is the look now (so the load brings this look and body back).
+bool AutoKept() {
+    std::lock_guard lock(g_mu);
+    for (const SlotLook& sl : g_saved.slots) {
+        if (sl.slot == "auto.sav") return sl.look == g_saved.current;
+    }
+    return false;
+}
+
+void BridgeTick(const feature::ImageCtx& c) {
+    bodybridge::In in;
+    in.now = c.nowMs;
+    in.live = g_bodyLive.load(std::memory_order_relaxed);
+    if (!in.live && g_bridge.phase() == bodybridge::Phase::Off) return;
+    const bodybridge::Phase phase = g_bridge.phase();
+    in.hero = c.jin;
+    in.wantHer = g_heroineWanted.load(std::memory_order_relaxed);
+    in.wornKnown = g_wornKnown.load(std::memory_order_relaxed) && c.jin &&
+                   g_wornPawn.load(std::memory_order_relaxed) == c.jin;
+    in.wornHer = g_heroineWorn.load(std::memory_order_relaxed);
+    const bool differs = in.wornKnown && in.wantHer != in.wornHer;
+    if (phase == bodybridge::Phase::Idle && !differs) {
+        (void)g_bridge.Tick(in);  // nothing to do: no reads of the game
+        return;
+    }
+    if (in.wantHer && differs) {
+        const char* why = "";
+        in.herReady = g_pickState.load() == 1 && rigmap::SwapReady(&why) &&
+                      appearance::ModelRegistered(appearance::kHeroinePackage);
+        in.herWhy = g_pickState.load() != 1                                       ? "the game's model pick is not hooked"
+                    : *why                                                        ? why
+                    : !appearance::ModelRegistered(appearance::kHeroinePackage) ? "her model is not loaded in this session"
+                                                                                  : "";
+    }
+    if (c.jin) {
+        float m[16] = {};
+        if (Read(c.jin + kHeroMatrix, m, sizeof(m)) && std::isfinite(m[12]) && std::isfinite(m[13]) &&
+            std::isfinite(m[14])) {
+            in.at[0] = m[12];
+            in.at[1] = m[13];
+            in.at[2] = m[14];
+            in.yawDeg = std::atan2(m[1], m[0]) * 57.2957795f;
+            in.atKnown = true;
+        }
+        in.mounted = Get<uintptr_t>(c.jin + kHeroMount, 0) != 0;
+    }
+    in.play = c.gameplay && !c.cutscene && !c.menu;
+    in.vrMenu = ingamemenu::Shown();
+    in.gameMenu = mainmenu::GameMenuUp();
+    in.down = realhit::JinIsDead() || realhit::JinIsDowned();
+    in.placing = placejin::Busy();
+    if (phase == bodybridge::Phase::Waiting) {
+        static uint64_t looked = 0;
+        static bool fight = false;
+        if (c.nowMs - looked >= kFightLookMs) {
+            looked = c.nowMs;
+            debugtools::NearFoe listed[32];
+            debugtools::FoeCount count;
+            debugtools::AllFoesNear(listed, 32, kFightRadiusCm, &count);
+            fight = count.aware > 0;
+        }
+        in.fight = fight;
+    }
+    if (phase == bodybridge::Phase::Waiting || phase == bodybridge::Phase::Saving) {
+        static uint32_t autoWrites = 0;
+        const equipment::SlotFeed feed = equipment::SlotFeedNow();
+        if (feed.lastWritten == "auto.sav") autoWrites = feed.writes;
+        in.autoWrites = autoWrites;
+        in.saveWatched = feed.hooked;
+    }
+    if (phase == bodybridge::Phase::Keeping) in.kept = AutoKept();
+    const bodybridge::Out o = g_bridge.Tick(in);
+    if (!o.line.empty()) Log("%s: body bridge: %s", kName, o.line.c_str());
+    std::string why;
+    switch (o.act) {
+        case bodybridge::Act::AskSave: {
+            const std::string said = g_bridge.Done(AskAutoSave(&why), why);
+            if (!said.empty()) Log("%s: body bridge: %s", kName, said.c_str());
+            break;
+        }
+        case bodybridge::Act::QueueLoad: {
+            bool lasting = false;
+            const bool ok = mainmenu::MenuQueueLoad(mainmenu::kSlotAuto, &why, &lasting);
+            if (ok) Log("%s: body bridge: %s", kName, why.c_str());
+            const std::string said = g_bridge.Done(ok, why);
+            if (!said.empty()) Log("%s: body bridge: %s", kName, said.c_str());
+            break;
+        }
+        case bodybridge::Act::PlaceBack:
+            placejin::Request(o.placeAt[0], o.placeAt[1], o.placeAt[2], o.placeYawDeg, true, "the body bridge");
+            break;
+        default:
+            break;
+    }
+}
+
 class TableRowFeature final : public feature::Feature {
 public:
     std::string_view Name() const override { return "creator"; }
@@ -1323,6 +1480,7 @@ public:
     void ReadSwitch(const feature::SwitchView& v) override { creator::ReadSwitch(v.Dir()); }
     void OnImage(const feature::ImageCtx& c) override {
         if (!c.menu) OnImageGame(c.jin, c.nowMs);
+        BridgeTick(c);
     }
 };
 TableRowFeature g_tableRow;
