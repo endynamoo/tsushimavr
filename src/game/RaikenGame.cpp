@@ -17,6 +17,7 @@
 #include "game/KiGame.h"
 #include "game/MushinGame.h"
 #include "game/PsysLookupGame.h"
+#include "game/RigMapGame.h"  // WornJoint: his joint numbers on the heroine's rig
 #include "xr/HeadTracking.h"
 
 namespace tsv::raiken {
@@ -235,7 +236,8 @@ Started Start(uintptr_t base, uintptr_t jin, Spawned& sp, uint64_t now) {
     if (!object) return Started::kNone;
     alignas(16) float place[4];
     std::memcpy(place, sp.place, sizeof(place));
-    if (!Place(base, object, sp.joint, place)) {
+    // His joint number on the rig worn (the heroine's: by name, RigMapGame.h WornJoint; his: itself).
+    if (!Place(base, object, rigmap::WornJoint(sp.joint), place)) {
         if (kept) LetPsys(base, object, true);
         else StopNow(base, object);
         return Started::kUnplaced;
