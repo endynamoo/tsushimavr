@@ -23,6 +23,7 @@
 // used): see each parser below. Pure: no Windows, D3D or game code (hero_body_selftest).
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -338,6 +339,7 @@ struct Part {
 
 struct MeshInfo {
     int cls = -1, parts = 0, triangles = 0, unskinned = 0;
+    int cloth = 0;  // cloth joints that follow a joint of the skeleton (SkinMesh with `rest`)
 };
 
 // Lying on its back: the model's up (z) along +y (away), its forward (x) up (the face to the sky), its
@@ -351,8 +353,13 @@ inline void Lay(const float p[3], float out[3]) {
 // The finest detail class of the mesh with at most `most` triangles (else its coarsest), skinned by `skin`
 // (each joint's pose times its rest's inverse), laid down, into `out` (one part a submesh). False (`why`)
 // when the mesh is not one this code knows; a submesh with no record is left out.
+// The cloth's own joints (a vertex's joint id under -1: the hair's strands, the armour's hanging plates and
+// cords, which the game moves itself; -1 is none): with `rest` (each joint's rest place), each follows the
+// joint nearest the middle of its vertices in the rest pose, of the skeleton's joints its submesh's own
+// vertices use; a submesh of cloth only follows one joint, rigidly, the nearest of all. Without `rest`, the
+// root (it stays as at rest).
 inline bool SkinMesh(const uint8_t* x, size_t n, const Package& pkg, const std::vector<M4>& skin, int most,
-                     std::vector<Part>* out, MeshInfo* info, const char** why) {
+                     std::vector<Part>* out, MeshInfo* info, const char** why, const std::vector<M4>* rest = nullptr) {
     uint64_t buffers = 0;
     std::vector<itemmodel::Sub> subs;
     if (!itemmodel::ParseXmesh(x, n, &buffers, &subs, why)) return false;
@@ -364,117 +371,206 @@ inline bool SkinMesh(const uint8_t* x, size_t n, const Package& pkg, const std::
     info->cls = itemmodel::ChooseClass(sizes, most);
     if (info->cls < 0) return (*why = "no submesh has a record in the package", false);
     const auto fits = [&](uint64_t at, uint64_t bytes) { return at <= n && bytes <= n - at; };
-    for (const auto& s : subs) {
-        auto it = pkg.records.find(s.hash);
-        if (s.Class() != info->cls || it == pkg.records.end()) continue;
-        const Record& r = it->second;
-        if (static_cast<int>(r.attrs.size()) != s.streams || r.indices == 0 || r.indices % 3) continue;
-        int pos = -1, nrm = -1, uv = -1, ids = -1, wts = -1;
-        for (int k = 0; k < s.streams; ++k) {
-            const uint32_t f = r.attrs[k].format;
-            if (pos < 0 && (f == itemmodel::kPosition16 || f == itemmodel::kPosition32)) pos = k;
-            if (nrm < 0 && f == itemmodel::kNormal10) nrm = k;
-            if (uv < 0 && f == itemmodel::kUvHalf) uv = k;
-            if (f == kBoneIds) ids = k;
-            if (f == kBoneWeights) wts = k;
+    // Each submesh's cloth joints: the joint each follows, their vertices' weighted sums and weights, and the
+    // skeleton's joints the submesh's vertices use.
+    std::vector<std::unordered_map<int, int>> cloth(subs.size());
+    std::vector<std::unordered_map<int, std::array<double, 4>>> clothAt(subs.size());
+    std::vector<std::vector<int>> uses(subs.size());
+    size_t sub = 0;
+    const auto jointOf = [&](int id, bool first) {
+        if (id >= 0) return static_cast<int>(id);
+        if (id <= -2) {
+            auto it = cloth[sub].find(id);
+            if (it != cloth[sub].end()) return it->second;
         }
-        if (pos < 0) continue;
-        const uint32_t count = r.attrs[pos].count;
-        if (count == 0 || count > itemmodel::kMostVerticesPerSub) continue;
-        const auto streamOk = [&](int k, uint32_t bytes) {
-            return k >= 0 && r.attrs[k].stride >= bytes && r.attrs[k].count == count &&
-                   fits(buffers + s.stream[k], static_cast<uint64_t>(count - 1) * r.attrs[k].stride + bytes);
-        };
-        if (!streamOk(pos, r.attrs[pos].format == itemmodel::kPosition16 ? 6u : 12u)) continue;
-        if (!fits(buffers + s.indexOffset, static_cast<uint64_t>(r.indices) * 2u)) continue;
-        const bool hasN = streamOk(nrm, 4), hasUv = streamOk(uv, 4), hasSkin = streamOk(ids, 8) && streamOk(wts, 4);
-        std::vector<gm::Vertex> v(count);
-        for (uint32_t i = 0; i < count; ++i) {
-            const uint8_t* q = x + buffers + s.stream[pos] + static_cast<uint64_t>(i) * r.attrs[pos].stride;
-            float p[3];
-            for (int k = 0; k < 3; ++k) {
-                if (r.attrs[pos].format == itemmodel::kPosition16) {
-                    int16_t c;
-                    std::memcpy(&c, q + 2 * k, 2);
-                    p[k] = static_cast<float>(c) / 32767.0f * r.scale + r.offset[k];
-                } else {
-                    std::memcpy(&p[k], q + 4 * k, 4);
-                }
-                if (!std::isfinite(p[k])) p[k] = 0.0f;
+        return first ? 0 : -1;
+    };
+    // The joint nearest `at` (of `among`, or of all but those at the origin when it is empty).
+    const auto nearest = [&](const double at[3], const std::vector<int>& among) {
+        int best = -1;
+        double bestD = 1e30;
+        const size_t n = among.empty() ? std::min(rest->size(), skin.size()) : among.size();
+        for (size_t k = 0; k < n; ++k) {
+            const int j = among.empty() ? static_cast<int>(k) : among[k];
+            if (j < 0 || j >= static_cast<int>(rest->size()) || j >= static_cast<int>(skin.size())) continue;
+            const auto& m = (*rest)[j].m;
+            if (among.empty() && m[0][3] * m[0][3] + m[1][3] * m[1][3] + m[2][3] * m[2][3] < 1.0f) continue;
+            const double d = (m[0][3] - at[0]) * (m[0][3] - at[0]) + (m[1][3] - at[1]) * (m[1][3] - at[1]) +
+                             (m[2][3] - at[2]) * (m[2][3] - at[2]);
+            if (d < bestD) {
+                bestD = d;
+                best = j;
             }
-            float nn[3] = {0.0f, 0.0f, 1.0f};
-            if (hasN) {
-                uint32_t w;
-                std::memcpy(&w, x + buffers + s.stream[nrm] + static_cast<uint64_t>(i) * r.attrs[nrm].stride, 4);
-                for (int k = 0; k < 3; ++k) nn[k] = static_cast<float>((w >> (10 * k)) & 1023u) / 1023.0f * 2.0f - 1.0f;
-            }
-            float uvs[2] = {0.0f, 0.0f};
-            if (hasUv) {
-                uint16_t h[2];
-                std::memcpy(h, x + buffers + s.stream[uv] + static_cast<uint64_t>(i) * r.attrs[uv].stride, 4);
-                uvs[0] = itemmodel::detail::Half(h[0]);
-                uvs[1] = itemmodel::detail::Half(h[1]);
-                if (!std::isfinite(uvs[0]) || !std::isfinite(uvs[1])) uvs[0] = uvs[1] = 0.0f;
-            }
-            float sp[3] = {p[0], p[1], p[2]}, sn[3] = {nn[0], nn[1], nn[2]};
-            if (hasSkin) {
-                int16_t id[4];
-                uint8_t wb[4];
-                std::memcpy(id, x + buffers + s.stream[ids] + static_cast<uint64_t>(i) * r.attrs[ids].stride, 8);
-                std::memcpy(wb, x + buffers + s.stream[wts] + static_cast<uint64_t>(i) * r.attrs[wts].stride, 4);
-                float w[4] = {0.0f, id[1] >= 0 ? wb[0] : 0.0f, id[2] >= 0 ? wb[1] : 0.0f, id[3] >= 0 ? wb[2] : 0.0f};
-                w[0] = std::max(0.0f, 255.0f - (w[1] + w[2] + w[3]));
-                const float total = w[0] + w[1] + w[2] + w[3];
-                float accP[3] = {}, accN[3] = {};
-                float used = 0.0f;
-                for (int k = 0; k < 4; ++k) {
-                    const int j = k == 0 && id[0] < 0 ? 0 : id[k];
-                    if (w[k] <= 0.0f || j < 0 || j >= static_cast<int>(skin.size())) continue;
-                    float a[3], b2[3];
-                    Apply(skin[j], p, 1.0f, a);
-                    Apply(skin[j], nn, 0.0f, b2);
-                    const float f = w[k] / (total > 0.0f ? total : 1.0f);
-                    for (int c = 0; c < 3; ++c) {
-                        accP[c] += f * a[c];
-                        accN[c] += f * b2[c];
+        }
+        return best;
+    };
+    for (int pass = rest ? 0 : 1; pass < 2; ++pass) {
+        if (pass == 1 && rest) {
+            for (size_t k = 0; k < subs.size(); ++k) {
+                if (clothAt[k].empty()) continue;
+                if (!uses[k].empty()) {
+                    // Each cloth joint: the nearest of the joints the submesh's own vertices use (a strap of the
+                    // boots follows its own leg, a strand of hair the head).
+                    for (const auto& c : clothAt[k]) {
+                        if (!(c.second[3] > 0.0)) continue;
+                        const double at[3] = {c.second[0] / c.second[3], c.second[1] / c.second[3], c.second[2] / c.second[3]};
+                        cloth[k][c.first] = nearest(at, uses[k]);
                     }
-                    used += f;
+                } else {
+                    // A submesh of cloth only (a hanging plate): all of it the joint nearest its middle, rigidly.
+                    double sum[4] = {};
+                    for (const auto& c : clothAt[k]) {
+                        for (int i = 0; i < 4; ++i) sum[i] += c.second[i];
+                    }
+                    if (!(sum[3] > 0.0)) continue;
+                    const double at[3] = {sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3]};
+                    const int j = nearest(at, {});
+                    for (const auto& c : clothAt[k]) cloth[k][c.first] = j;
                 }
-                if (used > 0.5f) {
-                    for (int c = 0; c < 3; ++c) {
-                        sp[c] = accP[c] / used;
-                        sn[c] = accN[c];
+                info->cloth += static_cast<int>(cloth[k].size());
+            }
+        }
+        for (sub = 0; sub < subs.size(); ++sub) {
+            const auto& s = subs[sub];
+            auto it = pkg.records.find(s.hash);
+            if (s.Class() != info->cls || it == pkg.records.end()) continue;
+            const Record& r = it->second;
+            if (static_cast<int>(r.attrs.size()) != s.streams || r.indices == 0 || r.indices % 3) continue;
+            int pos = -1, nrm = -1, uv = -1, ids = -1, wts = -1;
+            for (int k = 0; k < s.streams; ++k) {
+                const uint32_t f = r.attrs[k].format;
+                if (pos < 0 && (f == itemmodel::kPosition16 || f == itemmodel::kPosition32)) pos = k;
+                if (nrm < 0 && f == itemmodel::kNormal10) nrm = k;
+                if (uv < 0 && f == itemmodel::kUvHalf) uv = k;
+                if (f == kBoneIds) ids = k;
+                if (f == kBoneWeights) wts = k;
+            }
+            if (pos < 0) continue;
+            const uint32_t count = r.attrs[pos].count;
+            if (count == 0 || count > itemmodel::kMostVerticesPerSub) continue;
+            const auto streamOk = [&](int k, uint32_t bytes) {
+                return k >= 0 && r.attrs[k].stride >= bytes && r.attrs[k].count == count &&
+                       fits(buffers + s.stream[k], static_cast<uint64_t>(count - 1) * r.attrs[k].stride + bytes);
+            };
+            if (!streamOk(pos, r.attrs[pos].format == itemmodel::kPosition16 ? 6u : 12u)) continue;
+            if (!fits(buffers + s.indexOffset, static_cast<uint64_t>(r.indices) * 2u)) continue;
+            const bool hasN = streamOk(nrm, 4), hasUv = streamOk(uv, 4), hasSkin = streamOk(ids, 8) && streamOk(wts, 4);
+            std::vector<gm::Vertex> v(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                const uint8_t* q = x + buffers + s.stream[pos] + static_cast<uint64_t>(i) * r.attrs[pos].stride;
+                float p[3];
+                for (int k = 0; k < 3; ++k) {
+                    if (r.attrs[pos].format == itemmodel::kPosition16) {
+                        int16_t c;
+                        std::memcpy(&c, q + 2 * k, 2);
+                        p[k] = static_cast<float>(c) / 32767.0f * r.scale + r.offset[k];
+                    } else {
+                        std::memcpy(&p[k], q + 4 * k, 4);
+                    }
+                    if (!std::isfinite(p[k])) p[k] = 0.0f;
+                }
+                if (pass == 0) {
+                    // Where each cloth joint's vertices are.
+                    if (hasSkin) {
+                        int16_t id[4];
+                        uint8_t wb[4];
+                        std::memcpy(id, x + buffers + s.stream[ids] + static_cast<uint64_t>(i) * r.attrs[ids].stride, 8);
+                        std::memcpy(wb, x + buffers + s.stream[wts] + static_cast<uint64_t>(i) * r.attrs[wts].stride, 4);
+                        const float w1 = id[1] != -1 ? wb[0] : 0.0f, w2 = id[2] != -1 ? wb[1] : 0.0f,
+                                    w3 = id[3] != -1 ? wb[2] : 0.0f;
+                        const float w[4] = {std::max(0.0f, 255.0f - (w1 + w2 + w3)), w1, w2, w3};
+                        for (int k = 0; k < 4; ++k) {
+                            if (w[k] <= 0.0f) continue;
+                            if (id[k] >= 0) {
+                                if (std::find(uses[sub].begin(), uses[sub].end(), id[k]) == uses[sub].end()) {
+                                    uses[sub].push_back(id[k]);
+                                }
+                                continue;
+                            }
+                            if (id[k] > -2) continue;
+                            auto& a = clothAt[sub][id[k]];
+                            for (int c = 0; c < 3; ++c) a[c] += static_cast<double>(p[c]) * w[k];
+                            a[3] += w[k];
+                        }
+                    }
+                    continue;
+                }
+                float nn[3] = {0.0f, 0.0f, 1.0f};
+                if (hasN) {
+                    uint32_t w;
+                    std::memcpy(&w, x + buffers + s.stream[nrm] + static_cast<uint64_t>(i) * r.attrs[nrm].stride, 4);
+                    for (int k = 0; k < 3; ++k) nn[k] = static_cast<float>((w >> (10 * k)) & 1023u) / 1023.0f * 2.0f - 1.0f;
+                }
+                float uvs[2] = {0.0f, 0.0f};
+                if (hasUv) {
+                    uint16_t h[2];
+                    std::memcpy(h, x + buffers + s.stream[uv] + static_cast<uint64_t>(i) * r.attrs[uv].stride, 4);
+                    uvs[0] = itemmodel::detail::Half(h[0]);
+                    uvs[1] = itemmodel::detail::Half(h[1]);
+                    if (!std::isfinite(uvs[0]) || !std::isfinite(uvs[1])) uvs[0] = uvs[1] = 0.0f;
+                }
+                float sp[3] = {p[0], p[1], p[2]}, sn[3] = {nn[0], nn[1], nn[2]};
+                if (hasSkin) {
+                    int16_t id[4];
+                    uint8_t wb[4];
+                    std::memcpy(id, x + buffers + s.stream[ids] + static_cast<uint64_t>(i) * r.attrs[ids].stride, 8);
+                    std::memcpy(wb, x + buffers + s.stream[wts] + static_cast<uint64_t>(i) * r.attrs[wts].stride, 4);
+                    const int jt[4] = {jointOf(id[0], true), jointOf(id[1], false), jointOf(id[2], false), jointOf(id[3], false)};
+                    float w[4] = {0.0f, jt[1] >= 0 ? wb[0] : 0.0f, jt[2] >= 0 ? wb[1] : 0.0f, jt[3] >= 0 ? wb[2] : 0.0f};
+                    w[0] = std::max(0.0f, 255.0f - (w[1] + w[2] + w[3]));
+                    const float total = w[0] + w[1] + w[2] + w[3];
+                    float accP[3] = {}, accN[3] = {};
+                    float used = 0.0f;
+                    for (int k = 0; k < 4; ++k) {
+                        const int j = jt[k];
+                        if (w[k] <= 0.0f || j < 0 || j >= static_cast<int>(skin.size())) continue;
+                        float a[3], b2[3];
+                        Apply(skin[j], p, 1.0f, a);
+                        Apply(skin[j], nn, 0.0f, b2);
+                        const float f = w[k] / (total > 0.0f ? total : 1.0f);
+                        for (int c = 0; c < 3; ++c) {
+                            accP[c] += f * a[c];
+                            accN[c] += f * b2[c];
+                        }
+                        used += f;
+                    }
+                    if (used > 0.5f) {
+                        for (int c = 0; c < 3; ++c) {
+                            sp[c] = accP[c] / used;
+                            sn[c] = accN[c];
+                        }
+                    } else {
+                        ++info->unskinned;
                     }
                 } else {
                     ++info->unskinned;
                 }
-            } else {
-                ++info->unskinned;
+                const float l = std::sqrt(sn[0] * sn[0] + sn[1] * sn[1] + sn[2] * sn[2]);
+                if (l > 1.0e-6f) {
+                    for (float& c : sn) c /= l;
+                }
+                Lay(sp, v[i].p);
+                Lay(sn, v[i].n);
+                v[i].uv[0] = uvs[0];
+                v[i].uv[1] = uvs[1];
+                v[i].c[0] = v[i].c[1] = v[i].c[2] = 0.35f;  // until the texture is on the GPU
+                v[i].m = 0.0f;
             }
-            const float l = std::sqrt(sn[0] * sn[0] + sn[1] * sn[1] + sn[2] * sn[2]);
-            if (l > 1.0e-6f) {
-                for (float& c : sn) c /= l;
+            if (pass == 0) continue;
+            Part part;
+            part.colour = r.colour;
+            part.vertices.reserve(r.indices);
+            for (uint32_t t = 0; t < r.indices; t += 3) {
+                uint16_t tri[3];
+                std::memcpy(tri, x + buffers + s.indexOffset + 2u * t, 6);
+                if (tri[0] >= count || tri[1] >= count || tri[2] >= count) return (*why = "an index points past the vertices", false);
+                if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2]) continue;
+                for (int k = 0; k < 3; ++k) part.vertices.push_back(v[tri[k]]);
             }
-            Lay(sp, v[i].p);
-            Lay(sn, v[i].n);
-            v[i].uv[0] = uvs[0];
-            v[i].uv[1] = uvs[1];
-            v[i].c[0] = v[i].c[1] = v[i].c[2] = 0.35f;  // until the texture is on the GPU
-            v[i].m = 0.0f;
+            info->triangles += static_cast<int>(part.vertices.size() / 3);
+            ++info->parts;
+            out->push_back(std::move(part));
         }
-        Part part;
-        part.colour = r.colour;
-        part.vertices.reserve(r.indices);
-        for (uint32_t t = 0; t < r.indices; t += 3) {
-            uint16_t tri[3];
-            std::memcpy(tri, x + buffers + s.indexOffset + 2u * t, 6);
-            if (tri[0] >= count || tri[1] >= count || tri[2] >= count) return (*why = "an index points past the vertices", false);
-            if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2]) continue;
-            for (int k = 0; k < 3; ++k) part.vertices.push_back(v[tri[k]]);
-        }
-        info->triangles += static_cast<int>(part.vertices.size() / 3);
-        ++info->parts;
-        out->push_back(std::move(part));
     }
     return true;
 }

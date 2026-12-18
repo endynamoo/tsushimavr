@@ -2,18 +2,22 @@
 // the matrices, the rest pose of a small skeleton, the dead pose's turns, the laying down, a texture's
 // header and mip chain, the index's tables; with --install <game dir>, the whole default look read from
 // that install (read only) as the game side does: the package, the skeleton, every mesh skinned, every
-// colour texture's header.
-//   build\bin\hero_body_selftest.exe [--install <game dir>]
+// colour texture's header; the ragdoll (FallenRagdoll.h) settled on flat ground and a 15-degree slope, skinned
+// and set on it (--dump <prefix>: each settled body's triangles into <prefix>_<ground>.bin, for a look; --seed:
+// another body's seed).
+//   build\bin\hero_body_selftest.exe [--install <game dir>] [--dump <prefix>] [--seed <n>]
 
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "game/ClassBank.h"
+#include "game/FallenRagdoll.h"
 #include "game/HeroBody.h"
 #include "game/HeroBodyIndex.h"
 #include "game/ItemModelLoad.h"
@@ -120,8 +124,26 @@ void TestIndex() {
           hb::NameHash("hero_body_torso_mtl.msac|d") == 0xEF9577A4CA73931BULL);
 }
 
+// A body's triangles for a look (tools: a mock-up renderer): per part its colour hash, its vertex count, then
+// each vertex's place (3 floats) and texture place (2 floats).
+void Dump(const std::string& path, const std::vector<hb::Part>& parts) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return;
+    for (const hb::Part& p : parts) {
+        const uint32_t n = static_cast<uint32_t>(p.vertices.size());
+        std::fwrite(&p.colour, 8, 1, f);
+        std::fwrite(&n, 4, 1, f);
+        for (const auto& v : p.vertices) {
+            std::fwrite(v.p, 4, 3, f);
+            std::fwrite(v.uv, 4, 2, f);
+        }
+    }
+    std::fclose(f);
+    std::printf("  dumped %s\n", path.c_str());
+}
+
 // --install: the default look from a real install, as the game side reads it.
-void Install(const std::string& dir) {
+void Install(const std::string& dir, const std::string& dump, uint32_t seed) {
     namespace im = tsv::itemmodel;
     namespace ix = hb::index;
     const auto t0 = std::chrono::steady_clock::now();
@@ -169,8 +191,10 @@ void Install(const std::string& dir) {
     const char* look[] = {"hero_head", "hero_hair_beard", "hero_hair_sakai_rank1", "hero_body_hands",
                           "hero_samurai_armor_broken", "hero_samurai_armor_broken_rank_1_shirt",
                           "hero_samurai_armor_broken_shoulder_anim",
-                          "hero_samurai_armor_footwear_all_ranks"};
+                          "hero_samurai_armor_footwear_all_ranks", "hero_body_l_lower_arm",
+                          "hero_body_r_lower_arm"};
     std::vector<hb::Part> parts;
+    std::vector<std::vector<uint8_t>> meshBytes;
     int meshes = 0, unskinned = 0;
     for (const char* name : look) {
         const ix::File* f = nullptr;
@@ -182,7 +206,7 @@ void Install(const std::string& dir) {
         hb::MeshInfo info;
         const char* mwhy = "not indexed";
         const bool ok = f && entry("gapack_meshes.psarc", f->md5, f->size, &x, &mwhy) &&
-                        hb::SkinMesh(x.data(), x.size(), pkg, skin, 25000, &parts, &info, &mwhy);
+                        hb::SkinMesh(x.data(), x.size(), pkg, skin, 25000, &parts, &info, &mwhy, &rest);
         // Each mesh's own height above the lowest point of the body so far (a piece left standing shows here).
         float zlo = 1e30f, zhi = -1e30f;
         for (size_t k = first; k < parts.size(); ++k) {
@@ -191,10 +215,11 @@ void Install(const std::string& dir) {
                 zhi = std::max(zhi, v.p[2]);
             }
         }
-        std::printf("  %-40s %s class %2d, %2d part(s), %6d triangles, %d unskinned, z %.0f..%.0f\n", name,
-                    ok ? "read" : mwhy, info.cls, info.parts, info.triangles, info.unskinned, zlo, zhi);
+        std::printf("  %-40s %s class %2d, %2d part(s), %6d triangles, %d unskinned, %3d cloth joints, z %.0f..%.0f\n",
+                    name, ok ? "read" : mwhy, info.cls, info.parts, info.triangles, info.unskinned, info.cloth, zlo, zhi);
         meshes += ok;
         unskinned += info.unskinned;
+        if (ok) meshBytes.push_back(std::move(x));
     }
     Check("install: every mesh of the default look read and skinned", meshes == static_cast<int>(sizeof(look) / sizeof(look[0])));
     float extent[3];
@@ -203,6 +228,102 @@ void Install(const std::string& dir) {
     std::printf("install: lying, box %.0f x %.0f x %.0f cm%s\n", extent[0], extent[1], extent[2], turned ? " (turned)" : "");
     Check("install: lying, about his height long and less than half a metre high",
           extent[0] > 150.0f && extent[0] < 220.0f && extent[2] < 60.0f);
+    if (!dump.empty()) Dump(dump + "_laid.bin", parts);
+    // The ragdoll: settled on the game's grid of flat ground and of a 15-degree slope, skinned, set on it.
+    namespace fr = tsv::fallen;
+    for (int ground = 0; ground < 3; ++ground) {
+        const char* names[] = {"flat", "slope", "slope2"};
+        fr::Field f = fr::GameGrid();
+        for (int k = 0; k < f.nx * f.ny; ++k) {
+            float x, y;
+            fr::Spot(f, k, &x, &y);
+            f.h[k] = ground == 0 ? 0.0f : std::tan(15.0f * 3.14159265f / 180.0f) * (ground == 1 ? x : -y);
+            f.has[k] = 1;
+        }
+        int answered = 0;
+        const char* fwhy = "";
+        fr::Complete(&f, 0.0f, &answered, &fwhy);
+        fr::Result r;
+        const auto r0 = std::chrono::steady_clock::now();
+        const bool settled = fr::Settle(pkg.joints, rest, pose, f, seed + static_cast<uint32_t>(ground), &r);
+        const double rms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - r0).count();
+        if (!settled) {
+            std::printf("install: ragdoll on %s NOT settled (%s)\n", names[ground], r.why);
+            Check("install: the ragdoll settles", false);
+            continue;
+        }
+        // Every joint of the limbs as far from its bone as at rest (within 1.5 cm): the bone's points and its
+        // joints moved together.
+        {
+            static constexpr int kSeg[][4] = {{499, 505, fr::kLSh, fr::kLElbow},   {505, 513, fr::kLElbow, fr::kLWrist},
+                                              {546, 553, fr::kRSh, fr::kRElbow},   {553, 561, fr::kRElbow, fr::kRWrist},
+                                              {595, 596, fr::kLHip, fr::kLKnee},   {596, 597, fr::kLKnee, fr::kLAnkle},
+                                              {616, 617, fr::kRHip, fr::kRKnee},   {617, 618, fr::kRKnee, fr::kRAnkle}};
+            float worst = 0.0f;
+            int worstJoint = -1;
+            for (const auto& sg : kSeg) {
+                for (int j = sg[0]; j < sg[1]; ++j) {
+                    float at[3] = {rest[j].m[0][3], rest[j].m[1][3], rest[j].m[2][3]}, o[3];
+                    hb::Apply(r.skin[j], at, 1.0f, o);
+                    const auto off = [](fr::V3 p, fr::V3 a, fr::V3 b) {
+                        const fr::V3 ab = b - a;
+                        const float t = std::max(0.0f, std::min(1.0f, fr::Dot(p - a, ab) / fr::Dot(ab, ab)));
+                        return fr::Len(p - (a + ab * t));
+                    };
+                    const fr::V3 r0{rest[sg[0]].m[0][3], rest[sg[0]].m[1][3], rest[sg[0]].m[2][3]};
+                    const fr::V3 r1{rest[sg[1]].m[0][3], rest[sg[1]].m[1][3], rest[sg[1]].m[2][3]};
+                    const float d = std::fabs(off(fr::V3{o[0], o[1], o[2]}, r.p[sg[2]], r.p[sg[3]]) -
+                                              off(fr::V3{at[0], at[1], at[2]}, r0, r1));
+                    if (d > worst) {
+                        worst = d;
+                        worstJoint = j;
+                    }
+                }
+            }
+            std::printf("install: the limbs' joints on their bones: the most moved off %.2f cm (joint %d)\n", worst, worstJoint);
+            Check("install: the limbs' joints on their bones", worst < 1.5f);
+        }
+        const std::vector<hb::M4> rskin = fr::ForSkinMesh(r.skin);
+        std::vector<hb::Part> rparts;
+        int rmeshes = 0;
+        for (const auto& x : meshBytes) {
+            hb::MeshInfo info;
+            const char* mwhy = "";
+            rmeshes += hb::SkinMesh(x.data(), x.size(), pkg, rskin, 25000, &rparts, &info, &mwhy, &rest);
+        }
+        float shift = 0.0f, under = 0.0f, box[3] = {};
+        fr::OnGround(&rparts, f, 2.0f, &shift, &under, box);
+        std::printf("install: ragdoll on %s (slope %.0f deg): settled in %d steps (%.0f ms), on its %s, hips %.0f cm over "
+                    "the ground; %d meshes skinned, moved %+.1f cm onto the ground, %.2f%% of vertices more than 3 cm "
+                    "under it, box %.0f x %.0f x %.0f cm\n",
+                    names[ground], fr::SlopeDegrees(f), r.steps, rms, fr::LyingName(r.lying), r.hipsAbove, rmeshes,
+                    shift, under * 100.0f, box[0], box[1], box[2]);
+        Check("install: the ragdoll's meshes skinned", rmeshes == static_cast<int>(meshBytes.size()));
+        Check("install: the ragdoll's body on the ground (few vertices under it, a small move)",
+              under < 0.05f && std::fabs(shift) < 15.0f);
+        Check("install: the ragdoll's body lies low", ground != 0 || box[2] < 60.0f);
+        if (!dump.empty()) {
+            Dump(dump + "_" + names[ground] + ".bin", rparts);
+            if (FILE* pf = std::fopen((dump + "_" + names[ground] + ".pts").c_str(), "wb")) {
+                for (int i = 0; i < fr::kPoints; ++i) {
+                    const float v[3] = {r.p[i].x, r.p[i].y, r.p[i].z + shift};
+                    std::fwrite(v, 4, 3, pf);
+                }
+                std::fclose(pf);
+            }
+            if (FILE* sf = std::fopen((dump + "_" + names[ground] + ".skin").c_str(), "wb")) {
+                for (const hb::M4& m : r.skin) {
+                    float v[16];
+                    for (int i = 0; i < 4; ++i) {
+                        for (int k = 0; k < 4; ++k) v[i * 4 + k] = m.m[i][k];
+                    }
+                    v[3] += 0.0f;
+                    std::fwrite(v, 4, 16, sf);
+                }
+                std::fclose(sf);
+            }
+        }
+    }
     std::unordered_map<uint64_t, bool> textures;
     int coloured = 0, parsed = 0, total = 0;
     uint64_t bytes = 0;
@@ -237,9 +358,14 @@ int main(int argc, char** argv) {
     TestPose();
     TestTexture();
     TestIndex();
+    std::string install, dump;
+    uint32_t seed = 0xC0FFEEu;
     for (int i = 1; i + 1 < argc; ++i) {
-        if (std::string(argv[i]) == "--install") Install(argv[i + 1]);
+        if (std::string(argv[i]) == "--install") install = argv[i + 1];
+        if (std::string(argv[i]) == "--dump") dump = argv[i + 1];
+        if (std::string(argv[i]) == "--seed") seed = static_cast<uint32_t>(std::strtoul(argv[i + 1], nullptr, 0));
     }
+    if (!install.empty()) Install(install, dump, seed);
     std::printf("hero_body_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

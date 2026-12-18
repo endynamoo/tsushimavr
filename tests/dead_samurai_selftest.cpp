@@ -133,6 +133,17 @@ void TestLayout() {
           ahead(l.katana) > 100.0f && ahead(l.katana) < 260.0f && ahead(l.tanto) > 100.0f && ahead(l.tanto) < 260.0f);
     const float apart = std::hypot(l.katana[12] - l.tanto[12], l.katana[13] - l.tanto[13]);
     Check("layout: the blades apart (not one on the other)", apart > 50.0f);
+    // A fallen body (FallenRagdoll.h): a compact one leaves the blades where they were; one reaching toward the
+    // samurai moves them clear of it, each over its own ground.
+    ds::Layout m = l;
+    ds::LayBlades(&m, -40.0f, -449.0f, -449.0f);
+    Check("layout: blades beside a compact fallen body stay", Near(m.katana[12], l.katana[12]) && Near(m.katana[13], l.katana[13]) &&
+                                                               Near(m.tanto[12], l.tanto[12]) && Near(m.tanto[13], l.tanto[13]));
+    ds::LayBlades(&m, -90.0f, -440.0f, -445.0f);
+    Check("layout: blades clear of a body reaching toward the samurai",
+          ahead(m.katana) < ahead(l.katana) - 30.0f && ahead(m.tanto) < ahead(l.tanto) - 30.0f &&
+              Near(m.katana[14], -440.0f + ds::kWeaponDropCm) && Near(m.tanto[14], -445.0f + ds::kWeaponDropCm) &&
+              tsv::nativesword::Rigid(m.katana) && tsv::nativesword::Rigid(m.tanto));
     Check("layout: the katana lies along the body", Near(l.katana[8], l.x[0]) && Near(l.katana[9], l.x[1]));
     const tsv::gadgetmesh::Placed p = ds::BodyPlaced(l);
     Check("layout: the painter's shape", p.shape == tsv::gadgetmesh::kDeadBody && Near(p.origin[0], l.origin[0]));

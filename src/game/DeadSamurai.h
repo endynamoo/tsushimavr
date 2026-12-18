@@ -162,6 +162,20 @@ inline Layout Lay(const float feet[3], float heading, float distance, float grou
     return l;
 }
 
+// The blades moved clear of a fallen body (FallenRagdoll.h): `nearY` the body's edge toward the samurai (its
+// frame's Y, cm; negative), each blade dropped from kWeaponDropCm over its own ground (`katanaGround`,
+// `tantoGround`: world z). Their frames are kept; they only move further toward the samurai when the body
+// reaches past their usual places.
+inline void LayBlades(Layout* l, float nearY, float katanaGround, float tantoGround) {
+    const float ky = std::min(-75.0f, nearY - 25.0f), ty = std::min(-65.0f, nearY - 20.0f);
+    for (int k = 0; k < 2; ++k) {
+        l->katana[12 + k] = l->origin[k] + l->y[k] * ky + l->x[k] * 25.0f;
+        l->tanto[12 + k] = l->origin[k] + l->y[k] * ty - l->x[k] * 45.0f;
+    }
+    l->katana[14] = katanaGround + kWeaponDropCm;
+    l->tanto[14] = tantoGround + kWeaponDropCm;
+}
+
 // The body for the painter (shape kDeadBody).
 inline gm::Placed BodyPlaced(const Layout& l) {
     gm::Placed p;

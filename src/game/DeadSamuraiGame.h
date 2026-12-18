@@ -21,8 +21,9 @@ namespace tsv::deadsamurai {
 inline constexpr int kKatana = 0, kTanto = 1;
 
 // The control thread (SpiritCreatorGame.cpp, each pass): the words. A body asked loads the pose's
-// mesh from the install once (a worker at the lowest priority) and hands it to the painter.
-void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int distanceCm);
+// mesh from the install once (a worker at the lowest priority) and hands it to the painter. `ragdoll`:
+// Jin's model falls onto the ground there (FallenRagdoll.h), else it is laid out.
+void Configure(const std::wstring& dir, bool body, int pose, bool weapons, int distanceCm, bool ragdoll);
 // The moment asks for the page: the place is wanted now (if `body` or `weapons`).
 void MomentAsked();
 // The moment ended (Rise, the menu closed, or given up): the blades are asked for (if `weapons`).
@@ -36,7 +37,8 @@ void Tick();
 // a place is wanted (reads only).
 void OnBody(const feature::BodyCtx& c);
 
-// The camera update (CameraProbe.cpp, after the dropped items' rays): a place is wanted.
+// The camera update (CameraProbe.cpp, after the dropped items' rays): a place is wanted, or the ground
+// around the chosen place (the ragdoll's).
 bool WantsGround();
 // The same thread: the rays for it (groundray::CastSolid), `ignore` the game's own for Jin.
 void FindGround(uintptr_t ignore);

@@ -4209,6 +4209,10 @@ target_compile_definitions(dead_samurai_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
 #   build\bin\hero_body_selftest.exe [--install <game dir>]
 tsv_selftest(hero_body_selftest)
 target_compile_definitions(hero_body_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+# The fallen samurai's ragdoll (src/game/FallenRagdoll.h, docs/SPIRIT-CREATOR.md 6.3): flat ground, a slope,
+# a step, the bones' lengths, the seeds, the ground's grid.
+#   build\bin\fallen_ragdoll_selftest.exe
+tsv_selftest(fallen_ragdoll_selftest)
 # Heat at a contested place (src/game/Heat.h, docs/MACRO-LOOP.md 3.1): the inputs, the perks,
 # the cooling and the clamp.
 #   build\bin\heat_selftest.exe
