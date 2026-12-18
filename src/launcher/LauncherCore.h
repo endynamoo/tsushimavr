@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "core/ShippedDefaults.h"
+#include "game/Blood.h"
 #include "game/ModSave.h"
 #include "game/NativeStereoFailure.h"
 #include "game/ThumbSense.h"
@@ -271,6 +272,46 @@ inline constexpr const wchar_t* kThumbRestWarning = L"\u26A0 Check Thumb Rest Se
 inline bool ThumbRestWarning(bool pickExists, const std::string& pickText, const std::string& stateText) {
     return thumbsense::CheckPick(thumbsense::ParsePick(pickExists, pickText),
                                  thumbsense::ControllerFromState(stateText)) != thumbsense::Mismatch::None;
+}
+
+// blood.txt (game/Blood.h): the Blood pick, three levels (2026-12-18, the owner: "Let's reduce the
+// blood and offer a bloodless mode for streamers"; "This current blood mode will be max blood we
+// will leave it as an option"). Normal (no file) is the reduced default, Max the blood up to
+// 2026-12-17, None no blood anywhere. For the beta it sits under Play on the home screen (the
+// owner: "Blood options should be under the play button for the beta and then we will move it to
+// settings after"): Launcher.cpp BuildBloodPick is the one place that makes the control, so moving
+// it is one call. Written only when the player changes it (PlayerPickFiles), keeping the file's
+// other words (blood::WithMode); the mod reads it live (every 500 ms).
+inline const std::vector<Choice>& BloodChoices() {
+    static const std::vector<Choice> all = {
+        {L"Normal", nullptr},
+        {L"Max", "max\n"},
+        {L"None", "none\n"},
+    };
+    return all;
+}
+inline constexpr const wchar_t* kBloodLabel = L"Blood";
+inline constexpr const wchar_t* kBloodTip =
+    L"Normal: some blood on hits and cuts (the default).\n"
+    L"Max: the most blood, as before (two and a half times the game's own).\n"
+    L"None: no blood anywhere, for streaming and recording. Hits, cuts and dismemberment still work.\n"
+    L"Takes effect in the game within a second, even while you play.";
+
+// The Blood pick blood.txt holds, as the mod reads it (Blood.h Parse): its index in BloodChoices()
+// (the same order as blood::Mode); no file is Normal.
+inline int BloodIndex(bool exists, const std::string& text) {
+    switch (blood::ModeOf(exists, text)) {
+        case blood::Mode::Max: return 1;
+        case blood::Mode::None: return 2;
+        default: return 0;
+    }
+}
+
+// blood.txt's text for the pick `index` over the file as it is (`exists`, `text`): its other words
+// kept. Empty: no file is needed (Normal and nothing else in it).
+inline std::string BloodFileText(bool exists, const std::string& text, int index) {
+    const blood::Mode m = index == 1 ? blood::Mode::Max : index == 2 ? blood::Mode::None : blood::Mode::Normal;
+    return blood::WithMode(exists ? text : std::string(), m);
 }
 
 // controller.txt (game/SenseControls.h, docs/PSVR2.md): the controllers. Auto (no file) looks for
@@ -631,7 +672,6 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         L"dismember.txt",  // killing cuts take a head or limb off, on without it (Dismember.h)
         L"death_anims.txt",  // killing hits with the blade's real speed and tag, on without it (DeathProbe.h)
         L"ragdoll.txt",  // the ragdoll on enemies' deaths: probe (logs) or on (writes); off without it (RagdollGame.h)
-        L"blood.txt",  // more blood (x2.5), on without it (Blood.h)
         L"no_glints.txt",  // the red and blue glints refused at the source, on without it; off shows them (NoGlints.h)
         L"attack_tell.txt",  // a buzz for an attack at Jin (two: red, one: blue), on without it; off, red/blue <effect> (NoGlints.h)
         L"gash.txt",  // blood spots along a blade's cut, on without it (Gash.h)
@@ -942,6 +982,7 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"damage_by_hit.txt", Kind::On, L"Damage by how hard and where a swing hits", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"finishers.txt", Kind::On, L"Killing swings become the game's finishers and executions; with both hands on the blade and the right trigger held, every strike is one, and on the head the beheading (words: two_hand, two_hand_head, two_hand_reach <cm>, two_hand_behead quick|full)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"combat_pace.txt", Kind::On, L"Keep the game's own pace in a fight", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"blood.txt", Kind::Choice, L"Blood: Normal (no file: a quarter more than the game's own), Max (the blood before the beta: two and a half times the game's own) or None (no blood anywhere, for streaming; hits, cuts and dismemberment still work). Read live. The Blood pick under Play writes it and keeps the file's other words (blood <x>, size, katana, self_most and more: game/Blood.h)", 0, {}, {}, {}, Rule::None, false, false, nullptr, false, &BloodChoices()},
         // The attack lunge (game/Lunge.h, docs/ATTACK-LUNGE.md): the mod ships it on; not
         // headset-tested yet. Its words (distance, time, min_speed, stop_short, ...) are in Lunge.h.
         {Tab::Combat, L"lunge.txt", Kind::On, L"Attack lunge: each sword swing or punch pushes you a little toward the enemy you fight (never with the bow)", 0, {}, {}, {}, Rule::None, false, true},
@@ -1376,6 +1417,8 @@ inline const std::vector<LauncherFile>& PlayerPickFiles() {
         // file), so fsr_framegen.txt is no longer written by the launcher. FSR is the recommended VR
         // upscaling pick (Graphics page).
         {L"vr_aa.txt", "the Graphics page's VR upscaling pick (Automatic, FSR, SMAA, DLSS, DLAA, XeSS), when the player changes it"},
+        // 2026-12-18: the Blood pick under Play (Normal, Max, None), its level word only.
+        {L"blood.txt", "the Blood pick under Play (Normal, Max or None), when the player changes it; the file's other words kept"},
     };
     return all;
 }

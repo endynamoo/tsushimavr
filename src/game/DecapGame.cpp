@@ -15,6 +15,7 @@
 #include "common/Log.h"
 #include "game/HeapWatchGame.h"
 #include "game/BlockHit.h"     // GameTimeScale
+#include "game/BloodGame.h"    // Bloodless (blood.txt none)
 #include "game/DeathProbe.h"   // the job's and the person's offsets
 #include "game/Dismember.h"    // kHeadJoint
 #include "game/GashGame.h"     // NeckSpots
@@ -314,6 +315,7 @@ int CallSpray(uintptr_t psys, uintptr_t person, uint64_t joint) {
 // One spray on `person` at `joint` (a name hash). `why` the reason when none.
 bool Spray(const Settings& s, uintptr_t person, uint64_t joint, char* why, size_t size) {
     if (!s.spray) return std::snprintf(why, size, "`head_spray off`"), false;
+    if (blood::Bloodless()) return std::snprintf(why, size, "bloodless (blood.txt none)"), false;
     if (!g_spray.ok) return std::snprintf(why, size, "the spray's code was not found"), false;
     if (g_sprayFaulted) return std::snprintf(why, size, "the spray faulted earlier"), false;
     if (!joint) return std::snprintf(why, size, "no joint for it"), false;

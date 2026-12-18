@@ -148,6 +148,7 @@ enum : int {
     kIdThumbWarn,     // home: "Check Thumb Rest Settings" under Play (LauncherCore.h ThumbRestWarning)
     kIdNativeStereo,  // Graphics: the experimental Native stereo pick (native_stereo.txt, a player's pick)
     kIdVrAa,          // Graphics, VR: the VR upscaling pick (vr_aa.txt, a player's pick; 2026-12-14)
+    kIdBloodPick,     // home, under Play for the beta: the Blood pick (blood.txt, a player's pick; 2026-12-18)
     kIdNavBase = 300,     // the side bar's pages
     kIdCardBase = 320,    // the preset cards
     kIdContextBase = 400, // the Controls page's tabs (controls::Context)
@@ -881,7 +882,11 @@ constexpr int kControlsPage = static_cast<int>(Page::Controls);
 constexpr int kBeforeRows = 6;
 // Home: Play, and the row of buttons under its status line.
 constexpr int kHomeNoBannerLift = 56;
-constexpr int kHomePlayTop = 232, kHomePlayHeight = 64, kHomeButtonsTop = kHomePlayTop + kHomePlayHeight + 92;  // the System page's "Before Play" card
+// The Blood pick's row right under Play (2026-12-18, for the beta): the mode line, the status line
+// and the buttons under them sit this much lower.
+constexpr int kHomeBloodRow = 34;
+constexpr int kHomePlayTop = 232, kHomePlayHeight = 64,
+              kHomeButtonsTop = kHomePlayTop + kHomePlayHeight + 92 + kHomeBloodRow;  // the System page's "Before Play" card
 
 HINSTANCE g_instance = nullptr;
 HWND g_window = nullptr;
@@ -903,6 +908,7 @@ HWND g_banner = nullptr, g_bannerText = nullptr, g_bannerButton = nullptr, g_ver
 Fix g_homeAction = Fix::None;
 HWND g_playButton = nullptr;
 HWND g_thumbWarn = nullptr;  // home: "Check Thumb Rest Settings", only on a mismatch
+HWND g_bloodPick = nullptr, g_bloodLabel = nullptr;  // the Blood pick (BuildBloodPick), under Play for the beta
 int g_homeShift = 0;  // Play and what is under it move up when there is no banner
 HWND g_autoUpdate = nullptr;  // home: Auto update (Installer.h DecideAuto)
 HWND g_saveChoice = nullptr;  // home: Your save (save.txt)
@@ -1315,8 +1321,11 @@ void OpenSaveFolder() {
     ShellExecuteW(g_window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+void ShowBloodPick();  // below
+
 void ShowStatus() {
     ShowSaveChoice();
+    ShowBloodPick();
     const std::wstring& game = g_state.game;
     Facts f;
     f.gameFound = !game.empty();
@@ -1423,7 +1432,9 @@ void ShowStatus() {
     ShowWindow(g_banner, banner ? SW_SHOW : SW_HIDE);
     const int shift = banner ? 0 : -kHomeNoBannerLift;
     if (shift != g_homeShift) {
-        for (HWND control : {g_playButton, g_modeLine, g_homeStatus, g_cancelSkip, g_safeStart, g_playFlat}) {
+        for (HWND control : {g_playButton, g_bloodLabel, g_bloodPick, g_modeLine, g_homeStatus, g_cancelSkip, g_safeStart,
+                             g_playFlat}) {
+            if (!control || GetParent(control) != GetParent(g_playButton)) continue;  // the Blood pick: home only
             RECT r;
             GetWindowRect(control, &r);
             MapWindowPoints(nullptr, GetParent(control), reinterpret_cast<POINT*>(&r), 2);
@@ -2108,6 +2119,50 @@ void ShowCards() {
     ShowStatus();
 }
 
+// The Blood pick (LauncherCore.h BloodChoices: Normal, Max, None), blood.txt. The one place that makes
+// the control: under Play on the home screen for the beta; after it, this call moves to the Settings
+// page that should hold it (the owner, 2026-12-18), and nothing else changes.
+void BuildBloodPick(HWND page, int x, int y, int width) {
+    g_bloodLabel = Text(page, kBloodLabel, x, y + 4, 56, 22, nullptr, color::kDim);
+    Tip(g_bloodLabel, kBloodTip);
+    g_bloodPick = Make(page, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, x + 60, y, width - 60, 300,
+                       kIdBloodPick);
+    SetWindowTheme(g_bloodPick, L"DarkMode_CFD", nullptr);
+    for (const Choice& c : BloodChoices()) {
+        SendMessageW(g_bloodPick, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(c.label));
+    }
+    Tip(g_bloodPick, kBloodTip);
+}
+
+// The pick as blood.txt holds it now (no file or no game folder: Normal). Not while its list is open.
+void ShowBloodPick() {
+    if (!g_bloodPick || SendMessageW(g_bloodPick, CB_GETDROPPEDSTATE, 0, 0)) return;
+    const std::wstring path = g_state.game.empty() ? std::wstring() : g_state.game + L"blood.txt";
+    const bool exists = !path.empty() && Exists(path);
+    Pick(g_bloodPick, BloodIndex(exists, exists ? ReadText(path) : std::string()));
+    EnableWindow(g_bloodPick, !g_state.game.empty());
+}
+
+// The player changed the Blood pick: blood.txt (a player's pick, LauncherCore.h PlayerPickFiles), its
+// level word only; Normal with nothing else in the file takes the file away (no file is Normal).
+void ApplyBloodPick() {
+    const int index = Picked(g_bloodPick);
+    const std::vector<Choice>& choices = BloodChoices();
+    if (index < 0 || index >= static_cast<int>(choices.size())) return;
+    if (g_state.game.empty()) {
+        Message(L"Find the game folder first (System page).", MB_ICONINFORMATION);
+        ShowBloodPick();
+        return;
+    }
+    const std::wstring path = g_state.game + L"blood.txt";
+    const bool exists = Exists(path);
+    const std::string text = BloodFileText(exists, exists ? ReadText(path) : std::string(), index);
+    const bool ok = !text.empty() ? WriteText(path, text) : (!exists || Remove(path));
+    if (g_log) g_log->Line(std::string("blood pick: ") + Utf8Of(choices[static_cast<size_t>(index)].label) + (ok ? "" : " (not written)"));
+    if (!ok) Message(L"Could not write blood.txt in the game folder.", MB_ICONERROR);
+    ShowBloodPick();
+}
+
 HWND g_homeRelease = nullptr;  // the version, under the name on the home screen
 
 #ifndef TSUSHIMAVR_VERSION
@@ -2149,9 +2204,13 @@ void BuildHomePage(HWND page) {
     const int playTop = kHomePlayTop, playHeight = kHomePlayHeight, playWidth = 232;
     g_playButton = Make(page, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_TABSTOP, (kWidth - playWidth) / 2, playTop,
                         playWidth, playHeight, kIdPlay, g_huge);
-    g_modeLine = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 80, playTop + playHeight + 18, kWidth - 160, 22, 0);
+    // The Blood pick, right under Play and as wide (the owner, 2026-12-18: "under the play button
+    // for the beta"); then the mode line and the status line.
+    BuildBloodPick(page, (kWidth - playWidth) / 2, playTop + playHeight + 10, playWidth);
+    g_modeLine = Make(page, L"STATIC", L"", SS_CENTER | SS_NOPREFIX, 80, playTop + playHeight + 18 + kHomeBloodRow,
+                      kWidth - 160, 22, 0);
     g_homeStatus = Make(page, L"STATIC", L"Checking...", SS_CENTER | SS_ENDELLIPSIS | SS_NOPREFIX, 60,
-                        playTop + playHeight + 48, kWidth - 120, 26, 0, g_bold);
+                        playTop + playHeight + 48 + kHomeBloodRow, kWidth - 120, 26, 0, g_bold);
     g_homeFix = Button(page, L"", kWidth / 2 - 176, kHomeButtonsTop, 200, 40, kIdHomeFix);
     g_homeRecheck = Button(page, L"Recheck", kWidth / 2 + 36, kHomeButtonsTop, 140, 40, kIdRecheck);
     g_thumbWarn = Button(page, kThumbRestWarning, kWidth / 2 - 140, kHomeButtonsTop, 280, 40, kIdThumbWarn);
@@ -4062,6 +4121,9 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
                     break;
                 case kIdThumbRest:
                     if (code == CBN_SELCHANGE) ApplyThumbRest();
+                    break;
+                case kIdBloodPick:
+                    if (code == CBN_SELCHANGE) ApplyBloodPick();
                     break;
                 case kIdNativeStereo:
                     if (code == CBN_SELCHANGE) ApplyNativeStereo();

@@ -70,6 +70,7 @@ removes all of these files.
 | `damage_by_hit.txt` | on | Damage by how hard and where a swing hits | empty file |
 | `finishers.txt` | on | Killing swings become the game's finishers and executions; with both hands on the blade and the right trigger held, every strike is one, and on the head the beheading (words: two_hand, two_hand_head, two_hand_reach <cm>, two_hand_behead quick\|full) | empty file |
 | `combat_pace.txt` | on | Keep the game's own pace in a fight | empty file |
+| `blood.txt` | choice | Blood: Normal (no file: a quarter more than the game's own), Max (the blood before the beta: two and a half times the game's own) or None (no blood anywhere, for streaming; hits, cuts and dismemberment still work). Read live. The Blood pick under Play writes it and keeps the file's other words (blood <x>, size, katana, self_most and more: game/Blood.h). No file: Normal; `max`: Max; `none`: None | - |
 | `lunge.txt` | on | Attack lunge: each sword swing or punch pushes you a little toward the enemy you fight (never with the bow) | `on` |
 | `animal_hits.txt` | on | Real cuts and stabs hit animals | empty file |
 | `prop_hits.txt` | on | Real cuts break crates, pots and lanterns | empty file |

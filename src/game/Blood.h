@@ -1,10 +1,21 @@
 #pragma once
 
 // More blood (blood.txt, 2026-12-06). The owner: "Can we increase all blood effects by like
-// 150%". On without the file; `blood <x>` sets how much (default 2.5: 150% more), `off` turns
-// it off. No game or Windows code here, so it is tested on its own (tests/blood_selftest.cpp);
-// BloodGame.cpp puts the hooks in. build/housekeeping/captures/BLOOD-GASH-RESEARCH-2026-12-06.md
-// has the research.
+// 150%". On without the file; `blood <x>` sets how much, `off` turns it off. No game or Windows
+// code here, so it is tested on its own (tests/blood_selftest.cpp); BloodGame.cpp puts the hooks
+// in. build/housekeeping/captures/BLOOD-GASH-RESEARCH-2026-12-06.md has the research.
+//
+// Three levels (2026-12-18, beta day). The owner: "Let's reduce the blood and offer a bloodless
+// mode for streamers", then "This current blood mode will be max blood we will leave it as an
+// option". blood.txt's word, read live; the launcher's Blood pick under Play writes it:
+//   normal (no file, the default): x1.25: a quarter above the game's own, half of Max; the
+//          player's own blood at most 0.30.
+//   max: the blood up to 2026-12-17, exactly: x2.5, the player's own at most 0.45.
+//   none (or bloodless): no blood anywhere, for streamers: the game's blood scale reads 0 for
+//          every reader (as the game's own Blood option does when it is off), and the mod's own
+//          blood (the neck sprays) is not started. The Blood option's byte is left as the player
+//          set it: the mod's dismemberment needs it on (Dismember.h JudgeVictim), and the prefs
+//          writer saves it. Cuts, hits and dismemberment work as ever.
 //
 // [static, build v1053.9.1110.1020, disassembled 2026-12-06]
 //   The game has one blood scale: the float at the start of its blood manager +0x14ACE68
@@ -59,7 +70,20 @@
 namespace tsv::blood {
 
 inline constexpr char kName[] = "blood";
-inline constexpr float kDefault = 2.5f;  // "increase by 150%"
+// The levels (above). kMax is the 2026-12-06 "increase by 150%", the shipped default until
+// 2026-12-18; kNormal halves it (and stays a quarter above the game's own, which read faint in
+// VR: the reason for the x2.5). The player's own cap: kSelfMost (SelfBlood.h, 0.45) with Max,
+// two thirds of it with Normal.
+enum class Mode { Normal, Max, None };
+inline constexpr float kNormal = 1.25f;
+inline constexpr float kMax = 2.5f;
+inline constexpr float kDefault = kNormal;
+inline constexpr float kSelfMostNormal = 0.3f;
+inline float ModeFactor(Mode m) { return m == Mode::Max ? kMax : kNormal; }
+inline float ModeSelfMost(Mode m) { return m == Mode::Max ? kSelfMost : kSelfMostNormal; }
+inline const char* ModeName(Mode m) {
+    return m == Mode::Max ? "MAX" : m == Mode::None ? "NONE (bloodless)" : "NORMAL";
+}
 inline constexpr float kMost = 10.0f;
 inline constexpr float kWholeBody = 1.0e30f;  // a radius this big is the whole body (FLT_MAX)
 inline constexpr float kFaceAbove = 140.0f;   // cm above his feet: his head and face
@@ -91,6 +115,20 @@ struct Site {
 // The getter: cmp byte [option], 0; je; movss xmm0, [rcx]; ret; xorps xmm0, xmm0; ret.
 inline constexpr Site kGetter = {"the blood scale's getter", 0x637570,
                                  "80 3D ?? ?? ?? ?? 00 74 05 F3 0F 10 01 C3 0F 57 C0 C3", -1, -1, -1};
+// Bloodless (Mode::None): the hook on its movss xmm0, [rcx] and ret (+9, 5 bytes; the je's target,
+// the xorps at +0xE, is not touched): rcx pointed at a 0, so every reader gets the scale 0, as
+// with the Blood option off. +0x637579.
+inline constexpr int32_t kGetterLoad = 9;
+// [static, build v1053.9.1110.1020, 2026-12-18] The Blood option's byte has three readers in .text:
+// the prefs writer (+0x5548E1), the getter above, and +0x98B050 (movzx eax, [option]; ret), whose
+// only caller is a material constant's getter +0xD0ECB0 (its table entry +0x199A208, name hash
+// 1D9657AE7682D007, kind 1: a flag, next to the blood constant's kind 3 at +0x199BA90): the shaders'
+// "show blood" flag. Bloodless: the hook on its store (mov [rbx], al), +0xD0ECC5, al 0.
+inline constexpr Site kShowFlag = {
+    "the materials' show-blood flag", 0xD0ECB0,
+    "40 53 48 83 EC 20 48 8D 0D ?? ?? ?? ?? 48 8B DA E8 ?? ?? ?? ?? 88 03 48 83 C4 20 5B C3", 0x15,
+    0x10, -1};
+inline constexpr char kOptionReader[] = "0F B6 05 ?? ?? ?? ?? C3";
 // In +0x9D6B30, mode 1: amount *= scale; limit 1 *= scale / 2 + 1 / 2; then the hook, where
 // xmm0 is the scale read a third time, about to make limit 2's factor. The hook: +0x9D6C2C.
 inline constexpr Site kAmount = {
@@ -137,7 +175,8 @@ inline constexpr uint32_t kManager = 0x14ACE68;  // the blood manager; its scale
 
 struct Config {
     bool on = true;
-    float factor = kDefault;
+    Mode mode = Mode::Normal;  // normal, max, none (bloodless): the level (above)
+    float factor = kDefault;   // the mode's (ModeFactor) unless `blood <x>` or a number
     // Each -1: from `factor` (Resolve).
     float body = -1.0f;       // the amount a request adds to a body or a blade
     float level = -1.0f;      // SET_BLOOD_LEVEL (the scripts' blood on Jin and others)
@@ -183,7 +222,7 @@ struct Config {
     // forearm's (0: none), `seam_reach` cm along the arm each way, `seam_at` cm from the wrist.
     // `self_test`: sets his blood to this once, each time the file changes (above `self_most`
     // too, to compare; 0 cleans), for tuning.
-    float selfMost = kSelfMost;
+    float selfMost = kSelfMostNormal;  // the mode's (ModeSelfMost) unless `self_most <x>`
     float selfAmount = -1.0f;
     float seam = kSeamShare;
     float seamReach = kSeamReach;
@@ -191,7 +230,7 @@ struct Config {
     float selfTest = -1.0f;
     bool probe = false;       // logs each scaled request
     bool operator==(const Config& o) const {
-        return on == o.on && factor == o.factor && body == o.body && level == o.level &&
+        return on == o.on && mode == o.mode && factor == o.factor && body == o.body && level == o.level &&
                size == o.size && particles == o.particles && shader == o.shader &&
                blade == o.blade && face == o.face && katana == o.katana &&
                katanaSize == o.katanaSize && katanaNear == o.katanaNear &&
@@ -212,10 +251,16 @@ struct Factors {
     float selfMost = 1.0f;     // the player's own (SelfBlood.h): the cap; 1 none
     float selfAmount = 1.0f;
     float seam = 0.0f, seamReach = kSeamReach, seamAt = kSeamFromWrist;  // seam 0: none
+    // Mode::None: no blood anywhere (the scale read as 0); every factor above 1, the game's own.
+    bool none = false;
 };
 
 inline Factors Resolve(const Config& c) {
     Factors f;
+    if (c.mode == Mode::None) {  // bloodless, `off` or not
+        f.none = true;
+        return f;
+    }
     if (!c.on) {
         return f;
     }
@@ -252,8 +297,9 @@ inline bool AtFace(float above, float face) {
     return face > 0.0f && std::isfinite(above) && std::isfinite(face) && above >= face;
 }
 
-// blood.txt: words on any line, each optional: "off"; "blood <x>" (or the number alone: 0.1
-// to 10, default 2.5); "body <x>", "level <x>", "size <x>", "particles <x>", "shader <x>",
+// blood.txt: words on any line, each optional: the level "normal" (the default), "max" or "none"
+// ("bloodless"); "off"; "blood <x>" (or the number alone: 0.1 to 10, default the level's);
+// "body <x>", "level <x>", "size <x>", "particles <x>", "shader <x>",
 // "blade <x>" (0 to 10 each); "self_most", "self_amount", "seam", "seam_reach", "seam_at" and
 // "self_test" <x> (the player's own: Config); "probe". An empty file is the defaults.
 inline Config Parse(const std::string& text) {
@@ -282,6 +328,7 @@ inline Config Parse(const std::string& text) {
     const auto limit = [](float v, float lo, float hi) { return std::fmax(lo, std::fmin(hi, v)); };
     std::string w, n;
     float v = 0.0f;
+    bool factorSet = false, selfMostSet = false;
     while (word(&w)) {
         for (char& ch : w) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         float* knob = w == "body"        ? &c.body
@@ -316,6 +363,7 @@ inline Config Parse(const std::string& text) {
             const size_t back = at;
             if (word(&n) && value(n, &v)) {
                 *own->to = limit(v, own->lo, own->hi);
+                selfMostSet = selfMostSet || own->to == &c.selfMost;
             } else {
                 at = back;
             }
@@ -328,6 +376,12 @@ inline Config Parse(const std::string& text) {
             } else {
                 at = back;
             }
+        } else if (w == "normal") {
+            c.mode = Mode::Normal;
+        } else if (w == "max") {
+            c.mode = Mode::Max;
+        } else if (w == "none" || w == "bloodless") {
+            c.mode = Mode::None;
         } else if (w == "off") {
             c.on = false;
         } else if (w == "on") {
@@ -338,6 +392,7 @@ inline Config Parse(const std::string& text) {
             const size_t back = at;
             if (word(&n) && value(n, &v)) {
                 c.factor = limit(v, 0.1f, kMost);
+                factorSet = true;
             } else {
                 at = back;
             }
@@ -350,18 +405,67 @@ inline Config Parse(const std::string& text) {
             }
         } else if (value(w, &v)) {
             c.factor = limit(v, 0.1f, kMost);
+            factorSet = true;
         }
     }
+    // The level's numbers, where the file does not give its own.
+    if (!factorSet) c.factor = ModeFactor(c.mode);
+    if (!selfMostSet) c.selfMost = ModeSelfMost(c.mode);
     return c;
 }
 
+// The level a blood.txt holds (no file: Normal), for the launcher's Blood pick.
+inline Mode ModeOf(bool exists, const std::string& text) {
+    return exists ? Parse(text).mode : Mode::Normal;
+}
+
+// blood.txt's text with the level `m` (the launcher's Blood pick): the level words already in it
+// (normal, max, none, bloodless) taken out, every other word and line kept as it was, and `m`'s word
+// put first (Normal: none, it is the default). Empty when nothing else is left: no file needed.
+inline std::string WithMode(const std::string& text, Mode m) {
+    std::string kept;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        // Each word of the line, without the level words.
+        std::string out;
+        size_t i = 0;
+        while (i < line.size()) {
+            size_t from = i;
+            while (i < line.size() && std::strchr(" \t\r,;", line[i])) ++i;
+            const std::string gap = line.substr(from, i - from);
+            from = i;
+            while (i < line.size() && !std::strchr(" \t\r,;", line[i])) ++i;
+            std::string w = line.substr(from, i - from);
+            std::string lower = w;
+            for (char& ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (lower == "normal" || lower == "max" || lower == "none" || lower == "bloodless") continue;
+            if (!out.empty() || !w.empty()) out += out.empty() ? "" : gap;
+            out += w;
+        }
+        while (!out.empty() && std::strchr(" \t\r,;", out.back())) out.pop_back();
+        if (!out.empty()) kept += out + "\n";
+    }
+    const char* word = m == Mode::Max ? "max\n" : m == Mode::None ? "none\n" : "";
+    return word + kept;
+}
+
 inline int Describe(const Config& c, char* out, size_t size) {
+    if (c.mode == Mode::None) {
+        return std::snprintf(out, size,
+                             "NONE (bloodless): no blood anywhere: the game's blood scale read as 0 "
+                             "by every reader (as with the game's Blood option off), the mod's neck "
+                             "sprays not started; hits, cuts and dismemberment as ever");
+    }
     if (!c.on) {
         return std::snprintf(out, size, "OFF: the game's own blood");
     }
     const Factors f = Resolve(c);
     return std::snprintf(out, size,
-                         "x%.2f: a body's or a blade's blood per hit x%.2f (its limits by the "
+                         "%s x%.2f: a body's or a blade's blood per hit x%.2f (its limits by the "
                          "game's own rule on Jin, x%.2f on others: how far one hit raises a "
                          "whole body's level), SET_BLOOD_LEVEL x%.2f on Jin and x%.2f on others "
                          "(a level is the whole body's, his face's too), a spot's radius x%.2f, the "
@@ -372,7 +476,8 @@ inline int Describe(const Config& c, char* out, size_t size) {
                          "head or face (%.0f cm or more above his feet; 0 none) and its spot at "
                          "the game's own amount%s; only "
                          "while the game's Blood option is on",
-                         c.factor, f.body, f.limits, f.level, f.levelOthers, f.size, f.particles,
+                         ModeName(c.mode), c.factor, f.body, f.limits, f.level, f.levelOthers,
+                         f.size, f.particles,
                          f.shader, f.blade,
                          f.katanaNear, f.katana, f.katanaSize, f.katanaHand,
                          f.face,
@@ -382,6 +487,7 @@ inline int Describe(const Config& c, char* out, size_t size) {
 // The player's own words, in a line of their own.
 inline int DescribeOwn(const Config& c, char* out, size_t size) {
     const Factors f = Resolve(c);
+    if (c.mode == Mode::None) return std::snprintf(out, size, "your own blood: none (bloodless)");
     if (!c.on) return std::snprintf(out, size, "your own blood: the game's");
     char seam[200];
     if (f.seam > 0.0f) {
@@ -464,6 +570,7 @@ inline float ScaleRead(float read, float k) {
 struct Found {
     uint32_t getter = 0, manager = 0, option = 0;
     uint32_t amount = 0, radius = 0, level = 0, particles = 0, gpu = 0, shader = 0;  // hooks
+    uint32_t load = 0, showFlag = 0;  // bloodless's hooks: the getter's load, the materials' flag
 };
 
 // `fetch(rva, size)` gives the image's bytes or nullptr; `findAll(pattern, out, max)` the
@@ -506,6 +613,15 @@ Found Locate(Fetch&& fetch, FindAll&& findAll, uint32_t option) {
     });
     if (!f.getter) return f;
     f.option = option;
+    f.load = f.getter + kGetterLoad;
+    // The materials' show-blood flag: its call goes to a reader of the option's byte.
+    if (const uint32_t at = place(kShowFlag, [&](uint32_t at) {
+            const uint32_t reader = calls(at + kShowFlag.call);
+            const uint8_t* r = reader ? fetch(reader, 8) : nullptr;
+            return r && Matches(r, kOptionReader) && Target(reader, r, 3, 7) == option;
+        })) {
+        f.showFlag = at + kShowFlag.hook;
+    }
     // The manager, from the amount site's lea; the site's call goes to the getter.
     const auto good = [&](const Site& s) {
         return [&, s](uint32_t at) {
