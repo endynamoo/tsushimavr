@@ -21,8 +21,9 @@ Status: a prototype. Nothing here has run in the headset.
   - rank I: the first sign casts at once (no other chain starts with it);
   - rank II/III: after a sign that could go on, the art waits `kAloneS` (1.5 s) for the next one, and
     letting go or the hands parting casts at once (the recognizers' existing "alone" rule).
-  The first time in a session an art is cast at its learned rank while its chain is longer, a banner
-  says the next level needs the next rank (once per art).
+  The player cannot make "more signs than learned" (the rank-I sign casts at once), so instead: the first
+  time in a session an art is cast at its learned rank while its chain is longer and the next rank is
+  built, a banner says "level II needs rank II. Skills, in the VR menu" (once per art).
 - The level played: JutsuArts.h `CastLevel(spell)`, set by the gate (JutsuGame.cpp Ask) just before the
   art's `cast`; `RankNow` reads it in place of the tree's rank (an art's own file `rank` stays a floor,
   for tests). A cast from anywhere else (level 0) plays at the rank learned, as before.
@@ -57,7 +58,8 @@ secret) each get unique first signs with no change (tested).
 **Equipping** an art whose first sign is taken: the art that was there keeps it; the newcomer gets the
 first free first sign (the replaced art's, when one was replaced), written as its own, with a log
 line and a banner. With none free (only the seal can run out) the newcomer has no chain in that way
-until the player records one: logged and shown on its Signs page.
+until the player records one: logged, a banner when it was just equipped, and said on its Signs page.
+At a load the slots in order keep their first signs (the log only).
 
 **Migration**: hand_signs.txt keeps its settings (`tolerance`, `hold`, `timeout`, `purity`, `step`,
 `settle`, `menutap`, `probe`, `poses`, `jutsu_sounds`): the tables are built with them. A table the
