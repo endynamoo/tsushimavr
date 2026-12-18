@@ -47,6 +47,10 @@ constexpr int kMostObjects = 4096;
 // its rosters (ENSURE_ALARMED +0xA41EE0 walks them).
 constexpr uintptr_t kEncAlarm = 0x2D8, kEncRosters = 0x2A0, kEncRosterCount = 0x2A8;
 constexpr int kMostRosters = 64;
+// The +0x2A0 list holds roster members, more than 64 in a big encounter: an encounter reads as odd
+// only past this.
+constexpr int kMostEntries = 256;
+constexpr uint32_t kRosterClass = 0x1AD;  // CRoster in the class registry
 // A roster (CRoster, IntroHorde.h): its vtable, its members (+0x220, count +0x228 = the
 // TOTAL_COUNT the game reads) and the undefeated count (+0x238).
 constexpr uintptr_t kRosterVtable = 0x126E580;
@@ -282,31 +286,94 @@ void ReadRoster(uintptr_t roster, uint8_t heroTeam, RosterSeen* r) {
     r->hostile = r->sides.Hostile();
 }
 
+// An encounter's alarm and its +0x2A0 list. The list holds roster MEMBERS: ENSURE_ALARMED
+// (+0xA41EE0) hands each entry to +0x9456A0, which reads entry+0x40, the archetype hash the member
+// constructor +0x945020 writes, and is otherwise called with a person's roster member
+// (CAMPS-AND-FORTRESSES.md 4). Before 12-18 the entries were read as rosters, every one failed the
+// roster check, and no encounter was ever found ("0 encounter(s) raised" on every stronghold, the
+// war horn's 0 camps). An entry that is a roster is still taken as one. False: the encounter does
+// not read as one (odd).
+struct EncRead {
+    int32_t alarm = -1;
+    std::vector<uintptr_t> rosters;  // entries that are rosters (none seen so far)
+    std::vector<uintptr_t> members;  // the rest: roster members
+};
+
+bool ReadEncounterList(uintptr_t enc, EncRead* out) {
+    const int32_t alarm = Get<int32_t>(enc + kEncAlarm, -100);
+    const uintptr_t list = Get<uintptr_t>(enc + kEncRosters, 0);
+    const int32_t count = Get<int32_t>(enc + kEncRosterCount, -1);
+    if (alarm < 0 || alarm > 3 || count < 0 || count > kMostEntries || (count > 0 && !HeapLike(list))) return false;
+    out->alarm = alarm;
+    for (int i = 0; i < count; ++i) {
+        const uintptr_t e = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
+        if (!HeapLike(e)) continue;
+        if (Get<uintptr_t>(e, 0) == Base() + kRosterVtable) {
+            out->rosters.push_back(e);
+        } else {
+            out->members.push_back(e);
+        }
+    }
+    return true;
+}
+
+// A list member's person (checked to be a person: enemies::ClonePerson), standing alive and hostile
+// by the game's side test, within `cm` (flat) of `at`. 0: not.
+uintptr_t HostileMemberNear(uintptr_t member, const float at[3], float cm) {
+    const uintptr_t who = enemies::ClonePerson(member);
+    if (!who || Get<int32_t>(who + kLife, -1) != 0) return 0;
+    if (horde::SideOf(realhit::SideOfPerson(who), realhit::HostileSide()) != horde::Side::Enemy) return 0;
+    float p[3] = {};
+    if (!Copy(who + kPersonPlace, p, sizeof(p)) || !(p[0] > -1.0e8f && p[0] < 1.0e8f && p[1] > -1.0e8f && p[1] < 1.0e8f)) {
+        return 0;
+    }
+    const float dx = p[0] - at[0], dy = p[1] - at[1];
+    return dx * dx + dy * dy <= cm * cm ? who : 0;
+}
+
+void AddRoster(Reading* rd, uintptr_t roster, uintptr_t enc, int32_t alarm, uint8_t heroTeam) {
+    RosterSeen r;
+    r.encounter = enc;
+    r.alarm = alarm;
+    ReadRoster(roster, heroTeam, &r);
+    rd->sides.allies += r.sides.allies;
+    rd->sides.enemies += r.sides.enemies;
+    rd->sides.unknown += r.sides.unknown;
+    rd->sides.byteAllies += r.sides.byteAllies;
+    rd->rosters.push_back(r);
+}
+
 void ReadEncounters(Reading* rd) {
     if (g_readOk.load(std::memory_order_relaxed) != 1) return;
     const uint8_t heroTeam = Get<uint8_t>(Base() + kHeroTeam, 0xFF);
+    std::map<uintptr_t, std::pair<uintptr_t, int32_t>> byMember;  // member -> (its encounter, the alarm)
+    std::set<uintptr_t> taken;
     for (uint32_t id : {kEncounter, kDefendEncounter}) {
         for (uintptr_t enc : Objects(id)) {
             ++rd->encounters;
-            const int32_t alarm = Get<int32_t>(enc + kEncAlarm, -100);
-            const uintptr_t list = Get<uintptr_t>(enc + kEncRosters, 0);
-            const int32_t count = Get<int32_t>(enc + kEncRosterCount, -1);
-            if (alarm < 0 || alarm > 3 || count < 0 || count > kMostRosters || (count > 0 && !HeapLike(list))) {
+            EncRead er;
+            if (!ReadEncounterList(enc, &er)) {
                 ++rd->encountersOdd;
                 continue;
             }
-            for (int i = 0; i < count; ++i) {
-                const uintptr_t roster = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
-                if (!HeapLike(roster) || Get<uintptr_t>(roster, 0) != Base() + kRosterVtable) continue;
-                RosterSeen r;
-                r.encounter = enc;
-                r.alarm = alarm;
-                ReadRoster(roster, heroTeam, &r);
-                rd->sides.allies += r.sides.allies;
-                rd->sides.enemies += r.sides.enemies;
-                rd->sides.unknown += r.sides.unknown;
-                rd->sides.byteAllies += r.sides.byteAllies;
-                rd->rosters.push_back(r);
+            for (uintptr_t roster : er.rosters) {
+                if (taken.insert(roster).second) AddRoster(rd, roster, enc, er.alarm, heroTeam);
+            }
+            for (uintptr_t m : er.members) byMember.emplace(m, std::make_pair(enc, er.alarm));
+        }
+    }
+    // Each live roster with a member in an encounter's list belongs to that encounter.
+    if (!byMember.empty()) {
+        for (uintptr_t roster : Objects(kRosterClass)) {
+            if (taken.count(roster) || Get<uintptr_t>(roster, 0) != Base() + kRosterVtable) continue;
+            const uintptr_t list = Get<uintptr_t>(roster + kMembers, 0);
+            const int n = std::min<int>(Get<int32_t>(roster + kMemberCount, 0), kMostMembers);
+            for (int i = 0; HeapLike(list) && i < n; ++i) {
+                const auto it = byMember.find(Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0));
+                if (it == byMember.end()) continue;
+                taken.insert(roster);
+                AddRoster(rd, roster, it->second.first, it->second.second, heroTeam);
+                break;
             }
         }
     }
@@ -327,7 +394,6 @@ void ReadEncounters(Reading* rd) {
 constexpr uintptr_t kOwnerWord = 0xD8;
 constexpr uintptr_t kNodeKind = 0x40;  // a mission node's MSNK (Fortress.h)
 constexpr uintptr_t kEncAllRosters = 0x740, kEncAllRosterCount = 0x748;
-constexpr uint32_t kRosterClass = 0x1AD;
 constexpr uint8_t kOwnerSetCode[] = {0x66, 0x89, 0x91, 0xD8, 0x00, 0x00, 0x00, 0x66,
                                      0x44, 0x89, 0x81, 0xDA, 0x00, 0x00, 0x00, 0xC3};
 constexpr uint8_t kMissionOfCode[] = {
@@ -1295,7 +1361,15 @@ void NoteImage(bool gameplay, bool menu) {
                 }
                 break;
             case EventKind::Step:
-                if (e.step == Step::Wave) {
+                if (e.step == Step::Wave && WavesHandedOff()) {
+                    // The relief director (reinforce.txt, WP3) sends what comes after a fall.
+                    static uint64_t saidFor = 0;
+                    if (saidFor != e.key) {
+                        saidFor = e.key;
+                        Say("fortress: counter-attack on " + name + ": its waves step aside: the relief director "
+                            "(reinforce.txt) sends what comes");
+                    }
+                } else if (e.step == Step::Wave) {
                     Wave(s, rd, e, now);
                 } else {
                     // fortress_react.txt: a counter-attack LOST is a failed attempt (it fortifies).
@@ -1458,16 +1532,19 @@ AlarmResult RaiseAlarmFor(const uintptr_t* people, int n) {
     std::set<uintptr_t> found, raised;
     for (uint32_t id : {kEncounter, kDefendEncounter}) {
         for (uintptr_t enc : Objects(id)) {
-            const int32_t alarm = Get<int32_t>(enc + kEncAlarm, -100);
-            const uintptr_t list = Get<uintptr_t>(enc + kEncRosters, 0);
-            const int32_t count = Get<int32_t>(enc + kEncRosterCount, -1);
-            if (alarm < 0 || alarm > 3 || count < 0 || count > kMostRosters || (count > 0 && !HeapLike(list))) {
-                continue;
-            }
+            EncRead er;
+            if (!ReadEncounterList(enc, &er)) continue;
+            const int32_t alarm = er.alarm;
             bool holds = false;
-            for (int i = 0; i < count && !holds; ++i) {
-                const uintptr_t roster = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
-                if (!HeapLike(roster) || Get<uintptr_t>(roster, 0) != Base() + kRosterVtable) continue;
+            // Its list's members (what the list holds), then any roster in it (as read before 12-18).
+            for (uintptr_t member : er.members) {
+                const uintptr_t who = Get<uintptr_t>(member + kMemberPerson, 0);
+                if (who && wanted.count(who)) {
+                    found.insert(who);
+                    holds = true;
+                }
+            }
+            for (uintptr_t roster : er.rosters) {
                 const uintptr_t members = Get<uintptr_t>(roster + kMembers, 0);
                 const int total = std::min<int>(Get<int32_t>(roster + kMemberCount, 0), kMostMembers);
                 for (int k = 0; HeapLike(members) && k < total; ++k) {
@@ -1495,8 +1572,8 @@ AlarmResult RaiseAlarmFor(const uintptr_t* people, int n) {
 
 namespace {
 
-// Every live encounter whose hostile rosters have a member standing within `cm` of `at`, with
-// its alarm. Read only.
+// Every live encounter with a hostile member standing within `cm` of `at` (its list's members, or
+// a roster in its list), with its alarm. Read only.
 std::vector<std::pair<uintptr_t, int32_t>> EncountersNear(const float at[3], float cm) {
     std::vector<std::pair<uintptr_t, int32_t>> out;
     CheckCode();
@@ -1504,23 +1581,18 @@ std::vector<std::pair<uintptr_t, int32_t>> EncountersNear(const float at[3], flo
     const uint8_t heroTeam = Get<uint8_t>(Base() + kHeroTeam, 0xFF);
     for (uint32_t id : {kEncounter, kDefendEncounter}) {
         for (uintptr_t enc : Objects(id)) {
-            const int32_t alarm = Get<int32_t>(enc + kEncAlarm, -100);
-            const uintptr_t list = Get<uintptr_t>(enc + kEncRosters, 0);
-            const int32_t count = Get<int32_t>(enc + kEncRosterCount, -1);
-            if (alarm < 0 || alarm > 3 || count < 0 || count > kMostRosters || (count > 0 && !HeapLike(list))) {
-                continue;
-            }
-            for (int i = 0; i < count; ++i) {
-                const uintptr_t roster = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
-                if (!HeapLike(roster) || Get<uintptr_t>(roster, 0) != Base() + kRosterVtable) continue;
+            EncRead er;
+            if (!ReadEncounterList(enc, &er)) continue;
+            bool inIt = false;
+            for (size_t i = 0; i < er.members.size() && !inIt; ++i) inIt = HostileMemberNear(er.members[i], at, cm) != 0;
+            for (size_t i = 0; i < er.rosters.size() && !inIt; ++i) {
                 RosterSeen r;
-                ReadRoster(roster, heroTeam, &r);
+                ReadRoster(er.rosters[i], heroTeam, &r);
                 if (!r.placed || !r.hostile) continue;
                 const float dx = r.at[0] - at[0], dy = r.at[1] - at[1];
-                if (dx * dx + dy * dy > cm * cm) continue;
-                out.emplace_back(enc, alarm);
-                break;
+                inIt = dx * dx + dy * dy <= cm * cm;
             }
+            if (inIt) out.emplace_back(enc, er.alarm);
         }
     }
     return out;
@@ -1573,5 +1645,77 @@ TableRowFeature g_tableRow;
 }  // namespace
 
 feature::Feature& TableRow() { return g_tableRow; }
+
+namespace {
+std::atomic<bool> g_wavesHandedOff{false};
+}  // namespace
+
+void HandOffWaves(bool toRelief) {
+    if (g_wavesHandedOff.exchange(toRelief, std::memory_order_relaxed) != toRelief) {
+        Log("fortress: the counter waves after a fall %s", toRelief ? "are handed to the relief director (reinforce.txt)"
+                                                                     : "are fortress.txt's and fortress_react's again");
+    }
+}
+
+bool WavesHandedOff() { return g_wavesHandedOff.load(std::memory_order_relaxed); }
+
+GarrisonReading GarrisonsByMission(const float jin[3]) {
+    GarrisonReading r;
+    CheckCode();
+    if (g_readOk.load(std::memory_order_relaxed) != 1) {
+        r.why = "the encounters' code is not this build's";
+        return r;
+    }
+    // The owner word's writer and the word-to-mission walk checked once (as the camps probe does).
+    static int codeOk = -1;
+    if (codeOk < 0) {
+        codeOk = CodeIs(kOwnerSetFn, kOwnerSetCode, sizeof(kOwnerSetCode)) &&
+                         CodeIs(kMissionOfFn, kMissionOfCode, sizeof(kMissionOfCode))
+                     ? 1
+                     : 0;
+        Log("fortress: the garrison by mission %s", codeOk ? "can be read (the owner word and its mission walk are "
+                                                             "this build's)"
+                                                           : "can NOT be read: the owner word's code or its mission "
+                                                             "walk is not this build's (the territory counts by distance)");
+    }
+    if (!codeOk) {
+        r.why = "the owner word's code is not this build's";
+        return r;
+    }
+    const uintptr_t base = Base();
+    const uintptr_t tasksAt = base + 0x6CD570 + static_cast<uintptr_t>(static_cast<intptr_t>(Get<int32_t>(base + 0x6CD56C, 0)));
+    const uintptr_t nodesAt = base + 0x6CD58F + static_cast<uintptr_t>(static_cast<intptr_t>(Get<int32_t>(base + 0x6CD58B, 0)));
+    const uintptr_t tasks = Get<uintptr_t>(tasksAt, 0), nodes = Get<uintptr_t>(nodesAt, 0);
+    if (!HeapLike(tasks) || !HeapLike(nodes)) {
+        r.why = "the task graph is not up";
+        return r;
+    }
+    // Words are stable across loads (the same game data), the arrays may move: the cache goes with them.
+    static uintptr_t cachedTasks = 0, cachedNodes = 0;
+    static std::map<uint16_t, MissionRead> cache;
+    if (tasks != cachedTasks || nodes != cachedNodes || cache.size() > 8192) {
+        cache.clear();
+        cachedTasks = tasks;
+        cachedNodes = nodes;
+    }
+    constexpr int kMost = 1024;
+    static enemies::HostileRoster found[kMost];
+    const int n = enemies::HostileRostersNear(jin, 1.0e12f, found, kMost);
+    r.ready = true;
+    r.complete = n < kMost;
+    r.rosters = n;
+    for (int i = 0; i < n; ++i) {
+        const MissionRead m = MissionOf(Get<uint16_t>(found[i].roster + kOwnerWord, 0xFFFF), tasks, nodes, &cache);
+        if (!m.id) {
+            ++r.unresolved;
+            continue;
+        }
+        MissionGarrison& g = r.byMission[m.id];
+        if (!g.rosters) std::memcpy(g.at, found[i].at, sizeof(g.at));
+        ++g.rosters;
+        g.standing += found[i].hostile;
+    }
+    return r;
+}
 
 }  // namespace tsv::fortress

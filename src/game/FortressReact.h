@@ -57,6 +57,14 @@
 //   pool <m>            level 2's pool cap raised this near (500; 0 never; ..3000)
 //   pool_add <n>        by this much (2; 0..8)
 //   max <level>         the highest level (3; 0..3)
+//   no_relief           freeing a place does not soften its region (docs/MACRO-LOOP.md 2.2: by
+//                       default every other Mongol-held place of its region with a level drops one)
+//   death_every <min>   at most one fortify from the onryō's deaths per place per this many minutes
+//                       of play (60; 0..600; 0 no ceiling): a place died at every few minutes
+//                       would otherwise climb to a stronghold in one session
+//   old_alarm           level 2 raises its encounters to Alarmed at `alarm` m, as before 12-18
+//                       (MACRO-LOOP.md 8: by default only a stronghold starts alarmed, so a dug-in
+//                       place can still be crept)
 //   towns <names>       the towns restored: komatsu, azamo (both)
 //   allow_original_save the restore may write the game's own save (else the mod's save only)
 //   dev                 the testing words below and the war table's two test rows; without it
@@ -179,6 +187,9 @@ struct Settings {
     float poolM = 500.0f;
     int poolAdd = 2;
     int maxLevel = 3;
+    bool relief = true;        // pressure relief on a fall (no_relief)
+    int deathEveryMin = 60;    // the death-fortify ceiling, minutes of play (0: none)
+    bool oldAlarm = false;     // level 2 alarmed at `alarm` m (old_alarm)
     uint32_t towns = (1u << kTownCount) - 1;  // bit per kTowns entry
     std::vector<Test> tests;
 
@@ -317,6 +328,12 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             takeInt(&s.poolAdd, 0, 8);
         } else if (w == "max") {
             takeInt(&s.maxLevel, 0, 3);
+        } else if (w == "no_relief") {
+            s.relief = false;
+        } else if (w == "death_every") {
+            takeInt(&s.deathEveryMin, 0, 600);
+        } else if (w == "old_alarm") {
+            s.oldAlarm = true;
         } else if (w == "towns") {
             if (!townsGiven) s.towns = 0;
             townsGiven = true;
@@ -355,7 +372,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
 
 inline std::string Describe(const Settings& s) {
     if (!s.on) return "off";
-    char b[640];
+    char b[900];
     char smoke[96] = "no signal smoke (no_smoke)";
     if (s.smokeOn) {
         std::snprintf(smoke, sizeof(smoke), "signal smoke %.0f..%.0f m every %.0f s", s.smokeNearM, s.smokeM,
@@ -365,10 +382,16 @@ inline std::string Describe(const Settings& s) {
     for (int i = 0; i < kTownCount; ++i) {
         if (s.TownOn(i)) towns += std::string(towns.empty() ? "" : ", ") + kTowns[i].name;
     }
+    char extra[200];
+    std::snprintf(extra, sizeof(extra), "; a fall %s; deaths fortify %s; level 2 %s",
+                  s.relief ? "softens its region by one level" : "softens nothing (no_relief)",
+                  s.deathEveryMin > 0 ? ("once per place per " + std::to_string(s.deathEveryMin) + " min of play").c_str()
+                                      : "every time (death_every 0)",
+                  s.oldAlarm ? "alarmed at its alarm distance (old_alarm)" : "is not alarmed on approach (a stronghold is)");
     std::snprintf(b, sizeof(b),
                   "on%s: restore %s (people after %.0f s, shops %s; towns: %s%s); fortify %s (max %d; grow %d/%d/%d, "
                   "Oni %d/%d, wave %d, battlefield dead %d; range %.0f m, alarm %.0f m, %s, pools +%d within %.0f m); a death "
-                  "%s%s%s",
+                  "%s%s%s%s",
                   s.probe ? " (probe: logged only)" : "", s.restore ? "on" : "off (no_restore)", s.peopleS,
                   s.shopsLoadOnly ? "at the next load" : ("at the next load or after " +
                                                            std::to_string(static_cast<int>(s.shopsMin)) + " min").c_str(),
@@ -377,9 +400,11 @@ inline std::string Describe(const Settings& s) {
                   s.oni[3], s.wave, s.deadOn ? s.dead : 0, s.rangeM, s.alarmM, smoke, s.poolAdd, s.poolM,
                   s.death ? "fails an attempt" : "fails nothing (no_death)",
                   s.allowOriginalSave ? "; the game's own save allowed" : "",
-                  s.dev ? "; dev: the testing words and the war table's test rows run" : "");
+                  s.dev ? "; dev: the testing words and the war table's test rows run" : "", extra);
     return b;
 }
+
+inline bool MongolHeld(State s) { return s == State::Occupied || s == State::Clearing || s == State::Lost; }
 
 // --- Failed attempts ---------------------------------------------------------------------------
 
@@ -404,9 +429,65 @@ inline DeathAct DeathVerdict(State s, float distM, float clearM, float leaveM, i
     return DeathAct::Fortify;
 }
 
-// --- The ladder ----------------------------------------------------------------------------------
+// The death ceiling (MACRO-LOOP.md 2.2): one fortify from the onryō's deaths per place per
+// `everyMs` of play. `lastPlayMs` 0: never fortified by a death; `everyMs` 0: no ceiling.
+inline bool DeathFortifyAllowed(uint64_t lastPlayMs, uint64_t nowPlayMs, uint64_t everyMs) {
+    if (!lastPlayMs || !everyMs) return true;
+    return nowPlayMs < lastPlayMs || nowPlayMs - lastPlayMs >= everyMs;
+}
 
-inline bool MongolHeld(State s) { return s == State::Occupied || s == State::Clearing || s == State::Lost; }
+// The book's reason when the onryō died in a place being cleared (TerritoryGame.h AbandonAtDeath):
+// the fortify that follows is a death's, under the ceiling.
+inline constexpr const char* kDeathWhy = "Jin died in it";
+
+// --- Pressure relief and Unbroken (MACRO-LOOP.md 2.2, 1.2) -----------------------------------------
+
+struct Relief {
+    uint64_t id = 0;
+    int from = 0, to = 0;
+};
+
+// Freeing `freedId` softens its region: every other Mongol-held place of the same village region
+// (camps, fortresses and the village) with a level drops one (never below 0). A place in no
+// region (-1) softens nothing.
+inline std::vector<Relief> PressureRelief(const std::vector<Place>& places, uint64_t freedId) {
+    std::vector<Relief> out;
+    int region = -1;
+    for (const Place& p : places) {
+        if (p.id == freedId) region = p.region;
+    }
+    if (region < 0) return out;
+    for (const Place& p : places) {
+        if (p.id == freedId || p.region != region || !MongolHeld(p.state) || p.fort <= 0) continue;
+        out.push_back(Relief{p.id, p.fort, p.fort - 1});
+    }
+    return out;
+}
+
+// Unbroken's reward: the nearest Mongol-held place with a level within `maxM` (flat) of the fallen
+// one drops one level. 0: none.
+inline uint64_t UnbrokenTarget(const std::vector<Place>& places, uint64_t freedId, float maxM, float* distM = nullptr) {
+    const Place* fell = nullptr;
+    for (const Place& p : places) {
+        if (p.id == freedId) fell = &p;
+    }
+    if (!fell) return 0;
+    uint64_t best = 0;
+    double bestD2 = static_cast<double>(maxM) * maxM * 10000.0;
+    for (const Place& p : places) {
+        if (p.id == freedId || !MongolHeld(p.state) || p.fort <= 0) continue;
+        const double dx = static_cast<double>(p.x) - fell->x, dy = static_cast<double>(p.y) - fell->y;
+        const double d2 = dx * dx + dy * dy;
+        if (d2 <= bestD2) {
+            bestD2 = d2;
+            best = p.id;
+        }
+    }
+    if (distM) *distM = best ? static_cast<float>(std::sqrt(bestD2) / 100.0) : 0.0f;
+    return best;
+}
+
+// --- The ladder ----------------------------------------------------------------------------------
 
 // A town's garrison by its level (overrun.txt `size` and `oni` at level 0): 6/2, 8/2, 10/3, 12/4.
 inline int TownSize(int level, int baseSize) {
@@ -449,6 +530,10 @@ inline int GrowFor(const Settings& s, int level, int* oni) {
     if (oni) *oni = l >= 2 ? s.oni[l] : 0;
     return s.grow[l];
 }
+
+// Level 2 raises its encounters' alarm on approach only with old_alarm (MACRO-LOOP.md 8: a dug-in
+// place stays creepable; a stronghold starts alarmed on sight).
+inline bool Level2Alarms(const Settings& s) { return s.oldAlarm; }
 
 // Level 3's counter wave: once a visit, when three quarters of the most seen are down (and at
 // least four were seen).

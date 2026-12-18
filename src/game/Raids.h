@@ -39,8 +39,18 @@
 //   smoke_range <m>  the column is made only while Jin is within this (800; 100..3000)
 //   smoke_near <m>   and no nearer than this (120; 0..500): a far signal, never a bomb popping
 //                    beside the onryō (2026-12-15); made again every 20 s, its bombs silent
-//   no_alert         no message in the headset
+//   no_alert         no message in the headset (the mod's ink banner; 12-18 the owner: raids are
+//                    warned on it, so `no_alert` is no longer shipped)
+//   random_pick      the raided place picked at random among the candidates, as before 12-18
+//   threat <m>       the threat's reach: Mongol-held places this near a freed one feed raids on it
+//                    (1500; 300..5000)
 //   test             for trying it: start 0, first 0, every 3, warn 30, answer 90
+//
+// The pick (docs/MACRO-LOOP.md 2.2): by threat, not at random. A freed place's threat is the number
+// of Mongol-held places (occupied, being cleared, retaken) within `threat` m, times its worth (1 +
+// its restore stage: a thriving village is a richer target), plus the heat the onryō left there in
+// the last 30 min. The highest threat is raided (ties at random); a place with none (its
+// surroundings cleared) is left alone.
 
 #include <cmath>
 #include <cstdint>
@@ -78,6 +88,8 @@ struct Settings {
     float smokeNearM = 120.0f;
     bool alert = true;
     bool test = false;
+    bool randomPick = false;
+    float threatM = 1500.0f;
 
     bool Real() const { return on && !probe; }
 };
@@ -88,7 +100,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
     Settings s;
     s.on = present;
     int unknown = 0;
-    enum class Want { None, Every, Start, First, Warn, Answer, Near, Away, Reach, Waves, Size, Gap, Ammo, Range, SmokeNear } want =
+    enum class Want { None, Every, Start, First, Warn, Answer, Near, Away, Reach, Waves, Size, Gap, Ammo, Range, SmokeNear, Threat } want =
         Want::None;
     size_t at = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
     bool test = false;
@@ -135,6 +147,7 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                     case Want::Ammo: s.smokeAmmo = static_cast<int>(Clampf(v, 0.0f, 30.0f)); break;
                     case Want::Range: s.smokeRangeM = Clampf(v, 100.0f, 3000.0f); break;
                     case Want::SmokeNear: s.smokeNearM = Clampf(v, 0.0f, 500.0f); break;
+                    case Want::Threat: s.threatM = Clampf(v, 300.0f, 5000.0f); break;
                     default: break;
                 }
                 want = Want::None;
@@ -163,6 +176,8 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
             else if (word == "smoke_near") want = Want::SmokeNear;
             else if (word == "no_alert") s.alert = false;
             else if (word == "test") test = true;
+            else if (word == "random_pick") s.randomPick = true;
+            else if (word == "threat") want = Want::Threat;
             else ++unknown;
         }
     }
@@ -185,14 +200,16 @@ inline bool SignalBand(const Settings& s, float distM) {
 }
 
 inline std::string Describe(const Settings& s) {
-    char b[640];
+    char b[760];
+    char pick[96] = "picked at random (random_pick)";
+    if (!s.randomPick) std::snprintf(pick, sizeof(pick), "picked by threat (Mongol places within %.0f m)", s.threatM);
     std::snprintf(b, sizeof(b),
                   "%s%s%s: a raid every ~%.0f min of play (none in the first %.0f min, none on a place "
-                  "freed under %.0f min ago), on a freed place %.0f..%.0f m from Jin; %.0f s warning, "
+                  "freed under %.0f min ago), on a freed place %.0f..%.0f m from Jin, %s; %.0f s warning, "
                   "then %.0f s for Jin to come within %.0f m; %d wave(s) of %d, %.0f s apart; lost camps "
-                  "%s; smoke %s (%.0f..%.0f m); headset message %s",
+                  "%s; smoke %s (%.0f..%.0f m); the ink banner warning %s",
                   s.on ? "on" : "off", s.probe ? ", probe (log only)" : "", s.test ? ", TEST timings" : "",
-                  s.everyMs / 60000.0, s.startMs / 60000.0, s.firstMs / 60000.0, s.awayM, s.reachM,
+                  s.everyMs / 60000.0, s.startMs / 60000.0, s.firstMs / 60000.0, s.awayM, s.reachM, pick,
                   s.warnMs / 1000.0, s.answerMs / 1000.0, s.nearM, s.waves, s.size, s.gapMs / 1000.0,
                   !s.retake ? "stay free on the map" : (s.allowOriginalSave ? "retaken (any save)" : "retaken (mod save only)"),
                   s.smoke ? "on" : "off", s.smokeNearM, s.smokeRangeM, s.alert ? "on" : "off");
@@ -215,6 +232,72 @@ inline const char* Bearing(const float from[3], const float to[3]) {
     int i = static_cast<int>(std::floor(a / (3.14159265f / 4.0f) + 0.5f));
     i = ((i % 8) + 8) % 8;
     return kNames[i];
+}
+
+// --- The threat (MACRO-LOOP.md 2.2) -----------------------------------------------------------
+
+inline constexpr uint64_t kHeatKeepMs = 30u * 60000u;  // the heat left at a place counts this long
+
+struct Threat {
+    int held = 0;      // Mongol-held places within reach
+    int worth = 1;     // 1 + its restore stage
+    float heat = 0.0f; // the heat left there, fading over kHeatKeepMs
+    float total = 0.0f;
+};
+
+inline bool MongolHeld(territory::State s) {
+    return s == territory::State::Occupied || s == territory::State::Clearing || s == territory::State::Lost;
+}
+
+// `tickMs`: the mod's clock the book's lastVisitMs is on (0: no heat counted).
+inline Threat ThreatOf(const territory::Place& p, const std::vector<territory::Place>& all, float rangeM,
+                       uint64_t tickMs) {
+    Threat t;
+    const float at[3] = {p.x, p.y, p.z};
+    for (const territory::Place& q : all) {
+        if (q.id == p.id || !MongolHeld(q.state)) continue;
+        const float qa[3] = {q.x, q.y, q.z};
+        if (FlatM(at, qa) <= rangeM) ++t.held;
+    }
+    t.worth = 1 + (p.restore < 0 ? 0 : (p.restore > 3 ? 3 : p.restore));
+    if (tickMs && p.lastVisitMs && p.heatMilli > 0 && tickMs >= p.lastVisitMs && tickMs - p.lastVisitMs < kHeatKeepMs) {
+        const float fade = 1.0f - static_cast<float>(tickMs - p.lastVisitMs) / static_cast<float>(kHeatKeepMs);
+        t.heat = static_cast<float>(p.heatMilli) / 1000.0f * fade;
+    }
+    t.total = static_cast<float>(t.held * t.worth) + t.heat;
+    return t;
+}
+
+// "threat 6 (3 Mongol place(s) within 1.5 km, worth 2, heat 0)": the log's words.
+inline std::string ThreatText(const Threat& t, float rangeM) {
+    char b[160];
+    std::snprintf(b, sizeof(b), "threat %.0f (%d Mongol place(s) within %.1f km, worth %d, heat %.0f)", t.total, t.held,
+                  rangeM / 1000.0f, t.worth, t.heat);
+    return b;
+}
+
+// The candidate to raid: the highest threat above 0 (ties: `random` picks among them), -1 none.
+inline int PickByThreat(const std::vector<float>& threats, uint32_t random) {
+    float best = 0.0f;
+    for (float t : threats) best = t > best ? t : best;
+    if (!(best > 0.0f)) return -1;
+    std::vector<int> top;
+    for (size_t i = 0; i < threats.size(); ++i) {
+        if (threats[i] >= best - 1.0e-3f) top.push_back(static_cast<int>(i));
+    }
+    return top[random % top.size()];
+}
+
+// The ink banner's warning (player-facing): "Raid on Farmstead, 926 m north-east: defend it within 6 min".
+inline std::string WarnText(const std::string& shortName, float distM, const char* bearing, uint32_t minutes) {
+    char d[32];
+    if (distM >= 1000.0f) {
+        std::snprintf(d, sizeof(d), "%.1f km", distM / 1000.0f);
+    } else {
+        std::snprintf(d, sizeof(d), "%.0f m", distM < 0.0f ? 0.0f : distM);
+    }
+    return "Raid on " + shortName + ", " + d + " " + (bearing ? bearing : "away") + ": defend it within " +
+           std::to_string(minutes ? minutes : 1) + " min";
 }
 
 // --- The director -----------------------------------------------------------------------------
@@ -270,6 +353,7 @@ struct Input {
     float jin[3] = {};     // cm
     bool inFight = false;  // Jin is fighting (the game's flag or a recent foe)
     uint32_t random = 0;   // any number (the pick and the next interval)
+    uint64_t tickMs = 0;   // the mod's clock (the book's lastVisitMs): the heat's age; 0 none
 };
 
 // What the fight (FortressGame's raid counter-attack) said.
@@ -290,6 +374,8 @@ struct Director {
     int wavesHeard = 0;
     bool started = false;       // Reset ran (the schedule is set)
     int raids = 0, held = 0, lost = 0;
+    int leftAlone = 0;          // the last look's candidates with no threat (left alone)
+    std::string pickWhy;        // the last pick's threat, for the log
     std::map<uint64_t, uint64_t> freedSeen;  // place -> play ms it was first seen Freed
 
     static constexpr uint64_t kRetryMs = 60000;      // no candidate: look again in a minute
@@ -438,7 +524,29 @@ struct Director {
                     nextAt = now + kRetryMs;
                     break;
                 }
-                const territory::Place& p = *cands[in.random % cands.size()];
+                int pick = -1;
+                leftAlone = 0;
+                pickWhy.clear();
+                if (s.randomPick) {
+                    pick = static_cast<int>(in.random % cands.size());
+                    pickWhy = "picked at random (random_pick)";
+                } else {
+                    std::vector<float> threats;
+                    std::vector<Threat> parts;
+                    for (const territory::Place* c : cands) {
+                        parts.push_back(ThreatOf(*c, places, s.threatM, in.tickMs));
+                        threats.push_back(parts.back().total);
+                        leftAlone += parts.back().total > 0.0f ? 0 : 1;
+                    }
+                    pick = PickByThreat(threats, in.random);
+                    if (pick >= 0) pickWhy = ThreatText(parts[static_cast<size_t>(pick)], s.threatM);
+                }
+                if (pick < 0) {
+                    // Every candidate's surroundings are cleared: nothing to raid from.
+                    nextAt = now + kRetryMs;
+                    break;
+                }
+                const territory::Place& p = *cands[static_cast<size_t>(pick)];
                 id = p.id;
                 name = p.name.empty() ? "place " + std::to_string(p.id) : p.name;
                 kind = p.kind;
@@ -454,7 +562,7 @@ struct Director {
                 made = wavesHeard = 0;
                 nextSignal = now;
                 ++raids;
-                out.push_back(Make(Act::Warned, in, "the attackers arrive in " + std::to_string(s.warnMs / 1000) + " s"));
+                out.push_back(Make(Act::Warned, in, "the attackers arrive in " + std::to_string(s.warnMs / 1000) + " s; " + pickWhy));
                 if (s.smoke && SignalBand(s, FlatM(in.jin, pos))) {
                     nextSignal = now + kSignalEveryMs;
                     out.push_back(Make(Act::Signal, in, "smoke column"));

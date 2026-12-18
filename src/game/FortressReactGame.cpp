@@ -58,7 +58,7 @@ constexpr const char* kTag = "fortress_react";
 constexpr uint64_t kTickMs = 1000;           // the ladder and the restore look this often
 constexpr uint64_t kCheckMs = 2000;          // a request's state read back after
 constexpr uint64_t kSceneWatchMs = 30000;    // a scene starting this soon after `_cleared` is logged
-constexpr uint64_t kDeathAgainMs = 600000;   // an alarmed occupied place: one death-fail per 10 min
+// The death ceiling (Settings::deathEveryMin, docs/MACRO-LOOP.md 2.2) is on the play clock below.
 constexpr uint64_t kStatusMs = 10000;        // the summary while anything is under way
 constexpr float kFightM = 60.0f;             // Mongols up this near the onryō: a fight
 constexpr float kDonorM = 300.0f;            // no roster standing in the place: the nearest this near
@@ -154,7 +154,24 @@ std::map<uint64_t, Visit> g_visits;
 std::map<uint64_t, Grow> g_grows;
 std::map<uint64_t, uint64_t> g_stageAt;    // place -> when it reached its stage (this session)
 std::map<uint64_t, uint32_t> g_stageLoad;  // place -> the load it reached it in
-std::map<uint64_t, uint64_t> g_deathFortAt;
+std::map<uint64_t, uint64_t> g_deathFortAt;  // place -> the play clock of its last death-fortify (kept over loads)
+uint64_t g_playMs = 0;                        // play time (gameplay, no menu), at most 0.25 s an image
+uint64_t g_playTick = 0;
+
+uint64_t DeathEveryMs() { return static_cast<uint64_t>(g_now.deathEveryMin) * 60000ull; }
+
+// A death's fortify of `id` under the ceiling: true (and the clock kept) when it may happen now.
+bool DeathFortifyNow(uint64_t id, const std::string& name) {
+    const auto last = g_deathFortAt.find(id);
+    const uint64_t at = last == g_deathFortAt.end() ? 0 : last->second;
+    if (!DeathFortifyAllowed(at, g_playMs, DeathEveryMs())) {
+        Sayf("%s: %s: a death's fortify skipped: one per %d min of play per place (the last %.0f min of play ago)", kTag,
+             name.c_str(), g_now.deathEveryMin, (g_playMs - at) / 60000.0);
+        return false;
+    }
+    g_deathFortAt[id] = g_playMs ? g_playMs : 1;
+    return true;
+}
 std::set<uint64_t> g_restoreSaid;          // "nothing of the game's to restore" said (this load)
 std::set<uint64_t> g_refused;              // a request refused: not tried again this load
 std::set<uint64_t> g_probeSaid;
@@ -846,8 +863,18 @@ void TakeMoves() {
             continue;
         }
         if (FailedAttempt(m.from, m.to)) {
+            // A death's abandon fortifies at most once per place per `death_every` min of play.
+            if (m.why == kDeathWhy && g_now.fortify && g_now.Real() && !DeathFortifyNow(m.id, NameOf(m.id))) continue;
             FortifyOne(m.id, m.why + " (" + tt::StateName(m.from) + " -> " + tt::StateName(m.to) + ")");
-            if (m.to == State::Lost && g_now.Real()) tt::Global().SetRestore(m.id, 0);
+            if (m.to == State::Lost && g_now.Real()) {
+                tt::Global().SetRestore(m.id, 0);
+                // Retaken (docs/MACRO-LOOP.md 2.1): its stock is the Mongols' now (book v3).
+                Place lost;
+                if (tt::Global().Get(m.id, &lost) && lost.stockMs > 0 && tt::Global().SetStock(m.id, 0)) {
+                    Sayf("%s: %s retaken: its stock (%.1f h of production) is the Mongols' now", kTag,
+                         NameOf(m.id).c_str(), lost.stockMs / 3600000.0);
+                }
+            }
             continue;
         }
         if (m.to == State::Freed && m.from != State::Raided && g_now.Real()) {
@@ -862,6 +889,20 @@ void TakeMoves() {
             g_stageLoad[m.id] = g_load;
             Sayf("%s: %s freed (%s): its level %d -> 0; the restore starts%s", kTag, NameOf(m.id).c_str(), m.why.c_str(),
                  p.fort, g_now.restore ? "" : " (no_restore: it does not)");
+            // Pressure relief (MACRO-LOOP.md 2.2): its region's other dug-in places drop one level.
+            if (g_now.relief && g_now.fortify) {
+                const std::vector<Relief> soften = PressureRelief(tt::Global().Snapshot(), m.id);
+                for (const Relief& r : soften) {
+                    if (tt::Global().SetFort(r.id, r.to)) {
+                        Sayf("%s: %s fort %d -> %d (pressure relief: %s freed in its region)", kTag, NameOf(r.id).c_str(),
+                             r.from, r.to, NameOf(m.id).c_str());
+                    }
+                }
+                if (soften.empty()) {
+                    Sayf("%s: %s freed: no dug-in place left in its region to soften (pressure relief)", kTag,
+                         NameOf(m.id).c_str());
+                }
+            }
         }
     }
 }
@@ -893,7 +934,7 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
         }
         const auto last = g_deathFortAt.find(p.id);
         const DeathAct act = DeathVerdict(p.state, d, ls.clearM, ls.leaveM, alarm, fight,
-                                          last == g_deathFortAt.end() ? 0 : last->second, now, kDeathAgainMs);
+                                          last == g_deathFortAt.end() ? 0 : last->second, g_playMs, DeathEveryMs());
         if (d < nearestM) {
             nearestM = d;
             nearest = NameOf(p.id) + " " + std::to_string(static_cast<int>(d)) + " m, " + tt::StateName(p.state);
@@ -906,7 +947,7 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
                                : d > ls.clearM        ? ": no verdict (outside its " +
                                                             std::to_string(static_cast<int>(ls.clearM)) + " m)"
                                                       : ": no verdict (no alarm, no Mongols near, or fortified by a "
-                                                        "death within 10 min)";
+                                                        "death within the ceiling's play time)";
                 }
             }
         }
@@ -918,9 +959,9 @@ void OnJinDeath(spirit::DeathEvent e, uintptr_t /*jin*/) {
         }
         if (act == DeathAct::Abandon) {
             // The book's move (the listener fortifies it, as for riding off).
-            if (tt::AbandonAtDeath(p.id, "Jin died in it")) ++abandoned;
+            if (tt::AbandonAtDeath(p.id, kDeathWhy)) ++abandoned;
         } else {
-            g_deathFortAt[p.id] = now;
+            g_deathFortAt[p.id] = g_playMs ? g_playMs : 1;
             FortifyOne(p.id, "a death in it, its alarm " + std::to_string(alarm) + (fight ? ", Mongols up near" : ""));
             ++fortified;
         }
@@ -963,7 +1004,10 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
             int oni = 0;
             const int grow = GrowFor(g_now, p.fort, &oni);
             Sayf("%s: %s (level %d, %s) is %.0f m away: +%d (%d Oni)%s%s%s", kTag, name.c_str(), p.fort,
-                 LevelName(p.fort), d, grow, oni, p.fort >= 2 ? ", alarmed near it" : "",
+                 LevelName(p.fort), d, grow, oni,
+                 p.fort >= 3 || (p.fort == 2 && Level2Alarms(g_now)) ? ", alarmed near it"
+                 : p.fort == 2 ? ", not alarmed on approach (it can be crept)"
+                               : "",
                  p.fort >= 3 ? (g_now.DeadBodies() > 0 ? ", a counter wave when it falls, the battlefield dead round it (zones.txt calls them)"
                                                        : ", a counter wave when it falls")
                              : "",
@@ -973,7 +1017,7 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
             g.left = real ? grow : 0;  // made once the spawn system is ready (it may not be yet)
             g.oni = oni;
             g.test = g_testVisit.erase(p.id) > 0;
-            if (g.test && p.fort == 2 && real) {
+            if (g.test && p.fort == 2 && real && Level2Alarms(g_now)) {
                 // A dev test: the alarm at once, not at `alarm` m (the tester stands back to watch).
                 const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, ls.campM * 100.0f, 2);
                 v.alarmed = true;
@@ -999,13 +1043,17 @@ void LookLadder(const std::vector<Place>& book, const float jin[3], uint64_t now
         }
         const int alive = AliveAt(p, ls.campM);
         v.maxAlive = std::max(v.maxAlive, alive);
-        if (p.fort >= 2 && !v.alarmed && d <= g_now.alarmM) {
+        if (p.fort == 2 && Level2Alarms(g_now) && !v.alarmed && d <= g_now.alarmM) {
             const fortress::AlarmResult r = fortress::RaiseAlarmNear(at, ls.campM * 100.0f, 2);
             v.alarmed = true;
             Sayf("%s: %s (level %d): the onryō is %.0f m away: alarmed (%d encounter(s) raised, %d already)%s", kTag,
                  name.c_str(), p.fort, d, r.raised, r.already, r.ready ? "" : r.why);
         }
-        if (WaveDue(v, p.fort, alive, g_now.wave)) {
+        if (WaveDue(v, p.fort, alive, g_now.wave) && fortress::WavesHandedOff()) {
+            v.waveSent = true;  // the relief director (reinforce.txt, WP3) sends what comes
+            Sayf("%s: %s: three quarters of %d down: its counter wave steps aside for the relief director "
+                 "(reinforce.txt)", kTag, name.c_str(), v.maxAlive);
+        } else if (WaveDue(v, p.fort, alive, g_now.wave)) {
             v.waveSent = true;
             Grow& w = g_grows[p.id ^ 0x5741564555ull];  // the wave's own count
             w = Grow{};
@@ -1435,6 +1483,11 @@ void NoteImage(bool gameplay, bool menu) {
         g_wave = Wave{};
     }
     TakeMoves();
+    {
+        const uint64_t tick = GetTickCount64();
+        if (gameplay && !menu && jin && g_playTick) g_playMs += std::min<uint64_t>(tick - g_playTick, 250);
+        g_playTick = tick;
+    }
     if (!gameplay || menu || !jin) return;
     const uint64_t now = GetTickCount64();
     if (now < g_nextTick) return;
@@ -1584,6 +1637,8 @@ int TownGarrison(uint64_t territoryId, int baseSize, int baseOni, int* oni) {
 }
 
 bool DevOn() { return g_dev.load(std::memory_order_relaxed); }
+
+bool LevelsReal() { return g_fortifyOn.load(std::memory_order_relaxed); }
 
 void AskTest(bool won) {
     if (!DevOn()) return;

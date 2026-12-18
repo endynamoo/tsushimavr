@@ -243,8 +243,10 @@ inline const std::vector<Default>& All() {
         // A fortress's garrison logged, and the liberated fortress retaken (on: being built).
         {L"fortress.txt", "probe reoccupy\n"},
         // Raids on freed camps (Raids.h, docs/RAIDS.md; 0.2c, pre-beta: on, untested in the headset):
-        // rare, telegraphed, a lost camp retaken on the map only into the mod's own save.
-        {L"raids.txt", "on\nno_alert\n"},  // 2026-12-11: no pop-ups (the owner: the war table shows raids)
+        // rare, telegraphed, a lost camp retaken on the map only into the mod's own save; the place
+        // picked by threat (docs/MACRO-LOOP.md 2.2). 2026-12-11 shipped `no_alert` (no pop-ups);
+        // 2026-12-18 (the owner, gate G0): raids are warned on the mod's ink banner, not a pop-up.
+        {L"raids.txt", "on\n"},
         // The big jump (BigJump.h; the owner, 2026-12-10: "make Jin jump about 2.5 times higher,
         // and then let him double jump"): x2.5 height, one double jump on A in the air, and no
         // fall damage for now. `fall_damage on` brings the damage back; `off` the game's jump.

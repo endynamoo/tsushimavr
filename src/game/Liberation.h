@@ -84,6 +84,14 @@ struct Settings {
     float campM = 80.0f;      // Mongols this near a place stand in it
     float regionM = 1500.0f;  // a camp belongs to the nearest village this near
     float townM = 250.0f;     // Jin this near a freed village: its people come back
+    // docs/MACRO-LOOP.md 2.2: a place's garrison counted by its mission (the rosters whose task
+    // word +0xD8 resolves to the place's liberation mission: CAMPS-AND-FORTRESSES.md "minimal
+    // change" 1), not by every Mongol within reach. `by_distance` puts the old count back.
+    bool byDistance = false;
+    // MACRO-LOOP.md 1.2: the play-style verdicts on a fall (Unseen, Swift, Unbroken, Warband), their
+    // banner and Unbroken's softening of a neighbour. `no_rewards`: none.
+    bool rewards = true;
+    float swiftS = 90.0f;     // Swift: the fall this soon after the first alarm (the relief clock's stand-in)
 };
 
 inline std::string Lower(std::string s) {
@@ -92,7 +100,8 @@ inline std::string Lower(std::string s) {
 }
 
 // Words, any order (# starts a comment), case-blind: off, no_repopulate, villagers,
-// clear <m>, leave <m>, camp <m>, region <m>, town <m>. An empty file is on with the defaults.
+// clear <m>, leave <m>, camp <m>, region <m>, town <m>, by_distance, no_rewards, swift <s>. An
+// empty file is on with the defaults.
 inline Settings Parse(const std::string& text, bool present, int* bad = nullptr) {
     Settings s;
     s.on = present;
@@ -137,6 +146,12 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
                 want = &s.regionM, lo = 100, hi = 20000;
             } else if (w == "town") {
                 want = &s.townM, lo = 20, hi = 2000;
+            } else if (w == "by_distance") {
+                s.byDistance = true;
+            } else if (w == "no_rewards") {
+                s.rewards = false;
+            } else if (w == "swift") {
+                want = &s.swiftS, lo = 20, hi = 600;
             } else {
                 ++unknown;
             }
@@ -150,13 +165,16 @@ inline Settings Parse(const std::string& text, bool present, int* bad = nullptr)
 
 inline std::string Describe(const Settings& s) {
     if (!s.on) return "off";
-    char b[256];
+    char b[400];
+    char rewards[96] = "no play-style verdicts (no_rewards)";
+    if (s.rewards) std::snprintf(rewards, sizeof(rewards), "play-style verdicts on a fall (Swift within %.0f s)", s.swiftS);
     std::snprintf(b, sizeof(b),
                   "on: clear %.0f m, leave %.0f m, camp %.0f m, region %.0f m; freed villages %s within "
-                  "%.0f m%s",
+                  "%.0f m%s; the garrison counted %s; %s",
                   s.clearM, s.leaveM, s.campM, s.regionM,
                   s.repopulate ? "get their villagers back" : "stay empty (no_repopulate)", s.townM,
-                  s.villagers ? "; villagers: our own spawn logged only" : "");
+                  s.villagers ? "; villagers: our own spawn logged only" : "",
+                  s.byDistance ? "by distance (by_distance)" : "by mission (by distance where none is seen)", rewards);
     return b;
 }
 
@@ -314,6 +332,125 @@ inline std::vector<uint64_t> VillagesToFree(const std::vector<Place>& places, st
     }
     return out;
 }
+
+// --- The garrison: by mission, else by distance (MACRO-LOOP.md 2.2) ---------------------------------
+//
+// The game side reads, once a tick, every roster with a hostile fighter standing and resolves its
+// task word to its mission (FortressGame.h GarrisonsByMission). A place's garrison is the rosters of
+// its own liberation mission (the book's id). The reading can be incomplete (more rosters than it
+// keeps, or the code not this build's): then a mission's absence says nothing.
+enum class Count : uint8_t {
+    ByMission,    // its mission's rosters stand: they are the garrison
+    MissionDead,  // none of them stands now, and they were seen this load: the garrison is down
+    ByDistance,   // its mission was never seen with a roster (unstreamed, a town's): the old count
+    Unknown,      // the reading is incomplete and its mission is not in it: not counted this tick
+};
+
+inline const char* CountName(Count c) {
+    switch (c) {
+        case Count::ByMission: return "by mission";
+        case Count::MissionDead: return "by mission (all down)";
+        case Count::ByDistance: return "by distance";
+        case Count::Unknown: return "not counted (the reading is incomplete)";
+    }
+    return "?";
+}
+
+// `missionRosters`: the place's mission's rosters with a fighter standing in this reading;
+// `seenByMission`: some were seen earlier this load.
+inline Count CountBy(bool byDistanceWord, bool readingReady, bool readingComplete, int missionRosters,
+                     bool seenByMission) {
+    if (byDistanceWord || !readingReady) return Count::ByDistance;
+    if (missionRosters > 0) return Count::ByMission;
+    if (!readingComplete) return seenByMission ? Count::Unknown : Count::ByDistance;
+    return seenByMission ? Count::MissionDead : Count::ByDistance;
+}
+
+// --- Play-style verdicts on a fall (MACRO-LOOP.md 1.2) ------------------------------------------------
+//
+// One attempt on a place: a stint begins at each Occupied -> Clearing; the deaths at the place are
+// kept from its first stint of the session until it falls. On the fall:
+//   Unseen   nobody raised the alarm (the place's encounters never reached Alarmed) and nobody
+//            SPOTTED the onryō (the relief director's report, WP3, when it is in);
+//   Swift    they knew (Alarmed) and it fell before any relief arrived and within `swift` s of the
+//            first alarm (the stand-in for the relief clock until WP3's director reports arrivals);
+//   Unbroken no death of the onryō at it this session;
+//   Warband  followers came (WP6) and none was lost.
+struct Attempt {
+    bool open = false;          // a stint is under way (or ended in the fall)
+    uint64_t startMs = 0;       // this stint's start
+    int maxAlarm = -1;          // the highest alarm of its encounters read this stint (-1 never read)
+    uint64_t alarmedMs = 0;     // the first Alarmed (2+) this stint
+    bool spotted = false;       // SPOTTED this stint (WP3)
+    bool reliefArrived = false; // relief arrived this stint (WP3)
+    int deaths = 0;             // the onryō's deaths at it this session
+    int party = 0;              // followers in the party at its start (WP6)
+    int followersLost = 0;      // followers lost at it (WP6)
+};
+
+inline void BeginStint(Attempt& a, uint64_t nowMs) {
+    a.open = true;
+    a.startMs = nowMs ? nowMs : 1;
+    a.maxAlarm = -1;
+    a.alarmedMs = 0;
+    a.spotted = false;
+    a.reliefArrived = false;
+}
+
+inline void NoteAlarm(Attempt& a, int alarm, uint64_t nowMs) {
+    if (!a.open || alarm < 0 || alarm > 3) return;
+    if (alarm > a.maxAlarm) a.maxAlarm = alarm;
+    if (alarm >= 2 && !a.alarmedMs) a.alarmedMs = nowMs ? nowMs : 1;
+}
+
+struct Verdict {
+    bool judged = false;  // the fall had a stint to judge (a fight seen)
+    bool unseen = false, swift = false, unbroken = false, warband = false;
+    int Count() const { return unseen + swift + unbroken + warband; }
+};
+
+inline Verdict Judge(const Attempt& a, uint64_t fellMs, float swiftS) {
+    Verdict v;
+    if (!a.open) return v;
+    v.judged = true;
+    v.unseen = !a.spotted && a.maxAlarm >= 0 && a.maxAlarm < 2;
+    v.swift = a.alarmedMs && !a.reliefArrived && fellMs >= a.alarmedMs &&
+              fellMs - a.alarmedMs <= static_cast<uint64_t>(swiftS * 1000.0f);
+    v.unbroken = a.deaths == 0;
+    v.warband = a.party > 0 && a.followersLost == 0;
+    return v;
+}
+
+// "Unseen, Unbroken" (empty: none earned).
+inline std::string VerdictText(const Verdict& v) {
+    std::string t;
+    const auto add = [&](bool on, const char* w) {
+        if (on) t += (t.empty() ? "" : ", ") + std::string(w);
+    };
+    add(v.unseen, "Unseen");
+    add(v.swift, "Swift");
+    add(v.unbroken, "Unbroken");
+    add(v.warband, "Warband");
+    return t;
+}
+
+// The ink banner of a fall: "Farmstead freed: Unseen, Unbroken" (player-facing, short).
+inline std::string FallBanner(const std::string& shortName, const Verdict& v) {
+    const std::string t = VerdictText(v);
+    return shortName + " freed" + (t.empty() ? std::string() : ": " + t);
+}
+
+// What a fall leaves for the rest of the loop (the loot and supplies of Unseen and Swift: WP2 and
+// WP4; Warband's veterancy: WP6). Unbroken's neighbour is softened here (FortressReact.h
+// UnbrokenTarget).
+struct Fall {
+    uint64_t id = 0;
+    std::string name;
+    Kind kind = Kind::Other;
+    int fortBefore = 0;   // its fortify level when it fell (it goes to 0)
+    Verdict verdict;
+    uint64_t atMs = 0;
+};
 
 // --- The book's file ------------------------------------------------------------------------------
 
