@@ -72,7 +72,9 @@ void TestShapes() {
     Check("shapes: built", !v.empty());
     uint32_t next = 0;
     for (int s = 0; s < gadgetmesh::kShapes; ++s) {
-        Check("shapes: each has triangles", r[s].count >= 30 && r[s].count % 3 == 0);
+        // A runtime shape (the dead samurai: SetRuntimeShape) has none built.
+        Check("shapes: each has triangles", gadgetmesh::IsRuntimeShape(s) ? r[s].count == 0
+                                                                         : r[s].count >= 30 && r[s].count % 3 == 0);
         Check("shapes: one after another", r[s].first == next);
         next = r[s].first + r[s].count;
     }
@@ -180,7 +182,7 @@ void TestModels() {
           all.ranges[gadgetmesh::kKunai].count == r[gadgetmesh::kKunai].count &&
               all.ranges[gadgetmesh::kSmoke].count == r[gadgetmesh::kSmoke].count);
     Check("models: one after another", all.ranges[gadgetmesh::kKunai].first == 3);
-    Check("models: a part each", all.parts.size() == gadgetmesh::kShapes &&
+    Check("models: a part each (none for the runtime shape)", all.parts.size() == gadgetmesh::kShapes - 1 &&
                                      all.partRanges[gadgetmesh::kSmoke].first == 3 &&
                                      all.partRanges[gadgetmesh::kSmoke].count == 1 &&
                                      all.parts[3].first == all.ranges[gadgetmesh::kSmoke].first &&

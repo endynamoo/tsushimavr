@@ -66,8 +66,12 @@ struct Loaded {
 };
 
 // Reads index mesh `m` into `model`. False (with `why`) on anything unexpected; nothing is half-made
-// into a model the caller keeps (it is the caller's to drop on false).
-inline bool LoadIndexed(const index::Mesh& m, Archives* archives, Model* model, Loaded* info, const char** why) {
+// into a model the caller keeps (it is the caller's to drop on false). `most`: the detail class's
+// triangle budget (ChooseClass; the menu's kMostTriangles by default). `partEnds` (null: not wanted):
+// the model's index count after each part, in order (the dead samurai colours each part:
+// game/DeadSamurai.h).
+inline bool LoadIndexed(const index::Mesh& m, Archives* archives, Model* model, Loaded* info, const char** why,
+                        int most = kMostTriangles, std::vector<uint32_t>* partEnds = nullptr) {
     classbank::Dsar* meshes = archives->Get("gapack_meshes.psarc", why);
     if (!meshes) return false;
     auto out = [meshes](uint64_t off, uint8_t* dst, size_t n) { return meshes->Read(off, dst, n); };
@@ -106,7 +110,7 @@ inline bool LoadIndexed(const index::Mesh& m, Archives* archives, Model* model, 
         ++info->records;
         sizes.push_back({subs[s].Class(), static_cast<int>(records[s].indices / 3)});
     }
-    info->cls = ChooseClass(sizes, kMostTriangles);
+    info->cls = ChooseClass(sizes, most);
     if (info->cls < 0) {
         return (*why = info->refused ? "every record found was refused (the install changed?)"
                                      : "no submesh's record was found",
@@ -117,6 +121,7 @@ inline bool LoadIndexed(const index::Mesh& m, Archives* archives, Model* model, 
         if (!have[s] || subs[s].Class() != info->cls) continue;
         if (!AddSub(x.data(), x.size(), buffers, subs[s], records[s], model, why)) return false;
         ++info->parts;
+        if (partEnds) partEnds->push_back(static_cast<uint32_t>(model->index.size()));
     }
     if (model->Empty()) return (*why = "the chosen detail has no triangles", false);
     return true;

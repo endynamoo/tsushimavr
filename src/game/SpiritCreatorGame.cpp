@@ -9,6 +9,7 @@
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
 #include "feature/Feature.h"
+#include "game/DeadSamuraiGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/SpiritCreator.h"
 #include "game/StoryStampGame.h"
@@ -28,6 +29,37 @@ Moment g_moment;          // g_mu
 std::atomic<bool> g_hold{false};          // Moment::HoldsWake, as of the last pass
 std::atomic<bool> g_rise{false};          // the page shows Rise (Moment::WantsRise)
 std::atomic<uint64_t> g_playAt{0};        // the game's thread: the last play image (GetTickCount64)
+Stage g_lastStage = Stage::Idle;          // g_mu: the moment's stage at the last pass (stage B's edges)
+int g_lastAsks = 0;                       // g_mu
+
+// Stage B (DeadSamuraiGame.h): the moment's edges as this pass saw them. After the update, g_mu held:
+// what to tell the dead samurai (outside the lock).
+struct Edges {
+    bool asked = false;  // the first ask of a moment
+    bool ended = false;  // Done or given up
+    bool reset = false;  // back to idle (the title, or the switch off)
+    const char* how = "";
+};
+Edges EdgesLocked() {
+    Edges e;
+    const Stage now = g_moment.stage();
+    if (now == Stage::Asked && g_moment.asks() == 1 && (g_lastStage != Stage::Asked || g_lastAsks != 1)) e.asked = true;
+    if ((now == Stage::Done || now == Stage::GaveUp) && now != g_lastStage) {
+        e.ended = true;
+        e.how = now == Stage::GaveUp ? "given up" : g_moment.rose() ? "Rise" : "the menu closed";
+    }
+    if (now == Stage::Idle && g_lastStage != Stage::Idle) e.reset = true;
+    g_lastStage = now;
+    g_lastAsks = g_moment.asks();
+    return e;
+}
+
+void TellEdges(const Edges& e) {
+    if (e.asked) deadsamurai::MomentAsked();
+    if (e.ended) deadsamurai::MomentEnded(e.how);
+    if (e.reset) deadsamurai::Reset("the moment reset: the title, or spirit_creator.txt off");
+    deadsamurai::Tick();
+}
 
 void ReadSwitch(const std::wstring& dir) {
     bool present = false;
@@ -56,16 +88,21 @@ void ReadSwitch(const std::wstring& dir) {
         Log("%s: spirit_creator.txt %s: %s%s", kName, present ? "read" : "not there", Describe(c).c_str(),
             c.bad ? " (some words not known or out of range: the defaults there)" : "");
     }
+    // Stage B's words (DeadSamuraiGame.h): the body's mesh read once it is asked for.
+    deadsamurai::Configure(dir, c.on && c.body, c.pose, c.on && c.weapons, c.distanceCm);
     if (!c.on) {
         // Nothing of the menu read while off; the moment is dropped if it ran.
         Act a;
+        Edges e;
         {
             std::lock_guard lock(g_mu);
             a = g_moment.Update(c, s);
             g_hold.store(g_moment.HoldsWake(c), std::memory_order_relaxed);
             g_rise.store(g_moment.WantsRise(), std::memory_order_relaxed);
+            e = EdgesLocked();
         }
         if (!a.line.empty()) Log("%s: %s", kName, a.line.c_str());
+        TellEdges(e);
         return;
     }
     s.pageAdded = ingamemenu::HasPage(ingamemenu::kPageSamurai);
@@ -73,14 +110,17 @@ void ReadSwitch(const std::wstring& dir) {
     s.pageShown = ingamemenu::PageShown(ingamemenu::kPageSamurai);
     s.pause = ingamemenu::Current().pause;
     Act a;
+    Edges e;
     {
         std::lock_guard lock(g_mu);
         a = g_moment.Update(c, s);
         g_hold.store(g_moment.HoldsWake(c), std::memory_order_relaxed);
         g_rise.store(g_moment.WantsRise(), std::memory_order_relaxed);
+        e = EdgesLocked();
     }
     if (a.ask) ingamemenu::OpenPage(ingamemenu::kPageSamurai, kWhy);
     if (!a.line.empty()) Log("%s: %s%s", kName, a.loud ? "FAILED: " : "", a.line.c_str());
+    TellEdges(e);
 }
 
 class TableRowFeature final : public feature::Feature {
@@ -91,6 +131,8 @@ public:
     void OnImage(const feature::ImageCtx& c) override {
         if (c.gameplay && c.jin) g_playAt.store(GetTickCount64(), std::memory_order_relaxed);
     }
+    // Stage B: Jin's feet and the gaze while the dead samurai's place is wanted (reads only).
+    void OnBody(const feature::BodyCtx& c) override { deadsamurai::OnBody(c); }
 };
 TableRowFeature g_tableRow;
 
