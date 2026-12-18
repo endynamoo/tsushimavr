@@ -231,6 +231,9 @@ enum Material : int {
     kLacquer,    // lacquered wood: grain streaks, worn lighter patches
     kStraw,      // the rope: fibre
     kInk,        // an ink pool: ripples in what it mirrors
+    kMist,       // the realm's ground mist (glowing draw): drifting wisps from two noises (2026-12-18)
+    kRay,        // a ray from the eclipse (glowing draw): its pulse's phase in u
+    kWisp,       // a spirit wisp (glowing draw): it drifts and bobs, its phase in u
 };
 
 // One vertex (64 bytes; the shader's VSIn). Ground, mask, flake, sky, pillar and ember parts are
@@ -785,7 +788,7 @@ inline void Ground(std::vector<Vertex>* out) {
         for (float r = 1.2f; r < 13.9f; r += 0.4f) kRadii[kRings++] = r;
         for (float r = 14.0f; r < 46.5f; r += 1.0f) kRadii[kRings++] = r;
         for (float r : {50.0f, 55.0f, 61.0f, 70.0f, 82.0f, 98.0f, 120.0f, 150.0f, 185.0f, 225.0f}) kRadii[kRings++] = r;
-        constexpr int kAround = 160;
+        constexpr int kAround = 128;  // (160 until the realm's atmosphere took its triangles: 2026-12-18)
         const Look earth = Of(V3{0.05f, 0.03f, 0.028f}, 0.05f, kEarth);
         auto at = [&](int i, int j, V3* n) {
             const float a = 6.2831853f * static_cast<float>(j) / kAround;
@@ -1400,6 +1403,48 @@ inline void HaloTube(std::vector<Vertex>* out, V3 centre, float r, float y0, flo
     }
 }
 
+// --- The realm's atmosphere (2026-12-18, the owner: "add shaders to the lobby that give it more of a
+// realm atmosphere"): all in the glowing draw, made once; what moves, moves in the shader. ---
+
+// The ground mist: a flat sheet `over` m above the ground, in rings out from the dais to the
+// haze, its glow faded in at the dais and out at its far edge; the shader cuts it into drifting
+// wisps (kMist: two noises sliding at their own speeds).
+inline void Mist(std::vector<Vertex>* out, float over, float glow, float seed) {
+    static constexpr float kR[] = {2.7f, 3.6f, 5.0f, 7.5f, 11.0f, 16.0f, 23.0f, 32.0f};
+    static constexpr float kFade[] = {0.0f, 0.55f, 1.0f, 1.0f, 0.9f, 0.6f, 0.3f, 0.0f};
+    constexpr int kRings = sizeof(kR) / sizeof(kR[0]), kAround = 64;
+    const V3 up{0.0f, 1.0f, 0.0f};
+    auto put = [&](int i, int j) {
+        const float a = 6.2831853f * static_cast<float>(j) / kAround;
+        Look k = Of(V3{0.85f, 0.20f, 0.12f}, 0.0f, kMist, glow * kFade[i]);
+        k.u = seed;
+        out->push_back(Make(V3{std::cos(a) * kR[i], -kDrop + over, std::sin(a) * kR[i]}, up, k));
+    };
+    for (int i = 0; i + 1 < kRings; ++i) {
+        for (int j = 0; j < kAround; ++j) {
+            put(i, j), put(i + 1, j), put(i + 1, j + 1);
+            put(i, j), put(i + 1, j + 1), put(i, j + 1);
+        }
+    }
+}
+
+// Spirit wisps: small soft lights hanging in the air round the dais, each drifting and bobbing
+// on its own (kWisp, its phase in u), pale against the red.
+inline void Wisps(std::vector<Vertex>* out) {
+    constexpr int kCount = 14;
+    for (int i = 0; i < kCount; ++i) {
+        const float fi = static_cast<float>(i);
+        const float a = 6.2831853f * (fi + 0.5f * Hash(fi, 41.0f)) / kCount;
+        const float r = 3.2f + 9.0f * Hash(fi, 42.0f);
+        const float x = std::cos(a) * r, z = std::sin(a) * r;
+        if (!Free(x, z, 0.3f)) continue;
+        const float y = GroundHeight(x, z) + 0.7f + 2.2f * Hash(fi, 43.0f);
+        Look k = Of(V3{1.0f, 0.62f, 0.50f}, 0.0f, kWisp, 0.16f + 0.10f * Hash(fi, 44.0f));
+        k.u = Hash(fi, 45.0f);
+        Ball(out, V3{x, y, z}, 0.22f + 0.14f * Hash(fi, 46.0f), 6, 8, k);
+    }
+}
+
 // The glowing pieces, added to the image (one draw):
 //   - the pillar: three nested open cylinders of light (the core near white, then red, then a
 //     dim veil), each one's bands out of step (extra.w), and a wide soft one, its halo;
@@ -1423,6 +1468,10 @@ inline void Pillar(std::vector<Vertex>* out) {
         LanternAt(i, &x, &z);
         Ball(out, V3{x, GroundHeight(x, z) + kLanternFlame, z}, 0.58f, 10, 16, Of(V3{1.0f, 0.46f, 0.15f}, 0.0f, kSoft, 0.22f));
     }
+    // The realm's atmosphere: two sheets of ground mist (shin and knee high), the wisps.
+    Mist(out, 0.16f, 0.13f, 0.0f);
+    Mist(out, 0.62f, 0.07f, 7.3f);
+    Wisps(out);
     // The eclipse.
     {
         const V3 eyes{0.0f, kEyeHeight, 0.0f};
@@ -1452,6 +1501,37 @@ inline void Pillar(std::vector<Vertex>* out) {
             for (int j = 0; j < kAround; ++j) {
                 put(stop, j), put(stop + 1, j), put(stop + 1, j + 1);
                 put(stop, j), put(stop + 1, j + 1), put(stop, j + 1);
+            }
+        }
+        // Rays out of the eclipse (crepuscular, on the dome): thin, tapering, each pulsing on its
+        // own (kRay, its phase in u); bright along its middle, nothing at its sides and its tip.
+        constexpr int kRays = 18, kSteps = 6;
+        auto onDome = [&](float a, float b) {
+            const V3 d = Add(Mul(dir, std::cos(a)), Mul(Add(Mul(e1, std::cos(b)), Mul(e2, std::sin(b))), std::sin(a)));
+            return Add(eyes, Mul(d, kSkyRadius - 16.0f));
+        };
+        for (int r = 0; r < kRays; ++r) {
+            const float fr = static_cast<float>(r);
+            const float b = 6.2831853f * (fr + 0.6f * (Hash(fr, 51.0f) - 0.5f)) / kRays;
+            const float length = kEclipseRadius * (1.2f + 1.6f * Hash(fr, 52.0f));
+            const float width = 0.010f + 0.018f * Hash(fr, 53.0f);  // radians either side
+            Look k = Of(V3{1.0f, 0.24f, 0.09f}, 0.0f, kRay, 0.0f);
+            k.u = Hash(fr, 54.0f);
+            const float g0 = 0.05f + 0.05f * Hash(fr, 55.0f);
+            for (int s2 = 0; s2 < kSteps; ++s2) {
+                const float t0 = static_cast<float>(s2) / kSteps, t1 = static_cast<float>(s2 + 1) / kSteps;
+                const float a0 = kEclipseRadius * 1.03f + length * t0, a1 = kEclipseRadius * 1.03f + length * t1;
+                const float w0 = width * (1.0f - 0.7f * t0) / std::sin(a0), w1 = width * (1.0f - 0.7f * t1) / std::sin(a1);
+                Look c0 = k, c1 = k, edge = k;
+                c0.glow = g0 * (1.0f - t0) * (1.0f - t0);
+                c1.glow = g0 * (1.0f - t1) * (1.0f - t1);
+                edge.glow = 0.0f;
+                const V3 m0 = onDome(a0, b), m1 = onDome(a1, b);
+                const V3 l0 = onDome(a0, b - w0), l1 = onDome(a1, b - w1), r0 = onDome(a0, b + w0), r1 = onDome(a1, b + w1);
+                out->push_back(Make(l0, n, edge)), out->push_back(Make(m0, n, c0)), out->push_back(Make(m1, n, c1));
+                out->push_back(Make(l0, n, edge)), out->push_back(Make(m1, n, c1)), out->push_back(Make(l1, n, edge));
+                out->push_back(Make(m0, n, c0)), out->push_back(Make(r0, n, edge)), out->push_back(Make(r1, n, edge));
+                out->push_back(Make(m0, n, c0)), out->push_back(Make(r1, n, edge)), out->push_back(Make(m1, n, c1));
             }
         }
     }
