@@ -4152,6 +4152,11 @@ tsv_selftest(war_table_selftest)
 # (src/game/HeroVoice.h: the hero's lines to a class voice or silence).
 #   build\bin\samurai_creator_selftest.exe
 tsv_selftest(samurai_creator_selftest)
+# The female samurai's data (src/game/HeroineLooks.h, HeroineView.h, HeroineVoice.h;
+# docs/FEMALE-SAMURAI.md section 7): her groups against the package's counts, her creator rows,
+# the plan of her groups, her head-hide list and eye offset, the voice pairing and the Masako probe.
+#   build\bin\heroine_data_selftest.exe
+tsv_selftest(heroine_data_selftest)
 # The attack lunge (src/game/Lunge.h, docs/ATTACK-LUNGE.md): words, strength, one per swing,
 # the target, the push and its stops.
 #   build\bin\lunge_selftest.exe
