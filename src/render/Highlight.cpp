@@ -1,6 +1,10 @@
 #include "render/Highlight.h"
 #include "render/ShaderSet.h"
 
+#include <windows.h>
+
+#include "common/Log.h"
+
 
 #include <cstring>
 
@@ -107,6 +111,40 @@ void Draw(ID3D12GraphicsCommandList* list, const glow::Glow& glow) {
     list->SetGraphicsRoot32BitConstants(0, kValues, &constants, 0);
     list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     list->DrawInstanced(3, 1, 0, 0);
+}
+
+void DrawBoxed(ID3D12GraphicsCommandList* list, const glow::Glow& glow, uint32_t width, uint32_t height) {
+    if (!list || !g_pso || !(glow.strength > 0.0f)) {
+        return;
+    }
+    // What the boxes saved, once a minute (fix/ki-marks): before, each glow was a pass over the whole eye.
+    static uint64_t since = 0, drawn = 0, skipped = 0, pixels = 0;
+    const uint64_t now = GetTickCount64();
+    if (!since) since = now;
+    if (now - since >= 60000) {
+        if (drawn + skipped > 0) {
+            const double whole = static_cast<double>(width) * static_cast<double>(height);
+            const double each = drawn ? static_cast<double>(pixels) / static_cast<double>(drawn) : 0.0;
+            Log("highlight: the last 60 s: %llu glows drawn in their own boxes (%.0f px each on average, %.2f%% of "
+                "the %ux%u eye a full pass would cover), %llu not drawn (nothing of them in the image)",
+                static_cast<unsigned long long>(drawn), each, whole > 0.0 ? 100.0 * each / whole : 0.0, width, height,
+                static_cast<unsigned long long>(skipped));
+        }
+        since = now;
+        drawn = skipped = pixels = 0;
+    }
+    glow::PixelBox box;
+    if (!glow::BoxOf(glow, static_cast<float>(width), static_cast<float>(height), &box)) {
+        ++skipped;
+        return;
+    }
+    ++drawn;
+    pixels += box.Pixels();
+    const D3D12_RECT cut{box.left, box.top, box.right, box.bottom};
+    list->RSSetScissorRects(1, &cut);
+    Draw(list, glow);
+    const D3D12_RECT whole{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
+    list->RSSetScissorRects(1, &whole);
 }
 
 bool Ready() { return g_pso != nullptr; }

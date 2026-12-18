@@ -42,6 +42,16 @@ void TestParse() {
     const Config senseOff = Parse("sense off\non", true);
     Check("parse: sense off keeps the file on", senseOff.on && senseOff.sense == SenseMode::Off);
     Check("parse: sense always", Parse("on sense always", true).sense == SenseMode::Always);
+    // The owner, 2026-12-18: Ki sense only during the focused hearing (the grip at the right ear).
+    const SenseMode plain = Parse("on\n", true).sense;
+    Check("sense: `on` alone shows nothing without the focus grip", !SenseShown(plain, false, -1));
+    Check("sense: `on` alone shows the marks while a grip holds the focus", SenseShown(plain, false, 1) &&
+                                                                              SenseShown(plain, false, 0));
+    Check("sense: `sense focus` is the same", Parse("on\nsense focus\n", true).sense == SenseMode::Focus);
+    Check("sense: always without the grip", SenseShown(SenseMode::Always, false, -1));
+    Check("sense: off never, even gripping", !SenseShown(SenseMode::Off, false, 1));
+    Check("sense: the jutsu's cast whatever the word", SenseShown(SenseMode::Off, true, -1) &&
+                                                          SenseShown(SenseMode::Focus, true, -1));
     Check("parse: off after on", !Parse("on\noff\n", true).on);
     Check("parse: a comment is not a word", !Parse("# on\n", true).on && Parse("# off\non", true).on);
     const Config band = Parse("on\nband toyotama 35 75\nband kamiagata 90 80\n", true);
@@ -295,6 +305,117 @@ void TestMarks() {
                                                              nearWide / farWide < 1.1f / 0.45f + 0.01f);
 }
 
+// fix/ki-marks (2026-12-18): each glow in its own box, the Ki over a close mark, the stable places.
+void TestMarkCost() {
+    float camera[16] = {};
+    camera[0] = 1.0f;   // forward +X
+    camera[5] = 1.0f;   // left +Y
+    camera[10] = 1.0f;  // up +Z
+    camera[15] = 1.0f;
+    const float tan = 1.0f;
+    const float w = 2688.0f, h = 2880.0f;
+    kisense::Mark m;
+    m.feet[0] = 1000.0f;
+    m.feet[2] = -170.0f;
+    m.strength = 1.0f;
+    m.sense = Sense::Up;
+    glow::Glow g;
+    kisense::Project(m, camera, tan, tan, &g);
+    glow::PixelBox box;
+    Check("box: a mark has one", glow::BoxOf(g, w, h, &box));
+    bool inside = true;
+    for (int i = 0; i < glow::kPoints; ++i) {
+        const float px = (g.point[i][0] / g.aspect + 1.0f) * 0.5f * w;
+        const float py = (1.0f - g.point[i][1]) * 0.5f * h;
+        // The soft edge in pixels: a Y unit is half the height, an X unit half the width over the aspect.
+        const float rx = 1.5f * g.point[i][2] * 0.5f * w / g.aspect, ry = 1.5f * g.point[i][2] * 0.5f * h;
+        inside = inside && px - rx >= box.left - 1 && px + rx <= box.right + 1 && py - ry >= box.top - 1 &&
+                 py + ry <= box.bottom + 1;
+    }
+    Check("box: holds every point and its soft edge", inside);
+    Check("box: a mark is a sliver of the eye (under 1%)", box.Pixels() > 0 && box.Pixels() < 0.01 * w * h);
+    glow::Glow off = g;
+    off.strength = 0.0f;
+    Check("box: nothing for a glow that is off", !glow::BoxOf(off, w, h, &box) && box.Pixels() == 0);
+    glow::Glow aside = g;
+    for (auto& p : aside.point) p[0] += 5.0f;  // far right of the image
+    Check("box: nothing for a glow out of the image", !glow::BoxOf(aside, w, h, &box));
+    glow::Glow one;
+    one.strength = 1.0f;
+    one.point[3][2] = 0.1f, one.point[3][3] = 1.0f;  // one point alone: no part, nothing lit
+    Check("box: one point alone lights nothing", !glow::BoxOf(one, w, h, &box));
+    glow::Glow big = g;
+    for (auto& p : big.point) p[2] = 50.0f;  // huge: clipped to the image
+    Check("box: clipped to the image", glow::BoxOf(big, w, h, &box) && box.left == 0 && box.top == 0 &&
+                                           box.right == static_cast<int>(w) && box.bottom == static_cast<int>(h));
+
+    // The digits.
+    int d[kisense::kDigitsPerMark] = {};
+    Check("digits: 35", kisense::DigitsOf(35, d) == 2 && d[0] == 3 && d[1] == 5);
+    Check("digits: 120", kisense::DigitsOf(120, d) == 3 && d[0] == 1 && d[1] == 2 && d[2] == 0);
+    Check("digits: 7 and 0", kisense::DigitsOf(7, d) == 1 && d[0] == 7 && kisense::DigitsOf(0, d) == 1 && d[0] == 0);
+    Check("digits: none", kisense::DigitsOf(-1, d) == 0 && kisense::DigitsOf(1000, d) == 0);
+    bool paths = true;
+    for (int k = 0; k <= 9; ++k) {
+        const kisense::DigitPath p = kisense::DigitOf(k);
+        paths = paths && p.count >= 2 && p.count <= glow::kPoints;
+        for (int i = 0; i < p.count; ++i) {
+            paths = paths && p.p[i][0] >= 0.0f && p.p[i][0] <= 1.0f && p.p[i][1] >= 0.0f && p.p[i][1] <= 1.0f;
+        }
+    }
+    Check("digits: every figure one stroke in its cell", paths && kisense::DigitOf(8).count == glow::kPoints);
+    glow::Glow digits[kisense::kDigitsPerMark];
+    Check("digits: none without a Ki", kisense::ProjectDigits(m, camera, tan, tan, digits) == 0 &&
+                                           digits[0].strength == 0.0f && digits[2].strength == 0.0f);
+    m.ki = 35;
+    Check("digits: 35 is two glows", kisense::ProjectDigits(m, camera, tan, tan, digits) == 2 &&
+                                         digits[0].strength > 0.0f && digits[1].strength > 0.0f &&
+                                         digits[2].strength == 0.0f);
+    float markTop = -1e9f, digitFoot = 1e9f, left = 1e9f, right = -1e9f;
+    for (int i = 0; i < glow::kPoints; ++i) markTop = std::fmax(markTop, g.point[i][1] + g.point[i][2]);
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < glow::kPoints; ++i) {
+            if (!(digits[j].point[i][3] > 0.0f)) continue;
+            digitFoot = std::fmin(digitFoot, digits[j].point[i][1] - digits[j].point[i][2]);
+            left = std::fmin(left, digits[j].point[i][0]);
+            right = std::fmax(right, digits[j].point[i][0]);
+        }
+    }
+    const float cx = g.point[glow::kPoints / 2][0];
+    Check("digits: over the chevron, clear of it", digitFoot > markTop);
+    Check("digits: centred over it", std::fabs(0.5f * (left + right) - cx) < 0.02f * (right - left) + 1e-6f);
+    Check("digits: the mark's colour, filled", Near(digits[0].hue, g.hue) && Near(digits[1].fill, 1.0f));
+    glow::PixelBox db;
+    Check("digits: each in a small box", glow::BoxOf(digits[0], w, h, &db) && db.Pixels() < 0.01 * w * h);
+    m.ki = 120;
+    Check("digits: 120 is three", kisense::ProjectDigits(m, camera, tan, tan, digits) == 3 && digits[2].strength > 0.0f);
+    m.feet[0] = -1000.0f;
+    Check("digits: none behind the eye", kisense::ProjectDigits(m, camera, tan, tan, digits) == 0 &&
+                                             digits[0].strength == 0.0f);
+
+    // The places: an enemy keeps its own while it stays marked.
+    uint64_t held[kisense::kMostMarks] = {}, freed[kisense::kMostMarks] = {};
+    int place[kisense::kMostMarks] = {};
+    const uint64_t abc[3] = {0xA, 0xB, 0xC};
+    Check("places: the first ones in order", kisense::Places(held, freed, abc, 3, 100, place) == 3 && place[0] == 0 &&
+                                                place[1] == 1 && place[2] == 2);
+    const uint64_t ca[2] = {0xC, 0xA};  // another order, B gone
+    Check("places: kept whatever the order", kisense::Places(held, freed, ca, 2, 200, place) == 3 && place[0] == 2 &&
+                                                 place[1] == 0 && held[1] == 0 && freed[1] == 200);
+    const uint64_t dca[3] = {0xD, 0xC, 0xA};
+    Check("places: a new one takes the place free the longest, not B's just freed",
+          kisense::Places(held, freed, dca, 3, 300, place) == 4 && place[0] == 3 && place[1] == 2 && place[2] == 0);
+    Check("places: none at all frees them", kisense::Places(held, freed, nullptr, 0, 400, place) == 0 && held[0] == 0 &&
+                                                held[2] == 0 && held[3] == 0);
+    uint64_t eight[kisense::kMostMarks];
+    for (int i = 0; i < kisense::kMostMarks; ++i) eight[i] = 0x100 + static_cast<uint64_t>(i);
+    bool distinct = kisense::Places(held, freed, eight, kisense::kMostMarks, 500, place) == kisense::kMostMarks;
+    for (int i = 0; i < kisense::kMostMarks; ++i) {
+        for (int j = i + 1; j < kisense::kMostMarks; ++j) distinct = distinct && place[i] != place[j];
+    }
+    Check("places: eight at once, each its own", distinct);
+}
+
 }  // namespace
 
 int main() {
@@ -305,6 +426,7 @@ int main() {
     TestDrops();
     TestStage2();
     TestMarks();
+    TestMarkCost();
     std::printf("ki_level_selftest: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

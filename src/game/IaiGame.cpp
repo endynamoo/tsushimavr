@@ -37,6 +37,11 @@ bool g_logged = false;
 Strike g_strike;          // under g_lock
 bool g_strikeWaiting = false;
 Cooldown g_cooldown;      // under g_lock: Drive spends it, StrikeOver may give it back
+// The dash's line of sight (Iai.h Sight, 2026-12-18, bout 390), under g_lock: the answers, and the
+// newest ask for RealHit's camera update.
+Sight g_sight;
+SightAsk g_sightAsk;
+bool g_sightAsked = false;
 std::atomic<int> g_flashes{0};
 std::atomic<int> g_counters{0};
 std::atomic<int> g_landed{0};
@@ -198,6 +203,41 @@ void TakeCensus(const Settings& s, Census* c) {
         c->foes[c->n].attacking = listed[i].attacking;
         c->who[c->n++] = listed[i].who;
     }
+}
+
+// The census's foes whose dash line was found blocked lately (Iai.h Sight): Choose passes them by.
+void MarkWalled(Census* c, uint64_t now) {
+    std::lock_guard lock(g_lock);
+    for (int i = 0; i < c->n; ++i) c->foes[i].walled = g_sight.Of(c->who[i], now) == Line::Walled;
+}
+
+// Asks RealHit's camera update for the lines to the first dash candidates (Iai.h SightCandidates).
+void PostSight(const Census& c, bool gazeKnown, float gaze, const Settings& s) {
+    if (!s.dash) return;
+    int picks[kMostTried];
+    const int k = SightCandidates(c.foes, c.n, gazeKnown, gaze, s, picks);
+    if (k <= 0) return;
+    SightAsk ask;
+    for (int i = 0; i < k; ++i) ask.who[ask.n++] = c.who[picks[i]];
+    std::lock_guard lock(g_lock);
+    g_sightAsk = ask;
+    g_sightAsked = true;
+}
+
+Line SightOf(uintptr_t who, uint64_t now) {
+    std::lock_guard lock(g_lock);
+    return g_sight.Of(who, now);
+}
+
+// ", the line clear" / ", 1 behind a wall passed by, the line not checked yet": for a dash.
+void SightWords(const Choice& c, Line line, char* out, size_t size) {
+    out[0] = 0;
+    if (c.reach != Reach::Dash && !c.walled) return;
+    char passed[48] = "";
+    if (c.walled) std::snprintf(passed, sizeof(passed), ", %d behind a wall passed by", c.walled);
+    std::snprintf(out, size, "%s%s%s", passed, c.reach == Reach::Dash ? ", the line " : "",
+                  c.reach == Reach::Dash ? (line == Line::Unknown ? "not checked yet" : LineName(line))
+                                         : "");
 }
 
 // "the nearest alive: 4.2 m, 35 deg off the gaze", for a draw that is not a flash.
@@ -376,17 +416,27 @@ void DriveReady(uintptr_t base, const DrawFeed& feed, const Settings& s, uint64_
     static bool ready = false;
     static bool gripLogged = false;
     static bool wasOn = false;
+    // The first choice's line not known since (Iai.h WaitForSight): once for each enemy chosen in
+    // a grip, so a line that cannot be checked holds the tick back once, never again and again.
+    static uint64_t unknownSince = 0;
+    static uintptr_t waitWho = 0;
+    static bool waitingLast = false;
     const bool on = s.on && s.readyTick && feed.known && feed.onHilt;
     if (!on) {
         cue.Update(now, false, false);
         ready = false;
         gripLogged = false;
         wasOn = false;
+        unknownSince = 0;
+        waitWho = 0;
+        waitingLast = false;
         return;
     }
     const bool fresh = !wasOn;
     wasOn = true;
-    if (!fresh && now < lastLook + kReadyEveryMs) return;
+    // Waiting for a line's answer (the camera update's next image): looked at again sooner.
+    constexpr uint64_t kWaitLookMs = 30;
+    if (!fresh && now < lastLook + (waitingLast ? kWaitLookMs : kReadyEveryMs)) return;
     lastLook = now;
     GateInput g;
     float resolve = 0.0f;
@@ -398,25 +448,43 @@ void DriveReady(uintptr_t base, const DrawFeed& feed, const Settings& s, uint64_
     if (gate == Gate::Strike) {
         TakeCensus(s, census);
         gazeKnown = realhit::Gaze(&gaze);
+        // 2026-12-18 (bout 390): the dash candidates behind a wall passed by, as the draw does, so
+        // the tick names the enemy the draw would strike.
+        MarkWalled(census, now);
+        PostSight(*census, gazeKnown, gaze, s);
         choice = Choose(census->foes, census->n, gazeKnown, gaze, s);
     }
-    ready = gate == Gate::Strike && choice.reach != Reach::None;
+    const uintptr_t chosen = choice.pick >= 0 ? census->who[choice.pick] : 0;
+    const Line line = chosen ? SightOf(chosen, now) : Line::Unknown;
+    if (chosen != waitWho) {
+        waitWho = chosen;
+        unknownSince = 0;
+    }
+    const bool waiting = gate == Gate::Strike && WaitForSight(choice, line, unknownSince, now);
+    if (waiting && !unknownSince) unknownSince = now;
+    waitingLast = waiting;
+    ready = gate == Gate::Strike && choice.reach != Reach::None && !waiting;
     if (cue.Update(now, true, ready)) {
         xr::TickPulse(kReadyTick);
-        char where[96];
+        char where[96], sight[96];
         ChoiceWords(choice, gazeKnown, where, sizeof(where));
-        Log("%s: READY: the hand on the hilt, a draw now would %s %llX at %s: the tick", kName,
+        SightWords(choice, line, sight, sizeof(sight));
+        Log("%s: READY: the hand on the hilt, a draw now would %s %llX at %s%s: the tick", kName,
             choice.reach == Reach::Dash ? "dash to" : "cut",
-            static_cast<unsigned long long>(census->who[choice.pick]), where);
+            static_cast<unsigned long long>(census->who[choice.pick]), where, sight);
         gripLogged = true;
-    } else if (!ready && !gripLogged) {
+    } else if (!ready && !gripLogged && !waiting) {
         gripLogged = true;
         if (gate == Gate::Strike) {
             char nearest[96];
             NearestWords(*census, gazeKnown, gaze, nearest, sizeof(nearest));
-            Log("%s: the hand on the hilt, no tick: nobody looked at within %.1f m (%s); a draw "
+            char walls[64] = "";
+            if (choice.walled) {
+                std::snprintf(walls, sizeof(walls), "; %d looked at behind a wall", choice.walled);
+            }
+            Log("%s: the hand on the hilt, no tick: nobody looked at within %.1f m (%s%s); a draw "
                 "now is an empty flash",
-                kName, (s.dash ? s.dashReach : s.reach) / 100.0f, nearest);
+                kName, (s.dash ? s.dashReach : s.reach) / 100.0f, nearest, walls);
         } else if (gate == Gate::Cooldown) {
             Log("%s: the hand on the hilt, no tick: %s (%.1f s left)", kName, GateName(gate),
                 left / 1000.0);
@@ -609,10 +677,17 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     // the flat (Mushin's census).
     TakeCensus(s, &census);
     gazeKnown = realhit::Gaze(&gaze);
+    // 2026-12-18 (bout 390): a dash candidate behind a wall (Iai.h Sight) passed by, and the next
+    // best fits given to the dash's start, which tries them in order when its own ray finds a wall.
+    MarkWalled(&census, now);
     const Foe* foes = census.foes;
     const uintptr_t* who = census.who;
     const int n = census.n;
-    const Choice choice = Choose(foes, n, gazeKnown, gaze, s);
+    Choice ranked[kMostTried];
+    int walledCount = 0;
+    const int rankedCount = Rank(foes, n, gazeKnown, gaze, s, ranked, kMostTried, true, &walledCount);
+    Choice choice = rankedCount > 0 ? ranked[0] : Choice{};
+    choice.walled = walledCount;
     const int pick = choice.pick;
     const float apart = choice.apart;
     if (choice.reach == Reach::None || pick < 0 || !who[pick]) {
@@ -638,11 +713,11 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         g_lastFlashAt.store(now, std::memory_order_relaxed);
         if (pull.chain && pullWords[0]) g_chainFlashes.fetch_add(1, std::memory_order_relaxed);
         Log("%s: draw #%d by %s: an EMPTY flash: %s: nobody looked at within %.1f m (%.0f deg)%s "
-            "(%d near, %d alive on the flat, %d too high or low, %d not strikable now%s); %s: the "
-            "glint and the pulse only, no cooldown spent",
+            "(%d near, %d alive on the flat, %d too high or low, %d not strikable now, %d looked at "
+            "behind a wall%s); %s: the glint and the pulse only, no cooldown spent",
             kName, draw, hand, words, s.reach / 100.0f, s.cone, dash, census.listed, n,
-            census.high, census.unstrikable, gazeKnown ? "" : "; the gaze not known: any way",
-            nearest);
+            census.high, census.unstrikable, choice.walled,
+            gazeKnown ? "" : "; the gaze not known: any way", nearest);
         return;
     }
     Strike strike;
@@ -657,6 +732,17 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     strike.apart = apart;
     strike.settings = s;
     strike.dash = choice.reach == Reach::Dash;
+    for (int i = 1; i < rankedCount && strike.nexts < kMostTried - 1; ++i) {
+        if (!who[ranked[i].pick]) continue;
+        Strike::Next& x = strike.next[strike.nexts++];
+        x.target = who[ranked[i].pick];
+        x.apart = ranked[i].apart;
+        x.aim = ranked[i].aim;
+        x.dash = ranked[i].reach == Reach::Dash;
+        x.attacking = foes[ranked[i].pick].attacking;
+    }
+    char sight[96];
+    SightWords(choice, SightOf(strike.target, now), sight, sizeof(sight));
     char cost[96] = "free (cost 0)";
     if (infinite && s.cost > 0.0f) {
         std::snprintf(cost, sizeof(cost), "free (infinite_resolve.txt)");
@@ -678,10 +764,10 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     xr::CuePulse(1.0f, 70u);  // sharp, both hands: the flash
     g_flashes.fetch_add(1, std::memory_order_relaxed);
     Log("%s: draw #%d by %s: FLASH: %s, on %llX %.1f m (%.0f deg off the gaze%s, the cone there "
-        "%.0f%s): %s; cooldown %.1f s, %s",
+        "%.0f%s%s; %d more in line): %s; cooldown %.1f s, %s",
         kName, draw, hand, words, static_cast<unsigned long long>(strike.target), apart / 100.0f,
         strike.aim, gazeKnown ? "" : ", the gaze not known", choice.cone,
-        strike.attacking ? ", his attack coming" : "",
+        strike.attacking ? ", his attack coming" : "", sight, strike.nexts,
         strike.dash ? ReachName(Reach::Dash) : StrikeKindName(s.strike), s.cooldownMs / 1000.0,
         cost);
     iaifx::Flash(draw, feed.side, false);  // its ring, the arc and the edge pulse (the cut's: RealHit)
@@ -695,6 +781,64 @@ bool TakeStrike(Strike* out) {
     g_strikeWaiting = false;
     *out = g_strike;
     return true;
+}
+
+bool TakeSightAsk(SightAsk* out) {
+    std::lock_guard lock(g_lock);
+    if (!g_sightAsked) return false;
+    g_sightAsked = false;
+    *out = g_sightAsk;
+    return true;
+}
+
+void NoteSight(uintptr_t who, bool walled, float apart, float wallAt, uint64_t now) {
+    // A change of an enemy's line is logged (at most every 500 ms; the rest counted), and every
+    // 10 s while lines are checked, how many and how many were walled.
+    static uint64_t lastChangeLog = 0, summaryAt = 0;
+    static int checks = 0, walls = 0, unlogged = 0;
+    Line was = Line::Unknown;
+    bool logChange = false, logSummary = false;
+    int sumChecks = 0, sumWalls = 0, sumUnlogged = 0;
+    uint64_t sumMs = 0;
+    {
+        std::lock_guard lock(g_lock);
+        was = g_sight.Note(who, walled, now);
+        ++checks;
+        if (walled) ++walls;
+        const Line is = walled ? Line::Walled : Line::Clear;
+        if (was != is && (walled || was == Line::Walled)) {
+            if (now >= lastChangeLog + 500) {
+                lastChangeLog = now;
+                logChange = true;
+            } else {
+                ++unlogged;
+            }
+        }
+        if (!summaryAt) summaryAt = now;
+        if (now >= summaryAt + 10000) {
+            logSummary = true;
+            sumChecks = checks;
+            sumWalls = walls;
+            sumUnlogged = unlogged;
+            sumMs = now - summaryAt;
+            checks = walls = unlogged = 0;
+            summaryAt = now;
+        }
+    }
+    if (logChange) {
+        if (walled) {
+            Log("%s: the dash's line to %llX, %.1f m away: a WALL between (%.1f m out): passed by "
+                "while it stays so",
+                kName, static_cast<unsigned long long>(who), apart / 100.0f, wallAt / 100.0f);
+        } else {
+            Log("%s: the dash's line to %llX, %.1f m away: clear again", kName,
+                static_cast<unsigned long long>(who), apart / 100.0f);
+        }
+    }
+    if (logSummary) {
+        Log("%s: %.0f s: %d dash line(s) checked, %d with a wall between (%d change(s) not logged)",
+            kName, sumMs / 1000.0, sumChecks, sumWalls, sumUnlogged);
+    }
 }
 
 void SendChallengeStrike(const Strike& strike) {

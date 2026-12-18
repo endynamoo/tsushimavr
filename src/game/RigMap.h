@@ -24,6 +24,7 @@
 // animation for her joints, her eye offset (1.5 cm lower, 1 cm back: docs/FEMALE-SAMURAI.md).
 // Model-space matrices, row-major, 16 floats a joint, the translation at 12..14 (the pose job's
 // output, as the pose hook reads it: joint i at palette + 0x40 + i * 0x40).
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -34,6 +35,19 @@ namespace tsv::rigmap {
 
 inline constexpr uint32_t kJin = appearance::kJinJoints;  // 655
 inline constexpr uint32_t kMost = appearance::kMostJoints;
+
+// A rig's joint names as read from memory look like names: none 0 and no two the same (a read of
+// something that is not a rig fails this). The early read of the hero's rig from his registered
+// model (RigMapGame.cpp NoteHisRigEarly) keeps them only then.
+inline bool NamesLookValid(const uint64_t* names, uint32_t count) {
+    if (!names || count == 0) return false;
+    std::vector<uint64_t> sorted(names, names + count);
+    for (const uint64_t n : sorted) {
+        if (n == 0) return false;
+    }
+    std::sort(sorted.begin(), sorted.end());
+    return std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end();
+}
 
 // A role's block on a rig: its subtree, a few joint ranges (both rigs list parents before children).
 // Used to say which shared joint each of a rig's own joints follows: the innermost block holding it.

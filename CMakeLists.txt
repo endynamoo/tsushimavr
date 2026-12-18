@@ -16,6 +16,8 @@ add_library(tsushimavr SHARED
     src/common/Log.cpp
     src/common/Ini.cpp
     src/core/GameBuild.cpp
+    src/core/GameWrite.cpp
+    src/game/GameWriteGame.cpp
     src/game/AudioProbe.cpp
     src/game/GameSound.cpp
     src/game/CameraProbe.cpp
@@ -4356,6 +4358,9 @@ tsv_selftest(pad_press_arbiter_selftest)
 tsv_selftest(npc_trace_selftest)
 # The blade cleaning system (BladeCleaning.h): the flick, the arm wipe's spine rule, the state.
 tsv_selftest(blade_cleaning_selftest)
+# The memory gate (src/core/GameWrite.h, docs/MEMORY-SAFETY.md): the guard logic, and every raw write
+# into game memory in src/ classified in tests/memory_gate_allowlist.h: build\bin\memory_gate_selftest.exe
+tsv_selftest(memory_gate_selftest SOURCE_DIR SOURCES src/core/GameWrite.cpp)
 # The small-block heap's net (src/game/HeapNet.h): build\bin\heap_net_selftest.exe
 tsv_selftest(heap_net_selftest)
 # The small-block heap's tripwire (src/game/HeapWatch.h): build\bin\heap_watch_selftest.exe

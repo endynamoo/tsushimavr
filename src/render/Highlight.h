@@ -21,6 +21,12 @@ bool Initialize(ID3D12Device* device, DXGI_FORMAT format, Error* error);
 // signature, the pipeline and the topology.
 void Draw(ID3D12GraphicsCommandList* list, const glow::Glow& glow);
 
+// The same over a `width` x `height` viewport at (0, 0) with the scissor cut to where the glow can
+// light anything (glow::BoxOf), then the scissor put back to the whole width x height: a mark or a
+// marker costs its own pixels, not a pass over the whole eye. Nothing drawn (and the scissor left
+// alone) when it lights nothing in the image. The XR thread; a line once a minute says what it cost.
+void DrawBoxed(ID3D12GraphicsCommandList* list, const glow::Glow& glow, uint32_t width, uint32_t height);
+
 // Whether Initialize made the pipeline. On the thread of Initialize and Draw.
 bool Ready();
 

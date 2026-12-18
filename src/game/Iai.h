@@ -889,6 +889,7 @@ inline float AimDeg(float dx, float dy, bool headingKnown, float heading) {
 struct Foe {
     float dx = 0.0f, dy = 0.0f;  // from Jin, cm on the ground
     bool attacking = false;      // his attack is coming at Jin (the census)
+    bool walled = false;         // the dash's line to him found blocked lately (Sight)
 };
 
 // The enemy for the counter: within `reach` cm and 45 degrees either side of `heading` (radians;
@@ -945,6 +946,7 @@ struct Choice {
     float apart = 0.0f;  // cm on the ground
     float aim = 0.0f;    // degrees off the gaze (0 with no gaze)
     float cone = 0.0f;   // the cone at his distance (ConeAtDeg)
+    int walled = 0;      // dash candidates passed by: their line found blocked (Foe::walled)
 };
 
 // The cone either side of the gaze at `cm` (2026-12-15): `cone` within `reach`; beyond it, from
@@ -968,29 +970,148 @@ inline constexpr float kAttackingBonus = 0.3f;
 // `dash_reach`) and inside the cone at his distance (ConeAtDeg); the best fit wins. Within `reach`
 // it is the cut where he stands, beyond it the dash. With no gaze known: the nearest within `reach`
 // any way, never a blind dash.
-inline Choice Choose(const Foe* foes, int n, bool headingKnown, float heading, const Settings& s) {
-    Choice c;
-    const float most = s.dash && s.dashReach > s.reach ? s.dashReach : s.reach;
-    float bestScore = 0.0f;
-    for (int i = 0; i < n; ++i) {
+//
+// Rank (2026-12-18, bout 390: READY named 3D13BF85000 at 8.0 m, the draw then chose 3D16534F000 at
+// 15.0 m behind a wall and the dash was refused): the same fit, the best `most` in order (ties: the
+// first listed, as Choose always took). With `skipWalled`, a dash candidate whose line was found
+// blocked (Foe::walled) is passed by and counted in `walled`; one within `reach` never is (the cut
+// where he stands has no line to fly). Returns how many were put in `out`.
+inline constexpr int kRankMost = 8;
+inline int Rank(const Foe* foes, int n, bool headingKnown, float heading, const Settings& s,
+                Choice* out, int most, bool skipWalled = true, int* walled = nullptr) {
+    if (most > kRankMost) most = kRankMost;
+    if (walled) *walled = 0;
+    float scores[kRankMost];
+    int count = 0;
+    const float longest = s.dash && s.dashReach > s.reach ? s.dashReach : s.reach;
+    for (int i = 0; i < n && most > 0; ++i) {
         const float cm = std::sqrt(foes[i].dx * foes[i].dx + foes[i].dy * foes[i].dy);
-        if (!std::isfinite(cm) || cm > most) continue;
+        if (!std::isfinite(cm) || cm > longest) continue;
         if (!headingKnown && cm > s.reach) continue;
         const float cone = ConeAtDeg(cm, s);
         const float aim = AimDeg(foes[i].dx, foes[i].dy, headingKnown, heading);
         if (headingKnown && cm > 1.0f && aim > cone) continue;
-        float score = (cone > 0.0f ? aim / cone : 0.0f) + kDistanceWeight * cm / most;
-        if (foes[i].attacking && cm <= s.reach) score -= kAttackingBonus;
-        if (c.pick < 0 || score < bestScore) {
-            c.pick = i;
-            c.apart = cm;
-            c.aim = aim;
-            c.cone = cone;
-            bestScore = score;
+        if (skipWalled && foes[i].walled && cm > s.reach) {
+            if (walled) ++*walled;
+            continue;
         }
+        float score = (cone > 0.0f ? aim / cone : 0.0f) + kDistanceWeight * cm / longest;
+        if (foes[i].attacking && cm <= s.reach) score -= kAttackingBonus;
+        // Its place: after every one as good or better (strictly less goes before).
+        int at = count;
+        while (at > 0 && score < scores[at - 1]) --at;
+        if (at >= most) continue;
+        const int last = count < most ? count : most - 1;
+        for (int k = last; k > at; --k) {
+            out[k] = out[k - 1];
+            scores[k] = scores[k - 1];
+        }
+        Choice c;
+        c.pick = i;
+        c.apart = cm;
+        c.aim = aim;
+        c.cone = cone;
+        c.reach = cm <= s.reach ? Reach::Cut : Reach::Dash;
+        out[at] = c;
+        scores[at] = score;
+        if (count < most) ++count;
     }
-    if (c.pick >= 0) c.reach = c.apart <= s.reach ? Reach::Cut : Reach::Dash;
-    return c;
+    return count;
+}
+
+// The best fit (Rank's first), with the walled ones passed by counted in `walled`.
+inline Choice Choose(const Foe* foes, int n, bool headingKnown, float heading, const Settings& s) {
+    Choice best;
+    int walled = 0;
+    if (Rank(foes, n, headingKnown, heading, s, &best, 1, true, &walled) < 1) best = Choice{};
+    best.walled = walled;
+    return best;
+}
+
+// The dash's line of sight (2026-12-18, bout 390). Rays can be cast only on RealHit's camera
+// update, the choice is made on the pose thread: the choice asks for its first kMostTried dash
+// candidates' lines (walls or not counted), the camera update casts one ray each and notes the
+// answer here, and the next look (the ready tick, the draw) passes the walled ones by. An answer
+// older than kSightFreshMs is not known. The dash's start still casts its own rays (at most
+// kMostTried: the first, then the next ones the draw gave it) and never flies through a wall.
+inline constexpr int kMostTried = 3;
+inline constexpr uint64_t kSightFreshMs = 600;
+// The ready tick waits this long for an unknown line before it ticks anyway (no ray cast, e.g.
+// the camera thread could not cast: the dash's own check still refuses a wall).
+inline constexpr uint64_t kSightWaitMs = 400;
+
+enum class Line : uint8_t { Unknown, Clear, Walled };
+
+inline const char* LineName(Line l) {
+    switch (l) {
+        case Line::Unknown: return "not known";
+        case Line::Clear: return "clear";
+        case Line::Walled: return "a wall between";
+    }
+    return "?";
+}
+
+// The last answers, one for each enemy (the oldest given up for a new one). Not locked: the
+// caller's lock.
+class Sight {
+public:
+    static constexpr int kMost = 8;
+    // Returns the line noted for him before (fresh or not), to log changes only.
+    Line Note(uintptr_t who, bool walled, uint64_t now) {
+        if (!who) return Line::Unknown;
+        int slot = 0;
+        for (int i = 0; i < kMost; ++i) {
+            if (e_[i].who == who) {
+                slot = i;
+                break;
+            }
+            if (e_[i].at < e_[slot].at) slot = i;
+        }
+        const Line was = e_[slot].who == who ? (e_[slot].walled ? Line::Walled : Line::Clear)
+                                             : Line::Unknown;
+        e_[slot].who = who;
+        e_[slot].walled = walled;
+        e_[slot].at = now ? now : 1;
+        return was;
+    }
+    Line Of(uintptr_t who, uint64_t now) const {
+        if (!who) return Line::Unknown;
+        for (int i = 0; i < kMost; ++i) {
+            if (e_[i].who != who) continue;
+            if (now > e_[i].at + kSightFreshMs) return Line::Unknown;
+            return e_[i].walled ? Line::Walled : Line::Clear;
+        }
+        return Line::Unknown;
+    }
+
+private:
+    struct Entry {
+        uintptr_t who = 0;
+        bool walled = false;
+        uint64_t at = 0;
+    };
+    Entry e_[kMost];
+};
+
+// The lines to ask for (pose thread): the first kMostTried DASH candidates of the fit, walls not
+// counted (so a walled one is looked at again: he may have stepped out). `out` gets their indexes
+// into `foes`; returns how many.
+inline int SightCandidates(const Foe* foes, int n, bool headingKnown, float heading,
+                           const Settings& s, int out[kMostTried]) {
+    Choice ranked[kRankMost];
+    const int count = Rank(foes, n, headingKnown, heading, s, ranked, kRankMost, false);
+    int k = 0;
+    for (int i = 0; i < count && k < kMostTried; ++i) {
+        if (ranked[i].reach == Reach::Dash) out[k++] = ranked[i].pick;
+    }
+    return k;
+}
+
+// The ready tick and an unknown line (pose thread): true while it should wait for the camera
+// update's answer on a dash's first choice (`since`: when it first was unknown, 0 not yet).
+inline bool WaitForSight(const Choice& c, Line line, uint64_t since, uint64_t now) {
+    if (c.reach != Reach::Dash || line != Line::Unknown) return false;
+    return !since || now < since + kSightWaitMs;
 }
 
 // The ready tick (2026-12-15): `ready` is whether a draw now would strike someone (the gates pass

@@ -422,9 +422,11 @@ struct ViewCounts {
 };
 
 // `View` has the fields of capture::RenderedView (render/FrameCapture.h) these read: tanH, tanV,
-// cameraKnown, camera, scabbard, gadget, dropped[], markers[], mount, meshes, sparks, flame, spirit[]
-// and paper (the Spirit school's), jutsuFire and jutsuSpirit (Onibi's and Tsukumo's fire, held as
-// Chi-Homura's), realm, bolt.
+// cameraKnown, camera, scabbard, gadget, dropped[], markers[], kiMarks[] and kiDigits[] (Ki sense's
+// marks and the Ki over them, game/KiSense.h; fix/ki-marks: before, a made frame showed the newer
+// image's, half a step ahead: they shimmered), mount, meshes, sparks, flame, spirit[] and paper (the
+// Spirit school's), jutsuFire and jutsuSpirit (Onibi's and Tsukumo's fire, held as Chi-Homura's),
+// realm, bolt.
 // `out` starts as `now` and gets the overlays held at `t`; the shift (also for the world prompts)
 // is returned.
 template <class View>
@@ -445,6 +447,8 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
         none.scabbard.strength = none.gadget.strength = none.mount.strength = 0.0f;
         for (auto& g : none.dropped) g.strength = 0.0f;
         for (auto& g : none.markers) g.strength = 0.0f;
+        for (auto& g : none.kiMarks) g.strength = 0.0f;
+        for (auto& g : none.kiDigits) g.strength = 0.0f;
         none.meshes.count = 0;
         none.sparks.strength = 0.0f;
         none.flame.strength = 0.0f;
@@ -464,6 +468,12 @@ Shift HoldView(const View& before, const View& now, float t, View* out, ViewCoun
     constexpr int kMarkers = static_cast<int>(sizeof(now.markers) / sizeof(now.markers[0]));
     for (int i = 0; i < kDropped; ++i) HoldGlow(before.dropped[i], now.dropped[i], t, s, h, v, &out->dropped[i], &n->glows);
     for (int i = 0; i < kMarkers; ++i) HoldGlow(before.markers[i], now.markers[i], t, s, h, v, &out->markers[i], &n->glows);
+    // Ki sense's marks and their digits: each enemy keeps its place (KiSense.h Places), so a place's two
+    // images are the same mark.
+    constexpr int kKiMarks = static_cast<int>(sizeof(now.kiMarks) / sizeof(now.kiMarks[0]));
+    constexpr int kKiDigits = static_cast<int>(sizeof(now.kiDigits) / sizeof(now.kiDigits[0]));
+    for (int i = 0; i < kKiMarks; ++i) HoldGlow(before.kiMarks[i], now.kiMarks[i], t, s, h, v, &out->kiMarks[i], &n->glows);
+    for (int i = 0; i < kKiDigits; ++i) HoldGlow(before.kiDigits[i], now.kiDigits[i], t, s, h, v, &out->kiDigits[i], &n->glows);
     HoldSparks(before.sparks, now.sparks, t, s, h, v, &out->sparks, &n->sparks);
     HoldFlame(before.flame, now.flame, t, s, h, v, &out->flame, &n->flame);
     // The Spirit school's lights (the jutsu's talismans and soul flames): the flame's own hold.

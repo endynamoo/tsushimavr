@@ -154,6 +154,11 @@ void TestPace() {
     Check(!PaceSkips(true, true, true, 0), "the left eye's present waits");
     Check(PaceSkips(true, true, true, 1), "the right eye's goes at once");
     Check(PaceSkips(true, true, true, 2), "a third present too");
+    // fix/heroine-body: the cap on the game's thread (frame generation's configure call), no id.
+    Check(PaceSkips(true, true, false, 0, true), "the second render's wait on the game's thread goes at once");
+    Check(!PaceSkips(true, true, false, 0, false), "the first render's wait on the game's thread waits");
+    Check(!PaceSkips(false, true, false, 0, true), "pace=present: the second render waits too");
+    Check(!PaceSkips(true, false, false, 0, true), "not native pairs: the second render waits");
 }
 
 void TestHang() {

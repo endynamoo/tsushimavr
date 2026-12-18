@@ -236,9 +236,10 @@ void TestPage() {
 void TestShipped() {
     bool found = false;
     for (const tsv::shipped::Default& d : tsv::shipped::All()) {
-        if (std::wstring(d.file) == L"spirit_creator.txt") found = true;
+        if (std::wstring(d.file) == L"spirit_creator.txt") found = std::string(d.text) == "on\n";
     }
-    Check("shipped: spirit_creator.txt is not shipped (off until the headset test)", !found);
+    // Seen working in the headset 2026-12-18 (bouts 396-398): shipped on.
+    Check("shipped: spirit_creator.txt shipped on (verified in the headset 2026-12-18)", found);
 }
 
 }  // namespace

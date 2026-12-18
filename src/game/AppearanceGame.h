@@ -20,4 +20,8 @@ feature::Feature& TableRow();
 // list's code is not as expected.
 bool ModelRegistered(uint64_t package);
 
+// The registered hero model of `package` itself (the node +0x79C280 returns, read the same way,
+// nothing called): 0 when not registered or the list's code is not as expected.
+uintptr_t RegisteredModel(uint64_t package);
+
 }  // namespace tsv::appearance

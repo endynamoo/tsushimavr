@@ -93,4 +93,55 @@ private:
     float value_ = 0.0f;
 };
 
+// Where a glow can light any pixel of a `width` x `height` image (the viewport): shaders/highlight.hlsl
+// lights a pixel only within 1.5 radii of a part whose two points are both shown (the soft edge's end),
+// so the box of those parts, each grown by 1.5 of its larger radius, holds every pixel it changes.
+// render/Highlight.cpp DrawBoxed cuts its scissor to it: a mark or a marker costs its own few thousand
+// pixels instead of a pass over the whole eye (fix/ki-marks, 2026-12-18: eight Ki marks were eight
+// passes over 2688 x 2880 in each eye, every headset frame). False when it lights nothing in the image.
+struct PixelBox {
+    int left = 0, top = 0, right = 0, bottom = 0;  // right and bottom one past the last pixel
+    uint32_t Pixels() const {
+        return right > left && bottom > top ? static_cast<uint32_t>(right - left) * static_cast<uint32_t>(bottom - top) : 0u;
+    }
+};
+
+inline bool BoxOf(const Glow& g, float width, float height, PixelBox* out) {
+    *out = PixelBox();
+    if (!(g.strength > 0.0f) || !(width >= 1.0f) || !(height >= 1.0f) || !(g.aspect > 0.0f) ||
+        !std::isfinite(g.aspect)) {
+        return false;
+    }
+    constexpr float kSoftEnd = 1.5f;  // highlight.hlsl: smoothstep(0.85, 1.5, best)
+    constexpr float kMarginPx = 2.0f;
+    float x0 = 1.0e30f, y0 = 1.0e30f, x1 = -1.0e30f, y1 = -1.0e30f;
+    bool any = false;
+    for (int k = 0; k + 1 < kPoints; ++k) {
+        const float* a = g.point[k];
+        const float* b = g.point[k + 1];
+        if (!(a[3] > 0.0f) || !(b[3] > 0.0f)) continue;
+        if (!std::isfinite(a[0] + a[1] + a[2] + b[0] + b[1] + b[2])) return false;
+        const float grow = kSoftEnd * std::fmax(std::fmax(a[2], b[2]), 1.0e-5f);
+        x0 = std::fmin(x0, std::fmin(a[0], b[0]) - grow);
+        x1 = std::fmax(x1, std::fmax(a[0], b[0]) + grow);
+        y0 = std::fmin(y0, std::fmin(a[1], b[1]) - grow);
+        y1 = std::fmax(y1, std::fmax(a[1], b[1]) + grow);
+        any = true;
+    }
+    if (!any) return false;
+    // X is in Y's units (X at the right edge is the aspect); Y is up. Pixels: x right, y down.
+    const float pl = (x0 / g.aspect + 1.0f) * 0.5f * width - kMarginPx;
+    const float pr = (x1 / g.aspect + 1.0f) * 0.5f * width + kMarginPx;
+    const float pt = (1.0f - y1) * 0.5f * height - kMarginPx;
+    const float pb = (1.0f - y0) * 0.5f * height + kMarginPx;
+    const float l = std::fmax(0.0f, std::floor(pl)), r = std::fmin(width, std::ceil(pr));
+    const float t = std::fmax(0.0f, std::floor(pt)), b = std::fmin(height, std::ceil(pb));
+    if (!(r > l) || !(b > t)) return false;
+    out->left = static_cast<int>(l);
+    out->right = static_cast<int>(r);
+    out->top = static_cast<int>(t);
+    out->bottom = static_cast<int>(b);
+    return true;
+}
+
 }  // namespace tsv::glow

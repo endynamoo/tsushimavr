@@ -335,6 +335,16 @@ void RigMapChecks() {
     Check("map: every needed role (the 4 foot helpers optional), many elsewhere",
           m.kind == ap::RigKind::Remapped && m.missing == 0 && m.moved > 70);
     Check("map: usable", rigmap::Usable(m));
+    // The early read's check (fix/heroine-body): a rig's names, not zeros or repeats.
+    Check("names: his rig's names look valid", rigmap::NamesLookValid(r.his.data(), rigmap::kJin));
+    {
+        std::vector<uint64_t> bad(r.his.begin(), r.his.end());
+        bad[10] = 0;
+        Check("names: a zero is not a rig", !rigmap::NamesLookValid(bad.data(), rigmap::kJin));
+        bad[10] = bad[11];
+        Check("names: a repeat is not a rig", !rigmap::NamesLookValid(bad.data(), rigmap::kJin));
+        Check("names: none is not a rig", !rigmap::NamesLookValid(nullptr, 0));
+    }
     Check("map: her R hand at his number", m.fromJin[561] == 582 && m.toJin[582] == 561);
     Check("map: her face follows her head", m.follows[17] == 16 && m.follows[84] == 16 && m.follows[16] == -1);
     Check("map: his own stand-ins are shared joints", m.fromJin[m.standIn[20]] >= 0 && m.standIn[18] == 18);

@@ -84,7 +84,8 @@ std::atomic<bool> g_previewOn{false};
 bool g_headView = false;                 // g_mu: the page's Head view is shown
 std::atomic<bool> g_heroineWorn{false};  // the heroine's model is the hero's now (her face a group of it)
 std::atomic<bool> g_wornKnown{false};    // a model has been read in this run (g_heroineWorn says which)
-std::atomic<bool> g_heroineWanted{false};  // creator.txt `body heroine`
+std::atomic<bool> g_heroineWanted{false};  // the Body row's Woman, or creator.txt `body heroine`
+void HookPick();  // the game's model pick (below)
 
 std::string ReadAll(const std::wstring& path, bool* there) {
     std::ifstream file(path, std::ios::binary);
@@ -102,6 +103,18 @@ void Replan() {
     g_grunts.store(static_cast<int>(GruntsMode(g_config)));
     g_classSounds.store(ClassSoundsMode(g_config));
     g_planVersion.fetch_add(1, std::memory_order_relaxed);
+}
+
+// Under g_mu: the body the game's next model pick gives (the Body row's choice, else creator.txt's
+// `body`), logged when it changes. True when it is hers (the pick's hook then goes in).
+bool UpdateWantedLocked(const char* why) {
+    const bool her = g_config.on && WantsHer(g_saved.current, g_config.heroine);
+    if (g_heroineWanted.exchange(her) != her) {
+        Log("%s: BODY CHOSEN (%s): %s (the %s); the game gives it at its next model pick (a load: a death or a "
+            "loaded save), the VR body on its rig by name",
+            kName, why, BodyLabel(her), g_saved.current.want.empty() ? "creator.txt `body`" : "Body row");
+    }
+    return her;
 }
 
 // Not under g_mu: the voice to the line resolver's hook (it logs only a change).
@@ -264,6 +277,23 @@ ingamemenu::PageContent Content() {
 
 bool Row(const std::string& id, std::string* status) {
     if (spiritcreator::RiseClicked(id, status)) return true;  // the spirit start's Rise (SpiritCreatorGame.h)
+    bool wantsHer = false, bodyClicked = false;
+    {
+        std::lock_guard lock(g_mu);
+        if (!g_config.on) return false;
+        if (BodyClick(id, &g_saved.current, g_config.heroine, status)) {
+            bodyClicked = true;
+            Log("%s: row \"%s\": %s (worn now: %s)", kName, id.c_str(), BodyRowLabel(g_saved.current, g_config.heroine).c_str(),
+                g_heroineWorn.load(std::memory_order_relaxed) ? "Woman" : "Man");
+            wantsHer = UpdateWantedLocked("the Body row");
+            SaveLocked("the Body row");
+        }
+    }
+    if (bodyClicked) {
+        if (wantsHer) HookPick();
+        FlushSave();
+        return true;
+    }
     {
         std::lock_guard lock(g_mu);
         if (!g_config.on) return false;
@@ -1091,6 +1121,21 @@ std::atomic<int> g_pickState{-1};  // -1 not tried, 0 refused, 1 in
 std::atomic<int> g_pickSaid{-1};   // the last decision logged (a Pick value)
 enum Pick : int { kGameOwn = 0, kSwapped, kNoRig, kNotRegistered, kNotHero };
 
+// The first load of a run (the owner, 2026-12-18: the first spawn was always the hero's): his rig
+// names, needed to map hers, were read only from his model worn. Before that, they are read from
+// his registered model (+0x79C280's list, appearance::RegisteredModel), if it reads as his
+// 655-joint rig (RigMapGame.h NoteHisRigEarly checks the count and the names).
+bool ReadHisRigEarly() {
+    static std::atomic<bool> tried{false};
+    if (tried.exchange(true)) return false;
+    const uintptr_t node = appearance::RegisteredModel(appearance::kHeroPackage);
+    const bool ok = node && rigmap::NoteHisRigEarly(node);
+    Log("%s: BODY: the hero's rig read early from his registered model (%llX): %s", kName,
+        static_cast<unsigned long long>(node),
+        ok ? "read (the first spawn can be hers)" : "NOT read (the first spawn stays the hero's; hers from the next load)");
+    return ok;
+}
+
 uint64_t OnPickModel() {
     const uint64_t game = g_pickHook.call<uint64_t>();
     if (!g_heroineWanted.load(std::memory_order_relaxed)) return game;
@@ -1098,7 +1143,7 @@ uint64_t OnPickModel() {
     const char* why = "";
     if (game != appearance::kHeroPackage) {
         pick = kNotHero;  // young_hero (the flashback), her own already, or another
-    } else if (!rigmap::SwapReady(&why)) {
+    } else if (!rigmap::SwapReady(&why) && !(ReadHisRigEarly() && rigmap::SwapReady(&why))) {
         pick = kNoRig;
     } else if (!appearance::ModelRegistered(appearance::kHeroinePackage)) {
         pick = kNotRegistered;
@@ -1107,7 +1152,7 @@ uint64_t OnPickModel() {
         switch (pick) {
             case kSwapped:
                 Log("%s: BODY: the game asked for the hero's model: the Legends heroine's given instead (creator.txt "
-                    "body heroine); the VR body runs on her rig by name (rigmap lines)",
+                    "body heroine or the Body row's Woman); the VR body runs on her rig by name (rigmap lines)",
                     kName);
                 break;
             case kNoRig:
@@ -1182,8 +1227,8 @@ void ReadSwitch(const std::wstring& dir) {
             ingamemenu::AddPage(kPageName, Content, Row, 500);
         }
         hook = g_config.on && g_config.sounds && g_config.soundsTest && !g_soundHooked.load();
-        g_heroineWanted.store(g_config.on && g_config.heroine);
         if (g_config.on) FollowSlotsLocked();
+        UpdateWantedLocked("creator.txt or a loaded slot");
         if (g_config.on) SyncBodyLocked("the model worn");
         g_previewEnabled.store(g_config.on && g_config.preview);
         g_previewDistance.store(g_config.distanceCm);

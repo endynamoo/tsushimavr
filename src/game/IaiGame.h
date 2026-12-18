@@ -59,7 +59,29 @@ struct Strike {
     bool sure = false;       // challenge.txt's cuts kill (Challenge.h CutTimes), the default
     bool first = false;      // the challenge's first flash (no cut landed yet): never refused
     bool dash = false;       // beyond `reach`: Mushin's own dash and cut on him (2026-12-10)
+    // 2026-12-18 (bout 390): the next best fits after `target` (Iai.h Rank), in order, for the
+    // dash's start to try when the line to `target` is blocked (one ray each, kMostTried in all).
+    struct Next {
+        uintptr_t target = 0;
+        float apart = 0.0f;  // cm on the ground, at the flash
+        float aim = 0.0f;    // deg off the gaze
+        bool dash = false;
+        bool attacking = false;
+    };
+    Next next[kMostTried - 1];
+    int nexts = 0;
 };
+
+// The dash's line of sight (Iai.h Sight, 2026-12-18): the lines the pose thread wants checked.
+struct SightAsk {
+    uintptr_t who[kMostTried] = {};
+    int n = 0;
+};
+// RealHit's camera update (it can cast rays): the newest ask, once.
+bool TakeSightAsk(SightAsk* out);
+// RealHit (the camera update's rays, and the dash's start): the line to `who` found walled or
+// clear; `apart` and `wallAt` (cm on the ground) for the log of a change.
+void NoteSight(uintptr_t who, bool walled, float apart, float wallAt, uint64_t now);
 
 // RealHit's camera update, each image (2026-12-18): the slow motion after a paid kill (Iai.h
 // SlowScale), put in the focus slot's Iai want (clockslot::WantIai); its start and end logged.

@@ -9970,7 +9970,12 @@ void PaceGamePresent() {
     static bool loggedAlternating = false;
     if (!frequency.QuadPart) QueryPerformanceFrequency(&frequency);
     // B12-C pace=pair: a native pair's second present goes at once (the grid is the pairs').
-    if (stereohistory::PaceSkipsThisPresent(syncstereo::PairsPerTick())) return;
+    // fix/heroine-body: with the cap on the game's thread (its frame-generation call) the pair's
+    // second render is known by the render itself, not by a present id (StereoHistory.h PaceSkips).
+    if (stereohistory::PaceSkipsThisPresent(syncstereo::PairsPerTick(),
+                                            syncstereo::InSecondRender())) {
+        return;
+    }
     const uint64_t tick = GetTickCount64();
     if (lastRead == 0 || tick - lastRead >= 1000) {
         lastRead = tick;
@@ -11432,18 +11437,25 @@ bool RenderTestPattern(const XrView* views, uint32_t viewCount) {
                     NoteRealm(realmDrawn, madeShown);
                 }
                 NoteHighlight(shown.scabbard);
-                highlight::Draw(g_list, shown.scabbard);
-                highlight::Draw(g_list, shown.gadget);  // torso_gadgets.txt's marker
+                // Each glow in its own box (render/Highlight.h DrawBoxed; fix/ki-marks): one was a pass
+                // over the whole eye, so eight Ki marks were eight passes in each eye, every frame.
+                const uint32_t glowW = g_swapchainWidth, glowH = g_swapchainHeight;
+                highlight::DrawBoxed(g_list, shown.scabbard, glowW, glowH);
+                highlight::DrawBoxed(g_list, shown.gadget, glowW, glowH);  // torso_gadgets.txt's marker
                 // The weapons and scabbards on the ground, and their markers (weapon_finder.txt).
                 for (const glow::Glow& dropped : shown.dropped) {
-                    highlight::Draw(g_list, dropped);
+                    highlight::DrawBoxed(g_list, dropped, glowW, glowH);
                 }
-                highlight::Draw(g_list, shown.mount);    // his horse's reins: grab to get on
+                highlight::DrawBoxed(g_list, shown.mount, glowW, glowH);    // his horse's reins: grab to get on
                 for (const glow::Glow& marker : shown.markers) {
-                    highlight::Draw(g_list, marker);
+                    highlight::DrawBoxed(g_list, marker, glowW, glowH);
                 }
-                for (const glow::Glow& mark : shown.kiMarks) {  // Ki sense (ki_levels.txt, game/KiSense.h)
-                    highlight::Draw(g_list, mark);
+                // Ki sense (ki_levels.txt, game/KiSense.h): the marks, and the Ki over the close ones.
+                for (const glow::Glow& mark : shown.kiMarks) {
+                    highlight::DrawBoxed(g_list, mark, glowW, glowH);
+                }
+                for (const glow::Glow& digit : shown.kiDigits) {
+                    highlight::DrawBoxed(g_list, digit, glowW, glowH);
                 }
                 // The torso gadgets, worn or held, lit by this eye's game image around them and
                 // from the game's own sun or moon (light=game). game_depth.txt
@@ -11789,6 +11801,34 @@ void RefreshTick(uint64_t waitUs, uint64_t endUs) {
             Log("headset rate: nothing asked (%s; the frame period names %.1f Hz, the runtime's refresh rate %.1f Hz, "
                 "%u rates listed)",
                 refreshrate::AskText(settings.ask), periodHz, current, g_refreshListedCount);
+        }
+    }
+    // fix/heroine-body (bouts 393/394): xrEndFrame's own waits of 90 ms or more (100/200 ms in
+    // Virtual Desktop: its submission of the previous frame), told every 10 s while there are
+    // any, with how many came while the runtime's frame period named less than its refresh rate
+    // (its own spacewarp). The mod's GPU work for the frame is already waited for in the loop.
+    {
+        static uint64_t stallSince = 0;
+        static uint32_t stalls = 0, stalls190 = 0, inSpacewarp = 0;
+        static double worstMs = 0.0;
+        if (endUs >= 90000) {
+            ++stalls;
+            if (endUs >= 190000) ++stalls190;
+            worstMs = std::max(worstMs, static_cast<double>(endUs) / 1000.0);
+            const double fb = FbRefreshNow();
+            if (periodHz > 0.0 && fb > 0.0 && periodHz < fb * 0.75) ++inSpacewarp;
+        }
+        if (!stallSince) stallSince = now;
+        if (now - stallSince >= 10000) {
+            if (stalls) {
+                Log("xr end stalls 10 s: %u xrEndFrame waits of 90 ms or more (%u of 190 ms or more, worst "
+                    "%.0f ms), %u of them while the runtime's frame period named less than its refresh rate "
+                    "(its own spacewarp); the mod's GPU work was done before each: the wait is the runtime's",
+                    stalls, stalls190, worstMs, inSpacewarp);
+            }
+            stallSince = now;
+            stalls = stalls190 = inSpacewarp = 0;
+            worstMs = 0.0;
         }
     }
     if (!since) {
