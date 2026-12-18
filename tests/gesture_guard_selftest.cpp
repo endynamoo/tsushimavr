@@ -82,6 +82,39 @@ void TestRules() {
           off.HeldOff(gg::Gesture::HorseCall, -1, 1100) == kNone && off.Hands(gg::Owner::Clap) == gg::kBoth);
 }
 
+// Mushin's stance (MushinStance.h, 2026-12-18): Owner::Blade holds off what a closed fist at
+// the ribs could set off; the clap, a seal and the whistle hold the stance off.
+void TestBlade() {
+    gg::Guard b;
+    b.Note(gg::Owner::Blade, gg::kBoth, 1000);
+    Check("blade: holds off the horse call", b.HeldOff(gg::Gesture::HorseCall, -1, 1010) == gg::Owner::Blade);
+    Check("blade: ... the map scroll", b.HeldOff(gg::Gesture::MapScroll, 0, 1010) == gg::Owner::Blade);
+    Check("blade: ... the focus grip", b.HeldOff(gg::Gesture::FocusGrip, 1, 1010) == gg::Owner::Blade);
+    Check("blade: ... a gadget while held", b.HeldOff(gg::Gesture::Gadget, 0, 1010) == gg::Owner::Blade);
+    Check("blade: never the seals", b.HeldOff(gg::Gesture::Signs, -1, 1010) == kNone);
+    Check("blade: never itself", b.HeldOff(gg::Gesture::MushinStance, -1, 1010) == kNone);
+    b.Note(gg::Owner::Blade, 0, 2000);
+    Check("blade: a gadget free the moment it ends", b.HeldOff(gg::Gesture::Gadget, 0, 2000) == kNone);
+    Check("blade: the map 0.5 s after", b.HeldOff(gg::Gesture::MapScroll, 0, 2400) == gg::Owner::Blade &&
+                                        b.HeldOff(gg::Gesture::MapScroll, 0, 2500) == kNone);
+    gg::Guard c;
+    c.Note(gg::Owner::Clap, gg::kBoth, 1000);
+    Check("blade: the clap holds the stance off", c.HeldOff(gg::Gesture::MushinStance, -1, 1010) == gg::Owner::Clap);
+    c.Note(gg::Owner::Clap, 0, 1100);
+    Check("blade: ... and 0.5 s after", c.HeldOff(gg::Gesture::MushinStance, -1, 1500) == gg::Owner::Clap &&
+                                        c.HeldOff(gg::Gesture::MushinStance, -1, 1600) == kNone);
+    gg::Guard w;
+    w.Note(gg::Owner::Whistle, gg::HandBit(1), 1000);
+    Check("blade: the whistle holds it off while it lasts", w.HeldOff(gg::Gesture::MushinStance, -1, 1010) == gg::Owner::Whistle);
+    w.Note(gg::Owner::Whistle, 0, 1100);
+    Check("blade: ... not after", w.HeldOff(gg::Gesture::MushinStance, -1, 1100) == kNone);
+    gg::Guard f;
+    f.Note(gg::Owner::Fists, gg::kBoth, 1000);
+    Check("blade: free fists never hold it (they hold no weapon)", f.HeldOff(gg::Gesture::MushinStance, -1, 1010) == kNone);
+    Check("blade: names", std::string(gg::OwnerName(gg::Owner::Blade)).find("Mushin") != std::string::npos &&
+                              std::string(gg::GestureName(gg::Gesture::MushinStance)) == "Mushin's stance");
+}
+
 void TestParseAndReport() {
     Check("parse: no word is on", gg::Parse("").on && gg::Parse("horse_call_direct off\n").on);
     Check("parse: gesture_guard off", !gg::Parse("gesture_guard off").on);
@@ -290,6 +323,7 @@ void TestNormalUse() {
 
 int main() {
     TestRules();
+    TestBlade();
     TestParseAndReport();
     TestClapAndHorse();
     TestIbukiAndMap();

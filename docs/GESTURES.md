@@ -85,16 +85,18 @@ The owners are the stances that hold the hands. They are noted in every input fr
 | Seal | its hand (the fist seal: both) | `OneHandSeal.h` state is not Idle |
 | Fists | both hands | both hands free fists (grip and trigger at 0.6 or more, nothing held): Ibuki's or Raiken's chamber, the fist seal forming, a guard up |
 | Whistle | its hand | the horse call's pose is counting, pressed, or still held after its call (`PlayHorseCall`) |
+| Blade | both hands | Mushin's stance is held (counting, or begun and not let go): a weapon held, the hands at the ribs (`MushinStance.h`, 2026-12-18; noted in `UpdateRaikenStance`) |
 
 What each owner holds off:
 
 | Asks | held off by | after the owner ends |
 |---|---|---|
-| Horse call (either hand) | Clap, Seal, Fists | 0.5 s |
-| Map scroll take (its hand) | Clap, Seal, Fists | 0.5 s |
-| Focus grip (its hand) | Clap, Seal, Fists | 0.5 s |
-| Belt gadget take (its hand) | Clap, Seal; Fists only while they last | 0.25 s |
+| Horse call (either hand) | Clap, Seal, Fists, Blade | 0.5 s |
+| Map scroll take (its hand) | Clap, Seal, Fists, Blade | 0.5 s |
+| Focus grip (its hand) | Clap, Seal, Fists, Blade | 0.5 s |
+| Belt gadget take (its hand) | Clap, Seal; Fists and Blade only while they last | 0.25 s |
 | Clap and seals forming | Whistle | none |
+| Mushin's stance | Clap, Seal (0.5 s after); Whistle (none after) | as said |
 
 How it decides:
 

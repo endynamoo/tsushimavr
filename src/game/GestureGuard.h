@@ -19,7 +19,10 @@
 // kAfterMs after (a gadget's take: kGadgetAfterMs after the clap or a seal, not after the fists,
 // so a hand that opens from a punch grabs at once). The horse call's whistle (the thumb on the
 // rest at the mouth, counting or called and still held) holds off the clap and the seals from
-// forming. Whichever began first keeps the hands: a stance noted before a gesture asks wins; a
+// forming. Mushin's stance (MushinStance.h, 2026-12-18: a weapon held, the hands at the ribs)
+// holds off what the free fists do while it is held, and kAfterMs after (a gadget's take only
+// while held); the clap, a seal and the whistle hold it off as they do the seals. Whichever
+// began first keeps the hands: a stance noted before a gesture asks wins; a
 // gesture that already holds the hands (the scroll held, the focus on) is never taken away.
 //
 // vr_input.txt `gesture_guard on|off` (on with no file or no word, shipped on): off, nothing is
@@ -33,9 +36,9 @@
 namespace tsv::gestureguard {
 
 // What holds the hands (noted each input frame).
-enum class Owner : uint8_t { Clap, Seal, Fists, Whistle, Count };
+enum class Owner : uint8_t { Clap, Seal, Fists, Whistle, Blade, Count };
 // What asks.
-enum class Gesture : uint8_t { HorseCall, MapScroll, FocusGrip, Gadget, Signs, Count };
+enum class Gesture : uint8_t { HorseCall, MapScroll, FocusGrip, Gadget, Signs, MushinStance, Count };
 
 inline constexpr int kOwners = static_cast<int>(Owner::Count);
 inline constexpr int kGestures = static_cast<int>(Gesture::Count);
@@ -55,6 +58,7 @@ inline const char* OwnerName(Owner o) {
         case Owner::Seal: return "a one-hand or fist seal";
         case Owner::Fists: return "both hands closed into free fists (Ibuki's or Raiken's chamber)";
         case Owner::Whistle: return "the horse call's whistle";
+        case Owner::Blade: return "Mushin's stance (a weapon held, the hands at the ribs)";
         default: return "nothing";
     }
 }
@@ -66,6 +70,7 @@ inline const char* GestureName(Gesture g) {
         case Gesture::FocusGrip: return "the focus grip";
         case Gesture::Gadget: return "a belt gadget's take";
         case Gesture::Signs: return "the jutsu clap and seals";
+        case Gesture::MushinStance: return "Mushin's stance";
         default: return "?";
     }
 }
@@ -80,6 +85,7 @@ inline int64_t Holds(Owner o, Gesture g) {
                 case Gesture::MapScroll:
                 case Gesture::FocusGrip: return static_cast<int64_t>(kAfterMs);
                 case Gesture::Gadget: return static_cast<int64_t>(kGadgetAfterMs);
+                case Gesture::MushinStance: return static_cast<int64_t>(kAfterMs);
                 default: return -1;
             }
         case Owner::Fists:
@@ -91,7 +97,15 @@ inline int64_t Holds(Owner o, Gesture g) {
                 default: return -1;              // the fist seal is made of them
             }
         case Owner::Whistle:
-            return g == Gesture::Signs ? 0 : -1;
+            return g == Gesture::Signs || g == Gesture::MushinStance ? 0 : -1;
+        case Owner::Blade:
+            switch (g) {
+                case Gesture::HorseCall:
+                case Gesture::MapScroll:
+                case Gesture::FocusGrip: return static_cast<int64_t>(kAfterMs);
+                case Gesture::Gadget: return 0;  // only while held
+                default: return -1;
+            }
         default:
             return -1;
     }

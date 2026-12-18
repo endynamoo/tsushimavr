@@ -156,7 +156,7 @@ may change.
 | Right stick | Turn |
 | Right stick click | Tap to crouch or stand, hold 0.8 s to recenter (it buzzes). With the tanto in hand and an enemy in front who hasn't noticed you: Kage-Kubi |
 | Hold the right stick click, then push the left stick | D-pad, on every controller (PSVR2 Sense too; start the push within 0.8 s) |
-| Left stick click | L3 (run, gallop). With the left grip on the scabbard and the sword in it: Mushin on and off |
+| Left stick click | L3 (run, gallop). With the left grip on the scabbard and the sword in it, the thumb also pushes the hilt up (in combat Ki fills faster while it is up) |
 | Both stick clicks (L3 + R3) | Hide or show the frame-rate panel |
 | Left menu button | The mod's VR menu, one word a button: Resume, Game, Map, Quit, and the pages Inventory, War, Equipment, Samurai, Settings, Jutsu and Training. Press again or B to close |
 | Left menu button, Training | Start: the yard where you stand, three dummies ahead (one further off for the bow), a lesson strip for 12 lessons, Sparring (a sparring partner) and Reset (the dummies) on the same page. You can't die there |
@@ -226,7 +226,7 @@ ammunition back). The game's own Resolve (reviving) is separate and untouched. T
 
 | Skill | How | Ki |
 |---|---|---|
-| 🧪 **Mushin** (無心) | Left grip on the scabbard (sword sheathed), click the left stick: a toggle; click again or sheathe to end | 1 |
+| 🧪 **Mushin** (無心) | A weapon in hand, the other hand a fist (or on the handle), both chambered at your ribs, thumbs on the thumb rests (or on the sticks), held a moment: a toggle; hold it again or sheathe to end | 1 |
 | 🧪 **Raiken** (雷拳) | The fists chambered at your ribs, thumbs on the thumb rests (or on the sticks): a toggle | 1 |
 | 🧪 **Ibuki** (息吹) | The same chamber, thumbs off the thumb rests (or off the sticks), while Ki isn't full | free (fills Ki) |
 | 🧪 **Kage-Kubi** (影首) | The tanto in hand, an enemy who hasn't noticed you (or who stands in its smoke), tap the right stick click | 1 |
@@ -420,7 +420,8 @@ to come ([the weapon system](docs/WEAPON-SYSTEM.md)).
 
 ### Skills
 
-- ✅ **Mushin** ([how it works](docs/MUSHIN.md)): with the left grip on the scabbard, click the left stick. The world
+- ✅ **Mushin** ([how it works](docs/MUSHIN.md)): 🧪 hold a weapon and chamber both hands at your ribs, as Raiken's stance
+  (since 2026-12-18; the left stick click is the run's again). The world
   slows to a tenth while you keep your speed, hard swings dash you into the nearest enemy, and each strike chains to
   the enemy you look at. A storm rolls in, and clears when you sheathe. 🧪 A toggle for 1 Ki
   - ✅ **Enemy voices slow down with the world** (`voice_slow.txt`)

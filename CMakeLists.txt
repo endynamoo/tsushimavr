@@ -1388,6 +1388,19 @@ set_target_properties(mushin_selftest PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
 )
 
+# Offline checks for Mushin's stance (MushinStance.h, header only, 2026-12-18): Raiken's chamber
+# with a weapon held, what never counts (a guard in front, no weapon, a thumb up), the hold and
+# the toggle, the try log, mushin.txt's stance words and the Focus's stance. Run:
+#   build\bin\mushin_stance_selftest.exe
+add_executable(mushin_stance_selftest tests/mushin_stance_selftest.cpp)
+target_include_directories(mushin_stance_selftest PRIVATE src)
+target_compile_options(mushin_stance_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(mushin_stance_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
+
 # Offline checks for the arm-swing sprint (ArmSprint.h, header only): the detector on made-up
 # arms, the speed mapping, the stick merge, the L3 clicker and the step past the sprint. Run:
 #   build\bin\arm_sprint_selftest.exe

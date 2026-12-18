@@ -1030,6 +1030,13 @@ std::atomic<uint64_t> g_fistAt{0};
 // A weapon in that hand (the katana, the tanto, a pulled weapon), from the same PoseFingers;
 // the seal stance's "no weapon" (WeaponInHand, game/HandSigns.h).
 std::atomic<bool> g_handWeapon[2] = {};
+// Mushin's stance (MushinStance.h, HandHoldsWeapon / HandOnSecondGrip): a melee weapon as the
+// hand's real grip (the katana, the tanto, an enemy's; not the scabbard, a gadget or a pull on
+// its way), and the hand as the second grip on a handle (the left on the hilt, a fake grip).
+std::atomic<bool> g_handBlade[2] = {};
+std::atomic<bool> g_handSecond[2] = {};
+// The koiguchi (Koiguchi.h): the thumb holds the hilt up now (KoiguchiUp; Ki's in-combat boost).
+std::atomic<uint64_t> g_koiguchiUpAt{0};
 // no_katana.txt (JinArms.h Mode, docs/NO-KATANA.md): Jin owns no katana (the game's object stays
 // in his things, hidden: it lends the hits). Read with the other switches.
 std::atomic<bool> g_noKatana{false};
@@ -3949,6 +3956,8 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
         restoreWas = in.restore;
     }
     nativedraw::SwordDraw::Output out = sword.Update(in);
+    // The koiguchi up (the thumb on the guard, the hilt out of the scabbard's mouth): Ki's boost.
+    if (out.thumbUp > 0.5f) g_koiguchiUpAt.store(GetTickCount64(), std::memory_order_relaxed);
     if (noKatana) {
         out.reach[0] = -1.0f;
         out.reach[1] = -1.0f;
@@ -15821,6 +15830,11 @@ void PoseFingers(uintptr_t joints, uint32_t count, const nativedraw::SwordDraw::
         g_handFree[side].store(emptyHand[side], std::memory_order_relaxed);
         g_handWeapon[side].store(known && (holds[side] || pulled[side] || lent[side].coming),
                                  std::memory_order_relaxed);
+        g_handBlade[side].store(known && !pulled[side] &&
+                                    ((katanaHolds && katanaSide == side && !fake[side]) ||
+                                     (tantoHolds && tantoSide == side && !fake[side]) || lent[side].held),
+                                std::memory_order_relaxed);
+        g_handSecond[side].store(known && (fake[side] || (side == 0 && onHilt)), std::memory_order_relaxed);
         g_fistAt.store(GetTickCount64(), std::memory_order_relaxed);
         const float fist = fistEase[side].Update(fisting || reinFist, dt) * control;
         const bool empty = known && !holds[side] && !onReins && !xr::LeftTriggerHeld();
@@ -32509,6 +32523,23 @@ bool HandFree(int side) {
     const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
     if (side < 0 || side > 1 || at == 0 || GetTickCount64() - at > 300) return false;
     return g_handFree[side].load(std::memory_order_relaxed);
+}
+
+bool HandHoldsWeapon(int side) {
+    const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
+    if (side < 0 || side > 1 || at == 0 || GetTickCount64() - at > 300) return false;
+    return g_handBlade[side].load(std::memory_order_relaxed);
+}
+
+bool HandOnSecondGrip(int side) {
+    const uint64_t at = g_fistAt.load(std::memory_order_relaxed);
+    if (side < 0 || side > 1 || at == 0 || GetTickCount64() - at > 300) return false;
+    return g_handSecond[side].load(std::memory_order_relaxed);
+}
+
+bool KoiguchiUp() {
+    const uint64_t at = g_koiguchiUpAt.load(std::memory_order_relaxed);
+    return at != 0 && GetTickCount64() - at <= 150;
 }
 
 bool AimFrameNow(AimFrame* out) {

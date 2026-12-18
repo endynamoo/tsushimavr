@@ -10,6 +10,51 @@ not stop on anything, so that time seems to slow. It is proposed to the owner; t
 constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for the log (the file
 `mushin.txt`, the launcher's label and the controls row say it too).
 
+## The stance (2026-12-18, UNTESTED IN GAME)
+
+> "We need to change the button for Mushin to a gesture similar to raiken where you hold the
+> weapon and do the same stance to enter Mushin that way sprint gets a dedicated button."
+
+Mushin no longer begins by the kick (the left grip on the scabbard and L3). A left stick click is
+always the game's run; with the left grip on the scabbard it also pushes the hilt up (the
+koiguchi, [KOIGUCHI.md](KOIGUCHI.md), its own verified animation, unchanged), which in combat
+fills Ki faster (ki.txt `koiguchi_regen`, below). `kick l3` in `mushin.txt` brings the old kick
+back for a test.
+
+**The pose** (`src/game/MushinStance.h`, tested by `mushin_stance_selftest`): Raiken's chamber
+([RAIKEN.md](RAIKEN.md)) with a weapon held.
+
+- A melee weapon in a hand as its real grip: the katana, the tanto or an enemy's weapon (never
+  the scabbard, a gadget or a pull still on its way; `camera::HandHoldsWeapon`).
+- The other hand: a closed free fist (grip and trigger past 0.6), or the second grip on the same
+  handle (two hands, TwoHand.h), or a second weapon (dual wield).
+- Both thumbs on the thumb rests (or resting on the sticks on controllers without one,
+  ThumbSense.h).
+- At the ribs, by Raiken's ranges (raiken.txt `forward` `side` `below`, defaults -10 to 20 cm
+  ahead of the head, 10 to 36 cm out to each hand's own side, 28 to 60 cm below the head, scaled
+  by calibration.ini's height): both hands; with two hands on one handle, the weapon's hand, and
+  the second hand within 25 cm of it.
+- Optional (`stance upright <deg>`, 0 by default: not asked): the weapon hand's controller
+  pointing within that of straight up or down.
+
+Held 0.3 s (`stance hold`) it begins Mushin (its cost, 1 Ki; refusals are said as before); while
+Mushin runs, held 1 s (`stance end`) it ends it; sheathing still ends it. A guard out in front
+never counts (the hands must be at the ribs, out to their sides). Raiken asks for both hands
+free, this for a weapon: neither takes the other's.
+
+**The gesture guard** ([GESTURES.md](GESTURES.md), GestureGuard.h): while held (Owner `Blade`)
+it holds off the horse call, the map scroll, the focus grip (and 0.5 s after) and a belt gadget's
+take; the jutsu clap and a seal (0.5 s after) and the horse call's whistle hold it off.
+
+**The log** (to capture the owner's real pose, as RAIKEN-POSE): `Mushin: the stance TAKEN (...;
+left F ahead, S out, B below; right ...; N cm apart; the weapon hand (right) T deg from
+upright; thumb rests 1/1; grips, triggers; xK for the height): holding 0.3 s to begin`,
+`Mushin: the stance HELD 0.30 s: Mushin begins (its cost)`, `Mushin: BEGINS by the stance (a
+weapon held, the hands at the ribs): ...`, `Mushin: the stance let go after 0.12 s (why)`, and
+for a try that is not the stance (the hands ready but not at the ribs, held 0.25 s; at most one
+every 3 s) `Mushin: the stance tried, not taken: a hand not at its side of the ribs (...the same
+places...)`.
+
 ## The owner's design (2026-12-04, after bout 151)
 
 > "Make it easier: you can cut through the enemy's guard. This is a buff for Jin; right now
@@ -26,7 +71,7 @@ constant (`mushin::kName` in `src/game/Mushin.h`), so a rename is one line for t
 
 ## How it plays
 
-1. **The kick.** The left grip on the scabbard, the sword in it, and L3 or a firm push up of the
+1. **The kick** (until 2026-12-18; now the stance, above, and the kick only with `kick l3`). The left grip on the scabbard, the sword in it, and L3 or a firm push up of the
    left stick (over 0.7, after it was under 0.3: walking already pushed is no kick). The hilt
    pops up (NativeDraw's thumb push, the koiguchi; only the hilt: the game is asked to draw when
    the right hand pulls, since bout 208), both controllers give a deep pulse, and the
@@ -1169,8 +1214,8 @@ What the mod's guard model does with a real hit (RealHit.cpp `Meet`), and what c
 
 ## Settings: `mushin.txt`
 
-On in the launcher's tested settings (Combat: "Mushin: hand on the scabbard, push the hilt up
-with the left stick: a few seconds of focus, the world slowed"); read again while playing. Words
+On in the launcher's tested settings; begun by the stance since 2026-12-18 ("The stance" above);
+read again while playing. Words
 on any line:
 
 | Word | Default | Range |
@@ -1206,6 +1251,11 @@ on any line:
 | `swing_rate <pct>` (each draw-cut makes the drain this much faster, compounding) | 0 | 0 to 100 |
 | `speed <x>` (his ground run in the focus, times the game's sprint; 1: off) | 2 | 1 to 4 |
 | `locomotion native` (Jin's whole walk/run on his own clock in the focus, no layers; above, "Native locomotion") / `locomotion layered` | layered | |
+| `stance off` / `stance on` (the stance that begins and ends it, "The stance" above) | on | |
+| `stance hold <s>` (held this long to begin) | 0.3 | 0.1 to 3 |
+| `stance end <s>` (held this long to end, while it runs) | 1 | 0.1 to 3 |
+| `stance upright <deg>` (the weapon hand pointing within this of straight up or down; 0: not asked) | 0 | 0 to 80 |
+| `kick l3` (the old kick, the left grip on the scabbard and L3, begins and ends it too) | off | |
 
 ## The drain and the speed (2026-12-08, UNTESTED IN GAME)
 
@@ -1307,7 +1357,7 @@ taken: it already hit 1 this swing, and a stab stays in the first body (...)`.
 - **Resolve** (above), then the cost tuned with the owner.
 - **Dismemberment** (above).
 - Harder later (the owner): the guard cut off outside Mushin, or only for heavy swings.
-- A clip for the controls page: `mushin.gif` (docs/CONTROL-CLIPS.md).
+- A clip for the controls page: `mushin.gif` (docs/CONTROL-CLIPS.md); the stance needs a new one (2026-12-18).
 
 ## Every kill dismembers, 2026-12-14 (feat/mushin-dismember)
 

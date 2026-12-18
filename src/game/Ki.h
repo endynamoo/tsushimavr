@@ -26,6 +26,9 @@
 //   floor <keys>             at least this after a load or a respawn (2)
 //   regen <Ki/s>             out of combat only (0.05), up to `regen_to` keys (1)
 //   calm <s>                 out of combat: no aware enemy for this long (10)
+//   koiguchi_regen <x>       in combat, while the thumb holds the katana's hilt up (the koiguchi,
+//                            Koiguchi.h: the left grip on the scabbard and L3) and 1 s after, Ki
+//                            fills at `regen` times this (2: 0.1 Ki/s), up to `most`; 0: none
 //   cost <ability> <keys>    mushin kage_kubi iai raiken, and the jutsu: gofu hitodama urami onibi
 //                            ikazuchi tsukumo sumigakure ghost_host genjutsu kagefumi reigan
 //                            nukegara shijima kanashibari (the old chi_homura kemuri hachiman
@@ -297,6 +300,10 @@ struct Config {
     float floor = 2.0f;
     float regenTo = 1.0f;      // regen stops at this many keys
     uint64_t calmMs = 10000;   // out of combat after this long with no aware enemy
+    // The koiguchi's boost (2026-12-18, the owner: "bring back the hilt flick up ... and make it so
+    // that gives you increase ki regen during combat"): `regen` times this in combat while the
+    // hilt is up (KoiguchiBoost); 0: none.
+    float koiguchiRegen = 2.0f;
     float mushinDrain = 0.0f;  // s per key while Mushin runs (0: its cost once at the start)
     float mushinSwing = 0.0f;  // more per Mushin draw-cut
     Cost costs[kAbilities];
@@ -379,6 +386,9 @@ inline Config Parse(const std::string& text) {
                 ok = true;
             } else if (w == "regen_to" && v >= 0.0 && v <= kMostKeys) {
                 c.regenTo = static_cast<float>(v);
+                ok = true;
+            } else if (w == "koiguchi_regen" && v >= 0.0 && v <= 20.0) {
+                c.koiguchiRegen = static_cast<float>(v);
                 ok = true;
             } else if (w == "calm" && v >= 0.0 && v <= 600.0) {
                 c.calmMs = static_cast<uint64_t>(v * 1000.0 + 0.5);
@@ -549,6 +559,15 @@ public:
         return AddLocked(add);
     }
 
+    // In combat, the koiguchi's boost (KoiguchiBoost): `ms` at `regen` x `koiguchiRegen`, up to
+    // `most` (never takes Ki away). Returns what was added.
+    float KoiguchiRegen(uint64_t ms) {
+        std::lock_guard lock(lock_);
+        const float rate = config_.regen() * config_.koiguchiRegen;
+        if (!(rate > 0.0f) || have_ >= CapLocked()) return 0.0f;
+        return AddLocked(rate * static_cast<float>(ms) / 1000.0f);
+    }
+
     // A load or a respawn: at least `floor` keys. Returns what was added.
     float Floor() {
         std::lock_guard lock(lock_);
@@ -628,6 +647,39 @@ public:
 private:
     uint64_t lastCombat_ = 0;
     bool seen_ = false;
+};
+
+// --- The koiguchi's boost, in combat -------------------------------------------------------------
+
+// The thumb pushes the katana's hilt up (Koiguchi.h, the left grip on the scabbard and L3): in
+// combat (an aware enemy near, Jin up) Ki fills while it is up and kKoiguchiWindowMs after it
+// comes down (a flick counts). Nothing out of combat (the calm's regen is the one there).
+inline constexpr uint64_t kKoiguchiWindowMs = 1000;
+
+struct BoostOut {
+    bool on = false;     // the boost runs this look
+    bool began = false;  // ... and began now (the pulse, the log)
+    bool ended = false;  // it ended now
+};
+
+class KoiguchiBoost {
+public:
+    BoostOut Update(uint64_t now, bool up, bool combat, bool down) {
+        BoostOut out;
+        if (up) lastUp_ = now ? now : 1;
+        out.on = combat && !down && lastUp_ != 0 && now >= lastUp_ && now - lastUp_ <= kKoiguchiWindowMs;
+        out.began = out.on && !on_;
+        out.ended = !out.on && on_;
+        if (out.began) since_ = now;
+        on_ = out.on;
+        return out;
+    }
+    uint64_t since() const { return since_; }
+
+private:
+    uint64_t lastUp_ = 0;
+    uint64_t since_ = 0;
+    bool on_ = false;
 };
 
 // --- What the player reads -------------------------------------------------------------------
