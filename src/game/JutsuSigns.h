@@ -632,6 +632,45 @@ inline int Seed(Book* b, const handsigns::Config& file) {
     return n;
 }
 
+// --- The picker (the Jutsu page's Clap and Seal; the owner, 2026-12-18: "jutsu should have input picker in the
+// menu not something you have to gesture so it's more clear that it's changing") --------------------------
+
+// The clap's sign of a hand pick and a way: 'L' the left hand, 'R' the right, 'B' both, 'T' twisted (the two
+// opposite: Forward = left back + right forward). Its word in the book ("" none).
+inline std::string PickSign(char hand, bool forward) {
+    switch (hand) {
+        case 'L': return forward ? "L+90" : "L-90";
+        case 'R': return forward ? "R+90" : "R-90";
+        case 'B': return forward ? "L+90R+90" : "L-90R-90";
+        case 'T': return forward ? "L-90R+90" : "L+90R-90";
+        default: return "";
+    }
+}
+
+// `chain` with its sign at `level` (1..kMostLevels) set to `sign`: the ones before kept (a gap is not
+// allowed: a level past the end is the next one), the ones after kept.
+inline std::string ChainWith(const std::string& chain, int level, const std::string& sign) {
+    std::vector<std::string> words = handsigns::Words(chain);
+    const size_t at = level < 1 ? 0 : static_cast<size_t>(level - 1);
+    if (at < words.size()) {
+        words[at] = sign;
+    } else {
+        words.push_back(sign);
+    }
+    std::string out;
+    for (size_t i = 0; i < words.size() && i < static_cast<size_t>(kMostLevels); ++i) out += (i ? " " : "") + words[i];
+    return out;
+}
+
+// `chain` ending before `level` (Clear): the first `level - 1` signs; the first always stays.
+inline std::string ChainBefore(const std::string& chain, int level) {
+    const std::vector<std::string> words = handsigns::Words(chain);
+    const size_t keep = level < 2 ? 1 : static_cast<size_t>(level - 1);
+    std::string out;
+    for (size_t i = 0; i < words.size() && i < keep; ++i) out += (i ? " " : "") + words[i];
+    return out;
+}
+
 // --- Words ----------------------------------------------------------------------------------------
 
 // One sign as the player says it (the owner, 2026-12-18: "I don't understand the difference behind it so it

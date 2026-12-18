@@ -526,6 +526,18 @@ void TestMigration() {
     }());
 }
 
+void TestPicker() {
+    Check("pick: the clap's signs", sg::PickSign('L', true) == "L+90" && sg::PickSign('R', false) == "R-90" &&
+                                        sg::PickSign('B', true) == "L+90R+90" && sg::PickSign('T', true) == "L-90R+90" &&
+                                        sg::PickSign('T', false) == "L+90R-90" && sg::PickSign(0, true).empty());
+    Check("pick: a sign set, the rest kept", sg::ChainWith("R+90 L+90 R-90", 2, "L-90") == "R+90 L-90 R-90");
+    Check("pick: the next sign added", sg::ChainWith("R+90", 2, "L+90") == "R+90 L+90" &&
+                                           sg::ChainWith("R+90", 3, "L+90") == "R+90 L+90");
+    Check("pick: never more than three", sg::ChainWith("a b c", 4, "d") == "a b c");
+    Check("pick: Clear ends it there, the first stays", sg::ChainBefore("R+90 L+90 R-90", 2) == "R+90" &&
+                                                            sg::ChainBefore("R+90 L+90", 1) == "R+90");
+}
+
 void TestWords() {
     Check("words: a sign", sg::SignSays(sg::Way::Clap, "L-90R+90") == "left back + right forward" &&
                                sg::SignSays(sg::Way::Clap, "L+90R+90") == "both forward");
@@ -539,6 +551,7 @@ void TestWords() {
 int main() {
     TestDefaults();
     TestReserved();
+    TestPicker();
     TestUnique();
     TestSettle();
     TestLevels();

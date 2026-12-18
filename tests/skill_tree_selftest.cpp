@@ -509,7 +509,8 @@ bool Neutral(const std::string& text) {
 
 std::string KeyOfView(const PageState& s) {
     return std::to_string(static_cast<int>(s.view)) + "/" + std::to_string(static_cast<int>(s.school)) + "/" +
-           std::to_string(s.page) + "/" + s.node + "/" + std::to_string(static_cast<int>(s.from));
+           std::to_string(s.page) + "/" + s.node + "/" + std::to_string(static_cast<int>(s.from)) + "/" +
+           std::to_string(s.way) + "/" + std::to_string(s.level) + "/" + std::string(1, s.hand ? s.hand : '-');
 }
 
 // Every view reached by clicking every row: the limits, the one-word buttons, the text, a way back.
@@ -762,7 +763,27 @@ void TestPage() {
         Check("signs: a first sign taken is said",
               Says(p, "its first sign is Gofu's") || Says(p, std::string("its first sign is ") + js::ShownOf(js::Arts(), js::Spell::Gofu).name));
         Check("signs: Reset lit with an own chain", Has(p, "reset:tsukumo", true));
-        Check("signs: the recording said", Says(BuildAll(tk, six), "Recording the seal"));
+        Check("signs: the picker said", Says(BuildAll(tk, six), "pick each sign from a list"));
+        // The picker (the owner, 2026-12-18): Clap opens it at sign I; a hand, then a way; Back steps back.
+        {
+            PageState pk = tk;
+            Check("pick: Clap opens the picker", Go(&pk, ParseRow("clap:tsukumo"), six) && pk.view == View::Pick &&
+                                                   pk.way == 0 && pk.level == 1 && pk.hand == 0);
+            ig::PageContent pp = Build(pk, six);
+            Check("pick: the hands, one word each", Has(pp, "hand:L", true) && Has(pp, "hand:R", true) &&
+                                                       Has(pp, "hand:B", true) && Has(pp, "hand:T", true) && Says(pp, "Which hands"));
+            Check("pick: a hand", Go(&pk, ParseRow("hand:R"), six) && pk.hand == 'R');
+            pp = Build(pk, six);
+            Check("pick: then the way", Has(pp, "dir:forward", true) && Has(pp, "dir:back", true) && Says(pp, "Forward: the fingertips"));
+            Check("pick: Back to the hands", Go(&pk, ParseRow("back"), six) && pk.view == View::Pick && pk.hand == 0);
+            Go(&pk, ParseRow("hand:B"), six);
+            Check("pick: a way goes on to sign II", Go(&pk, ParseRow("dir:forward"), six) && pk.level == 2 && pk.hand == 0);
+            Check("pick: Done back to the signs", Go(&pk, ParseRow("done"), six) && pk.view == View::Signs);
+            PageState ps = tk;
+            Check("pick: Seal opens its tips", Go(&ps, ParseRow("seal:tsukumo"), six) && ps.way == 1 &&
+                                                   Has(Build(ps, six), "tip:in", true) && Has(Build(ps, six), "tip:out", true));
+            Check("pick: no Clear at sign I", Has(Build(ps, six), "clear", false));
+        }
         // A long page: whole lines, More for the rest, the name again on the next part, round to the first.
         {
             const ig::PageContent all = BuildAll(tk, six);

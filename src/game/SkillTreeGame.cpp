@@ -257,24 +257,62 @@ bool Row(const std::string& id, std::string* status) {
     }
     const RowAsk a = ParseRow(id);
     using W = RowAsk::What;
-    if (a.what == W::Clap || a.what == W::Seal || a.what == W::Reset) {
+    if (a.what == W::Reset) {
         // The art's own signs (JutsuSigns.h, docs/JUTSU-SIGNS.md).
         const Node* n = NodeOf(a.id);
         jutsu::Spell spell = jutsu::Spell::Count;
         if (!n || !SpellFor(*n, &spell) || !jutsu::signs::Editable(spell)) return false;
-        if (a.what == W::Reset) {
-            jutsu::loadout::ResetSigns(spell);
-            *status = std::string(n->name) + ": the shipped signs again.";
+        jutsu::loadout::ResetSigns(spell);
+        *status = std::string(n->name) + ": the shipped signs again.";
+        return true;
+    }
+    if (a.what == W::Seal) {  // the picker opens (Go), never for an art of two hands only
+        const Node* n = NodeOf(a.id);
+        jutsu::Spell spell = jutsu::Spell::Count;
+        if (!n || !SpellFor(*n, &spell) || jutsu::signs::TwoHandsOnly(spell)) return false;
+    }
+    if (a.what == W::Dir || a.what == W::Tip || a.what == W::Clear) {
+        // The picker (SkillTree.h View::Pick): the sign picked is stored as the art's (JutsuSigns.h Record: a
+        // first sign another equipped art has, or the Guide's, is refused and said), then the next sign.
+        namespace sg = jutsu::signs;
+        PageState page;
+        {
+            std::lock_guard lock(g_mu);
+            page = g_page;
+        }
+        const Node* n = NodeOf(page.node);
+        jutsu::Spell spell = jutsu::Spell::Count;
+        if (page.view != View::Pick || !n || !SpellFor(*n, &spell) || !sg::Editable(spell)) return false;
+        const sg::Way way = page.way == 0 ? sg::Way::Clap : sg::Way::Seal;
+        const jutsu::loadout::Snap snap = jutsu::loadout::Snapshot();
+        const std::string chain = sg::ChainOf(snap.loadout.book, spell, way);
+        std::string made;
+        if (a.what == W::Clear) {
+            made = sg::ChainBefore(chain, page.level);
+        } else if (way == sg::Way::Clap) {
+            made = sg::ChainWith(chain, page.level, sg::PickSign(page.hand, a.id == "forward"));
+        } else {
+            made = sg::ChainWith(chain, page.level, a.id);
+        }
+        std::string say;
+        const sg::Took took = jutsu::loadout::Recorded(spell, way, made, &say);
+        const bool kept = took == sg::Took::Kept || took == sg::Took::Same;
+        Log("jutsu signs: the Jutsu page's picker: %s's %s sign %d -> \"%s\": %s", n->id, sg::WayId(way), page.level,
+            made.c_str(), sg::TookName(took));
+        if (kept) {
+            jutsusound::Learned();
+        } else {
+            jutsusound::Fizzle();
+        }
+        *status = std::string(n->name) + ": " + say + ".";
+        std::lock_guard lock(g_mu);
+        if (!kept) {
+            g_page.hand = 0;  // the same sign again, another pick
             return true;
         }
-        const jutsu::signs::Way way = a.what == W::Clap ? jutsu::signs::Way::Clap : jutsu::signs::Way::Seal;
-        if (way == jutsu::signs::Way::Seal && jutsu::signs::TwoHandsOnly(spell)) return false;
-        jutsu::signs::ArmRecord(spell, way, GetTickCount64());
-        Log("jutsu signs: the Jutsu page asks a recording of %s's %s chain (%.0f s): the menu closes", n->id,
-            jutsu::signs::WayId(way), jutsu::signs::kRecordMs / 1000.0);
-        *status = way == jutsu::signs::Way::Clap ? "Clap, then make up to three signs." : "Seal, then make up to three tips.";
-        ingamemenu::Close("recording a jutsu's signs");
-        return true;
+        PageIn in = PageInput(snap, &g_state);
+        in.settings = g_settings;
+        return Go(&g_page, a, in);
     }
     if (a.what == W::Equip || a.what == W::Unequip) {
         const Node* n = NodeOf(a.id);

@@ -1112,7 +1112,7 @@ inline std::string UnknownIds(const State& st) {
 // --- The page (InGameMenu.h, PageContent::side) -----------------------------------------------
 
 // Replace: whose slot `node` takes; Signs: the art's own sign chains (JutsuSigns.h, docs/JUTSU-SIGNS.md).
-enum class View : uint8_t { Home, School, Node, Loadout, Respec, Replace, Signs };
+enum class View : uint8_t { Home, School, Node, Loadout, Respec, Replace, Signs, Pick };
 
 struct PageState {
     View view = View::Home;
@@ -1122,6 +1122,9 @@ struct PageState {
     View from = View::Home;   // Node: where Back goes (a school or the loadout)
     int fromPage = 0;
     int text = 0;             // which page of a long text (More); back to 0 at any other press
+    int way = 0;              // Pick: 0 the clap, 1 the seal
+    int level = 1;            // Pick: the sign being picked (1..3)
+    char hand = 0;            // Pick, the clap: the hands picked ('L', 'R', 'B', 'T'), 0 not yet
 };
 
 // What the player reads of an art now, when it is not the node's own: the old spell's, while that one
@@ -1157,7 +1160,7 @@ struct RowAsk {
     // Signs: the art's chains; Clap, Seal: record one (the game side); Reset: both back to the shipped.
     enum class What : uint8_t {
         None, School, Node, Loadout, Respec, Next, Back, Learn, Equip, Unequip, Confirm, Swap, Replace,
-        Signs, Clap, Seal, Reset, More
+        Signs, Clap, Seal, Reset, More, Hand, Dir, Tip, Clear, Done
     };
     What what = What::None;
     std::string id;  // the school's or the node's
@@ -1170,6 +1173,8 @@ inline RowAsk ParseRow(const std::string& id) {
     if (id == "respec") a.what = W::Respec;
     if (id == "next") a.what = W::Next;
     if (id == "more") a.what = W::More;
+    if (id == "clear") a.what = W::Clear;
+    if (id == "done") a.what = W::Done;
     if (id == "back") a.what = W::Back;
     if (id == "confirm") a.what = W::Confirm;
     if (a.what != W::None) return a;
@@ -1188,6 +1193,9 @@ inline RowAsk ParseRow(const std::string& id) {
     if (verb == "clap" && NodeOf(a.id)) a.what = W::Clap;
     if (verb == "seal" && NodeOf(a.id)) a.what = W::Seal;
     if (verb == "reset" && NodeOf(a.id)) a.what = W::Reset;
+    if (verb == "hand" && a.id.size() == 1 && std::string("LRBT").find(a.id[0]) != std::string::npos) a.what = W::Hand;
+    if (verb == "dir" && (a.id == "forward" || a.id == "back")) a.what = W::Dir;
+    if (verb == "tip" && (a.id == "forward" || a.id == "back" || a.id == "in" || a.id == "out")) a.what = W::Tip;
     if (a.what == W::None) a.id.clear();
     return a;
 }
@@ -1246,6 +1254,36 @@ inline bool Go(PageState* st, const RowAsk& a, const PageIn& in) {
         case W::More:
             ++st->text;  // Build wraps it round
             return true;
+        // The picker: Clap or Seal opens it at the first sign; a hand, then a way (the clap), or a tip (the seal)
+        // sets the sign (SkillTreeGame.cpp stores it) and goes on to the next; Clear ends the chain there, Done
+        // goes back to the art's signs.
+        case W::Clap:
+        case W::Seal: {
+            const Node* n = NodeOf(a.id);
+            if (!n || st->view != View::Signs) return false;
+            st->view = View::Pick;
+            st->node = n->id;
+            st->way = a.what == W::Clap ? 0 : 1;
+            st->level = 1;
+            st->hand = 0;
+            return true;
+        }
+        case W::Hand:
+            if (st->view != View::Pick || st->way != 0) return false;
+            st->hand = a.id[0];
+            return true;
+        case W::Dir:
+        case W::Tip:
+            if (st->view != View::Pick) return false;
+            st->hand = 0;
+            st->level = st->level >= jutsu::signs::kMostLevels ? jutsu::signs::kMostLevels : st->level + 1;
+            return true;
+        case W::Clear:
+        case W::Done:
+            if (st->view != View::Pick) return false;
+            st->view = View::Signs;
+            st->hand = 0;
+            return true;
         case W::School: {
             School s = School::Combat;
             if (!SchoolOfId(a.id, &s)) return false;
@@ -1303,6 +1341,14 @@ inline bool Go(PageState* st, const RowAsk& a, const PageIn& in) {
             return true;
         }
         case W::Back:
+            if (st->view == View::Pick) {  // a step back: the hands again, else the art's signs
+                if (st->hand) {
+                    st->hand = 0;
+                } else {
+                    st->view = View::Signs;
+                }
+                return true;
+            }
             if (st->view == View::Replace || st->view == View::Signs) {  // back to the art
                 st->view = View::Node;
                 st->page = 0;
@@ -1642,17 +1688,53 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
                 }
             }
             for (const std::string& line : notes) addWrapped(line, 1);
-            if (in.recording == spell) {
-                addWrapped(std::string("Recording the ") + (in.recordingWay == sg::Way::Clap ? "clap" : "seal") +
-                               ": make up to three signs; rest your hands to finish.",
-                           1);
-            } else {
-                addWrapped("Clap or Seal to record new signs: the menu closes, then make them.", 1);
-            }
+            addWrapped("Clap or Seal: pick each sign from a list.", 1);
             const bool own = sg::IsOwn(in.book, spell, sg::Way::Clap) || sg::IsOwn(in.book, spell, sg::Way::Seal);
             p.rows.push_back(Row(std::string("clap:") + n->id, "Clap"));
             p.rows.push_back(Row(std::string("seal:") + n->id, "Seal", !sg::TwoHandsOnly(spell)));
             p.rows.push_back(Row(std::string("reset:") + n->id, "Reset", own));
+            p.rows.push_back(Row("back", "Back"));
+            return p;
+        }
+        case View::Pick: {
+            namespace sg = jutsu::signs;
+            const Node* n = NodeOf(st.node);
+            jutsu::Spell spell = jutsu::Spell::Count;
+            if (!n || !SpellFor(*n, &spell) || !sg::Editable(spell)) return Build(PageState{}, in);
+            const sg::Way way = st.way == 0 ? sg::Way::Clap : sg::Way::Seal;
+            const std::string chain = sg::ChainOf(in.book, spell, way);
+            const int level = st.level < 1 ? 1 : st.level;
+            std::snprintf(b, sizeof(b), ": %s, sign %s", way == sg::Way::Clap ? "Clap" : "Seal", Roman(level));
+            add(NameNow(*n, in) + b);
+            addWrapped("Now: " + (chain.empty() ? std::string("none") : sg::ChainSays(way, chain, 3, 3)), 2);
+            if (way == sg::Way::Clap && !st.hand) {
+                add("Which hands tip? Twist: one forward,");
+                add("one back.");
+                p.rows.push_back(Row("hand:L", "Left"));
+                p.rows.push_back(Row("hand:R", "Right"));
+                p.rows.push_back(Row("hand:B", "Both"));
+                p.rows.push_back(Row("hand:T", "Twist"));
+            } else if (way == sg::Way::Clap) {
+                const char* whose = st.hand == 'L' ? "the left hand" : st.hand == 'R' ? "the right hand"
+                                    : st.hand == 'B'                ? "both hands"
+                                                                    : "a twist (right, left the other way)";
+                add(std::string("Picked: ") + whose + ".");
+                add("Which way does it tip?");
+                add("Forward: the fingertips away from you.");
+                add("Back: the fingertips toward you.");
+                p.rows.push_back(Row("dir:forward", "Forward"));
+                p.rows.push_back(Row("dir:back", "Back"));
+            } else {
+                add("Which way does the fist tip? In: toward");
+                add("your middle. Out: away from it.");
+                p.rows.push_back(Row("tip:forward", "Forward"));
+                p.rows.push_back(Row("tip:back", "Back"));
+                p.rows.push_back(Row("tip:in", "In"));
+                p.rows.push_back(Row("tip:out", "Out"));
+            }
+            const int count = static_cast<int>(handsigns::Words(chain).size());
+            p.rows.push_back(Row("clear", "Clear", level >= 2 && level <= count));
+            p.rows.push_back(Row("done", "Done"));
             p.rows.push_back(Row("back", "Back"));
             return p;
         }
