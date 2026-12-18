@@ -30,12 +30,13 @@ Status: a prototype. Nothing here has run in the headset.
   for tests). A cast from anywhere else (level 0) plays at the rank learned, as before.
 - **The only conflict rule**: among the arts that cast now (the loadout's equipped arts; with
   jutsu_loadout.txt off, every art, the equipped first) no two share a FIRST sign in the same way.
-  After the first sign the chain is that art's alone. Reserved first signs: the Guide's (`L-90`; one
-  hand `out`, its chain `out out`) and the secret's (`L+90R-90`, never shown). Kanashibari's chain
+  After the first sign the chain is that art's alone. Reserved first signs: the Guide's (`L-90`; for one
+  hand only its whole chain `out out` is reserved, `out` alone is free since 2026-12-18) and the secret's (`L+90R-90`, never shown). Kanashibari's chain
   (`L+90R-90 out in`) and the Guide's are fixed: not in the book, never editable.
 - Limits of the ways: the clap has 8 plain signs, 6 free first signs (enough for 6 slots). The seal
-  has 4 tips, `out` reserved: **at most 3 equipped arts can have a one-hand chain at once**. The rest
-  cast with two hands until the player gives them a free first tip.
+  has 4 tips, all free as first tips (the owner, 2026-12-18: "free it up"): **at most 4 equipped arts can
+  have a one-hand chain at once**. An art that starts with `out` waits `alone` even at rank I (it could still
+  become the Guide's `out out`).
 
 ## Storage
 

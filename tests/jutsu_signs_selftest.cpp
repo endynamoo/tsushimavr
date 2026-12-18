@@ -196,8 +196,10 @@ void TestReserved() {
     Check("reserved: the Guide's first sign refused", r.took == sg::Took::Reserved && r.other == Spell::Guide);
     r = sg::Record(&b, Spell::Gofu, sg::Way::Clap, "L+90R-90", eq);
     Check("reserved: the secret's first sign refused", r.took == sg::Took::Reserved && r.other == Spell::Kanashibari);
+    r = sg::Record(&b, Spell::Gofu, sg::Way::Seal, "out out back", eq);
+    Check("reserved: the seal's out out refused (the Guide's)", r.took == sg::Took::Reserved && r.other == Spell::Guide);
     r = sg::Record(&b, Spell::Gofu, sg::Way::Seal, "out in", eq);
-    Check("reserved: the seal's out refused (the Guide's)", r.took == sg::Took::Reserved);
+    Check("free: the seal's out is a first tip now (the owner)", r.took == sg::Took::Kept || r.took == sg::Took::Same);
     r = sg::Record(&b, Spell::Gofu, sg::Way::Clap, "R+90 L-90 L+90R-90", eq);
     Check("reserved: as a later sign the Guide's and the secret's are fine", r.took == sg::Took::Same || r.took == sg::Took::Kept);
     r = sg::Record(&b, Spell::Kanashibari, sg::Way::Clap, "R+90", eq);
@@ -241,7 +243,7 @@ void TestUnique() {
     int ranks[jutsu::kSpells];
     Ranks(ranks, 1);
     const sg::Plan p = sg::MakePlan(none, eq, ranks);
-    Check("seal: at most 3 equipped arts have a chain", p.rows[1].size() <= 3 && p.rows[1].size() >= 1);
+    Check("seal: at most 4 equipped arts have a chain", p.rows[1].size() <= 4 && p.rows[1].size() >= 1);
     bool firstsDiffer = true;
     for (size_t a = 0; a < p.rows[1].size(); ++a) {
         for (size_t c = a + 1; c < p.rows[1].size(); ++c) {
@@ -289,13 +291,13 @@ void TestSettle() {
     int ranks[jutsu::kSpells];
     Ranks(ranks, 1);
     const sg::Plan p = sg::MakePlan(d, FirstRun(), ranks);
-    Check("settle: the seal gives at most 3", p.rows[1].size() == 3);
+    Check("settle: the seal gives at most 4 (every tip; `out out` the Guide's)", p.rows[1].size() == 4);
     bool none = false;
     for (const std::string& s : said3) none = none || s.find("no first sign is free") != std::string::npos;
     Check("settle: said when no first sign is free", none);
     // The plan after a settle has every equipped art's clap.
     const sg::Plan q = sg::MakePlan(b, after, ranks);
-    Check("settle: every clap chain in the plan", q.rows[0].size() == 6 && q.left.size() == 3);
+    Check("settle: every clap chain in the plan, two left without a seal tip", q.rows[0].size() == 6 && q.left.size() == 2);
 }
 
 void TestLevels() {

@@ -53,8 +53,10 @@ inline bool WayOfId(const std::string& id, Way* out) {
 //
 // Today's first signs kept where they can be: the first-run six (Gofu, Hitodama, Urami, Onibi, Ikazuchi,
 // Tsukumo) and the owner's six (Urami, Sumigakure, Ikazuchi, Tsukumo, Genjutsu, the secret) each have
-// six different first clap signs (tests/jutsu_signs_selftest.cpp). The seal has 4 tips and `out` is the
-// Guide's: at most 3 equipped arts have a seal chain at once.
+// six different first clap signs (tests/jutsu_signs_selftest.cpp). The seal has 4 tips, all free as a first
+// tip (the owner, 2026-12-18: "free it up"): the Guide is `out out`, so only a chain that STARTS `out out`
+// is reserved. At most 4 equipped arts have a seal chain at once; an art whose first tip is `out` waits
+// `alone` at the clasp even at rank I (`out` might still become the Guide's `out out`).
 struct Default {
     Spell spell;
     const char* clap;
@@ -82,12 +84,12 @@ inline constexpr const char* kSecretClap = "L+90R-90 out in";
 inline constexpr const char* kGuideClap = "L-90";
 inline constexpr const char* kGuideSeal = "out out";
 
-// The plain signs a chain may use, in the order a free first sign is given (the last two are reserved
-// as first signs).
+// The plain signs a chain may use, in the order a free first sign is given (the clap's last two are
+// reserved as first signs; every seal tip may be one, 2026-12-18).
 inline constexpr const char* kClapSigns[] = {"R+90", "L+90", "R-90", "L+90R+90", "L-90R-90", "L-90R+90", "L-90", "L+90R-90"};
 inline constexpr int kClapFirsts = 6;
 inline constexpr const char* kSealSigns[] = {"forward", "in", "back", "out"};
-inline constexpr int kSealFirsts = 3;
+inline constexpr int kSealFirsts = 4;
 
 inline bool Fixed(Spell s) { return s == Spell::Kanashibari || s == Spell::Guide; }
 
@@ -165,7 +167,15 @@ inline Spell ReservedBy(Way w, const std::string& first) {
         if (first == FirstOf(kSecretClap)) return Spell::Kanashibari;
         return Spell::Count;
     }
-    return first == FirstOf(kGuideSeal) ? Spell::Guide : Spell::Count;
+    return Spell::Count;  // every seal tip may start an art's chain; `out out` is the Guide's (ReservedChain)
+}
+
+// The fixed art a whole chain of the way runs into, else Spell::Count: the seal's `out out` (the Guide's).
+inline Spell ReservedChain(Way w, const std::string& chain) {
+    if (w != Way::Seal) return Spell::Count;
+    const std::string g = kGuideSeal;
+    return chain.compare(0, g.size(), g) == 0 && (chain.size() == g.size() || chain[g.size()] == ' ') ? Spell::Guide
+                                                                                                      : Spell::Count;
 }
 
 // --- The book -------------------------------------------------------------------------------------
@@ -280,6 +290,7 @@ inline Plan MakePlan(const Book& b, const std::vector<Spell>& casting, const int
             if (chain.empty()) continue;
             const std::string first = FirstOf(chain);
             Spell by = ReservedBy(way, first);
+            if (by == Spell::Count) by = ReservedChain(way, chain);
             for (const auto& t : taken) {
                 if (by == Spell::Count && t.first == first) by = t.second;
             }
@@ -353,9 +364,16 @@ inline int Settle(Book* b, const std::vector<Spell>& equipped, const std::vector
             if (replaced != Spell::Count && !has(incumbents, s)) pick.push_back(FirstOf(ChainOf(*b, replaced, way)));
             const int firsts = way == Way::Clap ? kClapFirsts : kSealFirsts;
             for (int i = 0; i < firsts; ++i) pick.push_back(way == Way::Clap ? kClapSigns[i] : kSealSigns[i]);
+            std::string rest;
+            const std::vector<std::string> words = handsigns::Words(chain);
+            for (size_t i = 1; i < words.size(); ++i) rest += " " + words[i];
             std::string free;
             for (const std::string& f : pick) {
-                if (free.empty() && !f.empty() && takenBy(f) == Spell::Count) free = f;
+                // Never a chain that runs into the Guide's (`out` then `out`).
+                if (free.empty() && !f.empty() && takenBy(f) == Spell::Count &&
+                    ReservedChain(way, f + rest) == Spell::Count) {
+                    free = f;
+                }
             }
             const char* whose = by == Spell::Guide ? "the Guide's" : by == Spell::Kanashibari ? "reserved" : nullptr;
             const std::string was = whose ? whose : std::string(SpellId(by)) + "'s";
@@ -367,9 +385,6 @@ inline int Settle(Book* b, const std::vector<Spell>& equipped, const std::vector
                 }
                 continue;
             }
-            std::string rest;
-            const std::vector<std::string> words = handsigns::Words(chain);
-            for (size_t i = 1; i < words.size(); ++i) rest += " " + words[i];
             SetChain(b, s, way, free + rest);
             taken.emplace_back(free, s);
             ++changed;
@@ -538,6 +553,7 @@ inline Recorded Record(Book* b, Spell s, Way w, const std::string& made, const s
     }
     const std::string first = FirstOf(r.chain);
     r.other = ReservedBy(w, first);
+    if (r.other == Spell::Count) r.other = ReservedChain(w, r.chain);
     if (r.other != Spell::Count) {
         r.took = Took::Reserved;
         return r;
