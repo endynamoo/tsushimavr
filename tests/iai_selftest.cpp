@@ -730,6 +730,112 @@ void TestReadyCue() {
     Check("ready: never while not ready", !cue.Update(9000, false, false) && !cue.Update(9100, true, false));
 }
 
+// 2026-12-18 (bout 390): READY named 3D13BF85000 at 8.0 m, the draw chose 3D16534F000 at 15.0 m behind
+// a wall, and the dash was refused. Rank's order, the walled passed by, the Sight table, the wait.
+void TestWalledChoice() {
+    Settings s = Parse(true, "dash_reach 20");
+    Check("walled: dash_reach 20 m", s.dash && Near(s.dashReach, 2000.0f));
+    auto at = [](float m, float deg) {
+        Foe f;
+        f.dx = m * 100.0f * std::cos(deg / 57.2957795f);
+        f.dy = m * 100.0f * std::sin(deg / 57.2957795f);
+        return f;
+    };
+    // The bout-390 shape: 15 m at 1 deg is the best fit (the near one off to the side), but walled.
+    Foe foes[4] = {at(15.0f, 1.0f), at(8.0f, 30.0f), at(25.0f, 0.0f), at(2.0f, 170.0f)};
+    Choice ranked[kMostTried];
+    int walled = -1;
+    int n = Rank(foes, 4, true, 0.0f, s, ranked, kMostTried, true, &walled);
+    Check("walled: two in the cone, the 15 m one at 1 deg the better fit",
+          n == 2 && walled == 0 && ranked[0].pick == 0 && ranked[1].pick == 1 &&
+              ranked[0].reach == Reach::Dash);
+    Choice c = Choose(foes, 4, true, 0.0f, s);
+    Check("walled: Choose is Rank's first", n >= 1 && c.pick == ranked[0].pick &&
+                                                 c.reach == ranked[0].reach && c.walled == 0);
+    // The far one's line found blocked: passed by, the reachable one taken, the pass counted.
+    foes[0].walled = true;
+    c = Choose(foes, 4, true, 0.0f, s);
+    Check("walled: the walled one passed by, the 8 m one taken",
+          c.pick == 1 && c.reach == Reach::Dash && c.walled == 1);
+    n = Rank(foes, 4, true, 0.0f, s, ranked, kMostTried, true, &walled);
+    Check("walled: Rank without him", n == 1 && ranked[0].pick == 1 && walled == 1);
+    n = Rank(foes, 4, true, 0.0f, s, ranked, kMostTried, false, &walled);
+    Check("walled: walls not counted (the ask), both", n == 2 && walled == 0);
+    // Every one in the cone walled: none (an empty flash, no dash).
+    foes[1].walled = true;
+    c = Choose(foes, 4, true, 0.0f, s);
+    Check("walled: all walled, none", c.reach == Reach::None && c.pick == -1 && c.walled == 2);
+    // A cut where he stands is never passed by for a wall (no line to fly).
+    Foe close[2] = {at(2.0f, 0.0f), at(6.0f, 0.0f)};
+    close[0].walled = true;
+    c = Choose(close, 2, true, 0.0f, s);
+    Check("walled: within reach, a wall does not matter", c.pick == 0 && c.reach == Reach::Cut &&
+                                                             c.walled == 0);
+
+    // Rank's order and ties: the better fit first, equal fits as listed.
+    Foe line[5] = {at(12.0f, 0.0f), at(6.0f, 0.0f), at(9.0f, 0.0f), at(6.0f, 0.0f), at(4.0f, 0.0f)};
+    Choice all[kRankMost];
+    n = Rank(line, 5, true, 0.0f, s, all, kRankMost);
+    Check("rank: all five, nearest first",
+          n == 5 && all[0].pick == 4 && all[1].pick == 1 && all[2].pick == 3 && all[3].pick == 2 &&
+              all[4].pick == 0);
+    n = Rank(line, 5, true, 0.0f, s, all, 2);
+    Check("rank: the best two only", n == 2 && all[0].pick == 4 && all[1].pick == 1);
+    n = Rank(line, 5, true, 0.0f, s, all, 0);
+    Check("rank: none asked", n == 0);
+    // An attacker within reach before a nearer one that is not.
+    Foe atk[2] = {at(1.0f, 0.0f), at(2.5f, 10.0f)};
+    atk[1].attacking = true;
+    c = Choose(atk, 2, true, 0.0f, s);
+    Check("rank: the attacker within reach first (as before)", c.pick == 1);
+
+    // The lines asked for: the first kMostTried DASH candidates, walls not counted.
+    Foe ask[6] = {at(2.0f, 0.0f), at(5.0f, 0.0f), at(7.0f, 0.0f), at(9.0f, 0.0f), at(11.0f, 0.0f),
+                  at(6.0f, 120.0f)};
+    ask[1].walled = true;
+    int picks[kMostTried] = {-1, -1, -1};
+    const int k = SightCandidates(ask, 6, true, 0.0f, s, picks);
+    Check("sight: the first three dash candidates", k == 3 && picks[0] == 1 && picks[1] == 2 &&
+                                                        picks[2] == 3);
+    Settings noDash = Parse(true, "dash off");
+    Check("sight: no dash, none asked", SightCandidates(ask, 6, true, 0.0f, noDash, picks) == 0);
+
+    // The Sight table: fresh answers, change seen, the oldest given up.
+    Sight sight;
+    Check("sight: unknown at first", sight.Of(0x100, 1000) == Line::Unknown);
+    Check("sight: a first note was unknown", sight.Note(0x100, true, 1000) == Line::Unknown);
+    Check("sight: walled while fresh", sight.Of(0x100, 1000 + kSightFreshMs) == Line::Walled);
+    Check("sight: stale, unknown", sight.Of(0x100, 1001 + kSightFreshMs) == Line::Unknown);
+    Check("sight: a change returns the line before", sight.Note(0x100, false, 2000) == Line::Walled);
+    Check("sight: clear now", sight.Of(0x100, 2000) == Line::Clear);
+    Check("sight: no one: unknown", sight.Note(0, true, 2000) == Line::Unknown &&
+                                        sight.Of(0, 2000) == Line::Unknown);
+    for (uintptr_t w = 1; w <= Sight::kMost; ++w) sight.Note(0x200 + w, true, 3000 + w);
+    Check("sight: the oldest given up for a new one", sight.Of(0x100, 3100) == Line::Unknown &&
+                                                          sight.Of(0x201, 3100) == Line::Walled &&
+                                                          sight.Of(0x200 + Sight::kMost, 3100) == Line::Walled);
+    sight.Note(0x300, false, 3500);
+    Check("sight: the next oldest given up", sight.Of(0x201, 3500) == Line::Unknown &&
+                                                 sight.Of(0x202, 3500) == Line::Walled &&
+                                                 sight.Of(0x300, 3500) == Line::Clear);
+
+    // The ready tick waits for an unknown line on a dash, at most kSightWaitMs.
+    Choice dash;
+    dash.reach = Reach::Dash;
+    dash.pick = 0;
+    Choice cut = dash;
+    cut.reach = Reach::Cut;
+    Check("wait: a dash, unknown, not started", WaitForSight(dash, Line::Unknown, 0, 5000));
+    Check("wait: a dash, unknown, within the wait", WaitForSight(dash, Line::Unknown, 5000, 5000 + kSightWaitMs - 1));
+    Check("wait: a dash, unknown, the wait over", !WaitForSight(dash, Line::Unknown, 5000, 5000 + kSightWaitMs));
+    Check("wait: a dash, the line known", !WaitForSight(dash, Line::Clear, 0, 5000) &&
+                                              !WaitForSight(dash, Line::Walled, 0, 5000));
+    Check("wait: a cut never waits", !WaitForSight(cut, Line::Unknown, 0, 5000));
+    Check("wait: none never waits", !WaitForSight(Choice{}, Line::Unknown, 0, 5000));
+    Check("sight: the names", std::strcmp(LineName(Line::Walled), "a wall between") == 0 &&
+                                  std::strcmp(LineName(Line::Unknown), "not known") == 0);
+}
+
 int main() {
     TestSettings();
     TestAcross();
@@ -745,6 +851,7 @@ int main() {
     TestLoggedDraws();
     TestLookedAt();
     TestReadyCue();
+    TestWalledChoice();
     std::printf("iai_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
