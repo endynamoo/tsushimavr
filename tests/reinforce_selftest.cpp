@@ -43,7 +43,9 @@ void TestParse() {
           s.on && !s.probe && Near(s.delayS, 60.0f) && Near(s.leastS, 25.0f) && Near(s.gapS, 40.0f) &&
               Near(s.gapHeat, 30.0f) && Near(s.startHeat, 50.0f) && s.perWave == 8 && s.most == 20 &&
               Near(s.heldM, 300.0f) && Near(s.farNearM, 60.0f) && Near(s.farM, 150.0f) && Near(s.fallM, 80.0f) &&
-              s.pull && s.add && s.farOn && s.bodies && s.banner && bad == 0);
+              s.pull && s.add && s.farOn && s.bodies && !s.banner && bad == 0);
+    s = Parse("banner", true, &bad);
+    Check("parse: banner shows the director's own fall banner too (the territory shows one)", s.banner && bad == 0);
     s = Parse("off", true, &bad);
     Check("parse: off", !s.on);
     s = Parse("PROBE delay 90 least 10 gap 20 # a comment: gap 99\nper_wave 5 most 12 held 200 far_near 50 far 120 "
