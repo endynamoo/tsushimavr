@@ -95,7 +95,9 @@ void NoteWorn(uintptr_t def, bool wanted) {
         Disarm("the flashback's young rig: its own path (HeroRig.h)");
         return;
     }
-    if (!wanted) {
+    // The heroine's rig is mapped whenever it is worn (the Body row can say Man while she is still
+    // worn until the next load: the VR body must stay on her); any other rig only when asked.
+    if (!wanted && count != static_cast<int32_t>(appearance::kHeroineJoints)) {
         Disarm("no other body asked for");
         Log("%s: a %d-joint rig worn while creator.txt asks for no other body: not mapped (the VR body waits, "
             "the game's camera)",
