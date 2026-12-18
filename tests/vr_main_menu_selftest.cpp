@@ -173,11 +173,13 @@ void TestLobbyMesh() {
         for (int i = 0; i < 4; ++i) finite = finite && std::isfinite(v.extra[i]);
         const float n = std::sqrt(v.n[0] * v.n[0] + v.n[1] * v.n[1] + v.n[2] * v.n[2]);
         unit = unit && std::fabs(n - 1.0f) < 0.02f;
-        materials = materials && v.uvm[2] >= 0.0f && v.uvm[2] <= static_cast<float>(ml::kInk) && v.uvm[2] == std::floor(v.uvm[2]);
+        materials = materials && v.uvm[2] >= 0.0f && v.uvm[2] <= static_cast<float>(ml::kWisp) && v.uvm[2] == std::floor(v.uvm[2]);
     }
     Check("lobby mesh: every vertex finite", finite);
     Check("lobby mesh: every normal of unit length", unit);
     Check("lobby mesh: every vertex has one of the shader's materials", materials);
+    Check("lobby mesh: the atmosphere's materials as the shader numbers them (kMist 11, kRay 12, kWisp 13)",
+          ml::kMist == 11 && ml::kRay == 12 && ml::kWisp == 13);
     Check("lobby mesh: a vertex is the shader's 64 bytes", sizeof(ml::Vertex) == 64);
     // The ground: nothing under the ground (but the far ridges' feet), the dais' top at the floor,
     // nothing higher than the far ridges; the shadows' strips lie on it and only darken.
