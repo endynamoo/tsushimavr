@@ -6987,7 +6987,7 @@ CounterCut CutNow(uintptr_t jin, uintptr_t target) {
     return cut;
 }
 
-void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
+void IaiDashStart(uintptr_t jin, uintptr_t ignore, const iai::Strike& next) {
     if (g_ownDash.live) {
         Log("%s: the dash on %llX: nothing (a dash is already out)", iai::kName,
             static_cast<unsigned long long>(next.target));
@@ -6995,6 +6995,38 @@ void IaiDashStart(uintptr_t jin, const iai::Strike& next) {
         return;
     }
     const float apart = ApartOnGround(jin, next.target);
+    // 2026-12-18 (bout 388: "It warped me through a building one time"): the dash flies straight
+    // at him, so it needs the line to him clear. A wall, rock or house between (more than 60 cm
+    // short of him) refuses it; so does a dash whose line cannot be checked now.
+    if (next.dash) {
+        float jf[3] = {}, hf[3] = {};
+        const char* blocked = nullptr;
+        float wallAt = 0.0f;
+        if (!Read(jin + 0x180, jf, sizeof(jf)) || !Read(next.target + 0x180, hf, sizeof(hf))) {
+            blocked = "the two places not read";
+        } else if (!groundray::CanCast()) {
+            blocked = "no ray can be cast now (the line to him not checked)";
+        } else {
+            constexpr float kChest = 110.0f;  // cm over the feet: over low fences and steps
+            const float from[3] = {jf[0], jf[1], jf[2] + kChest};
+            const float to[3] = {hf[0], hf[1], hf[2] + kChest};
+            float hit[3], normal[3];
+            int surface = -1;
+            if (groundray::CastSolid(from, to, ignore, groundray::kSolidFlag, hit, normal,
+                                     &surface)) {
+                const float d[2] = {hit[0] - jf[0], hit[1] - jf[1]};
+                wallAt = std::sqrt(d[0] * d[0] + d[1] * d[1]);
+                if (wallAt < apart - 60.0f) blocked = "a wall between";
+            }
+        }
+        if (blocked) {
+            Log("%s: the dash on %llX, %.1f m away: REFUSED (%s, %.1f m out): no dash through walls", iai::kName,
+                static_cast<unsigned long long>(next.target), apart / 100.0f, blocked,
+                static_cast<double>(wallAt / 100.0f));
+            iai::StrikeOver(next, iai::Route::Nothing, false, false);
+            return;
+        }
+    }
     g_iaiDash = next;
     roommove::NoteFoe(next.target);
     roommove::SetDash(next.target);  // to his centre, fast; let go as the hit is made
@@ -7052,7 +7084,7 @@ void IaiStep(uintptr_t jin, uintptr_t ignore, bool dead, ULONGLONG now, bool rea
         // 2026-12-11: `strike own` (the default) is the dash-kill near or far (the dash closes no
         // distance within the blade's reach: the hit comes at once).
         if (!next.challenge && (next.dash || next.settings.strike == iai::StrikeKind::Own)) {
-            IaiDashStart(jin, next);
+            IaiDashStart(jin, ignore, next);
             return;
         }
         if (next.settings.strike == iai::StrikeKind::Own) {

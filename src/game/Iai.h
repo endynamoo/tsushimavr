@@ -251,7 +251,11 @@ struct Settings {
     float soundVolume = kSoundVolumeDefault;  // "sound_volume <0..1>"
     bool impact = true;                   // "impact on|off": the impact frame at the cut
     // The pull in hand (PullWatch): the katana already out, a fast stroke out from the hip.
-    bool pull = true;                             // "pull on|off"
+    // The owner, 2026-12-18 (bout 388, regular slashes flashed and one dash went through a house):
+    // "Make it so the Iai flash only works when you pull the sword out." and "After that first hit you
+    // can get more if you have ki": the pull in hand is off (the first flash is a draw from the
+    // scabbard); the chain stroke stays on (in the slow motion a paid kill starts).
+    bool pull = false;                            // "pull on|off"
     float pullZone = kPullZoneDefault;            // "pull_zone <cm>" (0: any fast stroke)
     uint64_t pullTimeMs = kPullTimeMsDefault;     // "pull_time <s>"
     uint64_t pullCooldownMs = kPullCooldownMsDefault;  // "pull_cooldown <s>"

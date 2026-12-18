@@ -277,7 +277,7 @@ void TestSounds() {
 void TestSecondWords() {
     using tsv::iai::Parse;
     tsv::iai::Settings s = Parse(false, "");
-    Check("words2: the defaults", s.impact && s.pull && Near(s.pullZone, 35.0f) && s.pullTimeMs == 300 &&
+    Check("words2: the defaults (pull off: the first flash a draw, 2026-12-18)", s.impact && !s.pull && Near(s.pullZone, 35.0f) && s.pullTimeMs == 300 &&
                                       s.pullCooldownMs == 1000 && Near(s.slowS, 2.0f) && Near(s.slowDepth, 0.3f) &&
                                       s.chain && s.chainGapMs == 300);
     s = Parse(true, "impact off pull off chain off");
@@ -307,7 +307,7 @@ ia::PullInput Hand(uint64_t now, float x, float vx, uint64_t lastFlash = 0, bool
 }
 
 void TestPull() {
-    const ia::Settings s = ia::Parse(true, "speed 260");
+    const ia::Settings s = ia::Parse(true, "speed 260 pull on chain on");
     ia::PullWatch w;
     // The hand at the hip, then fast out from it within the pull's time: a PULL.
     Check("pull: at the hip, slow: nothing", !w.Update(Hand(1000, 10.0f, 20.0f), s).fired);
@@ -370,7 +370,7 @@ void TestPull() {
     ia::PullWatch f;
     f.Update(Hand(10000, 10.0f, 10.0f), off);
     Check("pull off: a swing", f.Update(Hand(10050, 30.0f, 400.0f), off).swing);
-    const ia::Settings any = ia::Parse(true, "speed 260 pull_zone 0");
+    const ia::Settings any = ia::Parse(true, "speed 260 pull on pull_zone 0");
     ia::PullWatch a;
     a.Update(Hand(11000, 90.0f, 10.0f), any);
     Check("pull_zone 0: every fast stroke", a.Update(Hand(11050, 95.0f, -400.0f), any).fired);
