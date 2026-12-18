@@ -572,7 +572,18 @@ inline StartOut Plan(const Settings& s, Memory& m, const StartIn& in) {
         say("the swing comes from behind him");
         return out;
     }
-    // 1. The game's own guard: his guard window is open (his guard pose, the one the player sees).
+    // 1. Out of reach: the swing cannot reach him, so he neither guards, dodges nor parries it
+    //    (bouts 388-399: the median dodge was asked at 380 cm). Before his own guard: bout 405 swing 142,
+    //    a slow thrust 406 cm away was answered by his open guard window, told to the game, and the game
+    //    resolved it Blocked with no contact (an invisible guard). Such a swing is not told at all.
+    if (s.reachCm > 0.0f && in.distanceCm > s.reachCm) {
+        out.outOfReach = true;
+        std::snprintf(out.why, sizeof(out.why), "out of reach (%.0f cm, reach %.0f): no guard, dodge or "
+                      "parry for a swing that cannot reach him, and the game is not told it", in.distanceCm,
+                      s.reachCm);
+        return out;
+    }
+    // 2. The game's own guard: his guard window is open (his guard pose, the one the player sees).
     if (in.guardUp) {
         answer(Answer::Guard, Source::Game);
         say("his guard window is open (his own guard pose): his guard answers");
@@ -582,14 +593,6 @@ inline StartOut Plan(const Settings& s, Memory& m, const StartIn& in) {
     if (in.style == Style::None || in.style == Style::Heavy) {
         std::snprintf(out.why, sizeof(out.why), "his class (%s) has no defence against a blade of its own: "
                       "he takes what comes", StyleName(in.style));
-        return out;
-    }
-    // 2. Out of reach: the swing cannot reach him, so he neither dodges nor parries it (bouts 388-399:
-    //    the median dodge was asked at 380 cm).
-    if (s.reachCm > 0.0f && in.distanceCm > s.reachCm) {
-        out.outOfReach = true;
-        std::snprintf(out.why, sizeof(out.why), "out of reach (%.0f cm, reach %.0f): no dodge or parry "
-                      "for a swing that cannot reach him", in.distanceCm, s.reachCm);
         return out;
     }
     const float share = ParryShare(in.style, in.who.rank);

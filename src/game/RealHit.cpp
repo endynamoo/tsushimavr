@@ -1882,7 +1882,8 @@ void Aim(uintptr_t jin, uint64_t now, bool twoHands, const float tip[3]) {
             if (dodge && !evaded) {
                 enemyai::react::NotPlayed(foe, g_swing.number(), "EnemyDodge did not start the sidestep");
             }
-            untold[i] = evaded || started.shown;
+            // Out of reach: not told, so the game resolves no guard of its own (bout 405 swing 142).
+            untold[i] = evaded || started.shown || started.outOfReach;
         } else {
             evaded = !dashedAt && !PerfectSlowed() && enemydodge::On() && ReadValue(foe + kHolder, &holder) &&
                      enemydodge::OnSwing(foe, holder, jin, twoHands ? 3 : 0, tip, g_tip.velocity);

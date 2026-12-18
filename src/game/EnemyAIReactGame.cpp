@@ -270,6 +270,7 @@ Started AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3]
     }
     TallyDue(now);
     started.answer = out.answer;
+    started.outOfReach = out.outOfReach;
     return started;
 }
 

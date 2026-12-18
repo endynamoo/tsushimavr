@@ -214,7 +214,11 @@ void Answers() {
     o = Plan(s, r, in);
     Check("out of reach: none", o.answer == Answer::None && o.outOfReach && std::strstr(o.why, "out of reach"));
     in.guardUp = true;
-    Check("out of reach, his own guard up: the game's guard still", Plan(s, r, in).answer == Answer::Guard);
+    // Bout 405 swing 142: a thrust from 406 cm met his open guard window, was told to the game, and the
+    // game resolved it Blocked with no contact (an invisible guard). Out of reach comes first.
+    o = Plan(s, r, in);
+    Check("out of reach, his own guard up: none, not told (no invisible guard)",
+          o.answer == Answer::None && o.outOfReach);
     Settings noReach;
     noReach.reachCm = 0.0f;
     in = Start(18, 500100);

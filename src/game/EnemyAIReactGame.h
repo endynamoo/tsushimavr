@@ -31,6 +31,7 @@ float DodgeCm();  // the sidestep's wanted reach (cm), 0: the game's own
 struct Started {
     Answer answer = Answer::None;
     bool shown = false;
+    bool outOfReach = false;  // the swing cannot reach him: the game is not told it (no guard of its own)
 };
 // `broken`: his guard is broken (GuardStagger): he is open.
 Started AtSwing(uintptr_t foe, uintptr_t jin, uint32_t swing, const float tip[3], const float velocity[3],
