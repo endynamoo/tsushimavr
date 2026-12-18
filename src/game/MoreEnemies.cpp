@@ -1927,6 +1927,9 @@ public:
     // The image's body block, after the gaze (P5): intro_horde.txt, more Mongols in the big
     // story battles, where the head does not look.
     void OnBody(const feature::BodyCtx& c) override {
+        // The headset's view for the spawn system's never-in-view rule (SpawnView.h), and the ray
+        // filter that leaves Jin out (its rays: the world between the eyes and a spot).
+        if (c.eye && c.bodyHero) tsv::spawnsys::NoteView(c.eye, c.gaze, c.ignore);
         enemies::HordeTick(c.eye, c.gaze, c.bodyHero);
     }
     // The control thread's reads of this feature's files (P7), at its points (Features.cpp

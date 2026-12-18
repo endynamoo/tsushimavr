@@ -18,6 +18,7 @@
 #include "game/HeapWatchGame.h"
 #include "debug/DebugTools.h"
 #include "game/AnimalKind.h"
+#include "game/GroundRay.h"
 
 namespace tsv::spawnsys {
 namespace {
@@ -299,6 +300,24 @@ std::atomic<uint64_t> g_nullRosters{0}; // null rosters the backstop passed over
 
 std::recursive_mutex g_lock;
 Registry g_registry;          // under g_lock
+
+// Never in view (SpawnView.h, 2026-12-18). The rule and the headset's view (the game thread, each
+// look), and what came of it (the minute line). Under g_lock.
+spawnview::Rule g_viewRule;
+float g_viewEye[3] = {};
+float g_viewYaw = 0.0f;
+uintptr_t g_viewIgnore = 0;
+uint64_t g_viewAtMs = 0;
+int g_raysThisLook = 0;
+int g_rayRound = 0;                       // the donor the rays begin with, in turns
+constexpr int kMostRaysPerLook = 4;       // rays at most each look (four looks a second)
+constexpr int kMostJudgedPerLook = 8;     // members whose spots are judged at most each look
+constexpr int kMostDonorsTried = 6;       // living members of the roster whose spots are tried
+constexpr uint64_t kViewFreshMs = 1000;   // a view older than this is not known
+constexpr uint64_t kViewMinuteMs = 60000;
+spawnview::Tally g_viewPlaced;            // the persons placed, by the verdict of their spot
+uint64_t g_viewWaitLooks = 0, g_viewWaiters = 0, g_viewRays = 0, g_viewRaysBehind = 0, g_viewRanOut = 0;
+uint64_t g_viewLastMinute = 0;
 Inbox g_inbox[kCallers];      // under g_lock
 Deaths g_deaths;              // under g_lock
 Watch g_watch;                // under g_lock (the game thread)
@@ -1043,42 +1062,137 @@ void OnDirectorRoster(SafetyHookContext& ctx) {
     g_nullRosters.fetch_add(1, std::memory_order_relaxed);
 }
 
-// A living member of `roster` other than `member`, his place and world matrix (the donor). 0 none.
-uintptr_t Donor(uintptr_t roster, uintptr_t member, float at[3], float matrix[16], bool* matrixOk) {
+// The living members of `roster` other than `member` (the donors), their places and world
+// matrices, at most `most`. How many.
+struct DonorAt {
+    uintptr_t who = 0;
+    float at[3] = {};
+    float matrix[16] = {};
+    bool matrixOk = false;
+};
+int Donors(uintptr_t roster, uintptr_t member, DonorAt* out, int most) {
     const uintptr_t list = Get<uintptr_t>(roster + horde::kMembers, 0);
     const int32_t n = Get<int32_t>(roster + horde::kMemberCount, 0);
-    for (int i = 0; list && i < n && i < kMostMembersRead; ++i) {
+    int found = 0;
+    for (int i = 0; list && i < n && i < kMostMembersRead && found < most; ++i) {
         const uintptr_t other = Get<uintptr_t>(list + static_cast<uintptr_t>(i) * 8, 0);
         if (!other || other == member) continue;
         const uintptr_t who = Get<uintptr_t>(other + horde::kMemberPerson, 0);
         if (!who || !IsPerson(who) || !PersonAlive(who)) continue;
-        if (!Read(who + horde::kPlace, at, sizeof(float) * 3) || !PlaceOk(at)) continue;
-        *matrixOk = Read(who + kWorldMatrix, matrix, sizeof(float) * 16);
-        return who;
+        DonorAt& d = out[found];
+        if (!Read(who + horde::kPlace, d.at, sizeof(d.at)) || !PlaceOk(d.at)) continue;
+        d.who = who;
+        d.matrixOk = Read(who + kWorldMatrix, d.matrix, sizeof(d.matrix));
+        ++found;
     }
-    return 0;
+    return found;
 }
 
-// The member's person, asked of the game and placed beside its donor (docs/SPAWN-NEVER-APPEARS.md).
-// Under g_lock, right after the member was made and kept.
-void AskPerson(Member& m, int k) {
+// Whether the world stands between the eyes and a spot's head height (SpawnView.h CoverOf): -1
+// not cast (no filter, not the camera's thread, or this look's rays are spent), 0 clear, 1 between.
+int WorldBetweenEyes(const float spot[3]) {
+    if (!g_viewIgnore || g_raysThisLook >= kMostRaysPerLook || !groundray::CanCast()) return -1;
+    ++g_raysThisLook;
+    ++g_viewRays;
+    const float to[3] = {spot[0], spot[1], spot[2] + spawnview::kHeadCm};
+    float at[3] = {}, normal[3] = {};
+    int surface = -1;
+    const bool hit = groundray::CastSolid(g_viewEye, to, g_viewIgnore, groundray::kSolidFlag | groundray::kGroundFlags,
+                                          at, normal, &surface);
+    const int cover = spawnview::CoverOf(hit, at, to);
+    if (cover == 1) ++g_viewRaysBehind;
+    return cover;
+}
+
+// Where a member's person goes. Not one of those that must hide, the rule not used, or the view not
+// known: beside the first donor as before (SpawnSystem.h PersonSpot). Else the first spot round any
+// donor that is out of view, else (rays) one inside the view with the world between; none: false
+// (the member waits). Under g_lock.
+struct SpotChoice {
+    float at[3] = {};
+    const DonorAt* donor = nullptr;
+    spawnview::Seen seen = spawnview::Seen::Off;
+    float offDeg = NAN;  // from the gaze
+    float eyeM = -1.0f;  // from the eyes, flat
+    int inView = 0;      // spots tried that were in view
+    float nearestDonorDeg = NAN, nearestDonorM = -1.0f;  // the donor nearest the gaze's middle
+};
+bool ChooseSpot(const Member& m, int k, const DonorAt* donors, int count, const float* jin, uint64_t now,
+                SpotChoice* c) {
+    const bool viewKnown = g_viewAtMs && now >= g_viewAtMs && now - g_viewAtMs < kViewFreshMs;
+    const bool hide = MustHide(m.caller, m.faction) && g_viewRule.On();
+    if (!hide || !viewKnown) {
+        if (count <= 0 || !PersonSpot(donors[0].at, jin, k, c->at)) return false;
+        c->donor = &donors[0];
+        c->seen = !hide ? spawnview::Seen::Off : spawnview::Seen::NoView;
+        if (viewKnown) {
+            c->offDeg = spawnview::OffGazeDeg(c->at, g_viewEye, g_viewYaw);
+            c->eyeM = spawnview::FlatM(c->at, g_viewEye);
+        }
+        return true;
+    }
+    float spots[spawnview::kMostCandidates][3];
+    auto take = [&](const float at[3], int d, spawnview::Seen seen) {
+        std::memcpy(c->at, at, sizeof(c->at));
+        c->donor = &donors[d];
+        c->seen = seen;
+        c->offDeg = spawnview::OffGazeDeg(at, g_viewEye, g_viewYaw);
+        c->eyeM = spawnview::FlatM(at, g_viewEye);
+        return true;
+    };
+    // Out of the view by the angle alone: any spot round any donor.
+    for (int d = 0; d < count; ++d) {
+        const float off = spawnview::OffGazeDeg(donors[d].at, g_viewEye, g_viewYaw);
+        if (std::isfinite(off) && (!std::isfinite(c->nearestDonorDeg) || off < c->nearestDonorDeg)) {
+            c->nearestDonorDeg = off;
+            c->nearestDonorM = spawnview::FlatM(donors[d].at, g_viewEye);
+        }
+        const int n = spawnview::Candidates(donors[d].at, jin, k, spots, spawnview::kMostCandidates);
+        for (int i = 0; i < n; ++i) {
+            if (!PlaceOk(spots[i])) continue;
+            const spawnview::Seen seen = spawnview::Judge(spots[i], true, g_viewEye, g_viewYaw, g_viewRule);
+            if (seen == spawnview::Seen::InView) ++c->inView;
+            if (spawnview::Hidden(seen)) return take(spots[i], d, seen);
+        }
+    }
+    // Inside the view, the world between: one ray a donor (its far side from Jin, the first spot),
+    // the donors in turns from look to look, at most kMostRaysPerLook a look for all members.
+    if (!g_viewRule.los) return false;
+    const int first = count > 0 ? (g_rayRound++ % count) : 0;
+    for (int j = 0; j < count; ++j) {
+        const int d = (first + j) % count;
+        if (spawnview::Candidates(donors[d].at, jin, k, spots, 1) != 1 || !PlaceOk(spots[0])) continue;
+        spawnview::Seen seen = spawnview::Judge(spots[0], true, g_viewEye, g_viewYaw, g_viewRule);
+        if (!spawnview::WantsRay(seen, g_viewRule)) continue;
+        const int los = WorldBetweenEyes(spots[0]);
+        if (los < 0) return false;  // no ray now: the next look
+        seen = spawnview::Judge(spots[0], true, g_viewEye, g_viewYaw, g_viewRule, los);
+        if (spawnview::Hidden(seen)) return take(spots[0], d, seen);
+    }
+    return false;
+}
+
+// The member's person, asked of the game and placed beside a living member of its roster
+// (docs/SPAWN-NEVER-APPEARS.md), out of the onryō's view (SpawnView.h). Under g_lock, right after
+// the member was made and kept, and at the next looks while it waits. False when it waits for a
+// spot out of view (not counted as a person asked this look).
+bool AskPerson(Member& m, int k) {
     const uint64_t now = GetTickCount64();
     auto done = [&](Ask a) { m.ask = a; ++g_asked[static_cast<int>(a)]; };
-    if (!g_personOn.load(std::memory_order_relaxed)) return done(Ask::Off);
-    if (!g_personReady.load(std::memory_order_relaxed)) return done(Ask::NotReady);
-    float donorAt[3] = {}, donorM[16] = {};
-    bool donorMOk = false;
-    const uintptr_t donor = Donor(m.roster, m.member, donorAt, donorM, &donorMOk);
-    if (!donor) {
+    if (!g_personOn.load(std::memory_order_relaxed)) return done(Ask::Off), true;
+    if (!g_personReady.load(std::memory_order_relaxed)) return done(Ask::NotReady), true;
+    DonorAt donors[kMostDonorsTried];
+    const int donorCount = Donors(m.roster, m.member, donors, kMostDonorsTried);
+    if (donorCount <= 0) {
         done(Ask::NoDonor);
         if (g_madeLines.Allow(now)) {
             Log("spawn: member %p (%s, roster %p): %s", reinterpret_cast<void*>(m.member),
                 CallerName(m.caller), reinterpret_cast<void*>(m.roster), AskName(m.ask));
         }
-        return;
+        return true;
     }
     const int32_t index = IndexInRoster(m.roster, m.member);
-    if (index < 0) return done(Ask::NoIndex);
+    if (index < 0) return done(Ask::NoIndex), true;
     // Only what the game's own request would make (crash 5): the roster's own kind, a loaded
     // character, nothing that failed before.
     const uint64_t kind = Get<uint64_t>(m.member + horde::kMemberKind, 0);
@@ -1091,7 +1205,7 @@ void AskPerson(Member& m, int k) {
                 CallerName(m.caller), reinterpret_cast<void*>(m.roster),
                 static_cast<unsigned long long>(kind), AskName(m.ask));
         }
-        return;
+        return true;
     }
     const bool whole = EncounterOk(m.roster);
     if (!whole) {
@@ -1112,7 +1226,7 @@ void AskPerson(Member& m, int k) {
                     whole ? "is whole, not yet for 3 s" : "has a roster not loaded");
             }
         }
-        return;
+        return true;
     }
     {
         const uintptr_t manager = Get<uintptr_t>(Base() + horde::kSpawnManager, 0);
@@ -1127,9 +1241,40 @@ void AskPerson(Member& m, int k) {
                     reinterpret_cast<void*>(m.roster), static_cast<unsigned long long>(kind),
                     AskName(m.ask), reinterpret_cast<void*>(record));
             }
-            return;
+            return true;
         }
     }
+    float jin[3] = {};
+    const uintptr_t hero = Get<uintptr_t>(Base() + horde::kLocalHero, 0);
+    const bool jinOk = hero && Read(hero + horde::kPlace, jin, sizeof(jin)) && PlaceOk(jin);
+    // Never in view (SpawnView.h): the spot is chosen before the game makes the person; none out
+    // of view: no person now, asked again at the next looks (its time to appear waits too, at most
+    // kMostWaitMs more).
+    SpotChoice choice;
+    if (!ChooseSpot(m, k, donors, donorCount, jinOk ? jin : nullptr, now, &choice)) {
+        m.viewWaitMs += spawnview::WaitStep(m.viewLookMs, now);
+        m.viewLookMs = now;
+        ++g_viewWaitLooks;
+        if (m.ask != Ask::ViewWait) {
+            done(Ask::ViewWait);
+            ++g_viewWaiters;
+            if (g_madeLines.Allow(now)) {
+                Log("spawn: member %p (%s, roster %p) waits for a spot out of view: %d living member(s) of its "
+                    "group, %d spot(s) round them in view (the nearest to the gaze's middle %.0f deg from it, "
+                    "%.0f m); the view %.0f deg each side%s; asked again at the next looks (at most %.0f s)",
+                    reinterpret_cast<void*>(m.member), CallerName(m.caller), reinterpret_cast<void*>(m.roster),
+                    donorCount, choice.inView,
+                    std::isfinite(choice.nearestDonorDeg) ? static_cast<double>(choice.nearestDonorDeg) : -1.0,
+                    static_cast<double>(choice.nearestDonorM), static_cast<double>(g_viewRule.halfDeg),
+                    g_viewRule.los ? (g_viewIgnore ? ", rays for the world between" : ", no ray filter yet")
+                                   : ", no rays (view_los off)",
+                    static_cast<double>(spawnview::kMostWaitMs) / 1000.0);
+            }
+        }
+        return false;
+    }
+    m.viewLookMs = 0;
+    g_viewPlaced.Note(choice.seen);
     bool faulted = false;
     const uintptr_t person = CallMemberPerson(m.roster, index, &faulted);
     if (faulted || !person) {
@@ -1144,7 +1289,7 @@ void AskPerson(Member& m, int k) {
             Log("spawn: member %p (%s, roster %p, index %d): %s", reinterpret_cast<void*>(m.member),
                 CallerName(m.caller), reinterpret_cast<void*>(m.roster), index, AskName(m.ask));
         }
-        return;
+        return true;
     }
     done(Ask::Made);
     m.madePerson = person;
@@ -1154,28 +1299,28 @@ void AskPerson(Member& m, int k) {
     g_people.Add(person, m.roster, Get<uintptr_t>(m.roster + kRosterEncounter, 0));
     float gameAt[3] = {};
     const bool gameAtOk = Read(person + horde::kPlace, gameAt, sizeof(gameAt));
-    float jin[3] = {};
-    const uintptr_t hero = Get<uintptr_t>(Base() + horde::kLocalHero, 0);
-    const bool jinOk = hero && Read(hero + horde::kPlace, jin, sizeof(jin)) && PlaceOk(jin);
-    float spot[3] = {};
-    if (IsPerson(person) && PersonSpot(donorAt, jinOk ? jin : nullptr, k, spot)) {
+    if (IsPerson(person)) {
         float matrix[16] = {};
-        PersonMatrix(donorMOk ? donorM : nullptr, spot, matrix);
+        PersonMatrix(choice.donor->matrixOk ? choice.donor->matrix : nullptr, choice.at, matrix);
         m.placed = CallPlacePerson(person, matrix);
     }
     if (g_madeLines.Allow(now)) {
-        const float dx = spot[0] - jin[0], dy = spot[1] - jin[1];
+        const float dx = choice.at[0] - jin[0], dy = choice.at[1] - jin[1];
         Log("spawn: the game made person %p for member %p (%s, roster %p, index %d) at (%.0f %.0f "
-            "%.0f); %s (%.0f %.0f %.0f) beside person %p, %.1f m from Jin",
+            "%.0f); %s (%.0f %.0f %.0f) beside person %p, %.1f m from Jin; %.0f deg from the gaze, %.1f m from "
+            "the eyes (%s)",
             reinterpret_cast<void*>(person), reinterpret_cast<void*>(m.member), CallerName(m.caller),
             reinterpret_cast<void*>(m.roster), index, gameAtOk ? static_cast<double>(gameAt[0]) : 0.0,
             gameAtOk ? static_cast<double>(gameAt[1]) : 0.0,
             gameAtOk ? static_cast<double>(gameAt[2]) : 0.0,
             m.placed ? "placed at" : "NOT placed (not a person, or the call faulted); meant for",
-            static_cast<double>(spot[0]), static_cast<double>(spot[1]), static_cast<double>(spot[2]),
-            reinterpret_cast<void*>(donor),
-            jinOk ? std::sqrt(static_cast<double>(dx * dx + dy * dy)) / 100.0 : -1.0);
+            static_cast<double>(choice.at[0]), static_cast<double>(choice.at[1]), static_cast<double>(choice.at[2]),
+            reinterpret_cast<void*>(choice.donor->who),
+            jinOk ? std::sqrt(static_cast<double>(dx * dx + dy * dy)) / 100.0 : -1.0,
+            std::isfinite(choice.offDeg) ? static_cast<double>(choice.offDeg) : -1.0,
+            static_cast<double>(choice.eyeM), spawnview::SeenName(choice.seen));
     }
+    return true;
 }
 
 bool InRosterList(uintptr_t roster, uintptr_t member) {
@@ -1293,17 +1438,47 @@ Note NoteOf(Event e, const Member& m, uint64_t now) {
 // The persons of the members made since the last look, at most kMostPersonsPerLook (each makes
 // a character in the game: paced as the retirements are, bout 267). Under g_lock.
 void AskPersons() {
-    int asked = 0;
+    int asked = 0, judged = 0;
+    g_raysThisLook = 0;
     g_registry.ForEach([&](Member& m) {
-        if (!WantsPerson(m.ask) || m.life != Life::Waiting || !MayAskPerson(asked)) return;
-        ++asked;
+        if (!WantsPerson(m.ask) || m.life != Life::Waiting || !MayAskPerson(asked) || judged >= kMostJudgedPerLook) {
+            return;
+        }
+        ++judged;
         // Its number among ours in this roster spreads the people around their donor.
         int k = 0;
         g_registry.ForEach([&](const Member& o) {
             k += o.roster == m.roster && o.member != m.member && !WantsPerson(o.ask) ? 1 : 0;
         });
-        AskPerson(m, k);
+        // One waiting for a spot out of view is not a person asked of the game.
+        if (AskPerson(m, k)) ++asked;
     });
+}
+
+// Never in view's minute line (SpawnView.h): what the persons' spots were, how long members waited.
+void ViewMinute(uint64_t now) {
+    if (now - g_viewLastMinute < kViewMinuteMs) return;
+    g_viewLastMinute = now;
+    uint64_t placed = 0;
+    for (int i = 0; i < spawnview::kSeens; ++i) placed += g_viewPlaced.seen[i];
+    if (!placed && !g_viewWaitLooks && !g_viewRanOut) return;
+    int waiting = 0;
+    g_registry.ForEach([&](const Member& m) { waiting += m.member && m.ask == Ask::ViewWait ? 1 : 0; });
+    using spawnview::Seen;
+    Log("spawn: never in view (the view %.0f deg each side%s, never nearer than %.0f m): in the last minute %llu "
+        "person(s) placed: %llu out of view, %llu behind the world, %llu with the gaze not known, %llu allies or the "
+        "yard (they appear where asked); %llu member(s) began to wait for a spot out of view (%llu looks), %d waiting "
+        "now, %llu ran out of their wait (left as never appeared); %llu ray(s), %llu met the world",
+        static_cast<double>(g_viewRule.halfDeg), g_viewRule.los ? ", the world between counts" : "",
+        static_cast<double>(g_viewRule.nearestM), static_cast<unsigned long long>(placed),
+        static_cast<unsigned long long>(g_viewPlaced.Of(Seen::OutOfView)),
+        static_cast<unsigned long long>(g_viewPlaced.Of(Seen::Behind)),
+        static_cast<unsigned long long>(g_viewPlaced.Of(Seen::NoView)),
+        static_cast<unsigned long long>(g_viewPlaced.Of(Seen::Off)), static_cast<unsigned long long>(g_viewWaiters),
+        static_cast<unsigned long long>(g_viewWaitLooks), waiting, static_cast<unsigned long long>(g_viewRanOut),
+        static_cast<unsigned long long>(g_viewRays), static_cast<unsigned long long>(g_viewRaysBehind));
+    g_viewPlaced = spawnview::Tally{};
+    g_viewWaiters = g_viewWaitLooks = g_viewRanOut = g_viewRays = g_viewRaysBehind = 0;
 }
 
 // Every member's step: appeared, died, retired, its roster gone. Under g_lock.
@@ -1314,6 +1489,7 @@ void StepMembers(uint64_t now, bool calm) {
         if (e == Event::None) return;
         // Not in play or Jin down: a never-appeared member waits (no defeat now).
         if (e == Event::NeverAppeared && !calm) return;
+        if (e == Event::NeverAppeared && m.ask == Ask::ViewWait) ++g_viewRanOut;
         // One of a held roster (an encounter with our people): forgotten, never defeated.
         if (e == Event::NeverAppeared && !DefeatUnappeared(false)) {
             ++g_tally.never[static_cast<int>(m.caller)];
@@ -1859,6 +2035,7 @@ void Tick(bool playing) {
         LetGoHolds(now);  // lets go of any hold left (none are taken since crash 12)
     }
     StepMembers(now, calm);
+    ViewMinute(now);
     if (playing) Census(now);
     PublishOniWaiting();
     if (now - g_lastSummary >= kSummaryMs) {
@@ -1868,6 +2045,39 @@ void Tick(bool playing) {
 }
 
 const horde::FrameRate& Rate() { return g_rate; }
+
+void SetViewRule(const spawnview::Rule& rule) {
+    std::lock_guard lock(g_lock);
+    const bool changed = rule.halfDeg != g_viewRule.halfDeg || rule.los != g_viewRule.los ||
+                         rule.nearestM != g_viewRule.nearestM;
+    g_viewRule = rule;
+    if (changed) {
+        if (!rule.On()) {
+            Log("spawn: never in view: the rule NOT used (zones.txt view off): persons beside their group as before");
+        } else {
+            Log("spawn: never in view: the mod's hostile persons appear more than %.0f deg from the headset's gaze%s, "
+                "never nearer than %.0f m to the eyes; none such near their group: they wait (at most %.0f s more)",
+                static_cast<double>(rule.halfDeg), rule.los ? " or with the world between (a ray)" : "",
+                static_cast<double>(rule.nearestM), static_cast<double>(spawnview::kMostWaitMs) / 1000.0);
+        }
+    }
+}
+
+spawnview::Rule ViewRule() {
+    std::lock_guard lock(g_lock);
+    return g_viewRule;
+}
+
+void NoteView(const float eye[3], float gaze, uintptr_t ignore) {
+    if (!eye || !std::isfinite(eye[0]) || !std::isfinite(eye[1]) || !std::isfinite(eye[2]) || !std::isfinite(gaze)) {
+        return;
+    }
+    std::lock_guard lock(g_lock);
+    std::memcpy(g_viewEye, eye, sizeof(g_viewEye));
+    g_viewYaw = gaze;
+    g_viewIgnore = ignore;
+    g_viewAtMs = GetTickCount64();
+}
 
 int TakeNotes(Caller c, Note* out, int most) {
     const int i = static_cast<int>(c);

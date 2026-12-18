@@ -30,6 +30,8 @@
 #include "game/OccupationGame.h"
 #include "game/OniGroupsGame.h"
 #include "game/OverrunGame.h"
+#include "game/SpawnSystem.h"
+#include "game/SpawnView.h"
 #include "game/SpawnZones.h"
 #include "game/SystemicDump.h"
 #include "game/SystemicDumpGame.h"
@@ -75,14 +77,24 @@ constexpr pieces::Piece kPieces[] = {
     {"a proxy's one-at-a-time test (+0x5A3320)", sd::kProxySingleRva, sd::kProxySingleCode},
 };
 constexpr int kPieceCount = static_cast<int>(sizeof(kPieces) / sizeof(kPieces[0]));
+// State 5, the road pool's search (+0x9F62C0, docs/WORLD-SPAWNS.md): the heading the road chord is
+// centred on, right after its atan2 (+0x9F63DC), xmm0 radians; then `lea rdx,[rbp-0x60]; mov rcx,rdi;
+// movaps xmm8,xmm0` (xmm8 feeds the two +0x7DF2F0 calls that make the chord's ends, 150 m out).
+constexpr pieces::Piece kRoadPieces[] = {
+    {"state 5: the road search's heading (+0x9F63D5)", 0x9F63D5,
+     "0F 28 C1 0F C6 C1 55 E8 ?? ?? ?? ?? 48 8D 55 A0 48 8B CF 44 0F 28 C0 E8 ?? ?? ?? ?? F3 0F 10 15 ?? ?? ?? ?? "
+     "48 8D 4D 80 41 0F 28 C8"},
+};
+constexpr uint32_t kRoadHookFromPiece = 12;  // +0x9F63E1, the lea after the atan2's call
 constexpr uint32_t kSpotHookFromPiece = 0, kProxyHookFromPiece = 5;  // the call is 5 bytes
 constexpr uint32_t kMgrSpot = 0x1E0;
 constexpr uint32_t kMgrGroups = 0x1B0, kGroupStride = 0x28, kGroupSpacing = 0x20;
 constexpr uint32_t kStatusOnStack = 0x74;  // [rsp+0x70] + 4 at +0x9FD696
 
 pieces::Found g_found[kPieceCount];
+pieces::Found g_roadFound[1];
 uintptr_t g_base = 0, g_imageEnd = 0;
-SafetyHookMid g_spotHook, g_proxyHook;
+SafetyHookMid g_spotHook, g_proxyHook, g_roadHook;
 std::atomic<bool> g_hooked{false};
 
 // --- Guarded reads and writes ---------------------------------------------------------------------
@@ -193,6 +205,210 @@ void PutBack(uintptr_t at, float was, float ours) {
     if (Get<float>(at, -1.0f) == ours) Put(at, &was, sizeof(was));
 }
 
+// --- The open world's spawns (docs/WORLD-SPAWNS.md, 2026-12-18) -----------------------------------
+//
+// In the same two hooks of state 6 and one of state 5: never in view (a drawn spot in the headset's
+// view is refused: rax 0, the game's own "no proxy" path), animals (their pools out of the people's
+// pool group, at most `animals` groups), mongols (the people's spacing a third), roads (Japanese
+// travellers' road draws made Mongol; the road search steered out of view after a refusal).
+
+constexpr int kMostGroups = 16;
+constexpr size_t kMostEvents = 32;
+
+// The words for the hooks (the game thread's tick sets them).
+std::atomic<float> g_viewHalf{100.0f};
+std::atomic<int> g_roadsPct{75}, g_animals{3}, g_mongols{3};
+std::atomic<bool> g_roadSteer{true}, g_steerNext{false};
+std::atomic<int> g_steerTurn{0};
+
+enum class WorldWhat : uint8_t { Spawned, Refused, RoadMongol, RoadNoFree, Steered, PoolOut, PoolSpacing, GroupSpacing };
+struct WorldEvent {
+    WorldWhat what = WorldWhat::Spawned;
+    int pool = -1;
+    int encounter = -1;
+    float a = 0.0f, b = 0.0f;  // what: the angle from the gaze and the distance (m); the headings; the spacings
+    spawnview::Seen seen = spawnview::Seen::Off;
+    bool road = false;
+};
+struct WorldCounts {
+    uint64_t spawned = 0, outOfView = 0, noView = 0, refused = 0, refusedRoad = 0, animalsFull = 0, roadMongol = 0,
+             roadNoFree = 0, steered = 0, roadDraws = 0;
+};
+
+// Under g_mu.
+std::vector<std::pair<uintptr_t, int>> g_kindOf;  // every proxy's object and encounter kind, by object
+std::vector<std::pair<float, float>> g_freed;     // the freed places (flat, cm)
+std::vector<WorldEvent> g_events;
+uint64_t g_eventsDropped = 0;
+WorldCounts g_wc;
+int g_roadAcc = 0;
+bool g_hostageNext = false;
+uintptr_t g_poolsAt = 0;   // the pools the game values below were read from
+uintptr_t g_groupsAt = 0;  // the pool groups' table the group values were read from
+float g_poolSpacingGame[kMostPools] = {}, g_poolSpacingOurs[kMostPools] = {};
+float g_groupSpacingGame[kMostGroups] = {}, g_groupSpacingOurs[kMostGroups] = {};
+int32_t g_animalGroupGame[kMostPools] = {};  // the group an animal pool had (-2: not moved)
+int g_animalPools = 0;
+
+void Event(const WorldEvent& e) {
+    if (g_events.size() < kMostEvents) {
+        g_events.push_back(e);
+    } else {
+        ++g_eventsDropped;
+    }
+}
+
+int KindOf(uintptr_t object) {
+    const auto it = std::lower_bound(g_kindOf.begin(), g_kindOf.end(), std::make_pair(object, -1000));
+    return it != g_kindOf.end() && it->first == object ? it->second : -1;
+}
+
+int PoolIndex(uintptr_t mgr, uintptr_t pool) {
+    const uintptr_t pools = Get<uintptr_t>(mgr + sd::kMgrPools);
+    const int32_t count = Get<int32_t>(mgr + sd::kMgrPoolCount, 0);
+    if (!HeapLike(pools) || pool < pools || count <= 0 || count > kMostPools) return -1;
+    const uintptr_t off = pool - pools;
+    if (off % sd::kPoolStride) return -1;
+    const int i = static_cast<int>(off / sd::kPoolStride);
+    return i < count ? i : -1;
+}
+
+// The animal groups alive now: the live counts of the animal-only pools.
+int AnimalsLive(uintptr_t mgr) {
+    const uintptr_t pools = Get<uintptr_t>(mgr + sd::kMgrPools);
+    const int32_t count = Get<int32_t>(mgr + sd::kMgrPoolCount, 0);
+    if (!HeapLike(pools) || count <= 0 || count > kMostPools) return 0;
+    int live = 0;
+    for (int i = 0; i < count; ++i) {
+        const uintptr_t p = pools + static_cast<uintptr_t>(i) * sd::kPoolStride;
+        if (AnimalPool(Get<uint32_t>(p + sd::kPoolEncounterMask))) live += std::max(0, Get<int32_t>(p + sd::kPoolLiveCount, 0));
+    }
+    return live;
+}
+
+// A float the game has, set to `want` (from its own `game` value) or put back; `ours` what was set.
+void SetOrPutBack(uintptr_t at, float game, float want, float* ours) {
+    const float now = Get<float>(at, -1.0f);
+    if (want < game) {
+        if (now == game) {
+            Put(at, &want, sizeof(want));
+            *ours = want;
+        }
+    } else if (*ours > 0.0f && now == *ours) {
+        Put(at, &game, sizeof(game));
+        *ours = 0.0f;
+    }
+}
+
+// The pool about to draw (the game's thread, under g_mu): animals out of the people's group, the
+// people's spacing a third. Each value is first read as the game's own, and put back when a word
+// goes.
+void PoolWords(uintptr_t mgr, uintptr_t pool, int index) {
+    const uintptr_t pools = Get<uintptr_t>(mgr + sd::kMgrPools);
+    if (pools != g_poolsAt) {  // a new world: the pools are new
+        g_poolsAt = pools;
+        std::fill(std::begin(g_poolSpacingGame), std::end(g_poolSpacingGame), 0.0f);
+        std::fill(std::begin(g_poolSpacingOurs), std::end(g_poolSpacingOurs), 0.0f);
+        std::fill(std::begin(g_animalGroupGame), std::end(g_animalGroupGame), -2);
+        g_animalPools = 0;
+    }
+    const uintptr_t groupTable = Get<uintptr_t>(mgr + kMgrGroups);
+    if (groupTable != g_groupsAt) {  // its own table: a value of ours in an old one is never taken as the game's
+        g_groupsAt = groupTable;
+        std::fill(std::begin(g_groupSpacingGame), std::end(g_groupSpacingGame), 0.0f);
+        std::fill(std::begin(g_groupSpacingOurs), std::end(g_groupSpacingOurs), 0.0f);
+    }
+    if (index < 0 || index >= kMostPools) return;
+    const uint32_t mask = Get<uint32_t>(pool + sd::kPoolEncounterMask);
+    const int32_t group = Get<int32_t>(pool + sd::kPoolGroup, -1);
+    // Animals: out of the people's group (the group spacing is read only in the draw, +0x9FAE7E).
+    const int animals = g_animals.load(std::memory_order_relaxed);
+    if (AnimalPool(mask)) {
+        if (animals > 0 && group >= 0 && g_animalGroupGame[index] == -2) {
+            const int32_t none = -1;
+            if (Put(pool + sd::kPoolGroup, &none, sizeof(none))) {
+                g_animalGroupGame[index] = group;
+                ++g_animalPools;
+                WorldEvent e;
+                e.what = WorldWhat::PoolOut;
+                e.pool = index;
+                e.encounter = static_cast<int>(mask);
+                e.a = static_cast<float>(group);
+                Event(e);
+            }
+        } else if (animals <= 0 && g_animalGroupGame[index] >= 0 && group == -1) {
+            Put(pool + sd::kPoolGroup, &g_animalGroupGame[index], sizeof(int32_t));
+            g_animalGroupGame[index] = -2;
+            --g_animalPools;
+        }
+        return;
+    }
+    // Mongols: the people's pools of a group, their spacing and their group's a third.
+    if (!PeoplePool(mask) || group < 0) return;
+    const int mongols = g_mongols.load(std::memory_order_relaxed);
+    const uintptr_t poolAt = pool + sd::kPoolSpacing;
+    if (g_poolSpacingGame[index] <= 0.0f) g_poolSpacingGame[index] = Get<float>(poolAt, 0.0f);
+    const float poolWas = g_poolSpacingOurs[index];
+    SetOrPutBack(poolAt, g_poolSpacingGame[index], MongolSpacing(g_poolSpacingGame[index], mongols),
+                 &g_poolSpacingOurs[index]);
+    if (g_poolSpacingOurs[index] > 0.0f && poolWas != g_poolSpacingOurs[index]) {
+        Event({WorldWhat::PoolSpacing, index, -1, g_poolSpacingOurs[index] / 100.0f, g_poolSpacingGame[index] / 100.0f});
+    }
+    const int32_t groups = Get<int32_t>(mgr + sd::kMgrGroupCount, 0);
+    const uintptr_t table = groupTable;
+    if (group >= groups || group >= kMostGroups || groups > 256 || !HeapLike(table)) return;
+    const uintptr_t groupAt = table + static_cast<uintptr_t>(group) * kGroupStride + kGroupSpacing;
+    if (g_groupSpacingGame[group] <= 0.0f) g_groupSpacingGame[group] = Get<float>(groupAt, 0.0f);
+    const float groupWas = g_groupSpacingOurs[group];
+    SetOrPutBack(groupAt, g_groupSpacingGame[group], MongolSpacing(g_groupSpacingGame[group], mongols),
+                 &g_groupSpacingOurs[group]);
+    if (g_groupSpacingOurs[group] > 0.0f && groupWas != g_groupSpacingOurs[group]) {
+        Event({WorldWhat::GroupSpacing, group, -1, g_groupSpacingOurs[group] / 100.0f, g_groupSpacingGame[group] / 100.0f});
+    }
+}
+
+// The drawn spot (the manager's 4x4, row 3, path-snapped by the draw) judged by the never-in-view
+// rule (SpawnView.h): the headset's view as HordeTick last gave it (overrun::LastView). The game
+// keeps its groups 110..165 m out: no nearest distance here.
+spawnview::Seen JudgeDrawn(uintptr_t mgr, float* offDeg, float* distM, float spot[3]) {
+    *offDeg = NAN;
+    *distM = -1.0f;
+    if (!Copy(mgr + sd::kMgrSpotPlace, spot, sizeof(float) * 3)) return spawnview::Seen::NoView;
+    spawnview::Rule rule;
+    rule.halfDeg = g_viewHalf.load(std::memory_order_relaxed);
+    rule.los = false;  // no ray on the manager's thread
+    float eye[3] = {}, yaw = 0.0f;
+    const bool view = overrun::LastView(eye, &yaw);
+    if (view) {
+        *offDeg = spawnview::OffGazeDeg(spot, eye, yaw);
+        *distM = spawnview::FlatM(spot, eye);
+    }
+    return spawnview::Judge(spot, view, eye, yaw, rule, -1, 0.0f);
+}
+
+// +0x9F63E1: the road search's heading (xmm0, radians) is about to be used. After a road spot was
+// refused for the view (g_steerNext), it is set out of view: behind the gaze, then each side.
+void OnRoadHeading(SafetyHookContext& ctx) {
+    if (!g_on.load(std::memory_order_relaxed) || !g_roadSteer.load(std::memory_order_relaxed)) return;
+    const float half = g_viewHalf.load(std::memory_order_relaxed);
+    if (half <= 0.0f || !g_steerNext.exchange(false, std::memory_order_relaxed)) return;
+    float eye[3] = {}, yaw = 0.0f;
+    if (!overrun::LastView(eye, &yaw)) return;
+    const float was = ctx.xmm0.f32[0];
+    if (!std::isfinite(was)) return;
+    const float now = spawnview::SteerHeading(yaw, g_steerTurn.fetch_add(1, std::memory_order_relaxed), half);
+    ctx.xmm0.f32[0] = now;
+    std::lock_guard lock(g_mu);
+    ++g_wc.steered;
+    WorldEvent e;
+    e.what = WorldWhat::Steered;
+    e.a = was * 57.29578f;
+    e.b = now * 57.29578f;
+    e.road = true;
+    e.encounter = static_cast<int>(std::lround(yaw * 57.29578f));
+    Event(e);
+}
+
 // +0x9FD649: the pool is chosen (rbx), the spot about to be drawn and checked. A zone waits: its
 // 4x4 goes into the manager's spot, the pool's and its group's spacing down to the zone's.
 void OnSpot(SafetyHookContext& ctx) {
@@ -200,6 +416,7 @@ void OnSpot(SafetyHookContext& ctx) {
     const uintptr_t mgr = static_cast<uintptr_t>(ctx.rdi);
     const uintptr_t pool = static_cast<uintptr_t>(ctx.rbx);
     std::lock_guard lock(g_mu);
+    PoolWords(mgr, pool, PoolIndex(mgr, pool));  // before the zone's: a zone lowers from ours
     g_inflight.active = false;
     const Pending p = g_pending;
     if (p.zone < 0) return;
@@ -252,6 +469,17 @@ void OnProxy(SafetyHookContext& ctx) {
             if (g_results.size() < 64) g_results.push_back({ResultKind::Refused, f.zone, f.gen, f.pool, 0, code});
             return;
         }
+        {  // never in view: the zone's spot too
+            float off = NAN, dist = -1.0f, spot[3] = {};
+            const spawnview::Seen seen = JudgeDrawn(static_cast<uintptr_t>(ctx.rdi), &off, &dist, spot);
+            if (!spawnview::Allowed(seen)) {
+                ctx.rax = 0;
+                ++g_wc.refused;
+                if (g_results.size() < 64) g_results.push_back({ResultKind::Refused, f.zone, f.gen, f.pool, 0, kRefusedInView});
+                Event({WorldWhat::Refused, f.pool, f.encounter, off, dist, seen});
+                return;
+            }
+        }
         const uintptr_t mine = PickFree(f.encounter);
         if (!mine) {
             ctx.rax = 0;  // nothing of the zone's kind at the zone's place: no spawn this time
@@ -264,14 +492,67 @@ void OnProxy(SafetyHookContext& ctx) {
         g_pending.zone = -1;  // one spawn a wake
         return;
     }
-    // dead_proxies: the dead pool drew a proxy whose one group is already out; another of the five.
-    if (!drawn || !g_deadProxies.load(std::memory_order_relaxed)) return;
-    if (!DeadOnlyPool(Get<uint32_t>(static_cast<uintptr_t>(ctx.rbx) + sd::kPoolEncounterMask))) return;
-    if (Get<uintptr_t>(drawn + sd::kProxyObjInstance, 0) == 0) return;
-    if (const uintptr_t other = PickFree(kJapaneseDead)) {
-        ctx.rax = other;
-        g_deadSwaps.fetch_add(1, std::memory_order_relaxed);
+    if (!drawn) return;
+    const uintptr_t mgr = static_cast<uintptr_t>(ctx.rdi);
+    const uintptr_t pool = static_cast<uintptr_t>(ctx.rbx);
+    const int index = PoolIndex(mgr, pool);
+    const uint32_t mask = Get<uint32_t>(pool + sd::kPoolEncounterMask);
+    const bool road = Get<int32_t>(pool + sd::kPoolKind, -1) == kOnRoad;
+    // animals: at most `animals` animal groups alive (no event line: a full pool tries every cooldown).
+    const int animals = g_animals.load(std::memory_order_relaxed);
+    if (animals > 0 && AnimalPool(mask) && AnimalsLive(mgr) >= animals) {
+        ctx.rax = 0;
+        ++g_wc.animalsFull;
+        return;
     }
+    // Never in view: a drawn spot in the headset's view is refused; the pool tries again after its
+    // cooldown, and a road search next looks out of view.
+    float off = NAN, dist = -1.0f, spot[3] = {};
+    const spawnview::Seen seen = JudgeDrawn(mgr, &off, &dist, spot);
+    if (!spawnview::Allowed(seen)) {
+        ctx.rax = 0;
+        ++g_wc.refused;
+        if (road) {
+            ++g_wc.refusedRoad;
+            g_steerNext.store(true, std::memory_order_relaxed);
+        }
+        WorldEvent e{WorldWhat::Refused, index, KindOf(drawn), off, dist, seen};
+        e.road = road;
+        Event(e);
+        return;
+    }
+    uintptr_t chosen = drawn;
+    // dead_proxies: the dead pool drew a proxy whose one group is already out; another of the five.
+    if (g_deadProxies.load(std::memory_order_relaxed) && DeadOnlyPool(mask) &&
+        Get<uintptr_t>(drawn + sd::kProxyObjInstance, 0) != 0) {
+        if (const uintptr_t other = PickFree(kJapaneseDead)) {
+            chosen = other;
+            g_deadSwaps.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    // roads: a road draw of Japanese travellers made Mongol (`roads` percent), not near a freed place.
+    if (road) ++g_wc.roadDraws;
+    const int pct = g_roadsPct.load(std::memory_order_relaxed);
+    if (road && pct > 0 && KindOf(drawn) == kEncJapanese && !NearFreed(spot, g_freed) && RoadSwapDue(pct, &g_roadAcc)) {
+        const int first = g_hostageNext ? kEncMongolHostage : kEncMongolOnly;
+        const int second = g_hostageNext ? kEncMongolOnly : kEncMongolHostage;
+        uintptr_t mongol = PickFree(first);
+        if (!mongol) mongol = PickFree(second);
+        g_hostageNext = !g_hostageNext;
+        if (mongol) {
+            chosen = mongol;
+            ++g_wc.roadMongol;
+            Event({WorldWhat::RoadMongol, index, KindOf(mongol), off, dist, seen, true});
+        } else {
+            ++g_wc.roadNoFree;
+        }
+    }
+    if (chosen != drawn) ctx.rax = chosen;
+    ++g_wc.spawned;
+    if (seen == spawnview::Seen::NoView) ++g_wc.noView; else ++g_wc.outOfView;
+    WorldEvent e{WorldWhat::Spawned, index, KindOf(chosen), off, dist, seen};
+    e.road = road;
+    Event(e);
 }
 
 // --- Finding the code and the hooks ---------------------------------------------------------------
@@ -299,6 +580,13 @@ bool Install(uintptr_t base, const std::wstring& dir) {
     g_hooked.store(ok, std::memory_order_release);
     Log("%s: state 6's hooks (the spot +0x%X, the proxy +0x%X) %s", kTag, g_found[0].at + kSpotHookFromPiece,
         g_found[1].at + kProxyHookFromPiece, ok ? "in" : "FAILED: no zone is made");
+    // The road search's heading (road_steer): its own piece; without it the roads are only refused.
+    if (ok && pieces::FindAll("world", kRoadPieces, 1, g_roadFound) && g_roadFound[0].ok(kRoadPieces[0])) {
+        g_roadHook = safetyhook::create_mid(reinterpret_cast<void*>(g_base + g_roadFound[0].at + kRoadHookFromPiece),
+                                            &OnRoadHeading);
+    }
+    Log("world: the road search's heading hook (+0x%X) %s", g_roadFound[0].at + kRoadHookFromPiece,
+        g_roadHook ? "in (road_steer)" : "NOT in: road spots in view are refused, never steered");
     return ok;
 }
 
@@ -358,6 +646,7 @@ void SayAll(std::vector<std::string>& lines) {
 // The proxies (SystemicDump.h's hash) that zones may use: one at a time, their id finding their config.
 void ReadProxies(uintptr_t mgr) {
     std::vector<ProxyRef> out;
+    std::vector<std::pair<uintptr_t, int>> kinds;
     const uint32_t buckets = Get<uint32_t>(mgr + sd::kMgrProxyBucketCount);
     const uintptr_t table = Get<uintptr_t>(mgr + sd::kMgrProxyBuckets);
     if (buckets && buckets <= static_cast<uint32_t>(kMostBuckets) && HeapLike(table)) {
@@ -369,6 +658,7 @@ void ReadProxies(uintptr_t mgr) {
                 const uintptr_t object = Get<uintptr_t>(node + sd::kProxyObject);
                 const int32_t kind = Get<int32_t>(node + sd::kProxyKind, -1);
                 const uintptr_t data = HeapLike(object) ? Get<uintptr_t>(object + sd::kProxyObjData) : 0;
+                if (HeapLike(object)) kinds.push_back({object, kind});
                 if (HeapLike(object) && InImage(Get<uintptr_t>(object)) && HeapLike(data) &&
                     Get<uint64_t>(data + 0x18) == id && sd::SingleInstance(Get<int8_t>(data + sd::kProxyDataInstancing))) {
                     out.push_back({object, kind});
@@ -377,8 +667,10 @@ void ReadProxies(uintptr_t mgr) {
             }
         }
     }
+    std::sort(kinds.begin(), kinds.end());
     std::lock_guard lock(g_mu);
     g_proxies.swap(out);
+    g_kindOf.swap(kinds);
     if (g_nextPick >= g_proxies.size()) g_nextPick = 0;
 }
 
@@ -576,6 +868,118 @@ void WatchLive(const float jin[3], bool haveJin, uint64_t now, std::vector<std::
     }
 }
 
+// The open world's words from zones.txt (the game thread, when the file changed): the hooks' atomics,
+// and the spawn system's never-in-view rule (the mod's persons).
+void WorldWords() {
+    const Settings& s = g_now;
+    g_viewHalf.store(s.on ? s.viewHalfDeg : 0.0f, std::memory_order_relaxed);
+    g_roadsPct.store(s.on ? s.roadsPct : 0, std::memory_order_relaxed);
+    g_roadSteer.store(s.on && s.roadSteer, std::memory_order_relaxed);
+    g_animals.store(s.on ? s.animals : 0, std::memory_order_relaxed);
+    g_mongols.store(s.on ? s.mongols : 1, std::memory_order_relaxed);
+    spawnview::Rule rule;  // zones.txt off: the persons keep the rule's defaults
+    if (s.on) {
+        rule.halfDeg = s.viewHalfDeg;
+        rule.los = s.viewLos;
+        rule.nearestM = s.viewNearM;
+    }
+    spawnsys::SetViewRule(rule);
+    Log("world: zones.txt: never in view %s; roads: %d%% of the travellers' road draws made Mongol, the road search "
+        "%s; animals: %s; mongols: %s",
+        s.viewHalfDeg > 0.0f ? ("within " + std::to_string(static_cast<int>(s.viewHalfDeg)) + " deg of the gaze" +
+                                (s.viewLos ? ", the world between counts as hidden" : ""))
+                                   .c_str()
+                             : "NOT used (view off)",
+        s.roadsPct, s.roadSteer ? "steered out of view after a refusal" : "never steered (road_steer off)",
+        s.animals > 0 ? ("at most " + std::to_string(s.animals) + " groups, out of the people's pool group").c_str()
+                      : "as the game has them (animals off)",
+        s.mongols > 1 ? ("the people's spacing a " + std::string(s.mongols == 2 ? "half" : (s.mongols == 3 ? "third" : "quarter")) +
+                         " (never under 30 m)")
+                            .c_str()
+                      : "the game's spacing (mongols off)");
+}
+
+// The hooks' events, a line each (at most kMostEvents a tick, the rest counted), and the minute's.
+uint64_t g_worldMinuteAt = 0, g_refusedSecond = 0;
+int g_refusedSaid = 0;
+constexpr int kMostRefusedLinesPerSecond = 2;  // the rest counted in the minute's line
+void WorldLines(uintptr_t mgr, uint64_t now) {
+    std::vector<WorldEvent> es;
+    uint64_t dropped = 0;
+    {
+        std::lock_guard lock(g_mu);
+        es.swap(g_events);
+        dropped = g_eventsDropped;
+        g_eventsDropped = 0;
+    }
+    for (const WorldEvent& e : es) {
+        const char* kind = e.encounter >= 0 && e.encounter < sd::kEncounterKinds ? sd::EncounterKindName(e.encounter) : "?";
+        switch (e.what) {
+            case WorldWhat::Spawned:
+                Log("world: systemic spawn let through, %spool %d (%s): %.0f deg from the gaze, %.0f m from the eyes (%s)",
+                    e.road ? "the road " : "", e.pool, kind, std::isfinite(e.a) ? static_cast<double>(e.a) : -1.0,
+                    static_cast<double>(e.b), spawnview::SeenName(e.seen));
+                break;
+            case WorldWhat::Refused:
+                if (now / 1000 != g_refusedSecond) {
+                    g_refusedSecond = now / 1000;
+                    g_refusedSaid = 0;
+                }
+                if (++g_refusedSaid > kMostRefusedLinesPerSecond) break;
+                Log("world: REFUSED a systemic spawn %s, %spool %d (%s): %.0f deg from the gaze, %.0f m from the eyes; "
+                    "the pool tries again after its cooldown%s",
+                    spawnview::SeenName(e.seen), e.road ? "the road " : "", e.pool, kind,
+                    std::isfinite(e.a) ? static_cast<double>(e.a) : -1.0, static_cast<double>(e.b),
+                    e.road && g_roadSteer.load() ? "; the next road search looks out of view" : "");
+                break;
+            case WorldWhat::RoadMongol:
+                Log("world: roads: a travellers' road draw made Mongol (a free %s proxy), %.0f m from the eyes, %.0f deg "
+                    "from the gaze", kind, static_cast<double>(e.b), std::isfinite(e.a) ? static_cast<double>(e.a) : -1.0);
+                break;
+            case WorldWhat::Steered:
+                Log("world: the road search steered out of view: %.0f deg, not %.0f deg (the gaze %d deg)",
+                    static_cast<double>(e.b), static_cast<double>(e.a), e.encounter);
+                break;
+            case WorldWhat::PoolOut:
+                Log("world: animals: pool %d (encounters 0x%X) taken out of pool group %.0f: animals and the people's "
+                    "groups no longer keep each other away", e.pool, static_cast<unsigned>(e.encounter),
+                    static_cast<double>(e.a));
+                break;
+            case WorldWhat::PoolSpacing:
+                Log("world: mongols: pool %d's spacing %.0f m (the game's %.0f m)", e.pool, static_cast<double>(e.a),
+                    static_cast<double>(e.b));
+                break;
+            case WorldWhat::GroupSpacing:
+                Log("world: mongols: pool group %d's spacing %.0f m (the game's %.0f m)", e.pool,
+                    static_cast<double>(e.a), static_cast<double>(e.b));
+                break;
+            default: break;
+        }
+    }
+    if (dropped) Log("world: %llu more event line(s) not written", static_cast<unsigned long long>(dropped));
+    if (now - g_worldMinuteAt < 60000) return;
+    g_worldMinuteAt = now;
+    WorldCounts c;
+    int animalPools = 0;
+    {
+        std::lock_guard lock(g_mu);
+        c = g_wc;
+        g_wc = WorldCounts{};
+        animalPools = g_animalPools;
+    }
+    if (!g_on.load()) return;
+    Log("world: in the last minute: %llu systemic spawn(s) (%llu out of view, %llu with the gaze not known), %llu "
+        "refused in view (%llu on the road); roads: %llu road draw(s), %llu travellers' made Mongol (%llu with no free "
+        "Mongol proxy), %llu search(es) steered out of view; animals: %d of at most %d group(s) alive now, %d pool(s) out "
+        "of the people's group, %llu draw(s) held at the most; mongols: the people's spacing / %d",
+        static_cast<unsigned long long>(c.spawned), static_cast<unsigned long long>(c.outOfView),
+        static_cast<unsigned long long>(c.noView), static_cast<unsigned long long>(c.refused),
+        static_cast<unsigned long long>(c.refusedRoad), static_cast<unsigned long long>(c.roadDraws),
+        static_cast<unsigned long long>(c.roadMongol), static_cast<unsigned long long>(c.roadNoFree),
+        static_cast<unsigned long long>(c.steered), mgr ? AnimalsLive(mgr) : 0, g_animals.load(), animalPools,
+        static_cast<unsigned long long>(c.animalsFull), g_mongols.load());
+}
+
 void Summary(uint64_t now) {
     Counts c = g_director.Tally();
     c.deadSwaps = g_deadSwaps.load(std::memory_order_relaxed);
@@ -639,6 +1043,7 @@ void NoteImage(const feature::ImageCtx& c) {
             g_hand = g_now.zones;
             g_on.store(g_now.on, std::memory_order_relaxed);
             g_deadProxies.store(g_now.on && g_now.deadProxies, std::memory_order_relaxed);
+            WorldWords();
             g_autoMade = false;  // made again, kept clear of the marks as they are now
             g_nextAutoTry = 0;
             Rebuild("zones.txt read");
@@ -670,6 +1075,14 @@ void NoteImage(const feature::ImageCtx& c) {
         g_nextProxies = now + kProxiesMs;
         ReadProxies(mgr);
         g_places = BookPlaces();
+        {
+            std::vector<std::pair<float, float>> freed;
+            for (const PlaceIn& p : g_places) {
+                if (Freed(p.state)) freed.push_back({p.at[0], p.at[1]});
+            }
+            std::lock_guard lock(g_mu);
+            g_freed.swap(freed);
+        }
         const int bodies = g_bfBodies.load(std::memory_order_relaxed);
         if (bodies != g_bfBodiesWas) {
             g_bfBodiesWas = bodies;
@@ -701,6 +1114,7 @@ void NoteImage(const feature::ImageCtx& c) {
     g_director.Tick(g_now, g_dormant, haveJin, jin, view, eye, yaw, now, g_playS, &lines);
     Publish(now);
     SayAll(lines);
+    WorldLines(mgr, now);
     // The book's text for the control thread, when it changed.
     {
         const std::string text = SaveBook(g_playS, g_director);
