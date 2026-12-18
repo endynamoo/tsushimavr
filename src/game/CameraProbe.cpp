@@ -116,6 +116,7 @@
 #include "game/ThrowRelease.h"
 #include "game/SpotProbe.h"
 #include "game/TwoHand.h"
+#include "game/SecondGrip.h"
 #include "game/Weapon.h"
 #include "game/BladeBodyGame.h"
 #include "game/ShieldStopGame.h"
@@ -1258,6 +1259,40 @@ std::atomic<float> g_leftSlide{0.0f};  // where along the hilt it holds (hilt::L
 // a pair while one hand holds the sword.
 std::atomic<float> g_leftControl{1.0f};
 std::atomic<float> g_leftShare{0.0f};  // how far it is on the hilt: 0 to 1
+// The second hand that stays as the first (SecondGrip.h, second_grip.txt's live words; the owner,
+// 2026-12-18: "the 2nd grip stays on the hilt as good as the first grip"): the rule, what the
+// second hands did for the 10 s line, and LeftHold's last let-go (its cause, secondgrip::Cause,
+// and number) for the two-hand line.
+std::mutex g_secondGripMutex;
+secondgrip::Config g_secondGrip;
+secondgrip::Tally g_secondTally;
+std::atomic<int> g_leftWhy{0};
+std::atomic<float> g_leftWhyNumber{0.0f};
+
+secondgrip::Config SecondGripRule() {
+    std::lock_guard lock(g_secondGripMutex);
+    return g_secondGrip;
+}
+
+// The second hands' 10 s line (SecondGrip.h Tally), from whichever of them updates it.
+void LogSecondGrip() {
+    static uint64_t last = 0;
+    const uint64_t now = GetTickCount64();
+    secondgrip::Tally tally;
+    secondgrip::Config rule;
+    {
+        std::lock_guard lock(g_secondGripMutex);
+        if (last == 0) last = now;
+        if (now - last < 10000) return;
+        last = now;
+        tally = g_secondTally;
+        g_secondTally = secondgrip::Tally{};
+        rule = g_secondGrip;
+    }
+    if (tally.Any()) {
+        Log("second grip: 10 s: %s", secondgrip::Describe(tally, rule).c_str());
+    }
+}
 // blade_wipe.txt (BladeWipe.h): its settings, and what the last image's wipe did. The game's
 // share of each arm (0 left, 1 right) is used by PoseOneArm in the next image; the pinch is
 // the left fingers' grip on the blade.
@@ -5584,12 +5619,19 @@ bool PoseOneArm(uintptr_t joints, uint32_t count, int side, float control,
 
 // The left arm, when it waits for the sword's last place (see PoseLateArm).
 struct LateArm {
+    // PoseJinArms got as far as `waits` (false: it stopped early, nothing below is known; the
+    // second hand on the hilt stays then, SecondGrip.h), and whether it stopped because the game
+    // has both arms (a finisher, a climb, a roll).
+    bool filled = false;
+    bool gameHas = false;
     bool waits = false;
     bool seen = false;  // the rest is only known then
     float control = 0.0f;
     float world[16] = {};  // Jin's root
     nativespine::Torso torso;
     nativearms::HandTarget real{};    // the player's
+    nativearms::HandTarget other{};   // the player's right hand (SecondGrip.h: the hands apart)
+    bool otherSeen = false;           // and whether it is tracked
     nativearms::HandTarget target{};  // and where the drawn one starts from
     float recoil[3] = {};  // how far the right hand was pushed (recoil.txt), in Jin's space
     float rein = 0.0f;     // how far the hand is on the reins (ReinAnchor.h), 0 to 1
@@ -10340,8 +10382,12 @@ void PoleTwoHand(int of, const foreignweapon::Now& now, int side, const foreignw
     in.mainAt = mainAt;
     in.dt = dt;
     float supportPalm[3] = {NAN, NAN, NAN};
+    // The support hand stays as the first (SecondGrip.h): a pole's palms are far apart, so the
+    // pull apart is its palm from its (slid) spot.
+    in.apartFromSpot = true;
     for (int s = 0; s < 2; ++s) {
         in.grip[s] = xr::GripHeld(s);
+        in.gripValue[s] = xr::GripValue(s);
         float joint[16], frame[16];
         if (PlayerHandJoint(s, joint) &&
             weapon::FrameFromHand(def, s, weapon::Grip::Forward, 0.0f, joint, frame)) {
@@ -10363,7 +10409,11 @@ void PoleTwoHand(int of, const foreignweapon::Now& now, int side, const foreignw
                      !(other == 0 && (BowOnHand() || xr::BowGripHeld())) &&
                      !(other == 0 ? g_sheathHeld : g_sheathHeldRight).load(std::memory_order_relaxed);
     const char* why = "";
-    const weapon::TwoEvent e = machine.Update(in, def.handle, &why);
+    weapon::TwoEvent e = weapon::TwoEvent::None;
+    {
+        std::lock_guard tally(g_secondGripMutex);
+        e = machine.Update(in, def.handle, &why, &g_secondGrip, &g_secondTally);
+    }
     if (e == weapon::TwoEvent::Joined) {
         training::Note(training::Skill::TwoHands);
         Log("two-hand: %s %s + %s at %.1f cm along the haft (the main at %.1f; axis from both hands, the "
@@ -10371,8 +10421,13 @@ void PoleTwoHand(int of, const foreignweapon::Now& now, int side, const foreignw
             def.name, dualwield::SideName(side), dualwield::SideName(other), machine.spot(), mainAt,
             dualwield::SideName(side));
     } else if (e == weapon::TwoEvent::Left) {
-        Log("two-hand: %s %s + %s: one hand again (%s)", def.name, dualwield::SideName(side),
-            dualwield::SideName(other), why);
+        char decided[96] = "";
+        if (secondgrip::CauseUnit(machine.cause())[0] != '\0') {
+            std::snprintf(decided, sizeof(decided), ": %.2f %s", machine.number(),
+                          secondgrip::CauseUnit(machine.cause()));
+        }
+        Log("two-hand: %s %s + %s: one hand again (%s%s)", def.name, dualwield::SideName(side),
+            dualwield::SideName(other), why, decided);
     }
     if (machine.hold() && in.known[other]) {
         // The haft slides through the support hand: its place from how far apart the palms are.
@@ -12414,6 +12469,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
         // still runs, so the burn is not stalled (bout 293, 12:47:19: Chi-Homura ENDED 1.2 s
         // into a finisher because only the pair's return below said so).
         chihomura::PoseJobAlive();
+        if (late) late->gameHas = true;  // the second hand on the hilt stays a while (SecondGrip.h)
         return {};  // climbing, rolling or a finisher: the game has his arms
     }
     ProbeReinJoints(joints, count, false);  // bout 139
@@ -12587,6 +12643,7 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
     // Not with the katana in the left hand itself (dual_wield.txt): no second hand on it then.
     const int katanaSide = g_weapons[kKatanaSlot].hand.load(std::memory_order_relaxed);
     const int tantoSide = g_weapons[kTantoSlot].hand.load(std::memory_order_relaxed);
+    late->filled = true;
     late->waits = g_anchors.load(std::memory_order_relaxed) && !draw.hold[0] && katanaSide == 1 &&
                   (draw.state == nativedraw::State::Held ||
                    g_leftShare.load(std::memory_order_relaxed) > 0.0f);
@@ -12691,29 +12748,46 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             // The katana in the right hand with the left as the second: LeftHold's.
             const bool leftHolds = isKatana && mainSide == 1;
             weapon::TwoHandInput in;
-            // Pinched beside the katana (the pinch): no second hand on the tanto.
-            in.held = on && held && !leftHolds && control >= 1.0f &&
+            // Pinched beside the katana (the pinch): no second hand on the tanto. The game's
+            // arms (control under 1) join nothing, and a held second hand stays a while
+            // (SecondGrip.h); before 2026-12-18 they let it go at once.
+            in.held = on && held && !leftHolds &&
                       !(k == 1 && g_tantoPinch.load(std::memory_order_relaxed));
+            in.gameArms = !(control >= 1.0f);
             in.main = mainSide;
             in.mainAt = isKatana ? hilt::Middle(g_hiltSlide.load(std::memory_order_relaxed))
                                  : tantoBlade.hand;
             in.dt = 1.0f / 90.0f;
             for (int s = 0; s < 2; ++s) {
                 in.grip[s] = xr::GripHeld(s);
+                in.gripValue[s] = xr::GripValue(s);
                 in.free[s] = free[s];
                 in.known[s] = frame.valid[s] && held &&
                               nativedraw::ToLocal(gripsAt[s], frameNow, in.palm[s]);
             }
             const char* why = "";
-            const weapon::TwoEvent e = machine[k].Update(in, spans[k], &why);
+            weapon::TwoEvent e = weapon::TwoEvent::None;
+            {
+                std::lock_guard tally(g_secondGripMutex);
+                e = machine[k].Update(in, spans[k], &why, &g_secondGrip, &g_secondTally);
+            }
             if (e == weapon::TwoEvent::Joined) {
                 Log("two-hand: %s %s + %s at %.1f cm along the handle (the main hand at %.1f)",
                     kNamesTwo[k], dualwield::SideName(machine[k].main()),
                     dualwield::SideName(machine[k].support()), machine[k].spot(), in.mainAt);
             } else if (e == weapon::TwoEvent::Left) {
-                Log("two-hand: %s %s + %s: one hand again (%s)", kNamesTwo[k],
-                    dualwield::SideName(machine[k].main()), dualwield::SideName(machine[k].support()),
-                    why);
+                const secondgrip::Cause cause = machine[k].cause();
+                char decided[96] = "";
+                if (secondgrip::CauseUnit(cause)[0] != '\0') {
+                    std::snprintf(decided, sizeof(decided), ": %.2f %s", machine[k].number(),
+                                  secondgrip::CauseUnit(cause));
+                }
+                Log("two-hand: %s %s + %s: one hand again (%s%s; its grip %s, value %.2f; the arms %.0f%% "
+                    "the player's)",
+                    kNamesTwo[k], dualwield::SideName(machine[k].main()),
+                    dualwield::SideName(machine[k].support()), why, decided,
+                    xr::GripHeld(machine[k].support()) ? "held" : "up", xr::GripValue(machine[k].support()),
+                    control * 100.0f);
             }
             TwoHandNow& t = two[k];
             t.katana = isKatana;
@@ -12724,8 +12798,18 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
                 const float share = g_leftShare.load(std::memory_order_relaxed);
                 const bool holds = g_leftOnHilt.load(std::memory_order_relaxed);
                 if (holds != leftHoldWas) {
-                    Log("two-hand: the katana right + left %s %.1f cm along the handle",
-                        holds ? "at" : "lets go:", hilt::kLeftWrist[2] + g_leftSlide.load(std::memory_order_relaxed));
+                    // Why it let go: PoseLateArm's (SecondGrip.h), one image ago.
+                    const auto cause = static_cast<secondgrip::Cause>(g_leftWhy.load(std::memory_order_relaxed));
+                    char why[160] = "";
+                    if (!holds && secondgrip::CauseUnit(cause)[0] != '\0') {
+                        std::snprintf(why, sizeof(why), " (%s: %.2f %s)", secondgrip::CauseName(cause),
+                                      g_leftWhyNumber.load(std::memory_order_relaxed), secondgrip::CauseUnit(cause));
+                    } else if (!holds) {
+                        std::snprintf(why, sizeof(why), " (%s)", secondgrip::CauseName(cause));
+                    }
+                    Log("two-hand: the katana right + left %s %.1f cm along the handle%s",
+                        holds ? "at" : "lets go:", hilt::kLeftWrist[2] + g_leftSlide.load(std::memory_order_relaxed),
+                        why);
                 }
                 leftHoldWas = holds;
                 t.active = on && katanaFrameKnown && share > 0.0f;
@@ -13099,6 +13183,8 @@ nativedraw::SwordDraw::Output PoseJinArms(uintptr_t job, uintptr_t joints, uint3
             late->bladeBuzz = side == secondSide ? stopBlade(side, true, tantoBlade, &target) : 0.0f;
             late->seen = true;
             late->real = targets[0];
+            late->other = targets[1];
+            late->otherSeen = frame.valid[1];
             late->control = leftControl;
             std::memcpy(late->world, world, sizeof(late->world));
             late->torso = torso;
@@ -15072,7 +15158,35 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
                                         static_cast<double>(frequency.QuadPart));
     lastTime = time;
     const bool was = hold.hold();
-    if (!late.waits) {
+    // The second hand stays as the first (SecondGrip.h, second_grip.txt): its rule, and one
+    // image's time for its timers (never a long gap at once: a pause is not a held-up grip).
+    const secondgrip::Config rule = SecondGripRule();
+    const float stayDt = std::isfinite(dt) && dt > 0.0f ? std::fmin(dt, 0.1f) : 0.0f;
+    static uint64_t heldSince = 0;  // when the left hand took the hilt, for the let-go's line
+    const char* mainWhy = "";  // the main hand's let-go, in words
+    float apartNow = NAN, awayNow = NAN;
+    if (!late.filled && hold.hold()) {
+        // Not known this image (PoseJinArms stopped early: the game has both arms in a finisher
+        // or a climb, or the hands are not fresh): the hold stays as a lost hand's does, its grip
+        // and the game's arms counted (SecondGrip.h), and nothing is posed.
+        secondgrip::Input stay;
+        stay.dt = stayDt;
+        stay.grip = xr::GripHeld(0);
+        stay.value = xr::GripValue(0);
+        stay.gameArms = late.gameHas;
+        const float unknown[3] = {NAN, NAN, NAN};
+        std::lock_guard tally(g_secondGripMutex);
+        hold.Update(true, false, stay, unknown, g_hiltSlide.load(std::memory_order_relaxed), NAN, rule,
+                    &g_secondTally);
+    } else if (!late.waits) {
+        if (was) {
+            mainWhy = draw.state != nativedraw::State::Held ? "the sword left the right hand"
+                      : draw.hold[0]                       ? "the left hand took the scabbard"
+                      : !g_anchors.load(std::memory_order_relaxed) ? "anchors.txt is off"
+                                                                   : "the sword is not in the right hand";
+            std::lock_guard tally(g_secondGripMutex);
+            secondgrip::Keep::Note(secondgrip::Cause::Main, 0.0f, &g_secondTally);
+        }
         hold = hilt::LeftHold();
         known = false;
         // The left hand's wipe of the katana in the right (any other is PoseJinArms').
@@ -15086,10 +15200,20 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
             pulled = g_forcePull.active();
         }
         float sword[16]{}, wrist[3] = {NAN, NAN, NAN};
-        const bool held = draw.state == nativedraw::State::Held && !(draw.place > 0.0f) &&
-                          !pulled && late.control >= 1.0f &&
-                          ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) &&
-                          nativedraw::ToLocal(late.real.wrist, sword, wrist);
+        // The sword in the right hand (else the second hand lets go at once, as before); the
+        // player's left wrist on it (else the hold stays, as for a lost hand); the arms the
+        // player's (else a held hilt stays a while, SecondGrip.h game_arms).
+        const bool swordIn = draw.state == nativedraw::State::Held && !(draw.place > 0.0f) && !pulled;
+        const bool wristKnown = swordIn && ReadFloats(joints + nativesword::kProps[0] * 0x40, sword, 16) &&
+                                nativedraw::ToLocal(late.real.wrist, sword, wrist);
+        if (!wristKnown) {
+            wrist[0] = wrist[1] = wrist[2] = NAN;
+        }
+        const bool held = wristKnown && late.control >= 1.0f;  // as before
+        if (!swordIn && was) {
+            mainWhy = pulled ? "a force pull" : draw.place > 0.0f ? "the sword is going into its scabbard"
+                                                                  : "the sword left the right hand";
+        }
         // grab_system.txt (phase 3): a new press takes the hilt as the second hand only when
         // the core hovers the katana for the left hand; a hold goes on as before.
         // Bout 227 ("all the two-handing is broken"): the core seldom hovers a blade the other
@@ -15099,9 +15223,25 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
         // Not while the left hand pinches the blade to wipe it (the last image's wipe).
         const bool wiping = g_wipeHolds.load(std::memory_order_relaxed) &&
                             g_wipeSide.load(std::memory_order_relaxed) == 0;
-        hold.Update(second, xr::GripHeld(0) && !wiping, wrist,
-                    g_hiltSlide.load(std::memory_order_relaxed),
-                    held ? hilt::LeftTurnFor(sword, late.real, hold.turn()) : NAN, dt);
+        secondgrip::Input stay;
+        stay.dt = stayDt;
+        stay.grip = xr::GripHeld(0) && !wiping;
+        stay.value = wiping ? -1.0f : xr::GripValue(0);
+        stay.gameArms = late.control < 1.0f;
+        // The player's two hands, never the shown hilt: a swing, a blade stopped in a body or at
+        // a shield, or the arm's reach moves that, not the hands.
+        if (late.otherSeen) {
+            apartNow = std::hypot(late.real.wrist[0] - late.other.wrist[0], late.real.wrist[1] - late.other.wrist[1],
+                                  late.real.wrist[2] - late.other.wrist[2]);
+            stay.apart = apartNow;
+        }
+        awayNow = was && wristKnown ? hold.away(wrist) : NAN;
+        {
+            std::lock_guard tally(g_secondGripMutex);
+            hold.Update(swordIn, second, stay, wrist, g_hiltSlide.load(std::memory_order_relaxed),
+                        held ? hilt::LeftTurnFor(sword, late.real, hold.turn()) : NAN, rule,
+                        &g_secondTally);
+        }
         nativearms::HandTarget target = late.target;
         if (hold.weight() > 0.0f) {
             if (held) {
@@ -15172,6 +15312,27 @@ void PoseLateArm(uintptr_t joints, uint32_t count, const LateArm& late,
             bent = unturned = 0.0f;
         }
     }
+    // Each let-go of the second hand, why and its deciding number (SecondGrip.h).
+    if (was && !hold.hold()) {
+        const secondgrip::Cause why = mainWhy[0] != '\0' ? secondgrip::Cause::Main : hold.why();
+        const float number = mainWhy[0] != '\0' ? 0.0f : hold.number();
+        g_leftWhy.store(static_cast<int>(why), std::memory_order_relaxed);
+        g_leftWhyNumber.store(number, std::memory_order_relaxed);
+        char decided[96] = "";
+        if (secondgrip::CauseUnit(why)[0] != '\0') {
+            std::snprintf(decided, sizeof(decided), " (%.2f %s)", number, secondgrip::CauseUnit(why));
+        }
+        Log("second grip: the left hand lets go of the katana's hilt (the right hand's): %s%s%s%s; held "
+            "%.2f s, the player's hands %.1f cm apart, %.1f cm from its place on the shown hilt, the "
+            "grip %s (value %.2f), the arms %.0f%% the player's%s",
+            secondgrip::CauseName(why), mainWhy[0] != '\0' ? ": " : "", mainWhy, decided,
+            heldSince ? static_cast<double>(GetTickCount64() - heldSince) / 1000.0 : 0.0, apartNow, awayNow,
+            xr::GripHeld(0) ? "held" : "up", xr::GripValue(0), late.control * 100.0f,
+            rule.old ? " (second_grip.txt old)" : "");
+    } else if (!was && hold.hold()) {
+        heldSince = GetTickCount64();
+    }
+    LogSecondGrip();
     g_leftToHilt.store(hold.distance(), std::memory_order_relaxed);
     g_leftOnHilt.store(hold.hold(), std::memory_order_relaxed);
     g_leftSlide.store(hold.slide(), std::memory_order_relaxed);
@@ -31114,6 +31275,36 @@ void ControlThread() {
         if (g_twoHand.exchange(twoHand) != twoHand) {
             Log("two-hand: either weapon, either hand first: %s",
                 twoHand ? "ON" : "off (no_two_hand.txt: the katana's left hand only)");
+        }
+        // second_grip.txt (SecondGrip.h): when a second hand on a two-handed grip lets go; no
+        // file: the shipped numbers. Its words are live.
+        {
+            bool secondOn = false;
+            const std::string secondText = switches::SwitchText(g_dir, L"second_grip.txt", &secondOn);
+            const secondgrip::Config rule = secondgrip::Parse(secondOn ? secondText : std::string());
+            static bool secondSaid = false;
+            bool changed = false;
+            {
+                std::lock_guard lock(g_secondGripMutex);
+                changed = !secondSaid || !secondgrip::Same(rule, g_secondGrip);
+                g_secondGrip = rule;
+            }
+            if (changed) {
+                secondSaid = true;
+                if (rule.old) {
+                    Log("second grip: the OLD rule (second_grip.txt old): the second hand lets go at its "
+                        "grip's first image up, %.0f cm from its place on the shown handle, a lost hand or "
+                        "the game's arms",
+                        secondgrip::kOldLetGo);
+                } else {
+                    Log("second grip: the second hand stays as the first: it lets go when its grip has "
+                        "been up (under %.2f) for %.2f s, or the player's hands are over %.0f cm apart "
+                        "for %.2f s; held through a lost hand, swings and blade corrections, and the "
+                        "game's arms for up to %.1f s (second_grip.txt%s)",
+                        rule.release, rule.debounce, rule.apart, rule.apartFor, rule.gameArms,
+                        secondOn ? "" : " not there: the shipped numbers");
+                }
+            }
         }
         // no_weapon_collide.txt: the weapon system's collision layer off (WeaponCollide.h): the
         // held weapons pass through each other, and only the first held blade stops at Jin and
