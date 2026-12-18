@@ -60,6 +60,8 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "core/GameWrite.h"
+#include "game/GameWriteGame.h"
 #include "platform/ExitGuard.h"
 #include "platform/Probe.h"
 #include "render/GadgetMeshData.h"
@@ -6289,6 +6291,9 @@ struct AttachJob {
 AttachJob g_attachJobs[16];
 // A Field try's write, to put back.
 uintptr_t g_attachWritten = 0;
+// The same field for the put-back, through the memory gate (core/GameWrite.h): a plain field (no
+// vtable of its own), so the world generation guards it: no put-back after a death or a load.
+game::GameObjectRef g_attachRef;
 uint8_t g_attachOriginal[4] = {};
 uint8_t g_attachValue[4] = {};
 size_t g_attachSize = 0;
@@ -6370,13 +6375,14 @@ void AttachPutBack(const char* why) {
     uint8_t now[4] = {};
     const bool same = ReadBytes(g_attachWritten, now, g_attachSize) &&
                       std::memcmp(now, g_attachValue, g_attachSize) == 0;
-    const bool back = same && WriteBytesSafe(g_attachWritten, g_attachOriginal, g_attachSize);
+    const bool back = same && g_attachRef.Write(0, g_attachOriginal, g_attachSize, "rein attach probe: put back");
     uint32_t original = 0;
     std::memcpy(&original, g_attachOriginal, g_attachSize);
     Log("rein attach probe: OFF (%s): %llX back to 0x%X%s", why,
         static_cast<unsigned long long>(g_attachWritten), original,
         back ? "" : same ? " (NOT WRITTEN)" : " (the game changed it: left alone)");
     g_attachWritten = 0;
+    g_attachRef.Reset();
 }
 
 void PollReinAttachProbe() {
@@ -6723,6 +6729,7 @@ void ReinAttachJin(uintptr_t job, uintptr_t joints, uint32_t count) {
             const size_t size = reinattach::Encode(plan, value);
             if (at && !g_attachWritten && ReadBytes(at, g_attachOriginal, size)) {
                 g_attachWritten = at;
+                g_attachRef.TakePlain(at);
                 g_attachSize = size;
                 std::memcpy(g_attachValue, value, size);
                 uint32_t original = 0;
@@ -7775,7 +7782,8 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
     }
     const uint32_t target = nativesword::kProps[0];
     if (!want) {
-        WriteBytesSafe(item + 0xF0, &own, 4);
+        // katana->item == item, found in the game's list again in this call (FRESH).
+        WriteBytesSafe(katana->item + 0xF0, &own, 4);
         Log("draw: the hilt is back in: the katana's thing is on its own joint %u again (%s%s)",
             own, bowOut ? "the bow is out" : tantoOut ? "the tanto is out" : "all the way in",
             drawn < 0 ? ", the game's sword not read" : "");
@@ -7794,7 +7802,7 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
         ++rewrites;
     }
     if (katana->joint != target) {
-        WriteBytesSafe(item + 0xF0, &target, 4);
+        WriteBytesSafe(katana->item + 0xF0, &target, 4);  // == item, from the list this call (FRESH)
     }
     g_katanaRaised.store(true, std::memory_order_relaxed);
     const uint64_t tick = GetTickCount64();
@@ -8169,7 +8177,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     static bool offsetKnown = false;
     static float rootWas[16] = {};
     static LARGE_INTEGER lastTime{};
-    static uintptr_t attachedItem = 0;
+    static game::CarriedThingRef attachedItem;  // the memory gate (GameWriteGame.h): bout 394
     static uint32_t attachedFrom = 0;
     static tanto::AttachLatch latch;  // its joint while out, chosen as it leaves its sheath
     static bool sharedSaid = false;
@@ -8244,7 +8252,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     }
     // Its own joint (594, with its sheath): while it is put on another one (`attach`), the
     // one it came from. Its sheath stays there, and so does where it is put back.
-    const uint32_t own = !thing ? 0 : attachedItem == thing->item ? attachedFrom : thing->joint;
+    const uint32_t own = !thing ? 0 : attachedItem.Address() == thing->item ? attachedFrom : thing->joint;
     float objModel[16]{}, jointModel[16]{};
     bool known = thing && own < count &&
                  nativesword::Carry(thing->world, root, kIdentity, objModel) &&
@@ -8283,7 +8291,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     std::memcpy(rootWas, root, sizeof(rootWas));
     // Not just after it was shown out of its sheath: its place is read one image late.
     storedImages = blade.state() == State::Stored ? (storedImages < 1000 ? storedImages + 1 : 1000) : 0;
-    if (known && still && storedImages > 10 && !attachedItem && !sheathMovedWas) {
+    if (known && still && storedImages > 10 && attachedItem.Empty() && !sheathMovedWas) {
         float local[16];
         if (nativesword::Carry(objModel, jointModel, kIdentity, local)) {
             if (!offsetKnown || !nativedraw::Blend(offset, local, 0.2f, offset)) {
@@ -9444,8 +9452,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         target != own) {
         uint32_t on = tanto::kNoJoint;
         ReadBytes(thing->item + 0xF0, &on, 4);
-        if (attachedItem != thing->item) {
-            attachedItem = thing->item;
+        if (attachedItem.Address() != thing->item) {
+            // Its vtable as the list just read it (thing->placed: a carried thing's).
+            attachedItem.Take(thing->item, g_mainImageBase + kCarriedThingVtable);
             attachedFrom = own;
             rewrites = 0;
             Log("tanto: put on joint %u while out (from its own %u, with its sheath)%s", target,
@@ -9453,7 +9462,9 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         } else if (on != target) {
             ++rewrites;
         }
-        if (on != target) {
+        // thing->item is FRESH (the list, this call); only while the ref holds it, so that its own
+        // joint is always written back (a take refused: its vtable unreadable, nothing moved).
+        if (on != target && attachedItem.Address() == thing->item) {
             const uint32_t value = target;
             WriteBytesSafe(thing->item + 0xF0, &value, 4);
         }
@@ -9464,17 +9475,17 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             rewrites = 0;
         }
     }
-    if (attachedItem && (out.state == State::Stored || !cfg.on || !thing ||
-                         thing->item != attachedItem)) {
-        // Only into the very thing, still his: else it may be freed (bout 394's crash, StillCarried).
-        if (StillCarried(attachedItem)) {
-            WriteBytesSafe(attachedItem + 0xF0, &attachedFrom, 4);
+    if (!attachedItem.Empty() && (out.state == State::Stored || !cfg.on || !thing ||
+                                  thing->item != attachedItem.Address())) {
+        // Only into the very thing, still his: else it may be freed (bout 394's crash). The ref
+        // asks StillCarried and its vtable; a refusal is logged by the gate and writes nothing.
+        if (attachedItem.WriteValue<uint32_t>(0xF0, attachedFrom, "tanto: back on its own joint")) {
             Log("tanto: back on its own joint %u", attachedFrom);
         } else {
             Log("tanto: its thing is no longer his (a death, a load, a drop): its joint NOT written back "
                 "(the memory may be another object's now)");
         }
-        attachedItem = 0;
+        attachedItem.Reset();
     }
 
     switch (out.event) {
@@ -10047,7 +10058,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
     p.state = out.state;
     p.travel = out.travel;
     p.turn = out.turn;
-    p.attach = attachedItem != 0;
+    p.attach = !attachedItem.Empty();
     p.joint = p.attach ? target : own;
     p.safe = p.attach ? target < count : sharedWith < 0 && !reserved && offsetKnown;
     std::memcpy(p.sheath, sheath, sizeof(p.sheath));
@@ -25182,10 +25193,28 @@ std::mutex g_bowShotMutex;
 BowShot g_bowShot;
 std::atomic<uintptr_t> g_turnedArrow{0};  // the last arrow OnArrowTurn turned
 
+// A remembered piece of the game's ammo (an arrow, a kunai: the memory gate, core/GameWrite.h): a
+// write into it goes through only while its vtable is the one taken, the world generation is the
+// same, and it is still on the game's update list (its slot +0x598 not -1, as KunaiTick asks).
+class AmmoRef final : public game::GameObjectRef {
+public:
+    bool Valid(const char** why = nullptr) const override {
+        if (!GameObjectRef::Valid(why)) return false;
+        int32_t slot = -1;
+        if (!game::RawRead(Address() + smokeatpoint::kListSlotAt, &slot, 4) || slot == -1) {
+            if (why) *why = "no longer on the game's update list (it hit, or left)";
+            return false;
+        }
+        return true;
+    }
+    const char* Kind() const override { return "ammo"; }
+};
+
 // An arrow of Jin's just launched, followed for a moment (FollowArrow): where the game
 // really sends it, and to put its start on the arrow's line (7th number 2).
 struct ArrowWatch {
     uintptr_t arrow = 0;
+    AmmoRef ref;            // the arrow, for the write onto the line (the memory gate)
     uintptr_t vtable = 0;
     uint64_t tick = 0;      // its launch, ms
     int step = 0;           // 0 waiting for the next image, 1 for 120 ms later, 2 done
@@ -25323,11 +25352,13 @@ void FollowArrow(uint64_t now) {
                 at[k] = shot.rest[k] + shot.dir[k] * along;
                 shift[k] = at[k] - place[k];
             }
-            moved = WriteFloat(w.arrow + 0x120, at[0]) && WriteFloat(w.arrow + 0x124, at[1]) &&
-                    WriteFloat(w.arrow + 0x128, at[2]);
+            // Through the gate: the arrow was taken at its launch, images ago (REMEMBERED).
+            static const char* const kSite = "bow: the arrow moved onto the knuckles' line";
+            moved = w.ref.WriteValue<float>(0x120, at[0], kSite) && w.ref.WriteValue<float>(0x124, at[1], kSite) &&
+                    w.ref.WriteValue<float>(0x128, at[2], kSite);
             for (int k = 0; k < 3 && moved; ++k) {
-                WriteFloat(w.arrow + 0x630 + k * 4, placed[k] + shift[k]);
-                WriteFloat(w.arrow + 0x640 + k * 4, launched[k] + shift[k]);
+                w.ref.WriteValue<float>(0x630 + k * 4, placed[k] + shift[k], kSite);
+                w.ref.WriteValue<float>(0x640 + k * 4, launched[k] + shift[k], kSite);
                 place[k] = at[k];
             }
         }
@@ -25800,6 +25831,7 @@ void OnArrowLaunch(SafetyHookContext& ctx) {
         g_arrowWatch = ArrowWatch();
         g_arrowWatch.arrow = arrow;
         ReadPointer(arrow, &g_arrowWatch.vtable);
+        g_arrowWatch.ref.Take(arrow);
         g_arrowWatch.tick = now;
         g_arrowWatch.shot = shot;
     }
@@ -26659,6 +26691,9 @@ void OnSetPose(SafetyHookContext& ctx) {
                 image.jin = pawn;
             }
         }
+        // The memory gate's world generation (core/GameWrite.h): a death, the respawn, a new
+        // hero, the title, a load's pause; before any row of this image writes through a ref.
+        game::NoteWorld(image.jin, image.menu, image.nowMs);
         feature::Table().Image(image);
     }
     g_lastView.store(view, std::memory_order_relaxed);
@@ -32284,6 +32319,11 @@ void ControlThread() {
 }
 
 }  // namespace
+
+// The memory gate (GameWriteGame.h CarriedThingRef): StillCarried for the other files.
+bool HeroCarries(uintptr_t item) {
+    return StillCarried(item);
+}
 
 bool CalibrationJin(autocal::JinBody* jin, autocal::Chase* chase) {
     const float palm = g_palmLength.load(std::memory_order_relaxed);
