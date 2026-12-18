@@ -135,6 +135,7 @@ add_library(tsushimavr SHARED
     src/game/SyncStereoGame.cpp
     src/game/StereoBuffersGame.cpp
     src/game/StereoGeometryGame.cpp
+    src/game/LodFlickerGame.cpp
     src/game/StereoHistoryGame.cpp
     src/game/StereoFinishGame.cpp
     src/game/StereoPerfGame.cpp
@@ -1803,6 +1804,18 @@ tsv_selftest(shadow_mask_probe_selftest)
 # shadow tile cache's places on the game's exe when it is there (refused with a byte changed). Run:
 #   build\bin\stereo_shared_shadows_selftest.exe
 tsv_selftest(stereo_shared_shadows_selftest)
+# Offline checks for LOD flicker (src/game/LodFlicker.h, docs/LOD-FLICKER.md; header only):
+# lod_hold= and lod_probe=, the lazy origin, the flip table, the sway tally, and the places on a
+# made image and on the game's exe when it is there. Run:
+#   build\bin\lod_flicker_selftest.exe
+add_executable(lod_flicker_selftest tests/lod_flicker_selftest.cpp)
+target_include_directories(lod_flicker_selftest PRIVATE src)
+target_compile_options(lod_flicker_selftest PRIVATE /permissive- /utf-8 /W3)
+set_target_properties(lod_flicker_selftest PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OUTPUT_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OUTPUT_DIR}"
+)
 # Offline checks for native stereo's workstream B (src/game/StereoGeometry.h, docs/NATIVE-STEREO.md
 # B12-B; header only): its words, the sky query's places on a made image and on the game's exe
 # when it is there, the fold given back to the sun's quad, each eye's off-axis frustum made from

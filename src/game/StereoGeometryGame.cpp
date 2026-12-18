@@ -15,6 +15,7 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/LodFlickerGame.h"
 #include "game/StereoProfile.h"
 #include "game/StereoProfileGame.h"
 #include "render/FsrFrameGenGame.h"
@@ -439,8 +440,10 @@ void OnLodCamera(SafetyHookContext& ctx) {
 }
 
 // +0x7857A1 (kFadeCutKeep): cl is the camera's cut byte, rax the camera. With fade_keep=1 a cut
-// we wrote (history_cut=) is hidden from the fade walk; the game's own cuts are left.
+// we wrote (history_cut=) is hidden from the fade walk; the game's own cuts are left. xmm6 holds
+// the camera's culling position +0x8C0 here: LOD flicker's lod_hold= and probe take it first.
 void OnFadeCut(SafetyHookContext& ctx) {
+    lodflicker::OnWalkOrigin(ctx);  // LOD flicker: xmm6 the walk's culling position (lod_hold=, the probe)
     if (!g_fadeKeep.load(std::memory_order_relaxed) || (ctx.rcx & 0xFF) == 0) return;
     uintptr_t main = 0;
     if (!ReadBytes(g_base + kMainCamera, &main, sizeof(main)) || !main ||
