@@ -345,6 +345,9 @@ inline PageContent Build(const State& st, const In& in) {
             }
             p.lines.push_back(StatsLine(inv, in.kiLine));
             p.lines.push_back("Pick a group, then a piece to inspect it.");
+            p.art = "satchel";  // the satchel's picture, how full it is beside it
+            p.artCaption = std::to_string(c.carried) + " / " + std::to_string(gear::kSatchelSize);
+            p.artNote = "carried";
             if (!in.last.empty()) p.lines.push_back(in.last);
             readOnly(&p);
             for (int k = 0; k < kGroups; ++k) {
@@ -390,6 +393,11 @@ inline PageContent Build(const State& st, const In& in) {
                 const std::string n = std::to_string(++number);
                 p.lines.push_back(n + ". " + e.text);
                 detail::Row(&p, "open:" + std::to_string(e.id), "Inspect " + n + (e.fresh ? " (new)" : ""));
+                gear::Item item;
+                if (in.inv && equip::Find(*in.inv, e.id, nullptr, nullptr, &item)) {
+                    SetLineIcon(&p, p.lines.size() - 1, ItemIcon(item));
+                    p.rows.back().icon = ItemIcon(item);
+                }
             }
             if (entries.empty()) {
                 switch (st.group) {
@@ -427,6 +435,11 @@ inline PageContent Build(const State& st, const In& in) {
             }
             p.title = text.title;
             p.lines = text.lines;
+            p.lineIcons = text.lineIcons;
+            p.art = text.art;
+            p.artFrame = text.artFrame;
+            p.artCaption = text.artCaption;
+            p.artNote = text.artNote;
             const bool worn = slot != gear::Slot::Count;
             const std::string id = std::to_string(item.id);
             if (worn) {

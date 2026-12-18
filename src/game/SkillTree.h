@@ -1532,6 +1532,9 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
         case View::Home:
         default: {
             add(TamaLine(state.tama));
+            p.art = "tama";  // the Tama to spend, as a picture under the lines (game/MenuArt.h)
+            p.artCaption = TamaText(state.tama);
+            p.artNote = "Tama";
             const Counts c = CountsOf(state, s);
             std::snprintf(b, sizeof(b), "Learned: %d of %d arts, %d of %d upgrades, %d of %d skills.", c.arts,
                           c.artsOf, c.upgrades, c.upgradesOf, c.skills, c.skillsOf);
@@ -1563,6 +1566,10 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
             const SchoolInfo* info = InfoOf(st.school);
             if (!info) return Build(PageState{}, in);
             add(std::string(info->name) + " " + info->kanji + ": " + info->says);
+            // The school's picture under the lines (game/MenuArt.h), its kanji and name beside it.
+            p.art = std::string("school_") + info->id;
+            p.artCaption = info->kanji;
+            p.artNote = info->name;
             std::snprintf(b, sizeof(b), "Tama %s. Spent: %s here, %s in all.", TamaText(state.tama).c_str(),
                           TamaText(SpentIn(state, st.school)).c_str(), TamaText(Spent(state)).c_str());
             add(b);
@@ -1598,6 +1605,19 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
                 if (p.lines.size() + 2 < static_cast<size_t>(ingamemenu::kMaxLines)) add(line);
             }
             add("Pick an art: Equip or Unequip.");
+            // The slots as pictures (game/MenuArt.h): each equipped art's, the free slots dim.
+            for (jutsu::Spell spell : in.equipped) {
+                const Node* n = NodeOfSpell(spell);
+                ingamemenu::ArtTile t;
+                t.icon = n ? n->id : "seal";
+                p.tiles.push_back(t);
+            }
+            for (int k = static_cast<int>(in.equipped.size()); in.loadoutOn && k < in.slots; ++k) {
+                ingamemenu::ArtTile t;
+                t.icon = "seal";
+                t.dim = true;
+                p.tiles.push_back(t);
+            }
             ListRows(&p, LoadoutNodes(in), st.page, in, nullptr);
             return p;
         }
@@ -1756,6 +1776,7 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
                     return p;
                 }
                 const jutsu::SpellInfo* info = jutsu::InfoOf(spell);
+                p.art = n->id;
                 add(info ? jutsu::loadout::FullName(*info) : std::string(n->name));
                 if (info && info->says) addWrapped(info->says, 3);
                 add("Two hands: the secret sign you found.");
@@ -1764,6 +1785,10 @@ inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
                 const SchoolInfo* school = InfoOf(n->school);
                 const int r = RankOf(state, s, *n);
                 const Face* old = OldFace(*n, in);
+                // The art's picture under the lines (game/MenuArt.h), its kanji and name beside it.
+                p.art = n->id;
+                p.artCaption = old ? old->kanji : n->kanji;
+                p.artNote = old && old->name ? old->name : n->name;
                 std::snprintf(b, sizeof(b), "%s, %s%s", NameNow(*n, in).c_str(), school ? school->name : "",
                               n->kind == Kind::Skill ? " skill" : "");
                 add(b);

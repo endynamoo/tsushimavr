@@ -1119,6 +1119,8 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
     ingamemenu::PageContent p;
     p.title = kPageName;
     p.side = true;
+    p.art = s.headView ? "head" : "samurai";  // its picture under the lines (game/MenuArt.h)
+    p.artCaption = "\xE4\xBE\x8D";              // 侍
     if (s.headView) {
         p.lines.push_back("Your samurai's head: click a row on the");
         p.lines.push_back("right to change it.");

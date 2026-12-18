@@ -22,8 +22,10 @@
 #include "debug/DebugPanel.h"
 #include "debug/WideGlyphs.h"
 #include "game/ControlsCard.h"
+#include "game/InGameMenuInventory.h"
 #include "game/InGameMenuPanel.h"
 #include "game/SamuraiCreator.h"
+#include "game/SkillTree.h"
 #include "game/VrMainMenuPanel.h"
 #include "game/WarTable.h"
 #ifndef MENU_INK_BEFORE
@@ -128,6 +130,83 @@ ig::PageContent SamuraiContent() {
     return creator::Page(look, creator::Config{}, st);
 }
 
+// The gear the Equipment and Inventory pictures show (made up: a Legendary katana, an Epic charm, armour).
+tsv::gear::Item MakePiece(uint32_t id, tsv::gear::Kind kind, tsv::gear::Rarity rarity, int level, const char* name,
+                          tsv::gear::Slot armourSlot = tsv::gear::Slot::Count) {
+    namespace gr = tsv::gear;
+    gr::Item item;
+    item.id = id;
+    item.kind = kind;
+    item.rarity = rarity;
+    item.level = level;
+    item.name = name;
+    if (kind == gr::Kind::Katana) {
+        item.stat = gr::Stat::DoubleDamageChance;
+        item.value = 0.2f;
+    } else if (kind == gr::Kind::Charm) {
+        item.stat = gr::Stat::ResolveGain;
+        item.value = 0.12f;
+    } else if (kind == gr::Kind::KunaiPouch) {
+        item.stat = gr::Stat::KunaiClipSize;
+        item.value = 2.0f;
+    } else if (kind == gr::Kind::Taken) {
+        item.type = 7;
+        item.stat = gr::Stat::TakenHit;
+        item.value = 0.08f;
+    }
+    if (kind == gr::Kind::Armour) {
+        item.stat = gr::Stat::Defence;
+        item.value = 0.07f;
+        for (int gk = 0; gk < gr::kGearKinds; ++gk) {
+            item.gearKind = gk;
+            if (gr::SlotOfItem(item) == armourSlot) break;
+        }
+    }
+    return item;
+}
+
+tsv::gear::Inventory MakeGear() {
+    namespace gr = tsv::gear;
+    gr::Inventory inv;
+    inv.equipped[static_cast<int>(gr::Slot::Katana)] =
+        MakePiece(1, gr::Kind::Katana, gr::Rarity::Legendary, 60, "Masamune's Edge");
+    inv.equipped[static_cast<int>(gr::Slot::Charm1)] = MakePiece(2, gr::Kind::Charm, gr::Rarity::Epic, 48, "");
+    inv.equipped[static_cast<int>(gr::Slot::Chest)] =
+        MakePiece(3, gr::Kind::Armour, gr::Rarity::Rare, 44, "Traveler's Attire", gr::Slot::Chest);
+    inv.satchel.push_back(MakePiece(4, gr::Kind::KunaiPouch, gr::Rarity::Rare, 40, ""));
+    inv.satchel.push_back(MakePiece(5, gr::Kind::Taken, gr::Rarity::Uncommon, 36, "spear"));
+    inv.satchel.push_back(MakePiece(6, gr::Kind::Katana, gr::Rarity::Epic, 52, ""));
+    inv.satchel.push_back(MakePiece(7, gr::Kind::Armour, gr::Rarity::Epic, 50, "Ronin's Hat", gr::Slot::Head));
+    inv.satchel.push_back(MakePiece(8, gr::Kind::SmokePouch, gr::Rarity::Common, 30, ""));
+    inv.satchel.back().fresh = true;
+    inv.nextId = 9;
+    return inv;
+}
+
+tsv::ingamemenu::equip::In GearIn(const tsv::gear::Inventory& inv) {
+    tsv::ingamemenu::equip::In in;
+    in.inv = &inv;
+    in.gearOn = true;
+    in.mode = tsv::gameinv::Mode::On;
+    in.jutsuPage = tsv::ingamemenu::kPageSkills;
+    in.loadoutPage = "War";
+    in.kiLine = "Your Ki 46";
+    return in;
+}
+
+ig::PageContent TrainingContent() {
+    ig::PageContent c;
+    c.title = "Training yard";
+    c.lines.push_back("Start makes the yard where you stand. Dummies need enemies near.");
+    c.lines.push_back("Lesson 2 of 6: Parry (1 of 3)");
+    c.lines.push_back("Block as the dummy's strike lands ...");
+    c.rows.push_back({"start", "Start", true, false, false});
+    c.rows.push_back({"reset", "Reset", false, false, false});
+    c.rows.push_back({"spar", "Sparring", true, true, false});
+    c.rows.push_back({"next", "Next: 3 Dodge", true, true, false});
+    return c;
+}
+
 std::vector<std::string> Pages() {
     return {ig::kPageInventory, ig::kPageWar, ig::kPageEquipment, ig::kPageSamurai, ig::kPageSettings, ig::kPageSkills,
             ig::kPageTraining};
@@ -223,6 +302,57 @@ int Preview(const std::string& dir, const char* prefix) {
         ig::Draw(&c, m, hands, true);
         Dump(dir, std::string(prefix) + "settings", c);
     }
+#ifndef MENU_INK_BEFORE
+    // The art's pages (game/MenuArt.h): Inventory, its Weapons, a Legendary katana; Equipment; Training.
+    {
+        namespace ip = tsv::ingamemenu::invpage;
+        namespace eq = tsv::ingamemenu::equip;
+        const tsv::gear::Inventory inv = MakeGear();
+        const eq::In in = GearIn(inv);
+        struct Shot {
+            const char* name;
+            const char* page;
+            ig::PageContent content;
+            size_t hover;
+        };
+        ip::State top;
+        ip::State weapons;
+        weapons.view = ip::View::Group;
+        weapons.group = ip::Group::Weapons;
+        ip::State item;
+        item.view = ip::View::Item;
+        item.id = 1;
+        eq::State worn;
+        eq::State piece;
+        piece.view = eq::View::Item;
+        piece.id = 7;
+        const Shot shots[] = {
+            {"inventory", ig::kPageInventory, ip::Build(top, in), 1},
+            {"inventory-weapons", ig::kPageInventory, ip::Build(weapons, in), 0},
+            {"inventory-item", ig::kPageInventory, ip::Build(item, in), 0},
+            {"equipment", ig::kPageEquipment, eq::Build(worn, in), 0},
+            {"equipment-item", ig::kPageEquipment, eq::Build(piece, in), 0},
+            {"training", ig::kPageTraining, TrainingContent(), 2},
+        };
+        for (const Shot& shot : shots) {
+            ig::Machine m = OnPage(shot.page, shot.content);
+            ig::Hand hands[2];
+            Hover(&m, hands, shot.hover);
+            dp::Canvas c(ig::kWidth, ig::kHeight, false);
+            ig::Draw(&c, m, hands, true);
+            Dump(dir, std::string(prefix) + shot.name, c);
+        }
+        creator::Look look;
+        creator::PageState st;
+        st.headView = true;
+        ig::Machine m = OnPage(ig::kPageSamurai, creator::Page(look, creator::Config{}, st));
+        ig::Hand hands[2];
+        Hover(&m, hands, 0);
+        dp::Canvas c(ig::kWidth, ig::kHeight, false);
+        ig::Draw(&c, m, hands, true);
+        Dump(dir, std::string(prefix) + "samurai-head", c);
+    }
+#endif
     std::printf("preview written to %s\n", dir.c_str());
     return 0;
 }
@@ -442,6 +572,147 @@ void Boot() {
     ButtonsDrawn("boot: every save drawn", lc, vm::Buttons(l.view()));
 }
 
+// The art (game/MenuArt.h): every picture decodes to its size; every name the pages give is a picture;
+// the library keeps what it made (one decode a picture, size and tint) within its cap; a page with its
+// art composes in a few milliseconds; the art is the ink look's only.
+void Art() {
+    namespace ma = tsv::menuart;
+    namespace sk = tsv::skills;
+    namespace gr = tsv::gear;
+    // Every picture: its runs fill it exactly, its size its kind's.
+    bool all = true, sized = true;
+    size_t pixels = 0;
+    std::vector<uint8_t> bytes;
+    for (const ma::data::Picture& p : ma::data::kPictures) {
+        all = all && ma::Bytes(p, &bytes) && bytes.size() == static_cast<size_t>(p.w) * p.h;
+        pixels += bytes.size();
+        if (p.kind == ma::data::Kind::Icon) sized = sized && p.w == 96 && p.h == 96;
+        if (p.kind == ma::data::Kind::Header) sized = sized && p.w == 420 && p.h == 72;
+    }
+    Check("art: every picture decodes to its size", all && ma::data::kPictureCount >= 100);
+    Check("art: icons 96 square, headers 420 x 72", sized);
+    Check("art: the blob is what the table says", ma::Blob().size() == ma::data::kBlobSize);
+    std::printf("menu art: %d pictures, %zu pixels from %u bytes of runs\n", ma::data::kPictureCount, pixels,
+                ma::data::kBlobSize);
+    // Every name a page gives is a picture: the pages, the first page's own, every node and school of
+    // the Jutsu page, the Samurai rows, the gear's kinds and slots, the known rows and lines.
+    std::vector<std::string> missing;
+    const auto need = [&](const std::string& name, const std::string& from) {
+        if (!ma::Has(name)) missing.push_back(from + " -> \"" + name + "\"");
+    };
+    for (const std::string& page : Pages()) {
+        need(ma::PageIcon(page), "page " + page);
+        need(ma::HeaderOf(page), "header " + page);
+    }
+    for (const char* name : {"Paused", "Quit"}) need(ma::HeaderOf(name), name);
+    for (const char* name : {ma::kResumeIcon, ma::kGameIcon, ma::kMapIcon, ma::kQuitIcon, "previous", "done", "scene_paused"}) {
+        need(name, name);
+    }
+    for (const sk::Node& n : sk::kNodes) need(ma::RowIcon(std::string("node:") + n.id, n.button), n.id);
+    for (const sk::SchoolInfo& s : sk::kSchoolTable) need(ma::RowIcon(std::string("school:") + s.id, s.name), s.id);
+    for (const char* id : {"loadout", "respec", "more", "next", "back", "confirm", "reset", "sort", "view:head",
+                           "next:look", "next:mask", "next:helmet", "next:sounds", "next:hair", "next:beard", "next:band",
+                           "next:brow", "next:her_hair", "view:inventory", "view:take off", "view:gadgets & ammo",
+                           "view:materials", "view:the game's gear", "view:tales", "view:loadouts", "zone:mark",
+                           "fort:level", "fort:won", "start", "leave", "spar", "guide", "debug", "card", "card_done",
+                           "group:worn", "group:weapons", "group:gadgets", "group:satchel", "group:materials",
+                           "learn:urami", "equip:urami", "swap:urami", "unequip:urami", "signs:urami", "clap:urami",
+                           "seal:urami", "reset:urami", "wear:1", "stash:1", "drop:1", "tale:7", "class:samurai",
+                           "class:hunter", "class:ronin", "class:assassin", "link:Jutsu", "link:Equipment", "link:War",
+                           "hand:L", "dir:forward", "tip:back"}) {
+        need(ma::RowIcon(id, ""), id);
+    }
+    for (const char* line : {"Katana: x", "Tanto: x", "Bow: x", "Back: x", "Head: x", "Armour: x", "Belt: x", "Charms: x",
+                             "Look: x", "Hair: x", "Voice: x", "Stats: x", "Perk: x", "Cost: x", "Clap (both hands): x",
+                             "Seal (one fist): x", "Supplies 3, flowers 2", "Worn: x", "Satchel: x", "Source: x"}) {
+        need(ma::LineIcon(line), line);
+    }
+    for (int k = 0; k < gr::kKinds; ++k) {
+        gr::Item item;
+        item.id = 1;
+        item.kind = static_cast<gr::Kind>(k);
+        need(ig::ItemIcon(item), "gear kind");
+    }
+    for (int sl = 0; sl < gr::kSlots; ++sl) need(ig::SlotIcon(static_cast<gr::Slot>(sl)), "gear slot");
+    for (const std::string& m : missing) std::printf("  no picture: %s\n", m.c_str());
+    Check("art: every name the pages give is a picture", missing.empty());
+    Check("art: unknown ids and lines get none", ma::RowIcon("open:3", "Item 3").empty() && ma::LineIcon("Rank I of III.").empty() &&
+                                                    !ma::Has("") && !ma::Has("no such picture"));
+    // The library: the size and tint asked, premultiplied, kept (no second decode), capped.
+    ma::Library lib;
+    const dp::Canvas* a = lib.Get("katana", 40, 40, ma::kPlain, false);
+    Check("art: a picture at the size asked", a && a->width == 40 && a->height == 40);
+    bool premul = a != nullptr;
+    int inked = 0;
+    for (uint32_t px : a ? a->pixels : std::vector<uint32_t>{}) {
+        const uint32_t al = px >> 24;
+        premul = premul && (px & 0xFF) <= al && ((px >> 8) & 0xFF) <= al && ((px >> 16) & 0xFF) <= al;
+        inked += al > 128;
+    }
+    Check("art: premultiplied, and inked", premul && inked > 40);
+    lib.Get("katana", 40, 40, ma::kPlain, false);
+    Check("art: kept, not decoded again", lib.decodes() == 1 && lib.kept() == 1);
+    const dp::Canvas* g = lib.Get("katana", 40, 40, ma::kGrey, false);
+    Check("art: a greyed tint is its own, and dimmer", lib.decodes() == 2 && g && a &&
+                                                         (g->pixels[20 * 40 + 20] >> 24) <= (a->pixels[20 * 40 + 20] >> 24));
+    for (const ma::data::Picture& p : ma::data::kPictures) lib.Get(p.name, 24, 24, ma::kPlain, true);
+    Check("art: the library keeps at most its cap", lib.kept() <= ma::Library::kMostKept);
+    Check("art: no such picture: none, nothing drawn", lib.Get("no such picture", 0, 0, ma::kPlain, false) == nullptr);
+    // A page with its art: drawn (the plate's pixels inked), every button where it is clicked; the time.
+    {
+        mi::Painter painter;
+        ig::Hand hands[2];
+        dp::Canvas c(ig::kWidth, ig::kHeight, false);
+        {
+            ig::Machine first;  // the panel's wash made (as when the menu opens), the first page's art too
+            first.Open(Pages());
+            ig::Draw(&c, first, hands, true, nullptr, &painter);
+        }
+        ig::PageContent content = SamuraiContent();
+        ig::Machine m = OnPage(ig::kPageSamurai, content);
+        const auto t0 = std::chrono::steady_clock::now();
+        ig::Draw(&c, m, hands, true, nullptr, &painter);
+        const double cold = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        int top = 0, size = 0;
+        ig::PlateBox(m.content(), false, &top, &size);
+        int plate = 0;
+        for (int y = top; y < top + size; ++y) {
+            for (int x = 40; x < 40 + size; ++x) plate += (At(c, x, y) & 0xFF) > 160;
+        }
+        Check("art: the Samurai page's plate drawn", size >= ig::kPlateLeast && plate > 200);
+        ButtonsDrawn("art: every button of the Samurai page drawn", c, m.Buttons());
+        // The header painting, right of the title.
+        int head = 0;
+        for (int y = 10; y < mi::MenuMetrics().ruleY; ++y) {
+            for (int x = 700; x < 930; ++x) head += (At(c, x, y) & 0xFF) > 120;
+        }
+        Check("art: the header's painting", head > 200);
+        ig::Input in;
+        Point(&in.hand[1], m.Buttons(), 1);
+        m.Update(in);
+        const auto t1 = std::chrono::steady_clock::now();
+        ig::Draw(&c, m, hands, true, nullptr, &painter);
+        const double warm = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+        std::printf("menu art: the Samurai page composed in %.2f ms making its pictures, %.2f ms with them kept; %zu "
+                    "pictures kept, %zu KB\n", cold, warm, painter.Art()->kept(), painter.Art()->bytes() / 1024);
+        Check("art: a page making its pictures composes in time", cold < 60.0);
+        Check("art: the kept pictures stay small", painter.Art()->bytes() < 4u * 1024u * 1024u);
+    }
+    // The old look (vr_ui.txt style old) draws no art: its first page has no painting at the header's right.
+    {
+        ig::Machine m;
+        m.Open(Pages());
+        ig::Hand hands[2];
+        dp::Canvas c(ig::kWidth, ig::kHeight, false);
+        ig::Draw(&c, m, hands, true, nullptr, nullptr, false);
+        int head = 0;
+        for (int y = 10; y < 70; ++y) {
+            for (int x = 760; x < 930; ++x) head += (At(c, x, y) & 0xFF) > 120;
+        }
+        Check("art: none in the old look", head == 0);
+    }
+}
+
 void Words() {
     // The fit: a word too wide for its row at its size goes down a size, never past the least.
     const mi::Metrics m = mi::MenuMetrics();
@@ -457,6 +728,7 @@ void Words() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // every line out before a crash
     if (argc > 2 && std::string(argv[1]) == "--preview") return Preview(argv[2], argc > 3 ? argv[3] : "");
 #ifndef MENU_INK_BEFORE
     Seals();
@@ -465,6 +737,7 @@ int main(int argc, char** argv) {
     Rows();
     Boot();
     Words();
+    Art();
     // With the system's fonts: the same checks hold (the menus draw with them in the headset).
     dp::wideglyphs::Install();
     {
