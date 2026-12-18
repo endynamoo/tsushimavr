@@ -1121,6 +1121,7 @@ struct PageState {
     std::string node;         // Node, Replace: its id
     View from = View::Home;   // Node: where Back goes (a school or the loadout)
     int fromPage = 0;
+    int text = 0;             // which page of a long text (More); back to 0 at any other press
 };
 
 // What the player reads of an art now, when it is not the node's own: the old spell's, while that one
@@ -1156,7 +1157,7 @@ struct RowAsk {
     // Signs: the art's chains; Clap, Seal: record one (the game side); Reset: both back to the shipped.
     enum class What : uint8_t {
         None, School, Node, Loadout, Respec, Next, Back, Learn, Equip, Unequip, Confirm, Swap, Replace,
-        Signs, Clap, Seal, Reset
+        Signs, Clap, Seal, Reset, More
     };
     What what = What::None;
     std::string id;  // the school's or the node's
@@ -1168,6 +1169,7 @@ inline RowAsk ParseRow(const std::string& id) {
     if (id == "loadout") a.what = W::Loadout;
     if (id == "respec") a.what = W::Respec;
     if (id == "next") a.what = W::Next;
+    if (id == "more") a.what = W::More;
     if (id == "back") a.what = W::Back;
     if (id == "confirm") a.what = W::Confirm;
     if (a.what != W::None) return a;
@@ -1239,7 +1241,11 @@ inline int PagesOf(size_t n) {
 // then keeps the view). True if the view changed.
 inline bool Go(PageState* st, const RowAsk& a, const PageIn& in) {
     using W = RowAsk::What;
+    if (a.what != W::More) st->text = 0;  // a new page of text starts at its first part
     switch (a.what) {
+        case W::More:
+            ++st->text;  // Build wraps it round
+            return true;
         case W::School: {
             School s = School::Combat;
             if (!SchoolOfId(a.id, &s)) return false;
@@ -1319,13 +1325,11 @@ inline bool Go(PageState* st, const RowAsk& a, const PageIn& in) {
 }
 
 // Words cut into lines (JutsuLoadout.h Wrap), at most `most` of them (the last ends in "...").
+// Every line whole (the owner, 2026-12-18: "a long sentence will become ... cutting off what you're trying to
+// read"): `most` is kept for the callers' intent only; a page with more lines than fit gets More (Build).
 inline std::vector<std::string> WrapAtMost(const std::string& text, size_t most) {
-    std::vector<std::string> lines = jutsu::loadout::Wrap(text, kLineChars);
-    if (lines.size() > most && most > 0) {
-        lines.resize(most);
-        lines.back() += "...";
-    }
-    return lines;
+    (void)most;
+    return jutsu::loadout::Wrap(text, kLineChars);
 }
 
 // The old spell that stands in for `n` now; nullptr: the node as it is.
@@ -1458,15 +1462,18 @@ inline void ListRows(ingamemenu::PageContent* p, const std::vector<const Node*>&
     p->rows.push_back(Row("back", "Back"));
 }
 
-inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
+inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in);
+
+// The page with all its lines; Build shows them a part at a time.
+inline ingamemenu::PageContent BuildAll(const PageState& st, const PageIn& in) {
     using ingamemenu::PageContent;
     PageContent p;
-    p.title = "Skills";
+    p.title = ingamemenu::kPageSkills;
     p.side = true;
     const State& state = StateOf(in);
     const Settings& s = in.settings;
     auto add = [&](const std::string& line) {
-        if (!line.empty() && p.lines.size() < static_cast<size_t>(ingamemenu::kMaxLines)) p.lines.push_back(line);
+        if (!line.empty()) p.lines.push_back(line);
     };
     auto addWrapped = [&](const std::string& text, size_t most) {
         for (const std::string& l : WrapAtMost(text, most)) add(l);
@@ -1732,10 +1739,8 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
                     put("Seal (one fist): " + (twoOnly ? std::string("none; needs both hands") : tips.empty() ? std::string("none yet: Signs") : tips));
                 }
                 // What it is in two lines when they fit, else one; the rest as many as fit.
-                const size_t room = static_cast<size_t>(ingamemenu::kMaxLines) - p.lines.size();
                 const char* what = old ? old->says : n->says;
-                std::vector<std::string> says = WrapAtMost(what, 2);
-                if (says.size() + body.size() > room) says = WrapAtMost(what, 1);
+                const std::vector<std::string> says = WrapAtMost(what, 0);
                 for (const std::string& l : says) add(l);
                 for (const std::string& l : body) add(l);
                 // Learn: there is a rank to buy (greyed with the line above saying why).
@@ -1759,6 +1764,32 @@ inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
             return p;
         }
     }
+}
+
+// The page as shown: at most ingamemenu::kMaxLines lines, the rest a press of More away (one word; it goes
+// round to the first part again). Each later part starts with the page's first line again (the art's name).
+inline ingamemenu::PageContent Build(const PageState& st, const PageIn& in) {
+    ingamemenu::PageContent p = BuildAll(st, in);
+    const size_t most = static_cast<size_t>(ingamemenu::kMaxLines);
+    if (p.lines.size() <= most) return p;
+    const size_t each = most - 1;  // after the first part: the heading again, then the next lines
+    const size_t rest = p.lines.size() - most;
+    const int parts = 1 + static_cast<int>((rest + each - 1) / each);
+    const int part = (st.text % parts + parts) % parts;
+    std::vector<std::string> shown;
+    if (part == 0) {
+        shown.assign(p.lines.begin(), p.lines.begin() + static_cast<long>(most));
+    } else {
+        const size_t from = most + static_cast<size_t>(part - 1) * each;
+        shown.push_back(p.lines.front());
+        shown.insert(shown.end(), p.lines.begin() + static_cast<long>(from),
+                     p.lines.begin() + static_cast<long>(std::min(p.lines.size(), from + each)));
+    }
+    p.lines = std::move(shown);
+    auto at = p.rows.end();
+    if (!p.rows.empty() && p.rows.back().id == "back") at = p.rows.end() - 1;
+    p.rows.insert(at, Row("more", "More"));
+    return p;
 }
 
 }  // namespace tsv::skills

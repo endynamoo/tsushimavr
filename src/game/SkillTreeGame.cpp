@@ -270,7 +270,7 @@ bool Row(const std::string& id, std::string* status) {
         const jutsu::signs::Way way = a.what == W::Clap ? jutsu::signs::Way::Clap : jutsu::signs::Way::Seal;
         if (way == jutsu::signs::Way::Seal && jutsu::signs::TwoHandsOnly(spell)) return false;
         jutsu::signs::ArmRecord(spell, way, GetTickCount64());
-        Log("jutsu signs: the Skills page asks a recording of %s's %s chain (%.0f s): the menu closes", n->id,
+        Log("jutsu signs: the Jutsu page asks a recording of %s's %s chain (%.0f s): the menu closes", n->id,
             jutsu::signs::WayId(way), jutsu::signs::kRecordMs / 1000.0);
         *status = way == jutsu::signs::Way::Clap ? "Clap, then make up to three signs." : "Seal, then make up to three tips.";
         ingamemenu::Close("recording a jutsu's signs");
@@ -282,7 +282,7 @@ bool Row(const std::string& id, std::string* status) {
         if (!n || !SpellFor(*n, &spell)) return false;
         const bool on = a.what == W::Equip;
         if (on && (!MayCast(spell) || !ArtOf(*n))) return false;  // its button is not shown then
-        const jutsu::loadout::Change c = jutsu::loadout::Set(spell, on, "the Skills page");
+        const jutsu::loadout::Change c = jutsu::loadout::Set(spell, on, "the Jutsu page");
         const bool ok = c == jutsu::loadout::Change::Equipped || c == jutsu::loadout::Change::TakenOff;
         const PageIn now = PageInput(jutsu::loadout::Snapshot(), nullptr);
         *status = ok ? NameNow(*n, now) + (on ? " equipped." : " unequipped.")
@@ -300,7 +300,7 @@ bool Row(const std::string& id, std::string* status) {
         const Node* n = NodeOf(into);
         jutsu::Spell gives = jutsu::Spell::Count, takes = jutsu::Spell::Count;
         if (!out || !n || !SpellFor(*out, &gives) || !SpellFor(*n, &takes) || !MayCast(takes)) return false;
-        const jutsu::loadout::Change c = jutsu::loadout::Replace(gives, takes, "the Skills page");
+        const jutsu::loadout::Change c = jutsu::loadout::Replace(gives, takes, "the Jutsu page");
         const bool ok = c == jutsu::loadout::Change::Equipped;
         const PageIn now = PageInput(jutsu::loadout::Snapshot(), nullptr);
         *status = ok ? NameNow(*n, now) + " equipped, " + NameNow(*out, now) + " off."
@@ -420,7 +420,7 @@ void Tick(const std::wstring& dir) {
             g_settings = ParseSettings(there, text);
             Log("%s: skill_tree.txt %s: %s%s%s", kName, there ? "read" : "not there",
                 g_settings.on ? (g_settings.all ? "ON, everything learned (all)" : "ON")
-                              : "OFF (every art is the player's; the Skills page is the Jutsu page as before)",
+                              : "OFF (every art is the player's; the Jutsu page is the Jutsu page as before)",
                 g_settings.rate != 1.0 ? (", every gain x" + TamaText(g_settings.rate)).c_str() : "",
                 g_settings.unknown ? (", " + std::to_string(g_settings.unknown) + " word(s) not understood, the first \"" +
                                       g_settings.firstBad + "\"").c_str()

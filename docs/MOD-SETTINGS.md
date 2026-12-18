@@ -96,8 +96,8 @@ removes all of these files.
 | `hitodama.txt` | on | Hitodama, a jutsu: soul flames flow into you and heal a quarter of your health | empty file |
 | `onibi.txt` | on | Onibi: the jutsu's ball of ghost fire burns over your open palm until you throw it. Your own throw decides its way; it bends into an enemy near that line | empty file |
 | `tsukumo.txt` | on | Tsukumo: the jutsu's spirit kunai circle you and strike one by one, at the enemy you look at, or the nearest one who fights you | empty file |
-| `jutsu_loadout.txt` | on | Jutsu loadout: only the jutsu equipped on the VR menu's Skills page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts | `on` |
-| `skill_tree.txt` | on | Skill tree: kills, elites, standoffs and freed camps earn Tama; spend it on the VR menu's Skills page on skills of four schools. The jutsu you have are yours from the start. Unticked: no tree, the Jutsu page as before | `on` |
+| `jutsu_loadout.txt` | on | Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts | `on` |
+| `skill_tree.txt` | on | Skill tree: kills, elites, standoffs and freed camps earn Tama; spend it on the VR menu's Jutsu page on skills of four schools. The jutsu you have are yours from the start. Unticked: no tree, the Jutsu page as before | `on` |
 | `enemy_guards.txt` | on | Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s) | `ai` |
 | `guard_stagger.txt` | on | Stagger: solid hits on an enemy's guard or shield make them react and wear the guard down until it breaks; then they are open, and can be finished | empty file |
 | `hit_react.txt` | on | Hit reactions: an enemy's body gives where you hit it: the head snaps, a shoulder twists, the shield arm is knocked aside, a knee buckles; harder hits push further, brutes give less | `on` |

@@ -236,8 +236,10 @@ inline constexpr const char* kPageWar = "War";              // the war table, Wa
 inline constexpr const char* kPageEquipment = "Equipment";  // InGameMenuEquipment.h
 inline constexpr const char* kPageSamurai = "Samurai";      // the samurai creator, SamuraiCreator.h
 inline constexpr const char* kPageSettings = "Settings";    // xr/HeadTracking.cpp
-// The skill tree and the loadout in it (SkillTree.h, 2026-12-16): it took the Jutsu page's place.
-inline constexpr const char* kPageSkills = "Skills";
+// The skill tree and the loadout in it (SkillTree.h, 2026-12-16): it took the Jutsu page's place, and its
+// name (the owner, 2026-12-18: "Instead of skills can we actually call it jutsus so it's inline with what we
+// are describing"; one word: Jutsu).
+inline constexpr const char* kPageSkills = "Jutsu";
 inline constexpr const char* kPageJutsu = "Jutsu";          // the jutsu loadout's page before the Skills page
 inline constexpr const char* kPageTraining = "Training";    // the training yard, TrainingYard.h
 inline constexpr const char* kPageNames[] = {kPageInventory, kPageWar,    kPageEquipment, kPageSamurai,

@@ -362,7 +362,7 @@ inline PageContent Build(const State& st, const In& in) {
             detail::Row(&p, ViewId(View::Ammo), "Gadgets", g != nullptr);
             detail::Row(&p, ViewId(View::Materials), "Materials", g != nullptr);
             detail::Row(&p, ViewId(View::Game), "Gear", g != nullptr);  // the game's own gear
-            detail::Row(&p, "link:" + in.jutsuPage, "Skills", !in.jutsuPage.empty());  // the loadout; greyed: no page yet
+            detail::Row(&p, "link:" + in.jutsuPage, "Jutsu", !in.jutsuPage.empty());  // the loadout; greyed: no page yet
             detail::Row(&p, "link:" + in.loadoutPage, "Loadout", !in.loadoutPage.empty());
             break;
         }

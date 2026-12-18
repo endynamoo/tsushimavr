@@ -999,10 +999,10 @@ inline const std::vector<Setting>& Settings() {
         {Tab::Combat, L"tsukumo.txt", Kind::On, L"Tsukumo: the jutsu's spirit kunai circle you and strike one by one, at the enemy you look at, or the nearest one who fights you", 0, {}, {}, {}, Rule::None, false, true},
         // The jutsu loadout (2026-12-14, the owner: "create your own samurai jutsu setup";
         // JutsuLoadout.h). On by default (every gameplay feature ships on); not headset-tested yet.
-        {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Skills page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
+        {Tab::Combat, L"jutsu_loadout.txt", Kind::On, L"Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts", 0, {}, {}, {}, Rule::None, false, true},
         // The skill tree (2026-12-17; SkillTree.h, docs/JUTSU-TREE.md 4). On by default; not
         // headset-tested yet.
-        {Tab::Combat, L"skill_tree.txt", Kind::On, L"Skill tree: kills, elites, standoffs and freed camps earn Tama; spend it on the VR menu's Skills page on skills of four schools. The jutsu you have are yours from the start. Unticked: no tree, the Jutsu page as before", 0, {}, {}, {}, Rule::None, false, true, "on\n"},
+        {Tab::Combat, L"skill_tree.txt", Kind::On, L"Skill tree: kills, elites, standoffs and freed camps earn Tama; spend it on the VR menu's Jutsu page on skills of four schools. The jutsu you have are yours from the start. Unticked: no tree, the Jutsu page as before", 0, {}, {}, {}, Rule::None, false, true, "on\n"},
         // The guard rework (2026-12-15; EnemyGuard.h, docs/ENEMY-DEFEND.md): `ai` makes the
         // enemy's own raised guard stop the blade where the blade meets it; no forced pose.
         {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "ai\n"},

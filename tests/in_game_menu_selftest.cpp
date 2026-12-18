@@ -763,14 +763,14 @@ void TestEquipment() {
                                                          RowNamed(p, "view:the game's gear"));
     Check("worn: no jutsu page yet: greyed", RowNamed(p, "link:") && !RowNamed(p, "link:")->enabled);
     Check("worn: the loadout link", RowNamed(p, "link:War") && RowNamed(p, "link:War")->enabled);
-    Check("worn: no skills page yet: the word greyed, no (soon)", RowNamed(p, "link:")->label == "Skills");
+    Check("worn: no skills page yet: the word greyed, no (soon)", RowNamed(p, "link:")->label == "Jutsu");
     Check("worn: the game's gear and gadgets, one word", RowNamed(p, "view:the game's gear")->label == "Gear" &&
                                                           RowNamed(p, "view:gadgets & ammo")->label == "Gadgets");
     Fits(p, "worn: fits");
     NoJin(p, "worn: gender-neutral");
-    in.jutsuPage = "Skills";
+    in.jutsuPage = "Jutsu";
     p = eq::Build(st, in);
-    Check("worn: the skills link once its page is there", RowNamed(p, "link:Skills") && RowNamed(p, "link:Skills")->enabled);
+    Check("worn: the Jutsu link once its page is there", RowNamed(p, "link:Jutsu") && RowNamed(p, "link:Jutsu")->enabled);
 
     // Navigation by row ids.
     eq::Navigate(&st, eq::ParseRow("view:inventory"));

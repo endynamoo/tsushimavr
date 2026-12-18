@@ -524,7 +524,7 @@ void Walk(const std::string& what, const PageIn& in, int leastViews) {
         if (!seen.insert(KeyOfView(at)).second) continue;
         const ig::PageContent p = Build(at, in);
         const std::string where = what + ": " + KeyOfView(at);
-        Check(where + ": the title, the side column", p.title == "Skills" && p.side);
+        Check(where + ": the title, the side column", p.title == "Jutsu" && p.side);
         Check(where + ": the lines fit", !p.lines.empty() && p.lines.size() <= static_cast<size_t>(ig::kMaxLines));
         Check(where + ": the rows fit", !p.rows.empty() && p.rows.size() <= static_cast<size_t>(ig::kSideRows));
         for (const std::string& line : p.lines) {
@@ -632,7 +632,7 @@ void TestPage() {
     p = Build(OnNode("hara"), in);
     Check("learn: nothing more to learn, no Learn", Says(p, "Every rank learned") && !RowOf(p, "learn:hara"));
     // What the Jutsu page did: equip and unequip, from a school or the Loadout view.
-    p = Build(OnNode("urami"), in);
+    p = BuildAll(OnNode("urami"), in);  // all its parts (More)
     Check("equip: Unequip, its slot, its signs",
           Has(p, "unequip:urami", true) && Says(p, "slot 2 of 6") &&
               Says(p, "Clap (both hands): ") && Says(p, "Seal (one fist): "));
@@ -762,7 +762,22 @@ void TestPage() {
         Check("signs: a first sign taken is said",
               Says(p, "its first sign is Gofu's") || Says(p, std::string("its first sign is ") + js::ShownOf(js::Arts(), js::Spell::Gofu).name));
         Check("signs: Reset lit with an own chain", Has(p, "reset:tsukumo", true));
-        Check("signs: the recording said", Says(p, "Recording the seal"));
+        Check("signs: the recording said", Says(BuildAll(tk, six), "Recording the seal"));
+        // A long page: whole lines, More for the rest, the name again on the next part, round to the first.
+        {
+            const ig::PageContent all = BuildAll(tk, six);
+            bool cut = false;
+            for (const std::string& l : all.lines) cut = cut || l.find("...") != std::string::npos;
+            Check("more: no line cut short", !cut);
+            if (all.lines.size() > static_cast<size_t>(ig::kMaxLines)) {
+                PageState two = tk;
+                Check("more: More on a long page", Has(Build(two, six), "more", true));
+                Check("more: More goes on", Go(&two, ParseRow("more"), six) && two.text == 1);
+                const ig::PageContent second = Build(two, six);
+                Check("more: the name again, then the rest", !second.lines.empty() && second.lines[0] == all.lines[0]);
+                Check("more: any other press starts at the first", Go(&two, ParseRow("back"), six) && two.text == 0);
+            }
+        }
         Check("signs: the lines fit", p.lines.size() <= static_cast<size_t>(ig::kMaxLines));
         Check("signs: Back to the art", Go(&at, ParseRow("back"), six) && at.view == View::Node && at.node == "gofu");
         // Two hands only: Seal greyed.

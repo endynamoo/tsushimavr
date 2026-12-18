@@ -6036,7 +6036,7 @@ void CastSpell(const std::string& id, uint64_t now, bool empowered, int hand, in
             const std::string next = sg::LevelName(learned + 1);
             Log("jutsu signs: %s cast at level %d, its rank: level %s needs rank %s (said once)", id.c_str(), level,
                 next.c_str(), next.c_str());
-            jutsu::Say(spell, ("level " + next + " needs rank " + next + ". Skills, in the VR menu").c_str());
+            jutsu::Say(spell, ("level " + next + " needs rank " + next + ". Jutsu, in the VR menu").c_str());
         }
     }
 }

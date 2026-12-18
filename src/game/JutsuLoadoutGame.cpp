@@ -137,7 +137,7 @@ void SettleLocked(Spell replaced, Spell arrived, const char* why) {
     for (const signs::Left& l : stuck) {
         if (l.spell != arrived) continue;  // at a load or a start: the log only (the seal has 3 first tips)
         g_signBanners.push_back(std::string(ShownOf(Arts(), l.spell).name) + ": no free " + HandsOf(l.way) +
-                                " sign. Skills, Signs");
+                                " sign. Jutsu, Signs");
     }
 }
 
@@ -395,7 +395,7 @@ void Tick(const std::wstring& dir) {
         const int dropped = Fit(&g_loadout, s.slots);
         if (again || dropped) g_dirty = true;
         Log("%s: jutsu_loadout.txt %s: %s, %d slots%s; the loadout: %s (from %s)%s", kName,
-            there ? "read" : "not there", s.on ? "ON (only equipped jutsu cast; the VR menu's Skills page)"
+            there ? "read" : "not there", s.on ? "ON (only equipped jutsu cast; the VR menu's Jutsu page)"
                                                : "OFF (every jutsu casts, as before the loadout)",
             s.slots, dropped ? (", " + std::to_string(dropped) + " taken off to fit").c_str() : "",
             Describe(g_loadout).c_str(), g_from.c_str(),
@@ -463,15 +463,15 @@ void Tick(const std::wstring& dir) {
 Gate Ask(Spell spell, const char** says) {
     if (says) *says = "";
     if (!skills::MayCast(spell)) {  // with jutsu_loadout.txt off too
-        if (says) *says = "not learned yet. Skills, in the VR menu";
-        Log("%s: %s REFUSED: not learned yet (the VR menu's Skills page)", kName, ShownOf(Arts(), spell).name);
+        if (says) *says = "not learned yet. Jutsu, in the VR menu";
+        Log("%s: %s REFUSED: not learned yet (the VR menu's Jutsu page)", kName, ShownOf(Arts(), spell).name);
         return Gate::Refused;
     }
     std::lock_guard lock(g_mu);
     const Gate g = Check(g_loadout, spell, g_settings.on);
     if (g == Gate::Refused) {
-        if (says) *says = "not equipped. Skills, Loadout in the VR menu";
-        Log("%s: %s REFUSED: not equipped (equip it on the VR menu's Skills page, Loadout; jutsu_loadout.txt off lets "
+        if (says) *says = "not equipped. Jutsu, Loadout in the VR menu";
+        Log("%s: %s REFUSED: not equipped (equip it on the VR menu's Jutsu page, Loadout; jutsu_loadout.txt off lets "
             "every jutsu cast); equipped: %s",
             kName, ShownOf(Arts(), spell).name, Describe(g_loadout).c_str());
     } else if (g == Gate::Discover) {
@@ -489,7 +489,7 @@ void Found(Spell spell) {
         if (isNew) g_dirty = true;
         if (isNew) {
             Log("%s: SECRET FOUND: %s, %s; the loadout: %s", kName, SpellName(spell),
-                equipped ? "equipped in a free slot" : "every slot is taken: equip it on the Skills page, Loadout",
+                equipped ? "equipped in a free slot" : "every slot is taken: equip it on the Jutsu page, Loadout",
                 Describe(g_loadout).c_str());
         }
     }
