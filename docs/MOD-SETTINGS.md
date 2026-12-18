@@ -318,6 +318,7 @@ removes all of these files.
 | `wartable.txt` | `on` |
 | `inventory.txt` | `on` |
 | `item_models.txt` | `on` |
+| `perks.txt` | `on` |
 | `spirit_creator.txt` | `on` |
 | `creator.txt` | `on; classsounds on` |
 | `appearance.txt` | `probe` |

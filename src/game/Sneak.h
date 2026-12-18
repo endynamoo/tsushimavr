@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -337,9 +338,18 @@ struct NoticeWhy {
     Gait gait = Gait::Unknown;
     bool duck = false;   // notice_duck applied
     bool cover = false;  // notice_cover applied
+    float quiet = 1.0f;  // the worn gear's Quiet perk (GearQuiet), applied when under 1
 };
 
 inline constexpr float kLeastScale = 0.05f;  // the product never goes under this
+
+// Equipment v2 (perks.txt; docs/MACRO-LOOP.md 4.3): the worn gear's Quiet perk as one multiplier on
+// the noticing (Gear.h QuietScale: 1 - the pieces' Quiet, 0.5 to 1), set by the gear's side
+// (GearGame.cpp) when the worn pieces change; 1 with no Quiet worn. Any thread.
+inline std::atomic<float>& GearQuiet() {
+    static std::atomic<float> scale{1.0f};
+    return scale;
+}
 
 // The noticing's multiplier (SneakNotice.cpp OnRate):
 //   crouched: `notice` at a creep or a walk; a crouch-run is as loud as standing (`notice_stand`,
@@ -347,7 +357,8 @@ inline constexpr float kLeastScale = 0.05f;  // the product never goes under thi
 //   standing: a creep `notice_creep` (quiet movement counts as sneaking), a walk or speed not
 //             known `notice_stand`, a run `notice_run`, a sprint `notice_sprint`;
 //   then times `notice_duck` when crouched and the player's head is down by `duck_share`, and
-//   times `notice_cover` in the game's hidden stance. Each 0.1 to 1; the product 0.05 to 1.
+//   times `notice_cover` in the game's hidden stance, and times the worn gear's Quiet (GearQuiet,
+//   0.5 to 1). Each 0.1 to 1; the product 0.05 to 1.
 inline NoticeWhy NoticeScaleFor(const Settings& s, const Posture& p) {
     const auto clean = [](float n) { return std::isfinite(n) ? Clamp(n, 0.1f, 1.0f) : 1.0f; };
     NoticeWhy w;
@@ -368,6 +379,9 @@ inline NoticeWhy NoticeScaleFor(const Settings& s, const Posture& p) {
     if (w.duck) scale *= clean(s.noticeDuck);
     w.cover = p.cover;
     if (w.cover) scale *= clean(s.noticeCover);
+    const float quiet = GearQuiet().load(std::memory_order_relaxed);
+    w.quiet = std::isfinite(quiet) ? Clamp(quiet, 0.5f, 1.0f) : 1.0f;
+    scale *= w.quiet;
     w.scale = Clamp(scale, kLeastScale, 1.0f);
     return w;
 }

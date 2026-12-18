@@ -15,6 +15,7 @@
 
 #include "game/Gear.h"
 #include "game/GearDrop.h"
+#include "game/GearForge.h"
 #include "game/GearLook.h"
 
 using namespace tsv::gear;
@@ -1031,6 +1032,442 @@ void TestEquipLoot() {
                                             "Common kunai pouch");
 }
 
+// --- Equipment v2 (perks.txt; docs/MACRO-LOOP.md 4): perks by rarity, the perk table, the save --
+
+// A piece of `kind` at `rarity` with its primary perk rolled as a drop's (RollKind; a charm and a
+// kept weapon as Loot.h makes them), then its secondaries (RollExtraPerks).
+Item Rolled(Rng& rng, Kind kind, Rarity rarity, uint32_t id) {
+    Item item;
+    if (kind == Kind::Charm || kind == Kind::Taken) {
+        item.id = id;
+        item.kind = kind;
+        item.rarity = rarity;
+        item.level = 40;
+        Stat pool[kMostPerks];
+        const int n = PerksOf(kind, pool);
+        item.stat = pool[rng.Below(n)];
+        item.value = RollPerkValue(rng, item.stat, rarity);
+        if (kind == Kind::Taken) item.type = 15;
+    } else {
+        item = RollKind(rng, hk::Kind::Normal, kind, rarity, id, kFromAll);
+        item.rarity = rarity;  // (armour's rarity is its look's: asked again)
+        if (kind == Kind::Armour) item.value = ClampPerk(item.stat, rarity, item.value);
+    }
+    RollExtraPerks(rng, &item);
+    return item;
+}
+
+void TestPerksV2() {
+    Check("v2: perks by rarity 1/1/2/2/3", PerksFor(Rarity::Common) == 1 && PerksFor(Rarity::Uncommon) == 1 &&
+                                              PerksFor(Rarity::Rare) == 2 && PerksFor(Rarity::Epic) == 2 &&
+                                              PerksFor(Rarity::Legendary) == 3);
+    Check("v2: the table in order", PerkTableInOrder());
+    Check("v2: the v1 stats", V1Stat(Stat::TakenLight) && !V1Stat(Stat::Quiet) && kV1Stats == 10);
+    for (int i = 1; i < kStats; ++i) {
+        const Stat s = static_cast<Stat>(i);
+        for (int r = 0; r < kRarities; ++r) {
+            const Range now = PerkRange(s, static_cast<Rarity>(r));
+            Check("v2 table: low <= high", now.low <= now.high);
+            if (r > 0) {
+                const Range before = PerkRange(s, static_cast<Rarity>(r - 1));
+                Check("v2 table: a better tier is never worse", now.low >= before.low && now.high >= before.high);
+            }
+        }
+        Check("v2 table: a name each", std::string(StatName(s)) != "None");
+    }
+    Check("v2 table: the plan's numbers", PerkRange(Stat::Quiet, Rarity::Common).low == 0.04f &&
+                                              PerkRange(Stat::Quiet, Rarity::Legendary).high == 0.20f &&
+                                              PerkRange(Stat::Opening, Rarity::Rare).low == 0.6f &&
+                                              PerkRange(Stat::Swift, Rarity::Legendary).high == 15.0f &&
+                                              PerkRange(Stat::Plunder, Rarity::Epic).low == 0.20f);
+    // The rolls: every kind at every rarity, many seeds.
+    const Kind kinds[] = {Kind::KunaiPouch, Kind::SmokePouch, Kind::Katana, Kind::Armour, Kind::Taken, Kind::Charm};
+    bool counts = true, primaryV1 = true, fits = true, distinct = true, inRange = true, commandEpic = true;
+    int seen[kStats] = {};
+    int threes = 0;
+    Rng rng(4242);
+    for (int round = 0; round < 300; ++round) {
+        for (const Kind kind : kinds) {
+            for (int r = 0; r < kRarities; ++r) {
+                const Rarity rarity = static_cast<Rarity>(r);
+                const Item item = Rolled(rng, kind, rarity, 1);
+                const int n = PerkCount(item);
+                Stat pool[kStats];
+                Item primaryOnly = item;
+                primaryOnly.extras = 0;
+                const int most = 1 + SecondaryPool(primaryOnly, pool);
+                const int want = PerksFor(rarity) < most ? PerksFor(rarity) : most;
+                counts = counts && n == want;
+                threes += n == 3 ? 1 : 0;
+                primaryV1 = primaryV1 && V1Stat(item.stat) && PerkFits(kind, item.stat);
+                for (int i = 0; i < n; ++i) {
+                    const Perk p = PerkAt(item, i);
+                    ++seen[static_cast<int>(p.stat)];
+                    const Range range = PerkRange(p.stat, rarity);
+                    inRange = inRange && p.value >= range.low - 1e-6f && p.value <= range.high + 1e-6f;
+                    if (i > 0) fits = fits && SecondaryFits(item, p.stat);
+                    for (int k = 0; k < i; ++k) distinct = distinct && PerkAt(item, k).stat != p.stat;
+                    if (p.stat == Stat::Command) commandEpic = commandEpic && rarity >= Rarity::Epic && p.value == 1.0f;
+                }
+            }
+        }
+    }
+    Check("v2 rolls: the count by rarity (fewer only where the kind has no more)", counts);
+    Check("v2 rolls: some legendaries carry three", threes > 0);
+    Check("v2 rolls: the primary is always a v1 stat of its kind", primaryV1);
+    Check("v2 rolls: every secondary fits its kind, slot and rarity", fits);
+    Check("v2 rolls: never a stat twice", distinct);
+    Check("v2 rolls: values in their rarity's range", inRange);
+    Check("v2 rolls: Command only on an Epic or Legendary, +1", commandEpic);
+    bool everyNew = true;
+    for (int i = kV1Stats; i < kStats; ++i) everyNew = everyNew && seen[i] > 0;
+    Check("v2 rolls: every new perk turns up", everyNew);
+    // Where they may go.
+    Item katana = Make(1, Kind::Katana, Rarity::Rare, Stat::MeleeDamageScale, 0.09f);
+    Item pouch = Make(2, Kind::KunaiPouch, Rarity::Legendary, Stat::KunaiClipSize, 3.0f);
+    Item helm;
+    helm.id = 3;
+    helm.kind = Kind::Armour;
+    helm.gearKind = 0;  // a helmet
+    helm.rarity = Rarity::Epic;
+    helm.stat = Stat::Defence;
+    helm.value = 0.12f;
+    Item chest = helm;
+    chest.gearKind = kChestSamurai;
+    Check("v2 fits: a katana's Opening and parry window", SecondaryFits(katana, Stat::Opening) &&
+                                                             SecondaryFits(katana, Stat::ParryWindow) &&
+                                                             !SecondaryFits(katana, Stat::Quiet));
+    Check("v2 fits: a pouch's Muffled only", SecondaryFits(pouch, Stat::Muffled) && !SecondaryFits(pouch, Stat::Opening) &&
+                                                 !SecondaryFits(pouch, Stat::KunaiClipSize));
+    Check("v2 fits: Rally on a helmet, not a chest", SecondaryFits(helm, Stat::Rally) && !SecondaryFits(chest, Stat::Rally));
+    Check("v2 fits: Healing and Command on a chest, not a helmet", SecondaryFits(chest, Stat::Healing) &&
+                                                                       SecondaryFits(chest, Stat::Command) &&
+                                                                       !SecondaryFits(helm, Stat::Healing));
+    Item rareChest = chest;
+    rareChest.rarity = Rarity::Rare;
+    Check("v2 fits: no Command below Epic", !SecondaryFits(rareChest, Stat::Command));
+    Rng prng(7);
+    RollExtraPerks(prng, &pouch);
+    Check("v2 rolls: a legendary pouch: its clip and Muffled (no third fits)",
+          PerkCount(pouch) == 2 && pouch.extra[0].stat == Stat::Muffled);
+    // Masamune's Edge: its major perk fixed, two rolled.
+    Rng lrng(99);
+    Item edge = RollKind(lrng, hk::Kind::Boss, Kind::Katana, Rarity::Legendary, 5);
+    RollExtraPerks(lrng, &edge);
+    Check("v2 rolls: Masamune's Edge: DoubleDamageChance and two more", edge.stat == Stat::DoubleDamageChance &&
+                                                                          PerkCount(edge) == 3 && MajorLocked(edge, 0) &&
+                                                                          !MajorLocked(edge, 1));
+    // Deterministic: the same seed rolls the same piece.
+    Rng a(1234), b(1234);
+    const Item x = Rolled(a, Kind::Charm, Rarity::Legendary, 9), y = Rolled(b, Kind::Charm, Rarity::Legendary, 9);
+    Check("v2 rolls: the same seed, the same perks", PerksLog(x) == PerksLog(y) && !PerksLog(x).empty());
+    // The log names every perk.
+    Item two = katana;
+    two.extra[0] = {Stat::Opening, 0.6f};
+    two.extras = 1;
+    Check("v2 describe: every perk", Describe(two).find("MeleeDamageScale +9.0%, Opening +0.6 s") != std::string::npos);
+    // perks.txt.
+    Check("v2 switch: on with no file or text", PerksSwitchOn("") && PerksSwitchOn("on\n") && PerksSwitchOn("# off\n"));
+    Check("v2 switch: off", !PerksSwitchOn("off\n") && !PerksSwitchOn("  OFF  "));
+}
+
+// The effects: every perk of every worn piece, the katana's hit perks per strike.
+void TestPerkEffects() {
+    Inventory inv;
+    Item katana = Make(1, Kind::Katana, Rarity::Legendary, Stat::MeleeDamageScale, 0.10f);
+    katana.extra[0] = {Stat::DamageVsOniScale, 0.20f};
+    katana.extra[1] = {Stat::ParryWindow, 0.15f};
+    katana.extras = 2;
+    Item old;
+    Equip(inv, katana, &old);
+    Check("v2 floor: melee and Oni multiply on an Oni", std::fabs(FloorScale(katana, hk::Kind::Oni, 1.0f) - 1.1f * 1.2f) < 1e-5f);
+    Check("v2 floor: melee alone on a normal", std::fabs(FloorScale(katana, hk::Kind::Normal, 1.0f) - 1.1f) < 1e-5f);
+    Item charm;
+    charm.id = 2;
+    charm.kind = Kind::Charm;
+    charm.rarity = Rarity::Legendary;
+    charm.stat = Stat::Defence;
+    charm.value = 0.15f;
+    charm.extra[0] = {Stat::Quiet, 0.20f};
+    charm.extra[1] = {Stat::Healing, 0.20f};
+    charm.extras = 2;
+    Equip(inv, charm, &old);
+    Item chest;
+    chest.id = 3;
+    chest.kind = Kind::Armour;
+    chest.gearKind = kChestSamurai;
+    chest.rarity = Rarity::Epic;
+    chest.stat = Stat::Defence;
+    chest.value = 0.11f;
+    chest.extra[0] = {Stat::Quiet, 0.16f};
+    chest.extra[1] = {Stat::Command, 1.0f};
+    chest.extras = 2;
+    Equip(inv, chest, &old);
+    const Totals t = TotalsOf(inv);
+    Check("v2 totals: the katana's hit perks are not the charms'", t.melee == 0.0f && t.oni == 0.0f);
+    Check("v2 totals: the katana's parry window counts", std::fabs(t.parry - 0.15f) < 1e-6f);
+    Check("v2 totals: Defence from both", std::fabs(t.defence - 0.26f) < 1e-6f);
+    Check("v2 totals: Quiet summed", std::fabs(t.quiet - 0.36f) < 1e-6f);
+    Check("v2 totals: healing, command", std::fabs(t.healing - 0.20f) < 1e-6f && CommandOf(t) == 1);
+    Check("v2 quiet: the noticing x0.64", std::fabs(QuietScale(t) - 0.64f) < 1e-6f);
+    Totals loud;
+    loud.quiet = 2.0f;
+    loud.command = 5.0f;
+    Check("v2 quiet: at most half", QuietScale(loud) == 0.5f && QuietScale(Totals{}) == 1.0f);
+    Check("v2 command: at most +2 from gear", CommandOf(loud) == 2);
+    StatPush rules[3];
+    const int n = GearStatRules(t, rules);
+    Check("v2 stats: healing plus, parry times", n == 2 && rules[0].id == kHealingStat && rules[0].op == '+' &&
+                                                     std::fabs(rules[0].value - 0.20f) < 1e-6f && rules[1].id == kParryWindowStat &&
+                                                     rules[1].op == 'x' && std::fabs(rules[1].value - 1.15f) < 1e-6f);
+    Totals big;
+    big.healing = 3.0f;
+    big.dodge = 3.0f;
+    const int m = GearStatRules(big, rules);
+    Check("v2 stats: held to their ceilings", m == 2 && rules[0].value == kMostHealing && rules[1].id == kDodgeWindowStat &&
+                                                  rules[1].value == 1.0f + kMostWindow);
+    Check("v2 stats: none worn, none pushed", GearStatRules(Totals{}, rules) == 0);
+    // A kept weapon on the back: both of its perks act on its type.
+    Item spear;
+    spear.id = 4;
+    spear.kind = Kind::Taken;
+    spear.rarity = Rarity::Rare;
+    spear.type = 15;
+    spear.stat = Stat::TakenHit;
+    spear.value = 0.10f;
+    spear.extra[0] = {Stat::TakenLight, 0.12f};
+    spear.extras = 1;
+    Inventory backInv;
+    Equip(backInv, spear, &old);
+    float hit = 0.0f, mass = 0.0f;
+    TakenScales(backInv, 15, &hit, &mass);
+    Check("v2 taken: its hit and weight", std::fabs(hit - 1.10f) < 1e-6f && std::fabs(mass - 0.88f) < 1e-6f);
+}
+
+// The save: still version 1, the extras as perks[1..], each bad one dropped alone.
+void TestSaveV2() {
+    Inventory inv;
+    inv.nextId = 20;
+    Item k = Make(7, Kind::Katana, Rarity::Legendary, Stat::DoubleDamageChance, 0.20f);
+    k.augment = "MeleeCrit";
+    k.name = "Masamune's Edge";
+    k.extra[0] = {Stat::Opening, 1.0f};
+    k.extra[1] = {Stat::MeleeDamageScale, 0.14f};
+    k.extras = 2;
+    k.level = 62;
+    k.baseLevel = 52;
+    k.upgrades = 2;
+    k.rerolls = 3;
+    Item old;
+    Equip(inv, k, &old);
+    Item c;
+    c.id = 8;
+    c.kind = Kind::Charm;
+    c.rarity = Rarity::Rare;
+    c.level = 40;
+    c.stat = Stat::ResolveGain;
+    c.value = 0.15f;
+    c.extra[0] = {Stat::Plunder, 0.15f};
+    c.extras = 1;
+    c.augment = "Charm";
+    c.name = "Resolve charm";
+    Stash(inv, c);
+    inv.stock[static_cast<int>(Material::Supplies)] = 140;
+    inv.stock[static_cast<int>(Material::Steel)] = 3;
+    const std::string text = ToJson(inv);
+    Check("v2 save: still version 1", text.find("\"version\": 1") != std::string::npos);
+    Check("v2 save: three perks written", text.find("\"Opening\"") != std::string::npos &&
+                                              text.find("\"DoubleDamageChance\"") < text.find("\"Opening\""));
+    Check("v2 save: the marks and the stock", text.find("\"base_level\": 52, \"upgrades\": 2,") != std::string::npos &&
+                                                  text.find("\"rerolls\": 3,") != std::string::npos &&
+                                                  text.find("\"stock\": { \"supplies\": 140, \"steel\": 3 }") != std::string::npos);
+    Inventory back;
+    std::string error;
+    int skipped = -1, dropped = -1;
+    Check("v2 save: reads back", FromJson(text, &back, &error, &skipped, &dropped) && skipped == 0 && dropped == 0);
+    const Item& kb = back.In(Slot::Katana);
+    Check("v2 save: three perks back, in place", PerkCount(kb) == 3 && kb.stat == Stat::DoubleDamageChance &&
+                                                     kb.extra[0].stat == Stat::Opening && kb.extra[1].stat == Stat::MeleeDamageScale);
+    Check("v2 save: the marks back", kb.baseLevel == 52 && kb.upgrades == 2 && kb.rerolls == 3 && kb.level == 62);
+    Check("v2 save: the stock back", back.stock[static_cast<int>(Material::Supplies)] == 140 &&
+                                         back.stock[static_cast<int>(Material::Steel)] == 3 &&
+                                         back.stock[static_cast<int>(Material::Gold)] == 0);
+    Check("v2 save: the same text again", ToJson(back) == text);
+    // An older build's read: perks[0] only, by the v1 names (the stats before equipment v2) and its
+    // kind's list; every item's first perk must pass it, and the version stays 1.
+    {
+        tsv::json::Value root;
+        std::string why;
+        bool parsed = tsv::json::Parse(text, &root, &why);
+        bool oldOk = parsed && root["items"].items.size() == 2;
+        for (const tsv::json::Value& v : root["items"].items) {
+            const tsv::json::Value& first = v["perks"].items.empty() ? v["perks"] : v["perks"].items[0];
+            bool v1 = false;
+            Kind kind = Kind::Katana;
+            for (int i = 0; i < kKinds; ++i) {
+                if (v["kind"].text == KindKey(static_cast<Kind>(i))) kind = static_cast<Kind>(i);
+            }
+            for (int i = 1; i < kV1Stats; ++i) {
+                if (first["stat"].text == StatName(static_cast<Stat>(i)) && PerkFits(kind, static_cast<Stat>(i))) v1 = true;
+            }
+            oldOk = oldOk && v1;
+        }
+        Check("v2 save: an older build reads every first perk", oldOk);
+    }
+    // A v1-era file (one perk, no marks, no stock) reads as before.
+    const std::string v1 =
+        "{ \"version\": 1, \"next_id\": 5, \"equipped\": { \"katana\": 3 }, \"satchel\": [ 4 ],\n"
+        "  \"items\": [ { \"id\": 3, \"kind\": \"katana\", \"augment\": \"MeleeStone\", \"rarity\": \"Rare\", \"level\": 47,\n"
+        "    \"perks\": [ { \"stat\": \"MeleeDamageScale\", \"value\": 0.0940 } ] },\n"
+        "    { \"id\": 4, \"kind\": \"kunai_pouch\", \"augment\": \"Kunai\", \"rarity\": \"Common\", \"level\": 20,\n"
+        "    \"perks\": [ { \"stat\": \"KunaiClipSize\", \"value\": 1 } ] } ] }\n";
+    Check("v2 save: a v1-era file reads", FromJson(v1, &back, &error, &skipped, &dropped) && skipped == 0 && dropped == 0 &&
+                                              PerkCount(back.In(Slot::Katana)) == 1 && back.In(Slot::Katana).upgrades == 0 &&
+                                              BaseLevelOf(back.In(Slot::Katana)) == 47 && back.satchel.size() == 1);
+    // A bad secondary is dropped alone; the item stays.
+    const std::string bad =
+        "{ \"version\": 1, \"next_id\": 9, \"equipped\": {}, \"satchel\": [ 3, 4, 5 ],\n"
+        "  \"items\": [ { \"id\": 3, \"kind\": \"katana\", \"augment\": \"MeleeStone\", \"rarity\": \"Rare\", \"level\": 47,\n"
+        "    \"perks\": [ { \"stat\": \"MeleeDamageScale\", \"value\": 0.09 }, { \"stat\": \"KunaiClipSize\", \"value\": 2 } ] },\n"
+        "    { \"id\": 4, \"kind\": \"katana\", \"augment\": \"MeleeStone\", \"rarity\": \"Rare\", \"level\": 47,\n"
+        "    \"perks\": [ { \"stat\": \"MeleeDamageScale\", \"value\": 0.09 }, { \"stat\": \"MeleeDamageScale\", \"value\": 0.1 },"
+        " { \"stat\": \"Opening\", \"value\": 9 }, { \"stat\": \"ParryWindow\", \"value\": 0.08 } ] },\n"
+        "    { \"id\": 5, \"kind\": \"charm\", \"augment\": \"Charm\", \"rarity\": \"Rare\", \"level\": 47,\n"
+        "    \"perks\": [ { \"stat\": \"Defence\", \"value\": 0.08 }, { \"stat\": \"Command\", \"value\": 1 },"
+        " { \"stat\": \"Nonsense\", \"value\": 1 } ] } ] }\n";
+    Check("v2 save: bad secondaries dropped, the items kept", FromJson(bad, &back, &error, &skipped, &dropped) && skipped == 0 &&
+                                                               back.satchel.size() == 3 && dropped == 5);
+    Check("v2 save: a clip on a katana dropped", PerkCount(back.satchel[0]) == 1);
+    Check("v2 save: a repeat dropped, the next kept and clamped, the rarity's count kept",
+          PerkCount(back.satchel[1]) == 2 && back.satchel[1].extra[0].stat == Stat::Opening &&
+              back.satchel[1].extra[0].value == 0.6f);
+    Check("v2 save: Command below Epic and an unknown stat dropped", PerkCount(back.satchel[2]) == 1);
+    // A new stat as the first perk: the item makes no sense (an older build would refuse it too).
+    const std::string newFirst =
+        "{ \"version\": 1, \"next_id\": 9, \"equipped\": {}, \"satchel\": [ 3 ],\n"
+        "  \"items\": [ { \"id\": 3, \"kind\": \"charm\", \"augment\": \"Charm\", \"rarity\": \"Rare\", \"level\": 47,\n"
+        "    \"perks\": [ { \"stat\": \"Quiet\", \"value\": 0.1 } ] } ] }\n";
+    // (two: the item, and the satchel's id that names nothing now)
+    Check("v2 save: a new stat first is refused", FromJson(newFirst, &back, &error, &skipped) && skipped == 2 && back.satchel.empty());
+    // The stock: held to its range; a base Ki over the level put back.
+    const std::string odd =
+        "{ \"version\": 1, \"next_id\": 9, \"equipped\": {}, \"satchel\": [ 3 ], \"stock\": { \"supplies\": -5, \"gold\": 99999999 },\n"
+        "  \"items\": [ { \"id\": 3, \"kind\": \"katana\", \"augment\": \"MeleeStone\", \"rarity\": \"Rare\", \"level\": 47,\n"
+        "    \"upgrades\": 1, \"base_level\": 90, \"perks\": [ { \"stat\": \"MeleeDamageScale\", \"value\": 0.09 } ] } ] }\n";
+    Check("v2 save: odd numbers held", FromJson(odd, &back, &error) && back.stock[static_cast<int>(Material::Supplies)] == 0 &&
+                                           back.stock[static_cast<int>(Material::Gold)] == kMostStock &&
+                                           back.satchel[0].baseLevel == 47);
+}
+
+// The smith's work (GearForge.h).
+void TestForge() {
+    namespace fg = tsv::forge;
+    Item k = Make(1, Kind::Katana, Rarity::Rare, Stat::MeleeDamageScale, 0.09f);
+    k.level = 52;
+    k.extra[0] = {Stat::Opening, 0.6f};
+    k.extras = 1;
+    fg::Cost up = fg::UpgradeCost(k);
+    Check("forge: Ki 52's upgrade: 36 Supplies, 2 Steel", up[Material::Supplies] == 36 && up[Material::Steel] == 2 &&
+                                                              fg::CostText(up) == "36 Supplies, 2 Steel");
+    Check("forge: the materials by kind", fg::MaterialOf(k) == Material::Steel &&
+                                              fg::MaterialOf(Make(2, Kind::KunaiPouch, Rarity::Common, Stat::KunaiClipSize, 1)) ==
+                                                  Material::Cloth);
+    Item silk;
+    silk.kind = Kind::Armour;
+    silk.rarity = Rarity::Epic;
+    Item leather = silk;
+    leather.rarity = Rarity::Rare;
+    Item gold;
+    gold.kind = Kind::Charm;
+    gold.rarity = Rarity::Legendary;
+    Check("forge: armour Leather then Silk, a legendary charm Gold",
+          fg::MaterialOf(silk) == Material::Silk && fg::MaterialOf(leather) == Material::Leather &&
+              fg::MaterialOf(gold) == Material::Gold);
+    Item u = k;
+    Check("forge: upgrade +5", fg::Upgrade(&u, 120) && u.level == 57 && u.baseLevel == 52 && u.upgrades == 1);
+    for (int i = 0; i < 10; ++i) fg::Upgrade(&u, 120);
+    Check("forge: at most +30 over the drop", u.level == 82 && u.upgrades == 6 && fg::UpgradeRefusal(u, 120) != nullptr);
+    Item capped = k;
+    Check("forge: the chapter cap stops it", fg::Upgrade(&capped, 55) && capped.level == 55 && !fg::Upgrade(&capped, 55) &&
+                                                 capped.level == 55 &&
+                                                 std::string(fg::UpgradeRefusal(capped, 55)).find("cap") != std::string::npos);
+    Item top = k;
+    top.level = 118;
+    top.baseLevel = 100;
+    Check("forge: never past 120", fg::Upgrade(&top, 120) && top.level == 120 && fg::UpgradeRefusal(top, 120) != nullptr);
+    // Reroll costs: doubling, Gold at Epic and up, the value at half.
+    Item r = k;
+    Check("forge: a Rare's reroll 120 Supplies", fg::RerollCost(r)[Material::Supplies] == 120 &&
+                                                     fg::RerollCost(r)[Material::Gold] == 0 &&
+                                                     fg::RerollCost(r, true)[Material::Supplies] == 60);
+    r.rerolls = 2;
+    Check("forge: doubling with each reroll", fg::RerollCost(r)[Material::Supplies] == 480);
+    r.rerolls = 500;
+    Check("forge: the doubling stops", fg::RerollCost(r)[Material::Supplies] == 120 * 1024);
+    Item e = k;
+    e.rarity = Rarity::Epic;
+    Check("forge: an Epic's reroll asks 1 Gold", fg::RerollCost(e)[Material::Gold] == 1 && fg::RerollCost(e, true)[Material::Gold] == 1);
+    // Rerolls: never a duplicate, the primary a v1 stat, the major fixed.
+    Rng rng(77);
+    bool primaryOk = true, secondaryOk = true;
+    for (int i = 0; i < 200; ++i) {
+        Item p = k;
+        p.rerolls = 0;
+        fg::Reroll(rng, &p, 0, false);
+        primaryOk = primaryOk && V1Stat(p.stat) && PerkFits(Kind::Katana, p.stat) && p.stat != Stat::MeleeDamageScale &&
+                    p.stat != p.extra[0].stat && p.rerolls == 1;
+        Item q = k;
+        fg::Reroll(rng, &q, 1, false);
+        secondaryOk = secondaryOk && q.extra[0].stat != Stat::Opening && q.extra[0].stat != q.stat &&
+                      SecondaryFits(q, q.extra[0].stat) && q.stat == Stat::MeleeDamageScale && q.value == 0.09f;
+        const Range range = PerkRange(q.extra[0].stat, q.rarity);
+        secondaryOk = secondaryOk && q.extra[0].value >= range.low && q.extra[0].value <= range.high;
+    }
+    Check("forge: the primary rerolls among its kind's v1 stats, never a repeat", primaryOk);
+    Check("forge: a secondary rerolls alone, never a repeat, in range", secondaryOk);
+    Item v = k;
+    Check("forge: a value reroll keeps the stat", fg::Reroll(rng, &v, 0, true) && v.stat == Stat::MeleeDamageScale &&
+                                                      v.value >= 0.08f && v.value <= 0.11f && v.rerolls == 1);
+    Check("forge: Opening's value is fixed per rarity", fg::RerollRefusal(k, 1, true) != nullptr);
+    Item edge = Make(3, Kind::Katana, Rarity::Legendary, Stat::DoubleDamageChance, 0.2f);
+    edge.augment = kLegendaryKatana;
+    edge.extra[0] = {Stat::Opening, 1.0f};
+    edge.extras = 1;
+    Check("forge: a legendary's major perk is fixed", fg::RerollRefusal(edge, 0, false) != nullptr &&
+                                                          fg::RerollRefusal(edge, 0, true) != nullptr &&
+                                                          fg::RerollRefusal(edge, 1, false) == nullptr);
+    Item pouch = Make(4, Kind::KunaiPouch, Rarity::Common, Stat::KunaiClipSize, 0.0f);
+    Check("forge: a pouch's clip has no other stat, its value may", fg::RerollRefusal(pouch, 0, false) != nullptr &&
+                                                                        fg::RerollRefusal(pouch, 0, true) == nullptr);
+    Check("forge: no such perk", fg::RerollRefusal(k, 2, false) != nullptr && !fg::Reroll(rng, &pouch, 0, false));
+    // Salvage.
+    const fg::Cost y = fg::SalvageYield(k, 0.0f), y3 = fg::SalvageYield(k, 0.99f);
+    Check("forge: salvage: Supplies by rarity, 1 to 3 of its material",
+          y[Material::Supplies] == 15 && y[Material::Steel] == 1 && y3[Material::Steel] == 3);
+    Check("forge: never a worn piece, never your own outfit", fg::SalvageRefusal(k, true) != nullptr &&
+                                                                  fg::SalvageRefusal(k, false) == nullptr);
+    Item own = silk;
+    own.id = 9;
+    own.own = true;
+    Check("forge: your own outfit stays", fg::SalvageRefusal(own, false) != nullptr);
+    // The ledger: all or nothing; held to its most.
+    int stock[kMaterials] = {};
+    stock[static_cast<int>(Material::Supplies)] = 40;
+    stock[static_cast<int>(Material::Steel)] = 1;
+    Check("forge: short: nothing taken", !fg::PayFrom(stock, up) && stock[static_cast<int>(Material::Supplies)] == 40);
+    fg::Purse purse;
+    for (int m = 0; m < kMaterials; ++m) purse.have[m] = stock[m];
+    Check("forge: what is short", fg::ShortText(purse, up) == "1 Steel" && !purse.Covers(up));
+    fg::GiveTo(stock, y3);
+    Check("forge: salvage fills it, then it pays", fg::PayFrom(stock, up) && stock[static_cast<int>(Material::Supplies)] == 19 &&
+                                                       stock[static_cast<int>(Material::Steel)] == 2);
+    fg::Cost lots;
+    lots[Material::Gold] = kMostStock;
+    fg::GiveTo(stock, lots);
+    fg::GiveTo(stock, lots);
+    Check("forge: held to its most", stock[static_cast<int>(Material::Gold)] == kMostStock);
+}
+
 int main() {
     TestSwitch();
     TestEquipLoot();
@@ -1050,6 +1487,10 @@ int main() {
     TestRelease();
     TestLook();
     TestMenuDrop();
+    TestPerksV2();
+    TestPerkEffects();
+    TestSaveV2();
+    TestForge();
     std::printf("gear_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
