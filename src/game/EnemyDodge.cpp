@@ -19,6 +19,7 @@
 #include "common/Log.h"
 #include "feature/Feature.h"
 #include "game/BrutePressGame.h"
+#include "game/EnemyAIReactGame.h"
 #include "game/EnemySidestep.h"
 
 namespace tsv::enemydodge {
@@ -427,10 +428,37 @@ struct Played {
     bool aimed = false;
     float aimFloat = 0.0f;  // what the aim gave back (the step keeps it at +0xD0)
     float aimPlace[4] = {};  // and its vector (the step's +0xE0)
+    // enemy_react.txt dodge_cm (EnemyAIReact.h ReachCm, Stretch): the action's reach the asked way
+    // (cm, 0 not read) and how much longer the direction was asked.
+    float reachCm = 0.0f;
+    float stretch = 1.0f;
 };
 
+// The action's reach the way `way` (a unit world direction, x and y) goes, from his matrix and the
+// action's definition (EnemyAIReact.h: Aim +0xA2F010 scales each axis of his frame by it). 0 when
+// it cannot be read.
+float ReachOf(uintptr_t action, uintptr_t person, const float way[2]) {
+    uintptr_t def = 0;
+    float low[4] = {}, high[4] = {}, row0[4] = {}, row1[4] = {};
+    if (!action || !person || !ReadValue(action + 0x28, &def) || def < 0x10000 ||
+        !Read(def + 0xE0, low, sizeof(low)) || !Read(def + 0xF0, high, sizeof(high)) ||
+        !Read(person + kPersonFront, row0, sizeof(row0)) || !Read(person + kPersonFront + 0x10, row1, sizeof(row1))) {
+        return 0.0f;
+    }
+    // His frame's x and y in the world (rows of his matrix), each made unit for the rotation only.
+    const float n0 = std::sqrt(row0[0] * row0[0] + row0[1] * row0[1] + row0[2] * row0[2]);
+    const float n1 = std::sqrt(row1[0] * row1[0] + row1[1] * row1[1] + row1[2] * row1[2]);
+    if (!(n0 > 0.1f) || !(n1 > 0.1f) || !std::isfinite(n0 + n1)) {
+        return 0.0f;
+    }
+    const float local[2] = {(way[0] * row0[0] + way[1] * row0[1]) / n0,
+                            (way[0] * row1[0] + way[1] * row1[1]) / n1};
+    const float lo[2] = {low[0], low[1]}, hi[2] = {high[0], high[1]};
+    return enemyai::react::ReachCm(local, lo, hi);
+}
+
 // As the game's dodge step does (+0xAA02DC to +0xAA0384), with `way` for its direction.
-bool PlayDodge(uintptr_t ctrl, uintptr_t movement, const float way[2], Played* out) {
+bool PlayDodge(uintptr_t ctrl, uintptr_t person, uintptr_t movement, const float way[2], Played* out) {
     const auto request = g_requestHook.original<RequestFn>();
     const auto prepare = reinterpret_cast<PrepareFn>(g_base + kPrepare.offset);
     const auto aim = reinterpret_cast<AimFn>(g_base + kAim.offset);
@@ -451,6 +479,12 @@ bool PlayDodge(uintptr_t ctrl, uintptr_t movement, const float way[2], Played* o
             const uintptr_t vtable = *reinterpret_cast<const uintptr_t*>(action);
             out->actionClass = reinterpret_cast<ClassFn>(*reinterpret_cast<const uintptr_t*>(vtable + 0x20))(action);
             if (out->actionClass == kAimedClassFirst || out->actionClass == kAimedClassFirst + 1) {
+                // enemy_react.txt dodge_cm: the direction asked longer, so the game's reach that way
+                // becomes about dodge_cm (Aim does not normalise it; EnemyAIReact.h).
+                out->reachCm = ReachOf(action, person, way);
+                out->stretch = enemyai::react::Stretch(enemyai::react::DodgeCm(), out->reachCm);
+                direction[0] = way[0] * out->stretch;
+                direction[1] = way[1] * out->stretch;
                 aim(action, direction, options, 0, &value, place);
                 out->aimed = true;
                 out->aimFloat = value;
@@ -470,9 +504,17 @@ void UpdateHoldCount() { g_holdCount.store(g_holds.Count()); }
 void Release(sidestep::Holds::Entry* e, const char* why, uint64_t age) {
     static int logged = 0;
     if (logged++ < 80) {
-        Log("sidestep: %llX's dodge ran %llu ms (%s); %d request(s) of his AI waited meanwhile",
+        // How far it carried him (enemy_react.txt dodge_cm): his place now against its start.
+        char moved[96] = "";
+        float now[3] = {};
+        if (e->fromKnown && Read(e->person + kPersonPlace, now, sizeof(now))) {
+            const float dx = now[0] - e->from[0], dy = now[1] - e->from[1];
+            std::snprintf(moved, sizeof(moved), "; it carried him %.0f cm (asked x%.2f of the game's reach)",
+                          std::sqrt(dx * dx + dy * dy), e->stretch);
+        }
+        Log("sidestep: %llX's dodge ran %llu ms (%s); %d request(s) of his AI waited meanwhile%s",
             static_cast<unsigned long long>(e->person), static_cast<unsigned long long>(age), why,
-            e->held);
+            e->held, moved);
     }
     g_holds.Remove(e);
     UpdateHoldCount();
@@ -558,11 +600,17 @@ Step Sidestep(uintptr_t person, const float way[2], Played* played) {
     if (!movement) {
         return Step::NoDodge;
     }
-    if (!PlayDodge(ctrl, movement, way, played) || !played->action) {
+    if (!PlayDodge(ctrl, person, movement, way, played) || !played->action) {
         return Step::Failed;
     }
+    float from[3] = {};
+    const bool fromKnown = Read(person + kPersonPlace, from, sizeof(from));
     std::lock_guard lock(g_holdLock);
-    g_holds.Add(ctrl, person, played->action, movement, GetTickCount64());
+    if (sidestep::Holds::Entry* e = g_holds.Add(ctrl, person, played->action, movement, GetTickCount64())) {
+        std::memcpy(e->from, from, sizeof(from));
+        e->fromKnown = fromKnown;
+        e->stretch = played->stretch;
+    }
     UpdateHoldCount();
     return Step::Played;
 }
@@ -640,13 +688,16 @@ void OnReactions(SafetyHookContext& ctx) {
         if (result == Step::Played) {
             Slot(person)->last = tick;
             brutepress::Count(brutepress::Event::Sidestep, person);
+            enemyai::react::NoteDodge(person);
             if (logged++ < 80) {
                 Log("sidestep: %llX sidesteps %s (%.0f degrees from straight back), action class "
-                    "0x%X, %s (%.2f; %.0f %.0f %.0f)",
+                    "0x%X, %s (%.2f; %.0f %.0f %.0f); the game's reach that way %.0f cm, asked x%.2f "
+                    "(enemy_react.txt dodge_cm %.0f)",
                     static_cast<unsigned long long>(person), sidestep::Words(degrees), degrees,
                     static_cast<unsigned>(played.actionClass),
                     played.aimed ? "aimed" : "NOT aimed (not a class 0x13E/0x13F action)",
-                    played.aimFloat, played.aimPlace[0], played.aimPlace[1], played.aimPlace[2]);
+                    played.aimFloat, played.aimPlace[0], played.aimPlace[1], played.aimPlace[2],
+                    played.reachCm, played.stretch, enemyai::react::DodgeCm());
             }
         } else if (logged++ < 80) {
             Log("sidestep: %llX: %s; %s", static_cast<unsigned long long>(person), StepText(result),
@@ -799,8 +850,39 @@ void LetGo(uintptr_t person, const char* why) {
 void SetNodeWatcher(NodeWatcher watcher) { g_watcher.store(watcher); }
 bool NodeWatchReady() { return g_ready; }
 
+bool Dodging(uintptr_t person, uint64_t* ageMs) {
+    if (!person || g_holdCount.load(std::memory_order_relaxed) == 0) {
+        return false;
+    }
+    std::lock_guard lock(g_holdLock);
+    for (const auto& e : g_holds.entries) {
+        if (e.ctrl && e.person == person) {
+            if (ageMs) *ageMs = GetTickCount64() - e.since;
+            return true;
+        }
+    }
+    return false;
+}
+
+uint64_t SinceDodgeMs(uintptr_t person) {
+    std::lock_guard lock(g_lock);
+    for (const auto& f : g_foes) {
+        if (f.person == person && person && f.last) {
+            return GetTickCount64() - f.last;
+        }
+    }
+    return ~0ull;
+}
+
+float ChanceFor(int32_t archetype) {
+    std::lock_guard lock(g_lock);
+    return g_chance.load() * g_shares.Of(brutepress::KindOf(archetype));
+}
+
+uint64_t CooldownMs() { return static_cast<uint64_t>(g_cooldown.load()); }
+
 bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const float* tip,
-             const float* velocity) {
+             const float* velocity, bool decided) {
     if (!On() || !foe || !jin) {
         return false;
     }
@@ -829,8 +911,9 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const
     float way[2] = {}, degrees = 0.0f;
     // His kind's share of the chance (the owner, bout 370: "Brutes roll too much"), and whether it
     // was the share that said no.
-    const float roll = Roll(), full = g_chance.load();
-    const float chance = full * g_shares.Of(who);
+    // `decided`: EnemyAI's React part chose the dodge (enemy_react.txt): no roll, no cooldown here.
+    const float roll = decided ? 0.0f : Roll(), full = decided ? 1.0f : g_chance.load();
+    const float chance = decided ? 1.0f : full * g_shares.Of(who);
     const auto heldBack = [&] {
         if (roll >= full) return false;
         brutepress::Count(brutepress::Event::HeldBack, foe);
@@ -844,7 +927,7 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const
     };
     if (step) {
         const sidestep::Gate gate = sidestep::Decide(
-            f, tick - Slot(foe)->last, static_cast<uint64_t>(g_cooldown.load()), roll, chance);
+            f, tick - Slot(foe)->last, decided ? 0 : static_cast<uint64_t>(g_cooldown.load()), roll, chance);
         if (gate != sidestep::Gate::Go) {
             if (gate == sidestep::Gate::Chance && heldBack()) {
                 return false;
@@ -864,7 +947,7 @@ bool OnSwing(uintptr_t foe, uintptr_t holder, uintptr_t jin, int /*kind*/, const
             degrees = sidestep::DegreesFromBack(way, him, at);
         }
     } else {
-        if (tick - Slot(foe)->last < static_cast<uint64_t>(g_cooldown.load())) {
+        if (!decided && tick - Slot(foe)->last < static_cast<uint64_t>(g_cooldown.load())) {
             return false;
         }
         if (roll >= chance) {
@@ -942,6 +1025,16 @@ public:
                 }
             }
             enemydodge::Set(on, chance, cooldown, ruleType, sidestep != 0, brutepress::ParseShares(text));
+        }
+        {
+            // enemy_react.txt (EnemyAIReact.h, docs/ENEMY-REACTIONS.md): one answer and one outcome a
+            // swing, the enemies' soft parry, the chase, the sidestep's reach. On with no file.
+            switches::Stream react(v.Dir(), L"enemy_react.txt");
+            std::string reactText;
+            if (react) {
+                reactText.assign(std::istreambuf_iterator<char>(react), {});
+            }
+            enemyai::react::SetFile(static_cast<bool>(react), reactText);
         }
     }
 };

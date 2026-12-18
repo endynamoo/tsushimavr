@@ -153,10 +153,27 @@ each classified once.
 Moved onto it today: the kunai's and the arrows' target pick (CameraProbe.cpp), and the census's
 classification (DebugFormat.h: each row names the kind, the count line counts archers by kind).
 
+**The React part (2026-12-18, `src/game/EnemyAIReact.h`, `EnemyAIReactGame.cpp`;
+tests/enemy_react_selftest.cpp; docs/ENEMY-REACTIONS.md):** "what may he do now" against a VR
+swing. Its per-enemy memory (`Book`: his sidesteps, the hits he took, his last guard and parry, the
+swings in a row by shape, his answer for the swing, the swing's kept outcome) is the one place the
+reaction deciders read and write. Moved onto it:
+- **EnemyDodge's roll** (item 3 below, in part): with `enemy_react.txt` the dodge is the React
+  part's answer (`Plan`: his kind, his guard, the chase), and `enemydodge::OnSwing(..., decided)`
+  only checks that he can (alive, not attacking, not reacting, Jin in front); its chance and shares
+  are read through `enemydodge::ChanceFor`. Its own roll stays for `enemy_react.txt off`.
+- **The guard verdict** (RealHit.cpp Meet; EnemyGuard.h `DecideAi` stays the geometry's say): the
+  swing's outcome is `react::Decide` (dodged, parried, guarded by the blade or by his pose, cut
+  through, hurt), kept for the swing; GuardStagger's grade refines it (`Refine`: staggered, broken).
+- **EnemyReaction** plays the outcome's animation (Blocked 9 by GuardStagger, the soft parry's
+  Reversed 10).
+- `ParryShare(who)`: who parries, by `Kind` and rank (brutes and animals never).
+
 **Next, in this order** (each one small, each with its selftest moved):
 1. `allfoes::Judge` asks `Classify` for Animal/Villager/Hero (the same answers; one rule).
 2. `brutepress::KindOf` and `hitstokill::KindOf` from `Classify` (heavy = Brute, Oni, rank).
-3. EnemyDodge's shares by kind, and `MayDodge(who, slot, doing)`: no sidestep while Told/Attacking.
+3. EnemyDodge's shares by kind (still BrutePress.h's), and `MayDodge(who, slot, doing)`: no sidestep
+   while Told/Attacking (the React part's `Plan` already refuses while he attacks or reacts).
 4. EnemyDefend/EnemyGuard: `MayGuard(who, doing)` (animals never guard).
 5. MoreAttackers' census of a wave (`ReadWaveBefore`, `RangedState`) through `SlotOf`/`DoingOf`.
 6. A game-side `State StateOf(person)` (role, instruction, life, pair, alarm) read once per

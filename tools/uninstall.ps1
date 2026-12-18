@@ -108,7 +108,7 @@ $names = @(
     'no_sword_draw.txt', 'realistic_grab.txt', 'force_pull_speed.txt', 'sword_weight.txt',
     'no_ground_rays.txt', 'no_blade_stick.txt', 'weapon_physics.txt', 'no_highlight.txt', 'bow_bend.txt', 'eye_tag.txt', 'controller_overlay.txt', 'launcher_dev.txt', 'no_heavy_swing.txt', 'no_arrow_assist.txt', 'no_gadget_meshes.txt', 'no_sword_hold.txt',
     'no_sword_turn.txt', 'sword_curve.txt', 'real_hits.txt', 'physical_blocks.txt',
-    'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'guard_stagger.txt', 'gofu.txt', 'hitodama.txt', 'shield_stop.txt', 'blade_body.txt', 'physical_sword.txt',
+    'no_block_effects.txt', 'window_sparks.txt', 'enemy_guards.txt', 'enemy_react.txt', 'guard_stagger.txt', 'gofu.txt', 'hitodama.txt', 'shield_stop.txt', 'blade_body.txt', 'physical_sword.txt',
     'no_sword_body.txt', 'blade_wipe.txt', 'tanto.txt', 'tanto_probe.txt', 'movement_probe.txt', 'grab_prefer.txt', 'grab_system.txt', 'hand_interact.txt', 'walkup.txt', 'auto_traverse.txt', 'auto_interact.txt', 'scabbard.txt', 'dual_wield.txt', 'no_throw_release.txt', 'no_weapon_grip.txt', 'no_two_hand.txt', 'second_grip.txt', 'no_sheathe_guard.txt', 'no_weapon_pull.txt', 'no_weapon_collide.txt', 'hand_to_hand.txt', 'parry_kick.txt', 'hand_signs.txt', 'jutsu.txt', 'ki.txt', 'ghost_host.txt', 'weapon_finder.txt', 'no_katana.txt',
     'sparks.txt', 'shield_sounds.txt',
     'anchors.txt', 'no_rein_anchors.txt', 'no_reins_follow_hands.txt',

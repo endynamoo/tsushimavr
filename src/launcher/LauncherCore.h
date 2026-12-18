@@ -1011,6 +1011,7 @@ inline const std::vector<Setting>& Settings() {
         // enemy's own raised guard stop the blade where the blade meets it; no forced pose.
         {Tab::Combat, L"enemy_guards.txt", Kind::On, L"Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s)", 0, {}, {}, {}, Rule::None, false, true, "ai\n"},
         // Guards wear, react and break (GuardStagger.h, 2026-12-17); not headset-tested yet.
+        {Tab::Combat, L"enemy_react.txt", Kind::On, L"Enemy reactions: one answer to each swing (guard, sidestep or soft parry) and one outcome that matches what they play; caught after a dodge, they parry instead (words: parry, repeat, most, chase, dodge_cm, safe, front)", 0, {}, {}, {}, Rule::None, false, true},
         {Tab::Combat, L"guard_stagger.txt", Kind::On, L"Stagger: solid hits on an enemy's guard or shield make them react and wear the guard down until it breaks; then they are open, and can be finished", 0, {}, {}, {}, Rule::None, false, true},
         // The struck bone goes with the blow (BoneGive.h, 2026-12-17); not headset-tested yet.
         {Tab::Combat, L"hit_react.txt", Kind::On, L"Hit reactions: an enemy's body gives where you hit it: the head snaps, a shoulder twists, the shield arm is knocked aside, a knee buckles; harder hits push further, brutes give less", 0, {}, {}, {}, Rule::None, false, true, "on\n"},

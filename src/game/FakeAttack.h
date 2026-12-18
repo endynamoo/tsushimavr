@@ -71,6 +71,11 @@ void SetEvents(bool on);
 // What a VR swing of the current fake attack did to `foe`: 0 Damage (the hit landed), 9 Blocked
 // (his guard stopped it). Ignored for foes the fake attack is not aimed at.
 void NoteContact(uintptr_t foe, int outcome);
+// enemy_react.txt (EnemyAIReact.h), the game thread: the swing's outcome on `foe` is decided at the
+// blade's contact (his hurt, his dodge, his parry): his ring entry for this swing is closed now, so
+// his AI starts no guard of its own for it after the fact (bout 2026-12-18 09:01:16: the hit landed
+// and his guard window opened 1 ms later). He is still told the outcome at the end (NoteContact).
+void Drop(uintptr_t foe);
 
 // Ending a downed enemy's suffering (bout 79): X is the game's end-suffering only while the
 // game offers it (its prompt: X goes to the context gadget, ability 7C81438F87D68CB5);

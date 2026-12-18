@@ -45,6 +45,7 @@ inline constexpr Past kPast[] = {
     {L"enemy_dodge.txt", "1 900 0\n"},
     {L"enemy_guards.txt", "ai\n"},
     {L"enemy_guards.txt", "cut 1.0\n"},
+    {L"enemy_react.txt", ""},
     {L"enemy_weapons.txt", "take\n"},
     {L"enemy_weapons.txt", "take\nshield_pitch 90\nshield_face 180\nshield_long 15\n"},
     {L"equipment.txt", "on\n"},

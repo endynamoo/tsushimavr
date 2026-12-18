@@ -233,6 +233,8 @@ std::atomic<uint64_t> g_key{0};
 std::atomic<int> g_tick{0};
 std::atomic<int> g_id{0x5A000000};
 std::atomic<uintptr_t> g_foes[kMostFoes];
+// Drop: this foe's ring entry is closed already (End does not close it again).
+std::atomic<bool> g_dropped[kMostFoes];
 uint64_t g_startMs = 0;
 int g_foeCount = 0;
 uint64_t g_pairKey = 0;  // the key the ring entries point at
@@ -1767,7 +1769,10 @@ void End() {
         g_metOutcome[i].store(-1);
     }
     for (int i = 0; i < kMostFoes; ++i) {
-        Close(g_foes[i].exchange(0));
+        const uintptr_t foe = g_foes[i].exchange(0);
+        if (!g_dropped[i].exchange(false)) {
+            Close(foe);
+        }
     }
     g_foeCount = 0;
     // As SetMoveState does after closing the ring entries: the move "went" through state 2 to 4
@@ -1949,6 +1954,24 @@ void NoteContact(uintptr_t foe, int outcome) {
     }
 }
 
+void Drop(uintptr_t foe) {
+    if (!foe || !g_active.load(std::memory_order_relaxed)) {
+        return;
+    }
+    for (int i = 0; i < kMostFoes; ++i) {
+        if (g_foes[i].load(std::memory_order_relaxed) == foe && !g_dropped[i].exchange(true)) {
+            Close(foe);
+            static int logged = 0;
+            if (logged++ < 40) {
+                Log("fake attack: %llX's ring entry closed at the blade's contact (enemy_react.txt: the "
+                    "swing's outcome is decided, no late guard of the game's for it)",
+                    static_cast<unsigned long long>(foe));
+            }
+            return;
+        }
+    }
+}
+
 bool On() {
     return g_ready && g_on.load(std::memory_order_relaxed);
 }
@@ -2048,6 +2071,7 @@ bool Begin(uintptr_t jin, uintptr_t katana, const uintptr_t* foes, int count, ui
     g_foeCount = count < kMostFoes ? count : kMostFoes;
     for (int i = 0; i < kMostFoes; ++i) {
         g_foes[i].store(i < g_foeCount ? foes[i] : 0);
+        g_dropped[i].store(false);
         g_metFoe[i].store(0);
         g_metOutcome[i].store(-1);
     }
