@@ -465,4 +465,6 @@ void ReadSwitch(bool on, bool exile, bool gate, bool stampBackedUp) {
     for (const std::string& l : lines) Log("%s", l.c_str());
 }
 
+bool FollowHookIn() { return g_hookIn.load(std::memory_order_acquire); }
+
 }  // namespace tsv::storyhide

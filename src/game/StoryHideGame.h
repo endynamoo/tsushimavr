@@ -20,4 +20,8 @@ void ReadSwitch(bool on, bool exile, bool gate, bool stampBackedUp);
 // armed or running, or a stamp under way. A pass every 500 ms (never in the title's world).
 void NoteImage(bool stampHolds);
 
+// Any thread: SetFollowedMission (+0x6D68D0) was found as this build's and hooked here, so its first bytes
+// are the hook's now (QuestsGame.cpp's tales bridge calls it through the hook; a camp passes).
+bool FollowHookIn();
+
 }  // namespace tsv::storyhide

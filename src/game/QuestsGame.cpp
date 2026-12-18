@@ -1,5 +1,7 @@
 #include "game/QuestsGame.h"
 
+#include "game/StoryHideGame.h"
+
 #include <windows.h>
 
 #include <atomic>
@@ -1112,7 +1114,10 @@ void FollowTick(uint64_t now, std::vector<std::string>* lines) {
         g_gameFollowedSerial.fetch_add(1, std::memory_order_release);
     }
     if (!g_followCode) {
-        const bool set = Same(base + kSetFollowedMission, kSetFollowedMissionCode, sizeof(kSetFollowedMissionCode));
+        // The story stamp hooks the same function (StoryHideGame.cpp: it refuses story missions, a camp passes):
+        // then its first bytes are the hook's, checked as this build's by it before it hooked.
+        const bool set = Same(base + kSetFollowedMission, kSetFollowedMissionCode, sizeof(kSetFollowedMissionCode)) ||
+                         storyhide::FollowHookIn();
         const bool can = Same(base + kCanFollow, kCanFollowCode, sizeof(kCanFollowCode));
         g_followCode = set && can ? 1 : -1;
         TalesLine(lines, std::string("the game's SetFollowedMission (+0x6D68D0) ") + (set ? "checked" : "is NOT this build's") +
