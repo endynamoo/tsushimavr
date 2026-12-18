@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "game/HeroGrunts.h"
 #include "game/HeroVoice.h"
 
 // The onryō's voice, the game's side (game/HeroVoice.h, docs/SAMURAI-CREATOR-RESEARCH.md 7): an
@@ -20,3 +21,20 @@ void Set(int option, Scope scope);
 void Tick(uint64_t nowMs);
 
 }  // namespace tsv::herovoice
+
+// The game hero's efforts and breaths (game/HeroGrunts.h, docs/SAMURAI-CREATOR-RESEARCH.md 9):
+// dropped at Wwise's PostEvent (GameSound.cpp's hook, always in) by the creator.txt `grunts` word.
+namespace tsv::herogrunts {
+
+// The choice (any thread): `grunts` and the Sounds row's option (0 none, 1..4 a class; logged only:
+// the class's own effort is in a bank story does not load).
+void Set(Mode mode, int option);
+
+// The PostEvent hook (any of the game's threads): whether the game's post of `event` on `object`
+// is dropped. Counts and logs the watched events (each the first time, then the 60 s tally).
+bool DropPosted(uint32_t event, uint64_t object);
+
+// Once a second or so (the creator's control thread): the 60 s tally line.
+void Tick(uint64_t nowMs);
+
+}  // namespace tsv::herogrunts

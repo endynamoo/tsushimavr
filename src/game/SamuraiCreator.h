@@ -62,6 +62,7 @@
 
 #include "game/Appearance.h"
 #include "game/CameraMath.h"
+#include "game/HeroGrunts.h"
 #include "game/HeroVoice.h"
 #include "game/InGameMenu.h"
 #include "launcher/Json.h"
@@ -685,6 +686,7 @@ struct Config {
     bool sounds = true;       // the row is there, live
     bool soundsTest = false;  // `sounds test`: also the hero_outfit switch and the RTPC forced
     herovoice::Scope voice = herovoice::Scope::All;  // `voice`: which hero lines the mod takes
+    herogrunts::Mode grunts = herogrunts::Mode::Off;  // `grunts`: the game hero's efforts and breaths (HeroGrunts.h)
     std::vector<MeshSet> sets;
     int unknown = 0;  // lines not understood
 };
@@ -790,6 +792,17 @@ inline Config ParseConfig(const std::string& text, bool present) {
                 c.voice = herovoice::Scope::Barks;
             } else if (w[1] == "off") {
                 c.voice = herovoice::Scope::Off;
+            } else {
+                ok = false;
+            }
+        } else if (w.size() == 2 && w[0] == "grunts") {
+            ok = true;
+            if (w[1] == "off") {
+                c.grunts = herogrunts::Mode::Off;
+            } else if (w[1] == "breaths") {
+                c.grunts = herogrunts::Mode::Breaths;
+            } else if (w[1] == "on") {
+                c.grunts = herogrunts::Mode::On;
             } else {
                 ok = false;
             }
@@ -928,6 +941,8 @@ inline int VoiceOption(const Look& l, const Config& c) {
     return c.on && c.sounds && i > 0 && i < herovoice::kClassCount ? i : 0;
 }
 inline herovoice::Scope VoiceScope(const Config& c) { return c.on ? c.voice : herovoice::Scope::Off; }
+// The game hero's efforts and breaths (HeroGrunts.h): creator.txt's `grunts`; the creator off: the game's own.
+inline herogrunts::Mode GruntsMode(const Config& c) { return c.on ? c.grunts : herogrunts::Mode::On; }
 
 // The page's line for the voice (gender-neutral, no name of the game's hero).
 inline std::string VoiceLine(const Look& l, const Config& c) {

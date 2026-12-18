@@ -820,7 +820,9 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // of the body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,
         // preview on|off, preview_distance, preview_side, preview_orbit, preview_time, sounds
         // on|off|test (the voice row; `test` adds the old hero_outfit try), voice on|barks|off (the
-        // game's hero lines to the class voice or silence; HeroVoice.h), set <row> <key> <meshes>.
+        // game's hero lines to the class voice or silence; HeroVoice.h), grunts off|breaths|on (the
+        // game hero's efforts and breathing dropped, or only the efforts, or kept; HeroGrunts.h),
+        // set <row> <key> <meshes>.
         // The mod ships it on; it never writes the game's save.
         L"creator.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
