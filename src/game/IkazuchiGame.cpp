@@ -402,7 +402,7 @@ bool Cast(const jutsu::CastIn& in) {
     switch (gate) {
         case Gate::Go: {
             g_cast = in;
-            g_power = PowerOf(c, in.empowered);
+            g_power = PowerOf(c, in.empowered) * in.classPower;  // x the class's school (Classes.h)
             g_chosenWho = 0;
             g_chosenHand = -1;
             g_foesAt = 0;

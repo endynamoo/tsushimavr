@@ -76,7 +76,7 @@ bool Cast(const jutsu::CastIn& in) {
         return false;
     }
     const int rank = jutsu::RankNow(jutsu::Spell::GhostHost, s.rank);
-    const Plan plan = PlanFor(s, rank, in.power);
+    const Plan plan = PlanFor(s, rank, in.power * in.classPower);  // x the class's school (Classes.h)
     const uint64_t now = GetTickCount64();
     int left = 0;
     bool already = false;

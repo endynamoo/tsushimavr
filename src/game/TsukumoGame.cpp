@@ -167,7 +167,11 @@ void Form(uintptr_t jin, bool dead, const Asked& ask, uint64_t now) {
     const Config c = CurrentConfig();
     const bool renewed = g_ring.up();
     for (Strike& s : g_strikes) s.index = -1;  // the ones in the air are no longer the ring's
-    const Numbers n = NumbersFor(c, ask.in.empowered);
+    Numbers n = NumbersFor(c, ask.in.empowered);
+    if (ask.in.classPower != 1.0f) {  // the class's school (Classes.h): more kunai, out longer
+        n.kunai = Scaled(n.kunai, ask.in.classPower, kMostKunai);
+        n.lifeS *= ask.in.classPower;
+    }
     g_ring.Start(n, g_clock);
     g_startAt = g_clock;
     g_wallsSaid = 0;

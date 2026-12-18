@@ -111,6 +111,7 @@ Start here: the [README](../README.md), [STATUS.md](STATUS.md), [INSTALL.md](INS
 - [KAGE-KUBI.md](KAGE-KUBI.md): Kage-Kubi, the tanto's blink and cut.
 - [JUTSU.md](JUTSU.md): hand-sign spells.
 - [JUTSU-TREE.md](JUTSU-TREE.md): the onryō's own arts replacing the Legends copies, stealth skills, and the skill tree (research).
+- [CLASSES.md](CLASSES.md): the onryō's paths, a class per jutsu school (Yaiba, Raika, Kannagi, Kagerō): design and v1 behind classes.txt.
 
 ## World, enemies and spawns
 

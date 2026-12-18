@@ -195,6 +195,7 @@ void Light(uintptr_t jin, bool dead, const Asked& ask, uint64_t now, double t) {
     const Config c = CurrentConfig();
     const int side = arthelp::HandFor(ask.in.hand, camera::HandFree(1), camera::HandFree(0));
     g_numbers = NumbersFor(c, ask.in.empowered);
+    g_numbers.size *= ask.in.classPower;  // the class's school (Classes.h): a bigger ball
     g_hold.Start(side, t);
     g_slowSaid = 0;
     const int carrier = CarrierNow(c);

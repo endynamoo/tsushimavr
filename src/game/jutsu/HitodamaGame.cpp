@@ -100,7 +100,7 @@ bool Refuse(const char* says, const char* why) {
 // --- The art (JutsuArts.h) -------------------------------------------------------------------------
 
 bool Cast(const jutsu::CastIn& in) {
-    const float power = in.power;
+    const float power = in.power * in.classPower;  // two hands x the class's school (Classes.h)
     const Settings s = SettingsNow();
     if (!s.on) return Refuse("turned off in its settings file", "no hitodama.txt, or it says off");
     if (realhit::JinIsDead() || realhit::JinIsDowned()) return Refuse("not while you are down", "the onryō is down");
@@ -131,7 +131,7 @@ bool Cast(const jutsu::CastIn& in) {
         shown = slain < kMostBodies ? slain : kMostBodies;
     }
     const Plan plan = PlanFor(most, power, s.share, s.rank, slain);
-    const int souls = power > 1.0f ? kMostSouls : kSouls;
+    const int souls = in.empowered ? kMostSouls : kSouls;
     {
         std::lock_guard lock(g_lock);
         g_flow.Start(now, plan.points, s.healMs, s.rank >= 3);
@@ -157,7 +157,7 @@ bool Cast(const jutsu::CastIn& in) {
     if (s.rank >= 2) std::snprintf(two, sizeof(two), "; II Shiry\xC5\x8D: %d slain near, +%.0f%%", slain, 100.0f * plan.bonus);
     Log("%s: CAST: %.0f%% of the most health over %.1f s (%.1f of %.1f, from %.1f)%s%s%s; %d soul flames%s%s", kName,
         100.0f * (plan.share + plan.bonus), static_cast<double>(s.healMs) / 1000.0, plan.points, most, health,
-        power > 1.0f ? "; EMPOWERED (two hands) x1.5" : "", two,
+        in.empowered ? "; EMPOWERED (two hands) x1.5" : "", two,
         s.rank >= 3 ? "; III Nagori: then 1% a second for 15 s" : "", souls + shown,
         shown > 0 ? " (some from the fallen)" : "", paid);
     return true;

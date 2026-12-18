@@ -168,7 +168,7 @@ float Guard(uintptr_t jin, float damage) {
 // --- The art (JutsuArts.h) -------------------------------------------------------------------------
 
 bool Cast(const jutsu::CastIn& in) {
-    const float power = in.power;
+    const float power = in.power * in.classPower;  // two hands x the class's school (Classes.h)
     const Settings s = SettingsNow();
     if (!s.on) {
         jutsu::Say(in.spell, jutsu::WhyFor("says off"));
@@ -211,7 +211,7 @@ bool Cast(const jutsu::CastIn& in) {
     if (had > 0) std::snprintf(was, sizeof(was), " (refreshed: it had %d)", had);
     Log("%s: UP: %d talismans, %.0f s%s%s; a blow over %.0f%% of the most health burns two; the look %s; rank %d%s%s%s",
         kName, count,
-        static_cast<double>(s.upMs) / 1000.0, power > 1.0f ? " EMPOWERED (two hands)" : "", was,
+        static_cast<double>(s.upMs) / 1000.0, in.empowered ? " EMPOWERED (two hands)" : "", was,
         100.0f * s.heavyShare, LookNow(s.look), s.rank, s.rank >= 2 ? " (II Kaeshi: a blow taken staggers its striker)" : "",
         s.rank >= 3 ? " (III Kekkai: arrows turned away, a stub)" : "", paid);
     return true;
