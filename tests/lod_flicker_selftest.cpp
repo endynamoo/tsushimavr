@@ -1,5 +1,5 @@
 // Offline checks for LOD flicker (src/game/LodFlicker.h, docs/LOD-FLICKER.md):
-// 1. Its words in native_stereo.txt (lod_hold= off by default, lod_probe= on by default).
+// 1. Its words in native_stereo.txt (lod_hold= and lod_probe= off by default).
 // 2. The lazy origin (lod_hold=): sway inside the band holds still, walking drags it, a jump snaps.
 // 3. The flip table: a first look, the same verdict, a change, a change back within a second
 //    (a flip), a stale thing starting over, the window's summary, a full table.
@@ -45,7 +45,7 @@ bool Near(double a, double b, double tolerance = 1.0e-3) { return std::fabs(a - 
 void TestWords() {
     const Words none = ParseWords(true, "on fallback\nlod_eye=right\n");
     Check("words: lod_hold off by default", none.holdCm == 0.0f);
-    Check("words: lod_probe on by default", none.probe && ParseWords(false, "lod_probe=0").probe);
+    Check("words: lod_probe off by default (its cost)", !none.probe && !ParseWords(false, "lod_probe=1").probe && ParseWords(true, "lod_probe=1").probe);
     Check("words: no file, no hold", ParseWords(false, "lod_hold=10").holdCm == 0.0f);
     Check("words: lod_hold=10", ParseWords(true, "on\nlod_hold=10\n").holdCm == 10.0f);
     Check("words: any case, a space, a comment after",

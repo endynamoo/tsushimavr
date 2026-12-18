@@ -25,7 +25,7 @@ std::mutex g_wordsLock;
 Words g_words;  // under g_wordsLock
 bool g_applied = false;
 std::atomic<float> g_holdCm{0.0f};
-std::atomic<bool> g_probe{true};
+std::atomic<bool> g_probe{false};  // off by default: its hooks run for every proxy entry (cost)
 
 // Under g_lock (the walk and the job may run on several threads).
 std::mutex g_lock;

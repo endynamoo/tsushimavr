@@ -150,7 +150,7 @@ Code: `src/game/LodFlicker.h` (pure, `tests/lod_flicker_selftest.cpp`), `src/gam
 walk's position), and the wiring in SyncStereoGame.cpp. Hooked only with native stereo `on`. The
 bytes are checked at start (`CheckPlaces`: 13 pieces, the two occlusion calls, the counter).
 
-- **`lod_probe=1`** (the default; `lod_probe=0` stops the counting), read only. It counts:
+- **`lod_probe=1`** (OFF by default since the orchestrator's inspection: it runs for every proxy entry, with a lock, on the render thread; turn it on only for the A/B), read only. It counts:
   - per proxy entry (set, index), its range verdict `dil` where both stamp paths join (`+0x785A47`,
     the main view's walk, the camera checked through the view the walk keeps at `[rsp+0x50]`);
   - per proxy set, its occlusion verdict (`+0x78575B`, `al`).

@@ -6,7 +6,7 @@
 // runs without native_stereo.txt `on` (the hooks are made with native stereo's second render).
 //
 // Words (native_stereo.txt, each on its own line, as B11's):
-//   lod_probe=1   (the default) count, per proxy entry and per proxy set, how often the game's
+//   lod_probe=1   (off by default: it runs for every proxy entry, a lock each, so only for an A/B) count, per proxy entry and per proxy set, how often the game's
 //                 range and occlusion verdicts change, and how many of those changes go back
 //                 within a second (flicker), plus how far the LOD origin wanders; one line every
 //                 10 s (`LOD flicker 10 s:`). lod_probe=0 stops the counting (the hooks stay).
@@ -41,7 +41,7 @@ inline constexpr float kHoldMaxCm = 100.0f;
 
 struct Words {
     float holdCm = 0.0f;  // lod_hold= (0: the game's origin)
-    bool probe = true;    // lod_probe=
+    bool probe = false;   // lod_probe= (off by default: a cost on the render thread)
 };
 
 inline bool SameWords(const Words& a, const Words& b) { return a.holdCm == b.holdCm && a.probe == b.probe; }
