@@ -265,13 +265,16 @@ void TestSounds() {
     for (float v : draw) finite = finite && std::isfinite(v);
     for (float v : cut) finite = finite && std::isfinite(v);
     Check("sounds: every sample a number", finite);
-    Check("draw: its warm tone", Energy(draw, syn::kDrawHz) > 20.0 * Energy(draw, 60.0));
-    // The owner, 2026-12-18: "a smoother sound not a ting noise": no steel ring, no glint.
-    Check("draw: no ting (the old ring's 1.48 kHz and glint's 6.2 kHz quiet)",
-          Energy(draw, 1480.0) < 0.5 * Energy(draw, syn::kDrawHz) && Energy(draw, 6200.0) < 0.1 * Energy(draw, syn::kDrawHz));
+    // The owner, 2026-12-18: "a smoother sound not a ting noise", then "a high pitched `ching` ...
+    // it's close just low pitched": the ching's high voice above the old low body, no click.
+    Check("draw: its high ching", Energy(draw, syn::kDrawHz) > 4.0 * Energy(draw, 180.0));
+    Check("draw: no click (its first 2 ms quiet)", [&] {
+        float most = 0.0f;
+        for (int i = 0; i < js::Samples(0.002f); ++i) most = std::fmax(most, std::fabs(draw[static_cast<size_t>(i)]));
+        return most < 0.25f * js::Peak(draw);
+    }());
     Check("cut: a deep thump under it", Energy(cut, 60.0) > 4.0 * Energy(draw, 60.0));
-    Check("cut: its swish over its sizzle", Energy(cut, syn::kCutHz) > 2.0 * Energy(cut, 6000.0));
-    Check("cut: no ting (the old shing's 2.35 kHz quiet)", Energy(cut, 2350.0) < Energy(cut, syn::kCutHz));
+    Check("cut: its swish and ching over the low hum's band", Energy(cut, syn::kCutHz) + Energy(cut, syn::kDrawHz) > Energy(cut, 1200.0) * 0.5);
     Check("sounds: the same every time", draw == syn::Render(syn::Sound::Draw));
     Check("sounds: names", std::string(syn::Name(syn::Sound::Draw)) != syn::Name(syn::Sound::Cut));
 }

@@ -622,6 +622,15 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
             std::snprintf(dash, sizeof(dash), ", nor within %.1f m and %.0f to %.0f deg (the dash)",
                           s.dashReach / 100.0f, s.dashCone, s.farCone);
         }
+        // 2026-12-18 (bout 392: "2 hits get wasted and I can't even tell on what": two chain strokes
+        // in the slow motion flashed empty at nobody): a CHAIN stroke with no one in reach is a
+        // plain swing: no flash, no glint, no sound, nothing spent, the chain's gap not started.
+        if (pull.chain && pullWords[0]) {
+            Log("%s: draw #%d by %s: a chain stroke with nobody in reach (%d near, %d alive on the flat): a plain "
+                "swing, no flash",
+                kName, draw, hand, census.listed, n);
+            return;
+        }
         // Still a flash to see and feel (2026-12-11): a glint off the blade and a sharp pulse.
         realhit::EmptyFlash();
         xr::CuePulse(0.7f, 50u);
