@@ -827,7 +827,7 @@ void ReadSwitch(const std::wstring& dir) {
     // After the beach (StoryHideGame.h, docs/STORY-STAMP.md "After the beach"): with the stamp,
     // unless keep_story (or dry: nothing written).
     storyhide::ReadSwitch(on && s.hideStory && !s.dry, s.exileOpen, g_gate.load(std::memory_order_relaxed),
-                          g_backedUpOnce.load(std::memory_order_relaxed));
+                          g_backedUpOnce.load(std::memory_order_relaxed), s.hideAct);
 
     std::vector<std::string> lines;
     {

@@ -472,6 +472,29 @@ int main() {
                                              SoundsAfterBodyChange(Body::Heroine, Body::Hero, kSoundsHunter) == kSoundsHunter);
     Check("voice: none chosen on her stays none", SoundsAfterBodyChange(Body::Heroine, Body::Heroine, kSoundsNone) == kSoundsNone);
     {
+        // The owner, 2026-12-18: choosing the Woman gives the Hunter's voice whatever was chosen; the
+        // player may change it after; the Man again gives back the pick from before her.
+        SoundsMemory m;
+        Check("voice: choosing her gives the Hunter's over a class (Assassin)",
+              SoundsAfterChoice(true, 4, &m) == kSoundsHunter && m.before == 4 && m.given == kSoundsHunter);
+        Check("voice: the Man again gives back the class from before her",
+              SoundsAfterChoice(false, kSoundsHunter, &m) == 4 && m.before == -1 && m.given == -1);
+        SoundsMemory n;
+        SoundsAfterChoice(true, kSoundsNone, &n);
+        Check("voice: a pick changed after her stays with the Man (Ronin)", SoundsAfterChoice(false, 3, &n) == 3);
+        SoundsMemory o;
+        Check("voice: choosing her over none gives the Hunter's too", SoundsAfterChoice(true, kSoundsNone, &o) == kSoundsHunter);
+        Check("voice: the Man again gives back none", SoundsAfterChoice(false, kSoundsHunter, &o) == kSoundsNone);
+        SoundsMemory p;
+        Check("voice: the Man with nothing remembered (another run) keeps the pick",
+              SoundsAfterChoice(false, kSoundsHunter, &p) == kSoundsHunter && SoundsAfterChoice(false, 1, &p) == 1);
+        SoundsMemory q;
+        SoundsAfterChoice(true, 1, &q);
+        SoundsAfterChoice(false, kSoundsHunter, &q);
+        Check("voice: once per choice: her, him, her again remembers the new pick",
+              SoundsAfterChoice(true, 1, &q) == kSoundsHunter && q.before == 1);
+    }
+    {
         bool all = true;
         for (int i = 0; i < herovoice::kClassCount; ++i) all = all && Offered(Body::Heroine, i) && Offered(Body::Hero, i);
         Check("voice: every class offered on both bodies", all && !Offered(Body::Heroine, 5) && !Offered(Body::Heroine, -1));

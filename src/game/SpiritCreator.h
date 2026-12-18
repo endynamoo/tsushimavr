@@ -12,6 +12,11 @@
 // spirit_creator.txt (not shipped: no file is off): `on` (an empty file is on too), `off`,
 // `delay <ms>` (0..30000; 2000), `wake hold|free`, `test` (the moment once per mod start at the
 // first play image, on any save, without the spirit start).
+// Stage B (game/DeadSamurai.h; both left out unless the file says so): `body on|off|<pose>` the dead
+// samurai lying near (the game's own lying samurai body, read from the install and drawn by the mod;
+// poses: DeadSamurai.h kPoses), `weapons on|off` the katana and the tanto laid on the ground beside
+// it (Dropped: picked up or pulled as any dropped blade), `distance <cm>` (150..600; 260) how far
+// from the samurai it lies.
 //
 // The pure part, tested by spirit_creator_selftest: the words, the moment's stages, the wake's
 // hold, the page's line and Rise row. No game, Windows or OpenXR code: the game side is
@@ -47,11 +52,30 @@ struct Config {
     uint64_t delayMs = kDefaultDelayMs;
     bool holdWake = true;  // the spirit's wake smoke waits for the moment's end
     bool test = false;     // once per mod start at the first play image, without the spirit start
+    bool body = false;     // stage B: the dead samurai lying near (DeadSamurai.h)
+    int pose = 0;          // its pose (DeadSamurai.h kPoses)
+    bool weapons = false;  // stage B: the katana and the tanto laid beside it
+    int distanceCm = 260;  // from the samurai to the body's middle
     int bad = 0;           // words not known, or values out of range (the defaults kept)
 };
 
+// The dead samurai's poses: the game's own lying samurai bodies (gapack_meshes.psarc), by word.
+struct PoseName {
+    const char* word;
+    const char* mesh;  // game/ItemModelIndex.h
+};
+inline constexpr PoseName kPoses[] = {
+    {"down", "corpse_samurai_a_face_down_a_geom"},
+    {"up", "corpse_samurai_b_face_up_a_geom"},
+    {"down2", "corpse_samurai_b_face_down_a_geom"},
+    {"up2", "corpse_samurai_a_face_up_a_geom"},
+};
+inline constexpr int kPoseCount = static_cast<int>(sizeof(kPoses) / sizeof(kPoses[0]));
+inline constexpr int kLeastDistanceCm = 150, kMostDistanceCm = 600;
+
 inline bool SameConfig(const Config& a, const Config& b) {
-    return a.on == b.on && a.delayMs == b.delayMs && a.holdWake == b.holdWake && a.test == b.test;
+    return a.on == b.on && a.delayMs == b.delayMs && a.holdWake == b.holdWake && a.test == b.test &&
+           a.body == b.body && a.pose == b.pose && a.weapons == b.weapons && a.distanceCm == b.distanceCm;
 }
 
 // The file's text; `present`: the file is there. No file: off. '#' starts a comment.
@@ -82,6 +106,42 @@ inline Config Parse(const std::string& text, bool present) {
                 } else {
                     ++c.bad;
                 }
+            } else if (w == "body") {
+                std::string v;
+                in >> v;
+                int pose = -1;
+                for (int k = 0; k < kPoseCount; ++k) {
+                    if (v == kPoses[k].word) pose = k;
+                }
+                if (v == "on") {
+                    c.body = true;
+                } else if (v == "off") {
+                    c.body = false;
+                } else if (pose >= 0) {
+                    c.body = true;
+                    c.pose = pose;
+                } else {
+                    ++c.bad;
+                }
+            } else if (w == "weapons") {
+                std::string v;
+                in >> v;
+                if (v == "on") {
+                    c.weapons = true;
+                } else if (v == "off") {
+                    c.weapons = false;
+                } else {
+                    ++c.bad;
+                }
+            } else if (w == "distance") {
+                std::string v;
+                char* end = nullptr;
+                const long cm = (in >> v) ? std::strtol(v.c_str(), &end, 10) : -1;
+                if (end && *end == '\0' && !v.empty() && cm >= kLeastDistanceCm && cm <= kMostDistanceCm) {
+                    c.distanceCm = static_cast<int>(cm);
+                } else {
+                    ++c.bad;
+                }
             } else if (w == "wake") {
                 std::string v;
                 in >> v;
@@ -102,12 +162,18 @@ inline Config Parse(const std::string& text, bool present) {
 
 inline std::string Describe(const Config& c) {
     if (!c.on) return "off: the spirit start ends on the shore as before";
-    char b[320];
+    char b[640];
+    const int pose = c.pose >= 0 && c.pose < kPoseCount ? c.pose : 0;
     std::snprintf(b, sizeof(b),
                   "on: the Samurai page opens %.1f s after the spirit start (create your samurai, then "
-                  "Rise); %s%s",
+                  "Rise); %s; the dead samurai %s%s%s; the katana and tanto beside it %s%s",
                   c.delayMs / 1000.0,
                   c.holdWake ? "the wake smoke waits for Rise" : "the wake smoke plays at once (wake free)",
+                  c.body ? "lies " : "NOT shown (body off)", c.body ? kPoses[pose].word : "",
+                  c.body ? (std::string(" (") + kPoses[pose].mesh + ", " + std::to_string(c.distanceCm) +
+                            " cm away)").c_str()
+                         : "",
+                  c.weapons ? "laid on the ground at Rise (Dropped: pick up or pull)" : "NOT laid (weapons off)",
                   c.test ? "; TEST: once at the first play image of this start, on any save" : "");
     return b;
 }

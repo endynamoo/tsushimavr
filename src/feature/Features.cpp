@@ -284,7 +284,8 @@ void Build(Registry& r) {
     r.Add(&creator::TableRow());
     // "Create your samurai" at the spirit start (spirit_creator.txt, SpiritCreator.h): the Samurai page
     // opened once the spirit start is done, its Rise; the spirit's wake waits for it. Not shipped.
-    r.Add(&spiritcreator::TableRow());
+    // Its stage B (DeadSamuraiGame.h): Jin's feet and the gaze for the dead samurai's place, after the gaze.
+    r.Add(&spiritcreator::TableRow(), {.body = kGaze});
     // The XR thread (HeadTracking.cpp's frame, P6): the seamless boot's stages, then the mod's
     // fade (asked only when the boot's black does not already cover the view), then, after
     // xrEndFrame, the debug panel. Installed from xr::Start, before the XR thread; no other hook.

@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstring>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -112,6 +114,16 @@ static_assert(kValues == 56 && kPaintAt == 28 && kDepthAt == 32 && kSpotAt == 36
 
 // torso_gadgets.txt kunai_model (UseOwnKunai): the mod's own kunai by default.
 std::atomic<bool> g_ownKunai{true};
+
+// The runtime shapes (SetRuntimeShape): one store for every painter, each version copied by each
+// painter at its next Draw.
+struct RuntimeStore {
+    std::shared_ptr<const std::vector<Vertex>> vertices;
+    uint32_t version = 0;
+};
+std::mutex g_runtimeMutex;
+RuntimeStore g_runtime[kShapes];
+std::atomic<uint32_t> g_runtimeOnGpu[kShapes] = {};
 constexpr DXGI_FORMAT kGameDepthView = DXGI_FORMAT_R32_FLOAT;
 
 bool Painter::Fail(Error* error, const char* step, HRESULT result) {
@@ -525,6 +537,7 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         return;
     }
     const bool textured = TexturesReady(0);
+    UpdateRuntime();
     const D3D12_CPU_DESCRIPTOR_HANDLE dsv = dsvHeap_->GetCPUDescriptorHandleForHeapStart();
     list->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
     list->OMSetRenderTargets(1, &target, FALSE, &dsv);
@@ -619,6 +632,20 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         const float spot[4] = {item.spot[from], item.spot[from + 1], softEdge ? 1.0f : 0.0f,
                                fadeCm};
         list->SetGraphicsRoot32BitConstants(0, 4, spot, kSpotAt);
+        // A runtime shape (the dead samurai): its own buffer, its vertices' colours, then the meshes' again.
+        if (IsRuntimeShape(shape)) {
+            const Runtime& r = runtime_[shape];
+            if (r.buffer && r.count > 0) {
+                const float paint[4] = {0.0f, lit ? 1.0f : 0.0f, 1.0f / static_cast<float>(width),
+                                        1.0f / static_cast<float>(height)};
+                list->SetGraphicsRoot32BitConstants(0, 4, paint, kPaintAt);
+                list->SetGraphicsRootDescriptorTable(1, views);
+                list->IASetVertexBuffers(0, 1, &r.view);
+                list->DrawInstanced(r.count, 1, 0, 0);
+                list->IASetVertexBuffers(0, 1, &view_);
+            }
+            continue;
+        }
         const Range drawn = partRanges_[shape];
         for (uint32_t p = drawn.first; p < drawn.first + drawn.count; ++p) {
             const Part& part = parts_[p];
@@ -634,6 +661,50 @@ void Painter::Draw(ID3D12GraphicsCommandList* list, const Shown& shown,
         }
     }
     list->OMSetRenderTargets(1, &target, FALSE, nullptr);
+}
+
+void Painter::UpdateRuntime() {
+    if (!device_) return;
+    for (int s = 0; s < kShapes; ++s) {
+        if (!IsRuntimeShape(s)) continue;
+        std::shared_ptr<const std::vector<Vertex>> vertices;
+        uint32_t version = 0;
+        {
+            std::lock_guard lock(g_runtimeMutex);
+            version = g_runtime[s].version;
+            if (version != runtime_[s].version) vertices = g_runtime[s].vertices;
+        }
+        if (version == runtime_[s].version) continue;
+        // A new set: the old buffer kept until Stop (an image in flight may read it).
+        Runtime& r = runtime_[s];
+        if (r.buffer) retired_.push_back(r.buffer);
+        r = Runtime{};
+        r.version = version;  // also on a failure below: not tried again every image
+        if (vertices && !vertices->empty()) {
+            const UINT64 bytes = vertices->size() * sizeof(Vertex);
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_UPLOAD;
+            const D3D12_RESOURCE_DESC desc = BufferDesc(bytes);
+            ID3D12Resource* buffer = nullptr;
+            void* mapped = nullptr;
+            const D3D12_RANGE none{0, 0};
+            if (SUCCEEDED(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                           D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                           IID_PPV_ARGS(&buffer))) &&
+                SUCCEEDED(buffer->Map(0, &none, &mapped))) {
+                std::memcpy(mapped, vertices->data(), static_cast<size_t>(bytes));
+                buffer->Unmap(0, nullptr);
+                r.buffer = buffer;
+                r.view.BufferLocation = buffer->GetGPUVirtualAddress();
+                r.view.SizeInBytes = static_cast<UINT>(bytes);
+                r.view.StrideInBytes = sizeof(Vertex);
+                r.count = static_cast<uint32_t>(vertices->size());
+            } else if (buffer) {
+                buffer->Release();
+            }
+        }
+        if (headset_) g_runtimeOnGpu[s].store(r.count, std::memory_order_relaxed);
+    }
 }
 
 void Painter::Stop() {
@@ -656,6 +727,15 @@ void Painter::Stop() {
     Release(pso_);
     Release(root_);
     Release(vertices_);
+    for (Runtime& r : runtime_) {
+        Release(r.buffer);
+        r = Runtime{};
+    }
+    for (ID3D12Resource*& b : retired_) Release(b);
+    retired_.clear();
+    if (headset_) {
+        for (auto& g : g_runtimeOnGpu) g.store(0, std::memory_order_relaxed);
+    }
     Release(depth_);
     Release(dsvHeap_);
     depthWidth_ = depthHeight_ = 0;
@@ -671,8 +751,28 @@ void Painter::Stop() {
 void UseOwnKunai(bool own) { g_ownKunai.store(own, std::memory_order_relaxed); }
 bool OwnKunai() { return g_ownKunai.load(std::memory_order_relaxed); }
 
+bool SetRuntimeShape(int shape, const std::vector<Vertex>& vertices) {
+    if (shape < 0 || shape >= kShapes || !IsRuntimeShape(shape) || vertices.size() > kMostRuntimeVertices ||
+        vertices.size() % 3 != 0) {
+        return false;
+    }
+    auto copy = vertices.empty() ? nullptr : std::make_shared<const std::vector<Vertex>>(vertices);
+    std::lock_guard lock(g_runtimeMutex);
+    g_runtime[shape].vertices = std::move(copy);
+    ++g_runtime[shape].version;
+    return true;
+}
+
+uint32_t RuntimeShapeOnGpu(int shape) {
+    return shape >= 0 && shape < kShapes ? g_runtimeOnGpu[shape].load(std::memory_order_relaxed) : 0;
+}
+
 Painter& Headset() {
-    static Painter* painter = new Painter;  // never destroyed: not from DllMain
+    static Painter* painter = [] {
+        Painter* p = new Painter;  // never destroyed: not from DllMain
+        p->MarkHeadset();
+        return p;
+    }();
     return *painter;
 }
 

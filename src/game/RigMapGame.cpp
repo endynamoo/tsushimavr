@@ -3,12 +3,14 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
 #include "common/Log.h"
 #include "core/GameWrite.h"
 #include "game/HeroRig.h"
+#include "game/WeaponJoint.h"
 
 namespace tsv::rigmap {
 namespace {
@@ -137,6 +139,22 @@ void NoteWorn(uintptr_t def, bool wanted) {
         Disarm("refused");
         return;
     }
+    // The weapons' joints on it (WeaponJoint.h): every thing's +0xF0 and the palette reads outside the
+    // pose hook go through this table while it is worn.
+    {
+        char table[512] = {};
+        int at = 0, lacking = 0;
+        for (int i = 0; i < weapons::kJointCount && at < static_cast<int>(sizeof(table)) - 40; ++i) {
+            bool missing = false;
+            const uint32_t worn = weapons::WornFor(m, weapons::kJoints[i].his, &missing);
+            lacking += missing ? 1 : 0;
+            at += std::snprintf(table + at, sizeof(table) - at, "%s %u->%u%s", i ? "," : "", weapons::kJoints[i].his,
+                                worn, missing ? " MISSING" : m->fromJin[weapons::kJoints[i].his] < 0 ? " (stood in)" : "");
+        }
+        Log("%s: the weapons' joints on the %d-joint rig (his -> its, by name: the katana, the tanto, the bow and the "
+            "hands go through them):%s; %d missing",
+            kName, count, table, lacking);
+    }
     g_armed.store(m);
     g_armedCount.store(static_cast<uint32_t>(count));
     Log("%s: the %d-joint rig MAPPED by name: %d names shared with the hero's, %d of his own stood in, %d of its "
@@ -187,6 +205,30 @@ int WornJoint(int jin) {
     const Map* m = g_armed.load(std::memory_order_acquire);
     return m ? WornOf(*m, jin) : jin;
 }
+
+}  // namespace tsv::rigmap
+
+namespace tsv::weapons {
+
+uint32_t Joint(uint32_t his) {
+    bool missing = false;
+    const uint32_t worn = WornFor(rigmap::g_armed.load(std::memory_order_acquire), his, &missing);
+    if (missing) {
+        static std::atomic<uint32_t> said{0xFFFFFFFFu};
+        if (said.exchange(his) != his) {
+            Log("weapons: the hero's joint %u has no joint on the worn rig (no name of his there): its own number "
+                "used (a weapon on it shows on another bone)",
+                his);
+        }
+    }
+    return worn;
+}
+
+uint32_t HisJoint(uint32_t worn) { return HisFor(rigmap::g_armed.load(std::memory_order_acquire), worn); }
+
+}  // namespace tsv::weapons
+
+namespace tsv::rigmap {
 
 bool HisNamesFor(int32_t* count, uintptr_t* hashes) {
     if (!count || !hashes || *count != static_cast<int32_t>(appearance::kHeroineJoints) || !g_hisKnown.load()) {

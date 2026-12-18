@@ -137,6 +137,7 @@
 #include "game/BowGrips.h"
 #include "game/ContactSparks.h"
 #include "game/DamagePowerGame.h"
+#include "game/DeadSamuraiGame.h"
 #include "game/HitsToKillGame.h"
 #include "game/BloodGame.h"
 #include "game/DeathProbeGame.h"
@@ -264,6 +265,7 @@
 #include "game/TouchBuzz.h"
 #include "game/VrBow.h"
 #include "game/WeaponPhysics.h"
+#include "game/WeaponJoint.h"  // one joint path for every weapon: his numbers on the rig worn
 #include "game/ShadowDistance.h"
 #include "game/SteadyRender.h"
 #include "game/ProxyBody.h"
@@ -2905,7 +2907,8 @@ int SwordDrawn() {
         !ReadPointer(sword + kAttachedTo, &joint)) {
         return -1;
     }
-    return static_cast<uint32_t>(joint) == nativesword::kProps[0] ? 1 : 0;
+    // Its joint is the worn rig's number (the heroine's 639 for his 637): his, to compare (WeaponJoint.h).
+    return weapons::HisJoint(static_cast<uint32_t>(joint)) == nativesword::kProps[0] ? 1 : 0;
 }
 
 // The sword in his hand, in joint 592's frame, from the last image it was there.
@@ -3982,6 +3985,31 @@ nativedraw::SwordDraw::Output DriveDraw(uintptr_t joints, const float root[16],
                 static_cast<int>(stateAtStart), in.drawn);
         }
         restoreWas = in.restore;
+    }
+    // spirit_creator.txt `weapons` (DeadSamurai.h, docs/SPIRIT-CREATOR.md stage B): the katana laid
+    // beside the dead samurai: from the scabbard straight to Dropped, falling from just above the
+    // ground there (the drop's own rays land it). Only from the belt (Stored or Sheathed), with no
+    // hand on it, the scabbard on the belt and nothing on the ground; the ask waits otherwise.
+    if (read && !noKatana && !in.giveBack && !in.death && !fallen.active() && !fallenScabbard.active() &&
+        (last.state == State::Stored || last.state == State::Sheathed) && !last.hold[0] && !last.hold[1]) {
+        float at[16];
+        if (deadsamurai::TakeLay(deadsamurai::kKatana, at)) {
+            nativedrop::Body katana = nativedrop::kKatana;
+            katana.point = g_bladeStick.load(std::memory_order_relaxed);
+            const float still[3] = {};
+            const bool fell = fallen.Drop(at, still, still, root[14], katana, WeaponPhysicsConfig());
+            if (fell && sword.PlaceDropped()) {
+                ++drops[0];
+                AskFirst(0, drops[0], fallen);
+                LogPhysicsStart(fallen, "katana", at[14] - root[14]);
+                deadsamurai::NoteLaid(deadsamurai::kKatana, true, "");
+            } else {
+                fallen.Clear();
+                deadsamurai::NoteLaid(deadsamurai::kKatana, false,
+                                      fell ? "the draw machine refused (a hand on it, or the scabbard off the belt)"
+                                           : "its place is not a frame");
+            }
+        }
     }
     nativedraw::SwordDraw::Output out = sword.Update(in);
     // The koiguchi up (the thumb on the guard, the hilt out of the scabbard's mouth): Ki's boost.
@@ -7685,6 +7713,7 @@ int ListThings(CarriedThing* out, int most) {
                       std::isfinite(t.box[6]) && t.box[2] < t.box[6];
         }
         ReadBytes(t.item + 0xF0, &t.joint, 4);
+        t.joint = weapons::HisJoint(t.joint);  // the worn rig's number -> his (WeaponJoint.h): every weapon's
         // Only a carried thing (its vtable) is placed: anything else is logged, never moved.
         t.placed = t.vtable == kCarriedThingVtable && ReadFloats(t.item + 0x150, t.world, 16) &&
                    nativesword::Rigid(t.world);
@@ -7783,7 +7812,8 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
     const uint32_t target = nativesword::kProps[0];
     if (!want) {
         // katana->item == item, found in the game's list again in this call (FRESH).
-        WriteBytesSafe(katana->item + 0xF0, &own, 4);
+        const uint32_t ownWorn = weapons::Joint(own);  // his number -> the worn rig's (WeaponJoint.h)
+        WriteBytesSafe(katana->item + 0xF0, &ownWorn, 4);
         Log("draw: the hilt is back in: the katana's thing is on its own joint %u again (%s%s)",
             own, bowOut ? "the bow is out" : tantoOut ? "the tanto is out" : "all the way in",
             drawn < 0 ? ", the game's sword not read" : "");
@@ -7802,7 +7832,8 @@ void RaiseKatana(const nativedraw::SwordDraw::Output& draw, bool bowOut) {
         ++rewrites;
     }
     if (katana->joint != target) {
-        WriteBytesSafe(katana->item + 0xF0, &target, 4);  // == item, from the list this call (FRESH)
+        const uint32_t targetWorn = weapons::Joint(target);  // his 637 -> the worn rig's (WeaponJoint.h)
+        WriteBytesSafe(katana->item + 0xF0, &targetWorn, 4);  // == item, from the list this call (FRESH)
     }
     g_katanaRaised.store(true, std::memory_order_relaxed);
     const uint64_t tick = GetTickCount64();
@@ -9194,6 +9225,25 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
             }
         }
     }
+    // spirit_creator.txt `weapons` (DeadSamurai.h, docs/SPIRIT-CREATOR.md stage B): the tanto laid
+    // beside the dead samurai, as the put-back above (from its sheath straight to Dropped), falling
+    // from just above the ground there. Only from its sheath; the ask waits otherwise.
+    if (known && blade.state() == State::Stored && !in.giveBack && !in.dead && !fallen.active()) {
+        float at[16];
+        if (deadsamurai::TakeLay(deadsamurai::kTanto, at)) {
+            const nativedrop::Body body = heldblade::DropBody(spec, g_bladeStick.load(std::memory_order_relaxed));
+            const float still[3] = {};
+            const bool fell = fallen.Drop(at, still, root[14], body);
+            if (fell && blade.PlaceDropped()) {
+                ++drops;
+                deadsamurai::NoteLaid(deadsamurai::kTanto, true, "");
+            } else {
+                fallen.Clear();
+                deadsamurai::NoteLaid(deadsamurai::kTanto, false,
+                                      fell ? "the tanto was not in its sheath" : "its place is not a frame");
+            }
+        }
+    }
     // Kage-Kubi from the hip (KageKubiGame.h AutoDrawWanted, R3Tap.h): the tanto snatched from
     // its sheath into the right hand during the blink, once the right grip is down, as the pinch's
     // snatch (no slide); never into a hand that holds the katana or a gadget, or its sheath.
@@ -9452,6 +9502,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         target != own) {
         uint32_t on = tanto::kNoJoint;
         ReadBytes(thing->item + 0xF0, &on, 4);
+        on = weapons::HisJoint(on);  // the worn rig's number -> his (WeaponJoint.h)
         if (attachedItem.Address() != thing->item) {
             // Its vtable as the list just read it (thing->placed: a carried thing's).
             attachedItem.Take(thing->item, g_mainImageBase + kCarriedThingVtable);
@@ -9465,7 +9516,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
         // thing->item is FRESH (the list, this call); only while the ref holds it, so that its own
         // joint is always written back (a take refused: its vtable unreadable, nothing moved).
         if (on != target && attachedItem.Address() == thing->item) {
-            const uint32_t value = target;
+            const uint32_t value = weapons::Joint(target);  // his number -> the worn rig's (WeaponJoint.h)
             WriteBytesSafe(thing->item + 0xF0, &value, 4);
         }
         const uint64_t tick = GetTickCount64();
@@ -9479,7 +9530,7 @@ void DriveTanto(uintptr_t joints, uint32_t count, const float root[16], const fl
                                   thing->item != attachedItem.Address())) {
         // Only into the very thing, still his: else it may be freed (bout 394's crash). The ref
         // asks StillCarried and its vtable; a refusal is logged by the gate and writes nothing.
-        if (attachedItem.WriteValue<uint32_t>(0xF0, attachedFrom, "tanto: back on its own joint")) {
+        if (attachedItem.WriteValue<uint32_t>(0xF0, weapons::Joint(attachedFrom), "tanto: back on its own joint")) {
             Log("tanto: back on its own joint %u", attachedFrom);
         } else {
             Log("tanto: its thing is no longer his (a death, a load, a drop): its joint NOT written back "
@@ -10350,6 +10401,7 @@ void PoseTanto(uintptr_t job, uintptr_t joints, uint32_t count, float heading,
             shownState = p.state;
             uint32_t on = tanto::kNoJoint;
             ReadBytes(p.item + 0xF0, &on, 4);
+            on = weapons::HisJoint(on);  // his number, as the rest of the line (WeaponJoint.h)
             Log("tanto: %s (%s), shown %.1f cm from where the mod put it (on joint %u)",
                 tanto::StateName(p.state), p.safe ? "moved" : "NOT moved", gap, on);
         }
@@ -18605,6 +18657,7 @@ uintptr_t FindThing(int32_t wanted, uint32_t* joint) {
             ReadPointer(item + 0x28, &data) && data && ReadBytes(data + 0x330, &type, 4) &&
             type == wanted) {
             ReadBytes(item + 0xF0, joint, 4);
+            *joint = weapons::HisJoint(*joint);  // the worn rig's number -> his (WeaponJoint.h)
             return item;
         }
     }
@@ -18760,7 +18813,7 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
         ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + kThingTurn, turn, 4) &&
         ReadFloats(item + 0x150, thing, 16) && nativesword::Rigid(thing) &&
         ReadPointer(parent + kParentJoints, &joints) && joints &&
-        ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
+        ReadFloats(joints + (static_cast<uintptr_t>(weapons::Joint(joint)) + 1) * 0x40, jointAt, 16);
     // Where the game draws its mouth now (for the reach, the arrows and the watch).
     float drawnMouth[3] = {}, drawnZ[3] = {0.0f, 0.0f, 1.0f};
     if (readable && qp::DrawnMouth(thing, settings.mouth, drawnMouth, drawnZ) &&
@@ -18876,7 +18929,8 @@ void MoveQuiver(uintptr_t item, uint32_t joint, const float root[16],
         }
     } else {
         float anchor[16];
-        if (!ReadFloats(joints + (static_cast<uintptr_t>(j) + 1) * 0x40, anchor, 16) ||
+        if (!ReadFloats(joints + (static_cast<uintptr_t>(weapons::Joint(static_cast<uint32_t>(j))) + 1) * 0x40, anchor,
+                        16) ||
             !qp::JointLike(anchor)) {
             putBack("its joint cannot be read");
             if (lastWhy != 3) {
@@ -19108,7 +19162,7 @@ void MoveBow(uintptr_t item, uint32_t joint, const float root[16], const torsoga
         ReadFloats(item + kThingLocal, local, 3) && ReadFloats(item + kThingTurn, turn, 4) &&
         ReadFloats(item + 0x150, thing, 16) && nativesword::Rigid(thing) &&
         ReadPointer(parent + kParentJoints, &joints) && joints &&
-        ReadFloats(joints + (static_cast<uintptr_t>(joint) + 1) * 0x40, jointAt, 16);
+        ReadFloats(joints + (static_cast<uintptr_t>(weapons::Joint(joint)) + 1) * 0x40, jointAt, 16);
     float drawnZ[3] = {0.0f, 0.0f, 1.0f};  // its length as drawn, his model space
     if (readable && nativedraw::ToLocal(thing + 12, root, seen->grip)) {
         seen->drawn = true;
@@ -25148,8 +25202,8 @@ void ProbeBow() {
     }
     float object[16]{}, at639[16]{}, hand[16]{};
     const bool haveObject = ReadMatrix(bow + 0x150, object);
-    const bool have639 = ReadMatrix(palette + (kBowJoint + 1) * 0x40, at639);
-    const bool haveHand = ReadMatrix(palette + (kLeftHand + 1) * 0x40, hand);
+    const bool have639 = ReadMatrix(palette + (weapons::Joint(kBowJoint) + 1) * 0x40, at639);
+    const bool haveHand = ReadMatrix(palette + (weapons::Joint(kLeftHand) + 1) * 0x40, hand);
     uintptr_t rig = 0, rigPalette = 0;
     float rigRoot[16]{};
     const bool haveRig = ReadPointer(bow + 0x38, &rig) && rig &&
@@ -26433,6 +26487,16 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
                 }
             }
         }
+        // The dead samurai at the spirit start (spirit_creator.txt `body`, DeadSamurai.h): one place in
+        // the world, projected with this image's own camera (each eye of a pair its own).
+        {
+            gadgetmesh::Placed body;
+            if (rendered.meshes.count < gadgetmesh::kMostShown && deadsamurai::Placed(t_pose + 12, &body) &&
+                gadgetmesh::Project(body, t_pose, tangents[0], tangents[1], 0.9f,
+                                    &rendered.meshes.item[rendered.meshes.count], gameLight, lightCamera, sunUsed)) {
+                ++rendered.meshes.count;
+            }
+        }
     }
     {
         // The dropped weapons and scabbards, and their markers (WeaponFinder.h).
@@ -26741,6 +26805,16 @@ void OnSetPose(SafetyHookContext& ctx) {
             vtable == g_mainImageBase + kHeroVtable && ReadPointer(pawn + 0x328, &body) &&
             body && ReadPointer(body + 0x40, &ignore)) {
             groundray::AnswerAll(ignore);
+        }
+    }
+    // The dead samurai's place (spirit_creator.txt, DeadSamurai.h): its rays on this thread, the
+    // ground check's ignore read fresh here (reads only).
+    if (deadsamurai::WantsGround()) {
+        uintptr_t pawn = 0, vtable = 0, body = 0, ignore = 0;
+        if (ReadPointer(view + kViewPawn, &pawn) && pawn && ReadPointer(pawn, &vtable) &&
+            vtable == g_mainImageBase + kHeroVtable && ReadPointer(pawn + 0x328, &body) &&
+            body && ReadPointer(body + 0x40, &ignore)) {
+            deadsamurai::FindGround(ignore);
         }
     }
 

@@ -30,7 +30,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace tsv::storyhide {
@@ -215,6 +217,185 @@ inline const char* WhyNot(const Inputs& in) {
 // Whether the save's backup is wanted now: everything else holds.
 inline bool WantsBackup(const Inputs& in) {
     return in.on && in.gate && !in.title && !in.stampHolds && in.graph && in.past && in.backup == 0;
+}
+
+// --- The act on the map card (docs/STORY-STAMP.md "The act on the map card") ---------------------
+//
+// The owner, 2026-12-18: "We need the act 3 in the map card gone so we can completely stamp out
+// their story and make ours." Every UI text is a text id (tbid) looked up in the language package
+// (docs/MAIN-MENU.md, "The text"); the act's texts are these ids of lang_english_text [data: the
+// package's {id, offset} table, read only from the player's install]. The ids are the same in every
+// language's package (each lang_*_text has all of them), so the match by id holds in any language.
+// Where each is used [data, the packages' bytes]: the titled ones in game.sprig (I..IV) and
+// game_missions_all.sprig (1..3, and core_common twice); the bare "Act II" / "Act III" in mission
+// packages (m_am_akashima_lighthouse_fort, m_gp_exile: the act's title card [guess]); the two-line
+// one in core_common. Which of them the map card shows was not seen in a log [guess: one of these].
+// The text box's layout (MainMenuGame.cpp OnLayout) is given our text instead: display only, no
+// game memory and no save written.
+enum class ActForm : uint8_t {
+    Bare,      // "Act III": our heading alone
+    Titled,    // "Act III: <the act's goal>": our goal and the war's count on one line
+    TwoLines,  // "Act 1" a newline "<the act's goal>": the same on two lines
+};
+
+struct ActText {
+    uint64_t tbid;
+    ActForm form;
+    const char* game;  // the game's English text, for the log
+};
+
+inline constexpr ActText kActTexts[] = {
+    {0xC3145BF73283D6CEull, ActForm::Bare, "Act I"},
+    {0xC3145CEE5A0BE717ull, ActForm::Bare, "Act II"},
+    {0xC3145DE58193F760ull, ActForm::Bare, "Act III"},
+    {0xC3145EDCA91C07A9ull, ActForm::Bare, "Act IV"},
+    {0xCB67701161E28A2Dull, ActForm::Titled, "Act I: ..."},
+    {0xCB67701161E28A2Eull, ActForm::Titled, "Act II: ..."},
+    {0xCB67701161E28A2Full, ActForm::Titled, "Act III: ..."},
+    {0xCB67701161E28A30ull, ActForm::Titled, "Act IV: ..."},
+    {0x384FAA51372AAAB2ull, ActForm::Titled, "Act 1: ..."},
+    {0x384FAB485EB2BAFBull, ActForm::Titled, "Act 2: ..."},
+    {0x384FAC3F863ACB44ull, ActForm::Titled, "Act 3: ..."},
+    {0xAFC0F74B6D2EEC8Bull, ActForm::TwoLines, "Act 1 / ..."},
+};
+inline constexpr size_t kActTextCount = sizeof(kActTexts) / sizeof(kActTexts[0]);
+
+inline const ActText* FindActText(uint64_t tbid) {
+    for (const ActText& a : kActTexts) {
+        if (a.tbid == tbid) return &a;
+    }
+    return nullptr;
+}
+
+// The war's count shown in place of the act: the territory book's places (camps, villages,
+// fortresses) held by the player (freed, or freed and raided) of all it knows. total 0: the book
+// is not filled yet (the count is left out).
+struct WarCount {
+    int held = 0;
+    int total = 0;
+};
+
+// Our text for an act text of `form`. Player-facing: no he/Jin (gender-neutral wording).
+inline std::string OurActText(ActForm form, const WarCount& w) {
+    char count[64] = {};
+    if (w.total > 0) {
+        const int held = w.held < 0 ? 0 : (w.held > w.total ? w.total : w.held);
+        std::snprintf(count, sizeof(count), "%d of %d freed", held, w.total);
+    }
+    const bool n = count[0] != '\0';
+    switch (form) {
+        case ActForm::Bare: return n ? std::string("Tsushima: ") + count : std::string("Tsushima");
+        case ActForm::Titled: return n ? std::string("Retake Tsushima: ") + count : std::string("Retake Tsushima");
+        case ActForm::TwoLines: return n ? std::string("Retake Tsushima\n") + count : std::string("Retake Tsushima");
+    }
+    return "Tsushima";
+}
+
+namespace detail {
+inline bool ActAlnum(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+}  // namespace detail
+
+// "Act" (or "ACT") at `at`, at a word's start, then spaces, then an act's number (I..IV, 1..4)
+// ending a word: its length, else 0. "Class Act", "Act now", "Actor" and "Act 12" are not one.
+inline size_t ActWordAt(std::string_view s, size_t at) {
+    if (at + 3 > s.size()) return 0;
+    if (at > 0 && detail::ActAlnum(s[at - 1])) return 0;
+    const std::string_view w = s.substr(at, 3);
+    if (w != "Act" && w != "ACT") return 0;
+    size_t i = at + 3;
+    size_t spaces = 0;
+    while (i < s.size() && s[i] == ' ') ++i, ++spaces;
+    if (spaces == 0 || i >= s.size()) return 0;
+    size_t num = 0;
+    for (const char* n : {"III", "IV", "II", "I", "1", "2", "3", "4"}) {
+        const std::string_view nv(n);
+        if (s.substr(i, nv.size()) == nv) {
+            num = nv.size();
+            break;
+        }
+    }
+    if (num == 0) return 0;
+    i += num;
+    if (i < s.size() && detail::ActAlnum(s[i])) return 0;
+    return i - at;
+}
+
+// A label with the act in it, by its words (an act text whose id is not in kActTexts, in an
+// English package): `out` our text. A label that is the act ("Act III"), the act and its goal
+// ("Act III: ...", "Act 1" newline "...") gets OurActText; an act inside a longer label
+// ("Kamiagata - Act III") is taken out with its one separator. False: no act in it.
+inline bool ActTextByWords(std::string_view label, const WarCount& w, std::string* out) {
+    for (size_t at = 0; at < label.size(); ++at) {
+        const size_t len = ActWordAt(label, at);
+        if (len == 0) continue;
+        const std::string_view before = label.substr(0, at);
+        const std::string_view after = label.substr(at + len);
+        bool lead = true;
+        for (char c : before) lead = lead && (c == ' ' || c == '\t');
+        if (lead) {
+            size_t k = 0;
+            while (k < after.size() && after[k] == ' ') ++k;
+            if (k == after.size()) {
+                *out = OurActText(ActForm::Bare, w);
+                return true;
+            }
+            if (after[k] == ':' || after[k] == '-') {
+                *out = OurActText(ActForm::Titled, w);
+                return true;
+            }
+            if (after[k] == '\n' || after[k] == '\r') {
+                *out = OurActText(ActForm::TwoLines, w);
+                return true;
+            }
+        }
+        // Inside a longer label: the act and one separator next to it out.
+        std::string b(before), a(after);
+        auto endsWith = [](const std::string& s, std::string_view t) {
+            return s.size() >= t.size() && s.compare(s.size() - t.size(), t.size(), t) == 0;
+        };
+        auto startsWith = [](const std::string& s, std::string_view t) {
+            return s.size() >= t.size() && s.compare(0, t.size(), t) == 0;
+        };
+        bool cut = false;
+        for (std::string_view sep : {" - ", ": ", ", ", "\n", " "}) {
+            if (endsWith(b, sep)) {
+                b.erase(b.size() - sep.size());
+                cut = true;
+                break;
+            }
+        }
+        if (!cut) {
+            for (std::string_view sep : {": ", " - ", ", ", "\n", " "}) {
+                if (startsWith(a, sep)) {
+                    a.erase(0, sep.size());
+                    break;
+                }
+            }
+        }
+        std::string joined = b + a;
+        size_t x = 0, y = joined.size();
+        while (x < y && (joined[x] == ' ' || joined[x] == '\n')) ++x;
+        while (y > x && (joined[y - 1] == ' ' || joined[y - 1] == '\n')) --y;
+        joined = joined.substr(x, y - x);
+        *out = joined.empty() ? OurActText(ActForm::Bare, w) : joined;
+        return true;
+    }
+    return false;
+}
+
+// The text for a laid-out label: by its id first (any language), else by its words. False: not
+// an act text (the game's text stays).
+inline bool ActTextFor(uint64_t tbid, std::string_view label, const WarCount& w, std::string* out,
+                       const ActText** byId = nullptr) {
+    const ActText* a = FindActText(tbid);
+    if (byId) *byId = a;
+    if (a) {
+        *out = OurActText(a->form, w);
+        return true;
+    }
+    return ActTextByWords(label, w, out);
 }
 
 }  // namespace tsv::storyhide

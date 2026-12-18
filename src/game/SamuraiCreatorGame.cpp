@@ -22,6 +22,7 @@
 #include "game/GameSound.h"
 #include "game/Gear.h"
 #include "game/HeadwearGame.h"
+#include "game/HeroineVoice.h"
 #include "game/HeroVoiceGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/AppearanceGame.h"
@@ -42,6 +43,7 @@ bool g_read = false;       // creator.txt read once
 std::string g_configText;  // as last read ("\x01": no file)
 std::wstring g_dir;        // the game folder
 Saved g_saved;             // tsushimavr_look.json
+heroine::SoundsMemory g_soundsMemory;  // the Sounds pick before the Woman was chosen (this run)
 bool g_loaded = false;     // the save read (or found missing)
 bool g_pageAdded = false;
 std::atomic<bool> g_soundHooked{false};
@@ -115,6 +117,31 @@ bool UpdateWantedLocked(const char* why) {
             kName, why, BodyLabel(her), g_saved.current.want.empty() ? "creator.txt `body`" : "Body row");
     }
     return her;
+}
+
+// Under g_mu: the body CHOSEN became hers (`her`) or his: the Body row, or creator.txt's `body` edited
+// while the game runs (HeroineVoice.h SoundsAfterChoice; the owner, 2026-12-18: "if you pick woman body
+// the hunter voice is the default voice so it matches but players can change it if they want"). Hers:
+// the Hunter's voice whatever the row was on; his: the pick from before hers if the Hunter's voice is
+// still the pick. The caller saves and applies the voice.
+void ChoiceSoundsLocked(bool her, const char* why) {
+    if (!g_config.sounds) return;  // no Sounds row (creator.txt): nothing chosen there
+    const int row = static_cast<int>(creator::Row::Sounds);
+    const int was = g_saved.current.pick[row];
+    const int now = heroine::SoundsAfterChoice(her, was, &g_soundsMemory);
+    const char* speaker = now >= 0 && now < herovoice::kClassCount ? herovoice::kClassSpeakers[now] : "?";
+    if (now == was) {
+        Log("%s: BODY CHOSEN (%s): the Sounds row stays on %s (`%s`)", kName, why,
+            PickedOption(g_saved.current, creator::Row::Sounds).label, speaker);
+        return;
+    }
+    const char* before = PickedOption(g_saved.current, creator::Row::Sounds).label;
+    g_saved.current.pick[row] = now;
+    Log("%s: BODY CHOSEN (%s): the Sounds row from %s to %s (`%s`; %s, HeroineVoice.h; the row can be "
+        "changed after, and that stays)",
+        kName, why, before, PickedOption(g_saved.current, creator::Row::Sounds).label, speaker,
+        her ? "the Woman's voice" : "the pick from before the Woman, the Hunter's voice unchanged since");
+    Replan();
 }
 
 // Not under g_mu: the voice to the line resolver's hook (it logs only a change).
@@ -285,12 +312,15 @@ bool Row(const std::string& id, std::string* status) {
             bodyClicked = true;
             Log("%s: row \"%s\": %s (worn now: %s)", kName, id.c_str(), BodyRowLabel(g_saved.current, g_config.heroine).c_str(),
                 g_heroineWorn.load(std::memory_order_relaxed) ? "Woman" : "Man");
+            const bool herBefore = g_heroineWanted.load();
             wantsHer = UpdateWantedLocked("the Body row");
+            if (wantsHer != herBefore) ChoiceSoundsLocked(wantsHer, "the Body row");
             SaveLocked("the Body row");
         }
     }
     if (bodyClicked) {
         if (wantsHer) HookPick();
+        ApplyVoice();  // the Sounds row the choice gave (ChoiceSoundsLocked)
         FlushSave();
         return true;
     }
@@ -1200,6 +1230,9 @@ void ReadSwitch(const std::wstring& dir) {
         std::lock_guard lock(g_mu);
         g_dir = dir;
         if (!g_read || key != g_configText) {
+            // creator.txt's `body` edited while the game runs (no Body row choice): a choice of the body.
+            const bool reread = g_read;
+            const bool herBefore = WantsHer(g_saved.current, g_config.heroine);
             g_read = true;
             g_configText = key;
             g_config = ParseConfig(text, present);
@@ -1221,6 +1254,10 @@ void ReadSwitch(const std::wstring& dir) {
             LoadLocked();
             Replan();
             if (g_config.on && g_config.sounds) Log("%s: the Sounds row: %s", kName, kSoundsWhy);
+            if (reread && g_config.on && WantsHer(g_saved.current, g_config.heroine) != herBefore) {
+                ChoiceSoundsLocked(!herBefore, "creator.txt's `body`");
+                SaveLocked("creator.txt's body");
+            }
         }
         if (g_config.on && !g_pageAdded) {
             g_pageAdded = true;

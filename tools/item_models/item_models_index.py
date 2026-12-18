@@ -42,6 +42,10 @@ MESHES = [
     'hero_oni_mask_03', 'hero_oni_mask_04', 'hero_oni_mask_05', 'mongol_t3_sword_geom', 'mongol_t5_sword_geom',
     'mongol_t3_spear_geom', 'mongol_shield_rank1_geom', 'mongol_shield_heavy_geom', 'mongol_t5_large_axe_geom',
     'mongol_dagger_grenader_01_geom', 'wakizashi_prop',
+    # The dead samurai at the spirit start (docs/SPIRIT-CREATOR.md stage B, game/DeadSamurai.h): the
+    # game's own lying samurai bodies, static posed meshes, drawn by the mod in the world.
+    'corpse_samurai_a_face_down_a_geom', 'corpse_samurai_a_face_up_a_geom',
+    'corpse_samurai_b_face_down_a_geom', 'corpse_samurai_b_face_up_a_geom',
 ]
 
 POSITION_FORMATS = (3252492, 3254029)

@@ -193,11 +193,25 @@ inline bool Usable(const Map& m) {
 // the pose hook (the palette at [pawn+0x278] is the worn rig's, in its own order): the same name's
 // joint, else the joint standing in for it (his own joints: the nearest shared one); -1 none.
 // A number that is not one of his joints is returned as it is (the root's -1, for one).
+// A joint of the worn rig's own (no name of his) as HisOf gives it: kOwnBase + its number, so that no
+// compare with one of his numbers matches it and no copy (655) has it, and WornOf gives it back.
+inline constexpr int kOwnBase = 0x10000;
+
 inline int WornOf(const Map& m, int jin) {
+    if (jin >= kOwnBase && jin - kOwnBase < static_cast<int>(m.count)) return jin - kOwnBase;
     if (jin < 0 || jin >= static_cast<int>(kJin)) return jin;
     if (m.fromJin[jin] >= 0) return m.fromJin[jin];
     const int16_t s = m.standIn[jin];
     return s >= 0 && m.fromJin[s] >= 0 ? m.fromJin[s] : -1;
+}
+
+// The other way (WornOf's inverse), for a joint number READ from the game on the worn rig (a carried
+// thing's +0xF0): his number for the same name; one of the worn rig's own joints kOwnBase + it (WornOf
+// gives it back); a number that is not one of its joints (-1, 0xFFFFFFFF: on no joint) as it is.
+inline int HisOf(const Map& m, int worn) {
+    if (worn < 0 || worn >= static_cast<int>(m.count) || m.toJin.size() != m.count) return worn;
+    const int16_t his = m.toJin[worn];
+    return his >= 0 ? his : kOwnBase + worn;
 }
 
 // Its pose (count joints) into his order (655 joints).

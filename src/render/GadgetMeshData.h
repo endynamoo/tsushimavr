@@ -67,8 +67,19 @@ namespace tsv::gadgetmesh {
 // rough metal"): the mod's own kunai, kept beside the file's (kKunai is the file's when the file
 // has it). Every kunai the mod draws (worn, held, the multi-hold fan, lying) is drawn with it
 // unless torso_gadgets.txt says `kunai_model game` (render/GadgetMesh.h UseOwnKunai).
+//
+// kDeadBody (spirit_creator.txt `body`, game/DeadSamurai.h; docs/SPIRIT-CREATOR.md stage B): the dead
+// samurai lying on the shore at the spirit start. No vertices are built here: the game's own lying
+// samurai body is read from the player's install at runtime and handed over with SetRuntimeShape.
+// Not drawn until then. Its 0 is the middle of its box on the ground (z 0 its lowest point), cm.
 enum Shape { kGourd = 0, kKunai, kSticky, kSmoke, kKunaiWorn, kScroll, kOccluderBall,
-             kOccluderTube, kCollarCap, kArrowShaft, kArrowHeld, kOccluderFinger, kKunaiOwn, kShapes };
+             kOccluderTube, kCollarCap, kArrowShaft, kArrowHeld, kOccluderFinger, kKunaiOwn, kDeadBody,
+             kShapes };
+
+// The shapes whose vertices come at runtime (SetRuntimeShape), not from Build or a models file.
+inline bool IsRuntimeShape(int shape) { return shape == kDeadBody; }
+// At most this many vertices (three a triangle) in a runtime shape (60 bytes each: 36 MB).
+inline constexpr uint32_t kMostRuntimeVertices = 3u * 200000u;
 
 // The shape a kunai is drawn with: the mod's own (`own`), or the file's (kKunai, kKunaiWorn).
 inline int KunaiShape(int shape, bool own) {
@@ -100,6 +111,14 @@ struct Range {
     uint32_t first = 0;
     uint32_t count = 0;  // vertices, three a triangle
 };
+
+// A runtime shape's vertices (IsRuntimeShape; three a triangle, no texture), for every painter: each
+// copies a new set to the GPU at its next Draw (render/GadgetMesh.cpp; declared here, with no D3D12,
+// for the game side that reads them). Empty: none (not drawn). False: not a runtime shape, or too many.
+// Any thread.
+bool SetRuntimeShape(int shape, const std::vector<Vertex>& vertices);
+// How many of its vertices the headset's painter has on the GPU (0: none yet, or none given). Any thread.
+uint32_t RuntimeShapeOnGpu(int shape);
 
 // A texture of the game's (assets/gadget_models.bin version 2): RGBA, 8 bits a channel, the
 // colour sRGB-encoded as the game's image is (the shader draws it into that image with no
@@ -535,6 +554,9 @@ inline void Build(std::vector<Vertex>* out, Range ranges[kShapes]) {
         }
         ranges[kKunaiOwn].count = kunai.count;
     }
+    // The runtime shapes (IsRuntimeShape: the dead samurai): none built here, their range empty at the end.
+    ranges[kDeadBody].first = static_cast<uint32_t>(out->size());
+    ranges[kDeadBody].count = 0;
 }
 
 // The game's own models (assets/gadget_models.bin, made by tools/gadget_models.py from the
@@ -813,8 +835,8 @@ struct Instance {
 // pickups on the ground and in the hands (gear.txt, game/GearGame.h kMostMeshes: 8); the
 // kunai and arrows held between the fingers (multi_hold.txt: 2 more kunai, 3 arrows); the
 // finger bones of a holding hand (kOccluderFinger: 15 a hand); and Tsukumo's spirit kunai
-// (game/Tsukumo.h kMostKunai: 7, in the ring or flying).
-inline constexpr int kMostShown = 72;  // (kKunaiOwn draws in a kunai's place: no more)
+// (game/Tsukumo.h kMostKunai: 7, in the ring or flying); the dead samurai (kDeadBody: 1).
+inline constexpr int kMostShown = 73;  // (kKunaiOwn draws in a kunai's place: no more)
 struct Shown {
     int count = 0;
     Instance item[kMostShown];
