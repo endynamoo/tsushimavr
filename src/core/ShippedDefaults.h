@@ -30,6 +30,9 @@
 // - classes (2026-12-18, game/Classes.h, docs/CLASSES.md): the onryō's paths, a class per jutsu school
 //   (the Samurai page's Class row, the school's costs and power, a passive, the class's look and voice);
 //   a first version the owner tries in the headset first (the launcher's development switches list it).
+// - reinforce (2026-12-18, game/Reinforce.h, docs/MACRO-LOOP.md 3, WP3): heat and the relief director
+//   (organic waves at a contested place: no alarm, no relief); shipped once the owner has seen a stealth
+//   clear and a loud assault in the headset (the launcher's development switches list it).
 // - unlock_fast_travel (2026-12-15, FastTravelUnlock.h): a development switch for walk-past bouts, never
 //   shipped: every fast-travel location shown discovered for the session.
 // - map_scroll (2026-12-09, off until seen in the headset: its scroll is the mod's own shape,

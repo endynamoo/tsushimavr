@@ -74,6 +74,7 @@ add_library(tsushimavr SHARED
     src/game/ClassesGame.cpp
     src/game/SpiritCreatorGame.cpp
     src/game/DeadSamuraiGame.cpp
+    src/game/ReinforceGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
     src/game/ClassBankGame.cpp
@@ -4207,6 +4208,14 @@ target_compile_definitions(dead_samurai_selftest PRIVATE _CRT_SECURE_NO_WARNINGS
 #   build\bin\hero_body_selftest.exe [--install <game dir>]
 tsv_selftest(hero_body_selftest)
 target_compile_definitions(hero_body_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)
+# Heat at a contested place (src/game/Heat.h, docs/MACRO-LOOP.md 3.1): the inputs, the perks,
+# the cooling and the clamp.
+#   build\bin\heat_selftest.exe
+tsv_selftest(heat_selftest)
+# The relief director (src/game/Reinforce.h, docs/MACRO-LOOP.md 3.2 and 8): reinforce.txt, no alarm
+# no relief, the clock, the wave sizes, the sources, the verdicts, the Relief caller's limits.
+#   build\bin\reinforce_selftest.exe
+tsv_selftest(reinforce_selftest)
 tsv_selftest(liberation_selftest)
 # A new item without a stop (src/game/ItemBanner.h): item_banner.txt, the banner's text, and the
 # pairing of a time stop, a reward screen and the HUD's card.
