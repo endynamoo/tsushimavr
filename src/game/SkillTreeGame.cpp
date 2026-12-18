@@ -10,6 +10,7 @@
 
 #include "common/Log.h"
 #include "core/SwitchFiles.h"
+#include "game/ClassesGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/ItemBannerGame.h"
 #include "game/JutsuLoadoutGame.h"
@@ -565,7 +566,12 @@ bool MayCast(jutsu::Spell spell) {
     return SpellLearned(g_state, g_settings, spell);
 }
 
-std::string SneakWords(const std::string& sneakText) { return Words(File::Sneak, sneakText); }
+// The tree's words, then the class's (Classes.h, docs/CLASSES.md: each a number so far times the class's
+// factor, so it comes after the tree's and scales them).
+std::string SneakWords(const std::string& sneakText) {
+    const std::string tree = Words(File::Sneak, sneakText);
+    return tree + classes::SneakWords(sneakText + "\n" + tree);
+}
 
 void ShowSigns(jutsu::Spell spell) {
     const Node* n = NodeOfSpell(spell);
@@ -577,6 +583,9 @@ void ShowSigns(jutsu::Spell spell) {
     ingamemenu::OpenPage(ingamemenu::kPageSkills, "a jutsu's signs recorded");
 }
 
-std::string KiWords(const std::string& kiText) { return Words(File::Ki, kiText); }
+std::string KiWords(const std::string& kiText) {
+    const std::string tree = Words(File::Ki, kiText);
+    return tree + classes::KiWords(kiText + "\n" + tree);
+}
 
 }  // namespace tsv::skills

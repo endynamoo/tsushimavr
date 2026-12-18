@@ -25,6 +25,7 @@
 #include "game/HeroVoiceGame.h"
 #include "game/InGameMenuGame.h"
 #include "game/AppearanceGame.h"
+#include "game/ClassesGame.h"
 #include "game/RigMapGame.h"
 #include "game/SamuraiCreator.h"
 #include "game/SpiritCreatorGame.h"
@@ -103,6 +104,7 @@ void Replan() {
     g_grunts.store(static_cast<int>(GruntsMode(g_config)));
     g_classSounds.store(ClassSoundsMode(g_config));
     g_planVersion.fetch_add(1, std::memory_order_relaxed);
+    classes::Set(ClassOf(g_saved.current));  // the class follows the look (Classes.h): logged when it changes
 }
 
 // Under g_mu: the body the game's next model pick gives (the Body row's choice, else creator.txt's
@@ -166,6 +168,10 @@ bool SyncBodyLocked(const char* why) {
         g_heroineWorn.load(std::memory_order_relaxed) ? heroine::Body::Heroine : heroine::Body::Hero;
     const Look before = g_saved.current;
     if (!heroine::ChangeBody(&g_saved.current, worn)) return false;
+    if (classes::On() && KeepClassLook(before, &g_saved.current, classes::SettingsNow().look)) {
+        Log("%s: BODY CHANGE: the class %s keeps its own look on this body: %s", kName,
+            classes::NameOf(ClassOf(g_saved.current)), PickedOption(g_saved.current, creator::Row::Look).label);
+    }
     Log("%s: BODY CHANGE (%s): the look moved to the %s model's lists, each row by its key (a key that "
         "body has not: the game's own): %s (was %s)",
         kName, why, worn == heroine::Body::Heroine ? "Legends heroine's" : "hero's",
@@ -254,6 +260,8 @@ ingamemenu::PageContent Content() {
     s.soundSeen = gamesound::LastSwitch(nullptr, nullptr);
     s.headHidden = headwear::SkipsReady();  // the head left out of the player's own view
     s.heroine = g_heroineWorn.load(std::memory_order_relaxed);
+    s.classes = classes::On();  // classes.txt: the Class row (Classes.h)
+    s.classSettings = classes::SettingsNow();
     if (g_config.on) SyncBodyLocked("the page");  // the rows read the worn body's lists (saved at the next tick)
     if (!g_config.on) {
         ingamemenu::PageContent off;
@@ -307,16 +315,28 @@ bool Row(const std::string& id, std::string* status) {
         }
         SyncBodyLocked("a row clicked");
         const Look before = g_saved.current;
-        Missing missing;
-        {
-            std::lock_guard lockMissing(g_missingMu);
-            missing = g_missingOptions;
+        // The Class row (Classes.h, docs/CLASSES.md): the next path, its look and voice.
+        const classes::Settings cs = classes::SettingsNow();
+        if (cs.on && ClassClick(id, &g_saved.current, cs.look, cs, status)) {
+            Log("%s: CLASS: %s (the look %s, the voice %s%s; was %s): %s", kName, classes::NameOf(ClassOf(g_saved.current)),
+                PickedOption(g_saved.current, creator::Row::Look).label,
+                PickedOption(g_saved.current, creator::Row::Sounds).label,
+                cs.look ? "" : "; classes.txt `look off`: left as they were",
+                classes::NameOf(ClassOf(before)), Describe(g_saved.current).c_str());
+            Replan();
+            SaveLocked("the Class row");
+        } else {
+            Missing missing;
+            {
+                std::lock_guard lockMissing(g_missingMu);
+                missing = g_missingOptions;
+            }
+            if (!Click(id, &g_saved.current, status, &missing)) return false;
+            Log("%s: row \"%s\": %s (was %s)", kName, id.c_str(), Describe(g_saved.current).c_str(),
+                Describe(before).c_str());
+            Replan();
+            SaveLocked("a choice on the page");
         }
-        if (!Click(id, &g_saved.current, status, &missing)) return false;
-        Log("%s: row \"%s\": %s (was %s)", kName, id.c_str(), Describe(g_saved.current).c_str(),
-            Describe(before).c_str());
-        Replan();
-        SaveLocked("a choice on the page");
     }
     ApplyVoice();
     FlushSave();
@@ -1192,6 +1212,7 @@ void HookPick() {
 
 // creator.txt (the control thread): the config, the page, the save, the slots, the sound hook.
 void ReadSwitch(const std::wstring& dir) {
+    classes::ReadSwitch(dir);  // classes.txt (the Class row on this page; ClassesGame.h)
     bool present = false;
     const std::string text = switches::SwitchText(dir, kSwitchFile, &present);
     const std::string key = present ? text : std::string("\x01");

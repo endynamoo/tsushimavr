@@ -71,6 +71,7 @@ add_library(tsushimavr SHARED
     src/game/BigJumpGame.cpp
     src/game/WarTableGame.cpp
     src/game/SamuraiCreatorGame.cpp
+    src/game/ClassesGame.cpp
     src/game/SpiritCreatorGame.cpp
     src/game/RigMapGame.cpp
     src/game/HeroVoiceGame.cpp
@@ -4156,6 +4157,12 @@ tsv_selftest(war_table_selftest)
 # (src/game/HeroVoice.h: the hero's lines to a class voice or silence).
 #   build\bin\samurai_creator_selftest.exe
 tsv_selftest(samurai_creator_selftest)
+target_compile_definitions(samurai_creator_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)  # Sneak.h sscanf (Classes.h)
+# The onryō's paths, four classes on the jutsu schools (src/game/Classes.h, docs/CLASSES.md): the table,
+# classes.txt, the costs, the power, the passives' Ki and sneak words.
+#   build\bin\classes_selftest.exe
+tsv_selftest(classes_selftest)
+target_compile_definitions(classes_selftest PRIVATE _CRT_SECURE_NO_WARNINGS)  # Sneak.h sscanf
 # Inventory v2, the items' own game models (src/game/ItemModel.h, ItemModelLoad.h, ItemInk.h, ItemShelf.h,
 # ItemModelTable.h, docs/INVENTORY-3D.md): the mesh and record parsing, the pose, the ink picture, the
 # cells, the item-to-mesh table against the index, the Equipment page's v2 views. `--install <game dir>`

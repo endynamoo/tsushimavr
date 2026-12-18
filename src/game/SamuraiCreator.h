@@ -81,6 +81,7 @@
 
 #include "game/Appearance.h"
 #include "game/CameraMath.h"
+#include "game/Classes.h"
 #include "game/HeroGrunts.h"
 #include "game/HeroVoice.h"
 #include "game/HeroineView.h"
@@ -763,6 +764,9 @@ struct Look {
     // pick (a load: a death, a loaded save), "hero" or "heroine"; empty: none chosen, creator.txt's
     // `body` decides. Kept per save slot with the rest of the look.
     std::string want;
+    // The class (Classes.h, docs/CLASSES.md): a path's id ("yaiba"), "" none. Kept per save slot with the
+    // look; Reset (the looks') and a body change keep it.
+    std::string cls;
 
     int at(Row r) const { return pick[static_cast<int>(r)]; }
     bool Game() const {
@@ -775,7 +779,7 @@ struct Look {
         for (int i = 0; i < kRows; ++i) {
             if (pick[i] != o.pick[i]) return false;
         }
-        return body == o.body && want == o.want;
+        return body == o.body && want == o.want && cls == o.cls;
     }
     bool operator!=(const Look& o) const { return !(*this == o); }
 };
@@ -799,6 +803,7 @@ inline std::string Describe(const Look& l) {
         if (her && OptionsForBody(l.body, r).count <= 0) continue;
         out += std::string(out.empty() ? "" : ", ") + RowKeyFor(l.body, r) + " " + PickedOption(l, r).key;
     }
+    if (!l.cls.empty()) out += ", class " + l.cls;
     return out + " (body " + l.body + ")";
 }
 
@@ -1170,6 +1175,8 @@ struct PageState {
     bool headHidden = false; // the head is left out of the player's own view (head_view.txt)
     bool headView = false;   // the Head view (its row on the page's first view opens it)
     bool heroine = false;    // the heroine's model is worn now (her face is a group of the model)
+    bool classes = false;    // classes.txt is on: the Class row (Classes.h)
+    classes::Settings classSettings;  // classes.txt's, for the row's lines
 };
 
 // The page's two views: the first (Head, Look, Mask, Helmet, Sounds, Reset) and the Head view
@@ -1230,6 +1237,71 @@ inline constexpr const char* kBrowsHelp = "Brows: see them in the preview or a m
 
 inline std::string RowLabel(const Look& l, Row r) {
     return std::string(RowTitleFor(l.body, r)) + ": " + PickedOption(l, r).label;
+}
+
+// --- The class (Classes.h, docs/CLASSES.md) --------------------------------------------------------
+// The first view's Class row (one word a button: "Class: Yaiba"): each click the next path (none,
+// Yaiba, Raika, Kannagi, Kagerō, none). Its id is a `next:` row's, so the menu art's rules know it;
+// its icon is the class's school's.
+inline constexpr const char* kClassRow = "next:class";
+
+// The look's class (None for "" or an id this build does not know).
+inline classes::Class ClassOf(const Look& l) {
+    classes::Class c = classes::Class::None;
+    return classes::OfId(l.cls, &c) ? c : classes::Class::None;
+}
+
+// The option of `r` with `key` on the look's body, or -1.
+inline int ClassOption(const Look& l, Row r, const char* key) {
+    if (!key || !*key) return -1;
+    const Options o = OptionsForBody(l.body, r);
+    for (int i = 0; i < o.count; ++i) {
+        if (std::string_view(key) == o.list[i].key) return i;
+    }
+    return -1;
+}
+
+// Class `c` picked: the look's class, and with `look` (classes.txt `look on`) its Legends look on the
+// look's body (the Look row) and its voice (the Sounds row). True when the look changed.
+inline bool PickClass(Look* l, classes::Class c, bool look) {
+    const Look before = *l;
+    l->cls = c == classes::Class::None ? std::string() : std::string(classes::IdOf(c));
+    if (look && c != classes::Class::None) {
+        const classes::ClassInfo& info = classes::InfoOf(c);
+        const int at = ClassOption(*l, Row::Look, HerBody(l->body) ? info.lookHer : info.lookHero);
+        if (at > 0) l->pick[static_cast<int>(Row::Look)] = at;
+        const int voice = ClassOption(*l, Row::Sounds, info.voice);
+        if (voice > 0) l->pick[static_cast<int>(Row::Sounds)] = voice;
+    }
+    return *l != before;
+}
+
+// After a body change (HeroineLooks.h ChangeBody: each row by its key): a Look that was the class's
+// own set on the old body becomes its own set on the new one (Kagerō's Assassin on his model, its
+// Samurai, Ink on hers). True when it moved.
+inline bool KeepClassLook(const Look& before, Look* after, bool look) {
+    const classes::Class c = ClassOf(*after);
+    if (!look || c == classes::Class::None) return false;
+    const classes::ClassInfo& info = classes::InfoOf(c);
+    const int was = ClassOption(before, Row::Look, HerBody(before.body) ? info.lookHer : info.lookHero);
+    if (was <= 0 || before.at(Row::Look) != was) return false;
+    const int at = ClassOption(*after, Row::Look, HerBody(after->body) ? info.lookHer : info.lookHero);
+    if (at <= 0 || after->at(Row::Look) == at) return false;
+    after->pick[static_cast<int>(Row::Look)] = at;
+    return true;
+}
+
+// The Class row clicked: the next class. False: not the Class row.
+inline bool ClassClick(const std::string& id, Look* l, bool look, const classes::Settings& s, std::string* status) {
+    if (id != kClassRow) return false;
+    const classes::Class next = classes::Next(ClassOf(*l));
+    PickClass(l, next, look);
+    if (status) *status = classes::StatusLine(next, s);
+    return true;
+}
+
+inline std::string ClassRowLabel(const Look& l) {
+    return std::string("Class: ") + classes::NameOf(ClassOf(l));
 }
 
 // The page: lines on the left (what is worn, how it is kept), a row per choice on the right
@@ -1294,6 +1366,7 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         }
         p.lines.push_back(line);
     }
+    if (s.classes) p.lines.push_back(classes::PageLine(ClassOf(l)));
     p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "the armour you wear"));
     // Hair: the look's body's own list (hers on the heroine's body).
     const Row hair = Row::Hair;
@@ -1311,6 +1384,13 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
     head.id = kHeadView;
     head.label = "Head";  // the Head view: hair, beard, band (one word: a page's link)
     p.rows.push_back(head);
+    if (s.classes) {
+        ingamemenu::PageRow cls;
+        cls.id = kClassRow;
+        cls.label = ClassRowLabel(l);  // the button's word: Class
+        cls.icon = classes::InfoOf(ClassOf(l)).icon;
+        p.rows.push_back(cls);
+    }
     for (const Row r : {Row::Look, Row::Mask, Row::Helmet, Row::Sounds}) {
         if (r == Row::Sounds && !c.sounds) continue;
         ingamemenu::PageRow row;
@@ -1391,10 +1471,11 @@ inline bool HeroineRow(Row r) { return r == Row::Brow || r == Row::HerHair; }
 inline bool Click(const std::string& id, Look* l, std::string* status, const Missing* missing = nullptr) {
     if (id == kResetRow) {
         if (l->Game()) return false;
-        const std::string body = l->body, want = l->want;
+        const std::string body = l->body, want = l->want, cls = l->cls;
         *l = Look{};
         l->body = body;
         l->want = want;  // Reset is the looks', not the body's
+        l->cls = cls;    // nor the class's
         if (status) *status = "The game's own look again.";
         return true;
     }
@@ -1439,6 +1520,7 @@ inline std::string Escape(const std::string& s) {
 inline std::string LookJson(const Look& l) {
     std::string out = "{ \"body\": \"" + Escape(l.body) + "\"";
     if (!l.want.empty()) out += ", \"want\": \"" + Escape(l.want) + "\"";
+    if (!l.cls.empty()) out += ", \"class\": \"" + Escape(l.cls) + "\"";
     for (int i = 0; i < kRows; ++i) {
         const Row r = static_cast<Row>(i);
         out += std::string(", \"") + RowKey(r) + "\": \"" + PickedOption(l, r).key + "\"";
@@ -1465,6 +1547,16 @@ inline Look LookOf(const json::Value& v, int* skipped) {
     if (body.IsString()) l.body = heroine::BodyKey(heroine::BodyOf(body.text));
     const json::Value& want = v["want"];
     if (want.IsString() && (want.text == "hero" || want.text == "heroine")) l.want = want.text;
+    // The class (Classes.h): an id this build does not know is left out (counted in `skipped`).
+    const json::Value& cls = v["class"];
+    if (cls.IsString()) {
+        classes::Class c = classes::Class::None;
+        if (classes::OfId(cls.text, &c)) {
+            l.cls = c == classes::Class::None ? std::string() : cls.text;
+        } else {
+            ++*skipped;
+        }
+    }
     const bool her = HerBody(l.body);
     for (int i = 0; i < kRows; ++i) {
         const Row r = static_cast<Row>(i);

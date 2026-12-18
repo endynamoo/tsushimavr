@@ -12,6 +12,7 @@
 #include "feature/Feature.h"
 #include "game/CameraProbe.h"
 #include "game/ChiHomuraGame.h"
+#include "game/ClassesGame.h"
 #include "game/GenjutsuGame.h"
 #include "game/GhostClones.h"
 #include "game/InfiniteResolveGame.h"
@@ -514,6 +515,11 @@ bool Ask(const std::string& effect, bool empowered, int hand, int level) {
     cast.spell = spell;
     cast.power = power;
     cast.empowered = empowered;
+    cast.classPower = classes::PowerFor(spell);  // the class's school (Classes.h): x1.25, else 1
+    if (cast.classPower != 1.0f) {
+        Log("%s: %s: the class %s's school: power x%.2f", kName, shown, classes::NameOf(classes::Now()),
+            static_cast<double>(cast.classPower));
+    }
     cast.hand = hand;
     cast.pay = d.pay;
     cast.ki = d.resolve;

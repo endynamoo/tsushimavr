@@ -44,6 +44,10 @@ struct CastIn {
     Spell spell = Spell::Count;
     float power = 1.0f;       // Jutsu.h PowerOf: 1 with one hand, the row's power with two
     bool empowered = false;   // cast with two hands (the clap, the fist seal)
+    // The class's (Classes.h, docs/CLASSES.md): its school's arts x classes.txt `power` (1.25), else 1.
+    // Apart from `power`, so the two-hand extras still follow `empowered`; each art with a number to
+    // scale multiplies it in (Gofu, Hitodama, Bunshin, Tsukumo, Onibi, Ikazuchi, Sumigakure).
+    float classPower = 1.0f;
     int hand = 2;             // the hand that made the last sign: 0 left, 1 right, 2 both
     Pay pay = Pay::Nothing;   // how it is paid (Book::Decide)
     float ki = 0.0f;          // Pay::Resolve: what to spend when it goes (ki::Pay, the row's ability)

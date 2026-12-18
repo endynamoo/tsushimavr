@@ -90,7 +90,7 @@ bool SetOffSmoke(const Asked& ask, uintptr_t jin, bool dead, uint64_t now, const
                              "sumigakure at the samurai's feet")) {
         return refuse("the game made no smoke bomb");
     }
-    const int bombs = ask.in.power > 1.0f ? 3 : 1;
+    const int bombs = ask.in.empowered ? 3 : 1;
     int made = 1;
     for (int i = 1; i < bombs; ++i) {
         const float at[3] = {feet[0] + (i == 1 ? jutsu::kKemuriSpreadCm : -jutsu::kKemuriSpreadCm), feet[1], feet[2]};
@@ -144,7 +144,7 @@ void Step(uintptr_t jin, bool dead, uint64_t now) {
         if (!s.on) {
             Log("%s: sumigakure.txt is not there (or says off): the old Kemuri, its smoke alone", kName);
         } else {
-            const uint64_t lasts = DurationMs(s, ask.in.power);
+            const uint64_t lasts = DurationMs(s, ask.in.power * ask.in.classPower);  // x the class's school
             g_struck.store(false, std::memory_order_relaxed);
             g_castOther.store(false, std::memory_order_relaxed);
             {
