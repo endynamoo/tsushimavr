@@ -134,10 +134,11 @@ inline constexpr Entry kTable[] = {
 inline constexpr int kChains = static_cast<int>(sizeof(kTable) / sizeof(kTable[0]));
 
 // A table in use: the recognizer's, kTable unless given another (JutsuArts.h ActiveTips: the
-// replaced spells' old tips until the arts that take their places are registered). The effects are
-// static strings.
+// replaced spells' old tips until the arts that take their places are registered; JutsuSigns.h
+// SealTable: a row a level of each art, and RecordSealTable's 84 chains while a chain is recorded). The
+// effects are static strings.
 struct Table {
-    static constexpr int kMost = 24;
+    static constexpr int kMost = 96;
     Entry rows[kMost] = {};
     int count = 0;
     bool Add(const Entry& e) {

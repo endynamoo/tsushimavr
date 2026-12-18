@@ -51,6 +51,7 @@
 #include "game/HandSigns.h"
 #include "game/InGameMenu.h"
 #include "game/Jutsu.h"
+#include "game/JutsuSigns.h"
 #include "game/OneHandSeal.h"
 
 namespace tsv::jutsu::loadout {
@@ -121,6 +122,7 @@ struct Loadout {
     std::vector<Spell> equipped;  // in slot order
     uint32_t found = 0;           // secret spells cast once (a bit a Spell)
     bool firstRun = false;        // the mod's own choice (Default), not changed by the player
+    signs::Book book;             // the player's own sign chains (JutsuSigns.h; docs/JUTSU-SIGNS.md)
 };
 
 inline constexpr uint32_t kEverySpell = 0xFFFFFFFFu;  // every spell has its code (a castable mask)
@@ -261,6 +263,7 @@ inline std::string SaveText(const Loadout& l) {
         if ((l.found >> i) & 1u) out += std::string("found ") + SpellId(static_cast<Spell>(i)) + "\n";
     }
     for (Spell s : l.equipped) out += std::string("equip ") + SpellId(s) + "\n";
+    out += signs::BookLines(l.book);  // `sign <id> clap|seal <signs>`: a build from before them drops them
     return out;
 }
 
@@ -310,6 +313,10 @@ inline bool LoadText(const std::string& text, Loadout* out, int* bad = nullptr, 
             continue;
         }
         if (w.size() == 2 && w[0] == "found" && SpellOfId(w[1], &s) && Secret(s)) continue;
+        if (const int sign = signs::ReadBookLine(w, &l.book)) {
+            if (sign < 0) ++badLines;
+            continue;
+        }
         if (w.size() == 2 && w[0] == "equip" && SpellOfId(w[1], &s, &wasOld) &&
             Equip(&l, s, kMostSlots) == Change::Equipped) {
             if (wasOld) ++oldIds;

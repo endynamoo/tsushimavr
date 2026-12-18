@@ -278,9 +278,19 @@ inline std::atomic<int>& TreeRank(Spell s) {
     const int i = static_cast<int>(s);
     return ranks[i >= 0 && i < kSpells ? i : kSpells];
 }
-// The rank an art plays at: the tree's, or its own file's `rank` (a test's) when that is higher.
+// The level of an art's last cast (docs/JUTSU-SIGNS.md: the signs made, at most the rank learned; the
+// gate, JutsuGame.cpp Ask, sets it just before the art's `cast`); 0: the rank learned (a cast with no
+// level, or none yet). Any thread, no lock.
+inline std::atomic<int>& CastLevel(Spell s) {
+    static std::atomic<int> levels[kSpells + 1] = {};
+    const int i = static_cast<int>(s);
+    return levels[i >= 0 && i < kSpells ? i : kSpells];
+}
+// The rank an art plays at: the level of its last cast, else the tree's; its own file's `rank` (a
+// test's) when that is higher.
 inline int RankNow(Spell s, int file) {
-    int rank = TreeRank(s).load(std::memory_order_relaxed);
+    const int level = CastLevel(s).load(std::memory_order_relaxed);
+    int rank = level > 0 ? level : TreeRank(s).load(std::memory_order_relaxed);
     if (file > rank) rank = file;
     return rank < 1 ? 1 : rank > 3 ? 3 : rank;
 }
