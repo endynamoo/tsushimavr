@@ -104,6 +104,19 @@ void HeroModels(uintptr_t base) {
         heroine ? "IS loaded in this session" : "is not loaded");
 }
 
+bool Registered(uintptr_t base, uint64_t package) {
+    if (!Same(base + kHeroLookup + kHeroLookupCodeAt, kHeroLookupCode, sizeof(kHeroLookupCode)) ||
+        !Same(base + kKindListGetter + kKindListCodeAt, kKindListCode, sizeof(kKindListCode))) {
+        return false;
+    }
+    uintptr_t node = Get<uintptr_t>(base + kRegistry + kKindLists + kHeroKind * 0x10, 0);
+    for (int n = 0; node >= 0x10000 && n < 32; ++n) {
+        if (Get<uint64_t>(Get<uintptr_t>(node + kOwnerAt, 0) + kPackageAt, 0) == package) return true;
+        node = Get<uintptr_t>(node + kNextAt, 0);
+    }
+    return false;
+}
+
 intptr_t GroupOf(uintptr_t pawn, uintptr_t def, uint64_t hash) {
     if (Get<uintptr_t>(pawn + kOtherModel, 0)) return -1;
     const uintptr_t groups = Get<uintptr_t>(def + kGroups, 0);
@@ -302,6 +315,10 @@ public:
 TableRowFeature g_tableRow;
 
 }  // namespace
+
+bool ModelRegistered(uint64_t package) {
+    return Registered(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), package);
+}
 
 feature::Feature& TableRow() { return g_tableRow; }
 

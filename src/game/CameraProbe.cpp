@@ -17,6 +17,7 @@
 
 #include "game/CameraProbe.h"
 #include "game/PoseFresh.h"
+#include "game/RigMapGame.h"
 #include "game/TrainingYardGame.h"
 #include "game/PracticeYardGame.h"
 #include "feature/Features.h"
@@ -14186,7 +14187,7 @@ herorig::Use FilterHeroRig(uint32_t count) {
     {
         std::lock_guard lock(mutex);
         ignoredBefore = filter.ignored;
-        use = filter.Note(count, now, ahead, &changed);
+        use = filter.Note(count, now, ahead, &changed, rigmap::ArmedCount());
         state = filter.state;
         if (use == herorig::Use::Ignore) {
             ++ignoredUnsaid;
@@ -16495,6 +16496,9 @@ bool CollapseHeadInPlay() {
     return CollapseHeadNow();
 }
 
+void PoseHero(uintptr_t job, uintptr_t output, uintptr_t joints, uint32_t count);
+void PoseMapped(uintptr_t job, uintptr_t output, uintptr_t joints, uint32_t count);
+
 void OnModelPoseDone(SafetyHookContext& ctx) {
     TSV_PERF("pose: a pose job (OnModelPoseDone)");  // perf/game-thread (core/PerfMeter.h)
     const uintptr_t job = static_cast<uintptr_t>(ctx.rbx);
@@ -16534,12 +16538,23 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
     if (use == herorig::Use::Ignore) {
         return;  // another rig's job on his palette, or not yet steady: nothing of it is used
     }
-    g_heroJoints.store(count, std::memory_order_relaxed);
+    // A mapped rig (RigMap.h, the heroine's) is posed as his 655 below: the rest of the mod reads it so.
+    g_heroJoints.store(use == herorig::Use::Mapped ? kHeroJoints : count, std::memory_order_relaxed);
     g_heroJointsTick.store(GetTickCount64(), std::memory_order_relaxed);
     if (use == herorig::Use::Foreign) {
         PublishForeignHead(job, joints, count);  // young Jin in the flashback (HeroRig.h)
         return;
     }
+    if (use == herorig::Use::Mapped) {
+        PoseMapped(job, output, joints, count);  // the worn model's rig by name, through a copy in his order
+        return;
+    }
+    PoseHero(job, output, joints, count);
+}
+
+// The grown Jin's pose (655 joints at `joints`): every edit of the VR body. Also a mapped rig's,
+// on its copy in his order (PoseMapped).
+void PoseHero(uintptr_t job, uintptr_t output, uintptr_t joints, uint32_t count) {
     NoteHeroRig(count, herorig::Verdict::Grown);
     NotePoseGap(GetTickCount64());  // the game's pose gaps: how long a pose of his stays fresh
     ReinRopeOrder(reinrope::Who::Hero);  // rein_rope_probe.txt: the pose order
@@ -16772,6 +16787,46 @@ void OnModelPoseDone(SafetyHookContext& ctx) {
         HideBody(job, joints, count);  // after every other edit
     }
     KeepLeftPose(g_heldJin, job, output, joints, count, PairHoldWanted());
+}
+
+// The worn model's rig mapped by name (RigMap.h; the Legends heroine's 658 joints, creator.txt
+// `body heroine`): its pose gathered into his order, every edit of the VR body made there as on his
+// (PoseHero), then each shared joint written back at its own number and its own joints (her face)
+// moved as their nearest shared joint moved. Only while rigmap::Armed has a usable map for it.
+void PoseMapped(uintptr_t job, uintptr_t output, uintptr_t joints, uint32_t count) {
+    const rigmap::Map* map = rigmap::Armed(count);
+    if (!map) {
+        return;
+    }
+    static std::mutex mutex;
+    static float copy[kHeroJoints * 16];
+    static float before[kHeroJoints * 16];
+    static float its[appearance::kMostJoints * 16];
+    static uint64_t lastLog = 0;
+    static uint64_t poses = 0, failed = 0;
+    std::lock_guard lock(mutex);
+    if (count > appearance::kMostJoints || !CopyPoseSafely(its, reinterpret_cast<const float*>(joints),
+                                                           static_cast<size_t>(count) * 16 * sizeof(float))) {
+        ++failed;
+        return;
+    }
+    rigmap::Gather(*map, its, copy);
+    std::memcpy(before, copy, sizeof(copy));
+    PoseHero(job, output, reinterpret_cast<uintptr_t>(copy), kHeroJoints);
+    const int moved = rigmap::Scatter(*map, before, copy, its);
+    if (!CopyPoseSafely(reinterpret_cast<float*>(joints), its, static_cast<size_t>(count) * 16 * sizeof(float))) {
+        ++failed;
+    }
+    ++poses;
+    const uint64_t now = GetTickCount64();
+    if (now - lastLog >= 10000) {
+        lastLog = now;
+        Log("rigmap: %llu pose(s) of the %u-joint rig made through his order in the last 10 s (%llu NOT read or "
+            "written); its own joints moved with their shared one this pose: %d",
+            static_cast<unsigned long long>(poses), count, static_cast<unsigned long long>(failed), moved);
+        poses = 0;
+        failed = 0;
+    }
 }
 
 // no_katana.txt (JinArms.h ShowOnBelt, docs/NO-KATANA.md): what Jin does not own is not on his

@@ -42,9 +42,10 @@ const GroupWant* Find(const std::vector<GroupWant>& plan, const char* mesh) {
 bool Near(float a, float b, float eps = 0.01f) { return std::fabs(a - b) <= eps; }
 
 void Meshes() {
-    int parts[7] = {};
+    int parts[8] = {};
     for (int i = 0; i < kHeroMeshCount; ++i) ++parts[static_cast<int>(PartOf(kHeroMeshes[i]))];
-    Check("meshes: 311 hero meshes", kHeroMeshCount == 311);
+    Check("meshes: 310 hero meshes (the Adachi base, no group, left out)", kHeroMeshCount == 310);
+    Check("meshes: the heroine's face, 6 brows and 10 hairs", kHeroineMeshCount == 17);
     Check("meshes: 19 hairs (the beard apart)", parts[static_cast<int>(Part::Hair)] == 19);
     Check("meshes: one beard", parts[static_cast<int>(Part::Beard)] == 1);
     Check("meshes: the body's own never a row's", parts[static_cast<int>(Part::Body)] >= 16);
@@ -66,7 +67,11 @@ void Meshes() {
         for (int i = 0; i < o.count; ++i) {
             for (const std::string& m : detail::Words(o.list[i].meshes)) {
                 bool found = false;
-                for (int k = 0; k < kHeroMeshCount; ++k) found = found || m == kHeroMeshes[k];
+                if (HeroineRow(static_cast<Row>(r))) {
+                    for (int k = 0; k < kHeroineMeshCount; ++k) found = found || m == kHeroineMeshes[k];
+                } else {
+                    for (int k = 0; k < kHeroMeshCount; ++k) found = found || m == kHeroMeshes[k];
+                }
                 if (!found) {
                     known = false;
                     std::printf("  not a hero mesh: %s\n", m.c_str());
@@ -78,14 +83,15 @@ void Meshes() {
                 if ((row == Row::Hair && p != Part::Hair) || (row == Row::Mask && p != Part::Mask) ||
                     (row == Row::Look && p != Part::Outfit && p != Part::Body) ||
                     (row == Row::Beard && p != Part::Beard && p != Part::Mask) ||
-                    (row == Row::Helmet && p != Part::Head)) {
+                    (row == Row::Helmet && p != Part::Head) || (row == Row::Band && p != Part::Head) ||
+                    (row == Row::Brow && p != Part::Brow) || (row == Row::HerHair && p != Part::Hair)) {
                     parted = false;
                     std::printf("  %s in row %s is a %s\n", m.c_str(), RowKey(row), PartName(p));
                 }
             }
         }
     }
-    Check("options: every mesh is the hero's", known);
+    Check("options: every mesh is the hero's (her rows: the heroine's)", known);
     Check("options: every mesh in its row's part", parted);
     // The Legends Oni masks: bout 354 asked for `hero_oni_mask_0N` (their meshes' names), not on the
     // model; their groups are `oni_mask_0N_grp` (hero.xpps' group index, research section 9). No
@@ -146,7 +152,7 @@ void Meshes() {
         if (part != Part::Head && part != Part::Mask) continue;
         ++head;
         bool in = false;
-        for (const Row r : {Row::Helmet, Row::Mask, Row::Beard}) {
+        for (const Row r : {Row::Helmet, Row::Mask, Row::Beard, Row::Band}) {
             const Options o = OptionsOf(r);
             for (int i = 0; i < o.count; ++i) {
                 for (const std::string& m : detail::Words(o.list[i].meshes)) in = in || m == kHeroMeshes[k];
@@ -175,7 +181,13 @@ void Rows() {
     Check("rows: the beard's options one word each", beardWords);
     Check("rows: masks (game, none, 36 and the five Oni)", OptionsOf(Row::Mask).count == 43);
     Check("rows: the class sounds (game + 4)", OptionsOf(Row::Sounds).count == 5);
-    Check("rows: helmets (game, hidden and 56)", OptionsOf(Row::Helmet).count == 58);
+    Check("rows: helmets (game, hidden and 46; the bands moved to Band)", OptionsOf(Row::Helmet).count == 48);
+    Check("rows: bands (game, none and 10)", OptionsOf(Row::Band).count == 12);
+    Check("rows: the heroine's brows (game + 6) and hairs (game + 10)",
+          OptionsOf(Row::Brow).count == 7 && OptionsOf(Row::HerHair).count == 11);
+    bool bandGone = true;
+    for (const Option& o : kHelmets) bandGone = bandGone && std::string(o.meshes).find("headband") == std::string::npos;
+    Check("rows: no headband left in the Helmet row", bandGone);
     // Keys unique within a row; labels short enough for the side column (Row: label, ~21 letters).
     bool unique = true, shortLabels = true;
     for (int r = 0; r < kRows; ++r) {
@@ -521,25 +533,141 @@ void SoundValues() {
     Check("sound: sounds off", SoundValue(l, c) == 0);
 }
 
+// The Head view (the owner, 2026-12-18: "I just looked at samurai and expected a head menu"), the
+// Band row, the heroine's rows, the old saves' bands, `body heroine`.
+void HeadViews() {
+    Look l;
+    PageState s;
+    s.headView = true;
+    s.headHidden = true;
+    const im::PageContent h = Page(l, Config{}, s);
+    Check("head: the hero's Hair, Beard, Band and Back",
+          h.rows.size() == 4 && h.rows[0].id == "next:hair" && h.rows[1].id == "next:beard" &&
+              h.rows[2].id == "next:band" && h.rows[3].id == kFirstView && h.rows[3].label == "Back");
+    bool fits = h.lines.size() <= static_cast<size_t>(im::kMaxLines) && h.rows.size() <= static_cast<size_t>(im::kSideRows);
+    for (const std::string& line : h.lines) fits = fits && line.size() <= 48;
+    bool words = true;
+    for (const im::PageRow& r : h.rows) words = words && im::OneWord(r.label);
+    Check("head: fits, one word a row", fits && words);
+    bool help = false;
+    for (const std::string& line : h.lines) help = help || line == kBeardHelp;
+    Check("head: where to see it with the head hidden", help);
+    s.heroine = true;
+    const im::PageContent her = Page(l, Config{}, s);
+    Check("head: on the heroine's model her Hair, Brow, Band and Back",
+          her.rows.size() == 4 && her.rows[0].id == "next:her_hair" && her.rows[0].label == "Hair: game's" &&
+              her.rows[1].id == "next:brow" && her.rows[2].id == "next:band");
+    std::string all;
+    for (const std::string& line : her.lines) all += line + " ";
+    for (const char* bad : {" he ", " him ", " his ", "Jin", " she ", " her ", "She ", "Her "}) {
+        Check("head: gender-neutral words", all.find(bad) == std::string::npos);
+    }
+    Config wants = ParseConfig("body heroine\n", true);
+    s.heroine = false;
+    bool next = false;
+    for (const std::string& line : Page(l, wants, s).lines) next = next || line.find("next load") != std::string::npos;
+    Check("head: `body heroine` before her model is worn: from the next load", next);
+    bool head = false;
+    Check("view: the Head row opens it", ViewClick(kHeadView, &head) && head);
+    Check("view: Back leaves it", ViewClick(kFirstView, &head) && !head);
+    Check("view: a choice's row is not a view's", !ViewClick("next:hair", &head) && !head);
+    std::string status;
+    Check("view: a band", Click("next:band", &l, &status) && l.at(Row::Band) == 1 && status == "Band: none");
+    Check("view: a brow", Click("next:brow", &l, &status) && status == "Brow: 1");
+
+    // creator.txt `body`.
+    Check("body: hero by default", !Config{}.heroine && !ParseConfig("", false).heroine &&
+                                       !ParseConfig("body hero\n", true).heroine);
+    Check("body: heroine", wants.heroine && wants.unknown == 0);
+    Check("body: another word not understood", ParseConfig("body ghost\n", true).unknown == 1);
+
+    // The plan: a band over a hidden helmet, and "none".
+    Look b;
+    b.pick[static_cast<int>(Row::Helmet)] = OptionIndex(Row::Helmet, "hidden");
+    b.pick[static_cast<int>(Row::Band)] = OptionIndex(Row::Band, "band_3");
+    std::vector<GroupWant> plan = Plan(b, Config{});
+    const GroupWant* band = Find(plan, "hero_headband_reward_03");
+    const GroupWant* other = Find(plan, "hero_headband_rope");
+    const GroupWant* hat = Find(plan, "hero_samurai_ronin_straw_hat1");
+    Check("plan: the band shown over the hidden helmet", band && band->want == Want::Show && band->row == Row::Band);
+    Check("plan: the other bands and the hats hidden", other && other->want == Want::Hide && hat && hat->want == Want::Hide);
+    b.pick[static_cast<int>(Row::Helmet)] = OptionIndex(Row::Helmet, "straw_1");
+    plan = Plan(b, Config{});
+    band = Find(plan, "hero_headband_reward_03");
+    hat = Find(plan, "hero_samurai_ronin_straw_hat1");
+    Check("plan: a band with a hat", band && band->want == Want::Show && hat && hat->want == Want::Show);
+    b.pick[static_cast<int>(Row::Band)] = OptionIndex(Row::Band, "none");
+    plan = Plan(b, Config{});
+    bool noBand = true;
+    for (const GroupWant& g : plan) {
+        if (g.mesh.find("headband") != std::string::npos) noBand = noBand && g.want == Want::Hide;
+    }
+    Check("plan: band none hides every band", noBand && Find(plan, "hero_iki_headband_02"));
+    Look herLook;
+    herLook.pick[static_cast<int>(Row::HerHair)] = OptionIndex(Row::HerHair, "tomoe");
+    herLook.pick[static_cast<int>(Row::Brow)] = OptionIndex(Row::Brow, "brow_4");
+    plan = Plan(herLook, Config{});
+    const GroupWant* tomoe = Find(plan, "jpf_hair_tomoe");
+    const GroupWant* hair1 = Find(plan, "jpf_01_hair");
+    const GroupWant* brow = Find(plan, "jpf_eyebrow_linchristine");
+    const GroupWant* brow1 = Find(plan, "jpf_eyebrow_chenlynn");
+    Check("plan: her hair and brow shown, her others hidden", tomoe && tomoe->want == Want::Show && hair1 &&
+                                                                  hair1->want == Want::Hide && brow &&
+                                                                  brow->want == Want::Show && brow1 &&
+                                                                  brow1->want == Want::Hide);
+    Check("plan: her face never touched", !Find(plan, kHeroineFace) && PartOf(kHeroineFace) == Part::Body);
+    Check("plan: her rows leave his groups", !Find(plan, "hero_hair_ronin") && !Find(plan, "hero_hair_beard"));
+    Check("head hide: her face and brows the face's, her hairs the hair's",
+          HeadHideOf(kHeroineFace) == HideAs::Face && HeadHideOf("jpf_eyebrow_misawayoko") == HideAs::Face &&
+              HeadHideOf("jpf_01_hair_03") == HideAs::Hair && HeadHideOf("samurai_guardian_kaede_hair") == HideAs::Hair);
+
+    // An old save's band in the Helmet row: the Band row's now, the helmet hidden.
+    Saved back;
+    std::string error;
+    int skipped = -1;
+    Check("save: an old helmet band moves to the Band row",
+          FromJson("{ \"version\": 1, \"current\": { \"helmet\": \"rope_band\", \"hair\": \"ronin\" } }", &back,
+                   &error, &skipped) &&
+              skipped == 0 && back.current.at(Row::Band) == OptionIndex(Row::Band, "rope_band") &&
+              back.current.at(Row::Helmet) == OptionIndex(Row::Helmet, "hidden") &&
+              back.current.at(Row::Hair) == OptionIndex(Row::Hair, "ronin"));
+    Check("save: a band of its own wins",
+          FromJson("{ \"version\": 1, \"current\": { \"helmet\": \"band_1\", \"band\": \"none\" } }", &back,
+                   &error, &skipped) &&
+              back.current.at(Row::Band) == 1 && back.current.at(Row::Helmet) == 1);
+    Saved t;
+    t.current.pick[static_cast<int>(Row::Band)] = OptionIndex(Row::Band, "iki_band_2");
+    t.current.pick[static_cast<int>(Row::Brow)] = 3;
+    t.current.pick[static_cast<int>(Row::HerHair)] = 10;
+    Check("save: the head's rows read back", FromJson(ToJson(t), &back, &error, &skipped) && skipped == 0 &&
+                                                 back.current == t.current);
+    Check("adachi: by its groups' names",
+          std::string(kLooks[OptionIndex(Row::Look, "adachi")].meshes).find("hero_adachi") == std::string::npos &&
+              std::string(kLooks[OptionIndex(Row::Look, "adachi")].meshes).find("adachi_costume_chest") != std::string::npos);
+}
+
 void Pages() {
     Look l;
     const im::PageContent p = Page(l, Config{}, PageState{});
     Check("page: its title", p.title == kPageName);
     Check("page: the side column", p.side && p.dots.empty());
-    Check("page: a row per choice and the reset", p.rows.size() == static_cast<size_t>(kRows) + 1);
+    Check("page: Head, Look, Mask, Helmet, Sounds and the reset", p.rows.size() == 6 && p.rows[0].id == kHeadView &&
+                                                                     p.rows[0].label == "Head" &&
+                                                                     p.rows[1].id == "next:look" &&
+                                                                     p.rows[4].id == "next:sounds");
     Check("page: within the side column's rows", p.rows.size() <= static_cast<size_t>(im::kSideRows));
     Check("page: within the lines", p.lines.size() <= static_cast<size_t>(im::kMaxLines));
     Check("page: the reset greyed with the game's look", !p.rows.back().enabled);
     Config noSounds;
     noSounds.sounds = false;
-    Check("page: no sounds row with sounds off", Page(l, noSounds, PageState{}).rows.size() == static_cast<size_t>(kRows));
+    Check("page: no sounds row with sounds off", Page(l, noSounds, PageState{}).rows.size() == 5);
     {
-        const im::PageRow& sounds = p.rows[static_cast<size_t>(Row::Sounds)];
+        const im::PageRow& sounds = p.rows[4];
         Check("page: the sounds row live, none by default", sounds.id == "next:sounds" && sounds.enabled &&
                                                                 sounds.label == "Sounds: none" &&
                                                                 im::OneWord(sounds.label));
         const im::PageContent live = Page(l, ParseConfig("sounds test\n", true), PageState{});
-        Check("page: `sounds test` the row live", live.rows[static_cast<size_t>(Row::Sounds)].enabled);
+        Check("page: `sounds test` the row live", live.rows[4].enabled);
         bool every = true;
         for (const im::PageRow& r : p.rows) every = every && im::OneWord(r.label);
         Check("page: every row one word", every);
@@ -563,6 +691,7 @@ void Pages() {
     Check("page: no such line when the head is seen", noHelp);
     const im::PageContent t = Page(l, ParseConfig("sounds test\n", true), s);
     Check("page: within the lines with the outfit test too", t.lines.size() <= static_cast<size_t>(im::kMaxLines));
+    HeadViews();
     // The page fits the menu: seven pages at most, the creator one of them.
     Check("page: the menu has room (kMaxPages)", im::kMaxPages >= 7);
 
@@ -847,7 +976,7 @@ void Bodies() {
                                                      counts[static_cast<int>(HideAs::Helmet)] == 69);
     for (int r = 0; r < kRows; ++r) {
         const Row row = static_cast<Row>(r);
-        if (row != Row::Hair && row != Row::Beard && row != Row::Mask && row != Row::Helmet) continue;
+        if (row == Row::Look || row == Row::Sounds) continue;
         const Options o = OptionsOf(row);
         for (int i = 0; i < o.count; ++i) {
             std::string meshes = o.list[i].meshes;

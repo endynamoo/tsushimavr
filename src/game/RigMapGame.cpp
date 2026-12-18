@@ -1,0 +1,149 @@
+#include "game/RigMapGame.h"
+
+#include <windows.h>
+
+#include <atomic>
+#include <cstring>
+#include <vector>
+
+#include "common/Log.h"
+#include "game/HeroRig.h"
+
+namespace tsv::rigmap {
+namespace {
+
+constexpr const char* kName = "rigmap";
+// The model's rig (DismemberGame.cpp Rig, AppearanceGame.cpp): [def+0x190] -> [+0x18]: its joint
+// count +0x18, its name hashes (one u64 a joint) at [+0x20].
+constexpr uintptr_t kSkeletonAt = 0x190;
+
+bool Read(uintptr_t address, void* out, size_t size) {
+    if (address < 0x10000) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(address), size);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+template <typename T>
+T Get(uintptr_t address, T fallback) {
+    T v{};
+    return Read(address, &v, sizeof(T)) ? v : fallback;
+}
+
+// The game's thread.
+uintptr_t g_def = 0;
+bool g_wanted = false;
+std::vector<uint64_t> g_his;   // his 655 names, once read
+std::vector<uint64_t> g_other;
+std::atomic<bool> g_hisKnown{false};
+std::atomic<bool> g_refused{false};      // a rig of another body could not be mapped in this run
+std::atomic<const char*> g_why{"the hero's own rig not seen yet in this run (it is, at the first load)"};
+// The armed map: made on the game's thread, read by the pose hook; an old one is never freed (a
+// pose may still be on it; one per model change, a few kB).
+std::atomic<const Map*> g_armed{nullptr};
+std::atomic<uint32_t> g_armedCount{0};
+
+void Disarm(const char* why) {
+    if (!g_armed.load()) return;
+    g_armedCount.store(0);
+    g_armed.store(nullptr);
+    Log("%s: the VR body back on the hero's own joint numbers (%s)", kName, why);
+}
+
+}  // namespace
+
+void NoteWorn(uintptr_t def, bool wanted) {
+    if (def == g_def && wanted == g_wanted) return;
+    g_def = def;
+    g_wanted = wanted;
+    const uintptr_t skeleton = Get<uintptr_t>(def + kSkeletonAt, 0);
+    const uintptr_t rig = skeleton ? Get<uintptr_t>(skeleton + 0x18, 0) : 0;
+    const int32_t count = rig ? Get<int32_t>(rig + 0x18, -1) : -1;
+    const uintptr_t hashes = rig ? Get<uintptr_t>(rig + 0x20, 0) : 0;
+    if (count <= 0 || count > static_cast<int32_t>(kMost) || hashes < 0x10000) {
+        Log("%s: the worn model's rig NOT read (model data %llX, %d joints): nothing mapped", kName,
+            static_cast<unsigned long long>(def), count);
+        Disarm("its rig not read");
+        return;
+    }
+    if (count == static_cast<int32_t>(kJin)) {
+        if (!g_hisKnown.load()) {
+            g_his.assign(kJin, 0);
+            if (Read(hashes, g_his.data(), kJin * sizeof(uint64_t))) {
+                g_hisKnown.store(true);
+                g_why.store("");
+                Log("%s: the hero's own rig read (%u joint names): another body's rig can be mapped by them", kName,
+                    kJin);
+            }
+        }
+        Disarm("the hero's own model is worn");
+        return;
+    }
+    if (count == static_cast<int32_t>(herorig::kYoungJoints)) {
+        Disarm("the flashback's young rig: its own path (HeroRig.h)");
+        return;
+    }
+    if (!wanted) {
+        Disarm("no other body asked for");
+        Log("%s: a %d-joint rig worn while creator.txt asks for no other body: not mapped (the VR body waits, "
+            "the game's camera)",
+            kName, count);
+        return;
+    }
+    if (!g_hisKnown.load()) {
+        g_refused.store(true);
+        g_why.store("the other body was worn before the hero's own rig was read");
+        Log("%s: REFUSED: a %d-joint rig worn before the hero's own rig was read: not mapped", kName, count);
+        Disarm("refused");
+        return;
+    }
+    g_other.assign(static_cast<size_t>(count), 0);
+    Map* m = new Map;
+    if (!Read(hashes, g_other.data(), static_cast<size_t>(count) * sizeof(uint64_t)) ||
+        !Build(g_his.data(), kJin, g_other.data(), static_cast<uint32_t>(count), m,
+               count == static_cast<int32_t>(appearance::kHeroineJoints) ? kHeroineBlocks : nullptr,
+               count == static_cast<int32_t>(appearance::kHeroineJoints) ? kHeroineBlockCount : 0) ||
+        !Usable(*m)) {
+        g_refused.store(true);
+        g_why.store("the other body's rig lacks a joint the VR body needs");
+        Log("%s: REFUSED: the %d-joint rig: %d of the VR body's needed joints missing, %d shared names, %s: the VR "
+            "body does not run on it; the hero's model again from the next load",
+            kName, count, m->missing, m->shared, appearance::RigKindName(m->kind));
+        for (int r = 0; r < appearance::kRoleCount; ++r) {
+            if (m->roles[r] < 0 && !appearance::Optional(appearance::kRoles[r])) {
+                Log("%s:   missing: %s (the hero's %d)", kName, appearance::kRoles[r].what,
+                    static_cast<int>(appearance::kRoles[r].jin));
+            }
+        }
+        delete m;
+        Disarm("refused");
+        return;
+    }
+    g_armed.store(m);
+    g_armedCount.store(static_cast<uint32_t>(count));
+    Log("%s: the %d-joint rig MAPPED by name: %d names shared with the hero's, %d of his own stood in, %d of its "
+        "own follow a shared joint (%d by their block, the heroine's table; the rest the nearest before); %d of the "
+        "VR body's joints elsewhere than his, none needed missing: the whole VR body runs on a copy in his order "
+        "(RigMap.h)",
+        kName, count, m->shared, m->hisOnly, m->itsOnly, m->byBlock, m->moved);
+}
+
+uint32_t ArmedCount() { return g_armedCount.load(std::memory_order_relaxed); }
+
+const Map* Armed(uint32_t count) {
+    const Map* m = g_armed.load(std::memory_order_acquire);
+    return m && m->count == count ? m : nullptr;
+}
+
+bool HisRigKnown() { return g_hisKnown.load(std::memory_order_relaxed); }
+
+bool SwapReady(const char** why) {
+    const bool ready = g_hisKnown.load() && !g_refused.load();
+    if (why) *why = ready ? "" : g_why.load();
+    return ready;
+}
+
+}  // namespace tsv::rigmap

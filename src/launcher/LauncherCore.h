@@ -818,14 +818,15 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // `off` reads nothing. The mod ships it on; it never writes the game's save.
         L"inventory.txt",
         // The samurai creator (docs/SAMURAI-CREATOR-RESEARCH.md, SamuraiCreator.h): the in-game VR
-        // menu's Samurai page (hair, beard, class look, mask, helmet, the voice: Sounds), the view out
+        // menu's Samurai page (Head: hair, beard, band; class look, mask, helmet, the voice: Sounds), the view out
         // of the body while it is shown, the look per save slot in tsushimavr_look.json. Words: off,
         // preview on|off, preview_distance, preview_side, preview_orbit, preview_time, sounds
         // on|off|test (the voice row; `test` adds the old hero_outfit try), voice on|barks|off (the
         // game's hero lines to the class voice or silence; HeroVoice.h), grunts off|breaths|on (the
         // game hero's efforts and breathing dropped, or only the efforts, or kept; HeroGrunts.h),
         // classsounds on|off (development, absent by default: the Legends sound package asked for so
-        // the class's own efforts play; ClassSounds.h), set <row> <key> <meshes>.
+        // the class's own efforts play; ClassSounds.h), set <row> <key> <meshes>, body hero|heroine (the Legends heroine's model from the next
+        // load, only while the VR body maps her rig; not by default).
         // The mod ships it on; it never writes the game's save.
         L"creator.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a
