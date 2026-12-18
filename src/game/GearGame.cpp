@@ -529,7 +529,7 @@ void OnDeath(const Foe& foe, int fort, const char* fortWhere) {  // g_mutex held
         kilevel::OnDrop(foe.who, foe.archetype, foe.at, levelUnit, slotUnit, &item);
     }
     item.id = g_inv.NewId();
-    char why[160];
+    char why[256];
     std::snprintf(why, sizeof(why), "dropped by %llX (%s, %s; a %.0f%% chance; his weapon type %d; fort %d%s)",
                   static_cast<unsigned long long>(foe.who), hitskill::Name(kind), animal::Name(foe.archetype),
                   loot::Chance(kind, kFort) * 100.0f, static_cast<int>(own), kFort, fortWhere);
@@ -1798,6 +1798,7 @@ void ReadSwitch(const std::wstring& dir) {
         g_probe.store(c.on && c.probe, std::memory_order_relaxed);
         if (!c.on) {  // equip-loot: your gear's buffs go with it
             jinbuffs::SetExtra(jinbuffs::Settings{}, "your gear");
+            sneak::GearQuiet().store(1.0f, std::memory_order_relaxed);  // equipment v2: and its Quiet
             g_statsPushed.store(false);
         }
         g_armourProbe.store(c.armourProbe, std::memory_order_relaxed);
