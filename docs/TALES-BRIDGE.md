@@ -1,0 +1,135 @@
+# The tales bridge: the game's own tales and our Tales (research and first build, 2026-12-18)
+
+> **Status:** research, plus a first build on `feat/tales-bridge`: `quests.txt` `tales` (read only,
+> on with the shipped file) and `tales_follow` (the first write, a dev word until a headset run).
+> Untested in the game. Nothing was run in the game; nothing written to the game folder or a save.
+
+**The owner (2026-12-18):** "We need to dig through to see how we can control the in game tales
+system and hook it to our tale system."
+
+Tags: **[static]** a read-only copy of `GhostOfTsushima.exe` (v1053.9.1110.1020, 29,413,840 bytes;
+pefile + capstone), **[live]** our logs (bouts 369-378), **[guess]** inferred. Addresses are offsets
+from the module base. Builds on [QUESTS-GAME-UI-RESEARCH.md](QUESTS-GAME-UI-RESEARCH.md) (banners,
+journal rows, the pin), [QUEST-ACTS-RESEARCH.md](QUEST-ACTS-RESEARCH.md) (the task graph, our book)
+and [STORY-STAMP.md](STORY-STAMP.md). Clean room: no other mod's code.
+
+## Short answer
+
+- **A tale is a mission node in the task graph.** The game has no separate "tale" list: the
+  journal, the HUD's objective line, the guiding wind and the banners all read the same nodes and
+  their states [static, high].
+- **The one door for "tracking" is `SetFollowedMission(graph, node, 1, 1)` `+0x6D68D0`.** The
+  journal's track, the map's, and the missions' own scripts all call it with exactly those
+  arguments; `(graph, 0, 1, 1)` lets go. It writes `graph+0x108`, follows the tale's step
+  waypoints (the wind) and puts the objective line up [static, high]. Its third argument also
+  clears the map's own tracked marker through `+0x96EE70` [medium on that meaning].
+- **Our fortress tales ARE game tales.** Each one is a camp, and a camp's place id (TerritoryGame
+  `IdOf`) is its own liberation mission's node id. The game lets camps (Warcamp, Farmstead,
+  Roadblock) be followed. So "our Tale tracked as the game's own" is one call of the game's own
+  function: no new rows, no raw writes [static high; the id match medium-high, checked live by
+  the guard].
+- **Raids can't be followed.** A raided village's mission is Complete, and the game refuses it.
+  Raids keep the pin (the destination's own setter, shipped) [static, high].
+- **New journal rows can't be made** (fixed data). Rows can be re-worded through the `Find` text
+  detour, or hidden by a display-only hook on `CanShowInJournal`.
+
+## 1. How the game's tales work
+
+| Piece | Where | What [static unless said] |
+|---|---|---|
+| The graph | `+0x33C9CF0` | Nodes by slot `[+0x38]`, states by slot `[+0x40]` (0x90 each), slot count `+0x52` (u16), readiness `+0x100` (2 = up), **followed tale `+0x108`** |
+| A tale (mission node) | `nodes[slot]` | `+0x0` id, `+0x8` type (0 = mission), `+0xA` its state slot, `+0x40` kind (MSNK, `Fortress.h MissionKindName`), `+0x48` title text id, `+0x60` display flags |
+| Its state | `states[slot]` | `+0x54` 0 Unavailable, 1 Locked, 2 Available, 3 Active, 4 Complete; `+0x58` flags and `+0x5D` "known" (the journal's); `+0x48` the runtime mission object, whose `+0x188` points back at the node (`+0x6CD5D0`, `+0x756FD0`) |
+| Kinds the player sees | MSNK | Gold* = main, Silver* = side, LegendaryItem = mythic, Warcamp/Farmstead/Roadblock = camps, Memory = flashbacks; the rest (Ambient, Collectible*, Systemic*, Shrine, ...) are activities |
+| Journal list | screen 34 | `CanShowInJournal(graph, node)` `+0x6C3CC0` (pure): not `HideJournalEntry` (flag 8); a mythic always; never Unavailable; else known byte or flags `0x18` |
+| Track (follow) | `+0x6D68D0` | Refuses a kind above 0x21 or not in the table `+0x1141558`, or a tale not Available/Active (unless the current story tale). Followable: every Gold*, Silver* (not HutBuilder), Legends, LegendaryItem, **Warcamp, Farmstead, Roadblock**, CollectibleGroup, Test, Memory |
+| Can it be tracked? | `CanFollow(graph, node)` `+0x6C3D00` (pure) | Not `HideObjectives` (0x10); camps also need their camp record in state 2 (`+0x6CD5D0` → `+0x756FD0`); flags `0x10` and Available/Active |
+| Objective line and marker | the followed tale's steps | `OBJECTIVE_TEXT` / `APPROACH_` / `RETURN_TO_` (text ids) drawn by `+0x6DBB60`; its step waypoints made followed by `+0x8C75C0` (the wind) |
+| Start banner | `+0x6D9DB0`, kind `0x44 MissionStart` | Main, side, mythic, Memory only; **camps never** (their row in `+0x1141580` is -1) |
+| Unfollowed tale moved on | kind `0x2B UnfollowedMissionUpdate` | Only for a tale in the journal |
+| Complete | screen 83 `RewardCelebration` | The reward card; `progression.txt` closes it at once [live: bout 377 13:13:52] |
+| Failed | screen 77 `MissionFail` (+ warnings `0x08 MissionFailWarn`) | The same screen as a death [live: bout 377 13:14:20, "spirit: Jin DIED", then screen 77] |
+| State changes | `+0x6BD920` → `+0x6C7E60` / `+0x6C8B90` | One path for a played change and a requested one; the requests go through `TaskGraphGate` (`+0x6C2520`) |
+
+What the player gets when a tale is followed: the HUD objective line, the journal's tick, the
+guiding wind to its current step, the save slot's description (`+0x51F430` reads the followed
+title) [static, high].
+
+## 2. What we can read (no risk)
+
+Everything above: each mission node, its kind, title and state, whether the journal lists it,
+and the followed tale. The read side needs no hook: `GraphNow` / `ReadTale` in `QuestsGame.cpp`,
+1024 slots an image (one pass every 10 s, no frame hitch). Titles come from the game's own
+text lookup (`Find(+0x149BE08, id)`, the original, as `GetText` calls it at `+0x4F1F84`).
+
+## 3. What we can drive, and how
+
+| Drive | Through | Saved? | Risk | State |
+|---|---|---|---|---|
+| Track our picked fortress tale as the game's own | `SetFollowedMission(graph, node, 1, 1)` `+0x6D68D0`, after `CanFollow` `+0x6C3D00` | The followed tale, as the player's own track is [guess: high] | Low-medium: the game's own call with its callers' arguments; the guard below | **Built: `tales_follow` (dev)** |
+| Let ours go | `SetFollowedMission(graph, 0, 1, 1)`, only while ours is still the followed one (as `+0x755630`) | as above | Low | Built |
+| The player's track of a camp becomes our pick | Read `graph+0x108` | Our ini only | None to the game | **Built: `tales`** |
+| Our words on the followed camp's objective line | The `Find` detour (built, `hud` scaffold) on the node's title `+0x48` and its steps' objective ids | No | Low; a camp kind's texts may be shared, and the save slot's description takes the title | Next |
+| Hide the game's own tales in the journal | A display-only detour on `CanShowInJournal` `+0x6C3CC0` (false for the kinds the owner names) | No | Low-medium (journal screen only; their map icons and givers stay) | The owner's call |
+| Turn the game's tales off for real | Their tasks Unavailable (story stamp) | **Yes**, runs their rules | High | Not advised; story agent's |
+| A tale banner for our tales | `PostMessage(0x44, ...)` (built: `banner_tale`) | No | Low | Shipped off (owner 12-16: our ink banners) |
+
+**Never:** a raw write to `graph+0x108`, a node, its flags or a state (the pin crash of 12-16 was
+a wrong setter on the wrong object). Every write here is the game's own function, byte-checked,
+called on the game's thread in play with no menu up, inside `__try`.
+
+**The guard before a follow** (`TalesBridge.h GuardFollow`, each refusal one log line): the node
+is in the last pass and is still the node at its own slot; type 0; its runtime mission's `+0x188`
+points back at it; a camp's kind; Available or Active; the game's `CanFollow` says yes. Then the
+call, then `graph+0x108` read back. Refused: looked at again every 30 s or on a new pick. A failed
+call: never again until a new pick.
+
+**Ours is never forced back** (`PlanFollow`): if the player tracks another tale, or ours ends, ours
+is forgotten (`Lost`). A tale the player tracked is taken over only by a new pick on the war table.
+A load forgets ours. The picked camp found followed already (a save that kept it, or the
+player's own track, which `tales` makes the pick) is ours from then on (`Adopt`).
+
+## 4. The bridge plan
+
+1. **`tales` (built, ships on):** the census of the game's tales (by kind and state, how many in the
+   journal), each move of a main, side, mythic or camp tale, the game's followed tale, and the
+   player's track of one of our camps adopted as our pick (the pin follows it). With `probe`: every
+   tale the journal lists, with its title, once a load.
+2. **`tales_follow` (built, dev):** the war table's fortress pick is followed as the game's own
+   tale. After one headset run: ship on.
+3. **`hud` on the followed camp:** our quest's words on its title and objective ids through the
+   `Find` detour; `probe` names the step ids. Mind the shared ids and the save slot description.
+4. **The game's tales in our book:** a read-only "game tale" kind in the Tales page (the census's
+   tales), so one journal shows both.
+5. **Hide or replace the game's side tales** as the owner decides (below).
+6. **The complete card:** let `RewardCelebration` show for our camp tales, or keep it closed
+   (`progression.txt`); the owner's call.
+
+## 5. Decisions for the owner
+
+- **The game's side tales (and main or mythic ones left in the journal):** hide them from the
+  journal (display only), leave them, or let the story stamp keep them Unavailable? The first
+  `tales` census line says how many are there.
+- **Ship `tales_follow` on** after its run?
+- **Our camp tale's complete card:** the game's own card, or ours?
+
+## 6. The headset test, and the lines to look for
+
+`quests.txt`: `on no_banner pin tales_follow` (add `probe` for the full journal list).
+
+1. Load the save; in play: `quests: tales: the task graph's mission nodes (+0x6CD5D0) checked ...`,
+   `quests: tales: the game's tales: main N available, ...` and
+   `quests: tales: the game's followed tale (as loaded): ...`.
+2. War table, Tales: pick a dug-in camp: `quests: tales: follow: the picked fortress tale ...`, then
+   `quests: tales: the picked camp's tale ... followed as the game's own` (or `NOT followed: <why>`).
+   Look: the objective line, the journal's tick, the wind.
+3. Track another tale in the game's journal: `... is no longer the game's followed tale ...:
+   forgotten`. Track the camp in the game's journal: `quests: tales: the game's track of ... adopted`.
+4. Free the camp: `quests: tales: the game's camp tale ... Active -> Complete`.
+
+## Sources
+
+- Tales, the journal and the guiding wind as players see them:
+  <https://en.wikipedia.org/wiki/Ghost_of_Tsushima>,
+  <https://guides4gamers.com/ghost-of-tsushima/poi/main-tales/>.
+- Earlier research: the documents linked at the top.

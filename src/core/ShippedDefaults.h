@@ -255,7 +255,10 @@ inline const std::vector<Default>& All() {
         // (runtime only, nothing saved). `pin` (3a): the guiding wind at the quest picked on the war
         // table, through the map's own follow setter; let go when the quest ends, and a load lets go
         // of a saved one (the place is kept in tsushimavr_quests.ini first). No task-graph writes.
-        // The dev words `probe`, `banner_tale` and the second step's `hud` and `map` are left out.
+        // `tales` (2026-12-18, docs/TALES-BRIDGE.md) comes with `on`: the game's own tales read
+        // (counted, their moves and the followed tale logged) and the player's track of a camp in
+        // the game's journal taken as our pick. The dev words `probe`, `banner_tale`,
+        // `tales_follow` and the second step's `hud` and `map` are left out.
         {L"quests.txt", "on no_banner pin\n"},
         // Battlefield dead, step A (BattlefieldDead.h kShippedText, the same text): the game's own
         // pool of roadside dead opened up (spacing 30 m, 16 at once; overrun leaves it alone).
