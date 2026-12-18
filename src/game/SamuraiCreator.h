@@ -699,6 +699,7 @@ struct Config {
     bool soundsTest = false;  // `sounds test`: also the hero_outfit switch and the RTPC forced
     herovoice::Scope voice = herovoice::Scope::All;  // `voice`: which hero lines the mod takes
     herogrunts::Mode grunts = herogrunts::Mode::Off;  // `grunts`: the game hero's efforts and breaths (HeroGrunts.h)
+    bool classSounds = false;  // `classsounds on`: the class's own efforts (ClassSounds.h; development, shipped off)
     std::vector<MeshSet> sets;
     int unknown = 0;  // lines not understood
 };
@@ -818,6 +819,8 @@ inline Config ParseConfig(const std::string& text, bool present) {
             } else {
                 ok = false;
             }
+        } else if (w.size() == 2 && w[0] == "classsounds") {
+            ok = detail::OnOff(w[1], &c.classSounds);
         } else if (w.size() == 2 && w[0] == "preview_distance" && detail::Number(w[1], &v)) {
             c.distanceCm = v < kLeastDistanceCm ? kLeastDistanceCm : v > kMostDistanceCm ? kMostDistanceCm : v;
             ok = true;
@@ -955,6 +958,11 @@ inline int VoiceOption(const Look& l, const Config& c) {
 inline herovoice::Scope VoiceScope(const Config& c) { return c.on ? c.voice : herovoice::Scope::Off; }
 // The game hero's efforts and breaths (HeroGrunts.h): creator.txt's `grunts`; the creator off: the game's own.
 inline herogrunts::Mode GruntsMode(const Config& c) { return c.on ? c.grunts : herogrunts::Mode::On; }
+// The class's own efforts (ClassSounds.h): `classsounds on` with the creator and its Sounds row on, and
+// the hero's effort dropped (with `grunts on` the game's own effort plays and nothing replaces it).
+inline bool ClassSoundsOn(const Config& c) {
+    return c.on && c.sounds && c.classSounds && c.grunts != herogrunts::Mode::On;
+}
 
 // The page's line for the voice (gender-neutral, no name of the game's hero).
 inline std::string VoiceLine(const Look& l, const Config& c) {

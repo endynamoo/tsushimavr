@@ -9,6 +9,9 @@
 #include <safetyhook.hpp>
 
 #include "common/Log.h"
+#include "game/ClassSounds.h"
+#include "game/GameSound.h"
+#include "game/LegendsBridgeGame.h"
 #include "platform/CrashGuard.h"
 
 namespace tsv::herovoice {
@@ -85,10 +88,22 @@ uintptr_t __fastcall OnResolve(uintptr_t out, uint64_t line, uint64_t speaker, u
     if (speaker != kHeroSpeaker || scope == Scope::Off) return g_hook.call<uintptr_t>(out, line, speaker, a4, pawn);
     const int option = g_option.load(std::memory_order_relaxed);
     const Decision d = Decide(line, speaker, option, scope);
-    const uintptr_t r = g_hook.call<uintptr_t>(out, d.line, d.speaker, a4, pawn);
-    const bool found = Found(out);
+    uintptr_t r = g_hook.call<uintptr_t>(out, d.line, d.speaker, a4, pawn);
+    bool found = Found(out);
     char name[96];
     FoundName(out, name, sizeof(name));
+    // The resolver's one-speaker fallback (HeroVoice.h): a line only the hero has comes back as his
+    // file whatever the speaker. Asked again with a line no file has: the resolver releases the found
+    // name and writes its own "not found", so the caller plays nothing.
+    bool caught = false;
+    char heroName[96] = {};
+    if (MustSilence(d.act, found, IsHeroFile(name))) {
+        std::memcpy(heroName, name, sizeof(heroName));
+        r = g_hook.call<uintptr_t>(out, kNoLine, kSilentSpeaker, a4, pawn);
+        found = Found(out);
+        FoundName(out, name, sizeof(name));
+        caught = true;
+    }
     // The pawn's own voice field (a Legends class voice) would replace the speaker in the resolver.
     uint64_t pawnVoice = ~0ull;
     if (pawn) Read(pawn + kPawnVoice, &pawnVoice, sizeof(pawnVoice));
@@ -102,17 +117,19 @@ uintptr_t __fastcall OnResolve(uintptr_t out, uint64_t line, uint64_t speaker, u
         } else {
             ++g_tally.silenced;
         }
+        if (caught) ++g_tally.heroCaught;
         // A file of the hero's own found for a line the mod took over: the swap did not hold.
-        if (d.act != Act::Keep && found && std::strstr(name, "~hero")) ++g_tally.heroPlayed;
+        if (d.act != Act::Keep && found && IsHeroFile(name)) ++g_tally.heroPlayed;
     }
     if (g_lineLogs.fetch_add(1, std::memory_order_relaxed) < kMostLineLogs) {
         const char* lineName = LineName(line);
         const char* toName = d.renamed ? LineName(d.line) : nullptr;
-        Log("%s: the hero's line %s%s%016llX%s: %s%s%s -> %s%s%s",
+        Log("%s: the hero's line %s%s%016llX%s: %s%s%s -> %s%s%s%s%s",
             kName, lineName ? lineName : "", lineName ? " (" : "", static_cast<unsigned long long>(line),
             lineName ? ")" : "", ActName(d.act), toName ? ", as " : "", toName ? toName : "",
             found ? "PLAYS " : d.act == Act::Keep ? "not found " : "SILENT (no such file)",
             found ? name : "",
+            caught ? "; the resolver's one-speaker fallback gave the hero's own " : "", caught ? heroName : "",
             pawn && pawnVoice != ~0ull ? " [the pawn's own voice field is set: the game may use it]" : "");
     }
     return r;
@@ -191,7 +208,34 @@ std::atomic<bool> g_seen[kWatchedCount];
 std::atomic<bool> g_classSaid{false};
 uint64_t g_tallyFrom = 0;  // Tick's
 
+// The class efforts (ClassSounds.h).
+constexpr int kMostClassLogs = 20;  // the first posts one line each, then the minute's tally
+std::atomic<bool> g_classOn{false};
+std::atomic<int> g_classOption{0};
+std::atomic<uint64_t> g_pendingObject{0};  // the hero's effort's object, asked for (0: none)
+std::atomic<uint64_t> g_pendingAt{0};
+std::atomic<uint64_t> g_gameOwnAt{0};      // the game's own last post of the class effort
+std::atomic<uint32_t> g_cAsked{0}, g_cPlayed{0}, g_cNotPlayed{0}, g_cGameOwn{0}, g_cSkipped{0}, g_cStale{0},
+    g_cSwitchFails{0};
+std::atomic<int> g_classLogs{0};
+thread_local bool t_ourPost = false;  // PostPending's own post passing the PostEvent hook
+
+bool ClassActive() {
+    return g_classOn.load(std::memory_order_relaxed) && g_classOption.load(std::memory_order_relaxed) > 0 &&
+           legendsbridge::ClassSoundsHeld();
+}
+
 }  // namespace
+
+void SetClassSounds(bool on, int option) {
+    const bool wasOn = g_classOn.exchange(on);
+    const int was = g_classOption.exchange(option);
+    legendsbridge::SetClassSounds(on && option > 0);
+    if (wasOn == on && was == option) return;
+    Log("%s: the class efforts (creator.txt `classsounds`): %s%s%s", kName, on ? "ON" : "off",
+        on ? (option > 0 ? ", the class " : ", no class chosen (nothing asked for)") : "",
+        on && option > 0 ? classsounds::ArchetypeName(option) : "");
+}
 
 void Set(Mode mode, int option) {
     const int was = g_mode.exchange(static_cast<int>(mode));
@@ -210,6 +254,10 @@ void Set(Mode mode, int option) {
 bool DropPosted(uint32_t event, uint64_t object) {
     const int i = Find(event);
     if (i < 0) return false;
+    if (event == classsounds::kClassEffort && !t_ourPost) {
+        g_gameOwnAt.store(GetTickCount64(), std::memory_order_relaxed);  // the game's own post
+        g_cGameOwn.fetch_add(1, std::memory_order_relaxed);
+    }
     const Mode mode = static_cast<Mode>(g_mode.load(std::memory_order_relaxed));
     const bool drop = Drops(mode, kWatched[i].kind);
     g_posted[i].fetch_add(1, std::memory_order_relaxed);
@@ -219,13 +267,60 @@ bool DropPosted(uint32_t event, uint64_t object) {
             KindName(kWatched[i].kind), kWatched[i].what, static_cast<unsigned long long>(object),
             drop ? "DROPPED" : "kept");
     }
+    const bool classNow = drop && kWatched[i].kind == Kind::Effort && ClassActive();
+    if (classNow && object) {
+        g_pendingObject.store(object, std::memory_order_relaxed);
+        g_pendingAt.store(GetTickCount64(), std::memory_order_relaxed);
+        g_cAsked.fetch_add(1, std::memory_order_relaxed);
+    }
     if (drop && kWatched[i].kind == Kind::Effort && g_option.load(std::memory_order_relaxed) > 0 &&
         !g_classSaid.exchange(true, std::memory_order_relaxed)) {
-        Log("%s: the hero's effort dropped with a class chosen: the class's own effort (0x0F446139, "
-            "legends_mode_sound) is not loaded in story, so silence (docs/SAMURAI-CREATOR-RESEARCH.md 9.3)",
-            kName);
+        if (classNow) {
+            Log("%s: the hero's effort dropped with a class chosen: the class's own effort 0x0F446139 is asked for on "
+                "object %llu (legends_mode_sound is asked for: creator.txt `classsounds on`)",
+                kName, static_cast<unsigned long long>(object));
+        } else {
+            Log("%s: the hero's effort dropped with a class chosen: silence (the class's own effort 0x0F446139 is in "
+                "legends_mode_sound, which story does not load; creator.txt `classsounds on` asks for it: %s)",
+                kName,
+                !g_classOn.load(std::memory_order_relaxed) ? "not on"
+                                                           : "on, but the package's request is not held (see the "
+                                                             "`classsounds:` lines)");
+        }
     }
     return drop;
+}
+
+void PostPending(uint64_t nowMs) {
+    const uint64_t object = g_pendingObject.exchange(0, std::memory_order_relaxed);
+    if (!object) return;
+    const uint64_t at = g_pendingAt.load(std::memory_order_relaxed);
+    const int option = g_classOption.load(std::memory_order_relaxed);
+    if (!ClassActive()) return;  // the class or the request went since it was asked
+    if (at && nowMs > at && nowMs - at > classsounds::kStaleMs) {
+        g_cStale.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (classsounds::GameOwnRecent(nowMs, g_gameOwnAt.load(std::memory_order_relaxed))) {
+        g_cSkipped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    const uint32_t value = classsounds::ArchetypeValue(option);
+    const bool player = gamesound::SetSwitchNow(classsounds::kHeroPlayer, classsounds::kLocal, object);
+    const bool archetype = gamesound::SetSwitchNow(classsounds::kArchetype, value, object);
+    if (!player || !archetype) g_cSwitchFails.fetch_add(1, std::memory_order_relaxed);
+    t_ourPost = true;
+    const uint32_t playing = gamesound::PostEventNow(classsounds::kClassEffort, object);
+    t_ourPost = false;
+    g_cPlayed.fetch_add(playing ? 1 : 0, std::memory_order_relaxed);
+    g_cNotPlayed.fetch_add(playing ? 0 : 1, std::memory_order_relaxed);
+    if (g_classLogs.fetch_add(1, std::memory_order_relaxed) < kMostClassLogs) {
+        Log("%s: the class effort 0x0F446139 (%s, value 0x%08X) on object %llu: %s (playing id %u; switches "
+            "hero_player=local %s, hero_legends_archetype %s)",
+            kName, classsounds::ArchetypeName(option), value, static_cast<unsigned long long>(object),
+            playing ? "PLAYED" : "NOT played (Wwise gave no playing id: the bank not loaded yet?)", playing,
+            player ? "set" : "REFUSED", archetype ? "set" : "REFUSED");
+    }
 }
 
 void Tick(uint64_t nowMs) {
@@ -238,6 +333,15 @@ void Tick(uint64_t nowMs) {
     }
     const unsigned seconds = static_cast<unsigned>((nowMs - g_tallyFrom) / 1000);
     g_tallyFrom = nowMs;
+    classsounds::Tally c;
+    c.asked = g_cAsked.exchange(0, std::memory_order_relaxed);
+    c.played = g_cPlayed.exchange(0, std::memory_order_relaxed);
+    c.notPlayed = g_cNotPlayed.exchange(0, std::memory_order_relaxed);
+    c.gameOwn = g_cGameOwn.exchange(0, std::memory_order_relaxed);
+    c.skipped = g_cSkipped.exchange(0, std::memory_order_relaxed);
+    c.stale = g_cStale.exchange(0, std::memory_order_relaxed);
+    c.switchFails = g_cSwitchFails.exchange(0, std::memory_order_relaxed);
+    if (c.Any()) Log("%s: %s", kName, classsounds::TallyLine(c, seconds).c_str());
     if (!t.Any()) return;
     Log("%s: %s", kName, TallyLine(t, seconds).c_str());
 }

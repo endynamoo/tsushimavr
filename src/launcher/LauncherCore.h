@@ -824,7 +824,8 @@ inline const std::vector<const wchar_t*>& DevSwitches() {
         // on|off|test (the voice row; `test` adds the old hero_outfit try), voice on|barks|off (the
         // game's hero lines to the class voice or silence; HeroVoice.h), grunts off|breaths|on (the
         // game hero's efforts and breathing dropped, or only the efforts, or kept; HeroGrunts.h),
-        // set <row> <key> <meshes>.
+        // classsounds on|off (development, absent by default: the Legends sound package asked for so
+        // the class's own efforts play; ClassSounds.h), set <row> <key> <meshes>.
         // The mod ships it on; it never writes the game's save.
         L"creator.txt",
         // The story stamp (docs/STORY-STAMP.md): `probe` logs every task's state change once a

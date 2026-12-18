@@ -14,6 +14,9 @@
 //   own rule allows a runtime pack request there; on each world change and every 10 s.
 // - `oni_moves` (development): reports whether the Oni move data (OniCharge, OniTeleportDash) can
 //   be given to our Oni.
+// - The class sounds (creator.txt `classsounds on`, game/ClassSounds.h): `legends_mode_sound.sprig`
+//   asked for beside the story's sound package (category 0x23, priority 8: after the audio
+//   manager's own request), only when the game's runtime category limit leaves a slot free.
 
 #include <cstdint>
 
@@ -39,6 +42,13 @@ void Tick(const Words& words, bool playing, uint64_t nowMs);
 
 // The mod is unloading (not the game's thread): a held request is only logged, never touched.
 void Remove();
+
+// The class sounds (game/ClassSounds.h; creator.txt `classsounds on`, development, shipped off): the
+// Legends sound package asked for beside the story's while `wanted` (the creator's control thread,
+// any time; the request itself is made and dropped on the game's thread, in Tick).
+void SetClassSounds(bool wanted);
+// Whether our request for the Legends sound package is held now (any thread).
+bool ClassSoundsHeld();
 
 // Whether a request is held or was dropped less than a minute ago (roster starts are counted).
 bool Watching();

@@ -166,6 +166,10 @@ package, 8 for characters), and drops it to unload.
 - **Sound:** the Legends sound package is just a pack request (`+0x5B7480`: `legends_mode_sound` or
   `single_player_sound` by the mode, categories 0xF, 0xA and 0x23). The bridge can request
   `legends_mode_sound.sprig` **beside** the story's, so Oni cues have their banks, without the mode.
+  **Correction (2026-12-18, SAMURAI-CREATOR-RESEARCH.md 11):** only if the runtime per-category limit
+  (`+0x1CF3E82`) leaves a second category-0x23 slot, and only from a request with a priority above the
+  audio manager's 3: the resolver is all-or-nothing per request and counts the lowest priority first,
+  so a priority-1 request could starve the audio manager's (init, common and story sound packages).
 - **`m_lm_hwacha`, `m_lm_tengu`, `m_lm_spirit_arrow`, `m_lm_radial_boon`, `m_lm_shieldman`** are
   small feature missions (hwacha, the tengu, the spirit arrow; `m_lm_shieldman` holds the
   `s_lm_shieldman_intro` scene) [data]. Good later candidates (the hwacha as a siege piece).
