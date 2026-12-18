@@ -3,8 +3,9 @@
 // Her looks: the samurai creator's options when the body is the Legends heroine's model
 // (docs/FEMALE-SAMURAI.md section 2 and stage 4; the owner, 2026-12-18: "Approved let's get it
 // done"). Pure data and the plan of her groups, no game, Windows or OpenXR code; tested by
-// heroine_data_selftest. Nothing reads it yet: SamuraiCreator*.h wires it in once the head row's
-// `body heroine` swap runs (the list in docs/FEMALE-SAMURAI.md section 7).
+// heroine_data_selftest. Wired (2026-12-18, docs/FEMALE-SAMURAI.md 7.5): SamuraiCreator.h reads
+// her lists and her plan whenever the look's body is hers (Look::body "heroine"), and
+// SamuraiCreatorGame.cpp moves the look to the worn model's body (ChangeBody below).
 //
 // Her model (heroine.xpps) has 190 group rows against his 958; she shares only 24 with him (the
 // masks). So when the body is hers the creator's rows swap their option lists for these:
@@ -35,6 +36,7 @@
 #include <vector>
 
 #include "game/HeroineView.h"
+#include "game/HeroineVoice.h"
 #include "game/SamuraiCreator.h"
 
 namespace tsv::heroine {
@@ -513,6 +515,7 @@ inline std::vector<creator::MeshSet> HerSets(std::string_view text) {
         creator::MeshSet s;
         s.row = row;
         s.key = w[2];
+        s.her = true;  // her option's key: only her lists read it (his MeshesOf skips it)
         for (size_t i = 3; i < w.size(); ++i) s.meshes += (i > 3 ? " " : "") + w[i];
         out.push_back(s);
     }
@@ -526,10 +529,13 @@ inline std::string HerMeshesOf(Row r, int index, const creator::Config& c) {
     if (index < 0 || index >= o.count) return std::string();
     std::string out = o.list[index].meshes;
     for (const creator::MeshSet& s : c.sets) {
-        if (s.row == r && s.key == o.list[index].key) out = s.meshes;
+        if (s.her && s.row == r && s.key == o.list[index].key) out = s.meshes;
     }
     return out;
 }
+
+// A word of a look (a group's name, or `#` and 16 hex digits) as its group's hash; 0 malformed.
+inline uint64_t WordGroupHash(const std::string& word) { return detail::WordHash(word); }
 
 // Every group of hers the look shows or hides, each once; empty for the game's own look. The
 // same rules as creator::Plan: the hides first (a row's whole kind), then the chosen options'
@@ -559,6 +565,67 @@ inline std::vector<creator::GroupWant> HerPlan(const creator::Look& l, const cre
     if (l.at(Row::Helmet) > 1) detail::PutAll(&plan, HerMeshesOf(Row::Helmet, l.at(Row::Helmet), c), Want::Show, Row::Helmet);
     if (l.at(Row::Mask) > 1) detail::PutAll(&plan, HerMeshesOf(Row::Mask, l.at(Row::Mask), c), Want::Show, Row::Mask);
     return plan;
+}
+
+// --- The body change (docs/FEMALE-SAMURAI.md 7.4) ---------------------------------------------
+
+namespace detail {
+inline std::string FirstWord(const char* s) {
+    std::string w;
+    for (; *s == ' '; ++s) {
+    }
+    for (; *s && *s != ' '; ++s) w += *s;
+    return w;
+}
+// A pick of the head row's retired heroine rows (SamuraiCreator.h Row::HerHair, Row::Brow) carried
+// to her own row by the group it shows, when her row has nothing chosen.
+inline void CarryRetired(const creator::Look& from, creator::Look* to, Row retired, Row hers) {
+    const int p = from.at(retired);
+    const Options old = creator::OptionsOf(retired);
+    if (p <= 0 || p >= old.count || to->at(hers) != 0) return;
+    const std::string group = FirstWord(old.list[p].meshes);
+    const Options o = HerOptions(hers);
+    for (int i = 1; i < o.count; ++i) {
+        if (!group.empty() && FirstWord(o.list[i].meshes) == group) {
+            to->pick[static_cast<int>(hers)] = i;
+            return;
+        }
+    }
+}
+}  // namespace detail
+
+// The look moved to the body `to` (the model worn): each row re-picked by its option's key in the
+// other body's list (a key that body has not: the game's own, 0; a mask keeps its key, oni_3 stays
+// oni_3), the Sounds row by HeroineVoice.h's rule (becoming hers with none: the Hunter's voice).
+// False when the look is already on that body (nothing changed).
+inline bool ChangeBody(creator::Look* l, Body to) {
+    const Body from = BodyOf(l->body);
+    if (from == to) return false;
+    creator::Look out = *l;
+    for (int i = 0; i < creator::kRows; ++i) {
+        const Row r = static_cast<Row>(i);
+        if (r == Row::Sounds) continue;
+        const Options a = OptionsFor(from, r), b = OptionsFor(to, r);
+        const int p = l->pick[i];
+        const std::string_view key = a.count > 0 && p >= 0 && p < a.count ? a.list[p].key : "game";
+        int at = 0;
+        for (int k = 0; k < b.count; ++k) {
+            if (key == b.list[k].key) {
+                at = k;
+                break;
+            }
+        }
+        out.pick[i] = at;
+    }
+    if (to == Body::Heroine) {
+        detail::CarryRetired(*l, &out, Row::HerHair, Row::Hair);
+        detail::CarryRetired(*l, &out, Row::Brow, Row::Beard);
+    }
+    const int sounds = static_cast<int>(Row::Sounds);
+    out.pick[sounds] = SoundsAfterBodyChange(from, to, l->pick[sounds]);
+    out.body = BodyKey(to);
+    *l = out;
+    return true;
 }
 
 }  // namespace tsv::heroine

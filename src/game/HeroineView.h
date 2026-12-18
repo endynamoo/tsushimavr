@@ -3,8 +3,10 @@
 // Her own view: what the headset needs when the body is the Legends heroine's model
 // (docs/FEMALE-SAMURAI.md section 1.3 and stage 3; the owner, 2026-12-18: "Approved let's get it
 // done"). Pure data and arithmetic, no game, Windows or OpenXR code; tested by
-// heroine_data_selftest. Nothing reads it yet: the head row's `body heroine` swap and the VR
-// camera wire it in (the list in docs/FEMALE-SAMURAI.md section 7).
+// heroine_data_selftest. Wired 2026-12-18 (docs/FEMALE-SAMURAI.md 7.5): CameraProbe.cpp's eye offset
+// and calibration eye height on her mapped rig, SamuraiCreatorGame.cpp's head hide on her model.
+// HeadJointOf and HeadOf(body).block* are NOT used inside the pose hook: the VR body runs there on a
+// copy in HIS order (RigMap.h), where his 18 and 17..493 are her head and face.
 //
 // Two things live here:
 //   1. The per-body head: the camera's head joint, the skull, the eyes and the head's joint block,

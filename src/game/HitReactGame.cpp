@@ -19,6 +19,7 @@
 #include "game/RagdollDrive.h"  // Clock
 #include "game/RagdollGame.h"  // Owns
 #include "game/RealHit.h"      // Finishing, FinishTarget
+#include "game/RigMapGame.h"   // HisNamesFor: his names while the heroine's model is worn
 
 namespace tsv::hitreact {
 namespace {
@@ -110,7 +111,11 @@ void LearnJin(uintptr_t jin) {
     g_jinKnown = false;
     int32_t count = 0;
     uintptr_t hashes = 0;
-    if (!RigOf(jin, &count, &hashes) || count != kJinJoints ||
+    const bool read = RigOf(jin, &count, &hashes);
+    if (read && rigmap::HisNamesFor(&count, &hashes)) {
+        Log("%s: the player wears the heroine's rig: the hero's own names (read earlier) used", kSwitchName);
+    }
+    if (!read || count != kJinJoints ||
         !Read(hashes + static_cast<uintptr_t>(kJinNeck) * 8, g_jinBlock, sizeof(g_jinBlock)) ||
         !Read(hashes, g_jinBody, static_cast<size_t>(kJinNeck) * 8) ||
         !Read(hashes + static_cast<uintptr_t>(kJinLastHead + 1) * 8, g_jinBody + kJinNeck,

@@ -23,6 +23,7 @@
 #include "game/DecapGame.h"
 #include "game/DeathProbe.h"   // dismember: his palette, for the ragdoll's ownership
 #include "game/RagdollGame.h"  // dismember: ragdoll::Owns
+#include "game/RigMapGame.h"   // HisNamesFor: his names while the heroine's model is worn
 
 namespace tsv::dismember {
 namespace {
@@ -376,7 +377,9 @@ bool SharesJinsRig(uintptr_t jin, uintptr_t def) {
         uintptr_t jinDef = 0, hashes = 0;
         int32_t count = 0;
         g_rigJinCount = 0;
-        if (ReadValue(jin + kDefAt, &jinDef) && Rig(jinDef, &count, &hashes) && count == kJinJoints) {
+        const bool read = ReadValue(jin + kDefAt, &jinDef) && Rig(jinDef, &count, &hashes);
+        if (read) rigmap::HisNamesFor(&count, &hashes);  // the heroine's rig worn: the hero's own names
+        if (read && count == kJinJoints) {
             g_rigJin = jin;
             g_rigJinCount = count;
             for (int i = 0; i < kRigChecks; ++i) g_rigJinHash[i] = JointHash(hashes, count, kRigCheck[i]);

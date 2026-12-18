@@ -140,6 +140,20 @@ const Map* Armed(uint32_t count) {
 
 bool HisRigKnown() { return g_hisKnown.load(std::memory_order_relaxed); }
 
+int WornJoint(int jin) {
+    const Map* m = g_armed.load(std::memory_order_acquire);
+    return m ? WornOf(*m, jin) : jin;
+}
+
+bool HisNamesFor(int32_t* count, uintptr_t* hashes) {
+    if (!count || !hashes || *count != static_cast<int32_t>(appearance::kHeroineJoints) || !g_hisKnown.load()) {
+        return false;
+    }
+    *count = static_cast<int32_t>(kJin);
+    *hashes = reinterpret_cast<uintptr_t>(g_his.data());  // assigned once, before g_hisKnown; never freed
+    return true;
+}
+
 bool SwapReady(const char** why) {
     const bool ready = g_hisKnown.load() && !g_refused.load();
     if (why) *why = ready ? "" : g_why.load();

@@ -82,6 +82,7 @@ std::atomic<bool> g_faulted{false};
 std::atomic<bool> g_previewOn{false};
 bool g_headView = false;                 // g_mu: the page's Head view is shown
 std::atomic<bool> g_heroineWorn{false};  // the heroine's model is the hero's now (her face a group of it)
+std::atomic<bool> g_wornKnown{false};    // a model has been read in this run (g_heroineWorn says which)
 std::atomic<bool> g_heroineWanted{false};  // creator.txt `body heroine`
 
 std::string ReadAll(const std::wstring& path, bool* there) {
@@ -138,6 +139,32 @@ void FlushSave() {
     } else {
         Log("%s: saving %s FAILED (%s): %s", kName, kSaveName, why.c_str(), error.c_str());
     }
+}
+
+// Under g_mu: the look moved to the body worn (docs/FEMALE-SAMURAI.md 7.4), once the game's thread
+// has read a model in this run (before that the saved body stays, so a save made on her is not
+// re-picked on his lists at the boot). Each row re-picked by its key in the other body's list, the
+// Sounds row by HeroineVoice.h (hers with none: the Hunter's voice). True when it changed (the
+// caller flushes the save and the voice outside g_mu).
+bool SyncBodyLocked(const char* why) {
+    if (!g_wornKnown.load(std::memory_order_relaxed)) return false;
+    const heroine::Body worn =
+        g_heroineWorn.load(std::memory_order_relaxed) ? heroine::Body::Heroine : heroine::Body::Hero;
+    const Look before = g_saved.current;
+    if (!heroine::ChangeBody(&g_saved.current, worn)) return false;
+    Log("%s: BODY CHANGE (%s): the look moved to the %s model's lists, each row by its key (a key that "
+        "body has not: the game's own): %s (was %s)",
+        kName, why, worn == heroine::Body::Heroine ? "Legends heroine's" : "hero's",
+        Describe(g_saved.current).c_str(), Describe(before).c_str());
+    if (before.at(creator::Row::Sounds) != g_saved.current.at(creator::Row::Sounds)) {
+        Log("%s: BODY CHANGE: the Sounds row from none to the %s's voice (`%s`; her body's default, "
+            "HeroineVoice.h)",
+            kName, PickedOption(g_saved.current, creator::Row::Sounds).label,
+            herovoice::kClassSpeakers[g_saved.current.at(creator::Row::Sounds)]);
+    }
+    Replan();
+    SaveLocked("the body changed");
+    return true;
 }
 
 // Under g_mu: tsushimavr_look.json, once.
@@ -213,6 +240,7 @@ ingamemenu::PageContent Content() {
     s.soundSeen = gamesound::LastSwitch(nullptr, nullptr);
     s.headHidden = headwear::SkipsReady();  // the head left out of the player's own view
     s.heroine = g_heroineWorn.load(std::memory_order_relaxed);
+    if (g_config.on) SyncBodyLocked("the page");  // the rows read the worn body's lists (saved at the next tick)
     if (!g_config.on) {
         ingamemenu::PageContent off;
         off.title = kPageName;
@@ -243,6 +271,7 @@ bool Row(const std::string& id, std::string* status) {
             if (status) *status = head ? "Head" : "Samurai";
             return true;
         }
+        SyncBodyLocked("a row clicked");
         const Look before = g_saved.current;
         Missing missing;
         {
@@ -451,19 +480,15 @@ void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
     std::vector<uint64_t> keys;
     std::vector<headwear::Part> what;
     int groups = 0, missing = 0;
-    // His meshes, then the heroine's face, brows and hairs (only groups of her model: on his,
-    // they are all "not on it", and the reverse).
-    for (int i = 0; i < kHeroMeshCount + kHeroineMeshCount; ++i) {
-        const char* mesh = i < kHeroMeshCount ? kHeroMeshes[i] : kHeroineMeshes[i - kHeroMeshCount];
-        const headwear::Part part = HeadHidePart(HeadHideOf(mesh));
-        if (part == headwear::Part::None) continue;
-        const intptr_t record = GroupOf(pawn, def, GroupHash(mesh));
+    // One group's parts' draw keys, as the part `part` of the head.
+    const auto take = [&](uint64_t hash, headwear::Part part) {
+        const intptr_t record = GroupOf(pawn, def, hash);
         if (record <= 0) {
             ++missing;
-            continue;
+            return;
         }
         uint16_t range[2] = {0, 0};
-        if (!Read(static_cast<uintptr_t>(record), range, sizeof(range))) continue;
+        if (!Read(static_cast<uintptr_t>(record), range, sizeof(range))) return;
         ++groups;
         for (int p = range[0]; p < range[1] && p < partCount; ++p) {
             const uintptr_t mesh = Get<uintptr_t>(parts + static_cast<uintptr_t>(p) * kPartSize, 0);
@@ -472,8 +497,35 @@ void PublishHeadKeys(uintptr_t pawn, uintptr_t def) {
             keys.push_back(key);
             what.push_back(part);
         }
+    };
+    // The heroine's model (her face a group of it): her own list of head pieces (HeroineView.h
+    // kHeadPieces, 67: her face, brows, hairs, masks, helmets, hats, bands, blindfolds); his name
+    // rule would miss 11 of them. Else his meshes, then her face, brows and hairs (not on his).
+    const bool her = GroupOf(pawn, def, GroupHash(kHeroineFace)) > 0;
+    if (her) {
+        for (const heroine::HeadPiece& p : heroine::kHeadPieces) {
+            const headwear::Part part = p.part == heroine::HidePart::Face   ? headwear::Part::Face
+                                        : p.part == heroine::HidePart::Hair ? headwear::Part::Hair
+                                        : p.part == heroine::HidePart::Mask ? headwear::Part::Mask
+                                                                            : headwear::Part::Helmet;
+            take(heroine::GroupHash(p.group), part);
+        }
+    } else {
+        for (int i = 0; i < kHeroMeshCount + kHeroineMeshCount; ++i) {
+            const char* mesh = i < kHeroMeshCount ? kHeroMeshes[i] : kHeroineMeshes[i - kHeroMeshCount];
+            const headwear::Part part = HeadHidePart(HeadHideOf(mesh));
+            if (part == headwear::Part::None) continue;
+            take(GroupHash(mesh), part);
+        }
     }
     const int unknown = headwear::SetWornKeys(keys.data(), what.data(), static_cast<int>(keys.size()));
+    if (her) {
+        Log("%s: head pieces' draw keys given to the head hide: %zu part(s) of %d of the heroine's %d head pieces "
+            "(her face, brows, hairs, masks, helmets, hats and bands; %d not on the model); %d of the keys NOT in "
+            "its built-in table (hidden through the eyes only from now)",
+            kName, keys.size(), groups, heroine::kHeadPieceCount, missing, unknown);
+        return;
+    }
     Log("%s: head pieces' draw keys given to the head hide: %zu part(s) of %d face, hair, beard, mask and "
         "head-piece group(s) of the model (%d not on it); %d of the keys NOT in its built-in table (hidden through "
         "the eyes only from now)",
@@ -535,9 +587,15 @@ void LogPlanGroups(uintptr_t pawn) {
 // and rank, so wearing each armour once in the game's menu names its true set (research 8.4).
 constexpr uint64_t kOwnEveryMs = 2000;
 uint64_t g_ownAt = 0;
+void WatchOwnHer(uintptr_t pawn, uintptr_t def);  // below: the census of her model's groups
+
 void WatchOwn(uintptr_t pawn, uintptr_t def, uint64_t now) {
     if (now - g_ownAt < kOwnEveryMs) return;
     g_ownAt = now;
+    if (g_heroineWorn.load(std::memory_order_relaxed)) {
+        WatchOwnHer(pawn, def);
+        return;
+    }
     std::vector<std::string> outfit, head, body;
     uint64_t sig = 1469598103934665603ull;
     for (int i = 0; i < kHeroMeshCount; ++i) {
@@ -566,6 +624,64 @@ void WatchOwn(uintptr_t pawn, uintptr_t def, uint64_t now) {
     LogList("  the outfit the game shows", outfit);
     LogList("  the hair, beard, mask and head pieces the game shows", head);
     LogList("  the body's groups the game removed", body);
+}
+
+// The heroine's model (docs/FEMALE-SAMURAI.md stage 2, 7.4): every group of the model that no row
+// of the look decides, read from the model's own group index (its hash and record), logged when
+// the shown set changes (after a spawn and after each gear refresh: what the game puts on her with
+// the story's gear on). Named by HeroineLooks.h's table (its kind), else by hash: one of her 93
+// unnamed rows, or a hash not in her table at all (another model than hers).
+void WatchOwnHer(uintptr_t pawn, uintptr_t def) {
+    const uintptr_t groups = Get<uintptr_t>(def + kGroups, 0);
+    const int32_t n = Get<int32_t>(def + kGroupCount, -1);
+    if (!groups || n <= 0 || n > kMostGroups) return;
+    const uintptr_t index = groups + static_cast<uintptr_t>(n) * kGroupSize;
+    std::vector<std::string> named, unnamed, unknown;
+    int shown = 0, removed = 0, planned = 0, notRead = 0;
+    uint64_t sig = 1469598103934665603ull;
+    for (int32_t i = 0; i < n; ++i) {
+        uint64_t hash = 0, record = 0;
+        if (!Read(index + static_cast<uintptr_t>(i) * 16, &hash, sizeof(hash)) ||
+            !Read(index + static_cast<uintptr_t>(i) * 16 + 8, &record, sizeof(record)) || record < 0x10000) {
+            ++notRead;
+            continue;
+        }
+        bool decided = false;
+        for (const Entry& e : g_entries) decided = decided || e.want.hash == hash;
+        if (decided) {
+            ++planned;
+            continue;
+        }
+        const int r = Removed(pawn, static_cast<uintptr_t>(record));
+        if (r < 0) {
+            ++notRead;
+            continue;
+        }
+        sig = (sig ^ (hash + static_cast<uint64_t>(r))) * 1099511628211ull;
+        if (r == 1) {
+            ++removed;
+            continue;
+        }
+        ++shown;
+        char hex[24];
+        std::snprintf(hex, sizeof(hex), "#%016llX", static_cast<unsigned long long>(hash));
+        if (const heroine::Group* g = heroine::GroupOf(hash)) {
+            named.push_back(std::string(g->name) + " (" + heroine::KindName(g->kind) + ")");
+        } else {
+            bool hers = false;
+            for (const heroine::Unnamed& u : heroine::kUnnamed) hers = hers || u.hash == hash;
+            (hers ? unnamed : unknown).push_back(hex);
+        }
+    }
+    if (sig == g_ownSig) return;
+    g_ownSig = sig;
+    Log("%s: the heroine's model: %d group(s) (her package's index has %d); the game shows %d no row decides "
+        "(%zu named, %zu of her unnamed rows, %zu NOT in her table), %d removed, %d decided by the look, %d not read",
+        kName, n, heroine::kIndexRows, shown, named.size(), unnamed.size(), unknown.size(), removed, planned,
+        notRead);
+    LogList("  her groups the game shows", named);
+    LogList("  her unnamed groups the game shows (by hash)", unnamed);
+    LogList("  groups shown that are NOT in her table (by hash)", unknown);
 }
 
 void Resolve(uintptr_t pawn, uintptr_t def, uint32_t version) {
@@ -683,14 +799,51 @@ void PublishMissing(uintptr_t pawn, uintptr_t def) {
         std::lock_guard lock(g_mu);
         c = g_config;
     }
-    const auto onModel = [&](const std::string& mesh) { return GroupOf(pawn, def, GroupHash(mesh)) > 0; };
-    const bool heroine = onModel(kHeroineFace);
+    const bool heroine = GroupOf(pawn, def, GroupHash(kHeroineFace)) > 0;
+    // Her lists' words are her groups' names or `#<hash>` (HeroineLooks.h); his are his meshes.
+    const auto onModel = [&](const std::string& mesh) {
+        return GroupOf(pawn, def, heroine ? heroine::WordGroupHash(mesh) : GroupHash(mesh)) > 0;
+    };
     g_heroineWorn.store(heroine);
+    g_wornKnown.store(true);
     int herOn = 0;
     for (int i = 0; i < kHeroineMeshCount; ++i) herOn += onModel(kHeroineMeshes[i]) ? 1 : 0;
     Log("%s: the model worn: %s (the heroine's face, brows and hairs on it: %d of %d); the Head view shows %s", kName,
         heroine ? "the Legends heroine's" : "the hero's", herOn, kHeroineMeshCount,
-        heroine ? "her Hair, Brow and Band" : "his Hair, Beard and Band");
+        heroine ? "her Hair and Brows (her lists: HeroineLooks.h)" : "his Hair, Beard and Band");
+    if (heroine) {
+        // Her rows' options (HeroineLooks.h) none of whose groups is on the model: skipped by Click.
+        const heroine::Body body = heroine::Body::Heroine;
+        int herGroups = 0;
+        for (const heroine::Group& g : heroine::kGroups) herGroups += GroupOf(pawn, def, g.hash) > 0 ? 1 : 0;
+        Missing m;
+        std::vector<std::string> none, partly;
+        for (const creator::Row r : kMeshRows) {
+            const Options o = heroine::OptionsFor(body, r);
+            for (int i = 1; i < o.count && i < 64; ++i) {
+                const Coverage cov = CoverageOf(heroine::HerMeshesOf(r, i, c), onModel);
+                if (!cov.meshes) continue;
+                if (cov.None()) {
+                    m.bits[static_cast<int>(r)] |= 1ull << i;
+                    none.push_back(std::string(heroine::HerRowKey(r)) + " " + o.list[i].key);
+                } else if (cov.Partly()) {
+                    std::string what = std::string(heroine::HerRowKey(r)) + " " + o.list[i].key + " (";
+                    for (size_t k = 0; k < cov.missing.size(); ++k) what += (k ? " " : "") + cov.missing[k];
+                    partly.push_back(what + ")");
+                }
+            }
+        }
+        {
+            std::lock_guard lock(g_missingMu);
+            g_missingOptions = m;
+        }
+        Log("%s: her named groups on the model: %d of %d (the model has %d group(s)); %zu of her options not on it, "
+            "skipped by their rows; %zu shown in part",
+            kName, herGroups, heroine::kGroupCount, Get<int32_t>(def + kGroupCount, -1), none.size(), partly.size());
+        LogList("  her options skipped (none of their groups on the model)", none);
+        LogList("  her options shown in part (the groups not on the model)", partly);
+        return;
+    }
     int on = 0;
     std::vector<std::string> notOn;
     for (int i = 0; i < kHeroMeshCount; ++i) {
@@ -1027,12 +1180,19 @@ void ReadSwitch(const std::wstring& dir) {
         hook = g_config.on && g_config.sounds && g_config.soundsTest && !g_soundHooked.load();
         g_heroineWanted.store(g_config.on && g_config.heroine);
         if (g_config.on) FollowSlotsLocked();
+        if (g_config.on) SyncBodyLocked("the model worn");
         g_previewEnabled.store(g_config.on && g_config.preview);
         g_previewDistance.store(g_config.distanceCm);
         g_previewSide.store(g_config.sideDeg);
         g_previewOrbit.store(g_config.orbitDeg);
     }
     if (g_heroineWanted.load()) HookPick();
+    bool probe = false;
+    {
+        std::lock_guard lock(g_mu);
+        probe = g_config.masakoProbe;
+    }
+    herovoice::SetMasakoProbe(probe);  // creator.txt `masako_probe`: log only (HeroineVoice.h)
     KeepTime(GetTickCount64());
     ApplyVoice();
     herovoice::Tick(GetTickCount64());

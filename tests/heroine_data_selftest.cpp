@@ -449,13 +449,16 @@ int main() {
                 ++missed;
                 continue;
             }
-            const bool same = (p.part == HidePart::Hair && as == creator::HideAs::Hair) ||
+            const bool same = (p.part == HidePart::Face && as == creator::HideAs::Face) ||
+                              (p.part == HidePart::Hair && as == creator::HideAs::Hair) ||
                               (p.part == HidePart::Mask && as == creator::HideAs::Mask) ||
                               (p.part == HidePart::Helmet && as == creator::HideAs::Helmet);
             agrees = agrees && same;
         }
         std::printf("hide: his name rule misses %d of her %d head pieces\n", missed, kHeadPieceCount);
-        Check("hide: his name rule misses her face, brows, band and blindfolds (11)", missed == 11);
+        // The head row's HeadHideOf names her face and brows since 2026-12-18 (this list was written
+        // before that merge: 11 then); it still misses the hairband and the 3 blindfolds.
+        Check("hide: his name rule misses her hairband and blindfolds (4)", missed == 4);
         Check("hide: where his rule names one, it agrees", agrees);
     }
 
@@ -498,6 +501,72 @@ int main() {
         Check("probe: 10 of 17, offered", Contains(rich.Summary(), "Masako can be offered"));
         Check("probe: out of range", probe.Note(-1, true).empty() && probe.Note(kEffortLineCount, true).empty());
     }
+    // The probe's answer is hers only when the found file's speaker is masako (the resolver's
+    // one-speaker fallback answers a line only the hero has with his file).
+    Check("probe: her file", MasakoFile("b_exert_combat_damage~masako+01") && MasakoFile("b_exert_death~masako"));
+    Check("probe: not hers", !MasakoFile("b_exert_combat_kill~hero+02") && !MasakoFile("b_exert_x~masakox+01") &&
+                                 !MasakoFile("masako") && !MasakoFile("") && !MasakoFile("b_exert_x~yuna+01"));
+
+    // --- The wiring (docs/FEMALE-SAMURAI.md 7.4): her sets tagged, the body change ----------------
+    {
+        const std::vector<creator::MeshSet> sets = HerSets("set look hunter reiko_raid\n");
+        Check("wire: her sets are tagged hers (his MeshesOf skips them)", sets.size() == 1 && sets[0].her);
+        creator::Config c;
+        c.sets = sets;
+        Check("wire: his look 'hunter' keeps its own meshes",
+              creator::MeshesOf(Row::Look, creator::OptionIndex(Row::Look, "hunter"), c) ==
+                  creator::kLooks[creator::OptionIndex(Row::Look, "hunter")].meshes);
+        Check("wire: her look 'hunter' takes the set", HerMeshesOf(Row::Look, HerOptionIndex(Row::Look, "hunter"), c) ==
+                                                           "reiko_raid");
+        creator::Config his;
+        creator::MeshSet s;
+        s.row = Row::Look;
+        s.key = "hunter";
+        s.meshes = "hero_archer_armor_rank1";
+        his.sets.push_back(s);
+        Check("wire: his set is not hers", HerMeshesOf(Row::Look, HerOptionIndex(Row::Look, "hunter"), his) ==
+                                                kLooks[HerOptionIndex(Row::Look, "hunter")].meshes);
+    }
+    {
+        creator::Look l;  // his body
+        l.pick[static_cast<int>(Row::Hair)] = creator::OptionIndex(Row::Hair, "ronin");
+        l.pick[static_cast<int>(Row::Mask)] = creator::OptionIndex(Row::Mask, "oni_3");
+        l.pick[static_cast<int>(Row::Helmet)] = creator::OptionIndex(Row::Helmet, "hidden");
+        l.pick[static_cast<int>(Row::Look)] = creator::OptionIndex(Row::Look, "samurai_ink");
+        l.pick[static_cast<int>(Row::Band)] = creator::OptionIndex(Row::Band, "band_2");
+        creator::Look same = l;
+        Check("change: to the same body, nothing", !ChangeBody(&same, Body::Hero) && same == l);
+        creator::Look her = l;
+        Check("change: to hers", ChangeBody(&her, Body::Heroine) && her.body == "heroine");
+        Check("change: a mask keeps its key", her.at(Row::Mask) == HerOptionIndex(Row::Mask, "oni_3") &&
+                                                  her.at(Row::Mask) > 0);
+        Check("change: helmet hidden stays hidden", her.at(Row::Helmet) == HerOptionIndex(Row::Helmet, "hidden") &&
+                                                        her.at(Row::Helmet) == 1);
+        Check("change: a key she shares stays (Samurai Ink)", her.at(Row::Look) == HerOptionIndex(Row::Look, "samurai_ink"));
+        Check("change: a key she has not is the game's (his Ronin hair, his band)",
+              her.at(Row::Hair) == 0 && her.at(Row::Band) == 0);
+        Check("change: none becomes the Hunter's voice on her", her.at(Row::Sounds) == kSoundsHunter);
+        creator::Look back = her;
+        Check("change: back to his", ChangeBody(&back, Body::Hero) && back.body == "hero" &&
+                                         back.at(Row::Mask) == creator::OptionIndex(Row::Mask, "oni_3") &&
+                                         back.at(Row::Helmet) == 1 && back.at(Row::Hair) == 0);
+        Check("change: the voice stays the Hunter's going back (a choice now)", back.at(Row::Sounds) == kSoundsHunter);
+        creator::Look classy = l;
+        classy.pick[static_cast<int>(Row::Sounds)] = 3;
+        ChangeBody(&classy, Body::Heroine);
+        Check("change: a class chosen stays", classy.at(Row::Sounds) == 3);
+        // The head row's retired her rows carried to her own rows by their group.
+        creator::Look old;
+        old.pick[static_cast<int>(Row::HerHair)] = creator::OptionIndex(Row::HerHair, "tomoe");
+        old.pick[static_cast<int>(Row::Brow)] = creator::OptionIndex(Row::Brow, "brow_4");
+        ChangeBody(&old, Body::Heroine);
+        Check("change: the retired her_hair tomoe is her Hair 7", old.at(Row::Hair) == HerOptionIndex(Row::Hair, "hair_7") &&
+                                                                     old.at(Row::HerHair) == 0);
+        Check("change: the retired brow 4 is her Brows 4", old.at(Row::Beard) == HerOptionIndex(Row::Beard, "brows_4") &&
+                                                               old.at(Row::Brow) == 0);
+    }
+    Check("calibration: the eye's drop over the shoulders 1.51 less on her",
+          Near(EyeUpCmFor(Body::Heroine, 169.0f) - 169.0f, -1.51f) && EyeUpCmFor(Body::Hero, 169.0f) - 169.0f == 0.0f);
 
     std::printf("heroine_data_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

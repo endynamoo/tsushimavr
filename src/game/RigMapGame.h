@@ -23,4 +23,16 @@ bool HisRigKnown();
 // pick): his rig known, and no refusal of hers in this run. `why` (if given): the reason when not.
 bool SwapReady(const char** why);
 
+// For the readers of the hero's palette OUTSIDE the pose hook (any thread): his joint number `jin`
+// on the worn model's rig. While a rig is mapped (the heroine's, `body heroine`) the same name's
+// joint there (RigMap.h WornOf; -1 none); otherwise `jin` itself (the hero's own rig: unchanged).
+int WornJoint(int jin);
+
+// For the readers that learn "the hero's names" from the player's pawn (ragdoll, hit reactions,
+// decapitation, dismemberment: an enemy's rig is matched to his by name): when the pawn wears the
+// heroine's 658-joint rig and his own 655 names were read earlier in this run, `*count` and
+// `*hashes` become his (655, our copy of them) so those readers keep working on enemies. True when
+// replaced. With any other rig nothing changes (the hero's: as before).
+bool HisNamesFor(int32_t* count, uintptr_t* hashes);
+
 }  // namespace tsv::rigmap

@@ -384,6 +384,34 @@ hers) (1 of 17 lines asked; log only, nothing played)` and `heroine voice: probe
 17 effort line(s) asked (the Hunter's voice answered 9 of 17): fewer than the Hunter's voice: not
 offered` (the selftest's examples).
 
+### 7.5 Wired (`feat/heroine-wire`, 2026-12-18; untested in the game)
+
+Everything stays behind creator.txt `body heroine` (not by default): with the hero's model worn
+nothing of it runs (his lists, his plan, his eye offset, every joint number his).
+
+| 7.4 item | Done | Where |
+|---|---|---|
+| Plan, OptionsOf users, row titles | `Look::body` is now the body the look is on; every row reads `heroine::OptionsFor(body, r)` (`OptionsForBody`), `Plan` returns `HerPlan` on her body, titles and log keys `HerRowTitle`/`HerRowKey` (Beard reads "Brows"); `Click` refuses a row her body has none of (Band) | SamuraiCreator.h |
+| ParseConfig | each `set` line also read by `HerSets` (the raw line, so `#<hash>` words survive the comment strip); her sets are tagged (`MeshSet::her`): his `MeshesOf` skips them, her `HerMeshesOf` reads only them. A key both lists have (`hunter`, `samurai_ink`, ...) gives a set for each body. `masako_probe` understood | SamuraiCreator.h, HeroineLooks.h |
+| The save | `LookJson` writes her keys under the same row keys (`beard` holds `brows_N`); `LookOf` reads `body` first and its keys against that body's lists | SamuraiCreator.h |
+| The body change | `heroine::ChangeBody`: each row re-picked by key, Sounds by `SoundsAfterBodyChange`; the head row's two retired rows (`her_hair`, `brow`) carried to her Hair/Brows by their group. The game side moves the current look to the worn model's body (`SyncBodyLocked`: the control thread's tick, the page, a click), only after a model was read this run | HeroineLooks.h, SamuraiCreatorGame.cpp |
+| The Head view on her | Hair, Brows, Back (no Band row: her bands are Helmet options); the head row's `her_hair`/`brow` rows are no longer shown (kept for old saves) | SamuraiCreator.h |
+| PublishHeadKeys | on her model the 67 `kHeadPieces` by `GroupHash` | SamuraiCreatorGame.cpp |
+| The census (stage 2) | on her model `WatchOwnHer` walks the model's own group index every 2 s and logs when the shown set changes: her named groups (with their kind), her unnamed rows by hash, and hashes not in her table at all; `PublishMissing` checks her options against the model (by `WordGroupHash`) | SamuraiCreatorGame.cpp |
+| Camera | `EyeOffsetNow()`: `EyeOffsetFor` while her 658-joint rig is the mapped one (`rigmap::ArmedCount`), at all four readers of `eye_offset.txt` (the view, the centring, the saddle lift, the cutscene view); the calibration's eye height by `EyeUpCmFor` (`CalibrationJin`) | CameraProbe.cpp |
+| Not done on purpose | `HeadJointOf`, `HeadOf(body).blockFirst/Last` for EyeAnchor/NearCull: the VR body runs on a copy in HIS order (RigMap.h), so his 18 and 17..493 ARE her head and face there; her numbers would be wrong inside the pose hook | |
+| Masako probe | in the resolver hook, the line asked first with `masako` into the same `out` (the real call writes it again, as the silence's second ask does), found only if the file's speaker is `masako` (`MasakoFile`); not with the pawn's own voice field set | HeroVoiceGame.cpp |
+| Role map gaps | `rigmap::WornJoint` (his number on the mapped rig, `WornOf`): GrassTouchGame.cpp's arm joints, CameraProbe.cpp `ReadHero`'s head fallback. `rigmap::HisNamesFor`: the five readers that learn "Jin's names" from the player's pawn (Ragdoll, HitReact, HitReactBody, Decap, Dismember `SharesJinsRig`) used to fail on her 658 joints (enemy ragdolls, hit reactions and severed heads would stop while she is worn); they now use his names read earlier in the run | RigMap.h, RigMapGame.*, those files |
+
+Checked and not a gap: `BloodGame.cpp` (reads the request's own joint, the game's number),
+`GashGame.cpp` (a blade's root), `MoveSolveGame.cpp` (`rbp+0x278` is a stack slot),
+`RescueGame.cpp` (a brain's field), `KanashibariGame.cpp` and `DeathProbeGame.cpp` (enemies),
+SpiritStart/StoryStamp (`camera::HeroJoints` already says 655 for the mapped rig).
+
+Still open: `RagdollDrive.h BlocksByName` on HER rig (657 `Outside`) matters only if the player's
+own body is ever handed to the ragdoll or the hit reactions (not seen); the self-blood seam
+(SelfBlood.h) on her meshes; the 8 leaking `~hero` efforts (stage 0, the class-sounds agent).
+
 ## Addresses and offsets (build v1053.9.1110.1020)
 
 | What | Where |

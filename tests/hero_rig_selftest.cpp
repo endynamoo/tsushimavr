@@ -338,6 +338,20 @@ void RigMapChecks() {
     Check("map: her R hand at his number", m.fromJin[561] == 582 && m.toJin[582] == 561);
     Check("map: her face follows her head", m.follows[17] == 16 && m.follows[84] == 16 && m.follows[16] == -1);
     Check("map: his own stand-ins are shared joints", m.fromJin[m.standIn[20]] >= 0 && m.standIn[18] == 18);
+    // His numbers on her palette, for the readers outside the pose hook (GrassTouchGame.cpp's arms,
+    // CameraProbe.cpp's head fallback: RigMapGame.h WornJoint).
+    Check("worn: his R hand is her 582, his head her 16", rigmap::WornOf(m, 561) == 582 && rigmap::WornOf(m, 18) == 16);
+    Check("worn: one of his own joints is her joint for its stand-in",
+          rigmap::WornOf(m, 20) == m.fromJin[m.standIn[20]] && rigmap::WornOf(m, 20) >= 0);
+    Check("worn: the root's -1 and numbers past his rig unchanged",
+          rigmap::WornOf(m, -1) == -1 && rigmap::WornOf(m, 700) == 700);
+    {
+        rigmap::Map own;
+        rigmap::Build(r.his.data(), rigmap::kJin, r.his.data(), rigmap::kJin, &own);
+        bool same = true;
+        for (int i = 0; i < static_cast<int>(rigmap::kJin); ++i) same = same && rigmap::WornOf(own, i) == i;
+        Check("worn: on his own rig every joint is itself", same);
+    }
 
     std::vector<float> hers(ap::kHeroineJoints * 16), copy(rigmap::kJin * 16), before;
     for (uint32_t j = 0; j < ap::kHeroineJoints; ++j) {

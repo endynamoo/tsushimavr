@@ -20,6 +20,11 @@ void Set(int option, Scope scope);
 // Once a second or so, any thread (the creator's control thread): the minute's tally line.
 void Tick(uint64_t nowMs);
 
+// creator.txt `masako_probe` (game/HeroineVoice.h; any thread): each hero effort line the hook sees
+// is asked once more with the speaker `masako` and the answer logged, once a line, then a summary.
+// Log only: what plays never changes. Needs the hook in (the voice scope not Off).
+void SetMasakoProbe(bool on);
+
 }  // namespace tsv::herovoice
 
 // The game hero's efforts and breaths (game/HeroGrunts.h, docs/SAMURAI-CREATOR-RESEARCH.md 9):

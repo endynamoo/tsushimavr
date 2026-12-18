@@ -19,9 +19,9 @@
 // for a while)" half a second after every opening, and no "creator: preview ON" ever), so the
 // page asks the menu for a near stop instead (preview_time).
 //
-// Player-facing text is gender-neutral ("you", "your samurai"). The body is the hero's model for
-// now; `body` is in the save (always "hero") so a body choice (the Legends heroine, the woman
-// option) can be added next to it later without a new save version.
+// Player-facing text is gender-neutral ("you", "your samurai"). `body` is in the save: "hero", or
+// "heroine" for a look made while the Legends heroine's model was worn (creator.txt `body heroine`;
+// the body section below); version 1 either way.
 //
 // creator.txt (the same as `on` with no file; the mod ships it with `on`):
 //   off                       nothing of it: no page, no look, no sounds
@@ -44,13 +44,24 @@
 //                             98 barks (his mission and tale dialogue stays); `off` the game's own
 //   set <row> <key> <mesh>... the meshes an option shows instead of its own (row: hair, beard,
 //                             look, mask, helmet, band, brow, her_hair; an option that shows
-//                             meshes), for trying the sets in the headset without a build
+//                             meshes), for trying the sets in the headset without a build; her
+//                             options' keys too (HeroineLooks.h HerSets: row hair, brows or
+//                             beard, look, mask, helmet; `#` and 16 hex digits names one of her
+//                             groups by its hash), used while her model is worn
 //   body hero|heroine         the player's model (default hero): `heroine` is the Legends
 //                             heroine's, from the next load, and only while the VR body can run
 //                             on her rig (RigMap.h; SamuraiCreatorGame.cpp refuses it otherwise)
+//   masako_probe              log only (HeroineVoice.h): whether the speaker `masako` has each of
+//                             the hero's effort lines; nothing played or changed
 //
 // The page's first view: Head (a link to the Head view: hair, beard, band; on the heroine's model
 // her hair and brows), Look, Mask, Helmet, Sounds, Reset.
+//
+// The body (2026-12-18, the heroine wiring, docs/FEMALE-SAMURAI.md 7.4): `Look::body` is the model
+// the look was made on. With the heroine's ("heroine") every row reads her lists
+// (HeroineLooks.h OptionsFor: Hair her 10, the Beard row her Brows, Look, Mask, Helmet hers), the
+// plan is hers (HerPlan), and a change of body re-picks each row by its key (ChangeBody). With the
+// hero's, everything is as before.
 // '#' starts a comment.
 //
 // tsushimavr_look.json (in the game folder, beside tsushimavr_gear.json): the look now
@@ -70,6 +81,8 @@
 #include "game/CameraMath.h"
 #include "game/HeroGrunts.h"
 #include "game/HeroVoice.h"
+#include "game/HeroineView.h"
+#include "game/HeroineVoice.h"
 #include "game/InGameMenu.h"
 #include "launcher/Json.h"
 
@@ -641,6 +654,10 @@ inline constexpr Option kBands[] = {
 
 // The heroine's rows (her model only, research 10.1). Her brow sets' mesh names carry people's
 // names: the page numbers them. Her hairs by their meshes' own words.
+// RETIRED from the page on 2026-12-18 (the heroine wiring): on her body the Hair and Beard rows read
+// her own lists (HeroineLooks.h: Hair 1..10, Brows 1..6), so these two rows are never shown. They
+// stay so a save written with them still reads; a pick of them is carried to her Hair and Beard
+// rows when the body becomes hers (HeroineLooks.h ChangeBody).
 inline constexpr Option kBrows[] = {
     {"game", "game's", ""},
     {"brow_1", "1", "jpf_eyebrow_chenlynn"},
@@ -716,11 +733,30 @@ inline Options OptionsOf(Row r) {
     }
 }
 
+}  // namespace tsv::creator
+
+// The heroine's lists and plan (HeroineLooks.h, included at the end of this file: it needs the
+// types above and below). Declared here so the rows below read the lists of the look's body.
+namespace tsv::heroine {
+inline creator::Options OptionsFor(Body body, creator::Row r);
+inline const char* HerRowTitle(creator::Row r);
+inline const char* HerRowKey(creator::Row r);
+}  // namespace tsv::heroine
+
+namespace tsv::creator {
+
+// The look's body (Look::body below; anything but "heroine" is the hero's).
+inline bool HerBody(const std::string& body) { return heroine::BodyOf(body) == heroine::Body::Heroine; }
+// A row's options for a body: his lists, or hers on the heroine's body (some of his rows none).
+inline Options OptionsForBody(const std::string& body, Row r) { return heroine::OptionsFor(heroine::BodyOf(body), r); }
+inline const char* RowTitleFor(const std::string& body, Row r) { return HerBody(body) ? heroine::HerRowTitle(r) : RowTitle(r); }
+inline const char* RowKeyFor(const std::string& body, Row r) { return HerBody(body) ? heroine::HerRowKey(r) : RowKey(r); }
+
 // --- The look ------------------------------------------------------------------------------------
 
 struct Look {
     int pick[kRows] = {};  // an option of each row; 0 the game's own
-    std::string body = "hero";              // the model (only the hero's for now)
+    std::string body = "hero";              // the model the look is on: "hero" or "heroine" (its lists)
 
     int at(Row r) const { return pick[static_cast<int>(r)]; }
     bool Game() const {
@@ -738,18 +774,24 @@ struct Look {
     bool operator!=(const Look& o) const { return !(*this == o); }
 };
 
+// A row of the look's body with no list (on hers: Band and the retired Brow and HerHair): the game's.
+inline constexpr Option kNotOffered = {"game", "game's", ""};
+
 inline const Option& PickedOption(const Look& l, Row r) {
-    const Options o = OptionsOf(r);
+    const Options o = OptionsForBody(l.body, r);
+    if (o.count <= 0) return kNotOffered;
     const int i = l.at(r);
     return o.list[i >= 0 && i < o.count ? i : 0];
 }
 
-// The look in one line, for the log.
+// The look in one line, for the log (on her body the rows she has, by her rows' names).
 inline std::string Describe(const Look& l) {
     std::string out;
+    const bool her = HerBody(l.body);
     for (int i = 0; i < kRows; ++i) {
         const Row r = static_cast<Row>(i);
-        out += std::string(i ? ", " : "") + RowKey(r) + " " + PickedOption(l, r).key;
+        if (her && OptionsForBody(l.body, r).count <= 0) continue;
+        out += std::string(out.empty() ? "" : ", ") + RowKeyFor(l.body, r) + " " + PickedOption(l, r).key;
     }
     return out + " (body " + l.body + ")";
 }
@@ -760,6 +802,7 @@ struct MeshSet {
     Row row = Row::Look;
     std::string key;     // the option's
     std::string meshes;  // space-separated
+    bool her = false;    // an option of the heroine's lists (HeroineLooks.h HerSets), else his
 };
 
 struct Config {
@@ -778,8 +821,17 @@ struct Config {
     // `body heroine`: the Legends heroine's model for the player (stage 3 of research 10.5), from the
     // next load; refused (the hero's stays) unless the VR body can run on her rig. Not by default.
     bool heroine = false;
+    bool masakoProbe = false;  // `masako_probe` (HeroineVoice.h): log only
     int unknown = 0;  // lines not understood
 };
+
+}  // namespace tsv::creator
+
+namespace tsv::heroine {
+inline std::vector<creator::MeshSet> HerSets(std::string_view text);
+}  // namespace tsv::heroine
+
+namespace tsv::creator {
 
 inline constexpr float kLeastDistanceCm = 120.0f, kMostDistanceCm = 400.0f;
 inline constexpr float kMostSideDeg = 80.0f;
@@ -855,6 +907,7 @@ inline Config ParseConfig(const std::string& text, bool present) {
         size_t to = text.find('\n', from);
         if (to == std::string::npos) to = text.size();
         std::string line = text.substr(from, to - from);
+        const std::string raw = line;  // her `set` lines keep their `#<hash>` words (HerSets)
         from = to + 1;
         const size_t hash = line.find('#');
         if (hash != std::string::npos) line.resize(hash);
@@ -865,6 +918,9 @@ inline Config ParseConfig(const std::string& text, bool present) {
         float v = 0.0f;
         if (w.size() == 1 && (w[0] == "on" || w[0] == "off")) {
             ok = detail::OnOff(w[0], &c.on);
+        } else if (w.size() == 1 && w[0] == heroine::kProbeWord) {
+            c.masakoProbe = true;
+            ok = true;
         } else if (w.size() == 2 && w[0] == "preview") {
             ok = detail::OnOff(w[1], &c.preview);
         } else if (w.size() == 2 && w[0] == "sounds" && w[1] == "test") {
@@ -933,6 +989,13 @@ inline Config ParseConfig(const std::string& text, bool present) {
                 ok = true;
             }
         }
+        if (w[0] == "set") {
+            // Her options' keys (HeroineLooks.h): read from the line as written, `#<hash>` words kept.
+            for (MeshSet& s : heroine::HerSets(raw)) {
+                c.sets.push_back(s);
+                ok = true;
+            }
+        }
         if (!ok) ++c.unknown;
     }
     return c;
@@ -944,7 +1007,7 @@ inline std::string MeshesOf(Row r, int index, const Config& c) {
     if (index < 0 || index >= o.count) return std::string();
     std::string out = o.list[index].meshes;
     for (const MeshSet& s : c.sets) {
-        if (s.row == r && s.key == o.list[index].key) out = s.meshes;
+        if (!s.her && s.row == r && s.key == o.list[index].key) out = s.meshes;
     }
     return out;
 }
@@ -961,6 +1024,14 @@ struct GroupWant {
 };
 
 inline uint64_t GroupHash(const std::string& mesh) { return appearance::NameHash((mesh + "_grp").c_str()); }
+
+}  // namespace tsv::creator
+
+namespace tsv::heroine {
+inline std::vector<creator::GroupWant> HerPlan(const creator::Look& l, const creator::Config& c);
+}  // namespace tsv::heroine
+
+namespace tsv::creator {
 
 namespace detail {
 inline void Put(std::vector<GroupWant>* plan, const std::string& mesh, Want want, Row row) {
@@ -988,6 +1059,8 @@ inline void PutPart(std::vector<GroupWant>* plan, Part part, Want want, Row row)
 // Every group the look shows or hides, each once (a group one row shows wins over one another
 // row hides: the chosen look's own pieces stay). Empty for the game's own look.
 inline std::vector<GroupWant> Plan(const Look& l, const Config& c) {
+    // On the heroine's body: her groups, her rows (HeroineLooks.h).
+    if (HerBody(l.body)) return heroine::HerPlan(l, c);
     std::vector<GroupWant> plan;
     if (!c.on) return plan;
     // The hides first, then the shows over them.
@@ -1111,17 +1184,20 @@ inline bool ViewClick(const std::string& id, bool* headView) {
     return false;
 }
 
-// The rows of the Head view, in order, for the model worn.
+// The rows of the Head view, in order, for the look's body: on the heroine's her Hair and her
+// Brows (the Beard row's place; her headbands are Helmet row options: no Band row on her).
 inline std::vector<Row> HeadRows(bool heroine) {
-    if (heroine) return {Row::HerHair, Row::Brow, Row::Band};
+    if (heroine) return {Row::Hair, Row::Beard};
     return {Row::Hair, Row::Beard, Row::Band};
 }
 
-// The Beard row's help line, when the head is hidden in the player's own view.
+// The Beard row's help line, when the head is hidden in the player's own view (on the heroine's
+// body the row is her Brows).
 inline constexpr const char* kBeardHelp = "Beard: see it in the preview or a mirror.";
+inline constexpr const char* kBrowsHelp = "Brows: see them in the preview or a mirror.";
 
 inline std::string RowLabel(const Look& l, Row r) {
-    return std::string(RowTitle(r)) + ": " + PickedOption(l, r).label;
+    return std::string(RowTitleFor(l.body, r)) + ": " + PickedOption(l, r).label;
 }
 
 // The page: lines on the left (what is worn, how it is kept), a row per choice on the right
@@ -1141,10 +1217,11 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
             p.lines.push_back("scar is part of its model).");
             if (c.heroine) p.lines.push_back("The Legends body comes with the next load.");
         }
-        p.lines.push_back("Band: worn with any hair, helmet or hat.");
-        if (s.headHidden) p.lines.push_back(kBeardHelp);
+        const bool her = HerBody(l.body);
+        p.lines.push_back(her ? "Bands and hats: the Helmet row." : "Band: worn with any hair, helmet or hat.");
+        if (s.headHidden) p.lines.push_back(her ? kBrowsHelp : kBeardHelp);
         p.lines.push_back("Kept per save slot; never in the game's save.");
-        for (const Row r : HeadRows(s.heroine)) {
+        for (const Row r : HeadRows(her)) {
             ingamemenu::PageRow row;
             row.id = std::string(kNextPrefix) + RowKey(r);
             row.label = RowLabel(l, r);
@@ -1179,10 +1256,11 @@ inline ingamemenu::PageContent Page(const Look& l, const Config& c, const PageSt
         p.lines.push_back(line);
     }
     p.lines.push_back(std::string("Look: ") + (l.at(Row::Look) ? PickedOption(l, Row::Look).label : "the armour you wear"));
-    const Row hair = s.heroine ? Row::HerHair : Row::Hair;
+    // Hair: the look's body's own list (hers on the heroine's body).
+    const Row hair = Row::Hair;
     p.lines.push_back(std::string("Hair: ") + (l.at(hair) ? PickedOption(l, hair).label : "as the armour has it"));
     // The head (beard, hair, mask, helmet) is left out of the player's own view: where to see it.
-    if (s.headHidden) p.lines.push_back(kBeardHelp);
+    if (s.headHidden) p.lines.push_back(HerBody(l.body) ? kBrowsHelp : kBeardHelp);
     if (c.sounds) {
         p.lines.push_back(VoiceLine(l, c));
         if (c.soundsTest && l.at(Row::Sounds) && !s.soundSeen) {
@@ -1283,7 +1361,8 @@ inline bool Click(const std::string& id, Look* l, std::string* status, const Mis
     if (id.rfind(kNextPrefix, 0) != 0) return false;
     Row r;
     if (!RowOfKey(id.substr(std::string(kNextPrefix).size()), &r)) return false;
-    const Options o = OptionsOf(r);
+    const Options o = OptionsForBody(l->body, r);
+    if (o.count <= 0) return false;  // a row this body does not have
     int& p = l->pick[static_cast<int>(r)];
     const int was = p;
     for (int step = 0; step < o.count; ++step) {
@@ -1325,21 +1404,34 @@ inline std::string LookJson(const Look& l) {
     }
     return out + " }";
 }
-// A look from its object; an unknown option is the game's own (counted in `skipped`).
+// The option of `r` with `key` in the lists of `body`, or -1.
+inline int OptionIndexFor(const std::string& body, Row r, const std::string& key) {
+    const Options o = OptionsForBody(body, r);
+    for (int i = 0; i < o.count; ++i) {
+        if (key == o.list[i].key) return i;
+    }
+    return -1;
+}
+// A look from its object; an unknown option is the game's own (counted in `skipped`). Its keys
+// are read against the lists of its own body ("body"; the hero's when it has none).
 inline Look LookOf(const json::Value& v, int* skipped) {
     Look l;
     if (!v.IsObject()) {
         ++*skipped;
         return l;
     }
+    const json::Value& body = v["body"];
+    if (body.IsString()) l.body = heroine::BodyKey(heroine::BodyOf(body.text));
+    const bool her = HerBody(l.body);
     for (int i = 0; i < kRows; ++i) {
         const Row r = static_cast<Row>(i);
         const json::Value& x = v[RowKey(r)];
         if (!x.IsString()) continue;
-        int at = OptionIndex(r, x.text);
+        int at = OptionIndexFor(l.body, r, x.text);
+        if (her && at < 0 && x.text == "game") at = 0;  // a row she has no list for, written as the game's
         // A band chosen in the Helmet row before 2026-12-18: now the Band row's, with the helmet
         // hidden (as that choice hid every other head piece), unless the save has a band of its own.
-        if (at < 0 && r == Row::Helmet && OptionIndex(Row::Band, x.text) > 1) {
+        if (!her && at < 0 && r == Row::Helmet && OptionIndex(Row::Band, x.text) > 1) {
             if (!v[RowKey(Row::Band)].IsString()) l.pick[static_cast<int>(Row::Band)] = OptionIndex(Row::Band, x.text);
             at = OptionIndex(Row::Helmet, "hidden");
         }
@@ -1572,3 +1664,6 @@ inline void ApplyPreview(const Preview& p, float m[16]) {
 }
 
 }  // namespace tsv::creator
+
+// Her lists, her plan and the body change (declared above; they need this file's types).
+#include "game/HeroineLooks.h"

@@ -175,6 +175,17 @@ inline bool Usable(const Map& m) {
     return m.standIn[0] >= 0;
 }
 
+// The worn rig's joint for his joint number `jin`, for a reader of the worn model's palette OUTSIDE
+// the pose hook (the palette at [pawn+0x278] is the worn rig's, in its own order): the same name's
+// joint, else the joint standing in for it (his own joints: the nearest shared one); -1 none.
+// A number that is not one of his joints is returned as it is (the root's -1, for one).
+inline int WornOf(const Map& m, int jin) {
+    if (jin < 0 || jin >= static_cast<int>(kJin)) return jin;
+    if (m.fromJin[jin] >= 0) return m.fromJin[jin];
+    const int16_t s = m.standIn[jin];
+    return s >= 0 && m.fromJin[s] >= 0 ? m.fromJin[s] : -1;
+}
+
 // Its pose (count joints) into his order (655 joints).
 inline void Gather(const Map& m, const float* its, float* jin) {
     for (uint32_t i = 0; i < kJin; ++i) {

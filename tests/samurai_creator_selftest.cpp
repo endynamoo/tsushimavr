@@ -392,8 +392,10 @@ void Config_() {
     c = ParseConfig("set look hunter hero_archer_armor_rank1 HERO_ARCHER_ARMOR_SHARED\nset helmet hidden x\n"
                     "set look own x\nset look nobody x\n",
                     true);
-    Check("config: a mesh set for a look", c.sets.size() == 1 && c.sets[0].row == Row::Look && c.sets[0].key == "hunter" &&
-                                               c.unknown == 3);
+    // "hunter" is a key of her Look list too (HeroineLooks.h): the line is a set for each body
+    // (his MeshesOf reads only his, HerMeshesOf only hers).
+    Check("config: a mesh set for a look", c.sets.size() == 2 && c.sets[0].row == Row::Look && c.sets[0].key == "hunter" &&
+                                               !c.sets[0].her && c.sets[1].her && c.unknown == 3);
     Check("config: the set's meshes, lower case",
           MeshesOf(Row::Look, OptionIndex(Row::Look, "hunter"), c) == "hero_archer_armor_rank1 hero_archer_armor_shared");
     Check("config: the other looks keep theirs", MeshesOf(Row::Look, 1, c) == kLooks[1].meshes);
@@ -555,10 +557,14 @@ void HeadViews() {
     for (const std::string& line : h.lines) help = help || line == kBeardHelp;
     Check("head: where to see it with the head hidden", help);
     s.heroine = true;
-    const im::PageContent her = Page(l, Config{}, s);
-    Check("head: on the heroine's model her Hair, Brow, Band and Back",
-          her.rows.size() == 4 && her.rows[0].id == "next:her_hair" && her.rows[0].label == "Hair: game's" &&
-              her.rows[1].id == "next:brow" && her.rows[2].id == "next:band");
+    Look herBody;
+    herBody.body = "heroine";
+    const im::PageContent her = Page(herBody, Config{}, s);
+    // On her body (2026-12-18, the heroine wiring) the Hair and Beard rows read her lists: Hair,
+    // Brows (the Beard row's place); her bands are Helmet options (no Band row).
+    Check("head: on the heroine's body her Hair, Brows and Back",
+          her.rows.size() == 3 && her.rows[0].id == "next:hair" && her.rows[0].label == "Hair: game's" &&
+              her.rows[1].id == "next:beard" && her.rows[1].label == "Brows: game's" && her.rows[2].id == kFirstView);
     std::string all;
     for (const std::string& line : her.lines) all += line + " ";
     for (const char* bad : {" he ", " him ", " his ", "Jin", " she ", " her ", "She ", "Her "}) {
@@ -646,6 +652,117 @@ void HeadViews() {
     Check("adachi: by its groups' names",
           std::string(kLooks[OptionIndex(Row::Look, "adachi")].meshes).find("hero_adachi") == std::string::npos &&
               std::string(kLooks[OptionIndex(Row::Look, "adachi")].meshes).find("adachi_costume_chest") != std::string::npos);
+}
+
+// The heroine wiring (docs/FEMALE-SAMURAI.md 7.4): the rows read the lists of the look's body, the
+// plan is hers on her body, creator.txt reads her `set` keys and `masako_probe`, the save keeps her
+// keys with her body; the hero's body exactly as before.
+void HeroineWiring() {
+    namespace hn = tsv::heroine;
+    bool his = true;
+    for (int r = 0; r < kRows; ++r) {
+        const Options a = OptionsOf(static_cast<Row>(r)), b = OptionsForBody("hero", static_cast<Row>(r));
+        his = his && a.list == b.list && a.count == b.count;
+    }
+    Check("wire: the hero's body reads his lists, every row", his);
+    Check("wire: her lists (Hair 10, Brows 6, Look 9, Mask 25, Helmet 12, Sounds; no Band)",
+          OptionsForBody("heroine", Row::Hair).count == 11 && OptionsForBody("heroine", Row::Beard).count == 7 &&
+              OptionsForBody("heroine", Row::Look).count == 10 && OptionsForBody("heroine", Row::Mask).count == 27 &&
+              OptionsForBody("heroine", Row::Helmet).count == 14 && OptionsForBody("heroine", Row::Sounds).count == 5 &&
+              OptionsForBody("heroine", Row::Band).count == 0 && OptionsForBody("heroine", Row::Brow).count == 0 &&
+              OptionsForBody("heroine", Row::HerHair).count == 0);
+    Look l;
+    l.body = "heroine";
+    std::string status;
+    Check("wire: her Brows clicked", Click("next:beard", &l, &status) && status == "Brows: Brows 1");
+    Check("wire: no Band row on her", !Click("next:band", &l, &status) && l.at(Row::Band) == 0);
+    Click("next:hair", &l, &status);
+    Click("next:hair", &l, &status);
+    Check("wire: her Hair 3", Click("next:hair", &l, &status) && status == "Hair: Hair 3");
+    Missing skip;
+    skip.bits[static_cast<int>(Row::Hair)] = 1ull << 4;  // Hair 4 not on the model
+    Check("wire: an option of hers not on the model skipped", Click("next:hair", &l, &status, &skip) &&
+                                                                  status == "Hair: Hair 5");
+    l.pick[static_cast<int>(Row::Hair)] = 3;
+    const std::string d = Describe(l);
+    std::printf("%s\n", d.c_str());
+    Check("wire: the log names her rows", d.find("hair hair_3") != std::string::npos &&
+                                              d.find("brows brows_1") != std::string::npos &&
+                                              d.find("band") == std::string::npos && d.find("(body heroine)") != std::string::npos);
+    {
+        const im::PageContent p = Page(l, Config{}, PageState{});
+        bool words = true;
+        for (const im::PageRow& r : p.rows) words = words && im::OneWord(r.label);
+        Check("wire: her first view Head, Look, Mask, Helmet, Sounds, Reset; one word a row",
+              p.rows.size() == 6 && p.rows[1].label == "Look: game's" && p.rows[2].label == "Mask: game's" && words);
+        bool hair = false;
+        for (const std::string& line : p.lines) hair = hair || line == "Hair: Hair 3";
+        Check("wire: her hair on the first view's lines", hair);
+        PageState hs;
+        hs.headView = true;
+        hs.heroine = true;
+        hs.headHidden = true;
+        const im::PageContent h = Page(l, Config{}, hs);
+        bool bands = false, help = false;
+        for (const std::string& line : h.lines) {
+            bands = bands || line == "Bands and hats: the Helmet row.";
+            help = help || line == kBrowsHelp;
+        }
+        Check("wire: her Head view says where the bands are, how to see the brows", bands && help);
+    }
+    // The plan: hers on her body; his own groups never.
+    const std::vector<GroupWant> plan = Plan(l, Config{});
+    bool hisGroup = false;
+    for (const GroupWant& g : plan) hisGroup = hisGroup || g.mesh.rfind("hero_hair", 0) == 0;
+    Check("wire: her plan on her body", Find(plan, "jpf_01_hair_03") && Find(plan, "jpf_01_hair_03")->want == Want::Show &&
+                                            Find(plan, "jpf_eyebrow_chenlynn") && !hisGroup);
+    Check("wire: the plan is HerPlan's", plan.size() == hn::HerPlan(l, Config{}).size());
+    Look herGame;
+    herGame.body = "heroine";
+    Check("wire: her game's own look touches nothing", Plan(herGame, Config{}).empty());
+
+    // creator.txt.
+    const Config hash = ParseConfig("set look hunter reiko_raid #EDE61A457479B209\n", true);
+    // His parser takes `#` as a comment (as before: his set is the words before it); hers keeps the
+    // hash word.
+    Check("wire: her set keeps a hash word", hash.unknown == 0 && hash.sets.size() == 2 && !hash.sets[0].her &&
+                                                 hash.sets[0].meshes == "reiko_raid" && hash.sets[1].her &&
+                                                 hash.sets[1].meshes == "reiko_raid #ede61a457479b209");
+    Check("wire: her hunter look reads her set",
+          hn::HerMeshesOf(Row::Look, hn::HerOptionIndex(Row::Look, "hunter"), hash) == "reiko_raid #ede61a457479b209");
+    const Config both = ParseConfig("set look hunter hero_archer_armor_rank1\n", true);
+    Check("wire: a key of both lists: a set for each body", both.unknown == 0 && both.sets.size() == 2 &&
+                                                                !both.sets[0].her && both.sets[1].her);
+    const Config hairSet = ParseConfig("set hair hair_3 jpf_02_hair\n", true);
+    Check("wire: her hair key understood (his parser refused it)", hairSet.unknown == 0 && hairSet.sets.size() == 1 &&
+                                                                       hairSet.sets[0].row == Row::Hair);
+    const Config probe = ParseConfig("on\nmasako_probe\n", true);
+    Check("wire: masako_probe read", probe.masakoProbe && probe.unknown == 0 && hn::ProbeAsked("on\nmasako_probe\n") &&
+                                         !ParseConfig("on\n", true).masakoProbe);
+
+    // The save: her keys with her body, read back by her lists.
+    Saved sv;
+    sv.current = l;
+    sv.current.pick[static_cast<int>(Row::Look)] = hn::HerOptionIndex(Row::Look, "samurai");
+    sv.current.pick[static_cast<int>(Row::Mask)] = hn::HerOptionIndex(Row::Mask, "oni_3");
+    sv.current.pick[static_cast<int>(Row::Helmet)] = hn::HerOptionIndex(Row::Helmet, "band_2");
+    sv.current.pick[static_cast<int>(Row::Sounds)] = 2;
+    const std::string json = ToJson(sv);
+    Saved back;
+    std::string error;
+    int skipped = -1;
+    Check("wire: her look saved with her keys", json.find("\"body\": \"heroine\"") != std::string::npos &&
+                                                    json.find("\"beard\": \"brows_1\"") != std::string::npos &&
+                                                    json.find("\"hair\": \"hair_3\"") != std::string::npos &&
+                                                    json.find("\"helmet\": \"band_2\"") != std::string::npos);
+    Check("wire: her look read back", FromJson(json, &back, &error, &skipped) && skipped == 0 && back.current == sv.current);
+    Check("wire: his keys on her body are not hers",
+          FromJson("{ \"version\": 1, \"current\": { \"body\": \"heroine\", \"hair\": \"ronin\" } }", &back, &error,
+                   &skipped) &&
+              skipped == 1 && back.current.at(Row::Hair) == 0 && back.current.body == "heroine");
+    Check("wire: an old save with no body is the hero's",
+          FromJson("{ \"version\": 1, \"current\": { \"hair\": \"ronin\" } }", &back, &error, &skipped) &&
+              back.current.body == "hero" && back.current.at(Row::Hair) == OptionIndex(Row::Hair, "ronin"));
 }
 
 void Pages() {
@@ -1502,6 +1619,7 @@ int main() {
     Orbits();
     Times();
     Bodies();
+    HeroineWiring();
     LogLists();
     std::printf("samurai_creator_selftest: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

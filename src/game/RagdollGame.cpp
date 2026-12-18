@@ -27,6 +27,7 @@
 #include "game/LiveRagdoll.h"
 #include "game/RagdollAlive.h"
 #include "game/RealHit.h"   // Finishing, FinishTarget
+#include "game/RigMapGame.h"  // HisNamesFor: his names while the heroine's model is worn
 #include "game/Suffering.h"
 #include "game/SufferingGame.h"
 #include "xr/HeadTracking.h"  // PunchPulse (a hit on a corpse)
@@ -128,7 +129,14 @@ void LearnJin(uintptr_t jin) {
     g_jinHashesKnown = false;
     int32_t count = 0;
     uintptr_t hashes = 0;
-    if (!RigOf(jin, &count, &hashes) || static_cast<uint32_t>(count) != kJinRig.joints) {
+    const bool read = RigOf(jin, &count, &hashes);
+    // The heroine's model worn (creator.txt `body heroine`): the hero's own names (RigMapGame.h).
+    if (read && rigmap::HisNamesFor(&count, &hashes)) {
+        Log("%s: the player wears the heroine's 658-joint rig: the hero's own names (read earlier) used for the "
+            "enemies' rigs",
+            kSwitchName);
+    }
+    if (!read || static_cast<uint32_t>(count) != kJinRig.joints) {
         Log("%s: Jin's rig NOT read (%d joints): no enemy rig can be mapped", kSwitchName, count);
         return;
     }
