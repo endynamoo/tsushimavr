@@ -180,8 +180,10 @@ void TestSeen() {
     }
     Check("first view: the start line", std::wcsstr(kStartLine, L"Start here:") == kStartLine &&
                                             std::wcsstr(kStartLine, L"Settings > Controls.") != nullptr);
-    Check("first view: Got it", std::wcscmp(kGotIt, L"Got it") == 0 &&
-                                    std::wcscmp(kDontShow, L"Don't show again") == 0);
+    // One word a button (the owner, 2026-12-16; the VR guide's strip says "Understood" too).
+    Check("first view: Understood", std::wcscmp(kGotIt, L"Understood") == 0 &&
+                                        std::wcscmp(kDontShow, L"Don't show again") == 0);
+    Check("first view: the intro line", kIntroLine && std::wcslen(kIntroLine) > 20 && !std::wcsstr(kIntroLine, L"Jin"));
     // The page is a section of Settings that players see.
     Check("page: Controls is 7", static_cast<int>(launcher::Page::Controls) == 7);
     Check("page: players see it", launcher::PageShown(launcher::Page::Controls, false) &&

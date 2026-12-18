@@ -3422,7 +3422,7 @@ target_include_directories(tsushimavr_launcher PRIVATE src ${openxr_SOURCE_DIR}/
 # Security hardening (audit 2026-12-07): the launcher's own DLL imports load from System32
 # only (0x800 = LOAD_LIBRARY_SEARCH_SYSTEM32), not from the folder it was started from.
 target_link_options(tsushimavr_launcher PRIVATE /DEPENDENTLOADFLAG:0x800)
-# The version the launcher shows under its name ("Alpha 0.1.0 · build <commit>"), and the
+# The version the launcher shows under its name ("Beta 0.3.6 · build <commit>"), and the
 # commit it was built from. CMake runs again after each commit (HEAD's log is a configure
 # dependency), so the hash stays current.
 # The version is 0.1.x, x = the last 0.1 release tag's x plus the commits since it (the owner,
@@ -3438,12 +3438,16 @@ endif()
 find_package(Git QUIET)
 if(GIT_FOUND)
     if(TSV_VERSION_FROM_GIT)
-        execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --long --match "v0.1.*" HEAD
+        # From 0.3 on (2026-12-18) the releases are numbered by hand (v0.3.6): a build shows the last
+        # release's number, and its commit says how far past it it is.
+        execute_process(COMMAND "${GIT_EXECUTABLE}" describe --tags --long --match "v0.*" HEAD
                         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE TSV_DESCRIBE
                         OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
         if(TSV_DESCRIBE MATCHES "^v0\.1\.([0-9]+)-([0-9]+)-g")
             math(EXPR TSV_PATCH "${CMAKE_MATCH_1} + ${CMAKE_MATCH_2}")
             set(TSUSHIMAVR_VERSION "0.1.${TSV_PATCH}")
+        elseif(TSV_DESCRIBE MATCHES "^v([0-9]+\.[0-9]+\.[0-9]+)")
+            set(TSUSHIMAVR_VERSION "${CMAKE_MATCH_1}")
         endif()
     endif()
     if(TSUSHIMAVR_COMMIT STREQUAL "")

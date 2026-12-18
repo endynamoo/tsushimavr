@@ -63,7 +63,7 @@ removes all of these files.
 
 | File | Kind | What it does | Shipped |
 |---|---|---|---|
-| `no_arrow_assist.txt` | off | An arrow near an enemy is helped onto him a little | - |
+| `no_arrow_assist.txt` | off | An arrow near an enemy is helped onto the target a little | - |
 | `real_hits.txt` | on | Real swings of the katana hit enemies | empty file |
 | `physical_blocks.txt` | on | Block and parry with the real blade: the blades meet by a magnet, a guard held in the attack's path blocks with a little damage through, parries by a swing into it (words: magnet_radius, magnet_strength, push_cm, hold_blocks, chip; the word guard brings plain blocks back) | empty file |
 | `game_parry.txt` | on | The blade makes the game's own blocks and parries (it presses LB) | empty file |
@@ -83,7 +83,7 @@ removes all of these files.
 | `intro_horde.txt` | on | Story battles: more enemies, the allies fall | `10 14 1 72 3 2 8 20 100 1` |
 | `vr_bow.txt` | on | VR archery: draw the bow with the hands, aim along them | empty file |
 | `quiver_mesh.txt` | on | The quiver sits where the right grip takes arrows, and shows as many arrows as you have (none left: none taken) | empty file |
-| `challenge.txt` | on | Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to send the enemies in front at you; then any draw or pull is an Iai Flash, and a slash within 2 s of each kill dashes to the next enemy (the chain-slash, real time). Raise the scabbard or the sword over your head (or rest the thumb), then clap: the war horn calls every enemy within 200 m. A challenge in a fortified place calls its Oni and their leader; beat them to free it. A won challenge terrifies the enemies left near | empty file |
+| `challenge.txt` | on | Challenge: hold the scabbard and rest the left thumb on the thumb rest (0.4 s sheathed, 1 s drawn) to call the enemies in front to you and gain one more Ki, filled, for the Iai Flash (a fast draw from the scabbard; each kill by it costs 1 Ki and slows the world, where every fast stroke flashes again). The extra Ki goes when that slow motion ends. A challenge in a fortified place calls its Oni and their leader; beat them to free it. A won challenge terrifies the enemies left near | empty file |
 | `mushin.txt` | on | Mushin: a weapon in hand, the other hand a fist (or on the handle), both at the ribs, thumbs on the thumb rests, held a moment: the world slowed; the stance again or sheathing ends it | empty file |
 | `raiken.txt` | on | Raiken: both fists at the ribs, thumbs on the thumb rests, held a moment: Mushin for the hands (the world slowed, every punch at an enemy dashes you into it, lightning on your body); the stance again ends it | empty file |
 | `voice_slow.txt` | on | Slow voices: in Mushin and the parry's slow motion, the enemies' shouts slow down with the rest of the world | empty file |
@@ -98,7 +98,7 @@ removes all of these files.
 | `onibi.txt` | on | Onibi: the jutsu's ball of ghost fire burns over your open palm until you throw it. Your own throw decides its way; it bends into an enemy near that line | empty file |
 | `tsukumo.txt` | on | Tsukumo: the jutsu's spirit kunai circle you and strike one by one, at the enemy you look at, or the nearest one who fights you | empty file |
 | `jutsu_loadout.txt` | on | Jutsu loadout: only the jutsu equipped on the VR menu's Jutsu page can be cast (6 slots, all you have equipped at first). Unticked: every jutsu casts | `on` |
-| `skill_tree.txt` | on | Skill tree: kills, elites, standoffs and freed camps earn Tama; spend it on the VR menu's Jutsu page on skills of four schools. The jutsu you have are yours from the start. Unticked: no tree, the Jutsu page as before | `on` |
+| `skill_tree.txt` | on | Skill tree: kills, elites, challenges and freed camps earn Tama; spend it on the VR menu's Skills page on skills of four schools, and set each jutsu's signs there (Signs). The jutsu you have are yours from the start. Unticked: no tree, the page as before | `on` |
 | `enemy_guards.txt` | on | Enemies guard for real: their raised guard stops the blade where it meets their weapon or shield (ai); a firm swing cuts through (cut: the power it needs, 1 = 2500 cm/s) | `ai` |
 | `enemy_react.txt` | on | Enemy reactions: one answer to each swing (guard, sidestep or soft parry) and one outcome that matches what they play; caught after a dodge, they parry instead (words: parry, repeat, most, chase, dodge_cm, safe, front) | empty file |
 | `guard_stagger.txt` | on | Stagger: solid hits on an enemy's guard or shield make them react and wear the guard down until it breaks; then they are open, and can be finished | empty file |
@@ -145,15 +145,15 @@ removes all of these files.
 | File | Kind | What it does | Shipped |
 |---|---|---|---|
 | `no_jin_arms.txt` | off | The samurai's arms follow yours | - |
-| `no_body_follow.txt` | off | His chest and spine follow | - |
-| `no_leg_follow.txt` | off | His legs follow | - |
-| `no_body_turn.txt` | off | His body turns with you | - |
-| `no_walk_turn.txt` | off | He turns toward where you walk | - |
-| `no_reach_buffer.txt` | off | His arms can stretch a little | - |
-| `show_head.txt` | on | Show his head | - |
-| `hide_hair.txt` | on | With his head shown: hide his hair from your view (his shadow keeps it) | - |
-| `hide_mask.txt` | on | With his head shown: hide his mask from your view (his shadow keeps it) | - |
-| `hide_helmet.txt` | on | With his head shown: hide his helmet or hat from your view (his shadow keeps it) | - |
+| `no_body_follow.txt` | off | The samurai's chest and spine follow | - |
+| `no_leg_follow.txt` | off | The samurai's legs follow | - |
+| `no_body_turn.txt` | off | The samurai's body turns with you | - |
+| `no_walk_turn.txt` | off | The samurai turns toward where you walk | - |
+| `no_reach_buffer.txt` | off | The samurai's arms can stretch a little | - |
+| `show_head.txt` | on | Show the samurai's head | - |
+| `hide_hair.txt` | on | With the head shown: hide the hair from your view (the shadow keeps it) | - |
+| `hide_mask.txt` | on | With the head shown: hide the mask from your view (the shadow keeps it) | - |
+| `hide_helmet.txt` | on | With the head shown: hide the helmet or hat from your view (the shadow keeps it) | - |
 | `eye_offset.txt` | numbers | Eyes from the head joint: forward, up (cm) (-50 to 50, -50 to 50; default 0 8) | - |
 | `no_calibration_prompt.txt` | off | Calibrate on first start | - |
 | `auto_calibrate.txt` | on | Auto calibration | - |
@@ -167,11 +167,11 @@ removes all of these files.
 | File | Kind | What it does | Shipped |
 |---|---|---|---|
 | `room_scale.txt` | on | Room scale: the samurai follows your real steps | empty file |
-| `no_room_steps.txt` | off | His legs step as he follows | - |
+| `no_room_steps.txt` | off | The samurai's legs step as the body follows | - |
 | `no_saddle_lead.txt` | off | Room scale on the horse: your head stays in a box over the saddle | - |
 | `no_mount_lead_zero.txt` | off | Room scale: getting on or off the horse starts from where you are (no slide) | - |
-| `no_upright.txt` | off | Keep him upright, with auto-centre | - |
-| `no_riding_upright.txt` | off | Keep him upright on the horse | - |
+| `no_upright.txt` | off | Keep the samurai upright, with auto-centre | - |
+| `no_riding_upright.txt` | off | Keep the samurai upright on the horse | - |
 | `no_horse_back.txt` | off | Pull back on the horse to walk it backward | - |
 | `reins.txt` | on | Hold the reins with your hands on the horse | empty file |
 | `no_rein_mount.txt` | off | Grab the reins to get on the horse; Y gets off | - |
@@ -179,8 +179,8 @@ removes all of these files.
 | `arm_sprint.txt` | choice | Arm-swing sprint: swing both arms like running to move; past a run, the faster your arms the faster you run (firm swings 2.5x, all-out 3x; a quick burst is a dash). No file: On: swing your arms to run, harder to sprint (the stick's way if pushed, else ahead); `direction stick`: Only with the stick pushed (the arms add speed); `probe`: Probe (logs only); `off`: Off | - |
 | `horse_sword.txt` | on | Draw the katana by hand in the saddle | empty file |
 | `dismount_draw.txt` | on | Draw the katana by hand in the air (jumping off the horse) | empty file |
-| `no_climb_release.txt` | off | The game has his arms while climbing | - |
-| `no_roll_release.txt` | off | The game has his arms in a roll | - |
+| `no_climb_release.txt` | off | The game has the samurai's arms while climbing | - |
+| `no_roll_release.txt` | off | The game has the samurai's arms in a roll | - |
 | `no_thatch_hop.txt` | off | Hop off low thatched roofs | - |
 | `turn_mode.txt` | choice | Turning. No file: Smooth; `snap 30`: Snap 30°; `snap 45`: Snap 45°; `snap 60`: Snap 60°; `snap 90`: Snap 90° | - |
 | `snap_fade.txt` | on | Snap fade | - |
