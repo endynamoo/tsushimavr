@@ -1373,7 +1373,7 @@ const std::vector<std::string> kControlBefore = {
     "hitlog::SetStateLog(switches::SwitchOn(dir, L\"melee_tags.txt\"))", "melee_tags.txt",
     "hitlog::SetRecording(switches::SwitchOn(dir, L\"record_states.txt\"))", "record_states.txt", "self_touch.txt",
     "hand_touch.txt", "no_sword_body.txt", "no_weapon_pull.txt", "no_throw_release.txt", "no_weapon_grip.txt",
-    "no_katana.txt", "equipment::ReadSwitch(dir)", "no_two_hand.txt", "no_weapon_collide.txt",
+    "no_katana.txt", "equipment::ReadSwitch(dir)", "no_two_hand.txt", "second_grip.txt", "no_weapon_collide.txt",
     "no_sheathe_guard.txt", "physical_sword.txt", "blade_layers.txt", "no_room_steps.txt", "room_scale.txt",
     "room_scale.txt", "roommove::SetStrict(roomMode.strict)", "no_saddle_lead.txt", "no_mount_lead_zero.txt",
     "recenter.txt", "pose_test.txt", "no_body_follow.txt", "neck_offset.txt", "no_leg_follow.txt",

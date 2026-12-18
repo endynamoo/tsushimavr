@@ -248,6 +248,90 @@ void TestLeftHold() {
           !hold.hold() && hold.distance() == hilt::LeftHold::kNone);
 }
 
+// The left hand stays on the hilt as the right one does (SecondGrip.h, 2026-12-18): the
+// let-gos of the live log of 2026-12-18 09:00 and bout 378, replayed.
+void TestLeftHoldStays() {
+    namespace g = tsv::secondgrip;
+    const g::Config rule;
+    const float dt = 1.0f / 72.0f;
+    const float at[3] = {5.97f, -3.13f, -15.91f};
+    const float swung[3] = {50.0f, -3.0f, -16.0f};  // 44 cm from its place: the shown hilt swung away
+    const float unknown[3] = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+    g::Input stay;
+    stay.dt = dt;
+    stay.apart = 15.0f;
+    hilt::LeftHold hold;
+    g::Tally tally;
+    const auto press = [&]() {
+        stay.grip = false;
+        stay.value = 0.0f;
+        hold.Update(true, true, stay, at, 0.0f, 0.0f, rule, &tally);
+        stay.grip = true;
+        stay.value = 1.0f;
+        hold.Update(true, true, stay, at, 0.0f, 0.0f, rule, &tally);
+    };
+    press();
+    Check("stays: takes it", hold.hold() && tally.taken == 1 && Near(hold.distance(), 0.0f, 0.01f));
+    for (int i = 0; i < 72; ++i) hold.Update(true, true, stay, swung, 0.0f, 0.0f, rule, &tally);
+    Check("stays: 44 cm from its place on the shown hilt, the hands 15 cm apart (09:00:14.367: 54.2 cm)",
+          hold.hold() && hold.why() == g::Cause::None && tally.pastOld == 1);
+    hold.Update(true, false, stay, at, 0.0f, 0.0f, rule, &tally);
+    Check("stays: where it may not be taken (the game's arms), no distance for the both-hands read",
+          hold.hold() && hold.distance() == hilt::LeftHold::kNone);
+    stay.gameArms = true;
+    for (int i = 0; i < 72; ++i) hold.Update(true, false, stay, at, 0.0f, 0.0f, rule, &tally);
+    Check("stays: through 1 s of the game's arms", hold.hold());
+    stay.gameArms = false;
+    for (int i = 0; i < 144; ++i) hold.Update(true, true, stay, unknown, 0.0f, 0.0f, rule, &tally);
+    Check("stays: a lost hand, as the right one", hold.hold() && Near(hold.slide(), 0.0f, 0.01f));
+    // Bout 378 13:29:55.097: the grip up about 0.15 s, then down again.
+    stay.grip = false;
+    stay.value = 0.1f;
+    for (int i = 0; i < 11; ++i) hold.Update(true, true, stay, at, 0.0f, 0.0f, rule, &tally);
+    stay.grip = true;
+    stay.value = 1.0f;
+    hold.Update(true, true, stay, at, 0.0f, 0.0f, rule, &tally);
+    Check("stays: a grip up for 0.15 s (bout 378, 13:29:55.097)", hold.hold() && tally.dips == 1);
+    stay.grip = false;
+    stay.value = 0.1f;
+    int images = 0;
+    while (hold.hold() && images < 40) {
+        hold.Update(true, true, stay, at, 0.0f, 0.0f, rule, &tally);
+        ++images;
+    }
+    Check("lets go: its grip up for 0.25 s", !hold.hold() && hold.why() == g::Cause::Grip &&
+                                                 hold.number() >= 0.25f && images >= 18 && images <= 19 && hold.weight() > 0.8f);
+    press();
+    Check("stays: takes it again", hold.hold());
+    stay.apart = 90.0f;
+    images = 0;
+    while (hold.hold() && images < 40) {
+        hold.Update(true, true, stay, at, 0.0f, 0.0f, rule, &tally);
+        ++images;
+    }
+    Check("lets go: the hands pulled 90 cm apart for 0.12 s", !hold.hold() && hold.why() == g::Cause::Apart &&
+                                                                  hold.number() == 90.0f && images == 9);
+    stay.apart = 15.0f;
+    press();
+    hold.Update(false, false, stay, at, 0.0f, 0.0f, rule, &tally);
+    Check("lets go: the sword left the right hand: at once", !hold.hold() && hold.why() == g::Cause::Main);
+    // second_grip.txt old: the rule before, through the new path.
+    g::Config old;
+    old.old = true;
+    stay.grip = false;
+    hold.Update(true, true, stay, at, 0.0f, 0.0f, old, &tally);
+    stay.grip = true;
+    hold.Update(true, true, stay, at, 0.0f, 0.0f, old, &tally);
+    Check("old: takes it", hold.hold());
+    hold.Update(true, true, stay, swung, 0.0f, 0.0f, old, &tally);
+    Check("old: lets go 44 cm from its place", !hold.hold() && hold.why() == g::Cause::OldAway &&
+                                                   Near(hold.number(), 44.0f, 0.5f));
+    Check("tally: the let-gos counted", tally.let[static_cast<int>(g::Cause::Grip)] == 1 &&
+                                            tally.let[static_cast<int>(g::Cause::Apart)] == 1 &&
+                                            tally.let[static_cast<int>(g::Cause::Main)] == 1 &&
+                                            tally.let[static_cast<int>(g::Cause::OldAway)] == 1);
+}
+
 // The left hand turns around the hilt with the player's, and stays the same grip.
 void TestLeftTurn() {
     for (const float yaw : {0.0f, 1.1f, -2.4f}) {
@@ -459,6 +543,7 @@ int main() {
     TestRecorded();
     TestLeft();
     TestLeftHold();
+    TestLeftHoldStays();
     TestLeftTurn();
     TestWeight();
     TestLeave();

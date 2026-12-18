@@ -21,6 +21,7 @@ cycle; each logs a line a headset test can read.
 | W0: the truth at each take and release (logs only) | `src/game/ThrowRelease.h` (`throw_release_selftest`) | none: no behaviour | `weapon:`, `throw:` |
 | Sheathing by the hand's hold, not the grip button | `NativeDraw.h` (`native_draw_selftest` TestStickyInsert) | none (a regression fix) | `draw: the katana goes in held by` |
 | Two hands on any weapon | `src/game/TwoHand.h` (`two_hand_selftest`) | `no_two_hand.txt` | `two-hand:` |
+| The second hand stays on the handle as the first does | `src/game/SecondGrip.h`, `HiltAnchor.h` `LeftHold`, `TwoHand.h` (`two_hand_selftest`, `hilt_anchor_selftest`) | `second_grip.txt` with `old` | `second grip:`, `two-hand:` |
 | W1: the core (WeaponDef, WeaponState, the grip rule) and the hand-attach core | `src/game/Weapon.h`, `src/game/HandAttach.h` (`weapon_selftest`) | none: not wired | none |
 | W2: one grip rule, the last grip (the force pull keeps it) | `Weapon.h` `DecideGrip`, `CameraProbe.cpp` `GripAtTake`, `g_weapons` | `no_weapon_grip.txt` | `grip:`, `weapon:` |
 | W4: the release from the real hand motion, the catch at flight speed | `src/game/ThrowRelease.h`, `HandAttach.h` `Blend`, `NativeDrop.h` `ForcePull::StartGlide` (`throw_release_selftest`) | `no_throw_release.txt` | `throw:` |
@@ -274,6 +275,53 @@ hilt: two hands, the katana stays in the left (no jump, no flip). The tanto in e
 other grips its pommel end: the same. Let go with the first hand while the second grips: the
 second holds it, no drop. `no_two_hand.txt`: only the katana's left second, as before (with the
 core's hover gate).
+
+## The second hand stays as the first (2026-12-18, second_grip.txt)
+
+The owner, 2026-12-18: "We need to improve two handing so the 2nd grip stays on the hilt as good
+as the first grip."
+
+Why it let go (the live log of 2026-12-18 09:00 and bout 378): 14 of 20 let-gos of the katana's
+left hand were LeftHold's 40 cm limit, the player's left wrist from its place on the hilt *as
+shown*, in swings (09:00:14.367 54.2 cm in a 2833 cm/s heavy swing; 09:00:40.742 43.1 cm just
+after the blade-in-body held the shown blade 12 cm back). That place turns with the right hand
+only, about 15 cm down the handle, and two controllers are never one hilt (up to 42 cm apart in a
+swing with both grips held). 4 were the grip up for a moment (bout 378 13:25:49.205 down again 0.20
+s later, 13:29:55.097 0.15 s later; 09:00:05.842 and 09:00:19.088 in a jump and a cut), one image
+up being enough. One was the death's (13:26:24.113).
+
+The first hand lets go only when its grip goes up, never by a distance or a lost hand
+(`NativeDraw.h` Held). `SecondGrip.h` gives the second hand the same, for LeftHold (the katana in
+the right hand) and TwoHand (every other pair; a pole's pull apart is its palm from its slid
+spot):
+
+- its grip is down while the pad says so or its analog value is 0.3 or more (a press is 0.5), and
+  lets go only after 0.25 s up;
+- pulled apart: the player's two hands (never the shown handle, so no swing, blade-in-body,
+  shield stop or arm reach counts) over 80 cm apart for 0.12 s (under 70 starts again);
+- a lost hand, or an image PoseJinArms did not reach: held;
+- the game's arms (a pair, a finisher, a roll): held, up to 2 s; no join then;
+- the main hand's let-go (the sword left it, went in, a force pull): at once, as before.
+
+The both-hands read of real hits (`body.twoHands`: the left on the hilt AND its wrist within 12 cm)
+is unchanged.
+
+`second_grip.txt` (not shipped; no file is these numbers), live words: `old` (the rule before),
+`apart <cm>` (80), `apart_for <s>` (0.12), `release <0..1>` (0.3), `debounce <s>` (0.25),
+`game_arms <s>` (2).
+
+**Log:** `second grip: the second hand stays as the first: ...` (the rule, at start and on a
+change); each let-go of the katana's left hand: `second grip: the left hand lets go of the katana's
+hilt (the right hand's): its grip let go (0.25 s); held 3.10 s, the player's hands 21.3 cm apart,
+...`, and `two-hand: the katana right + left lets go: -15.4 cm along the handle (its grip let go:
+0.25 s)`; every other pair: `two-hand: ... one hand again (the hands pulled apart: 84.00 cm; ...)`;
+every 10 s while a second hand held: `second grip: 10 s: held 6.2 s, 3 taken, 1 let go (its grip
+let go 1 up to 0.27 s); kept through 2 grip dip(s) up to 0.18 s, 4 time(s) past the old 40 cm from
+its place (up to 54 cm), ...`.
+
+**To test in the headset:** the katana in the right hand, the left grips below it; swing hard
+two-handed ten times: no `lets go` unless the left grip is opened. Open the left grip: it lets
+go about a quarter second later. Pull the hands wide apart (over 80 cm): it lets go.
 
 ## W1: the core (not wired: nothing changes)
 
