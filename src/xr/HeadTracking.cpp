@@ -6,6 +6,7 @@
 #define XR_USE_GRAPHICS_API_D3D12
 
 #include "xr/HeadTracking.h"
+#include "game/IaiFxGame.h"
 #include "game/TrainingYardGame.h"
 #include "core/SwitchFiles.h"
 #include "xr/Comfort.h"
@@ -5002,7 +5003,8 @@ bool VignetteWanted() {
            g_combatFx.on ||  // the combat sting, made at the start: not at the first fight
            g_cues.on ||      // the peripheral cues (peripheral_cues.txt), made at the start too
            seamless::FadeWanted() ||  // the seamless boot's fade-in (made during its black)
-           tsv::fade::Wanted();      // the mod's fade to black as a call (xr/Fade.h)
+           tsv::fade::Wanted() ||     // the mod's fade to black as a call (xr/Fade.h)
+           iaifx::EdgeWanted();       // the Iai Flash's edge pulse (game/IaiFxGame.h)
 }
 
 // Snap turn: a flick of the right stick turns the view by the step at once (the camera hook
@@ -5352,8 +5354,15 @@ comfort::Shape VignetteShape() {
     const comfort::Shape shape =
         comfort::ShapeFor(g_vignetteStrength, g_vignetteAmount.amount(), fade);
     // The combat sting (xr/CombatFx.h) over it, the same in both eyes.
-    const comfort::Shape stung = comfort::WithSting(shape, g_combatFx.inner, g_combatFx.outer,
-                                                    g_stingAmount, g_combatFx.tint);
+    comfort::Shape stung = comfort::WithSting(shape, g_combatFx.inner, g_combatFx.outer,
+                                              g_stingAmount, g_combatFx.tint);
+    // The Iai Flash's edge pulse (game/IaiFx.h): the same ring in its pale steel, a quarter of a
+    // second, in place of the sting while it is the stronger.
+    {
+        float tint[3] = {}, inner = 0.0f, outer = 0.0f;
+        const float iai = iaifx::EdgePulse(tint, &inner, &outer);
+        if (iai > stung.sting) stung = comfort::WithSting(shape, inner, outer, iai, tint);
+    }
     // The peripheral cues over both (xr/PeripheralCues.h), the same in both eyes.
     if (!g_cues.on || g_cues.probe) return stung;
     return cues::Apply(stung, g_cueLobes, g_cueLow, g_cues);

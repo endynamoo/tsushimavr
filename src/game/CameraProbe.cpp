@@ -191,6 +191,7 @@
 #include "game/SmokeAtPointGame.h"
 #include "game/SpiritGame.h"
 #include "game/HorseSword.h"
+#include "game/IaiFxGame.h"
 #include "game/IaiGame.h"
 #include "game/GadgetCounts.h"
 #include "game/GadgetKiGame.h"
@@ -26044,7 +26045,11 @@ void ProjectOverlays(capture::RenderedView& rendered, const float* t_pose, const
         static bolt::ForPair boltPair;
         std::lock_guard boltLock(boltMutex);
         if (boltPair.Need(rendered.pair)) {
-            ikazuchi::BoltScene(GetTickCount64(), &boltPair.Fill(rendered.pair));
+            bolt::Scene& boltScene = boltPair.Fill(rendered.pair);
+            ikazuchi::BoltScene(GetTickCount64(), &boltScene);
+            // The Iai Flash's arc, dash line, slash and glint (IaiFxGame.h), the same painter in
+            // its steel colour, after Ikazuchi's while there is room.
+            iaifx::AddToScene(t_pose, &boltScene);
         }
         bolt::Project(boltPair.scene(), t_pose, tangents[0], tangents[1], &rendered.bolt);
     }

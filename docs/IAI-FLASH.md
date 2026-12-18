@@ -1,8 +1,51 @@
 # Iai Flash (居合): the draw that is the cut
 
-> **Status (2026-12-15):** 🟡 built and on, the detection and targeting rework of 2026-12-15 not confirmed in the headset. In a challenge every draw is a flash (✅).
+> **Status (2026-12-18):** 🟡 built and on, the detection and targeting rework of 2026-12-15 not confirmed in the headset; its own look and sound (2026-12-18) untested. In a challenge every draw is a flash (✅).
 
 In a challenge every draw is a flash, whatever its speed: [CHALLENGE.md](CHALLENGE.md).
+
+## Its own look and sound (2026-12-18, feat/iai-feedback, UNTESTED IN GAME)
+
+The owner: "Iai flash needs some audio and visual feedback to show it's different." Until now a
+flash played like any cut. Now, on every flash (and every empty flash):
+
+- **The draw's ring** (`src/game/IaiSynth.h`, synthesized, no recorded audio): a bright scrape as
+  the blade clears the scabbard, then a shimmering steel ring (four inharmonic partials from
+  1.48 kHz, about 0.8 s), panned to the drawing hand.
+- **The arc** (`src/game/IaiFx.h`, drawn by Ikazuchi's bolt painter in its own steel colour): the
+  blade tip's own path from 60 ms before the flash to 200 ms after it, a bright thin trail that
+  fades from its tail (each piece 0.3 s), with a fainter inner line nearer the hilt.
+- **The edge pulse:** a pale steel ring at the view's edges (30 to 60 degrees out), up in 30 ms
+  and gone by 250 ms, at most 0.3 alpha (the comfort vignette's sting ring; nothing fills the view).
+- **A dash** beyond `reach`: a straight line from where the onryō stood to the one dashed to,
+  1 m up, drawn out in 60 ms, gone by 0.45 s.
+- **The cut** (where the blade met him, the dash-kill's or the own cut's): the deep **shing**
+  (a whoosh swept down, a low thump, a higher ring), a 1.6 m slash through him along the draw's
+  motion (thickest in the middle, cut in over 40 ms, gone by 0.45 s), a four-armed glint facing
+  the eye (0.25 s), and a strong pulse in the drawing hand (the flash's own pulse in both hands is
+  kept).
+
+Both eyes see one effect: its points are made once in the world for each stereo pair and each eye
+projects them with its own camera; frame generation holds them by their keys (FgOverlayHold.h
+HoldBolt). The pieces are added to the bolt's scene after Ikazuchi's: if a cast of Ikazuchi fills
+it at the same moment, the rest is not drawn (the log says so). The samples use their own
+millisecond clock (the performance counter), not GetTickCount64's 16 ms steps.
+
+Words in iai.txt (all on by default): `fx off` (no look), `sound off`, `fx_strength <0..2>` (1),
+`sound_volume <0..1>` (0.8, its own, not hand_signs.txt's jutsu_volume; the Iai's sounds play
+whatever the hand signs' switch says). `fx off` and `sound off` never turn the flash itself off.
+
+Log: at the start `Iai: iai.txt: the flash's own look ON (...); its sound ON (...)`. Per flash:
+`Iai fx: draw #N (a FLASH): the draw's ring at 0.80 (pan +0.3); drawn: the arc along the blade
+(K point(s) ...), the edge pulse (0.30) ...`, then `jutsu sounds: the Iai Flash: the draw's ring at
+0.80 (pan +0.3)` as it plays; a dash `Iai fx: drawn: the dash line, 12.3 m to him`; the cut `Iai
+fx: the cut (the Iai Flash's dash-kill, a kill): the cut's shing at 0.80 (pan +0.3), a pulse in the
+right hand; drawn: the slash (160 cm, along the draw's motion) and the glint at (...)`; and when
+the look is over `Iai fx: draw #N's look ended: drawn in P stereo pair(s), at most Q piece(s) at
+once (the arc A, its inner line I, the dash D, the cut C, the glint G)`.
+
+Self-test: `build\bin\iai_fx_selftest.exe` (`--write-wavs <dir>` writes iai_draw.wav and
+iai_cut.wav).
 
 ## Detection and usability (2026-12-15, fix/iai-flash, UNTESTED IN GAME)
 
@@ -193,6 +236,10 @@ A development switch: on with no file; `off` in it turns it off. Words on any li
 | `far_cone` | 15 | 5 to 90 deg | either side of the gaze at `dash_reach` (from `dash_cone` at `reach`) |
 | `ready_tick` | on | on, off | a soft tick with the hand on the hilt when a draw would strike |
 | `miss_pulse` | off | on, off | a weak tick when a draw is not a flash |
+| `fx` | on | on, off | the flash's own look: the arc, the dash's line, the slash and glint, the edge pulse (2026-12-18) |
+| `sound` | on | on, off | the flash's own sounds: the draw's ring, the cut's shing (2026-12-18) |
+| `fx_strength` | 1 | 0 to 2 | the look's brightness (and the edge pulse's) |
+| `sound_volume` | 0.8 | 0 to 1 | the flash's sounds' volume (its own) |
 | `across` | 10 (30 until 2026-12-10) | 0 to 90 deg | off the draw line |
 | `reach` | 3 (2.5 until 2026-12-10) | 1 to 10 m | how far the enemy may be for the cut where he stands |
 | `dash` | on | on, off (or `dash <m>`: on, and its reach) | beyond `reach`: the dash and cut |

@@ -204,6 +204,10 @@ inline constexpr const char* kRemovedWords[] = {"dash", "hitch", "slow", "perfec
                                                 "aim",  "strong", "nodash"};
 inline constexpr int kRemovedCount = 7;
 
+inline constexpr float kFxStrengthDefault = 1.0f;
+inline constexpr float kFxStrengthMost = 2.0f;
+inline constexpr float kSoundVolumeDefault = 0.8f;
+
 struct Settings {
     bool on = true;
     float speed = kSpeedDefault;
@@ -228,6 +232,11 @@ struct Settings {
     float farCone = kFarConeDefault;      // "far_cone <deg>": at `dash_reach`
     bool readyTick = true;                // "ready_tick on|off": the tick on the hilt when ready
     bool missPulse = false;               // "miss_pulse on|off": a weak tick when not a flash
+    // 2026-12-18 (feat/iai-feedback, IaiFx.h): the flash's own look and sound.
+    bool fx = true;                       // "fx on|off": the arc, the dash line, the cut, the edge pulse
+    bool sound = true;                    // "sound on|off": the draw's ring and the cut's shing
+    float fxStrength = kFxStrengthDefault;    // "fx_strength <0..2>": the look's brightness
+    float soundVolume = kSoundVolumeDefault;  // "sound_volume <0..1>"
 };
 
 inline bool operator==(const Settings& a, const Settings& b) {
@@ -238,13 +247,15 @@ inline bool operator==(const Settings& a, const Settings& b) {
            a.probe == b.probe && a.removed == b.removed && a.badKey == b.badKey &&
            a.dash == b.dash && a.dashReach == b.dashReach && a.dashCone == b.dashCone &&
            a.drawMs == b.drawMs && a.cone == b.cone && a.farCone == b.farCone &&
-           a.readyTick == b.readyTick && a.missPulse == b.missPulse;
+           a.readyTick == b.readyTick && a.missPulse == b.missPulse && a.fx == b.fx &&
+           a.sound == b.sound && a.fxStrength == b.fxStrength && a.soundVolume == b.soundVolume;
 }
 
 // Words on any line: "off", "speed 300" (cm/s), "across 10" (deg), "reach 3" (m, 1 to 10),
 // "dash on|off", "dash_reach 8" (m, 2 to 20; "dash 8" too), "dash_cone 60" (deg, 10 to 90),
 // "strike own|dive|counter", "draw_time 0.45" (s, 0 any), "cone 60" (deg), "far_cone 15" (deg),
-// "ready_tick on|off", "miss_pulse on|off",
+// "ready_tick on|off", "miss_pulse on|off", "fx on|off", "sound on|off", "fx_strength 1" (0 to 2),
+// "sound_volume 0.8" (0 to 1),
 // "cooldown 6" (s), "cost 1" (Resolve), "key C35806AF769BB7FF" (hex, not 0), "kill",
 // "fallback own|none", "damage 4" (the fallback hit, times the weapon's), "probe". A number out of
 // range leaves the default. The old words (hitch, slow, perfect, aim, strong, nodash) are
@@ -327,6 +338,21 @@ inline Settings Parse(bool exists, const std::string& text) {
             (words[i + 1] == "on" || words[i + 1] == "off")) {
             (w == "ready_tick" ? s.readyTick : s.missPulse) = words[i + 1] == "on";
             ++i;
+            continue;
+        }
+        // 2026-12-18: the flash's look and sound (IaiFx.h, IaiSynth.h). Before `off`: "fx off" is
+        // the look's, not the whole flash's.
+        if ((w == "fx" || w == "sound") && next && (words[i + 1] == "on" || words[i + 1] == "off")) {
+            (w == "fx" ? s.fx : s.sound) = words[i + 1] == "on";
+            ++i;
+            continue;
+        }
+        if (w == "fx_strength") {
+            if (number(0.0, kFxStrengthMost)) s.fxStrength = static_cast<float>(v);
+            continue;
+        }
+        if (w == "sound_volume") {
+            if (number(0.0, 1.0)) s.soundVolume = static_cast<float>(v);
             continue;
         }
         bool old = false;

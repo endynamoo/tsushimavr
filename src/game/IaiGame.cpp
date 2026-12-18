@@ -13,6 +13,7 @@
 #include "debug/DebugTools.h"
 #include "game/BlockHit.h"
 #include "game/CutsceneSkipGame.h"
+#include "game/IaiFxGame.h"
 #include "game/InfiniteResolveGame.h"
 #include "game/KageKubiGame.h"
 #include "game/MushinGame.h"
@@ -187,6 +188,23 @@ void LogSettings(const Settings& s, bool exists) {
         Log("%s: iai.txt: `key` needs a hex number that is not 0: the default %016llX kept", kName,
             static_cast<unsigned long long>(kCounterAsk));
     }
+    if (s.on) {
+        char look[192] = "off (`fx off`)";
+        char sound[160] = "off (`sound off`)";
+        if (s.fx) {
+            std::snprintf(look, sizeof(look),
+                          "ON (fx_strength %.1f: a bright arc along the blade's path, the dash's line, a "
+                          "slash and a glint where the cut lands, a pale pulse at the view's edges)",
+                          s.fxStrength);
+        }
+        if (s.sound) {
+            std::snprintf(sound, sizeof(sound),
+                          "ON (sound_volume %.2f: the draw's steel ring, the cut's deep shing; the mod's "
+                          "own, synthesized)",
+                          s.soundVolume);
+        }
+        Log("%s: iai.txt: the flash's own look %s; its sound %s", kName, look, sound);
+    }
     if (s.removed) {
         char words[96];
         DescribeRemoved(s.removed, words, sizeof(words));
@@ -209,6 +227,7 @@ void SetSettings(bool exists, const std::string& text) {
     if (changed) {
         LogSettings(s, exists);
     }
+    iaifx::Configure(s);
 }
 
 Settings Current() {
@@ -344,6 +363,7 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
     if (!s.on) {
         return;
     }
+    iaifx::ReadBlade();  // the arc's path (IaiFxGame.h), before the draw is decided
     const Exit exit = watch.Update(in, s);
     if (!exit.decided) {
         return;
@@ -432,6 +452,7 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         // Still a flash to see and feel (2026-12-11): a glint off the blade and a sharp pulse.
         realhit::EmptyFlash();
         xr::CuePulse(0.7f, 50u);
+        iaifx::Flash(draw, feed.side, true);  // its ring, the arc and the edge pulse
         Log("%s: draw #%d by %s: an EMPTY flash: %s: nobody looked at within %.1f m (%.0f deg)%s "
             "(%d near, %d alive on the flat, %d too high or low, %d not strikable now%s); %s: the "
             "glint and the pulse only, no cooldown spent",
@@ -479,6 +500,7 @@ void Drive(uintptr_t base, const DrawFeed& feed) {
         strike.attacking ? ", his attack coming" : "",
         strike.dash ? ReachName(Reach::Dash) : StrikeKindName(s.strike), s.cooldownMs / 1000.0,
         cost);
+    iaifx::Flash(draw, feed.side, false);  // its ring, the arc and the edge pulse (the cut's: RealHit)
 }
 
 bool TakeStrike(Strike* out) {
